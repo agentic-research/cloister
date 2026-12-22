@@ -61,6 +61,7 @@ import type { OriginSet } from "../../wire/origin.ts";
 import type { Env, JsonRpcResponse, McpTool } from "../../types.ts";
 import { addressed, bindingEndpoint, bindingText } from "../../core-env.ts";
 import {
+  INTERNAL_ERROR,
   JsonRpcInvocationError,
   upstreamHttpRefusal,
   upstreamRpcRefusal,
@@ -68,6 +69,7 @@ import {
   type CallToolResult,
   type ToolBackend,
 } from "../../backends.ts";
+import { logEvent } from "../../obs/log.ts";
 import type { HttpForwardBackend } from "../types.ts";
 import { toolsFromSpecs } from "../spec.ts";
 import { ANONYMOUS_PEER, getRoots } from "../../routes/roots-state.ts";
@@ -361,10 +363,37 @@ export class McpProxyToolBackend implements ToolBackend {
     if (Date.now() - this.fetchedAt < DERIVED_TTL_MS) return;
     if (this.toolsInflight) return this.toolsInflight;
 
+    // A listing that fails leaves the tools as they were (the asserted ones
+    // alone, until one succeeds), and is recorded with why: the client's
+    // tools/list is answered all the same, so nothing else says it failed.
     this.toolsInflight = this.fetchUpstreamTools(env)
-      .catch(() => { /* leave cache stale; tools() returns Asserted fallback */ })
+      .catch((error: unknown) => {
+        logEvent("warn", { target: "mcp_proxy", op: "list_tools", outcome: "failed", ...this.upstreamFields(), err: error });
+      })
       .finally(() => { this.toolsInflight = null; });
     return this.toolsInflight;
+  }
+
+  /**
+   * What names this backend's upstream in a record: its prefix and the
+   * bindings it is declared to reach the upstream through, by name. The
+   * address a binding holds is never written.
+   */
+  private upstreamFields(): Record<string, string> {
+    return { prefix: this.handlesPrefix, serviceBinding: this.spec.serviceBinding ?? "", urlBinding: this.spec.urlBinding };
+  }
+
+  /**
+   * The refusal of what needs the upstream when none resolves
+   * (`resolveUpstream`). It names the bindings, so an operator can tell which
+   * one wasn't wired; `cannot` says what could not be done.
+   */
+  private noUpstream(cannot: string): JsonRpcInvocationError {
+    const bindingName = this.spec.serviceBinding ?? "";
+    const missing = bindingName !== ""
+      ? `neither service binding "${bindingName}" nor URL var "${this.spec.urlBinding}"`
+      : `no URL var "${this.spec.urlBinding}"`;
+    return new JsonRpcInvocationError(INTERNAL_ERROR, `manifest: ${missing} configured — cannot ${cannot}`);
   }
 
   /**
@@ -422,9 +451,15 @@ export class McpProxyToolBackend implements ToolBackend {
     return { ...(base ?? {}), _meta: this.sessionlessMeta() };
   }
 
+  /**
+   * List the upstream's tools and store them (`captureDerivedTools`). A
+   * listing that fails throws why: no upstream bound, a request that got no
+   * answer, a refusal (`upstreamHttpRefusal`, `upstreamRpcRefusal`), or an
+   * answer that is not a JSON-RPC response with a list of tools.
+   */
   private async fetchUpstreamTools(env: Env): Promise<void> {
     const up = this.resolveUpstream(env);
-    if (!up) return;
+    if (!up) throw this.noUpstream(`list ${this.handlesPrefix}* tools`);
 
     // Sessionless path — no initialize handshake, no session header.
     // `server/discover` is the SEP-2575 catalog-introspection RPC; we
@@ -433,13 +468,11 @@ export class McpProxyToolBackend implements ToolBackend {
     // surface through `/.well-known/mcp-registry/` once Phase 3 lands).
     // Then we POST `tools/list` with the same per-request `_meta`.
     if (this.effectiveMode() === "next") {
-      const discoverOk = await this.doDiscover(up);
-      if (!discoverOk && this.protocolMode === "auto") {
-        // Sticky downgrade. Re-enter via the current-spec path.
+      if (!(await this.doDiscover(up))) {
+        // `auto` alone: a sticky downgrade. Re-enter via the current-spec path.
         this.sessionlessDowngraded = true;
         return this.fetchUpstreamTools(env);
       }
-      if (!discoverOk) return;
 
       const innerReq = {
         jsonrpc: "2.0" as const,
@@ -448,38 +481,32 @@ export class McpProxyToolBackend implements ToolBackend {
         params:  this.withMeta(undefined as undefined) as Record<string, unknown>,
       };
       const res = await this.postJson(up, innerReq);
-      if (!res.ok) return;
-      let body: JsonRpcResponse;
-      try { body = await res.json() as JsonRpcResponse; } catch { return; }
-      if (body.error) return;
-      this.captureDerivedTools(body.result);
+      if (!res.ok) throw await upstreamHttpRefusal("upstream tools/list", res);
+      this.captureListing(await jsonRpcAnswer("upstream tools/list", res));
       return;
     }
 
     // Legacy path — initialize handshake (when requiresSession set), then
-    // tools/list. Unchanged from pre-Phase-2 behavior.
-    const tryFetch = async (): Promise<{ status: number; body: JsonRpcResponse | null } | null> => {
+    // tools/list.
+    const list = async (): Promise<Response> => {
       if (this.spec.requiresSession) await this.ensureSession(up);
-      const innerReq = { jsonrpc: "2.0" as const, id: 0, method: "tools/list" };
-      const res = await this.postJson(up, innerReq);
-      if (!res.ok) {
-        await res.text().catch(() => "");
-        return { status: res.status, body: null };
-      }
-      try {
-        const body = (await res.json()) as JsonRpcResponse;
-        return { status: res.status, body };
-      } catch { return null; }
+      return this.postJson(up, { jsonrpc: "2.0" as const, id: 0, method: "tools/list" });
     };
-
-    let result = await tryFetch();
+    let res = await list();
     // 400/404 with requiresSession ⇒ session expired. Reset and retry once.
-    if (result && result.status >= 400 && this.spec.requiresSession) {
+    if (res.status >= 400 && this.spec.requiresSession) {
+      await res.body?.cancel();
       this.sessionId = null;
-      result = await tryFetch();
+      res = await list();
     }
-    if (!result?.body || result.body.error) return;
-    this.captureDerivedTools(result.body.result);
+    if (!res.ok) throw await upstreamHttpRefusal("upstream tools/list", res);
+    this.captureListing(await jsonRpcAnswer("upstream tools/list", res));
+  }
+
+  /** Store the tools a `tools/list` answer lists, or throw the refusal it is. */
+  private captureListing(answer: JsonRpcResponse): void {
+    if (answer.error !== undefined) throw upstreamRpcRefusal("upstream tools/list", answer.error);
+    this.captureDerivedTools(answer.result);
   }
 
   /**
@@ -511,8 +538,9 @@ export class McpProxyToolBackend implements ToolBackend {
 
   /**
    * Pull `tools` out of a JSON-RPC `tools/list` result and store them in
-   * the Derived cache (advertised under the prefix). No-op on shape
-   * mismatch — Asserted fallback continues to be returned by `tools()`.
+   * the Derived cache (advertised under the prefix). A result that lists no
+   * tools is refused, and the cache stays as it was: `tools()` returns the
+   * Asserted fallback until a listing succeeds.
    *
    * Filtering precedence (cloister-8ede3f):
    *   1. `claims` non-empty   → keep only upstream tools whose name is
@@ -540,7 +568,9 @@ export class McpProxyToolBackend implements ToolBackend {
 
   private captureDerivedTools(result: unknown): void {
     const upstreamResult = result as UpstreamToolsListResult | undefined;
-    if (!upstreamResult || !Array.isArray(upstreamResult.tools)) return;
+    if (typeof upstreamResult !== "object" || upstreamResult === null || !Array.isArray(upstreamResult.tools)) {
+      throw new JsonRpcInvocationError(INTERNAL_ERROR, "upstream tools/list answered with a result that lists no tools");
+    }
 
     // CacheableResult fields, when the upstream sends them.
     const raw = result as { ttlMs?: unknown; cacheScope?: unknown };
@@ -593,12 +623,13 @@ export class McpProxyToolBackend implements ToolBackend {
   }
 
   /**
-   * Sessionless capability-introspection probe (SEP-2575). Returns true
-   * when `server/discover` succeeded and `false` if the upstream returned
-   * a 4xx (likely because it doesn't speak sessionless), which is the
-   * trigger for the `auto`-mode downgrade. Other transport errors are
-   * swallowed and surface as `false` so the caller can decide whether
-   * to retry or fall back.
+   * Sessionless capability-introspection probe (SEP-2575). Answers true when
+   * the upstream answered `server/discover` with a 2xx, whose body is let go
+   * unread: cloister does not consume the result yet (ADR-0015 Phase 3
+   * surfaces it in `/.well-known/mcp-registry/`). In `auto` mode a refusal
+   * answers false, the trigger for the downgrade; in `next` mode it is
+   * thrown. A request that got no answer throws in either: it says nothing
+   * of the protocol the upstream speaks.
    */
   private async doDiscover(up: Upstream): Promise<boolean> {
     const innerReq = {
@@ -607,22 +638,16 @@ export class McpProxyToolBackend implements ToolBackend {
       method:  "server/discover",
       params:  this.withMeta(undefined as undefined) as Record<string, unknown>,
     };
-    let res: Response;
-    try {
-      res = await this.postJson(up, innerReq);
-    } catch {
+    const res = await this.postJson(up, innerReq);
+    if (res.ok) {
+      await res.body?.cancel();
+      return true;
+    }
+    if (this.protocolMode === "auto") {
+      await res.body?.cancel();
       return false;
     }
-    if (!res.ok) {
-      // Drain body so the connection can release.
-      await res.text().catch(() => "");
-      return false;
-    }
-    // We don't currently consume the `server/discover` result. Drain the
-    // body to release the connection; future work surfaces upstream
-    // capabilities into `/.well-known/mcp-registry/` (ADR-0015 Phase 3).
-    await res.json().catch(() => null);
-    return true;
+    throw await upstreamHttpRefusal("upstream server/discover", res);
   }
 
   /**
@@ -682,7 +707,7 @@ export class McpProxyToolBackend implements ToolBackend {
     // callers see the throw, which is the explicit failure mode we want.
     if (result?.protocolVersion && result.protocolVersion !== LEGACY_PROTOCOL_VERSION) {
       throw new JsonRpcInvocationError(
-        -32603,
+        INTERNAL_ERROR,
         `upstream protocolVersion mismatch: got ${result.protocolVersion}, expected ${LEGACY_PROTOCOL_VERSION}`,
       );
     }
@@ -721,12 +746,14 @@ export class McpProxyToolBackend implements ToolBackend {
         // as marking a request, not a notification.
       }),
     });
-    // Drain the response body so the connection releases. Per the spec
-    // the server SHOULD respond with 202 Accepted (no body), but some
-    // implementations return 200 with an empty body — both are
-    // acceptable. We don't gate on the status here because the
-    // notification has no JSON-RPC error envelope to surface.
-    await notifyRes.text().catch(() => "");
+    // A server that accepts a notification answers 202 Accepted with no
+    // body (some answer 200 with an empty one), and one that cannot accept
+    // it answers an HTTP error status (MCP's Streamable HTTP transport). A
+    // refusal leaves the session uninitialized, so the handshake fails with
+    // it. An accepted answer's body is let go of unread, so the connection
+    // is freed.
+    if (!notifyRes.ok) throw await upstreamHttpRefusal("upstream notifications/initialized", notifyRes);
+    await notifyRes.body?.cancel();
   }
 
   async invoke(
@@ -736,18 +763,7 @@ export class McpProxyToolBackend implements ToolBackend {
     peerFp?: string,
   ): Promise<CallToolResult> {
     const up = this.resolveUpstream(env);
-    if (!up) {
-      // Distinguish the two failure modes in the error message so an
-      // operator can tell which binding wasn't wired.
-      const bindingName = this.spec.serviceBinding ?? "";
-      const missing = bindingName !== ""
-        ? `neither service binding "${bindingName}" nor URL var "${this.spec.urlBinding}"`
-        : `URL var "${this.spec.urlBinding}"`;
-      throw new JsonRpcInvocationError(
-        -32603,
-        `manifest: ${missing} configured — cannot route ${this.handlesPrefix}* calls`,
-      );
-    }
+    if (!up) throw this.noUpstream(`route ${this.handlesPrefix}* calls`);
 
     const stripPrefix = this.spec.stripPrefix ?? "";
     const wireName = stripPrefix && toolName.startsWith(stripPrefix)
@@ -785,20 +801,21 @@ export class McpProxyToolBackend implements ToolBackend {
         && this.effectiveMode() === "next"
         && this.protocolMode === "auto"
       ) {
-        await res.text().catch(() => "");
+        await res.body?.cancel();
         this.sessionlessDowngraded = true;
         res = await tryCall();
       }
       if (!res.ok && res.status >= 400 && this.effectiveMode() === "current" && this.spec.requiresSession) {
-        // Drain + reset session, retry once. Catches mache restarts and
-        // upstream session-table evictions without surfacing the blip.
-        await res.text().catch(() => "");
+        // Let go of the refusal's body, reset the session, retry once.
+        // Catches mache restarts and upstream session-table evictions
+        // without surfacing the blip.
+        await res.body?.cancel();
         this.sessionId = null;
         res = await tryCall();
       }
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
-      throw new JsonRpcInvocationError(-32603, `upstream unreachable: ${msg}`);
+      throw new JsonRpcInvocationError(INTERNAL_ERROR, `upstream unreachable: ${msg}`);
     }
 
     if (!res.ok) throw await upstreamHttpRefusal("upstream", res);
@@ -841,10 +858,10 @@ export class McpProxyToolBackend implements ToolBackend {
       }
     } catch (e) {
       const m = e instanceof Error ? e.message : String(e);
-      throw new JsonRpcInvocationError(-32603, `upstream response stream failed: ${m}`);
+      throw new JsonRpcInvocationError(INTERNAL_ERROR, `upstream response stream failed: ${m}`);
     }
     if (!body) {
-      throw new JsonRpcInvocationError(-32603, "upstream closed stream without responding");
+      throw new JsonRpcInvocationError(INTERNAL_ERROR, "upstream closed stream without responding");
     }
 
     if (body.error !== undefined) throw upstreamRpcRefusal("upstream", body.error);
@@ -890,16 +907,27 @@ export class McpProxyToolBackend implements ToolBackend {
         headers: this.requestHeaders(),
         body:    JSON.stringify(response),
       });
-      // Drain the body so the connection releases. We do not gate on
-      // status — the spec lets the server respond 200/202 with empty
-      // body. Surfacing a status error here would mask the
-      // original `tools/call` failure mode.
-      await replyRes.text().catch(() => "");
-    } catch {
-      // Swallow — reverse-RPC replies are best-effort. If the upstream
-      // really needs the response it will time out its own waiter, but
-      // we don't want to abort the outer `tools/call` over a transient
-      // reply failure.
+      // A server that cannot accept the answer says so with an HTTP error
+      // status (MCP's Streamable HTTP transport), which is recorded; the
+      // outer `tools/call` goes on, so its own outcome is what the client
+      // reads. An accepted answer's body is let go of unread.
+      if (replyRes.ok) {
+        await replyRes.body?.cancel();
+      } else {
+        logEvent("warn", {
+          target: "mcp_proxy", op: "answer_reverse_rpc", outcome: "refused",
+          ...this.upstreamFields(), method: msg.method, err: await upstreamHttpRefusal("upstream", replyRes),
+        });
+      }
+    } catch (error) {
+      // Reverse-RPC replies are best-effort: if the upstream really needs
+      // the response it will time out its own waiter, and the outer
+      // `tools/call` is not aborted over a reply that failed. Nothing else
+      // says it did, so it is recorded.
+      logEvent("warn", {
+        target: "mcp_proxy", op: "answer_reverse_rpc", outcome: "failed",
+        ...this.upstreamFields(), method: msg.method, err: error,
+      });
     }
   }
 
@@ -909,18 +937,31 @@ export class McpProxyToolBackend implements ToolBackend {
    * by `McpEdgeRoute.dispatch` when the external client signals its
    * roots have changed.
    *
-   * Skips the call entirely when no upstream transport is configured
-   * (e.g. dev manifests with the URL var unset).
+   * An upstream that cannot be told (none bound, no session, no answer, or
+   * a refusal) is recorded, since nothing else says it was not told.
    */
   async notifyRootsChanged(env: Env): Promise<void> {
     const up = this.resolveUpstream(env);
-    if (!up) return;
+    if (!up) {
+      logEvent("warn", {
+        target: "mcp_proxy", op: "notify_roots_changed", outcome: "failed", ...this.upstreamFields(),
+        err: this.noUpstream(`tell the upstream of ${this.handlesPrefix}* tools that the roots changed`),
+      });
+      return;
+    }
     if (this.effectiveMode() === "current" && this.spec.requiresSession) {
       // The upstream's session-table check will reject the notification
       // if we haven't gone through `initialize` yet. Best-effort: try to
-      // ensure a session, but swallow if even that fails — the upstream
-      // is unreachable and there is nothing to notify.
-      try { await this.ensureSession(up); } catch { return; }
+      // ensure a session, and when even that fails the upstream cannot be
+      // told, which is recorded.
+      try {
+        await this.ensureSession(up);
+      } catch (error) {
+        logEvent("warn", {
+          target: "mcp_proxy", op: "notify_roots_changed", outcome: "failed", ...this.upstreamFields(), err: error,
+        });
+        return;
+      }
     }
     const params: Record<string, unknown> = {};
     if (this.effectiveMode() === "next") {
@@ -936,12 +977,44 @@ export class McpProxyToolBackend implements ToolBackend {
           ...(Object.keys(params).length > 0 ? { params } : {}),
         }),
       });
-      await res.text().catch(() => "");
-    } catch {
-      // Fire-and-forget — notifications are not on the hot path of a
-      // client request. Drop transient errors silently.
+      if (res.ok) {
+        await res.body?.cancel();
+      } else {
+        logEvent("warn", {
+          target: "mcp_proxy", op: "notify_roots_changed", outcome: "refused",
+          ...this.upstreamFields(), err: await upstreamHttpRefusal("upstream", res),
+        });
+      }
+    } catch (error) {
+      // Fire-and-forget: notifications are not on the hot path of a client
+      // request, so a failure is recorded rather than passed on.
+      logEvent("warn", {
+        target: "mcp_proxy", op: "notify_roots_changed", outcome: "failed", ...this.upstreamFields(), err: error,
+      });
     }
   }
+}
+
+/**
+ * The JSON-RPC response an upstream's 2xx answer to a request of cloister's
+ * holds, read as JSON. An answer that cannot be read as JSON, or whose JSON is
+ * not an object, is refused, naming why. `who` names the request, as the
+ * refusal begins.
+ */
+async function jsonRpcAnswer(who: string, res: Response): Promise<JsonRpcResponse> {
+  let answer: unknown;
+  try {
+    answer = await res.json();
+  } catch (error) {
+    throw new JsonRpcInvocationError(
+      INTERNAL_ERROR,
+      `${who} answered with a body that cannot be read as JSON: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  if (typeof answer !== "object" || answer === null || Array.isArray(answer)) {
+    throw new JsonRpcInvocationError(INTERNAL_ERROR, `${who} answered with JSON that is not a JSON-RPC response`);
+  }
+  return answer as JsonRpcResponse;
 }
 
 /**
