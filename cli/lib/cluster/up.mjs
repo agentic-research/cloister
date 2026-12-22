@@ -144,8 +144,9 @@ export function bindPaths(plan) {
  * workload — who stops it, and what is promised when they cannot — is
  * ADR-0071):
  *   - stop requests: SIGINT, SIGTERM, SIGHUP, SIGQUIT, an uncaught exception
- *     or rejection inside `up`, and EPIPE on stdout all run the SAME teardown.
- *     The handlers stay installed until teardown has finished.
+ *     or rejection inside `up`, EPIPE on stdout, and stderr that can no longer
+ *     be written all run the SAME teardown. The handlers stay installed until
+ *     teardown has finished.
  *   - a second signal during teardown does not kill `up`; it prints which
  *     bundles are still stopping. A THIRD signal SIGKILLs the remaining host
  *     runtimes (ADR-0071's escalation rule: a repeated signal, never a
@@ -165,7 +166,7 @@ export function bindPaths(plan) {
  * @param {string} o.env
  * @param {object} [o.deps] injectable: spawn, log, errLog, env, rootfsInCas, guestPlatform, platformAdmits,
  *   makeTemp, exists, signals (EventEmitter-like: on/off, receives signal and
- *   uncaughtException/unhandledRejection events), stdout, pollMs,
+ *   uncaughtException/unhandledRejection events), stdout, stderr, pollMs,
  *   hostRuntime ({command, env, args?}), openEdge (edge-relay's
  *   openEdgeListeners)
  * @returns {Promise<number>} exit status
@@ -176,10 +177,12 @@ export async function clusterUp({ root, env, deps = {} }) {
   const exists = deps.exists ?? existsSync;
   const signals = deps.signals ?? process;
   const stdout = deps.stdout ?? process.stdout;
+  const stderr = deps.stderr ?? process.stderr;
   const pollMs = deps.pollMs ?? 100;
   let stdoutBroken = false;
+  let stderrBroken = false;
   const log = (m) => { if (!stdoutBroken) (deps.log ?? console.log)(m); };
-  const errLog = deps.errLog ?? console.error;
+  const errLog = (m) => { if (!stderrBroken) (deps.errLog ?? console.error)(m); };
 
   // Everything that can be refused is refused before any side effect.
   const absRoot = realpathSync(resolve(root));
@@ -263,11 +266,22 @@ export async function clusterUp({ root, env, deps = {} }) {
       onInternal(error);
     }
   };
+  // A terminal that hangs up fails every write to it after (EIO), and a
+  // reader of stderr that goes away fails every write to its pipe (EPIPE).
+  // Node ends a process at a failed write to a stream with no listener for
+  // the failure, so `up` would end at its next message, mid-teardown, with its
+  // runs left to the stdin EOF. It stops them instead, and writes nothing more
+  // to stderr, where nobody reads it.
+  const onStderrError = () => {
+    stderrBroken = true;
+    requestStop({ stderrLost: true });
+  };
   // Installed BEFORE anything exists to clean up, removed only after teardown.
   for (const sig of STOP_SIGNALS) signals.on(sig, onSignal);
   signals.on("uncaughtException", onInternal);
   signals.on("unhandledRejection", onInternal);
   stdout?.on?.("error", onStdoutError);
+  stderr?.on?.("error", onStderrError);
 
   let channelDir = null;
   let edgeListeners = [];
@@ -443,6 +457,7 @@ export async function clusterUp({ root, env, deps = {} }) {
     signals.off?.("uncaughtException", onInternal);
     signals.off?.("unhandledRejection", onInternal);
     stdout?.off?.("error", onStdoutError);
+    stderr?.off?.("error", onStderrError);
   }
 
   if (forced) return 1;

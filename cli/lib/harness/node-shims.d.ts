@@ -12,13 +12,16 @@
 declare module "node:child_process" {
   export interface ChildProcess {
     kill(signal?: string): boolean;
-    on(event: "exit" | "close" | "error", cb: (arg?: unknown) => void): void;
-    // A run waits for the agent to end before it removes the agent's scratch
-    // directory (./run-filesystem.mjs).
-    once(event: "exit", cb: () => void): void;
+    on(event: "exit" | "close" | "error", cb: (...args: any[]) => void): void;
+    // A run hears each child's end from the moment it starts it, and waits for
+    // a stopped one to end (../child-processes.mjs).
+    once(event: "exit" | "close" | "error", cb: (...args: any[]) => void): void;
+    off(event: "exit", cb: (...args: any[]) => void): void;
     exitCode: number | null;
     signalCode: string | null;
     pid?: number;
+    // The mint's output, which a run reads (`runInGroup`).
+    stdout: { setEncoding(encoding: string): void; on(event: "data", cb: (text: string) => void): void } | null;
   }
   export function spawn(
     command: string,
@@ -80,6 +83,8 @@ declare module "node:crypto" {
 }
 
 declare module "node:os" {
+  // A signal's number, which the status a signal ends a command with is 128 plus.
+  export const constants: { signals: Record<string, number> };
   export function homedir(): string;
   export function platform(): string;
   export function arch(): string;
@@ -94,8 +99,21 @@ declare module "node:path" {
   export function basename(path: string): string;
 }
 
+// A run's waits end when the run does (`launchSession`).
+declare module "node:timers/promises" {
+  export function setTimeout<T>(ms: number, value?: T, options?: { signal?: AbortSignal }): Promise<T>;
+}
+
 declare module "node:url" {
   export function fileURLToPath(url: string | URL): string;
+}
+
+// A command hears a request to stop: a signal, or a standard stream it can no
+// longer write (../child-processes.mjs).
+interface ShimStream {
+  write(s: string): void;
+  on(event: "error", cb: (error: { code?: string }) => void): void;
+  off(event: "error", cb: (error: { code?: string }) => void): void;
 }
 
 declare const process: {
@@ -107,7 +125,8 @@ declare const process: {
   execPath: string;
   cwd(): string;
   exit(code?: number): never;
-  stderr: { write(s: string): void };
-  stdout: { write(s: string): void };
-  on(event: string, cb: () => void): void;
+  stderr: ShimStream;
+  stdout: ShimStream;
+  on(event: string, cb: (...args: any[]) => void): void;
+  off(event: string, cb: (...args: any[]) => void): void;
 };

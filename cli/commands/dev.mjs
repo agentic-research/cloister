@@ -3,6 +3,11 @@
 
 import { resolve } from "node:path";
 
+import {
+  StopRequested,
+  listenForStop as defaultListenForStop,
+  stopGroup as defaultStopGroup,
+} from "../lib/child-processes.mjs";
 import { bootstrapLocalDev as defaultBootstrapLocalDev } from "../lib/dev/bootstrap.mjs";
 import { startLocalRouter as defaultStartLocalRouter } from "../lib/dev/router.mjs";
 import { ensureWorkerArtifacts as defaultEnsureWorkerArtifacts } from "../lib/dev/worker-artifacts.mjs";
@@ -36,24 +41,41 @@ function parse(argv) {
   return { subcommand, root: resolve(flags.dir ?? ".") };
 }
 
-export function waitForChild(child) {
+/**
+ * Wait for the router `dev serve` started, which runs in a process group of
+ * its own, and stop the group when `stop` is aborted.
+ *
+ * `dev serve` is a server, so a stop it was asked for is how it is meant to
+ * end, as `cluster up`'s is: it ends with 0 once the router's group has ended,
+ * and 1 when the group had to be killed, or did not end. A router that ends by
+ * itself gives `dev serve` its status, and 1 when a signal ended it.
+ *
+ * @param {import("../lib/child-processes.mjs").ChildLike & {once(event: "error", listener: (error: Error) => void): unknown}} child
+ * @param {{stop?: AbortSignal, stopGroup?: typeof defaultStopGroup, errLog?: (message: string) => void}} [options]
+ * @returns {Promise<number>}
+ */
+export function waitForChild(child, { stop, stopGroup = defaultStopGroup, errLog = console.error } = {}) {
   return new Promise((resolveExit, reject) => {
-    const signals = ["SIGINT", "SIGTERM"];
-    const forward = (signal) => {
-      try {
-        if (typeof child.pid === "number") process.kill(-child.pid, signal);
-        else child.kill(signal);
-      } catch { /* child already exited */ }
+    let stopping = false;
+    const onStop = () => {
+      stopping = true;
+      void stopGroup(child).then((how) => {
+        if (how === "running") errLog(`cloister dev serve: the router (process group ${child.pid}) has not ended after SIGKILL`);
+        resolveExit(how === "ended" ? 0 : 1);
+      });
     };
-    for (const signal of signals) process.once(signal, forward);
-    const cleanup = () => {
-      for (const signal of signals) process.removeListener(signal, forward);
-    };
-    child.once("error", (error) => { cleanup(); reject(error); });
+    child.once("error", (error) => {
+      stop?.removeEventListener("abort", onStop);
+      reject(error);
+    });
     child.once("exit", (code, signal) => {
-      cleanup();
+      // Once a stop has been asked for, the stop decides.
+      if (stopping) return;
+      stop?.removeEventListener("abort", onStop);
       resolveExit(signal ? 1 : (code ?? 1));
     });
+    if (stop?.aborted) onStop();
+    else stop?.addEventListener("abort", onStop, { once: true });
   });
 }
 
@@ -109,24 +131,34 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
         env: deps.env ?? process.env,
       });
     }
-    if (args.subcommand === "wasm") {
+    // `wasm` and `serve` start processes: each hears a request to stop from
+    // before it starts one until every one has ended (cli/lib/child-processes.mjs).
+    const listening = (deps.listenForStop ?? defaultListenForStop)({
+      onStop: (stop) => errLog(`cloister dev ${args.subcommand}: ${stop.message}; stopping`),
+    });
+    try {
       await (deps.ensureWorkerArtifacts ?? defaultEnsureWorkerArtifacts)({
         root: args.root,
         env: deps.env ?? process.env,
         log: errLog,
+        stop: listening.signal,
       });
-      return 0;
+      if (args.subcommand === "wasm") return 0;
+      listening.signal.throwIfAborted();
+      const child = (deps.startLocalRouter ?? defaultStartLocalRouter)({
+        root: args.root,
+        env: deps.env ?? process.env,
+      });
+      return await (deps.waitForChild ?? waitForChild)(child, { stop: listening.signal, errLog });
+    } catch (error) {
+      // A stop before the router runs: `wasm` ends as a signal ends a
+      // command, so a script can tell a build it stopped from one that
+      // finished; `serve`, a server, ends as it does when it is stopped.
+      if (error instanceof StopRequested) return args.subcommand === "wasm" ? error.exitCode : 0;
+      throw error;
+    } finally {
+      listening.release();
     }
-    await (deps.ensureWorkerArtifacts ?? defaultEnsureWorkerArtifacts)({
-      root: args.root,
-      env: deps.env ?? process.env,
-      log: errLog,
-    });
-    const child = (deps.startLocalRouter ?? defaultStartLocalRouter)({
-      root: args.root,
-      env: deps.env ?? process.env,
-    });
-    return await (deps.waitForChild ?? waitForChild)(child);
   } catch (error) {
     errLog(`cloister dev: ${error.message}`);
     return 1;

@@ -296,6 +296,11 @@ export const LAYERS = Object.freeze({
   "cli/lib/output-format.mjs": "feature/cli",
   "cli/lib/operator-consent.mjs": "feature/cli",
   "cli/lib/git-env.mjs": "feature/cli",
+  // Starting a command's processes, each in a group of its own, stopping each
+  // group, and hearing a request to stop (`cloister run`, `cloister dev`, a
+  // run of the Node tests). `cluster up` keeps its own: a driver imports only
+  // core and itself, and this does not fit core's budget.
+  "cli/lib/child-processes.mjs": "feature/cli",
 
   // ── composition roots ──────────────────────────────────────────────────
   // The gateway's two entries, and what both export and run (ADR-0090).

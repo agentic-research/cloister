@@ -623,7 +623,7 @@ function fakeChild(pid) {
   return c;
 }
 
-async function upHarness({ behave, events = [] }) {
+async function upHarness({ behave, events = [], stderr }) {
   const root = mkdtempSync(join(tmpdir(), "cloister-up-test-"));
   writeFileSync(join(root, "cluster.toml"), DEMO_TOML);
   writeFileSync(join(root, "cluster.lock.toml"), lockText({ dolt: { digest: IMG("a"), rootfs: RFS("b") }, orders: { digest: IMG("c"), rootfs: RFS("d") } }));
@@ -655,6 +655,7 @@ async function upHarness({ behave, events = [] }) {
       makeTemp: (prefix) => { channelDir = mkdtempSync(prefix); return channelDir; },
       exists: (p) => bound.has(p) || existsSync(p),
       signals,
+      stderr,
       pollMs: 5,
       spawn: (_command, args) => {
         assert.deepEqual(args.slice(0, 2), ["run", "--stop-on-stdin-eof"], "supervised runs stop on stdin EOF");
@@ -685,6 +686,25 @@ test("cluster up starts in order, waits for each bind socket, and stops in rever
   assert.ok(r.log.some((l) => /orders\.grpc \(art\.grpc\): unix:\/\/.*\/orders\.grpc\.sock$/.test(l)), r.log.join("\n"));
   const stops = r.log.filter((l) => l.startsWith("cloister cluster up: stopped"));
   assert.deepEqual(stops.map((l) => l.match(/"(\w+)"/)[1]), ["orders", "dolt"], "reverse start order");
+  assert.equal(existsSync(r.channelDir), false, "the channel dir is removed on exit");
+});
+
+test("stderr that can no longer be written stops the cluster, in reverse order, and nothing more is written there", async () => {
+  // A terminal that hangs up fails every write to it after; with no listener
+  // for the failure, Node would end `up` at its next message, mid-teardown.
+  const stderr = new EventEmitter();
+  const r = await upHarness({
+    stderr,
+    behave: ({ bundle, plan, bound }) => {
+      for (const p of bindPaths(plan)) bound.add(p);
+      if (bundle === "orders") setTimeout(() => stderr.emit("error", Object.assign(new Error("write EIO"), { code: "EIO" })), 20);
+    },
+  });
+  assert.equal(r.code, 0);
+  const stops = r.log.filter((l) => l.startsWith("cloister cluster up: stopped"));
+  assert.deepEqual(stops.map((l) => l.match(/"(\w+)"/)[1]), ["orders", "dolt"], "reverse start order");
+  assert.deepEqual(r.err, []);
+  assert.equal(stderr.listenerCount("error"), 0);
   assert.equal(existsSync(r.channelDir), false, "the channel dir is removed on exit");
 });
 

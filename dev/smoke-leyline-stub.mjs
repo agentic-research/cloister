@@ -18,6 +18,8 @@
  */
 
 import { spawn } from "node:child_process";
+import { signalStatus } from "../cli/lib/child-processes.mjs";
+import { STOP_SIGNALS } from "../cli/lib/stop-signals.mjs";
 import { encodeToolCall } from "../src/wire/tool-call.ts";
 import { decodeToolResult } from "../src/wire/tool-result.ts";
 
@@ -42,8 +44,9 @@ stub.stderr.on("data", (chunk) => {
 
 const cleanup = () => { try { stub.kill("SIGTERM"); } catch { /* ignore */ } };
 process.on("exit", cleanup);
-process.on("SIGINT",  () => { cleanup(); process.exit(130); });
-process.on("SIGTERM", () => { cleanup(); process.exit(143); });
+// Every signal that asks this to stop stops the stub first: one this did not
+// hear ended this and left the stub listening.
+for (const signal of STOP_SIGNALS) process.on(signal, () => { cleanup(); process.exit(signalStatus(signal)); });
 
 await waitFor(() => stubReady, 5000, "stub-companion did not start in 5s");
 

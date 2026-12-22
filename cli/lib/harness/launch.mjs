@@ -45,8 +45,17 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { resolve, join, dirname } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { parse as parseToml } from "smol-toml";
 
+import {
+  StopRequested,
+  isRunning,
+  listenForStop,
+  runInGroup,
+  signalStatus,
+  stopGroup,
+} from "../child-processes.mjs";
 import { startLocalRouter } from "../dev/router.mjs";
 import { ensureWorkerArtifacts } from "../dev/worker-artifacts.mjs";
 import { resolveInstallLayout } from "../install-layout.mjs";
@@ -758,20 +767,91 @@ export function resolveNativeHelper({ root, env = process.env, access = accessSy
 }
 
 /**
+ * Mint the run's dev identity: cargo runs the minter, in a process group of
+ * its own, which `stop` ends (../child-processes.mjs). CLOISTER_CONFINEMENT_MANIFEST
+ * points the minter at the manifest's bytes.
+ *
+ * @param {{root: string, manifestPath: string, env: Record<string, string | undefined>,
+ *          stop?: AbortSignal, spawn?: Function}} options
+ * @returns {Promise<import("./types.mjs").DevIdentity>}
+ * @throws the stop's reason when `stop` is aborted
+ */
+export async function mintIdentity({ root, manifestPath, env, stop, spawn }) {
+  const { status, signal, output } = await runInGroup(
+    "cargo",
+    ["run", "-q", "-p", "cloister-cas", "--example", "mint-dev-cert"],
+    {
+      spawn,
+      cwd: resolve(root, "rs"),
+      env: { ...env, CLOISTER_CONFINEMENT_MANIFEST: manifestPath },
+      captureOutput: true,
+      stop,
+    },
+  );
+  if (status !== 0) {
+    throw new Error(`minting the run's identity failed (cargo ${signal ? `ended by ${signal}` : `exited ${status}`})`);
+  }
+  return readIdentity(output);
+}
+
+/**
+ * The minter's output, read as the identity a run uses: each field the run
+ * reads, of the type it reads it as.
+ *
+ * The output holds the run's private seed, so no refusal repeats any of it:
+ * JSON.parse's own message quotes the text it could not read, so it is not
+ * passed on either.
+ *
+ * @param {string} output
+ * @returns {import("./types.mjs").DevIdentity}
+ */
+export function readIdentity(output) {
+  /** @type {any} */
+  let value;
+  try {
+    value = JSON.parse(output);
+  } catch {
+    // lint-allow-silent: the parser's message quotes the output, which holds a private seed.
+    throw new Error("the minter's output is not JSON (it is not shown: it holds a private key)");
+  }
+  const texts = /** @type {const} */ (["peerFp", "masterPubB64Std", "certDerB64Url", "ephemeralPrivSeedB64Url", "ephemeralPubB64Url"]);
+  /** @type {string[]} */
+  const wrong = texts.filter((name) => typeof value?.[name] !== "string" || value[name] === "");
+  if (!Number.isSafeInteger(value?.epoch) || value.epoch < 0) wrong.push("epoch");
+  if (wrong.length > 0) {
+    throw new Error(
+      `the minter's output has no usable ${wrong.join(", ")} (it is not shown: it holds a private key)`,
+    );
+  }
+  return {
+    peerFp: value.peerFp,
+    masterPubB64Std: value.masterPubB64Std,
+    epoch: value.epoch,
+    certDerB64Url: value.certDerB64Url,
+    ephemeralPrivSeedB64Url: value.ephemeralPrivSeedB64Url,
+    ephemeralPubB64Url: value.ephemeralPubB64Url,
+  };
+}
+
+/**
  * Mint the dev identity and write .dev.vars + the confinement manifest.
  *
  * Requires a LaunchPlan, which only resolvePlan produces — so this cannot run
- * before the preconditions were checked.
+ * before the preconditions were checked. A mint that fails or is stopped
+ * leaves nothing behind: the manifest it read is removed with it.
  *
  * @param {import("./types.mjs").LaunchPlan} plan
  * @param {LaunchDeps} [deps]
- * @returns {import("./types.mjs").SetupArtifacts}
+ * @returns {Promise<import("./types.mjs").SetupArtifacts>}
+ * @throws the stop's reason when `deps.stop` is aborted
  */
-export function performSetup(plan, deps = {}) {
-  const run = deps.execFileSync ?? execFileSync;
+export async function performSetup(plan, deps = {}) {
   const write = deps.writeFileSync ?? writeFileSync;
+  const rm = deps.rmSync ?? rmSync;
   const log = deps.errLog ?? ((/** @type {string} */ m) => process.stderr.write(`${m}\n`));
+  const mint = deps.mintIdentity ?? mintIdentity;
 
+  deps.stop?.throwIfAborted();
   // The manifest's §7 canonical bytes, which the minter hashes as written: the
   // cert commits their BLAKE3-256 (Interlace extension OID .1.7), and the runner
   // recomputes it from the manifest in the policy before it confines (§8). One
@@ -779,15 +859,23 @@ export function performSetup(plan, deps = {}) {
   const confinementManifestPath = resolve(plan.root, ".harness-confinement.json");
   write(confinementManifestPath, canonicalJson(plan.confinementManifest));
 
-  // CLOISTER_CONFINEMENT_MANIFEST points the minter at those bytes.
   log("cloister — minting a fresh ephemeral dev master + cert…");
-  const identity = JSON.parse(
-    run("cargo", ["run", "-q", "-p", "cloister-cas", "--example", "mint-dev-cert"], {
-      cwd: resolve(plan.root, "rs"),
-      encoding: "utf8",
-      env: { ...process.env, CLOISTER_CONFINEMENT_MANIFEST: confinementManifestPath },
-    }),
-  );
+  /** @type {import("./types.mjs").DevIdentity} */
+  let identity;
+  try {
+    identity = await mint({
+      root: plan.root,
+      manifestPath: confinementManifestPath,
+      env: deps.env ?? process.env,
+      stop: deps.stop,
+      spawn: deps.spawn,
+    });
+  } catch (error) {
+    // The manifest is the mint's input, and no run follows a mint that did
+    // not finish.
+    rm(confinementManifestPath, { force: true });
+    throw error;
+  }
 
   // .dev.vars — wrangler dev binds these into the Worker env. Common seams (dev
   // CA master + gate + authz overlay) apply to both modes; the credential path
@@ -991,14 +1079,16 @@ export function resolveCompanionWorkers(wranglerToml, env = process.env) {
 // Both doors (`cloister run`, `task harness:dev`) call this same code, so the
 // prefix names the product rather than whichever door you came through.
 
-/**
- * Kill a child AND everything it spawned — the run's whole process group.
+/*
+ * Each child a run starts beside the harness runs in a process group of its
+ * own, and the run stops the group, not the child: SIGTERM, then SIGKILL when
+ * it has not ended within the grace (`stopGroup`, ../child-processes.mjs).
  *
- * ── Why a plain .kill() is not enough ──────────────────────────────────────
+ * ── Why the child alone is not enough ──────────────────────────────────────
  *
  * cloister is started through wrangler, which spawns `workerd`. That is a
- * GRANDCHILD: killing only wrangler can leave it
- * running, holding their ports, after the run has exited.
+ * GRANDCHILD: stopping only wrangler can leave it running, holding its ports,
+ * after the run has exited.
  *
  * Observed directly — five leaked cloisters after five runs:
  *
@@ -1011,24 +1101,11 @@ export function resolveCompanionWorkers(wranglerToml, env = process.env) {
  * a healthy 200 from the STALE server. The run then looks fine while the shim
  * talks to an old build. A leak that makes the health check lie is the failure
  * mode "silence is evidence" is meant to prevent.
- *
- * So each child is spawned `detached: true`, which puts it in its OWN process
- * group, and teardown signals the negated pid — the group, not the leader.
- *
- * @param {{pid?: number|undefined, kill: (signal?: string) => void} | null | undefined} child
  */
-export function killProcessGroup(child) {
-  if (!child) return;
-  try {
-    // Negative pid = "the whole process group", which is the point.
-    if (typeof child.pid === "number") process.kill(-child.pid, "SIGTERM");
-    else child.kill("SIGTERM");
-  } catch {
-    // ESRCH just means it already exited — the desired state either way. Fall
-    // back to the direct kill so a platform without process groups still stops
-    // the leader rather than silently stopping nothing.
-    try { child.kill("SIGTERM"); } catch { /* lint-allow-silent: already gone */ }
-  }
+
+/** The ports a run owns: the router's, the shim's, and each companion Worker's it starts. */
+function ownedPorts(/** @type {import("./types.mjs").LaunchPlan} */ plan) {
+  return [8787, Number(plan.shimPort), ...plan.companions.filter((c) => c.dir).map((c) => c.port)];
 }
 
 /**
@@ -1042,8 +1119,8 @@ export function killProcessGroup(child) {
  * run reports success, and the shim spends the session talking to an old build.
  * Every signal says fine. Observed exactly this, five leaks deep.
  *
- * `killProcessGroup` stops this run from leaking. This stops a run from
- * STARTING on top of anything else holding the port — another session, a
+ * Stopping each child's group stops this run from leaking. This stops a run
+ * from STARTING on top of anything else holding the port — another session, a
  * `cloister dev serve` in a terminal, or an unrelated server. The two are complements:
  * neither alone makes the health check trustworthy.
  *
@@ -1076,14 +1153,34 @@ export function assertPortsFree(ports, deps = {}) {
   );
 }
 
+/** The terminal's keys: what it sends its foreground process group for ^C and ^\\. */
+const TERMINAL_KEYS = Object.freeze(["SIGINT", "SIGQUIT"]);
+
 /**
- * Launch cloister + the shim, then either exec the confined harness or print the
- * export line. Requires the SetupArtifacts that only performSetup produces.
+ * How a run ends when a child of its ends: in its words, for the log.
+ *
+ * @param {number | null} code @param {string | null} signal
+ */
+const describeEnd = (code, signal) => (signal ? `ended by ${signal}` : `exited ${code}`);
+
+/**
+ * Launch cloister + the shim, then either start the confined harness or print
+ * the export line. Requires the SetupArtifacts that only performSetup produces.
+ *
+ * The session owns what it starts until all of it has ended. It ends once:
+ * when the confined harness ends, with the harness's status; when the router
+ * or the shim ends first, or a child cannot start, with 1; or when `deps.stop`
+ * is aborted, with the stop's status. Then it stops every child it started,
+ * each by its group, removes what the run wrote, and waits for the agent to
+ * end before it removes the agent's scratch directory. A companion Worker
+ * that ends costs the routes its binding serves, and nothing more.
  *
  * @param {import("./types.mjs").LaunchPlan} plan
  * @param {import("./types.mjs").SetupArtifacts} artifacts
  * @param {LaunchDeps} [deps]
  * @returns {Promise<import("./types.mjs").HarnessSession>}
+ * @throws what ended the start, when the session ends before the harness is
+ *   started: the stop's reason, or why the start could not go on
  */
 export async function launchSession(plan, artifacts, deps = {}) {
   const spawn = deps.spawn ?? nodeSpawn;
@@ -1092,68 +1189,157 @@ export async function launchSession(plan, artifacts, deps = {}) {
   const log = deps.errLog ?? ((/** @type {string} */ m) => process.stderr.write(`${m}\n`));
   const waitHealth = deps.waitForHealth ?? waitForHealth;
   const waitPort = deps.waitForPort ?? waitForPort;
-  const killGroup = deps.killProcessGroup ?? killProcessGroup;
+  const stopOne = deps.stopGroup ?? stopGroup;
+  const { stop } = deps;
   const { identity } = artifacts;
   const ephemeral = [...artifacts.ephemeralPaths];
 
   // Read when the run was planned, before anything was minted (`resolvePlan`).
   const { companions } = plan;
-  const companionsPorts = companions.filter((c) => c.dir).map((c) => c.port);
 
-  // Before anything binds or is minted: the ports this run owns must be free.
-  (deps.assertPortsFree ?? assertPortsFree)([
-    8787, Number(plan.shimPort), ...companionsPorts,
-  ]);
-
-  /** @type {{kill: () => void, pid?: number}[]} */
-  const companionProcs = [];
-  /** @type {any} */
-  let cloister = null;
-  /** @type {any} */
-  let shim = null;
+  /** @type {{name: string, child: any}[]} what the run started beside the harness */
+  const started = [];
   /** @type {any} */
   let confined = null;
   let scratchMade = false;
 
-  // shutdown() is idempotent because a signal handler and a natural child exit
-  // both reach it, and the second caller must not double-kill or double-resolve.
-  // It is defined before anything starts, so a start that fails part way stops
-  // what it started and removes what it wrote.
-  let ended = false;
+  // The waits a start makes end when the run does, whatever ends it.
+  const ending = new AbortController();
   /** @type {(end: import("./types.mjs").SessionEnd) => void} */
   let settle = () => {};
   /** @type {Promise<import("./types.mjs").SessionEnd>} */
   const done = new Promise((res) => { settle = res; });
+  /** Why the run ended, as a start that it ended throws it. */
+  /** @type {unknown} */
+  let endedBy = null;
+  /** @type {Promise<void> | null} */
+  let teardown = null;
 
-  /** @type {(end?: import("./types.mjs").SessionEnd) => Promise<void>} */
-  const shutdown = async (end = { code: 0, signal: null }) => {
-    if (ended) return;
-    ended = true;
-    // Groups, not leaders — see killProcessGroup. The confined harness is left
-    // as a direct kill: cloister-harness is the group leader of the sandboxed
-    // tree and killing it takes its children with it.
-    confined?.kill();
-    killGroup(shim);
-    killGroup(cloister);
-    // Companions die with the session too. A wrangler dev left running holds
-    // its port, so the NEXT run's companion fails to bind — which presents as
-    // [not connected] again, i.e. exactly the symptom this path removes.
-    for (const p of companionProcs) killGroup(p);
-    // Removes exactly what was written — ephemeral is accumulated at each write
-    // site, not restated here. A hand-mirrored list is how a fourth written file
-    // gets left behind: nothing fails, the tree just keeps a dev credential.
-    for (const path of ephemeral) {
-      try { rm(path, { force: true }); } catch { /* lint-allow-silent: best-effort cleanup on exit */ }
+  /**
+   * Stop what the run started and remove what it wrote, then settle `done`.
+   * A step that throws is reported, and the run still settles: a run that
+   * cannot end is worse than one that ends saying what it left.
+   *
+   * @param {import("./types.mjs").SessionEnd} end
+   */
+  const tearDown = async (end) => {
+    try {
+      stop?.removeEventListener("abort", onStop);
+      ending.abort();
+      /** @type {Promise<{name: string, child: any, how: string}>[]} */
+      let stopping = [];
+      try {
+        // Every child is asked to end before the run waits for any of them.
+        // The confined harness is cloister-harness, which execs the harness in
+        // cloister's own process group. That group may hold what started
+        // cloister, so cloister does not signal it: the harness is asked
+        // itself, and what it started is its to stop.
+        if (isRunning(confined)) confined.kill("SIGTERM");
+        stopping = started.map(({ name, child }) => stopOne(child).then((how) => ({ name, child, how })));
+      } finally {
+        // What the run wrote goes next, whatever else fails, while its
+        // processes end: a cloister killed outright from here on leaves less
+        // behind. Not before they are asked to end: wrangler restarts workerd
+        // when a file it reads changes. Removes exactly what was written —
+        // ephemeral is accumulated at each write site, not restated here. A
+        // hand-mirrored list is how a fourth written file gets left behind:
+        // nothing fails, the tree just keeps a dev credential.
+        for (const path of ephemeral) {
+          try {
+            rm(path, { force: true });
+          } catch (error) {
+            log(`cloister — ${path} was not removed: ${error instanceof Error ? error.message : String(error)}`);
+          }
+        }
+      }
+      const [stopped] = await Promise.all([
+        Promise.all(stopping),
+        // The agent's scratch goes once the agent has ended, by a removal no
+        // process it leaves running can redirect (./run-filesystem.mjs).
+        scratchMade && plan.sandbox
+          ? removeScratch(plan.sandbox.scratchDir, confined, { log, removeTree: deps.removeTree })
+          : undefined,
+      ]);
+      for (const { name, child, how } of stopped) {
+        if (how === "killed") log(`cloister — ${name} had not ended a grace period after SIGTERM, and was killed`);
+        if (how === "running") log(`cloister — ${name} (process group ${child.pid}) has not ended after SIGKILL`);
+      }
+    } catch (error) {
+      log(`cloister — stopping the run failed: ${error instanceof Error ? error.message : String(error)}`);
+      end = { ...end, code: end.code || 1 };
+    } finally {
+      settle(end);
     }
-    // The agent's scratch goes once the agent has ended, by a removal no
-    // process it leaves running can redirect (./run-filesystem.mjs).
-    if (scratchMade && plan.sandbox) {
-      await removeScratch(plan.sandbox.scratchDir, confined, { log, removeTree: deps.removeTree });
+  };
+
+  /**
+   * End the run, once: every caller awaits the same teardown.
+   *
+   * @param {import("./types.mjs").SessionEnd} [end]
+   * @param {unknown} [cause]
+   * @returns {Promise<void>}
+   */
+  const shutdown = (end = { code: 0, signal: null }, cause = null) => {
+    if (!teardown) {
+      endedBy = cause;
+      // Assigned before any of it runs, so a child that ends while it runs,
+      // as each it stops does, finds the run already ending.
+      teardown = Promise.resolve().then(() => tearDown(end));
     }
-    settle(end);
+    return teardown;
+  };
+  const onStop = () => {
+    const reason = stop?.reason;
+    void shutdown(
+      reason instanceof StopRequested ? { code: reason.exitCode, signal: reason.signal } : { code: 1, signal: null },
+      reason,
+    );
+  };
+  if (stop?.aborted) onStop();
+  else stop?.addEventListener("abort", onStop, { once: true });
+
+  /**
+   * Hear a child's end from the moment it is started: one that ends during
+   * the start ends the start too.
+   *
+   * @param {string} name
+   * @param {any} child
+   * @param {"harness" | "required" | "optional"} role
+   */
+  const watch = (name, child, role) => {
+    child.once("exit", (/** @type {number | null} */ code, /** @type {string | null} */ signal) => {
+      if (teardown) return;
+      if (role === "harness") {
+        void shutdown({ code: signal ? signalStatus(signal) : (code ?? 1), signal });
+      } else if (role === "required") {
+        const why = `${name} ${describeEnd(code, signal)}, so the run cannot go on`;
+        log(`cloister — ${why}; stopping it`);
+        void shutdown({ code: 1, signal: null }, new Error(why));
+      } else {
+        log(`cloister — ${name} ${describeEnd(code, signal)}; the routes its binding serves are [not connected]`);
+      }
+    });
+    // A process the system could not start reports it here, and has no id
+    // and no exit. One that started reports here a signal it could not be
+    // sent, which may come more than once: an error no listener hears ends
+    // cloister, and what it started with it.
+    child.on("error", (/** @type {unknown} */ error) => {
+      const message = error instanceof Error ? error.message : String(error);
+      if (typeof child.pid === "number") {
+        log(`cloister — ${name}: ${message}`);
+        return;
+      }
+      const why = `${name} could not start: ${message}`;
+      log(`cloister — ${why}`);
+      if (role !== "optional" && !teardown) void shutdown({ code: 1, signal: null }, new Error(why));
+    });
   };
 
   try {
+    // A port taken while the identity was minted is refused here, with what
+    // the run wrote removed (`launch` refused one taken before it).
+    (deps.assertPortsFree ?? assertPortsFree)(ownedPorts(plan));
+
     // Companion Workers FIRST: wrangler pairs service bindings through its dev
     // registry at startup, so one started after cloister still reports
     // [not connected] for that whole session.
@@ -1168,32 +1354,43 @@ export async function launchSession(plan, artifacts, deps = {}) {
         continue;
       }
       log(`cloister — starting companion Worker ${c.service} (env.${c.binding}) on :${c.port} from ${c.dir}`);
-      companionProcs.push(spawn("pnpm", ["exec", "wrangler", "dev", "--port", String(c.port)], {
+      const companion = spawn("pnpm", ["exec", "wrangler", "dev", "--port", String(c.port)], {
         cwd: c.dir, stdio: "inherit", detached: true,
-      }));
+      });
+      // Stopped with the run, like every child: a wrangler dev left running
+      // holds its port, so the next run's companion fails to bind, which
+      // presents as [not connected] again.
+      started.push({ name: `companion Worker ${c.service}`, child: companion });
+      watch(`companion Worker ${c.service}`, companion, "optional");
       // WAIT for it to bind before moving on. Starting it is not enough: wrangler
       // pairs service bindings through its dev registry at cloister's startup, so
       // a companion still booting when cloister starts is a companion cloister
       // never sees — the binding reports [not connected] for the whole session
       // even though the process is right there. Observed exactly that.
       try {
-        await waitPort(`http://127.0.0.1:${c.port}/`, 60_000);
-      } catch {
+        await waitPort(`http://127.0.0.1:${c.port}/`, 60_000, ending.signal);
+      } catch (error) {
+        ending.signal.throwIfAborted();
         // Non-fatal by design: a companion that will not come up costs the routes
-        // its binding serves, and nothing else. Killing the run over it would
+        // its binding serves, and nothing else. Stopping the run over it would
         // make an optional dependency mandatory.
-        log(`cloister — ${c.service} did not come up on :${c.port}; env.${c.binding} will be [not connected].`);
+        log(
+          `cloister — ${c.service} did not come up on :${c.port} ` +
+          `(${error instanceof Error ? error.message : String(error)}); env.${c.binding} will be [not connected].`,
+        );
       }
     }
 
-    cloister = (deps.startLocalRouter ?? startLocalRouter)({
+    const cloister = (deps.startLocalRouter ?? startLocalRouter)({
       root: plan.root,
       env: deps.env ?? process.env,
       spawn,
     });
-    await waitHealth(`${CLOISTER_BASE}/health`, 60_000);
+    started.push({ name: "the router (wrangler dev)", child: cloister });
+    watch("the router (wrangler dev)", cloister, "required");
+    await waitHealth(`${CLOISTER_BASE}/health`, 60_000, ending.signal);
 
-    shim = spawn(process.execPath, [HARNESS_SHIM], {
+    const shim = spawn(process.execPath, [HARNESS_SHIM], {
       cwd: plan.root,
       stdio: "inherit",
       detached: true,
@@ -1209,6 +1406,10 @@ export async function launchSession(plan, artifacts, deps = {}) {
         ...(plan.auth.mode === "audit" ? { HARNESS_SHIM_PRESERVE_AUTH: "1" } : {}),
       },
     });
+    started.push({ name: "the harness shim", child: shim });
+    watch("the harness shim", shim, "required");
+    // The harness's first request goes to the shim, so it is listening first.
+    await waitPort(`http://127.0.0.1:${plan.shimPort}/`, 60_000, ending.signal);
 
     const bar = "─".repeat(64);
     if (plan.sandbox) {
@@ -1221,12 +1422,16 @@ export async function launchSession(plan, artifacts, deps = {}) {
       // Appended where it is WRITTEN, so cleanup cannot fall behind what exists.
       ephemeral.push(policyPath);
 
+      ending.signal.throwIfAborted();
+      // Not a group of its own: the harness is the terminal's, in the
+      // foreground with cloister, and the keys it sends are its own (`launch`).
       confined = spawn(plan.sandbox.confineBin, [policyPath], {
         env: { ...(deps.env ?? process.env) },
         // The FIRST declared root is the primary: it is what a relative path
         // inside the harness resolves against.
         cwd: plan.sandbox.workdirs[0], stdio: "inherit",
       });
+      watch("the confined harness", confined, "harness");
     } else {
       const t = plan.target;
       log(`\n${bar}\ncloister — ready. In your harness shell:\n`);
@@ -1243,54 +1448,58 @@ export async function launchSession(plan, artifacts, deps = {}) {
       log(`${bar}\n`);
     }
   } catch (error) {
-    await shutdown({ code: 1, signal: null });
-    throw error;
-  }
-
-  for (const [name, child] of /** @type {[string, any][]} */ ([
-    ["cloister", cloister], ["the harness shim", shim], ["the confined harness", confined],
-  ])) {
-    child?.on("exit", () => { void shutdown({ code: 0, signal: null }); });
-    // A process the system could not start reports it here, and has no exit.
-    child?.on("error", (/** @type {unknown} */ error) => {
-      log(`cloister — ${name} could not start: ${error instanceof Error ? error.message : String(error)}`);
-      void shutdown({ code: 1, signal: null });
-    });
+    // A start that something else ended throws what ended it: a stop, or a
+    // child that ended or could not start.
+    await shutdown({ code: 1, signal: null }, error);
+    throw endedBy ?? error;
   }
 
   return { done, shutdown, confined, ephemeralPaths: ephemeral };
 }
 
 /**
- * @param {string} url @param {number} timeoutMs
+ * Resolves once `url` answers 2xx; rejects when `signal` is aborted, or after
+ * `timeoutMs`.
+ *
+ * @param {string} url @param {number} timeoutMs @param {AbortSignal} [signal]
  */
-async function waitForHealth(url, timeoutMs) {
+async function waitForHealth(url, timeoutMs, signal) {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
+    signal?.throwIfAborted();
     try {
-      const r = await fetch(url);
+      const r = await fetch(url, { signal });
       if (r.ok) return;
-    } catch { /* lint-allow-silent: cloister not up yet — the timeout is the report */ }
-    await new Promise((r) => setTimeout(r, 500));
+    } catch {
+      signal?.throwIfAborted();
+      /* lint-allow-silent: cloister not up yet — the timeout is the report */
+    }
+    await sleep(500, undefined, { signal });
   }
   throw new Error(`cloister did not become healthy at ${url} within ${timeoutMs}ms`);
 }
 
 /**
- * The shim is up once a request connects — any HTTP response (even 404) means it
- * is bound; only a connect error (fetch throws) means not-yet-listening.
- * @param {string} url @param {number} timeoutMs
+ * Resolves once a request to `url` connects — any HTTP response (even 404)
+ * means something is bound there; only a connect error (fetch throws) means
+ * not-yet-listening. Rejects when `signal` is aborted, or after `timeoutMs`.
+ *
+ * @param {string} url @param {number} timeoutMs @param {AbortSignal} [signal]
  */
-async function waitForPort(url, timeoutMs) {
+async function waitForPort(url, timeoutMs, signal) {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
+    signal?.throwIfAborted();
     try {
-      await fetch(url, { method: "HEAD" });
+      await fetch(url, { method: "HEAD", signal });
       return;
-    } catch { /* lint-allow-silent: shim not bound yet — the timeout is the report */ }
-    await new Promise((r) => setTimeout(r, 200));
+    } catch {
+      signal?.throwIfAborted();
+      /* lint-allow-silent: nothing bound yet — the timeout is the report */
+    }
+    await sleep(200, undefined, { signal });
   }
-  throw new Error(`harness shim did not bind at ${url} within ${timeoutMs}ms`);
+  throw new Error(`nothing answered at ${url} within ${timeoutMs}ms`);
 }
 
 /**
@@ -1344,45 +1553,70 @@ function warnIfAuditIsUnauthenticated(plan, log, deps = {}) {
  * Both front doors call THIS. `cloister run` does it in-process; `task
  * harness:dev` does it through the bin. One orchestration, two doors.
  *
+ * A run hears every request to stop (../child-processes.mjs) from before it
+ * writes anything until everything it started has ended. A stop before the
+ * session runs throws the stop (StopRequested), once what was started is
+ * stopped and what was written is removed; one after ends the session, with
+ * the stop's status. While the confined harness runs, the terminal's keys are
+ * its own: it shares cloister's process group, so ^C and ^\\ reach it as they
+ * reach cloister, and it decides what they do. SIGTERM and SIGHUP stop the run.
+ *
  * @param {import("./types.mjs").LaunchRequest} request
  * @param {LaunchDeps} [deps]
  */
 export async function launch(request, deps = {}) {
-  const plan = await resolvePlan(request, deps);
   const log = deps.errLog ?? ((/** @type {string} */ m) => process.stderr.write(`${m}\n`));
-  log(`cloister — target ${plan.target.name} · ` +
-      (plan.auth.mode === "audit"
-        ? "AUDIT mode (forward harness auth + receipt; no key vaulted)"
-        : "CUSTODY mode (API key vaulted + injected)"));
-  warnIfAuditIsUnauthenticated(plan, log, deps);
-  // ADR-0061: verify declared skills BEFORE minting. Same ordering as every
-  // other precondition — an operator who aborts on a failed pin has not caused
-  // a credential to be written.
-  if (plan.sandbox) verifySkills(plan, log, deps);
-  // The Worker cannot start without its wasm modules (cloister-1b92fa). Also
-  // before minting: a run that cannot start has no reason to write a credential.
-  // --setup-only never starts the Worker, so it does not need them.
-  if (!plan.setupOnly) {
-    await (deps.ensureWorkerArtifacts ?? ensureWorkerArtifacts)({ root: plan.root, env: deps.env ?? process.env, log });
-  }
-
-  const artifacts = performSetup(plan, deps);
-  if (plan.setupOnly) {
-    // The confinement manifest is an INPUT to minting — the minter digests it
-    // into the cert — so once the cert exists it has done its job. Without this
-    // the setup-only path left `.harness-confinement.json` in the tree, which
-    // the launch path removes on shutdown and this path never reached. Found by
-    // running it: an untracked file appeared in `git status`.
-    //
-    // .dev.vars is deliberately NOT removed: producing it is what --setup-only
-    // is FOR.
-    const rm = deps.rmSync ?? rmSync;
-    for (const path of artifacts.ephemeralPaths.filter((p) => p !== artifacts.devVarsPath)) {
-      try { rm(path, { force: true }); } catch { /* lint-allow-silent: best-effort cleanup */ }
+  /** @type {any} */
+  let harness = null;
+  const listening = (deps.listenForStop ?? listenForStop)({
+    heard: (signal) => !(isRunning(harness) && TERMINAL_KEYS.includes(signal)),
+    onStop: (stop) => log(`cloister — ${stop.message}; stopping the run`),
+  });
+  const stop = listening.signal;
+  try {
+    const plan = await resolvePlan(request, deps);
+    log(`cloister — target ${plan.target.name} · ` +
+        (plan.auth.mode === "audit"
+          ? "AUDIT mode (forward harness auth + receipt; no key vaulted)"
+          : "CUSTODY mode (API key vaulted + injected)"));
+    warnIfAuditIsUnauthenticated(plan, log, deps);
+    // ADR-0061: verify declared skills BEFORE minting. Same ordering as every
+    // other precondition — an operator who aborts on a failed pin has not caused
+    // a credential to be written.
+    if (plan.sandbox) verifySkills(plan, log, deps);
+    // The Worker cannot start without its wasm modules (cloister-1b92fa), and a
+    // run owns its ports. Both before minting: a run that cannot start has no
+    // reason to write a credential. --setup-only starts nothing, so it needs
+    // neither.
+    if (!plan.setupOnly) {
+      (deps.assertPortsFree ?? assertPortsFree)(ownedPorts(plan));
+      await (deps.ensureWorkerArtifacts ?? ensureWorkerArtifacts)({ root: plan.root, env: deps.env ?? process.env, log, stop });
     }
-    log("cloister — --setup-only: skipping launch. .dev.vars is ready.");
-    return { plan, artifacts, session: null };
+
+    const artifacts = await performSetup(plan, { ...deps, stop });
+    if (plan.setupOnly) {
+      // The confinement manifest is an INPUT to minting — the minter digests it
+      // into the cert — so once the cert exists it has done its job. Without this
+      // the setup-only path left `.harness-confinement.json` in the tree, which
+      // the launch path removes on shutdown and this path never reached. Found by
+      // running it: an untracked file appeared in `git status`.
+      //
+      // .dev.vars is deliberately NOT removed: producing it is what --setup-only
+      // is FOR.
+      const rm = deps.rmSync ?? rmSync;
+      for (const path of artifacts.ephemeralPaths.filter((p) => p !== artifacts.devVarsPath)) {
+        try { rm(path, { force: true }); } catch { /* lint-allow-silent: best-effort cleanup */ }
+      }
+      log("cloister — --setup-only: skipping launch. .dev.vars is ready.");
+      listening.release();
+      return { plan, artifacts, session: null };
+    }
+    const session = await launchSession(plan, artifacts, { ...deps, stop });
+    harness = session.confined;
+    void session.done.then(() => listening.release());
+    return { plan, artifacts, session };
+  } catch (error) {
+    listening.release();
+    throw error;
   }
-  const session = await launchSession(plan, artifacts, deps);
-  return { plan, artifacts, session };
 }

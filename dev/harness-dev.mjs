@@ -40,6 +40,7 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { loadHarnessConfig, targetNames } from "../cli/lib/harness/targets.mjs";
+import { StopRequested } from "../cli/lib/child-processes.mjs";
 import { launch, LaunchUsageError, PreconditionError } from "../cli/lib/harness/launch.mjs";
 import { HARNESS_ENV } from "../cli/surface.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
@@ -144,23 +145,21 @@ export function requestFromEnv(argv = process.argv, env = process.env) {
 
 /**
  * Map a thrown pipeline error to the exit code and message this bin has always
- * produced. One vocabulary: LaunchUsageError → 2, PreconditionError → its own
- * code, anything else rethrows with a stack.
+ * produced. One vocabulary: a stop → its signal's status, LaunchUsageError → 2,
+ * PreconditionError → its own code, anything else rethrows with a stack.
+ *
+ * The launch hears every request to stop, and ends the session for it
+ * (`launch`, cli/lib/harness/launch.mjs), as it does for `cloister run`.
  */
 export async function runBin(request, deps = {}) {
   const errLog = deps.errLog ?? ((m) => process.stderr.write(`${m}\n`));
   try {
     const { session } = await launch(request, { ...deps, errLog });
     if (!session) return 0;
-
-    // shutdown() is idempotent, so a signal and a natural child exit can both
-    // reach it — which they do, and used to double-kill.
-    const onSignal = () => { void session.shutdown(); };
-    process.on("SIGINT", onSignal);
-    process.on("SIGTERM", onSignal);
     const end = await session.done;
     return end.code ?? 0;
   } catch (err) {
+    if (err instanceof StopRequested) return err.exitCode;
     if (err instanceof LaunchUsageError) {
       errLog(`cloister — ${err.message}`);
       try {

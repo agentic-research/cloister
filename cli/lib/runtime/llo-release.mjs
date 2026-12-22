@@ -146,13 +146,14 @@ export function wasmDir(root) {
  * same on every platform, so it has one digest, not one per target.
  *
  * @param {string} name
- * @param {{root: string, lock?: ReleaseLock, fetchImpl?: typeof fetch, dir?: string}} options
+ * @param {{root: string, lock?: ReleaseLock, fetchImpl?: typeof fetch, dir?: string,
+ *          signal?: AbortSignal}} options  `signal` ends the download when it is aborted.
  *   `root` is the checkout whose pins are read, and whose cache is used unless `dir` names another
  * @returns {Promise<string>} absolute path
  */
 export async function ensureWasm(name, options) {
   const root = checkout(options?.root);
-  const { lock = readLock(root), fetchImpl = fetch, dir = wasmDir(root) } = options;
+  const { lock = readLock(root), fetchImpl = fetch, dir = wasmDir(root), signal } = options;
   const expected = lock.wasm?.[name];
   if (!expected) {
     throw new Error(
@@ -167,6 +168,7 @@ export async function ensureWasm(name, options) {
     cached: join(dir, name),
     mode: 0o644,
     fetchImpl,
+    signal,
   });
 }
 
@@ -174,10 +176,11 @@ export async function ensureWasm(name, options) {
  * The asset at `cached`, verified: as it is when its digest is the pinned one,
  * and fetched from `url` otherwise.
  *
- * @param {{label: string, url: string, expected: string, cached: string, mode: number, fetchImpl: typeof fetch}} asset
+ * @param {{label: string, url: string, expected: string, cached: string, mode: number, fetchImpl: typeof fetch,
+ *          signal?: AbortSignal}} asset  `signal` ends the download when it is aborted.
  * @returns {Promise<string>} `cached`
  */
-async function ensureAsset({ label, url, expected, cached, mode, fetchImpl }) {
+async function ensureAsset({ label, url, expected, cached, mode, fetchImpl, signal }) {
   // Verify on EVERY run, not just after download: a cached file that no longer
   // matches has been tampered with or half-written, and trusting it because it
   // exists is exactly the assumption this rail removes.
@@ -186,7 +189,7 @@ async function ensureAsset({ label, url, expected, cached, mode, fetchImpl }) {
     console.error(`schema-bridge: cached ${label} failed digest check — refetching`);
   }
 
-  const res = await fetchImpl(url);
+  const res = await fetchImpl(url, signal ? { signal } : undefined);
   if (!res.ok) {
     throw new Error(`schema-bridge: download failed ${res.status} ${url}`);
   }

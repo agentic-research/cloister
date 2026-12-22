@@ -193,7 +193,8 @@ export class PreconditionError extends Error {
  */
 
 /**
- * The mint-dev-cert JSON, typed once. It is parsed blind today.
+ * The mint-dev-cert JSON, typed once, and read as this type (`readIdentity`,
+ * ./launch.mjs): a field missing or of another type is refused.
  *
  * @typedef {object} DevIdentity
  * @property {string} peerFp
@@ -224,13 +225,15 @@ export class PreconditionError extends Error {
  * A running launch.
  *
  * The launch phase owns long-lived children and outlives a normal return, which
- * is why it is a handle rather than a promise of a value. `done` resolves when
- * the harness exits; `shutdown()` is idempotent so a signal handler and a
- * natural exit can both call it.
+ * is why it is a handle rather than a promise of a value. `done` resolves once
+ * the run has ended and everything it started has: when the harness exits,
+ * when the router or the shim ends first, or when the run is stopped
+ * (`launchSession`). `shutdown()` ends it once: every caller awaits the same
+ * teardown.
  *
  * @typedef {object} HarnessSession
  * @property {Promise<SessionEnd>} done
- * @property {(end?: SessionEnd) => Promise<void>} shutdown  Idempotent.
+ * @property {(end?: SessionEnd, cause?: unknown) => Promise<void>} shutdown  Idempotent.
  * @property {any|null} confined  The confined child, or null when unconfined.
  *                                Non-null iff plan.sandbox was non-null —
  *                                asserted by rail, since this is the pairing
@@ -240,6 +243,9 @@ export class PreconditionError extends Error {
  */
 
 /**
+ * How a run ended: the status `cloister run` exits with, and the signal that
+ * ended the harness or stopped the run, if one did.
+ *
  * @typedef {object} SessionEnd
  * @property {number|null} code
  * @property {string|null} signal
@@ -265,17 +271,25 @@ export class PreconditionError extends Error {
  * @property {(path: string, options?: object) => void} [rmSync]
  * @property {(path: string) => boolean} [exists]
  * @property {(message: string) => void} [errLog]
- * @property {(url: string, timeoutMs: number) => Promise<void>} [waitForHealth]
- * @property {(url: string, timeoutMs: number) => Promise<void>} [waitForPort]
- * @property {(child: unknown) => void} [killProcessGroup]
+ * @property {(url: string, timeoutMs: number, signal?: AbortSignal) => Promise<void>} [waitForHealth]
+ * @property {(url: string, timeoutMs: number, signal?: AbortSignal) => Promise<void>} [waitForPort]
+ * @property {(child: any) => Promise<"ended" | "killed" | "running">} [stopGroup]
+ *   Stops a child's process group (../child-processes.mjs).
  * @property {(ports: number[]) => void} [assertPortsFree]
+ * @property {AbortSignal} [stop]  Aborted, with a StopRequested, when the run
+ *   is asked to stop (`launch` listens).
+ * @property {(options: object) => import("../child-processes.mjs").StopListening} [listenForStop]
+ *   Where `launch` hears a request to stop.
+ * @property {(options: {root: string, manifestPath: string, env: Record<string, string | undefined>,
+ *   stop?: AbortSignal, spawn?: Function}) => Promise<DevIdentity>} [mintIdentity]
+ *   Mints the run's dev identity (`mintIdentity`, ./launch.mjs).
  * @property {Record<string,string|undefined>} [env]
  * @property {() => string} [homedir]  The home directory a target's state
  *                                     directory is under.
  * @property {typeof import("./targets.mjs").loadHarnessConfig} [loadHarnessConfig]
  * @property {Function} [resolveNativeHelper]
  * @property {Function} [startLocalRouter]
- * @property {(o: {root: string, env?: Record<string,string|undefined>, log?: (m: string) => void}) => Promise<void>} [ensureWorkerArtifacts]
+ * @property {(o: {root: string, env?: Record<string,string|undefined>, log?: (m: string) => void, stop?: AbortSignal}) => Promise<void>} [ensureWorkerArtifacts]
  * @property {(root: string, env: Record<string,string|undefined>) => CompanionWorker[]} [companionWorkers]
  *   The Workers a launch starts beside cloister; the checkout's wrangler.toml
  *   by default.

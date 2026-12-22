@@ -8,10 +8,12 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { readFileSync, readdirSync } from "node:fs";
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { StopRequested } from "../../lib/child-processes.mjs";
 import { WORKER_WASM, ensureWorkerArtifacts } from "../../lib/dev/worker-artifacts.mjs";
 import { main as devMain } from "../../commands/dev.mjs";
 
@@ -51,8 +53,29 @@ test("every LLO-sourced module has a pinned digest", () => {
   }
 });
 
+/**
+ * What stands in for cargo: a child with no id, which ends with `status` when
+ * it is started, or, when `status` is null, when it is asked to end. It has no
+ * id, so a stop asks it itself (cli/lib/child-processes.mjs).
+ */
+function cargoStandIn(status) {
+  const child = Object.assign(new EventEmitter(), {
+    exitCode: null,
+    signalCode: null,
+    stdout: null,
+    asked: [],
+    kill(signal) {
+      child.asked.push(signal);
+      setImmediate(() => { child.signalCode = signal; child.emit("exit", null, signal); child.emit("close", null, signal); });
+      return true;
+    },
+  });
+  if (status !== null) setImmediate(() => { child.exitCode = status; child.emit("exit", status, null); child.emit("close", status, null); });
+  return child;
+}
+
 function fakes({ cargoStatus = 0, exists = () => true, fetchError = null } = {}) {
-  const calls = { cargo: [], fetched: [] };
+  const calls = { cargo: [], fetched: [], children: [] };
   return {
     calls,
     opts: {
@@ -60,14 +83,16 @@ function fakes({ cargoStatus = 0, exists = () => true, fetchError = null } = {})
       env: {},
       log: () => {},
       existsSync: exists,
-      ensureWasm: async (name) => {
+      ensureWasm: async (name, options) => {
         if (fetchError) throw fetchError;
-        calls.fetched.push(name);
+        calls.fetched.push({ name, signal: options?.signal });
         return `/x/${name}`;
       },
-      spawnSync: (cmd, args, o) => {
-        calls.cargo.push({ cmd, args, cwd: o.cwd, wrapper: o.env.RUSTC_WRAPPER });
-        return { status: cargoStatus };
+      spawn: (cmd, args, o) => {
+        calls.cargo.push({ cmd, args, cwd: o.cwd, wrapper: o.env.RUSTC_WRAPPER, detached: o.detached });
+        const child = cargoStandIn(cargoStatus);
+        calls.children.push(child);
+        return child;
       },
     },
   };
@@ -78,17 +103,71 @@ test("LLO modules are fetched and cargo modules are built, even when the file ex
   // bump; cargo's own freshness check is what makes a warm build cheap.
   const { calls, opts } = fakes();
   await ensureWorkerArtifacts(opts);
-  assert.deepEqual(calls.fetched, ["leyline_sign.wasm"]);
+  assert.deepEqual(calls.fetched.map((f) => f.name), ["leyline_sign.wasm"]);
   assert.equal(calls.cargo.length, 1);
   assert.equal(calls.cargo[0].cmd, "cargo");
   assert.deepEqual(calls.cargo[0].args, ["build", "--release", "--target", "wasm32-unknown-unknown", "-p", "cloister-cas"]);
   assert.equal(calls.cargo[0].cwd, "/tmp/cloister/rs");
   assert.equal(calls.cargo[0].wrapper, "");
+  // cargo, and every rustc it starts, in a process group of their own, which a stop ends.
+  assert.equal(calls.cargo[0].detached, true);
+});
+
+test("a stop ends the build: cargo's group is asked to end, and the build throws the stop", async () => {
+  const { calls, opts } = fakes({ cargoStatus: null });
+  const stop = new AbortController();
+  const built = ensureWorkerArtifacts({ ...opts, stop: stop.signal });
+  // The download is handed the stop, so it ends with it.
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(calls.fetched[0].signal, stop.signal);
+  assert.equal(calls.cargo.length, 1);
+  const reason = new StopRequested("SIGTERM");
+  stop.abort(reason);
+  await assert.rejects(built, (error) => error === reason);
+  assert.deepEqual(calls.children[0].asked, ["SIGTERM"]);
+});
+
+test("a stop asked for before the build starts nothing", async () => {
+  const { calls, opts } = fakes();
+  const stop = new AbortController();
+  const reason = new StopRequested("SIGINT");
+  stop.abort(reason);
+  await assert.rejects(ensureWorkerArtifacts({ ...opts, stop: stop.signal }), (error) => error === reason);
+  assert.deepEqual(calls.fetched, []);
+  assert.deepEqual(calls.cargo, []);
+});
+
+test("a stop during the download is the stop, not a failed download", async () => {
+  const { opts } = fakes();
+  const stop = new AbortController();
+  const reason = new StopRequested("SIGHUP");
+  const fetching = ensureWorkerArtifacts({
+    ...opts,
+    stop: stop.signal,
+    ensureWasm: (_name, { signal }) => new Promise((_resolve, reject) => {
+      signal.addEventListener("abort", () => reject(new DOMException("This operation was aborted", "AbortError")));
+    }),
+  });
+  stop.abort(reason);
+  await assert.rejects(fetching, (error) => error === reason);
 });
 
 test("a failed cargo build is a named error that says how to fix it", async () => {
   const { opts } = fakes({ cargoStatus: 101 });
-  await assert.rejects(ensureWorkerArtifacts(opts), /cloister_cas\.wasm failed[\s\S]*rustup target add wasm32-unknown-unknown/);
+  await assert.rejects(ensureWorkerArtifacts(opts), /cloister_cas\.wasm failed \(cargo exit 101\)[\s\S]*rustup target add wasm32-unknown-unknown/);
+});
+
+test("a cargo that cannot start is a named error", async () => {
+  const { opts } = fakes();
+  const missing = {
+    ...opts,
+    spawn: () => {
+      const child = Object.assign(new EventEmitter(), { exitCode: null, signalCode: null, stdout: null, kill: () => true });
+      setImmediate(() => child.emit("error", Object.assign(new Error("spawn cargo ENOENT"), { code: "ENOENT" })));
+      return child;
+    },
+  };
+  await assert.rejects(ensureWorkerArtifacts(missing), /cloister_cas\.wasm failed \(cargo spawn cargo ENOENT\)/);
 });
 
 test("a digest failure on the LLO asset stops the start", async () => {

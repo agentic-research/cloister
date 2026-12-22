@@ -30,6 +30,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { parseArgs, validateRepo, validateRepos, main, RunUsageError } from "../../commands/run.mjs";
+import { StopRequested } from "../../lib/child-processes.mjs";
 import { surveySkills } from "../../commands/skills.mjs";
 import { digestSkillDir } from "../../lib/harness/skills.mjs";
 import { DEFAULT_TARGET, loadHarnessConfig } from "../../lib/harness/targets.mjs";
@@ -175,6 +176,29 @@ test("the verb does NOT spawn a second node to re-parse its own flags", async (t
     log: () => {}, errLog: () => {},
   });
   assert.equal(spawned, false, "the orchestration is called in-process, not re-launched");
+});
+
+// ── how a run's status is decided ─────────────────────────────────────────
+
+test("a run's status is its harness's, or the stop's", async (t) => {
+  const d = scratchDir(t);
+  const run = (launch) => main(["--repo", d], { launch, log: () => {}, errLog: () => {} });
+  assert.equal(await run(async () => ({ session: { done: Promise.resolve({ code: 3, signal: null }) } })), 3);
+  assert.equal(await run(async () => ({ session: { done: Promise.resolve({ code: 143, signal: "SIGTERM" }) } })), 143);
+});
+
+test("a run stopped before its harness ran exits as the signal ends a command, and says no more", async (t) => {
+  // The launch said it was stopping; an error after that would say the run
+  // failed, which it did not.
+  const d = scratchDir(t);
+  const said = [];
+  const code = await main(["--repo", d], {
+    launch: async () => { throw new StopRequested("SIGINT"); },
+    log: () => {},
+    errLog: (line) => said.push(line),
+  });
+  assert.equal(code, 130);
+  assert.deepEqual(said, []);
 });
 
 // ── multi-root argument validation ────────────────────────────────────────

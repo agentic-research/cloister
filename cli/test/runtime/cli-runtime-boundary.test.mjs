@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import { launchSession } from "../../lib/harness/launch.mjs";
 import { startLocalRouter } from "../../lib/dev/router.mjs";
+import { sendNoSignals } from "../fixtures/stand-ins.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 
@@ -22,6 +23,7 @@ function fakeChild() {
     pid: 1234,
     kill() {},
     on() {},
+    once() {},
   };
 }
 
@@ -34,7 +36,8 @@ test("normal CLI execution names neither Task nor source-tree tools", () => {
   assert.doesNotMatch(launchSource, /tools\/harness-sandbox\/target/);
 });
 
-test("launchSession starts the local router directly through pnpm", async () => {
+test("launchSession starts the local router directly through pnpm", async (t) => {
+  sendNoSignals(t);
   const calls = [];
   const spawn = (command, args, options) => {
     calls.push([command, args, options]);
@@ -78,7 +81,7 @@ test("launchSession starts the local router directly through pnpm", async () => 
     assertPortsFree: () => {},
     waitForHealth: async () => {},
     waitForPort: async () => {},
-    killProcessGroup: () => {},
+    stopGroup: async () => "ended",
     errLog: () => {},
   });
   await session.shutdown();

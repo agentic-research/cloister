@@ -17,11 +17,13 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { listenForStop } from "../../lib/child-processes.mjs";
 import { launch } from "../../lib/harness/launch.mjs";
 import { loadHarnessConfig } from "../../lib/harness/targets.mjs";
 
@@ -66,13 +68,16 @@ async function noticeFor(t, { credentialFileExists, sandbox = true }) {
     // here; everything else must resolve so the plan is built.
     exists: (p) => (p.endsWith(".credentials.json") ? credentialFileExists : true),
     resolveNativeHelper: () => "/usr/bin/true",
-    execFileSync: (file, args) => {
+    execFileSync: (file) => {
       if (file === "which") return "/usr/bin/true\n";
-      // The mint step. Throwing here stops before any credential exists, which
-      // is the point: the notice must be emitted BEFORE minting, so an operator
-      // who reads it and aborts has not caused a cert to be written.
-      throw new Error("STOP-BEFORE-MINT");
+      throw new Error(`a plan runs only which, not ${file}`);
     },
+    // The mint step. Throwing here stops before any credential exists, which
+    // is the point: the notice must be emitted BEFORE minting, so an operator
+    // who reads it and aborts has not caused a cert to be written.
+    mintIdentity: async () => { throw new Error("STOP-BEFORE-MINT"); },
+    // The run hears a stop from signals of the test's own, not the test's process.
+    listenForStop: (options) => listenForStop({ ...options, signals: new EventEmitter(), streams: [] }),
   };
   const request = {
     root,
