@@ -30,7 +30,9 @@ async function runtime(argv, deps = {}) {
   const code = await runtimeMain(argv, {
     env: {},
     runHostRuntime: provider("the compatibility runtime"),
+    runHostRuntimePlan: provider("the compatibility runtime"),
     runCompatibilityJson: provider("the compatibility runtime"),
+    holdLloRun: provider("LLO"),
     runLloEnvelope: provider("LLO"),
     lloInspect: provider("LLO"),
     lloCollect: provider("LLO"),
@@ -93,27 +95,35 @@ test("bare `runtime` and `runtime storage` print their group's help to stderr an
   assert.match(gc.err, /^cloister runtime: unknown runtime storage command "gc"$/);
 });
 
-test("runtime run hands --stop-on-stdin-eof to the compatibility runtime, and LLO refuses it", async () => {
+test("runtime run hands its plan and --stop-on-stdin-eof to the provider that is set, and ends with the run's status", async () => {
   const calls = [];
-  const runHostRuntime = (args) => {
-    calls.push(args);
-    return 0;
+  const runHostRuntimePlan = async (plan, io) => {
+    calls.push(["the compatibility runtime", plan, io.stopOnStdinEof]);
+    return 143;
   };
-  assert.equal((await runtime(["run", "/tmp/p.json"], { runHostRuntime })).code, 0);
-  // Before or after the plan, the switch reaches the host runtime where its
-  // usage puts it: `run [--stop-on-stdin-eof] <plan.json>`.
-  assert.equal((await runtime(["run", "/tmp/p.json", "--stop-on-stdin-eof"], { runHostRuntime })).code, 0);
-  assert.deepEqual(calls, [["run", "/tmp/p.json"], ["run", "--stop-on-stdin-eof", "/tmp/p.json"]]);
-
-  const llo = await runtime(["run", "--stop-on-stdin-eof", "/tmp/e.json"], { env: LLO });
-  assert.equal(llo.code, 2);
-  assert.match(llo.err, /--stop-on-stdin-eof is the compatibility runtime's/);
-  assert.deepEqual(llo.reached, []);
-  // An envelope is one path: a second word is refused, where LLO's run used
-  // to read the first and drop the rest.
-  const extra = await runtime(["run", "/tmp/e.json", "/tmp/f.json"], { env: LLO });
-  assert.equal(extra.code, 2);
-  assert.match(extra.err, /unexpected argument "\/tmp\/f\.json" for `cloister runtime run`/);
+  const holdLloRun = async (socket, envelope, io) => {
+    calls.push(["LLO", socket, envelope, io.stopOnStdinEof]);
+    return 130;
+  };
+  for (const [env, status] of [[{}, 143], [LLO, 130]]) {
+    assert.equal((await runtime(["run", "/tmp/p.json"], { env, runHostRuntimePlan, holdLloRun })).code, status);
+    // Before or after the plan, the switch is the run's.
+    assert.equal((await runtime(["run", "/tmp/p.json", "--stop-on-stdin-eof"], { env, runHostRuntimePlan, holdLloRun })).code, status);
+  }
+  assert.deepEqual(calls, [
+    ["the compatibility runtime", "/tmp/p.json", false],
+    ["the compatibility runtime", "/tmp/p.json", true],
+    ["LLO", "/run/llo.sock", "/tmp/p.json", false],
+    ["LLO", "/run/llo.sock", "/tmp/p.json", true],
+  ]);
+  // A plan is one path: a second word is refused, where LLO's run used to
+  // read the first and drop the rest.
+  for (const env of [{}, LLO]) {
+    const extra = await runtime(["run", "/tmp/e.json", "/tmp/f.json"], { env });
+    assert.equal(extra.code, 2);
+    assert.match(extra.err, /unexpected argument "\/tmp\/f\.json" for `cloister runtime run`/);
+    assert.deepEqual(extra.reached, []);
+  }
 });
 
 test("a run id is the command's argument, never the word a flag takes", async () => {

@@ -2,10 +2,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { constants, accessSync, readFileSync } from "node:fs";
-import { spawnSync } from "node:child_process";
+import { spawn as nodeSpawn, spawnSync } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { signalGroup } from "../child-processes.mjs";
 import { resolveInstallLayout } from "../install-layout.mjs";
+import { STOP_SIGNALS, signalStatus } from "../stop-signals.mjs";
+import { hearRunStops } from "./run-stops.mjs";
 import {
   readProviderRecord,
   resolveMicrovm,
@@ -178,6 +181,127 @@ export function runCompatibilityJson(args, deps = {}) {
     provider: binary.source,
     record: binary.record,
   };
+}
+
+/**
+ * What a command says once it has killed a host runtime (SIGKILL), whose run
+ * may not have ended with it.
+ */
+export const KILLED_HOST_RUNTIME =
+  "A krun worker from LLO 0.31 or later exits with its host runtime and takes its VM " +
+  "with it (ley-line-open-f963e6). One installed before that can still be running: " +
+  "check `ps` for leyline-krun-worker, and re-run `cloister runtime install`.";
+
+/**
+ * Run a host launch plan with the host runtime, and wait for the run to end,
+ * passing on every request to stop it (ADR-0071, amended 2026-12-22).
+ *
+ * The host runtime runs in a process group of its own, so a signal from the
+ * terminal reaches cloister alone, which decides what becomes of the run. Its
+ * standard input is a pipe cloister holds and never writes: it closes when
+ * cloister ends, for any reason, SIGKILL included, and the host runtime takes
+ * that as a request to stop (`run --stop-on-stdin-eof`), as it does for each
+ * run `cluster up` starts.
+ *
+ * - The first request to stop (`hearRunStops`) is passed on as the signal
+ *   cloister heard, which the host runtime takes as a request to cancel its
+ *   run, and it ends with 128 plus its number. An output that cannot be
+ *   written, and standard input closing, are passed on as SIGTERM.
+ * - The second says the run is still stopping, and the third kills the host
+ *   runtime and whatever else runs in its process group
+ *   (KILLED_HOST_RUNTIME).
+ *
+ * Its standard output and error are cloister's own.
+ *
+ * @param {string} planPath
+ * @param {{stopOnStdinEof?: boolean, env?: Record<string, string | undefined>,
+ *          errLog?: (message: string) => void, spawn?: Function,
+ *          signals?: {on: Function, off: Function},
+ *          streams?: {on: Function, off: Function}[],
+ *          stdin?: {on: Function, off: Function, resume: Function, pause: Function}}} [deps]
+ * @returns {Promise<number>} the status: the host runtime's own (124 when its
+ *   wall-clock ceiling stopped the run, 1 for a run that failed, 2 for a plan
+ *   it refused) when nothing asked cloister to stop; the first request's when
+ *   something did, 128 plus the signal's number; 128 plus the number of a
+ *   signal that ended the host runtime itself; 1 once it was killed; 2 when it
+ *   could not be started
+ */
+export async function runHostRuntimePlan(planPath, deps = {}) {
+  const env = deps.env ?? process.env;
+  const errLog = deps.errLog ?? console.error;
+  const spawn = deps.spawn ?? nodeSpawn;
+  const say = (/** @type {string} */ message) => errLog(`cloister runtime run: ${message}`);
+  let binary;
+  try {
+    binary = resolveHostRuntime({ env });
+    if (binary.record) binary.env = hostRuntimeEnv(binary.record, env);
+  } catch (error) {
+    if (!(error instanceof RuntimeProviderError)) throw error;
+    errLog(`cloister: ${error.message}`);
+    if (!/cloister runtime install/.test(error.message)) {
+      errLog("Run: cloister runtime install");
+    }
+    return 2;
+  }
+
+  /** @type {any} */
+  let child = null;
+  /** @type {import("../child-processes.mjs").StopRequested | null} */
+  let stopped = null;
+  let killed = false;
+  const stops = hearRunStops({
+    signals: deps.signals,
+    streams: deps.streams,
+    stdin: deps.stopOnStdinEof ? (deps.stdin ?? process.stdin) : undefined,
+    onRequest: (stop, why, count) => {
+      if (count === 1) {
+        stopped = stop;
+        say(`${why}: stopping the run`);
+        // The host runtime hears the four stop signals, and takes any other
+        // request as SIGTERM.
+        child?.kill(stop.signal !== null && STOP_SIGNALS.includes(stop.signal) ? stop.signal : "SIGTERM");
+      } else if (count === 2) {
+        say(`${why}: still stopping the run${child?.pid === undefined ? "" : ` (host runtime pid ${child.pid})`}; one more signal kills the host runtime`);
+      } else if (!killed && child) {
+        killed = true;
+        const failed = signalGroup(child, "SIGKILL");
+        say(failed === null
+          ? `${why}: killed the host runtime (pid ${child.pid}). ${KILLED_HOST_RUNTIME}`
+          : `${why}: could not kill the host runtime (pid ${child.pid}): ${failed}`);
+      }
+    },
+  });
+  try {
+    child = spawn(binary.command, ["run", "--stop-on-stdin-eof", planPath], {
+      env: binary.env ?? env,
+      // stdin: the pipe cloister holds, and never writes.
+      stdio: ["pipe", "inherit", "inherit"],
+      detached: true,
+    });
+    // A write is never made, so the pipe fails only once the host runtime has
+    // ended, which its close reports.
+    child.stdin?.on("error", () => {}); // lint-allow-silent: the host runtime's end is reported by its close
+    /** @type {{status: number | null, signal: string | null, error?: Error}} */
+    const ended = await new Promise((done) => {
+      child.once("error", (/** @type {Error} */ error) => done({ status: null, signal: null, error }));
+      child.once("close", (/** @type {number | null} */ status, /** @type {string | null} */ signal) => done({ status, signal }));
+    });
+    if (ended.error) {
+      errLog(`cloister: unable to execute ${binary.command}: ${ended.error.message}`);
+      errLog("Run: cloister runtime install");
+      return 2;
+    }
+    if (killed) return 1;
+    if (stopped !== null) return /** @type {import("../child-processes.mjs").StopRequested} */ (stopped).exitCode;
+    if (ended.signal) {
+      errLog(`cloister: the host runtime was ended by ${ended.signal}`);
+      return signalStatus(ended.signal);
+    }
+    return ended.status ?? 1;
+  } finally {
+    child?.stdin?.destroy();
+    stops.release();
+  }
 }
 
 export function runHostRuntime(args, deps = {}) {

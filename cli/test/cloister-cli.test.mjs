@@ -8,6 +8,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 
 import { main as cliMain } from "../index.mjs";
@@ -97,19 +98,26 @@ test("LLO storage init provisions over UDS without invoking the krunvm helper", 
   });
 });
 
-test("LLO runtime run waits for and verifies terminal receipt", async () => {
+test("LLO runtime run waits for the run, verifies and prints its receipt, and releases it", async () => {
   const stdout = new PassThrough();
   const stderr = new PassThrough();
   const output = [];
   stdout.on("data", (chunk) => output.push(chunk.toString()));
   const receipt = { marker: "verified-by-test" };
+  const released = [];
   const status = await cliMain(["runtime", "run", "/tmp/envelope.json"], {
     env: { CLOISTER_LLO_CONTROL_SOCKET: "/run/llo.sock" },
     stdout,
     stderr,
+    // Stop signals the test sends, which reach nothing else.
+    signals: new EventEmitter(),
     runLloEnvelope: async () => ({ runId: "run-1", state: "running" }),
     lloInspect: async () => ({ runId: "run-1", state: "succeeded", events: [] }),
     lloCollect: async () => ({ outputs: [], receipt }),
+    lloCleanup: async (socket, runId, key) => {
+      released.push([socket, runId, key]);
+      return { runId, state: "cleaned" };
+    },
     verifyExecutionReceipt: async (value) => {
       assert.equal(value, receipt);
       return value;
@@ -118,6 +126,7 @@ test("LLO runtime run waits for and verifies terminal receipt", async () => {
   });
   assert.equal(status, 0);
   assert.deepEqual(JSON.parse(output.join("")), { outputs: [], receipt });
+  assert.deepEqual(released, [["/run/llo.sock", "run-1", "cloister-runtime-run-cleanup-run-1"]]);
 });
 
 test("invalid global color values fail with usage before command dispatch", () => {
@@ -148,8 +157,11 @@ test("runtime operator commands delegate exact arguments to one Rust seam", (t) 
     RUNTIME_ARGV_RECORD: record,
   };
   const cases = [
-    [["runtime", "run", "/tmp/plan.json"], ["run", "/tmp/plan.json"]],
-    [["runtime", "run", "--stop-on-stdin-eof", "/tmp/plan.json"], ["run", "--stop-on-stdin-eof", "/tmp/plan.json"]],
+    // The host runtime stops the run when cloister's end of its standard
+    // input closes: that pipe is how cloister holds the run, so it is told so
+    // whether or not cloister's own standard input closing stops the run
+    // (runtime-run-process.test.mjs).
+    [["runtime", "run", "/tmp/plan.json"], ["run", "--stop-on-stdin-eof", "/tmp/plan.json"]],
     [["runtime", "doctor"], ["doctor"]],
     [
       ["runtime", "import", "--layout", "/l", "--image", "sha256:abc", "--symlinks", "resolve"],
@@ -162,6 +174,8 @@ test("runtime operator commands delegate exact arguments to one Rust seam", (t) 
     ],
   ];
   for (const [args, expected] of cases) {
+    // Each case's record is its own, never the one before it.
+    rmSync(record, { force: true });
     const result = run(args, env);
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(JSON.parse(readFileSync(record, "utf8")), expected);

@@ -5,7 +5,7 @@
 // cluster-up.test.mjs could not see a handler removed too early, a signal
 // that killed `up`, or a run dying unobserved; these can. `up` runs in its own
 // process (fixtures/cluster-up/driver.mjs) and spawns
-// fixtures/cluster-up/fake-host-runtime.mjs as each host runtime.
+// cli/test/fixtures/fake-host-runtime.mjs as each host runtime.
 //
 // Run with:
 //   node --test cli/test/cluster/cluster-up-process.test.mjs
@@ -189,7 +189,7 @@ test("kill -9 of up: each host runtime sees stdin EOF and stops", async () => {
 });
 
 test("a third signal SIGKILLs host runtimes that will not stop, and says what a pre-0.31 worker can leave running (f963e6)", async () => {
-  const up = startUp({ FAKE_DOLT: "ignore-term", FAKE_ORDERS: "ignore-term" });
+  const up = startUp({ FAKE_DOLT: "ignore-stops", FAKE_ORDERS: "ignore-stops" });
   try {
     await up.waitFor(/all bundles bound/);
     const pids = fakePids(up);

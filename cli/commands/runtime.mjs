@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { resolveInstallLayout } from "../lib/install-layout.mjs";
 import {
   runCompatibilityJson as invokeCompatibilityJson,
-  runHostRuntime,
+  runHostRuntimePlan,
 } from "../lib/runtime/compatibility-client.mjs";
 import {
   lloCapabilities,
@@ -17,9 +17,8 @@ import {
   lloCancel,
   lloCleanup,
   lloProvision,
-  runLloEnvelope,
 } from "../lib/runtime/llo-client.mjs";
-import { verifyExecutionReceipt } from "../lib/runtime/llo-execution-adapter.mjs";
+import { holdLloRun } from "../lib/runtime/llo-run.mjs";
 import { assertNoCasRootOverride } from "../lib/runtime/cas-root.mjs";
 import {
   RuntimeNotInstalledError,
@@ -264,50 +263,23 @@ async function importCommand(flags, io) {
   return importImage(opts, io);
 }
 
+/**
+ * Run a plan on the provider the environment names, and hold the run until it
+ * ends (ADR-0071, amended 2026-12-22): the compatibility runtime's host
+ * runtime runs a host launch plan (`runHostRuntimePlan`), and LLO's
+ * execution provider an envelope (`holdLloRun`). Each hears the same
+ * requests to stop: a stop signal, an output it cannot write, and, with
+ * `--stop-on-stdin-eof`, standard input closing.
+ */
 async function run(flags, io) {
+  const held = {
+    ...io,
+    stopOnStdinEof: flags.stopOnStdinEof === true,
+    streams: io.streams ?? [io.stdout ?? process.stdout, io.stderr ?? process.stderr],
+  };
   const socketPath = io.env.CLOISTER_LLO_CONTROL_SOCKET;
-  if (!socketPath) {
-    // The compatibility runtime runs a host launch plan, and stops it when
-    // its stdin closes if asked to (as `cluster up` runs each one).
-    const stop = flags.stopOnStdinEof ? ["--stop-on-stdin-eof"] : [];
-    return (io.runHostRuntime ?? runHostRuntime)(["run", ...stop, flags.plan], { errLog: io.errLog, env: io.env });
-  }
-  if (flags.stopOnStdinEof) {
-    io.errLog(
-      "cloister runtime: --stop-on-stdin-eof is the compatibility runtime's; " +
-        "LLO runs an envelope until it ends, or until `cloister runtime cancel` stops it",
-    );
-    return 2;
-  }
-  try {
-    const started = await (io.runLloEnvelope ?? runLloEnvelope)(socketPath, flags.plan, io);
-    const inspect = io.lloInspect ?? lloInspect;
-    const collect = io.lloCollect ?? lloCollect;
-    const sleep = io.sleep ?? ((ms) => new Promise((done) => setTimeout(done, ms)));
-    const runtimeWaitMs = io.runtimeWaitMs ?? 30_000;
-    const deadline = Date.now() + runtimeWaitMs;
-    let state = started.state;
-    while (!["succeeded", "failed", "cancelled"].includes(state)) {
-      if (Date.now() >= deadline) {
-        throw new Error(`LLO execution did not reach a terminal state before the ${runtimeWaitMs}ms wait limit`);
-      }
-      await sleep(io.runtimePollMs ?? 100);
-      const inspection = await inspect(socketPath, started.runId, 0, io);
-      state = inspection.state;
-    }
-    const collected = await collect(socketPath, started.runId, io);
-    await (io.verifyExecutionReceipt ?? verifyExecutionReceipt)(collected.receipt, {
-      verify: io.verify,
-      allowUnverifiedEvidence: io.allowUnverifiedEvidence,
-      localFixture: io.localFixture,
-      env: io.env,
-    });
-    io.log(JSON.stringify(collected));
-    return 0;
-  } catch (cause) {
-    io.errLog(`cloister runtime run: ${cause.message}`);
-    return 1;
-  }
+  if (!socketPath) return (io.runHostRuntimePlan ?? runHostRuntimePlan)(flags.plan, held);
+  return (io.holdLloRun ?? holdLloRun)(socketPath, flags.plan, held);
 }
 
 async function lifecycle(sub, flags, io) {

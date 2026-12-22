@@ -43,12 +43,19 @@ export class LloClientError extends Error {
  * The line it writes is checked against the pinned artifact before anything
  * connects, so a request the contract does not admit never reaches LLO,
  * however it was built; the reply is checked against the same artifact.
+ *
+ * `deps.signal`, when it is aborted, ends the call at once: the connection is
+ * closed and the call rejects with the signal's reason, whatever LLO has
+ * done with the request.
  */
 export function callLloJson(socketPath, request, deps = {}) {
   const connect = deps.connect ?? createConnection;
   const timeoutMs = deps.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const maxResponseBytes = deps.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
+  /** @type {AbortSignal | undefined} */
+  const signal = deps.signal;
   const operationName = request?.op;
+  if (signal?.aborted) return Promise.reject(signal.reason);
   let line;
   try {
     line = JSON.stringify(request);
@@ -75,8 +82,14 @@ export function callLloJson(socketPath, request, deps = {}) {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
       fn(value);
     };
+    const onAbort = () => {
+      socket?.destroy();
+      finish(reject, signal?.reason);
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
     socket = connect(socketPath);
     socket.setEncoding("utf8");
     socket.on("data", (chunk) => {
@@ -215,5 +228,10 @@ export async function runLloEnvelope(socketPath, envelopePath, deps) {
   // Validate locally first, so a malformed envelope never costs a round trip.
   const start = lloExecutionRequest.start(envelope.spec, envelope.grant);
   requireResourceLimitsRevision(await lloCapabilities(socketPath, deps), socketPath);
+  // A stop asked for before the start starts nothing (`deps.stop`, aborted
+  // with the request as its reason). One asked for once the start is sent
+  // leaves it alone: the run it starts is named in the reply, and can be
+  // cancelled.
+  deps?.stop?.throwIfAborted();
   return callLloJson(socketPath, start, deps);
 }

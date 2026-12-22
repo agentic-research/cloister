@@ -47,7 +47,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 
-import { StopRequested, listenForStop, runInGroup } from "../child-processes.mjs";
+import { StopRequested, listenForStop, runInGroup, stopHeard } from "../child-processes.mjs";
 import { isSha256Digest, parseImageRef } from "../oci-artifact.mjs";
 import { signalStatus } from "../stop-signals.mjs";
 import { readYaml } from "../yaml-text.mjs";
@@ -115,7 +115,7 @@ function said(result) {
  */
 export async function engineExec(bin, args, { stop } = {}) {
   try {
-    const r = await runInGroup(bin, args, { stdout: "capture", stderr: "capture", stop });
+    const r = await runInGroup(bin, args, { spawn: nodeSpawn, stdout: "capture", stderr: "capture", stop });
     return { status: r.status, stdout: r.stdout, stderr: r.stderr, error: r.signal ? new Error(`ended by ${r.signal}`) : null };
   } catch (error) {
     stop?.throwIfAborted();
@@ -555,8 +555,7 @@ export async function composeUp({ root, file, compose, detach, locked = false },
     streams: [out, err],
     onStop: (stop) => {
       first = stop;
-      const cause = /** @type {{code?: string, message?: string} | undefined} */ (stop.cause);
-      const why = cause ? `output cannot be written (${cause.code ?? cause.message})` : String(stop.signal);
+      const why = stopHeard(stop);
       if (phase === "check") {
         errLog(`cloister cluster up: ${why}: stopping; nothing was started`);
         engineStop.abort(stop);

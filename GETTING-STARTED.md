@@ -288,6 +288,7 @@ content-addressed store under `~/.local/state/cloister/` (`cas/` for root
 filesystems, `run/` for per-run state, cleaned after each run). There is no
 separate storage step. `cloister runtime run` waits for the guest: a workload
 that exits non-zero is reported as a run failure (exit 1), not a launch refusal.
+Ctrl-C stops the run and ends `runtime run` with 130.
 
 **What runs today, and what does not yet.** The microVM tier runs a plan whose
 root filesystem is in the store, addressed by `blake3-256:` digest. An OCI

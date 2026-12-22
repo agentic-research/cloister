@@ -245,3 +245,24 @@ is added to them when #602 lands.
   second statement of a fact the rootfs already holds, which could disagree
   with it after a hand edit. Reading it from the manifest the rootfs digest
   names cannot disagree (§2).
+
+## Amendment 2026-12-22 — what `runtime run` carries on the daemon path (`cloister-ca2582`)
+
+`runtime run` on LLO now carries §6's cancellation on a signal, and on the
+death of a supervisor that holds its standard input: a stop signal asks LLO
+to cancel the run, and so does that input closing under
+`runtime run --stop-on-stdin-eof`
+([ADR-0071](0071-who-owns-a-running-workload.md), amended 2026-12-22). Two
+parts of §6 are not carried, and closing each is LLO's:
+
+- **Cancellation when `runtime run` itself dies.** The host runtime stops its
+  run when its standard input closes, so a `runtime run` killed outright
+  stops its compatibility run. An execution/v1 run has no such tie to its
+  caller: one whose `runtime run` is killed outright runs until it ends or
+  reaches its `wallTimeMs`. Closing this needs a run that ends with its
+  caller, such as one held by a connection or by a lease the caller renews.
+- **The wall-clock report.** The host runtime exits 124 for a run stopped at
+  its ceiling. LLO records that run as `failed`: its receipt names no
+  reason, and its failed event carries only a digest of the reason, so
+  `runtime run` reports it as a failure (1), not as a ceiling stop. Telling
+  the two apart needs the reason itself in what LLO returns.

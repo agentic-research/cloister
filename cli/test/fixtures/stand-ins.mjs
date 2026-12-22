@@ -4,10 +4,15 @@
 // starts and stops them. A stand-in's id is a number a real process may have,
 // and a signal sent to a process group by that id reaches that process and
 // its group, so a test that hands stand-ins to code that signals groups holds
-// that code to them (`sendNoSignals`).
+// that code to them (`sendNoSignals`). A test that runs the command itself
+// gives it a real program in place of one it starts by its path
+// (`nodeProgram`).
 
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
+import { chmodSync, writeFileSync } from "node:fs";
+
+import { shellWord } from "../../lib/cluster/k8s-run.mjs";
 
 /**
  * A child process as the code that started it sees one: an id, how it ended,
@@ -53,4 +58,20 @@ export function sendNoSignals(t) {
     return true;
   });
   t.after(() => assert.deepEqual(sent, [], "a stand-in's id reached process.kill"));
+}
+
+/**
+ * Write a program at `path` for a command to start in place of one it finds
+ * by its path (COMPOSE_CMD, CLOISTER_HOST_RUNTIME_BIN): it runs the Node
+ * script `script` with the arguments it is given, as the process the command
+ * started (`exec`), so the id the command knows is the script's.
+ *
+ * @param {string} path
+ * @param {string} script
+ * @returns {string} `path`
+ */
+export function nodeProgram(path, script) {
+  writeFileSync(path, `#!/bin/sh\nexec ${shellWord(process.execPath)} ${shellWord(script)} "$@"\n`);
+  chmodSync(path, 0o755);
+  return path;
 }

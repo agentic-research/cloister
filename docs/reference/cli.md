@@ -427,7 +427,11 @@ With --bundle, imports the image that bundle runs, which cluster.toml decides (A
 cloister runtime run [--stop-on-stdin-eof] <plan>
 ```
 
-Run a compatibility plan or LLO execution envelope
+With CLOISTER_LLO_CONTROL_SOCKET unset, the compatibility runtime runs the plan: cloister starts the host runtime and ends with its status once it has ended (1 for a run failure, 2 for a launch refusal, 124 for a run stopped at its wall-clock ceiling, 128 plus a signal's number for a host runtime that signal ended). SIGINT, SIGTERM, SIGHUP and SIGQUIT are passed to the host runtime, which cancels the run, and any other request to stop as SIGTERM; a second request reports progress, and a third SIGKILLs the host runtime (a krun worker from LLO 0.31 or later exits with it). cloister holds the host runtime's standard input, so the run stops if cloister is killed.
+
+With CLOISTER_LLO_CONTROL_SOCKET set, LLO runs the execution envelope, and cloister waits for the run however long it runs: LLO holds it to the wall-clock ceiling its grant resolves (ADR-0071 §4). A request to stop asks LLO to cancel the run, and so does losing sight of it. Once the run has ended, cloister collects its receipt, verifies it, prints it and releases the run; a run whose receipt was not printed is kept, and the commands that read and release it are named. A third request stops the wait and leaves the run to LLO. Ends with 0 for a run that succeeded and whose receipt was printed and released, and 1 for any other end. If cloister is killed, the run goes on until it ends or reaches its ceiling.
+
+On either provider, a stop ends cloister with 128 plus the signal's number (130 for Ctrl-C, 143 for SIGTERM, and SIGTERM's for standard input closing under --stop-on-stdin-eof), 141 when the reader of its output is gone, and 1 after the third request, whatever the run did then.
 
 | Argument | | |
 |---|---|---|
@@ -435,7 +439,7 @@ Run a compatibility plan or LLO execution envelope
 
 | Flag | | |
 |---|---|---|
-| `--stop-on-stdin-eof` |  | compatibility runtime: stop the run when standard input closes, as `cluster up` runs each plan |
+| `--stop-on-stdin-eof` |  | stop the run when standard input closes, as a SIGTERM does |
 
 ## cloister runtime inspect
 

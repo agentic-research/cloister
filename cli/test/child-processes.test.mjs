@@ -158,9 +158,9 @@ test("endedWithin stops listening for an exit it no longer waits for", async () 
 
 test("runInGroup returns a program's status and the output it was asked for", async () => {
   const both = "process.stdout.write('made'); process.stderr.write('said'); process.exitCode = 3";
-  const ran = await runInGroup(process.execPath, ["-e", both], { stdout: "capture", stderr: "capture" });
+  const ran = await runInGroup(process.execPath, ["-e", both], { spawn, stdout: "capture", stderr: "capture" });
   assert.deepEqual(ran, { status: 3, signal: null, stdout: "made", stderr: "said" });
-  const quiet = await runInGroup(process.execPath, ["-e", "process.stdout.write('dropped')"]);
+  const quiet = await runInGroup(process.execPath, ["-e", "process.stdout.write('dropped')"], { spawn });
   assert.deepEqual(quiet, { status: 0, signal: null, stdout: "", stderr: "" });
 });
 
@@ -170,14 +170,20 @@ test("runInGroup gives a stream's text, as it arrives and whole, to a function i
   const program = "process.stdout.write(Buffer.from([0xe2, 0x82])); setTimeout(() => { process.stdout.write(Buffer.from([0xac])); process.stderr.write('done'); }, 50)";
   const out = [];
   const err = [];
-  const ran = await runInGroup(process.execPath, ["-e", program], { stdout: (text) => out.push(text), stderr: (text) => err.push(text) });
+  const ran = await runInGroup(process.execPath, ["-e", program], { spawn, stdout: (text) => out.push(text), stderr: (text) => err.push(text) });
   assert.deepEqual(ran, { status: 0, signal: null, stdout: "", stderr: "" });
   assert.equal(out.join(""), "\u20ac");
   assert.equal(err.join(""), "done");
 });
 
 test("runInGroup throws what the system says when a program cannot start", async () => {
-  await assert.rejects(runInGroup(join(tmpdir(), "no-such-program-here"), []), { code: "ENOENT" });
+  await assert.rejects(runInGroup(join(tmpdir(), "no-such-program-here"), [], { spawn }), { code: "ENOENT" });
+});
+
+test("runInGroup starts a program only with the function it is given", async () => {
+  // The module that imports node:child_process is the one that starts a
+  // process (lint:runtime-processes): this one is given the function.
+  await assert.rejects(runInGroup(process.execPath, ["-e", ""], {}), TypeError);
 });
 
 test("a stop ends runInGroup's program, with every process of its group, and runInGroup throws the stop", async (t) => {
