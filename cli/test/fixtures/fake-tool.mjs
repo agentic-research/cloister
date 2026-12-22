@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // A stand-in for a program a command runs to its end and waits on: the host
-// runtime's `import-oci` and `provision-cas`, cargo, and the installed
-// command's checks, for the tests of what stops them
+// runtime's `import-oci` and `provision-cas`, pnpm, cargo, the installed
+// command's checks, and a container runtime's pull, for the tests of what
+// stops them
 // (cli/test/runtime/runtime-tool-stops.test.mjs). Real process, real signals,
 // no work. It keeps the default disposition of every signal, as those do, and
 // starts a helper in its own process group, as cargo starts rustc, so a test
@@ -17,7 +18,8 @@
 //                  with that status)
 //   FAKE_ANSWER  what `answer` prints (default "{}")
 //   FAKE_LOG     file; one "<pid> <event>" line per event: "start <argv as
-//                JSON>", and "helper <pid>" once the helper has started.
+//                JSON>", "cwd <the directory it started in>", and
+//                "helper <pid>" once the helper has started.
 //                Required: a tool started without it says so and exits 2.
 
 import { spawn } from "node:child_process";
@@ -34,6 +36,7 @@ const mode = process.env.FAKE_TOOL ?? "answer";
 const exiting = /^exit-(\d+)$/.exec(mode);
 
 event(`start ${JSON.stringify(process.argv.slice(2))}`);
+event(`cwd ${process.cwd()}`);
 if (mode === "answer") {
   process.stdout.write(process.env.FAKE_ANSWER ?? "{}");
 } else if (mode === "hold") {

@@ -2,9 +2,10 @@
 //
 // Run with:  node --test cli/test/runtime/pull-inputs.test.mjs
 //
-// Unit tests for the pure ref-resolution helpers in pull-inputs.mjs
-// (ociPullRef precedence + collectOciRefs lockfile walk). The pull
-// itself shells out to a container runtime and isn't unit-tested here.
+// Tests for the ref-resolution helpers in artifacts-pull.mjs (ociPullRef
+// precedence + collectOciRefs lockfile walk), and for the command, run with a
+// container runtime that records what it is asked to pull.
+// cli/test/runtime/runtime-tool-stops.test.mjs holds what stops a pull.
 
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
@@ -321,5 +322,14 @@ test("--allow-unpinned and --yes visibly downgrade and pull", () => {
       readFileSync(fixture.log, "utf8"),
       "pull ghcr.io/art/tool:1.2.3\n",
     );
+  });
+});
+
+test("a container runtime that cannot start fails each pull, and says why", () => {
+  withPullFixture({ pinned: true }, (fixture) => {
+    const r = runPull(["--yes"], { ...fixture, runtime: resolve(fixture.dir, "no-such-runtime") });
+    assert.equal(r.status, 1, r.stderr);
+    assert.match(r.stderr, /^pull-inputs: could not start \S*no-such-runtime: spawn \S*no-such-runtime ENOENT$/m);
+    assert.match(r.stderr, /1 image\(s\) failed to pull: ghcr\.io\/art\/tool@sha256:abc/);
   });
 });
