@@ -151,4 +151,40 @@ The lease gate is the borderline that proves the rule: the **flow is shared**
   get a table-driven unit test (no workerd needed).
 - **Unblocks:** the config-hygiene work (`cloister-21e42e`/`21f273`) inherits the
   lease-gate empty-value case as *done* here; only non-gate empty-values remain.
-```
+
+## Amendment 2026-12-22 — the body the gate verifies is read up to a bound, before the gate
+
+The lease signs a request's body as it arrived (interlace-spec 0.1.0 §3.2),
+so a route reads the body before the gate verifies it: the MCP edge the call
+it parses, the token endpoint its form, the registry the push it stores. Each
+read the whole body, however long. The registry's cap
+(`DEFAULT_MAX_BLOB_BYTES`, `cloister-667ea6`) was checked after the gate had
+read a copy of the body whole.
+
+A route now reads its body once, before the gate, through one function
+(`boundedBody`, `src/wire/bounded-body.ts`), as the MCP TypeScript SDK's
+transport reads one (`readRequestBody`). A `Content-Length` that declares
+more than the bound is refused before a byte is read, read as RFC 9110 §8.6
+writes the field (`1*DIGIT`); otherwise the bytes are counted as they arrive,
+and once more than the bound have arrived the read stops and the stream is
+cancelled. The gate verifies the bytes read, and the route acts on the same
+bytes. Each bound is one a client already meets:
+
+| Route | Bound | Prior art | A body over it |
+|---|---|---|---|
+| MCP edge (`POST /mcp`) | 4 MiB | the SDK's Streamable HTTP transport, `DEFAULT_MAX_REQUEST_BODY_SIZE` | 413, JSON-RPC `-32000`, `id` null, the SDK's message |
+| Token endpoint (`POST /oauth/token`) | 100 KiB | the SDK's token endpoint parses its form with `express.urlencoded`, whose limit, given none, is body-parser's 102400 bytes | 413, `invalid_request` in RFC 6749 §5.2's shape |
+| OCI registry (each push) | `maxBlobBytes`, 256 MiB unless the route is given another | the cap the registry declared | 413, `SIZE_INVALID` |
+
+A bound is the route's, not the gate's: the gate takes the bytes it is given,
+and what a route receives, and how it answers a body over its bound, is the
+route's, as its refusal's shape is ("Two layers" above). An upload session
+still may not grow past the registry's cap, however small each chunk.
+
+**The vault route waits.** It reads its body the same way, before the lease
+is checked and after its pre-auth rate bucket, and reads no bound.
+credential-isolation/v1 says what the proxy answers for each of its own
+refusals (Shape R: 401, 403, 404, 429; Shape U: 502, 503), and defines
+neither a bound nor an answer for a body over one, so a bound here would give
+the capability an answer it does not have. It waits on the capability
+(threat model §11 row W.12, `cloister-ca2582`).

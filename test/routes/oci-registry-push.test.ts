@@ -765,22 +765,44 @@ describe("OciRegistryRoute — body-size cap (push paths)", () => {
   it("monolithic POST with Content-Length header > cap returns 413 (without buffering)", async () => {
     const route = new OciRegistryRoute({ maxBlobBytes: CAP });
     // Small actual body but Content-Length claims big — the cheap check
-    // rejects on the header alone without paying arrayBuffer().
+    // rejects on the header alone, and the body is never read.
     const tiny = new Uint8Array(10);
     const digest = await sha256Hex(tiny);
+    const request = new Request(`http://x/v2/notme/blobs/uploads/?digest=sha256:${digest}`, {
+      method: "POST",
+      body: tiny,
+      headers: { "content-length": String(CAP + 1) },
+    });
 
-    const res = await route.handle(
-      new Request(`http://x/v2/notme/blobs/uploads/?digest=sha256:${digest}`, {
-        method: "POST",
-        body: tiny,
-        headers: { "content-length": String(CAP + 1) },
-      }),
-      env,
-    );
+    const res = await route.handle(request, env);
 
     expect(res.status).toBe(413);
     const body = await res.json() as { errors: { code: string; message: string }[] };
     expect(body.errors[0].code).toBe("SIZE_INVALID");
+    expect(request.bodyUsed).toBe(false);
+  });
+
+  // A push's body is read once, up to the cap, before the gate: the lease
+  // signs the body, so the gate verifies the bytes the handler read, and a
+  // body over the cap is refused before the gate is asked about it.
+  it("refuses a push over the cap before the gate, on every push verb", async () => {
+    const route = new OciRegistryRoute({ maxBlobBytes: CAP });
+    const e = envWithGate(async () => new Response("no bundle", { status: 503 }));
+    const over = new Uint8Array(CAP + 1).fill(0x61);
+    const digest = `sha256:${"0".repeat(64)}`;
+    const session = "/v2/notme/blobs/uploads/00000000-0000-4000-8000-000000000000";
+    const pushes = [
+      [`/v2/notme/blobs/uploads/?digest=${digest}`, "POST"],
+      [session, "PATCH"],
+      [`${session}?digest=${digest}`, "PUT"],
+      ["/v2/notme/manifests/v0", "PUT"],
+    ] as const;
+    for (const [path, method] of pushes) {
+      const res = await route.handle(mkReq(path, method, { body: over }), e);
+      expect(res.status, `${method} ${path}`).toBe(413);
+      const body = await res.json() as { errors: { code: string }[] };
+      expect(body.errors[0]!.code, `${method} ${path}`).toBe("SIZE_INVALID");
+    }
   });
 
   it("chunked upload PATCH accumulating > cap returns 413", async () => {

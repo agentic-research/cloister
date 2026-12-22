@@ -12,6 +12,7 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import {
+  MAX_TOKEN_REQUEST_BYTES,
   PATH_OIDC_DISCOVERY,
   PATH_JWKS,
   PATH_WEBFINGER,
@@ -621,6 +622,35 @@ describe("WellKnownIdentityBridgeRoute — /oauth/token", () => {
     expect(res.status).toBe(400);
     expect((await res.json() as Record<string, unknown>).error).toBe("unsupported_grant_type");
     expect(asks).toHaveLength(0);
+  });
+
+  // The endpoint reads a form before its lease is checked, so it reads no
+  // more than a bound: the one the MCP TypeScript SDK's token endpoint holds
+  // a form to. A field the endpoint does not read pads the form.
+  const formOf = (length: number) => {
+    const form = "grant_type=client_credentials&scope=read%3A%2A&pad=";
+    return form + "a".repeat(length - form.length);
+  };
+
+  it("refuses a form one byte past the bound as invalid_request, before the gate is asked", async () => {
+    const asks: GateAsk[] = [];
+    const res = await new WellKnownIdentityBridgeRoute(makeManifest(), passingGate(asks))
+      .handle(tokenRequest(formOf(MAX_TOKEN_REQUEST_BYTES + 1)), envWith());
+    expect(res.status).toBe(413);
+    expect(await res.json()).toEqual({
+      error:             "invalid_request",
+      error_description: `request body must not exceed ${MAX_TOKEN_REQUEST_BYTES} bytes`,
+    });
+    expect(asks).toHaveLength(0);
+  });
+
+  it("reads a form of the bound and asks the gate about all of it", async () => {
+    const asks: GateAsk[] = [];
+    const res = await new WellKnownIdentityBridgeRoute(makeManifest(), passingGate(asks))
+      .handle(tokenRequest(formOf(MAX_TOKEN_REQUEST_BYTES)), envWith());
+    await res.arrayBuffer();
+    expect(asks).toHaveLength(1);
+    expect(asks[0]!.body.byteLength).toBe(MAX_TOKEN_REQUEST_BYTES);
   });
 });
 

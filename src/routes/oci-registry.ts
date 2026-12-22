@@ -83,6 +83,7 @@ import type { Env } from "../types.ts";
 import { type Digest, asDigest, isDigest } from "../storage/types.ts";
 import { digestBytes, blake3HexBytes } from "../storage/canonical.ts";
 import { gateAndVerify } from "./lease-middleware.ts";
+import { boundedBody } from "../wire/bounded-body.ts";
 import { logEvent } from "../obs/log.ts";
 import { trustStoreStub } from "../trust-store.ts";
 import { blobStoreStub } from "../blob-store.ts";
@@ -185,7 +186,9 @@ interface UploadSession {
  *
  * Adversarial review of cloister-667ea6 (dos-resilience-auditor)
  * flagged the unbounded `arrayBuffer()` calls on every push verb as
- * a cross-tenant memory-exhaustion vector — the cap closes that.
+ * a cross-tenant memory-exhaustion vector — the cap closes that. A
+ * push's body is read once, before the gate, and no more of it than the
+ * cap (`boundedBody`, ADR-0053, amended 2026-12-22).
  */
 export const DEFAULT_MAX_BLOB_BYTES = 256 * 1024 * 1024;
 
@@ -208,41 +211,30 @@ export class OciRegistryRoute implements EdgeRoute {
   }
 
   /**
-   * Cheap-reject if the client's Content-Length header (if present and
-   * parseable) declares a body larger than the cap. Returns null when
-   * the request is within budget, or a 413 response when it isn't.
-   *
-   * This is the FAST PATH — rejects before `arrayBuffer()` is called,
-   * so the isolate never allocates the over-size body. Callers MUST
-   * still check actual size after buffering (sizeExceedsCap) in case
-   * the client omitted/spoofed Content-Length.
+   * The body of a push, read once and before the gate: the lease verifies
+   * its bytes as they arrived (interlace-spec 0.1.0 §3.2), and the handler
+   * stores those same bytes. No more of it than the cap is read: a
+   * Content-Length that declares more is refused before a byte is read, and
+   * a body that sends more is refused once it has (`boundedBody`), so the
+   * isolate never holds a body over the cap. Returns the bytes, or a 413.
    */
-  private checkContentLengthHeader(request: Request): Response | null {
-    const cl = request.headers.get("content-length");
-    if (cl === null) return null;
-    const declared = Number.parseInt(cl, 10);
-    if (!Number.isFinite(declared) || declared < 0) return null;
-    if (declared > this.maxBlobBytes) {
-      return ociError(
-        413,
-        "SIZE_INVALID",
-        `body of ${declared} bytes exceeds maxBlobBytes=${this.maxBlobBytes}`,
-      );
-    }
-    return null;
+  private async readPush(request: Request): Promise<Uint8Array | Response> {
+    const read = await boundedBody(request, this.maxBlobBytes);
+    if (read.kind === "read") return read.bytes;
+    return ociError(413, "SIZE_INVALID", `body exceeds maxBlobBytes=${this.maxBlobBytes}`);
   }
 
   /**
-   * Post-buffering check — catches clients that omit Content-Length
-   * or send a body larger than declared. Returns null when the size
-   * fits, or a 413 response when it doesn't.
+   * An upload session may not grow past the cap, however small each chunk
+   * that grows it, so a client cannot pace PATCHes to pass it. Returns null
+   * when the session's size fits, or a 413 response when it doesn't.
    */
-  private checkActualSize(actualBytes: number): Response | null {
-    if (actualBytes > this.maxBlobBytes) {
+  private checkSessionSize(sessionBytes: number): Response | null {
+    if (sessionBytes > this.maxBlobBytes) {
       return ociError(
         413,
         "SIZE_INVALID",
-        `body of ${actualBytes} bytes exceeds maxBlobBytes=${this.maxBlobBytes}`,
+        `upload of ${sessionBytes} bytes exceeds maxBlobBytes=${this.maxBlobBytes}`,
       );
     }
     return null;
@@ -462,7 +454,9 @@ export class OciRegistryRoute implements EdgeRoute {
       return ociError(400, "NAME_INVALID", `invalid repository name: ${name}`);
     }
 
-    const authResult = await this.gateWrite(request, env, name);
+    const body = await this.readPush(request);
+    if (body instanceof Response) return body;
+    const authResult = await this.gateWrite(request, env, name, body);
     if (authResult !== null) return authResult;
 
     const url = new URL(request.url);
@@ -475,11 +469,6 @@ export class OciRegistryRoute implements EdgeRoute {
       if (parseSha256Param(claimedDigest) === null) {
         return ociError(400, "DIGEST_INVALID", `digest must be sha256:<64-hex>: ${claimedDigest}`);
       }
-      const clReject = this.checkContentLengthHeader(request);
-      if (clReject !== null) return clReject;
-      const body = new Uint8Array(await request.arrayBuffer());
-      const sizeReject = this.checkActualSize(body.byteLength);
-      if (sizeReject !== null) return sizeReject;
       const verified = await verifyClaimedDigest(body, claimedDigest);
       if (!verified.ok) {
         return ociError(
@@ -502,19 +491,13 @@ export class OciRegistryRoute implements EdgeRoute {
     // Otherwise: open a session. Per the spec, the body MAY contain initial
     // bytes (rare in practice — most clients send an empty POST, then one
     // or more PATCHes). We accept either.
-    const clReject = this.checkContentLengthHeader(request);
-    if (clReject !== null) return clReject;
     const uuid = newUploadId();
-    const seed = await request.arrayBuffer();
-    const seedBytes = new Uint8Array(seed);
-    const sizeReject = this.checkActualSize(seedBytes.byteLength);
-    if (sizeReject !== null) return sizeReject;
     this.uploads.set(uuid, {
       name,
-      chunks: seedBytes.byteLength > 0 ? [seedBytes] : [],
-      size:   seedBytes.byteLength,
+      chunks: body.byteLength > 0 ? [body] : [],
+      size:   body.byteLength,
     });
-    return uploadAcceptedResponse(name, uuid, seedBytes.byteLength);
+    return uploadAcceptedResponse(name, uuid, body.byteLength);
   }
 
   /**
@@ -535,20 +518,18 @@ export class OciRegistryRoute implements EdgeRoute {
       return ociError(400, "NAME_INVALID", `invalid repository name: ${name}`);
     }
 
-    const authResult = await this.gateWrite(request, env, name);
+    const chunk = await this.readPush(request);
+    if (chunk instanceof Response) return chunk;
+    const authResult = await this.gateWrite(request, env, name, chunk);
     if (authResult !== null) return authResult;
 
     const sess = this.uploads.get(uuid);
     if (sess === undefined || sess.name !== name) {
       return ociError(404, "BLOB_UPLOAD_UNKNOWN", `upload not found: ${uuid}`);
     }
-    const clReject = this.checkContentLengthHeader(request);
-    if (clReject !== null) return clReject;
-    const chunk = new Uint8Array(await request.arrayBuffer());
     // Cumulative size check: this chunk PLUS already-accumulated session
-    // bytes must fit under the cap. Catches clients that pace small
-    // PATCHes to grow the session past the cap incrementally.
-    const sizeReject = this.checkActualSize(sess.size + chunk.byteLength);
+    // bytes must fit under the cap.
+    const sizeReject = this.checkSessionSize(sess.size + chunk.byteLength);
     if (sizeReject !== null) return sizeReject;
     if (chunk.byteLength > 0) {
       sess.chunks.push(chunk);
@@ -573,7 +554,9 @@ export class OciRegistryRoute implements EdgeRoute {
       return ociError(400, "NAME_INVALID", `invalid repository name: ${name}`);
     }
 
-    const authResult = await this.gateWrite(request, env, name);
+    const trailing = await this.readPush(request);
+    if (trailing instanceof Response) return trailing;
+    const authResult = await this.gateWrite(request, env, name, trailing);
     if (authResult !== null) return authResult;
 
     const sess = this.uploads.get(uuid);
@@ -592,12 +575,9 @@ export class OciRegistryRoute implements EdgeRoute {
 
     // Append any trailing body — some clients (older docker) ship the
     // final chunk on the PUT itself rather than via a separate PATCH.
-    const clReject = this.checkContentLengthHeader(request);
-    if (clReject !== null) return clReject;
-    const trailing = new Uint8Array(await request.arrayBuffer());
     // Cumulative session bytes (previously accumulated + this trailing)
     // must fit under the cap.
-    const sizeReject = this.checkActualSize(sess.size + trailing.byteLength);
+    const sizeReject = this.checkSessionSize(sess.size + trailing.byteLength);
     if (sizeReject !== null) return sizeReject;
     if (trailing.byteLength > 0) {
       sess.chunks.push(trailing);
@@ -649,14 +629,11 @@ export class OciRegistryRoute implements EdgeRoute {
       return ociError(400, "NAME_INVALID", `invalid repository name: ${name}`);
     }
 
-    const authResult = await this.gateWrite(request, env, name);
+    const body = await this.readPush(request);
+    if (body instanceof Response) return body;
+    const authResult = await this.gateWrite(request, env, name, body);
     if (authResult !== null) return authResult;
 
-    const clReject = this.checkContentLengthHeader(request);
-    if (clReject !== null) return clReject;
-    const body = new Uint8Array(await request.arrayBuffer());
-    const sizeReject = this.checkActualSize(body.byteLength);
-    if (sizeReject !== null) return sizeReject;
     if (body.byteLength === 0) {
       return ociError(400, "MANIFEST_INVALID", "empty manifest body");
     }
@@ -731,14 +708,13 @@ export class OciRegistryRoute implements EdgeRoute {
     request: Request,
     env:     Env,
     name:    string,
+    body:    Uint8Array,
   ): Promise<Response | null> {
     // ADR-0053 (cloister-220c9d): one flow owns gate → verify → verdict. The
-    // gate reads a CLONE of the body: the signature covers the bytes the
-    // client sent, as they arrived (interlace-spec 0.1.0 §3.2), and a clone's
-    // bytes are the original's, which the handler reads after the gate and
-    // stores.
+    // gate verifies the bytes the handler read before it (`readPush`): the
+    // signature covers the body as it arrived (interlace-spec 0.1.0 §3.2),
+    // and the handler stores those same bytes.
     const nowMs = Date.now();
-    const body = new Uint8Array(await request.clone().arrayBuffer());
     const verdict = await gateAndVerify(env, nowMs, {
       req:    request,
       body,

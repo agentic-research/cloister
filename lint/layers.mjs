@@ -262,6 +262,7 @@ export const LAYERS = Object.freeze({
   "src/wire/tool-call.ts": "feature/mcp-gateway",
   "src/wire/tool-result.ts": "feature/mcp-gateway",
   "src/wire/body-text.ts": "feature/mcp-gateway",
+  "src/wire/bounded-body.ts": "feature/mcp-gateway",
   "src/tool-schemas/": "feature/mcp-gateway",
   "src/manifest/spec.ts": "feature/mcp-gateway",
   "src/cors.ts": "feature/mcp-gateway",
