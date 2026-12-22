@@ -40,6 +40,8 @@ import {
   type ReceiptCommitment,
 } from "../wire/receipts.ts";
 import { base64Decode } from "../wire/base64.ts";
+import { canonicalDecimalValue } from "../wire/decimal.ts";
+import { hexDecode } from "../wire/hex.ts";
 import {
   type DelegatedReceiptSigner,
   delegatedReceiptSignerFrom,
@@ -171,9 +173,25 @@ export async function buildEmissionContext(args: {
 }
 
 /**
+ * A receipt setting that is set and is not a value of its format. Its message
+ * names the binding and never the value, which for `RECEIPT_SIGNING_KEY` is a
+ * private key. The MCP edge catches it where it catches every failure to
+ * attach a receipt and logs it, so the response carries no receipt and the
+ * log says which setting stopped it. A malformed value had been read as unset,
+ * or as another value, which left a response with no receipt, or with a
+ * fingerprint or epoch the operator did not write, and nothing said why
+ * (cloister-21e42e).
+ */
+export class ReceiptConfigError extends Error {
+  override readonly name = "ReceiptConfigError";
+}
+
+/**
  * Resolve the receipt signer from env bindings. Returns null when no
  * signing material is configured — Phase 1 deployments (§8.2) run
- * without receipt emission.
+ * without receipt emission. Throws `ReceiptConfigError` when the key is set
+ * and is not the base64 of an Ed25519 keypair: 64 bytes, a seed and then that
+ * seed's public key.
  *
  * This is the LOCAL/Phase-1 path only. Production delegates to notme's
  * `ReceiptSigner` RPC entrypoint via `NOTME_RECEIPTS` — see
@@ -184,7 +202,7 @@ export async function buildEmissionContext(args: {
  */
 export async function loadReceiptSigner(env: CoreEnv): Promise<ReceiptSigner | null> {
   const raw = env.RECEIPT_SIGNING_KEY;
-  if (!raw || raw.length === 0) {
+  if (!raw) {
     // cloister-21e42e: an empty RECEIPT_SIGNING_KEY disables receipt emission —
     // the §8.2 Phase-1 posture, and intended. But "empty value silently means
     // off" is exactly this audit's target: §13.2 "silence is evidence" breaks if
@@ -198,41 +216,58 @@ export async function loadReceiptSigner(env: CoreEnv): Promise<ReceiptSigner | n
     }
     return null;
   }
+  let keypair: Uint8Array;
   try {
-    const kp = base64Decode(raw);
-    if (kp.length !== 64) {
-      // Wrong shape — treat as misconfigured (don't crash the deploy;
-      // log via thrown-then-caught in the receipt-emitter wrap).
-      return null;
-    }
-    return await makeReceiptSignerFromKeypair(kp);
-  } catch {
-    // lint-allow-silent: misconfigured signer — surfaced by the receipt-emitter wrap (see above)
-    return null;
+    keypair = base64Decode(raw);
+  } catch (error) {
+    throw new ReceiptConfigError("RECEIPT_SIGNING_KEY is set but is not base64", { cause: error });
+  }
+  try {
+    return await makeReceiptSignerFromKeypair(keypair);
+  } catch (error) {
+    throw new ReceiptConfigError(
+      "RECEIPT_SIGNING_KEY is set but is not an Ed25519 keypair: 64 bytes, a seed and then that seed's public key",
+      { cause: error },
+    );
   }
 }
 
 /**
- * Derive the actor fingerprint. Priority:
- *   1. env.RECEIPT_ACTOR_FP (hex, 64 chars) — operator pin
- *   2. SHA-256(pubkey)                       — derived from signer
+ * The actor fingerprint a receipt commits to (RECEIPTS.md §2.1, `actor_fp`):
+ * the one `RECEIPT_ACTOR_FP` pins, 64 hex digits in either case, or, when it
+ * is unset, SHA-256 of the signer's public key. Throws `ReceiptConfigError`
+ * when it is set and is not 64 hex digits.
  */
 async function resolveActorFingerprint(env: CoreEnv, pubkey: Uint8Array): Promise<Uint8Array> {
-  if (env.RECEIPT_ACTOR_FP && /^[0-9a-fA-F]{64}$/.test(env.RECEIPT_ACTOR_FP)) {
-    const out = new Uint8Array(32);
-    for (let i = 0; i < 32; i++) {
-      out[i] = parseInt(env.RECEIPT_ACTOR_FP.substring(i * 2, i * 2 + 2), 16);
-    }
-    return out;
+  const pinned = env.RECEIPT_ACTOR_FP;
+  if (!pinned) return sha256(pubkey);
+  if (pinned.length !== 64) {
+    throw new ReceiptConfigError(
+      `RECEIPT_ACTOR_FP is set but is ${pinned.length} characters long, where a fingerprint is 64 hex digits`,
+    );
   }
-  return sha256(pubkey);
+  try {
+    return hexDecode(pinned);
+  } catch (error) {
+    throw new ReceiptConfigError("RECEIPT_ACTOR_FP is set but is not 64 hex digits", { cause: error });
+  }
 }
 
+/**
+ * The key epoch a receipt commits to (RECEIPTS.md §2.1, `epoch`, a uint):
+ * `RECEIPT_EPOCH` read as the decimal digits of a whole number, or 1 when it
+ * is unset. Throws `ReceiptConfigError` when it is set and is written any
+ * other way: a sign, a point, an exponent, a leading zero, a space, other
+ * text, or a number past `Number.MAX_SAFE_INTEGER`.
+ */
 function resolveEpoch(env: CoreEnv): number {
-  if (!env.RECEIPT_EPOCH) return 1;
-  const n = Number.parseInt(env.RECEIPT_EPOCH, 10);
-  if (!Number.isFinite(n) || n < 0) return 1;
-  return n;
+  const text = env.RECEIPT_EPOCH;
+  if (!text) return 1;
+  const epoch = canonicalDecimalValue(text);
+  if (epoch === null) {
+    throw new ReceiptConfigError("RECEIPT_EPOCH is set but is not a whole number written in decimal digits");
+  }
+  return epoch;
 }
 
 // ── Per-request emission ──────────────────────────────────────────────────

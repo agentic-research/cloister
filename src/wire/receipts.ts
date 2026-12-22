@@ -566,10 +566,16 @@ export interface ReceiptSigner {
 }
 
 /**
- * Build a `ReceiptSigner` from a raw seed (32 bytes) — the same source
- * format notme stores and Signet uses for ephemeral key material. The
- * matching public key is derived locally (Web Crypto can't do
- * Ed25519 seed→pub directly, so we use the pkcs8 raw-import path).
+ * Build a `ReceiptSigner` from a 64-byte keypair: a raw 32-byte Ed25519 seed,
+ * the same source format notme stores and Signet uses for ephemeral key
+ * material, and then that seed's 32-byte public key. Throws when the keypair
+ * is another length, or when its second half is not its seed's public key: a
+ * signer would then commit receipts to the fingerprint of a key that did not
+ * sign them, and no verifier would accept one.
+ *
+ * Web Crypto reads the seed as a PKCS#8 key and writes that key's public key
+ * as the `x` of its JWK (RFC 8037 §2), which the second half is compared
+ * with. The key that signs is imported again, not extractable.
  *
  * Use case: tests + local dev where the master keypair is provided as a
  * 64-byte (seed||pub) blob in the `RECEIPT_SIGNING_KEY` env binding.
@@ -598,6 +604,14 @@ export async function makeReceiptSignerFromKeypair(keypair64: Uint8Array): Promi
     0x04, 0x22, 0x04, 0x20,
     ...seed,
   ]);
+
+  const derivation = await crypto.subtle.importKey("pkcs8", pkcs8 as BufferSource, { name: "Ed25519" }, true, ["sign"]);
+  const { x } = (await crypto.subtle.exportKey("jwk", derivation)) as JsonWebKey;
+  if (x === undefined) throw new Error("Web Crypto wrote the seed's key with no public key (RFC 8037 §2 writes it as x)");
+  const derived = base64UrlDecode(x);
+  if (derived.length !== pubkey.length || derived.some((byte, i) => byte !== pubkey[i])) {
+    throw new Error("receipt signing keypair's second half is not its seed's public key");
+  }
 
   const cryptoKey = await crypto.subtle.importKey(
     "pkcs8",

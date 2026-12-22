@@ -1,7 +1,7 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { env, runInDurableObject } from "cloudflare:test";
 import { originsDigest } from "../../src/wire/origin.ts";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { McpEdgeRoute } from "../../src/routes/mcp.ts";
 import type { Env, McpTool } from "../../src/types.ts";
 import { valueResult, type ToolBackend } from "../../src/backends.ts";
@@ -156,8 +156,9 @@ describe("integration: receipt emission on POST /mcp", () => {
   });
 
   // workerd binds null to a value the gateway's host declares and its process
-  // lacks (ADR-0090 §5). Each binding reads it as unset.
-  it("does NOT emit a receipt when RECEIPT_SIGNING_KEY is null, as when it is unset (ADR-0090 §5)", async () => {
+  // lacks (ADR-0090 §5). Each binding reads it as unset, and so it reads the
+  // empty text, which wrangler.toml's [vars] declares.
+  it("does NOT emit a receipt when RECEIPT_SIGNING_KEY is null or empty, as when it is unset, and logs no failure (ADR-0090 §5)", async () => {
     const { privateKey: rootKey, publicKeyB64 } = await makeRootKey();
     const bundle = await makeBundleResponder(rootKey);
     const responder = async (req: Request) => {
@@ -166,20 +167,35 @@ describe("integration: receipt emission on POST /mcp", () => {
       }
       return new Response("not found", { status: 404 });
     };
-    const testEnv = envWith({ INTERLACE_ROOT_PUBKEY: publicKeyB64, RECEIPT_SIGNING_KEY: null }, responder);
-    const route = new McpEdgeRoute([NOOP_BACKEND]);
-    const { request } = await signedMcpRequest({
-      method: "tools/call",
-      params: { name: "bead_create", arguments: { repo: "/repos/foo" } },
-      url: "https://example.com/mcp",
-      tsMs: Date.now(),
-    });
-    const resp = await route.handle(request, testEnv);
-    expect(resp.status).toBe(200);
-    expect(resp.headers.get(INTERLACE_RECEIPT_HEADER)).toBeNull();
+    for (const value of [null, ""]) {
+      const testEnv = envWith({ INTERLACE_ROOT_PUBKEY: publicKeyB64, RECEIPT_SIGNING_KEY: value }, responder);
+      const route = new McpEdgeRoute([NOOP_BACKEND]);
+      const { request } = await signedMcpRequest({
+        method: "tools/call",
+        params: { name: "bead_create", arguments: { repo: "/repos/foo" } },
+        url: "https://example.com/mcp",
+        tsMs: Date.now(),
+      });
+      // Restoring a spy clears its calls, so they are read before it is restored.
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      let resp: Response;
+      let lines: string[];
+      try {
+        resp = await route.handle(request, testEnv);
+      } finally {
+        lines = warn.mock.calls.map(([line]) => String(line));
+        warn.mockRestore();
+      }
+      expect(resp.status, String(value)).toBe(200);
+      expect(resp.headers.get(INTERLACE_RECEIPT_HEADER), String(value)).toBeNull();
+      const failures = lines
+        .map((line) => JSON.parse(line) as { target: string; op: string })
+        .filter((event) => event.target === "mcp_edge" && event.op === "attach_receipt");
+      expect(failures, String(value)).toEqual([]);
+    }
   });
 
-  it("commits epoch 1 when RECEIPT_EPOCH is null, as when it is unset (ADR-0090 §5)", async () => {
+  it("commits the epoch RECEIPT_EPOCH writes, and epoch 1 when it is unset, empty or null (ADR-0090 §5)", async () => {
     const { privateKey: rootKey, publicKeyB64 } = await makeRootKey();
     const bundle = await makeBundleResponder(rootKey);
     const responder = async (req: Request) => {
@@ -188,27 +204,38 @@ describe("integration: receipt emission on POST /mcp", () => {
       }
       return new Response("not found", { status: 404 });
     };
-    const testEnv = envWith({
-      INTERLACE_ROOT_PUBKEY: publicKeyB64,
-      RECEIPT_SIGNING_KEY:   KEYPAIR_B64STD,
-      RECEIPT_EPOCH:         null,
-    }, responder);
-    const route = new McpEdgeRoute([NOOP_BACKEND]);
-    const { request } = await signedMcpRequest({
-      method: "tools/call",
-      params: { name: "bead_create", arguments: { repo: "/repos/foo" } },
-      url: "https://example.com/mcp",
-      tsMs: Date.now(),
-    });
-    const resp = await route.handle(request, testEnv);
-    expect(resp.status).toBe(200);
-    const decoded = decodeReceiptHeader(resp.headers.get(INTERLACE_RECEIPT_HEADER)!);
-    expect(decoded.ok).toBe(true);
-    if (!decoded.ok) return;
-    expect(decoded.value.commitment.epoch).toBe(1);
+    const cases: Array<[string | null | undefined, number]> = [
+      ["0", 0],
+      ["7", 7],
+      [String(Number.MAX_SAFE_INTEGER), Number.MAX_SAFE_INTEGER],
+      [undefined, 1],
+      ["", 1],
+      [null, 1],
+    ];
+    for (const [value, expected] of cases) {
+      const testEnv = envWith({
+        INTERLACE_ROOT_PUBKEY: publicKeyB64,
+        RECEIPT_SIGNING_KEY:   KEYPAIR_B64STD,
+        RECEIPT_EPOCH:         value,
+      }, responder);
+      if (value === undefined) delete testEnv.RECEIPT_EPOCH;
+      const route = new McpEdgeRoute([NOOP_BACKEND]);
+      const { request } = await signedMcpRequest({
+        method: "tools/call",
+        params: { name: "bead_create", arguments: { repo: "/repos/foo" } },
+        url: "https://example.com/mcp",
+        tsMs: Date.now(),
+      });
+      const resp = await route.handle(request, testEnv);
+      expect(resp.status, String(value)).toBe(200);
+      const decoded = decodeReceiptHeader(resp.headers.get(INTERLACE_RECEIPT_HEADER)!);
+      expect(decoded.ok, String(value)).toBe(true);
+      if (!decoded.ok) return;
+      expect(decoded.value.commitment.epoch, String(value)).toBe(expected);
+    }
   });
 
-  it("carries the fingerprint RECEIPT_ACTOR_FP pins, and the signer's derived one when it is unset, empty, null (ADR-0090 §5) or not 64 hex digits", async () => {
+  it("carries the fingerprint RECEIPT_ACTOR_FP pins, and the signer's derived one when it is unset, empty or null (ADR-0090 §5)", async () => {
     const { privateKey: rootKey, publicKeyB64 } = await makeRootKey();
     const bundle = await makeBundleResponder(rootKey);
     const responder = async (req: Request) => {
@@ -224,8 +251,6 @@ describe("integration: receipt emission on POST /mcp", () => {
       [undefined, derived],
       ["", derived],
       [null, derived],
-      ["ab".repeat(31), derived],
-      ["zz".repeat(32), derived],
     ];
     for (const [value, expected] of cases) {
       const testEnv = envWith({
@@ -247,6 +272,79 @@ describe("integration: receipt emission on POST /mcp", () => {
       expect(decoded.ok, String(value)).toBe(true);
       if (!decoded.ok) return;
       expect(Array.from(decoded.value.commitment.actorFp), String(value)).toEqual(expected);
+    }
+  });
+
+  it("attaches no receipt when a receipt setting is set and malformed, and logs which setting, never its value", async () => {
+    const { privateKey: rootKey, publicKeyB64 } = await makeRootKey();
+    const bundle = await makeBundleResponder(rootKey);
+    const responder = async (req: Request) => {
+      if (new URL(req.url).pathname === "/internal/ca-bundle") {
+        return new Response(JSON.stringify(bundle), { status: 200 });
+      }
+      return new Response("not found", { status: 404 });
+    };
+    const base64Of = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
+    const seedTwice = new Uint8Array(64);
+    seedTwice.set(SEED, 0);
+    seedTwice.set(SEED, 32);
+    const notBase64 = "RECEIPT_SIGNING_KEY is set but is not base64";
+    const notKeypair = "RECEIPT_SIGNING_KEY is set but is not an Ed25519 keypair";
+    const notEpoch = "RECEIPT_EPOCH is set but is not a whole number written in decimal digits";
+    const cases: Array<[keyof Env & `RECEIPT_${string}`, string, string]> = [
+      ["RECEIPT_SIGNING_KEY", "*not-base64*", notBase64],
+      ["RECEIPT_SIGNING_KEY", base64Of(KEYPAIR.slice(0, 63)), notKeypair],
+      ["RECEIPT_SIGNING_KEY", base64Of(new Uint8Array([...KEYPAIR, 0])), notKeypair],
+      ["RECEIPT_SIGNING_KEY", base64Of(SEED), notKeypair],
+      ["RECEIPT_SIGNING_KEY", base64Of(seedTwice), notKeypair],
+      ["RECEIPT_ACTOR_FP", "ab".repeat(31), "RECEIPT_ACTOR_FP is set but is 62 characters long"],
+      ["RECEIPT_ACTOR_FP", `sha256:${"ab".repeat(32)}`, "RECEIPT_ACTOR_FP is set but is 71 characters long"],
+      ["RECEIPT_ACTOR_FP", "zz".repeat(32), "RECEIPT_ACTOR_FP is set but is not 64 hex digits"],
+      ["RECEIPT_EPOCH", "-1", notEpoch],
+      ["RECEIPT_EPOCH", "+1", notEpoch],
+      ["RECEIPT_EPOCH", "01", notEpoch],
+      ["RECEIPT_EPOCH", "1.0", notEpoch],
+      ["RECEIPT_EPOCH", "1e3", notEpoch],
+      ["RECEIPT_EPOCH", " 1", notEpoch],
+      ["RECEIPT_EPOCH", "0x10", notEpoch],
+      ["RECEIPT_EPOCH", "1x", notEpoch],
+      ["RECEIPT_EPOCH", String(Number.MAX_SAFE_INTEGER + 1), notEpoch],
+    ];
+    for (const [name, value, message] of cases) {
+      const testEnv = envWith({
+        INTERLACE_ROOT_PUBKEY: publicKeyB64,
+        RECEIPT_SIGNING_KEY:   KEYPAIR_B64STD,
+        [name]:                value,
+      }, responder);
+      const route = new McpEdgeRoute([NOOP_BACKEND]);
+      const { request } = await signedMcpRequest({
+        method: "tools/call",
+        params: { name: "bead_create", arguments: { repo: "/repos/foo" } },
+        url: "https://example.com/mcp",
+        tsMs: Date.now(),
+      });
+      // Restoring a spy clears its calls, so they are read before it is restored.
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      let resp: Response;
+      let lines: string[];
+      try {
+        resp = await route.handle(request, testEnv);
+      } finally {
+        lines = warn.mock.calls.map(([line]) => String(line));
+        warn.mockRestore();
+      }
+      expect(resp.status, `${name}=${value}`).toBe(200);
+      expect(resp.headers.get(INTERLACE_RECEIPT_HEADER), `${name}=${value}`).toBeNull();
+      const failures = lines
+        .map((line) => JSON.parse(line) as { target: string; op: string; outcome: string; err?: { type: string; message: string } })
+        .filter((event) => event.target === "mcp_edge" && event.op === "attach_receipt" && event.outcome === "failed");
+      expect(failures, `${name}=${value}`).toHaveLength(1);
+      expect(failures[0]!.err?.type, `${name}=${value}`).toBe("ReceiptConfigError");
+      expect(failures[0]!.err?.message, `${name}=${value}`).toContain(message);
+      for (const line of lines) {
+        expect(line.includes(value), `${name}=${value}`).toBe(false);
+        expect(line.includes(KEYPAIR_B64STD), `${name}=${value}`).toBe(false);
+      }
     }
   });
 

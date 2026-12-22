@@ -411,7 +411,12 @@ This repository declares two services, `anthropic` and `openai`.
 **Receipts.** A successful response to a leased call carries an
 `Interlace-Receipt` header: a signature over the request and the response, made
 with `RECEIPT_SIGNING_KEY` or by notme's receipt signer. With neither
-configured, no receipt is written, and the gateway logs that once.
+configured, no receipt is written, and the gateway logs that once. A receipt
+setting that is set and malformed writes no receipt either, and the gateway
+logs its name, never its value, on each response: a key that is not a 64-byte
+Ed25519 keypair (a seed, then that seed's public key), a `RECEIPT_ACTOR_FP`
+that is not 64 hex digits, or a `RECEIPT_EPOCH` that is not a whole number in
+decimal digits.
 
 The same code runs on Cloudflare Workers (`wrangler.toml`) and under
 `workerd` (`gateway/config.capnp`), and `lint:binding-parity` holds the two to
