@@ -25,7 +25,7 @@ v1 reference impls; alternatives accrete.
 | k8s analog | Cloister capability | Today's v1 reference impl | Where it lives now | ADR / spec |
 |---|---|---|---|---|
 | **CRI** (container runtime) | `cloister/compute-substrate/v1` | workerd (default) | `config.capnp` + `wrangler.toml` | ADR-0001, ADR-0009 |
-| **CNI** (network) | `cloister/wire-transport/v1` | UDS / serviceBinding / leyline-net / httpForward (the existing `Backend.kind` discriminated union) | `manifest/cloister.capnp` `Backend.kind` | ADR-0002, ADR-0005 |
+| **CNI** (network) | `cloister/wire-transport/v1` | UDS / serviceBinding / leyline-net / mcpProxy (the existing `Backend.kind` discriminated union) | `manifest/cloister.capnp` `Backend.kind` | ADR-0002, ADR-0005 |
 | **CSI** (storage) | `cloister/persistent-storage/v1` | Durable Objects (BeadStore / TrustStore / BlobStore — one DO per logical store) | `config.capnp` (do-storage service) | ADR-0003, ADR-0012, ADR-0023 |
 | **OIDC providers** (identity) | `cloister/identity-provider/v1` | notme (Interlace cert minting, master CA, lease pipeline) | external workerd process, service-binding to cloister-router | ADR-0007, ADR-0018, ADR-0019 |
 | **AdmissionWebhook** (policy gate) | `cloister/lease-policy/v1` | Interlace lease middleware (clock skew + cert chain + nonce ledger + scope match + Web Crypto sig) | `src/routes/lease-middleware.ts` | ADR-0007 |

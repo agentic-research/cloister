@@ -813,7 +813,7 @@ export class McpEdgeRoute implements EdgeRoute {
       }
     }
 
-    // Pass the calling peer's fingerprint so HttpForward backends can
+    // Pass the calling peer's fingerprint so mcpProxy backends can
     // answer upstream `roots/list` reverse-RPCs from the per-peer cache
     // (cloister-65a30f). Anonymous-mode tests get the sentinel key.
     const peerFp = lease?.peerFp ?? ANONYMOUS_PEER;

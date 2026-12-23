@@ -196,7 +196,7 @@ export type RouteKind =
    * The route's `path` is a sentinel marker — actual matching happens
    * inside the handler. The server catalog is synthesized from the
    * manifest's mcp routes (one server.json per externally-shaped
-   * backend; httpForward + leylineNet today). Read-only in this phase.
+   * backend; mcpProxy + leylineNet today). Read-only in this phase.
    *
    * See `src/routes/well-known-mcp-registry.ts`.
    */
@@ -304,8 +304,9 @@ export type BackendKind =
    *
    * Note: the capnp schema retains the `httpForward @3` ordinal as
    * permanently reserved (capnp evolution rule — ordinals never reused).
-   * The TS BackendKind no longer accepts that variant; manifests
-   * declaring `httpForward = (...)` fail to compile against generated TS.
+   * The TS BackendKind leaves that variant out, and a declaration that
+   * uses it is refused when it is read (`parseGatewayDeclaration`,
+   * src/manifest/declaration.ts).
    */
   | { mcpProxy:       HttpForwardBackend }
   | { serviceBinding: ServiceBindingBackend }

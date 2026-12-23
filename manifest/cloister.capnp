@@ -298,7 +298,7 @@ struct Route {
     #   - `GET /.well-known/mcp-registry/v0.1/servers/{name}` (detail)
     #
     # The server catalog is synthesized from the manifest's mcp routes —
-    # one server.json per externally-shaped backend (httpForward and
+    # one server.json per externally-shaped backend (mcpProxy and
     # leylineNet today; DO-backed BeadStore is intra-cluster, omitted).
     # Read-only in this phase; write endpoints (`/publish`) are deferred.
     # See ADR-0016 + docs/integration/mcp-client.md §"Registry discovery".
@@ -477,8 +477,9 @@ struct Backend {
     # the MCP Specification's Lifecycle and Security Best Practices
     # documents — see ADR-0015 for the rationale.
     #
-    # New manifests should use this variant. The `httpForward` field
-    # at ordinal @3 stays for one release as a deprecation alias.
+    # It is the one variant of this shape a declaration may use: the
+    # `httpForward` field at ordinal @3 only holds its ordinal, and a
+    # declaration that uses it is refused when it is read (see its comment).
     mcpProxy       @7 :HttpForwardBackend;
   }
 }
