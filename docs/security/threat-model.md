@@ -1065,10 +1065,12 @@ body, one request is ROUTED as one method and SCOPE-CHECKED as another.
 3. Absence is tolerated. The headers are a client obligation; rejecting
    their absence buys no trust because the body is signed either way,
    and would break legacy clients for nothing.
-4. Outbound, the proxy leg derives `Mcp-Method`/`Mcp-Name` FROM the body
-   at the single choke point that sends it (`postJson`,
-   src/manifest/backends/mcp-proxy.ts). Cloister must never be the lying
-   intermediary its own edge rejects.
+4. Outbound, cloister derives `Mcp-Method`/`Mcp-Name` FROM the body at
+   the single choke point that writes each request and notification it
+   sends an MCP upstream (`messageInit`, src/mcp-client.ts), which the
+   proxy leg and every `tools/call` with no session (`upstreamToolCall`)
+   send through. Cloister must never be the lying intermediary its own
+   edge rejects.
 
 The alternative — signing the headers into the canonical bytes — was
 considered and rejected: it changes the wire format at the notme seam

@@ -5,8 +5,9 @@
 // cloister composes (`valueResult`), and the check every result passes before
 // the edge writes it (`writtenToolResult`). And an upstream's refusal of a
 // call, as the edge passes it on: its body, read to a bound
-// (`upstreamBodyText`), and its JSON-RPC error (`upstreamRpcRefusal`). And the
-// call every backend that speaks MCP's tools/call makes (`upstreamToolCall`).
+// (`upstreamBodyText`), and its JSON-RPC error (`upstreamRpcRefusal`). The
+// call every backend that speaks MCP's tools/call makes is held in
+// test/mcp-client.test.ts.
 
 import { describe, it, expect } from "vitest";
 import {
@@ -23,11 +24,9 @@ import {
   upstreamBodyText,
   upstreamHttpRefusal,
   upstreamRpcRefusal,
-  upstreamToolCall,
   upstreamToolResult,
   valueResult,
   writtenToolResult,
-  type RequestTarget,
 } from "../src/backends.ts";
 import mcpSchema from "../src/generated/mcp/protocol.2026-07-28.json";
 
@@ -428,63 +427,3 @@ describe("upstreamRpcRefusal", () => {
   });
 });
 
-describe("upstreamToolCall", () => {
-  /** A target that answers every request with `answer`, and records each request it is sent. */
-  function answering(answer: () => Response | Promise<Response>): { target: RequestTarget; sent: Request[] } {
-    const sent: Request[] = [];
-    return { sent, target: { async fetch(request) { sent.push(request); return answer(); } } };
-  }
-  const json = (value: unknown, status = 200) =>
-    new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
-
-  async function refusal(target: RequestTarget): Promise<JsonRpcInvocationError> {
-    try {
-      await upstreamToolCall("up", target, "https://up.invalid/mcp", "t", {});
-    } catch (error) {
-      if (error instanceof JsonRpcInvocationError) return error;
-      throw error;
-    }
-    throw new Error("the call was not refused");
-  }
-
-  it("sends MCP's tools/call, naming the tool and its arguments, and forwards the result whole", async () => {
-    const result = { content: EVERY_BLOCK, structuredContent: { n: 1 }, isError: true };
-    const { target, sent } = answering(() => json({ jsonrpc: "2.0", id: 0, result }));
-    expect(await upstreamToolCall("up", target, "https://up.invalid/mcp", "t", { a: [1, "b"] })).toEqual(result);
-    expect(sent).toHaveLength(1);
-    expect(sent[0]!.method).toBe("POST");
-    expect(sent[0]!.url).toBe("https://up.invalid/mcp");
-    expect(sent[0]!.headers.get("content-type")).toBe("application/json");
-    expect(await sent[0]!.json()).toEqual({ jsonrpc: "2.0", id: 0, method: "tools/call", params: { name: "t", arguments: { a: [1, "b"] } } });
-  });
-
-  it("is an internal error naming who could not be reached", async () => {
-    const error = await refusal({ fetch: () => Promise.reject(new Error("connection refused")) });
-    expect(error).toMatchObject({ code: INTERNAL_ERROR, message: "up unreachable: connection refused" });
-  });
-
-  it("passes on an HTTP refusal as upstreamHttpRefusal writes it", async () => {
-    const error = await refusal(answering(() => new Response("busy", { status: 503 })).target);
-    expect(error).toMatchObject({ code: INTERNAL_ERROR, message: "up returned HTTP 503: busy" });
-  });
-
-  it("refuses a body that is not JSON, and JSON that is no JSON-RPC response", async () => {
-    const notJson = await refusal(answering(() => new Response("not json", { status: 200 })).target);
-    expect(notJson.code).toBe(INTERNAL_ERROR);
-    expect(notJson.message.startsWith("up answered with a body that is not JSON: ")).toBe(true);
-    for (const body of [null, [1], "text", 7]) {
-      const error = await refusal(answering(() => json(body)).target);
-      expect(error, JSON.stringify(body)).toMatchObject({ code: INTERNAL_ERROR, message: "up answered with JSON that is not a JSON-RPC response" });
-    }
-  });
-
-  it("passes on a JSON-RPC error as upstreamRpcRefusal writes it", async () => {
-    const error = await refusal(answering(() => json({ jsonrpc: "2.0", id: 0, error: { code: INVALID_PARAMS, message: "no" } })).target);
-    expect(error).toMatchObject({ code: INVALID_PARAMS, message: "up refused the call: no" });
-  });
-
-  it("refuses an answer with neither a result nor an error, naming who answered", async () => {
-    const error = await refusal(answering(() => json({ jsonrpc: "2.0", id: 0 })).target);
-    expect(error).toMatchObject({ code: INTERNAL_ERROR, message: "up answered tools/call with no result object" });
-  });
-});

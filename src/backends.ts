@@ -331,62 +331,11 @@ export function upstreamRpcRefusal(who: string, error: unknown): JsonRpcInvocati
 
 /**
  * Something a request is sent through: a service binding, a Durable Object's
- * stub, or the platform's `fetch`.
+ * stub, or the platform's `fetch`. A `tools/call` is made through one by
+ * `upstreamToolCall` (src/mcp-client.ts).
  */
 export interface RequestTarget {
   fetch(request: Request): Promise<Response>;
-}
-
-/**
- * A call of the tool `name` with `args`, made of `who` as MCP's `tools/call`:
- * one JSON-RPC request, POSTed to `url` through `target`. Its answer is read
- * as every backend reads an MCP upstream's (ADR-0015, amended 2026-12-21 and
- * 2026-12-22):
- *
- * - a request `target` does not deliver is `who` unreachable, `-32603`;
- * - an HTTP status other than 2xx is `upstreamHttpRefusal`'s;
- * - a body that is not a JSON object is refused, `-32603`;
- * - a JSON-RPC error is `upstreamRpcRefusal`'s;
- * - a result is `upstreamToolResult`'s: whole, once MCP's schema holds it.
- *
- * A service binding's backend, the bead store's and the bead-create
- * orchestrator's call of rsry each call a tool through it.
- */
-export async function upstreamToolCall(
-  who:    string,
-  target: RequestTarget,
-  url:    string,
-  name:   string,
-  args:   Record<string, unknown>,
-): Promise<CallToolResult> {
-  const request = new Request(url, {
-    method:  "POST",
-    headers: { "Content-Type": "application/json" },
-    body:    JSON.stringify({ jsonrpc: "2.0", id: 0, method: "tools/call", params: { name, arguments: args } }),
-  });
-  let res: Response;
-  try {
-    res = await target.fetch(request);
-  } catch (error) {
-    throw new JsonRpcInvocationError(INTERNAL_ERROR, `${who} unreachable: ${errorText(error)}`);
-  }
-  if (!res.ok) throw await upstreamHttpRefusal(who, res);
-  let body: unknown;
-  try {
-    body = await res.json();
-  } catch (error) {
-    throw new JsonRpcInvocationError(INTERNAL_ERROR, `${who} answered with a body that is not JSON: ${errorText(error)}`);
-  }
-  if (!isRecord(body)) {
-    throw new JsonRpcInvocationError(INTERNAL_ERROR, `${who} answered with JSON that is not a JSON-RPC response`);
-  }
-  if (body.error !== undefined) throw upstreamRpcRefusal(who, body.error);
-  return upstreamToolResult(who, body.result);
-}
-
-/** What a caught value says: an error's message, or the value as text. */
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 /**

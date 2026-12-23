@@ -56,7 +56,6 @@
 
 import { z } from "zod";
 
-import { contentType, type ContentType } from "../../wire/media-type.ts";
 import { fetchedOrigin } from "../../wire/origin.ts";
 import type { OriginSet } from "../../wire/origin.ts";
 import type { Env, JsonRpcResponse, McpTool } from "../../types.ts";
@@ -64,21 +63,28 @@ import { addressed, bindingEndpoint, bindingText } from "../../core-env.ts";
 import {
   INTERNAL_ERROR,
   JsonRpcInvocationError,
-  METHOD_NOT_FOUND,
   boundedQuote,
-  definitionRefusal,
-  isRecord,
   upstreamHttpRefusal,
   upstreamRpcRefusal,
   upstreamToolResult,
   type CallToolResult,
   type ToolBackend,
 } from "../../backends.ts";
+import {
+  REQUEST_ID,
+  messageHeaders,
+  messageInit,
+  methodNotFound,
+  readAnswer,
+  sendResponse,
+  type ClientMessage,
+  type ServerRequest,
+  type UpstreamRecord,
+} from "../../mcp-client.ts";
 import { logEvent } from "../../obs/log.ts";
 import type { HttpForwardBackend } from "../types.ts";
 import { toolsFromSpecs } from "../spec.ts";
 import { ANONYMOUS_PEER, getRoots } from "../../routes/roots-state.ts";
-import { streamEvents, type StreamEvent } from "./event-stream.ts";
 
 type FetchFn = typeof fetch;
 
@@ -167,41 +173,12 @@ const META_CLIENT_CAPABILITIES_KEY = "io.modelcontextprotocol/clientCapabilities
 const META_CLIENT_INFO_KEY          = "io.modelcontextprotocol/clientInfo";
 
 /**
- * Common Accept header — Streamable HTTP servers (mark3labs/mcp-go) require
- * both formats; legacy stateless servers (LLO) ignore it. Sending both is
- * always correct.
- */
-const ACCEPT_HEADER = "application/json, text/event-stream";
-
-/**
  * Per-upstream protocol-mode resolved at construction time. `"current"`
  * keeps the legacy lifecycle. `"next"` flips us into sessionless. `"auto"`
  * tries sessionless first and caches a sticky fallback if the upstream
  * returns `UnsupportedProtocolVersionError`.
  */
 type ProtocolMode = "current" | "next" | "auto";
-
-/**
- * The id of every request cloister makes of an upstream. Each is the one
- * request of the POST that carries it, so its answer is told by the POST,
- * and the id says only which response in an event stream is the answer.
- */
-const REQUEST_ID = 0;
-
-/**
- * A JSON-RPC message an upstream sent in an event stream, once MCP's schema
- * holds it (`JSONRPCMessage`): a request (a `method` and an `id`), a
- * notification (a `method` alone), or a response.
- */
-interface StreamedMessage {
-  jsonrpc: "2.0";
-  /** MCP's `RequestId`: a string or an integer, never null. */
-  id?:     string | number;
-  method?: string;
-  params?: Record<string, unknown>;
-  result?: unknown;
-  error?:  { code: number; message: string; data?: unknown };
-}
 
 export class McpProxyToolBackend implements ToolBackend {
   private readonly spec: HttpForwardBackend;
@@ -417,10 +394,7 @@ export class McpProxyToolBackend implements ToolBackend {
    * and we have a session id.
    */
   private requestHeaders(): Record<string, string> {
-    const h: Record<string, string> = {
-      "Content-Type": "application/json",
-      "Accept":       ACCEPT_HEADER,
-    };
+    const h = messageHeaders();
     if (this.effectiveMode() === "next") {
       h["MCP-Protocol-Version"] = SESSIONLESS_PROTOCOL_VERSION;
       return h;
@@ -515,30 +489,14 @@ export class McpProxyToolBackend implements ToolBackend {
   }
 
   /**
-   * Build the standard JSON-POST init with the current per-protocol
-   * headers and dispatch it through the upstream transport. Wraps the
-   * init-shape so the Service-binding and URL-var code paths share one
+   * POST `message` to the upstream with the headers this backend's mode
+   * gives it (`requestHeaders`), written as every message of cloister's that
+   * names a method is (`messageInit`, src/mcp-client.ts), through the
+   * upstream transport, so the service-binding and URL-var paths send one
    * shape.
    */
-  private postJson(up: Upstream, body: unknown): Promise<Response> {
-    // Mcp-Method / Mcp-Name (SEP-2243) are DERIVED from the body at the one
-    // choke point that sends it — never set independently. That is the
-    // header/body-agreement rule cloister enforces inbound (cloister-da49a6):
-    // emitting anything else here would make cloister the lying intermediary
-    // its own edge rejects.
-    const headers = this.requestHeaders();
-    const rpc = body as { method?: unknown; params?: { name?: unknown } };
-    if (typeof rpc?.method === "string") {
-      headers["Mcp-Method"] = rpc.method;
-      if (typeof rpc.params?.name === "string") {
-        headers["Mcp-Name"] = rpc.params.name;
-      }
-    }
-    return up.fetch({
-      method:  "POST",
-      headers,
-      body:    JSON.stringify(body),
-    });
+  private postJson(up: Upstream, message: ClientMessage): Promise<Response> {
+    return up.fetch(messageInit(message, this.requestHeaders()));
   }
 
   /**
@@ -687,11 +645,9 @@ export class McpProxyToolBackend implements ToolBackend {
         clientInfo:      CLOISTER_INFO,
       },
     };
-    const res = await up.fetch({
-      method:  "POST",
-      headers: { "Content-Type": "application/json", "Accept": ACCEPT_HEADER },
-      body:    JSON.stringify(innerReq),
-    });
+    // No session is held yet, so the request carries the headers every
+    // message does, and none of a session's.
+    const res = await up.fetch(messageInit(innerReq, messageHeaders()));
     if (!res.ok) throw await upstreamHttpRefusal("upstream initialize", res);
     // ── Step 2: read the answer ─────────────────────────────────────────
     //
@@ -736,23 +692,15 @@ export class McpProxyToolBackend implements ToolBackend {
     // can't accept the notification, subsequent calls will fail anyway
     // and we want to fail fast at the lifecycle boundary, not later in
     // a `tools/list` retry loop.
-    const initializedHeaders: Record<string, string> = {
-      "Content-Type": "application/json",
-      "Accept":       ACCEPT_HEADER,
-    };
+    const initializedHeaders = messageHeaders();
     if (this.sessionId) initializedHeaders["Mcp-Session-Id"] = this.sessionId;
-    const notifyRes = await up.fetch({
-      method:  "POST",
-      headers: initializedHeaders,
-      body:    JSON.stringify({
-        jsonrpc: "2.0" as const,
-        method:  "notifications/initialized",
-        // No `id` field — this is a notification, not a request.
-        // Notifications in MCP carry params (optional) but no id.
-        // mark3labs/mcp-go and the spec both treat presence of `id`
-        // as marking a request, not a notification.
-      }),
-    });
+    // No `id` field — this is a notification, not a request. Notifications
+    // in MCP carry params (optional) but no id. mark3labs/mcp-go and the
+    // spec both treat presence of `id` as marking a request, not a
+    // notification.
+    const notifyRes = await up.fetch(
+      messageInit({ jsonrpc: "2.0", method: "notifications/initialized" }, initializedHeaders),
+    );
     // A server that accepts a notification answers 202 Accepted with no
     // body (some answer 200 with an empty one), and one that cannot accept
     // it answers an HTTP error status (MCP's Streamable HTTP transport). A
@@ -838,104 +786,18 @@ export class McpProxyToolBackend implements ToolBackend {
 
   /**
    * The JSON-RPC response `res`, an upstream's 2xx answer to a request of
-   * cloister's, holds, read as MCP's Streamable HTTP transport has a server
-   * answer a request (MCP 2025-11-25, Transports, "Sending Messages to the
-   * Server"). Its Content-Type, read by the MIME grammar (`contentType`),
-   * says which of the two ways the transport has it answered:
-   *
-   * - `application/json`: one JSON object, the response (`jsonAnswer`);
-   * - `text/event-stream`: a stream of events (`streamedAnswer`), which
-   *   holds the response.
-   *
-   * Any other media type, or none, is refused, naming it, and the body is
-   * let go of unread. `who` names the request, as each refusal begins; the
-   * upstream's requests in an event stream are answered for `peerFp`.
+   * cloister's, holds, read as every answer of an upstream's is
+   * (`readAnswer`, src/mcp-client.ts). Each request the upstream makes of
+   * cloister in an event stream is answered as it comes, for `peerFp`
+   * (`handleReverseRpc`).
    */
-  private async answer(who: string, res: Response, up: Upstream, peerFp: string): Promise<JsonRpcResponse> {
-    const type = contentType(res.headers);
-    if (type.kind === "media" && type.essence === "application/json") {
-      let message: unknown;
-      try {
-        message = await res.json();
-      } catch (error) {
-        throw new JsonRpcInvocationError(INTERNAL_ERROR, `${who} answered with a body that cannot be read as JSON: ${errorText(error)}`);
-      }
-      return jsonAnswer(who, message);
-    }
-    if (type.kind === "media" && type.essence === "text/event-stream") return this.streamedAnswer(who, res, up, peerFp);
-    await res.body?.cancel();
-    throw new JsonRpcInvocationError(
-      INTERNAL_ERROR,
-      `${who} answered with ${typeText(type)}, where MCP's Streamable HTTP has a server answer a request with application/json or text/event-stream`,
-    );
+  private answer(who: string, res: Response, up: Upstream, peerFp: string): Promise<JsonRpcResponse> {
+    return readAnswer(who, res, (request) => this.handleReverseRpc(request, up, peerFp), this.record());
   }
 
-  /**
-   * The response an upstream's event stream holds: the stream read as HTML
-   * reads one (`streamEvents`), each `message` event's data one JSON-RPC
-   * message (`streamedMessage`), until the response (`responseTo`). Before
-   * it, the upstream's requests are answered as they come
-   * (`handleReverseRpc`), and its notifications are not read: cloister
-   * passes none on. An event whose data is empty holds no message: it is the
-   * event MCP has a server prime a stream with, which gives a client an
-   * event ID to resume from. An event of another type is not a message:
-   * `EventSource` dispatches it to that type's listeners, and MCP writes its
-   * messages as `message` events.
-   *
-   * Once the response is read, the rest of the stream is not: it is
-   * cancelled, which lets the connection go (MCP has the upstream end the
-   * stream there). A stream that ends before the response, or fails, is
-   * refused. Cloister resumes no stream: MCP lets a client that lost one ask
-   * for it again from its last event ID, so a refusal names that ID when the
-   * stream set one.
-   */
-  private async streamedAnswer(who: string, res: Response, up: Upstream, peerFp: string): Promise<JsonRpcResponse> {
-    const reader = (res.body ?? new ReadableStream<Uint8Array>({ start: (controller) => controller.close() })).getReader();
-    const events = streamEvents(reader);
-    let ended = false;
-    try {
-      for (;;) {
-        let next: IteratorResult<StreamEvent, string>;
-        try {
-          next = await events.next();
-        } catch (error) {
-          ended = true;
-          throw new JsonRpcInvocationError(INTERNAL_ERROR, `${who}'s event stream failed as it was read: ${errorText(error)}`);
-        }
-        if (next.done === true) {
-          ended = true;
-          const resume = next.value === ""
-            ? ""
-            : `; its last event ID was ${boundedQuote(JSON.stringify(next.value))}, and cloister resumes no stream`;
-          throw new JsonRpcInvocationError(INTERNAL_ERROR, `${who} ended its event stream before it answered${resume}`);
-        }
-        const event = next.value;
-        if (event.type !== "message" || event.data === "") continue;
-        const message = streamedMessage(who, event.data);
-        if (message.method !== undefined) {
-          if (message.id !== undefined) {
-            await this.handleReverseRpc({ jsonrpc: "2.0", id: message.id, method: message.method, params: message.params }, up, peerFp);
-          }
-          continue;
-        }
-        return responseTo(who, message as JsonRpcResponse);
-      }
-    } finally {
-      if (!ended) await this.letGo(reader);
-    }
-  }
-
-  /**
-   * Cancel what is left of an upstream's answer, which cloister does not
-   * read, so the connection is let go. The answer is read by then, so a
-   * cancel that fails does not change it, and is recorded.
-   */
-  private async letGo(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<void> {
-    try {
-      await reader.cancel();
-    } catch (error) {
-      logEvent("warn", { target: "mcp_proxy", op: "let_go_of_answer", outcome: "failed", ...this.upstreamFields(), err: error });
-    }
+  /** What names this backend's upstream in a record of the proxy's. */
+  private record(): UpstreamRecord {
+    return { target: "mcp_proxy", ...this.upstreamFields() };
   }
 
   /**
@@ -946,58 +808,19 @@ export class McpProxyToolBackend implements ToolBackend {
    * `RootsState` cache populated by external `initialize` /
    * `notifications/roots/list_changed`.
    *
-   * Anything else surfaces as a `-32601 method not found` so the upstream
-   * doesn't hang waiting for a response.
+   * Anything else surfaces as a `-32601 method not found` (`methodNotFound`)
+   * so the upstream doesn't hang waiting for a response.
    *
-   * The response is POSTed as a separate request on the same upstream
-   * URL (same session header in legacy mode) per the MCP Streamable HTTP
-   * bidirectional pattern. We fire-and-await but do not consume the
-   * server's response to the reverse-RPC POST (it should be 202 / empty).
+   * The response is POSTed on its own to the same upstream, with the
+   * headers this backend's requests carry (the session's in legacy mode),
+   * as MCP's Streamable HTTP has a client send one (`sendResponse`,
+   * src/mcp-client.ts), which records an upstream that does not accept it.
    */
-  private async handleReverseRpc(
-    msg:    { jsonrpc: "2.0"; id: number | string; method: string; params?: unknown },
-    up:     Upstream,
-    peerFp: string,
-  ): Promise<void> {
-    let result: unknown;
-    let error: { code: number; message: string } | undefined;
-    if (msg.method === "roots/list") {
-      const state = getRoots(peerFp);
-      result = { roots: state?.roots ?? [] };
-    } else {
-      error = { code: METHOD_NOT_FOUND, message: `method not found: ${msg.method}` };
-    }
-    const response: JsonRpcResponse = error
-      ? { jsonrpc: "2.0", id: msg.id, error }
-      : { jsonrpc: "2.0", id: msg.id, result };
-    try {
-      const replyRes = await up.fetch({
-        method:  "POST",
-        headers: this.requestHeaders(),
-        body:    JSON.stringify(response),
-      });
-      // A server that cannot accept the answer says so with an HTTP error
-      // status (MCP's Streamable HTTP transport), which is recorded; the
-      // outer `tools/call` goes on, so its own outcome is what the client
-      // reads. An accepted answer's body is let go of unread.
-      if (replyRes.ok) {
-        await replyRes.body?.cancel();
-      } else {
-        logEvent("warn", {
-          target: "mcp_proxy", op: "answer_reverse_rpc", outcome: "refused",
-          ...this.upstreamFields(), method: msg.method, err: await upstreamHttpRefusal("upstream", replyRes),
-        });
-      }
-    } catch (error) {
-      // Reverse-RPC replies are best-effort: if the upstream really needs
-      // the response it will time out its own waiter, and the outer
-      // `tools/call` is not aborted over a reply that failed. Nothing else
-      // says it did, so it is recorded.
-      logEvent("warn", {
-        target: "mcp_proxy", op: "answer_reverse_rpc", outcome: "failed",
-        ...this.upstreamFields(), method: msg.method, err: error,
-      });
-    }
+  private async handleReverseRpc(request: ServerRequest, up: Upstream, peerFp: string): Promise<void> {
+    const response: JsonRpcResponse = request.method === "roots/list"
+      ? { jsonrpc: "2.0", id: request.id, result: { roots: getRoots(peerFp)?.roots ?? [] } }
+      : methodNotFound(request);
+    await sendResponse("upstream", request, response, (init) => up.fetch(init), this.requestHeaders(), this.record());
   }
 
   /**
@@ -1040,11 +863,7 @@ export class McpProxyToolBackend implements ToolBackend {
       }
     }
     try {
-      const res = await up.fetch({
-        method:  "POST",
-        headers: this.requestHeaders(),
-        body:    JSON.stringify({ jsonrpc: "2.0", method: "notifications/roots/list_changed" }),
-      });
+      const res = await this.postJson(up, { jsonrpc: "2.0", method: "notifications/roots/list_changed" });
       if (res.ok) {
         await res.body?.cancel();
       } else {
@@ -1061,94 +880,6 @@ export class McpProxyToolBackend implements ToolBackend {
       });
     }
   }
-}
-
-/**
- * What MCP's schema refuses of `message`, a JSON-RPC message an upstream
- * sent, or `undefined` when the definition it is held to holds it. That is
- * the one JSON-RPC's own members say the message is: a request has a
- * `method` and an `id`, a notification a `method` alone, and a response an
- * `error` or else a `result`. A result that names no `resultType` is read as
- * `complete`, as MCP has a client read the result of a server of an earlier
- * revision, which writes none.
- */
-function messageRefusal(message: Record<string, unknown>): string | undefined {
-  if ("method" in message) {
-    return definitionRefusal("id" in message ? "JSONRPCRequest" : "JSONRPCNotification", message, "message");
-  }
-  if ("error" in message) return definitionRefusal("JSONRPCErrorResponse", message, "message");
-  const read = isRecord(message.result) && message.result.resultType === undefined
-    ? { ...message, result: { ...message.result, resultType: "complete" } }
-    : message;
-  return definitionRefusal("JSONRPCResultResponse", read, "message");
-}
-
-/**
- * `message`, an upstream's `application/json` answer, read as the response
- * it must be: a JSON object that is no request or notification, which MCP's
- * schema defines (`messageRefusal`), to the request's id (`responseTo`).
- */
-function jsonAnswer(who: string, message: unknown): JsonRpcResponse {
-  if (!isRecord(message) || "method" in message) {
-    throw new JsonRpcInvocationError(INTERNAL_ERROR, `${who} answered with JSON that is not a JSON-RPC response`);
-  }
-  const refusal = messageRefusal(message);
-  if (refusal !== undefined) {
-    throw new JsonRpcInvocationError(INTERNAL_ERROR, `${who} answered with a JSON-RPC response MCP does not define: ${refusal}`);
-  }
-  return responseTo(who, message as unknown as JsonRpcResponse);
-}
-
-/**
- * `response`, a JSON-RPC response an upstream sent, read as the answer to
- * the request of cloister's: its id is the request's (`REQUEST_ID`), or it
- * has none, as an error says it could not read the request's (MCP's schema
- * leaves an error's id out then). A response to any other request is no
- * answer to this one, and is refused.
- */
-function responseTo(who: string, response: JsonRpcResponse): JsonRpcResponse {
-  if (response.id !== undefined && response.id !== REQUEST_ID) {
-    throw new JsonRpcInvocationError(
-      INTERNAL_ERROR,
-      `${who} answered request ${REQUEST_ID} with the response to request ${boundedQuote(JSON.stringify(response.id))}`,
-    );
-  }
-  return response;
-}
-
-/**
- * The data of a `message` event in an upstream's event stream, read as the
- * one JSON-RPC message MCP's transport writes in each: a JSON object, which
- * MCP's schema defines (`messageRefusal`). Anything else is refused, rather
- * than passed over: it says the upstream does not speak the transport.
- */
-function streamedMessage(who: string, data: string): StreamedMessage {
-  let message: unknown;
-  try {
-    message = JSON.parse(data);
-  } catch (error) {
-    throw new JsonRpcInvocationError(INTERNAL_ERROR, `${who} sent an event whose data is not JSON: ${errorText(error)}`);
-  }
-  if (!isRecord(message)) {
-    throw new JsonRpcInvocationError(INTERNAL_ERROR, `${who} sent an event whose data is JSON that is not a JSON-RPC message`);
-  }
-  const refusal = messageRefusal(message);
-  if (refusal !== undefined) {
-    throw new JsonRpcInvocationError(INTERNAL_ERROR, `${who} sent a JSON-RPC message MCP does not define: ${refusal}`);
-  }
-  return message as unknown as StreamedMessage;
-}
-
-/** What a refusal says of an answer's Content-Type. */
-function typeText(type: ContentType): string {
-  if (type.kind === "absent") return "no Content-Type";
-  if (type.kind === "unread") return `the Content-Type ${boundedQuote(JSON.stringify(type.value))}, which is no MIME type`;
-  return `the media type ${boundedQuote(type.essence)}`;
-}
-
-/** What a caught value says: an error's message, or the value as text. */
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 /**

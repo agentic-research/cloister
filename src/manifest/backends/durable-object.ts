@@ -23,10 +23,10 @@ import {
   INTERNAL_ERROR,
   INVALID_PARAMS,
   JsonRpcInvocationError,
-  upstreamToolCall,
   type CallToolResult,
   type ToolBackend,
 } from "../../backends.ts";
+import { upstreamToolCall } from "../../mcp-client.ts";
 import type { DoBackend } from "../types.ts";
 import { DeclaredTools } from "../spec.ts";
 

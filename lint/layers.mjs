@@ -245,6 +245,7 @@ export const LAYERS = Object.freeze({
   "src/manifest/check.ts": "feature/mcp-gateway",
   "cli/lib/cluster/emit-gateway.mjs": "feature/mcp-gateway",
   "src/backends.ts": "feature/mcp-gateway",
+  "src/mcp-client.ts": "feature/mcp-gateway",
   // The rule that reads an error's code from MCP's schema, which the backends
   // and lint:mcp-error-codes share.
   "src/mcp-error-codes.ts": "feature/mcp-gateway",

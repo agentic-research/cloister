@@ -1156,6 +1156,27 @@ describe("McpProxyToolBackend — outbound header derivation", () => {
     expect(toolCalls[0].headers["mcp-name"]).toBe(toolCalls[0].body.params?.name);
     for (const c of listCalls) expect(c.headers["mcp-name"]).toBeUndefined();
   });
+
+  it("in a session, initialize and each notification name their method as a request does", async () => {
+    const { fetcher, seen } = headerCapturingFetch((method) => {
+      if (method === "initialize") {
+        return new Response(JSON.stringify({ jsonrpc: "2.0", id: 0, result: { protocolVersion: "2024-11-05", capabilities: {} } }), {
+          status: 200, headers: { "Content-Type": "application/json", "Mcp-Session-Id": "sid-1" },
+        });
+      }
+      if (method.startsWith("notifications/")) return new Response(null, { status: 202 });
+      return jsonResponse(TOOLS_LIST_RESULT);
+    });
+    const b = new McpProxyToolBackend({ ...spec, protocolMode: "current", requiresSession: true }, "mache_", fetcher);
+    await b.refreshTools(envWith("http://stub/"));
+    await b.notifyRootsChanged(envWith("http://stub/"));
+    expect(seen.map((c) => [c.body.method, c.headers["mcp-method"], c.headers["mcp-session-id"]])).toEqual([
+      ["initialize", "initialize", undefined],
+      ["notifications/initialized", "notifications/initialized", "sid-1"],
+      ["tools/list", "tools/list", "sid-1"],
+      ["notifications/roots/list_changed", "notifications/roots/list_changed", "sid-1"],
+    ]);
+  });
 });
 
 
