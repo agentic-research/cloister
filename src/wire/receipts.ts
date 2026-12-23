@@ -119,6 +119,14 @@ export interface ReceiptCommitment {
    * unaffected — which is also what stops absent reading as vouched.
    */
   originsHash?: Uint8Array;
+  /**
+   * The delegation the answer was made under (§2.1's optional `delegation`):
+   * UTF-8 text, never empty, as the holder of A's key derived it from the
+   * credential presented to it, and that holder's statement, as every key is.
+   * Omitted when absent. The gateway writes none; it reads one, so a receipt
+   * signed with one verifies.
+   */
+  delegation?: Uint8Array;
   /** A's current key epoch. */
   epoch:        number;
 }
@@ -146,11 +154,12 @@ export function commitmentCborMap(c: ReceiptCommitment): ReceiptCborMap {
     request_hash: c.requestHash,
     status:       c.status,
     timestamp_ms: c.timestampMs,
-    // Conditional, and safe to place here because `canonicalCbor` sorts keys
-    // bytewise-lex itself (RFC 8949 §4.2) rather than trusting literal order.
-    // Omitting rather than emitting null keeps the no-origins encoding
-    // byte-identical to the pre-ADR-0065 receipt.
+    // §2.1's optional keys, each written only when present: an absent one is
+    // left out, never written as null, so a commitment without them encodes as
+    // the eight-key one does. Safe to place here because `canonicalCbor` sorts
+    // keys itself (RFC 8949 §4.2) rather than trusting literal order.
     ...(c.originsHash ? { origins_hash: c.originsHash } : {}),
+    ...(c.delegation ? { delegation: c.delegation } : {}),
   };
 }
 
@@ -236,12 +245,12 @@ function parseCommitmentMap(m: ReceiptCborMap): DecodeResult<ReceiptCommitment> 
   for (const r of required) {
     if (!(r in m)) return { ok: false, reason: `commitment missing required key '${r}'` };
   }
-  // Known-but-optional. The strict unexpected-key check is deliberate — an
-  // unrecognised clause in a signed commitment must not be silently ignored —
-  // so a new field has to be admitted here explicitly rather than by loosening
-  // the check. `origins_hash` is ADR-0065 phase 2b; absent means the response
-  // makes no provenance claim, which is what every pre-0065 receipt is.
-  const optional = ["origins_hash"];
+  // The optional keys §2.1 names, and no others: an unrecognised clause in a
+  // signed commitment must not be silently ignored, so a key is admitted by the
+  // spec naming it, never by loosening this check. An absent `origins_hash`
+  // means the answer makes no provenance claim (ADR-0065); an absent
+  // `delegation` means the receipt names no delegation.
+  const optional = ["origins_hash", "delegation"];
   const extraKeys = Object.keys(m).filter((k) => !required.includes(k) && !optional.includes(k));
   if (extraKeys.length > 0) {
     return { ok: false, reason: `commitment has unexpected keys: ${JSON.stringify(extraKeys)}` };
@@ -250,6 +259,11 @@ function parseCommitmentMap(m: ReceiptCborMap): DecodeResult<ReceiptCommitment> 
   if (originsHash !== undefined
       && (!(originsHash instanceof Uint8Array) || originsHash.length !== 32)) {
     return { ok: false, reason: "origins_hash" };
+  }
+  const delegation = m["delegation"];
+  if (delegation !== undefined
+      && (!(delegation instanceof Uint8Array) || delegation.length === 0 || !isUtf8(delegation))) {
+    return { ok: false, reason: "delegation" };
   }
   if (!(m["actor_fp"]     instanceof Uint8Array) || m["actor_fp"].length !== 32)     return { ok: false, reason: "actor_fp" };
   if (!(m["body_hash"]    instanceof Uint8Array) || m["body_hash"].length !== 32)    return { ok: false, reason: "body_hash" };
@@ -279,8 +293,23 @@ function parseCommitmentMap(m: ReceiptCborMap): DecodeResult<ReceiptCommitment> 
       // `commitmentCborMap`'s truthiness check — but the struct would no longer
       // deep-equal one built without the key, which round-trip tests compare.
       ...(originsHash !== undefined ? { originsHash: originsHash as Uint8Array } : {}),
+      ...(delegation !== undefined ? { delegation: delegation as Uint8Array } : {}),
     },
   };
+}
+
+/** UTF-8 as the Encoding Standard reads it, refusing bytes that are none. */
+const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+/** Whether `bytes` are UTF-8 text (§2.1's `delegation` is). */
+function isUtf8(bytes: Uint8Array): boolean {
+  try {
+    UTF8.decode(bytes);
+    return true;
+  } catch (error) {
+    if (error instanceof TypeError) return false;
+    throw error;
+  }
 }
 
 function isPlainMap(v: unknown): v is ReceiptCborMap {

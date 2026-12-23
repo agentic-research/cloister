@@ -889,6 +889,45 @@ refresh interval is.
 Threat model §5 and §11 row C.12. Tests: `test/storage/ca-bundle-cache.test.ts`
 ("getCABundle — a bundle's age").
 
+## Amendment 2026-12-23 — a commitment's optional keys (cloister-ca2582)
+
+RECEIPTS.md §2.1 named a commitment's eight keys and no others, and two
+implementations each admitted a ninth that the other refused. The gateway
+writes `origins_hash` when an answer's content has origins (ADR-0065), and
+its verifier refused any other ninth key. notme's signer admits `delegation`,
+which says on whose behalf an answer was made (notme-9f84e6,
+`notme:worker/src/receipts/commitment.ts`), and refuses any other ninth key.
+So notme's signer refused a commitment the gateway wrote with
+`origins_hash`, and the gateway refused a receipt notme signed with a
+`delegation`.
+
+**Decision.** RECEIPTS.md §2.1 names the optional keys, each with what it
+holds and who writes it, and a verifier admits each in the form given and
+refuses any key the spec does not name:
+
+- `origins_hash`: 32 bytes, the SHA-256 of the origin set the answer's
+  content derives from (ADR-0065). The gateway writes it when that set is not
+  empty, and a signer signs it as sent, as it signs `body_hash`.
+- `delegation`: the UTF-8 text, never empty, of the delegation an answer was
+  made under, as the holder of the actor's key derived it from the
+  credential presented to it. Like every key, it is that holder's statement:
+  notme, which holds the key for a gateway it signs for, signs a commitment
+  only when its `delegation` is the one notme derived.
+
+A commitment holds eight, nine or ten keys. The gateway's decoder admits
+`delegation` and carries it (`parseCommitmentMap`, `src/wire/receipts.ts`),
+so re-encoding a decoded commitment reproduces the bytes that were signed,
+and a receipt signed with one verifies. The gateway writes no `delegation`.
+The spec's canonical-bytes vectors (§7.1) gain one with each optional key
+and one with both, encoded by the gateway's encoder and by a second one
+written from RFC 8949 §4.2.1 alone, since no encoder of notme's wrote
+`origins_hash`.
+
+**Consequences.** A delegated signer signs a commitment that carries
+`origins_hash` once notme's signer admits the key, which is asked of notme
+(threat model §11 row L.24). A key a later version adds is admitted by the
+spec naming it, never by a verifier loosening its check.
+
 ## See also
 
 - [ADR-0001](0001-workerd-mcp-gateway.md) — workerd choice; closes the

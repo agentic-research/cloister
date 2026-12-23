@@ -8,6 +8,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildHeadersCommittedBytes,
+  decodeReceiptBytes,
   decodeReceiptHeader,
   encodeReceiptEnvelope,
   makeReceiptSignerFromKeypair,
@@ -66,10 +67,13 @@ interface Scenario {
 
 /**
  * A receipt A signed at `signedAtMs` (2 s after the request's ts unless
- * given), for the request's nonce unless `nonce` is given, and the time P's
- * clock reads as it arrives (100 ms after A signed unless given).
+ * given), for the request's nonce unless `nonce` is given, naming
+ * `delegation` when given, and the time P's clock reads as it arrives
+ * (100 ms after A signed unless given).
  */
-async function buildScenario(opts: { signedAtMs?: number; arrivedMs?: number; nonce?: Uint8Array } = {}): Promise<Scenario> {
+async function buildScenario(
+  opts: { signedAtMs?: number; arrivedMs?: number; nonce?: Uint8Array; delegation?: Uint8Array } = {},
+): Promise<Scenario> {
   const signer = await makeReceiptSignerFromKeypair(KEYPAIR);
   const requestCanon = requestBytes();
   const responseBody = encoder.encode(`{"ok":true}`);
@@ -84,6 +88,7 @@ async function buildScenario(opts: { signedAtMs?: number; arrivedMs?: number; no
     timestampMs:  signedAtMs,
     actorFp:      ACTOR_FP,
     epoch:        EPOCH,
+    ...(opts.delegation ? { delegation: opts.delegation } : {}),
   };
   const { headerValue } = await signCommitmentToHeader(c, signer);
   const decoded = decodeReceiptHeader(headerValue);
@@ -281,5 +286,31 @@ describe("verifyReceiptVArchival (§2.2.2 audit)", () => {
   it("holds no clock of its own: a receipt signed a day after its request verifies", async () => {
     const s = await buildScenario({ signedAtMs: TS + 86_400_000 });
     expect((await audit(s)).ok).toBe(true);
+  });
+});
+
+describe("a receipt that names a delegation (§2.1)", () => {
+  const delegation = encoder.encode("principal/0123/task/");
+
+  it("verifies a receipt that names a delegation", async () => {
+    const s = await buildScenario({ delegation });
+    const live = await pLive(s);
+    if (!live.ok) throw new Error(live.reason);
+    expect(live.commitment.delegation).toEqual(delegation);
+    const archived = await audit(s);
+    if (!archived.ok) throw new Error(archived.reason);
+    expect(archived.commitment.delegation).toEqual(delegation);
+  });
+
+  it("refuses a receipt whose delegation was changed after it was signed", async () => {
+    const s = await buildScenario({ delegation });
+    const decoded = decodeReceiptBytes(s.envelopeBytes);
+    if (!decoded.ok) throw new Error(decoded.reason);
+    const changed = encodeReceiptEnvelope({
+      commitment: { ...decoded.value.commitment, delegation: encoder.encode("principal/0123/other/") },
+      signature:  decoded.value.signature,
+    });
+    expect(await audit(s, { envelopeBytes: changed }))
+      .toEqual({ ok: false, reason: "Ed25519 verify failed (archival pubkey)" });
   });
 });

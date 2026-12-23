@@ -1,6 +1,6 @@
 ---
 title: "Threat model — Interlace lease + attestation surface"
-status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22 and nine times 2026-12-23 — see callouts below)
+status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22 and ten times 2026-12-23 — see callouts below)
 scope: cloister-bd7770 (lease middleware, shipped), cloister-9d49eb (cert chain verifier, shipped), cloister-bd5241 (TS wrapper, shipped), cloister-bdcbe7 (peer_attestations, shipped), cloister-bdef0c (disclosure endpoint, shipped), cloister-c80953 (confinement/v1 §7 identity-digest verify — the runner recomputes the enforced manifest's BLAKE3 digest and fail-closes against the cert-committed value before Sandbox::apply; shipped)
 related_adrs:
   - 0007-interlace-substrate.md
@@ -14,6 +14,17 @@ audit_log: _agent_log/theoretical-foundations-analyst_2026-05-09_agent_log.md (g
 > from outside in. The honest disposition of each invariant — covered, gap,
 > or known-weak — is recorded in §11 *Test contract*. Do not skip §11; that
 > is where the tests-vs-claims accounting lives.
+
+## Status update 2026-12-23 — a commitment's optional keys
+
+RECEIPTS.md §2.1 names a commitment's optional keys, `origins_hash` and
+`delegation`, and a verifier admits each in the form it gives and refuses
+any other key (ADR-0007, amended 2026-12-23). In §11 two rows are added:
+
+| Row | Change | Test, or where it is tracked |
+|---|---|---|
+| L.23 | **Added**: a commitment holds the eight keys §2.1 requires and its optional keys alone: an `origins_hash` of 32 bytes, and a `delegation` of UTF-8 text that is not empty | `test/wire/receipts.test.ts`, `test/wire/receipt-verify.test.ts`, `test/wire/receipt-canonical-bytes.test.ts` |
+| L.24 | **Added, open**: a gateway notme signs for gets a receipt for an answer whose content has origins once notme's signer admits `origins_hash` | asked of notme, `cloister-ca2582` |
 
 ## Status update 2026-12-23 — a nonce's retention is held to twice the skew bound
 
@@ -737,6 +748,8 @@ under the current bead (cloister-bd32b1) or a derivative bead.
 | L.20 | A call through the vault needs `vault:proxy:<service>`: a lease for another service is refused, and the upstream is not called | "a lease for another service is refused 401, and the upstream is not called" (`test/routes/vault-proxy-lease-gate.test.ts`) |
 | L.21 | A 2xx answer a lease admitted carries its receipt, over its status, its bytes and the request the lease signed (RECEIPTS.md §2.1, §2.6), on `/mcp`, the disclosure endpoint and the registry's writes; a refusal, a 404, and an answer the gate let through with no lease carry none (`receiptedAnswer`, ADR-0007, amended 2026-12-23) | "receiptedAnswer — the receipt a lease-gated answer carries" (`test/routes/receipt-emitter.test.ts`) + "DisclosureRoute — receipts (RECEIPTS.md §2.6)" (`test/routes/disclosure.test.ts`) + "OciRegistryRoute — a lease-gated write's answer carries its receipt" (`test/routes/oci-registry-push.test.ts`) + `test/spec/interlace-receipts.test.ts` |
 | L.22 | A receipt's `timestamp_ms` is when the gateway signs it, and a verifier holds it no earlier than the request's `ts` less `MAX_CLOCK_SKEW_MS` and, as a peer, no later than its clock as the answer arrives plus the bound; the auditor's check makes §2.2.2's steps 4 and 12 from the claimed request (RECEIPTS.md §2.1, §2.2, amended 2026-12-23) | "writes the clock as it signs into timestamp_ms" (`test/routes/receipt-emitter.test.ts`) + "verifyReceiptPLive step 12: when A signed" and "verifyReceiptVArchival (§2.2.2 audit)" (`test/wire/receipt-verify.test.ts`) + "a slow answer carries the time it was signed, which P verifies" (`test/spec/interlace-receipts.test.ts`) |
+| L.23 | A commitment holds the eight keys RECEIPTS.md §2.1 requires and its optional keys alone: an `origins_hash` of 32 bytes, and a `delegation` of UTF-8 text that is not empty. A verifier refuses any other key, and either optional key in another form | "delegation is optional, read as §2.1 defines it" (`test/wire/receipts.test.ts`), "verifies a receipt that names a delegation" (`test/wire/receipt-verify.test.ts`) |
+| L.24 | A gateway notme signs for gets a receipt for each answer the gate admitted, one whose content has origins included: notme's signer admits `origins_hash` | open: asked of notme (`cloister-ca2582`) |
 
 ### C. Cert-chain tests (21 native Rust + 19 TS wasm-wrapper)
 

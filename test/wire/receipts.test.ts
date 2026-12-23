@@ -14,7 +14,7 @@ import {
   verifyEd25519,
   type ReceiptCommitment,
 } from "../../src/wire/receipts.ts";
-import { canonicalCbor } from "../../src/wire/receipts-cbor.ts";
+import { canonicalCbor, type ReceiptCborValue } from "../../src/wire/receipts-cbor.ts";
 
 // ── Test fixtures ─────────────────────────────────────────────────────────
 //
@@ -260,5 +260,47 @@ describe("origins_hash is optional and backward-compatible", () => {
       signature: new Uint8Array(64),
     });
     expect(decodeReceiptBytes(raw).ok).toBe(false);
+  });
+});
+
+// ── §2.1's optional delegation ────────────────────────────────────────────
+
+describe("delegation is optional, read as §2.1 defines it", () => {
+  const delegation = new TextEncoder().encode("principal/0123/task/");
+  const envelope = (commitment: ReceiptCommitment) =>
+    decodeReceiptBytes(encodeReceiptEnvelope({ commitment, signature: new Uint8Array(64) }));
+
+  it("round-trips a commitment carrying a delegation, so re-encoding gives the bytes signed", () => {
+    const c = makeCommitment({ delegation });
+    const decoded = envelope(c);
+    if (!decoded.ok) throw new Error(decoded.reason);
+    expect(decoded.value.commitment.delegation).toEqual(delegation);
+    expect(encodeCommitment(decoded.value.commitment)).toEqual(encodeCommitment(c));
+  });
+
+  it("an absent delegation decodes to an absent field", () => {
+    const decoded = envelope(makeCommitment());
+    if (!decoded.ok) throw new Error(decoded.reason);
+    expect("delegation" in decoded.value.commitment).toBe(false);
+  });
+
+  it("admits both optional keys at once: ten keys", () => {
+    const c = makeCommitment({ originsHash: new Uint8Array(32).fill(9), delegation });
+    const decoded = envelope(c);
+    if (!decoded.ok) throw new Error(decoded.reason);
+    expect(decoded.value.commitment).toEqual(c);
+  });
+
+  it.each([
+    ["empty bytes", new Uint8Array(0)],
+    ["bytes that are not UTF-8", Uint8Array.of(0x70, 0xff, 0x2f)],
+    ["text rather than bytes", "principal/0123/task/"],
+    ["an integer", 7],
+  ] as const)("refuses a delegation of %s", (_what, value: ReceiptCborValue) => {
+    const raw = canonicalCbor({
+      commitment: { ...commitmentCborMap(makeCommitment()), delegation: value },
+      signature: new Uint8Array(64),
+    });
+    expect(decodeReceiptBytes(raw)).toEqual({ ok: false, reason: "delegation" });
   });
 });
