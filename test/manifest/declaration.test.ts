@@ -7,6 +7,7 @@
 // generated, and how it gives the gateway's own tools their schemas.
 
 import { describe, expect, it } from "vitest";
+import { ProtocolModeSchema } from "../../src/generated/cloister.zod.ts";
 import { parseGatewayDeclaration, readGatewayDeclaration } from "../../src/manifest/declaration.ts";
 
 const IDENTITY = { metadata: { name: "gw", version: "0.0.0" }, actor: {}, policy: {} };
@@ -77,6 +78,55 @@ describe("parseGatewayDeclaration", () => {
       expect(parseGatewayDeclaration(proxy(spec)).routes[0].kind)
         .toEqual({ serviceBindingProxy: { binding: "NOTME", stripPrefix: "/identity" } });
     }
+  });
+
+  describe("an mcpProxy backend's protocol mode (ADR-0015, amended 2026-12-23)", () => {
+    /** A declaration whose /mcp route has one mcpProxy backend, `lsp`, with `spec` added to its payload. */
+    const proxied = (spec: Record<string, string>) => ({
+      ...IDENTITY,
+      routes: [{
+        path: "/mcp",
+        kind: { mcp: { backends: [{ name: "lsp", handlesPrefix: "lsp_", kind: { mcpProxy: { urlBinding: "LLO_MCP_URL", ...spec } } }] } },
+      }],
+    });
+    const modeOf = (spec: Record<string, string>) => {
+      const kind = parseGatewayDeclaration(proxied(spec)).routes[0].kind;
+      if (!("mcp" in kind)) throw new Error("the route is not the /mcp route");
+      const backend = kind.mcp.backends[0].kind;
+      if (!("mcpProxy" in backend)) throw new Error("the backend is not an mcpProxy backend");
+      return backend.mcpProxy;
+    };
+    const refusal = (json: unknown): string => {
+      try {
+        parseGatewayDeclaration(json);
+      } catch (error) {
+        return (error as Error).message;
+      }
+      throw new Error("the declaration was read");
+    };
+
+    it("is the one a declaration names, and current where it names none", () => {
+      expect(modeOf({}).protocolMode).toBe("current");
+      for (const mode of ProtocolModeSchema.options) expect(modeOf({ protocolMode: mode }).protocolMode).toBe(mode);
+    });
+
+    it("refuses a mode the schema does not hold, the empty text among them, with the schema's refusal", () => {
+      for (const mode of ["", "nxt", "Next"]) {
+        expect(refusal(proxied({ protocolMode: mode }))).toBe(
+          "manifest: the gateway's declaration is not a Cloister.Gateway (manifest/cloister.capnp) at " +
+            `routes.0.kind.mcp.backends.0.kind.mcpProxy.protocolMode: ${ProtocolModeSchema.safeParse(mode).error?.issues[0].message}`,
+        );
+      }
+    });
+
+    it("refuses a value for protocolModeRetired, which the schema keeps only for its ordinal, and leaves it out", () => {
+      expect(refusal(proxied({ protocolModeRetired: "next" }))).toBe(
+        'manifest: backend "lsp" sets protocolModeRetired, which is retired: the backend\'s mode is protocolMode, ' +
+          'one of "current", "next" and "auto" (ADR-0015, amended 2026-12-23). Remove protocolModeRetired',
+      );
+      const unset: Record<string, string>[] = [{}, { protocolModeRetired: "" }];
+      for (const spec of unset) expect(Object.hasOwn(modeOf(spec), "protocolModeRetired")).toBe(false);
+    });
   });
 
   it("gives a field the file leaves out the schema's default", () => {

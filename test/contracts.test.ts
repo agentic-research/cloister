@@ -986,7 +986,7 @@ describe("a notification is accepted with 202 and no body", () => {
     }
   }
   const proxied = (prefix: string) => new Told(
-    { urlBinding: "UPSTREAM", tools: [], dynamicTools: true, stripPrefix: prefix, requiresSession: true },
+    { protocolMode: "current", urlBinding: "UPSTREAM", tools: [], dynamicTools: true, stripPrefix: prefix, requiresSession: true },
     prefix,
     () => { throw new Error("the upstream is asked nothing"); },
   );

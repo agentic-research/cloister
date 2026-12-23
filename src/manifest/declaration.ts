@@ -21,11 +21,21 @@
 import {
   GatewaySchema,
   type Backend as DeclaredBackend,
+  type HttpForwardBackend as DeclaredHttpForwardBackend,
   type Route as DeclaredRoute,
   type ServiceBindingProxySpec as DeclaredServiceBindingProxySpec,
 } from "../generated/cloister.zod.ts";
 import { checkGateway } from "./check.ts";
-import type { Backend, BackendKind, Gateway, McpToolSpec, Route, ServiceBindingProxySpec } from "./types.ts";
+import { capnpIssues } from "./schema-issues.ts";
+import type {
+  Backend,
+  BackendKind,
+  Gateway,
+  HttpForwardBackend,
+  McpToolSpec,
+  Route,
+  ServiceBindingProxySpec,
+} from "./types.ts";
 
 /**
  * Read a gateway's declaration: check it against the schema's generated zod,
@@ -63,10 +73,14 @@ export function readGatewayDeclaration(
 export function parseGatewayDeclaration(json: unknown): Gateway {
   const parsed = GatewaySchema.safeParse(json);
   if (!parsed.success) {
-    const issue = parsed.error.issues[0];
-    const at = issue.path.length > 0 ? ` at ${issue.path.map(String).join(".")}` : "";
+    // The first problem, read into the member of each union the declaration
+    // names, so a mistake inside a route's or a backend's kind is named where
+    // it is, not as the union's "Invalid input" (`capnpIssues`).
+    const [first] = capnpIssues(parsed.error.issues);
+    const at = first !== undefined && first.path.length > 0 ? ` at ${first.path.map(String).join(".")}` : "";
     throw new TypeError(
-      `manifest: the gateway's declaration is not a Cloister.Gateway (manifest/cloister.capnp)${at}: ${issue.message}`,
+      `manifest: the gateway's declaration is not a Cloister.Gateway (manifest/cloister.capnp)${at}: ` +
+        `${first?.message ?? parsed.error.message}`,
     );
   }
   return { ...parsed.data, routes: parsed.data.routes.map(routeOf) };
@@ -110,7 +124,26 @@ function backendOf(b: DeclaredBackend): Backend {
       `manifest: backend "${b.name}" is an httpForward backend, the kind ADR-0015 renamed mcpProxy; declare it as mcpProxy`,
     );
   }
+  if ("mcpProxy" in k) return { ...b, kind: { mcpProxy: mcpProxyOf(b.name, k.mcpProxy) } };
   return { ...b, kind: k };
+}
+
+/**
+ * `protocolModeRetired @5` is in the schema only to hold its ordinal: it held
+ * the protocol mode as text, which the proxy read as `current` whatever it
+ * said but `next` and `auto`. The mode is `protocolMode @8`, a `ProtocolMode`,
+ * which the schema's zod holds to the modes the proxy implements (ADR-0015,
+ * amended 2026-12-23). The gateway's types leave it out.
+ */
+function mcpProxyOf(name: string, spec: DeclaredHttpForwardBackend): HttpForwardBackend {
+  const { protocolModeRetired, ...kept } = spec;
+  if (protocolModeRetired !== "") {
+    throw new TypeError(
+      `manifest: backend "${name}" sets protocolModeRetired, which is retired: the backend's mode is ` +
+        `protocolMode, one of "current", "next" and "auto" (ADR-0015, amended 2026-12-23). Remove protocolModeRetired`,
+    );
+  }
+  return kept;
 }
 
 function withToolSchemas(route: Route, toolSchemas: Readonly<Record<string, unknown>>): Route {

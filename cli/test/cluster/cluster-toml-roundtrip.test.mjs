@@ -29,7 +29,7 @@ import {
 } from "../../lib/cluster/toml-to-cluster.mjs";
 import { clusterToToml } from "../../lib/cluster/cluster-to-toml.mjs";
 import { imageRefProblem } from "../../lib/oci-artifact.mjs";
-import { ClusterSchema } from "../../../src/generated/cluster.zod.ts";
+import { ClusterSchema, ProtocolModeSchema } from "../../../src/generated/cluster.zod.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "../../..");
@@ -1502,7 +1502,7 @@ kind = "mcp"
     dynamicTools    = true
     stripPrefix     = "mache_"
     requiresSession = true
-    protocolMode    = ""
+    protocolMode    = "next"
     claims          = []
 `;
   const parsed = await parseTomlToCluster(tomlIn);
@@ -1522,10 +1522,38 @@ kind = "mcp"
   assert.equal(mcp.backends[1].kind.mcpProxy.serviceBinding, "MACHE_MCP");
   assert.equal(mcp.backends[1].kind.mcpProxy.dynamicTools, true);
   assert.equal(mcp.backends[1].kind.mcpProxy.requiresSession, true);
+  assert.equal(mcp.backends[1].kind.mcpProxy.protocolMode, "next");
+  // The schema keeps the retired protocolModeRetired for its ordinal, at "".
+  assert.equal(mcp.backends[1].kind.mcpProxy.protocolModeRetired, "");
 
+  // The file leaves the retired key out.
   const emitted = clusterToToml(parsed);
+  assert.equal(emitted.includes("protocolModeRetired"), false);
   const reparsed = await parseTomlToCluster(emitted);
   assert.deepEqual(reparsed.routes, parsed.routes, "mcp route must round-trip identity");
+
+  // A mode the schema's ProtocolMode does not hold is refused, the empty
+  // text among them, which the proxy once read as "current" (ADR-0015,
+  // amended 2026-12-23). The refusal is the schema's own.
+  for (const mode of ["", "nxt", "Next"]) {
+    const written = tomlIn.replace('protocolMode    = "next"', () => `protocolMode    = ${JSON.stringify(mode)}`);
+    assert.notEqual(written, tomlIn);
+    await assert.rejects(parseTomlToCluster(written), (err) => {
+      assert.equal(
+        err.message,
+        "cluster schema validation failed:\n  - routes.0.kind.mcp.backends.1.kind.mcpProxy.protocolMode: " +
+          ProtocolModeSchema.safeParse(mode).error.issues[0].message,
+      );
+      return true;
+    });
+  }
+  // A cluster built some other way that carries a value for the retired key
+  // is refused by the writer, rather than written to a file without it.
+  const carried = structuredClone(parsed);
+  carried.routes[0].kind.mcp.backends[1].kind.mcpProxy.protocolModeRetired = "next";
+  assert.throws(() => clusterToToml(carried), {
+    message: 'clusterToToml: backend "mache" carries protocolModeRetired, which is retired: the backend\'s mode is protocolMode (ADR-0015, amended 2026-12-23)',
+  });
 });
 
 test("routes: tenantDispatch variant carries inline tenants table (ADR-0030 §A2)", async () => {

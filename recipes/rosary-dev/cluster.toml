@@ -191,7 +191,7 @@ name = "lsp"
 [routes.mcp.backends.mcpProxy]
 claims = []
 dynamicTools = true
-protocolMode = ""
+protocolMode = "current"
 requiresSession = false
 serviceBinding = "LSP_MCP"
 stripPrefix = ""
@@ -206,7 +206,7 @@ name = "leyline-lifecycle"
 [routes.mcp.backends.mcpProxy]
 claims = []
 dynamicTools = false
-protocolMode = ""
+protocolMode = "current"
 requiresSession = false
 serviceBinding = "LSP_MCP"
 stripPrefix = ""
@@ -235,7 +235,7 @@ name = "mache"
 [routes.mcp.backends.mcpProxy]
 claims = []
 dynamicTools = true
-protocolMode = ""
+protocolMode = "current"
 requiresSession = true
 serviceBinding = "MACHE_MCP"
 stripPrefix = "mache_"

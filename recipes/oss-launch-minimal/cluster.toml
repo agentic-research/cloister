@@ -111,7 +111,7 @@ name = "mache"
 [routes.mcp.backends.mcpProxy]
 claims = []
 dynamicTools = true
-protocolMode = ""
+protocolMode = "current"
 requiresSession = true
 serviceBinding = "MACHE_MCP"
 stripPrefix = "mache_"

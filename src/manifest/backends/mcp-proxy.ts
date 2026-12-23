@@ -26,9 +26,11 @@
  *                         Required for mark3labs/mcp-go servers (mache, rsry)
  *                         which validate session-id format on every request.
  *   - `protocolMode`    — ADR-0015 Phase 2 / cloister-a35fdb. Per-upstream
- *                         protocol selector. Values:
- *                           - "current" / "" (default): legacy 2025-11-25
- *                              lifecycle. `initialize` + (optional) sessions.
+ *                         protocol selector, one of the modes the schema's
+ *                         `ProtocolMode` holds (amended 2026-12-23):
+ *                           - "current" (the schema's default): legacy
+ *                              2025-11-25 lifecycle. `initialize` +
+ *                              (optional) sessions.
  *                           - "next":    sessionless (SEP-2575 + SEP-2567).
  *                              Per-request `MCP-Protocol-Version` header +
  *                              inline `_meta` block. No `initialize`. No
@@ -82,7 +84,7 @@ import {
   type UpstreamRecord,
 } from "../../mcp-client.ts";
 import { logEvent } from "../../obs/log.ts";
-import type { HttpForwardBackend } from "../types.ts";
+import type { HttpForwardBackend, ProtocolMode } from "../types.ts";
 import { toolsFromSpecs } from "../spec.ts";
 import { ANONYMOUS_PEER, getRoots } from "../../routes/roots-state.ts";
 
@@ -172,14 +174,6 @@ const META_PROTOCOL_VERSION_KEY     = "io.modelcontextprotocol/protocolVersion";
 const META_CLIENT_CAPABILITIES_KEY = "io.modelcontextprotocol/clientCapabilities";
 const META_CLIENT_INFO_KEY          = "io.modelcontextprotocol/clientInfo";
 
-/**
- * Per-upstream protocol-mode resolved at construction time. `"current"`
- * keeps the legacy lifecycle. `"next"` flips us into sessionless. `"auto"`
- * tries sessionless first and caches a sticky fallback if the upstream
- * returns `UnsupportedProtocolVersionError`.
- */
-type ProtocolMode = "current" | "next" | "auto";
-
 export class McpProxyToolBackend implements ToolBackend {
   private readonly spec: HttpForwardBackend;
 
@@ -218,6 +212,12 @@ export class McpProxyToolBackend implements ToolBackend {
 
   private sessionInflight: Promise<void> | null = null;
 
+  /**
+   * The backend's mode, as its declaration states it. `"current"` keeps the
+   * legacy lifecycle. `"next"` flips us into sessionless. `"auto"` tries
+   * sessionless first and caches a sticky fallback if the upstream returns
+   * `UnsupportedProtocolVersionError`.
+   */
   private readonly protocolMode: ProtocolMode;
 
   /**
@@ -240,7 +240,7 @@ export class McpProxyToolBackend implements ToolBackend {
     this.fetchImpl = fetchImpl;
     this.assertedTools = toolsFromSpecs(spec.tools);
     this.assertedNames = new Set(this.assertedTools.map(t => t.name));
-    this.protocolMode = normalizeProtocolMode(spec.protocolMode);
+    this.protocolMode = spec.protocolMode;
     this.claims        = new Set(spec.claims ?? []);
   }
 
@@ -381,9 +381,18 @@ export class McpProxyToolBackend implements ToolBackend {
    * rejected with `UnsupportedProtocolVersionError`.
    */
   private effectiveMode(): "current" | "next" {
-    if (this.protocolMode === "current") return "current";
-    if (this.protocolMode === "next")    return "next";
-    return this.sessionlessDowngraded ? "current" : "next";
+    switch (this.protocolMode) {
+      case "current": return "current";
+      case "next":    return "next";
+      case "auto":    return this.sessionlessDowngraded ? "current" : "next";
+      default: {
+        // The declaration reader holds a mode to the schema's enum, and the
+        // type to the same modes, so only a value that bypassed both lands
+        // here. It is refused rather than read as one of the three.
+        const unread: never = this.protocolMode;
+        throw new TypeError(`mcpProxy: ${JSON.stringify(unread)} is no protocol mode the schema declares`);
+      }
+    }
   }
 
   /**
@@ -881,16 +890,3 @@ export class McpProxyToolBackend implements ToolBackend {
     }
   }
 }
-
-/**
- * Normalize the `protocolMode` field. Accepts the three documented values
- * and treats anything else (including empty string and unset) as
- * `"current"` — schema-evolution safe (older manifests + future-but-typo'd
- * values both land on legacy behavior). Adding a new mode here is a
- * deliberate schema change, not a stringly-typed footgun.
- */
-function normalizeProtocolMode(value: string | undefined): ProtocolMode {
-  if (value === "next" || value === "auto") return value;
-  return "current";
-}
-

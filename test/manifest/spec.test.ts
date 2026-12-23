@@ -56,7 +56,7 @@ describe("DeclaredTools", () => {
 describe("backendTools", () => {
   const kinds: Record<string, BackendKind> = {
     durableObject:  { durableObject:  { binding: "BEAD_STORE", keyArg: "repo", tools: TOOLS } as DoBackend },
-    mcpProxy:       { mcpProxy:       { urlBinding: "UPSTREAM_URL", tools: TOOLS } as HttpForwardBackend },
+    mcpProxy:       { mcpProxy:       { protocolMode: "current", urlBinding: "UPSTREAM_URL", tools: TOOLS } as HttpForwardBackend },
     serviceBinding: { serviceBinding: { binding: "BEADS", tools: TOOLS } as ServiceBindingBackend },
     udsForward:     { udsForward:     { socketPath: "/run/cloister-uds/beads.sock", tools: TOOLS } as UdsForwardBackend },
     leylineNet:     { leylineNet:     { companionUrlBinding: "COMPANION_URL", upstreamId: "beads", tools: TOOLS } as LeylineNetBackend },

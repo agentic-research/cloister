@@ -667,11 +667,12 @@ function canonicalizeBackend(b) {
     const tag = pickUnionTag(kind, "Backend.kind");
     const payload = kind[tag];
     flat.kind = tag;
-    flat[tag] = canonicalizeKindPayload(payload);
+    flat[tag] = canonicalizeKindPayload(tag === "mcpProxy" ? withoutProtocolModeRetired(b.name, payload) : payload);
   } else if (typeof kind === "string") {
     flat.kind = kind;
     if (scalars[kind] !== undefined) {
-      flat[kind] = canonicalizeKindPayload(scalars[kind]);
+      const payload = scalars[kind];
+      flat[kind] = canonicalizeKindPayload(kind === "mcpProxy" ? withoutProtocolModeRetired(b.name, payload) : payload);
     }
   } else {
     throw new Error(
@@ -680,6 +681,24 @@ function canonicalizeBackend(b) {
     );
   }
   return sortKeys(flat);
+}
+
+/**
+ * An mcpProxy payload without `protocolModeRetired`, which is retired (ADR-0015,
+ * amended 2026-12-23): the parser refuses a value, so a parsed cluster carries
+ * it as "", which the file leaves out. A cluster that carries a value is
+ * refused here too, rather than written to a file without it.
+ */
+function withoutProtocolModeRetired(name, spec) {
+  if (!spec || typeof spec !== "object") return spec;
+  const { protocolModeRetired, ...kept } = spec;
+  if (protocolModeRetired !== undefined && protocolModeRetired !== "") {
+    throw new Error(
+      `clusterToToml: backend ${JSON.stringify(name)} carries protocolModeRetired, which is retired: the ` +
+        `backend's mode is protocolMode (ADR-0015, amended 2026-12-23)`,
+    );
+  }
+  return kept;
 }
 
 /**

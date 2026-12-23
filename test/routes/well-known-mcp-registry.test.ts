@@ -71,6 +71,7 @@ function makeManifest(overrides: Partial<Gateway> = {}): Gateway {
                 handlesPrefix: "lsp_",
                 kind: {
                   mcpProxy: {
+                    protocolMode: "current",
                     urlBinding: "LLO_MCP_URL",
                     tools: [
                       { name: "lsp_hover", description: "Hover", inputSchemaJson: "{}" },
@@ -84,6 +85,7 @@ function makeManifest(overrides: Partial<Gateway> = {}): Gateway {
                 handlesPrefix: "mache_",
                 kind: {
                   mcpProxy: {
+                    protocolMode:    "current",
                     urlBinding:      "MACHE_MCP_URL",
                     tools:           [],
                     dynamicTools:    true,
@@ -274,17 +276,17 @@ describe("WellKnownMcpRegistryRoute — list endpoint", () => {
                 {
                   name:          "a",
                   handlesPrefix: "a_",
-                  kind: { mcpProxy: { urlBinding: "A_URL", tools: [] } },
+                  kind: { mcpProxy: { protocolMode: "current", urlBinding: "A_URL", tools: [] } },
                 },
                 {
                   name:          "b",
                   handlesPrefix: "b_",
-                  kind: { mcpProxy: { urlBinding: "B_URL", tools: [] } },
+                  kind: { mcpProxy: { protocolMode: "current", urlBinding: "B_URL", tools: [] } },
                 },
                 {
                   name:          "c",
                   handlesPrefix: "c_",
-                  kind: { mcpProxy: { urlBinding: "C_URL", tools: [] } },
+                  kind: { mcpProxy: { protocolMode: "current", urlBinding: "C_URL", tools: [] } },
                 },
               ],
             },
@@ -491,17 +493,17 @@ describe("WellKnownMcpRegistryRoute — detail endpoint", () => {
                 {
                   name:          "lsp",   // mcpProxy — included
                   handlesPrefix: "lsp_",
-                  kind: { mcpProxy: { urlBinding: "LLO_MCP_URL", tools: [] } },
+                  kind: { mcpProxy: { protocolMode: "current", urlBinding: "LLO_MCP_URL", tools: [] } },
                 },
                 {
                   name:          "leyline-lifecycle", // mcpProxy — included
                   handlesPrefix: "",
-                  kind: { mcpProxy: { urlBinding: "LLO_MCP_URL", tools: [] } },
+                  kind: { mcpProxy: { protocolMode: "current", urlBinding: "LLO_MCP_URL", tools: [] } },
                 },
                 {
                   name:          "mache", // mcpProxy dynamic — included
                   handlesPrefix: "mache_",
-                  kind: { mcpProxy: { urlBinding: "MACHE_MCP_URL", tools: [], dynamicTools: true } },
+                  kind: { mcpProxy: { protocolMode: "current", urlBinding: "MACHE_MCP_URL", tools: [], dynamicTools: true } },
                 },
               ],
             },

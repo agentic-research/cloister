@@ -4,6 +4,7 @@
   "$id": "cluster.schema.json",
   "$defs": {
     "Tier": { "type": "string", "enum": ["hypervisor", "cluster"] },
+    "ProtocolMode": { "type": "string", "description": "Which MCP revision the gateway speaks to an mcpProxy upstream.", "enum": ["current", "next", "auto"] },
     "GeneratedBackendKind": { "type": "string", "enum": ["mcpProxy", "udsForward"] },
     "UnresolvedReason": { "type": "string", "description": "Why a pin records no digest: what the registry answered.", "enum": ["absent", "unauthorized", "unreachable"] },
     "SymlinkMode": { "type": "string", "description": "How LLO's importer treats an image's symbolic links.", "enum": ["preserve", "refuse", "resolve"] },
@@ -472,11 +473,12 @@
         "dynamicTools": { "type": "boolean" },
         "stripPrefix": { "type": "string" },
         "requiresSession": { "type": "boolean" },
-        "protocolMode": { "type": "string" },
+        "protocolModeRetired": { "type": "string", "description": "Retired: a value is refused. The mode is protocolMode." },
         "serviceBinding": { "type": "string" },
-        "claims": { "type": "array", "items": { "type": "string" } }
+        "claims": { "type": "array", "items": { "type": "string" } },
+        "protocolMode": { "$ref": "#/$defs/ProtocolMode", "description": "Which MCP revision the gateway speaks to the upstream: 'current' (2025-11-25), 'next' (2026-07-28, sessionless) or 'auto'." }
       },
-      "required": ["urlBinding", "tools", "dynamicTools", "stripPrefix", "requiresSession", "protocolMode", "serviceBinding", "claims"],
+      "required": ["urlBinding", "tools", "dynamicTools", "stripPrefix", "requiresSession", "protocolModeRetired", "serviceBinding", "claims", "protocolMode"],
       "additionalProperties": false
     },
     "McpTool": {
