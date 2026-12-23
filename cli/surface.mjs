@@ -268,16 +268,17 @@ export const COMMANDS = [
     summary: "Add and resolve a tool input",
     detail:
       "Adds the input to cluster.toml, written as `cloister cluster generate` writes it, " +
-      "and refuses a file the cluster.toml parser refuses before writing it. Then resolves " +
-      "every input as `cloister cluster resolve` does: records each content digest in " +
-      "cluster.lock.toml, and derives the backend declarations from each tool's own " +
-      "server.json. Each operator image keeps the pin the lock records. Refuses rather than " +
-      "guesses when an input declares no transport.",
+      "and resolves every input the file then declares as `cloister cluster resolve` does: " +
+      "records each content digest in cluster.lock.toml, and derives the backend " +
+      "declarations from each tool's own server.json. Each operator image keeps the pin the " +
+      "lock records. Writes cluster.toml and the lock only when every input resolves. A ref " +
+      "its grammar refuses, and a file the cluster.toml parser refuses, are refused before " +
+      "anything is fetched. Refuses rather than guesses when an input declares no transport.",
     arguments: [
       { name: "<ref>", required: true, summary: "the input's server.json: file://<abs-path>, https://<url> or github://owner/repo[/path]@<ref> (with no path, the repository's root server.json), written as a URL parser writes it; a GitHub ref must pin a git ref" },
     ],
     flags: [
-      { flag: "--name", value: "<name>", summary: "input name (default: derived from the ref's basename)" },
+      { flag: "--name", value: "<name>", summary: "input name (default, for a github ref to a repository's root server.json: the repository's name; otherwise required)" },
       { flag: "--version", value: "<ver>", summary: "the version to record for the input, as a semver range or an exact version; it is recorded, not checked" },
       { flag: "--provides", value: "<cap>", repeatable: true, summary: "a capability this input provides, in the lane-3 shape cloister/<name>/v<n> (ADR-0028)" },
       { flag: "--requires", value: "<cap>", repeatable: true, summary: "a capability this input requires, in the same shape" },

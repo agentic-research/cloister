@@ -167,7 +167,7 @@ to add _meta.
 
 This is exactly where **rosary sits today**: its `server.json` has the
 standard fields + its own vendor `_meta`, but not yet an
-`art.cloister/v1` block — so `cloister add rosary` yields one backend
+`art.cloister/v1` block — so adding it with `cloister add` yields one backend
 and logs the warning above. Adding the block from §2 is how you upgrade
 rosary from one coarse backend to per-group backends.
 
@@ -178,7 +178,7 @@ rosary from one coarse backend to per-group backends.
 ```
 your server.json  ──cloister add──▶  [inputs.<name>] in cluster.toml
                                              │
-                                        task cluster:resolve
+                   cloister add, or task cluster:resolve after an edit
                                              │  (fetch + hash + parse _meta)
                                              ▼
                                      cluster.lock.toml  (pinned sha256 + generatedBackends)
@@ -191,10 +191,10 @@ your server.json  ──cloister add──▶  [inputs.<name>] in cluster.toml
 ### Add it
 
 ```sh
-# github (whole repo — resolves the root server.json)
-cloister add github://agentic-research/rosary@main --name rosary
+# github (whole repo — resolves the root server.json; the input is named rosary, the repository's name)
+cloister add github://agentic-research/rosary@main
 
-# a local file (absolute path)
+# a local file (absolute path), which names no input, so --name is required
 cloister add file:///abs/path/to/server.json --name rosary
 ```
 
@@ -211,15 +211,26 @@ An `io.github.org/<owner>/<repo>@<ref>` ref, another spelling of the
 registry name is `io.github.<owner>/<name>`, as a `server.json`'s `name`
 writes it, and the resolver does not ask a registry yet.
 
-`cloister add` appends an `[inputs.rosary]` block to `cluster.toml`,
-resolves it (fetches the `server.json`, hashes it, parses
-`_meta.art.cloister/v1`), and writes the pin + derived backends into
-`cluster.lock.toml`. Then run `task cluster:toml` (`cloister cluster
+`cloister add` resolves the new input with every other input
+`cluster.toml` declares (fetches each `server.json`, hashes it, parses
+`_meta.art.cloister/v1`), then appends an `[inputs.rosary]` block to
+`cluster.toml` and writes the pins + derived backends into
+`cluster.lock.toml`. It writes neither file unless every input resolves.
+Then run `task cluster:toml` (`cloister cluster
 generate`) to write them into the gateway's declaration,
 `gateway/gateway.json`
 ([ADR-0090](../adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)).
 
-### The `[inputs.<name>]` block it produces
+### The `[inputs.<name>]` block it writes
+
+```toml
+[inputs.rosary]
+ref = "github://agentic-research/rosary@main"
+```
+
+with `version`, `provides` and `requires` when you pass `--version`,
+`--provides` and `--requires`. How the gateway reaches the tool is yours to
+declare, as the root `cluster.toml` does for rosary:
 
 ```toml
 [inputs.rosary]
@@ -241,9 +252,10 @@ ref  = "github://agentic-research/rosary@main"
 from = "file:///Users/you/remotes/art/rosary/server.json"
 ```
 
-> If `from` points at a local file, `task lint`'s lockfile-drift check
-> re-pins when that file changes — the same "re-pin after upstream
-> edit" loop you see for other local-file inputs.
+> A `from` is a working-copy edit: `task lint` refuses one in a
+> `cluster.toml` git tracks (`lint:dev-escape`). While it is there, the
+> lockfile-drift check reports when the file no longer matches the digest
+> the lock records, and `cloister cluster resolve` pins the new bytes.
 
 ---
 

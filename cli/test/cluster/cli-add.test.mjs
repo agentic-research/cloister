@@ -17,17 +17,27 @@
 
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { parse as parseToml } from "smol-toml";
 
-import { LOCK_SCHEMA, readLock } from "../../lib/cluster/lockfile.mjs";
+import { LOCK_SCHEMA, lockText, readLock, readLockText } from "../../lib/cluster/lockfile.mjs";
 
 import { parseArgs, deriveName, addInputToClusterToml, main } from "../../commands/add.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 import { clusterToToml } from "../../lib/cluster/cluster-to-toml.mjs";
-import { resolveClusterInputs } from "../../lib/cluster/resolve-inputs.mjs";
+import { readRef, resolveClusterInputs } from "../../lib/cluster/resolve-inputs.mjs";
+
+/** The message `fn` throws. */
+function messageOf(fn) {
+  try {
+    fn();
+  } catch (error) {
+    return error.message;
+  }
+  return assert.fail("expected a throw");
+}
 
 // ── parseArgs: well-formed ──────────────────────────────────────────────
 
@@ -91,6 +101,21 @@ test("parseArgs: two positional refs throws UsageError", () => {
   );
 });
 
+test("parseArgs: a ref the resolver's reader refuses is a usage error, in the reader's words", () => {
+  for (const ref of ["http://example.com/server.json", "io.github.org/o/r@main", "file:///a/../server.json"]) {
+    assert.equal(messageOf(() => parseArgs([ref, "--name", "x"])), `<ref> is refused: ${messageOf(() => readRef(ref))}`, ref);
+  }
+});
+
+test("parseArgs: a ref that names no input needs --name, and an empty one is refused", () => {
+  const required = "--name is required: a ref names an input only when it is a github ref to a repository's root server.json, " +
+    "which takes the repository's name";
+  assert.equal(messageOf(() => parseArgs(["file:///abs/path/to/server.json"])), required);
+  assert.equal(messageOf(() => parseArgs(["github://o/r/tools/server.json@main"])), required);
+  assert.equal(messageOf(() => parseArgs(["github://o/r@main", "--name", ""])), "--name is empty");
+  assert.equal(parseArgs(["file:///abs/path/to/server.json", "--name", "local"]).name, "local");
+});
+
 test("--help is answered from the declaration, before any argument is parsed", async () => {
   const out = [];
   assert.equal(await main(["--help"], { log: (line) => out.push(line), errLog: () => assert.fail("no error") }), 0);
@@ -106,46 +131,26 @@ test("a usage error prints the declared help, and exits 2", async () => {
   assert.match(errors.join("\n"), /error: unknown option "--bogus" for `cloister add`[\s\S]*Usage: cloister add <ref>/);
 });
 
-// ── deriveName: schemes + edge cases ────────────────────────────────────
+// ── deriveName: what a ref names ───────────────────────────────────────
 
-test("deriveName: github whole-repo → repo name", () => {
-  assert.equal(deriveName("github://anthropic/skills@main"), "skills");
+// A ref names an input only when it names a repository's root server.json
+// (ADR-0026, amended 2026-12-23), and the input takes the repository's name.
+// The name used to be guessed from a file's name, cutting off what looked
+// like extensions, though every server.json is named server.json.
+test("deriveName: a github ref to a repository's root server.json names the repository", () => {
+  assert.equal(deriveName(readRef("github://anthropic/skills@main")), "skills");
+  assert.equal(deriveName(readRef("github://anthropic/skills/server.json@v1")), "skills");
 });
 
-test("deriveName: github single-file path → basename without extension", () => {
-  assert.equal(deriveName("github://anthropic/skills/python-bridge.md@v1"), "python-bridge");
-});
-
-test("deriveName: github multi-segment path → final segment basename", () => {
-  assert.equal(deriveName("github://anthropic/skills/dir/sub/file.json@main"), "file");
-});
-
-test("deriveName: file:// path → basename without extension", () => {
-  assert.equal(deriveName("file:///abs/path/to/skill.md"), "skill");
-});
-
-test("deriveName: file:// tar.gz → strips both extensions", () => {
-  assert.equal(deriveName("file:///abs/path/release.tar.gz"), "release");
-});
-
-test("deriveName: https URL with file extension → basename", () => {
-  assert.equal(deriveName("https://example.com/foo/bar.tar.gz"), "bar");
-});
-
-test("deriveName: hidden-file basename keeps the dot", () => {
-  assert.equal(deriveName("file:///abs/.gitignore"), ".gitignore");
-});
-
-test("deriveName: unknown scheme → empty (forces explicit --name)", () => {
-  assert.equal(deriveName("unknown://foo/bar"), "");
-});
-
-test("deriveName: empty string → empty", () => {
-  assert.equal(deriveName(""), "");
-});
-
-test("deriveName: non-string → empty", () => {
-  assert.equal(deriveName(null), "");
+test("deriveName: any other ref names no input", () => {
+  for (const ref of [
+    "github://anthropic/skills/tools/bridge/server.json@main",
+    "github://anthropic/skills/python-bridge.md@v1",
+    "file:///abs/path/to/server.json",
+    "https://example.com/foo/server.json",
+  ]) {
+    assert.equal(deriveName(readRef(ref)), "", ref);
+  }
 });
 
 // ── addInputToClusterToml: mutation ─────────────────────────────────────
@@ -361,8 +366,10 @@ test("main: missing cluster.toml → exit 2", async () => {
   const savedCluster = process.env.CLOISTER_CLUSTER_TOML;
   process.env.CLOISTER_CLUSTER_TOML = "/does/not/exist/cluster.toml";
   try {
-    const code = await main(["file:///a"]);
+    const errors = [];
+    const code = await main(["file:///a", "--name", "a"], { log: () => {}, errLog: (line) => errors.push(line) });
     assert.equal(code, 2);
+    assert.deepEqual(errors, ["error: cluster.toml not found at /does/not/exist/cluster.toml"]);
   } finally {
     if (savedCluster !== undefined) process.env.CLOISTER_CLUSTER_TOML = savedCluster;
     else delete process.env.CLOISTER_CLUSTER_TOML;
@@ -376,24 +383,76 @@ test("main: --help → exit 0", async () => {
   });
 });
 
-test("main: resolve failure leaves cluster.toml mutated + exits 1", async () => {
-  await withClusterTomlFixture(MINIMAL_CLUSTER_TOML, async ({ clusterPath }) => {
-    const code = await main(["file:///does/not/exist/server.json", "--name", "ghost"]);
+// add wrote cluster.toml before it resolved, so an input that did not resolve
+// was left declared, and the lock did not record it.
+test("main: an input that does not resolve leaves cluster.toml and the lock as they were, and exits 1", async () => {
+  await withClusterTomlFixture(MINIMAL_CLUSTER_TOML, async ({ clusterPath, lockPath }) => {
+    const lock = `schema = "${LOCK_SCHEMA}"\n`;
+    writeFileSync(lockPath, lock);
+    const errors = [];
+    const code = await main(["file:///does/not/exist/server.json", "--name", "ghost"], { log: () => {}, errLog: (line) => errors.push(line) });
     assert.equal(code, 1, "resolve failure must exit 1");
-    // Mutation was performed before resolve — operator can git-checkout to roll back.
-    const mutated = parseToml(readFileSync(clusterPath, "utf8"));
-    assert.ok(mutated.inputs.ghost, "cluster.toml mutation persists per documented behavior");
+    assert.deepEqual(errors, [
+      "  ✗ ghost: file not found: /does/not/exist/server.json",
+      `cloister add: 1 input(s) failed to resolve; ${clusterPath} and ${lockPath} are left as they were`,
+    ]);
+    assert.equal(readFileSync(clusterPath, "utf8"), MINIMAL_CLUSTER_TOML);
+    assert.equal(readFileSync(lockPath, "utf8"), lock);
+  });
+});
+
+test("main: a ref its grammar refuses is refused before anything is fetched or written", async () => {
+  await withClusterTomlFixture(MINIMAL_CLUSTER_TOML, async ({ clusterPath, lockPath }) => {
+    const ref = "https://example.com/server.json#part";
+    let fetched = 0;
+    const errors = [];
+    const code = await main([ref, "--name", "x"], {
+      fetchImpl: () => {
+        fetched += 1;
+        throw new Error("nothing is fetched");
+      },
+      log: () => {},
+      errLog: (line) => errors.push(line),
+    });
+    assert.equal(code, 2);
+    assert.equal(errors[0], `error: <ref> is refused: ${messageOf(() => readRef(ref))}`);
+    assert.equal(fetched, 0);
+    assert.equal(readFileSync(clusterPath, "utf8"), MINIMAL_CLUSTER_TOML);
+    assert.equal(existsSync(lockPath), false, "no lock is written");
+  });
+});
+
+test("main: a lock no command could read leaves cluster.toml and the lock as they were, and exits 1", async () => {
+  const declared = `${MINIMAL_CLUSTER_TOML}[[bundles]]\nname = "app"\nkind = "external"\n\n[bundles.external]\nimage = "example-local/app"\n`;
+  await withClusterTomlFixture(declared, async ({ dir, clusterPath, lockPath }) => {
+    // add re-derives no image, so the local build's row is carried as the lock
+    // records it, and its digest is no sha256 digest.
+    const row = { ref: "example-local/app", digest: "sha256:aa" };
+    const before = `schema = "${LOCK_SCHEMA}"\n\n[[localBuilds]]\nref = "${row.ref}"\ndigest = "${row.digest}"\n`;
+    writeFileSync(lockPath, before);
+    const payloadPath = resolve(dir, "test-tool.server.json");
+    writeFileSync(payloadPath, SERVER_JSON);
+    const errors = [];
+    const code = await main([`file://${payloadPath}`, "--name", "test-tool"], { log: () => {}, errLog: (line) => errors.push(line) });
+    assert.equal(code, 1);
+    const refused = messageOf(() => readLockText(lockText({ schema: LOCK_SCHEMA, localBuilds: [row] }), `the lock that would replace ${lockPath}`));
+    assert.deepEqual(errors, [`cloister add: ${refused}\n${lockPath} is left as it was.`, `${clusterPath} is left as it was.`]);
+    assert.equal(readFileSync(clusterPath, "utf8"), declared);
+    assert.equal(readFileSync(lockPath, "utf8"), before);
   });
 });
 
 test("main: a ref whose bytes are no server.json is refused, naming the input and the file", async () => {
-  await withClusterTomlFixture(MINIMAL_CLUSTER_TOML, async ({ dir }) => {
+  await withClusterTomlFixture(MINIMAL_CLUSTER_TOML, async ({ dir, clusterPath, lockPath }) => {
     const payloadPath = resolve(dir, "skill.md");
     writeFileSync(payloadPath, "# A skill\n\nbody");
     const errors = [];
     const code = await main([`file://${payloadPath}`, "--name", "skill"], { log: () => {}, errLog: (line) => errors.push(line) });
     assert.equal(code, 1);
-    assert.equal(errors[0], `  ✗ skill: file://${payloadPath} is not a server.json: its text is not JSON (RFC 8259)`);
+    assert.deepEqual(errors, [
+      `  ✗ skill: file://${payloadPath} is not a server.json: its text is not JSON (RFC 8259)`,
+      `cloister add: 1 input(s) failed to resolve; ${clusterPath} and ${lockPath} are left as they were`,
+    ]);
   });
 });
 
