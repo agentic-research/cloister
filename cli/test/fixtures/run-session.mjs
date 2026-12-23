@@ -57,6 +57,22 @@ export function standInAuthority() {
 }
 
 /**
+ * A run's receipt signer as setup starts one, which listens nowhere: `closed`
+ * counts the times the run stopped it.
+ */
+export function standInReceiptSigner() {
+  const signer = {
+    origin: "http://127.0.0.1:1",
+    token: "fixture-not-a-token",
+    closed: 0,
+    async close() {
+      signer.closed += 1;
+    },
+  };
+  return signer;
+}
+
+/**
  * A confined session's plan and setup, and seams whose processes are
  * stand-ins: `started` lists each the session spawned, `router` is the one
  * `startLocalRouter` starts. The test fails when a signal reaches a real
@@ -101,6 +117,7 @@ export function confinedSession(t, { companions = [] } = {}) {
   };
   const artifacts = {
     authority: standInAuthority(),
+    receiptSigner: standInReceiptSigner(),
     runDir,
     variablesPath,
     wrangler,

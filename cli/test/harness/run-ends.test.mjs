@@ -20,7 +20,7 @@ import { STOP_SIGNALS } from "../../lib/stop-signals.mjs";
 import { WRANGLER_RUN_SETTINGS } from "../../lib/harness/environment.mjs";
 import { HARNESS_SHIM, launch, launchSession, PreconditionError } from "../../lib/harness/launch.mjs";
 import { loadHarnessConfig } from "../../lib/harness/targets.mjs";
-import { confinedSession, standInAuthority, testDirectory } from "../fixtures/run-session.mjs";
+import { confinedSession, standInAuthority, standInReceiptSigner, testDirectory } from "../fixtures/run-session.mjs";
 import { sendNoSignals, standIn } from "../fixtures/stand-ins.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -67,6 +67,7 @@ test("the run's status is the harness's, and everything else it started is stopp
   assert.deepEqual(shimOf(started).signals, ["SIGTERM"]);
   assert.equal(existsSync(runDir), false);
   assert.equal(existsSync(scratchDir), false);
+  assert.equal(artifacts.receiptSigner.closed, 1, "the run's receipt signer is stopped");
 });
 
 test("the shim is started at the plan's port, as the text String writes of it, and the run waits on that port", async (t) => {
@@ -135,6 +136,7 @@ test("a stop ends the run with the stop's status, once what it started is stoppe
   assert.deepEqual(harnessOf(plan, started).signals, ["SIGTERM"]);
   assert.deepEqual(router.signals, ["SIGTERM"]);
   for (const path of [runDir, policy, scratchDir]) assert.equal(existsSync(path), false, path);
+  assert.equal(artifacts.receiptSigner.closed, 1, "the run's receipt signer is stopped");
 });
 
 test("a stop during the start ends the start, which throws the stop, with what it started stopped", async (t) => {
@@ -147,6 +149,7 @@ test("a stop during the start ends the start, which throws the stop, with what i
   assert.deepEqual(router.signals, ["SIGTERM"]);
   assert.equal(harnessOf(plan, started), undefined, "no harness is started");
   assert.equal(existsSync(runDir), false);
+  assert.equal(artifacts.receiptSigner.closed, 1, "the run's receipt signer is stopped");
 });
 
 test("a child that cannot start ends the start, which says why", async (t) => {
@@ -157,6 +160,7 @@ test("a child that cannot start ends the start, which says why", async (t) => {
   router.emit("error", Object.assign(new Error("spawn node ENOENT"), { code: "ENOENT" }));
   await assert.rejects(starting, { name: "Error", message: "the router (wrangler dev) could not start: spawn node ENOENT" });
   assert.equal(existsSync(runDir), false);
+  assert.equal(artifacts.receiptSigner.closed, 1, "the run's receipt signer is stopped");
 });
 
 test("a signal a started child could not be sent is reported, however often, and the run goes on", async (t) => {
@@ -182,6 +186,7 @@ test("a port taken when the session starts is refused, with what the run wrote r
   assert.deepEqual(started, []);
   assert.deepEqual(router.signals, []);
   assert.equal(existsSync(runDir), false);
+  assert.equal(artifacts.receiptSigner.closed, 1, "the run's receipt signer is stopped");
 });
 
 test("a run ends once: every caller of shutdown awaits the one teardown", async (t) => {
@@ -197,6 +202,7 @@ test("a run ends once: every caller of shutdown awaits the one teardown", async 
   assert.deepEqual(await session.done, { code: 0, signal: null });
   assert.equal(stops, 2, "the router and the shim, each asked once");
   assert.deepEqual(harnessOf(plan, started).signals, ["SIGTERM"]);
+  assert.equal(artifacts.receiptSigner.closed, 1, "the run's receipt signer is stopped once");
 });
 
 test("what the run wrote is removed while its processes end, not after", async (t) => {
@@ -251,10 +257,17 @@ function machine(t) {
   const authorities = [];
   /** @type {(string[] | "all")[]} */
   const ensured = [];
+  /** Each receipt signer a run started, each counting its stops. @type {ReturnType<typeof standInReceiptSigner>[]} */
+  const signers = [];
   const deps = {
     env: {},
     homedir: () => home,
     tmpdir: () => testDirectory(t, "run-ends-tmp-"),
+    serveReceiptSigner: async () => {
+      const signer = standInReceiptSigner();
+      signers.push(signer);
+      return signer;
+    },
     systemGrants: () => ({ readDirectories: [], readWriteDirectories: [], readFiles: [] }),
     loadHarnessConfig: async () => ({ ...SHIPPED, skills: [] }),
     companionWorkers: () => [],
@@ -298,18 +311,22 @@ function machine(t) {
   const runsLeft = () => (existsSync(runs) ? readdirSync(runs) : []);
   /** Whether the run still listens to any signal it hears a stop by. */
   const listening = () => STOP_SIGNALS.some((signal) => signals.listenerCount(signal) > 0);
-  return { root, request, deps, signals, started, router, said, authorities, ensured, runs, runsLeft, listening };
+  /** How many times each receipt signer a run started was stopped. */
+  const signerStops = () => signers.map(({ closed }) => closed);
+  return { root, request, deps, signals, started, router, said, authorities, ensured, runs, runsLeft, listening, signerStops };
 }
 
 test("a confined run's authority issues for the gateway's declared lifetime, committing to the manifest's digest", async (t) => {
-  const { request, deps, signals, started, authorities } = machine(t);
+  const { request, deps, signals, started, authorities, signerStops } = machine(t);
   const { session } = await launch(request, deps);
   assert.deepEqual(authorities.map(({ lifetimeSeconds, confinementDigest }) => ({ lifetimeSeconds, confinementDigest })), [
     { lifetimeSeconds: SHIPPED.policy.maxCertLifetimeSeconds, confinementDigest: new Uint8Array(32).fill(7) },
   ]);
+  assert.deepEqual(signerStops(), [0], "the run serves its authority's receipt signer while it runs");
   signals.emit("SIGHUP");
   assert.deepEqual(await session.done, { code: 129, signal: "SIGHUP" });
   assert.equal(started.length > 0, true);
+  assert.deepEqual(signerStops(), [1], "and stops it when it ends");
 });
 
 test("an unconfined run's authority commits to no manifest", async (t) => {
@@ -324,7 +341,7 @@ test("an unconfined run's authority commits to no manifest", async (t) => {
 });
 
 test("a stop while the run's authority is made ends the run before it writes anything", async (t) => {
-  const { request, deps, signals, said, runsLeft, listening } = machine(t);
+  const { request, deps, signals, said, runsLeft, listening, signerStops } = machine(t);
   /** @type {() => void} */
   let making = () => {};
   const makingStarted = new Promise((done) => { making = done; });
@@ -343,6 +360,7 @@ test("a stop while the run's authority is made ends the run before it writes any
   await assert.rejects(running, (error) => error instanceof StopRequested && error.exitCode === 130);
   assert.ok(said.includes("cloister — stopped by SIGINT; stopping the run"), said.join("\n"));
   assert.deepEqual(runsLeft(), []);
+  assert.deepEqual(signerStops(), [], "no receipt signer is started");
   assert.equal(listening(), false, "the run no longer listens");
 });
 
@@ -400,7 +418,7 @@ test("before the harness runs, ^C stops the run", async (t) => {
 });
 
 test("--setup-only makes the run's authority, which issues a certificate, writes the gateway's variables, then removes them and stops listening", async (t) => {
-  const { request, deps, said, authorities, ensured, runs, runsLeft, listening } = machine(t);
+  const { request, deps, said, authorities, ensured, runs, runsLeft, listening, signerStops } = machine(t);
   const { session } = await launch({ ...request, setupOnly: true }, deps);
   assert.equal(session, null);
   assert.ok(said.some((line) => line.startsWith(`cloister — wrote the gateway's variables in ${runs}/`)), said.join("\n"));
@@ -414,10 +432,11 @@ test("--setup-only makes the run's authority, which issues a certificate, writes
   assert.deepEqual(ensured, [[CAS_WASM.path]]);
   assert.deepEqual(runsLeft(), []);
   assert.equal(listening(), false);
+  assert.deepEqual(signerStops(), [1], "its receipt signer, which no gateway asks, is stopped");
 });
 
 test("--setup-only removes what it wrote when its authority issues no certificate", async (t) => {
-  const { request, deps, runsLeft, listening } = machine(t);
+  const { request, deps, runsLeft, listening, signerStops } = machine(t);
   const refusing = { ...standInAuthority(), issue: async () => { throw new RangeError("no certificate"); } };
   await assert.rejects(
     launch({ ...request, setupOnly: true }, { ...deps, devAuthority: async () => refusing }),
@@ -425,6 +444,7 @@ test("--setup-only removes what it wrote when its authority issues no certificat
   );
   assert.deepEqual(runsLeft(), []);
   assert.equal(listening(), false);
+  assert.deepEqual(signerStops(), [1], "its receipt signer is stopped");
 });
 
 test("an unconfined --setup-only run builds no module: it hashes no manifest", async (t) => {

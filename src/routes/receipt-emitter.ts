@@ -46,10 +46,12 @@ import { base64Decode } from "../wire/base64.ts";
 import { canonicalDecimalValue } from "../wire/decimal.ts";
 import { hexDecode } from "../wire/hex.ts";
 import {
-  type DelegatedReceiptSigner,
+  DelegatedReceiptSigner,
   delegatedReceiptSignerFrom,
+  httpReceiptSigner,
   signDelegatedCommitmentToHeader,
 } from "../wire/receipt-delegated-signer.ts";
+import { bearerTokenProblem } from "../../vault/src/kek-source.ts";
 import { logEvent } from "../obs/log.ts";
 import { originsDigest, type OriginSet } from "../wire/origin.ts";
 import type { VerifiedLease } from "./lease-middleware.ts";
@@ -120,6 +122,27 @@ export async function buildEmissionContext(args: {
   requestCanon: Uint8Array;
   nonce:        Uint8Array;
 }): Promise<ReceiptEmissionContext | null> {
+  // In a run, the run's signer and no other (ADR-0042, amended 2026-12-23).
+  const run = runReceiptSigner(args.env);
+  if (run !== null) {
+    const facts = await run.probe();
+    if (facts === null) {
+      // No other signer stands in: each signs as another authority than the
+      // one the run's gateway trusts, whose receipts a peer that trusts the
+      // run's authority refuses.
+      logEvent("warn", { target: "receipt_emitter", op: "load_signer", outcome: "run_signer_unavailable" });
+      return null;
+    }
+    return {
+      requestCanon: args.requestCanon,
+      nonce: args.nonce,
+      signer: null,
+      delegated: run,
+      actorFp: facts.actorFp,
+      epoch: facts.epoch,
+    };
+  }
+
   // Delegation first: RECEIPT_SIGNING_KEY puts a master PRIVATE key in
   // cloister's env, which ADR-0010 rules out and which makes a second copy of
   // a trust root whose whole property is that it never leaves notme. When both
@@ -169,6 +192,62 @@ export async function buildEmissionContext(args: {
     actorFp,
     epoch,
   };
+}
+
+/**
+ * The run's receipt signer, when the gateway serves a run (ADR-0042, amended
+ * 2026-12-23): in dev mode, with `DEV_RECEIPT_SIGNER` set. A run's gateway
+ * trusts the run's authority (`DEV_CA_MASTER`), and the run serves that
+ * authority's signer on the host's loopback address, which this asks by
+ * notme's contract over HTTP (`httpReceiptSigner`), authenticated by the
+ * run's token, `DEV_RECEIPT_SIGNER_TOKEN`. Null outside a run, where neither
+ * is read.
+ *
+ * The origin is read as the run writes it, `http://127.0.0.1:<port>`, as the
+ * URL parser writes an origin, so the token is sent to the host's loopback
+ * address alone; and the token as RFC 6750 §2.1 writes one
+ * (`bearerTokenProblem`). Either set otherwise throws a `ReceiptConfigError`
+ * that names the binding and repeats no value, as does a signer named with
+ * no token.
+ */
+function runReceiptSigner(env: CoreEnv): DelegatedReceiptSigner | null {
+  if (env.CLOISTER_MODE !== "dev" || !env.DEV_RECEIPT_SIGNER) return null;
+  if (!isLoopbackOrigin(env.DEV_RECEIPT_SIGNER)) {
+    throw new ReceiptConfigError(
+      "DEV_RECEIPT_SIGNER is set and is not an origin on the host's loopback address, " +
+      "written http://127.0.0.1:<port> as a URL parser writes an origin",
+    );
+  }
+  const token = env.DEV_RECEIPT_SIGNER_TOKEN;
+  if (!token) {
+    throw new ReceiptConfigError(
+      "DEV_RECEIPT_SIGNER is set and DEV_RECEIPT_SIGNER_TOKEN, the token the run's signer authenticates the gateway by, is not",
+    );
+  }
+  const problem = bearerTokenProblem(token);
+  if (problem !== null) {
+    throw new ReceiptConfigError(`DEV_RECEIPT_SIGNER_TOKEN is set and is not a bearer token: it ${problem}`);
+  }
+  return new DelegatedReceiptSigner(httpReceiptSigner(env.DEV_RECEIPT_SIGNER, token));
+}
+
+/**
+ * Whether `text` is an origin on the host's loopback address as the URL
+ * parser writes one (WHATWG URL's "ASCII serialization of an origin"):
+ * `http://127.0.0.1` and its port as the parser writes it (none for 80), and
+ * nothing more, so no path, query, fragment, user or password, and no other
+ * spelling of the address.
+ */
+function isLoopbackOrigin(text: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(text);
+  } catch (error) {
+    // The URL parser refuses text that is no URL with a TypeError.
+    if (error instanceof TypeError) return false;
+    throw error;
+  }
+  return url.protocol === "http:" && url.hostname === "127.0.0.1" && url.origin === text;
 }
 
 /**

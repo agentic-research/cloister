@@ -732,7 +732,7 @@ what each is for, not every entry.
 | Receipts | `RECEIPT_SIGNING_KEY`, `RECEIPT_EPOCH`, `RECEIPT_ACTOR_FP`, `INTERLACE_ACTOR_FP` | signed response receipts |
 | Vault | `VAULT_KEK_SOURCE`, `VAULT_KEK_TENANT_SCOPED`, `KEK_HELPER_TOKEN` | where the key-encryption key comes from (a URL spec, ADR-0014), and, under workerd, the caller token the vault sends the key helper (ADR-0019, amended 2026-12-23) |
 | Operator knobs | `CLOISTER_MODE`, `BEAD_STORAGE_BACKEND`, `ALLOWED_ORIGINS` | dev mode, bead storage path (ADR-0033), CORS allow-list |
-| Dev only | `DEV_CA_MASTER`, `DEV_CA_EPOCH`, `DEV_VAULT_SEED`, `DEV_ALLOWED_SUBS`, `DEV_PASSTHROUGH_SERVICES` | read only when `CLOISTER_MODE=dev`; `lint:no-dev-mode` rejects committed dev material |
+| Dev only | `DEV_CA_MASTER`, `DEV_CA_EPOCH`, `DEV_RECEIPT_SIGNER`, `DEV_RECEIPT_SIGNER_TOKEN`, `DEV_VAULT_SEED`, `DEV_ALLOWED_SUBS`, `DEV_PASSTHROUGH_SERVICES` | read only when `CLOISTER_MODE=dev`; `lint:no-dev-mode` rejects committed dev material. A run writes each, one its mode does not use empty: its authority's master and epoch, and where its receipt signer listens and the token it answers, among them (ADR-0042, amended 2026-12-22 and 2026-12-23) |
 | The gateway's directory (workerd only) | `CLOISTER_GATEWAY`, `CLOISTER_TEMPLATE_RENDERED`, `CLOISTER_TEMPLATE_BUILT` | written by the render into `gateway/config.capnp`: the declaration, and the digests of the template the config was rendered from and the code was built from, compared at start (ADR-0090). On Cloudflare the entry imports the declaration |
 
 Each trust secret is read in exactly one resolver (`lint:lease-gate-source`,

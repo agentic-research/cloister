@@ -1,6 +1,6 @@
 ---
 title: "Threat model — Interlace lease + attestation surface"
-status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22 and fifteen times 2026-12-23 — see callouts below)
+status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22 and sixteen times 2026-12-23 — see callouts below)
 scope: cloister-bd7770 (lease middleware, shipped), cloister-9d49eb (cert chain verifier, shipped), cloister-bd5241 (TS wrapper, shipped), cloister-bdcbe7 (peer_attestations, shipped), cloister-bdef0c (disclosure endpoint, shipped), cloister-c80953 (confinement/v1 §7 identity-digest verify — the runner recomputes the enforced manifest's BLAKE3 digest and fail-closes against the cert-committed value before Sandbox::apply; shipped)
 related_adrs:
   - 0007-interlace-substrate.md
@@ -14,6 +14,25 @@ audit_log: _agent_log/theoretical-foundations-analyst_2026-05-09_agent_log.md (g
 > from outside in. The honest disposition of each invariant — covered, gap,
 > or known-weak — is recorded in §11 *Test contract*. Do not skip §11; that
 > is where the tests-vs-claims accounting lives.
+
+## Status update 2026-12-23 — a run's receipts
+
+A run's gateway trusts the run's authority, so its receipts are signed with
+that authority's master (ADR-0042, amended 2026-12-23), as a deployed
+gateway's are with notme's. The run serves a signer on the host's loopback
+address that answers the run's gateway alone, by a token made for the run,
+and signs a commitment as RECEIPTS.md §2.1 writes one and nothing else,
+refusing one it does not admit by notme's codes. A gateway given that
+signer in dev mode asks no other, so an answer it does not sign carries no
+receipt.
+§19 records the seam. In §11 rows are added to group R:
+
+| Row | Change | Test |
+|---|---|---|
+| R.9 | **Added**: a run's authority signs a commitment and nothing else, and refuses one by notme's code | `cli/test/harness/dev-authority.test.mjs` |
+| R.10 | **Added**: the run's signer answers the run's token alone, on the host's loopback address, within its bounds | `cli/test/harness/receipt-signer.test.mjs` |
+| R.11 | **Added**: in dev mode the gateway signs through the run's signer, and through no other | `test/routes/receipt-emitter.test.ts`, `test/wire/receipt-delegated-signer.test.ts` |
+| R.12 | **Added**: a run serves its signer for the authority it made, and stops it however the run ends | `cli/test/harness/run-variables.test.mjs`, `cli/test/harness/run-ends.test.mjs`, `cli/test/harness/run-wrangler.test.mjs` |
 
 ## Status update 2026-12-23 — the token endpoint signs its answers
 
@@ -971,6 +990,10 @@ under the current bead (cloister-bd32b1) or a derivative bead.
 | R.6 | The shim refuses an identity that is not three texts of their forms, a certificate that is not X.509 or names another key, and a seed that is not that key's, and its refusal repeats nothing it was given | `lint/test/harness-shim-cert-source.test.mjs` |
 | R.7 | A shim a run started asks that run alone, over its channel, refuses a certificate program as well, and ends when the channel closes | `lint/test/harness-shim-lifeline.test.mjs`, `lint/test/harness-shim-cert-source.test.mjs` |
 | R.8 | A declared maximum of `MAX_CLOCK_SKEW_MS` or less refuses a run, and its dry run, before anything is made | `cli/test/harness/describe-run.test.mjs` |
+| R.9 | A run's authority signs with its master only bytes the gateway's reader reads as a commitment (`decodeCommitment`) and `encodeCommitment` writes back as given, and makes notme's signer's checks in notme's order, each refusal named by its code: a 2xx status, a time within `MAX_CLOCK_SKEW_MS` of the run's clock, its own actor fingerprint and epoch, and no delegation. No commitment is a certificate's bytes: one is a CBOR map, the other a DER `SEQUENCE` | `cli/test/harness/dev-authority.test.mjs` |
+| R.10 | The run's signer listens on `127.0.0.1` and answers a request only when it carries the run's token as a bearer credential, compared in constant time, refusing one without it with 401 before it reads anything else of it. It answers its two requests, refuses any other target, method or media type and a body of more than 64 KiB, ends a request not received whole 5 s after it starts and a connection that sends none for 5 s, and closes every answer's connection. A receipt signed through it verifies under the run's master with the verifier a peer runs | `cli/test/harness/receipt-signer.test.mjs` |
+| R.11 | With `CLOISTER_MODE=dev` and `DEV_RECEIPT_SIGNER` set, the gateway signs each receipt through the run's signer alone, reading its origin as one on `127.0.0.1` as the URL parser writes an origin and its token as a `b64token`, and refusing either by the variable's name. When the signer refuses a commitment or does not answer, the answer carries no receipt, and no other key signs it. Outside dev mode neither name is read | `test/routes/receipt-emitter.test.ts`, `test/wire/receipt-delegated-signer.test.ts` |
+| R.12 | A run serves its signer once its authority is made, for that authority, gives the gateway its origin and token in the run's own file, and stops it once, however the run ends; a stop while the authority is made starts none, and a Worker `wrangler dev` serves with a run's environment reaches it | `cli/test/harness/run-variables.test.mjs`, `cli/test/harness/run-ends.test.mjs`, `cli/test/harness/run-wrangler.test.mjs` |
 
 ### P. A run's host processes (ADR-0042, amended 2026-12-23)
 
@@ -2416,6 +2439,7 @@ seam).
 | `#maybeDevSeed` (vault DO) | Ingests `DEV_VAULT_SEED` via existing `putCredential` on first `proxyRequest` | **In-boundary** — no external write route is added; the seed never crosses the DO trust boundary; plaintext is AES-GCM-sealed at rest (ADR-0039). Idempotent; failures logged not thrown. | Designed ingestion surface (own ADR) |
 | `applyDevAllowedSubs` | Overlays `DEV_ALLOWED_SUBS` onto the matched service's `defaultAllowedSubs` | Opens the deny-all manifest gate for the **dev identity only**; the per-request lease still binds that identity cryptographically. | Committed manifest `defaultAllowedSubs` |
 | `devAuthority` (amended 2026-12-23) | The run's certificates come from an authority the run makes, not notme's `SigningAuthority` (§4) | The master is made for the run with a private half Web Crypto cannot export, held by the run's process alone, and trusted by that run's gateway alone, through `DEV_CA_MASTER`. Each certificate is valid from its issue for the gateway's declared maximum, and the lease pipeline verifies it in full. §11 group R. | A program the shim runs that asks notme (`HARNESS_SHIM_CERTIFICATE_COMMAND`, `cloister-c3c7b9`) |
+| `serveReceiptSigner` (amended 2026-12-23) | The run's gateway's receipts are signed by the run's authority, through a signer the run serves, not by notme's `ReceiptSigner` | It listens on the host's loopback address, which a confined harness does not dial, and answers the one caller that holds the run's token, which the run writes in the file only the operator reads. It signs a commitment and nothing else, after notme's checks, and a gateway given it in dev mode asks no other signer. §11 group R. | `NOTME_RECEIPTS` (notme's `ReceiptSigner`) |
 
 **Non-weakening invariant.** This is the same discipline as ADR-0007's rejection
 of `INTERLACE_DEV_BYPASS`: **no per-request bypass exists.** Dev mode changes the
@@ -2514,6 +2538,18 @@ is the one installed for its directory, run by its bin with the Node that runs
 cloister, so no package manager runs between them; a companion directory with
 none is reported `[not connected]` and not started.
 
+**A run's gateway signs its receipts with the run's authority (amended
+2026-12-23).** A receipt is signed with the master of the authority the
+gateway trusts (RECEIPTS.md §2.1), which in a run is the run's. The run
+serves a signer on the host's loopback address, which answers the run's
+gateway by a token made for the run and written in the run's own file, and
+in dev mode the gateway the run gives it to asks it by notme's contract,
+read over HTTP. The signer signs a commitment and nothing else, so a holder
+of the token can have the master sign what the gateway would, and no
+certificate. That gateway asks no other signer: a receipt another key
+signed would name another authority than the one whose certificates it
+admits.
+
 **Related:** ADR-0042; `lint/no-dev-mode.mjs`; `cli/lib/harness/run-filesystem.mjs`
 (`cli/test/harness/checkout-roots.test.mjs`, `cli/test/harness/run-scratch.test.mjs`);
 `confinementManifest` (`cli/lib/harness/launch.mjs`) and `capabilities_from_manifest`
@@ -2534,7 +2570,13 @@ the shim's certificate source (`src/harness-shim/certificate-source.ts`;
 `keptVariables` and `wranglerEnvironment` (`cli/lib/harness/environment.mjs`;
 `cli/test/harness/environment.test.mjs`, `cli/test/harness/run-ends.test.mjs`,
 `cli/test/harness/run-wrangler.test.mjs`) and `wranglerBin`
-(`cli/lib/dev/wrangler-bin.mjs`; `cli/test/dev/wrangler-bin.test.mjs`). Open: a
+(`cli/lib/dev/wrangler-bin.mjs`; `cli/test/dev/wrangler-bin.test.mjs`);
+`serveReceiptSigner` (`cli/lib/harness/receipt-signer.mjs`;
+`cli/test/harness/receipt-signer.test.mjs`), the authority's `signReceipt`
+(`cli/test/harness/dev-authority.test.mjs`), and `runReceiptSigner`
+(`src/routes/receipt-emitter.ts`; `test/routes/receipt-emitter.test.ts`) with
+`httpReceiptSigner` (`src/wire/receipt-delegated-signer.ts`;
+`test/wire/receipt-delegated-signer.test.ts`). Open: a
 certificate program that asks notme (`cloister-c3c7b9`); prod
 credential-ingestion surface (own ADR).
 

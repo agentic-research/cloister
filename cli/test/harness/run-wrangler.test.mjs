@@ -6,13 +6,16 @@
 // environment of the test's own, on a Worker of the test's own. It serves the
 // Worker, keeps Miniflare's files in the run's temporary directory and records
 // the Worker in the run's dev registry; and nothing the operator's environment
-// holds besides reaches it, or the workerd it starts. The environment's exact
-// values are held in cli/test/harness/environment.test.mjs.
+// holds besides reaches it, or the workerd it starts. The Worker reaches a
+// server on the host's loopback address, as the run's gateway reaches the
+// run's receipt signer (cli/lib/harness/receipt-signer.mjs). The environment's
+// exact values are held in cli/test/harness/environment.test.mjs.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer as createHttpServer } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -97,8 +100,29 @@ test("a run's wrangler dev serves its Worker with the environment the run states
   writeFileSync(join(worker, "wrangler.toml"), [
     `name = "${WORKER}"`, 'main = "index.mjs"', 'compatibility_date = "2025-01-01"', "send_metrics = false", "",
   ].join("\n"));
-  // It answers with the names of the bindings it is given.
-  writeFileSync(join(worker, "index.mjs"), "export default { fetch: (_request, env) => Response.json(Object.keys(env)) };\n");
+  // It answers with the names of the bindings it is given, or, asked for
+  // `?to=<url>`, with what that URL answers.
+  writeFileSync(join(worker, "index.mjs"), [
+    "export default {",
+    "  async fetch(request, env) {",
+    "    const to = new URL(request.url).searchParams.get(\"to\");",
+    "    return to === null ? Response.json(Object.keys(env)) : new Response(await (await fetch(to)).text());",
+    "  },",
+    "};",
+    "",
+  ].join("\n"));
+  // A server on the host's loopback address, as a run's receipt signer listens.
+  const loopbackAsked = [];
+  const loopback = createHttpServer((request, response) => {
+    loopbackAsked.push(request.url);
+    response.end("reached");
+  });
+  await new Promise((done) => loopback.listen(0, "127.0.0.1", () => done(undefined)));
+  t.after(() => new Promise((done) => {
+    loopback.close(() => done(undefined));
+    loopback.closeAllConnections();
+  }));
+  const loopbackPort = /** @type {import("node:net").AddressInfo} */ (loopback.address()).port;
   // Loaded by any Node that NODE_OPTIONS reaches, which then leaves a mark.
   const preload = join(dir, "preload.cjs");
   const marked = join(dir, "node-options-reached");
@@ -148,6 +172,14 @@ test("a run's wrangler dev serves its Worker with the environment the run states
   const answer = await firstAnswer(`http://127.0.0.1:${port}/`, 90_000, () => exited);
   assert.ok(answer, `wrangler dev served the Worker:\n${output}`);
   assert.deepEqual(answer, { status: 200, body: "[]" }, "the Worker is given no binding, and no variable of the process");
+  // Miniflare's network for a Worker allows private addresses, which workerd
+  // reads as a superset of local ones, so the loopback address is reached.
+  const reached = await fetch(
+    `http://127.0.0.1:${port}/?to=${encodeURIComponent(`http://127.0.0.1:${loopbackPort}/receipt-facts`)}`,
+    { signal: AbortSignal.timeout(10_000) },
+  );
+  assert.deepEqual({ status: reached.status, body: await reached.text() }, { status: 200, body: "reached" });
+  assert.deepEqual(loopbackAsked, ["/receipt-facts"]);
 
   // The run's directories, and no other.
   assert.deepEqual(readdirSync(dirs.registryDir), [WORKER], "the run's dev registry records the Worker");

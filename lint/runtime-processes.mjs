@@ -136,6 +136,9 @@ export const SOCKET_MODULES = Object.freeze({
   "cli/lib/cluster/edge-relay.mjs":
     "A bundle's bind socket, for each connection `cluster up` takes at a port the bundle exposes at the edge " +
     "(ADR-0069 §2). It passes on what each end writes, and writes nothing of its own.",
+  "cli/lib/harness/receipt-signer.mjs":
+    "None: it serves a run's receipt signer on the host's loopback address, to the run's gateway alone, by a " +
+    "token (ADR-0042, amended 2026-12-23), and connects to nothing.",
 });
 
 /** Whether `name` is a parameter of the function `node` lies in. */

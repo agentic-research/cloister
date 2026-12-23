@@ -443,6 +443,112 @@ Node reads reaches no process, and on Linux each workerd it starts holds no
 other variable of the operator's. `cli/test/dev/wrangler-bin.test.mjs` holds
 the lookup to Node's resolver.
 
+### A run's authority signs its gateway's receipts (amended 2026-12-23)
+
+A receipt is signed with the master of the authority whose certificates the
+gateway trusts (RECEIPTS.md §2.1). A deployed gateway's is notme's, which
+signs through its `ReceiptSigner` entrypoint (`NOTME_RECEIPTS`). A run's
+gateway trusts the run's authority (above), whose master the run's process
+holds and cannot export, so the run signs its gateway's receipts, as notme
+signs a deployed gateway's, by the same contract: the facts a commitment
+carries, and a signature over a commitment it checks first.
+
+- **The authority signs a commitment and nothing else.** The run's authority
+  signs with its master the bytes the gateway sends when they are a
+  commitment as RECEIPTS.md §2.1 writes one, read by the gateway's own reader
+  (`decodeCommitment`, `src/wire/receipts.ts`): canonical CBOR (RFC 8949
+  §4.2) of a map with the eight keys a commitment requires, each of its type
+  and length, and an optional key only in the form §2.1 gives it
+  (`signReceipt`, `cli/lib/harness/dev-authority.mjs`). It makes the checks
+  notme's signer makes (`validateCommitment`,
+  `notme:worker/src/receipts/commitment.ts`), in its order, each refusal named
+  by notme's code: the status is 2xx (`STATUS_NOT_2XX`); the time is within
+  the lease's skew bound of the run's clock (`MAX_CLOCK_SKEW_MS`, 60 s;
+  `TIMESTAMP_OUT_OF_RANGE`), which §2.2.1 step 12 holds a receipt to; the
+  actor fingerprint is the SHA-256 of the master's public key
+  (`ACTOR_FP_MISMATCH`), the epoch is `RUN_EPOCH` (`EPOCH_MISMATCH`), and the
+  commitment names no delegation, since the run's authority derives none
+  (`DELEGATION_MISMATCH`). Bytes the reader does not read as a commitment are
+  refused as `NOT_A_COMMITMENT`, with the reader's reason, and bytes
+  `encodeCommitment` does not write back as given as `NOT_CANONICAL`. A
+  certificate the master signs is a DER `SEQUENCE` (`0x30`), and a
+  commitment it signs a CBOR map of eight or nine keys (`0xa8`, `0xa9`), so
+  no commitment is a certificate's bytes.
+- **The run serves it on loopback.** Once the authority is made, and before
+  the gateway's variables are written, the run listens on `127.0.0.1` at a
+  port the system gives it (`serveReceiptSigner`,
+  `cli/lib/harness/receipt-signer.mjs`), and answers two requests:
+  `GET /receipt-facts`, with the actor fingerprint and epoch a commitment
+  carries, as notme's `receiptFacts` gives them, and `POST /sign-receipt`,
+  whose body is a commitment's bytes (`application/cbor`), with the signature,
+  or the refusal as 422 with its code and message. It answers a request only
+  when it carries the run's token as a bearer credential (RFC 6750 §2.1; the
+  scheme in any case, RFC 9110 §11.1), compared in constant time, and answers
+  one without it 401 before it reads anything else of it. Each path answers
+  one method (405, naming it), any other target is 404, another media type
+  415, and a body of more than 64 KiB 413, by its declared length before a
+  byte of it is read or as it arrives: ADR-0019's bound on a request to its
+  helper (requirement 3). A request not received whole 5 s after it starts,
+  and a connection that sends none for 5 s, is answered 408 and closed, at
+  the next of the checks Node's server makes each second; a commitment is
+  some hundred bytes sent over loopback. ADR-0019 also bounds its helper's
+  signature at 5 s (requirement 4), for the keystore the helper may unlock.
+  The run's master is in the run's memory, so its signature waits on
+  nothing. Every answer closes its connection, so the gateway never sends a
+  request on a connection the signer is closing, and no body sent with a
+  refused request is read. The token is 32 random bytes made for the run,
+  written in hex. The run gives the gateway the server's origin as
+  `DEV_RECEIPT_SIGNER` and the token as `DEV_RECEIPT_SIGNER_TOKEN`, in the
+  file the operator alone reads (above). It stops the server when the run
+  ends, when its setup does not finish, and under `--setup-only` once the
+  authority has issued its certificate (`closeReceiptSigner`), and a stop
+  while the authority is made starts none. The server holds no process open.
+- **Why loopback and a token.** notme serves its signer as an RPC entrypoint
+  and as no route, since the internet reaches a Worker's routes and a path is
+  no access control (`src/wire/receipt-delegated-signer.ts`). The run's signer
+  is no Worker's route: it listens on its host's loopback address, which only
+  the host's own processes reach, as ADR-0019's helper does, and answers the
+  one caller that holds its token. A confined harness dials one loopback
+  port, the shim's (`connectLocal`, above), and no grant reaches the file
+  that holds the token, so it reaches neither.
+- **A gateway given the run's signer asks no other.**
+  When `CLOISTER_MODE` is `dev` and `DEV_RECEIPT_SIGNER` is set,
+  `buildEmissionContext` (`src/routes/receipt-emitter.ts`) signs each receipt
+  through it, by notme's contract read over HTTP (`httpReceiptSigner`,
+  `src/wire/receipt-delegated-signer.ts`): the facts it answers, and one
+  retry on `EPOCH_MISMATCH`, as for `NOTME_RECEIPTS`. It reads the origin as one
+  on `127.0.0.1`, written as the URL parser writes an origin, as the run
+  writes it (`http://127.0.0.1:<port>`), and the token as a `b64token`
+  (`bearerTokenProblem`), and refuses either by the
+  variable's name, never its value. When the run's signer refuses a
+  commitment or does not answer, the answer carries no receipt and the log
+  says why: every other signer the gateway could hold signs as another
+  authority, whose receipts a peer that trusts the run's would refuse.
+  Outside dev mode neither name is read. `lint:no-dev-mode` holds both out of
+  every configuration this repository ships, as it holds every `DEV_*` name,
+  and `lint:trust-env-locality` holds their reads to the emitter.
+- **What a holder of the token can do.** Have the master sign a commitment
+  the checks admit, as the run's gateway does for each answer it signs, and
+  as a holder of `NOTME_RECEIPTS` can of notme. It cannot have the master
+  sign anything else, and never reads it.
+
+`cli/test/harness/dev-authority.test.mjs` holds each signature to the
+master's public key and each refusal to its code and message.
+`cli/test/harness/receipt-signer.test.mjs` holds the server's answers, its
+token and its bounds, and signs a receipt through it with the gateway's
+client, which the verifier a peer runs (`verifyReceiptPLive`) accepts
+against the run's master. `test/wire/receipt-delegated-signer.test.ts` holds
+what the client sends and how it reads each answer, and
+`test/routes/receipt-emitter.test.ts` holds the gateway to the run's signer
+in dev mode alone, and to no other signer when it refuses or does not
+answer. `cli/test/harness/run-variables.test.mjs` holds the setup to starting
+the signer for the authority it made and writing where it listens, and
+`cli/test/harness/run-ends.test.mjs` each way a run ends to stopping it once.
+`cli/test/harness/run-wrangler.test.mjs` holds a Worker that `wrangler dev`
+serves with a run's environment to reaching a server on the host's loopback
+address, which Miniflare's network for a Worker allows (`private`, which
+workerd's schema reads as a superset of `local`).
+
 ## Consequences
 
 - A developer runs Claude Code / Codex in cloister with **one command**, key

@@ -179,7 +179,9 @@ directory and dev registry of the run's own (ADR-0042, amended 2026-12-23).
 
 Unset is not fatal — it costs only the routes that binding serves. For
 `cloister run` that is `/identity/*` and the notme-sourced CA bundle; a dev run
-uses `DEV_CA_MASTER` as its authority and touches neither.
+uses `DEV_CA_MASTER` as its authority and touches neither. That authority signs
+the run's receipts too, through a signer the run serves on the host's loopback
+address (ADR-0042, amended 2026-12-23).
 
 **5. The confinement binary.** `task install` builds and packages the
 confinement helper. To rebuild it later:
