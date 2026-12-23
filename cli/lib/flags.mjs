@@ -74,13 +74,14 @@ export function parseFlags(name, argv) {
     if (a.repeatable && index !== args.length - 1) throw new Error(`flags: ${name} declares ${a.name} repeatable, and only its last argument can be`);
     if (declared.some((f) => flagKey(f.flag) === argumentKey(a.name))) throw new Error(`flags: ${name} declares both ${a.name} and a flag of the same key`);
   }
-  let values;
-  let positionals;
-  let tokens;
-  try {
-    ({ values, positionals, tokens } = parseArgs({ args: argv, options, strict: true, allowPositionals: args.length > 0, tokens: true }));
-  } catch (error) {
-    const { message, flag } = sentence(error, name, declared);
+  // Parsed for its tokens, which do not depend on the mode: strict mode
+  // checks them as `strictRefusal` does, and says why in a message that is no
+  // API, so the check is made here, and a refusal is worded from the token.
+  // Once none is refused, the values are the ones strict mode returns.
+  const { values, positionals, tokens } = parseArgs({ args: argv, options, strict: false, allowPositionals: true, tokens: true });
+  const refused = strictRefusal(tokens, options, { allowPositionals: args.length > 0 });
+  if (refused !== undefined) {
+    const { message, flag } = refusalWords(refused, name);
     throw new FlagsError(message, flag);
   }
   // `--` ends the options only where the command declares it (above). Taken
@@ -125,31 +126,59 @@ export function parseFlags(name, argv) {
 }
 
 /**
- * Node's parseArgs errors, in this CLI's words.
+ * A refusal of `strictRefusal`'s in this CLI's words. A flag is named by its
+ * declared --long name however it was given, and one that is not declared as
+ * it was given; an argument is named whole.
  *
- * @param {Error & {code?: string}} error
- * @param {string} name
- * @param {{flag: string, short?: string}[]} declared
+ * @param {{kind: string, token: {name?: string, rawName?: string, value?: string}}} refused
+ * @param {string} name the command
  * @returns {{message: string, flag?: string}}
  */
-function sentence(error, name, declared) {
-  // What Node quotes first: the flag (`'--env <value>'`, `'-r, --recipe
-  // <value>'` for one with a short alias, `'-r'`, `'--bogus'`), or the stray
-  // argument.
-  const quoted = /'([^']+)'/.exec(error.message)?.[1] ?? "";
-  const words = quoted.split(/[ ,]+/).filter((word) => word.startsWith("-"));
-  const given = words.find((word) => word.startsWith("--")) ?? words[0];
-  // A declared short alias is named by its flag, which is what help lists.
-  const option = declared.find((f) => f.short === given)?.flag ?? given;
-  switch (error.code) {
-    case "ERR_PARSE_ARGS_UNKNOWN_OPTION": return { message: `unknown option ${JSON.stringify(option)} for \`cloister ${name}\``, flag: option };
-    case "ERR_PARSE_ARGS_UNEXPECTED_POSITIONAL": return { message: `unexpected argument ${JSON.stringify(quoted)} for \`cloister ${name}\`` };
-    case "ERR_PARSE_ARGS_INVALID_OPTION_VALUE":
-      if (/argument missing/.test(error.message)) return { message: `${option} requires a value`, flag: option };
-      if (/does not take an argument/.test(error.message)) return { message: `${option} is a switch and takes no value`, flag: option };
-      // `--env --json`: the next argument is a flag, so the value is missing.
-      if (/ambiguous/.test(error.message)) return { message: `${option} requires a value (for one that starts with "-", write ${option}=<value>)`, flag: option };
-      return { message: error.message, flag: option };
-    default: return { message: error.message };
+function refusalWords({ kind, token }, name) {
+  if (kind === "positional") return { message: `unexpected argument ${JSON.stringify(token.value)} for \`cloister ${name}\`` };
+  if (kind === "unknown") return { message: `unknown option ${JSON.stringify(token.rawName)} for \`cloister ${name}\``, flag: token.rawName };
+  const flag = `--${token.name}`;
+  if (kind === "missing") return { message: `${flag} requires a value`, flag };
+  if (kind === "switch") return { message: `${flag} is a switch and takes no value`, flag };
+  // "ambiguous": `--env --json`, where the next argument is a flag, so the
+  // value is missing.
+  return { message: `${flag} requires a value (for one that starts with "-", write ${flag}=<value>)`, flag };
+}
+
+/**
+ * The first of `tokens` that Node's strict mode refuses, and why, or
+ * undefined: an option `options` does not declare ("unknown"), a string
+ * option given no value ("missing"), a string option given, as the next
+ * argument, a value of two or more characters that starts with "-"
+ * ("ambiguous"; given inline, `--env=-x`, it is taken), a switch given a value
+ * ("switch"), and an argument where the command takes none ("positional").
+ * Strict mode makes these checks token by token, in this order, and refuses
+ * the first (`checkOptionUsage`, `checkOptionLikeValue` and the positional
+ * check in Node's lib/internal/util/parse_args/parse_args.js);
+ * `cli/test/flags.test.mjs` holds each verdict to strict mode's, by its error
+ * code, on the Node that runs it.
+ *
+ * Exported for unit tests.
+ *
+ * @param {{kind: string, name?: string, rawName?: string, value?: string, inlineValue?: boolean}[]} tokens parseArgs' tokens
+ * @param {Record<string, {type: "string" | "boolean"}>} options parseArgs' options
+ * @param {{allowPositionals: boolean}} config
+ * @returns {{kind: "unknown" | "missing" | "ambiguous" | "switch" | "positional", token: object} | undefined}
+ */
+export function strictRefusal(tokens, options, { allowPositionals }) {
+  for (const token of tokens) {
+    if (token.kind === "positional") {
+      if (!allowPositionals) return { kind: "positional", token };
+      continue;
+    }
+    if (token.kind !== "option") continue;
+    if (!Object.hasOwn(options, token.name)) return { kind: "unknown", token };
+    const { type } = options[token.name];
+    if (type === "string" && typeof token.value !== "string") return { kind: "missing", token };
+    if (type === "boolean" && token.value !== undefined) return { kind: "switch", token };
+    if (type === "string" && !token.inlineValue && token.value.length > 1 && token.value.startsWith("-")) {
+      return { kind: "ambiguous", token };
+    }
   }
+  return undefined;
 }

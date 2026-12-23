@@ -181,6 +181,21 @@ command line is refused the same way whichever provider would run it. No
 command parses by hand, and `cli/test/flags.test.mjs` keeps no list of ones
 that do: a new command is parsed from its declaration.
 
+**Amended 2026-12-23: a refusal is read from the parse's tokens.** Node's
+strict mode says why it refuses a command line in its error's message, which
+is no API, and the parser named the flag or argument it refused by what the
+message quoted, up to the first `'`. So one that held a quote was named cut
+short: `cloister cluster graph it's` was refused as `unexpected argument
+"it"`. The parser now parses without strict mode, for its tokens, which are
+the same in either mode, and makes strict mode's checks over them
+(`strictRefusal`, `cli/lib/flags.mjs`): an undeclared flag, a missing value, a
+value in the next argument that starts with `-`, a switch given a value, and
+an argument where the command takes none, token by token, in strict mode's
+order. A refusal names what its token holds, whole. `cli/test/flags.test.mjs`
+holds the verdict on each of its command lines, of one token or several, to
+the error code strict mode gives on the Node that runs it, and the values the
+parser reads to the ones strict mode reads.
+
 ## Consequences
 
 - Two declarations, each said once: `cli/surface.mjs` for the commands (help,
