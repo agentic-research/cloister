@@ -45,8 +45,7 @@ import {
 import type { CredentialStore } from "./vault-proxy-credential-store.ts";
 import { VaultDoCredentialStore } from "./vault-do-credential-store.ts";
 import type { DeclaredService } from "../../vault/src/inject.ts";
-
-const PATH_PREFIX = "/vault/proxy/";
+import { VAULT_PROXY_PREFIX } from "../manifest/route-paths.ts";
 
 /**
  * Resolve a service name (`openai`, `anthropic`, ...) to its
@@ -189,7 +188,7 @@ export class VaultProxyRoute implements EdgeRoute {
 
   match(request: Request): boolean {
     const url = new URL(request.url);
-    return url.pathname.startsWith(PATH_PREFIX);
+    return url.pathname.startsWith(VAULT_PROXY_PREFIX);
   }
 
   async handle(request: Request, env: Env): Promise<Response> {

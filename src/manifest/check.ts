@@ -17,6 +17,7 @@ import type { Backend, Gateway, HttpForwardBackend, InterlacePolicy, McpToolSpec
 import { backendTools, listableNames, ProxyToolNames, type ListableNames } from "./spec.ts";
 import { buildServiceRegistry } from "./vault-proxy-services.ts";
 import { compileDispatchTable } from "../routes/tenant-dispatch.ts";
+import { MCP_PATH } from "./route-paths.ts";
 
 /**
  * Refuse a declaration the gateway cannot serve as declared, with a
@@ -76,8 +77,8 @@ function checkRouteKind(route: Route): void {
   if ("health" in k && route.path !== "/health") {
     throw new TypeError(`manifest: health route must have path "/health"; got "${route.path}"`);
   }
-  if ("mcp" in k && route.path !== "/mcp") {
-    throw new TypeError(`manifest: mcp route must have path "/mcp"; got "${route.path}"`);
+  if ("mcp" in k && route.path !== MCP_PATH) {
+    throw new TypeError(`manifest: mcp route must have path "${MCP_PATH}"; got "${route.path}"`);
   }
   if ("serviceBindingProxy" in k) {
     // NotmeIdentityRoute serves "/identity/*" through the NOTME binding, and

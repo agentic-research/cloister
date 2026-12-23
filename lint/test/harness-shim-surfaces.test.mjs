@@ -1,0 +1,257 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// The harness shim forwards a request to the gateway's two surfaces alone: its
+// MCP edge (`/mcp`) and its vault proxy (`/vault/proxy/…`), the paths
+// src/manifest/route-paths.ts writes and the gateway's routes read. It answers
+// any other path itself, and a target that is not a path, before it asks for a
+// certificate (ADR-0040, amended 2026-12-23). It reads the target onto the
+// gateway's origin with the URL parser, and signs the URL it sends, as Node's
+// fetch writes it on the request line.
+//
+// node:test, NOT vitest: the shim is a host-side Node program, and the worker
+// tests run inside workerd, where `node:http.createServer` throws.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { createServer, request, Server } from "node:http";
+
+import { createShimServer, forwarded, startShim } from "../../src/harness-shim/index.ts";
+import { MCP_PATH, VAULT_PROXY_PREFIX } from "../../src/manifest/route-paths.ts";
+import { freePort } from "../../cli/test/cluster/free-ports.mjs";
+
+const GATEWAY = "http://127.0.0.1:8787";
+
+test("a target is read onto the gateway's origin, and forwarded only to a surface", () => {
+  /** @type {[string, ReturnType<typeof forwarded>][]} */
+  const table = [
+    ["/mcp", { url: `${GATEWAY}/mcp`, surface: "mcp" }],
+    ["/mcp?cursor=a%20b", { url: `${GATEWAY}/mcp?cursor=a%20b`, surface: "mcp" }],
+    // Node's fetch sends neither a `?` with no query after it nor a fragment.
+    ["/mcp?", { url: `${GATEWAY}/mcp`, surface: "mcp" }],
+    ["/mcp#part", { url: `${GATEWAY}/mcp`, surface: "mcp" }],
+    ["/vault/proxy/anthropic/v1/messages", { url: `${GATEWAY}/vault/proxy/anthropic/v1/messages`, surface: "vault" }],
+    ["/vault/proxy/anthropic", { url: `${GATEWAY}/vault/proxy/anthropic`, surface: "vault" }],
+    ["/vault/proxy/", { url: `${GATEWAY}/vault/proxy/`, surface: "vault" }],
+    // The path as the parser leaves it, which is the one the gateway reads.
+    ["/vault/proxy/svc/../../../mcp", { url: `${GATEWAY}/mcp`, surface: "mcp" }],
+    ["/vault\\proxy/svc", { url: `${GATEWAY}/vault/proxy/svc`, surface: "vault" }],
+    ["/vault/proxy/../../oauth/token", "no surface"],
+    ["/", "no surface"],
+    ["/health", "no surface"],
+    ["/oauth/token", "no surface"],
+    ["/identity/token", "no surface"],
+    ["/v2/", "no surface"],
+    ["/interlace/peers/sha256%3Aab", "no surface"],
+    ["/interlace/ca-bundle", "no surface"],
+    ["/.well-known/interlace/index.json", "no surface"],
+    ["/mcp/", "no surface"],
+    ["/MCP", "no surface"],
+    ["//mcp", "no surface"],
+    ["/vault/proxy", "no surface"],
+    ["/vault/proxyx/svc", "no surface"],
+    // A target in absolute-form or asterisk-form is no path.
+    ["http://127.0.0.1:8787/mcp", "not a path"],
+    ["https://elsewhere.example/mcp", "not a path"],
+    ["*", "not a path"],
+    ["mcp", "not a path"],
+    ["", "not a path"],
+  ];
+  for (const [target, expected] of table) {
+    assert.deepEqual(forwarded(GATEWAY, target), expected, JSON.stringify(target));
+  }
+});
+
+test("the surfaces are the paths the gateway's routes read", () => {
+  assert.equal(MCP_PATH, "/mcp");
+  assert.equal(VAULT_PROXY_PREFIX, "/vault/proxy/");
+});
+
+/**
+ * An identity made for this run: a key pair generated here, and a certificate
+ * that is not one. Nothing here verifies the chain, only the signature.
+ */
+async function runIdentity() {
+  const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+  const jwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
+  return { identity: { certB64: "Y2VydA", privSeedB64: jwk.d, pubKeyB64: jwk.x }, publicKey: pair.publicKey };
+}
+
+/** Listen on an ephemeral loopback port, and say which. */
+async function listening(server) {
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return server.address().port;
+}
+
+function closed(server) {
+  return new Promise((resolve) => server.close(resolve));
+}
+
+/**
+ * A stand-in for the gateway, which records each request as it arrives, and a
+ * shim in front of it whose certificate source counts what it is asked.
+ */
+async function shimBeforeGateway(t) {
+  const { identity, publicKey } = await runIdentity();
+  /** @type {{ method: string, url: string, headers: import("node:http").IncomingHttpHeaders, body: Buffer }[]} */
+  const arrived = [];
+  const gateway = createServer((req, res) => {
+    const chunks = [];
+    req.on("data", (chunk) => chunks.push(chunk));
+    req.on("end", () => {
+      arrived.push({ method: req.method ?? "", url: req.url ?? "", headers: req.headers, body: Buffer.concat(chunks) });
+      res.end("ok");
+    });
+  });
+  const gatewayOrigin = `http://127.0.0.1:${await listening(gateway)}`;
+  const asked = { count: 0 };
+  const shim = createShimServer({ port: 0, cloisterBaseUrl: gatewayOrigin, preserveAuth: false }, () => {
+    asked.count += 1;
+    return identity;
+  });
+  const shimPort = await listening(shim);
+  t.after(async () => {
+    await closed(shim);
+    await closed(gateway);
+  });
+  return { arrived, asked, gatewayOrigin, publicKey, shimPort };
+}
+
+/**
+ * Send the shim a request whose target is written as given, which `fetch`
+ * would rewrite: http.request writes its path on the request line as it is.
+ */
+function sendAsWritten(port, method, path, body) {
+  return new Promise((resolve, reject) => {
+    const req = request({ host: "127.0.0.1", port, method, path, agent: false, timeout: 5_000 }, (res) => {
+      const chunks = [];
+      res.on("data", (chunk) => chunks.push(chunk));
+      res.on("end", () => resolve({
+        status: res.statusCode,
+        contentType: res.headers["content-type"],
+        body: Buffer.concat(chunks).toString("utf8"),
+      }));
+    });
+    // A deadline, so a shim that never answers fails here rather than hangs.
+    req.on("timeout", () => req.destroy(new Error(`the shim did not answer ${method} ${path} within 5 s`)));
+    req.on("error", reject);
+    req.end(body);
+  });
+}
+
+test("a path on no surface, and a target that is no path, are answered by the shim: nothing is signed or sent", async (t) => {
+  const { arrived, asked, gatewayOrigin, shimPort } = await shimBeforeGateway(t);
+  const notASurface = JSON.stringify({ error: "shim_not_a_surface", surfaces: ["/mcp", "/vault/proxy/"] });
+  for (const [method, path] of [
+    ["HEAD", "/"],
+    ["GET", "/health"],
+    ["POST", "/oauth/token"],
+    ["PUT", "/v2/repo/blobs/uploads/x"],
+    ["GET", "/interlace/peers/sha256%3Aab"],
+    ["POST", "/vault/proxy/svc/../../../oauth/token"],
+  ]) {
+    assert.deepEqual(
+      await sendAsWritten(shimPort, method, path, method === "HEAD" || method === "GET" ? undefined : "{}"),
+      { status: 404, contentType: "application/json", body: method === "HEAD" ? "" : notASurface },
+      `${method} ${path}`,
+    );
+  }
+  for (const [method, path] of [["GET", `${gatewayOrigin}/mcp`], ["OPTIONS", "*"]]) {
+    assert.deepEqual(
+      await sendAsWritten(shimPort, method, path, undefined),
+      { status: 400, contentType: "application/json", body: JSON.stringify({ error: "shim_not_a_path" }) },
+      `${method} ${path}`,
+    );
+  }
+  assert.equal(arrived.length, 0, "nothing reached the gateway");
+  assert.equal(asked.count, 0, "no certificate was asked for");
+});
+
+test("a request on a surface goes to the URL the parser reads, signed over the URL the gateway receives", async (t) => {
+  const { arrived, asked, gatewayOrigin, publicKey, shimPort } = await shimBeforeGateway(t);
+  for (const [path, received] of [
+    ["/mcp", "/mcp"],
+    ["/mcp?", "/mcp"],
+    ["/vault/proxy/svc/../../../mcp", "/mcp"],
+    ["/vault/proxy/svc/v1/messages?beta=true", "/vault/proxy/svc/v1/messages?beta=true"],
+  ]) {
+    const answer = await sendAsWritten(shimPort, "POST", path, "{}");
+    assert.equal(answer.status, 200, path);
+    const { method, url, headers, body } = arrived.at(-1);
+    assert.equal(url, received, path);
+    // The signature is over the four fields' UTF-8, each ended by an LF, and
+    // then the body (interlace-spec 0.1.0 §3.2), written from the request as
+    // it arrived.
+    const head = new TextEncoder().encode(
+      `${method}\n${gatewayOrigin}${url}\n${headers["x-signet-ts"]}\n${headers["x-signet-nonce"]}\n`,
+    );
+    const signature = Buffer.from(String(headers["x-signet-sig"]), "base64url");
+    assert.equal(
+      await crypto.subtle.verify("Ed25519", publicKey, signature, new Uint8Array([...head, ...body])),
+      true,
+      `the lease signs the URL the gateway received for ${path}`,
+    );
+  }
+  assert.equal(arrived.length, 4);
+  assert.equal(asked.count, 4);
+});
+
+/** @param {Record<string, string | undefined>} settings  the shim's environment, and nothing else */
+const envOf = (settings) => (/** @type {string} */ key) => settings[key];
+
+/** Every setting the shim needs but the gateway's address. */
+const STARTS = { HARNESS_SHIM_CERTIFICATE_COMMAND: "/nonexistent-cloister/bin/certificates" };
+
+const NOT_AN_ORIGIN =
+  "harness-shim: CLOISTER_BASE_URL is not an origin: the gateway serves its surfaces at its origin's root, " +
+  "so the URL names a scheme, a host and a port, and no path, query, fragment, username or password";
+
+test("CLOISTER_BASE_URL that names no origin stops the shim, by the setting's name and not its value", (t) => {
+  // A shim that did start would listen at its default port, which the test
+  // does not own: it is asked to listen, and binds nothing.
+  t.mock.method(Server.prototype, "listen", function () {
+    return this;
+  });
+  for (const [value, message] of [
+    // A scheme begins with a letter, so the parser reads this as no URL, and
+    // the next as one of the scheme `localhost`.
+    ["127.0.0.1:8787", "harness-shim: CLOISTER_BASE_URL is not a URL"],
+    ["localhost:8787", "harness-shim: CLOISTER_BASE_URL is not an http or https URL"],
+    ["cloister.example", "harness-shim: CLOISTER_BASE_URL is not a URL"],
+    ["http://", "harness-shim: CLOISTER_BASE_URL is not a URL"],
+    ["ftp://127.0.0.1:21", "harness-shim: CLOISTER_BASE_URL is not an http or https URL"],
+    ["file:///run/cloister", "harness-shim: CLOISTER_BASE_URL is not an http or https URL"],
+    ["http://127.0.0.1:8787/cloister", NOT_AN_ORIGIN],
+    ["http://127.0.0.1:8787//", NOT_AN_ORIGIN],
+    ["http://127.0.0.1:8787/?", NOT_AN_ORIGIN],
+    ["http://127.0.0.1:8787/?route=mcp", NOT_AN_ORIGIN],
+    ["http://127.0.0.1:8787/#mcp", NOT_AN_ORIGIN],
+    ["http://operator:hunter2-not-a-secret@127.0.0.1:8787", NOT_AN_ORIGIN],
+  ]) {
+    assert.throws(
+      () => startShim(envOf({ ...STARTS, CLOISTER_BASE_URL: value }), null),
+      { name: "Error", message },
+      JSON.stringify(value),
+    );
+  }
+});
+
+test("an origin starts the shim, which sends to it as the URL parser writes it", async (t) => {
+  /** @type {unknown[]} */
+  const lines = [];
+  t.mock.method(console, "log", (/** @type {unknown} */ line) => lines.push(line));
+  // Where it would listen, read without binding a port a test does not own.
+  t.mock.method(Server.prototype, "listen", function () {
+    return this;
+  });
+  for (const value of ["http://127.0.0.1:8787", "http://127.0.0.1:8787/", "https://cloister.example", "http://[::1]:8787"]) {
+    assert.doesNotThrow(() => startShim(envOf({ ...STARTS, CLOISTER_BASE_URL: value }), null), JSON.stringify(value));
+  }
+  t.mock.restoreAll();
+  const port = await freePort();
+  t.mock.method(console, "log", (/** @type {unknown} */ line) => lines.push(line));
+  const server = startShim(envOf({ ...STARTS, HARNESS_SHIM_PORT: String(port), CLOISTER_BASE_URL: "HTTP://LOCALHOST:8787/" }), null);
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  await once(server, "listening");
+  assert.deepEqual(lines, [`harness-shim listening on http://127.0.0.1:${port} → http://localhost:8787`]);
+});

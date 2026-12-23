@@ -10,9 +10,10 @@
   - ADR-0033 (bd substrate binding — establishes workerd has no process-spawn, so dispatch is host-side)
 
 Amended 2026-12-22, below: a run authenticates only in a mode its target
-declares, and a target declares at least one. Amended 2026-12-23, below: the
-shim's certificates come from the run that started it, or from a program it
-runs.
+declares, and a target declares at least one. Amended 2026-12-23, below,
+twice: the shim's certificates come from the run that started it, or from a
+program it runs; and the shim forwards a request to the gateway's MCP edge and
+vault proxy alone.
 
 ## Context
 
@@ -253,3 +254,50 @@ refusals of the sources. `lint/test/harness-shim-lifeline.test.mjs` starts
 the shim as a run does, and watches it ask over its channel once for two
 requests, sign each with what it was given, and exit 0 when the channel
 closes.
+
+## Amendment 2026-12-23 — what the shim forwards (`cloister-ca2582`)
+
+The shim forwarded each request it was sent to the gateway, whatever its path,
+and read `CLOISTER_BASE_URL` as text with its trailing slashes cut. Its clients
+use two of the gateway's surfaces: a harness's provider base URL names the
+vault proxy (`/vault/proxy/<service>`), and an MCP client names the MCP edge
+(`/mcp`, `docs/integration/mcp-client.md`).
+
+### Decision
+
+**The shim forwards a request to those two surfaces alone** (`forwarded`,
+`src/harness-shim/index.ts`):
+
+- The paths are written once, in `src/manifest/route-paths.ts`, which the
+  gateway's routes read where they serve them (`McpEdgeRoute`,
+  `VaultProxyRoute`, `parseVaultProxyPath`), where the MCP route is declared
+  (`checkGateway`) and where it is named (the registry listing), and which a
+  run reads to write its harness's base URL. The module imports nothing, so
+  the shim and the CLI read it without the gateway's types.
+- A request's target is read in origin-form (RFC 9112 §3.2.1). One that does
+  not begin with `/`, in absolute-form or asterisk-form, is answered 400
+  (`shim_not_a_path`). One that does is read onto the gateway's origin by the
+  URL parser, and its surface is read from the path the parser leaves, its
+  dot segments resolved, which is the path the gateway's routes read: `/mcp`
+  exactly, or a path beneath `/vault/proxy/`. Any other path is answered 404
+  (`shim_not_a_surface`, naming the two). Either answer comes before the shim
+  asks for a certificate, so it signs nothing and sends nothing. A run waits
+  for its shim with `HEAD /` (`waitForPort`, `cli/lib/harness/launch.mjs`),
+  which the shim now answers itself.
+- The shim signs the URL it sends, and sends the URL it signs: the gateway's
+  origin, then the path and the query as the parser writes them, which is
+  what Node's fetch writes on the request line. Neither a fragment nor a `?`
+  with no query after it is sent, so neither is signed.
+- `CLOISTER_BASE_URL` names the gateway's origin: an http or https URL of a
+  host and a port, with no path, query, fragment, username or password (a `/`
+  alone is the root). The shim reads it with the URL parser and refuses one
+  written otherwise, naming the setting and not its value.
+
+### Tests
+
+`lint/test/harness-shim-surfaces.test.mjs`: the reading of a target, onto a
+surface or onto none; other routes the gateway serves, and targets that are
+not paths, answered by the shim with nothing sent and no certificate asked
+for; a path whose dot segments reach a surface or leave one; the URL the
+gateway receives and the signature over it; and `CLOISTER_BASE_URL`'s
+refusals, which repeat no value.

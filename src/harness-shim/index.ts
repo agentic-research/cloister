@@ -5,9 +5,13 @@
 //
 // The harness points its provider base URL at this shim; the shim attaches a
 // valid Interlace lease to each request (via `lease-signer.ts`) and forwards
-// to cloister's `/vault/proxy/<name>` route, streaming the response back. The
-// harness holds a localhost URL only — not the LLM key (vaulted in cloister)
-// and not the signing key (held here). Per cloister-caab2d / ADR-0040.
+// to cloister's `/vault/proxy/<name>` route, streaming the response back. An
+// MCP client points at the shim's `/mcp`, which it forwards to the gateway's.
+// It forwards a request to those two surfaces alone (`forwarded`), and answers
+// any other itself, so the certificate it signs with reaches no other route
+// (ADR-0040, amended 2026-12-23). The harness holds a localhost URL only — not
+// the LLM key (vaulted in cloister) and not the signing key (held here). Per
+// cloister-caab2d / ADR-0040.
 //
 //   Codex:        OPENAI_BASE_URL=http://127.0.0.1:8799/vault/proxy/openai
 //   Claude Code:  ANTHROPIC_BASE_URL=http://127.0.0.1:8799/vault/proxy/anthropic
@@ -28,6 +32,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { isAbsolute } from "node:path";
 import { Readable } from "node:stream";
 import { tcpPortValue } from "../wire/decimal.ts";
+import { MCP_PATH, VAULT_PROXY_PREFIX } from "../manifest/route-paths.ts";
 import {
   channelAsk,
   commandAsk,
@@ -41,7 +46,10 @@ import { SHIM_SETTINGS } from "./settings.ts";
 interface ShimConfig {
   /** Local listen port. */
   port: number;
-  /** Cloister origin, e.g. "https://cloister.example". No trailing slash. */
+  /**
+   * The gateway's origin, e.g. "https://cloister.example", as `gatewayOrigin`
+   * reads `CLOISTER_BASE_URL`.
+   */
   cloisterBaseUrl: string;
   /**
    * Audit mode (ADR-0040 amendment). When true, the caller's own
@@ -61,6 +69,51 @@ function required(getEnv: (k: string) => string | undefined, key: string): strin
   return v;
 }
 
+/** A surface the shim forwards a request to (ADR-0040, amended 2026-12-23). */
+export type Surface = "mcp" | "vault";
+
+/** A request the shim forwards: where it goes, and the surface its path addresses. */
+export interface Forwarded {
+  /**
+   * The URL the shim signs the request over and sends it to: the gateway's
+   * origin, then the path and the query as Node's fetch writes them on the
+   * request line, so the gateway's lease check reads the URL that was signed.
+   * A fragment, and a `?` with no query after it, are not sent, so neither is
+   * signed.
+   */
+  url: string;
+  surface: Surface;
+}
+
+/**
+ * Where a request with this target goes, or why it goes nowhere. The target is
+ * read in origin-form (RFC 9112 §3.2.1), a path and a query, by the URL parser
+ * onto the gateway's origin: one that does not begin with `/` is in another
+ * form, which only a client that takes the shim for a proxy sends, and one that
+ * does parses whatever follows, onto the gateway's origin, since the parser
+ * ends a URL's host at the first `/` and fails on no path, query or fragment.
+ * Its surface is read from the path as the parser leaves it,
+ * with its dot segments resolved, which is the path the gateway's routes read:
+ * the MCP edge's, or one beneath the vault proxy's prefix (`route-paths.ts`).
+ * Any other path is no surface.
+ */
+export function forwarded(gateway: string, target: string): Forwarded | "not a path" | "no surface" {
+  if (!target.startsWith("/")) return "not a path";
+  const url = new URL(gateway + target);
+  const surface: Surface | null = url.pathname === MCP_PATH
+    ? "mcp"
+    : url.pathname.startsWith(VAULT_PROXY_PREFIX) ? "vault" : null;
+  if (surface === null) return "no surface";
+  return { url: url.origin + url.pathname + url.search, surface };
+}
+
+/** Answer the harness with the shim's own JSON. */
+function shimAnswer(res: ServerResponse, status: number, body: object): void {
+  res.statusCode = status;
+  res.setHeader("content-type", "application/json");
+  res.end(JSON.stringify(body));
+}
+
 /** Hop-by-hop + identity headers the shim must not forward verbatim. */
 // Always stripped (hop-by-hop / recomputed). `authorization` is stripped too
 // in custody mode (harness sends none; cloister injects the vaulted key), but
@@ -69,17 +122,19 @@ function required(getEnv: (k: string) => string | undefined, key: string): strin
 const STRIP_ALWAYS = new Set(["host", "connection", "content-length"]);
 
 /**
- * Handle one inbound harness request: sign over the CLOISTER url (what the
- * server verifies), forward, stream the response back untouched (SSE fidelity).
+ * Handle one inbound harness request on a surface: sign over the URL it goes
+ * to (what the gateway verifies), forward, stream the response back untouched
+ * (SSE fidelity).
  */
 async function handleRequest(
   cfg: ShimConfig,
   identity: EphemeralIdentity,
+  target: Forwarded,
   req: IncomingMessage,
   res: ServerResponse,
 ): Promise<void> {
   const method = req.method ?? "GET";
-  const cloisterUrl = cfg.cloisterBaseUrl + (req.url ?? "/");
+  const cloisterUrl = target.url;
 
   // The harness's body as it arrived: signed and sent on as these bytes, so
   // a body that is not UTF-8 (a compressed one) reaches cloister unchanged.
@@ -140,17 +195,26 @@ function readBody(req: IncomingMessage): Promise<Uint8Array<ArrayBuffer>> {
 /** Build (but don't listen on) the shim server — handy for tests. */
 export function createShimServer(cfg: ShimConfig, source: CertSource) {
   return createServer((req, res) => {
+    // A request for anything but a surface is answered here, before a
+    // certificate is asked for: nothing is signed, and nothing sent.
+    const target = forwarded(cfg.cloisterBaseUrl, req.url ?? "");
+    if (target === "not a path") {
+      shimAnswer(res, 400, { error: "shim_not_a_path" });
+      return;
+    }
+    if (target === "no surface") {
+      shimAnswer(res, 404, { error: "shim_not_a_surface", surfaces: [MCP_PATH, VAULT_PROXY_PREFIX] });
+      return;
+    }
     // `source()` is now INSIDE the promise chain. It used to be evaluated as an
     // argument, so a source that threw synchronously escaped this `.catch` and
     // took down the request with no 502 and no diagnostic. Every source asks
     // for its certificates when a request needs one (./certificate-source.ts),
     // so any call may fail.
-    (async () => handleRequest(cfg, await source(), req, res))().catch((err) => {
+    (async () => handleRequest(cfg, await source(), target, req, res))().catch((err) => {
       // Shim-side failure (cert mint, signing, config, upstream dial): 502,
       // never leak internals to the harness.
-      res.statusCode = 502;
-      res.setHeader("content-type", "application/json");
-      res.end(JSON.stringify({ error: "shim_failure" }));
+      shimAnswer(res, 502, { error: "shim_failure" });
       // eslint-disable-next-line no-console -- operator-facing diagnostic
       console.error("harness-shim request failed:", err instanceof Error ? err.message : err);
     });
@@ -175,9 +239,39 @@ function listenPort(getEnv: (k: string) => string | undefined): number {
   return port;
 }
 
+/**
+ * The gateway's origin, which `CLOISTER_BASE_URL` names: an http or https URL
+ * of a host and a port, with no path, query, fragment, username or password,
+ * since the gateway serves its surfaces at its origin's root (a `/` alone is
+ * the root). Read by the URL parser, and written as it writes an origin. A
+ * value written any other way stops the shim, by the setting's name and not
+ * its value, which may hold a password.
+ */
+function gatewayOrigin(getEnv: (k: string) => string | undefined): string {
+  const name = SHIM_SETTINGS.cloisterBaseUrl;
+  const text = required(getEnv, name);
+  let url: URL;
+  try {
+    url = new URL(text);
+  } catch {
+    // The parser's error holds the text it was given, so it is not carried.
+    throw new Error(`harness-shim: ${name} is not a URL`);
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    throw new Error(`harness-shim: ${name} is not an http or https URL`);
+  }
+  if (url.href !== `${url.origin}/`) {
+    throw new Error(
+      `harness-shim: ${name} is not an origin: the gateway serves its surfaces at its origin's root, ` +
+      "so the URL names a scheme, a host and a port, and no path, query, fragment, username or password",
+    );
+  }
+  return url.origin;
+}
+
 function loadConfig(getEnv: (k: string) => string | undefined): ShimConfig {
   const port = listenPort(getEnv);
-  const cloisterBaseUrl = required(getEnv, SHIM_SETTINGS.cloisterBaseUrl).replace(/\/+$/, "");
+  const cloisterBaseUrl = gatewayOrigin(getEnv);
   const preserveAuth = (getEnv(SHIM_SETTINGS.preserveAuth) ?? "") !== "";
   return { port, cloisterBaseUrl, preserveAuth };
 }

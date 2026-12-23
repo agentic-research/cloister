@@ -51,7 +51,8 @@ For the ART tool runbook (`mache` and `rosary` / `rsry`), see
 
 A client that signs its own requests points at one of these. One that does
 not points at the shim, `http://127.0.0.1:8799/mcp`, which forwards each
-request to the URL in its `CLOISTER_BASE_URL`.
+request to the gateway whose origin its `CLOISTER_BASE_URL` names, such as
+`http://localhost:8787`.
 
 The MCP-spec rule cloister enforces: servers MUST bind to loopback, not
 `0.0.0.0`. That means a self-hosted OCI image isn't directly internet-
@@ -143,9 +144,11 @@ certificate alone
 - The lease-mint flow in [notme/README](https://github.com/agentic-research/notme) — how a client gets a certificate.
 
 A client that cannot sign can send its requests through the harness shim
-([src/harness-shim](../../src/harness-shim/README.md)). The shim signs each
-request it forwards, whatever its path, with a certificate printed by the
-program `HARNESS_SHIM_CERTIFICATE_COMMAND` names
+([src/harness-shim](../../src/harness-shim/README.md)). The shim forwards a
+request on `/mcp` or a vault proxy path, and answers any other itself
+([What it forwards](../../src/harness-shim/README.md#what-it-forwards)). It
+signs each request it forwards with a certificate printed by the program
+`HARNESS_SHIM_CERTIFICATE_COMMAND` names
 ([Run it](../../src/harness-shim/README.md#run-it)), so point the client at
 `http://127.0.0.1:8799/mcp`. `cloister run` starts one for its agent, with
 the run's certificates.

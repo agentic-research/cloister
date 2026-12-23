@@ -23,6 +23,7 @@ import { buildDenialAuditEntry } from "../../vault/src/handler.ts";
 import { findForbiddenReceiptField } from "./receipt-guard.ts";
 import { describeError, logEvent } from "../obs/log.ts";
 import { hexEncode } from "../wire/hex.ts";
+import { VAULT_PROXY_PREFIX } from "../manifest/route-paths.ts";
 
 /**
  * Discriminated union of injection strategies per
@@ -434,9 +435,8 @@ export async function passthroughToUpstream(
 export function parseVaultProxyPath(
   pathname: string,
 ): { service: string; upstreamPath: string } | null {
-  const PREFIX = "/vault/proxy/";
-  if (!pathname.startsWith(PREFIX)) return null;
-  const tail = pathname.slice(PREFIX.length);
+  if (!pathname.startsWith(VAULT_PROXY_PREFIX)) return null;
+  const tail = pathname.slice(VAULT_PROXY_PREFIX.length);
   const firstSlash = tail.indexOf("/");
   if (firstSlash === -1) {
     // /vault/proxy/<service> with no upstream path. The canonical service-root
