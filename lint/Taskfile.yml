@@ -21,7 +21,7 @@ tasks:
       - node lint/mermaid.mjs
 
   lint:timing:
-    desc: "Validate security-affecting timing invariants (cloister-7ea4c4 / P1) — clock-skew, bundle refresh, retry backoff"
+    desc: "Hold the timing constants security rests on to what each check defends: nonce retention against the skew bound, the CA bundle's maximum age against notme's (cloister-7ea4c4)"
     cmds:
       - node lint/timing-invariants.mjs
 

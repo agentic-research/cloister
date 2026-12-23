@@ -62,6 +62,7 @@ import {
 } from "./storage/peer-lease-counters.ts";
 import {
   SCHEMA_SEEN_NONCES,
+  SEEN_NONCES_RETENTION_MS,
   pruneSeenNoncesBefore,
   recordSeenNonce as recordSeenNonceHelper,
 } from "./storage/seen-nonces.ts";
@@ -150,14 +151,9 @@ const REPLAY_SENTINEL: unique symbol = Symbol("replay-sentinel");
 // (1000 nonces/min → 60k entries between sweeps, still trivial on SQLite);
 // rare enough that the alarm-handler cost is amortized.
 //
-// Seen-nonces retention is bounded above by the longest cert TTL the
-// policy will ever issue. With `maxCertLifetimeSeconds = 300` (the
-// current default) a 1-hour cutoff is a 12x safety margin against
-// over-pruning. If a future policy ships a longer max-cert-lifetime,
-// bump SEEN_NONCES_RETENTION_MS to match — the constant is the
-// per-DO upper bound, not a per-cert value.
+// How long a nonce is kept, and the bound it is held to, is said beside the
+// ledger (SEEN_NONCES_RETENTION_MS, src/storage/seen-nonces.ts).
 const ALARM_INTERVAL_MS = 60 * 60 * 1000;
-const SEEN_NONCES_RETENTION_MS = 60 * 60 * 1000;
 
 // ── TEST-ONLY — DO NOT USE IN PRODUCTION ─────────────────────────────────
 //
