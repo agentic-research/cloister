@@ -194,17 +194,22 @@ your server.json  ──cloister add──▶  [inputs.<name>] in cluster.toml
 # github (whole repo — resolves the root server.json)
 cloister add github://agentic-research/rosary@main --name rosary
 
-# github shorthand (io.github.org/ sugar rewrites to github://)
-cloister add io.github.org/agentic-research/rosary@main --name rosary
-
 # a local file (absolute path)
 cloister add file:///abs/path/to/server.json --name rosary
 ```
 
-Each form names one `server.json`, and a `github://` or `io.github.org/`
-ref without a path names the repository's root `server.json`. The resolver
-reads it as a JSON object and refuses bytes that are not one, naming the
-input ([ADR-0026](../adr/0026-tool-composition-model.md), amended 2026-12-23).
+Each form names one `server.json`, and a `github://` ref without a path
+names the repository's root `server.json`. A ref is a URL written as a URL
+parser writes it, with no username or password, and the resolver refuses one
+it would read another way before it fetches anything, naming the form to
+write. It reads the bytes as a JSON object and refuses bytes that are not
+one, naming the input ([ADR-0026](../adr/0026-tool-composition-model.md),
+amended 2026-12-23).
+
+An `io.github.org/<owner>/<repo>@<ref>` ref, another spelling of the
+`github://` form, is refused, naming the `github://` ref it stood for. A
+registry name is `io.github.<owner>/<name>`, as a `server.json`'s `name`
+writes it, and the resolver does not ask a registry yet.
 
 `cloister add` appends an `[inputs.rosary]` block to `cluster.toml`,
 resolves it (fetches the `server.json`, hashes it, parses
@@ -218,7 +223,7 @@ generate`) to write them into the gateway's declaration,
 
 ```toml
 [inputs.rosary]
-ref            = "io.github.org/agentic-research/rosary@main"
+ref            = "github://agentic-research/rosary@main"
 version        = "0.3.0"
 urlBinding     = "ROSARY_MCP_URL"    # env-var the backend reads for its upstream URL
 serviceBinding = "ROSARY_BUNDLE"     # service binding the backend proxies through
@@ -232,7 +237,7 @@ pinned remote — no re-publish needed between edits:
 
 ```toml
 [inputs.rosary]
-ref  = "io.github.org/agentic-research/rosary@main"
+ref  = "github://agentic-research/rosary@main"
 from = "file:///Users/you/remotes/art/rosary/server.json"
 ```
 

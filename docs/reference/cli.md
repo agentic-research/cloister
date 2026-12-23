@@ -165,7 +165,7 @@ Adds the input to cluster.toml, written as `cloister cluster generate` writes it
 
 | Argument | | |
 |---|---|---|
-| `<ref>` | **required** | the input's server.json: file://<abs-path>, https://<url>, github://owner/repo[/path]@<ref> (with no path, the repository's root server.json), or its registry name io.github.org/owner/repo[/path]@<ref>; a GitHub ref must pin a git ref |
+| `<ref>` | **required** | the input's server.json: file://<abs-path>, https://<url> or github://owner/repo[/path]@<ref> (with no path, the repository's root server.json), written as a URL parser writes it; a GitHub ref must pin a git ref |
 
 | Flag | | |
 |---|---|---|

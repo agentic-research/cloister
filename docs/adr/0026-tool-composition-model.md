@@ -220,7 +220,7 @@ Each layer of the resolution stack catches a different attacker:
 
 | Layer | Catches |
 |---|---|
-| Name (`io.github.org/tool`) | Wrong tool entirely |
+| Name (`io.github.agentic-research/mache`) | Wrong tool entirely |
 | Version range (`^0.1`) | Incompatible API version |
 | Resolved version (`0.1.3`) | Drift between runs |
 | Content digest (`sha256:...`) | Modified-in-transit artifact |
@@ -353,6 +353,51 @@ tool's declaration reads the object it returns (`parseServerJsonMeta`,
 pin of a source is not an input; its amendment of this date says what that
 leaves it.
 
-`cli/test/cluster/resolve-inputs.test.mjs` holds both: a whole-repository ref,
-written either way, fetches the root `server.json` and records that URL, and
-each kind of bytes that is no server.json is refused with its message.
+`cli/test/cluster/resolve-inputs.test.mjs` holds both: a whole-repository ref
+fetches the root `server.json` and records that URL, and each kind of bytes
+that is no server.json is refused with its message.
+
+## Amendment 2026-12-23 — a ref is read by its grammar, and the `io.github.org/` form is retired
+
+The resolver read a ref by its scheme's prefix and then by hand: a `file://`
+ref by cutting the prefix off, a `github://` ref by splitting it at its last
+`@` and at its slashes. `fetch` reads the URL it is given by the WHATWG URL
+parser, which resolves a `.` or `..` segment and reads a `?` or `#` as the
+start of a query or fragment, so the file fetched could be another than the
+one the hand reading named. `file://host/x` was read as the relative path
+`host/x`.
+
+Every reader of a ref now reads it in one function (`readRef`,
+`cli/lib/cluster/resolve-inputs.mjs`): the resolver, a `from` included, and
+the lockfile-drift rail (`lint/lockfile-drift.mjs`), which had a reader of its
+own. A ref is a URL, read by that parser, and before anything is fetched it
+is refused:
+
+- when it is not written as the parser writes it, naming the form to write,
+  as an upstream base is (ADR-0082's `upstreamBaseRefusal`);
+- when it names a username or password, without repeating it: cluster.toml
+  would hold one in the clear, and `fetch` refuses such a URL;
+- when a `file://` ref names a host or an escaped `/`, which Node's reader of
+  a file URL (`fileURLToPath`) refuses, or has a query or fragment, which the
+  path leaves out; when an `https://` ref has a fragment, which `fetch` does
+  not send; and when a `github://` ref is read one way by its grammar and
+  another by the parser (an `@` in the owner, which the parser reads as a
+  username, or a port), or names a raw.githubusercontent.com URL the parser
+  reads as another file.
+
+**The `io.github.org/` form is retired.**
+`io.github.org/<owner>/<repo>[/<path>]@<ref>` was another spelling of
+`github://<owner>/<repo>[/<path>]@<ref>` (`cloister-771364`), said to match
+the MCP registry's naming. It does not: a registry names a server
+`<namespace>/<name>`, as a server.json's `name` writes it
+(`io.github.agentic-research/mache`), and resolving one is asking a registry,
+this ADR's Phase 2 (ADR-0016), which the resolver does not do. A ref in the
+form is refused, naming the `github://` ref it stood for, so that a registry
+name, once one resolves, is not read as a spelling of a GitHub path. The
+examples that wrote the form (this ADR's table, ADR-0038, the guides and the
+`rosary-dev` recipe) write the `github://` form, and the table's name is a
+registry name.
+
+`cli/test/cluster/resolve-inputs.test.mjs` holds each reading and each
+refusal, with its message, and that a ref it refuses fetches nothing;
+`lint/test/lockfile-drift.test.mjs` holds the rail to the resolver's reading.

@@ -23,7 +23,8 @@
 // logs a warning so the operator can ask the upstream MCP server author
 // to add a `_meta` block for finer-grained group composition.
 //
-// Resolver schemes today:
+// Resolver schemes today, each read by its grammar before anything is
+// fetched (`readRef`, ADR-0026, amended 2026-12-23):
 //
 //   - file://<abs-path>             — local filesystem (dev escape hatch +
 //                                     the simplest happy path for testing)
@@ -32,23 +33,15 @@
 //                                     file github://owner/repo/server.json@<ref>
 //                                     names (ADR-0026, amended 2026-12-23)
 //   - github://owner/repo/<p>@<ref> — single file via raw.githubusercontent.com
-//   - io.github.org/owner/repo@<r>  — sugar for github://owner/repo@<r>; matches
-//                                     the public MCP-registry naming convention.
-//                                     Rewrites at parse time; otherwise identical
-//                                     to the github:// path.
 //
-// github:// (and the io.github.org/ sugar form) refs MUST pin a git ref
-// (`@<sha|tag|branch>`); no default-branch sniffing — pinning is the
-// whole point. The existing content-addressed sha256 digest pin in
-// `cluster.lock.toml` is what makes the deploy reproducible regardless
-// of branch-head drift.
+// github:// refs MUST pin a git ref (`@<sha|tag|branch>`); no
+// default-branch sniffing — pinning is the whole point. The existing
+// content-addressed sha256 digest pin in `cluster.lock.toml` is what makes
+// the deploy reproducible regardless of branch-head drift.
 //
-// Phase 2 follow-up (cloister-cf7a3b):
-//   - subpiece 3b — registry-backed io.github.org/ resolution per
-//                   ADR-0016. Today's sugar lands the URL convention;
-//                   a future evolution can route the rewrite through an
-//                   external registry consumer protocol without breaking
-//                   user-authored refs.
+// Phase 2 follow-up (cloister-cf7a3b): a registry name, `<namespace>/<name>`
+// as a server.json's `name` writes it (`io.github.agentic-research/mache`),
+// is resolved by asking a registry (ADR-0016). No ref names one yet.
 // Phase 3 adds signature verification via Interlace receipts. The
 // capability matchmaker (ADR-0027) walks provides/requires as the parser
 // reads the file, so a file it refuses is refused before anything is fetched.
@@ -111,75 +104,33 @@ export async function resolveInput(spec, deps = {}) {
   const fetchImpl = deps.fetchImpl ?? fetch;
   // `from` (dev-loop override) wins over `ref` per ADR-0026
   // §"Why filesystem from = ... is the dev-loop escape only".
-  const rawRef = (spec.from && spec.from.length > 0) ? spec.from : spec.ref;
-  if (!rawRef || rawRef.length === 0) {
+  const ref = (spec.from && spec.from.length > 0) ? spec.from : spec.ref;
+  if (!ref || ref.length === 0) {
     throw new ResolveError(spec.name, "neither `ref` nor `from` provided");
   }
 
-  // io.github.org/<owner>/<repo>[/<path>]@<ref> is sugar for the
-  // equivalent github:// form. Rewrite once at the top of resolve
-  // so the rest of the function only knows the canonical schemes.
-  const ref = rewriteIoGithubOrgSugar(rawRef);
-
-  const scheme = ref.split(":")[0];
+  // The ref is read by its grammar before anything is fetched (`readRef`),
+  // so what is read is what the lock records as `fetchedFrom`.
+  let read;
+  try {
+    read = readRef(ref);
+  } catch (error) {
+    throw new ResolveError(spec.name, error.message);
+  }
+  const fetchedFrom = read.url;
+  const named = fetchedFrom === ref ? ref : `${fetchedFrom} (resolved from ${ref})`;
   let bytes;
-  let fetchedFrom;
-
-  switch (scheme) {
-    case "file": {
-      const path = fileUrlToPath(ref);
-      if (!existsSync(path)) {
-        throw new ResolveError(spec.name, `file not found: ${path}`);
-      }
-      bytes = readFileSync(path);
-      fetchedFrom = ref;
-      break;
+  if (read.scheme === "file") {
+    if (!existsSync(read.path)) {
+      throw new ResolveError(spec.name, `file not found: ${read.path}`);
     }
-    case "https":
-    case "http": {
-      if (scheme === "http") {
-        throw new ResolveError(
-          spec.name,
-          `http:// is not allowed (man-in-the-middle hazard); use https:// — got ${ref}`,
-        );
-      }
-      const r = await fetchImpl(ref);
-      if (!r.ok) {
-        throw new ResolveError(spec.name, `HTTP ${r.status} ${r.statusText} for ${ref}`);
-      }
-      bytes = Buffer.from(await r.arrayBuffer());
-      fetchedFrom = ref;
-      break;
+    bytes = readFileSync(read.path);
+  } else {
+    const r = await fetchImpl(fetchedFrom);
+    if (!r.ok) {
+      throw new ResolveError(spec.name, `HTTP ${r.status} ${r.statusText} for ${named}`);
     }
-    case "github": {
-      // Parse github://owner/repo[/path]@<git-ref> → https URL, then
-      // fall through to the same fetch logic as https://. The
-      // resolver records `fetchedFrom` as the actual https URL so
-      // the lockfile shows what was downloaded.
-      let parsed;
-      try {
-        parsed = parseGithubRef(ref);
-      } catch (e) {
-        throw new ResolveError(spec.name, e.message);
-      }
-      const httpsUrl = githubRefToHttpsUrl(parsed);
-      const r = await fetchImpl(httpsUrl);
-      if (!r.ok) {
-        throw new ResolveError(
-          spec.name,
-          `HTTP ${r.status} ${r.statusText} for ${httpsUrl} (resolved from ${ref})`,
-        );
-      }
-      bytes = Buffer.from(await r.arrayBuffer());
-      fetchedFrom = httpsUrl;
-      break;
-    }
-    default:
-      throw new ResolveError(
-        spec.name,
-        `unsupported ref scheme "${scheme}" — supported: file://, https://, ` +
-        `github://owner/repo@<ref>, io.github.org/owner/repo@<ref>`,
-      );
+    bytes = Buffer.from(await r.arrayBuffer());
   }
 
   const sha256 = createHash("sha256").update(bytes).digest("hex");
@@ -208,7 +159,6 @@ export async function resolveInput(spec, deps = {}) {
   try {
     doc = readServerJson(bytes);
   } catch (error) {
-    const named = fetchedFrom === ref ? fetchedFrom : `${fetchedFrom} (resolved from ${ref})`;
     throw new ResolveError(spec.name, `${named} is not a server.json: ${error.message}`);
   }
 
@@ -324,14 +274,6 @@ export async function resolveInput(spec, deps = {}) {
   };
 }
 
-function fileUrlToPath(url) {
-  // Trim the file:// (or file:///) prefix; the remaining string IS
-  // the absolute path on disk.
-  if (url.startsWith("file:///")) return "/" + url.slice("file:///".length);
-  if (url.startsWith("file://"))  return url.slice("file://".length);
-  throw new ResolveError("", `malformed file URL: ${url}`);
-}
-
 // ── github:// scheme ────────────────────────────────────────────────────
 
 /**
@@ -398,34 +340,148 @@ export function githubRefToHttpsUrl({ owner, repo, path, gitRef }) {
   return `https://raw.githubusercontent.com/${owner}/${repo}/${gitRef}/${path === "" ? "server.json" : path}`;
 }
 
-// ── io.github.org/ → github:// sugar ────────────────────────────────────
+// ── An input's ref, read by its grammar (ADR-0026, amended 2026-12-23) ──
 
-const IO_GITHUB_ORG_PREFIX = "io.github.org/";
+const RETIRED_FORM = "io.github.org/";
 
 /**
- * Rewrite `io.github.org/<owner>/<repo>[/<path>]@<ref>` to its
- * `github://<owner>/<repo>[/<path>]@<ref>` equivalent. Non-matching
- * refs pass through unchanged.
+ * An input's ref, read by its grammar before anything is fetched. Every
+ * reader of a ref reads it here: the resolver, a `from` too, and the drift
+ * rail (`lint/lockfile-drift.mjs`).
  *
- * The sugar exists because the public MCP-registry naming convention
- * names tools as `io.github.org/<owner>/<repo>`. Routing the rewrite
- * at the top of resolveInput means the rest of the resolver only
- * knows two URL schemes (file://, https://) plus github://; nothing
- * else changes.
+ *   file://<absolute path>                     → { scheme: "file", url, path }
+ *   https://<url>                              → { scheme: "https", url }
+ *   github://<owner>/<repo>[/<path>]@<git-ref> → { scheme: "github", url, owner, repo, path, gitRef }
  *
- * Validation is intentionally light — the rewrite output goes back
- * through `parseGithubRef`, which is the authoritative validator.
- * Refusing here too would be double-bookkeeping. Just check that
- * (a) the prefix matches and (b) the suffix is non-empty.
+ * `url` is what the resolver reads, and the lock records it as `fetchedFrom`:
+ * the ref itself, or for a github ref the raw.githubusercontent.com URL of the
+ * file it names (`githubRefToHttpsUrl`). A ref is read as a URL by the WHATWG
+ * URL parser, the reader `fetch` reads one by, and is refused where the
+ * parser would read another resource than the one recorded:
  *
- * Exported for unit tests.
+ *   - a ref is written as the parser writes it (`href`), as an upstream
+ *     base is (`upstreamBaseRefusal`, vault/src/inject.ts), so a `.` or `..`
+ *     segment, a space, an escape the parser writes another way, or a scheme
+ *     or host in capitals is refused, naming the parser's form;
+ *   - it names no username or password: cluster.toml would hold one in the
+ *     clear, and `fetch` refuses a URL that includes credentials. The ref is
+ *     not repeated;
+ *   - a file ref is read as a path by Node's reader (`fileURLToPath`), which
+ *     refuses a host and an escaped `/` and decodes every other escape, and
+ *     it has no query or fragment, which name nothing in a file and which the
+ *     path leaves out;
+ *   - an https ref has no fragment, which `fetch` does not send;
+ *   - a github ref is read by its own grammar (`parseGithubRef`), in which
+ *     the last `@` begins the git ref, where a URL parser reads it the same
+ *     way: its owner is the URL's host, with no username or password, which
+ *     the parser reads before an `@` there, and no port. The URL it names is
+ *     one the parser reads as written, with no
+ *     query or fragment, so a git ref or a path the parser would resolve to
+ *     another file, one outside the repository included, is refused;
+ *   - `http:` is refused, since nothing secures what it fetches, and so is
+ *     every other scheme.
+ *
+ * `io.github.org/<owner>/<repo>[/<path>]@<ref>` was another spelling of the
+ * github form, described as the MCP registry's naming. A registry name is
+ * `<namespace>/<name>`, as a server.json's `name` writes it
+ * (`io.github.agentic-research/mache`), and is resolved by asking a registry
+ * (ADR-0026 Phase 2), which the resolver does not do. A ref in the form is
+ * refused, naming the github ref it stood for.
+ *
+ * Throws an Error that says why; the caller names the input.
+ *
+ * Exported for unit tests and the drift rail.
+ *
+ * @param {string} ref
  */
-export function rewriteIoGithubOrgSugar(ref) {
-  if (typeof ref !== "string") return ref;
-  if (!ref.startsWith(IO_GITHUB_ORG_PREFIX)) return ref;
-  const suffix = ref.slice(IO_GITHUB_ORG_PREFIX.length);
-  if (suffix.length === 0) return ref; // pathological; let github parser surface the error
-  return `github://${suffix}`;
+export function readRef(ref) {
+  if (ref.startsWith(RETIRED_FORM)) {
+    const stoodFor = `github://${ref.slice(RETIRED_FORM.length)}`;
+    const read = URL.canParse(stoodFor) ? new URL(stoodFor) : null;
+    if (read !== null) refuseCredentials(read);
+    throw new Error(
+      `the io.github.org/ form is retired: write ${stoodFor}, the ref it stood for. ` +
+      "A registry name (<namespace>/<name>, as a server.json's name writes it) is resolved by asking a registry, " +
+      "which the resolver does not do yet (ADR-0026, amended 2026-12-23)",
+    );
+  }
+  if (!URL.canParse(ref)) {
+    throw new Error(
+      "it is not a URL: a ref is a file://, https:// or github:// URL, and a registry name is not resolved yet " +
+      "(ADR-0026 Phase 2)",
+    );
+  }
+  const url = new URL(ref);
+  refuseCredentials(url);
+  if (url.href !== ref) {
+    throw new Error(`${ref} is not written as a URL parser writes it: write ${url.href}`);
+  }
+  switch (url.protocol) {
+    case "file:": {
+      if (url.search !== "" || url.hash !== "") {
+        throw new Error(`${ref} has a query or a fragment, which name nothing in a file`);
+      }
+      let path;
+      try {
+        path = fileURLToPath(url);
+      } catch (error) {
+        throw new Error(`${ref} names no file on this machine: ${error.message}`);
+      }
+      return { scheme: "file", url: ref, path };
+    }
+    case "https:":
+      if (url.hash !== "") {
+        throw new Error(`${ref} has a fragment, which fetch does not send`);
+      }
+      return { scheme: "https", url: ref };
+    case "github:":
+      return readGithubRef(ref, url);
+    case "http:":
+      throw new Error(`http:// is not allowed (man-in-the-middle hazard); use https:// — got ${ref}`);
+    default:
+      throw new Error(
+        `unsupported ref scheme ${JSON.stringify(url.protocol.slice(0, -1))}: a ref is a file://, https:// or github:// URL`,
+      );
+  }
+}
+
+const GITHUB_FORM = "github://<owner>/<repo>[/<path>]@<git-ref>";
+
+/**
+ * A ref that names a username or password is refused, and the ref is not
+ * repeated. A URL parser reads one before an `@` in the authority, the text
+ * after `//` up to the next `/`: in a github ref, the owner's place, where
+ * the github grammar would read the `@` as part of the owner.
+ */
+function refuseCredentials(url) {
+  if (url.username === "" && url.password === "") return;
+  throw new Error(
+    "it names a username or password, which a ref does not hold: cluster.toml would hold it in the clear, " +
+    "and fetch refuses a URL that includes credentials" +
+    (url.protocol === "github:"
+      ? `. A URL parser reads one before an @ in the text after github:// up to the first /, and a github ref is ${GITHUB_FORM}`
+      : ""),
+  );
+}
+
+/**
+ * A github ref, read by its grammar (`parseGithubRef`) where a URL parser
+ * reads it the same way: its owner is the URL's host, with no port. The URL
+ * of the file it names is one the parser reads as written, with no query or
+ * fragment, no segment the parser resolves and no character it writes another
+ * way, so a git ref or a path that would read another file is refused.
+ */
+function readGithubRef(ref, read) {
+  if (read.port !== "") {
+    throw new Error(`${ref} names a port after its owner, as a URL parser reads it: a github ref is ${GITHUB_FORM}`);
+  }
+  const parsed = parseGithubRef(ref);
+  const url = githubRefToHttpsUrl(parsed);
+  const fetched = new URL(url);
+  if (fetched.href !== url || fetched.search !== "" || fetched.hash !== "") {
+    throw new Error(`${ref} names ${url}, which a URL parser reads as another file: ${fetched.origin}${fetched.pathname}`);
+  }
+  return { scheme: "github", url, ...parsed };
 }
 
 // ── The server.json a ref names (ADR-0026, amended 2026-12-23) ──────────

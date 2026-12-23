@@ -23,7 +23,7 @@ kind = "external"
   image = "mache:0.13.0"            # ← hand-typed, hand-bumped
 
 [inputs.mache]                       # the MCP SURFACE
-ref = "io.github.org/agentic-research/mache@main"   # ← resolved from server.json
+ref = "github://agentic-research/mache@main"   # ← resolved from server.json
 ```
 
 ADR-0026 made the *surface* self-describing: cloister resolves the tool's

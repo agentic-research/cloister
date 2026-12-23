@@ -21,7 +21,7 @@ per ADR-0026) runs in ([ADR-0089](../adr/0089-workerd-is-a-runtime-inside-a-plac
 
 ```toml
 [inputs.llo]
-ref = "io.github.org/agentic-research/ley-line-open@main"
+ref = "github://agentic-research/ley-line-open@main"
 version = "0.4.5"
 urlBinding = "LLO_MCP_URL"
 serviceBinding = "LSP_MCP"
@@ -214,7 +214,7 @@ appProtocol = "art.http"
   port = "mcp"
 
 [inputs.alice]
-ref = "io.github.org/agentic-research/rosary@main"
+ref = "github://agentic-research/rosary@main"
 version = "0.2.0"
 serviceBinding = "T_ALICE"
   [inputs.alice.tenancy]
@@ -222,7 +222,7 @@ serviceBinding = "T_ALICE"
   trustedTier = false
 
 [inputs.bob]
-ref = "io.github.org/agentic-research/rosary@main"
+ref = "github://agentic-research/rosary@main"
 version = "0.2.0"
 serviceBinding = "T_BOB"
   [inputs.bob.tenancy]

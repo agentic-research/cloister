@@ -1132,7 +1132,7 @@ kind                = "external"
   env       = []
 
 [inputs.llo]
-ref            = "io.github.org/agentic-research/ley-line-open@main"
+ref            = "github://agentic-research/ley-line-open@main"
 version        = "0.4.5"
 urlBinding     = "LLO_MCP_URL"
 serviceBinding = "LSP_MCP"
