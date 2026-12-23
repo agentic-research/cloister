@@ -47,6 +47,8 @@ export interface PLiveVerifyArgs {
   responseBody: Uint8Array;
   /** Headers from the response P observed. */
   responseHeaders: Headers;
+  /** The status code of the response P observed (step 13). */
+  responseStatus: number;
   /** P's clock when the response arrived: the latest step 12 admits, less the lease's bound. */
   nowMs: number;
 }
@@ -95,8 +97,8 @@ export async function verifyReceiptPLive(args: PLiveVerifyArgs): Promise<Receipt
   const sigOk = await verifyEd25519(pubkey, envelope.signature, canonical);
   if (!sigOk) return { ok: false, reason: "Ed25519 verify failed" };
 
-  // Steps 10–12, and the status: the response P observed, and when A signed.
-  const responseFails = await responseProblem(c, request, args.responseBody, args.responseHeaders, args.nowMs);
+  // Steps 10–13: the response P observed, and when A signed.
+  const responseFails = await responseProblem(c, request, args, args.nowMs);
   if (responseFails !== null) return { ok: false, reason: responseFails };
 
   return { ok: true, commitment: c, envelope };
@@ -117,6 +119,8 @@ export interface VArchivalVerifyArgs {
   responseBody: Uint8Array;
   /** Expected response headers (V holds these from archive). */
   responseHeaders: Headers;
+  /** The status code of the claimed response (step 13). */
+  responseStatus: number;
   /** Pubkey for the receipt's declared epoch, from archival CA bundle. */
   archivalPubkey: Uint8Array;
   /** Expected actor fingerprint. */
@@ -134,7 +138,7 @@ export type VArchivalResult =
   | { ok: false; reason: string };
 
 /**
- * RECEIPTS.md §2.2.2 V-archival verification: §2.2.1's steps 4–6 and 9–12,
+ * RECEIPTS.md §2.2.2 V-archival verification: §2.2.1's steps 4–6 and 9–13,
  * step 7 in its audit form (the archival bundle's key for any epoch it still
  * serves), and step 12 in its audit form: an auditor holds no clock that saw
  * the response arrive, so it checks only that A signed no earlier than the
@@ -166,8 +170,8 @@ export async function verifyReceiptVArchival(args: VArchivalVerifyArgs): Promise
   const sigOk = await verifyEd25519(args.archivalPubkey, envelope.signature, canonical);
   if (!sigOk) return { ok: false, reason: "Ed25519 verify failed (archival pubkey)" };
 
-  // Steps 10–12 (step 12 in its audit form), and the status.
-  const responseFails = await responseProblem(c, request, args.responseBody, args.responseHeaders, null);
+  // Steps 10–13 (step 12 in its audit form).
+  const responseFails = await responseProblem(c, request, args, null);
   if (responseFails !== null) return { ok: false, reason: responseFails };
 
   // §2.7 compromise-notice handling.
@@ -202,8 +206,15 @@ async function requestProblem(
   return null;
 }
 
+/** The response a verifier holds: what steps 10, 11 and 13 read. */
+interface HeldResponse {
+  responseBody:    Uint8Array;
+  responseHeaders: Headers;
+  responseStatus:  number;
+}
+
 /**
- * Steps 10 to 12, and the status a receipt is owed for (§2.6): the commitment
+ * Steps 10 to 13, and the status a receipt is owed for (§2.6): the commitment
  * covers the response a verifier holds, and was signed when the request allows.
  * Why not, or null.
  *
@@ -216,18 +227,17 @@ async function requestProblem(
  * before the response arrived. An auditor passes null, holding no such clock.
  */
 async function responseProblem(
-  c:               ReceiptCommitment,
-  request:         CanonicalRequest,
-  responseBody:    Uint8Array,
-  responseHeaders: Headers,
-  arrivedMs:       number | null,
+  c:         ReceiptCommitment,
+  request:   CanonicalRequest,
+  response:  HeldResponse,
+  arrivedMs: number | null,
 ): Promise<string | null> {
   // Step 10: body_hash.
-  const observedBodyHash = await sha256(responseBody);
+  const observedBodyHash = await sha256(response.responseBody);
   if (!constantTimeEqual(c.bodyHash, observedBodyHash)) return "body_hash mismatch";
 
   // Step 11: headers_hash.
-  const observedHeadersHash = await sha256(buildHeadersCommittedBytes(responseHeaders));
+  const observedHeadersHash = await sha256(buildHeadersCommittedBytes(response.responseHeaders));
   if (!constantTimeEqual(c.headersHash, observedHeadersHash)) return "headers_hash mismatch";
 
   // Step 12: when A signed.
@@ -236,6 +246,11 @@ async function responseProblem(
   }
   if (arrivedMs !== null && c.timestampMs > arrivedMs + MAX_CLOCK_SKEW_MS) {
     return `timestamp_ms ${c.timestampMs} is more than ${MAX_CLOCK_SKEW_MS}ms after the response arrived (${arrivedMs})`;
+  }
+
+  // Step 13: the status A answered with.
+  if (c.status !== response.responseStatus) {
+    return `status ${c.status} is not the response's status (${response.responseStatus})`;
   }
 
   // Status range (defensive — receipts are owed only on 2xx).

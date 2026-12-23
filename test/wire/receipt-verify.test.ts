@@ -59,6 +59,7 @@ interface Scenario {
   requestCanon:    Uint8Array;
   responseBody:    Uint8Array;
   responseHeaders: Headers;
+  responseStatus:  number;
   signedAtMs:      number;
   arrivedMs:       number;
   headerValue:     string;
@@ -95,6 +96,7 @@ async function buildScenario(
   if (!decoded.ok) throw new Error(decoded.reason);
   return {
     requestCanon, responseBody, responseHeaders, signedAtMs,
+    responseStatus: c.status,
     arrivedMs: opts.arrivedMs ?? signedAtMs + 100,
     headerValue,
     envelopeBytes: encodeReceiptEnvelope(decoded.value),
@@ -111,6 +113,7 @@ function pLive(s: Scenario, overrides: Partial<PLiveVerifyArgs> = {}) {
     requestCanon:    s.requestCanon,
     responseBody:    s.responseBody,
     responseHeaders: s.responseHeaders,
+    responseStatus:  s.responseStatus,
     nowMs:           s.arrivedMs,
     ...overrides,
   });
@@ -123,6 +126,7 @@ function audit(s: Scenario, overrides: Partial<VArchivalVerifyArgs> = {}) {
     requestCanon:    s.requestCanon,
     responseBody:    s.responseBody,
     responseHeaders: s.responseHeaders,
+    responseStatus:  s.responseStatus,
     archivalPubkey:  PUB,
     expectedActorFp: ACTOR_FP,
     ...overrides,
@@ -192,6 +196,14 @@ describe("verifyReceiptPLive (§2.2.1 P-live)", () => {
     const extra = new Headers(s.responseHeaders);
     extra.set("x-custom", "added-by-proxy");
     expect((await pLive(s, { responseHeaders: extra })).ok).toBe(true);
+  });
+
+  // The receipt below was signed over a 200, and the answer P holds has
+  // its body and its committed headers: only the status line differs.
+  it("refuses an answer of another status than the one A signed (step 13)", async () => {
+    const s = await buildScenario();
+    expect(await pLive(s, { responseStatus: 201 }))
+      .toEqual({ ok: false, reason: "status 200 is not the response's status (201)" });
   });
 });
 
@@ -272,6 +284,12 @@ describe("verifyReceiptVArchival (§2.2.2 audit)", () => {
     const s = await buildScenario();
     expect(await audit(s, { requestCanon: encoder.encode("DIFFERENT REQUEST") }))
       .toEqual({ ok: false, reason: NOT_A_REQUEST });
+  });
+
+  it("refuses a claimed answer of another status than the one A signed (step 13)", async () => {
+    const s = await buildScenario();
+    expect(await audit(s, { responseStatus: 204 }))
+      .toEqual({ ok: false, reason: "status 200 is not the response's status (204)" });
   });
 
   it("refuses a receipt signed earlier than the gate admits the claimed request (step 12)", async () => {

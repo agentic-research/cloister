@@ -291,6 +291,7 @@ test("the gateway's signer, asking it, writes a receipt the verifier a peer runs
     requestCanon,
     responseBody,
     responseHeaders,
+    responseStatus: 200,
     nowMs: Date.now(),
   });
   assert.equal(verified.ok, true, verified.ok ? "" : verified.reason);

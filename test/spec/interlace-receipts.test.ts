@@ -520,6 +520,7 @@ describe("integration: receipt emission on POST /mcp", () => {
       requestCanon,
       responseBody:    respBody,
       responseHeaders: resp.headers,
+      responseStatus:  resp.status,
       nowMs:           Date.now(),
     });
     // Include reason in the assertion so a future regression is debuggable
@@ -555,6 +556,7 @@ describe("integration: receipt emission on POST /mcp", () => {
       requestCanon,
       responseBody,
       responseHeaders,
+      responseStatus: c.status,
       archivalPubkey: PUB,
       expectedActorFp: actorFp,
     });
@@ -567,6 +569,7 @@ describe("integration: receipt emission on POST /mcp", () => {
       requestCanon,
       responseBody,
       responseHeaders,
+      responseStatus: c.status,
       archivalPubkey: new Uint8Array(32).fill(0x12),
       expectedActorFp: actorFp,
     });
@@ -622,6 +625,7 @@ describe("integration: receipt emission on POST /mcp", () => {
         requestCanon,
         responseBody:    new Uint8Array(await resp.clone().arrayBuffer()),
         responseHeaders: resp.headers,
+        responseStatus:  resp.status,
         nowMs:           answeredAt + 100,
       });
       if (!v.ok) throw new Error(v.reason);
