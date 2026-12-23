@@ -833,6 +833,62 @@ it where it is.
 Spec: `interlace-spec/0.2.0-draft/RECEIPTS.md` §2.1 and §2.2, amended
 2026-12-23.
 
+## Amendment 2026-12-23 — a CA bundle's age is read by its issue time (cloister-ca2582)
+
+**Problem.** The audit amendment above bounds the acceptance window for a
+revoked certificate "to the bundle TTL — same guarantee notme itself
+provides", and the cache measured that window from when the gateway fetched a
+bundle: it served one for `BUNDLE_REFRESH_MS` after each fetch and never read
+its `issuedAt`. notme's verifier reads a bundle's age by `issuedAt`, and
+refuses one issued more than `BUNDLE_MAX_AGE_MS` before its clock
+(`isBundleStale`, notme `worker/src/revocation.ts`). The time since the
+gateway fetched a bundle says nothing of when it was issued, so the two
+agreed only while notme served a bundle it had just issued.
+
+**Decision.** `getCABundle` reads a bundle's age as the authority does
+(`bundleAgeProblem`, `src/storage/ca-bundle-cache.ts`). A bundle is current
+from its `issuedAt` until `BUNDLE_MAX_AGE_MS` after: one whose `issuedAt` is
+no positive finite number of seconds, or more than that long before the
+gateway's clock, is stale, by notme's rule. One issued more than
+`MAX_CLOCK_SKEW_MS` after the clock is refused too. RFC 6960 §4.2.2.1 has an
+OCSP client treat a response whose thisUpdate is later than its own time as
+unreliable, and OpenSSL's `OCSP_check_validity` reads a response by a leeway
+for clock skew and a maximum age, as this does; the leeway is the bound the
+gateway already holds a lease signer's clock to (step 1b). Unrefused, a
+bundle whose issue time is ahead would stay current for as long as it is
+ahead.
+
+The signature is verified first and the age after, as RFC 7519 §7.2 verifies
+a JWT's signature before its claims. A bundle that is not current is treated
+as a failed fetch: it is not cached, and the request fails closed with the
+reason recorded (ADR-0085). A cached bundle that ages out inside the refresh
+window is fetched again, not served.
+
+`BUNDLE_MAX_AGE_MS` is notme's constant written again here, since a bundle
+states no validity of its own. A bundle that carried its own expiry, as a
+CRL's nextUpdate (RFC 5280 §5.1.2.5) or TUF metadata's `expires` does, would
+end the copy; that is a change to the bundle notme signs.
+
+`BUNDLE_REFRESH_MS` keeps its value, 4 minutes, and no longer carries the
+bound: it is how soon after a fetch the gateway sees an epoch the authority
+rotates. "One minute inside `BUNDLE_MAX_AGE_MS`" was the margin for a bound
+read from the fetch; read from the bundle, the bound holds whatever the
+refresh interval is.
+
+**Consequences.**
+
+- A revoked certificate's epoch is honoured for no longer than
+  `BUNDLE_MAX_AGE_MS` after the authority issued the last bundle that named
+  it current: the guarantee the audit amendment states, and notme's own.
+- A notme that serves only bundles older than that is, to the gateway,
+  unavailable: each lease is refused with `-32005 CA bundle unavailable`.
+- A gateway whose clock runs more than `MAX_CLOCK_SKEW_MS` behind the
+  authority's refuses every bundle until the clocks agree, as it refuses a
+  lease signer's requests.
+
+Threat model §5 and §11 row C.12. Tests: `test/storage/ca-bundle-cache.test.ts`
+("getCABundle — a bundle's age").
+
 ## See also
 
 - [ADR-0001](0001-workerd-mcp-gateway.md) — workerd choice; closes the

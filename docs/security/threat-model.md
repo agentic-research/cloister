@@ -1,6 +1,6 @@
 ---
 title: "Threat model — Interlace lease + attestation surface"
-status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22 and seven times 2026-12-23 — see callouts below)
+status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22 and eight times 2026-12-23 — see callouts below)
 scope: cloister-bd7770 (lease middleware, shipped), cloister-9d49eb (cert chain verifier, shipped), cloister-bd5241 (TS wrapper, shipped), cloister-bdcbe7 (peer_attestations, shipped), cloister-bdef0c (disclosure endpoint, shipped), cloister-c80953 (confinement/v1 §7 identity-digest verify — the runner recomputes the enforced manifest's BLAKE3 digest and fail-closes against the cert-committed value before Sandbox::apply; shipped)
 related_adrs:
   - 0007-interlace-substrate.md
@@ -14,6 +14,17 @@ audit_log: _agent_log/theoretical-foundations-analyst_2026-05-09_agent_log.md (g
 > from outside in. The honest disposition of each invariant — covered, gap,
 > or known-weak — is recorded in §11 *Test contract*. Do not skip §11; that
 > is where the tests-vs-claims accounting lives.
+
+## Status update 2026-12-23 — a CA bundle's age is read by its issue time
+
+The gateway reads a CA bundle's age by its `issuedAt`, as notme's verifier
+does, whether it fetched the bundle or holds it (ADR-0007, amended
+2026-12-23). §5's callout records the change: row 5.1's bound is read from
+the bundle, not from the gateway's fetch. In §11 a row is added:
+
+| Row | Change | Test, or where it is tracked |
+|---|---|---|
+| C.12 | **Added**: a bundle issued more than 5 min before the gateway's clock, or more than 60 s after it, is refused; a cached bundle that ages out is fetched again, and a fetched one that is not current fails closed | `test/storage/ca-bundle-cache.test.ts` ("getCABundle — a bundle's age") |
 
 ## Status update 2026-12-23 — a receipt's time is when it is signed
 
@@ -263,6 +274,18 @@ treats nonce as an input to the chain hash but does not enforce nonce
 `not_after`. See `cloister-rt-replay` (filed) for the fix.
 
 ## 5. Seam: bundle distribution (notme → cloister CA bundle cache)
+
+> **Status 2026-12-23.** Row 5.1's bound is read from the bundle. The cache
+> served a bundle for 4 min after each fetch and did not read when it was
+> issued, so the bound held only while notme served a bundle it had just
+> issued. It now reads the bundle's `issuedAt` as notme's verifier does: a
+> bundle issued more than `BUNDLE_MAX_AGE_MS` (5 min) before the gateway's
+> clock, or more than the skew bound (60 s) after it, is refused, fetched or
+> held (§11 row C.12). A revoked certificate's epoch is honoured for no
+> longer than 5 min after the authority issued the last bundle that named it
+> current. Rows 5.2 and 5.3: the signature is verified (§11 row C.5, closed),
+> and a replayed bundle is held to the same age. The rows and the
+> disposition below are as first written.
 
 | # | Adversary capability | Defensive invariant | Status |
 |---|---|---|---|
@@ -708,6 +731,7 @@ under the current bead (cloister-bd32b1) or a derivative bead.
 | C.9 | Non-Ed25519 sig algorithm rejected | Rust: covered by `NotEd25519` variant. TS: not directly tested. |
 | C.10 | Non-Ed25519 SPKI rejected | Rust: covered by `BadSpki`. TS: not directly tested. |
 | C.11 | **GAP** — TBS round-trip canonicalization holds | **parked** (no bead filed; defensive coverage for an unsurfaced parser bug) |
+| C.12 | A bundle issued more than `BUNDLE_MAX_AGE_MS` before the gateway's clock, or more than `MAX_CLOCK_SKEW_MS` after it, is refused, fetched or held (ADR-0007, amended 2026-12-23) | `test/storage/ca-bundle-cache.test.ts` ("getCABundle — a bundle's age") |
 
 ### S. Signet wasm wrapper tests
 

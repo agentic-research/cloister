@@ -13,19 +13,27 @@
 //
 // Design:
 //
-//   - **TTL one minute INSIDE notme's BUNDLE_MAX_AGE_MS.** notme considers
-//     bundles >5min old stale; we refresh at 4min so we always see a
-//     non-stale bundle (modulo the round-trip).
+//   - **A bundle's age is its own.** A bundle is current from the time the
+//     authority issued it (`issuedAt`) until `BUNDLE_MAX_AGE_MS` after, as
+//     notme's own verifier reads it (`isBundleStale`, notme
+//     `worker/src/revocation.ts`), and the cache serves none that is not
+//     (`bundleAgeProblem`, ADR-0007, amended 2026-12-23). How long ago the
+//     gateway fetched one says nothing of how long ago it was issued.
+//   - **Refresh every BUNDLE_REFRESH_MS.** The cache asks again once it has
+//     held a bundle that long, and sooner when the bundle ages out first, so
+//     it sees an epoch the authority rotates within the refresh interval of
+//     its last fetch.
 //   - **Per-instance cache.** No DO storage; the cache is process-local.
 //     Worker isolate cycling re-fetches; that's fine — fresh observation
 //     is desirable.
 //   - **Injected fetcher.** This module doesn't bake in the transport
 //     (service binding to notme vs shared KV vs HTTP). bd7770's middleware
 //     picks the actual path; the module stays testable in isolation.
-//   - **Fail closed beyond TTL.** If notme is unreachable AND the cache is
-//     stale, callers get `CaUnavailableError` and reject the request.
-//     Per ADR-0007: notme tolerated down for ≤ bundle TTL; beyond that,
-//     verifier fails closed.
+//   - **Fail closed.** If notme is unreachable, or what it serves is not a
+//     current bundle the root signed, and the cache holds none it may serve,
+//     callers get `CaUnavailableError` and reject the request. Per ADR-0007:
+//     notme tolerated down for ≤ bundle TTL; beyond that, verifier fails
+//     closed.
 //
 // The CABundle shape mirrors `notme/worker/src/revocation.ts`. Keep these
 // in sync — schema drift between them would break the verifier silently.
@@ -42,8 +50,8 @@ export interface CABundle {
   /** Previous key ID, set during the half-open rotation window. Optional. */
   prevKeyId?: string;
   /**
-   * Unix-seconds at which the bundle was issued. REQUIRED — staleness
-   * check is fail-closed. Must be present for the bundle to be trusted.
+   * Unix seconds at which the authority issued the bundle. The gateway reads
+   * the bundle's age by it, as the authority does (`bundleAgeProblem`).
    */
   issuedAt: number;
   /** Ed25519 signature over `bundleCanonical(bundle)`, base64-standard. */
@@ -52,6 +60,7 @@ export interface CABundle {
 
 import { verifyBundleSignature } from "./bundle-canonical.ts";
 import { logEvent } from "../obs/log.ts";
+import { MAX_CLOCK_SKEW_MS } from "../wire/lease-envelope.ts";
 
 /**
  * Fetcher contract: returns a fresh `CABundle` from wherever notme exposes
@@ -64,8 +73,48 @@ import { logEvent } from "../obs/log.ts";
  */
 export type BundleFetcher = () => Promise<CABundle | null>;
 
-/** Refresh interval — must be shorter than notme's `BUNDLE_MAX_AGE_MS = 5min`. */
+/**
+ * How long the cache serves a bundle before it asks again: after a fetch,
+ * the bound on how soon the gateway sees an epoch the authority rotates. A
+ * bundle that ages out first (`bundleAgeProblem`) is asked for sooner.
+ */
 export const BUNDLE_REFRESH_MS = 4 * 60 * 1000;
+
+/**
+ * How long after it was issued a bundle is current. notme's verifier refuses
+ * one issued longer ago (`isBundleStale`, notme `worker/src/revocation.ts`),
+ * and so does the gateway (`bundleAgeProblem`). A bundle states no validity
+ * of its own, so this is notme's constant, written again here.
+ */
+export const BUNDLE_MAX_AGE_MS = 5 * 60 * 1000;
+
+/**
+ * Why `bundle` is not current at `nowMs`, or null when it is.
+ *
+ * A bundle is current from when the authority issued it until
+ * `BUNDLE_MAX_AGE_MS` after, as notme reads it (`isBundleStale`): an
+ * `issuedAt` that is no positive finite number of seconds, or one more than
+ * that long before the clock, is stale. One more than `MAX_CLOCK_SKEW_MS`
+ * after the clock is refused too, as RFC 6960 §4.2.2.1 has a client treat an
+ * OCSP response whose thisUpdate is later than its own time: the leeway is
+ * the bound the gateway already holds another party's clock to (step 1b of
+ * the lease pipeline). Unrefused, such a bundle would be current for as long
+ * as its issue time is ahead.
+ */
+export function bundleAgeProblem(bundle: CABundle, nowMs: number): string | null {
+  const { issuedAt } = bundle;
+  if (!Number.isFinite(issuedAt) || issuedAt <= 0) {
+    return `its issuedAt, ${String(issuedAt)}, is no positive number of seconds`;
+  }
+  const issuedMs = issuedAt * 1000;
+  if (nowMs - issuedMs > BUNDLE_MAX_AGE_MS) {
+    return `it was issued at ${issuedAt} s, more than ${BUNDLE_MAX_AGE_MS} ms before the gateway's clock, ${nowMs} ms`;
+  }
+  if (issuedMs - nowMs > MAX_CLOCK_SKEW_MS) {
+    return `it was issued at ${issuedAt} s, more than ${MAX_CLOCK_SKEW_MS} ms after the gateway's clock, ${nowMs} ms`;
+  }
+  return null;
+}
 
 interface CacheEntry {
   bundle: CABundle;
@@ -101,13 +150,14 @@ export interface GetBundleOptions {
 }
 
 /**
- * Get the current bundle. Returns the cached bundle if fresh; calls the
- * fetcher otherwise. Fetched bundles are signature-verified against
- * `options.rootPubkey` before being cached.
+ * Get the current bundle. Returns the cached bundle while the cache has held
+ * it less than the refresh window and it is current (`bundleAgeProblem`);
+ * calls the fetcher otherwise. A fetched bundle is signature-verified against
+ * `options.rootPubkey`, and then read for its age, before it is cached.
  *
- * Throws `CaUnavailableError` when the root key is empty, and when notme
- * is unreachable or the fetched bundle fails signature verification while
- * the cache is stale or empty.
+ * Throws `CaUnavailableError` when the root key is empty, and when notme is
+ * unreachable, or the fetched bundle fails signature verification or is not
+ * current, while the cache holds no bundle it may serve.
  */
 export async function getCABundle(
   fetcher: BundleFetcher,
@@ -121,11 +171,11 @@ export async function getCABundle(
   }
   const refreshMs = options.refreshMs ?? BUNDLE_REFRESH_MS;
 
-  if (_cache && nowMs - _cache.fetchedAtMs < refreshMs) {
+  if (_cache && nowMs - _cache.fetchedAtMs < refreshMs && bundleAgeProblem(_cache.bundle, nowMs) === null) {
     return _cache.bundle;
   }
 
-  // Stale or empty — fetch. Track WHY it fails so the opaque
+  // Empty, held for the refresh window, or no longer current — fetch. Track WHY it fails so the opaque
   // CaUnavailableError carries a diagnostic reason. A silent double-swallow
   // here (this catch + the fetcher's own) turned a trivial key-pin mismatch
   // into a P2 debugging mystery — see cloister-3ad090; this is the
@@ -161,14 +211,26 @@ export async function getCABundle(
     }
   }
 
+  // Then its age, read as the authority reads it: a signed bundle is the
+  // authority's, but one it issued too long ago, or with an issue time ahead
+  // of the clock, is not current (ADR-0007, amended 2026-12-23).
+  if (next) {
+    const aged = bundleAgeProblem(next, nowMs);
+    if (aged !== null) {
+      reason = `the fetched bundle is not current: ${aged}`;
+      next = null;
+    }
+  }
+
   if (next) {
     _cache = { bundle: next, fetchedAtMs: nowMs };
     return next;
   }
 
-  // notme unreachable OR signature verify failed. If we have a cached
-  // bundle from before the window, we still fail closed — the audit
-  // amendment is explicit: ≤ bundle TTL tolerance only.
+  // notme unreachable, signature verify failed, or the bundle is not
+  // current. A cached bundle is not served in its place: the cache asked
+  // because it held none it may serve, and the audit amendment is explicit:
+  // ≤ bundle TTL tolerance only.
   logEvent("warn", { target: "ca_bundle", op: "get", outcome: "unavailable", reason, ...(threw && { err: threw.cause }) });
   throw new CaUnavailableError(`notme CA bundle unavailable: ${reason}`, threw);
 }
