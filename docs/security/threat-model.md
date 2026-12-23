@@ -1,6 +1,6 @@
 ---
 title: "Threat model — Interlace lease + attestation surface"
-status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22 and seventeen times 2026-12-23 — see callouts below)
+status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22 and eighteen times 2026-12-23 — see callouts below)
 scope: cloister-bd7770 (lease middleware, shipped), cloister-9d49eb (cert chain verifier, shipped), cloister-bd5241 (TS wrapper, shipped), cloister-bdcbe7 (peer_attestations, shipped), cloister-bdef0c (disclosure endpoint, shipped), cloister-c80953 (confinement/v1 §7 identity-digest verify — the runner recomputes the enforced manifest's BLAKE3 digest and fail-closes against the cert-committed value before Sandbox::apply; shipped)
 related_adrs:
   - 0007-interlace-substrate.md
@@ -14,6 +14,21 @@ audit_log: _agent_log/theoretical-foundations-analyst_2026-05-09_agent_log.md (g
 > from outside in. The honest disposition of each invariant — covered, gap,
 > or known-weak — is recorded in §11 *Test contract*. Do not skip §11; that
 > is where the tests-vs-claims accounting lives.
+
+## Status update 2026-12-23 — a receipt commits to the length its answer is sent with
+
+A receipt commits to the allowlisted headers of the answer it signs
+(RECEIPTS.md §2.1), `content-length` among them, and the server that sends the
+answer writes the length of a body it knows where the answer holds none. The
+gateway now writes that length itself, as the count of the bytes it signs, and
+none on a 204, so the headers it commits to are the ones a peer receives
+(ADR-0007, amended 2026-12-23). A content coding applied after the gateway
+signs changes those headers, so a peer that verifies a receipt asks for the
+identity coding (§2.2.1, amended). In §11 a row is added to group L:
+
+| Row | Change | Test |
+|---|---|---|
+| L.28 | **Added**: a receipt commits to the length its answer is sent with, and verifies over the answer a peer receives with the identity coding | `test/routes/receipt-emitter.test.ts`, `cli/test/harness/receipt-wire.test.mjs` |
 
 ## Status update 2026-12-23 — what the shim forwards
 
@@ -888,6 +903,7 @@ under the current bead (cloister-bd32b1) or a derivative bead.
 | L.25 | A certificate whose validity window, `not_after − not_before`, spans more than the gateway's declared maximum (`[gateway.policy].maxCertLifetimeSeconds`) is refused as unauthenticated, naming both numbers, on every lease-gated route the gateway builds (ADR-0007, amended 2026-12-23) | "verifyAndUpsertLease — the declared maximum lifetime" (`test/routes/lease-middleware.test.ts`) + "every lease-gated route applies the declared maximum certificate lifetime" (`test/routes/lease-policy.test.ts`) |
 | L.26 | A token from `/oauth/token` lives for the declared maximum and ends no later than the certificate that asked for it (`exp` the earlier of now plus the maximum and `not_after + 1`), read from the clock reading its lease was checked at | "the token's life" (`test/routes/well-known-identity.test.ts`) |
 | L.27 | A declaration whose policy the lease check cannot apply is refused where every declaration is checked: a `minAlgorithm` other than `"ed25519"`, and `requireInterlock = true`; `cloister cluster generate` writes none | "refuses a policy the lease check cannot apply" (`test/manifest/declaration.test.ts`) + "a policy the lease check cannot apply is refused, and nothing is written" (`cli/test/cluster/emit-gateway.test.mjs`) |
+| L.28 | A receipt commits to the length its answer is sent with: the gateway writes `content-length` as the count of the bytes it signs, over any a route wrote, and none on a 204 (RFC 9110 §8.6), so a peer that asks for the identity coding verifies it over the status, headers and body it receives, and an answer coded after the gateway signs is refused (RECEIPTS.md §2.1, §2.2.1, amended 2026-12-23) | "the length the answer is sent with" (`test/routes/receipt-emitter.test.ts`) + "a receipt the gateway makes verifies over the answer a peer of a run's wrangler dev receives, when the peer asks for the identity coding" (`cli/test/harness/receipt-wire.test.mjs`) |
 
 ### C. Cert-chain tests (21 native Rust + 19 TS wasm-wrapper)
 
