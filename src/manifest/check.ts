@@ -13,8 +13,8 @@
 // It imports nothing that reaches a platform, so the CLI can run it under
 // Node: the route modules it uses are read for pure functions only.
 
-import type { Backend, Gateway, McpToolSpec, Route } from "./types.ts";
-import { backendTools } from "./spec.ts";
+import type { Backend, Gateway, HttpForwardBackend, McpToolSpec, Route } from "./types.ts";
+import { backendTools, listableNames, ProxyToolNames, type ListableNames } from "./spec.ts";
 import { buildServiceRegistry } from "./vault-proxy-services.ts";
 import { compileDispatchTable } from "../routes/tenant-dispatch.ts";
 
@@ -24,9 +24,6 @@ import { compileDispatchTable } from "../routes/tenant-dispatch.ts";
  */
 export function checkGateway(g: Gateway): void {
   const seenPaths = new Set<string>();
-  const seenPrefixes = new Set<string>();
-  const seenClaimsPrefixes = new Set<string>();
-  const seenToolNames = new Set<string>();
 
   for (const r of g.routes) {
     if (seenPaths.has(r.path)) {
@@ -36,9 +33,8 @@ export function checkGateway(g: Gateway): void {
     checkRouteKind(r);
 
     if ("mcp" in r.kind) {
-      for (const b of r.kind.mcp.backends) {
-        checkBackend(b, seenPrefixes, seenClaimsPrefixes, seenToolNames);
-      }
+      for (const b of r.kind.mcp.backends) checkBackend(b);
+      checkNamesDisjoint(r.kind.mcp.backends);
     }
   }
 
@@ -76,76 +72,109 @@ function checkRouteKind(route: Route): void {
   if ("tenantDispatch" in k) compileDispatchTable(k.tenantDispatch);
 }
 
-function checkBackend(
-  b: Backend,
-  seenPrefixes: Set<string>,
-  seenClaimsPrefixes: Set<string>,
-  seenToolNames: Set<string>,
-): void {
-  const hasClaims = "mcpProxy" in b.kind && (b.kind.mcpProxy.claims?.length ?? 0) > 0;
+function checkBackend(b: Backend): void {
+  if ("mcpProxy" in b.kind) checkProxyNames(b.name, b.handlesPrefix, b.kind.mcpProxy);
 
-  // Empty prefix = exact-match-against-tool-list mode. Multiple empty-prefix
-  // backends can coexist; tool-name uniqueness (below) is the invariant. The
-  // duplicate-prefix check applies only to non-empty prefixes, where two
-  // backends both claiming "x_" would silently first-wins shadow each other,
-  // UNLESS every backend sharing the prefix has a non-empty `claims` set.
-  // McpProxyToolBackend.handles() checks `claims` BEFORE falling back to
-  // prefix matching, so two claims-backed backends sharing a prefix dispatch
-  // by exact upstream tool name. This is the shape the resolver produces for
-  // a multi-group server.json whose groups share one `advertisedPrefix`
-  // (cloister-cb7263: mache's groups all advertise under "mache_" but claim
-  // disjoint tool sets). A claims-less backend sharing that prefix is still
-  // the hazard, since it falls back to prefix matching in `handles()`.
-  if (b.handlesPrefix !== "") {
-    const prefixSeenBefore = seenPrefixes.has(b.handlesPrefix);
-    const bothClaimsBacked = hasClaims && seenClaimsPrefixes.has(b.handlesPrefix);
-    if (prefixSeenBefore && !bothClaimsBacked) {
-      throw new TypeError(
-        hasClaims || seenClaimsPrefixes.has(b.handlesPrefix)
-          ? `manifest: backend "${b.name}" shares prefix "${b.handlesPrefix}" with a ` +
-            `claims-less backend — the claims-less backend falls back to prefix matching ` +
-            `in handles() and would collide`
-          : `manifest: duplicate backend prefix "${b.handlesPrefix}" (backend "${b.name}")`,
-      );
-    }
-    if (hasClaims) seenClaimsPrefixes.add(b.handlesPrefix);
-    seenPrefixes.add(b.handlesPrefix);
-  }
-
-  const tools = backendTools(b);
-
-  // ADR-0006: dynamicTools requires a non-empty prefix so handles() can
-  // dispatch upstream tools before the cache populates. An empty prefix
-  // would leave handles() returning false until refreshTools() runs, which
-  // races with the first tools/call from the client. Exception
-  // (cloister-8ede3f): a non-empty `claims` set dispatches by exact name,
-  // the shape a lock's generated backend takes for a group with no
-  // `advertisedPrefix` (LLO's `lifecycle` group: status / enrich / reparse).
-  // The resolver's single-backend fallback (a server.json with no
-  // _meta.art.cloister/v1.groups[]) emits exactly the refused shape.
-  if (
-    "mcpProxy" in b.kind &&
-    b.kind.mcpProxy.dynamicTools &&
-    b.handlesPrefix === "" &&
-    (b.kind.mcpProxy.claims?.length ?? 0) === 0
-  ) {
-    throw new TypeError(
-      `manifest: backend "${b.name}" has dynamicTools=true but empty handlesPrefix AND empty claims; dynamic tools require either a non-empty prefix (ADR-0006) or a non-empty claims set (cloister-8ede3f)`,
-    );
-  }
-
-  for (const t of tools) {
+  const declared = new Set<string>();
+  for (const t of backendTools(b)) {
     if (b.handlesPrefix !== "" && !t.name.startsWith(b.handlesPrefix)) {
       throw new TypeError(
         `manifest: tool "${t.name}" does not start with backend prefix "${b.handlesPrefix}"`,
       );
     }
-    if (seenToolNames.has(t.name)) {
-      throw new TypeError(`manifest: duplicate tool name "${t.name}" across backends`);
+    if (declared.has(t.name)) {
+      throw new TypeError(`manifest: backend "${b.name}" declares the tool "${t.name}" twice`);
     }
-    seenToolNames.add(t.name);
+    declared.add(t.name);
     checkToolSchema(t);
   }
+}
+
+/**
+ * What an `mcpProxy` backend's naming needs (`ProxyToolNames`, ./spec.ts;
+ * ADR-0006, amended 2026-12-23). A backend lists an upstream tool under its
+ * `stripPrefix` then the upstream's name, and lists only names under its
+ * prefix, so each tool it claims is listed there, and one with no claims has
+ * a name that can be under both. A static backend lists and serves the tools
+ * it declares, so it claims none.
+ */
+function checkProxyNames(name: string, prefix: string, spec: HttpForwardBackend): void {
+  const claims = spec.claims ?? [];
+  if (spec.dynamicTools !== true) {
+    if (claims.length > 0) {
+      throw new TypeError(
+        `manifest: backend "${name}" claims upstream tools, but does not list its upstream's ` +
+        `tools (dynamicTools is false): it lists and serves the tools it declares`,
+      );
+    }
+    return;
+  }
+  // ADR-0006: dynamicTools requires a non-empty prefix so handles() can
+  // dispatch upstream tools before the cache populates. Exception
+  // (cloister-8ede3f): a non-empty `claims` set names the tools exactly, the
+  // shape a lock's generated backend takes for a group with no
+  // `advertisedPrefix` (LLO's `lifecycle` group: status / enrich / reparse).
+  // The resolver's single-backend fallback (a server.json with no
+  // _meta.art.cloister/v1.groups[]) emits exactly the refused shape.
+  if (prefix === "" && claims.length === 0) {
+    throw new TypeError(
+      `manifest: backend "${name}" has dynamicTools=true but empty handlesPrefix AND empty claims; dynamic tools require either a non-empty prefix (ADR-0006) or a non-empty claims set (cloister-8ede3f)`,
+    );
+  }
+  const names = new ProxyToolNames(prefix, spec);
+  for (const claim of claims) {
+    if (claim === "") {
+      throw new TypeError(`manifest: backend "${name}" claims a tool with an empty name, which no upstream lists`);
+    }
+    const listed = names.listed(claim);
+    if (!listed.startsWith(prefix)) {
+      throw new TypeError(
+        `manifest: backend "${name}" claims "${claim}", which it would list as "${listed}", ` +
+        `outside its prefix "${prefix}"`,
+      );
+    }
+  }
+  const strip = spec.stripPrefix ?? "";
+  if (claims.length === 0 && !strip.startsWith(prefix) && !prefix.startsWith(strip)) {
+    throw new TypeError(
+      `manifest: backend "${name}" can list no tool: it lists each under its stripPrefix ` +
+      `"${strip}", and no such name starts with its prefix "${prefix}"`,
+    );
+  }
+}
+
+/**
+ * Refuse two backends of one route that can list one name (ADR-0006, amended
+ * 2026-12-23): `tools/list` would list two tools under it, and a call of it
+ * would reach whichever the manifest names first. What each can list is read
+ * from its declaration (`listableNames`, ./spec.ts), whatever its upstream
+ * lists, so a name the check passes is one backend's, and the one that serves
+ * a call of it.
+ */
+function checkNamesDisjoint(backends: readonly Backend[]): void {
+  const listable = backends.map(b => ({ backend: b.name, names: listableNames(b) }));
+  listable.forEach((a, i) => {
+    for (const b of listable.slice(i + 1)) {
+      const shared = sharedName(a.names, b.names);
+      if (shared !== undefined) {
+        throw new TypeError(`manifest: backends "${a.backend}" and "${b.backend}" can both list ${shared}`);
+      }
+    }
+  });
+}
+
+/** A name both can list, described, or `undefined` when they share none. */
+function sharedName(a: ListableNames, b: ListableNames): string | undefined {
+  const within = (n: string, names: ListableNames): boolean =>
+    names.names.has(n) || (names.under !== undefined && n.startsWith(names.under));
+  for (const n of a.names) if (within(n, b)) return `the tool "${n}"`;
+  for (const n of b.names) if (within(n, a)) return `the tool "${n}"`;
+  if (a.under !== undefined && b.under !== undefined) {
+    const longer = a.under.length >= b.under.length ? a.under : b.under;
+    const shorter = longer === a.under ? b.under : a.under;
+    if (longer.startsWith(shorter)) return `a tool whose name starts with "${longer}"`;
+  }
+  return undefined;
 }
 
 /**

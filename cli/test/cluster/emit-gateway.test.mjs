@@ -109,14 +109,15 @@ urlBinding = "LLO_MCP_URL"
 serviceBinding = ""
 dynamicTools = true
 requiresSession = false
-claims = ["a_tool"]
+claims = ["probe_a_tool"]
 `;
 
-const generatedRow = ({ input, name, handlesPrefix, claims, urlBinding = "LLO_MCP_URL", serviceBinding = "LSP_MCP" }) => `
+const generatedRow = ({ input, name, handlesPrefix, stripPrefix = "", claims, urlBinding = "LLO_MCP_URL", serviceBinding = "LSP_MCP" }) => `
 [[generatedBackends]]
 input = "${input}"
 name = "${name}"
 handlesPrefix = "${handlesPrefix}"
+stripPrefix = "${stripPrefix}"
 claims = [${claims.map((c) => `"${c}"`).join(", ")}]
 dynamicTools = true
 urlBinding = "${urlBinding}"
@@ -146,7 +147,7 @@ test("a well-formed row is an mcpProxy backend on /mcp, with the fields the row 
   assert.equal(proxy.dynamicTools, true);
   assert.equal(proxy.requiresSession, false);
   assert.equal(proxy.stripPrefix, "");
-  assert.deepEqual(proxy.claims, ["a_tool"]);
+  assert.deepEqual(proxy.claims, ["probe_a_tool"]);
   // Its tools are listed from the upstream when the gateway runs.
   assert.deepEqual(proxy.tools, []);
 });
@@ -167,8 +168,8 @@ for (const [what, from, to, message] of [
   ["a typo'd field name", "handlesPrefix =", "handlesPrefixx =", 'generatedBackends.0: Unrecognized key: "handlesPrefixx"'],
   ["`claim` for `claims`", "claims =", "claim =", 'generatedBackends.0: Unrecognized key: "claim"'],
   ["a handlesPrefix that is not a string", 'handlesPrefix = "probe_"', "handlesPrefix = 42", "generatedBackends.0.handlesPrefix: Invalid input: expected string, received number"],
-  ["a claims that is not an array", 'claims = ["a_tool"]', 'claims = "a_tool"', "generatedBackends.0.claims: Invalid input: expected array, received string"],
-  ["a claim that is not a string", 'claims = ["a_tool"]', 'claims = ["a_tool", 7]', "generatedBackends.0.claims.1: Invalid input: expected string, received number"],
+  ["a claims that is not an array", 'claims = ["probe_a_tool"]', 'claims = "probe_a_tool"', "generatedBackends.0.claims: Invalid input: expected array, received string"],
+  ["a claim that is not a string", 'claims = ["probe_a_tool"]', 'claims = ["probe_a_tool", 7]', "generatedBackends.0.claims.1: Invalid input: expected string, received number"],
   ["a dynamicTools that is a string", "dynamicTools = true", 'dynamicTools = "false"', "generatedBackends.0.dynamicTools: Invalid input: expected boolean, received string"],
   ["a kind no backend is", 'serviceBinding = ""', 'serviceBinding = ""\nkind = "tcp"', 'generatedBackends.0.kind: Invalid option: expected one of "mcpProxy"|"udsForward"'],
   ["a socket on a row reached by a binding", 'serviceBinding = ""', 'serviceBinding = ""\nsocketPath = "/run/probe.sock"',
@@ -271,7 +272,7 @@ test("two inputs generating a backend of one name both keep it: the later input'
     "cluster.toml": clusterToml(HEALTH, MCP),
     "cluster.lock.toml": lockToml(
       generatedRow({ input: "llo", name: "lsp", handlesPrefix: "lsp_", claims: ["lsp_hover", "lsp_defs"] }),
-      generatedRow({ input: "mache", name: "lsp", handlesPrefix: "mache_", claims: ["get_type_info", "get_diagnostics"], urlBinding: "MACHE_MCP_URL", serviceBinding: "MACHE_MCP" }),
+      generatedRow({ input: "mache", name: "lsp", handlesPrefix: "mache_", stripPrefix: "mache_", claims: ["get_type_info", "get_diagnostics"], urlBinding: "MACHE_MCP_URL", serviceBinding: "MACHE_MCP" }),
     ),
   }, t);
   assert.deepEqual(mcpBackends(gateway).map((b) => b.name), ["lsp", "mache/lsp"]);
@@ -555,7 +556,7 @@ test("the file leaves out each field whose value is its default", async (t) => {
   assert.deepEqual(json.routes[1].kind.mcp.backends[0], {
     name: "probe",
     handlesPrefix: "probe_",
-    kind: { mcpProxy: { urlBinding: "LLO_MCP_URL", dynamicTools: true, claims: ["a_tool"] } },
+    kind: { mcpProxy: { urlBinding: "LLO_MCP_URL", dynamicTools: true, claims: ["probe_a_tool"] } },
   });
   assert.equal("fingerprint" in json.actor, false);
 });

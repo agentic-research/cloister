@@ -428,11 +428,11 @@ struct Backend {
   # Surfaced in error messages — keep stable across minor reconfigs.
   name          @0 :Text;
 
-  # Tool-name prefix: every tool the backend declares starts with it. Two
-  # backends sharing one is a build error, unless each claims its tools by
-  # name (`claims`). An mcpProxy backend passes a call under it to its
-  # upstream (ADR-0006); a backend whose tools are all declared handles those
-  # alone (ADR-0002, amended 2026-12-22).
+  # Tool-name prefix: every tool the backend declares starts with it, and so
+  # does every name an mcpProxy backend lists for its upstream's tools
+  # (ADR-0006, amended 2026-12-23). Two backends that can list one name are
+  # a build error, whatever their prefixes; a backend whose tools are all
+  # declared handles those alone (ADR-0002, amended 2026-12-22).
   handlesPrefix @1 :Text;
 
   kind :union {
@@ -521,14 +521,16 @@ struct HttpForwardBackend {
 
   # When true, cloister fetches `tools/list` from `urlBinding` at request
   # time and caches the result with a TTL (default 60s). Each upstream tool
-  # is advertised as `${handlesPrefix}${upstream_name}`. See ADR-0006.
+  # the backend claims is listed as `${stripPrefix}${upstream_name}`, the
+  # name a call of it is sent back by (ADR-0006, amended 2026-12-23).
   dynamicTools @2 :Bool;
 
-  # Prefix to remove from tool names before forwarding `tools/call`. For an
-  # upstream that uses bare names (mache: `get_overview`) and is being
-  # namespaced behind cloister (advertised as `mache_get_overview`), set
-  # this to the namespace prefix (`"mache_"`). For an upstream that already
-  # prefixes its tools (LLO: `lsp_hover`), leave empty — no stripping.
+  # Prefix to remove from tool names before forwarding `tools/call`, and so
+  # the prefix each upstream tool is listed with (ADR-0006, amended
+  # 2026-12-23). For an upstream that uses bare names (mache: `get_overview`)
+  # and is being namespaced behind cloister (listed as `mache_get_overview`),
+  # set this to the namespace prefix (`"mache_"`). For an upstream that
+  # already prefixes its tools (LLO: `lsp_hover`), leave empty — no stripping.
   stripPrefix @3 :Text;
 
   # When true, cloister speaks MCP Streamable HTTP per spec: POST `initialize`
@@ -571,12 +573,13 @@ struct HttpForwardBackend {
   # config.capnp.
   serviceBinding @6 :Text;
 
-  # Explicit list of upstream tool names this backend handles. When
-  # non-empty, the backend filters its derived (upstream `tools/list`)
-  # output to just these names and advertises them verbatim (no
-  # prefix-add). When empty (default), legacy behavior: filter the
-  # derived set by `handlesPrefix` when non-empty, or claim everything
-  # when both are empty (single-backend-per-upstream shape).
+  # Explicit list of the upstream tools this backend lists, by the names
+  # the upstream lists them under. When non-empty, the backend lists just
+  # these, each as `${stripPrefix}${name}`, which must start with
+  # `handlesPrefix`. When empty (default), it lists each upstream tool whose
+  # listed name starts with `handlesPrefix`, and the build refuses one whose
+  # `handlesPrefix` is empty too. Only a backend with `dynamicTools` claims
+  # (ADR-0006, amended 2026-12-23).
   #
   # Operators rarely write this by hand; the resolver (P3) populates
   # it from a server.json `_meta.art.cloister/v1.groups[].upstreamNames`

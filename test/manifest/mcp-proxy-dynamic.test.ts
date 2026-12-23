@@ -637,16 +637,17 @@ describe("McpProxyToolBackend — protocolMode: 'next' (sessionless)", () => {
 // to that explicit list — the foundation for a single MCP upstream (LLO)
 // being split across N backends in the same manifest (one per group).
 //
-// The four cases pin the precedence rules:
-//   1. LSP-shape: claims set, prefix matches upstream (lsp_*) — names
-//      pass through verbatim, no double-prefix.
-//   2. Mache-shape: claims empty, prefix non-empty — legacy add-prefix
-//      behavior preserved.
+// Each tool is listed under the backend's stripPrefix then its upstream
+// name (ADR-0006, amended 2026-12-23). The four cases:
+//   1. LSP-shape: claims set, no stripPrefix, upstream names already lsp_* —
+//      listed as the upstream names them, no double-prefix.
+//   2. Mache-shape: claims empty, stripPrefix = prefix — each upstream tool
+//      under the prefix, listed with the stripPrefix added.
 //   3. Prefix-less + claims: prefix empty, claims set — only the named
-//      tools surface, advertised verbatim.
-//   4. Empty everything: prefix empty + claims empty — legacy
-//      claim-everything behavior; pinned so future changes can't silently
-//      regress.
+//      tools surface, as the upstream names them.
+//   4. Empty everything: prefix empty + claims empty — every upstream
+//      tool; a shape the declaration's check refuses, pinned so a change
+//      to it is seen.
 
 describe("McpProxyToolBackend — claims filter (cloister-8ede3f)", () => {
   const LLO_TOOLS_LIST_RESULT = {
@@ -755,12 +756,10 @@ describe("McpProxyToolBackend — claims filter (cloister-8ede3f)", () => {
     // be claimed by this backend, in either the advertised or bare form.
     expect(b.handles("mache_get_overview")).toBe(false);
     expect(b.handles("get_overview")).toBe(false);
-    // handles() checks `claims.has(toolName)` verbatim BEFORE applying
-    // stripPrefix (see mcp-proxy.ts:handles()), so the bare upstream
-    // name also matches directly — stripPrefix is the fallback for the
-    // ADVERTISED name, not a requirement that the bare name stop
-    // matching. Both forms dispatching to this backend is correct.
-    expect(b.handles("find_callers")).toBe(true);
+    // The bare upstream name is not a name this backend lists, and another
+    // backend may list a tool under it: LLO's query group lists its own
+    // find_callers as it is (ADR-0006, amended 2026-12-23).
+    expect(b.handles("find_callers")).toBe(false);
   });
 
   it("cloister-2d987e Bug 3 regression: llo's already-prefixed shape is unaffected by stripPrefix derivation", async () => {
@@ -840,6 +839,62 @@ describe("McpProxyToolBackend — claims filter (cloister-8ede3f)", () => {
     ]);
     expect(b.handles("status")).toBe(true);
     expect(b.handles("lsp_hover")).toBe(true);
+  });
+});
+
+// ── Listed names (ADR-0006, amended 2026-12-23) ───────────────────────────
+//
+// A call is sent upstream with the backend's stripPrefix removed, so each
+// upstream tool is listed under the stripPrefix then its upstream name: the
+// name a call of it is sent back by, whatever the upstream's name holds, and
+// the only names a call reaches the backend by.
+
+describe("McpProxyToolBackend — a listed tool's name is the one a call of it is sent back by", () => {
+  /** A backend over an upstream that lists `names`, and the names its calls reached the upstream by. */
+  const over = (spec: Partial<HttpForwardBackend>, prefix: string, names: readonly string[]) => {
+    const sent: string[] = [];
+    const { fetcher } = mockFetch((_method, body) => {
+      const message = body as { method: string; params?: { name?: string } };
+      if (message.method === "tools/list") {
+        return jsonResponse({ tools: names.map((name) => ({ name, inputSchema: { type: "object" } })) });
+      }
+      sent.push(String(message.params?.name));
+      return jsonResponse({ content: [{ type: "text", text: "ok" }] });
+    });
+    const spec_: HttpForwardBackend = { protocolMode: "current", urlBinding: "MACHE_MCP_URL", tools: [], ...spec };
+    return { backend: new McpProxyToolBackend(spec_, prefix, fetcher), sent };
+  };
+  const env = envWith("http://mache.stub/mcp");
+
+  it("lists a tool whose upstream name starts with the stripPrefix with it added, and a call of each reaches it", async () => {
+    const { backend, sent } = over({ dynamicTools: true, stripPrefix: "mache_" }, "mache_", ["mache_x", "x"]);
+    await backend.refreshTools(env);
+    expect(backend.tools().map((t) => t.name).sort()).toEqual(["mache_mache_x", "mache_x"]);
+    await backend.invoke("mache_mache_x", {}, env);
+    await backend.invoke("mache_x", {}, env);
+    expect(sent).toEqual(["mache_x", "x"]);
+  });
+
+  it("handles the names it lists and no other, before it has asked its upstream for its tools", () => {
+    const { backend } = over({ dynamicTools: true, stripPrefix: "mache_", claims: ["find_callers"] }, "mache_", []);
+    const names = ["mache_find_callers", "find_callers", "mache_find_callees", "mache_mache_find_callers"];
+    expect(names.filter((n) => backend.handles(n))).toEqual(["mache_find_callers"]);
+  });
+
+  it("a static backend handles the tools it declares, not every name under its prefix", () => {
+    const { backend } = over({ tools: [{ name: "lsp_hover", description: "h", inputSchemaJson: '{"type":"object"}' }] }, "lsp_", []);
+    expect(["lsp_hover", "lsp_defs"].filter((n) => backend.handles(n))).toEqual(["lsp_hover"]);
+  });
+
+  it("with no claims, lists and handles the names under both its prefix and its stripPrefix", async () => {
+    // The prefix is the longer: of the upstream's tools, the backend lists
+    // the one it lists under mache_lsp_.
+    const { backend, sent } = over({ dynamicTools: true, stripPrefix: "mache_" }, "mache_lsp_", ["lsp_hover", "get_overview"]);
+    expect(["mache_lsp_hover", "mache_get_overview", "lsp_hover"].filter((n) => backend.handles(n))).toEqual(["mache_lsp_hover"]);
+    await backend.refreshTools(env);
+    expect(backend.tools().map((t) => t.name)).toEqual(["mache_lsp_hover"]);
+    await backend.invoke("mache_lsp_hover", {}, env);
+    expect(sent).toEqual(["lsp_hover"]);
   });
 });
 

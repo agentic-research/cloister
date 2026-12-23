@@ -46,14 +46,18 @@ flowchart LR
 ```
 
 A given `tools/call` reaches exactly one backend: the edge
-(`McpEdgeRoute.callTool`, `src/routes/mcp.ts`) takes the first whose
+(`McpEdgeRoute.callTool`, `src/routes/mcp.ts`) takes the one whose
 `handles(name)` claims it, and answers a name none claims as an unknown
 tool. A backend whose tools are all declared claims those alone
-(`DeclaredTools`, `src/manifest/spec.ts`). An `mcpProxy` backend claims
-every name under its `handlesPrefix`, or the names in its `claims`, which
-lets families share a prefix (`mache_*` → mache backend, `rsry_*` → rsry,
-…) — see [ADR-0006](../../../docs/adr/0006-derived-tool-schemas.md) for
-the dynamic-tools merge rules.
+(`DeclaredTools`, `src/manifest/spec.ts`). An `mcpProxy` backend also
+claims the names it lists for its upstream's tools: each is its
+`stripPrefix` then the upstream's name, for each tool its `claims` names
+or, with none, each whose name it lists starts with its `handlesPrefix`
+(`ProxyToolNames`). The declaration's check refuses two backends that can
+list one name (`src/manifest/check.ts`), so families can share a prefix
+(mache's groups all list under `mache_`) and still claim one name each —
+see [ADR-0006](../../../docs/adr/0006-derived-tool-schemas.md) for the
+dynamic-tools merge rules and the 2026-12-23 amendment for the names.
 
 ## When to edit
 

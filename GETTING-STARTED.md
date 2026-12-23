@@ -1289,8 +1289,8 @@ To add a service (`rsry_*`, `mache_*`, `crumb_*`, …):
    declaration (`readGatewayDeclaration`, `src/manifest/declaration.ts`), so
    it refuses
    what the gateway would refuse when it starts: a duplicate route path,
-   two backends whose prefixes or claims collide, a duplicate tool name, a
-   tool outside its backend's prefix, a tool with no input schema.
+   two backends that can list one tool name, a tool outside its backend's
+   prefix, a tool with no input schema.
    `src/manifest/check.ts` holds the full set. `cluster:ts` regenerates
    `src/generated/cluster.ts`, which this repository's rails read. Commit
    every file they change, and `cluster.lock.toml` if you resolved.
@@ -1301,9 +1301,13 @@ To add a service (`rsry_*`, `mache_*`, `crumb_*`, …):
 
 A backend whose tools are all declared answers a call of those alone, and
 its `handlesPrefix`, which may be empty, names them: each declared tool
-starts with it. A `dynamicTools` backend passes a call under its prefix on to
-its upstream, and one with no prefix names its tools in `claims`, as the LLO
-groups with no shared prefix (`lifecycle`, `sql`, …) do.
+starts with it. A `dynamicTools` backend lists its upstream's tools, each
+under its `stripPrefix` followed by the upstream's name, and answers a call
+of those it lists: the ones its `claims` names or, with none, each whose
+listed name starts with its prefix. One with no prefix names its tools in
+`claims`, as the LLO groups with no shared prefix (`lifecycle`, `sql`, …)
+do. No two backends of a route may be able to list one name, whatever their
+prefixes.
 
 ## 13. Reference — adding a new HTTP route (not MCP)
 

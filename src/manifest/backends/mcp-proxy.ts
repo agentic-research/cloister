@@ -18,8 +18,13 @@
  *   - `tools`           — Asserted catalog (overrides Derived on collision)
  *   - `dynamicTools`    — when true, fetch `tools/list` from upstream and
  *                         merge with Asserted (ADR-0006). Cached with 60s TTL.
- *   - `stripPrefix`     — prefix stripped from tool names before forwarding
- *                         `tools/call`. Empty ⇒ no stripping.
+ *   - `stripPrefix`     — removed from a tool's name before `tools/call` is
+ *                         forwarded, so an upstream tool is listed with it
+ *                         added (`ProxyToolNames`, src/manifest/spec.ts;
+ *                         ADR-0006, amended 2026-12-23). Empty ⇒ neither.
+ *   - `claims`          — the upstream tools the backend lists, by their
+ *                         upstream names. Empty ⇒ each whose listed name
+ *                         starts with the backend's prefix.
  *   - `requiresSession` — when true, perform MCP Streamable HTTP `initialize`
  *                         handshake on first contact and send the captured
  *                         `Mcp-Session-Id` on every subsequent request.
@@ -87,7 +92,7 @@ import {
 } from "../../mcp-client.ts";
 import { logEvent } from "../../obs/log.ts";
 import type { HttpForwardBackend, ProtocolMode } from "../types.ts";
-import { toolsFromSpecs } from "../spec.ts";
+import { ProxyToolNames, toolsFromSpecs } from "../spec.ts";
 import { ANONYMOUS_PEER, getRoots } from "../../routes/roots-state.ts";
 
 type FetchFn = typeof fetch;
@@ -247,13 +252,12 @@ export class McpProxyToolBackend implements ToolBackend {
   private readonly assertedNames: Set<string>;
 
   /**
-   * Resolved claim set from `spec.claims`. When non-empty, drives both the
-   * derived-cache filter (only matching upstream tools are stored) and the
-   * `handles()` routing decision. When empty, the backend falls back to
-   * `handlesPrefix`-based filtering (legacy single-backend-per-upstream
-   * shape). Per cloister-8ede3f.
+   * How the backend names its upstream's tools, and which calls are its own:
+   * which upstream tools it lists, under what names, the upstream name a call
+   * is sent by, and whether a call is the backend's (ADR-0006, amended
+   * 2026-12-23).
    */
-  private readonly claims: ReadonlySet<string>;
+  private readonly names: ProxyToolNames;
 
   private derivedByUpstreamName = new Map<string, McpTool>();
 
@@ -302,7 +306,7 @@ export class McpProxyToolBackend implements ToolBackend {
     this.assertedTools = toolsFromSpecs(spec.tools);
     this.assertedNames = new Set(this.assertedTools.map(t => t.name));
     this.protocolMode = spec.protocolMode;
-    this.claims        = new Set(spec.claims ?? []);
+    this.names         = new ProxyToolNames(handlesPrefix, spec);
   }
 
   /**
@@ -366,36 +370,22 @@ export class McpProxyToolBackend implements ToolBackend {
 
     const out = [...this.assertedTools];
     for (const [upstreamName, tool] of this.derivedByUpstreamName) {
-      // Don't re-prefix already-prefixed upstream names: an upstream that
-      // emits `lsp_hover` behind `handlesPrefix="lsp_"` must surface as
-      // `lsp_hover`, not `lsp_lsp_hover`. Per cloister-8ede3f.
-      const advertisedName = upstreamName.startsWith(this.handlesPrefix)
-        ? upstreamName
-        : this.handlesPrefix + upstreamName;
-      if (this.assertedNames.has(advertisedName)) continue;
-      out.push({ ...tool, name: advertisedName });
+      // Each under the name a call of it is sent back by: the backend's
+      // stripPrefix, then the upstream's name.
+      const name = this.names.listed(upstreamName);
+      if (this.assertedNames.has(name)) continue;
+      out.push({ ...tool, name });
     }
     return out;
   }
 
+  /**
+   * A call is the backend's when it names a tool the backend declares, or one
+   * it lists when its upstream lists it, from the declaration alone: a call
+   * can come before the backend has asked its upstream for its tools.
+   */
   handles(toolName: string): boolean {
-    // Claim-aware routing (cloister-8ede3f): an explicit `claims` set
-    // takes precedence over prefix matching. The upstream name may
-    // arrive bare or already-prefixed — we check both, so a backend that
-    // declares `claims=["lsp_hover"]` correctly owns the advertised
-    // `lsp_hover` (already-prefixed) AND the raw upstream name during
-    // dispatch (when `stripPrefix` is empty).
-    if (this.claims.size > 0) {
-      if (this.claims.has(toolName)) return true;
-      const stripPrefix = this.spec.stripPrefix ?? "";
-      if (stripPrefix !== "" && toolName.startsWith(stripPrefix)) {
-        return this.claims.has(toolName.slice(stripPrefix.length));
-      }
-      return false;
-    }
-    if (this.handlesPrefix !== "") return toolName.startsWith(this.handlesPrefix);
-    if (this.assertedNames.has(toolName)) return true;
-    return this.derivedByUpstreamName.has(toolName);
+    return this.names.handles(toolName);
   }
 
   async refreshTools(env: Env): Promise<void> {
@@ -570,26 +560,6 @@ export class McpProxyToolBackend implements ToolBackend {
   }
 
   /**
-   * Pull `tools` out of a JSON-RPC `tools/list` result and store them in
-   * the Derived cache (advertised under the prefix). A result that lists no
-   * tools is refused, and the cache stays as it was: `tools()` returns the
-   * Asserted fallback until a listing succeeds. Each entry is stored as
-   * `listedTool` reads it, and one it refuses, or whose name another entry
-   * also gives, is left out and recorded with why.
-   *
-   * Filtering precedence (cloister-8ede3f):
-   *   1. `claims` non-empty   → keep only upstream tools whose name is
-   *                              in the claim set.
-   *   2. `handlesPrefix` set  → keep only upstream tools that start
-   *                              with the prefix (legacy mache-shape).
-   *   3. otherwise            → keep everything (legacy claim-all,
-   *                              single-backend-per-upstream).
-   *
-   * Restricting the stored map keeps the derived cache small in the
-   * multi-backend-per-upstream shape (P3 resolver) where each backend
-   * sees the same upstream `tools/list` but owns a disjoint slice.
-   */
-  /**
    * Upstream cache metadata from the last tools/list (SEP-2549 /
    * cloister-db6ac8). Undefined until the upstream declares something —
    * silence is not a claim, and the edge treats a silent backend as
@@ -601,6 +571,20 @@ export class McpProxyToolBackend implements ToolBackend {
     return this.upstreamCacheMeta;
   }
 
+  /**
+   * Pull `tools` out of a JSON-RPC `tools/list` result and store them in
+   * the Derived cache, by upstream name. A result that lists no tools is
+   * refused, and the cache stays as it was: `tools()` returns the Asserted
+   * fallback until a listing succeeds. Each entry is stored as `listedTool`
+   * reads it, and one it refuses, or whose name another entry also gives,
+   * is left out and recorded with why.
+   *
+   * The entries stored are the ones the backend claims
+   * (`ProxyToolNames.claims`): those its `claims` names or, with none, each
+   * whose listed name starts with its prefix. So in the
+   * multi-backend-per-upstream shape (P3 resolver), where each backend sees
+   * the same upstream `tools/list`, each stores its own slice.
+   */
   private captureDerivedTools(result: unknown): void {
     const upstreamResult = result as UpstreamToolsListResult | undefined;
     if (typeof upstreamResult !== "object" || upstreamResult === null || !Array.isArray(upstreamResult.tools)) {
@@ -631,7 +615,7 @@ export class McpProxyToolBackend implements ToolBackend {
       const name = entryName(entry);
       // An entry whose name this backend does not claim is another's; one
       // whose name is not text is no backend's, so each records it.
-      if (name !== undefined && !this.claimsUpstreamName(name)) return;
+      if (name !== undefined && !this.names.claims(name)) return;
       const read = name !== undefined && (listings.get(name) ?? 0) > 1
         ? { refused: "name: is listed more than once" }
         : listedTool(entry);
@@ -651,32 +635,6 @@ export class McpProxyToolBackend implements ToolBackend {
     }
     this.derivedByUpstreamName = next;
     this.fetchedAt = Date.now();
-  }
-
-  /**
-   * Decide whether this backend claims a given upstream tool name. Used
-   * by `captureDerivedTools` to shrink the per-backend cache to the
-   * subset of upstream tools the backend owns. Per cloister-8ede3f.
-   *
-   * Precedence:
-   *   1. `claims` non-empty            → claim only matching names.
-   *   2. `handlesPrefix` non-empty AND
-   *      `stripPrefix` empty           → claim only names that already
-   *                                       carry the prefix (LSP shape:
-   *                                       upstream is `lsp_*`, no strip).
-   *   3. otherwise                     → claim everything. Covers the
-   *                                       mache shape (upstream is bare,
-   *                                       `stripPrefix=handlesPrefix`)
-   *                                       and the empty-everything single-
-   *                                       backend-per-upstream legacy.
-   */
-  private claimsUpstreamName(upstreamName: string): boolean {
-    if (this.claims.size > 0) return this.claims.has(upstreamName);
-    const stripPrefix = this.spec.stripPrefix ?? "";
-    if (this.handlesPrefix !== "" && stripPrefix === "") {
-      return upstreamName.startsWith(this.handlesPrefix);
-    }
-    return true;
   }
 
   /**
@@ -814,10 +772,7 @@ export class McpProxyToolBackend implements ToolBackend {
     const up = this.resolveUpstream(env);
     if (!up) throw this.noUpstream(`route ${this.handlesPrefix}* calls`);
 
-    const stripPrefix = this.spec.stripPrefix ?? "";
-    const wireName = stripPrefix && toolName.startsWith(stripPrefix)
-      ? toolName.slice(stripPrefix.length)
-      : toolName;
+    const wireName = this.names.upstreamName(toolName);
 
     const params: Record<string, unknown> = { name: wireName, arguments: args };
     if (this.effectiveMode() === "next") {
