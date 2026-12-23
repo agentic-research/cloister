@@ -644,7 +644,7 @@ when the request had none.
 
 **Decision.** A lease-gated route reads the body once, as bytes, and the
 lease verifies those bytes (`canonicalRequestBytes`,
-`src/routes/lease-middleware.ts`). What the route does with the body, it
+`src/wire/lease-envelope.ts`). What the route does with the body, it
 does with them: the MCP edge dispatches their text, the token endpoint
 reads its form from their text, the OCI registry stores them, and the
 vault forwards a request made from them and counts them (`receivedBody`,
@@ -745,10 +745,9 @@ holds the gateway to §2.6 treats each as failed.
 
 **Decision.** One function signs a lease-gated answer, `receiptedAnswer`
 (`src/routes/receipt-emitter.ts`), and every route that signs answers through
-it. It takes the answer, the gate's clock (the time the request was admitted,
-which the receipt's `timestamp_ms` records) and the lease the gate verified,
-and signs a 2xx answer over its status, its bytes and the request the lease
-signed (§2.1, §5). It returns the answer unchanged when no lease admitted the
+it. It takes the answer and the lease the gate verified, and signs a 2xx
+answer over its status, its bytes and the request the lease signed (§2.1,
+§5), with the time it signs (amended below, 2026-12-23). It returns the answer unchanged when no lease admitted the
 request (the gate is off, ADR-0053), when no signer is configured (§8.2), and
 for any other status, before it asks a signer anything. The disclosure
 endpoint signs each page it serves and no 404, so every 404 stays the same
@@ -778,6 +777,61 @@ writes none.
 
 Spec: `interlace-spec/0.2.0-draft/RECEIPTS.md` §2.6, whose status note says
 which answers cloister signs.
+
+## Amendment 2026-12-23 — a receipt's time is when it is signed (cloister-ca2582)
+
+RECEIPTS.md §2.1 wrote a commitment's `timestamp_ms` as "unix milliseconds at
+admission", and §2.2.1 step 12 had a peer hold it within ±300 s of its own
+clock as the answer arrived. The gateway wrote the gate's clock, read before
+it admitted the request, and an answer takes as long as it takes to make: a
+proxied tool runs as long as its upstream does. So the receipt for an answer
+that took longer than five minutes failed a peer's check. notme's delegated
+signer holds a commitment's time within 300 s of its own clock as it signs
+(`notme:worker/src/receipts/commitment.ts`, `MAX_TIMESTAMP_SKEW_MS`), so it
+refused to sign that answer, which went out unsigned. And §2.7 reads the time
+as when a receipt was signed.
+
+**Decision.** `timestamp_ms` is the time the gateway signs the commitment,
+read from its clock as it builds the commitment, once the answer is whole
+(`attachReceipt`, `src/routes/receipt-emitter.ts`). The request's own time is
+its `ts`, which the request's canonical bytes hold and `request_hash` commits
+to, so a receipt says both when the request was made and when it was
+answered. It is a signed statement's issuance time, as JWT's `iat` (RFC 7519
+§4.1.6) and HTTP Message Signatures' `created` (RFC 9421 §2.3) are, and the
+time §2.7 reads. A route passes no time to `receiptedAnswer`: the previous
+amendment said it took the gate's clock for `timestamp_ms`, and that sentence
+is edited to say what it takes.
+
+A verifier holds the time to the request and to its own clock by the lease's
+skew bound, `MAX_CLOCK_SKEW_MS` (60 s, interlace-spec 0.1.0 §3.4 step 2). The
+gate admits a request only with its clock within the bound of the request's
+`ts`, and the gateway signs after it admits, so the receipt's time is no
+earlier than `ts` less the bound. The same check holds the gateway's clock no
+more than the bound ahead of the peer's, and the answer arrives after it was
+signed, so the time is no later than the peer's clock as it arrives plus the
+bound (RECEIPTS.md §2.2.1 step 12, amended). An auditor holds no clock that saw the answer arrive, and checks the
+lower bound alone (§2.2.2). Both verifiers read the request's nonce and `ts`
+from its canonical bytes (`readCanonicalRequest`), in one module with the
+writer the gate and the harness shim use and the bound the gate holds a `ts`
+to (`src/wire/lease-envelope.ts`). The writer moved there from
+`src/routes/lease-middleware.ts`, and the second amendment of 2026-12-22 names
+it where it is.
+
+`RECEIPT_CLOCK_SKEW_MS` (300 s) and `RECEIPT_EMIT_MAX_AGE_MS` (240 s), which
+`src/wire/receipts.ts` declared and nothing read, are retired.
+
+**Consequences.**
+
+- A slow answer's receipt verifies, and notme's delegated signer signs it,
+  however long the answer took, with no change to notme: the time it checks
+  is the time it is asked to sign.
+- A peer checks a receipt's time against the request it sent, which it holds.
+- The auditor's check (`verifyReceiptVArchival`, `src/wire/receipt-verify.ts`)
+  makes §2.2.2's steps 4 and 12 from the claimed request, as the peer's makes
+  them from its own.
+
+Spec: `interlace-spec/0.2.0-draft/RECEIPTS.md` §2.1 and §2.2, amended
+2026-12-23.
 
 ## See also
 

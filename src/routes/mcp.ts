@@ -447,7 +447,7 @@ export class McpEdgeRoute implements EdgeRoute {
     if (message.kind === "notification") {
       this.notify(message.note, env, lease, sessionless, ctx);
       const accepted = new Response(null, { status: 202, headers: { "Access-Control-Allow-Origin": allowOrigin } });
-      return receiptedAnswer(accepted, env, nowMs, lease, "mcp_edge");
+      return receiptedAnswer(accepted, env, lease, "mcp_edge");
     }
 
     const out = await this.dispatch(message.req, env, lease, nowMs, sessionless);
@@ -473,7 +473,7 @@ export class McpEdgeRoute implements EdgeRoute {
     const answer = Response.json(out, {
       headers: { "Access-Control-Allow-Origin": allowOrigin },
     });
-    return receiptedAnswer(answer, env, nowMs, lease, "mcp_edge", this.originsForRequest(text, env));
+    return receiptedAnswer(answer, env, lease, "mcp_edge", this.originsForRequest(text, env));
   }
 
   /**

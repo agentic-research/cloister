@@ -1,6 +1,6 @@
 ---
 title: "Threat model — Interlace lease + attestation surface"
-status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22 and five times 2026-12-23 — see callouts below)
+status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22 and seven times 2026-12-23 — see callouts below)
 scope: cloister-bd7770 (lease middleware, shipped), cloister-9d49eb (cert chain verifier, shipped), cloister-bd5241 (TS wrapper, shipped), cloister-bdcbe7 (peer_attestations, shipped), cloister-bdef0c (disclosure endpoint, shipped), cloister-c80953 (confinement/v1 §7 identity-digest verify — the runner recomputes the enforced manifest's BLAKE3 digest and fail-closes against the cert-committed value before Sandbox::apply; shipped)
 related_adrs:
   - 0007-interlace-substrate.md
@@ -14,6 +14,17 @@ audit_log: _agent_log/theoretical-foundations-analyst_2026-05-09_agent_log.md (g
 > from outside in. The honest disposition of each invariant — covered, gap,
 > or known-weak — is recorded in §11 *Test contract*. Do not skip §11; that
 > is where the tests-vs-claims accounting lives.
+
+## Status update 2026-12-23 — a receipt's time is when it is signed
+
+A receipt's `timestamp_ms` is the time the gateway signs it, and a verifier
+holds it to the request's `ts` and to its own clock by the lease's skew bound
+(ADR-0007, amended 2026-12-23; RECEIPTS.md §2.1 and §2.2, amended). In §11 a
+row is added:
+
+| Row | Change | Test, or where it is tracked |
+|---|---|---|
+| L.22 | **Added**: a receipt's time is when it is signed, held no earlier than the request's `ts` less 60 s and, by a peer, no later than its clock as the answer arrives plus 60 s; the auditor's check makes steps 4 and 12 from the claimed request | `test/wire/receipt-verify.test.ts`, `test/routes/receipt-emitter.test.ts`, `test/spec/interlace-receipts.test.ts` |
 
 ## Status update 2026-12-23 — every lease-gated route signs its answers
 
@@ -680,6 +691,7 @@ under the current bead (cloister-bd32b1) or a derivative bead.
 | L.19 | A certificate whose scope the grammar does not read is refused as unauthenticated, naming the rule it breaks, whatever the request needs | "refuses a cert whose scope the grammar does not read as ERR_UNAUTHENTICATED, naming the rule it breaks" (`test/routes/lease-middleware.test.ts`) + "refuses a certificate whose scope the grammar does not read as unauthenticated, naming the rule it breaks" (`test/routes/lease-scope.test.ts`) |
 | L.20 | A call through the vault needs `vault:proxy:<service>`: a lease for another service is refused, and the upstream is not called | "a lease for another service is refused 401, and the upstream is not called" (`test/routes/vault-proxy-lease-gate.test.ts`) |
 | L.21 | A 2xx answer a lease admitted carries its receipt, over its status, its bytes and the request the lease signed (RECEIPTS.md §2.1, §2.6), on `/mcp`, the disclosure endpoint and the registry's writes; a refusal, a 404, and an answer the gate let through with no lease carry none (`receiptedAnswer`, ADR-0007, amended 2026-12-23) | "receiptedAnswer — the receipt a lease-gated answer carries" (`test/routes/receipt-emitter.test.ts`) + "DisclosureRoute — receipts (RECEIPTS.md §2.6)" (`test/routes/disclosure.test.ts`) + "OciRegistryRoute — a lease-gated write's answer carries its receipt" (`test/routes/oci-registry-push.test.ts`) + `test/spec/interlace-receipts.test.ts` |
+| L.22 | A receipt's `timestamp_ms` is when the gateway signs it, and a verifier holds it no earlier than the request's `ts` less `MAX_CLOCK_SKEW_MS` and, as a peer, no later than its clock as the answer arrives plus the bound; the auditor's check makes §2.2.2's steps 4 and 12 from the claimed request (RECEIPTS.md §2.1, §2.2, amended 2026-12-23) | "writes the clock as it signs into timestamp_ms" (`test/routes/receipt-emitter.test.ts`) + "verifyReceiptPLive step 12: when A signed" and "verifyReceiptVArchival (§2.2.2 audit)" (`test/wire/receipt-verify.test.ts`) + "a slow answer carries the time it was signed, which P verifies" (`test/spec/interlace-receipts.test.ts`) |
 
 ### C. Cert-chain tests (21 native Rust + 19 TS wasm-wrapper)
 

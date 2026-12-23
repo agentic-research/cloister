@@ -128,7 +128,7 @@ naming what it refused (`missing_required_header`, `malformed_nonce`,
 `malformed_ts`, `malformed_sig`, `malformed_cert`), as LLO's
 credential-isolation/v1 reference validator does. The signed bytes are
 `canonicalRequestBytes` in
-[`src/routes/lease-middleware.ts`](../../src/routes/lease-middleware.ts),
+[`src/wire/lease-envelope.ts`](../../src/wire/lease-envelope.ts),
 with the timestamp as the header writes it and the nonce in base64url. A `tools/call`
 needs a certificate whose scope covers `tool:<tool>:<repo>`, each value written
 as the scope grammar writes it (`tool:<tool>:*` covers the tool's every

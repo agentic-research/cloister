@@ -37,11 +37,11 @@ import { env, runInDurableObject } from "cloudflare:test";
 import { describe, it } from "vitest";
 
 import {
-  canonicalRequestBytes,
   certFingerprint,
   parseAuthHeaders,
   verifyAndUpsertLease,
 } from "../../src/routes/lease-middleware.ts";
+import { canonicalRequestBytes } from "../../src/wire/lease-envelope.ts";
 import { meets, readScope } from "../../src/routes/lease-scope.ts";
 import { requestNeed } from "../../src/routes/mcp.ts";
 import {

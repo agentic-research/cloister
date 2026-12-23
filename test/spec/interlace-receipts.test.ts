@@ -11,6 +11,7 @@ import { _resetCache } from "../../src/storage/ca-bundle-cache.ts";
 import { bundleCanonical } from "../../src/storage/bundle-canonical.ts";
 import {
   INTERLACE_RECEIPT_HEADER,
+  buildHeadersCommittedBytes,
   decodeReceiptHeader,
   encodeCommitment,
   encodeReceiptEnvelope,
@@ -19,7 +20,7 @@ import {
   verifyEd25519,
 } from "../../src/wire/receipts.ts";
 import { verifyReceiptPLive, verifyReceiptVArchival } from "../../src/wire/receipt-verify.ts";
-import { base64UrlDecode } from "../../src/wire/base64.ts";
+import { canonicalRequestBytes } from "../../src/wire/lease-envelope.ts";
 
 // Same RFC 8032 vec1 keypair as receipts.test.ts.
 const SEED = new Uint8Array([
@@ -493,7 +494,6 @@ describe("integration: receipt emission on POST /mcp", () => {
     const reqBody = await request.clone().text();
     const tsText = request.headers.get("x-signet-ts")!;
     const nonceB64u = request.headers.get("x-signet-nonce")!;
-    const nonce = base64UrlDecode(nonceB64u);
 
     // Run the actual route to get the receipt.
     const resp = await route.handle(request, testEnv, createExecutionContext());
@@ -515,7 +515,6 @@ describe("integration: receipt emission on POST /mcp", () => {
       expectedActorFp: actorFp,
       currentEpoch:    1,
       resolvePubkey:   () => PUB,
-      expectedNonce:   nonce,
       requestCanon,
       responseBody:    respBody,
       responseHeaders: resp.headers,
@@ -528,29 +527,25 @@ describe("integration: receipt emission on POST /mcp", () => {
 
   it("V-archival audit: stored receipt re-verifies later against archived pubkey", async () => {
     const signer = await makeReceiptSignerFromKeypair(KEYPAIR);
-    const requestCanon = new TextEncoder().encode("POST\n/mcp\n0\nn\n{}");
+    const ts = 1_700_000_000_000;
+    const nonce = new Uint8Array(16).fill(0xab);
+    // The request the receipt answers, as its lease signed it (interlace-spec 0.1.0 §3.2).
+    const requestCanon = canonicalRequestBytes("POST", "https://example.com/mcp", String(ts), nonce, new TextEncoder().encode("{}"));
     const responseBody = new TextEncoder().encode(`{"ok":true}`);
     const responseHeaders = new Headers({ "content-type": "application/json" });
     const actorFp = new Uint8Array(await crypto.subtle.digest("SHA-256", PUB as BufferSource));
 
     const c = {
-      nonce:        new Uint8Array(16).fill(0xab),
+      nonce,
       requestHash:  await sha256(requestCanon),
       status:       200,
       bodyHash:     await sha256(responseBody),
-      headersHash:  await sha256(new Uint8Array((await crypto.subtle.digest("SHA-256", new TextEncoder().encode("dummy") as BufferSource)))), // wrong; will fix
-      timestampMs:  1700000000000,
+      headersHash:  await sha256(buildHeadersCommittedBytes(responseHeaders)),
+      timestampMs:  ts + 1_000,
       actorFp,
       epoch:        1,
     };
-    // Use real headers_hash
-    const { buildHeadersCommittedBytes } = await import("../../src/wire/receipts.ts");
-    c.headersHash = await sha256(buildHeadersCommittedBytes(responseHeaders));
-
-    const { encodeCommitment, encodeReceiptEnvelope } = await import("../../src/wire/receipts.ts");
-    const canon = encodeCommitment(c);
-    const sig = await signer.sign(canon);
-    const envBytes = encodeReceiptEnvelope({ commitment: c, signature: sig });
+    const envBytes = encodeReceiptEnvelope({ commitment: c, signature: await signer.sign(encodeCommitment(c)) });
 
     // V-archival verify against the SAME pubkey resolved from archive
     const v = await verifyReceiptVArchival({
@@ -561,8 +556,8 @@ describe("integration: receipt emission on POST /mcp", () => {
       archivalPubkey: PUB,
       expectedActorFp: actorFp,
     });
-    expect(v.ok).toBe(true);
-    if (v.ok) expect(v.trustedUnderCompromise).toBe(true);
+    if (!v.ok) throw new Error(v.reason);
+    expect(v.trustedUnderCompromise).toBe(true);
 
     // V-archival against wrong pubkey → reject.
     const v2 = await verifyReceiptVArchival({
@@ -573,12 +568,67 @@ describe("integration: receipt emission on POST /mcp", () => {
       archivalPubkey: new Uint8Array(32).fill(0x12),
       expectedActorFp: actorFp,
     });
-    expect(v2.ok).toBe(false);
+    expect(v2).toEqual({ ok: false, reason: "Ed25519 verify failed (archival pubkey)" });
+  });
+
+  it("a slow answer carries the time it was signed, which P verifies (RECEIPTS.md §2.1, §2.2.1 step 12)", async () => {
+    const { privateKey: rootKey, publicKeyB64 } = await makeRootKey();
+    const bundle = await makeBundleResponder(rootKey);
+    const testEnv = envWith({
+      INTERLACE_ROOT_PUBKEY: publicKeyB64,
+      RECEIPT_SIGNING_KEY:   KEYPAIR_B64STD,
+      RECEIPT_EPOCH:         "1",
+    }, async (req: Request) =>
+      new URL(req.url).pathname === "/internal/ca-bundle"
+        ? new Response(JSON.stringify(bundle), { status: 200 })
+        : new Response("not found", { status: 404 }));
+
+    // The gate admits the request at once, and the backend answers ten
+    // minutes later: past any bound on the time between them.
+    const admittedAt = Date.now();
+    const answeredAt = admittedAt + 600_000;
+    const slow: ToolBackend = {
+      handles: (n: string) => n === "slow_tool",
+      tools(): McpTool[] { return []; },
+      async invoke() { vi.setSystemTime(answeredAt); return valueResult({ ok: true }); },
+    };
+    const route = new McpEdgeRoute([slow]);
+
+    let request: Request;
+    let resp: Response;
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(admittedAt);
+      ({ request } = await signedMcpRequest({
+        method: "tools/call",
+        params: { name: "slow_tool", arguments: {} },
+        url: "https://example.com/mcp",
+        tsMs: admittedAt,
+      }));
+      const reqBody = await request.clone().text();
+      const requestCanon = new TextEncoder().encode(
+        `POST\n${request.url}\n${request.headers.get("x-signet-ts")!}\n${request.headers.get("x-signet-nonce")!}\n${reqBody}`,
+      );
+      resp = await route.handle(request, testEnv, createExecutionContext());
+      expect(resp.status).toBe(200);
+
+      const v = await verifyReceiptPLive({
+        headerValue:     resp.headers.get(INTERLACE_RECEIPT_HEADER)!,
+        expectedActorFp: new Uint8Array(await crypto.subtle.digest("SHA-256", PUB as BufferSource)),
+        currentEpoch:    1,
+        resolvePubkey:   () => PUB,
+        requestCanon,
+        responseBody:    new Uint8Array(await resp.clone().arrayBuffer()),
+        responseHeaders: resp.headers,
+        nowMs:           answeredAt + 100,
+      });
+      if (!v.ok) throw new Error(v.reason);
+      expect(v.commitment.timestampMs).toBe(answeredAt);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
-
-// Silence unused imports
-void encodeReceiptEnvelope;
 
 // ── ADR-0065 phase 2b: the PATH, not the pieces ──────────────────────────
 //

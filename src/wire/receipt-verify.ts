@@ -10,12 +10,13 @@
 //     the archived CA bundle for that epoch + check compromise notice
 //     timestamp.
 //
-// Both procedures run the same primitive checks (signature, hashes,
-// timestamps, etc.); they differ in epoch resolution + compromise-
-// notice handling.
+// Both read the request a receipt answers from the bytes its lease signed
+// (`readCanonicalRequest`), and check the commitment against that request and
+// against the response the same way. They differ in epoch resolution, in the
+// clock step 12 reads (a live peer has one that saw the response arrive; an
+// auditor has none), and in compromise-notice handling.
 
 import {
-  RECEIPT_CLOCK_SKEW_MS,
   buildHeadersCommittedBytes,
   decodeReceiptHeader,
   decodeReceiptBytes,
@@ -25,6 +26,7 @@ import {
   type ReceiptCommitment,
   type ReceiptEnvelope,
 } from "./receipts.ts";
+import { MAX_CLOCK_SKEW_MS, readCanonicalRequest, type CanonicalRequest } from "./lease-envelope.ts";
 
 export interface PLiveVerifyArgs {
   /** Receipt envelope value from the `Interlace-Receipt` HTTP header. */
@@ -36,21 +38,25 @@ export interface PLiveVerifyArgs {
   prevEpoch?: number;
   /** Master pubkey for the named epoch — lookup must succeed. */
   resolvePubkey: (epoch: number) => Uint8Array | null;
-  /** Nonce P originally sent in the request. */
-  expectedNonce: Uint8Array;
-  /** Bytes of P's outgoing request_canon (lease-envelope input). */
+  /**
+   * The bytes P's lease signed (interlace-spec 0.1.0 §3.2): the request the
+   * receipt answers, whose nonce step 4 reads and whose ts step 12 reads.
+   */
   requestCanon: Uint8Array;
   /** Bytes of the response body P observed. */
   responseBody: Uint8Array;
   /** Headers from the response P observed. */
   responseHeaders: Headers;
-  /** P's wall-clock (for clock-skew check). */
+  /** P's clock when the response arrived: the latest step 12 admits, less the lease's bound. */
   nowMs: number;
 }
 
 export type ReceiptVerifyResult =
   | { ok: true; commitment: ReceiptCommitment; envelope: ReceiptEnvelope }
   | { ok: false; reason: string };
+
+/** Why a verifier refuses request bytes that are no request's canonical bytes. */
+const NOT_A_REQUEST = "request_canon is no request's canonical bytes (interlace-spec 0.1.0 §3.2)";
 
 /**
  * RECEIPTS.md §2.2.1 P-live verification.
@@ -66,16 +72,11 @@ export async function verifyReceiptPLive(args: PLiveVerifyArgs): Promise<Receipt
   const envelope = decoded.value;
   const c = envelope.commitment;
 
-  // Step 4: nonce match.
-  if (!constantTimeEqual(c.nonce, args.expectedNonce)) {
-    return { ok: false, reason: "nonce mismatch" };
-  }
-
-  // Step 5: request_hash match.
-  const expectedRequestHash = await sha256(args.requestCanon);
-  if (!constantTimeEqual(c.requestHash, expectedRequestHash)) {
-    return { ok: false, reason: "request_hash mismatch" };
-  }
+  // Steps 4 + 5: the request P sent.
+  const request = readCanonicalRequest(args.requestCanon);
+  if (request === null) return { ok: false, reason: NOT_A_REQUEST };
+  const requestFails = await requestProblem(c, request, args.requestCanon);
+  if (requestFails !== null) return { ok: false, reason: requestFails };
 
   // Step 6: actor_fp match.
   if (!constantTimeEqual(c.actorFp, args.expectedActorFp)) {
@@ -94,28 +95,9 @@ export async function verifyReceiptPLive(args: PLiveVerifyArgs): Promise<Receipt
   const sigOk = await verifyEd25519(pubkey, envelope.signature, canonical);
   if (!sigOk) return { ok: false, reason: "Ed25519 verify failed" };
 
-  // Step 10: body_hash.
-  const observedBodyHash = await sha256(args.responseBody);
-  if (!constantTimeEqual(c.bodyHash, observedBodyHash)) {
-    return { ok: false, reason: "body_hash mismatch" };
-  }
-
-  // Step 11: headers_hash.
-  const headersBytes = buildHeadersCommittedBytes(args.responseHeaders);
-  const observedHeadersHash = await sha256(headersBytes);
-  if (!constantTimeEqual(c.headersHash, observedHeadersHash)) {
-    return { ok: false, reason: "headers_hash mismatch" };
-  }
-
-  // Step 12: clock-skew.
-  if (Math.abs(args.nowMs - c.timestampMs) > RECEIPT_CLOCK_SKEW_MS) {
-    return { ok: false, reason: `timestamp_ms out of skew window (${Math.abs(args.nowMs - c.timestampMs)}ms)` };
-  }
-
-  // Step 13: status range (defensive — receipts are owed only on 2xx).
-  if (c.status < 200 || c.status >= 300) {
-    return { ok: false, reason: `status ${c.status} not 2xx` };
-  }
+  // Steps 10–12, and the status: the response P observed, and when A signed.
+  const responseFails = await responseProblem(c, request, args.responseBody, args.responseHeaders, args.nowMs);
+  if (responseFails !== null) return { ok: false, reason: responseFails };
 
   return { ok: true, commitment: c, envelope };
 }
@@ -125,7 +107,11 @@ export async function verifyReceiptPLive(args: PLiveVerifyArgs): Promise<Receipt
 export interface VArchivalVerifyArgs {
   /** The receipt envelope bytes (decoded from storage). */
   envelopeBytes: Uint8Array;
-  /** Expected request_canon (V re-derives, MUST agree with archive). */
+  /**
+   * The claimed request: the bytes its lease signed (interlace-spec 0.1.0
+   * §3.2), whose nonce step 4 reads and whose ts step 12 reads. V re-derives
+   * them, and they MUST agree with the archive.
+   */
   requestCanon: Uint8Array;
   /** Expected response body bytes (V holds these from archive). */
   responseBody: Uint8Array;
@@ -148,9 +134,11 @@ export type VArchivalResult =
   | { ok: false; reason: string };
 
 /**
- * RECEIPTS.md §2.2.2 V-archival verification. Skips the live-epoch
- * tolerance check (auditor accepts arbitrary historical epochs as long
- * as the pubkey resolves). Adds the compromise-notice timestamp gate.
+ * RECEIPTS.md §2.2.2 V-archival verification: §2.2.1's steps 4–6 and 9–12,
+ * step 7 in its audit form (the archival bundle's key for any epoch it still
+ * serves), and step 12 in its audit form: an auditor holds no clock that saw
+ * the response arrive, so it checks only that A signed no earlier than the
+ * request allows. Adds the compromise-notice timestamp gate.
  *
  * `trustedUnderCompromise` is true when the receipt remains trustworthy
  * (no notice OR notice exists but receipt was signed before compromise).
@@ -162,32 +150,25 @@ export async function verifyReceiptVArchival(args: VArchivalVerifyArgs): Promise
   const envelope = decoded.value;
   const c = envelope.commitment;
 
+  // Steps 4 + 5: the claimed request.
+  const request = readCanonicalRequest(args.requestCanon);
+  if (request === null) return { ok: false, reason: NOT_A_REQUEST };
+  const requestFails = await requestProblem(c, request, args.requestCanon);
+  if (requestFails !== null) return { ok: false, reason: requestFails };
+
+  // Step 6.
   if (!constantTimeEqual(c.actorFp, args.expectedActorFp)) {
     return { ok: false, reason: "actor_fp mismatch" };
   }
-  const expectedRequestHash = await sha256(args.requestCanon);
-  if (!constantTimeEqual(c.requestHash, expectedRequestHash)) {
-    return { ok: false, reason: "request_hash mismatch" };
-  }
 
+  // Step 7 (audit form) + 9.
   const canonical = encodeCommitment(c);
   const sigOk = await verifyEd25519(args.archivalPubkey, envelope.signature, canonical);
   if (!sigOk) return { ok: false, reason: "Ed25519 verify failed (archival pubkey)" };
 
-  const observedBodyHash = await sha256(args.responseBody);
-  if (!constantTimeEqual(c.bodyHash, observedBodyHash)) {
-    return { ok: false, reason: "body_hash mismatch" };
-  }
-
-  const headersBytes = buildHeadersCommittedBytes(args.responseHeaders);
-  const observedHeadersHash = await sha256(headersBytes);
-  if (!constantTimeEqual(c.headersHash, observedHeadersHash)) {
-    return { ok: false, reason: "headers_hash mismatch" };
-  }
-
-  if (c.status < 200 || c.status >= 300) {
-    return { ok: false, reason: `status ${c.status} not 2xx` };
-  }
+  // Steps 10–12 (step 12 in its audit form), and the status.
+  const responseFails = await responseProblem(c, request, args.responseBody, args.responseHeaders, null);
+  if (responseFails !== null) return { ok: false, reason: responseFails };
 
   // §2.7 compromise-notice handling.
   let trustedUnderCompromise = true;
@@ -199,6 +180,67 @@ export async function verifyReceiptVArchival(args: VArchivalVerifyArgs): Promise
   }
 
   return { ok: true, commitment: c, envelope, trustedUnderCompromise };
+}
+
+// ── The checks both audiences make ────────────────────────────────────────
+
+/**
+ * Steps 4 and 5: the commitment answers `request`, whose canonical bytes are
+ * `requestCanon`. Why not, or null.
+ */
+async function requestProblem(
+  c:            ReceiptCommitment,
+  request:      CanonicalRequest,
+  requestCanon: Uint8Array,
+): Promise<string | null> {
+  // Step 4: nonce match.
+  if (!constantTimeEqual(c.nonce, request.nonce)) return "nonce mismatch";
+
+  // Step 5: request_hash match.
+  const expectedRequestHash = await sha256(requestCanon);
+  if (!constantTimeEqual(c.requestHash, expectedRequestHash)) return "request_hash mismatch";
+  return null;
+}
+
+/**
+ * Steps 10 to 12, and the status a receipt is owed for (§2.6): the commitment
+ * covers the response a verifier holds, and was signed when the request allows.
+ * Why not, or null.
+ *
+ * `timestamp_ms` is when A signed the commitment (§2.1). A signs after it
+ * admits the request, and the gate admits one only with its clock within
+ * `MAX_CLOCK_SKEW_MS` of the request's ts (interlace-spec 0.1.0 §3.4 step 2),
+ * so the time is no earlier than that ts less the bound. `arrivedMs`, a live
+ * peer's clock when the response arrived, bounds it above: the same check
+ * holds A's clock no more than the bound ahead of the peer's, and A signed
+ * before the response arrived. An auditor passes null, holding no such clock.
+ */
+async function responseProblem(
+  c:               ReceiptCommitment,
+  request:         CanonicalRequest,
+  responseBody:    Uint8Array,
+  responseHeaders: Headers,
+  arrivedMs:       number | null,
+): Promise<string | null> {
+  // Step 10: body_hash.
+  const observedBodyHash = await sha256(responseBody);
+  if (!constantTimeEqual(c.bodyHash, observedBodyHash)) return "body_hash mismatch";
+
+  // Step 11: headers_hash.
+  const observedHeadersHash = await sha256(buildHeadersCommittedBytes(responseHeaders));
+  if (!constantTimeEqual(c.headersHash, observedHeadersHash)) return "headers_hash mismatch";
+
+  // Step 12: when A signed.
+  if (c.timestampMs < request.ts - MAX_CLOCK_SKEW_MS) {
+    return `timestamp_ms ${c.timestampMs} is more than ${MAX_CLOCK_SKEW_MS}ms before the request's ts (${request.tsText})`;
+  }
+  if (arrivedMs !== null && c.timestampMs > arrivedMs + MAX_CLOCK_SKEW_MS) {
+    return `timestamp_ms ${c.timestampMs} is more than ${MAX_CLOCK_SKEW_MS}ms after the response arrived (${arrivedMs})`;
+  }
+
+  // Status range (defensive — receipts are owed only on 2xx).
+  if (c.status < 200 || c.status >= 300) return `status ${c.status} not 2xx`;
+  return null;
 }
 
 // ── helpers ───────────────────────────────────────────────────────────────
