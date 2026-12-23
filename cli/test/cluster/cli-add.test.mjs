@@ -156,6 +156,9 @@ version = "0.0.1"
 
 `;
 
+/** The bytes of a server.json, which an input's ref names (ADR-0026, amended 2026-12-23). */
+const SERVER_JSON = JSON.stringify({ name: "io.example/test-tool", version: "0.1.0", remotes: [{ type: "streamable-http" }] });
+
 /** The input named `name`, as the parser reads the file. */
 async function inputIn(toml, name) {
   return (await parseTomlToCluster(toml)).inputs.find((input) => input.name === name);
@@ -268,20 +271,20 @@ async function withClusterTomlFixture(initialBody, fn) {
 test("main: happy path with file:// — mutates cluster.toml + writes lockfile", async () => {
   // Use a real file:// resolve so we don't need to mock fetch.
   await withClusterTomlFixture(MINIMAL_CLUSTER_TOML, async ({ dir, clusterPath, lockPath }) => {
-    const payloadPath = resolve(dir, "skill.md");
-    writeFileSync(payloadPath, "skill content");
+    const payloadPath = resolve(dir, "test-tool.server.json");
+    writeFileSync(payloadPath, SERVER_JSON);
 
-    const code = await main([`file://${payloadPath}`, "--name", "test-skill"]);
+    const code = await main([`file://${payloadPath}`, "--name", "test-tool"]);
     assert.equal(code, 0);
 
     const mutated = parseToml(readFileSync(clusterPath, "utf8"));
-    assert.ok(mutated.inputs["test-skill"], "input was added");
-    assert.equal(mutated.inputs["test-skill"].ref, `file://${payloadPath}`);
+    assert.ok(mutated.inputs["test-tool"], "input was added");
+    assert.equal(mutated.inputs["test-tool"].ref, `file://${payloadPath}`);
 
     const lockfile = readLock(lockPath);
-    assert.ok(lockfile.inputs["test-skill"], "lockfile row added");
-    assert.ok(lockfile.inputs["test-skill"].sha256.startsWith("sha256:"));
-    assert.equal(lockfile.inputs["test-skill"].bytes, Buffer.from("skill content").length);
+    assert.ok(lockfile.inputs["test-tool"], "lockfile row added");
+    assert.ok(lockfile.inputs["test-tool"].sha256.startsWith("sha256:"));
+    assert.equal(lockfile.inputs["test-tool"].bytes, Buffer.from(SERVER_JSON).length);
   });
 });
 
@@ -331,10 +334,10 @@ ref = "file://${serverJson}"
 transport = "uds"
 socketPath = "/run/local/mcp.sock"
 `);
-    const payloadPath = resolve(dir, "skill.md");
-    writeFileSync(payloadPath, "skill content");
+    const payloadPath = resolve(dir, "test-tool.server.json");
+    writeFileSync(payloadPath, SERVER_JSON);
     const quiet = { log: () => {}, errLog: () => {} };
-    assert.equal(await main([`file://${payloadPath}`, "--name", "test-skill"], quiet), 0);
+    assert.equal(await main([`file://${payloadPath}`, "--name", "test-tool"], quiet), 0);
 
     const added = readLock(lockPath);
     assert.deepEqual(
@@ -375,11 +378,22 @@ test("main: --help → exit 0", async () => {
 
 test("main: resolve failure leaves cluster.toml mutated + exits 1", async () => {
   await withClusterTomlFixture(MINIMAL_CLUSTER_TOML, async ({ clusterPath }) => {
-    const code = await main(["file:///does/not/exist/skill.md", "--name", "ghost"]);
+    const code = await main(["file:///does/not/exist/server.json", "--name", "ghost"]);
     assert.equal(code, 1, "resolve failure must exit 1");
     // Mutation was performed before resolve — operator can git-checkout to roll back.
     const mutated = parseToml(readFileSync(clusterPath, "utf8"));
     assert.ok(mutated.inputs.ghost, "cluster.toml mutation persists per documented behavior");
+  });
+});
+
+test("main: a ref whose bytes are no server.json is refused, naming the input and the file", async () => {
+  await withClusterTomlFixture(MINIMAL_CLUSTER_TOML, async ({ dir }) => {
+    const payloadPath = resolve(dir, "skill.md");
+    writeFileSync(payloadPath, "# A skill\n\nbody");
+    const errors = [];
+    const code = await main([`file://${payloadPath}`, "--name", "skill"], { log: () => {}, errLog: (line) => errors.push(line) });
+    assert.equal(code, 1);
+    assert.equal(errors[0], `  ✗ skill: file://${payloadPath} is not a server.json: its text is not JSON (RFC 8259)`);
   });
 });
 
@@ -419,12 +433,12 @@ platform = "linux/arm64"
 digest = "${rootfs}"
 image = "${digest}"
 `);
-    const payloadPath = resolve(dir, "skill.md");
-    writeFileSync(payloadPath, "skill content");
-    const code = await main([`file://${payloadPath}`, "--name", "test-skill"]);
+    const payloadPath = resolve(dir, "test-tool.server.json");
+    writeFileSync(payloadPath, SERVER_JSON);
+    const code = await main([`file://${payloadPath}`, "--name", "test-tool"]);
     assert.equal(code, 0);
     const lock = readLock(lockPath);
-    assert.ok(lock.inputs["test-skill"], "the new input is locked");
+    assert.ok(lock.inputs["test-tool"], "the new input is locked");
     assert.equal(lock.inputs.dolt.oci.digest, digest);
     assert.deepEqual(JSON.parse(JSON.stringify(lock.inputs.dolt.oci.rootfs)), [
       { platform: "linux/amd64", digest: amd, image: digest },
@@ -463,11 +477,11 @@ platform = "linux/arm64"
 digest = "blake3-256:${"c".repeat(64)}"
 image = "${digest}"
 `);
-    const payloadPath = resolve(dir, "skill.md");
-    writeFileSync(payloadPath, "skill content");
-    assert.equal(await main([`file://${payloadPath}`, "--name", "test-skill"]), 0);
+    const payloadPath = resolve(dir, "test-tool.server.json");
+    writeFileSync(payloadPath, SERVER_JSON);
+    assert.equal(await main([`file://${payloadPath}`, "--name", "test-tool"]), 0);
     const lock = JSON.parse(JSON.stringify(readLock(lockPath)));
-    assert.ok(lock.inputs["test-skill"], "the new input is locked");
+    assert.ok(lock.inputs["test-tool"], "the new input is locked");
     // `add` resolves inputs only and re-derives no image, so each declared
     // image keeps its row as it was (ADR-0083, amended 2026-12-09). It used
     // to rewrite the lock without [[images]].

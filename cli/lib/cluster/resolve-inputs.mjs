@@ -10,24 +10,27 @@
 // digest, writes the resolved metadata to `cluster.lock.toml`. Operators
 // commit the lockfile alongside cluster.toml so deploys are reproducible.
 //
-// Phase 3 layer (cloister-cb7263): when the resolved bytes are an MCP
-// `server.json` carrying a `_meta.art.cloister/v1.groups[]` block (per
+// Phase 3 layer (cloister-cb7263): the bytes a ref names are the input's MCP
+// `server.json`, read once (`readServerJson`), and bytes that are not a JSON
+// object are refused (ADR-0026, amended 2026-12-23). When the server.json
+// carries a `_meta.art.cloister/v1.groups[]` block (per
 // `leyline-schema-spec/mcp-tool/v1 (LLO rs/ll-core/schema-spec/mcp-tool/v1)/`), the resolver derives ONE backend
 // declaration per group and records them in a `[[generatedBackends]]`
 // section in the lockfile. Operators commit that, the downstream
-// manifest emitter consumes it. When the bytes carry no `_meta` block
-// (or aren't JSON at all — e.g. a tarball), the resolver falls back to
-// a single-backend heuristic with `claims=[]`, `handlesPrefix=""`,
-// `dynamicTools=true` (legacy claim-all shape) and logs a warning so
-// the operator can ask the upstream MCP server author to add a
-// `_meta` block for finer-grained group composition.
+// manifest emitter consumes it. When it carries no `_meta` block, the
+// resolver falls back to a single backend with `claims=[]`,
+// `handlesPrefix=""`, `dynamicTools=true` (legacy claim-all shape) and
+// logs a warning so the operator can ask the upstream MCP server author
+// to add a `_meta` block for finer-grained group composition.
 //
 // Resolver schemes today:
 //
 //   - file://<abs-path>             — local filesystem (dev escape hatch +
 //                                     the simplest happy path for testing)
 //   - https://<url>                 — direct HTTPS fetch (real deploy path)
-//   - github://owner/repo@<ref>     — whole-repo tarball via codeload.github.com
+//   - github://owner/repo@<ref>     — the repository's root server.json, the
+//                                     file github://owner/repo/server.json@<ref>
+//                                     names (ADR-0026, amended 2026-12-23)
 //   - github://owner/repo/<p>@<ref> — single file via raw.githubusercontent.com
 //   - io.github.org/owner/repo@<r>  — sugar for github://owner/repo@<r>; matches
 //                                     the public MCP-registry naming convention.
@@ -194,19 +197,24 @@ export async function resolveInput(spec, deps = {}) {
     }
   }
 
-  // Phase 3 (cloister-cb7263): walk the resolved bytes for an MCP
-  // server.json `_meta.art.cloister/v1.groups[]` block. If present,
-  // derive one backend declaration per group. If absent (or the bytes
-  // aren't parseable as JSON), fall back to a single-backend heuristic
-  // and warn the operator.
-  // Parsed once: `meta` drives backend partitioning, the whole document also
-  // carries `remotes[].type`, from which session-ness is derived.
-  let doc = null;
-  try { doc = JSON.parse(new TextDecoder().decode(bytes)); } catch { doc = null; }
+  // The bytes are the input's server.json, read once: bytes that are not a
+  // JSON object are refused (ADR-0026, amended 2026-12-23), and every reading
+  // below reads the object. Phase 3 (cloister-cb7263): its
+  // `_meta.art.cloister/v1.groups[]` block derives one backend declaration
+  // per group, and without one the input is a single backend, with a warning.
+  // The document also carries `remotes[].type`, from which session-ness is
+  // derived.
+  let doc;
+  try {
+    doc = readServerJson(bytes);
+  } catch (error) {
+    const named = fetchedFrom === ref ? fetchedFrom : `${fetchedFrom} (resolved from ${ref})`;
+    throw new ResolveError(spec.name, `${named} is not a server.json: ${error.message}`);
+  }
 
   let meta = null;
   try {
-    meta = parseServerJsonMeta(bytes);
+    meta = parseServerJsonMeta(doc);
   } catch (e) {
     // Bytes parsed as JSON + carried _meta.art.cloister/v1 but the
     // block was malformed (missing required field, empty
@@ -253,7 +261,7 @@ export async function resolveInput(spec, deps = {}) {
   // the operator's hand-set ext.image (or warns loudly if neither exists).
   let oci = null;
   try {
-    oci = parsePackagesOci(bytes);
+    oci = parsePackagesOci(doc);
   } catch (e) {
     throw new ResolveError(spec.name, e.message);
   }
@@ -334,8 +342,9 @@ function fileUrlToPath(url) {
  * Examples:
  *   github://anthropic/skills@main
  *     → { owner: "anthropic", repo: "skills", path: "",                gitRef: "main" }
- *   github://anthropic/skills/python-bridge.md@v1.2.0
- *     → { owner: "anthropic", repo: "skills", path: "python-bridge.md", gitRef: "v1.2.0" }
+ *     (no path: the repository's root server.json, `githubRefToHttpsUrl`)
+ *   github://anthropic/skills/mcp/server.json@v1.2.0
+ *     → { owner: "anthropic", repo: "skills", path: "mcp/server.json", gitRef: "v1.2.0" }
  *
  * @<git-ref> is REQUIRED. Default-branch sniffing would need a GitHub
  * API call + auth handling, and the resolved digest would drift each
@@ -373,22 +382,20 @@ export function parseGithubRef(ref) {
 }
 
 /**
- * Map a parsed github ref to the https URL the fetch goes to. When
- * `path` is empty, fetch the whole-repo tarball via codeload.github.com;
- * otherwise fetch the single file via raw.githubusercontent.com.
+ * Map a parsed github ref to the https URL the fetch goes to: the file `path`
+ * names at the git ref, from raw.githubusercontent.com. A ref that names no
+ * file names the repository's root `server.json`, where a tool keeps it
+ * (ADR-0026, amended 2026-12-23). An input's bytes are read as its
+ * server.json, so the repository's tarball, which this fetched for such a
+ * ref, resolved to no tool.
  *
- * codeload.github.com serves a deterministic tarball given a fixed
- * git-ref SHA; the same is true of raw.githubusercontent.com for a
- * fixed-SHA path. (Branches/tags drift; that's why the operator pins
- * sha256 in `cluster.lock.toml`.)
+ * A branch or tag moves; that's why the operator pins sha256 in
+ * `cluster.lock.toml`.
  *
  * Exported for unit tests.
  */
 export function githubRefToHttpsUrl({ owner, repo, path, gitRef }) {
-  if (path === "") {
-    return `https://codeload.github.com/${owner}/${repo}/tar.gz/${gitRef}`;
-  }
-  return `https://raw.githubusercontent.com/${owner}/${repo}/${gitRef}/${path}`;
+  return `https://raw.githubusercontent.com/${owner}/${repo}/${gitRef}/${path === "" ? "server.json" : path}`;
 }
 
 // ── io.github.org/ → github:// sugar ────────────────────────────────────
@@ -421,6 +428,48 @@ export function rewriteIoGithubOrgSugar(ref) {
   return `github://${suffix}`;
 }
 
+// ── The server.json a ref names (ADR-0026, amended 2026-12-23) ──────────
+
+/**
+ * The input's server.json, read from the bytes its ref names. Every reading
+ * of the tool's declaration reads the object this returns, so the bytes are
+ * read once.
+ *
+ * A server.json is a JSON object written as UTF-8 (RFC 8259 §8.1), so bytes
+ * that are not UTF-8, text that is not JSON, and a JSON value that is not an
+ * object are refused, each by what it is. Such bytes were read as a
+ * server.json with no block and no transport: one backend claiming every
+ * tool, read as sessionless, wired to nothing. A byte order mark before the
+ * text is read past, as RFC 8259 §8.1 lets a parser.
+ *
+ * The parser's message is not repeated: it quotes the text, and a `file://`
+ * ref may name a file that holds anything.
+ *
+ * Exported for unit tests.
+ *
+ * @param {Uint8Array} bytes
+ * @returns {Record<string, unknown>}
+ */
+export function readServerJson(bytes) {
+  let text;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    throw new Error("its bytes are not UTF-8 text, as JSON's are (RFC 8259 §8.1)");
+  }
+  let doc;
+  try {
+    doc = JSON.parse(text);
+  } catch {
+    throw new Error("its text is not JSON (RFC 8259)");
+  }
+  if (doc === null || typeof doc !== "object" || Array.isArray(doc)) {
+    const value = doc === null ? "null" : Array.isArray(doc) ? "an array" : `a ${typeof doc}`;
+    throw new Error(`its JSON value is ${value}, and a server.json is an object`);
+  }
+  return doc;
+}
+
 // ── `_meta.art.cloister/v1` parsing (cloister-cb7263, P3 of LLO arc) ────
 //
 // Spec: leyline-schema-spec/mcp-tool/v1 (LLO rs/ll-core/schema-spec/mcp-tool/v1)/README.md + wire/meta-groups.md.
@@ -435,19 +484,19 @@ export function rewriteIoGithubOrgSugar(ref) {
 //   group.upstreamNames    → backend.claims (P1 schema slot)
 //   (always)               → backend.dynamicTools = true
 //
-// When _meta is absent OR the resolved bytes aren't JSON at all, the
-// resolver falls back to a single backend with `claims=[]`,
-// `handlesPrefix=""`, `dynamicTools=true` (legacy claim-everything
-// shape) and warns the operator.
+// When _meta is absent, the resolver falls back to a single backend with
+// `claims=[]`, `handlesPrefix=""`, `dynamicTools=true` (legacy
+// claim-everything shape) and warns the operator, as mcp-tool/v1 has it for
+// a server.json whose block is absent. Bytes that are no server.json are
+// refused before anything reads them (`readServerJson`).
 
 /**
- * Parse the `_meta.art.cloister/v1` block out of resolved bytes (which
- * are expected to be an MCP `server.json`). Returns:
+ * Parse the `_meta.art.cloister/v1` block out of an MCP `server.json`, as
+ * `readServerJson` reads it. Returns:
  *
- *   - `null` if the bytes aren't JSON, or are JSON but carry no
- *     `_meta.art.cloister/v1` block, or carry an empty `groups: []`
- *     (per wire/meta-groups.md: empty groups[] is semantically
- *     equivalent to omitting the block).
+ *   - `null` if it carries no `_meta.art.cloister/v1` block, or carries an
+ *     empty `groups: []` (per wire/meta-groups.md: empty groups[] is
+ *     semantically equivalent to omitting the block).
  *   - the parsed `{ groups: [...] }` object on success, with each
  *     group validated against the spec constraint matrix.
  *
@@ -458,17 +507,8 @@ export function rewriteIoGithubOrgSugar(ref) {
  *
  * Exported for unit tests.
  */
-export function parseServerJsonMeta(bytes) {
-  let doc;
-  try {
-    // Try to parse the bytes as JSON. Buffers / typed arrays / strings
-    // all work via String().
-    const text = typeof bytes === "string" ? bytes : Buffer.from(bytes).toString("utf8");
-    doc = JSON.parse(text);
-  } catch {
-    return null; // Not JSON ⇒ no _meta block ⇒ fallback path.
-  }
-  if (!doc || typeof doc !== "object" || !doc._meta || typeof doc._meta !== "object") {
+export function parseServerJsonMeta(doc) {
+  if (!doc._meta || typeof doc._meta !== "object") {
     return null;
   }
   const block = doc._meta["art.cloister/v1"];
@@ -679,21 +719,12 @@ export function parseBundleDeclarations(doc) {
  *
  * Returns the FIRST `registryType == "oci"` entry's `{ identifier, version,
  * digest }`, with `all` holding every oci entry in order, each read by
- * `ociArtifact`. Returns `null` when the bytes aren't JSON or neither source
- * carries one (→ emit falls back to the operator's `ext.image`). Throws when
+ * `ociArtifact`. Returns `null` when neither source carries one (→ emit
+ * falls back to the operator's `ext.image`). Throws when
  * an oci entry is present but malformed — an opt-in must be correct,
  * mirroring `parseServerJsonMeta`'s constraint handling.
  */
-export function parsePackagesOci(bytes) {
-  let doc;
-  try {
-    const text = typeof bytes === "string" ? bytes : Buffer.from(bytes).toString("utf8");
-    doc = JSON.parse(text);
-  } catch {
-    return null; // Not JSON ⇒ no packages block.
-  }
-  if (!doc || typeof doc !== "object") return null;
-
+export function parsePackagesOci(doc) {
   // Where to look, in precedence order.
   //
   // `packages[]` is the MCP-native field and stays authoritative: a producer
@@ -1328,20 +1359,6 @@ export function deriveStripPrefix(group) {
 }
 
 /**
- * Derive `[[generatedBackends]]` rows from a resolved input spec + its
- * (already-validated) `_meta.art.cloister/v1` block. When `meta` is
- * `null` (no opt-in or non-JSON bytes), emits the heuristic-fallback
- * single-backend row with `claims=[]`, `handlesPrefix=""`,
- * `dynamicTools=true`.
- *
- * Each row carries `input` so operators can trace back to the source
- * [inputs.<name>] block, plus `urlBinding`/`serviceBinding` inherited
- * from the spec when set (downstream manifest emitter wires those to
- * env bindings).
- *
- * Exported for unit tests.
- */
-/**
  * Derive whether generated backends must run the MCP session lifecycle, from
  * the transport the SERVER declares (cloister-4ae222, ADR-0057 property A).
  *
@@ -1426,7 +1443,21 @@ export function declaredTransportTypes(doc) {
   return out;
 }
 
-export function deriveGeneratedBackends(spec, meta, doc = null) {
+/**
+ * Derive `[[generatedBackends]]` rows from a resolved input spec, its
+ * (already-validated) `_meta.art.cloister/v1` block and its server.json, as
+ * `readServerJson` reads it. When `meta` is `null` (the server.json carries
+ * no block), emits the heuristic-fallback single-backend row with
+ * `claims=[]`, `handlesPrefix=""`, `dynamicTools=true`.
+ *
+ * Each row carries `input` so operators can trace back to the source
+ * [inputs.<name>] block, plus `urlBinding`/`serviceBinding` inherited
+ * from the spec when set (downstream manifest emitter wires those to
+ * env bindings).
+ *
+ * Exported for unit tests.
+ */
+export function deriveGeneratedBackends(spec, meta, doc) {
   const urlBinding     = typeof spec.urlBinding     === "string" ? spec.urlBinding     : "";
   const serviceBinding = typeof spec.serviceBinding === "string" ? spec.serviceBinding : "";
   // ADR-0051 §3: a UDS input emits `udsForward` rows carrying socketPath;
@@ -1469,17 +1500,14 @@ export function deriveGeneratedBackends(spec, meta, doc = null) {
   // concern and a capnp-over-UDS call has no HTTP request to carry
   // `Mcp-Session-Id` on, so the field is never emitted there and an undeclared
   // transport is not a problem for it.
-  // Scope: this refuses a server.json that PARSED and declares no transport —
-  // rosary's actual shape. It deliberately does NOT refuse `doc === null`, which
-  // means the bytes were not JSON at all. That path already has a documented,
-  // deliberately tolerant contract (README §"Heuristic fallback": one backend,
-  // a loud warning, and NOT a build failure), and turning it into a hard refusal
-  // here would be a second, unrelated behaviour change smuggled in — the tests
-  // that pin the tolerant path caught the attempt.
+  // Every server.json is read so. Bytes that are not one are refused before
+  // this reads them (`readServerJson`, ADR-0026, amended 2026-12-23): they
+  // were read as a server.json that declares no transport, and so as
+  // sessionless, which is the guess this refuses.
   let requiresSession = false;
   // An artifact publisher is exempt: it declares no protocol, so "does it need a
   // session" is not an unanswered question, it is an inapplicable one.
-  if (uds === null && doc !== null && typeof doc === "object" && !isArtifactOnly(doc)) {
+  if (uds === null && !isArtifactOnly(doc)) {
     const derived = deriveRequiresSession(doc);
     if (derived === null) {
       // Plain Error, not ResolveError: deriveGeneratedBackends' caller already

@@ -21,13 +21,16 @@
 //                       [--provides <cap>...] [--requires <cap>...]
 //
 // Examples:
-//   cloister add github://anthropic/skills@main
-//     → name auto-derived to "skills"; whole-repo tarball pinned.
-//   cloister add github://anthropic/skills/python-bridge.md@v1.2.0 \
-//                --name python-bridge --provides cloister/skill/v1
-//     → single-file fetch + explicit interface declaration.
-//   cloister add file:///abs/path/to/skill --name local-skill
-//     → local-filesystem dev override.
+//   cloister add github://agentic-research/rosary@main
+//     → name auto-derived to "rosary"; the repository's root server.json pinned.
+//   cloister add github://agentic-research/mache/server.json@main \
+//                --name mache --provides cloister/code-intelligence/v1
+//     → the server.json the path names + explicit interface declaration.
+//   cloister add file:///abs/path/to/server.json --name local-tool
+//     → a server.json on the local filesystem.
+//
+// Every ref names the input's server.json, and bytes that are not one are
+// refused (ADR-0026, amended 2026-12-23).
 //
 // Exit codes per ADR-0026 implementation convention:
 //   0 — added + resolved cleanly.

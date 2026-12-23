@@ -201,6 +201,11 @@ cloister add io.github.org/agentic-research/rosary@main --name rosary
 cloister add file:///abs/path/to/server.json --name rosary
 ```
 
+Each form names one `server.json`, and a `github://` or `io.github.org/`
+ref without a path names the repository's root `server.json`. The resolver
+reads it as a JSON object and refuses bytes that are not one, naming the
+input ([ADR-0026](../adr/0026-tool-composition-model.md), amended 2026-12-23).
+
 `cloister add` appends an `[inputs.rosary]` block to `cluster.toml`,
 resolves it (fetches the `server.json`, hashes it, parses
 `_meta.art.cloister/v1`), and writes the pin + derived backends into

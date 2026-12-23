@@ -268,6 +268,23 @@ LLO's published generator binaries, notme's proxy, and now notme's minting.
 **Check whether a sibling already implements it before designing it here.**
 ADR-0035 states the principle for `leyline-*`; it generalises.
 
+## Amendment 2026-12-23 — a whole-repository ref names a tool's server.json
+
+The Context's second fact says the ref grammar takes `github://owner/repo@<ref>`
+for a whole-repository tarball, and Phase 1's first step pins 0day's sources
+that way, as cloister inputs. An input is a tool: the resolver reads the bytes
+its ref names as the tool's `server.json`, so a tarball resolved to no tool.
+ADR-0026's amendment of this date makes the form name the repository's root
+`server.json`, and refuses bytes that are no server.json.
+
+A source a derivation reads is not a tool, so it is not an `[inputs.*]` row,
+from which the resolver derives backends. Phase 1 declares its sources in a
+declaration of their own, pinned by digest and deriving no backend, and that
+declaration says how a whole repository is pinned. A digest over a tarball's
+bytes holds only while the server that makes the tarball writes the same
+bytes; Nix pins a flake by the hash of its tree (`narHash`), which no archive's
+compression changes.
+
 ## Alternatives considered
 
 **Serve `〇.day` through cloister and sign responses.** Rejected: it attests

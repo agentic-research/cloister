@@ -319,3 +319,40 @@ inputs (defense against accidentally shipping a path-coupled cluster).
 Proposed. Implementation tracked by the new bead filed alongside this
 ADR. Phases land as separate PRs; Phase 1 (input resolution, no
 registry, no signatures) is the smallest fire-shaped first step.
+
+## Amendment 2026-12-23 — an input's ref names its server.json
+
+An input is a tool, and the resolver reads the bytes its ref names as the
+tool's `server.json` (`resolveInput`, `cli/lib/cluster/resolve-inputs.mjs`).
+Two readings of a ref did not hold to that.
+
+- **`github://<owner>/<repo>@<ref>` names the repository's root
+  `server.json`.** A ref that names no file in the repository fetched the
+  repository's tarball from codeload.github.com, which is no server.json, so
+  no input written that way resolved to the tool it names. The authoring
+  guide's first example (`docs/integration/authoring-server-json.md` §5),
+  ADR-0038's and the `rosary-dev` recipe's `io.github.org/<owner>/<repo>@<ref>`,
+  which is sugar for it, each meant the root `server.json`, where this ADR's
+  migration puts one. The form now names that file, the one
+  `github://<owner>/<repo>/server.json@<ref>` names.
+- **Bytes that are no server.json are refused.** A server.json is a JSON
+  object, written as UTF-8 (RFC 8259 §8.1). Bytes that are not UTF-8, text
+  that is not JSON, and a JSON value that is not an object are refused, naming
+  the input, the file its ref names and which of the three they are. They
+  were read as a server.json with no `_meta.art.cloister/v1` block: one
+  backend claiming every tool, with no transport read and so read as
+  sessionless, and a warning. mcp-tool/v1 gives that reading to a server.json
+  whose block is absent (`leyline-schema-spec/mcp-tool/v1/wire/meta-groups.md`,
+  "Heuristic fallback"), and to bytes that are no server.json it gives none.
+  The refusal does not repeat the parser's message, which quotes the text: a
+  `file://` ref may name a file that holds anything.
+
+The resolver reads the bytes once (`readServerJson`), and each reading of the
+tool's declaration reads the object it returns (`parseServerJsonMeta`,
+`parsePackagesOci`, `deriveGeneratedBackends`). ADR-0059's whole-repository
+pin of a source is not an input; its amendment of this date says what that
+leaves it.
+
+`cli/test/cluster/resolve-inputs.test.mjs` holds both: a whole-repository ref,
+written either way, fetches the root `server.json` and records that URL, and
+each kind of bytes that is no server.json is refused with its message.
