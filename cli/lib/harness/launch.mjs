@@ -67,6 +67,7 @@ import {
 import { assertConfigSourcesSafe, ConfigSourceError } from "../dev/config-sources.mjs";
 import { startLocalRouter } from "../dev/router.mjs";
 import { CAS_WASM, ensureWorkerArtifacts } from "../dev/worker-artifacts.mjs";
+import { wranglerBin } from "../dev/wrangler-bin.mjs";
 import { EnvFileError, envFileText } from "../dev/wrangler-env-files.mjs";
 import { resolveInstallLayout } from "../install-layout.mjs";
 import { signalStatus } from "../stop-signals.mjs";
@@ -77,7 +78,7 @@ import {
 } from "../runtime/provider-record.mjs";
 
 import { confinementDigest, devAuthority } from "./dev-authority.mjs";
-import { environmentNames, harnessEnvironment } from "./environment.mjs";
+import { environmentNames, harnessEnvironment, keptVariables, wranglerEnvironment } from "./environment.mjs";
 import { readSkills, skillRefusal, skillsDirOf } from "./skills.mjs";
 import {
   declaredModes,
@@ -860,6 +861,10 @@ export function resolveNativeHelper({ root, env = process.env, access = accessSy
 /** The file a run writes in its directory, which wrangler dev binds after `.env.local`. */
 export const GATEWAY_VARIABLES = "gateway.env";
 
+/** The directories a run makes in its own for each `wrangler dev` it starts (`WranglerDirs`). */
+export const WRANGLER_TMP = "tmp";
+export const WRANGLER_REGISTRY = "registry";
+
 /**
  * What a run gives the gateway's Worker (ADR-0042): each name of dev mode the
  * gateway reads, every one of them written, empty where this run uses none.
@@ -994,6 +999,11 @@ export async function performSetup(plan, deps = {}) {
     const variablesPath = join(plan.runDir, GATEWAY_VARIABLES);
     // Made by this write alone (`wx`), and readable by the operator alone.
     write(variablesPath, text, { mode: 0o600, flag: "wx" });
+    // Each `wrangler dev` the run starts keeps its temporary files, and finds
+    // the run's other Workers, here (`wranglerEnvironment`, ./environment.mjs).
+    /** @type {import("./types.mjs").WranglerDirs} */
+    const wrangler = { tmpDir: join(plan.runDir, WRANGLER_TMP), registryDir: join(plan.runDir, WRANGLER_REGISTRY) };
+    for (const dir of [wrangler.tmpDir, wrangler.registryDir]) mkdir(dir, { mode: 0o700 });
     log(`cloister — wrote the gateway's variables in ${plan.runDir} (peerFp ${authority.peerFp}, ` +
         `service ${plan.target.service}, ${plan.auth.mode === "audit" ? "passthrough" : "vaulted"}).`);
 
@@ -1002,7 +1012,7 @@ export async function performSetup(plan, deps = {}) {
     // how a written file gets left behind: nothing fails, the disk just keeps
     // a dev credential nobody meant to persist. The policy file is appended by
     // launchSession, which is the step that writes it.
-    return { authority, runDir: plan.runDir, variablesPath, ephemeralPaths: written };
+    return { authority, runDir: plan.runDir, variablesPath, wrangler, ephemeralPaths: written };
   } catch (error) {
     // No run follows a setup that did not finish, so what it wrote goes.
     removeWritten(written, rm, log);
@@ -1234,22 +1244,18 @@ export function assertPortsFree(ports, deps = {}) {
 }
 
 /**
- * The shim's environment: the operator's, without any setting the shim reads
- * (src/harness-shim/settings.ts), and the run's settings for it. A shim a run
- * starts serves that run: its certificates are the run's, so it is given no
- * certificate command, and it carries the harness's own Authorization on
- * only in audit mode.
+ * The shim's environment: the run's settings for it, which are the only
+ * variables the shim reads (src/harness-shim/settings.ts), and no variable of
+ * the operator's (ADR-0042, amended 2026-12-23). A shim a run starts serves
+ * that run: its certificates are the run's, which it asks the run for over its
+ * channel, so it is given no certificate command, and it carries the harness's
+ * own Authorization on only in audit mode.
  *
  * @param {Pick<import("./types.mjs").LaunchPlan, "shimPort" | "auth">} plan
- * @param {Record<string, string | undefined>} env
- * @returns {Record<string, string | undefined>}
+ * @returns {Record<string, string>}
  */
-export function shimEnvironment(plan, env) {
-  /** @type {Record<string, string | undefined>} */
-  const inherited = { ...env };
-  for (const name of Object.values(SHIM_SETTINGS)) delete inherited[name];
+export function shimEnvironment(plan) {
   return {
-    ...inherited,
     [SHIM_SETTINGS.port]: String(plan.shimPort),
     [SHIM_SETTINGS.cloisterBaseUrl]: CLOISTER_BASE,
     // Audit preserves the harness's own Authorization (OAuth) through to
@@ -1342,6 +1348,12 @@ export async function launchSession(plan, artifacts, deps = {}) {
 
   // Read when the run was planned, before anything was minted (`resolvePlan`).
   const { companions } = plan;
+  // What each process the run starts on the host is given is stated for it,
+  // from the operator's environment (./environment.mjs; ADR-0042, amended
+  // 2026-12-23): each `wrangler dev` its own, the shim its settings, and the
+  // confinement helper the names its policy keeps.
+  const operatorEnv = deps.env ?? process.env;
+  const wranglerEnv = wranglerEnvironment(operatorEnv, artifacts.wrangler);
 
   /** @type {{name: string, child: any}[]} what the run started beside the harness */
   const started = [];
@@ -1493,9 +1505,31 @@ export async function launchSession(plan, artifacts, deps = {}) {
         );
         continue;
       }
+      // The wrangler installed for its directory, run by its bin with this
+      // Node, as the gateway's is (../dev/wrangler-bin.mjs).
+      let installed;
+      try {
+        installed = (deps.wranglerBin ?? wranglerBin)(c.dir);
+      } catch (error) {
+        log(
+          `cloister — env.${c.binding} (${c.service}) will report [not connected]: ` +
+          `the wrangler in ${c.dir} could not be read (${error instanceof Error ? error.message : String(error)}).\n` +
+          `  Not fatal — it costs the routes that binding serves, nothing else.`,
+        );
+        continue;
+      }
+      if (installed === null) {
+        log(
+          `cloister — env.${c.binding} (${c.service}) will report [not connected]: ` +
+          `no wrangler is installed in ${c.dir}.\n` +
+          `  Install its dependencies there to have this run start it.\n` +
+          `  Not fatal — it costs the routes that binding serves, nothing else.`,
+        );
+        continue;
+      }
       log(`cloister — starting companion Worker ${c.service} (env.${c.binding}) on :${c.port} from ${c.dir}`);
-      const companion = spawn("pnpm", ["exec", "wrangler", "dev", "--port", String(c.port)], {
-        cwd: c.dir, stdio: "inherit", detached: true,
+      const companion = spawn(process.execPath, [installed.bin, "dev", "--port", String(c.port)], {
+        cwd: c.dir, stdio: "inherit", detached: true, env: wranglerEnv,
       });
       // Stopped with the run, like every child: a wrangler dev left running
       // holds its port, so the next run's companion fails to bind, which
@@ -1524,7 +1558,7 @@ export async function launchSession(plan, artifacts, deps = {}) {
     // The gateway binds .env.local, then what the run gives it, over it.
     const cloister = (deps.startLocalRouter ?? startLocalRouter)({
       root: plan.root,
-      env: deps.env ?? process.env,
+      env: wranglerEnv,
       spawn,
       envFiles: [artifacts.variablesPath],
     });
@@ -1540,7 +1574,7 @@ export async function launchSession(plan, artifacts, deps = {}) {
       // closes it when the run ends, which ends the shim.
       stdio: ["ignore", "inherit", "inherit", "ipc"],
       detached: true,
-      env: shimEnvironment(plan, deps.env ?? process.env),
+      env: shimEnvironment(plan),
     });
     started.push({ name: "the harness shim", child: shim });
     watch("the harness shim", shim, "required");
@@ -1559,11 +1593,8 @@ export async function launchSession(plan, artifacts, deps = {}) {
       // the commitment, never the window.
       const certificate = await authority.issue();
       const policyPath = resolve(plan.root, ".harness-policy.json");
-      write(policyPath, JSON.stringify(
-        buildPolicy(plan, { certDerB64Url: certificate.certDerB64Url, masterPubB64Std: authority.masterPubB64Std }),
-        null,
-        2,
-      ));
+      const policy = buildPolicy(plan, { certDerB64Url: certificate.certDerB64Url, masterPubB64Std: authority.masterPubB64Std });
+      write(policyPath, JSON.stringify(policy, null, 2));
       // Appended where it is WRITTEN, so cleanup cannot fall behind what exists.
       ephemeral.push(policyPath);
 
@@ -1571,7 +1602,9 @@ export async function launchSession(plan, artifacts, deps = {}) {
       // Not a group of its own: the harness is the terminal's, in the
       // foreground with cloister, and the keys it sends are its own (`launch`).
       confined = spawn(plan.sandbox.confineBin, [policyPath], {
-        env: { ...(deps.env ?? process.env) },
+        // What it reads of its own environment, and no other variable: the
+        // names its policy keeps, which it gives the harness.
+        env: keptVariables(policy.env_keep, operatorEnv),
         // The FIRST declared root is the primary: it is what a relative path
         // inside the harness resolves against.
         cwd: plan.sandbox.workdirs[0], stdio: "inherit",

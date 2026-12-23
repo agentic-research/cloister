@@ -219,9 +219,23 @@ export class PreconditionError extends Error {
  *                                      its variables file.
  * @property {string} variablesPath      What the run gives the gateway, the
  *                                      file wrangler dev binds after .env.local.
+ * @property {WranglerDirs} wrangler     The run's own directories for each
+ *                                      `wrangler dev` it starts.
  * @property {string[]} ephemeralPaths  Everything teardown removes, each path
  *                                      whole. DATA, so the cleanup cannot drift
  *                                      from what was written.
+ */
+
+/**
+ * The directories each `wrangler dev` a run starts is given, made in the run's
+ * own directory (`wranglerEnvironment`, ./environment.mjs).
+ *
+ * @typedef {object} WranglerDirs
+ * @property {string} tmpDir       Its temporary directory (TMPDIR), where
+ *                                 Miniflare keeps its files.
+ * @property {string} registryDir  The run's dev registry
+ *                                 (WRANGLER_REGISTRY_PATH), which pairs the
+ *                                 run's Workers with each other alone.
  */
 
 /**
@@ -298,6 +312,8 @@ export class PreconditionError extends Error {
  * @property {typeof import("./targets.mjs").loadHarnessConfig} [loadHarnessConfig]
  * @property {Function} [resolveNativeHelper]
  * @property {Function} [startLocalRouter]
+ * @property {(dir: string) => import("../dev/wrangler-bin.mjs").InstalledWrangler | null} [wranglerBin]
+ *   The wrangler installed for a companion's directory (../dev/wrangler-bin.mjs).
  * @property {(o: {root: string, env?: Record<string,string|undefined>, log?: (m: string) => void, stop?: AbortSignal,
  *   modules?: ReadonlyArray<import("../dev/worker-artifacts.mjs").WorkerWasm>}) => Promise<void>} [ensureWorkerArtifacts]
  * @property {(root: string, env: Record<string,string|undefined>) => CompanionWorker[]} [companionWorkers]

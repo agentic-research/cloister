@@ -167,6 +167,16 @@ declares — adding a binding needs no second list. Only the machine-specific
 *path* is an env knob, deliberately: ADR-0026 bans committed local paths because
 they silently win over the declared `ref`.
 
+The run starts a companion with the wrangler installed for its checkout, found
+as Node finds a package from that directory, so install the checkout's
+dependencies first: a checkout with no wrangler installed is reported
+`[not connected]` and not started. Like the gateway's, a companion's
+`wrangler dev` is given the environment the run states for it, not your
+shell's: what every process of a run keeps (your user, home, shell, path,
+terminal, locale and time zone), wrangler's configuration directory,
+`SSL_CERT_FILE` and `SSL_CERT_DIR` when you set them, and a temporary
+directory and dev registry of the run's own (ADR-0042, amended 2026-12-23).
+
 Unset is not fatal — it costs only the routes that binding serves. For
 `cloister run` that is `/identity/*` and the notme-sourced CA bundle; a dev run
 uses `DEV_CA_MASTER` as its authority and touches neither.

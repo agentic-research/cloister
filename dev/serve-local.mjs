@@ -69,8 +69,8 @@
 //   the ones the place workerd runs in trusts (ADR-0013, amended
 //   2026-12-20). workerd reads those from a file and a directory built into
 //   it, or from the ones these two variables name (TRUSTED_CERTIFICATES,
-//   lint/lib/workerd-config.mjs), and has no flag for either. The image
-//   names its file by the first (apko.yaml). A host that keeps its
+//   cli/lib/cluster/trusted-certificates.mjs), and has no flag for either.
+//   The image names its file by the first (apko.yaml). A host that keeps its
 //   certificates elsewhere says so by the same two, to every program that
 //   reads them, and this run hands that on.
 //
@@ -107,10 +107,10 @@ import { gatewayHost } from "../cli/lib/cluster/gateway-host.mjs";
 import { GATEWAY_TEMPLATE } from "../cli/lib/cluster/generate.mjs";
 import { gatewayValueRows } from "../cli/lib/cluster/hosts.mjs";
 import { parseTomlToCluster } from "../cli/lib/cluster/toml-to-cluster.mjs";
+import { trustedCertificateVariables } from "../cli/lib/cluster/trusted-certificates.mjs";
 import { addressFlags, authorityOf, hostBindings } from "../cli/lib/cluster/worker-connections.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 import { signalStatus } from "../cli/lib/stop-signals.mjs";
-import { TRUSTED_CERTIFICATES } from "../lint/lib/workerd-config.mjs";
 
 /**
  * Where each peer of the gateway that cluster.toml gives no TCP address on
@@ -259,10 +259,7 @@ export function serveEnvironment(cluster, env = process.env, authorities = {}) {
   const out = {};
   // Where the host keeps its certificates, before what a placement writes:
   // a declared value of either name would be the placement's.
-  for (const variable of [TRUSTED_CERTIFICATES.fileVariable, TRUSTED_CERTIFICATES.directoryVariable]) {
-    const value = env[variable];
-    if (value !== undefined && value !== "") out[variable] = value;
-  }
+  Object.assign(out, trustedCertificateVariables(env));
   const secrets = secretVariables(host === null ? [] : [host]);
   const byRow = new Map([...secrets.values()].map((s) => [s.row, s]));
   const lacking = new Set();

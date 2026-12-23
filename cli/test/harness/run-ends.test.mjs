@@ -17,6 +17,7 @@ import { CERTIFICATE_REQUEST } from "../../../src/harness-shim/certificate-proto
 import { listenForStop, StopRequested } from "../../lib/child-processes.mjs";
 import { CAS_WASM } from "../../lib/dev/worker-artifacts.mjs";
 import { STOP_SIGNALS } from "../../lib/stop-signals.mjs";
+import { WRANGLER_RUN_SETTINGS } from "../../lib/harness/environment.mjs";
 import { HARNESS_SHIM, launch, launchSession, PreconditionError } from "../../lib/harness/launch.mjs";
 import { loadHarnessConfig } from "../../lib/harness/targets.mjs";
 import { confinedSession, standInAuthority, testDirectory } from "../fixtures/run-session.mjs";
@@ -44,9 +45,16 @@ const waitsForTheEnd = (/** @type {string} */ _url, /** @type {number} */ _ms, /
 const harnessOf = (/** @type {any} */ plan, /** @type {any[]} */ started) =>
   started.find(({ command }) => command === plan.sandbox.confineBin)?.child;
 
+/** Whether a process a session started is its harness shim. */
+const isShim = (/** @type {{command: string, args: string[]}} */ { command, args }) =>
+  command === process.execPath && args[0] === HARNESS_SHIM;
+
 /** The harness shim a session started. */
-const shimOf = (/** @type {any[]} */ started) =>
-  started.find(({ command }) => command === process.execPath)?.child;
+const shimOf = (/** @type {any[]} */ started) => started.find(isShim)?.child;
+
+/** The `wrangler dev` a session started for a companion Worker in `dir`, by the bin the fixture names. */
+const companionIn = (/** @type {any[]} */ started, /** @type {string} */ dir) =>
+  started.find(({ command, args }) => command === process.execPath && args[0] === join(dir, "node_modules/wrangler/bin/wrangler.js"));
 
 // ── the session ──────────────────────────────────────────────────────────
 
@@ -70,7 +78,7 @@ test("the shim is started at the plan's port, as the text String writes of it, a
     ...deps,
     waitForPort: async (/** @type {string} */ url) => { waited.push(url); },
   });
-  const shim = started.find(({ command }) => command === process.execPath);
+  const shim = started.find(isShim);
   assert.deepEqual(shim?.args, [HARNESS_SHIM]);
   assert.equal(shim?.options.env.HARNESS_SHIM_PORT, "9123");
   assert.deepEqual(waited, ["http://127.0.0.1:9123/"]);
@@ -106,7 +114,7 @@ test("a companion Worker that ends costs the routes its binding serves, not the 
   });
   const said = [];
   const session = await launchSession(plan, artifacts, { ...deps, errLog: (line) => said.push(line) });
-  const companion = started.find(({ command }) => command === "pnpm").child;
+  const companion = companionIn(started, companionDir).child;
   companion.end(1);
   assert.equal(await hasSettled(session.done), false, "the run goes on");
   assert.ok(
@@ -146,8 +154,8 @@ test("a child that cannot start ends the start, which says why", async (t) => {
   const starting = launchSession(plan, artifacts, { ...deps, waitForHealth: waitsForTheEnd });
   // What the system says of a program it cannot start: an error, and no exit.
   router.pid = undefined;
-  router.emit("error", Object.assign(new Error("spawn pnpm ENOENT"), { code: "ENOENT" }));
-  await assert.rejects(starting, /^Error: the router \(wrangler dev\) could not start: spawn pnpm ENOENT$/);
+  router.emit("error", Object.assign(new Error("spawn node ENOENT"), { code: "ENOENT" }));
+  await assert.rejects(starting, { name: "Error", message: "the router (wrangler dev) could not start: spawn node ENOENT" });
   assert.equal(existsSync(runDir), false);
 });
 
@@ -155,7 +163,7 @@ test("a signal a started child could not be sent is reported, however often, and
   const { plan, artifacts, deps, started } = confinedSession(t);
   const said = [];
   const session = await launchSession(plan, artifacts, { ...deps, errLog: (line) => said.push(line) });
-  const shim = started.find(({ command }) => command === process.execPath).child;
+  const shim = shimOf(started);
   // What the system says of a signal it could not send a process it started.
   for (let i = 0; i < 2; i += 1) shim.emit("error", Object.assign(new Error("kill EPERM"), { code: "EPERM" }));
   assert.equal(await hasSettled(session.done), false, "the run goes on");
@@ -430,7 +438,7 @@ test("an unconfined --setup-only run builds no module: it hashes no manifest", a
 test("the shim is started with an IPC channel, and each certificate it asks for is one the run's authority issues then", async (t) => {
   const { plan, artifacts, deps, started } = confinedSession(t);
   const session = await launchSession(plan, artifacts, deps);
-  const { options, child } = started.find(({ command }) => command === process.execPath);
+  const { options, child } = started.find(isShim);
   assert.deepEqual(options.stdio, ["ignore", "inherit", "inherit", "ipc"]);
   // The sandbox's commitment is the authority's first certificate.
   const issuedBefore = artifacts.authority.issued;
@@ -452,20 +460,137 @@ for (const [mode, preserved] of [["audit", { HARNESS_SHIM_PRESERVE_AUTH: "1" }],
     const session = await launchSession(plan, artifacts, {
       ...deps,
       env: {
-        KEPT: "kept",
+        HOME: "/home/operator",
+        PATH: "/usr/bin",
+        FAKE_SECRET: "fixture-not-a-secret",
+        NODE_OPTIONS: "--require /operator/preload.cjs",
         HARNESS_SHIM_CERTIFICATE_COMMAND: "/operator/bin/certificates",
         HARNESS_SHIM_PRESERVE_AUTH: "1",
         HARNESS_SHIM_PORT: "1",
         CLOISTER_BASE_URL: "https://elsewhere.example",
       },
     });
-    const { options } = started.find(({ command }) => command === process.execPath);
+    const { options } = started.find(isShim);
+    // Its settings, which are all it reads: no variable of the operator's,
+    // not even one every process keeps.
     assert.deepEqual(options.env, {
-      KEPT: "kept",
       HARNESS_SHIM_PORT: "8799",
       CLOISTER_BASE_URL: "http://127.0.0.1:8787",
       ...preserved,
     });
+    harnessOf(plan, started).end(0);
+    assert.deepEqual(await session.done, { code: 0, signal: null });
+  });
+}
+
+// ── what each process the run starts is given ────────────────────────────
+
+/** An operator's environment: what every process keeps, and what none is given. */
+const OPERATOR_ENV = Object.freeze({
+  HOME: "/home/operator",
+  PATH: "/usr/bin:/bin",
+  LANG: "",
+  TERM: "xterm-256color",
+  XDG_CONFIG_HOME: "/home/operator/.config-elsewhere",
+  SSL_CERT_FILE: "/etc/operator/certificates.pem",
+  SSL_CERT_DIR: "",
+  FAKE_SECRET: "fixture-not-a-secret",
+  CLOUDFLARE_ENV: "staging",
+  CLOUDFLARE_API_TOKEN: "fixture-not-a-token",
+  MINIFLARE_WORKERD_PATH: "/operator/bin/workerd",
+  MINIFLARE_WORKERD_CONFIG_DEBUG: "/operator/workerd-config.txt",
+  WORKERD_ALL_AUTOGATES: "1",
+  WRANGLER_REGISTRY_PATH: "/home/operator/.wrangler-registry",
+  WRANGLER_SEND_METRICS: "true",
+  NODE_OPTIONS: "--require /operator/preload.cjs",
+  TMPDIR: "/operator/tmp",
+});
+
+test("the confinement helper is given the variables its policy keeps that the operator's environment holds, as it holds them, and no other", async (t) => {
+  const { plan, artifacts, deps, started } = confinedSession(t);
+  const token = plan.target.subscriptionTokenEnv;
+  assert.notEqual(token, "", "the shipped target reads a subscription token, which audit keeps");
+  const session = await launchSession(plan, artifacts, {
+    ...deps,
+    env: { ...OPERATOR_ENV, [token]: "fixture-subscription-not-a-token", [plan.target.apiKeyEnv]: "fixture-not-a-key" },
+  });
+  const helper = started.find(({ command }) => command === plan.sandbox.confineBin);
+  // An empty value is kept as empty, as cloister-harness keeps one.
+  assert.deepEqual(helper.options.env, {
+    HOME: "/home/operator",
+    PATH: "/usr/bin:/bin",
+    LANG: "",
+    TERM: "xterm-256color",
+    [token]: "fixture-subscription-not-a-token",
+  });
+  harnessOf(plan, started).end(0);
+  assert.deepEqual(await session.done, { code: 0, signal: null });
+});
+
+test("each wrangler dev the run starts, the gateway's and a companion's, is given what the run states for it and no other variable of the operator's", async (t) => {
+  const companionDir = testDirectory(t, "run-ends-companion-");
+  const { plan, artifacts, deps, started } = confinedSession(t, {
+    companions: [{ binding: "FIXTURE", service: "fixture-worker", envVar: "FIXTURE_DIR", port: 8790, dir: companionDir }],
+  });
+  /** @type {any} */
+  let routerOptions = null;
+  const session = await launchSession(plan, artifacts, {
+    ...deps,
+    env: OPERATOR_ENV,
+    startLocalRouter: (/** @type {any} */ options) => { routerOptions = options; return deps.startLocalRouter(); },
+  });
+  const stated = {
+    HOME: "/home/operator",
+    PATH: "/usr/bin:/bin",
+    LANG: "",
+    TERM: "xterm-256color",
+    XDG_CONFIG_HOME: "/home/operator/.config-elsewhere",
+    // Set and not empty, so the workerd it starts trusts what it names.
+    SSL_CERT_FILE: "/etc/operator/certificates.pem",
+    TMPDIR: artifacts.wrangler.tmpDir,
+    TMP: artifacts.wrangler.tmpDir,
+    TEMP: artifacts.wrangler.tmpDir,
+    WRANGLER_REGISTRY_PATH: artifacts.wrangler.registryDir,
+    ...WRANGLER_RUN_SETTINGS,
+  };
+  const companion = companionIn(started, companionDir);
+  assert.deepEqual(companion.args, [join(companionDir, "node_modules/wrangler/bin/wrangler.js"), "dev", "--port", "8790"]);
+  assert.equal(companion.options.cwd, companionDir);
+  assert.deepEqual(companion.options.env, stated);
+  // The router's launcher adds the settings that it bind the run's files
+  // (cli/test/runtime/cli-runtime-boundary.test.mjs).
+  assert.deepEqual(routerOptions.env, stated);
+  assert.deepEqual(routerOptions.envFiles, [artifacts.variablesPath]);
+  harnessOf(plan, started).end(0);
+  assert.deepEqual(await session.done, { code: 0, signal: null });
+});
+
+const NOT_FATAL = "  Not fatal — it costs the routes that binding serves, nothing else.";
+for (const [why, wranglerBin, reason] of [
+  ["has no wrangler installed", () => null,
+    (dir) => `no wrangler is installed in ${dir}.\n  Install its dependencies there to have this run start it.\n${NOT_FATAL}`],
+  ["has a wrangler whose manifest cannot be read", () => { throw new Error("fixture manifest names no command"); },
+    (dir) => `the wrangler in ${dir} could not be read (fixture manifest names no command).\n${NOT_FATAL}`],
+]) {
+  test(`a companion Worker whose directory ${why} is reported, not started, and the run goes on`, async (t) => {
+    const companionDir = testDirectory(t, "run-ends-companion-");
+    const { plan, artifacts, deps, started } = confinedSession(t, {
+      companions: [{ binding: "FIXTURE", service: "fixture-worker", envVar: "FIXTURE_DIR", port: 8790, dir: companionDir }],
+    });
+    const said = [];
+    /** @type {string[]} */
+    const looked = [];
+    const session = await launchSession(plan, artifacts, {
+      ...deps,
+      errLog: (line) => said.push(line),
+      wranglerBin: (/** @type {string} */ dir) => { looked.push(dir); return wranglerBin(); },
+    });
+    assert.deepEqual(looked, [companionDir]);
+    assert.equal(started.some(({ args }) => args.includes("dev")), false, "no wrangler dev is started");
+    assert.ok(said.includes(
+      `cloister — env.FIXTURE (fixture-worker) will report [not connected]: ${reason(companionDir)}`,
+    ), said.join("\n"));
+    assert.ok(shimOf(started), "the run goes on");
     harnessOf(plan, started).end(0);
     assert.deepEqual(await session.done, { code: 0, signal: null });
   });

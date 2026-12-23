@@ -1,6 +1,6 @@
 ---
 title: "Threat model — Interlace lease + attestation surface"
-status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22 and thirteen times 2026-12-23 — see callouts below)
+status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22 and fourteen times 2026-12-23 — see callouts below)
 scope: cloister-bd7770 (lease middleware, shipped), cloister-9d49eb (cert chain verifier, shipped), cloister-bd5241 (TS wrapper, shipped), cloister-bdcbe7 (peer_attestations, shipped), cloister-bdef0c (disclosure endpoint, shipped), cloister-c80953 (confinement/v1 §7 identity-digest verify — the runner recomputes the enforced manifest's BLAKE3 digest and fail-closes against the cert-committed value before Sandbox::apply; shipped)
 related_adrs:
   - 0007-interlace-substrate.md
@@ -14,6 +14,30 @@ audit_log: _agent_log/theoretical-foundations-analyst_2026-05-09_agent_log.md (g
 > from outside in. The honest disposition of each invariant — covered, gap,
 > or known-weak — is recorded in §11 *Test contract*. Do not skip §11; that
 > is where the tests-vs-claims accounting lives.
+
+## Status update 2026-12-23 — a run's host processes
+
+Each process a run starts on the host is given the environment the run states
+for it, and no other variable of the operator's environment (ADR-0042, amended
+2026-12-23): the shim its settings alone; `cloister-harness` the variables its
+policy keeps, as the operator's environment holds them; and each
+`wrangler dev`, the gateway's and each companion's, what every harness keeps,
+wrangler's configuration directory, `SSL_CERT_FILE` and `SSL_CERT_DIR` when
+set, a temporary directory and a dev registry of the run's own, and settings
+for no usage metrics, no error report, no `cf` fetch, no banner and no log
+file. The gateway's is also given the settings that it bind the files the run
+names. Miniflare starts workerd with wrangler's environment, so the gateway's
+workerd holds what the run states and the files it names. Each `wrangler dev`
+is the one installed for its directory, run by its bin with the Node that runs
+cloister. §19 records the seam. In §11 a group is added:
+
+| Row | Change | Test, or where it is tracked |
+|---|---|---|
+| P.1 | **Added**: the shim a run starts is given its settings alone | `cli/test/harness/run-ends.test.mjs` |
+| P.2 | **Added**: `cloister-harness` is given the variables its policy keeps, as the operator's environment holds them, and no other | `cli/test/harness/run-ends.test.mjs`, `cli/test/harness/environment.test.mjs` |
+| P.3 | **Added**: each `wrangler dev` a run starts is given the environment the run states for it, and no other variable of the operator's | `cli/test/harness/environment.test.mjs`, `cli/test/harness/run-ends.test.mjs`, `cli/test/runtime/cli-runtime-boundary.test.mjs` |
+| P.4 | **Added**: a `wrangler dev` started so keeps its files in the run's directories, and each workerd it starts holds no other variable of the operator's | `cli/test/harness/run-wrangler.test.mjs` |
+| P.5 | **Added**: each `wrangler dev` is the one installed for its directory, and one with none is not started | `cli/test/dev/wrangler-bin.test.mjs`, `cli/test/harness/run-ends.test.mjs`, `cli/test/runtime/cli-runtime-boundary.test.mjs` |
 
 ## Status update 2026-12-23 — the declared certificate lifetime
 
@@ -934,6 +958,16 @@ under the current bead (cloister-bd32b1) or a derivative bead.
 | R.6 | The shim refuses an identity that is not three texts of their forms, a certificate that is not X.509 or names another key, and a seed that is not that key's, and its refusal repeats nothing it was given | `lint/test/harness-shim-cert-source.test.mjs` |
 | R.7 | A shim a run started asks that run alone, over its channel, refuses a certificate program as well, and ends when the channel closes | `lint/test/harness-shim-lifeline.test.mjs`, `lint/test/harness-shim-cert-source.test.mjs` |
 | R.8 | A declared maximum of `MAX_CLOCK_SKEW_MS` or less refuses a run, and its dry run, before anything is made | `cli/test/harness/describe-run.test.mjs` |
+
+### P. A run's host processes (ADR-0042, amended 2026-12-23)
+
+| ID | Invariant | Test |
+|---|---|---|
+| P.1 | The shim a run starts is given its port, the gateway's address, and in audit the setting that keeps the caller's authorization, and no other variable (`shimEnvironment`) | `cli/test/harness/run-ends.test.mjs` |
+| P.2 | `cloister-harness` is given the variables its policy keeps that the operator's environment holds, each as it holds it, an empty one included, and no other (`keptVariables`) | `cli/test/harness/run-ends.test.mjs`, `cli/test/harness/environment.test.mjs` |
+| P.3 | Each `wrangler dev` a run starts, the gateway's and each companion's, is given what every harness keeps, `XDG_CONFIG_HOME`, `SSL_CERT_FILE` and `SSL_CERT_DIR` when set and not empty, `TMPDIR`, `TMP` and `TEMP` in the run's directory, a dev registry of the run's own, and `WRANGLER_RUN_SETTINGS`, and no other variable of the operator's; the gateway's is also given `ENV_FILE_SETTINGS` (`wranglerEnvironment`) | `cli/test/harness/environment.test.mjs`, `cli/test/harness/run-ends.test.mjs`, `cli/test/runtime/cli-runtime-boundary.test.mjs` |
+| P.4 | The checkout's wrangler, started with that environment on a Worker, serves it, keeps Miniflare's files in the run's temporary directory and records the Worker in the run's registry; a variable Node reads reaches no process, and on Linux each workerd it starts holds no variable of the operator's that the run does not state | `cli/test/harness/run-wrangler.test.mjs` |
+| P.5 | Each `wrangler dev` is the package Node resolves from its directory, run by its bin with the Node that runs cloister; a companion directory with none is reported and not started, and a checkout with none refuses the launch | `cli/test/dev/wrangler-bin.test.mjs`, `cli/test/harness/run-ends.test.mjs`, `cli/test/runtime/cli-runtime-boundary.test.mjs` |
 
 ## 12. Doubt-but-not-disproval check
 
@@ -2448,9 +2482,24 @@ name the gateway reads, an unused one empty, so `.env.local` sets none of
 them for a run, and writes each value as wrangler's reader reads it back,
 refusing before the mint, by the variable's name alone, one it would read as
 another. wrangler loads each file it is named into its own environment, which
-it starts workerd with; the processes a run starts on the host hold the
-operator's environment as well. Open: a run's host processes start with only
-what each needs.
+it starts workerd with.
+
+**Each process a run starts on the host is given the environment the run
+states for it (amended 2026-12-23).** The shim is given its settings alone,
+and `cloister-harness` the variables its policy keeps, as the operator's
+environment holds them, which are the only variables each reads. Each
+`wrangler dev`, the gateway's and each companion's, is given what every
+harness keeps, wrangler's configuration directory, the certificate variables
+workerd reads when the operator sets them, a temporary directory and a dev
+registry in the run's own directory, and settings for no usage metrics, no
+error report, no `cf` fetch, no banner and no log file; the gateway's is also
+given the settings that it bind the files the run names. No other variable of
+the operator's environment reaches a run's process, or the workerd Miniflare
+starts with wrangler's: a credential the operator exported reaches none but
+the subscription token audit gives the harness (ADR-0064). Each `wrangler dev`
+is the one installed for its directory, run by its bin with the Node that runs
+cloister, so no package manager runs between them; a companion directory with
+none is reported `[not connected]` and not started.
 
 **Related:** ADR-0042; `lint/no-dev-mode.mjs`; `cli/lib/harness/run-filesystem.mjs`
 (`cli/test/harness/checkout-roots.test.mjs`, `cli/test/harness/run-scratch.test.mjs`);
@@ -2468,8 +2517,13 @@ unprivileged and as root; `test/routes/vault-proxy-dev-mode.test.ts`;
 (`cli/lib/harness/launch.mjs`; `cli/test/harness/shim-certificates.test.mjs`) and
 the shim's certificate source (`src/harness-shim/certificate-source.ts`;
 `lint/test/harness-shim-cert-source.test.mjs`,
-`lint/test/harness-shim-lifeline.test.mjs`). Open: a certificate program that
-asks notme (`cloister-c3c7b9`); prod credential-ingestion surface (own ADR).
+`lint/test/harness-shim-lifeline.test.mjs`); `shimEnvironment` (`cli/lib/harness/launch.mjs`),
+`keptVariables` and `wranglerEnvironment` (`cli/lib/harness/environment.mjs`;
+`cli/test/harness/environment.test.mjs`, `cli/test/harness/run-ends.test.mjs`,
+`cli/test/harness/run-wrangler.test.mjs`) and `wranglerBin`
+(`cli/lib/dev/wrangler-bin.mjs`; `cli/test/dev/wrangler-bin.test.mjs`). Open: a
+certificate program that asks notme (`cloister-c3c7b9`); prod
+credential-ingestion surface (own ADR).
 
 ## 20. Bundle→vault identity: DPoP-token verify (ADR-0047)
 

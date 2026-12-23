@@ -61,8 +61,9 @@ import { GATEWAY_ARGS, GATEWAY_CONFIG, GATEWAY_IMPORT_PATH, GATEWAY_WORKER, gate
 import { GATEWAY_TEMPLATE } from "../../cli/lib/cluster/generate.mjs";
 import { gatewayValueRows } from "../../cli/lib/cluster/hosts.mjs";
 import { parseTomlToCluster } from "../../cli/lib/cluster/toml-to-cluster.mjs";
+import { TRUSTED_CERTIFICATES } from "../../cli/lib/cluster/trusted-certificates.mjs";
 import { UNWIRED_ADDRESS } from "../../cli/lib/cluster/workerd-bindings.mjs";
-import { TRUSTED_CERTIFICATES, evalGatewayConfig } from "../../lint/lib/workerd-config.mjs";
+import { evalGatewayConfig } from "../../lint/lib/workerd-config.mjs";
 import { compatibilityDate, get, sandbox, startWorkerd, stopWorkerd } from "../../lint/lib/workerd-run.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");

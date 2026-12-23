@@ -64,27 +64,11 @@ export const IMPLICIT_SERVICE = "internet";
  * How that service checks the certificate of a server it reaches over TLS,
  * as the schema writes it: against the authorities "that browsers normally
  * trust". The pinned workerd reads those from the place it runs in
- * (TRUSTED_CERTIFICATES), and a network service that sets no `tlsOptions`
- * has no TLS at all (lint/test/workerd-outbound-tls.test.mjs runs both).
+ * (TRUSTED_CERTIFICATES, cli/lib/cluster/trusted-certificates.mjs), and a network
+ * service that sets no `tlsOptions` has no TLS at all
+ * (lint/test/workerd-outbound-tls.test.mjs runs both).
  */
 export const IMPLICIT_TLS = "( trustBrowserCas = true )";
-
-/**
- * Where the pinned workerd reads the certificates `trustBrowserCas` trusts:
- * one file of them, and one directory it asks for a file named by a hash of
- * the subject it is looking for. The two are built into its TLS library, and
- * each is replaced by the one its variable names, in workerd's environment.
- * The schema says none of this, so lint/test/workerd-outbound-tls.test.mjs
- * watches workerd open each. The image names its file by the variable
- * (apko.yaml), and `task serve:local` passes both from the shell
- * (dev/serve-local.mjs).
- */
-export const TRUSTED_CERTIFICATES = Object.freeze({
-  file: "/etc/ssl/cert.pem",
-  directory: "/etc/ssl/certs",
-  fileVariable: "SSL_CERT_FILE",
-  directoryVariable: "SSL_CERT_DIR",
-});
 
 /**
  * The service workerd defines itself, written out. "An explicit definition

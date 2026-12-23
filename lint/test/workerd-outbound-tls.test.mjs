@@ -23,7 +23,7 @@
 //     named by a hash of the subject it is looking for. The two are built
 //     into it, and each is replaced by the one its variable names,
 //     SSL_CERT_FILE and SSL_CERT_DIR (TRUSTED_CERTIFICATES,
-//     lint/lib/workerd-config.mjs). A test cannot write the built-in ones, so
+//     cli/lib/cluster/trusted-certificates.mjs). A test cannot write the built-in ones, so
 //     the authority is named here by a variable, and the same server is
 //     refused by a workerd that is given neither.
 //
@@ -65,7 +65,8 @@ import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 
 import { GATEWAY_CONFIG_FILE } from "../../cli/lib/cluster/gateway-config.mjs";
-import { IMPLICIT_SERVICE, IMPLICIT_SERVICE_TEXT, IMPLICIT_TLS, TRUSTED_CERTIFICATES, evalGatewayConfig, evalWorkerdValue } from "../lib/workerd-config.mjs";
+import { TRUSTED_CERTIFICATES } from "../../cli/lib/cluster/trusted-certificates.mjs";
+import { IMPLICIT_SERVICE, IMPLICIT_SERVICE_TEXT, IMPLICIT_TLS, evalGatewayConfig, evalWorkerdValue } from "../lib/workerd-config.mjs";
 import { FILE_CALLS, TARGET_BODY, compatibilityDate, getJson, sandbox, startWorkerd, stopWorkerd, target, watchGate } from "../lib/workerd-run.mjs";
 import { testAuthority } from "../lib/x509.mjs";
 

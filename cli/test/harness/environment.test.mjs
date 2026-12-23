@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // What a confined harness's environment holds (cli/lib/harness/environment.mjs,
-// ADR-0064, amended 2026-12-22). The binary that applies it is held on the
-// kernel in tools/harness-sandbox/test/cloister-harness-binary.test.mjs.
+// ADR-0064, amended 2026-12-22), and what each process a run starts beside it
+// is given (ADR-0042, amended 2026-12-23). The binary that applies the first is
+// held on the kernel in tools/harness-sandbox/test/cloister-harness-binary.test.mjs,
+// and a real `wrangler dev` started with the second in
+// cli/test/harness/run-wrangler.test.mjs.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -10,9 +13,12 @@ import { spawnSync } from "node:child_process";
 
 import {
   KEPT_EVERYWHERE,
+  WRANGLER_RUN_SETTINGS,
   credentialVariables,
   environmentNames,
   harnessEnvironment,
+  keptVariables,
+  wranglerEnvironment,
 } from "../../lib/harness/environment.mjs";
 
 /** A target of the test's own, as cluster.toml declares one. */
@@ -100,4 +106,68 @@ test("a declaration that says two things of one variable is refused, naming each
       error instanceof Error && error.message.startsWith('harness target "fixture": ') && error.message.includes(says),
     says);
   }
+});
+
+test("the kept variables are the names the environment holds, each as it holds it, an empty one included, and no other", () => {
+  const env = { HOME: "/home/fixture", LANG: "", FAKE_SECRET: "fixture-not-a-secret", UNSET: undefined };
+  assert.deepEqual(keptVariables(["HOME", "LANG", "UNSET", "ABSENT"], env), { HOME: "/home/fixture", LANG: "" });
+  // A name the environment's prototype answers is not one it holds.
+  assert.deepEqual(keptVariables(["constructor", "toString"], env), {});
+  assert.deepEqual(keptVariables([], env), {});
+});
+
+test("a wrangler is given the names every harness keeps, wrangler's own configuration's, the certificates' when set, and what the run sets: no other variable", () => {
+  const dirs = { tmpDir: "/run/fixture/tmp", registryDir: "/run/fixture/registry" };
+  const env = {
+    HOME: "/home/fixture",
+    PATH: "/usr/bin",
+    TZ: "",
+    XDG_CONFIG_HOME: "/home/fixture/.config-elsewhere",
+    SSL_CERT_FILE: "/etc/fixture/certificates.pem",
+    // Set and empty: the built-in directory is the one workerd reads.
+    SSL_CERT_DIR: "",
+    FAKE_SECRET: "fixture-not-a-secret",
+    // What would change the wrangler, the workerd it starts, or Node.
+    CLOUDFLARE_ENV: "staging",
+    CLOUDFLARE_INCLUDE_PROCESS_ENV: "true",
+    WRANGLER_BUILD_CONDITIONS: "fixture",
+    MINIFLARE_WORKERD_PATH: "/fixture/workerd",
+    MINIFLARE_WORKERD_CONFIG_DEBUG: "/fixture/config.txt",
+    WORKERD_ALL_AUTOGATES: "1",
+    ESBUILD_BINARY_PATH: "/fixture/esbuild",
+    NODE_OPTIONS: "--require /fixture/preload.cjs",
+    // What the run sets, whatever the shell holds.
+    TMPDIR: "/fixture/tmp",
+    WRANGLER_REGISTRY_PATH: "/fixture/registry",
+    WRANGLER_SEND_METRICS: "true",
+    WRANGLER_HIDE_BANNER: "false",
+  };
+  assert.deepEqual(wranglerEnvironment(env, dirs), {
+    HOME: "/home/fixture",
+    PATH: "/usr/bin",
+    TZ: "",
+    XDG_CONFIG_HOME: "/home/fixture/.config-elsewhere",
+    SSL_CERT_FILE: "/etc/fixture/certificates.pem",
+    TMPDIR: "/run/fixture/tmp",
+    TMP: "/run/fixture/tmp",
+    TEMP: "/run/fixture/tmp",
+    WRANGLER_REGISTRY_PATH: "/run/fixture/registry",
+    WRANGLER_SEND_METRICS: "false",
+    WRANGLER_SEND_ERROR_REPORTS: "false",
+    CLOUDFLARE_CF_FETCH_ENABLED: "false",
+    WRANGLER_HIDE_BANNER: "true",
+    WRANGLER_WRITE_LOGS: "false",
+  });
+  assert.deepEqual(Object.keys(WRANGLER_RUN_SETTINGS).sort(), [
+    "CLOUDFLARE_CF_FETCH_ENABLED", "WRANGLER_HIDE_BANNER", "WRANGLER_SEND_ERROR_REPORTS",
+    "WRANGLER_SEND_METRICS", "WRANGLER_WRITE_LOGS",
+  ]);
+  // From an empty environment, what the run sets alone.
+  assert.deepEqual(wranglerEnvironment({}, dirs), {
+    TMPDIR: "/run/fixture/tmp",
+    TMP: "/run/fixture/tmp",
+    TEMP: "/run/fixture/tmp",
+    WRANGLER_REGISTRY_PATH: "/run/fixture/registry",
+    ...WRANGLER_RUN_SETTINGS,
+  });
 });

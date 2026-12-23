@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 import { isDevModeName } from "../../../lint/binding-parity.mjs";
 import { envReads } from "../../../lint/lib/env-reads.mjs";
 import { EnvFileError, envFileText } from "../../lib/dev/wrangler-env-files.mjs";
-import { GATEWAY_VARIABLES, performSetup, resolvePlan, runVariables } from "../../lib/harness/launch.mjs";
+import { GATEWAY_VARIABLES, performSetup, resolvePlan, runVariables, WRANGLER_REGISTRY, WRANGLER_TMP } from "../../lib/harness/launch.mjs";
 import { loadHarnessConfig } from "../../lib/harness/targets.mjs";
 import { LaunchUsageError, PreconditionError } from "../../lib/harness/types.mjs";
 import { testDirectory } from "../fixtures/run-session.mjs";
@@ -112,7 +112,7 @@ test("each value is written as the gateway reads it, and one a mode does not use
   });
 });
 
-test("setup writes them in a file of the run's own, 0600 in a 0700 directory beneath the runs directory, and nothing in the checkout", async (t) => {
+test("setup writes them in a file of the run's own, 0600 in a 0700 directory beneath the runs directory, beside the directories its wranglers are given, and nothing in the checkout", async (t) => {
   const { root, deps, runs, request } = machine(t);
   const plan = await resolvePlan(request(CUSTODY, "custody"), deps);
   assert.equal(dirname(plan.runDir), runs);
@@ -121,12 +121,20 @@ test("setup writes them in a file of the run's own, 0600 in a 0700 directory ben
   const artifacts = await performSetup(plan, deps);
   assert.equal(artifacts.runDir, plan.runDir);
   assert.equal(artifacts.variablesPath, join(plan.runDir, GATEWAY_VARIABLES));
+  assert.deepEqual(artifacts.wrangler, {
+    tmpDir: join(plan.runDir, WRANGLER_TMP),
+    registryDir: join(plan.runDir, WRANGLER_REGISTRY),
+  });
   assert.deepEqual(artifacts.ephemeralPaths, [plan.runDir], "teardown removes the run's directory whole");
   assert.equal(statSync(runs).mode & 0o777, 0o700);
   assert.equal(statSync(plan.runDir).mode & 0o777, 0o700);
   assert.equal(statSync(artifacts.variablesPath).mode & 0o777, 0o600);
+  for (const dir of [artifacts.wrangler.tmpDir, artifacts.wrangler.registryDir]) {
+    assert.equal(statSync(dir).mode & 0o777, 0o700, dir);
+    assert.deepEqual(readdirSync(dir), [], `${dir} is made empty`);
+  }
   assert.equal(readFileSync(artifacts.variablesPath, "utf8"), envFileText(runVariables(plan, AUTHORITY)));
-  assert.deepEqual(readdirSync(plan.runDir), [GATEWAY_VARIABLES]);
+  assert.deepEqual(readdirSync(plan.runDir).sort(), [GATEWAY_VARIABLES, WRANGLER_REGISTRY, WRANGLER_TMP].sort());
   assert.deepEqual(readdirSync(root), [], "nothing is written in the checkout");
 });
 
