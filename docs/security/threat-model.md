@@ -1,6 +1,6 @@
 ---
 title: "Threat model — Interlace lease + attestation surface"
-status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22 and eight times 2026-12-23 — see callouts below)
+status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22 and nine times 2026-12-23 — see callouts below)
 scope: cloister-bd7770 (lease middleware, shipped), cloister-9d49eb (cert chain verifier, shipped), cloister-bd5241 (TS wrapper, shipped), cloister-bdcbe7 (peer_attestations, shipped), cloister-bdef0c (disclosure endpoint, shipped), cloister-c80953 (confinement/v1 §7 identity-digest verify — the runner recomputes the enforced manifest's BLAKE3 digest and fail-closes against the cert-committed value before Sandbox::apply; shipped)
 related_adrs:
   - 0007-interlace-substrate.md
@@ -14,6 +14,21 @@ audit_log: _agent_log/theoretical-foundations-analyst_2026-05-09_agent_log.md (g
 > from outside in. The honest disposition of each invariant — covered, gap,
 > or known-weak — is recorded in §11 *Test contract*. Do not skip §11; that
 > is where the tests-vs-claims accounting lives.
+
+## Status update 2026-12-23 — a nonce's retention is held to twice the skew bound
+
+The ledger's retention, `SEEN_NONCES_RETENTION_MS`, is declared beside the
+ledger (`src/storage/seen-nonces.ts`), and `lint:timing` holds it to at
+least twice the skew bound: on one clock a replay passes step 1b no later
+than that after its nonce was admitted. §6.2's callout says so. Row M.3 as
+first written ties the deletion to a certificate's lifetime, which bounds a
+replay too where it is shorter; the skew bound holds whatever lifetime a
+certificate is issued with. The same rail holds the gateway's maximum bundle
+age to notme's (row C.12). In §11 a row is added:
+
+| Row | Change | Test, or where it is tracked |
+|---|---|---|
+| M.4 | **Added**: a nonce is kept at least twice the skew bound after a gateway admitted it | `lint/test/timing-invariants.test.mjs` |
 
 ## Status update 2026-12-23 — a CA bundle's age is read by its issue time
 
@@ -325,6 +340,13 @@ testable.
 | 6.1.6 | Cert with a critical unknown extension | Ignored (silent accept) | **§11 row C.6 (proposed) — known gap** |
 
 ### 6.2 Replay defense (steps 6 + 8)
+
+> **Status 2026-12-23.** `lint:timing` holds the ledger's retention to at
+> least twice the skew bound (§11 row M.4): on one clock a replay passes step
+> 1b no later than that after its nonce was admitted. The retention is an
+> hour; what it keeps beyond twice the bound covers the disagreement between
+> the clocks involved (the gateway that admitted an envelope, the one a
+> replay reaches, and the TrustStore's, which deletes), which nothing bounds.
 
 > **Status 2026-12-22.** Rows 6.2.3 and 6.2.7 are closed. The ledger
 > refuses a replayed envelope (`cloister-c5c846`) and keeps each nonce for
@@ -768,6 +790,7 @@ under the current bead (cloister-bd32b1) or a derivative bead.
 | M.1 | **CLOSED** — Same envelope replayed within cert TTL is rejected | `cloister-c5c846` (closed). `test/routes/lease-middleware.test.ts` ("verifyAndUpsertLease — replay defense") |
 | M.2 | **CLOSED** — Nonce reuse with different ts is rejected | `cloister-c5c846` (closed). `(cert_fp, nonce)` PK in `seen_nonces` table; `test/storage/seen-nonces.test.ts` ("duplicate (cert_fp, nonce)" + "triple-replay") |
 | M.3 | **CLOSED** — `(cert_fp, nonce)` table eviction matches cert TTL | `cloister-c5c846` (closed). `pruneSeenNoncesBefore()` helper; `test/storage/seen-nonces.test.ts` ("pruneSeenNoncesBefore") |
+| M.4 | A nonce is kept at least twice the skew bound after a gateway admitted it (`SEEN_NONCES_RETENTION_MS` ≥ 2 × `MAX_CLOCK_SKEW_MS`), whatever a certificate's lifetime | `lint:timing`; `lint/test/timing-invariants.test.mjs` |
 
 ### D. Disclosure endpoint (planned, cloister-bdef0c)
 

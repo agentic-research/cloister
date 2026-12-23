@@ -22,12 +22,23 @@
 //
 // Garbage collection:
 //
-//   The math friend's threat model accepts that nonces older than the
-//   max cert TTL can be evicted; an attacker can't replay a cert that's
-//   already expired. Phase 1: no GC — entries accumulate. SQLite
-//   handles millions of rows without trouble; rows are 64 bytes each;
-//   at sustained 100 req/sec the ledger grows ~5 MB/day. Phase 2 work
-//   filed as a follow-up: opportunistic prune on every Nth UPSERT.
+//   The TrustStore's hourly alarm deletes the rows older than
+//   SEEN_NONCES_RETENTION_MS (`pruneSeenNoncesBefore`). A row records the
+//   clock of the gateway that admitted the envelope, and the skew bound
+//   (step 1b, MAX_CLOCK_SKEW_MS) admits an envelope while its `ts` is within
+//   the bound of the server clock. So on one clock a replay passes step 1b
+//   no later than twice the bound after its nonce was admitted, and a row
+//   deleted sooner would let it through: `lint:timing` holds the retention
+//   to at least twice the bound. What the retention keeps beyond that covers
+//   the disagreement between the clocks involved (the gateway that admitted
+//   the envelope, the one a replay reaches, and the TrustStore's, which
+//   deletes), which nothing here bounds.
+
+/**
+ * How long the ledger keeps a nonce after a gateway admitted it, in ms: an
+ * hour, at least twice MAX_CLOCK_SKEW_MS (see above, `lint:timing`).
+ */
+export const SEEN_NONCES_RETENTION_MS = 60 * 60 * 1000;
 
 /** SQL DDL for the seen_nonces table. Idempotent — `CREATE IF NOT EXISTS`. */
 export const SCHEMA_SEEN_NONCES = `

@@ -58,14 +58,13 @@
 //   1 — drift: a live source contradicts its recorded vocabulary
 //   2 — toolchain error (a source file is unreadable or unparseable)
 
-import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
-import { withoutRepositoryVariables } from "../cli/lib/git-env.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
+import { CheckoutReadError, filesAtRecordedCommit, locateCheckout } from "./lib/recorded-checkout.mjs";
 import { isScript, parseScript } from "./lib/scripts.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -278,82 +277,21 @@ function observeMache(text, source) {
 // ── Read mache where its history reaches the record ──────────────────────
 
 /**
- * Run git in `root` as a reader: with none of git's repository variables, so
- * that a hook's repository is not the one read (cli/lib/git-env.mjs), and
- * with no optional lock, so that reading another checkout never writes it.
- * Each run is bounded, so a git that waits fails rather than hangs.
- */
-function gitAt(root, env, args) {
-  return spawnSync("git", ["-C", root, ...args], {
-    env: { ...withoutRepositoryVariables(env), GIT_OPTIONAL_LOCKS: "0" },
-    encoding: "utf8",
-    timeout: 30_000,
-  });
-}
-
-/** What a git run that failed said, in one line. */
-function failure(run) {
-  return run.error?.message ?? (run.stderr.trim().split("\n")[0] || `exit ${run.status}`);
-}
-
-/** The output of a git run in `root` that must succeed. */
-function gitOut(root, env, args) {
-  const run = gitAt(root, env, args);
-  if (run.error !== undefined || run.status !== 0) {
-    throw new ToolchainError(`git ${args[0]} in ${root}: ${failure(run)}`);
-  }
-  return run.stdout;
-}
-
-/**
  * What the mache checkout at `root` says of `record`. Its file at the
  * recorded path is read from the commit checked out there, and compared only
  * when that commit descends from the recorded one; otherwise the half is
- * UNKNOWN, and `why` says so. `at` is the commit read.
+ * UNKNOWN, and `why` says so. `at` is the commit read. How a checkout is read
+ * is lib/recorded-checkout.mjs's, which timing-invariants.mjs reads notme by.
  *
  * @param {string} root
  * @param {{ record?: typeof RECORDED.mache, env?: Record<string, string | undefined> }} [options]
  */
 export function macheResult(root, { record = RECORDED.mache, env = process.env } = {}) {
-  const recorded = record.commit.slice(0, 7);
-  const descends = gitAt(root, env, ["merge-base", "--is-ancestor", record.commit, "HEAD"]);
-  if (descends.error === undefined && descends.status === 1) {
-    return {
-      side: "mache",
-      verdict: "unknown",
-      problems: [],
-      why: `the history at ${root} does not reach mache ${recorded}, the commit the record was observed at`,
-    };
-  }
-  if (descends.error !== undefined || descends.status !== 0) {
-    return {
-      side: "mache",
-      verdict: "unknown",
-      problems: [],
-      why: `git cannot tell whether the history at ${root} reaches mache ${recorded}: ${failure(descends)}`,
-    };
-  }
-  const at = gitOut(root, env, ["rev-parse", "--verify", "HEAD"]).trim();
-  const entries = gitOut(root, env, ["ls-tree", "-z", "HEAD", "--", record.source]).split("\0").filter(Boolean);
-  if (entries.length === 0) {
-    return {
-      side: "mache",
-      verdict: "violated",
-      at,
-      problems: [`${record.source} is not in mache at ${at.slice(0, 7)}, which descends from ${recorded}: mache moved or removed it`],
-    };
-  }
-  const [, type, object] = entries[0].slice(0, entries[0].indexOf("\t")).split(" ");
-  if (type !== "blob") {
-    return {
-      side: "mache",
-      verdict: "violated",
-      at,
-      problems: [`${record.source} is a ${type} in mache at ${at.slice(0, 7)}, not a file`],
-    };
-  }
-  const text = gitOut(root, env, ["cat-file", "blob", object]);
-  return { ...compare("mache", record, observeMache(text, record.source)), at };
+  const read = filesAtRecordedCommit(root, { repo: "mache", commit: record.commit, paths: [record.source], env });
+  if (!read.reached) return { side: "mache", verdict: "unknown", problems: [], why: read.why };
+  const file = read.files.get(record.source);
+  if ("problem" in file) return { side: "mache", verdict: "violated", at: read.at, problems: [file.problem] };
+  return { ...compare("mache", record, observeMache(file.text, record.source)), at: read.at };
 }
 
 // ── Locate mache, or explain why not ─────────────────────────────────────
@@ -365,14 +303,7 @@ export function macheResult(root, { record = RECORDED.mache, env = process.env }
  * record is `macheResult`'s to say.
  */
 export function locateMache({ env = process.env, repoRoot = REPO_ROOT } = {}) {
-  const explicit = env.MACHE_REPO;
-  if (explicit) {
-    return existsSync(explicit) ? { root: explicit, why: null } : { root: null, why: `MACHE_REPO=${explicit} names nothing` };
-  }
-  const sibling = resolve(repoRoot, "..", "mache");
-  return existsSync(sibling)
-    ? { root: sibling, why: null }
-    : { root: null, why: `no MACHE_REPO set and no mache checkout at ${sibling}` };
+  return locateCheckout({ name: "mache", variable: "MACHE_REPO", env, repoRoot });
 }
 
 // ── Compare ──────────────────────────────────────────────────────────────
@@ -413,7 +344,7 @@ function main() {
         : macheResult(mache.root),
     );
   } catch (e) {
-    if (e instanceof ToolchainError) {
+    if (e instanceof ToolchainError || e instanceof CheckoutReadError) {
       console.error(`lint-smell-rule-kinship: ${e.message}`);
       return 2;
     }

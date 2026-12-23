@@ -389,10 +389,10 @@ directory's subdirectory of the state's name. The gateway's store used to be
 `<dir>/cloister-router`; when that exists and `<dir>/cloister-do` does not,
 compose refuses to start the gateway and names the `mv` that keeps it.
 
-A more dangerous class of drift — timing/security constants — is
-tracked under `cloister-7ea4c4`: cert TTL ↔ bundle refresh ↔ seen_nonces
-eviction ↔ pending-attestation alarms must satisfy specific invariants
-or the cluster is silently insecure.
+The timing constants security rests on are held by `task lint:timing`
+(`lint/timing-invariants.mjs`, `cloister-7ea4c4`): the nonce ledger keeps a
+nonce at least twice the lease's skew bound, and the gateway's maximum CA
+bundle age is notme's.
 
 ### SIGTERM behavior
 
