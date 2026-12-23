@@ -119,8 +119,6 @@
     "pubkeyBinding": "INTERLACE_MASTER_PUBKEY"
   },
   "policy": {
-    "maxCertLifetimeSeconds": 300,
-    "requireInterlock": true,
-    "minAlgorithm": "ed25519"
+    "requireInterlock": true
   }
 }

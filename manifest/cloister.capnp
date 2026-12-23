@@ -198,19 +198,22 @@ struct Actor {
 # Interlace policy declared in the .well-known/interlace/index.json
 # doc — peers learn the actor's requirements before initiating.
 struct InterlacePolicy {
-  # Maximum lifetime (seconds) for ephemeral certs the actor will accept.
-  # Defaults to 300 (5 min) per the spec; lower values tighten the
-  # blast radius of cert compromise.
-  maxCertLifetimeSeconds @0 :UInt32;
+  # Maximum lifetime (seconds) for ephemeral certs the actor will accept:
+  # 300 (5 min) unless declared. No Interlace spec states a default, so this
+  # schema does, once, as cluster.capnp does: the gateway's reader fills a
+  # field its declaration leaves out from it (ADR-0031, amended 2026-12-23).
+  # Lower values tighten the blast radius of cert compromise.
+  maxCertLifetimeSeconds @0 :UInt32 = 300;
 
   # Whether peer interactions must carry interlock peer-refs (Interlace §6.2).
   # True ⇒ first-class bilateral chain; false ⇒ leases-only relationship.
   requireInterlock       @1 :Bool;
 
-  # Minimum signature algorithm the actor will accept on incoming certs.
-  # Stricter than the actor's own `algorithm` is allowed (e.g. actor
-  # signs with ed25519 but only accepts ml-dsa-44 from peers).
-  minAlgorithm           @2 :Text;
+  # Minimum signature algorithm the actor will accept on incoming certs:
+  # ed25519 unless declared. Stricter than the actor's own `algorithm` is
+  # allowed (e.g. actor signs with ed25519 but only accepts ml-dsa-44 from
+  # peers).
+  minAlgorithm           @2 :Text = "ed25519";
 }
 
 struct Metadata {

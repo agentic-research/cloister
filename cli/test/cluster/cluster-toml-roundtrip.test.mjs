@@ -37,11 +37,10 @@ const REPO_ROOT = resolve(HERE, "../../..");
 // ── Fixtures ──────────────────────────────────────────────────────────────
 
 /**
- * Canonical "all-empty" Gateway value — the back-compat default for
- * pre-Phase-4a cluster.toml files (cloister-c919d7 / ADR-0031).
- * Schema requires the field; this is the zero value zod accepts.
- * The emitter falls through to its ART-default template when it
- * sees this exact shape.
+ * What a cluster.toml with no [gateway] parses to (cloister-c919d7 /
+ * ADR-0031): each field the schema's default, which is its type's zero but
+ * for the two the policy declares (ADR-0031, amended 2026-12-23). The
+ * emitter takes the default identity for it.
  */
 const EMPTY_GATEWAY = {
   metadata: { name: "", version: "", metaNamespace: "" },
@@ -53,9 +52,9 @@ const EMPTY_GATEWAY = {
     tunnelEndpoint: "",
   },
   policy: {
-    maxCertLifetimeSeconds: 0,
+    maxCertLifetimeSeconds: 300,
     requireInterlock: false,
-    minAlgorithm: "",
+    minAlgorithm: "ed25519",
   },
   vaultProxyServices: [],
       harnessTargets: [],
@@ -1886,9 +1885,10 @@ minAlgorithm           = "ed25519"
   assert.ok(emitted.includes('name = "cloister-test"'), "metadata.name must round-trip");
   assert.ok(emitted.includes("[gateway.actor]"),     "emitted TOML must carry [gateway.actor]");
   assert.ok(emitted.includes('fingerprint = "' + "sha256:" + "b".repeat(64) + '"'));
-  assert.ok(emitted.includes("[gateway.policy]"),    "emitted TOML must carry [gateway.policy]");
-  assert.ok(emitted.includes("maxCertLifetimeSeconds = 300"));
-  assert.ok(emitted.includes("requireInterlock = true"));
+  // A policy field that is the schema's default is left out, and reads back
+  // as itself: 300 and ed25519 are the defaults cluster.capnp declares.
+  // smol-toml reads a table as an object with no prototype.
+  assert.deepEqual({ ...parseToml(emitted).gateway.policy }, { requireInterlock: true });
 
   // Empty fields (attestationRepo, tunnelEndpoint) are dropped from the
   // canonical emit so operators see only what they actually set.
@@ -2025,7 +2025,7 @@ test("gateway: partial population (only metadata.name) emits only that subtable"
     gateway: {
       metadata: { name: "cloister-partial", version: "", metaNamespace: "" },
       actor: { fingerprint: "", algorithm: "", pubkeyBinding: "", attestationRepo: "", tunnelEndpoint: "" },
-      policy: { maxCertLifetimeSeconds: 0, requireInterlock: false, minAlgorithm: "" },
+      policy: EMPTY_GATEWAY.policy,
       vaultProxyServices: [],
       harnessTargets: [],
       // ADR-0061 — appended field; an empty gateway declares no skills.
@@ -2039,31 +2039,27 @@ test("gateway: partial population (only metadata.name) emits only that subtable"
   assert.ok(!toml.includes("[gateway.policy]"),   "empty policy block must NOT emit");
 });
 
-test("gateway: requireInterlock = false lands in TOML when other fields are set (oss-launch-minimal shape)", () => {
-  // oss-launch-minimal explicitly sets `requireInterlock = false` to
-  // disable Interlace's bilateral chain requirement. That `false` is a
-  // meaningful operator choice + must appear in the canonical TOML
-  // when other gateway fields are populated.
-  const cluster = {
-    metadata: { name: "permissive", version: "0.0.1" },
+test("gateway: a policy field is written when it is not the schema's default, its type's zero included", async () => {
+  // The writer once left out a lifetime of 0 and an empty algorithm, the
+  // types' zeros, which the schema's defaults now read back as 300 and
+  // ed25519 (ADR-0031, amended 2026-12-23).
+  const withPolicy = (policy) => ({
+    metadata: { name: "policy", version: "0.0.1" },
     bundles: [],
     wires: [],
     inputs: [],
     routes: [],
-    gateway: {
-      metadata: { name: "cloister-permissive", version: "0.0.1", metaNamespace: "" },
-      actor: { fingerprint: "", algorithm: "ed25519", pubkeyBinding: "", attestationRepo: "", tunnelEndpoint: "" },
-      policy: { maxCertLifetimeSeconds: 300, requireInterlock: false, minAlgorithm: "ed25519" },
-      vaultProxyServices: [],
-      harnessTargets: [],
-      // ADR-0061 — appended field; an empty gateway declares no skills.
-      skills: [],
-    },
-  };
-  const toml = clusterToToml(cluster);
-  assert.ok(toml.includes("requireInterlock = false"), "explicit false must land in TOML");
-  assert.ok(toml.includes("algorithm = \"ed25519\""), "actor.algorithm must round-trip");
-  assert.ok(toml.includes("maxCertLifetimeSeconds = 300"));
+    gateway: { ...EMPTY_GATEWAY, metadata: { name: "cloister-policy", version: "0.0.1", metaNamespace: "" }, policy },
+    inspect: EMPTY_INSPECT,
+  });
+  const zeros = { maxCertLifetimeSeconds: 0, requireInterlock: false, minAlgorithm: "" };
+  const toml = clusterToToml(withPolicy(zeros));
+  // smol-toml reads a table as an object with no prototype.
+  assert.deepEqual({ ...parseToml(toml).gateway.policy }, { maxCertLifetimeSeconds: 0, minAlgorithm: "" });
+  assert.deepEqual((await parseTomlToCluster(toml)).gateway.policy, zeros);
+
+  // A policy whose every field is its default is left out whole.
+  assert.equal(parseToml(clusterToToml(withPolicy(EMPTY_GATEWAY.policy))).gateway.policy, undefined);
 });
 
 test("gateway: canonical roundtrip is byte-equal across two emissions", async () => {

@@ -266,8 +266,6 @@ name = "cloister-art"
 version = "0.1.0"
 
 [gateway.policy]
-maxCertLifetimeSeconds = 300
-minAlgorithm = "ed25519"
 requireInterlock = true
 
 [[connections]]

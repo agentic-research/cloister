@@ -24,9 +24,11 @@
 // writes stays readable by an older gateway unless it uses what the older one
 // lacks.
 
+import { isDeepStrictEqual } from "node:util";
 import { heldLock } from "../oci-artifact.mjs";
 import { loadClusterSchema } from "./cluster-schema.mjs";
 import { GATEWAY_DIRECTORY, GATEWAY_FILES } from "./gateway-host.mjs";
+import { capnpShape } from "./toml-shape.mjs";
 
 /** Where a cluster directory keeps the gateway's declaration. */
 export const GATEWAY_DECLARATION = `${GATEWAY_DIRECTORY}/${GATEWAY_FILES.declaration}`;
@@ -112,7 +114,7 @@ export async function lockedGeneratedBackends(lock, where) {
  */
 export async function renderGatewayDeclaration(cluster, generatedBackends = [], { warn = console.warn } = {}) {
   const { parseGatewayDeclaration, readGatewayDeclaration, toolSchemas } = await loadGatewayCode();
-  const declaration = parseGatewayDeclaration(withGeneratedBackends(gatewayValue(cluster), generatedBackends, warn));
+  const declaration = parseGatewayDeclaration(withGeneratedBackends(await gatewayValue(cluster), generatedBackends, warn));
   // The gateway's own tools get their schemas from its code when it starts,
   // so the file leaves them as cluster.toml does; the check runs with them.
   readGatewayDeclaration(declaration, toolSchemas);
@@ -179,10 +181,11 @@ function withoutDefaults(value, defaults) {
 
 // ── From cluster.toml ─────────────────────────────────────────────────────
 
-// The gateway's identity and policy when cluster.toml declares no [gateway]:
-// the values the root's cloister.capnp carried before cluster.toml could
-// declare them (cloister-c919d7, ADR-0031).
-const DEFAULT_GATEWAY = {
+// The gateway's identity when cluster.toml declares no [gateway]: the values
+// the root's cloister.capnp carried before cluster.toml could declare them
+// (cloister-c919d7, ADR-0031). Its policy is the schema's, which states each
+// default once (ADR-0031, amended 2026-12-23).
+const DEFAULT_IDENTITY = {
   metadata: { name: "cloister-art", version: "0.1.0" },
   actor: {
     // Empty = the documented Interlace opt-out (src/routes/well-known.ts: an
@@ -197,42 +200,34 @@ const DEFAULT_GATEWAY = {
     attestationRepo: "",
     tunnelEndpoint:  "",
   },
-  policy: {
-    maxCertLifetimeSeconds: 300,
-    requireInterlock:       true,
-    minAlgorithm:           "ed25519",
-  },
 };
 
 /**
  * The gateway's declaration as cluster.toml states it: [gateway]'s metadata,
  * actor, policy and vault proxy services, and [[routes]]. A [gateway] that
- * sets none of those (what `parseTomlToCluster` gives a cluster.toml with no
- * [gateway]) takes DEFAULT_GATEWAY whole, and one that sets any takes the
+ * sets none of those to a value other than the schema's default (what
+ * `parseTomlToCluster` gives a cluster.toml with no [gateway]) takes
+ * DEFAULT_IDENTITY's metadata and actor, and one that sets any takes the
  * operator's values verbatim, with no merge: `oss-launch-minimal` sets
  * `actor.fingerprint = ""` to opt out of Interlace discovery, and a merge
- * would replace it. [gateway]'s other members (harnessTargets, skills) are
- * not the gateway's.
+ * would replace it. A value that is its default is the value the parser
+ * gives a field the file leaves out, and the TOML writer leaves it out
+ * (`writtenFields`, ./cluster-to-toml.mjs), so it declares nothing.
+ * [gateway]'s other members (harnessTargets, skills) are not the gateway's.
  */
-function gatewayValue(cluster) {
-  const declared = gatewayMembers(cluster.gateway ?? {});
-  const g = holdsAnyValue(declared) ? declared : DEFAULT_GATEWAY;
+async function gatewayValue(cluster) {
+  const { GatewaySchema } = await loadClusterSchema();
+  // A [gateway] the file leaves out, as the parser reads it (capnpShape gives
+  // each struct the file leaves out, and the schema fills in each default).
+  const unset = gatewayMembers(GatewaySchema.parse(capnpShape({}, "Gateway")));
+  const declared = cluster.gateway === undefined ? unset : gatewayMembers(cluster.gateway);
+  const g = isDeepStrictEqual(declared, unset) ? { ...unset, ...DEFAULT_IDENTITY } : declared;
   return { ...gatewayMembers(g), vaultProxyServices: g.vaultProxyServices ?? [], routes: cluster.routes ?? [] };
 }
 
 /** The members of [gateway] the gateway's declaration takes. */
 function gatewayMembers(g) {
   return { metadata: g.metadata, actor: g.actor, policy: g.policy, vaultProxyServices: g.vaultProxyServices };
-}
-
-/**
- * Whether `value` holds anything but its type's zero, at any depth: a field
- * the schema adds is read with no change here.
- */
-function holdsAnyValue(value) {
-  if (Array.isArray(value)) return value.length > 0;
-  if (value !== null && typeof value === "object") return Object.values(value).some(holdsAnyValue);
-  return value !== undefined && value !== null && value !== "" && value !== 0 && value !== false;
 }
 
 // ── The lock's generated backends, on the /mcp route ──────────────────────

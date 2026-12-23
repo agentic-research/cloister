@@ -422,7 +422,34 @@ test("with no [gateway], the gateway takes the default identity and policy", asy
   assert.equal(gateway.actor.fingerprint, "");
   assert.equal(gateway.actor.algorithm, "ed25519");
   assert.equal(gateway.actor.pubkeyBinding, "INTERLACE_MASTER_PUBKEY");
-  assert.deepEqual(gateway.policy, { maxCertLifetimeSeconds: 300, requireInterlock: true, minAlgorithm: "ed25519" });
+  // The policy is the schema's: cluster.capnp declares each default once
+  // (ADR-0031, amended 2026-12-23).
+  assert.deepEqual(gateway.policy, { maxCertLifetimeSeconds: 300, requireInterlock: false, minAlgorithm: "ed25519" });
+});
+
+test("a [gateway] that sets each field to the schema's default declares nothing, and takes the default identity", async (t) => {
+  // The TOML writer leaves a default out, so a file that writes one reads
+  // as the file that does not.
+  const { gateway } = await generated({
+    "cluster.toml": clusterToml(HEALTH, `
+[gateway.policy]
+maxCertLifetimeSeconds = 300
+minAlgorithm = "ed25519"
+`),
+  }, t);
+  assert.equal(gateway.metadata.name, "cloister-art");
+  assert.equal(gateway.actor.pubkeyBinding, "INTERLACE_MASTER_PUBKEY");
+});
+
+test("a [gateway] that sets only its policy is the operator's, and the policy's other fields are the schema's defaults", async (t) => {
+  const { gateway } = await generated({
+    "cluster.toml": clusterToml(HEALTH, `
+[gateway.policy]
+maxCertLifetimeSeconds = 600
+`),
+  }, t);
+  assert.equal(gateway.metadata.name, "", "nothing is merged from the default identity");
+  assert.deepEqual(gateway.policy, { maxCertLifetimeSeconds: 600, requireInterlock: false, minAlgorithm: "ed25519" });
 });
 
 test("a [gateway] that sets any one field is the operator's: a field is not read as unset because nothing lists it", async (t) => {

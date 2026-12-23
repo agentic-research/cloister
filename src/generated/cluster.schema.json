@@ -527,9 +527,9 @@
     "InterlacePolicy": {
       "type": "object",
       "properties": {
-        "maxCertLifetimeSeconds": { "type": "integer", "minimum": 0 },
+        "maxCertLifetimeSeconds": { "type": "integer", "minimum": 0, "default": 300 },
         "requireInterlock": { "type": "boolean" },
-        "minAlgorithm": { "type": "string" }
+        "minAlgorithm": { "type": "string", "default": "ed25519" }
       },
       "required": ["maxCertLifetimeSeconds", "requireInterlock", "minAlgorithm"],
       "additionalProperties": false

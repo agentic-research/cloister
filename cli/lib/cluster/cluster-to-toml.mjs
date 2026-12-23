@@ -29,6 +29,7 @@
  */
 
 import { stringify as stringifyToml } from "smol-toml";
+import { ActorSchema, GatewayMetadataSchema, InterlacePolicySchema } from "../../../src/generated/cluster.zod.ts";
 import { declaredDimensions } from "./confinement.mjs";
 
 // ── Public API ────────────────────────────────────────────────────────────
@@ -214,16 +215,12 @@ function canonicalizeTarget(target) {
 
 /**
  * Phase 4a canonicalizer for the `[gateway]` block. Returns `null`
- * when every field is empty (the back-compat default — caller omits
- * the section); otherwise returns the canonical sub-table object.
+ * when the block writes nothing (caller omits the section); otherwise
+ * returns the canonical sub-table object.
  *
- * Emission rules per field:
- *   - String fields: emit only when non-empty.
- *   - UInt32 (`maxCertLifetimeSeconds`): emit only when > 0.
- *   - Boolean (`requireInterlock`): emit when it is true, and when any
- *     other policy field is emitted (so the operator's explicit `false`
- *     beside one lands in TOML for oss-launch-minimal, but a policy left
- *     at its defaults stays section-free).
+ * `[gateway.metadata]`, `[gateway.actor]` and `[gateway.policy]` each write
+ * the fields whose value is not the schema's default (`writtenFields`), so a
+ * subtable whose every field is its default is not written.
  *
  * Keys inside each subtable are alphabetized to match the rest of
  * the canonicalization rules (sortKeys + smol-toml's stable-emit
@@ -254,38 +251,9 @@ function canonicalizeGateway(g) {
       })
     : [];
 
-  const metaBody = {};
-  if (typeof meta.name    === "string" && meta.name    !== "") metaBody.name    = meta.name;
-  if (typeof meta.version === "string" && meta.version !== "") metaBody.version = meta.version;
-  if (typeof meta.metaNamespace === "string" && meta.metaNamespace !== "") metaBody.metaNamespace = meta.metaNamespace;
-
-  const actorBody = {};
-  if (typeof actor.fingerprint     === "string" && actor.fingerprint     !== "") actorBody.fingerprint     = actor.fingerprint;
-  if (typeof actor.algorithm       === "string" && actor.algorithm       !== "") actorBody.algorithm       = actor.algorithm;
-  if (typeof actor.pubkeyBinding   === "string" && actor.pubkeyBinding   !== "") actorBody.pubkeyBinding   = actor.pubkeyBinding;
-  if (typeof actor.attestationRepo === "string" && actor.attestationRepo !== "") actorBody.attestationRepo = actor.attestationRepo;
-  if (typeof actor.tunnelEndpoint  === "string" && actor.tunnelEndpoint  !== "") actorBody.tunnelEndpoint  = actor.tunnelEndpoint;
-
-  const policyBody = {};
-  if (typeof policy.maxCertLifetimeSeconds === "number" && policy.maxCertLifetimeSeconds > 0) {
-    policyBody.maxCertLifetimeSeconds = policy.maxCertLifetimeSeconds;
-  }
-  if (typeof policy.minAlgorithm === "string" && policy.minAlgorithm !== "") {
-    policyBody.minAlgorithm = policy.minAlgorithm;
-  }
-
-  // `requireInterlock` is written when it is true: false is the default the
-  // reader restores, and a true left out would read back false, turning the
-  // policy off. It is written as false too when another policy field is
-  // written, which keeps the operator's explicit `false` beside one
-  // (oss-launch-minimal sets `requireInterlock = false` alongside
-  // `minAlgorithm = "ed25519"`). `maxCertLifetimeSeconds` follows the
-  // "emit only when > 0" rule above (0 is the canonical unset sentinel for
-  // UInt32).
-  const policyHasContent = Object.keys(policyBody).length > 0;
-  if (typeof policy.requireInterlock === "boolean" && (policy.requireInterlock || policyHasContent)) {
-    policyBody.requireInterlock = policy.requireInterlock;
-  }
+  const metaBody = writtenFields(meta, GatewayMetadataSchema);
+  const actorBody = writtenFields(actor, ActorSchema);
+  const policyBody = writtenFields(policy, InterlacePolicySchema);
 
   if (
     Object.keys(metaBody).length === 0 &&
@@ -305,6 +273,29 @@ function canonicalizeGateway(g) {
   if (harnessTargets.length > 0) out.harnessTargets = harnessTargets;
   if (skills.length > 0) out.skills = skills;
   return sortKeys(out);
+}
+
+/**
+ * The fields of a `[gateway]` subtable the file writes: each whose value is
+ * not the one the parser gives a field the file leaves out, which `schema`
+ * fills in reading an empty table. A default is declared once, in
+ * cluster.capnp, so a field left out reads back as the value it was written
+ * from, and every other value is written, its type's zero included: a
+ * declared `maxCertLifetimeSeconds = 0` is not the default 300, and leaving
+ * it out would turn it into 300 (ADR-0031, amended 2026-12-23). Keys come
+ * from the value, as `canonicalizeHarnessTarget`'s do, so a field the schema
+ * adds is written with no change here, and one it does not define is written
+ * for the parser to refuse.
+ *
+ * @param {Record<string, unknown>} table
+ * @param {{ parse: (value: unknown) => object }} schema
+ */
+function writtenFields(table, schema) {
+  /** @type {Record<string, unknown>} */
+  const unset = { ...schema.parse({}) };
+  return Object.fromEntries(
+    Object.entries(table).filter(([key, value]) => !(Object.hasOwn(unset, key) && unset[key] === value)),
+  );
 }
 
 // Harness profile (cloister-742e19). Empty-string fields are dropped so the

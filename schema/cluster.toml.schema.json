@@ -1253,13 +1253,15 @@
       "properties": {
         "maxCertLifetimeSeconds": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "default": 300
         },
         "requireInterlock": {
           "type": "boolean"
         },
         "minAlgorithm": {
-          "type": "string"
+          "type": "string",
+          "default": "ed25519"
         }
       }
     },
