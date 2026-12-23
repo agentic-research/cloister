@@ -83,6 +83,7 @@ import type { Env } from "../types.ts";
 import { type Digest, asDigest, isDigest } from "../storage/types.ts";
 import { digestBytes, blake3HexBytes } from "../storage/canonical.ts";
 import { gateAndVerify } from "./lease-middleware.ts";
+import { receiptedAnswer } from "./receipt-emitter.ts";
 import { scopeOf } from "./lease-scope.ts";
 import { boundedBody } from "../wire/bounded-body.ts";
 import { logEvent } from "../obs/log.ts";
@@ -274,8 +275,9 @@ export class OciRegistryRoute implements EdgeRoute {
     // ── Phase 2 push dispatch (POST/PATCH/PUT) ───────────────────────────
     //
     // Handled before the read-path matrix so the GET handlers below stay
-    // method-untouched. Each push handler lease-gates its write
-    // (`gateWrite`) before it reads the body.
+    // method-untouched. Each push handler reads its body, bounded
+    // (`readPush`), and runs its write behind the lease gate (`gatedWrite`),
+    // which verifies the lease over those bytes and signs the write's answer.
     if (method === "POST" && PATTERN_UPLOAD_BEGIN.test(url)) {
       return this.handleUploadBegin(request, env);
     }
@@ -457,48 +459,47 @@ export class OciRegistryRoute implements EdgeRoute {
 
     const body = await this.readPush(request);
     if (body instanceof Response) return body;
-    const authResult = await this.gateWrite(request, env, name, body);
-    if (authResult !== null) return authResult;
+    return this.gatedWrite(request, env, name, body, async () => {
+      const url = new URL(request.url);
+      const claimedDigest = url.searchParams.get("digest");
 
-    const url = new URL(request.url);
-    const claimedDigest = url.searchParams.get("digest");
-
-    // Monolithic upload: the entire blob is in this request body and the
-    // client claims the digest up front. We hash + verify + persist in one
-    // shot — no session bookkeeping needed.
-    if (claimedDigest !== null) {
-      if (parseSha256Param(claimedDigest) === null) {
-        return ociError(400, "DIGEST_INVALID", `digest must be sha256:<64-hex>: ${claimedDigest}`);
+      // Monolithic upload: the entire blob is in this request body and the
+      // client claims the digest up front. We hash + verify + persist in one
+      // shot — no session bookkeeping needed.
+      if (claimedDigest !== null) {
+        if (parseSha256Param(claimedDigest) === null) {
+          return ociError(400, "DIGEST_INVALID", `digest must be sha256:<64-hex>: ${claimedDigest}`);
+        }
+        const verified = await verifyClaimedDigest(body, claimedDigest);
+        if (!verified.ok) {
+          return ociError(
+            400,
+            "DIGEST_INVALID",
+            `digest mismatch: client=${claimedDigest} body matches neither sha256 nor blake3`,
+          );
+        }
+        const blob = blobStoreStub(env);
+        await blob.put(body, asDigest(verified.key));
+        // ADR-0029 push-record: write per-repo membership so the
+        // subsequent pull (or any tenant's pull of the same digest)
+        // is gated correctly. Same ordering as the §"BlobStore.put
+        // first, then index" discipline from ADR-0012.
+        const trust = trustStoreStub(env);
+        await trust.recordRegistryMembership(name, verified.key, "blob", Date.now());
+        return blobCreatedResponse(name, asDigest(verified.key));
       }
-      const verified = await verifyClaimedDigest(body, claimedDigest);
-      if (!verified.ok) {
-        return ociError(
-          400,
-          "DIGEST_INVALID",
-          `digest mismatch: client=${claimedDigest} body matches neither sha256 nor blake3`,
-        );
-      }
-      const blob = blobStoreStub(env);
-      await blob.put(body, asDigest(verified.key));
-      // ADR-0029 push-record: write per-repo membership so the
-      // subsequent pull (or any tenant's pull of the same digest)
-      // is gated correctly. Same ordering as the §"BlobStore.put
-      // first, then index" discipline from ADR-0012.
-      const trust = trustStoreStub(env);
-      await trust.recordRegistryMembership(name, verified.key, "blob", Date.now());
-      return blobCreatedResponse(name, asDigest(verified.key));
-    }
 
-    // Otherwise: open a session. Per the spec, the body MAY contain initial
-    // bytes (rare in practice — most clients send an empty POST, then one
-    // or more PATCHes). We accept either.
-    const uuid = newUploadId();
-    this.uploads.set(uuid, {
-      name,
-      chunks: body.byteLength > 0 ? [body] : [],
-      size:   body.byteLength,
+      // Otherwise: open a session. Per the spec, the body MAY contain initial
+      // bytes (rare in practice — most clients send an empty POST, then one
+      // or more PATCHes). We accept either.
+      const uuid = newUploadId();
+      this.uploads.set(uuid, {
+        name,
+        chunks: body.byteLength > 0 ? [body] : [],
+        size:   body.byteLength,
+      });
+      return uploadAcceptedResponse(name, uuid, body.byteLength);
     });
-    return uploadAcceptedResponse(name, uuid, body.byteLength);
   }
 
   /**
@@ -521,22 +522,21 @@ export class OciRegistryRoute implements EdgeRoute {
 
     const chunk = await this.readPush(request);
     if (chunk instanceof Response) return chunk;
-    const authResult = await this.gateWrite(request, env, name, chunk);
-    if (authResult !== null) return authResult;
-
-    const sess = this.uploads.get(uuid);
-    if (sess === undefined || sess.name !== name) {
-      return ociError(404, "BLOB_UPLOAD_UNKNOWN", `upload not found: ${uuid}`);
-    }
-    // Cumulative size check: this chunk PLUS already-accumulated session
-    // bytes must fit under the cap.
-    const sizeReject = this.checkSessionSize(sess.size + chunk.byteLength);
-    if (sizeReject !== null) return sizeReject;
-    if (chunk.byteLength > 0) {
-      sess.chunks.push(chunk);
-      sess.size += chunk.byteLength;
-    }
-    return uploadAcceptedResponse(name, uuid, sess.size);
+    return this.gatedWrite(request, env, name, chunk, async () => {
+      const sess = this.uploads.get(uuid);
+      if (sess === undefined || sess.name !== name) {
+        return ociError(404, "BLOB_UPLOAD_UNKNOWN", `upload not found: ${uuid}`);
+      }
+      // Cumulative size check: this chunk PLUS already-accumulated session
+      // bytes must fit under the cap.
+      const sizeReject = this.checkSessionSize(sess.size + chunk.byteLength);
+      if (sizeReject !== null) return sizeReject;
+      if (chunk.byteLength > 0) {
+        sess.chunks.push(chunk);
+        sess.size += chunk.byteLength;
+      }
+      return uploadAcceptedResponse(name, uuid, sess.size);
+    });
   }
 
   /**
@@ -557,58 +557,57 @@ export class OciRegistryRoute implements EdgeRoute {
 
     const trailing = await this.readPush(request);
     if (trailing instanceof Response) return trailing;
-    const authResult = await this.gateWrite(request, env, name, trailing);
-    if (authResult !== null) return authResult;
+    return this.gatedWrite(request, env, name, trailing, async () => {
+      const sess = this.uploads.get(uuid);
+      if (sess === undefined || sess.name !== name) {
+        return ociError(404, "BLOB_UPLOAD_UNKNOWN", `upload not found: ${uuid}`);
+      }
 
-    const sess = this.uploads.get(uuid);
-    if (sess === undefined || sess.name !== name) {
-      return ociError(404, "BLOB_UPLOAD_UNKNOWN", `upload not found: ${uuid}`);
-    }
+      const url = new URL(request.url);
+      const claimedDigest = url.searchParams.get("digest");
+      if (claimedDigest === null) {
+        return ociError(400, "DIGEST_INVALID", "finalize PUT requires ?digest=sha256:<hex>");
+      }
+      if (parseSha256Param(claimedDigest) === null) {
+        return ociError(400, "DIGEST_INVALID", `digest must be sha256:<64-hex>: ${claimedDigest}`);
+      }
 
-    const url = new URL(request.url);
-    const claimedDigest = url.searchParams.get("digest");
-    if (claimedDigest === null) {
-      return ociError(400, "DIGEST_INVALID", "finalize PUT requires ?digest=sha256:<hex>");
-    }
-    if (parseSha256Param(claimedDigest) === null) {
-      return ociError(400, "DIGEST_INVALID", `digest must be sha256:<64-hex>: ${claimedDigest}`);
-    }
+      // Append any trailing body — some clients (older docker) ship the
+      // final chunk on the PUT itself rather than via a separate PATCH.
+      // Cumulative session bytes (previously accumulated + this trailing)
+      // must fit under the cap.
+      const sizeReject = this.checkSessionSize(sess.size + trailing.byteLength);
+      if (sizeReject !== null) return sizeReject;
+      if (trailing.byteLength > 0) {
+        sess.chunks.push(trailing);
+        sess.size += trailing.byteLength;
+      }
 
-    // Append any trailing body — some clients (older docker) ship the
-    // final chunk on the PUT itself rather than via a separate PATCH.
-    // Cumulative session bytes (previously accumulated + this trailing)
-    // must fit under the cap.
-    const sizeReject = this.checkSessionSize(sess.size + trailing.byteLength);
-    if (sizeReject !== null) return sizeReject;
-    if (trailing.byteLength > 0) {
-      sess.chunks.push(trailing);
-      sess.size += trailing.byteLength;
-    }
+      // Concat → hash → verify (SHA-256 fast path, BLAKE3 fallback per
+      // build-cache/v1 wire compatibility — see verifyClaimedDigest doc).
+      const full = concatChunks(sess.chunks, sess.size);
+      const verified = await verifyClaimedDigest(full, claimedDigest);
+      if (!verified.ok) {
+        // Don't drop the session — let the client retry the finalize (it
+        // may have sent the wrong digest claim against the right bytes,
+        // or vice versa). The OCI spec doesn't require we keep it, but
+        // dropping it would force a full re-push.
+        return ociError(
+          400,
+          "DIGEST_INVALID",
+          `digest mismatch: client=${claimedDigest} body matches neither sha256 nor blake3`,
+        );
+      }
+      const parsed = verified.key;
 
-    // Concat → hash → verify (SHA-256 fast path, BLAKE3 fallback per
-    // build-cache/v1 wire compatibility — see verifyClaimedDigest doc).
-    const full = concatChunks(sess.chunks, sess.size);
-    const verified = await verifyClaimedDigest(full, claimedDigest);
-    if (!verified.ok) {
-      // Don't drop the session — let the client retry the finalize (it
-      // may have sent the wrong digest claim against the right bytes,
-      // or vice versa). The OCI spec doesn't require we keep it, but
-      // dropping it would force a full re-push.
-      return ociError(
-        400,
-        "DIGEST_INVALID",
-        `digest mismatch: client=${claimedDigest} body matches neither sha256 nor blake3`,
-      );
-    }
-    const parsed = verified.key;
-
-    const blob = blobStoreStub(env);
-    await blob.put(full, asDigest(parsed));
-    // ADR-0029 push-record — see handleUploadBegin for rationale.
-    const trust = trustStoreStub(env);
-    await trust.recordRegistryMembership(name, parsed, "blob", Date.now());
-    this.uploads.delete(uuid);
-    return blobCreatedResponse(name, asDigest(parsed));
+      const blob = blobStoreStub(env);
+      await blob.put(full, asDigest(parsed));
+      // ADR-0029 push-record — see handleUploadBegin for rationale.
+      const trust = trustStoreStub(env);
+      await trust.recordRegistryMembership(name, parsed, "blob", Date.now());
+      this.uploads.delete(uuid);
+      return blobCreatedResponse(name, asDigest(parsed));
+    });
   }
 
   /**
@@ -632,71 +631,72 @@ export class OciRegistryRoute implements EdgeRoute {
 
     const body = await this.readPush(request);
     if (body instanceof Response) return body;
-    const authResult = await this.gateWrite(request, env, name, body);
-    if (authResult !== null) return authResult;
-
-    if (body.byteLength === 0) {
-      return ociError(400, "MANIFEST_INVALID", "empty manifest body");
-    }
-
-    // Determine the storage key. Two reference shapes:
-    //   - sha256:<hex>  → verify body matches it (SHA-256 fast path,
-    //                     BLAKE3 fallback per build-cache/v1). Storage
-    //                     key is the verified hex.
-    //   - <tag>         → no claim to verify; storage key is the body's
-    //                     real SHA-256 (OCI-native tag semantics).
-    let storageKey: string;
-    if (reference.startsWith("sha256:")) {
-      const verified = await verifyClaimedDigest(body, reference);
-      if (!verified.ok) {
-        return ociError(
-          400,
-          "DIGEST_INVALID",
-          `manifest digest mismatch: ref=${reference} body matches neither sha256 nor blake3`,
-        );
+    return this.gatedWrite(request, env, name, body, async () => {
+      if (body.byteLength === 0) {
+        return ociError(400, "MANIFEST_INVALID", "empty manifest body");
       }
-      storageKey = verified.key;
-    } else {
-      if (!TAG_RE.test(reference)) {
-        return ociError(400, "MANIFEST_INVALID", `invalid tag: ${reference}`);
-      }
-      storageKey = await digestBytes(body);
-    }
-    const storageRef = `sha256:${storageKey}`;
 
-    // Cross-check the client's optional `Docker-Content-Digest` header
-    // against either algorithm (matching the verifyClaimedDigest contract).
-    const headerDigest = request.headers.get("docker-content-digest");
-    if (headerDigest !== null) {
-      const headerVerified = await verifyClaimedDigest(body, headerDigest);
-      if (!headerVerified.ok) {
-        return ociError(
-          400,
-          "DIGEST_INVALID",
-          `header digest mismatch: header=${headerDigest} body matches neither sha256 nor blake3`,
-        );
+      // Determine the storage key. Two reference shapes:
+      //   - sha256:<hex>  → verify body matches it (SHA-256 fast path,
+      //                     BLAKE3 fallback per build-cache/v1). Storage
+      //                     key is the verified hex.
+      //   - <tag>         → no claim to verify; storage key is the body's
+      //                     real SHA-256 (OCI-native tag semantics).
+      let storageKey: string;
+      if (reference.startsWith("sha256:")) {
+        const verified = await verifyClaimedDigest(body, reference);
+        if (!verified.ok) {
+          return ociError(
+            400,
+            "DIGEST_INVALID",
+            `manifest digest mismatch: ref=${reference} body matches neither sha256 nor blake3`,
+          );
+        }
+        storageKey = verified.key;
+      } else {
+        if (!TAG_RE.test(reference)) {
+          return ociError(400, "MANIFEST_INVALID", `invalid tag: ${reference}`);
+        }
+        storageKey = await digestBytes(body);
       }
-    }
+      const storageRef = `sha256:${storageKey}`;
 
-    // Persist bytes + tag. BlobStore.put is idempotent so re-pushing the
-    // same manifest is a no-op at the blob level; the tag UPSERT replaces
-    // any existing mapping for (repo, tag).
-    const blob  = blobStoreStub(env);
-    const trust = trustStoreStub(env);
-    await blob.put(body, asDigest(storageKey));
-    // ADR-0029 push-record: write per-repo membership so the manifest
-    // pull (this repo's, any tenant's) goes through the gate.
-    await trust.recordRegistryMembership(name, storageKey, "manifest", Date.now());
-    if (!reference.startsWith("sha256:")) {
-      await trust.upsertRegistryTag(name, reference, storageRef, Date.now());
-    }
-    return manifestCreatedResponse(name, reference, asDigest(storageKey));
+      // Cross-check the client's optional `Docker-Content-Digest` header
+      // against either algorithm (matching the verifyClaimedDigest contract).
+      const headerDigest = request.headers.get("docker-content-digest");
+      if (headerDigest !== null) {
+        const headerVerified = await verifyClaimedDigest(body, headerDigest);
+        if (!headerVerified.ok) {
+          return ociError(
+            400,
+            "DIGEST_INVALID",
+            `header digest mismatch: header=${headerDigest} body matches neither sha256 nor blake3`,
+          );
+        }
+      }
+
+      // Persist bytes + tag. BlobStore.put is idempotent so re-pushing the
+      // same manifest is a no-op at the blob level; the tag UPSERT replaces
+      // any existing mapping for (repo, tag).
+      const blob  = blobStoreStub(env);
+      const trust = trustStoreStub(env);
+      await blob.put(body, asDigest(storageKey));
+      // ADR-0029 push-record: write per-repo membership so the manifest
+      // pull (this repo's, any tenant's) goes through the gate.
+      await trust.recordRegistryMembership(name, storageKey, "manifest", Date.now());
+      if (!reference.startsWith("sha256:")) {
+        await trust.upsertRegistryTag(name, reference, storageRef, Date.now());
+      }
+      return manifestCreatedResponse(name, reference, asDigest(storageKey));
+    });
   }
 
   /**
-   * Lease-gate a write. Returns `null` when the write is allowed (the
-   * gate is off, or the lease verified). Returns a 401 OCI-spec error
-   * response otherwise.
+   * A lease-gated write: `write` runs only when the gate lets the request
+   * through, and its answer carries the request's Interlace-Receipt when a
+   * lease admitted it (`receiptedAnswer`; RECEIPTS.md §2.6: every 2xx
+   * authenticated answer emits one). A refused request is answered with a
+   * 401 OCI-spec error, and `write` does not run.
    *
    * The write needs `oci:write:<name>` (interlace-spec 0.2.0-draft
    * SCOPES.md §4), parallel to `disclosure:<fp>` in
@@ -704,16 +704,18 @@ export class OciRegistryRoute implements EdgeRoute {
    * `/` a scope writes as itself: `oci:write:cloister/router`. A lease with
    * `oci:write:*` covers every repository's, for the cluster-wide push role.
    */
-  private async gateWrite(
+  private async gatedWrite(
     request: Request,
     env:     Env,
     name:    string,
     body:    Uint8Array,
-  ): Promise<Response | null> {
+    write:   () => Promise<Response>,
+  ): Promise<Response> {
     // ADR-0053 (cloister-220c9d): one flow owns gate → verify → verdict. The
     // gate verifies the bytes the handler read before it (`readPush`): the
     // signature covers the body as it arrived (interlace-spec 0.1.0 §3.2),
-    // and the handler stores those same bytes.
+    // and the handler stores those same bytes. The gate's clock is the
+    // receipt's (RECEIPTS.md §2.1): the time the request was admitted.
     const nowMs = Date.now();
     const verdict = await gateAndVerify(env, nowMs, {
       req:    request,
@@ -728,8 +730,10 @@ export class OciRegistryRoute implements EdgeRoute {
       // attacker the same precise oracle disclosure.ts works to suppress.
       return ociError(401, "DENIED", "authentication required");
     }
-    // `off` (dev opt-out) or `pass` → proceed with the write.
-    return null;
+    // `off` (dev opt-out) or `pass` → the write runs; with `off` there is no
+    // lease, so its answer carries no receipt.
+    const lease = verdict.kind === "pass" ? verdict.lease : undefined;
+    return receiptedAnswer(await write(), env, nowMs, lease, "oci_registry");
   }
 }
 

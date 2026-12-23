@@ -524,3 +524,92 @@ describe("DisclosureRoute — auth gate", () => {
     expect(deniedBody.length).toBe(CONSTANT_TIME_ERROR_BODY_LEN);
   });
 });
+
+// ── Receipts (RECEIPTS.md §2.6; ADR-0007, amended 2026-12-23) ─────────────
+//
+// An authenticated read emits a receipt: a page the gate admits carries one,
+// over the page's bytes and the request the lease signed (§2.1, §5), and no
+// 404 carries one (§2.6: a constant-time 404 is no admission). The static dev
+// bundle (CLOISTER_MODE=dev with DEV_CA_MASTER, ADR-0042) is the authority,
+// so the fixture's admin certificate, whose scope is `*`, verifies with no
+// notme. The receipt's key is made when the test runs.
+
+import { signLeaseHeaders, type EphemeralIdentity } from "../../src/harness-shim/lease-signer.ts";
+import {
+  CERT_ADMIN_B64,
+  EPHEMERAL_PRIV_SEED_B64,
+  EPHEMERAL_PUBKEY_B64,
+  MASTER_PUBKEY_B64_STD,
+} from "../wire/fixtures/cert-chain.ts";
+import { INTERLACE_RECEIPT_HEADER, sha256 } from "../../src/wire/receipts.ts";
+import { base64UrlEncode } from "../../src/wire/base64.ts";
+import { receiptKey, verifiedReceipt } from "../helpers/receipt-key.ts";
+
+describe("DisclosureRoute — receipts (RECEIPTS.md §2.6)", () => {
+  const ADMIN: EphemeralIdentity = {
+    certB64:     CERT_ADMIN_B64,
+    privSeedB64: EPHEMERAL_PRIV_SEED_B64,
+    pubKeyB64:   EPHEMERAL_PUBKEY_B64,
+  };
+
+  function receiptEnv(signingKey: string): typeof env {
+    return makeEnv({
+      CLOISTER_MODE:       "dev",
+      DEV_CA_MASTER:       MASTER_PUBKEY_B64_STD,
+      DEV_CA_EPOCH:        "7",
+      RECEIPT_SIGNING_KEY: signingKey,
+    });
+  }
+
+  /** A GET the lease signs, and the canonical bytes it signs (interlace-spec 0.1.0 §3.2). */
+  async function signedGet(path: string): Promise<{ request: Request; canonical: Uint8Array; nonce: Uint8Array }> {
+    const url = `http://x${path}`;
+    const tsMs = Date.now();
+    const nonce = crypto.getRandomValues(new Uint8Array(16));
+    const headers = await signLeaseHeaders({ method: "GET", url, body: new Uint8Array(0), identity: ADMIN, tsMs, nonce });
+    const canonical = new TextEncoder().encode(`GET\n${url}\n${tsMs}\n${base64UrlEncode(nonce)}\n`);
+    return { request: new Request(url, { method: "GET", headers: new Headers(Object.entries(headers)) }), canonical, nonce };
+  }
+
+  it("a page the gate admits carries a receipt over its bytes and the request the lease signed", async () => {
+    _resetCache();
+    await trustStub().applyAttestation(baseAttestation({ contentHash: HASH_A, prevSelfRef: null }));
+    const key = await receiptKey();
+    const { request, canonical, nonce } = await signedGet(`/interlace/peers/${PEER}`);
+
+    const res = await new DisclosureRoute(() => MASTER_PUBKEY).handle(request, receiptEnv(key.setting));
+
+    expect(res.status).toBe(200);
+    const receipt = await verifiedReceipt(res, key);
+    expect(receipt.status).toBe(200);
+    expect(receipt.nonce).toEqual(nonce);
+    expect(receipt.requestHash).toEqual(await sha256(canonical));
+    expect(receipt.bodyHash).toEqual(await sha256(new Uint8Array(await res.arrayBuffer())));
+  });
+
+  it("a 404 the gate admits carries no receipt, and is the 404 every other refusal is", async () => {
+    _resetCache();
+    const key = await receiptKey();
+    const { request } = await signedGet(`/interlace/peers/${PEER2}`);
+
+    const res = await new DisclosureRoute(() => MASTER_PUBKEY).handle(request, receiptEnv(key.setting));
+    const notFound = await new DisclosureRoute(() => MASTER_PUBKEY).handle(makeReq(`/interlace/peers/unknown`), makeEnv());
+
+    expect(res.status).toBe(404);
+    expect(res.headers.get(INTERLACE_RECEIPT_HEADER)).toBeNull();
+    expect(await res.text()).toBe(await notFound.text());
+  });
+
+  it("a page the gate lets through with no lease carries no receipt: the gate is off, and no peer asked", async () => {
+    await trustStub().applyAttestation(baseAttestation({ contentHash: HASH_A, prevSelfRef: null }));
+    const key = await receiptKey();
+
+    const res = await new DisclosureRoute(() => MASTER_PUBKEY).handle(
+      makeReq(`/interlace/peers/${PEER}`),
+      makeEnv({ RECEIPT_SIGNING_KEY: key.setting }),
+    );
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get(INTERLACE_RECEIPT_HEADER)).toBeNull();
+  });
+});

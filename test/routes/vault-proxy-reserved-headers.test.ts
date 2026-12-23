@@ -26,16 +26,26 @@
 //
 // The vector names two reserved headers. Only one is implementable today.
 //
-// `Interlace-Receipt` is a signed CBOR envelope — src/wire/receipts.ts signs
-// the commitment with cloister's MASTER Ed25519 key. The vault route
-// has no access to that key, and wiring one in is the trust-root question
-// currently open across cloister-0c8173 and ley-line-open's --trust-root work.
+// Every other lease-gated route signs its 2xx answers with an
+// `Interlace-Receipt` (`receiptedAnswer`, src/routes/receipt-emitter.ts;
+// RECEIPTS.md §2.6), and this route verifies a lease too, with the same
+// signer in reach. What stops it is that the two specs it answers to say
+// different things of the header:
+//
+//   - interlace-spec RECEIPTS.md §2.1's receipt commits to the answer's body
+//     (`body_hash`), so it can be written only once the whole body is read;
+//   - credential-isolation/v1 (proxy-envelope.md) has the proxy stream the
+//     upstream's answer back unchanged, and names the header as the audit
+//     receipt of its ten committed fields (receipt-commitment.md), whose
+//     encoding and signature it leaves unspecified.
+//
 // Note it is also distinct from the `ProxyCallReceipt` this route already
 // emits: that one goes to an audit sink, this one rides the response.
 //
-// So the route attaches no `Interlace-Receipt` header. The vector's own expected
-// value is the placeholder `<receipt-base64url-set-by-proxy>`, so it pins the
-// header's PRESENCE and not its bytes — but presence still needs the key.
+// So the route attaches no `Interlace-Receipt` header until the two say one
+// thing. The vector's own expected value is the placeholder
+// `<receipt-base64url-set-by-proxy>`, so it pins the header's PRESENCE and
+// not its bytes, and what a present header would hold is the open question.
 // Asserted below as an explicit known-gap so the omission is visible rather
 // than looking like nobody read the vector.
 
@@ -147,9 +157,9 @@ describe("Server is the proxy's identity, not the upstream's", () => {
 describe("known gap — Interlace-Receipt", () => {
   it("is not yet emitted, and this test is the record of that", async () => {
     const out = await answered(new Response("{}", { status: 200 }), "vault");
-    // Deliberately asserting the CURRENT state. When the signing key is wired
-    // (cloister-0c8173 / trust-root thread), this flips to `not.toBeNull()`
-    // and the header note above comes out.
+    // Deliberately asserting the CURRENT state. When credential-isolation/v1
+    // and RECEIPTS.md say one thing of what the header holds, this flips to
+    // `not.toBeNull()` and the header note above comes out.
     expect(out.headers.get("interlace-receipt")).toBeNull();
   });
 });

@@ -392,6 +392,20 @@ Ed25519 sign.
 
 ### 2.6 Mandatory emission
 
+> **Status (2026-12-23):** cloister signs each 2xx answer of every route
+> that admits a request by a lease, when a signer is configured: `/mcp`,
+> the disclosure endpoint's pages, and the OCI registry's writes (cloister
+> ADR-0007, amended 2026-12-23). It signs no other answer, no answer to a
+> request it admits with the lease gate off, and no constant-time 404.
+> Its credential-isolation proxy verifies a lease and signs none of its
+> answers yet: it streams the upstream's answer back as it arrives
+> (credential-isolation/v1, `proxy-envelope.md`), which a receipt over
+> the body (§2.1) cannot ride in its headers, and credential-isolation/v1
+> names the same header as the audit receipt of its own committed fields
+> (`receipt-commitment.md`), leaving its encoding and signature
+> unspecified. No actor keeps the read-receipt log below yet, and no
+> table of cloister's holds what its "implementation detail" names.
+
 A's implementation **MUST** emit a valid receipt on every 2xx
 authenticated response. Failure to emit (no header, malformed header,
 invalid signature, missing required commitment fields, ...) is itself
@@ -830,9 +844,12 @@ mandate a global cutover date.
 
 (Informative — for tracking, not normative.)
 
-1. `TrustStore.applyAttestation` records the chain entry on each
-   authenticated call. Receipt emission is a new step in
-   `McpEdgeRoute.handlePost` after the call completes successfully.
+1. Each authenticated call advances the peer's lease-counter chain
+   (`TrustStore.verifyLeaseAndAdvanceChain`), and a `bead_create`
+   records its attestation (`TrustStore.applyAttestation`). A route
+   that signs its answers (§2.6's status says which) answers through
+   `receiptedAnswer` (`src/routes/receipt-emitter.ts`), which signs each
+   2xx answer a lease admitted.
 2. The receipt signature uses the same master-key-via-NOTME-binding
    that already mints leases. No new key infrastructure.
 3. Receipt retention on the peer side: TrustStore gets a new

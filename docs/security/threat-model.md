@@ -15,6 +15,22 @@ audit_log: _agent_log/theoretical-foundations-analyst_2026-05-09_agent_log.md (g
 > or known-weak — is recorded in §11 *Test contract*. Do not skip §11; that
 > is where the tests-vs-claims accounting lives.
 
+## Status update 2026-12-23 — every lease-gated route signs its answers
+
+The disclosure endpoint and the registry's writes sign each 2xx answer a
+lease admitted, as `/mcp` does, through one function (ADR-0007, amended
+2026-12-23). §9's callout changes in place: the endpoint signs a page the
+gate admitted, with the page's receipt, and no 404. Row 9.3 stays as it is
+written: a signed page whose rows' signatures it cannot check, and which
+holds no counter row, is not yet what that row asks for (§11 rows D.1, D.6).
+In §11 two rows are added, and L.19 and L.20, which the status updates below
+added, are written into the table:
+
+| Row | Change | Test, or where it is tracked |
+|---|---|---|
+| L.21 | **Added**: a 2xx answer a lease admitted carries its receipt, over its status, its bytes and the request the lease signed, on `/mcp`, the disclosure endpoint and the registry's writes; no other answer of theirs carries one | `test/routes/receipt-emitter.test.ts`, `test/routes/disclosure.test.ts`, `test/routes/oci-registry-push.test.ts`, `test/spec/interlace-receipts.test.ts` |
+| W.15 | **Added, open**: the vault's answers carry no receipt, though the route verifies a lease | `test/routes/vault-proxy-reserved-headers.test.ts`, `cloister-ca2582` |
+
 ## Status update 2026-12-23 — the vault's caller token to the key helper
 
 The vault sends the key helper a caller token, and asks it nothing without
@@ -571,7 +587,9 @@ becomes impossible. This is worth considering. Filed as
 > **Status 2026-12-22.** Two rows of that table are not what ships. The
 > endpoint returns the peer's `peer_attestations` and
 > `pending_attestations` rows, not its `peer_lease_counters` row (§11 row
-> D.1, reopened). It does not sign the response. The header carries the
+> D.1, reopened). It signs a page the gate admitted with a lease, with that
+> page's receipt (RECEIPTS.md §2.6), and no 404 (§11 row L.21, added
+> 2026-12-23); a page it serves with the gate off is unsigned. The header carries the
 > master key each row's cert chains to (§11 row D.4), and each row's
 > `sig_b64` is the lease's signature over the request that made the
 > write, which the row does not carry; `wire/disclosure-jsonl.md` defines
@@ -659,6 +677,9 @@ under the current bead (cloister-bd32b1) or a derivative bead.
 | L.16 | Counter row written on happy path | "happy path writes a lease counter row to TrustStore" |
 | L.17 | Body verified as the bytes sent | "verifies a body that is not UTF-8 over its bytes as they arrived" + "refuses the byte 0xFF under a signature over EF BF BD, the bytes its decoded text writes" + "refuses a body that starts with a byte order mark under a signature over the body without it" |
 | L.18 | A body is read up to a bound before its lease is checked: the MCP edge 4 MiB, the token endpoint 100 KiB, the registry its `maxBlobBytes` (ADR-0053, amended 2026-12-22) | `test/wire/bounded-body.test.ts` (a declared length over the bound refused unread, the bytes counted whatever the length declares, a body that never ends cancelled) + "refuses a body one byte past the bound as the MCP TypeScript SDK does, before its lease is read" + "reads a body of the bound and checks its lease" + "refuses a Content-Length over the bound before reading the body" (`test/mcp-auth.test.ts`) + "refuses a form one byte past the bound as invalid_request, before the gate is asked" (`test/routes/well-known-identity.test.ts`) + "refuses a push over the cap before the gate, on every push verb" (`test/routes/oci-registry-push.test.ts`) |
+| L.19 | A certificate whose scope the grammar does not read is refused as unauthenticated, naming the rule it breaks, whatever the request needs | "refuses a cert whose scope the grammar does not read as ERR_UNAUTHENTICATED, naming the rule it breaks" (`test/routes/lease-middleware.test.ts`) + "refuses a certificate whose scope the grammar does not read as unauthenticated, naming the rule it breaks" (`test/routes/lease-scope.test.ts`) |
+| L.20 | A call through the vault needs `vault:proxy:<service>`: a lease for another service is refused, and the upstream is not called | "a lease for another service is refused 401, and the upstream is not called" (`test/routes/vault-proxy-lease-gate.test.ts`) |
+| L.21 | A 2xx answer a lease admitted carries its receipt, over its status, its bytes and the request the lease signed (RECEIPTS.md §2.1, §2.6), on `/mcp`, the disclosure endpoint and the registry's writes; a refusal, a 404, and an answer the gate let through with no lease carry none (`receiptedAnswer`, ADR-0007, amended 2026-12-23) | "receiptedAnswer — the receipt a lease-gated answer carries" (`test/routes/receipt-emitter.test.ts`) + "DisclosureRoute — receipts (RECEIPTS.md §2.6)" (`test/routes/disclosure.test.ts`) + "OciRegistryRoute — a lease-gated write's answer carries its receipt" (`test/routes/oci-registry-push.test.ts`) + `test/spec/interlace-receipts.test.ts` |
 
 ### C. Cert-chain tests (21 native Rust + 19 TS wasm-wrapper)
 
@@ -761,6 +782,7 @@ under the current bead (cloister-bd32b1) or a derivative bead.
 | W.12 | **OPEN** — The vault route reads a body up to a bound before its lease is checked | availability: the route reads a call's body before the lease is checked, as every lease-gated route does since the lease signs its bytes, and reads it whole, however long | The pre-auth rate bucket bounds how many such reads one address makes, not what each holds. credential-isolation/v1 says what the proxy answers for each of its own refusals and defines neither a bound nor an answer for a body over one, so the bound waits on the capability (ADR-0053, amended 2026-12-22; `cloister-ca2582`). The edge, the token endpoint and the registry hold theirs (L.18). | none yet |
 | W.13 | A caller of a service is held to the rate the service declares, by the vault | availability, and a declaration the gateway ignored: before ADR-0082's amendment of 2026-12-23 a service's `rateLimitPerMinute` was applied only on a path no deployment ran, so a call through the vault's Durable Object was held to the caller's own budget alone | The route hands the vault the declared rate with the rest of the declaration, and the vault's Durable Object holds each caller of each service to it as a token bucket kept in its storage (`declaredRate`, `vault/src/rate-bucket.ts`), spent before the credential is looked up, so a refusal says nothing of what is stored. A call over it is the vault's 429, written in Shape R with its `Retry-After`, with no receipt and a `service_rate_limited` denial entry. A rate of 0 keeps no bucket. | `test/vault-store.test.ts` ("CredentialVault DO — a service's declared rate, for each caller"), `test/routes/vault-proxy-route.test.ts` ("VaultProxyRoute.handle — the service's declared rate, applied by the vault"), `vault/src/__tests__/rate-bucket.test.ts` ("declaredRate — a service's declared rate, as a bucket") |
 | W.14 | A call whose caller went away stops the vault's request to the upstream | availability: before ADR-0082's second amendment of 2026-12-23 the vault's request ran on when its caller went away, until the upstream answered and, once the answer was on its way back, until the upstream next sent a byte of its body, and until the upstream answered it held one of the caller's in-flight slots in the vault | The driver hands the vault's Durable Object a lifeline with each call, a stream it never writes, which workerd breaks when the gateway's request ends (`VaultDoCredentialStore`, `src/routes/vault-do-credential-store.ts`), and the object aborts its request to the upstream when the lifeline breaks (`lifelineSignal`, `src/vault-store.ts`). A call stopped before the upstream answers is `stopped`: the vault logs it and frees the caller's slot at once. One stopped while its answer is read stops the body. The vault's route keeps nothing under `waitUntil`, which would hold the lifeline until that work ended. credential-isolation/v1 says nothing of a receipt for such a call, so the vault's log is its record (ADR-0082, open). | `lint/test/workerd-caller-departure.test.mjs`, `test/vault-caller-departure.test.ts`, `test/routes/vault-do-credential-store.test.ts` ("VaultDoCredentialStore.forward — the call's lifeline") |
+| W.15 | **OPEN** — A 2xx answer the vault route gives a call a lease admitted carries its receipt | audit: every other route that admits a request by a lease signs its 2xx answers (L.21), and the vault's carry no `Interlace-Receipt`, so a peer that holds the gateway to RECEIPTS.md §2.6 treats each as failed | The route streams the upstream's answer back as it arrives (credential-isolation/v1, `proxy-envelope.md`), and a receipt over the body (RECEIPTS.md §2.1) can be written only once the whole body is read; credential-isolation/v1 names the same header as the audit receipt of its own committed fields (`receipt-commitment.md`) and leaves its encoding and signature unspecified. The vault's audit sink records each call (`ProxyCallReceipt`). Which receipt the header carries waits on the capability (ADR-0007, amended 2026-12-23; `cloister-ca2582`). | "known gap — Interlace-Receipt" (`test/routes/vault-proxy-reserved-headers.test.ts`) |
 
 ## 12. Doubt-but-not-disproval check
 
