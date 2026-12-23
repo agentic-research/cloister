@@ -217,3 +217,47 @@ arguments sends none, and a value that is not an object is the schema's to
 refuse. The `durableObject` backend reads the one argument it needs before
 the store does, the key that names the object a call goes to
 (ADR-0015, amended 2026-12-22).
+
+## Amendment 2026-12-23 — a tool is listed with the members its upstream lists (cloister-ca2582)
+
+A derived tool kept its name, description and input schema, and nothing else
+its upstream listed: a client showed the tool's name where the upstream gave a
+title, and read its results with no output schema. An entry with no input
+schema was listed with an empty object schema the gateway made up, one whose
+description was not text was listed with `""`, and one that was not an object,
+or whose name was not text, was dropped with nothing to say so.
+
+Each entry is now read by MCP's Tool definition, from the vendored schema
+(`listedTool`, `src/manifest/backends/mcp-proxy.ts`), with the members the
+gateway writes: its name, title, description, input schema and output schema,
+each as the upstream lists it. A client reads a listing whole, and one entry
+that is not MCP's can fail it, so an entry the definition refuses is left out
+alone, and so is one whose name is empty or that the listing gives two
+entries, since a call is routed by its tool's name. The listing records what
+it left out (`logEvent`, target `mcp_proxy`, op `list_tools`, outcome
+`left_out`): each problem once, as `definitionRefusal` words it, with the
+entries it left out, by place and name. The client is answered with the rest.
+
+`LISTED_TOOL_MEMBERS` says what the gateway does with each member MCP's Tool
+defines, and why. It withholds the upstream's annotations, hints of what a tool
+does, which MCP's schema says a client never makes a tool-use decision from
+when the server is not one it trusts: a client that trusts the gateway would
+act on the upstream's as if the gateway made them. It withholds the icons,
+which a client fetches from where they point, and which MCP's schema has on the
+server's domain or a trusted one; the gateway is the server the client sees. And
+it withholds the upstream's `_meta`, the member the gateway writes its own
+metadata in. A test holds the table's keys to the members the vendored Tool
+defines, so a member a later schema adds is written by no one until it is
+classified.
+
+A result's `structuredContent` conforms to its tool's output schema (MCP's
+CallToolResult), and the gateway relays a result's structured content as the
+upstream writes it (`upstreamToolResult`), checking neither against the
+other: the output schema it lists is the upstream's statement of what its
+results hold, as the input schema is of the arguments it takes.
+
+On the 2025-11-25 revision `tools/list` writes each tool's name, description
+(`""` when it has none) and input schema, the members it always wrote there:
+MCP's schema for that revision is not vendored, so nothing here holds a listing
+to it. The sessionless revision writes each tool whole, and the edge's tests
+hold its listing to the vendored `ListToolsResult`.

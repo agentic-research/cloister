@@ -374,6 +374,35 @@ describe("McpEdgeRoute sessionless protocol (Phase 2)", () => {
     expect(sessionlessNames).toContain("a_one");
   });
 
+  // ADR-0006, amended 2026-12-23: MCP's 2025-11-25 schema is not vendored, so
+  // that revision is written the members the edge always wrote there.
+  it("tools/list writes a tool's title and output schema on the sessionless revision, and on 2025-11-25 its name, description and input schema", async () => {
+    const titled: McpTool = {
+      name:         "a_titled",
+      title:        "Titled",
+      description:  "lists every member the gateway writes",
+      inputSchema:  { type: "object", properties: { n: { type: "number" } } },
+      outputSchema: { type: "array", items: { type: "number" } },
+    };
+    const bare: McpTool = { name: "a_bare", inputSchema: { type: "object" } };
+    const route = new McpEdgeRoute([new FakeBackend("a_", [titled, bare])]);
+
+    const { body: sessionlessBody } = await postSessionless(
+      route,
+      withSessionlessMeta({ jsonrpc: "2.0", id: 8, method: "tools/list" }),
+      NEXT,
+    );
+    const sessionless = sessionlessBody.result as { tools: unknown[] };
+    expect(sessionless.tools).toStrictEqual([bare, titled]);
+    expect(definitionProblems("ListToolsResult", sessionless, "result")).toEqual([]);
+
+    const legacyBody = await postMcp(route, { jsonrpc: "2.0", id: 9, method: "tools/list" });
+    expect((legacyBody.result as { tools: unknown[] }).tools).toStrictEqual([
+      { name: "a_bare", description: "", inputSchema: bare.inputSchema },
+      { name: "a_titled", description: titled.description, inputSchema: titled.inputSchema },
+    ]);
+  });
+
   it("supportedProtocolVersions in constructor overrides the runtime default", async () => {
     const route = new McpEdgeRoute([], ["custom-version-1", "custom-version-2"]);
     const { body } = await postSessionless(

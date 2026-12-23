@@ -66,6 +66,8 @@ import {
   INTERNAL_ERROR,
   JsonRpcInvocationError,
   boundedQuote,
+  definitionRefusal,
+  isRecord,
   upstreamHttpRefusal,
   upstreamRpcRefusal,
   upstreamToolResult,
@@ -104,6 +106,64 @@ const InitializeResultSchema = z.looseObject({
 });
 
 /**
+ * What the gateway does with each member of MCP's Tool that an upstream lists
+ * (ADR-0006, amended 2026-12-23): writes it as listed, or withholds it, for
+ * the reason beside it. A member MCP's Tool does not define is not written.
+ * `test/manifest/mcp-proxy-dynamic.test.ts` holds the keys to the members the
+ * vendored schema's Tool defines, so one a later schema adds fails the test
+ * until it is one or the other.
+ */
+export const LISTED_TOOL_MEMBERS = {
+  name:         "written",
+  title:        "written",
+  description:  "written",
+  inputSchema:  "written",
+  outputSchema: "written",
+  // Hints of what the tool does (whether it only reads, whether it destroys),
+  // which MCP says a client never makes a tool-use decision from when the
+  // server is not one it trusts. A client that trusts the gateway would act
+  // on the upstream's as if the gateway made them.
+  annotations:  "withheld",
+  // A client fetches an icon from where its `src` points, which MCP says
+  // should be the server's domain or a trusted one, and the gateway is the
+  // server the client sees.
+  icons:        "withheld",
+  // The upstream's own metadata, in the member where the gateway writes its own.
+  _meta:        "withheld",
+} as const satisfies Record<string, "written" | "withheld">;
+
+/**
+ * The tool the gateway lists for one entry of an upstream's `tools/list`
+ * result: the members it writes (`LISTED_TOOL_MEMBERS`), as the entry lists
+ * them, held to MCP's Tool definition, from the vendored schema; or why the
+ * entry is left out, as `definitionRefusal` words it. A client reads a
+ * listing whole, and one entry that is not MCP's can fail it, so an entry is
+ * left out alone. One whose name is empty is left out too: a call is routed
+ * by its tool's name.
+ */
+export function listedTool(entry: unknown): { tool: McpTool } | { refused: string } {
+  const tool = isRecord(entry) ? writtenMembers(entry) : entry;
+  const refusal = definitionRefusal("Tool", tool, "tool");
+  if (refusal !== undefined) return { refused: refusal };
+  const read = tool as McpTool;
+  return read.name === "" ? { refused: "name: is empty" } : { tool: read };
+}
+
+/** The members of `entry` the gateway writes, each one the entry lists. */
+function writtenMembers(entry: Record<string, unknown>): Record<string, unknown> {
+  const written: Record<string, unknown> = {};
+  for (const [member, kept] of Object.entries(LISTED_TOOL_MEMBERS)) {
+    if (kept === "written" && Object.hasOwn(entry, member)) written[member] = entry[member];
+  }
+  return written;
+}
+
+/** The name an entry of a listing gives, when it is an object whose name is text. */
+function entryName(entry: unknown): string | undefined {
+  return isRecord(entry) && typeof entry.name === "string" ? entry.name : undefined;
+}
+
+/**
  * Per-request upstream transport. The runtime resolves one of these from
  * `env` at the start of each refresh/invoke; downstream code calls
  * `up.fetch(init)` and gets a Response regardless of whether bytes flow
@@ -125,7 +185,8 @@ interface Upstream {
 }
 
 interface UpstreamToolsListResult {
-  tools: Array<{ name: string; description?: string; inputSchema?: unknown }>;
+  /** Each entry, read by MCP's Tool before the gateway lists it (`listedTool`). */
+  tools: unknown[];
 }
 
 const DERIVED_TTL_MS = 60_000;
@@ -512,7 +573,9 @@ export class McpProxyToolBackend implements ToolBackend {
    * Pull `tools` out of a JSON-RPC `tools/list` result and store them in
    * the Derived cache (advertised under the prefix). A result that lists no
    * tools is refused, and the cache stays as it was: `tools()` returns the
-   * Asserted fallback until a listing succeeds.
+   * Asserted fallback until a listing succeeds. Each entry is stored as
+   * `listedTool` reads it, and one it refuses, or whose name another entry
+   * also gives, is left out and recorded with why.
    *
    * Filtering precedence (cloister-8ede3f):
    *   1. `claims` non-empty   → keep only upstream tools whose name is
@@ -552,17 +615,39 @@ export class McpProxyToolBackend implements ToolBackend {
       ? { ...(ttlMs !== undefined ? { ttlMs } : {}), ...(cacheScope !== undefined ? { cacheScope } : {}) }
       : undefined;
 
+    // A call is routed by its tool's name, so a name the listing gives two
+    // entries names neither: which of them the upstream runs is its own.
+    const listings = new Map<string, number>();
+    for (const entry of upstreamResult.tools) {
+      const name = entryName(entry);
+      if (name !== undefined) listings.set(name, (listings.get(name) ?? 0) + 1);
+    }
+
     const next = new Map<string, McpTool>();
-    for (const t of upstreamResult.tools) {
-      if (typeof t.name !== "string" || t.name === "") continue;
-      if (!this.claimsUpstreamName(t.name)) continue;
-      next.set(t.name, {
-        name:        t.name,
-        description: typeof t.description === "string" ? t.description : "",
-        inputSchema: (t.inputSchema as McpTool["inputSchema"]) ?? {
-          type: "object", properties: {}, required: [],
-        },
-      });
+    // Each problem once, with the entries it left out, by place and name: a
+    // problem's words can be many times the size of the entry they are about.
+    const leftOut = new Map<string, Array<{ index: number; name?: string }>>();
+    upstreamResult.tools.forEach((entry, index) => {
+      const name = entryName(entry);
+      // An entry whose name this backend does not claim is another's; one
+      // whose name is not text is no backend's, so each records it.
+      if (name !== undefined && !this.claimsUpstreamName(name)) return;
+      const read = name !== undefined && (listings.get(name) ?? 0) > 1
+        ? { refused: "name: is listed more than once" }
+        : listedTool(entry);
+      if ("tool" in read) {
+        next.set(read.tool.name, read.tool);
+        return;
+      }
+      const entries = leftOut.get(read.refused) ?? [];
+      entries.push({ index, ...(name === undefined ? {} : { name: boundedQuote(name) }) });
+      leftOut.set(read.refused, entries);
+    });
+    // The client's tools/list is answered with the rest, so nothing else says
+    // an entry was left out, or why.
+    if (leftOut.size > 0) {
+      const problems = [...leftOut].map(([problem, entries]) => ({ problem, entries }));
+      logEvent("warn", { target: "mcp_proxy", op: "list_tools", outcome: "left_out", ...this.upstreamFields(), problems });
     }
     this.derivedByUpstreamName = next;
     this.fetchedAt = Date.now();

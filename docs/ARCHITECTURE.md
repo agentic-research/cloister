@@ -337,7 +337,10 @@ caller's from the lease.
 ### ToolBackend — MCP tool dispatch
 
 `McpEdgeRoute` aggregates a list of `ToolBackend`s. For `tools/list` it
-returns the *union* of every backend's `tools()`. For `tools/call` it finds
+returns the *union* of every backend's `tools()`: each tool whole on the
+sessionless revision, and its name, description and input schema on
+2025-11-25 ([ADR-0006](adr/0006-derived-tool-schemas.md), amended
+2026-12-23). For `tools/call` it finds
 the first backend whose `handles(name)` returns true and delegates
 `invoke(name, args, env)`.
 
