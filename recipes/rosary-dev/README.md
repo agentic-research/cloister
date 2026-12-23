@@ -61,6 +61,8 @@ MCP backends advertised on `/mcp`:
 - `bead_*` — DO-backed BeadStore (intra-cluster, no external upstream)
 - `lsp_*` + `reparse` / `enrich` / `status` — leyline LLO daemon (`LLO_MCP_URL`)
 - `mache_*` — mache code intelligence (`MACHE_MCP_URL`, dynamic tools)
+- `rsry_*` — rosary's tools, through the gateway's connection to it
+  (`ROSARY_BUNDLE`, dynamic tools)
 
 Plus the non-MCP tenants:
 
@@ -87,8 +89,8 @@ Plus the non-MCP tenants:
 For "the smallest cluster that does something useful" pick
 [`oss-launch-minimal`](../oss-launch-minimal/README.md) instead.
 
-For the full identity story (notme + companion + signing surface), see
-[`agent-cluster`](../agent-cluster/README.md).
+For the same identity surface and rosary without the LLO tools or the OCI
+registry, see [`agent-cluster`](../agent-cluster/README.md).
 
 ## See also
 

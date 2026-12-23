@@ -706,8 +706,11 @@ connection's target, and today several do not:
   of them: its bindings come from `config.capnp`.
 - The root gateway's `companion` connection is read by nothing: its manifest
   declares no `udsForward` or `leylineNet` backend (the `agent-cluster`
-  recipe's does). So nothing asks the companion to dial rosary's socket,
-  which the `notme-proxy → rosary` connection mounts into it for (§5).
+  recipe's did, with no tools; amended 2026-12-23: the manifest check refuses
+  a backend that can list no tool, and the recipe reaches rosary through an
+  `mcpProxy` backend, ADR-0002). So nothing asks the companion to dial
+  rosary's socket, which the `notme-proxy → rosary` connection mounts into it
+  for (§5).
 
 Lowering the gateway's connections to its bindings, names and addresses
 together, is what ADR-0070 §4 says a workerd placement does with an edge, and

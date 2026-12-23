@@ -562,6 +562,8 @@ test("the file leaves out each field whose value is its default", async (t) => {
 });
 
 test("the file writes a protocol mode that is not the default, and leaves out one that is", async (t) => {
+  // A backend that can list no tool is refused, so this one lists its
+  // upstream's under its prefix.
   const declared = (mode) => `
 [[routes.mcp.backends]]
 handlesPrefix = "lsp_"
@@ -570,6 +572,7 @@ name = "lsp"
 
 [routes.mcp.backends.mcpProxy]
 urlBinding = "LLO_MCP_URL"
+dynamicTools = true
 protocolMode = "${mode}"
 `;
   const proxyOf = async (mode) => {
@@ -577,9 +580,9 @@ protocolMode = "${mode}"
     assert.equal(backendNamed(gateway, "lsp").kind.mcpProxy.protocolMode, mode, "the gateway reads the mode declared");
     return written.routes[1].kind.mcp.backends[0].kind.mcpProxy;
   };
-  assert.deepEqual(await proxyOf("next"), { urlBinding: "LLO_MCP_URL", protocolMode: "next" });
-  assert.deepEqual(await proxyOf("auto"), { urlBinding: "LLO_MCP_URL", protocolMode: "auto" });
-  assert.deepEqual(await proxyOf("current"), { urlBinding: "LLO_MCP_URL" });
+  assert.deepEqual(await proxyOf("next"), { urlBinding: "LLO_MCP_URL", dynamicTools: true, protocolMode: "next" });
+  assert.deepEqual(await proxyOf("auto"), { urlBinding: "LLO_MCP_URL", dynamicTools: true, protocolMode: "auto" });
+  assert.deepEqual(await proxyOf("current"), { urlBinding: "LLO_MCP_URL", dynamicTools: true });
 });
 
 test("the minimal form leaves out the value the reader gives a key it leaves out, whatever that value is", () => {

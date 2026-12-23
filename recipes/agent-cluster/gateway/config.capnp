@@ -94,8 +94,8 @@ const config :Workerd.Config = (
     ( name = "cloister.MACHE_MCP", external = ( address = "127.0.0.1:0", http = () ) ),
     # Generated from cluster.toml (ADR-0075 §14): bundle "cloister-router", connection "notme".
     ( name = "cloister.NOTME", external = ( address = "127.0.0.1:0", http = () ) ),
-    # Generated from cluster.toml (ADR-0075 §14): bundle "cloister-router", connection "companion".
-    ( name = "cloister.COMPANION", external = ( address = "127.0.0.1:0", http = () ) ),
+    # Generated from cluster.toml (ADR-0075 §14): bundle "cloister-router", connection "rosary-bundle".
+    ( name = "cloister.ROSARY_BUNDLE", external = ( address = "127.0.0.1:0", http = () ) ),
     # The global outbound of each Worker that is given no network (ADR-0013).
     # Written by cli/lib/cluster/workerd-no-network.mjs, into every config.
     ( name = "no-network",
@@ -314,8 +314,8 @@ const cloisterWorker :Workerd.Worker = (
     ( name = "MACHE_MCP", service = "cloister.MACHE_MCP" ),
     # Generated from cluster.toml (ADR-0075 §14): connection "notme".
     ( name = "NOTME", service = "cloister.NOTME" ),
-    # Generated from cluster.toml (ADR-0075 §14): connection "companion".
-    ( name = "COMPANION", service = "cloister.COMPANION" ),
+    # Generated from cluster.toml (ADR-0075 §14): connection "rosary-bundle".
+    ( name = "ROSARY_BUNDLE", service = "cloister.ROSARY_BUNDLE" ),
     # Vault DO → leyline-sign-helper for keystore-backed KEK resolution
     # (ADR-0019 / threat-model §13.9.3, ADR-0039 Phase 1). Local-only;
     # env.KEK_HELPER is typed `Fetcher | undefined`, so CF prod (no

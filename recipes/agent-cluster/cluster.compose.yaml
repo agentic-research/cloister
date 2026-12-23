@@ -10,7 +10,7 @@
 #   - cloister:0.1.0 (cloister-router)
 #   - notme:0.1.0 (notme-identity)
 #   - mache:0.8.0 (mache)
-#   - cloister-companion:0.1.0 (companion)
+#   - rosary:0.2.0 (rosary)
 # `cloister cluster resolve` pins an image that names a registry. A bare name is a local build,
 # which a committed file cannot pin.
 
@@ -31,17 +31,17 @@ services:
       - "/etc/cloister/config.capnp"
       - "--external-addr=cloister.MACHE_MCP=127.0.0.1:7532"
       - "--external-addr=cloister.NOTME=notme-identity:8788"
-      - "--external-addr=cloister.COMPANION=companion:9091"
+      - "--external-addr=cloister.ROSARY_BUNDLE=unix:/run/cloister-uds/rosary.sock"
     networks:
-      - edge-cloister-router-companion
       - edge-cloister-router-notme-identity
     ports:
       - "127.0.0.1:8787:8787"
     volumes:
+      - uds-run-cloister-uds:/run/cloister-uds
       - cloister-do:/data
       - "./gateway:/etc/cloister:ro"
     environment:
-      - "CLOISTER_AUTHORITIES={\"MACHE_MCP\":\"127.0.0.1:7532\",\"NOTME\":\"notme-identity:8788\",\"COMPANION\":\"companion:9091\"}"
+      - "CLOISTER_AUTHORITIES={\"MACHE_MCP\":\"127.0.0.1:7532\",\"NOTME\":\"notme-identity:8788\",\"ROSARY_BUNDLE\":\"localhost\"}"
 
   notme-identity:
     image: notme:0.1.0
@@ -67,26 +67,38 @@ services:
       - "127.0.0.1:7532"
     network_mode: "service:cloister-router"
 
-  companion:
-    image: cloister-companion:0.1.0
+  rosary:
+    image: rosary:0.2.0
     pull_policy: never
     labels:
-      - "cloister.bundle=companion"
+      - "cloister.bundle=rosary"
       - "cloister.tier=cluster"
-      - "cloister.description=cloister-companion:0.1.0 — leyline-net upstream router (ADR-0005) — routes rsry_* tools to rosary"
+      - "cloister.description=rosary:0.2.0 — Bead orchestrator — `rsry_bead_*` MCP tools, agent dispatch"
+    command:
+      - "mcp"
+      - "--ipc-socket"
+      - "/run/cloister-uds/rosary.sock"
     networks:
-      - edge-cloister-router-companion
-    # not published: port "ipc" (9091) is exposed "cluster", so it is reached through the connections to this bundle only. expose = "edge" publishes it on 127.0.0.1
+      - solo-rosary
+    volumes:
+      - uds-run-cloister-uds:/run/cloister-uds
 
 volumes:
+  uds-run-cloister-uds:
+    # /run/cloister-uds — held by rosary, cloister-router
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "mode=1777"
   cloister-do:
     # the state cloister-router keeps across runs, at /data
     driver: local
 
 networks:
-  edge-cloister-router-companion:
-    # cloister-router → companion
-    driver: bridge
   edge-cloister-router-notme-identity:
     # cloister-router → notme-identity
+    driver: bridge
+  solo-rosary:
+    # rosary alone
     driver: bridge

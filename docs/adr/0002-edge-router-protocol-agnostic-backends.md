@@ -122,7 +122,7 @@ of service bindings is preserved end-to-end.
   declared handles those alone). Two backends claiming the same prefix is a
   silent first-wins bug. The router enforces this with a startup check (duplicate tool name
   in `tools/list` aggregation = throw). Amended 2026-12-23, below: no two backends can list
-  one name, which the manifest check holds.
+  one name, which the manifest check holds, and a backend that can list no tool is refused.
 
 **Out of scope for this ADR:**
 
@@ -295,6 +295,23 @@ backend of a route can list, whatever its kind, and refuses two backends
 whose names meet (`src/manifest/check.ts`). So at most one backend handles a
 name, and the edge's first match is its only match. The startup check stays,
 over the tools the backends declare.
+
+## Amendment — 2026-12-23, a backend that can list no tool (cloister-ca2582)
+
+**A backend that can list no tool is refused.** Since the amendment of
+2026-12-22 a backend serves the tools it declares, and an `mcpProxy` whose
+`dynamicTools` is true its upstream's as well. One that declares none and
+lists none of its upstream's is a route no call reaches, and the manifest
+check passed it. The `agent-cluster` recipe declared one: a `leylineNet`
+backend for `rsry_*` with no tools, whose companion names an image nothing
+builds (the companion of ADR-0005 is unwritten). The check now reads the
+names each backend can list from its declaration (`listableNames`) and
+refuses one that can list none, naming it (`src/manifest/check.ts`). The
+recipes that run rosary reach it as the repository's own declaration does:
+an `mcpProxy` backend for `rsry_*` over the connection `ROSARY_BUNDLE`,
+which lists rosary's tools. `agent-cluster` runs rosary on a unix socket in
+place of the companion, and `rosary-dev`, which connected rosary but
+declared no backend for its tools, declares that backend.
 
 ## See also
 

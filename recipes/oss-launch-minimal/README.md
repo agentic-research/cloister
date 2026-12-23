@@ -53,7 +53,7 @@ MCP backends advertised on `/mcp`:
 - You're demoing cloister to someone who doesn't care about identity yet.
 - You're benchmarking the gateway → DO dispatch path in isolation.
 
-For the full identity story (notme + companion + signing surface), see
+For the full identity story (notme + the signing surface) with rosary, see
 [`agent-cluster`](../agent-cluster/README.md).
 
 For the full ART development surface (bead + mache + lsp + lifecycle +
