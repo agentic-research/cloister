@@ -1,7 +1,15 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { describe, it, expect } from "vitest";
 import { MAX_REQUEST_BODY_BYTES, McpEdgeRoute } from "../src/routes/mcp.ts";
-import { JsonRpcInvocationError, definitionProblems, valueResult, type CallToolResult, type ToolBackend } from "../src/backends.ts";
+import {
+  JsonRpcInvocationError,
+  MAX_QUOTED_TEXT,
+  boundedQuote,
+  definitionProblems,
+  valueResult,
+  type CallToolResult,
+  type ToolBackend,
+} from "../src/backends.ts";
 import mcpSchema from "../src/generated/mcp/protocol.2026-07-28.json";
 import type { Env, JsonRpcResponse, McpTool } from "../src/types.ts";
 
@@ -217,6 +225,23 @@ describe("McpEdgeRoute HTTP methods", () => {
 // - cross-mode method calls are rejected with -32601
 // - version mismatches return HTTP-400 UnsupportedProtocolVersionError
 // - header/payload protocolVersion disagreement returns HTTP-400
+//
+// A request MCP defines carries the `_meta` its RequestMetaObject requires
+// (the revision and the client's capabilities), or the edge refuses it with
+// InvalidParamsError before the gate (ADR-0015, amended 2026-12-23).
+
+/** The `_meta` a request on the sessionless revision carries: what MCP's RequestMetaObject requires. */
+function sessionlessMeta(version = "2026-07-28"): Record<string, unknown> {
+  return {
+    "io.modelcontextprotocol/protocolVersion":    version,
+    "io.modelcontextprotocol/clientCapabilities": {},
+  };
+}
+
+/** `body` with `sessionlessMeta(version)` as its params' `_meta`. */
+function withSessionlessMeta(body: Record<string, unknown>, version?: string): Record<string, unknown> {
+  return { ...body, params: { ...(body.params as Record<string, unknown> | undefined), _meta: sessionlessMeta(version) } };
+}
 
 async function postSessionless(
   route: McpEdgeRoute,
@@ -244,7 +269,7 @@ describe("McpEdgeRoute sessionless protocol (Phase 2)", () => {
     const route = new McpEdgeRoute([]);
     const { body } = await postSessionless(
       route,
-      { jsonrpc: "2.0", id: 1, method: "server/discover" },
+      withSessionlessMeta({ jsonrpc: "2.0", id: 1, method: "server/discover" }),
       NEXT,
     );
     const result = body.result as Record<string, unknown> & { supportedVersions: string[]; _meta: Record<string, unknown> };
@@ -286,10 +311,10 @@ describe("McpEdgeRoute sessionless protocol (Phase 2)", () => {
     const route = new McpEdgeRoute([]);
     const { body } = await postSessionless(
       route,
-      {
+      withSessionlessMeta({
         jsonrpc: "2.0", id: 4, method: "subscriptions/listen",
         params: { notifications: { toolsListChanged: true } },
-      },
+      }),
       NEXT,
     );
     expect(body.result).toBeUndefined();
@@ -324,16 +349,14 @@ describe("McpEdgeRoute sessionless protocol (Phase 2)", () => {
     const route = new McpEdgeRoute([]);
     const { res, body } = await postSessionless(
       route,
-      {
-        jsonrpc: "2.0", id: 7, method: "ping",
-        params: { _meta: { "io.modelcontextprotocol/protocolVersion": "2024-11-05" } },
-      },
+      withSessionlessMeta({ jsonrpc: "2.0", id: 7, method: "tools/list" }, "2024-11-05"),
       NEXT,
     );
     expect(res.status).toBe(400);
     // A header that disagrees with the body is MCP's HeaderMismatchError.
     expect(body.error?.code).toBe(-32020);
-    expect(body.error?.message).toContain("protocol version mismatch");
+    expect(body.error?.message).toBe('HeaderMismatchError: MCP-Protocol-Version header "2026-07-28" disagrees with body "2024-11-05"');
+    expect(body.id).toBe(7);
   });
 
   it("tools/list is shared across legacy and sessionless paths", async () => {
@@ -342,7 +365,7 @@ describe("McpEdgeRoute sessionless protocol (Phase 2)", () => {
 
     const { body: sessionlessBody } = await postSessionless(
       route,
-      { jsonrpc: "2.0", id: 8, method: "tools/list" },
+      withSessionlessMeta({ jsonrpc: "2.0", id: 8, method: "tools/list" }),
       NEXT,
     );
     const legacyBody = await postMcp(route, { jsonrpc: "2.0", id: 9, method: "tools/list" });
@@ -357,7 +380,7 @@ describe("McpEdgeRoute sessionless protocol (Phase 2)", () => {
     const route = new McpEdgeRoute([], ["custom-version-1", "custom-version-2"]);
     const { body } = await postSessionless(
       route,
-      { jsonrpc: "2.0", id: 10, method: "server/discover" },
+      withSessionlessMeta({ jsonrpc: "2.0", id: 10, method: "server/discover" }, "custom-version-1"),
       "custom-version-1",
     );
     const result = body.result as { supportedVersions: string[] };
@@ -464,7 +487,7 @@ describe("protocol version acceptance (cloister-c8e3bd)", () => {
       new Request("http://x/mcp", {
         method: "POST",
         headers: { "Content-Type": "application/json", "MCP-Protocol-Version": version },
-        body: JSON.stringify(rpc),
+        body: JSON.stringify(withSessionlessMeta(rpc, version)),
       }),
       fakeEnv(),
     );
@@ -521,7 +544,7 @@ describe("server/discover gate posture", () => {
             // identical while proving nothing about the gate. (Caught live.)
             "MCP-Protocol-Version": "2026-07-28",
           },
-          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method }),
+          body: JSON.stringify(withSessionlessMeta({ jsonrpc: "2.0", id: 1, method })),
         }),
         enforcing,
       );
@@ -554,7 +577,7 @@ describe("server/discover gate posture", () => {
 // revision has no resultType, and its clients still legitimately send ping.
 describe("2026-07-28 result shape and removed methods", () => {
   const route = () => new McpEdgeRoute([]);
-  const post = (body: unknown, sessionless: boolean) =>
+  const post = (body: Record<string, unknown>, sessionless: boolean) =>
     route().handle(
       new Request("http://x/mcp", {
         method: "POST",
@@ -562,7 +585,7 @@ describe("2026-07-28 result shape and removed methods", () => {
           "Content-Type": "application/json",
           ...(sessionless ? { "MCP-Protocol-Version": "2026-07-28" } : {}),
         },
-        body: JSON.stringify(body),
+        body: JSON.stringify(sessionless ? withSessionlessMeta(body) : body),
       }),
       fakeEnv(),
     );
@@ -653,13 +676,7 @@ describe("every sessionless answer is MCP's", () => {
       jsonrpc: "2.0",
       ...(opts.id === undefined ? {} : { id: opts.id }),
       method,
-      params: {
-        ...params,
-        _meta: {
-          "io.modelcontextprotocol/protocolVersion":    opts.version ?? VERSION,
-          "io.modelcontextprotocol/clientCapabilities": {},
-        },
-      },
+      params: { ...params, _meta: sessionlessMeta(opts.version ?? VERSION) },
     });
   const answer = async (body: string | Uint8Array, headers: Record<string, string> = {}) => {
     const res = await new McpEdgeRoute([new FakeBackend("a_", [tool("a_x")])]).handle(
@@ -697,6 +714,29 @@ describe("every sessionless answer is MCP's", () => {
     ["a tool no backend handles", "InvalidParamsError", message("tools/call", { name: "b_y", arguments: {} }, { id: 7 }), 200, 7],
     ["a body that is not JSON", "ParseError", "{", 400, undefined],
     ["a body over the bound", "Error", new Uint8Array(MAX_REQUEST_BODY_BYTES + 1).fill(0x20), 413, undefined],
+    // A message that is no JSON-RPC request or notification, as MCP defines
+    // them, is refused whole, and its id is not read (ADR-0015, amended
+    // 2026-12-23).
+    ["a message that is an array", "InvalidRequestError", "[]", 400, undefined],
+    ["a message that is null", "InvalidRequestError", "null", 400, undefined],
+    ["a message that is a number", "InvalidRequestError", "1", 400, undefined],
+    ["a message whose jsonrpc is not 2.0", "InvalidRequestError", JSON.stringify({ jsonrpc: "1.0", id: 7, method: "tools/list", params: { _meta: sessionlessMeta() } }), 400, undefined],
+    ["a request with no method", "InvalidRequestError", JSON.stringify({ jsonrpc: "2.0", id: 7, params: { _meta: sessionlessMeta() } }), 400, undefined],
+    ["a request whose id is null", "InvalidRequestError", JSON.stringify({ jsonrpc: "2.0", id: null, method: "tools/list", params: { _meta: sessionlessMeta() } }), 400, undefined],
+    ["a request whose id is a fraction", "InvalidRequestError", JSON.stringify({ jsonrpc: "2.0", id: 1.5, method: "tools/list", params: { _meta: sessionlessMeta() } }), 400, undefined],
+    ["a request whose id is a boolean", "InvalidRequestError", JSON.stringify({ jsonrpc: "2.0", id: true, method: "tools/list", params: { _meta: sessionlessMeta() } }), 400, undefined],
+    ["a request whose params are an array", "InvalidRequestError", JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tools/list", params: [] }), 400, undefined],
+    ["a notification whose method is not text", "InvalidRequestError", JSON.stringify({ jsonrpc: "2.0", method: 5 }), 400, undefined],
+    // A message MCP defines is read by its definition, whether the gateway
+    // serves its method or not, and a request it refuses is answered with
+    // its id; a notification has none.
+    ["a request with no params", "InvalidParamsError", JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tools/list" }), 200, 7],
+    ["a request whose _meta declares no client capabilities", "InvalidParamsError", JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tools/list", params: { _meta: { "io.modelcontextprotocol/protocolVersion": VERSION } } }), 200, 7],
+    ["a tools/call that names no tool", "InvalidParamsError", message("tools/call", { arguments: {} }, { id: 7 }), 200, 7],
+    ["a tools/call whose arguments are not an object", "InvalidParamsError", message("tools/call", { name: "a_x", arguments: 5 }, { id: 7 }), 200, 7],
+    ["a malformed request the gateway does not serve", "InvalidParamsError", message("prompts/list", { cursor: 5 }, { id: 7 }), 200, 7],
+    ["a request the gateway does not serve", "MethodNotFoundError", message("prompts/list", {}, { id: 7 }), 200, 7],
+    ["a malformed notification", "InvalidParamsError", JSON.stringify({ jsonrpc: "2.0", method: "notifications/cancelled", params: {} }), 400, undefined],
   ])("answers %s with MCP's %s", async (_what, definition, body, status, id) => {
     const res = await answer(body);
     expect(res.status).toBe(status);
@@ -714,6 +754,7 @@ describe("every sessionless answer is MCP's", () => {
     ["a notification at a version the gateway does not support", "UnsupportedProtocolVersionError", message("notifications/initialized", {}, { version: "2099-01-01" }), { "MCP-Protocol-Version": "2099-01-01" }, undefined],
     ["a _meta version that disagrees with the header", "HeaderMismatchError", message("tools/list", {}, { id: 7, version: "2025-11-25" }), {}, 7],
     ["an Mcp-Method header that disagrees with the body", "HeaderMismatchError", message("tools/list", {}, { id: 7 }), { "Mcp-Method": "tools/call" }, 7],
+    ["a version the gateway does not support, with an id that is no RequestId", "UnsupportedProtocolVersionError", JSON.stringify({ jsonrpc: "2.0", id: { a: 1 }, method: "tools/list", params: { _meta: sessionlessMeta("2099-01-01") } }), { "MCP-Protocol-Version": "2099-01-01" }, undefined],
   ])("answers %s with MCP's %s and HTTP 400", async (_what, definition, body, headers, id) => {
     const res = await answer(body, headers);
     expect(res.status).toBe(400);
@@ -733,6 +774,64 @@ describe("every sessionless answer is MCP's", () => {
     expect(await res.json()).toEqual({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "parse error" } });
   });
 
+  // A refusal names a problem by its path in the message, which holds the
+  // message's keys, so it names the first problem alone, bounded: a message
+  // of many long keys, each under a member of a map MCP defines, has a
+  // problem for each, and a refusal that named each would be longer than
+  // the message.
+  it("names the first problem of a message it refuses, bounded, and counts the rest", async () => {
+    const keys = Array.from({ length: 200 }, (_, i) => `${"k".repeat(MAX_QUOTED_TEXT * 2)}${i}`);
+    const experimental = Object.fromEntries(keys.map((key) => [key, 1]));
+    const res = await answer(JSON.stringify({
+      jsonrpc: "2.0", id: 7, method: "tools/list",
+      params: { _meta: { ...sessionlessMeta(), "io.modelcontextprotocol/clientCapabilities": { experimental } } },
+    }));
+    expect(res.status).toBe(200);
+    // The first problem's path is longer than the bound, which cuts it there.
+    const path = `params._meta.io.modelcontextprotocol/clientCapabilities.experimental.${keys[0]}`;
+    expect((res.body.error as { message?: unknown }).message)
+      .toBe(`Invalid params: the message is not MCP's ListToolsRequest: ${boundedQuote(path)} (and 199 more)`);
+    expect(JSON.stringify(res.body).length).toBeLessThan(MAX_QUOTED_TEXT + 200);
+  });
+
+  // What the edge answers before the gate is a function of the message and
+  // MCP's schema alone, so a client the gate has not admitted learns nothing
+  // of which methods the gateway serves: a message MCP defines is refused by
+  // its definition whether the gateway serves its method or not, and one its
+  // definition holds reaches the gate, as one MCP does not define does.
+  it("answers a method it does not serve as one it serves, before the gate", async () => {
+    const enforcing = { INTERLACE_ROOT_PUBKEY: "ed25519:AAAA" } as unknown as Env;
+    const post = async (method: string, params: Record<string, unknown>) => {
+      const res = await new McpEdgeRoute([new FakeBackend("a_", [tool("a_x")])]).handle(
+        new Request("http://x/mcp", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "MCP-Protocol-Version": VERSION },
+          body: message(method, params, { id: 7 }),
+        }),
+        enforcing,
+      );
+      return { status: res.status, body: (await res.json()) as JsonRpcResponse };
+    };
+
+    const served   = await post("tools/list", { cursor: 5 });
+    const unserved = await post("prompts/list", { cursor: 5 });
+    for (const { status, body } of [served, unserved]) {
+      expect(status).toBe(200);
+      expect(body.error?.code).toBe(-32602);
+    }
+    expect(served.body.error?.message?.replace("ListToolsRequest", "the request"))
+      .toBe(unserved.body.error?.message?.replace("ListPromptsRequest", "the request"));
+
+    // The gate refuses each with -32005: authority is set with no CA bundle
+    // behind it (ADR-0053).
+    const admitted = await Promise.all([post("tools/list", {}), post("prompts/list", {}), post("x/unknown", {})]);
+    for (const { status, body } of admitted) {
+      expect(body.error?.code).toBe(-32005);
+      expect(status).toBe(admitted[0]?.status);
+      expect(body.error?.message).toBe(admitted[0]?.body.error?.message);
+    }
+  });
+
   // Each flag MCP's capabilities declare (`listChanged`, `subscribe`) promises
   // a notification a client listens for, and the gateway delivers none.
   it("raises no capability flag, since it implements no subscriptions/listen", async () => {
@@ -743,6 +842,50 @@ describe("every sessionless answer is MCP's", () => {
     const raised = Object.entries(capabilities).flatMap(([kind, flags]) =>
       named(declared[kind] ?? {}).filter((flag) => flags[flag] === true).map((flag) => `${kind}.${flag}`));
     expect(raised).toEqual([]);
+  });
+});
+
+
+// ── What the legacy revision reads a message by (ADR-0015, amended 2026-12-23)
+//
+// A message that names no revision is read as 2025-11-25's, whose schema the
+// gateway does not vendor, so it is read by JSON-RPC 2.0 (§4): one that is no
+// request is refused whole, with JSON-RPC's null id (§5), and a method reads
+// the params it uses.
+describe("the legacy revision reads a message by JSON-RPC 2.0", () => {
+  const post = async (body: string) => {
+    const res = await new McpEdgeRoute([new FakeBackend("a_", [tool("a_x")])]).handle(
+      new Request("http://x/mcp", { method: "POST", headers: { "Content-Type": "application/json" }, body }),
+      fakeEnv(),
+    );
+    return { status: res.status, body: (await res.json()) as unknown };
+  };
+
+  it.each([
+    ["an array", "[]", "the message is not an object"],
+    ["null", "null", "the message is not an object"],
+    ["a number", "1", "the message is not an object"],
+    ["one whose jsonrpc is not 2.0", JSON.stringify({ jsonrpc: "1.0", id: 7, method: "tools/list" }), 'its jsonrpc is not "2.0"'],
+    ["one with no method", JSON.stringify({ jsonrpc: "2.0", id: 7 }), "its method is not text"],
+    ["one whose params are text", JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tools/list", params: "x" }), "its params is neither an object nor an array"],
+    ["one whose params are null", JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tools/list", params: null }), "its params is neither an object nor an array"],
+    ["one whose id is a boolean", JSON.stringify({ jsonrpc: "2.0", id: true, method: "tools/list" }), "its id is not text, a number or null"],
+  ])("refuses a message that is %s as an invalid request", async (_what, body, problem) => {
+    const res = await post(body);
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ jsonrpc: "2.0", id: null, error: { code: -32600, message: `Invalid Request: ${problem}` } });
+  });
+
+  it.each([
+    ["has no params", undefined, "Invalid params: tools/call names no tool: its params.name is not text"],
+    ["names no tool", { arguments: {} }, "Invalid params: tools/call names no tool: its params.name is not text"],
+    ["names a tool by no text", { name: 5 }, "Invalid params: tools/call names no tool: its params.name is not text"],
+    ["has params that are an array", [], "Invalid params: tools/call names no tool: its params.name is not text"],
+    ["has arguments that are not an object", { name: "a_x", arguments: [] }, "Invalid params: tools/call's params.arguments is not an object"],
+  ])("answers a tools/call that %s with invalid params", async (_what, params, problem) => {
+    const res = await post(JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tools/call", ...(params === undefined ? {} : { params }) }));
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ jsonrpc: "2.0", id: 7, error: { code: -32602, message: problem } });
   });
 });
 
@@ -775,7 +918,7 @@ describe("a tool's result is written whole", () => {
   });
 
   it("adds only resultType and cloister's serverInfo on the sessionless revision", async () => {
-    const { body } = await postSessionless(new McpEdgeRoute([backend(WHOLE)]), CALL, "2026-07-28");
+    const { body } = await postSessionless(new McpEdgeRoute([backend(WHOLE)]), withSessionlessMeta(CALL), "2026-07-28");
     expect(body.result).toEqual({
       ...WHOLE,
       resultType: "complete",
@@ -805,7 +948,7 @@ describe("CacheableResult on tools/list", () => {
       new Request("http://x/mcp", {
         method: "POST",
         headers: { "Content-Type": "application/json", "MCP-Protocol-Version": "2026-07-28" },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+        body: JSON.stringify(withSessionlessMeta({ jsonrpc: "2.0", id: 1, method: "tools/list" })),
       }),
       fakeEnv(),
     );

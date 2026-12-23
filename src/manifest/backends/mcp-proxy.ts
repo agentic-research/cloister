@@ -139,13 +139,13 @@ const LEGACY_PROTOCOL_VERSION = "2024-11-05";
 const SESSIONLESS_PROTOCOL_VERSION = "2026-07-28";
 const CLOISTER_INFO    = { name: "cloister", version: "0.1.0" } as const;
 /**
- * Client capabilities cloister-the-MCP-client declares to upstreams.
- * Phase 1/2 obligation (ADR-0015 + SEP §3 Obligation 5): the declaration
- * must be non-empty. Cloister is a proxy aggregating upstreams — it does
- * not consume sampling / roots / elicitation primitives, so the only
- * positively-asserted bit is its proxy identity. In sessionless mode this
- * rides inside the per-request `_meta`; in legacy mode it goes into the
- * `initialize` params.
+ * Client capabilities cloister-the-MCP-client declares to upstreams on the
+ * legacy revision, in the `initialize` params. Phase 1 obligation (ADR-0015
+ * + SEP §3 Obligation 5): the declaration must be non-empty. Cloister is a
+ * proxy aggregating upstreams — it does not consume sampling / elicitation
+ * primitives, so the positively-asserted bits are its proxy identity and
+ * the roots it answers from the per-peer cache. The sessionless revision
+ * declares none (`sessionlessMeta`).
  *
  * NOTE: this is intentionally a minimal proxy declaration. When cloister
  * grows the ability to surface upstream sampling / elicitation to the
@@ -168,8 +168,14 @@ const CLOISTER_CLIENT_CAPABILITIES = {
   roots: { listChanged: true },
 } as const;
 
-/** SEP-2575 meta key for protocol version inside `_meta`. */
-const META_PROTOCOL_VERSION_KEY = "io.modelcontextprotocol/protocolVersion";
+/**
+ * The members of a request's `_meta` that MCP's RequestMetaObject names
+ * (2026-07-28): the revision, which MUST match the `MCP-Protocol-Version`
+ * header, the client's capabilities, both required, and who the client is.
+ */
+const META_PROTOCOL_VERSION_KEY     = "io.modelcontextprotocol/protocolVersion";
+const META_CLIENT_CAPABILITIES_KEY = "io.modelcontextprotocol/clientCapabilities";
+const META_CLIENT_INFO_KEY          = "io.modelcontextprotocol/clientInfo";
 
 /**
  * Common Accept header — Streamable HTTP servers (mark3labs/mcp-go) require
@@ -431,15 +437,18 @@ export class McpProxyToolBackend implements ToolBackend {
   }
 
   /**
-   * Build the per-request `_meta` block required by SEP-2575 in sessionless
-   * mode. Returned only on the sessionless path; legacy `tools/list` and
-   * `tools/call` requests are unchanged.
+   * The `_meta` every request on the sessionless path carries, as MCP's
+   * RequestMetaObject has it; legacy `tools/list` and `tools/call` requests
+   * are unchanged. On 2026-07-28 a server asks its client for input inside a
+   * result (InputRequiredResult), which the proxy does not answer yet, so it
+   * declares no optional capability: an empty object, which MCP reads as a
+   * client that supports none.
    */
   private sessionlessMeta(): Record<string, unknown> {
     return {
-      [META_PROTOCOL_VERSION_KEY]: SESSIONLESS_PROTOCOL_VERSION,
-      clientInfo:         CLOISTER_INFO,
-      clientCapabilities: CLOISTER_CLIENT_CAPABILITIES,
+      [META_PROTOCOL_VERSION_KEY]:    SESSIONLESS_PROTOCOL_VERSION,
+      [META_CLIENT_CAPABILITIES_KEY]: {},
+      [META_CLIENT_INFO_KEY]:         CLOISTER_INFO,
     };
   }
 
@@ -940,8 +949,14 @@ export class McpProxyToolBackend implements ToolBackend {
    *
    * An upstream that cannot be told (none bound, no session, no answer, or
    * a refusal) is recorded, since nothing else says it was not told.
+   *
+   * The sessionless revision defines no such notification (2026-07-28's
+   * ClientNotification is `notifications/cancelled` alone), and the proxy
+   * declares no roots on it, so an upstream it speaks that revision to is
+   * told nothing.
    */
   async notifyRootsChanged(env: Env): Promise<void> {
+    if (this.effectiveMode() === "next") return;
     const up = this.resolveUpstream(env);
     if (!up) {
       logEvent("warn", {
@@ -964,19 +979,11 @@ export class McpProxyToolBackend implements ToolBackend {
         return;
       }
     }
-    const params: Record<string, unknown> = {};
-    if (this.effectiveMode() === "next") {
-      params._meta = this.sessionlessMeta();
-    }
     try {
       const res = await up.fetch({
         method:  "POST",
         headers: this.requestHeaders(),
-        body:    JSON.stringify({
-          jsonrpc: "2.0",
-          method:  "notifications/roots/list_changed",
-          ...(Object.keys(params).length > 0 ? { params } : {}),
-        }),
+        body:    JSON.stringify({ jsonrpc: "2.0", method: "notifications/roots/list_changed" }),
       });
       if (res.ok) {
         await res.body?.cancel();

@@ -10,13 +10,15 @@
 
 import { describe, it, expect } from "vitest";
 import {
-  boundedUpstreamText,
+  boundedQuote,
+  clientMessageDefinition,
+  definitionRefusal,
   INTERNAL_ERROR,
   INVALID_PARAMS,
   isReservedMetaKey,
   JsonRpcInvocationError,
   MAX_UPSTREAM_BYTES,
-  MAX_UPSTREAM_TEXT,
+  MAX_QUOTED_TEXT,
   textOf,
   upstreamBodyText,
   upstreamHttpRefusal,
@@ -27,6 +29,7 @@ import {
   writtenToolResult,
   type RequestTarget,
 } from "../src/backends.ts";
+import mcpSchema from "../src/generated/mcp/protocol.2026-07-28.json";
 
 /** One of each content block MCP 2026-07-28 defines. */
 const EVERY_BLOCK = [
@@ -163,15 +166,106 @@ describe("textOf", () => {
   });
 });
 
-describe("boundedUpstreamText", () => {
+describe("definitionRefusal", () => {
+  it("says nothing of a value MCP's definition holds", () => {
+    expect(definitionRefusal("RequestId", 7, "id")).toBeUndefined();
+  });
+
+  it("names the first problem and counts the rest", () => {
+    // Each content block that is none MCP defines is a problem, and so is
+    // the result type a result written with none leaves out.
+    const refusal = definitionRefusal("CallToolResult", { content: [5, 6, 7] }, "result") ?? "";
+    expect(refusal.startsWith("content.0: ")).toBe(true);
+    expect(refusal.endsWith(" (and 3 more)")).toBe(true);
+    expect(refusal).not.toContain("content.1");
+  });
+
+  it("names the whole value when the problem is the value itself", () => {
+    expect(definitionRefusal("RequestId", null, "id")?.startsWith("id: ")).toBe(true);
+  });
+
+  // A problem's line names its path, which holds the value's keys: a key of
+  // any length, under one member, is one problem whose line is longer still.
+  it("quotes the problem it names no longer than the bound", () => {
+    const key = "k".repeat(MAX_QUOTED_TEXT * 2);
+    const path = `experimental.${key}`;
+    expect(definitionRefusal("ClientCapabilities", { experimental: { [key]: 1 } }, "capabilities")).toBe(boundedQuote(path));
+  });
+});
+
+// The edge reads a message by its envelope (JSON-RPC's request or
+// notification, as MCP defines them) and then by the member of MCP's
+// ClientRequest or ClientNotification its method names, and it answers a
+// member's refusal as invalid params (ADR-0015, amended 2026-12-23). So a
+// member defines `id`, `jsonrpc` and `method` as the envelope does, its
+// method a text the envelope's admits, and leaves the message open as the
+// envelope does: a message the envelope holds is then refused by a member
+// only in its params.
+describe("clientMessageDefinition", () => {
+  type Node = {
+    $ref?:                 string;
+    anyOf?:                Node[];
+    properties?:           Record<string, Node & { const?: unknown; type?: unknown }>;
+    required?:             string[];
+    type?:                 unknown;
+  };
+  const definitions = mcpSchema.$defs as unknown as Record<string, Node>;
+  const members = (kind: "ClientRequest" | "ClientNotification"): string[] => {
+    const union = definitions[kind] ?? {};
+    return union.anyOf === undefined ? [kind] : union.anyOf.map((member) => (member.$ref ?? "").slice("#/$defs/".length));
+  };
+
+  it("names the member a method names", () => {
+    expect(clientMessageDefinition("ClientRequest", "tools/list")).toBe("ListToolsRequest");
+    expect(clientMessageDefinition("ClientRequest", "tools/call")).toBe("CallToolRequest");
+    expect(clientMessageDefinition("ClientRequest", "server/discover")).toBe("DiscoverRequest");
+    expect(clientMessageDefinition("ClientRequest", "prompts/list")).toBe("ListPromptsRequest");
+    // 2026-07-28 defines one notification a client sends, as the union itself.
+    expect(clientMessageDefinition("ClientNotification", "notifications/cancelled")).toBe("ClientNotification");
+  });
+
+  it("names none for a method MCP defines no such message for", () => {
+    expect(clientMessageDefinition("ClientRequest", "ping")).toBeUndefined();
+    expect(clientMessageDefinition("ClientRequest", "initialize")).toBeUndefined();
+    expect(clientMessageDefinition("ClientRequest", "notifications/cancelled")).toBeUndefined();
+    expect(clientMessageDefinition("ClientNotification", "tools/list")).toBeUndefined();
+    expect(clientMessageDefinition("ClientNotification", "notifications/roots/list_changed")).toBeUndefined();
+  });
+
+  it.each([
+    ["ClientRequest", "JSONRPCRequest"],
+    ["ClientNotification", "JSONRPCNotification"],
+  ] as const)("reads each member of %s as %s does, but for its params", (kind, envelopeName) => {
+    const envelope = definitions[envelopeName] ?? {};
+    const outside = Object.keys(envelope.properties ?? {}).filter((member) => member !== "params");
+    expect(members(kind).length).toBeGreaterThan(0);
+    for (const name of members(kind)) {
+      const member = definitions[name] ?? {};
+      const properties = member.properties ?? {};
+      expect(clientMessageDefinition(kind, String(properties.method?.const)), name).toBe(name);
+      expect(Object.keys(member).sort(), name).toEqual(["description", "properties", "required", "type"]);
+      expect(member.type, name).toBe(envelope.type);
+      expect(Object.keys(properties).filter((property) => !Object.keys(envelope.properties ?? {}).includes(property)), name).toEqual([]);
+      for (const property of outside.filter((property) => property !== "method")) {
+        expect(properties[property], `${name}.${property}`).toEqual(envelope.properties?.[property]);
+      }
+      expect(properties.method, name).toEqual({ const: properties.method?.const, type: "string" });
+      expect(envelope.properties?.method, name).toEqual({ type: "string" });
+      expect((member.required ?? []).filter((property) => property !== "params").sort(), name)
+        .toEqual([...(envelope.required ?? [])].sort());
+    }
+  });
+});
+
+describe("boundedQuote", () => {
   it("passes on text up to the bound as it is", () => {
-    const text = "x".repeat(MAX_UPSTREAM_TEXT);
-    expect(boundedUpstreamText(text)).toBe(text);
+    const text = "x".repeat(MAX_QUOTED_TEXT);
+    expect(boundedQuote(text)).toBe(text);
   });
 
   it("cuts longer text at the bound, by code point, and says so", () => {
-    const cut = boundedUpstreamText("😀".repeat(MAX_UPSTREAM_TEXT + 1));
-    expect(cut).toBe(`${"😀".repeat(MAX_UPSTREAM_TEXT)}… (truncated)`);
+    const cut = boundedQuote("😀".repeat(MAX_QUOTED_TEXT + 1));
+    expect(cut).toBe(`${"😀".repeat(MAX_QUOTED_TEXT)}… (truncated)`);
   });
 });
 
@@ -219,25 +313,25 @@ describe("upstreamBodyText", () => {
       repeated("the companion is down", 1),
       joined(new Uint8Array([0xef, 0xbb, 0xbf]), repeated("a", 3)),
       new Uint8Array([0x61, 0xff, 0x62, 0xe2, 0x82]),
-      repeated("x", MAX_UPSTREAM_TEXT),
-      repeated("x", MAX_UPSTREAM_TEXT + 1),
+      repeated("x", MAX_QUOTED_TEXT),
+      repeated("x", MAX_QUOTED_TEXT + 1),
       repeated("x", MAX_UPSTREAM_BYTES + 10),
-      repeated("é", MAX_UPSTREAM_TEXT + 3),
-      repeated("€", MAX_UPSTREAM_TEXT + 3),
-      repeated("🦀", MAX_UPSTREAM_TEXT),
-      repeated("🦀", MAX_UPSTREAM_TEXT + 1),
-      repeated("🦀", MAX_UPSTREAM_TEXT + 40),
+      repeated("é", MAX_QUOTED_TEXT + 3),
+      repeated("€", MAX_QUOTED_TEXT + 3),
+      repeated("🦀", MAX_QUOTED_TEXT),
+      repeated("🦀", MAX_QUOTED_TEXT + 1),
+      repeated("🦀", MAX_QUOTED_TEXT + 40),
       joined(repeated("x", near), repeated("€", 5)),
       joined(repeated("x", near), new Uint8Array([0xe2, 0x82]), repeated("y", 9)),
       joined(repeated("x", near), new Uint8Array([0xff, 0xff, 0xff, 0xff]), repeated("y", 9)),
       // The fewest code points the bytes before the bound decode to: a byte
       // order mark, which the decode drops, then characters of four bytes.
-      // One byte less would cut the last in two and leave MAX_UPSTREAM_TEXT.
-      joined(new Uint8Array([0xef, 0xbb, 0xbf]), repeated("🦀", MAX_UPSTREAM_TEXT + 2)),
+      // One byte less would cut the last in two and leave MAX_QUOTED_TEXT.
+      joined(new Uint8Array([0xef, 0xbb, 0xbf]), repeated("🦀", MAX_QUOTED_TEXT + 2)),
       new Uint8Array(MAX_UPSTREAM_BYTES + 7).fill(0xff),
     ];
     for (const [i, body] of bodies.entries()) {
-      const whole = boundedUpstreamText(new TextDecoder().decode(body));
+      const whole = boundedQuote(new TextDecoder().decode(body));
       for (const size of [1, 3, 1000, body.byteLength || 1]) {
         expect(await upstreamBodyText(chunked(body, size)), `body ${i}, ${size} bytes at a time`).toBe(whole);
       }
@@ -254,7 +348,7 @@ describe("upstreamBodyText", () => {
         cancelled = true;
       },
     });
-    expect(await upstreamBodyText(new Response(endless))).toBe(`${"x".repeat(MAX_UPSTREAM_TEXT)}… (truncated)`);
+    expect(await upstreamBodyText(new Response(endless))).toBe(`${"x".repeat(MAX_QUOTED_TEXT)}… (truncated)`);
     expect(cancelled).toBe(true);
   });
 
@@ -274,11 +368,11 @@ describe("upstreamBodyText", () => {
 
 describe("upstreamHttpRefusal", () => {
   it("is an internal error naming the status and what the body says, bounded", async () => {
-    const refusal = await upstreamHttpRefusal("companion", new Response("x".repeat(MAX_UPSTREAM_TEXT + 1), { status: 502 }));
+    const refusal = await upstreamHttpRefusal("companion", new Response("x".repeat(MAX_QUOTED_TEXT + 1), { status: 502 }));
     expect(refusal).toBeInstanceOf(JsonRpcInvocationError);
     expect(refusal).toMatchObject({
       code: INTERNAL_ERROR,
-      message: `companion returned HTTP 502: ${"x".repeat(MAX_UPSTREAM_TEXT)}… (truncated)`,
+      message: `companion returned HTTP 502: ${"x".repeat(MAX_QUOTED_TEXT)}… (truncated)`,
     });
   });
 
@@ -311,8 +405,8 @@ describe("upstreamRpcRefusal", () => {
   });
 
   it("bounds the upstream's message", () => {
-    const refusal = upstreamRpcRefusal("upstream", { code: INVALID_PARAMS, message: "🦀".repeat(MAX_UPSTREAM_TEXT + 1) });
-    expect(refusal.message).toBe(`upstream refused the call: ${"🦀".repeat(MAX_UPSTREAM_TEXT)}… (truncated)`);
+    const refusal = upstreamRpcRefusal("upstream", { code: INVALID_PARAMS, message: "🦀".repeat(MAX_QUOTED_TEXT + 1) });
+    expect(refusal.message).toBe(`upstream refused the call: ${"🦀".repeat(MAX_QUOTED_TEXT)}… (truncated)`);
   });
 
   it("refuses an error MCP does not define, naming where", () => {

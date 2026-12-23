@@ -141,9 +141,9 @@ export function upstreamToolResult(who: string, result: unknown): CallToolResult
       `${who} answered tools/call with resultType ${JSON.stringify(resultType)}, and cloister forwards a complete result only`,
     );
   }
-  const problems = callToolResultProblems({ ...result, resultType: "complete" });
-  if (problems.length > 0) {
-    throw new JsonRpcInvocationError(INTERNAL_ERROR, `${who}'s tools/call result is not one MCP defines: ${problems.join("; ")}`);
+  const refusal = definitionRefusal("CallToolResult", { ...result, resultType: "complete" }, "result");
+  if (refusal !== undefined) {
+    throw new JsonRpcInvocationError(INTERNAL_ERROR, `${who}'s tools/call result is not one MCP defines: ${refusal}`);
   }
   const kept = isRecord(_meta) ? Object.entries(_meta).filter(([key]) => !isReservedMetaKey(key)) : [];
   return { ...(rest as CallToolResult), ...(kept.length > 0 ? { _meta: Object.fromEntries(kept) } : {}) };
@@ -155,9 +155,9 @@ export function upstreamToolResult(who: string, result: unknown): CallToolResult
  * internal error rather than sent to a client that would misread it.
  */
 export function writtenToolResult(result: CallToolResult): CallToolResult {
-  const problems = callToolResultProblems({ ...result, resultType: result.resultType ?? "complete" });
-  if (problems.length > 0) {
-    throw new JsonRpcInvocationError(INTERNAL_ERROR, `the tool's result is not one MCP defines: ${problems.join("; ")}`);
+  const refusal = definitionRefusal("CallToolResult", { ...result, resultType: result.resultType ?? "complete" }, "result");
+  if (refusal !== undefined) {
+    throw new JsonRpcInvocationError(INTERNAL_ERROR, `the tool's result is not one MCP defines: ${refusal}`);
   }
   return result;
 }
@@ -172,37 +172,42 @@ export function textOf(result: CallToolResult): string {
   return result.content.filter(isTextBlock).map((block) => block.text).join("\n");
 }
 
-/** The most of an upstream's own words a refusal passes on, in code points. */
-export const MAX_UPSTREAM_TEXT = 2000;
+/**
+ * The most of a text the gateway did not write that one of its answers
+ * quotes, in code points: an upstream's own words, or what a refusal says of
+ * a client's message.
+ */
+export const MAX_QUOTED_TEXT = 2000;
 
 /**
- * `text`, cut to `MAX_UPSTREAM_TEXT` code points and marked so when it is
+ * `text`, cut to `MAX_QUOTED_TEXT` code points and marked so when it is
  * longer. An upstream's own sentence is usually the remedy ("start with
- * --path", "run init"), so a refusal passes it on, bounded, so a runaway
- * upstream cannot fill a response. Cut by code point, so no character is
- * split.
+ * --path", "run init"), and what is wrong with a client's message is what
+ * the client needs to know, so a refusal passes either on, bounded, so a
+ * runaway upstream or a message written to be refused cannot fill a
+ * response. Cut by code point, so no character is split.
  */
-export function boundedUpstreamText(text: string): string {
+export function boundedQuote(text: string): string {
   const points = Array.from(text);
-  return points.length > MAX_UPSTREAM_TEXT ? `${points.slice(0, MAX_UPSTREAM_TEXT).join("")}… (truncated)` : text;
+  return points.length > MAX_QUOTED_TEXT ? `${points.slice(0, MAX_QUOTED_TEXT).join("")}… (truncated)` : text;
 }
 
 /**
  * The most of a refusing upstream's body a refusal reads, in bytes: one code
- * point more than `MAX_UPSTREAM_TEXT`, each at the four bytes UTF-8 writes the
+ * point more than `MAX_QUOTED_TEXT`, each at the four bytes UTF-8 writes the
  * widest in, and the three of a byte order mark, which the decode drops.
  * However the bytes before the bound are written, they decode to more than
- * `MAX_UPSTREAM_TEXT` code points, a character the bound cuts in two left
+ * `MAX_QUOTED_TEXT` code points, a character the bound cuts in two left
  * out, so a body cut there is cut again, by code point, by
- * `boundedUpstreamText`.
+ * `boundedQuote`.
  */
-export const MAX_UPSTREAM_BYTES = (MAX_UPSTREAM_TEXT + 1) * 4 + 3;
+export const MAX_UPSTREAM_BYTES = (MAX_QUOTED_TEXT + 1) * 4 + 3;
 
 /**
  * What a refusal passes on of `res`, an upstream's answer that cloister
  * refuses: the text of its body, read by the Encoding standard's UTF-8 decode,
  * which fetch's `text()` is defined by (a byte order mark dropped, a byte that
- * is not UTF-8 replaced), bounded (`boundedUpstreamText`). No more than
+ * is not UTF-8 replaced), bounded (`boundedQuote`). No more than
  * `MAX_UPSTREAM_BYTES` of the body are read, and then the rest of its stream
  * is cancelled, so a runaway upstream's body is never held whole; what is
  * passed on is what reading the whole body would pass on. A body that fails
@@ -217,14 +222,14 @@ export async function upstreamBodyText(res: Response): Promise<string> {
   try {
     for (;;) {
       const { done, value } = await reader.read();
-      if (done) return boundedUpstreamText(text + decoder.decode());
+      if (done) return boundedQuote(text + decoder.decode());
       if (value.byteLength > room) {
         // The bound falls in this chunk. What fits is decoded as the middle of
         // a stream, so a character the bound cuts in two is held back, and
         // the rest is not read.
         text += decoder.decode(value.subarray(0, room), { stream: true });
         await reader.cancel();
-        return boundedUpstreamText(text);
+        return boundedQuote(text);
       }
       room -= value.byteLength;
       text += decoder.decode(value, { stream: true });
@@ -308,7 +313,7 @@ const KEPT_CODES: ReadonlySet<number> = new Set([INVALID_PARAMS, INTERNAL_ERROR]
  * request cloister made, not the client's request to cloister, and a code
  * from -32000 to -32019 is the upstream's own, in the range where cloister
  * writes its lease refusals (`src/routes/lease-middleware.ts`). The message is
- * the upstream's, bounded (`boundedUpstreamText`), after `who`, which names
+ * the upstream's, bounded (`boundedQuote`), after `who`, which names
  * the upstream. The error's `data` is not carried: the edge writes a code and
  * a message.
  */
@@ -318,7 +323,7 @@ export function upstreamRpcRefusal(who: string, error: unknown): JsonRpcInvocati
     return new JsonRpcInvocationError(INTERNAL_ERROR, `${who} answered with an error MCP does not define: ${problems.join("; ")}`);
   }
   const { code, message } = error as { code: number; message: string };
-  const text = boundedUpstreamText(message);
+  const text = boundedQuote(message);
   return KEPT_CODES.has(code)
     ? new JsonRpcInvocationError(code, `${who} refused the call: ${text}`)
     : new JsonRpcInvocationError(INTERNAL_ERROR, `${who} refused the call with error ${code}: ${text}`);
@@ -397,11 +402,6 @@ export function isReservedMetaKey(key: string): boolean {
   return second === "modelcontextprotocol" || second === "mcp";
 }
 
-/** Each way `result` is not MCP's `CallToolResult`, one line each. */
-function callToolResultProblems(result: unknown): string[] {
-  return definitionProblems("CallToolResult", result, "result");
-}
-
 /**
  * Each way `value` is not MCP's definition `name`, one line each, by where:
  * the path into it, or `whole` for the value itself. The tests hold the
@@ -413,11 +413,48 @@ export function definitionProblems(name: string, value: unknown, whole: string):
 }
 
 /**
+ * What a refusal of `value` says when MCP's definition `name` does not hold
+ * it: the first problem, as `definitionProblems` words it, and how many more
+ * there are; `undefined` when the definition holds it. The value is one the
+ * gateway did not write (a client's message, an upstream's or a backend's
+ * answer), and a problem's line can be many times longer than what it is
+ * about: `"a":1` in a map of objects (`clientCapabilities.experimental`) is
+ * six bytes, and its line, which names its path, over a hundred. So a
+ * refusal names the first, bounded (`boundedQuote`), and only the first is
+ * formatted: naming each would write a response many times the size of the
+ * value. A value the definition refuses has a problem, so `first` is one;
+ * the message zod writes stands in for the type's sake.
+ */
+export function definitionRefusal(name: string, value: unknown, whole: string): string | undefined {
+  const parsed = mcpDefinition(name).safeParse(value);
+  if (parsed.success) return undefined;
+  const [first, ...rest] = parsed.error.issues;
+  const line = boundedQuote(first === undefined ? `${whole}: ${parsed.error.message}` : issueLine(first, whole));
+  return rest.length === 0 ? line : `${line} (and ${rest.length} more)`;
+}
+
+/** The kinds of message MCP's schema defines a client sending: a request and a notification. */
+export type ClientMessageKind = "ClientRequest" | "ClientNotification";
+
+/**
+ * The definition MCP's schema gives the message of `kind` a client sends for
+ * `method`: the member of `ClientRequest` or `ClientNotification` whose
+ * `method` is that text, or `undefined` when the schema defines none for it.
+ */
+export function clientMessageDefinition(kind: ClientMessageKind, method: string): string | undefined {
+  return clientMessages[kind].get(method);
+}
+
+/**
  * Each problem zod found, one line each: where it is (a dotted path, or
  * `whole` for the value itself) and what it is.
  */
 export function issueLines(error: z.ZodError, whole: string): string[] {
-  return error.issues.map((issue) => `${issue.path.length > 0 ? issue.path.join(".") : whole}: ${issue.message}`);
+  return error.issues.map((issue) => issueLine(issue, whole));
+}
+
+function issueLine(issue: z.ZodError["issues"][number], whole: string): string {
+  return `${issue.path.length > 0 ? issue.path.join(".") : whole}: ${issue.message}`;
 }
 
 const builtDefinitions = new Map<string, z.ZodType>();
@@ -441,6 +478,45 @@ function mcpDefinition(name: string): z.ZodType {
   return built;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+/**
+ * Each member of `kind`, by the `method` it names: the definitions its `anyOf`
+ * refers to, or, with no `anyOf`, the one member it is (2026-07-28 defines one
+ * notification a client sends). A member that names no `method` text, a
+ * method two members name, or a reference to anything but a definition, is
+ * not one this reads, so the module refuses to load rather than guess, as
+ * `schemaCode` does.
+ */
+function membersByMethod(kind: ClientMessageKind): ReadonlyMap<string, string> {
+  type Node = { $ref?: string; anyOf?: Node[]; properties?: { method?: { const?: unknown } } };
+  const definitions = mcpSchema.$defs as unknown as Record<string, Node | undefined>;
+  const union = definitions[kind];
+  if (union === undefined) throw new Error(`MCP's schema defines no ${kind}`);
+  const names = union.anyOf === undefined
+    ? [kind]
+    : union.anyOf.map((member) => {
+        const name = member.$ref?.startsWith("#/$defs/") ? member.$ref.slice("#/$defs/".length) : undefined;
+        if (name === undefined || definitions[name] === undefined) {
+          throw new Error(`a member of MCP's ${kind} refers to ${JSON.stringify(member.$ref)}, which is no definition`);
+        }
+        return name;
+      });
+  const members = new Map<string, string>();
+  for (const name of names) {
+    const method = definitions[name]?.properties?.method?.const;
+    if (typeof method !== "string") throw new Error(`MCP's ${name}, a member of ${kind}, names no method`);
+    const named = members.get(method);
+    if (named !== undefined) throw new Error(`MCP's ${named} and ${name}, members of ${kind}, both name ${JSON.stringify(method)}`);
+    members.set(method, name);
+  }
+  return members;
+}
+
+const clientMessages: Record<ClientMessageKind, ReadonlyMap<string, string>> = {
+  ClientRequest:      membersByMethod("ClientRequest"),
+  ClientNotification: membersByMethod("ClientNotification"),
+};
+
+/** Whether `value` is a JSON object: neither null nor an array. */
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }

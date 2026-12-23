@@ -35,8 +35,10 @@
 // `mode: "next"` — Post-SEP-2575 + post-SEP-2567 sessionless protocol:
 //   - No `initialize`. No `Mcp-Session-Id`.
 //   - Every request carries an `MCP-Protocol-Version` header.
-//   - `_meta` block carries clientInfo / clientCapabilities /
-//     protocolVersion inline.
+//   - Every message is one MCP's 2026-07-28 schema defines a client
+//     sending, read as the gateway's edge reads one: its envelope, and the
+//     member of ClientRequest or ClientNotification its method names, whose
+//     `_meta` holds the revision and the client's capabilities.
 //   - Capability introspection uses `server/discover` RPC.
 //
 // Violations are recorded but DO NOT throw inside the fetcher (that would
@@ -56,6 +58,8 @@
 //   https://modelcontextprotocol.io/specification/2025-11-25/basic/security_best_practices
 // - SEP-2575 (Accepted): https://github.com/modelcontextprotocol/modelcontextprotocol/pull/2575
 // - SEP-2567 (Final):    https://github.com/modelcontextprotocol/modelcontextprotocol/pull/2567
+
+import { clientMessageDefinition, definitionRefusal, isRecord } from "../../src/backends.ts";
 
 export type FixtureMode = "current" | "next";
 
@@ -126,7 +130,7 @@ export interface FixtureViolation {
     | "missingNotificationsInitialized"
     | "missingMcpSessionId"
     | "missingProtocolVersionHeader"
-    | "missingMetaClientInfo"
+    | "notMcpMessage"
     | "missingCapabilities"
     | "emptyCapabilities"
     | "tokenPassthrough"
@@ -452,15 +456,10 @@ export class FixtureMcpServer {
       });
     }
 
-    // _meta block carries clientInfo / clientCapabilities / protocolVersion.
-    const params = (req.params ?? {}) as Record<string, unknown>;
-    const meta = (params._meta ?? params["_meta"]) as Record<string, unknown> | undefined;
-    if (!meta || typeof meta !== "object") {
-      this.violations.push({
-        kind:    "missingMetaClientInfo",
-        detail:  "next-protocol mode requires `_meta` with clientInfo / clientCapabilities / protocolVersion on every request (SEP-2575)",
-        request: JSON.stringify(recorded),
-      });
+    // Each message is one MCP's schema defines a client sending.
+    const problem = notMcpMessage(req);
+    if (problem !== undefined) {
+      this.violations.push({ kind: "notMcpMessage", detail: problem, request: JSON.stringify(recorded) });
     }
 
     if (req.method === "server/discover") {
@@ -568,4 +567,25 @@ function jsonRpc(
     status:  200,
     headers: { "Content-Type": "application/json" },
   });
+}
+
+/**
+ * Why `message` is no message MCP's 2026-07-28 schema defines a client
+ * sending, or `undefined` when it is one: its envelope (a JSONRPCRequest,
+ * or with no `id` member a JSONRPCNotification), then the member of
+ * ClientRequest or ClientNotification its method names. A method MCP
+ * defines no message for is one a client does not send on that revision.
+ */
+function notMcpMessage(message: unknown): string | undefined {
+  const notification = isRecord(message) && !Object.hasOwn(message, "id");
+  const envelope = notification ? "JSONRPCNotification" : "JSONRPCRequest";
+  const unread = definitionRefusal(envelope, message, "message");
+  if (unread !== undefined) return `not MCP's ${envelope}: ${unread}`;
+  const method = (message as { method: string }).method;
+  const definition = clientMessageDefinition(notification ? "ClientNotification" : "ClientRequest", method);
+  if (definition === undefined) {
+    return `MCP's schema defines no ${notification ? "notification" : "request"} a client sends for ${JSON.stringify(method)}`;
+  }
+  const invalid = definitionRefusal(definition, message, "message");
+  return invalid === undefined ? undefined : `not MCP's ${definition}: ${invalid}`;
 }

@@ -884,10 +884,31 @@ paths.
   delivers none: its scope is `unknown:subscriptions/listen`, as for any
   method the gateway does not serve, and the dispatcher answers it with
   `MethodNotFoundError` (ADR-0015, amended 2026-12-23). No new seam.
-- A protocol-version mismatch between the `MCP-Protocol-Version` HTTP
-  header and an optional `_meta.io.modelcontextprotocol/protocolVersion`
-  body field produces an HTTP-400 JSON-RPC error per SEP-2243. This is
-  a wire-format check, not an auth check.
+- A request whose `_meta.io.modelcontextprotocol/protocolVersion`, which
+  MCP's `RequestMetaObject` requires, names a revision other than the
+  `MCP-Protocol-Version` header's is refused with `HeaderMismatchError` and
+  HTTP 400 (SEP-2243). This is a wire-format check, not an auth check.
+
+### What the edge reads before the gate
+
+Every message is read before the lease gate, as its client's revision
+defines it (ADR-0015, amended 2026-12-23): a sessionless one by MCP's
+2026-07-28 schema, its envelope and then the message MCP defines for its
+method; a legacy one by JSON-RPC 2.0. A message that is none is refused
+there, with no gate work, as a request whose routing headers disagree with
+its body is (§13.11).
+
+So a client the gate has not admitted is answered before the gate for a
+message the schema refuses. What it is answered is a function of the message
+and the vendored schema, both of which it holds: every method MCP defines is
+read by its definition whether the gateway serves it or not, and a message
+its definition holds reaches the gate, as one whose method MCP does not
+define does. An answer before the gate says nothing of which methods the
+gateway serves (`answers a method it does not serve as one it serves, before
+the gate`, `test/contracts.test.ts`). A refusal names one problem of the
+message, its first, bounded (`definitionRefusal`, `src/backends.ts`), so
+what the edge writes for a refused message is bounded however many problems
+the message holds.
 
 ### Adversary model deltas
 
@@ -932,7 +953,9 @@ body, one request is ROUTED as one method and SCOPE-CHECKED as another.
    TrustStore RPC for a request that lies about itself
    (`validateMcpHeaders`, src/routes/mcp.ts; ordering pinned by test —
    an enforcing-gate request with a mismatched header yields -32020, not
-   -32001).
+   -32001). The headers are held to a message the edge has read: one that
+   is no request MCP defines is refused first (§13.5, "What the edge reads
+   before the gate").
 3. Absence is tolerated. The headers are a client obligation; rejecting
    their absence buys no trust because the body is signed either way,
    and would break legacy clients for nothing.

@@ -41,6 +41,9 @@ import {
   METHOD_NOT_FOUND,
   PARSE_ERROR,
   UNSUPPORTED_PROTOCOL_VERSION,
+  clientMessageDefinition,
+  definitionRefusal,
+  isRecord,
   valueResult,
   writtenToolResult,
   type ToolBackend,
@@ -134,16 +137,28 @@ function answerId(id: JsonRpcId | undefined, sessionless: boolean): JsonRpcId | 
   return sessionless ? undefined : null;
 }
 
+/** An answer the edge writes to a message it refuses before it dispatches: its body and HTTP status. */
+interface Refusal {
+  body:   JsonRpcResponse;
+  status: number;
+}
+
+/** A message the edge has read, or the answer that refuses it. */
+type ReadMessage =
+  | { kind: "read"; req: JsonRpcRequest }
+  | { kind: "refused"; refusal: Refusal };
+
 /**
- * Reject when Mcp-Method / Mcp-Name disagree with the (signed) body.
+ * Reject when Mcp-Method / Mcp-Name disagree with the (signed) body, which
+ * the caller has read as a JSON-RPC message.
  * @returns an error envelope to send, or null when consistent.
  */
 export function validateMcpHeaders(
   request: Request,
   req: JsonRpcRequest,
   sessionless: boolean,
-): { body: JsonRpcResponse; status: number } | null {
-  const mismatch = (header: string, got: string, bodyValue: string): { body: JsonRpcResponse; status: number } => ({
+): Refusal | null {
+  const mismatch = (header: string, got: string, bodyValue: string): Refusal => ({
     status: 400,
     body: errResponse(
       answerId(req.id, sessionless),
@@ -281,9 +296,9 @@ export class McpEdgeRoute implements EdgeRoute {
     }
     const body = read.bytes;
     const text = bodyText(body);
-    let req: JsonRpcRequest;
+    let parsed: unknown;
     try {
-      req = JSON.parse(text) as JsonRpcRequest;
+      parsed = JSON.parse(text);
     } catch {
       // lint-allow-silent: JSON.parse throws only a SyntaxError, for text that is not JSON, which PARSE_ERROR names (JSON-RPC 2.0 §5.1).
       return Response.json(errResponse(answerId(undefined, sessionless), PARSE_ERROR, "parse error"), {
@@ -292,36 +307,25 @@ export class McpEdgeRoute implements EdgeRoute {
       });
     }
 
-    // ── Header/body agreement (SEP-2243 / cloister-da49a6) ───────────────
+    // ── What the message is (ADR-0015, amended 2026-12-23) ───────────────
     //
-    // Before the sessionless check and BEFORE the lease gate: a request whose
-    // routing headers lie about its body must not cause any gate work, scope
-    // derivation, or counter writes. Threat model §13.11.
-    const headerCheck = validateMcpHeaders(request, req, sessionless);
-    if (headerCheck) {
-      return Response.json(headerCheck.body, {
-        status:  headerCheck.status,
+    // Read BEFORE the lease gate: a message the edge cannot answer, or whose
+    // routing headers lie about its body, must not cause any gate work, scope
+    // derivation, or counter writes (threat model §13.11). It is read as the
+    // client's revision has it: the sessionless one by MCP's schema, every
+    // method it defines by its definition whether the gateway serves it or
+    // not, so an answer before the gate says nothing of what the gateway
+    // serves; the legacy one by JSON-RPC 2.0.
+    const message = headerVersion === null
+      ? readLegacyMessage(request, parsed)
+      : this.readSessionlessMessage(request, parsed, headerVersion);
+    if (message.kind === "refused") {
+      return Response.json(message.refusal.body, {
+        status:  message.refusal.status,
         headers: { "Access-Control-Allow-Origin": allowOrigin },
       });
     }
-
-    // ── Sessionless protocol detection (SEP-2575) ─────────────────────────
-    //
-    // The `MCP-Protocol-Version` HTTP header, read above, marks a
-    // sessionless client. If absent the request rides the legacy
-    // `initialize` lifecycle. If present we validate (a) the requested
-    // version is supported, and (b) that the optional inline
-    // `_meta.io.modelcontextprotocol/protocolVersion` matches the header
-    // (SEP-2243: header/payload must agree).
-    if (headerVersion !== null) {
-      const validation = this.validateSessionlessRequest(req, headerVersion);
-      if (validation) {
-        return Response.json(validation.body, {
-          status:  validation.status,
-          headers: { "Access-Control-Allow-Origin": allowOrigin },
-        });
-      }
-    }
+    const req = message.req;
 
     // Lease verification — ADR-0007 always-on auth. Skipped entirely
     // only with the gate off: dev mode with no authority (ADR-0053).
@@ -413,50 +417,64 @@ export class McpEdgeRoute implements EdgeRoute {
   }
 
   /**
-   * Sessionless request validation (SEP-2575 + SEP-2243).
+   * A message on the sessionless revision, read by MCP's schema in the order
+   * the revision answers it (ADR-0015, amended 2026-12-23):
    *
-   * Returns `null` when the request is acceptable. Returns an HTTP-400
-   * JSON-RPC error body, with the code MCP's schema gives it, when:
-   *   - the header version isn't in `supportedVersions`
-   *     (`UnsupportedProtocolVersionError`, carrying both versions as `data`)
-   *   - `_meta.io.modelcontextprotocol/protocolVersion` is present but
-   *     disagrees with the header (`HeaderMismatchError`, a header that
-   *     disagrees with the body; SEP-2243 § "Header/payload agreement")
+   *  1. The revision the header names. One the edge does not serve is
+   *     refused with UnsupportedProtocolVersionError (400), and nothing more
+   *     is read: the message is written in a revision the edge does not read.
+   *  2. The envelope. A message with an `id` member is read by MCP's
+   *     JSONRPCRequest, one without by its JSONRPCNotification (JSON-RPC 2.0
+   *     §4: a notification is a request with no `id`). One they refuse is no
+   *     request, refused with InvalidRequestError (400) and no id, as an
+   *     answer to a request whose id cannot be read has none (§5).
+   *  3. The headers. One that disagrees with the body is refused with
+   *     HeaderMismatchError (400), and so is a request whose `_meta` names a
+   *     revision other than the header's, which MCP's RequestMetaObject says
+   *     MUST match it. A notification's `_meta` names none.
+   *  4. The message MCP defines for the method: the member of ClientRequest,
+   *     or of ClientNotification, whose `method` it is. Each member defines
+   *     `id`, `jsonrpc` and `method` as the envelope does, so what it refuses
+   *     is the message's params: InvalidParamsError, a request's with its id
+   *     as any answer to it, a notification's with none and HTTP 400, as
+   *     Streamable HTTP refuses a notification the server cannot accept. A
+   *     method MCP defines no message for is read by the envelope alone, and
+   *     dispatch answers it.
    *
-   * Absence of `_meta` is NOT an error at the route level — individual
-   * RPCs may still want to interpret it. Per SEP-2575 the spec says
-   * clients SHOULD send `_meta`; we don't reject in its absence to keep
-   * backward-compat with implementations that only send the header.
+   * Every method MCP defines is read by its definition, served or not, so
+   * nothing read here depends on what the gateway serves.
    */
-  private validateSessionlessRequest(
-    req: JsonRpcRequest,
-    headerVersion: string,
-  ): { body: JsonRpcResponse; status: number } | null {
+  private readSessionlessMessage(request: Request, parsed: unknown, headerVersion: string): ReadMessage {
+    const refused = (status: number, body: JsonRpcResponse): ReadMessage => ({ kind: "refused", refusal: { body, status } });
+
     if (!this.supportedVersions.includes(headerVersion)) {
       const data: UnsupportedProtocolVersionData = {
         supported: this.supportedVersions,
         requested: headerVersion,
       };
-      return {
-        body:   errResponse(answerId(req.id, true), UNSUPPORTED_PROTOCOL_VERSION, "UnsupportedProtocolVersionError", data),
-        status: 400,
-      };
+      return refused(400, errResponse(readableId(parsed), UNSUPPORTED_PROTOCOL_VERSION, "UnsupportedProtocolVersionError", data));
     }
-    const meta = extractMeta(req.params);
-    if (meta) {
-      const metaVersion = meta[META_PROTOCOL_VERSION_KEY];
-      if (typeof metaVersion === "string" && metaVersion !== headerVersion) {
-        return {
-          body: errResponse(
-            answerId(req.id, true),
-            HEADER_MISMATCH,
-            `protocol version mismatch: header=${headerVersion} _meta.${META_PROTOCOL_VERSION_KEY}=${metaVersion}`,
-          ),
-          status: 400,
-        };
-      }
+
+    const notification = isRecord(parsed) && !Object.hasOwn(parsed, "id");
+    const envelope = notification ? "JSONRPCNotification" : "JSONRPCRequest";
+    const unread = definitionRefusal(envelope, parsed, "message");
+    if (unread !== undefined) {
+      return refused(400, errResponse(answerId(undefined, true), INVALID_REQUEST, `Invalid Request: the message is not MCP's ${envelope}: ${unread}`));
     }
-    return null;
+    const req = parsed as JsonRpcRequest;
+
+    const mismatch = validateMcpHeaders(request, req, true) ?? (notification ? null : revisionMismatch(req, headerVersion));
+    if (mismatch !== null) return { kind: "refused", refusal: mismatch };
+
+    const definition = clientMessageDefinition(notification ? "ClientNotification" : "ClientRequest", req.method);
+    const invalid = definition === undefined ? undefined : definitionRefusal(definition, req, "message");
+    if (invalid !== undefined) {
+      const said = `Invalid params: the message is not MCP's ${definition}: ${invalid}`;
+      return notification
+        ? refused(400, errResponse(answerId(undefined, true), INVALID_PARAMS, said))
+        : refused(200, errResponse(req.id, INVALID_PARAMS, said));
+    }
+    return { kind: "read", req };
   }
 
 
@@ -669,9 +687,18 @@ export class McpEdgeRoute implements EdgeRoute {
     lease: VerifiedLease | undefined,
     nowMs: number,
   ): Promise<JsonRpcResponse> {
-    const params = req.params as { name: string; arguments?: Record<string, unknown> };
+    // The params a call uses, read before any backend is asked: on the
+    // sessionless revision its definition held them before the gate
+    // (`readSessionlessMessage`); on the legacy one nothing else reads them.
+    const params = req.params;
+    if (!isRecord(params) || typeof params.name !== "string") {
+      return errResponse(req.id, INVALID_PARAMS, "Invalid params: tools/call names no tool: its params.name is not text");
+    }
     const name = params.name;
-    const args = params.arguments ?? {};
+    const args = params.arguments === undefined ? {} : params.arguments;
+    if (!isRecord(args)) {
+      return errResponse(req.id, INVALID_PARAMS, "Invalid params: tools/call's params.arguments is not an object");
+    }
 
     // A tool no backend handles is a parameter of the call MCP refuses
     // (`InvalidParamsError`, MCP 2026-07-28: "Unknown tool name"), whether or
@@ -812,17 +839,74 @@ function withCors(res: Response, allowOrigin: string): Response {
 // ── Sessionless helpers ────────────────────────────────────────────────────
 
 /**
- * Extract the `_meta` block from a JSON-RPC params payload. SEP-2575
- * places the per-request metadata (clientInfo, clientCapabilities,
- * protocolVersion) here; the key is conventionally `_meta` on the
- * params object.
+ * A message on the legacy revision, read by JSON-RPC 2.0, which the revision
+ * is written in (§4): an object whose `jsonrpc` is "2.0", whose `method` is
+ * text, whose `params`, if it has one, is an object or an array, and whose
+ * `id`, if it has one, is text, a number or null. Anything else is no
+ * request, refused as JSON-RPC refuses one (§5: Invalid Request, with a null
+ * id) and with HTTP 400, as Streamable HTTP refuses a message the server
+ * cannot accept. A batch is such a message: MCP has had none since
+ * 2025-06-18. MCP's schema for the revision is not vendored, so the message
+ * is read no further; a method reads the params it uses (`callTool`).
  */
-function extractMeta(params: unknown): Record<string, unknown> | null {
-  if (!params || typeof params !== "object") return null;
-  const p = params as Record<string, unknown>;
-  const meta = p._meta ?? p["_meta"];
-  if (!meta || typeof meta !== "object") return null;
-  return meta as Record<string, unknown>;
+function readLegacyMessage(request: Request, parsed: unknown): ReadMessage {
+  const problem = jsonRpcProblem(parsed);
+  if (problem !== undefined) {
+    return {
+      kind:    "refused",
+      refusal: { status: 400, body: errResponse(answerId(undefined, false), INVALID_REQUEST, `Invalid Request: ${problem}`) },
+    };
+  }
+  const req = parsed as JsonRpcRequest;
+  const mismatch = validateMcpHeaders(request, req, false);
+  return mismatch === null ? { kind: "read", req } : { kind: "refused", refusal: mismatch };
+}
+
+/** Why `value` is no JSON-RPC 2.0 request or notification (§4), or `undefined` when it is one. */
+function jsonRpcProblem(value: unknown): string | undefined {
+  if (!isRecord(value)) return "the message is not an object";
+  if (value.jsonrpc !== "2.0") return 'its jsonrpc is not "2.0"';
+  if (typeof value.method !== "string") return "its method is not text";
+  if (Object.hasOwn(value, "params") && (typeof value.params !== "object" || value.params === null)) {
+    return "its params is neither an object nor an array";
+  }
+  if (Object.hasOwn(value, "id") && !(typeof value.id === "string" || typeof value.id === "number" || value.id === null)) {
+    return "its id is not text, a number or null";
+  }
+  return undefined;
+}
+
+/**
+ * The `id` an answer to `parsed` carries when the edge answers it before
+ * reading its envelope: its `id` member, when that is MCP's RequestId, else
+ * none, as an answer to a request whose id the edge cannot read has none
+ * (`answerId`).
+ */
+function readableId(parsed: unknown): JsonRpcId | undefined {
+  if (!isRecord(parsed) || !Object.hasOwn(parsed, "id")) return undefined;
+  const id = parsed.id;
+  return definitionRefusal("RequestId", id, "id") === undefined ? id as JsonRpcId : undefined;
+}
+
+/**
+ * A request whose `_meta` names a revision other than the one its
+ * `MCP-Protocol-Version` header names, refused as MCP's RequestMetaObject
+ * has it: the value MUST match the header, else 400, which is
+ * HeaderMismatchError. A request whose `_meta` names none, or names it in a
+ * value that is not text, is left to its definition, which refuses it.
+ */
+function revisionMismatch(req: JsonRpcRequest, headerVersion: string): Refusal | null {
+  const meta = isRecord(req.params) ? req.params._meta : undefined;
+  const named = isRecord(meta) ? meta[META_PROTOCOL_VERSION_KEY] : undefined;
+  if (typeof named !== "string" || named === headerVersion) return null;
+  return {
+    status: 400,
+    body:   errResponse(
+      req.id,
+      HEADER_MISMATCH,
+      `HeaderMismatchError: MCP-Protocol-Version header ${JSON.stringify(headerVersion)} disagrees with body ${JSON.stringify(named)}`,
+    ),
+  };
 }
 
 // ── Validation ────────────────────────────────────────────────────────────

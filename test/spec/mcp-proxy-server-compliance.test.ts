@@ -268,9 +268,60 @@ describe("MCP Proxy Server compliance (ADR-0015 Phase 1/2/3 contract)", () => {
       );
       await backend.refreshTools(envFor(fixture.url));
       const missingHeader = fixture.violations.filter(v => v.kind === "missingProtocolVersionHeader");
-      const missingMeta   = fixture.violations.filter(v => v.kind === "missingMetaClientInfo");
       expect(missingHeader, "MCP-Protocol-Version header required per request (SEP-2575)").toEqual([]);
-      expect(missingMeta,   "_meta clientInfo/clientCapabilities/protocolVersion required (SEP-2575)").toEqual([]);
+    } finally {
+      await fixture.stop();
+    }
+  });
+
+  // Each message the proxy sends on the sessionless revision is one MCP's
+  // 2026-07-28 schema defines a client sending, read as the gateway's edge
+  // reads one (ADR-0015, amended 2026-12-23): its listing, its call, and no
+  // notification of a change to the client's roots, which the revision
+  // does not define.
+  it("[Phase 2] sessionless mode: every message is one MCP's schema defines", async () => {
+    const fixture = new FixtureMcpServer({
+      mode:  "next",
+      tools: [{ name: "ping" }],
+    });
+    await fixture.start();
+    try {
+      const backend = new McpProxyToolBackend(
+        specFor({ requiresSession: false, protocolMode: "next" }),
+        "fixture_",
+        fixture.fetcher,
+      );
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      await backend.refreshTools(envFor(fixture.url));
+      await backend.invoke("fixture_ping", {}, envFor(fixture.url));
+      await backend.notifyRootsChanged(envFor(fixture.url));
+      expect(fixture.violations.filter(v => v.kind === "notMcpMessage")).toEqual([]);
+      expect(fixture.requests.map(r => (r.body as { method?: string } | null)?.method))
+        .toEqual(["server/discover", "tools/list", "tools/call"]);
+      // Telling the upstream nothing is no failure: nothing is recorded.
+      expect(recorded(warn)).toEqual([]);
+    } finally {
+      await fixture.stop();
+    }
+  });
+
+  // The fixture's reading is not vacuous: it records a message that is no
+  // request MCP defines, and a notification the revision does not define.
+  it("[fixture] sessionless mode: records each message MCP's schema does not define", async () => {
+    const fixture = new FixtureMcpServer({ mode: "next", tools: [{ name: "ping" }] });
+    await fixture.start();
+    try {
+      const post = (body: unknown) => fixture.fetcher(fixture.url, {
+        method:  "POST",
+        headers: { "Content-Type": "application/json", "MCP-Protocol-Version": "2026-07-28" },
+        body:    JSON.stringify(body),
+      });
+      await (await post({ jsonrpc: "2.0", id: 1, method: "tools/list" })).body?.cancel();
+      await (await post({ jsonrpc: "2.0", method: "notifications/roots/list_changed" })).body?.cancel();
+      const details = fixture.violations.filter(v => v.kind === "notMcpMessage").map(v => v.detail);
+      expect(details).toHaveLength(2);
+      expect(details[0]).toContain("not MCP's ListToolsRequest: params");
+      expect(details[1]).toBe(`MCP's schema defines no notification a client sends for "notifications/roots/list_changed"`);
     } finally {
       await fixture.stop();
     }
