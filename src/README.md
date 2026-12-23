@@ -56,7 +56,7 @@ src/
 │   └── receipts.ts          # Interlace 0.2.0 receipt envelope codec
 │
 ├── storage/             # SQLite-backed helpers used by the DOs (peer-lease-counters,
-│                        # actor-ca-bundle, peer-attestations, peer-receipts, bundle-canonical,
+│                        # actor-ca-bundle, peer-attestations, bundle-canonical,
 │                        # disclosure-cursor, seen-nonces, registry-tags, pending-attestations,
 │                        # ca-bundle-cache, notme-bundle-fetcher, typed-cid, canonical, workerd)
 │

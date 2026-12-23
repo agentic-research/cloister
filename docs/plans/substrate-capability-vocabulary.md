@@ -31,7 +31,7 @@ v1 reference impls; alternatives accrete.
 | **AdmissionWebhook** (policy gate) | `cloister/lease-policy/v1` | Interlace lease middleware (clock skew + cert chain + nonce ledger + scope match + Web Crypto sig) | `src/routes/lease-middleware.ts` | ADR-0007 |
 | **ServiceAccount** (bundle identity) | `cloister/bundle-identity/v1` | (No formal v1 yet — ADR-0021 sketches per-bundle vault DO; ADR-0013 enforces slice-grant) | the V8 isolate + service-binding-as-syscall boundary | ADR-0013, ADR-0021 |
 | (cluster-wide) | `cloister/credential-isolation/v1` | CredentialVault DO + ADR-0014 KEK source (`keychain://`, `op://`, `apple-password://`, etc.) | `src/vault-store.ts` | ADR-0013, ADR-0014, **ADR-0024** (in progress, `cloister-8f57f0`) |
-| (cluster-wide) | `cloister/audit/v1` | TrustStore receipts (`peer_receipts` table; Interlace 0.2.0 chain) | `src/storage/peer-receipts.ts` | ADR-0007, `interlace-spec/0.2.0-draft/` |
+| (cluster-wide) | `cloister/audit/v1` | Interlace 0.2.0 receipts: the gateway signs each answer a lease admits, and the peer it is sent to keeps it | `src/routes/receipt-emitter.ts` | ADR-0007, `interlace-spec/0.2.0-draft/` |
 | (cluster-wide) | `cloister/bead-storage/v1` | BeadStore DO (per-repo SQLite, content-addressed via BlobStore) | `src/beads.ts` | ADR-0003, ADR-0012 |
 | (cluster-wide) | `cloister/capability-registry/v1` | (No v1 yet — proposed `/.well-known/cloister-capabilities/v1/` endpoint per ADR-0024 Phase 8) | future | future ADR |
 
