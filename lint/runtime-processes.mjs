@@ -94,6 +94,7 @@ export const INERT = Object.freeze({
   "node:net": "Connects to the unix socket LLO's daemon serves execution/v1 on (ADR-0063).",
   "node:os": "Names the home directory and the host's architecture.",
   "node:path": "Joins and resolves paths.",
+  "node:timers/promises": "Waits before a download asks again, a wait a stop ends.",
   "node:url": "Converts between file paths and URLs.",
   "node:util": "Parses arguments and compares values.",
   "smol-toml": "Reads and writes TOML.",

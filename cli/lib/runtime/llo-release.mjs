@@ -27,14 +27,50 @@
 // by digest on every call: a cached file that no longer matches is fetched
 // again, never trusted. A warm cache needs no network, which keeps
 // `task lint` able to run offline after a first fetch.
+//
+// ── Asking again ─────────────────────────────────────────────────────────
+//
+// A download whose transfer fails asks for the asset again, three times more,
+// as the workflow's own download of a pinned GitHub release asset does
+// (`curl --retry 3 --retry-all-errors`, .github/workflows/ci.yml). A body
+// that arrives whole is never asked for again: what it hashes to is the
+// release's answer, and a digest that is not the pinned one is the
+// replacement the pin exists to catch.
 
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { arch, platform } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+
+import { rejectionDetail } from "../rejection-detail.mjs";
 
 /** The file at a checkout's root that pins the release and each asset's digest. */
 export const LOCK_FILE = "schema-bridge.lock.json";
+
+/**
+ * The waits before each further request for an asset whose transfer failed:
+ * curl's for `--retry`, which waits a second and doubles the wait each time
+ * after. A transfer fails when no answer arrives, when the answer is no
+ * success (curl's `--fail`, which `--retry-all-errors` asks again after), and
+ * when its body cannot be read to its end. curl also waits as long as an
+ * answer's `Retry-After` says. This waits no longer than these, so a server
+ * that asks for a longer wait fails the download, which says what each
+ * request was answered.
+ */
+export const RETRY_WAITS_MS = Object.freeze([1000, 2000, 4000]);
+
+/**
+ * How a download waits before it asks again: for `ms`, ended by `signal`.
+ *
+ * @callback Wait
+ * @param {number} ms
+ * @param {AbortSignal} [signal]
+ * @returns {Promise<void>}
+ */
+
+/** @type {Wait} */
+const sleep = (ms, signal) => delay(ms, undefined, signal ? { signal } : undefined);
 
 /**
  * What the lock holds, as this module reads it.
@@ -105,14 +141,15 @@ export function sha256(bytes) {
  *
  * @param {string} name
  * @param {{root: string, lock?: ReleaseLock, target?: string, fetchImpl?: typeof fetch,
- *          signal?: AbortSignal}} options
+ *          signal?: AbortSignal, wait?: Wait}} options
  *   `root` is the checkout whose pins are read and whose cache is used, and
- *   `signal` ends the download when it is aborted
+ *   `signal` ends the download when it is aborted. `wait` is how it waits
+ *   before it asks again (`RETRY_WAITS_MS`)
  * @returns {Promise<string>} absolute path
  */
 export async function ensureBinary(name, options) {
   const root = checkout(options?.root);
-  const { lock = readLock(root), target = assetTarget(), fetchImpl = fetch, signal } = options;
+  const { lock = readLock(root), target = assetTarget(), fetchImpl = fetch, signal, wait = sleep } = options;
   const expected = lock.binaries?.[name]?.[target];
   if (!expected) {
     throw new Error(
@@ -128,6 +165,7 @@ export async function ensureBinary(name, options) {
     mode: 0o755,
     fetchImpl,
     signal,
+    wait,
   });
 }
 
@@ -150,13 +188,14 @@ export function wasmDir(root) {
  *
  * @param {string} name
  * @param {{root: string, lock?: ReleaseLock, fetchImpl?: typeof fetch, dir?: string,
- *          signal?: AbortSignal}} options  `signal` ends the download when it is aborted.
+ *          signal?: AbortSignal, wait?: Wait}} options  `signal` ends the download when it is aborted,
+ *   and `wait` is how it waits before it asks again (`RETRY_WAITS_MS`).
  *   `root` is the checkout whose pins are read, and whose cache is used unless `dir` names another
  * @returns {Promise<string>} absolute path
  */
 export async function ensureWasm(name, options) {
   const root = checkout(options?.root);
-  const { lock = readLock(root), fetchImpl = fetch, dir = wasmDir(root), signal } = options;
+  const { lock = readLock(root), fetchImpl = fetch, dir = wasmDir(root), signal, wait = sleep } = options;
   const expected = lock.wasm?.[name];
   if (!expected) {
     throw new Error(
@@ -172,6 +211,7 @@ export async function ensureWasm(name, options) {
     mode: 0o644,
     fetchImpl,
     signal,
+    wait,
   });
 }
 
@@ -180,10 +220,10 @@ export async function ensureWasm(name, options) {
  * and fetched from `url` otherwise.
  *
  * @param {{label: string, url: string, expected: string, cached: string, mode: number, fetchImpl: typeof fetch,
- *          signal?: AbortSignal}} asset  `signal` ends the download when it is aborted.
+ *          signal?: AbortSignal, wait: Wait}} asset  `signal` ends the download when it is aborted.
  * @returns {Promise<string>} `cached`
  */
-async function ensureAsset({ label, url, expected, cached, mode, fetchImpl, signal }) {
+async function ensureAsset({ label, url, expected, cached, mode, fetchImpl, signal, wait }) {
   // Verify on EVERY run, not just after download: a cached file that no longer
   // matches has been tampered with or half-written, and trusting it because it
   // exists is exactly the assumption this rail removes.
@@ -192,11 +232,7 @@ async function ensureAsset({ label, url, expected, cached, mode, fetchImpl, sign
     console.error(`schema-bridge: cached ${label} failed digest check — refetching`);
   }
 
-  const res = await fetchImpl(url, signal ? { signal } : undefined);
-  if (!res.ok) {
-    throw new Error(`schema-bridge: download failed ${res.status} ${url}`);
-  }
-  const bytes = new Uint8Array(await res.arrayBuffer());
+  const bytes = await download(url, { fetchImpl, signal, wait });
   const got = sha256(bytes);
   if (got !== expected) {
     throw new Error(
@@ -226,4 +262,67 @@ async function ensureAsset({ label, url, expected, cached, mode, fetchImpl, sign
     rmSync(partial, { force: true });
   }
   return cached;
+}
+
+/**
+ * The body `url` answers with, asked for again after each transfer that
+ * fails, once after each of `RETRY_WAITS_MS`. A stop (`signal`) ends it, a
+ * wait included, and nothing is asked again after one.
+ *
+ * @param {string} url
+ * @param {{fetchImpl: typeof fetch, signal?: AbortSignal, wait: Wait}} how
+ * @returns {Promise<Uint8Array>}
+ */
+async function download(url, { fetchImpl, signal, wait }) {
+  /** @type {string[]} what each request was answered, or how it failed */
+  const failures = [];
+  for (const ms of [0, ...RETRY_WAITS_MS]) {
+    if (ms > 0) {
+      try {
+        await wait(ms, signal);
+      } catch (error) {
+        signal?.throwIfAborted();
+        throw error;
+      }
+    }
+    signal?.throwIfAborted();
+    const answer = await transfer(url, fetchImpl, signal);
+    if ("body" in answer) return answer.body;
+    failures.push(answer.failure);
+  }
+  const [first, ...again] = failures;
+  throw new Error(`schema-bridge: download failed ${first} ${url}; asked ${again.length} times more: ${again.join("; ")}`);
+}
+
+/**
+ * One request for `url`: the body of its answer, read whole, or how the
+ * transfer failed. A failure that a stop caused is thrown: a stop is not a
+ * failure to ask again after.
+ *
+ * @param {string} url
+ * @param {typeof fetch} fetchImpl
+ * @param {AbortSignal} [signal]
+ * @returns {Promise<{body: Uint8Array} | {failure: string}>}
+ */
+async function transfer(url, fetchImpl, signal) {
+  let res;
+  try {
+    res = await fetchImpl(url, signal ? { signal } : undefined);
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    return { failure: `(${rejectionDetail(error)})` };
+  }
+  if (!res.ok) {
+    // Its body is not read. Cancelling it frees the connection for the next
+    // request; a body that has already failed holds none, and its status is
+    // what the answer said.
+    await res.body?.cancel().catch(() => undefined);
+    return { failure: String(res.status) };
+  }
+  try {
+    return { body: new Uint8Array(await res.arrayBuffer()) };
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    return { failure: `${res.status} (its body was cut short: ${rejectionDetail(error)})` };
+  }
 }

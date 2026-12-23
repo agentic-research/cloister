@@ -69,6 +69,7 @@ import { fileURLToPath } from "node:url";
 
 import { LOCK_SCHEMA, writeLockfile } from "./lockfile.mjs";
 import { imageName, imageRefProblem, isSha256Digest, operatorImages, parseImageRef, registryApi } from "../oci-artifact.mjs";
+import { rejectionDetail } from "../rejection-detail.mjs";
 import { startedAsScript } from "../started-as-script.mjs";
 import { udsSocketPath } from "./input-connection.mjs";
 import { parseTomlToCluster } from "./toml-to-cluster.mjs";
@@ -1066,27 +1067,6 @@ export function readChallenges(text) {
     challenge.token68 = written;
     listing = null;
   }
-}
-
-/**
- * What a rejected fetch says went wrong. Node's fetch rejects with
- * `TypeError("fetch failed")` and keeps what failed in its `cause` (a refused
- * or reset connection, a name that does not resolve), and an `AggregateError`
- * there holds one failure for each address it tried. Each error says its
- * message, or, with none, its code, or its name, and then what it holds.
- *
- * @param {unknown} error
- * @param {Set<unknown>} [seen]
- * @returns {string}
- */
-function rejectionDetail(error, seen = new Set()) {
-  if (error === undefined || error === null || seen.has(error)) return "";
-  seen.add(error);
-  if (!(error instanceof Error)) return String(error);
-  const parts = [error.message !== "" ? error.message : String(/** @type {any} */ (error).code ?? error.name)];
-  if (error instanceof AggregateError) parts.push(error.errors.map((inner) => rejectionDetail(inner, seen)).join(", "));
-  parts.push(rejectionDetail(error.cause, seen));
-  return parts.filter((part) => part !== "").join(": ");
 }
 
 /**
