@@ -14,7 +14,9 @@
 // the cookies the upstream set for it, which stay in the vault. The vault's
 // own refusals keep the canonical shapes of `error-responses.md`, and the
 // upstream's 502 and 503 are written as Shape U. A receipt records each call
-// that sent a request, with the status the upstream answered.
+// that sent a request, with the status the upstream answered, and nothing of
+// the credential, the caller's body or its query. An answer the upstream
+// streams reaches the caller as it comes (`stream.test`, vitest.config.ts).
 
 import { env } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
@@ -171,6 +173,82 @@ describe("the vault's Durable Object returns the upstream's answer", () => {
     expect(res.headers.get("set-cookie")).toBeNull();
     expect(res.headers.get("server")).toBe(PROXY_SERVER_HEADER_VALUE);
     expect(receipts.map((r) => r.upstreamStatus)).toEqual([status]);
+  });
+
+  it("returns nothing of the credential, and the receipt and metric hold none of it, the caller's body or its query", async () => {
+    const peer = nextPeer();
+    const name = "answer-vault-no-leak";
+    await storeInVault(peer, name);
+    const receipts: ProxyCallReceipt[] = [];
+    const metrics: Array<{ name: string; labels: Record<string, string | number> }> = [];
+    const route = new VaultProxyRoute({
+      leaseVerifier: verifierFor(peer),
+      services:      (n) => (n === name ? service(name, { kind: "authorizationBearer" }) : null),
+      receipts:      { emit: (receipt) => { receipts.push(receipt); } },
+      metrics:       { emit: (metric) => { metrics.push(metric); } },
+    });
+    const body = "user-pii-payload-FAKE";
+    const res = await route.handle(
+      new Request(`https://gateway.test/vault/proxy/${name}/status/200?user_id=pii-token-FAKE`, { method: "POST", body }),
+      env as unknown as Env,
+    );
+
+    expect(res.status).toBe(200);
+    expect(await res.text()).not.toContain(SECRET);
+    for (const [header, value] of res.headers) expect(value, header).not.toContain(SECRET);
+
+    expect(receipts).toHaveLength(1);
+    expect(receipts[0]).toMatchObject({
+      capability:       "cloister/credential-isolation/v1",
+      peerFp:           peer,
+      service:          name,
+      upstreamStatus:   200,
+      upstreamUrlPath:  "/status/200",
+      requestSizeBytes: body.length,
+    });
+    expect(metrics.map((m) => m.name)).toEqual(["vault_proxy_call"]);
+    const recorded = JSON.stringify({ receipts, metrics });
+    for (const kept of [SECRET, body, "pii-token-FAKE"]) expect(recorded).not.toContain(kept);
+  });
+
+  // A model's API streams its answer as events; the caller reads each as it
+  // comes. The upstream holds the rest of its answer until the test, having
+  // read the first event, releases it, so a path that waited for the whole
+  // answer would return only once the hold ran out.
+  it("streams the upstream's answer to the caller as it comes, with its content type", async () => {
+    const peer = nextPeer();
+    const name = "answer-vault-stream";
+    const STREAM_BASE = "https://stream.test";
+    const vault = env.VAULT_STORE!.get(env.VAULT_STORE!.idFromName("router"));
+    await vault.putCredential(peer, name, { upstream: STREAM_BASE, credential: SECRET, allowedSubs: ["*"] });
+    const svc: VaultProxyService = {
+      name, upstreamBaseUrl: STREAM_BASE, injection: { kind: "headerNamed", name: "x-api-key" },
+      defaultAllowedSubs: ["*"], rateLimitPerMinute: 0,
+    };
+    const id = crypto.randomUUID();
+    const res = await route(peer, svc, []).handle(
+      new Request(`https://gateway.test/vault/proxy/${name}/stream/${id}`),
+      env as unknown as Env,
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("text/event-stream");
+
+    const reader = res.body!.getReader();
+    const decoder = new TextDecoder();
+    const readEvent = async (): Promise<string> => {
+      let text = "";
+      while (!text.endsWith("\n\n")) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        text += decoder.decode(value, { stream: true });
+      }
+      return text;
+    };
+    expect(await readEvent()).toBe("data: first\n\n");
+    const released = await fetch(`${STREAM_BASE}/release/${id}`);
+    expect(released.status).toBe(200);
+    expect(await readEvent()).toBe("data: released-by-request\n\n");
+    expect(await reader.read()).toMatchObject({ done: true });
   });
 
   it("refuses a call for which it holds no credential in Shape R, asks no upstream, and records no receipt", async () => {

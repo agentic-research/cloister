@@ -5,9 +5,10 @@
 // CA bundle (built from DEV_CA_MASTER) replaces the notme fetch, and the
 // DEV_ALLOWED_SUBS overlay opens the manifest-side gate — but the full
 // cert-chain + Ed25519 + scope + replay pipeline still runs. A dev-signed
-// request is accepted and the credential injected; the same request with
-// dev mode OFF is rejected 401 (safe-closed, no notme). This proves the dev
-// seams relax only the trust-anchor SOURCE, never per-request verification.
+// request is accepted and the vault's Durable Object injects the credential;
+// the same request with dev mode OFF is refused 503 (safe-closed, no notme,
+// no anchor). This proves the dev seams relax only the trust-anchor SOURCE,
+// never per-request verification.
 //
 // Uses the committed fixture cert as the stand-in "dev identity" (the rust
 // `mint-dev-cert` produces the same shape at runtime); DEV_CA_MASTER is the
@@ -22,7 +23,7 @@ import {
   applyDevPassthrough,
 } from "../../src/routes/vault-proxy-route.ts";
 import { devCaBundle } from "../../src/storage/ca-bundle-source.ts";
-import { InMemoryCredentialStore } from "../../src/routes/vault-proxy-credential-store.ts";
+import type { CredentialStore } from "../../src/routes/vault-proxy-credential-store.ts";
 import {
   passthroughToUpstream,
   type ProxyCallReceipt,
@@ -79,15 +80,28 @@ function anthropicService(): VaultProxyService {
   };
 }
 
-function buildRoute(upstream: UpstreamFetcher): VaultProxyRoute {
-  const credentials = new InMemoryCredentialStore();
-  credentials.set(DEV_PEER_FP, "anthropic", { credential: VAULTED_KEY });
-  // No leaseVerifier → the REAL defaultLeaseVerifier runs.
-  return new VaultProxyRoute({
-    credentials,
-    services: (name) => (name === "anthropic" ? anthropicService() : null),
-    upstream,
+/**
+ * The route, with the vault's Durable Object holding the vaulted key for the
+ * dev identity. No leaseVerifier → the REAL defaultLeaseVerifier runs.
+ */
+async function custodyRoute(bundleIdName: string): Promise<VaultProxyRoute> {
+  const vault = env.VAULT_STORE!.get(env.VAULT_STORE!.idFromName(bundleIdName));
+  await vault.putCredential(DEV_PEER_FP, "anthropic", {
+    upstream: anthropicService().upstreamBaseUrl, credential: VAULTED_KEY, allowedSubs: ["*"],
   });
+  return new VaultProxyRoute({
+    services: (name) => (name === "anthropic" ? anthropicService() : null),
+    bundleIdName,
+  });
+}
+
+/** A vault that records whether a call reached it, and answers none. */
+function watchedVault(): { store: CredentialStore; asked: () => number } {
+  let asked = 0;
+  return {
+    store: { forward: async () => { asked += 1; return { kind: "unknown" }; } },
+    asked: () => asked,
+  };
 }
 
 beforeEach(async () => {
@@ -104,35 +118,33 @@ describe("vault proxy — CLOISTER_MODE=dev (ADR-0042)", () => {
     const body = new TextEncoder().encode(JSON.stringify({ model: "claude-sonnet-5", messages: [] }));
     const headers = await signLeaseHeaders({ method: "POST", url: CLOISTER_URL, body, identity: DEV_IDENTITY });
 
-    let injected: string | null = null;
-    const upstream: UpstreamFetcher = {
-      fetch: async (r) => { injected = r.headers.get("x-api-key"); return new Response("ok", { status: 200 }); },
-    };
-
     const req = new Request(CLOISTER_URL, { method: "POST", headers: new Headers(Object.entries(headers)), body });
-    const res = await buildRoute(upstream).handle(req, devEnv());
+    const res = await (await custodyRoute("dev-mode-custody")).handle(req, devEnv());
 
     expect(res.status).toBe(200);
-    expect(injected).toBe(VAULTED_KEY); // vaulted key injected; harness sent none
+    // The tests' network echoes what the upstream received (vitest.config.ts).
+    const echoed = await res.json() as { headers: Array<[string, string]> };
+    expect(new Headers(echoed.headers).get("x-api-key")).toBe(VAULTED_KEY); // vaulted key injected; harness sent none
   });
 
   it("dev mode OFF → same request fails closed (ADR-0053 rule 5: 503, safe-closed, no notme, no anchor)", async () => {
     const body = new TextEncoder().encode(JSON.stringify({ model: "claude-sonnet-5", messages: [] }));
     const headers = await signLeaseHeaders({ method: "POST", url: CLOISTER_URL, body, identity: DEV_IDENTITY });
 
-    let called = false;
-    const upstream: UpstreamFetcher = {
-      fetch: async () => { called = true; return new Response("no", { status: 200 }); },
-    };
+    const vault = watchedVault();
+    const route = new VaultProxyRoute({
+      credentials: vault.store,
+      services: (name) => (name === "anthropic" ? anthropicService() : null),
+    });
 
     const req = new Request(CLOISTER_URL, { method: "POST", headers: new Headers(Object.entries(headers)), body });
     // ADR-0053: dev mode off (CLOISTER_MODE="") + no pinned anchor → the gate
     // ENFORCES (rule 5, not a silent off) and resolveCABundle fails closed (no
-    // notme, no anchor) → 503. Still safe-closed: the upstream is never called.
-    const res = await buildRoute(upstream).handle(req, devEnv({ CLOISTER_MODE: "" }));
+    // notme, no anchor) → 503. Still safe-closed: the vault is never asked.
+    const res = await route.handle(req, devEnv({ CLOISTER_MODE: "" }));
 
     expect(res.status).toBe(503);
-    expect(called).toBe(false);
+    expect(vault.asked()).toBe(0);
   });
 });
 
@@ -154,11 +166,6 @@ describe("vault proxy — the body's bytes", () => {
         upstream: anthropicService().upstreamBaseUrl, credential: VAULTED_KEY, allowedSubs: ["*"],
       });
       return new VaultProxyRoute({ services, receipts });
-    }],
-    ["the in-memory path a test store takes", {}, async (receipts) => {
-      const credentials = new InMemoryCredentialStore();
-      credentials.set(DEV_PEER_FP, "anthropic", { credential: VAULTED_KEY });
-      return new VaultProxyRoute({ credentials, services, receipts });
     }],
     ["an audit passthrough", { DEV_PASSTHROUGH_SERVICES: "anthropic" }, async (receipts) =>
       new VaultProxyRoute({ services, receipts })],
@@ -250,9 +257,8 @@ describe("vault proxy — audit passthrough (ADR-0040 amendment)", () => {
       },
     };
 
-    // Empty credential store — passthrough must NOT need one.
+    // No vault bound: a passthrough needs none.
     const route = new VaultProxyRoute({
-      credentials: new InMemoryCredentialStore(),
       services: (n) => (n === "anthropic" ? anthropicService() : null),
       upstream,
     });
@@ -262,7 +268,7 @@ describe("vault proxy — audit passthrough (ADR-0040 amendment)", () => {
     h.set("anthropic-beta", "oauth-2024-01");
     const req = new Request(CLOISTER_URL, { method: "POST", headers: h, body });
 
-    const res = await route.handle(req, devEnv({ DEV_PASSTHROUGH_SERVICES: "anthropic" }) as unknown as Env);
+    const res = await route.handle(req, devEnv({ DEV_PASSTHROUGH_SERVICES: "anthropic", VAULT_STORE: undefined }) as unknown as Env);
 
     expect(res.status).toBe(200);
     expect(seen.auth).toBe(HARNESS_OAUTH);     // harness's own auth restored upstream
@@ -294,14 +300,13 @@ describe("vault proxy — audit passthrough (ADR-0040 amendment)", () => {
         fetch: async (r) => { requested.push(r.url); return new Response("ok", { status: 200 }); },
       };
       const route = new VaultProxyRoute({
-        credentials: new InMemoryCredentialStore(),
         services: (n) => (n === "anthropic" ? anthropicService() : null),
         upstream,
       });
 
       const res = await route.handle(
         new Request(url, { method: "POST", headers: new Headers(Object.entries(headers)), body }),
-        devEnv({ DEV_PASSTHROUGH_SERVICES: "anthropic" }) as unknown as Env,
+        devEnv({ DEV_PASSTHROUGH_SERVICES: "anthropic", VAULT_STORE: undefined }) as unknown as Env,
       );
 
       expect(res.status, sent).toBe(200);
@@ -340,14 +345,13 @@ describe("vault proxy — audit passthrough (ADR-0040 amendment)", () => {
         fetch: async (r) => { requested.push(r.url); return new Response("ok", { status: 200 }); },
       };
       const route = new VaultProxyRoute({
-        credentials: new InMemoryCredentialStore(),
         services: (n) => (n === "anthropic" ? anthropicService() : null),
         upstream,
       });
 
       const res = await route.handle(
         new Request(url, { method: "GET", headers: new Headers(Object.entries(headers)) }),
-        devEnv({ DEV_PASSTHROUGH_SERVICES: "anthropic" }) as unknown as Env,
+        devEnv({ DEV_PASSTHROUGH_SERVICES: "anthropic", VAULT_STORE: undefined }) as unknown as Env,
       );
 
       if (expected === null) {

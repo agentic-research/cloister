@@ -20,8 +20,8 @@ import { env, runInDurableObject } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { VaultProxyRoute, vaultProxyNeed, type LeaseVerifier } from "../../src/routes/vault-proxy-route.ts";
 import { verifyAndUpsertLease } from "../../src/routes/lease-middleware.ts";
-import { InMemoryCredentialStore } from "../../src/routes/vault-proxy-credential-store.ts";
-import type { UpstreamFetcher, VaultProxyService } from "../../src/routes/vault-proxy.ts";
+import type { CredentialStore } from "../../src/routes/vault-proxy-credential-store.ts";
+import type { VaultProxyService } from "../../src/routes/vault-proxy.ts";
 import type { CABundle } from "../../src/storage/ca-bundle-cache.ts";
 import type { Env } from "../../src/types.ts";
 import { signLeaseHeaders, type EphemeralIdentity } from "../../src/harness-shim/lease-signer.ts";
@@ -98,15 +98,34 @@ function realVerifier(): LeaseVerifier {
   };
 }
 
-function buildRoute(upstream: UpstreamFetcher): VaultProxyRoute {
-  const credentials = new InMemoryCredentialStore();
-  credentials.set(PEER_FP, "openai", { credential: VAULTED_KEY });
-  return new VaultProxyRoute({
-    credentials,
-    services:      (name) => (name === "openai" ? openaiService() : null),
-    upstream,
-    leaseVerifier: realVerifier(),
+/** The route, with the vault's Durable Object holding the vaulted key for the peer. */
+async function custodyRoute(): Promise<VaultProxyRoute> {
+  const bundleIdName = "lease-gate-custody";
+  const vault = env.VAULT_STORE!.get(env.VAULT_STORE!.idFromName(bundleIdName));
+  await vault.putCredential(PEER_FP, "openai", {
+    upstream: openaiService().upstreamBaseUrl, credential: VAULTED_KEY, allowedSubs: ["*"],
   });
+  return new VaultProxyRoute({
+    services:      (name) => (name === "openai" ? openaiService() : null),
+    leaseVerifier: realVerifier(),
+    bundleIdName,
+  });
+}
+
+/** The route, with a vault that records whether a call reached it. */
+function watchedRoute(): { route: VaultProxyRoute; asked: () => number } {
+  let asked = 0;
+  const credentials: CredentialStore = {
+    forward: async () => { asked += 1; return { kind: "unknown" }; },
+  };
+  return {
+    route: new VaultProxyRoute({
+      credentials,
+      services:      (name) => (name === "openai" ? openaiService() : null),
+      leaseVerifier: realVerifier(),
+    }),
+    asked: () => asked,
+  };
 }
 
 // Same replay-state reset the lease-middleware integration test uses — the
@@ -127,26 +146,17 @@ describe("vault proxy — real lease gate (shim-signed)", () => {
       identity: IDENTITY, tsMs: HAPPY_NOW_MS, nonce: fixedNonce(1),
     });
 
-    let capturedAuth: string | null = null;
-    const upstream: UpstreamFetcher = {
-      fetch: async (r) => {
-        capturedAuth = r.headers.get("authorization");
-        return new Response("data: ok\n\n", {
-          status: 200,
-          headers: { "content-type": "text/event-stream" },
-        });
-      },
-    };
-
     const req = new Request(CLOISTER_URL, {
       method: "POST", headers: new Headers(Object.entries(headers)), body,
     });
-    const res = await buildRoute(upstream).handle(req, env as unknown as Env);
+    const res = await (await custodyRoute()).handle(req, env as unknown as Env);
 
     expect(res.status).toBe(200);
-    // The harness's request carried NO OpenAI key; the gate injected the
-    // vaulted one on the way upstream. That is the credential isolation.
-    expect(capturedAuth).toBe(`Bearer ${VAULTED_KEY}`);
+    // The harness's request carried NO OpenAI key; the vault injected the
+    // vaulted one on the way upstream. That is the credential isolation. The
+    // tests' network echoes what the upstream received (vitest.config.ts).
+    const echoed = await res.json() as { headers: Array<[string, string]> };
+    expect(new Headers(echoed.headers).get("authorization")).toBe(`Bearer ${VAULTED_KEY}`);
   });
 
   it("tampered signature is rejected 401 (gate is real)", async () => {
@@ -160,18 +170,15 @@ describe("vault proxy — real lease gate (shim-signed)", () => {
     const sig = headers["x-signet-sig"];
     headers["x-signet-sig"] = sig.slice(0, -1) + (sig.endsWith("A") ? "B" : "A");
 
-    let upstreamCalled = false;
-    const upstream: UpstreamFetcher = {
-      fetch: async () => { upstreamCalled = true; return new Response("nope", { status: 200 }); },
-    };
+    const { route, asked } = watchedRoute();
 
     const req = new Request(CLOISTER_URL, {
       method: "POST", headers: new Headers(Object.entries(headers)), body,
     });
-    const res = await buildRoute(upstream).handle(req, env as unknown as Env);
+    const res = await route.handle(req, env as unknown as Env);
 
     expect(res.status).toBe(401);
-    expect(upstreamCalled).toBe(false);
+    expect(asked()).toBe(0);
   });
 
   it("a lease for another service is refused 401, and the upstream is not called", async () => {
@@ -180,35 +187,29 @@ describe("vault proxy — real lease gate (shim-signed)", () => {
       method: "POST", url: CLOISTER_URL, body,
       identity: await identityFor("vault:proxy:anthropic"), tsMs: HAPPY_NOW_MS, nonce: fixedNonce(3),
     });
-    let upstreamCalled = false;
-    const upstream: UpstreamFetcher = {
-      fetch: async () => { upstreamCalled = true; return new Response("nope", { status: 200 }); },
-    };
+    const { route, asked } = watchedRoute();
 
     const req = new Request(CLOISTER_URL, {
       method: "POST", headers: new Headers(Object.entries(headers)), body,
     });
-    const res = await buildRoute(upstream).handle(req, env as unknown as Env);
+    const res = await route.handle(req, env as unknown as Env);
 
     expect(res.status).toBe(401);
-    expect(upstreamCalled).toBe(false);
+    expect(asked()).toBe(0);
   });
 
   it("bare request with no lease headers (stock harness) is rejected 401", async () => {
     const body = new TextEncoder().encode(JSON.stringify({ model: "gpt-4o", messages: [] }));
-    let upstreamCalled = false;
-    const upstream: UpstreamFetcher = {
-      fetch: async () => { upstreamCalled = true; return new Response("nope", { status: 200 }); },
-    };
+    const { route, asked } = watchedRoute();
 
     const req = new Request(CLOISTER_URL, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body,
     });
-    const res = await buildRoute(upstream).handle(req, env as unknown as Env);
+    const res = await route.handle(req, env as unknown as Env);
 
     expect(res.status).toBe(401);
-    expect(upstreamCalled).toBe(false);
+    expect(asked()).toBe(0);
   });
 });

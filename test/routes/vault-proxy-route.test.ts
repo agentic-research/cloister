@@ -7,27 +7,30 @@
 //
 //   real Request → URLPattern → lease verifier (stubbed for these
 //   tests; real verifier covered by lease-middleware.test.ts) →
-//   credential store → service resolver → vaultProxyHandler →
-//   upstream fetcher → real Response
+//   service resolver → the vault's Durable Object → real Response
 //
-// The handler's behavior is already pinned by vault-proxy.test.ts
-// (34 tests across Phases 0-7). These tests pin THE WIRING — that
-// the route mounts at the right path, dispatches correctly, and
-// threads its deps through to the handler.
+// The vault is a stub here, to watch what the route hands it; the real one
+// runs in vault-proxy-dev-mode.test.ts, vault-upstream-answer.test.ts and
+// credential-isolation-conformance.test.ts. These tests pin THE WIRING —
+// that the route mounts at the right path, refuses what it refuses before
+// the vault, and hands the vault the call and what the declaration says of
+// its service.
 
+import { env as workerEnv } from "cloudflare:test";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   VaultProxyRoute,
   type LeaseVerifier,
 } from "../../src/routes/vault-proxy-route.ts";
-import { InMemoryCredentialStore } from "../../src/routes/vault-proxy-credential-store.ts";
+import type { CredentialStore } from "../../src/routes/vault-proxy-credential-store.ts";
 import type { Env } from "../../src/types.ts";
+import type { DeclaredService } from "../../vault/src/inject.ts";
 import {
   CONSTANT_TIME_ERROR_BODY,
   PROXY_SERVER_HEADER_VALUE,
   REQUIRED_ERROR_HEADERS,
   SHAPE_U_ERROR_BODY,
-  type UpstreamFetcher,
+  type ProxyCallReceipt,
   type VaultOutcome,
   type VaultProxyService,
 } from "../../src/routes/vault-proxy.ts";
@@ -57,23 +60,6 @@ function fakeLease(): VerifiedLease {
     requestCanon: new Uint8Array(),
     certDer:  new Uint8Array(0),
     sig:      new Uint8Array(64),
-  };
-}
-
-function mockUpstream(opts: { status?: number; body?: string } = {}): UpstreamFetcher & {
-  lastRequest: Request | null;
-} {
-  const state = { lastRequest: null as Request | null };
-  return {
-    get lastRequest() { return state.lastRequest; },
-    set lastRequest(v) { state.lastRequest = v; },
-    fetch: async (req: Request): Promise<Response> => {
-      state.lastRequest = req;
-      return new Response(opts.body ?? "", {
-        status: opts.status ?? 200,
-        headers: { "content-type": "application/json" },
-      });
-    },
   };
 }
 
@@ -122,11 +108,19 @@ describe("VaultProxyRoute.handle — composition wiring (cloister-8f57f0 route m
     expect(res.status).toBe(404);
   });
 
-  it("threads service config + credential store + upstream through to the handler", async () => {
-    const credentials = new InMemoryCredentialStore();
-    credentials.set(TEST_PEER_FP, "openai", { credential: "sk-test-integration" });
-
-    const upstream = mockUpstream({ status: 200, body: '{"ok":true}' });
+  it("hands the vault the call and what the declaration says of its service", async () => {
+    const forwarded: Array<{
+      peerFp: string; service: string; callerSub: string; url: string; body: string; declared: DeclaredService;
+    }> = [];
+    const credentials: CredentialStore = {
+      forward: async (peerFp, service, callerSub, request, declared) => {
+        forwarded.push({ peerFp, service, callerSub, url: request.url, body: await request.text(), declared });
+        return {
+          kind:     "answered",
+          response: new Response('{"ok":true}', { status: 200, headers: { "content-type": "application/json" } }),
+        };
+      },
+    };
     const route = new VaultProxyRoute({
       leaseVerifier: fakeVerifier(fakeLease()),
       credentials,
@@ -137,31 +131,35 @@ describe("VaultProxyRoute.handle — composition wiring (cloister-8f57f0 route m
         defaultAllowedSubs: [TEST_PEER_FP],
         rateLimitPerMinute: 60,
       } satisfies VaultProxyService : null,
-      upstream,
     });
 
     const res = await route.handle(
-      new Request("http://x/vault/proxy/openai/v1/chat", { method: "POST", body: "{}" }),
+      new Request("http://x/vault/proxy/openai/v1/chat?stream=1", { method: "POST", body: "{}" }),
       {} as Env,
     );
 
-    // Wiring verifications:
     expect(res.status).toBe(200);
-    expect(upstream.lastRequest).not.toBeNull();
-    // 1. Upstream URL composed correctly from service config + path
-    expect(upstream.lastRequest!.url).toBe("https://api.openai.test/v1/chat");
-    // 2. Bearer header injected by the handler's strategy switch
-    expect(upstream.lastRequest!.headers.get("Authorization")).toBe("Bearer sk-test-integration");
-    // 3. Response bytes passed back to client
     expect(await res.text()).toBe('{"ok":true}');
+    // The caller's request as it came, with the body the lease verified, and
+    // the declaration's injection, base, the parsed path and the rate.
+    expect(forwarded).toEqual([{
+      peerFp:    TEST_PEER_FP,
+      service:   "openai",
+      callerSub: TEST_PEER_FP,
+      url:       "http://x/vault/proxy/openai/v1/chat?stream=1",
+      body:      "{}",
+      declared:  {
+        injection:          { kind: "authorizationBearer" },
+        upstreamBaseUrl:    "https://api.openai.test",
+        upstreamPath:       "/v1/chat",
+        rateLimitPerMinute: 60,
+      },
+    }]);
   });
 
   it("returns 404 (constant-shape, collapsed from 403 per X-2) when peerFp not in defaultAllowedSubs (Bundle F1 / cloister-6ed9ae)", async () => {
-    const credentials = new InMemoryCredentialStore();
-    credentials.set(TEST_PEER_FP, "openai", { credential: "sk-test" });
     const route = new VaultProxyRoute({
       leaseVerifier: fakeVerifier(fakeLease()),
-      credentials,
       services: () => ({
         name: "openai",
         upstreamBaseUrl: "https://api.openai.test",
@@ -169,28 +167,26 @@ describe("VaultProxyRoute.handle — composition wiring (cloister-8f57f0 route m
         defaultAllowedSubs: ["sha256:other-peer"], // not TEST_PEER_FP
         rateLimitPerMinute: 60,
       }),
-      upstream: mockUpstream(),
     });
     const res = await route.handle(
       new Request("http://x/vault/proxy/openai/v1/chat"),
       {} as Env,
     );
-    // Bundle F1 (cloister-6ed9ae): the route now applies the manifest's
-    // defaultAllowedSubs gate at the route boundary (BEFORE forward
-    // delegation), so a peer not in the glob list is rejected with the
-    // canonical Shape R 404 (X-2 collapse from PR #51). Pre-this-fix
-    // the gate fired ONLY in the resolve+inject branch and emitted 403;
-    // post-fix it fires for BOTH paths and emits the collapsed 404.
+    // Bundle F1 (cloister-6ed9ae): the route applies the manifest's
+    // defaultAllowedSubs gate at the route boundary, before the vault, so
+    // a peer not in the glob list is rejected with the canonical Shape R
+    // 404 (X-2 collapse from PR #51).
     expect(res.status).toBe(404);
     const body = await res.json() as { error: string };
     expect(body.error).toBe("unauthorized");
   });
 
   it("returns 404 (constant-shape) when credential is not stored for (peerFp, service)", async () => {
-    // No credential stored — handler collapses storedCredential===null to 404.
+    // The vault holds no credential for the caller: it refuses with its own
+    // 404 (`credential_missing`), which the wire writes in Shape R, as it
+    // writes the route's.
     const route = new VaultProxyRoute({
       leaseVerifier: fakeVerifier(fakeLease()),
-      credentials: new InMemoryCredentialStore(), // empty
       services: () => ({
         name: "openai",
         upstreamBaseUrl: "https://api.openai.test",
@@ -198,13 +194,14 @@ describe("VaultProxyRoute.handle — composition wiring (cloister-8f57f0 route m
         defaultAllowedSubs: [TEST_PEER_FP],
         rateLimitPerMinute: 60,
       }),
-      upstream: mockUpstream(),
+      bundleIdName: "route-no-credential",
     });
     const res = await route.handle(
       new Request("http://x/vault/proxy/openai/v1/chat"),
-      {} as Env,
+      workerEnv as unknown as Env,
     );
     expect(res.status).toBe(404);
+    expect(await res.text()).toBe(CONSTANT_TIME_ERROR_BODY);
   });
 });
 
@@ -290,14 +287,14 @@ describe("VaultProxyRoute.handle — auto-select VaultDoCredentialStore when env
   });
 
   it("manifest defaultAllowedSubs gate fires on the FORWARD path too (Bundle F1 / cloister-6ed9ae)", async () => {
-    // Pre-cloister-6ed9ae: the gate ran ONLY in the resolve+inject branch
-    // (inside vaultProxyHandler). The forward branch delegated to vault DO
-    // whose per-row allowedSubs is a different gate. Operators tightening
-    // manifest defaultAllowedSubs got dead code in production.
+    // Pre-cloister-6ed9ae: the gate ran ONLY in a path the route has since
+    // lost (ADR-0082, amended 2026-12-23). The forward branch delegated to
+    // vault DO whose per-row allowedSubs is a different gate. Operators
+    // tightening manifest defaultAllowedSubs got dead code in production.
     //
-    // Post-fix: the gate fires at the route boundary for BOTH paths. A
-    // peer NOT in defaultAllowedSubs gets a 404 (Shape R collapse) even
-    // when the forward path would otherwise delegate to vault DO.
+    // Post-fix: the gate fires at the route boundary. A peer NOT in
+    // defaultAllowedSubs gets a 404 (Shape R collapse), and the vault is
+    // never asked.
     const { ns, calls } = fakeVaultStoreNamespace();
     const route = new VaultProxyRoute({
       leaseVerifier: fakeVerifier(fakeLease()),
@@ -340,17 +337,19 @@ describe("VaultProxyRoute.handle — auto-select VaultDoCredentialStore when env
   });
 
   it("preserves explicit deps.credentials override (test ergonomics — env.VAULT_STORE ignored)", async () => {
-    const credentials = new InMemoryCredentialStore();
-    credentials.set(TEST_PEER_FP, "openai", { credential: "sk-explicit-override" });
-
+    let forwarded = 0;
+    const credentials: CredentialStore = {
+      forward: async () => {
+        forwarded += 1;
+        return { kind: "answered", response: new Response('{"via":"explicit"}', { status: 200 }) };
+      },
+    };
     const { ns, calls } = fakeVaultStoreNamespace();
-    const upstream = mockUpstream({ status: 200, body: '{"via":"in-memory"}' });
 
     const route = new VaultProxyRoute({
       leaseVerifier: fakeVerifier(fakeLease()),
       services:      serviceConfigOpenAi,
       credentials,                  // EXPLICIT override
-      upstream,
     });
 
     const res = await route.handle(
@@ -359,9 +358,8 @@ describe("VaultProxyRoute.handle — auto-select VaultDoCredentialStore when env
     );
 
     expect(calls.length).toBe(0);
-    expect(upstream.lastRequest).not.toBeNull();
-    expect(upstream.lastRequest!.headers.get("Authorization")).toBe("Bearer sk-explicit-override");
-    expect(await res.text()).toBe('{"via":"in-memory"}');
+    expect(forwarded).toBe(1);
+    expect(await res.text()).toBe('{"via":"explicit"}');
   });
 
   it("auto-select uses manifest-supplied bundleIdName (X-3 / cloister-6f06cc) when set", async () => {
@@ -407,8 +405,8 @@ describe("VaultProxyRoute.handle — auto-select VaultDoCredentialStore when env
   });
 
   it("fails CLOSED with 503 SHAPE_U when neither env.VAULT_STORE nor deps.credentials is wired (Obs O-OBS-3)", async () => {
-    // Pre-cloister-6e6bfb: route silently fell back to InMemoryCredentialStore
-    // here, which let a misconfigured production deployment run dev-mode
+    // Pre-cloister-6e6bfb: route silently fell back to an in-memory store
+    // here (since removed), which let a misconfigured production deployment run dev-mode
     // forever without any wire-visible signal. Post-fix: fail-closed — every
     // request 503s + the route emits a one-shot structured error log to
     // wrangler tail. Operators must wire env.VAULT_STORE OR pass
@@ -541,5 +539,50 @@ describe("VaultProxyRoute.handle — the route's own refusals, as credential-iso
       await route.handle(new Request("http://x/vault/proxy/openai/v1/chat"), { VAULT_STORE: undefined } as unknown as Env),
       503, SHAPE_U_ERROR_BODY, null,
     );
+  });
+});
+
+describe("VaultProxyRoute.handle — the service's declared rate, applied by the vault", () => {
+  // The declaration's `rateLimitPerMinute` is the vault's to apply, to each
+  // caller of the service (ADR-0082, amended 2026-12-23): the route hands it
+  // on, and the vault's Durable Object keeps a bucket for each (caller,
+  // service). This runs the two as production composes them.
+  it("admits the declared calls a minute, then refuses in Shape R with a Retry-After, and records no receipt for the refusal", async () => {
+    const bundleIdName = "route-declared-rate";
+    const vault = workerEnv.VAULT_STORE!.get(workerEnv.VAULT_STORE!.idFromName(bundleIdName));
+    await vault.putCredential(TEST_PEER_FP, "rated", {
+      upstream: "https://answer.test", credential: "sk-rated-FAKE", allowedSubs: ["*"],
+    });
+    const receipts: ProxyCallReceipt[] = [];
+    const route = new VaultProxyRoute({
+      leaseVerifier: fakeVerifier(fakeLease()),
+      services: (name) => name === "rated" ? {
+        name:               "rated",
+        upstreamBaseUrl:    "https://answer.test",
+        injection:          { kind: "headerNamed", name: "x-api-key" },
+        defaultAllowedSubs: [TEST_PEER_FP],
+        rateLimitPerMinute: 2,
+      } satisfies VaultProxyService : null,
+      receipts: { emit: (receipt) => { receipts.push(receipt); } },
+      bundleIdName,
+    });
+    const call = async (): Promise<{ status: number; body: string; retryAfter: string | null }> => {
+      const res = await route.handle(
+        new Request("https://gateway.test/vault/proxy/rated/status/200"),
+        workerEnv as unknown as Env,
+      );
+      return { status: res.status, body: await res.text(), retryAfter: res.headers.get("retry-after") };
+    };
+
+    const admitted = [await call(), await call()];
+    expect(admitted.map((r) => r.status)).toEqual([200, 200]);
+    const refused = await call();
+    expect(refused.status).toBe(429);
+    expect(refused.body).toBe(CONSTANT_TIME_ERROR_BODY);
+    // A bucket of two that refills two a minute: a call comes back within
+    // thirty seconds of the refusal, and sooner the longer the calls took.
+    const seconds = Number(refused.retryAfter);
+    expect(Number.isSafeInteger(seconds) && seconds >= 1 && seconds <= 30, String(refused.retryAfter)).toBe(true);
+    expect(receipts.map((r) => r.upstreamStatus)).toEqual([200, 200]);
   });
 });

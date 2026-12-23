@@ -5,19 +5,12 @@
 // with ADR-0013 (slice-grant: plaintext stays inside DO) and ADR-0021
 // (per-bundle keying via `idFromName(<bundleIdName>)`).
 //
-// Two methods, by design:
-//
-//   - `resolve` — always returns `null`. Vault DO deliberately does not
-//     expose credential bytes via RPC (`vault-store.ts:146` is explicit
-//     about this). The composition root pairs this impl with the
-//     `forward`-mode handler path (see D2 / cloister-e2a12a) so the
-//     no-plaintext-RPC invariant holds end-to-end.
-//
-//   - `forward` — hands the entire Request to vault DO's `proxyRequest`,
-//     which decrypts + injects + fetches upstream inside the DO, and
-//     returns what the call came to (`VaultOutcome`): the vault's own
-//     refusal (404, 429, 400) or the upstream's answer. A vault DO RPC
-//     throw is `unknown`: whether a request was sent is not known.
+// `forward` hands the entire Request to vault DO's `proxyRequest`, which
+// decrypts + injects + fetches upstream inside the DO, and returns what the
+// call came to (`VaultOutcome`): the vault's own refusal (404, 429, 400) or
+// the upstream's answer. A vault DO RPC throw is `unknown`: whether a request
+// was sent is not known. The vault exposes no credential bytes over RPC, so
+// the plaintext never leaves it (ADR-0013).
 //
 // Per-bundle keying: the constructor takes `bundleIdName: string`. That
 // string is what `env.VAULT_STORE.idFromName(...)` is called with —
@@ -27,10 +20,7 @@
 
 import type { Env } from "../types.ts";
 import type { DeclaredService } from "../../vault/src/inject.ts";
-import type {
-  CredentialLookup,
-  CredentialStore,
-} from "./vault-proxy-credential-store.ts";
+import type { CredentialStore } from "./vault-proxy-credential-store.ts";
 import { errorResponse, type VaultOutcome } from "./vault-proxy.ts";
 
 export interface VaultDoCredentialStoreDeps {
@@ -99,15 +89,6 @@ export class VaultDoCredentialStore implements CredentialStore {
     this.env          = deps.env;
     this.bundleIdName = deps.bundleIdName;
     this.bundleIdFp   = bundleIdFp(deps.bundleIdName);
-  }
-
-  /**
-   * Plaintext credential bytes never cross the vault DO RPC boundary.
-   * The route composition root pairs this impl with the `forward` path
-   * (D2) which delegates the full Request to vault DO instead.
-   */
-  async resolve(_peerFp: string, _service: string): Promise<CredentialLookup | null> {
-    return null;
   }
 
   async forward(

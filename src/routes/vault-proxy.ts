@@ -1,19 +1,18 @@
 // src/routes/vault-proxy.ts — `cloister/credential-isolation/v1` route.
 //
-// Route handler module. The phased plan in
-// docs/plans/credential-isolation-capability.md started with this type
-// surface; the success path now injects a vaulted credential, forwards
-// the request, streams the upstream response body, and emits call
-// telemetry through the route wrapper.
+// What the route writes for a call through the vault: the wire's response
+// (`wireResponse`), each call's receipt and metric (`proxiedResponse`), the
+// audit passthrough's request (`passthroughToUpstream`), and the path's
+// grammar (`parseVaultProxyPath`). Every request a credential is injected
+// into is made by the vault's Durable Object (src/vault-store.ts), which
+// holds the credential (ADR-0082, amended 2026-12-23).
 //
 // Spec: leyline-schema-spec/credential-isolation/v1/
 // ADR: docs/adr/0024-credential-isolation-capability.md
 // Tracking: cloister-8f57f0
 
-import { checkAccess } from "../../vault/src/vault.ts";
 import {
   InjectionRefused,
-  injectCredential,
   outboundRequest,
   passthroughRequest,
   returnedResponse,
@@ -21,7 +20,6 @@ import {
   type Injection,
 } from "../../vault/src/inject.ts";
 import { buildDenialAuditEntry } from "../../vault/src/handler.ts";
-import type { VerifiedLease } from "../routes/lease-middleware.ts";
 import { findForbiddenReceiptField } from "./receipt-guard.ts";
 import { describeError, logEvent } from "../obs/log.ts";
 import { hexEncode } from "../wire/hex.ts";
@@ -38,8 +36,8 @@ export type InjectionStrategy =
   // Audit passthrough (ADR-0040 amendment): inject NOTHING; forward the
   // caller's own request + auth headers and receipt it. For OAuth-subscription
   // harnesses (Claude Code Max) with no key to vault — audit, not custody.
-  // Handled at the route level (vault-proxy-route.ts) before credential
-  // lookup; never reaches the credential-injecting handler below.
+  // Handled at the route level (vault-proxy-route.ts), which makes its
+  // request (`passthroughToUpstream`); the vault is never asked.
   | { kind: "passthrough" };
 
 /**
@@ -59,16 +57,19 @@ export interface VaultProxyService {
    * allowedSubs (e.g. `[ "skill/openai/*" ]`).
    */
   defaultAllowedSubs: string[];
-  /** Per-(peerFp, service) bucket. 0 = unlimited (NOT recommended). */
+  /**
+   * The calls a minute the vault admits from each caller of the service, in
+   * a bucket it keeps for each (peerFp, service) (`declaredRate`,
+   * vault/src/rate-bucket.ts). 0 = unlimited (NOT recommended).
+   */
   rateLimitPerMinute: number;
 }
 
 /**
- * Upstream fetcher seam. The route's composition root supplies a
- * concrete fetcher (the global `fetch`, or a service-binding fetcher
- * for in-cluster upstreams); tests supply a mock. The handler never
- * dials directly so identity-isolation tests + integration tests can
- * pin the exact outbound request shape.
+ * How the audit passthrough reaches its upstream (`passthroughToUpstream`).
+ * The route's composition root supplies the global `fetch`; tests supply a
+ * mock, to pin the exact outbound request shape. The vault's Durable Object
+ * makes every other request with its own `fetch`.
  */
 export interface UpstreamFetcher {
   fetch: (request: Request) => Promise<Response>;
@@ -128,186 +129,28 @@ export async function requestUpstream(
 }
 
 /**
- * Phase 5 — audit receipts seam. The handler emits exactly one
- * `ProxyCallReceipt` per call (success OR upstream error), capturing
- * only non-sensitive metadata: capability + peerFp + service +
- * upstreamStatus + sizes + wall-clock + tsMs + nonceHex. The
- * receipt MUST NOT carry credential bytes, request body, query
- * string, or response bytes — those are spec-pinned by the
- * "no-leak" Phase 5 tests + the Phase 7 follow-up invariants.
+ * Audit receipts seam. `proxiedResponse` emits exactly one
+ * `ProxyCallReceipt` per call that sent a request (success OR upstream
+ * error), capturing only non-sensitive metadata: capability + peerFp +
+ * service + upstreamStatus + sizes + wall-clock + tsMs + nonceHex. The
+ * receipt MUST NOT carry credential bytes, request body, query string,
+ * or response bytes: `refuseIfForbidden` checks each before it leaves,
+ * and vault-upstream-answer.test.ts holds a call through the vault to it.
  */
 export interface ReceiptEmitter {
   emit: (receipt: ProxyCallReceipt) => void;
 }
 
 /**
- * Phase 7 — metric emitter seam. The handler emits exactly one
- * `(name, labels)` pair per call. Labels are bounded-cardinality
- * non-secret metadata: `service`, `peer_fp` (cert fingerprint, NOT
- * credential), `status`, `injection_kind`. NEVER includes the
- * credential value, request body, query string, or upstream URL
- * fragments — pinned by the Phase 7 "metric labels do NOT include
- * credential" test.
+ * Metric emitter seam. `proxiedResponse` emits exactly one
+ * `(name, labels)` pair per call that sent a request. Labels are
+ * bounded-cardinality non-secret metadata: `service`, `peer_fp` (cert
+ * fingerprint, NOT credential), `status`, `injection_kind`. NEVER
+ * includes the credential value, request body, query string, or upstream
+ * URL fragments: `refuseIfForbidden` checks the labels too.
  */
 export interface MetricEmitter {
   emit: (metric: { name: string; labels: Record<string, string | number> }) => void;
-}
-
-/**
- * What the route gets after middleware passes. The lease is verified
- * upstream by `src/routes/lease-middleware.ts` per ADR-0007. The
- * credential lookup happens at route entry too (keyed by peerFp +
- * service); the handler is pure over its inputs.
- */
-export interface VaultProxyRequest {
-  request: Request;
-  /**
-   * The length of the body `request` carries: the bytes the caller's lease
-   * verified, which the receipt records as `requestSizeBytes`
-   * (credential-isolation/v1). The route reads them once (`receivedBody`).
-   */
-  requestSizeBytes: number;
-  service: string;
-  upstreamPath: string;
-  verifiedLease: VerifiedLease | null;
-  serviceConfig: VaultProxyService | null;
-  /** Credential bytes for the matched (peerFp, service). null if no cred is stored. */
-  storedCredential: string | null;
-  /** Optional username pair for `authorizationBasic` injection (else service.name). */
-  storedUsername?: string;
-  /** Upstream fetcher (production wires global fetch; tests pass a mock). */
-  upstream: UpstreamFetcher;
-  /** Optional receipt emitter — when present, one receipt per call (Phase 5). */
-  receipts?: ReceiptEmitter;
-  /** Optional metric emitter — when present, one metric per call (Phase 7). */
-  metrics?: MetricEmitter;
-}
-
-/**
- * The proxy handler. Returns the upstream response streamed through,
- * with a signed Interlace-Receipt header attached.
- *
- * Conformance shape: leyline-schema-spec/credential-isolation/v1/wire/proxy-envelope.md
- *
- * Phase 1 — identity gates only:
- *
- *   - `verifiedLease === null`  → 401 (lease invalid / missing / replayed
- *                                / past clock-skew bound; upstream
- *                                middleware collapses ALL of those to
- *                                a null lease before we see it).
- *   - `serviceConfig === null`  → 404 (service not declared in manifest).
- *   - `peerFp ∉ allowedSubs`    → 403 (caller not authorized for this
- *                                service; glob-matched via checkAccess).
- *
- * All three rejection paths return the SAME constant-time JSON body
- * (CONSTANT_TIME_ERROR_BODY) so a probing client cannot distinguish
- * "service missing" from "I'm not authorized" from "lease invalid" —
- * enumeration-oracle closure mirrored from vault DO's §9.4.b
- * collapse (cloister-aa9376).
- *
- * The success path handles header/query/body injection, streaming,
- * receipts, rate limit, and no-leak invariants.
- */
-export async function vaultProxyHandler(
-  req: VaultProxyRequest,
-): Promise<Response> {
-  if (req.verifiedLease === null) return rejection(401);
-  if (req.serviceConfig === null) return rejection(404);
-  if (!checkAccess(req.serviceConfig.defaultAllowedSubs, req.verifiedLease.peerFp)) {
-    return rejection(403);
-  }
-  // No stored credential for this (peerFp, service) → 404 with same
-  // constant-shape body. From a probing client's POV this is
-  // indistinguishable from "service not declared," preserving the
-  // §9.4.b enumeration-oracle invariant.
-  if (req.storedCredential === null) return rejection(404);
-
-  // Phase 6 — per-(peerFp, service) rate limit. 429 is distinct
-  // from the constant-shape 401/403/404 because reaching this gate
-  // means the caller already passed identity + scope + credential
-  // checks — they're authorized, just being slowed. No additional
-  // oracle is leaked vs. the 200 they'd otherwise get.
-  if (!consumeRateBudget(req.verifiedLease.peerFp, req.serviceConfig)) {
-    return errorResponse(
-      429,
-      JSON.stringify({ error: "rate_limited", service: req.serviceConfig.name }),
-    );
-  }
-
-  return proxyWithReceipt(req, req.storedCredential, req.serviceConfig);
-}
-
-/**
- * Phase 6 — per-(peerFp, service) fixed-window rate limit. Module-
- * scoped Map keyed by `${peerFp}::${service}` so two distinct peers
- * (or one peer hitting two distinct services) get independent
- * buckets. Window is 60s rolling. `rateLimitPerMinute = 0` is
- * documented as "unlimited" and skips the gate.
- *
- * Fixed window is simpler than token bucket and adequate for the
- * defense-in-depth role: per-(peerFp, service) rate limits AREN'T
- * the primary cost shield (the verified-lease pipeline + the
- * per-service rateLimitPerMinute config + upstream's own rate
- * limits all sit in front); this gate exists so a single
- * compromised peer can't burn down a service's upstream-side budget
- * without the operator noticing.
- */
-const RATE_BUCKETS = new Map<string, { count: number; windowStart: number }>();
-const RATE_WINDOW_MS = 60 * 1000;
-
-function consumeRateBudget(peerFp: string, cfg: VaultProxyService): boolean {
-  if (cfg.rateLimitPerMinute <= 0) return true;
-  const key = `${peerFp}::${cfg.name}`;
-  const now = Date.now();
-  let bucket = RATE_BUCKETS.get(key);
-  if (bucket === undefined || (now - bucket.windowStart) >= RATE_WINDOW_MS) {
-    bucket = { count: 0, windowStart: now };
-    RATE_BUCKETS.set(key, bucket);
-  }
-  if (bucket.count >= cfg.rateLimitPerMinute) return false;
-  bucket.count += 1;
-  return true;
-}
-
-/** Test-only — clears the rate-limit state between tests. */
-export function __resetRateBuckets(): void {
-  RATE_BUCKETS.clear();
-}
-
-/**
- * Phase 5 — wrap `proxyToUpstream` with measure-and-emit. One
- * receipt per call regardless of outcome (success, upstream 5xx,
- * thrown). The receipt commits only non-sensitive metadata: the
- * request's size is the length of the body the lease verified
- * (`requestSizeBytes`), and `peekResponseSize` reads the response's
- * from its content-length, 0 when it has none.
- */
-async function proxyWithReceipt(
-  req: VaultProxyRequest,
-  credential: string,
-  cfg: VaultProxyService,
-): Promise<Response> {
-  const peerFp = req.verifiedLease!.peerFp;
-  const startMs = Date.now();
-  const reqSize = req.requestSizeBytes;
-  let status = 0;
-  let respSize = 0;
-  try {
-    const res = await proxyToUpstream(req, credential, cfg);
-    status = res.status;
-    respSize = peekResponseSize(res);
-    return res;
-  } finally {
-    emitProxyCallTelemetry(req.receipts, req.metrics, {
-      peerFp,
-      cfg,
-      upstreamPath:      req.upstreamPath,
-      startMs,
-      status,
-      requestSizeBytes:  reqSize,
-      responseSizeBytes: respSize,
-    });
-  }
 }
 
 /**
@@ -381,8 +224,7 @@ function receiptStatus(outcome: VaultOutcome): number | null {
   }
 }
 
-/** Shared between `proxyWithReceipt` + `proxiedResponse` — single
- *  source of truth for receipt + metric field shape. */
+/** The receipt and the metric of one call: the one place their fields are written. */
 function emitProxyCallTelemetry(
   receipts: ReceiptEmitter | undefined,
   metrics:  MetricEmitter  | undefined,
@@ -402,7 +244,7 @@ function emitProxyCallTelemetry(
       peerFp:           args.peerFp,
       service:          args.cfg.name,
       upstreamStatus:   args.status,
-      // Path-only, NO query string (Phase 5 no-leak invariant) —
+      // Path-only, NO query string (the receipt's no-leak invariant) —
       // strip everything from `?` onward; query params can carry
       // PII / tokens / user-supplied secrets.
       upstreamUrlPath:  args.upstreamPath.split("?")[0],
@@ -420,7 +262,7 @@ function emitProxyCallTelemetry(
     receipts.emit(receipt);
   }
   if (metrics) {
-    // Phase 7 — bounded-cardinality labels only. NEVER include
+    // Bounded-cardinality labels only. NEVER include
     // the credential value, request body, query string, or
     // upstream URL fragments. That sentence used to be the only
     // thing enforcing it here — labels are assembled from `args`
@@ -510,56 +352,6 @@ function generateNonceHex(): string {
 }
 
 /**
- * Phase 2 — inject the credential as the service declares and forward to
- * upstream, through the one injection (vault/src/inject.ts, ADR-0082 §1)
- * that the vault's Durable Object applies too. The credential goes UPSTREAM
- * only; the caller-facing response is the upstream's response unmodified (the
- * "client never observes the stored credential" invariant relies on the
- * upstream being trusted not to echo, which is the contract operators sign up
- * for when they declare a service in the manifest).
- *
- * Header and query strategies stream the body through; `bodyField` buffers by
- * design, because it edits the JSON before it is forwarded. A body that
- * `bodyField` cannot carry the credential in is a 400.
- */
-async function proxyToUpstream(
-  req: VaultProxyRequest,
-  credential: string,
-  cfg: VaultProxyService,
-): Promise<Response> {
-  const strategy = cfg.injection;
-
-  // passthrough is handled at the route level (before credential lookup);
-  // it must never reach this credential-injecting path.
-  if (strategy.kind === "passthrough") {
-    throw new Error(
-      "cloister/credential-isolation/v1: passthrough injection must be handled at the route level, not proxyToUpstream",
-    );
-  }
-
-  let upstreamRequest: Request;
-  try {
-    const out = injectCredential({
-      injection:    strategy,
-      credential,
-      username:     req.storedUsername ?? cfg.name,
-      upstreamBase: cfg.upstreamBaseUrl,
-      request: {
-        method:       req.request.method,
-        upstreamPath: req.upstreamPath,
-        search:       new URL(req.request.url).search,
-        headers:      req.request.headers,
-      },
-    });
-    upstreamRequest = await outboundRequest(out, req.request);
-  } catch (e) {
-    if (!(e instanceof InjectionRefused)) throw e;
-    return errorResponse(400, JSON.stringify({ error: "bad_request", reason: e.message }));
-  }
-  return req.upstream.fetch(upstreamRequest);
-}
-
-/**
  * Audit passthrough (ADR-0040 amendment) — forward the caller's OWN request to
  * the service upstream, carrying its own credential (e.g. Claude Code Max's
  * OAuth bearer, sent as `X-Harness-Authorization` because the lease holds the
@@ -616,10 +408,6 @@ export async function passthroughToUpstream(
   return requestUpstream(upstreamRequest, (r) => upstream.fetch(r), "caller");
 }
 
-function rejection(status: 401 | 403 | 404): Response {
-  return errorResponse(status, CONSTANT_TIME_ERROR_BODY);
-}
-
 /**
  * Parse `/vault/proxy/<service>/<rest...>` into a service + upstream
  * path. Returns null if the path doesn't match the proxy shape.
@@ -639,10 +427,11 @@ export function parseVaultProxyPath(
     // upstream path is the EMPTY STRING, not "/", per
     // leyline-schema-spec/credential-isolation/v1 path-parsing vectors
     // (happy_service_root_no_trailing_slash). cloister returned "/" here and
-    // pinned it in a test; the change is unobservable upstream because the
-    // value is concatenated as `baseUrl.replace(/\/+$/,"") + upstreamPath` and
-    // both forms normalize to the same URL — but it makes `/vault/proxy/svc`
-    // and `/vault/proxy/svc/` distinguishable, which the receipt records.
+    // pinned it in a test. `upstreamUrl` (vault/src/inject.ts) joins it to the
+    // declared base, so `/vault/proxy/svc` reaches the base as declared and
+    // `/vault/proxy/svc/` the base and a slash: one URL for a base that is an
+    // origin, which a URL parser writes with its `/`, and two for a base with
+    // a path. The receipt records which was asked.
     return isValidServiceName(tail) ? { service: tail, upstreamPath: "" } : null;
   }
   const service = tail.slice(0, firstSlash);
@@ -849,8 +638,7 @@ export function errorResponse(
 
 /**
  * The receipt commitment shape. Per
- * leyline-schema-spec/credential-isolation/v1/wire/receipt-commitment.md
- * (which lands in Phase 5).
+ * leyline-schema-spec/credential-isolation/v1/wire/receipt-commitment.md.
  *
  * MUST NOT include the credential value, request body, response body,
  * query string, or allowedSubs list.

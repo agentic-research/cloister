@@ -27,14 +27,13 @@
 // The vector names two reserved headers. Only one is implementable today.
 //
 // `Interlace-Receipt` is a signed CBOR envelope — src/wire/receipts.ts signs
-// the commitment with cloister's MASTER Ed25519 key. The vault-proxy handler
+// the commitment with cloister's MASTER Ed25519 key. The vault route
 // has no access to that key, and wiring one in is the trust-root question
 // currently open across cloister-0c8173 and ley-line-open's --trust-root work.
 // Note it is also distinct from the `ProxyCallReceipt` this route already
 // emits: that one goes to an audit sink, this one rides the response.
 //
-// So `vaultProxyHandler`'s doc comment ("with a signed Interlace-Receipt header
-// attached") describes an unimplemented behaviour. The vector's own expected
+// So the route attaches no `Interlace-Receipt` header. The vector's own expected
 // value is the placeholder `<receipt-base64url-set-by-proxy>`, so it pins the
 // header's PRESENCE and not its bytes — but presence still needs the key.
 // Asserted below as an explicit known-gap so the omission is visible rather

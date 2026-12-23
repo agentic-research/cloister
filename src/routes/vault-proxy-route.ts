@@ -1,30 +1,25 @@
 // src/routes/vault-proxy-route.ts — EdgeRoute wrapper for the
 // `cloister/credential-isolation/v1` capability (ADR-0024).
 //
-// Composition root for cloister-8f57f0:
-//
 //   match(): path starts with `/vault/proxy/`
-//   handle():
-//     1. Run lease verification (same pattern as McpEdgeRoute) when
-//        `INTERLACE_ROOT_PUBKEY` is set — gates ALL access.
-//     2. Parse the path via `parseVaultProxyPath` to extract
-//        (service, upstreamPath).
-//     3. Resolve the service config via the `ServiceResolver` dep.
-//     4. Resolve the credential via the `CredentialStore` dep.
-//     5. Build a `VaultProxyRequest` and delegate to `vaultProxyHandler`.
+//   handle(), each gate refusing in the shape of its class (`refused`):
+//     1. The pre-auth burst limit, per source address.
+//     2. The body, read once (`receivedBody`).
+//     3. The lease (`LeaseVerifier`), which every call needs.
+//     4. The service the path names (`parseVaultProxyPath`), as the
+//        declaration has it (`ServiceResolver`), and the declaration's
+//        `defaultAllowedSubs`.
+//     5. An audit passthrough goes to its upstream with the caller's own
+//        credential. Every other call goes to the vault's Durable Object
+//        (`CredentialStore.forward`), which holds the credential, applies
+//        the service's declared rate and makes the request: the one path a
+//        credential takes (ADR-0082, amended 2026-12-23).
 //
 // The route is composition-root-driven: dependencies are passed in
-// (CredentialStore, ServiceResolver, UpstreamFetcher, receipts, metrics)
-// so the same class works in production (vault-DO-backed store, global
-// fetch) and in tests (in-memory store, mock upstream).
-//
-// Defaults are SAFE-CLOSED:
-//   - empty service registry → every request 404 with constant-shape
-//   - in-memory credential store → no production cred lookup until wired
-//
-// Per cloister-8f57f0 route-mount phase. The handler is feature-complete
-// (PRs #29-#32, all 29 baseline tests green); this wraps it into the
-// live request-dispatch graph.
+// (CredentialStore, ServiceResolver, the passthrough's UpstreamFetcher,
+// receipts, metrics, the lease verifier). Defaults are safe-closed: an empty
+// service registry refuses every call with 404, and with no vault bound a
+// call that needs a credential is refused with 503.
 
 import { checkAccess } from "../../vault/src/vault.ts";
 import { buildDenialAuditEntry } from "../../vault/src/handler.ts";
@@ -41,18 +36,13 @@ import {
   parseVaultProxyPath,
   passthroughToUpstream,
   proxiedResponse,
-  vaultProxyHandler,
   wireResponse,
   type MetricEmitter,
   type ReceiptEmitter,
   type UpstreamFetcher,
-  type VaultProxyRequest,
   type VaultProxyService,
 } from "./vault-proxy.ts";
-import {
-  InMemoryCredentialStore,
-  type CredentialStore,
-} from "./vault-proxy-credential-store.ts";
+import type { CredentialStore } from "./vault-proxy-credential-store.ts";
 import { VaultDoCredentialStore } from "./vault-do-credential-store.ts";
 import type { DeclaredService } from "../../vault/src/inject.ts";
 
@@ -62,8 +52,8 @@ const PATH_PREFIX = "/vault/proxy/";
  * Resolve a service name (`openai`, `anthropic`, ...) to its
  * `VaultProxyService` config. Returns null when the service isn't
  * declared. The route's composition root supplies one — production
- * reads from the manifest (Phase 11), tests pass a Map-backed
- * resolver.
+ * reads from the manifest (`buildServiceRegistry`), tests pass a
+ * Map-backed resolver.
  */
 export type ServiceResolver = (serviceName: string) => VaultProxyService | null;
 
@@ -71,10 +61,9 @@ export type ServiceResolver = (serviceName: string) => VaultProxyService | null;
  * Verify the lease on an incoming request. Production wires
  * `verifyAndUpsertLease` via `defaultLeaseVerifier`; tests pass a
  * stub that synthesizes a `VerifiedLease` without standing up a
- * real CA bundle + TrustStore. Returns `null` when no lease is
- * required (`INTERLACE_ROOT_PUBKEY` unset) and the request should
- * be unauthenticated — the handler will still reject because it
- * requires a non-null lease.
+ * real CA bundle + TrustStore. Every call needs a lease: the verifier
+ * refuses one it cannot verify with 401, and answers 503 when it cannot
+ * verify at all (no CA bundle).
  */
 export type LeaseVerifier = (
   request: Request,
@@ -95,8 +84,14 @@ export type LeaseVerifier = (
 export const DEFAULT_BUNDLE_ID_NAME = "router";
 
 export interface VaultProxyRouteDeps {
+  /**
+   * The store a call goes to. Left out, it is the vault's Durable Object,
+   * when `env.VAULT_STORE` is bound (`VaultDoCredentialStore`). A test passes
+   * one to watch what the route sends the vault.
+   */
   credentials?:   CredentialStore;
   services?:      ServiceResolver;
+  /** What an audit passthrough requests its upstream through; global `fetch` when left out. */
   upstream?:      UpstreamFetcher;
   receipts?:      ReceiptEmitter;
   metrics?:       MetricEmitter;
@@ -114,8 +109,7 @@ export interface VaultProxyRouteDeps {
 }
 
 export class VaultProxyRoute implements EdgeRoute {
-  private readonly credentials:           CredentialStore;
-  private readonly credentialsExplicit:   boolean;
+  private readonly credentials:           CredentialStore | undefined;
   private readonly services:              ServiceResolver;
   private readonly upstream:               UpstreamFetcher;
   private readonly receipts?:              ReceiptEmitter;
@@ -132,8 +126,7 @@ export class VaultProxyRoute implements EdgeRoute {
   private vaultDoStore: VaultDoCredentialStore | null = null;
 
   constructor(deps: VaultProxyRouteDeps = {}) {
-    this.credentials          = deps.credentials ?? new InMemoryCredentialStore();
-    this.credentialsExplicit  = deps.credentials !== undefined;
+    this.credentials          = deps.credentials;
     this.services             = deps.services      ?? (() => null);
     this.upstream             = deps.upstream      ?? { fetch: (r) => fetch(r) };
     this.receipts             = deps.receipts;
@@ -159,25 +152,20 @@ export class VaultProxyRoute implements EdgeRoute {
    * Pick the CredentialStore for this request. **Fail-closed** —
    * three branches in priority order:
    *
-   * 1. Explicit `deps.credentials` override → use it verbatim. Test
-   *    ergonomics path (stubs, in-memory fixtures); the operator/test
-   *    has explicitly opted into a specific store and env is ignored.
+   * 1. Explicit `deps.credentials` → use it verbatim, and env is ignored.
+   *    A test passes a stub to watch what the route sends the vault.
    * 2. `env.VAULT_STORE` binding present → lazily construct a
    *    `VaultDoCredentialStore` with the route's resolved `bundleIdName`
    *    (from `VaultProxySpec.bundleIdName`, defaulting to `"router"`
    *    per ADR-0021 X-3) and memoize. Production path. Plaintext stays
    *    inside the DO trust boundary (ADR-0013 slice-grant); the route
    *    delegates the entire Request via `store.forward(...)` further down.
-   * 3. Neither → return `null`. Handler treats this as fatal config
-   *    error: 503 SHAPE_U + one-shot structured error log so the
-   *    operator sees the misconfiguration in logs. The old silent
-   *    fallback to InMemoryCredentialStore is gone — that was the
-   *    Obs O-OBS-3 gap (silent dev-mode-in-prod).
-   *
-   * Closes Obs O-OBS-3 from the 2026-05-18 adversarial cycle.
+   * 3. Neither → return `null`, and the call is refused: 503 SHAPE_U, with
+   *    a one-shot structured error log so the operator sees the
+   *    misconfiguration (Obs O-OBS-3 from the 2026-05-18 adversarial cycle).
    */
   private selectCredentialStore(env: Env): CredentialStore | null {
-    if (this.credentialsExplicit)          return this.credentials;
+    if (this.credentials !== undefined)    return this.credentials;
     if (env.VAULT_STORE) {
       this.vaultDoStore ??= new VaultDoCredentialStore({ env, bundleIdName: this.bundleIdName });
       return this.vaultDoStore;
@@ -189,7 +177,7 @@ export class VaultProxyRoute implements EdgeRoute {
         kind:    "error",
         source:  "cloister/credential-isolation/v1",
         message: "env.VAULT_STORE binding is absent AND no explicit deps.credentials was passed. " +
-                 "Route is failing-closed: every request returns 503 SHAPE_U_ERROR_BODY. " +
+                 "Route is failing-closed: every call that needs a credential returns 503 SHAPE_U_ERROR_BODY. " +
                  "Bind VAULT_STORE in wrangler.toml + config.capnp, OR pass " +
                  "deps.credentials explicitly (test path). No further error logs for this route instance.",
         bead:    "cloister-6e6bfb",
@@ -258,41 +246,33 @@ export class VaultProxyRoute implements EdgeRoute {
     }
     const verifiedLease = verdict.lease;
 
-    // ── service config + credential store + lookup ──────────────
-    const service      = parsed?.service ?? "";
-    const upstreamPath = parsed?.upstreamPath ?? "/";
-    const serviceConfig = applyDevPassthrough(
-      applyDevAllowedSubs(parsed === null ? null : this.services(service), env),
-      env,
-    );
-    const credentialStore = this.selectCredentialStore(env);
-
-    // Service-declaration check fires BEFORE any forward delegation so
-    // an undeclared service is rejected at the route (404 constant-shape)
-    // — vault DO never sees it. Preserves the §9.4.b oracle closure.
-    if (parsed !== null && serviceConfig === null) {
+    // ── the service, as the declaration has it ──────────────────
+    //
+    // Checked before any request is made, so the vault never sees a call
+    // for a service the declaration does not name, and the refusal is the
+    // constant Shape R 404 (§9.4.b oracle closure). A path the grammar does
+    // not read names no service.
+    const serviceConfig = parsed === null
+      ? null
+      : applyDevPassthrough(applyDevAllowedSubs(this.services(parsed.service), env), env);
+    if (parsed === null || serviceConfig === null) {
       console.log(JSON.stringify(buildDenialAuditEntry({
         event: "service_undeclared",
         callerSub: verifiedLease.peerFp,
-        service,
+        service: parsed?.service,
+        ...(parsed === null ? { reason: "the path names no service" } : {}),
       })));
       return refused(404, CONSTANT_TIME_ERROR_BODY);
     }
+    const { service, upstreamPath } = parsed;
 
     // Manifest defaultAllowedSubs gate (Bundle F1 / cloister-6ed9ae —
-    // 2026-05-18 cycle). Pre-this-fix the route ran this gate only in
-    // the resolve+inject branch via vaultProxyHandler; the forward branch
-    // delegated to vault DO whose per-row allowedSubs (stored at
-    // putCredential time) is a DIFFERENT gate. Operator-side manifest
-    // tightening was dead code in production.
-    //
-    // Lifted into the route boundary so BOTH paths honor the manifest
-    // gate. Vault DO's per-row allowedSubs becomes defense-in-depth on
-    // top of the manifest gate, not the sole gate. Collapses to the
-    // same Shape R / 404 constant-shape body the rest of the access-
-    // failure outcomes use (X-2 invariant from PR #51).
-    if (parsed !== null && serviceConfig !== null
-        && !checkAccess(serviceConfig.defaultAllowedSubs, verifiedLease.peerFp)) {
+    // 2026-05-18 cycle), at the route, for every call: the vault's per-row
+    // allowedSubs (stored at putCredential time) is a different gate, and
+    // defense-in-depth on top of this one. Collapses to the same Shape R /
+    // 404 constant-shape body the rest of the access-failure outcomes use
+    // (X-2 invariant from PR #51).
+    if (!checkAccess(serviceConfig.defaultAllowedSubs, verifiedLease.peerFp)) {
       console.log(JSON.stringify(buildDenialAuditEntry({
         event: "manifest_deny",
         callerSub: verifiedLease.peerFp,
@@ -308,7 +288,7 @@ export class VaultProxyRoute implements EdgeRoute {
     // custody — cloister records the call but holds no credential. Runs
     // AFTER lease + service-declaration + allowedSubs gates, so cloister's
     // own access control still applies.
-    if (serviceConfig !== null && serviceConfig.injection.kind === "passthrough") {
+    if (serviceConfig.injection.kind === "passthrough") {
       return proxiedResponse({
         receipts:         this.receipts,
         metrics:          this.metrics,
@@ -329,9 +309,9 @@ export class VaultProxyRoute implements EdgeRoute {
     // Fail-closed on missing credential store (Obs O-OBS-3): when
     // neither env.VAULT_STORE nor explicit deps.credentials was wired,
     // selectCredentialStore returns null + emits a one-shot error log.
-    // Every request hits a 503 SHAPE_U_ERROR_BODY — operator sees a
-    // hard signal in wrangler tail. Old silent dev-fallback in prod is
-    // gone. Per cloister-6e6bfb / 2026-05-18 cycle.
+    // Every call that needs a credential is refused 503 SHAPE_U_ERROR_BODY,
+    // a hard signal in wrangler tail. Per cloister-6e6bfb / 2026-05-18 cycle.
+    const credentialStore = this.selectCredentialStore(env);
     if (credentialStore === null) {
       console.log(JSON.stringify(buildDenialAuditEntry({
         event: "store_unavailable",
@@ -341,59 +321,36 @@ export class VaultProxyRoute implements EdgeRoute {
       return refused(503, SHAPE_U_ERROR_BODY);
     }
 
-    // Production forward path: when the store supports `forward`
-    // (VaultDoCredentialStore does; InMemoryCredentialStore does not),
-    // delegate the full Request to vault DO. Plaintext credential bytes
-    // stay inside the DO trust boundary per ADR-0013.
-    if (credentialStore.forward && parsed !== null && serviceConfig !== null
-        && serviceConfig.injection.kind !== "passthrough") {
-      // What the declaration says about this service; the vault applies it
-      // to the credential it holds (ADR-0082 §2). Passthrough returned above.
-      const declared: DeclaredService = {
-        injection:       serviceConfig.injection,
-        upstreamBaseUrl: serviceConfig.upstreamBaseUrl,
-        upstreamPath:    parsed.upstreamPath,
-      };
-      // Production forward path. The vault's Durable Object says what the
-      // call came to (`VaultOutcome`), and `proxiedResponse` writes from it
-      // the call's receipt and metric (X-1, cloister-6e888b) and the wire's
-      // response: the upstream's answer unchanged, the vault's own refusal
-      // in the canonical cred-iso/v1 shape (X-2 / Oracle O1+O2+O4).
-      return proxiedResponse({
-        receipts:         this.receipts,
-        metrics:          this.metrics,
-        peerFp:           verifiedLease.peerFp,
-        cfg:              serviceConfig,
-        upstreamPath:     parsed.upstreamPath,
-        requestSizeBytes: received.body.byteLength,
-        request: () => credentialStore.forward!(
-          verifiedLease.peerFp,
-          service,
-          verifiedLease.peerFp,
-          received.request,
-          declared,
-        ),
-      });
-    }
-
-    const lookup = service !== ""
-      ? await credentialStore.resolve(verifiedLease.peerFp, service)
-      : null;
-
-    const proxyReq: VaultProxyRequest = {
-      request:          received.request,
-      requestSizeBytes: received.body.byteLength,
-      service,
+    // What the declaration says about this service; the vault applies it to
+    // the credential it holds (ADR-0082 §2), and its declared rate to the
+    // caller (ADR-0082, amended 2026-12-23).
+    const declared: DeclaredService = {
+      injection:          serviceConfig.injection,
+      upstreamBaseUrl:    serviceConfig.upstreamBaseUrl,
       upstreamPath,
-      verifiedLease,
-      serviceConfig,
-      storedCredential: lookup?.credential ?? null,
-      storedUsername:   lookup?.username,
-      upstream:         this.upstream,
+      rateLimitPerMinute: serviceConfig.rateLimitPerMinute,
+    };
+    // The vault's Durable Object says what the call came to
+    // (`VaultOutcome`), and `proxiedResponse` writes from it the call's
+    // receipt and metric (X-1, cloister-6e888b) and the wire's response: the
+    // upstream's answer unchanged, the vault's own refusal in the canonical
+    // cred-iso/v1 shape (X-2 / Oracle O1+O2+O4). Plaintext credential bytes
+    // stay inside the vault's trust boundary (ADR-0013).
+    return proxiedResponse({
       receipts:         this.receipts,
       metrics:          this.metrics,
-    };
-    return vaultProxyHandler(proxyReq);
+      peerFp:           verifiedLease.peerFp,
+      cfg:              serviceConfig,
+      upstreamPath,
+      requestSizeBytes: received.body.byteLength,
+      request: () => credentialStore.forward(
+        verifiedLease.peerFp,
+        service,
+        verifiedLease.peerFp,
+        received.request,
+        declared,
+      ),
+    });
   }
 }
 

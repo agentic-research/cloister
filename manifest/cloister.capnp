@@ -98,8 +98,8 @@ struct VaultProxyService {
   # `vault/src/vault.ts:checkAccess` — same matcher the vault DO uses.
   defaultAllowedSubs @2 :List(Text);
 
-  # Per-(peerFp, service) bucket capacity in calls/minute. 0 = unlimited
-  # (NOT recommended; documented as such in the vault-proxy handler).
+  # Per-(peerFp, service) bucket capacity in calls/minute, applied by the
+  # vault (`declaredRate`, vault/src/rate-bucket.ts). 0 = unlimited (NOT recommended).
   rateLimitPerMinute @3 :UInt32;
 
   # Where + how the credential is injected into the upstream request.

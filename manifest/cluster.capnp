@@ -1538,7 +1538,8 @@ struct VaultProxyService {
   # Empty list = deny-all.
   defaultAllowedSubs @2 :List(Text);
 
-  # Per-(peerFp, service) bucket capacity in calls/minute. 0 = unlimited.
+  # Per-(peerFp, service) bucket capacity in calls/minute, applied by the
+  # vault (`declaredRate`, vault/src/rate-bucket.ts). 0 = unlimited.
   rateLimitPerMinute @3 :UInt32;
 
   injection :union {

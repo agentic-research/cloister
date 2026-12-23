@@ -372,18 +372,9 @@ describe("instantiate(manifest) wires vaultProxyServices into VaultProxyRoute", 
   // declared in the manifest. Without this, a regression that drops
   // the `services:` resolver wiring (or always returns null) would
   // pass `toHaveLength(1)` but break real traffic.
-  it("Copilot #14 — manifest-declared service config reaches the handler intact", async () => {
+  it("Copilot #14 — manifest-declared service config reaches the vault intact", async () => {
     const { VaultProxyRoute } = await import("../../src/routes/vault-proxy-route.ts");
-    const { __resetRateBuckets } = await import("../../src/routes/vault-proxy.ts");
-    __resetRateBuckets();
 
-    const upstream = {
-      lastRequest: null as Request | null,
-      fetch: async (req: Request): Promise<Response> => {
-        upstream.lastRequest = req;
-        return new Response('{"ok":true}', { status: 200, headers: { "content-type": "application/json" } });
-      },
-    };
     const verifiedLease = {
       peerFp:   "sha256:integration-peer",
       scope:    "vault-proxy:test",
@@ -395,12 +386,6 @@ describe("instantiate(manifest) wires vaultProxyServices into VaultProxyRoute", 
       sig:      new Uint8Array(64),
     };
 
-    // Build the route through instantiate(manifest) — same code path
-    // production uses. We need to inject test deps (upstream + lease
-    // verifier) AFTER instantiate has wired the manifest-derived
-    // service resolver. Construct a fresh route with the SAME resolver
-    // function the runtime would build (via instantiate's internal
-    // path).
     const manifestServices = [
       {
         name: "test-svc",
@@ -414,20 +399,21 @@ describe("instantiate(manifest) wires vaultProxyServices into VaultProxyRoute", 
     const routes = instantiate(makeManifest(manifestServices));
     expect(routes.length).toBe(1);
 
-    // Now build a route with the SAME resolver wiring + test deps for
-    // upstream + lease (instantiate uses the production lease verifier
-    // which we can't easily satisfy in unit tests).
+    // Now build a route with the SAME resolver wiring, a lease verifier
+    // that passes (instantiate uses the production one, which we can't
+    // easily satisfy in unit tests), and a vault that records what the
+    // route hands it.
     const { buildServiceRegistry: bsr } = await import("../../src/manifest/vault-proxy-services.ts");
     const registry = bsr(manifestServices);
+    const handed: unknown[] = [];
     const route = new VaultProxyRoute({
       services:      (n) => registry.get(n) ?? null,
-      upstream,
       leaseVerifier: async () => ({ ok: true, lease: verifiedLease }),
       credentials:   {
-        resolve: async (peerFp, service) =>
-          peerFp === "sha256:integration-peer" && service === "test-svc"
-            ? { credential: "manifest-test-cred" }
-            : null,
+        forward: async (peerFp, service, _callerSub, _request, declared) => {
+          handed.push({ peerFp, service, declared });
+          return { kind: "answered", response: new Response('{"ok":true}', { status: 200 }) };
+        },
       },
     });
 
@@ -436,17 +422,21 @@ describe("instantiate(manifest) wires vaultProxyServices into VaultProxyRoute", 
       {} as never,
     );
 
-    // The handler reached the success path → service config flowed
-    // through. Now ASSERT the manifest-declared injection (headerNamed
-    // x-manifest-key) was used. A regression that always returned null
-    // from the resolver, OR a bug that picked a different injection,
-    // would fail one of these assertions.
+    // The call reached the vault → service config flowed through, as
+    // the manifest declares it: the injection (headerNamed x-manifest-key,
+    // not authorizationBearer), the base, the parsed path and the rate. A
+    // regression that always returned null from the resolver, OR a bug
+    // that picked a different injection, would fail here.
     expect(res.status).toBe(200);
-    expect(upstream.lastRequest).not.toBeNull();
-    expect(upstream.lastRequest!.url).toBe("https://upstream.test/v1/echo");
-    expect(upstream.lastRequest!.headers.get("x-manifest-key")).toBe("manifest-test-cred");
-    // Negative assertion: NO Authorization header (a regression that
-    // picked authorizationBearer would have set this).
-    expect(upstream.lastRequest!.headers.get("Authorization")).toBeNull();
+    expect(handed).toEqual([{
+      peerFp:   "sha256:integration-peer",
+      service:  "test-svc",
+      declared: {
+        injection:          { kind: "headerNamed", name: "x-manifest-key" },
+        upstreamBaseUrl:    "https://upstream.test",
+        upstreamPath:       "/v1/echo",
+        rateLimitPerMinute: 60,
+      },
+    }]);
   });
 });

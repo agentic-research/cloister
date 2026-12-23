@@ -7,9 +7,9 @@
 // stored credential (the secret, and a username for Basic) and the caller's
 // request, `injectCredential` computes the request the upstream receives. It
 // does no I/O, and only `outboundRequest` uses a platform type, so the
-// vault's Durable Object, the in-memory path the route tests use and, later,
-// the egress boundary's Wasm module (ADR-0082, "The north star") compute the
-// same request. LLO's credential-isolation/v1 injection vectors are its
+// vault's Durable Object, the one path a credential takes (ADR-0082, amended
+// 2026-12-23), and, later, the egress boundary's Wasm module (ADR-0082, "The
+// north star") compute the same request. LLO's credential-isolation/v1 injection vectors are its
 // acceptance test, run through the Durable Object in
 // test/routes/credential-isolation-conformance.test.ts.
 //
@@ -117,6 +117,12 @@ export interface DeclaredService {
   upstreamBaseUrl: string;
   /** The path after `/vault/proxy/<service>`, as the route parsed it: "" or "/…". */
   upstreamPath: string;
+  /**
+   * The service's declared rate (`rateLimitPerMinute`): the calls a minute the
+   * vault admits from each caller of it, 0 for no limit (`declaredRate`,
+   * vault/src/rate-bucket.ts).
+   */
+  rateLimitPerMinute: number;
 }
 
 /** The caller's side of the request, as the route parsed it. */

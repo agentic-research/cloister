@@ -55,6 +55,44 @@ const ANSWER_HEADERS: Array<[string, string]> = [
   ["x-request-id", "answer-request-1"],
 ];
 
+// An upstream that answers with an event stream, as a model's API streams its
+// answer: one event at once, and the rest when a test asks
+// `/release/<id>`, or once `STREAM_HOLD_MS` has passed, whichever is first.
+// The last event says which, so a test that reads the first event before it
+// asks knows the answer reached it as it came, not once the upstream had
+// finished (ADR-0082, amended 2026-12-23). The hold is shorter than a test's
+// timeout, so a path that held the answer back fails on what it returned.
+const STREAM_HOST = "stream.test";
+const STREAM_HOLD_MS = 10_000;
+const streamReleases = new Map<string, () => void>();
+
+function streamAnswer(url: URL): Response {
+  const [, kind, id] = url.pathname.split("/");
+  if (kind === "release" && id !== undefined) {
+    const release = streamReleases.get(id);
+    if (release === undefined) return new Response("no stream is waiting", { status: 404 });
+    release();
+    return new Response("released", { status: 200 });
+  }
+  if (kind !== "stream" || id === undefined) return new Response("no such path", { status: 404 });
+  const encoder = new TextEncoder();
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(encoder.encode("data: first\n\n"));
+      const end = (by: "request" | "timer") => {
+        streamReleases.delete(id);
+        clearTimeout(timer);
+        controller.enqueue(encoder.encode(`data: released-by-${by}\n\n`));
+        controller.close();
+      };
+      const timer = setTimeout(() => end("timer"), STREAM_HOLD_MS);
+      timer.unref();
+      streamReleases.set(id, () => end("request"));
+    },
+  });
+  return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+}
+
 /**
  * The worker's outbound network in tests (ADR-0082 §5). A request to a host
  * the injection vectors name is echoed back as JSON: its method, URL,
@@ -62,15 +100,17 @@ const ANSWER_HEADERS: Array<[string, string]> = [
  * the conformance test compare what the vault actually sent upstream with
  * what a vector pins, and a test see the bytes the text does not keep. A
  * request to
- * `REDIRECT_HOST` is answered with a redirect to an echoed host, and one to
- * `ANSWER_HOST` with the status its path names. Every other outbound request
- * is answered 502, so no test reaches the real network.
+ * `REDIRECT_HOST` is answered with a redirect to an echoed host, one to
+ * `ANSWER_HOST` with the status its path names, and one to `STREAM_HOST`
+ * with an event stream it holds open. Every other outbound request is
+ * answered 502, so no test reaches the real network.
  */
 async function testOutbound(request: Request): Promise<Response> {
   const url = new URL(request.url);
   if (url.host === REDIRECT_HOST) {
     return new Response(null, { status: 307, headers: { location: REDIRECT_TARGET } });
   }
+  if (url.host === STREAM_HOST) return streamAnswer(url);
   if (url.host === ANSWER_HOST) {
     const named = /^\/status\/([2-5][0-9][0-9])$/.exec(url.pathname);
     const status = named === null ? 200 : Number(named[1]);
