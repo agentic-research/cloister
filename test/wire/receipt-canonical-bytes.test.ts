@@ -25,6 +25,12 @@
 // `encodeCanonicalMap(...)`, and requiring byte-for-byte agreement per case —
 // 12 cases, 0 disagreements — before either side pinned it.
 //
+// The three cases with §2.1's optional keys came later, when the spec named
+// the keys (2026-12-23). No encoder of notme's wrote `origins_hash` then, so
+// each was encoded by cloister's encoder and by a second encoder written from
+// RFC 8949 §4.2.1 alone, which reproduces the first twelve; the two agreed.
+// notme's suite runs them once notme takes the file.
+//
 // That distinction is load-bearing. The defect this vector exists to prevent
 // survived 17 green tests on notme's side precisely because those fixtures had
 // been built WITH the encoder under test: a fixed point that any
@@ -40,11 +46,15 @@
 //   - body_hash whose first byte has the high bit set (0xff)
 //   - headers_hash = SHA-256 of the canonical empty map (0xa0)
 //   - status at the 2xx upper bound (299)
+//   - §2.1's optional keys where canonical order puts them: `delegation`
+//     (10 bytes) after `body_hash`, `origins_hash` (12 bytes) after
+//     `headers_hash`; and a `delegation` longer than 23 bytes, whose length
+//     takes a byte of its own
 
 import { describe, expect, it } from "vitest";
 import vectors from "../../interlace-spec/0.2.0-draft/test-vectors/receipt-canonical-bytes.json";
-import { canonicalCbor } from "../../src/wire/receipts-cbor.ts";
-import { commitmentCborMap, type ReceiptCommitment } from "../../src/wire/receipts.ts";
+import { canonicalCbor, decodeCanonicalCbor } from "../../src/wire/receipts-cbor.ts";
+import { commitmentCborMap, decodeReceiptBytes, type ReceiptCommitment } from "../../src/wire/receipts.ts";
 
 const hexToBytes = (h: string): Uint8Array =>
   new Uint8Array((h.match(/../g) ?? []).map((byte: string) => parseInt(byte, 16)));
@@ -73,6 +83,8 @@ function commitmentFrom(input: Record<string, unknown>): ReceiptCommitment {
     timestampMs: input.timestamp_ms as number,
     actorFp:     hexToBytes(input.actor_fp_hex as string),
     epoch:       input.epoch as number,
+    ...(input.origins_hash_hex !== undefined ? { originsHash: hexToBytes(input.origins_hash_hex as string) } : {}),
+    ...(input.delegation_hex !== undefined ? { delegation: hexToBytes(input.delegation_hex as string) } : {}),
   };
 }
 
@@ -81,8 +93,8 @@ describe("RECEIPTS.md §7.1 — receipt-canonical-bytes vectors", () => {
     // Guards against passing vacuously: every assertion below is a no-op over
     // an empty array, and a spec-mandated vector is exactly the kind of file
     // that gets moved or truncated.
-    expect(vectors.vectors.length).toBe(12);
-    expect(vectors.landmines_covered.length).toBeGreaterThanOrEqual(4);
+    expect(vectors.vectors.length).toBe(15);
+    expect(vectors.landmines_covered.length).toBeGreaterThanOrEqual(6);
   });
 
   for (const c of vectors.vectors) {
@@ -116,4 +128,30 @@ describe("the integer-head boundaries the defect lived at", () => {
       expect(bytesToHex(out)).not.toMatch(/fb[0-9a-f]{16}/);
     },
   );
+});
+
+describe("§2.1's optional keys", () => {
+  const optional = vectors.vectors.filter((c) => "origins_hash_hex" in c.input || "delegation_hex" in c.input);
+
+  it("carries a vector for each optional key, alone and together", () => {
+    expect(optional.map((c) => c.name)).toEqual(["with_origins_hash", "with_delegation", "with_both_optional_keys"]);
+  });
+
+  it("writes each optional key where canonical order puts it", () => {
+    const both = optional.find((c) => c.name === "with_both_optional_keys");
+    if (both === undefined) throw new Error("no vector with both optional keys");
+    // The decoder refuses keys out of canonical order, and reads them in the
+    // order the bytes hold them.
+    expect(Object.keys(decodeCanonicalCbor(hexToBytes(both.expected_canonical_cbor_hex)) as object)).toEqual([
+      "epoch", "nonce", "status", "actor_fp", "body_hash", "delegation",
+      "headers_hash", "origins_hash", "request_hash", "timestamp_ms",
+    ]);
+  });
+
+  it.each(optional.map((c) => [c.name, c] as const))("%s decodes to its input", (_name, c) => {
+    const commitment = decodeCanonicalCbor(hexToBytes(c.expected_canonical_cbor_hex));
+    const decoded = decodeReceiptBytes(canonicalCbor({ commitment, signature: new Uint8Array(64) }));
+    if (!decoded.ok) throw new Error(decoded.reason);
+    expect(decoded.value.commitment).toEqual(commitmentFrom(c.input));
+  });
 });
