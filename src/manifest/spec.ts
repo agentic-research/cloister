@@ -7,7 +7,7 @@
  */
 
 import type { McpTool } from "../types.ts";
-import type { McpToolSpec } from "./types.ts";
+import type { Backend, McpToolSpec } from "./types.ts";
 
 export function toolFromSpec(spec: McpToolSpec): McpTool {
   let inputSchema: McpTool["inputSchema"];
@@ -29,6 +29,24 @@ export function toolFromSpec(spec: McpToolSpec): McpTool {
 
 export function toolsFromSpecs(specs: readonly McpToolSpec[]): McpTool[] {
   return specs.map(toolFromSpec);
+}
+
+/**
+ * The tools a backend declares, whatever its kind: each kind holds them as
+ * `tools`. The manifest's checks read them (`src/manifest/check.ts`), and so
+ * do the documents that list what the gateway serves (`src/routes/well-known.ts`,
+ * `src/routes/well-known-identity.ts`). A kind the gateway's types add fails
+ * to compile here until it is read, so no reader lists none of its tools.
+ */
+export function backendTools(backend: Backend): readonly McpToolSpec[] {
+  const k = backend.kind;
+  if ("durableObject"  in k) return k.durableObject.tools;
+  if ("mcpProxy"       in k) return k.mcpProxy.tools;
+  if ("serviceBinding" in k) return k.serviceBinding.tools;
+  if ("udsForward"     in k) return k.udsForward.tools;
+  if ("leylineNet"     in k) return k.leylineNet.tools;
+  const unread: never = k;
+  throw new TypeError(`manifest: backend "${backend.name}" has no kind the gateway reads: ${JSON.stringify(unread)}`);
 }
 
 /**

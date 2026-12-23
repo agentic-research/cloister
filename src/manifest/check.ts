@@ -14,6 +14,7 @@
 // Node: the route modules it uses are read for pure functions only.
 
 import type { Backend, Gateway, McpToolSpec, Route } from "./types.ts";
+import { backendTools } from "./spec.ts";
 import { buildServiceRegistry } from "./vault-proxy-services.ts";
 import { compileDispatchTable } from "../routes/tenant-dispatch.ts";
 
@@ -111,15 +112,7 @@ function checkBackend(
     seenPrefixes.add(b.handlesPrefix);
   }
 
-  const inner =
-    ("durableObject"  in b.kind) ? b.kind.durableObject  :
-    ("mcpProxy"       in b.kind) ? b.kind.mcpProxy       :
-    ("serviceBinding" in b.kind) ? b.kind.serviceBinding :
-    ("udsForward"     in b.kind) ? b.kind.udsForward     :
-    ("leylineNet"     in b.kind) ? b.kind.leylineNet     : null;
-  if (!inner) {
-    throw new TypeError(`manifest: backend "${b.name}" has no kind`);
-  }
+  const tools = backendTools(b);
 
   // ADR-0006: dynamicTools requires a non-empty prefix so handles() can
   // dispatch upstream tools before the cache populates. An empty prefix
@@ -141,7 +134,7 @@ function checkBackend(
     );
   }
 
-  for (const t of inner.tools) {
+  for (const t of tools) {
     if (b.handlesPrefix !== "" && !t.name.startsWith(b.handlesPrefix)) {
       throw new TypeError(
         `manifest: tool "${t.name}" does not start with backend prefix "${b.handlesPrefix}"`,
