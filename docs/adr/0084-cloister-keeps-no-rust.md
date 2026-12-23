@@ -60,8 +60,8 @@ needs LLO's Rust, it asks LLO for a surface that is not Rust.
   release artifact (ley-line-open#605), and cloister pins that artifact by
   digest, as it pins LLO's spec files. The reason for the bridge holds: LLO's source enforces the
   substrate hash, and a digest pin cannot drift the way a semver range can.
-  The crate also holds ADR-0042's dev certificate minter, which goes on its
-  own (§6).
+  The crate held ADR-0042's dev certificate minter too, which left it on its
+  own (§7).
 - **`rs/crates/host-runtime`** has two parts:
   - runs go through LLO's execution daemon (ADR-0079), which waits on
     ley-line-open#602 and ley-line-open#603;
@@ -191,6 +191,36 @@ implementation of confinement/v1 §7 had grown in the cas crate.
 The budget does not change. No crate left, and cloister's Rust came down from
 6,564 lines to 6,473.
 
+### 7. Amendment (2026-12-23): the dev certificate minter leaves the cas crate
+
+§6 left the cas crate a second part, ADR-0042's dev certificate minter
+(`rs/crates/cas/examples/mint-dev-cert.rs`), which minted with
+`leyline_sign`'s test helper, and named its exit: LLO's certificate minting
+reached without Rust.
+
+- **The minter is deleted, with the four dev-dependencies only it used**
+  (`ed25519-dalek`, `rand`, `sha2` and `base64`). Other crates still use each,
+  so the lockfile loses only the four lines of the cas crate's list. A run's
+  certificates are issued by an authority the run makes (ADR-0042, amended
+  2026-12-23), and written in JavaScript
+  (`cli/lib/harness/lease-certificate.mjs`), signed with Web Crypto's Ed25519.
+- **The bytes are LLO's.** `test/helpers/lease-cert.test.ts` holds what that
+  file writes byte for byte to LLO's golden certificate, which
+  `mint_test_cert` writes for the vector's inputs, and
+  `test/wire/run-certificate.test.ts` reads a run's certificate with LLO's
+  wasm verifier, which the gateway reads it with. A writer outside LLO is
+  still a copy of LLO's form, so the ask moves rather than going: LLO exports
+  from `leyline_sign`'s wasm build, which cloister already pins, the two
+  halves of its minter, the to-be-signed certificate it writes for given
+  claims and the certificate it assembles from that and a signature. A
+  caller then signs with a key the wasm never holds, and
+  `lease-certificate.mjs` goes.
+- **The cas crate has one part again**, §2's wasm32 bridge, with the same
+  exit.
+
+The budget does not change: no crate left. Cloister's Rust came down from
+6,684 lines to 6,504.
+
 ## Consequences
 
 - ADR-0035's "bridge crates stay in cloister" ends with the cas crate's exit.
@@ -200,9 +230,9 @@ The budget does not change. No crate left, and cloister's Rust came down from
 - Until then, a change to cloister's Rust is a fix, the connections bridge
   (§4), the limits bridge (§5), or one of these exits.
 - Cloister's asks of LLO are the published wasm32 build
-  (ley-line-open#605), a non-Rust way to build a run (ley-line-open#606), and,
-  for the dev certificate minter, a way to reach LLO's certificate minting
-  without Rust (§6).
+  (ley-line-open#605), a non-Rust way to build a run (ley-line-open#606), and
+  the halves of its certificate minter exported from `leyline_sign`'s wasm
+  build, so cloister writes no certificate of its own (§7).
 
 ## Alternatives considered
 

@@ -273,7 +273,7 @@ test("--help exits 0 and writes nothing", () => {
     assert.equal(r.status, 0, `--help must succeed:\n${r.stderr}`);
     assert.match(r.stdout, /mints nothing, writes nothing/);
     // The load-bearing assertion: no credential, no manifest.
-    assert.doesNotMatch(`${r.stdout}${r.stderr}`, /minting a fresh ephemeral/);
+    assert.doesNotMatch(`${r.stdout}${r.stderr}`, /making the run's certificate authority/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -294,7 +294,7 @@ test("a missing .env.local fails BEFORE minting, not after", async () => {
         assert.ok(err instanceof PreconditionError);
         assert.equal(err.exitCode, 1);
         assert.match(err.message, /\.env\.local is missing/);
-        assert.doesNotMatch(err.message, /minting a fresh ephemeral/);
+        assert.doesNotMatch(err.message, /making the run's certificate authority/);
         return true;
       },
     );

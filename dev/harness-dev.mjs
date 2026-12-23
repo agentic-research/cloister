@@ -2,7 +2,9 @@
 //
 // cloister — the turnkey local run (ADR-0042). One command:
 //
-//   1. mint a fresh ephemeral dev master + Interlace cert (rust mint-dev-cert)
+//   1. make the run's certificate authority: a dev master, held in memory,
+//      which issues each Interlace cert the lease shim asks for, each valid
+//      as long as the gateway's declared maximum (cli/lib/harness/dev-authority.mjs)
 //   2. write the gateway's variables in a directory of the run's own, outside
 //      the checkout, which `wrangler dev` is named after .env.local, so it
 //      binds the dev-mode seams: CLOISTER_MODE=dev + DEV_CA_MASTER/EPOCH +
@@ -36,8 +38,9 @@
 // config.
 //
 // Prereq: run `task dev:bootstrap` once (writes .env.local with VAULT_KEK_SOURCE
-// for the local vault). `--setup-only` mints and writes, then removes what it
-// wrote, without launching: a check of the setup.
+// for the local vault). `--setup-only` makes the run's authority, has it issue
+// a cert and writes the variables, then removes what it wrote, without
+// launching: a check of the setup.
 
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -60,8 +63,8 @@ if (process.argv.includes("--help") || process.argv.includes("-h")) {
   process.stdout.write(
     `cloister — launch a harness against a local cloister, kernel-confined.\n\n` +
     `  --target <name>   harness to launch (default: the declared DEFAULT_TARGET)\n` +
-    `  --setup-only      mint the dev identity and write the gateway's variables,\n` +
-    `                    then remove them; launch nothing\n` +
+    `  --setup-only      make the run's authority, issue a cert and write the\n` +
+    `                    gateway's variables, then remove them; launch nothing\n` +
     `  --audit           forward harness auth and emit a receipt; no key vaulted\n` +
     `  --help            this text — mints nothing, writes nothing\n\n` +
     `  SANDBOX=nono      apply the declared default-deny confinement profile\n` +

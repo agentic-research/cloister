@@ -25,7 +25,7 @@ test("a port the shim reads is passed, to the next setting it needs", () => {
   // port was read and accepted.
   for (const port of [undefined, "", "1", "8799", "65535"]) {
     assert.throws(
-      () => startShim(envOf({ HARNESS_SHIM_PORT: port })),
+      () => startShim(envOf({ HARNESS_SHIM_PORT: port }), null),
       /^Error: harness-shim: missing required env CLOISTER_BASE_URL$/,
       JSON.stringify(port),
     );
@@ -35,7 +35,7 @@ test("a port the shim reads is passed, to the next setting it needs", () => {
 test("any other text stops the shim, by the setting's name and not its value", () => {
   for (const port of ["0", "65536", "08799", "+8799", "8799.0", " 8799", "8799abc", "1e3", "-1", "abc"]) {
     assert.throws(
-      () => startShim(envOf({ HARNESS_SHIM_PORT: port, CLOISTER_BASE_URL: "http://127.0.0.1:9" })),
+      () => startShim(envOf({ HARNESS_SHIM_PORT: port, CLOISTER_BASE_URL: "http://127.0.0.1:9" }), null),
       (/** @type {unknown} */ error) =>
         error instanceof Error &&
         error.message.startsWith("harness-shim: HARNESS_SHIM_PORT is not a TCP port") &&
@@ -45,14 +45,13 @@ test("any other text stops the shim, by the setting's name and not its value", (
   }
 });
 
-/** Every setting the shim needs but the port. */
+/**
+ * Every setting the shim needs but the port: its certificates come from a
+ * program it runs only when a request needs one, so none is run here.
+ */
 const STARTS = {
   CLOISTER_BASE_URL: "http://127.0.0.1:9",
-  // A certificate's DER in base64url, as the shim reads one: a byte, since no
-  // request is made of it.
-  HARNESS_SHIM_CERT_B64: "AA",
-  HARNESS_SHIM_PRIV_SEED_B64: "seed",
-  HARNESS_SHIM_PUBKEY_B64: "pub",
+  HARNESS_SHIM_CERTIFICATE_COMMAND: "/nonexistent-cloister/bin/certificates",
 };
 
 test("unset or empty, the shim listens on 8799, on loopback", (t) => {
@@ -63,7 +62,7 @@ test("unset or empty, the shim listens on 8799, on loopback", (t) => {
     asked.push(args.slice(0, 2));
     return this;
   });
-  for (const port of [undefined, ""]) startShim(envOf({ ...STARTS, HARNESS_SHIM_PORT: port }));
+  for (const port of [undefined, ""]) startShim(envOf({ ...STARTS, HARNESS_SHIM_PORT: port }), null);
   assert.deepEqual(asked, [[8799, "127.0.0.1"], [8799, "127.0.0.1"]]);
 });
 
@@ -72,7 +71,7 @@ test("the shim listens on loopback, at the port HARNESS_SHIM_PORT names", async 
   /** @type {unknown[]} */
   const lines = [];
   t.mock.method(console, "log", (/** @type {unknown} */ line) => lines.push(line));
-  const server = startShim(envOf({ ...STARTS, HARNESS_SHIM_PORT: String(port) }));
+  const server = startShim(envOf({ ...STARTS, HARNESS_SHIM_PORT: String(port) }), null);
   t.after(() => new Promise((resolve) => server.close(resolve)));
   await once(server, "listening");
   assert.deepEqual(server.address(), { address: "127.0.0.1", family: "IPv4", port });

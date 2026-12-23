@@ -34,21 +34,38 @@ is what cloister uses to verify the *cert chain*, a different operation.
 
 ## Run it
 
-Config comes from env:
+`cloister run` starts a shim for each run and gives it the run's certificates
+([below](#where-its-certificates-come-from)). Started by hand, the shim reads
+its settings from the environment (`settings.ts`):
 
 | Env | Meaning |
 |---|---|
 | `CLOISTER_BASE_URL` | cloister origin, e.g. `https://cloister.example` (no trailing slash) |
 | `HARNESS_SHIM_PORT` | local listen port, 1 to 65535 in decimal digits with no leading zero (`8799` when unset or empty; the shim refuses any other text at start) |
-| `HARNESS_SHIM_CERT_B64` | base64url DER of a notme-minted lease cert, without padding (the gateway reads no other text of it, and the shim refuses one at start) |
-| `HARNESS_SHIM_PRIV_SEED_B64` | base64url 32-byte Ed25519 private seed (the cert's ephemeral key) |
-| `HARNESS_SHIM_PUBKEY_B64` | base64url 32-byte Ed25519 public key (matches the cert) |
+| `HARNESS_SHIM_CERTIFICATE_COMMAND` | the absolute path of a program the shim runs, with no arguments, each time it needs a certificate |
+| `HARNESS_SHIM_PRESERVE_AUTH` | set to any text to carry the harness's own `Authorization` on, as an audit run does |
+
+The program prints one JSON object of three texts, each base64url without
+padding: the certificate's DER, the 32-byte Ed25519 seed of the key it names,
+and that key's 32-byte public key.
+
+```json
+{"certB64": "MIIB…", "privSeedB64": "…", "pubKeyB64": "…"}
+```
+
+It is asked as AWS's `credential_process` and kubectl's exec credential
+plugins are: the shim holds a certificate while it is valid now and for the
+60 seconds a signed request may take to reach the gateway, and runs the
+program again when it is not, so a certificate the program prints is valid
+for longer than that. The gateway publishes the longest lifetime it admits,
+`[gateway.policy].maxCertLifetimeSeconds`. The shim refuses an identity that
+is not those three texts, a certificate that is not X.509 or names another
+key, and a seed that is not that key's, and it repeats nothing the program
+printed.
 
 ```sh
 export CLOISTER_BASE_URL="https://cloister.example"
-export HARNESS_SHIM_CERT_B64=...        # from notme (see "Cert source" below)
-export HARNESS_SHIM_PRIV_SEED_B64=...
-export HARNESS_SHIM_PUBKEY_B64=...
+export HARNESS_SHIM_CERTIFICATE_COMMAND=/usr/local/bin/print-lease-certificate
 node src/harness-shim/main.ts
 ```
 
@@ -65,15 +82,23 @@ export ANTHROPIC_BASE_URL="http://127.0.0.1:8799/vault/proxy/anthropic"
 The harness sets **no API key** — the key lives in the vault, keyed by the
 service name, and is injected inside cloister.
 
-## Cert source (v1 vs. deployable)
+## Where its certificates come from
 
-- **v1 (this build):** a dev cert loaded from env (`envCertSource`). Good for a
-  laptop proof against a cloister with `INTERLACE_ROOT_PUBKEY` set. Mint one
-  with notme against the cluster master.
-- **Deployable follow-up:** a notme-minting `CertSource` that refreshes a
-  short-lived cert before expiry. Same `CertSource` interface — `index.ts` does
-  not change. Cert lifetime is bounded by `Gateway.policy.maxCertLifetimeSeconds`
-  (300s), so the shim must re-mint; wire that when the notme mint client lands.
+A shim has one source (`certificate-source.ts`), and signs the same way
+whichever it is:
+
+- **The run that started it.** `cloister run` makes an authority for each run
+  (`cli/lib/harness/dev-authority.mjs`, ADR-0042), held in memory, and starts
+  the shim with a Node IPC channel. The shim asks over it when a request needs
+  a certificate, and the run answers each request with one its authority
+  issues, valid from that second for the gateway's declared maximum, or with
+  the reason it issued none (`certificate-protocol.ts`). The shim ends when
+  the channel closes, which Node does when the run ends, however it ends.
+- **A program.** A shim no run started runs `HARNESS_SHIM_CERTIFICATE_COMMAND`
+  ([above](#run-it)).
+
+A shim a run started that also names a program is refused, and so is one
+with neither.
 
 ## Custody vs. audit (be precise)
 
@@ -100,6 +125,11 @@ The shim doesn't change that boundary; it only carries the lease.
 - **The Node forwarder** — the request path forwards verbatim, the harness's
   bare `Authorization` is stripped, all four Signet headers are attached, and
   the SSE response streams back with `content-type` preserved (unbuffered).
+- **Its certificates** — `lint/test/harness-shim-cert-source.test.mjs` holds
+  the identity checks, the renewal, the run's channel and the program, with
+  certificates a run's authority issued; `lint/test/harness-shim-lifeline.test.mjs`
+  starts the shim as a run does, and watches it ask over its channel, sign with
+  what it is given, and end when the channel closes.
 
 ## Type-checking
 

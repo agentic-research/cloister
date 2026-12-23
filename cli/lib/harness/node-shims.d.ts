@@ -49,7 +49,7 @@ declare module "node:child_process" {
 // `randomBytes`, `arch` and `process.pid` below are its.
 declare module "node:fs" {
   export function readFileSync(path: string, encoding: string): string;
-  export function readFileSync(path: string): Uint8Array;
+  export function readFileSync(path: string): Uint8Array<ArrayBuffer>;
   export function writeFileSync(path: string, data: string | Uint8Array, options?: { mode?: number; flag?: string }): void;
   export function chmodSync(path: string, mode: number): void;
   export function renameSync(from: string, to: string): void;

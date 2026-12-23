@@ -8,29 +8,22 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawn as nodeSpawn } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, readdirSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { CERTIFICATE_REQUEST } from "../../../src/harness-shim/certificate-protocol.ts";
 import { listenForStop, StopRequested } from "../../lib/child-processes.mjs";
+import { CAS_WASM } from "../../lib/dev/worker-artifacts.mjs";
 import { STOP_SIGNALS } from "../../lib/stop-signals.mjs";
-import {
-  HARNESS_SHIM, launch, launchSession, mintIdentity, PreconditionError, readIdentity,
-} from "../../lib/harness/launch.mjs";
+import { HARNESS_SHIM, launch, launchSession, PreconditionError } from "../../lib/harness/launch.mjs";
 import { loadHarnessConfig } from "../../lib/harness/targets.mjs";
-import { confinedSession, testDirectory } from "../fixtures/run-session.mjs";
+import { confinedSession, standInAuthority, testDirectory } from "../fixtures/run-session.mjs";
 import { sendNoSignals, standIn } from "../fixtures/stand-ins.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const SHIPPED = await loadHarnessConfig(resolve(ROOT, "cluster.toml"));
-
-/** An identity as the minter writes one. */
-const IDENTITY = Object.freeze({
-  certDerB64Url: "cert", masterPubB64Std: "master", peerFp: "fp", epoch: 1,
-  ephemeralPrivSeedB64Url: "seed", ephemeralPubB64Url: "pub",
-});
 
 /** Resolves once every callback already queued has run: what was going to happen now has. */
 const settled = () => new Promise((done) => setImmediate(done));
@@ -234,7 +227,8 @@ test("a step of the teardown that fails is reported, and the run still ends, wit
 /**
  * A run on a machine of the test's own, confined, whose processes are
  * stand-ins, and which hears a stop from `signals` rather than the test's
- * process.
+ * process. `authorities` lists each authority the run made, and `ensured`
+ * what each ask for the Worker's modules named.
  */
 function machine(t) {
   const root = testDirectory(t, "run-ends-root-");
@@ -245,6 +239,10 @@ function machine(t) {
   const started = [];
   const router = standIn({ pid: 4999 });
   const said = [];
+  /** @type {{lifetimeSeconds: number, confinementDigest: Uint8Array | null, authority: ReturnType<typeof standInAuthority>}[]} */
+  const authorities = [];
+  /** @type {(string[] | "all")[]} */
+  const ensured = [];
   const deps = {
     env: {},
     homedir: () => home,
@@ -261,8 +259,15 @@ function machine(t) {
     errLog: (/** @type {string} */ line) => { said.push(line); },
     listenForStop: (/** @type {object} */ options) => listenForStop({ ...options, signals, streams: [] }),
     assertPortsFree: () => {},
-    ensureWorkerArtifacts: async () => {},
-    mintIdentity: async () => ({ ...IDENTITY }),
+    ensureWorkerArtifacts: async (/** @type {{modules?: {path: string}[]}} */ { modules }) => {
+      ensured.push(modules ? modules.map(({ path }) => path) : "all");
+    },
+    confinementDigest: async () => new Uint8Array(32).fill(7),
+    devAuthority: async (/** @type {{lifetimeSeconds: number, confinementDigest: Uint8Array | null}} */ options) => {
+      const authority = standInAuthority();
+      authorities.push({ ...options, authority });
+      return authority;
+    },
     spawn: (/** @type {string} */ command, /** @type {string[]} */ args) => {
       const child = standIn({ pid: 5000 + started.length });
       started.push({ command, args, child });
@@ -278,7 +283,6 @@ function machine(t) {
     root, targetName: "claude-code", setupOnly: false, wantsAudit: true, credentialEnv: {},
     sandbox: { provider: "nono", workdirs: [repo], label: "--repo" },
   };
-  const manifest = join(root, ".harness-confinement.json");
   // Where each run makes a directory of its own (`resolveInstallLayout`), in
   // the test's home: the run is given no CLOISTER_STATE_DIR.
   const runs = join(home, ".local/state/cloister/harness-runs");
@@ -286,54 +290,76 @@ function machine(t) {
   const runsLeft = () => (existsSync(runs) ? readdirSync(runs) : []);
   /** Whether the run still listens to any signal it hears a stop by. */
   const listening = () => STOP_SIGNALS.some((signal) => signals.listenerCount(signal) > 0);
-  return { root, request, deps, signals, started, router, said, manifest, runs, runsLeft, listening };
+  return { root, request, deps, signals, started, router, said, authorities, ensured, runs, runsLeft, listening };
 }
 
-test("a stop while the identity is minted ends the mint and the run, and leaves nothing the run wrote", async (t) => {
-  const { request, deps, signals, said, manifest, runsLeft, listening } = machine(t);
+test("a confined run's authority issues for the gateway's declared lifetime, committing to the manifest's digest", async (t) => {
+  const { request, deps, signals, started, authorities } = machine(t);
+  const { session } = await launch(request, deps);
+  assert.deepEqual(authorities.map(({ lifetimeSeconds, confinementDigest }) => ({ lifetimeSeconds, confinementDigest })), [
+    { lifetimeSeconds: SHIPPED.policy.maxCertLifetimeSeconds, confinementDigest: new Uint8Array(32).fill(7) },
+  ]);
+  signals.emit("SIGHUP");
+  assert.deepEqual(await session.done, { code: 129, signal: "SIGHUP" });
+  assert.equal(started.length > 0, true);
+});
+
+test("an unconfined run's authority commits to no manifest", async (t) => {
+  const { request, deps, signals, authorities } = machine(t);
+  const { session } = await launch({ ...request, sandbox: null }, {
+    ...deps,
+    confinementDigest: async () => assert.fail("an unconfined run hashes no manifest"),
+  });
+  assert.deepEqual(authorities.map(({ confinementDigest }) => confinementDigest), [null]);
+  signals.emit("SIGHUP");
+  assert.deepEqual(await session.done, { code: 129, signal: "SIGHUP" });
+});
+
+test("a stop while the run's authority is made ends the run before it writes anything", async (t) => {
+  const { request, deps, signals, said, runsLeft, listening } = machine(t);
   /** @type {() => void} */
-  let minting = () => {};
-  const mintStarted = new Promise((done) => { minting = done; });
+  let making = () => {};
+  const makingStarted = new Promise((done) => { making = done; });
+  /** @type {(authority: ReturnType<typeof standInAuthority>) => void} */
+  let made = () => {};
   const running = launch(request, {
     ...deps,
-    mintIdentity: ({ stop }) => {
-      minting();
-      return new Promise((_, reject) => stop.addEventListener("abort", () => reject(stop.reason), { once: true }));
+    devAuthority: () => {
+      making();
+      return new Promise((done) => { made = done; });
     },
   });
-  await mintStarted;
-  assert.ok(existsSync(manifest), "the minter reads the manifest");
+  await makingStarted;
   signals.emit("SIGINT");
+  made(standInAuthority());
   await assert.rejects(running, (error) => error instanceof StopRequested && error.exitCode === 130);
   assert.ok(said.includes("cloister — stopped by SIGINT; stopping the run"), said.join("\n"));
-  assert.equal(existsSync(manifest), false);
   assert.deepEqual(runsLeft(), []);
   assert.equal(listening(), false, "the run no longer listens");
 });
 
-test("a mint that fails leaves no manifest and writes no identity", async (t) => {
-  const { request, deps, manifest, runsLeft, listening } = machine(t);
+test("an authority that cannot be made ends the run, which writes nothing", async (t) => {
+  const { request, deps, runsLeft, listening } = machine(t);
   await assert.rejects(
-    launch(request, { ...deps, mintIdentity: async () => { throw new Error("the minter failed"); } }),
-    /^Error: the minter failed$/,
+    launch(request, { ...deps, devAuthority: async () => { throw new Error("the authority failed"); } }),
+    { name: "Error", message: "the authority failed" },
   );
-  assert.equal(existsSync(manifest), false);
   assert.deepEqual(runsLeft(), []);
   assert.equal(listening(), false);
 });
 
-test("a port taken before the mint refuses the run, which mints and writes nothing", async (t) => {
-  const { request, deps, manifest, listening } = machine(t);
+test("a port taken before setup refuses the run, which makes no authority and writes nothing", async (t) => {
+  const { request, deps, runsLeft, listening } = machine(t);
   const taken = new PreconditionError("port 8787 is in use");
   await assert.rejects(
     launch(request, {
       ...deps,
       assertPortsFree: () => { throw taken; },
-      mintIdentity: async () => assert.fail("minted"),
+      devAuthority: async () => assert.fail("an authority was made"),
     }),
     (error) => error === taken,
   );
-  assert.equal(existsSync(manifest), false);
+  assert.deepEqual(runsLeft(), []);
   assert.equal(listening(), false);
 });
 
@@ -365,84 +391,82 @@ test("before the harness runs, ^C stops the run", async (t) => {
   assert.equal(listening(), false);
 });
 
-test("--setup-only mints and writes the gateway's variables, then removes them and the manifest, and stops listening", async (t) => {
-  const { request, deps, said, manifest, runs, runsLeft, listening } = machine(t);
+test("--setup-only makes the run's authority, which issues a certificate, writes the gateway's variables, then removes them and stops listening", async (t) => {
+  const { request, deps, said, authorities, ensured, runs, runsLeft, listening } = machine(t);
   const { session } = await launch({ ...request, setupOnly: true }, deps);
   assert.equal(session, null);
   assert.ok(said.some((line) => line.startsWith(`cloister — wrote the gateway's variables in ${runs}/`)), said.join("\n"));
+  assert.ok(said.includes(
+    "cloister — --setup-only: the run's authority issued a certificate and the gateway's variables " +
+    "were written, then removed; nothing is launched.",
+  ), said.join("\n"));
+  assert.deepEqual(authorities.map(({ authority }) => authority.issued), [1]);
+  // It starts no Worker, but its certificates commit to its manifest's
+  // digest, which the CAS module computes.
+  assert.deepEqual(ensured, [[CAS_WASM.path]]);
   assert.deepEqual(runsLeft(), []);
-  assert.equal(existsSync(manifest), false);
   assert.equal(listening(), false);
 });
 
-// ── the mint ─────────────────────────────────────────────────────────────
-
-/** Runs `script` with Node where the mint runs cargo, recording what it was asked. */
-function minterStandIn(/** @type {string} */ script, /** @type {any[]} */ calls) {
-  return (/** @type {string} */ command, /** @type {string[]} */ args, /** @type {any} */ options) => {
-    calls.push({ command, args, options });
-    return nodeSpawn(process.execPath, ["-e", script], options);
-  };
-}
-
-test("the minter runs in rs/, in a process group of its own, given the manifest, and its output is the identity", async (t) => {
-  const root = testDirectory(t, "run-ends-mint-");
-  mkdirSync(join(root, "rs"));
-  const manifestPath = join(root, ".harness-confinement.json");
-  const calls = [];
-  const script = `process.stdout.write(JSON.stringify({
-    certDerB64Url: "cert", masterPubB64Std: process.cwd(), peerFp: process.env.CLOISTER_CONFINEMENT_MANIFEST,
-    epoch: 1, ephemeralPrivSeedB64Url: "seed", ephemeralPubB64Url: "pub", scope: "harness", notAfter: 2,
-  }))`;
-  const identity = await mintIdentity({ root, manifestPath, env: {}, spawn: minterStandIn(script, calls) });
-  assert.deepEqual(calls.map(({ command, args }) => [command, args]), [
-    ["cargo", ["run", "-q", "-p", "cloister-cas", "--example", "mint-dev-cert"]],
-  ]);
-  assert.equal(calls[0].options.detached, true);
-  assert.deepEqual(identity, {
-    ...IDENTITY, masterPubB64Std: realpathSync(join(root, "rs")), peerFp: manifestPath,
-  }, "the fields a run reads, and only those");
-});
-
-test("an unconfined run's minter is given no manifest, even one the environment names", async (t) => {
-  // --no-sandbox confines nothing, so its identity commits to nothing: a
-  // variable the operator's shell holds would commit it to a file no sandbox
-  // applies.
-  const root = testDirectory(t, "run-ends-mint-");
-  mkdirSync(join(root, "rs"));
-  const script = `process.stdout.write(JSON.stringify({
-    certDerB64Url: "cert", masterPubB64Std: "master", peerFp: process.env.CLOISTER_CONFINEMENT_MANIFEST ?? "unset",
-    epoch: 1, ephemeralPrivSeedB64Url: "seed", ephemeralPubB64Url: "pub", scope: "harness", notAfter: 2,
-  }))`;
-  const identity = await mintIdentity({
-    root, manifestPath: null, env: { CLOISTER_CONFINEMENT_MANIFEST: join(root, "elsewhere.json") },
-    spawn: minterStandIn(script, []),
-  });
-  assert.equal(identity.peerFp, "unset");
-});
-
-test("a minter that fails is reported by its status, and what it printed is not repeated", async (t) => {
-  const root = testDirectory(t, "run-ends-mint-");
-  mkdirSync(join(root, "rs"));
-  const script = `process.stdout.write("printed-before-failing"); process.exitCode = 3;`;
+test("--setup-only removes what it wrote when its authority issues no certificate", async (t) => {
+  const { request, deps, runsLeft, listening } = machine(t);
+  const refusing = { ...standInAuthority(), issue: async () => { throw new RangeError("no certificate"); } };
   await assert.rejects(
-    mintIdentity({ root, manifestPath: join(root, "m.json"), env: {}, spawn: minterStandIn(script, []) }),
-    (error) => error instanceof Error &&
-      error.message === "minting the run's identity failed (cargo exited 3)",
+    launch({ ...request, setupOnly: true }, { ...deps, devAuthority: async () => refusing }),
+    { name: "RangeError", message: "no certificate" },
   );
+  assert.deepEqual(runsLeft(), []);
+  assert.equal(listening(), false);
 });
 
-test("the minter's output is read as the identity, and a refusal never repeats any of it", () => {
-  const secret = "a-private-seed-the-refusal-must-not-repeat";
-  for (const output of [`{"ephemeralPrivSeedB64Url": "${secret}"`, `${secret}`]) {
-    assert.throws(() => readIdentity(output), (error) =>
-      error instanceof Error && !error.message.includes(secret) && /is not JSON/.test(error.message));
-  }
-  assert.throws(
-    () => readIdentity(JSON.stringify({ ...IDENTITY, ephemeralPrivSeedB64Url: secret, peerFp: 7, epoch: -1 })),
-    (error) => error instanceof Error && !error.message.includes(secret) &&
-      error.message.startsWith("the minter's output has no usable peerFp, epoch "),
-  );
-  assert.throws(() => readIdentity("null"), /no usable peerFp, masterPubB64Std, certDerB64Url/);
-  assert.deepEqual(readIdentity(JSON.stringify({ ...IDENTITY, scope: "harness" })), IDENTITY);
+test("an unconfined --setup-only run builds no module: it hashes no manifest", async (t) => {
+  const { request, deps, ensured } = machine(t);
+  await launch({ ...request, setupOnly: true, sandbox: null }, deps);
+  assert.deepEqual(ensured, []);
 });
+
+// ── the shim's certificates ──────────────────────────────────────────────
+
+test("the shim is started with an IPC channel, and each certificate it asks for is one the run's authority issues then", async (t) => {
+  const { plan, artifacts, deps, started } = confinedSession(t);
+  const session = await launchSession(plan, artifacts, deps);
+  const { options, child } = started.find(({ command }) => command === process.execPath);
+  assert.deepEqual(options.stdio, ["ignore", "inherit", "inherit", "ipc"]);
+  // The sandbox's commitment is the authority's first certificate.
+  const issuedBefore = artifacts.authority.issued;
+  child.emit("message", CERTIFICATE_REQUEST);
+  child.emit("message", CERTIFICATE_REQUEST);
+  await settled();
+  assert.deepEqual(child.sent, [
+    { certificate: { certB64: `cert-${issuedBefore + 1}`, privSeedB64: "seed-not-a-secret", pubKeyB64: "key-not-a-key" } },
+    { certificate: { certB64: `cert-${issuedBefore + 2}`, privSeedB64: "seed-not-a-secret", pubKeyB64: "key-not-a-key" } },
+  ]);
+  harnessOf(plan, started).end(0);
+  assert.deepEqual(await session.done, { code: 0, signal: null });
+});
+
+for (const [mode, preserved] of [["audit", { HARNESS_SHIM_PRESERVE_AUTH: "1" }], ["custody", {}]]) {
+  test(`in ${mode} mode the shim is given the run's settings and none of the operator's: its certificates are the run's`, async (t) => {
+    const { plan, artifacts, deps, started } = confinedSession(t);
+    plan.auth = { mode };
+    const session = await launchSession(plan, artifacts, {
+      ...deps,
+      env: {
+        KEPT: "kept",
+        HARNESS_SHIM_CERTIFICATE_COMMAND: "/operator/bin/certificates",
+        HARNESS_SHIM_PRESERVE_AUTH: "1",
+        HARNESS_SHIM_PORT: "1",
+        CLOISTER_BASE_URL: "https://elsewhere.example",
+      },
+    });
+    const { options } = started.find(({ command }) => command === process.execPath);
+    assert.deepEqual(options.env, {
+      KEPT: "kept",
+      HARNESS_SHIM_PORT: "8799",
+      CLOISTER_BASE_URL: "http://127.0.0.1:8787",
+      ...preserved,
+    });
+    harnessOf(plan, started).end(0);
+    assert.deepEqual(await session.done, { code: 0, signal: null });
+  });
+}

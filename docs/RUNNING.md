@@ -212,9 +212,9 @@ no harness is launched, nothing is held, and no skill is verified.
 cloister run --harness claude-code --repo /abs/repo --setup-only
 ```
 
-Mints the ephemeral dev identity and writes what the run gives the gateway,
-then removes both, without launching. Both are useful for checking your setup
-before a demo.
+Makes the run's certificate authority, has it issue a certificate, and writes
+what the run gives the gateway, then removes what it wrote, without launching.
+Both are useful for checking your setup before a demo.
 
 ### What a run gives the gateway
 
@@ -265,9 +265,9 @@ their own, and the run stops the group, so wrangler's workerd goes with it:
 SIGTERM, then SIGKILL after five seconds. The harness runs in cloister's own
 group, so the run signals the harness alone, and what the harness started is
 the harness's to stop. The run removes its own directory with what it gives
-the gateway, the confinement manifest and the policy, and the run's scratch
-directory once the harness has ended. A
-stop while the identity is minted, or a mint that fails, leaves none of them.
+the gateway and the policy, and the run's scratch directory once the harness
+has ended. A stop while the run's authority is made, or an authority that
+cannot be made, leaves none of them.
 Only a cloister killed outright (`kill -9`) leaves them, with its processes
 still holding their ports, which the next run refuses to start on.
 

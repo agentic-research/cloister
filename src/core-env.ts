@@ -247,8 +247,9 @@ export interface CoreEnv {
   /// vault boot-seed. It never weakens per-request verification (ADR-0042
   /// safety rail; same discipline as ADR-0007's no-INTERLACE_DEV_BYPASS).
   CLOISTER_MODE?: string;
-  /// Dev CA master pubkey (base64-STANDARD, 32-byte Ed25519) minted by
-  /// `mint-dev-cert`. When `CLOISTER_MODE === "dev"`, the lease verifier
+  /// Dev CA master pubkey (base64-STANDARD, 32-byte Ed25519): the master of
+  /// the run's authority (cli/lib/harness/dev-authority.mjs), which
+  /// `cloister run` makes for each run. When `CLOISTER_MODE === "dev"`, the lease verifier
   /// builds a static CA bundle from this instead of fetching from notme.
   /// Dev-only; production always fetches + signature-verifies via notme.
   DEV_CA_MASTER?: string;

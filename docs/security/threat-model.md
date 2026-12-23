@@ -1,6 +1,6 @@
 ---
 title: "Threat model — Interlace lease + attestation surface"
-status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22 and eleven times 2026-12-23 — see callouts below)
+status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22 and twelve times 2026-12-23 — see callouts below)
 scope: cloister-bd7770 (lease middleware, shipped), cloister-9d49eb (cert chain verifier, shipped), cloister-bd5241 (TS wrapper, shipped), cloister-bdcbe7 (peer_attestations, shipped), cloister-bdef0c (disclosure endpoint, shipped), cloister-c80953 (confinement/v1 §7 identity-digest verify — the runner recomputes the enforced manifest's BLAKE3 digest and fail-closes against the cert-committed value before Sandbox::apply; shipped)
 related_adrs:
   - 0007-interlace-substrate.md
@@ -14,6 +14,32 @@ audit_log: _agent_log/theoretical-foundations-analyst_2026-05-09_agent_log.md (g
 > from outside in. The honest disposition of each invariant — covered, gap,
 > or known-weak — is recorded in §11 *Test contract*. Do not skip §11; that
 > is where the tests-vs-claims accounting lives.
+
+## Status update 2026-12-23 — a run's certificates
+
+A dev run's certificates come from an authority of the run's own: an Ed25519
+master that Web Crypto makes for the run with a private key it cannot export,
+held in the run's process, whose public key the run gives its gateway as the
+dev CA (ADR-0042, amended 2026-12-23). It issues a certificate each time the
+shim asks, over the IPC channel the run starts the shim with: each names a
+key pair made then, has a serial of its own, and is valid from that second for
+the gateway's declared maximum, `[gateway.policy].maxCertLifetimeSeconds`. The
+shim signs only with a certificate valid now and for the `MAX_CLOCK_SKEW_MS` a
+signed request may take to reach the gateway; a shim no run started runs the
+program `HARNESS_SHIM_CERTIFICATE_COMMAND` names (ADR-0040, amended
+2026-12-23). §2 lists the run's master as a trust root, and §19 records the
+seam. In §11 a group is added:
+
+| Row | Change | Test, or where it is tracked |
+|---|---|---|
+| R.1 | **Added**: a run's authority holds its master to itself | `cli/test/harness/dev-authority.test.mjs` |
+| R.2 | **Added**: each certificate names a key pair of its own, has a serial of its own, and is valid from its issue for the declared maximum | `cli/test/harness/dev-authority.test.mjs` |
+| R.3 | **Added**: the gateway's verifier reads a run's certificate with the claims it was issued with, and refuses it under another master | `test/wire/run-certificate.test.ts` |
+| R.4 | **Added**: a request signed with a run's certificate passes the gateway's lease pipeline in dev mode | `test/routes/vault-proxy-dev-mode.test.ts` |
+| R.5 | **Added**: the shim signs only with a certificate it can use, and asks for the next one | `lint/test/harness-shim-cert-source.test.mjs` |
+| R.6 | **Added**: the shim refuses an identity whose parts do not belong together, and repeats none of it | `lint/test/harness-shim-cert-source.test.mjs` |
+| R.7 | **Added**: a shim a run started asks that run alone, and ends with it | `lint/test/harness-shim-lifeline.test.mjs`, `lint/test/harness-shim-cert-source.test.mjs` |
+| R.8 | **Added**: a declared maximum the shim cannot sign within refuses a run before anything is made | `cli/test/harness/describe-run.test.mjs` |
 
 ## Status update 2026-12-23 — a CA bundle older than one accepted
 
@@ -235,6 +261,7 @@ the trust-state machinery that enforces §13.2 of the Interlace spec
 | Root | What it grants | Where pinned |
 |---|---|---|
 | Master Ed25519 keypair | Mints any ephemeral cert with any scope | `notme` `SigningAuthority` DO; private half "born and dies in CF" |
+| A dev run's master (ADR-0042, amended 2026-12-23) | Mints that run's certificates, which only that run's gateway, in dev mode, trusts | The run's process, made by Web Crypto with a private half it cannot export, and gone when the run ends; its public half is the run's `DEV_CA_MASTER` (§19) |
 | `INTERLACE_MASTER_PUBKEY` env binding | Used as initial pin for verifier bootstrap | wrangler / config.capnp |
 | Notme CA bundle | Identifies the live `(epoch, keyId)` pair plus rotation prevKey | `env.NOTME` service binding (intra-platform, unforgeable) |
 | Cloister actor fingerprint in `gateway/gateway.json` (declared in `cluster.toml`'s `[gateway.actor]`) | What we publish in `.well-known/interlace/index.json` | The build-pinned declaration |
@@ -871,6 +898,19 @@ under the current bead (cloister-bd32b1) or a derivative bead.
 | W.13 | A caller of a service is held to the rate the service declares, by the vault | availability, and a declaration the gateway ignored: before ADR-0082's amendment of 2026-12-23 a service's `rateLimitPerMinute` was applied only on a path no deployment ran, so a call through the vault's Durable Object was held to the caller's own budget alone | The route hands the vault the declared rate with the rest of the declaration, and the vault's Durable Object holds each caller of each service to it as a token bucket kept in its storage (`declaredRate`, `vault/src/rate-bucket.ts`), spent before the credential is looked up, so a refusal says nothing of what is stored. A call over it is the vault's 429, written in Shape R with its `Retry-After`, with no receipt and a `service_rate_limited` denial entry. A rate of 0 keeps no bucket. | `test/vault-store.test.ts` ("CredentialVault DO — a service's declared rate, for each caller"), `test/routes/vault-proxy-route.test.ts` ("VaultProxyRoute.handle — the service's declared rate, applied by the vault"), `vault/src/__tests__/rate-bucket.test.ts` ("declaredRate — a service's declared rate, as a bucket") |
 | W.14 | A call whose caller went away stops the vault's request to the upstream | availability: before ADR-0082's second amendment of 2026-12-23 the vault's request ran on when its caller went away, until the upstream answered and, once the answer was on its way back, until the upstream next sent a byte of its body, and until the upstream answered it held one of the caller's in-flight slots in the vault | The driver hands the vault's Durable Object a lifeline with each call, a stream it never writes, which workerd breaks when the gateway's request ends (`VaultDoCredentialStore`, `src/routes/vault-do-credential-store.ts`), and the object aborts its request to the upstream when the lifeline breaks (`lifelineSignal`, `src/vault-store.ts`). A call stopped before the upstream answers is `stopped`: the vault logs it and frees the caller's slot at once. One stopped while its answer is read stops the body. The vault's route keeps nothing under `waitUntil`, which would hold the lifeline until that work ended. credential-isolation/v1 says nothing of a receipt for such a call, so the vault's log is its record (ADR-0082, open). | `lint/test/workerd-caller-departure.test.mjs`, `test/vault-caller-departure.test.ts`, `test/routes/vault-do-credential-store.test.ts` ("VaultDoCredentialStore.forward — the call's lifeline") |
 | W.15 | **OPEN** — A 2xx answer the vault route gives a call a lease admitted carries its receipt | audit: every other route that admits a request by a lease signs its 2xx answers (L.21), and the vault's carry no `Interlace-Receipt`, so a peer that holds the gateway to RECEIPTS.md §2.6 treats each as failed | The route streams the upstream's answer back as it arrives (credential-isolation/v1, `proxy-envelope.md`), and a receipt over the body (RECEIPTS.md §2.1) can be written only once the whole body is read; credential-isolation/v1 names the same header as the audit receipt of its own committed fields (`receipt-commitment.md`) and leaves its encoding and signature unspecified. The vault's audit sink records each call (`ProxyCallReceipt`). Which receipt the header carries waits on the capability (ADR-0007, amended 2026-12-23; `cloister-ca2582`). | "known gap — Interlace-Receipt" (`test/routes/vault-proxy-reserved-headers.test.ts`) |
+
+### R. A run's certificates (ADR-0042, amended 2026-12-23)
+
+| ID | Invariant | Test |
+|---|---|---|
+| R.1 | A run's authority holds its master to itself: Web Crypto makes it with a private key it cannot export, and what the authority exposes is the master's public key, the fingerprint and epoch its certificates claim, their lifetime, and `issue` | `cli/test/harness/dev-authority.test.mjs` |
+| R.2 | Each certificate a run issues names a key pair made for it, has a serial of its own, and is valid from the second it is issued for the gateway's declared maximum, `[gateway.policy].maxCertLifetimeSeconds`, and no longer | `cli/test/harness/dev-authority.test.mjs` |
+| R.3 | The gateway's verifier reads a run's certificate with the claims it was issued with, its window read back exactly whether its times are written as UTCTime (before 2050) or GeneralizedTime (from 2050), and refuses it under another master | `test/wire/run-certificate.test.ts` |
+| R.4 | A request signed with a certificate a run's authority issued passes the gateway's lease pipeline in dev mode, whole | `test/routes/vault-proxy-dev-mode.test.ts` |
+| R.5 | The shim signs only with a certificate valid now and for `MAX_CLOCK_SKEW_MS` after, read to the second as the gateway reads its clock, and asks for the next one when it holds none such | `lint/test/harness-shim-cert-source.test.mjs` |
+| R.6 | The shim refuses an identity that is not three texts of their forms, a certificate that is not X.509 or names another key, and a seed that is not that key's, and its refusal repeats nothing it was given | `lint/test/harness-shim-cert-source.test.mjs` |
+| R.7 | A shim a run started asks that run alone, over its channel, refuses a certificate program as well, and ends when the channel closes | `lint/test/harness-shim-lifeline.test.mjs`, `lint/test/harness-shim-cert-source.test.mjs` |
+| R.8 | A declared maximum of `MAX_CLOCK_SKEW_MS` or less refuses a run, and its dry run, before anything is made | `cli/test/harness/describe-run.test.mjs` |
 
 ## 12. Doubt-but-not-disproval check
 
@@ -2305,15 +2345,18 @@ seam).
 | `devCaBundle` | Static CA bundle from `DEV_CA_MASTER` instead of the notme fetch; bundle-signature verify skipped | The dev master is provided locally by the operator — there is no fetch to MITM and no signature to forge. `verifyAndUpsertLease` still runs the **full** cert-chain + Ed25519 request-sig + scope + replay against `keys[active]`. | `notmeBundleFetcher` + signature verify |
 | `#maybeDevSeed` (vault DO) | Ingests `DEV_VAULT_SEED` via existing `putCredential` on first `proxyRequest` | **In-boundary** — no external write route is added; the seed never crosses the DO trust boundary; plaintext is AES-GCM-sealed at rest (ADR-0039). Idempotent; failures logged not thrown. | Designed ingestion surface (own ADR) |
 | `applyDevAllowedSubs` | Overlays `DEV_ALLOWED_SUBS` onto the matched service's `defaultAllowedSubs` | Opens the deny-all manifest gate for the **dev identity only**; the per-request lease still binds that identity cryptographically. | Committed manifest `defaultAllowedSubs` |
+| `devAuthority` (amended 2026-12-23) | The run's certificates come from an authority the run makes, not notme's `SigningAuthority` (§4) | The master is made for the run with a private half Web Crypto cannot export, held by the run's process alone, and trusted by that run's gateway alone, through `DEV_CA_MASTER`. Each certificate is valid from its issue for the gateway's declared maximum, and the lease pipeline verifies it in full. §11 group R. | A program the shim runs that asks notme (`HARNESS_SHIM_CERTIFICATE_COMMAND`, `cloister-c3c7b9`) |
 
 **Non-weakening invariant.** This is the same discipline as ADR-0007's rejection
 of `INTERLACE_DEV_BYPASS`: **no per-request bypass exists.** Dev mode changes the
 *source* of the cert, bundle, and credential (local, ephemeral, gitignored) at
 deployment-binding granularity. A dev-mode request that passes exercised the
 real cert-chain + signature + scope + replay pipeline — a dev *pass* is a real
-gate pass, not a skip. Dev key material (master, cert, seed) is regenerated per
-run and never committed; `lint:no-dev-mode` guarantees no committed config can
-turn a production deployment into a dev one.
+gate pass, not a skip. Dev key material is made per run and never committed:
+the run's master is held in its memory and written nowhere, and each
+certificate, with the seed of its key, is made when the shim asks for one and
+reaches the shim alone (amended 2026-12-23). `lint:no-dev-mode` guarantees no
+committed config can turn a production deployment into a dev one.
 
 **The trees a run is served from lie outside the agent's grants (amended
 2026-12-21).** The dev material above is written into the tree `wrangler dev`
@@ -2396,9 +2439,14 @@ and the crate's own tests; `environmentNames` (`cli/lib/harness/environment.mjs`
 `tools/harness-sandbox/test/cloister-harness-binary.test.mjs`, which CI runs
 unprivileged and as root; `test/routes/vault-proxy-dev-mode.test.ts`;
 `cli/lib/dev/wrangler-env-files.mjs` (`cli/test/dev/wrangler-env-files.test.mjs`,
-`cli/test/harness/run-variables.test.mjs`). Open:
-notme-minting `CertSource` (`cloister-c3c7b9`); prod credential-ingestion surface
-(own ADR).
+`cli/test/harness/run-variables.test.mjs`); `devAuthority`
+(`cli/lib/harness/dev-authority.mjs`; `cli/test/harness/dev-authority.test.mjs`,
+`test/wire/run-certificate.test.ts`), `serveCertificates`
+(`cli/lib/harness/launch.mjs`; `cli/test/harness/shim-certificates.test.mjs`) and
+the shim's certificate source (`src/harness-shim/certificate-source.ts`;
+`lint/test/harness-shim-cert-source.test.mjs`,
+`lint/test/harness-shim-lifeline.test.mjs`). Open: a certificate program that
+asks notme (`cloister-c3c7b9`); prod credential-ingestion surface (own ADR).
 
 ## 20. Bundle→vault identity: DPoP-token verify (ADR-0047)
 

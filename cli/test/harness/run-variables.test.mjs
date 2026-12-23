@@ -26,10 +26,13 @@ import { testDirectory } from "../fixtures/run-session.mjs";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const SHIPPED = await loadHarnessConfig(resolve(ROOT, "cluster.toml"));
 
-/** An identity as the minter writes one. */
-const IDENTITY = Object.freeze({
-  certDerB64Url: "cert", masterPubB64Std: "bWFzdGVy", peerFp: "0f1e2d3c", epoch: 7,
-  ephemeralPrivSeedB64Url: "seed", ephemeralPubB64Url: "pub",
+/**
+ * A run's authority as setup makes one (cli/lib/harness/dev-authority.mjs):
+ * the values the gateway is given, and a run's setup issues no certificate.
+ */
+const AUTHORITY = Object.freeze({
+  masterPubB64Std: "bWFzdGVy", peerFp: "0f1e2d3c", epoch: 7, lifetimeSeconds: 300,
+  issue: () => assert.fail("setup issues no certificate"),
 });
 
 /** A key a run is given, as an operator's shell holds one: never a real one. */
@@ -54,7 +57,7 @@ function machine(t) {
     companionWorkers: () => [],
     exists: () => true,
     errLog: () => {},
-    mintIdentity: async () => ({ ...IDENTITY }),
+    devAuthority: async () => ({ ...AUTHORITY }),
   };
   const runs = join(home, ".local/state/cloister/harness-runs");
   const runsLeft = () => (existsSync(runs) ? readdirSync(runs) : []);
@@ -75,37 +78,37 @@ test("a run writes every dev-mode name the gateway reads, and no other", async (
   for (const [target, mode] of [[AUDIT, "audit"], [CUSTODY, "custody"]]) {
     const plan = await resolvePlan(request(target, mode), deps);
     assert.equal(plan.auth.mode, mode);
-    assert.deepEqual(Object.keys(runVariables(plan, IDENTITY)).sort(), read, mode);
+    assert.deepEqual(Object.keys(runVariables(plan, AUTHORITY)).sort(), read, mode);
   }
 });
 
 test("each value is written as the gateway reads it, and one a mode does not use is empty, which the gateway reads as unset", async (t) => {
   const { deps, request } = machine(t);
   const audit = await resolvePlan(request(AUDIT, "audit"), deps);
-  assert.deepEqual(runVariables(audit, IDENTITY), {
+  assert.deepEqual(runVariables(audit, AUTHORITY), {
     CLOISTER_MODE: "dev",
-    DEV_CA_MASTER: IDENTITY.masterPubB64Std,
+    DEV_CA_MASTER: AUTHORITY.masterPubB64Std,
     DEV_CA_EPOCH: "7",
-    DEV_ALLOWED_SUBS: IDENTITY.peerFp,
+    DEV_ALLOWED_SUBS: AUTHORITY.peerFp,
     DEV_PASSTHROUGH_SERVICES: AUDIT.service,
     DEV_VAULT_SEED: "",
   });
   const custody = await resolvePlan(request(CUSTODY, "custody"), deps);
-  const { DEV_VAULT_SEED: seed, ...rest } = runVariables(custody, IDENTITY);
+  const { DEV_VAULT_SEED: seed, ...rest } = runVariables(custody, AUTHORITY);
   assert.deepEqual(rest, {
     CLOISTER_MODE: "dev",
-    DEV_CA_MASTER: IDENTITY.masterPubB64Std,
+    DEV_CA_MASTER: AUTHORITY.masterPubB64Std,
     DEV_CA_EPOCH: "7",
-    DEV_ALLOWED_SUBS: IDENTITY.peerFp,
+    DEV_ALLOWED_SUBS: AUTHORITY.peerFp,
     DEV_PASSTHROUGH_SERVICES: "",
   });
   // The gateway parses the seed as JSON (`#maybeDevSeed`, src/vault-store.ts).
   assert.deepEqual(JSON.parse(seed), {
-    peerFp: IDENTITY.peerFp,
+    peerFp: AUTHORITY.peerFp,
     service: CUSTODY.service,
     upstream: custody.service.upstreamBaseUrl,
     credential: KEY,
-    allowedSubs: [IDENTITY.peerFp],
+    allowedSubs: [AUTHORITY.peerFp],
   });
 });
 
@@ -122,7 +125,7 @@ test("setup writes them in a file of the run's own, 0600 in a 0700 directory ben
   assert.equal(statSync(runs).mode & 0o777, 0o700);
   assert.equal(statSync(plan.runDir).mode & 0o777, 0o700);
   assert.equal(statSync(artifacts.variablesPath).mode & 0o777, 0o600);
-  assert.equal(readFileSync(artifacts.variablesPath, "utf8"), envFileText(runVariables(plan, IDENTITY)));
+  assert.equal(readFileSync(artifacts.variablesPath, "utf8"), envFileText(runVariables(plan, AUTHORITY)));
   assert.deepEqual(readdirSync(plan.runDir), [GATEWAY_VARIABLES]);
   assert.deepEqual(readdirSync(root), [], "nothing is written in the checkout");
 });
@@ -133,7 +136,7 @@ test("a value the file cannot carry is refused when the run is planned, before a
   // control character, but no quote.
   const key = "fixture-quote-'-and-`";
   await assert.rejects(
-    resolvePlan(request(CUSTODY, "custody", key), { ...deps, mintIdentity: () => assert.fail("a plan mints nothing") }),
+    resolvePlan(request(CUSTODY, "custody", key), { ...deps, devAuthority: () => assert.fail("a plan makes no authority") }),
     (error) => error instanceof LaunchUsageError &&
       error.message.startsWith("the run cannot write what it gives the gateway: DEV_VAULT_SEED holds both") &&
       !error.message.includes("fixture-quote"),
@@ -144,7 +147,7 @@ test("a value the file cannot carry is refused when the run is planned, before a
 test("a .dev.vars in the checkout refuses a run before anything is minted, naming the file and nothing in it", async (t) => {
   const { root, deps, request, runsLeft } = machine(t);
   writeFileSync(join(root, ".dev.vars"), `FIXTURE_NAME='${KEY}'\n`);
-  const refused = await resolvePlan(request(AUDIT, "audit"), { ...deps, mintIdentity: () => assert.fail("a plan mints nothing") })
+  const refused = await resolvePlan(request(AUDIT, "audit"), { ...deps, devAuthority: () => assert.fail("a plan makes no authority") })
     .then(() => assert.fail("a run beside a .dev.vars was not refused"), (error) => error);
   assert.ok(refused instanceof PreconditionError && !(refused instanceof LaunchUsageError), String(refused));
   assert.equal(refused.exitCode, 1);
@@ -154,11 +157,11 @@ test("a .dev.vars in the checkout refuses a run before anything is minted, namin
   assert.deepEqual(runsLeft(), []);
 });
 
-test("a value the mint gives that the file cannot carry ends the setup, and the run leaves nothing", async (t) => {
+test("a value the authority gives that the file cannot carry ends the setup, and the run leaves nothing", async (t) => {
   const { deps, request, runsLeft } = machine(t);
   const plan = await resolvePlan(request(AUDIT, "audit"), deps);
   await assert.rejects(
-    performSetup(plan, { ...deps, mintIdentity: async () => ({ ...IDENTITY, peerFp: "fp\0" }) }),
+    performSetup(plan, { ...deps, devAuthority: async () => ({ ...AUTHORITY, peerFp: "fp\0" }) }),
     (error) => error instanceof EnvFileError && error.message.startsWith("DEV_ALLOWED_SUBS holds a NUL"),
   );
   assert.deepEqual(runsLeft(), []);

@@ -74,9 +74,10 @@ struct HarnessPolicy {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Commitment {
-    /// DER, base64url no-pad: `mint-dev-cert`'s `certDerB64Url`.
+    /// DER, base64url no-pad: a run certificate's `certDerB64Url`
+    /// (cli/lib/harness/dev-authority.mjs).
     cert_der_b64url: String,
-    /// Ed25519, 32 bytes, base64 standard: `mint-dev-cert`'s `masterPubB64Std`.
+    /// Ed25519, 32 bytes, base64 standard: the run authority's `masterPubB64Std`.
     master_pub_b64std: String,
 }
 

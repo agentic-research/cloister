@@ -57,9 +57,9 @@ base64 = "0.22"
 libc = "0.2"
 
 [dev-dependencies]
-# Mint a real Interlace cert in-process for the §7 accept/tamper tests, exactly
-# as rs/crates/cas/examples/mint-dev-cert.rs does — `mint_test_cert` lives in
-# leyline-sign's intentionally-public `cert_chain::tests_helpers`. Versions match
-# LLO's leyline-sign so the `SigningKey` type unifies across the crate boundary.
+# Mint a real Interlace cert in-process for the §7 accept/tamper tests with
+# `mint_test_cert`, which lives in leyline-sign's intentionally-public
+# `cert_chain::tests_helpers`. Versions match LLO's leyline-sign so the
+# `SigningKey` type unifies across the crate boundary.
 ed25519-dalek = "3"
 rand = "0.8"

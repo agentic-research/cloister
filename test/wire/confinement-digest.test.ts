@@ -8,9 +8,10 @@
 //
 // The canonical JSON is the CLI's `canonicalJson`
 // (cli/lib/harness/confinement-canonical.mjs), cloister's one copy in
-// JavaScript. The confinement lattice compares manifests by it, and the
-// launcher writes a run's manifest with it, so the bytes the dev certificate
-// commits to are this function's. The BLAKE3 is LLO's own, through the wasm
+// JavaScript. The confinement lattice compares manifests by it, and a run's
+// authority hashes the run's manifest as it writes it (`confinementDigest`,
+// cli/lib/harness/dev-authority.mjs), so the bytes each certificate the run
+// issues commits to are this function's. The BLAKE3 is LLO's own, through the wasm
 // bridge (src/wire/cas-hash.ts). cli/test/harness/confinement-canonical.test.mjs
 // compares the same output with each case's canonical text, where a failure
 // shows the difference, and holds the canonical vector to the digest LLO's

@@ -440,13 +440,17 @@ What happens, in order:
    custody, and refuses to start without the key. A run takes only a mode its
    harness declares, so `--audit` on `codex` is refused, and it prints which
    mode it chose.
-2. **Mint an identity.** A throwaway authority, and a certificate for this run,
-   minted with `cargo`. The certificate commits to the digest of the
-   confinement manifest, and the confinement helper checks that digest again
-   before it confines.
+2. **Make the run's authority.** A throwaway authority for this run, held in
+   memory; the run's gateway trusts its key for this run alone. It issues a
+   certificate each time the shim needs one, valid from that second for the
+   gateway's declared maximum (`[gateway.policy].maxCertLifetimeSeconds`, 300
+   seconds unless declared). Each commits to the digest of the confinement
+   manifest, and the confinement helper checks that digest again before it
+   confines.
 3. **Start the gateway and a signer.** `wrangler dev` serves the gateway at
    `127.0.0.1:8787`. A small proxy, the shim, listens at `127.0.0.1:8799` and
-   signs each request with the run's certificate
+   signs each request with the run's certificate, asking the run for the next
+   before the one it holds expires
    ([src/harness-shim](src/harness-shim/README.md)).
 4. **Confine the agent.** The agent runs under
    [nono](https://github.com/always-further/nono): Seatbelt on macOS, Landlock
@@ -568,7 +572,7 @@ locally shows up as not found, unless `inspect --draft --bundle` names it.
 | `lint/` | The checks `task lint` runs |
 | `gen/` | Code generators and build steps |
 | `dev/` | Local launchers, smoke tests, benchmarks, git hooks |
-| `rs/` | Rust that remains: the wasm bridge to ley-line-open's content hashing, the dev certificate minter, the microVM launcher |
+| `rs/` | Rust that remains: the wasm bridge to ley-line-open's content hashing, the microVM launcher |
 | `tools/` | The confinement helper (Rust), a microVM edge probe (Rust), and a Dolt demo (Go) |
 | `recipes/` | Starter clusters for `cloister init` |
 | `docs/` | The architecture, the ADRs, the security model, references |

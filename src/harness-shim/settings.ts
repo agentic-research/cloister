@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// The variables the shim reads its settings from (./index.ts). A run starts
+// its shim with each of them as the run has it and with none of the
+// operator's (`launchSession`, cli/lib/harness/launch.mjs): the shim a run
+// starts serves that run, as the run sets it.
+
+export const SHIM_SETTINGS = {
+  /** Cloister's origin, which the shim forwards each request to. */
+  cloisterBaseUrl: "CLOISTER_BASE_URL",
+  /** The loopback port the shim listens on. */
+  port: "HARNESS_SHIM_PORT",
+  /** Set (to any text) to carry the harness's own Authorization on, in audit mode. */
+  preserveAuth: "HARNESS_SHIM_PRESERVE_AUTH",
+  /** The program the shim asks for each certificate, when no run started it. */
+  certificateCommand: "HARNESS_SHIM_CERTIFICATE_COMMAND",
+} as const;

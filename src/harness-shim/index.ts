@@ -17,24 +17,32 @@
 // that `engines.node` in package.json admits, which strips its types. Config
 // comes from env; see README.md.
 //
-// v1 cert source is a loaded dev cert (env); live notme minting is a `CertSource`
-// that may now be async (cloister-f2338f). v1 holds the ephemeral key in-process;
-// the ADR-0019 sign-only-helper hardening (never hold the raw key) is the
-// documented next step.
+// Each certificate it signs with is one it asked for when it needed it, from
+// the run that started it or from a program the operator names
+// (./certificate-source.ts), and lives no longer than the gateway's declared
+// maximum. The shim holds the ephemeral key in-process; the ADR-0019
+// sign-only-helper hardening (never hold the raw key) is the documented next
+// step.
 
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { isAbsolute } from "node:path";
 import { Readable } from "node:stream";
-import { signLeaseHeaders, type EphemeralIdentity } from "./lease-signer.ts";
-import { canonicalBase64UrlBytes } from "../wire/base64.ts";
 import { tcpPortValue } from "../wire/decimal.ts";
+import {
+  channelAsk,
+  commandAsk,
+  renewingSource,
+  type CertSource,
+  type RunChannel,
+} from "./certificate-source.ts";
+import { signLeaseHeaders, type EphemeralIdentity } from "./lease-signer.ts";
+import { SHIM_SETTINGS } from "./settings.ts";
 
 interface ShimConfig {
   /** Local listen port. */
   port: number;
   /** Cloister origin, e.g. "https://cloister.example". No trailing slash. */
   cloisterBaseUrl: string;
-  /** Where the ephemeral lease identity comes from. */
-  identity: EphemeralIdentity;
   /**
    * Audit mode (ADR-0040 amendment). When true, the caller's own
    * `Authorization` header is **preserved** (not stripped) so an
@@ -45,35 +53,7 @@ interface ShimConfig {
   preserveAuth: boolean;
 }
 
-/**
- * A `CertSource` yields the current ephemeral identity. v1 ships `envCertSource`
- * (a dev cert loaded from env); the deployable follow-up is a notme-minting
- * source that refreshes a short-lived cert before it expires.
- *
- * MAY return a promise, and that is the whole reason this type changed
- * (cloister-f2338f). It used to be `() => EphemeralIdentity`, under a comment
- * promising the notme source was a drop-in at the "same interface" — which was
- * false in the one way that mattered: notme mints over the network, so any real
- * source is async, and the signature made the documented next step
- * unimplementable. A sync source still satisfies this, so `envCertSource` is
- * unchanged.
- */
-export type CertSource = () => EphemeralIdentity | Promise<EphemeralIdentity>;
-
-/** Load a dev cert + ephemeral keypair from env (base64url, as on the wire). */
-export function envCertSource(getEnv: (k: string) => string | undefined): EphemeralIdentity {
-  const certB64     = required(getEnv, "HARNESS_SHIM_CERT_B64");
-  const privSeedB64 = required(getEnv, "HARNESS_SHIM_PRIV_SEED_B64");
-  const pubKeyB64   = required(getEnv, "HARNESS_SHIM_PUBKEY_B64");
-  // The shim sends the certificate as written, and the gateway reads it only
-  // as the one base64url text of its bytes (`parseAuthHeaders`), so a text
-  // written any other way is refused here, once, rather than on every call.
-  const cert = canonicalBase64UrlBytes(certB64);
-  if (cert === null || cert.length === 0) {
-    throw new Error("harness-shim: HARNESS_SHIM_CERT_B64 is not a certificate's DER in base64url without padding");
-  }
-  return { certB64, privSeedB64, pubKeyB64 };
-}
+export type { CertSource, RunChannel };
 
 function required(getEnv: (k: string) => string | undefined, key: string): string {
   const v = getEnv(key);
@@ -162,9 +142,9 @@ export function createShimServer(cfg: ShimConfig, source: CertSource) {
   return createServer((req, res) => {
     // `source()` is now INSIDE the promise chain. It used to be evaluated as an
     // argument, so a source that threw synchronously escaped this `.catch` and
-    // took down the request with no 502 and no diagnostic — latent while the only
-    // source read three env vars at startup, load-bearing the moment one mints
-    // over the network and can fail per call.
+    // took down the request with no 502 and no diagnostic. Every source asks
+    // for its certificates when a request needs one (./certificate-source.ts),
+    // so any call may fail.
     (async () => handleRequest(cfg, await source(), req, res))().catch((err) => {
       // Shim-side failure (cert mint, signing, config, upstream dial): 502,
       // never leak internals to the harness.
@@ -184,12 +164,12 @@ export function createShimServer(cfg: ShimConfig, source: CertSource) {
  * say.
  */
 function listenPort(getEnv: (k: string) => string | undefined): number {
-  const text = getEnv("HARNESS_SHIM_PORT");
+  const text = getEnv(SHIM_SETTINGS.port);
   if (!text) return 8799;
   const port = tcpPortValue(text);
   if (port === null) {
     throw new Error(
-      "harness-shim: HARNESS_SHIM_PORT is not a TCP port from 1 to 65535 written in decimal digits with no leading zero",
+      `harness-shim: ${SHIM_SETTINGS.port} is not a TCP port from 1 to 65535 written in decimal digits with no leading zero`,
     );
   }
   return port;
@@ -197,18 +177,54 @@ function listenPort(getEnv: (k: string) => string | undefined): number {
 
 function loadConfig(getEnv: (k: string) => string | undefined): ShimConfig {
   const port = listenPort(getEnv);
-  const cloisterBaseUrl = required(getEnv, "CLOISTER_BASE_URL").replace(/\/+$/, "");
-  const preserveAuth = (getEnv("HARNESS_SHIM_PRESERVE_AUTH") ?? "") !== "";
-  return { port, cloisterBaseUrl, identity: envCertSource(getEnv), preserveAuth };
+  const cloisterBaseUrl = required(getEnv, SHIM_SETTINGS.cloisterBaseUrl).replace(/\/+$/, "");
+  const preserveAuth = (getEnv(SHIM_SETTINGS.preserveAuth) ?? "") !== "";
+  return { port, cloisterBaseUrl, preserveAuth };
 }
 
 /**
- * Starts the shim with the configuration `getEnv` gives it. `main.ts` calls it
- * with the process's environment; importing this module starts nothing.
+ * Where the shim's certificates come from (./certificate-source.ts): the run
+ * that started it, when Node gave the shim an IPC channel to that run, or the
+ * program `HARNESS_SHIM_CERTIFICATE_COMMAND` names, by its absolute path, so
+ * the program that runs is the one named. A shim has one source, so it
+ * refuses to start with both, or with neither.
  */
-export function startShim(getEnv: (k: string) => string | undefined) {
+export function certificateSource(
+  getEnv: (k: string) => string | undefined,
+  channel: RunChannel | null,
+): CertSource {
+  const command = getEnv(SHIM_SETTINGS.certificateCommand) ?? "";
+  if (channel !== null) {
+    if (command !== "") {
+      throw new Error(
+        `harness-shim: ${SHIM_SETTINGS.certificateCommand} names a certificate source, ` +
+        "and the run that started the shim is another: a shim has one",
+      );
+    }
+    // eslint-disable-next-line no-console -- operator-facing diagnostic
+    return renewingSource(channelAsk(channel, (line) => console.error(line)));
+  }
+  if (command === "") {
+    throw new Error(
+      "harness-shim: no certificate source: `cloister run` starts the shim with one, " +
+      `or ${SHIM_SETTINGS.certificateCommand} names a program that prints the shim's identity`,
+    );
+  }
+  if (!isAbsolute(command)) {
+    throw new Error(`harness-shim: ${SHIM_SETTINGS.certificateCommand} is not an absolute path`);
+  }
+  return renewingSource(commandAsk(command));
+}
+
+/**
+ * Starts the shim with the configuration `getEnv` gives it, and the channel
+ * to the run that started it, if one did. `main.ts` calls it with the
+ * process's environment and channel; importing this module starts nothing.
+ */
+export function startShim(getEnv: (k: string) => string | undefined, channel: RunChannel | null) {
   const cfg = loadConfig(getEnv);
-  return createShimServer(cfg, () => cfg.identity).listen(cfg.port, "127.0.0.1", () => {
+  const source = certificateSource(getEnv, channel);
+  return createShimServer(cfg, source).listen(cfg.port, "127.0.0.1", () => {
     // eslint-disable-next-line no-console -- operator-facing startup line
     console.log(`harness-shim listening on http://127.0.0.1:${cfg.port} → ${cfg.cloisterBaseUrl}`);
   });

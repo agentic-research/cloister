@@ -10,12 +10,14 @@
 // no anchor). This proves the dev seams relax only the trust-anchor SOURCE,
 // never per-request verification.
 //
-// Uses the committed fixture cert as the stand-in "dev identity" (the rust
-// `mint-dev-cert` produces the same shape at runtime); DEV_CA_MASTER is the
-// fixture master, so the static bundle verifies the fixture cert's chain.
+// The identity is one a run's authority issued (cli/lib/harness/dev-authority.mjs,
+// the one `cloister run` makes), and DEV_CA_MASTER and DEV_CA_EPOCH are what a
+// run gives its gateway for it (`runVariables`, cli/lib/harness/launch.mjs), so
+// the gateway's real pipeline is shown to admit the certificate a run issues.
 
 import { env } from "cloudflare:test";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { RUN_EPOCH, devAuthority, type DevAuthority } from "../../cli/lib/harness/dev-authority.mjs";
 import {
   DEFAULT_BUNDLE_ID_NAME,
   VaultProxyRoute,
@@ -35,31 +37,33 @@ import { hexEncode } from "../../src/wire/hex.ts";
 import type { Env } from "../../src/types.ts";
 import { answer, refusal } from "../helpers/vault-outcome.ts";
 import { signLeaseHeaders, type EphemeralIdentity } from "../../src/harness-shim/lease-signer.ts";
-import {
-  CERT_ADMIN_B64,
-  EPHEMERAL_PRIV_SEED_B64,
-  EPHEMERAL_PUBKEY_B64,
-  MASTER_PUBKEY_B64_STD,
-} from "../wire/fixtures/cert-chain.ts";
 
-const DEV_IDENTITY: EphemeralIdentity = {
-  certB64:     CERT_ADMIN_B64,
-  privSeedB64: EPHEMERAL_PRIV_SEED_B64,
-  pubKeyB64:   EPHEMERAL_PUBKEY_B64,
-};
-const DEV_PEER_FP = "sha256:abc123def456"; // the fixture admin cert's peer_fp
+/** A run's authority, and the identity of a certificate it issued: made once, before the tests. */
+let run: { authority: DevAuthority; identity: EphemeralIdentity };
+beforeAll(async () => {
+  const authority = await devAuthority({ lifetimeSeconds: 300, confinementDigest: null });
+  const issued = await authority.issue();
+  run = {
+    authority,
+    identity: {
+      certB64:     issued.certDerB64Url,
+      privSeedB64: issued.ephemeralPrivSeedB64Url,
+      pubKeyB64:   issued.ephemeralPubB64Url,
+    },
+  };
+});
 const CLOISTER_URL = "https://cloister.test/vault/proxy/anthropic/v1/messages";
 const VAULTED_KEY = "sk-ant-dev-secret";
 
-// The fixture cert's validity is 2023→2049 (epoch 7); real Date.now() sits
-// inside it, so the dev verifier's live clock passes the window + skew checks.
+// The certificate is valid from the second it was issued for five minutes,
+// so the dev verifier's live clock passes the window and skew checks.
 function devEnv(overrides: Partial<Env> = {}): Env {
   return {
     ...(env as unknown as Env),
     CLOISTER_MODE:    "dev",
-    DEV_CA_MASTER:    MASTER_PUBKEY_B64_STD,
-    DEV_CA_EPOCH:     "7",
-    DEV_ALLOWED_SUBS: JSON.stringify([DEV_PEER_FP]),
+    DEV_CA_MASTER:    run.authority.masterPubB64Std,
+    DEV_CA_EPOCH:     String(RUN_EPOCH),
+    DEV_ALLOWED_SUBS: JSON.stringify([run.authority.peerFp]),
     // A real local `cloister run --audit` gives the gateway this. Tests must
     // choose custody/passthrough explicitly instead of inheriting operator state.
     DEV_PASSTHROUGH_SERVICES: "",
@@ -86,7 +90,7 @@ function anthropicService(): VaultProxyService {
  */
 async function custodyRoute(bundleIdName: string): Promise<VaultProxyRoute> {
   const vault = env.VAULT_STORE!.get(env.VAULT_STORE!.idFromName(bundleIdName));
-  await vault.putCredential(DEV_PEER_FP, "anthropic", {
+  await vault.putCredential(run.authority.peerFp, "anthropic", {
     upstream: anthropicService().upstreamBaseUrl, credential: VAULTED_KEY, allowedSubs: ["*"],
   });
   return new VaultProxyRoute({
@@ -116,7 +120,7 @@ beforeEach(async () => {
 describe("vault proxy — CLOISTER_MODE=dev (ADR-0042)", () => {
   it("dev-signed request passes the REAL gate via the static dev bundle (no notme); key injected", async () => {
     const body = new TextEncoder().encode(JSON.stringify({ model: "claude-sonnet-5", messages: [] }));
-    const headers = await signLeaseHeaders({ method: "POST", url: CLOISTER_URL, body, identity: DEV_IDENTITY });
+    const headers = await signLeaseHeaders({ method: "POST", url: CLOISTER_URL, body, identity: run.identity });
 
     const req = new Request(CLOISTER_URL, { method: "POST", headers: new Headers(Object.entries(headers)), body });
     const res = await (await custodyRoute("dev-mode-custody")).handle(req, devEnv());
@@ -129,7 +133,7 @@ describe("vault proxy — CLOISTER_MODE=dev (ADR-0042)", () => {
 
   it("dev mode OFF → same request fails closed (ADR-0053 rule 5: 503, safe-closed, no notme, no anchor)", async () => {
     const body = new TextEncoder().encode(JSON.stringify({ model: "claude-sonnet-5", messages: [] }));
-    const headers = await signLeaseHeaders({ method: "POST", url: CLOISTER_URL, body, identity: DEV_IDENTITY });
+    const headers = await signLeaseHeaders({ method: "POST", url: CLOISTER_URL, body, identity: run.identity });
 
     const vault = watchedVault();
     const route = new VaultProxyRoute({
@@ -162,7 +166,7 @@ describe("vault proxy — the body's bytes", () => {
   const PATHS: Array<[name: string, overrides: Partial<Env>, route: (receipts: ReceiptEmitter) => Promise<VaultProxyRoute>]> = [
     ["the vault's Durable Object", {}, async (receipts) => {
       const vault = env.VAULT_STORE!.get(env.VAULT_STORE!.idFromName(DEFAULT_BUNDLE_ID_NAME));
-      await vault.putCredential(DEV_PEER_FP, "anthropic", {
+      await vault.putCredential(run.authority.peerFp, "anthropic", {
         upstream: anthropicService().upstreamBaseUrl, credential: VAULTED_KEY, allowedSubs: ["*"],
       });
       return new VaultProxyRoute({ services, receipts });
@@ -176,7 +180,7 @@ describe("vault proxy — the body's bytes", () => {
     [, overrides, routed]: (typeof PATHS)[number],
     body: () => BodyInit,
   ): Promise<{ request: Request; status: number; receivedHex: string; receipts: ProxyCallReceipt[] }> {
-    const headers = await signLeaseHeaders({ method: "POST", url: CLOISTER_URL, body: BYTES, identity: DEV_IDENTITY });
+    const headers = await signLeaseHeaders({ method: "POST", url: CLOISTER_URL, body: BYTES, identity: run.identity });
     const receipts: ProxyCallReceipt[] = [];
     const route = await routed({ emit: (r) => { receipts.push(r); } });
     const request = new Request(CLOISTER_URL, {
@@ -217,14 +221,14 @@ describe("dev-mode seams are pure + gated (ADR-0042)", () => {
     expect(devCaBundle(devEnv({ CLOISTER_MODE: "prod" }))).toBeNull();
     expect(devCaBundle({ ...devEnv(), DEV_CA_MASTER: "" } as Env)).toBeNull();
     const b = devCaBundle(devEnv());
-    expect(b?.keys.active).toBe(MASTER_PUBKEY_B64_STD);
-    expect(b?.epoch).toBe(7);
+    expect(b?.keys.active).toBe(run.authority.masterPubB64Std);
+    expect(b?.epoch).toBe(RUN_EPOCH);
   });
 
   it("applyDevAllowedSubs: overlays in dev, untouched otherwise", () => {
     const cfg = anthropicService();
     expect(applyDevAllowedSubs(cfg, devEnv({ CLOISTER_MODE: "prod" }))?.defaultAllowedSubs).toEqual([]);
-    expect(applyDevAllowedSubs(cfg, devEnv())?.defaultAllowedSubs).toEqual([DEV_PEER_FP]);
+    expect(applyDevAllowedSubs(cfg, devEnv())?.defaultAllowedSubs).toEqual([run.authority.peerFp]);
     // comma-separated form also accepted
     expect(applyDevAllowedSubs(cfg, devEnv({ DEV_ALLOWED_SUBS: "a,b" }))?.defaultAllowedSubs).toEqual(["a", "b"]);
   });
@@ -240,7 +244,7 @@ describe("dev-mode seams are pure + gated (ADR-0042)", () => {
 describe("vault proxy — audit passthrough (ADR-0040 amendment)", () => {
   it("forwards the harness's own auth + anthropic-beta, injects nothing, needs no credential, hides the lease", async () => {
     const body = new TextEncoder().encode(JSON.stringify({ model: "claude-sonnet-5", messages: [] }));
-    const headers = await signLeaseHeaders({ method: "POST", url: CLOISTER_URL, body, identity: DEV_IDENTITY });
+    const headers = await signLeaseHeaders({ method: "POST", url: CLOISTER_URL, body, identity: run.identity });
     const HARNESS_OAUTH = "Bearer max-oauth-token-xyz";
 
     let seen: Record<string, string | null> = {};
@@ -293,7 +297,7 @@ describe("vault proxy — audit passthrough (ADR-0040 amendment)", () => {
     for (const [sent, expected] of cases) {
       const url = `https://cloister.test/vault/proxy/anthropic${sent}`;
       const body = new TextEncoder().encode(JSON.stringify({ model: "claude-sonnet-5", messages: [] }));
-      const headers = await signLeaseHeaders({ method: "POST", url, body, identity: DEV_IDENTITY });
+      const headers = await signLeaseHeaders({ method: "POST", url, body, identity: run.identity });
 
       const requested: string[] = [];
       const upstream: UpstreamFetcher = {
@@ -338,7 +342,7 @@ describe("vault proxy — audit passthrough (ADR-0040 amendment)", () => {
       // The URL the server observes is the one a URL parser writes, and it is
       // what the lease signs.
       const observed = new Request(url).url;
-      const headers = await signLeaseHeaders({ method: "GET", url: observed, body: new Uint8Array(0), identity: DEV_IDENTITY });
+      const headers = await signLeaseHeaders({ method: "GET", url: observed, body: new Uint8Array(0), identity: run.identity });
 
       const requested: string[] = [];
       const upstream: UpstreamFetcher = {
