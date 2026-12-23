@@ -355,16 +355,19 @@ function keepImageRows(previous, doc, declared) {
 }
 
 /**
- * Write a regenerated lock document, in this cloister's format: carry what
- * the previous lock records (`carryRootfsFromPreviousLock`), read the text
- * back as every command will (`readLockText`), then write atomically. A row
- * the lock would hold that no command reads, which a carried row can be, is
- * refused by name, and the previous lock is left as it is.
+ * The text of a regenerated lock document, in this cloister's format, as it
+ * would replace the lock at `lockfilePath`: what the previous lock records
+ * carried into `doc` (`carryRootfsFromPreviousLock`), and the text read back
+ * as every command will read it (`readLockText`). A row the lock would hold
+ * that no command reads, which a carried row can be, is refused by name.
+ * Nothing is written: a writer with another file to write checks both before
+ * it writes either (`cloister add`).
  *
  * @param {object} cluster the cluster.toml the lock is written for, as the
  *   parser reads it (`parseTomlToCluster`)
+ * @returns {string}
  */
-export function writeLockfile(lockfilePath, doc, cluster) {
+export function regeneratedLockText(lockfilePath, doc, cluster) {
   carryRootfsFromPreviousLock(lockfilePath, doc, cluster);
   const text = lockText(doc);
   try {
@@ -372,5 +375,16 @@ export function writeLockfile(lockfilePath, doc, cluster) {
   } catch (error) {
     throw new Error(`${error.message}\n${lockfilePath} is left as it was.`, { cause: error });
   }
-  writeGeneratedFile(lockfilePath, text);
+  return text;
+}
+
+/**
+ * Write a regenerated lock document (`regeneratedLockText`) atomically. A
+ * lock that is refused leaves the previous one as it is.
+ *
+ * @param {object} cluster the cluster.toml the lock is written for, as the
+ *   parser reads it (`parseTomlToCluster`)
+ */
+export function writeLockfile(lockfilePath, doc, cluster) {
+  writeGeneratedFile(lockfilePath, regeneratedLockText(lockfilePath, doc, cluster));
 }

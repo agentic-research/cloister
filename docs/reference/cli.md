@@ -161,7 +161,7 @@ Scaffold a cluster recipe
 cloister add <ref> [--name <name>] [--version <ver>] [--provides <cap>]... [--requires <cap>]...
 ```
 
-Adds the input to cluster.toml, written as `cloister cluster generate` writes it, and refuses a file the cluster.toml parser refuses before writing it. Then resolves every input as `cloister cluster resolve` does: records each content digest in cluster.lock.toml, and derives the backend declarations from each tool's own server.json. Each operator image keeps the pin the lock records. Refuses rather than guesses when an input declares no transport.
+Adds the input to cluster.toml, written as `cloister cluster generate` writes it, and resolves every input the file then declares as `cloister cluster resolve` does: records each content digest in cluster.lock.toml, and derives the backend declarations from each tool's own server.json. Each operator image keeps the pin the lock records. Writes cluster.toml and the lock only when every input resolves. A ref its grammar refuses, and a file the cluster.toml parser refuses, are refused before anything is fetched. Refuses rather than guesses when an input declares no transport.
 
 | Argument | | |
 |---|---|---|
@@ -169,7 +169,7 @@ Adds the input to cluster.toml, written as `cloister cluster generate` writes it
 
 | Flag | | |
 |---|---|---|
-| `--name <name>` |  | input name (default: derived from the ref's basename) |
+| `--name <name>` |  | input name (default, for a github ref to a repository's root server.json: the repository's name; otherwise required) |
 | `--version <ver>` |  | the version to record for the input, as a semver range or an exact version; it is recorded, not checked |
 | `--provides <cap>` | repeatable | a capability this input provides, in the lane-3 shape cloister/<name>/v<n> (ADR-0028) |
 | `--requires <cap>` | repeatable | a capability this input requires, in the same shape |
