@@ -29,6 +29,7 @@
 import { checkAccess } from "../../vault/src/vault.ts";
 import { buildDenialAuditEntry } from "../../vault/src/handler.ts";
 import { gateAndVerify, ERR_CA_UNAVAILABLE, type VerifiedLease } from "./lease-middleware.ts";
+import { scopeOf, type Scope } from "./lease-scope.ts";
 import { preAuthBurstLimit } from "./pre-auth-budget.ts";
 import type { EdgeRoute } from "../router.ts";
 import type { Env } from "../types.ts";
@@ -470,6 +471,17 @@ export function applyDevPassthrough(
 }
 
 /**
+ * What a call through the proxy needs of a lease (interlace-spec 0.2.0-draft
+ * SCOPES.md §4; ADR-0047's vocabulary): `vault:proxy:<service>`, for the
+ * service its path names. A path that names no service names every one,
+ * which only a lease with `vault:proxy:*` covers; the route then answers it
+ * as a path it does not serve.
+ */
+export function vaultProxyNeed(parsed: { readonly service: string } | null): Scope {
+  return scopeOf("vault", ["proxy", parsed?.service]);
+}
+
+/**
  * Production lease verifier — wraps the full `verifyAndUpsertLease`
  * pipeline, through `gateAndVerify`.
  */
@@ -480,7 +492,7 @@ const defaultLeaseVerifier: LeaseVerifier = async (request, body, env, parsed) =
   // deploy with an empty anchor fails closed (CA-unavailable → 503).
   const nowMs = Date.now();
   const verdict = await gateAndVerify(env, nowMs, {
-    req: request, body, method: "vaultProxy", params: parsed ?? {},
+    req: request, body, method: "vaultProxy", need: vaultProxyNeed(parsed),
   }, { denyWhenOff: true });
   if (verdict.kind !== "pass") {
     // reject (auth failure / CA-unavailable) — or, with denyWhenOff, a dev-off

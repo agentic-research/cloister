@@ -56,6 +56,7 @@ import {
   leaseErrorResponse,
   type VerifiedLease,
 } from "./lease-middleware.ts";
+import { LEASE_ALONE, scopeOf, type LeaseNeed } from "./lease-scope.ts";
 import {
   attachReceipt,
   buildEmissionContext,
@@ -118,11 +119,59 @@ const PROTOCOL_VERSION_HEADER = "mcp-protocol-version";
 // with the spec's HeaderMismatchError (`HEADER_MISMATCH`, -32020, read from
 // MCP's schema) BEFORE the lease gate does any work. The seam
 // this closes: a request ROUTED as one method but SCOPE-CHECKED as another
-// (deriveRequestScope reads the body). Absence is tolerated — the headers are
+// (`requestNeed` reads the body). Absence is tolerated — the headers are
 // a client obligation, and rejecting their absence buys no trust because the
 // body is what's signed either way.
 const MCP_METHOD_HEADER = "mcp-method";
 const MCP_NAME_HEADER   = "mcp-name";
+
+// ── What a request needs of a lease (interlace-spec 0.2.0-draft SCOPES.md §4) ──
+
+/** The methods the edge serves, on either revision: `dispatch` answers each, and no other. */
+type ServedMethod = "initialize" | "ping" | "server/discover" | "tools/list" | "tools/call";
+
+/**
+ * What each method the edge serves needs of a lease (SCOPES.md §4). A method
+ * that acts on something a scope names needs that scope: `tools/call` calls
+ * the tool its params name, for the repository its arguments name. Every
+ * other method the edge serves acts on nothing a scope names, so a valid
+ * lease is enough. `dispatch` answers the methods this table keys and no
+ * other, and a method it answers that the table does not key fails to
+ * compile there, so a method the edge comes to serve states its need here.
+ */
+const METHOD_NEEDS: { readonly [M in ServedMethod]: (params: unknown) => LeaseNeed } = {
+  "initialize":      () => LEASE_ALONE,
+  "ping":            () => LEASE_ALONE,
+  "server/discover": () => LEASE_ALONE,
+  "tools/list":      () => LEASE_ALONE,
+  "tools/call":      toolCallNeed,
+};
+
+/** Whether the edge serves `method`, on either revision. */
+function isServedMethod(method: string): method is ServedMethod {
+  return Object.hasOwn(METHOD_NEEDS, method);
+}
+
+/**
+ * What a request needs of a lease (SCOPES.md §4): its method's need, for a
+ * method the edge serves, and a valid lease alone for any other, which the
+ * edge answers not found, acting on nothing.
+ */
+export function requestNeed(method: string, params: unknown): LeaseNeed {
+  return isServedMethod(method) ? METHOD_NEEDS[method](params) : LEASE_ALONE;
+}
+
+/**
+ * What a `tools/call` needs (SCOPES.md §4): `tool:<name>:<repository>`, for
+ * the tool its params name and the repository its arguments' `repo` names. A
+ * call that names either by no text names every value at that place: its
+ * component is "*", which only a scope with "*" there covers.
+ */
+function toolCallNeed(params: unknown): LeaseNeed {
+  const name = isRecord(params) ? params.name : undefined;
+  const args = isRecord(params) ? params.arguments : undefined;
+  return scopeOf("tool", [name, isRecord(args) ? args.repo : undefined]);
+}
 
 /**
  * The `id` an answer carries. A request whose own the edge cannot read (a
@@ -340,7 +389,7 @@ export class McpEdgeRoute implements EdgeRoute {
     // ── What the message is (ADR-0015, amended 2026-12-23) ───────────────
     //
     // Read BEFORE the lease gate: a message the edge cannot answer, or whose
-    // routing headers lie about its body, must not cause any gate work, scope
+    // routing headers lie about its body, must not cause any gate work, need
     // derivation, or counter writes (threat model §13.11). It is read as the
     // client's revision has it: the sessionless one by MCP's schema, every
     // method it defines by its definition whether the gateway serves it or
@@ -378,7 +427,12 @@ export class McpEdgeRoute implements EdgeRoute {
     // the gate is off (explicit dev opt-out) the request passes through with no
     // lease; a reject (auth failure, or prod fail-closed on an empty anchor)
     // returns here; a pass threads the verified lease into dispatch.
-    const verdict = await gateAndVerify(env, nowMs, { req: request, body, method, params });
+    //
+    // What the request needs of a lease is the method's (`requestNeed`). A
+    // notification needs a valid lease alone: it is never dispatched, so it
+    // calls nothing, whatever its method (SCOPES.md §4).
+    const need = message.kind === "notification" ? LEASE_ALONE : requestNeed(method, params);
+    const verdict = await gateAndVerify(env, nowMs, { req: request, body, method, need });
     if (verdict.kind === "reject") {
       return withCors(leaseErrorResponse(answerId(messageId(message), sessionless), verdict.code, verdict.message), allowOrigin);
     }
@@ -542,7 +596,9 @@ export class McpEdgeRoute implements EdgeRoute {
     sessionless: boolean,
   ): Promise<JsonRpcResponse> {
     const peerFp = lease?.peerFp ?? ANONYMOUS_PEER;
-    switch (req.method) {
+    const method = req.method;
+    if (!isServedMethod(method)) return errResponse(req.id, METHOD_NOT_FOUND, `method not found: ${method}`);
+    switch (method) {
       case "initialize":
         // Per SEP-2575 sessionless clients MUST NOT call `initialize`.
         // Return -32601 to a sessionless caller; legacy clients get the
@@ -642,7 +698,8 @@ export class McpEdgeRoute implements EdgeRoute {
         }
         return okResponse(req.id, {});
       default:
-        return errResponse(req.id, METHOD_NOT_FOUND, `method not found: ${req.method}`);
+        // Each method `METHOD_NEEDS` keys is a case above.
+        return method satisfies never;
     }
   }
 

@@ -383,6 +383,12 @@ ley-line + signet are out-of-band; no sequencing pressure.
 3. **Lease scope grammar.** `tenant:<id>:*` is the shape proposed
    above. Confirm `:` separator is OK against notme's existing scope
    vocabulary; align with ADR-0028 capability identifier scheme.
+   Since 2026-12-23 the grammar is interlace-spec 0.2.0-draft
+   SCOPES.md (ADR-0007, amended 2026-12-23): `:` separates a scope's
+   components, and a value writes its own `:` as `%3A`. A tenant is a
+   kind, or a component of one, that a revision of SCOPES.md names with
+   its arity (§2, §10); until one does, `tenant:<id>:*` reads as no
+   scope and grants nothing.
 4. **mache + per-tenant LLO sequencing.** Can mache ship per-tenant
    BEFORE LLO does (with shared-cluster LLO)? Or does cross-tenant
    LLO visibility break mache's per-tenant scope?

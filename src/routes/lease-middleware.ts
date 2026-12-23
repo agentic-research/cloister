@@ -11,13 +11,18 @@
 //                            falling back to prev key during a rotation
 //                            window per the CA bundle).
 //   3. Claims required     — Interlace certs MUST carry epoch + peer_fp +
-//                            scope; Phase 1 fails closed if any is missing.
+//                            scope, and the scope MUST be one the scope
+//                            grammar reads (`readScope`, lease-scope.ts);
+//                            a cert that fails either is refused.
 //   4. Epoch check         — `cert.epoch` ∈ {bundle.epoch, bundle.epoch-1
 //                            during rotation}; older = revoked.
 //   5. Validity window     — server clock ∈ [not_before, not_after].
 //   6. Request signature   — Ed25519(claims.ephemeral_pubkey, sig,
 //                            canonical-bytes(method,url,ts,nonce,body)).
-//   7. Scope check         — cert.scope ⊇ requested-tool scope.
+//   7. Need                — what the route says the request needs: a
+//                            valid lease alone, or a scope the cert's scope
+//                            covers (`meets`; interlace-spec 0.2.0-draft
+//                            SCOPES.md).
 //   8. Replay + chain      — TrustStore.verifyLeaseAndAdvanceChain
 //                            (cloister-ee51b8): single RPC, atomic
 //                            seen_nonces INSERT-OR-FAIL + lease counter
@@ -38,6 +43,7 @@ import { base64Decode, base64UrlEncode, canonicalBase64UrlBytes } from "../wire/
 import { canonicalDecimalValue } from "../wire/decimal.ts";
 import { hexEncode } from "../wire/hex.ts";
 import { trustStoreStub } from "../trust-store.ts";
+import { meets, needText, readScope, type LeaseNeed } from "./lease-scope.ts";
 
 // ── Error codes ──────────────────────────────────────────────────────────
 //
@@ -220,64 +226,6 @@ export function canonicalRequestBytes(
   return bytes;
 }
 
-// ── Scope grammar + glob match ───────────────────────────────────────────
-
-/**
- * Derive the scope string for a JSON-RPC tools/call. Per ADR-0007:
- *
- *   tools/list                          → "tools:list"
- *   tools/call name=X (no args)         → "X:*"
- *   tools/call name=X args.repo=R       → "X:R"
- *
- * The grammar is intentionally simple. Per-tool scope refinement (e.g.
- * mache_search needing finer granularity) lives in the tool's own
- * implementation, not in the scope grammar.
- */
-export function deriveRequestScope(method: string, params: unknown): string {
-  if (method === "tools/list") return "tools:list";
-  // SEP-2575's discovery method (cloister-dabbe1). An explicit entry so a
-  // standard cert profile can grant it — the `unknown:` fallthrough is
-  // grantable only to a "*" cert, and server/discover is a spec MUST that
-  // clients are expected to call FIRST. Gate posture stays: it is still
-  // lease-gated (ADR-0016 private registry; threat model §9 anti-enumeration
-  // — the documented deviation from the spec's pre-auth discovery intent).
-  // `subscriptions/listen` has no entry: the gateway does not implement it
-  // (`SERVER_CAPABILITIES`, src/routes/mcp.ts), so its scope is the one of
-  // any method the gateway does not serve.
-  if (method === "server/discover") return "server:discover";
-  if (method !== "tools/call") return `unknown:${method}`;
-
-  const p = params as { name?: string; arguments?: { repo?: string } } | undefined;
-  if (!p?.name) return "tools:call:no_name";
-  const repo = p.arguments?.repo;
-  return repo ? `${p.name}:${repo}` : `${p.name}:*`;
-}
-
-/**
- * Returns true iff the cert's scope grants the requested scope. Glob
- * semantics:
- *
- *   "X:*"  matches ANY "X:something"
- *   "X:R"  matches only "X:R"
- *   "*"    matches anything (admin certs only — should never be
- *          minted in production)
- *
- * No multi-component wildcards (e.g. "X:R/*") in v1; revisit when a
- * use case appears.
- */
-export function scopeAllows(certScope: string, requested: string): boolean {
-  if (certScope === "*") return true;
-  if (certScope === requested) return true;
-
-  // Trailing :* — match prefix before the colon.
-  if (certScope.endsWith(":*")) {
-    const prefix = certScope.slice(0, -1);  // includes the colon
-    return requested.startsWith(prefix);
-  }
-
-  return false;
-}
-
 // ── JSON-RPC error response builders ─────────────────────────────────────
 
 /**
@@ -318,7 +266,7 @@ export async function certFingerprint(certDer: Uint8Array): Promise<string> {
 export interface VerifiedLease {
   /** Peer fingerprint claimed by the cert. */
   peerFp: string;
-  /** Cert's scope claim. */
+  /** Cert's scope claim, as it is written: a scope the grammar reads (`readScope`), in its one spelling. */
   scope:  string;
   /** Cert's epoch (matches CA bundle). */
   epoch:  number;
@@ -419,10 +367,10 @@ async function verifyRequestSignature(
  *   - `body` — the request body's bytes as they arrived, which the
  *     signature covers (already read; rebuilding from req would consume
  *     it again)
- *   - `method`, `params` — the message's, which the requested scope is
- *     derived from (`deriveRequestScope`). The verifier reads no JSON-RPC
- *     `id`: a notification has none, and a route that speaks no JSON-RPC
- *     has none to give
+ *   - `need` — what the request needs of a lease, which the route says
+ *     (interlace-spec 0.2.0-draft SCOPES.md §4): a valid lease alone, or a
+ *     scope the cert's scope must cover. The verifier reads nothing of the
+ *     message: what a route acts on is the route's to say
  *   - `env` — for TrustStore access
  *   - `bundle` — current CA bundle (caller fetches via the cache module
  *     so the cache lifecycle is centralized; we're given the bundle
@@ -432,18 +380,10 @@ async function verifyRequestSignature(
 export async function verifyAndUpsertLease(args: {
   req:    Request;
   body:   Uint8Array;
-  method: string;
-  params: unknown;
+  need:   LeaseNeed;
   env:    Env;
   bundle: CABundle;
   nowMs:  number;
-  /**
-   * Override the scope derived from (method, params) — used by routes
-   * whose scope grammar doesn't fit JSON-RPC (e.g. GET /interlace/peers/{fp}
-   * needs scope `disclosure:<fp>`, which has no JSON-RPC equivalent).
-   * When unset, the orchestrator calls `deriveRequestScope(method, params)`.
-   */
-  requestedScope?: string;
 }): Promise<VerifiedLease | VerifyError> {
   // 1. Header parse.
   const headers = parseAuthHeaders(args.req);
@@ -490,11 +430,20 @@ export async function verifyAndUpsertLease(args: {
   const claims: CertClaims = chain.claims;
 
   // 3. Required Interlace claims. Phase 1 mandates all three; admin /
-  // bootstrap certs that elide them are out of scope.
+  // bootstrap certs that elide them are out of scope. A scope the grammar
+  // does not read grants nothing, so the cert is refused as one that names
+  // none (SCOPES.md §2).
   if (claims.epoch === undefined || claims.peerFp === undefined || claims.scope === undefined) {
     return {
       code: ERR_UNAUTHENTICATED,
       message: "cert missing required Interlace claims (epoch, peer_fp, scope)",
+    };
+  }
+  const certScope = readScope(claims.scope);
+  if (!certScope.ok) {
+    return {
+      code: ERR_UNAUTHENTICATED,
+      message: `cert scope is not a scope: ${certScope.refusal}`,
     };
   }
 
@@ -535,15 +484,13 @@ export async function verifyAndUpsertLease(args: {
     };
   }
 
-  // 7. Scope check. Cert says what the holder may do; request derives
-  // what was actually attempted. scopeAllows enforces glob containment.
-  // Caller may override the derived scope (GET disclosure routes do this
-  // because their scope isn't JSON-RPC-shaped).
-  const requestedScope = args.requestedScope ?? deriveRequestScope(args.method, args.params);
-  if (!scopeAllows(claims.scope, requestedScope)) {
+  // 7. Need. The cert says what its holder may do; the route says what the
+  // request needs: a valid lease alone, or a scope the cert's must cover
+  // (SCOPES.md §3, §4).
+  if (!meets(certScope.scope, args.need)) {
     return {
       code: ERR_SCOPE_DENIED,
-      message: `cert scope '${claims.scope}' does not allow '${requestedScope}'`,
+      message: `cert scope '${claims.scope}' does not cover '${needText(args.need)}'`,
     };
   }
 
@@ -839,11 +786,11 @@ export async function gateAndVerify(
   env:   Env,
   nowMs: number,
   verify: {
-    req:             Request;
-    body:            Uint8Array;
-    method:          string;
-    params:          unknown;
-    requestedScope?: string;
+    req:    Request;
+    body:   Uint8Array;
+    /** What the refusal log names the request by: a JSON-RPC method, or the route's operation. */
+    method: string;
+    need:   LeaseNeed;
   },
   opts: { denyWhenOff?: boolean } = {},
 ): Promise<GateVerdict> {
@@ -864,14 +811,15 @@ export async function gateAndVerify(
     throw err;
   }
 
-  const verdict = await verifyAndUpsertLease({ ...verify, env, bundle, nowMs });
+  const verdict = await verifyAndUpsertLease({ req: verify.req, body: verify.body, need: verify.need, env, bundle, nowMs });
   if ("code" in verdict) return refuse(verdict.code, verdict.message);
   return { kind: "pass", lease: verdict };
 }
 
 /**
  * One structured event per lease refusal (ADR-0085), for the operator: the
- * route, the method, the scope asked for, the JSON-RPC code, and the reason
+ * route, the method, the scope the request needs (null when it needs a valid
+ * lease alone, SCOPES.md §4), the JSON-RPC code, and the reason
  * the verifier gave. The reasons name what was checked (the header's shape,
  * clock skew, the certificate's epoch, validity window and scope, the request
  * signature, a replay); none carries the certificate, signature, nonce,
@@ -881,7 +829,7 @@ export async function gateAndVerify(
  * why notme's bundle was refused, with what a fetch threw as its cause.
  */
 function recordRefusal(
-  verify: { req: Request; method: string; params: unknown; requestedScope?: string },
+  verify: { req: Request; method: string; need: LeaseNeed },
   code: LeaseErrorCode,
   reason: string,
   caught?: { readonly err: unknown },
@@ -894,7 +842,7 @@ function recordRefusal(
     reason,
     route:   new URL(verify.req.url).pathname,
     method:  verify.method,
-    scope:   verify.requestedScope ?? deriveRequestScope(verify.method, verify.params),
+    scope:   needText(verify.need),
     ...caught,
   });
 }

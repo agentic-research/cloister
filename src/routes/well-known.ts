@@ -22,6 +22,7 @@ import { bindingText } from "../core-env.ts";
 import { resolveActorFingerprint } from "./actor-fingerprint.ts";
 import { trustStoreStub } from "../trust-store.ts";
 import { logEvent } from "../obs/log.ts";
+import { scopeOf } from "./lease-scope.ts";
 import type {
   Backend,
   Gateway,
@@ -192,7 +193,7 @@ function backendCapabilities(backend: Backend): CapabilityDoc[] {
   return tools.map((tool) => ({
     name:        tool.name,
     description: tool.description,
-    scopes:      [scopeFor(tool.name, backend.handlesPrefix)],
+    scopes:      [scopeFor(tool.name)],
   }));
 }
 
@@ -207,14 +208,13 @@ function pickTools(backend: Backend): readonly McpToolSpec[] {
 }
 
 /**
- * Map an MCP tool name to its Interlace scope string. Default rule:
- * `<tool-name>:*` — peers must request a scope that ⊇ the tool name when
- * minting an ephemeral cert. Per-tool scope refinement happens at the
- * verifier middleware (ADR-0007), not here — this doc just advertises
- * the coarsest scope that covers the tool.
+ * The scope a lease needs to call a tool for every repository:
+ * `tool:<name>:*` (interlace-spec 0.2.0-draft SCOPES.md §4). A call for one
+ * repository needs `tool:<name>:<repository>`, which this one covers, so
+ * the document names the coarsest scope that covers every call of the tool.
  */
-function scopeFor(toolName: string, _prefix: string): string {
-  return `${toolName}:*`;
+function scopeFor(toolName: string): string {
+  return scopeOf("tool", [toolName, undefined]).text;
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────

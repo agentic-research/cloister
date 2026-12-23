@@ -26,18 +26,21 @@ import { DisclosureRoute } from "../../src/routes/disclosure.ts";
 import { signedMcpRequest } from "../helpers/signed-request.ts";
 import { _resetCache } from "../../src/storage/ca-bundle-cache.ts";
 import { bundleCanonical } from "../../src/storage/bundle-canonical.ts";
-import { MASTER_PUBKEY_B64_STD } from "../wire/fixtures/cert-chain.ts";
+import { testAuthority } from "../helpers/lease-cert.ts";
 import type { Env } from "../../src/types.ts";
 import { blobStoreStub } from "../../src/blob-store.ts";
 import { storedBead } from "../helpers/bead-store.ts";
 import { shippedMcpRoute } from "../helpers/shipped-gateway.ts";
 import { asDigest } from "../../src/storage/types.ts";
 
-// The peer fingerprint embedded in the CERT_FULL_B64 fixture (per the
-// fixture header comment: extension OID 1.3.6.1.4.1.99999.42.1.5 carries
-// "sha256:abc123def456"). That's what the orchestrator pulls from the
+// The peer fingerprint the test's certificate carries (extension OID
+// 1.3.6.1.4.1.99999.42.1.5). That's what the orchestrator pulls from the
 // VerifiedLease and writes to the peer_attestations row.
 const ACTOR_FP_FROM_CERT = "sha256:abc123def456";
+
+// The certificate's scope: the one tool, for the one repository the call
+// names (SCOPES.md §4). The attestation row records it.
+const CERT_SCOPE = "tool:bead_create:/repos/foo";
 
 const HMAC_KEY_B64 = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
 
@@ -52,11 +55,11 @@ async function makeRootKey(): Promise<{ privateKey: CryptoKey; publicKeyB64: str
   return { privateKey: kp.privateKey, publicKeyB64: btoa(bin) };
 }
 
-async function makeBundle(root: CryptoKey) {
+async function makeBundle(root: CryptoKey, masterPubkeyB64Std: string) {
   const base = {
     epoch:    7,
     seqno:    1,
-    keys:     { active: MASTER_PUBKEY_B64_STD },
+    keys:     { active: masterPubkeyB64Std },
     keyId:    "active",
     issuedAt: 1_700_000_050,
   };
@@ -99,7 +102,8 @@ describe("disclosure → attestation smoke (cloister-492c08)", () => {
   it("bead_create writes a chain row visible from GET /interlace/peers/<fp>; content_hash links BlobStore ↔ BeadStore ↔ disclosure", async () => {
     _resetCache();
     const root = await makeRootKey();
-    const bundle = await makeBundle(root.privateKey);
+    const authority = await testAuthority();
+    const bundle = await makeBundle(root.privateKey, authority.masterPubkeyB64Std);
 
     // ── Step 1: POST /mcp tools/call bead_create through the gate. ──
     const mcpRoute = shippedMcpRoute();
@@ -110,6 +114,7 @@ describe("disclosure → attestation smoke (cloister-492c08)", () => {
         title: "smoke-test-bead",
       } },
       tsMs: Date.now(),
+      certB64: await authority.mint({ scope: CERT_SCOPE, peerFp: ACTOR_FP_FROM_CERT }),
     });
     const e = envWith(
       {
@@ -171,7 +176,7 @@ describe("disclosure → attestation smoke (cloister-492c08)", () => {
     const ours = attestations.find(a => a["content_hash"] === expectedDigest);
     expect(ours, `disclosure chain should contain attestation for digest ${expectedDigest}`).toBeDefined();
     expect(ours!["content_type"]).toBe("bead/v1");
-    expect(ours!["scope"]).toBe("bead_create:/repos/foo");
+    expect(ours!["scope"]).toBe(CERT_SCOPE);
 
     // ── Step 3b: hex-decode the content_hash, fetch bytes from BlobStore,
     //            verify they re-hash to the same digest. ──

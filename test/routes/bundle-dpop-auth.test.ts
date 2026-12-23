@@ -8,13 +8,15 @@
 
 import { describe, it, expect, beforeAll } from "vitest";
 import { authenticateBundleRequest, type BundleAuthContext } from "../../src/routes/bundle-auth.ts";
-import { scopeGrants, deriveSubjectFp } from "../../src/routes/bundle-token-verify.ts";
+import { grantedScopes, scopeGrants, deriveSubjectFp } from "../../src/routes/bundle-token-verify.ts";
+import { scopeOf } from "../../src/routes/lease-scope.ts";
 import { generateEd25519, generateP256, rawEd25519Pub, jktOf, mintToken, buildProof } from "./dpop-fixtures.ts";
 
 const SUB = "rosary";
 const AUD = "cloister";
 const ISS = "https://auth.notme.bot";
-const SCOPE = "vault:proxy:anthropic";
+const NEED = scopeOf("vault", ["proxy", "anthropic"]);
+const SCOPE = NEED.text;
 const HTM = "POST";
 const HTU = "https://cloister.example/vault/anthropic";
 
@@ -38,7 +40,7 @@ function baseCtx(over: Partial<BundleAuthContext>): BundleAuthContext {
     resolvedKid: "9408457aefd071cec127c1f985399308", // the fixture mints with kid "9408457aefd071cec127c1f985399308" (dpop-fixtures.ts)
     expectedSub: SUB,
     audience: AUD,
-    requiredScope: SCOPE,
+    requiredScope: NEED,
     issuer: ISS,
     htm: HTM,
     htu: HTU,
@@ -212,7 +214,7 @@ describe("authenticateBundleRequest — real notme format (ES256 proof + EdDSA t
   it("insufficient scope denies", async () => {
     const credentials = await validCredentials();
     const r = await authenticateBundleRequest(
-      baseCtx({ ...credentials, requiredScope: "vault:proxy:openai" }),
+      baseCtx({ ...credentials, requiredScope: scopeOf("vault", ["proxy", "openai"]) }),
     );
     expect(r).toEqual({ ok: false, reason: "scope" });
   });
@@ -353,11 +355,31 @@ describe("authenticateBundleRequest — real notme format (ES256 proof + EdDSA t
 });
 
 describe("policy helpers", () => {
-  it("scopeGrants: exact + :* prefix, nothing wider", () => {
-    expect(scopeGrants("vault:proxy:anthropic", "vault:proxy:anthropic")).toBe(true);
-    expect(scopeGrants("vault:proxy:*", "vault:proxy:anthropic")).toBe(true);
-    expect(scopeGrants("vault:proxy:anthropic", "vault:proxy:openai")).toBe(false);
-    expect(scopeGrants("vault:*", "vault:proxy:anthropic")).toBe(true);
+  it("scopeGrants: a granted scope covers the need by the lease scope grammar, component by component", () => {
+    const openai = scopeOf("vault", ["proxy", "openai"]);
+    expect(scopeGrants("vault:proxy:anthropic", NEED)).toBe(true);
+    expect(scopeGrants("vault:proxy:*", NEED)).toBe(true);
+    expect(scopeGrants("vault:*:*", NEED)).toBe(true);
+    expect(scopeGrants("vault:proxy:anthropic", openai)).toBe(false);
+    expect(scopeGrants("openid vault:proxy:openai", openai)).toBe(true);
+    // A vault scope has two components, so `vault:*` is no scope, and grants nothing;
+    // no prefix of a scope's text is compared (SCOPES.md §3).
+    expect(scopeGrants("vault:*", NEED)).toBe(false);
+    expect(scopeGrants("vault:proxy:anthro*", NEED)).toBe(false);
+    // So `vault:proxy:anthropic:admin`, with three, is no scope either (threat
+    // model §20.4), and `vault:proxy:*` covers every service's need, a name that
+    // holds ":" included, and a need of no other kind.
+    expect(scopeGrants("vault:proxy:anthropic:admin", NEED)).toBe(false);
+    expect(scopeGrants("vault:proxy:*", scopeOf("vault", ["proxy", "anthropic:admin"]))).toBe(true);
+    expect(scopeGrants("vault:proxy:*", scopeOf("oci", ["proxy", "anthropic"]))).toBe(false);
+    // Scope-tokens are one space apart (RFC 6749 §3.3): a tab is in no scope.
+    expect(scopeGrants("openid\tvault:proxy:anthropic", NEED)).toBe(false);
+  });
+
+  it("grantedScopes reads each scope-token by the grammar and leaves out another vocabulary's", () => {
+    expect(grantedScopes("vault:read vault:proxy:anthropic openid *").map((s) => s.text))
+      .toEqual(["vault:proxy:anthropic", "*"]);
+    expect(grantedScopes("")).toEqual([]);
   });
 
   it("deriveSubjectFp is sha256:<12-hex> and stable", async () => {

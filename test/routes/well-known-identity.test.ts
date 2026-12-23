@@ -29,6 +29,7 @@ import {
   type LeaseErrorCode,
   type VerifiedLease,
 } from "../../src/routes/lease-middleware.ts";
+import { needText } from "../../src/routes/lease-scope.ts";
 
 // ── Fixtures ──────────────────────────────────────────────────────────────
 
@@ -366,7 +367,7 @@ type GateAsk = Parameters<TokenGate>[2] & { denyWhenOff?: boolean };
 function passingGate(asks: GateAsk[]): TokenGate {
   return async (_env, _now, verify, opts = {}) => {
     asks.push({ ...verify, denyWhenOff: opts.denyWhenOff });
-    const lease = { peerFp: CALLER_FP, scope: "read:*" } as unknown as VerifiedLease;
+    const lease = { peerFp: CALLER_FP, scope: "tool:bead_create:*" } as unknown as VerifiedLease;
     return { kind: "pass", lease };
   };
 }
@@ -427,7 +428,7 @@ describe("WellKnownIdentityBridgeRoute — /oauth/token", () => {
 
     const asks: GateAsk[] = [];
     const route = new WellKnownIdentityBridgeRoute(makeManifest(), passingGate(asks));
-    const form = "grant_type=client_credentials&scope=read%3A%2A&audience=https%3A%2F%2Frp.example";
+    const form = "grant_type=client_credentials&scope=tool%3Abead_create%3A%2A&audience=https%3A%2F%2Frp.example";
     const tokenRes = await route.handle(
       tokenRequest(form),
       envWith({ INTERLACE_MASTER_PUBKEY: pubB64Std }, undefined, jwtSigner),
@@ -436,7 +437,7 @@ describe("WellKnownIdentityBridgeRoute — /oauth/token", () => {
     // The gate checked the caller's lease for exactly the scope the token
     // carries, over the exact bytes sent, and an off gate would have denied.
     expect(asks).toHaveLength(1);
-    expect(asks[0]!.requestedScope).toBe("read:*");
+    expect(needText(asks[0]!.need)).toBe("tool:bead_create:*");
     expect(Array.from(asks[0]!.body)).toEqual(Array.from(new TextEncoder().encode(form)));
     expect(asks[0]!.denyWhenOff).toBe(true);
     expect(tokenRes.headers.get("cache-control")).toBe("no-store");
@@ -448,7 +449,7 @@ describe("WellKnownIdentityBridgeRoute — /oauth/token", () => {
     };
     expect(token.token_type).toBe("Bearer");
     expect(token.expires_in).toBe(300);
-    expect(token.scope).toBe("read:*");
+    expect(token.scope).toBe("tool:bead_create:*");
 
     // Decompose JWS compact form and verify the signature with the
     // JWK published at /.well-known/jwks.json (which is the same
@@ -481,7 +482,7 @@ describe("WellKnownIdentityBridgeRoute — /oauth/token", () => {
     // The token is the caller's, never the cluster's (ADR-0086).
     expect(payload.sub).toBe(CALLER_FP);
     expect(payload.sub).not.toBe(FINGERPRINT);
-    expect(payload.scope).toBe("read:*");
+    expect(payload.scope).toBe("tool:bead_create:*");
     expect(typeof payload.iat).toBe("number");
     expect(typeof payload.exp).toBe("number");
     expect((payload.exp as number) - (payload.iat as number)).toBe(300);
@@ -527,7 +528,7 @@ describe("WellKnownIdentityBridgeRoute — /oauth/token", () => {
     const notme: FetchResponder = async () => new Response("nope", { status: 404 });
     const route = new WellKnownIdentityBridgeRoute(makeManifest(), passingGate([]));
     const res = await route.handle(
-      tokenRequest("grant_type=client_credentials&scope=read%3A%2A"),
+      tokenRequest("grant_type=client_credentials&scope=tool%3Abead_create%3A%2A"),
       envWith({}, notme),
     );
     expect(res.status).toBe(503);
@@ -546,7 +547,7 @@ describe("WellKnownIdentityBridgeRoute — /oauth/token", () => {
     };
     const route = new WellKnownIdentityBridgeRoute(makeManifest());
     const res = await route.handle(
-      tokenRequest("grant_type=client_credentials&scope=read%3A%2A"),
+      tokenRequest("grant_type=client_credentials&scope=tool%3Abead_create%3A%2A"),
       envWith({}, undefined, jwtSigner),
     );
     expect(res.status).toBe(401);
@@ -558,27 +559,33 @@ describe("WellKnownIdentityBridgeRoute — /oauth/token", () => {
 
   it("a lease the gate refuses is invalid_client; a CA outage is temporarily_unavailable", async () => {
     const denied = await new WellKnownIdentityBridgeRoute(makeManifest(), refusingGate(ERR_SCOPE_DENIED))
-      .handle(tokenRequest("grant_type=client_credentials&scope=admin%3A%2A"), envWith());
+      .handle(tokenRequest("grant_type=client_credentials&scope=%2A"), envWith());
     expect(denied.status).toBe(401);
     expect((await denied.json() as Record<string, unknown>).error).toBe("invalid_client");
 
     const outage = await new WellKnownIdentityBridgeRoute(makeManifest(), refusingGate(ERR_CA_UNAVAILABLE))
-      .handle(tokenRequest("grant_type=client_credentials&scope=read%3A%2A"), envWith());
+      .handle(tokenRequest("grant_type=client_credentials&scope=tool%3Abead_create%3A%2A"), envWith());
     expect(outage.status).toBe(503);
     expect((await outage.json() as Record<string, unknown>).error).toBe("temporarily_unavailable");
   });
 
+  // The parameter is read by the lease scope grammar (SCOPES.md §2), so a
+  // list of two, and a scope of interlace-spec 0.1.0, are each refused with
+  // what the grammar says of them.
   it("a request must name exactly one scope, and is refused before any gate work", async () => {
-    for (const form of [
-      "grant_type=client_credentials",
-      "grant_type=client_credentials&scope=",
-      "grant_type=client_credentials&scope=read%3A%2A+write%3A%2A",
-    ]) {
+    for (const [form, description] of [
+      ["grant_type=client_credentials", "request exactly one scope: the request names none"],
+      ["grant_type=client_credentials&scope=", "request exactly one scope: the request names none"],
+      ["grant_type=client_credentials&scope=tool%3Abead_create%3A%2A+tool%3Abead_list%3A%2A",
+        "request exactly one scope: a tool scope has 2 components, and it has 4"],
+      ["grant_type=client_credentials&scope=read%3A%2A",
+        "request exactly one scope: its kind is none of tool, disclosure, oci, vault"],
+    ] as const) {
       const asks: GateAsk[] = [];
       const res = await new WellKnownIdentityBridgeRoute(makeManifest(), passingGate(asks))
         .handle(tokenRequest(form), envWith());
       expect(res.status, form).toBe(400);
-      expect((await res.json() as Record<string, unknown>).error, form).toBe("invalid_scope");
+      expect(await res.json(), form).toEqual({ error: "invalid_scope", error_description: description });
       expect(asks, form).toHaveLength(0);
     }
   });
@@ -588,7 +595,7 @@ describe("WellKnownIdentityBridgeRoute — /oauth/token", () => {
   // does not read is U+FFFD in the text, whose UTF-8 is EF BF BD, so a gate
   // asked about the text's bytes would be asked about another body.
   it("asks the gate about the bytes sent, a byte UTF-8 does not read included, and reads the form from their text", async () => {
-    const form = "grant_type=client_credentials&scope=read%3A%2A&audience=https%3A%2F%2Frp.example";
+    const form = "grant_type=client_credentials&scope=tool%3Abead_create%3A%2A&audience=https%3A%2F%2Frp.example";
     const sent = new Uint8Array([...new TextEncoder().encode(form), 0xFF]);
     const asks: GateAsk[] = [];
     const res = await new WellKnownIdentityBridgeRoute(makeManifest(), passingGate(asks)).handle(
@@ -601,7 +608,7 @@ describe("WellKnownIdentityBridgeRoute — /oauth/token", () => {
     );
     await res.arrayBuffer();
     expect(asks).toHaveLength(1);
-    expect(asks[0]!.requestedScope).toBe("read:*");
+    expect(needText(asks[0]!.need)).toBe("tool:bead_create:*");
     expect(Array.from(asks[0]!.body)).toEqual(Array.from(sent));
   });
 
@@ -609,7 +616,7 @@ describe("WellKnownIdentityBridgeRoute — /oauth/token", () => {
   // parser (the URL Standard decodes each name "without BOM"), so the first
   // name is not `grant_type`, as it was not when the route read `text()`.
   it("reads a form that starts with a byte order mark as request.text() reads it, so its first name is not grant_type", async () => {
-    const form = "grant_type=client_credentials&scope=read%3A%2A";
+    const form = "grant_type=client_credentials&scope=tool%3Abead_create%3A%2A";
     const asks: GateAsk[] = [];
     const res = await new WellKnownIdentityBridgeRoute(makeManifest(), passingGate(asks)).handle(
       makeReq(PATH_OAUTH_TOKEN, {
@@ -628,7 +635,7 @@ describe("WellKnownIdentityBridgeRoute — /oauth/token", () => {
   // more than a bound: the one the MCP TypeScript SDK's token endpoint holds
   // a form to. A field the endpoint does not read pads the form.
   const formOf = (length: number) => {
-    const form = "grant_type=client_credentials&scope=read%3A%2A&pad=";
+    const form = "grant_type=client_credentials&scope=tool%3Abead_create%3A%2A&pad=";
     return form + "a".repeat(length - form.length);
   };
 

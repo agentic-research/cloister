@@ -570,9 +570,10 @@ MCP's schema defines:
   (`listChanged`, `subscribe`), and a client re-reads a list when the `ttlMs`
   of its last answer says to. MCP's `MethodNotFoundError` is what a server
   answers for a method it does not implement, and the schema obliges a
-  server to implement `server/discover`, not listen. The scope grammar's
-  `subscriptions:listen` goes with the method, so its scope is the one of any
-  method the gateway does not serve. Delivering a list change would be a
+  server to implement `server/discover`, not listen. A request for listen
+  needs what one for any method the gateway does not serve needs, a valid
+  lease alone (interlace-spec 0.2.0-draft SCOPES.md §4.1). Delivering a list
+  change would be a
   change of its own: the gateway would hold a stream for each client, follow
   each upstream that raises `listChanged`, and sign each stream as RECEIPTS.md
   §2.4 has it.
@@ -693,10 +694,9 @@ and ran the tool that a `tools/call` with no id names.
   One the gate refuses gets the gate's HTTP error, whose JSON-RPC error names
   no id on the sessionless revision and JSON-RPC 2.0's null id on the legacy
   one. One the gate admits is accepted, and carries its receipt (RECEIPTS.md
-  §2.6) over the 202 and the empty body (§2.1), with no content origin. Its
-  scope is the one `deriveRequestScope` gives its method,
-  `unknown:<method>` for each notification, so only a certificate whose scope
-  is `*` admits one.
+  §2.6) over the 202 and the empty body (§2.1), with no content origin. It
+  needs a valid lease alone, whatever its method, since it calls nothing
+  (interlace-spec 0.2.0-draft SCOPES.md §4.1; ADR-0007, amended 2026-12-23).
 - **None is dispatched.** A request's method sent with no id calls nothing:
   no one would read its answer. What a notification does is the gateway's own
   state, by its revision. On the legacy one, `notifications/roots/list_changed`

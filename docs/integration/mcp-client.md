@@ -129,9 +129,13 @@ naming what it refused (`missing_required_header`, `malformed_nonce`,
 credential-isolation/v1 reference validator does. The signed bytes are
 `canonicalRequestBytes` in
 [`src/routes/lease-middleware.ts`](../../src/routes/lease-middleware.ts),
-with the timestamp as the header writes it and the nonce in base64url. The certificate's scope
-must cover the call: `tools:list` for `tools/list`, and `<tool>:<repo>` or
-`<tool>:*` for `tools/call`. See:
+with the timestamp as the header writes it and the nonce in base64url. A `tools/call`
+needs a certificate whose scope covers `tool:<tool>:<repo>`, each value written
+as the scope grammar writes it (`tool:<tool>:*` covers the tool's every
+repository), and every other request, a notification included, needs a valid
+certificate alone
+([interlace-spec 0.2.0-draft SCOPES.md](../../interlace-spec/0.2.0-draft/SCOPES.md)
+§4.1). See:
 
 - [ADR-0007 (Interlace substrate)](../adr/0007-interlace-substrate.md) — the lease + attestation + discovery design.
 - [docs/security/threat-model.md §13.2](../security/threat-model.md) — the "silence is evidence" invariant the lease chain provides.

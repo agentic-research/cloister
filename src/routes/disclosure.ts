@@ -25,11 +25,12 @@
 // ## Auth gating (cloister-bdef0c)
 //
 // ADR-0007 mandates this endpoint be auth-gated by the lease middleware
-// with scope `disclosure:<fingerprint>`. The check is now INSIDE
+// with scope `disclosure:<fingerprint>`, the fingerprint written as a scope
+// writes a value (interlace-spec 0.2.0-draft SCOPES.md §2). The check is now INSIDE
 // `handle()` — whenever the gate enforces (ADR-0053), every request must
 // carry a valid Signet envelope (Authorization/X-Signet-* headers, sig
 // over canonical-bytes(GET, url, ts, nonce, "")) and the cert's scope
-// must contain `disclosure:<peerFp>`. Only dev mode with no authority
+// must cover `disclosure:<peerFp>`. Only dev mode with no authority
 // runs without auth — the same deployment-binding pattern as `/mcp`.
 //
 // Auth failure collapses into `constantTimeErrorResponse("denied")` so
@@ -49,6 +50,7 @@ import {
   verifyCursor,
 } from "../storage/disclosure-cursor.ts";
 import { gateAndVerify } from "./lease-middleware.ts";
+import { scopeOf } from "./lease-scope.ts";
 import { base64Encode } from "../wire/base64.ts";
 
 /** Default page size for the JSONL stream. */
@@ -161,8 +163,8 @@ export class DisclosureRoute implements EdgeRoute {
     // reject; `pass` authorizes; `reject` (auth failure OR prod fail-closed on
     // an empty anchor) denies. The DO RPCs below still run regardless.
     const gateVerdict = await gateAndVerify(env, Date.now(), {
-      req: request, body: new Uint8Array(0), method: "disclosure", params: undefined,
-      requestedScope: `disclosure:${peerFp}`,
+      req: request, body: new Uint8Array(0), method: "disclosure",
+      need: scopeOf("disclosure", [peerFp]),
     });
     if (gateVerdict.kind === "reject") rejectReason ??= "denied";
 

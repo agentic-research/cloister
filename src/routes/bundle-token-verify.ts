@@ -10,21 +10,31 @@
 // the vault subject_fp derivation.
 
 import { hexEncode } from "../wire/hex.ts";
+import { covers, readScope, type Scope } from "./lease-scope.ts";
 
 /**
- * Does the `granted` scope claim cover `requested`? OAuth `scope` is a
- * SPACE-DELIMITED set (notme mints it via `scopes.join(" ")`), so we test each
- * granted entry: exact match, or a `:*` suffix wildcard covering any `requested`
- * under that prefix (`vault:proxy:*` grants `vault:proxy:anthropic`). Deliberately
- * narrow — the bare admin `"*"` is rejected upstream in `authenticateBundleRequest`,
- * never matched here.
+ * The lease scopes an OAuth `scope` claim grants. The claim is scope-tokens
+ * one space apart (RFC 6749 §3.3; notme writes it with `scopes.join(" ")`),
+ * and each is read by the lease scope grammar (interlace-spec 0.2.0-draft
+ * SCOPES.md §2), which is the one reading of a scope the gateway has. A
+ * token the grammar does not read is another vocabulary's (`openid`), and
+ * grants no lease scope.
  */
-export function scopeGrants(granted: string, requested: string): boolean {
-  for (const g of granted.split(/\s+/).filter(Boolean)) {
-    if (g === requested) return true;
-    if (g.endsWith(":*") && requested.startsWith(g.slice(0, -1))) return true;
-  }
-  return false;
+export function grantedScopes(claim: string): readonly Scope[] {
+  return claim.split(" ").flatMap((token) => {
+    const read = readScope(token);
+    return read.ok ? [read.scope] : [];
+  });
+}
+
+/**
+ * Does the `granted` scope claim cover `needed`: does one of the scopes it
+ * grants cover it (SCOPES.md §3)? `vault:proxy:*` covers
+ * `vault:proxy:anthropic`. The bare admin `"*"` is refused before this, in
+ * `authenticateBundleRequest`.
+ */
+export function scopeGrants(granted: string, needed: Scope): boolean {
+  return grantedScopes(granted).some((scope) => covers(scope, needed));
 }
 
 /** `sha256:<first-12-bytes-hex>` of the verified sub — the vault's subject_fp shape. */

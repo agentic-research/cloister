@@ -34,7 +34,7 @@ const baseAttestation = (over: Record<string, unknown> = {}) => ({
   peerFingerprint: PEER,
   contentHash:     HASH_A,
   contentType:     "bead/v1",
-  scope:           "bead_create:/r/foo",
+  scope:           "tool:bead_create:/r/foo",
   cert:            new Uint8Array([0xCA, 0xFE]),
   sig:             new Uint8Array([0xBA, 0xBE]),
   prevSelfRef:     null as string | null,
@@ -161,7 +161,7 @@ describe("DisclosureRoute.handle — happy path", () => {
   it("includes pending rows after the attestation chain", async () => {
     await trustStub().applyAttestation(baseAttestation({ contentHash: HASH_A, prevSelfRef: null }));
     await trustStub().enqueuePendingAttestation({
-      peerFp: PEER, contentHash: HASH_B, scope: "bead_create:/r/bar",
+      peerFp: PEER, contentHash: HASH_B, scope: "tool:bead_create:/r/bar",
       cert: new Uint8Array([0xAA]), sig: new Uint8Array([0xBB]),
       nowMs: 5_000,
     });
@@ -176,7 +176,7 @@ describe("DisclosureRoute.handle — happy path", () => {
     expect(rows[2]).toMatchObject({
       type:         "pending",
       content_hash: HASH_B,
-      scope:        "bead_create:/r/bar",
+      scope:        "tool:bead_create:/r/bar",
       attempts:     0,
       exhausted:    false,
     });
@@ -184,7 +184,7 @@ describe("DisclosureRoute.handle — happy path", () => {
 
   it("flags exhausted pending rows (attempts == MAX_RETRY_ATTEMPTS)", async () => {
     await trustStub().enqueuePendingAttestation({
-      peerFp: PEER, contentHash: HASH_A, scope: "bead_create:/r/foo",
+      peerFp: PEER, contentHash: HASH_A, scope: "tool:bead_create:/r/foo",
       cert: new Uint8Array([0xAA]), sig: new Uint8Array([0xBB]),
       nowMs: 1_000,
     });

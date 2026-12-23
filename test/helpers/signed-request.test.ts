@@ -2,8 +2,10 @@
 import { env, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { verifyAndUpsertLease } from "../../src/routes/lease-middleware.ts";
+import { scopeOf } from "../../src/routes/lease-scope.ts";
 import { MASTER_PUBKEY_B64_STD } from "../wire/fixtures/cert-chain.ts";
-import { CERT_ADMIN_B64, DEFAULT_NOW_MS, signedMcpRequest } from "./signed-request.ts";
+import { testAuthority } from "./lease-cert.ts";
+import { DEFAULT_NOW_MS, signedMcpRequest } from "./signed-request.ts";
 
 // Smoke test for the signing helper itself: a request minted by
 // signedMcpRequest must pass through verifyAndUpsertLease cleanly.
@@ -27,6 +29,9 @@ const BUNDLE = {
   signature: "",
 };
 
+// What the sample call needs of a lease: the tool, for the repository.
+const NEED = scopeOf("tool", ["bead_create", "/repos/foo"]);
+
 describe("signedMcpRequest helper", () => {
   it("mints a request that passes verifyAndUpsertLease end-to-end", async () => {
     const { request, body } = await signedMcpRequest({
@@ -37,8 +42,7 @@ describe("signedMcpRequest helper", () => {
     const result = await verifyAndUpsertLease({
       req: request,
       body,
-      method: "tools/call",
-      params: { name: "bead_create", arguments: { repo: "/repos/foo" } },
+      need: NEED,
       env,
       bundle: BUNDLE,
       nowMs: DEFAULT_NOW_MS,
@@ -46,7 +50,7 @@ describe("signedMcpRequest helper", () => {
 
     if ("code" in result) throw new Error(`expected ok, got ${result.code}: ${result.message}`);
     expect(result.peerFp).toBe("sha256:abc123def456");
-    expect(result.scope).toBe("bead_create:/repos/foo");
+    expect(result.scope).toBe("*");
   });
 
   it("uses fresh nonces across calls so the second pass also verifies", async () => {
@@ -62,9 +66,7 @@ describe("signedMcpRequest helper", () => {
     const args = (sr: { request: Request; body: Uint8Array }) => ({
       req: sr.request,
       body: sr.body,
-      id: 1,
-      method: "tools/call",
-      params: { name: "bead_create", arguments: { repo: "/repos/foo" } },
+      need: NEED,
       env, bundle: BUNDLE, nowMs: DEFAULT_NOW_MS,
     });
 
@@ -75,8 +77,6 @@ describe("signedMcpRequest helper", () => {
   });
 
   it("respects an explicit tsMs override", async () => {
-    // Fixture cert grants `bead_create:/repos/foo`; this test exercises
-    // the ts override, not the scope grammar.
     const customTs = (1_700_000_000 + 50) * 1000;  // 50s into validity
     const { request, body } = await signedMcpRequest({
       method: "tools/call",
@@ -87,32 +87,32 @@ describe("signedMcpRequest helper", () => {
 
     const result = await verifyAndUpsertLease({
       req: request, body,
-      method: "tools/call",
-      params: { name: "bead_create", arguments: { repo: "/repos/foo" } },
+      need: NEED,
       env, bundle: BUNDLE,
       nowMs: customTs,
     });
     if ("code" in result) throw new Error(`expected ok, got ${result.code}: ${result.message}`);
   });
 
-  it("can sign with an explicit admin proof cert", async () => {
+  it("signs for a certificate a test authority mints, whose scope names the call", async () => {
+    const authority = await testAuthority();
     const { request, body } = await signedMcpRequest({
-      method: "tools/list",
-      certB64: CERT_ADMIN_B64,
+      method: "tools/call",
+      params: { name: "bead_create", arguments: { repo: "/repos/foo" } },
+      certB64: await authority.mint({ scope: NEED.text }),
     });
 
     const result = await verifyAndUpsertLease({
       req: request,
       body,
-      method: "tools/list",
-      params: undefined,
+      need: NEED,
       env,
-      bundle: BUNDLE,
+      bundle: { ...BUNDLE, keys: { active: authority.masterPubkeyB64Std } },
       nowMs: DEFAULT_NOW_MS,
     });
 
     if ("code" in result) throw new Error(`expected ok, got ${result.code}: ${result.message}`);
-    expect(result.scope).toBe("*");
+    expect(result.scope).toBe("tool:bead_create:/repos/foo");
   });
 
   // ── MRTR retry semantics (SEP-2322 / cloister-db14c3) ───────────────────
@@ -129,9 +129,9 @@ describe("signedMcpRequest helper", () => {
   describe("MRTR retry", () => {
     const ORIGINAL = { name: "bead_create", arguments: { repo: "/repos/foo" } };
     const RETRY    = { ...ORIGINAL, inputResponses: [{ requestId: "r1", value: "yes" }] };
-    const verify = (r: { request: Request; body: Uint8Array }, params: unknown) =>
+    const verify = (r: { request: Request; body: Uint8Array }, _params: unknown) =>
       verifyAndUpsertLease({
-        req: r.request, body: r.body, method: "tools/call", params,
+        req: r.request, body: r.body, need: NEED,
         env, bundle: BUNDLE, nowMs: DEFAULT_NOW_MS,
       });
 
@@ -142,7 +142,7 @@ describe("signedMcpRequest helper", () => {
       const retry = await signedMcpRequest({ method: "tools/call", params: RETRY });
       const result = await verify(retry, RETRY);
       if ("code" in result) throw new Error(`retry should pass, got ${result.code}: ${result.message}`);
-      expect(result.scope).toBe("bead_create:/repos/foo");
+      expect(result.scope).toBe("*");
     });
 
     it("a retry reusing the original nonce is rejected", async () => {

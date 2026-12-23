@@ -39,21 +39,20 @@ import { describe, it } from "vitest";
 import {
   canonicalRequestBytes,
   certFingerprint,
-  deriveRequestScope,
   parseAuthHeaders,
-  scopeAllows,
   verifyAndUpsertLease,
 } from "../../src/routes/lease-middleware.ts";
+import { meets, readScope } from "../../src/routes/lease-scope.ts";
+import { requestNeed } from "../../src/routes/mcp.ts";
 import {
   isCertEpochCurrent,
   type CABundle,
 } from "../../src/storage/ca-bundle-cache.ts";
 import { verifyCertChain } from "../../src/wire/signet-verify.ts";
+import { testAuthority } from "../helpers/lease-cert.ts";
 import { signedMcpRequest } from "../helpers/signed-request.ts";
 import {
-  CERT_FULL_B64,
   EPHEMERAL_PUBKEY_B64,
-  MASTER_PUBKEY_B64_STD,
   NOT_BEFORE,
   SAMPLE_BODY_JSON,
   SAMPLE_METHOD,
@@ -74,6 +73,10 @@ const SAMPLE_PARAMS = {
   name: "bead_create",
   arguments: { repo: "/repos/foo" },
 } as const;
+// The scope a certificate for the sample call carries: the tool, for the
+// repository, so the scope step compares each component, as a narrow lease's
+// does, rather than stopping at "*".
+const SAMPLE_SCOPE = "tool:bead_create:/repos/foo";
 
 // ── helpers ──────────────────────────────────────────────────────────
 
@@ -91,27 +94,27 @@ function b64StdDecode(s: string): Uint8Array {
   return out;
 }
 
-function makeBundle(): CABundle {
+function makeBundle(masterPubkeyB64Std: string): CABundle {
   return {
     epoch:    7,
     seqno:    1,
-    keys:     { active: MASTER_PUBKEY_B64_STD },
+    keys:     { active: masterPubkeyB64Std },
     keyId:    "active",
     issuedAt: 1_700_000_050,
     signature: "",
   };
 }
 
-function happyHeaders(): Record<string, string> {
+function happyHeaders(certB64: string): Record<string, string> {
   return {
-    "authorization":  `Signet ${CERT_FULL_B64}`,
+    "authorization":  `Signet ${certB64}`,
     "x-signet-sig":   SAMPLE_SIG_B64,
     "x-signet-ts":    String(SAMPLE_TS_MS),
     "x-signet-nonce": SAMPLE_NONCE_B64,
   };
 }
-function makeReq(): Request {
-  return new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: happyHeaders() });
+function makeReq(certB64: string): Request {
+  return new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: happyHeaders(certB64) });
 }
 
 function percentile(sorted: number[], p: number): number {
@@ -155,9 +158,13 @@ async function benchStep(label: string, n: number, body: (i: number) => Promise<
 
 describe("lease-pipeline bench (cloister-747d98)", () => {
   it(`measures each step in isolation (n=${PER_STEP_N}) and full pipeline (n=${PIPELINE_N})`, async () => {
-    const bundle = makeBundle();
-    const certDer = b64uDecode(CERT_FULL_B64);
-    const masterPubkey = b64StdDecode(MASTER_PUBKEY_B64_STD);
+    // A certificate for the sample call, from an authority made for the
+    // bench: the golden certificates' scopes are none the gateway reads.
+    const authority = await testAuthority();
+    const certB64 = await authority.mint({ scope: SAMPLE_SCOPE });
+    const bundle = makeBundle(authority.masterPubkeyB64Std);
+    const certDer = b64uDecode(certB64);
+    const masterPubkey = b64StdDecode(authority.masterPubkeyB64Std);
     const ephemeralPubkey = b64uDecode(EPHEMERAL_PUBKEY_B64);
     const sig = b64uDecode(SAMPLE_SIG_B64);
     const nonce = b64uDecode(SAMPLE_NONCE_B64);
@@ -177,7 +184,7 @@ describe("lease-pipeline bench (cloister-747d98)", () => {
 
     // Step 1: header parse.
     results.push(await benchStep("Header parse", PER_STEP_N, () => {
-      const req = makeReq();
+      const req = makeReq(certB64);
       const r = parseAuthHeaders(req);
       if ("kind" in r) throw new Error("parse failed");
     }));
@@ -214,11 +221,12 @@ describe("lease-pipeline bench (cloister-747d98)", () => {
       if (!ok) throw new Error("sig invalid");
     }));
 
-    // Step 6: scope match.
+    // Step 6: scope match: what the call needs, the certificate's scope
+    // read by the grammar, and whether it covers the need.
     results.push(await benchStep("Scope match", PER_STEP_N, () => {
-      const reqScope = deriveRequestScope("tools/call", SAMPLE_PARAMS);
-      const ok = scopeAllows("bead_create:/repos/foo", reqScope);
-      if (!ok) throw new Error("scope");
+      const need = requestNeed("tools/call", SAMPLE_PARAMS);
+      const granted = readScope(SAMPLE_SCOPE);
+      if (!granted.ok || !meets(granted.scope, need)) throw new Error("scope");
     }));
 
     // Step 7: cert fingerprint (sha256-hex of cert DER).
@@ -248,11 +256,11 @@ describe("lease-pipeline bench (cloister-747d98)", () => {
     for (let i = 0; i < WARMUP; i++) {
       await resetTrustStore();
       const signed = await signedMcpRequest({
-        method: "tools/call", params: SAMPLE_PARAMS, tsMs: HAPPY_NOW_MS,
+        method: "tools/call", params: SAMPLE_PARAMS, tsMs: HAPPY_NOW_MS, certB64,
       });
       const r = await verifyAndUpsertLease({
         req: signed.request, body: signed.body,
-        method: "tools/call", params: SAMPLE_PARAMS,
+        need: requestNeed("tools/call", SAMPLE_PARAMS),
         env, bundle, nowMs: HAPPY_NOW_MS,
       });
       if ("code" in r) throw new Error(`warmup pipeline failed: ${r.code} ${r.message}`);
@@ -260,12 +268,12 @@ describe("lease-pipeline bench (cloister-747d98)", () => {
     for (let i = 0; i < PIPELINE_N; i++) {
       await resetTrustStore();
       const signed = await signedMcpRequest({
-        method: "tools/call", params: SAMPLE_PARAMS, tsMs: HAPPY_NOW_MS,
+        method: "tools/call", params: SAMPLE_PARAMS, tsMs: HAPPY_NOW_MS, certB64,
       });
       const t0 = performance.now();
       const r = await verifyAndUpsertLease({
         req: signed.request, body: signed.body,
-        method: "tools/call", params: SAMPLE_PARAMS,
+        need: requestNeed("tools/call", SAMPLE_PARAMS),
         env, bundle, nowMs: HAPPY_NOW_MS,
       });
       pipelineSamples.push(performance.now() - t0);

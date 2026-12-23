@@ -17,8 +17,8 @@
 // rejected 401.
 
 import { env, runInDurableObject } from "cloudflare:test";
-import { beforeEach, describe, expect, it } from "vitest";
-import { VaultProxyRoute, type LeaseVerifier } from "../../src/routes/vault-proxy-route.ts";
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { VaultProxyRoute, vaultProxyNeed, type LeaseVerifier } from "../../src/routes/vault-proxy-route.ts";
 import { verifyAndUpsertLease } from "../../src/routes/lease-middleware.ts";
 import { InMemoryCredentialStore } from "../../src/routes/vault-proxy-credential-store.ts";
 import type { UpstreamFetcher, VaultProxyService } from "../../src/routes/vault-proxy.ts";
@@ -26,24 +26,32 @@ import type { CABundle } from "../../src/storage/ca-bundle-cache.ts";
 import type { Env } from "../../src/types.ts";
 import { signLeaseHeaders, type EphemeralIdentity } from "../../src/harness-shim/lease-signer.ts";
 import {
-  CERT_ADMIN_B64,
   EPHEMERAL_PRIV_SEED_B64,
   EPHEMERAL_PUBKEY_B64,
-  MASTER_PUBKEY_B64_STD,
   NOT_BEFORE,
 } from "../wire/fixtures/cert-chain.ts";
+import { testAuthority, type TestAuthority } from "../helpers/lease-cert.ts";
 
-// The admin fixture cert: peer_fp = sha256:abc123def456, scope = "*", epoch 7.
-// Scope "*" is required because the vault proxy derives scope
-// `unknown:vaultProxy` (its route isn't JSON-RPC-shaped), which only an admin
-// wildcard cert grants. The fixture comments flag it as "used only by local
-// proof harnesses" — exactly this.
-const ADMIN_IDENTITY: EphemeralIdentity = {
-  certB64:     CERT_ADMIN_B64,
-  privSeedB64: EPHEMERAL_PRIV_SEED_B64,
-  pubKeyB64:   EPHEMERAL_PUBKEY_B64,
-};
-const ADMIN_PEER_FP = "sha256:abc123def456";
+// The harness's lease: a certificate for the one service it calls,
+// `vault:proxy:openai` (SCOPES.md §4), minted by an authority made for the
+// test, for the fixture's ephemeral key and peer (sha256:abc123def456).
+let authority: TestAuthority;
+let IDENTITY: EphemeralIdentity;
+const PEER_FP = "sha256:abc123def456";
+
+/** The harness's identity under a certificate whose scope is `scope`. */
+async function identityFor(scope: string): Promise<EphemeralIdentity> {
+  return {
+    certB64:     await authority.mint({ scope, peerFp: PEER_FP }),
+    privSeedB64: EPHEMERAL_PRIV_SEED_B64,
+    pubKeyB64:   EPHEMERAL_PUBKEY_B64,
+  };
+}
+
+beforeAll(async () => {
+  authority = await testAuthority();
+  IDENTITY = await identityFor("vault:proxy:openai");
+});
 
 // A URL already in normalized form so `new Request(url).url === url` — the
 // signature binds the exact URL the server observes.
@@ -62,27 +70,28 @@ function openaiService(): VaultProxyService {
     name:               "openai",
     upstreamBaseUrl:    "https://api.openai.com",
     injection:          { kind: "authorizationBearer" },
-    defaultAllowedSubs: [ADMIN_PEER_FP],
+    defaultAllowedSubs: [PEER_FP],
     rateLimitPerMinute: 0,
   };
 }
 
 // Real verifier, bundle injected + clock pinned. This is `defaultLeaseVerifier`
-// with the CA-bundle fetch swapped for `makeBundle()` and `nowMs` fixed so the
-// fixture cert's validity window + signature line up deterministically.
+// with the CA-bundle fetch swapped for a bundle naming the test authority's
+// master and `nowMs` fixed so the certificate's validity window + signature
+// line up deterministically. The need is the route's own (`vaultProxyNeed`).
 function realVerifier(): LeaseVerifier {
   const bundle: CABundle = {
     epoch:     7,
     seqno:     1,
-    keys:      { active: MASTER_PUBKEY_B64_STD },
+    keys:      { active: authority.masterPubkeyB64Std },
     keyId:     "active",
     issuedAt:  1_700_000_050,
     signature: "",
   };
   return async (request, body, verifierEnv, parsed) => {
     const verdict = await verifyAndUpsertLease({
-      req: request, body, method: "vaultProxy",
-      params: parsed ?? {}, env: verifierEnv, bundle, nowMs: HAPPY_NOW_MS,
+      req: request, body, need: vaultProxyNeed(parsed),
+      env: verifierEnv, bundle, nowMs: HAPPY_NOW_MS,
     });
     if ("code" in verdict) return { ok: false, status: 401 };
     return { ok: true, lease: verdict };
@@ -91,7 +100,7 @@ function realVerifier(): LeaseVerifier {
 
 function buildRoute(upstream: UpstreamFetcher): VaultProxyRoute {
   const credentials = new InMemoryCredentialStore();
-  credentials.set(ADMIN_PEER_FP, "openai", { credential: VAULTED_KEY });
+  credentials.set(PEER_FP, "openai", { credential: VAULTED_KEY });
   return new VaultProxyRoute({
     credentials,
     services:      (name) => (name === "openai" ? openaiService() : null),
@@ -115,7 +124,7 @@ describe("vault proxy — real lease gate (shim-signed)", () => {
     const body = new TextEncoder().encode(JSON.stringify({ model: "gpt-4o", messages: [{ role: "user", content: "hi" }] }));
     const headers = await signLeaseHeaders({
       method: "POST", url: CLOISTER_URL, body,
-      identity: ADMIN_IDENTITY, tsMs: HAPPY_NOW_MS, nonce: fixedNonce(1),
+      identity: IDENTITY, tsMs: HAPPY_NOW_MS, nonce: fixedNonce(1),
     });
 
     let capturedAuth: string | null = null;
@@ -144,13 +153,33 @@ describe("vault proxy — real lease gate (shim-signed)", () => {
     const body = new TextEncoder().encode(JSON.stringify({ model: "gpt-4o", messages: [] }));
     const headers = await signLeaseHeaders({
       method: "POST", url: CLOISTER_URL, body,
-      identity: ADMIN_IDENTITY, tsMs: HAPPY_NOW_MS, nonce: fixedNonce(2),
+      identity: IDENTITY, tsMs: HAPPY_NOW_MS, nonce: fixedNonce(2),
     });
     // Flip the last base64url char of the signature — still well-formed, but
     // no longer verifies against the canonical bytes.
     const sig = headers["x-signet-sig"];
     headers["x-signet-sig"] = sig.slice(0, -1) + (sig.endsWith("A") ? "B" : "A");
 
+    let upstreamCalled = false;
+    const upstream: UpstreamFetcher = {
+      fetch: async () => { upstreamCalled = true; return new Response("nope", { status: 200 }); },
+    };
+
+    const req = new Request(CLOISTER_URL, {
+      method: "POST", headers: new Headers(Object.entries(headers)), body,
+    });
+    const res = await buildRoute(upstream).handle(req, env as unknown as Env);
+
+    expect(res.status).toBe(401);
+    expect(upstreamCalled).toBe(false);
+  });
+
+  it("a lease for another service is refused 401, and the upstream is not called", async () => {
+    const body = new TextEncoder().encode(JSON.stringify({ model: "gpt-4o", messages: [] }));
+    const headers = await signLeaseHeaders({
+      method: "POST", url: CLOISTER_URL, body,
+      identity: await identityFor("vault:proxy:anthropic"), tsMs: HAPPY_NOW_MS, nonce: fixedNonce(3),
+    });
     let upstreamCalled = false;
     const upstream: UpstreamFetcher = {
       fetch: async () => { upstreamCalled = true; return new Response("nope", { status: 200 }); },

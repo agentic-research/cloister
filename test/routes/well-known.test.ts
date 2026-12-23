@@ -92,10 +92,10 @@ describe("WellKnownInterlaceRoute / synthesize", () => {
     expect(body.capabilities.length).toBe(2);
   });
 
-  it("each capability carries a scope string", () => {
+  it("each capability carries the scope that covers every call of its tool (SCOPES.md §4)", () => {
     const body = synthesize(makeManifest(), fakeEnv());
     const create = body.capabilities.find((c) => c.name === "bead_create");
-    expect(create?.scopes).toEqual(["bead_create:*"]);
+    expect(create?.scopes).toEqual(["tool:bead_create:*"]);
   });
 
   it("excludes non-mcp routes from capabilities", () => {

@@ -1,6 +1,6 @@
 ---
 title: "Threat model — Interlace lease + attestation surface"
-status: Living (drafted 2026-05-09; status updates 2026-05-10 and 2026-12-22 — see callouts below)
+status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22 and 2026-12-23 — see callouts below)
 scope: cloister-bd7770 (lease middleware, shipped), cloister-9d49eb (cert chain verifier, shipped), cloister-bd5241 (TS wrapper, shipped), cloister-bdcbe7 (peer_attestations, shipped), cloister-bdef0c (disclosure endpoint, shipped), cloister-c80953 (confinement/v1 §7 identity-digest verify — the runner recomputes the enforced manifest's BLAKE3 digest and fail-closes against the cert-committed value before Sandbox::apply; shipped)
 related_adrs:
   - 0007-interlace-substrate.md
@@ -15,6 +15,25 @@ audit_log: _agent_log/theoretical-foundations-analyst_2026-05-09_agent_log.md (g
 > or known-weak — is recorded in §11 *Test contract*. Do not skip §11; that
 > is where the tests-vs-claims accounting lives.
 
+## Status update 2026-12-23 — one scope grammar
+
+A certificate's scope, and each scope a token carries, is read by one
+grammar, and each route states what a request needs of a lease: a valid
+lease alone, or a scope (interlace-spec 0.2.0-draft SCOPES.md; ADR-0007,
+amended 2026-12-23). §3's pipeline names the steps as they run, and §6.3
+opens with a callout saying what ships. In §11 four rows change and two are
+added, and §20's row 20.4 and its note on the scope grammar say how a bundle
+token's scopes are read:
+
+| Row | Change | Test |
+|---|---|---|
+| L.5 | **Changed**: a request that acts on nothing a scope names needs a valid lease alone | `test/routes/lease-scope.test.ts`, the `needs` vectors |
+| L.6 | **Changed**: `*` covers every scope, and only `*` covers `*` | `test/routes/lease-scope.test.ts`, the `covers` vectors |
+| L.7 | **Changed**: a `*` component covers every value at its place, and no prefix of a scope's text is compared | `test/routes/lease-scope.test.ts`, the `covers` vectors |
+| L.15 | **Closed**: a name that holds `:` is one component | `test/routes/lease-scope.test.ts` ("tool:a:* does not cover tool:a%3Ab:x") |
+| L.19 | **Added**: a certificate whose scope the grammar does not read is refused as unauthenticated | `test/routes/lease-middleware.test.ts`, `test/routes/lease-scope.test.ts` |
+| L.20 | **Added**: a call through the vault needs `vault:proxy:<service>` | `test/routes/vault-proxy-lease-gate.test.ts` |
+
 ## Status update 2026-12-22 — the lease and disclosure seams as they ship
 
 §3's pipeline is the one the gateway runs, and §6.2, §7, §9 and §13.7.6
@@ -28,6 +47,8 @@ their tests by the titles they have:
 | D.1 | **Reopened**: the endpoint returns the peer's `peer_attestations` and `pending_attestations` rows, not its `peer_lease_counters` row | `cloister-ca2582` |
 | D.6 | **Added, open**: the invariant that a row's signature can be checked from the response | `cloister-ca2582` |
 | L.18 | **Added**: the MCP edge, the token endpoint and the registry read a body up to a bound before its lease is checked | `test/wire/bounded-body.test.ts`, and each route's tests (the row names them) |
+| L.19 | A certificate whose scope the grammar does not read is refused as unauthenticated, naming the rule it breaks, whatever the request needs | "refuses a cert whose scope the grammar does not read as ERR_UNAUTHENTICATED, naming the rule it breaks" (`test/routes/lease-middleware.test.ts`) + "refuses a certificate whose scope the grammar does not read as unauthenticated, naming the rule it breaks" (`test/routes/lease-scope.test.ts`) |
+| L.20 | A call through the vault needs `vault:proxy:<service>`: a lease for another service is refused, and the upstream is not called | "a lease for another service is refused 401, and the upstream is not called" (`test/routes/vault-proxy-lease-gate.test.ts`) |
 | W.12 | **Added, open**: the vault route reads a body before its lease is checked with no bound | `cloister-ca2582` |
 
 ## Status update 2026-05-10 — most GAPs closed
@@ -117,11 +138,11 @@ client → POST /mcp                     ← cert + sig + ts + nonce in headers
   │   1.   parseAuthHeaders             (header decode)
   │   1b.  |server clock − ts| ≤ 60 s   (MAX_CLOCK_SKEW_MS)
   │   2.   verifyCertChain              (wasm Ed25519 vs master pubkey)
-  │   3.   require {epoch, peer_fp, scope} on the cert
+  │   3.   require {epoch, peer_fp, scope} on the cert; readScope
   │   4.   isCertEpochCurrent           (CA bundle freshness)
   │   5.   server clock ∈ [not_before, not_after]
   │   6.   verifyRequestSignature       (Web Crypto Ed25519 over canonical bytes)
-  │   7.   scopeAllows                  (cert.scope ⊇ derived request scope)
+  │   7.   meets                        (cert.scope covers the request's need)
   │   8+9. trustStore.verifyLeaseAndAdvanceChain
   │                                     (seen_nonces ledger + counter chain, one transaction)
   │
@@ -230,6 +251,18 @@ authenticated envelope can replay it for the remaining cert TTL (~5 min
 worst case) against the same scope.
 
 ### 6.3 Scope enforcement (step 7)
+
+> **Status 2026-12-23.** Every scope is read by one grammar
+> (interlace-spec 0.2.0-draft SCOPES.md), and step 7 is `meets`: a request
+> needs a valid lease alone, or a scope, which the certificate's covers when
+> it is `*`, or of the need's kind with each component `*` or the need's. No
+> prefix of a scope's text is compared, and a value's `:` is written `%3A`,
+> so a name that holds one is one component and row 6.3.4 is closed. A
+> request that acts on nothing a scope names, `tools/list` among them, needs
+> a valid lease alone (row 6.3.6), and a certificate whose scope does not
+> read is refused `-32001` at step 3, whatever the request needs. The rows
+> below are as first written; §11 rows L.4-L.7, L.15 and L.19 hold the
+> current state.
 
 | # | Adversary capability | Defensive invariant | Status |
 |---|---|---|---|
@@ -552,9 +585,9 @@ under the current bead (cloister-bd32b1) or a derivative bead.
 | L.2 | Wrong-master cert rejected | "rejects cert minted by a different master" |
 | L.3 | Missing Interlace claims rejected | "rejects cert missing required Interlace claims" |
 | L.4 | Scope mismatch on repo arg rejected | "rejects scope mismatch — cert grants ... different repo" |
-| L.5 | tools/list scope derivation | "tools/list → tools:list" |
-| L.6 | Admin `*` scope allows | "admin '*' allows anything" (scopeAllows) |
-| L.7 | `tool:*` glob coverage | "X:* grants any X:something" |
+| L.5 | A request that acts on nothing a scope names needs a valid lease alone (SCOPES.md §4.1) | `test/routes/lease-scope.test.ts`, each `needs` vector through the edge: "{"jsonrpc":"2.0","id":1,"method":"tools/list"} (a request) needs a valid lease alone" and the rest |
+| L.6 | `*` covers every scope, and only `*` covers `*` | "* covers tool:a:b" + "tool:*:* does not cover *" (`test/routes/lease-scope.test.ts`) |
+| L.7 | A `*` component covers every value at its place, and no prefix of a scope's text is compared | "tool:a:* covers tool:a:b" + "tool:a:* does not cover tool:b:x" + "tool:*:/repos does not cover tool:a:/repos/r" (`test/routes/lease-scope.test.ts`) |
 | L.8 | Epoch mismatch (cert ahead of bundle) | "rejects cert with epoch ahead of bundle" |
 | L.9 | Epoch mismatch (cert too far behind) | "rejects cert revoked (bundle.epoch > cert.epoch by more than rotation window)" |
 | L.10 | Cert pre-validity rejected | "rejects request before cert.not_before" |
@@ -562,7 +595,7 @@ under the current bead (cloister-bd32b1) or a derivative bead.
 | L.12 | Bundle missing active key rejected | "rejects when bundle has empty active key" |
 | L.13 | Body tamper rejected via canonical bytes | "rejects when canonical bytes don't match (different body)" |
 | L.14 | Timestamp tamper rejected via canonical bytes | "rejects when timestamp header doesn't match the signed canonical" |
-| L.15 | **GAP** — Tool name with embedded colon | **parked** (no bead filed; low-priority edge case) |
+| L.15 | A name that holds `:` is one component: its `:` is written `%3A` | "tool:a:* does not cover tool:a%3Ab:x" + "spells "a:b" as "a%3Ab"" (`test/routes/lease-scope.test.ts`) |
 | L.16 | Counter row written on happy path | "happy path writes a lease counter row to TrustStore" |
 | L.17 | Body verified as the bytes sent | "verifies a body that is not UTF-8 over its bytes as they arrived" + "refuses the byte 0xFF under a signature over EF BF BD, the bytes its decoded text writes" + "refuses a body that starts with a byte order mark under a signature over the body without it" |
 | L.18 | A body is read up to a bound before its lease is checked: the MCP edge 4 MiB, the token endpoint 100 KiB, the registry its `maxBlobBytes` (ADR-0053, amended 2026-12-22) | `test/wire/bounded-body.test.ts` (a declared length over the bound refused unread, the bytes counted whatever the length declares, a body that never ends cancelled) + "refuses a body one byte past the bound as the MCP TypeScript SDK does, before its lease is read" + "reads a body of the bound and checks its lease" + "refuses a Content-Length over the bound before reading the body" (`test/mcp-auth.test.ts`) + "refuses a form one byte past the bound as invalid_request, before the gate is asked" (`test/routes/well-known-identity.test.ts`) + "refuses a push over the cap before the gate, on every push verb" (`test/routes/oci-registry-push.test.ts`) |
@@ -755,19 +788,13 @@ In descending priority:
    assertion. Spec extraction tracked as `cloister-765132`
    (not yet filed; see beads).
 
-3. **L.15 — Tool name with embedded colon.** §6.3.4. The scope grammar
-   `<name>:<repo>` doesn't validate tool names against `:` characters.
-   A tool named `bead:create` would parse as scope `bead:create:foo`
-   and `scopeAllows` matches by prefix. Edge case; tool names are
-   compile-time strings, not user input. **Parked**, no bead filed.
-
-4. **C.11 — TBS re-encoding round-trip mismatch.** §6.1.5. The
+3. **C.11 — TBS re-encoding round-trip mismatch.** §6.1.5. The
    verifier re-encodes `tbs_certificate` to derive what the master
    signed; defensive coverage for a hypothetical x509-cert parser bug
    that has not surfaced. Would be one regression test against a
    hand-minted cert with non-canonical TBS. **Parked**, no bead filed.
 
-5. **Performance characterization.** The model says nothing about
+4. **Performance characterization.** The model says nothing about
    latency/throughput; threat surface considered, but operational
    cost not measured. Filed as `cloister-747d98` (P3).
 
@@ -787,6 +814,7 @@ For posterity, the original §13 items 1-8 — all closed by 2026-05-10:
 | 8. Server clock skew bound | `cloister-c7e3e3` | T.1 |
 | 9. seen_nonces / lease_counter atomicity gap (§6.2.8) | `cloister-ee51b8` | (composed inside `TrustStore.verifyLeaseAndAdvanceChain`; parity tested against `interlace-spec/0.1.0/test-vectors/lease-counter.json`) |
 | 10. Disclosure 404 cross-peer timing oracle (§9.4.b) | `cloister-1c42ae` | `TrustStore.peerHasChain` (constant-cost SELECT 1...LIMIT 1 across both attestation tables); pre-fix 17× delta → post-fix delta ≤ workerd `performance.now()` quantization. Test: `test/trust-store.test.ts` (shape contract) + `test/perf/disclosure-endpoint.test.ts` (empirical timing). |
+| 11. Tool name with embedded colon (§6.3.4, 2026-12-23) | `cloister-ca2582` | L.15 (interlace-spec 0.2.0-draft SCOPES.md: a value's `:` is written `%3A`, and no prefix of a scope's text is compared) |
 
 ### 13.4 Cross-DO atomicity audit (2026-05-10)
 
@@ -881,9 +909,10 @@ paths.
 - `server/discover` is a new RPC, routed through the same `handlePost`
   lease gate. `subscriptions/listen`, the revision's stream of
   notifications, is a method the gateway does not implement, since it
-  delivers none: its scope is `unknown:subscriptions/listen`, as for any
-  method the gateway does not serve, and the dispatcher answers it with
-  `MethodNotFoundError` (ADR-0015, amended 2026-12-23). No new seam.
+  delivers none: like any method the gateway does not serve, it needs a
+  valid lease alone (interlace-spec 0.2.0-draft SCOPES.md §4.1), and the
+  dispatcher answers it with `MethodNotFoundError` (ADR-0015, amended
+  2026-12-23). No new seam.
 - A request whose `_meta.io.modelcontextprotocol/protocolVersion`, which
   MCP's `RequestMetaObject` requires, names a revision other than the
   `MCP-Protocol-Version` header's is refused with `HeaderMismatchError` and
@@ -914,12 +943,12 @@ A notification, a message with no `id` member (JSON-RPC 2.0 §4.1), is gated
 as a request is and is never dispatched (ADR-0015, amended 2026-12-23). One
 the gate refuses gets the gate's refusal, so leaving a message's `id` out
 reaches nothing the gate did not admit. One it admits is accepted with 202 and
-no body, and its receipt commits to that answer (RECEIPTS.md §2.1, §2.6). Its
-scope is `unknown:<method>`, as for any method the gateway does not serve, so
-only a certificate whose scope is `*` admits one (§6.3.1). What it does is
-the gateway's own state: on the legacy revision,
-`notifications/roots/list_changed` forgets the roots the gateway holds for the
-peer the lease names.
+no body, and its receipt commits to that answer (RECEIPTS.md §2.1, §2.6). It
+needs a valid lease alone, whatever its method (interlace-spec 0.2.0-draft
+SCOPES.md §4.1), so any certificate the gate admits may send one. What it does
+is the gateway's own state, for the peer the lease names: on the legacy
+revision, `notifications/roots/list_changed` forgets the roots the gateway
+holds for that peer, and tells each upstream it proxies that they changed.
 
 ### Adversary model deltas
 
@@ -950,17 +979,17 @@ covers `method\nurl\nts\nnonce\nbody` — the routing headers are NOT
 signed. An on-path attacker, or a misbehaving intermediary, can rewrite
 `Mcp-Method: tools/call` → `tools/list` (or `Mcp-Name`) without
 invalidating the signature. If any component routes, meters, or gates on
-the header while scope derivation (§6.3, `deriveRequestScope`) reads the
+the header while the need (§6.3, `requestNeed`) is read from the
 body, one request is ROUTED as one method and SCOPE-CHECKED as another.
 
 **Disposition: headers are advisory; the signature covers what decides.**
 
 1. Every trust and dispatch decision derives from the signed body. The
-   headers never feed `deriveRequestScope`, the gate, counters, or
+   headers never feed `requestNeed`, the gate, counters, or
    receipts.
 2. If a routing header is present and disagrees with the body, the edge
    rejects with the spec's `HeaderMismatchError` (-32020) BEFORE the
-   lease gate does any work — no scope derivation, no counter write, no
+   lease gate does any work — no need derived, no counter write, no
    TrustStore RPC for a request that lies about itself
    (`validateMcpHeaders`, src/routes/mcp.ts; ordering pinned by test —
    an enforcing-gate request with a mismatched header yields -32020, not
@@ -2209,7 +2238,7 @@ The verify **is** the seam. Every failure mode is fail-closed and is a test case
 | 20.1 | Forged token (attacker self-signs) | Verify Ed25519 sig against notme's JWK by `kid`; reject unknown `kid` / `alg`≠EdDSA / `typ`≠at+jwt | forged-sig → deny |
 | 20.2 | Replay of a captured token | DPoP proof-of-possession: the presented proof MUST be signed by the key whose thumbprint == `cnf.jkt`; bind proof to method+URI (`htm`/`htu`) + `jti`/nonce in a seen-ledger (mirror lease-middleware replay), short window | replay w/o matching proof → deny; reused `jti` → deny |
 | 20.3 | Audience confusion (token for another RS presented to vault) | Re-check `aud` == the vault audience at verify time (notme also allowlists at mint) | wrong `aud` → deny |
-| 20.4 | Scope over-grant (token scope broader than the call) | `scope` ⊇ the requested `vault:proxy:<service>` via the lease-middleware `scopeAllows` grammar | scope ⊉ requested → deny |
+| 20.4 | Scope over-grant (token scope broader than the call) | Each scope the token carries is read by the lease scope grammar, and one covers the need `vault:proxy:<service>` component by component (`scopeGrants`, interlace-spec 0.2.0-draft SCOPES.md §3, §5); one the grammar does not read grants nothing | no scope covers the need → deny |
 | 20.5 | Expired / not-yet-valid | `exp` / `nbf` checked against the clock with a skew bound | expired / future `nbf` → deny |
 | 20.6 | notme CA-key rotation / stale JWK | Fetch JWK by `kid` (cache w/ TTL); a token signed by a retired `kid` fails, a rotated key is refetched | unknown/rotated `kid` → deny (then refetch) |
 | 20.7 | Revoked token | Check notme `RevocationAuthority` (epoch/keyId/seqno) — reject `epoch_mismatch` / `unknown_key` / `rollback_attack` | revoked → deny |
@@ -2227,12 +2256,13 @@ gated (off until a bundle presents a token), never a per-request fallback.
 
 **Composition + deferred-increment criteria (math-friend review 2026-07-14).**
 
-- **Scope/tenant grammar (20.4).** `scopeGrants` is colon-blind below the wildcard
-  (`vault:proxy:*` grants `vault:proxy:openai:admin`). Latent while scope is flat,
-  but ADR-0047's "per-tenant scope rides the token" would make it live. Reconcile
-  **before** tenant lands: tenant is not a nested scope segment, OR the grammar
-  gains `:`-boundary matching, OR wildcards are forbidden on bundle tokens. `"*"` is
-  already rejected on bundle tokens (finding #7; tested).
+- **Scope/tenant grammar (20.4).** Reconciled 2026-12-23: a token's scopes are
+  read by the lease scope grammar (interlace-spec 0.2.0-draft SCOPES.md), in
+  which a vault scope has two components, so `vault:proxy:openai:admin` is no
+  scope and grants nothing, and `vault:proxy:*` covers the need of every service
+  and nothing else. A tenant enters the grammar as a kind, or a component, that a
+  revision of SCOPES.md names with its arity (§10), never as a segment a prefix
+  match reads. `"*"` is still rejected on bundle tokens (finding #7; tested).
 - **DPoP proof (20.2) is a conjunction, not a disjunction.** The proof step MUST
   (a) recompute the RFC 7638 SHA-256 thumbprint of the JWK in the proof header and
   check `== cnf.jkt`, **and** (b) verify the proof signature with that same JWK.

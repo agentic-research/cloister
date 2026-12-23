@@ -123,7 +123,8 @@ production wrangler/apko — there is no `INTERLACE_DEV_BYPASS`. Dev
 workflow uses `notme` to mint short-lived dev certs against a real
 master, exercising the same path.
 
-Scope derivation:
+Scope derivation (0.1.0's, replaced by the amendment of 2026-12-23, "one
+scope grammar", below):
 
 - `tools/list` → `tools:list` (always allowed for any valid cert)
 - `tools/call name=<X> args=<Y>` → `<X>:<repo-or-resource>` (e.g.
@@ -668,6 +669,69 @@ on. A `GET` or `HEAD` body is empty.
   with no byte order mark.
 
 Spec: `interlace-spec/0.1.0/README.md` §3.2 and erratum 5.
+
+## Amendment 2026-12-23 — one scope grammar (cloister-ca2582)
+
+Spec 0.1.0 §3.3 writes a scope as text: `*`, `<tool>:<target>` or
+`tools:list`. The gateway derived the text a request needed:
+`<name>:<repo>` or `<name>:*` for a call of the tool `<name>`, `tools:list`
+and `server:discover` for those two methods, `unknown:<method>` for every
+other method (each notification's, and the vault proxy's `vaultProxy`), and
+`disclosure:<fp>` for a disclosure read. A certificate's scope covered it
+when the two were equal, when it was `*`, or when it ended in `:*` and the
+request's began with what came before. The token endpoint read the scope it
+was asked for as text, and a bundle token's scopes covered a need by the same
+prefix rule.
+
+Read as text, a scope has no structure a recipient can read: where one part
+ends, and which surface it names, depend on how its values are spelled. A
+method that acts on nothing a scope names, `initialize` and every
+notification among them, still needed a scope that names it, and a call
+through the vault needed one scope whatever its service, so no lease could be
+held to one service there.
+
+**Decision.** One grammar reads every scope (`readScope`,
+`src/routes/lease-scope.ts`). A scope is `*`, or a kind and that kind's fixed
+number of components: `tool:<name>:<target>`, `disclosure:<peer>`,
+`oci:<operation>:<repository>` and `vault:<operation>:<service>`. A component
+is `*` or a value, written one way: its UTF-8, with each octet that is
+unreserved (RFC 3986 §2.3) or `/` as itself and every other one
+percent-encoded with uppercase hex, so equal texts are equal scopes. A scope
+covers a need of its kind when each of its components is `*` or the need's,
+and `*` covers every scope. Each surface states what a request needs: a
+`tools/call` needs `tool:<name>:<repo>`, with `*` at a place whose value the
+call does not carry as text; every other MCP request and every notification
+needs a valid lease alone; a disclosure read needs `disclosure:<fp>`; an OCI
+push `oci:write:<repository>`; and a call through the vault
+`vault:proxy:<service>`, ADR-0047's vocabulary. The token endpoint reads the
+scope it is asked for by the grammar (ADR-0086), and a bundle token's
+space-separated scopes are each read by it, one it does not read granting
+nothing. A certificate whose scope does not read is refused as unauthenticated
+(`-32001`), whatever the request needs.
+
+**Consequences.**
+
+- Any valid lease lists the tools, discovers the server, initializes, pings
+  and sends a notification (SCOPES.md §4.1), and a lease can be held to one
+  service through the vault.
+- A 0.1.0 scope other than `*` does not read, so a certificate that carries
+  one admits nothing until its scope is minted again in the grammar:
+  `<name>:<repo>` is `tool:<name>:<repo>`, and a disclosure scope spells the
+  fingerprint's colon `%3A`. The golden certificates in
+  `test/wire/fixtures/cert-chain.ts`, shared with LLO, keep their 0.1.0
+  scopes. A test that needs a narrower scope mints a certificate when it runs
+  (`testAuthority`, `test/helpers/lease-cert.ts`), laid out as the golden
+  ones are, which a test holds byte for byte.
+- A refusal is logged with the need's text, and with none for a request that
+  needs a valid lease alone (ADR-0085).
+- A certificate carries one scope, so a workload whose requests need scopes
+  of two kinds holds `*`: a harness run calls the gateway's tools and the
+  vault, and the dev minter mints it `*`
+  (`rs/crates/cas/examples/mint-dev-cert.rs`). Whether a certificate may
+  carry a list of scopes is open (SCOPES.md §10).
+
+Spec: `interlace-spec/0.2.0-draft/SCOPES.md`, with its vectors
+(`test-vectors/scopes.json`), which `test/routes/lease-scope.test.ts` runs.
 
 ## See also
 

@@ -10,15 +10,16 @@ import {
   ERR_UNAUTHENTICATED,
   canonicalRequestBytes,
   certFingerprint,
-  deriveRequestScope,
   leaseErrorResponse,
   LEASE_HEADERS,
   parseAuthHeaders,
-  scopeAllows,
   verifyAndUpsertLease,
 } from "../../src/routes/lease-middleware.ts";
+import { LEASE_ALONE, scopeOf } from "../../src/routes/lease-scope.ts";
 import type { CABundle } from "../../src/storage/ca-bundle-cache.ts";
+import { hexEncode } from "../../src/wire/hex.ts";
 import {
+  CERT_ADMIN_B64,
   CERT_FULL_B64,
   CERT_MINIMAL_B64,
   CERT_WRONG_MASTER_B64,
@@ -38,6 +39,7 @@ import {
   SAMPLE_TS_MS,
   SAMPLE_URL,
 } from "../wire/fixtures/cert-chain.ts";
+import { testAuthority } from "../helpers/lease-cert.ts";
 import { signedRequest } from "../helpers/signed-request.ts";
 
 // ── Fixture helpers ──────────────────────────────────────────────────────
@@ -272,99 +274,6 @@ describe("canonicalRequestBytes", () => {
   });
 });
 
-// ── deriveRequestScope ──────────────────────────────────────────────────
-
-describe("deriveRequestScope", () => {
-  it("tools/list → tools:list", () => {
-    expect(deriveRequestScope("tools/list", undefined)).toBe("tools:list");
-  });
-
-  it("tools/call name=X args.repo=R → X:R", () => {
-    expect(deriveRequestScope("tools/call", { name: "bead_create", arguments: { repo: "/r/foo" } }))
-      .toBe("bead_create:/r/foo");
-  });
-
-  // SEP-2575's discovery method (cloister-dabbe1). Before its entry existed,
-  // it derived "unknown:<method>" — grantable only to a "*" cert, which the
-  // grammar's own comment says should never be minted in production. Net:
-  // server/discover (a spec MUST, intended as the FIRST call a client makes)
-  // was scope-denied for every production cert whenever the gate enforced.
-  it("server/discover → server:discover", () => {
-    expect(deriveRequestScope("server/discover", undefined)).toBe("server:discover");
-  });
-
-  // The gateway does not implement subscriptions/listen, so its scope is the
-  // one of any method it does not serve, which only a "*" cert grants.
-  it("subscriptions/listen → unknown:subscriptions/listen, as any method the gateway does not implement", () => {
-    expect(deriveRequestScope("subscriptions/listen", { notifications: { toolsListChanged: true } }))
-      .toBe("unknown:subscriptions/listen");
-    expect(scopeAllows("subscriptions:listen", deriveRequestScope("subscriptions/listen", undefined))).toBe(false);
-  });
-
-  it("a cert scoped server:discover grants exactly the derived discover scope", () => {
-    // The grammar entry and the grant compose: this is what makes the spec's
-    // MUST reachable by a NON-admin cert. Before, only "*" could pass.
-    expect(scopeAllows("server:discover", deriveRequestScope("server/discover", undefined))).toBe(true);
-    // And it grants nothing else — no accidental widening.
-    expect(scopeAllows("server:discover", "tools:list")).toBe(false);
-    expect(scopeAllows("server:discover", deriveRequestScope("tools/call", { name: "bead_list" }))).toBe(false);
-  });
-
-  it("genuinely unknown methods still derive the ungrantable unknown: scope", () => {
-    // Deny-by-default is correct for methods the grammar has never heard of;
-    // the fix for SEP-2575 methods must not accidentally open this up.
-    expect(deriveRequestScope("some/new-method", undefined)).toBe("unknown:some/new-method");
-  });
-
-  it("tools/call name=X without repo → X:*", () => {
-    expect(deriveRequestScope("tools/call", { name: "lsp_hover", arguments: { file: "/a.rs" } }))
-      .toBe("lsp_hover:*");
-    expect(deriveRequestScope("tools/call", { name: "tools/list" }))
-      .toBe("tools/list:*");
-  });
-
-  it("tools/call without name → tools:call:no_name", () => {
-    expect(deriveRequestScope("tools/call", {})).toBe("tools:call:no_name");
-    expect(deriveRequestScope("tools/call", undefined)).toBe("tools:call:no_name");
-  });
-
-  it("unknown method → unknown:<method>", () => {
-    expect(deriveRequestScope("foo/bar", undefined)).toBe("unknown:foo/bar");
-  });
-});
-
-// ── scopeAllows ──────────────────────────────────────────────────────────
-
-describe("scopeAllows", () => {
-  it("admin '*' allows anything", () => {
-    expect(scopeAllows("*", "bead_create:/r/foo")).toBe(true);
-    expect(scopeAllows("*", "anything:goes")).toBe(true);
-  });
-
-  it("exact match allows", () => {
-    expect(scopeAllows("bead_create:/r/foo", "bead_create:/r/foo")).toBe(true);
-  });
-
-  it("exact non-match rejects", () => {
-    expect(scopeAllows("bead_create:/r/foo", "bead_create:/r/bar")).toBe(false);
-    expect(scopeAllows("bead_create:/r/foo", "bead_close:/r/foo")).toBe(false);
-  });
-
-  it("'X:*' grants any 'X:something'", () => {
-    expect(scopeAllows("bead_create:*", "bead_create:/r/foo")).toBe(true);
-    expect(scopeAllows("bead_create:*", "bead_create:/r/bar")).toBe(true);
-    expect(scopeAllows("bead_create:*", "bead_create:")).toBe(true);
-  });
-
-  it("'X:*' does NOT grant 'Y:something'", () => {
-    expect(scopeAllows("bead_create:*", "bead_close:/r/foo")).toBe(false);
-  });
-
-  it("'X:*' does NOT grant bare 'X' (must include the colon)", () => {
-    expect(scopeAllows("bead_create:*", "bead_create")).toBe(false);
-  });
-});
-
 // ── leaseErrorResponse ──────────────────────────────────────────────────
 
 describe("leaseErrorResponse", () => {
@@ -435,9 +344,14 @@ function makeBundle(overrides: Partial<CABundle> = {}): CABundle {
   };
 }
 
+// The SAMPLE_* envelopes carry CERT_ADMIN, whose scope is "*": every
+// certificate in the fixture holds the one ephemeral key the SAMPLE_*
+// signatures were made with, and CERT_FULL's scope is 0.1.0's, which no
+// scope the grammar reads is (SCOPES.md §2). A test of a narrower scope
+// mints its certificate (`testAuthority`).
 function happyHeaders(): Record<string, string> {
   return {
-    "authorization":  `Signet ${CERT_FULL_B64}`,
+    "authorization":  `Signet ${CERT_ADMIN_B64}`,
     "x-signet-sig":   SAMPLE_SIG_B64,
     "x-signet-ts":    String(SAMPLE_TS_MS),
     "x-signet-nonce": SAMPLE_NONCE_B64,
@@ -448,6 +362,9 @@ const SAMPLE_PARAMS = {
   name: "bead_create",
   arguments: { repo: "/repos/foo" },
 } as const;
+
+// What the SAMPLE_* request (a bead_create call for /repos/foo) needs of a lease.
+const SAMPLE_NEED = scopeOf("tool", ["bead_create", "/repos/foo"]);
 
 // The SAMPLE_* request's body, as its bytes.
 const SAMPLE_BODY = utf8(SAMPLE_BODY_JSON);
@@ -490,15 +407,14 @@ describe("verifyAndUpsertLease", () => {
 
     const result = await verifyAndUpsertLease({
       req, body,
-      method: "tools/call",
-      params: SAMPLE_PARAMS,
+      need: SAMPLE_NEED,
       env, bundle: makeBundle(),
       nowMs: HAPPY_NOW_MS,
     });
 
     if ("code" in result) throw new Error(`expected ok, got ${result.code}: ${result.message}`);
     expect(result.peerFp).toBe("sha256:abc123def456");
-    expect(result.scope).toBe("bead_create:/repos/foo");
+    expect(result.scope).toBe("*");
     expect(result.epoch).toBe(7);
     expect(result.certFp).toMatch(/^[0-9a-f]{64}$/);
     expect(result.requestCanon).toEqual(SAMPLE_SIGNED_BYTES);
@@ -509,8 +425,7 @@ describe("verifyAndUpsertLease", () => {
 
     const result = await verifyAndUpsertLease({
       req, body: SAMPLE_BODY,
-      method: "tools/call",
-      params: SAMPLE_PARAMS,
+      need: SAMPLE_NEED,
       env, bundle: makeBundle(),
       nowMs: SAMPLE_TS_MS + 5_000, // the gateway reads the request 5 s after it was signed
     });
@@ -526,7 +441,7 @@ describe("verifyAndUpsertLease", () => {
 
     const result = await verifyAndUpsertLease({
       req, body: SAMPLE_BODY,
-      method: "tools/call", params: SAMPLE_PARAMS,
+      need: SAMPLE_NEED,
       env, bundle: makeBundle(), nowMs: HAPPY_NOW_MS,
     });
 
@@ -543,7 +458,7 @@ describe("verifyAndUpsertLease", () => {
 
     const result = await verifyAndUpsertLease({
       req, body: SAMPLE_BODY,
-      method: "tools/call", params: SAMPLE_PARAMS,
+      need: SAMPLE_NEED,
       env, bundle: makeBundle(), nowMs: HAPPY_NOW_MS,
     });
 
@@ -562,7 +477,7 @@ describe("verifyAndUpsertLease", () => {
 
     const result = await verifyAndUpsertLease({
       req, body: SAMPLE_BODY,
-      method: "tools/call", params: SAMPLE_PARAMS,
+      need: SAMPLE_NEED,
       env, bundle: makeBundle(), nowMs: HAPPY_NOW_MS,
     });
 
@@ -572,13 +487,34 @@ describe("verifyAndUpsertLease", () => {
     }
   });
 
+  it("refuses a cert whose scope the grammar does not read as ERR_UNAUTHENTICATED, naming the rule it breaks", async () => {
+    // CERT_FULL's scope is 0.1.0's `bead_create:/repos/foo`, which names
+    // no kind SCOPES.md §2 defines. The certificate verifies; its claim
+    // says nothing a request could be held to, so no request is admitted
+    // under it, whatever it needs.
+    const h = happyHeaders();
+    h["authorization"] = `Signet ${CERT_FULL_B64}`;
+    for (const need of [SAMPLE_NEED, LEASE_ALONE] as const) {
+      const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: h });
+      const result = await verifyAndUpsertLease({
+        req, body: SAMPLE_BODY,
+        need,
+        env, bundle: makeBundle(), nowMs: HAPPY_NOW_MS,
+      });
+      expect(result).toEqual({
+        code: ERR_UNAUTHENTICATED,
+        message: "cert scope is not a scope: its kind is none of tool, disclosure, oci, vault",
+      });
+    }
+  });
+
   it("rejects cert with epoch ahead of bundle → ERR_EPOCH_MISMATCH (503)", async () => {
     // Cert claims epoch=7; serve bundle.epoch=5 (cert > bundle = "claims newer than reality").
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: happyHeaders() });
 
     const result = await verifyAndUpsertLease({
       req, body: SAMPLE_BODY,
-      method: "tools/call", params: SAMPLE_PARAMS,
+      need: SAMPLE_NEED,
       env, bundle: makeBundle({ epoch: 5 }), nowMs: HAPPY_NOW_MS,
     });
 
@@ -591,7 +527,7 @@ describe("verifyAndUpsertLease", () => {
     // Bundle two epochs ahead, no prevKeyId → cert.epoch=7 invalid.
     const result = await verifyAndUpsertLease({
       req, body: SAMPLE_BODY,
-      method: "tools/call", params: SAMPLE_PARAMS,
+      need: SAMPLE_NEED,
       env, bundle: makeBundle({ epoch: 9 }), nowMs: HAPPY_NOW_MS,
     });
 
@@ -605,7 +541,7 @@ describe("verifyAndUpsertLease", () => {
     // signed our cert at epoch 7. cert.epoch=7 is accepted.
     const result = await verifyAndUpsertLease({
       req, body: SAMPLE_BODY,
-      method: "tools/call", params: SAMPLE_PARAMS,
+      need: SAMPLE_NEED,
       env, bundle: makeBundle({
         epoch: 8,
         keyId: "next",
@@ -624,7 +560,7 @@ describe("verifyAndUpsertLease", () => {
 
     const result = await verifyAndUpsertLease({
       req, body: SAMPLE_BODY,
-      method: "tools/call", params: SAMPLE_PARAMS,
+      need: SAMPLE_NEED,
       env, bundle: makeBundle({ keys: {} }),  // active key id present but key missing
       nowMs: HAPPY_NOW_MS,
     });
@@ -637,7 +573,7 @@ describe("verifyAndUpsertLease", () => {
     // before not_before is 10s skew (inside ±60s clock-skew window) so
     // the validity-window check fires, not clock-skew.
     const headers = {
-      "authorization":  `Signet ${CERT_FULL_B64}`,
+      "authorization":  `Signet ${CERT_ADMIN_B64}`,
       "x-signet-sig":   SAMPLE_NEAR_NB_SIG_B64,
       "x-signet-ts":    String(SAMPLE_NEAR_NB_TS_MS),
       "x-signet-nonce": SAMPLE_NEAR_NB_NONCE_B64,
@@ -646,7 +582,7 @@ describe("verifyAndUpsertLease", () => {
 
     const result = await verifyAndUpsertLease({
       req, body: SAMPLE_BODY,
-      method: "tools/call", params: SAMPLE_PARAMS,
+      need: SAMPLE_NEED,
       env, bundle: makeBundle(), nowMs: NEAR_NB_PAST_NOW_MS,
     });
 
@@ -658,7 +594,7 @@ describe("verifyAndUpsertLease", () => {
     // NEAR_NA edge envelope; same defense-in-depth setup as the not_before
     // test, just past the upper end.
     const headers = {
-      "authorization":  `Signet ${CERT_FULL_B64}`,
+      "authorization":  `Signet ${CERT_ADMIN_B64}`,
       "x-signet-sig":   SAMPLE_NEAR_NA_SIG_B64,
       "x-signet-ts":    String(SAMPLE_NEAR_NA_TS_MS),
       "x-signet-nonce": SAMPLE_NEAR_NA_NONCE_B64,
@@ -667,7 +603,7 @@ describe("verifyAndUpsertLease", () => {
 
     const result = await verifyAndUpsertLease({
       req, body: SAMPLE_BODY,
-      method: "tools/call", params: SAMPLE_PARAMS,
+      need: SAMPLE_NEED,
       env, bundle: makeBundle(), nowMs: NEAR_NA_FUTURE_NOW_MS,
     });
 
@@ -680,7 +616,7 @@ describe("verifyAndUpsertLease", () => {
     // Without this, a regression in clock-skew could pass the
     // "rejects before not_before" test for the wrong reason.
     const headers = {
-      "authorization":  `Signet ${CERT_FULL_B64}`,
+      "authorization":  `Signet ${CERT_ADMIN_B64}`,
       "x-signet-sig":   SAMPLE_NEAR_NB_SIG_B64,
       "x-signet-ts":    String(SAMPLE_NEAR_NB_TS_MS),
       "x-signet-nonce": SAMPLE_NEAR_NB_NONCE_B64,
@@ -689,7 +625,7 @@ describe("verifyAndUpsertLease", () => {
 
     const result = await verifyAndUpsertLease({
       req, body: SAMPLE_BODY,
-      method: "tools/call", params: SAMPLE_PARAMS,
+      need: SAMPLE_NEED,
       env, bundle: makeBundle(), nowMs: NEAR_NB_HAPPY_NOW_MS,
     });
 
@@ -703,7 +639,7 @@ describe("verifyAndUpsertLease", () => {
     const result = await verifyAndUpsertLease({
       req,
       body: utf8('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"bead_create","arguments":{"repo":"/repos/BAR"}}}'),
-      method: "tools/call", params: SAMPLE_PARAMS,
+      need: SAMPLE_NEED,
       env, bundle: makeBundle(), nowMs: HAPPY_NOW_MS,
     });
 
@@ -717,7 +653,7 @@ describe("verifyAndUpsertLease", () => {
 
     const result = await verifyAndUpsertLease({
       req, body: SAMPLE_BODY,
-      method: "tools/call", params: SAMPLE_PARAMS,
+      need: SAMPLE_NEED,
       env, bundle: makeBundle(), nowMs: HAPPY_NOW_MS,
     });
 
@@ -734,7 +670,7 @@ describe("verifyAndUpsertLease", () => {
 
       const result = await verifyAndUpsertLease({
         req, body: SAMPLE_BODY,
-        method: "tools/call", params: SAMPLE_PARAMS,
+        need: SAMPLE_NEED,
         env, bundle: makeBundle(), nowMs: HAPPY_NOW_MS,
       });
 
@@ -742,29 +678,44 @@ describe("verifyAndUpsertLease", () => {
     }
   });
 
-  it("rejects scope mismatch — cert grants bead_create:/repos/foo but request hits a different repo → ERR_SCOPE_DENIED (403)", async () => {
-    // Re-derive a sig that covers the alternate body (so we get past the
-    // sig check and reach the scope check). We can't do that without the
-    // ephemeral private key, so instead we keep the signed body but
-    // override the parsed `params` (the verifier derives the requested
-    // scope from `method` + `params`, not from the body string).
-    const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: happyHeaders() });
-
-    const result = await verifyAndUpsertLease({
-      req, body: SAMPLE_BODY,
-      method: "tools/call",
-      params: { name: "bead_create", arguments: { repo: "/repos/BAR" } },
-      env, bundle: makeBundle(), nowMs: HAPPY_NOW_MS,
+  it("rejects scope mismatch — cert grants tool:bead_create:/repos/foo but request hits a different repo → ERR_SCOPE_DENIED (403)", async () => {
+    // A certificate whose scope names the tool for /repos/foo, minted by an
+    // authority made for the test, whose master the bundle names. The same
+    // certificate admits the call for /repos/foo, so what refuses the call
+    // for /repos/BAR is its scope.
+    const authority = await testAuthority();
+    const certB64 = await authority.mint({ scope: "tool:bead_create:/repos/foo" });
+    const bundle = makeBundle({ keys: { active: authority.masterPubkeyB64Std } });
+    const call = (repo: string) => signedRequest({
+      body: utf8(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "bead_create", arguments: { repo } } })),
+      certB64,
     });
 
-    expect(result).toMatchObject({ code: ERR_SCOPE_DENIED });
-    if ("code" in result) expect(result.message).toMatch(/scope/i);
+    const foo = await call("/repos/foo");
+    const admitted = await verifyAndUpsertLease({
+      req: foo.request, body: foo.body,
+      need: scopeOf("tool", ["bead_create", "/repos/foo"]),
+      env, bundle, nowMs: foo.nowMs,
+    });
+    if ("code" in admitted) throw new Error(`expected ok, got ${admitted.code}: ${admitted.message}`);
+    expect(admitted.scope).toBe("tool:bead_create:/repos/foo");
+
+    const bar = await call("/repos/BAR");
+    const result = await verifyAndUpsertLease({
+      req: bar.request, body: bar.body,
+      need: scopeOf("tool", ["bead_create", "/repos/BAR"]),
+      env, bundle, nowMs: bar.nowMs,
+    });
+    expect(result).toEqual({
+      code:    ERR_SCOPE_DENIED,
+      message: "cert scope 'tool:bead_create:/repos/foo' does not cover 'tool:bead_create:/repos/BAR'",
+    });
   });
 
   it("rejects when ephemeral pubkey in cert doesn't match the signing key (tampered cert)", async () => {
     // Flip a byte in the SPKI region of the cert. The cert chain verify
     // will fail (signature over TbsCertificate is broken).
-    const certBytes = b64uDecode(CERT_FULL_B64);
+    const certBytes = b64uDecode(CERT_ADMIN_B64);
     certBytes[40] ^= 0x80;
     const tamperedB64 = b64uEncode(certBytes);
     const h = happyHeaders();
@@ -773,7 +724,7 @@ describe("verifyAndUpsertLease", () => {
 
     const result = await verifyAndUpsertLease({
       req, body: SAMPLE_BODY,
-      method: "tools/call", params: SAMPLE_PARAMS,
+      need: SAMPLE_NEED,
       env, bundle: makeBundle(), nowMs: HAPPY_NOW_MS,
     });
 
@@ -789,7 +740,7 @@ describe("verifyAndUpsertLease", () => {
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: happyHeaders() });
     const result = await verifyAndUpsertLease({
       req, body: SAMPLE_BODY,
-      method: "tools/call", params: SAMPLE_PARAMS,
+      need: SAMPLE_NEED,
       env, bundle: makeBundle(), nowMs: HAPPY_NOW_MS,
     });
     if ("code" in result) throw new Error(`expected ok, got ${result.code}: ${result.message}`);
@@ -799,34 +750,43 @@ describe("verifyAndUpsertLease", () => {
     expect(after?.seq).toBeGreaterThan(beforeSeq);
   });
 
-  it("the counter chain folds the X-Signet-Ts the caller signed: the spec's envelope request leaves the spec's genesis hash", async () => {
+  it("the counter chain folds the X-Signet-Ts the caller signed: the spec's envelope request leaves the spec's chain step over its cert", async () => {
     // ADR-0007, amendment 2026-12-22; interlace-spec 0.1.0 §4.1. The
-    // SAMPLE_* request is the spec's: its cert is lease-counter.json's
-    // fixed cert, and its nonce and X-Signet-Ts are the genesis vector's.
-    // The gateway reads it 5 s after it was signed, inside the ±60 s
-    // bound. A peer derives the chain from what it signed, so the head
-    // is the spec's; only updated_at records the gateway's clock.
+    // SAMPLE_* request carries the genesis vector's nonce and X-Signet-Ts.
+    // Its cert is CERT_ADMIN: the vector's own is CERT_FULL, whose 0.1.0
+    // scope the grammar does not read (SCOPES.md §2), so the head is the
+    // vector's chain step taken over CERT_ADMIN's fingerprint, the step
+    // held first to the vector's own expected hash. The gateway reads the
+    // request 5 s after it was signed, inside the ±60 s bound. A peer
+    // derives the chain from what it signed; only updated_at records the
+    // gateway's clock.
     const genesis = leaseCounterVectors.vectors.find((v) => v.seq === 1);
     if (!genesis) throw new Error("lease-counter.json holds no genesis vector");
     expect(genesis.inputs.nonce_b64).toBe(SAMPLE_NONCE_B64);
     expect(genesis.inputs.ts_ms).toBe(SAMPLE_TS_MS);
+    // The step lease-counter.json states: sha256_hex(prev || cert_fp || nonce || ts), as UTF-8, with no separator.
+    const step = async (prev: string, certFp: string): Promise<string> => hexEncode(new Uint8Array(
+      await crypto.subtle.digest("SHA-256", utf8(`${prev}${certFp}${genesis.inputs.nonce_b64}${genesis.inputs.ts_ms}`)),
+    ));
+    expect(await step(genesis.inputs.prev_chain_hash, genesis.inputs.cert_fp)).toBe(genesis.expected_last_chain_hash);
+    const certFp = hexEncode(new Uint8Array(await crypto.subtle.digest("SHA-256", b64uDecode(CERT_ADMIN_B64))));
 
     const nowMs = SAMPLE_TS_MS + 5_000;
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: happyHeaders() });
     const result = await verifyAndUpsertLease({
       req, body: SAMPLE_BODY,
-      method: "tools/call", params: SAMPLE_PARAMS,
+      need: SAMPLE_NEED,
       env, bundle: makeBundle(), nowMs,
     });
     if ("code" in result) throw new Error(`expected ok, got ${result.code}: ${result.message}`);
-    expect(result.certFp).toBe(genesis.inputs.cert_fp);
+    expect(result.certFp).toBe(certFp);
 
     const trustStub = env.TRUST_STORE.get(env.TRUST_STORE.idFromName("cluster"));
     expect(await trustStub.getLeaseCounter("sha256:abc123def456")).toEqual({
       peer_fingerprint: "sha256:abc123def456",
       seq:              genesis.seq,
-      last_chain_hash:  genesis.expected_last_chain_hash,
-      last_cert_fp:     genesis.inputs.cert_fp,
+      last_chain_hash:  await step(genesis.inputs.prev_chain_hash, certFp),
+      last_cert_fp:     certFp,
       updated_at:       nowMs,
     });
   });
@@ -841,7 +801,7 @@ describe("verifyAndUpsertLease", () => {
 describe("verifyAndUpsertLease — the body's bytes", () => {
   const verify = (req: Request, body: Uint8Array, nowMs: number) => verifyAndUpsertLease({
     req, body,
-    method: "tools/call", params: SAMPLE_PARAMS,
+    need: SAMPLE_NEED,
     env, bundle: makeBundle(), nowMs,
   });
 
@@ -874,9 +834,7 @@ describe("verifyAndUpsertLease — the body's bytes", () => {
 describe("verifyAndUpsertLease — replay defense", () => {
   const baseArgs = () => ({
     body: SAMPLE_BODY,
-    id: 1,
-    method: "tools/call",
-    params: SAMPLE_PARAMS,
+    need: SAMPLE_NEED,
     env, bundle: makeBundle(), nowMs: HAPPY_NOW_MS,
   });
 
@@ -911,14 +869,18 @@ describe("verifyAndUpsertLease — replay defense", () => {
     const first = await verifyAndUpsertLease({ ...baseArgs(), req: original });
     expect("code" in first).toBe(false);
 
-    // The retry: same envelope (same nonce), different params — exactly what
-    // an implementation would produce if it treated the retry as "the same
-    // request continued" instead of a new signed request.
+    // The retry: same envelope (same nonce), its body the call with
+    // inputResponses — exactly what an implementation would produce if it
+    // treated the retry as "the same request continued" instead of a new
+    // signed request.
     const retry = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: happyHeaders() });
     const second = await verifyAndUpsertLease({
       ...baseArgs(),
       req: retry,
-      params: { ...SAMPLE_PARAMS, inputResponses: [{ requestId: "r1", value: "yes" }] },
+      body: utf8(JSON.stringify({
+        jsonrpc: "2.0", id: 1, method: "tools/call",
+        params: { ...SAMPLE_PARAMS, inputResponses: [{ requestId: "r1", value: "yes" }] },
+      })),
     });
 
     expect("code" in second).toBe(true);
@@ -960,7 +922,7 @@ describe("verifyAndUpsertLease — clock-skew bound", () => {
 
     const result = await verifyAndUpsertLease({
       req, body: SAMPLE_BODY,
-      method: "tools/call", params: SAMPLE_PARAMS,
+      need: SAMPLE_NEED,
       env, bundle: makeBundle(), nowMs: SAMPLE_TS_MS + 65_000,
     });
 
@@ -973,7 +935,7 @@ describe("verifyAndUpsertLease — clock-skew bound", () => {
 
     const result = await verifyAndUpsertLease({
       req, body: SAMPLE_BODY,
-      method: "tools/call", params: SAMPLE_PARAMS,
+      need: SAMPLE_NEED,
       env, bundle: makeBundle(), nowMs: SAMPLE_TS_MS - 65_000,
     });
 
@@ -985,7 +947,7 @@ describe("verifyAndUpsertLease — clock-skew bound", () => {
 
     const result = await verifyAndUpsertLease({
       req, body: SAMPLE_BODY,
-      method: "tools/call", params: SAMPLE_PARAMS,
+      need: SAMPLE_NEED,
       env, bundle: makeBundle(), nowMs: SAMPLE_TS_MS + 30_000,  // 30s skew
     });
 
@@ -1002,7 +964,7 @@ describe("verifyAndUpsertLease — clock-skew bound", () => {
 
     const result = await verifyAndUpsertLease({
       req, body: SAMPLE_BODY,
-      method: "tools/call", params: SAMPLE_PARAMS,
+      need: SAMPLE_NEED,
       env, bundle: makeBundle(), nowMs: SAMPLE_TS_MS + 200_000,
     });
 

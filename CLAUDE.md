@@ -415,7 +415,13 @@ says. Don't edit `CHANGELOG.md`; `task changelog:fold` writes it.
   `verifyAndUpsertLease` runs the full pipeline: header parse → clock-
   skew bound → wasm32 cert chain verify → claims required → epoch +
   validity-window check → Web Crypto Ed25519 request-sig verify →
-  scope match → seen-nonces replay check → TrustStore RPC upsert.
+  need check → seen-nonces replay check → TrustStore RPC upsert.
+  Every scope, a certificate's or a token's, is read by one grammar
+  (`readScope`, `src/routes/lease-scope.ts`; interlace-spec 0.2.0-draft
+  SCOPES.md), and each route states what a request needs of a lease
+  (`requestNeed` on `/mcp`): a valid lease alone, or a scope, which a
+  granted one covers component by component (`meets`). Don't compare scope
+  text by prefix anywhere.
   **Wired into `McpEdgeRoute.handlePost`** (cloister-b89fdb). The gate
   posture comes from `resolveLeaseGate` (`src/routes/lease-gate.ts`) per
   ADR-0053, and the **only** "off" is `CLOISTER_MODE=dev` *and* no
@@ -486,7 +492,8 @@ says. Don't edit `CHANGELOG.md`; `task changelog:fold` writes it.
   404 error responses (threat model §9). Declared as a `disclosure`
   route kind (`manifest/cloister.capnp`). Lease-gated whenever the gate enforces
   (see `resolveLeaseGate` above — not merely "when
-  `INTERLACE_ROOT_PUBKEY` is set"); scope `disclosure:<fp>`.
+  `INTERLACE_ROOT_PUBKEY` is set"); scope `disclosure:<fp>`, the fingerprint
+  written as a scope value (`disclosure:sha256%3A…`).
   Auth-failure collapses into the same constant-time 404 to avoid
   peer-existence + cert-validity oracles.
 - **Threat model is the contract** for the lease/attestation surface —
