@@ -44,7 +44,7 @@
  */
 
 import type { Env, McpTool } from "../../types.ts";
-import { JsonRpcInvocationError, type CallToolResult, type ToolBackend } from "../../backends.ts";
+import { INTERNAL_ERROR, JsonRpcInvocationError, type CallToolResult, type ToolBackend } from "../../backends.ts";
 import type { UdsForwardBackend } from "../types.ts";
 import { DeclaredTools } from "../spec.ts";
 import { callThroughCompanion, companionSender, companionUnconfigured } from "./companion.ts";
@@ -87,7 +87,7 @@ export class UdsForwardToolBackend implements ToolBackend {
     const send = companionSender(env, boundText(env.COMPANION_URL), this.fetchImpl);
     if (!send) {
       throw new JsonRpcInvocationError(
-        -32603,
+        INTERNAL_ERROR,
         `manifest: ${companionUnconfigured("COMPANION_URL")} — cannot route ${this.handlesPrefix || toolName}* calls to UDS socket "${this.spec.socketPath}"`,
       );
     }

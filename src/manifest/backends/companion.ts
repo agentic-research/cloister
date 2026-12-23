@@ -25,7 +25,7 @@
 
 import type { Env } from "../../types.ts";
 import { addressed } from "../../core-env.ts";
-import { JsonRpcInvocationError, upstreamHttpRefusal, type CallToolResult } from "../../backends.ts";
+import { INTERNAL_ERROR, JsonRpcInvocationError, upstreamHttpRefusal, type CallToolResult } from "../../backends.ts";
 import { canonical, type CanonicalValue } from "../../storage/canonical.ts";
 import { base64Encode } from "../../wire/base64.ts";
 import { encodeToolCall } from "../../wire/tool-call.ts";
@@ -97,9 +97,9 @@ export interface CompanionCall {
  * (`contentBlock`), and `isError` is the tool's own failure, which MCP has the
  * model read, so it is passed on as the upstream set it.
  *
- * A failure of the call itself is a `JsonRpcInvocationError` -32603: the
- * companion cannot be reached, refuses the request, or answers with no
- * `ToolResult`, or with an item MCP does not define.
+ * A failure of the call itself is a `JsonRpcInvocationError` whose code is
+ * `INTERNAL_ERROR`: the companion cannot be reached, refuses the request, or
+ * answers with no `ToolResult`, or with an item MCP does not define.
  */
 export async function callThroughCompanion(send: CompanionSend, call: CompanionCall): Promise<CallToolResult> {
   // canonical() refuses a value JSON cannot carry: a function, a symbol, NaN
@@ -120,7 +120,7 @@ export async function callThroughCompanion(send: CompanionSend, call: CompanionC
     res = await send({ method: "POST", headers, body: requestBytes });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    throw new JsonRpcInvocationError(-32603, `companion unreachable: ${msg}`);
+    throw new JsonRpcInvocationError(INTERNAL_ERROR, `companion unreachable: ${msg}`);
   }
 
   if (!res.ok) throw await upstreamHttpRefusal("companion", res);
@@ -130,7 +130,7 @@ export async function callThroughCompanion(send: CompanionSend, call: CompanionC
     respBytes = new Uint8Array(await res.arrayBuffer());
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    throw new JsonRpcInvocationError(-32603, `companion returned non-binary body: ${msg}`);
+    throw new JsonRpcInvocationError(INTERNAL_ERROR, `companion returned non-binary body: ${msg}`);
   }
 
   let result: ToolResult;
@@ -138,7 +138,7 @@ export async function callThroughCompanion(send: CompanionSend, call: CompanionC
     result = decodeToolResult(respBytes);
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    throw new JsonRpcInvocationError(-32603, `companion response not valid capnp ToolResult: ${msg}`);
+    throw new JsonRpcInvocationError(INTERNAL_ERROR, `companion response not valid capnp ToolResult: ${msg}`);
   }
 
   return {
@@ -166,6 +166,6 @@ function resourceContents(bytes: Uint8Array): unknown {
     return JSON.parse(RESOURCE_DECODER.decode(bytes));
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    throw new JsonRpcInvocationError(-32603, `companion's resource item is not the UTF-8 JSON of a resource's contents: ${msg}`);
+    throw new JsonRpcInvocationError(INTERNAL_ERROR, `companion's resource item is not the UTF-8 JSON of a resource's contents: ${msg}`);
   }
 }

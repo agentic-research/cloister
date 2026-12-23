@@ -505,3 +505,43 @@ answered that the bead had changed, and changed nothing.
 - **The edge calls only the tools a route declares**, `bead_create` among
   them, with the lease gate on as with it off: it finds the backend that
   declares the tool, then runs `bead_create` through the orchestrator.
+
+## Amendment 2026-12-23 — the edge's own errors carry the codes MCP's schema gives them
+
+The edge refused two requests with `-32600`, JSON-RPC's code for a message
+that is not a request, where MCP 2026-07-28 has a code for the error:
+
+- **A version the edge does not support is `UnsupportedProtocolVersionError`,
+  `-32022`.** A sessionless request whose `MCP-Protocol-Version` header names
+  a version the edge does not support is answered with HTTP 400 and, as
+  `data`, the versions the edge supports and the one requested, as MCP's
+  definition has it. The edge sent the status, the message and the `data`,
+  under `-32600`.
+- **A `_meta` protocol version that disagrees with the header is
+  `HeaderMismatchError`, `-32020`**, MCP's code for a header whose value does
+  not match the corresponding value in the body, with HTTP 400. The edge
+  answered a missing or malformed header with it already.
+
+Every code MCP's schema fixes is now read from the vendored schema, and none
+is written as a number:
+
+- **One rule reads a code from a definition** (`fixedCodes`,
+  `src/mcp-error-codes.ts`): it fixes one where a property named `code` has a
+  `const`, at any depth. JSON-RPC's codes are fixed on the error object
+  (`ParseError`), MCP's own on the response's `error`, in an `allOf`
+  (`UnsupportedProtocolVersionError`), so the path the gateway read before,
+  `$defs.<name>.properties.code.const`, read JSON-RPC's alone. `schemaCode`
+  (`src/backends.ts`) reads each code the gateway writes by the rule, and the
+  module refuses to load when a definition fixes no code or more than one.
+  The edge, the proxy's `roots/list` answer and the companion backends wrote
+  theirs as numbers; each names its constant.
+- **`lint:mcp-error-codes` holds it.** It reads every code the vendored
+  schema fixes by the same rule, and refuses a negated numeric literal of one
+  of them in the gateway's code, read through the gateway's program, however
+  the number is written. The codes cloister defines for itself, from `-32000`
+  to `-32019`, are not the schema's, so it reads none of them.
+
+The legacy `initialize` keeps `-32600` for a version the edge does not
+support. The revisions that govern it have the server answer with a version
+it supports instead, and reading that is a change of its own: the 2025-11-25
+schema is not vendored.
