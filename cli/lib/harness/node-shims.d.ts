@@ -86,6 +86,60 @@ declare module "node:crypto" {
   export function createHash(algorithm: string): Hash;
   export function randomBytes(size: number): { toString(encoding: "hex"): string };
   export function randomUUID(): string;
+  // The run's receipt signer compares the credential it is sent with the
+  // run's in constant time (./receipt-signer.mjs).
+  export function timingSafeEqual(a: Uint8Array, b: Uint8Array): boolean;
+}
+
+// The run's receipt signer listens on the host's loopback address, for the
+// run's gateway alone (./receipt-signer.mjs).
+declare module "node:http" {
+  export interface IncomingMessage {
+    method?: string;
+    url?: string;
+    headers: Record<string, string | string[] | undefined>;
+    // A chunk is a Buffer, which is a Uint8Array: Node's Buffer subclasses it.
+    on(event: "data", cb: (chunk: Uint8Array) => void): void;
+    off(event: "data", cb: (chunk: Uint8Array) => void): void;
+    once(event: "end", cb: () => void): void;
+    off(event: "end", cb: () => void): void;
+    once(event: "error", cb: (error: unknown) => void): void;
+    pause(): void;
+  }
+  export interface ServerResponse {
+    readonly headersSent: boolean;
+    writeHead(status: number, headers: Record<string, string>): void;
+    end(body: Uint8Array): void;
+    destroy(): void;
+  }
+  export interface Server {
+    listen(options: { host: string; port: number }, cb: () => void): void;
+    address(): { port: number } | string | null;
+    once(event: "error", cb: (error: unknown) => void): void;
+    off(event: "error", cb: (error: unknown) => void): void;
+    close(cb?: (error?: Error) => void): void;
+    closeAllConnections(): void;
+    unref(): void;
+  }
+  export function createServer(
+    options: { requestTimeout: number; headersTimeout: number; connectionsCheckingInterval: number },
+    handler: (request: IncomingMessage, response: ServerResponse) => void,
+  ): Server;
+}
+
+// A media type is read by the MIME grammar (./receipt-signer.mjs, and
+// src/wire/media-type.ts, which comes with the signer's paths).
+declare module "node:util" {
+  export class MIMEType {
+    constructor(input: string);
+    readonly essence: string;
+  }
+}
+
+// The run's authority tells a commitment's bytes from others
+// (./dev-authority.mjs).
+declare module "node:buffer" {
+  export const Buffer: { compare(a: Uint8Array, b: Uint8Array): number };
 }
 
 declare module "node:os" {

@@ -215,6 +215,10 @@ export class PreconditionError extends Error {
  * @property {import("./dev-authority.mjs").DevAuthority} authority  The run's
  *                                      certificate authority, which issues the
  *                                      shim's certificates and the sandbox's.
+ * @property {import("./receipt-signer.mjs").ReceiptSignerServer} receiptSigner
+ *                                      The authority's receipt signer, which
+ *                                      the gateway asks on the host's loopback
+ *                                      address, and teardown stops.
  * @property {string} runDir             The run's own directory, which holds
  *                                      its variables file.
  * @property {string} variablesPath      What the run gives the gateway, the
@@ -302,6 +306,8 @@ export class PreconditionError extends Error {
  *   Where `launch` hears a request to stop.
  * @property {typeof import("./dev-authority.mjs").devAuthority} [devAuthority]
  *   Makes the run's certificate authority (./dev-authority.mjs).
+ * @property {typeof import("./receipt-signer.mjs").serveReceiptSigner} [serveReceiptSigner]
+ *   Serves the authority's receipt signer to the run's gateway (./receipt-signer.mjs).
  * @property {(manifest: object) => Promise<Uint8Array>} [confinementDigest]
  *   The digest a confined run's certificates commit to; the CAS module's
  *   BLAKE3 of the manifest's canonical bytes by default (`confinementDigest`,

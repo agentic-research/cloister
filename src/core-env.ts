@@ -256,6 +256,15 @@ export interface CoreEnv {
   /// Dev CA bundle epoch (decimal). Must equal the dev cert's epoch.
   /// Defaults to 1 when unset. Dev-only.
   DEV_CA_EPOCH?: string;
+  /// The origin of the run's receipt signer, `http://127.0.0.1:<port>`, which
+  /// `cloister run` serves the run's authority on (ADR-0042, amended
+  /// 2026-12-23). When `CLOISTER_MODE === "dev"` and this is set, the gateway
+  /// signs its receipts through it and no other signer
+  /// (`src/routes/receipt-emitter.ts`). Dev-only.
+  DEV_RECEIPT_SIGNER?: string;
+  /// The bearer token the run's receipt signer authenticates the gateway by
+  /// (RFC 6750 §2.1), which the run makes for itself. Dev-only.
+  DEV_RECEIPT_SIGNER_TOKEN?: string;
 
   // ── Audit: receipt signing (RECEIPTS.md §2.1) ──────────────────────────
 

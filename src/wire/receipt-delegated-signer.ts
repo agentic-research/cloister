@@ -42,7 +42,8 @@
 
 import type { ReceiptCommitment } from "./receipts.ts";
 import { encodeCommitment, encodeReceiptEnvelope } from "./receipts.ts";
-import { base64UrlEncode } from "./base64.ts";
+import { base64UrlEncode, canonicalBase64UrlBytes } from "./base64.ts";
+import { hasMediaType } from "./media-type.ts";
 
 /**
  * The subset of notme's `ReceiptSigner` entrypoint this module uses.
@@ -81,7 +82,7 @@ export class DelegatedReceiptSignError extends Error {
   override readonly name = "DelegatedReceiptSignError";
   readonly code: string;
   constructor(code: string, message: string) {
-    super(`notme rejected the receipt commitment (${code}): ${message}`);
+    super(`the receipt signer refused the commitment (${code}): ${message}`);
     this.code = code;
   }
 }
@@ -211,6 +212,129 @@ export class DelegatedReceiptSigner {
 export function delegatedReceiptSignerFrom(binding: unknown): DelegatedReceiptSigner | null {
   if (!binding) return null;
   return new DelegatedReceiptSigner(binding as NotmeReceiptSignerStub);
+}
+
+// ── A signer asked over HTTP: a run's (ADR-0042, amended 2026-12-23) ─────────
+//
+// A run's gateway trusts the run's authority, whose master the run's process
+// holds, so the run signs its gateway's receipts, by notme's contract: the
+// facts a commitment carries, and a signature over a commitment the signer
+// checks first. The run serves it on the host's loopback address, to the one
+// caller that holds the run's token (`serveReceiptSigner`,
+// `cli/lib/harness/receipt-signer.mjs`), and the emitter asks it through
+// `DelegatedReceiptSigner`, as it asks notme. Loopback is no Worker's route:
+// what notme's refusal of an HTTP signer turned on (above) is that the
+// internet reaches a Worker's routes, and it reaches no host's loopback
+// address, which only the host's processes reach, as ADR-0019's helper is
+// reached.
+
+/** Where a signer asked over HTTP answers the facts a commitment carries (`receiptFacts`). */
+export const RECEIPT_FACTS_PATH = "/receipt-facts";
+/** Where a signer asked over HTTP signs the bytes of a commitment (`signReceipt`). */
+export const SIGN_RECEIPT_PATH = "/sign-receipt";
+/** The media type of a commitment's bytes, which are CBOR (RFC 8949 §9.5). */
+export const COMMITMENT_MEDIA_TYPE = "application/cbor";
+/** The status a signer asked over HTTP refuses a commitment with, with notme's `{code, message}`. */
+export const REFUSED_COMMITMENT_STATUS = 422;
+
+/** A request as `fetch` makes one. */
+export type HttpFetch = (url: string, init: RequestInit) => Promise<Response>;
+
+/** An answer from a signer asked over HTTP that is not one its contract writes. */
+export class ReceiptSignerAnswerError extends Error {
+  override readonly name = "ReceiptSignerAnswerError";
+}
+
+/**
+ * notme's contract (`NotmeReceiptSignerStub`), asked over HTTP of the signer
+ * at `origin`, which authenticates its caller by the bearer token `token`
+ * (RFC 6750 §2.1).
+ *
+ * The facts are `GET /receipt-facts`, answered 200 with the JSON object
+ * `{actorFp, epoch}`: the fingerprint's 32 bytes as base64url, unpadded, and
+ * the epoch an integer. A signature is `POST /sign-receipt` with the
+ * commitment's bytes, answered 200 with `{signature, epoch}`, the signature's
+ * 64 bytes as base64url, or 422 with notme's refusal, `{code, message}`. An
+ * answer of any other status, or one that is not such JSON, throws a
+ * `ReceiptSignerAnswerError` that names its status or what it lacks and
+ * repeats none of it, so the emitter reads the signer as unavailable
+ * (`DelegatedReceiptSigner.probe`) or the receipt as unsigned.
+ */
+export function httpReceiptSigner(
+  origin: string,
+  token: string,
+  request: HttpFetch = fetch,
+): NotmeReceiptSignerStub {
+  const authorization = `Bearer ${token}`;
+  return {
+    async receiptFacts() {
+      const answer = await request(`${origin}${RECEIPT_FACTS_PATH}`, { headers: { authorization } });
+      const body = await answerObject(answer, 200);
+      return { actorFp: bytesField(body, "actorFp", 32), epoch: epochField(body) };
+    },
+    async signReceipt(commitment) {
+      const answer = await request(`${origin}${SIGN_RECEIPT_PATH}`, {
+        method: "POST",
+        headers: { authorization, "content-type": COMMITMENT_MEDIA_TYPE },
+        // A copy, so the bytes sent are the bytes asked to be signed.
+        body: commitment.slice(),
+      });
+      if (answer.status === REFUSED_COMMITMENT_STATUS) {
+        const body = await answerObject(answer, REFUSED_COMMITMENT_STATUS);
+        return { ok: false, code: textField(body, "code"), message: textField(body, "message") };
+      }
+      const body = await answerObject(answer, 200);
+      return { ok: true, signature: bytesField(body, "signature", 64), epoch: epochField(body) };
+    },
+  };
+}
+
+/** The JSON object `answer` holds, when its status is `status` and it says it holds JSON. */
+async function answerObject(answer: Response, status: number): Promise<Record<string, unknown>> {
+  if (answer.status !== status) {
+    await answer.body?.cancel();
+    throw new ReceiptSignerAnswerError(`the receipt signer answered ${answer.status}, not ${status}`);
+  }
+  if (!hasMediaType(answer.headers, "application/json")) {
+    await answer.body?.cancel();
+    throw new ReceiptSignerAnswerError("the receipt signer's answer is not application/json");
+  }
+  let value: unknown;
+  try {
+    value = await answer.json();
+  } catch (error) {
+    throw new ReceiptSignerAnswerError("the receipt signer's answer is not JSON", { cause: error });
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new ReceiptSignerAnswerError("the receipt signer's answer is not a JSON object");
+  }
+  return value as Record<string, unknown>;
+}
+
+/** The `length` bytes `body[name]` writes as base64url, unpadded and as written. */
+function bytesField(body: Record<string, unknown>, name: string, length: number): Uint8Array {
+  const text = body[name];
+  const bytes = typeof text === "string" ? canonicalBase64UrlBytes(text) : null;
+  if (bytes === null || bytes.length !== length) {
+    throw new ReceiptSignerAnswerError(`the receipt signer's "${name}" is not ${length} bytes of base64url`);
+  }
+  return bytes;
+}
+
+/** `body.epoch`, a key epoch: an unsigned integer (RECEIPTS.md §2.1). */
+function epochField(body: Record<string, unknown>): number {
+  const epoch = body["epoch"];
+  if (typeof epoch !== "number" || !Number.isSafeInteger(epoch) || epoch < 0) {
+    throw new ReceiptSignerAnswerError(`the receipt signer's "epoch" is not an unsigned integer`);
+  }
+  return epoch;
+}
+
+/** `body[name]`, which is text. */
+function textField(body: Record<string, unknown>, name: string): string {
+  const text = body[name];
+  if (typeof text !== "string") throw new ReceiptSignerAnswerError(`the receipt signer's "${name}" is not text`);
+  return text;
 }
 
 /**

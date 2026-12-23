@@ -19,10 +19,25 @@
 // bytes `canonicalJson` writes (./confinement-canonical.mjs), hashed by LLO's
 // BLAKE3 in the CAS wasm the gateway runs (src/wire/cas-wasm.ts). Every
 // certificate a run issues commits to the same manifest.
+//
+// The run's authority signs its gateway's receipts too, as notme signs a
+// deployed gateway's (RECEIPTS.md §2.1; ADR-0042, amended 2026-12-23): the
+// commitment the gateway builds for each answer, which it sends the run's
+// receipt signer (./receipt-signer.mjs). The authority signs bytes only when
+// they are a commitment the gateway's reader reads, and makes the checks
+// notme's signer makes first (`validateCommitment`,
+// `notme:worker/src/receipts/commitment.ts`), each refusal named by notme's
+// code, so a commitment it signs states this authority's facts and a time on
+// its clock. A certificate it signs is a DER SEQUENCE, whose first byte is
+// 0x30, and a commitment it signs a CBOR map of eight or nine keys (0xa8,
+// 0xa9), so neither signature is ever over the other's bytes.
 
+import { Buffer } from "node:buffer";
 import { base64Encode, base64UrlDecode, base64UrlEncode } from "../../../src/wire/base64.ts";
 import { blake3With } from "../../../src/wire/cas-wasm.ts";
 import { hexEncode } from "../../../src/wire/hex.ts";
+import { MAX_CLOCK_SKEW_MS } from "../../../src/wire/lease-envelope.ts";
+import { decodeCommitment, encodeCommitment } from "../../../src/wire/receipts.ts";
 import { canonicalJson } from "./confinement-canonical.mjs";
 import { leaseCertificate, tbsCertificate } from "./lease-certificate.mjs";
 
@@ -48,6 +63,14 @@ const RUN_SCOPE = "*";
  */
 
 /**
+ * What the authority answers a commitment it is asked to sign, as notme's
+ * `signReceipt` answers one: the signature and the epoch it signed at, or the
+ * refusal's code and why.
+ *
+ * @typedef {{ok: true, signature: Uint8Array, epoch: number} | {ok: false, code: string, message: string}} ReceiptSignature
+ */
+
+/**
  * A run's authority.
  *
  * @typedef {object} DevAuthority
@@ -55,7 +78,9 @@ const RUN_SCOPE = "*";
  * @property {string} peerFp  the peer fingerprint every certificate claims, `sha256:` and the hex of the first 12 bytes of the master key's SHA-256
  * @property {number} epoch  RUN_EPOCH
  * @property {number} lifetimeSeconds  how long each certificate is valid, the gateway's declared maximum
+ * @property {Uint8Array} actorFp  the SHA-256 of the master's public key, which a receipt's `actor_fp` carries (RECEIPTS.md §2.1)
  * @property {() => Promise<RunCertificate>} issue  a certificate valid from now, naming a key pair of its own
+ * @property {(commitment: Uint8Array) => Promise<ReceiptSignature>} signReceipt  the master's signature over a commitment's bytes, or why it will not sign them
  */
 
 /**
@@ -83,6 +108,18 @@ export async function devAuthority({ lifetimeSeconds, confinementDigest, now = D
     peerFp,
     epoch: RUN_EPOCH,
     lifetimeSeconds,
+    get actorFp() {
+      return masterDigest.slice();
+    },
+    async signReceipt(commitment) {
+      // A copy, so the bytes checked are the bytes signed whatever the caller
+      // does with its own.
+      const bytes = Uint8Array.from(commitment);
+      const refusal = commitmentRefusal(bytes, masterDigest, now());
+      if (refusal !== null) return { ok: false, ...refusal };
+      const signature = new Uint8Array(await crypto.subtle.sign("Ed25519", master.privateKey, bytes));
+      return { ok: true, signature, epoch: RUN_EPOCH };
+    },
     async issue() {
       // Each certificate's serial is its own (RFC 5280 §4.1.2.2).
       issued += 1;
@@ -116,6 +153,55 @@ export async function devAuthority({ lifetimeSeconds, confinementDigest, now = D
       };
     },
   };
+}
+
+/**
+ * Why a run's authority does not sign `bytes` as a receipt's commitment, or
+ * null when it does. The checks are notme's (`validateCommitment`), in its
+ * order, with its codes. Where notme names the step of its reading that
+ * refused bytes (`NOT_CBOR`, `WRONG_KEY_COUNT`, `FIELD_WRONG_LENGTH`, …),
+ * this reading is the gateway's own (`decodeCommitment`), and its refusal is
+ * `NOT_A_COMMITMENT`, with the reader's reason. The gateway acts on one code,
+ * `EPOCH_MISMATCH`, which it reads the facts again for. A commitment names
+ * no `delegation`, since the run's authority derives none from the
+ * certificates it issues, and the time it carries is within the lease's skew
+ * bound of the authority's clock (`MAX_CLOCK_SKEW_MS`), the bound RECEIPTS.md
+ * §2.2.1 step 12 holds a receipt's time to.
+ *
+ * @param {Uint8Array} bytes
+ * @param {Uint8Array} actorFp  the SHA-256 of the authority's master public key
+ * @param {number} nowMs  the authority's clock, in Unix milliseconds
+ * @returns {{code: string, message: string} | null}
+ */
+function commitmentRefusal(bytes, actorFp, nowMs) {
+  const decoded = decodeCommitment(bytes);
+  if (!decoded.ok) return { code: "NOT_A_COMMITMENT", message: decoded.reason };
+  const commitment = decoded.value;
+  if (commitment.status < 200 || commitment.status > 299) {
+    return { code: "STATUS_NOT_2XX", message: `"status" must be 200..299, not ${commitment.status}` };
+  }
+  if (Math.abs(commitment.timestampMs - nowMs) > MAX_CLOCK_SKEW_MS) {
+    return {
+      code: "TIMESTAMP_OUT_OF_RANGE",
+      message: `"timestamp_ms" is ${commitment.timestampMs}, more than ${MAX_CLOCK_SKEW_MS} ms from the authority's clock`,
+    };
+  }
+  if (Buffer.compare(commitment.actorFp, actorFp) !== 0) {
+    return { code: "ACTOR_FP_MISMATCH", message: `"actor_fp" is not the SHA-256 of this authority's master public key` };
+  }
+  if (commitment.epoch !== RUN_EPOCH) {
+    return { code: "EPOCH_MISMATCH", message: `"epoch" is ${commitment.epoch}, and this authority's epoch is ${RUN_EPOCH}` };
+  }
+  if (commitment.delegation !== undefined) {
+    return { code: "DELEGATION_MISMATCH", message: `the commitment names a "delegation", and this authority derives none` };
+  }
+  // The bytes a verifier's encoder writes for the commitment checked are the
+  // bytes signed (RFC 8949 §4.2), so no byte of them says what the reading
+  // did not check.
+  if (Buffer.compare(encodeCommitment(commitment), bytes) !== 0) {
+    return { code: "NOT_CANONICAL", message: "the commitment checked does not encode to the bytes given" };
+  }
+  return null;
 }
 
 /**

@@ -19,6 +19,7 @@ import type { VerifiedLease } from "../../src/routes/lease-middleware.ts";
 import { fetchedOrigin, originsDigest } from "../../src/wire/origin.ts";
 import { receiptKey, verifiedReceipt } from "../helpers/receipt-key.ts";
 import { NOT_AFTER } from "../wire/fixtures/cert-chain.ts";
+import { base64UrlDecode, base64UrlEncode } from "../../src/wire/base64.ts";
 
 const SEED = new Uint8Array([
   0x9d, 0x61, 0xb1, 0x9d, 0xef, 0xfd, 0x5a, 0x60,
@@ -281,5 +282,159 @@ describe("receiptedAnswer — the receipt a lease-gated answer carries", () => {
       .filter((event) => event.op === "attach_receipt");
     expect(failures).toHaveLength(1);
     expect(failures[0]).toMatchObject({ target: "test_route", outcome: "failed", err: { type: "ReceiptConfigError" } });
+  });
+
+  // ── in a run (ADR-0042, amended 2026-12-23) ──────────────────────────────
+  //
+  // A run gives its gateway where its authority's signer listens, on the
+  // host's loopback address, and the token it knows the gateway by. In dev
+  // mode the gateway signs through it and no other signer: each other one
+  // signs as an authority the run's gateway does not trust. The stand-in
+  // answers the global fetch the client asks with, for a key made now.
+
+  const SIGNER_ORIGIN = "http://127.0.0.1:4100";
+  const SIGNER_TOKEN = "f".repeat(64);
+  const inRun = (more: Record<string, unknown> = {}) =>
+    Object.assign({}, env, {
+      CLOISTER_MODE: "dev", DEV_RECEIPT_SIGNER: SIGNER_ORIGIN, DEV_RECEIPT_SIGNER_TOKEN: SIGNER_TOKEN, NOTME_RECEIPTS: undefined,
+    }, more) as typeof env;
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+  /** A run's signer for a key made now, answering the gateway's fetch: refusing every commitment when given a refusal. */
+  async function runSigner(refusal: { code: string; message: string } | null = null) {
+    const pair = (await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"])) as CryptoKeyPair;
+    const { x } = (await crypto.subtle.exportKey("jwk", pair.publicKey)) as JsonWebKey;
+    if (x === undefined) throw new Error("the generated key exported no public key");
+    const publicKey = base64UrlDecode(x);
+    const actorFp = await sha256(publicKey);
+    const asked: string[] = [];
+    const answer = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const url = String(input);
+      asked.push(`${init?.method ?? "GET"} ${url}`);
+      if (new Headers(init?.headers).get("authorization") !== `Bearer ${SIGNER_TOKEN}`) return json({ error: "unauthorized" }, 401);
+      if (url === `${SIGNER_ORIGIN}/receipt-facts`) return json({ actorFp: base64UrlEncode(actorFp), epoch: 3 });
+      if (url !== `${SIGNER_ORIGIN}/sign-receipt`) return json({ error: "not_found" }, 404);
+      if (refusal !== null) return json(refusal, 422);
+      const signature = new Uint8Array(await crypto.subtle.sign("Ed25519", pair.privateKey, init?.body as Uint8Array));
+      return json({ signature: base64UrlEncode(signature), epoch: 3 });
+    };
+    return { key: { setting: "", publicKey }, actorFp, asked, answer };
+  }
+
+  /** `run` with the global fetch answered by `answer`, and the warnings it logged, parsed. */
+  async function withFetch<T>(answer: typeof fetch, run: () => Promise<T>): Promise<{ value: T; warnings: Record<string, unknown>[] }> {
+    const origFetch = globalThis.fetch;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    globalThis.fetch = answer;
+    try {
+      const value = await run();
+      return { value, warnings: warn.mock.calls.map(([line]) => JSON.parse(String(line)) as Record<string, unknown>) };
+    } finally {
+      globalThis.fetch = origFetch;
+      warn.mockRestore();
+    }
+  }
+
+  it("in a run, the run's authority signs a 2xx answer, and the operator's key does not", async () => {
+    const run = await runSigner();
+    const operator = await receiptKey();
+    const answer = new Response("{\"ok\":true}", { status: 200, headers: { "content-type": "application/json" } });
+    const { value: signed, warnings } = await withFetch(run.answer as typeof fetch, () =>
+      receiptedAnswer(answer, inRun({ RECEIPT_SIGNING_KEY: operator.setting }), LEASE, "test_route"));
+
+    const commitment = await verifiedReceipt(signed, run.key);
+    expect(commitment.actorFp).toEqual(run.actorFp);
+    expect(commitment.epoch).toBe(3);
+    expect(commitment.nonce).toEqual(LEASE.nonce);
+    expect(commitment.requestHash).toEqual(await sha256(LEASE.requestCanon));
+    await expect(verifiedReceipt(signed, operator)).rejects.toThrow("the receipt's signature does not verify under the key");
+    expect(run.asked).toEqual([`GET ${SIGNER_ORIGIN}/receipt-facts`, `POST ${SIGNER_ORIGIN}/sign-receipt`]);
+    expect(warnings).toEqual([]);
+    expect(await signed.text()).toBe("{\"ok\":true}");
+  });
+
+  it("a commitment the run's authority refuses leaves the answer whole and unsigned, the refusal logged under the route's name", async () => {
+    const run = await runSigner({ code: "TIMESTAMP_OUT_OF_RANGE", message: "fixture refusal" });
+    const answer = new Response("{\"ok\":true}", { status: 200 });
+    const { value: returned, warnings } = await withFetch(run.answer as typeof fetch, () =>
+      receiptedAnswer(answer, inRun(), LEASE, "test_route"));
+
+    expect(returned).toBe(answer);
+    expect(returned.headers.get(INTERLACE_RECEIPT_HEADER)).toBeNull();
+    expect(warnings).toEqual([{
+      target: "test_route", op: "attach_receipt", outcome: "failed",
+      err: {
+        type: "DelegatedReceiptSignError",
+        message: "the receipt signer refused the commitment (TIMESTAMP_OUT_OF_RANGE): fixture refusal",
+      },
+    }]);
+  });
+
+  it("a run's signer that cannot be reached leaves the answer unsigned: no other signer stands in, the operator's key included", async () => {
+    const operator = await receiptKey();
+    const answer = new Response("{\"ok\":true}", { status: 200 });
+    const unreachable = (async () => { throw new TypeError("fetch failed"); }) as typeof fetch;
+    const { value: returned, warnings } = await withFetch(unreachable, () =>
+      receiptedAnswer(answer, inRun({ RECEIPT_SIGNING_KEY: operator.setting }), LEASE, "test_route"));
+
+    expect(returned).toBe(answer);
+    expect(returned.headers.get(INTERLACE_RECEIPT_HEADER)).toBeNull();
+    expect(warnings).toEqual([{ target: "receipt_emitter", op: "load_signer", outcome: "run_signer_unavailable" }]);
+  });
+
+  it("outside dev mode the run's signer is not asked, and the operator's key signs", async () => {
+    const run = await runSigner();
+    const operator = await receiptKey();
+    const answer = new Response("{\"ok\":true}", { status: 200 });
+    const { value: signed } = await withFetch(run.answer as typeof fetch, () =>
+      receiptedAnswer(answer, inRun({ CLOISTER_MODE: "prod", RECEIPT_SIGNING_KEY: operator.setting }), LEASE, "test_route"));
+
+    await verifiedReceipt(signed, operator);
+    expect(run.asked).toEqual([]);
+  });
+
+  const NOT_LOOPBACK =
+    "DEV_RECEIPT_SIGNER is set and is not an origin on the host's loopback address, written http://127.0.0.1:<port> as a URL parser writes an origin";
+  it.each([
+    ["https", "https://127.0.0.1:4100"],
+    ["a name for the host", "http://localhost:4100"],
+    ["another loopback address", "http://127.0.0.2:4100"],
+    ["the IPv6 loopback address", "http://[::1]:4100"],
+    ["a path", "http://127.0.0.1:4100/"],
+    ["a port written with a leading zero", "http://127.0.0.1:04100"],
+    ["its scheme in capitals", "HTTP://127.0.0.1:4100"],
+    ["text that is no URL", "127.0.0.1:4100"],
+  ])("a run's signer written with %s is refused by name, and the answer goes unsigned", async (_what, origin) => {
+    const run = await runSigner();
+    const answer = new Response("{\"ok\":true}", { status: 200 });
+    const { value: returned, warnings } = await withFetch(run.answer as typeof fetch, () =>
+      receiptedAnswer(answer, inRun({ DEV_RECEIPT_SIGNER: origin }), LEASE, "test_route"));
+
+    expect(returned).toBe(answer);
+    expect(warnings).toEqual([{
+      target: "test_route", op: "attach_receipt", outcome: "failed", err: { type: "ReceiptConfigError", message: NOT_LOOPBACK },
+    }]);
+    expect(run.asked).toEqual([]);
+  });
+
+  it.each([
+    ["no token", undefined,
+      "DEV_RECEIPT_SIGNER is set and DEV_RECEIPT_SIGNER_TOKEN, the token the run's signer authenticates the gateway by, is not"],
+    ["an empty token", "",
+      "DEV_RECEIPT_SIGNER is set and DEV_RECEIPT_SIGNER_TOKEN, the token the run's signer authenticates the gateway by, is not"],
+    ["a token with a space in it", "fixture not-a-token",
+      "DEV_RECEIPT_SIGNER_TOKEN is set and is not a bearer token: it holds a character RFC 6750 §2.1's b64token does not, " +
+      "at offset 7: a token is letters, digits and - . _ ~ + /, then any number of ="],
+  ])("a run's signer given %s is refused by name, never repeating the token, and the answer goes unsigned", async (_what, token, message) => {
+    const run = await runSigner();
+    const answer = new Response("{\"ok\":true}", { status: 200 });
+    const { value: returned, warnings } = await withFetch(run.answer as typeof fetch, () =>
+      receiptedAnswer(answer, inRun({ DEV_RECEIPT_SIGNER_TOKEN: token }), LEASE, "test_route"));
+
+    expect(returned).toBe(answer);
+    expect(warnings).toEqual([{ target: "test_route", op: "attach_receipt", outcome: "failed", err: { type: "ReceiptConfigError", message } }]);
+    expect(JSON.stringify(warnings).includes("not-a-token")).toBe(false);
+    expect(run.asked).toEqual([]);
   });
 });

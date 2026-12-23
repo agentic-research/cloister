@@ -7,7 +7,10 @@
 // and `.env.local` sets none of them for a run. Each value is written as the
 // gateway reads it, in a file of the run's own, readable by the operator
 // alone, in a directory outside the checkout that no grant of a confined run
-// reaches.
+// reaches. Among them is where the run's authority signs the gateway's
+// receipts, and the token it knows the gateway by (ADR-0042, amended
+// 2026-12-23), so the signer is started with the authority, and stops when a
+// setup that did not finish stops.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -21,7 +24,8 @@ import { EnvFileError, envFileText } from "../../lib/dev/wrangler-env-files.mjs"
 import { GATEWAY_VARIABLES, performSetup, resolvePlan, runVariables, WRANGLER_REGISTRY, WRANGLER_TMP } from "../../lib/harness/launch.mjs";
 import { loadHarnessConfig } from "../../lib/harness/targets.mjs";
 import { LaunchUsageError, PreconditionError } from "../../lib/harness/types.mjs";
-import { testDirectory } from "../fixtures/run-session.mjs";
+import { base64UrlEncode } from "../../../src/wire/base64.ts";
+import { standInReceiptSigner, testDirectory } from "../fixtures/run-session.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const SHIPPED = await loadHarnessConfig(resolve(ROOT, "cluster.toml"));
@@ -35,6 +39,9 @@ const AUTHORITY = Object.freeze({
   issue: () => assert.fail("setup issues no certificate"),
 });
 
+/** Where a run's receipt signer listens, and its token, as the gateway is given them. */
+const SIGNER = Object.freeze({ origin: "http://127.0.0.1:1", token: "fixture-not-a-token" });
+
 /** A key a run is given, as an operator's shell holds one: never a real one. */
 const KEY = "fixture-value-not-a-key";
 
@@ -45,11 +52,15 @@ const CUSTODY = SHIPPED.targets.find((target) => target.authModes.includes("cust
 /**
  * A machine a run is planned on: a checkout and a home of the test's own. The
  * run is unconfined and given no CLOISTER_STATE_DIR, so it keeps its
- * directory in the test's home.
+ * directory in the test's home. Its receipt signer is a stand-in, which
+ * listens nowhere and counts its stops, and `served` holds each with the
+ * authority it was started for.
  */
 function machine(t) {
   const root = testDirectory(t, "run-variables-root-");
   const home = testDirectory(t, "run-variables-home-");
+  /** @type {{authority: object, signer: ReturnType<typeof standInReceiptSigner>}[]} */
+  const served = [];
   const deps = {
     env: {},
     homedir: () => home,
@@ -58,6 +69,11 @@ function machine(t) {
     exists: () => true,
     errLog: () => {},
     devAuthority: async () => ({ ...AUTHORITY }),
+    serveReceiptSigner: async (authority) => {
+      const signer = standInReceiptSigner();
+      served.push({ authority, signer });
+      return signer;
+    },
   };
   const runs = join(home, ".local/state/cloister/harness-runs");
   const runsLeft = () => (existsSync(runs) ? readdirSync(runs) : []);
@@ -66,7 +82,7 @@ function machine(t) {
     root, targetName: target.name, setupOnly: true, wantsAudit: mode === "audit",
     credentialEnv: mode === "audit" ? {} : { [target.apiKeyEnv]: key }, sandbox: null,
   });
-  return { root, deps, runs, runsLeft, request };
+  return { root, deps, runs, runsLeft, request, served };
 }
 
 test("a run writes every dev-mode name the gateway reads, and no other", async (t) => {
@@ -78,28 +94,32 @@ test("a run writes every dev-mode name the gateway reads, and no other", async (
   for (const [target, mode] of [[AUDIT, "audit"], [CUSTODY, "custody"]]) {
     const plan = await resolvePlan(request(target, mode), deps);
     assert.equal(plan.auth.mode, mode);
-    assert.deepEqual(Object.keys(runVariables(plan, AUTHORITY)).sort(), read, mode);
+    assert.deepEqual(Object.keys(runVariables(plan, AUTHORITY, SIGNER)).sort(), read, mode);
   }
 });
 
 test("each value is written as the gateway reads it, and one a mode does not use is empty, which the gateway reads as unset", async (t) => {
   const { deps, request } = machine(t);
   const audit = await resolvePlan(request(AUDIT, "audit"), deps);
-  assert.deepEqual(runVariables(audit, AUTHORITY), {
+  assert.deepEqual(runVariables(audit, AUTHORITY, SIGNER), {
     CLOISTER_MODE: "dev",
     DEV_CA_MASTER: AUTHORITY.masterPubB64Std,
     DEV_CA_EPOCH: "7",
     DEV_ALLOWED_SUBS: AUTHORITY.peerFp,
+    DEV_RECEIPT_SIGNER: SIGNER.origin,
+    DEV_RECEIPT_SIGNER_TOKEN: SIGNER.token,
     DEV_PASSTHROUGH_SERVICES: AUDIT.service,
     DEV_VAULT_SEED: "",
   });
   const custody = await resolvePlan(request(CUSTODY, "custody"), deps);
-  const { DEV_VAULT_SEED: seed, ...rest } = runVariables(custody, AUTHORITY);
+  const { DEV_VAULT_SEED: seed, ...rest } = runVariables(custody, AUTHORITY, SIGNER);
   assert.deepEqual(rest, {
     CLOISTER_MODE: "dev",
     DEV_CA_MASTER: AUTHORITY.masterPubB64Std,
     DEV_CA_EPOCH: "7",
     DEV_ALLOWED_SUBS: AUTHORITY.peerFp,
+    DEV_RECEIPT_SIGNER: SIGNER.origin,
+    DEV_RECEIPT_SIGNER_TOKEN: SIGNER.token,
     DEV_PASSTHROUGH_SERVICES: "",
   });
   // The gateway parses the seed as JSON (`#maybeDevSeed`, src/vault-store.ts).
@@ -113,7 +133,7 @@ test("each value is written as the gateway reads it, and one a mode does not use
 });
 
 test("setup writes them in a file of the run's own, 0600 in a 0700 directory beneath the runs directory, beside the directories its wranglers are given, and nothing in the checkout", async (t) => {
-  const { root, deps, runs, request } = machine(t);
+  const { root, deps, runs, request, served } = machine(t);
   const plan = await resolvePlan(request(CUSTODY, "custody"), deps);
   assert.equal(dirname(plan.runDir), runs);
   assert.ok(relative(root, plan.runDir).startsWith(".."), "the run's directory is outside the checkout");
@@ -133,9 +153,38 @@ test("setup writes them in a file of the run's own, 0600 in a 0700 directory ben
     assert.equal(statSync(dir).mode & 0o777, 0o700, dir);
     assert.deepEqual(readdirSync(dir), [], `${dir} is made empty`);
   }
-  assert.equal(readFileSync(artifacts.variablesPath, "utf8"), envFileText(runVariables(plan, AUTHORITY)));
+  // The signer is started once, for the authority setup made, and runs on: teardown stops it.
+  assert.equal(served.length, 1);
+  assert.equal(served[0].authority, artifacts.authority);
+  assert.equal(artifacts.receiptSigner, served[0].signer);
+  assert.equal(served[0].signer.closed, 0);
+  assert.equal(
+    readFileSync(artifacts.variablesPath, "utf8"),
+    envFileText(runVariables(plan, AUTHORITY, artifacts.receiptSigner)),
+  );
   assert.deepEqual(readdirSync(plan.runDir).sort(), [GATEWAY_VARIABLES, WRANGLER_REGISTRY, WRANGLER_TMP].sort());
   assert.deepEqual(readdirSync(root), [], "nothing is written in the checkout");
+});
+
+test("setup serves the authority's own receipt signer on the host's loopback address, and writes where, and its token, for the gateway", async (t) => {
+  const { deps, request } = machine(t);
+  const plan = await resolvePlan(request(AUDIT, "audit"), deps);
+  // The run's own authority and signer, as a run makes them.
+  const { devAuthority: _authority, serveReceiptSigner: _signer, ...own } = deps;
+  const artifacts = await performSetup(plan, own);
+  t.after(() => artifacts.receiptSigner.close());
+  const { origin, token } = artifacts.receiptSigner;
+  assert.equal(new URL(origin).hostname, "127.0.0.1");
+  assert.equal(
+    readFileSync(artifacts.variablesPath, "utf8"),
+    envFileText(runVariables(plan, artifacts.authority, { origin, token })),
+  );
+  const facts = await fetch(`${origin}/receipt-facts`, { headers: { authorization: `Bearer ${token}` } });
+  assert.equal(facts.status, 200);
+  assert.deepEqual(await facts.json(), {
+    actorFp: base64UrlEncode(artifacts.authority.actorFp),
+    epoch: artifacts.authority.epoch,
+  });
 });
 
 test("a value the file cannot carry is refused when the run is planned, before anything is minted, naming the variable and never the value", async (t) => {
@@ -166,22 +215,35 @@ test("a .dev.vars in the checkout refuses a run before anything is minted, namin
 });
 
 test("a value the authority gives that the file cannot carry ends the setup, and the run leaves nothing", async (t) => {
-  const { deps, request, runsLeft } = machine(t);
+  const { deps, request, runsLeft, served } = machine(t);
   const plan = await resolvePlan(request(AUDIT, "audit"), deps);
   await assert.rejects(
     performSetup(plan, { ...deps, devAuthority: async () => ({ ...AUTHORITY, peerFp: "fp\0" }) }),
     (error) => error instanceof EnvFileError && error.message.startsWith("DEV_ALLOWED_SUBS holds a NUL"),
   );
   assert.deepEqual(runsLeft(), []);
+  assert.deepEqual(served.map(({ signer }) => signer.closed), [1], "the signer setup started is stopped");
 });
 
 test("a write that fails once the run's directory is made removes the directory", async (t) => {
-  const { deps, request, runsLeft } = machine(t);
+  const { deps, request, runsLeft, served } = machine(t);
   const plan = await resolvePlan(request(AUDIT, "audit"), deps);
   const full = Object.assign(new Error("no space left on device"), { code: "ENOSPC" });
   await assert.rejects(
     performSetup(plan, { ...deps, writeFileSync: () => { throw full; } }),
     (error) => error === full,
+  );
+  assert.deepEqual(runsLeft(), []);
+  assert.deepEqual(served.map(({ signer }) => signer.closed), [1], "the signer setup started is stopped");
+});
+
+test("a signer that cannot be started ends the setup before anything is written", async (t) => {
+  const { deps, request, runsLeft } = machine(t);
+  const plan = await resolvePlan(request(AUDIT, "audit"), deps);
+  const taken = Object.assign(new Error("listen EADDRINUSE"), { code: "EADDRINUSE" });
+  await assert.rejects(
+    performSetup(plan, { ...deps, serveReceiptSigner: async () => { throw taken; } }),
+    (error) => error === taken,
   );
   assert.deepEqual(runsLeft(), []);
 });

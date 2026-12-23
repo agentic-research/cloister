@@ -39,6 +39,8 @@ export const OWNED = [
   { name: "RECEIPT_SIGNING_KEY",      allow: ["src/routes/receipt-emitter.ts"] },
   { name: "RECEIPT_ACTOR_FP",         allow: ["src/routes/receipt-emitter.ts"] },
   { name: "RECEIPT_EPOCH",            allow: ["src/routes/receipt-emitter.ts"] },
+  { name: "DEV_RECEIPT_SIGNER",       allow: ["src/routes/receipt-emitter.ts"] },
+  { name: "DEV_RECEIPT_SIGNER_TOKEN", allow: ["src/routes/receipt-emitter.ts"] },
   { name: "DEV_CA_MASTER",            allow: ["src/storage/ca-bundle-source.ts", "src/routes/lease-gate.ts"] },
   { name: "DEV_CA_EPOCH",             allow: ["src/storage/ca-bundle-source.ts"] },
   { name: "DEV_ALLOWED_SUBS",         allow: ["src/routes/vault-proxy-route.ts"] },

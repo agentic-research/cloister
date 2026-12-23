@@ -236,6 +236,26 @@ export function decodeReceiptBytes(bytes: Uint8Array): DecodeResult<ReceiptEnvel
   return { ok: true, value: { commitment: c.value, signature } };
 }
 
+/**
+ * Decode a commitment from its canonical-CBOR bytes (§2.1), read as the
+ * envelope's reader reads the commitment an envelope holds: canonical CBOR
+ * (RFC 8949 §4.2) and nothing else, a map, the eight keys a commitment
+ * requires and only the optional keys §2.1 names, each of its type and
+ * length. A signer reads the bytes it is asked to sign with it, so it signs
+ * only what a verifier reads as a commitment (`signReceipt`,
+ * `cli/lib/harness/dev-authority.mjs`).
+ */
+export function decodeCommitment(bytes: Uint8Array): DecodeResult<ReceiptCommitment> {
+  let value: ReceiptCborValue;
+  try {
+    value = decodeCanonicalCbor(bytes);
+  } catch (err) {
+    return { ok: false, reason: `canonical CBOR decode failed: ${(err as Error).message}` };
+  }
+  if (!isPlainMap(value)) return { ok: false, reason: "commitment is not a map" };
+  return parseCommitmentMap(value);
+}
+
 // ── Map → typed-struct parsers ────────────────────────────────────────────
 
 type DecodeResult<T> = { ok: true; value: T } | { ok: false; reason: string };

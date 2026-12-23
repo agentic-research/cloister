@@ -18,6 +18,9 @@ import { CAS_WASM } from "../../lib/dev/worker-artifacts.mjs";
 import { RUN_EPOCH, confinementDigest, devAuthority } from "../../lib/harness/dev-authority.mjs";
 import { base64Decode } from "../../../src/wire/base64.ts";
 import { hexEncode } from "../../../src/wire/hex.ts";
+import { MAX_CLOCK_SKEW_MS } from "../../../src/wire/lease-envelope.ts";
+import { canonicalCbor } from "../../../src/wire/receipts-cbor.ts";
+import { commitmentCborMap, decodeCommitment, encodeCommitment } from "../../../src/wire/receipts.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 
@@ -85,7 +88,9 @@ test("every run's master is its own, and the authority gives nothing but its pub
   assert.notEqual(one.masterPubB64Std, other.masterPubB64Std);
   const cert = new X509Certificate(Buffer.from((await other.issue()).certDerB64Url, "base64url"));
   assert.equal(cert.verify(masterKey(one)), false);
-  assert.deepEqual(Object.keys(one), ["masterPubB64Std", "peerFp", "epoch", "lifetimeSeconds", "issue"]);
+  assert.deepEqual(Object.keys(one), [
+    "masterPubB64Std", "peerFp", "epoch", "lifetimeSeconds", "actorFp", "signReceipt", "issue",
+  ]);
 });
 
 test("the master's private half is a key Web Crypto will not export", async (t) => {
@@ -104,6 +109,119 @@ test("the master's private half is a key Web Crypto will not export", async (t) 
   assert.equal(pairs.length, 2);
   assert.equal(masters.length, 1);
   assert.equal(masters[0].privateKey.extractable, false);
+});
+
+/** A commitment to an answer of the gateway's, as the emitter writes one, signed by `authority` at `nowMs`. */
+function commitmentOf(authority, nowMs, more = {}) {
+  return {
+    nonce: new Uint8Array(16).fill(0x42),
+    requestHash: new Uint8Array(32).fill(0x01),
+    status: 200,
+    bodyHash: new Uint8Array(32).fill(0x02),
+    headersHash: new Uint8Array(32).fill(0x03),
+    timestampMs: nowMs,
+    actorFp: authority.actorFp,
+    epoch: authority.epoch,
+    ...more,
+  };
+}
+
+test("the authority signs a commitment that names it under its master, and names itself by the SHA-256 of its master's public key", async () => {
+  const authority = await devAuthority({ lifetimeSeconds: 300, confinementDigest: null, now: () => NOW_MS });
+  const masterPub = base64Decode(authority.masterPubB64Std);
+  assert.deepEqual(authority.actorFp, new Uint8Array(await crypto.subtle.digest("SHA-256", masterPub)));
+  // §2.1's eight keys, and with origins_hash, the optional key a gateway writes.
+  for (const more of [{}, { originsHash: new Uint8Array(32).fill(0x04) }]) {
+    const bytes = encodeCommitment(commitmentOf(authority, NOW_MS, more));
+    const signed = await authority.signReceipt(bytes);
+    assert.equal(signed.ok, true, JSON.stringify(signed));
+    assert.equal(signed.epoch, RUN_EPOCH);
+    assert.equal(verify(null, bytes, masterKey(authority), signed.signature), true);
+  }
+  // Within the lease's bound of its clock, either side.
+  for (const timestampMs of [NOW_MS - MAX_CLOCK_SKEW_MS, NOW_MS + MAX_CLOCK_SKEW_MS]) {
+    const signed = await authority.signReceipt(encodeCommitment(commitmentOf(authority, timestampMs)));
+    assert.equal(signed.ok, true, String(timestampMs));
+  }
+});
+
+test("it signs the bytes it was asked to as they were when it was asked, and its fingerprint is given as a copy", async () => {
+  const authority = await devAuthority({ lifetimeSeconds: 300, confinementDigest: null, now: () => NOW_MS });
+  const given = authority.actorFp;
+  given.fill(0);
+  assert.notDeepEqual(authority.actorFp, given, "writing to the fingerprint given changes the authority's not at all");
+  const bytes = encodeCommitment(commitmentOf(authority, NOW_MS));
+  const asked = bytes.slice();
+  const pending = authority.signReceipt(bytes);
+  bytes.fill(0);
+  const signed = await pending;
+  assert.equal(signed.ok, true);
+  assert.equal(verify(null, asked, masterKey(authority), signed.signature), true);
+});
+
+test("it signs nothing the gateway's reader does not read as a commitment of its own, and says why with notme's codes", async () => {
+  const authority = await devAuthority({ lifetimeSeconds: 300, confinementDigest: null, now: () => NOW_MS });
+  const commitment = commitmentOf(authority, NOW_MS);
+  const map = commitmentCborMap(commitment);
+  const { nonce: _nonce, ...withoutNonce } = map;
+  // The status written in more bytes than it takes, which no canonical reader admits.
+  const canonical = Buffer.from(encodeCommitment(commitment));
+  const status = Buffer.concat([Buffer.from([0x66]), Buffer.from("status"), Buffer.from([0x18, 0xc8])]);
+  const at = canonical.indexOf(status);
+  assert.ok(at >= 0, "the commitment writes its status as one byte after the head");
+  const longStatus = Buffer.concat([
+    canonical.subarray(0, at + 7), Buffer.from([0x19, 0x00, 0xc8]), canonical.subarray(at + status.length),
+  ]);
+  const certificate = Buffer.from((await authority.issue()).certDerB64Url, "base64url");
+
+  // Bytes the reader refuses, with the reader's reason.
+  for (const [what, bytes] of [
+    ["no bytes", new Uint8Array(0)],
+    ["a certificate the authority issued", certificate],
+    ["a map with a key §2.1 does not name", canonicalCbor({ ...map, signer: "fixture" })],
+    ["a map without a key §2.1 requires", canonicalCbor(withoutNonce)],
+    ["a status written in more bytes than it takes", longStatus],
+  ]) {
+    const read = decodeCommitment(bytes);
+    assert.equal(read.ok, false, what);
+    assert.deepEqual(await authority.signReceipt(bytes), { ok: false, code: "NOT_A_COMMITMENT", message: read.reason }, what);
+  }
+
+  // Commitments it does not sign, as notme's signer names them.
+  for (const [more, code, message] of [
+    [{ status: 404 }, "STATUS_NOT_2XX", "\"status\" must be 200..299, not 404"],
+    [{ timestampMs: NOW_MS - MAX_CLOCK_SKEW_MS - 1 }, "TIMESTAMP_OUT_OF_RANGE",
+      `"timestamp_ms" is ${NOW_MS - MAX_CLOCK_SKEW_MS - 1}, more than ${MAX_CLOCK_SKEW_MS} ms from the authority's clock`],
+    [{ timestampMs: NOW_MS + MAX_CLOCK_SKEW_MS + 1 }, "TIMESTAMP_OUT_OF_RANGE",
+      `"timestamp_ms" is ${NOW_MS + MAX_CLOCK_SKEW_MS + 1}, more than ${MAX_CLOCK_SKEW_MS} ms from the authority's clock`],
+    [{ actorFp: new Uint8Array(32).fill(0x55) }, "ACTOR_FP_MISMATCH",
+      "\"actor_fp\" is not the SHA-256 of this authority's master public key"],
+    [{ epoch: RUN_EPOCH + 1 }, "EPOCH_MISMATCH", `"epoch" is ${RUN_EPOCH + 1}, and this authority's epoch is ${RUN_EPOCH}`],
+    [{ delegation: new TextEncoder().encode("fixture-agent") }, "DELEGATION_MISMATCH",
+      "the commitment names a \"delegation\", and this authority derives none"],
+  ]) {
+    assert.deepEqual(
+      await authority.signReceipt(encodeCommitment({ ...commitment, ...more })),
+      { ok: false, code, message },
+      code,
+    );
+  }
+});
+
+test("it signs only bytes that are the commitment they are read as: a time the reader rounds is NOT_CANONICAL", async () => {
+  // A clock no run reads, past 2^53 ms, so the time checks pass and the
+  // reading alone differs from the bytes: the reader reads a time as a number.
+  const nowMs = 2 ** 53 + 2;
+  const authority = await devAuthority({ lifetimeSeconds: 300, confinementDigest: null, now: () => nowMs });
+  const bytes = canonicalCbor({ ...commitmentCborMap(commitmentOf(authority, nowMs)), timestamp_ms: 2n ** 53n + 1n });
+  const read = decodeCommitment(bytes);
+  assert.equal(read.ok, true);
+  assert.equal(read.value.timestampMs, 2 ** 53, "the reader rounds the time");
+  assert.deepEqual(await authority.signReceipt(bytes), {
+    ok: false,
+    code: "NOT_CANONICAL",
+    message: "the commitment checked does not encode to the bytes given",
+  });
 });
 
 test("a lifetime that is not a whole number of seconds, one or more, is refused", async () => {

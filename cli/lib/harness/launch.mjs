@@ -78,6 +78,7 @@ import {
 } from "../runtime/provider-record.mjs";
 
 import { confinementDigest, devAuthority } from "./dev-authority.mjs";
+import { serveReceiptSigner } from "./receipt-signer.mjs";
 import { environmentNames, harnessEnvironment, keptVariables, wranglerEnvironment } from "./environment.mjs";
 import { readSkills, skillRefusal, skillsDirOf } from "./skills.mjs";
 import {
@@ -394,11 +395,16 @@ export async function resolvePlan(request, deps = {}) {
 
   // What the run gives the gateway, written once the run's authority is made
   // (`performSetup`), as wrangler's reader reads it. Each value but the
-  // authority's is known now, the key and what the declaration names, so one
-  // the file cannot carry is refused before anything is minted. The
-  // authority's are base64, hex and a number, which it carries as written.
+  // authority's and its signer's is known now, the key and what the
+  // declaration names, so one the file cannot carry is refused before
+  // anything is minted. The authority's are base64, hex and a number, and the
+  // signer's an origin and hex, which it carries as written.
   try {
-    envFileText(runVariables({ target, service, auth }, { masterPubB64Std: "", epoch: 0, peerFp: "" }));
+    envFileText(runVariables(
+      { target, service, auth },
+      { masterPubB64Std: "", epoch: 0, peerFp: "" },
+      { origin: "", token: "" },
+    ));
   } catch (error) {
     if (!(error instanceof EnvFileError)) throw error;
     throw new LaunchUsageError(`the run cannot write what it gives the gateway: ${error.message}.`);
@@ -875,9 +881,11 @@ export const WRANGLER_REGISTRY = "registry";
  *
  * @param {Pick<import("./types.mjs").LaunchPlan, "target" | "service" | "auth">} plan
  * @param {Pick<import("./dev-authority.mjs").DevAuthority, "masterPubB64Std" | "epoch" | "peerFp">} authority
+ * @param {Pick<import("./receipt-signer.mjs").ReceiptSignerServer, "origin" | "token">} signer  the
+ *   run's receipt signer
  * @returns {Record<string, string>}
  */
-export function runVariables(plan, authority) {
+export function runVariables(plan, authority, signer) {
   const service = plan.target.service;
   return {
     CLOISTER_MODE: "dev",
@@ -888,6 +896,11 @@ export function runVariables(plan, authority) {
     // Merged into the service's allowed subjects (`applyDevAllowedSubs`),
     // which reads a list as JSON or as names split at commas: one name is both.
     DEV_ALLOWED_SUBS: authority.peerFp,
+    // The run's receipt signer, which signs the gateway's receipts as the
+    // authority the gateway trusts, and the token it knows the gateway by
+    // (`runReceiptSigner`, src/routes/receipt-emitter.ts).
+    DEV_RECEIPT_SIGNER: signer.origin,
+    DEV_RECEIPT_SIGNER_TOKEN: signer.token,
     // Audit: the service is passed through, and the vault holds no key.
     DEV_PASSTHROUGH_SERVICES: plan.auth.mode === "audit" ? service : "",
     // Custody: the vault holds the key, as JSON its seed reads
@@ -944,10 +957,27 @@ function removeWritten(paths, rm, log) {
 }
 
 /**
+ * Stop the run's receipt signer, and say so when it does not stop.
+ *
+ * @param {import("./receipt-signer.mjs").ReceiptSignerServer} signer
+ * @param {(line: string) => void} log
+ */
+async function closeReceiptSigner(signer, log) {
+  try {
+    await signer.close();
+  } catch (error) {
+    log(`cloister — the run's receipt signer did not stop: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+/**
  * Make the run's certificate authority (./dev-authority.mjs) and write what
  * the run gives the gateway: the authority's master, which the gateway trusts
- * as its dev CA, and the run's service. The authority lives in this process:
- * its master signs each certificate the run issues, and no file holds it.
+ * as its dev CA, the run's service, and where the run's receipt signer
+ * listens, which signs the gateway's receipts as the authority
+ * (./receipt-signer.mjs). The authority lives in this process: its master
+ * signs each certificate the run issues and each receipt, and no file holds
+ * it.
  *
  * A confined run's certificates commit to its confinement manifest: the
  * BLAKE3-256 of its §7 canonical bytes, which the runner recomputes from the
@@ -963,7 +993,7 @@ function removeWritten(paths, rm, log) {
  *
  * Requires a LaunchPlan, which only resolvePlan produces — so this cannot run
  * before the preconditions were checked. A setup that fails or is stopped
- * leaves nothing behind.
+ * leaves nothing behind, and its signer stopped.
  *
  * @param {import("./types.mjs").LaunchPlan} plan
  * @param {LaunchDeps} [deps]
@@ -982,17 +1012,23 @@ export async function performSetup(plan, deps = {}) {
   /** What this run has written, in order: teardown removes exactly this list. */
   /** @type {string[]} */
   const written = [];
+  /** @type {import("./receipt-signer.mjs").ReceiptSignerServer | null} */
+  let receiptSigner = null;
   try {
     log("cloister — making the run's certificate authority…");
     const authority = await (deps.devAuthority ?? devAuthority)({
       lifetimeSeconds: plan.certificateLifetimeSeconds,
       confinementDigest: plan.confinementManifest ? await digestOf(plan.confinementManifest) : null,
     });
+    // A stop while the authority was made starts no signer.
+    deps.stop?.throwIfAborted();
+    receiptSigner = await (deps.serveReceiptSigner ?? serveReceiptSigner)(authority, { log });
 
-    // Every value but the authority's was held to the file when the run was
-    // planned (`resolvePlan`), and the authority's are base64, hex and a
-    // number, which the file carries as written.
-    const text = envFileText(runVariables(plan, authority));
+    // Every value but the authority's and its signer's was held to the file
+    // when the run was planned (`resolvePlan`). The authority's are base64,
+    // hex and a number, and the signer's an origin and hex, which the file
+    // carries as written.
+    const text = envFileText(runVariables(plan, authority, receiptSigner));
     deps.stop?.throwIfAborted();
     makeRunDir(plan.runDir, mkdir);
     written.push(plan.runDir);
@@ -1006,16 +1042,19 @@ export async function performSetup(plan, deps = {}) {
     for (const dir of [wrangler.tmpDir, wrangler.registryDir]) mkdir(dir, { mode: 0o700 });
     log(`cloister — wrote the gateway's variables in ${plan.runDir} (peerFp ${authority.peerFp}, ` +
         `service ${plan.target.service}, ${plan.auth.mode === "audit" ? "passthrough" : "vaulted"}).`);
+    log(`cloister — the run's authority signs the gateway's receipts at ${receiptSigner.origin}.`);
 
     // What the run wrote is DATA, and teardown removes exactly this list. The
     // alternative — a hand-mirrored `rm` list at the bottom of the file — is
     // how a written file gets left behind: nothing fails, the disk just keeps
     // a dev credential nobody meant to persist. The policy file is appended by
     // launchSession, which is the step that writes it.
-    return { authority, runDir: plan.runDir, variablesPath, wrangler, ephemeralPaths: written };
+    return { authority, receiptSigner, runDir: plan.runDir, variablesPath, wrangler, ephemeralPaths: written };
   } catch (error) {
-    // No run follows a setup that did not finish, so what it wrote goes.
+    // No run follows a setup that did not finish, so what it wrote goes, and
+    // its signer stops.
     removeWritten(written, rm, log);
+    if (receiptSigner !== null) await closeReceiptSigner(receiptSigner, log);
     throw error;
   }
 }
@@ -1420,6 +1459,9 @@ export async function launchSession(plan, artifacts, deps = {}) {
       log(`cloister — stopping the run failed: ${error instanceof Error ? error.message : String(error)}`);
       end = { ...end, code: end.code || 1 };
     } finally {
+      // The run's receipt signer stops last, once what it signs for has been
+      // stopped, whatever else failed.
+      await closeReceiptSigner(artifacts.receiptSigner, log);
       settle(end);
     }
   };
@@ -1781,11 +1823,12 @@ export async function launch(request, deps = {}) {
       // A check that the run's authority issues a certificate and that its
       // variables are written: no session follows to read them, so what was
       // written goes, whether the authority issued one or not, and so does
-      // the certificate, which no shim holds.
+      // the certificate, which no shim holds. No gateway asks the signer.
       try {
         await artifacts.authority.issue();
       } finally {
         removeWritten(artifacts.ephemeralPaths, deps.rmSync ?? rmSync, log);
+        await closeReceiptSigner(artifacts.receiptSigner, log);
       }
       log("cloister — --setup-only: the run's authority issued a certificate and the gateway's variables " +
           "were written, then removed; nothing is launched.");

@@ -19,8 +19,12 @@ import { describe, expect, it } from "vitest";
 import {
   DelegatedReceiptSignError,
   DelegatedReceiptSigner,
+  ReceiptSignerAnswerError,
   delegatedReceiptSignerFrom,
+  httpReceiptSigner,
+  type HttpFetch,
 } from "../../src/wire/receipt-delegated-signer.ts";
+import { base64Encode, base64UrlEncode } from "../../src/wire/base64.ts";
 import { encodeCommitment, type ReceiptCommitment } from "../../src/wire/receipts.ts";
 
 const bytes = (n: number, fill: number) => new Uint8Array(n).fill(fill);
@@ -303,5 +307,126 @@ describe("the EPOCH_MISMATCH retry", () => {
 
     expect(after.epoch).toBe(7);
     expect(remote.factsCalls).toBe(2);  // initial + the retry's re-read; no third
+  });
+});
+
+// ── a run's signer, asked over HTTP (ADR-0042, amended 2026-12-23) ────────
+//
+// `cloister run` serves its authority's signer on the host's loopback address
+// (cli/lib/harness/receipt-signer.mjs, whose own tests serve it), and the
+// gateway asks it through `httpReceiptSigner`. These read what the client
+// sends and how it reads each answer, through a stand-in for its fetch.
+
+/** A stand-in for the run's signer: what it was asked, and the answers it gives in turn, each made when asked. */
+function signerAnswering(...answers: (() => Response)[]) {
+  const asked: { url: string; init: RequestInit }[] = [];
+  const request: HttpFetch = async (url, init) => {
+    asked.push({ url, init });
+    const answer = answers.shift();
+    if (answer === undefined) throw new Error("the stand-in was asked more than it answers");
+    return answer();
+  };
+  return { asked, request };
+}
+
+/** An answer whose body is `body` as JSON. */
+const json = (body: unknown, status = 200, contentType = "application/json") => () =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": contentType } });
+
+/** The error `promise` rejects with. */
+function refusalOf(promise: Promise<unknown>): Promise<unknown> {
+  return promise.then(() => { throw new Error("it resolved"); }, (error: unknown) => error);
+}
+
+describe("httpReceiptSigner — a run's signer, asked over HTTP", () => {
+  const ORIGIN = "http://127.0.0.1:4100";
+  const TOKEN = "fixture-not-a-token";
+  const FP = bytes(32, 0x5a);
+  const SIGNATURE = bytes(64, 0x07);
+  const AUTHORIZATION = "Bearer fixture-not-a-token";
+
+  it("asks for the facts by GET with the run's token, and reads them as written", async () => {
+    const { asked, request } = signerAnswering(json({ actorFp: base64UrlEncode(FP), epoch: 1 }));
+    expect(await httpReceiptSigner(ORIGIN, TOKEN, request).receiptFacts()).toEqual({ actorFp: FP, epoch: 1 });
+    expect(asked).toEqual([{ url: "http://127.0.0.1:4100/receipt-facts", init: { headers: { authorization: AUTHORIZATION } } }]);
+  });
+
+  it("sends a copy of the commitment's bytes as CBOR with the run's token, and reads the signature", async () => {
+    const { asked, request } = signerAnswering(json({ signature: base64UrlEncode(SIGNATURE), epoch: 1 }));
+    const committed = encodeCommitment(commitment());
+    const sent = committed.slice();
+    const signing = httpReceiptSigner(ORIGIN, TOKEN, request).signReceipt(committed);
+    committed.fill(0);
+    expect(await signing).toEqual({ ok: true, signature: SIGNATURE, epoch: 1 });
+    expect(asked).toHaveLength(1);
+    const { body, ...init } = asked[0]!.init;
+    expect(asked[0]!.url).toBe("http://127.0.0.1:4100/sign-receipt");
+    expect(init).toEqual({ method: "POST", headers: { authorization: AUTHORIZATION, "content-type": "application/cbor" } });
+    expect(body).toEqual(sent);
+  });
+
+  it("reads a 422 as the signer's refusal, with its code and message", async () => {
+    const { request } = signerAnswering(json({ code: "STATUS_NOT_2XX", message: "fixture refusal" }, 422));
+    expect(await httpReceiptSigner(ORIGIN, TOKEN, request).signReceipt(bytes(1, 0xa0))).toEqual({
+      ok: false, code: "STATUS_NOT_2XX", message: "fixture refusal",
+    });
+  });
+
+  it("reads JSON by its media type's essence, whatever its case and parameters", async () => {
+    const { request } = signerAnswering(json({ actorFp: base64UrlEncode(FP), epoch: 0 }, 200, "Application/JSON; charset=utf-8"));
+    expect(await httpReceiptSigner(ORIGIN, TOKEN, request).receiptFacts()).toEqual({ actorFp: FP, epoch: 0 });
+  });
+
+  const NOT_FP = `the receipt signer's "actorFp" is not 32 bytes of base64url`;
+  const NOT_EPOCH = `the receipt signer's "epoch" is not an unsigned integer`;
+  it.each([
+    ["a status it does not answer with", () => new Response("no", { status: 401 }), "the receipt signer answered 401, not 200"],
+    ["another media type", () => new Response("{}", { headers: { "content-type": "text/plain" } }), "the receipt signer's answer is not application/json"],
+    ["no media type", () => new Response(new Uint8Array([0x7b, 0x7d])), "the receipt signer's answer is not application/json"],
+    ["text that is not JSON", () => new Response("{", { headers: { "content-type": "application/json" } }), "the receipt signer's answer is not JSON"],
+    ["an array", json([]), "the receipt signer's answer is not a JSON object"],
+    ["null", json(null), "the receipt signer's answer is not a JSON object"],
+    ["a fingerprint of 31 bytes", json({ actorFp: base64UrlEncode(bytes(31, 1)), epoch: 1 }), NOT_FP],
+    ["a fingerprint padded", json({ actorFp: `${base64UrlEncode(FP)}=`, epoch: 1 }), NOT_FP],
+    ["a fingerprint in standard base64", json({ actorFp: base64Encode(bytes(32, 0xfb)), epoch: 1 }), NOT_FP],
+    ["a fingerprint that is no text", json({ actorFp: 7, epoch: 1 }), NOT_FP],
+    ["an epoch below zero", json({ actorFp: base64UrlEncode(FP), epoch: -1 }), NOT_EPOCH],
+    ["an epoch with a fraction", json({ actorFp: base64UrlEncode(FP), epoch: 1.5 }), NOT_EPOCH],
+    ["an epoch written as text", json({ actorFp: base64UrlEncode(FP), epoch: "1" }), NOT_EPOCH],
+    ["an epoch past the safe integers", json({ actorFp: base64UrlEncode(FP), epoch: 2 ** 53 }), NOT_EPOCH],
+  ])("refuses facts answered with %s", async (_what, answer, message) => {
+    const { request } = signerAnswering(answer);
+    const error = await refusalOf(httpReceiptSigner(ORIGIN, TOKEN, request).receiptFacts());
+    expect(error).toBeInstanceOf(ReceiptSignerAnswerError);
+    expect((error as Error).message).toBe(message);
+  });
+
+  it.each([
+    ["a signature of 63 bytes", json({ signature: base64UrlEncode(bytes(63, 7)), epoch: 1 }),
+      `the receipt signer's "signature" is not 64 bytes of base64url`],
+    ["no epoch", json({ signature: base64UrlEncode(SIGNATURE) }), NOT_EPOCH],
+    ["a refusal whose code is no text", json({ code: 7, message: "fixture refusal" }, 422), `the receipt signer's "code" is not text`],
+    ["a refusal with no message", json({ code: "STATUS_NOT_2XX" }, 422), `the receipt signer's "message" is not text`],
+    ["a refusal that is not JSON", () => new Response("refused", { status: 422, headers: { "content-type": "text/plain" } }),
+      "the receipt signer's answer is not application/json"],
+    ["a status it does not answer with", () => new Response("down", { status: 503 }), "the receipt signer answered 503, not 200"],
+  ])("refuses a signing answered with %s", async (_what, answer, message) => {
+    const { request } = signerAnswering(answer);
+    const error = await refusalOf(httpReceiptSigner(ORIGIN, TOKEN, request).signReceipt(bytes(1, 0xa0)));
+    expect(error).toBeInstanceOf(ReceiptSignerAnswerError);
+    expect((error as Error).message).toBe(message);
+  });
+
+  it("is unavailable to the gateway when it cannot be reached or answers wrongly, and the probe caches neither", async () => {
+    const unreachable: HttpFetch = async () => { throw new TypeError("fetch failed"); };
+    expect(await new DelegatedReceiptSigner(httpReceiptSigner(ORIGIN, TOKEN, unreachable)).probe()).toBeNull();
+    const { asked, request } = signerAnswering(
+      () => new Response("no", { status: 401 }),
+      json({ actorFp: base64UrlEncode(FP), epoch: 2 }),
+    );
+    const signer = new DelegatedReceiptSigner(httpReceiptSigner(ORIGIN, TOKEN, request));
+    expect(await signer.probe()).toBeNull();
+    expect(await signer.probe()).toEqual({ actorFp: FP, epoch: 2 });
+    expect(asked).toHaveLength(2);
   });
 });
