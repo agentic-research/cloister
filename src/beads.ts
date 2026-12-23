@@ -28,7 +28,6 @@ import {
 import type { Digest } from "./storage/types.ts";
 import { isServedTool, toolArguments } from "./tool-schemas/arguments.ts";
 import type { ArgsOf } from "./tool-schemas/index.ts";
-import { hexEncode } from "./wire/hex.ts";
 
 // ── TEST-ONLY — DO NOT USE IN PRODUCTION ─────────────────────────────────
 //
@@ -273,7 +272,7 @@ export class BeadStore extends DurableObject<Env> {
     // "orphan row", flagged by the disclosure endpoint. The origins a call
     // declares are recorded in its attestation, so with none written they are
     // recorded nowhere.
-    const id = generateId();
+    const id = newBeadId();
     this.query(
       `INSERT INTO beads (id, title, description, priority, labels, created_by, repo)
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -355,8 +354,17 @@ function isRequestId(value: unknown): value is JsonRpcId | undefined {
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
-function generateId(): string {
-  return hexEncode(crypto.getRandomValues(new Uint8Array(4)));
+/**
+ * A new bead's id: a version 4 UUID (RFC 9562 §5.4), 122 random bits. A
+ * store holds one repository's beads, but an attestation names its bead by id
+ * alone, in TrustStore, the one store of every repository's attestations
+ * (`attestationsForBead`), so an id names one bead in the cluster. Both makers
+ * of a bead call this: the orchestrator, which hashes the bead with its id,
+ * and the store, for a create with no lease. The table's primary key refuses
+ * a second row with one id.
+ */
+export function newBeadId(): string {
+  return crypto.randomUUID();
 }
 
 function cursorToBeads(cursor: SqlStorageCursor<Record<string, SqlStorageValue>>): Bead[] {

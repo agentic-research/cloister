@@ -266,6 +266,25 @@ and write no blob, which this ADR's write-blob-then-CAS-ref work item
 replaces; until it lands, a row changed since it was created holds the
 digest of its first state.
 
+## Amendment 2026-12-22 — a bead's id names one bead in the cluster (cloister-ca2582)
+
+The orchestrator and the store each made a bead's id from 32 random bits, by
+a copy of one function. A store holds one repository's beads, and its table's
+primary key refuses only an id one of them has; an attestation names its bead
+by id alone, in TrustStore, which holds every repository's attestations
+(`attestationsForBead`, ADR-0012). Among some 77,000 ids of 32 random bits,
+two are as likely as not to be one: in one repository a create whose id its
+store already held failed after its blob was put, and across a cluster's
+repositories `attestationsForBead` answered one bead's id with another's
+attestations too.
+
+A bead's id is now a version 4 UUID (RFC 9562 §5.4), 122 random bits, made by
+one function, `newBeadId` (`src/beads.ts`), which both call, and the primary
+key still refuses a second row with one id (`test/bead-store.test.ts`,
+`test/mcp-auth.test.ts`). An id made before keeps its form: every reader takes
+an id as a string, and the digest an attestation names is over the bead's id
+and its repository together.
+
 ## See also
 
 - [ADR-0001](0001-workerd-mcp-gateway.md) — workerd choice; this ADR

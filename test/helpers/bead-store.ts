@@ -9,6 +9,13 @@ import { beadStoreStub } from "../../src/beads.ts";
 import type { Bead, Env, JsonRpcResponse } from "../../src/types.ts";
 
 /** A tool's result as the store writes it: MCP's `CallToolResult`. */
+/**
+ * A version 4 UUID as RFC 9562 writes one (§4) and `crypto.randomUUID` gives
+ * it, in lowercase: the version digit 4 and the variant bits 10 (§5.4). A
+ * bead's id is one (`newBeadId`, src/beads.ts).
+ */
+export const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
 export interface StoreToolResult {
   content: Array<{ type: string; text: string }>;
   isError?: boolean;

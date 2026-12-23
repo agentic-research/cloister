@@ -6,6 +6,7 @@ import type { Env } from "../src/types.ts";
 import { MASTER_PUBKEY_B64_STD, NOT_BEFORE } from "./wire/fixtures/cert-chain.ts";
 import { signedMcpRequest, signedRequest, DEFAULT_NOW_MS } from "./helpers/signed-request.ts";
 import { shippedMcpRoute } from "./helpers/shipped-gateway.ts";
+import { UUID_V4 } from "./helpers/bead-store.ts";
 import { ERR_BAD_REQUEST_SIG } from "../src/routes/lease-middleware.ts";
 import { _resetCache } from "../src/storage/ca-bundle-cache.ts";
 import { bundleCanonical } from "../src/storage/bundle-canonical.ts";
@@ -219,7 +220,7 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
       content_hash: string;
       state: string;
     };
-    expect(orchestratorResult.id).toMatch(/^[0-9a-f]{8}$/);
+    expect(orchestratorResult.id).toMatch(UUID_V4);
     expect(orchestratorResult.content_hash).toMatch(/^[0-9a-f]{64}$/);
     expect(orchestratorResult.state).toBe("open");
   });

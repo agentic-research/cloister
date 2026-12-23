@@ -11,8 +11,8 @@
 //   0. Read the call's arguments by bead_create's schema, the one its
 //      `tools/list` entry is generated from (`toolArguments`). A call it
 //      refuses is refused here, -32602, and nothing is written.
-//   1. Build canonical `bead/v1` bytes from the arguments, a pre-allocated
-//      id, and timestamps.
+//   1. Build canonical `bead/v1` bytes from the arguments, the bead's id
+//      (`newBeadId`, made here, since the bytes hold it) and timestamps.
 //   2. `BlobStore.put(bytes) → digest`   — idempotent CAS per ADR-0003.
 //   3. `BeadStore.writeBead(bead, digest)` — per-repo DO write, ACID: the
 //      row is the bead step 1 hashed, every field of it, so the digest
@@ -84,12 +84,11 @@ import {
 import { beadCanonicalBytesV1 } from "../storage/bead-canonical.ts";
 import type { Digest } from "../storage/types.ts";
 import { BLOB_PUT_FAULT_DIGEST, blobStoreStub } from "../blob-store.ts";
-import { beadStoreStub, type WriteBeadResult } from "../beads.ts";
+import { beadStoreStub, newBeadId, type WriteBeadResult } from "../beads.ts";
 import { trustStoreStub } from "../trust-store.ts";
 import { toolArguments } from "../tool-schemas/arguments.ts";
 import type { ArgsOf } from "../tool-schemas/index.ts";
 import { logEvent } from "../obs/log.ts";
-import { hexEncode } from "../wire/hex.ts";
 import { declaredOrigin, serializeOrigins, unionOrigins } from "../wire/origin.ts";
 
 /**
@@ -117,18 +116,6 @@ export interface BeadCreateContext {
   scope:  string;
   certDer: Uint8Array;
   sig:    Uint8Array;
-}
-
-/**
- * Generate a stable bead id BEFORE BlobStore.put so the canonical bytes
- * (which include `id`) can be hashed once and re-hashed identically on
- * retry. We use the same shape `BeadStore.generateId` uses internally;
- * the orchestrator is the new authoritative id source for orchestrated
- * writes. (Direct intra-DO callers — tests, future internal probes —
- * still get a DO-generated id when they don't supply one.)
- */
-function generateBeadId(): string {
-  return hexEncode(crypto.getRandomValues(new Uint8Array(4)));
 }
 
 /**
@@ -244,7 +231,7 @@ export async function runBeadCreateOrchestrator(args: {
   const a = toolArguments("bead_create", args.toolArgs);
   const origins = buildContentOrigins(a, args.context.peerFp);
   const bead = buildBead({
-    id:          generateBeadId(),
+    id:          newBeadId(),
     title:       a.title,
     description: a.description ?? "",
     // The schema holds a priority to an integer from 0 to 4.
