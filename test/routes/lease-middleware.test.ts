@@ -489,7 +489,7 @@ describe("verifyAndUpsertLease", () => {
     const body = SAMPLE_BODY;
 
     const result = await verifyAndUpsertLease({
-      req, body, id: 1,
+      req, body,
       method: "tools/call",
       params: SAMPLE_PARAMS,
       env, bundle: makeBundle(),
@@ -508,7 +508,7 @@ describe("verifyAndUpsertLease", () => {
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: happyHeaders() });
 
     const result = await verifyAndUpsertLease({
-      req, body: SAMPLE_BODY, id: 1,
+      req, body: SAMPLE_BODY,
       method: "tools/call",
       params: SAMPLE_PARAMS,
       env, bundle: makeBundle(),
@@ -525,7 +525,7 @@ describe("verifyAndUpsertLease", () => {
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: h });
 
     const result = await verifyAndUpsertLease({
-      req, body: SAMPLE_BODY, id: 1,
+      req, body: SAMPLE_BODY,
       method: "tools/call", params: SAMPLE_PARAMS,
       env, bundle: makeBundle(), nowMs: HAPPY_NOW_MS,
     });
@@ -542,7 +542,7 @@ describe("verifyAndUpsertLease", () => {
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: h });
 
     const result = await verifyAndUpsertLease({
-      req, body: SAMPLE_BODY, id: 1,
+      req, body: SAMPLE_BODY,
       method: "tools/call", params: SAMPLE_PARAMS,
       env, bundle: makeBundle(), nowMs: HAPPY_NOW_MS,
     });
@@ -561,7 +561,7 @@ describe("verifyAndUpsertLease", () => {
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: h });
 
     const result = await verifyAndUpsertLease({
-      req, body: SAMPLE_BODY, id: 1,
+      req, body: SAMPLE_BODY,
       method: "tools/call", params: SAMPLE_PARAMS,
       env, bundle: makeBundle(), nowMs: HAPPY_NOW_MS,
     });
@@ -577,7 +577,7 @@ describe("verifyAndUpsertLease", () => {
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: happyHeaders() });
 
     const result = await verifyAndUpsertLease({
-      req, body: SAMPLE_BODY, id: 1,
+      req, body: SAMPLE_BODY,
       method: "tools/call", params: SAMPLE_PARAMS,
       env, bundle: makeBundle({ epoch: 5 }), nowMs: HAPPY_NOW_MS,
     });
@@ -590,7 +590,7 @@ describe("verifyAndUpsertLease", () => {
 
     // Bundle two epochs ahead, no prevKeyId → cert.epoch=7 invalid.
     const result = await verifyAndUpsertLease({
-      req, body: SAMPLE_BODY, id: 1,
+      req, body: SAMPLE_BODY,
       method: "tools/call", params: SAMPLE_PARAMS,
       env, bundle: makeBundle({ epoch: 9 }), nowMs: HAPPY_NOW_MS,
     });
@@ -604,7 +604,7 @@ describe("verifyAndUpsertLease", () => {
     // bundle.epoch = 8, but prevKeyId points to the same master that
     // signed our cert at epoch 7. cert.epoch=7 is accepted.
     const result = await verifyAndUpsertLease({
-      req, body: SAMPLE_BODY, id: 1,
+      req, body: SAMPLE_BODY,
       method: "tools/call", params: SAMPLE_PARAMS,
       env, bundle: makeBundle({
         epoch: 8,
@@ -623,7 +623,7 @@ describe("verifyAndUpsertLease", () => {
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: happyHeaders() });
 
     const result = await verifyAndUpsertLease({
-      req, body: SAMPLE_BODY, id: 1,
+      req, body: SAMPLE_BODY,
       method: "tools/call", params: SAMPLE_PARAMS,
       env, bundle: makeBundle({ keys: {} }),  // active key id present but key missing
       nowMs: HAPPY_NOW_MS,
@@ -645,7 +645,7 @@ describe("verifyAndUpsertLease", () => {
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers });
 
     const result = await verifyAndUpsertLease({
-      req, body: SAMPLE_BODY, id: 1,
+      req, body: SAMPLE_BODY,
       method: "tools/call", params: SAMPLE_PARAMS,
       env, bundle: makeBundle(), nowMs: NEAR_NB_PAST_NOW_MS,
     });
@@ -666,7 +666,7 @@ describe("verifyAndUpsertLease", () => {
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers });
 
     const result = await verifyAndUpsertLease({
-      req, body: SAMPLE_BODY, id: 1,
+      req, body: SAMPLE_BODY,
       method: "tools/call", params: SAMPLE_PARAMS,
       env, bundle: makeBundle(), nowMs: NEAR_NA_FUTURE_NOW_MS,
     });
@@ -688,7 +688,7 @@ describe("verifyAndUpsertLease", () => {
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers });
 
     const result = await verifyAndUpsertLease({
-      req, body: SAMPLE_BODY, id: 1,
+      req, body: SAMPLE_BODY,
       method: "tools/call", params: SAMPLE_PARAMS,
       env, bundle: makeBundle(), nowMs: NEAR_NB_HAPPY_NOW_MS,
     });
@@ -703,7 +703,6 @@ describe("verifyAndUpsertLease", () => {
     const result = await verifyAndUpsertLease({
       req,
       body: utf8('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"bead_create","arguments":{"repo":"/repos/BAR"}}}'),
-      id: 1,
       method: "tools/call", params: SAMPLE_PARAMS,
       env, bundle: makeBundle(), nowMs: HAPPY_NOW_MS,
     });
@@ -717,7 +716,7 @@ describe("verifyAndUpsertLease", () => {
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: h });
 
     const result = await verifyAndUpsertLease({
-      req, body: SAMPLE_BODY, id: 1,
+      req, body: SAMPLE_BODY,
       method: "tools/call", params: SAMPLE_PARAMS,
       env, bundle: makeBundle(), nowMs: HAPPY_NOW_MS,
     });
@@ -734,7 +733,7 @@ describe("verifyAndUpsertLease", () => {
       const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: h });
 
       const result = await verifyAndUpsertLease({
-        req, body: SAMPLE_BODY, id: 1,
+        req, body: SAMPLE_BODY,
         method: "tools/call", params: SAMPLE_PARAMS,
         env, bundle: makeBundle(), nowMs: HAPPY_NOW_MS,
       });
@@ -752,7 +751,7 @@ describe("verifyAndUpsertLease", () => {
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: happyHeaders() });
 
     const result = await verifyAndUpsertLease({
-      req, body: SAMPLE_BODY, id: 1,
+      req, body: SAMPLE_BODY,
       method: "tools/call",
       params: { name: "bead_create", arguments: { repo: "/repos/BAR" } },
       env, bundle: makeBundle(), nowMs: HAPPY_NOW_MS,
@@ -773,7 +772,7 @@ describe("verifyAndUpsertLease", () => {
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: h });
 
     const result = await verifyAndUpsertLease({
-      req, body: SAMPLE_BODY, id: 1,
+      req, body: SAMPLE_BODY,
       method: "tools/call", params: SAMPLE_PARAMS,
       env, bundle: makeBundle(), nowMs: HAPPY_NOW_MS,
     });
@@ -789,7 +788,7 @@ describe("verifyAndUpsertLease", () => {
 
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: happyHeaders() });
     const result = await verifyAndUpsertLease({
-      req, body: SAMPLE_BODY, id: 1,
+      req, body: SAMPLE_BODY,
       method: "tools/call", params: SAMPLE_PARAMS,
       env, bundle: makeBundle(), nowMs: HAPPY_NOW_MS,
     });
@@ -815,7 +814,7 @@ describe("verifyAndUpsertLease", () => {
     const nowMs = SAMPLE_TS_MS + 5_000;
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: happyHeaders() });
     const result = await verifyAndUpsertLease({
-      req, body: SAMPLE_BODY, id: 1,
+      req, body: SAMPLE_BODY,
       method: "tools/call", params: SAMPLE_PARAMS,
       env, bundle: makeBundle(), nowMs,
     });
@@ -841,7 +840,7 @@ describe("verifyAndUpsertLease", () => {
 
 describe("verifyAndUpsertLease — the body's bytes", () => {
   const verify = (req: Request, body: Uint8Array, nowMs: number) => verifyAndUpsertLease({
-    req, body, id: 1,
+    req, body,
     method: "tools/call", params: SAMPLE_PARAMS,
     env, bundle: makeBundle(), nowMs,
   });
@@ -960,7 +959,7 @@ describe("verifyAndUpsertLease — clock-skew bound", () => {
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: happyHeaders() });
 
     const result = await verifyAndUpsertLease({
-      req, body: SAMPLE_BODY, id: 1,
+      req, body: SAMPLE_BODY,
       method: "tools/call", params: SAMPLE_PARAMS,
       env, bundle: makeBundle(), nowMs: SAMPLE_TS_MS + 65_000,
     });
@@ -973,7 +972,7 @@ describe("verifyAndUpsertLease — clock-skew bound", () => {
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: happyHeaders() });
 
     const result = await verifyAndUpsertLease({
-      req, body: SAMPLE_BODY, id: 1,
+      req, body: SAMPLE_BODY,
       method: "tools/call", params: SAMPLE_PARAMS,
       env, bundle: makeBundle(), nowMs: SAMPLE_TS_MS - 65_000,
     });
@@ -985,7 +984,7 @@ describe("verifyAndUpsertLease — clock-skew bound", () => {
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: happyHeaders() });
 
     const result = await verifyAndUpsertLease({
-      req, body: SAMPLE_BODY, id: 1,
+      req, body: SAMPLE_BODY,
       method: "tools/call", params: SAMPLE_PARAMS,
       env, bundle: makeBundle(), nowMs: SAMPLE_TS_MS + 30_000,  // 30s skew
     });
@@ -1002,7 +1001,7 @@ describe("verifyAndUpsertLease — clock-skew bound", () => {
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: h });
 
     const result = await verifyAndUpsertLease({
-      req, body: SAMPLE_BODY, id: 1,
+      req, body: SAMPLE_BODY,
       method: "tools/call", params: SAMPLE_PARAMS,
       env, bundle: makeBundle(), nowMs: SAMPLE_TS_MS + 200_000,
     });

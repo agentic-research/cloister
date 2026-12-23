@@ -480,7 +480,7 @@ const defaultLeaseVerifier: LeaseVerifier = async (request, body, env, parsed) =
   // deploy with an empty anchor fails closed (CA-unavailable → 503).
   const nowMs = Date.now();
   const verdict = await gateAndVerify(env, nowMs, {
-    req: request, body, id: 0, method: "vaultProxy", params: parsed ?? {},
+    req: request, body, method: "vaultProxy", params: parsed ?? {},
   }, { denyWhenOff: true });
   if (verdict.kind !== "pass") {
     // reject (auth failure / CA-unavailable) — or, with denyWhenOff, a dev-off

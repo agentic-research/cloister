@@ -405,7 +405,7 @@ export class WellKnownIdentityBridgeRoute implements EdgeRoute {
     // `denyWhenOff`: the token names its caller, so even the dev opt-out
     // (gate off, no lease) is refused rather than minting a nameless token.
     const verdict = await this.gate(env, Date.now(), {
-      req: request, body: requestBody, id: null, method: "oauth-token", params: undefined,
+      req: request, body: requestBody, method: "oauth-token", params: undefined,
       requestedScope,
     }, { denyWhenOff: true });
     if (verdict.kind === "reject" && verdict.code === ERR_CA_UNAVAILABLE) {

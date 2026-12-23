@@ -1,6 +1,8 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect } from "vitest";
 import { MAX_REQUEST_BODY_BYTES, McpEdgeRoute } from "../src/routes/mcp.ts";
+import { McpProxyToolBackend } from "../src/manifest/backends/mcp-proxy.ts";
+import { ANONYMOUS_PEER, getRoots, resetRootsStateForTests, setRoots } from "../src/routes/roots-state.ts";
 import {
   JsonRpcInvocationError,
   MAX_QUOTED_TEXT,
@@ -886,6 +888,140 @@ describe("the legacy revision reads a message by JSON-RPC 2.0", () => {
     const res = await post(JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tools/call", ...(params === undefined ? {} : { params }) }));
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ jsonrpc: "2.0", id: 7, error: { code: -32602, message: problem } });
+  });
+});
+
+
+// ── A notification is accepted, never answered (ADR-0015, amended 2026-12-23)
+//
+// A message with no `id` member is a notification (JSON-RPC 2.0 §4.1), and no
+// answer is written to one: Streamable HTTP has a server accept it with 202
+// and no body. A message with an `id` member, `null` among them, is a request,
+// answered as any request is.
+describe("a notification is accepted with 202 and no body", () => {
+  const SESSIONLESS = { "MCP-Protocol-Version": "2026-07-28" };
+  const headersOf = (revision: string): Record<string, string> => (revision === "sessionless" ? SESSIONLESS : {});
+  const post = (body: unknown, headers: Record<string, string>, route: McpEdgeRoute, env: Env = fakeEnv()) =>
+    route.handle(
+      new Request("http://x/mcp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...headers },
+        body: JSON.stringify(body),
+      }),
+      env,
+    );
+
+  afterEach(() => resetRootsStateForTests());
+
+  it.each([
+    ["notifications/cancelled", "sessionless", { requestId: 3, reason: "the result is no longer needed" }],
+    ["notifications/cancelled", "legacy", { requestId: 3 }],
+    ["notifications/initialized", "legacy", undefined],
+    // The revision has no handshake for it to end and defines no such
+    // notification, so it is read as one MCP does not define.
+    ["notifications/initialized", "sessionless", undefined],
+    ["notifications/example", "sessionless", undefined],
+    ["notifications/example", "legacy", undefined],
+  ])("accepts %s on the %s revision, writing no answer", async (method, revision, params) => {
+    const backend = new FakeBackend("a_", [tool("a_x")]);
+    const res = await post(
+      { jsonrpc: "2.0", method, ...(params === undefined ? {} : { params }) },
+      headersOf(revision),
+      new McpEdgeRoute([backend]),
+    );
+    expect(res.status).toBe(202);
+    expect(res.headers.get("Content-Type")).toBeNull();
+    expect(await res.text()).toBe("");
+    expect(backend.invocations).toEqual([]);
+  });
+
+  // A request's method sent with no id calls nothing: no one would read the
+  // answer.
+  it.each(["sessionless", "legacy"])("calls no tool for a tools/call with no id on the %s revision", async (revision) => {
+    const backend = new FakeBackend("a_", [tool("a_x")]);
+    const params = { name: "a_x", arguments: {}, ...(revision === "sessionless" ? { _meta: sessionlessMeta() } : {}) };
+    const res = await post({ jsonrpc: "2.0", method: "tools/call", params }, headersOf(revision), new McpEdgeRoute([backend]));
+    expect(res.status).toBe(202);
+    expect(await res.text()).toBe("");
+    expect(backend.invocations).toEqual([]);
+  });
+
+  // A notification's method sent with an id is a request, for a method the
+  // gateway does not serve.
+  it.each([
+    ["notifications/initialized", 7, "legacy", undefined],
+    ["notifications/roots/list_changed", 7, "legacy", undefined],
+    ["notifications/initialized", null, "legacy", undefined],
+    ["notifications/cancelled", 7, "sessionless", { requestId: 3 }],
+  ])("answers %s sent with id %s on the %s revision as a method it does not serve", async (method, id, revision, params) => {
+    setRoots(ANONYMOUS_PEER, [{ uri: "file:///work" }]);
+    const res = await post(
+      { jsonrpc: "2.0", id, method, ...(params === undefined ? {} : { params }) },
+      headersOf(revision),
+      new McpEdgeRoute([]),
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ jsonrpc: "2.0", id, error: { code: -32601, message: `method not found: ${method}` } });
+    // A request does what a notification of its method would not.
+    expect(getRoots(ANONYMOUS_PEER)?.roots).toEqual([{ uri: "file:///work" }]);
+  });
+
+  // On the legacy revision a client says its roots changed (MCP's Roots): the
+  // gateway forgets the roots it holds for the peer and tells each upstream it
+  // proxies, so the next roots/list re-reads them.
+  class Told extends McpProxyToolBackend {
+    told = 0;
+    override async notifyRootsChanged(): Promise<void> { this.told += 1; }
+  }
+  const proxied = () => new Told(
+    { urlBinding: "UPSTREAM", tools: [], dynamicTools: true, stripPrefix: "p_", requiresSession: true },
+    "p_",
+    () => { throw new Error("the upstream is asked nothing"); },
+  );
+
+  it("forgets the peer's roots and tells each proxied upstream when a legacy client says they changed", async () => {
+    setRoots(ANONYMOUS_PEER, [{ uri: "file:///work" }]);
+    const upstream = proxied();
+    const res = await post({ jsonrpc: "2.0", method: "notifications/roots/list_changed" }, {}, new McpEdgeRoute([upstream]));
+    expect(res.status).toBe(202);
+    expect(await res.text()).toBe("");
+    expect(getRoots(ANONYMOUS_PEER)).toBeUndefined();
+    expect(upstream.told).toBe(1);
+  });
+
+  // 2026-07-28 defines no such notification: a client there gives its roots
+  // in answer to a request for them, so the gateway keeps what it holds.
+  it("keeps the peer's roots when a sessionless client sends notifications/roots/list_changed, which its revision does not define", async () => {
+    setRoots(ANONYMOUS_PEER, [{ uri: "file:///work" }]);
+    const upstream = proxied();
+    const res = await post({ jsonrpc: "2.0", method: "notifications/roots/list_changed" }, SESSIONLESS, new McpEdgeRoute([upstream]));
+    expect(res.status).toBe(202);
+    expect(await res.text()).toBe("");
+    expect(getRoots(ANONYMOUS_PEER)?.roots).toEqual([{ uri: "file:///work" }]);
+    expect(upstream.told).toBe(0);
+  });
+
+  // A notification is gated as a request is, so one the gate refuses is
+  // refused as a request is: an HTTP error whose JSON-RPC error names no id
+  // on the sessionless revision, and JSON-RPC 2.0's null id on the legacy one.
+  it.each([
+    ["sessionless", undefined],
+    ["legacy", null],
+  ])("refuses a notification the gate refuses as it refuses a request, on the %s revision", async (revision, id) => {
+    const enforcing = { INTERLACE_ROOT_PUBKEY: "ed25519:AAAA" } as unknown as Env;
+    const route = new McpEdgeRoute([]);
+    const list = { jsonrpc: "2.0", id: 9, method: "tools/list" };
+    const note = await post({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 3 } }, headersOf(revision), route, enforcing);
+    const request = await post(revision === "sessionless" ? withSessionlessMeta(list) : list, headersOf(revision), route, enforcing);
+    const noteBody = (await note.json()) as JsonRpcResponse;
+    const requestBody = (await request.json()) as JsonRpcResponse;
+    expect(note.status).toBe(request.status);
+    expect(noteBody.error).toEqual(requestBody.error);
+    // The gate's refusal: authority set with no CA bundle behind it fails
+    // closed (ADR-0053).
+    expect(noteBody.error?.code).toBe(-32005);
+    expect(noteBody.id).toBe(id);
+    if (id === undefined) expect(noteBody).not.toHaveProperty("id");
   });
 });
 

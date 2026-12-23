@@ -280,8 +280,14 @@ export function scopeAllows(certScope: string, requested: string): boolean {
 
 // ── JSON-RPC error response builders ─────────────────────────────────────
 
+/**
+ * The answer to a request the gate refuses: its JSON-RPC error, at the HTTP
+ * status of its class. `id` is the one the route answers with, which the
+ * route's revision writes (`answerId`, src/routes/mcp.ts); `undefined` writes
+ * none.
+ */
 export function leaseErrorResponse(
-  id: JsonRpcId,
+  id: JsonRpcId | undefined,
   code: LeaseErrorCode,
   message: string,
 ): Response {
@@ -413,7 +419,10 @@ async function verifyRequestSignature(
  *   - `body` — the request body's bytes as they arrived, which the
  *     signature covers (already read; rebuilding from req would consume
  *     it again)
- *   - `id`, `method`, `params` — already-parsed JSON-RPC fields
+ *   - `method`, `params` — the message's, which the requested scope is
+ *     derived from (`deriveRequestScope`). The verifier reads no JSON-RPC
+ *     `id`: a notification has none, and a route that speaks no JSON-RPC
+ *     has none to give
  *   - `env` — for TrustStore access
  *   - `bundle` — current CA bundle (caller fetches via the cache module
  *     so the cache lifecycle is centralized; we're given the bundle
@@ -423,7 +432,6 @@ async function verifyRequestSignature(
 export async function verifyAndUpsertLease(args: {
   req:    Request;
   body:   Uint8Array;
-  id:     JsonRpcId;
   method: string;
   params: unknown;
   env:    Env;
@@ -833,7 +841,6 @@ export async function gateAndVerify(
   verify: {
     req:             Request;
     body:            Uint8Array;
-    id:              JsonRpcId;
     method:          string;
     params:          unknown;
     requestedScope?: string;

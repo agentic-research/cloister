@@ -37,7 +37,6 @@ describe("signedMcpRequest helper", () => {
     const result = await verifyAndUpsertLease({
       req: request,
       body,
-      id: 1,
       method: "tools/call",
       params: { name: "bead_create", arguments: { repo: "/repos/foo" } },
       env,
@@ -87,7 +86,7 @@ describe("signedMcpRequest helper", () => {
     expect(request.headers.get("x-signet-ts")).toBe(String(customTs));
 
     const result = await verifyAndUpsertLease({
-      req: request, body, id: 1,
+      req: request, body,
       method: "tools/call",
       params: { name: "bead_create", arguments: { repo: "/repos/foo" } },
       env, bundle: BUNDLE,
@@ -105,7 +104,6 @@ describe("signedMcpRequest helper", () => {
     const result = await verifyAndUpsertLease({
       req: request,
       body,
-      id: 1,
       method: "tools/list",
       params: undefined,
       env,
@@ -133,7 +131,7 @@ describe("signedMcpRequest helper", () => {
     const RETRY    = { ...ORIGINAL, inputResponses: [{ requestId: "r1", value: "yes" }] };
     const verify = (r: { request: Request; body: Uint8Array }, params: unknown) =>
       verifyAndUpsertLease({
-        req: r.request, body: r.body, id: 1, method: "tools/call", params,
+        req: r.request, body: r.body, method: "tools/call", params,
         env, bundle: BUNDLE, nowMs: DEFAULT_NOW_MS,
       });
 

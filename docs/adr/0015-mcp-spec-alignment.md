@@ -676,3 +676,45 @@ a method the gateway serves and to one it does not to each other.
 `test/manifest/mcp-proxy-dynamic.test.ts` and the compliance fixture
 (`test/spec/fixture-mcp-server.ts`) read each message the proxy sends by the
 schema, as the edge reads one.
+
+## Amendment 2026-12-23 — a notification is accepted, never answered
+
+A message with no `id` member is a notification (JSON-RPC 2.0 §4.1), and no
+answer is written to one. Streamable HTTP has a server accept a notification
+with HTTP 202 and no body, and refuse one it cannot accept with an HTTP error,
+whose body may be a JSON-RPC error with no id. The edge read every message as
+a request and dispatched it: it answered `notifications/initialized` and
+`notifications/roots/list_changed` with a result of its own, `{}` with a null
+id at HTTP 200, answered any other notification with `MethodNotFoundError`,
+and ran the tool that a `tools/call` with no id names.
+
+- **A notification is gated, then accepted with 202 and no body.** It is read
+  as its revision has it (the amendment above), then gated as a request is.
+  One the gate refuses gets the gate's HTTP error, whose JSON-RPC error names
+  no id on the sessionless revision and JSON-RPC 2.0's null id on the legacy
+  one. One the gate admits is accepted, and carries its receipt (RECEIPTS.md
+  §2.6) over the 202 and the empty body (§2.1), with no content origin. Its
+  scope is the one `deriveRequestScope` gives its method,
+  `unknown:<method>` for each notification, so only a certificate whose scope
+  is `*` admits one.
+- **None is dispatched.** A request's method sent with no id calls nothing:
+  no one would read its answer. What a notification does is the gateway's own
+  state, by its revision. On the legacy one, `notifications/roots/list_changed`
+  forgets the roots the gateway holds for the peer and tells each proxied
+  upstream, as before (`notify`, `src/routes/mcp.ts`); 2026-07-28 defines no
+  such notification, since a client there gives its roots when it is asked
+  for them. `notifications/initialized` ends a handshake the gateway keeps no
+  state for. `notifications/cancelled` asks the server to stop a request, and
+  MCP says its processing SHOULD cease. The gateway stops none yet: each
+  request runs to its end, and its answer is written to a client that will
+  not read it. A notification MCP does not define does nothing: JSON-RPC 2.0
+  has no answer for one, not even an error (§4.1).
+- **A notification's method sent with an id is a request**, for a method the
+  gateway does not serve, so it is answered with `MethodNotFoundError`. On
+  the legacy revision an `"id": null` makes a message a request too
+  (JSON-RPC 2.0 §4); on the sessionless one MCP's `JSONRPCRequest` refuses
+  it, since a `RequestId` is text or an integer.
+
+`test/contracts.test.ts` holds each case ("a notification is accepted with
+202 and no body"), and `test/spec/interlace-receipts.test.ts` holds the
+receipt of a notification the gate admits to its status and its empty body.

@@ -718,7 +718,6 @@ export class OciRegistryRoute implements EdgeRoute {
     const verdict = await gateAndVerify(env, nowMs, {
       req:    request,
       body,
-      id:     null,
       method: "oci-write",
       params: undefined,
       requestedScope: `oci:write:${name}`,

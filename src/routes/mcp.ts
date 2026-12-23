@@ -3,6 +3,7 @@
  *
  * Owns:
  *   - JSON-RPC lifecycle (initialize, ping, tools/list, tools/call)
+ *   - each notification a client sends: accepted with 202, never answered
  *   - Sessionless protocol surface (SEP-2575 + SEP-2567): per-request
  *     `MCP-Protocol-Version` header + `_meta` block, `server/discover`.
  *     ADR-0015 Phase 2. No `subscriptions/listen`: see SERVER_CAPABILITIES.
@@ -30,7 +31,7 @@
 
 import type { EdgeRoute } from "../router.ts";
 import type { OriginSet } from "../wire/origin.ts";
-import type { Env, JsonRpcId, JsonRpcRequest, JsonRpcResponse, McpTool } from "../types.ts";
+import type { Env, JsonRpcId, JsonRpcNotification, JsonRpcRequest, JsonRpcResponse, McpTool } from "../types.ts";
 import { okResponse, errResponse } from "../types.ts";
 import {
   HEADER_MISMATCH,
@@ -143,10 +144,39 @@ interface Refusal {
   status: number;
 }
 
+/**
+ * A message the edge has read: a notification when it has no `id` member
+ * (JSON-RPC 2.0 §4.1, `isNotification`), which no answer is written to, and
+ * a request when it has one.
+ */
+type Message =
+  | { kind: "request"; req: JsonRpcRequest }
+  | { kind: "notification"; note: JsonRpcNotification };
+
 /** A message the edge has read, or the answer that refuses it. */
-type ReadMessage =
-  | { kind: "read"; req: JsonRpcRequest }
-  | { kind: "refused"; refusal: Refusal };
+type ReadMessage = Message | { kind: "refused"; refusal: Refusal };
+
+/** Whether `parsed` is a notification as JSON-RPC 2.0 has it (§4.1): an object with no `id` member. */
+function isNotification(parsed: unknown): boolean {
+  return isRecord(parsed) && !Object.hasOwn(parsed, "id");
+}
+
+/** `parsed`, a message whose envelope the edge has read, as a request or a notification. */
+function asMessage(parsed: unknown): Message {
+  return isNotification(parsed)
+    ? { kind: "notification", note: parsed as JsonRpcNotification }
+    : { kind: "request", req: parsed as JsonRpcRequest };
+}
+
+/** The `id` of a message the edge has read: a request's own, and none for a notification. */
+function messageId(message: Message): JsonRpcId | undefined {
+  return message.kind === "request" ? message.req.id : undefined;
+}
+
+/** The method and params of a message the edge has read. */
+function messageBody(message: Message): JsonRpcRequest | JsonRpcNotification {
+  return message.kind === "request" ? message.req : message.note;
+}
 
 /**
  * Reject when Mcp-Method / Mcp-Name disagree with the (signed) body, which
@@ -155,13 +185,14 @@ type ReadMessage =
  */
 export function validateMcpHeaders(
   request: Request,
-  req: JsonRpcRequest,
+  message: Message,
   sessionless: boolean,
 ): Refusal | null {
+  const req = messageBody(message);
   const mismatch = (header: string, got: string, bodyValue: string): Refusal => ({
     status: 400,
     body: errResponse(
-      answerId(req.id, sessionless),
+      answerId(messageId(message), sessionless),
       HEADER_MISMATCH,
       `HeaderMismatchError: ${header} header ${JSON.stringify(got)} disagrees with body ${JSON.stringify(bodyValue)}`,
     ),
@@ -325,7 +356,7 @@ export class McpEdgeRoute implements EdgeRoute {
         headers: { "Access-Control-Allow-Origin": allowOrigin },
       });
     }
-    const req = message.req;
+    const { method, params } = messageBody(message);
 
     // Lease verification — ADR-0007 always-on auth. Skipped entirely
     // only with the gate off: dev mode with no authority (ADR-0053).
@@ -348,15 +379,29 @@ export class McpEdgeRoute implements EdgeRoute {
     // the gate is off (explicit dev opt-out) the request passes through with no
     // lease; a reject (auth failure, or prod fail-closed on an empty anchor)
     // returns here; a pass threads the verified lease into dispatch.
-    const verdict = await gateAndVerify(env, nowMs, {
-      req: request, body, id: req.id, method: req.method, params: req.params,
-    });
+    const verdict = await gateAndVerify(env, nowMs, { req: request, body, method, params });
     if (verdict.kind === "reject") {
-      return withCors(leaseErrorResponse(req.id, verdict.code, verdict.message), allowOrigin);
+      return withCors(leaseErrorResponse(answerId(messageId(message), sessionless), verdict.code, verdict.message), allowOrigin);
     }
     const lease: VerifiedLease | undefined = verdict.kind === "pass" ? verdict.lease : undefined;
 
-    const out = await this.dispatch(req, env, lease, nowMs, sessionless);
+    // ── A notification (JSON-RPC 2.0 §4.1; ADR-0015, amended 2026-12-23) ──
+    //
+    // No answer is written to a notification: Streamable HTTP has a server
+    // accept one with 202 and no body. It is gated as a request is, so one
+    // the gate refuses is refused as a request with no id is: an HTTP error,
+    // with the id `answerId` writes for none. One it admits carries its
+    // receipt (RECEIPTS.md §2.6), over the empty body (§2.1), with no content
+    // origin.
+    // It is never dispatched: a request's method sent with no `id` calls
+    // nothing (`notify`).
+    if (message.kind === "notification") {
+      this.notify(message.note, env, lease, sessionless);
+      const accepted = new Response(null, { status: 202, headers: { "Access-Control-Allow-Origin": allowOrigin } });
+      return this.receipted(accepted, env, nowMs, lease, []);
+    }
+
+    const out = await this.dispatch(message.req, env, lease, nowMs, sessionless);
 
     // ── 2026-07-28 result shape (cloister-c8e3bd) ─────────────────────────
     //
@@ -376,47 +421,54 @@ export class McpEdgeRoute implements EdgeRoute {
       result._meta = meta;
     }
 
-    // ── Receipt emission (cloister-ae713f / RECEIPTS.md §2.1, §2.6) ───────
-    //
-    // Emit Interlace-Receipt on 2xx authenticated responses. The
-    // emission context is built per-request from env material (master
-    // signing key, actor fingerprint, epoch). When the env binding is
-    // unset (Phase 1 dev/test deployments per §8.2), buildEmissionContext
-    // returns null and the response passes through unchanged.
-    //
-    // Per §2.6 the emit is only owed when admission happened — here that
-    // means the lease was verified (otherwise we returned a 401/403
-    // response above). Unauthenticated mode (no INTERLACE_ROOT_PUBKEY)
-    // also skips emission: no peer fingerprint, no §13.2 stake.
-    const baseResponse = Response.json(out, {
+    const answer = Response.json(out, {
       headers: { "Access-Control-Allow-Origin": allowOrigin },
     });
-    if (lease !== undefined) {
-      try {
-        const ctx = await buildEmissionContext({
-          env,
-          nowMs,
-          requestCanon: lease.requestCanon,
-          nonce: lease.nonce,
-        });
-        if (ctx !== null) {
-          // attachReceipt reads the body it signs, and signing can fail after
-          // that read (a delegated signer can refuse the commitment). So it
-          // reads a copy, and the answer written below when it fails is whole.
-          return await attachReceipt(baseResponse.clone(), {
-            ...ctx,
-            origins: this.originsForRequest(text, env),
-          });
-        }
-      } catch (error) {
-        // Receipt emission failure is logged-but-not-fatal in Phase 1.
-        // When the migration hits Phase 2 (peers enforce), this should
-        // become a hard fail (return 500) — but that's a deploy-time
-        // policy decision tracked in the spec's migration timeline (§8).
-        logEvent("warn", { target: "mcp_edge", op: "attach_receipt", outcome: "failed", err: error });
-      }
+    return this.receipted(answer, env, nowMs, lease, this.originsForRequest(text, env));
+  }
+
+  /**
+   * `response` with its Interlace-Receipt (cloister-ae713f / RECEIPTS.md
+   * §2.1, §2.6), when the gate admitted the message it answers.
+   *
+   * The emission context is built per-request from env material (master
+   * signing key, actor fingerprint, epoch). When the env binding is unset
+   * (Phase 1 dev/test deployments per §8.2), buildEmissionContext returns
+   * null and the response passes through unchanged.
+   *
+   * Per §2.6 the emit is only owed when admission happened — here that
+   * means the lease was verified (otherwise the gate's refusal was returned
+   * before). Unauthenticated mode (no INTERLACE_ROOT_PUBKEY) also skips
+   * emission: no peer fingerprint, no §13.2 stake. `origins` are the content
+   * origins the answer carries (ADR-0065).
+   */
+  private async receipted(
+    response: Response,
+    env:      Env,
+    nowMs:    number,
+    lease:    VerifiedLease | undefined,
+    origins:  OriginSet,
+  ): Promise<Response> {
+    if (lease === undefined) return response;
+    try {
+      const ctx = await buildEmissionContext({
+        env,
+        nowMs,
+        requestCanon: lease.requestCanon,
+        nonce: lease.nonce,
+      });
+      // attachReceipt reads the body it signs, and signing can fail after
+      // that read (a delegated signer can refuse the commitment). So it reads
+      // a copy, and the answer written below when it fails is whole.
+      if (ctx !== null) return await attachReceipt(response.clone(), { ...ctx, origins });
+    } catch (error) {
+      // Receipt emission failure is logged-but-not-fatal in Phase 1.
+      // When the migration hits Phase 2 (peers enforce), this should
+      // become a hard fail (return 500) — but that's a deploy-time
+      // policy decision tracked in the spec's migration timeline (§8).
+      logEvent("warn", { target: "mcp_edge", op: "attach_receipt", outcome: "failed", err: error });
     }
-    return baseResponse;
+    return response;
   }
 
   /**
@@ -441,8 +493,9 @@ export class McpEdgeRoute implements EdgeRoute {
    *     is the message's params: InvalidParamsError, a request's with its id
    *     as any answer to it, a notification's with none and HTTP 400, as
    *     Streamable HTTP refuses a notification the server cannot accept. A
-   *     method MCP defines no message for is read by the envelope alone, and
-   *     dispatch answers it.
+   *     method MCP defines no message for is read by the envelope alone:
+   *     dispatch answers a request for it, and a notification of it does
+   *     nothing (`notify`).
    *
    * Every method MCP defines is read by its definition, served or not, so
    * nothing read here depends on what the gateway serves.
@@ -458,26 +511,27 @@ export class McpEdgeRoute implements EdgeRoute {
       return refused(400, errResponse(readableId(parsed), UNSUPPORTED_PROTOCOL_VERSION, "UnsupportedProtocolVersionError", data));
     }
 
-    const notification = isRecord(parsed) && !Object.hasOwn(parsed, "id");
-    const envelope = notification ? "JSONRPCNotification" : "JSONRPCRequest";
+    const envelope = isNotification(parsed) ? "JSONRPCNotification" : "JSONRPCRequest";
     const unread = definitionRefusal(envelope, parsed, "message");
     if (unread !== undefined) {
       return refused(400, errResponse(answerId(undefined, true), INVALID_REQUEST, `Invalid Request: the message is not MCP's ${envelope}: ${unread}`));
     }
-    const req = parsed as JsonRpcRequest;
+    const message = asMessage(parsed);
 
-    const mismatch = validateMcpHeaders(request, req, true) ?? (notification ? null : revisionMismatch(req, headerVersion));
+    const mismatch = validateMcpHeaders(request, message, true)
+      ?? (message.kind === "request" ? revisionMismatch(message.req, headerVersion) : null);
     if (mismatch !== null) return { kind: "refused", refusal: mismatch };
 
-    const definition = clientMessageDefinition(notification ? "ClientNotification" : "ClientRequest", req.method);
-    const invalid = definition === undefined ? undefined : definitionRefusal(definition, req, "message");
+    const read = messageBody(message);
+    const definition = clientMessageDefinition(message.kind === "request" ? "ClientRequest" : "ClientNotification", read.method);
+    const invalid = definition === undefined ? undefined : definitionRefusal(definition, read, "message");
     if (invalid !== undefined) {
       const said = `Invalid params: the message is not MCP's ${definition}: ${invalid}`;
-      return notification
-        ? refused(400, errResponse(answerId(undefined, true), INVALID_PARAMS, said))
-        : refused(200, errResponse(req.id, INVALID_PARAMS, said));
+      return message.kind === "request"
+        ? refused(200, errResponse(message.req.id, INVALID_PARAMS, said))
+        : refused(400, errResponse(answerId(undefined, true), INVALID_PARAMS, said));
     }
-    return { kind: "read", req };
+    return message;
   }
 
 
@@ -536,44 +590,6 @@ export class McpEdgeRoute implements EdgeRoute {
             serverInfo:      SERVER_INFO,
           });
         }
-
-      // MCP Lifecycle §3.1 step 3 — the client signals that it has
-      // received the initialize response and is ready for normal RPCs.
-      // We accept-and-ack; cloister-as-server doesn't need to do
-      // anything special on this signal today. Returning ok with an
-      // empty result keeps the lifecycle clean for strict clients.
-      // ADR-0015 Phase 1.
-      //
-      // JSON-RPC notifications carry no `id` (§4.1.5) and MUST NOT
-      // receive a response. If the client mistakenly sent this as a
-      // request (with an `id`), we still respond — keeping
-      // backward-compat with implementations that don't distinguish
-      // request vs. notification.
-      case "notifications/initialized":
-        if (req.id === undefined || req.id === null) {
-          // True notification — no response permitted. The handler
-          // signature requires a JsonRpcResponse return, so we emit a
-          // synthetic OK that the caller (handlePost) will encode but
-          // the response status code is still 200; clients ignore
-          // unmatched response bodies. A future refinement could short-
-          // circuit higher up the stack to return 202 No Content; this
-          // is enough for spec compliance today.
-          return okResponse(req.id ?? null, {});
-        }
-        return okResponse(req.id, {});
-
-      // MCP roots primitive (spec 2025-06-18 §Client Features → Roots):
-      // the external client signals that its filesystem-roots set has
-      // changed. Invalidate the per-peer cache so the next upstream
-      // `roots/list` reverse-RPC re-reads it, and fan the notification
-      // out to upstreams that subscribed (advertised roots listChanged
-      // on cloister's outgoing `initialize`). Fire-and-forget per the
-      // JSON-RPC notification semantics; cloister returns its synthetic
-      // OK envelope so the dispatch shape stays uniform.
-      case "notifications/roots/list_changed":
-        clearRoots(peerFp);
-        this.fanOutRootsListChanged(env);
-        return okResponse(req.id ?? null, {});
 
       // SEP-2575 capability-introspection RPC, which a server MUST
       // implement. Replaces the negotiation bits of the legacy `initialize`
@@ -780,6 +796,30 @@ export class McpEdgeRoute implements EdgeRoute {
   }
 
   /**
+   * What a notification the gate admitted does. No answer is written to it
+   * (JSON-RPC 2.0 §4.1), and what it does is its revision's:
+   *
+   *  - On the legacy revision, `notifications/roots/list_changed` says the
+   *    peer's filesystem roots have changed (MCP's Roots): the per-peer cache
+   *    is cleared, so the next upstream `roots/list` re-reads it, and the
+   *    notification is fanned out to the upstreams that subscribed
+   *    (`fanOutRootsListChanged`). 2026-07-28 defines no such notification:
+   *    a client there gives its roots in answer to an input request.
+   *  - `notifications/initialized` ends the legacy handshake, which the
+   *    gateway keeps no state for, and `notifications/cancelled` asks it to
+   *    stop a request: it stops none, and the request runs to its end.
+   *  - Any other method, a request's among them, names nothing the gateway
+   *    does when it comes as a notification, and is ignored, as MCP's SDKs
+   *    ignore a notification they have no handler for.
+   */
+  private notify(note: JsonRpcNotification, env: Env, lease: VerifiedLease | undefined, sessionless: boolean): void {
+    if (!sessionless && note.method === "notifications/roots/list_changed") {
+      clearRoots(lease?.peerFp ?? ANONYMOUS_PEER);
+      this.fanOutRootsListChanged(env);
+    }
+  }
+
+  /**
    * Fire `notifications/roots/list_changed` at every HttpForward
    * (mcp-proxy) backend in the gateway. Non-mcp-proxy backends (e.g.
    * durable-object beads) are skipped — they don't speak the proxy
@@ -845,10 +885,10 @@ function withCors(res: Response, allowOrigin: string): Response {
  * A message on the legacy revision, read by JSON-RPC 2.0, which the revision
  * is written in (§4): an object whose `jsonrpc` is "2.0", whose `method` is
  * text, whose `params`, if it has one, is an object or an array, and whose
- * `id`, if it has one, is text, a number or null. Anything else is no
- * request, refused as JSON-RPC refuses one (§5: Invalid Request, with a null
- * id) and with HTTP 400, as Streamable HTTP refuses a message the server
- * cannot accept. A batch is such a message: MCP has had none since
+ * `id`, if it has one, is text, a number or null; one with no `id` is a
+ * notification (§4.1). Anything else is no request, refused as JSON-RPC
+ * refuses one (§5: Invalid Request, with a null id) and with HTTP 400, as
+ * Streamable HTTP refuses a message the server cannot accept. A batch is such a message: MCP has had none since
  * 2025-06-18. MCP's schema for the revision is not vendored, so the message
  * is read no further; a method reads the params it uses (`callTool`).
  */
@@ -860,9 +900,9 @@ function readLegacyMessage(request: Request, parsed: unknown): ReadMessage {
       refusal: { status: 400, body: errResponse(answerId(undefined, false), INVALID_REQUEST, `Invalid Request: ${problem}`) },
     };
   }
-  const req = parsed as JsonRpcRequest;
-  const mismatch = validateMcpHeaders(request, req, false);
-  return mismatch === null ? { kind: "read", req } : { kind: "refused", refusal: mismatch };
+  const message = asMessage(parsed);
+  const mismatch = validateMcpHeaders(request, message, false);
+  return mismatch === null ? message : { kind: "refused", refusal: mismatch };
 }
 
 /** Why `value` is no JSON-RPC 2.0 request or notification (§4), or `undefined` when it is one. */
