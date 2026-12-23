@@ -10,16 +10,27 @@
 // versions.
 //
 // No test here reaches the network: each gives a fetch of its own, or reads
-// a cache that is already warm.
+// a cache that is already warm. One serves on loopback, so the platform's own
+// fetch reads what a server answers.
 
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { LOCK_FILE, assetTarget, ensureBinary, ensureWasm, readLock, sha256, wasmDir } from "../../lib/runtime/llo-release.mjs";
+import {
+  LOCK_FILE,
+  RETRY_WAITS_MS,
+  assetTarget,
+  ensureBinary,
+  ensureWasm,
+  readLock,
+  sha256,
+  wasmDir,
+} from "../../lib/runtime/llo-release.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const LOCK = readLock(ROOT);
@@ -38,6 +49,38 @@ function stubFetch(bytes, { ok = true, status = 200, asked = [] } = {}) {
 
 /** A fetch for a call that must not reach the network. */
 const noFetch = () => { throw new Error("network must not be touched"); };
+
+/** A wait that takes no time, and records each it was asked for. */
+const noWait = (waits) => async (ms) => {
+  waits.push(ms);
+};
+
+/** `bytes` as the ArrayBuffer a body reads as. */
+const bufferOf = (bytes) => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+
+/** A fetch that gives each answer of `answers` in turn, and records what it was asked for. */
+function answering(answers, asked = []) {
+  return async (url) => {
+    asked.push(url);
+    const answer = answers[asked.length - 1];
+    assert.ok(answer, `asked ${asked.length} times, and ${answers.length} answers were given`);
+    return answer();
+  };
+}
+
+/** How Node's fetch rejects when no answer arrives: a TypeError that names what failed in its cause. */
+const noAnswer = (cause) => async () => {
+  throw new TypeError("fetch failed", { cause });
+};
+
+/** A checkout that pins one binary, `tool`, to the digest of `bytes`. */
+function pinning(t, bytes) {
+  return checkoutWith(t, {
+    repo: "example/release",
+    version: "v9.9.9",
+    binaries: { tool: { "linux-amd64": sha256(bytes) } },
+  });
+}
 
 /** A directory that stands for a checkout: it holds `lock` as its schema-bridge.lock.json. */
 function checkoutWith(t, lock) {
@@ -109,28 +152,149 @@ test("a call that names no checkout is refused, and so is a checkout with no loc
 
 test("a payload that does not match the pinned digest fails closed", async (t) => {
   const root = checkoutWith(t);
+  const asked = [];
   await assert.rejects(
     () => ensureBinary("capnpc-schema-bridge-zod", {
       root,
       lock: LOCK,
       target: "linux-amd64",
-      fetchImpl: stubFetch(Buffer.from("not the real generator")),
+      fetchImpl: stubFetch(Buffer.from("not the real generator"), { asked }),
+      wait: () => assert.fail("a body that arrived whole is not asked for again"),
     }),
     /DIGEST MISMATCH/,
   );
   assert.deepEqual(readdirSync(root), [], "a rejected payload must not be written");
+  // The bytes arrived, and they are not the pinned ones: the replacement the
+  // pin exists to catch, which asking again would only fetch again.
+  assert.equal(asked.length, 1);
 });
 
 test("a download failure is an error, not a silent skip", async (t) => {
+  const asked = [];
   await assert.rejects(
     () => ensureBinary("capnpc-schema-bridge-zod", {
       root: checkoutWith(t),
       lock: LOCK,
       target: "linux-amd64",
-      fetchImpl: stubFetch(Buffer.alloc(0), { ok: false, status: 404 }),
+      fetchImpl: stubFetch(Buffer.alloc(0), { ok: false, status: 404, asked }),
+      wait: noWait([]),
     }),
-    /download failed 404/,
+    /download failed 404 .*; asked 3 times more: 404; 404; 404$/,
   );
+  assert.equal(asked.length, 4);
+});
+
+// ── Asking again ──────────────────────────────────────────────────────────
+
+test("a failed transfer is asked for again after curl's waits, and the asset then answered is used", async (t) => {
+  const binary = Buffer.from("a generator");
+  const root = pinning(t, binary);
+  const cancelled = [];
+  const asked = [];
+  const waits = [];
+  const fetchImpl = answering([
+    // A gateway's answer: its body is cancelled, never read.
+    async () => ({
+      ok: false,
+      status: 504,
+      body: { cancel: async () => { cancelled.push(504); } },
+      arrayBuffer: () => assert.fail("the body of an answer that is no success is not read"),
+    }),
+    noAnswer(Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" })),
+    // A success whose body is cut short.
+    async () => ({
+      ok: true,
+      status: 200,
+      arrayBuffer: async () => { throw new TypeError("terminated", { cause: new Error("other side closed") }); },
+    }),
+    async () => ({ ok: true, status: 200, arrayBuffer: async () => bufferOf(binary) }),
+  ], asked);
+  const path = await ensureBinary("tool", { root, target: "linux-amd64", fetchImpl, wait: noWait(waits) });
+  assert.deepEqual(readFileSync(path), binary);
+  assert.equal(asked.length, 4);
+  assert.deepEqual(new Set(asked).size, 1, "each request asks for the same asset");
+  // curl's waits for --retry: a second, then twice the last.
+  assert.deepEqual(waits, [1000, 2000, 4000]);
+  assert.deepEqual(waits, [...RETRY_WAITS_MS]);
+  assert.deepEqual(cancelled, [504]);
+});
+
+test("a download that fails every time says what each request was answered", async (t) => {
+  const binary = Buffer.from("a generator");
+  const root = pinning(t, binary);
+  const url = "https://github.com/example/release/releases/download/v9.9.9/tool-linux-amd64";
+  const refused = Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:443"), { code: "ECONNREFUSED" });
+  const fetchImpl = answering([
+    async () => ({ ok: false, status: 502 }),
+    noAnswer(refused),
+    async () => ({ ok: false, status: 503 }),
+    async () => ({ ok: true, status: 200, arrayBuffer: async () => { throw new TypeError("terminated"); } }),
+  ]);
+  await assert.rejects(
+    () => ensureBinary("tool", { root, target: "linux-amd64", fetchImpl, wait: noWait([]) }),
+    (error) => {
+      assert.equal(
+        error.message,
+        `schema-bridge: download failed 502 ${url}; asked 3 times more: ` +
+          "(fetch failed: connect ECONNREFUSED 127.0.0.1:443); 503; 200 (its body was cut short: terminated)",
+      );
+      return true;
+    },
+  );
+  assert.deepEqual(readdirSync(root).sort(), [LOCK_FILE], "nothing is written for a download that failed");
+});
+
+test("a stop while a download waits to ask again ends it, and nothing more is asked", async (t) => {
+  const binary = Buffer.from("a generator");
+  const root = pinning(t, binary);
+  const stopping = new AbortController();
+  const asked = [];
+  const fetchImpl = answering([
+    async () => {
+      stopping.abort(new Error("stopped by SIGTERM"));
+      return { ok: false, status: 503 };
+    },
+  ], asked);
+  // The platform's wait, which a stop ends at once.
+  const started = Date.now();
+  await assert.rejects(
+    () => ensureBinary("tool", { root, target: "linux-amd64", fetchImpl, signal: stopping.signal }),
+    /stopped by SIGTERM/,
+  );
+  assert.equal(asked.length, 1);
+  assert.ok(Date.now() - started < RETRY_WAITS_MS[0], "the stop ended the wait");
+});
+
+test("through the platform's fetch, an answer that is no success and a body cut short are asked for again", async (t) => {
+  const binary = Buffer.from("a generator, served on loopback");
+  let served = 0;
+  const server = createServer((_req, res) => {
+    served += 1;
+    if (served === 1) {
+      res.writeHead(503, { "content-type": "text/plain" });
+      res.end("the release is busy");
+    } else if (served === 2) {
+      // A success whose connection closes before its body is all sent.
+      res.writeHead(200, { "content-length": String(binary.length) });
+      res.write(binary.subarray(0, 5), () => res.socket.destroy());
+    } else {
+      res.writeHead(200, { "content-length": String(binary.length) });
+      res.end(binary);
+    }
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => new Promise((done) => {
+    server.closeAllConnections();
+    server.close(done);
+  }));
+  const { port } = /** @type {import("node:net").AddressInfo} */ (server.address());
+  const root = pinning(t, binary);
+  const waits = [];
+  const fetchImpl = (_url, init) => fetch(`http://127.0.0.1:${port}/tool-linux-amd64`, init);
+  const path = await ensureBinary("tool", { root, target: "linux-amd64", fetchImpl, wait: noWait(waits) });
+  assert.deepEqual(readFileSync(path), binary);
+  assert.equal(served, 3);
+  assert.deepEqual(waits, [1000, 2000]);
 });
 
 test("a download ends when its signal is aborted, and leaves nothing in the cache", async (t) => {

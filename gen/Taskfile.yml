@@ -67,6 +67,11 @@ tasks:
       - node gen/facts-sources.mjs --check
 
   schema-bridge:build:
+    # Every task that runs a generator depends on this one, and `task lint`
+    # starts several at once. Task runs it once, and each waits for that run
+    # to end, so a run asks the release for each generator once
+    # (gen/test/fetch-schema-bridge.test.mjs).
+    run: once
     desc: "Fetch LLO's schema-bridge capnp plugins (zod + go + jsonschema) as DIGEST-PINNED published binaries (cloister-9170d0). Was `cargo build` against a SHA-pinned git dep, which sat at v0.7.9 while the fix cloister needed shipped in 0.11.3 — the regen ran green against a five-minor-stale generator and nothing reported it. Digests live in schema-bridge.lock.json and are verified on EVERY run, cached under rs/target/schema-bridge/<version>/ so a warm tree needs no network."
     cmds:
       - node gen/fetch-schema-bridge.mjs capnpc-schema-bridge-zod

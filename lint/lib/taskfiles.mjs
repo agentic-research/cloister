@@ -30,7 +30,9 @@ export function flatTaskfiles(root) {
  * Every task the root Taskfile runs, by the name `task` runs it by: a flat
  * include's under its own name, a namespaced include's as `<namespace>:<name>`.
  * Each holds the tasks it depends on and the tasks its commands call, by those
- * names; its commands' text and its `status` commands' text; and each entry of
+ * names; how often one run of `task` runs it (`run`: `always`, Task's
+ * default, `once` or `when_changed`); its commands' text and its `status`
+ * commands' text; and each entry of
  * its `sources` and `generates`, a glob as a path from the root and any other
  * entry (`exclude:`) as its JSON, so a list of either kind is read as a list.
  * A reference in an included Taskfile names a task in its own namespace, or,
@@ -63,6 +65,7 @@ export function taskGraph(root) {
       tasks.set(`${file.namespace}${name}`, {
         deps: refs(task.deps ?? []),
         calls: refs(cmds.filter((c) => c && typeof c === "object" && typeof c.task === "string")),
+        run: task.run ?? "always",
         cmds: cmds.map((c) => (typeof c === "string" ? c : c?.cmd)).filter((c) => typeof c === "string"),
         status: (task.status ?? []).filter((c) => typeof c === "string"),
         sources: paths(task.sources),
