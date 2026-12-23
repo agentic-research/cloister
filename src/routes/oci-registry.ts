@@ -83,6 +83,7 @@ import type { Env } from "../types.ts";
 import { type Digest, asDigest, isDigest } from "../storage/types.ts";
 import { digestBytes, blake3HexBytes } from "../storage/canonical.ts";
 import { gateAndVerify } from "./lease-middleware.ts";
+import { scopeOf } from "./lease-scope.ts";
 import { boundedBody } from "../wire/bounded-body.ts";
 import { logEvent } from "../obs/log.ts";
 import { trustStoreStub } from "../trust-store.ts";
@@ -697,12 +698,11 @@ export class OciRegistryRoute implements EdgeRoute {
    * gate is off, or the lease verified). Returns a 401 OCI-spec error
    * response otherwise.
    *
-   * Scope grammar: `oci:write:<name>` — parallel to `disclosure:<fp>`
-   * in src/routes/disclosure.ts. The `<name>` segment is the repo path
-   * (which may contain `/`), so the scope-match grammar must accept
-   * `oci:write:cloister/router` as a sibling to `oci:write:notme`.
-   * Glob containment (`scopeAllows`) handles `oci:write:*` for the
-   * cluster-wide push role.
+   * The write needs `oci:write:<name>` (interlace-spec 0.2.0-draft
+   * SCOPES.md §4), parallel to `disclosure:<fp>` in
+   * src/routes/disclosure.ts. The `<name>` is the repository's path, whose
+   * `/` a scope writes as itself: `oci:write:cloister/router`. A lease with
+   * `oci:write:*` covers every repository's, for the cluster-wide push role.
    */
   private async gateWrite(
     request: Request,
@@ -719,8 +719,7 @@ export class OciRegistryRoute implements EdgeRoute {
       req:    request,
       body,
       method: "oci-write",
-      params: undefined,
-      requestedScope: `oci:write:${name}`,
+      need:   scopeOf("oci", ["write", name]),
     });
     if (verdict.kind === "reject") {
       // Collapse every failure (auth failure OR CA-unavailable) to a generic

@@ -48,7 +48,8 @@ async function makeRootKey(): Promise<{ privateKey: CryptoKey; publicKeyB64: str
 
 async function makeBundleResponder(root: CryptoKey) {
   // notme-side: serve a signed bundle whose `active` key is the same
-  // master that the gen-fixture script used to mint CERT_FULL_B64.
+  // master that the gen-fixture script used to mint the fixture
+  // certificates, CERT_ADMIN_B64 (signedMcpRequest's default) among them.
   const base = {
     epoch:    7,
     seqno:    1,

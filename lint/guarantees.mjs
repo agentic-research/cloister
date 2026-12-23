@@ -269,7 +269,7 @@ export const GUARANTEES = Object.freeze([
     core: {
       checks: [
         test("test/mcp-auth.test.ts", "McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set) > rejects POST /mcp with no auth headers → ERR_UNAUTHENTICATED (401)"),
-        test("test/routes/lease-middleware.test.ts", "verifyAndUpsertLease > rejects scope mismatch — cert grants bead_create:/repos/foo but request hits a different repo → ERR_SCOPE_DENIED (403)"),
+        test("test/routes/lease-middleware.test.ts", "verifyAndUpsertLease > rejects scope mismatch — cert grants tool:bead_create:/repos/foo but request hits a different repo → ERR_SCOPE_DENIED (403)"),
         test("test/routes/lease-middleware.test.ts", "verifyAndUpsertLease — replay defense > replay rejection short-circuits BEFORE the counter UPSERT"),
         test("test/routes/lease-middleware.test.ts", "verifyAndUpsertLease > happy path writes a lease counter row to TrustStore"),
         test("test/routes/lease-gate.test.ts", "gateAndVerify (ADR-0053 flow) > prod + no authority (rule 5) → reject ERR_CA_UNAVAILABLE (fails closed, never off)"),

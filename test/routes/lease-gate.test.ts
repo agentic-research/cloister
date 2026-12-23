@@ -8,6 +8,7 @@ import {
   ERR_UNAUTHENTICATED,
   ERR_CA_UNAVAILABLE,
 } from "../../src/routes/lease-middleware.ts";
+import { LEASE_ALONE, scopeOf } from "../../src/routes/lease-scope.ts";
 import { _resetCache } from "../../src/storage/ca-bundle-cache.ts";
 import type { Env } from "../../src/types.ts";
 
@@ -70,7 +71,7 @@ describe("resolveLeaseGate (ADR-0053)", () => {
 // the route integration tests (mcp-auth, vault-proxy-dev-mode, oci, disclosure).
 describe("gateAndVerify (ADR-0053 flow)", () => {
   const req = new Request("http://x/mcp", { method: "POST", body: "{}" });
-  const verify = { req, body: BODY, id: 1, method: "ping", params: undefined };
+  const verify = { req, body: BODY, method: "ping", need: LEASE_ALONE };
 
   it("dev opt-out (no authority), default → { off } (pass-through routes proceed)", async () => {
     const v = await gateAndVerify(env({ CLOISTER_MODE: "dev" }), 0, verify);
@@ -102,22 +103,30 @@ describe("gateAndVerify records every refusal (ADR-0085)", () => {
   it("a deny-when-off refusal is one event naming the route, method, scope and code", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const req = new Request("http://x/vault/proxy/svc/v1?x=1", { method: "POST", body: "{}" });
-    const v = await gateAndVerify(env({ CLOISTER_MODE: "dev" }), 0, { req, body: BODY, method: "ping", params: undefined }, { denyWhenOff: true });
+    const need = scopeOf("vault", ["proxy", "svc"]);
+    const v = await gateAndVerify(env({ CLOISTER_MODE: "dev" }), 0, { req, body: BODY, method: "vaultProxy", need }, { denyWhenOff: true });
     expect(v.kind).toBe("reject");
     expect(recorded(warn)).toEqual([{
       target: "lease_gate", op: "verify", outcome: "refused",
       code: ERR_UNAUTHENTICATED, reason: "authentication required",
-      route: "/vault/proxy/svc/v1", method: "ping", scope: "unknown:ping",
+      route: "/vault/proxy/svc/v1", method: "vaultProxy", scope: "vault:proxy:svc",
     }]);
+  });
+
+  it("a request that needs a valid lease alone is recorded with no scope", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const req = new Request("http://x/mcp", { method: "POST", body: "{}" });
+    await gateAndVerify(env({ CLOISTER_MODE: "dev" }), 0, { req, body: BODY, method: "ping", need: LEASE_ALONE }, { denyWhenOff: true });
+    expect(recorded(warn)).toMatchObject([{ route: "/mcp", method: "ping", scope: null }]);
   });
 
   it("failing closed for want of a CA bundle is recorded, with the error that says why", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const req = new Request("http://x/mcp", { method: "POST", body: "{}" });
-    await gateAndVerify(env({}), 0, { req, body: BODY, method: "tools/list", params: undefined });
+    await gateAndVerify(env({}), 0, { req, body: BODY, method: "tools/list", need: LEASE_ALONE });
     const events = recorded(warn);
     expect(events).toHaveLength(1);
-    expect(events[0]).toMatchObject({ code: ERR_CA_UNAVAILABLE, reason: "CA bundle unavailable", scope: "tools:list" });
+    expect(events[0]).toMatchObject({ code: ERR_CA_UNAVAILABLE, reason: "CA bundle unavailable", scope: null });
     expect(events[0].err).toEqual({
       type: "CaUnavailableError",
       message: "no CA trust anchor: set INTERLACE_ROOT_PUBKEY (prod / notme-in-loop) or CLOISTER_MODE=dev + DEV_CA_MASTER (turnkey dev)",
@@ -129,10 +138,10 @@ describe("gateAndVerify records every refusal (ADR-0085)", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const NOTME = { fetch: async () => new Response("", { status: 503 }) };
     const req = new Request("http://x/mcp", { method: "POST", body: "{}" });
-    await gateAndVerify(env({ INTERLACE_ROOT_PUBKEY: "k", NOTME }), 0, { req, body: BODY, method: "tools/list", params: undefined });
+    await gateAndVerify(env({ INTERLACE_ROOT_PUBKEY: "k", NOTME }), 0, { req, body: BODY, method: "tools/list", need: LEASE_ALONE });
     const events = recorded(warn);
     expect(events).toHaveLength(1);
-    expect(events[0]).toMatchObject({ code: ERR_CA_UNAVAILABLE, reason: "CA bundle unavailable", scope: "tools:list" });
+    expect(events[0]).toMatchObject({ code: ERR_CA_UNAVAILABLE, reason: "CA bundle unavailable", scope: null });
     expect(events[0].err).toEqual({
       type: "CaUnavailableError",
       message: "notme CA bundle unavailable: fetch returned null (notme unreachable / non-200 / bad JSON / shape mismatch)",
@@ -142,7 +151,7 @@ describe("gateAndVerify records every refusal (ADR-0085)", () => {
   it("a pass-through gate records nothing", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const req = new Request("http://x/mcp", { method: "POST", body: "{}" });
-    const v = await gateAndVerify(env({ CLOISTER_MODE: "dev" }), 0, { req, body: BODY, method: "ping", params: undefined });
+    const v = await gateAndVerify(env({ CLOISTER_MODE: "dev" }), 0, { req, body: BODY, method: "ping", need: LEASE_ALONE });
     expect(v.kind).toBe("off");
     expect(recorded(warn)).toEqual([]);
   });
@@ -154,11 +163,11 @@ describe("gateAndVerify records every refusal (ADR-0085)", () => {
       method: "POST", body: "{}",
       headers: { Authorization: "Signet CERTBYTES", "X-Signet-Sig": "SIGBYTES", "X-Signet-Nonce": "NONCEBYTES", "X-Signet-Ts": "not-a-number" },
     });
-    const v = await gateAndVerify(env({ CLOISTER_MODE: "dev", DEV_CA_MASTER: "a".repeat(64) }), 0, { req, body: BODY, method: "tools/list", params: undefined });
+    const v = await gateAndVerify(env({ CLOISTER_MODE: "dev", DEV_CA_MASTER: "a".repeat(64) }), 0, { req, body: BODY, method: "tools/list", need: LEASE_ALONE });
     expect(v.kind).toBe("reject");
     const events = recorded(warn);
     expect(events).toHaveLength(1);
-    expect(events[0]).toMatchObject({ outcome: "refused", route: "/mcp", method: "tools/list", scope: "tools:list" });
+    expect(events[0]).toMatchObject({ outcome: "refused", route: "/mcp", method: "tools/list", scope: null });
     if (v.kind === "reject") expect(events[0]).toMatchObject({ code: v.code, reason: v.message });
     // The verifier refused, not the CA-bundle step before it.
     expect(events[0].reason).toMatch(/^lease auth header malformed: /);

@@ -94,6 +94,7 @@ import { bindingText } from "../core-env.ts";
 import type { Backend, Gateway, McpToolSpec, Route } from "../manifest/types.ts";
 import { resolveActorFingerprint } from "./actor-fingerprint.ts";
 import { ERR_CA_UNAVAILABLE, gateAndVerify } from "./lease-middleware.ts";
+import { readScope } from "./lease-scope.ts";
 import { logEvent } from "../obs/log.ts";
 import { base64Decode, base64ToBase64Url, base64UrlEncode } from "../wire/base64.ts";
 import { bodyText } from "../wire/body-text.ts";
@@ -393,10 +394,18 @@ export class WellKnownIdentityBridgeRoute implements EdgeRoute {
     // ONE scope per token (ADR-0086). RFC 6749 §3.3 lets a server refuse a
     // request without one, and one scope is what the lease gate can check:
     // the token may only carry authority the caller's lease already covers.
-    const requestedScope = (form.get("scope") ?? "").trim();
-    if (requestedScope === "" || /\s/.test(requestedScope)) {
-      return oauthError("invalid_scope", "request exactly one scope", 400);
+    // The parameter is read as it is written, by the lease scope grammar
+    // (interlace-spec 0.2.0-draft SCOPES.md §2), whose scopes are each an
+    // RFC 6749 scope-token: no space, so no list, is one.
+    const scopeParameter = form.get("scope") ?? "";
+    if (scopeParameter === "") {
+      return oauthError("invalid_scope", "request exactly one scope: the request names none", 400);
     }
+    const asked = readScope(scopeParameter);
+    if (!asked.ok) {
+      return oauthError("invalid_scope", `request exactly one scope: ${asked.refusal}`, 400);
+    }
+    const requestedScope = asked.scope.text;
 
     // Client authentication is the caller's lease (ADR-0086): a notme-issued
     // certificate and a signature over this request, checked by the same gate
@@ -405,8 +414,7 @@ export class WellKnownIdentityBridgeRoute implements EdgeRoute {
     // `denyWhenOff`: the token names its caller, so even the dev opt-out
     // (gate off, no lease) is refused rather than minting a nameless token.
     const verdict = await this.gate(env, Date.now(), {
-      req: request, body: requestBody, method: "oauth-token", params: undefined,
-      requestedScope,
+      req: request, body: requestBody, method: "oauth-token", need: asked.scope,
     }, { denyWhenOff: true });
     if (verdict.kind === "reject" && verdict.code === ERR_CA_UNAVAILABLE) {
       return oauthError("temporarily_unavailable", "token issuance unavailable", 503);

@@ -330,10 +330,11 @@ the deltas stated rather than discovered.
    pre-auth first call. Cloister is a private MCP registry (ADR-0016) whose
    threat model treats capability inventory as enumerable surface (threat
    model §9 uses constant-time 404s for exactly this class), so `server/
-   discover` sits behind the lease gate like every other method, grantable
-   via the `server:discover` scope. An unauthenticated probe receives the
-   same deny shape as any unauthenticated call — the method's existence
-   leaks nothing (pinned by test, contracts.test.ts "gate posture").
+   discover` sits behind the lease gate like every other method, and any
+   valid lease may call it (interlace-spec 0.2.0-draft SCOPES.md §4.1). An
+   unauthenticated probe receives the same deny shape as any
+   unauthenticated call — the method's existence leaks nothing (pinned by
+   test, contracts.test.ts "gate posture").
    Deployments wanting spec-literal pre-auth discovery can front cloister
    with a static discovery document; the gate stays.
 

@@ -475,9 +475,9 @@ describe("Mcp-Method / Mcp-Name header agreement", () => {
 // model §9 anti-enumeration). What the posture requires: an unauthenticated
 // discover must be denied with the SAME shape as any other unauthenticated
 // call, so the method's existence and the server's capability inventory leak
-// nothing. The scope grammar's entry (server:discover) makes the method
-// grantable to non-admin certs — the grant is tested at the unit level in
-// lease-middleware.test.ts.
+// nothing. A discover needs a valid lease alone (interlace-spec 0.2.0-draft
+// SCOPES.md §4.1), so any certificate the gate admits may call it: its
+// `needs` vector holds that, through the edge (test/routes/lease-scope.test.ts).
 describe("protocol version acceptance (cloister-c8e3bd)", () => {
   const rpc = { jsonrpc: "2.0", id: 1, method: "tools/list" };
   const call = (version: string) =>

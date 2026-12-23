@@ -1,0 +1,684 @@
+{
+  "$comment": "SCOPES.md \u00a77. `read`: a text, and the scope it reads as (kind and components) or the rule that refuses it. `covers`: whether a granted scope covers a needed one (\u00a73). `values`: a value and its spelling, or null where the grammar has none (\u00a72). `needs`: a JSON-RPC message, and what it needs of a lease (\u00a74): a scope's text, or null for a valid lease alone. A message with no `id` is a notification. Refusal rules: kind (no kind the grammar defines), arity (the wrong number of components), empty (an empty component), percent (a \"%\" two uppercase hex digits do not follow), itself (an octet percent-encoded that is written as itself), character (a character written as itself that is written percent-encoded), utf8 (octets that are not well-formed UTF-8).",
+  "read": [
+    {
+      "text": "*",
+      "kind": "*",
+      "components": []
+    },
+    {
+      "text": "tool:bead_create:/repos/foo",
+      "kind": "tool",
+      "components": [
+        "bead_create",
+        "/repos/foo"
+      ]
+    },
+    {
+      "text": "tool:bead_create:*",
+      "kind": "tool",
+      "components": [
+        "bead_create",
+        "*"
+      ]
+    },
+    {
+      "text": "tool:*:/repos/foo",
+      "kind": "tool",
+      "components": [
+        "*",
+        "/repos/foo"
+      ]
+    },
+    {
+      "text": "tool:*:*",
+      "kind": "tool",
+      "components": [
+        "*",
+        "*"
+      ]
+    },
+    {
+      "text": "tool:a%3Ab:*",
+      "kind": "tool",
+      "components": [
+        "a%3Ab",
+        "*"
+      ]
+    },
+    {
+      "text": "tool:%2A:*",
+      "kind": "tool",
+      "components": [
+        "%2A",
+        "*"
+      ]
+    },
+    {
+      "text": "tool:caf%C3%A9:%25",
+      "kind": "tool",
+      "components": [
+        "caf%C3%A9",
+        "%25"
+      ]
+    },
+    {
+      "text": "tool:a-b.c_d~e:*",
+      "kind": "tool",
+      "components": [
+        "a-b.c_d~e",
+        "*"
+      ]
+    },
+    {
+      "text": "disclosure:9f86d081884c7d65",
+      "kind": "disclosure",
+      "components": [
+        "9f86d081884c7d65"
+      ]
+    },
+    {
+      "text": "disclosure:*",
+      "kind": "disclosure",
+      "components": [
+        "*"
+      ]
+    },
+    {
+      "text": "oci:write:library/foo",
+      "kind": "oci",
+      "components": [
+        "write",
+        "library/foo"
+      ]
+    },
+    {
+      "text": "oci:*:*",
+      "kind": "oci",
+      "components": [
+        "*",
+        "*"
+      ]
+    },
+    {
+      "text": "vault:proxy:anthropic",
+      "kind": "vault",
+      "components": [
+        "proxy",
+        "anthropic"
+      ]
+    },
+    {
+      "text": "vault:proxy:*",
+      "kind": "vault",
+      "components": [
+        "proxy",
+        "*"
+      ]
+    },
+    {
+      "text": "",
+      "refused": "kind"
+    },
+    {
+      "text": "bead_create:/repos/foo",
+      "refused": "kind"
+    },
+    {
+      "text": "bead_create:*",
+      "refused": "kind"
+    },
+    {
+      "text": "tools:list",
+      "refused": "kind"
+    },
+    {
+      "text": "Tool:a:b",
+      "refused": "kind"
+    },
+    {
+      "text": "*:*",
+      "refused": "kind"
+    },
+    {
+      "text": " *",
+      "refused": "kind"
+    },
+    {
+      "text": "tool",
+      "refused": "arity"
+    },
+    {
+      "text": "tool:a",
+      "refused": "arity"
+    },
+    {
+      "text": "tool:a:b:c",
+      "refused": "arity"
+    },
+    {
+      "text": "disclosure:a:b",
+      "refused": "arity"
+    },
+    {
+      "text": "tool:a:b:",
+      "refused": "arity"
+    },
+    {
+      "text": "tool::b",
+      "refused": "empty"
+    },
+    {
+      "text": "tool:a:",
+      "refused": "empty"
+    },
+    {
+      "text": "tool:a%3ab:*",
+      "refused": "percent"
+    },
+    {
+      "text": "tool:a%:*",
+      "refused": "percent"
+    },
+    {
+      "text": "tool:a%4:*",
+      "refused": "percent"
+    },
+    {
+      "text": "tool:a%G1:*",
+      "refused": "percent"
+    },
+    {
+      "text": "tool:%41:*",
+      "refused": "itself"
+    },
+    {
+      "text": "tool:%2F:*",
+      "refused": "itself"
+    },
+    {
+      "text": "tool:%7E:*",
+      "refused": "itself"
+    },
+    {
+      "text": "tool:a b:*",
+      "refused": "character"
+    },
+    {
+      "text": "tool:caf\u00e9:*",
+      "refused": "character"
+    },
+    {
+      "text": "tool:*a:*",
+      "refused": "character"
+    },
+    {
+      "text": "tool:a+b:*",
+      "refused": "character"
+    },
+    {
+      "text": "tool:%C3:*",
+      "refused": "utf8"
+    },
+    {
+      "text": "tool:%ED%A0%80:*",
+      "refused": "utf8"
+    },
+    {
+      "text": "tool:%C0%AF:*",
+      "refused": "utf8"
+    },
+    {
+      "text": "tool:%FF:*",
+      "refused": "utf8"
+    }
+  ],
+  "covers": [
+    {
+      "granted": "*",
+      "needed": "*",
+      "covers": true
+    },
+    {
+      "granted": "*",
+      "needed": "tool:a:b",
+      "covers": true
+    },
+    {
+      "granted": "tool:*:*",
+      "needed": "*",
+      "covers": false
+    },
+    {
+      "granted": "tool:*:*",
+      "needed": "tool:a:b",
+      "covers": true
+    },
+    {
+      "granted": "tool:*:*",
+      "needed": "tool:a:*",
+      "covers": true
+    },
+    {
+      "granted": "tool:a:*",
+      "needed": "tool:a:b",
+      "covers": true
+    },
+    {
+      "granted": "tool:a:*",
+      "needed": "tool:a:*",
+      "covers": true
+    },
+    {
+      "granted": "tool:a:b",
+      "needed": "tool:a:b",
+      "covers": true
+    },
+    {
+      "granted": "tool:a:b",
+      "needed": "tool:a:*",
+      "covers": false
+    },
+    {
+      "granted": "tool:a:b",
+      "needed": "tool:a:c",
+      "covers": false
+    },
+    {
+      "granted": "tool:a:*",
+      "needed": "tool:b:x",
+      "covers": false
+    },
+    {
+      "granted": "tool:a:*",
+      "needed": "tool:a%3Ab:x",
+      "covers": false
+    },
+    {
+      "granted": "tool:*:/repos/r",
+      "needed": "tool:a:/repos/r",
+      "covers": true
+    },
+    {
+      "granted": "tool:*:/repos/r",
+      "needed": "tool:a:/repos/s",
+      "covers": false
+    },
+    {
+      "granted": "tool:*:/repos/r",
+      "needed": "tool:a:*",
+      "covers": false
+    },
+    {
+      "granted": "tool:*:/repos",
+      "needed": "tool:a:/repos/r",
+      "covers": false
+    },
+    {
+      "granted": "tool:disclosure:*",
+      "needed": "disclosure:x",
+      "covers": false
+    },
+    {
+      "granted": "disclosure:*",
+      "needed": "tool:disclosure:x",
+      "covers": false
+    },
+    {
+      "granted": "disclosure:*",
+      "needed": "disclosure:x",
+      "covers": true
+    },
+    {
+      "granted": "disclosure:x",
+      "needed": "disclosure:y",
+      "covers": false
+    },
+    {
+      "granted": "oci:write:*",
+      "needed": "oci:write:library/foo",
+      "covers": true
+    },
+    {
+      "granted": "oci:write:library",
+      "needed": "oci:write:library/foo",
+      "covers": false
+    },
+    {
+      "granted": "oci:*:library/foo",
+      "needed": "oci:write:library/foo",
+      "covers": true
+    },
+    {
+      "granted": "vault:proxy:*",
+      "needed": "vault:proxy:openai",
+      "covers": true
+    },
+    {
+      "granted": "vault:proxy:anthropic",
+      "needed": "vault:proxy:openai",
+      "covers": false
+    },
+    {
+      "granted": "vault:*:*",
+      "needed": "oci:write:x",
+      "covers": false
+    }
+  ],
+  "values": [
+    {
+      "value": "a",
+      "text": "a"
+    },
+    {
+      "value": "/repos/foo",
+      "text": "/repos/foo"
+    },
+    {
+      "value": "library/foo",
+      "text": "library/foo"
+    },
+    {
+      "value": "a-b.c_d~e",
+      "text": "a-b.c_d~e"
+    },
+    {
+      "value": "a:b",
+      "text": "a%3Ab"
+    },
+    {
+      "value": "*",
+      "text": "%2A"
+    },
+    {
+      "value": "%",
+      "text": "%25"
+    },
+    {
+      "value": "a b",
+      "text": "a%20b"
+    },
+    {
+      "value": "a+b",
+      "text": "a%2Bb"
+    },
+    {
+      "value": "caf\u00e9",
+      "text": "caf%C3%A9"
+    },
+    {
+      "value": "\ud83d\ude00",
+      "text": "%F0%9F%98%80"
+    },
+    {
+      "value": "",
+      "text": null
+    },
+    {
+      "value": "\ud800",
+      "text": null
+    },
+    {
+      "value": "a\udc00b",
+      "text": null
+    }
+  ],
+  "needs": [
+    {
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+          "name": "bead_create",
+          "arguments": {
+            "repo": "/repos/foo"
+          }
+        }
+      },
+      "need": "tool:bead_create:/repos/foo"
+    },
+    {
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+          "name": "bead_create"
+        }
+      },
+      "need": "tool:bead_create:*"
+    },
+    {
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+          "name": "bead_create",
+          "arguments": {}
+        }
+      },
+      "need": "tool:bead_create:*"
+    },
+    {
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+          "name": "bead_create",
+          "arguments": {
+            "repo": ""
+          }
+        }
+      },
+      "need": "tool:bead_create:*"
+    },
+    {
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+          "name": "bead_create",
+          "arguments": {
+            "repo": 7
+          }
+        }
+      },
+      "need": "tool:bead_create:*"
+    },
+    {
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+          "name": "bead_create",
+          "arguments": {
+            "repo": [
+              "/repos/foo"
+            ]
+          }
+        }
+      },
+      "need": "tool:bead_create:*"
+    },
+    {
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+          "name": "bead_create",
+          "arguments": {
+            "repo": {
+              "path": "/repos/foo"
+            }
+          }
+        }
+      },
+      "need": "tool:bead_create:*"
+    },
+    {
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+          "name": "bead_create",
+          "arguments": "/repos/foo"
+        }
+      },
+      "need": "tool:bead_create:*"
+    },
+    {
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+          "name": "a:b",
+          "arguments": {
+            "repo": "r"
+          }
+        }
+      },
+      "need": "tool:a%3Ab:r"
+    },
+    {
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+          "name": "*",
+          "arguments": {
+            "repo": "*"
+          }
+        }
+      },
+      "need": "tool:%2A:%2A"
+    },
+    {
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+          "name": "disclosure",
+          "arguments": {
+            "repo": "9f86d081884c7d65"
+          }
+        }
+      },
+      "need": "tool:disclosure:9f86d081884c7d65"
+    },
+    {
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+          "name": 7,
+          "arguments": {
+            "repo": "/repos/foo"
+          }
+        }
+      },
+      "need": "tool:*:/repos/foo"
+    },
+    {
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+          "arguments": {
+            "repo": "/repos/foo"
+          }
+        }
+      },
+      "need": "tool:*:/repos/foo"
+    },
+    {
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call"
+      },
+      "need": "tool:*:*"
+    },
+    {
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/list"
+      },
+      "need": null
+    },
+    {
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "server/discover"
+      },
+      "need": null
+    },
+    {
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+          "protocolVersion": "2025-11-25"
+        }
+      },
+      "need": null
+    },
+    {
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "ping"
+      },
+      "need": null
+    },
+    {
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "resources/list"
+      },
+      "need": null
+    },
+    {
+      "message": {
+        "jsonrpc": "2.0",
+        "method": "notifications/initialized"
+      },
+      "need": null
+    },
+    {
+      "message": {
+        "jsonrpc": "2.0",
+        "method": "notifications/roots/list_changed"
+      },
+      "need": null
+    },
+    {
+      "message": {
+        "jsonrpc": "2.0",
+        "method": "tools/call",
+        "params": {
+          "name": "bead_create",
+          "arguments": {
+            "repo": "/repos/foo"
+          }
+        }
+      },
+      "need": null
+    }
+  ]
+}

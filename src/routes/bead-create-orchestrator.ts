@@ -99,7 +99,7 @@ import { declaredOrigin, serializeOrigins, unionOrigins } from "../wire/origin.t
  * `cert` is the raw DER bytes of the caller's cert (the one whose chain
  * was verified). `sig` is the Ed25519 signature over the canonical
  * request bytes (already verified). `scope` is the cert's claimed scope
- * (after the middleware's `scopeAllows` check). `peerFp` is the
+ * (after the middleware's need check, `meets`). `peerFp` is the
  * fingerprint claimed by the cert. The shape mirrors `VerifiedLease`
  * but adds the cert+sig bytes that the verifier collected on the way.
  */

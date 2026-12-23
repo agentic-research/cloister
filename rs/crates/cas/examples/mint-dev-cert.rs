@@ -129,9 +129,9 @@ fn main() {
     let fp_hex: String = digest.iter().take(12).map(|b| format!("{b:02x}")).collect();
     let peer_fp = format!("sha256:{fp_hex}");
 
-    // Admin scope. The vault proxy derives requested scope `unknown:vaultProxy`
-    // (its route isn't JSON-RPC-shaped), which only `*` grants until per-service
-    // scope lands (cloister-c3d5ec).
+    // Admin scope: a run calls the gateway's tools and the vault proxy for
+    // its service through one certificate, which carries one scope
+    // (interlace-spec 0.2.0-draft SCOPES.md §2), so only `*` covers both.
     let scope = "*";
 
     // §8 confinement commitment: the digest of the confinement/v1 manifest this

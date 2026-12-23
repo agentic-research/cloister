@@ -19,7 +19,7 @@ function freshStub() {
 const PEER  = "sha256:abc123";
 const HASH_A = "a".repeat(64);
 const HASH_B = "b".repeat(64);
-const SCOPE  = "bead_create:/r/foo";
+const SCOPE  = "tool:bead_create:/r/foo";
 const CERT   = new Uint8Array([0xCA, 0xFE]);
 const SIG    = new Uint8Array([0xBA, 0xBE]);
 

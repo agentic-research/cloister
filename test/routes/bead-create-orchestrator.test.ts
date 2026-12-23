@@ -44,7 +44,7 @@ function create(toolArgs: unknown, peerFp: string, nowMs = Date.now()) {
   return runBeadCreateOrchestrator({
     toolArgs,
     env:     gatewayEnv,
-    context: { peerFp, scope: "bead_create:*", certDer: CERT, sig: SIG },
+    context: { peerFp, scope: "tool:bead_create:*", certDer: CERT, sig: SIG },
     nowMs,
   });
 }

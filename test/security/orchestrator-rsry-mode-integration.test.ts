@@ -94,7 +94,7 @@ function ctx(peerFp: string): {
 } {
   return {
     peerFp,
-    scope:   "bead_create:/r/test",
+    scope:   "tool:bead_create:/r/test",
     certDer: CERT,
     sig:     SIG,
   };

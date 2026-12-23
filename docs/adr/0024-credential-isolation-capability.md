@@ -356,3 +356,19 @@ Summary of phases:
   the v1 reference impl, ADR-0007 lease pipeline is the v1 identity
   flow.
 - Informs: future capability ADRs follow this template.
+
+## Amendment 2026-12-23 — the vault's scope (cloister-ca2582)
+
+**Decision.** A call through the vault needs the lease scope
+`vault:proxy:<service>`, the vocabulary ADR-0047 gives a bundle token, read
+by the grammar every scope is read by (interlace-spec 0.2.0-draft SCOPES.md
+§4.3; ADR-0007, amended 2026-12-23). The vault reads no other scope, so it
+needs none of the `cred:*` names this ADR proposed for `@notme/contract`,
+which name no kind the grammar reads.
+
+**Consequences.**
+
+- A lease can be held to one service, and `vault:proxy:*` covers the need
+  of every service.
+
+Spec: `interlace-spec/0.2.0-draft/SCOPES.md` §4.3.

@@ -36,7 +36,8 @@ import {
   type VerifyErrorCode,
   type VerifiedTokenClaims,
 } from "@agentic-research/dpop";
-import { scopeGrants, deriveSubjectFp } from "./bundle-token-verify.ts";
+import { grantedScopes, scopeGrants, deriveSubjectFp } from "./bundle-token-verify.ts";
+import { EVERY, type Scope } from "./lease-scope.ts";
 
 // Vestigial for cloister (we always pass `publicKey`, resolved from env.NOTME by
 // kid), but the SDK's option type requires it; the notme default is harmless.
@@ -110,7 +111,8 @@ export interface BundleAuthContext {
   /** The DO's pinned expected bundle identity (from idFromName/manifest). §20.10. */
   expectedSub: string;
   audience: string;
-  requiredScope: string;
+  /** The scope the request needs: `vault:proxy:<service>` (ADR-0047; interlace-spec 0.2.0-draft SCOPES.md §4). */
+  requiredScope: Scope;
   issuer: string;
   htm: string;
   htu: string;
@@ -231,9 +233,10 @@ export async function authenticateBundleRequest(ctx: BundleAuthContext): Promise
     return { ok: false, reason: "audience" };
   }
 
-  // Scope is SPACE-DELIMITED (OAuth). A bundle token must be narrowly scoped:
-  // reject the admin `"*"` in any position, then require the needed scope.
-  if (claims.scope.split(/\s+/).includes("*")) {
+  // Scope is SPACE-DELIMITED (OAuth), each scope read by the lease scope
+  // grammar (`grantedScopes`). A bundle token must be narrowly scoped: reject
+  // the admin `"*"` in any position, then require the needed scope.
+  if (grantedScopes(claims.scope).some((scope) => scope.kind === EVERY)) {
     return { ok: false, reason: "wildcard/admin scope forbidden on bundle token" };
   }
   if (!scopeGrants(claims.scope, ctx.requiredScope)) return { ok: false, reason: "scope" };
