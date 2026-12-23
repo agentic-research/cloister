@@ -156,7 +156,24 @@ describe("manifest runtime: validation", () => {
   it("refuses a claims-less backend whose prefix and stripPrefix begin no name together", () => {
     const m = mcpRoute(proxy("a", "mache_", { dynamicTools: true, stripPrefix: "lsp_" }));
     expect(() => instantiate(m)).toThrow(new TypeError(
-      'manifest: backend "a" can list no tool: it lists each under its stripPrefix "lsp_", and no such name starts with its prefix "mache_"',
+      'manifest: backend "a" can list none of its upstream\'s tools: it lists each under its stripPrefix "lsp_", and no such name starts with its prefix "mache_"',
+    ));
+  });
+
+  // A backend serves the tools it declares, and an mcpProxy whose dynamicTools
+  // is true its upstream's as well, so one that declares none and lists none
+  // of its upstream's is a route no call reaches (ADR-0002, amended
+  // 2026-12-23).
+  it.each<[string, Backend["kind"]]>([
+    ["durableObject", { durableObject: { binding: "BEAD_STORE", keyArg: "repo", tools: [] } }],
+    ["mcpProxy", { mcpProxy: { protocolMode: "current", urlBinding: "U", tools: [] } }],
+    ["serviceBinding", { serviceBinding: { binding: "NOTME", tools: [] } }],
+    ["udsForward", { udsForward: { socketPath: "/tmp/ignored.sock", tools: [] } }],
+    ["leylineNet", { leylineNet: { companionUrlBinding: "COMPANION_URL", upstreamId: "rosary", tools: [] } }],
+  ])("refuses a %s backend that can list no tool", (_name, kind) => {
+    const m = mcpRoute({ name: "a", handlesPrefix: "a_", kind });
+    expect(() => instantiate(m)).toThrow(new TypeError(
+      'manifest: backend "a" can list no tool: it declares none, and serves only the tools it declares',
     ));
   });
 

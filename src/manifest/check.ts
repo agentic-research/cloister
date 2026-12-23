@@ -88,6 +88,16 @@ function checkBackend(b: Backend): void {
     declared.add(t.name);
     checkToolSchema(t);
   }
+
+  // A backend lists and serves the tools it declares, and a dynamic mcpProxy
+  // its upstream's as well (ADR-0002, amended 2026-12-22 and 2026-12-23).
+  // One that can list none is a route no call reaches.
+  const listable = listableNames(b);
+  if (listable.names.size === 0 && listable.under === undefined) {
+    throw new TypeError(
+      `manifest: backend "${b.name}" can list no tool: it declares none, and serves only the tools it declares`,
+    );
+  }
 }
 
 /**
@@ -137,7 +147,7 @@ function checkProxyNames(name: string, prefix: string, spec: HttpForwardBackend)
   const strip = spec.stripPrefix ?? "";
   if (claims.length === 0 && !strip.startsWith(prefix) && !prefix.startsWith(strip)) {
     throw new TypeError(
-      `manifest: backend "${name}" can list no tool: it lists each under its stripPrefix ` +
+      `manifest: backend "${name}" can list none of its upstream's tools: it lists each under its stripPrefix ` +
       `"${strip}", and no such name starts with its prefix "${prefix}"`,
     );
   }
@@ -149,7 +159,9 @@ function checkProxyNames(name: string, prefix: string, spec: HttpForwardBackend)
  * would reach whichever the manifest names first. What each can list is read
  * from its declaration (`listableNames`, ./spec.ts), whatever its upstream
  * lists, so a name the check passes is one backend's, and the one that serves
- * a call of it.
+ * a call of it. A gateway has one MCP route, `/mcp` (`checkRouteKind`), so
+ * its backends are every backend a call reaches, and the name a lease's scope
+ * gives a tool (`tool:<name>:<repository>`, SCOPES.md §4) names one tool.
  */
 function checkNamesDisjoint(backends: readonly Backend[]): void {
   const listable = backends.map(b => ({ backend: b.name, names: listableNames(b) }));

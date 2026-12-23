@@ -136,6 +136,18 @@
                   "serviceBinding": "MACHE_MCP"
                 }
               }
+            },
+            {
+              "name": "rosary",
+              "handlesPrefix": "rsry_",
+              "kind": {
+                "mcpProxy": {
+                  "urlBinding": "ROSARY_MCP_URL",
+                  "dynamicTools": true,
+                  "requiresSession": true,
+                  "serviceBinding": "ROSARY_BUNDLE"
+                }
+              }
             }
           ]
         }

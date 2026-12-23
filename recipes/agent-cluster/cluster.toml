@@ -28,8 +28,8 @@ connection = "notme"
 name = "NOTME"
 
 [[bundles.external.env]]
-connection = "companion"
-name = "COMPANION"
+connection = "rosary-bundle"
+name = "ROSARY_BUNDLE"
 
 [[bundles.placements]]
 env = "compose"
@@ -84,22 +84,23 @@ name = "mcp"
 port = 7532
 
 [[bundles]]
-description = "leyline-net upstream router (ADR-0005) — routes rsry_* tools to rosary"
+description = "Bead orchestrator — `rsry_bead_*` MCP tools, agent dispatch"
 kind = "external"
-name = "companion"
+name = "rosary"
 tier = "cluster"
 
 [bundles.external]
+args = [ "mcp", "--ipc-socket", "/run/cloister-uds/rosary.sock" ]
 executionMode = "process"
-executionModeRationale = "It routes rsry_* calls to rosary over leyline-net (ADR-0005), and rosary runs outside this cluster. It needs, to run as a guest: its dial out to rosary carried by the broker (ley-line-open-e2c5ce), and a service run with no wall-clock ceiling (ley-line-open-e6b1bb). Nothing builds its image: the companion ADR-0005 describes is unwritten, and the socket bridge it was to carry runs as notme-proxy (ADR-0076)."
-httpPort = 9091
-image = "cloister-companion:0.1.0"
+executionModeRationale = "It starts each agent by running cloister run as a host process (rosary:src/cloister_provider.rs). It needs, to run as a guest: that spawn turned into a request to cloister over a declared channel, so cloister starts the agent's run; its git worktrees as a workspace (ADR-0078) and its Keychain use as a vault slice (ADR-0010); its cluster transport (rsry mcp --ipc-socket), which listens only on a Unix socket, handed to it inside the guest (ley-line-open#601); and a service run with no wall-clock ceiling (ley-line-open-e6b1bb)."
+image = "rosary:0.2.0"
+ipcSocket = "/run/cloister-uds/rosary.sock"
 
 [[bundles.ports]]
 appProtocol = "art.http"
 expose = "cluster"
-name = "ipc"
-port = 9091
+name = "mcp"
+socket = "/run/cloister-uds/rosary.sock"
 
 [[routes]]
 kind = "health"
@@ -189,13 +190,18 @@ urlBinding = "MACHE_MCP_URL"
 
 [[routes.mcp.backends]]
 handlesPrefix = "rsry_"
-kind = "leylineNet"
-name = "rsry"
+kind = "mcpProxy"
+name = "rosary"
 
-[routes.mcp.backends.leylineNet]
-companionUrlBinding = "COMPANION_URL"
+[routes.mcp.backends.mcpProxy]
+claims = []
+dynamicTools = true
+protocolMode = "current"
+requiresSession = true
+serviceBinding = "ROSARY_BUNDLE"
+stripPrefix = ""
 tools = []
-upstreamId = "rosary"
+urlBinding = "ROSARY_MCP_URL"
 
 [gateway.actor]
 algorithm = "ed25519"
@@ -233,9 +239,10 @@ port = "http"
 [[connections]]
 appProtocol = "art.http"
 from = "cloister-router"
-name = "companion"
+minStrength = "capability"
+name = "rosary-bundle"
 
 [[connections.targets]]
-bundle = "companion"
+bundle = "rosary"
 env = "compose"
-port = "ipc"
+port = "mcp"

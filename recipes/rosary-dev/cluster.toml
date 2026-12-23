@@ -242,6 +242,21 @@ stripPrefix = "mache_"
 tools = []
 urlBinding = "MACHE_MCP_URL"
 
+[[routes.mcp.backends]]
+handlesPrefix = "rsry_"
+kind = "mcpProxy"
+name = "rosary"
+
+[routes.mcp.backends.mcpProxy]
+claims = []
+dynamicTools = true
+protocolMode = "current"
+requiresSession = true
+serviceBinding = "ROSARY_BUNDLE"
+stripPrefix = ""
+tools = []
+urlBinding = "ROSARY_MCP_URL"
+
 [gateway.actor]
 algorithm = "ed25519"
 pubkeyBinding = "INTERLACE_MASTER_PUBKEY"

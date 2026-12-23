@@ -98,12 +98,14 @@
               }
             },
             {
-              "name": "rsry",
+              "name": "rosary",
               "handlesPrefix": "rsry_",
               "kind": {
-                "leylineNet": {
-                  "companionUrlBinding": "COMPANION_URL",
-                  "upstreamId": "rosary"
+                "mcpProxy": {
+                  "urlBinding": "ROSARY_MCP_URL",
+                  "dynamicTools": true,
+                  "requiresSession": true,
+                  "serviceBinding": "ROSARY_BUNDLE"
                 }
               }
             }

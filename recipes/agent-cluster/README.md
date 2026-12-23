@@ -1,8 +1,8 @@
 # Recipe: `agent-cluster`
 
 The full identity-on cloister deployment. cloister-router + notme +
-mache + companion, with the well-known discovery surface enabled and
-rsry over leyline-net.
+mache + rosary, with the well-known discovery surface enabled and
+rosary's `rsry_*` tools on `/mcp`.
 
 ## Operator surface
 
@@ -57,15 +57,16 @@ this table is the recipe-specific subset + the "why it's here" rationale.
 | `cloister-router` | hypervisor  | Gateway + DO state (BeadStore, TrustStore, BlobStore)        |
 | `notme-identity` | hypervisor  | Signet master CA, lease cert mint                            |
 | `mache`          | cluster     | Code intelligence (`mache_*` MCP tools, dynamic)             |
-| `companion`     | cluster     | leyline-net upstream router (ADR-0005)                       |
+| `rosary`         | cluster     | Bead orchestrator (`rsry_*` MCP tools, agent dispatch)       |
 
 MCP backends advertised on `/mcp`:
 
 - `bead_*` — DO-backed BeadStore
 - `mache_*` — `mcpProxy` dynamic tools
-- `rsry_*` — `leylineNet` wire to `cloister-companion`, which routes
-  to the actual `rosary` process. This is the production shape for
-  authenticated agent dispatch.
+- `rsry_*` — `mcpProxy` dynamic tools: each tool rosary lists under
+  `rsry_`, reached through the gateway's connection to it,
+  `ROSARY_BUNDLE`. rosary listens on a unix socket, which the compose
+  file mounts into rosary and the gateway alone.
 
 Non-MCP tenants:
 
@@ -116,14 +117,14 @@ The gateway is published on `127.0.0.1:8787`, or on the port given to
 
 ## What the gateway is given
 
-The gateway's connections to notme-identity, mache and companion are the env
-rows `cloister-router` declares: `NOTME`, `MACHE_MCP` and `COMPANION`.
+The gateway's connections to notme-identity, mache and rosary are the env
+rows `cloister-router` declares: `NOTME`, `MACHE_MCP` and `ROSARY_BUNDLE`.
 `cloister cluster generate` writes the address of each into
 `cluster.compose.yaml`, on workerd's command line, and under workerd a
 backend reaches its peer through that binding. `MACHE_MCP_URL` and
-`COMPANION_URL`, which the routes also name, are the URLs the Cloudflare
+`ROSARY_MCP_URL`, which the routes also name, are the URLs the Cloudflare
 deployment reaches them by. A workerd config holds no URL:
-`gateway/config.capnp` binds `COMPANION_URL`, which the gateway's code reads
+`gateway/config.capnp` binds `ROSARY_MCP_URL`, which the gateway's code reads
 by name, to empty text, and does not bind `MACHE_MCP_URL`, which the
 declaration names for Cloudflare alone.
 
