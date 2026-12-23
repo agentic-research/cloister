@@ -1097,6 +1097,43 @@ Spec: `interlace-spec/0.2.0-draft/RECEIPTS.md` §2.6, §9 and §11, amended
 2026-12-23. Tests: `test/storage/trust-store-receipt-table.test.ts`,
 `test/storage/trust-store-alarm.test.ts`.
 
+## Amendment 2026-12-23 — a receipt commits to the length its answer is sent with (cloister-ca2582)
+
+**Context.** A receipt commits to the allowlisted headers of the answer it
+signs (RECEIPTS.md §2.1), and `content-length` is one of them. A route builds
+its answer without one, since a Worker's `Response` holds only the headers it
+is given, and the server that sends the answer writes the length of a body it
+knows where the answer holds none: `wrangler dev`, which serves a run's
+gateway, does. A peer hashes the headers it receives (§2.2.1 step 11). For a
+client that accepts gzip, `wrangler dev` also sends the answer gzipped, with
+`content-encoding: gzip` and no length.
+
+**Decision.**
+
+- The gateway writes the length it signs. `attachReceipt`
+  (`src/routes/receipt-emitter.ts`) builds the answer it returns from the
+  bytes it hashes, so before it hashes the headers it writes `content-length`
+  as their count, over any a route wrote, and on a 204 it writes none (RFC
+  9110 §8.6). The registry's writes, which write their lengths themselves,
+  are sent as they were.
+- A peer that verifies a receipt asks for the identity coding
+  (`Accept-Encoding: identity`, RFC 9110 §12.5.3) and reads the status,
+  headers and body as it receives them (RECEIPTS.md §2.2.1, amended).
+
+**Consequences.**
+
+- The headers a receipt commits to are the ones a peer receives from a run's
+  `wrangler dev` when it asks for the identity coding:
+  `cli/test/harness/receipt-wire.test.mjs` serves a Worker that answers
+  through the gateway's emitter and checks each answer with the peer's check
+  (`verifyReceiptPLive`).
+- An answer coded after the gateway signs it fails the check, as an answer
+  changed after it was signed does.
+
+Spec: `interlace-spec/0.2.0-draft/RECEIPTS.md` §2.1 and §2.2.1, amended
+2026-12-23. Tests: `test/routes/receipt-emitter.test.ts`,
+`cli/test/harness/receipt-wire.test.mjs`.
+
 ## See also
 
 - [ADR-0001](0001-workerd-mcp-gateway.md) — workerd choice; closes the

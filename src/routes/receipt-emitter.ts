@@ -396,6 +396,12 @@ export async function attachReceipt(
   // is not in HEADER_ALLOWLIST so we add it after).
   const outgoingHeaders = new Headers(response.headers);
   appendAccessControlExposeHeader(outgoingHeaders, INTERLACE_RECEIPT_HEADER);
+  // The answer's length is a header P receives whether it is written here or
+  // by the transport, which writes one for a body of known length. Written
+  // here, as the length of the bytes signed, the map hashed is the map sent
+  // (RECEIPTS.md §2.1, amended 2026-12-23). A 204 carries none (RFC 9110 §8.6).
+  if (response.status === 204) outgoingHeaders.delete("content-length");
+  else outgoingHeaders.set("content-length", String(bodyBuf.byteLength));
 
   const headersBytes = buildHeadersCommittedBytes(outgoingHeaders);
   const headersHash = await sha256(headersBytes);
