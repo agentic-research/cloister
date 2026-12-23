@@ -202,17 +202,24 @@ struct InterlacePolicy {
   # 300 (5 min) unless declared. No Interlace spec states a default, so this
   # schema does, once, as cluster.capnp does: the gateway's reader fills a
   # field its declaration leaves out from it (ADR-0031, amended 2026-12-23).
-  # Lower values tighten the blast radius of cert compromise.
+  # Lower values tighten the blast radius of cert compromise. The lease
+  # check refuses a certificate whose window, not_after - not_before, spans
+  # more (ADR-0007, amended 2026-12-23).
   maxCertLifetimeSeconds @0 :UInt32 = 300;
 
   # Whether peer interactions must carry interlock peer-refs (Interlace §6.2).
   # True ⇒ first-class bilateral chain; false ⇒ leases-only relationship.
+  # The gateway refuses true: the lease envelope (interlace-spec 0.1.0 §3.1)
+  # carries no peer-ref for its lease check to require (ADR-0007, amended
+  # 2026-12-23).
   requireInterlock       @1 :Bool;
 
   # Minimum signature algorithm the actor will accept on incoming certs:
-  # ed25519 unless declared. Stricter than the actor's own `algorithm` is
-  # allowed (e.g. actor signs with ed25519 but only accepts ml-dsa-44 from
-  # peers).
+  # ed25519 unless declared. One stricter than the actor's own `algorithm`
+  # (an actor that signs with ed25519 and accepts only ml-dsa-44 from peers)
+  # waits for a lease check that verifies it: the check verifies Ed25519
+  # certificates alone, so the gateway refuses any other value (ADR-0007,
+  # amended 2026-12-23).
   minAlgorithm           @2 :Text = "ed25519";
 }
 

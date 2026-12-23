@@ -7,7 +7,7 @@ import { covers, needText, readScope, scopeOf, valueText, type Scope } from "../
 import { McpEdgeRoute, requestNeed } from "../../src/routes/mcp.ts";
 import type { Env } from "../../src/types.ts";
 import { testAuthority, type TestAuthority } from "../helpers/lease-cert.ts";
-import { signedRequest } from "../helpers/signed-request.ts";
+import { signedRequest, GOLDEN_POLICY } from "../helpers/signed-request.ts";
 
 // interlace-spec 0.2.0-draft SCOPES.md §7: the scope grammar's vectors. Each
 // list runs whole, so a vector added to the file is a test: `read`, `covers`
@@ -133,7 +133,7 @@ describe("what the edge admits (SCOPES.md §4)", () => {
       tsMs: Date.now(),
       certB64: await authority.mint({ scope: scopeText }),
     });
-    return new McpEdgeRoute([]).handle(request, gated, createExecutionContext());
+    return new McpEdgeRoute([], GOLDEN_POLICY).handle(request, gated, createExecutionContext());
   }
 
   /** The lease refusal an answer is, or null for one the gate let through. */

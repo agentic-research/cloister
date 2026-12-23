@@ -140,6 +140,9 @@ emitter carries them forward from a hardcoded ART-default template:
   algorithm = ed25519, etc. ART-default placeholder per ADR-0007.
 - **`policy`** — `maxCertLifetimeSeconds = 300`, `requireInterlock =
   true`, `minAlgorithm = "ed25519"`. ART-default per ADR-0007.
+  *(Amended 2026-12-23: the defaults are the schema's, `requireInterlock` is
+  `false`, and the gateway refuses `true`; see the amendment below, and
+  ADR-0007's "the lease check applies the declared policy".)*
 
 Phase 3+ adds a `[gateway]` section to `cluster.toml` so operators
 can override these via the TOML surface without editing the emitter.
@@ -420,8 +423,10 @@ states a default for the policy's fields.
   policy is now the schema's: `maxCertLifetimeSeconds = 300`,
   `minAlgorithm = "ed25519"`, and `requireInterlock = false` where the
   template wrote `true`. That template's identity publishes no Interlace
-  document (its fingerprint is empty), and nothing else reads the policy, so
-  the change is visible nowhere. "Declares nothing" is compared with the
+  document (its fingerprint is empty), and nothing else read the policy then, so
+  the change was visible nowhere. Since the lease check reads it (ADR-0007,
+  amended 2026-12-23), a `[gateway]` that declares nothing holds a
+  certificate to 300 seconds, and the template's `true` would be refused. "Declares nothing" is compared with the
   parser's reading of a `[gateway]` the file leaves out, not with each type's
   zero, so a file that writes a default declares what one that leaves it out
   declares, as the writer, which leaves it out, needs. Any other value is the

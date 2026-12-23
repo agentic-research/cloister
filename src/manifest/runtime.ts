@@ -36,7 +36,7 @@ import { DisclosureRoute } from "../routes/disclosure.ts";
 import { OciRegistryRoute } from "../routes/oci-registry.ts";
 import { WellKnownMcpRegistryRoute } from "../routes/well-known-mcp-registry.ts";
 import { CaBundleRoute } from "../routes/ca-bundle.ts";
-import { VaultProxyRoute } from "../routes/vault-proxy-route.ts";
+import { gatedLeaseVerifier, VaultProxyRoute } from "../routes/vault-proxy-route.ts";
 import { TenantDispatchRoute } from "../routes/tenant-dispatch.ts";
 import { consoleMetricEmitter, consoleReceiptEmitter } from "../routes/vault-proxy.ts";
 import { buildServiceRegistry } from "./vault-proxy-services.ts";
@@ -73,7 +73,7 @@ function toEdgeRoute(route: Route, manifest: Gateway): EdgeRoute {
     // `supportedProtocolVersions` controls what cloister advertises in
     // `server/discover` and accepts on the `MCP-Protocol-Version`
     // header. Omitted ⇒ runtime default (legacy + sessionless).
-    return new McpEdgeRoute(backends, manifest.supportedProtocolVersions);
+    return new McpEdgeRoute(backends, manifest.policy, manifest.supportedProtocolVersions);
   }
   if ("serviceBindingProxy" in k) {
     // NotmeIdentityRoute serves "/identity/*" through the NOTME binding,
@@ -95,7 +95,7 @@ function toEdgeRoute(route: Route, manifest: Gateway): EdgeRoute {
     // chains. Lease-gated whenever the gate enforces (ADR-0053). It signs its
     // cursors with INTERLACE_DISCLOSURE_HMAC_KEY, and publishes the root the
     // lease gate pins as the master pubkey. See ADR-0007 §11 / cloister-bdef0c.
-    return new DisclosureRoute();
+    return new DisclosureRoute(manifest.policy);
   }
   if ("wellKnownIdentityBridge" in k) {
     // Multi-format identity discovery (cloister-c9922f). One EdgeRoute
@@ -117,7 +117,7 @@ function toEdgeRoute(route: Route, manifest: Gateway): EdgeRoute {
     // matching happens inside the handler's URLPatterns. Sibling tenant
     // to the identity bridge — both are non-MCP tenants on the same
     // ADR-0002 seam.
-    return new OciRegistryRoute();
+    return new OciRegistryRoute({ policy: manifest.policy });
   }
   if ("wellKnownMcpRegistry" in k) {
     // MCP Registry OpenAPI surface (ADR-0016, cloister-a30e40) — Phase 3
@@ -177,6 +177,7 @@ function toEdgeRoute(route: Route, manifest: Gateway): EdgeRoute {
     // Per ADR-0021 each distinct bundleIdName yields an independent
     // env.VAULT_STORE.idFromName(...) instance.
     return new VaultProxyRoute({
+      leaseVerifier: gatedLeaseVerifier(manifest.policy),
       services:     (name) => registry.get(name) ?? null,
       receipts:     consoleReceiptEmitter(),
       metrics:      consoleMetricEmitter(),

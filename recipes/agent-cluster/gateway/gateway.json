@@ -118,7 +118,5 @@
     "algorithm": "ed25519",
     "pubkeyBinding": "INTERLACE_MASTER_PUBKEY"
   },
-  "policy": {
-    "requireInterlock": true
-  }
+  "policy": {}
 }

@@ -25,9 +25,11 @@ import {
   CERT_ADMIN_B64,
   EPHEMERAL_PRIV_SEED_B64,
   EPHEMERAL_PUBKEY_B64,
+  NOT_AFTER,
   NOT_BEFORE,
   SAMPLE_URL,
 } from "../wire/fixtures/cert-chain.ts";
+import type { LeasePolicy } from "../../src/routes/lease-middleware.ts";
 
 interface SignedRequestArgs {
   method: string;
@@ -48,6 +50,12 @@ interface SignedBodyArgs {
   tsMs?: number;
   nonce?: Uint8Array;
   certB64?: string;
+  /**
+   * Headers the request carries besides the lease's, over the one it carries
+   * when none is named: Content-Type application/json. The signature covers
+   * none of them (interlace-spec 0.1.0 §3.2).
+   */
+  headers?: Readonly<Record<string, string>>;
 }
 
 export interface SignedRequestResult {
@@ -94,6 +102,15 @@ function canonicalBytes(
 
 export const DEFAULT_NOW_MS = (NOT_BEFORE + 100) * 1000;
 
+/**
+ * A policy whose maximum lifetime is the golden certificates' own,
+ * NOT_AFTER − NOT_BEFORE, so the lease check admits them. A route a test
+ * builds to verify one takes it, as the gateway's routes take the policy
+ * the gateway declares (`[gateway.policy]`); a test of the lifetime check
+ * states its own.
+ */
+export const GOLDEN_POLICY: LeasePolicy = { maxCertLifetimeSeconds: NOT_AFTER - NOT_BEFORE };
+
 let nonceCounter = 0;
 function freshNonce(): Uint8Array {
   const out = new Uint8Array(16);
@@ -136,6 +153,7 @@ export async function signedRequest(args: SignedBodyArgs): Promise<SignedRequest
     method,
     headers: {
       "content-type":   "application/json",
+      ...args.headers,
       "authorization":  `Signet ${args.certB64 ?? CERT_ADMIN_B64}`,
       "x-signet-sig":   b64uEncode(sigBytes),
       "x-signet-ts":    String(tsMs),

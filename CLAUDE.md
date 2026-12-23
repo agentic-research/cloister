@@ -420,8 +420,10 @@ says. Don't edit `CHANGELOG.md`; `task changelog:fold` writes it.
 - **Lease verification lives in `src/routes/lease-middleware.ts`** —
   `verifyAndUpsertLease` runs the full pipeline: header parse → clock-
   skew bound → wasm32 cert chain verify → claims required → epoch +
-  validity-window check → Web Crypto Ed25519 request-sig verify →
-  need check → seen-nonces replay check → TrustStore RPC upsert.
+  validity-window check → the declared maximum lifetime
+  (`[gateway.policy]`, which every lease-gated route is built with) →
+  Web Crypto Ed25519 request-sig verify → need check → seen-nonces
+  replay check → TrustStore RPC upsert.
   Every scope, a certificate's or a token's, is read by one grammar
   (`readScope`, `src/routes/lease-scope.ts`; interlace-spec 0.2.0-draft
   SCOPES.md), and each route states what a request needs of a lease

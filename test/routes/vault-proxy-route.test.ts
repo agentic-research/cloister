@@ -20,7 +20,7 @@ import { env as workerEnv } from "cloudflare:test";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   VaultProxyRoute,
-  type LeaseVerifier,
+  type LeaseVerifier, gatedLeaseVerifier,
 } from "../../src/routes/vault-proxy-route.ts";
 import type { CredentialStore } from "../../src/routes/vault-proxy-credential-store.ts";
 import type { Env } from "../../src/types.ts";
@@ -40,6 +40,8 @@ import {
   preAuthBurstLimit,
 } from "../../src/routes/pre-auth-budget.ts";
 import type { VerifiedLease } from "../../src/routes/lease-middleware.ts";
+import { GOLDEN_POLICY } from "../helpers/signed-request.ts";
+import { NOT_AFTER } from "../wire/fixtures/cert-chain.ts";
 
 const TEST_PEER_FP = "sha256:integration-test-peer";
 
@@ -55,6 +57,7 @@ function fakeLease(): VerifiedLease {
     peerFp:   TEST_PEER_FP,
     scope:    "vault-proxy:test",
     epoch:    1,
+    notAfter: NOT_AFTER,
     certFp:   "test-cert-fp",
     nonce:    new Uint8Array(16),
     requestCanon: new Uint8Array(),
@@ -64,7 +67,7 @@ function fakeLease(): VerifiedLease {
 }
 
 describe("VaultProxyRoute.match — URLPattern wiring", () => {
-  const route = new VaultProxyRoute();
+  const route = new VaultProxyRoute({ leaseVerifier: gatedLeaseVerifier(GOLDEN_POLICY) });
   it("matches /vault/proxy/<service>/<path>", () => {
     expect(route.match(new Request("http://x/vault/proxy/openai/v1/chat"))).toBe(true);
   });

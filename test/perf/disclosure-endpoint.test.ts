@@ -26,6 +26,7 @@ import { env, runInDurableObject } from "cloudflare:test";
 import { describe, it } from "vitest";
 
 import { DisclosureRoute } from "../../src/routes/disclosure.ts";
+import { GOLDEN_POLICY } from "../helpers/signed-request.ts";
 
 const PER_REQUEST_N = 200;
 const SCAN_ROWS     = 1_000;
@@ -108,7 +109,7 @@ describe("Disclosure endpoint bench (cloister-e4daae surface 3)", () => {
       });
     }
 
-    const route = new DisclosureRoute(() => MASTER_PUBKEY);
+    const route = new DisclosureRoute(GOLDEN_POLICY, () => MASTER_PUBKEY);
     const ungatedEnv = makeEnvUnGated();
 
     // ── Section 1: Constant-time 404 (no peer) ───────────────────────

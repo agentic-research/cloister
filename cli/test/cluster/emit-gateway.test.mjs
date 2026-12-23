@@ -487,7 +487,7 @@ tunnelEndpoint = "tunnel.example.com"
 [gateway.policy]
 maxCertLifetimeSeconds = 600
 requireInterlock = false
-minAlgorithm = "ml-dsa-44"
+minAlgorithm = "ed25519"
 `),
   }, t);
   assert.equal(gateway.metadata.name, "cloister-custom");
@@ -499,7 +499,29 @@ minAlgorithm = "ml-dsa-44"
     attestationRepo: "https://example.com/chain",
     tunnelEndpoint: "tunnel.example.com",
   });
-  assert.deepEqual(gateway.policy, { maxCertLifetimeSeconds: 600, requireInterlock: false, minAlgorithm: "ml-dsa-44" });
+  assert.deepEqual(gateway.policy, { maxCertLifetimeSeconds: 600, requireInterlock: false, minAlgorithm: "ed25519" });
+});
+
+test("a policy the lease check cannot apply is refused, and nothing is written", async (t) => {
+  // The gateway applies the policy it declares (ADR-0007, amended
+  // 2026-12-23), so a value it could only publish is refused where the
+  // declaration is checked, which generate runs before it writes one.
+  for (const [policy, message] of [
+    ['minAlgorithm = "ml-dsa-44"',
+      'manifest: policy.minAlgorithm is "ml-dsa-44", but the lease check verifies Ed25519 certificates alone, ' +
+        'so the minimum it applies is "ed25519"'],
+    ["requireInterlock = true",
+      "manifest: policy.requireInterlock is true, but the lease envelope carries no interlock peer-ref " +
+        "(interlace-spec 0.1.0 §3.1), so the lease check cannot require one"],
+  ]) {
+    const dir = clusterDir({ "cluster.toml": clusterToml(HEALTH, `\n[gateway.policy]\n${policy}\n`) }, t);
+    await assert.rejects(generateClusterArtifacts({ root: dir, env: {}, warn: () => {} }), (error) => {
+      assert.ok(error instanceof ClusterGenerationError);
+      assert.equal(error.message, `${resolve(dir, "cluster.toml")}: ${message}`);
+      return true;
+    });
+    assert.equal(existsSync(join(dir, GATEWAY_DECLARATION)), false, "a refused declaration is not written");
+  }
 });
 
 test("an empty fingerprint and pubkey binding a [gateway] writes stay empty (oss-launch-minimal's opt-out)", async (t) => {

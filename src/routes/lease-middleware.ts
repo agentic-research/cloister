@@ -16,7 +16,10 @@
 //                            a cert that fails either is refused.
 //   4. Epoch check         — `cert.epoch` ∈ {bundle.epoch, bundle.epoch-1
 //                            during rotation}; older = revoked.
-//   5. Validity window     — server clock ∈ [not_before, not_after].
+//   5. Validity window     — server clock ∈ [not_before, not_after], and
+//                            the cert's lifetime, not_after − not_before,
+//                            no longer than the gateway's declared maximum
+//                            (`LeasePolicy`).
 //   6. Request signature   — Ed25519(claims.ephemeral_pubkey, sig,
 //                            canonical-bytes(method,url,ts,nonce,body)).
 //   7. Need                — what the route says the request needs: a
@@ -196,6 +199,23 @@ export async function certFingerprint(certDer: Uint8Array): Promise<string> {
 
 // ── Verify orchestrator ──────────────────────────────────────────────────
 
+/**
+ * What the lease check applies of the gateway's declared policy
+ * (`[gateway.policy]`, the policy `/.well-known/interlace/index.json`
+ * publishes). The declaration's checks refuse the rest of a policy the
+ * gateway cannot apply (`checkGateway`, src/manifest/check.ts), so this is
+ * all a request is checked against.
+ */
+export interface LeasePolicy {
+  /**
+   * The longest a certificate the gateway accepts may be valid for, in
+   * seconds: one whose notAfter − notBefore exceeds it is refused, whatever
+   * the time. notme and signet hold a task certificate to its criteria's
+   * limit by the same span.
+   */
+  readonly maxCertLifetimeSeconds: number;
+}
+
 export interface VerifiedLease {
   /** Peer fingerprint claimed by the cert. */
   peerFp: string;
@@ -203,6 +223,12 @@ export interface VerifiedLease {
   scope:  string;
   /** Cert's epoch (matches CA bundle). */
   epoch:  number;
+  /**
+   * The cert's notAfter, in Unix seconds: the last second the lease check
+   * accepts it (step 5). What is issued on the lease's authority ends by it
+   * (`/oauth/token`, src/routes/well-known-identity.ts).
+   */
+  notAfter: number;
   /** sha256-hex of the cert DER, used as last_cert_fp. */
   certFp: string;
   /** Nonce from the request (anti-replay). */
@@ -309,6 +335,7 @@ async function verifyRequestSignature(
  *     so the cache lifecycle is centralized; we're given the bundle
  *     ready-to-use). Master pubkey is `bundle.keys[bundle.keyId]`.
  *   - `nowMs` — server clock at verify time, for validity-window check.
+ *   - `policy` — what the gateway declares of the certificates it accepts.
  */
 export async function verifyAndUpsertLease(args: {
   req:    Request;
@@ -317,6 +344,7 @@ export async function verifyAndUpsertLease(args: {
   env:    Env;
   bundle: CABundle;
   nowMs:  number;
+  policy: LeasePolicy;
 }): Promise<VerifiedLease | VerifyError> {
   // 1. Header parse.
   const headers = parseAuthHeaders(args.req);
@@ -398,6 +426,16 @@ export async function verifyAndUpsertLease(args: {
       message: `cert outside validity window (now=${nowSec}, [${claims.notBefore},${claims.notAfter}])`,
     };
   }
+  // Its lifetime: the span its window states, in whole seconds, held to the
+  // maximum the gateway declares, as notme and signet hold a task
+  // certificate to its criteria's limit.
+  const lifetime = claims.notAfter - claims.notBefore;
+  if (lifetime > args.policy.maxCertLifetimeSeconds) {
+    return {
+      code: ERR_UNAUTHENTICATED,
+      message: `cert lifetime ${lifetime}s exceeds the gateway's maximum (${args.policy.maxCertLifetimeSeconds}s)`,
+    };
+  }
 
   // 6. Request signature. Caller signed the canonical bytes with the
   // cert's ephemeral private key; verify against the SPKI we just
@@ -470,6 +508,7 @@ export async function verifyAndUpsertLease(args: {
     peerFp:   claims.peerFp,
     scope:    claims.scope,
     epoch:    claims.epoch,
+    notAfter: claims.notAfter,
     certFp,
     nonce:    headers.nonce,
     requestCanon: canonical,
@@ -724,6 +763,8 @@ export async function gateAndVerify(
     /** What the refusal log names the request by: a JSON-RPC method, or the route's operation. */
     method: string;
     need:   LeaseNeed;
+    /** What the gateway declares of the certificates it accepts. */
+    policy: LeasePolicy;
   },
   opts: { denyWhenOff?: boolean } = {},
 ): Promise<GateVerdict> {
@@ -744,7 +785,9 @@ export async function gateAndVerify(
     throw err;
   }
 
-  const verdict = await verifyAndUpsertLease({ req: verify.req, body: verify.body, need: verify.need, env, bundle, nowMs });
+  const verdict = await verifyAndUpsertLease({
+    req: verify.req, body: verify.body, need: verify.need, env, bundle, nowMs, policy: verify.policy,
+  });
   if ("code" in verdict) return refuse(verdict.code, verdict.message);
   return { kind: "pass", lease: verdict };
 }

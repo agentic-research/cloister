@@ -22,7 +22,7 @@ import {
   DEFAULT_BUNDLE_ID_NAME,
   VaultProxyRoute,
   applyDevAllowedSubs,
-  applyDevPassthrough,
+  applyDevPassthrough, gatedLeaseVerifier,
 } from "../../src/routes/vault-proxy-route.ts";
 import { devCaBundle } from "../../src/storage/ca-bundle-source.ts";
 import type { CredentialStore } from "../../src/routes/vault-proxy-credential-store.ts";
@@ -37,6 +37,7 @@ import { hexEncode } from "../../src/wire/hex.ts";
 import type { Env } from "../../src/types.ts";
 import { answer, refusal } from "../helpers/vault-outcome.ts";
 import { signLeaseHeaders, type EphemeralIdentity } from "../../src/harness-shim/lease-signer.ts";
+import { GOLDEN_POLICY } from "../helpers/signed-request.ts";
 
 /** A run's authority, and the identity of a certificate it issued: made once, before the tests. */
 let run: { authority: DevAuthority; identity: EphemeralIdentity };
@@ -94,7 +95,7 @@ async function custodyRoute(bundleIdName: string): Promise<VaultProxyRoute> {
     upstream: anthropicService().upstreamBaseUrl, credential: VAULTED_KEY, allowedSubs: ["*"],
   });
   return new VaultProxyRoute({
-    services: (name) => (name === "anthropic" ? anthropicService() : null),
+    leaseVerifier: gatedLeaseVerifier(GOLDEN_POLICY), services: (name) => (name === "anthropic" ? anthropicService() : null),
     bundleIdName,
   });
 }
@@ -137,7 +138,7 @@ describe("vault proxy — CLOISTER_MODE=dev (ADR-0042)", () => {
 
     const vault = watchedVault();
     const route = new VaultProxyRoute({
-      credentials: vault.store,
+      leaseVerifier: gatedLeaseVerifier(GOLDEN_POLICY), credentials: vault.store,
       services: (name) => (name === "anthropic" ? anthropicService() : null),
     });
 
@@ -169,10 +170,10 @@ describe("vault proxy — the body's bytes", () => {
       await vault.putCredential(run.authority.peerFp, "anthropic", {
         upstream: anthropicService().upstreamBaseUrl, credential: VAULTED_KEY, allowedSubs: ["*"],
       });
-      return new VaultProxyRoute({ services, receipts });
+      return new VaultProxyRoute({ leaseVerifier: gatedLeaseVerifier(GOLDEN_POLICY), services, receipts });
     }],
     ["an audit passthrough", { DEV_PASSTHROUGH_SERVICES: "anthropic" }, async (receipts) =>
-      new VaultProxyRoute({ services, receipts })],
+      new VaultProxyRoute({ leaseVerifier: gatedLeaseVerifier(GOLDEN_POLICY), services, receipts })],
   ];
 
   /** Call through one path with a lease over BYTES; what the upstream received, in hex, and the receipts. */
@@ -263,7 +264,7 @@ describe("vault proxy — audit passthrough (ADR-0040 amendment)", () => {
 
     // No vault bound: a passthrough needs none.
     const route = new VaultProxyRoute({
-      services: (n) => (n === "anthropic" ? anthropicService() : null),
+      leaseVerifier: gatedLeaseVerifier(GOLDEN_POLICY), services: (n) => (n === "anthropic" ? anthropicService() : null),
       upstream,
     });
 
@@ -304,7 +305,7 @@ describe("vault proxy — audit passthrough (ADR-0040 amendment)", () => {
         fetch: async (r) => { requested.push(r.url); return new Response("ok", { status: 200 }); },
       };
       const route = new VaultProxyRoute({
-        services: (n) => (n === "anthropic" ? anthropicService() : null),
+        leaseVerifier: gatedLeaseVerifier(GOLDEN_POLICY), services: (n) => (n === "anthropic" ? anthropicService() : null),
         upstream,
       });
 
@@ -349,7 +350,7 @@ describe("vault proxy — audit passthrough (ADR-0040 amendment)", () => {
         fetch: async (r) => { requested.push(r.url); return new Response("ok", { status: 200 }); },
       };
       const route = new VaultProxyRoute({
-        services: (n) => (n === "anthropic" ? anthropicService() : null),
+        leaseVerifier: gatedLeaseVerifier(GOLDEN_POLICY), services: (n) => (n === "anthropic" ? anthropicService() : null),
         upstream,
       });
 

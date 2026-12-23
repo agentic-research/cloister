@@ -10,7 +10,7 @@
 // a working OIDC IdP from the consumer's point of view.
 
 import { env } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   MAX_TOKEN_REQUEST_BYTES,
   PATH_OIDC_DISCOVERY,
@@ -52,7 +52,7 @@ function makeManifest(overrides: Partial<Gateway> = {}): Gateway {
     },
     policy: {
       maxCertLifetimeSeconds: 300,
-      requireInterlock:       true,
+      requireInterlock:       false,
       minAlgorithm:           "ed25519",
     },
     routes: [],
@@ -363,11 +363,19 @@ const CALLER_FP = "sha256:caller-lease-fingerprint";
 
 type GateAsk = Parameters<TokenGate>[2] & { denyWhenOff?: boolean };
 
-/** A gate that verifies every request as CALLER_FP, recording what it was asked. */
-function passingGate(asks: GateAsk[]): TokenGate {
-  return async (_env, _now, verify, opts = {}) => {
+/**
+ * A gate that verifies every request as CALLER_FP, recording what it was
+ * asked. The certificate it read is valid for `remainingSeconds` past the
+ * second the gate is asked at: an hour unless a test names less.
+ */
+function passingGate(asks: GateAsk[], remainingSeconds = 3600): TokenGate {
+  return async (_env, nowMs, verify, opts = {}) => {
     asks.push({ ...verify, denyWhenOff: opts.denyWhenOff });
-    const lease = { peerFp: CALLER_FP, scope: "tool:bead_create:*" } as unknown as VerifiedLease;
+    const lease = {
+      peerFp:   CALLER_FP,
+      scope:    "tool:bead_create:*",
+      notAfter: Math.floor(nowMs / 1000) + remainingSeconds,
+    } as unknown as VerifiedLease;
     return { kind: "pass", lease };
   };
 }
@@ -492,6 +500,65 @@ describe("WellKnownIdentityBridgeRoute — /oauth/token", () => {
     expect(header.alg).toBe("EdDSA");
     expect(header.typ).toBe("JWT");
     expect(header.kid).toBe(FINGERPRINT);
+  });
+
+  // The token lives no longer than the gateway's declared maximum, and ends
+  // with the certificate whose lease authorized it. The clock is fixed, so
+  // each time is exact.
+  describe("the token's life", () => {
+    const NOW_MS = 1_800_000_000_500;
+    const NOW_SEC = 1_800_000_000;
+    // notme's signer, standing in: the endpoint checks the signature's
+    // length, and these tests read the token's claims.
+    const signer: Env["NOTME_JWT"] = {
+      async signJwt() { return { ok: true, signature: new Uint8Array(64), kid: "delegated-test" }; },
+      async issuerPublicKey() { return { ok: false, code: "unused", message: "not asked" }; },
+    };
+    afterEach(() => { vi.useRealTimers(); });
+
+    async function issued(manifest: Gateway, gate: TokenGate) {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(NOW_MS);
+      const res = await new WellKnownIdentityBridgeRoute(manifest, gate).handle(
+        tokenRequest("grant_type=client_credentials&scope=tool%3Abead_create%3A%2A"),
+        envWith({}, undefined, signer),
+      );
+      expect(res.status).toBe(200);
+      const token = await res.json() as { access_token: string; expires_in: number };
+      const claims = JSON.parse(new TextDecoder().decode(b64UrlDecode(token.access_token.split(".")[1]!))) as {
+        iat: number; exp: number;
+      };
+      return { expiresIn: token.expires_in, iat: claims.iat, exp: claims.exp };
+    }
+
+    it("lives as long as the gateway's declared maximum, and asks the gate to apply it", async () => {
+      const asks: GateAsk[] = [];
+      const manifest = makeManifest({
+        policy: { maxCertLifetimeSeconds: 120, requireInterlock: false, minAlgorithm: "ed25519" },
+      });
+      expect(await issued(manifest, passingGate(asks))).toEqual({ expiresIn: 120, iat: NOW_SEC, exp: NOW_SEC + 120 });
+      expect(asks).toHaveLength(1);
+      expect(asks[0]!.policy).toEqual(manifest.policy);
+    });
+
+    it("ends with the certificate whose lease authorized it: refused from the second after its last", async () => {
+      // The certificate is accepted through NOW_SEC + 45 (RFC 5280 §4.1.2.5),
+      // and a JWT is refused from its exp on (RFC 7519 §4.1.4).
+      expect(await issued(makeManifest(), passingGate([], 45))).toEqual({
+        expiresIn: 46, iat: NOW_SEC, exp: NOW_SEC + 46,
+      });
+    });
+
+    it("is checked and issued at one clock reading", async () => {
+      const seen: number[] = [];
+      const gate: TokenGate = async (env, nowMs, verify, opts) => {
+        seen.push(nowMs);
+        return passingGate([])(env, nowMs, verify, opts);
+      };
+      const { iat } = await issued(makeManifest(), gate);
+      expect(seen).toEqual([NOW_MS]);
+      expect(iat).toBe(Math.floor(NOW_MS / 1000));
+    });
   });
 
   it("rejects non-form content-types with invalid_request", async () => {

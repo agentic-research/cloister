@@ -54,7 +54,7 @@ import {
   signCursor,
   verifyCursor,
 } from "../storage/disclosure-cursor.ts";
-import { gateAndVerify } from "./lease-middleware.ts";
+import { gateAndVerify, type LeasePolicy } from "./lease-middleware.ts";
 import { scopeOf } from "./lease-scope.ts";
 import { receiptedAnswer } from "./receipt-emitter.ts";
 import { base64Encode } from "../wire/base64.ts";
@@ -114,15 +114,19 @@ const PEER_DISCLOSURE_PATTERN = new URLPattern({
 
 export class DisclosureRoute implements EdgeRoute {
   private readonly masterKey: (env: Env) => string | undefined;
+  private readonly policy: LeasePolicy;
 
   /**
+   * @param policy    what the gateway declares of the certificates its lease
+   *                  check accepts.
    * @param masterKey where the header's master public key (b64-standard)
    *                  comes from: the root the lease gate pins. A test passes
    *                  its own, to read the header without turning the gate on.
    *                  The cursor key is `INTERLACE_DISCLOSURE_HMAC_KEY`
    *                  (b64-std/url, 32+ bytes), read by name.
    */
-  constructor(masterKey: (env: Env) => string | undefined = rootPublicKey) {
+  constructor(policy: LeasePolicy, masterKey: (env: Env) => string | undefined = rootPublicKey) {
+    this.policy = policy;
     this.masterKey = masterKey;
   }
 
@@ -171,7 +175,7 @@ export class DisclosureRoute implements EdgeRoute {
     const nowMs = Date.now();
     const gateVerdict = await gateAndVerify(env, nowMs, {
       req: request, body: new Uint8Array(0), method: "disclosure",
-      need: scopeOf("disclosure", [peerFp]),
+      need: scopeOf("disclosure", [peerFp]), policy: this.policy,
     });
     if (gateVerdict.kind === "reject") rejectReason ??= "denied";
     const lease = gateVerdict.kind === "pass" ? gateVerdict.lease : undefined;

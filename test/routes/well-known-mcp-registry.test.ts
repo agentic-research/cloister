@@ -40,7 +40,7 @@ function makeManifest(overrides: Partial<Gateway> = {}): Gateway {
     },
     policy: {
       maxCertLifetimeSeconds: 300,
-      requireInterlock:       true,
+      requireInterlock:       false,
       minAlgorithm:           "ed25519",
     },
     routes: [

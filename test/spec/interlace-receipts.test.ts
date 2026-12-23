@@ -6,7 +6,7 @@ import { McpEdgeRoute } from "../../src/routes/mcp.ts";
 import type { Env, McpTool } from "../../src/types.ts";
 import { valueResult, type ToolBackend } from "../../src/backends.ts";
 import { MASTER_PUBKEY_B64_STD } from "../wire/fixtures/cert-chain.ts";
-import { CERT_ADMIN_B64, signedMcpRequest, signedRequest } from "../helpers/signed-request.ts";
+import { CERT_ADMIN_B64, signedMcpRequest, signedRequest, GOLDEN_POLICY } from "../helpers/signed-request.ts";
 import { _resetCache } from "../../src/storage/ca-bundle-cache.ts";
 import { bundleCanonical } from "../../src/storage/bundle-canonical.ts";
 import {
@@ -104,7 +104,7 @@ describe("integration: receipt emission on POST /mcp", () => {
       RECEIPT_EPOCH:         "1",
     }, responder);
 
-    const route = new McpEdgeRoute([NOOP_BACKEND]);
+    const route = new McpEdgeRoute([NOOP_BACKEND], GOLDEN_POLICY);
     const { request, body, nowMs } = await signedMcpRequest({
       method: "tools/call",
       params: { name: "bead_create", arguments: { repo: "/repos/foo", title: "receipted" } },
@@ -150,7 +150,7 @@ describe("integration: receipt emission on POST /mcp", () => {
       RECEIPT_SIGNING_KEY:   KEYPAIR_B64STD,
       RECEIPT_EPOCH:         "1",
     }, responder);
-    const route = new McpEdgeRoute([NOOP_BACKEND]);
+    const route = new McpEdgeRoute([NOOP_BACKEND], GOLDEN_POLICY);
     const { request } = await signedRequest({
       body:    new TextEncoder().encode(JSON.stringify({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 3 } })),
       url:     "https://example.com/mcp",
@@ -185,7 +185,7 @@ describe("integration: receipt emission on POST /mcp", () => {
       // RECEIPT_SIGNING_KEY intentionally unset.
     }, responder);
 
-    const route = new McpEdgeRoute([NOOP_BACKEND]);
+    const route = new McpEdgeRoute([NOOP_BACKEND], GOLDEN_POLICY);
     const { request } = await signedMcpRequest({
       method: "tools/call",
       params: { name: "bead_create", arguments: { repo: "/repos/foo", title: "receipted" } },
@@ -211,7 +211,7 @@ describe("integration: receipt emission on POST /mcp", () => {
     };
     for (const value of [null, ""]) {
       const testEnv = envWith({ INTERLACE_ROOT_PUBKEY: publicKeyB64, RECEIPT_SIGNING_KEY: value }, responder);
-      const route = new McpEdgeRoute([NOOP_BACKEND]);
+      const route = new McpEdgeRoute([NOOP_BACKEND], GOLDEN_POLICY);
       const { request } = await signedMcpRequest({
         method: "tools/call",
         params: { name: "bead_create", arguments: { repo: "/repos/foo", title: "receipted" } },
@@ -261,7 +261,7 @@ describe("integration: receipt emission on POST /mcp", () => {
         RECEIPT_EPOCH:         value,
       }, responder);
       if (value === undefined) delete testEnv.RECEIPT_EPOCH;
-      const route = new McpEdgeRoute([NOOP_BACKEND]);
+      const route = new McpEdgeRoute([NOOP_BACKEND], GOLDEN_POLICY);
       const { request } = await signedMcpRequest({
         method: "tools/call",
         params: { name: "bead_create", arguments: { repo: "/repos/foo", title: "receipted" } },
@@ -301,7 +301,7 @@ describe("integration: receipt emission on POST /mcp", () => {
         RECEIPT_ACTOR_FP:      value,
       }, responder);
       if (value === undefined) delete testEnv.RECEIPT_ACTOR_FP;
-      const route = new McpEdgeRoute([NOOP_BACKEND]);
+      const route = new McpEdgeRoute([NOOP_BACKEND], GOLDEN_POLICY);
       const { request } = await signedMcpRequest({
         method: "tools/call",
         params: { name: "bead_create", arguments: { repo: "/repos/foo", title: "receipted" } },
@@ -358,7 +358,7 @@ describe("integration: receipt emission on POST /mcp", () => {
         RECEIPT_SIGNING_KEY:   KEYPAIR_B64STD,
         [name]:                value,
       }, responder);
-      const route = new McpEdgeRoute([NOOP_BACKEND]);
+      const route = new McpEdgeRoute([NOOP_BACKEND], GOLDEN_POLICY);
       const { request } = await signedMcpRequest({
         method: "tools/call",
         params: { name: "bead_create", arguments: { repo: "/repos/foo", title: "receipted" } },
@@ -415,7 +415,7 @@ describe("integration: receipt emission on POST /mcp", () => {
       INTERLACE_ROOT_PUBKEY: publicKeyB64,
       NOTME_RECEIPTS:        refusing as unknown as Env["NOTME_RECEIPTS"],
     }, responder);
-    const route = new McpEdgeRoute([NOOP_BACKEND]);
+    const route = new McpEdgeRoute([NOOP_BACKEND], GOLDEN_POLICY);
     const { request } = await signedMcpRequest({
       method:  "tools/list",
       params:  {},
@@ -457,7 +457,7 @@ describe("integration: receipt emission on POST /mcp", () => {
       RECEIPT_SIGNING_KEY:   KEYPAIR_B64STD,
     }, responder);
 
-    const route = new McpEdgeRoute([NOOP_BACKEND]);
+    const route = new McpEdgeRoute([NOOP_BACKEND], GOLDEN_POLICY);
     const { request } = await signedMcpRequest({ method: "ping", url: "https://example.com/mcp", tsMs: Date.now() });
     const resp = await route.handle(request, testEnv, createExecutionContext());
     // Either a 401 or 503; both are <200 so no receipt.
@@ -484,7 +484,7 @@ describe("integration: receipt emission on POST /mcp", () => {
     // lease's skew bound. The receipt's request_hash is over the bytes P
     // signed (RECEIPTS.md §5), so P verifies it from its own request,
     // whatever the gateway's clock read.
-    const route = new McpEdgeRoute([NOOP_BACKEND]);
+    const route = new McpEdgeRoute([NOOP_BACKEND], GOLDEN_POLICY);
     const { request } = await signedMcpRequest({
       method: "tools/call",
       params: { name: "bead_create", arguments: { repo: "/repos/foo", title: "receipted" } },
@@ -594,7 +594,7 @@ describe("integration: receipt emission on POST /mcp", () => {
       tools(): McpTool[] { return []; },
       async invoke() { vi.setSystemTime(answeredAt); return valueResult({ ok: true }); },
     };
-    const route = new McpEdgeRoute([slow]);
+    const route = new McpEdgeRoute([slow], GOLDEN_POLICY);
 
     let request: Request;
     let resp: Response;
@@ -666,7 +666,7 @@ async function receiptFor(backend: ToolBackend) {
       ? new Response(JSON.stringify(bundle), { status: 200 })
       : new Response("not found", { status: 404 }));
 
-  const route = new McpEdgeRoute([backend]);
+  const route = new McpEdgeRoute([backend], GOLDEN_POLICY);
   const { request } = await signedMcpRequest({
     method: "tools/call",
     params: { name: "bead_create", arguments: { repo: "/repos/foo", title: "receipted" } },

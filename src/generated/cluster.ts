@@ -635,7 +635,7 @@ export const cluster: Cluster = {
     },
     "policy": {
       "maxCertLifetimeSeconds": 300,
-      "requireInterlock": true,
+      "requireInterlock": false,
       "minAlgorithm": "ed25519"
     },
     "vaultProxyServices": [

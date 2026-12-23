@@ -18,6 +18,7 @@ import {
 import type { VerifiedLease } from "../../src/routes/lease-middleware.ts";
 import { fetchedOrigin, originsDigest } from "../../src/wire/origin.ts";
 import { receiptKey, verifiedReceipt } from "../helpers/receipt-key.ts";
+import { NOT_AFTER } from "../wire/fixtures/cert-chain.ts";
 
 const SEED = new Uint8Array([
   0x9d, 0x61, 0xb1, 0x9d, 0xef, 0xfd, 0x5a, 0x60,
@@ -176,6 +177,7 @@ describe("receiptedAnswer — the receipt a lease-gated answer carries", () => {
     peerFp:       "sha256:" + "ab".repeat(32),
     scope:        "*",
     epoch:        7,
+    notAfter:     NOT_AFTER,
     certFp:       "cd".repeat(32),
     nonce:        new Uint8Array(16).fill(0x42),
     requestCanon: new TextEncoder().encode("GET\nhttps://example.com/x\n1700000000000\nQkJCQkJCQkJCQkJCQkJCQg\n"),

@@ -20,7 +20,7 @@ function makeManifest(overrides: Partial<Gateway> = {}): Gateway {
     },
     policy: {
       maxCertLifetimeSeconds: 300,
-      requireInterlock:       true,
+      requireInterlock:       false,
       minAlgorithm:           "ed25519",
     },
     routes: [
@@ -78,7 +78,7 @@ describe("WellKnownInterlaceRoute / synthesize", () => {
     expect(body.actor.master_public_key).toBe(TEST_PUBKEY_B64);
 
     expect(body.policy.max_cert_lifetime_seconds).toBe(300);
-    expect(body.policy.require_interlock).toBe(true);
+    expect(body.policy.require_interlock).toBe(false);
     expect(body.policy.min_algorithm).toBe("ed25519");
 
     expect(Array.isArray(body.capabilities)).toBe(true);

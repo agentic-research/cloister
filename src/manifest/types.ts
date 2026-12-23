@@ -124,11 +124,14 @@ export interface Actor {
 }
 
 export interface InterlacePolicy {
-  /** Max ephemeral-cert lifetime (seconds): 300 unless declared, the schema's default. */
+  /**
+   * Max ephemeral-cert lifetime (seconds): 300 unless declared, the schema's
+   * default. The lease check refuses a certificate whose window spans more.
+   */
   maxCertLifetimeSeconds: number;
-  /** Peer interactions must carry interlock peer-refs (§6.2). */
+  /** Peer interactions must carry interlock peer-refs (§6.2). `checkGateway` refuses true: the lease envelope carries none. */
   requireInterlock:       boolean;
-  /** Minimum cert algorithm accepted from peers: ed25519 unless declared. */
+  /** Minimum cert algorithm accepted from peers: ed25519 unless declared, the one `checkGateway` admits. */
   minAlgorithm:           string;
 }
 

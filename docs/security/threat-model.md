@@ -1,6 +1,6 @@
 ---
 title: "Threat model — Interlace lease + attestation surface"
-status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22 and twelve times 2026-12-23 — see callouts below)
+status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22 and thirteen times 2026-12-23 — see callouts below)
 scope: cloister-bd7770 (lease middleware, shipped), cloister-9d49eb (cert chain verifier, shipped), cloister-bd5241 (TS wrapper, shipped), cloister-bdcbe7 (peer_attestations, shipped), cloister-bdef0c (disclosure endpoint, shipped), cloister-c80953 (confinement/v1 §7 identity-digest verify — the runner recomputes the enforced manifest's BLAKE3 digest and fail-closes against the cert-committed value before Sandbox::apply; shipped)
 related_adrs:
   - 0007-interlace-substrate.md
@@ -14,6 +14,25 @@ audit_log: _agent_log/theoretical-foundations-analyst_2026-05-09_agent_log.md (g
 > from outside in. The honest disposition of each invariant — covered, gap,
 > or known-weak — is recorded in §11 *Test contract*. Do not skip §11; that
 > is where the tests-vs-claims accounting lives.
+
+## Status update 2026-12-23 — the declared certificate lifetime
+
+The lease check holds a certificate to the gateway's declared maximum,
+`[gateway.policy].maxCertLifetimeSeconds` (300 s unless declared): one whose
+validity window, `not_after − not_before`, spans more is refused as
+unauthenticated (`-32001`), as signet and notme hold a certificate to a
+declared maximum. Every lease-gated route is built with the declared policy.
+A token from `/oauth/token` lives for the declared maximum and ends no later
+than the certificate that asked for it. The gateway refuses a declaration
+whose policy its lease check cannot apply: a `minAlgorithm` other than
+`"ed25519"`, and `requireInterlock = true` (ADR-0007, amended 2026-12-23). §3
+shows the step, and §4 row 4.5's bound is the declared maximum. In §11:
+
+| Row | Change | Test, or where it is tracked |
+|---|---|---|
+| L.25 | **Added**: a certificate whose window spans more than the declared maximum is refused, on every lease-gated route | `test/routes/lease-middleware.test.ts`, `test/routes/lease-policy.test.ts` |
+| L.26 | **Added**: a token from `/oauth/token` ends no later than the declared maximum allows, nor after the certificate that asked for it | `test/routes/well-known-identity.test.ts` |
+| L.27 | **Added**: a declaration whose policy the lease check cannot apply is refused, and not written | `test/manifest/declaration.test.ts`, `cli/test/cluster/emit-gateway.test.mjs` |
 
 ## Status update 2026-12-23 — a run's certificates
 
@@ -304,6 +323,7 @@ client → POST /mcp                     ← cert + sig + ts + nonce in headers
   │   3.   require {epoch, peer_fp, scope} on the cert; readScope
   │   4.   isCertEpochCurrent           (CA bundle freshness)
   │   5.   server clock ∈ [not_before, not_after]
+  │   5b.  not_after − not_before ≤ policy.maxCertLifetimeSeconds
   │   6.   verifyRequestSignature       (Web Crypto Ed25519 over canonical bytes)
   │   7.   meets                        (cert.scope covers the request's need)
   │   8+9. trustStore.verifyLeaseAndAdvanceChain
@@ -329,7 +349,7 @@ of the in-process crypto primitives.
 | 4.2 | Compromised mint endpoint mints over-broad scope | Each cert pins `scope` in custom-OID extension `1.3.6.1.4.1.99999.1.6`; verifier rejects scope mismatch | §11 row L.7 |
 | 4.3 | Compromised mint endpoint mints with wrong `peer_fp` claim | `peer_fp` is in custom-OID extension `1.3.6.1.4.1.99999.1.5` and the actor presenting the cert can't change it without re-signing | §11 row L.3 |
 | 4.4 | Compromised mint endpoint issues a cert with a future epoch claim (oracle for upcoming rotation) | `isCertEpochCurrent` REJECTS `cert.epoch > bundle.epoch` (cloister can never accept a cert from the future) | §11 row C.2 |
-| 4.5 | Ephemeral private key theft from the actor's process | Cert validity is bounded by `not_before/not_after` (~5 min); attacker can act for ≤ TTL until cert expires | §11 row L.10 |
+| 4.5 | Ephemeral private key theft from the actor's process | Cert validity is bounded by `not_before/not_after`, whose span the lease check holds to the declared maximum (`maxCertLifetimeSeconds`, 300 s unless declared); attacker can act for ≤ that span until cert expires | §11 rows L.10, L.25 |
 | 4.6 | Replay of a stolen cert during its TTL | **GAP — see §6.2** | §11 row M.1 (proposed) |
 | 4.7 | Master signs a cert with a critical X.509 extension cloister doesn't recognize | Today: cloister silently accepts. Standard says reject. | §11 row C.6 (proposed) |
 
@@ -792,6 +812,9 @@ under the current bead (cloister-bd32b1) or a derivative bead.
 | L.22 | A receipt's `timestamp_ms` is when the gateway signs it, and a verifier holds it no earlier than the request's `ts` less `MAX_CLOCK_SKEW_MS` and, as a peer, no later than its clock as the answer arrives plus the bound; the auditor's check makes §2.2.2's steps 4 and 12 from the claimed request (RECEIPTS.md §2.1, §2.2, amended 2026-12-23) | "writes the clock as it signs into timestamp_ms" (`test/routes/receipt-emitter.test.ts`) + "verifyReceiptPLive step 12: when A signed" and "verifyReceiptVArchival (§2.2.2 audit)" (`test/wire/receipt-verify.test.ts`) + "a slow answer carries the time it was signed, which P verifies" (`test/spec/interlace-receipts.test.ts`) |
 | L.23 | A commitment holds the eight keys RECEIPTS.md §2.1 requires and its optional keys alone: an `origins_hash` of 32 bytes, and a `delegation` of UTF-8 text that is not empty. A verifier refuses any other key, and either optional key in another form | "delegation is optional, read as §2.1 defines it" (`test/wire/receipts.test.ts`), "verifies a receipt that names a delegation" (`test/wire/receipt-verify.test.ts`) |
 | L.24 | A gateway notme signs for gets a receipt for each answer the gate admitted, one whose content has origins included: notme's signer admits `origins_hash` | open: asked of notme (`cloister-ca2582`) |
+| L.25 | A certificate whose validity window, `not_after − not_before`, spans more than the gateway's declared maximum (`[gateway.policy].maxCertLifetimeSeconds`) is refused as unauthenticated, naming both numbers, on every lease-gated route the gateway builds (ADR-0007, amended 2026-12-23) | "verifyAndUpsertLease — the declared maximum lifetime" (`test/routes/lease-middleware.test.ts`) + "every lease-gated route applies the declared maximum certificate lifetime" (`test/routes/lease-policy.test.ts`) |
+| L.26 | A token from `/oauth/token` lives for the declared maximum and ends no later than the certificate that asked for it (`exp` the earlier of now plus the maximum and `not_after + 1`), read from the clock reading its lease was checked at | "the token's life" (`test/routes/well-known-identity.test.ts`) |
+| L.27 | A declaration whose policy the lease check cannot apply is refused where every declaration is checked: a `minAlgorithm` other than `"ed25519"`, and `requireInterlock = true`; `cloister cluster generate` writes none | "refuses a policy the lease check cannot apply" (`test/manifest/declaration.test.ts`) + "a policy the lease check cannot apply is refused, and nothing is written" (`cli/test/cluster/emit-gateway.test.mjs`) |
 
 ### C. Cert-chain tests (21 native Rust + 19 TS wasm-wrapper)
 

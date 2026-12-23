@@ -14,6 +14,7 @@ import { bundleCanonical } from "../../src/storage/bundle-canonical.ts";
 import { _resetCache, type CABundle } from "../../src/storage/ca-bundle-cache.ts";
 import type { Env } from "../../src/types.ts";
 import { base64Encode } from "../../src/wire/base64.ts";
+import { GOLDEN_POLICY } from "../helpers/signed-request.ts";
 
 // The body each request below carries, as the gate reads it: its bytes.
 const BODY = new TextEncoder().encode("{}");
@@ -74,7 +75,7 @@ describe("resolveLeaseGate (ADR-0053)", () => {
 // the route integration tests (mcp-auth, vault-proxy-dev-mode, oci, disclosure).
 describe("gateAndVerify (ADR-0053 flow)", () => {
   const req = new Request("http://x/mcp", { method: "POST", body: "{}" });
-  const verify = { req, body: BODY, method: "ping", need: LEASE_ALONE };
+  const verify = { req, body: BODY, method: "ping", need: LEASE_ALONE, policy: GOLDEN_POLICY };
 
   it("dev opt-out (no authority), default → { off } (pass-through routes proceed)", async () => {
     const v = await gateAndVerify(env({ CLOISTER_MODE: "dev" }), 0, verify);
@@ -107,7 +108,7 @@ describe("gateAndVerify records every refusal (ADR-0085)", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const req = new Request("http://x/vault/proxy/svc/v1?x=1", { method: "POST", body: "{}" });
     const need = scopeOf("vault", ["proxy", "svc"]);
-    const v = await gateAndVerify(env({ CLOISTER_MODE: "dev" }), 0, { req, body: BODY, method: "vaultProxy", need }, { denyWhenOff: true });
+    const v = await gateAndVerify(env({ CLOISTER_MODE: "dev" }), 0, { policy: GOLDEN_POLICY, req, body: BODY, method: "vaultProxy", need }, { denyWhenOff: true });
     expect(v.kind).toBe("reject");
     expect(recorded(warn)).toEqual([{
       target: "lease_gate", op: "verify", outcome: "refused",
@@ -119,14 +120,14 @@ describe("gateAndVerify records every refusal (ADR-0085)", () => {
   it("a request that needs a valid lease alone is recorded with no scope", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const req = new Request("http://x/mcp", { method: "POST", body: "{}" });
-    await gateAndVerify(env({ CLOISTER_MODE: "dev" }), 0, { req, body: BODY, method: "ping", need: LEASE_ALONE }, { denyWhenOff: true });
+    await gateAndVerify(env({ CLOISTER_MODE: "dev" }), 0, { policy: GOLDEN_POLICY, req, body: BODY, method: "ping", need: LEASE_ALONE }, { denyWhenOff: true });
     expect(recorded(warn)).toMatchObject([{ route: "/mcp", method: "ping", scope: null }]);
   });
 
   it("failing closed for want of a CA bundle is recorded, with the error that says why", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const req = new Request("http://x/mcp", { method: "POST", body: "{}" });
-    await gateAndVerify(env({}), 0, { req, body: BODY, method: "tools/list", need: LEASE_ALONE });
+    await gateAndVerify(env({}), 0, { policy: GOLDEN_POLICY, req, body: BODY, method: "tools/list", need: LEASE_ALONE });
     const events = recorded(warn);
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({ code: ERR_CA_UNAVAILABLE, reason: "CA bundle unavailable", scope: null });
@@ -141,7 +142,7 @@ describe("gateAndVerify records every refusal (ADR-0085)", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const NOTME = { fetch: async () => new Response("", { status: 503 }) };
     const req = new Request("http://x/mcp", { method: "POST", body: "{}" });
-    await gateAndVerify(env({ INTERLACE_ROOT_PUBKEY: "k", NOTME }), 0, { req, body: BODY, method: "tools/list", need: LEASE_ALONE });
+    await gateAndVerify(env({ INTERLACE_ROOT_PUBKEY: "k", NOTME }), 0, { policy: GOLDEN_POLICY, req, body: BODY, method: "tools/list", need: LEASE_ALONE });
     const events = recorded(warn);
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({ code: ERR_CA_UNAVAILABLE, reason: "CA bundle unavailable", scope: null });
@@ -154,7 +155,7 @@ describe("gateAndVerify records every refusal (ADR-0085)", () => {
   it("a pass-through gate records nothing", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const req = new Request("http://x/mcp", { method: "POST", body: "{}" });
-    const v = await gateAndVerify(env({ CLOISTER_MODE: "dev" }), 0, { req, body: BODY, method: "ping", need: LEASE_ALONE });
+    const v = await gateAndVerify(env({ CLOISTER_MODE: "dev" }), 0, { policy: GOLDEN_POLICY, req, body: BODY, method: "ping", need: LEASE_ALONE });
     expect(v.kind).toBe("off");
     expect(recorded(warn)).toEqual([]);
   });
@@ -166,7 +167,7 @@ describe("gateAndVerify records every refusal (ADR-0085)", () => {
       method: "POST", body: "{}",
       headers: { Authorization: "Signet CERTBYTES", "X-Signet-Sig": "SIGBYTES", "X-Signet-Nonce": "NONCEBYTES", "X-Signet-Ts": "not-a-number" },
     });
-    const v = await gateAndVerify(env({ CLOISTER_MODE: "dev", DEV_CA_MASTER: "a".repeat(64) }), 0, { req, body: BODY, method: "tools/list", need: LEASE_ALONE });
+    const v = await gateAndVerify(env({ CLOISTER_MODE: "dev", DEV_CA_MASTER: "a".repeat(64) }), 0, { policy: GOLDEN_POLICY, req, body: BODY, method: "tools/list", need: LEASE_ALONE });
     expect(v.kind).toBe("reject");
     const events = recorded(warn);
     expect(events).toHaveLength(1);
@@ -204,7 +205,7 @@ describe("gateAndVerify takes no CA bundle older than one the cluster has accept
     const gateEnv = Object.assign({}, poolEnv, { INTERLACE_ROOT_PUBKEY: rootPubkey, NOTME }) as Env;
     const ask = () =>
       gateAndVerify(gateEnv, nowMs, {
-        req: new Request("http://x/mcp", { method: "POST", body: "{}" }),
+        policy: GOLDEN_POLICY, req: new Request("http://x/mcp", { method: "POST", body: "{}" }),
         body: BODY,
         method: "tools/list",
         need: LEASE_ALONE,

@@ -47,6 +47,7 @@ import { VaultProxyRoute, type LeaseVerifier } from "../../src/routes/vault-prox
 import { CONSTANT_TIME_ERROR_BODY, parseVaultProxyPath, type VaultProxyService } from "../../src/routes/vault-proxy.ts";
 import type { VerifiedLease } from "../../src/routes/lease-middleware.ts";
 import type { Env } from "../../src/types.ts";
+import { NOT_AFTER } from "../wire/fixtures/cert-chain.ts";
 
 const PEER = `sha256:${"d9".repeat(32)}`;
 const BASE = "https://openai.example";
@@ -57,6 +58,7 @@ const verified: LeaseVerifier = async () => {
     peerFp:       PEER,
     scope:        "vault-proxy:openai",
     epoch:        1,
+    notAfter:     NOT_AFTER,
     certFp:       "c",
     nonce:        new Uint8Array(16),
     requestCanon: new Uint8Array(),

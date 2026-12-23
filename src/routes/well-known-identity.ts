@@ -417,8 +417,11 @@ export class WellKnownIdentityBridgeRoute implements EdgeRoute {
     // §4.4 requires the client credentials grant to authenticate its client.
     // `denyWhenOff`: the token names its caller, so even the dev opt-out
     // (gate off, no lease) is refused rather than minting a nameless token.
-    const verdict = await this.gate(env, Date.now(), {
-      req: request, body: requestBody, method: "oauth-token", need: asked.scope,
+    // One clock reading for the check and the token, so the token's life
+    // starts at the time its lease was checked at.
+    const nowMs = Date.now();
+    const verdict = await this.gate(env, nowMs, {
+      req: request, body: requestBody, method: "oauth-token", need: asked.scope, policy: this.manifest.policy,
     }, { denyWhenOff: true });
     if (verdict.kind === "reject" && verdict.code === ERR_CA_UNAVAILABLE) {
       return oauthError("temporarily_unavailable", "token issuance unavailable", 503);
@@ -435,8 +438,16 @@ export class WellKnownIdentityBridgeRoute implements EdgeRoute {
 
     // Build JWT header + payload. JWS compact (RFC 7515 §3.1) is
     // `b64url(header).b64url(payload).b64url(sig)`.
-    const nowSec = Math.floor(Date.now() / 1000);
-    const ttlSec = 300;  // matches manifest.policy.maxCertLifetimeSeconds default
+    //
+    // The token lives no longer than the gateway's declared maximum
+    // (`[gateway.policy].maxCertLifetimeSeconds`), and ends with the
+    // certificate whose lease authorized it, as signet ends a certificate
+    // with the token it was issued for. The lease check accepts a certificate
+    // through its notAfter (RFC 5280 §4.1.2.5: the period is inclusive), and
+    // a JWT is refused from its exp on (RFC 7519 §4.1.4), so the token's exp
+    // is at most the second after the certificate's last.
+    const nowSec = Math.floor(nowMs / 1000);
+    const expSec = Math.min(nowSec + this.manifest.policy.maxCertLifetimeSeconds, lease.notAfter + 1);
     // Same resolver as the gate above; `handle()` already refused the request
     // if this is null, so the ?? "" is unreachable rather than a default.
     const fingerprint = resolveActorFingerprint(this.manifest.actor.fingerprint, env) ?? "";
@@ -453,7 +464,7 @@ export class WellKnownIdentityBridgeRoute implements EdgeRoute {
       aud:   audience,
       sub:   lease.peerFp,
       iat:   nowSec,
-      exp:   nowSec + ttlSec,
+      exp:   expSec,
       scope: requestedScope,
     };
 
@@ -497,7 +508,7 @@ export class WellKnownIdentityBridgeRoute implements EdgeRoute {
     const body = {
       access_token: jwt,
       token_type:   "Bearer",
-      expires_in:   ttlSec,
+      expires_in:   expSec - nowSec,
       scope:        requestedScope,
     };
     return new Response(JSON.stringify(body), {

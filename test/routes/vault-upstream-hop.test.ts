@@ -18,6 +18,7 @@ import { VaultProxyRoute, type LeaseVerifier } from "../../src/routes/vault-prox
 import type { InjectionStrategy, VaultProxyService } from "../../src/routes/vault-proxy.ts";
 import type { VerifiedLease } from "../../src/routes/lease-middleware.ts";
 import type { Env } from "../../src/types.ts";
+import { NOT_AFTER } from "../wire/fixtures/cert-chain.ts";
 
 // Each test calls as a peer of its own, so no test spends another's share of
 // the vault's rate budget, which is kept per peer.
@@ -46,6 +47,7 @@ function verifierFor(peerFp: string): LeaseVerifier {
     peerFp,
     scope:    "vault-proxy:test",
     epoch:    1,
+    notAfter: NOT_AFTER,
     certFp:   "test-cert-fp",
     nonce:    new Uint8Array(16),
     requestCanon: new Uint8Array(),
