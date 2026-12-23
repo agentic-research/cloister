@@ -2,31 +2,22 @@
 //
 // Tests for the TrustStore DO alarm scaffolding (cloister-0719da).
 //
-// The alarm is the first DO alarm in the cloister codebase. It runs
-// hourly, sweeping seen_nonces + peer_receipts in one pass. These
+// The alarm runs hourly and sweeps the nonce ledger (seen_nonces). These
 // tests pin three invariants:
 //
 //   1. **Bootstrap** — the alarm is scheduled on first DO method call
 //      (via blockConcurrencyWhile in the constructor).
 //   2. **Sweep** — triggering the alarm via `runDurableObjectAlarm`
-//      deletes expired seen_nonces + expired retired-epoch receipts.
-//      Active-epoch receipts + recent nonces survive.
+//      deletes expired seen_nonces. Recent nonces survive.
 //   3. **Reschedule** — after the alarm body runs, `getAlarm()` is
 //      non-null again so the hourly cadence continues.
 //
-// Sweep detection uses each table's own functions rather than peeking
-// at SQL directly: `recordSeenNonce` returns `{ fresh: true }` if the
-// nonce was pruned (no longer in the ledger), and `findPeerReceipt`
-// returns null for pruned rows.
+// Sweep detection uses the ledger's own function rather than peeking at
+// SQL directly: `recordSeenNonce` returns `{ fresh: true }` if the nonce
+// was pruned (no longer in the ledger).
 
 import { describe, expect, it } from "vitest";
 import { env, runInDurableObject, runDurableObjectAlarm } from "cloudflare:test";
-import { upsertActorCaBundle } from "../../src/storage/actor-ca-bundle.ts";
-import {
-  findPeerReceipt,
-  upsertPeerReceipt,
-  type PeerReceiptRow,
-} from "../../src/storage/peer-receipts.ts";
 import { recordSeenNonce } from "../../src/storage/seen-nonces.ts";
 
 /**
@@ -36,21 +27,6 @@ import { recordSeenNonce } from "../../src/storage/seen-nonces.ts";
  */
 function trustStore(name: string) {
   return env.TRUST_STORE.get(env.TRUST_STORE.idFromName(name));
-}
-
-function receipt(overrides: Partial<PeerReceiptRow> = {}): PeerReceiptRow {
-  return {
-    actor_fp:       "actor-alarm",
-    request_hash:   "rh-1",
-    direction:      "out",
-    epoch:          1,
-    peer_fp:        "peer-a",
-    status:         200,
-    timestamp_ms:   1_000_000_000_000,
-    envelope_b64u:  "envelope-bytes",
-    observed_at_ms: 1_000_000_000_001,
-    ...overrides,
-  };
 }
 
 describe("TrustStore DO alarm (cloister-0719da)", () => {
@@ -66,36 +42,6 @@ describe("TrustStore DO alarm (cloister-0719da)", () => {
       expect(alarmAt).not.toBeNull();
       expect(typeof alarmAt).toBe("number");
       expect(alarmAt).toBeGreaterThan(Date.now());
-    });
-  });
-
-  it("alarm() prunes expired retired-epoch receipts; active-epoch receipts survive", async () => {
-    const stub = trustStore("alarm-sweep-receipts");
-    await runInDurableObject(stub, async (_, state) => {
-      const sql = state.storage.sql;
-      // Epoch 1: retired long ago → expired under default 7-year retention.
-      upsertActorCaBundle(sql, {
-        epoch: 1, signing_key_pubkey_b64u: "pk-1", cert_der_b64u: null,
-        issued_at_ms: 1, retired_at_ms: 2,
-        status: "retired", compromise_notice_b64u: null, external_anchor_uri: null,
-      });
-      // Epoch 2: still active → must survive regardless of receipt age.
-      upsertActorCaBundle(sql, {
-        epoch: 2, signing_key_pubkey_b64u: "pk-2", cert_der_b64u: null,
-        issued_at_ms: 3, retired_at_ms: null,
-        status: "active", compromise_notice_b64u: null, external_anchor_uri: null,
-      });
-      upsertPeerReceipt(sql, receipt({ epoch: 1, request_hash: "expired-out", timestamp_ms: 4 }));
-      upsertPeerReceipt(sql, receipt({ epoch: 2, request_hash: "active-out",  timestamp_ms: 5 }));
-    });
-    const ran = await runDurableObjectAlarm(stub);
-    expect(ran).toBe(true);
-    await runInDurableObject(stub, async (_, state) => {
-      const sql = state.storage.sql;
-      // Use the public helper rather than poking SQL — the prune
-      // contract is observable via findPeerReceipt returning null.
-      expect(findPeerReceipt(sql, "actor-alarm", "expired-out", "out")).toBeNull();
-      expect(findPeerReceipt(sql, "actor-alarm", "active-out",  "out")).not.toBeNull();
     });
   });
 

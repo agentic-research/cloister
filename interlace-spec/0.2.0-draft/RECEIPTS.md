@@ -463,8 +463,8 @@ Ed25519 sign.
 > the body (§2.1) cannot ride in its headers, and credential-isolation/v1
 > names the same header as the audit receipt of its own committed fields
 > (`receipt-commitment.md`), leaving its encoding and signature
-> unspecified. No actor keeps the read-receipt log below yet, and no
-> table of cloister's holds what its "implementation detail" names.
+> unspecified. No actor publishes the read-receipt log below yet: what
+> it holds is open (§11, question 8).
 
 A's implementation **MUST** emit a valid receipt on every 2xx
 authenticated response. Failure to emit (no header, malformed header,
@@ -501,10 +501,11 @@ so no second-order chain expansion occurs.
 
 The read-receipt log is published alongside the state-write chain
 in `.well-known/interlace/read-receipts/` (separate namespace; same
-batch / per-request mode capability as the main chain). Implementation
-detail: cloister stores read-receipts in TrustStore's `peer_attestations`
-table with a `kind: "read"` column; the disclosure endpoint serves
-both kinds, distinguishable by query parameter.
+batch / per-request mode capability as the main chain). This draft
+names the log's place and no more: what an entry holds, which of A's
+answers are reads, how the log is paged, and who may read which entries
+are open (§11, question 8). A read's receipt is kept, as any receipt
+is, by the peer it is sent to (§2.5).
 
 **V's audit of the read-receipt log itself terminates at V's discretion.**
 Math-friend round-3 review correctly observed that V fetching
@@ -915,8 +916,11 @@ mandate a global cutover date.
    2xx answer a lease admitted.
 2. The receipt signature uses the same master-key-via-NOTME-binding
    that already mints leases. No new key infrastructure.
-3. Receipt retention on the peer side: TrustStore gets a new
-   `peer_receipts` table or extends `peer_attestations`.
+3. A receipt is kept by the peer it is sent to (§2.5). Cloister's
+   gateway signs receipts and is sent none: its requests to an
+   upstream carry no lease. The `peer_receipts` table planned here is
+   retired: TrustStore drops it when it holds no row and keeps one
+   that holds a row (cloister ADR-0007, amended 2026-12-23).
 4. Stream commitments are not implemented: the edge answers each
    request with one body and writes no stream (§2.4's status; cloister
    ADR-0015, amended 2026-12-23).
@@ -1067,6 +1071,14 @@ Math-friend's first-pass review surfaced these, still open:
 7. **Bignum tag prohibition** (§3.1) — should be more explicit; tags
    are forbidden generally, but bignum tags (RFC 8949 §3.4.3) are
    the most likely accidental emission from naive encoders.
+
+8. **The read-receipt log** (§2.6) — the draft names its place and no
+   more. Open: what an entry holds (the receipt whole, or a digest of
+   it); which of an actor's answers are reads, when the actor is a
+   gateway that answers for other servers; how the log is paged; and
+   who may read which entries, since a read discloses what a peer
+   looked at. Auditing the log is outside §13.2's soundness claim
+   (§2.6), so no soundness property waits on the answer.
 
 ## 12. Comparison to literature
 

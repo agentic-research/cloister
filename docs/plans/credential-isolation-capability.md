@@ -150,6 +150,9 @@ discrepancies appear.
 `peer_receipts` table). Define a new receipt type
 `credential-isolation/v1/proxy-call` so future consumers can
 filter. Commit hash = `sha256(canonical_receipt_input)` per the spec.
+*(Amended 2026-12-23: no table holds a receipt. The route records each
+through its receipt emitter, which the gateway logs; ADR-0024, amended
+2026-12-23.)*
 
 **Spec dep:** write `wire/receipt-commitment.md` in this phase.
 Includes the canonical-bytes definition + the explicit MUST-NOT list.

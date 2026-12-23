@@ -96,7 +96,9 @@ ever** — the union is closed-by-design.
 ### Audit invariants
 
 Every proxy call emits an Interlace receipt (`peer_receipts` table in
-TrustStore) with the following commitments:
+TrustStore) with the following commitments *(Amended 2026-12-23: no table
+holds a receipt; the route records each through its receipt emitter, as the
+last amendment says)*:
 
 - `peerFp` — the verified skill identity.
 - `service` — which logical service the credential belongs to.
@@ -298,6 +300,8 @@ claim.
   its own spec dir + vectors + ref-impl-py + conformance runner.
 - New audit row class (`vault_proxy_receipts`) on TrustStore.
   Append-only per ADR-0003 content-addressed handoff semantics.
+  *(Amended 2026-12-23: not made; the last amendment says where a receipt
+  goes.)*
 
 ## Alternatives considered
 
@@ -372,3 +376,24 @@ which name no kind the grammar reads.
   of every service.
 
 Spec: `interlace-spec/0.2.0-draft/SCOPES.md` §4.3.
+
+## Amendment 2026-12-23 — where a proxy call's receipt goes (cloister-ca2582)
+
+**Decision.** The route records the audit receipt of each call that sends a
+request upstream through the receipt emitter it is built with
+(`ReceiptEmitter`, `src/routes/vault-proxy.ts`), and the gateway builds it
+with one that writes the receipt as a structured log line
+(`consoleReceiptEmitter`, `{"kind":"receipt", …}`). No table of TrustStore
+holds one: the `peer_receipts` table named under "Audit invariants" is
+retired (ADR-0007, amended 2026-12-23), and the `vault_proxy_receipts` row
+class was not made. The receipt's encoding, its signature and the header
+that carries it are credential-isolation/v1's to define
+(`receipt-commitment.md` names the header and leaves the other two
+unspecified), and where a signed receipt is kept is decided with them.
+
+**Consequences.**
+
+- A proxy call's receipt is read from the gateway's log until
+  credential-isolation/v1 says how it is signed and carried.
+
+Spec: `leyline-schema-spec/credential-isolation/v1/wire/receipt-commitment.md`.

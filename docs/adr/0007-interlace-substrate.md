@@ -1049,6 +1049,50 @@ Threat model §3, §4 row 4.5 and §11 rows L.25-L.27. Tests:
 ("the token's life"), `test/manifest/declaration.test.ts` and
 `cli/test/cluster/emit-gateway.test.mjs`.
 
+## Amendment 2026-12-23 — a receipt is kept by the peer it is sent to (cloister-ca2582)
+
+**Context.** RECEIPTS.md §2.5 states the audit invariant for a peer that
+holds a receipt: the receipt is sent to the peer with the answer it signs,
+and the peer keeps it, or gives it to an auditor (§2.2.2). §9 planned
+"receipt retention on the peer side" as a TrustStore table, and TrustStore
+made one, `peer_receipts`, which its hourly alarm swept. The gateway writes no
+row to it: it signs receipts as the actor of each answer a lease admits
+(amended above, 2026-12-23), and it is sent none, since its requests to an
+upstream carry no lease. A reader of an `interlace` capability in MCP's
+`initialize` result (`src/wire/interlace-capability.ts`) had no caller, and
+RECEIPTS.md negotiates receipt modes through `index.json` (§6.3), not
+through MCP.
+
+**Decision.**
+
+- TrustStore keeps no receipt. It makes no `peer_receipts` table, and as it
+  starts it drops the one an earlier version made when the table holds no row
+  (`retireReceiptTable`, `src/trust-store.ts`). A table that holds a row is
+  kept, and the start logs `retired_table_kept` with the count: a receipt is
+  evidence, and a change of schema destroys none. The alarm sweeps the nonce
+  ledger alone.
+- The receipt store (`src/storage/peer-receipts.ts`) and the capability
+  reader are removed. The check an auditor runs, `verifyReceiptVArchival`
+  (`src/wire/receipt-verify.ts`), stays.
+- RECEIPTS.md §2.6 names the read-receipt log's place and no more: what an
+  entry holds, which of an actor's answers are reads, how the log is paged
+  and who may read which entries are open (§11, question 8). The sentence
+  that placed read receipts in `peer_attestations` is removed: no such column
+  was made.
+
+**Consequences.**
+
+- A receipt the gateway signs is kept by the peer it answers.
+- A store of received receipts comes with the first request the gateway sends
+  under a lease. It would hold what that upstream signs, by the receipt modes
+  the upstream's `index.json` names (§6.3), and it is a decision of its own.
+- The read-receipt log waits for an answer to §11's question 8. Auditing it is
+  outside §13.2's soundness claim (§2.6).
+
+Spec: `interlace-spec/0.2.0-draft/RECEIPTS.md` §2.6, §9 and §11, amended
+2026-12-23. Tests: `test/storage/trust-store-receipt-table.test.ts`,
+`test/storage/trust-store-alarm.test.ts`.
+
 ## See also
 
 - [ADR-0001](0001-workerd-mcp-gateway.md) — workerd choice; closes the

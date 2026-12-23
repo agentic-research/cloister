@@ -120,7 +120,6 @@ export const LAYERS = Object.freeze({
   "src/storage/peer-lease-counters.ts": "core/authority",
   "src/storage/seen-nonces.ts": "core/authority",
   "src/wire/signet-verify.ts": "core/authority",
-  "src/wire/interlace-capability.ts": "core/authority",
   "src/wire/compromise-notice.ts": "core/authority",
   "src/storage/bundle-canonical.ts": "core/authority",
 
@@ -134,7 +133,6 @@ export const LAYERS = Object.freeze({
   "src/routes/receipt-emitter.ts": "core/audit",
   "src/routes/receipt-guard.ts": "core/audit",
   "src/storage/peer-attestations.ts": "core/audit",
-  "src/storage/peer-receipts.ts": "core/audit",
   "src/storage/pending-attestations.ts": "core/audit",
   "src/wire/receipts.ts": "core/audit",
   "src/wire/receipts-cbor.ts": "core/audit",

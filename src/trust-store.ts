@@ -105,15 +105,6 @@ import {
   type MembershipKind,
 } from "./storage/registry-membership.ts";
 import {
-  DEFAULT_RECEIPT_RETENTION_MS,
-  SCHEMA_PEER_RECEIPTS,
-  findPeerReceipt as findPeerReceiptHelper,
-  listReceiptsForActorEpoch as listReceiptsForActorEpochHelper,
-  pruneExpiredReceipts as pruneExpiredReceiptsHelper,
-  upsertPeerReceipt as upsertPeerReceiptHelper,
-  type PeerReceiptRow,
-} from "./storage/peer-receipts.ts";
-import {
   SCHEMA_ACTOR_CA_BUNDLE,
   attachCompromiseNotice as attachCompromiseNoticeHelper,
   getActorCaBundle as getActorCaBundleHelper,
@@ -131,10 +122,34 @@ ${SCHEMA_PENDING_ATTESTATIONS}
 ${SCHEMA_PEER_ATTESTATIONS}
 ${SCHEMA_REGISTRY_TAGS}
 ${SCHEMA_REGISTRY_BLOB_MEMBERSHIP}
-${SCHEMA_PEER_RECEIPTS}
 ${SCHEMA_ACTOR_CA_BUNDLE}
 ${SCHEMA_ACCEPTED_CA_BUNDLES}
 `;
+
+/**
+ * Drop `peer_receipts`, a table earlier versions of this object made for
+ * receipts the gateway would keep: the ones it received as the peer of an
+ * upstream that signs them, and the ones it signs itself. A receipt is kept
+ * by the peer it is sent to (RECEIPTS.md §2.5), and none is sent to the
+ * gateway: its requests to an upstream carry no lease (ADR-0007, amended
+ * 2026-12-23). A table that holds a row is left as it is, and the start says
+ * so: a receipt is evidence, and a change of schema destroys none. Run each
+ * time the object starts, with the schema.
+ */
+export function retireReceiptTable(sql: SqlStorage): "absent" | "dropped" | "kept" {
+  if (sql.exec("PRAGMA table_info(peer_receipts)").toArray().length === 0) return "absent";
+  const rows = sql.exec<{ rows: number }>("SELECT count(*) AS rows FROM peer_receipts").one().rows;
+  if (rows === 0) {
+    // Its indexes go with it.
+    sql.exec("DROP TABLE peer_receipts");
+    return "dropped";
+  }
+  logEvent("warn", {
+    target: "trust_store", op: "init_schema",
+    outcome: "retired_table_kept", table: "peer_receipts", rows,
+  });
+  return "kept";
+}
 
 /**
  * Internal sentinel thrown inside `verifyLeaseAndAdvanceChain`'s
@@ -146,12 +161,10 @@ ${SCHEMA_ACCEPTED_CA_BUNDLES}
  */
 const REPLAY_SENTINEL: unique symbol = Symbol("replay-sentinel");
 
-// ── DO alarm cadence + retention cutoffs (cloister-0719da) ───────────────
+// ── DO alarm cadence (cloister-0719da) ───────────────────────────────────
 //
-// First DO alarm in the cloister codebase. Runs hourly, sweeps the two
-// known periodic tables (seen_nonces + peer_receipts) in one pass.
-// Both prune helpers existed as orphan methods before this scaffolding
-// landed (filed as cloister-0719da from the c1691c Phase 1 discovery).
+// Runs hourly and sweeps the nonce ledger (seen_nonces), the one table here
+// kept for a bound rather than for good.
 //
 // Hour cadence: frequent enough to keep tables tidy under normal load
 // (1000 nonces/min → 60k entries between sweeps, still trivial on SQLite);
@@ -252,22 +265,16 @@ export class TrustStore extends DurableObject<Env> {
   }
 
   /**
-   * Periodic-sweep handler. Runs hourly per `ALARM_INTERVAL_MS`.
-   * Sweeps both periodic tables in one pass + reschedules itself so
-   * the cadence continues. Per cloister-0719da.
+   * Periodic-sweep handler. Runs hourly per `ALARM_INTERVAL_MS`: sweeps the
+   * nonce ledger and reschedules itself so the cadence continues. Per
+   * cloister-0719da.
    *
-   * Sweep order is deliberate: seen_nonces first (bounded growth, hot
-   * read path), then peer_receipts (cold path; size matters
-   * operationally, not latency-wise).
-   *
-   * Failure in either sweep doesn't stop the other or the reschedule —
-   * a transient SQL error shouldn't cost us the alarm cadence.
+   * A failed sweep doesn't stop the reschedule — a transient SQL error
+   * shouldn't cost us the alarm cadence.
    */
   override async alarm(): Promise<void> {
     const now = Date.now();
     let noncesDeleted = 0;
-    let receiptsDeleted = 0;
-    let oldestRemainingReceiptMs: number | null = null;
     try {
       noncesDeleted = this.pruneSeenNonces(now - SEEN_NONCES_RETENTION_MS);
     } catch (e) {
@@ -277,23 +284,10 @@ export class TrustStore extends DurableObject<Env> {
         err: e,
       });
     }
-    try {
-      const r = this.pruneExpiredReceipts(now);
-      receiptsDeleted = r.deleted;
-      oldestRemainingReceiptMs = r.oldestRemainingMs;
-    } catch (e) {
-      logEvent("error", {
-        target: "trust_store", op: "alarm",
-        outcome: "receipts_prune_failed",
-        err: e,
-      });
-    }
     logEvent("info", {
       target: "trust_store", op: "alarm",
       outcome: "trust_store_alarm_swept",
       seen_nonces_deleted: noncesDeleted,
-      receipts_deleted: receiptsDeleted,
-      oldest_remaining_receipt_ms: oldestRemainingReceiptMs,
     });
     // Reschedule. If this fails, the alarm cadence stops — that's a
     // hard failure worth surfacing.
@@ -302,6 +296,7 @@ export class TrustStore extends DurableObject<Env> {
 
   private initSchema(): void {
     this.db.exec(SCHEMA);
+    retireReceiptTable(this.db);
 
     // ── cloister-c8b907 sub-bead 1 migration: bead_id column on
     //    peer_attestations. CREATE TABLE IF NOT EXISTS doesn't add
@@ -821,56 +816,6 @@ export class TrustStore extends DurableObject<Env> {
     return listReposWithMembershipHelper(this.db, digest);
   }
 
-  // ── Receipts (cloister-ae713f / RECEIPTS.md §2.2.2 + §2.3) ──────────────
-  //
-  // peer_receipts holds the receipt envelopes for both directions:
-  // receipts cloister observed as a CLIENT (direction='in') and receipts
-  // cloister emitted as the actor (direction='out'). The audit (V) path
-  // walks `actor_fp + epoch` to re-verify against the archived CA bundle
-  // entry below.
-
-  /** Idempotent UPSERT — re-observation of the same receipt is a no-op. */
-  upsertReceipt(row: PeerReceiptRow): void {
-    upsertPeerReceiptHelper(this.db, row);
-  }
-
-  /** Lookup a stored receipt — returns null if not found. */
-  getReceipt(
-    actorFp: string,
-    requestHash: string,
-    direction: "in" | "out",
-  ): PeerReceiptRow | null {
-    return findPeerReceiptHelper(this.db, actorFp, requestHash, direction);
-  }
-
-  /** List receipts for an actor+epoch (audit sweep). */
-  listReceiptsForActorEpoch(actorFp: string, epoch: number, limit = 100): PeerReceiptRow[] {
-    return listReceiptsForActorEpochHelper(this.db, actorFp, epoch, limit);
-  }
-
-  /**
-   * Prune `direction='out'` receipts whose epoch was retired more than
-   * `retentionMs` ago. Defaults to 7-year retention per
-   * RECEIPTS.md §2.3 (`DEFAULT_RECEIPT_RETENTION_MS`).
-   *
-   * Returns `{ deleted, oldestRemainingMs }`. Caller (alarm handler or
-   * op-level sweep) logs the result with `outcome=receipt_prune`.
-   * Active-epoch receipts (epoch in `actor_ca_bundle` with
-   * `status='active'`, or epoch absent from `actor_ca_bundle`) are
-   * NEVER pruned — they remain verifiable while the key is in
-   * rotation.
-   *
-   * Alarm wiring (hourly cadence + matching seen-nonces sweep) lands
-   * as a follow-up under the substrate-pattern bead that also covers
-   * `pruneSeenNonces`. Per cloister-c1691c Phase 1.
-   */
-  pruneExpiredReceipts(
-    nowMs: number,
-    retentionMs: number = DEFAULT_RECEIPT_RETENTION_MS,
-  ): { deleted: number; oldestRemainingMs: number | null } {
-    return pruneExpiredReceiptsHelper(this.db, nowMs, retentionMs);
-  }
-
   // ── Actor CA bundle archive (RECEIPTS.md §2.3 + §2.7) ───────────────────
   //
   // Each epoch's master signing key + cert + status (active/retired) +
@@ -921,4 +866,4 @@ export class TrustStore extends DurableObject<Env> {
 }
 
 export { AttestationIntegrityError };
-export type { PeerReceiptRow, ActorCaBundleEntry };
+export type { ActorCaBundleEntry };
