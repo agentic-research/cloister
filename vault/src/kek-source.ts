@@ -22,7 +22,9 @@
 // keystore-backed schemes are read by the key helper, ley-line-open's
 // leyline-sign-helper (ADR-0019), which cloister talks to over a service
 // binding (KEK_HELPER). The helper exposes `GET /resolve?url=<encoded spec>`,
-// which dispatches on the scheme. What each scheme reads is the helper's
+// which dispatches on the scheme, and the vault asks it with the caller token
+// bound as KEK_HELPER_TOKEN, and asks nothing without one (ADR-0019, amended
+// 2026-12-23). What each scheme reads is the helper's
 // (ley-line-open:rs/ll-open/sign/src/host/keystore.rs, at the revision
 // rs/crates/cas/Cargo.toml pins), and it reads no http(s):// URL, which a
 // helper of the operator's own answers. Adding a new scheme is a 2-line
@@ -69,6 +71,12 @@ export interface KekSourceEnv {
   /** What KEK_HELPER binds, when it binds anything. */
   readonly helper?: KekEndpoint;
   /**
+   * The caller token the vault sends KEK_HELPER, as bound, or undefined when
+   * none is (`kekHelperToken`, src/vault-store.ts). The helper authenticates
+   * a caller by it (ADR-0019, amended 2026-12-23).
+   */
+  readonly helperToken?: string;
+  /**
    * The URL of `path` (with its query) at KEK_HELPER. Its authority is the one
    * the vault's host dials the helper at, which workerd sends as the request's
    * `Host` (`addressed`, src/core-env.ts, ADR-0075 §18).
@@ -108,6 +116,41 @@ export const HELPER_SCHEMES = [
   "https://",
 ] as const;
 
+/**
+ * The scheme of `spec` the key helper reads, one of HELPER_SCHEMES, or null
+ * when the spec names none. The one reading of it: `buildKekSource` routes a
+ * spec by it, and `cloister cluster generate` reads a literal key source of
+ * the gateway's host by it (cli/lib/cluster/gateway-config.mjs).
+ */
+export function helperScheme(spec: string): (typeof HELPER_SCHEMES)[number] | null {
+  return HELPER_SCHEMES.find((prefix) => spec.startsWith(prefix)) ?? null;
+}
+
+/**
+ * Why `token` is no bearer token, or null when it is one: RFC 6750 §2.1's
+ * `b64token`, `1*( ALPHA / DIGIT / "-" / "." / "_" / "~" / "+" / "/" ) *"="`,
+ * as written. The helper trims whitespace around a token it is given and one
+ * it is sent, and `Headers` strips it from a value, so a token outside the
+ * grammar could reach the helper as another text than the one bound
+ * (ADR-0019, amended 2026-12-23). The reason never repeats the token.
+ */
+export function bearerTokenProblem(token: string): string | null {
+  if (token.length === 0) return "is empty";
+  let at = 0;
+  while (at < token.length && B64TOKEN_CHARS.has(token[at]!)) at += 1;
+  if (at === 0) return "does not begin with a letter, digit or one of - . _ ~ + /, as RFC 6750 §2.1's b64token does";
+  while (at < token.length && token[at] === "=") at += 1;
+  if (at < token.length) {
+    return `holds a character RFC 6750 §2.1's b64token does not, at offset ${at}: a token is letters, digits and - . _ ~ + /, then any number of =`;
+  }
+  return null;
+}
+
+/** The characters of RFC 6750 §2.1's b64token before its padding. */
+const B64TOKEN_CHARS: ReadonlySet<string> = new Set(
+  "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~+/",
+);
+
 /** Construct a `KekSource` for the given URL spec, bound to the given env. */
 export function buildKekSource(spec: string, env: KekSourceEnv): KekSource {
   if (!spec || typeof spec !== "string") {
@@ -134,7 +177,7 @@ export function buildKekSource(spec: string, env: KekSourceEnv): KekSource {
   // helper does the actual scheme-specific work (shells to `security`
   // / `secret-tool` / `op` / etc.) and returns the secret bytes over
   // HTTP.
-  if (HELPER_SCHEMES.some((prefix) => spec.startsWith(prefix))) {
+  if (helperScheme(spec) !== null) {
     return new HelperKekSource(env, spec);
   }
 
@@ -193,6 +236,22 @@ class HelperKekSource implements KekSource {
           "(start leyline-sign-helper and bind it as KEK_HELPER — see ADR-0019)",
       );
     }
+    // The vault asks the helper with its caller token, and asks nothing
+    // without one (ADR-0019, amended 2026-12-23).
+    const token = this.env.helperToken;
+    if (token === undefined || token.length === 0) {
+      throw new Error(
+        `kek-source: ${schemeOf(this.spec)} is read by the key helper, and KEK_HELPER_TOKEN binds no caller token, ` +
+          "so the vault asks the helper nothing. Declare KEK_HELPER_TOKEN on the gateway's host as a secret, and give " +
+          "the helper the same token (task helper:start) (ADR-0019, amended 2026-12-23)",
+      );
+    }
+    const problem = bearerTokenProblem(token);
+    if (problem !== null) {
+      throw new Error(
+        `kek-source: KEK_HELPER_TOKEN ${problem}, so the vault asks the key helper nothing (ADR-0019, amended 2026-12-23)`,
+      );
+    }
 
     // The helper exposes GET /resolve?url=<encoded spec>. It returns
     // the raw secret bytes in the response body on 200, or a JSON
@@ -213,7 +272,7 @@ class HelperKekSource implements KekSource {
     for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
       let res: Response;
       try {
-        res = await helper.fetch(new Request(url));
+        res = await helper.fetch(new Request(url, { headers: { authorization: `Bearer ${token}` } }));
       } catch (err) {
         lastErr = `fetch: ${err instanceof Error ? err.message : String(err)}`;
         if (attempt < ATTEMPTS - 1) {
@@ -234,7 +293,21 @@ class HelperKekSource implements KekSource {
         return key;
       }
 
-      // 4xx is permanent — don't retry.
+      // 4xx is permanent — don't retry. The helper answers 401 to a token
+      // none of its callers is given, and 403 to a URL its allow-list names
+      // no prefix of (ley-line-open:rs/ll-open/sign/src/host/server.rs).
+      if (res.status === 401) {
+        throw new Error(
+          "kek-source: KEK_HELPER refused the vault's caller token (401): the helper's LEYLINE_SIGN_CALLER_TOKENS " +
+            "gives no caller the token KEK_HELPER_TOKEN binds (ADR-0019, amended 2026-12-23)",
+        );
+      }
+      if (res.status === 403) {
+        throw new Error(
+          `kek-source: KEK_HELPER refused ${schemeOf(this.spec)} (403): the helper's LEYLINE_SIGN_RESOLVE_ALLOW names ` +
+            "no prefix of the vault's key source (threat model row 15.1)",
+        );
+      }
       if (res.status >= 400 && res.status < 500) {
         throw new Error(
           `kek-source: KEK_HELPER ${schemeOf(this.spec)} lookup returned ${res.status}`,

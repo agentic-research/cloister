@@ -298,7 +298,7 @@ const cloisterWorker :Workerd.Worker = (
     # with and of the one the image's code was built with. The gateway reads
     # all three when it starts.
     ( name = "CLOISTER_GATEWAY", json = embed "gateway.json" ),
-    ( name = "CLOISTER_TEMPLATE_RENDERED", text = "sha256:aca621e256aff1bb5c2b7b080ee2df84146a39787a9ce59ed89dcd8218dea41f" ),
+    ( name = "CLOISTER_TEMPLATE_RENDERED", text = "sha256:dd392f93710c23207ad485ed2bcbe8ca8b5f28eba462176bdfe3e410cd6ab032" ),
     ( name = "CLOISTER_TEMPLATE_BUILT", text = Code.templateDigest ),
     # The authority the host dials each binding at, which every placement
     # sets in the host's environment from the addresses it gives. The gateway
@@ -316,6 +316,14 @@ const cloisterWorker :Workerd.Worker = (
     # cloister-router's holdsCredential (Inv 2, Inv 16).
     ( name = "KEK_HELPER",
       service = "KEK_HELPER",
+    ),
+    # The caller token the vault sends KEK_HELPER (ADR-0019, amended
+    # 2026-12-23), which the helper authenticates the vault by. The vault
+    # asks the helper nothing without one. A secret of the gateway's host,
+    # which cluster.toml lists in its holdsCredential, taken from the
+    # environment as the configuration values below are (ADR-0090 §5).
+    ( name = "KEK_HELPER_TOKEN",
+      text = "",
     ),
 
     # The Cloudflare path's URL vars the gateway's code reads by name

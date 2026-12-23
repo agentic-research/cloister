@@ -565,7 +565,7 @@ graph TD
     BL -.->|HTTP| LLO[(LLO_MCP_URL)]
     BLN -.->|"loopback HTTP<br/>capnp ToolCall/Result"| CO[(COMPANION_URL)]
     BU -.->|"loopback HTTP<br/>X-Cloister-Transport: uds"| CO
-    VDO -.->|"KEK_HELPER fetch<br/>(URL spec → bytes)"| HLP
+    VDO -.->|"KEK_HELPER fetch<br/>Bearer KEK_HELPER_TOKEN<br/>(URL spec → bytes)"| HLP
     IDX --> REM
     IDX --> CAB
     M --> REM
@@ -723,7 +723,7 @@ what each is for, not every entry.
 | Upstream URLs | `ROSARY_MCP_URL`, `COMPANION_URL`, `SIGNET_URL`, which the code reads by name, and each backend's `urlBinding` (`LLO_MCP_URL`, `MACHE_MCP_URL`, `CANONICAL_HOURS_MCP_URL`), which only `wrangler.toml` declares | where a peer is reached on Cloudflare, which has no service binding to it. Under workerd its binding reaches it, and the config holds no URL (ADR-0075 §14) |
 | Trust anchors | `INTERLACE_ROOT_PUBKEY`, `INTERLACE_MASTER_PUBKEY`, `INTERLACE_DISCLOSURE_HMAC_KEY` | the lease gate's authority, cert-chain root, disclosure cursor signing |
 | Receipts | `RECEIPT_SIGNING_KEY`, `RECEIPT_EPOCH`, `RECEIPT_ACTOR_FP`, `INTERLACE_ACTOR_FP` | signed response receipts |
-| Vault | `VAULT_KEK_SOURCE`, `VAULT_KEK_TENANT_SCOPED` | where the key-encryption key comes from (a URL spec, ADR-0014) |
+| Vault | `VAULT_KEK_SOURCE`, `VAULT_KEK_TENANT_SCOPED`, `KEK_HELPER_TOKEN` | where the key-encryption key comes from (a URL spec, ADR-0014), and, under workerd, the caller token the vault sends the key helper (ADR-0019, amended 2026-12-23) |
 | Operator knobs | `CLOISTER_MODE`, `BEAD_STORAGE_BACKEND`, `ALLOWED_ORIGINS` | dev mode, bead storage path (ADR-0033), CORS allow-list |
 | Dev only | `DEV_CA_MASTER`, `DEV_CA_EPOCH`, `DEV_VAULT_SEED`, `DEV_ALLOWED_SUBS`, `DEV_PASSTHROUGH_SERVICES` | read only when `CLOISTER_MODE=dev`; `lint:no-dev-mode` rejects committed dev material |
 | The gateway's directory (workerd only) | `CLOISTER_GATEWAY`, `CLOISTER_TEMPLATE_RENDERED`, `CLOISTER_TEMPLATE_BUILT` | written by the render into `gateway/config.capnp`: the declaration, and the digests of the template the config was rendered from and the code was built from, compared at start (ADR-0090). On Cloudflare the entry imports the declaration |
@@ -734,7 +734,7 @@ new `[vars]` entries (ADR-0010).
 
 **Where a configuration value comes from under workerd.** The trust anchors,
 the receipt key, epoch and `RECEIPT_ACTOR_FP`, `INTERLACE_ACTOR_FP`,
-`VAULT_KEK_SOURCE` and `VAULT_KEK_TENANT_SCOPED`, and the settings
+`VAULT_KEK_SOURCE`, `VAULT_KEK_TENANT_SCOPED` and `KEK_HELPER_TOKEN`, and the settings
 `BEAD_STORAGE_BACKEND` and `ALLOWED_ORIGINS` are values of one deployment, so
 `config.capnp` takes each `fromEnvironment`. The
 render keeps that when the gateway's host (`cloister-router`) declares an env
@@ -765,7 +765,7 @@ are read by that binary, not by the Worker, so they are in neither
 
 | Env var                            | Required? | Used by                                              |
 | ---------------------------------- | --------- | ---------------------------------------------------- |
-| `LEYLINE_SIGN_CALLER_TOKENS`       | Yes (prod; `--require-auth` fail-stops if unset) | bearer-token → caller-name map (ADR-0019 + threat-model §15.2) |
+| `LEYLINE_SIGN_CALLER_TOKENS`       | Yes (prod; `--require-auth` fail-stops if unset) | bearer-token → caller-name map, written `<caller>=<token>[,...]` (ADR-0019 + threat-model §15.2). `task helper:start` sets it to `vault=$KEK_HELPER_TOKEN`, the token the vault sends, with `--require-auth` (ADR-0019, amended 2026-12-23) |
 | `LEYLINE_SIGN_RESOLVE_ALLOW`       | Optional (deny-all if unset) | `/resolve` URL-prefix allow-list (threat-model §15.1; startup-validated per `cloister-9bee1f`) |
 | `LEYLINE_SIGN_SIGN_ALLOW`          | Optional (overlay; deny-all if unset) | `/sign` URL-prefix allow-list overlay (ADR-0019 req 14) |
 | `LEYLINE_SIGN_OP_BIN`              | Optional (defaults to `op` on PATH) | subprocess path for 1Password CLI `op://` scheme (ADR-0019 §"Implementation pins" → "Subprocess hardening") |
@@ -1078,7 +1078,7 @@ what stops it. The last column says where the decision and its history are.
 | `GET /interlace/peers/{fp}` | Learning whether a peer exists, or how long its history is, from how the endpoint answers; forged history; replaying a page cursor for another peer | Not found, denied and bad cursor return byte-identical 404s in constant time. Cursors are HMAC-signed and bound to one peer. Lease-gated whenever the gate enforces (scope `disclosure:<fp>`, the fingerprint's `:` written `%3A`), and an auth failure is the same 404. The stream includes the cluster's public key so it can be verified offline. Reviewed 2026-05-12 | ADR-0007 §11, threat model §9 and §16 |
 | Vault `proxyRequest` / `putCredential` | One caller exhausts the vault in a tight loop; an oversized payload blocks the single-threaded object | A per-caller token bucket (`vault/src/rate-bucket.ts`): reads cost 1, writes 3, proxied requests 5; capacity 100, refill 10 per second. It is stored in SQL, so evicting the object does not refill an attacker's budget. Payload caps (`validateCredentialPayload`): a secret of at most 8 KiB, a username of at most 256 bytes, 64 allowed subjects, and no CR, LF or NUL, checked before anything is encrypted or written. Reviewed 2026-05-12 | `cloister-211b68` (rate limit), `cloister-21b5eb` (size caps) |
 | Vault 403 vs 404 | A caller learns which credential names exist from the status code | **Open.** Not reachable today, because only the router calls the vault; it becomes reachable with the first other bundle. The fix is to answer 404 for both, do the same work on both paths, and keep the real reason in logs only | threat model §16.1, `cloister-aa9376`, ADR-0021 |
-| Signing helper (`leyline-sign-helper`) | The master key leaks through a response; another local user calls it; a browser is tricked into calling it; an oversized body | A separate Rust process (LLO `rs/ll-open/sign/`). `POST /sign` returns a signature and key id, never key bytes. Per-caller bearer tokens. Only `Content-Type: application/json` is accepted, which a cross-site form cannot send. Bodies are capped at 64 KiB. `--require-auth` refuses to start without tokens. `/resolve` denies by default | ADR-0019, threat model §15 and §15.A; `cloister-7aaab1`, `cloister-7afedc`, `cloister-7b5b9d`, `cloister-7c2179`, `cloister-7c737a`, `cloister-7cd202` (first review), `cloister-9bd96c` (second review) |
+| Signing helper (`leyline-sign-helper`) | The master key leaks through a response; another local user calls it; a browser is tricked into calling it; an oversized body | A separate Rust process (LLO `rs/ll-open/sign/`). `POST /sign` returns a signature and key id, never key bytes. Per-caller bearer tokens: the vault sends its own, `KEK_HELPER_TOKEN`, and asks nothing without it, and `task helper:start` runs the helper with that token alone. Only `Content-Type: application/json` is accepted, which a cross-site form cannot send. Bodies are capped at 64 KiB. `--require-auth` refuses to start without tokens. `/resolve` denies by default | ADR-0019 (amended 2026-12-23), threat model §15 and §15.A, row V.5; `cloister-7aaab1`, `cloister-7afedc`, `cloister-7b5b9d`, `cloister-7c2179`, `cloister-7c737a`, `cloister-7cd202` (first review), `cloister-9bd96c` (second review) |
 | BeadStore SQL | Injection | Parameterized queries throughout | |
 | TrustStore SQL | Injection; a replayed request; a forked history | Parameterized queries, one object so writes are atomic. A seen-nonce table rejects a replayed request. The attestation chain rejects a fork | `cloister-c5c846` (replay), `cloister-bdcbe7` (chain integrity) |
 | Upstream calls (notme, LLO, rosary) | A request makes cloister call an address the attacker chose | The upstream is never taken from a request. `NOTME` is a service binding; `LLO_MCP_URL` and `ROSARY_MCP_URL` are deployment config | |

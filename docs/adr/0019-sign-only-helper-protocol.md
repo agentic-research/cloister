@@ -10,8 +10,115 @@ relates_to:
   - 0013-slice-grant-enforcement.md
   - 0014-pluggable-kek-source.md
   - 0018-notme-co-location.md
+  - 0090-the-gateway-runs-what-its-cluster-directory-declares.md
 supersedes_framing: []
 ---
+
+## Amendment 2026-12-23 — the vault sends the helper a caller token, and asks it for nothing without one
+
+**The vault asked the helper for its key with no caller token, so it could
+read its key only from a helper that authenticates no caller.**
+
+- The helper authenticates a caller by a bearer token: when
+  `LEYLINE_SIGN_CALLER_TOKENS` maps tokens to callers, it answers a request
+  that carries none of them with 401, and under `--require-auth` it refuses
+  to start without them (`ley-line-open:rs/ll-open/sign/src/host/auth.rs`,
+  `ley-line-open:rs/ll-open/sign/src/bin/helper.rs`). The vault sent
+  `GET /resolve` with no `Authorization` header (`HelperKekSource`,
+  `vault/src/kek-source.ts`), so it could read its key only from a helper
+  that ran with no tokens. That helper answers `/resolve`, for each URL its
+  allow-list names, to any client that reaches its loopback port, which no
+  operating system scopes to a user (threat model row 15.2).
+- `task helper:start`, the one way this repository runs the helper, ran it
+  with no tokens, and the guide said to, since the vault sent none.
+
+### Decision
+
+- **The vault sends a caller token.** Every `GET /resolve` the vault sends
+  carries `Authorization: Bearer <token>`, as RFC 6750 §2.1 writes it and as
+  the helper reads it (`authenticate`, `auth.rs`). The token is the text
+  bound as `KEK_HELPER_TOKEN`, which the vault's Durable Object reads
+  (`kekHelperToken`, `src/vault-store.ts`) and gives its key source beside
+  the helper (`KekSourceEnv.helperToken`).
+- **No token, no request.** The vault sends the helper nothing when no token
+  is bound: a key source of a helper scheme, with `KEK_HELPER_TOKEN` unset or
+  empty, is refused before any request, by a refusal that names the binding
+  and says how to set it, and names no spec. So the vault reads no key from a
+  helper that authenticates no caller by leaving its token out, and a
+  deployment that uses the helper names a token, which the helper is given
+  too.
+- **The token is read by its grammar.** A token is RFC 6750's `b64token`,
+  `1*( ALPHA / DIGIT / "-" / "." / "_" / "~" / "+" / "/" ) *"="`, as
+  written, and one outside it is refused before any request, its value not
+  repeated (`bearerTokenProblem`, `vault/src/kek-source.ts`). The helper
+  trims whitespace around a token it is given and one it is sent, and
+  `Headers` strips it from a value, so a token written with a line end would
+  reach the helper as another text than the one bound. `openssl rand -hex 32`
+  writes one, and so does base64.
+- **What the helper's refusal means.** A 401 from the helper is refused as
+  the helper refusing the vault's token, a 403 as its allow-list not naming
+  the key source, and each names the binding or variable to look at, not the
+  spec or the token.
+- **Where the token comes from.** Under workerd, `KEK_HELPER_TOKEN` is a
+  configuration value of the gateway's host, taken `fromEnvironment`
+  (ADR-0090 §5): the host declares it as a secret, which the placement sets,
+  and lists it in `holdsCredential`, which lint Inv 2 requires of a host that
+  declares it, so Inv 2 keeps it off every other bundle's Worker. The render
+  refuses the row declared as a literal, which would write the token into
+  `cluster.toml` and what is rendered from it, and refuses a host that
+  declares a literal key source of a helper scheme and no token
+  (`cli/lib/cluster/gateway-config.mjs`), reading the scheme as the vault
+  does (`helperScheme`, `vault/src/kek-source.ts`). On Cloudflare no helper
+  is bound, so no token is: `lint:binding-parity` declares the asymmetry
+  beside `KEK_HELPER`'s.
+- **Why a binding of the environment.** A new credential reaches its bundle
+  through the vault, not as an environment binding (ADR-0010). This one is
+  the vault's own: it reaches the key the vault opens every credential with,
+  so the vault cannot hold it, as it cannot hold its key, which an `env://`
+  source reads from the environment too (ADR-0014).
+- **This repository runs the helper with tokens.** `task helper:start`
+  refuses to start without `KEK_HELPER_TOKEN` in its environment, gives the
+  helper `LEYLINE_SIGN_CALLER_TOKENS=vault=<token>` in its environment and
+  runs it with `--require-auth`, so the helper answers a request without the
+  vault's token with 401. `task serve:local` gives workerd the host's
+  secret from its shell, as it gives every secret of the host's.
+- **What stays the helper's.** The helper's `/resolve` allow-list names URLs,
+  not callers (`LEYLINE_SIGN_RESOLVE_ALLOW`), so every caller it
+  authenticates may resolve the vault's key, a caller given a token for
+  `POST /sign` included. It listens on loopback TCP, where it cannot learn a
+  peer's user, so a token is the only thing it knows a caller by: row 15.2's
+  option (a), a unix socket and the peer's credentials, would add that. Both
+  are ley-line-open's to change, and cloister asks for them.
+
+### What holds it
+
+- `vault/src/__tests__/kek-source.test.ts`: each request to the helper
+  carries the token as `Bearer`; a helper scheme with no token, an empty one
+  or one outside `b64token` is refused before any request, and the refusal
+  repeats neither the token nor the spec; a 401 and a 403 are each refused as
+  what they mean.
+- The worker tests' pool (`vitest.config.ts`): its `KEK_HELPER` answers
+  `/resolve` only to the token it binds as `KEK_HELPER_TOKEN`, made when the
+  config loads, and 401 to any other, so every worker test that opens the
+  vault reads its key with the token.
+- `test/vault-store.test.ts`: the vault's Durable Object, against that
+  pool helper, pins no key source when it has no token or one the helper
+  refuses, and refuses the call with the message above; `kekHelperToken`
+  reads the binding as written, and an empty or absent one as none.
+- `cli/test/cluster/gateway-config.test.mjs`: the render takes the token
+  from the environment when the host declares it as a secret, binds the
+  empty text when the host declares none, refuses it declared as a literal,
+  and refuses a literal key source of each helper scheme with no token.
+- `dev/test/helper-start.test.mjs`: Task's dry run of `task helper:start`
+  refuses, before the build, a token that is unset, empty or one the vault
+  would refuse, repeating none; with a token it builds the helper, then runs
+  it with `--require-auth` and that token as its one caller's, and prints no
+  token.
+- `lint:binding-parity`, `lint:trust-env-locality` and lint Inv 2 hold the
+  binding: declared on the workerd path with its asymmetry, read only in
+  `src/vault-store.ts`, and on the gateway's host's Worker alone, which lists
+  it in `holdsCredential` when the host declares it
+  (`lint/test/bundle-isolation.test.mjs`).
 
 > **Amendment (2026-07-22) — the crate moved to LLO; path references below are historical.**
 >

@@ -34,6 +34,7 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const OWNED = [
   { name: "VAULT_KEK_SOURCE",         allow: ["src/vault-store.ts"] },
   { name: "VAULT_KEK_TENANT_SCOPED",  allow: ["src/vault-store.ts"] },
+  { name: "KEK_HELPER_TOKEN",         allow: ["src/vault-store.ts"] },
   { name: "DEV_VAULT_SEED",           allow: ["src/vault-store.ts"] },
   { name: "RECEIPT_SIGNING_KEY",      allow: ["src/routes/receipt-emitter.ts"] },
   { name: "RECEIPT_ACTOR_FP",         allow: ["src/routes/receipt-emitter.ts"] },

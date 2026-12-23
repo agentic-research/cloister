@@ -43,6 +43,7 @@ import { BINDING_PROTOCOLS, gatewayValueRows } from "./hosts.mjs";
 import { bindingNameProblem } from "./worker-connections.mjs";
 import { BINDINGS_MARKER, SERVICES_MARKER, configConnections, emitConnectionBindings, inputBindings } from "./workerd-bindings.mjs";
 import { capnpString } from "./workerd-no-network.mjs";
+import { helperScheme } from "../../../vault/src/kek-source.ts";
 
 /** The line inside the `modules` list of the Worker the build writes (ADR-0017). */
 export const BUILT_MODULES_MARKER = "# @cloister:built-modules";
@@ -416,6 +417,30 @@ export function keySourceVariable(host) {
   return name;
 }
 
+/**
+ * The binding the vault reads the caller token it sends the key helper from
+ * (`kekHelperToken`, src/vault-store.ts; ADR-0019, amended 2026-12-23).
+ * config.capnp takes it from the environment, and the gateway's host
+ * declares it as a secret.
+ */
+export const HELPER_TOKEN_BINDING = "KEK_HELPER_TOKEN";
+
+/**
+ * The scheme of the key helper's that a literal key source of the gateway's
+ * host names, read as the vault reads it: the spec trimmed (`kekSourceSpec`,
+ * src/vault-store.ts), and its scheme by `helperScheme`
+ * (vault/src/kek-source.ts). Null when the host declares no key source, a
+ * secret one, or one the helper does not read.
+ *
+ * @param {object | null} host the gateway's host (`gatewayHost`)
+ * @returns {string | null}
+ */
+export function keySourceHelperScheme(host) {
+  const row = gatewayValueRows(host).find((r) => r?.name === KEY_SOURCE_BINDING);
+  if (row === undefined || envSource(row) !== "value" || typeof row.value !== "string") return null;
+  return helperScheme(row.value.trim());
+}
+
 /** The indentation of the line `offset` is on. */
 function indentAt(src, offset) {
   const start = lineStart(src, offset);
@@ -466,8 +491,12 @@ function headerEnd(src, kind) {
  * template, a connection, an input, or the render itself); for a key source
  * whose variable the vault refuses, that the config binds as something else,
  * that the host does not declare, or declares as a literal, which would write
- * the key into cluster.toml; for an `httpProxy` route, whose URL var a
- * workerd config cannot hold (§5); for a port its socket cannot serve; and
+ * the key into cluster.toml; for the caller token the vault sends the key
+ * helper declared as a literal, which would write it into cluster.toml, and
+ * for a literal key source the helper reads with no token declared, which
+ * the vault would refuse (ADR-0019, amended 2026-12-23); for an `httpProxy`
+ * route, whose URL var a workerd config cannot hold (§5); for a port its
+ * socket cannot serve; and
  * for a connection the bindings cannot carry (emitConnectionBindings).
  *
  * @param {string} template config.capnp's text
@@ -603,6 +632,27 @@ export function renderGatewayConfig(template, cluster, declaration) {
           `rendered from it. Declare the row as a secret, which the placement sets from its store (ADR-0014, amendment of 2026-05-12; ADR-0074 §4)`,
       );
     }
+  }
+
+  // ADR-0019, amended 2026-12-23: the vault asks the key helper with the
+  // caller token KEK_HELPER_TOKEN binds, a secret of the host's, and asks it
+  // nothing without one.
+  const tokenRow = rows.find((r) => r.name === HELPER_TOKEN_BINDING);
+  if (tokenRow !== undefined && envSource(tokenRow) !== "secret") {
+    throw new Error(
+      `bundle "${host.name}" declares ${HELPER_TOKEN_BINDING}, the caller token the vault sends the key helper, as a literal, ` +
+        `so the token would be written in cluster.toml and in what is rendered from it. Declare the row as a secret, which ` +
+        `the placement sets from its store (ADR-0019, amended 2026-12-23; ADR-0074 §4)`,
+    );
+  }
+  const keyScheme = keySourceHelperScheme(host);
+  if (keyScheme !== null && tokenRow === undefined) {
+    throw new Error(
+      `bundle "${host.name}" declares ${KEY_SOURCE_BINDING} as a key the helper resolves (${keyScheme}), and declares no env ` +
+        `row ${HELPER_TOKEN_BINDING}, so the vault would refuse it: it asks the helper nothing without a caller token. Declare ` +
+        `the row as a secret, \`name = "${HELPER_TOKEN_BINDING}"\` with \`secret\` naming the secret that holds the token, ` +
+        `and give the helper the same token (ADR-0019, amended 2026-12-23)`,
+    );
   }
 
   // §5: a configuration value is the host's, and only a declared one is read.

@@ -1,6 +1,6 @@
 ---
 title: "Threat model — Interlace lease + attestation surface"
-status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22 and four times 2026-12-23 — see callouts below)
+status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22 and five times 2026-12-23 — see callouts below)
 scope: cloister-bd7770 (lease middleware, shipped), cloister-9d49eb (cert chain verifier, shipped), cloister-bd5241 (TS wrapper, shipped), cloister-bdcbe7 (peer_attestations, shipped), cloister-bdef0c (disclosure endpoint, shipped), cloister-c80953 (confinement/v1 §7 identity-digest verify — the runner recomputes the enforced manifest's BLAKE3 digest and fail-closes against the cert-committed value before Sandbox::apply; shipped)
 related_adrs:
   - 0007-interlace-substrate.md
@@ -14,6 +14,23 @@ audit_log: _agent_log/theoretical-foundations-analyst_2026-05-09_agent_log.md (g
 > from outside in. The honest disposition of each invariant — covered, gap,
 > or known-weak — is recorded in §11 *Test contract*. Do not skip §11; that
 > is where the tests-vs-claims accounting lives.
+
+## Status update 2026-12-23 — the vault's caller token to the key helper
+
+The vault sends the key helper a caller token, and asks it nothing without
+one (ADR-0019, amended 2026-12-23). In §11 a row is added. In §15 three rows
+change in place: each said OPEN after §15.A had verified it closed, and each
+now says what holds. §2's paragraph on the helper changes with them.
+The tests named for 15.1 to 15.3 are ley-line-open's: cloister's gate
+builds the helper's crate at the pinned revision (`rs:sign:host`) and runs
+none of them.
+
+| Row | Change | Test |
+|---|---|---|
+| V.5 | **Added**: the vault asks the key helper only with its caller token, a bearer token as RFC 6750 writes one | `vault/src/__tests__/kek-source.test.ts`, `test/vault-store.test.ts`, `cli/test/cluster/gateway-config.test.mjs`, `dev/test/helper-start.test.mjs`, `lint/test/bundle-isolation.test.mjs` |
+| 15.1 | **Changed**: `/resolve` answers only what its allow-list names, and the list is the helper's, not a caller's | `ley-line-open:rs/ll-open/sign/tests/host_adversarial.rs` (`resolve_must_reject_signing_key_urls`) |
+| 15.2 | **Changed**: the helper authenticates a caller by its token, and the vault sends its own; the listener still carries no peer UID | `ley-line-open:rs/ll-open/sign/tests/host_adversarial.rs` (`sign_must_require_authentication`); V.5's |
+| 15.3 | **Changed**: the limiter is the authenticated caller's, so it is one caller's only when the helper runs with tokens | `ley-line-open:rs/ll-open/sign/tests/host_adversarial.rs` (`rate_limit_must_be_per_caller`) |
 
 ## Status update 2026-12-23 — the vault's key
 
@@ -156,8 +173,10 @@ all defeat the model. None are addressed here.
 access to UID:port on the host is in the trust base. Mitigations:
 loopback-only bind; `POST /sign` returns signatures only, and
 `GET /resolve` returns key bytes only for the URLs its allow-list names
-(the vault reads its key there, and sends no caller token, so the helper
-it reads from runs without them: row 15.2); rate-limit default 1000
+(row 15.1); each request names its caller by a bearer token, and
+`--require-auth` makes the helper refuse to start without them (row 15.2;
+the vault reads its key there, with the token `KEK_HELPER_TOKEN` binds,
+and asks the helper nothing without one: row V.5); rate-limit default 1000
 sigs/sec; per-call keystore re-read with parsed-key cache invalidated
 by byte-hash mismatch (automatic rotation propagation); `/healthz` does not expose per-entry presence
 (no oracle); constant-time error shape for 404/500 (`not_found` and
@@ -722,6 +741,7 @@ under the current bead (cloister-bd32b1) or a derivative bead.
 | V.2 | The vault's key is the bytes its source gives, as given | integrity: a key other than the one the source holds (before ADR-0014's amendment of 2026-12-23, the vault read the helper's answer as UTF-8 text, which writes U+FFFD for each sequence UTF-8 does not read, and trimmed its line ends, so keys that differ only there could derive one key) | `KekSource.resolve` returns bytes (`vault/src/kek-source.ts`): an `env://` text's UTF-8, and the helper's answer as it was sent, decoded and trimmed nowhere. `deriveKEK` takes them as they are (`vault/src/crypto.ts`), so a key that is UTF-8 derives the key it did. | `vault/src/__tests__/kek-source.test.ts` ("gives the bytes the helper sends, a trailing line end included", "gives bytes that are not UTF-8 as the helper sends them, whatever its Content-Type"); `vault/src/__tests__/encryption.test.ts` ("a key given as text derives the key the vault derived when it took text", which opens a credential Node sealed, and "bytes that are not UTF-8 derive a key of their own, which their text's bytes do not"). |
 | V.3 | The vault takes a key only when it unseals every credential the vault holds | integrity and availability: the pin is the spec's (`cloister-fbc6eb`), so a key changed under the same spec sealed new credentials beside the ones sealed under the key before, and the vault failed calls to those one at a time with the wire's 502 | Each derivation unwraps each stored data key under the derived key (`#heldKey`, `src/vault-store.ts`; `unseals`, `vault/src/crypto.ts`): AES-GCM's tag is the check, as a LUKS header's key digest is. A key that unseals fewer than all is refused, with a log of the counts (`derive_kek`, `key_does_not_unseal`): it seals and opens nothing, the refusal names neither spec nor key, and it is not kept. A vault that holds no credential takes the key its source gives. | `test/vault-store.test.ts` ("a key that does not unseal what it holds": a write and a call refused, nothing sealed, the counts logged; no refusal kept; a key that unseals every credential taken); `vault/src/__tests__/encryption.test.ts` (`unseals`). |
 | V.4 | The vault pins the source of a key it takes, and of no other | integrity and availability: the vault pinned the spec it first derived a key from before it read the spec or the key, so a first call with no spec, a mistyped one or a source it could not read pinned that spec and locked out the spec set right, and a pin cleared to change the source was written by the next source given, whether or not the vault took its key | `#holdKeySource` (`src/vault-store.ts`) refuses a source other than the pinned one before its key is read, and pins the source once the vault takes its key, after V.3's check. The spec and `VAULT_KEK_TENANT_SCOPED` are each pinned under their own key, so a part whose pin was cleared is pinned again and the other kept. | `test/vault-store.test.ts` ("pins no source it reads no key from", for no spec and for a spec whose variable is unset; "pins no source whose key it refuses", a pin cleared and another source given; "pins a part of its source whose pin was cleared again"). |
+| V.5 | The vault asks the key helper only with its caller token, a bearer token as RFC 6750 writes one | confidentiality: before ADR-0019's amendment of 2026-12-23 the vault sent the helper no `Authorization` header, so it could read its key only from a helper run with no tokens, which names every caller one and answers each (row 15.2) | `HelperKekSource.resolve` (`vault/src/kek-source.ts`) sends `Authorization: Bearer <token>`, the text `KEK_HELPER_TOKEN` binds as written (`kekHelperToken`, `src/vault-store.ts`), on every attempt, and with no token, the empty one, or one that is no RFC 6750 §2.1 `b64token` (`bearerTokenProblem`) refuses before it sends anything, repeating neither the token nor the spec. The helper's 401 is read as a token it was not given and its 403 as a URL its allow-list does not name, and neither is asked again. `cloister cluster generate` refuses the token declared as a literal, and a literal key source the helper reads with no token declared (`cli/lib/cluster/gateway-config.mjs`). The gateway's host lists the token in `holdsCredential` when it declares it, which lint Inv 2 requires, so no other bundle's Worker binds it. `task helper:start` runs the helper with that token alone and `--require-auth`, and refuses before it builds when the token is unset or one the vault would refuse. The token travels on loopback TCP in the clear, as the key does (row 15.2) | `vault/src/__tests__/kek-source.test.ts` ("the caller token the vault sends KEK_HELPER": the header on every attempt; nothing sent with no token or one outside the grammar, which no refusal repeats; 401 and 403 read once each; every helper scheme asks for it, and `env://` for none); `test/vault-store.test.ts` ("pins no source it reads no key from", for no caller token and a token the helper refuses, against the pool's helper, which answers its token alone; `kekHelperToken`); `cli/test/cluster/gateway-config.test.mjs` (the token bound from the environment, the literal refused, every helper scheme with no token refused); `dev/test/helper-start.test.mjs` (Task's dry run: both refusals before the build, the command with `--require-auth`, no token printed); `lint/test/bundle-isolation.test.mjs` (Inv 2: a host that declares the token and does not list it refused, and another bundle's Worker that binds it refused). |
 
 ### W. Credential injection (ADR-0082)
 
@@ -1563,7 +1583,7 @@ and the closing playbook.
 |---|---|
 | **Adversary capability** | Any local TCP caller on the helper's loopback port. |
 | **Invariant** (ADR-0019 normative req. 13) | Signing-key consumers MUST use `POST /sign`. Signing-key bytes MUST NOT leave the helper. |
-| **Status** | **OPEN** — the helper carries over the `kek-helper.mjs` `/resolve` endpoint with no path / scheme allow-list. `curl http://127.0.0.1:8786/resolve?url=keychain://com.cloister/master-sk` returns the raw 32-byte master signing seed. |
+| **Status** | **CLOSED** helper-side (§15.A, `cloister-7aaab1`), with NEW-2's caveat. `/resolve` answers 403 to a URL that no prefix in `LEYLINE_SIGN_RESOLVE_ALLOW` begins, and with the variable unset the list names none; the helper refuses to start with an entry that names a signing key (`validate_resolve_allow_prefixes`, `ley-line-open:rs/ll-open/sign/src/bin/helper.rs`). A prefix is matched as text, so an entry that names a parent reaches every item beneath it (NEW-2). The list is the helper's, not a caller's: every caller the helper authenticates may resolve what it names (row 15.2). Original status (preserved for audit trail): "**OPEN** — the helper carries over the `kek-helper.mjs` `/resolve` endpoint with no path / scheme allow-list. `curl http://127.0.0.1:8786/resolve?url=keychain://com.cloister/master-sk` returns the raw 32-byte master signing seed." |
 | **Detection** | None today. Helper logs URL scheme only, not URL remainder. |
 | **Recovery** | Master rotation. Blast radius cluster-wide (master_sk forges every lease). |
 | **Closing playbook** | Delete `/resolve` outright, OR allow-list to non-signing-key URLs via a deploy-time `--allow-resolve=<scheme:keystore-prefix>` list, OR partition the keystore namespace such that `/resolve` cannot address the signing-key namespace. Test pinned at `rs/crates/sign/tests/host_adversarial.rs::resolve_must_reject_signing_key_urls`. |
@@ -1575,7 +1595,7 @@ and the closing playbook.
 |---|---|
 | **Adversary capability** | Any local UID; any container co-tenant in host netns; any malicious page the operator visits (via simple-POST CSRF — see 15.5). |
 | **Invariant** (ADR-0019 §"Implementation pins" + helper module comment) | Cross-UID access blocked by OS process scoping when the helper runs as the user. |
-| **Status** | **OPEN** — claim is false on Linux and macOS. Loopback TCP has no UID scoping. The helper's own `ratelimit.rs:13-23` comment asserts the protection; the implementation provides none. |
+| **Status** | **CLOSED** for a caller that holds no token (§15.A: cycle-1 code, cycle-2 deploy). When `LEYLINE_SIGN_CALLER_TOKENS` gives tokens, the helper answers a request to `/sign` or `/resolve` that bears none of them with 401, comparing in constant time, and `--require-auth` refuses to start with none (`ley-line-open:rs/ll-open/sign/src/host/auth.rs`, `server.rs`). The vault sends its own, the token `KEK_HELPER_TOKEN` binds, and asks nothing without it; `task helper:start` runs the helper with that token alone and `--require-auth` (ADR-0019, amended 2026-12-23; row V.5). Before that amendment the vault sent none, so it could read its key only from a helper run with no tokens, which authenticates no one. The listener is still loopback TCP, which carries no peer UID: the token is the one check of who asks, and closing-playbook option (a) is the helper's to offer. Original status (preserved for audit trail): "**OPEN** — claim is false on Linux and macOS. Loopback TCP has no UID scoping. The helper's own `ratelimit.rs:13-23` comment asserts the protection; the implementation provides none." |
 | **Detection** | None. |
 | **Recovery** | Master rotation. |
 | **Closing playbook** | One of: (a) UDS + peer-credential check (`SO_PEERCRED` on Linux, `getpeereid()` on macOS); (b) bearer-token auth where router and helper share a deploy-time secret; (c) mTLS. (a) is strongest; (b) is cheapest; (c) is over-engineered for same-host transport. Test pinned at `rs/crates/sign/tests/host_adversarial.rs::sign_must_require_authentication`. |
@@ -1587,7 +1607,7 @@ and the closing playbook.
 |---|---|
 | **Adversary capability** | Any caller reaching `/sign` (see 15.2). |
 | **Invariant** (ADR-0019 normative req. 10) | Rate-limit is per source UID. |
-| **Status** | **OPEN** — implementation keys the limiter HashMap on `current_uid()` of the helper's own process, not the caller. One global bucket. A single hostile caller saturates it and DoSes legitimate signing for everyone. |
+| **Status** | **CLOSED** (§15.A, `cloister-7b5b9d`). `/sign` and `/resolve` check the limiter under the caller `authenticate` names (`ley-line-open:rs/ll-open/sign/src/host/server.rs`). A helper run with no tokens names every caller `ANONYMOUS_CALLER`, so its requests share one bucket: the limit is a caller's own only when the helper runs with tokens, as `task helper:start` runs it (row 15.2). Original status (preserved for audit trail): "**OPEN** — implementation keys the limiter HashMap on `current_uid()` of the helper's own process, not the caller. One global bucket. A single hostile caller saturates it and DoSes legitimate signing for everyone." |
 | **Detection** | Structured emit fires on rate-limit reject, but doesn't disambiguate caller identity (because there isn't one). |
 | **Recovery** | None during the attack — wait for the bucket to refill. |
 | **Closing playbook** | Add per-caller identity (lands with 15.2's auth fix) AND key the limiter on that identity. Test pinned at `rs/crates/sign/tests/host_adversarial.rs::rate_limit_must_be_per_caller`. |
@@ -1670,8 +1690,10 @@ cycle doesn't re-discover them as "open":
 
 ### Status
 
-PR #1 (`cloister-99165e-leyline-sign-helper`) is held pending fixes for
-rows 15.1, 15.2, 15.3 (P1) at minimum. Row 15.6's fix is one line and
+At this cycle, PR #1 (`cloister-99165e-leyline-sign-helper`) was held
+pending fixes for rows 15.1, 15.2, 15.3 (P1) at minimum. §15.A records
+the second cycle, which verified them closed, and each row's Status says
+what holds now. Row 15.6's fix is one line and
 trivially bundled. Row 15.5's fix is one line and trivially bundled.
 Row 15.4 and Row 15.7 are acceptable as immediate follow-ups (not
 merge-blocking) once the helper's `/sign` surface is locked down.

@@ -932,13 +932,21 @@ answers it only for what its allow-list names. Three things hold today:
   case. It reads the entry, not what the entry would match, so name the
   vault's item whole: `keychain://com.cloister/` would let `/resolve`
   return every item under it, a signing key's included.
-- **The vault sends no caller token.** When `LEYLINE_SIGN_CALLER_TOKENS`
-  is set, the helper answers a request without one with 401, and
-  `--require-auth` refuses to start without them. So the vault can use the
-  helper only when it runs with no tokens, and then any process on the
-  machine can ask it for the key on its allow-list
-  ([threat model](docs/security/threat-model.md) row 15.2). How the vault
-  would authenticate to the helper is not decided.
+- **The vault asks the helper with a caller token, and asks nothing
+  without one.** It sends `Authorization: Bearer <token>`, the token bound
+  as `KEK_HELPER_TOKEN`, a secret of the gateway's host. `task helper:start`
+  gives the helper the same token as its one caller, `vault`
+  (`LEYLINE_SIGN_CALLER_TOKENS=vault=<token>`), with `--require-auth`, so
+  the helper answers a request without it with 401 and refuses to start
+  with no token at all. Both read the shell's `KEK_HELPER_TOKEN`. A token
+  is letters, digits and `- . _ ~ + /`, then any number of `=`, as RFC 6750
+  §2.1 writes one; `openssl rand -hex 32` makes one. The vault refuses
+  one outside that grammar before it sends anything, and so does
+  `task helper:start` before it builds
+  ([ADR-0019](docs/adr/0019-sign-only-helper-protocol.md), amended
+  2026-12-23). The token is the helper's one check of who asks: it listens
+  on loopback TCP, which carries no peer user
+  ([threat model](docs/security/threat-model.md) rows 15.2 and V.5).
 
 No supervisor unit ships: `task helper:start` runs the helper in the
 foreground, and the launchd and systemd units ADR-0019 asks for are in
@@ -952,11 +960,14 @@ security add-generic-password \
   -a cloister -s com.cloister/kek \
   -w "$(openssl rand -hex 32)"
 
-# 2. Start the helper (a separate process: workerd is a sandboxed V8
+# 2. Make the caller token the vault sends the helper. The helper and
+#    the gateway each read it from this variable (above).
+export KEK_HELPER_TOKEN="$(openssl rand -hex 32)"
+
+# 3. Start the helper (a separate process: workerd is a sandboxed V8
 #    isolate with no child_process), allowing /resolve that item alone.
-#    It runs with no caller tokens, since the vault sends none (above).
 export LEYLINE_SIGN_RESOLVE_ALLOW="keychain://com.cloister/kek"
-task helper:start    # binds 127.0.0.1:8786
+task helper:start    # binds 127.0.0.1:8786, answering KEK_HELPER_TOKEN alone
 ```
 
 Then declare the key source on the gateway's host in `cluster.toml`,
@@ -967,9 +978,14 @@ row to the last `[[bundles]]` table above it):
 [[bundles.external.env]]
 name = "VAULT_KEK_SOURCE"
 value = "keychain://com.cloister/kek"
+
+[[bundles.external.env]]
+name = "KEK_HELPER_TOKEN"
+secret = "KEK_HELPER_TOKEN"
 ```
 
-and, in another shell, render the config and serve it:
+and, in another shell with the same `KEK_HELPER_TOKEN` exported, render the
+config and serve it:
 
 ```sh
 task cluster:toml
@@ -978,7 +994,14 @@ task build:local serve:local
 
 The spec is written as a literal because it names the item, not the key.
 `export VAULT_KEK_SOURCE` would not reach the gateway: `task serve:local`
-gives workerd the rows its host declares (ADR-0090 §5).
+gives workerd the rows its host declares (ADR-0090 §5). The token is a
+secret: `task serve:local` reads it from the variable its secret names,
+`KEK_HELPER_TOKEN`, the one `task helper:start` read, and
+`cloister cluster generate` refuses the row written as a literal, and a
+literal key source the helper reads with no token row. The gateway's host
+lists `KEK_HELPER_TOKEN` in its `holdsCredential`, as this repository's
+clusters do: lint Inv 2 refuses a host that declares the row and does not
+list it, and keeps it off every other bundle's Worker.
 
 The helper's default `host` build reads `keychain://`, `secret-tool://`,
 `keyring://` and `file://`. A build with `host-extras` adds `op://` and
@@ -997,11 +1020,15 @@ machine):
 ```sh
 NAME="cloister-kek-test-$(date +%s)"
 KEK_HEX="$(openssl rand -hex 32)"
+export KEK_HELPER_TOKEN="$(openssl rand -hex 32)"
 security add-generic-password -a cloister -s "$NAME" -w "$KEK_HEX"
+task rs:sign:helper    # build first, so the wait below is for the helper's start alone
 LEYLINE_SIGN_RESOLVE_ALLOW="keychain://$NAME" task helper:start > /tmp/leyline-sign-helper.log 2>&1 &
-sleep 1
-RESOLVED="$(curl -s "http://127.0.0.1:8786/resolve?url=keychain://$NAME")"
-[ "$RESOLVED" = "$KEK_HEX" ] && echo "OK: round-trip $RESOLVED" || echo "FAIL"
+for _ in 1 2 3 4 5 6 7 8 9 10; do curl -fs http://127.0.0.1:8786/healthz > /dev/null && break; sleep 1; done
+# The token goes in a header curl reads from its input, not its arguments,
+# which other processes on the machine can read.
+RESOLVED="$(printf 'Authorization: Bearer %s\n' "$KEK_HELPER_TOKEN" | curl -s -H @- "http://127.0.0.1:8786/resolve?url=keychain://$NAME")"
+[ "$RESOLVED" = "$KEK_HEX" ] && echo "OK: round-trip" || echo "FAIL"
 kill %1 2>/dev/null
 security delete-generic-password -a cloister -s "$NAME"
 ```
@@ -1009,10 +1036,13 @@ security delete-generic-password -a cloister -s "$NAME"
 The check was run on macOS on 2026-05-11 (cloister-268a01) against the JS
 sidecar and on 2026-05-13 (cloister-2a0faa) against the Rust helper.
 `/resolve` has refused what its allow-list does not name since
-`cloister-7aaab1`, so the check now sets `LEYLINE_SIGN_RESOLVE_ALLOW`; no
-run of it since that line was added is recorded here. If you see `FAIL`,
-check `/tmp/leyline-sign-helper.log`: usually the helper didn't bind (port
-in use), or the item is not on its allow-list.
+`cloister-7aaab1`, and `task helper:start` has run the helper with the
+vault's caller token since ADR-0019's amendment of 2026-12-23, so the check
+now sets `LEYLINE_SIGN_RESOLVE_ALLOW` and sends the token; no run of it
+since those lines were added is recorded here. If you see `FAIL`, check
+`/tmp/leyline-sign-helper.log`: usually the helper didn't bind (port in
+use), the item is not on its allow-list (403), or the token is not the one
+the helper was given (401).
 
 For OCI / Cloudflare deployments where "Keychain" isn't a thing,
 use `env://NAME` — the keychain backends are explicitly for bare-metal

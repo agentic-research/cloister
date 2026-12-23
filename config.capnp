@@ -297,6 +297,14 @@ const cloisterWorker :Workerd.Worker = (
     ( name = "KEK_HELPER",
       service = "KEK_HELPER",
     ),
+    # The caller token the vault sends KEK_HELPER (ADR-0019, amended
+    # 2026-12-23), which the helper authenticates the vault by. The vault
+    # asks the helper nothing without one. A secret of the gateway's host,
+    # which cluster.toml lists in its holdsCredential, taken from the
+    # environment as the configuration values below are (ADR-0090 §5).
+    ( name = "KEK_HELPER_TOKEN",
+      fromEnvironment = "KEK_HELPER_TOKEN",
+    ),
 
     # The Cloudflare path's URL vars the gateway's code reads by name
     # (wrangler.toml's [vars]), declared here empty so each is declared on
