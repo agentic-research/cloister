@@ -396,7 +396,7 @@ So a backend returns MCP's `CallToolResult` (`ToolBackend.invoke`,
 - **The bead-create orchestrator reads rsry's result the same way**
   (`createBeadViaRsry`). An `isError` from `rsry_bead_create` stops the
   handoff before any attestation is written, with rsry's own text, bounded
-  (`boundedUpstreamText`). The bead row is rsry's `structuredContent` when it
+  (`boundedQuote`). The bead row is rsry's `structuredContent` when it
   sends one, else the JSON of its one text block; anything else is refused.
 
 What a tool declares in `tools/list` (its `title`, `annotations`,
@@ -418,8 +418,8 @@ backend that calls an upstream uses it:
 - **A refusing body is read to a bound** (`upstreamBodyText`): at most
   `MAX_UPSTREAM_BYTES`, then the rest of its stream is cancelled. It is read
   by the Encoding standard's UTF-8 decode, which fetch's `text()` is defined
-  by, and cut by code point to `MAX_UPSTREAM_TEXT`, with the mark
-  `boundedUpstreamText` writes, the bound a tool's own failure text already
+  by, and cut by code point to `MAX_QUOTED_TEXT`, with the mark
+  `boundedQuote` writes, the bound a tool's own failure text already
   has. However the bytes before the byte bound are written, they decode to
   more code points than that (UTF-8 writes one in four bytes at the most, the
   decode drops a byte order mark, and a character the bound cuts in two is
@@ -589,3 +589,90 @@ function that reads an upstream's answer (`definitionProblems`,
 `src/backends.ts`): a result to its method's response and to the members its
 definition names, and an error to JSON-RPC's error response and to the
 definition MCP gives its code.
+
+## Amendment 2026-12-23 — the edge reads each message by its client's revision
+
+The edge read a message by casting it to a JSON-RPC request and taking the
+members it used. A body that was not an object, or whose `jsonrpc`,
+`method`, `params` or `id` was of another type, reached the lease gate and
+dispatch, and a method's params were read only where the method used them:
+`tools/list` with no `params` was answered as one with them, and
+`tools/call` named its tool by whatever `params.name` held. A sessionless
+request's `_meta` was read for its revision alone.
+
+Each message is now read as its client's revision defines it, before the
+lease gate (`readSessionlessMessage`, `readLegacyMessage`,
+`src/routes/mcp.ts`):
+
+- **The sessionless revision is read by MCP's 2026-07-28 schema**, in the
+  order it can be answered:
+  1. The revision the header names. One the edge does not serve is refused
+     with `UnsupportedProtocolVersionError`, as before, and nothing more is
+     read. The answer carries the message's id only when it is a
+     `RequestId`, a string or an integer (`readableId`).
+  2. The envelope. A message with an `id` member is read by MCP's
+     `JSONRPCRequest`, one without by its `JSONRPCNotification` (JSON-RPC
+     2.0 §4: a notification is a request with no `id`). One the envelope
+     refuses is no message MCP defines: `InvalidRequestError`, HTTP 400,
+     with no id, as an answer to a request whose id cannot be read has none
+     (§5, and `answerId` above).
+  3. The headers. `Mcp-Method` and `Mcp-Name` are held to the body as
+     before, and a request whose `_meta` names a revision other than the
+     header's, which MCP's `RequestMetaObject` says MUST match it, is
+     refused with `HeaderMismatchError`.
+  4. The message MCP defines for the method: the member of `ClientRequest`
+     or `ClientNotification` whose `method` it is (`clientMessageDefinition`,
+     `src/backends.ts`). One that refuses the message is answered with
+     `InvalidParamsError`: a request with its id and HTTP 200, as any answer
+     to it, a notification with no id and HTTP 400, as Streamable HTTP has a
+     server refuse a notification it cannot accept. A method MCP defines no
+     message for is read by the envelope alone, and dispatch answers it.
+
+  Each member defines `id`, `jsonrpc` and `method` as its envelope does,
+  and nothing beside `params`, so what a member refuses in a message its
+  envelope holds is the message's params. Invalid params is JSON-RPC's code
+  for that, and MCP's Python SDK answers a request that fails its type's
+  validation with it too. `test/backends.test.ts` holds the schema to the
+  premise, so a revision whose members differ from their envelope elsewhere
+  fails there.
+- **What is read before the gate depends on the message and the schema
+  alone.** Every method MCP defines is read by its definition, whether the
+  gateway serves it or not, and a message its definition holds reaches the
+  gate, as one whose method MCP does not define does. So an answer before
+  the gate says nothing of which methods the gateway serves, as the gate's
+  own refusal says nothing (threat model §13.5).
+- **A refusal names one problem** (`definitionRefusal`): the first, by its
+  path in the message, and how many more there are. A path holds the
+  message's keys, and a problem's line can be many times longer than what
+  it is about, so a refusal that named each could be many times longer than
+  the message. The line is bounded as an upstream's text is, and only the
+  first is formatted. The bound and its function are renamed
+  `MAX_QUOTED_TEXT` and `boundedQuote`, from `MAX_UPSTREAM_TEXT` and
+  `boundedUpstreamText`, since a client's text goes through them too. An
+  upstream's result that MCP does not define is refused the same way.
+- **The legacy revision is read by JSON-RPC 2.0.** The 2025-11-25 schema is
+  not vendored, so a message with no revision header is read by JSON-RPC
+  2.0's §4 (`jsonRpcProblem`): an object whose `jsonrpc` is `"2.0"`, whose
+  `method` is text, whose `params`, if present, is an object or an array,
+  and whose `id`, if present, is text, a number or null. One that is not is
+  refused with `-32600`, JSON-RPC's null id and HTTP 400. `tools/call` reads
+  its params on both revisions (`callTool`): a tool named by no text, and
+  arguments that are not an object, are invalid params.
+- **The proxy writes the `_meta` MCP's `RequestMetaObject` defines.** On the
+  sessionless revision it wrote `clientInfo` and `clientCapabilities`, which
+  the object does not name, and left out
+  `io.modelcontextprotocol/clientCapabilities`, which it requires. It writes
+  `io.modelcontextprotocol/protocolVersion`, `…/clientCapabilities` and
+  `…/clientInfo`. The capabilities are an empty object: on this revision a
+  server asks its client for input inside a result (`InputRequiredResult`),
+  which the proxy does not answer yet, and an empty object declares no
+  optional capability. It sends no `notifications/roots/list_changed` on
+  this revision, which defines no such notification. The legacy handshake is
+  unchanged.
+
+`test/contracts.test.ts` holds each refusal to MCP's definition of it, the
+legacy reading to JSON-RPC 2.0, and, under an enforcing gate, the answers to
+a method the gateway serves and to one it does not to each other.
+`test/manifest/mcp-proxy-dynamic.test.ts` and the compliance fixture
+(`test/spec/fixture-mcp-server.ts`) read each message the proxy sends by the
+schema, as the edge reads one.

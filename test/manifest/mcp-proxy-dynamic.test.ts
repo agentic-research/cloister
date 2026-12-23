@@ -19,6 +19,8 @@ import { McpProxyToolBackend } from "../../src/manifest/backends/mcp-proxy.ts";
 import { instantiate } from "../../src/manifest/runtime.ts";
 import type { Env } from "../../src/types.ts";
 import type { Gateway, HttpForwardBackend } from "../../src/manifest/types.ts";
+import { clientMessageDefinition, definitionRefusal } from "../../src/backends.ts";
+import mcpSchema from "../../src/generated/mcp/protocol.2026-07-28.json";
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
@@ -488,6 +490,9 @@ describe("manifest runtime: dynamicTools validation", () => {
 
 describe("McpProxyToolBackend — protocolMode: 'next' (sessionless)", () => {
   it("sends MCP-Protocol-Version header on every request and inline _meta", async () => {
+    // Each request is one MCP's 2026-07-28 schema defines, `_meta` included,
+    // and its `_meta` names no member MCP's RequestMetaObject does not: the
+    // object is open, so a key written wrong would pass the schema unread.
     const recorded: Array<{ method: string; headers: Record<string, string>; body: { params?: { _meta?: Record<string, unknown> } } }> = [];
     const fetcher: typeof fetch = async (_input, init) => {
       const headers: Record<string, string> = {};
@@ -514,16 +519,25 @@ describe("McpProxyToolBackend — protocolMode: 'next' (sessionless)", () => {
     };
     const b = new McpProxyToolBackend(spec, "mache_", fetcher);
     await b.refreshTools(envWith("http://stub/mcp"));
+    await b.invoke("mache_get_overview", { repo: "x" }, envWith("http://stub/mcp"));
+    expect(recorded.map((call) => call.method)).toEqual(["server/discover", "tools/list", "tools/call"]);
 
-    // Every outbound request carries MCP-Protocol-Version + _meta.
+    const metaMembers = Object.keys(mcpSchema.$defs.RequestMetaObject.properties);
+    const refusal = (body: unknown, method: string): string | undefined => {
+      const definition = clientMessageDefinition("ClientRequest", method);
+      return definition === undefined ? `MCP defines no request for ${method}` : definitionRefusal(definition, body, "message");
+    };
     for (const call of recorded) {
-      expect(call.headers["mcp-protocol-version"]).toBeDefined();
+      expect(call.headers["mcp-protocol-version"]).toBe("2026-07-28");
       expect(call.headers["mcp-session-id"]).toBeUndefined();
-      const meta = call.body.params?._meta;
-      expect(meta).toBeDefined();
-      expect(meta?.["io.modelcontextprotocol/protocolVersion"]).toBe("2026-07-28");
-      expect(meta?.clientInfo).toBeDefined();
-      expect(meta?.clientCapabilities).toBeDefined();
+      expect(refusal(call.body, call.method), call.method).toBeUndefined();
+      const meta = call.body.params?._meta ?? {};
+      expect(Object.keys(meta).filter((member) => !metaMembers.includes(member)), call.method).toEqual([]);
+      expect(meta["io.modelcontextprotocol/protocolVersion"]).toBe("2026-07-28");
+      expect(meta["io.modelcontextprotocol/clientInfo"]).toEqual({ name: "cloister", version: "0.1.0" });
+      // The proxy answers no input request on this revision, so it declares
+      // no optional capability.
+      expect(meta["io.modelcontextprotocol/clientCapabilities"]).toEqual({});
     }
   });
 

@@ -75,7 +75,7 @@ import { addressed } from "../core-env.ts";
 import {
   INTERNAL_ERROR,
   JsonRpcInvocationError,
-  boundedUpstreamText,
+  boundedQuote,
   isTextBlock,
   textOf,
   upstreamToolCall,
@@ -488,7 +488,7 @@ export async function createBeadViaRsry(
   if (result.isError === true) {
     throw new JsonRpcInvocationError(
       INTERNAL_ERROR,
-      `bead_create: rsry_bead_create failed: ${boundedUpstreamText(textOf(result)) || "it wrote no text"}`,
+      `bead_create: rsry_bead_create failed: ${boundedQuote(textOf(result)) || "it wrote no text"}`,
     );
   }
   let parsed: { id?: string; title?: string; state?: BeadState };
