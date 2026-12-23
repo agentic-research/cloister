@@ -400,7 +400,10 @@ export class McpEdgeRoute implements EdgeRoute {
           nonce: lease.nonce,
         });
         if (ctx !== null) {
-          return await attachReceipt(baseResponse, {
+          // attachReceipt reads the body it signs, and signing can fail after
+          // that read (a delegated signer can refuse the commitment). So it
+          // reads a copy, and the answer written below when it fails is whole.
+          return await attachReceipt(baseResponse.clone(), {
             ...ctx,
             origins: this.originsForRequest(text, env),
           });
