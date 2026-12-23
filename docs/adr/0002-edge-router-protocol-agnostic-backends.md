@@ -121,7 +121,8 @@ of service bindings is preserved end-to-end.
 - `ToolBackend.handles` uses prefix matching (amended 2026-12-22: a backend whose tools are
   declared handles those alone). Two backends claiming the same prefix is a
   silent first-wins bug. The router enforces this with a startup check (duplicate tool name
-  in `tools/list` aggregation = throw).
+  in `tools/list` aggregation = throw). Amended 2026-12-23, below: no two backends can list
+  one name, which the manifest check holds.
 
 **Out of scope for this ADR:**
 
@@ -271,6 +272,29 @@ the Router to the three arguments, the third to that one function, and the
 work a route hands it to the request's own `waitUntil`;
 `test/contracts.test.ts` holds the edge's 202 to come before the upstreams
 are told, each under `waitUntil`.
+
+## Amendment — 2026-12-23, one backend per tool name (cloister-ca2582)
+
+**`handles` names the tools a backend lists, and no two backends can list one
+name.** The Consequences had two backends that claim the same prefix be a
+silent first-wins bug, held by a startup check of duplicate names in
+`tools/list`. The check compares the tools each backend lists when the edge
+is built, and an `mcpProxy` backend lists its upstream's tools only once it
+has asked for them, so it compared none of them; the manifest check compared
+prefixes for equality, so prefixes that nest passed it. An `mcpProxy` backend
+claimed by its prefix or its `claims` (the amendment of 2026-12-22, above),
+and a backend that claims also handled each claimed name without its
+`stripPrefix`, a name another backend may list. The edge sends a call to the
+first backend whose `handles` answers yes, so two that both did were decided
+by the order of the declaration.
+
+An `mcpProxy` backend now handles the names it declares and the names it
+lists for its upstream's tools, each computed from the declaration alone
+(ADR-0006, amended 2026-12-23). The manifest check takes the names each
+backend of a route can list, whatever its kind, and refuses two backends
+whose names meet (`src/manifest/check.ts`). So at most one backend handles a
+name, and the edge's first match is its only match. The startup check stays,
+over the tools the backends declare.
 
 ## See also
 

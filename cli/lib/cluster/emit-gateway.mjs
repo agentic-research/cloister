@@ -312,10 +312,12 @@ function withGeneratedBackends(value, rows, warn) {
 
 /**
  * One generated row as an mcpProxy backend. Its tools are listed from the
- * upstream's `tools/list` at request time (`dynamicTools`), and `claims`
- * keeps the names the row owns (cloister-8ede3f). `stripPrefix` is the
- * group's advertised prefix, removed before a name is matched against
- * `claims`, which holds the upstream's bare names (cloister-2d987e).
+ * upstream's `tools/list` at request time (`dynamicTools`): the ones `claims`
+ * names, by their upstream names (cloister-8ede3f), each under `stripPrefix`
+ * followed by its upstream name. `stripPrefix` is the group's advertised
+ * prefix when its upstream names are bare, and is removed again from a
+ * call's name before it is sent (cloister-2d987e; ADR-0006, amended
+ * 2026-12-23).
  */
 function backendFromRow(row, name) {
   return {

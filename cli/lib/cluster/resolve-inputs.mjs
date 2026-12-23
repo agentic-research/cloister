@@ -1362,23 +1362,22 @@ function ociLockfileRow(oci) {
  * `advertisedPrefix` + `upstreamNames` (cloister-2d987e, Bug 3 of the
  * mache resolver migration).
  *
- * `McpProxyToolBackend.handles()` (src/manifest/backends/mcp-proxy.ts)
- * checks the EXTERNAL/advertised tool name against `claims`, which holds
- * the BARE `upstreamNames` verbatim. `tools()` advertises each upstream
- * name as `advertisedPrefix + upstreamName` UNLESS the upstream name
- * already starts with the prefix (the "don't-double-prefix" rule, per
- * wire/meta-groups.md). So:
+ * A backend lists each tool its `claims` names under its `stripPrefix`
+ * followed by the upstream's name, and sends a call of that name upstream
+ * with `stripPrefix` removed (`ProxyToolNames`, src/manifest/spec.ts;
+ * ADR-0006, amended 2026-12-23). The gateway's check refuses a claim the
+ * backend would list outside its prefix. A group is listed under its
+ * `advertisedPrefix`, as wire/meta-groups.md has it, with no name prefixed
+ * twice. So:
  *
  *   - already-prefixed upstreamNames (llo's shape: advertisedPrefix
- *     "lsp_", upstreamNames ["lsp_hover", ...]) — the advertised name
- *     equals the bare upstream name; claims already match; no stripping
- *     needed. stripPrefix stays "".
+ *     "lsp_", upstreamNames ["lsp_hover", ...]) — each is listed and sent
+ *     as it is. stripPrefix stays "".
  *   - bare upstreamNames under a non-empty advertisedPrefix (mache's
  *     shape: advertisedPrefix "mache_", upstreamNames ["find_callers",
- *     ...]) — the advertised name is "mache_find_callers" but claims
- *     only holds "find_callers". handles()'s claims check needs
- *     stripPrefix = advertisedPrefix so it can un-prefix the incoming
- *     call before matching against claims.
+ *     ...]) — stripPrefix = advertisedPrefix, so "find_callers" is
+ *     listed as "mache_find_callers" and a call of that is sent back as
+ *     "find_callers".
  *
  * A group whose upstreamNames MIX both shapes (some already start with
  * advertisedPrefix, some don't) can't be given one correct stripPrefix —
@@ -1408,9 +1407,8 @@ export function deriveStripPrefix(group) {
     );
   }
 
-  // All-bare → strip the advertised prefix before matching claims.
-  // All-already-prefixed → advertised name already equals the claim;
-  // nothing to strip.
+  // All-bare → list each under the advertised prefix, and remove it from
+  // a call's name. All-already-prefixed → each is listed and sent as it is.
   return bareCount > 0 ? prefix : "";
 }
 

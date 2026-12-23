@@ -7,7 +7,7 @@
  */
 
 import type { McpTool } from "../types.ts";
-import type { Backend, McpToolSpec } from "./types.ts";
+import type { Backend, HttpForwardBackend, McpToolSpec } from "./types.ts";
 
 export function toolFromSpec(spec: McpToolSpec): McpTool {
   let inputSchema: McpTool["inputSchema"];
@@ -75,4 +75,94 @@ export class DeclaredTools {
   handles(toolName: string): boolean {
     return this.names.has(toolName);
   }
+}
+
+/**
+ * How an `mcpProxy` backend names the tools its upstream lists, and which
+ * calls are its own (ADR-0006, amended 2026-12-23).
+ *
+ * A call is sent upstream with the backend's `stripPrefix` removed, so a tool
+ * the upstream lists as `u` is listed as `stripPrefix + u`: the name a call of
+ * it is sent back by, and one no other tool of the upstream is listed under.
+ * The tools the backend lists are the ones it claims: those its `claims` names,
+ * or, with none, each whose name it lists starts with its prefix, as every
+ * name a backend lists does (`src/manifest/check.ts`).
+ *
+ * A call is the backend's when it names a tool the backend declares, or one it
+ * lists when its upstream lists it, whether or not the upstream has yet: a
+ * call can reach a gateway that has not asked the upstream for its tools, and
+ * the upstream answers a name it does not serve.
+ */
+export class ProxyToolNames {
+  private readonly prefix: string;
+  private readonly strip: string;
+  private readonly claimed: ReadonlySet<string>;
+  private readonly declared: ReadonlySet<string>;
+  private readonly dynamic: boolean;
+
+  constructor(handlesPrefix: string, spec: HttpForwardBackend) {
+    this.prefix   = handlesPrefix;
+    this.strip    = spec.stripPrefix ?? "";
+    this.claimed  = new Set(spec.claims ?? []);
+    this.declared = new Set(spec.tools.map(t => t.name));
+    this.dynamic  = spec.dynamicTools === true;
+  }
+
+  /** Whether the backend lists the tool its upstream lists as `upstreamName`. */
+  claims(upstreamName: string): boolean {
+    if (this.claimed.size > 0) return this.claimed.has(upstreamName);
+    return this.listed(upstreamName).startsWith(this.prefix);
+  }
+
+  /** The name the backend lists the tool its upstream lists as `upstreamName` under. */
+  listed(upstreamName: string): string {
+    return this.strip + upstreamName;
+  }
+
+  /** The name a call of `name` is sent upstream by: `name`, its `stripPrefix` removed. */
+  upstreamName(name: string): string {
+    return name.startsWith(this.strip) ? name.slice(this.strip.length) : name;
+  }
+
+  /** Whether a call of `name` is the backend's. */
+  handles(name: string): boolean {
+    if (this.declared.has(name)) return true;
+    return this.dynamic && name.startsWith(this.strip) && this.claims(this.upstreamName(name));
+  }
+
+  /**
+   * The names the backend can list: those it declares, those its claims are
+   * listed under, and, with no claims, every name under both its prefix and
+   * its `stripPrefix`, which is every name under the longer of the two when
+   * one begins the other, and no name when neither does.
+   */
+  listable(): ListableNames {
+    if (!this.dynamic) return { names: this.declared };
+    if (this.claimed.size > 0) {
+      return { names: new Set([...this.declared, ...[...this.claimed].map(c => this.listed(c))]) };
+    }
+    if (this.strip.startsWith(this.prefix)) return { names: this.declared, under: this.strip };
+    if (this.prefix.startsWith(this.strip)) return { names: this.declared, under: this.prefix };
+    return { names: this.declared };
+  }
+}
+
+/**
+ * The names a backend can list, whatever its upstream lists (ADR-0006, amended
+ * 2026-12-23): each of `names`, and every name under `under`, when there is
+ * one. The declaration's check refuses two backends whose names meet, so a
+ * name is one backend's: `tools/list` lists one tool under it, and a call of
+ * it reaches that tool.
+ */
+export interface ListableNames {
+  readonly names: ReadonlySet<string>;
+  readonly under?: string;
+}
+
+/** The names `backend` can list, whatever its kind. */
+export function listableNames(backend: Backend): ListableNames {
+  if ("mcpProxy" in backend.kind) {
+    return new ProxyToolNames(backend.handlesPrefix, backend.kind.mcpProxy).listable();
+  }
+  return { names: new Set(backendTools(backend).map(t => t.name)) };
 }

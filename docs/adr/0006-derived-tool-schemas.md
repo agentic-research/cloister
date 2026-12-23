@@ -55,7 +55,8 @@ Semantics:
   is the catalog. Asserted evidence — drift is the consumer's problem.
 - **`dynamicTools = true`.** On the first `tools/list` request the backend
   POSTs `tools/list` to `urlBinding`'s URL. Each returned tool is advertised
-  as `${handlesPrefix}${upstream_name}`. Result is cached with a 60-second
+  as `${handlesPrefix}${upstream_name}` (amended 2026-12-23, below: as
+  `${stripPrefix}${upstream_name}`). Result is cached with a 60-second
   TTL; concurrent first-fetches share one inflight Promise.
 - **`stripPrefix`.** Applied to tool names before forwarding `tools/call`.
   For mache: advertised `mache_get_overview` → wire `get_overview`. For LLO
@@ -114,7 +115,9 @@ ships and a `signed-by-cloister` token can wrap the cached manifest.
   backends; with `dynamicTools = true` we cannot validate at build time
   because the catalog is unknown. Runtime aggregation in `McpEdgeRoute`
   must detect collision and prefer the first-registered backend (matching
-  current ordering semantics).
+  current ordering semantics). Amended 2026-12-23, below: the check refuses
+  two backends that can list one name, from what each declares, so no
+  listing collides.
 
 ## What this enables
 
@@ -261,3 +264,66 @@ On the 2025-11-25 revision `tools/list` writes each tool's name, description
 MCP's schema for that revision is not vendored, so nothing here holds a listing
 to it. The sessionless revision writes each tool whole, and the edge's tests
 hold its listing to the vendored `ListToolsResult`.
+
+## Amendment 2026-12-23 — a tool is listed under the name a call of it is sent back by (cloister-ca2582)
+
+The Decision had a derived tool listed as `${handlesPrefix}${upstream_name}`,
+and `stripPrefix` removed from a call's name before it is forwarded. Three
+rules each computed part of a name: the listing added the prefix unless the
+upstream's name already began with it, `handles` matched the prefix or, with
+`claims`, a claimed name with `stripPrefix` or without it, and the forward
+removed `stripPrefix`. They agree where `stripPrefix` is the prefix and the
+upstream's names are bare, or where both are empty, and nowhere else. A
+backend that claims `a_tool` under the prefix `probe_`, with no
+`stripPrefix`, listed `probe_a_tool` and routed only a call of `a_tool`,
+which it never listed. A backend that claims handled each claimed name bare,
+a name another backend may list: mache's `callgraph` group claims
+`find_callers` under `mache_`, and LLO's `query` group lists its own
+`find_callers` as it is, so a call of it went to whichever backend the
+declaration names first. A backend whose `dynamicTools` is false lists the
+tools it declares and handled every name under its prefix. And the
+declaration's check compared prefixes for equality, so two backends whose
+prefixes nest (`mache_` and `mache_lsp_`) both handled the names under the
+longer one, and the edge's listing kept the first backend's tool of a name
+both listed.
+
+One rule now names each tool (`ProxyToolNames`, `src/manifest/spec.ts`):
+
+- A backend lists an upstream tool under its `stripPrefix` followed by the
+  upstream's name, and sends a call of that name upstream with `stripPrefix`
+  removed. So a tool is listed under the name a call of it is sent back by,
+  whatever the upstream's names: an upstream that lists `mache_x` and `x`
+  behind `stripPrefix = "mache_"` has them listed as `mache_mache_x` and
+  `mache_x`.
+- It lists the upstream tools its `claims` names or, with none, each whose
+  listed name starts with its prefix. A backend whose `dynamicTools` is
+  false lists and serves the tools it declares, as the other four kinds do
+  (ADR-0002, amended 2026-12-22).
+- `handles` is computed from the declaration alone: a name the backend
+  declares, or one it lists when its upstream lists the tool. A call can
+  come before the backend has asked its upstream for its tools, so the
+  answer does not depend on a listing.
+
+The declaration's check holds the names (`src/manifest/check.ts`). It refuses
+a claim the backend would list outside its prefix, an empty claim, claims on
+a backend whose `dynamicTools` is false, and a backend with no claims whose
+prefix and `stripPrefix` leave it no name to list, since neither starts with
+the other. It then takes the names each backend of a route can list
+(`listableNames`): its declared names, and each claim with `stripPrefix`
+added or, with no claims, every name under the longer of its prefix and
+`stripPrefix`. It refuses two backends whose names meet, naming both and a
+name they share, whatever their prefixes. So at most one backend handles any
+name, the order of the declaration decides nothing, and a call reaches the
+backend that lists its tool (`McpEdgeRoute`, `src/routes/mcp.ts`), whose
+listing has no name to drop. The rows the resolver writes hold to the rule:
+`deriveStripPrefix` (`cli/lib/cluster/resolve-inputs.mjs`) makes
+`stripPrefix` the prefix when a group's upstream names are bare, and leaves
+it empty when they carry it.
+
+`test/manifest/mcp-proxy-dynamic.test.ts` holds each listed name to the name
+its call is sent by: for an upstream that lists a name with the prefix and
+without it, for claims, for a backend that lists the tools it declares, and
+for nested prefixes. `test/contracts.test.ts` calls `find_callers` and
+`mache_find_callers` through the edge with the `callgraph`-shaped backend
+named first, and each reaches the upstream that lists it.
+`test/manifest/runtime.test.ts` holds each refusal.

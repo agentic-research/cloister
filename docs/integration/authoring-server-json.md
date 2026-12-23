@@ -107,7 +107,10 @@ Three rules worth internalizing:
    starts with `advertisedPrefix`, cloister advertises them verbatim
    rather than re-prefixing. So `advertisedPrefix: "rsry_bead_"` over
    `["rsry_bead_create", ...]` advertises `rsry_bead_create`, not
-   `rsry_bead_rsry_bead_create`.
+   `rsry_bead_rsry_bead_create`. If none does, cloister advertises each
+   with the prefix added, and removes it again from a call's name before
+   the call reaches your server. A group whose names mix the two is
+   refused when cloister resolves it.
 
 ---
 

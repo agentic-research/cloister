@@ -1193,11 +1193,11 @@ struct Backend {
   # Human-friendly id, must be unique within the McpRouteSpec.
   name          @0 :Text;
 
-  # Tool-name prefix: every tool the backend declares starts with it. Two
-  # backends sharing one is a build error, unless each claims its tools by
-  # name (`claims`). An mcpProxy backend passes a call under it to its
-  # upstream (ADR-0006); a backend whose tools are all declared handles those
-  # alone (ADR-0002, amended 2026-12-22).
+  # Tool-name prefix: every tool the backend declares starts with it, and so
+  # does every name an mcpProxy backend lists for its upstream's tools
+  # (ADR-0006, amended 2026-12-23). Two backends that can list one name are
+  # a build error, whatever their prefixes; a backend whose tools are all
+  # declared handles those alone (ADR-0002, amended 2026-12-22).
   handlesPrefix @1 :Text;
 
   kind :union {
@@ -1240,10 +1240,12 @@ struct HttpForwardBackend {
   tools      @1 :List(McpTool);
 
   # When true, cloister fetches `tools/list` from the upstream at request
-  # time and caches with a TTL.
+  # time and caches with a TTL. Each upstream tool the backend claims is
+  # listed as `${stripPrefix}${upstream_name}` (ADR-0006, amended 2026-12-23).
   dynamicTools @2 :Bool;
 
-  # Prefix to remove from tool names before forwarding `tools/call`.
+  # Prefix to remove from tool names before forwarding `tools/call`, and so
+  # the prefix each upstream tool is listed with.
   stripPrefix @3 :Text;
 
   # When true, cloister speaks MCP Streamable HTTP per spec (initialize +
@@ -1267,9 +1269,9 @@ struct HttpForwardBackend {
   # `fetch(env[urlBinding] + path)`.
   serviceBinding @6 :Text;
 
-  # Explicit list of upstream tool names this backend handles. When
-  # non-empty, filters the derived catalog to just these names + advertises
-  # them verbatim (no prefix-add).
+  # Explicit list of the upstream tools this backend lists, by the names the
+  # upstream lists them under. When non-empty, the backend lists just these,
+  # each with its stripPrefix added (ADR-0006, amended 2026-12-23).
   claims @7 :List(Text);
 
   # Which revision of MCP the gateway speaks to the upstream (ADR-0015
@@ -1693,7 +1695,9 @@ struct GeneratedBackend {
   input           @1 :Text;
   # Advertised tool-name prefix this backend handles.
   handlesPrefix   @2 :Text;
-  # Prefix stripped before matching against `claims` (cloister-2d987e).
+  # Removed from a call's tool name before it is sent upstream, and so added
+  # to each upstream name the backend lists (cloister-2d987e; ADR-0006,
+  # amended 2026-12-23).
   stripPrefix     @3 :Text;
   # Env binding carrying the upstream MCP URL.
   urlBinding      @4 :Text;
@@ -1703,7 +1707,7 @@ struct GeneratedBackend {
   dynamicTools    @6 :Bool = true;
   # Whether the upstream requires a session id on each call.
   requiresSession @7 :Bool;
-  # Bare upstream tool names this backend claims.
+  # The upstream tool names this backend claims, as the upstream lists them.
   claims          @8 :List(Text);
   # The backend the row is (ADR-0051 §3). An input whose connection is a
   # unix socket writes udsForward, with the socket; every other input's row

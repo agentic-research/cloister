@@ -2,9 +2,12 @@
  * MCP tool backends — inner dispatch layer for the MCP edge route.
  *
  * A ToolBackend self-advertises a list of MCP tools via `tools()` and answers
- * `handles(name)` for the names it claims (typically a name-prefix check). The
- * MCP edge aggregates `tools()` for `tools/list` and dispatches `tools/call`
- * to the first backend whose `handles` returns true.
+ * `handles(name)` for the names it lists: those it declares, and those an
+ * `mcpProxy` backend lists when its upstream lists them
+ * (`src/manifest/spec.ts`). The MCP edge aggregates `tools()` for
+ * `tools/list` and dispatches `tools/call` to the backend whose `handles`
+ * returns true; the declaration's check refuses two backends that can list
+ * one name (ADR-0006, amended 2026-12-23).
  *
  * Backends receive `env` only at `invoke` time — they never capture env at
  * construction. This preserves the unforgeable-reference property of workerd

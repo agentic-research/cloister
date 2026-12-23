@@ -341,11 +341,14 @@ returns the *union* of every backend's `tools()`: each tool whole on the
 sessionless revision, and its name, description and input schema on
 2025-11-25 ([ADR-0006](adr/0006-derived-tool-schemas.md), amended
 2026-12-23). For `tools/call` it finds
-the first backend whose `handles(name)` returns true and delegates
+the backend whose `handles(name)` returns true and delegates
 `invoke(name, args, env)`.
 
-The route throws at construction if two backends advertise the same tool
-name — duplicate-tool-name shadowing is loud, not silent.
+At most one backend handles a name: the declaration's check refuses two
+backends of a route that can list one name, from what each declares,
+whatever their prefixes ([ADR-0006](adr/0006-derived-tool-schemas.md),
+amended 2026-12-23). The route also throws at construction if two backends
+list the same tool name.
 
 ## Sequence diagrams
 

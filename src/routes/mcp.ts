@@ -8,7 +8,7 @@
  *     `MCP-Protocol-Version` header + `_meta` block, `server/discover`.
  *     ADR-0015 Phase 2. No `subscriptions/listen`: see SERVER_CAPABILITIES.
  *   - tools/list aggregation across registered ToolBackends
- *   - tools/call dispatch to the first backend that handles(name)
+ *   - tools/call dispatch to the backend that handles(name), one at most
  *   - every other method: 405, naming POST (`methodNotAllowed`)
  *
  * Does NOT own:
@@ -704,20 +704,13 @@ export class McpEdgeRoute implements EdgeRoute {
   }
 
   /**
-   * Aggregate tools across backends. First-registered wins on name collision,
-   * which lets Derived (dynamic) tools coexist with Asserted ones (ADR-0006):
-   * the manifest order pins the precedence.
+   * The tools every backend lists. No two backends can list one name: the
+   * declaration's check refuses two that can, from what each declares
+   * (`src/manifest/check.ts`; ADR-0006, amended 2026-12-23). So each name is
+   * one tool, and a call of it reaches the backend that lists it.
    */
   private allTools(): McpTool[] {
-    const seen = new Set<string>();
-    const out: McpTool[] = [];
-    for (const b of this.backends) {
-      for (const t of b.tools()) {
-        if (seen.has(t.name)) continue;
-        seen.add(t.name);
-        out.push(t);
-      }
-    }
+    const out = this.backends.flatMap((b) => b.tools());
     // Deterministic order (2026-07-28 SHOULD): sorted by name, so client
     // caches and LLM prompt caches see a stable listing regardless of
     // backend registration order or upstream response order.

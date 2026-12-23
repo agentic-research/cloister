@@ -856,11 +856,11 @@ export interface Backend {
   /** Human-friendly id, must be unique within the McpRouteSpec. */
   name:          string;
   /**
-   * Tool-name prefix: every tool the backend declares starts with it. Two
-   * backends sharing one is a build error, unless each claims its tools by
-   * name (`claims`). An mcpProxy backend passes a call under it to its
-   * upstream (ADR-0006); a backend whose tools are all declared handles those
-   * alone (ADR-0002, amended 2026-12-22).
+   * Tool-name prefix: every tool the backend declares starts with it, and so
+   * does every name an mcpProxy backend lists for its upstream's tools
+   * (ADR-0006, amended 2026-12-23). Two backends that can list one name are a
+   * build error, whatever their prefixes; a backend whose tools are all
+   * declared handles those alone (ADR-0002, amended 2026-12-22).
    */
   handlesPrefix: string;
   /** Discriminated union picking the backend transport. */

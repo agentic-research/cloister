@@ -52,34 +52,33 @@ and derives one backend per group, e.g.:
 
 All 6 backends share `handlesPrefix = "mache_"` (mache's server.json
 gives every group the same `advertisedPrefix`) but have disjoint,
-non-empty `claims` sets. `McpProxyToolBackend.handles()`
-(`src/manifest/backends/mcp-proxy.ts`) checks `claims` **before**
-falling back to prefix matching, so dispatch is by exact upstream tool
-name, not by the shared prefix — sharing a prefix across claims-backed
-backends from the same input is safe (no ADR-0002 first-wins-shadow
-hazard). `checkGateway` (`src/manifest/check.ts`), which the gateway
-runs when it reads its declaration and `cloister cluster generate` runs
-before it writes one, special-cases this: the duplicate-prefix check
-only fires when a claims-less backend would be involved (that backend
-genuinely falls back to prefix matching and would collide).
+non-empty `claims` sets. Each lists the tools its `claims` names, each
+under its `stripPrefix` followed by the upstream's name, and handles the
+names it lists and no other (`ProxyToolNames`, `src/manifest/spec.ts`;
+[ADR-0006](../adr/0006-derived-tool-schemas.md), amended 2026-12-23), so
+a call reaches the group that lists its tool, not the first backend
+under the shared prefix. `checkGateway` (`src/manifest/check.ts`), which
+the gateway runs when it reads its declaration and `cloister cluster
+generate` runs before it writes one, refuses two backends of a route that
+can list one name, whatever their prefixes. The six claim disjoint sets,
+so they pass; a backend with no claims beside them under `mache_` is
+refused, since it would list every name under the prefix.
 
-**`stripPrefix` derivation (fixed in cloister-2d987e):** mache's groups
-declare bare `upstreamNames` (e.g. `find_callers`, not
-`mache_find_callers`) under a non-empty `advertisedPrefix`. `tools()`
-correctly *advertises* each as `mache_find_callers` (the "don't
-re-prefix" rule doesn't apply — the bare upstream name doesn't already
-start with the prefix, so it gets prefixed once for advertisement). But
-`handles()` checks the **advertised** name (`mache_find_callers`)
-against `claims`, which only holds the **bare** upstream name
-(`find_callers`) — without a `stripPrefix` to reconcile the two, the
-call never matches. `cli/lib/cluster/resolve-inputs.mjs:deriveStripPrefix`
-derives `stripPrefix = advertisedPrefix` per group whenever that
-group's `upstreamNames` are bare (don't already start with
-`advertisedPrefix`) — mirroring the same bare-vs-prefixed condition
-`tools()` uses for the don't-double-prefix rule — and leaves it `""`
-for already-prefixed groups (llo's shape, unaffected). A group whose
-`upstreamNames` mix both shapes is rejected at resolve time (loud
-error naming the group) rather than silently mis-stripped.
+**`stripPrefix` derivation (cloister-2d987e):** mache's groups declare
+bare `upstreamNames` (e.g. `find_callers`, not `mache_find_callers`)
+under a non-empty `advertisedPrefix`. A backend sends a call of a name it
+lists upstream with its `stripPrefix` removed, so with
+`stripPrefix = "mache_"` it lists `find_callers` as `mache_find_callers`
+and sends a call of that back as `find_callers`.
+`cli/lib/cluster/resolve-inputs.mjs:deriveStripPrefix` derives
+`stripPrefix = advertisedPrefix` per group whenever that group's
+`upstreamNames` are bare (don't already start with `advertisedPrefix`),
+and leaves it `""` for already-prefixed groups (llo's shape: `lsp_hover`
+is listed and sent as it is). A group whose `upstreamNames` mix both
+shapes is rejected at resolve time (loud error naming the group) rather
+than silently mis-stripped, and the gateway's check refuses a claim a
+backend would list outside its prefix, such as a bare claim with no
+`stripPrefix`.
 
 ## Cross-input name collisions
 
@@ -156,7 +155,7 @@ reaches it.
 
 ## Cross-references
 
-- [ADR-0002](../adr/0002-edge-router-protocol-agnostic-backends.md) — the duplicate-prefix-is-a-silent-first-wins-bug invariant this doc's claims-aware exception refines
+- [ADR-0002](../adr/0002-edge-router-protocol-agnostic-backends.md) — the edge sends a call to the one backend that handles its name (amended 2026-12-23: no two backends can list one name)
 - [ADR-0004](../adr/0004-capnp-manifest.md) — the manifest schema (`mcpProxy` is the spec-aligned form of `httpForward`)
 - [ADR-0006](../adr/0006-derived-tool-schemas.md) — dynamic tools/list passthrough + TTL cache + Asserted-vs-Derived schema evidence
 - [ADR-0011](../adr/0011-hypervisor-bundle-boundary.md) — why mache is **cluster-tier** (removable without breaking the cluster)

@@ -171,6 +171,67 @@ describe("McpEdgeRoute tools/call dispatch", () => {
   });
 });
 
+// ── A tool's name is one backend's ────────────────────────────────────────
+
+describe("McpEdgeRoute — a call reaches the backend that lists its name (ADR-0006, amended 2026-12-23)", () => {
+  // Two upstreams that each list a tool named find_callers, proxied as the
+  // root declaration proxies mache's callgraph group and LLO's query group:
+  // the first is listed under its stripPrefix, the second as it is. A call
+  // is the backend's whose listed name it is, whichever the manifest names
+  // first, and reaches the upstream by the upstream's name.
+  const upstream = (answer: string) => {
+    const called: string[] = [];
+    const fetcher: typeof fetch = async (_input, init) => {
+      const message = JSON.parse(String(init?.body)) as { id: number; method: string; params?: { name?: string } };
+      let result: unknown;
+      if (message.method === "tools/list") {
+        result = { tools: [{ name: "find_callers", inputSchema: { type: "object" } }] };
+      } else if (message.method === "tools/call") {
+        called.push(String(message.params?.name));
+        result = { content: [{ type: "text", text: answer }] };
+      } else {
+        throw new Error(`the upstream is asked ${message.method}`);
+      }
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }), {
+        status: 200, headers: { "Content-Type": "application/json" },
+      });
+    };
+    return { fetcher, called };
+  };
+  const env = { CLOISTER_MODE: "dev", MACHE_MCP_URL: "http://mache.test/mcp", LLO_MCP_URL: "http://llo.test/mcp" } as unknown as Env;
+  const post = async (route: McpEdgeRoute, body: unknown): Promise<JsonRpcResponse> => {
+    const res = await route.handle(
+      new Request("http://x/mcp", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+      env, createExecutionContext(),
+    );
+    return (await res.json()) as JsonRpcResponse;
+  };
+
+  it("sends find_callers to the backend that lists it, though the manifest names the other first", async () => {
+    const mache = upstream("from mache");
+    const llo = upstream("from llo");
+    const route = new McpEdgeRoute([
+      new McpProxyToolBackend(
+        { protocolMode: "current", urlBinding: "MACHE_MCP_URL", tools: [], dynamicTools: true, stripPrefix: "mache_", claims: ["find_callers"] },
+        "mache_", mache.fetcher,
+      ),
+      new McpProxyToolBackend(
+        { protocolMode: "current", urlBinding: "LLO_MCP_URL", tools: [], dynamicTools: true, claims: ["find_callers"] },
+        "", llo.fetcher,
+      ),
+    ]);
+
+    // Before either backend has asked its upstream for its tools.
+    const call = (id: number, name: string) => post(route, { jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: {} } });
+    expect((await call(1, "find_callers")).result).toEqual({ content: [{ type: "text", text: "from llo" }] });
+    expect((await call(2, "mache_find_callers")).result).toEqual({ content: [{ type: "text", text: "from mache" }] });
+    expect({ mache: mache.called, llo: llo.called }).toEqual({ mache: ["find_callers"], llo: ["find_callers"] });
+
+    const listed = await post(route, { jsonrpc: "2.0", id: 3, method: "tools/list" });
+    expect((listed.result as { tools: McpTool[] }).tools.map((t) => t.name)).toEqual(["find_callers", "mache_find_callers"]);
+  });
+});
+
 // ── HTTP method gating ─────────────────────────────────────────────────────
 
 describe("McpEdgeRoute HTTP methods", () => {

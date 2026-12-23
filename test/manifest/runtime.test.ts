@@ -2,7 +2,7 @@
 import { createExecutionContext } from "cloudflare:test";
 import { describe, it, expect } from "vitest";
 import { instantiate } from "../../src/manifest/runtime.ts";
-import type { Gateway } from "../../src/manifest/types.ts";
+import type { Backend, Gateway, HttpForwardBackend } from "../../src/manifest/types.ts";
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
@@ -23,6 +23,19 @@ const IDENTITY: Omit<Gateway, "routes"> = {
   policy:   { maxCertLifetimeSeconds: 300, requireInterlock: false, minAlgorithm: "ed25519" },
 };
 
+/** A gateway whose one route is `/mcp`, with these backends. */
+const mcpRoute = (...backends: Backend[]): Gateway => ({
+  ...IDENTITY,
+  routes: [{ path: "/mcp", kind: { mcp: { backends } } }],
+});
+
+/** An `mcpProxy` backend: a static one with no tools, but for what `spec` says. */
+const proxy = (name: string, handlesPrefix: string, spec: Partial<HttpForwardBackend>): Backend => ({
+  name,
+  handlesPrefix,
+  kind: { mcpProxy: { protocolMode: "current", urlBinding: "U", tools: [], ...spec } },
+});
+
 // ── Validation ─────────────────────────────────────────────────────────────
 
 describe("manifest runtime: validation", () => {
@@ -37,86 +50,114 @@ describe("manifest runtime: validation", () => {
     expect(() => instantiate(m)).toThrow(/duplicate route path/);
   });
 
-  it("rejects duplicate backend prefixes across an mcp route", () => {
-    const m: Gateway = {
-      ...IDENTITY,
-      routes: [
-        { path: "/mcp", kind: { mcp: { backends: [
-          { name: "a", handlesPrefix: "x_", kind: { mcpProxy: { protocolMode: "current", urlBinding: "U", tools: [mkTool("x_one")] } } },
-          { name: "b", handlesPrefix: "x_", kind: { mcpProxy: { protocolMode: "current", urlBinding: "U", tools: [mkTool("x_two")] } } },
-        ]}}},
-      ],
-    };
-    expect(() => instantiate(m)).toThrow(/duplicate backend prefix/);
+  // A call reaches the backend that lists its name, so the check refuses two
+  // backends that can list one name, read from their declarations, and
+  // compares nothing else of their prefixes (ADR-0006, amended 2026-12-23).
+  it("accepts two static backends that share a prefix: each serves the tools it declares", () => {
+    const m = mcpRoute(
+      proxy("a", "x_", { tools: [mkTool("x_one")] }),
+      proxy("b", "x_", { tools: [mkTool("x_two")] }),
+    );
+    expect(() => instantiate(m)).not.toThrow();
   });
 
   // cloister-2d987e: the P3 resolver can emit multiple dynamicTools
   // backends from ONE input's server.json that all share an
   // `advertisedPrefix` (e.g. mache's navigation/callgraph/lsp/lifecycle/
-  // linter/mutate groups all advertise under "mache_"). Since each backend
-  // has a non-empty `claims` set, McpProxyToolBackend.handles() dispatches
-  // by exact upstream-name membership in `claims`, never falling back to
-  // prefix matching — so sharing a prefix across claims-backed backends
-  // is NOT the ADR-0002 first-wins-shadow hazard the original check
-  // guarded against.
+  // linter/mutate groups all advertise under "mache_"), each with the
+  // stripPrefix it derives. Each lists the tools it claims, under its
+  // stripPrefix, so their names are disjoint.
   it("allows multiple claims-backed backends to share a prefix (multi-group same-prefix server.json)", () => {
-    const m: Gateway = {
-      ...IDENTITY,
-      routes: [
-        { path: "/mcp", kind: { mcp: { backends: [
-          { name: "navigation", handlesPrefix: "mache_", kind: { mcpProxy: {
-            protocolMode: "current",
-            urlBinding: "MACHE_MCP_URL", dynamicTools: true, tools: [],
-            claims: ["get_overview", "list_directory"],
-          }}},
-          { name: "callgraph", handlesPrefix: "mache_", kind: { mcpProxy: {
-            protocolMode: "current",
-            urlBinding: "MACHE_MCP_URL", dynamicTools: true, tools: [],
-            claims: ["find_callers", "find_callees"],
-          }}},
-        ]}}},
-      ],
-    };
+    const m = mcpRoute(
+      proxy("navigation", "mache_", { dynamicTools: true, stripPrefix: "mache_", claims: ["get_overview", "list_directory"] }),
+      proxy("callgraph", "mache_", { dynamicTools: true, stripPrefix: "mache_", claims: ["find_callers", "find_callees"] }),
+    );
     expect(() => instantiate(m)).not.toThrow();
   });
 
-  it("still rejects a claims-backed backend sharing a prefix with a claims-less backend", () => {
-    // The claims-less backend falls back to prefix matching in handles()
-    // — the original first-wins-shadow hazard still applies here.
-    const m: Gateway = {
-      ...IDENTITY,
-      routes: [
-        { path: "/mcp", kind: { mcp: { backends: [
-          { name: "a", handlesPrefix: "mache_", kind: { mcpProxy: {
-            protocolMode: "current",
-            urlBinding: "U", dynamicTools: true, tools: [], claims: ["find_callers"],
-          }}},
-          { name: "b", handlesPrefix: "mache_", kind: { mcpProxy: {
-            protocolMode: "current",
-            urlBinding: "U", tools: [mkTool("mache_other")],
-          }}},
-        ]}}},
-      ],
-    };
-    expect(() => instantiate(m)).toThrow(/shares prefix.*claims-less backend/);
+  // The root declaration's shape: mache's callgraph group lists its
+  // find_callers as mache_find_callers, and LLO's query group lists its own as
+  // it is, so the two are two names.
+  it("accepts two backends that claim one upstream name and list it under different names", () => {
+    const m = mcpRoute(
+      proxy("callgraph", "mache_", { dynamicTools: true, stripPrefix: "mache_", claims: ["find_callers"] }),
+      proxy("query", "", { dynamicTools: true, claims: ["find_callers", "read_content"] }),
+    );
+    expect(() => instantiate(m)).not.toThrow();
   });
 
-  it("rejects duplicate tool names across backends with empty prefixes", () => {
-    // Two backends use exact-match (empty prefix) and both advertise the
-    // same tool name. The duplicate-tool-name check must catch this even
-    // though neither backend has a prefix that would conflict.
-    const m: Gateway = {
-      ...IDENTITY,
-      routes: [
-        { path: "/mcp", kind: { mcp: { backends: [
-          { name: "a", handlesPrefix: "", kind: { mcpProxy: { protocolMode: "current", urlBinding: "U", tools: [mkTool("dup")] } } },
-          { name: "b", handlesPrefix: "x_", kind: { mcpProxy: { protocolMode: "current", urlBinding: "U", tools: [mkTool("dup")] } } },
-        ]}}},
-      ],
-    };
-    // First validator that fires is "doesn't start with prefix" (for the second backend)
-    // — both errors are correct; this case proves we catch one of them.
-    expect(() => instantiate(m)).toThrow(/duplicate (backend prefix|tool name)|does not start with/);
+  it("refuses a claims-backed backend and a claims-less one that can both list a name", () => {
+    const m = mcpRoute(
+      proxy("a", "mache_", { dynamicTools: true, stripPrefix: "mache_", claims: ["find_callers"] }),
+      proxy("b", "mache_", { dynamicTools: true, stripPrefix: "mache_" }),
+    );
+    expect(() => instantiate(m)).toThrow(new TypeError('manifest: backends "a" and "b" can both list the tool "mache_find_callers"'));
+  });
+
+  it("refuses two claims-less backends that list under one prefix, or one inside the other's", () => {
+    const shared = mcpRoute(
+      proxy("a", "mache_", { dynamicTools: true, stripPrefix: "mache_" }),
+      proxy("b", "mache_", { dynamicTools: true, stripPrefix: "mache_" }),
+    );
+    expect(() => instantiate(shared)).toThrow(new TypeError('manifest: backends "a" and "b" can both list a tool whose name starts with "mache_"'));
+    const nested = mcpRoute(
+      proxy("a", "mache_", { dynamicTools: true, stripPrefix: "mache_" }),
+      proxy("b", "mache_lsp_", { dynamicTools: true, stripPrefix: "mache_" }),
+    );
+    expect(() => instantiate(nested)).toThrow(new TypeError('manifest: backends "a" and "b" can both list a tool whose name starts with "mache_lsp_"'));
+  });
+
+  it("refuses a name one backend declares or claims under the prefix another lists every tool beneath", () => {
+    const declared = mcpRoute(
+      proxy("a", "mache_", { dynamicTools: true, stripPrefix: "mache_" }),
+      proxy("b", "mache_", { tools: [mkTool("mache_other")] }),
+    );
+    expect(() => instantiate(declared)).toThrow(new TypeError('manifest: backends "a" and "b" can both list the tool "mache_other"'));
+    const claimed = mcpRoute(
+      proxy("a", "mache_", { dynamicTools: true, stripPrefix: "mache_" }),
+      proxy("b", "", { dynamicTools: true, claims: ["mache_x"] }),
+    );
+    expect(() => instantiate(claimed)).toThrow(new TypeError('manifest: backends "a" and "b" can both list the tool "mache_x"'));
+  });
+
+  it("refuses one tool declared by two backends, whatever their prefixes", () => {
+    const m = mcpRoute(
+      proxy("a", "", { tools: [mkTool("x_dup")] }),
+      proxy("b", "x_", { tools: [mkTool("x_dup")] }),
+    );
+    expect(() => instantiate(m)).toThrow(new TypeError('manifest: backends "a" and "b" can both list the tool "x_dup"'));
+  });
+
+  it("refuses a tool declared twice in one backend", () => {
+    const m = mcpRoute(proxy("a", "", { tools: [mkTool("dup"), mkTool("dup")] }));
+    expect(() => instantiate(m)).toThrow(new TypeError('manifest: backend "a" declares the tool "dup" twice'));
+  });
+
+  it("refuses a claim the backend would list outside its prefix", () => {
+    // With no stripPrefix, find_callers is listed as it is, not as mache_find_callers.
+    const m = mcpRoute(proxy("a", "mache_", { dynamicTools: true, claims: ["find_callers"] }));
+    expect(() => instantiate(m)).toThrow(new TypeError(
+      'manifest: backend "a" claims "find_callers", which it would list as "find_callers", outside its prefix "mache_"',
+    ));
+  });
+
+  it("refuses a claim with an empty name", () => {
+    const m = mcpRoute(proxy("a", "", { dynamicTools: true, claims: ["status", ""] }));
+    expect(() => instantiate(m)).toThrow(new TypeError('manifest: backend "a" claims a tool with an empty name, which no upstream lists'));
+  });
+
+  it("refuses claims on a backend that does not list its upstream's tools", () => {
+    const m = mcpRoute(proxy("a", "lsp_", { tools: [mkTool("lsp_hover")], claims: ["lsp_defs"] }));
+    expect(() => instantiate(m)).toThrow(new TypeError(
+      'manifest: backend "a" claims upstream tools, but does not list its upstream\'s tools (dynamicTools is false): it lists and serves the tools it declares',
+    ));
+  });
+
+  it("refuses a claims-less backend whose prefix and stripPrefix begin no name together", () => {
+    const m = mcpRoute(proxy("a", "mache_", { dynamicTools: true, stripPrefix: "lsp_" }));
+    expect(() => instantiate(m)).toThrow(new TypeError(
+      'manifest: backend "a" can list no tool: it lists each under its stripPrefix "lsp_", and no such name starts with its prefix "mache_"',
+    ));
   });
 
   it("rejects tool name not matching backend prefix (when prefix is non-empty)", () => {
@@ -228,7 +269,7 @@ describe("manifest runtime: instantiation", () => {
         ]}}},
       ],
     };
-    expect(() => instantiate(m)).toThrow(/duplicate tool name/);
+    expect(() => instantiate(m)).toThrow(new TypeError('manifest: backends "a" and "b" can both list the tool "dup"'));
   });
 
   it("supports all four backend kinds in a single mcp route", () => {

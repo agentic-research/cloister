@@ -356,9 +356,10 @@ export interface HttpForwardBackend {
    */
   dynamicTools?: boolean;
   /**
-   * Prefix removed from tool names before forwarding `tools/call`. Empty or
-   * absent ⇒ no stripping (matches today's behavior where upstream and
-   * advertised names share a prefix, e.g. `lsp_*`).
+   * Prefix removed from tool names before forwarding `tools/call`, and so the
+   * prefix each upstream tool is listed with (`ProxyToolNames`,
+   * `./spec.ts`; ADR-0006, amended 2026-12-23). Empty or absent ⇒ neither,
+   * for an upstream whose names already carry the prefix, e.g. `lsp_*`.
    */
   stripPrefix?:  string;
   /**
@@ -410,12 +411,12 @@ export interface HttpForwardBackend {
    */
   serviceBinding?: BindingName<"service", "workerd">;
   /**
-   * Explicit list of upstream tool names this backend handles. When
-   * non-empty, the backend filters its derived (upstream `tools/list`)
-   * output to just these names and advertises them verbatim (no
-   * `handlesPrefix` add). When empty / absent (default), legacy
-   * behavior: filter by `handlesPrefix` when non-empty, or claim
-   * everything when both are empty.
+   * Explicit list of the upstream tools this backend lists, by the names the
+   * upstream lists them under. When non-empty, the backend lists just these,
+   * each with its `stripPrefix` added, which the declaration's check holds
+   * under `handlesPrefix`. When empty / absent (default), it lists each
+   * upstream tool whose listed name starts with `handlesPrefix`. Only a
+   * backend with `dynamicTools` claims (ADR-0006, amended 2026-12-23).
    *
    * Foundation for multi-backend-per-upstream: a single MCP server
    * (e.g. LLO) is split across N backend declarations, each owning a
