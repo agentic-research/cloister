@@ -40,7 +40,7 @@
  *   - `Uint8Array`       — byte string, encoded as CBOR major type 2.
  *                          Used for hashes, signatures, nonces, header values.
  *   - `string`           — text string, encoded as CBOR major type 3.
- *                          Used for enum labels (`stream_mode`, `close_status`).
+ *                          Every map key is one; no value a receipt signs is.
  *   - `ReceiptCborValue[]` — array, encoded as CBOR major type 4.
  *                            Used for receipt-envelope outer shape.
  *   - `ReceiptCborMap`   — text-keyed flat map, encoded as CBOR major type 5.

@@ -130,7 +130,6 @@ export const LAYERS = Object.freeze({
   // ── core: audit ────────────────────────────────────────────────────────
   "src/routes/receipt-emitter.ts": "core/audit",
   "src/routes/receipt-guard.ts": "core/audit",
-  "src/routes/receipt-stream.ts": "core/audit",
   "src/storage/peer-attestations.ts": "core/audit",
   "src/storage/peer-receipts.ts": "core/audit",
   "src/storage/pending-attestations.ts": "core/audit",

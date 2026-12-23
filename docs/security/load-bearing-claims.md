@@ -42,14 +42,17 @@ The property holds **in two halves with different load-bearing posture:**
 **Phase 1 shipped 2026-05-12** (bead `cloister-ae713f`, commit `a0d3fd3`).
 Full TypeScript implementation in **emit-but-don't-enforce mode** —
 the wire bytes are correct, peers receive receipts, but peers don't
-yet refuse responses lacking receipts. `RECEIPT_SIGNING_KEY` unset
-(the default) disables emission entirely; tests and dev set it.
+yet refuse responses lacking receipts. With neither notme's receipt
+signer (`NOTME_RECEIPTS`) answering nor `RECEIPT_SIGNING_KEY` set, the
+default, nothing is emitted; tests and dev set the key.
 
-Commitment shape: `(request_hash, body_hash, allowlisted_headers,
-timestamp_ms, actor_fp, epoch)`. SSE streams use cryptographically-
-paired open/close commitments via `open_commitment_hash` — the close
-commitment can't be forged with a different scope than the open
-advertised. Archival CA-bundle resolution via the
+Commitment shape: `(nonce, request_hash, status, body_hash,
+headers_hash, timestamp_ms, actor_fp, epoch)`, with `origins_hash` when
+the answer carries a content origin (ADR-0065); `headers_hash` covers
+the allowlisted headers. The edge answers each request with one body,
+which its receipt covers whole: it writes no stream, so it signs none
+with RECEIPTS.md §2.4's paired commitments (ADR-0015, amended
+2026-12-23). Archival CA-bundle resolution via the
 `/interlace/ca-bundle` endpoint lets V-archival verifiers replay
 receipts after key rotation. Compromise-notice mechanism (§2.7)
 flags receipts signed after a master key is known-compromised.
@@ -58,7 +61,6 @@ Spec: [`interlace-spec/0.2.0-draft/RECEIPTS.md`](../../interlace-spec/0.2.0-draf
 (revised three times per math-friend review). Code:
 [`src/wire/receipts.ts`](../../src/wire/receipts.ts) (encode/decode/sign),
 [`src/routes/receipt-emitter.ts`](../../src/routes/receipt-emitter.ts) (emit on every authenticated 2xx),
-[`src/routes/receipt-stream.ts`](../../src/routes/receipt-stream.ts) (SSE chain pairing),
 [`src/routes/ca-bundle.ts`](../../src/routes/ca-bundle.ts) (archival surface).
 
 ### Tests defending §13.2
@@ -67,8 +69,8 @@ Spec: [`interlace-spec/0.2.0-draft/RECEIPTS.md`](../../interlace-spec/0.2.0-draf
   [`test/security/disclosure-attestation-smoke.test.ts`](../../test/security/disclosure-attestation-smoke.test.ts)
   proves `BlobStore.digest == BeadStore.content_hash == peer_attestations.content_hash`
   (cross-DO content-addressed handoff per ADR-0012).
-- 104 receipts tests across `test/wire/`, `test/storage/`,
-  `test/routes/`, `test/spec/interlace-receipts.test.ts`.
+- Receipt tests across `test/wire/`, `test/storage/`, `test/routes/`
+  and `test/spec/interlace-receipts.test.ts`.
 - Lease counter chain pinned by
   [`test/storage/peer-lease-counters.test.ts`](../../test/storage/peer-lease-counters.test.ts);
   seen_nonces replay defense at

@@ -256,11 +256,11 @@ export interface CoreEnv {
   /// Defaults to 1 when unset. Dev-only.
   DEV_CA_EPOCH?: string;
 
-  // ── Audit: receipt signing (RECEIPTS.md §2.1, §2.4) ───────────────────
+  // ── Audit: receipt signing (RECEIPTS.md §2.1) ──────────────────────────
 
   /// Receipt signing keypair (base64-standard, 64 bytes = seed||pub),
   /// used to emit Interlace 0.2.0 signed receipts (cloister-ae713f /
-  /// RECEIPTS.md §2.1, §2.4). The matching 32-byte raw pubkey MUST
+  /// RECEIPTS.md §2.1). The matching 32-byte raw pubkey MUST
   /// match what `.well-known/interlace/index.json` advertises as the
   /// signing key for the current epoch. Production deployments
   /// delegate signing to notme — but NOT via `/internal/sign-receipt`,

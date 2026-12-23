@@ -103,14 +103,22 @@ describe("attachReceipt — per-request receipt emission", () => {
     expect(wrapped.headers.get(INTERLACE_RECEIPT_HEADER)).toBeNull();
   });
 
-  it("passes SSE responses through unchanged (defer to streaming wrapper)", async () => {
+  it("signs an event-stream answer over its whole body, as it signs any other (ADR-0015, amended 2026-12-23)", async () => {
     const ctx = await makeContext();
-    const resp = new Response("data: hello\n\n", {
+    const body = "data: hello\n\n";
+    const resp = new Response(body, {
       status: 200,
       headers: { "content-type": "text/event-stream" },
     });
     const wrapped = await attachReceipt(resp, ctx);
-    expect(wrapped.headers.get(INTERLACE_RECEIPT_HEADER)).toBeNull();
+    const decoded = decodeReceiptHeader(wrapped.headers.get(INTERLACE_RECEIPT_HEADER) ?? "");
+    expect(decoded.ok).toBe(true);
+    if (!decoded.ok) return;
+    expect(await verifyEd25519(PUB, decoded.value.signature, encodeCommitment(decoded.value.commitment))).toBe(true);
+    const bodyHash = await sha256(new TextEncoder().encode(body));
+    expect(Array.from(decoded.value.commitment.bodyHash)).toEqual(Array.from(bodyHash));
+    expect(wrapped.headers.get("content-type")).toBe("text/event-stream");
+    expect(await wrapped.text()).toBe(body);
   });
 
   it("no-op when signer is null (Phase 1 mode)", async () => {

@@ -248,6 +248,16 @@ deployment requirements.
 
 ### 2.4 Streaming / SSE responses
 
+> **Status (2026-12-23):** no actor implements this subsection.
+> Cloister's edge answers each request with one body, which §2.1 signs
+> whole, and writes no stream (cloister ADR-0015, amended 2026-12-23).
+> An actor that streams implements it with its stream, and two points
+> are open before one does: which bytes of an event are its
+> `event_data` (its data lines, as HTML's "Interpreting an event
+> stream" reads them, is the reading "Only event-block data lines are
+> chained" points to), and a `close_status` for a stream whose source
+> failed before it ended, which none of the three values below names.
+
 Cloister's MCP face uses Streamable HTTP (`text/event-stream`)
 responses. Math-friend review identified that deferring SSE receipt
 construction means the receipt mechanism does not cover the substrate's
@@ -827,9 +837,9 @@ mandate a global cutover date.
    that already mints leases. No new key infrastructure.
 3. Receipt retention on the peer side: TrustStore gets a new
    `peer_receipts` table or extends `peer_attestations`.
-4. SSE stream commitments are emitted as part of the existing SSE
-   handler in `McpEdgeRoute`. The event_hash rolling state is per-
-   request, stored alongside the response builder.
+4. Stream commitments are not implemented: the edge answers each
+   request with one body and writes no stream (§2.4's status; cloister
+   ADR-0015, amended 2026-12-23).
 5. Disclosure endpoint extends to expose published receipt-batch
    roots (for §6) and the archival CA-bundle entries (for §2.3).
 6. README load-bearing claims table is updated when Phase 2 cutover
@@ -961,9 +971,8 @@ Math-friend's first-pass review surfaced these, still open:
 4. **SSE keepalive comments.** §2.4 says SSE comments are NOT events
    and MUST NOT be in the hash chain. Implementers should confirm
    their SSE library can distinguish data-line emission from comment
-   emission for the chain-step hook. Cloister's `src/routes/mcp.ts`
-   emits comments only on the keepalive path; verify before Phase 2
-   of receipts implementation.
+   emission for the chain-step hook. Cloister's edge writes no stream
+   (§2.4's status), so it emits no comment either.
 
 5. **V-side bundle snapshotting MUST vs SHOULD** (§2.3) — currently
    SHOULD. Math-friend round-3 noted V is the §13.2 beneficiary and
