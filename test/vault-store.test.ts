@@ -35,7 +35,7 @@ import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import type { Env } from "../src/types.ts";
 import type { DeclaredService } from "../vault/src/inject.ts";
-import { kekSourceSpec, kekTenantScoped, vaultKekSource } from "../src/vault-store.ts";
+import { kekHelperToken, kekSourceSpec, kekTenantScoped, vaultKekSource } from "../src/vault-store.ts";
 import { SHAPE_U_ERROR_BODY, type VaultOutcome } from "../src/routes/vault-proxy.ts";
 import { deriveKEK, encrypt } from "../vault/src/crypto.ts";
 import { secretRefusal } from "../vault/src/vault.ts";
@@ -861,6 +861,19 @@ describe("kekTenantScoped: the one reading of VAULT_KEK_TENANT_SCOPED", () => {
   });
 });
 
+describe("kekHelperToken: the one reading of KEK_HELPER_TOKEN (ADR-0019, amended 2026-12-23)", () => {
+  it("is the token as bound, unchanged: the key source refuses one that is no bearer token rather than trim it into one", () => {
+    expect(kekHelperToken({ KEK_HELPER_TOKEN: "a-token" })).toBe("a-token");
+    expect(kekHelperToken({ KEK_HELPER_TOKEN: " a-token\n" })).toBe(" a-token\n");
+  });
+
+  it("is undefined when none is bound: unset, empty, or null, which workerd binds when the gateway's host declares the value and its process lacks the variable (ADR-0090 §5)", () => {
+    expect(kekHelperToken({})).toBeUndefined();
+    expect(kekHelperToken({ KEK_HELPER_TOKEN: "" })).toBeUndefined();
+    expect(kekHelperToken({ KEK_HELPER_TOKEN: null })).toBeUndefined();
+  });
+});
+
 describe("CredentialVault DO — VAULT_KEK_SOURCE pin (cloister-fbc6eb)", () => {
   it("first putCredential writes the pin to vault_state", async () => {
     const stub = env.VAULT_STORE!.get(
@@ -943,6 +956,10 @@ describe("CredentialVault DO — VAULT_KEK_SOURCE pin (cloister-fbc6eb)", () => 
   it.each([
     ["no spec", { VAULT_KEK_SOURCE: "" }, "vault: VAULT_KEK_SOURCE is unset"],
     ["a spec whose variable is unset", { VAULT_KEK_SOURCE: "env://UNSET_SOURCE_NAME" }, "kek-source: env://UNSET_SOURCE_NAME is unset or empty"],
+    // The pool's key source is the helper's, which the vault asks with its
+    // caller token, and asks nothing without one (ADR-0019, amended 2026-12-23).
+    ["no caller token", { KEK_HELPER_TOKEN: null }, "kek-source: keychain:// is read by the key helper, and KEK_HELPER_TOKEN binds no caller token"],
+    ["a token the helper refuses", { KEK_HELPER_TOKEN: crypto.randomUUID() }, "kek-source: KEK_HELPER refused the vault's caller token (401)"],
   ])("pins no source it reads no key from (%s), and pins the one it next takes a key from", async (name, given, refusal) => {
     const stub = env.VAULT_STORE!.get(env.VAULT_STORE!.idFromName(`pin-unread-${name}`));
     const result = await runInDurableObject(stub, async (inst, state) => {

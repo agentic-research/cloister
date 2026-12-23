@@ -4,7 +4,7 @@ version = "0.1.0"
 
 [[bundles]]
 description = "Gateway + Durable Object state (BeadStore, TrustStore, BlobStore)"
-holdsCredential = [ "KEK_HELPER", "VAULT_KEK_SOURCE", "VAULT_STORE" ]
+holdsCredential = [ "KEK_HELPER", "KEK_HELPER_TOKEN", "VAULT_KEK_SOURCE", "VAULT_STORE" ]
 hypervisorRationale = "Mediates trust (lease verification, attestation rows, cross-DO handoff per ADR-0012). Singleton: the only TCP listener for external traffic. Three-criterion test per ADR-0011."
 kind = "external"
 name = "cloister-router"

@@ -26,6 +26,7 @@ export const cluster: Cluster = {
       "tier": "hypervisor",
       "holdsCredential": [
         "KEK_HELPER",
+        "KEK_HELPER_TOKEN",
         "VAULT_KEK_SOURCE",
         "VAULT_STORE"
       ],

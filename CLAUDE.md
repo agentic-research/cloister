@@ -74,7 +74,11 @@ top-level docs describe *what*.
   declares none (ADR-0090 §5). It binds the vault's key the same way: the
   variable a literal `VAULT_KEK_SOURCE = "env://NAME"` of the host's names,
   which the host declares as a secret and lists in `holdsCredential`
-  (`keySourceVariable`; ADR-0014, ADR-0090 §5, amended 2026-12-20).
+  (`keySourceVariable`; ADR-0014, ADR-0090 §5, amended 2026-12-20). The
+  caller token the vault sends the key helper, `KEK_HELPER_TOKEN`, is a
+  value of the host's too: declared as a secret and listed, and the render
+  refuses a key source the helper reads when the host declares none
+  (ADR-0019, amended 2026-12-23).
   Each half records the template's digest, and the gateway refuses to start
   when they differ. It also binds `CLOISTER_AUTHORITIES` from the
   environment: the authority of each address the placement gives a binding,
@@ -142,7 +146,7 @@ The `lint` is the inner-loop gate. Run it before every commit. It needs Task
 | Inv | What | ADR |
 |---|---|---|
 | 1 | A cluster-tier Worker's `globalOutbound` is the no-network Worker, which the emitter writes into every config (an unset one is workerd's `internet`), and it sets no field of workerd's `Worker` beyond its code, compatibility date, bindings and `globalOutbound`: no compatibility flag, no `cacheApiOutbound`, `tails`, `moduleFallback`, `containerEngine` or `inherit`, no Durable Objects, and no field a later workerd adds. Its modules are of the kinds the rail reads, code and data (an ES or CommonJS module, text, data, Wasm, JSON): no Python module or requirement, and no kind a later workerd adds. Its date is admitted when every flag the pinned workerd turns on at it has been read: the rail asks workerd, and `lint/lib/workerd-flags.mjs` holds the flags, which `lint/test/workerd-flags.test.mjs` holds to the binary at the date the workerd package names. A workerd bump fails there until each flag its new date turns on is read and written | ADR-0013, amended 2026-12-05, twice 2026-12-06 and 2026-12-09 |
-| 2 | Vault / credential bindings only on declared holdsCredential bundles, and the variable the gateway host's key source names, which the render binds as the vault's key, is one the host lists | ADR-0013 / ADR-0090 §5, amended 2026-12-20 |
+| 2 | Vault / credential bindings only on declared holdsCredential bundles, and the variable the gateway host's key source names, which the render binds as the vault's key, is one the host lists, as is `KEK_HELPER_TOKEN`, the caller token the vault sends the key helper, when the host declares it | ADR-0013 / ADR-0090 §5, amended 2026-12-20 / ADR-0019, amended 2026-12-23 |
 | 3 | Every bundle has a tier + non-empty hypervisorRationale if hypervisor | ADR-0011 |
 | 4 | Cluster-tier service bindings resolve to an env row bound to a connection OR an `external` service | ADR-0013 / ADR-0075 §12 |
 | 5 | Hypervisor-to-hypervisor service bindings are env rows bound to connections | ADR-0018 gap 5 / ADR-0075 §12 |

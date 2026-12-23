@@ -42,9 +42,11 @@ import {
   CODE_IMPORT,
   GATEWAY_BINDINGS,
   GATEWAY_CONFIG_FILE,
+  HELPER_TOKEN_BINDING,
   KEY_SOURCE_BINDING,
   WORKER_MODULE,
   codeCapnp,
+  keySourceHelperScheme,
   keySourceVariable,
   renderGatewayConfig,
   templateCode,
@@ -58,6 +60,7 @@ import { BINDINGS_MARKER, SERVICES_MARKER } from "../../lib/cluster/workerd-bind
 import { NO_NETWORK_SERVICE, capnpString, noNetworkServiceValue } from "../../lib/cluster/workerd-no-network.mjs";
 import { IMPLICIT_SERVICE, IMPLICIT_SERVICE_TEXT, evalCheckoutConfig, evalConstant, evalGatewayConfig, evalWorkerdConfig, evalWorkerdValue } from "../../../lint/lib/workerd-config.mjs";
 import { HELD, OUTBOUND_PROBE, TARGET_BODY, WORKERD_VERSION, compatibilityDate, get, getJson, sandbox, startWorkerd, stopWorkerd, target } from "../../../lint/lib/workerd-run.mjs";
+import { HELPER_SCHEMES } from "../../../vault/src/kek-source.ts";
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const RAIL = join(REPO, "lint", "bundle-isolation.mjs");
@@ -443,6 +446,7 @@ test("a binding the template takes from the environment stays so when the gatewa
     "RECEIPT_ACTOR_FP",
     "BEAD_STORAGE_BACKEND",
     "ALLOWED_ORIGINS",
+    "KEK_HELPER_TOKEN",
   ]);
 });
 
@@ -532,11 +536,18 @@ test("a text the declaration names that the config binds as something else, or c
 
 // ── The vault's key (ADR-0014, §5, amended 2026-12-20) ─────────────────────
 
-/** `BASE` with the gateway's Worker taking its key source from its environment, as config.capnp's does. */
+/**
+ * `BASE` with the gateway's Worker taking its key source and the caller token
+ * the vault sends the key helper from its environment, as config.capnp's does.
+ */
 const KEY_BASE = base(
   `  bindings = [\n    ${BINDINGS_MARKER} ${GATEWAY_WORKER}`,
-  `  bindings = [\n    ( name = "${KEY_SOURCE_BINDING}", fromEnvironment = "${KEY_SOURCE_BINDING}" ),\n    ${BINDINGS_MARKER} ${GATEWAY_WORKER}`,
+  `  bindings = [\n    ( name = "${KEY_SOURCE_BINDING}", fromEnvironment = "${KEY_SOURCE_BINDING}" ),\n` +
+    `    ( name = "${HELPER_TOKEN_BINDING}", fromEnvironment = "${HELPER_TOKEN_BINDING}" ),\n    ${BINDINGS_MARKER} ${GATEWAY_WORKER}`,
 );
+
+/** The row of a host that declares the caller token the vault sends the key helper, a secret of the host's. */
+const TOKEN_ROW = Object.freeze([HELPER_TOKEN_BINDING, 'secret = "kek-helper-token"']);
 
 /** The rows of a host whose key source names the variable VAULT_KEK, a secret of the host's. */
 const KEY_ROWS = Object.freeze([
@@ -569,7 +580,7 @@ test("the variable a literal env:// key source names is bound from the host's en
   const none = [
     ["no key source", GATEWAY_CLUSTER],
     ["a secret key source", withRows([KEY_SOURCE_BINDING, 'secret = "kek-source"'])],
-    ["a helper's key source", withRows([KEY_SOURCE_BINDING, 'value = "keychain://cloister/kek"'])],
+    ["a helper's key source", withRows([KEY_SOURCE_BINDING, 'value = "keychain://cloister/kek"'], TOKEN_ROW)],
     ["ENV://, which the vault does not read as env://", withRows([KEY_SOURCE_BINDING, 'value = "ENV://VAULT_KEK"'])],
   ];
   for (const [label, toml] of none) {
@@ -611,7 +622,7 @@ test("a secret of the host's that no binding reads is refused, and the refusal s
   const alone = await parseTomlToCluster(withRows(kek));
   assert.throws(() => renderGatewayConfig(KEY_BASE, alone, NO_NAMES), hint);
   // A key source of another scheme names no variable, and the hint still stands.
-  const helper = await parseTomlToCluster(withRows([KEY_SOURCE_BINDING, 'value = "keychain://cloister/kek"'], kek));
+  const helper = await parseTomlToCluster(withRows([KEY_SOURCE_BINDING, 'value = "keychain://cloister/kek"'], TOKEN_ROW, kek));
   assert.throws(() => renderGatewayConfig(KEY_BASE, helper, NO_NAMES), hint);
   // No hint for a literal, which is no key, for a template that reads no key
   // source, or for a host whose key source names another variable.
@@ -621,6 +632,84 @@ test("a secret of the host's that no binding reads is refused, and the refusal s
   assert.throws(() => renderGatewayConfig(BASE, alone, NO_NAMES), unread("VAULT_KEK"));
   const other = await parseTomlToCluster(withRows(...KEY_ROWS, ["SPARE", 'secret = "spare"']));
   assert.throws(() => renderGatewayConfig(KEY_BASE, other, NO_NAMES), unread("SPARE"));
+});
+
+// ── The vault's caller token to the key helper (ADR-0019, amended 2026-12-23) ──
+
+/** The message `render` throws, or "rendered" when it throws none. */
+const refusalOf = (render) => {
+  try {
+    render();
+  } catch (err) {
+    return err.message;
+  }
+  return "rendered";
+};
+
+test("the caller token the vault sends the key helper is bound from the host's environment, as the secret it declares, and is the empty text when it declares none (ADR-0019, amended 2026-12-23)", async () => {
+  // config.capnp takes the token from the environment, as the test's template does.
+  assert.ok(templateEnvironment(TEMPLATE).includes(HELPER_TOKEN_BINDING));
+  const dir = sandbox("gateway-helper-token-");
+  try {
+    writeCode(join(dir, "code"), KEY_BASE);
+    const tokenOf = async (...rows) => {
+      const text = renderGatewayConfig(KEY_BASE, await parseTomlToCluster(withRows(...rows)), NO_NAMES);
+      const bindings = evalWorkerdConfig(writeRendered(dir, text), REPO, [join(dir, "code")]).services.find((s) => s.name === GATEWAY_WORKER).worker.bindings;
+      return bindings.filter((b) => b.name === HELPER_TOKEN_BINDING);
+    };
+    const taken = [{ name: HELPER_TOKEN_BINDING, fromEnvironment: HELPER_TOKEN_BINDING }];
+    const none = [{ name: HELPER_TOKEN_BINDING, text: "" }];
+    assert.deepEqual(await tokenOf([KEY_SOURCE_BINDING, 'value = "keychain://cloister/kek"'], TOKEN_ROW), taken);
+    // A key source the render cannot read, a secret one, takes the token
+    // when the host declares it, and the vault refuses at its first read of
+    // the key when it needs one and has none.
+    assert.deepEqual(await tokenOf([KEY_SOURCE_BINDING, 'secret = "kek-source"'], TOKEN_ROW), taken);
+    assert.deepEqual(await tokenOf([KEY_SOURCE_BINDING, 'secret = "kek-source"']), none);
+    assert.deepEqual(await tokenOf(), none);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("keySourceHelperScheme reads a literal key source of the host's as the vault reads it, and names its helper scheme", async () => {
+  for (const scheme of HELPER_SCHEMES) {
+    assert.equal(keySourceHelperScheme(await hostOf(withRows([KEY_SOURCE_BINDING, `value = "${scheme}cloister/kek"`]))), scheme);
+  }
+  // Trimmed, as kekSourceSpec reads it (src/vault-store.ts).
+  assert.equal(keySourceHelperScheme(await hostOf(withRows([KEY_SOURCE_BINDING, 'value = "  keychain://cloister/kek\\n"']))), "keychain://");
+  const none = [
+    ["no key source", GATEWAY_CLUSTER],
+    ["a secret key source", withRows([KEY_SOURCE_BINDING, 'secret = "kek-source"'])],
+    ["an env:// key source", withRows([KEY_SOURCE_BINDING, 'value = "env://VAULT_KEK"'], ["VAULT_KEK", 'secret = "gateway-kek"'])],
+    ["KEYCHAIN://, which the vault does not read as keychain://", withRows([KEY_SOURCE_BINDING, 'value = "KEYCHAIN://cloister/kek"'])],
+  ];
+  for (const [label, toml] of none) assert.equal(keySourceHelperScheme(await hostOf(toml)), null, label);
+  assert.equal(keySourceHelperScheme(null), null);
+});
+
+test("a caller token the render cannot hold to the host's declaration is refused, naming why (ADR-0019, amended 2026-12-23)", async () => {
+  const literal = await parseTomlToCluster(withRows([KEY_SOURCE_BINDING, 'value = "keychain://cloister/kek"'], [HELPER_TOKEN_BINDING, 'value = "not-a-token"']));
+  assert.equal(
+    refusalOf(() => renderGatewayConfig(KEY_BASE, literal, NO_NAMES)),
+    'bundle "gateway" declares KEK_HELPER_TOKEN, the caller token the vault sends the key helper, as a literal, so the token ' +
+      "would be written in cluster.toml and in what is rendered from it. Declare the row as a secret, which the placement sets " +
+      "from its store (ADR-0019, amended 2026-12-23; ADR-0074 §4)",
+  );
+  // A literal key source the helper reads, of each scheme the vault sends it, with no token.
+  for (const scheme of HELPER_SCHEMES) {
+    const cluster = await parseTomlToCluster(withRows([KEY_SOURCE_BINDING, `value = "${scheme}cloister/kek"`]));
+    assert.equal(
+      refusalOf(() => renderGatewayConfig(KEY_BASE, cluster, NO_NAMES)),
+      `bundle "gateway" declares VAULT_KEK_SOURCE as a key the helper resolves (${scheme}), and declares no env row ` +
+        "KEK_HELPER_TOKEN, so the vault would refuse it: it asks the helper nothing without a caller token. Declare the row as a " +
+        'secret, `name = "KEK_HELPER_TOKEN"` with `secret` naming the secret that holds the token, and give the helper the same ' +
+        "token (ADR-0019, amended 2026-12-23)",
+      scheme,
+    );
+  }
+  // A template that takes no token from the environment refuses the row as a value no binding reads.
+  const unread = await parseTomlToCluster(withRows(TOKEN_ROW));
+  assert.ok(refusalOf(() => renderGatewayConfig(BASE, unread, NO_NAMES)).includes('its env row "KEK_HELPER_TOKEN" is bound to no connection'));
 });
 
 test("an httpProxy route is refused: it reaches its upstream by a URL var, which a workerd config cannot hold (§5)", async () => {

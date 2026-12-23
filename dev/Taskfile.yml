@@ -15,10 +15,34 @@ tasks:
       - node dev/cluster-dev.mjs
 
   helper:start:
-    desc: "Start the leyline-sign-helper in the foreground on 127.0.0.1:8786 (cloister-99165e, ADR-0019). Builds first if needed."
-    deps: [rs:sign:helper]
+    desc: "Start the leyline-sign-helper in the foreground on 127.0.0.1:8786, answering only the vault's caller token, KEK_HELPER_TOKEN (cloister-99165e, ADR-0019, amended 2026-12-23). Checks the token, then builds if needed."
+    # The vault sends the helper the caller token KEK_HELPER_TOKEN binds, and
+    # the helper answers a caller whose token LEYLINE_SIGN_CALLER_TOKENS
+    # gives, here the one caller "vault". --require-auth makes it refuse to
+    # start with no token at all. The token is read first, by the grammar the
+    # vault reads it by (bearerTokenProblem, vault/src/kek-source.ts), so
+    # nothing is built for a helper the vault would send nothing. A bearer
+    # token holds no comma or whitespace, so the helper reads "vault=<token>"
+    # back as written. Task echoes a command as written, so it prints
+    # $KEK_HELPER_TOKEN, never the token.
+    preconditions:
+      - sh: test -n "${KEK_HELPER_TOKEN:-}"
+        msg: >-
+          KEK_HELPER_TOKEN is unset or empty. It is the caller token the vault sends the helper, which answers no request
+          without one (ADR-0019, amended 2026-12-23). Make one, for example
+          `export KEK_HELPER_TOKEN="$(openssl rand -hex 32)"`, and give the gateway's host the same token, as the
+          secret its env row KEK_HELPER_TOKEN names
+      - sh: >-
+          node --input-type=module -e 'import { bearerTokenProblem } from "./vault/src/kek-source.ts";
+          process.exitCode = bearerTokenProblem(process.env.KEK_HELPER_TOKEN ?? "") === null ? 0 : 1;'
+        msg: >-
+          KEK_HELPER_TOKEN is no bearer token as RFC 6750 §2.1 writes one: letters, digits and - . _ ~ + /, then any
+          number of =. The vault would refuse it and send the helper nothing (bearerTokenProblem, vault/src/kek-source.ts)
     cmds:
-      - rs/target/release/leyline-sign-helper --bind 127.0.0.1:8786 --foreground
+      # Task runs a task's deps before its preconditions, so the build is the
+      # first command, after the token is read.
+      - task: rs:sign:helper
+      - LEYLINE_SIGN_CALLER_TOKENS="vault=$KEK_HELPER_TOKEN" rs/target/release/leyline-sign-helper --bind 127.0.0.1:8786 --foreground --require-auth
 
   helper:status:
     desc: "Probe GET /healthz to confirm the leyline-sign-helper is reachable (cloister-99165e)."

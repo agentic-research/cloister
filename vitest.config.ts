@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { defineConfig } from "vitest/config";
 
@@ -21,6 +22,12 @@ export const { configPath, cloudflarePool, cloudflareTest } = await workerTestPo
 // VAULT_KEK_SECRET. The keychain:// scheme is the chosen test path
 // because it exercises the helper-mediated resolution that prod uses.
 const VITEST_KEK_BYTES = "vitest-deterministic-kek-32b-not-a-secret";
+
+// The caller token the vault sends the key helper (ADR-0019, amended
+// 2026-12-23), made each time the config loads, so no file holds it. The
+// stub below answers /resolve only to it, as the helper run with
+// LEYLINE_SIGN_CALLER_TOKENS and --require-auth does.
+const VITEST_KEK_HELPER_TOKEN = randomBytes(32).toString("hex");
 
 // The upstream hosts LLO's credential-isolation/v1 injection vectors name.
 // Read from the vectors, so a vector naming a new host is echoed without
@@ -232,9 +239,17 @@ export const workerConfig = {
       // Responds to GET /resolve?url=keychain://vitest-kek with the
       // deterministic test KEK bytes. Any other URL → 404 so tests
       // that accidentally point at a real keychain entry fail loudly.
+      // It authenticates first, as the helper does: a request without the
+      // vault's caller token (KEK_HELPER_TOKEN below) is answered 401.
       KEK_HELPER: async (req: Request) => {
         const u = new URL(req.url);
         if (u.pathname !== "/resolve") return new Response("not found", { status: 404 });
+        if (req.headers.get("authorization") !== `Bearer ${VITEST_KEK_HELPER_TOKEN}`) {
+          return new Response(JSON.stringify({ error: "unauthorized" }), {
+            status: 401,
+            headers: { "content-type": "application/json" },
+          });
+        }
         const spec = u.searchParams.get("url") ?? "";
         if (spec === "keychain://vitest-kek") {
           return new Response(VITEST_KEK_BYTES, {
@@ -253,6 +268,7 @@ export const workerConfig = {
       // production uses for macOS / Linux deployments. The miniflare
       // KEK_HELPER above intercepts the resolve call.
       VAULT_KEK_SOURCE: "keychain://vitest-kek",
+      KEK_HELPER_TOKEN: VITEST_KEK_HELPER_TOKEN,
       // Explicit test defaults over wrangler.toml's [vars]. The lease
       // gate is off unless a test turns it on: an auth test overrides
       // these bindings through its own envWithGate(...) helper, and a

@@ -80,7 +80,9 @@
 //           tier-promotes a bundle. The variable the gateway host's key
 //           source names, which the render binds on its Worker as the
 //           vault's key, is one: the host lists it (ADR-0014, ADR-0090
-//           §5, amended 2026-12-20).
+//           §5, amended 2026-12-20). So is the caller token the vault
+//           sends the key helper, KEK_HELPER_TOKEN, when the host declares
+//           it (ADR-0019, amended 2026-12-23).
 //
 //   Inv 3 — Every bundle in cluster.toml MUST declare a tier AND, if
 //           tier=hypervisor, a non-empty hypervisorRationale per math-
@@ -233,10 +235,10 @@ import { declaredDimensions } from "../cli/lib/cluster/confinement.mjs";
 import { CONFINEMENT_VERSION } from "../cli/lib/harness/confinement-lattice.mjs";
 import { UnsupportedSchemaError, validate as validateJsonSchema } from "../cli/lib/runtime/json-schema-subset.mjs";
 import { linkedImages, ociPins } from "../cli/lib/oci-artifact.mjs";
-import { assertHosts, envRowsOf, hostNameIn, inputHosts, insideHost, isHosted } from "../cli/lib/cluster/hosts.mjs";
+import { assertHosts, envRowsOf, gatewayValueRows, hostNameIn, inputHosts, insideHost, isHosted } from "../cli/lib/cluster/hosts.mjs";
 import { isServiceTarget } from "../cli/lib/cluster/connections.mjs";
 import { STATE_PATH, stateName } from "../cli/lib/cluster/state.mjs";
-import { GATEWAY_CONFIG_FILE, KEY_SOURCE_BINDING, keySourceVariable } from "../cli/lib/cluster/gateway-config.mjs";
+import { GATEWAY_CONFIG_FILE, HELPER_TOKEN_BINDING, KEY_SOURCE_BINDING, keySourceVariable } from "../cli/lib/cluster/gateway-config.mjs";
 import { GATEWAY_WORKER, gatewayHost } from "../cli/lib/cluster/gateway-host.mjs";
 import { lockedGeneratedBackends } from "../cli/lib/cluster/emit-gateway.mjs";
 import { readLock } from "../cli/lib/cluster/lockfile.mjs";
@@ -1131,6 +1133,24 @@ function checkInvariant2Key(host, violations) {
     );
   }
   return name;
+}
+
+// The caller token the vault sends the key helper is a credential binding
+// too (ADR-0019, amended 2026-12-23). When the gateway's host declares its env
+// row, the render binds it on the host's Worker from the environment, so the
+// host lists it in holdsCredential, and the allow-list then keeps it off every
+// other bundle's Worker. A host that declares none binds the empty text, which
+// holds nothing. Returns whether the host declares it.
+function checkInvariant2Token(host, violations) {
+  const declared = gatewayValueRows(host).some((r) => r?.name === HELPER_TOKEN_BINDING);
+  if (declared && !(host.holdsCredential ?? []).includes(HELPER_TOKEN_BINDING)) {
+    violations.push(
+      `lint-bundle-isolation: bundle "${host.name}" runs the gateway and declares ${HELPER_TOKEN_BINDING}, the caller token ` +
+        `the vault sends the key helper, which the render binds on its Worker (ADR-0019, amended 2026-12-23). ` +
+        `${HELPER_TOKEN_BINDING} is a credential binding: add it to the bundle's holdsCredential list in cluster.toml (Inv 2, ADR-0013).`,
+    );
+  }
+  return declared;
 }
 
 function checkInvariant3(cluster, violations) {
@@ -2603,6 +2623,7 @@ async function checkDirectory(directory, shared) {
   const services = config.services ?? [];
   const credentialAllowList = buildCredentialAllowList(cluster);
   const keyVariable = checkInvariant2Key(gateway, violations);
+  const tokenDeclared = checkInvariant2Token(gateway, violations);
   // The no-network Worker is no bundle's: it is the service the rail holds
   // every other cluster-tier Worker's global outbound to. Any other service
   // of its name is walked as the Worker it is.
@@ -2647,6 +2668,9 @@ async function checkDirectory(directory, shared) {
     keyVariable === null
       ? `no variable named by "${host}"'s ${KEY_SOURCE_BINDING}, so no key binding to hold for Inv 2`
       : `"${keyVariable}", the variable "${host}"'s ${KEY_SOURCE_BINDING} names, a credential binding "${host}" lists, for Inv 2 (ADR-0014)`,
+    tokenDeclared
+      ? `${HELPER_TOKEN_BINDING}, the caller token the vault sends the key helper, a credential binding "${host}" lists, for Inv 2 (ADR-0019)`
+      : `no ${HELPER_TOKEN_BINDING} row declared by "${host}", so no caller token to hold for Inv 2`,
     `${workersIn(config).reduce((n, w) => n + bindingsOf(w).filter((b) => b.durableObjectNamespace).length, 0)} durableObjectNamespace binding(s) checked for Inv 12 (cloister-f9d473)`,
     `${rows.length} connection binding(s) generated onto a Worker, none declared by hand, ${inputRows.length} binding(s) of inputs that run in no bundle generated the same way, and ` +
       `${(cluster.inputs ?? []).filter((i) => i.serviceBinding).length} input serviceBinding(s) bound, once, for Inv 16 (ADR-0075 §13, §14, §17)`,

@@ -86,9 +86,14 @@ Properties:
 - Also answers `GET /resolve`, which returns the bytes of a key its
   allow-list (`LEYLINE_SIGN_RESOLVE_ALLOW`) names: how the vault reads
   its key ([GETTING-STARTED](../GETTING-STARTED.md#the-key-helper)).
+- Names each caller by a bearer token (`LEYLINE_SIGN_CALLER_TOKENS`).
+  The vault sends its own, `KEK_HELPER_TOKEN`, and asks nothing without
+  it ([ADR-0019](adr/0019-sign-only-helper-protocol.md), amended
+  2026-12-23).
 - No supervisor unit ships: `task helper:start` runs it in the
-  foreground. ADR-0019 asks for a launchd unit on macOS and a systemd
-  user unit on Linux, which neither repository has.
+  foreground, with the vault's token as its one caller's and
+  `--require-auth`. ADR-0019 asks for a launchd unit on macOS and a
+  systemd user unit on Linux, which neither repository has.
 
 **Not to be confused with:** `signet-sign` (sibling Rust library
 crate, different repo, no daemon, no UDS) — see below.

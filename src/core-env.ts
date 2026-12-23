@@ -340,6 +340,14 @@ export interface CoreEnv {
   /// OS-keystore calls. Optional — only consulted when
   /// VAULT_KEK_SOURCE uses one of those schemes. See ADR-0014.
   KEK_HELPER?: HttpEndpoint;
+  /// The caller token the vault sends KEK_HELPER as `Authorization: Bearer`
+  /// (ADR-0019, amended 2026-12-23). The helper answers a request without a
+  /// token its LEYLINE_SIGN_CALLER_TOKENS gives a caller with 401, and the
+  /// vault asks it nothing without one. Under workerd a secret of the
+  /// gateway's host, taken from the environment (ADR-0090 §5), and null when
+  /// the host declares it and its process lacks the variable. Read only by
+  /// `kekHelperToken` (src/vault-store.ts).
+  KEK_HELPER_TOKEN?: string | null;
   /// Dev vault seed (JSON) — one credential the vault DO ingests at first
   /// use when `CLOISTER_MODE === "dev"`, via the existing putCredential
   /// (in-boundary, no external write route). Shape:

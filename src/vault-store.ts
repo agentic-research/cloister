@@ -1201,7 +1201,8 @@ export function kekSourceSpec(env: Pick<Env, "VAULT_KEK_SOURCE">): string {
 /**
  * What the vault reads its key from (vault/src/kek-source.ts): the text an
  * env:// spec names, read by the name the spec gives, and the helper, read by
- * its own and addressed where the host dials it (ADR-0075 §18). The spec is a
+ * its own and addressed where the host dials it (ADR-0075 §18), with the
+ * caller token the vault sends it (`kekHelperToken`). The spec is a
  * configuration value, and a deployment's secret, so no path's file holds the
  * name it gives (ADR-0090 §8, amended 2026-12-09). Under workerd the render
  * binds the variable a literal env:// spec of the gateway's host names
@@ -1213,8 +1214,22 @@ export function kekSourceEnv(env: Env): KekSourceEnv {
   return {
     text: (name: ConfiguredName) => bindingText(env, name),
     helper: env.KEK_HELPER,
+    helperToken: kekHelperToken(env),
     helperUrl: (path) => addressed(env, "KEK_HELPER", path),
   };
+}
+
+/**
+ * The caller token the vault sends the key helper (ADR-0019, amended
+ * 2026-12-23): the text bound as KEK_HELPER_TOKEN, as written, and undefined
+ * when none is. Under workerd the render binds the empty text when the
+ * gateway's host declares none, and the binding is null when the host
+ * declares it and its process lacks the variable (ADR-0090 §5): neither is a
+ * token. The key source asks the helper nothing without one, and refuses a
+ * token that is no bearer token (`bearerTokenProblem`, vault/src/kek-source.ts).
+ */
+export function kekHelperToken(env: Pick<Env, "KEK_HELPER_TOKEN">): string | undefined {
+  return typeof env.KEK_HELPER_TOKEN === "string" && env.KEK_HELPER_TOKEN.length > 0 ? env.KEK_HELPER_TOKEN : undefined;
 }
 
 /**

@@ -209,7 +209,9 @@ the attack surface in 7 rows. trust-root-friend's two adversarial
 cycles on 2026-05-12 closed 5 of the 7 code-side:
 
 - §15.1 `/resolve` allow-list gate
-- §15.2 bearer-token auth (`LEYLINE_SIGN_CALLER_TOKENS`)
+- §15.2 bearer-token auth (`LEYLINE_SIGN_CALLER_TOKENS`). The vault
+  sends its own token, `KEK_HELPER_TOKEN`, and asks the helper nothing
+  without it (ADR-0019, amended 2026-12-23; row V.5)
 - §15.3 per-caller rate-limit (independent buckets per token)
 - §15.5 strict Content-Type rejection (closes CSRF simple-POST)
 - §15.6 `RequestBodyLimitLayer` (closes no-Content-Length bypass)
@@ -220,8 +222,11 @@ attestation. NEW-1 from the cycle-2 verification (supervisor templates
 were dropping operators into `AuthConfig::Disabled`) closed via
 `--require-auth` fail-stop flag + EnvironmentFile wiring.
 
-Adversarial-test surface: LLO `rs/ll-open/sign/tests/host_adversarial.rs` (owned upstream since 2026-07-09 / bead `cloister-8f4d3f`) —
-5 tests, all green, gated into `task lint` via `rs:sign:host`.
+Adversarial-test surface: LLO `rs/ll-open/sign/tests/host_adversarial.rs`
+(owned upstream since 2026-07-09 / bead `cloister-8f4d3f`). Those tests
+are ley-line-open's: cloister's gate builds the crate at the pinned
+revision (`rs:sign:host`, through `rs:test`) and runs none of them. What
+cloister's gate runs of this surface is the vault's side of it, row V.5.
 
 ---
 
