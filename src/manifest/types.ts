@@ -15,6 +15,15 @@
  */
 
 import type { BindingName } from "../core-env.ts";
+import type { ProtocolMode } from "../generated/cloister.zod.ts";
+
+/**
+ * The revisions of MCP the gateway speaks to an mcpProxy upstream: the
+ * `ProtocolMode` enum of `manifest/cloister.capnp`, as its generated zod
+ * reads it, so the modes are stated once (ADR-0015 Phase 2, amended
+ * 2026-12-23).
+ */
+export type { ProtocolMode };
 
 // ── Top-level ─────────────────────────────────────────────────────────────
 
@@ -361,10 +370,9 @@ export interface HttpForwardBackend {
   requiresSession?: boolean;
   /**
    * Per-upstream protocol mode (ADR-0015 Phase 2 / cloister-a35fdb /
-   * SEP-2575 + SEP-2567):
+   * SEP-2575 + SEP-2567, amended 2026-12-23):
    *
-   *   - `"current"` (default; empty string treated identically): legacy
-   *     MCP 2025-11-25 lifecycle. `initialize` + optional sessions.
+   *   - `"current"`: MCP 2025-11-25. `initialize` + optional sessions.
    *   - `"next"`: sessionless. Each outbound request carries an
    *     `MCP-Protocol-Version` HTTP header and a `_meta` block with
    *     `clientInfo` / `clientCapabilities` / `protocolVersion`.
@@ -374,8 +382,13 @@ export interface HttpForwardBackend {
    *     `UnsupportedProtocolVersionError` response from the upstream,
    *     cache that fact and fall back to current-spec for the lifetime
    *     of the binding.
+   *
+   * Required, though the schema gives a declaration that leaves it out the
+   * default, `current`: the declaration reader gives every backend its mode,
+   * so the proxy restates no default, and a mode the enum does not hold is
+   * refused where it is read.
    */
-  protocolMode?: string;
+  protocolMode:  ProtocolMode;
   /**
    * Name of a workerd `Fetcher` Service binding that resolves to this
    * upstream (e.g. `"MACHE_MCP"`). When non-empty and bound, the runtime

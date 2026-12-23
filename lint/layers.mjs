@@ -67,6 +67,7 @@ export const LAYERS = Object.freeze({
   "manifest/cluster.capnp": "core/declaration",
   "src/manifest/cluster-types.ts": "core/declaration",
   "src/manifest/bundle-drift-guard.ts": "core/declaration",
+  "src/manifest/schema-issues.ts": "core/declaration",
   "cli/lib/cluster/toml-to-cluster.mjs": "core/declaration",
   "cli/lib/cluster/cluster-schema.mjs": "core/declaration",
   "cli/lib/cluster/toml-schema.mjs": "core/declaration",

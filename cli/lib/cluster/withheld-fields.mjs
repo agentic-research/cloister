@@ -73,6 +73,17 @@ export const WITHHELD = Object.freeze({
       `route ${JSON.stringify(isTable(row) ? row.path : undefined)} sets upstreamHost, which is retired: nothing read it. ` +
       `A request through the binding names the authority the gateway's host dials. Remove upstreamHost (ADR-0075 §18)`,
   },
+  // It held an mcpProxy backend's protocol mode as text, and the proxy read
+  // every text but "next" and "auto" as "current". The mode is protocolMode,
+  // which holds the modes the proxy implements and no other; the gateway's
+  // declaration reader refuses a value in gateway.json.
+  "HttpForwardBackend.protocolModeRetired": {
+    decision: "ADR-0015, amended 2026-12-23",
+    refusal: ({ row }) =>
+      `backend ${JSON.stringify(isTable(row) ? row.name : undefined)} sets protocolModeRetired, which is retired: ` +
+      `the backend's mode is protocolMode, one of "current", "next" and "auto" (ADR-0015, amended 2026-12-23). ` +
+      `Remove protocolModeRetired`,
+  },
   // A Worker's code is declared where workerd reads it, in its host's workerd
   // config. The parser refused only a path that was not empty.
   "WorkerdBundle.entryPoint": {

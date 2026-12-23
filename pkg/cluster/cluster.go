@@ -16,6 +16,15 @@ const (
 	TierCluster    Tier = "cluster"
 )
 
+// Which MCP revision the gateway speaks to an mcpProxy upstream.
+type ProtocolMode string
+
+const (
+	ProtocolModeCurrent ProtocolMode = "current"
+	ProtocolModeNext    ProtocolMode = "next"
+	ProtocolModeAuto    ProtocolMode = "auto"
+)
+
 type GeneratedBackendKind string
 
 const (
@@ -611,9 +620,12 @@ type HttpForwardBackend struct {
 	DynamicTools    bool      `json:"dynamicTools"`
 	StripPrefix     string    `json:"stripPrefix"`
 	RequiresSession bool      `json:"requiresSession"`
-	ProtocolMode    string    `json:"protocolMode"`
-	ServiceBinding  string    `json:"serviceBinding"`
-	Claims          []string  `json:"claims"`
+	// Retired: a value is refused. The mode is protocolMode.
+	ProtocolModeRetired string   `json:"protocolModeRetired"`
+	ServiceBinding      string   `json:"serviceBinding"`
+	Claims              []string `json:"claims"`
+	// Which MCP revision the gateway speaks to the upstream: 'current' (2025-11-25), 'next' (2026-07-28, sessionless) or 'auto'.
+	ProtocolMode ProtocolMode `json:"protocolMode"`
 }
 
 type McpTool struct {

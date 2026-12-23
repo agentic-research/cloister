@@ -11,7 +11,7 @@
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, posix, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseToml } from "smol-toml";
@@ -26,6 +26,7 @@ import { TOML_DERIVED } from "../../cli/lib/cluster/toml-shape.mjs";
 import { readImports } from "../../lint/lib/script-imports.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+const ADR_DIR = resolve(ROOT, "docs/adr");
 const schema = JSON.parse(readFileSync(SCHEMA_PATH, "utf8"));
 const errorsFor = (toml) => validate(parseToml(toml), schema);
 const tracked = execFileSync("git", ["-C", ROOT, "ls-files", "*cluster.toml"], { encoding: "utf8" }).trim().split("\n").filter(Boolean);
@@ -204,6 +205,11 @@ const WITHHELD_CASES = {
     schemaErrors: ['$.routes[0].serviceBindingProxy: unexpected property "upstreamHost"'],
     refusal: /^route "\/identity" sets upstreamHost, which is retired: nothing read it\. A request through the binding names the authority the gateway's host dials\. Remove upstreamHost \(ADR-0075 §18\)$/,
   },
+  "HttpForwardBackend.protocolModeRetired": {
+    toml: `${BASE}\n[[routes]]\npath = "/mcp"\nkind = "mcp"\n[[routes.mcp.backends]]\nname = "lsp"\nhandlesPrefix = "lsp_"\nkind = "mcpProxy"\n[routes.mcp.backends.mcpProxy]\nurlBinding = "LLO_MCP_URL"\nprotocolModeRetired = ""\n`,
+    schemaErrors: ['$.routes[0].mcp.backends[0].mcpProxy: unexpected property "protocolModeRetired"'],
+    refusal: /^backend "lsp" sets protocolModeRetired, which is retired: the backend's mode is protocolMode, one of "current", "next" and "auto" \(ADR-0015, amended 2026-12-23\)\. Remove protocolModeRetired$/,
+  },
   "WorkerdBundle.entryPoint": {
     toml: `${BASE}\n[[bundles]]\nname = "tool"\ntier = "cluster"\nkind = "workerd"\nworkerdServiceName = "tool"\n[bundles.workerd]\nhost = "edge"\nentryPoint = ""\n`,
     // BASE declares the first bundle.
@@ -239,7 +245,16 @@ for (const [field, { toml, schemaErrors, refusal, unreached }] of Object.entries
     for (const table of tables) assert.equal(Object.hasOwn(table.properties, key), false, `${field} is not offered`);
     if (unreached) assert.equal(Object.hasOwn(schema.$defs, unreached), false, "nothing a cluster.toml can write reaches it");
     // The decision that withholds it is a citation the refusal makes.
-    assert.match(WITHHELD[field].decision, /^(ADR-\d{4} §[A-Z]?\d+|cloister-[0-9a-f]{6})$/);
+    // An ADR whose sections are not numbered is cited by the amendment that
+    // decides it, which the ADR holds.
+    assert.match(WITHHELD[field].decision, /^(ADR-\d{4} §[A-Z]?\d+|ADR-\d{4}, amended \d{4}-\d{2}-\d{2}|cloister-[0-9a-f]{6})$/);
+    const amended = /^ADR-(\d{4}), amended (\d{4}-\d{2}-\d{2})$/.exec(WITHHELD[field].decision);
+    if (amended) {
+      const [adr] = readdirSync(ADR_DIR).filter((name) => name.startsWith(`${amended[1]}-`) && name.endsWith(".md"));
+      assert.ok(adr, `ADR-${amended[1]} is in docs/adr`);
+      const headings = readFileSync(resolve(ADR_DIR, adr), "utf8").split("\n").filter((line) => line.startsWith("## "));
+      assert.ok(headings.some((h) => h.startsWith(`## Amendment ${amended[2]} `)), `ADR-${amended[1]} holds an amendment of ${amended[2]}`);
+    }
     assert.notEqual(toml, BASE, "the case writes the field");
     assert.deepEqual(errorsFor(toml), schemaErrors);
     await assert.rejects(parseTomlToCluster(toml), (err) => {

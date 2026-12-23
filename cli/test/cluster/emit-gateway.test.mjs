@@ -547,10 +547,11 @@ test("generating twice writes the same bytes, and a check of the directory then 
   assert.deepEqual(check.changed, []);
 });
 
-test("the file leaves out each field whose value is its type's zero", async (t) => {
+test("the file leaves out each field whose value is its default", async (t) => {
   const { written: json } = await generated({ "cluster.toml": clusterToml(HEALTH, MCP), "cluster.lock.toml": lockToml(VALID_ROW) }, t);
   // The row's empty stripPrefix and serviceBinding, false requiresSession,
-  // and empty tools list are all left out; its true dynamicTools is not.
+  // empty tools list and protocol mode, current, the enum's default, are all
+  // left out; its true dynamicTools is not.
   assert.deepEqual(json.routes[1].kind.mcp.backends[0], {
     name: "probe",
     handlesPrefix: "probe_",
@@ -559,14 +560,47 @@ test("the file leaves out each field whose value is its type's zero", async (t) 
   assert.equal("fingerprint" in json.actor, false);
 });
 
-test("the minimal form is refused when a left-out zero would read back as another value", () => {
-  // Every default manifest/cloister.capnp declares is its type's zero today,
-  // so the gateway's reader cannot show this; a reader whose default is not
-  // a zero can.
-  const zeroDefault = (json) => ({ port: json.port ?? 0, name: json.name ?? "" });
-  assert.deepEqual(minimalForm({ port: 0, name: "gw" }, zeroDefault), { name: "gw" });
-  const otherDefault = (json) => ({ port: json.port ?? 8080, name: json.name ?? "" });
-  assert.throws(() => minimalForm({ port: 0, name: "gw" }, otherDefault), /does not read back from its minimal form/);
+test("the file writes a protocol mode that is not the default, and leaves out one that is", async (t) => {
+  const declared = (mode) => `
+[[routes.mcp.backends]]
+handlesPrefix = "lsp_"
+kind = "mcpProxy"
+name = "lsp"
+
+[routes.mcp.backends.mcpProxy]
+urlBinding = "LLO_MCP_URL"
+protocolMode = "${mode}"
+`;
+  const proxyOf = async (mode) => {
+    const { written, gateway } = await generated({ "cluster.toml": clusterToml(HEALTH, MCP, declared(mode)) }, t);
+    assert.equal(backendNamed(gateway, "lsp").kind.mcpProxy.protocolMode, mode, "the gateway reads the mode declared");
+    return written.routes[1].kind.mcp.backends[0].kind.mcpProxy;
+  };
+  assert.deepEqual(await proxyOf("next"), { urlBinding: "LLO_MCP_URL", protocolMode: "next" });
+  assert.deepEqual(await proxyOf("auto"), { urlBinding: "LLO_MCP_URL", protocolMode: "auto" });
+  assert.deepEqual(await proxyOf("current"), { urlBinding: "LLO_MCP_URL" });
+});
+
+test("the minimal form leaves out the value the reader gives a key it leaves out, whatever that value is", () => {
+  // Every default manifest/cloister.capnp declares but an enum's is its
+  // type's zero, so readers of the writer's own show the rest.
+  const reader = (json) => ({ port: json.port ?? 8080, name: json.name ?? "" });
+  assert.deepEqual(minimalForm({ port: 8080, name: "gw" }, reader), { name: "gw" });
+  assert.deepEqual(minimalForm({ port: 0, name: "gw" }, reader), { port: 0, name: "gw" });
+  // A struct is written, its keys left out by the same rule, and so is a list's element.
+  const nested = (json) => ({ kind: { health: json.kind?.health ?? null }, tags: (json.tags ?? []).map((t) => ({ on: t.on ?? true })) });
+  assert.deepEqual(minimalForm({ kind: { health: null }, tags: [{ on: true }, { on: false }] }, nested), {
+    kind: { health: null },
+    tags: [{}, { on: false }],
+  });
+});
+
+test("the minimal form is refused when the value the reader gives a key depends on the others", () => {
+  const dependent = (json) => ({ name: json.name ?? "", port: json.port ?? (json.name === undefined ? 0 : 8080) });
+  assert.throws(() => minimalForm({ name: "gw", port: 0 }, dependent), {
+    message: "the gateway's declaration does not read back from its minimal form: the value the reader gives a key " +
+      "the file leaves out depends on the declaration's other keys. Write every field, whatever its value.",
+  });
 });
 
 test("a directory generated before ADR-0090 is told its cloister.capnp is no longer read, and the file is kept", async (t) => {

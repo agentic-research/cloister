@@ -75,6 +75,7 @@ function envWith(url: string): Env {
 
 function rsrySpec(opts: { claims?: string[]; dynamicTools?: boolean } = {}): HttpForwardBackend {
   return {
+    protocolMode:   "current",
     urlBinding:     "ROSARY_MCP_URL",
     tools:          [],
     dynamicTools:   opts.dynamicTools ?? true,
@@ -201,6 +202,7 @@ describe("rsry_* mcpProxy: instantiate() integration (cloister-c2bd47)", () => {
                   handlesPrefix: "rsry_",
                   kind: {
                     mcpProxy: {
+                      protocolMode:   "current",
                       urlBinding:     "ROSARY_MCP_URL",
                       tools:          [],
                       dynamicTools:   true,

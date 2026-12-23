@@ -14,6 +14,22 @@
 // cluster.toml, is typed by `Cluster` here, and `validateCluster` checks what
 // the schema cannot state.
 
+import type { ProtocolMode } from "../generated/cluster.zod.ts";
+
+/**
+ * The revisions of MCP the gateway speaks to an mcpProxy upstream (ADR-0015
+ * Phase 2, amended 2026-12-23), as the enum of `manifest/cluster.capnp`
+ * declares them: the generated type, so the modes are stated once.
+ *
+ * - `current` — MCP 2025-11-25: `initialize`, and a session when the backend
+ *   requires one.
+ * - `next` — MCP 2026-07-28, sessionless: `server/discover`, and the
+ *   revision on every request.
+ * - `auto` — `next` first, and `current` once the upstream refuses next's
+ *   revision.
+ */
+export type { ProtocolMode };
+
 /** Top-level cluster value — one per deployment. */
 export interface Cluster {
   metadata: ClusterMetadata;
@@ -870,9 +886,20 @@ export interface HttpForwardBackend {
   dynamicTools:    boolean;
   stripPrefix:     string;
   requiresSession: boolean;
-  protocolMode:    string;
+  /**
+   * Retired (ADR-0015, amended 2026-12-23): it held the mode as text, and the
+   * proxy read every text but "next" and "auto" as "current". capnp keeps it
+   * for its ordinal, the parser refuses a value (WITHHELD,
+   * cli/lib/cluster/withheld-fields.mjs), and the file leaves it out.
+   */
+  protocolModeRetired: string;
   serviceBinding:  string;
   claims:          readonly string[];
+  /**
+   * Which revision of MCP the gateway speaks to the upstream: one of the modes
+   * `ProtocolMode` holds, `current` when the file leaves it out.
+   */
+  protocolMode:    ProtocolMode;
 }
 
 export interface ServiceBindingBackend {

@@ -13,13 +13,16 @@
 // with (`readGatewayDeclaration`, src/manifest/declaration.ts), so a
 // declaration the gateway would refuse is refused where it is made.
 //
-// The file holds the declaration's minimal form: an object key whose value is
-// its type's zero ("", 0, false, []) is left out, and a reader takes the
-// schema's default for it. Every default manifest/cloister.capnp declares is
-// its type's zero, and the render refuses a declaration whose minimal form
-// reads back different, so it fails if one ever is not. A field reaches the
-// file only when it is set, so a file a newer `cloister` writes stays
-// readable by an older gateway unless it uses what the older one lacks.
+// The file holds the declaration's minimal form: an object key is left out
+// when its value is the one the gateway's reader gives it when the file leaves
+// it out, which is the schema's default. The writer asks the reader
+// (`parseGatewayDeclaration`) what those values are, so it states no default
+// and guesses none from a value's type: an enum's default is a name, as an
+// mcpProxy backend's `protocolMode` is `current`. The render refuses a
+// declaration whose minimal form reads back different. A field reaches the
+// file only when its value is not its default, so a file a newer `cloister`
+// writes stays readable by an older gateway unless it uses what the older one
+// lacks.
 
 import { heldLock } from "../oci-artifact.mjs";
 import { loadClusterSchema } from "./cluster-schema.mjs";
@@ -117,9 +120,15 @@ export async function renderGatewayDeclaration(cluster, generatedBackends = [], 
 }
 
 /**
- * `declaration` with each object key whose value is its type's zero left
- * out, refused unless `parse`, the reader that gives a left-out field its
- * default, reads it back to `declaration`.
+ * `declaration` with each object key left out whose value is the one `parse`,
+ * the gateway's reader, gives the key when it is left out. `parse` reads the
+ * declaration with each key whose value is a scalar or an empty list left out,
+ * at every depth, and a key of those keeps its value where the reading gives
+ * it another. A struct is written, its keys left out by the same rule, and so
+ * is each element of a list: a union's member, a struct or `null`, is written,
+ * so the reading names the member the declaration names. Refused unless
+ * `parse` reads the result back to `declaration`, which it does unless the
+ * value it gives a key depends on the others.
  *
  * @template T
  * @param {T} declaration  as `parse` returns it
@@ -127,25 +136,43 @@ export async function renderGatewayDeclaration(cluster, generatedBackends = [], 
  * @returns {unknown}
  */
 export function minimalForm(declaration, parse) {
-  const minimal = withoutZeros(declaration);
+  const minimal = withoutDefaults(declaration, parse(withoutLeaves(declaration)));
   if (JSON.stringify(parse(minimal)) !== JSON.stringify(declaration)) {
     throw new TypeError(
-      "the gateway's declaration does not read back from its minimal form: a default " +
-      "manifest/cloister.capnp declares is not its type's zero, so leaving out a zero changes " +
-      "what the gateway reads. Write every field that default applies to, whatever its value.",
+      "the gateway's declaration does not read back from its minimal form: the value the reader gives " +
+      "a key the file leaves out depends on the declaration's other keys. Write every field, whatever its value.",
     );
   }
   return minimal;
 }
 
-/** An object's keys whose values are their type's zero, left out, at every depth. Array elements are kept. */
-function withoutZeros(value) {
-  if (Array.isArray(value)) return value.map(withoutZeros);
+/** Whether `value` is one the minimal form may leave out: a scalar or an empty list. */
+const isLeaf = (value) => (value !== null && typeof value !== "object") || (Array.isArray(value) && value.length === 0);
+
+/** `value` with each object key whose value is a leaf (`isLeaf`) left out, at every depth. A list's elements are kept. */
+function withoutLeaves(value) {
+  if (Array.isArray(value)) return value.map(withoutLeaves);
   if (value === null || typeof value !== "object") return value;
   const out = {};
   for (const [key, v] of Object.entries(value)) {
-    if (v === "" || v === 0 || v === false || (Array.isArray(v) && v.length === 0)) continue;
-    out[key] = withoutZeros(v);
+    if (!isLeaf(v)) out[key] = withoutLeaves(v);
+  }
+  return out;
+}
+
+/**
+ * `value` with each object key left out whose value is a leaf (`isLeaf`) the
+ * same as the one `defaults`, its reading with every leaf left out, holds at
+ * that place. A list's elements are kept.
+ */
+function withoutDefaults(value, defaults) {
+  if (Array.isArray(value)) return value.map((v, i) => withoutDefaults(v, Array.isArray(defaults) ? defaults[i] : undefined));
+  if (value === null || typeof value !== "object") return value;
+  const out = {};
+  for (const [key, v] of Object.entries(value)) {
+    const d = defaults !== null && typeof defaults === "object" && Object.hasOwn(defaults, key) ? defaults[key] : undefined;
+    const same = Array.isArray(v) ? Array.isArray(d) && d.length === 0 : v === d;
+    if (!(isLeaf(v) && same)) out[key] = withoutDefaults(v, d);
   }
   return out;
 }

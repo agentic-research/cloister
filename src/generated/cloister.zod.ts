@@ -7,6 +7,9 @@
 
 import { z } from "zod";
 
+export const ProtocolModeSchema = z.enum(["current", "next", "auto"]);
+export type ProtocolMode = "current" | "next" | "auto";
+
 export const MetadataSchema: z.ZodType<Metadata> = z.lazy(() =>
   z.object({
     name: z.string().default(""),
@@ -208,9 +211,10 @@ export const HttpForwardBackendSchema: z.ZodType<HttpForwardBackend> = z.lazy(()
     dynamicTools: z.boolean().default(false),
     stripPrefix: z.string().default(""),
     requiresSession: z.boolean().default(false),
-    protocolMode: z.string().default(""),
+    protocolModeRetired: z.string().default(""),
     serviceBinding: z.string().default(""),
     claims: z.array(z.string()).readonly().default([]),
+    protocolMode: ProtocolModeSchema.default("current"),
   }).strict());
 
 export interface HttpForwardBackend {
@@ -219,9 +223,10 @@ export interface HttpForwardBackend {
   dynamicTools: boolean;
   stripPrefix: string;
   requiresSession: boolean;
-  protocolMode: string;
+  protocolModeRetired: string;
   serviceBinding: string;
   claims: readonly string[];
+  protocolMode: ProtocolMode;
 }
 
 export const ServiceBindingBackendSchema: z.ZodType<ServiceBindingBackend> = z.lazy(() =>

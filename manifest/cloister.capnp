@@ -538,22 +538,19 @@ struct HttpForwardBackend {
   # ID. Leave false for genuinely stateless upstreams (LLO daemon).
   requiresSession @4 :Bool;
 
-  # Per-upstream protocol mode (ADR-0015 Phase 2 / SEP-2575 / SEP-2567):
-  #   - "current" (default, empty string treated as same): legacy MCP
-  #     2025-11-25 lifecycle. `initialize` + (optional) sessions.
-  #   - "next":    sessionless. Every request carries the
-  #     `MCP-Protocol-Version` HTTP header and a `_meta` block with
-  #     `clientInfo`, `clientCapabilities`, `protocolVersion`. Catalog
-  #     introspection goes through `server/discover` instead of
-  #     `initialize`. No `Mcp-Session-Id` header. No
-  #     `notifications/initialized` notification.
-  #   - "auto":    try sessionless first; on a 400
-  #     `UnsupportedProtocolVersionError` from the upstream, cache that
-  #     fact and fall back to the legacy lifecycle. The cache lives for
-  #     the lifetime of the binding (i.e. until cloister restarts).
-  # Field is optional/append-only for back-compat with manifests built
-  # against older schemas; absent ⇒ "current".
-  protocolMode @5 :Text;
+  # Retired (ADR-0015, amended 2026-12-23). It held the protocol mode as
+  # text, and the proxy read every text but "next" and "auto" as "current",
+  # so a mode it does not implement, a misspelt one among them, ran the
+  # 2025-11-25 lifecycle without a word. The mode is `protocolMode @8`
+  # below, and the gateway's declaration reader refuses a value here.
+  #
+  # The ordinal STAYS (ADR-0004): only the NAME changed, which is safe
+  # because capnp puts ordinals on the wire and names only in generated
+  # code. A declaration written before the rename names the mode
+  # `protocolMode`, which is the new field's name, and holds a mode the
+  # enum holds, or none: the gateway's minimal form leaves out an empty
+  # text. Do not reuse @5 for anything else.
+  protocolModeRetired @5 :Text;
 
   # Name of a workerd Service binding (Fetcher) that resolves to this
   # backend (e.g. "MACHE_MCP"). When non-empty, the runtime calls
@@ -586,6 +583,32 @@ struct HttpForwardBackend {
   # block so a single upstream MCP server can be split across N
   # backend declarations in the generated manifest. Per cloister-8ede3f.
   claims @7 :List(Text);
+
+  # Per-upstream protocol mode (ADR-0015 Phase 2 / SEP-2575 / SEP-2567,
+  # amended 2026-12-23): which revision of MCP the gateway speaks to the
+  # upstream, one of the modes `ProtocolMode` holds. A declaration that
+  # leaves it out has the default, `current`, the enum's first enumerant;
+  # one that names another mode is refused when it is read.
+  protocolMode @8 :ProtocolMode;
+}
+
+# The revisions of MCP the gateway speaks to an mcpProxy upstream (ADR-0015
+# Phase 2, amended 2026-12-23).
+enum ProtocolMode {
+  # MCP 2025-11-25: `initialize`, then `notifications/initialized`, and the
+  # captured `Mcp-Session-Id` on every later request when the backend
+  # requires a session.
+  current @0;
+  # MCP 2026-07-28, sessionless: every request carries the
+  # `MCP-Protocol-Version` header and a `_meta` block with `clientInfo`,
+  # `clientCapabilities` and `protocolVersion`; the catalog is read through
+  # `server/discover`, not `initialize`. No `Mcp-Session-Id`, and no
+  # `notifications/initialized`.
+  next @1;
+  # `next` first; once the upstream answers with a 400
+  # `UnsupportedProtocolVersionError`, `current`, for as long as the
+  # gateway runs.
+  auto @2;
 }
 
 struct ServiceBindingBackend {

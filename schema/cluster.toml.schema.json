@@ -76,6 +76,15 @@
         "cluster"
       ]
     },
+    "ProtocolMode": {
+      "type": "string",
+      "description": "Which MCP revision the gateway speaks to an mcpProxy upstream.",
+      "enum": [
+        "current",
+        "next",
+        "auto"
+      ]
+    },
     "ClusterMetadata": {
       "type": "object",
       "description": "Names the cluster.",
@@ -1154,9 +1163,6 @@
         "requiresSession": {
           "type": "boolean"
         },
-        "protocolMode": {
-          "type": "string"
-        },
         "serviceBinding": {
           "type": "string"
         },
@@ -1165,6 +1171,10 @@
           "items": {
             "type": "string"
           }
+        },
+        "protocolMode": {
+          "$ref": "#/$defs/ProtocolMode",
+          "description": "Which MCP revision the gateway speaks to the upstream: 'current' (2025-11-25), 'next' (2026-07-28, sessionless) or 'auto'."
         }
       }
     },

@@ -64,6 +64,7 @@ function envFor(fixtureUrl: string, extra: Record<string, string> = {}): Env {
 
 function specFor(overrides: Partial<HttpForwardBackend> = {}): HttpForwardBackend {
   return {
+    protocolMode:    "current",
     urlBinding:      FIXTURE_BINDING,
     tools:           [],
     dynamicTools:    true,

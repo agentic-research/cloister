@@ -186,12 +186,13 @@ test("product modules do not import repository scripts or spawn Task", () => {
   const files = productScripts();
 
   // The reader reads this tree: an import() of a written specifier, which is
-  // how the CLI loads its generated schema, is one it finds.
+  // how the CLI loads its generated schema, is one it finds, beside a
+  // declaration's import.
   const schema = "cli/lib/cluster/cluster-schema.mjs";
   assert.ok(files.includes(schema), `${schema} is a product module`);
   assert.deepEqual(
     readImports(schema, readFileSync(resolve(ROOT, schema), "utf8")).specifiers,
-    ["../../../src/generated/cluster.zod.ts"],
+    ["../../../src/manifest/schema-issues.ts", "../../../src/generated/cluster.zod.ts"],
   );
 });
 

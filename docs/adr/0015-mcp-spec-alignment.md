@@ -902,3 +902,58 @@ reads and refuses, and an event-stream answer through each of the three
 callers; `test/manifest/mcp-proxy-dynamic.test.ts` holds each answer the proxy
 reads, and the method each message it sends names, in a session and out of
 one.
+
+## Amendment 2026-12-23 — a backend's protocol mode is one the proxy implements
+
+An `mcpProxy` backend names the MCP revision the gateway speaks to its
+upstream in `protocolMode` (item 4 of the Decision): `current` (2025-11-25,
+with a session where the upstream requires one), `next` (2026-07-28,
+sessionless) or `auto` (sessionless until the upstream refuses
+`server/discover`, then `current`). Both schemas declared the field as text,
+and the proxy read every value but `next` and `auto` as `current`: the empty
+text, and a misspelt mode (`nxt`, `Next`) alike, so a backend declared to
+speak 2026-07-28 could speak 2025-11-25 with nothing to say so.
+
+- **The mode is an enum**, `ProtocolMode`, in `manifest/cluster.capnp` and
+  `manifest/cloister.capnp`: `current`, `next` and `auto`, the first the
+  default. The text field keeps its ordinal, renamed `protocolModeRetired`
+  (ADR-0004), and the mode is a new field, `protocolMode @8`, so a
+  declaration writes the key it wrote. The generated zod, Go and published
+  cluster.toml schemas carry the enum, and the hand types take it from the
+  generated zod (`ProtocolMode`), so the modes are written once.
+- **A mode the enum does not hold is refused where a declaration is read**:
+  cluster.toml's parser and the gateway's declaration reader
+  (`readGatewayDeclaration`) name the field and the modes there are, in the
+  schema's words. A value of `protocolModeRetired` is refused by name: in
+  cluster.toml any value, since the published schema does not define the key
+  (`withheld-fields.mjs`), and in `gateway.json` a value but the empty text,
+  which a JSON reader cannot tell from one left out, as `upstreamHost` is
+  (ADR-0075 §18). The writer (`clusterToToml`) refuses to write one.
+- **The proxy restates no default.** The declaration reader gives every
+  backend its mode and the gateway's type requires one, so the proxy reads the
+  mode it is given, and a value that is none of the three, which only code
+  that bypasses both can give, is refused where the proxy reads it, where it
+  was read as `current`.
+- **The gateway's declaration reader reads a refusal inside a union as
+  cluster.toml's parser does** (`capnpIssues`, `src/manifest/schema-issues.ts`,
+  which both use): it names the field in the member the declaration names,
+  where it named the route's kind as zod's "Invalid input".
+- **`gateway/gateway.json` leaves out the value the gateway's reader gives a
+  field the file leaves out** (`minimalForm`,
+  `cli/lib/cluster/emit-gateway.mjs`). It left out a value that was its
+  type's zero (`""`, `0`, `false`, `[]`), and an enum's default is a name, so
+  every backend's mode would have reached the file, and so would a field later
+  declared as an enum, in every file, where a gateway older than the field
+  refuses a key it does not define. The writer asks the reader what it gives
+  each key it leaves out, so it states no default, and a backend's mode
+  reaches the file only when it is not `current`.
+
+`cli/test/cluster/cluster-toml-roundtrip.test.mjs` holds each mode through
+the round trip, and the parser's and the writer's refusals;
+`gen/test/cluster-toml-schema.test.mjs` holds the retired field to the
+published schema and the parser's refusal; `test/manifest/declaration.test.ts`
+holds the gateway's reading of each mode, its refusals, and the default;
+`cli/test/cluster/emit-gateway.test.mjs` holds that `gateway.json` writes a
+mode that is not the default and leaves out one that is; and
+`test/manifest/mcp-proxy-dynamic.test.ts` holds that a mode the schema does
+not declare reaches no upstream.

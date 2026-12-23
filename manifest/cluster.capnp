@@ -1244,12 +1244,16 @@ struct HttpForwardBackend {
   # captured `Mcp-Session-Id` on every subsequent request).
   requiresSession @4 :Bool;
 
-  # Per-upstream protocol mode (ADR-0015 Phase 2):
-  #   - "" / "current": legacy MCP 2025-11-25 lifecycle
-  #   - "next": sessionless
-  #   - "auto": try sessionless first, fall back to legacy on
-  #     UnsupportedProtocolVersionError
-  protocolMode @5 :Text;
+  # Retired (ADR-0015, amended 2026-12-23). It held the protocol mode as
+  # text, and the proxy read every text but "next" and "auto" as "current",
+  # so a mode it does not implement, a misspelt one among them, ran the
+  # 2025-11-25 lifecycle without a word. The mode is `protocolMode @8`, a
+  # `ProtocolMode`, which holds the modes the proxy implements and no other.
+  #
+  # The ordinal STAYS (ADR-0004): only the NAME changed, which is safe
+  # because capnp puts ordinals on the wire and names only in generated
+  # code. Do not reuse @5 for anything else.
+  protocolModeRetired @5 :Text $Traits.doc("Retired: a value is refused. The mode is protocolMode.");
 
   # Name of a workerd Service binding (Fetcher) that resolves to this
   # backend (e.g. "MACHE_MCP"). When non-empty + bound, the runtime
@@ -1261,6 +1265,18 @@ struct HttpForwardBackend {
   # non-empty, filters the derived catalog to just these names + advertises
   # them verbatim (no prefix-add).
   claims @7 :List(Text);
+
+  # Which revision of MCP the gateway speaks to the upstream (ADR-0015
+  # Phase 2, amended 2026-12-23). A file that leaves it out has the
+  # default, `current`, capnp's first enumerant, and one that names a mode
+  # `ProtocolMode` does not hold is refused where it is read.
+  protocolMode @8 :ProtocolMode $Traits.doc("Which MCP revision the gateway speaks to the upstream: 'current' (2025-11-25), 'next' (2026-07-28, sessionless) or 'auto'.");
+}
+
+enum ProtocolMode $Traits.doc("Which MCP revision the gateway speaks to an mcpProxy upstream.") {
+  current @0;  # 2025-11-25: initialize, and a session when the backend requires one
+  next    @1;  # 2026-07-28, sessionless: server/discover, and the revision on every request
+  auto    @2;  # next, and current once the upstream refuses next's revision
 }
 
 struct ServiceBindingBackend {
