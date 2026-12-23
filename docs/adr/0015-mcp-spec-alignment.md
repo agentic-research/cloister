@@ -744,3 +744,75 @@ the request it answers (JSON-RPC 2.0 §5), and the client had sent none.
 `test/contracts.test.ts` ("McpEdgeRoute HTTP methods") holds GET, HEAD, PUT
 and DELETE to the 405 at the route, and `test/mcp.test.ts` holds GET and
 DELETE to it through the Worker.
+
+## Amendment 2026-12-23 — the proxy reads an upstream's answer as the transport writes it
+
+Streamable HTTP has a server answer a POST that carries a request in one of
+two ways, which the answer's Content-Type names: `application/json`, one JSON
+object, the response; or `text/event-stream`, an event stream, in which the
+server may send its own requests and notifications before the response
+(MCP 2025-11-25, Transports, "Sending Messages to the Server"). Only
+`tools/call` read both. It matched the Content-Type's text, read any answer it
+did not take for an event stream as JSON, and passed over a body it could not
+parse. It parsed an event stream with a parser of its own, which ended a line
+only at LF or CRLF, dispatched an event no blank line ended, read an event of
+any type as a message, and passed over one whose data did not parse. It read
+only a response to request 0, so it passed over an error that names no
+request and a response to another. Once it had the response it released the
+stream without cancelling it, so the rest of the stream stayed open. A
+listing answered with an event stream was refused as a body that cannot be
+read as JSON, and `initialize`'s answer was read only when it was JSON, its
+version check passed over otherwise.
+
+- **An answer is read by its media type** (`answer`,
+  `src/manifest/backends/mcp-proxy.ts`), which `contentType`
+  (`src/wire/media-type.ts`) reads by WHATWG MIME Sniffing's grammar ("parse a
+  MIME type"), through `MIMEType` from `node:util`, which workerd serves under
+  `nodejs_compat`, set on both deployment paths. `application/json` is one
+  JSON-RPC response and `text/event-stream` an event stream. JSON that is no
+  object, such as a batch, is refused: the proxy sends one request, which one
+  response answers. Any other media type, none, and a value that is no MIME
+  type, such as the list two Content-Type headers combine into, are refused by
+  name, and the body is let go of unread.
+- **An event stream is read as HTML reads one** ("Interpreting an event
+  stream"), by `streamEvents` (`src/manifest/backends/event-stream.ts`): a
+  line ends at CRLF, LF or CR, a blank line dispatches an event, and the
+  stream's end discards one no blank line ended. The platform's
+  `EventSource.from` is not used: an event ID set by an event with no data,
+  as a priming event is, cannot be read from it; it keeps an `id` that holds
+  U+0000, which HTML's steps ignore; it reports the stream's end only as an
+  error the platform logs as uncaught; and closing it does not cancel the
+  stream it reads.
+- **Each `message` event's data is one JSON-RPC message**, which MCP's schema
+  defines (`JSONRPCMessage`). An event whose data is empty carries none: MCP
+  2025-11-25 has a server prime a stream with one, to give a client an event
+  ID to resume from. An event of another type is no message. The upstream's
+  requests are answered as they come, its notifications are not read, and the
+  response ends the read: the rest of the stream is cancelled, which lets the
+  connection go. An event whose data is not JSON, a message MCP does not
+  define, a stream that ends before the response, and one that fails, are
+  refused. Cloister resumes no stream, so a refusal names the last event ID
+  the stream set.
+- **The response is the one to the request**: MCP's `JSONRPCResponse`, to the
+  request's id (each request the proxy makes is id 0, the one request of its
+  POST), or naming none, as an error to a request whose id could not be read
+  does. A response to another request is refused. A result that names no
+  `resultType` is read as `complete` in either mode, as MCP has a client read
+  one from a server of an earlier revision, and as the tool result's reader
+  does (`upstreamToolResult`, `src/backends.ts`).
+- **Every answer is read so**: `initialize`'s, `tools/list`'s in both modes,
+  and `tools/call`'s. `initialize` refuses an error, and a result that names
+  no protocol version, which `InitializeResult` requires in each revision
+  that has `initialize`.
+- **Every Content-Type the gateway reads is read so.** The receipt emitter
+  leaves an event stream to its stream wrapper by its media type, and the
+  token endpoint reads a form by its own, so a longer type that starts the
+  same is another. `lint:media-type` holds the gateway's code to the one
+  reader: outside `src/wire/media-type.ts` it refuses a read of the header by
+  its name.
+
+`test/manifest/event-stream.test.ts` holds the reader to HTML's steps and
+examples, `test/wire/media-type.test.ts` the media type to the grammar, and
+`test/manifest/mcp-proxy-dynamic.test.ts` ("an upstream's answer, read as
+Streamable HTTP writes it") each answer the proxy reads, refuses and lets go
+of.

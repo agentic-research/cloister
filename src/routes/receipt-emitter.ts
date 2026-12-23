@@ -42,6 +42,7 @@ import {
 import { base64Decode } from "../wire/base64.ts";
 import { canonicalDecimalValue } from "../wire/decimal.ts";
 import { hexDecode } from "../wire/hex.ts";
+import { hasMediaType } from "../wire/media-type.ts";
 import {
   type DelegatedReceiptSigner,
   delegatedReceiptSignerFrom,
@@ -303,12 +304,10 @@ export async function attachReceipt(
   if (!ctx.signer && !ctx.delegated) return response;
   if (response.status < 200 || response.status >= 300) return response;
 
-  // SSE / streaming detection: if the content-type is event-stream OR
-  // there's no Content-Length AND the body is a non-byte stream, defer
-  // to the streaming wrapper. We're conservative — only the explicit
-  // event-stream content-type triggers the deferral.
-  const ct = (response.headers.get("content-type") ?? "").toLowerCase();
-  if (ct.startsWith("text/event-stream")) {
+  // An event stream is signed as it closes, by the streaming wrapper, so it
+  // is left to it: the response's media type says which it is, read by the
+  // MIME grammar (`hasMediaType`), and any other is signed here, whole.
+  if (hasMediaType(response.headers, "text/event-stream")) {
     // Caller should be using wrapSseWithReceiptStream; pass through.
     return response;
   }
