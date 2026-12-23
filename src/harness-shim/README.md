@@ -104,6 +104,12 @@ as the parser writes them, which is what Node's fetch writes on the request
 line, so neither a fragment nor a `?` with no query after it is sent or
 signed.
 
+It follows no redirect. A 3xx the gateway answers with, an upstream's that the
+vault relays among them, is the answer the shim relays, with its `Location` as
+written, and the harness's client may follow it itself, as it would with no
+shim. So the request, its lease and, in audit mode, the harness's own
+`Authorization` go to the gateway alone (ADR-0040, amended 2026-12-23).
+
 ## Where its certificates come from
 
 A shim has one source (`certificate-source.ts`), and signs the same way
@@ -151,7 +157,8 @@ The shim doesn't change that boundary; it only carries the lease.
   shim other routes the gateway serves, and targets that are not paths, and
   watches it answer each itself, asking for no certificate and sending
   nothing; a request on a surface reaches the gateway at the URL it was
-  signed over.
+  signed over; and a redirect the gateway answers with reaches the client as
+  the gateway wrote it, while the place it names receives nothing.
 - **Its certificates** — `lint/test/harness-shim-cert-source.test.mjs` holds
   the identity checks, the renewal, the run's channel and the program, with
   certificates a run's authority issued; `lint/test/harness-shim-lifeline.test.mjs`

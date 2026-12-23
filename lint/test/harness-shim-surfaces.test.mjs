@@ -6,7 +6,8 @@
 // any other path itself, and a target that is not a path, before it asks for a
 // certificate (ADR-0040, amended 2026-12-23). It reads the target onto the
 // gateway's origin with the URL parser, and signs the URL it sends, as Node's
-// fetch writes it on the request line.
+// fetch writes it on the request line. It follows no redirect: a 3xx the
+// gateway answers with is the answer it relays.
 //
 // node:test, NOT vitest: the shim is a host-side Node program, and the worker
 // tests run inside workerd, where `node:http.createServer` throws.
@@ -194,6 +195,69 @@ test("a request on a surface goes to the URL the parser reads, signed over the U
   }
   assert.equal(arrived.length, 4);
   assert.equal(asked.count, 4);
+});
+
+test("a redirect the gateway answers with is the answer the shim relays: it follows none, and the place it names receives nothing", async (t) => {
+  const { identity } = await runIdentity();
+  /** What reached the place each redirect names: another origin, a port of its own. */
+  const elsewhere = [];
+  const named = createServer((req, res) => {
+    req.resume();
+    req.on("end", () => {
+      elsewhere.push(`${req.method} ${req.url}`);
+      res.end("elsewhere");
+    });
+  });
+  const location = `http://127.0.0.1:${await listening(named)}/taken`;
+  /** The status the gateway answers the next request with. */
+  let status = 0;
+  /** What reached the gateway: each request's method, and the harness's credential as audit mode carries it. */
+  const arrived = [];
+  const gateway = createServer((req, res) => {
+    req.resume();
+    req.on("end", () => {
+      arrived.push({ method: req.method, harnessAuthorization: req.headers["x-harness-authorization"] });
+      res.statusCode = status;
+      res.setHeader("location", location);
+      res.end("moved");
+    });
+  });
+  const gatewayOrigin = `http://127.0.0.1:${await listening(gateway)}`;
+  // Audit mode, which carries the harness's own Authorization to the gateway.
+  const shim = createShimServer({ port: 0, cloisterBaseUrl: gatewayOrigin, preserveAuth: true }, () => identity);
+  const shimPort = await listening(shim);
+  t.after(async () => {
+    await closed(shim);
+    await closed(gateway);
+    await closed(named);
+  });
+
+  const HARNESS_CREDENTIAL = "Bearer harness-credential-not-a-secret";
+  let sent = 0;
+  for (const path of ["/mcp", "/vault/proxy/svc/v1/messages"]) {
+    for (const redirect of [301, 302, 303, 307, 308]) {
+      for (const method of ["POST", "GET"]) {
+        status = redirect;
+        const answer = await fetch(`http://127.0.0.1:${shimPort}${path}`, {
+          method,
+          headers: { authorization: HARNESS_CREDENTIAL },
+          body: method === "POST" ? "{}" : undefined,
+          // The shim's answer as it relays it, which a client may follow.
+          redirect: "manual",
+          // A deadline, so a shim that never answers fails here rather than hangs.
+          signal: AbortSignal.timeout(5_000),
+        });
+        sent += 1;
+        const what = `${method} ${path}, answered ${redirect}`;
+        assert.equal(answer.status, redirect, what);
+        assert.equal(answer.headers.get("location"), location, what);
+        assert.equal(await answer.text(), "moved", what);
+        assert.deepEqual(arrived.at(-1), { method, harnessAuthorization: HARNESS_CREDENTIAL }, what);
+      }
+    }
+  }
+  assert.equal(arrived.length, sent, "each request reached the gateway once");
+  assert.deepEqual(elsewhere, [], "the place each redirect names received nothing");
 });
 
 /** @param {Record<string, string | undefined>} settings  the shim's environment, and nothing else */

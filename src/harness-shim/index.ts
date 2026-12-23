@@ -8,7 +8,8 @@
 // to cloister's `/vault/proxy/<name>` route, streaming the response back. An
 // MCP client points at the shim's `/mcp`, which it forwards to the gateway's.
 // It forwards a request to those two surfaces alone (`forwarded`), and answers
-// any other itself, so the certificate it signs with reaches no other route
+// any other itself, so the certificate it signs with reaches no other route,
+// and it follows no redirect, relaying a 3xx as the gateway wrote it
 // (ADR-0040, amended 2026-12-23). The harness holds a localhost URL only — not
 // the LLM key (vaulted in cloister) and not the signing key (held here). Per
 // cloister-caab2d / ADR-0040.
@@ -162,10 +163,17 @@ async function handleRequest(
   // Lease headers set LAST so `Authorization: Signet` wins on this hop.
   for (const [k, v] of Object.entries(signet)) outHeaders.set(k, v);
 
+  // A 3xx is the gateway's answer, which the harness's client may follow
+  // itself, as it would with no shim. A redirect followed here would send the
+  // request, the lease's headers and, in audit mode, the harness's own
+  // credential to the address it names, which is neither surface (ADR-0040,
+  // amended 2026-12-23). The vault relays an upstream's 3xx the same way
+  // (`outboundRequest`, vault/src/inject.ts).
   const upstream = await fetch(cloisterUrl, {
     method,
     headers: outHeaders,
     body: body.length === 0 ? undefined : body,
+    redirect: "manual",
   });
 
   res.statusCode = upstream.status;
