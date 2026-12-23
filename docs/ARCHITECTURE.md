@@ -326,9 +326,13 @@ tool family an input declares. The five kinds and when to use each are in
 
 ### EdgeRoute — HTTP/SSE multiplexing
 
-Each `EdgeRoute` answers `match(request)` and `handle(request, env)`. The
-router tries them in order; the first match wins, and falls through to a
-404. Routes never see one another and never call back into the Router.
+Each `EdgeRoute` answers `match(request)` and `handle(request, env,
+afterAnswer)`. The router tries them in order; the first match wins, and
+falls through to a 404. Routes never see one another and never call back into
+the Router. `afterAnswer` holds the request's `waitUntil` alone, which keeps
+work a route starts running after it answers (`AfterAnswer`,
+`src/router.ts`); a route reads no identity from it, and derives the
+caller's from the lease.
 
 ### ToolBackend — MCP tool dispatch
 

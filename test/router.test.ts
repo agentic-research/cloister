@@ -1,4 +1,5 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
+import { createExecutionContext } from "cloudflare:test";
 import { describe, it, expect } from "vitest";
 import { Router, type EdgeRoute } from "../src/router.ts";
 import type { Env } from "../src/types.ts";
@@ -27,13 +28,13 @@ const route = (overrides: Partial<EdgeRoute>): EdgeRoute => ({
 describe("Router", () => {
   it("returns 404 when no route matches", async () => {
     const router = new Router([route({ match: () => false })]);
-    const res = await router.handle(req("http://x/missing"), fakeEnv());
+    const res = await router.handle(req("http://x/missing"), fakeEnv(), createExecutionContext());
     expect(res.status).toBe(404);
   });
 
   it("returns 404 for an empty route table", async () => {
     const router = new Router([]);
-    const res = await router.handle(req("http://x/anything"), fakeEnv());
+    const res = await router.handle(req("http://x/anything"), fakeEnv(), createExecutionContext());
     expect(res.status).toBe(404);
   });
 
@@ -41,7 +42,7 @@ describe("Router", () => {
     const router = new Router([
       route({ match: () => true, handle: async () => new Response("hit", { status: 200 }) }),
     ]);
-    const res = await router.handle(req("http://x/"), fakeEnv());
+    const res = await router.handle(req("http://x/"), fakeEnv(), createExecutionContext());
     expect(res.status).toBe(200);
     expect(await res.text()).toBe("hit");
   });
@@ -51,7 +52,7 @@ describe("Router", () => {
       route({ match: () => true, handle: async () => new Response("first") }),
       route({ match: () => true, handle: async () => new Response("second") }),
     ]);
-    const res = await router.handle(req("http://x/"), fakeEnv());
+    const res = await router.handle(req("http://x/"), fakeEnv(), createExecutionContext());
     expect(await res.text()).toBe("first");
   });
 
@@ -60,7 +61,7 @@ describe("Router", () => {
       route({ match: () => false, handle: async () => new Response("skipped") }),
       route({ match: () => true,  handle: async () => new Response("used") }),
     ]);
-    const res = await router.handle(req("http://x/"), fakeEnv());
+    const res = await router.handle(req("http://x/"), fakeEnv(), createExecutionContext());
     expect(await res.text()).toBe("used");
   });
 
@@ -70,7 +71,7 @@ describe("Router", () => {
       route({ handle: async (_r, env) => { seen = env; return new Response("ok"); } }),
     ]);
     const stub = { ROSARY_MCP_URL: "x", SIGNET_URL: "y" } as Env;
-    await router.handle(req("http://x/"), stub);
+    await router.handle(req("http://x/"), stub, createExecutionContext());
     expect(seen).toBe(stub);
   });
 
@@ -80,7 +81,7 @@ describe("Router", () => {
       route({ handle: async (r) => { seen = r; return new Response("ok"); } }),
     ]);
     const incoming = req("http://x/path?q=1", { method: "POST" });
-    await router.handle(incoming, fakeEnv());
+    await router.handle(incoming, fakeEnv(), createExecutionContext());
     expect(seen).toBe(incoming);
   });
 });

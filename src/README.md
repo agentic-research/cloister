@@ -116,11 +116,15 @@ returns the `default { fetch(...) }` Worker handler
 ```ts
 const router = new Router(instantiate(readGatewayDeclaration(declaration, toolSchemas)));
 return {
-  fetch(request, env): Promise<Response> {
-    return router.handle(request, env);
+  fetch(request, env, ctx): Promise<Response> {
+    return router.handle(request, env, ctx);
   },
 };
 ```
+
+The router hands each route the request and its environment, and an object
+that holds the request's `waitUntil` alone (`AfterAnswer`, `router.ts`), which
+keeps work a route starts running after it answers.
 
 - `src/index.ts`, the entry the image builds, is the composition root on
   workerd. The declaration is its cluster directory's: the config

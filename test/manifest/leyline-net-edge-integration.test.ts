@@ -1,4 +1,5 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
+import { createExecutionContext } from "cloudflare:test";
 import { describe, it, expect } from "vitest";
 import { McpEdgeRoute } from "../../src/routes/mcp.ts";
 import { LeylineNetToolBackend } from "../../src/manifest/backends/leyline-net.ts";
@@ -33,7 +34,7 @@ function postMcp(route: McpEdgeRoute, body: unknown, env: Env): Promise<Response
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     }),
-    env,
+    env, createExecutionContext(),
   );
 }
 
