@@ -211,9 +211,6 @@ pubkeyBinding = "INTERLACE_MASTER_PUBKEY"
 name = "cloister-agent-cluster"
 version = "0.1.0"
 
-[gateway.policy]
-requireInterlock = true
-
 [[connections]]
 appProtocol = "art.http"
 from = "cloister-router"

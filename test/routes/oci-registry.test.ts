@@ -11,6 +11,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { OciRegistryRoute } from "../../src/routes/oci-registry.ts";
 import { blobStoreStub } from "../../src/blob-store.ts";
 import { trustStoreStub } from "../../src/trust-store.ts";
+import { GOLDEN_POLICY } from "../helpers/signed-request.ts";
 
 // ── Helpers ──────────────────────────────────────────────────────────────
 //
@@ -34,7 +35,7 @@ beforeEach(async () => {
 // ── match() ──────────────────────────────────────────────────────────────
 
 describe("OciRegistryRoute.match", () => {
-  const route = new OciRegistryRoute();
+  const route = new OciRegistryRoute({ policy: GOLDEN_POLICY });
 
   it("matches GET /v2/", () => {
     expect(route.match(makeReq("/v2/"))).toBe(true);
@@ -91,7 +92,7 @@ describe("OciRegistryRoute.match", () => {
 // ── /v2/ handshake ───────────────────────────────────────────────────────
 
 describe("OciRegistryRoute — /v2/ handshake", () => {
-  const route = new OciRegistryRoute();
+  const route = new OciRegistryRoute({ policy: GOLDEN_POLICY });
 
   it("returns 200 + empty object body for /v2/", async () => {
     const res = await route.handle(makeReq("/v2/"), env);
@@ -114,7 +115,7 @@ describe("OciRegistryRoute — /v2/ handshake", () => {
 // ── /v2/_catalog ─────────────────────────────────────────────────────────
 
 describe("OciRegistryRoute — /v2/_catalog", () => {
-  const route = new OciRegistryRoute();
+  const route = new OciRegistryRoute({ policy: GOLDEN_POLICY });
 
   it("returns empty repositories list when nothing imported", async () => {
     const res  = await route.handle(makeReq("/v2/_catalog"), env);
@@ -139,7 +140,7 @@ describe("OciRegistryRoute — /v2/_catalog", () => {
 // ── /v2/<name>/tags/list ─────────────────────────────────────────────────
 
 describe("OciRegistryRoute — tags/list", () => {
-  const route = new OciRegistryRoute();
+  const route = new OciRegistryRoute({ policy: GOLDEN_POLICY });
 
   it("404 NAME_UNKNOWN for a repo with no imported tags", async () => {
     const res = await route.handle(makeReq("/v2/unknown/tags/list"), env);
@@ -185,7 +186,7 @@ describe("OciRegistryRoute — tags/list", () => {
 // ── Manifest pull ────────────────────────────────────────────────────────
 
 describe("OciRegistryRoute — manifest pull", () => {
-  const route = new OciRegistryRoute();
+  const route = new OciRegistryRoute({ policy: GOLDEN_POLICY });
 
   it("404 MANIFEST_UNKNOWN for an unknown tag", async () => {
     const res = await route.handle(makeReq("/v2/notme/manifests/0.1.0"), env);
@@ -290,7 +291,7 @@ describe("OciRegistryRoute — manifest pull", () => {
 // ── Blob pull ────────────────────────────────────────────────────────────
 
 describe("OciRegistryRoute — blob pull", () => {
-  const route = new OciRegistryRoute();
+  const route = new OciRegistryRoute({ policy: GOLDEN_POLICY });
 
   it("404 BLOB_UNKNOWN for an unknown digest (with spec error shape)", async () => {
     const res = await route.handle(
@@ -376,7 +377,7 @@ describe("OciRegistryRoute — blob pull", () => {
 // ── Spec-shape error envelope ────────────────────────────────────────────
 
 describe("OciRegistryRoute — OCI-spec error envelope shape", () => {
-  const route = new OciRegistryRoute();
+  const route = new OciRegistryRoute({ policy: GOLDEN_POLICY });
 
   it("error body is {errors:[{code,message}]}", async () => {
     const res = await route.handle(

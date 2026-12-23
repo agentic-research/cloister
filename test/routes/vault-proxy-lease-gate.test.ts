@@ -31,6 +31,7 @@ import {
   NOT_BEFORE,
 } from "../wire/fixtures/cert-chain.ts";
 import { testAuthority, type TestAuthority } from "../helpers/lease-cert.ts";
+import { GOLDEN_POLICY } from "../helpers/signed-request.ts";
 
 // The harness's lease: a certificate for the one service it calls,
 // `vault:proxy:openai` (SCOPES.md §4), minted by an authority made for the
@@ -90,7 +91,7 @@ function realVerifier(): LeaseVerifier {
   };
   return async (request, body, verifierEnv, parsed) => {
     const verdict = await verifyAndUpsertLease({
-      req: request, body, need: vaultProxyNeed(parsed),
+      policy: GOLDEN_POLICY, req: request, body, need: vaultProxyNeed(parsed),
       env: verifierEnv, bundle, nowMs: HAPPY_NOW_MS,
     });
     if ("code" in verdict) return { ok: false, status: 401 };

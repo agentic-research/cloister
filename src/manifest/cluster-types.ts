@@ -1121,10 +1121,14 @@ export interface Actor {
  * (ADR-0007).
  */
 export interface InterlacePolicy {
-  /** Max ephemeral cert lifetime in seconds: 300 unless declared, the schema's default. */
+  /**
+   * Max ephemeral cert lifetime in seconds: 300 unless declared, the schema's
+   * default. The gateway's lease check refuses a certificate whose window
+   * spans more.
+   */
   maxCertLifetimeSeconds: number;
-  /** Whether peer interactions must carry interlock peer-refs (§6.2). */
+  /** Whether peer interactions must carry interlock peer-refs (§6.2). The gateway refuses true: the lease envelope carries none. */
   requireInterlock:       boolean;
-  /** Minimum signature algorithm accepted on incoming certs: ed25519 unless declared. */
+  /** Minimum signature algorithm accepted on incoming certs: ed25519 unless declared, the one the gateway admits. */
   minAlgorithm:           string;
 }

@@ -23,14 +23,14 @@
 import { env, createExecutionContext } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { DisclosureRoute } from "../../src/routes/disclosure.ts";
-import { signedMcpRequest } from "../helpers/signed-request.ts";
+import { signedMcpRequest, GOLDEN_POLICY } from "../helpers/signed-request.ts";
 import { _resetCache } from "../../src/storage/ca-bundle-cache.ts";
 import { bundleCanonical } from "../../src/storage/bundle-canonical.ts";
-import { testAuthority } from "../helpers/lease-cert.ts";
+import { testAuthority, windowAt } from "../helpers/lease-cert.ts";
 import type { Env } from "../../src/types.ts";
 import { blobStoreStub } from "../../src/blob-store.ts";
 import { storedBead } from "../helpers/bead-store.ts";
-import { shippedMcpRoute } from "../helpers/shipped-gateway.ts";
+import { shippedGateway, shippedMcpRoute } from "../helpers/shipped-gateway.ts";
 import { asDigest } from "../../src/storage/types.ts";
 
 // The peer fingerprint the test's certificate carries (extension OID
@@ -108,15 +108,21 @@ describe("disclosure → attestation smoke (cloister-492c08)", () => {
     const bundle = await makeBundle(root.privateKey, authority.masterPubkeyB64Std);
 
     // ── Step 1: POST /mcp tools/call bead_create through the gate. ──
+    // Its certificate is one the shipped gateway accepts at the clock: valid
+    // from now for the longest the shipped declaration allows.
     const mcpRoute = shippedMcpRoute();
+    const nowMs = Date.now();
     const { request: mcpReq } = await signedMcpRequest({
       method: "tools/call",
       params: { name: "bead_create", arguments: {
         repo:  "/repos/foo",
         title: "smoke-test-bead",
       } },
-      tsMs: Date.now(),
-      certB64: await authority.mint({ scope: CERT_SCOPE, peerFp: ACTOR_FP_FROM_CERT }),
+      tsMs: nowMs,
+      certB64: await authority.mint(
+        { scope: CERT_SCOPE, peerFp: ACTOR_FP_FROM_CERT },
+        windowAt(nowMs, shippedGateway.policy.maxCertLifetimeSeconds),
+      ),
     });
     const e = envWith(
       {
@@ -152,7 +158,7 @@ describe("disclosure → attestation smoke (cloister-492c08)", () => {
     // env — to keep the smoke test focused on the JSONL shape we leave
     // it OFF on the disclosure side. The auth-gate path is already
     // covered by `test/routes/disclosure.test.ts`.
-    const disclosureRoute = new DisclosureRoute();
+    const disclosureRoute = new DisclosureRoute(GOLDEN_POLICY);
     const disclosureEnv = envWith({
       INTERLACE_DISCLOSURE_HMAC_KEY: HMAC_KEY_B64,
       // INTERLACE_ROOT_PUBKEY intentionally absent → gate off

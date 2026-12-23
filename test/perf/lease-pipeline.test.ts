@@ -50,7 +50,7 @@ import {
 } from "../../src/storage/ca-bundle-cache.ts";
 import { verifyCertChain } from "../../src/wire/signet-verify.ts";
 import { testAuthority } from "../helpers/lease-cert.ts";
-import { signedMcpRequest } from "../helpers/signed-request.ts";
+import { signedMcpRequest, GOLDEN_POLICY } from "../helpers/signed-request.ts";
 import {
   EPHEMERAL_PUBKEY_B64,
   NOT_BEFORE,
@@ -259,7 +259,7 @@ describe("lease-pipeline bench (cloister-747d98)", () => {
         method: "tools/call", params: SAMPLE_PARAMS, tsMs: HAPPY_NOW_MS, certB64,
       });
       const r = await verifyAndUpsertLease({
-        req: signed.request, body: signed.body,
+        policy: GOLDEN_POLICY, req: signed.request, body: signed.body,
         need: requestNeed("tools/call", SAMPLE_PARAMS),
         env, bundle, nowMs: HAPPY_NOW_MS,
       });
@@ -272,7 +272,7 @@ describe("lease-pipeline bench (cloister-747d98)", () => {
       });
       const t0 = performance.now();
       const r = await verifyAndUpsertLease({
-        req: signed.request, body: signed.body,
+        policy: GOLDEN_POLICY, req: signed.request, body: signed.body,
         need: requestNeed("tools/call", SAMPLE_PARAMS),
         env, bundle, nowMs: HAPPY_NOW_MS,
       });

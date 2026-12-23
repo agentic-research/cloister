@@ -5,7 +5,7 @@ import { verifyAndUpsertLease } from "../../src/routes/lease-middleware.ts";
 import { scopeOf } from "../../src/routes/lease-scope.ts";
 import { MASTER_PUBKEY_B64_STD } from "../wire/fixtures/cert-chain.ts";
 import { testAuthority } from "./lease-cert.ts";
-import { DEFAULT_NOW_MS, signedMcpRequest } from "./signed-request.ts";
+import { DEFAULT_NOW_MS, signedMcpRequest, GOLDEN_POLICY } from "./signed-request.ts";
 
 // Smoke test for the signing helper itself: a request minted by
 // signedMcpRequest must pass through verifyAndUpsertLease cleanly.
@@ -40,7 +40,7 @@ describe("signedMcpRequest helper", () => {
     });
 
     const result = await verifyAndUpsertLease({
-      req: request,
+      policy: GOLDEN_POLICY, req: request,
       body,
       need: NEED,
       env,
@@ -67,7 +67,7 @@ describe("signedMcpRequest helper", () => {
       req: sr.request,
       body: sr.body,
       need: NEED,
-      env, bundle: BUNDLE, nowMs: DEFAULT_NOW_MS,
+      env, bundle: BUNDLE, nowMs: DEFAULT_NOW_MS, policy: GOLDEN_POLICY,
     });
 
     const v1 = await verifyAndUpsertLease(args(r1));
@@ -86,7 +86,7 @@ describe("signedMcpRequest helper", () => {
     expect(request.headers.get("x-signet-ts")).toBe(String(customTs));
 
     const result = await verifyAndUpsertLease({
-      req: request, body,
+      policy: GOLDEN_POLICY, req: request, body,
       need: NEED,
       env, bundle: BUNDLE,
       nowMs: customTs,
@@ -103,7 +103,7 @@ describe("signedMcpRequest helper", () => {
     });
 
     const result = await verifyAndUpsertLease({
-      req: request,
+      policy: GOLDEN_POLICY, req: request,
       body,
       need: NEED,
       env,
@@ -131,7 +131,7 @@ describe("signedMcpRequest helper", () => {
     const RETRY    = { ...ORIGINAL, inputResponses: [{ requestId: "r1", value: "yes" }] };
     const verify = (r: { request: Request; body: Uint8Array }, _params: unknown) =>
       verifyAndUpsertLease({
-        req: r.request, body: r.body, need: NEED,
+        policy: GOLDEN_POLICY, req: r.request, body: r.body, need: NEED,
         env, bundle: BUNDLE, nowMs: DEFAULT_NOW_MS,
       });
 

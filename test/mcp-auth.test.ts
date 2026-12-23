@@ -1,15 +1,16 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { env, runInDurableObject, createExecutionContext } from "cloudflare:test";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { MAX_REQUEST_BODY_BYTES, McpEdgeRoute } from "../src/routes/mcp.ts";
 import type { Env } from "../src/types.ts";
-import { MASTER_PUBKEY_B64_STD, NOT_BEFORE } from "./wire/fixtures/cert-chain.ts";
-import { signedMcpRequest, signedRequest, DEFAULT_NOW_MS } from "./helpers/signed-request.ts";
-import { shippedMcpRoute } from "./helpers/shipped-gateway.ts";
+import { NOT_BEFORE } from "./wire/fixtures/cert-chain.ts";
+import { signedMcpRequest, signedRequest, DEFAULT_NOW_MS, GOLDEN_POLICY } from "./helpers/signed-request.ts";
+import { shippedGateway, shippedMcpRoute } from "./helpers/shipped-gateway.ts";
+import { testAuthority, windowAt, type TestAuthority } from "./helpers/lease-cert.ts";
 import { UUID_V4 } from "./helpers/bead-store.ts";
 import { ERR_BAD_REQUEST_SIG } from "../src/routes/lease-middleware.ts";
 import { _resetCache } from "../src/storage/ca-bundle-cache.ts";
-import { bundleCanonical } from "../src/storage/bundle-canonical.ts";
+import { makeRootKey, signedBundle } from "./helpers/ca-bundle.ts";
 
 // ── Lease enforcement integration: mcp.ts pipeline end-to-end ──────────
 //
@@ -35,39 +36,14 @@ beforeEach(async () => {
 
 // ── Helpers ────────────────────────────────────────────────────────────
 
-async function makeRootKey(): Promise<{ privateKey: CryptoKey; publicKeyB64: string }> {
-  const kp = (await crypto.subtle.generateKey(
-    { name: "Ed25519" }, true, ["sign", "verify"],
-  )) as CryptoKeyPair;
-  const raw = (await crypto.subtle.exportKey("raw", kp.publicKey)) as ArrayBuffer;
-  const bytes = new Uint8Array(raw);
-  let bin = "";
-  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]!);
-  return { privateKey: kp.privateKey, publicKeyB64: btoa(bin) };
-}
-
-async function makeBundleResponder(root: CryptoKey) {
-  // notme-side: serve a signed bundle whose `active` key is the same
-  // master that the gen-fixture script used to mint the fixture
-  // certificates, CERT_ADMIN_B64 (signedMcpRequest's default) among them.
-  const base = {
-    epoch:    7,
-    seqno:    1,
-    keys:     { active: MASTER_PUBKEY_B64_STD },
-    keyId:    "active",
-    // Issued at the clock, as notme issues one when it is asked: the gateway
-    // serves no bundle issued more than BUNDLE_MAX_AGE_MS before its clock.
-    issuedAt: Math.floor(Date.now() / 1000),
-  };
-  const sig = new Uint8Array(
-    (await crypto.subtle.sign(
-      "Ed25519", root,
-      bundleCanonical({ ...base, signature: "" }) as BufferSource,
-    )) as ArrayBuffer,
-  );
-  let bin = "";
-  for (let i = 0; i < sig.length; i++) bin += String.fromCharCode(sig[i]!);
-  return { ...base, signature: btoa(bin) };
+/**
+ * A certificate of scope "*" the shipped gateway accepts at `nowMs`: from
+ * `authority`, valid from then for the longest the shipped declaration
+ * allows (`[gateway.policy].maxCertLifetimeSeconds`). The golden
+ * certificates are valid for decades, which no declared maximum admits.
+ */
+function shippedCert(authority: TestAuthority, nowMs: number): Promise<string> {
+  return authority.mint({ scope: "*" }, windowAt(nowMs, shippedGateway.policy.maxCertLifetimeSeconds));
 }
 
 function envWith(over: Partial<Env>, notmeResponder?: (req: Request) => Promise<Response>): Env {
@@ -87,7 +63,7 @@ const TIME_NEAR_NOW = DEFAULT_NOW_MS;  // Inside cert validity window.
 
 describe("McpEdgeRoute.handlePost — lease gate (CLOISTER_MODE=dev opt-out)", () => {
   it("processes unauth POST /mcp normally under an explicit dev opt-out", async () => {
-    const route = new McpEdgeRoute([]);
+    const route = new McpEdgeRoute([], GOLDEN_POLICY);
     const req = new Request("http://x/mcp", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -102,7 +78,7 @@ describe("McpEdgeRoute.handlePost — lease gate (CLOISTER_MODE=dev opt-out)", (
 
 describe("McpEdgeRoute.handlePost — lease gate (no authority outside dev mode)", () => {
   it("rule 5 (empty-value fix): prod + empty anchor does NOT pass through — fails closed", async () => {
-    const route = new McpEdgeRoute([]);
+    const route = new McpEdgeRoute([], GOLDEN_POLICY);
     const req = new Request("http://x/mcp", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -123,8 +99,8 @@ describe("McpEdgeRoute.handlePost — lease gate (no authority outside dev mode)
 describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", () => {
   it("rejects POST /mcp with no auth headers → ERR_UNAUTHENTICATED (401)", async () => {
     const root = await makeRootKey();
-    const bundle = await makeBundleResponder(root.privateKey);
-    const route = new McpEdgeRoute([]);
+    const bundle = await signedBundle(root.privateKey);
+    const route = new McpEdgeRoute([], GOLDEN_POLICY);
 
     const req = new Request("http://x/mcp", {
       method: "POST",
@@ -143,8 +119,8 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
 
   it("rejects POST with malformed auth (bad cert) → ERR_UNAUTHENTICATED", async () => {
     const root = await makeRootKey();
-    const bundle = await makeBundleResponder(root.privateKey);
-    const route = new McpEdgeRoute([]);
+    const bundle = await signedBundle(root.privateKey);
+    const route = new McpEdgeRoute([], GOLDEN_POLICY);
     const req = new Request("http://x/mcp", {
       method: "POST",
       headers: {
@@ -167,7 +143,7 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
 
   it("returns 503 ERR_CA_UNAVAILABLE when notme is unreachable", async () => {
     const root = await makeRootKey();  // we DO have a pubkey
-    const route = new McpEdgeRoute([]);
+    const route = new McpEdgeRoute([], GOLDEN_POLICY);
 
     const { request } = await signedMcpRequest({
       method: "tools/call",
@@ -185,10 +161,10 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
   });
 
   it("happy path: signed envelope with real Date.now() passes the full pipeline", async () => {
-    // cloister-2197d8 fix made this possible: cert validity now runs
-    // through 2049-12-31, so wall-clock Date.now() falls inside the
-    // window. signedMcpRequest signs canonical bytes with the fixture's
-    // ephemeral key at `tsMs: Date.now()`, so clock-skew passes too.
+    // The certificate is one the shipped gateway accepts at the wall clock:
+    // minted for it, valid for the longest the shipped declaration allows
+    // (`shippedCert`). signedMcpRequest signs canonical bytes with the
+    // fixture's ephemeral key at `tsMs`, so clock-skew passes too.
     //
     // The edge is the shipped gateway's, which declares bead_create, so a
     // leased call runs the cross-DO orchestrator end-to-end: BlobStore.put →
@@ -197,13 +173,16 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
     // for a call whose arguments are bead_create's schema's.
     _resetCache();
     const root = await makeRootKey();
-    const bundle = await makeBundleResponder(root.privateKey);
+    const authority = await testAuthority();
+    const bundle = await signedBundle(root.privateKey, authority.masterPubkeyB64Std);
     const route = shippedMcpRoute();
 
+    const nowMs = Date.now();
     const { request } = await signedMcpRequest({
       method: "tools/call",
       params: { name: "bead_create", arguments: { repo: "/repos/foo", title: "leased" } },
-      tsMs: Date.now(),  // real wall-clock — works because cert.not_after = 2049
+      tsMs: nowMs,
+      certB64: await shippedCert(authority, nowMs),
     });
 
     const res = await route.handle(request, envWith(
@@ -233,11 +212,14 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
     // before it writes anything (src/routes/bead-create-orchestrator.ts).
     _resetCache();
     const root = await makeRootKey();
-    const bundle = await makeBundleResponder(root.privateKey);
+    const authority = await testAuthority();
+    const bundle = await signedBundle(root.privateKey, authority.masterPubkeyB64Std);
+    const nowMs = Date.now();
     const { request } = await signedMcpRequest({
       method: "tools/call",
       params: { name: "bead_create", arguments: { repo: "/repos/foo", labels: "one" } },
-      tsMs: Date.now(),
+      tsMs: nowMs,
+      certB64: await shippedCert(authority, nowMs),
     });
     const res = await shippedMcpRoute().handle(request, envWith(
       { INTERLACE_ROOT_PUBKEY: root.publicKeyB64 },
@@ -259,13 +241,13 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
     // a route that declares it (src/routes/mcp.ts).
     _resetCache();
     const root = await makeRootKey();
-    const bundle = await makeBundleResponder(root.privateKey);
+    const bundle = await signedBundle(root.privateKey);
     const { request } = await signedMcpRequest({
       method: "tools/call",
       params: { name: "bead_create", arguments: { repo: "/repos/foo", title: "leased" } },
       tsMs: Date.now(),
     });
-    const res = await new McpEdgeRoute([]).handle(request, envWith(
+    const res = await new McpEdgeRoute([], GOLDEN_POLICY).handle(request, envWith(
       { INTERLACE_ROOT_PUBKEY: root.publicKeyB64 },
       async () => Response.json(bundle),
     ), createExecutionContext());
@@ -286,10 +268,19 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
       ...utf8('","method":"tools/call","params":{"name":"bead_create","arguments":{"repo":"/repos/foo","title":"leased"}}}'),
     ]);
 
+    // Each request carries a certificate the shipped gateway accepts, from one
+    // authority, whose master the bundle `handled` serves names.
+    let authority: TestAuthority;
+    beforeAll(async () => { authority = await testAuthority(); });
+    async function leased(body: Uint8Array) {
+      const tsMs = Date.now();
+      return signedRequest({ body, tsMs, certB64: await shippedCert(authority, tsMs) });
+    }
+
     async function handled(request: Request): Promise<Response> {
       _resetCache();
       const root = await makeRootKey();
-      const bundle = await makeBundleResponder(root.privateKey);
+      const bundle = await signedBundle(root.privateKey, authority.masterPubkeyB64Std);
       return shippedMcpRoute().handle(request, envWith(
         { INTERLACE_ROOT_PUBKEY: root.publicKeyB64 },
         async () => Response.json(bundle),
@@ -297,7 +288,7 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
     }
 
     it("dispatches a call whose body is not UTF-8 once the lease verifies its bytes as they arrived", async () => {
-      const { request } = await signedRequest({ body: callWithId([0xFF]), tsMs: Date.now() });
+      const { request } = await leased(callWithId([0xFF]));
       const res = await handled(request);
       expect(res.status).toBe(200);
       const body = await res.json() as { id?: unknown; result?: unknown; error?: { code: number } };
@@ -309,7 +300,7 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
     // Decoding reads 0xFF as U+FFFD, whose UTF-8 is EF BF BD, so a lease
     // verified over the body's decoded text accepted this signature.
     it("refuses a call holding 0xFF under a signature over the call holding EF BF BD, the bytes its decoded text writes", async () => {
-      const signed = await signedRequest({ body: callWithId([0xEF, 0xBF, 0xBD]), tsMs: Date.now() });
+      const signed = await leased(callWithId([0xEF, 0xBF, 0xBD]));
       const sent = new Request(signed.request.url, {
         method: "POST",
         headers: signed.request.headers,
@@ -326,10 +317,7 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
     // admits none (RFC 8259 §8.1 lets a parser refuse one), so the call is
     // refused before the lease is read, as it was when the edge read `text()`.
     it("reads the text of a body that starts with a byte order mark as request.text() reads it, which is not JSON", async () => {
-      const { request } = await signedRequest({
-        body: new Uint8Array([0xEF, 0xBB, 0xBF, ...callWithId(utf8("1"))]),
-        tsMs: Date.now(),
-      });
+      const { request } = await leased(new Uint8Array([0xEF, 0xBB, 0xBF, ...callWithId(utf8("1"))]));
       const res = await handled(request);
       expect(res.status).toBe(400);
       const body = await res.json() as { id?: unknown; error?: { code: number } };
@@ -382,8 +370,8 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
 
   it("CORS Access-Control-Allow-Origin is set on lease-error responses", async () => {
     const root = await makeRootKey();
-    const bundle = await makeBundleResponder(root.privateKey);
-    const route = new McpEdgeRoute([]);
+    const bundle = await signedBundle(root.privateKey);
+    const route = new McpEdgeRoute([], GOLDEN_POLICY);
 
     const req = new Request("http://x/mcp", {
       method: "POST",
@@ -402,7 +390,7 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
 
   it("CORS Access-Control-Allow-Origin is set on the answer to a body over the bound", async () => {
     const root = await makeRootKey();
-    const bundle = await makeBundleResponder(root.privateKey);
+    const bundle = await signedBundle(root.privateKey);
     const req = new Request("http://x/mcp", {
       method: "POST",
       headers: {
@@ -412,7 +400,7 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
       },
       body: "{}",
     });
-    const res = await new McpEdgeRoute([]).handle(req, envWith(
+    const res = await new McpEdgeRoute([], GOLDEN_POLICY).handle(req, envWith(
       { INTERLACE_ROOT_PUBKEY: root.publicKeyB64, ALLOWED_ORIGINS: "https://example.com" },
       async () => Response.json(bundle),
     ), createExecutionContext());

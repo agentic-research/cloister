@@ -23,7 +23,7 @@
 
 import { checkAccess } from "../../vault/src/vault.ts";
 import { buildDenialAuditEntry } from "../../vault/src/handler.ts";
-import { gateAndVerify, ERR_CA_UNAVAILABLE, type VerifiedLease } from "./lease-middleware.ts";
+import { gateAndVerify, ERR_CA_UNAVAILABLE, type LeasePolicy, type VerifiedLease } from "./lease-middleware.ts";
 import { scopeOf, type Scope } from "./lease-scope.ts";
 import { preAuthBurstLimit } from "./pre-auth-budget.ts";
 import type { EdgeRoute } from "../router.ts";
@@ -58,8 +58,8 @@ const PATH_PREFIX = "/vault/proxy/";
 export type ServiceResolver = (serviceName: string) => VaultProxyService | null;
 
 /**
- * Verify the lease on an incoming request. Production wires
- * `verifyAndUpsertLease` via `defaultLeaseVerifier`; tests pass a
+ * Verify the lease on an incoming request. The gateway checks it with the
+ * lease gate, for the policy it declares (`gatedLeaseVerifier`); tests pass a
  * stub that synthesizes a `VerifiedLease` without standing up a
  * real CA bundle + TrustStore. Every call needs a lease: the verifier
  * refuses one it cannot verify with 401, and answers 503 when it cannot
@@ -95,7 +95,8 @@ export interface VaultProxyRouteDeps {
   upstream?:      UpstreamFetcher;
   receipts?:      ReceiptEmitter;
   metrics?:       MetricEmitter;
-  leaseVerifier?: LeaseVerifier;
+  /** How a request's lease is checked: the gateway's is `gatedLeaseVerifier` for its declared policy. */
+  leaseVerifier:  LeaseVerifier;
   /**
    * Logical bundle name passed to `env.VAULT_STORE.idFromName(...)` when
    * auto-selecting the `VaultDoCredentialStore`. Per ADR-0021 each
@@ -125,13 +126,13 @@ export class VaultProxyRoute implements EdgeRoute {
    */
   private vaultDoStore: VaultDoCredentialStore | null = null;
 
-  constructor(deps: VaultProxyRouteDeps = {}) {
+  constructor(deps: VaultProxyRouteDeps) {
     this.credentials          = deps.credentials;
     this.services             = deps.services      ?? (() => null);
     this.upstream             = deps.upstream      ?? { fetch: (r) => fetch(r) };
     this.receipts             = deps.receipts;
     this.metrics              = deps.metrics;
-    this.leaseVerifier        = deps.leaseVerifier ?? defaultLeaseVerifier;
+    this.leaseVerifier        = deps.leaseVerifier;
     // Empty string → default (back-compat with VaultProxySpec where
     // operators may omit bundleIdName); explicit non-empty → use it.
     this.bundleIdName         = (deps.bundleIdName ?? "").length > 0
@@ -439,23 +440,25 @@ export function vaultProxyNeed(parsed: { readonly service: string } | null): Sco
 }
 
 /**
- * Production lease verifier — wraps the full `verifyAndUpsertLease`
- * pipeline, through `gateAndVerify`.
+ * The lease verifier the gateway runs: the full `verifyAndUpsertLease`
+ * pipeline, through `gateAndVerify`, for the policy the gateway declares.
  */
-const defaultLeaseVerifier: LeaseVerifier = async (request, body, env, parsed) => {
-  // ADR-0053 (cloister-220c9d): one flow owns gate → verify → verdict.
-  // `denyWhenOff` — the vault requires auth, so an explicit CLOISTER_MODE=dev
-  // opt-out (gate off) still denies (401) rather than passing through. A prod
-  // deploy with an empty anchor fails closed (CA-unavailable → 503).
-  const nowMs = Date.now();
-  const verdict = await gateAndVerify(env, nowMs, {
-    req: request, body, method: "vaultProxy", need: vaultProxyNeed(parsed),
-  }, { denyWhenOff: true });
-  if (verdict.kind !== "pass") {
-    // reject (auth failure / CA-unavailable) — or, with denyWhenOff, a dev-off
-    // deny. CA-unavailable maps to 503; everything else to 401.
-    const status = verdict.kind === "reject" && verdict.code === ERR_CA_UNAVAILABLE ? 503 : 401;
-    return { ok: false, status };
-  }
-  return { ok: true, lease: verdict.lease };
-};
+export function gatedLeaseVerifier(policy: LeasePolicy): LeaseVerifier {
+  return async (request, body, env, parsed) => {
+    // ADR-0053 (cloister-220c9d): one flow owns gate → verify → verdict.
+    // `denyWhenOff` — the vault requires auth, so an explicit CLOISTER_MODE=dev
+    // opt-out (gate off) still denies (401) rather than passing through. A prod
+    // deploy with an empty anchor fails closed (CA-unavailable → 503).
+    const nowMs = Date.now();
+    const verdict = await gateAndVerify(env, nowMs, {
+      req: request, body, method: "vaultProxy", need: vaultProxyNeed(parsed), policy,
+    }, { denyWhenOff: true });
+    if (verdict.kind !== "pass") {
+      // reject (auth failure / CA-unavailable) — or, with denyWhenOff, a dev-off
+      // deny. CA-unavailable maps to 503; everything else to 401.
+      const status = verdict.kind === "reject" && verdict.code === ERR_CA_UNAVAILABLE ? 503 : 401;
+      return { ok: false, status };
+    }
+    return { ok: true, lease: verdict.lease };
+  };
+}

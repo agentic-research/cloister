@@ -995,6 +995,60 @@ Threat model §5 and §11 row C.13. Tests: `test/storage/accepted-ca-bundles.tes
 accepted"), `test/storage/bundle-canonical.test.ts` ("rootAnchor"),
 `test/routes/lease-gate.test.ts`.
 
+## Amendment 2026-12-23 — the lease check applies the declared policy (cloister-ca2582)
+
+**Context.** `[gateway.policy]` declares three fields, and the gateway
+publishes them on `/.well-known/interlace/index.json` (ADR-0031), where a peer
+learns what the gateway asks of a lease before it sends one:
+`maxCertLifetimeSeconds`, `requireInterlock` and `minAlgorithm`. signet and
+notme hold a certificate to a declared maximum by its span, `not_after −
+not_before`, whatever time is left in it (signet `pkg/sigid/criteria.go`).
+
+**Decision.**
+
+- After the validity window, the lease check refuses a certificate whose
+  window spans more than `maxCertLifetimeSeconds` as unauthenticated
+  (`-32001`), naming both numbers. Every lease-gated route is built with the
+  declared policy, as a parameter it cannot leave out (`LeasePolicy`,
+  `src/routes/lease-middleware.ts`): the MCP edge, the disclosure endpoint,
+  the registry's writes, the vault proxy and the token endpoint.
+- A token from `/oauth/token` lives for the declared maximum and ends no later
+  than the certificate that asked for it, both read from the one clock reading
+  its lease was checked at: its `exp` is the earlier of that time plus the
+  maximum and `not_after + 1`, since a certificate's `not_after` is the last
+  second it is valid (RFC 5280 §4.1.2.5) and a token's `exp` the first second
+  it is not (RFC 7519 §4.1.4). signet caps a certificate it issues on an OIDC
+  token's authority to the token's remaining lifetime the same way (signet
+  `cmd/signet/authority_oidc.go`).
+- The gateway refuses a declaration whose policy its lease check cannot apply,
+  where every declaration is checked (`checkGateway`, `src/manifest/check.ts`):
+  a `minAlgorithm` other than `"ed25519"`, since the chain verifier verifies
+  Ed25519 certificates alone, and `requireInterlock = true`, since the lease
+  envelope of spec 0.1.0 §3.1 carries no peer-ref for the check to require.
+  `cloister cluster generate` writes no declaration it refuses, and the gateway
+  does not start on one. This repository's cluster and two recipes no longer
+  declare `requireInterlock`.
+
+**Consequences.**
+
+- What the gateway publishes as its policy is what its lease check applies.
+- A workload that needs a longer-lived certificate needs a gateway that
+  declares a longer maximum. A run's authority issues each certificate for the
+  declared maximum (ADR-0042, amended 2026-12-23).
+- A test of the gateway as a cluster declares it mints a certificate that fits
+  the declared maximum (`windowAt`, `test/helpers/lease-cert.ts`); a test of a
+  route alone builds it with the golden certificates' span (`GOLDEN_POLICY`,
+  `test/helpers/signed-request.ts`).
+- Requiring interlock waits for an envelope that carries a peer-ref, and an
+  algorithm other than Ed25519 for a verifier of it: each is a change to the
+  spec and to this ADR.
+
+Threat model §3, §4 row 4.5 and §11 rows L.25-L.27. Tests:
+`test/routes/lease-middleware.test.ts` ("the declared maximum lifetime"),
+`test/routes/lease-policy.test.ts`, `test/routes/well-known-identity.test.ts`
+("the token's life"), `test/manifest/declaration.test.ts` and
+`cli/test/cluster/emit-gateway.test.mjs`.
+
 ## See also
 
 - [ADR-0001](0001-workerd-mcp-gateway.md) — workerd choice; closes the

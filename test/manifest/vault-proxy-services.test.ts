@@ -17,13 +17,14 @@ import { describe, expect, it } from "vitest";
 import { buildServiceRegistry } from "../../src/manifest/vault-proxy-services.ts";
 import type { Gateway, VaultProxyServiceConfig } from "../../src/manifest/types.ts";
 import { instantiate } from "../../src/manifest/runtime.ts";
+import { NOT_AFTER } from "../wire/fixtures/cert-chain.ts";
 
 const ACTOR_STUB = {
   fingerprint: "", algorithm: "ed25519", pubkeyBinding: "",
   attestationRepo: "", tunnelEndpoint: "",
 };
 const POLICY_STUB = {
-  maxCertLifetimeSeconds: 300, requireInterlock: true, minAlgorithm: "ed25519",
+  maxCertLifetimeSeconds: 300, requireInterlock: false, minAlgorithm: "ed25519",
 };
 const META_STUB = { name: "test", version: "0.0.0" };
 
@@ -379,6 +380,7 @@ describe("instantiate(manifest) wires vaultProxyServices into VaultProxyRoute", 
       peerFp:   "sha256:integration-peer",
       scope:    "vault-proxy:test",
       epoch:    1,
+      notAfter: NOT_AFTER,
       certFp:   "test-cert-fp",
       nonce:    new Uint8Array(16),
       requestCanon: new Uint8Array(),

@@ -13,7 +13,7 @@
 // It imports nothing that reaches a platform, so the CLI can run it under
 // Node: the route modules it uses are read for pure functions only.
 
-import type { Backend, Gateway, HttpForwardBackend, McpToolSpec, Route } from "./types.ts";
+import type { Backend, Gateway, HttpForwardBackend, InterlacePolicy, McpToolSpec, Route } from "./types.ts";
 import { backendTools, listableNames, ProxyToolNames, type ListableNames } from "./spec.ts";
 import { buildServiceRegistry } from "./vault-proxy-services.ts";
 import { compileDispatchTable } from "../routes/tenant-dispatch.ts";
@@ -38,9 +38,36 @@ export function checkGateway(g: Gateway): void {
     }
   }
 
+  checkPolicy(g.policy);
+
   // The vault proxy's service registry is built here as the route builds it,
   // so a list it refuses is refused before anything serves it.
   buildServiceRegistry(g.vaultProxyServices ?? []);
+}
+
+/**
+ * The interlace policy the gateway publishes at
+ * `/.well-known/interlace/index.json` is the one its lease check applies
+ * (ADR-0007, amended 2026-12-23), so a value it cannot apply is refused, not
+ * published. The check applies the lifetime to every certificate it accepts
+ * (`LeasePolicy`, src/routes/lease-middleware.ts).
+ */
+function checkPolicy(policy: InterlacePolicy): void {
+  // The chain verifier verifies Ed25519 certificates alone
+  // (src/wire/signet-verify.ts), so the one minimum it holds is Ed25519.
+  if (policy.minAlgorithm !== "ed25519") {
+    throw new TypeError(
+      `manifest: policy.minAlgorithm is "${policy.minAlgorithm}", but the lease check verifies Ed25519 certificates alone, so the minimum it applies is "ed25519"`,
+    );
+  }
+  // A peer-ref would come with the peer's request (ADR-0007), and the lease
+  // envelope has no header that carries one (interlace-spec 0.1.0 §3.1), so
+  // no request could meet a requirement for one.
+  if (policy.requireInterlock) {
+    throw new TypeError(
+      "manifest: policy.requireInterlock is true, but the lease envelope carries no interlock peer-ref (interlace-spec 0.1.0 §3.1), so the lease check cannot require one",
+    );
+  }
 }
 
 /** What a route of each kind requires of its path and payload. */

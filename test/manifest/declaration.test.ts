@@ -166,4 +166,23 @@ describe("readGatewayDeclaration", () => {
     const twice = { ...IDENTITY, routes: [{ path: "/health", kind: { health: null } }, { path: "/health", kind: { health: null } }] };
     expect(() => readGatewayDeclaration(twice, REGISTERED)).toThrow(/duplicate route path "\/health"/);
   });
+
+  // The lease check applies the declared policy (ADR-0007, amended
+  // 2026-12-23), so a value it cannot apply is refused when the gateway
+  // reads its declaration, not published and left unapplied.
+  it("refuses a policy the lease check cannot apply", () => {
+    const policed = (policy: Record<string, unknown>) =>
+      () => readGatewayDeclaration({ ...IDENTITY, policy, routes: [{ path: "/health", kind: { health: null } }] }, REGISTERED);
+    expect(policed({ minAlgorithm: "ml-dsa-44" })).toThrow(new TypeError(
+      'manifest: policy.minAlgorithm is "ml-dsa-44", but the lease check verifies Ed25519 certificates alone, ' +
+        'so the minimum it applies is "ed25519"',
+    ));
+    expect(policed({ requireInterlock: true })).toThrow(new TypeError(
+      "manifest: policy.requireInterlock is true, but the lease envelope carries no interlock peer-ref " +
+        "(interlace-spec 0.1.0 §3.1), so the lease check cannot require one",
+    ));
+    expect(readGatewayDeclaration({ ...IDENTITY, routes: [] }, REGISTERED).policy).toEqual({
+      maxCertLifetimeSeconds: 300, requireInterlock: false, minAlgorithm: "ed25519",
+    });
+  });
 });

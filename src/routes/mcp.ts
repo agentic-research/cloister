@@ -53,6 +53,7 @@ import { pickAllowedOrigin } from "../cors.ts";
 import {
   gateAndVerify,
   leaseErrorResponse,
+  type LeasePolicy,
   type VerifiedLease,
 } from "./lease-middleware.ts";
 import { LEASE_ALONE, scopeOf, type LeaseNeed } from "./lease-scope.ts";
@@ -302,11 +303,16 @@ export class McpEdgeRoute implements EdgeRoute {
    */
   private readonly supportedVersions: readonly string[];
 
+  /** What the gateway declares of the certificates its lease check accepts. */
+  private readonly policy: LeasePolicy;
+
   constructor(
     backends: readonly ToolBackend[],
+    policy: LeasePolicy,
     supportedVersions?: readonly string[],
   ) {
     this.backends = backends;
+    this.policy = policy;
     assertNoDuplicateToolNames(backends);
     // Runtime default — manifest is authoritative when set, otherwise the
     // sessionless revision ALONE.
@@ -428,7 +434,7 @@ export class McpEdgeRoute implements EdgeRoute {
     // notification needs a valid lease alone: it is never dispatched, so it
     // calls nothing, whatever its method (SCOPES.md §4).
     const need = message.kind === "notification" ? LEASE_ALONE : requestNeed(method, params);
-    const verdict = await gateAndVerify(env, nowMs, { req: request, body, method, need });
+    const verdict = await gateAndVerify(env, nowMs, { req: request, body, method, need, policy: this.policy });
     if (verdict.kind === "reject") {
       return withCors(leaseErrorResponse(answerId(messageId(message), sessionless), verdict.code, verdict.message), allowOrigin);
     }

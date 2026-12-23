@@ -11,9 +11,12 @@
 // run's authority writes its certificates with
 // (cli/lib/harness/lease-certificate.mjs), which writes one as LLO's fixture
 // generator writes the golden ones (held to CERT_FULL's bytes by
-// lease-cert.test.ts), here with the same validity window, and its subject key
-// is the fixture's ephemeral key, so `signedRequest` and `signedMcpRequest`
-// sign for it as they sign for the golden ones.
+// lease-cert.test.ts), with the same validity window unless a test names
+// another, and its subject key is the fixture's ephemeral key, so
+// `signedRequest` and `signedMcpRequest` sign for it as they sign for the
+// golden ones. A gateway accepts a certificate no longer than its declared
+// maximum (`[gateway.policy].maxCertLifetimeSeconds`), so a test of a gateway
+// as it is declared mints one for a window that fits it (`windowAt`).
 
 import { leaseCertificate, tbsCertificate as leaseTbsCertificate } from "../../cli/lib/harness/lease-certificate.mjs";
 import { base64Encode, base64UrlDecode, base64UrlEncode } from "../../src/wire/base64.ts";
@@ -29,12 +32,31 @@ export interface LeaseClaims {
   peerFp?: string;
 }
 
+/** A certificate's validity window, in Unix seconds, both ends included (RFC 5280 §4.1.2.5). */
+export interface ValidityWindow {
+  readonly notBefore: number;
+  readonly notAfter:  number;
+}
+
+/** The golden certificates' window (LLO's cert-chain fixtures). */
+export const GOLDEN_WINDOW: ValidityWindow = { notBefore: NOT_BEFORE, notAfter: NOT_AFTER };
+
+/** The window that opens at `nowMs`, in whole seconds, and spans `lifetimeSeconds`. */
+export function windowAt(nowMs: number, lifetimeSeconds: number): ValidityWindow {
+  const notBefore = Math.floor(nowMs / 1000);
+  return { notBefore, notAfter: notBefore + lifetimeSeconds };
+}
+
 /** An authority a test made: the master key a CA bundle names, and a minter of certificates it signs. */
 export interface TestAuthority {
   /** The master's public key in standard base64 (RFC 4648 §4), as a CA bundle's `keys` write it. */
   readonly masterPubkeyB64Std: string;
-  /** A certificate for `claims`, as `Authorization: Signet <cert>` carries it (base64url, no padding). */
-  mint(claims: LeaseClaims): Promise<string>;
+  /**
+   * A certificate for `claims`, valid for `window` (the golden certificates'
+   * when left out), as `Authorization: Signet <cert>` carries it (base64url,
+   * no padding).
+   */
+  mint(claims: LeaseClaims, window?: ValidityWindow): Promise<string>;
 }
 
 /** An authority with a master key of its own, generated now. */
@@ -44,8 +66,8 @@ export async function testAuthority(): Promise<TestAuthority> {
   const subjectPub = base64UrlDecode(EPHEMERAL_PUBKEY_B64);
   return {
     masterPubkeyB64Std: base64Encode(masterPub),
-    async mint(claims) {
-      const tbs = tbsCertificate(claims, subjectPub);
+    async mint(claims, window = GOLDEN_WINDOW) {
+      const tbs = tbsCertificate(claims, subjectPub, window);
       const signature = new Uint8Array(
         (await crypto.subtle.sign("Ed25519", master.privateKey, tbs)) as ArrayBuffer,
       );
@@ -57,15 +79,17 @@ export async function testAuthority(): Promise<TestAuthority> {
 /**
  * The TBSCertificate (RFC 5280 §4.1) of a lease certificate for `claims` and
  * the subject key `subjectPub`, written as a run's authority writes one
- * (`tbsCertificate`, cli/lib/harness/lease-certificate.mjs): serial 1, the
- * golden certificates' validity window, and the three Interlace extensions
- * (epoch, peer fingerprint, scope), none critical.
+ * (`tbsCertificate`, cli/lib/harness/lease-certificate.mjs): serial 1,
+ * `window` (the golden certificates' when left out), and the three Interlace
+ * extensions (epoch, peer fingerprint, scope), none critical.
  */
-export function tbsCertificate(claims: LeaseClaims, subjectPub: Uint8Array): Uint8Array<ArrayBuffer> {
+export function tbsCertificate(
+  claims: LeaseClaims, subjectPub: Uint8Array, window: ValidityWindow = GOLDEN_WINDOW,
+): Uint8Array<ArrayBuffer> {
   return leaseTbsCertificate({
     serial: 1,
-    notBefore: NOT_BEFORE,
-    notAfter: NOT_AFTER,
+    notBefore: window.notBefore,
+    notAfter: window.notAfter,
     epoch: claims.epoch ?? 7,
     peerFp: claims.peerFp ?? "sha256:abc123def456",
     scope: claims.scope,

@@ -82,7 +82,7 @@ import type { EdgeRoute } from "../router.ts";
 import type { Env } from "../types.ts";
 import { type Digest, asDigest, isDigest } from "../storage/types.ts";
 import { digestBytes, blake3HexBytes } from "../storage/canonical.ts";
-import { gateAndVerify } from "./lease-middleware.ts";
+import { gateAndVerify, type LeasePolicy } from "./lease-middleware.ts";
 import { receiptedAnswer } from "./receipt-emitter.ts";
 import { scopeOf } from "./lease-scope.ts";
 import { boundedBody } from "../wire/bounded-body.ts";
@@ -182,7 +182,7 @@ interface UploadSession {
  * Default upper bound on push body bytes. 256 MiB — chosen so that
  * realistic mache `.db` chunks and OCI image layers fit comfortably,
  * while a single push cannot exhaust workerd's per-isolate heap budget.
- * Override per-instance via `new OciRegistryRoute({ maxBlobBytes })`
+ * Override per-instance via `new OciRegistryRoute({ policy, maxBlobBytes })`
  * or per-deployment via the bundle manifest once the env-binding
  * surface lands.
  *
@@ -195,6 +195,8 @@ interface UploadSession {
 export const DEFAULT_MAX_BLOB_BYTES = 256 * 1024 * 1024;
 
 export interface OciRegistryRouteOptions {
+  /** What the gateway declares of the certificates its lease check accepts. */
+  policy: LeasePolicy;
   /** Maximum push body size in bytes. Defaults to DEFAULT_MAX_BLOB_BYTES. */
   maxBlobBytes?: number;
 }
@@ -208,7 +210,10 @@ export class OciRegistryRoute implements EdgeRoute {
 
   private readonly maxBlobBytes: number;
 
-  constructor(options: OciRegistryRouteOptions = {}) {
+  private readonly policy: LeasePolicy;
+
+  constructor(options: OciRegistryRouteOptions) {
+    this.policy = options.policy;
     this.maxBlobBytes = options.maxBlobBytes ?? DEFAULT_MAX_BLOB_BYTES;
   }
 
@@ -721,6 +726,7 @@ export class OciRegistryRoute implements EdgeRoute {
       body,
       method: "oci-write",
       need:   scopeOf("oci", ["write", name]),
+      policy: this.policy,
     });
     if (verdict.kind === "reject") {
       // Collapse every failure (auth failure OR CA-unavailable) to a generic

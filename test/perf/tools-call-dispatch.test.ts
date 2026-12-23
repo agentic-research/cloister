@@ -39,6 +39,7 @@ import { McpEdgeRoute } from "../../src/routes/mcp.ts";
 import type { Env, JsonRpcRequest, JsonRpcResponse, McpTool } from "../../src/types.ts";
 import { valueResult, type ToolBackend } from "../../src/backends.ts";
 import { okResponse } from "../../src/types.ts";
+import { GOLDEN_POLICY } from "../helpers/signed-request.ts";
 
 // ── Iteration counts ─────────────────────────────────────────────────
 
@@ -94,7 +95,7 @@ describe("tools/call dispatch bench (cloister-e4daae surface 1)", () => {
       makeStubBackend("bead_",  beadNames),
       makeStubBackend("lsp_",   lspNames),
       makeStubBackend("mache_", macheNames),
-    ]);
+    ], GOLDEN_POLICY);
 
     // Reusable env stub, with the lease gate off: CLOISTER_MODE=dev and no
     // authority is the one way it is off (ADR-0053), and the test suite's

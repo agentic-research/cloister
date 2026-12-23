@@ -34,6 +34,7 @@ import type {
   VaultProxyService,
 } from "../../src/routes/vault-proxy.ts";
 import type { VerifiedLease } from "../../src/routes/lease-middleware.ts";
+import { NOT_AFTER } from "../wire/fixtures/cert-chain.ts";
 
 // 64-hex (32-byte sha256) — matches what VerifiedLease.peerFp looks like.
 const PEER_A = "1111111111111111111111111111111111111111111111111111111111111111";
@@ -50,6 +51,7 @@ function fakeLeaseFor(peerFp: string): VerifiedLease {
     peerFp,
     scope:    "vault-proxy:test",
     epoch:    1,
+    notAfter: NOT_AFTER,
     certFp:   "test-cert-fp",
     nonce:    new Uint8Array(16),
     requestCanon: new Uint8Array(),

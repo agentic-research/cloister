@@ -31,6 +31,7 @@ import { VaultProxyRoute, type LeaseVerifier } from "../src/routes/vault-proxy-r
 import type { Env } from "../src/types.ts";
 import { lifelineSignal } from "../src/vault-store.ts";
 import { answer, refusal } from "./helpers/vault-outcome.ts";
+import { NOT_AFTER } from "./wire/fixtures/cert-chain.ts";
 
 const STREAM_BASE = "https://stream.test";
 const SECRET = "sk-vaulted-departure-secret";
@@ -210,6 +211,7 @@ describe("the vault's route — the request keeps nothing under waitUntil", () =
       peerFp,
       scope:    "vault-proxy:test",
       epoch:    1,
+      notAfter: NOT_AFTER,
       certFp:   "test-cert-fp",
       nonce:    new Uint8Array(16),
       requestCanon: new Uint8Array(),
