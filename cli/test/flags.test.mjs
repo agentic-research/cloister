@@ -11,9 +11,10 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 
 import { DECLARED_PARSE } from "../commands/cluster.mjs";
-import { FlagsError, argumentKey, flagKey, parseFlags } from "../lib/flags.mjs";
+import { FlagsError, argumentKey, flagKey, parseFlags, strictRefusal } from "../lib/flags.mjs";
 import { COMMANDS, renderCommandHelp } from "../surface.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -34,6 +35,78 @@ test("only declared flags are accepted, and each mistake is named", () => {
     [["--dir", "a", "--dir", "b"], /--dir is given more than once/],
   ]) {
     assert.throws(() => parseFlags("cluster graph", argv), (e) => e instanceof FlagsError && message.test(e.message), JSON.stringify(argv));
+  }
+});
+
+// A refusal was read from the message Node's strict mode throws, which is no
+// API: the stray argument or flag was what the message quoted, up to the first
+// quote, so one that held a quote was named cut short.
+test("a refusal names the argument or flag as given, whatever it holds", () => {
+  for (const [argv, message] of [
+    [["it's"], 'unexpected argument "it\'s" for `cloister cluster graph`'],
+    [["--it's"], 'unknown option "--it\'s" for `cloister cluster graph`'],
+    [["--env", "a", "--it's=x"], 'unknown option "--it\'s" for `cloister cluster graph`'],
+  ]) {
+    assert.throws(() => parseFlags("cluster graph", argv), (e) => e instanceof FlagsError && e.message === message, JSON.stringify(argv));
+  }
+});
+
+test("a refusal carries its flag: a declared one by its --long name, however given, and another as given", () => {
+  for (const [command, argv, flag] of [
+    ["cluster graph", ["--it's"], "--it's"],
+    ["artifacts pull", ["-x"], "-x"],
+    ["init", ["-r"], "--recipe"],
+    ["init", ["-r", "-o"], "--recipe"],
+    ["cluster graph", ["--json=1"], "--json"],
+    ["cluster graph", ["--env", "--json"], "--env"],
+    ["cluster graph", ["stray"], undefined],
+  ]) {
+    assert.throws(() => parseFlags(command, argv), (e) => e instanceof FlagsError && e.flag === flag, JSON.stringify({ command, argv }));
+  }
+});
+
+test("each refusal is the one Node's strict mode makes, read from the tokens", () => {
+  const CODE = {
+    unknown: "ERR_PARSE_ARGS_UNKNOWN_OPTION",
+    positional: "ERR_PARSE_ARGS_UNEXPECTED_POSITIONAL",
+    missing: "ERR_PARSE_ARGS_INVALID_OPTION_VALUE",
+    switch: "ERR_PARSE_ARGS_INVALID_OPTION_VALUE",
+    ambiguous: "ERR_PARSE_ARGS_INVALID_OPTION_VALUE",
+  };
+  const options = {
+    env: { type: "string", multiple: false },
+    recipe: { type: "string", multiple: false, short: "r" },
+    provides: { type: "string", multiple: true },
+    json: { type: "boolean", multiple: false },
+    yes: { type: "boolean", multiple: false, short: "y" },
+  };
+  const cases = [
+    [], ["--env", "x"], ["--env=x"], ["--env=-x"], ["--env="], ["--env", "-"], ["--env", "--"], ["--env", "-1"],
+    ["--env"], ["--env", "--json"], ["--env", "-y"], ["-r"], ["-rx"], ["-r", "x"], ["-r", "-x"], ["-r=x"],
+    ["--json"], ["--json=1"], ["--json="], ["-y"], ["-yr"], ["-yrx"], ["-yx"], ["-x"], ["-xy"],
+    ["--bogus"], ["--bogus", "z"], ["--bogus=z"], ["--it's"], ["it's"], ["a"], ["a", "--json"], ["--json", "a"],
+    ["--", "a"], ["--", "--json"], ["-"], ["--provides", "a", "--provides", "-b"], ["--provides=-b"],
+    ["--env", "x", "--bogus", "--json=1"], ["--json=1", "--bogus"], ["a", "--bogus"], ["--bogus", "a"],
+  ];
+  for (const allowPositionals of [false, true]) {
+    for (const argv of cases) {
+      const said = JSON.stringify({ argv, allowPositionals });
+      let strict;
+      let code;
+      try {
+        strict = parseArgs({ args: argv, options, strict: true, allowPositionals, tokens: true });
+      } catch (error) {
+        code = error.code;
+      }
+      const lenient = parseArgs({ args: argv, options, strict: false, allowPositionals: true, tokens: true });
+      const refused = strictRefusal(lenient.tokens, options, { allowPositionals });
+      assert.equal(refused === undefined ? undefined : CODE[refused.kind], code, said);
+      // What is not refused is read as strict mode reads it.
+      if (strict !== undefined) {
+        assert.deepEqual({ ...lenient.values }, { ...strict.values }, said);
+        assert.deepEqual(lenient.positionals, strict.positionals, said);
+      }
+    }
   }
 });
 
