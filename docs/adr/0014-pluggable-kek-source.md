@@ -10,6 +10,126 @@ relates_to:
   - 0013-slice-grant-enforcement.md
 ---
 
+## Amendment 2026-12-23 — the vault's key is the bytes its source gives, a key that does not unseal what the vault holds is refused, and the vault pins the source of a key it takes
+
+**The vault read its key as text, held the spec that names its key rather
+than the key, and pinned a spec before it read a key from it.**
+
+- The key helper answers `/resolve` with the key's bytes ("200 + raw bytes
+  (no JSON envelope)", below), and LLO's helper sends them as
+  `application/octet-stream` (`ley-line-open:rs/ll-open/sign/src/host/server.rs`).
+  The vault read the answer as text (`res.text()`), which decodes UTF-8 and
+  writes U+FFFD for each sequence UTF-8 does not read, trimmed the line ends
+  at its end, and derived its key from the text's UTF-8. So two keys could
+  derive one: two that differ only where UTF-8 does not read them, or only in
+  the line ends at their end.
+- The vault pins its key source's spec (`kek_source`, `cloister-fbc6eb`) and
+  refuses another, but it pinned nothing of its key. A source whose key
+  changed under the same spec, an item written again in a keystore or a
+  variable given another value, gave another key, and the vault sealed what
+  it stored next under it, beside what it had sealed under the key before.
+  It then failed each call to an older credential with the wire's 502, and
+  its log did not say that the key had changed.
+- The vault wrote its pin when it first derived a key, before it read the
+  spec or the key. A first call with no spec, a mistyped one or a source it
+  could not read pinned that spec, and the vault then refused the spec set
+  right until the pin was cleared by hand. A pin cleared to change the source
+  was written the same way, by the next source given, whether or not the
+  vault took its key.
+
+### Decision
+
+- **A source gives bytes.** `KekSource.resolve` returns the key's bytes
+  (`vault/src/kek-source.ts`), and `deriveKEK` derives the vault's key from
+  them as they are (`vault/src/crypto.ts`). An `env://` source gives its
+  text's UTF-8. The helper's answer gives its body's bytes as the helper sent
+  them: the vault decodes nothing, trims nothing and reads no `Content-Type`.
+  LLO's helper trims trailing CR and LF from what it reads, whatever the
+  scheme (`ley-line-open:rs/ll-open/sign/src/host/keystore.rs`), so its
+  answer ends with neither. An empty answer is refused, as it was.
+- **Which keys change.** UTF-8 decoded and encoded again is the bytes it
+  was, so a key that is UTF-8 derives the key it did: every `env://` key,
+  and every key LLO's helper reads from an OS keyring (`keychain://`,
+  `secret-tool://`, `keyring://`), which it reads as UTF-8 text. A key that
+  holds bytes UTF-8 does not read derives another key now, and so does one a
+  helper of the operator's own sends with a line end at its end. A vault
+  whose key is one of these refuses it while it holds a credential sealed
+  before (below). A source that gives the bytes the vault took before opens
+  them again: for a helper of the operator's own, the same key without the
+  line ends at its end. A key that is not UTF-8 lost what UTF-8 does not
+  read, so its credentials are deleted and each is stored again under the
+  key as it is.
+- **A tenant's key changes only where its root's does.** Under
+  `VAULT_KEK_TENANT_SCOPED`, the cluster scope derives a tenant's key from
+  the root's bytes (`deriveClusterTenantKek`, `vault/src/kek-scope.ts`) and
+  gives the vault the bytes of its lowercase hex, which it gave as text
+  before.
+- **A key unseals what the vault holds, or the vault refuses it.** Each time
+  the vault derives its key, it unwraps each credential's data key under it
+  (`#heldKey`, `src/vault-store.ts`; `unseals`, `vault/src/crypto.ts`). AES-GCM
+  checks the wrapped key's tag, so an unwrap under another key fails, and
+  Web Crypto fails it with `OperationError`. The wrapped data keys are the
+  key's check values, as the digest of its master key in a LUKS header is,
+  and every one is checked, so a store sealed under two keys is refused
+  whichever key the source gives. A key that does not unseal them all is
+  refused: the vault logs `derive_kek` with outcome `key_does_not_unseal` and
+  the counts, seals and opens nothing under it, and throws a refusal that
+  names neither the spec nor the key and says how to recover. It keeps no
+  refusal: the next call resolves the key again. A vault that holds no
+  credential takes the key its source gives. The check costs one unwrap for
+  each credential the vault holds, each time it derives its key, and the
+  vault keeps a key it takes for the instance's life.
+- **The vault pins the source of the key it takes.** It refuses a source
+  other than the pinned one before it reads a key, and pins the source once
+  it takes the key, after the check above (`#holdKeySource`,
+  `src/vault-store.ts`). So a source whose key it refuses, or from which it
+  reads none, is never pinned: a first call with no spec or a mistyped one
+  leaves no pin, and a pin cleared to change the source is written by the
+  next source whose key the vault takes. Each part of the source, the spec
+  and `VAULT_KEK_TENANT_SCOPED`, is pinned under its own key in
+  `vault_state`, and one whose pin was cleared is pinned again while the
+  other is kept. The vault wrote both only where the spec's pin was absent,
+  and compared the flag with its pin whether or not one was written: a vault
+  whose tenant pin alone was cleared refused every key, and one whose spec
+  pin alone was cleared failed the call that pinned the spec again, since it
+  wrote again the tenant pin it still held.
+- **The pin's refusal names no spec.** The refusal of a spec other than the
+  pinned one quoted the first forty characters of each, and the route logs
+  the refusal it is given (`VaultDoCredentialStore.forward`). A helper's spec
+  names the item its key is kept in, which the key source's refusals of a
+  helper's answer leave out, naming its scheme alone (`vault/src/kek-source.ts`).
+
+### What holds it
+
+- `vault/src/__tests__/kek-source.test.ts`: an `env://` text gives its UTF-8,
+  and the helper's answer gives its bytes as sent, a trailing line end and
+  bytes that are not UTF-8 included, whatever its `Content-Type`.
+- `vault/src/__tests__/encryption.test.ts`: a key given as text derives the
+  key the vault derived when it took text (it opens a credential Node
+  sealed), bytes that are not UTF-8 derive a key of their own, and `unseals`
+  is true under the sealing key, false under another and for a wrapped key
+  too short to hold its tag, and throws for a wrapped key that is not
+  base64url.
+- `vault/src/__tests__/kek-scope.test.ts`: each tenant's key is pinned by
+  known answers, computed with an HKDF other than the one the vault calls
+  (OpenSSL's, through Node), a root that is not UTF-8 among them. The
+  derivation's tests had held its shape and its determinism alone.
+- `test/vault-store.test.ts`: a vault refuses a key that does not unseal a
+  credential it holds, for a write and for a call, seals nothing under it
+  and logs the counts; it keeps no refusal; a new instance takes its key
+  when every credential unseals under it; the vault refuses a spec other
+  than the pinned one, naming neither; it pins no source it reads no key
+  from, and none whose key it refuses, so a pin cleared and another source
+  given leaves the pin cleared; and a part of the source whose pin was
+  cleared is pinned again when the vault takes its key.
+
+### What is still open
+
+- Changing the key is still the playbook the refusals give: delete the
+  credentials, and for another spec the pin, and store each credential
+  again. A rotation that re-wraps each data key under the new key is not
+  decided here ("KEK rotation / multi-key support", below).
+
 ## Amendment 2026-12-22 — `cloister dev bootstrap` adds a key source and a key only where `.env.local` sets none
 
 `cloister dev bootstrap` wrote `VAULT_KEK_SOURCE=env://DEV_VAULT_KEK` into
@@ -221,6 +341,8 @@ This ADR does **not** change the isolation properties from
 - The KEK source resolution happens once at first
   encrypt/decrypt; the secret string passes from helper → DO → HKDF
   → CryptoKey and is dereferenced. There is no on-DO-disk plaintext.
+  (The key's bytes, not a string, since 2026-12-23: see the amendment
+  above.)
 - A compromised bundle still cannot reach `KEK_HELPER` or `KEK_DISK`
   — those bindings live on the vault DO, not on bundle isolates. The
   three-criterion isolation property from ADR-0011 holds.

@@ -72,7 +72,9 @@ production-grade, non-dev, pluggable source. ADR-0014 shipped
 
 It is pinned to DO storage on first resolve and required equal on every
 subsequent one, so an attacker cannot swap `keychain://prod` for
-`env://ATTACKER` between instantiations.
+`env://ATTACKER` between instantiations. (Since 2026-12-23 it is pinned when
+the vault takes a key from it, and a source whose key the vault refuses is not
+pinned: ADR-0014's amendment of that date.)
 
 That machinery is proven, in-boundary, and reaches host keystores from workerd —
 which has no filesystem. The credential needs exactly the same thing.

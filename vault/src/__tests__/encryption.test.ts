@@ -6,8 +6,9 @@
  * encryption.test.ts — TDD tests for envelope encryption.
  *
  * Credential header values must be AES-GCM encrypted before storage.
- * KEK (key encryption key) from Worker secret. Per-credential DEK
- * (data encryption key) generated and wrapped alongside ciphertext.
+ * KEK (key encryption key) derived from the bytes the vault's key source
+ * gives. Per-credential DEK (data encryption key) generated and wrapped
+ * alongside ciphertext.
  *
  * Threat model: CF holds disk encryption keys. App-level encryption
  * means a CF infrastructure compromise still can't read credentials.
@@ -19,12 +20,31 @@ async function getCrypto() {
   return import("../crypto.ts");
 }
 
+/** A key given as text: its UTF-8 bytes, as an env:// source gives them. */
+const text = (s: string): Uint8Array => new TextEncoder().encode(s);
+
+/**
+ * A credential sealed with Node's own Web Crypto, apart from this module,
+ * under the key HKDF-SHA256 derives from the UTF-8 bytes of `TEXT_KEY` with
+ * the vault's salt and info: what the vault derived when it took its key as
+ * text. Neither value is a secret.
+ */
+const TEXT_KEY = "compat-key-not-a-secret";
+const SEALED_UNDER_TEXT_KEY = {
+  wrappedDek: "mKjRTZlCYJ0ekDgWBBY6OCrNSaK3Cg2GLWoMSNFaHyOg61GDSWFZANUmek9FF6jrcG4I1joNhINXoq63",
+  iv: "ynSN-i5G7Jw7Kqx0",
+  ciphertext: "LQY5zuy_YoelMglO8vfxRJzvmnF02U6qPvI-gwdQApK7Iq5qhcwZPnCMgbzeFFCdqJAl6IY_Ug9HOnJRyhMA",
+};
+
+/** Bytes that are not UTF-8: a lone 0xff, a NUL, a broken two-byte sequence, a line feed. */
+const NOT_UTF8 = Uint8Array.from([0xff, 0x00, 0xc3, 0x28, 0x0a]);
+
 // ── Key derivation ─────────────────────────────────────────────────────────
 
 describe("deriveKEK", () => {
-  it("derives a 256-bit AES-GCM key from a secret string", async () => {
+  it("derives a 256-bit AES-GCM key from the key's bytes", async () => {
     const { deriveKEK } = await getCrypto();
-    const kek = await deriveKEK("my-worker-secret-abc123");
+    const kek = await deriveKEK(text("my-worker-secret-abc123"));
 
     expect(kek.type).toBe("secret");
     expect(kek.algorithm).toMatchObject({ name: "AES-GCM" });
@@ -34,8 +54,8 @@ describe("deriveKEK", () => {
 
   it("same secret produces same KEK (deterministic via encrypt/decrypt)", async () => {
     const { deriveKEK, encrypt, decrypt } = await getCrypto();
-    const k1 = await deriveKEK("same-secret");
-    const k2 = await deriveKEK("same-secret");
+    const k1 = await deriveKEK(text("same-secret"));
+    const k2 = await deriveKEK(text("same-secret"));
 
     // Encrypt with k1, decrypt with k2 — proves they're the same key
     const headers = { proof: "deterministic" };
@@ -46,12 +66,66 @@ describe("deriveKEK", () => {
 
   it("different secrets produce different KEKs", async () => {
     const { deriveKEK, encrypt, decrypt } = await getCrypto();
-    const k1 = await deriveKEK("secret-a");
-    const k2 = await deriveKEK("secret-b");
+    const k1 = await deriveKEK(text("secret-a"));
+    const k2 = await deriveKEK(text("secret-b"));
 
     // Encrypt with k1, fail to decrypt with k2
     const sealed = await encrypt({ key: "val" }, k1);
     await expect(decrypt(sealed, k2)).rejects.toThrow();
+  });
+
+  it("a key given as text derives the key the vault derived when it took text", async () => {
+    const { deriveKEK, decrypt } = await getCrypto();
+    const kek = await deriveKEK(text(TEXT_KEY));
+    expect(await decrypt(SEALED_UNDER_TEXT_KEY, kek)).toEqual({ credential: "compat-credential-not-a-secret" });
+  });
+
+  it("bytes that are not UTF-8 derive a key of their own, which their text's bytes do not", async () => {
+    const { deriveKEK, encrypt, decrypt } = await getCrypto();
+    const sealed = await encrypt({ key: "val" }, await deriveKEK(NOT_UTF8));
+    expect(await decrypt(sealed, await deriveKEK(NOT_UTF8.slice()))).toEqual({ key: "val" });
+    // What the vault derived from when it read the key as text: the bytes
+    // decoded as UTF-8, each one that is not replaced, and encoded again.
+    const decoded = text(new TextDecoder().decode(NOT_UTF8));
+    expect(decoded).not.toEqual(NOT_UTF8);
+    await expect(decrypt(sealed, await deriveKEK(decoded))).rejects.toThrow();
+  });
+});
+
+// ── Whether a key unseals a credential ────────────────────────────────────
+
+describe("unseals", () => {
+  it("is true under the key the credential was sealed with", async () => {
+    const { deriveKEK, encrypt, unseals } = await getCrypto();
+    const kek = await deriveKEK(text("the-sealing-key"));
+    expect(await unseals(await encrypt({ key: "val" }, kek), kek)).toBe(true);
+    expect(await unseals(SEALED_UNDER_TEXT_KEY, await deriveKEK(text(TEXT_KEY)))).toBe(true);
+  });
+
+  it("is false under any other key", async () => {
+    const { deriveKEK, encrypt, unseals } = await getCrypto();
+    const sealed = await encrypt({ key: "val" }, await deriveKEK(text("the-sealing-key")));
+    expect(await unseals(sealed, await deriveKEK(text("another-key")))).toBe(false);
+    expect(await unseals(sealed, await deriveKEK(text("the-sealing-key\n")))).toBe(false);
+  });
+
+  it("is false for a wrapped key too short to hold its tag, which no key unseals", async () => {
+    const { deriveKEK, unseals } = await getCrypto();
+    // Twelve bytes of IV and one of wrapped key, base64url.
+    const short = { ...SEALED_UNDER_TEXT_KEY, wrappedDek: "AAAAAAAAAAAAAAAAAA" };
+    expect(await unseals(short, await deriveKEK(text(TEXT_KEY)))).toBe(false);
+  });
+
+  it("throws what is not a failed unwrap: a wrapped key that is not base64url", async () => {
+    const { deriveKEK, unseals } = await getCrypto();
+    const garbled = { ...SEALED_UNDER_TEXT_KEY, wrappedDek: "@@@@" };
+    await expect(unseals(garbled, await deriveKEK(text(TEXT_KEY)))).rejects.toThrow();
+  });
+
+  it("opens no secret: a credential whose ciphertext is damaged still unseals", async () => {
+    const { deriveKEK, unseals } = await getCrypto();
+    const damaged = { ...SEALED_UNDER_TEXT_KEY, ciphertext: "AAAA" };
+    expect(await unseals(damaged, await deriveKEK(text(TEXT_KEY)))).toBe(true);
   });
 });
 
@@ -62,7 +136,7 @@ describe("encrypt + decrypt", () => {
 
   beforeAll(async () => {
     const { deriveKEK } = await getCrypto();
-    kek = await deriveKEK("test-kek-secret");
+    kek = await deriveKEK(text("test-kek-secret"));
   });
 
   it("roundtrips a credential headers object", async () => {
@@ -89,8 +163,8 @@ describe("encrypt + decrypt", () => {
   it("fails to decrypt with wrong KEK", async () => {
     const { deriveKEK, encrypt, decrypt } = await getCrypto();
 
-    const rightKek = await deriveKEK("right-secret");
-    const wrongKek = await deriveKEK("wrong-secret");
+    const rightKek = await deriveKEK(text("right-secret"));
+    const wrongKek = await deriveKEK(text("wrong-secret"));
 
     const headers = { apiKey: "secret" };
     const sealed = await encrypt(headers, rightKek);
@@ -148,7 +222,7 @@ describe("encrypt + decrypt", () => {
 describe("sealed blob structure", () => {
   it("contains wrappedDek, iv, ciphertext — all base64url", async () => {
     const { deriveKEK, encrypt } = await getCrypto();
-    const kek = await deriveKEK("test");
+    const kek = await deriveKEK(text("test"));
     const sealed = await encrypt({ key: "val" }, kek);
 
     expect(typeof sealed.wrappedDek).toBe("string");

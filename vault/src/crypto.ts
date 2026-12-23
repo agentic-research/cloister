@@ -5,7 +5,8 @@
 // AES-GCM envelope encryption for credential header values.
 //
 // Architecture:
-//   KEK (key encryption key) — derived from Worker secret via HKDF.
+//   KEK (key encryption key) — derived via HKDF from the bytes the vault's key
+//                              source gives (vault/src/kek-source.ts).
 //   DEK (data encryption key) — random AES-256-GCM key, generated per-encrypt.
 //   Sealed blob = { wrappedDek, iv, ciphertext } — all base64url.
 //
@@ -30,13 +31,15 @@ const HKDF_SALT = new TextEncoder().encode("notme-vault-kek-v1");
 const HKDF_INFO = new TextEncoder().encode("credential-encryption");
 
 /**
- * Derive a KEK from a secret string using HKDF-SHA256.
- * Deterministic: same secret → same key.
+ * Derive a KEK from the key's bytes using HKDF-SHA256.
+ * Deterministic: same bytes → same key. A key given as text is its UTF-8
+ * bytes, which is what this derived from when it took text (ADR-0014,
+ * amended 2026-12-23).
  */
-export async function deriveKEK(secret: string): Promise<CryptoKey> {
+export async function deriveKEK(secret: Uint8Array): Promise<CryptoKey> {
   const keyMaterial = await crypto.subtle.importKey(
     "raw",
-    new TextEncoder().encode(secret),
+    secret,
     "HKDF",
     false,
     ["deriveKey"],
@@ -119,32 +122,46 @@ export async function decrypt(
   sealed: SealedCredential,
   kek: CryptoKey,
 ): Promise<Record<string, string>> {
-  // Decode
-  const wrappedWithIv = b64decode(sealed.wrappedDek);
-  const wrapIv = wrappedWithIv.slice(0, 12);
-  const wrappedDekBytes = wrappedWithIv.slice(12);
-  const iv = b64decode(sealed.iv);
-  const ciphertext = b64decode(sealed.ciphertext);
+  const dek = await unwrapDek(sealed, kek);
+  const plainBuf = await crypto.subtle.decrypt(
+    { name: "AES-GCM", iv: b64decode(sealed.iv) },
+    dek,
+    b64decode(sealed.ciphertext),
+  );
 
-  // Unwrap DEK
-  const dek = await crypto.subtle.unwrapKey(
+  return JSON.parse(new TextDecoder().decode(plainBuf));
+}
+
+/**
+ * Whether `kek` is the key `sealed` was sealed under. AES-GCM checks the
+ * wrapped data key's tag, which fails under any other key, so this answers
+ * without opening the record: the data key is unwrapped as a key no code can
+ * read, and the ciphertext is not decrypted. Web Crypto fails an unwrap whose
+ * tag does not hold with an `OperationError` and says nothing more, so that
+ * is false; any other failure is thrown.
+ */
+export async function unseals(sealed: SealedCredential, kek: CryptoKey): Promise<boolean> {
+  try {
+    await unwrapDek(sealed, kek);
+    return true;
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "OperationError") return false;
+    throw err;
+  }
+}
+
+/** The data key `sealed` holds, unwrapped by `kek`: the wrap's IV is the first 12 bytes of `wrappedDek`. */
+async function unwrapDek(sealed: SealedCredential, kek: CryptoKey): Promise<CryptoKey> {
+  const wrappedWithIv = b64decode(sealed.wrappedDek);
+  return crypto.subtle.unwrapKey(
     "raw",
-    wrappedDekBytes,
+    wrappedWithIv.slice(12),
     kek,
-    { name: "AES-GCM", iv: wrapIv },
+    { name: "AES-GCM", iv: wrappedWithIv.slice(0, 12) },
     { name: "AES-GCM", length: 256 },
     false,
     ["decrypt"],
   );
-
-  // Decrypt
-  const plainBuf = await crypto.subtle.decrypt(
-    { name: "AES-GCM", iv },
-    dek,
-    ciphertext,
-  );
-
-  return JSON.parse(new TextDecoder().decode(plainBuf));
 }
 
 // ── Helpers — base64url no-padding ───────────────────────────────────────────

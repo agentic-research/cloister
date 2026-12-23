@@ -330,8 +330,9 @@ export interface CoreEnv {
   VAULT_KEK_SOURCE?: string | null;
   /// "1" derives the vault's KEK per tenant (ADR-0030 §A3); anything else,
   /// or unset, derives one KEK for the cluster. Pinned in the vault's own
-  /// storage on first use, like VAULT_KEK_SOURCE, because flipping it changes
-  /// the derived key. See `src/vault-store.ts` §"Tenant-scoped KEK".
+  /// storage when the vault takes a key, like VAULT_KEK_SOURCE, because
+  /// flipping it changes the derived key (`#holdKeySource`, ADR-0014, amended
+  /// 2026-12-23). See `src/vault-store.ts` §"Tenant-scoped KEK".
   VAULT_KEK_TENANT_SCOPED?: string | null;
   /// HTTP service binding for `keychain://` and `http(s)://` KEK
   /// sources. Points at the leyline-sign-helper Rust binary
