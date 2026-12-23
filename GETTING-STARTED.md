@@ -602,9 +602,10 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST http://localhost:8787/mcp \
 ```
 
 The calls below go through the harness shim at `127.0.0.1:8799`, which signs
-each request it forwards with a certificate notme minted
+each request it forwards with a certificate under the gateway's trust root,
+printed by the program `HARNESS_SHIM_CERTIFICATE_COMMAND` names
 ([src/harness-shim](src/harness-shim/README.md#run-it)); `cloister run` starts
-one for its agent.
+one for its agent, with the run's certificates.
 
 ```sh
 # List the MCP tools cloister exposes (bead_* + lsp_* + lifecycle)

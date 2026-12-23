@@ -31,8 +31,9 @@ This doc covers:
 ```
 
 Start cloister with `task dev` (Path A in [GETTING-STARTED.md §4](../../GETTING-STARTED.md#4-run-cloister-locally)),
-start the harness shim in front of it with a certificate notme minted
-([Auth](#auth-every-call-carries-a-lease)), restart your client, and
+start the harness shim in front of it with a program that prints a
+certificate under its trust root ([Auth](#auth-every-call-carries-a-lease)),
+restart your client, and
 `bead_*`, `lsp_*`, `mache_*`, `reparse`, `enrich`, `status` should appear in
 its tool list.
 
@@ -143,9 +144,11 @@ certificate alone
 
 A client that cannot sign can send its requests through the harness shim
 ([src/harness-shim](../../src/harness-shim/README.md)). The shim signs each
-request it forwards with a certificate notme minted, whatever its path, so
-point the client at `http://127.0.0.1:8799/mcp`. `cloister run` starts one
-for its agent.
+request it forwards, whatever its path, with a certificate printed by the
+program `HARNESS_SHIM_CERTIFICATE_COMMAND` names
+([Run it](../../src/harness-shim/README.md#run-it)), so point the client at
+`http://127.0.0.1:8799/mcp`. `cloister run` starts one for its agent, with
+the run's certificates.
 
 ## Common failure modes
 

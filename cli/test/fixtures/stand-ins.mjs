@@ -19,8 +19,9 @@ import { shellWord } from "../../lib/cluster/k8s-run.mjs";
 
 /**
  * A child process as the code that started it sees one: an id, how it ended,
- * and `kill`, which records the signal and ends it when the signal is one of
- * `endsOn`. `end` ends it as the system reports an end.
+ * `kill`, which records the signal and ends it when the signal is one of
+ * `endsOn`, and `send`, which records a message sent it over an IPC channel.
+ * `end` ends it as the system reports an end.
  *
  * @param {{pid?: number, endsOn?: string[]}} [options]
  */
@@ -31,6 +32,20 @@ export function standIn({ pid = 4242, endsOn = ["SIGTERM", "SIGKILL"] } = {}) {
     signalCode: /** @type {string | null} */ (null),
     /** @type {string[]} */
     signals: [],
+    /** @type {unknown[]} each message sent it over its IPC channel */
+    sent: [],
+    /**
+     * Records `message`, and calls back as Node does once it has written a
+     * message: later, with no error.
+     *
+     * @param {unknown} message
+     * @param {(error: Error | null) => void} [callback]
+     */
+    send(message, callback) {
+      child.sent.push(message);
+      if (callback) process.nextTick(callback, null);
+      return true;
+    },
     kill(signal = "SIGTERM") {
       child.signals.push(signal);
       if (endsOn.includes(signal)) child.end(null, signal);

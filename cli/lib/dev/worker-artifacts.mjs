@@ -19,6 +19,22 @@ import { runInGroup } from "../child-processes.mjs";
 import { ensureWasm as fetchPinnedWasm } from "../runtime/llo-release.mjs";
 import { LocalDevError } from "./router.mjs";
 
+/** @typedef {{path: string, source: "llo", name: string} | {path: string, source: "cargo", pkg: string}} WorkerWasm */
+
+/**
+ * LLO's BLAKE3, the module the gateway hashes with (src/wire/cas-hash.ts). A
+ * confined run hashes its confinement manifest with it too, so the digest its
+ * certificates commit to is the one the gateway reads
+ * (cli/lib/harness/dev-authority.mjs).
+ *
+ * @type {WorkerWasm}
+ */
+export const CAS_WASM = {
+  path: "rs/target/wasm32-unknown-unknown/release/cloister_cas.wasm",
+  source: "cargo",
+  pkg: "cloister-cas",
+};
+
 /**
  * Every wasm module the Worker imports, by the path src/ imports it from.
  *
@@ -28,19 +44,17 @@ import { LocalDevError } from "./router.mjs";
  * `cargo`: still built here, until LLO's cas-ffi asset carries the exports
  *   cloister-cas adds (ley-line-open-dbacd2).
  *
- * @type {ReadonlyArray<{path: string, source: "llo", name: string} | {path: string, source: "cargo", pkg: string}>}
+ * @type {ReadonlyArray<WorkerWasm>}
  */
 export const WORKER_WASM = [
   { path: "rs/target/llo-wasm/leyline_sign.wasm", source: "llo", name: "leyline_sign.wasm" },
-  {
-    path: "rs/target/wasm32-unknown-unknown/release/cloister_cas.wasm",
-    source: "cargo",
-    pkg: "cloister-cas",
-  },
+  CAS_WASM,
 ];
 
 /**
- * Make every module in WORKER_WASM present and current before wrangler starts.
+ * Make every module in WORKER_WASM present and current before wrangler starts,
+ * or the ones `modules` names: a run that starts no Worker but hashes its
+ * confinement manifest asks for CAS_WASM alone.
  *
  * The LLO asset goes through ensureWasm, which re-verifies its digest on every
  * call, so a file from another pin is replaced, never trusted. The cargo module
@@ -55,7 +69,8 @@ export const WORKER_WASM = [
  * @param {{root: string, env?: Record<string, string|undefined>,
  *          spawn?: Function, existsSync?: (p: string) => boolean,
  *          ensureWasm?: (name: string, options: {signal?: AbortSignal}) => Promise<string>,
- *          log?: (m: string) => void, stop?: AbortSignal}} options
+ *          log?: (m: string) => void, stop?: AbortSignal,
+ *          modules?: ReadonlyArray<WorkerWasm>}} options
  * @throws the stop's reason when `stop` is aborted
  */
 export async function ensureWorkerArtifacts({
@@ -66,12 +81,13 @@ export async function ensureWorkerArtifacts({
   ensureWasm,
   log = (m) => process.stderr.write(`${m}\n`),
   stop,
+  modules = WORKER_WASM,
 }) {
   if (!root) throw new LocalDevError("a Cloister checkout directory is required");
   const checkout = resolve(root);
   const fetchWasm = ensureWasm ?? ((name, options) => fetchPinnedWasm(name, { root: checkout, ...options }));
 
-  for (const m of WORKER_WASM) {
+  for (const m of modules) {
     stop?.throwIfAborted();
     if (m.source === "llo") {
       try {

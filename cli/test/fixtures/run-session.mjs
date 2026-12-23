@@ -31,6 +31,32 @@ export function testDirectory(t, prefix) {
 }
 
 /**
+ * A run's certificate authority as setup makes one
+ * (cli/lib/harness/dev-authority.mjs), whose certificates are texts that
+ * stand for one, each its own: `issued` counts them.
+ */
+export function standInAuthority() {
+  const authority = {
+    masterPubB64Std: "master",
+    peerFp: "fp",
+    epoch: 1,
+    lifetimeSeconds: 300,
+    issued: 0,
+    async issue() {
+      authority.issued += 1;
+      return {
+        certDerB64Url: `cert-${authority.issued}`,
+        ephemeralPrivSeedB64Url: "seed-not-a-secret",
+        ephemeralPubB64Url: "key-not-a-key",
+        notBefore: 1,
+        notAfter: 301,
+      };
+    },
+  };
+  return authority;
+}
+
+/**
  * A confined session's plan and setup, and seams whose processes are
  * stand-ins: `started` lists each the session spawned, `router` is the one
  * `startLocalRouter` starts. The test fails when a signal reaches a real
@@ -72,10 +98,7 @@ export function confinedSession(t, { companions = [] } = {}) {
     },
   };
   const artifacts = {
-    identity: {
-      certDerB64Url: "cert", masterPubB64Std: "master", peerFp: "fp", epoch: 1,
-      ephemeralPrivSeedB64Url: "seed", ephemeralPubB64Url: "pub",
-    },
+    authority: standInAuthority(),
     runDir,
     variablesPath,
     ephemeralPaths: [runDir],

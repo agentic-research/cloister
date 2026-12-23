@@ -94,8 +94,9 @@ __pycache__/
 .dev.vars
 .harness-dev/
 .harness-policy.json
-# Written as an INPUT to minting (the cert digests it); removed after. Ignored
-# so a crashed run leaves an untracked file rather than a staged one.
+# A run once wrote its confinement manifest here for its certificate to digest.
+# The run's authority now digests it in memory and writes no file; it stays
+# ignored so one an older run left is never staged.
 .harness-confinement.json
 # Load-event receipt for skills (ADR-0061). Runtime-only, regenerated per run.
 .harness-skills.json

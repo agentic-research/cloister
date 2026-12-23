@@ -10,7 +10,9 @@
   - ADR-0033 (bd substrate binding — establishes workerd has no process-spawn, so dispatch is host-side)
 
 Amended 2026-12-22, below: a run authenticates only in a mode its target
-declares, and a target declares at least one.
+declares, and a target declares at least one. Amended 2026-12-23, below: the
+shim's certificates come from the run that started it, or from a program it
+runs.
 
 ## Context
 
@@ -199,3 +201,55 @@ names what the harness's environment holds in each mode the target declares.
 refusal, for each set of modes a target can declare, with and without
 `--audit` and the key; and a target that declares no mode, refused where it
 is read.
+
+## Amendment 2026-12-23 — where the shim's certificates come from (`cloister-ca2582`)
+
+The shim had one certificate source, three variables it read when it
+started. The implementation note left a source that asks notme for later
+(`cloister-c3c7b9`).
+
+### Decision
+
+**A shim has one certificate source, and asks it when a request needs a
+certificate** (`src/harness-shim/certificate-source.ts`):
+
+- **The run that started it.** `cloister run` starts the shim with a Node IPC
+  channel, and the shim asks over it (`certificate-protocol.ts`). The run
+  answers each request with a certificate its authority issues then
+  (ADR-0042, amended 2026-12-23), or with why it issued none. The shim exits
+  when the channel closes, which Node does when the run ends, however it
+  ends.
+- **A program.** A shim no run started runs `HARNESS_SHIM_CERTIFICATE_COMMAND`,
+  an absolute path, with no arguments, and reads what it prints: one JSON
+  object of three texts, each base64url without padding, the certificate's
+  DER, the 32-byte Ed25519 seed of the key it names and that key's public
+  key. The shim asks it as AWS's `credential_process` and kubectl's exec
+  credential plugins are asked, so a deployment's source, a notme client
+  among them, is a program the shim runs, not code in the shim.
+- A shim given both, or neither, refuses to start, and so does one whose
+  program is not named by an absolute path. The three variables are retired:
+  the shim reads its settings by the names `settings.ts` lists
+  (`CLOISTER_BASE_URL`, `HARNESS_SHIM_PORT`, `HARNESS_SHIM_PRESERVE_AUTH`,
+  `HARNESS_SHIM_CERTIFICATE_COMMAND`), and a run starts it with none of the
+  operator's (`shimEnvironment`, `cli/lib/harness/launch.mjs`).
+
+**The shim signs only with a certificate it can use.** It holds a certificate
+while it is valid now and for the `MAX_CLOCK_SKEW_MS` (60 seconds) a signed
+request may take to reach the gateway, read to the second as the gateway
+reads its clock (`usableAt`), and asks for the next when it is not. Requests
+that need one while it asks wait for that answer; a failed ask fails them,
+and the next request asks again. It refuses an identity that is not three
+texts of those forms, a certificate that is not X.509 or names another key, a
+seed that is not that key's, and a certificate it cannot use, and repeats
+nothing a source gave it.
+
+### Tests
+
+`lint/test/harness-shim-cert-source.test.mjs`: each refusal of an identity,
+with certificates a run's authority issued; the renewal; the run's channel
+(an answer, a refusal, an unasked message, a closed channel); the program
+(what it prints, an exit, a signal, a program that is not there); and the
+refusals of the sources. `lint/test/harness-shim-lifeline.test.mjs` starts
+the shim as a run does, and watches it ask over its channel once for two
+requests, sign each with what it was given, and exit 0 when the channel
+closes.

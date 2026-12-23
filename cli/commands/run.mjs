@@ -7,10 +7,10 @@
 //     cloister run --harness claude-code --repo /abs/path/to/repo
 //     cloister run --harness claude-code --repo /abs/api --repo /abs/shared
 //
-// This is a DOOR, deliberately. The orchestration — mint the ephemeral dev
-// identity, build the declared default-deny confinement profile, exec the
-// harness under nono (Seatbelt on macOS, Landlock on Linux) — lives in
-// cli/lib/harness/launch.mjs, and this file calls it IN-PROCESS.
+// This is a DOOR, deliberately. The orchestration — make the run's
+// certificate authority, build the declared default-deny confinement profile,
+// exec the harness under nono (Seatbelt on macOS, Landlock on Linux) — lives
+// in cli/lib/harness/launch.mjs, and this file calls it IN-PROCESS.
 //
 // It used to spawn `node dev/harness-dev.mjs` and hand its already-parsed
 // flags over as environment variables. That round-trip is where orchestration

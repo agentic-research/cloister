@@ -58,7 +58,7 @@ test("the shim signs a body that is not UTF-8 as it is, and sends those bytes on
   });
   const cloisterBaseUrl = `http://127.0.0.1:${await listening(cloister)}`;
   const shim = createShimServer(
-    { port: 0, cloisterBaseUrl, identity, preserveAuth: false },
+    { port: 0, cloisterBaseUrl, preserveAuth: false },
     () => identity,
   );
   try {

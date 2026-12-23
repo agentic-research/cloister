@@ -726,8 +726,8 @@ nothing. A certificate whose scope does not read is refused as unauthenticated
   needs a valid lease alone (ADR-0085).
 - A certificate carries one scope, so a workload whose requests need scopes
   of two kinds holds `*`: a harness run calls the gateway's tools and the
-  vault, and the dev minter mints it `*`
-  (`rs/crates/cas/examples/mint-dev-cert.rs`). Whether a certificate may
+  vault, and a run's authority issues it `*`
+  (`cli/lib/harness/dev-authority.mjs`). Whether a certificate may
   carry a list of scopes is open (SCOPES.md §10).
 
 Spec: `interlace-spec/0.2.0-draft/SCOPES.md`, with its vectors

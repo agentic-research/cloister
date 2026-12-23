@@ -33,10 +33,8 @@ export const BUDGET_ADR = "docs/adr/0084-cloister-keeps-no-rust.md";
 export const RUST_EXITS = Object.freeze({
   "rs/": "The workspace, its lock and its audit configuration. It goes with the last crate in it (ADR-0084).",
   "rs/crates/cas/":
-    "Two parts, which go separately (ADR-0084 §6). The wasm32 bridge goes when cloister pins, by digest, an " +
-    "LLO release of leyline-cas-ffi built for wasm32 with the exports ley-line-open#605 adds. The dev " +
-    "certificate minter (examples/mint-dev-cert.rs, ADR-0042) goes when LLO's certificate minting can be " +
-    "reached without Rust.",
+    "The wasm32 bridge goes when cloister pins, by digest, an LLO release of leyline-cas-ffi built for wasm32 " +
+    "with the exports ley-line-open#605 adds (ADR-0084 §2).",
   "rs/crates/host-runtime/":
     "Runs go through LLO's execution daemon (ADR-0079), and cloister builds a run's spec, grant and evidence " +
     "with LLO's authoring commands instead of its Rust builders, from a release that carries " +

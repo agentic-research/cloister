@@ -3,7 +3,7 @@
 // The harness launch pipeline — the orchestration itself, as a library.
 //
 //     resolvePlan(request)  → LaunchPlan       every precondition checked
-//     performSetup(plan)    → SetupArtifacts   mints, writes the gateway's variables
+//     performSetup(plan)    → SetupArtifacts   makes the run's authority, writes the gateway's variables
 //     launchSession(plan, artifacts) → HarnessSession
 //
 // ── Why this is a library and not a script ────────────────────────────────
@@ -49,7 +49,14 @@ import { resolve, join, dirname } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parse as parseToml } from "smol-toml";
 
+import {
+  certificateAnswer,
+  isCertificateRequest,
+  refusedAnswer,
+} from "../../../src/harness-shim/certificate-protocol.ts";
+import { SHIM_SETTINGS } from "../../../src/harness-shim/settings.ts";
 import { tcpPortValue } from "../../../src/wire/decimal.ts";
+import { MAX_CLOCK_SKEW_MS } from "../../../src/wire/lease-envelope.ts";
 import {
   StopRequested,
   isRunning,
@@ -59,7 +66,7 @@ import {
 } from "../child-processes.mjs";
 import { assertConfigSourcesSafe, ConfigSourceError } from "../dev/config-sources.mjs";
 import { startLocalRouter } from "../dev/router.mjs";
-import { ensureWorkerArtifacts } from "../dev/worker-artifacts.mjs";
+import { CAS_WASM, ensureWorkerArtifacts } from "../dev/worker-artifacts.mjs";
 import { EnvFileError, envFileText } from "../dev/wrangler-env-files.mjs";
 import { resolveInstallLayout } from "../install-layout.mjs";
 import { signalStatus } from "../stop-signals.mjs";
@@ -69,7 +76,7 @@ import {
   RuntimeProviderError,
 } from "../runtime/provider-record.mjs";
 
-import { canonicalJson } from "./confinement-canonical.mjs";
+import { confinementDigest, devAuthority } from "./dev-authority.mjs";
 import { environmentNames, harnessEnvironment } from "./environment.mjs";
 import { readSkills, skillRefusal, skillsDirOf } from "./skills.mjs";
 import {
@@ -150,8 +157,8 @@ export const HARNESS_SHIM = "src/harness-shim/main.ts";
 const COMPANION_PORT_BASE = 8810;
 
 /**
- * The confinement/v1 manifest a confined run's identity commits to (§8), and
- * the one declaration its sandbox applies (ADR-0042, amended 2026-12-22):
+ * The confinement/v1 manifest a confined run's certificates commit to (§8),
+ * and the one declaration its sandbox applies (ADR-0042, amended 2026-12-22):
  * `cloister-harness` compiles it into the kernel's rules itself, as LLO's
  * runtime compiles one (ley-line-open's ADR-0035, decision 1), and is given no
  * other list of grants. So the rules applied and the digest committed are two
@@ -173,7 +180,7 @@ const COMPANION_PORT_BASE = 8810;
  * bundle needing no credentials omits the field").
  *
  * The digest names the run's own paths, its scratch directory among them, so
- * it differs from run to run: a run mints its identity once its manifest is
+ * it differs from run to run: a run's authority is made once its manifest is
  * built, and nothing compares one run's digest with another's.
  *
  * @param {import("./run-filesystem.mjs").Grant[]} grants  the run's, as `runFilesystem` gives them
@@ -373,7 +380,7 @@ export async function resolvePlan(request, deps = {}) {
   // literals (lint:harness-target-literals enforces it). Cross-checked against
   // cluster.toml's vaultProxyServices before anything is minted, so a
   // disagreement is a named error here rather than a provider 401 later.
-  const { target, service, skills } = await readDeclared(request, deps);
+  const { target, service, skills, certificateLifetimeSeconds } = await readDeclared(request, deps);
 
   // The port the shim listens on, which the run's base URL and its manifest
   // name. Every run reads it, confined or not, as its dry run does.
@@ -384,11 +391,11 @@ export async function resolvePlan(request, deps = {}) {
   // the policy a confined run writes was checked before anything is minted.
   const auth = resolveAuth(target, request);
 
-  // What the run gives the gateway, written once the identity is minted
+  // What the run gives the gateway, written once the run's authority is made
   // (`performSetup`), as wrangler's reader reads it. Each value but the
-  // identity's is known now, the key and what the declaration names, so one
+  // authority's is known now, the key and what the declaration names, so one
   // the file cannot carry is refused before anything is minted. The
-  // identity's are base64, hex and a number, which it carries as written.
+  // authority's are base64, hex and a number, which it carries as written.
   try {
     envFileText(runVariables({ target, service, auth }, { masterPubB64Std: "", epoch: 0, peerFp: "" }));
   } catch (error) {
@@ -423,24 +430,28 @@ export async function resolvePlan(request, deps = {}) {
     shimPort,
     baseUrl: `http://127.0.0.1:${shimPort}/vault/proxy/${target.service}`,
     setupOnly,
-    // The run's own directory, named now and made once the identity is
-    // minted, beneath one no grant reaches (`withheldTrees`).
+    // How long each certificate the run's authority issues is valid: the
+    // gateway's declared maximum (`readDeclared`).
+    certificateLifetimeSeconds,
+    // The run's own directory, named now and made once the run's authority
+    // is, beneath one no grant reaches (`withheldTrees`).
     runDir: join(runs, randomUUID()),
     // Declared skills, carried so verifySkills can run against the resolved
     // plan — BEFORE performSetup mints anything (ADR-0061).
     skills,
-    // Built from the grants the run was held to, and NOT yet written. A run
-    // that confines nothing commits to nothing: its identity is minted with no
-    // manifest (ADR-0042, amended 2026-12-22).
+    // Built from the grants the run was held to. A run that confines nothing
+    // commits to nothing: its certificates are issued with no manifest
+    // (ADR-0042, amended 2026-12-22).
     confinementManifest: sandbox ? confinementManifest(sandbox.filesystem.grants, shimPort) : null,
   };
 }
 
 /**
  * What the declaration says of a run: the target it names, the vault service
- * that target authenticates through, and the declared skills. A run and its
- * dry run both read it here, so a dry run refuses what a run refuses of the
- * declaration, in the same words.
+ * that target authenticates through, the declared skills, and how long each
+ * of the run's certificates is valid. A run and its dry run both read it
+ * here, so a dry run refuses what a run refuses of the declaration, in the
+ * same words.
  *
  * @param {Pick<import("./types.mjs").LaunchRequest, "root" | "targetName">} request
  * @param {LaunchDeps} deps
@@ -450,11 +461,42 @@ async function readDeclared(request, deps) {
   try {
     const cfg = await readHarnessConfig(resolve(request.root, "cluster.toml"));
     const target = targetNamed(cfg.targets, request.targetName, deps.env ?? process.env);
-    return { target, service: serviceFor(target, cfg.services), skills: cfg.skills ?? [] };
+    return {
+      target,
+      service: serviceFor(target, cfg.services),
+      skills: cfg.skills ?? [],
+      certificateLifetimeSeconds: runCertificateLifetime(cfg.policy.maxCertLifetimeSeconds),
+    };
   } catch (err) {
     if (err instanceof UsageError) throw new LaunchUsageError(err.message);
     throw err;
   }
+}
+
+/**
+ * How long each of a run's certificates is valid: the gateway's declared
+ * maximum (`[gateway.policy].maxCertLifetimeSeconds`), which it publishes and
+ * holds a certificate to. The gateway admits a request signed up to
+ * MAX_CLOCK_SKEW_MS before it reads it (src/wire/lease-envelope.ts), so the
+ * shim signs only with a certificate still valid that long after it signs
+ * (`usableAt`, src/harness-shim/certificate-source.ts), read to the second as
+ * the gateway reads its clock. A certificate valid for longer is usable for
+ * at least the difference once it is issued. One valid for that long or less
+ * is usable for at most what is left of the second it was issued in, so a
+ * maximum of that or less is refused.
+ *
+ * @param {number} declared  seconds
+ * @returns {number}
+ */
+function runCertificateLifetime(declared) {
+  if (declared * 1000 <= MAX_CLOCK_SKEW_MS) {
+    throw new LaunchUsageError(
+      `the gateway's maximum certificate lifetime ([gateway.policy].maxCertLifetimeSeconds) is ${declared} s, ` +
+      `and the shim signs only with a certificate that stays valid for the ${MAX_CLOCK_SKEW_MS / 1000} s ` +
+      `a signed request may take to reach the gateway: declare more than ${MAX_CLOCK_SKEW_MS / 1000}.`,
+    );
+  }
+  return declared;
 }
 
 /**
@@ -815,80 +857,6 @@ export function resolveNativeHelper({ root, env = process.env, access = accessSy
   }
 }
 
-/**
- * Mint the run's dev identity: cargo runs the minter, in a process group of
- * its own, which `stop` ends (../child-processes.mjs). CLOISTER_CONFINEMENT_MANIFEST
- * points the minter at the manifest's bytes, and the identity commits to them.
- * A run that confines nothing passes no manifest, and the minter is given no
- * variable of that name, whatever the operator's environment holds: its
- * identity commits to no confinement (ADR-0042, amended 2026-12-22).
- *
- * @param {{root: string, manifestPath: string | null, env: Record<string, string | undefined>,
- *          stop?: AbortSignal, spawn?: Function}} options
- * @returns {Promise<import("./types.mjs").DevIdentity>}
- * @throws the stop's reason when `stop` is aborted
- */
-export async function mintIdentity({ root, manifestPath, env, stop, spawn = nodeSpawn }) {
-  /** @type {Record<string, string | undefined>} */
-  const minterEnv = { ...env };
-  delete minterEnv.CLOISTER_CONFINEMENT_MANIFEST;
-  if (manifestPath !== null) minterEnv.CLOISTER_CONFINEMENT_MANIFEST = manifestPath;
-  const { status, signal, stdout } = await runInGroup(
-    "cargo",
-    ["run", "-q", "-p", "cloister-cas", "--example", "mint-dev-cert"],
-    {
-      spawn,
-      cwd: resolve(root, "rs"),
-      env: minterEnv,
-      stdout: "capture",
-      stop,
-    },
-  );
-  if (status !== 0) {
-    throw new Error(`minting the run's identity failed (cargo ${signal ? `ended by ${signal}` : `exited ${status}`})`);
-  }
-  return readIdentity(stdout);
-}
-
-/**
- * The minter's output, read as the identity a run uses: each field the run
- * reads, of the type it reads it as.
- *
- * The output holds the run's private seed, so no refusal repeats any of it:
- * JSON.parse's own message quotes the text it could not read, so it is not
- * passed on either.
- *
- * @param {string} output
- * @returns {import("./types.mjs").DevIdentity}
- */
-export function readIdentity(output) {
-  /** @type {any} */
-  let value;
-  try {
-    value = JSON.parse(output);
-  } catch {
-    // lint-allow-silent: the parser's message quotes the output, which holds a private seed.
-    throw new Error("the minter's output is not JSON (it is not shown: it holds a private key)");
-  }
-  const texts = /** @type {const} */ (["peerFp", "masterPubB64Std", "certDerB64Url", "ephemeralPrivSeedB64Url", "ephemeralPubB64Url"]);
-  /** @type {string[]} */
-  const wrong = texts.filter((name) => typeof value?.[name] !== "string" || value[name] === "");
-  if (!Number.isSafeInteger(value?.epoch) || value.epoch < 0) wrong.push("epoch");
-  if (wrong.length > 0) {
-    throw new Error(
-      `the minter's output has no usable ${wrong.join(", ")} (it is not shown: it holds a private key)`,
-    );
-  }
-  return {
-    peerFp: value.peerFp,
-    masterPubB64Std: value.masterPubB64Std,
-    epoch: value.epoch,
-    certDerB64Url: value.certDerB64Url,
-    ephemeralPrivSeedB64Url: value.ephemeralPrivSeedB64Url,
-    ephemeralPubB64Url: value.ephemeralPubB64Url,
-  };
-}
-
 /** The file a run writes in its directory, which wrangler dev binds after `.env.local`. */
 export const GATEWAY_VARIABLES = "gateway.env";
 
@@ -901,31 +869,31 @@ export const GATEWAY_VARIABLES = "gateway.env";
  * the gateway's code reads.
  *
  * @param {Pick<import("./types.mjs").LaunchPlan, "target" | "service" | "auth">} plan
- * @param {Pick<import("./types.mjs").DevIdentity, "masterPubB64Std" | "epoch" | "peerFp">} identity
+ * @param {Pick<import("./dev-authority.mjs").DevAuthority, "masterPubB64Std" | "epoch" | "peerFp">} authority
  * @returns {Record<string, string>}
  */
-export function runVariables(plan, identity) {
+export function runVariables(plan, authority) {
   const service = plan.target.service;
   return {
     CLOISTER_MODE: "dev",
-    // The dev master the run's identity is minted under, which the lease gate
-    // trusts in place of notme's bundle (`devCaBundle`).
-    DEV_CA_MASTER: identity.masterPubB64Std,
-    DEV_CA_EPOCH: String(identity.epoch),
+    // The master the run's certificates are issued under, which the lease
+    // gate trusts in place of notme's bundle (`devCaBundle`).
+    DEV_CA_MASTER: authority.masterPubB64Std,
+    DEV_CA_EPOCH: String(authority.epoch),
     // Merged into the service's allowed subjects (`applyDevAllowedSubs`),
     // which reads a list as JSON or as names split at commas: one name is both.
-    DEV_ALLOWED_SUBS: identity.peerFp,
+    DEV_ALLOWED_SUBS: authority.peerFp,
     // Audit: the service is passed through, and the vault holds no key.
     DEV_PASSTHROUGH_SERVICES: plan.auth.mode === "audit" ? service : "",
     // Custody: the vault holds the key, as JSON its seed reads
     // (`#maybeDevSeed`), and presents it as the service declares (ADR-0082).
     DEV_VAULT_SEED: plan.auth.mode === "custody"
       ? JSON.stringify({
-        peerFp: identity.peerFp,
+        peerFp: authority.peerFp,
         service,
         upstream: plan.service.upstreamBaseUrl,
         credential: plan.auth.apiKey,
-        allowedSubs: [identity.peerFp],
+        allowedSubs: [authority.peerFp],
       })
       : "",
   };
@@ -971,8 +939,17 @@ function removeWritten(paths, rm, log) {
 }
 
 /**
- * Mint the dev identity and write what the run gives the gateway, and for a
- * confined run the confinement manifest its identity commits to.
+ * Make the run's certificate authority (./dev-authority.mjs) and write what
+ * the run gives the gateway: the authority's master, which the gateway trusts
+ * as its dev CA, and the run's service. The authority lives in this process:
+ * its master signs each certificate the run issues, and no file holds it.
+ *
+ * A confined run's certificates commit to its confinement manifest: the
+ * BLAKE3-256 of its §7 canonical bytes, which the runner recomputes from the
+ * manifest in the policy before it confines (§8). One canonicalizer writes
+ * the bytes, and the gateway's BLAKE3 hashes them (`confinementDigest`), so
+ * the digest is no one's opinion. A run that confines nothing commits to
+ * none.
  *
  * The variables go in a file of the run's own, in a directory only the
  * operator may open, beneath one no grant of a confined run reaches
@@ -980,9 +957,8 @@ function removeWritten(paths, rm, log) {
  * value as given (`envFileText`).
  *
  * Requires a LaunchPlan, which only resolvePlan produces — so this cannot run
- * before the preconditions were checked. A mint that fails or is stopped
- * leaves nothing behind: the manifest it read is removed with it, and so is
- * anything written after it.
+ * before the preconditions were checked. A setup that fails or is stopped
+ * leaves nothing behind.
  *
  * @param {import("./types.mjs").LaunchPlan} plan
  * @param {LaunchDeps} [deps]
@@ -994,45 +970,31 @@ export async function performSetup(plan, deps = {}) {
   const rm = deps.rmSync ?? rmSync;
   const mkdir = deps.mkdirSync ?? mkdirSync;
   const log = deps.errLog ?? ((/** @type {string} */ m) => process.stderr.write(`${m}\n`));
-  const mint = deps.mintIdentity ?? mintIdentity;
+  const digestOf = deps.confinementDigest
+    ?? ((/** @type {object} */ manifest) => confinementDigest(manifest, readFileSync(resolve(plan.root, CAS_WASM.path))));
 
   deps.stop?.throwIfAborted();
-  // The manifest's §7 canonical bytes, which the minter hashes as written: the
-  // cert commits their BLAKE3-256 (Interlace extension OID .1.7), and the runner
-  // recomputes it from the manifest in the policy before it confines (§8). One
-  // canonicalizer writes the bytes, so the digest is not the minter's opinion.
-  // A run that confines nothing writes none, and commits to none.
-  const confinementManifestPath = plan.confinementManifest
-    ? resolve(plan.root, ".harness-confinement.json")
-    : null;
   /** What this run has written, in order: teardown removes exactly this list. */
+  /** @type {string[]} */
   const written = [];
   try {
-    if (confinementManifestPath) {
-      write(confinementManifestPath, canonicalJson(plan.confinementManifest));
-      written.push(confinementManifestPath);
-    }
-
-    log("cloister — minting a fresh ephemeral dev master + cert…");
-    const identity = await mint({
-      root: plan.root,
-      manifestPath: confinementManifestPath,
-      env: deps.env ?? process.env,
-      stop: deps.stop,
-      spawn: deps.spawn,
+    log("cloister — making the run's certificate authority…");
+    const authority = await (deps.devAuthority ?? devAuthority)({
+      lifetimeSeconds: plan.certificateLifetimeSeconds,
+      confinementDigest: plan.confinementManifest ? await digestOf(plan.confinementManifest) : null,
     });
 
-    // Every value but the identity's was held to the file when the run was
-    // planned (`resolvePlan`), and the identity's are base64, hex and a
+    // Every value but the authority's was held to the file when the run was
+    // planned (`resolvePlan`), and the authority's are base64, hex and a
     // number, which the file carries as written.
-    const text = envFileText(runVariables(plan, identity));
+    const text = envFileText(runVariables(plan, authority));
     deps.stop?.throwIfAborted();
     makeRunDir(plan.runDir, mkdir);
     written.push(plan.runDir);
     const variablesPath = join(plan.runDir, GATEWAY_VARIABLES);
     // Made by this write alone (`wx`), and readable by the operator alone.
     write(variablesPath, text, { mode: 0o600, flag: "wx" });
-    log(`cloister — wrote the gateway's variables in ${plan.runDir} (peerFp ${identity.peerFp}, ` +
+    log(`cloister — wrote the gateway's variables in ${plan.runDir} (peerFp ${authority.peerFp}, ` +
         `service ${plan.target.service}, ${plan.auth.mode === "audit" ? "passthrough" : "vaulted"}).`);
 
     // What the run wrote is DATA, and teardown removes exactly this list. The
@@ -1040,10 +1002,9 @@ export async function performSetup(plan, deps = {}) {
     // how a written file gets left behind: nothing fails, the disk just keeps
     // a dev credential nobody meant to persist. The policy file is appended by
     // launchSession, which is the step that writes it.
-    return { identity, runDir: plan.runDir, variablesPath, confinementManifestPath, ephemeralPaths: written };
+    return { authority, runDir: plan.runDir, variablesPath, ephemeralPaths: written };
   } catch (error) {
-    // No run follows a setup that did not finish, so what it wrote goes: the
-    // manifest, the mint's input, and the run's directory.
+    // No run follows a setup that did not finish, so what it wrote goes.
     removeWritten(written, rm, log);
     throw error;
   }
@@ -1055,26 +1016,28 @@ export async function performSetup(plan, deps = {}) {
  *
  * It carries the run's confinement manifest and no other list of grants:
  * `cloister-harness` compiles the manifest into the rules it applies, after it
- * checks that the run's identity commits to it (§8), so what the identity
- * commits to is what the sandbox applies (ADR-0042, amended 2026-12-22). Its
- * grants were held, when the run was planned, to the trees no grant may reach
- * (`resolveSandbox`; ./run-filesystem.mjs, where each grant is explained).
+ * checks that a certificate of the run commits to it (§8), so what the run's
+ * certificates commit to is what the sandbox applies (ADR-0042, amended
+ * 2026-12-22). Its grants were held, when the run was planned, to the trees no
+ * grant may reach (`resolveSandbox`; ./run-filesystem.mjs, where each grant is
+ * explained).
  *
  * @param {import("./types.mjs").LaunchPlan} plan
- * @param {import("./types.mjs").DevIdentity} identity
+ * @param {{certDerB64Url: string, masterPubB64Std: string}} commitment  a
+ *   certificate the run's authority issued, and the authority's master
  */
-export function buildPolicy(plan, identity) {
+export function buildPolicy(plan, commitment) {
   const { target } = plan;
   const sandbox = plan.sandbox;
   if (!sandbox || !plan.confinementManifest) throw new LaunchUsageError("buildPolicy needs a resolved sandbox");
   return {
     manifest: plan.confinementManifest,
-    // The identity the run minted for this manifest: the sandbox verifies the
-    // certificate against the master, and refuses to confine unless the digest
-    // it commits is the manifest's.
+    // A certificate the run issued, which commits to this manifest: the
+    // sandbox verifies it against the master, and refuses to confine unless
+    // the digest it commits is the manifest's.
     commitment: {
-      cert_der_b64url: identity.certDerB64Url,
-      master_pub_b64std: identity.masterPubB64Std,
+      cert_der_b64url: commitment.certDerB64Url,
+      master_pub_b64std: commitment.masterPubB64Std,
     },
     // The harness's whole environment: what it keeps of the operator's, by
     // name, and what the run sets, the shim's address and the run's scratch
@@ -1270,6 +1233,72 @@ export function assertPortsFree(ports, deps = {}) {
   );
 }
 
+/**
+ * The shim's environment: the operator's, without any setting the shim reads
+ * (src/harness-shim/settings.ts), and the run's settings for it. A shim a run
+ * starts serves that run: its certificates are the run's, so it is given no
+ * certificate command, and it carries the harness's own Authorization on
+ * only in audit mode.
+ *
+ * @param {Pick<import("./types.mjs").LaunchPlan, "shimPort" | "auth">} plan
+ * @param {Record<string, string | undefined>} env
+ * @returns {Record<string, string | undefined>}
+ */
+export function shimEnvironment(plan, env) {
+  /** @type {Record<string, string | undefined>} */
+  const inherited = { ...env };
+  for (const name of Object.values(SHIM_SETTINGS)) delete inherited[name];
+  return {
+    ...inherited,
+    [SHIM_SETTINGS.port]: String(plan.shimPort),
+    [SHIM_SETTINGS.cloisterBaseUrl]: CLOISTER_BASE,
+    // Audit preserves the harness's own Authorization (OAuth) through to
+    // cloister's passthrough proxy; custody strips it (cloister injects).
+    ...(plan.auth.mode === "audit" ? { [SHIM_SETTINGS.preserveAuth]: "1" } : {}),
+  };
+}
+
+/**
+ * Answer each certificate request the shim sends with a certificate the run's
+ * authority issues then, or with why it issued none
+ * (src/harness-shim/certificate-protocol.ts), in the order the requests came.
+ * A message that asks for no certificate is reported, and answered with
+ * nothing. An answer the channel cannot carry is reported: the shim, which
+ * waits for it, fails the request that asked, and asks again.
+ *
+ * @param {{on(event: "message", cb: (message: unknown) => void): void,
+ *          send(message: unknown, cb: (error: Error | null) => void): unknown}} shim
+ *   the shim's process, started with an IPC channel
+ * @param {Pick<import("./dev-authority.mjs").DevAuthority, "issue">} authority
+ * @param {(line: string) => void} log
+ */
+export function serveCertificates(shim, authority, log) {
+  /** The answer before, which each waits for, so they go in the order asked. */
+  /** @type {Promise<void>} */
+  let previous = Promise.resolve();
+  shim.on("message", (message) => {
+    if (!isCertificateRequest(message)) {
+      log("cloister — the harness shim sent a message that asks for no certificate, and it is not answered");
+      return;
+    }
+    const issued = authority.issue().then(
+      (c) => certificateAnswer({ certB64: c.certDerB64Url, privSeedB64: c.ephemeralPrivSeedB64Url, pubKeyB64: c.ephemeralPubB64Url }),
+      (error) => {
+        const why = error instanceof Error ? error.message : String(error);
+        log(`cloister — the run's authority issued no certificate for the harness shim: ${why}`);
+        return refusedAnswer(why);
+      },
+    );
+    previous = previous.then(() => issued).then((answer) => {
+      shim.send(answer, (error) => {
+        if (error) log(`cloister — a certificate was not sent to the harness shim: ${error.message}`);
+      });
+    }).catch((error) => {
+      log(`cloister — a certificate was not sent to the harness shim: ${error instanceof Error ? error.message : String(error)}`);
+    });
+  });
+}
+
 /** The terminal's keys: what it sends its foreground process group for ^C and ^\\. */
 const TERMINAL_KEYS = Object.freeze(["SIGINT", "SIGQUIT"]);
 
@@ -1308,7 +1337,7 @@ export async function launchSession(plan, artifacts, deps = {}) {
   const waitPort = deps.waitForPort ?? waitForPort;
   const stopOne = deps.stopGroup ?? stopGroup;
   const { stop } = deps;
-  const { identity } = artifacts;
+  const { authority } = artifacts;
   const ephemeral = [...artifacts.ephemeralPaths];
 
   // Read when the run was planned, before anything was minted (`resolvePlan`).
@@ -1447,8 +1476,8 @@ export async function launchSession(plan, artifacts, deps = {}) {
   };
 
   try {
-    // A port taken while the identity was minted is refused here, with what
-    // the run wrote removed (`launch` refused one taken before it).
+    // A port taken while the run's authority was made is refused here, with
+    // what the run wrote removed (`launch` refused one taken before it).
     (deps.assertPortsFree ?? assertPortsFree)(ownedPorts(plan));
 
     // Companion Workers FIRST: wrangler pairs service bindings through its dev
@@ -1505,22 +1534,17 @@ export async function launchSession(plan, artifacts, deps = {}) {
 
     const shim = spawn(process.execPath, [HARNESS_SHIM], {
       cwd: plan.root,
-      stdio: "inherit",
+      // It reads nothing from the terminal, which is the harness's. Its
+      // fourth descriptor is the IPC channel it asks the run for each
+      // certificate over (src/harness-shim/certificate-source.ts), and Node
+      // closes it when the run ends, which ends the shim.
+      stdio: ["ignore", "inherit", "inherit", "ipc"],
       detached: true,
-      env: {
-        ...(deps.env ?? process.env),
-        HARNESS_SHIM_PORT: String(plan.shimPort),
-        CLOISTER_BASE_URL: CLOISTER_BASE,
-        HARNESS_SHIM_CERT_B64: identity.certDerB64Url,
-        HARNESS_SHIM_PRIV_SEED_B64: identity.ephemeralPrivSeedB64Url,
-        HARNESS_SHIM_PUBKEY_B64: identity.ephemeralPubB64Url,
-        // Audit preserves the harness's own Authorization (OAuth) through to
-        // cloister's passthrough proxy; custody strips it (cloister injects).
-        ...(plan.auth.mode === "audit" ? { HARNESS_SHIM_PRESERVE_AUTH: "1" } : {}),
-      },
+      env: shimEnvironment(plan, deps.env ?? process.env),
     });
     started.push({ name: "the harness shim", child: shim });
     watch("the harness shim", shim, "required");
+    serveCertificates(shim, authority, log);
     // The harness's first request goes to the shim, so it is listening first.
     await waitPort(`http://127.0.0.1:${plan.shimPort}/`, 60_000, ending.signal);
 
@@ -1530,8 +1554,16 @@ export async function launchSession(plan, artifacts, deps = {}) {
       makeScratch(plan.sandbox.scratchDir, deps.mkdirSync ?? mkdirSync);
       scratchMade = true;
 
+      // The sandbox checks one certificate of the run's against the master
+      // before it confines: each commits to the manifest, and it reads only
+      // the commitment, never the window.
+      const certificate = await authority.issue();
       const policyPath = resolve(plan.root, ".harness-policy.json");
-      write(policyPath, JSON.stringify(buildPolicy(plan, identity), null, 2));
+      write(policyPath, JSON.stringify(
+        buildPolicy(plan, { certDerB64Url: certificate.certDerB64Url, masterPubB64Std: authority.masterPubB64Std }),
+        null,
+        2,
+      ));
       // Appended where it is WRITTEN, so cleanup cannot fall behind what exists.
       ephemeral.push(policyPath);
 
@@ -1700,22 +1732,30 @@ export async function launch(request, deps = {}) {
     // The Worker cannot start without its wasm modules (cloister-1b92fa), and a
     // run owns its ports. Both before minting: a run that cannot start has no
     // reason to write a credential. --setup-only starts nothing, so it needs
-    // neither.
+    // neither, but a confined run's certificates commit to its manifest's
+    // digest, which the CAS module computes (`performSetup`).
+    const ensure = deps.ensureWorkerArtifacts ?? ensureWorkerArtifacts;
+    const env = deps.env ?? process.env;
     if (!plan.setupOnly) {
       (deps.assertPortsFree ?? assertPortsFree)(ownedPorts(plan));
-      await (deps.ensureWorkerArtifacts ?? ensureWorkerArtifacts)({ root: plan.root, env: deps.env ?? process.env, log, stop });
+      await ensure({ root: plan.root, env, log, stop });
+    } else if (plan.confinementManifest) {
+      await ensure({ root: plan.root, env, log, stop, modules: [CAS_WASM] });
     }
 
     const artifacts = await performSetup(plan, { ...deps, stop });
     if (plan.setupOnly) {
-      // A check that the identity mints and its variables are written: no
-      // session follows to read them, so what was written goes. The
-      // confinement manifest is an INPUT to minting — the minter digests it
-      // into the cert — and the run's variables are the gateway's, which only
-      // a session starts.
-      removeWritten(artifacts.ephemeralPaths, deps.rmSync ?? rmSync, log);
-      log("cloister — --setup-only: the identity was minted and the gateway's variables written, " +
-          "then removed; nothing is launched.");
+      // A check that the run's authority issues a certificate and that its
+      // variables are written: no session follows to read them, so what was
+      // written goes, whether the authority issued one or not, and so does
+      // the certificate, which no shim holds.
+      try {
+        await artifacts.authority.issue();
+      } finally {
+        removeWritten(artifacts.ephemeralPaths, deps.rmSync ?? rmSync, log);
+      }
+      log("cloister — --setup-only: the run's authority issued a certificate and the gateway's variables " +
+          "were written, then removed; nothing is launched.");
       listening.release();
       return { plan, artifacts, session: null };
     }

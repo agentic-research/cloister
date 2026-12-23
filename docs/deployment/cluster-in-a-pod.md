@@ -412,7 +412,8 @@ sibling bundles don't lose connectivity mid-shutdown.
 Every `POST /mcp` carries a lease
 ([mcp-client.md](../integration/mcp-client.md#auth-every-call-carries-a-lease)),
 so these calls go through the harness shim at `127.0.0.1:8799`, which signs
-each request it forwards with a certificate notme minted
+each request it forwards with a certificate under the gateway's trust root,
+printed by the program `HARNESS_SHIM_CERTIFICATE_COMMAND` names
 ([src/harness-shim](../../src/harness-shim/README.md#run-it)).
 
 ```sh

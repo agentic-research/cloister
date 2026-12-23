@@ -247,6 +247,34 @@ test("it refuses what a run refuses of the declaration, in the same words", asyn
   }
 });
 
+test("a declared certificate lifetime no longer than a signed request may take to arrive is refused, by a run and its dry run alike", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "describe-run-lifetime-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  /** @param {number} seconds */
+  const deps = (seconds) => ({
+    ...INERT,
+    env: {},
+    homedir: () => root,
+    loadHarnessConfig: declaring([], { ...SHIPPED, policy: { ...SHIPPED.policy, maxCertLifetimeSeconds: seconds } }),
+  });
+  const request = { root, targetName: null, sandbox: null };
+  const run = { ...request, setupOnly: true, credentialEnv: {} };
+  const refused = (/** @type {unknown} */ error) => {
+    assert.ok(error instanceof LaunchUsageError, String(error));
+    assert.equal(
+      error.message,
+      "the gateway's maximum certificate lifetime ([gateway.policy].maxCertLifetimeSeconds) is 60 s, " +
+        "and the shim signs only with a certificate that stays valid for the 60 s a signed request may take " +
+        "to reach the gateway: declare more than 60.",
+    );
+    return true;
+  };
+  await assert.rejects(describeRun(request, deps(60)), refused);
+  await assert.rejects(resolvePlan(run, deps(60)), refused);
+  assert.equal((await describeRun(request, deps(61))).confined, null);
+  assert.equal((await resolvePlan(run, deps(61))).certificateLifetimeSeconds, 61);
+});
+
 test("an unconfined dry run reads the shim's port, as an unconfined run does", async () => {
   const deps = { ...INERT, env: {}, loadHarnessConfig: declaring([]) };
   const request = { root: "/nowhere", targetName: null, sandbox: null };

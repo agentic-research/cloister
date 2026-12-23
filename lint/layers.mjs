@@ -149,6 +149,7 @@ export const LAYERS = Object.freeze({
   // driver's grant, the harness runner, and LLO.
   "cli/lib/cluster/confinement.mjs": "core/confinement",
   "src/wire/cas-hash.ts": "core/content-addressing",
+  "src/wire/cas-wasm.ts": "core/content-addressing",
   "src/wire/partition.ts": "core/content-addressing",
   "src/storage/canonical.ts": "core/content-addressing",
   "src/storage/typed-cid.ts": "core/content-addressing",

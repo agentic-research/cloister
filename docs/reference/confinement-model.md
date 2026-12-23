@@ -55,7 +55,7 @@ the wider disk while doing so.
 cloister run --harness claude-code --repo /abs/path/to/repo
 ```
 
-This mints a dev identity, starts cloister + the lease shim, then launches your
+This makes the run's certificate authority, starts cloister + the lease shim, then launches your
 harness **kernel-confined** via the `cloister-harness` binary
 (`tools/harness-sandbox/`), confined to the repositories you name
 ([`RUNNING.md`](../RUNNING.md)). With `--no-sandbox`, the same command prints an

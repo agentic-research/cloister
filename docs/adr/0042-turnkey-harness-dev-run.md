@@ -44,7 +44,7 @@ env-cert (dev) from notme-mint (prod).
 
 | Seam | Interface | Dev impl (`CLOISTER_MODE=dev`) | Prod impl |
 |---|---|---|---|
-| Identity | `CertSource` | generate a fresh ephemeral Ed25519 **dev master** + mint a short-lived dev lease cert (`rs/crates/sign` `mint_test_cert`, random seeds); `INTERLACE_ROOT_PUBKEY` = dev master | notme mint (`cloister-c3c7b9`) |
+| Identity | the shim's certificate source (`src/harness-shim/certificate-source.ts`) | the run's authority, a **dev master** held in the run's memory, issues a lease cert each time the shim asks for one (amended 2026-12-23, below); `DEV_CA_MASTER` = its master | a program the shim runs that asks notme (`HARNESS_SHIM_CERTIFICATE_COMMAND`, ADR-0040, amended 2026-12-23; `cloister-c3c7b9`) |
 | CA bundle | `BundleFetcher` | **static dev bundle** built from the dev master (`{epoch, keys:{active: devMaster}, keyId}`), no notme fetch | `notmeBundleFetcher` |
 | Key → vault | `CredentialIngest` (new) | **boot-time seed**: the vault DO ingests a `DEV_VAULT_SEED` entry via existing `putCredential` — in-boundary, no external write route | designed ingestion surface (future ADR) |
 | Authz | `defaultAllowedSubs` | dev **overlay** sets the target service's subs to the dev `peerFp` (not committed to the shared `cluster.toml`) | operator-managed |
@@ -53,7 +53,8 @@ env-cert (dev) from notme-mint (prod).
 (`CLOISTER_MODE=dev`, `INTERLACE_ROOT_PUBKEY`, static bundle, `DEV_VAULT_SEED`,
 authz overlay) → boot `serve:local` + the shim → print the
 `export ANTHROPIC_BASE_URL=…` line. After that, running a harness in cloister is
-one command.
+one command. *Amended 2026-12-23: a run makes its certificate authority in
+place of minting a cert, and the shim asks it for each one (below).*
 
 ### The load-bearing safety rail
 
@@ -230,6 +231,10 @@ committed are projections of one object.
 grants and to the pinned schema, and the crate's own tests hold each
 refusal of `capabilities_from_manifest`.
 
+*Amended 2026-12-23: the run's authority, below, hashes the document in
+memory, and every certificate it issues commits to it; the certificates of a
+run with `--no-sandbox` commit to none.*
+
 ### What a run gives the gateway (amended 2026-12-22)
 
 A run wrote what it gives the gateway into `.dev.vars` in the checkout: dev
@@ -322,6 +327,61 @@ every comment went. It wrote its own vault key source over the file's
 
 `cli/test/dev/bootstrap.test.mjs` holds the plan and the file, read with this
 checkout's wrangler.
+
+### A run's certificate authority (amended 2026-12-23)
+
+A run's identity was one certificate, minted before the run started by a Rust
+example of the cas crate through `cargo`. A run now makes an authority of its
+own, which issues a certificate each time the shim asks for one.
+
+- **The authority** (`devAuthority`, `cli/lib/harness/dev-authority.mjs`) is
+  made once the run's plan is resolved: an Ed25519 master that Web Crypto
+  makes with a private key it cannot export, held in the run's process and
+  written nowhere. The run gives the gateway its public key as the dev CA's
+  master (`DEV_CA_MASTER`), the epoch every run's authority carries
+  (`RUN_EPOCH`, 1) as `DEV_CA_EPOCH`, and the fingerprint every certificate
+  claims as `DEV_ALLOWED_SUBS`.
+- **Each certificate** names a key pair made when it is issued, has a serial
+  of its own, and is valid from the second it is issued for the gateway's
+  declared maximum, `[gateway.policy].maxCertLifetimeSeconds` (300 seconds
+  unless declared), and no longer. Its scope is `*`, as the minter's was
+  (ADR-0007). A confined run's certificates each commit to its confinement
+  manifest, which the authority hashes in memory with LLO's BLAKE3, in the
+  CAS wasm the gateway runs (`confinementDigest`), so no manifest is written
+  for it.
+- **The shim asks for each one.** The run starts the shim with a Node IPC
+  channel and answers each request on it, in order, with a certificate
+  issued then, or with why none was issued (`serveCertificates`,
+  `cli/lib/harness/launch.mjs`; `src/harness-shim/certificate-protocol.ts`).
+  The shim asks when the certificate it holds would not stay valid for the
+  `MAX_CLOCK_SKEW_MS` (60 seconds) a signed request may take to reach the
+  gateway (ADR-0040, amended 2026-12-23). The sandbox is given one of the
+  run's certificates in the policy, and checks its commitment (§8), which
+  every certificate of the run carries.
+- **A maximum the shim cannot sign within is refused.** A certificate valid
+  for 60 seconds or less is one the shim can sign with only in the second it
+  was issued, so a run, and its dry run, refuse a declared maximum of 60 or
+  less, naming the field, before anything is made
+  (`runCertificateLifetime`).
+- **The certificate's bytes are LLO's.** `cli/lib/harness/lease-certificate.mjs`
+  writes the certificate `leyline_sign`'s test minter writes
+  (`mint_test_cert`): `test/helpers/lease-cert.test.ts` holds it byte for
+  byte to LLO's golden certificate, and `test/wire/run-certificate.test.ts`
+  reads a run's certificate with LLO's wasm verifier, as the gateway does,
+  and gets back the claims it was issued with. The Rust minter is removed
+  (ADR-0084, amended 2026-12-23).
+
+`cloister run --setup-only` makes the authority, has it issue a certificate
+and writes the run's variables, then removes what it wrote.
+
+`cli/test/harness/dev-authority.test.mjs` holds each certificate's bytes,
+key, window, serial and fingerprint, the lifetimes the authority refuses, and
+the digest to every case of LLO's confinement vectors.
+`cli/test/harness/shim-certificates.test.mjs` holds the run's answers, and
+`cli/test/harness/describe-run.test.mjs` the refusal of a maximum of 60
+seconds and the acceptance of 61. `test/routes/vault-proxy-dev-mode.test.ts`
+sends the gateway's lease pipeline a request signed with a certificate a
+run's authority issued.
 
 ## Consequences
 

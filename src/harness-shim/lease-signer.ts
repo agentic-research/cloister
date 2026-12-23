@@ -82,7 +82,7 @@ export async function signLeaseHeaders(args: {
   const nonce = args.nonce ?? randomNonce();
   const canonical = canonicalRequestBytes(args.method, args.url, tsText, nonce, args.body);
 
-  const key = await importSigningKey(args.identity);
+  const key = await signingKey(args.identity);
   const sig = new Uint8Array(
     (await crypto.subtle.sign("Ed25519", key, canonical as BufferSource)) as ArrayBuffer,
   );
@@ -97,11 +97,13 @@ export async function signLeaseHeaders(args: {
 
 /**
  * Import the ephemeral Ed25519 private key from its JWK seed. Cached per
- * identity so a long-lived shim doesn't re-import on every request.
+ * identity so a long-lived shim doesn't re-import on every request. Web
+ * Crypto refuses a seed whose public key is not `pubKeyB64`
+ * (`heldIdentity`, ./certificate-source.ts, imports it so before it signs).
  */
 const keyCache = new WeakMap<EphemeralIdentity, Promise<CryptoKey>>();
 
-function importSigningKey(identity: EphemeralIdentity): Promise<CryptoKey> {
+export function signingKey(identity: EphemeralIdentity): Promise<CryptoKey> {
   let cached = keyCache.get(identity);
   if (cached === undefined) {
     const jwk: JsonWebKey = {

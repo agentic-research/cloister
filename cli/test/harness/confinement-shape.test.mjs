@@ -89,15 +89,13 @@ function machine(t) {
   return { root, home, temporary, deps, plan };
 }
 
-const IDENTITY = {
-  certDerB64Url: "cert", masterPubB64Std: "master", peerFp: "fp",
-  epoch: 1, ephemeralPrivSeedB64Url: "seed", ephemeralPubB64Url: "pub",
-};
+/** A certificate of the run's and its authority's master, as `buildPolicy` is given them. */
+const COMMITMENT = { certDerB64Url: "cert", masterPubB64Std: "master" };
 
 test("the manifest states each grant as the run grants it, and the shim's port", () => {
   // A pinned literal, so a change to how a grant is written has to be
-  // deliberate: the digest is committed into every minted cert, and the
-  // sandbox compiles exactly this.
+  // deliberate: the digest is committed into every certificate the run
+  // issues, and the sandbox compiles exactly this.
   assert.deepEqual(confinementManifest([
     grant("/usr/bin", "read", "directory"),
     grant("/etc/gitconfig", "read", "file"),
@@ -229,11 +227,11 @@ test("the policy carries the manifest, and no second list of grants", async (t) 
   // 2026-12-22).
   const { plan } = machine(t);
   const resolved = await plan([scratch(t, "confinement-shape-repo-")]);
-  const policy = buildPolicy(resolved, IDENTITY);
+  const policy = buildPolicy(resolved, COMMITMENT);
   assert.deepEqual(Object.keys(policy).sort(), ["commitment", "env_keep", "env_set", "harness_args", "harness_bin", "manifest"]);
   assert.deepEqual(policy.manifest, resolved.confinementManifest);
   assert.deepEqual(policy.commitment, { cert_der_b64url: "cert", master_pub_b64std: "master" });
-  assert.throws(() => buildPolicy({ ...resolved, sandbox: null, confinementManifest: null }, IDENTITY), /a resolved sandbox/);
+  assert.throws(() => buildPolicy({ ...resolved, sandbox: null, confinementManifest: null }, COMMITMENT), /a resolved sandbox/);
 });
 
 test("every declared harness's manifest states files, directories and one port, and no credential", async (t) => {
@@ -324,7 +322,7 @@ test("scratch is per-run, and the shared /tmp grant is GONE", async (t) => {
     execFileSync: () => "/usr/bin/true\n",
     resolveNativeHelper: () => "/usr/bin/true",
   });
-  const policy = buildPolicy(plan, IDENTITY);
+  const policy = buildPolicy(plan, COMMITMENT);
   // The policy grants what the plan's manifest states, and nothing else.
   assert.deepEqual(policy.manifest, plan.confinementManifest);
   const paths = policy.manifest.fs.allow.map((/** @type {any} */ entry) => entry.path ?? entry);
@@ -522,7 +520,7 @@ test("a confined harness's environment is what its mode keeps and the run sets, 
         credentialEnv: mode === "audit" ? {} : { [target.apiKeyEnv]: key },
       });
       assert.equal(resolved.auth.mode, mode, `${target.name}: planned in ${mode}`);
-      const policy = buildPolicy(resolved, IDENTITY);
+      const policy = buildPolicy(resolved, COMMITMENT);
       // The subscription token in audit alone: it is the one credential an
       // audit run has, and in custody, where the vault holds a key, a second
       // path to the provider that no receipt covers.

@@ -187,47 +187,38 @@ export class PreconditionError extends Error {
  * @property {number} shimPort
  * @property {string} baseUrl
  * @property {boolean} setupOnly
+ * @property {number} certificateLifetimeSeconds  How long each certificate
+ *                                         the run's authority issues is
+ *                                         valid: the gateway's declared
+ *                                         maximum, longer than the time a
+ *                                         signed request may take to reach it.
  * @property {string} runDir              The run's own directory, named and
  *                                         NOT yet made: performSetup makes it
  *                                         and writes the gateway's variables
  *                                         there, beneath a directory no grant
  *                                         of a confined run reaches.
  * @property {object | null} confinementManifest  The confinement/v1 manifest
- *                                         a confined run's identity commits to and
- *                                         its sandbox applies, built from its
- *                                         grants and NOT yet written; null for a
- *                                         run that confines nothing.
- */
-
-/**
- * The mint-dev-cert JSON, typed once, and read as this type (`readIdentity`,
- * ./launch.mjs): a field missing or of another type is refused.
- *
- * @typedef {object} DevIdentity
- * @property {string} peerFp
- * @property {string} masterPubB64Std
- * @property {number} epoch
- * @property {string} certDerB64Url
- * @property {string} ephemeralPrivSeedB64Url
- * @property {string} ephemeralPubB64Url
+ *                                         a confined run's certificates commit
+ *                                         to and its sandbox applies, built
+ *                                         from its grants; null for a run that
+ *                                         confines nothing.
  */
 
 /**
  * Produced ONLY by performSetup().
  *
- * The proof-token that the identity was minted and the gateway's variables +
- * the confinement manifest were written. launchSession() REQUIRES one, so
- * launching without having minted does not type-check. Today that ordering is
- * line numbers.
+ * The proof-token that the run's authority was made and the gateway's
+ * variables were written. launchSession() REQUIRES one, so launching without
+ * having made the authority does not type-check.
  *
  * @typedef {object} SetupArtifacts
- * @property {DevIdentity} identity
+ * @property {import("./dev-authority.mjs").DevAuthority} authority  The run's
+ *                                      certificate authority, which issues the
+ *                                      shim's certificates and the sandbox's.
  * @property {string} runDir             The run's own directory, which holds
  *                                      its variables file.
  * @property {string} variablesPath      What the run gives the gateway, the
  *                                      file wrangler dev binds after .env.local.
- * @property {string | null} confinementManifestPath  null for a run that
- *                                      confines nothing, which writes none.
  * @property {string[]} ephemeralPaths  Everything teardown removes, each path
  *                                      whole. DATA, so the cleanup cannot drift
  *                                      from what was written.
@@ -295,16 +286,20 @@ export class PreconditionError extends Error {
  *   is asked to stop (`launch` listens).
  * @property {(options: object) => import("../child-processes.mjs").StopListening} [listenForStop]
  *   Where `launch` hears a request to stop.
- * @property {(options: {root: string, manifestPath: string | null, env: Record<string, string | undefined>,
- *   stop?: AbortSignal, spawn?: Function}) => Promise<DevIdentity>} [mintIdentity]
- *   Mints the run's dev identity (`mintIdentity`, ./launch.mjs).
+ * @property {typeof import("./dev-authority.mjs").devAuthority} [devAuthority]
+ *   Makes the run's certificate authority (./dev-authority.mjs).
+ * @property {(manifest: object) => Promise<Uint8Array>} [confinementDigest]
+ *   The digest a confined run's certificates commit to; the CAS module's
+ *   BLAKE3 of the manifest's canonical bytes by default (`confinementDigest`,
+ *   ./dev-authority.mjs).
  * @property {Record<string,string|undefined>} [env]
  * @property {() => string} [homedir]  The home directory a target's state
  *                                     directory is under.
  * @property {typeof import("./targets.mjs").loadHarnessConfig} [loadHarnessConfig]
  * @property {Function} [resolveNativeHelper]
  * @property {Function} [startLocalRouter]
- * @property {(o: {root: string, env?: Record<string,string|undefined>, log?: (m: string) => void, stop?: AbortSignal}) => Promise<void>} [ensureWorkerArtifacts]
+ * @property {(o: {root: string, env?: Record<string,string|undefined>, log?: (m: string) => void, stop?: AbortSignal,
+ *   modules?: ReadonlyArray<import("../dev/worker-artifacts.mjs").WorkerWasm>}) => Promise<void>} [ensureWorkerArtifacts]
  * @property {(root: string, env: Record<string,string|undefined>) => CompanionWorker[]} [companionWorkers]
  *   The Workers a launch starts beside cloister; the checkout's wrangler.toml
  *   by default.

@@ -57,7 +57,7 @@ function machine(t) {
   return { root, home, repo, deps };
 }
 
-/** Drive `launch` far enough to emit the notice, then stop before minting. */
+/** Drive `launch` far enough to emit the notice, then stop before the run's authority is made. */
 async function noticeFor(t, { credentialFileExists, sandbox = true }) {
   const { root, home, repo, deps: placed } = machine(t);
   let out = "";
@@ -72,10 +72,15 @@ async function noticeFor(t, { credentialFileExists, sandbox = true }) {
       if (file === "which") return "/usr/bin/true\n";
       throw new Error(`a plan runs only which, not ${file}`);
     },
-    // The mint step. Throwing here stops before any credential exists, which
-    // is the point: the notice must be emitted BEFORE minting, so an operator
-    // who reads it and aborts has not caused a cert to be written.
-    mintIdentity: async () => { throw new Error("STOP-BEFORE-MINT"); },
+    // A confined run's certificates commit to its manifest's digest, which
+    // the CAS module computes: the module is not built here, and the digest
+    // is the test's.
+    ensureWorkerArtifacts: async () => {},
+    confinementDigest: async () => new Uint8Array(32),
+    // The run's authority. Throwing here stops before any credential exists,
+    // which is the point: the notice must be emitted BEFORE minting, so an
+    // operator who reads it and aborts has not caused a cert to be written.
+    devAuthority: async () => { throw new Error("STOP-BEFORE-MINT"); },
     // The run hears a stop from signals of the test's own, not the test's process.
     listenForStop: (options) => listenForStop({ ...options, signals: new EventEmitter(), streams: [] }),
   };
@@ -104,13 +109,13 @@ test("the notice is emitted BEFORE the minting step", async (t) => {
   // Ordering matters: an operator who reads the notice and aborts must not have
   // caused a credential to be written.
   //
-  // Asserted as ORDER, not absence. `performSetup` logs "minting…" and THEN
-  // calls the minter, so the line is present in the log either way — an
-  // absence assertion would fail against correct code, which is what the first
-  // draft of this test did.
+  // Asserted as ORDER, not absence. `performSetup` logs that it is making the
+  // run's certificate authority and THEN makes it, so the line is present in
+  // the log either way — an absence assertion would fail against correct
+  // code, which is what the first draft of this test did.
   const { out } = await noticeFor(t, { credentialFileExists: false });
   const notice = out.indexOf("may be unauthenticated");
-  const minting = out.indexOf("minting a fresh ephemeral");
+  const minting = out.indexOf("cloister — making the run's certificate authority…");
   assert.notEqual(notice, -1, "the notice must be emitted");
   assert.notEqual(minting, -1, "the fixture must actually reach the minting step");
   assert.ok(
@@ -194,10 +199,7 @@ test("buildPolicy actually EMITS grants for the config file and install tree, in
     resolveNativeHelper: () => "/usr/bin/true",
   });
 
-  const policy = buildPolicy(plan, {
-    certDerB64Url: "x", masterPubB64Std: "y",
-    peerFp: "z", epoch: 1, ephemeralPrivSeedB64Url: "a", ephemeralPubB64Url: "b",
-  });
+  const policy = buildPolicy(plan, { certDerB64Url: "x", masterPubB64Std: "y" });
   // Each as the kernel resolves it, which is how the manifest states a grant.
   const { canonicalGrants } = await import("../../lib/harness/run-filesystem.mjs");
   const stated = (/** @type {string} */ path, /** @type {"directory" | "file"} */ type) => {

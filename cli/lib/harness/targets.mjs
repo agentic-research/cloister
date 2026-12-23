@@ -65,6 +65,7 @@ import { environmentNames } from "./environment.mjs";
  */
 
 /** @typedef {import("../../../src/generated/cluster.zod.js").VaultProxyService} VaultProxyService */
+/** @typedef {import("../../../src/generated/cluster.zod.js").InterlacePolicy} InterlacePolicy */
 
 /** Thrown for operator-facing misuse; callers exit 2 rather than stack-trace. */
 export class UsageError extends Error {}
@@ -110,8 +111,8 @@ export function declaredModes(target) {
 }
 
 /**
- * Load `[[gateway.harnessTargets]]`, `[[gateway.vaultProxyServices]]` and
- * `[[gateway.skills]]` from the operator surface.
+ * Load `[[gateway.harnessTargets]]`, `[[gateway.vaultProxyServices]]`,
+ * `[[gateway.skills]]` and `[gateway.policy]` from the operator surface.
  *
  * cluster.toml is read by the CLI's one reader of it, `parseTomlToCluster`,
  * which every cluster command uses: the schema's types and defaults, and the
@@ -127,7 +128,8 @@ export function declaredModes(target) {
  * error that names the file, the one the operator edits.
  *
  * @param {string} clusterTomlPath
- * @returns {Promise<{targets: readonly HarnessTarget[], services: readonly VaultProxyService[], skills: readonly SkillDeclaration[]}>}
+ * @returns {Promise<{targets: readonly HarnessTarget[], services: readonly VaultProxyService[],
+ *   skills: readonly SkillDeclaration[], policy: InterlacePolicy}>}
  */
 export async function loadHarnessConfig(clusterTomlPath) {
   let cluster;
@@ -144,6 +146,9 @@ export async function loadHarnessConfig(clusterTomlPath) {
     services: cluster.gateway.vaultProxyServices,
     // ADR-0061 — declared skills, verified at load by verifySkills().
     skills: cluster.gateway.skills,
+    // What the gateway publishes of a certificate it admits: a run's
+    // certificates live as long as its maximum (./dev-authority.mjs).
+    policy: cluster.gateway.policy,
   };
 }
 
