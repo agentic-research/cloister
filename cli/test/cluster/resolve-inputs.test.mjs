@@ -34,7 +34,7 @@ import {
   deriveGeneratedBackends,
   deriveStripPrefix,
   parsePackagesOci,
-  parseBundlePackageMap,
+  parseBundleDeclarations,
   isArtifactOnly,
   probeOciDigest,
   readChallenges,
@@ -2026,26 +2026,71 @@ test("parsePackagesOci: derives the OCI pin from artifacts[] when packages[] is 
 // matching would bind it to nothing, or — worse — to the wrong image silently.
 // So the producer states it and cloister carries the statement.
 
-test("parseBundlePackageMap: reads the producer's bundle → image declaration", () => {
+test("parseBundleDeclarations: reads each row as written", () => {
   const doc = JSON.parse(ARTIFACT_ONLY);
   doc._meta[CLOISTER_META] = {
+    note: "a field the block does not define is not read",
     bundles: [
-      { name: "notme-identity", package: "ghcr.io/agentic-research/notme" },
-      { name: "notme-proxy", package: "ghcr.io/agentic-research/notme-proxy" },
+      {
+        name: "notme-identity", package: "ghcr.io/agentic-research/notme", tier: "hypervisor", kind: "external",
+        httpPort: 8080, rationale: "prose for a reader", later: "a field the list does not define",
+      },
+      { name: "notme-proxy", package: " ghcr.io/agentic-research/notme-proxy ", ipcSocket: "/run/notme/proxy.sock" },
+      { name: "bare", package: "ghcr.io/acme/bare", httpPort: 0, ipcSocket: "" },
     ],
   };
-  assert.deepEqual([...parseBundlePackageMap(doc)], [
-    ["notme-identity", "ghcr.io/agentic-research/notme"],
-    ["notme-proxy", "ghcr.io/agentic-research/notme-proxy"],
+  assert.deepEqual([...parseBundleDeclarations(doc)], [
+    ["notme-identity", {
+      package: "ghcr.io/agentic-research/notme", tier: "hypervisor", kind: "external", httpPort: 8080, ipcSocket: null,
+    }],
+    // The package is matched as written, so it is read as written: nothing is trimmed.
+    ["notme-proxy", {
+      package: " ghcr.io/agentic-research/notme-proxy ", tier: "", kind: "", httpPort: null, ipcSocket: "/run/notme/proxy.sock",
+    }],
+    ["bare", { package: "ghcr.io/acme/bare", tier: "", kind: "", httpPort: 0, ipcSocket: "" }],
   ]);
 });
 
-test("parseBundlePackageMap: absent / malformed topology yields an empty map, never a guess", () => {
-  assert.equal(parseBundlePackageMap(JSON.parse(ARTIFACT_ONLY)).size, 0);
-  assert.equal(parseBundlePackageMap(null).size, 0);
-  const junk = JSON.parse(ARTIFACT_ONLY);
-  junk._meta[CLOISTER_META] = { bundles: [{ name: "x" }, "nope", { package: "y" }] };
-  assert.equal(parseBundlePackageMap(junk).size, 0, "a half-stated row is not half-believed");
+test("parseBundleDeclarations: no list is no rows", () => {
+  assert.equal(parseBundleDeclarations(JSON.parse(ARTIFACT_ONLY)).size, 0);
+  assert.equal(parseBundleDeclarations(null).size, 0);
+  for (const bundles of [[], null]) {
+    const doc = JSON.parse(ARTIFACT_ONLY);
+    doc._meta[CLOISTER_META] = { bundles };
+    assert.equal(parseBundleDeclarations(doc).size, 0, JSON.stringify(bundles));
+  }
+});
+
+test("parseBundleDeclarations: refuses a row it cannot read, naming the row and the field", () => {
+  const row = (fields) => ({ name: "x", package: "ghcr.io/acme/x", ...fields });
+  const at = '_meta.art.cloister/v1.bundles[0] (name="x")';
+  const port = "httpPort must be an integer from 0 to 65535 (0 for none) when present";
+  const cases = [
+    [{}, "_meta.art.cloister/v1.bundles must be an array; got an object"],
+    ["x", '_meta.art.cloister/v1.bundles must be an array; got "x"'],
+    [["nope"], '_meta.art.cloister/v1.bundles[0] is not an object; got "nope"'],
+    [[null], "_meta.art.cloister/v1.bundles[0] is not an object; got null"],
+    [[[]], "_meta.art.cloister/v1.bundles[0] is not an object; got an array"],
+    [[{ package: "ghcr.io/acme/x" }], "_meta.art.cloister/v1.bundles[0].name is required and must be a non-empty string"],
+    [[row({ name: "" })], "_meta.art.cloister/v1.bundles[0].name is required and must be a non-empty string"],
+    [[row({ name: 7 })], "_meta.art.cloister/v1.bundles[0].name is required and must be a non-empty string"],
+    [[row(), row()], '_meta.art.cloister/v1.bundles[1]: duplicate bundle name "x" — bundle names must be unique within bundles[]'],
+    [[{ name: "x" }], `${at}: package is required and must be a non-empty string`],
+    [[row({ package: "" })], `${at}: package is required and must be a non-empty string`],
+    [[row({ tier: "Hypervisor" })], `${at}: tier must be one of "hypervisor", "cluster" when present; got "Hypervisor"`],
+    [[row({ tier: null })], `${at}: tier must be one of "hypervisor", "cluster" when present; got null`],
+    [[row({ kind: "container" })], `${at}: kind must be one of "workerd", "external" when present; got "container"`],
+    [[row({ httpPort: "8080" })], `${at}: ${port}; got "8080"`],
+    [[row({ httpPort: 65536 })], `${at}: ${port}; got 65536`],
+    [[row({ httpPort: -1 })], `${at}: ${port}; got -1`],
+    [[row({ httpPort: 80.5 })], `${at}: ${port}; got 80.5`],
+    [[row({ ipcSocket: 7 })], `${at}: ipcSocket must be a string ("" for none) when present; got 7`],
+  ];
+  for (const [bundles, message] of cases) {
+    const doc = JSON.parse(ARTIFACT_ONLY);
+    doc._meta[CLOISTER_META] = { bundles };
+    assert.throws(() => parseBundleDeclarations(doc), { name: "Error", message }, JSON.stringify(bundles));
+  }
 });
 
 test("isArtifactOnly: an image-publishing input with no groups declares no transport", () => {
@@ -2333,4 +2378,37 @@ test("resolve joins a bundle to its image by the identifier as the document writ
   await assert.rejects(resolveDoc(doc, { name: "notme", fetchImpl }),
     (err) => err.detail.includes('declares bundle "notme-proxy" runs "ghcr.io/acme/notme-proxy", but no artifact with that identifier is declared'));
   assert.deepEqual(asked, []);
+});
+
+test("resolve refuses a bundles row it cannot read, naming the input, before any registry is asked", async () => {
+  const doc = TWO_IMAGES("ghcr.io/acme/notme:1.0.0", "ghcr.io/acme/notme-proxy:1.0.0");
+  doc._meta[CLOISTER_META].bundles[1].httpPort = "8080";
+  const { asked, fetchImpl } = registry();
+  await assert.rejects(resolveDoc(doc, { name: "notme", fetchImpl }), {
+    message: 'input "notme": _meta.art.cloister/v1.bundles[1] (name="notme-proxy"): ' +
+      'httpPort must be an integer from 0 to 65535 (0 for none) when present; got "8080"',
+  });
+  assert.deepEqual(asked, []);
+});
+
+test("resolve carries what each row states of its bundle into the bundle's lock row", async () => {
+  const doc = TWO_IMAGES("ghcr.io/acme/notme:1.0.0", "ghcr.io/acme/notme-proxy:1.0.0");
+  Object.assign(doc._meta[CLOISTER_META].bundles[0], { tier: "hypervisor", kind: "external", httpPort: 8080 });
+  Object.assign(doc._meta[CLOISTER_META].bundles[1], { tier: "cluster", httpPort: 0, ipcSocket: "/run/proxy.sock" });
+  const { fetchImpl } = registry({
+    "https://ghcr.io/v2/acme/notme/manifests/1.0.0": DIGEST_A,
+    "https://ghcr.io/v2/acme/notme-proxy/manifests/1.0.0": DIGEST_B,
+  });
+  const lock = buildLockfile({ name: "c", version: "1" }, [await resolveDoc(doc, { name: "notme", fetchImpl })]);
+  assert.deepEqual(lock.inputs.notme.ociBundles, [
+    {
+      bundle: "notme-identity", identifier: "ghcr.io/acme/notme", version: "1.0.0", digest: DIGEST_A,
+      declaredTier: "hypervisor", declaredKind: "external", declaredHttpPort: 8080,
+    },
+    // A port of 0 says none, and the row records none.
+    {
+      bundle: "notme-proxy", identifier: "ghcr.io/acme/notme-proxy", version: "1.0.0", digest: DIGEST_B,
+      declaredTier: "cluster", declaredIpcSocket: "/run/proxy.sock",
+    },
+  ]);
 });

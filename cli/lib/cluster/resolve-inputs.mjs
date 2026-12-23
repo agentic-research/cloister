@@ -69,6 +69,7 @@ import { rejectionDetail } from "../rejection-detail.mjs";
 import { startedAsScript } from "../started-as-script.mjs";
 import { udsSocketPath } from "./input-connection.mjs";
 import { parseTomlToCluster } from "./toml-to-cluster.mjs";
+import { capnpSchema, resolve as resolveDefinition, taggedUnion } from "./toml-shape.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolvePath(HERE, "../../..");
@@ -227,7 +228,13 @@ export async function resolveInput(spec, deps = {}) {
   // Which bundle runs which image is the producer's own statement, joined by the
   // identifier as the document writes it. It is not derivable from the
   // addresses: notme's bundle `notme-identity` runs image `.../notme`.
-  const claims = [...parseBundleDeclarations(doc)].map(([bundle, decl]) => {
+  let declarations;
+  try {
+    declarations = parseBundleDeclarations(doc);
+  } catch (e) {
+    throw new ResolveError(spec.name, e.message);
+  }
+  const claims = [...declarations].map(([bundle, decl]) => {
     const artifact = (oci?.all ?? []).find((e) => e.written === decl.package);
     if (!artifact) {
       throw new ResolveError(
@@ -688,62 +695,97 @@ export function isArtifactOnly(doc) {
   return !Array.isArray(groups) || groups.length === 0;
 }
 
-/**
- * Bundle name -> image identifier, as the producer declares it.
- *
- * A multi-image producer names which bundle runs which image; the mapping is NOT
- * derivable from the addresses. notme declares bundle `notme-identity` running
- * image `.../notme` — basename matching would bind it to nothing, or worse, to
- * the wrong image without saying so. Its own descriptor states the reason:
- * "This block is notme's own topology and is not derivable from the image
- * addresses."
- *
- * @param {unknown} doc
- * @returns {Map<string,string>} bundle name -> identifier
- */
-export function parseBundlePackageMap(doc) {
-  const out = new Map();
-  for (const [name, row] of parseBundleDeclarations(doc)) out.set(name, row.package);
-  return out;
-}
+// ── `_meta.art.cloister/v1.bundles`: the producer's topology ────────────
+//
+// A producer that publishes more than one image says which bundle runs which,
+// and what it states of each bundle, in a `bundles` list beside `groups`
+// (ADR-0041, amended 2026-12-23, which specifies the list). Which bundle runs
+// which image is not derivable from the addresses: notme's bundle
+// `notme-identity` runs image `.../notme`, so basename matching would bind it
+// to nothing, or to the wrong image without saying so. mcp-tool/v1 defines the
+// block's `groups` and `tenancy`, and gives a field it does not define no
+// meaning, so the list is read as the ADR specifies it until that spec
+// defines it.
+
+const BUNDLES = "_meta.art.cloister/v1.bundles";
+
+// What a row states of its bundle is a value of the Bundle field it states, as
+// the capnp schema has it: `tier` a Tier, `kind` the name of a member of
+// Bundle's kind union, `ipcSocket` ExternalBundle's text, "" for none, and
+// `httpPort` its UInt16, 0 for none. The generated schema states a port's
+// minimum and not its maximum, so the UInt16 bound is written here.
+const CLUSTER_SCHEMA = capnpSchema();
+const TIERS = resolveDefinition(CLUSTER_SCHEMA.$defs.Bundle.properties.tier, CLUSTER_SCHEMA).enum;
+const KINDS = taggedUnion(CLUSTER_SCHEMA.$defs.Bundle.properties.kind).map((member) => member.tag);
+const UINT16_MAX = 0xffff;
+
+/** A JSON value, said: a scalar as written, a list or an object by what it is. */
+const said = (value) =>
+  Array.isArray(value) ? "an array" : value !== null && typeof value === "object" ? "an object" : JSON.stringify(value);
+
+/** Each of `values`, quoted, in order. */
+const oneOf = (values) => `one of ${values.map((v) => JSON.stringify(v)).join(", ")}`;
 
 /**
- * The producer's FULL per-bundle declaration, not just the image.
+ * The producer's per-bundle declaration, by bundle name: the image the bundle
+ * runs (`package`, an artifact's identifier as the document writes it, which
+ * `resolveInput` matches as written) and the facts cluster.toml restates by
+ * hand (tier, kind, httpPort, ipcSocket). The lock carries them, so Inv 14 can
+ * compare the two statements (cloister-d8e8fb); the lock is generated, so a
+ * copy there cannot rot the way a hand-written one does.
  *
- * `cluster.toml` restates four of these by hand — tier, kind, the wire fact
- * (httpPort or ipcSocket), and the rationale paragraph verbatim — with nothing
- * checking agreement (cloister-d8e8fb). That is the shape cloister-cb735c
- * measured for images: two statements of one fact, only one of which tracks the
- * upstream. The image half is railed by Inv 10; these were not.
+ * Each row is read as written or refused by name, as `parseServerJsonMeta`
+ * refuses a group: the producer opted in, so it opts in correctly. A list that
+ * is not a list, a row that is no object, one that names no bundle or no
+ * image, one that names a bundle an earlier row names, and a fact that is no
+ * value of its field are refused. An absent or null `bundles` is no list, as
+ * for `groups`. A fact a row does not state is read as not stated: "" for tier
+ * and kind, null for httpPort and ipcSocket.
  *
- * Carried into the lockfile so the lint can compare. The lockfile is GENERATED,
- * so a derived copy there cannot rot the way a hand-written one does — which is
- * the distinction that makes this a fix rather than a second duplication.
- *
- * SCALARS ONLY. The `rationale` paragraph is deliberately NOT carried: exact
- * prose comparison would flap on any rewording, and a rail that cries wolf on a
- * typo fix gets disabled — which costs more than it catches. Tier, port and
- * socket have crisp equality and are the facts whose disagreement actually
- * changes behaviour.
+ * `rationale` is prose for a reader and is not read: exact prose comparison
+ * would flap on any rewording, while tier, port and socket have crisp equality
+ * and are the facts whose disagreement changes behaviour. A field the list
+ * does not define is not read, as mcp-tool/v1 has it for a group's: a later
+ * version may give it a meaning.
  *
  * @returns {Map<string, {package: string, tier: string, kind: string, httpPort: number|null, ipcSocket: string|null}>}
  */
 export function parseBundleDeclarations(doc) {
   const out = new Map();
   const bundles = doc?._meta?.["art.cloister/v1"]?.bundles;
-  if (!Array.isArray(bundles)) return out;
-  for (const b of bundles) {
-    // A half-stated row is not half-believed: name + package are what make the
-    // row usable at all, so a row missing either is skipped entirely rather
-    // than contributing a partial entry nothing can act on.
-    if (!b || typeof b !== "object") continue;
-    if (typeof b.name !== "string" || typeof b.package !== "string") continue;
-    out.set(b.name, {
-      package: b.package.trim(),
-      tier: typeof b.tier === "string" ? b.tier : "",
-      kind: typeof b.kind === "string" ? b.kind : "",
-      httpPort: Number.isInteger(b.httpPort) ? b.httpPort : null,
-      ipcSocket: typeof b.ipcSocket === "string" ? b.ipcSocket : null,
+  if (bundles === undefined || bundles === null) return out;
+  if (!Array.isArray(bundles)) throw new Error(`${BUNDLES} must be an array; got ${said(bundles)}`);
+  for (const [i, row] of bundles.entries()) {
+    const at = `${BUNDLES}[${i}]`;
+    if (row === null || typeof row !== "object" || Array.isArray(row)) {
+      throw new Error(`${at} is not an object; got ${said(row)}`);
+    }
+    if (typeof row.name !== "string" || row.name === "") {
+      throw new Error(`${at}.name is required and must be a non-empty string`);
+    }
+    if (out.has(row.name)) {
+      throw new Error(
+        `${at}: duplicate bundle name ${JSON.stringify(row.name)} — bundle names must be unique within bundles[]`,
+      );
+    }
+    const named = `${at} (name=${JSON.stringify(row.name)})`;
+    if (typeof row.package !== "string" || row.package === "") {
+      throw new Error(`${named}: package is required and must be a non-empty string`);
+    }
+    // A fact the row states, refused unless it is a value of its field.
+    const stated = (field, admits, values) => {
+      const value = row[field];
+      if (value === undefined) return undefined;
+      if (!admits(value)) throw new Error(`${named}: ${field} must be ${values} when present; got ${said(value)}`);
+      return value;
+    };
+    out.set(row.name, {
+      package: row.package,
+      tier: stated("tier", (v) => TIERS.includes(v), oneOf(TIERS)) ?? "",
+      kind: stated("kind", (v) => KINDS.includes(v), oneOf(KINDS)) ?? "",
+      httpPort: stated("httpPort", (v) => Number.isInteger(v) && v >= 0 && v <= UINT16_MAX,
+        `an integer from 0 to ${UINT16_MAX} (0 for none)`) ?? null,
+      ipcSocket: stated("ipcSocket", (v) => typeof v === "string", `a string ("" for none)`) ?? null,
     });
   }
   return out;
