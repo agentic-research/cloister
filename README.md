@@ -416,7 +416,11 @@ setting that is set and malformed writes no receipt either, and the gateway
 logs its name, never its value, on each response: a key that is not a 64-byte
 Ed25519 keypair (a seed, then that seed's public key), a `RECEIPT_ACTOR_FP`
 that is not 64 hex digits, or a `RECEIPT_EPOCH` that is not a whole number in
-decimal digits.
+decimal digits. A receipt covers the response's status, body and allowlisted
+headers as they are sent, its length among them, so a client that checks one
+asks for the identity coding (`Accept-Encoding: identity`): a coding applied
+after the gateway signs changes them
+([RECEIPTS.md](interlace-spec/0.2.0-draft/RECEIPTS.md) §2.1, §2.2.1).
 
 The same code runs on Cloudflare Workers (`wrangler.toml`) and under
 `workerd` (`gateway/config.capnp`), and `lint:binding-parity` holds the two to

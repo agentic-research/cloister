@@ -74,6 +74,58 @@ describe("attachReceipt — per-request receipt emission", () => {
     expect(Array.from(decoded.value.commitment.headersHash)).toEqual(Array.from(expectedHeadersHash));
   });
 
+  describe("the length the answer is sent with (RECEIPTS.md §2.1, amended 2026-12-23)", () => {
+    /** The headers_hash of a response whose allowlisted headers are these alone. */
+    const hashOf = (headers: Record<string, string>) => sha256(buildHeadersCommittedBytes(new Headers(headers)));
+
+    /** The commitment of `wrapped`'s receipt, once its signature verifies. */
+    async function commitmentOf(wrapped: Response) {
+      const decoded = decodeReceiptHeader(wrapped.headers.get(INTERLACE_RECEIPT_HEADER) ?? "");
+      if (!decoded.ok) throw new Error(`the receipt does not decode: ${decoded.reason}`);
+      expect(await verifyEd25519(PUB, decoded.value.signature, encodeCommitment(decoded.value.commitment))).toBe(true);
+      return decoded.value.commitment;
+    }
+
+    it("writes the length of the bytes it signs on an answer whose route wrote none, and commits to it", async () => {
+      const wrapped = await attachReceipt(
+        new Response('{"ok":true}', { status: 200, headers: { "content-type": "application/json" } }),
+        await makeContext(),
+      );
+      expect(wrapped.headers.get("content-length")).toBe("11");
+      expect((await commitmentOf(wrapped)).headersHash).toEqual(await hashOf({
+        "access-control-expose-headers": INTERLACE_RECEIPT_HEADER,
+        "content-length":                "11",
+        "content-type":                  "application/json",
+      }));
+      expect(await wrapped.text()).toBe('{"ok":true}');
+    });
+
+    it("writes the length of the bytes it signs over a length the route wrote", async () => {
+      const wrapped = await attachReceipt(
+        new Response('{"ok":true}', { status: 200, headers: { "content-type": "application/json", "content-length": "999" } }),
+        await makeContext(),
+      );
+      expect(wrapped.headers.get("content-length")).toBe("11");
+      expect((await commitmentOf(wrapped)).headersHash).toEqual(await hashOf({
+        "access-control-expose-headers": INTERLACE_RECEIPT_HEADER,
+        "content-length":                "11",
+        "content-type":                  "application/json",
+      }));
+    });
+
+    it("writes no length on a 204, whatever the route wrote, and commits to none (RFC 9110 §8.6)", async () => {
+      const wrapped = await attachReceipt(
+        new Response(null, { status: 204, headers: { "content-length": "0" } }),
+        await makeContext(),
+      );
+      expect(wrapped.status).toBe(204);
+      expect(wrapped.headers.get("content-length")).toBeNull();
+      const commitment = await commitmentOf(wrapped);
+      expect(commitment.status).toBe(204);
+      expect(commitment.headersHash).toEqual(await hashOf({ "access-control-expose-headers": INTERLACE_RECEIPT_HEADER }));
+    });
+  });
+
   it("appends INTERLACE_RECEIPT_HEADER to Access-Control-Expose-Headers", async () => {
     const ctx = await makeContext();
     const resp = new Response("{}", { status: 200, headers: { "content-type": "application/json" } });

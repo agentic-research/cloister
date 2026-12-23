@@ -143,6 +143,23 @@ lexicographic order over the serialized key, shortest length form for
 integers, no NaN, no -0.0, no indefinite-length). See §3.1 for
 canonicalization landmines that implementations must avoid.
 
+The header map is the one A's response is sent with. A response §2.1
+signs has a body A holds whole, and a server that sends a body of known
+length writes its `Content-Length` where A has not, so A **MUST** write
+it before it signs: the decimal length of `response_body_bytes`, on
+every response but a 204, which carries none (RFC 9110 §8.6). A content
+coding applied after A signs, by the server that sends the response or
+by an intermediary, for a peer that accepts one, changes
+`content-encoding`, `content-length` and the body, so a receipt is
+verified over a response sent with the identity coding (§2.2.1).
+
+> **Amended 2026-12-23 (`cloister-ca2582`).** §2.1 committed to "A's
+> response header map" without saying whether it holds the length the
+> response is sent with, which the server that sends it writes for a
+> body of known length. A map without it is not the map P receives, so
+> A now writes the length into the map it signs, and P asks for the
+> identity coding (§2.2.1).
+
 The `request_hash` makes the receipt-to-request binding cryptographic
 rather than implicit. V verifying a receipt presented by P
 **MUST** independently compute SHA-256(P's request_canon) and compare;
@@ -247,6 +264,18 @@ non-repudiable admission).
 > and the allowlisted headers (step 11), and the status line is
 > neither. So a receipt verified for any answer whose body and
 > allowlisted headers were those A signed, whatever its status.
+
+P **MUST** send `Accept-Encoding: identity` on each request whose
+answer it verifies (RFC 9110 §12.5.3), so the response is sent as A
+signed it, and reads its status, headers and body as received: a
+content coding applied after A signs changes the headers and the body
+that steps 10 and 11 compare.
+
+> **Amended 2026-12-23 (`cloister-ca2582`).** The paragraph above is
+> new. A peer whose client accepts a content coding by default, as
+> HTTP clients commonly do, can be sent a response coded after A
+> signed it, whose `content-encoding`, `content-length` and body are
+> not the ones A committed to.
 
 #### 2.2.2 V historical audit (at arbitrary later time T)
 
