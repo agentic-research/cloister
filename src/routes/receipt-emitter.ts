@@ -283,6 +283,10 @@ function resolveEpoch(env: CoreEnv): number {
  *   - otherwise: read the body, hash it, sign, attach header, return
  *     a new Response with the body bytes already buffered in memory.
  *
+ * It reads `response`'s body whether it returns or throws: signing can fail
+ * after the read. A caller that answers with `response` when it throws passes
+ * a copy (`response.clone()`), as the MCP edge does.
+ *
  * Body buffering matters: workerd Response bodies are usually streams,
  * so to commit to `body_hash` we read the body once. For typical
  * cloister responses (JSON-RPC over POST /mcp) the bodies are small

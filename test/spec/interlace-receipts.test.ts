@@ -6,7 +6,7 @@ import { McpEdgeRoute } from "../../src/routes/mcp.ts";
 import type { Env, McpTool } from "../../src/types.ts";
 import { valueResult, type ToolBackend } from "../../src/backends.ts";
 import { MASTER_PUBKEY_B64_STD } from "../wire/fixtures/cert-chain.ts";
-import { signedMcpRequest } from "../helpers/signed-request.ts";
+import { CERT_ADMIN_B64, signedMcpRequest } from "../helpers/signed-request.ts";
 import { _resetCache } from "../../src/storage/ca-bundle-cache.ts";
 import { bundleCanonical } from "../../src/storage/bundle-canonical.ts";
 import {
@@ -346,6 +346,63 @@ describe("integration: receipt emission on POST /mcp", () => {
         expect(line.includes(KEYPAIR_B64STD), `${name}=${value}`).toBe(false);
       }
     }
+  });
+
+  // A signature can fail after attachReceipt has read the body it signs: a
+  // delegated signer that refuses the commitment does. The edge answers
+  // without a receipt then, and logs why, as it does for any failure to attach
+  // one, and the answer it writes is the whole answer.
+  it("answers whole, with no receipt, when a receipt cannot be signed after its body is read, and logs why", async () => {
+    const { privateKey: rootKey, publicKeyB64 } = await makeRootKey();
+    const bundle = await makeBundleResponder(rootKey);
+    const responder = async (req: Request) => {
+      if (new URL(req.url).pathname === "/internal/ca-bundle") {
+        return new Response(JSON.stringify(bundle), { status: 200 });
+      }
+      return new Response("not found", { status: 404 });
+    };
+    const signs: Uint8Array[] = [];
+    const refusing = {
+      async receiptFacts() { return { actorFp: new Uint8Array(32).fill(7), epoch: 1 }; },
+      async signReceipt(commitment: Uint8Array) {
+        signs.push(commitment);
+        return { ok: false as const, code: "COMMITMENT_REFUSED", message: "refused by the test" };
+      },
+    };
+    const testEnv = envWith({
+      INTERLACE_ROOT_PUBKEY: publicKeyB64,
+      NOTME_RECEIPTS:        refusing as unknown as Env["NOTME_RECEIPTS"],
+    }, responder);
+    const route = new McpEdgeRoute([NOOP_BACKEND]);
+    const { request } = await signedMcpRequest({
+      method:  "tools/list",
+      params:  {},
+      url:     "https://example.com/mcp",
+      tsMs:    Date.now(),
+      certB64: CERT_ADMIN_B64,
+    });
+    // Restoring a spy clears its calls, so they are read before it is restored.
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    let resp: Response;
+    let lines: string[];
+    try {
+      resp = await route.handle(request, testEnv);
+    } finally {
+      lines = warn.mock.calls.map(([line]) => String(line));
+      warn.mockRestore();
+    }
+    // The signer was asked, so the body had been read when signing failed.
+    expect(signs).toHaveLength(1);
+    expect(resp.status).toBe(200);
+    expect(resp.headers.get(INTERLACE_RECEIPT_HEADER)).toBeNull();
+    expect(resp.bodyUsed).toBe(false);
+    expect(await resp.json()).toEqual({ jsonrpc: "2.0", id: 1, result: { tools: [] } });
+    const failures = lines
+      .map((line) => JSON.parse(line) as { target: string; op: string; outcome: string; err?: { type: string; message: string } })
+      .filter((event) => event.target === "mcp_edge" && event.op === "attach_receipt" && event.outcome === "failed");
+    expect(failures).toHaveLength(1);
+    expect(failures[0]!.err?.type).toBe("DelegatedReceiptSignError");
+    expect(failures[0]!.err?.message).toContain("COMMITMENT_REFUSED");
   });
 
   it("does NOT emit a receipt on a 401 lease-rejection response", async () => {
