@@ -383,6 +383,66 @@ seconds and the acceptance of 61. `test/routes/vault-proxy-dev-mode.test.ts`
 sends the gateway's lease pipeline a request signed with a certificate a
 run's authority issued.
 
+### What a run's host processes are started with (amended 2026-12-23)
+
+A run starts processes on the host beside the harness: the gateway's
+`wrangler dev`, a `wrangler dev` for each companion Worker it has a directory
+for, the harness shim, and `cloister-harness`, which confines the harness and
+execs it. Each was started with the operator's environment, from which
+wrangler, Miniflare, workerd and Node each read settings of their own, and
+Miniflare starts workerd with wrangler's. Each is now given the environment
+the run states for it, and no other variable of the operator's environment
+(`cli/lib/harness/environment.mjs`):
+
+- **The shim** is given its settings alone (`shimEnvironment`,
+  `cli/lib/harness/launch.mjs`): its port, the gateway's address, and in
+  audit the setting that keeps the caller's authorization. Those are the
+  only variables it reads (ADR-0040, amended 2026-12-23).
+- **`cloister-harness`** is given the variables its policy keeps that the
+  operator's environment holds, each as it holds it (`keptVariables`). Those
+  are the only variables it reads, and it gives them to the harness with the
+  values the run sets (ADR-0064, amended 2026-12-22).
+- **Each `wrangler dev`** is given what every harness keeps
+  (`KEPT_EVERYWHERE`) and `XDG_CONFIG_HOME`, so it reads the configuration
+  the operator's wrangler reads; `SSL_CERT_FILE` and `SSL_CERT_DIR` when the
+  operator sets them and not empty, as `task serve:local` hands them on
+  (`trustedCertificateVariables`, `cli/lib/cluster/trusted-certificates.mjs`;
+  ADR-0013, amended 2026-12-20); `TMPDIR`, `TMP` and `TEMP`, a directory of
+  the run's own, where Miniflare keeps its files; `WRANGLER_REGISTRY_PATH`,
+  a dev registry of the run's own, so a run's Workers find each other and
+  no other `wrangler dev` on the host; and settings for no usage metrics, no
+  error report, which wrangler asks for at the terminal, the harness's
+  during a run, no `cf` object fetched, as the worker tests have it, no
+  banner, which asks the npm registry for a newer wrangler, and no log file
+  (`WRANGLER_RUN_SETTINGS`; `wranglerEnvironment`). The gateway's is also
+  given the settings that it bind the files the run names
+  (`ENV_FILE_SETTINGS`, above); a companion binds what its own checkout
+  gives `wrangler dev`. Both directories are made by the run's setup in its
+  own directory, readable by the operator alone, and removed with it.
+- **Each `wrangler dev` is the one installed for its directory**, found as
+  Node finds a package (`wranglerBin`, `cli/lib/dev/wrangler-bin.mjs`), and
+  run by its bin with the Node that runs cloister, as the image's build runs
+  it (`gen/emit-workerd-code.mjs`), so no package manager starts between
+  them, reading settings of its own from the environment. A companion
+  directory with no wrangler installed is reported `[not connected]` and not
+  started, as one with no directory is; a checkout with none refuses the
+  launch, naming `cloister install`. `cloister dev serve` starts the
+  checkout's wrangler the same way, with the operator's environment.
+
+A run passes no other variable. A list of variables an operator names for a
+run's processes is open until a run needs one.
+
+`cli/test/harness/environment.test.mjs` holds each environment's values
+exactly, and `cli/test/harness/run-ends.test.mjs` what a run starts each
+process with, from an operator's environment that holds what wrangler,
+Miniflare, workerd and Node read. `cli/test/harness/run-wrangler.test.mjs`
+starts the checkout's wrangler with the environment a run states, on a
+Worker of its own: it serves the Worker, keeps Miniflare's files in the
+run's directory and records the Worker in the run's registry, a variable
+Node reads reaches no process, and on Linux each workerd it starts holds no
+other variable of the operator's. `cli/test/dev/wrangler-bin.test.mjs` holds
+the lookup to Node's resolver.
+
 ## Consequences
 
 - A developer runs Claude Code / Codex in cloister with **one command**, key

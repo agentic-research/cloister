@@ -47,10 +47,10 @@
 
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import { createRequire } from "node:module";
 import path from "node:path";
 
 import { WORKER_ENTRY, WORKER_MODULE, codeCapnp, templateCode } from "../cli/lib/cluster/gateway-config.mjs";
+import { wranglerBin } from "../cli/lib/dev/wrangler-bin.mjs";
 
 const ROOT = process.cwd();
 const DIR = path.resolve(ROOT, process.argv[2] ?? path.join("dist", "cloister"));
@@ -75,18 +75,15 @@ if (fs.existsSync(DIR) && fs.readdirSync(DIR).length > 0) {
 }
 fs.mkdirSync(DIR, { recursive: true });
 
-// wrangler's own bin, run with this node: no package manager's wrapper, so
-// a run needs no pnpm on PATH.
-let wrangler;
-let wranglerVersion;
+// wrangler's own bin, run with this node, as a run runs it (`wranglerBin`):
+// no package manager's wrapper, so a build needs no pnpm on PATH.
+let wrangler = null;
 try {
-  const pkg = createRequire(path.join(ROOT, "package.json")).resolve("wrangler/package.json");
-  const manifest = JSON.parse(fs.readFileSync(pkg, "utf8"));
-  wrangler = path.join(path.dirname(pkg), manifest.bin.wrangler);
-  wranglerVersion = manifest.version;
+  wrangler = wranglerBin(ROOT);
 } catch (e) {
-  die(`wrangler is not installed under ${ROOT} (run pnpm install): ${e.message}`);
+  die(`wrangler under ${ROOT} could not be read (run pnpm install): ${e.message}`);
 }
+if (wrangler === null) die(`wrangler is not installed under ${ROOT} (run pnpm install)`);
 // The build asks nothing of the network. wrangler sends no metrics, which
 // wrangler.toml says (`send_metrics`), and prints no banner: the banner's
 // update check asks the npm registry for wrangler's latest release, and keeps
@@ -94,8 +91,8 @@ try {
 // The lockfile decides which wrangler runs, and the build names it here.
 // The banner's other line, a warning that Node is older than wrangler
 // supports, is not lost: wrangler's bin refuses that Node before it starts.
-console.log(`emit-workerd-code: wrangler ${wranglerVersion} bundles ${WORKER_ENTRY}`);
-const built = spawnSync(process.execPath, [wrangler, "deploy", "--dry-run", "--outdir", DIR, WORKER_ENTRY], {
+console.log(`emit-workerd-code: wrangler ${wrangler.version} bundles ${WORKER_ENTRY}`);
+const built = spawnSync(process.execPath, [wrangler.bin, "deploy", "--dry-run", "--outdir", DIR, WORKER_ENTRY], {
   cwd: ROOT,
   stdio: ["ignore", "inherit", "inherit"],
   env: { WRANGLER_HIDE_BANNER: "true", ...process.env },

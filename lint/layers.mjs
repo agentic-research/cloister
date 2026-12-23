@@ -202,6 +202,9 @@ export const LAYERS = Object.freeze({
   "cli/lib/cluster/workerd-bindings.mjs": "driver/workerd",
   // The global outbound of a Worker that is given no network (ADR-0013).
   "cli/lib/cluster/workerd-no-network.mjs": "driver/workerd",
+  // Where a workerd reads the certificates it trusts (ADR-0013, amended
+  // 2026-12-20).
+  "cli/lib/cluster/trusted-certificates.mjs": "driver/workerd",
   // Reading a workerd config's text where no capnp compiler runs.
   "cli/lib/cluster/capnp-text.mjs": "driver/workerd",
   // The image's code.capnp and a cluster directory's gateway/config.capnp,

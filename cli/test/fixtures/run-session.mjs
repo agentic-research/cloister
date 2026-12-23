@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { GATEWAY_VARIABLES } from "../../lib/harness/launch.mjs";
+import { GATEWAY_VARIABLES, WRANGLER_REGISTRY, WRANGLER_TMP } from "../../lib/harness/launch.mjs";
 import { scratchPath } from "../../lib/harness/run-filesystem.mjs";
 import { DEFAULT_TARGET, loadHarnessConfig } from "../../lib/harness/targets.mjs";
 import { sendNoSignals, standIn } from "./stand-ins.mjs";
@@ -75,6 +75,8 @@ export function confinedSession(t, { companions = [] } = {}) {
   mkdirSync(runDir, { mode: 0o700 });
   const variablesPath = join(runDir, GATEWAY_VARIABLES);
   writeFileSync(variablesPath, "written by setup", { mode: 0o600 });
+  const wrangler = { tmpDir: join(runDir, WRANGLER_TMP), registryDir: join(runDir, WRANGLER_REGISTRY) };
+  for (const dir of [wrangler.tmpDir, wrangler.registryDir]) mkdirSync(dir, { mode: 0o700 });
   const plan = {
     root,
     target,
@@ -101,6 +103,7 @@ export function confinedSession(t, { companions = [] } = {}) {
     authority: standInAuthority(),
     runDir,
     variablesPath,
+    wrangler,
     ephemeralPaths: [runDir],
   };
   /** @type {{command: string, args: string[], options: any, child: ReturnType<typeof standIn>}[]} */
@@ -115,6 +118,9 @@ export function confinedSession(t, { companions = [] } = {}) {
       return child;
     },
     startLocalRouter: () => router,
+    // A companion's directory has a wrangler installed, unless a test says
+    // otherwise.
+    wranglerBin: (/** @type {string} */ dir) => ({ bin: join(dir, "node_modules/wrangler/bin/wrangler.js"), version: "0.0.0-fixture" }),
     assertPortsFree: () => {},
     waitForHealth: async () => {},
     waitForPort: async () => {},

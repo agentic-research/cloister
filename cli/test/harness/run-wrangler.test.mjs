@@ -1,0 +1,177 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// A `wrangler dev` started as a run starts one (ADR-0042, amended 2026-12-23):
+// the checkout's wrangler, by its bin with this Node (`wranglerBin`), given the
+// environment the run states for it (`wranglerEnvironment`) from an operator's
+// environment of the test's own, on a Worker of the test's own. It serves the
+// Worker, keeps Miniflare's files in the run's temporary directory and records
+// the Worker in the run's dev registry; and nothing the operator's environment
+// holds besides reaches it, or the workerd it starts. The environment's exact
+// values are held in cli/test/harness/environment.test.mjs.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { stopGroup } from "../../lib/child-processes.mjs";
+import { wranglerBin } from "../../lib/dev/wrangler-bin.mjs";
+import { wranglerEnvironment } from "../../lib/harness/environment.mjs";
+
+/** This checkout, whose wrangler a run starts. */
+const REPO = fileURLToPath(new URL("../../..", import.meta.url));
+
+/** The Worker's name, which its dev registry records. */
+const WORKER = "run-wrangler-fixture";
+
+/** A loopback port no process holds now. */
+function freePort() {
+  return new Promise((done, fail) => {
+    const server = createServer();
+    server.once("error", fail);
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = /** @type {import("node:net").AddressInfo} */ (server.address());
+      server.close(() => done(port));
+    });
+  });
+}
+
+/**
+ * The body `url` answers with, once it answers, within `ms`, or null when the
+ * process `ended` first.
+ *
+ * @param {string} url
+ * @param {number} ms
+ * @param {() => boolean} ended
+ */
+async function firstAnswer(url, ms, ended) {
+  const until = Date.now() + ms;
+  while (Date.now() < until && !ended()) {
+    try {
+      const answer = await fetch(url, { signal: AbortSignal.timeout(2_000) });
+      return { status: answer.status, body: await answer.text() };
+    } catch {
+      await new Promise((done) => setTimeout(done, 200));
+    }
+  }
+  return null;
+}
+
+/**
+ * The pids of the processes in process group `pgid` whose command is `comm`,
+ * read from /proc.
+ *
+ * @param {number} pgid
+ * @param {string} comm
+ */
+function groupProcesses(pgid, comm) {
+  return readdirSync("/proc").filter((entry) => /^\d+$/.test(entry)).filter((pid) => {
+    try {
+      // The fields after the command, which is parenthesised and may hold spaces.
+      const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+      const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+      return Number(fields[2]) === pgid && readFileSync(`/proc/${pid}/comm`, "utf8").trim() === comm;
+    } catch {
+      return false; // it ended while the listing was read
+    }
+  });
+}
+
+/** The names a process's environment holds (never their values). */
+function environmentNamesOf(/** @type {string} */ pid) {
+  return readFileSync(`/proc/${pid}/environ`, "utf8").split("\0").filter(Boolean).map((entry) => entry.slice(0, entry.indexOf("=")));
+}
+
+test("a run's wrangler dev serves its Worker with the environment the run states, keeps its files in the run's directories, and holds nothing else of the operator's", async (t) => {
+  const installed = wranglerBin(REPO);
+  assert.ok(installed, "the checkout has a wrangler installed");
+  const dir = mkdtempSync(join(tmpdir(), "run-wrangler-"));
+  const home = join(dir, "home");
+  const worker = join(dir, "worker");
+  const dirs = { tmpDir: join(dir, "run", "tmp"), registryDir: join(dir, "run", "registry") };
+  for (const made of [home, worker, dirs.tmpDir, dirs.registryDir]) mkdirSync(made, { recursive: true });
+  writeFileSync(join(worker, "wrangler.toml"), [
+    `name = "${WORKER}"`, 'main = "index.mjs"', 'compatibility_date = "2025-01-01"', "send_metrics = false", "",
+  ].join("\n"));
+  // It answers with the names of the bindings it is given.
+  writeFileSync(join(worker, "index.mjs"), "export default { fetch: (_request, env) => Response.json(Object.keys(env)) };\n");
+  // Loaded by any Node that NODE_OPTIONS reaches, which then leaves a mark.
+  const preload = join(dir, "preload.cjs");
+  const marked = join(dir, "node-options-reached");
+  writeFileSync(preload, `require("node:fs").writeFileSync(${JSON.stringify(marked)}, "");\n`);
+  const configDump = join(dir, "workerd-config.txt");
+  // The update check's answer, as recent: were it asked, it asks no registry.
+  mkdirSync(join(dirs.tmpDir, "update-check"));
+  writeFileSync(join(dirs.tmpDir, "update-check", "wrangler-latest.json"),
+    JSON.stringify({ latest: installed.version, lastUpdate: Date.now() }));
+
+  const operatorEnv = {
+    HOME: home,
+    PATH: process.env.PATH ?? "",
+    FAKE_SECRET: "fixture-not-a-secret",
+    FAKE_TOKEN: "fixture-not-a-token",
+    CLOUDFLARE_INCLUDE_PROCESS_ENV: "true",
+    MINIFLARE_WORKERD_CONFIG_DEBUG: configDump,
+    NODE_OPTIONS: `--require ${preload}`,
+    WRANGLER_REGISTRY_PATH: join(dir, "operator-registry"),
+    TMPDIR: join(dir, "operator-tmp"),
+  };
+  const env = wranglerEnvironment(operatorEnv, dirs);
+  // What would send a request off this machine is turned off before anything
+  // starts: the `cf` object's fetch, the banner's update check, metrics and
+  // error reports.
+  for (const [name, value] of Object.entries({
+    CLOUDFLARE_CF_FETCH_ENABLED: "false", WRANGLER_HIDE_BANNER: "true",
+    WRANGLER_SEND_METRICS: "false", WRANGLER_SEND_ERROR_REPORTS: "false",
+  })) assert.equal(env[name], value, name);
+
+  const port = await freePort();
+  const inspectorPort = await freePort();
+  const child = spawn(process.execPath, [
+    installed.bin, "dev", "--ip", "127.0.0.1", "--port", String(port), "--inspector-port", String(inspectorPort),
+  ], { cwd: worker, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
+  let output = "";
+  child.stdout.on("data", (chunk) => { output += chunk; });
+  child.stderr.on("data", (chunk) => { output += chunk; });
+  let exited = false;
+  child.once("exit", () => { exited = true; });
+  // Stopped as a run stops what it started, if the test ends first.
+  t.after(async () => {
+    await stopGroup(child);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const answer = await firstAnswer(`http://127.0.0.1:${port}/`, 90_000, () => exited);
+  assert.ok(answer, `wrangler dev served the Worker:\n${output}`);
+  assert.deepEqual(answer, { status: 200, body: "[]" }, "the Worker is given no binding, and no variable of the process");
+
+  // The run's directories, and no other.
+  assert.deepEqual(readdirSync(dirs.registryDir), [WORKER], "the run's dev registry records the Worker");
+  assert.ok(readdirSync(dirs.tmpDir).some((entry) => entry.startsWith("miniflare-")), "Miniflare keeps its files in the run's temporary directory");
+  assert.equal(existsSync(operatorEnv.WRANGLER_REGISTRY_PATH), false, "no other registry");
+  assert.equal(existsSync(operatorEnv.TMPDIR), false, "no other temporary directory");
+  assert.equal(existsSync(configDump), false, "Miniflare wrote no copy of the config it started workerd with");
+  assert.equal(existsSync(marked), false, "NODE_OPTIONS reached no Node");
+  assert.equal(output.includes("\u26C5"), false, "no banner, so no update check");
+  // wrangler keeps its configuration under the home, and writes no log there.
+  assert.equal(existsSync(join(home, ".config", ".wrangler", "logs")), false, "no log file");
+
+  if (process.platform === "linux") {
+    // Each workerd Miniflare starts, the Worker's and the one wrangler serves
+    // it through, is given Miniflare's environment and its own settings.
+    const workerds = groupProcesses(child.pid, "workerd");
+    assert.notDeepEqual(workerds, [], "a workerd in the wrangler's group");
+    for (const pid of workerds) {
+      const names = environmentNamesOf(pid);
+      assert.deepEqual(names.filter((name) => Object.hasOwn(operatorEnv, name) && !Object.hasOwn(env, name)), [],
+        "workerd holds no variable of the operator's the run does not state");
+    }
+  }
+
+  // It ends on the run's stop, within the grace a run gives it.
+  assert.equal(await stopGroup(child), "ended");
+});

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// What a confined harness's environment holds (ADR-0064, amended 2026-12-22).
+// What a confined harness's environment holds (ADR-0064, amended 2026-12-22),
+// and what each process a run starts beside it on the host is given (ADR-0042,
+// amended 2026-12-23).
 //
 // It starts empty. `cloister-harness` gives the harness the variables the run's
 // policy keeps, those of them its own environment has, and the values the
@@ -9,6 +11,8 @@
 // credentials its target was declared to read. Every other variable the
 // operator held reached the agent, another provider's key, a cloud's
 // credentials and a forge's token among them.
+
+import { trustedCertificateVariables } from "../cluster/trusted-certificates.mjs";
 
 /**
  * The variables every confined harness keeps from the operator's environment,
@@ -128,5 +132,83 @@ export function harnessEnvironment(target, auth, { baseUrl, scratchDir }) {
   return {
     env_keep: keep,
     env_set: Object.fromEntries([[baseUrlEnv, baseUrl], ...scratch.map((name) => [name, scratchDir])]),
+  };
+}
+
+/**
+ * The variables of `names` that `env` holds, each as it holds it, an empty
+ * value included. `cloister-harness` reads those of its own environment and no
+ * other: it gives the harness the ones its policy keeps that it holds, as it
+ * holds them (`harness_environment`, tools/harness-sandbox/src/main.rs), so a
+ * run starts it with these alone, of the names the policy keeps (`env_keep`).
+ *
+ * @param {readonly string[]} names
+ * @param {Record<string, string | undefined>} env
+ * @returns {Record<string, string>}
+ */
+export function keptVariables(names, env) {
+  /** @type {Record<string, string>} */
+  const kept = {};
+  for (const name of names) {
+    const value = Object.hasOwn(env, name) ? env[name] : undefined;
+    if (typeof value === "string") kept[name] = value;
+  }
+  return kept;
+}
+
+/**
+ * What a run sets for each `wrangler dev` it starts, whatever the operator's
+ * environment holds: no usage metrics, and no error report, which wrangler
+ * asks for at the terminal when this is unset, and a run's terminal is the
+ * harness's; no request for the `cf` object Miniflare gives each request, as
+ * the worker tests have it (dev/worker-test-config.mjs); no banner, which asks
+ * the npm registry for a newer release of wrangler; and no log file, which
+ * wrangler writes beneath its own configuration.
+ */
+export const WRANGLER_RUN_SETTINGS = Object.freeze({
+  WRANGLER_SEND_METRICS: "false",
+  WRANGLER_SEND_ERROR_REPORTS: "false",
+  CLOUDFLARE_CF_FETCH_ENABLED: "false",
+  WRANGLER_HIDE_BANNER: "true",
+  WRANGLER_WRITE_LOGS: "false",
+});
+
+/**
+ * The variables each `wrangler dev` a run starts keeps from the operator's
+ * environment, as it holds them: the ones every confined harness keeps, and
+ * XDG_CONFIG_HOME, which says where wrangler keeps its own configuration, so a
+ * run's wrangler reads it, and records its device id, where the operator's
+ * does.
+ */
+const WRANGLER_KEPT = Object.freeze([...KEPT_EVERYWHERE, "XDG_CONFIG_HOME"]);
+
+/**
+ * The environment a run starts each `wrangler dev` with, the gateway's and
+ * each companion's: the variables it keeps from the operator's (`WRANGLER_KEPT`);
+ * SSL_CERT_FILE and SSL_CERT_DIR when the operator's sets them, which name the
+ * certificates the workerd it starts trusts, as `task serve:local` hands them on
+ * (`trustedCertificateVariables`, ../cluster/trusted-certificates.mjs); and what the
+ * run sets: its temporary directory, where Miniflare keeps its files; a dev
+ * registry of its own (WRANGLER_REGISTRY_PATH), where each `wrangler dev` of
+ * the run records the Workers it serves and finds the ones its service bindings
+ * name, so the gateway pairs with the companions the run started and with no
+ * other `wrangler dev` on the host; and `WRANGLER_RUN_SETTINGS`.
+ *
+ * No other variable of the operator's reaches it, or the workerd Miniflare
+ * starts with wrangler's environment (ADR-0042, amended 2026-12-23).
+ *
+ * @param {Record<string, string | undefined>} env  the operator's environment
+ * @param {import("./types.mjs").WranglerDirs} dirs  the run's own
+ * @returns {Record<string, string>}
+ */
+export function wranglerEnvironment(env, { tmpDir, registryDir }) {
+  return {
+    ...keptVariables(WRANGLER_KEPT, env),
+    ...trustedCertificateVariables(env),
+    TMPDIR: tmpDir,
+    TMP: tmpDir,
+    TEMP: tmpDir,
+    WRANGLER_REGISTRY_PATH: registryDir,
+    ...WRANGLER_RUN_SETTINGS,
   };
 }
