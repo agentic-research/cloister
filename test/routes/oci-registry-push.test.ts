@@ -18,6 +18,9 @@ import {
   EPHEMERAL_PUBKEY_B64,
   MASTER_PUBKEY_B64_STD,
 } from "../wire/fixtures/cert-chain.ts";
+import { INTERLACE_RECEIPT_HEADER, sha256 } from "../../src/wire/receipts.ts";
+import { base64UrlEncode } from "../../src/wire/base64.ts";
+import { receiptKey, verifiedReceipt, type ReceiptKey } from "../helpers/receipt-key.ts";
 
 // ── Helpers ──────────────────────────────────────────────────────────────
 
@@ -944,5 +947,125 @@ describe("OciRegistryRoute — DIGEST_INVALID error shape (no hash disclosure)",
       env,
     );
     await assertNoHashLeak(res, wrongHeader);
+  });
+});
+
+// ── Receipts (RECEIPTS.md §2.6; ADR-0007, amended 2026-12-23) ─────────────
+//
+// Every 2xx answer to a write a lease admitted carries its receipt, over the
+// answer's status and bytes and the request the lease signed (§2.1, §5): the
+// session a POST opens (202), each chunk a PATCH appends (202), the blob a PUT
+// finalizes or a POST uploads whole (201), and a manifest (201). A refused
+// write owes none (§2.6). The static dev bundle is the authority, as above;
+// the receipt's key is made when the test runs.
+describe("OciRegistryRoute — a lease-gated write's answer carries its receipt", () => {
+  const ADMIN: EphemeralIdentity = {
+    certB64:     CERT_ADMIN_B64,
+    privSeedB64: EPHEMERAL_PRIV_SEED_B64,
+    pubKeyB64:   EPHEMERAL_PUBKEY_B64,
+  };
+  const receiptEnv = (key: ReceiptKey) => Object.assign({}, env, {
+    CLOISTER_MODE:       "dev",
+    DEV_CA_MASTER:       MASTER_PUBKEY_B64_STD,
+    DEV_CA_EPOCH:        "7",
+    RECEIPT_SIGNING_KEY: key.setting,
+  }) as typeof env;
+
+  /** A write the lease signs, and the canonical bytes it signs (interlace-spec 0.1.0 §3.2). */
+  async function signedWrite(
+    method: "POST" | "PATCH" | "PUT",
+    path: string,
+    body: Uint8Array,
+  ): Promise<{ request: Request; canonical: Uint8Array; nonce: Uint8Array }> {
+    const url = `http://x${path}`;
+    const tsMs = Date.now();
+    const nonce = crypto.getRandomValues(new Uint8Array(16));
+    const headers = await signLeaseHeaders({ method, url, body, identity: ADMIN, tsMs, nonce });
+    const head = new TextEncoder().encode(`${method}\n${url}\n${tsMs}\n${base64UrlEncode(nonce)}\n`);
+    const canonical = new Uint8Array(head.byteLength + body.byteLength);
+    canonical.set(head, 0);
+    canonical.set(body, head.byteLength);
+    const request = new Request(url, { method, headers: new Headers(Object.entries(headers)), body });
+    return { request, canonical, nonce };
+  }
+
+  /** `res`'s receipt, held to its status, its bytes, and the request `sent` the lease signed. */
+  async function expectReceipted(
+    res: Response,
+    sent: { canonical: Uint8Array; nonce: Uint8Array },
+    key: ReceiptKey,
+  ): Promise<void> {
+    const receipt = await verifiedReceipt(res, key);
+    expect(receipt.status).toBe(res.status);
+    expect(receipt.nonce).toEqual(sent.nonce);
+    expect(receipt.requestHash).toEqual(await sha256(sent.canonical));
+    expect(receipt.bodyHash).toEqual(await sha256(new Uint8Array(await res.arrayBuffer())));
+  }
+
+  it("a blob uploaded whole: the 201 carries its receipt", async () => {
+    const key = await receiptKey();
+    const blob = new TextEncoder().encode("a blob, uploaded whole");
+    const sent = await signedWrite("POST", `/v2/notme/blobs/uploads/?digest=sha256:${await sha256Hex(blob)}`, blob);
+
+    const res = await new OciRegistryRoute().handle(sent.request, receiptEnv(key));
+
+    expect(res.status).toBe(201);
+    await expectReceipted(res, sent, key);
+  });
+
+  it("a chunked upload: the session's 202, the chunk's 202 and the finalized blob's 201 each carry their own", async () => {
+    const key = await receiptKey();
+    const route = new OciRegistryRoute();
+    const chunk = new TextEncoder().encode("a blob, in one chunk");
+
+    const opened = await signedWrite("POST", "/v2/notme/blobs/uploads/", new Uint8Array(0));
+    const begin = await route.handle(opened.request, receiptEnv(key));
+    expect(begin.status).toBe(202);
+    const location = begin.headers.get("location") ?? "";
+    await expectReceipted(begin, opened, key);
+
+    const appended = await signedWrite("PATCH", location, chunk);
+    const patch = await route.handle(appended.request, receiptEnv(key));
+    expect(patch.status).toBe(202);
+    await expectReceipted(patch, appended, key);
+
+    const finalized = await signedWrite("PUT", `${location}?digest=sha256:${await sha256Hex(chunk)}`, new Uint8Array(0));
+    const finalize = await route.handle(finalized.request, receiptEnv(key));
+    expect(finalize.status).toBe(201);
+    await expectReceipted(finalize, finalized, key);
+  });
+
+  it("a manifest: the 201 carries its receipt", async () => {
+    const key = await receiptKey();
+    const manifest = new TextEncoder().encode(JSON.stringify({ schemaVersion: 2, layers: [] }));
+    const sent = await signedWrite("PUT", "/v2/notme/manifests/0.1.0", manifest);
+
+    const res = await new OciRegistryRoute().handle(sent.request, receiptEnv(key));
+
+    expect(res.status).toBe(201);
+    await expectReceipted(res, sent, key);
+  });
+
+  it("a write the gate admits and the registry refuses carries no receipt", async () => {
+    const key = await receiptKey();
+    const blob = new TextEncoder().encode("a blob whose digest is claimed wrongly");
+    const sent = await signedWrite("POST", `/v2/notme/blobs/uploads/?digest=sha256:${"0".repeat(64)}`, blob);
+
+    const res = await new OciRegistryRoute().handle(sent.request, receiptEnv(key));
+
+    expect(res.status).toBe(400);
+    expect(res.headers.get(INTERLACE_RECEIPT_HEADER)).toBeNull();
+  });
+
+  it("a write the gate lets through with no lease carries no receipt: the gate is off, and no peer asked", async () => {
+    const key = await receiptKey();
+    const blob = new TextEncoder().encode("a blob, with the gate off");
+    const res = await new OciRegistryRoute().handle(
+      mkReq(`/v2/notme/blobs/uploads/?digest=sha256:${await sha256Hex(blob)}`, "POST", { body: blob }),
+      Object.assign({}, env, { RECEIPT_SIGNING_KEY: key.setting }) as typeof env,
+    );
+
+    expect(res.status).toBe(201);
+    expect(res.headers.get(INTERLACE_RECEIPT_HEADER)).toBeNull();
   });
 });

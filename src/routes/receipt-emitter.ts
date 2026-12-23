@@ -27,8 +27,10 @@
 //
 // The emitter's policy: emit on 200-299 IFF the receipt context is set
 // (lease verified, peer fingerprint known, signer configured). Other
-// status codes flow through unchanged. The caller is responsible for
-// supplying the right context.
+// status codes flow through unchanged. The routes that admit a request by a
+// lease answer through `receiptedAnswer`, which supplies the context from the
+// lease the gate verified (ADR-0007, amended 2026-12-23): every one but the
+// vault's proxy, which says why it signs nothing yet.
 
 import type { CoreEnv } from "../core-env.ts";
 import {
@@ -50,6 +52,7 @@ import {
 } from "../wire/receipt-delegated-signer.ts";
 import { logEvent } from "../obs/log.ts";
 import { originsDigest, type OriginSet } from "../wire/origin.ts";
+import type { VerifiedLease } from "./lease-middleware.ts";
 
 // One-shot guard so the "receipt emission disabled" signal (cloister-21e42e)
 // logs once per isolate, not on every emission attempt.
@@ -301,7 +304,7 @@ export async function attachReceipt(
   ctx: ReceiptEmissionContext,
 ): Promise<Response> {
   if (!ctx.signer && !ctx.delegated) return response;
-  if (response.status < 200 || response.status >= 300) return response;
+  if (!owesReceipt(response.status)) return response;
 
   // Read body bytes for hashing. workerd's Response stream is read-once.
   const bodyBuf = new Uint8Array(await response.arrayBuffer());
@@ -356,6 +359,61 @@ export async function attachReceipt(
     statusText: response.statusText,
     headers: newHeaders,
   });
+}
+
+/**
+ * Whether an answer of `status` owes a receipt (RECEIPTS.md §2.6): a 2xx
+ * does, and a 4xx or 5xx may omit one, so none is signed.
+ */
+function owesReceipt(status: number): boolean {
+  return status >= 200 && status < 300;
+}
+
+/**
+ * `response` with its Interlace-Receipt (RECEIPTS.md §2.1, §2.6), when the
+ * gate admitted the request it answers with a lease. The routes that admit a
+ * request by a lease answer through it: `/mcp`, the disclosure endpoint and
+ * the registry's writes (ADR-0007, amended 2026-12-23). The vault's proxy
+ * verifies a lease too and signs no answer yet: it streams the upstream's
+ * answer back, which a receipt that commits to the body cannot ride in its
+ * headers, and credential-isolation/v1 leaves what its header holds open.
+ *
+ * It returns `response` unchanged when no lease admitted the request, so the
+ * gate is off (dev mode with no authority, ADR-0053: no peer, no §13.2
+ * stake); when no signer is configured (`buildEmissionContext`, §8.2's
+ * Phase 1); and for a status that owes none (`owesReceipt`), before it asks
+ * a signer anything.
+ *
+ * `attachReceipt` reads the body it signs, and signing can fail after that
+ * read: a delegated signer can refuse the commitment, and a receipt setting
+ * can be malformed (`ReceiptConfigError`). So it reads a copy, and when it
+ * fails the answer is `response`, whole and unsigned, and the failure is
+ * logged under `target`, the route's name. Peers may ignore a receipt in
+ * §8.2's phase; once they enforce (§8.3) they treat an unsigned 2xx as
+ * failed, and whether the gateway answers 500 then is not decided here.
+ * `origins` are the content origins the answer carries (ADR-0065).
+ */
+export async function receiptedAnswer(
+  response: Response,
+  env:      CoreEnv,
+  nowMs:    number,
+  lease:    VerifiedLease | undefined,
+  target:   string,
+  origins:  OriginSet = [],
+): Promise<Response> {
+  if (lease === undefined || !owesReceipt(response.status)) return response;
+  try {
+    const ctx = await buildEmissionContext({
+      env,
+      nowMs,
+      requestCanon: lease.requestCanon,
+      nonce:        lease.nonce,
+    });
+    if (ctx !== null) return await attachReceipt(response.clone(), { ...ctx, origins });
+  } catch (error) {
+    logEvent("warn", { target, op: "attach_receipt", outcome: "failed", err: error });
+  }
+  return response;
 }
 
 /**

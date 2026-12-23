@@ -50,17 +50,13 @@ import {
   type ToolBackend,
 } from "../backends.ts";
 import { pickAllowedOrigin } from "../cors.ts";
-import { logEvent } from "../obs/log.ts";
 import {
   gateAndVerify,
   leaseErrorResponse,
   type VerifiedLease,
 } from "./lease-middleware.ts";
 import { LEASE_ALONE, scopeOf, type LeaseNeed } from "./lease-scope.ts";
-import {
-  attachReceipt,
-  buildEmissionContext,
-} from "./receipt-emitter.ts";
+import { receiptedAnswer } from "./receipt-emitter.ts";
 import { runBeadCreateOrchestrator } from "./bead-create-orchestrator.ts";
 import {
   ANONYMOUS_PEER,
@@ -451,7 +447,7 @@ export class McpEdgeRoute implements EdgeRoute {
     if (message.kind === "notification") {
       this.notify(message.note, env, lease, sessionless, ctx);
       const accepted = new Response(null, { status: 202, headers: { "Access-Control-Allow-Origin": allowOrigin } });
-      return this.receipted(accepted, env, nowMs, lease, []);
+      return receiptedAnswer(accepted, env, nowMs, lease, "mcp_edge");
     }
 
     const out = await this.dispatch(message.req, env, lease, nowMs, sessionless);
@@ -477,51 +473,7 @@ export class McpEdgeRoute implements EdgeRoute {
     const answer = Response.json(out, {
       headers: { "Access-Control-Allow-Origin": allowOrigin },
     });
-    return this.receipted(answer, env, nowMs, lease, this.originsForRequest(text, env));
-  }
-
-  /**
-   * `response` with its Interlace-Receipt (cloister-ae713f / RECEIPTS.md
-   * §2.1, §2.6), when the gate admitted the message it answers.
-   *
-   * The emission context is built per-request from env material (master
-   * signing key, actor fingerprint, epoch). When the env binding is unset
-   * (Phase 1 dev/test deployments per §8.2), buildEmissionContext returns
-   * null and the response passes through unchanged.
-   *
-   * Per §2.6 the emit is only owed when admission happened — here that
-   * means the lease was verified (otherwise the gate's refusal was returned
-   * before). Unauthenticated mode (no INTERLACE_ROOT_PUBKEY) also skips
-   * emission: no peer fingerprint, no §13.2 stake. `origins` are the content
-   * origins the answer carries (ADR-0065).
-   */
-  private async receipted(
-    response: Response,
-    env:      Env,
-    nowMs:    number,
-    lease:    VerifiedLease | undefined,
-    origins:  OriginSet,
-  ): Promise<Response> {
-    if (lease === undefined) return response;
-    try {
-      const ctx = await buildEmissionContext({
-        env,
-        nowMs,
-        requestCanon: lease.requestCanon,
-        nonce: lease.nonce,
-      });
-      // attachReceipt reads the body it signs, and signing can fail after
-      // that read (a delegated signer can refuse the commitment). So it reads
-      // a copy, and the answer written below when it fails is whole.
-      if (ctx !== null) return await attachReceipt(response.clone(), { ...ctx, origins });
-    } catch (error) {
-      // Receipt emission failure is logged-but-not-fatal in Phase 1.
-      // When the migration hits Phase 2 (peers enforce), this should
-      // become a hard fail (return 500) — but that's a deploy-time
-      // policy decision tracked in the spec's migration timeline (§8).
-      logEvent("warn", { target: "mcp_edge", op: "attach_receipt", outcome: "failed", err: error });
-    }
-    return response;
+    return receiptedAnswer(answer, env, nowMs, lease, "mcp_edge", this.originsForRequest(text, env));
   }
 
   /**

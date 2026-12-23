@@ -1,5 +1,6 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
-import { describe, expect, it } from "vitest";
+import { env } from "cloudflare:test";
+import { describe, expect, it, vi } from "vitest";
 import {
   INTERLACE_RECEIPT_HEADER,
   buildHeadersCommittedBytes,
@@ -11,8 +12,12 @@ import {
 } from "../../src/wire/receipts.ts";
 import {
   attachReceipt,
+  receiptedAnswer,
   type ReceiptEmissionContext,
 } from "../../src/routes/receipt-emitter.ts";
+import type { VerifiedLease } from "../../src/routes/lease-middleware.ts";
+import { fetchedOrigin, originsDigest } from "../../src/wire/origin.ts";
+import { receiptKey, verifiedReceipt } from "../helpers/receipt-key.ts";
 
 const SEED = new Uint8Array([
   0x9d, 0x61, 0xb1, 0x9d, 0xef, 0xfd, 0x5a, 0x60,
@@ -142,5 +147,114 @@ describe("attachReceipt — per-request receipt emission", () => {
     const ah = a.headers.get(INTERLACE_RECEIPT_HEADER)!;
     const bh = b.headers.get(INTERLACE_RECEIPT_HEADER)!;
     expect(ah).not.toBe(bh);
+  });
+});
+
+// ── receiptedAnswer: what every lease-gated route answers through ─────────
+//
+// A route hands it the answer, the gate's clock and the lease the gate
+// verified (RECEIPTS.md §2.6; ADR-0007, amended 2026-12-23). The lease here is
+// made up: the function reads only its canonical request bytes and nonce, which
+// the gate verified before any route sees them.
+describe("receiptedAnswer — the receipt a lease-gated answer carries", () => {
+  const NOW_MS = 1_700_000_000_000;
+  const LEASE: VerifiedLease = {
+    peerFp:       "sha256:" + "ab".repeat(32),
+    scope:        "*",
+    epoch:        7,
+    certFp:       "cd".repeat(32),
+    nonce:        new Uint8Array(16).fill(0x42),
+    requestCanon: new TextEncoder().encode("GET\nhttps://example.com/x\n1700000000000\nQkJCQkJCQkJCQkJCQkJCQg\n"),
+    certDer:      new Uint8Array([0x30]),
+    sig:          new Uint8Array(64),
+  };
+  const withKey = (setting: string, more: Record<string, unknown> = {}) =>
+    Object.assign({}, env, { RECEIPT_SIGNING_KEY: setting }, more) as typeof env;
+
+  it("signs a 2xx answer a lease admitted: its status and bytes, the lease's request and nonce, the gate's clock", async () => {
+    const key = await receiptKey();
+    const answer = new Response("{\"ok\":true}", { status: 201, headers: { "content-type": "application/json" } });
+
+    const signed = await receiptedAnswer(answer, withKey(key.setting), NOW_MS, LEASE, "test_route");
+
+    const receipt = await verifiedReceipt(signed, key);
+    expect(receipt.status).toBe(201);
+    expect(receipt.timestampMs).toBe(NOW_MS);
+    expect(receipt.nonce).toEqual(LEASE.nonce);
+    expect(receipt.requestHash).toEqual(await sha256(LEASE.requestCanon));
+    expect(receipt.bodyHash).toEqual(await sha256(new TextEncoder().encode("{\"ok\":true}")));
+    expect(receipt.originsHash).toBeUndefined();
+    expect(await signed.text()).toBe("{\"ok\":true}");
+  });
+
+  it("commits to the origins the answer carries (ADR-0065)", async () => {
+    const key = await receiptKey();
+    const origins = [fetchedOrigin("https://example.com/page")];
+
+    const signed = await receiptedAnswer(new Response("{}"), withKey(key.setting), NOW_MS, LEASE, "test_route", origins);
+
+    expect((await verifiedReceipt(signed, key)).originsHash).toEqual(await originsDigest(origins));
+  });
+
+  it("returns the answer itself when no lease admitted it, and logs nothing: the gate is off", async () => {
+    const key = await receiptKey();
+    const answer = new Response("{}");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    let returned: Response;
+    let lines: string[];
+    try {
+      returned = await receiptedAnswer(answer, withKey(key.setting), NOW_MS, undefined, "test_route");
+    } finally {
+      lines = warn.mock.calls.map(([line]) => String(line));
+      warn.mockRestore();
+    }
+
+    expect(returned).toBe(answer);
+    expect(answer.headers.get(INTERLACE_RECEIPT_HEADER)).toBeNull();
+    expect(lines).toEqual([]);
+  });
+
+  it("returns the answer itself when no signer is configured (§8.2's Phase 1)", async () => {
+    const answer = new Response("{}");
+    const unsigned = Object.assign({}, env, { RECEIPT_SIGNING_KEY: undefined }) as typeof env;
+
+    expect(await receiptedAnswer(answer, unsigned, NOW_MS, LEASE, "test_route")).toBe(answer);
+  });
+
+  it.each([300, 400, 401, 404, 500, 503])("returns a %s answer itself, and asks no signer anything (§2.6 owes none)", async (status) => {
+    const asked: string[] = [];
+    const recording = {
+      async receiptFacts() { asked.push("receiptFacts"); return { actorFp: new Uint8Array(32), epoch: 1 }; },
+      async signReceipt() { asked.push("signReceipt"); return { ok: false as const, code: "UNUSED", message: "unused" }; },
+    };
+    const answer = new Response("refused", { status });
+    const delegating = Object.assign({}, env, { NOTME_RECEIPTS: recording as unknown as typeof env.NOTME_RECEIPTS }) as typeof env;
+
+    expect(await receiptedAnswer(answer, delegating, NOW_MS, LEASE, "test_route")).toBe(answer);
+    expect(asked).toEqual([]);
+  });
+
+  it("answers whole and unsigned when signing fails, and logs the failure under the route's name", async () => {
+    const key = await receiptKey();
+    const answer = new Response("{\"page\":1}", { status: 200 });
+    // Restoring a spy clears its calls, so they are read before it is restored.
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    let returned: Response;
+    let lines: string[];
+    try {
+      returned = await receiptedAnswer(answer, withKey(key.setting, { RECEIPT_EPOCH: "seven" }), NOW_MS, LEASE, "test_route");
+    } finally {
+      lines = warn.mock.calls.map(([line]) => String(line));
+      warn.mockRestore();
+    }
+
+    expect(returned).toBe(answer);
+    expect(returned.bodyUsed).toBe(false);
+    expect(await returned.text()).toBe("{\"page\":1}");
+    const failures = lines
+      .map((line) => JSON.parse(line) as { target: string; op: string; outcome: string; err?: { type: string } })
+      .filter((event) => event.op === "attach_receipt");
+    expect(failures).toHaveLength(1);
+    expect(failures[0]).toMatchObject({ target: "test_route", outcome: "failed", err: { type: "ReceiptConfigError" } });
   });
 });

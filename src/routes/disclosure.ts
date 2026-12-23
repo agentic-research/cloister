@@ -36,6 +36,11 @@
 // Auth failure collapses into `constantTimeErrorResponse("denied")` so
 // the response is byte-identical to "no such peer" — threat-model §9.2
 // (no peer-existence + cert-validity oracle).
+//
+// A page the gate admitted carries its Interlace-Receipt (`receiptedAnswer`;
+// RECEIPTS.md §2.6: an authenticated read emits one), signed over the page's
+// bytes (§2.1). No 404 carries one: a constant-time 404 is no admission
+// (§2.6), and every 404 stays byte-identical to every other.
 
 import type { EdgeRoute } from "../router.ts";
 import type { Env } from "../types.ts";
@@ -51,6 +56,7 @@ import {
 } from "../storage/disclosure-cursor.ts";
 import { gateAndVerify } from "./lease-middleware.ts";
 import { scopeOf } from "./lease-scope.ts";
+import { receiptedAnswer } from "./receipt-emitter.ts";
 import { base64Encode } from "../wire/base64.ts";
 
 /** Default page size for the JSONL stream. */
@@ -162,11 +168,16 @@ export class DisclosureRoute implements EdgeRoute {
     // (collapses into the same constant-time 404). `off` (dev opt-out) yields no
     // reject; `pass` authorizes; `reject` (auth failure OR prod fail-closed on
     // an empty anchor) denies. The DO RPCs below still run regardless.
-    const gateVerdict = await gateAndVerify(env, Date.now(), {
+    //
+    // The gate's clock is the receipt's (`nowMs`, RECEIPTS.md §2.1), as on
+    // /mcp: the time the request was admitted.
+    const nowMs = Date.now();
+    const gateVerdict = await gateAndVerify(env, nowMs, {
       req: request, body: new Uint8Array(0), method: "disclosure",
       need: scopeOf("disclosure", [peerFp]),
     });
     if (gateVerdict.kind === "reject") rejectReason ??= "denied";
+    const lease = gateVerdict.kind === "pass" ? gateVerdict.lease : undefined;
 
     // Cursor — if present, MUST validate. Reject unsigned / tampered
     // cursors with a constant-time 404 (threat model §9.4).
@@ -304,13 +315,14 @@ export class DisclosureRoute implements EdgeRoute {
       lines.push(JSON.stringify(rec));
     }
 
-    return new Response(lines.join("\n") + "\n", {
+    const answer = new Response(lines.join("\n") + "\n", {
       status: 200,
       headers: {
         "content-type":  "application/jsonl; charset=utf-8",
         "cache-control": "no-store",
       },
     });
+    return receiptedAnswer(answer, env, nowMs, lease, "disclosure");
   }
 
 }

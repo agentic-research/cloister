@@ -733,6 +733,52 @@ nothing. A certificate whose scope does not read is refused as unauthenticated
 Spec: `interlace-spec/0.2.0-draft/SCOPES.md`, with its vectors
 (`test-vectors/scopes.json`), which `test/routes/lease-scope.test.ts` runs.
 
+## Amendment 2026-12-23 — every lease-gated route signs its answers (cloister-ca2582)
+
+RECEIPTS.md §2.6 has an actor emit a receipt on every 2xx authenticated
+response, an authenticated read included, and owe none for a constant-time
+404. Four routes admit a request by a lease: `/mcp`, the disclosure endpoint
+(`GET /interlace/peers/{fp}`), the OCI registry's writes, and the vault's
+credential-isolation proxy. `/mcp` signed its answers, through a step of its
+own; a disclosure page and a write's answer carried no receipt, so a peer that
+holds the gateway to §2.6 treats each as failed.
+
+**Decision.** One function signs a lease-gated answer, `receiptedAnswer`
+(`src/routes/receipt-emitter.ts`), and every route that signs answers through
+it. It takes the answer, the gate's clock (the time the request was admitted,
+which the receipt's `timestamp_ms` records) and the lease the gate verified,
+and signs a 2xx answer over its status, its bytes and the request the lease
+signed (§2.1, §5). It returns the answer unchanged when no lease admitted the
+request (the gate is off, ADR-0053), when no signer is configured (§8.2), and
+for any other status, before it asks a signer anything. The disclosure
+endpoint signs each page it serves and no 404, so every 404 stays the same
+bytes (threat model §9). The registry runs each write behind the gate
+(`gatedWrite`), so whatever a write answers passes through the function: a
+session opened (202), a chunk appended (202), a blob (201), a manifest (201).
+
+The vault's proxy verifies a lease and signs none of its answers yet. It
+streams the upstream's answer back as it arrives (credential-isolation/v1,
+`proxy-envelope.md`), and a receipt that commits to the body can be written
+only once the whole body is read; credential-isolation/v1 names the same
+header as the audit receipt of its own committed fields
+(`receipt-commitment.md`) and leaves its encoding and signature unspecified.
+Which receipt the header carries is that spec's to say, and
+`test/routes/vault-proxy-reserved-headers.test.ts` records that the route
+writes none.
+
+**Consequences.**
+
+- A disclosure page and a registry write's answer carry a receipt a peer
+  verifies as it does one from `/mcp`: the same commitment, the same signer.
+- A failure to sign is logged under the route's name (`attach_receipt`), and
+  the answer goes out whole and unsigned. Peers may ignore a receipt in §8.2's
+  phase; once they enforce (§8.3) they treat such an answer as failed.
+- No actor keeps the read-receipt log §2.6 describes yet, so a disclosure
+  page's receipt is kept only by the peer that reads it.
+
+Spec: `interlace-spec/0.2.0-draft/RECEIPTS.md` §2.6, whose status note says
+which answers cloister signs.
+
 ## See also
 
 - [ADR-0001](0001-workerd-mcp-gateway.md) — workerd choice; closes the

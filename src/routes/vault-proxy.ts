@@ -545,6 +545,14 @@ export const PROXY_SERVER_HEADER_VALUE = "cloister/credential-isolation/v1";
  * A collapsed response keeps its status, and Shape R its `Retry-After`
  * (`collapsed`). Every response carries the reserved headers
  * (`stampReservedHeaders`).
+ *
+ * None carries an `Interlace-Receipt` yet, though the route verifies a
+ * lease (ADR-0007, amended 2026-12-23): the upstream's answer streams back
+ * as it arrives, which a receipt over its body (RECEIPTS.md §2.1) cannot
+ * ride in its headers, and credential-isolation/v1 names that header as
+ * the audit receipt of its own committed fields and leaves its encoding
+ * and signature unspecified. `test/routes/vault-proxy-reserved-headers.test.ts`
+ * records it.
  */
 export async function wireResponse(outcome: VaultOutcome): Promise<Response> {
   switch (outcome.kind) {
