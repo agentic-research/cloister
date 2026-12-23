@@ -16,10 +16,10 @@ import { addressed, bindingEndpoint } from "../../core-env.ts";
 import {
   INTERNAL_ERROR,
   JsonRpcInvocationError,
-  upstreamToolCall,
   type CallToolResult,
   type ToolBackend,
 } from "../../backends.ts";
+import { upstreamToolCall } from "../../mcp-client.ts";
 import type { ServiceBindingBackend } from "../types.ts";
 import { DeclaredTools } from "../spec.ts";
 

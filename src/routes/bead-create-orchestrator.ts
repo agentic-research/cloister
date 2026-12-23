@@ -78,9 +78,9 @@ import {
   boundedQuote,
   isTextBlock,
   textOf,
-  upstreamToolCall,
   type CallToolResult,
 } from "../backends.ts";
+import { upstreamToolCall } from "../mcp-client.ts";
 import { beadCanonicalBytesV1 } from "../storage/bead-canonical.ts";
 import type { Digest } from "../storage/types.ts";
 import { BLOB_PUT_FAULT_DIGEST, blobStoreStub } from "../blob-store.ts";

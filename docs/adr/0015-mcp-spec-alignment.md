@@ -853,3 +853,52 @@ a stream whose source failed.
 RECEIPTS.md §2.4 says so in its status, and
 `test/routes/receipt-emitter.test.ts` holds an event-stream answer to a
 receipt over its whole body.
+
+## Amendment 2026-12-23 — one MCP client
+
+Three callers made MCP's `tools/call` with no session through a function of
+their own (`upstreamToolCall`, then in `src/backends.ts`): the
+`serviceBinding` backend, the `durableObject` backend, and the bead-create
+orchestrator's call of rsry. It wrote the request with no `Accept` header,
+where Streamable HTTP has a client list both media types an answer may be
+(MCP 2025-11-25, Transports, "Sending Messages to the Server"), and with no
+`Mcp-Method` or `Mcp-Name` (SEP-2243), which the proxy derived from the
+requests it sent through a function of its own, its `initialize` and its
+notifications aside. It read every answer as JSON, whatever its media type, so an
+answer written as an event stream was refused as a body that is not JSON, and
+one of another media type was read as JSON when it parsed. It held the answer
+to no definition MCP's schema gives: a response to another request was read as
+the answer, and so was a message that names another JSON-RPC version. The
+proxy wrote each request and read each answer as the amendment above ("the
+proxy reads an upstream's answer as the transport writes it") has it, in code
+of its own.
+
+- **One module is cloister's MCP client** (`src/mcp-client.ts`). Every message
+  cloister sends an MCP server that names a method, each request and each
+  notification, is written there (`messageInit`): a POST of the one message
+  that lists both media types (`messageHeaders`), its `Mcp-Method` and
+  `Mcp-Name` derived from the message and set nowhere else, as the edge holds
+  a client's requests and notifications to them (threat model §13.11, rule 4).
+  Every answer is read there (`readAnswer`), as
+  that amendment has the proxy read one: by its media type, an event stream
+  read as HTML reads one, the response the one to the request and held to
+  MCP's schema, and the rest of a stream cancelled.
+- **A request an upstream makes in an event stream is answered by the
+  caller's rule**, POSTed on its own, as the transport has a client send a
+  response (`sendResponse`), and an answer the upstream refuses, or that
+  cannot be sent, is recorded. The proxy answers `roots/list` from the calling
+  peer's roots, as it did. A `tools/call` with no session declares no
+  capability, so it answers each request as one of a method it does not
+  serve, `-32601` (`methodNotFound`).
+- **`upstreamToolCall` makes its call through it**, so its three callers write
+  and read as the proxy does. The `serviceBinding` kind stays: it is the one
+  way to declare an MCP upstream that is a Worker reached by a service binding
+  on both deployment paths, where the `mcpProxy` backend's service binding is
+  held to workerd alone and its URL to Cloudflare alone (`BindingName`,
+  `src/core-env.ts`).
+
+`test/mcp-client.test.ts` holds the messages the client writes, each answer it
+reads and refuses, and an event-stream answer through each of the three
+callers; `test/manifest/mcp-proxy-dynamic.test.ts` holds each answer the proxy
+reads, and the method each message it sends names, in a session and out of
+one.

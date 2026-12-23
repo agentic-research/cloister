@@ -452,7 +452,9 @@ says. Don't edit `CHANGELOG.md`; `task changelog:fold` writes it.
   `tools/call bead_create` and delegates here when the lease gate is
   on. The store's other tools (search, list, close, comment, update)
   stay intra-DO: the `durableObject` backend sends each to the store as
-  MCP's `tools/call` (`upstreamToolCall`, ADR-0015, amended 2026-12-22). The `beads.content_hash` column links bead rows to
+  MCP's `tools/call` (`upstreamToolCall`, `src/mcp-client.ts`, the client
+  every request of an MCP upstream is written and read by; ADR-0015, amended
+  2026-12-22 and 2026-12-23). The `beads.content_hash` column links bead rows to
   their canonical-bytes digest. Per cloister-492c08; threat model §8 +
   §11 row H.5.
 - **Inputs wire by capability, not by hand** — an input declares

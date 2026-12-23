@@ -366,8 +366,9 @@ sequenceDiagram
 ```
 
 That is the path when the lease gate is off. The store answers MCP's
-`tools/call` as an MCP server does, and the backend reads its answer as an
-upstream's (`upstreamToolCall`, ADR-0015, amended 2026-12-22). When the gate
+`tools/call` as an MCP server does, and the backend reads its answer as every
+upstream's is read (`upstreamToolCall`, `src/mcp-client.ts`; ADR-0015, amended
+2026-12-22 and 2026-12-23). When the gate
 enforces, `bead_create` alone is intercepted and run by
 `routes/bead-create-orchestrator.ts`, which writes the canonical bytes to
 BlobStore, creates the bead, and records an attestation in TrustStore against
