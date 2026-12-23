@@ -133,6 +133,7 @@ describe("notmeBundleFetcher — trust-isolation contract", () => {
 // ── End-to-end: fetcher → getCABundle → verify ───────────────────────────
 
 import { _resetCache, getCABundle, type BundleFetcher } from "../../src/storage/ca-bundle-cache.ts";
+import { caBundleLedger } from "../../src/trust-store.ts";
 import { bundleCanonical } from "../../src/storage/bundle-canonical.ts";
 
 async function makeRootKeyPair(): Promise<{ privateKey: CryptoKey; publicKeyB64: string }> {
@@ -183,6 +184,7 @@ describe("notmeBundleFetcher — end-to-end with getCABundle", () => {
     // issued more than BUNDLE_MAX_AGE_MS before its clock.
     const result = await getCABundle(fetcher, base.issuedAt * 1000, {
       rootPubkey: root.publicKeyB64,
+      ledger: caBundleLedger(e),
     });
     expect(result.epoch).toBe(7);
   });
@@ -204,7 +206,7 @@ describe("notmeBundleFetcher — end-to-end with getCABundle", () => {
     const fetcher: BundleFetcher = notmeBundleFetcher(e);
     const { CaUnavailableError } = await import("../../src/storage/ca-bundle-cache.ts");
     await expect(
-      getCABundle(fetcher, base.issuedAt * 1000, { rootPubkey: root.publicKeyB64 }),
+      getCABundle(fetcher, base.issuedAt * 1000, { rootPubkey: root.publicKeyB64, ledger: caBundleLedger(e) }),
     ).rejects.toThrow(CaUnavailableError);
   });
 });

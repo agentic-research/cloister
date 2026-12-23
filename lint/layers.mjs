@@ -113,6 +113,7 @@ export const LAYERS = Object.freeze({
   "src/routes/bundle-auth.ts": "core/authority",
   "src/routes/bundle-token-verify.ts": "core/authority",
   "src/storage/actor-ca-bundle.ts": "core/authority",
+  "src/storage/accepted-ca-bundles.ts": "core/authority",
   "src/storage/ca-bundle-cache.ts": "core/authority",
   "src/storage/ca-bundle-source.ts": "core/authority",
   "src/storage/notme-bundle-fetcher.ts": "core/authority",

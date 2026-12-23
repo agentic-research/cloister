@@ -42,7 +42,7 @@ import { verifyCertChain, type CertClaims } from "../wire/signet-verify.ts";
 import { base64Decode, base64UrlEncode, canonicalBase64UrlBytes } from "../wire/base64.ts";
 import { MAX_CLOCK_SKEW_MS, canonicalRequestBytes, leaseNonce, leaseTs } from "../wire/lease-envelope.ts";
 import { hexEncode } from "../wire/hex.ts";
-import { trustStoreStub } from "../trust-store.ts";
+import { caBundleLedger, trustStoreStub } from "../trust-store.ts";
 import { meets, needText, readScope, type LeaseNeed } from "./lease-scope.ts";
 
 // ── Error codes ──────────────────────────────────────────────────────────
@@ -738,7 +738,7 @@ export async function gateAndVerify(
 
   let bundle: CABundle;
   try {
-    bundle = await resolveCABundle(env, nowMs);
+    bundle = await resolveCABundle(env, nowMs, caBundleLedger(env));
   } catch (err) {
     if (err instanceof CaUnavailableError) return refuse(ERR_CA_UNAVAILABLE, "CA bundle unavailable", { err });
     throw err;

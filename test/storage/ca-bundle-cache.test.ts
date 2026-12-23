@@ -1,16 +1,19 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { bundleCanonical } from "../../src/storage/bundle-canonical.ts";
+import { env } from "cloudflare:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { bundleCanonical, rootAnchor } from "../../src/storage/bundle-canonical.ts";
 import {
   BUNDLE_MAX_AGE_MS,
   BUNDLE_REFRESH_MS,
   CaUnavailableError,
+  type BundleLedger,
   type CABundle,
   type GetBundleOptions,
   _resetCache,
   getCABundle,
   isCertEpochCurrent,
 } from "../../src/storage/ca-bundle-cache.ts";
+import { caBundleLedger } from "../../src/trust-store.ts";
 import { MAX_CLOCK_SKEW_MS } from "../../src/wire/lease-envelope.ts";
 
 // ── Fixtures ──────────────────────────────────────────────────────────────
@@ -61,16 +64,25 @@ async function signedBundle(
 // The cache tests verify every bundle as production does: each is signed by
 // one root, and each call pins its key.
 let root: { privateKey: CryptoKey; publicKeyB64: string };
-beforeAll(async () => { root = await makeRootKeyPair(); });
+beforeEach(async () => { root = await makeRootKeyPair(); });
 
 /** A bundle the root signed, with `overrides` written before it signed. */
 function rootSigned(overrides: Partial<Omit<CABundle, "signature">> = {}): Promise<CABundle> {
   return signedBundle({ ...BASE, ...overrides }, root.privateKey);
 }
 
+/**
+ * The options that pin `rootPubkey`, with the ledger the gateway keeps: the
+ * cluster's TrustStore. Each test's root is its own, so what one test's root
+ * has accepted is nothing to another's.
+ */
+function verifiedBy(rootPubkey: string, ledger: BundleLedger = caBundleLedger(env)): GetBundleOptions {
+  return { rootPubkey, ledger };
+}
+
 /** The options a cache test passes: the root's key, and a refresh window when it names one. */
 function pinned(refreshMs?: number): GetBundleOptions {
-  return refreshMs === undefined ? { rootPubkey: root.publicKeyB64 } : { rootPubkey: root.publicKeyB64, refreshMs };
+  return refreshMs === undefined ? verifiedBy(root.publicKeyB64) : { ...verifiedBy(root.publicKeyB64), refreshMs };
 }
 
 afterEach(() => {
@@ -282,6 +294,156 @@ describe("getCABundle — a bundle's age", () => {
   );
 });
 
+// ── A bundle older than one accepted (ADR-0007, amended 2026-12-23) ─────
+//
+// notme serves its bundle from an eventually consistent store, so a fetch can
+// return one older than a bundle the gateway has already accepted from the
+// same root. The ledger (the cluster's TrustStore) keeps the newest accepted,
+// and the cache serves that one in its place while it is current, as a TUF
+// client keeps the metadata it trusts.
+
+describe("getCABundle — a bundle older than one accepted", () => {
+  /** The structured lines the cache logged as warnings. */
+  function warnings(warn: { mock: { calls: unknown[][] } }): unknown[] {
+    return warn.mock.calls.map(([line]) => JSON.parse(line as string));
+  }
+
+  it("serves the newer bundle it accepted in place of an older one notme serves, and says so", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const newer = await rootSigned({ seqno: BASE.seqno + 1, issuedAt: BASE.issuedAt + 60 });
+    const older = await rootSigned();
+
+    expect(await getCABundle(async () => newer, T0 + 60_000, pinned())).toBe(newer);
+    _resetCache(); // another isolate, which holds nothing
+    expect(await getCABundle(async () => older, T0 + 61_000, pinned())).toEqual(newer);
+    expect(warnings(warn)).toEqual([
+      { target: "ca_bundle", op: "get", outcome: "older_than_accepted", offered_seqno: BASE.seqno, held_seqno: BASE.seqno + 1 },
+    ]);
+  });
+
+  it("serves a newer bundle as fetched once it holds an older one", async () => {
+    const older = await rootSigned();
+    const newer = await rootSigned({ seqno: BASE.seqno + 1, issuedAt: BASE.issuedAt + 60 });
+
+    expect(await getCABundle(async () => older, T0, pinned())).toBe(older);
+    _resetCache();
+    expect(await getCABundle(async () => newer, T0 + 60_000, pinned())).toBe(newer);
+    _resetCache();
+    // The ledger kept the newer one: the older is not taken again.
+    expect(await getCABundle(async () => older, T0 + 61_000, pinned())).toEqual(newer);
+  });
+
+  it("serves a bundle at the seqno it holds as fetched, as signet's checker takes an equal seqno", async () => {
+    const first = await rootSigned();
+    const again = await rootSigned({ issuedAt: BASE.issuedAt + 60 });
+
+    expect(await getCABundle(async () => first, T0, pinned())).toBe(first);
+    _resetCache();
+    expect(await getCABundle(async () => again, T0 + 60_000, pinned())).toBe(again);
+  });
+
+  it("refuses an older bundle when the newer one it accepted is no longer current, naming both", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const newer = await rootSigned({ seqno: BASE.seqno + 1 });
+    // Issued after the newer one, by the clock it states, at a lower seqno.
+    const older = await rootSigned({ issuedAt: BASE.issuedAt + 120 });
+
+    expect(await getCABundle(async () => newer, T0, pinned())).toBe(newer);
+    const now = T0 + BUNDLE_MAX_AGE_MS + 1;
+    const reason =
+      `the fetched bundle's seqno, ${BASE.seqno}, is lower than ${BASE.seqno + 1}, the newest accepted from ` +
+      `this root, which is refused: it was issued at ${BASE.issuedAt} s, more than ${BUNDLE_MAX_AGE_MS} ms ` +
+      `before the gateway's clock, ${now} ms`;
+    await expect(getCABundle(async () => older, now, pinned())).rejects.toEqual(
+      new CaUnavailableError(`notme CA bundle unavailable: ${reason}`),
+    );
+    expect(warnings(warn)).toEqual([{ target: "ca_bundle", op: "get", outcome: "unavailable", reason }]);
+  });
+
+  it("refuses a newer bundle the ledger answers with whose signature does not verify", async () => {
+    const other = await makeRootKeyPair();
+    const forged = await signedBundle({ ...BASE, seqno: BASE.seqno + 1 }, other.privateKey);
+    const ledger: BundleLedger = { admit: async () => forged };
+    const reason =
+      `the fetched bundle's seqno, ${BASE.seqno}, is lower than ${BASE.seqno + 1}, the newest accepted from ` +
+      `this root, which is refused: its signature does not verify`;
+
+    await expect(getCABundle(async () => rootSigned(), T0, verifiedBy(root.publicKeyB64, ledger))).rejects.toEqual(
+      new CaUnavailableError(`notme CA bundle unavailable: ${reason}`),
+    );
+  });
+
+  it("offers the ledger the bundle it fetched, under the root's anchor", async () => {
+    const bundle = await rootSigned();
+    const offers: [string, CABundle][] = [];
+    const ledger: BundleLedger = { admit: async (anchor, offered) => { offers.push([anchor, offered]); return offered; } };
+
+    expect(await getCABundle(async () => bundle, T0, verifiedBy(root.publicKeyB64, ledger))).toBe(bundle);
+    expect(offers).toEqual([[await rootAnchor(root.publicKeyB64), bundle]]);
+  });
+
+  it("offers the ledger no bundle it refuses", async () => {
+    const offers: CABundle[] = [];
+    const ledger: BundleLedger = { admit: async (_anchor, offered) => { offers.push(offered); return offered; } };
+    const other = await makeRootKeyPair();
+
+    for (const fetched of [
+      await signedBundle(BASE, other.privateKey), // another root's
+      await rootSigned({ issuedAt: 1 }), // not current
+      await rootSigned({ seqno: -1 }), // no whole seqno
+    ]) {
+      _resetCache();
+      await expect(getCABundle(async () => fetched, T0, verifiedBy(root.publicKeyB64, ledger))).rejects.toBeInstanceOf(
+        CaUnavailableError,
+      );
+    }
+    expect(offers).toEqual([]);
+  });
+
+  it("fails closed when the ledger is not read, and keeps what it threw as the cause", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const thrown = new TypeError("storage unavailable");
+    const ledger: BundleLedger = { admit: () => { throw thrown; } };
+    const bundle = await rootSigned();
+
+    const refused = await getCABundle(async () => bundle, T0, verifiedBy(root.publicKeyB64, ledger)).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(refused).toEqual(
+      new CaUnavailableError("notme CA bundle unavailable: the ledger of accepted bundles was not read"),
+    );
+    expect((refused as CaUnavailableError).cause).toBe(thrown);
+    expect(warnings(warn)).toEqual([
+      {
+        target: "ca_bundle",
+        op: "get",
+        outcome: "unavailable",
+        reason: "the ledger of accepted bundles was not read",
+        err: { type: "TypeError", message: "storage unavailable" },
+      },
+    ]);
+  });
+
+  it.each([-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1])(
+    "refuses a bundle whose seqno is %s, which is no whole number the ledger compares exactly",
+    async (seqno) => {
+      const bundle = await rootSigned({ seqno });
+      await expect(getCABundle(async () => bundle, T0, pinned())).rejects.toEqual(
+        new CaUnavailableError(
+          `notme CA bundle unavailable: the fetched bundle is refused: its seqno, ${String(seqno)}, ` +
+            `is no whole number from 0 to ${Number.MAX_SAFE_INTEGER}`,
+        ),
+      );
+    },
+  );
+
+  it.each([0, Number.MAX_SAFE_INTEGER])("serves a bundle whose seqno is %s", async (seqno) => {
+    const bundle = await rootSigned({ seqno });
+    expect(await getCABundle(async () => bundle, T0, pinned())).toBe(bundle);
+  });
+});
+
 // ── Epoch comparison ─────────────────────────────────────────────────────
 
 describe("isCertEpochCurrent", () => {
@@ -335,7 +497,7 @@ describe("getCABundle — signature verification", () => {
     const result = await getCABundle(
       async () => signed,
       ISSUED_MS,
-      { rootPubkey: root.publicKeyB64 },
+      verifiedBy(root.publicKeyB64),
     );
     expect(result.epoch).toBe(7);
   });
@@ -347,7 +509,7 @@ describe("getCABundle — signature verification", () => {
     const signed = await signedBundle(baseBundle(), otherRoot.privateKey);
 
     await expect(
-      getCABundle(async () => signed, ISSUED_MS, { rootPubkey: root.publicKeyB64 }),
+      getCABundle(async () => signed, ISSUED_MS, verifiedBy(root.publicKeyB64)),
     ).rejects.toThrow(CaUnavailableError);
   });
 
@@ -358,7 +520,7 @@ describe("getCABundle — signature verification", () => {
     const tampered: CABundle = { ...signed, epoch: 999 };
 
     await expect(
-      getCABundle(async () => tampered, ISSUED_MS, { rootPubkey: root.publicKeyB64 }),
+      getCABundle(async () => tampered, ISSUED_MS, verifiedBy(root.publicKeyB64)),
     ).rejects.toThrow(CaUnavailableError);
   });
 
@@ -371,10 +533,10 @@ describe("getCABundle — signature verification", () => {
     let calls = 0;
     const fetcher = async () => { calls++; return bad; };
     await expect(
-      getCABundle(fetcher, ISSUED_MS, { rootPubkey: root.publicKeyB64 }),
+      getCABundle(fetcher, ISSUED_MS, verifiedBy(root.publicKeyB64)),
     ).rejects.toThrow(CaUnavailableError);
     await expect(
-      getCABundle(fetcher, ISSUED_MS, { rootPubkey: root.publicKeyB64 }),
+      getCABundle(fetcher, ISSUED_MS, verifiedBy(root.publicKeyB64)),
     ).rejects.toThrow(CaUnavailableError);
     expect(calls).toBe(2);  // fetched fresh both times — no poison-cache
   });
@@ -386,7 +548,7 @@ describe("getCABundle — signature verification", () => {
     let calls = 0;
 
     await expect(
-      getCABundle(async () => { calls++; return signed; }, ISSUED_MS, { rootPubkey: "" }),
+      getCABundle(async () => { calls++; return signed; }, ISSUED_MS, verifiedBy("")),
     ).rejects.toThrow(CaUnavailableError);
     expect(calls).toBe(0);
   });
@@ -396,9 +558,9 @@ describe("getCABundle — signature verification", () => {
     const root = await makeRootKeyPair();
     const signed = await signedBundle(baseBundle(), root.privateKey);
 
-    await getCABundle(async () => signed, ISSUED_MS, { rootPubkey: root.publicKeyB64 });
+    await getCABundle(async () => signed, ISSUED_MS, verifiedBy(root.publicKeyB64));
     await expect(
-      getCABundle(async () => signed, ISSUED_MS + 1, { rootPubkey: "" }),
+      getCABundle(async () => signed, ISSUED_MS + 1, verifiedBy("")),
     ).rejects.toThrow(CaUnavailableError);
   });
 

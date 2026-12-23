@@ -14,7 +14,7 @@
 // ADR-0053), which every lease-gated route reaches through `gateAndVerify`.
 
 import { boundText, type CoreEnv } from "../core-env.ts";
-import { CaUnavailableError, getCABundle, type CABundle } from "./ca-bundle-cache.ts";
+import { CaUnavailableError, getCABundle, type BundleLedger, type CABundle } from "./ca-bundle-cache.ts";
 import { notmeBundleFetcher } from "./notme-bundle-fetcher.ts";
 import { canonicalDecimalValue } from "../wire/decimal.ts";
 
@@ -63,14 +63,15 @@ function devCaEpoch(env: CoreEnv): number {
 /**
  * Resolve the CA bundle for lease verification. In dev (`CLOISTER_MODE=dev` +
  * `DEV_CA_MASTER`) returns the static dev bundle; otherwise fetches notme's
- * signed bundle and verifies it against `INTERLACE_ROOT_PUBKEY`. Throws
+ * signed bundle, verifies it against `INTERLACE_ROOT_PUBKEY`, and takes none
+ * older than one `ledger` holds from that root (`getCABundle`). Throws
  * `CaUnavailableError` (with a diagnostic reason) when unavailable.
  *
  * Callers reach this whenever the lease gate enforces (`resolveLeaseGate`),
  * which it does with no authority too, outside dev mode (ADR-0053 rule 5). The
  * fetch path verifies every bundle against the pinned `rootPubkey`.
  */
-export async function resolveCABundle(env: CoreEnv, nowMs: number): Promise<CABundle> {
+export async function resolveCABundle(env: CoreEnv, nowMs: number, ledger: BundleLedger): Promise<CABundle> {
   const dev = devCaBundle(env);
   if (dev) return dev;
   const rootPubkey = rootPublicKey(env);
@@ -84,7 +85,7 @@ export async function resolveCABundle(env: CoreEnv, nowMs: number): Promise<CABu
         "or CLOISTER_MODE=dev + DEV_CA_MASTER (turnkey dev)",
     );
   }
-  return getCABundle(notmeBundleFetcher(env), nowMs, { rootPubkey });
+  return getCABundle(notmeBundleFetcher(env), nowMs, { rootPubkey, ledger });
 }
 
 /**

@@ -14,6 +14,9 @@
 //   - peer_attestations (planned, cloister-bdcbe7) — per-(actor, peer)
 //     bilateral chain entries on state-boundary writes.
 //
+//   - accepted_ca_bundles — the newest CA bundle the gateway has accepted
+//     from each root, so it takes none older (ADR-0007, amended 2026-12-23).
+//
 //   - vault entries (planned, ADR-0010 phases 3-4) — sealed credentials.
 //
 // Keying: SINGLETON per cluster. The DO is reached via
@@ -118,6 +121,8 @@ import {
   upsertActorCaBundle as upsertActorCaBundleHelper,
   type ActorCaBundleEntry,
 } from "./storage/actor-ca-bundle.ts";
+import { SCHEMA_ACCEPTED_CA_BUNDLES, admitAuthorityBundle } from "./storage/accepted-ca-bundles.ts";
+import type { BundleLedger, CABundle } from "./storage/ca-bundle-cache.ts";
 
 const SCHEMA = `
 ${SCHEMA_PEER_LEASE_COUNTERS}
@@ -128,6 +133,7 @@ ${SCHEMA_REGISTRY_TAGS}
 ${SCHEMA_REGISTRY_BLOB_MEMBERSHIP}
 ${SCHEMA_PEER_RECEIPTS}
 ${SCHEMA_ACTOR_CA_BUNDLE}
+${SCHEMA_ACCEPTED_CA_BUNDLES}
 `;
 
 /**
@@ -205,6 +211,15 @@ function checkAndConsumeFault(key: FaultKey): boolean {
  */
 export function trustStoreStub(env: Env): DurableObjectStub<TrustStore> {
   return env.TRUST_STORE.get(env.TRUST_STORE.idFromName("cluster"));
+}
+
+/**
+ * The cluster's ledger of accepted CA bundles: the TrustStore's
+ * (`admitAuthorityBundle`), which every isolate of the gateway reads, so none
+ * takes a bundle older than one another has accepted.
+ */
+export function caBundleLedger(env: Env): BundleLedger {
+  return { admit: (anchor, bundle) => trustStoreStub(env).admitAuthorityBundle(anchor, bundle) };
 }
 
 export class TrustStore extends DurableObject<Env> {
@@ -886,6 +901,22 @@ export class TrustStore extends DurableObject<Env> {
    */
   attachCompromiseNoticeToEpoch(compromisedEpoch: number, noticeB64u: string): boolean {
     return attachCompromiseNoticeHelper(this.db, compromisedEpoch, noticeB64u);
+  }
+
+  // ── The authority's CA bundles: the newest accepted from each root ────────
+  //
+  // Not the actor's own bundles above: these are the ones notme serves, which
+  // the lease gate verifies certificates with (ADR-0007, amended 2026-12-23).
+
+  /**
+   * Offer a CA bundle that verified under the root `anchor` names, and answer
+   * with the one held for that root afterward (`admitAuthorityBundle`): a
+   * newer one, or the one offered. The object runs one call at a time and
+   * this one awaits nothing between its read and its write, so two isolates
+   * offering at once leave the newer kept.
+   */
+  admitAuthorityBundle(anchor: string, bundle: CABundle): CABundle {
+    return admitAuthorityBundle(this.db, anchor, bundle);
   }
 }
 
