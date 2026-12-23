@@ -35,8 +35,5 @@
   "actor": {
     "algorithm": "ed25519"
   },
-  "policy": {
-    "maxCertLifetimeSeconds": 300,
-    "minAlgorithm": "ed25519"
-  }
+  "policy": {}
 }

@@ -66,9 +66,9 @@ export interface Actor {
 
 export const InterlacePolicySchema: z.ZodType<InterlacePolicy> = z.lazy(() =>
   z.object({
-    maxCertLifetimeSeconds: z.number().int().nonnegative().default(0),
+    maxCertLifetimeSeconds: z.number().int().nonnegative().default(300),
     requireInterlock: z.boolean().default(false),
-    minAlgorithm: z.string().default(""),
+    minAlgorithm: z.string().default("ed25519"),
   }).strict());
 
 export interface InterlacePolicy {

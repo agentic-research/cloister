@@ -382,6 +382,51 @@ Per-recipe and per-upstream migrations (Phase 3 + Phase 4) are
 separate beads. The decade thread `interlace-substrate/adrs`
 tracks the unified arc.
 
+## Amendment 2026-12-23 — the policy's defaults are the schema's (cloister-ca2582)
+
+`InterlacePolicy`'s comments in both schemas said its lifetime "defaults to
+300 (5 min) per the spec", and neither schema declared it, so each reader
+filled the field a file leaves out with capnp's zero. A `[gateway]` that
+wrote no `[gateway.policy]` gave the gateway a policy of
+`maxCertLifetimeSeconds = 0` and `minAlgorithm = ""`. No Interlace spec
+states a default for the policy's fields.
+
+- **The schemas declare the defaults.** `manifest/cluster.capnp` and
+  `manifest/cloister.capnp` write `maxCertLifetimeSeconds @0 :UInt32 = 300`
+  and `minAlgorithm @2 :Text = "ed25519"`, so the generated schemas fill each
+  in (`.default(300)`, and `"default": 300` in the published cluster.toml
+  schema), and a default is declared once, as CLAUDE.md has it.
+  `requireInterlock` keeps capnp's default, `false`. In a Cap'n Proto message
+  a field is encoded against its default, so a message written under one
+  default reads differently under another. No message of these structs is
+  written: a declaration is TOML on the way in and JSON on the way out
+  (`gateway/gateway.json`), and each reader fills a field the file leaves out
+  from the generated schema. The Go types schema-bridge writes carry no
+  defaults (`pkg/cluster/cluster.go`, as for `dynamicTools`).
+- **The writer leaves out a default, and writes every other value.**
+  `clusterToToml` writes each field of `[gateway.metadata]`,
+  `[gateway.actor]` and `[gateway.policy]` whose value is not the one the
+  parser gives a field the file leaves out (`writtenFields`), replacing the
+  per-field rules Phase 4a describes (drop an empty string, a zero, and a
+  `false` beside no other policy field). A declared
+  `maxCertLifetimeSeconds = 0` is written, since leaving it out would read
+  back as 300, and a value that is its default is not, so the shipped
+  `cluster.toml` files no longer write `maxCertLifetimeSeconds = 300` or
+  `minAlgorithm = "ed25519"`, and `gateway/gateway.json` leaves them out by
+  the same rule (`minimalForm`).
+- **A `[gateway]` that declares nothing is one whose every value is its
+  default.** The fall-through Phase 4a describes takes the ART-default
+  identity, `metadata` and `actor`, when `[gateway]` declares nothing, and its
+  policy is now the schema's: `maxCertLifetimeSeconds = 300`,
+  `minAlgorithm = "ed25519"`, and `requireInterlock = false` where the
+  template wrote `true`. That template's identity publishes no Interlace
+  document (its fingerprint is empty), and nothing else reads the policy, so
+  the change is visible nowhere. "Declares nothing" is compared with the
+  parser's reading of a `[gateway]` the file leaves out, not with each type's
+  zero, so a file that writes a default declares what one that leaves it out
+  declares, as the writer, which leaves it out, needs. Any other value is the
+  operator's, verbatim, with nothing merged.
+
 ## Coordinated with
 
 - **ADR-0004** — capnp schema-evolution rules apply to

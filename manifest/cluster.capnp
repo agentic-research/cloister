@@ -1650,16 +1650,19 @@ struct Actor {
 }
 
 struct InterlacePolicy {
-  # Maximum lifetime (seconds) for ephemeral certs the actor will accept.
-  # Defaults to 300 (5 min) per the spec; lower values tighten the
-  # blast radius of cert compromise.
-  maxCertLifetimeSeconds @0 :UInt32;
+  # Maximum lifetime (seconds) for ephemeral certs the actor will accept:
+  # 300 (5 min) unless declared. No Interlace spec states a default, so this
+  # schema does, once: each reader fills a field a file leaves out from it
+  # (ADR-0031, amended 2026-12-23). Lower values tighten the blast radius of
+  # cert compromise.
+  maxCertLifetimeSeconds @0 :UInt32 = 300;
   # Whether peer interactions must carry interlock peer-refs
   # (Interlace §6.2). True ⇒ first-class bilateral chain; false ⇒
   # leases-only relationship.
   requireInterlock       @1 :Bool;
-  # Minimum signature algorithm the actor will accept on incoming certs.
-  minAlgorithm           @2 :Text;
+  # Minimum signature algorithm the actor will accept on incoming certs:
+  # ed25519 unless declared.
+  minAlgorithm           @2 :Text = "ed25519";
 }
 
 # ── GeneratedBackend: one [[generatedBackends]] row in cluster.lock.toml ───

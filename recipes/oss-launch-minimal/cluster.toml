@@ -125,11 +125,6 @@ algorithm = "ed25519"
 name = "cloister-oss-minimal"
 version = "0.1.0"
 
-[gateway.policy]
-maxCertLifetimeSeconds = 300
-minAlgorithm = "ed25519"
-requireInterlock = false
-
 [[connections]]
 appProtocol = "art.http"
 from = "cloister-router"

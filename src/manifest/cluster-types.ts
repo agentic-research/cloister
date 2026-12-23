@@ -1121,10 +1121,10 @@ export interface Actor {
  * (ADR-0007).
  */
 export interface InterlacePolicy {
-  /** Max ephemeral cert lifetime in seconds (defaults to 300). */
+  /** Max ephemeral cert lifetime in seconds: 300 unless declared, the schema's default. */
   maxCertLifetimeSeconds: number;
   /** Whether peer interactions must carry interlock peer-refs (§6.2). */
   requireInterlock:       boolean;
-  /** Minimum signature algorithm accepted on incoming certs. */
+  /** Minimum signature algorithm accepted on incoming certs: ed25519 unless declared. */
   minAlgorithm:           string;
 }
