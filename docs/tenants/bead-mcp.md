@@ -38,8 +38,15 @@ value as JSON. A call of a bead the store does not hold (`bead_update`,
 failure: its result names the repository and the id, with `isError` set, and
 nothing is written. `bead_search` finds its `query` as text in a title or a
 description, the case of ASCII letters aside, so `%` and `_` are themselves.
-`bead_list` returns at most 100 beads and `bead_search` at most 50, the most
-recently updated first.
+`bead_list` and `bead_search` return the beads a page at a time, newest
+first: by when each was created, and those created in one second by id. A
+`bead_list` page holds at most 100 and a `bead_search` page at most 50. A
+result that stops short carries `nextCursor`, the id of its last bead, and a
+call that passes it as `cursor` returns the beads after that one; a result
+with none is the last page, as MCP's list methods page. Neither key of the
+order changes once a bead is written, and the store deletes no bead, so
+following the cursors reads each bead once, whatever is written between pages.
+A cursor that names no bead the store holds is refused `-32602`.
 
 ## Required bindings
 

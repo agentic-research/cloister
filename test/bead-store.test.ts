@@ -7,9 +7,11 @@
 // JSON-RPC and MCP give them. A tool that runs answers MCP's CallToolResult,
 // and its own failure, a bead the store does not hold, is in it, with
 // `isError` set and nothing written. A bead it creates has an id of its own
-// making, a version 4 UUID. A store started on a table made before the table
-// gained `content_hash` adds the column, read from the table's columns as
-// SQLite lists them.
+// making, a version 4 UUID. bead_list and bead_search return a page at a
+// time, newest first by when each bead was created, and a result that stops
+// short gives the cursor the next page starts after. A store started on a
+// table made before the table gained `content_hash` adds the column, read
+// from the table's columns as SQLite lists them.
 
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
@@ -19,7 +21,9 @@ import { BeadStore, beadStoreStub } from "../src/beads.ts";
 import { servedToolSchemas } from "../src/tool-schemas/arguments.ts";
 import { asDigest } from "../src/storage/types.ts";
 import type { Bead, Env } from "../src/types.ts";
-import { UUID_V4, storeRequest, storeToolCall, storeToolValue, storedBead, storedBeads, type StoreToolResult } from "./helpers/bead-store.ts";
+import {
+  UUID_V4, storeRequest, storeToolCall, storeToolValue, storedBead, storedBeads, type BeadPage, type StoreToolResult,
+} from "./helpers/bead-store.ts";
 
 const gatewayEnv = env as unknown as Env;
 
@@ -105,6 +109,8 @@ describe("a bead tool's arguments", () => {
       ["bead_update", { repo: repoPath, id: 7 }, ["id"]],
       ["bead_search", { repo: repoPath }, ["query"]],
       ["bead_list", { repo: repoPath, state: "closed" }, ["state"]],
+      ["bead_list", { repo: repoPath, cursor: "" }, ["cursor"]],
+      ["bead_search", { repo: repoPath, query: "q", cursor: 5 }, ["cursor"]],
       ["bead_close", { repo: repoPath }, ["id"]],
       ["bead_comment", { repo: repoPath, id: "x" }, ["body"]],
       ["bead_list", null, ["arguments"]],
@@ -213,6 +219,101 @@ describe("bead_search", () => {
     expect(await titlesFound(repoPath, "dONE")).toEqual(["Done Right"]);
     expect(await titlesFound(repoPath, "CAF")).toEqual(["café"]);
     expect(await titlesFound(repoPath, "CAFÉ")).toEqual([]);
+  });
+});
+
+describe("bead_list and bead_search, a page at a time", () => {
+  /** A bead as the orchestrator writes one, created at `created_at`. */
+  function bead(repoPath: string, id: string, created_at: string, title = id): Bead {
+    return { id, title, description: "", state: "open", priority: 0, labels: [], created_at, updated_at: created_at, repo: repoPath };
+  }
+
+  /** The store holding each bead as written, its timestamps included (`writeBead`). */
+  async function holding(repoPath: string, beads: readonly Bead[]): Promise<void> {
+    const store = beadStoreStub(gatewayEnv, repoPath);
+    for (const each of beads) expect(await store.writeBead(each, asDigest("a".repeat(64)))).toEqual({ ok: true });
+  }
+
+  /** `count` beads with ids of no order, created four to a minute, the first earliest. */
+  function created(repoPath: string, count: number, title?: (i: number) => string): Bead[] {
+    return Array.from({ length: count }, (_, i) => {
+      const id = crypto.randomUUID();
+      return bead(repoPath, id, `2020-09-13 12:${String(Math.floor(i / 4)).padStart(2, "0")}:00`, title?.(i) ?? id);
+    });
+  }
+
+  /** The ids of `beads` newest first: the latest `created_at` first, and in one second the greatest id. */
+  function newestFirst(beads: readonly Bead[]): string[] {
+    const after = (x: Bead, y: Bead): boolean => x.created_at === y.created_at ? x.id > y.id : x.created_at > y.created_at;
+    return [...beads].sort((x, y) => (after(x, y) ? -1 : 1)).map((each) => each.id);
+  }
+
+  /** Each page `tool` returns for `args`, following each result's cursor. */
+  async function pages(repoPath: string, tool: "bead_list" | "bead_search", args: Record<string, unknown>): Promise<BeadPage[]> {
+    const read: BeadPage[] = [];
+    let cursor: string | undefined;
+    do {
+      read.push(await storeToolValue<BeadPage>(gatewayEnv, repoPath, tool, { repo: repoPath, ...args, ...(cursor === undefined ? {} : { cursor }) }));
+      cursor = read.at(-1)!.nextCursor;
+    } while (cursor !== undefined && read.length < 10);
+    return read;
+  }
+
+  it("hold every bead once, newest first, and a result that stops short gives the cursor the next page starts after", async () => {
+    const repoPath = repo();
+    const written = created(repoPath, 100);
+    await holding(repoPath, written);
+    // One page holds a hundred, so its result gives no cursor.
+    const whole = await pages(repoPath, "bead_list", {});
+    expect(whole.map((page) => page.beads.length)).toEqual([100]);
+    expect(whole[0]!.nextCursor).toBeUndefined();
+    expect(whole[0]!.beads.map((each) => each.id)).toEqual(newestFirst(written));
+
+    const oldest = bead(repoPath, crypto.randomUUID(), "2020-09-13 11:59:59");
+    await holding(repoPath, [oldest]);
+    const read = await pages(repoPath, "bead_list", {});
+    expect(read.map((page) => page.beads.length)).toEqual([100, 1]);
+    expect(read[0]!.nextCursor).toBe(read[0]!.beads[99]!.id);
+    expect(read[1]!.nextCursor).toBeUndefined();
+    expect(read.flatMap((page) => page.beads.map((each) => each.id))).toEqual(newestFirst([...written, oldest]));
+  });
+
+  it("keep a bead written between two pages on the page it was on", async () => {
+    const repoPath = repo();
+    const written = created(repoPath, 101);
+    await holding(repoPath, written);
+    const order = newestFirst(written);
+    const first = await storeToolValue<BeadPage>(gatewayEnv, repoPath, "bead_list", { repo: repoPath });
+    expect(first.beads.map((each) => each.id)).toEqual(order.slice(0, 100));
+    // Written now, each is the newest by updated_at: one on the page read, one on the next.
+    for (const id of [order[0]!, order[100]!]) {
+      expect(await storeToolValue(gatewayEnv, repoPath, "bead_update", { repo: repoPath, id, title: "written between pages" }))
+        .toEqual({ updated: true });
+    }
+    const second = await storeToolValue<BeadPage>(gatewayEnv, repoPath, "bead_list", { repo: repoPath, cursor: first.nextCursor });
+    expect(second.beads.map((each) => [each.id, each.title])).toEqual([[order[100]!, "written between pages"]]);
+    expect(second.nextCursor).toBeUndefined();
+  });
+
+  it("page bead_search's matches by the same order, fifty to a page", async () => {
+    const repoPath = repo();
+    const matching = created(repoPath, 51, (i) => `needle ${i}`);
+    const others = created(repoPath, 3, (i) => `hay ${i}`);
+    await holding(repoPath, [...matching, ...others]);
+    const read = await pages(repoPath, "bead_search", { query: "needle" });
+    expect(read.map((page) => page.beads.length)).toEqual([50, 1]);
+    expect(read.flatMap((page) => page.beads.map((each) => each.id))).toEqual(newestFirst(matching));
+  });
+
+  it("refuse a cursor that names no bead the store holds, as an argument the tool does not take", async () => {
+    const repoPath = repo();
+    await holding(repoPath, [bead(repoPath, "held", "2020-09-13 12:00:00")]);
+    for (const [tool, args] of [["bead_list", {}], ["bead_search", { query: "held" }]] as const) {
+      const answer = await storeToolCall(gatewayEnv, repoPath, tool, { repo: repoPath, ...args, cursor: "absent" });
+      expect(answer.error, tool).toEqual({ code: INVALID_PARAMS, message: `${tool}: invalid arguments: cursor: ${repoPath} holds no bead absent` });
+    }
+    // One that names a bead the store holds is that bead's place in the order.
+    expect(await storeToolValue(gatewayEnv, repoPath, "bead_list", { repo: repoPath, cursor: "held" })).toEqual({ beads: [] });
   });
 });
 

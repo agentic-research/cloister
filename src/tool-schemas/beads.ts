@@ -86,14 +86,22 @@ export const beadUpdate = toolArgs({
   notes:       z.string().optional(),
 });
 
+// Where a page of beads starts: the `nextCursor` a result gave, the id of the
+// last bead it returned. The store reads the beads after that one (./beads.ts,
+// `BeadStore.page`), as MCP's list methods read a `cursor`.
+const cursor = z.string().min(1)
+  .describe("The nextCursor a previous call's result gave: the call returns the beads after it.");
+
 export const beadSearch = toolArgs({
   repo,
-  query: z.string(),
+  query:  z.string(),
+  cursor: cursor.optional(),
 });
 
 export const beadList = toolArgs({
   repo,
-  state: state.optional(),
+  state:  state.optional(),
+  cursor: cursor.optional(),
 });
 
 export const beadClose = toolArgs({

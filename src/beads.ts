@@ -71,6 +71,12 @@ function checkAndConsumeFault(key: FaultKey): boolean {
   return false;
 }
 
+/** The most beads one `bead_list` result holds; a client reads the rest a page at a time (`BeadStore.page`). */
+const LIST_PAGE = 100;
+
+/** The most beads one `bead_search` result holds. */
+const SEARCH_PAGE = 50;
+
 // BeadStore is BUNDLE-LAYER per ADR-0011's three-criterion test (per-repo,
 // idFromName(repo) — many instances per cluster, not singleton). It holds
 // only work-item state — beads + comments. Trust state (peer_attestations,
@@ -302,19 +308,66 @@ export class BeadStore extends DurableObject<Env> {
    * `LIKE`).
    */
   private search(a: ArgsOf<"bead_search">): CallToolResult {
-    const rows = this.query(
-      `SELECT * FROM beads WHERE instr(lower(title), lower(?)) > 0 OR instr(lower(description), lower(?)) > 0
-       ORDER BY updated_at DESC LIMIT 50`,
-      a.query, a.query,
-    );
-    return valueResult({ beads: cursorToBeads(rows) });
+    return this.page("bead_search", a, SEARCH_PAGE,
+      ["(instr(lower(title), lower(?)) > 0 OR instr(lower(description), lower(?)) > 0)"], [a.query, a.query]);
   }
 
   private list(a: ArgsOf<"bead_list">): CallToolResult {
-    const rows = a.state !== undefined
-      ? this.query(`SELECT * FROM beads WHERE state = ? ORDER BY updated_at DESC LIMIT 100`, a.state)
-      : this.query(`SELECT * FROM beads ORDER BY updated_at DESC LIMIT 100`);
-    return valueResult({ beads: cursorToBeads(rows) });
+    return a.state === undefined
+      ? this.page("bead_list", a, LIST_PAGE, [], [])
+      : this.page("bead_list", a, LIST_PAGE, ["state = ?"], [a.state]);
+  }
+
+  /**
+   * A page of the beads the conditions hold, newest first: by when each was
+   * created, the latest first, and those created in one second by id, the
+   * greatest first. Neither changes once a bead is written, and the store
+   * deletes no bead, so each bead has one place in this order for good: the
+   * pages a client reads by following each result's `nextCursor` hold every
+   * bead the conditions held when it read the first, each once, whatever is
+   * written in between. (`updated_at`, which these tools ordered by before,
+   * changes when a bead is written, so a bead written between two pages moved
+   * past the cursor and was on neither.) A cursor is the id of the last bead
+   * a page returned, and the next page starts after that bead. A page holds
+   * at most `size` beads, and its result carries `nextCursor` only when more
+   * remain: the store reads one row past the page to know.
+   */
+  private page(
+    tool: "bead_list" | "bead_search",
+    a: { repo: string; cursor?: string | undefined },
+    size: number,
+    conditions: readonly string[],
+    values: readonly SqlStorageValue[],
+  ): CallToolResult {
+    const where = [...conditions];
+    const bound = [...values];
+    if (a.cursor !== undefined) {
+      const after = this.placeOf(tool, a.repo, a.cursor);
+      where.push("(created_at, id) < (?, ?)");
+      bound.push(after.created_at, after.id);
+    }
+    const beads = cursorToBeads(this.query(
+      `SELECT * FROM beads${where.length === 0 ? "" : ` WHERE ${where.join(" AND ")}`}
+       ORDER BY created_at DESC, id DESC LIMIT ?`,
+      ...bound, size + 1,
+    ));
+    if (beads.length <= size) return valueResult({ beads });
+    const kept = beads.slice(0, size);
+    return valueResult({ beads: kept, nextCursor: kept[size - 1]!.id });
+  }
+
+  /**
+   * The place in the order of the bead a cursor names. A cursor that names no
+   * bead the store holds is none a page returned, so it is refused with
+   * `-32602`, as `toolArguments` refuses an argument the tool's schema does
+   * not take.
+   */
+  private placeOf(tool: string, repo: string, cursor: string): { created_at: string; id: string } {
+    const [row] = this.query(`SELECT created_at, id FROM beads WHERE id = ?`, cursor).toArray();
+    if (row === undefined) {
+      throw new JsonRpcInvocationError(INVALID_PARAMS, `${tool}: invalid arguments: cursor: ${repo} holds no bead ${cursor}`);
+    }
+    return { created_at: String(row["created_at"]), id: String(row["id"]) };
   }
 
   private close(a: ArgsOf<"bead_close">): CallToolResult {

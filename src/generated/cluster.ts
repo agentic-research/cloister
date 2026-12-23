@@ -593,12 +593,12 @@ export const cluster: Cluster = {
                     },
                     {
                       "name": "bead_search",
-                      "description": "Full-text search beads by title/description.",
+                      "description": "Find the beads whose title or description holds the query as text, newest first. A result that stops short gives nextCursor, which a call passes as cursor to read the next page.",
                       "inputSchemaJson": ""
                     },
                     {
                       "name": "bead_list",
-                      "description": "List beads, optionally filtered by state.",
+                      "description": "List beads, newest first, optionally filtered by state. A result that stops short gives nextCursor, which a call passes as cursor to read the next page.",
                       "inputSchemaJson": ""
                     },
                     {
