@@ -2,12 +2,11 @@
 // Unit tests for `VaultDoCredentialStore` — the production
 // CredentialStore impl that delegates to `env.VAULT_STORE.proxyRequest`.
 //
-// Per cloister-e26ea8 (D1 of the DO saga). The CredentialStore seam
-// in `vault-proxy-credential-store.ts:48` ships two impls:
-//
-//   - `InMemoryCredentialStore` — dev/test backing, plaintext credentials in a Map.
-//   - `VaultDoCredentialStore` — production backing, delegates the entire
-//     Request to vault DO so plaintext bytes never cross the trust boundary.
+// Per cloister-e26ea8 (D1 of the DO saga). `VaultDoCredentialStore` is the
+// workerd driver's `CredentialStore` (vault-proxy-credential-store.ts): it
+// delegates the entire Request to vault DO, so plaintext bytes never cross
+// the trust boundary. The port has no method that returns a credential
+// (ADR-0082, amended 2026-12-23).
 //
 // These tests pin the wiring of the production impl: that it calls
 // `idFromName(bundleIdName)` faithfully, threads args + body, returns what
@@ -30,6 +29,7 @@ const TEST_DECLARED: DeclaredService = {
   injection: { kind: "authorizationBearer" },
   upstreamBaseUrl: "https://api.openai.example",
   upstreamPath: "/v1/chat/completions",
+  rateLimitPerMinute: 60,
 };
 
 // ── Test doubles for the vault DO namespace + stub ──────────────────────
@@ -81,15 +81,6 @@ function fakeNamespace(behavior: FakeStubBehavior): {
 function envWith(ns: DurableObjectNamespace | undefined): Env {
   return { VAULT_STORE: ns } as unknown as Env;
 }
-
-describe("VaultDoCredentialStore.resolve", () => {
-  it("always returns null — vault DO never returns plaintext bytes (use forward instead)", async () => {
-    const { ns } = fakeNamespace({});
-    const store = new VaultDoCredentialStore({ env: envWith(ns), bundleIdName: "router" });
-    const result = await store.resolve(TEST_PEER_FP, TEST_SERVICE);
-    expect(result).toBeNull();
-  });
-});
 
 describe("VaultDoCredentialStore.forward — delegation", () => {
   it("calls idFromName(bundleIdName) and delegates proxyRequest with all args", async () => {

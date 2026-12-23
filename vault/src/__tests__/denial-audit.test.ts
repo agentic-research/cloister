@@ -81,8 +81,11 @@ describe("buildDenialAuditEntry", () => {
     const events: Array<Parameters<typeof buildDenialAuditEntry>[0]["event"]> = [
       "rate_limited",
       "rate_limited_burst",
+      "service_rate_limited",
       "credential_missing",
       "credential_denied",
+      "credential_upstream_mismatch",
+      "request_refused",
       "lease_failed",
       "service_undeclared",
       "manifest_deny",

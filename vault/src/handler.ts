@@ -16,6 +16,7 @@
 export type VaultDenialEvent =
   | "rate_limited"          // sustained token-bucket exhausted
   | "rate_limited_burst"    // concurrent in-flight cap exceeded
+  | "service_rate_limited"  // the service's declared rate, for this caller, exhausted (wire 429, ADR-0082)
   | "credential_missing"    // no row + no row→ACL leakage (both branches collapse to 404)
   | "credential_denied"     // row exists, callerSub not in allowedSubs (wire-collapsed to 404)
   | "credential_upstream_mismatch" // the declared upstream is not the one the credential was stored for (wire 404, ADR-0082 §2)

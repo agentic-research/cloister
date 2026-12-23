@@ -18,6 +18,10 @@ stub at `src/routes/vault-proxy.ts` exists so imports link and tests
 fail with `not-implemented` rather than module-not-found. Stub deletes
 itself piece-by-piece as phases close.
 
+Since ADR-0082's amendment of 2026-12-23 each phase is held where a call
+runs, through the vault's Durable Object, and that amendment's "What holds
+it" names the tests that hold each.
+
 ## Dependency rail (recap from ADR-0024)
 
 - Spec graph: leaves only. leyline-schema-spec/credential-isolation/v1

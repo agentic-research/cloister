@@ -142,6 +142,7 @@ async function runThroughVault(v: InjectionVector, index: number): Promise<Echoe
     injection: declaredInjection(v),
     upstreamBaseUrl: v.inputs.upstream_base,
     upstreamPath: parsed!.upstreamPath,
+    rateLimitPerMinute: 0,
   }));
   expect(res.status, `vector ${v.name}: the vault forwarded the call`).toBe(200);
   return (await res.json()) as Echoed;

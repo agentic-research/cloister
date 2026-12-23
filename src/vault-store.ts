@@ -149,7 +149,15 @@ import {
 } from "../vault/src/crypto.ts";
 import { buildKekSource, HELPER_SCHEMES, type KekSource, type KekSourceEnv } from "../vault/src/kek-source.ts";
 import { buildKekScopeSource } from "../vault/src/kek-scope.ts";
-import { RATE_LIMITS, refillBucket, tryConsume } from "../vault/src/rate-bucket.ts";
+import {
+  declaredRate,
+  RATE_LIMITS,
+  refillBucket,
+  SUBJECT_BUDGET,
+  tryConsume,
+  type BucketLimits,
+  type BucketState,
+} from "../vault/src/rate-bucket.ts";
 import {
   errorResponse,
   requestUpstream,
@@ -243,6 +251,19 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
       )
     `);
 
+    // Each service's declared rate, kept for each caller of it
+    // (`rateLimitPerMinute`, ADR-0082, amended 2026-12-23): a bucket per
+    // (subject, service), beside the subject's own budget above.
+    ctx.storage.sql.exec(`
+      CREATE TABLE IF NOT EXISTS service_rate_buckets (
+        subject_fp     TEXT    NOT NULL,
+        service        TEXT    NOT NULL,
+        tokens         REAL    NOT NULL,
+        last_refill_ms INTEGER NOT NULL,
+        PRIMARY KEY (subject_fp, service)
+      )
+    `);
+
     // Vault-state table: scalar key/value pairs that need to survive
     // DO eviction. Currently used to pin VAULT_KEK_SOURCE spec on
     // first resolve so a config-write attacker can't swap the spec
@@ -333,8 +354,8 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
     const prev = rows.length === 0
       ? null
       : { tokens: rows[0]!.tokens, lastRefillMs: rows[0]!.last_refill_ms };
-    const refilled = refillBucket(prev, now);
-    const result = tryConsume(refilled, cost);
+    const refilled = refillBucket(prev, now, SUBJECT_BUDGET);
+    const result = tryConsume(refilled, cost, SUBJECT_BUDGET);
 
     // Persist updated bucket state regardless of accept/reject so the
     // refill timestamp advances (attacker can't "freeze time" by hammering
@@ -362,6 +383,45 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
       return { ok: false, retryAfterSec: result.retryAfterSec };
     }
     return { ok: true };
+  }
+
+  /**
+   * The service's declared rate, for this caller of it: one call from the
+   * bucket kept for (subject, service), refilled at the declared rate
+   * (`declaredRate`). A service that declares 0 keeps no bucket. The bucket
+   * is persisted on accept and on refusal alike, as the subject's budget is,
+   * and the SELECT and the upsert run in one RPC handler, which workerd runs
+   * to its first await before another starts.
+   *
+   * A bucket written under a rate since lowered holds no more than the new
+   * capacity once refilled; one written under a rate since raised refills
+   * toward the new one. Neither is reset by the change.
+   */
+  #consumeServiceRate(
+    subjectFp: string,
+    service: string,
+    perMinute: number,
+  ): { ok: true } | { ok: false; retryAfterSec: number } {
+    const limits: BucketLimits | null = declaredRate(perMinute);
+    if (limits === null) return { ok: true };
+    const now = Date.now();
+    const rows = this.ctx.storage.sql.exec(
+      "SELECT tokens, last_refill_ms FROM service_rate_buckets WHERE subject_fp = ? AND service = ?",
+      subjectFp,
+      service,
+    ).toArray() as unknown as Array<{ tokens: number; last_refill_ms: number }>;
+    const prev: BucketState | null = rows.length === 0
+      ? null
+      : { tokens: rows[0]!.tokens, lastRefillMs: rows[0]!.last_refill_ms };
+    const result = tryConsume(refillBucket(prev, now, limits), 1, limits);
+    this.ctx.storage.sql.exec(
+      "INSERT INTO service_rate_buckets (subject_fp, service, tokens, last_refill_ms) VALUES (?, ?, ?, ?) ON CONFLICT(subject_fp, service) DO UPDATE SET tokens = excluded.tokens, last_refill_ms = excluded.last_refill_ms",
+      subjectFp,
+      service,
+      result.next.tokens,
+      result.next.lastRefillMs,
+    );
+    return result.ok ? { ok: true } : { ok: false, retryAfterSec: result.retryAfterSec };
   }
 
   /**
@@ -572,6 +632,29 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
           429,
           JSON.stringify(buildErrorResponse("rate_limited", callerSub, service, null)),
           { "retry-after": String(budget.retryAfterSec) },
+        ),
+      };
+    }
+
+    // The service's declared rate, for this caller (ADR-0082, amended
+    // 2026-12-23). It runs after the subject's own budget, so a call it
+    // refuses has spent that budget's cost too, as a call the upstream
+    // answers has.
+    const rate = this.#consumeServiceRate(subjectFp, service, declared.rateLimitPerMinute);
+    if (!rate.ok) {
+      console.log(JSON.stringify(buildDenialAuditEntry({
+        event: "service_rate_limited",
+        subjectFp,
+        callerSub,
+        service,
+        retryAfterSec: rate.retryAfterSec,
+      })));
+      return {
+        kind:     "refused",
+        response: errorResponse(
+          429,
+          JSON.stringify(buildErrorResponse("rate_limited", callerSub, service, null)),
+          { "retry-after": String(rate.retryAfterSec) },
         ),
       };
     }

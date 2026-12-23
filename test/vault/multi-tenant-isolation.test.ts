@@ -35,6 +35,7 @@ const ANY_DECLARED: DeclaredService = {
   injection: { kind: "authorizationBearer" },
   upstreamBaseUrl: "https://api.example/",
   upstreamPath: "",
+  rateLimitPerMinute: 0,
 };
 
 // Two subject fingerprints — what `VerifiedLease.peerFp` looks like

@@ -42,6 +42,7 @@ const ANY_DECLARED: DeclaredService = {
   injection: { kind: "authorizationBearer" },
   upstreamBaseUrl: "https://api.example/",
   upstreamPath: "",
+  rateLimitPerMinute: 0,
 };
 
 // A stable fixture cert fingerprint — what `VerifiedLease.peerFp`
@@ -272,7 +273,7 @@ describe("CredentialVault DO — a refused injection", () => {
         "based-svc",
         "bundle:based:caller",
         new Request("https://anything.invalid/", { method: "GET" }),
-        { injection: { kind: "authorizationBearer" }, upstreamBaseUrl: "https://api.test.example/v1", upstreamPath },
+        { injection: { kind: "authorizationBearer" }, upstreamBaseUrl: "https://api.test.example/v1", upstreamPath, rateLimitPerMinute: 0 },
       ));
       // `refusal` reads only a call that sent nothing: a request made would
       // be answered, since the tests' network answers every host
@@ -295,9 +296,10 @@ describe("CredentialVault DO — a stored secret it would refuse to store", () =
   // here as the vault seals one, with the key it derives.
   type Proxying = { proxyRequest: ReturnType<typeof vaultStub>["proxyRequest"] };
   const ANSWERED: DeclaredService = {
-    injection:       { kind: "headerNamed", name: "x-api-key" },
-    upstreamBaseUrl: "https://answer.test",
-    upstreamPath:    "/status/200",
+    injection:          { kind: "headerNamed", name: "x-api-key" },
+    upstreamBaseUrl:    "https://answer.test",
+    upstreamPath:       "/status/200",
+    rateLimitPerMinute: 0,
   };
 
   /**
@@ -591,6 +593,125 @@ describe("CredentialVault DO — F1 rate budget (refusals, not throws)", () => {
       const result = await v.getCredentialMetadata(fp, "no-such-service");
       expect(result).toBeNull();
     }
+  });
+});
+
+// ── a service's declared rate (ADR-0082, amended 2026-12-23) ────────────
+
+describe("CredentialVault DO — a service's declared rate, for each caller", () => {
+  // `rateLimitPerMinute` is the calls a minute the vault admits from one
+  // caller of a service: that many in a burst, refilled at the rate
+  // (`declaredRate`, vault/src/rate-bucket.ts), in a bucket the vault keeps
+  // in SQL for each (subject, service). Each call is answered by the tests'
+  // answer host (vitest.config.ts), so a call the rate admits reaches the
+  // upstream, and each is read in the vault's own context, where the bodies
+  // it wrote may be read.
+  type Proxying = { proxyRequest: ReturnType<typeof vaultStub>["proxyRequest"] };
+  type Call = { subject: string; service: string; perMinute: number };
+  type Read = { kind: VaultOutcome["kind"]; status?: number; retryAfter?: string | null; body?: string };
+
+  const declaredAt = (rateLimitPerMinute: number): DeclaredService => ({
+    injection:       { kind: "headerNamed", name: "x-api-key" },
+    upstreamBaseUrl: "https://answer.test",
+    upstreamPath:    "/status/200",
+    rateLimitPerMinute,
+  });
+
+  /** Store a credential for each (subject, service) the calls name, then make them in order. */
+  async function made(name: string, sequence: Call[], before?: (sql: SqlStorage) => void): Promise<{
+    reads: Read[]; printed: string[];
+  }> {
+    const stub = env.VAULT_STORE!.get(env.VAULT_STORE!.idFromName(name));
+    const stored = new Set<string>();
+    for (const { subject, service } of sequence) {
+      if (stored.has(`${subject}/${service}`)) continue;
+      stored.add(`${subject}/${service}`);
+      await stub.putCredential(subject, service, {
+        upstream: "https://answer.test", credential: "rate-key", allowedSubs: ["*"],
+      });
+    }
+    const printed: string[] = [];
+    vi.spyOn(console, "log").mockImplementation((line: unknown) => { printed.push(String(line)); });
+    try {
+      const reads = await runInDurableObject(stub, async (inst, state): Promise<Read[]> => {
+        before?.(state.storage.sql);
+        const out: Read[] = [];
+        for (const { subject, service, perMinute } of sequence) {
+          const outcome = await (inst as unknown as Proxying).proxyRequest(
+            subject, service, "anybody", new Request("https://gateway.test/", { method: "GET" }), declaredAt(perMinute),
+          );
+          if (outcome.kind !== "refused" && outcome.kind !== "answered") {
+            out.push({ kind: outcome.kind });
+            continue;
+          }
+          out.push({
+            kind:       outcome.kind,
+            status:     outcome.response.status,
+            retryAfter: outcome.response.headers.get("retry-after"),
+            body:       await outcome.response.text(),
+          });
+        }
+        return out;
+      });
+      return { reads, printed };
+    } finally {
+      vi.restoreAllMocks();
+    }
+  }
+
+  const answered = { kind: "answered", status: 200 };
+
+  it("admits the rate in a burst, then refuses with a 429 and the seconds until a call comes back", async () => {
+    const call = { subject: SUBJECT_FP_A, service: "rate-svc", perMinute: 3 };
+    const { reads, printed } = await made("declared-rate-burst", [call, call, call, call]);
+    expect(reads.slice(0, 3)).toMatchObject([answered, answered, answered]);
+    // A call comes back each 20 s at 3 a minute.
+    expect(reads[3]).toEqual({
+      kind: "refused", status: 429, retryAfter: "20",
+      body: JSON.stringify({ error: "rate_limited", service: "rate-svc" }),
+    });
+    const denials = printed
+      .map((line) => JSON.parse(line) as { event?: string; service?: string; retryAfterSec?: number })
+      .filter((entry) => entry.event === "service_rate_limited");
+    expect(denials).toMatchObject([{ service: "rate-svc", retryAfterSec: 20 }]);
+  });
+
+  it("keeps a bucket for each caller of a service, and for each service a caller calls", async () => {
+    const { reads } = await made("declared-rate-each", [
+      { subject: SUBJECT_FP_A, service: "rate-one", perMinute: 1 },
+      { subject: SUBJECT_FP_A, service: "rate-one", perMinute: 1 },
+      { subject: SUBJECT_FP_B, service: "rate-one", perMinute: 1 },
+      { subject: SUBJECT_FP_A, service: "rate-two", perMinute: 1 },
+    ]);
+    expect(reads.map((r) => r.status)).toEqual([200, 429, 200, 200]);
+  });
+
+  it("admits every call to a service that declares 0, and keeps no bucket for it", async () => {
+    const call = { subject: SUBJECT_FP_A, service: "rate-free", perMinute: 0 };
+    let rows = -1;
+    const stub = env.VAULT_STORE!.get(env.VAULT_STORE!.idFromName("declared-rate-free"));
+    const { reads } = await made("declared-rate-free", Array.from({ length: 12 }, () => call));
+    expect(reads.map((r) => r.status)).toEqual(Array.from({ length: 12 }, () => 200));
+    await runInDurableObject(stub, async (_inst, state) => {
+      rows = state.storage.sql.exec("SELECT COUNT(*) AS n FROM service_rate_buckets").one()["n"] as number;
+    });
+    expect(rows).toBe(0);
+  });
+
+  it("reads the bucket from its table, so a caller the table holds empty is refused", async () => {
+    // Empty, and last refilled at a time no clock reaches, so it is empty
+    // whenever the call comes (as the subject budget's test seeds its own).
+    const { reads } = await made(
+      "declared-rate-table",
+      [{ subject: SUBJECT_FP_A, service: "rate-held", perMinute: 600 }],
+      (sql) => {
+        sql.exec(
+          "INSERT INTO service_rate_buckets (subject_fp, service, tokens, last_refill_ms) VALUES (?, ?, ?, ?)",
+          SUBJECT_FP_A, "rate-held", 0, Number.MAX_SAFE_INTEGER,
+        );
+      },
+    );
+    expect(reads).toMatchObject([{ kind: "refused", status: 429, retryAfter: "1" }]);
   });
 });
 

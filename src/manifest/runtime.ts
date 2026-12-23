@@ -149,16 +149,19 @@ function toEdgeRoute(route: Route, manifest: Gateway): EdgeRoute {
     // imported from `./vault-proxy-services.ts` (the pure module that
     // `checkGateway` also runs, so a list it refuses never gets here).
     //
-    // Credential store stays defaulted to in-memory (production wires
-    // a vault-DO-backed impl via the composition root; separate bead).
+    // The credential store is the vault's Durable Object, which the route
+    // reaches through env.VAULT_STORE (`selectCredentialStore`): every call
+    // that needs a credential goes to it, and with no vault bound it is
+    // refused 503 (ADR-0082, amended 2026-12-23).
     //
-    // Status-code map (handler.ts behavior, pinned by vault-proxy.test.ts):
+    // Status-code map (pinned by vault-proxy-rejection-invariant.test.ts,
+    // through the route and the vault):
     //   - unauthenticated (lease verifier fails / no INTERLACE_ROOT_PUBKEY)
     //     → 401 with constant-shape body
-    //   - service not declared → 404 with constant-shape body
-    //   - peerFp ∉ allowedSubs → 403 with constant-shape body
-    //   - credential not stored → 404 with constant-shape body
-    // All four rejections share the body bytes so a probing client
+    //   - service not declared, peerFp ∉ allowedSubs, credential not
+    //     stored, or stored for another upstream → 404 with constant-shape body
+    //   - the service's declared rate spent → 429 with constant-shape body
+    // Every rejection shares the body bytes so a probing client
     // cannot distinguish failure classes — preserves the §9.4.b
     // enumeration-oracle invariant from cloister-aa9376.
     // Production composition wires console-shaped receipts + metrics

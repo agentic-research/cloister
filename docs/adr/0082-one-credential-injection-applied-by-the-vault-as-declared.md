@@ -31,7 +31,9 @@ writes an upstream's URL. Amended 2026-12-21, below: a request to an
 upstream follows no redirect, and one function says which headers it
 carries. Amended again 2026-12-21, below: the upstream's answer returns as
 it was written, and what the vault refused is told apart from what the
-upstream answered.
+upstream answered. Amended 2026-12-23, below: the vault's Durable Object is
+the one path a call that needs a credential takes, and it applies each
+service's declared rate.
 
 ## Amendment 2026-12-20 — what an upstream base is, is one rule, and one function writes an upstream's URL
 
@@ -367,7 +369,94 @@ caller's to read.
 - **The route's in-memory path** (`vaultProxyHandler`), which only a test
   that hands the route its own store reaches, still makes its own request and
   writes its own response. It goes next, so that the vault's Durable Object
-  is the one path.
+  is the one path. Closed by the amendment below.
+
+## Amendment 2026-12-23 — the vault's Durable Object is the one path, and it applies each service's declared rate
+
+**The route kept a second path, which only tests reached, and a service's
+declared rate was applied on that path alone.**
+
+- **The second path.** When the route was handed a credential store whose
+  `resolve` returned the secret (`InMemoryCredentialStore`, which only tests
+  made), it ran `vaultProxyHandler`, which made its own request and wrote its
+  own response. The store the gateway runs, the vault's Durable Object,
+  returned nothing from `resolve` and took every call through `forward`. So
+  the tests of the second path held code no deployment runs, and the port
+  kept a method that returns a credential.
+- **The declared rate.** A service's `rateLimitPerMinute` was applied by the
+  second path alone (`consumeRateBudget`), counted in a map inside the
+  isolate, in a fixed window of a minute. A call through the vault's Durable
+  Object was held to the caller's own budget, the same for every service,
+  and to no service's rate. credential-isolation/v1 answers a 429 when the
+  budget for a peer and a service is spent (`error-responses.md`).
+- **A path that names no service.** The route answered it with the second
+  path's 404 and wrote no denial entry, where every other refusal writes one.
+
+### Decision
+
+- **One method.** `CredentialStore`
+  (`src/routes/vault-proxy-credential-store.ts`) has one method, `forward`,
+  which hands the vault the call and what the declaration says of its
+  service. No method returns a credential. `vaultProxyHandler`,
+  `InMemoryCredentialStore`, `consumeRateBudget` and what only they used are
+  deleted, and §4's in-memory path with them. A call that needs a credential
+  goes to the vault's Durable Object, and with none bound it is refused 503
+  in Shape U, as before.
+- **The declared rate, in the vault.** The route hands the vault the
+  service's `rateLimitPerMinute` with the rest of the declaration
+  (`DeclaredService`, `vault/src/inject.ts`). The Durable Object holds each
+  caller of each service to it as a token bucket (`declaredRate`,
+  `vault/src/rate-bucket.ts`): a burst of the rate, refilled at the rate a
+  minute, kept in its storage (`service_rate_buckets`, keyed by the caller's
+  fingerprint and the service), so neither another isolate nor an eviction
+  resets it. It is spent after the caller's own budget and before the
+  credential is looked up, so a call for which the vault holds no credential
+  spends it too, and a 429 says nothing of what is stored. A rate of 0 keeps
+  no bucket.
+- **Its refusal.** A call over the rate is the vault's 429. The route writes
+  it in Shape R with its `Retry-After`, the seconds until a call is admitted
+  again, and records no receipt for it (`receipt-commitment.md`, "Emission
+  ordering"). The vault logs it as `service_rate_limited`.
+- **The route's 404.** A path that names no service is refused as a service
+  that is not declared is, and its denial entry, `service_undeclared`, says
+  the path names none.
+
+### What holds it
+
+- `test/vault-store.test.ts` ("CredentialVault DO — a service's declared
+  rate, for each caller") calls the Durable Object: a burst of the rate, then
+  a 429 with the seconds until a call comes back; a bucket for each caller
+  and for each service; none kept at 0; and the bucket read from its table.
+  `vault/src/__tests__/rate-bucket.test.ts` holds `declaredRate`.
+- `test/routes/vault-proxy-route.test.ts` ("the service's declared rate,
+  applied by the vault") calls through the route and the Durable Object: the
+  declared calls, then Shape R with a `Retry-After`, and a receipt for each
+  call that was made and for no other.
+- What the deleted tests held of the second path is held where a call runs:
+  - the lease by `test/routes/vault-proxy-lease-gate.test.ts` and the lease
+    middleware's own tests, and each refusal's bytes by
+    `test/routes/vault-proxy-rejection-invariant.test.ts`, which asks the
+    route and the vault: the five 404s are one response, and the 401, the
+    404 and the 429 carry one body;
+  - the injection by LLO's vectors through the Durable Object
+    (`test/routes/credential-isolation-conformance.test.ts`);
+  - what returns by `test/routes/vault-upstream-answer.test.ts`, which holds
+    the credential out of the answer, the receipt and the metric, and the
+    caller's body and query out of both, and by `test/routes/vault-proxy.test.ts`
+    ("proxiedResponse");
+  - a streamed answer by the same file: the test upstream sends an event and
+    holds the rest until the test asks for it, so the caller reads the first
+    event before the upstream has finished;
+  - the rate by the two tests above.
+
+### What is still open
+
+- **A caller that goes away.** One deleted test held that a caller who goes
+  away stops the request to the upstream. It held the second path, which made
+  the request in the route. The request the route hands the vault's Durable
+  Object carries no signal, and the compatibility flags that would carry one
+  across the call (`enable_abortsignal_rpc`, `enable_request_signal`) are not
+  set, so the vault's request runs to its end. That is next.
 
 ## Context
 

@@ -4,8 +4,7 @@
 //
 // Each path the route takes to an upstream makes its request with the global
 // fetch, which reaches the test worker's outbound network (vitest.config.ts):
-// the vault's Durable Object, the audit passthrough, and the in-memory path a
-// test takes when it hands the route a credential store. A request to
+// the vault's Durable Object and the audit passthrough. A request to
 // `redirect.test` is answered with a 307 to a host the network echoes, so a
 // path that followed it would answer 200 with the echo of a second request,
 // credential included. Each path must return the 307 instead.
@@ -16,7 +15,6 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { VaultProxyRoute, type LeaseVerifier } from "../../src/routes/vault-proxy-route.ts";
-import { InMemoryCredentialStore } from "../../src/routes/vault-proxy-credential-store.ts";
 import type { InjectionStrategy, VaultProxyService } from "../../src/routes/vault-proxy.ts";
 import type { VerifiedLease } from "../../src/routes/lease-middleware.ts";
 import type { Env } from "../../src/types.ts";
@@ -61,12 +59,11 @@ function service(name: string, upstreamBaseUrl: string, injection: InjectionStra
   return { name, upstreamBaseUrl, injection, defaultAllowedSubs: ["*"], rateLimitPerMinute: 0 };
 }
 
-/** A route whose one service is `svc`; the vault's Durable Object holds its credential unless a store is given. */
-function route(peer: string, svc: VaultProxyService, credentials?: InMemoryCredentialStore): VaultProxyRoute {
+/** A route whose one service is `svc`; the vault's Durable Object holds its credential. */
+function route(peer: string, svc: VaultProxyService): VaultProxyRoute {
   return new VaultProxyRoute({
     leaseVerifier: verifierFor(peer),
     services: (name) => (name === svc.name ? svc : null),
-    ...(credentials !== undefined ? { credentials } : {}),
   });
 }
 
@@ -127,16 +124,6 @@ describe("a request to an upstream follows no redirect", () => {
       call(svc.name, [["x-harness-authorization", "Bearer own-oauth"]]),
       env as unknown as Env,
     );
-    expect(res.status).toBe(307);
-    expect(res.headers.get("location")).toBe("https://api.openai.com/v1/redirected");
-  });
-
-  it("the in-memory path a test store takes returns the redirect", async () => {
-    const svc = service("redirecting-in-memory", REDIRECTING_BASE, { kind: "headerNamed", name: "x-api-key" });
-    const peer = nextPeer();
-    const credentials = new InMemoryCredentialStore();
-    credentials.set(peer, svc.name, { credential: SECRET });
-    const res = await route(peer, svc, credentials).handle(call(svc.name), env as unknown as Env);
     expect(res.status).toBe(307);
     expect(res.headers.get("location")).toBe("https://api.openai.com/v1/redirected");
   });
