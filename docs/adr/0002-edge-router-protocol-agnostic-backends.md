@@ -237,6 +237,41 @@ in each recipe's, which `cloister init` copies as it is, to one the store
 serves: a call of it reaches the tool's schema, which names what its
 arguments lack (`test/mcp.test.ts`).
 
+## Amendment — 2026-12-23, work after the answer (cloister-ca2582)
+
+**A route is handed what keeps its work running after it answers.** §1's
+`handle(request, env)` gave a route no way to keep work it starts running
+once it has answered, and the runtime may cancel what a request started then:
+an execution context's `waitUntil` is what keeps it. The MCP edge accepts a
+notification with 202 before it acts on it (ADR-0015, amended 2026-12-23), and
+when a legacy client says its roots changed, it tells each upstream it
+proxies after that answer. It started a request to each and handed none of
+them to anything that keeps them running. `handle` takes a third argument:
+
+```ts
+interface AfterAnswer {
+  waitUntil(promise: Promise<unknown>): void;
+}
+
+interface EdgeRoute {
+  match(request: Request): boolean;
+  handle(request: Request, env: Env, afterAnswer: AfterAnswer): Promise<Response>;
+}
+```
+
+The Worker's `fetch` hands the Router the request's execution context, and
+the Router hands each route an object of its own that holds the context's
+`waitUntil` alone (`src/router.ts`). The context itself is never handed on: it
+carries the props a binding sets (`ctx.props`), which would give a route a
+slot for an identity its caller asserts, and the route interface has none
+(cloister-99a85a). `waitUntil` takes a promise and returns nothing, so no
+value reaches a route through it. A route that does nothing after it answers
+declares the two parameters it reads. `test/edge-route-contract.test.ts` holds
+the Router to the three arguments, the third to that one function, and the
+work a route hands it to the request's own `waitUntil`;
+`test/contracts.test.ts` holds the edge's 202 to come before the upstreams
+are told, each under `waitUntil`.
+
 ## See also
 
 - [ADR-0001](0001-workerd-mcp-gateway.md) — workerd choice and packaging story

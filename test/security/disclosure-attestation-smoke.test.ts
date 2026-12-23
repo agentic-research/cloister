@@ -20,7 +20,7 @@
 // This is the "load-bearing in production at runtime" smoke test the
 // threat model §13.4 calls for after cloister-492c08.
 
-import { env } from "cloudflare:test";
+import { env, createExecutionContext } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { DisclosureRoute } from "../../src/routes/disclosure.ts";
 import { signedMcpRequest } from "../helpers/signed-request.ts";
@@ -118,7 +118,7 @@ describe("disclosure → attestation smoke (cloister-492c08)", () => {
       },
       async () => Response.json(bundle),
     );
-    const mcpRes = await mcpRoute.handle(mcpReq, e);
+    const mcpRes = await mcpRoute.handle(mcpReq, e, createExecutionContext());
     expect(mcpRes.status).toBe(200);
     const mcpBody = await mcpRes.json() as {
       result?: { content?: { type: string; text: string }[] };

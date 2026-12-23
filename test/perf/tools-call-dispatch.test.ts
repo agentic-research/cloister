@@ -32,7 +32,7 @@
 // 1ms clock quantization.
 
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
-import { SELF } from "cloudflare:test";
+import { SELF, createExecutionContext } from "cloudflare:test";
 import { describe, it } from "vitest";
 
 import { McpEdgeRoute } from "../../src/routes/mcp.ts";
@@ -166,7 +166,7 @@ describe("tools/call dispatch bench (cloister-e4daae surface 1)", () => {
     // ── Full-request bench (direct McpEdgeRoute.handle) ──────────────
     // Warmup
     for (let i = 0; i < WARMUP; i++) {
-      const res = await route.handle(makeReq(), env);
+      const res = await route.handle(makeReq(), env, createExecutionContext());
       if (res.status !== 200) throw new Error(`warmup status ${res.status}`);
       await res.json();
     }
@@ -174,7 +174,7 @@ describe("tools/call dispatch bench (cloister-e4daae surface 1)", () => {
     const directSamples: number[] = [];
     for (let i = 0; i < REQUEST_N; i++) {
       const t = performance.now();
-      const res = await route.handle(makeReq(), env);
+      const res = await route.handle(makeReq(), env, createExecutionContext());
       const out = await res.json<JsonRpcResponse>();
       directSamples.push(performance.now() - t);
       if (out.error) throw new Error(`dispatch error: ${out.error.message}`);
@@ -188,7 +188,7 @@ describe("tools/call dispatch bench (cloister-e4daae surface 1)", () => {
     // mean even when individual samples quantize.
     t0 = performance.now();
     for (let i = 0; i < REQUEST_N; i++) {
-      const res = await route.handle(makeReq(), env);
+      const res = await route.handle(makeReq(), env, createExecutionContext());
       await res.json();
     }
     const directLoopElapsed = performance.now() - t0;

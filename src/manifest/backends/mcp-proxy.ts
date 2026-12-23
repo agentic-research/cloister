@@ -942,10 +942,11 @@ export class McpProxyToolBackend implements ToolBackend {
   }
 
   /**
-   * Send `notifications/roots/list_changed` to the upstream. Fire-and-
-   * forget: notifications carry no `id` and expect no response. Called
-   * by `McpEdgeRoute.dispatch` when the external client signals its
-   * roots have changed.
+   * Send `notifications/roots/list_changed` to the upstream, a notification,
+   * which no answer is written to. The edge calls this when the external
+   * client says its roots changed, once it has accepted that notification,
+   * under the request's `waitUntil` (`fanOutRootsListChanged`,
+   * src/routes/mcp.ts).
    *
    * An upstream that cannot be told (none bound, no session, no answer, or
    * a refusal) is recorded, since nothing else says it was not told.
@@ -994,8 +995,8 @@ export class McpProxyToolBackend implements ToolBackend {
         });
       }
     } catch (error) {
-      // Fire-and-forget: notifications are not on the hot path of a client
-      // request, so a failure is recorded rather than passed on.
+      // The client has had its answer, so a failure is recorded rather
+      // than passed on.
       logEvent("warn", {
         target: "mcp_proxy", op: "notify_roots_changed", outcome: "failed", ...this.upstreamFields(), err: error,
       });

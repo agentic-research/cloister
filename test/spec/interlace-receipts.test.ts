@@ -1,5 +1,5 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
-import { env, runInDurableObject } from "cloudflare:test";
+import { env, runInDurableObject, createExecutionContext } from "cloudflare:test";
 import { originsDigest } from "../../src/wire/origin.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { McpEdgeRoute } from "../../src/routes/mcp.ts";
@@ -110,7 +110,7 @@ describe("integration: receipt emission on POST /mcp", () => {
     });
     void nowMs;
     void body;
-    const resp = await route.handle(request, testEnv);
+    const resp = await route.handle(request, testEnv, createExecutionContext());
     expect(resp.status).toBe(200);
 
     const headerValue = resp.headers.get(INTERLACE_RECEIPT_HEADER);
@@ -154,7 +154,7 @@ describe("integration: receipt emission on POST /mcp", () => {
       tsMs:    Date.now(),
       certB64: CERT_ADMIN_B64,
     });
-    const resp = await route.handle(request, testEnv);
+    const resp = await route.handle(request, testEnv, createExecutionContext());
     expect(resp.status).toBe(202);
     expect(await resp.text()).toBe("");
 
@@ -189,7 +189,7 @@ describe("integration: receipt emission on POST /mcp", () => {
       url: "https://example.com/mcp",
       tsMs: Date.now(),
     });
-    const resp = await route.handle(request, testEnv);
+    const resp = await route.handle(request, testEnv, createExecutionContext());
     expect(resp.status).toBe(200);
     expect(resp.headers.get(INTERLACE_RECEIPT_HEADER)).toBeNull();
   });
@@ -220,7 +220,7 @@ describe("integration: receipt emission on POST /mcp", () => {
       let resp: Response;
       let lines: string[];
       try {
-        resp = await route.handle(request, testEnv);
+        resp = await route.handle(request, testEnv, createExecutionContext());
       } finally {
         lines = warn.mock.calls.map(([line]) => String(line));
         warn.mockRestore();
@@ -265,7 +265,7 @@ describe("integration: receipt emission on POST /mcp", () => {
         url: "https://example.com/mcp",
         tsMs: Date.now(),
       });
-      const resp = await route.handle(request, testEnv);
+      const resp = await route.handle(request, testEnv, createExecutionContext());
       expect(resp.status, String(value)).toBe(200);
       const decoded = decodeReceiptHeader(resp.headers.get(INTERLACE_RECEIPT_HEADER)!);
       expect(decoded.ok, String(value)).toBe(true);
@@ -305,7 +305,7 @@ describe("integration: receipt emission on POST /mcp", () => {
         url: "https://example.com/mcp",
         tsMs: Date.now(),
       });
-      const resp = await route.handle(request, testEnv);
+      const resp = await route.handle(request, testEnv, createExecutionContext());
       expect(resp.status, String(value)).toBe(200);
       const decoded = decodeReceiptHeader(resp.headers.get(INTERLACE_RECEIPT_HEADER)!);
       expect(decoded.ok, String(value)).toBe(true);
@@ -367,7 +367,7 @@ describe("integration: receipt emission on POST /mcp", () => {
       let resp: Response;
       let lines: string[];
       try {
-        resp = await route.handle(request, testEnv);
+        resp = await route.handle(request, testEnv, createExecutionContext());
       } finally {
         lines = warn.mock.calls.map(([line]) => String(line));
         warn.mockRestore();
@@ -425,7 +425,7 @@ describe("integration: receipt emission on POST /mcp", () => {
     let resp: Response;
     let lines: string[];
     try {
-      resp = await route.handle(request, testEnv);
+      resp = await route.handle(request, testEnv, createExecutionContext());
     } finally {
       lines = warn.mock.calls.map(([line]) => String(line));
       warn.mockRestore();
@@ -456,7 +456,7 @@ describe("integration: receipt emission on POST /mcp", () => {
 
     const route = new McpEdgeRoute([NOOP_BACKEND]);
     const { request } = await signedMcpRequest({ method: "ping", url: "https://example.com/mcp", tsMs: Date.now() });
-    const resp = await route.handle(request, testEnv);
+    const resp = await route.handle(request, testEnv, createExecutionContext());
     // Either a 401 or 503; both are <200 so no receipt.
     expect(resp.status).toBeGreaterThanOrEqual(400);
     expect(resp.headers.get(INTERLACE_RECEIPT_HEADER)).toBeNull();
@@ -496,7 +496,7 @@ describe("integration: receipt emission on POST /mcp", () => {
     const nonce = base64UrlDecode(nonceB64u);
 
     // Run the actual route to get the receipt.
-    const resp = await route.handle(request, testEnv);
+    const resp = await route.handle(request, testEnv, createExecutionContext());
     expect(resp.status).toBe(200);
     const respClone = resp.clone();
     const respBody = new Uint8Array(await respClone.arrayBuffer());
@@ -621,7 +621,7 @@ async function receiptFor(backend: ToolBackend) {
     url: "https://example.com/mcp",
     tsMs: Date.now(),
   });
-  const resp = await route.handle(request, testEnv);
+  const resp = await route.handle(request, testEnv, createExecutionContext());
   const header = resp.headers.get(INTERLACE_RECEIPT_HEADER);
   const decoded = header ? decodeReceiptHeader(header) : null;
   return { resp, decoded };

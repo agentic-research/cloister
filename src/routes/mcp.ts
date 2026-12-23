@@ -29,7 +29,7 @@
  *   weaken authentication — see docs/security/threat-model.md §6.
  */
 
-import type { EdgeRoute } from "../router.ts";
+import type { AfterAnswer, EdgeRoute } from "../router.ts";
 import type { OriginSet } from "../wire/origin.ts";
 import type { Env, JsonRpcId, JsonRpcNotification, JsonRpcRequest, JsonRpcResponse, McpTool } from "../types.ts";
 import { okResponse, errResponse } from "../types.ts";
@@ -295,13 +295,14 @@ export class McpEdgeRoute implements EdgeRoute {
     return new URL(request.url).pathname === "/mcp";
   }
 
-  async handle(request: Request, env: Env): Promise<Response> {
+  /** What the edge does once it has answered, it does under `ctx.waitUntil` (`AfterAnswer`). */
+  async handle(request: Request, env: Env, ctx: AfterAnswer): Promise<Response> {
     if (request.method === "GET")  return handleSse(request, env);
-    if (request.method === "POST") return this.handlePost(request, env);
+    if (request.method === "POST") return this.handlePost(request, env, ctx);
     return new Response("method not allowed", { status: 405 });
   }
 
-  private async handlePost(request: Request, env: Env): Promise<Response> {
+  private async handlePost(request: Request, env: Env, ctx: AfterAnswer): Promise<Response> {
     const allowOrigin = pickAllowedOrigin(request, env.ALLOWED_ORIGINS);
     const nowMs = Date.now();
 
@@ -396,7 +397,7 @@ export class McpEdgeRoute implements EdgeRoute {
     // It is never dispatched: a request's method sent with no `id` calls
     // nothing (`notify`).
     if (message.kind === "notification") {
-      this.notify(message.note, env, lease, sessionless);
+      this.notify(message.note, env, lease, sessionless, ctx);
       const accepted = new Response(null, { status: 202, headers: { "Access-Control-Allow-Origin": allowOrigin } });
       return this.receipted(accepted, env, nowMs, lease, []);
     }
@@ -812,29 +813,29 @@ export class McpEdgeRoute implements EdgeRoute {
    *    does when it comes as a notification, and is ignored, as MCP's SDKs
    *    ignore a notification they have no handler for.
    */
-  private notify(note: JsonRpcNotification, env: Env, lease: VerifiedLease | undefined, sessionless: boolean): void {
+  private notify(
+    note:        JsonRpcNotification,
+    env:         Env,
+    lease:       VerifiedLease | undefined,
+    sessionless: boolean,
+    ctx:         AfterAnswer,
+  ): void {
     if (!sessionless && note.method === "notifications/roots/list_changed") {
       clearRoots(lease?.peerFp ?? ANONYMOUS_PEER);
-      this.fanOutRootsListChanged(env);
+      this.fanOutRootsListChanged(env, ctx);
     }
   }
 
   /**
-   * Fire `notifications/roots/list_changed` at every HttpForward
-   * (mcp-proxy) backend in the gateway. Non-mcp-proxy backends (e.g.
-   * durable-object beads) are skipped — they don't speak the proxy
-   * wire. Fire-and-forget: notifications carry no `id` and we do not
-   * await the result before returning to the caller. We use the
-   * inflight Promise via `waitUntil` if available (not exposed on Env
-   * today), otherwise the call simply runs in the background.
+   * Tell each upstream the gateway proxies (an `mcpProxy` backend) that the
+   * client's roots changed; a backend of another kind holds no roots. The
+   * client's 202 does not wait for them: each runs under `ctx.waitUntil`,
+   * so the runtime keeps it running after the answer, and each records an
+   * upstream it could not tell (`notifyRootsChanged`).
    */
-  private fanOutRootsListChanged(env: Env): void {
+  private fanOutRootsListChanged(env: Env, ctx: AfterAnswer): void {
     for (const b of this.backends) {
-      if (b instanceof McpProxyToolBackend) {
-        // Fire-and-forget. Errors inside `notifyRootsChanged` are
-        // already swallowed at the backend boundary.
-        void b.notifyRootsChanged(env);
-      }
+      if (b instanceof McpProxyToolBackend) ctx.waitUntil(b.notifyRootsChanged(env));
     }
   }
 }

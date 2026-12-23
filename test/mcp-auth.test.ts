@@ -1,5 +1,5 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
-import { env, runInDurableObject } from "cloudflare:test";
+import { env, runInDurableObject, createExecutionContext } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { MAX_REQUEST_BODY_BYTES, McpEdgeRoute } from "../src/routes/mcp.ts";
 import type { Env } from "../src/types.ts";
@@ -90,7 +90,7 @@ describe("McpEdgeRoute.handlePost — lease gate (CLOISTER_MODE=dev opt-out)", (
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
     });
-    const res = await route.handle(req, envWith({ CLOISTER_MODE: "dev" }));  // dev opt-out, no anchor
+    const res = await route.handle(req, envWith({ CLOISTER_MODE: "dev" }), createExecutionContext());  // dev opt-out, no anchor
     expect(res.status).toBe(200);
     const body = await res.json() as { result: unknown };
     expect(body.result).toEqual({});
@@ -108,7 +108,7 @@ describe("McpEdgeRoute.handlePost — lease gate (no authority outside dev mode)
     // Explicitly non-dev + empty anchor: the old footgun (silent unauth).
     // The gate now enforces; with no anchor resolveCABundle fails closed,
     // and an unsigned call reads the refusal the docs name: 503, -32005.
-    const res = await route.handle(req, envWith({ CLOISTER_MODE: "prod", INTERLACE_ROOT_PUBKEY: "" }));
+    const res = await route.handle(req, envWith({ CLOISTER_MODE: "prod", INTERLACE_ROOT_PUBKEY: "" }), createExecutionContext());
     expect(res.status).toBe(503);
     const body = await res.json() as { error: { code: number } };
     expect(body.error.code).toBe(-32005);  // ERR_CA_UNAVAILABLE
@@ -132,7 +132,7 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
     const res = await route.handle(req, envWith(
       { INTERLACE_ROOT_PUBKEY: root.publicKeyB64 },
       async () => Response.json(bundle),
-    ));
+    ), createExecutionContext());
     expect(res.status).toBe(401);
     const body = await res.json() as { error: { code: number } };
     expect(body.error.code).toBe(-32001);  // ERR_UNAUTHENTICATED
@@ -158,7 +158,7 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
     const res = await route.handle(req, envWith(
       { INTERLACE_ROOT_PUBKEY: root.publicKeyB64 },
       async () => Response.json(bundle),
-    ));
+    ), createExecutionContext());
     expect(res.status).toBe(401);
   });
 
@@ -175,7 +175,7 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
     const res = await route.handle(request, envWith(
       { INTERLACE_ROOT_PUBKEY: root.publicKeyB64 },
       async () => new Response("nope", { status: 503 }),
-    ));
+    ), createExecutionContext());
     expect(res.status).toBe(503);
     const body = await res.json() as { error: { code: number; message: string } };
     expect(body.error.code).toBe(-32005);  // ERR_CA_UNAVAILABLE
@@ -206,7 +206,7 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
     const res = await route.handle(request, envWith(
       { INTERLACE_ROOT_PUBKEY: root.publicKeyB64 },
       async () => Response.json(bundle),
-    ));
+    ), createExecutionContext());
 
     // The orchestrator ran end-to-end. HTTP 200 + a success body with
     // the bead id and content_hash. Had the lease gate REJECTED we'd
@@ -239,7 +239,7 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
     const res = await shippedMcpRoute().handle(request, envWith(
       { INTERLACE_ROOT_PUBKEY: root.publicKeyB64 },
       async () => Response.json(bundle),
-    ));
+    ), createExecutionContext());
     expect(res.status).toBe(200);
     const body = await res.json() as { result?: unknown; error?: { code: number; message: string } };
     expect(body.result).toBeUndefined();
@@ -265,7 +265,7 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
     const res = await new McpEdgeRoute([]).handle(request, envWith(
       { INTERLACE_ROOT_PUBKEY: root.publicKeyB64 },
       async () => Response.json(bundle),
-    ));
+    ), createExecutionContext());
     expect(res.status).toBe(200);
     const body = await res.json() as { result?: unknown; error?: unknown };
     expect(body.result).toBeUndefined();
@@ -290,7 +290,7 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
       return shippedMcpRoute().handle(request, envWith(
         { INTERLACE_ROOT_PUBKEY: root.publicKeyB64 },
         async () => Response.json(bundle),
-      ));
+      ), createExecutionContext());
     }
 
     it("dispatches a call whose body is not UTF-8 once the lease verifies its bytes as they arrived", async () => {
@@ -393,7 +393,7 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
     const res = await route.handle(req, envWith(
       { INTERLACE_ROOT_PUBKEY: root.publicKeyB64, ALLOWED_ORIGINS: "https://example.com" },
       async () => Response.json(bundle),
-    ));
+    ), createExecutionContext());
     expect(res.headers.get("access-control-allow-origin")).toBe("https://example.com");
   });
 
@@ -412,7 +412,7 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
     const res = await new McpEdgeRoute([]).handle(req, envWith(
       { INTERLACE_ROOT_PUBKEY: root.publicKeyB64, ALLOWED_ORIGINS: "https://example.com" },
       async () => Response.json(bundle),
-    ));
+    ), createExecutionContext());
     expect(res.status).toBe(413);
     expect(res.headers.get("access-control-allow-origin")).toBe("https://example.com");
   });

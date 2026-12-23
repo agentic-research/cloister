@@ -26,8 +26,8 @@ import { toolSchemas } from "./generated/tool-schemas.ts";
 export function gatewayHandler(declaration: unknown): ExportedHandler<Env> {
   const router = new Router(instantiate(readGatewayDeclaration(declaration, toolSchemas)));
   return {
-    fetch(request: Request, env: Env): Promise<Response> {
-      return router.handle(request, env);
+    fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+      return router.handle(request, env, ctx);
     },
   };
 }

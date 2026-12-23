@@ -1,4 +1,5 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
+import { createExecutionContext } from "cloudflare:test";
 import { describe, it, expect } from "vitest";
 import { instantiate } from "../../src/manifest/runtime.ts";
 import type { Gateway } from "../../src/manifest/types.ts";
@@ -279,7 +280,7 @@ describe("manifest runtime: httpProxy route kind", () => {
     const [route] = instantiate(m);
     const res = await route.handle(
       new Request("http://x/proxy/anything"),
-      { ROSARY_MCP_URL: "" } as unknown as Parameters<typeof route.handle>[1],
+      { ROSARY_MCP_URL: "" } as unknown as Parameters<typeof route.handle>[1], createExecutionContext(),
     );
     expect(res.status).toBe(503);
   });

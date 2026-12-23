@@ -1,7 +1,9 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
+import { createExecutionContext } from "cloudflare:test";
 import { afterEach, describe, it, expect } from "vitest";
 import { MAX_REQUEST_BODY_BYTES, McpEdgeRoute } from "../src/routes/mcp.ts";
 import { McpProxyToolBackend } from "../src/manifest/backends/mcp-proxy.ts";
+import type { AfterAnswer } from "../src/router.ts";
 import { ANONYMOUS_PEER, getRoots, resetRootsStateForTests, setRoots } from "../src/routes/roots-state.ts";
 import {
   JsonRpcInvocationError,
@@ -60,7 +62,7 @@ async function postMcp(route: McpEdgeRoute, body: unknown): Promise<JsonRpcRespo
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     }),
-    fakeEnv(),
+    fakeEnv(), createExecutionContext(),
   );
   return (await res.json()) as JsonRpcResponse;
 }
@@ -176,14 +178,14 @@ describe("McpEdgeRoute HTTP methods", () => {
     const route = new McpEdgeRoute([]);
     const res = await route.handle(
       new Request("http://x/mcp", { method: "DELETE" }),
-      fakeEnv(),
+      fakeEnv(), createExecutionContext(),
     );
     expect(res.status).toBe(405);
   });
 
   it("GET /mcp returns SSE stream with init notification", async () => {
     const route = new McpEdgeRoute([]);
-    const res = await route.handle(new Request("http://x/mcp"), fakeEnv());
+    const res = await route.handle(new Request("http://x/mcp"), fakeEnv(), createExecutionContext());
     expect(res.status).toBe(200);
     expect(res.headers.get("Content-Type")).toBe("text/event-stream");
     const reader = res.body!.getReader();
@@ -198,7 +200,7 @@ describe("McpEdgeRoute HTTP methods", () => {
     const route = new McpEdgeRoute([]);
     const res = await route.handle(
       new Request("http://x/mcp", { headers: { Origin: "https://app.example.com" } }),
-      fakeEnv(),
+      fakeEnv(), createExecutionContext(),
     );
     expect(res.headers.get("Access-Control-Allow-Origin")).toBe("https://app.example.com");
     res.body?.cancel();
@@ -208,7 +210,7 @@ describe("McpEdgeRoute HTTP methods", () => {
     const route = new McpEdgeRoute([]);
     const res = await route.handle(
       new Request("http://x/mcp", { headers: { Origin: "https://evil.example" } }),
-      { ALLOWED_ORIGINS: "https://app.example.com" } as unknown as Env,
+      { ALLOWED_ORIGINS: "https://app.example.com" } as unknown as Env, createExecutionContext(),
     );
     expect(res.headers.get("Access-Control-Allow-Origin")).toBe("null");
     res.body?.cancel();
@@ -259,7 +261,7 @@ async function postSessionless(
       },
       body: JSON.stringify(body),
     }),
-    fakeEnv(),
+    fakeEnv(), createExecutionContext(),
   );
   return { res, body: (await res.json()) as JsonRpcResponse };
 }
@@ -412,7 +414,7 @@ describe("Mcp-Method / Mcp-Name header agreement", () => {
         headers: { "Content-Type": "application/json", ...extra },
         body: JSON.stringify(body),
       }),
-      env,
+      env, createExecutionContext(),
     );
   }
 
@@ -491,7 +493,7 @@ describe("protocol version acceptance (cloister-c8e3bd)", () => {
         headers: { "Content-Type": "application/json", "MCP-Protocol-Version": version },
         body: JSON.stringify(withSessionlessMeta(rpc, version)),
       }),
-      fakeEnv(),
+      fakeEnv(), createExecutionContext(),
     );
 
   it("accepts the released 2026-07-28 revision", async () => {
@@ -548,7 +550,7 @@ describe("server/discover gate posture", () => {
           },
           body: JSON.stringify(withSessionlessMeta({ jsonrpc: "2.0", id: 1, method })),
         }),
-        enforcing,
+        enforcing, createExecutionContext(),
       );
 
     const discover = await call("server/discover");
@@ -589,7 +591,7 @@ describe("2026-07-28 result shape and removed methods", () => {
         },
         body: JSON.stringify(sessionless ? withSessionlessMeta(body) : body),
       }),
-      fakeEnv(),
+      fakeEnv(), createExecutionContext(),
     );
   const rpc = (method: string) => ({ jsonrpc: "2.0", id: 1, method });
 
@@ -687,7 +689,7 @@ describe("every sessionless answer is MCP's", () => {
         headers: { "Content-Type": "application/json", "MCP-Protocol-Version": VERSION, ...headers },
         body,
       }),
-      fakeEnv(),
+      fakeEnv(), createExecutionContext(),
     );
     return { status: res.status, body: (await res.json()) as Record<string, unknown> };
   };
@@ -770,7 +772,7 @@ describe("every sessionless answer is MCP's", () => {
   it("answers a body that is not JSON with JSON-RPC 2.0's null id on the legacy revision", async () => {
     const res = await new McpEdgeRoute([]).handle(
       new Request("http://x/mcp", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{" }),
-      fakeEnv(),
+      fakeEnv(), createExecutionContext(),
     );
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "parse error" } });
@@ -810,7 +812,7 @@ describe("every sessionless answer is MCP's", () => {
           headers: { "Content-Type": "application/json", "MCP-Protocol-Version": VERSION },
           body: message(method, params, { id: 7 }),
         }),
-        enforcing,
+        enforcing, createExecutionContext(),
       );
       return { status: res.status, body: (await res.json()) as JsonRpcResponse };
     };
@@ -858,7 +860,7 @@ describe("the legacy revision reads a message by JSON-RPC 2.0", () => {
   const post = async (body: string) => {
     const res = await new McpEdgeRoute([new FakeBackend("a_", [tool("a_x")])]).handle(
       new Request("http://x/mcp", { method: "POST", headers: { "Content-Type": "application/json" }, body }),
-      fakeEnv(),
+      fakeEnv(), createExecutionContext(),
     );
     return { status: res.status, body: (await res.json()) as unknown };
   };
@@ -901,7 +903,13 @@ describe("the legacy revision reads a message by JSON-RPC 2.0", () => {
 describe("a notification is accepted with 202 and no body", () => {
   const SESSIONLESS = { "MCP-Protocol-Version": "2026-07-28" };
   const headersOf = (revision: string): Record<string, string> => (revision === "sessionless" ? SESSIONLESS : {});
-  const post = (body: unknown, headers: Record<string, string>, route: McpEdgeRoute, env: Env = fakeEnv()) =>
+  const post = (
+    body: unknown,
+    headers: Record<string, string>,
+    route: McpEdgeRoute,
+    env: Env = fakeEnv(),
+    afterAnswer: AfterAnswer = createExecutionContext(),
+  ) =>
     route.handle(
       new Request("http://x/mcp", {
         method: "POST",
@@ -909,7 +917,13 @@ describe("a notification is accepted with 202 and no body", () => {
         body: JSON.stringify(body),
       }),
       env,
+      afterAnswer,
     );
+  // The work the edge hands the request's context, to keep running after it answers.
+  const recording = () => {
+    const handed: Promise<unknown>[] = [];
+    return { handed, afterAnswer: { waitUntil: (promise: Promise<unknown>) => { handed.push(promise); } } };
+  };
 
   afterEach(() => resetRootsStateForTests());
 
@@ -968,37 +982,48 @@ describe("a notification is accepted with 202 and no body", () => {
 
   // On the legacy revision a client says its roots changed (MCP's Roots): the
   // gateway forgets the roots it holds for the peer and tells each upstream it
-  // proxies, so the next roots/list re-reads them.
+  // proxies, so the next roots/list re-reads them. An upstream is told once
+  // its `release` is called.
   class Told extends McpProxyToolBackend {
     told = 0;
-    override async notifyRootsChanged(): Promise<void> { this.told += 1; }
+    release = (): void => {};
+    override notifyRootsChanged(): Promise<void> {
+      return new Promise<void>((resolve) => { this.release = resolve; }).then(() => { this.told += 1; });
+    }
   }
-  const proxied = () => new Told(
-    { urlBinding: "UPSTREAM", tools: [], dynamicTools: true, stripPrefix: "p_", requiresSession: true },
-    "p_",
+  const proxied = (prefix: string) => new Told(
+    { urlBinding: "UPSTREAM", tools: [], dynamicTools: true, stripPrefix: prefix, requiresSession: true },
+    prefix,
     () => { throw new Error("the upstream is asked nothing"); },
   );
 
-  it("forgets the peer's roots and tells each proxied upstream when a legacy client says they changed", async () => {
+  it("forgets the peer's roots when a legacy client says they changed, and tells each proxied upstream after it answers", async () => {
     setRoots(ANONYMOUS_PEER, [{ uri: "file:///work" }]);
-    const upstream = proxied();
-    const res = await post({ jsonrpc: "2.0", method: "notifications/roots/list_changed" }, {}, new McpEdgeRoute([upstream]));
+    const upstreams = [proxied("p_"), proxied("q_")];
+    const { handed, afterAnswer } = recording();
+    const res = await post({ jsonrpc: "2.0", method: "notifications/roots/list_changed" }, {}, new McpEdgeRoute(upstreams), fakeEnv(), afterAnswer);
     expect(res.status).toBe(202);
     expect(await res.text()).toBe("");
     expect(getRoots(ANONYMOUS_PEER)).toBeUndefined();
-    expect(upstream.told).toBe(1);
+    // The 202 does not wait for the upstreams: each is told under the
+    // request's waitUntil, which keeps it running after the answer.
+    expect(handed).toHaveLength(2);
+    expect(upstreams.map((u) => u.told)).toEqual([0, 0]);
+    for (const u of upstreams) u.release();
+    await Promise.all(handed);
+    expect(upstreams.map((u) => u.told)).toEqual([1, 1]);
   });
 
   // 2026-07-28 defines no such notification: a client there gives its roots
   // in answer to a request for them, so the gateway keeps what it holds.
   it("keeps the peer's roots when a sessionless client sends notifications/roots/list_changed, which its revision does not define", async () => {
     setRoots(ANONYMOUS_PEER, [{ uri: "file:///work" }]);
-    const upstream = proxied();
-    const res = await post({ jsonrpc: "2.0", method: "notifications/roots/list_changed" }, SESSIONLESS, new McpEdgeRoute([upstream]));
+    const { handed, afterAnswer } = recording();
+    const res = await post({ jsonrpc: "2.0", method: "notifications/roots/list_changed" }, SESSIONLESS, new McpEdgeRoute([proxied("p_")]), fakeEnv(), afterAnswer);
     expect(res.status).toBe(202);
     expect(await res.text()).toBe("");
     expect(getRoots(ANONYMOUS_PEER)?.roots).toEqual([{ uri: "file:///work" }]);
-    expect(upstream.told).toBe(0);
+    expect(handed).toEqual([]);
   });
 
   // A notification is gated as a request is, so one the gate refuses is
@@ -1086,7 +1111,7 @@ describe("CacheableResult on tools/list", () => {
         headers: { "Content-Type": "application/json", "MCP-Protocol-Version": "2026-07-28" },
         body: JSON.stringify(withSessionlessMeta({ jsonrpc: "2.0", id: 1, method: "tools/list" })),
       }),
-      fakeEnv(),
+      fakeEnv(), createExecutionContext(),
     );
 
   function stubBackend(name: string, meta?: { ttlMs?: number; cacheScope?: "public" | "private" }): ToolBackend {
@@ -1141,7 +1166,7 @@ describe("CacheableResult on tools/list", () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
       }),
-      fakeEnv(),
+      fakeEnv(), createExecutionContext(),
     );
     const result = ((await res.json()) as JsonRpcResponse).result as Record<string, unknown>;
     expect(result.ttlMs).toBeUndefined();
