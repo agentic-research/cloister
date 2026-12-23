@@ -32,7 +32,19 @@ import type { EdgeRoute } from "../router.ts";
 import type { OriginSet } from "../wire/origin.ts";
 import type { Env, JsonRpcRequest, JsonRpcResponse, McpTool } from "../types.ts";
 import { okResponse, errResponse } from "../types.ts";
-import { INTERNAL_ERROR, INVALID_PARAMS, JsonRpcInvocationError, valueResult, writtenToolResult, type ToolBackend } from "../backends.ts";
+import {
+  HEADER_MISMATCH,
+  INTERNAL_ERROR,
+  INVALID_PARAMS,
+  INVALID_REQUEST,
+  JsonRpcInvocationError,
+  METHOD_NOT_FOUND,
+  PARSE_ERROR,
+  UNSUPPORTED_PROTOCOL_VERSION,
+  valueResult,
+  writtenToolResult,
+  type ToolBackend,
+} from "../backends.ts";
 import { pickAllowedOrigin } from "../cors.ts";
 import { logEvent } from "../obs/log.ts";
 import {
@@ -100,15 +112,14 @@ const PROTOCOL_VERSION_HEADER = "mcp-protocol-version";
 // decisions derive from the SIGNED body — `canonicalRequestBytes` covers
 // method+url+ts+nonce+body, and the headers are not in it — so here they are
 // ADVISORY: if present they must agree with the body; disagreement rejects
-// with the spec's HeaderMismatchError (-32020, the renumbered code from the
-// error-code allocation policy) BEFORE the lease gate does any work. The seam
+// with the spec's HeaderMismatchError (`HEADER_MISMATCH`, -32020, read from
+// MCP's schema) BEFORE the lease gate does any work. The seam
 // this closes: a request ROUTED as one method but SCOPE-CHECKED as another
 // (deriveRequestScope reads the body). Absence is tolerated — the headers are
 // a client obligation, and rejecting their absence buys no trust because the
 // body is what's signed either way.
 const MCP_METHOD_HEADER = "mcp-method";
 const MCP_NAME_HEADER   = "mcp-name";
-export const ERR_HEADER_MISMATCH = -32020;
 
 /**
  * Reject when Mcp-Method / Mcp-Name disagree with the (signed) body.
@@ -124,7 +135,7 @@ export function validateMcpHeaders(
       jsonrpc: "2.0",
       id:      req.id ?? null,
       error: {
-        code:    ERR_HEADER_MISMATCH,
+        code:    HEADER_MISMATCH,
         message: `HeaderMismatchError: ${header} header ${JSON.stringify(got)} disagrees with body ${JSON.stringify(bodyValue)}`,
       },
     },
@@ -250,8 +261,8 @@ export class McpEdgeRoute implements EdgeRoute {
     try {
       req = JSON.parse(text) as JsonRpcRequest;
     } catch {
-      // lint-allow-silent: JSON.parse throws only a SyntaxError, for text that is not JSON, which -32700 names (JSON-RPC 2.0 §5.1).
-      return Response.json(errResponse(null, -32700, "parse error"), {
+      // lint-allow-silent: JSON.parse throws only a SyntaxError, for text that is not JSON, which PARSE_ERROR names (JSON-RPC 2.0 §5.1).
+      return Response.json(errResponse(null, PARSE_ERROR, "parse error"), {
         status: 400,
         headers: { "Access-Control-Allow-Origin": allowOrigin },
       });
@@ -382,11 +393,12 @@ export class McpEdgeRoute implements EdgeRoute {
    * Sessionless request validation (SEP-2575 + SEP-2243).
    *
    * Returns `null` when the request is acceptable. Returns an HTTP-400
-   * JSON-RPC error body when:
+   * JSON-RPC error body, with the code MCP's schema gives it, when:
    *   - the header version isn't in `supportedVersions`
-   *     (`UnsupportedProtocolVersionError`)
+   *     (`UnsupportedProtocolVersionError`, carrying both versions as `data`)
    *   - `_meta.io.modelcontextprotocol/protocolVersion` is present but
-   *     disagrees with the header (SEP-2243 § "Header/payload agreement")
+   *     disagrees with the header (`HeaderMismatchError`, a header that
+   *     disagrees with the body; SEP-2243 § "Header/payload agreement")
    *
    * Absence of `_meta` is NOT an error at the route level — individual
    * RPCs may still want to interpret it. Per SEP-2575 the spec says
@@ -406,7 +418,7 @@ export class McpEdgeRoute implements EdgeRoute {
         jsonrpc: "2.0",
         id:      req.id ?? null,
         error: {
-          code:    -32600,
+          code:    UNSUPPORTED_PROTOCOL_VERSION,
           message: "UnsupportedProtocolVersionError",
           data,
         },
@@ -421,7 +433,7 @@ export class McpEdgeRoute implements EdgeRoute {
           jsonrpc: "2.0",
           id:      req.id ?? null,
           error: {
-            code:    -32600,
+            code:    HEADER_MISMATCH,
             message:
               `protocol version mismatch: header=${headerVersion} ` +
               `_meta.${META_PROTOCOL_VERSION_KEY}=${metaVersion}`,
@@ -448,7 +460,7 @@ export class McpEdgeRoute implements EdgeRoute {
         // Return -32601 to a sessionless caller; legacy clients get the
         // standard handshake response.
         if (sessionless) {
-          return errResponse(req.id, -32601, "method not found: initialize (sessionless protocol)");
+          return errResponse(req.id, METHOD_NOT_FOUND, "method not found: initialize (sessionless protocol)");
         }
         // ADR-0015 Phase 1: version negotiation. If the client requests
         // a protocolVersion outside our advertised set, return an error
@@ -470,7 +482,7 @@ export class McpEdgeRoute implements EdgeRoute {
           ) {
             return errResponse(
               req.id,
-              -32600,
+              INVALID_REQUEST,
               `UnsupportedProtocolVersionError: requested=${requested} supported=${this.supportedVersions.join(",")}`,
             );
           }
@@ -533,7 +545,7 @@ export class McpEdgeRoute implements EdgeRoute {
       // legacy clients are expected to use `initialize`.
       case "server/discover":
         if (!sessionless) {
-          return errResponse(req.id, -32601, "method not found: server/discover (requires MCP-Protocol-Version header)");
+          return errResponse(req.id, METHOD_NOT_FOUND, "method not found: server/discover (requires MCP-Protocol-Version header)");
         }
         return okResponse(req.id, {
           protocolVersion:    SESSIONLESS_PROTOCOL_VERSION,
@@ -550,7 +562,7 @@ export class McpEdgeRoute implements EdgeRoute {
       // change-bearing primitives (tools/list_changed, etc.).
       case "subscriptions/listen":
         if (!sessionless) {
-          return errResponse(req.id, -32601, "method not found: subscriptions/listen (requires MCP-Protocol-Version header)");
+          return errResponse(req.id, METHOD_NOT_FOUND, "method not found: subscriptions/listen (requires MCP-Protocol-Version header)");
         }
         return okResponse(req.id, {
           acknowledged: true,
@@ -588,11 +600,11 @@ export class McpEdgeRoute implements EdgeRoute {
         // lifecycle; the sessionless surface answers as it would any unknown
         // method, so its absence is not a version oracle.
         if (sessionless) {
-          return errResponse(req.id, -32601, "method not found: ping");
+          return errResponse(req.id, METHOD_NOT_FOUND, "method not found: ping");
         }
         return okResponse(req.id, {});
       default:
-        return errResponse(req.id, -32601, `method not found: ${req.method}`);
+        return errResponse(req.id, METHOD_NOT_FOUND, `method not found: ${req.method}`);
     }
   }
 

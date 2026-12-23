@@ -105,6 +105,11 @@ tasks:
     cmds:
       - node lint/replacement-text.mjs
 
+  lint:mcp-error-codes:
+    desc: "A code MCP's schema fixes is read from the schema, never written as a number (cloister-ca2582). The rail reads every code the vendored schema (src/generated/mcp/) fixes by the rule the gateway reads one by (fixedCodes, src/mcp-error-codes.ts), and each script of the gateway's code through its program, and refuses a negated numeric literal that is one of them."
+    cmds:
+      - node lint/mcp-error-codes.mjs
+
   lint:stop-listeners:
     desc: "A stop signal is heard only through listenForStop (cli/lib/child-processes.mjs), which records the first one, so a command it stops ends by it (endWith; ADR-0071, amended 2026-12-22). Every tracked script but a test's is read with TypeScript's parser, and a listener on process for a stop signal, or for an event the call does not write as text, is refused, as is removeAllListeners that would remove listenForStop's."
     cmds:

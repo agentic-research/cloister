@@ -19,6 +19,7 @@
 import { z } from "zod";
 
 import mcpSchema from "./generated/mcp/protocol.2026-07-28.json";
+import { fixedCodes } from "./mcp-error-codes.ts";
 import type { Env, McpTool } from "./types.ts";
 import type { OriginSet } from "./wire/origin.ts";
 
@@ -156,7 +157,7 @@ export function upstreamToolResult(who: string, result: unknown): CallToolResult
 export function writtenToolResult(result: CallToolResult): CallToolResult {
   const problems = callToolResultProblems({ ...result, resultType: result.resultType ?? "complete" });
   if (problems.length > 0) {
-    throw new JsonRpcInvocationError(-32603, `the tool's result is not one MCP defines: ${problems.join("; ")}`);
+    throw new JsonRpcInvocationError(INTERNAL_ERROR, `the tool's result is not one MCP defines: ${problems.join("; ")}`);
   }
   return result;
 }
@@ -245,22 +246,52 @@ export async function upstreamHttpRefusal(who: string, res: Response): Promise<J
 }
 
 /**
+ * The code MCP's schema fixes for the error it names (`fixedCodes`,
+ * src/mcp-error-codes.ts): the revision the gateway speaks, MCP 2026-07-28.
+ * Every code the gateway writes that the schema defines is read here, and
+ * lint:mcp-error-codes refuses one written as a number. A definition that
+ * fixes no code, or more than one, is not an error this reads, so the module
+ * refuses to load rather than guess.
+ */
+function schemaCode(name: keyof typeof mcpSchema.$defs): number {
+  const codes = fixedCodes(mcpSchema.$defs[name]);
+  const [code] = codes;
+  if (codes.length !== 1 || code === undefined) {
+    throw new Error(`MCP's schema fixes ${codes.length} codes for ${name}, where the gateway reads one`);
+  }
+  return code;
+}
+
+/**
  * MCP's code for parameters a receiver refuses: in a call, an unknown tool or
  * arguments the tool does not take (`InvalidParamsError`, MCP 2026-07-28).
  */
-export const INVALID_PARAMS: number = mcpSchema.$defs.InvalidParamsError.properties.code.const;
+export const INVALID_PARAMS = schemaCode("InvalidParamsError");
 
 /** MCP's code for a receiver's own failure (`InternalError`). */
-export const INTERNAL_ERROR: number = mcpSchema.$defs.InternalError.properties.code.const;
+export const INTERNAL_ERROR = schemaCode("InternalError");
 
 /** JSON-RPC's code for a request that is not JSON (`ParseError`). */
-export const PARSE_ERROR: number = mcpSchema.$defs.ParseError.properties.code.const;
+export const PARSE_ERROR = schemaCode("ParseError");
 
 /** JSON-RPC's code for JSON that is not a request (`InvalidRequestError`). */
-export const INVALID_REQUEST: number = mcpSchema.$defs.InvalidRequestError.properties.code.const;
+export const INVALID_REQUEST = schemaCode("InvalidRequestError");
 
 /** JSON-RPC's code for a method the receiver does not have (`MethodNotFoundError`). */
-export const METHOD_NOT_FOUND: number = mcpSchema.$defs.MethodNotFoundError.properties.code.const;
+export const METHOD_NOT_FOUND = schemaCode("MethodNotFoundError");
+
+/**
+ * MCP's code for a request whose HTTP headers disagree with its body, or
+ * lack a header it requires, answered with HTTP 400 (`HeaderMismatchError`).
+ */
+export const HEADER_MISMATCH = schemaCode("HeaderMismatchError");
+
+/**
+ * MCP's code for a request in a protocol version the server does not
+ * support, answered with HTTP 400 and the versions it does, as `data`
+ * (`UnsupportedProtocolVersionError`).
+ */
+export const UNSUPPORTED_PROTOCOL_VERSION = schemaCode("UnsupportedProtocolVersionError");
 
 /**
  * The codes an upstream's JSON-RPC error keeps at the edge: an unknown tool or

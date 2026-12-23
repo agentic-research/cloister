@@ -307,6 +307,9 @@ describe("McpEdgeRoute sessionless protocol (Phase 2)", () => {
       "1999-01-01", // not in supportedVersions
     );
     expect(res.status).toBe(400);
+    // The code MCP 2026-07-28 fixes for it, not JSON-RPC's -32600, which says
+    // the request is not one.
+    expect(body.error?.code).toBe(-32022);
     expect(body.error?.message).toBe("UnsupportedProtocolVersionError");
     const data = body.error?.data as { supported: string[]; requested: string };
     expect(data.requested).toBe("1999-01-01");
@@ -324,6 +327,8 @@ describe("McpEdgeRoute sessionless protocol (Phase 2)", () => {
       NEXT,
     );
     expect(res.status).toBe(400);
+    // A header that disagrees with the body is MCP's HeaderMismatchError.
+    expect(body.error?.code).toBe(-32020);
     expect(body.error?.message).toContain("protocol version mismatch");
   });
 
@@ -491,6 +496,7 @@ describe("protocol version acceptance (cloister-c8e3bd)", () => {
     const res = await call("2031-01-01");
     expect(res.status).toBe(400);
     const body = (await res.json()) as JsonRpcResponse;
+    expect(body.error?.code).toBe(-32022);
     expect(body.error?.message).toContain("UnsupportedProtocolVersion");
   });
 });

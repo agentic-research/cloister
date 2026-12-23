@@ -63,6 +63,7 @@ import { addressed, bindingEndpoint, bindingText } from "../../core-env.ts";
 import {
   INTERNAL_ERROR,
   JsonRpcInvocationError,
+  METHOD_NOT_FOUND,
   upstreamHttpRefusal,
   upstreamRpcRefusal,
   upstreamToolResult,
@@ -896,7 +897,7 @@ export class McpProxyToolBackend implements ToolBackend {
       const state = getRoots(peerFp);
       result = { roots: state?.roots ?? [] };
     } else {
-      error = { code: -32601, message: `method not found: ${msg.method}` };
+      error = { code: METHOD_NOT_FOUND, message: `method not found: ${msg.method}` };
     }
     const response: JsonRpcResponse = error
       ? { jsonrpc: "2.0", id: msg.id, error }
