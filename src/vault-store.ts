@@ -215,7 +215,44 @@ export interface VaultStoreRpc {
     callerSub: string,
     incomingRequest: Request,
     declared: DeclaredService,
+    lifeline: ReadableStream,
   ): Promise<VaultOutcome>;
+}
+
+/**
+ * The signal of a call's caller, as the vault's Durable Object has it: one
+ * that aborts when the call's lifeline breaks (ADR-0082, amended again
+ * 2026-12-23).
+ *
+ * The caller's request reaches the vault as an RPC argument, a request whose
+ * own signal nothing aborts, so the gateway passes a lifeline with the call:
+ * a stream it never writes. workerd breaks a stream passed over RPC when the
+ * request that passed it has ended, with the work it keeps under
+ * `waitUntil`, so a break says the gateway's request has ended: its caller
+ * went away, or read the answer to its end. The request to the upstream
+ * carries the signal, so a break stops it before the upstream answers, stops
+ * the answer's body while it is read, and after that changes nothing. A
+ * closed lifeline stops nothing. `lint/test/workerd-caller-departure.test.mjs`
+ * holds workerd to each.
+ *
+ * The lifeline is read as a body is (`arrayBuffer`), which ends when it
+ * closes and fails when it breaks. A stream received over RPC that breaks
+ * while a reader reads it leaves a rejection of workerd's own unhandled in
+ * the object's isolate, whatever the reader handles; read as a body, it
+ * leaves none, which the same test holds. The watch outlasts the call,
+ * while the answer is read, so it is handed to the object to keep
+ * (`waitUntil`).
+ */
+export function lifelineSignal(lifeline: ReadableStream, waitUntil: (watch: Promise<void>) => void): AbortSignal {
+  const stop = new AbortController();
+  waitUntil((async () => {
+    try {
+      await new Response(lifeline).arrayBuffer();
+    } catch (err) {
+      stop.abort(err);
+    }
+  })());
+  return stop.signal;
 }
 
 // Per-caller rate budget (cloister-211b68 / dos-friend F1). The bucket
@@ -581,8 +618,15 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
     callerSub: string,
     incomingRequest: Request,
     declared: DeclaredService,
+    lifeline: ReadableStream,
   ): Promise<VaultOutcome> {
     assertSubjectFp(subjectFp);
+
+    // The caller's request, with a signal that aborts when the caller goes
+    // away, which the request to the upstream carries (`lifelineSignal`).
+    const caller = new Request(incomingRequest, {
+      signal: lifelineSignal(lifeline, (watch) => this.ctx.waitUntil(watch)),
+    });
 
     // Dev boot-seed (ADR-0042) — ingest DEV_VAULT_SEED on first use when
     // CLOISTER_MODE=dev, via the existing putCredential (in-boundary, no
@@ -661,7 +705,7 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
 
     this.#incInflight(subjectFp);
     try {
-      return await this.#proxyRequestInner(subjectFp, service, callerSub, incomingRequest, declared);
+      return await this.#proxyRequestInner(subjectFp, service, callerSub, caller, declared);
     } finally {
       this.#decInflight(subjectFp);
     }
@@ -671,7 +715,7 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
     subjectFp: string,
     service: string,
     callerSub: string,
-    incomingRequest: Request,
+    caller: Request,
     declared: DeclaredService,
   ): Promise<VaultOutcome> {
     const row = this.ctx.storage.sql.exec(
@@ -798,13 +842,13 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
         username:     secret.username ?? service,
         upstreamBase: upstream,
         request: {
-          method:       incomingRequest.method,
+          method:       caller.method,
           upstreamPath: declared.upstreamPath,
-          search:       new URL(incomingRequest.url).search,
-          headers:      incomingRequest.headers,
+          search:       new URL(caller.url).search,
+          headers:      caller.headers,
         },
       });
-      proxyReq = await outboundRequest(out, incomingRequest);
+      proxyReq = await outboundRequest(out, caller);
     } catch (e) {
       if (!(e instanceof InjectionRefused)) throw e;
       console.log(JSON.stringify(buildDenialAuditEntry({
@@ -821,8 +865,22 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
     }
     // The upstream's answer returns as it gave it, but for the state it
     // sets for the credential, which stays here (`returnedResponse`,
-    // ADR-0082, amended 2026-12-21).
-    return requestUpstream(proxyReq, (r) => fetch(r), "vault");
+    // ADR-0082, amended 2026-12-21). A request its caller stopped waiting
+    // for is stopped, and the gateway that would record the call has gone
+    // with its caller, so the vault records it (ADR-0082, amended again
+    // 2026-12-23).
+    const outcome = await requestUpstream(proxyReq, (r) => fetch(r), "vault");
+    if (outcome.kind === "stopped") {
+      logEvent("info", {
+        target:     "vault",
+        op:         "proxy_request",
+        outcome:    "stopped",
+        subject_fp: subjectFp,
+        service,
+        err:        caller.signal.reason,
+      });
+    }
+    return outcome;
   }
 
   override async fetch(_request: Request): Promise<Response> {

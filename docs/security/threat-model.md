@@ -1,6 +1,6 @@
 ---
 title: "Threat model — Interlace lease + attestation surface"
-status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22 and twice 2026-12-23 — see callouts below)
+status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22 and three times 2026-12-23 — see callouts below)
 scope: cloister-bd7770 (lease middleware, shipped), cloister-9d49eb (cert chain verifier, shipped), cloister-bd5241 (TS wrapper, shipped), cloister-bdcbe7 (peer_attestations, shipped), cloister-bdef0c (disclosure endpoint, shipped), cloister-c80953 (confinement/v1 §7 identity-digest verify — the runner recomputes the enforced manifest's BLAKE3 digest and fail-closes against the cert-committed value before Sandbox::apply; shipped)
 related_adrs:
   - 0007-interlace-substrate.md
@@ -14,6 +14,18 @@ audit_log: _agent_log/theoretical-foundations-analyst_2026-05-09_agent_log.md (g
 > from outside in. The honest disposition of each invariant — covered, gap,
 > or known-weak — is recorded in §11 *Test contract*. Do not skip §11; that
 > is where the tests-vs-claims accounting lives.
+
+## Status update 2026-12-23 — a caller that goes away
+
+A caller that goes away stops the vault's request to the upstream: the
+gateway hands the vault's Durable Object a lifeline with each call, which
+workerd breaks when the gateway's request ends, and the vault aborts its
+request when the lifeline breaks (ADR-0082, amended again 2026-12-23). In
+§11 one row is added:
+
+| Row | Change | Test |
+|---|---|---|
+| W.14 | **Added**: a call whose caller went away stops the vault's request to the upstream | `lint/test/workerd-caller-departure.test.mjs`, `test/vault-caller-departure.test.ts` |
 
 ## Status update 2026-12-23 — the vault's one path
 
@@ -710,6 +722,7 @@ under the current bead (cloister-bd32b1) or a derivative bead.
 | W.11 | The request the vault forwards carries the body the lease verified, and the receipt counts that body | integrity, and an audit that records another call: before ADR-0007's second amendment of 2026-12-22 the lease verified a decoded copy of the body while the vault forwarded the bytes it received, and a receipt's `requestSizeBytes` was the request's `Content-Length`, 0 for a body sent without one | The route reads the body once (`receivedBody`, `src/routes/vault-proxy-route.ts`): the lease verifies those bytes, the request the vault forwards is made from them on every path, and the receipt counts them, credential-isolation/v1's "body's serialized size". | `test/routes/vault-proxy-dev-mode.test.ts` "vault proxy — the body's bytes": a body that is not UTF-8, and one sent with no `Content-Length`, through the vault's Durable Object and the audit passthrough, compared at the upstream byte for byte |
 | W.12 | **OPEN** — The vault route reads a body up to a bound before its lease is checked | availability: the route reads a call's body before the lease is checked, as every lease-gated route does since the lease signs its bytes, and reads it whole, however long | The pre-auth rate bucket bounds how many such reads one address makes, not what each holds. credential-isolation/v1 says what the proxy answers for each of its own refusals and defines neither a bound nor an answer for a body over one, so the bound waits on the capability (ADR-0053, amended 2026-12-22; `cloister-ca2582`). The edge, the token endpoint and the registry hold theirs (L.18). | none yet |
 | W.13 | A caller of a service is held to the rate the service declares, by the vault | availability, and a declaration the gateway ignored: before ADR-0082's amendment of 2026-12-23 a service's `rateLimitPerMinute` was applied only on a path no deployment ran, so a call through the vault's Durable Object was held to the caller's own budget alone | The route hands the vault the declared rate with the rest of the declaration, and the vault's Durable Object holds each caller of each service to it as a token bucket kept in its storage (`declaredRate`, `vault/src/rate-bucket.ts`), spent before the credential is looked up, so a refusal says nothing of what is stored. A call over it is the vault's 429, written in Shape R with its `Retry-After`, with no receipt and a `service_rate_limited` denial entry. A rate of 0 keeps no bucket. | `test/vault-store.test.ts` ("CredentialVault DO — a service's declared rate, for each caller"), `test/routes/vault-proxy-route.test.ts` ("VaultProxyRoute.handle — the service's declared rate, applied by the vault"), `vault/src/__tests__/rate-bucket.test.ts` ("declaredRate — a service's declared rate, as a bucket") |
+| W.14 | A call whose caller went away stops the vault's request to the upstream | availability: before ADR-0082's second amendment of 2026-12-23 the vault's request ran on when its caller went away, until the upstream answered and, once the answer was on its way back, until the upstream next sent a byte of its body, and until the upstream answered it held one of the caller's in-flight slots in the vault | The driver hands the vault's Durable Object a lifeline with each call, a stream it never writes, which workerd breaks when the gateway's request ends (`VaultDoCredentialStore`, `src/routes/vault-do-credential-store.ts`), and the object aborts its request to the upstream when the lifeline breaks (`lifelineSignal`, `src/vault-store.ts`). A call stopped before the upstream answers is `stopped`: the vault logs it and frees the caller's slot at once. One stopped while its answer is read stops the body. The vault's route keeps nothing under `waitUntil`, which would hold the lifeline until that work ended. credential-isolation/v1 says nothing of a receipt for such a call, so the vault's log is its record (ADR-0082, open). | `lint/test/workerd-caller-departure.test.mjs`, `test/vault-caller-departure.test.ts`, `test/routes/vault-do-credential-store.test.ts` ("VaultDoCredentialStore.forward — the call's lifeline") |
 
 ## 12. Doubt-but-not-disproval check
 

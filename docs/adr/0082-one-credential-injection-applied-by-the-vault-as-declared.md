@@ -33,7 +33,8 @@ carries. Amended again 2026-12-21, below: the upstream's answer returns as
 it was written, and what the vault refused is told apart from what the
 upstream answered. Amended 2026-12-23, below: the vault's Durable Object is
 the one path a call that needs a credential takes, and it applies each
-service's declared rate.
+service's declared rate. Amended again 2026-12-23, below: a caller that goes
+away stops the vault's request to the upstream.
 
 ## Amendment 2026-12-20 — what an upstream base is, is one rule, and one function writes an upstream's URL
 
@@ -456,7 +457,116 @@ declared rate was applied on that path alone.**
   the request in the route. The request the route hands the vault's Durable
   Object carries no signal, and the compatibility flags that would carry one
   across the call (`enable_abortsignal_rpc`, `enable_request_signal`) are not
-  set, so the vault's request runs to its end. That is next.
+  set, so the vault's request runs to its end. That is next. Closed by the
+  amendment below.
+
+## Amendment 2026-12-23 — a caller that goes away stops the vault's request to the upstream
+
+**The vault's request to the upstream ran on after its caller went away.**
+
+- When a caller goes away, workerd stops the gateway's request and what that
+  request was waiting on. The request to the upstream is not among them: the
+  vault's Durable Object makes it, in the object's own context, and the
+  object is not told. It waited for the upstream's answer, and once the
+  answer was on its way back, it ran until the upstream next sent a byte of
+  its body. An upstream that holds its answer open, as an event stream does
+  between events, held the request open, with no caller to read it. Until the
+  upstream answered, the call also held one of the caller's slots in the
+  vault (`MAX_INFLIGHT`, `vault/src/rate-bucket.ts`).
+- The request the vault makes carries its caller's signal (`outboundRequest`,
+  `vault/src/inject.ts`), but the caller's request reaches the vault as an
+  RPC argument, a new request whose signal nothing aborts. The flag that
+  carries an `AbortSignal` across an RPC, `enable_abortsignal_rpc`, is
+  experimental in the pinned workerd: it starts only under `--experimental`.
+  `enable_request_signal` gives the gateway's request a signal, and that is
+  not the request the vault's request is made in.
+
+### Decision
+
+- **A lifeline.** With each call, the driver that calls the vault's Durable
+  Object (`VaultDoCredentialStore`, `src/routes/vault-do-credential-store.ts`)
+  passes a stream it never writes, the call's lifeline, as `proxyRequest`'s
+  last argument. workerd breaks a stream passed over RPC when the request
+  that passed it ends: when its caller goes away, and when the caller has
+  read the answer to its end. The driver closes it for no outcome: an answer
+  that leaves nothing to stop is one a break stops nothing of, so one rule
+  covers every call, and a call that fails ends the request with its 502.
+- **The vault's route keeps nothing under `waitUntil`.** A request ends once
+  the work it keeps under `waitUntil` has ended too, and until then a stream
+  it passed holds, whenever its caller went. The vault's route is handed no
+  `AfterAnswer` (`src/router.ts`), the one way a route keeps work, so its
+  requests keep none. A route that kept some would stop the vault's request
+  only once that work had ended.
+- **The vault stops its request when the lifeline breaks.** The Durable
+  Object gives the caller's request a signal it aborts when the lifeline
+  breaks (`lifelineSignal`, `src/vault-store.ts`), so the request it makes
+  carries it, as a request to an upstream carries its caller's. Before the
+  upstream answers, the abort stops the request: the call is `stopped`, the
+  vault logs it, and the caller's slot is free at once. While the answer's
+  body is read, the abort stops the body, and the upstream's connection with
+  it. Once the caller has read the answer to its end, it changes nothing. A
+  closed lifeline stops nothing. The object reads the lifeline as a body is
+  read (`arrayBuffer`): a stream received over RPC that breaks while a
+  reader reads it leaves a rejection of workerd's own unhandled in the
+  object's isolate, whatever the reader handles, and read as a body it
+  leaves none.
+- **The answer returns as the object got it.** To know where the answer's
+  body ends, the gateway would read it through a stream of its own, and
+  workerd sends such a stream with no length: an answer the upstream sent
+  with a `Content-Length` would reach the caller chunked. Holding the
+  lifeline for the gateway's request makes the end unneeded.
+- **`stopped`.** `VaultOutcome` (`src/routes/vault-proxy.ts`) gains
+  `stopped`: the vault stopped its request because the gateway stopped
+  waiting for it. `requestUpstream` returns it for a request that fails
+  after its signal was aborted, whichever path made it. The gateway is gone
+  by then, so no route writes it, and the vault's log is its record. A
+  gateway that did see it would write it as Shape U's 502, with a receipt of
+  0, the status not known.
+- **The passthrough.** The audit passthrough's request is the route's own,
+  made in the gateway's request, and workerd stops it when the caller goes
+  away. It needs no lifeline.
+
+### What holds it
+
+- `lint/test/workerd-caller-departure.test.mjs` runs the pinned workerd on
+  what the lifeline rests on: a Worker with a Durable Object, on the
+  gateway's compatibility date and flags, an HTTP caller on a unix socket and
+  an upstream on loopback. A stream passed over RPC breaks at the object when
+  the caller goes away before the upstream answers, when it goes away while
+  the answer is read, and when it has read the answer to its end. The request
+  the object aborts then is stopped at the upstream in the first two cases,
+  and in the third the caller has the answer whole, with its length. A
+  stream passed by a request that keeps work under `waitUntil` holds until
+  that work ends, though its caller has gone. A request the Worker makes for
+  its caller is stopped when the caller goes away. The object reads its
+  lifeline as the vault does, and the Worker's isolate leaves no rejection
+  unhandled in any of them.
+- `test/vault-caller-departure.test.ts` calls the vault's Durable Object over
+  RPC with a lifeline it holds, against a test upstream that holds its answer
+  until the test releases it. A lifeline that breaks before the upstream
+  answers stops the call (`stopped`, logged) and frees the caller's slot. One
+  that breaks while a streamed answer is read stops the body. `lifelineSignal`
+  aborts when its lifeline breaks, with the error it broke with, and a closed
+  one stops nothing. A call through the gateway's router keeps nothing under
+  the request's `waitUntil`.
+- `test/routes/vault-do-credential-store.test.ts` holds the driver: the
+  lifeline is open after the call, whatever the vault answered and when the
+  call failed.
+- `test/routes/vault-proxy.test.ts` writes `stopped` as Shape U's 502, with a
+  receipt of 0.
+
+### What is still open
+
+- **A receipt for a call whose caller went away.** credential-isolation/v1
+  says nothing of one: `receipt-commitment.md` emits a receipt as the
+  response is returned to the caller, and a caller that went away is
+  returned none. The route that writes receipts goes with its caller, as it
+  did before this amendment, so the vault's log is the record of a stopped
+  call. Whether such a call has a receipt, and who writes it, is the spec's
+  to say.
+- **Cloudflare.** The tests run the workerd this repository pins. Workers on
+  Cloudflare run the same runtime, so the lifeline is expected to break there
+  as it does here, but no test runs there.
 
 ## Context
 

@@ -12,7 +12,10 @@
 // `idFromName(bundleIdName)` faithfully, threads args + body, returns what
 // the vault says the call came to (`VaultOutcome`) as it came, and reads a
 // DO RPC throw as `unknown`. Integration against a REAL vault DO is D3
-// (cloister-e2d38a).
+// (cloister-e2d38a). Each call hands the vault a lifeline, which the store
+// leaves open whatever the call came to, so the gateway's request alone ends
+// it (ADR-0082, amended again 2026-12-23; test/vault-caller-departure.test.ts
+// holds what the vault does when one breaks).
 
 import { describe, expect, it } from "vitest";
 import { VaultDoCredentialStore } from "../../src/routes/vault-do-credential-store.ts";
@@ -40,6 +43,7 @@ interface ProxyRequestCall {
   callerSub:        string;
   incomingRequest:  Request;
   declared:         DeclaredService;
+  lifeline:         ReadableStream;
 }
 
 interface FakeStubBehavior {
@@ -67,8 +71,9 @@ function fakeNamespace(behavior: FakeStubBehavior): {
           callerSub: string,
           incomingRequest: Request,
           declared: DeclaredService,
+          lifeline: ReadableStream,
         ): Promise<VaultOutcome> {
-          calls.push({ subjectFp, service, callerSub, incomingRequest, declared });
+          calls.push({ subjectFp, service, callerSub, incomingRequest, declared, lifeline });
           if (behavior.throwWith) throw behavior.throwWith;
           return behavior.respondWith ?? { kind: "answered", response: new Response("ok", { status: 200 }) };
         },
@@ -264,6 +269,68 @@ describe("VaultDoCredentialStore.forward — failure propagation", () => {
     // Non-Error throws coerce to `new Error(String(err))` — class is "Error", message is the toString
     expect(parsed.error_class).toBe("Error");
     expect(typeof parsed.error_message).toBe("string");
+  });
+});
+
+/**
+ * Whether `lifeline` is open: neither closed nor broken, with nothing written.
+ * A read of a closed or broken stream is settled when it is made, so it wins
+ * the race against one that is; a read of an open one waits.
+ */
+async function isOpen(lifeline: ReadableStream): Promise<boolean> {
+  const reader = lifeline.getReader();
+  const waiting = Symbol("waiting");
+  try {
+    return (await Promise.race([reader.read(), Promise.resolve(waiting)])) === waiting;
+  } catch (err) {
+    // A broken lifeline: a read rejects with what broke it.
+    expect(err).toBeDefined();
+    return false;
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+describe("VaultDoCredentialStore.forward — the call's lifeline", () => {
+  const outcomes: Array<[string, () => VaultOutcome]> = [
+    ["a refusal", () => ({ kind: "refused", response: new Response("{}", { status: 404 }) })],
+    ["an answer with a body", () => ({ kind: "answered", response: new Response("data: first\n\n", { status: 200 }) })],
+    ["an answer with no body", () => ({ kind: "answered", response: new Response(null, { status: 204 }) })],
+    ["a request that failed", () => ({ kind: "unreached" })],
+    ["a request the vault stopped", () => ({ kind: "stopped" })],
+  ];
+
+  it.each(outcomes)("hands the vault a lifeline it leaves open after %s", async (_what, outcome) => {
+    const { ns, calls } = fakeNamespace({ respondWith: outcome() });
+    const store = new VaultDoCredentialStore({ env: envWith(ns), bundleIdName: "router" });
+    await store.forward(TEST_PEER_FP, TEST_SERVICE, TEST_CALLER, new Request("https://x/"), TEST_DECLARED);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.lifeline).toBeInstanceOf(ReadableStream);
+    expect(await isOpen(calls[0]!.lifeline)).toBe(true);
+  });
+
+  // The route answers a failed call with its 502, which ends the gateway's
+  // request, and with it the lifeline.
+  it("leaves the lifeline open after a call to the vault that failed", async () => {
+    const { ns, calls } = fakeNamespace({ throwWith: new Error("DO RPC: connection reset by peer") });
+    const store = new VaultDoCredentialStore({ env: envWith(ns), bundleIdName: "router" });
+    const orig = console.error;
+    console.error = () => {};
+    try {
+      expect(await store.forward(TEST_PEER_FP, TEST_SERVICE, TEST_CALLER, new Request("https://x/"), TEST_DECLARED))
+        .toEqual({ kind: "unknown" });
+    } finally {
+      console.error = orig;
+    }
+    expect(await isOpen(calls[0]!.lifeline)).toBe(true);
+  });
+
+  it("hands each call a lifeline of its own", async () => {
+    const { ns, calls } = fakeNamespace({});
+    const store = new VaultDoCredentialStore({ env: envWith(ns), bundleIdName: "router" });
+    await store.forward(TEST_PEER_FP, TEST_SERVICE, TEST_CALLER, new Request("https://x/"), TEST_DECLARED);
+    await store.forward(TEST_PEER_FP, TEST_SERVICE, TEST_CALLER, new Request("https://x/"), TEST_DECLARED);
+    expect(calls[0]!.lifeline).not.toBe(calls[1]!.lifeline);
   });
 });
 

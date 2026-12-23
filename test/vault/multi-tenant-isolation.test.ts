@@ -28,7 +28,7 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import type { DeclaredService } from "../../vault/src/inject.ts";
-import { refusal } from "../helpers/vault-outcome.ts";
+import { heldLifeline, refusal } from "../helpers/vault-outcome.ts";
 
 /** The declaration a call carries (ADR-0082 §2). These tests pin denials that come before it is read. */
 const ANY_DECLARED: DeclaredService = {
@@ -134,6 +134,7 @@ describe("vault binding layer — distinct DO IDs per bundle", () => {
       "bundle:a:legitimate",          // satisfies A's allowedSubs grammar
       probe,
       ANY_DECLARED,
+      heldLifeline(),
     ));
 
     expect(response.status).toBe(404);
@@ -226,6 +227,7 @@ describe("vault SQL row layer — subject_fp filter inside a shared DO", () => {
       "bundle:b:legitimate",
       probe,
       ANY_DECLARED,
+      heldLifeline(),
     ));
 
     expect(response.status).toBe(404);
@@ -299,6 +301,7 @@ describe("vault composite — subject_fp forge + manifest mistake", () => {
       "bundle:a:malicious-payload",    // fails B's allowedSubs
       probe,
       ANY_DECLARED,
+      heldLifeline(),
     ));
 
     expect(response.status).toBe(404);
