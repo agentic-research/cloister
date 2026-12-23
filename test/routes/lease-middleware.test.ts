@@ -284,8 +284,8 @@ describe("deriveRequestScope", () => {
       .toBe("bead_create:/r/foo");
   });
 
-  // SEP-2575 methods (cloister-dabbe1). Before these entries existed, both
-  // derived "unknown:<method>" — grantable only to a "*" cert, which the
+  // SEP-2575's discovery method (cloister-dabbe1). Before its entry existed,
+  // it derived "unknown:<method>" — grantable only to a "*" cert, which the
   // grammar's own comment says should never be minted in production. Net:
   // server/discover (a spec MUST, intended as the FIRST call a client makes)
   // was scope-denied for every production cert whenever the gate enforced.
@@ -293,16 +293,18 @@ describe("deriveRequestScope", () => {
     expect(deriveRequestScope("server/discover", undefined)).toBe("server:discover");
   });
 
-  it("subscriptions/listen → subscriptions:listen", () => {
-    expect(deriveRequestScope("subscriptions/listen", { subscriptions: ["toolsListChanged"] }))
-      .toBe("subscriptions:listen");
+  // The gateway does not implement subscriptions/listen, so its scope is the
+  // one of any method it does not serve, which only a "*" cert grants.
+  it("subscriptions/listen → unknown:subscriptions/listen, as any method the gateway does not implement", () => {
+    expect(deriveRequestScope("subscriptions/listen", { notifications: { toolsListChanged: true } }))
+      .toBe("unknown:subscriptions/listen");
+    expect(scopeAllows("subscriptions:listen", deriveRequestScope("subscriptions/listen", undefined))).toBe(false);
   });
 
   it("a cert scoped server:discover grants exactly the derived discover scope", () => {
     // The grammar entry and the grant compose: this is what makes the spec's
     // MUST reachable by a NON-admin cert. Before, only "*" could pass.
     expect(scopeAllows("server:discover", deriveRequestScope("server/discover", undefined))).toBe(true);
-    expect(scopeAllows("subscriptions:listen", deriveRequestScope("subscriptions/listen", undefined))).toBe(true);
     // And it grants nothing else — no accidental widening.
     expect(scopeAllows("server:discover", "tools:list")).toBe(false);
     expect(scopeAllows("server:discover", deriveRequestScope("tools/call", { name: "bead_list" }))).toBe(false);
