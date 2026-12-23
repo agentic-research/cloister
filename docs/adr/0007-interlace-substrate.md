@@ -742,6 +742,10 @@ response, an authenticated read included, and owe none for a constant-time
 credential-isolation proxy. `/mcp` signed its answers, through a step of its
 own; a disclosure page and a write's answer carried no receipt, so a peer that
 holds the gateway to §2.6 treats each as failed.
+*(Amended 2026-12-23: a fifth admits one too, the identity bridge's token
+endpoint, `POST /oauth/token`, whose client authentication is the caller's
+lease (ADR-0086). It answers through the same function: the 200 that carries
+a token is signed, and a refusal is not.)*
 
 **Decision.** One function signs a lease-gated answer, `receiptedAnswer`
 (`src/routes/receipt-emitter.ts`), and every route that signs answers through

@@ -454,7 +454,8 @@ Ed25519 sign.
 
 > **Status (2026-12-23):** cloister signs each 2xx answer of every route
 > that admits a request by a lease, when a signer is configured: `/mcp`,
-> the disclosure endpoint's pages, and the OCI registry's writes (cloister
+> the disclosure endpoint's pages, the OCI registry's writes, and the
+> tokens its identity bridge issues (`POST /oauth/token`) (cloister
 > ADR-0007, amended 2026-12-23). It signs no other answer, no answer to a
 > request it admits with the lease gate off, and no constant-time 404.
 > Its credential-isolation proxy verifies a lease and signs none of its

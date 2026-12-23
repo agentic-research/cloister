@@ -19,7 +19,9 @@
 //                                            a caller holding a lease gets
 //                                            a JWT in its own name, for one
 //                                            scope its lease covers
-//                                            (ADR-0086)
+//                                            (ADR-0086), in an answer that
+//                                            carries its receipt
+//                                            (RECEIPTS.md §2.6)
 //
 // All five concrete paths share one EdgeRoute because they all project
 // the same underlying identity surface: `manifest.actor.fingerprint`,
@@ -95,6 +97,7 @@ import type { Backend, Gateway, Route } from "../manifest/types.ts";
 import { backendTools } from "../manifest/spec.ts";
 import { resolveActorFingerprint } from "./actor-fingerprint.ts";
 import { ERR_CA_UNAVAILABLE, gateAndVerify } from "./lease-middleware.ts";
+import { receiptedAnswer } from "./receipt-emitter.ts";
 import { readScope } from "./lease-scope.ts";
 import { logEvent } from "../obs/log.ts";
 import { base64Decode, base64ToBase64Url, base64UrlEncode } from "../wire/base64.ts";
@@ -511,7 +514,7 @@ export class WellKnownIdentityBridgeRoute implements EdgeRoute {
       expires_in:   expSec - nowSec,
       scope:        requestedScope,
     };
-    return new Response(JSON.stringify(body), {
+    const answer = new Response(JSON.stringify(body), {
       status: 200,
       headers: {
         "content-type":  "application/json; charset=utf-8",
@@ -520,6 +523,12 @@ export class WellKnownIdentityBridgeRoute implements EdgeRoute {
         "pragma":        "no-cache",
       },
     });
+    // The caller's lease admitted the request, so the answer carries its
+    // receipt (RECEIPTS.md §2.6), signed as every lease-gated route's is,
+    // over its status, its bytes and the request the lease signed
+    // (ADR-0007, amended 2026-12-23). The receipt commits to the body's
+    // hash, so it holds no token. A refusal above carries none.
+    return receiptedAnswer(answer, env, lease, "oauth_token");
   }
 }
 
@@ -547,14 +556,13 @@ function backendCapabilityNames(backend: Backend): readonly string[] {
 // ── Notme delegation ─────────────────────────────────────────────────────
 
 /**
- * POST the signing-input bytes to notme's `/internal/sign-jwt` endpoint
- * and return the base64url signature. Returns `null` on any failure;
+ * Ask notme's `NOTME_JWT` RPC entrypoint to sign the token's two segments,
+ * and return the base64url signature. Returns `null` on any failure; the
  * caller maps null → 503 so the OAuth error stays out of the failure
  * detail (no signing-key oracle).
  *
- * Exported for testability — tests can stub the env.NOTME service
- * binding directly, but exposing the helper also lets unit tests
- * assert the contract independently.
+ * Exported for testability: a test binds `NOTME_JWT` to a stand-in, and
+ * can assert the contract independently.
  */
 export async function fetchJwtSignature(
   env: Env,

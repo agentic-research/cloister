@@ -30,6 +30,18 @@ import {
   type VerifiedLease,
 } from "../../src/routes/lease-middleware.ts";
 import { needText } from "../../src/routes/lease-scope.ts";
+import { signLeaseHeaders, type EphemeralIdentity } from "../../src/harness-shim/lease-signer.ts";
+import { base64UrlEncode } from "../../src/wire/base64.ts";
+import { INTERLACE_RECEIPT_HEADER, sha256 } from "../../src/wire/receipts.ts";
+import {
+  CERT_ADMIN_B64,
+  EPHEMERAL_PRIV_SEED_B64,
+  EPHEMERAL_PUBKEY_B64,
+  MASTER_PUBKEY_B64_STD,
+  NOT_AFTER,
+  NOT_BEFORE,
+} from "../wire/fixtures/cert-chain.ts";
+import { receiptKey, verifiedReceipt } from "../helpers/receipt-key.ts";
 
 // ── Fixtures ──────────────────────────────────────────────────────────────
 
@@ -60,21 +72,17 @@ function makeManifest(overrides: Partial<Gateway> = {}): Gateway {
   };
 }
 
-type FetchResponder = (req: Request) => Promise<Response> | Response;
-
 // 32-byte raw Ed25519 public key, base64-standard. The shape that
 // notme's CABundle.keys uses (per cloister-c614ae).
 const RAW_PUBKEY_B64_32 = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
 
 function envWith(
   extras: Record<string, string | null> = {},
-  notme?: FetchResponder,
   jwtSigner?: Env["NOTME_JWT"],
 ): Env {
   return Object.assign({}, env, {
     INTERLACE_MASTER_PUBKEY: RAW_PUBKEY_B64_32,
     ...extras,
-    ...(notme ? { NOTME: { fetch: notme } as unknown as Env["NOTME"] } : {}),
     // NOTME_JWT is UNBOUND unless a test asks for it. miniflare binds the name
     // globally from wrangler.toml (a fetch stub, so workerd starts), and an RPC
     // stub is a Proxy — `typeof x.issuerPublicKey === "function"` is true for
@@ -400,9 +408,9 @@ function tokenRequest(body: string): Request {
 describe("WellKnownIdentityBridgeRoute — /oauth/token", () => {
   it("end-to-end: POST client_credentials → JWT → JWKS-verifiable signature", async () => {
     // Build a real keypair so the JWKS publishes a key whose private
-    // half exists for the test. The stub for env.NOTME below signs
-    // with that private key — mimicking notme's /internal/sign-jwt
-    // contract end-to-end without needing the real notme worker.
+    // half exists for the test. The stand-in for NOTME_JWT below signs
+    // with that private key, as notme's signer does, without the real
+    // notme worker.
     const kp = await crypto.subtle.generateKey(
       { name: "Ed25519" },
       true,
@@ -439,7 +447,7 @@ describe("WellKnownIdentityBridgeRoute — /oauth/token", () => {
     const form = "grant_type=client_credentials&scope=tool%3Abead_create%3A%2A&audience=https%3A%2F%2Frp.example";
     const tokenRes = await route.handle(
       tokenRequest(form),
-      envWith({ INTERLACE_MASTER_PUBKEY: pubB64Std }, undefined, jwtSigner),
+      envWith({ INTERLACE_MASTER_PUBKEY: pubB64Std }, jwtSigner),
     );
     expect(tokenRes.status).toBe(200);
     // The gate checked the caller's lease for exactly the scope the token
@@ -521,7 +529,7 @@ describe("WellKnownIdentityBridgeRoute — /oauth/token", () => {
       vi.setSystemTime(NOW_MS);
       const res = await new WellKnownIdentityBridgeRoute(manifest, gate).handle(
         tokenRequest("grant_type=client_credentials&scope=tool%3Abead_create%3A%2A"),
-        envWith({}, undefined, signer),
+        envWith({}, signer),
       );
       expect(res.status).toBe(200);
       const token = await res.json() as { access_token: string; expires_in: number };
@@ -591,12 +599,13 @@ describe("WellKnownIdentityBridgeRoute — /oauth/token", () => {
     expect(body.error).toBe("unsupported_grant_type");
   });
 
-  it("returns 503 temporarily_unavailable when notme can't sign", async () => {
-    const notme: FetchResponder = async () => new Response("nope", { status: 404 });
+  it("returns 503 temporarily_unavailable when no token signer is bound", async () => {
+    // NOTME_JWT unset, as under raw workerd, where notme runs outside the
+    // gateway's process (`fetchJwtSignature`).
     const route = new WellKnownIdentityBridgeRoute(makeManifest(), passingGate([]));
     const res = await route.handle(
       tokenRequest("grant_type=client_credentials&scope=tool%3Abead_create%3A%2A"),
-      envWith({}, notme),
+      envWith(),
     );
     expect(res.status).toBe(503);
     const body = await res.json() as Record<string, unknown>;
@@ -615,7 +624,7 @@ describe("WellKnownIdentityBridgeRoute — /oauth/token", () => {
     const route = new WellKnownIdentityBridgeRoute(makeManifest());
     const res = await route.handle(
       tokenRequest("grant_type=client_credentials&scope=tool%3Abead_create%3A%2A"),
-      envWith({}, undefined, jwtSigner),
+      envWith({}, jwtSigner),
     );
     expect(res.status).toBe(401);
     expect(res.headers.get("www-authenticate")).toBe("Signet");
@@ -728,6 +737,126 @@ describe("WellKnownIdentityBridgeRoute — /oauth/token", () => {
   });
 });
 
+// ── Receipts (RECEIPTS.md §2.6; ADR-0007, amended 2026-12-23) ─────────────
+//
+// The endpoint admits a request by the caller's lease, so the 200 that
+// carries a token carries its receipt, over the answer's bytes and the
+// request the lease signed (§2.1, §5), as every lease-gated route's 2xx
+// does. No refusal carries one: not a lease the gate refuses, and not a 503
+// after it admitted one. The gate is the real one. The static dev bundle
+// (CLOISTER_MODE=dev with DEV_CA_MASTER, ADR-0042) is the authority, so the
+// fixture's admin certificate, whose scope is `*`, verifies with no notme;
+// its window spans more than the 300 seconds `makeManifest` declares, so the
+// gateway here declares the golden certificates' own lifetime. No delegated
+// receipt signer is bound, so the gateway signs with its own key, made when
+// the test runs.
+
+describe("WellKnownIdentityBridgeRoute — a token answer carries its receipt (RECEIPTS.md §2.6)", () => {
+  const ADMIN: EphemeralIdentity = {
+    certB64:     CERT_ADMIN_B64,
+    privSeedB64: EPHEMERAL_PRIV_SEED_B64,
+    pubKeyB64:   EPHEMERAL_PUBKEY_B64,
+  };
+  const FORM = "grant_type=client_credentials&scope=tool%3Abead_create%3A%2A";
+  const manifest = makeManifest({
+    policy: { maxCertLifetimeSeconds: NOT_AFTER - NOT_BEFORE, requireInterlock: false, minAlgorithm: "ed25519" },
+  });
+
+  /** A token signer that signs every request, with a key made when the test runs. */
+  async function tokenSigner(): Promise<Env["NOTME_JWT"]> {
+    const pair = (await crypto.subtle.generateKey({ name: "Ed25519" }, false, ["sign", "verify"])) as CryptoKeyPair;
+    return {
+      async signJwt({ headerB64, payloadB64 }) {
+        const signature = await crypto.subtle.sign(
+          "Ed25519", pair.privateKey, new TextEncoder().encode(`${headerB64}.${payloadB64}`),
+        );
+        return { ok: true, signature: new Uint8Array(signature), kid: "receipt-test" };
+      },
+      async issuerPublicKey() { return { ok: false, code: "unused", message: "unused" }; },
+    };
+  }
+
+  function receiptEnv(signingKey: string, jwtSigner: Env["NOTME_JWT"]): Env {
+    return Object.assign(
+      envWith({
+        CLOISTER_MODE:       "dev",
+        DEV_CA_MASTER:       MASTER_PUBKEY_B64_STD,
+        DEV_CA_EPOCH:        "7",
+        RECEIPT_SIGNING_KEY: signingKey,
+      }, jwtSigner),
+      { NOTME_RECEIPTS: undefined },
+    ) as Env;
+  }
+
+  /** A token request the admin certificate's lease signs, and the canonical bytes it signs (interlace-spec 0.1.0 §3.2). */
+  async function signedTokenRequest(form: string): Promise<{ request: Request; canonical: Uint8Array; nonce: Uint8Array }> {
+    const url = `${BASE_URL}${PATH_OAUTH_TOKEN}`;
+    const body = new TextEncoder().encode(form);
+    const tsMs = Date.now();
+    const nonce = crypto.getRandomValues(new Uint8Array(16));
+    const headers = await signLeaseHeaders({ method: "POST", url, body, identity: ADMIN, tsMs, nonce });
+    const head = new TextEncoder().encode(`POST\n${url}\n${tsMs}\n${base64UrlEncode(nonce)}\n`);
+    const canonical = new Uint8Array(head.length + body.length);
+    canonical.set(head, 0);
+    canonical.set(body, head.length);
+    const request = new Request(url, {
+      method:  "POST",
+      headers: new Headers({ ...headers, "content-type": "application/x-www-form-urlencoded" }),
+      body,
+    });
+    return { request, canonical, nonce };
+  }
+
+  it("a token the gate admits is answered with a receipt over the answer's bytes and the request the lease signed", async () => {
+    const key = await receiptKey();
+    const { request, canonical, nonce } = await signedTokenRequest(FORM);
+
+    const res = await new WellKnownIdentityBridgeRoute(manifest).handle(request, receiptEnv(key.setting, await tokenSigner()));
+
+    expect(res.status).toBe(200);
+    const receipt = await verifiedReceipt(res, key);
+    expect(receipt.status).toBe(200);
+    expect(receipt.nonce).toEqual(nonce);
+    expect(receipt.requestHash).toEqual(await sha256(canonical));
+    const body = new Uint8Array(await res.arrayBuffer());
+    expect(receipt.bodyHash).toEqual(await sha256(body));
+    expect((JSON.parse(new TextDecoder().decode(body)) as { token_type: string }).token_type).toBe("Bearer");
+  });
+
+  it("a 503 after the gate admitted the lease carries no receipt", async () => {
+    const key = await receiptKey();
+    const { request } = await signedTokenRequest(FORM);
+    const refusing: Env["NOTME_JWT"] = {
+      async signJwt() { return { ok: false, code: "ISSUER_NOT_DELEGATED", message: "refused" }; },
+      async issuerPublicKey() { return { ok: false, code: "unused", message: "unused" }; },
+    };
+
+    const res = await new WellKnownIdentityBridgeRoute(manifest).handle(request, receiptEnv(key.setting, refusing));
+
+    expect(res.status).toBe(503);
+    expect((await res.json() as Record<string, unknown>).error).toBe("temporarily_unavailable");
+    expect(res.headers.get(INTERLACE_RECEIPT_HEADER)).toBeNull();
+  });
+
+  it("a lease the gate refuses is answered with no receipt", async () => {
+    const key = await receiptKey();
+    // The lease signs one form and the request carries another, so its
+    // signature does not verify over the bytes sent.
+    const { request } = await signedTokenRequest(FORM);
+    const sent = new Request(request.url, {
+      method:  "POST",
+      headers: request.headers,
+      body:    `${FORM}&audience=https%3A%2F%2Frp.example`,
+    });
+
+    const res = await new WellKnownIdentityBridgeRoute(manifest).handle(sent, receiptEnv(key.setting, await tokenSigner()));
+
+    expect(res.status).toBe(401);
+    expect((await res.json() as Record<string, unknown>).error).toBe("invalid_client");
+    expect(res.headers.get(INTERLACE_RECEIPT_HEADER)).toBeNull();
+  });
+});
+
 // ── base64 helpers (test-local) ───────────────────────────────────────────
 
 function b64Encode(bytes: Uint8Array): string {
@@ -775,7 +904,7 @@ describe("JWKS publishes the key that SIGNS, not a copy of it", () => {
     const res = await new WellKnownIdentityBridgeRoute(makeManifest()).handle(
       makeReq(PATH_JWKS),
       // The env still names the MASTER, exactly as a tree mid-migration would.
-      envWith({ INTERLACE_MASTER_PUBKEY: MASTER }, undefined, signerServing(DELEGATED)),
+      envWith({ INTERLACE_MASTER_PUBKEY: MASTER }, signerServing(DELEGATED)),
     );
     expect(res.status).toBe(200);
     const { keys } = await res.json() as { keys: { x: string }[] };
@@ -791,7 +920,7 @@ describe("JWKS publishes the key that SIGNS, not a copy of it", () => {
       async issuerPublicKey() { return { ok: false as const, code: "ISSUER_NOT_DELEGATED", message: "no" }; },
     };
     const res = await new WellKnownIdentityBridgeRoute(makeManifest()).handle(
-      makeReq(PATH_JWKS), envWith({ INTERLACE_MASTER_PUBKEY: MASTER }, undefined, refusing));
+      makeReq(PATH_JWKS), envWith({ INTERLACE_MASTER_PUBKEY: MASTER }, refusing));
     expect(res.status).toBe(503);
     expect(await res.text()).not.toContain(MASTER);
   });
@@ -802,7 +931,7 @@ describe("JWKS publishes the key that SIGNS, not a copy of it", () => {
       async issuerPublicKey(): Promise<never> { throw new Error("down"); },
     };
     const res = await new WellKnownIdentityBridgeRoute(makeManifest()).handle(
-      makeReq(PATH_JWKS), envWith({ INTERLACE_MASTER_PUBKEY: MASTER }, undefined, broken));
+      makeReq(PATH_JWKS), envWith({ INTERLACE_MASTER_PUBKEY: MASTER }, broken));
     expect(res.status).toBe(503);
   });
 
