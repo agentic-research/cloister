@@ -234,19 +234,30 @@ response as admitted:
     no more than `L` ahead of P's, and A signed before the response
     arrived, so no later than `now_P + L`. How long A took to answer
     bounds neither.
+13. Verify `status` is the status code of A's response as P received
+    it.
 
 A receipt that fails any step **MUST** be rejected; P **MUST** treat
 the response as if A returned 5xx (because A did not provide
 non-repudiable admission).
 
+> **Amended 2026-12-23 (`cloister-ca2582`).** Step 13 is new. A
+> commitment carries the status A answered with (§2.1), and steps 1 to
+> 12 compared it with nothing P received: they hold the body (step 10)
+> and the allowlisted headers (step 11), and the status line is
+> neither. So a receipt verified for any answer whose body and
+> allowlisted headers were those A signed, whatever its status.
+
 #### 2.2.2 V historical audit (at arbitrary later time T)
 
 Auditor V receiving a receipt + claimed request at time T:
 
-1. Steps 1–6 and 9–12 of §2.2.1 (skip step 7 — the current/previous
+1. Steps 1–6 and 9–13 of §2.2.1 (skip step 7 — the current/previous
    epoch tolerance does not apply at audit time), each reading the
    claimed request where §2.2.1 reads P's: its canonical bytes for
-   step 5, and their nonce and `ts` fields for steps 4 and 12.
+   step 5, and their nonce and `ts` fields for steps 4 and 12; and the
+   claimed response where §2.2.1 reads the one P received: its body,
+   allowlisted headers and status for steps 10, 11 and 13.
    **Step 12 (audit form)** checks `ts − L ≤ timestamp_ms` alone: V
    holds no clock that saw the response arrive.
 2. **Step 7 (audit form)**: resolve the pubkey for the receipt's
