@@ -1,6 +1,6 @@
 ---
 title: "Threat model — Interlace lease + attestation surface"
-status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22 and fourteen times 2026-12-23 — see callouts below)
+status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22 and fifteen times 2026-12-23 — see callouts below)
 scope: cloister-bd7770 (lease middleware, shipped), cloister-9d49eb (cert chain verifier, shipped), cloister-bd5241 (TS wrapper, shipped), cloister-bdcbe7 (peer_attestations, shipped), cloister-bdef0c (disclosure endpoint, shipped), cloister-c80953 (confinement/v1 §7 identity-digest verify — the runner recomputes the enforced manifest's BLAKE3 digest and fail-closes against the cert-committed value before Sandbox::apply; shipped)
 related_adrs:
   - 0007-interlace-substrate.md
@@ -14,6 +14,19 @@ audit_log: _agent_log/theoretical-foundations-analyst_2026-05-09_agent_log.md (g
 > from outside in. The honest disposition of each invariant — covered, gap,
 > or known-weak — is recorded in §11 *Test contract*. Do not skip §11; that
 > is where the tests-vs-claims accounting lives.
+
+## Status update 2026-12-23 — the token endpoint signs its answers
+
+The identity bridge's token endpoint, `POST /oauth/token`, admits a request
+by the caller's lease (ADR-0086), and signs the 200 that carries a token as
+every lease-gated route signs a 2xx answer, through `receiptedAnswer`
+(ADR-0007, amended 2026-12-23). The receipt commits to the body's hash, so
+it holds no token. A refusal carries none, and neither does a 503 for want
+of a token signer. In §11 a row changes in place:
+
+| Row | Change | Test |
+|---|---|---|
+| L.21 | **Changed**: the token endpoint's 200 carries its receipt too | "WellKnownIdentityBridgeRoute — a token answer carries its receipt (RECEIPTS.md §2.6)" (`test/routes/well-known-identity.test.ts`) |
 
 ## Status update 2026-12-23 — a run's host processes
 
@@ -832,7 +845,7 @@ under the current bead (cloister-bd32b1) or a derivative bead.
 | L.18 | A body is read up to a bound before its lease is checked: the MCP edge 4 MiB, the token endpoint 100 KiB, the registry its `maxBlobBytes` (ADR-0053, amended 2026-12-22) | `test/wire/bounded-body.test.ts` (a declared length over the bound refused unread, the bytes counted whatever the length declares, a body that never ends cancelled) + "refuses a body one byte past the bound as the MCP TypeScript SDK does, before its lease is read" + "reads a body of the bound and checks its lease" + "refuses a Content-Length over the bound before reading the body" (`test/mcp-auth.test.ts`) + "refuses a form one byte past the bound as invalid_request, before the gate is asked" (`test/routes/well-known-identity.test.ts`) + "refuses a push over the cap before the gate, on every push verb" (`test/routes/oci-registry-push.test.ts`) |
 | L.19 | A certificate whose scope the grammar does not read is refused as unauthenticated, naming the rule it breaks, whatever the request needs | "refuses a cert whose scope the grammar does not read as ERR_UNAUTHENTICATED, naming the rule it breaks" (`test/routes/lease-middleware.test.ts`) + "refuses a certificate whose scope the grammar does not read as unauthenticated, naming the rule it breaks" (`test/routes/lease-scope.test.ts`) |
 | L.20 | A call through the vault needs `vault:proxy:<service>`: a lease for another service is refused, and the upstream is not called | "a lease for another service is refused 401, and the upstream is not called" (`test/routes/vault-proxy-lease-gate.test.ts`) |
-| L.21 | A 2xx answer a lease admitted carries its receipt, over its status, its bytes and the request the lease signed (RECEIPTS.md §2.1, §2.6), on `/mcp`, the disclosure endpoint and the registry's writes; a refusal, a 404, and an answer the gate let through with no lease carry none (`receiptedAnswer`, ADR-0007, amended 2026-12-23) | "receiptedAnswer — the receipt a lease-gated answer carries" (`test/routes/receipt-emitter.test.ts`) + "DisclosureRoute — receipts (RECEIPTS.md §2.6)" (`test/routes/disclosure.test.ts`) + "OciRegistryRoute — a lease-gated write's answer carries its receipt" (`test/routes/oci-registry-push.test.ts`) + `test/spec/interlace-receipts.test.ts` |
+| L.21 | A 2xx answer a lease admitted carries its receipt, over its status, its bytes and the request the lease signed (RECEIPTS.md §2.1, §2.6), on `/mcp`, the disclosure endpoint, the registry's writes and the token endpoint; a refusal, a 404, and an answer the gate let through with no lease carry none (`receiptedAnswer`, ADR-0007, amended 2026-12-23) | "receiptedAnswer — the receipt a lease-gated answer carries" (`test/routes/receipt-emitter.test.ts`) + "DisclosureRoute — receipts (RECEIPTS.md §2.6)" (`test/routes/disclosure.test.ts`) + "OciRegistryRoute — a lease-gated write's answer carries its receipt" (`test/routes/oci-registry-push.test.ts`) + "WellKnownIdentityBridgeRoute — a token answer carries its receipt (RECEIPTS.md §2.6)" (`test/routes/well-known-identity.test.ts`) + `test/spec/interlace-receipts.test.ts` |
 | L.22 | A receipt's `timestamp_ms` is when the gateway signs it, and a verifier holds it no earlier than the request's `ts` less `MAX_CLOCK_SKEW_MS` and, as a peer, no later than its clock as the answer arrives plus the bound; the auditor's check makes §2.2.2's steps 4 and 12 from the claimed request (RECEIPTS.md §2.1, §2.2, amended 2026-12-23) | "writes the clock as it signs into timestamp_ms" (`test/routes/receipt-emitter.test.ts`) + "verifyReceiptPLive step 12: when A signed" and "verifyReceiptVArchival (§2.2.2 audit)" (`test/wire/receipt-verify.test.ts`) + "a slow answer carries the time it was signed, which P verifies" (`test/spec/interlace-receipts.test.ts`) |
 | L.23 | A commitment holds the eight keys RECEIPTS.md §2.1 requires and its optional keys alone: an `origins_hash` of 32 bytes, and a `delegation` of UTF-8 text that is not empty. A verifier refuses any other key, and either optional key in another form | "delegation is optional, read as §2.1 defines it" (`test/wire/receipts.test.ts`), "verifies a receipt that names a delegation" (`test/wire/receipt-verify.test.ts`) |
 | L.24 | A gateway notme signs for gets a receipt for each answer the gate admitted, one whose content has origins included: notme's signer admits `origins_hash` | open: asked of notme (`cloister-ca2582`) |

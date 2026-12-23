@@ -373,8 +373,9 @@ function owesReceipt(status: number): boolean {
 /**
  * `response` with its Interlace-Receipt (RECEIPTS.md §2.1, §2.6), when the
  * gate admitted the request it answers with a lease. The routes that admit a
- * request by a lease answer through it: `/mcp`, the disclosure endpoint and
- * the registry's writes (ADR-0007, amended 2026-12-23). The vault's proxy
+ * request by a lease answer through it: `/mcp`, the disclosure endpoint, the
+ * registry's writes and the token endpoint (ADR-0007, amended 2026-12-23).
+ * The vault's proxy
  * verifies a lease too and signs no answer yet: it streams the upstream's
  * answer back, which a receipt that commits to the body cannot ride in its
  * headers, and credential-isolation/v1 leaves what its header holds open.
