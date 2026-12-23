@@ -714,8 +714,7 @@ export class OciRegistryRoute implements EdgeRoute {
     // ADR-0053 (cloister-220c9d): one flow owns gate → verify → verdict. The
     // gate verifies the bytes the handler read before it (`readPush`): the
     // signature covers the body as it arrived (interlace-spec 0.1.0 §3.2),
-    // and the handler stores those same bytes. The gate's clock is the
-    // receipt's (RECEIPTS.md §2.1): the time the request was admitted.
+    // and the handler stores those same bytes.
     const nowMs = Date.now();
     const verdict = await gateAndVerify(env, nowMs, {
       req:    request,
@@ -733,7 +732,7 @@ export class OciRegistryRoute implements EdgeRoute {
     // `off` (dev opt-out) or `pass` → the write runs; with `off` there is no
     // lease, so its answer carries no receipt.
     const lease = verdict.kind === "pass" ? verdict.lease : undefined;
-    return receiptedAnswer(await write(), env, nowMs, lease, "oci_registry");
+    return receiptedAnswer(await write(), env, lease, "oci_registry");
   }
 }
 

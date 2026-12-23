@@ -82,35 +82,6 @@ export const HEADER_ALLOWLIST: readonly string[] = Object.freeze([
   "www-authenticate",
 ]);
 
-/**
- * Tolerance window for `timestamp_ms` clock-skew per §2.2.1 step 12.
- * Matches the 0.1.0 lease-envelope MAX_CLOCK_SKEW_MS (60s) extended to
- * RECEIPTS.md's stated ±300s (the receipt construction lives later in
- * the response pipeline, so a wider tolerance covers asymmetric
- * forward latency).
- */
-export const RECEIPT_CLOCK_SKEW_MS = 300_000;
-
-/**
- * Maximum age of a commitment cloister BUILDS, as opposed to one it accepts.
- *
- * Deliberately tighter than `RECEIPT_CLOCK_SKEW_MS`, and the asymmetry is the
- * point. That constant is the VERIFY tolerance — the spec's ±300s, applied to
- * receipts cloister receives — and narrowing it would start rejecting valid
- * receipts from conformant peers.
- *
- * This one governs emission. When cloister delegates signing to notme, both
- * sides enforce ±300s independently, so a commitment stamped at the very edge
- * of cloister's window can be outside notme's by the time the RPC lands. The
- * result is a remote TIMESTAMP_OUT_OF_RANGE — a non-retryable rejection caused
- * by round-trip latency rather than by anything wrong with the receipt.
- *
- * 240s leaves ~60s of headroom for that trip. Raised by notme during the
- * ADR-014 integration review (cloister-35ccf7); an equal window on both sides
- * looks symmetric and is the one arrangement guaranteed to fail at the edge.
- */
-export const RECEIPT_EMIT_MAX_AGE_MS = 240_000;
-
 // ── Schema types ──────────────────────────────────────────────────────────
 
 /**
@@ -127,7 +98,10 @@ export interface ReceiptCommitment {
   bodyHash:     Uint8Array;
   /** SHA-256(canonical_cbor(allowlisted headers map)). */
   headersHash:  Uint8Array;
-  /** Unix milliseconds at admission. */
+  /**
+   * Unix milliseconds at which A signs the commitment, on A's clock (§2.1).
+   * The request's own time is its ts, which `requestHash` commits to.
+   */
   timestampMs:  number;
   /** SHA-256(A.master_pubkey). */
   actorFp:      Uint8Array;

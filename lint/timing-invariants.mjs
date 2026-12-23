@@ -69,7 +69,7 @@ const cloister = {
     "BUNDLE_REFRESH_MS",
   ),
   MAX_CLOCK_SKEW_MS: readNumberConstant(
-    "src/routes/lease-middleware.ts",
+    "src/wire/lease-envelope.ts",
     /export const MAX_CLOCK_SKEW_MS\s*=\s*([^;]+);/,
     "MAX_CLOCK_SKEW_MS",
   ),

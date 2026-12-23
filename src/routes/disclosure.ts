@@ -168,9 +168,6 @@ export class DisclosureRoute implements EdgeRoute {
     // (collapses into the same constant-time 404). `off` (dev opt-out) yields no
     // reject; `pass` authorizes; `reject` (auth failure OR prod fail-closed on
     // an empty anchor) denies. The DO RPCs below still run regardless.
-    //
-    // The gate's clock is the receipt's (`nowMs`, RECEIPTS.md §2.1), as on
-    // /mcp: the time the request was admitted.
     const nowMs = Date.now();
     const gateVerdict = await gateAndVerify(env, nowMs, {
       req: request, body: new Uint8Array(0), method: "disclosure",
@@ -322,7 +319,7 @@ export class DisclosureRoute implements EdgeRoute {
         "cache-control": "no-store",
       },
     });
-    return receiptedAnswer(answer, env, nowMs, lease, "disclosure");
+    return receiptedAnswer(answer, env, lease, "disclosure");
   }
 
 }

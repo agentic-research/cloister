@@ -113,7 +113,7 @@ commitment_cbor = canonical_cbor({
   "status":        <uint; HTTP status code, 200..299>,
   "body_hash":     <bytes-32; SHA-256(response_body_bytes), SHA-256("") if empty>,
   "headers_hash":  <bytes-32; SHA-256(headers_canon)>,
-  "timestamp_ms":  <uint; unix milliseconds at admission>,
+  "timestamp_ms":  <uint; unix milliseconds at which A signs this commitment, on A's clock>,
   "actor_fp":      <bytes-32; SHA-256 of A's master pubkey>,
   "epoch":         <uint; A's current key epoch from .well-known/interlace/index.json>,
 })
@@ -146,6 +146,24 @@ disambiguation when V holds receipts from multiple actors and bounds
 the receipt's claim to a specific master identity even before pubkey
 resolution.
 
+The `timestamp_ms` field is when A signs the commitment, read from A's
+clock as it signs. The request's own time is its `ts` (0.1.0 §3.1),
+which `request_canon` holds and `request_hash` commits to, so a receipt
+says both when P asked and when A answered. It is a signed statement's
+issuance time, as JWT's `iat` is (RFC 7519 §4.1.6, "the time at which
+the JWT was issued") and HTTP Message Signatures' `created` is (RFC
+9421 §2.3), and it is the time §2.7 reads as when a receipt was signed.
+
+> **Amended 2026-12-23 (`cloister-ca2582`).** `timestamp_ms` was "unix
+> milliseconds at admission", and §2.2.1 step 12 held it within ±300 s
+> of P's clock as the response arrived, citing a section 0.1.0 does not
+> have. So a receipt for an answer that took longer than that failed
+> P's check, a signer that holds a commitment's time to its own clock
+> refused to sign one, and §2.1 and §2.7 disagreed on what the time
+> was. It is now the time A signs, and step 12 holds it to the
+> request's `ts` and to P's clock by the lease's own bound (0.1.0 §3.4
+> step 2), however long the answer took.
+
 ### 2.2 Receipt verification — split by audience
 
 The verification procedure differs for live verification (P at receive
@@ -176,8 +194,15 @@ response as admitted:
 10. Verify `body_hash` matches `SHA-256(observed_response_body_bytes)`.
 11. Verify `headers_hash` matches `SHA-256(canonical headers from
     A's actual response, restricted to HEADER_ALLOWLIST)`.
-12. Verify `timestamp_ms` is within ±300s of P's clock (clock-skew
-    bound per 0.1.0 §6.2.7).
+12. Verify `ts − L ≤ timestamp_ms ≤ now_P + L`, where `ts` is the
+    `<ts>` field of P's request_canon (0.1.0 §3.2), `now_P` is P's
+    clock as the response arrives, and `L` is the lease's clock-skew
+    bound, 60 000 ms (0.1.0 §3.4 step 2). A admits the request only
+    with its clock within `L` of `ts`, and signs after it admits, so A
+    signed no earlier than `ts − L`. That check also holds A's clock
+    no more than `L` ahead of P's, and A signed before the response
+    arrived, so no later than `now_P + L`. How long A took to answer
+    bounds neither.
 
 A receipt that fails any step **MUST** be rejected; P **MUST** treat
 the response as if A returned 5xx (because A did not provide
@@ -188,7 +213,11 @@ non-repudiable admission).
 Auditor V receiving a receipt + claimed request at time T:
 
 1. Steps 1–6 and 9–12 of §2.2.1 (skip step 7 — the current/previous
-   epoch tolerance does not apply at audit time).
+   epoch tolerance does not apply at audit time), each reading the
+   claimed request where §2.2.1 reads P's: its canonical bytes for
+   step 5, and their nonce and `ts` fields for steps 4 and 12.
+   **Step 12 (audit form)** checks `ts − L ≤ timestamp_ms` alone: V
+   holds no clock that saw the response arrive.
 2. **Step 7 (audit form)**: resolve the pubkey for the receipt's
    `epoch` from the **archival** CA bundle (see §2.3). Audit may
    succeed against a long-retired epoch as long as the bundle still
@@ -273,7 +302,7 @@ stream_open_commitment = canonical_cbor({
   "status":        200,
   "stream_mode":   "sse" | "ndjson",
   "stream_id":     <bytes-16; A's per-stream random identifier>,
-  "timestamp_ms":  <uint; unix milliseconds at admission>,
+  "timestamp_ms":  <uint; unix milliseconds at which A signs this commitment>,
   "actor_fp":      <bytes-32>,
   "epoch":         <uint>,
 })
@@ -319,7 +348,7 @@ stream_close_commitment = canonical_cbor({
   "tip_hash":             <bytes-32; event_hash[last], or open_commitment_hash if event_count=0>,
   "event_count":          <uint; n+1>,
   "close_status":         "ok" | "client-disconnect" | "server-shutdown",
-  "timestamp_ms":         <uint>,
+  "timestamp_ms":         <uint; unix milliseconds at which A signs this commitment>,
 })
 
 # Empty-stream edge case: when event_count = 0 (stream opened and

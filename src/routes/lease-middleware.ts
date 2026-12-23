@@ -40,7 +40,7 @@ import { leaseEnforced } from "./lease-gate.ts";
 import { logEvent } from "../obs/log.ts";
 import { verifyCertChain, type CertClaims } from "../wire/signet-verify.ts";
 import { base64Decode, base64UrlEncode, canonicalBase64UrlBytes } from "../wire/base64.ts";
-import { canonicalDecimalValue } from "../wire/decimal.ts";
+import { MAX_CLOCK_SKEW_MS, canonicalRequestBytes, leaseNonce, leaseTs } from "../wire/lease-envelope.ts";
 import { hexEncode } from "../wire/hex.ts";
 import { trustStoreStub } from "../trust-store.ts";
 import { meets, needText, readScope, type LeaseNeed } from "./lease-scope.ts";
@@ -80,19 +80,6 @@ export type LeaseErrorCode =
   | typeof ERR_EPOCH_MISMATCH
   | typeof ERR_CLOCK_SKEW;
 
-/**
- * Maximum tolerated divergence between caller-claimed `X-Signet-Ts`
- * and server clock. Rejects requests with `ts` more than ±60s from
- * `nowMs` (cloister-c7e3e3 / threat-model §6.2.7).
- *
- * Why 60s: matches notme's typical cert-mint clock-skew tolerance and
- * is well inside the 5-minute cert TTL. Tighter than this risks legitimate
- * NTP skew on dev machines; looser opens a longer replay-window before
- * cert expiry (defense-in-depth — the seen_nonces ledger handles
- * exact replays, this bounds time-shifted replays).
- */
-export const MAX_CLOCK_SKEW_MS = 60_000;
-
 // ── Header parsing ───────────────────────────────────────────────────────
 
 /**
@@ -106,9 +93,6 @@ export type LeaseHeader = (typeof LEASE_HEADERS)[number];
 /** The scheme `Authorization` names, with the one space after it (§3.1, case-sensitive). */
 const SIGNET_SCHEME = "Signet ";
 
-/** The fewest raw bytes a nonce holds (§3.1). */
-const MIN_NONCE_BYTES = 16;
-
 /** The bytes of an Ed25519 signature (RFC 8032 §5.1.6). */
 const SIGNATURE_BYTES = 64;
 
@@ -120,7 +104,7 @@ export interface ParsedAuthHeaders {
   tsText:  string;
   /** X-Signet-Ts read: Unix milliseconds. */
   ts:      number;
-  /** The nonce's raw bytes: at least `MIN_NONCE_BYTES`. */
+  /** The nonce's raw bytes, read by `leaseNonce`: at least `MIN_NONCE_BYTES`. */
   nonce:   Uint8Array;
 }
 
@@ -156,15 +140,12 @@ export function parseAuthHeaders(req: Request): ParsedAuthHeaders | AuthHeaderEr
     if (!req.headers.has(header)) return { kind: "missing_required_header", header };
   }
 
-  const nonce = canonicalBase64UrlBytes(req.headers.get("X-Signet-Nonce")!);
-  if (nonce === null || nonce.length < MIN_NONCE_BYTES) return { kind: "malformed_nonce" };
+  const nonce = leaseNonce(req.headers.get("X-Signet-Nonce")!);
+  if (nonce === null) return { kind: "malformed_nonce" };
 
-  // The validator reads `[1-9][0-9]*`. A value past Number.MAX_SAFE_INTEGER,
-  // which no number holds exactly, is refused here as well; the validator
-  // leaves it to the clock bound (§3.4 step 2), which refuses it too.
   const tsText = req.headers.get("X-Signet-Ts")!;
-  const ts = canonicalDecimalValue(tsText);
-  if (ts === null || ts === 0) return { kind: "malformed_ts" };
+  const ts = leaseTs(tsText);
+  if (ts === null) return { kind: "malformed_ts" };
 
   const sig = canonicalBase64UrlBytes(req.headers.get("X-Signet-Sig")!);
   if (sig === null || sig.length !== SIGNATURE_BYTES) return { kind: "malformed_sig" };
@@ -176,54 +157,6 @@ export function parseAuthHeaders(req: Request): ParsedAuthHeaders | AuthHeaderEr
   if (certDer === null || certDer.length === 0) return { kind: "malformed_cert" };
 
   return { certDer, sig, tsText, ts, nonce };
-}
-
-// ── Canonical request bytes ──────────────────────────────────────────────
-
-/**
- * Build the canonical bytes the caller should have signed. Deterministic
- * and byte-stable: same inputs → same bytes, on any host. The caller
- * computes these the same way and signs with their ephemeral key; we
- * recompute and verify the signature.
- *
- * Format (newline-separated; LF only, no CRLF):
- *
- *   <method>\n<full-url>\n<unix-ms-ts>\n<nonce-b64-no-padding>\n<body>
- *
- * `ts` is the X-Signet-Ts header's text, which the bytes hold as sent
- * (interlace-spec 0.1.0 §3.2: "identical to the X-Signet-Ts header value").
- *
- * Why this shape: each field has a defined separator and the order is
- * lexicographically obvious.
- *
- * `body` is the request body's bytes as they arrived, appended after the
- * fourth LF as they are (§3.2: "the raw request body"; the reference
- * implementation passes bytes through verbatim). The four fields before it
- * are text, written as UTF-8; the body is not text. It is never decoded and
- * re-encoded: decoding turns each byte UTF-8 does not read into U+FFFD, and
- * the Encoding Standard's UTF-8 decode drops a leading byte order mark too,
- * so a decoded body would give bodies that differ one canonical form, and a
- * body that is not UTF-8 the form of another body (interlace-spec 0.1.0 §3.2
- * and erratum 5). A GET's body is empty.
- *
- * No length prefixes — order + LF separators are sufficient because no
- * field can contain a literal LF except `body`, and the body is the
- * trailing field. (If body legitimately contains LFs, that's still
- * fine: the LFs are at the end, after all the fixed-position fields.)
- */
-export function canonicalRequestBytes(
-  method: string,
-  url:    string,
-  ts:     string,
-  nonce:  Uint8Array,
-  body:   Uint8Array,
-): Uint8Array {
-  const nonceB64 = base64UrlEncode(nonce);
-  const head = new TextEncoder().encode(`${method}\n${url}\n${ts}\n${nonceB64}\n`);
-  const bytes = new Uint8Array(head.length + body.length);
-  bytes.set(head, 0);
-  bytes.set(body, head.length);
-  return bytes;
 }
 
 // ── JSON-RPC error response builders ─────────────────────────────────────

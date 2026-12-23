@@ -70,8 +70,6 @@ let receiptEmissionDisabledLogged = false;
  *     unchanged (no receipt). This is the Phase 1 migration mode (§8.2).
  */
 export interface ReceiptEmissionContext {
-  /** Server clock at admission time (already snapshotted by the route). */
-  nowMs: number;
   /** The canonical request bytes the caller's lease signature verified over (`VerifiedLease.requestCanon`). */
   requestCanon: Uint8Array;
   /** The request nonce from the lease envelope (raw bytes). */
@@ -119,7 +117,6 @@ export interface ReceiptEmissionContext {
  */
 export async function buildEmissionContext(args: {
   env:          CoreEnv;
-  nowMs:        number;
   requestCanon: Uint8Array;
   nonce:        Uint8Array;
 }): Promise<ReceiptEmissionContext | null> {
@@ -141,7 +138,6 @@ export async function buildEmissionContext(args: {
   const facts = delegated === null ? null : await delegated.probe();
   if (delegated !== null && facts !== null) {
     return {
-      nowMs: args.nowMs,
       requestCanon: args.requestCanon,
       nonce: args.nonce,
       signer: null,
@@ -166,7 +162,6 @@ export async function buildEmissionContext(args: {
   const actorFp = await resolveActorFingerprint(args.env, signer.pubkey);
   const epoch = resolveEpoch(args.env);
   return {
-    nowMs: args.nowMs,
     requestCanon: args.requestCanon,
     nonce: args.nonce,
     signer,
@@ -285,6 +280,12 @@ function resolveEpoch(env: CoreEnv): number {
  *   - otherwise: read the body, hash it, sign, attach header, return
  *     a new Response with the body bytes already buffered in memory.
  *
+ * The commitment's `timestamp_ms` is the clock as the commitment is built,
+ * once the answer is whole: the time A signs (RECEIPTS.md §2.1). The time
+ * the request was made is its ts, which the request's canonical bytes hold
+ * and `request_hash` commits to, and a delegated signer holds the time to its
+ * own clock, which this reading meets however long the answer took.
+ *
  * It reads `response`'s body whether it returns or throws: signing can fail
  * after the read. A caller that answers with `response` when it throws passes
  * a copy (`response.clone()`), as the MCP edge does.
@@ -333,7 +334,7 @@ export async function attachReceipt(
     status:      response.status,
     bodyHash,
     headersHash,
-    timestampMs: ctx.nowMs,
+    timestampMs: Date.now(),
     actorFp:     ctx.actorFp,
     epoch:       ctx.epoch,
     // Omitted, not null, when there is nothing to claim — keeps the encoding
@@ -396,7 +397,6 @@ function owesReceipt(status: number): boolean {
 export async function receiptedAnswer(
   response: Response,
   env:      CoreEnv,
-  nowMs:    number,
   lease:    VerifiedLease | undefined,
   target:   string,
   origins:  OriginSet = [],
@@ -405,7 +405,6 @@ export async function receiptedAnswer(
   try {
     const ctx = await buildEmissionContext({
       env,
-      nowMs,
       requestCanon: lease.requestCanon,
       nonce:        lease.nonce,
     });

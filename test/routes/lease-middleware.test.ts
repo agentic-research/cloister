@@ -8,7 +8,6 @@ import {
   ERR_EPOCH_MISMATCH,
   ERR_SCOPE_DENIED,
   ERR_UNAUTHENTICATED,
-  canonicalRequestBytes,
   certFingerprint,
   leaseErrorResponse,
   LEASE_HEADERS,
@@ -208,69 +207,6 @@ describe("parseAuthHeaders", () => {
     expect(parseAuthHeaders(makeReq(h))).toEqual({ kind: "malformed_sig" });
     h["x-signet-sig"] = VALID_SIG_B64;
     expect(parseAuthHeaders(makeReq(h))).toEqual({ kind: "malformed_cert" });
-  });
-});
-
-// ── canonicalRequestBytes ────────────────────────────────────────────────
-
-describe("canonicalRequestBytes", () => {
-  it("produces deterministic bytes for the same inputs", () => {
-    const nonce = new Uint8Array(16).fill(0xAB);
-    const a = canonicalRequestBytes("POST", "http://x/mcp", "1000", nonce, utf8('{"a":1}'));
-    const b = canonicalRequestBytes("POST", "http://x/mcp", "1000", nonce, utf8('{"a":1}'));
-    expect(Array.from(a)).toEqual(Array.from(b));
-  });
-
-  it("changes when any input changes", () => {
-    const nonce = new Uint8Array(16).fill(0xAB);
-    const base       = canonicalRequestBytes("POST", "http://x/mcp", "1000", nonce, utf8('{"a":1}'));
-    const diffMethod = canonicalRequestBytes("GET",  "http://x/mcp", "1000", nonce, utf8('{"a":1}'));
-    const diffUrl    = canonicalRequestBytes("POST", "http://x/health", "1000", nonce, utf8('{"a":1}'));
-    const diffTs     = canonicalRequestBytes("POST", "http://x/mcp", "1001", nonce, utf8('{"a":1}'));
-    const diffNonce  = canonicalRequestBytes("POST", "http://x/mcp", "1000", new Uint8Array(16).fill(0xCD), utf8('{"a":1}'));
-    const diffBody   = canonicalRequestBytes("POST", "http://x/mcp", "1000", nonce, utf8('{"a":2}'));
-
-    const baseStr = new TextDecoder().decode(base);
-    expect(new TextDecoder().decode(diffMethod)).not.toBe(baseStr);
-    expect(new TextDecoder().decode(diffUrl)).not.toBe(baseStr);
-    expect(new TextDecoder().decode(diffTs)).not.toBe(baseStr);
-    expect(new TextDecoder().decode(diffNonce)).not.toBe(baseStr);
-    expect(new TextDecoder().decode(diffBody)).not.toBe(baseStr);
-  });
-
-  it("uses LF separators in the documented order", () => {
-    const nonce = new Uint8Array(3).fill(0x00);  // base64-encodes to "AAAA" (no padding)
-    const bytes = canonicalRequestBytes("POST", "http://x/mcp", "1000", nonce, utf8("BODY"));
-    const text  = new TextDecoder().decode(bytes);
-    expect(text).toBe("POST\nhttp://x/mcp\n1000\nAAAA\nBODY");
-  });
-
-  // §3.2: "<body>: the raw request body". The form is the four fields' UTF-8
-  // and then the body's bytes, as the reference implementation passes them.
-  it("appends the body's bytes after the fourth LF as they are, a byte order mark and bytes no UTF-8 reads included", () => {
-    const nonce = new Uint8Array(3).fill(0x00);
-    const head = utf8("POST\nhttp://x/mcp\n1000\nAAAA\n");
-    const bodies = [
-      new Uint8Array([0xEF, 0xBB, 0xBF, 0x7B, 0x7D]),  // a byte order mark, then {}
-      new Uint8Array([0x00, 0xFF, 0xFE, 0x80]),        // no UTF-8 text is written so
-      new Uint8Array(0),
-    ];
-    for (const body of bodies) {
-      const bytes = canonicalRequestBytes("POST", "http://x/mcp", "1000", nonce, body);
-      expect(Array.from(bytes)).toEqual([...head, ...body]);
-    }
-  });
-
-  // Decoding reads 0xFF as U+FFFD, whose UTF-8 is EF BF BD, and the Encoding
-  // Standard's UTF-8 decode (TextDecoder's default) drops a leading byte order
-  // mark, so a form written from a body's decoded text would be one form for
-  // each pair here.
-  it("gives two bodies that decode to one text two forms", () => {
-    const nonce = new Uint8Array(16).fill(0xAB);
-    const form = (body: number[]) =>
-      Array.from(canonicalRequestBytes("POST", "http://x/mcp", "1000", nonce, new Uint8Array(body)));
-    expect(form([0xFF])).not.toEqual(form([0xEF, 0xBF, 0xBD]));
-    expect(form([0xEF, 0xBB, 0xBF, 0x7B, 0x7D])).not.toEqual(form([0x7B, 0x7D]));
   });
 });
 

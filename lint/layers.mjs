@@ -105,6 +105,7 @@ export const LAYERS = Object.freeze({
   "manifest/identity.capnp": "core/authority",
   "src/trust-store.ts": "core/authority",
   "src/routes/lease-middleware.ts": "core/authority",
+  "src/wire/lease-envelope.ts": "core/authority",
   "src/routes/lease-gate.ts": "core/authority",
   "src/routes/lease-scope.ts": "core/authority",
   "src/routes/actor-fingerprint.ts": "core/authority",

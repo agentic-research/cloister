@@ -38,7 +38,6 @@ KEYPAIR.set(PUB, 32);
 async function makeContext(): Promise<ReceiptEmissionContext> {
   const signer = await makeReceiptSignerFromKeypair(KEYPAIR);
   return {
-    nowMs:        1700000000000,
     requestCanon: new TextEncoder().encode("POST\n/mcp\n1700000000000\nnonce\n{}"),
     nonce:        new Uint8Array(16).fill(0xab),
     signer,
@@ -128,7 +127,6 @@ describe("attachReceipt — per-request receipt emission", () => {
 
   it("no-op when signer is null (Phase 1 mode)", async () => {
     const ctx: ReceiptEmissionContext = {
-      nowMs: 1700000000000,
       requestCanon: new Uint8Array(0),
       nonce: new Uint8Array(16),
       signer: null,
@@ -148,16 +146,32 @@ describe("attachReceipt — per-request receipt emission", () => {
     const bh = b.headers.get(INTERLACE_RECEIPT_HEADER)!;
     expect(ah).not.toBe(bh);
   });
+
+  it("writes the clock as it signs into timestamp_ms: the time A signs (RECEIPTS.md §2.1)", async () => {
+    const ctx = await makeContext();
+    const signedAt = 1_800_000_000_123;
+    let wrapped: Response;
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(signedAt);
+      wrapped = await attachReceipt(new Response("{}", { status: 200 }), ctx);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    const decoded = decodeReceiptHeader(wrapped.headers.get(INTERLACE_RECEIPT_HEADER) ?? "");
+    if (!decoded.ok) throw new Error(decoded.reason);
+    expect(decoded.value.commitment.timestampMs).toBe(signedAt);
+  });
 });
 
 // ── receiptedAnswer: what every lease-gated route answers through ─────────
 //
-// A route hands it the answer, the gate's clock and the lease the gate
-// verified (RECEIPTS.md §2.6; ADR-0007, amended 2026-12-23). The lease here is
+// A route hands it the answer and the lease the gate verified (RECEIPTS.md
+// §2.6; ADR-0007, amended 2026-12-23). The lease here is
 // made up: the function reads only its canonical request bytes and nonce, which
 // the gate verified before any route sees them.
 describe("receiptedAnswer — the receipt a lease-gated answer carries", () => {
-  const NOW_MS = 1_700_000_000_000;
   const LEASE: VerifiedLease = {
     peerFp:       "sha256:" + "ab".repeat(32),
     scope:        "*",
@@ -171,15 +185,24 @@ describe("receiptedAnswer — the receipt a lease-gated answer carries", () => {
   const withKey = (setting: string, more: Record<string, unknown> = {}) =>
     Object.assign({}, env, { RECEIPT_SIGNING_KEY: setting }, more) as typeof env;
 
-  it("signs a 2xx answer a lease admitted: its status and bytes, the lease's request and nonce, the gate's clock", async () => {
+  it("signs a 2xx answer a lease admitted: its status and bytes, the lease's request and nonce, the clock as it signs", async () => {
     const key = await receiptKey();
     const answer = new Response("{\"ok\":true}", { status: 201, headers: { "content-type": "application/json" } });
-
-    const signed = await receiptedAnswer(answer, withKey(key.setting), NOW_MS, LEASE, "test_route");
+    // Later than the request's ts, as a slow answer is signed: the receipt's
+    // time is when it is signed, whatever the request's.
+    const signedAt = 1_700_000_900_000;
+    let signed: Response;
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(signedAt);
+      signed = await receiptedAnswer(answer, withKey(key.setting), LEASE, "test_route");
+    } finally {
+      vi.useRealTimers();
+    }
 
     const receipt = await verifiedReceipt(signed, key);
     expect(receipt.status).toBe(201);
-    expect(receipt.timestampMs).toBe(NOW_MS);
+    expect(receipt.timestampMs).toBe(signedAt);
     expect(receipt.nonce).toEqual(LEASE.nonce);
     expect(receipt.requestHash).toEqual(await sha256(LEASE.requestCanon));
     expect(receipt.bodyHash).toEqual(await sha256(new TextEncoder().encode("{\"ok\":true}")));
@@ -191,7 +214,7 @@ describe("receiptedAnswer — the receipt a lease-gated answer carries", () => {
     const key = await receiptKey();
     const origins = [fetchedOrigin("https://example.com/page")];
 
-    const signed = await receiptedAnswer(new Response("{}"), withKey(key.setting), NOW_MS, LEASE, "test_route", origins);
+    const signed = await receiptedAnswer(new Response("{}"), withKey(key.setting), LEASE, "test_route", origins);
 
     expect((await verifiedReceipt(signed, key)).originsHash).toEqual(await originsDigest(origins));
   });
@@ -203,7 +226,7 @@ describe("receiptedAnswer — the receipt a lease-gated answer carries", () => {
     let returned: Response;
     let lines: string[];
     try {
-      returned = await receiptedAnswer(answer, withKey(key.setting), NOW_MS, undefined, "test_route");
+      returned = await receiptedAnswer(answer, withKey(key.setting), undefined, "test_route");
     } finally {
       lines = warn.mock.calls.map(([line]) => String(line));
       warn.mockRestore();
@@ -218,7 +241,7 @@ describe("receiptedAnswer — the receipt a lease-gated answer carries", () => {
     const answer = new Response("{}");
     const unsigned = Object.assign({}, env, { RECEIPT_SIGNING_KEY: undefined }) as typeof env;
 
-    expect(await receiptedAnswer(answer, unsigned, NOW_MS, LEASE, "test_route")).toBe(answer);
+    expect(await receiptedAnswer(answer, unsigned, LEASE, "test_route")).toBe(answer);
   });
 
   it.each([300, 400, 401, 404, 500, 503])("returns a %s answer itself, and asks no signer anything (§2.6 owes none)", async (status) => {
@@ -230,7 +253,7 @@ describe("receiptedAnswer — the receipt a lease-gated answer carries", () => {
     const answer = new Response("refused", { status });
     const delegating = Object.assign({}, env, { NOTME_RECEIPTS: recording as unknown as typeof env.NOTME_RECEIPTS }) as typeof env;
 
-    expect(await receiptedAnswer(answer, delegating, NOW_MS, LEASE, "test_route")).toBe(answer);
+    expect(await receiptedAnswer(answer, delegating, LEASE, "test_route")).toBe(answer);
     expect(asked).toEqual([]);
   });
 
@@ -242,7 +265,7 @@ describe("receiptedAnswer — the receipt a lease-gated answer carries", () => {
     let returned: Response;
     let lines: string[];
     try {
-      returned = await receiptedAnswer(answer, withKey(key.setting, { RECEIPT_EPOCH: "seven" }), NOW_MS, LEASE, "test_route");
+      returned = await receiptedAnswer(answer, withKey(key.setting, { RECEIPT_EPOCH: "seven" }), LEASE, "test_route");
     } finally {
       lines = warn.mock.calls.map(([line]) => String(line));
       warn.mockRestore();

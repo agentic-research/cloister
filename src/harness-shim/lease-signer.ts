@@ -13,8 +13,8 @@
 //
 // The signature is RAW Ed25519 over the canonical bytes — NOT ley-line-sign's
 // CMS/PKCS#7 envelope. ley-line-sign verifies the *cert chain* server-side;
-// this signs each *request*. Canonical-byte shape is byte-identical to
-// `lease-middleware.ts:canonicalRequestBytes`:
+// this signs each *request*. The bytes are written by the function the gate
+// verifies them with, `canonicalRequestBytes` (`src/wire/lease-envelope.ts`):
 //
 //   <method>\n<full-url>\n<unix-ms-ts>\n<nonce-b64url-no-pad>\n<body>
 //
@@ -23,6 +23,7 @@
 // keep it importable from `test/`. Per cloister-caab2d / ADR-0040.
 
 import { base64UrlEncode } from "../wire/base64.ts";
+import { canonicalRequestBytes } from "../wire/lease-envelope.ts";
 
 /**
  * An ephemeral lease identity: the X.509 cert the cluster master minted, plus
@@ -77,14 +78,9 @@ export async function signLeaseHeaders(args: {
   tsMs?: number;
   nonce?: Uint8Array;
 }): Promise<SignetHeaders> {
-  const tsMs = args.tsMs ?? Date.now();
+  const tsText = String(args.tsMs ?? Date.now());
   const nonce = args.nonce ?? randomNonce();
-  const nonceB64 = base64UrlEncode(nonce);
-
-  const head = new TextEncoder().encode(`${args.method}\n${args.url}\n${tsMs}\n${nonceB64}\n`);
-  const canonical = new Uint8Array(head.length + args.body.length);
-  canonical.set(head, 0);
-  canonical.set(args.body, head.length);
+  const canonical = canonicalRequestBytes(args.method, args.url, tsText, nonce, args.body);
 
   const key = await importSigningKey(args.identity);
   const sig = new Uint8Array(
@@ -94,8 +90,8 @@ export async function signLeaseHeaders(args: {
   return {
     authorization:    `Signet ${args.identity.certB64}`,
     "x-signet-sig":   base64UrlEncode(sig),
-    "x-signet-ts":    String(tsMs),
-    "x-signet-nonce": nonceB64,
+    "x-signet-ts":    tsText,
+    "x-signet-nonce": base64UrlEncode(nonce),
   };
 }
 
