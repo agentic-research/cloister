@@ -1,6 +1,6 @@
 ---
 title: "Threat model — Interlace lease + attestation surface"
-status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22 and ten times 2026-12-23 — see callouts below)
+status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22 and eleven times 2026-12-23 — see callouts below)
 scope: cloister-bd7770 (lease middleware, shipped), cloister-9d49eb (cert chain verifier, shipped), cloister-bd5241 (TS wrapper, shipped), cloister-bdcbe7 (peer_attestations, shipped), cloister-bdef0c (disclosure endpoint, shipped), cloister-c80953 (confinement/v1 §7 identity-digest verify — the runner recomputes the enforced manifest's BLAKE3 digest and fail-closes against the cert-committed value before Sandbox::apply; shipped)
 related_adrs:
   - 0007-interlace-substrate.md
@@ -14,6 +14,18 @@ audit_log: _agent_log/theoretical-foundations-analyst_2026-05-09_agent_log.md (g
 > from outside in. The honest disposition of each invariant — covered, gap,
 > or known-weak — is recorded in §11 *Test contract*. Do not skip §11; that
 > is where the tests-vs-claims accounting lives.
+
+## Status update 2026-12-23 — a CA bundle older than one accepted
+
+The gateway keeps the newest CA bundle it has accepted from each root, in the
+TrustStore, and serves none older: a fetched bundle with a lower seqno is read
+as the newer while that one is current, and the request fails closed once it
+is not (ADR-0007, amended 2026-12-23). §5's callout records the change to row
+5.2. In §11 a row is added:
+
+| Row | Change | Test, or where it is tracked |
+|---|---|---|
+| C.13 | **Added**: a bundle with a lower seqno than the newest accepted from its root is not served; the newer is, while it is current, and the request fails closed once it is not. The TrustStore keeps the newest under the root's SPKI digest, and is offered only a bundle that verifies, is current and has a whole seqno | `test/storage/accepted-ca-bundles.test.ts`, `test/storage/ca-bundle-cache.test.ts` ("getCABundle — a bundle older than one accepted"), `test/routes/lease-gate.test.ts` |
 
 ## Status update 2026-12-23 — a commitment's optional keys
 
@@ -310,8 +322,11 @@ treats nonce as an input to the chain hash but does not enforce nonce
 > held (§11 row C.12). A revoked certificate's epoch is honoured for no
 > longer than 5 min after the authority issued the last bundle that named it
 > current. Rows 5.2 and 5.3: the signature is verified (§11 row C.5, closed),
-> and a replayed bundle is held to the same age. The rows and the
-> disposition below are as first written.
+> and a replayed bundle is held to the same age. A bundle older than one the
+> gateway has accepted from its root is not served at all: the TrustStore
+> keeps the newest, which is served in the older one's place while it is
+> current (§11 row C.13). The rows and the disposition below are as first
+> written.
 
 | # | Adversary capability | Defensive invariant | Status |
 |---|---|---|---|
@@ -767,6 +782,7 @@ under the current bead (cloister-bd32b1) or a derivative bead.
 | C.10 | Non-Ed25519 SPKI rejected | Rust: covered by `BadSpki`. TS: not directly tested. |
 | C.11 | **GAP** — TBS round-trip canonicalization holds | **parked** (no bead filed; defensive coverage for an unsurfaced parser bug) |
 | C.12 | A bundle issued more than `BUNDLE_MAX_AGE_MS` before the gateway's clock, or more than `MAX_CLOCK_SKEW_MS` after it, is refused, fetched or held (ADR-0007, amended 2026-12-23) | `test/storage/ca-bundle-cache.test.ts` ("getCABundle — a bundle's age") |
+| C.13 | A bundle with a lower seqno than the newest the gateway has accepted from its root is not served: the newer is, while it is current (ADR-0007, amended 2026-12-23) | `test/storage/accepted-ca-bundles.test.ts`, `test/storage/ca-bundle-cache.test.ts` ("getCABundle — a bundle older than one accepted") |
 
 ### S. Signet wasm wrapper tests
 

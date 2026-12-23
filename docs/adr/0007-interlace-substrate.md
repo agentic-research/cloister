@@ -928,6 +928,73 @@ written from RFC 8949 §4.2.1 alone, since no encoder of notme's wrote
 (threat model §11 row L.24). A key a later version adds is admitted by the
 spec naming it, never by a verifier loosening its check.
 
+## Amendment 2026-12-23 — a CA bundle older than one accepted is not taken (cloister-ca2582)
+
+**Problem.** The amendment above holds a bundle to its age, and inside that
+age an older bundle passed as the newest did: the gateway compared no bundle
+with one it had accepted. notme issues a bundle every few minutes, each with a
+seqno one higher than the last (`SigningAuthority.generateBundle`), and its
+verifiers take none older than one they have seen: notme's
+`RevocationAuthority` refuses a lower seqno as a rollback, and signet keeps
+the highest seqno it has seen from each pinned root (`CABundleChecker`, signet
+`pkg/revocation/checker.go`, under the name `anchorStateID` gives the root in
+`cmd/signet/verify_revocation.go`). An older bundle can name an epoch or a key
+a newer one has retired.
+
+**Decision.** The gateway keeps the newest bundle it has accepted from each
+root, in the TrustStore (`accepted_ca_bundles`, ADR-0012), under the root's
+name: `root-spki-sha256:` and the SHA-256 of the root key's
+SubjectPublicKeyInfo (RFC 8410 §4), as signet names a pinned root's rollback
+history (`rootAnchor`, `src/storage/bundle-canonical.ts`). The name is the
+root's, not the fetch's, so no other address the bundle is read from starts a
+history of its own, and a new root starts with none. `getCABundle` offers the
+TrustStore each fetched bundle that verifies, is current, and has a seqno that
+is a whole number from 0 to `Number.MAX_SAFE_INTEGER`, the range in which
+signet's uint64 and a JavaScript number agree
+(`TrustStore.admitAuthorityBundle`). One with a lower seqno than the bundle
+held is answered with the held one, which the cache verifies and reads for its
+age again, and serves in its place. Any other is kept and served: an equal
+seqno too. The authority gives each bundle a seqno of its own, so an equal one
+is the held bundle fetched again, which signet's checker and notme's
+`RevocationAuthority` both take.
+
+The bundle is kept, not only its seqno. notme serves its bundle from Workers
+KV, which is eventually consistent, so a fetch can return an older bundle for
+a while after a newer one is issued, with no attacker in the way. Refused, as
+notme's `RevocationAuthority` and signet refuse it, it would refuse every
+lease until the store caught up. A TUF client that is offered metadata older
+than what it trusts keeps the metadata it trusts, and the gateway does the
+same: it serves the newer bundle while it is current.
+
+The ledger is the TrustStore's, so every isolate of the gateway reads one: none
+takes a bundle older than one another has accepted. The object runs one call at
+a time, and the call reads and writes with nothing awaited between, so two
+isolates that offer at once leave the newer kept. The table is `STRICT`, so it
+refuses a seqno that is not an integer whatever offers it. A bundle the
+gateway refuses is never offered, so what the ledger holds moves only on a
+bundle the gateway would serve. The isolate's cache stays as it is, and a
+failed fetch fails closed as before: the ledger's bundle is not served in its
+place.
+
+**Consequences.**
+
+- No bundle older than one the gateway has accepted from its root is served:
+  the newer is served in its place while it is current, and once it is not,
+  each lease is refused with `-32005 CA bundle unavailable` and both seqnos in
+  the recorded reason (ADR-0085), until notme serves one at least as new.
+- An authority whose seqno goes back, its state lost, is to the gateway an
+  authority serving older bundles, as it is to signet's and notme's verifiers.
+  Nothing clears a root's row: under a new root key the authority starts
+  afresh.
+- Each bundle the gateway fetches and would serve is one call to the
+  TrustStore. An isolate fetches each `BUNDLE_REFRESH_MS`, and sooner when the
+  bundle it holds ages out.
+
+Threat model §5 and §11 row C.13. Tests: `test/storage/accepted-ca-bundles.test.ts`,
+`test/storage/ca-bundle-cache.test.ts` ("getCABundle — a bundle older than one
+accepted"), `test/storage/bundle-canonical.test.ts` ("rootAnchor"),
+`test/routes/lease-gate.test.ts`.
+
 ## See also
 
 - [ADR-0001](0001-workerd-mcp-gateway.md) — workerd choice; closes the

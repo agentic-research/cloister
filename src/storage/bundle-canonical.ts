@@ -22,6 +22,7 @@
 import { Encoder } from "cbor-x";
 import type { CABundle } from "./ca-bundle-cache.ts";
 import { base64UrlDecode } from "../wire/base64.ts";
+import { hexEncode } from "../wire/hex.ts";
 
 // CBOR encoder configured to match signet/Go's fxamacker/cbor canonical
 // output byte-for-byte. Three settings matter:
@@ -114,6 +115,29 @@ export function rootPublicKeyBytes(text: string): Uint8Array {
     throw new RangeError(`the root public key is ${bytes.length} bytes, and an Ed25519 public key is 32`);
   }
   return bytes;
+}
+
+/**
+ * The name of the root `text` writes, as the gateway keeps what it has
+ * accepted from that root under it (`BundleLedger`, `ca-bundle-cache.ts`):
+ * `root-spki-sha256:` and the hex of the SHA-256 of the key's
+ * SubjectPublicKeyInfo (RFC 8410 §4), as signet names a pinned root's
+ * rollback state (`anchorStateID`, signet `cmd/signet/verify_revocation.go`).
+ * So a root has one name however its text is written, and a new root starts
+ * with nothing accepted. Throws, saying why, when the text is no root key
+ * (`rootPublicKeyBytes`).
+ */
+export async function rootAnchor(text: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    rootPublicKeyBytes(text) as BufferSource,
+    { name: "Ed25519" },
+    true,
+    ["verify"],
+  );
+  const spki = (await crypto.subtle.exportKey("spki", key)) as ArrayBuffer;
+  const digest = await crypto.subtle.digest("SHA-256", spki);
+  return `root-spki-sha256:${hexEncode(new Uint8Array(digest))}`;
 }
 
 /**

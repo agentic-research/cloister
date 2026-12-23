@@ -1,6 +1,7 @@
 // Table-driven tests for resolveLeaseGate — the ADR-0053 authority-source
 // resolver (cloister-220c9d). Pure over env, so no workerd needed.
 
+import { env as poolEnv } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { resolveLeaseGate } from "../../src/routes/lease-gate.ts";
 import {
@@ -9,8 +10,10 @@ import {
   ERR_CA_UNAVAILABLE,
 } from "../../src/routes/lease-middleware.ts";
 import { LEASE_ALONE, scopeOf } from "../../src/routes/lease-scope.ts";
-import { _resetCache } from "../../src/storage/ca-bundle-cache.ts";
+import { bundleCanonical } from "../../src/storage/bundle-canonical.ts";
+import { _resetCache, type CABundle } from "../../src/storage/ca-bundle-cache.ts";
 import type { Env } from "../../src/types.ts";
+import { base64Encode } from "../../src/wire/base64.ts";
 
 // The body each request below carries, as the gate reads it: its bytes.
 const BODY = new TextEncoder().encode("{}");
@@ -172,5 +175,49 @@ describe("gateAndVerify records every refusal (ADR-0085)", () => {
     // The verifier refused, not the CA-bundle step before it.
     expect(events[0].reason).toMatch(/^lease auth header malformed: /);
     for (const material of ["CERTBYTES", "SIGBYTES", "NONCEBYTES"]) expect(JSON.stringify(events[0])).not.toContain(material);
+  });
+});
+
+// The gate reads notme's bundle with the cluster's ledger (ADR-0007, amended
+// 2026-12-23): once the cluster has accepted a bundle from the root, a fetch
+// that returns an older one is read as the newer.
+describe("gateAndVerify takes no CA bundle older than one the cluster has accepted", () => {
+  afterEach(() => {
+    _resetCache();
+    vi.restoreAllMocks();
+  });
+
+  it("serves the newer bundle the cluster accepted when notme serves an older one", async () => {
+    _resetCache();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const root = (await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"])) as CryptoKeyPair;
+    const rootPubkey = base64Encode(new Uint8Array((await crypto.subtle.exportKey("raw", root.publicKey)) as ArrayBuffer));
+    const nowMs = Date.now();
+    const signed = async (seqno: number, issuedAt: number): Promise<CABundle> => {
+      const unsigned = { epoch: 7, seqno, keys: { active: rootPubkey }, keyId: "active", issuedAt };
+      const signature = await crypto.subtle.sign("Ed25519", root.privateKey, bundleCanonical({ ...unsigned, signature: "" }) as BufferSource);
+      return { ...unsigned, signature: base64Encode(new Uint8Array(signature as ArrayBuffer)) };
+    };
+    const issued = Math.floor(nowMs / 1000);
+    let served = await signed(2, issued);
+    const NOTME = { fetch: async () => Response.json(served) };
+    const gateEnv = Object.assign({}, poolEnv, { INTERLACE_ROOT_PUBKEY: rootPubkey, NOTME }) as Env;
+    const ask = () =>
+      gateAndVerify(gateEnv, nowMs, {
+        req: new Request("http://x/mcp", { method: "POST", body: "{}" }),
+        body: BODY,
+        method: "tools/list",
+        need: LEASE_ALONE,
+      });
+
+    await ask();
+    _resetCache(); // another isolate, which holds nothing
+    served = await signed(1, issued - 60);
+    await ask();
+
+    const bundleEvents = warn.mock.calls.map((args) => JSON.parse(String(args[0]))).filter((e) => e.target === "ca_bundle");
+    expect(bundleEvents).toEqual([
+      { target: "ca_bundle", op: "get", outcome: "older_than_accepted", offered_seqno: 1, held_seqno: 2 },
+    ]);
   });
 });

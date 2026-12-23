@@ -23,9 +23,14 @@
 //     held a bundle that long, and sooner when the bundle ages out first, so
 //     it sees an epoch the authority rotates within the refresh interval of
 //     its last fetch.
-//   - **Per-instance cache.** No DO storage; the cache is process-local.
+//   - **Per-instance cache.** The bundle served is held in the isolate.
 //     Worker isolate cycling re-fetches; that's fine — fresh observation
 //     is desirable.
+//   - **Never an older bundle.** The trust store keeps the newest bundle the
+//     gateway has accepted from each root (`BundleLedger`), and a fetched
+//     bundle older than that one is not taken: the newer one is read in its
+//     place while it is current, as a TUF client keeps the metadata it
+//     trusts (ADR-0007, amended 2026-12-23).
 //   - **Injected fetcher.** This module doesn't bake in the transport
 //     (service binding to notme vs shared KV vs HTTP). bd7770's middleware
 //     picks the actual path; the module stays testable in isolation.
@@ -41,7 +46,12 @@
 export interface CABundle {
   /** Monotonically-increasing epoch number; cert's `interlace-epoch` MUST equal this (or older epochs in the rotation window). */
   epoch: number;
-  /** Monotonically-increasing seqno within an epoch. */
+  /**
+   * The authority's sequence number for its bundles: each it issues has one
+   * higher than the last (notme `SigningAuthority.generateBundle`), so a
+   * lower one is an older bundle. signet writes a uint64; the gateway reads
+   * the whole numbers JSON and the language carry exactly (`seqnoProblem`).
+   */
   seqno: number;
   /** kid → base64-standard raw Ed25519 public key (32 bytes). */
   keys: Record<string, string>;
@@ -58,7 +68,7 @@ export interface CABundle {
   signature: string;
 }
 
-import { verifyBundleSignature } from "./bundle-canonical.ts";
+import { rootAnchor, verifyBundleSignature } from "./bundle-canonical.ts";
 import { logEvent } from "../obs/log.ts";
 import { MAX_CLOCK_SKEW_MS } from "../wire/lease-envelope.ts";
 
@@ -72,6 +82,18 @@ import { MAX_CLOCK_SKEW_MS } from "../wire/lease-envelope.ts";
  * cache is stale or empty."
  */
 export type BundleFetcher = () => Promise<CABundle | null>;
+
+/**
+ * Where the gateway keeps the newest CA bundle it has accepted from each
+ * root: the trust store (`TrustStore.admitAuthorityBundle`). `admit` is
+ * offered a current bundle with a whole seqno that verified under the root
+ * `anchor` names (`rootAnchor`), and answers with the bundle it holds from
+ * that root afterward: one with a higher seqno, which it keeps, or else the
+ * one offered, which it keeps in place of any it held.
+ */
+export interface BundleLedger {
+  admit(anchor: string, bundle: CABundle): Promise<CABundle>;
+}
 
 /**
  * How long the cache serves a bundle before it asks again: after a fetch,
@@ -116,6 +138,17 @@ export function bundleAgeProblem(bundle: CABundle, nowMs: number): string | null
   return null;
 }
 
+/**
+ * Why `bundle`'s seqno cannot be compared, or null when it can. The ledger
+ * compares whole numbers, and of signet's uint64 JSON and the language carry
+ * exactly those up to `Number.MAX_SAFE_INTEGER`.
+ */
+function seqnoProblem(bundle: CABundle): string | null {
+  const { seqno } = bundle;
+  if (Number.isSafeInteger(seqno) && seqno >= 0) return null;
+  return `its seqno, ${String(seqno)}, is no whole number from 0 to ${Number.MAX_SAFE_INTEGER}`;
+}
+
 interface CacheEntry {
   bundle: CABundle;
   fetchedAtMs: number;
@@ -145,6 +178,12 @@ export interface GetBundleOptions {
    * is returned unverified.
    */
   rootPubkey: string;
+  /**
+   * The ledger of accepted bundles. A fetched bundle is served only once the
+   * ledger has been offered it, so none older than one the gateway has
+   * accepted from this root is (ADR-0007, amended 2026-12-23).
+   */
+  ledger: BundleLedger;
   /** Refresh interval override; defaults to BUNDLE_REFRESH_MS. */
   refreshMs?: number;
 }
@@ -153,11 +192,15 @@ export interface GetBundleOptions {
  * Get the current bundle. Returns the cached bundle while the cache has held
  * it less than the refresh window and it is current (`bundleAgeProblem`);
  * calls the fetcher otherwise. A fetched bundle is signature-verified against
- * `options.rootPubkey`, and then read for its age, before it is cached.
+ * `options.rootPubkey`, read for its age and its seqno, and offered to
+ * `options.ledger`, which answers with the newest bundle it holds from that
+ * root. That one is verified and read for its age in turn, and cached.
  *
  * Throws `CaUnavailableError` when the root key is empty, and when notme is
- * unreachable, or the fetched bundle fails signature verification or is not
- * current, while the cache holds no bundle it may serve.
+ * unreachable, the fetched bundle fails signature verification, is not
+ * current or has no whole seqno, the ledger is not read, or the newest
+ * bundle it holds is not current, while the cache holds no bundle it may
+ * serve.
  */
 export async function getCABundle(
   fetcher: BundleFetcher,
@@ -184,8 +227,8 @@ export async function getCABundle(
   // data — pubkey prefixes, status — never secrets.
   let next: CABundle | null;
   let reason: string;
-  // What the fetch threw, when it threw: the log's `err`, and the cause of the
-  // CaUnavailableError.
+  // What the fetch or the ledger threw, when one threw: the log's `err`, and
+  // the cause of the CaUnavailableError.
   let threw: { readonly cause: unknown } | undefined;
   try {
     next = await fetcher();
@@ -223,14 +266,57 @@ export async function getCABundle(
   }
 
   if (next) {
+    const malformed = seqnoProblem(next);
+    if (malformed !== null) {
+      reason = `the fetched bundle is refused: ${malformed}`;
+      next = null;
+    }
+  }
+
+  // Then the ledger: the gateway takes no bundle older than one it has
+  // accepted from this root, as notme's and signet's verifiers take none
+  // older than the highest seqno they have seen. The ledger answers with the
+  // one offered unless it holds a newer one, which is then read as a fetched
+  // one is and served in its place (ADR-0007, amended 2026-12-23).
+  if (next) {
+    const offered = next;
+    next = null;
+    try {
+      const held = await options.ledger.admit(await rootAnchor(options.rootPubkey), offered);
+      if (held.seqno <= offered.seqno) {
+        next = offered;
+      } else {
+        const problem = (await verifyBundleSignature(held, options.rootPubkey))
+          ? bundleAgeProblem(held, nowMs)
+          : "its signature does not verify";
+        if (problem === null) {
+          logEvent("warn", {
+            target: "ca_bundle", op: "get", outcome: "older_than_accepted",
+            offered_seqno: offered.seqno, held_seqno: held.seqno,
+          });
+          next = held;
+        } else {
+          reason =
+            `the fetched bundle's seqno, ${offered.seqno}, is lower than ${held.seqno}, the newest ` +
+            `accepted from this root, which is refused: ${problem}`;
+        }
+      }
+    } catch (err) {
+      reason = "the ledger of accepted bundles was not read";
+      threw = { cause: err };
+    }
+  }
+
+  if (next) {
     _cache = { bundle: next, fetchedAtMs: nowMs };
     return next;
   }
 
-  // notme unreachable, signature verify failed, or the bundle is not
-  // current. A cached bundle is not served in its place: the cache asked
-  // because it held none it may serve, and the audit amendment is explicit:
-  // ≤ bundle TTL tolerance only.
+  // notme unreachable; the bundle failed signature verification, is not
+  // current or has no whole seqno; or the ledger was not read, or holds a
+  // newer bundle that is not current. A cached bundle is not served in its
+  // place: the cache asked because it held none it may serve, and the audit
+  // amendment is explicit: ≤ bundle TTL tolerance only.
   logEvent("warn", { target: "ca_bundle", op: "get", outcome: "unavailable", reason, ...(threw && { err: threw.cause }) });
   throw new CaUnavailableError(`notme CA bundle unavailable: ${reason}`, threw);
 }

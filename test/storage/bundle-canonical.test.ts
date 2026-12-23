@@ -1,7 +1,9 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { describe, expect, it } from "vitest";
-import { bundleCanonical, verifyBundleSignature } from "../../src/storage/bundle-canonical.ts";
+import { bundleCanonical, rootAnchor, verifyBundleSignature } from "../../src/storage/bundle-canonical.ts";
 import type { CABundle } from "../../src/storage/ca-bundle-cache.ts";
+import { base64UrlEncode } from "../../src/wire/base64.ts";
+import { hexDecode, hexEncode } from "../../src/wire/hex.ts";
 
 // ── Helpers ──────────────────────────────────────────────────────────────
 
@@ -180,5 +182,36 @@ describe("verifyBundleSignature", () => {
     const signed = await signBundle(fixtureBundle(), root.privateKey);
     const tampered: CABundle = { ...signed, signature: "not!valid!@#$%^&*" };
     expect(await verifyBundleSignature(tampered, root.publicKeyB64)).toBe(false);
+  });
+});
+
+describe("rootAnchor", () => {
+  // RFC 8032 §7.1 TEST 1's public key, and its SubjectPublicKeyInfo as RFC
+  // 8410 §4 writes it: SEQUENCE { SEQUENCE { OID 1.3.101.112 }, BIT STRING
+  // { the key } }, with no parameters, the bytes signet's tests write for a
+  // key too (signet `pkg/sigid/canonical_kid_test.go`).
+  const KEY_HEX = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a";
+  const SPKI_HEX = `302a300506032b6570032100${KEY_HEX}`;
+
+  it("names a root by the SHA-256 of its key's SubjectPublicKeyInfo, as signet names a pinned root's state", async () => {
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", hexDecode(SPKI_HEX) as BufferSource));
+    expect(await rootAnchor(b64Std(hexDecode(KEY_HEX)))).toBe(`root-spki-sha256:${hexEncode(digest)}`);
+  });
+
+  it("names a root one way however its text writes the key", async () => {
+    const key = hexDecode(KEY_HEX);
+    expect(await rootAnchor(base64UrlEncode(key))).toBe(await rootAnchor(b64Std(key)));
+  });
+
+  it("names two roots apart", async () => {
+    const a = await makeRootKey();
+    const b = await makeRootKey();
+    expect(await rootAnchor(a.publicKeyB64)).not.toBe(await rootAnchor(b.publicKeyB64));
+  });
+
+  it("throws, saying why, on text that is no root key", async () => {
+    await expect(rootAnchor(b64Std(new Uint8Array(31)))).rejects.toThrow(
+      new RangeError("the root public key is 31 bytes, and an Ed25519 public key is 32"),
+    );
   });
 });
