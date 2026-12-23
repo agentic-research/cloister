@@ -208,6 +208,42 @@ test("it signs nothing the gateway's reader does not read as a commitment of its
   }
 });
 
+test("it makes notme's checks in notme's order: a commitment with two faults is refused by the one checked first", async () => {
+  const authority = await devAuthority({ lifetimeSeconds: 300, confinementDigest: null, now: () => NOW_MS });
+  const late = { timestampMs: NOW_MS + MAX_CLOCK_SKEW_MS + 1 };
+  const otherActor = { actorFp: new Uint8Array(32).fill(0x55) };
+  const otherEpoch = { epoch: RUN_EPOCH + 1 };
+  const delegated = { delegation: new TextEncoder().encode("fixture-agent") };
+  for (const [faults, code] of [
+    [{ status: 404, ...late }, "STATUS_NOT_2XX"],
+    [{ ...late, ...otherActor }, "TIMESTAMP_OUT_OF_RANGE"],
+    [{ ...otherActor, ...otherEpoch }, "ACTOR_FP_MISMATCH"],
+    [{ ...otherEpoch, ...delegated }, "EPOCH_MISMATCH"],
+  ]) {
+    const refused = await authority.signReceipt(encodeCommitment(commitmentOf(authority, NOW_MS, faults)));
+    assert.equal(refused.ok ? "signed" : refused.code, code);
+  }
+
+  // Bytes the reader does not read as a commitment are refused as such,
+  // whatever else of them notme's checks would refuse.
+  const unnamedKey = canonicalCbor({ ...commitmentCborMap(commitmentOf(authority, NOW_MS, { status: 404 })), signer: "fixture" });
+  const unread = await authority.signReceipt(unnamedKey);
+  assert.equal(unread.ok ? "signed" : unread.code, "NOT_A_COMMITMENT");
+
+  // The bytes are checked last: a delegation the reader reads, with a time it
+  // rounds, past 2^53 ms, is refused for the delegation.
+  const nowMs = 2 ** 53 + 2;
+  const late53 = await devAuthority({ lifetimeSeconds: 300, confinementDigest: null, now: () => nowMs });
+  const rounded = canonicalCbor({
+    ...commitmentCborMap(commitmentOf(late53, nowMs, delegated)),
+    timestamp_ms: 2n ** 53n + 1n,
+  });
+  const read = decodeCommitment(rounded);
+  assert.equal(read.ok, true, "the reader reads it");
+  const refused = await late53.signReceipt(rounded);
+  assert.equal(refused.ok ? "signed" : refused.code, "DELEGATION_MISMATCH");
+});
+
 test("it signs only bytes that are the commitment they are read as: a time the reader rounds is NOT_CANONICAL", async () => {
   // A clock no run reads, past 2^53 ms, so the time checks pass and the
   // reading alone differs from the bytes: the reader reads a time as a number.
