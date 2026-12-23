@@ -14,6 +14,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { assetTarget, readLock } from "../../cli/lib/runtime/llo-release.mjs";
+import { taskGraph } from "../../lint/lib/taskfiles.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const LOCK = readLock(ROOT);
@@ -23,6 +24,33 @@ const SCRIPT = "gen/fetch-schema-bridge.mjs";
 function run(args) {
   return spawnSync(process.execPath, [SCRIPT, ...args], { cwd: ROOT, encoding: "utf8" });
 }
+
+// ── One fetch a run ───────────────────────────────────────────────────────
+
+test("one task fetches the generators, once a run, and each task that runs one waits for it", () => {
+  // `task lint` starts several drift checks at once, and each depends on the
+  // task that fetches the generators. Task ran it once for each until it was
+  // declared `run: once`, so one run asked the release for each generator
+  // several times at once, and one failed answer failed the gate.
+  const graph = taskGraph(ROOT);
+  const fetcher = graph.get("schema-bridge:build");
+  assert.ok(fetcher, "no task is named schema-bridge:build");
+  assert.equal(fetcher.run, "once", "schema-bridge:build must be `run: once`, so a run fetches each generator once");
+  assert.ok(fetcher.cmds.length > 0);
+  for (const cmd of fetcher.cmds) assert.ok(cmd.startsWith(`node ${SCRIPT} `), `${cmd} is not a fetch of a generator`);
+  const waiting = [];
+  const problems = [];
+  for (const [name, task] of graph) {
+    if (name === "schema-bridge:build" || !task.cmds.some((cmd) => cmd.includes(SCRIPT))) continue;
+    if (task.deps.includes("schema-bridge:build")) waiting.push(name);
+    else problems.push(`${name} runs ${SCRIPT} and does not depend on schema-bridge:build`);
+  }
+  assert.deepEqual(problems, []);
+  // The drift checks run a generator: the test reads real tasks.
+  for (const name of ["cluster:zod:check-drift", "cloister:zod:check-drift"]) {
+    assert.ok(waiting.includes(name), `${name} is not read as a task that runs a generator`);
+  }
+});
 
 // ── The lockfile is real and complete ─────────────────────────────────────
 

@@ -165,6 +165,7 @@ export const LAYERS = Object.freeze({
   "cli/lib/canonical-path.mjs": "core/support",
   "cli/lib/atomic-write.mjs": "core/support",
   "cli/lib/started-as-script.mjs": "core/support",
+  "cli/lib/rejection-detail.mjs": "core/support",
   // The signals that ask a command to stop. A driver's supervisor listens
   // for them (`cluster up`), and so does a feature's (a run of the Node
   // tests), which must not load a driver to read four names: a driver
