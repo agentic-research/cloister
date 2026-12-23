@@ -20,15 +20,14 @@ import {
 // verification at proof-run time rather than silently.
 const MASTER_PRIV_SEED_B64_URL = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA";
 
-const BASE_BUNDLE: Omit<CABundle, "signature"> = {
+const BASE_BUNDLE: Omit<CABundle, "signature" | "issuedAt"> = {
   epoch: 7,
   seqno: 1,
   keys: { active: MASTER_PUBKEY_B64_STD },
   keyId: "active",
-  issuedAt: 1_700_000_050,
 };
 
-let cachedBundle: Promise<CABundle> | null = null;
+let masterKey: Promise<CryptoKey> | null = null;
 
 export default {
   async fetch(request: Request): Promise<Response> {
@@ -37,15 +36,16 @@ export default {
       return Response.json({ ok: true, service: "notme-ca-bundle-proof" });
     }
     if (request.method === "GET" && url.pathname === "/internal/ca-bundle") {
-      cachedBundle ??= signedBundle();
-      return Response.json(await cachedBundle);
+      // Issued when it is asked for, as notme issues one: the gateway serves
+      // no bundle issued more than BUNDLE_MAX_AGE_MS before its clock.
+      return Response.json(await signedBundle(Math.floor(Date.now() / 1000)));
     }
     return new Response("not found", { status: 404 });
   },
 };
 
-async function signedBundle(): Promise<CABundle> {
-  const privateKey = await crypto.subtle.importKey(
+async function signedBundle(issuedAt: number): Promise<CABundle> {
+  masterKey ??= crypto.subtle.importKey(
     "jwk",
     {
       kty: "OKP",
@@ -57,15 +57,15 @@ async function signedBundle(): Promise<CABundle> {
     false,
     ["sign"],
   );
-  const tmp: CABundle = { ...BASE_BUNDLE, signature: "" };
+  const unsigned: Omit<CABundle, "signature"> = { ...BASE_BUNDLE, issuedAt };
   const sig = new Uint8Array(
     await crypto.subtle.sign(
       "Ed25519",
-      privateKey,
-      bundleCanonical(tmp) as BufferSource,
+      await masterKey,
+      bundleCanonical({ ...unsigned, signature: "" }) as BufferSource,
     ),
   );
-  return { ...BASE_BUNDLE, signature: b64Std(sig) };
+  return { ...unsigned, signature: b64Std(sig) };
 }
 
 function b64Std(bytes: Uint8Array): string {

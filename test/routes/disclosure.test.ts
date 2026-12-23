@@ -396,7 +396,9 @@ async function signedBundle(root: CryptoKey, masterB64Std: string) {
     seqno:    1,
     keys:     { active: masterB64Std },
     keyId:    "active",
-    issuedAt: 1_700_000_050,
+    // Issued at the clock, as notme issues one when it is asked: the gateway
+    // serves no bundle issued more than BUNDLE_MAX_AGE_MS before its clock.
+    issuedAt: Math.floor(Date.now() / 1000),
   };
   const sig = new Uint8Array(
     (await crypto.subtle.sign(

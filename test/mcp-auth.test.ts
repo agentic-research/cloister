@@ -55,7 +55,9 @@ async function makeBundleResponder(root: CryptoKey) {
     seqno:    1,
     keys:     { active: MASTER_PUBKEY_B64_STD },
     keyId:    "active",
-    issuedAt: 1_700_000_050,
+    // Issued at the clock, as notme issues one when it is asked: the gateway
+    // serves no bundle issued more than BUNDLE_MAX_AGE_MS before its clock.
+    issuedAt: Math.floor(Date.now() / 1000),
   };
   const sig = new Uint8Array(
     (await crypto.subtle.sign(

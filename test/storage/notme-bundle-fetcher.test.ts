@@ -179,7 +179,9 @@ describe("notmeBundleFetcher — end-to-end with getCABundle", () => {
     // Wire: fake NOTME → notmeBundleFetcher → getCABundle → verify
     const e = envWithNotme(async () => Response.json(signed));
     const fetcher: BundleFetcher = notmeBundleFetcher(e);
-    const result = await getCABundle(fetcher, Date.now(), {
+    // The cache runs at the time the bundle was issued: it serves no bundle
+    // issued more than BUNDLE_MAX_AGE_MS before its clock.
+    const result = await getCABundle(fetcher, base.issuedAt * 1000, {
       rootPubkey: root.publicKeyB64,
     });
     expect(result.epoch).toBe(7);
@@ -202,7 +204,7 @@ describe("notmeBundleFetcher — end-to-end with getCABundle", () => {
     const fetcher: BundleFetcher = notmeBundleFetcher(e);
     const { CaUnavailableError } = await import("../../src/storage/ca-bundle-cache.ts");
     await expect(
-      getCABundle(fetcher, Date.now(), { rootPubkey: root.publicKeyB64 }),
+      getCABundle(fetcher, base.issuedAt * 1000, { rootPubkey: root.publicKeyB64 }),
     ).rejects.toThrow(CaUnavailableError);
   });
 });

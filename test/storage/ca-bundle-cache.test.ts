@@ -2,6 +2,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { bundleCanonical } from "../../src/storage/bundle-canonical.ts";
 import {
+  BUNDLE_MAX_AGE_MS,
   BUNDLE_REFRESH_MS,
   CaUnavailableError,
   type CABundle,
@@ -10,6 +11,7 @@ import {
   getCABundle,
   isCertEpochCurrent,
 } from "../../src/storage/ca-bundle-cache.ts";
+import { MAX_CLOCK_SKEW_MS } from "../../src/wire/lease-envelope.ts";
 
 // ── Fixtures ──────────────────────────────────────────────────────────────
 
@@ -20,6 +22,11 @@ const BASE: Omit<CABundle, "signature"> = {
   keyId:     "kid_a",
   issuedAt:  1_700_000_000,
 };
+
+// The clock, in milliseconds, when BASE was issued: a cache test runs the
+// cache at times measured from it, since a bundle is current only near the
+// time it was issued (`bundleAgeProblem`).
+const T0 = BASE.issuedAt * 1000;
 
 /** A bundle as the epoch checks read it; its signature is never verified. */
 function makeBundle(overrides: Partial<CABundle> = {}): CABundle {
@@ -77,7 +84,7 @@ describe("getCABundle", () => {
   it("populates cache on first call", async () => {
     const bundle = await rootSigned();
     const fetcher = async () => bundle;
-    const got = await getCABundle(fetcher, 0, pinned());
+    const got = await getCABundle(fetcher, T0, pinned());
     expect(got).toBe(bundle);
   });
 
@@ -86,9 +93,9 @@ describe("getCABundle", () => {
     let fetchCalls = 0;
     const fetcher = async () => { fetchCalls++; return bundle; };
 
-    await getCABundle(fetcher, 0, pinned());
-    await getCABundle(fetcher, 1_000, pinned());                         // 1s later
-    await getCABundle(fetcher, BUNDLE_REFRESH_MS - 1, pinned());          // just inside window
+    await getCABundle(fetcher, T0, pinned());
+    await getCABundle(fetcher, T0 + 1_000, pinned());                         // 1s later
+    await getCABundle(fetcher, T0 + BUNDLE_REFRESH_MS - 1, pinned());          // just inside window
 
     expect(fetchCalls).toBe(1);
   });
@@ -100,9 +107,9 @@ describe("getCABundle", () => {
     let fetchCalls = 0;
     const fetcher = async () => { fetchCalls++; return next; };
 
-    const a = await getCABundle(fetcher, 0, pinned());
+    const a = await getCABundle(fetcher, T0, pinned());
     next = v2;
-    const b = await getCABundle(fetcher, BUNDLE_REFRESH_MS + 1, pinned());
+    const b = await getCABundle(fetcher, T0 + BUNDLE_REFRESH_MS + 1, pinned());
 
     expect(a.epoch).toBe(1);
     expect(b.epoch).toBe(2);
@@ -111,7 +118,7 @@ describe("getCABundle", () => {
 
   it("throws CaUnavailableError when fetcher returns null and cache empty", async () => {
     const fetcher = async () => null;
-    await expect(getCABundle(fetcher, 0, pinned())).rejects.toBeInstanceOf(CaUnavailableError);
+    await expect(getCABundle(fetcher, T0, pinned())).rejects.toBeInstanceOf(CaUnavailableError);
   });
 
   it("throws CaUnavailableError when fetcher returns null and cache is stale", async () => {
@@ -119,22 +126,22 @@ describe("getCABundle", () => {
     let next: CABundle | null = bundle;
     const fetcher = async () => next;
 
-    await getCABundle(fetcher, 0, pinned());                             // populates cache
+    await getCABundle(fetcher, T0, pinned());                             // populates cache
     next = null;                                                         // notme goes down
     await expect(
-      getCABundle(fetcher, BUNDLE_REFRESH_MS + 1, pinned()),             // window expired
+      getCABundle(fetcher, T0 + BUNDLE_REFRESH_MS + 1, pinned()),             // window expired
     ).rejects.toBeInstanceOf(CaUnavailableError);
   });
 
   it("throws CaUnavailableError when fetcher itself throws", async () => {
     const fetcher = async () => { throw new Error("network"); };
-    await expect(getCABundle(fetcher, 0, pinned())).rejects.toBeInstanceOf(CaUnavailableError);
+    await expect(getCABundle(fetcher, T0, pinned())).rejects.toBeInstanceOf(CaUnavailableError);
   });
 
   it("logs what the fetcher threw as err, and keeps it as the cause of the CaUnavailableError", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const thrown = new TypeError("network");
-    const refused = await getCABundle(async () => { throw thrown; }, 0, pinned()).then(() => null, (e: unknown) => e);
+    const refused = await getCABundle(async () => { throw thrown; }, T0, pinned()).then(() => null, (e: unknown) => e);
     expect(refused).toBeInstanceOf(CaUnavailableError);
     expect((refused as CaUnavailableError).cause).toBe(thrown);
     expect(warn.mock.calls.map(([line]) => JSON.parse(line as string))).toContainEqual({
@@ -148,7 +155,7 @@ describe("getCABundle", () => {
 
   it("logs no err, and gives no cause, when nothing was thrown", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const refused = await getCABundle(async () => null, 0, pinned()).then(() => null, (e: unknown) => e);
+    const refused = await getCABundle(async () => null, T0, pinned()).then(() => null, (e: unknown) => e);
     expect(refused).toBeInstanceOf(CaUnavailableError);
     expect(Object.hasOwn(refused as CaUnavailableError, "cause")).toBe(false);
     const unavailable = warn.mock.calls.map(([line]) => JSON.parse(line as string)).filter((l) => l.outcome === "unavailable");
@@ -161,12 +168,118 @@ describe("getCABundle", () => {
     let fetchCalls = 0;
     const fetcher = async () => { fetchCalls++; return bundle; };
 
-    await getCABundle(fetcher, 0,     pinned(1_000));          // refresh = 1s
-    await getCABundle(fetcher, 500,   pinned(1_000));          // still cached
-    await getCABundle(fetcher, 1_500, pinned(1_000));          // window passed
+    await getCABundle(fetcher, T0, pinned(1_000));          // refresh = 1s
+    await getCABundle(fetcher, T0 + 500, pinned(1_000));          // still cached
+    await getCABundle(fetcher, T0 + 1_500, pinned(1_000));          // window passed
 
     expect(fetchCalls).toBe(2);
   });
+});
+
+// ── A bundle's age (ADR-0007, amended 2026-12-23) ────────────────────────
+//
+// A bundle is current from when the authority issued it until
+// BUNDLE_MAX_AGE_MS after, as notme's verifier reads it (`isBundleStale`),
+// and no more than MAX_CLOCK_SKEW_MS ahead of the gateway's clock. The cache
+// serves none that is not, fetched or held.
+
+describe("getCABundle — a bundle's age", () => {
+  /** What the cache throws, and logs as the reason, when the bundle it fetched is not current. */
+  function notCurrent(why: string): { thrown: CaUnavailableError; reason: string } {
+    const reason = `the fetched bundle is not current: ${why}`;
+    return { thrown: new CaUnavailableError(`notme CA bundle unavailable: ${reason}`), reason };
+  }
+
+  it("serves a bundle issued BUNDLE_MAX_AGE_MS before the clock, as notme does", async () => {
+    const bundle = await rootSigned();
+    expect(await getCABundle(async () => bundle, T0 + BUNDLE_MAX_AGE_MS, pinned())).toBe(bundle);
+  });
+
+  it("refuses a bundle issued longer ago, says why, and asks again on the next call", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const bundle = await rootSigned();
+    let calls = 0;
+    const fetcher = async () => { calls++; return bundle; };
+    const now = T0 + BUNDLE_MAX_AGE_MS + 1;
+    const { thrown, reason } = notCurrent(
+      `it was issued at ${BASE.issuedAt} s, more than ${BUNDLE_MAX_AGE_MS} ms before the gateway's clock, ${now} ms`,
+    );
+
+    const refused = await getCABundle(fetcher, now, pinned()).then(() => null, (e: unknown) => e);
+    expect(refused).toBeInstanceOf(CaUnavailableError);
+    expect(refused).toEqual(thrown);
+    expect(warn.mock.calls.map(([line]) => JSON.parse(line as string))).toEqual([
+      { target: "ca_bundle", op: "get", outcome: "unavailable", reason },
+    ]);
+    await expect(getCABundle(fetcher, now, pinned())).rejects.toEqual(thrown);
+    expect(calls).toBe(2);
+  });
+
+  it("verifies the signature before it reads the age: an unverified bundle's issuedAt says nothing", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const other = await makeRootKeyPair();
+    const forged = await signedBundle({ ...BASE, issuedAt: 1 }, other.privateKey);
+
+    await expect(getCABundle(async () => forged, T0, pinned())).rejects.toBeInstanceOf(CaUnavailableError);
+    const reasons = warn.mock.calls.map(([line]) => (JSON.parse(line as string) as { reason: string }).reason);
+    expect(reasons).toEqual([
+      `signature verify FAILED — the fetched bundle is not signed by the pinned root pubkey ` +
+        `(rootPubkey=${root.publicKeyB64.slice(0, 12)}… vs bundle signer ${BASE.keys[BASE.keyId]!.slice(0, 12)}…). ` +
+        `Check INTERLACE_ROOT_PUBKEY matches the authority that signed the bundle (notme's master key).`,
+    ]);
+  });
+
+  it("fetches again when the bundle it holds ages out inside the refresh window", async () => {
+    const v1 = await rootSigned();
+    const v2 = await rootSigned({ epoch: 8, issuedAt: BASE.issuedAt + 60 });
+    let next = v1;
+    let calls = 0;
+    const fetcher = async () => { calls++; return next; };
+
+    expect(await getCABundle(fetcher, T0 + BUNDLE_MAX_AGE_MS, pinned())).toBe(v1);
+    next = v2;
+    // One millisecond later the cache has held v1 far less than the refresh
+    // window, and v1 is no longer current.
+    expect(await getCABundle(fetcher, T0 + BUNDLE_MAX_AGE_MS + 1, pinned())).toBe(v2);
+    expect(calls).toBe(2);
+  });
+
+  it("refuses, rather than serve the bundle it holds, when that fetch fails", async () => {
+    const v1 = await rootSigned();
+    let next: CABundle | null = v1;
+    const fetcher = async () => next;
+
+    await getCABundle(fetcher, T0 + BUNDLE_MAX_AGE_MS, pinned());
+    next = null;
+    await expect(getCABundle(fetcher, T0 + BUNDLE_MAX_AGE_MS + 1, pinned())).rejects.toEqual(
+      new CaUnavailableError(
+        "notme CA bundle unavailable: fetch returned null (notme unreachable / non-200 / bad JSON / shape mismatch)",
+      ),
+    );
+  });
+
+  it("serves a bundle issued MAX_CLOCK_SKEW_MS after the clock", async () => {
+    const bundle = await rootSigned();
+    expect(await getCABundle(async () => bundle, T0 - MAX_CLOCK_SKEW_MS, pinned())).toBe(bundle);
+  });
+
+  it("refuses a bundle issued later than that, which would stay current as long as its time is ahead", async () => {
+    const bundle = await rootSigned();
+    const now = T0 - MAX_CLOCK_SKEW_MS - 1;
+    const { thrown } = notCurrent(
+      `it was issued at ${BASE.issuedAt} s, more than ${MAX_CLOCK_SKEW_MS} ms after the gateway's clock, ${now} ms`,
+    );
+    await expect(getCABundle(async () => bundle, now, pinned())).rejects.toEqual(thrown);
+  });
+
+  it.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY])(
+    "refuses a bundle whose issuedAt is %s, which is no positive number of seconds",
+    async (issuedAt) => {
+      const bundle = await rootSigned({ issuedAt });
+      const { thrown } = notCurrent(`its issuedAt, ${String(issuedAt)}, is no positive number of seconds`);
+      await expect(getCABundle(async () => bundle, T0, pinned())).rejects.toEqual(thrown);
+    },
+  );
 });
 
 // ── Epoch comparison ─────────────────────────────────────────────────────
@@ -211,6 +324,8 @@ describe("getCABundle — signature verification", () => {
     keyId:    "active",
     issuedAt: 1_700_000_050,
   });
+  // The clock when baseBundle was issued, which each call here runs the cache at.
+  const ISSUED_MS = baseBundle().issuedAt * 1000;
 
   it("accepts a properly-signed bundle when rootPubkey is set", async () => {
     _resetCache();
@@ -219,7 +334,7 @@ describe("getCABundle — signature verification", () => {
 
     const result = await getCABundle(
       async () => signed,
-      Date.now(),
+      ISSUED_MS,
       { rootPubkey: root.publicKeyB64 },
     );
     expect(result.epoch).toBe(7);
@@ -232,7 +347,7 @@ describe("getCABundle — signature verification", () => {
     const signed = await signedBundle(baseBundle(), otherRoot.privateKey);
 
     await expect(
-      getCABundle(async () => signed, Date.now(), { rootPubkey: root.publicKeyB64 }),
+      getCABundle(async () => signed, ISSUED_MS, { rootPubkey: root.publicKeyB64 }),
     ).rejects.toThrow(CaUnavailableError);
   });
 
@@ -243,7 +358,7 @@ describe("getCABundle — signature verification", () => {
     const tampered: CABundle = { ...signed, epoch: 999 };
 
     await expect(
-      getCABundle(async () => tampered, Date.now(), { rootPubkey: root.publicKeyB64 }),
+      getCABundle(async () => tampered, ISSUED_MS, { rootPubkey: root.publicKeyB64 }),
     ).rejects.toThrow(CaUnavailableError);
   });
 
@@ -256,10 +371,10 @@ describe("getCABundle — signature verification", () => {
     let calls = 0;
     const fetcher = async () => { calls++; return bad; };
     await expect(
-      getCABundle(fetcher, Date.now(), { rootPubkey: root.publicKeyB64 }),
+      getCABundle(fetcher, ISSUED_MS, { rootPubkey: root.publicKeyB64 }),
     ).rejects.toThrow(CaUnavailableError);
     await expect(
-      getCABundle(fetcher, Date.now(), { rootPubkey: root.publicKeyB64 }),
+      getCABundle(fetcher, ISSUED_MS, { rootPubkey: root.publicKeyB64 }),
     ).rejects.toThrow(CaUnavailableError);
     expect(calls).toBe(2);  // fetched fresh both times — no poison-cache
   });
@@ -271,7 +386,7 @@ describe("getCABundle — signature verification", () => {
     let calls = 0;
 
     await expect(
-      getCABundle(async () => { calls++; return signed; }, Date.now(), { rootPubkey: "" }),
+      getCABundle(async () => { calls++; return signed; }, ISSUED_MS, { rootPubkey: "" }),
     ).rejects.toThrow(CaUnavailableError);
     expect(calls).toBe(0);
   });
@@ -281,9 +396,9 @@ describe("getCABundle — signature verification", () => {
     const root = await makeRootKeyPair();
     const signed = await signedBundle(baseBundle(), root.privateKey);
 
-    await getCABundle(async () => signed, 0, { rootPubkey: root.publicKeyB64 });
+    await getCABundle(async () => signed, ISSUED_MS, { rootPubkey: root.publicKeyB64 });
     await expect(
-      getCABundle(async () => signed, 1, { rootPubkey: "" }),
+      getCABundle(async () => signed, ISSUED_MS + 1, { rootPubkey: "" }),
     ).rejects.toThrow(CaUnavailableError);
   });
 
@@ -295,8 +410,8 @@ describe("getCABundle — signature verification", () => {
     // Each is a type error, which the gate's tsc holds; at run time each is
     // refused all the same.
     // @ts-expect-error — the root key is required.
-    await expect(getCABundle(async () => signed, Date.now(), {})).rejects.toThrow(CaUnavailableError);
+    await expect(getCABundle(async () => signed, ISSUED_MS, {})).rejects.toThrow(CaUnavailableError);
     // @ts-expect-error — the third argument is the options, not a refresh window.
-    await expect(getCABundle(async () => signed, Date.now(), 60_000)).rejects.toThrow(CaUnavailableError);
+    await expect(getCABundle(async () => signed, ISSUED_MS, 60_000)).rejects.toThrow(CaUnavailableError);
   });
 });
