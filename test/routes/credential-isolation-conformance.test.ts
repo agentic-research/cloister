@@ -25,7 +25,7 @@ import fixtures from "../fixtures/llo-credential-isolation-v1/test-vectors/injec
 import collisions from "../fixtures/llo-credential-isolation-v1/test-vectors/injection-collision.json";
 import { parseVaultProxyPath } from "../../src/routes/vault-proxy.ts";
 import type { Injection } from "../../vault/src/inject.ts";
-import { answer } from "../helpers/vault-outcome.ts";
+import { answer, heldLifeline } from "../helpers/vault-outcome.ts";
 
 /**
  * One vector, as TypeScript reads the vendored file: a key that one vector of
@@ -143,7 +143,7 @@ async function runThroughVault(v: InjectionVector, index: number): Promise<Echoe
     upstreamBaseUrl: v.inputs.upstream_base,
     upstreamPath: parsed!.upstreamPath,
     rateLimitPerMinute: 0,
-  }));
+  }, heldLifeline()));
   expect(res.status, `vector ${v.name}: the vault forwarded the call`).toBe(200);
   return (await res.json()) as Echoed;
 }

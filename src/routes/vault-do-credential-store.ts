@@ -12,6 +12,11 @@
 // was sent is not known. The vault exposes no credential bytes over RPC, so
 // the plaintext never leaves it (ADR-0013).
 //
+// Each call carries a lifeline: a stream `forward` never writes, which
+// workerd breaks when the gateway's request ends, so the vault stops its
+// request to the upstream when the caller goes away (ADR-0082, amended again
+// 2026-12-23).
+//
 // Per-bundle keying: the constructor takes `bundleIdName: string`. That
 // string is what `env.VAULT_STORE.idFromName(...)` is called with —
 // per ADR-0021, each bundle's composition root passes its own bundle
@@ -106,9 +111,16 @@ export class VaultDoCredentialStore implements CredentialStore {
       };
     }
 
+    // The call's lifeline, which lasts as long as the gateway's request
+    // whatever the vault answers: workerd breaks it when the request ends,
+    // its caller gone or the answer read to its end, and the break stops
+    // what the vault still has in flight for the call, which once the
+    // answer has been read is nothing. So no outcome closes it, and a call
+    // that fails ends the request with its 502.
+    const lifeline = new TransformStream();
     try {
       const stub = ns.get(ns.idFromName(this.bundleIdName));
-      return await stub.proxyRequest(peerFp, service, callerSub, request, declared);
+      return await stub.proxyRequest(peerFp, service, callerSub, request, declared, lifeline.readable);
     } catch (err) {
       // Obs O-OBS-4 (2026-05-18 cycle): bare catch {} dropped RPC
       // throw context entirely — vault DO outages were invisible to

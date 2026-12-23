@@ -62,11 +62,43 @@ const ANSWER_HEADERS: Array<[string, string]> = [
 // asks knows the answer reached it as it came, not once the upstream had
 // finished (ADR-0082, amended 2026-12-23). The hold is shorter than a test's
 // timeout, so a path that held the answer back fails on what it returned.
+//
+// `/held/<id>` holds its whole answer the same way, and answers
+// `released-by-<by>` as text, so a test holds a request open before it is
+// answered. `/arrived/<id>` answers once the request of that id has reached
+// the upstream, so a test acts on a request in flight, or 504 once the hold
+// has passed with none. This network is a function handed no signal, so it
+// cannot see a request stopped: a test reads that where the request was made
+// (ADR-0082, amended again 2026-12-23).
 const STREAM_HOST = "stream.test";
 const STREAM_HOLD_MS = 10_000;
 const streamReleases = new Map<string, () => void>();
+const streamArrived = new Set<string>();
+const streamArrivals = new Map<string, Array<() => void>>();
 
-function streamAnswer(url: URL): Response {
+/** Record that the request of `id` has reached the upstream. */
+function streamArrive(id: string): void {
+  streamArrived.add(id);
+  for (const waiter of streamArrivals.get(id) ?? []) waiter();
+  streamArrivals.delete(id);
+}
+
+/** Whether the request of `id` reaches the upstream within the hold. */
+function streamArrival(id: string): Promise<boolean> {
+  if (streamArrived.has(id)) return Promise.resolve(true);
+  return new Promise((settle) => {
+    const timer = setTimeout(() => settle(false), STREAM_HOLD_MS);
+    timer.unref();
+    const waiters = streamArrivals.get(id) ?? [];
+    waiters.push(() => {
+      clearTimeout(timer);
+      settle(true);
+    });
+    streamArrivals.set(id, waiters);
+  });
+}
+
+async function streamAnswer(url: URL): Promise<Response> {
   const [, kind, id] = url.pathname.split("/");
   if (kind === "release" && id !== undefined) {
     const release = streamReleases.get(id);
@@ -74,7 +106,26 @@ function streamAnswer(url: URL): Response {
     release();
     return new Response("released", { status: 200 });
   }
+  if (kind === "arrived" && id !== undefined) {
+    return (await streamArrival(id))
+      ? new Response("arrived", { status: 200 })
+      : new Response("no request arrived", { status: 504 });
+  }
+  if (kind === "held" && id !== undefined) {
+    streamArrive(id);
+    return new Promise((answer) => {
+      const end = (by: "request" | "timer") => {
+        streamReleases.delete(id);
+        clearTimeout(timer);
+        answer(new Response(`released-by-${by}`, { status: 200, headers: { "content-type": "text/plain" } }));
+      };
+      const timer = setTimeout(() => end("timer"), STREAM_HOLD_MS);
+      timer.unref();
+      streamReleases.set(id, () => end("request"));
+    });
+  }
   if (kind !== "stream" || id === undefined) return new Response("no such path", { status: 404 });
+  streamArrive(id);
   const encoder = new TextEncoder();
   const body = new ReadableStream<Uint8Array>({
     start(controller) {
@@ -102,15 +153,16 @@ function streamAnswer(url: URL): Response {
  * request to
  * `REDIRECT_HOST` is answered with a redirect to an echoed host, one to
  * `ANSWER_HOST` with the status its path names, and one to `STREAM_HOST`
- * with an event stream it holds open. Every other outbound request is
- * answered 502, so no test reaches the real network.
+ * with an event stream it holds open, or an answer it holds back. Every
+ * other outbound request is answered 502, so no test reaches the real
+ * network.
  */
 async function testOutbound(request: Request): Promise<Response> {
   const url = new URL(request.url);
   if (url.host === REDIRECT_HOST) {
     return new Response(null, { status: 307, headers: { location: REDIRECT_TARGET } });
   }
-  if (url.host === STREAM_HOST) return streamAnswer(url);
+  if (url.host === STREAM_HOST) return await streamAnswer(url);
   if (url.host === ANSWER_HOST) {
     const named = /^\/status\/([2-5][0-9][0-9])$/.exec(url.pathname);
     const status = named === null ? 200 : Number(named[1]);

@@ -89,24 +89,35 @@ export interface UpstreamFetcher {
  *   vault could not make it. `response` is the vault's own.
  * - `answered`: the upstream answered. `response` is its answer, unchanged.
  * - `unreached`: the request was sent and failed before an answer.
+ * - `stopped`: the request was stopped before an answer, because the gateway
+ *   stopped waiting for it: its caller went away (ADR-0082, amended again
+ *   2026-12-23).
  * - `unknown`: the vault failed, so whether a request was sent is not known.
  */
 export type VaultOutcome =
   | { readonly kind: "refused";   readonly response: Response }
   | { readonly kind: "answered";  readonly response: Response }
   | { readonly kind: "unreached" }
+  | { readonly kind: "stopped" }
   | { readonly kind: "unknown" };
 
 /**
  * Make a request to an upstream: what it answered, as the caller receives it
- * (`returnedResponse`, by whose credential the request carried), or
- * `unreached` when the request failed before an answer. Every path that
- * sends one sends it here, the vault's Durable Object's included, so a
- * failed request is one outcome however it was made.
+ * (`returnedResponse`, by whose credential the request carried), `stopped`
+ * when it failed after its signal was aborted, or `unreached` when it failed
+ * before an answer otherwise. Every path that sends one sends it here, the
+ * vault's Durable Object's included, so a failed request is one outcome
+ * however it was made.
  *
- * The failure is logged by its type alone. A fetch error's message can name
- * the URL, and the URL's query can hold the credential (`queryParam`) or the
- * caller's own secrets.
+ * A request carries its caller's signal (`outboundRequest`,
+ * vault/src/inject.ts), and the vault's carries the one its lifeline aborts
+ * (`lifelineSignal`, src/vault-store.ts), so an aborted signal says the
+ * caller stopped waiting: whatever the fetch then failed with, the request
+ * was stopped, and the path that stopped it records it.
+ *
+ * Any other failure is logged by its type alone. A fetch error's message can
+ * name the URL, and the URL's query can hold the credential (`queryParam`) or
+ * the caller's own secrets.
  */
 export async function requestUpstream(
   request: Request,
@@ -117,6 +128,7 @@ export async function requestUpstream(
   try {
     answer = await fetcher(request);
   } catch (err) {
+    if (request.signal.aborted) return { kind: "stopped" };
     logEvent("error", {
       target:   "vault-proxy",
       op:       "upstream-request",
@@ -167,7 +179,10 @@ export interface MetricEmitter {
  * `unreached` (the spec's "connection-failed proxied as 502"), and 0 when
  * the outcome is `unknown`: a request may have been made and its status is
  * not known, which a missing receipt could not say (Interlace §13.2,
- * silence is evidence). A call the vault `refused` sent nothing, so it has
+ * silence is evidence). A request that was `stopped` has no status either,
+ * so it is 0 too, though its caller has gone, and with it the route that
+ * would write the receipt: the vault's log is its record (ADR-0082, amended
+ * again 2026-12-23). A call the vault `refused` sent nothing, so it has
  * no upstream status to record; the gate that refused it logs the denial
  * (`buildDenialAuditEntry`).
  *
@@ -219,6 +234,7 @@ function receiptStatus(outcome: VaultOutcome): number | null {
   switch (outcome.kind) {
     case "answered":  return outcome.response.status;
     case "unreached": return 502;
+    case "stopped":   return 0;
     case "unknown":   return 0;
     case "refused":   return null;
   }
@@ -524,7 +540,7 @@ export const PROXY_SERVER_HEADER_VALUE = "cloister/credential-isolation/v1";
  *   403, 404 and 429 are Shape R, byte-equal so a caller cannot tell which
  *   gate refused it; 502 and 503 are Shape U. Any other status, such as the
  *   400 of a request the injection refuses, is the vault's own body.
- * - `unreached` and `unknown`: Shape U's 502.
+ * - `unreached`, `stopped` and `unknown`: Shape U's 502.
  *
  * A collapsed response keeps its status, and Shape R its `Retry-After`
  * (`collapsed`). Every response carries the reserved headers
@@ -539,6 +555,7 @@ export async function wireResponse(outcome: VaultOutcome): Promise<Response> {
     case "refused":
       return stampReservedHeaders(await collapsed(outcome.response));
     case "unreached":
+    case "stopped":
     case "unknown":
       return stampReservedHeaders(errorResponse(502, SHAPE_U_ERROR_BODY));
   }

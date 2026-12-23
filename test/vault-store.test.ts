@@ -35,7 +35,7 @@ import { kekSourceSpec, kekTenantScoped, vaultKekSource } from "../src/vault-sto
 import { SHAPE_U_ERROR_BODY, type VaultOutcome } from "../src/routes/vault-proxy.ts";
 import { deriveKEK, encrypt } from "../vault/src/crypto.ts";
 import { secretRefusal } from "../vault/src/vault.ts";
-import { refusal } from "./helpers/vault-outcome.ts";
+import { heldLifeline, refusal } from "./helpers/vault-outcome.ts";
 
 /** The declaration a call carries (ADR-0082 §2). These tests pin denials that come before it is read. */
 const ANY_DECLARED: DeclaredService = {
@@ -163,6 +163,7 @@ describe("CredentialVault DO — proxyRequest identity gate", () => {
       "bundle:test-app:malicious",
       probe,
       ANY_DECLARED,
+      heldLifeline(),
     ));
 
     expect(response.status).toBe(404);
@@ -187,6 +188,7 @@ describe("CredentialVault DO — proxyRequest identity gate", () => {
       "bundle:test-app:doesnt-matter",
       probe,
       ANY_DECLARED,
+      heldLifeline(),
     ));
 
     expect(response.status).toBe(404);
@@ -216,6 +218,7 @@ describe("CredentialVault DO — proxyRequest identity gate", () => {
       "bundle:attacker:*",
       probe,
       ANY_DECLARED,
+      heldLifeline(),
     ));
     // 2. Service exists for this subject, but caller is out of scope.
     const r2 = refusal(await stub.proxyRequest(
@@ -224,6 +227,7 @@ describe("CredentialVault DO — proxyRequest identity gate", () => {
       "bundle:attacker:*",
       probe,
       ANY_DECLARED,
+      heldLifeline(),
     ));
 
     expect(r1.status).toBe(404);
@@ -274,6 +278,7 @@ describe("CredentialVault DO — a refused injection", () => {
         "bundle:based:caller",
         new Request("https://anything.invalid/", { method: "GET" }),
         { injection: { kind: "authorizationBearer" }, upstreamBaseUrl: "https://api.test.example/v1", upstreamPath, rateLimitPerMinute: 0 },
+        heldLifeline(),
       ));
       // `refusal` reads only a call that sent nothing: a request made would
       // be answered, since the tests' network answers every host
@@ -329,7 +334,7 @@ describe("CredentialVault DO — a stored secret it would refuse to store", () =
           JSON.stringify(await encrypt(secret, kek)), SUBJECT_FP_A, "answer-svc",
         );
         const outcome = await (inst as unknown as Proxying).proxyRequest(
-          SUBJECT_FP_A, "answer-svc", "anybody", new Request("https://gateway.test/", { method: "GET" }), ANSWERED,
+          SUBJECT_FP_A, "answer-svc", "anybody", new Request("https://gateway.test/", { method: "GET" }), ANSWERED, heldLifeline(),
         );
         if (outcome.kind !== "refused" && outcome.kind !== "answered") return { kind: outcome.kind };
         return { kind: outcome.kind, status: outcome.response.status, body: await outcome.response.text() };
@@ -508,6 +513,7 @@ describe("CredentialVault DO — (subject_fp, service) isolation", () => {
       "bundle:b:legitimate", // matches B's allowedSubs but A's subject_fp wins the row lookup
       probe,
       ANY_DECLARED,
+      heldLifeline(),
     ));
 
     expect(response.status).toBe(404);
@@ -579,7 +585,7 @@ describe("CredentialVault DO — F1 rate budget (refusals, not throws)", () => {
     // loaded machine can take between the seed and the call.
     await seedBucket(fp, 0, Number.MAX_SAFE_INTEGER);
     const probe = new Request("https://example.test/proxy/endpoint", { method: "GET" });
-    const resp = refusal(await v.proxyRequest(fp, "test-svc", "anybody", probe, ANY_DECLARED));
+    const resp = refusal(await v.proxyRequest(fp, "test-svc", "anybody", probe, ANY_DECLARED, heldLifeline()));
     expect(resp.status).toBe(429);
     expect(resp.headers.get("retry-after")).toBeTruthy();
     const body = await resp.json() as { error: string; service: string };
@@ -638,7 +644,7 @@ describe("CredentialVault DO — a service's declared rate, for each caller", ()
         const out: Read[] = [];
         for (const { subject, service, perMinute } of sequence) {
           const outcome = await (inst as unknown as Proxying).proxyRequest(
-            subject, service, "anybody", new Request("https://gateway.test/", { method: "GET" }), declaredAt(perMinute),
+            subject, service, "anybody", new Request("https://gateway.test/", { method: "GET" }), declaredAt(perMinute), heldLifeline(),
           );
           if (outcome.kind !== "refused" && outcome.kind !== "answered") {
             out.push({ kind: outcome.kind });
@@ -897,7 +903,7 @@ describe("CredentialVault DO — the dev seed's logs (ADR-0042)", () => {
       await runInDurableObject(stub, async (inst) => {
         const vault = inst as unknown as { env: object } & Proxying;
         vault.env = Object.assign(Object.create(vault.env) as object, { CLOISTER_MODE: "dev", DEV_VAULT_SEED: seed });
-        await vault.proxyRequest(SUBJECT_FP_A, "unseeded-svc", "anybody", new Request("https://gateway.test/"), ANY_DECLARED);
+        await vault.proxyRequest(SUBJECT_FP_A, "unseeded-svc", "anybody", new Request("https://gateway.test/"), ANY_DECLARED, heldLifeline());
       });
     } finally {
       vi.restoreAllMocks();

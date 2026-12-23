@@ -22,6 +22,7 @@ import {
   consoleReceiptEmitter,
   errorResponse,
   proxiedResponse,
+  requestUpstream,
   wireResponse,
   type MetricEmitter,
   type ProxyCallReceipt,
@@ -250,7 +251,7 @@ describe("wireResponse — the wire's response for what a call came to", () => {
     expect(res.headers.get("content-type")).toBe("application/json");
   });
 
-  it.each(["unreached", "unknown"] as const)("writes %s as Shape U's 502", async (kind) => {
+  it.each(["unreached", "stopped", "unknown"] as const)("writes %s as Shape U's 502", async (kind) => {
     const result = await read(await wireResponse({ kind }));
     expect(result.status).toBe(502);
     expect(result.body).toBe(SHAPE_U_ERROR_BODY);
@@ -265,11 +266,66 @@ describe("wireResponse — the wire's response for what a call came to", () => {
       { kind: "refused",   response: errorResponse(404, "{}") },
       { kind: "refused",   response: errorResponse(400, "{}") },
       { kind: "unreached" },
+      { kind: "stopped" },
       { kind: "unknown" },
     ];
     for (const outcome of outcomes) {
       expect((await wireResponse(outcome)).headers.get("server"), outcome.kind).toBe(PROXY_SERVER_HEADER_VALUE);
     }
+  });
+});
+
+// ── What a request to an upstream came to ─────────────────────────────────
+
+describe("requestUpstream — a request whose caller stopped waiting", () => {
+  // The vault's request carries the signal its lifeline aborts
+  // (`lifelineSignal`, src/vault-store.ts), and the passthrough's its
+  // caller's, so a request that fails once its signal is aborted was stopped
+  // by its caller's going (ADR-0082, amended again 2026-12-23). The path that
+  // stopped it records it: the vault logs it.
+  function logs(): { lines: string[]; restore(): void } {
+    const lines: string[] = [];
+    const spies = (["log", "warn", "error"] as const).map((sink) =>
+      vi.spyOn(console, sink).mockImplementation((line: unknown) => { lines.push(String(line)); }));
+    return { lines, restore: () => { for (const spy of spies) spy.mockRestore(); } };
+  }
+
+  it("is stopped when it fails once its signal has been aborted, and logs nothing", async () => {
+    const stop = new AbortController();
+    const seen = logs();
+    let outcome: VaultOutcome;
+    try {
+      outcome = await requestUpstream(
+        new Request("https://answer.test/status/200", { signal: stop.signal }),
+        async (request) => {
+          stop.abort(new Error("the gateway's request ended"));
+          throw request.signal.reason;
+        },
+        "vault",
+      );
+    } finally {
+      seen.restore();
+    }
+    expect(outcome).toEqual({ kind: "stopped" });
+    expect(seen.lines).toEqual([]);
+  });
+
+  it("is unreached when it fails with its signal not aborted, and logs the failure by its type", async () => {
+    const seen = logs();
+    let outcome: VaultOutcome;
+    try {
+      outcome = await requestUpstream(
+        new Request("https://answer.test/status/200", { signal: new AbortController().signal }),
+        async () => { throw new TypeError("network connection lost"); },
+        "vault",
+      );
+    } finally {
+      seen.restore();
+    }
+    expect(outcome).toEqual({ kind: "unreached" });
+    expect(seen.lines.map((line) => JSON.parse(line) as unknown)).toEqual([{
+      target: "vault-proxy", op: "upstream-request", outcome: "unreached", err_type: "TypeError",
+    }]);
   });
 });
 
@@ -356,6 +412,19 @@ describe("proxiedResponse — the wire's response, and a receipt for each call t
   it("records an unknown outcome as 0 and writes Shape U's 502", async () => {
     const sp = spyEmitters();
     const res = await call(sp, async () => ({ kind: "unknown" }));
+    expect(sp.receipts.calls.map((r) => r.upstreamStatus)).toEqual([0]);
+    expect(sp.metrics.calls.map((m) => m.labels.status)).toEqual([0]);
+    expect(res.status).toBe(502);
+    expect(await res.text()).toBe(SHAPE_U_ERROR_BODY);
+  });
+
+  // A stopped request's caller has gone, and the route with it, so no route
+  // sees one (ADR-0082, amended again 2026-12-23). One that did would record
+  // it as it records an unknown outcome: a request was made, and its status
+  // is not known.
+  it("records a request the vault stopped as 0 and writes Shape U's 502", async () => {
+    const sp = spyEmitters();
+    const res = await call(sp, async () => ({ kind: "stopped" }));
     expect(sp.receipts.calls.map((r) => r.upstreamStatus)).toEqual([0]);
     expect(sp.metrics.calls.map((m) => m.labels.status)).toEqual([0]);
     expect(res.status).toBe(502);
