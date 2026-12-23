@@ -274,7 +274,7 @@ export const COMMANDS = [
       "server.json. Each operator image keeps the pin the lock records. Refuses rather than " +
       "guesses when an input declares no transport.",
     arguments: [
-      { name: "<ref>", required: true, summary: "the input's server.json: file://<abs-path>, https://<url>, github://owner/repo[/path]@<ref> (with no path, the repository's root server.json), or its registry name io.github.org/owner/repo[/path]@<ref>; a GitHub ref must pin a git ref" },
+      { name: "<ref>", required: true, summary: "the input's server.json: file://<abs-path>, https://<url> or github://owner/repo[/path]@<ref> (with no path, the repository's root server.json), written as a URL parser writes it; a GitHub ref must pin a git ref" },
     ],
     flags: [
       { flag: "--name", value: "<name>", summary: "input name (default: derived from the ref's basename)" },

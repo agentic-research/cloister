@@ -138,7 +138,7 @@ type StoragePolicy struct {
 type InputSpec struct {
 	// The input's name. Unique in the cluster. In cluster.toml it is the key of the [inputs.<name>] table.
 	Name string `json:"name"`
-	// Where the input comes from: a registry name, an https URL, or a file URL.
+	// Where the input's server.json is read from: a file, https or github URL.
 	Ref string `json:"ref"`
 	// The version, or a semver range. Empty picks the latest, which is not recommended.
 	Version string `json:"version"`

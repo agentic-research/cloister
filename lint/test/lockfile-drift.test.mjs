@@ -22,6 +22,7 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { LOCK_SCHEMA } from "../../cli/lib/cluster/lockfile.mjs";
+import { readRef } from "../../cli/lib/cluster/resolve-inputs.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "..", "..");
@@ -143,6 +144,38 @@ test("https:// input ignored (network-fetched) → exit 0", () => {
     const r = runLint(fixture);
     assert.equal(r.status, 0, `expected exit 0, got ${r.status}\nstderr: ${r.stderr}`);
     assert.match(r.stdout, /0 file:\/\/ input\(s\) verified/);
+  } finally {
+    fixture.cleanup();
+  }
+});
+
+// The rail reads a `from` as the resolver reads it: a file URL with a host
+// was read as a relative path by a reader of the rail's own.
+test("a from the resolver refuses is reported in the resolver's words → exit 1", () => {
+  const from = "file://relative/server.json";
+  const refusal = (() => {
+    try {
+      readRef(from);
+    } catch (error) {
+      return error.message;
+    }
+    return null;
+  })();
+  assert.notEqual(refusal, null, "the resolver refuses a file URL that names a host");
+  const fixture = makeFixture({
+    sourceBody: "",
+    clusterToml: `[inputs.llo]\nref = "x"\nfrom = "${from}"\n`,
+    lockToml:    `[inputs.llo]\nsha256 = "sha256:0000"\n`,
+  });
+  try {
+    const r = runLint(fixture);
+    assert.equal(r.status, 1, `expected exit 1, got ${r.status}\nstdout: ${r.stdout}`);
+    assert.deepEqual(r.stderr.split("\n"), [
+      "lint-lockfile-drift: 1 drift(s) detected",
+      `  ✘ llo: its from is a ref the resolver refuses: ${refusal}`,
+      "      fix: fix the from= ref",
+      "",
+    ]);
   } finally {
     fixture.cleanup();
   }

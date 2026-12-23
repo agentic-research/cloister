@@ -13,7 +13,7 @@ import { repository } from "./fixtures/repository.mjs";
 test("flags a non-empty from inside an [inputs.*] section", () => {
   const toml = [
     "[inputs.llo]",
-    'ref = "io.github.org/agentic-research/ley-line-open@main"',
+    'ref = "github://agentic-research/ley-line-open@main"',
     'from = "file:///Users/someone/remotes/art/ley-line-open/server.json"',
   ].join("\n");
   const v = findDevEscapes("recipes/x/cluster.toml", toml);

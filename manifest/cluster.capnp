@@ -814,11 +814,17 @@ struct InputSpec $Traits.doc("An external tool, skill or bundle the cluster comp
   # unique within the cluster. e.g. "rosary", "mache", "python-tools".
   name @0 :Text $Traits.doc("The input's name. Unique in the cluster. In cluster.toml it is the key of the [inputs.<name>] table.");
 
-  # Addressable reference. Resolver picks the scheme:
-  #   - "file:///abs/path" — local filesystem (dev escape hatch)
-  #   - "https://host/path" — direct HTTPS fetch (Phase 1b)
-  #   - "io.github.org/repo" — registry-resolved (Phase 2)
-  ref @1 :Text $Traits.doc("Where the input comes from: a registry name, an https URL, or a file URL.");
+  # The input's server.json, named by a URL the resolver reads by its
+  # grammar before it fetches anything (`readRef`,
+  # cli/lib/cluster/resolve-inputs.mjs; ADR-0026, amended 2026-12-23):
+  #   - "file:///abs/path/server.json" — local filesystem (dev escape hatch)
+  #   - "https://host/path/server.json" — direct HTTPS fetch
+  #   - "github://owner/repo[/path]@<git-ref>" — a file of a GitHub
+  #     repository at a git ref; with no path, the root server.json
+  # A registry name (`io.github.<owner>/<name>`, as a server.json's `name`
+  # writes it) is resolved by asking a registry (Phase 2, ADR-0016), which
+  # the resolver does not do yet.
+  ref @1 :Text $Traits.doc("Where the input's server.json is read from: a file, https or github URL.");
 
   # Semver range OR exact version (no range = exact match).
   # Empty string = no constraint (resolver picks latest, NOT recommended).

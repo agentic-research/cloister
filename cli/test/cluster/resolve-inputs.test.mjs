@@ -22,12 +22,13 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   resolveInput,
   buildLockfile,
   parseGithubRef,
   githubRefToHttpsUrl,
-  rewriteIoGithubOrgSugar,
+  readRef,
   parseServerJsonMeta,
   readServerJson,
   deriveGeneratedBackends,
@@ -217,17 +218,10 @@ test("resolveInput: digest pin accepts the bare-hex form (no sha256: prefix)", a
 
 // ── unsupported scheme ───────────────────────────────────────────────────
 
-test("resolveInput: unsupported scheme errors and lists the supported set", async () => {
-  // A truly-unsupported scheme (not file/https/github/io.github.org).
-  // The error message must enumerate every supported scheme so the
-  // operator can see what they have today.
+test("resolveInput: an unsupported scheme is refused, naming the schemes a ref is written in", async () => {
   await assert.rejects(
     () => resolveInput(specDefaults({ name: "future", ref: "registry+npm://acme/tool" })),
-    (err) => err.detail.includes("unsupported")
-      && err.detail.includes("file://")
-      && err.detail.includes("https://")
-      && err.detail.includes("github://")
-      && err.detail.includes("io.github.org/"),
+    { inputName: "future", detail: 'unsupported ref scheme "registry+npm": a ref is a file://, https:// or github:// URL' },
   );
 });
 
@@ -404,8 +398,11 @@ test("resolveInput: github:// missing @<ref> → ResolveError naming the input",
 
 test("resolveInput: github:// malformed (missing repo) → ResolveError", async () => {
   await assert.rejects(
-    () => resolveInput(specDefaults({ name: "gh-bad", ref: "github://anthropic@main" })),
-    (err) => err.inputName === "gh-bad" && err.detail.includes("owner/repo"),
+    () => resolveInput(specDefaults({ name: "gh-bad", ref: "github://anthropic/@main" })),
+    {
+      inputName: "gh-bad",
+      detail: "github:// ref must be github://owner/repo[/path]@<ref>; got github://anthropic/@main",
+    },
   );
 });
 
@@ -463,106 +460,174 @@ test("resolveInput: github:// + path → raw URL via fetch mock", async () => {
   }
 });
 
-// ── io.github.org/ → github:// sugar (cloister-771364) ──────────────────
+// ── An input's ref, read by its grammar (ADR-0026, amended 2026-12-23) ──
 
-test("rewriteIoGithubOrgSugar: whole-repo ref rewrites to github://", () => {
-  assert.equal(
-    rewriteIoGithubOrgSugar("io.github.org/anthropics/skills@main"),
-    "github://anthropics/skills@main",
-  );
-});
-
-test("rewriteIoGithubOrgSugar: single-file path rewrites", () => {
-  assert.equal(
-    rewriteIoGithubOrgSugar("io.github.org/anthropics/skills/python-bridge.md@v1.2.0"),
-    "github://anthropics/skills/python-bridge.md@v1.2.0",
-  );
-});
-
-test("rewriteIoGithubOrgSugar: multi-segment path preserved", () => {
-  assert.equal(
-    rewriteIoGithubOrgSugar("io.github.org/x/y/dir/sub/file.json@abc"),
-    "github://x/y/dir/sub/file.json@abc",
-  );
-});
-
-test("rewriteIoGithubOrgSugar: non-matching refs pass through unchanged", () => {
-  assert.equal(rewriteIoGithubOrgSugar("github://x/y@main"), "github://x/y@main");
-  assert.equal(rewriteIoGithubOrgSugar("file:///abs/path"), "file:///abs/path");
-  assert.equal(rewriteIoGithubOrgSugar("https://example.com/x"), "https://example.com/x");
-});
-
-test("rewriteIoGithubOrgSugar: bare prefix with no suffix passes through (pathological)", () => {
-  // The github parser will surface a clean error; double-bookkeeping
-  // here would just duplicate that validation.
-  assert.equal(rewriteIoGithubOrgSugar("io.github.org/"), "io.github.org/");
-});
-
-test("rewriteIoGithubOrgSugar: non-string input passes through unchanged", () => {
-  assert.equal(rewriteIoGithubOrgSugar(null), null);
-  assert.equal(rewriteIoGithubOrgSugar(42), 42);
-});
-
-test("resolveInput: io.github.org/ sugar routes through github:// resolver via fetch mock", async () => {
-  const payload = serverJson("io.github sugar e2e payload");
-  const originalFetch = globalThis.fetch;
-  let observedUrl = null;
-  globalThis.fetch = async (url) => {
-    observedUrl = url;
-    return new Response(payload, { status: 200 });
-  };
+/** What readRef refuses `ref` with, or null when it reads it. */
+function refusalOf(ref) {
   try {
-    const row = await resolveInput(specDefaults({
-      name: "io-sugar",
-      ref:  "io.github.org/anthropics/skills@main",
-    }));
-    assert.equal(
-      observedUrl,
-      "https://raw.githubusercontent.com/anthropics/skills/main/server.json",
-      "io.github.org/ ref MUST fetch what the github:// form fetches: the root server.json",
-    );
-    // The lockfile preserves the ORIGINAL operator-authored ref shape
-    // so subsequent re-resolves see the same input string.
-    assert.equal(row.ref, "io.github.org/anthropics/skills@main",
-      "ref column records the operator-authored io.github.org/ form, not the rewritten github://");
-    // fetchedFrom records the actual URL, same as the github:// path.
-    assert.equal(row.fetchedFrom, "https://raw.githubusercontent.com/anthropics/skills/main/server.json");
-    assert.equal(row.sha256, `sha256:${sha256hex(payload)}`);
-  } finally {
-    globalThis.fetch = originalFetch;
+    readRef(ref);
+  } catch (error) {
+    return error.message;
+  }
+  return null;
+}
+
+/** What Node's reader of a file URL refuses `ref` with, in its own words. */
+function fileUrlRefusal(ref) {
+  try {
+    fileURLToPath(new URL(ref));
+  } catch (error) {
+    return error.message;
+  }
+  return assert.fail(`Node's reader reads ${ref}`);
+}
+
+const GITHUB_FORM = "github://<owner>/<repo>[/<path>]@<git-ref>";
+const CREDENTIALS =
+  "it names a username or password, which a ref does not hold: cluster.toml would hold it in the clear, " +
+  "and fetch refuses a URL that includes credentials";
+const GITHUB_CREDENTIALS =
+  `${CREDENTIALS}. A URL parser reads one before an @ in the text after github:// up to the first /, ` +
+  `and a github ref is ${GITHUB_FORM}`;
+const NOT_A_URL =
+  "it is not a URL: a ref is a file://, https:// or github:// URL, and a registry name is not resolved yet " +
+  "(ADR-0026 Phase 2)";
+const REGISTRY_NAME =
+  "A registry name (<namespace>/<name>, as a server.json's name writes it) is resolved by asking a registry, " +
+  "which the resolver does not do yet (ADR-0026, amended 2026-12-23)";
+
+test("readRef: each scheme's reading, and the URL the lock records as fetchedFrom", () => {
+  assert.deepEqual(readRef("file:///abs/server.json"),
+    { scheme: "file", url: "file:///abs/server.json", path: "/abs/server.json" });
+  // Node's reader decodes an escape, so the path is the file's name.
+  assert.deepEqual(readRef("file:///My%20Tools/server.json"),
+    { scheme: "file", url: "file:///My%20Tools/server.json", path: "/My Tools/server.json" });
+  assert.deepEqual(readRef("https://example.com/server.json?v=1"),
+    { scheme: "https", url: "https://example.com/server.json?v=1" });
+  assert.deepEqual(readRef("github://anthropic/skills@main"), {
+    scheme: "github", url: "https://raw.githubusercontent.com/anthropic/skills/main/server.json",
+    owner: "anthropic", repo: "skills", path: "", gitRef: "main",
+  });
+  assert.deepEqual(readRef("github://anthropic/skills/mcp/server.json@v1.2.0"), {
+    scheme: "github", url: "https://raw.githubusercontent.com/anthropic/skills/v1.2.0/mcp/server.json",
+    owner: "anthropic", repo: "skills", path: "mcp/server.json", gitRef: "v1.2.0",
+  });
+});
+
+test("readRef: the io.github.org/ form is refused, naming the github ref it stood for", () => {
+  assert.equal(refusalOf("io.github.org/anthropics/skills@main"),
+    `the io.github.org/ form is retired: write github://anthropics/skills@main, the ref it stood for. ${REGISTRY_NAME}`);
+  assert.equal(refusalOf("io.github.org/anthropics/skills/mcp/server.json@v1.2.0"),
+    "the io.github.org/ form is retired: write github://anthropics/skills/mcp/server.json@v1.2.0, " +
+    `the ref it stood for. ${REGISTRY_NAME}`);
+  // A registry name, as a server.json's name writes one, is no URL.
+  assert.equal(refusalOf("io.github.agentic-research/mache"), NOT_A_URL);
+  assert.equal(refusalOf("not a ref"), NOT_A_URL);
+});
+
+test("readRef: a ref that names a username or password is refused, and not repeated", () => {
+  const secret = "pw-not-a-secret";
+  for (const [ref, refusal] of [
+    [`https://user:${secret}@example.com/server.json`, CREDENTIALS],
+    [`https://${secret}@example.com/server.json`, CREDENTIALS],
+    [`http://user:${secret}@example.com/server.json`, CREDENTIALS],
+    [`github://user:${secret}@anthropic/skills@main`, GITHUB_CREDENTIALS],
+    [`github://${secret}@anthropic/skills@main`, GITHUB_CREDENTIALS],
+    [`io.github.org/user:${secret}@anthropic/skills@main`, GITHUB_CREDENTIALS],
+  ]) {
+    const message = refusalOf(ref);
+    assert.equal(message, refusal, ref);
+    assert.equal(message.includes(secret), false, ref);
+  }
+  // The github grammar would read anthropic@main as an owner with no
+  // repository; a URL parser reads a username and a host.
+  assert.equal(refusalOf("github://anthropic@main"), GITHUB_CREDENTIALS);
+});
+
+test("readRef: a ref is written as a URL parser writes it, and the refusal names that form", () => {
+  for (const [ref, written] of [
+    ["HTTPS://Example.com/server.json", "https://example.com/server.json"],
+    ["https://example.com/a/../server.json", "https://example.com/server.json"],
+    ["file:///a/./b/../server.json", "file:///a/server.json"],
+    ["file://localhost/abs/server.json", "file:///abs/server.json"],
+    ["file:///My Tools/server.json", "file:///My%20Tools/server.json"],
+    ["github://anthropic/skills/x/../server.json@main", "github://anthropic/skills/server.json@main"],
+    ["github://anthropic/skills@a{b}", "github://anthropic/skills@a%7Bb%7D"],
+  ]) {
+    assert.equal(refusalOf(ref), `${ref} is not written as a URL parser writes it: write ${written}`, ref);
+    assert.equal(refusalOf(written), null, written);
   }
 });
 
-test("resolveInput: io.github.org/ sugar with single-file path routes to raw.githubusercontent.com", async () => {
-  const payload = serverJson("skill");
-  const originalFetch = globalThis.fetch;
-  let observedUrl = null;
-  globalThis.fetch = async (url) => {
-    observedUrl = url;
-    return new Response(payload, { status: 200 });
-  };
-  try {
-    await resolveInput(specDefaults({
-      name: "io-sugar-file",
-      ref:  "io.github.org/anthropics/skills/mcp/server.json@v1.2.0",
-    }));
-    assert.equal(
-      observedUrl,
-      "https://raw.githubusercontent.com/anthropics/skills/v1.2.0/mcp/server.json",
-    );
-  } finally {
-    globalThis.fetch = originalFetch;
+test("readRef: a file ref names a file on this machine, with no query or fragment", () => {
+  // Node's reader refuses a host and an escaped /, in its words.
+  for (const ref of ["file://host/server.json", "file:///a%2Fb/server.json"]) {
+    assert.equal(refusalOf(ref), `${ref} names no file on this machine: ${fileUrlRefusal(ref)}`, ref);
+  }
+  for (const ref of ["file:///abs/server.json?v=1", "file:///abs/server.json#part"]) {
+    assert.equal(refusalOf(ref), `${ref} has a query or a fragment, which name nothing in a file`, ref);
   }
 });
 
-test("resolveInput: io.github.org/ sugar without @<ref> errors per github:// validator", async () => {
-  // Sugar rewrites without validating; the github parser is the
-  // authoritative validator. A bad io.github.org/ ref should surface
-  // the same error message a bad github:// ref would.
-  await assert.rejects(
-    () => resolveInput(specDefaults({ name: "io-bad", ref: "io.github.org/anthropics/skills" })),
-    (err) => err.inputName === "io-bad" && err.detail.includes("must pin a git ref"),
-  );
+test("readRef: an https ref has no fragment, which fetch does not send", () => {
+  assert.equal(refusalOf("https://example.com/server.json#part"),
+    "https://example.com/server.json#part has a fragment, which fetch does not send");
+});
+
+test("readRef: a github ref names the file its grammar reads, and no other", () => {
+  for (const [ref, url, read] of [
+    ["github://anthropic/skills@main?x",
+      "https://raw.githubusercontent.com/anthropic/skills/main?x/server.json",
+      "https://raw.githubusercontent.com/anthropic/skills/main"],
+    ["github://anthropic/skills@fix#12",
+      "https://raw.githubusercontent.com/anthropic/skills/fix#12/server.json",
+      "https://raw.githubusercontent.com/anthropic/skills/fix"],
+    ["github://anthropic/..@main",
+      "https://raw.githubusercontent.com/anthropic/../main/server.json",
+      "https://raw.githubusercontent.com/main/server.json"],
+    ["github://anthropic/%2e%2e@main",
+      "https://raw.githubusercontent.com/anthropic/%2e%2e/main/server.json",
+      "https://raw.githubusercontent.com/main/server.json"],
+    ["github://anthropic/skills@..",
+      "https://raw.githubusercontent.com/anthropic/skills/../server.json",
+      "https://raw.githubusercontent.com/anthropic/server.json"],
+  ]) {
+    assert.equal(refusalOf(ref), `${ref} names ${url}, which a URL parser reads as another file: ${read}`, ref);
+  }
+  // A URL parser reads :443 as a port; the github grammar, as part of the owner.
+  assert.equal(refusalOf("github://anthropic:443/skills@main"),
+    `github://anthropic:443/skills@main names a port after its owner, as a URL parser reads it: a github ref is ${GITHUB_FORM}`);
+  // The github grammar's own refusals stand.
+  assert.equal(refusalOf("github://anthropic/skills"),
+    "github:// ref must pin a git ref with @<sha|tag|branch>; got github://anthropic/skills");
+});
+
+test("readRef: http and every other scheme are refused", () => {
+  assert.equal(refusalOf("http://example.com/server.json"),
+    "http:// is not allowed (man-in-the-middle hazard); use https:// — got http://example.com/server.json");
+  assert.equal(refusalOf("registry+npm://acme/tool"),
+    'unsupported ref scheme "registry+npm": a ref is a file://, https:// or github:// URL');
+});
+
+test("resolveInput: a ref or a from that readRef refuses fetches nothing, and the refusal names the input", async () => {
+  let fetched = 0;
+  const fetchImpl = async () => {
+    fetched += 1;
+    return new Response(serverJson("never read"));
+  };
+  for (const spec of [
+    { ref: "io.github.org/anthropics/skills@main" },
+    { ref: "github://anthropic/skills@main?x" },
+    { ref: "https://example.com/server.json#part" },
+    { ref: "github://anthropic/skills@main", from: "file://host/server.json" },
+  ]) {
+    const refused = spec.from ?? spec.ref;
+    await assert.rejects(
+      resolveInput(specDefaults({ name: "refused", ...spec }), { fetchImpl }),
+      { message: `input "refused": ${refusalOf(refused)}`, inputName: "refused", detail: refusalOf(refused) },
+    );
+  }
+  assert.equal(fetched, 0);
 });
 
 test("resolveInput: github:// bytes that are no server.json are refused, naming both URLs", async () => {
@@ -1177,7 +1242,7 @@ test("resolveInput: file:// server.json records an injected registry 404 as abse
   try {
     const path = resolve(dir, "server.json");
     writeFileSync(path, JSON.stringify({
-      remotes: [{ type: "streamable-http" }], name: "io.github.org/mache",
+      remotes: [{ type: "streamable-http" }], name: "io.github.agentic-research/mache",
       remotes: [{ type: "streamable-http" }],
       version: "0.13.0",
       packages: [{ registryType: "oci", identifier: "ghcr.io/agentic-research/mache", version: "0.13.0" }],
@@ -1220,7 +1285,7 @@ test("resolveInput: file:// server.json with no packages → row.oci is null", a
 
 test("buildLockfile: emits inputs.<name>.oci (identifier+version) when a row carries oci", () => {
   const doc = buildLockfile({ name: "c", version: "0.1.0" }, [{
-    name: "mache", ref: "io.github.org/mache@main", resolved: "0.13.0",
+    name: "mache", ref: "github://agentic-research/mache@main", resolved: "0.13.0",
     sha256: "sha256:aa", fetchedFrom: "file:///x", signer: "", bytes: 10,
     generatedBackends: [],
     oci: { identifier: "ghcr.io/agentic-research/mache", version: "0.13.0", digest: "" },
@@ -1268,7 +1333,7 @@ test("a PARSED server.json declaring NO transport is REFUSED, not defaulted", ()
     () => deriveGeneratedBackends(
       specDefaults({ name: "noTransport" }),
       { groups: [{ name: "g", upstreamNames: ["t"] }] },
-      { name: "io.github.org/x", version: "1.0.0" },   // parses; declares nothing
+      { name: "io.github.example/x", version: "1.0.0" },   // parses; declares nothing
     ),
     /declares no transport/,
   );
@@ -1282,7 +1347,7 @@ test("an operator-declared requiresSession does NOT rescue a missing transport",
     () => deriveGeneratedBackends(
       { ...specDefaults({ name: "noTransport" }), requiresSession: true },
       { groups: [{ name: "g", upstreamNames: ["t"] }] },
-      { name: "io.github.org/x", version: "1.0.0" },
+      { name: "io.github.example/x", version: "1.0.0" },
     ),
     /declares no transport/,
   );
@@ -1296,7 +1361,7 @@ test("a UDS input with no declared transport is NOT refused — the field cannot
   const rows = deriveGeneratedBackends(
     { ...specDefaults({ name: "udsInput" }), connection: { transport: "uds", socketPath: "/run/x.sock" } },
     { groups: [{ name: "g", upstreamNames: ["t"] }] },
-    { name: "io.github.org/x", version: "1.0.0" },
+    { name: "io.github.example/x", version: "1.0.0" },
   );
   assert.equal(rows[0].kind, "udsForward");
   assert.equal("requiresSession" in rows[0], false);

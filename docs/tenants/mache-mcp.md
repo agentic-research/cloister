@@ -25,7 +25,7 @@ catalog, rather than one backend claiming everything.
 ```toml
 # cluster.toml
 [inputs.mache]
-ref            = "io.github.org/agentic-research/mache@main"
+ref            = "github://agentic-research/mache@main"
 version        = "0.13.0"
 from           = "file:///path/to/mache/server.json"  # dev escape hatch
 urlBinding     = "MACHE_MCP_URL"

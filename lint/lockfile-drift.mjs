@@ -16,8 +16,10 @@
 //
 // ── Scope ────────────────────────────────────────────────────────────────
 //
-// Only checks `from = "file://…"` inputs. http(s)://, github://, and
-// io.github.org/ inputs are intentionally OUT of scope: re-fetching
+// Only checks `from = "file://…"` inputs, each `from` read as the resolver
+// reads it (`readRef`), so the file checked is the one a resolve reads, and a
+// `from` the resolver refuses is reported. https:// and github:// inputs are
+// intentionally OUT of scope: re-fetching
 // them on every `task lint` would either (a) hit the network on each
 // inner-loop run or (b) require a local cache that wouldn't catch
 // upstream drift anyway. The committed digest is enough for them —
@@ -44,6 +46,7 @@ import { fileURLToPath } from "node:url";
 import { parse as parseToml } from "smol-toml";
 
 import { readLock } from "../cli/lib/cluster/lockfile.mjs";
+import { readRef } from "../cli/lib/cluster/resolve-inputs.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolvePath(HERE, "..");
@@ -84,12 +87,6 @@ function readLockfile(path) {
   return lock;
 }
 
-function fileUrlToPath(url) {
-  if (url.startsWith("file:///")) return "/" + url.slice("file:///".length);
-  if (url.startsWith("file://"))  return url.slice("file://".length);
-  return null;
-}
-
 function main() {
   const cluster = readToml(CLUSTER_TOML);
   const lock    = readLockfile(LOCKFILE_TOML);
@@ -102,7 +99,19 @@ function main() {
 
   for (const [name, spec] of Object.entries(inputs)) {
     const from = spec?.from;
-    if (typeof from !== "string" || !from.startsWith("file://")) continue;
+    if (typeof from !== "string" || from === "") continue;
+
+    // A refusal says why in readRef's words, which repeat a ref only where
+    // it holds no credential.
+    let read;
+    try {
+      read = readRef(from);
+    } catch (e) {
+      mismatches.push({ name, reason: `its from is a ref the resolver refuses: ${e.message}`, fix: "fix the from= ref" });
+      continue;
+    }
+    if (read.scheme !== "file") continue;
+    const path = read.path;
 
     const lockedRow = locked[name];
     if (!lockedRow || typeof lockedRow.sha256 !== "string") {
@@ -114,15 +123,6 @@ function main() {
       continue;
     }
 
-    const path = fileUrlToPath(from);
-    if (!path) {
-      mismatches.push({
-        name,
-        reason: `malformed file URL: ${from}`,
-        fix:    `fix the from= path`,
-      });
-      continue;
-    }
     if (!existsSync(path)) {
       // file:// paths often point at developer-local checkouts that
       // don't exist on CI or on other contributors' machines. Skip

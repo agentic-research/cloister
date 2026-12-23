@@ -73,7 +73,7 @@
       "description": "An external tool, skill or bundle the cluster composes.",
       "properties": {
         "name": { "type": "string", "description": "The input's name. Unique in the cluster. In cluster.toml it is the key of the [inputs.<name>] table." },
-        "ref": { "type": "string", "description": "Where the input comes from: a registry name, an https URL, or a file URL." },
+        "ref": { "type": "string", "description": "Where the input's server.json is read from: a file, https or github URL." },
         "version": { "type": "string", "description": "The version, or a semver range. Empty picks the latest, which is not recommended." },
         "digest": { "type": "string", "description": "The expected digest, as 'sha256:<hex>'. The fetched bytes must match it. Empty means the resolver pins one in cluster.lock.toml." },
         "from": { "type": "string", "description": "A local checkout to use while developing, as a file URL. It overrides ref, so it must not be committed." },
