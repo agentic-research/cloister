@@ -895,6 +895,18 @@ The vault reads these schemes:
 A `file://` spec is refused: it read a disk bound as `KEK_DISK`, and no
 deployment binds one (ADR-0014, amended 2026-12-09).
 
+The vault derives its key from the bytes its source gives, as they are: an
+`env://` text's UTF-8, and the bytes the key helper answers with, which end
+with no line end, since the helper trims trailing CR and LF from what it
+reads. A helper of your own is read the same way, so it sends the key's
+bytes and nothing after them. The vault keeps the spec of the key it takes
+and refuses another (`cloister-fbc6eb`), and it refuses a key that does not
+unseal every credential it holds, as a key changed at its source does not:
+give the source back the key they were sealed under. To change the key,
+delete the vault's credentials and store each again; to change the spec,
+clear its pin as well. Each refusal says how
+([ADR-0014](docs/adr/0014-pluggable-kek-source.md), amended 2026-12-23).
+
 #### The key helper
 
 Every scheme but `env://` is read by the key helper, ley-line-open's

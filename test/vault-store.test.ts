@@ -10,8 +10,11 @@
 //
 //   1. The DO actually constructs against the production wrangler.toml
 //      binding (so a misconfigured binding fails the gate, not in prod).
-//   2. The KEK derivation reads VAULT_KEK_SECRET from env (so removing
-//      that env var breaks loudly here, not silently in prod).
+//   2. The KEK derivation reads the key VAULT_KEK_SOURCE names, here the
+//      pool's KEK_HELPER's (so a vault that reads no key breaks loudly
+//      here, not silently in prod), refuses a key that does not unseal
+//      what the vault holds, and pins the source of a key it takes and of
+//      no other.
 //   3. The proxyRequest path's allowedSubs check fires inside the DO,
 //      against real SQLite-stored allowedSubs (so an SQL-serialization
 //      bug surfaces here, not in prod).
@@ -30,6 +33,7 @@
 
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
+import type { Env } from "../src/types.ts";
 import type { DeclaredService } from "../vault/src/inject.ts";
 import { kekSourceSpec, kekTenantScoped, vaultKekSource } from "../src/vault-store.ts";
 import { SHAPE_U_ERROR_BODY, type VaultOutcome } from "../src/routes/vault-proxy.ts";
@@ -56,6 +60,39 @@ const SUBJECT_FP_B =
 // Singleton-per-cluster keying — same convention as TrustStore/BlobStore.
 function vaultStub() {
   return env.VAULT_STORE!.get(env.VAULT_STORE!.idFromName("cluster"));
+}
+
+/**
+ * What a test reaches of a vault in its own context (`runInDurableObject`):
+ * its environment, the key it derived, which it derives again once this is
+ * null, as each new instance of it does, and the RPC methods it calls there.
+ */
+type InsideVault = {
+  env: Env;
+  kekPromise: Promise<CryptoKey> | null;
+  putCredential: ReturnType<typeof vaultStub>["putCredential"];
+  proxyRequest: ReturnType<typeof vaultStub>["proxyRequest"];
+};
+
+/** What a promise came to: "done", or the message it was refused with. */
+const settled = (p: Promise<unknown>) => p.then(() => "done", (e: unknown) => (e instanceof Error ? e.message : String(e)));
+
+/** What `run` returns, with every line the vault logs about deriving its key while it runs. */
+async function keyLinesWhile<T>(run: () => Promise<T>): Promise<{ result: T; lines: Array<Record<string, unknown>> }> {
+  const printed: string[] = [];
+  const print = (line: unknown) => { printed.push(String(line)); };
+  vi.spyOn(console, "log").mockImplementation(print);
+  vi.spyOn(console, "warn").mockImplementation(print);
+  vi.spyOn(console, "error").mockImplementation(print);
+  try {
+    const result = await run();
+    const lines = printed
+      .map((line) => JSON.parse(line) as Record<string, unknown>)
+      .filter((line) => line.target === "vault" && line.op === "derive_kek");
+    return { result, lines };
+  } finally {
+    vi.restoreAllMocks();
+  }
 }
 
 describe("CredentialVault DO — wiring + smoke", () => {
@@ -850,18 +887,30 @@ describe("CredentialVault DO — VAULT_KEK_SOURCE pin (cloister-fbc6eb)", () => 
     });
   });
 
-  // (No `rejects.toThrow` test for the mismatch path here on purpose.
-  // workerd's RPC harness re-surfaces DO-side throws as unhandled
-  // rejections in the pool reporter even when the caller catches them
-  // — see the same caveat block earlier in this file. The throw shape
-  // is structurally proven by inspection: `#assertKekSourceSpecPinned`
-  // at src/vault-store.ts:674 throws when the stored pin row != env
-  // value. Bootstrap behavior + happy path are exercised above and
-  // below; mismatch behavior is covered by static review of the throw
-  // site, which has a deterministic error message containing
-  // `pin mismatch`. If a future change in vitest-pool-workers fixes
-  // the reporter surfacing, this comment block can be promoted to a
-  // real `rejects.toThrow` test.)
+  it("refuses a key source other than the one it pinned, and names neither", async () => {
+    // Called in the vault's own context: a throw that crosses the stub is
+    // counted as an error of the run, though the caller catches it.
+    const stub = env.VAULT_STORE!.get(env.VAULT_STORE!.idFromName("pin-mismatch"));
+    await stub.putCredential(SUBJECT_FP_A, "pinned-svc", {
+      upstream: "https://example.test/api",
+      credential: "x",
+      allowedSubs: ["*"],
+    });
+    const refused = await runInDurableObject(stub, async (inst) => {
+      const vault = inst as unknown as InsideVault;
+      vault.env = Object.assign(Object.create(vault.env) as object, { VAULT_KEK_SOURCE: "env://ANOTHER_SOURCE_NAME" }) as Env;
+      // The vault derives its key again, as each new instance of it does.
+      vault.kekPromise = null;
+      return vault.putCredential(SUBJECT_FP_A, "later-svc", {
+        upstream: "https://example.test/api",
+        credential: "x",
+        allowedSubs: ["*"],
+      }).then(() => "stored", (e: unknown) => (e instanceof Error ? e.message : String(e)));
+    });
+    expect(refused).toContain("vault: VAULT_KEK_SOURCE pin mismatch");
+    expect(refused).not.toContain("ANOTHER_SOURCE_NAME");
+    expect(refused).not.toContain(kekSourceSpec(env).slice("keychain://".length));
+  });
 
   it("matching pin allows operation (the happy path)", async () => {
     // Bootstrap a DO, then re-call with the (still-matching) env →
@@ -879,6 +928,80 @@ describe("CredentialVault DO — VAULT_KEK_SOURCE pin (cloister-fbc6eb)", () => 
     const meta = await stub.getCredentialMetadata(SUBJECT_FP_A, "stable-svc");
     expect(meta).not.toBeNull();
     expect(meta!.upstream).toBe("https://example.test/api");
+  });
+
+  /** The vault's pins, in its own context. */
+  const pins = (state: DurableObjectState) =>
+    state.storage.sql.exec("SELECT key, value FROM vault_state ORDER BY key").toArray() as unknown as Array<{ key: string; value: string }>;
+  /** The source the pool gives, as the vault pins it. */
+  const POOL_SOURCE = [
+    { key: "kek_source", value: kekSourceSpec(env) },
+    { key: "kek_tenant_scoped", value: kekTenantScoped(env) ? "1" : "0" },
+  ];
+  const PINNED = { upstream: "https://example.test/api", credential: "x", allowedSubs: ["*"] };
+
+  it.each([
+    ["no spec", { VAULT_KEK_SOURCE: "" }, "vault: VAULT_KEK_SOURCE is unset"],
+    ["a spec whose variable is unset", { VAULT_KEK_SOURCE: "env://UNSET_SOURCE_NAME" }, "kek-source: env://UNSET_SOURCE_NAME is unset or empty"],
+  ])("pins no source it reads no key from (%s), and pins the one it next takes a key from", async (name, given, refusal) => {
+    const stub = env.VAULT_STORE!.get(env.VAULT_STORE!.idFromName(`pin-unread-${name}`));
+    const result = await runInDurableObject(stub, async (inst, state) => {
+      const vault = inst as unknown as InsideVault;
+      const before = pins(state);
+      const pool = vault.env;
+      vault.env = Object.assign(Object.create(pool) as Env, given);
+      const refused = await settled(vault.putCredential(SUBJECT_FP_A, "unread-svc", PINNED));
+      const afterRefusal = pins(state);
+      vault.env = pool;
+      const stored = await settled(vault.putCredential(SUBJECT_FP_A, "unread-svc", PINNED));
+      return { before, refused, afterRefusal, stored, after: pins(state) };
+    });
+    expect(result.before).toEqual([]);
+    expect(result.refused).toContain(refusal);
+    expect(result.afterRefusal).toEqual([]);
+    expect(result.stored).toBe("done");
+    expect(result.after).toEqual(POOL_SOURCE);
+  });
+
+  it("pins no source whose key it refuses: a pin cleared and another source given leaves the pin cleared (threat model §13.9.2)", async () => {
+    const stub = env.VAULT_STORE!.get(env.VAULT_STORE!.idFromName("pin-repin"));
+    await stub.putCredential(SUBJECT_FP_A, "held-svc", PINNED);
+    const { result, lines } = await keyLinesWhile(() => runInDurableObject(stub, async (inst, state) => {
+      const vault = inst as unknown as InsideVault;
+      const pool = vault.env;
+      // Another source, whose key seals nothing the vault holds.
+      state.storage.sql.exec("DELETE FROM vault_state WHERE key = 'kek_source'");
+      vault.env = Object.assign(Object.create(pool) as Env, {
+        VAULT_KEK_SOURCE: "env://REPIN_SOURCE_NAME",
+        REPIN_SOURCE_NAME: "another-key-not-a-secret",
+      });
+      vault.kekPromise = null;
+      const refused = await settled(vault.putCredential(SUBJECT_FP_A, "repin-svc", PINNED));
+      const afterRefusal = pins(state);
+      vault.env = pool;
+      const stored = await settled(vault.putCredential(SUBJECT_FP_A, "later-svc", PINNED));
+      return { refused, afterRefusal, stored, after: pins(state) };
+    }));
+    expect(result.refused).toContain("vault: the key VAULT_KEK_SOURCE gives does not unseal every credential this vault holds");
+    expect(result.afterRefusal).toEqual([POOL_SOURCE[1]]);
+    expect(result.stored).toBe("done");
+    expect(result.after).toEqual(POOL_SOURCE);
+    expect(lines).toEqual([
+      { target: "vault", op: "derive_kek", outcome: "key_does_not_unseal", held: 1, unsealed: 0 },
+    ]);
+  });
+
+  it("pins a part of its source whose pin was cleared again when it takes its key, and keeps the other", async () => {
+    const stub = env.VAULT_STORE!.get(env.VAULT_STORE!.idFromName("pin-flag-cleared"));
+    await stub.putCredential(SUBJECT_FP_A, "held-svc", PINNED);
+    const result = await runInDurableObject(stub, async (inst, state) => {
+      const vault = inst as unknown as InsideVault;
+      state.storage.sql.exec("DELETE FROM vault_state WHERE key = 'kek_tenant_scoped'");
+      vault.kekPromise = null;
+      const stored = await settled(vault.putCredential(SUBJECT_FP_A, "later-svc", PINNED));
+      return { stored, after: pins(state) };
+    });
+    expect(result).toEqual({ stored: "done", after: POOL_SOURCE });
   });
 });
 
@@ -947,5 +1070,90 @@ describe("CredentialVault DO — the dev seed's logs (ADR-0042)", () => {
       outcome: "failed",
       err: { type: "Error", message: "vault: rejected credential — upstream must be an https:// URL, since a credential is sent to it" },
     }]);
+  });
+});
+
+// ── ADR-0014, amended 2026-12-23: the key unseals what the vault holds ───
+
+describe("CredentialVault DO — a key that does not unseal what it holds (ADR-0014, amended 2026-12-23)", () => {
+  const STORED = { upstream: "https://held.test", credential: "held-not-a-secret", allowedSubs: ["*"] };
+  const HELD: DeclaredService = {
+    injection:          { kind: "authorizationBearer" },
+    upstreamBaseUrl:    "https://held.test",
+    upstreamPath:       "",
+    rateLimitPerMinute: 0,
+  };
+
+  /** The services the vault holds a credential for, in its own context. */
+  const servicesHeld = (state: DurableObjectState) =>
+    (state.storage.sql.exec("SELECT service FROM credentials ORDER BY service").toArray() as unknown as Array<{ service: string }>)
+      .map((row) => row.service);
+
+  /** A credential sealed under a key the vault's source does not give, as a vault whose source's key changed holds one. */
+  async function sealUnderAnotherKey(state: DurableObjectState, service: string): Promise<void> {
+    const other = await deriveKEK(new TextEncoder().encode("another-key-not-a-secret"));
+    state.storage.sql.exec(
+      "INSERT INTO credentials (subject_fp, service, upstream, sealed_secret, allowed_subs_json) VALUES (?, ?, ?, ?, ?)",
+      SUBJECT_FP_B, service, "https://held.test", JSON.stringify(await encrypt({ credential: "x" }, other)), JSON.stringify(["*"]),
+    );
+  }
+
+
+  const REFUSED = "vault: the key VAULT_KEK_SOURCE gives does not unseal every credential this vault holds";
+
+  it("refuses a key that does not unseal a credential it holds, seals nothing under it, and logs how many it unseals", async () => {
+    const stub = env.VAULT_STORE!.get(env.VAULT_STORE!.idFromName("key-check-refuses"));
+    await stub.putCredential(SUBJECT_FP_A, "held-svc", STORED);
+    const { result, lines } = await keyLinesWhile(() => runInDurableObject(stub, async (inst, state) => {
+      const vault = inst as unknown as InsideVault;
+      await sealUnderAnotherKey(state, "other-svc");
+      vault.kekPromise = null;
+      const stored = await settled(vault.putCredential(SUBJECT_FP_A, "new-svc", STORED));
+      const called = await settled(vault.proxyRequest(
+        SUBJECT_FP_A, "held-svc", "anybody", new Request("https://gateway.test/", { method: "GET" }), HELD, heldLifeline(),
+      ));
+      return { stored, called, services: servicesHeld(state) };
+    }));
+    expect(result.stored).toContain(REFUSED);
+    expect(result.called).toContain(REFUSED);
+    expect(result.services).toEqual(["held-svc", "other-svc"]);
+    // Each call resolves the key again, and the refusal names no secret.
+    expect(lines).toEqual([
+      { target: "vault", op: "derive_kek", outcome: "key_does_not_unseal", held: 2, unsealed: 1 },
+      { target: "vault", op: "derive_kek", outcome: "key_does_not_unseal", held: 2, unsealed: 1 },
+    ]);
+    expect(JSON.stringify(result)).not.toContain(STORED.credential);
+  });
+
+  it("keeps no refusal: once what it holds unseals under the key, the next call takes it", async () => {
+    const stub = env.VAULT_STORE!.get(env.VAULT_STORE!.idFromName("key-check-recovers"));
+    await stub.putCredential(SUBJECT_FP_A, "held-svc", STORED);
+    const { result, lines } = await keyLinesWhile(() => runInDurableObject(stub, async (inst, state) => {
+      const vault = inst as unknown as InsideVault;
+      await sealUnderAnotherKey(state, "other-svc");
+      vault.kekPromise = null;
+      const first = await settled(vault.putCredential(SUBJECT_FP_A, "new-svc", STORED));
+      state.storage.sql.exec("DELETE FROM credentials WHERE service = ?", "other-svc");
+      const second = await settled(vault.putCredential(SUBJECT_FP_A, "new-svc", STORED));
+      return { first, second, services: servicesHeld(state) };
+    }));
+    expect(result.first).toContain(REFUSED);
+    expect(result.second).toBe("done");
+    expect(result.services).toEqual(["held-svc", "new-svc"]);
+    expect(lines).toHaveLength(1);
+  });
+
+  it("takes its key in a new instance when every credential it holds unseals under it", async () => {
+    const stub = env.VAULT_STORE!.get(env.VAULT_STORE!.idFromName("key-check-takes"));
+    await stub.putCredential(SUBJECT_FP_A, "first-svc", STORED);
+    await stub.putCredential(SUBJECT_FP_B, "second-svc", STORED);
+    const { result, lines } = await keyLinesWhile(() => runInDurableObject(stub, async (inst, state) => {
+      const vault = inst as unknown as InsideVault;
+      vault.kekPromise = null;
+      const stored = await settled(vault.putCredential(SUBJECT_FP_A, "third-svc", STORED));
+      return { stored, services: servicesHeld(state) };
+    }));
+    expect(result).toEqual({ stored: "done", services: ["first-svc", "second-svc", "third-svc"] });
+    expect(lines).toEqual([]);
   });
 });

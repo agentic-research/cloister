@@ -25,6 +25,9 @@ import {
 } from "../kek-scope.ts";
 import type { KekSourceEnv } from "../kek-source.ts";
 
+/** A key given as text: its UTF-8 bytes. */
+const text = (s: string): Uint8Array => new TextEncoder().encode(s);
+
 /** Where a test's port says the vault's host dials KEK_HELPER. */
 const HELPER_AUTHORITY = "127.0.0.1:8786";
 
@@ -37,19 +40,19 @@ function kekEnv(texts: Readonly<Record<string, string>> = {}, helper?: KekSource
 
 describe("deriveClusterTenantKek", () => {
   it("returns 64-char lowercase hex (32 bytes derived)", async () => {
-    const kek = await deriveClusterTenantKek("root-kek-32-bytes-pretend-A", "alice");
+    const kek = await deriveClusterTenantKek(text("root-kek-32-bytes-pretend-A"), "alice");
     expect(kek).toMatch(/^[0-9a-f]{64}$/);
   });
 
   it("is deterministic: same inputs → same output", async () => {
-    const a = await deriveClusterTenantKek("root-kek-A", "alice");
-    const b = await deriveClusterTenantKek("root-kek-A", "alice");
+    const a = await deriveClusterTenantKek(text("root-kek-A"), "alice");
+    const b = await deriveClusterTenantKek(text("root-kek-A"), "alice");
     expect(a).toBe(b);
   });
 
   it("produces independent outputs for different tenantName (no shared bytes)", async () => {
-    const alice = await deriveClusterTenantKek("root-kek-A", "alice");
-    const bob = await deriveClusterTenantKek("root-kek-A", "bob");
+    const alice = await deriveClusterTenantKek(text("root-kek-A"), "alice");
+    const bob = await deriveClusterTenantKek(text("root-kek-A"), "bob");
     expect(alice).not.toBe(bob);
     // Hex strings are byte-for-byte different (HKDF property — no
     // partial-match leaks).
@@ -62,8 +65,8 @@ describe("deriveClusterTenantKek", () => {
   });
 
   it("produces independent outputs for different rootKek (cluster-master rotation)", async () => {
-    const a = await deriveClusterTenantKek("root-kek-A", "alice");
-    const b = await deriveClusterTenantKek("root-kek-B", "alice");
+    const a = await deriveClusterTenantKek(text("root-kek-A"), "alice");
+    const b = await deriveClusterTenantKek(text("root-kek-B"), "alice");
     expect(a).not.toBe(b);
   });
 
@@ -79,50 +82,50 @@ describe("deriveClusterTenantKek", () => {
 
 describe("deriveClusterTenantKek: tenantName validation", () => {
   it("rejects empty tenantName", async () => {
-    await expect(deriveClusterTenantKek("root", "")).rejects.toThrow(/tenantName failed validation/);
+    await expect(deriveClusterTenantKek(text("root"), "")).rejects.toThrow(/tenantName failed validation/);
   });
 
   it("rejects uppercase characters", async () => {
-    await expect(deriveClusterTenantKek("root", "Alice")).rejects.toThrow(/tenantName failed validation/);
+    await expect(deriveClusterTenantKek(text("root"), "Alice")).rejects.toThrow(/tenantName failed validation/);
   });
 
   it("rejects path-traversal attempts", async () => {
-    await expect(deriveClusterTenantKek("root", "../foo")).rejects.toThrow(/tenantName failed validation/);
-    await expect(deriveClusterTenantKek("root", "a/b")).rejects.toThrow(/tenantName failed validation/);
-    await expect(deriveClusterTenantKek("root", "a\\b")).rejects.toThrow(/tenantName failed validation/);
+    await expect(deriveClusterTenantKek(text("root"), "../foo")).rejects.toThrow(/tenantName failed validation/);
+    await expect(deriveClusterTenantKek(text("root"), "a/b")).rejects.toThrow(/tenantName failed validation/);
+    await expect(deriveClusterTenantKek(text("root"), "a\\b")).rejects.toThrow(/tenantName failed validation/);
   });
 
   it("rejects whitespace + control bytes", async () => {
-    await expect(deriveClusterTenantKek("root", "a b")).rejects.toThrow(/tenantName failed validation/);
-    await expect(deriveClusterTenantKek("root", "a\tb")).rejects.toThrow(/tenantName failed validation/);
-    await expect(deriveClusterTenantKek("root", "a\nb")).rejects.toThrow(/tenantName failed validation/);
+    await expect(deriveClusterTenantKek(text("root"), "a b")).rejects.toThrow(/tenantName failed validation/);
+    await expect(deriveClusterTenantKek(text("root"), "a\tb")).rejects.toThrow(/tenantName failed validation/);
+    await expect(deriveClusterTenantKek(text("root"), "a\nb")).rejects.toThrow(/tenantName failed validation/);
   });
 
   it("rejects leading/trailing/doubled dots + hyphens", async () => {
-    await expect(deriveClusterTenantKek("root", ".foo")).rejects.toThrow(/tenantName failed validation/);
-    await expect(deriveClusterTenantKek("root", "foo.")).rejects.toThrow(/tenantName failed validation/);
-    await expect(deriveClusterTenantKek("root", "foo..bar")).rejects.toThrow(/tenantName failed validation/);
-    await expect(deriveClusterTenantKek("root", "-foo")).rejects.toThrow(/tenantName failed validation/);
-    await expect(deriveClusterTenantKek("root", "foo-")).rejects.toThrow(/tenantName failed validation/);
+    await expect(deriveClusterTenantKek(text("root"), ".foo")).rejects.toThrow(/tenantName failed validation/);
+    await expect(deriveClusterTenantKek(text("root"), "foo.")).rejects.toThrow(/tenantName failed validation/);
+    await expect(deriveClusterTenantKek(text("root"), "foo..bar")).rejects.toThrow(/tenantName failed validation/);
+    await expect(deriveClusterTenantKek(text("root"), "-foo")).rejects.toThrow(/tenantName failed validation/);
+    await expect(deriveClusterTenantKek(text("root"), "foo-")).rejects.toThrow(/tenantName failed validation/);
   });
 
   it("accepts FQDN-shaped names", async () => {
-    const kek = await deriveClusterTenantKek("root", "alice.cluster.example.com");
+    const kek = await deriveClusterTenantKek(text("root"), "alice.cluster.example.com");
     expect(kek).toMatch(/^[0-9a-f]{64}$/);
   });
 
   it("accepts kebab-case names", async () => {
-    const kek = await deriveClusterTenantKek("root", "tenant-7");
+    const kek = await deriveClusterTenantKek(text("root"), "tenant-7");
     expect(kek).toMatch(/^[0-9a-f]{64}$/);
   });
 
   it("rejects names longer than 253 chars (DNS limit)", async () => {
     const long = "a".repeat(254);
-    await expect(deriveClusterTenantKek("root", long)).rejects.toThrow(/tenantName failed validation/);
+    await expect(deriveClusterTenantKek(text("root"), long)).rejects.toThrow(/tenantName failed validation/);
   });
 
   it("rejects empty rootKek", async () => {
-    await expect(deriveClusterTenantKek("", "alice")).rejects.toThrow(/non-empty/);
+    await expect(deriveClusterTenantKek(text(""), "alice")).rejects.toThrow(/non-empty/);
   });
 
   it("error does NOT echo the offending tenantName (cloister-936890 / C4 oracle fix)", async () => {
@@ -135,7 +138,7 @@ describe("deriveClusterTenantKek: tenantName validation", () => {
     const offender = "EVIL-uppercase-PROBE";
     let caught: unknown = null;
     try {
-      await deriveClusterTenantKek("root", offender);
+      await deriveClusterTenantKek(text("root"), offender);
     } catch (e) {
       caught = e;
     }
@@ -159,8 +162,11 @@ describe("buildKekScopeSource: cluster scope", () => {
     const scope: KekScope = { kind: "cluster", tenantName: "alice" };
     const src = buildKekScopeSource(scope, "env://MY_ROOT_KEK", new Map(), env);
     const got = await src.resolve();
-    const expected = await deriveClusterTenantKek("cluster-root-bytes", "alice");
-    expect(got).toBe(expected);
+    const expected = await deriveClusterTenantKek(text("cluster-root-bytes"), "alice");
+    // The key is the bytes of the derivation's hex text, as it was when the
+    // root was text, so every tenant's key is the one it had.
+    expect(got).toEqual(text(expected));
+    expect(got).toEqual(text("905726bf06dbb565db0327b6c56753a0d12856f1e04069a5b028195fbc96cbee"));
   });
 
   it("each tenant gets distinct bytes from the same root", async () => {
@@ -178,7 +184,7 @@ describe("buildKekScopeSource: cluster scope", () => {
       env,
     );
     const [alice, bob] = await Promise.all([aliceSrc.resolve(), bobSrc.resolve()]);
-    expect(alice).not.toBe(bob);
+    expect(alice).not.toEqual(bob);
   });
 
   it("propagates errors from the underlying root resolver", async () => {
@@ -205,7 +211,7 @@ describe("buildKekScopeSource: service scope", () => {
       services,
       env,
     );
-    await expect(src.resolve()).resolves.toBe("service-1-secret");
+    await expect(src.resolve()).resolves.toEqual(text("service-1-secret"));
   });
 
   it("throws when the named service has no declared spec", () => {
@@ -238,8 +244,8 @@ describe("buildKekScopeSource: service scope", () => {
       services,
       env,
     ).resolve();
-    expect(a).toBe("secret-1");
-    expect(b).toBe("secret-2");
+    expect(a).toEqual(text("secret-1"));
+    expect(b).toEqual(text("secret-2"));
   });
 });
 
@@ -271,9 +277,11 @@ describe("§13.7.3 contract: service-tier survives cluster-master compromise", (
       services,
       env,
     ).resolve();
-    expect(aliceClusterKek).not.toBe(serviceKek);
-    expect(aliceClusterKek).not.toContain(serviceKek);
-    expect(serviceKek).not.toContain(aliceClusterKek);
+    expect(aliceClusterKek).not.toEqual(serviceKek);
+    const aliceText = new TextDecoder().decode(aliceClusterKek);
+    const serviceText = new TextDecoder().decode(serviceKek);
+    expect(aliceText).not.toContain(serviceText);
+    expect(serviceText).not.toContain(aliceText);
   });
 });
 
@@ -295,23 +303,23 @@ describe("KekScope: compile-time tier separation", () => {
   });
 });
 
-// ── Conformance vector (anchor for ref-impl-py cross-impl test) ──────────
+// ── Known answers ─────────────────────────────────────────────────────────
 
-describe("conformance: pinned vectors for cross-implementation parity", () => {
-  it("known-input → known-output (alice / well-known root)", async () => {
-    // The Python ref-impl-py (cloister-0ffb3f vault-1 will extend the
-    // cred-iso/v1 conformance suite) MUST produce the same output for
-    // these inputs. Hex string locked here; regenerate ONLY when the
-    // info-prefix or HKDF-hash bumps (a v1→v2 transition).
-    const got = await deriveClusterTenantKek("conformance-root-2026-06-22", "alice");
-    expect(got).toMatch(/^[0-9a-f]{64}$/);
-    // Lock the actual bytes once the ref-impl-py vector lands. The
-    // first-run output is captured + pinned here in the same commit
-    // that adds the Python vector, so they stay in lock-step.
-    // For now this test pins the SHAPE (64-char hex) and DETERMINISM
-    // (same input → same output across runs); byte-equality with
-    // ref-impl-py is the vault-1 bead's responsibility.
-    const got2 = await deriveClusterTenantKek("conformance-root-2026-06-22", "alice");
-    expect(got).toBe(got2);
+describe("deriveClusterTenantKek: known answers, computed apart from this code", () => {
+  // Each answer is HKDF-SHA256 of the root's bytes, with no salt and the info
+  // `cloister/cred-iso/v1/tenant/<tenant>`, 32 bytes as lowercase hex,
+  // computed with Node's `crypto.hkdfSync` (OpenSSL's HKDF), not the Web
+  // Crypto this code calls. A change to the bytes any input derives, a root's
+  // included, changes a tenant's key and fails here. Regenerate one only
+  // with a v1→v2 transition of the info prefix or the hash.
+  it.each([
+    ["alice", text("conformance-root-2026-06-22"), "2d7ed49ae9d625c153378e5c6c95458506e8bcc4f6a2eab432693765a1b8042d"],
+    ["alice", text("root-kek-A"), "a7855dfc3cbbd88b9ae75f88e3e87fe2328b941901363b8039fa6260398a7b26"],
+    ["bob", text("root-kek-A"), "93fd3773c5f37ded4a7260ecb9d52fe05525c2f26f80ad05add8600221996faf"],
+    // A root that is not UTF-8 (a lone 0xff, a NUL, a broken two-byte
+    // sequence, a line feed) derives from its bytes as given.
+    ["alice", Uint8Array.from([0xff, 0x00, 0xc3, 0x28, 0x0a]), "b4a079a67cb97b36f0dcefaa120999691d9bc35bb5cd0d654c998fd960003613"],
+  ])("tenant %s, root %#", async (tenant, root, answer) => {
+    await expect(deriveClusterTenantKek(root, tenant)).resolves.toBe(answer);
   });
 });

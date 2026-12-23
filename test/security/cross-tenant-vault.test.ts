@@ -40,6 +40,9 @@ import { deriveClusterTenantKek } from "../../vault/src/kek-scope.ts";
 const TENANT_ALICE = "alice";
 const TENANT_BOB = "bob";
 
+/** A root given as text: its UTF-8 bytes. */
+const text = (s: string): Uint8Array => new TextEncoder().encode(s);
+
 const SUBJECT_FP =
   "1111111111111111111111111111111111111111111111111111111111111111";
 
@@ -53,8 +56,8 @@ describe("ADR-0030 §A3 cluster-tier KEK independence (deriveClusterTenantKek pr
     const root = env.VAULT_KEK_SOURCE
       ? "cluster-root-fixture-2026-06-22"
       : "fallback-root";
-    const aliceKek = await deriveClusterTenantKek(root, TENANT_ALICE);
-    const bobKek = await deriveClusterTenantKek(root, TENANT_BOB);
+    const aliceKek = await deriveClusterTenantKek(text(root), TENANT_ALICE);
+    const bobKek = await deriveClusterTenantKek(text(root), TENANT_BOB);
     expect(aliceKek).not.toBe(bobKek);
     // HKDF property: byte-for-byte different (no prefix overlap)
     expect(aliceKek.slice(0, 8)).not.toBe(bobKek.slice(0, 8));
@@ -62,8 +65,8 @@ describe("ADR-0030 §A3 cluster-tier KEK independence (deriveClusterTenantKek pr
 
   it("same tenant name + same root → identical KEK (determinism)", async () => {
     const root = "deterministic-root";
-    const a = await deriveClusterTenantKek(root, TENANT_ALICE);
-    const b = await deriveClusterTenantKek(root, TENANT_ALICE);
+    const a = await deriveClusterTenantKek(text(root), TENANT_ALICE);
+    const b = await deriveClusterTenantKek(text(root), TENANT_ALICE);
     expect(a).toBe(b);
   });
 });
@@ -129,8 +132,8 @@ describe("§13.7.3 threat-model contract — KEK derivation makes cross-tenant c
     // scenario is intentionally not simulated (defense-in-depth
     // against a primitive we don't have today).
     const sharedRoot = "shared-cluster-master-root";
-    const aliceKek = await deriveClusterTenantKek(sharedRoot, TENANT_ALICE);
-    const bobKek = await deriveClusterTenantKek(sharedRoot, TENANT_BOB);
+    const aliceKek = await deriveClusterTenantKek(text(sharedRoot), TENANT_ALICE);
+    const bobKek = await deriveClusterTenantKek(text(sharedRoot), TENANT_BOB);
 
     expect(aliceKek).not.toBe(bobKek);
     // The two KEKs are 64-char hex (32 bytes each). HKDF guarantees
@@ -150,10 +153,10 @@ describe("§13.7.3 threat-model contract — KEK derivation makes cross-tenant c
     // protection (Keychain, libsecret, sign-helper, etc) via the
     // ADR-0014 URL-spec resolver.
     const compromisedRoot = "compromised-cluster-master";
-    const honestAliceKek = await deriveClusterTenantKek(compromisedRoot, TENANT_ALICE);
+    const honestAliceKek = await deriveClusterTenantKek(text(compromisedRoot), TENANT_ALICE);
     // Attacker, holding the same root + the public tenant list,
     // recomputes alice's KEK:
-    const attackerComputedAliceKek = await deriveClusterTenantKek(compromisedRoot, TENANT_ALICE);
+    const attackerComputedAliceKek = await deriveClusterTenantKek(text(compromisedRoot), TENANT_ALICE);
     expect(attackerComputedAliceKek).toBe(honestAliceKek);
   });
 });
@@ -170,7 +173,7 @@ describe("a vault's tenant key is its name's, and a vault with no name has none 
    * id workerd gave the instance, and an error is caught there: one that
    * crosses the stub is counted as an error of the run.
    */
-  function keyOf(stub: DurableObjectStub<CredentialVault>, environment: Env): Promise<{ key: string } | { refused: string }> {
+  function keyOf(stub: DurableObjectStub<CredentialVault>, environment: Env): Promise<{ key: Uint8Array } | { refused: string }> {
     return runInDurableObject(stub, async (_instance, state) => {
       try {
         return { key: await vaultKekSource(environment, state.id).resolve() };
@@ -189,8 +192,9 @@ describe("a vault's tenant key is its name's, and a vault with no name has none 
 
     const alice = await keyOf(ns().get(ns().idFromName(TENANT_ALICE)), scoped);
     const bob = await keyOf(ns().getByName(TENANT_BOB), scoped);
-    expect(alice).toEqual({ key: await deriveClusterTenantKek(root.key, TENANT_ALICE) });
-    expect(bob).toEqual({ key: await deriveClusterTenantKek(root.key, TENANT_BOB) });
+    // A tenant's key is the bytes of its derivation's hex text.
+    expect(alice).toEqual({ key: text(await deriveClusterTenantKek(root.key, TENANT_ALICE)) });
+    expect(bob).toEqual({ key: text(await deriveClusterTenantKek(root.key, TENANT_BOB)) });
     expect(alice).not.toEqual(bob);
   });
 

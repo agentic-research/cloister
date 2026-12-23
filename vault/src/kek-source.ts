@@ -3,8 +3,8 @@
 
 // Pluggable KEK (key-encryption-key) source for the credential vault.
 //
-// Background: the vault DO derives an AES-GCM KEK from a secret string
-// when it first needs it. Historically that secret came from
+// Background: the vault DO derives an AES-GCM KEK from the key's bytes
+// when it first needs it. Historically the key came from
 // `env.VAULT_KEK_SECRET` — a plaintext workerd binding. That's a footgun
 // for "I'm running my own cloister on macOS" because the secret has to
 // live somewhere on disk (config.capnp, wrangler.toml, dotenv, etc.).
@@ -34,6 +34,14 @@
 // gateway's workerd config is rendered from a template its image fixes
 // (ADR-0090), and that template binds no disk the KEK could be read from, so
 // no deployment path could give the scheme what it read.
+//
+// A source gives the key's bytes, which the vault derives its key from as
+// they are (ADR-0014, amended 2026-12-23): an env:// text is its UTF-8, and
+// the helper's answer to /resolve is the body it sends, which ADR-0014 writes
+// as raw bytes. The vault decodes neither and trims nothing from either. LLO's
+// helper trims trailing CR and LF from what it reads, each scheme alike
+// (ley-line-open:rs/ll-open/sign/src/host/keystore.rs, ADR-0019), so its
+// answer ends with neither.
 
 /**
  * What KEK_HELPER must answer: an HTTP request. A workerd service binding
@@ -69,16 +77,11 @@ export interface KekSourceEnv {
 }
 
 /**
- * Public contract: resolve a URL spec to the raw KEK secret bytes.
- *
- * The return is a UTF-8 string — `deriveKEK` consumes a string today
- * (HKDF importKey "raw" on the UTF-8 bytes). If a future backend wants
- * to surface binary key material, widen this to `Uint8Array` and adapt
- * `deriveKEK`; both paths are equivalent crypto-wise as long as the
- * exact same bytes go into HKDF on every boot.
+ * Public contract: resolve a URL spec to the key's bytes, which `deriveKEK`
+ * (vault/src/crypto.ts) derives the vault's key from as they are.
  */
 export interface KekSource {
-  resolve(): Promise<string>;
+  resolve(): Promise<Uint8Array>;
 }
 
 /**
@@ -158,14 +161,15 @@ class EnvKekSource implements KekSource {
     }
   }
 
-  async resolve(): Promise<string> {
+  /** The text's bytes, its UTF-8. */
+  async resolve(): Promise<Uint8Array> {
     const raw = this.env.text(this.varName);
     if (raw === undefined || raw.length === 0) {
       throw new Error(
         `kek-source: env://${this.varName} is unset or empty — vault cannot derive its key`,
       );
     }
-    return raw;
+    return new TextEncoder().encode(raw);
   }
 }
 
@@ -180,7 +184,8 @@ class HelperKekSource implements KekSource {
     this.spec = spec;
   }
 
-  async resolve(): Promise<string> {
+  /** The bytes of the helper's answer, as it sent them. */
+  async resolve(): Promise<Uint8Array> {
     const helper = this.env.helper;
     if (!helper) {
       throw new Error(
@@ -220,13 +225,13 @@ class HelperKekSource implements KekSource {
       }
 
       if (res.ok) {
-        const text = stripTrailingNewlines(await res.text());
-        if (text.length === 0) {
+        const key = new Uint8Array(await res.arrayBuffer());
+        if (key.length === 0) {
           throw new Error(
             `kek-source: KEK_HELPER ${schemeOf(this.spec)} returned empty body`,
           );
         }
-        return text;
+        return key;
       }
 
       // 4xx is permanent — don't retry.
@@ -253,22 +258,4 @@ class HelperKekSource implements KekSource {
 function schemeOf(spec: string): string {
   const idx = spec.indexOf("://");
   return idx > 0 ? `${spec.slice(0, idx)}://` : spec;
-}
-
-/**
- * Strip trailing `\r` / `\n` from `s`. Equivalent to running a `\r?\n`
- * trim in a loop — handles single newlines (`abc\n`), double newlines
- * (`abc\n\n`), and mixed CRLF/LF (`abc\r\n\n`) uniformly.
- */
-function stripTrailingNewlines(s: string): string {
-  let end = s.length;
-  while (end > 0) {
-    const c = s.charCodeAt(end - 1);
-    if (c === 0x0a /* \n */ || c === 0x0d /* \r */) {
-      end--;
-    } else {
-      break;
-    }
-  }
-  return end === s.length ? s : s.slice(0, end);
 }

@@ -7,14 +7,22 @@
  * These tests exercise the URL-driven resolver in isolation, with
  * fake env shapes and stub Fetcher bindings. The actual macOS Keychain
  * round-trip is gated behind a separate end-to-end test (run manually
- * via the dogfood smoke described in ADR-0014). The kek-helper sidecar
- * is tested over a real HTTP server in
- * `test/vault/kek-helper-smoke.test.ts`.
+ * via the dogfood smoke described in ADR-0014). The worker tests' vault
+ * reads its key from the pool's KEK_HELPER (vitest.config.ts), which
+ * answers as ley-line-open's helper does, with the key's bytes as
+ * `application/octet-stream`; that helper is tested in its repository
+ * (ley-line-open:rs/ll-open/sign/src/host/server.rs).
  */
 
 import { describe, expect, it } from "vitest";
 
 import { buildKekSource, HELPER_SCHEMES, type KekSourceEnv } from "../kek-source.ts";
+
+/** A key given as text: its UTF-8 bytes. */
+const text = (s: string): Uint8Array => new TextEncoder().encode(s);
+
+/** Bytes that are not UTF-8: a lone 0xff, a NUL, a broken two-byte sequence, a line feed. */
+const NOT_UTF8 = Uint8Array.from([0xff, 0x00, 0xc3, 0x28, 0x0a]);
 
 /** Where a test's port says the vault's host dials KEK_HELPER. */
 const HELPER_AUTHORITY = "127.0.0.1:8786";
@@ -27,10 +35,13 @@ function kekEnv(texts: Readonly<Record<string, string>> = {}, helper?: KekSource
 // ── env:// ──────────────────────────────────────────────────────────────────
 
 describe("env:// KEK source", () => {
-  it("resolves the value of the named env binding", async () => {
-    const env = kekEnv({ MY_KEK: "super-secret-32-bytes-pretend" });
-    const src = buildKekSource("env://MY_KEK", env);
-    await expect(src.resolve()).resolves.toBe("super-secret-32-bytes-pretend");
+  it("resolves the bytes of the named env binding's text, its UTF-8", async () => {
+    const env = kekEnv({ MY_KEK: "super-secret-32-bytes-pretend", WIDE: "clé \u{1F511}\n" });
+    await expect(buildKekSource("env://MY_KEK", env).resolve()).resolves.toEqual(text("super-secret-32-bytes-pretend"));
+    // As written: a character beyond ASCII is its UTF-8, and a line feed is kept.
+    await expect(buildKekSource("env://WIDE", env).resolve()).resolves.toEqual(
+      Uint8Array.from([0x63, 0x6c, 0xc3, 0xa9, 0x20, 0xf0, 0x9f, 0x94, 0x91, 0x0a]),
+    );
   });
 
   it("throws when the env binding is unset", async () => {
@@ -73,22 +84,25 @@ describe("keychain:// + http(s):// KEK source (via KEK_HELPER)", () => {
       return new Response("keychain-bytes-here");
     }));
     const src = buildKekSource("keychain://com.cloister/kek", env);
-    await expect(src.resolve()).resolves.toBe("keychain-bytes-here");
+    await expect(src.resolve()).resolves.toEqual(text("keychain-bytes-here"));
     // Addressed to the URL the port gives: the authority the host dials (ADR-0075 §18).
     expect(seenUrl.startsWith(`http://${HELPER_AUTHORITY}/resolve?url=`)).toBe(true);
     expect(decodeURIComponent(seenUrl)).toContain("keychain://com.cloister/kek");
   });
 
-  it("strips trailing newlines from helper response", async () => {
-    const env = kekEnv({}, fakeHelper(() => new Response("hex\n")));
-    const src = buildKekSource("keychain://x", env);
-    await expect(src.resolve()).resolves.toBe("hex");
+  it("gives the bytes the helper sends, a trailing line end included", async () => {
+    // ADR-0014's helper answers with the key's raw bytes, and LLO's trims
+    // trailing CR and LF from what it reads, so a line end it sends is part
+    // of the key (ADR-0014, amended 2026-12-23).
+    const env = kekEnv({}, fakeHelper(() => new Response("abc\r\n\n\r\n")));
+    await expect(buildKekSource("keychain://x", env).resolve()).resolves.toEqual(text("abc\r\n\n\r\n"));
   });
 
-  it("strips trailing newlines from helper response (multiple + CRLF)", async () => {
-    const env = kekEnv({}, fakeHelper(() => new Response("abc\r\n\n\r\n")));
-    const src = buildKekSource("keychain://x", env);
-    await expect(src.resolve()).resolves.toBe("abc");
+  it("gives bytes that are not UTF-8 as the helper sends them, whatever its Content-Type", async () => {
+    for (const type of ["application/octet-stream", "text/plain; charset=utf-8"]) {
+      const env = kekEnv({}, fakeHelper(() => new Response(NOT_UTF8, { headers: { "content-type": type } })));
+      await expect(buildKekSource("keychain://x", env).resolve()).resolves.toEqual(NOT_UTF8);
+    }
   });
 
   it("throws if KEK_HELPER is unbound", async () => {
@@ -117,7 +131,7 @@ describe("keychain:// + http(s):// KEK source (via KEK_HELPER)", () => {
   it("supports http:// helper URLs (treated as helper-backed)", async () => {
     const env = kekEnv({}, fakeHelper(() => new Response("http-backed-kek")));
     const src = buildKekSource("http://my-helper.local/kek", env);
-    await expect(src.resolve()).resolves.toBe("http-backed-kek");
+    await expect(src.resolve()).resolves.toEqual(text("http-backed-kek"));
   });
 
   // ── cloister-1d952e: additional helper-routed schemes ─────────────
@@ -142,7 +156,7 @@ describe("keychain:// + http(s):// KEK source (via KEK_HELPER)", () => {
       return new Response(body);
     }));
     const src = buildKekSource(spec, env);
-    await expect(src.resolve()).resolves.toBe(body);
+    await expect(src.resolve()).resolves.toEqual(text(body));
     // The spec must reach the helper verbatim (URL-encoded). If the
     // dispatcher silently rewrote schemes (e.g. `op://` → something
     // else), this assertion would fail.

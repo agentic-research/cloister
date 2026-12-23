@@ -114,7 +114,8 @@ layers (none substitutes for another):
   root per DO over canonical rows (reuse `*-canonical.ts`; **not** raw
   file bytes — WAL makes those unstable), anchor written to the OS
   keystore / sign-helper (outside the rewritten FS), verified in the DO
-  constructor (same slot the vault runs `#assertKekSourceSpecPinned()`).
+  constructor (the vault checks its key source's pin later, each time it
+  derives its key: `#holdKeySource`, `src/vault-store.ts`).
   Needs a dirty-shutdown ⇒ warn-not-fail state machine to avoid
   crash-time false positives.
 - **Phase 3 — selective column sealing (defense in depth).** Generalize

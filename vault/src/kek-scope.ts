@@ -97,25 +97,28 @@ function isValidTenantName(name: unknown): boolean {
  * Derive a per-tenant cluster-scope KEK from the root KEK via HKDF-SHA256.
  *
  * Inputs:
- *   - `rootKek` — the raw bytes resolved from the operator's URL spec
- *                 (via `kek-source.ts buildKekSource(...).resolve()`)
+ *   - `rootKek` — the bytes the operator's URL spec resolves to
+ *                 (`kek-source.ts buildKekSource(...).resolve()`), as given
  *   - `tenantName` — the tenant identifier (must satisfy
  *                    `validateTenantName`)
  *
  * Output: 32 bytes (256 bits) of derived KEK material, hex-encoded as a
- * lowercase string (64 ASCII chars). The downstream vault DO consumes
- * this string the same way it consumes the raw `KekSource.resolve()`
- * output today (UTF-8 bytes → HKDF importKey → AES-GCM key).
+ * lowercase string (64 ASCII chars). The scope source hands the vault this
+ * text's bytes, its key (`buildKekScopeSource`), so a tenant's key is what it
+ * was when the root was text: a root given as text is its UTF-8 bytes
+ * (ADR-0014, amended 2026-12-23).
  *
- * Properties (asserted by tests + locked into the conformance vectors):
+ * Properties (asserted by tests):
  *   - Determinism: same (rootKek, tenantName) → same output
  *   - Independence: different tenantName → independent output (HKDF
  *                   property; no derivable relationship)
- *   - Canonical: bytes match the Python ref-impl-py output for the
- *                same inputs (cross-implementation conformance)
+ *   - Known answers: the output for fixed inputs is pinned, computed with
+ *                    an HKDF other than the one this calls (OpenSSL's,
+ *                    through Node), so a change to the bytes any input
+ *                    derives fails there
  */
 export async function deriveClusterTenantKek(
-  rootKek: string,
+  rootKek: Uint8Array,
   tenantName: string,
 ): Promise<string> {
   if (!isValidTenantName(tenantName)) {
@@ -125,13 +128,11 @@ export async function deriveClusterTenantKek(
     // call site can capture more detail behind a controlled channel.
     throw new Error("kek-scope: tenantName failed validation");
   }
-  if (typeof rootKek !== "string" || rootKek.length === 0) {
-    throw new Error("kek-scope: rootKek must be a non-empty string");
+  if (rootKek.length === 0) {
+    throw new Error("kek-scope: rootKek must be non-empty");
   }
 
-  const enc = new TextEncoder();
-  const ikm = enc.encode(rootKek);
-  const info = enc.encode(HKDF_INFO_PREFIX + tenantName);
+  const info = new TextEncoder().encode(HKDF_INFO_PREFIX + tenantName);
   // Empty salt per RFC 5869 §3.1 — when no salt is available, an
   // all-zero string of HashLen is used. The Web Crypto HKDF API accepts
   // a zero-length salt and applies the same fallback internally.
@@ -139,7 +140,7 @@ export async function deriveClusterTenantKek(
 
   const ikmKey = await crypto.subtle.importKey(
     "raw",
-    ikm,
+    rootKek,
     { name: "HKDF" },
     false,
     ["deriveBits"],
@@ -171,7 +172,8 @@ function bytesToHex(bytes: Uint8Array): string {
  *   - The operator declares ONE root URL spec (`clusterRootSpec`).
  *   - The returned `KekSource.resolve()` loads the root via
  *     `buildKekSource(clusterRootSpec, env)`, then HKDF-derives the
- *     per-tenant KEK via `deriveClusterTenantKek`.
+ *     per-tenant KEK via `deriveClusterTenantKek`, and gives the bytes of
+ *     the hex text that returns.
  *
  * For `{kind: "service", name}`:
  *   - The operator declares per-service URL specs (`serviceSpecs.get(name)`).
@@ -194,9 +196,9 @@ export function buildKekScopeSource(
 ): KekSource {
   if (scope.kind === "cluster") {
     return {
-      async resolve(): Promise<string> {
+      async resolve(): Promise<Uint8Array> {
         const root = await buildKekSource(clusterRootSpec, env).resolve();
-        return deriveClusterTenantKek(root, scope.tenantName);
+        return new TextEncoder().encode(await deriveClusterTenantKek(root, scope.tenantName));
       },
     };
   }

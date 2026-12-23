@@ -224,7 +224,7 @@ describe("prompt-injection demo — scenario 3: identity injection", () => {
 
 describe("prompt-injection demo — scenario 4: sealed at rest", () => {
   it("vault entries are encrypted; raw SQLite bytes don't leak plaintext", async () => {
-    const kek = await deriveKEK("test-vault-secret-NEVER-real-production");
+    const kek = await deriveKEK(new TextEncoder().encode("test-vault-secret-NEVER-real-production"));
 
     // What the vault's Durable Object seals for a credential: its secret,
     // and a username where it has one (#writeRow, src/vault-store.ts).
@@ -241,8 +241,8 @@ describe("prompt-injection demo — scenario 4: sealed at rest", () => {
   });
 
   it("a different KEK cannot decrypt a credential sealed under another KEK", async () => {
-    const kekA = await deriveKEK("vault-secret-A");
-    const kekB = await deriveKEK("vault-secret-B-totally-different");
+    const kekA = await deriveKEK(new TextEncoder().encode("vault-secret-A"));
+    const kekB = await deriveKEK(new TextEncoder().encode("vault-secret-B-totally-different"));
 
     const sealed = await encrypt({ "x-key": "secret-value" }, kekA);
 

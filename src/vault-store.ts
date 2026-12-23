@@ -145,6 +145,7 @@ import {
   decrypt,
   deriveKEK,
   encrypt,
+  unseals,
   type SealedCredential,
 } from "../vault/src/crypto.ts";
 import { buildKekSource, HELPER_SCHEMES, type KekSource, type KekSourceEnv } from "../vault/src/kek-source.ts";
@@ -302,9 +303,9 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
     `);
 
     // Vault-state table: scalar key/value pairs that need to survive
-    // DO eviction. Currently used to pin VAULT_KEK_SOURCE spec on
-    // first resolve so a config-write attacker can't swap the spec
-    // between DO instantiations (cloister-fbc6eb / notme-69b3fd).
+    // DO eviction. Currently used to pin the source of the key the vault
+    // takes (`#holdKeySource`), so a config-write attacker can't swap the
+    // spec between DO instantiations (cloister-fbc6eb / notme-69b3fd).
     // Per ADR-0014 v2 — the URL spec is a deployment-time decision,
     // not a runtime one. Schema: `(key TEXT PRIMARY KEY, value TEXT)`.
     ctx.storage.sql.exec(`
@@ -892,16 +893,20 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
 
   #getKEK(): Promise<CryptoKey> {
     if (!this.kekPromise) {
-      // Pin the VAULT_KEK_SOURCE spec to DO storage on first resolve;
-      // throw on subsequent mismatch. Blocks the config-write attack
-      // path (notme-69b3fd / cloister-fbc6eb): a deployment that
-      // flips spec from `keychain://prod` to `env://ATTACKER` between
-      // DO evictions would otherwise silently mint a new KEK from
-      // attacker-controlled bytes. Now: surface as a hard failure
-      // with operator guidance. The pin check is cheap (one
-      // SELECT + string compare); runs once per DO lifetime here at
-      // first KEK derive.
-      this.#assertKekSourceSpecPinned();
+      // The vault holds to the source of the key it takes, which blocks the
+      // config-write attack path (notme-69b3fd / cloister-fbc6eb): a
+      // deployment that flips spec from `keychain://prod` to `env://ATTACKER`
+      // between DO evictions would otherwise silently mint a new KEK from
+      // attacker-controlled bytes. A source other than the pinned one is
+      // refused before its key is read, and the source is pinned once the
+      // vault takes the key, so a source whose key it refuses or cannot read
+      // is never pinned (ADR-0014, amended 2026-12-23). Each check is one
+      // SELECT and a compare, each time the vault derives its key.
+      const source: KeySource = {
+        spec: kekSourceSpec(this.env),
+        tenantScoped: kekTenantScoped(this.env) ? "1" : "0",
+      };
+      this.#holdKeySource(source, "check");
 
       // Memoize the in-flight derive so concurrent callers share work.
       // CRITICAL: clear the slot on rejection — otherwise a single
@@ -910,7 +915,14 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
       // a vault-wide outage with no retry path (cloister-2176e4 / dos-friend
       // pilot finding F3). The `=== p` guard handles the race where
       // another caller has already started a fresh derive.
-      const p = vaultKekSource(this.env, this.ctx.id).resolve().then(deriveKEK);
+      const p = vaultKekSource(this.env, this.ctx.id)
+        .resolve()
+        .then(deriveKEK)
+        .then((kek) => this.#heldKey(kek))
+        .then((kek) => {
+          this.#holdKeySource(source, "pin");
+          return kek;
+        });
       p.catch(() => {
         if (this.kekPromise === p) this.kekPromise = null;
       });
@@ -920,8 +932,57 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
   }
 
   /**
-   * Pin VAULT_KEK_SOURCE on first call; require equality on every
-   * subsequent call. Throws with an actionable hint on mismatch.
+   * `kek`, when every credential this vault holds is sealed under it. A vault
+   * that holds one the key does not unseal refuses the key, before it seals
+   * anything under it: credentials sealed under two keys could not all be
+   * opened under either, and nothing would say so until a call for one of
+   * them failed. `unseals` asks each credential's wrapped data key, which
+   * opens under the key it was sealed with and no other, and opens no secret.
+   * A vault that holds none takes the key it is given. This runs each time
+   * the vault derives its key, which it keeps for the instance's life once it
+   * takes one, and asks each credential once.
+   *
+   * A source whose key changed gives another key, and so does one whose bytes
+   * changed: the vault takes the bytes its source gives as they are (ADR-0014,
+   * amended 2026-12-23). The pin below holds the source, not the key, and
+   * pins none whose key this refuses. The refusal names neither the spec nor
+   * anything of the key, and it is not cached: the next call that needs the
+   * key resolves it again, so a source set right is read without a restart.
+   */
+  async #heldKey(kek: CryptoKey): Promise<CryptoKey> {
+    const held = this.ctx.storage.sql
+      .exec("SELECT sealed_secret FROM credentials")
+      .toArray() as unknown as Array<{ sealed_secret: string }>;
+    let unsealed = 0;
+    for (const row of held) {
+      if (await unseals(JSON.parse(row.sealed_secret) as SealedCredential, kek)) unsealed += 1;
+    }
+    if (unsealed === held.length) return kek;
+    logEvent("error", {
+      target:  "vault",
+      op:      "derive_kek",
+      outcome: "key_does_not_unseal",
+      held:    held.length,
+      unsealed,
+    });
+    throw new Error(
+      "vault: the key VAULT_KEK_SOURCE gives does not unseal every credential this vault holds, so the vault uses it " +
+        "for nothing. The vault takes the bytes its source gives as its key: a source whose key or whose bytes changed " +
+        "gives another key (ADR-0014, amended 2026-12-23). Give the source the key they were sealed under; to rotate, " +
+        "reset credentials (DELETE FROM credentials) and store each again.",
+    );
+  }
+
+  /**
+   * Refuse a key source other than the one the vault took its key from and,
+   * with `"pin"`, pin each part of `source` that is not pinned yet. `#getKEK`
+   * checks before it reads a key and pins once the vault takes it
+   * (`#heldKey`), so a source whose key the vault refuses or cannot read is
+   * never pinned (ADR-0014, amended 2026-12-23). The source is the spec and
+   * the VAULT_KEK_TENANT_SCOPED flag, each pinned in `vault_state` under its
+   * own key, since each changes the key the vault derives. One whose pin was
+   * cleared is pinned again when the vault next takes a key, and the other is
+   * kept.
    *
    * Per cloister-fbc6eb (migrated from notme-69b3fd): a config-write
    * attacker can swap VAULT_KEK_SOURCE from `keychain://prod` to
@@ -929,7 +990,8 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
    * new DO derives a KEK from attacker-controlled bytes and silently
    * accepts new sealed credentials under that key. With the pin, the
    * spec mismatch surfaces as a hard `Error` at the next KEK derive —
-   * the operator sees it in `wrangler tail`.
+   * the operator sees it in `wrangler tail`. While the vault holds a
+   * credential, `#heldKey` refuses such a key too, pinned or not.
    *
    * Rotation playbook (intentional spec change): manually
    * `DELETE FROM vault_state WHERE key = 'kek_source'`, then redeploy
@@ -937,16 +999,8 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
    * become undecryptable under the new KEK; operators MUST also
    * `DELETE FROM credentials` and re-upload, OR ship a `rotateKEK()`
    * admin RPC (deferred follow-up — out of scope for this bead).
-   *
-   * VAULT_KEK_TENANT_SCOPED flag is also pinned (same table, different
-   * key): flipping it on/off changes the derived KEK, same destructive
-   * recovery semantics.
    */
-  #assertKekSourceSpecPinned(): void {
-    const env = this.env;
-    const currentSpec = kekSourceSpec(env);
-    const currentTenantScoped = kekTenantScoped(env) ? "1" : "0";
-
+  #holdKeySource(source: KeySource, mode: "check" | "pin"): void {
     const rows = this.ctx.storage.sql.exec(
       "SELECT key, value FROM vault_state WHERE key IN ('kek_source', 'kek_tenant_scoped')",
     ).toArray() as unknown as Array<{ key: string; value: string }>;
@@ -955,28 +1009,15 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
     const pinnedSpec = pinned.get("kek_source");
     const pinnedTenantScoped = pinned.get("kek_tenant_scoped");
 
-    if (pinnedSpec === undefined) {
-      // First call: write the pin. Don't throw — this is the
-      // bootstrap path. Spec emptiness still fails in
-      // vaultKekSource downstream, with a dedicated error
-      // message; this method is silent on bootstrap.
-      this.ctx.storage.sql.exec(
-        "INSERT INTO vault_state (key, value) VALUES ('kek_source', ?)",
-        currentSpec,
-      );
-      this.ctx.storage.sql.exec(
-        "INSERT INTO vault_state (key, value) VALUES ('kek_tenant_scoped', ?)",
-        currentTenantScoped,
-      );
-      return;
-    }
-
-    if (pinnedSpec !== currentSpec) {
+    if (pinnedSpec !== undefined && pinnedSpec !== source.spec) {
+      // Neither spec is named. A helper's spec names the item its key is kept
+      // in, which the key source's refusals of a helper's answer leave out,
+      // naming its scheme alone (vault/src/kek-source.ts), and the route logs
+      // this refusal (VaultDoCredentialStore.forward).
       throw new Error(
-        "vault: VAULT_KEK_SOURCE pin mismatch — the DO storage records " +
-          `kek_source=${JSON.stringify(pinnedSpec.slice(0, 40))}... but env ` +
-          `currently provides ${JSON.stringify(currentSpec.slice(0, 40))}...`
-          + " This DO was previously bootstrapped against a different spec. "
+        "vault: VAULT_KEK_SOURCE pin mismatch — the DO storage records another " +
+          "key source than the one env currently provides."
+          + " This DO took its key from a different spec. "
           + "A spec change between DO instantiations is the config-write "
           + "attack path described by notme-69b3fd / cloister-fbc6eb — refusing "
           + "to derive a new KEK silently. To intentionally rotate: clear the "
@@ -986,15 +1027,30 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
       );
     }
 
-    if (pinnedTenantScoped !== currentTenantScoped) {
+    if (pinnedTenantScoped !== undefined && pinnedTenantScoped !== source.tenantScoped) {
       throw new Error(
         "vault: VAULT_KEK_TENANT_SCOPED pin mismatch — the DO storage records " +
           `kek_tenant_scoped=${JSON.stringify(pinnedTenantScoped)} but env ` +
-          `currently provides ${JSON.stringify(currentTenantScoped)}.` +
+          `currently provides ${JSON.stringify(source.tenantScoped)}.` +
           " Toggling this flag mid-lifetime changes the derived KEK " +
           "(per ADR-0030 §A3 HKDF), making existing sealed credentials " +
-          "undecryptable. To intentionally flip: clear the pin and reset " +
-          "credentials (same playbook as the kek_source rotation).",
+          "undecryptable. To intentionally flip: clear the pin " +
+          "(DELETE FROM vault_state WHERE key='kek_tenant_scoped') and reset " +
+          "credentials (DELETE FROM credentials).",
+      );
+    }
+
+    if (mode === "check") return;
+    if (pinnedSpec === undefined) {
+      this.ctx.storage.sql.exec(
+        "INSERT INTO vault_state (key, value) VALUES ('kek_source', ?)",
+        source.spec,
+      );
+    }
+    if (pinnedTenantScoped === undefined) {
+      this.ctx.storage.sql.exec(
+        "INSERT INTO vault_state (key, value) VALUES ('kek_tenant_scoped', ?)",
+        source.tenantScoped,
       );
     }
   }
@@ -1124,6 +1180,13 @@ export function vaultKekSource(env: Env, id: DurableObjectId): KekSource {
   }
   return buildKekScopeSource({ kind: "cluster", tenantName: id.name }, explicit, new Map(), kekEnv);
 }
+
+/**
+ * Where the vault reads its key from, as the vault pins it: the spec
+ * (`kekSourceSpec`) and the tenant flag (`kekTenantScoped`), written "1" or
+ * "0". Each changes the key the vault derives.
+ */
+type KeySource = { spec: string; tenantScoped: "0" | "1" };
 
 /**
  * The KEK source spec the environment gives, trimmed, and "" when it gives
