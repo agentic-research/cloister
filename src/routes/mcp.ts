@@ -69,6 +69,7 @@ import {
 import { McpProxyToolBackend } from "../manifest/backends/mcp-proxy.ts";
 import { bodyText } from "../wire/body-text.ts";
 import { boundedBody } from "../wire/bounded-body.ts";
+import { MCP_PATH } from "../manifest/route-paths.ts";
 
 /**
  * The most bytes of a call's body the edge reads: the bound the MCP
@@ -342,7 +343,7 @@ export class McpEdgeRoute implements EdgeRoute {
   }
 
   match(request: Request): boolean {
-    return new URL(request.url).pathname === "/mcp";
+    return new URL(request.url).pathname === MCP_PATH;
   }
 
   /** What the edge does once it has answered, it does under `ctx.waitUntil` (`AfterAnswer`). */

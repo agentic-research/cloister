@@ -1,6 +1,6 @@
 ---
 title: "Threat model — Interlace lease + attestation surface"
-status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22 and sixteen times 2026-12-23 — see callouts below)
+status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22 and seventeen times 2026-12-23 — see callouts below)
 scope: cloister-bd7770 (lease middleware, shipped), cloister-9d49eb (cert chain verifier, shipped), cloister-bd5241 (TS wrapper, shipped), cloister-bdcbe7 (peer_attestations, shipped), cloister-bdef0c (disclosure endpoint, shipped), cloister-c80953 (confinement/v1 §7 identity-digest verify — the runner recomputes the enforced manifest's BLAKE3 digest and fail-closes against the cert-committed value before Sandbox::apply; shipped)
 related_adrs:
   - 0007-interlace-substrate.md
@@ -14,6 +14,23 @@ audit_log: _agent_log/theoretical-foundations-analyst_2026-05-09_agent_log.md (g
 > from outside in. The honest disposition of each invariant — covered, gap,
 > or known-weak — is recorded in §11 *Test contract*. Do not skip §11; that
 > is where the tests-vs-claims accounting lives.
+
+## Status update 2026-12-23 — what the shim forwards
+
+The harness shim forwards a request to two of the gateway's surfaces alone:
+its MCP edge, `/mcp`, and its vault proxy, `/vault/proxy/<service>/…`, the
+paths `src/manifest/route-paths.ts` writes and the gateway's routes read
+(ADR-0040, amended 2026-12-23). It reads a request's target onto the
+gateway's origin with the URL parser, and the surface from the path the parser
+leaves, which is the one the gateway reads. A path on neither surface, and a
+target that is not a path, it answers itself before it asks for a
+certificate, so it signs nothing and sends nothing. It signs the URL it
+sends, as Node's fetch writes it on the request line, and reads
+`CLOISTER_BASE_URL` as an origin. In §11 a row is added to group R:
+
+| Row | Change | Test |
+|---|---|---|
+| R.13 | **Added**: the shim forwards a request to the gateway's MCP edge and vault proxy alone, signed over the URL it sends | `lint/test/harness-shim-surfaces.test.mjs` |
 
 ## Status update 2026-12-23 — a run's receipts
 
@@ -994,6 +1011,7 @@ under the current bead (cloister-bd32b1) or a derivative bead.
 | R.10 | The run's signer listens on `127.0.0.1` and answers a request only when it carries the run's token as a bearer credential, compared in constant time, refusing one without it with 401 before it reads anything else of it. It answers its two requests, refuses any other target, method or media type and a body of more than 64 KiB, ends a request not received whole 5 s after it starts and a connection that sends none for 5 s, and closes every answer's connection. A receipt signed through it verifies under the run's master with the verifier a peer runs | `cli/test/harness/receipt-signer.test.mjs` |
 | R.11 | With `CLOISTER_MODE=dev` and `DEV_RECEIPT_SIGNER` set, the gateway signs each receipt through the run's signer alone, reading its origin as one on `127.0.0.1` as the URL parser writes an origin and its token as a `b64token`, and refusing either by the variable's name. When the signer refuses a commitment or does not answer, the answer carries no receipt, and no other key signs it. Outside dev mode neither name is read | `test/routes/receipt-emitter.test.ts`, `test/wire/receipt-delegated-signer.test.ts` |
 | R.12 | A run serves its signer once its authority is made, for that authority, gives the gateway its origin and token in the run's own file, and stops it once, however the run ends; a stop while the authority is made starts none, and a Worker `wrangler dev` serves with a run's environment reaches it | `cli/test/harness/run-variables.test.mjs`, `cli/test/harness/run-ends.test.mjs`, `cli/test/harness/run-wrangler.test.mjs` |
+| R.13 | The shim forwards a request to the gateway's MCP edge (`/mcp`) and vault proxy (a path beneath `/vault/proxy/`) alone, the paths `src/manifest/route-paths.ts` writes, read from its target by the URL parser onto the gateway's origin with dot segments resolved. Any other path, and a target not in origin-form, it answers itself before it asks for a certificate, signing nothing and sending nothing. It signs the URL it sends, as Node's fetch writes it on the request line, and refuses a `CLOISTER_BASE_URL` that names no origin, naming the setting and not its value | `lint/test/harness-shim-surfaces.test.mjs` |
 
 ### P. A run's host processes (ADR-0042, amended 2026-12-23)
 

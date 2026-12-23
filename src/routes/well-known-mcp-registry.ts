@@ -63,6 +63,7 @@ import type {
   HttpForwardBackend,
   LeylineNetBackend,
 } from "../manifest/types.ts";
+import { MCP_PATH } from "../manifest/route-paths.ts";
 
 // ── URLPatterns ───────────────────────────────────────────────────────────
 
@@ -356,7 +357,7 @@ function buildDetailFromMcpProxy(
     // that's spec-valid (semver). When per-upstream version is wired
     // (e.g. via dynamic capabilities), this becomes the real value.
     version:     "0.0.0",
-    remotes:     [{ type: "streamable-http", url: `${base}/mcp` }],
+    remotes:     [{ type: "streamable-http", url: `${base}${MCP_PATH}` }],
   };
 }
 
@@ -371,7 +372,7 @@ function buildDetailFromLeylineNet(
     name:        `${SERVER_NAME_PREFIX}${backend.name}`,
     description: describeBackend(backend, 0, /* dynamic= */ true),
     version:     "0.0.0",
-    remotes:     [{ type: "streamable-http", url: `${base}/mcp` }],
+    remotes:     [{ type: "streamable-http", url: `${base}${MCP_PATH}` }],
   };
 }
 

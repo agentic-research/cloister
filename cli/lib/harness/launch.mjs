@@ -57,6 +57,7 @@ import {
 import { SHIM_SETTINGS } from "../../../src/harness-shim/settings.ts";
 import { tcpPortValue } from "../../../src/wire/decimal.ts";
 import { MAX_CLOCK_SKEW_MS } from "../../../src/wire/lease-envelope.ts";
+import { VAULT_PROXY_PREFIX } from "../../../src/manifest/route-paths.ts";
 import {
   StopRequested,
   isRunning,
@@ -435,7 +436,7 @@ export async function resolvePlan(request, deps = {}) {
     sandbox,
     companions,
     shimPort,
-    baseUrl: `http://127.0.0.1:${shimPort}/vault/proxy/${target.service}`,
+    baseUrl: `http://127.0.0.1:${shimPort}${VAULT_PROXY_PREFIX}${target.service}`,
     setupOnly,
     // How long each certificate the run's authority issues is valid: the
     // gateway's declared maximum (`readDeclared`).

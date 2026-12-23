@@ -3,7 +3,9 @@
 A tiny host-side proxy that lets an **unmodified** agent harness (Claude Code,
 Codex) reach cloister's `/vault/proxy/<name>` route. The harness points its
 provider base URL at the shim; the shim attaches a valid Interlace lease to
-each request and forwards to cloister, streaming the response back.
+each request and forwards to cloister, streaming the response back. An MCP
+client that cannot sign reaches the gateway's `/mcp` through it the same way
+([what it forwards](#what-it-forwards)).
 
 The harness ends up holding a **localhost URL only** — not the LLM API key
 (vaulted in cloister, injected inside the `CredentialVault` DO) and not the
@@ -40,7 +42,7 @@ its settings from the environment (`settings.ts`):
 
 | Env | Meaning |
 |---|---|
-| `CLOISTER_BASE_URL` | cloister origin, e.g. `https://cloister.example` (no trailing slash) |
+| `CLOISTER_BASE_URL` | the gateway's origin, e.g. `https://cloister.example`: a scheme, a host and a port, with no path, query, fragment, username or password (the shim refuses one written otherwise, naming the setting and not its value) |
 | `HARNESS_SHIM_PORT` | local listen port, 1 to 65535 in decimal digits with no leading zero (`8799` when unset or empty; the shim refuses any other text at start) |
 | `HARNESS_SHIM_CERTIFICATE_COMMAND` | the absolute path of a program the shim runs, with no arguments, each time it needs a certificate |
 | `HARNESS_SHIM_PRESERVE_AUTH` | set to any text to carry the harness's own `Authorization` on, as an audit run does |
@@ -81,6 +83,26 @@ export ANTHROPIC_BASE_URL="http://127.0.0.1:8799/vault/proxy/anthropic"
 
 The harness sets **no API key** — the key lives in the vault, keyed by the
 service name, and is injected inside cloister.
+
+## What it forwards
+
+The shim forwards a request to two of the gateway's surfaces alone, the paths
+[`src/manifest/route-paths.ts`](../manifest/route-paths.ts) writes and the
+gateway's routes read: the MCP edge, `/mcp`, and the vault proxy, every path
+beneath `/vault/proxy/`. It reads a request's target onto the gateway's origin
+with the URL parser, so a path's dot segments are resolved as the gateway
+resolves them, and answers any other request itself, before it asks for a
+certificate:
+
+| Request | Answer |
+|---|---|
+| a path on neither surface | `404 {"error":"shim_not_a_surface","surfaces":["/mcp","/vault/proxy/"]}` |
+| a target that is not a path (absolute-form, `*`) | `400 {"error":"shim_not_a_path"}` |
+
+It signs the URL it sends: the gateway's origin, then the path and the query
+as the parser writes them, which is what Node's fetch writes on the request
+line, so neither a fragment nor a `?` with no query after it is sent or
+signed.
 
 ## Where its certificates come from
 
@@ -125,6 +147,11 @@ The shim doesn't change that boundary; it only carries the lease.
 - **The Node forwarder** — the request path forwards verbatim, the harness's
   bare `Authorization` is stripped, all four Signet headers are attached, and
   the SSE response streams back with `content-type` preserved (unbuffered).
+- **What it forwards** — `lint/test/harness-shim-surfaces.test.mjs` sends the
+  shim other routes the gateway serves, and targets that are not paths, and
+  watches it answer each itself, asking for no certificate and sending
+  nothing; a request on a surface reaches the gateway at the URL it was
+  signed over.
 - **Its certificates** — `lint/test/harness-shim-cert-source.test.mjs` holds
   the identity checks, the renewal, the run's channel and the program, with
   certificates a run's authority issued; `lint/test/harness-shim-lifeline.test.mjs`
