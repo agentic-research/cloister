@@ -670,7 +670,7 @@ export class McpEdgeRoute implements EdgeRoute {
       case "tools/list": {
         await Promise.all(this.backends.map(b => b.refreshTools?.(env)));
         const tools = this.allTools();
-        if (!sessionless) return okResponse(req.id, { tools });
+        if (!sessionless) return okResponse(req.id, { tools: tools.map(legacyTool) });
         // CacheableResult (SEP-2549, required on the 2026-07-28 surface).
         // ttlMs: MINIMUM across backends that report one — the aggregate
         // must not outlive any contributor's declared freshness; none
@@ -998,6 +998,18 @@ function revisionMismatch(req: JsonRpcRequest, headerVersion: string): Refusal |
       `HeaderMismatchError: MCP-Protocol-Version header ${JSON.stringify(headerVersion)} disagrees with body ${JSON.stringify(named)}`,
     ),
   };
+}
+
+/**
+ * A tool as `tools/list` writes it on the 2025-11-25 revision: its name, its
+ * description (`""` when it has none) and its input schema, the members the
+ * edge has written there all along. MCP's schema for that revision is not
+ * vendored, so the members the edge did not write there (a tool's title and
+ * output schema) wait for it, and are written on the sessionless revision,
+ * whose schema holds every tool the edge writes (ADR-0006, amended 2026-12-23).
+ */
+function legacyTool(tool: McpTool): { name: string; description: string; inputSchema: McpTool["inputSchema"] } {
+  return { name: tool.name, description: tool.description ?? "", inputSchema: tool.inputSchema };
 }
 
 // ── Validation ────────────────────────────────────────────────────────────

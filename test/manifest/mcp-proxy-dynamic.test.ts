@@ -16,13 +16,16 @@
  *     JSON-RPC response, or an event stream read as HTML reads one, to the
  *     request's id; any other is refused by name
  *   - Runtime validation rejects dynamicTools + empty handlesPrefix
+ *   - Each listed entry is read by MCP's Tool, and listed with the members
+ *     the gateway writes; one the definition refuses, or whose name two
+ *     entries give, is left out and recorded with why
  */
 import { afterEach, describe, expect, it, vi, type MockInstance } from "vitest";
-import { McpProxyToolBackend } from "../../src/manifest/backends/mcp-proxy.ts";
+import { LISTED_TOOL_MEMBERS, McpProxyToolBackend } from "../../src/manifest/backends/mcp-proxy.ts";
 import { instantiate } from "../../src/manifest/runtime.ts";
 import type { Env } from "../../src/types.ts";
 import type { Gateway, HttpForwardBackend } from "../../src/manifest/types.ts";
-import { clientMessageDefinition, definitionRefusal, upstreamRpcRefusal } from "../../src/backends.ts";
+import { boundedQuote, clientMessageDefinition, definitionRefusal, upstreamRpcRefusal } from "../../src/backends.ts";
 import mcpSchema from "../../src/generated/mcp/protocol.2026-07-28.json";
 
 // ── Helpers ────────────────────────────────────────────────────────────────
@@ -1143,6 +1146,118 @@ describe("McpProxyToolBackend — a failure the client is not told of is recorde
       target: "mcp_proxy", op: "answer_reverse_rpc", outcome: "refused", ...UPSTREAM_FIELDS, method: "roots/list",
       err: { type: "JsonRpcInvocationError", message: "upstream returned HTTP 400: no waiter" },
     }]);
+  });
+});
+
+// ── A listed tool is MCP's Tool (ADR-0006, amended 2026-12-23) ────────────
+//
+// Each entry of an upstream's listing is read by MCP's Tool, from the
+// vendored schema, and listed with the members the gateway writes, as the
+// upstream lists them. A client reads a listing whole, so an entry the
+// definition refuses is left out alone, and recorded with why.
+describe("McpProxyToolBackend — a listed tool is MCP's Tool", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  const DYNAMIC: HttpForwardBackend = {
+    protocolMode: "current",
+    urlBinding: "MACHE_MCP_URL", tools: [], dynamicTools: true, stripPrefix: "mache_",
+  };
+
+  /** A backend that has listed `tools`, as its upstream answered them. */
+  async function listed(tools: unknown[]): Promise<McpProxyToolBackend> {
+    const { fetcher } = mockFetch(() => jsonResponse({ tools }));
+    const b = new McpProxyToolBackend(DYNAMIC, "mache_", fetcher);
+    await b.refreshTools(envWith("http://stub/"));
+    return b;
+  }
+
+  it("each member MCP's Tool defines is written or withheld", () => {
+    expect(Object.keys(LISTED_TOOL_MEMBERS).sort()).toEqual(Object.keys(mcpSchema.$defs.Tool.properties).sort());
+  });
+
+  it("a tool is listed with the members the gateway writes, as its upstream lists them, and no other", async () => {
+    const inputSchema = {
+      $schema: "https://json-schema.org/draft/2020-12/schema",
+      type: "object",
+      properties: { repo: { type: "string" } },
+      required: ["repo"],
+    };
+    const outputSchema = { type: "array", items: { type: "string" } };
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const b = await listed([{
+      name: "get_overview", title: "Overview", description: "structural overview", inputSchema, outputSchema,
+      annotations: { readOnlyHint: true }, icons: [{ src: "https://icons.example/overview.png" }],
+      _meta: { "com.example/build": "7" }, notAMember: true,
+    }]);
+    expect(b.tools()).toStrictEqual([{
+      name: "mache_get_overview", title: "Overview", description: "structural overview", inputSchema, outputSchema,
+    }]);
+    expect(recorded(warn)).toEqual([]);
+  });
+
+  it("a tool that lists no title, description or output schema is listed with none", async () => {
+    const b = await listed([{ name: "find_callers", inputSchema: { type: "object" } }]);
+    expect(b.tools()).toStrictEqual([{ name: "mache_find_callers", inputSchema: { type: "object" } }]);
+  });
+
+  it("a member the gateway withholds is not read, so one MCP's Tool would refuse leaves no tool out", async () => {
+    const b = await listed([{ name: "find_callers", inputSchema: { type: "object" }, annotations: "read-only", icons: 1, _meta: [] }]);
+    expect(b.tools()).toStrictEqual([{ name: "mache_find_callers", inputSchema: { type: "object" } }]);
+  });
+
+  it("an entry MCP's Tool refuses is left out, recorded with why, each problem once, and the others are listed", async () => {
+    const valid = { name: "get_overview", inputSchema: { type: "object" } };
+    const entries: unknown[] = [
+      valid,
+      { name: "no_schema" },
+      { name: "array_args", inputSchema: { type: "array" } },
+      { name: 7, inputSchema: { type: "object" } },
+      "find_callers",
+      { name: "", inputSchema: { type: "object" } },
+      { name: "titled", title: 3, inputSchema: { type: "object" } },
+      { name: "twice", inputSchema: { type: "object" } },
+      { name: "twice", description: "listed again", inputSchema: { type: "object" } },
+      "get_overview",
+    ];
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const b = await listed(entries);
+    expect(b.tools()).toStrictEqual([{ ...valid, name: "mache_get_overview" }]);
+    const refusal = (entry: unknown) => definitionRefusal("Tool", entry, "tool");
+    expect(recorded(warn)).toEqual([{
+      target: "mcp_proxy", op: "list_tools", outcome: "left_out", ...UPSTREAM_FIELDS,
+      problems: [
+        { problem: refusal(entries[1]), entries: [{ index: 1, name: "no_schema" }] },
+        { problem: refusal(entries[2]), entries: [{ index: 2, name: "array_args" }] },
+        { problem: refusal(entries[3]), entries: [{ index: 3 }] },
+        { problem: refusal(entries[4]), entries: [{ index: 4 }, { index: 9 }] },
+        { problem: "name: is empty", entries: [{ index: 5, name: "" }] },
+        { problem: refusal(entries[6]), entries: [{ index: 6, name: "titled" }] },
+        { problem: "name: is listed more than once", entries: [{ index: 7, name: "twice" }, { index: 8, name: "twice" }] },
+      ],
+    }]);
+  });
+
+  it("a name the record quotes is bounded, as a refusal's quotes are", async () => {
+    const name = "n".repeat(5000);
+    expect(boundedQuote(name)).not.toBe(name);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await listed([{ name }]);
+    expect(recorded(warn)).toEqual([{
+      target: "mcp_proxy", op: "list_tools", outcome: "left_out", ...UPSTREAM_FIELDS,
+      problems: [{ problem: definitionRefusal("Tool", { name }, "tool"), entries: [{ index: 0, name: boundedQuote(name) }] }],
+    }]);
+  });
+
+  it("an entry whose name the backend does not claim is another backend's, and not recorded", async () => {
+    const { fetcher } = mockFetch(() => jsonResponse({ tools: [
+      { name: "lsp_hover", inputSchema: { type: "object" } },
+      { name: "other_tool" },
+    ] }));
+    const b = new McpProxyToolBackend({ ...DYNAMIC, stripPrefix: "", claims: ["lsp_hover"] }, "lsp_", fetcher);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await b.refreshTools(envWith("http://stub/"));
+    expect(b.tools()).toStrictEqual([{ name: "lsp_hover", inputSchema: { type: "object" } }]);
+    expect(recorded(warn)).toEqual([]);
   });
 });
 

@@ -42,15 +42,22 @@ export function errResponse(id: JsonRpcId | undefined, code: number, message: st
   return id === undefined ? { jsonrpc: "2.0", error } : { jsonrpc: "2.0", id, error };
 }
 
-// MCP tool descriptor
+/**
+ * A tool as the gateway lists it: the members of MCP's Tool it writes. A
+ * declared tool has its name, description and input schema; a tool an
+ * upstream lists has those, and its title and output schema, as the upstream
+ * lists them (`listedTool`, src/manifest/backends/mcp-proxy.ts; ADR-0006,
+ * amended 2026-12-23).
+ */
 export interface McpTool {
   name: string;
-  description: string;
-  inputSchema: {
-    type: "object";
-    properties: Record<string, unknown>;
-    required?: string[];
-  };
+  /** A name for people to read, which a client shows in place of `name`. */
+  title?: string;
+  description?: string;
+  /** A JSON Schema of the tool's arguments, whose root is an object's, as a tool's arguments are. */
+  inputSchema: { type: "object"; [member: string]: unknown };
+  /** A JSON Schema the `structuredContent` of the tool's results conforms to. */
+  outputSchema?: Record<string, unknown>;
 }
 
 // Bead model — matches rosary's Bead struct
