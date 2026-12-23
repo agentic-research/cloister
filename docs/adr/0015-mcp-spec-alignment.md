@@ -545,3 +545,47 @@ The legacy `initialize` keeps `-32600` for a version the edge does not
 support. The revisions that govern it have the server answer with a version
 it supports instead, and reading that is a change of its own: the 2025-11-25
 schema is not vendored.
+
+## Amendment 2026-12-23 — the edge's sessionless answers are MCP's
+
+Three answers the edge wrote on the 2026-07-28 revision were not the ones
+MCP's schema defines:
+
+- **`server/discover` answers MCP's `DiscoverResult`.** It wrote
+  `protocolVersion` and `serverInfo`, which the definition does not name, and
+  left out `cacheScope` and `ttlMs`, which it requires. The revision is the
+  request's own header, and the server's name is the `_meta` key every
+  sessionless result carries. `cacheScope` is `"private"`: the answer is
+  lease-gated (ADR-0016; threat model §13.5), so no cache may serve it across
+  authorization contexts. `ttlMs` is `0`: the gateway declares no freshness
+  for it, and 0 claims none.
+- **`subscriptions/listen` is a method the gateway does not implement.** It
+  answered with an acknowledgement MCP does not define (`acknowledged`, the
+  request's `subscriptions` echoed, `implementationStatus: "stub"`), read a
+  member the request does not have (MCP's is `notifications`), and delivered
+  nothing. MCP's listen is a stream: the first message on it is a
+  `notifications/subscriptions/acknowledged` that names the notification
+  types the server will deliver, so no single JSON answer is one. The gateway
+  delivers none. Its capabilities raise no flag that promises one
+  (`listChanged`, `subscribe`), and a client re-reads a list when the `ttlMs`
+  of its last answer says to. MCP's `MethodNotFoundError` is what a server
+  answers for a method it does not implement, and the schema obliges a
+  server to implement `server/discover`, not listen. The scope grammar's
+  `subscriptions:listen` goes with the method, so its scope is the one of any
+  method the gateway does not serve. Delivering a list change would be a
+  change of its own: the gateway would hold a stream for each client, follow
+  each upstream that raises `listChanged`, and sign each stream as RECEIPTS.md
+  §2.4 has it.
+- **An error to a request with no id the edge can read leaves `id` out.** A
+  body too large to read, a body that is not JSON, and a notification have
+  none. JSON-RPC 2.0 writes `null` (§5), but MCP's 2026-07-28 schema has no
+  null id: a `RequestId` is a string or an integer, and an error response may
+  leave its `id` out. The legacy revision keeps `null` (`answerId`,
+  `src/routes/mcp.ts`).
+
+`test/contracts.test.ts` holds each answer the edge writes on the sessionless
+revision to MCP's definition of it, read from the vendored schema by the
+function that reads an upstream's answer (`definitionProblems`,
+`src/backends.ts`): a result to its method's response and to the members its
+definition names, and an error to JSON-RPC's error response and to the
+definition MCP gives its code.

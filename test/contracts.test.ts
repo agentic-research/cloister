@@ -1,7 +1,8 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { describe, it, expect } from "vitest";
-import { McpEdgeRoute } from "../src/routes/mcp.ts";
-import { JsonRpcInvocationError, valueResult, type CallToolResult, type ToolBackend } from "../src/backends.ts";
+import { MAX_REQUEST_BODY_BYTES, McpEdgeRoute } from "../src/routes/mcp.ts";
+import { JsonRpcInvocationError, definitionProblems, valueResult, type CallToolResult, type ToolBackend } from "../src/backends.ts";
+import mcpSchema from "../src/generated/mcp/protocol.2026-07-28.json";
 import type { Env, JsonRpcResponse, McpTool } from "../src/types.ts";
 
 // ── Helpers ────────────────────────────────────────────────────────────────
@@ -211,7 +212,8 @@ describe("McpEdgeRoute HTTP methods", () => {
 // per-request basis. These tests lock the sessionless surface in:
 //
 // - legacy clients still get `initialize` / `tools/list` etc.
-// - sessionless clients get `server/discover` + `subscriptions/listen`
+// - sessionless clients get `server/discover`; `subscriptions/listen` is a
+//   method the gateway does not implement
 // - cross-mode method calls are rejected with -32601
 // - version mismatches return HTTP-400 UnsupportedProtocolVersionError
 // - header/payload protocolVersion disagreement returns HTTP-400
@@ -238,20 +240,14 @@ async function postSessionless(
 describe("McpEdgeRoute sessionless protocol (Phase 2)", () => {
   const NEXT = "2026-07-28";  // the released revision (was the 2026-XX-XX placeholder)
 
-  it("server/discover returns supportedVersions + capabilities + serverInfo", async () => {
+  it("server/discover answers MCP's DiscoverResult: the versions, the capabilities and how long to keep them", async () => {
     const route = new McpEdgeRoute([]);
     const { body } = await postSessionless(
       route,
       { jsonrpc: "2.0", id: 1, method: "server/discover" },
       NEXT,
     );
-    const result = body.result as {
-      protocolVersion:   string;
-      supportedVersions: string[];
-      capabilities:      Record<string, unknown>;
-      serverInfo:        { name: string };
-    };
-    expect(result.protocolVersion).toBe(NEXT);
+    const result = body.result as Record<string, unknown> & { supportedVersions: string[]; _meta: Record<string, unknown> };
     expect(result.supportedVersions).toContain(NEXT);
     // cloister-55d31c: the session-based revision is NO LONGER advertised.
     // Asserted as absence rather than deleted, so the narrowing is a claim the
@@ -259,7 +255,15 @@ describe("McpEdgeRoute sessionless protocol (Phase 2)", () => {
     expect(result.supportedVersions).not.toContain("2024-11-05");
     expect(result.supportedVersions).toEqual([NEXT]);
     expect(result.capabilities).toHaveProperty("tools");
-    expect(result.serverInfo.name).toBe("cloister");
+    // Lease-gated, so no cache serves it across authorization contexts; the
+    // gateway declares no freshness for it.
+    expect(result.cacheScope).toBe("private");
+    expect(result.ttlMs).toBe(0);
+    // The server's name is the `_meta` key every sessionless result carries,
+    // and the revision is the request's header: DiscoverResult names neither.
+    expect(result._meta["io.modelcontextprotocol/serverInfo"]).toEqual({ name: "cloister", version: "0.1.0" });
+    expect(result).not.toHaveProperty("serverInfo");
+    expect(result).not.toHaveProperty("protocolVersion");
   });
 
   it("server/discover without MCP-Protocol-Version header returns -32601", async () => {
@@ -278,19 +282,19 @@ describe("McpEdgeRoute sessionless protocol (Phase 2)", () => {
     expect(body.error?.code).toBe(-32601);
   });
 
-  it("subscriptions/listen returns stub acknowledgment", async () => {
+  it("subscriptions/listen is a method the gateway does not implement: it delivers no notification", async () => {
     const route = new McpEdgeRoute([]);
     const { body } = await postSessionless(
       route,
       {
         jsonrpc: "2.0", id: 4, method: "subscriptions/listen",
-        params: { subscriptions: ["tools/list_changed"] },
+        params: { notifications: { toolsListChanged: true } },
       },
       NEXT,
     );
-    const result = body.result as { acknowledged: boolean; subscriptions: unknown };
-    expect(result.acknowledged).toBe(true);
-    expect(result.subscriptions).toEqual(["tools/list_changed"]);
+    expect(body.result).toBeUndefined();
+    expect(body.id).toBe(4);
+    expect(body.error).toEqual({ code: -32601, message: "method not found: subscriptions/listen" });
   });
 
   it("subscriptions/listen without MCP-Protocol-Version header returns -32601", async () => {
@@ -450,9 +454,9 @@ describe("Mcp-Method / Mcp-Name header agreement", () => {
 // model §9 anti-enumeration). What the posture requires: an unauthenticated
 // discover must be denied with the SAME shape as any other unauthenticated
 // call, so the method's existence and the server's capability inventory leak
-// nothing. Scope grammar entries (server:discover, subscriptions:listen)
-// make the method grantable to non-admin certs — the grant is tested at the
-// unit level in lease-middleware.test.ts.
+// nothing. The scope grammar's entry (server:discover) makes the method
+// grantable to non-admin certs — the grant is tested at the unit level in
+// lease-middleware.test.ts.
 describe("protocol version acceptance (cloister-c8e3bd)", () => {
   const rpc = { jsonrpc: "2.0", id: 1, method: "tools/list" };
   const call = (version: string) =>
@@ -599,6 +603,146 @@ describe("2026-07-28 result shape and removed methods", () => {
     expect(body.error).toBeDefined();
     expect(body).not.toHaveProperty("resultType");
     expect(body.error).not.toHaveProperty("resultType");
+  });
+});
+
+
+// ── Every sessionless answer is MCP's (ADR-0015, amended 2026-12-23) ───────
+//
+// Each answer the edge writes on the 2026-07-28 revision is held to MCP's own
+// definition of it, read from the vendored schema by the function the edge
+// reads an upstream's answer with (`definitionProblems`): a result to its
+// method's response and to the result definition that response allows, and
+// an error to JSON-RPC's error response and to the definition MCP gives its
+// code. Each writes no member its definition does not name, too: MCP's
+// definitions leave members open, and `_meta` is where an implementation
+// writes its own.
+describe("every sessionless answer is MCP's", () => {
+  const VERSION = "2026-07-28";
+  type SchemaNode = {
+    $ref?:       string;
+    allOf?:      SchemaNode[];
+    anyOf?:      SchemaNode[];
+    properties?: Record<string, SchemaNode>;
+  };
+  const definitions = mcpSchema.$defs as unknown as Record<string, SchemaNode>;
+  /** Each definition by the reference that names it. */
+  const byRef = new Map(Object.keys(definitions).map((name) => [`#/$defs/${name}`, name]));
+  const ref = (name: string): SchemaNode => ({ $ref: `#/$defs/${name}` });
+  /** The node a node refers to, or the node itself. A reference to no definition names nothing. */
+  const target = (node: SchemaNode): SchemaNode =>
+    node.$ref === undefined ? node : definitions[byRef.get(node.$ref) ?? ""] ?? {};
+  /** The members a node names: its properties, and those of each part of its allOf. */
+  const named = (node: SchemaNode): string[] => {
+    const at = target(node);
+    return [...Object.keys(at.properties ?? {}), ...(at.allOf ?? []).flatMap(named)];
+  };
+  /** Each member of `value` that `node` does not name. */
+  const unnamed = (value: unknown, node: SchemaNode): string[] =>
+    Object.keys(value as object).filter((member) => !named(node).includes(member));
+  /** The definitions a node allows: the one it refers to, or each its anyOf allows. */
+  const allowed = (node: SchemaNode): string[] => {
+    if (node.anyOf !== undefined) return node.anyOf.flatMap(allowed);
+    const name = byRef.get(node.$ref ?? "");
+    return name === undefined ? [] : [name];
+  };
+
+  /** A message on the sessionless revision; one with no id is a notification. */
+  const message = (method: string, params: Record<string, unknown>, opts: { id?: number; version?: string } = {}) =>
+    JSON.stringify({
+      jsonrpc: "2.0",
+      ...(opts.id === undefined ? {} : { id: opts.id }),
+      method,
+      params: {
+        ...params,
+        _meta: {
+          "io.modelcontextprotocol/protocolVersion":    opts.version ?? VERSION,
+          "io.modelcontextprotocol/clientCapabilities": {},
+        },
+      },
+    });
+  const answer = async (body: string | Uint8Array, headers: Record<string, string> = {}) => {
+    const res = await new McpEdgeRoute([new FakeBackend("a_", [tool("a_x")])]).handle(
+      new Request("http://x/mcp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "MCP-Protocol-Version": VERSION, ...headers },
+        body,
+      }),
+      fakeEnv(),
+    );
+    return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+  };
+
+  it.each([
+    ["server/discover", "DiscoverResultResponse", "DiscoverResult", {}],
+    ["tools/list", "ListToolsResultResponse", "ListToolsResult", {}],
+    ["tools/call", "CallToolResultResponse", "CallToolResult", { name: "a_x", arguments: {} }],
+  ])("answers %s as MCP's %s, writing no member its definition does not name", async (method, response, result, params) => {
+    const { status, body } = await answer(message(method, params, { id: 7 }));
+    expect(status).toBe(200);
+    expect(definitionProblems(response, body, "response")).toEqual([]);
+    expect(unnamed(body, ref(response))).toEqual([]);
+    // The result is a definition its response allows (a tool call's may be
+    // one of two), with no member that definition does not name.
+    expect(allowed(definitions[response]?.properties?.result ?? {})).toContain(result);
+    expect(definitionProblems(result, body.result, "result")).toEqual([]);
+    expect(unnamed(body.result, ref(result))).toEqual([]);
+  });
+
+  // An error is held to JSON-RPC's error response, whose `id` is a RequestId,
+  // a string or an integer, or is left out: a request with no id the edge
+  // can read is answered with none.
+  it.each([
+    ["a method the gateway does not implement", "MethodNotFoundError", message("subscriptions/listen", { notifications: { toolsListChanged: true } }, { id: 7 }), 200, 7],
+    ["a tool no backend handles", "InvalidParamsError", message("tools/call", { name: "b_y", arguments: {} }, { id: 7 }), 200, 7],
+    ["a body that is not JSON", "ParseError", "{", 400, undefined],
+    ["a body over the bound", "Error", new Uint8Array(MAX_REQUEST_BODY_BYTES + 1).fill(0x20), 413, undefined],
+  ])("answers %s with MCP's %s", async (_what, definition, body, status, id) => {
+    const res = await answer(body);
+    expect(res.status).toBe(status);
+    expect(definitionProblems("JSONRPCErrorResponse", res.body, "response")).toEqual([]);
+    expect(unnamed(res.body, ref("JSONRPCErrorResponse"))).toEqual([]);
+    expect(definitionProblems(definition, res.body.error, "error")).toEqual([]);
+    expect(unnamed(res.body.error, ref(definition))).toEqual([]);
+    expect(res.body.id).toBe(id);
+    if (id === undefined) expect(res.body).not.toHaveProperty("id");
+  });
+
+  // MCP defines these two as whole responses, with HTTP 400.
+  it.each([
+    ["a version the gateway does not support", "UnsupportedProtocolVersionError", message("tools/list", {}, { id: 7, version: "2099-01-01" }), { "MCP-Protocol-Version": "2099-01-01" }, 7],
+    ["a notification at a version the gateway does not support", "UnsupportedProtocolVersionError", message("notifications/initialized", {}, { version: "2099-01-01" }), { "MCP-Protocol-Version": "2099-01-01" }, undefined],
+    ["a _meta version that disagrees with the header", "HeaderMismatchError", message("tools/list", {}, { id: 7, version: "2025-11-25" }), {}, 7],
+    ["an Mcp-Method header that disagrees with the body", "HeaderMismatchError", message("tools/list", {}, { id: 7 }), { "Mcp-Method": "tools/call" }, 7],
+  ])("answers %s with MCP's %s and HTTP 400", async (_what, definition, body, headers, id) => {
+    const res = await answer(body, headers);
+    expect(res.status).toBe(400);
+    expect(definitionProblems(definition, res.body, "response")).toEqual([]);
+    expect(unnamed(res.body, ref(definition))).toEqual([]);
+    expect(unnamed(res.body.error, target(ref(definition)).properties?.error ?? {})).toEqual([]);
+    expect(res.body.id).toBe(id);
+    if (id === undefined) expect(res.body).not.toHaveProperty("id");
+  });
+
+  it("answers a body that is not JSON with JSON-RPC 2.0's null id on the legacy revision", async () => {
+    const res = await new McpEdgeRoute([]).handle(
+      new Request("http://x/mcp", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{" }),
+      fakeEnv(),
+    );
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "parse error" } });
+  });
+
+  // Each flag MCP's capabilities declare (`listChanged`, `subscribe`) promises
+  // a notification a client listens for, and the gateway delivers none.
+  it("raises no capability flag, since it implements no subscriptions/listen", async () => {
+    const { body } = await answer(message("server/discover", {}, { id: 7 }));
+    const capabilities = (body.result as { capabilities: Record<string, Record<string, unknown>> }).capabilities;
+    const declared = target(ref("ServerCapabilities")).properties ?? {};
+    expect(named(declared.tools ?? {})).toContain("listChanged");
+    const raised = Object.entries(capabilities).flatMap(([kind, flags]) =>
+      named(declared[kind] ?? {}).filter((flag) => flags[flag] === true).map((flag) => `${kind}.${flag}`));
+    expect(raised).toEqual([]);
   });
 });
 

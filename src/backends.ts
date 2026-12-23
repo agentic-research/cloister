@@ -404,9 +404,10 @@ function callToolResultProblems(result: unknown): string[] {
 
 /**
  * Each way `value` is not MCP's definition `name`, one line each, by where:
- * the path into it, or `whole` for the value itself.
+ * the path into it, or `whole` for the value itself. The tests hold the
+ * edge's own answers to MCP's definitions with it (`test/contracts.test.ts`).
  */
-function definitionProblems(name: string, value: unknown, whole: string): string[] {
+export function definitionProblems(name: string, value: unknown, whole: string): string[] {
   const parsed = mcpDefinition(name).safeParse(value);
   return parsed.success ? [] : issueLines(parsed.error, whole);
 }

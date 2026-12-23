@@ -878,11 +878,12 @@ paths.
   is explicitly recorded as a violation by the Phase 0 fixture's
   `mode: "next"` if a client sends it (SEP-2567 removed sessions). This
   has no auth consequence — the header was never authenticated.
-- `server/discover` and `subscriptions/listen` are new RPCs. Both are
-  routed through the same `handlePost` lease gate; the latter is a
-  stub-and-ack today (cloister has no change-bearing primitives yet),
-  meaning a sessionless client subscribing to nothing receives an
-  acknowledgment but no notifications. No new seam.
+- `server/discover` is a new RPC, routed through the same `handlePost`
+  lease gate. `subscriptions/listen`, the revision's stream of
+  notifications, is a method the gateway does not implement, since it
+  delivers none: its scope is `unknown:subscriptions/listen`, as for any
+  method the gateway does not serve, and the dispatcher answers it with
+  `MethodNotFoundError` (ADR-0015, amended 2026-12-23). No new seam.
 - A protocol-version mismatch between the `MCP-Protocol-Version` HTTP
   header and an optional `_meta.io.modelcontextprotocol/protocolVersion`
   body field produces an HTTP-400 JSON-RPC error per SEP-2243. This is
@@ -902,7 +903,7 @@ to the sessionless path because both share `handlePost`.
 
 ### Outstanding: protocol-version oracle
 
-A pedantic concern: cloister advertises its `supportedProtocolVersions`
+A pedantic concern: cloister advertises its `supportedVersions`
 in the `server/discover` response, which is reachable pre-auth with the
 gate off (dev mode with no authority, ADR-0053) and post-auth otherwise. In production
 the advertisement is gated by the lease pipeline. No oracle leak.

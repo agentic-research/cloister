@@ -4,8 +4,8 @@
  * Owns:
  *   - JSON-RPC lifecycle (initialize, ping, tools/list, tools/call)
  *   - Sessionless protocol surface (SEP-2575 + SEP-2567): per-request
- *     `MCP-Protocol-Version` header + `_meta` block, `server/discover`,
- *     `subscriptions/listen`. ADR-0015 Phase 2.
+ *     `MCP-Protocol-Version` header + `_meta` block, `server/discover`.
+ *     ADR-0015 Phase 2. No `subscriptions/listen`: see SERVER_CAPABILITIES.
  *   - tools/list aggregation across registered ToolBackends
  *   - tools/call dispatch to the first backend that handles(name)
  *   - SSE keep-alive stream for server-pushed notifications
@@ -30,7 +30,7 @@
 
 import type { EdgeRoute } from "../router.ts";
 import type { OriginSet } from "../wire/origin.ts";
-import type { Env, JsonRpcRequest, JsonRpcResponse, McpTool } from "../types.ts";
+import type { Env, JsonRpcId, JsonRpcRequest, JsonRpcResponse, McpTool } from "../types.ts";
 import { okResponse, errResponse } from "../types.ts";
 import {
   HEADER_MISMATCH,
@@ -122,23 +122,34 @@ const MCP_METHOD_HEADER = "mcp-method";
 const MCP_NAME_HEADER   = "mcp-name";
 
 /**
+ * The `id` an answer carries. A request whose own the edge cannot read (a
+ * body too large to read, or one that is not JSON) or that has none (a
+ * notification) is answered on the legacy revision with JSON-RPC 2.0's
+ * `null` (§5). MCP's 2026-07-28 schema has no null id: a RequestId is a
+ * string or an integer, and an error response may leave its `id` out, so the
+ * sessionless revision leaves it out (ADR-0015, amended 2026-12-23).
+ */
+function answerId(id: JsonRpcId | undefined, sessionless: boolean): JsonRpcId | undefined {
+  if (id !== undefined && id !== null) return id;
+  return sessionless ? undefined : null;
+}
+
+/**
  * Reject when Mcp-Method / Mcp-Name disagree with the (signed) body.
  * @returns an error envelope to send, or null when consistent.
  */
 export function validateMcpHeaders(
   request: Request,
   req: JsonRpcRequest,
+  sessionless: boolean,
 ): { body: JsonRpcResponse; status: number } | null {
   const mismatch = (header: string, got: string, bodyValue: string): { body: JsonRpcResponse; status: number } => ({
     status: 400,
-    body: {
-      jsonrpc: "2.0",
-      id:      req.id ?? null,
-      error: {
-        code:    HEADER_MISMATCH,
-        message: `HeaderMismatchError: ${header} header ${JSON.stringify(got)} disagrees with body ${JSON.stringify(bodyValue)}`,
-      },
-    },
+    body: errResponse(
+      answerId(req.id, sessionless),
+      HEADER_MISMATCH,
+      `HeaderMismatchError: ${header} header ${JSON.stringify(got)} disagrees with body ${JSON.stringify(bodyValue)}`,
+    ),
   });
 
   const headerMethod = request.headers.get(MCP_METHOD_HEADER);
@@ -171,6 +182,12 @@ const META_SERVER_INFO_KEY = "io.modelcontextprotocol/serverInfo";
  * the `initialize` response. `tools` is the primitive cloister always
  * surfaces; future primitives (resources, prompts) are added here when
  * implemented.
+ *
+ * They name no list-changed notification, and the gateway delivers none:
+ * it implements no `subscriptions/listen`, the 2026-07-28 stream that
+ * carries them, so the method is answered as any it does not implement,
+ * with MCP's MethodNotFoundError. A client re-reads a list when the `ttlMs`
+ * of its last answer says to (ADR-0015, amended 2026-12-23).
  */
 const SERVER_CAPABILITIES = { tools: {} } as const;
 
@@ -242,15 +259,22 @@ export class McpEdgeRoute implements EdgeRoute {
     const allowOrigin = pickAllowedOrigin(request, env.ALLOWED_ORIGINS);
     const nowMs = Date.now();
 
+    // The `MCP-Protocol-Version` HTTP header marks a sessionless client
+    // (SEP-2575). It is read before the body, since a body the edge cannot
+    // read is answered as the client's revision writes the answer
+    // (`answerId`).
+    const headerVersion = request.headers.get(PROTOCOL_VERSION_HEADER);
+    const sessionless = headerVersion !== null;
+
     // Read the body ONCE, and before the gate: the lease verifies its bytes
     // as they arrived (interlace-spec 0.1.0 §3.2), and dispatch reads their
     // text, as `request.text()` reads it (`bodyText`). No more of it than
     // MAX_REQUEST_BODY_BYTES is read, and a body over that bound is refused
-    // as the MCP TypeScript SDK refuses one. JSON-RPC §5: when the request
-    // can't be parsed, id MUST be null.
+    // as the MCP TypeScript SDK refuses one. A request whose body the edge
+    // cannot read has no id it can answer with.
     const read = await boundedBody(request, MAX_REQUEST_BODY_BYTES);
     if (read.kind === "tooLarge") {
-      return Response.json(errResponse(null, -32000, PAYLOAD_TOO_LARGE), {
+      return Response.json(errResponse(answerId(undefined, sessionless), -32000, PAYLOAD_TOO_LARGE), {
         status: 413,
         headers: { "Access-Control-Allow-Origin": allowOrigin },
       });
@@ -262,7 +286,7 @@ export class McpEdgeRoute implements EdgeRoute {
       req = JSON.parse(text) as JsonRpcRequest;
     } catch {
       // lint-allow-silent: JSON.parse throws only a SyntaxError, for text that is not JSON, which PARSE_ERROR names (JSON-RPC 2.0 §5.1).
-      return Response.json(errResponse(null, PARSE_ERROR, "parse error"), {
+      return Response.json(errResponse(answerId(undefined, sessionless), PARSE_ERROR, "parse error"), {
         status: 400,
         headers: { "Access-Control-Allow-Origin": allowOrigin },
       });
@@ -273,7 +297,7 @@ export class McpEdgeRoute implements EdgeRoute {
     // Before the sessionless check and BEFORE the lease gate: a request whose
     // routing headers lie about its body must not cause any gate work, scope
     // derivation, or counter writes. Threat model §13.11.
-    const headerCheck = validateMcpHeaders(request, req);
+    const headerCheck = validateMcpHeaders(request, req, sessionless);
     if (headerCheck) {
       return Response.json(headerCheck.body, {
         status:  headerCheck.status,
@@ -283,12 +307,12 @@ export class McpEdgeRoute implements EdgeRoute {
 
     // ── Sessionless protocol detection (SEP-2575) ─────────────────────────
     //
-    // The `MCP-Protocol-Version` HTTP header marks a sessionless client.
-    // If absent the request rides the legacy `initialize` lifecycle. If
-    // present we validate (a) the requested version is supported, and
-    // (b) that the optional inline `_meta.io.modelcontextprotocol/protocolVersion`
-    // matches the header (SEP-2243: header/payload must agree).
-    const headerVersion = request.headers.get(PROTOCOL_VERSION_HEADER);
+    // The `MCP-Protocol-Version` HTTP header, read above, marks a
+    // sessionless client. If absent the request rides the legacy
+    // `initialize` lifecycle. If present we validate (a) the requested
+    // version is supported, and (b) that the optional inline
+    // `_meta.io.modelcontextprotocol/protocolVersion` matches the header
+    // (SEP-2243: header/payload must agree).
     if (headerVersion !== null) {
       const validation = this.validateSessionlessRequest(req, headerVersion);
       if (validation) {
@@ -328,7 +352,6 @@ export class McpEdgeRoute implements EdgeRoute {
     }
     const lease: VerifiedLease | undefined = verdict.kind === "pass" ? verdict.lease : undefined;
 
-    const sessionless = headerVersion !== null;
     const out = await this.dispatch(req, env, lease, nowMs, sessionless);
 
     // ── 2026-07-28 result shape (cloister-c8e3bd) ─────────────────────────
@@ -414,32 +437,23 @@ export class McpEdgeRoute implements EdgeRoute {
         supported: this.supportedVersions,
         requested: headerVersion,
       };
-      const err: JsonRpcResponse = {
-        jsonrpc: "2.0",
-        id:      req.id ?? null,
-        error: {
-          code:    UNSUPPORTED_PROTOCOL_VERSION,
-          message: "UnsupportedProtocolVersionError",
-          data,
-        },
+      return {
+        body:   errResponse(answerId(req.id, true), UNSUPPORTED_PROTOCOL_VERSION, "UnsupportedProtocolVersionError", data),
+        status: 400,
       };
-      return { body: err, status: 400 };
     }
     const meta = extractMeta(req.params);
     if (meta) {
       const metaVersion = meta[META_PROTOCOL_VERSION_KEY];
       if (typeof metaVersion === "string" && metaVersion !== headerVersion) {
-        const err: JsonRpcResponse = {
-          jsonrpc: "2.0",
-          id:      req.id ?? null,
-          error: {
-            code:    HEADER_MISMATCH,
-            message:
-              `protocol version mismatch: header=${headerVersion} ` +
-              `_meta.${META_PROTOCOL_VERSION_KEY}=${metaVersion}`,
-          },
+        return {
+          body: errResponse(
+            answerId(req.id, true),
+            HEADER_MISMATCH,
+            `protocol version mismatch: header=${headerVersion} _meta.${META_PROTOCOL_VERSION_KEY}=${metaVersion}`,
+          ),
+          status: 400,
         };
-        return { body: err, status: 400 };
       }
     }
     return null;
@@ -540,37 +554,25 @@ export class McpEdgeRoute implements EdgeRoute {
         this.fanOutRootsListChanged(env);
         return okResponse(req.id ?? null, {});
 
-      // SEP-2575 capability-introspection RPC. Replaces the negotiation
-      // bits of the legacy `initialize` handshake. Sessionless-only —
-      // legacy clients are expected to use `initialize`.
+      // SEP-2575 capability-introspection RPC, which a server MUST
+      // implement. Replaces the negotiation bits of the legacy `initialize`
+      // handshake. Sessionless-only — legacy clients are expected to use
+      // `initialize`. The answer is MCP's DiscoverResult. Its `cacheScope`
+      // is "private": the answer is lease-gated (ADR-0016; threat model
+      // §13.5), so no cache may serve it across authorization contexts. Its
+      // `ttlMs` is 0: the gateway declares no freshness for it. The server's
+      // name is the `_meta` key the choke point writes on every sessionless
+      // result, and the revision is the request's own header.
       case "server/discover":
         if (!sessionless) {
           return errResponse(req.id, METHOD_NOT_FOUND, "method not found: server/discover (requires MCP-Protocol-Version header)");
         }
         return okResponse(req.id, {
-          protocolVersion:    SESSIONLESS_PROTOCOL_VERSION,
-          supportedVersions:  this.supportedVersions,
-          capabilities:       SERVER_CAPABILITIES,
-          serverInfo:         SERVER_INFO,
-          instructions:       "cloister MCP gateway — see /.well-known/mcp-registry for the upstream catalog.",
-        });
-
-      // SEP-2575 sessionless equivalent of GET-for-SSE. Stub-and-ack —
-      // cloister has no primitives that emit change-notifications today.
-      // Phase 2 obligation: register the RPC so clients don't get -32601.
-      // Future work: actually emit notifications when cloister grows
-      // change-bearing primitives (tools/list_changed, etc.).
-      case "subscriptions/listen":
-        if (!sessionless) {
-          return errResponse(req.id, METHOD_NOT_FOUND, "method not found: subscriptions/listen (requires MCP-Protocol-Version header)");
-        }
-        return okResponse(req.id, {
-          acknowledged: true,
-          subscriptions: extractSubscriptions(req.params),
-          // No notifications stream is emitted today — the call is
-          // idempotent and the client can poll instead. When cloister
-          // grows change-bearing primitives this becomes a real stream.
-          implementationStatus: "stub",
+          supportedVersions: this.supportedVersions,
+          capabilities:      SERVER_CAPABILITIES,
+          instructions:      "cloister MCP gateway — see /.well-known/mcp-registry for the upstream catalog.",
+          cacheScope:        "private",
+          ttlMs:             0,
         });
 
       case "tools/list": {
@@ -821,18 +823,6 @@ function extractMeta(params: unknown): Record<string, unknown> | null {
   const meta = p._meta ?? p["_meta"];
   if (!meta || typeof meta !== "object") return null;
   return meta as Record<string, unknown>;
-}
-
-/**
- * Best-effort extraction of the `subscriptions` field passed to
- * `subscriptions/listen`. Returned verbatim in the ack response so
- * clients can verify the request reached us; we do not currently emit
- * any notifications, so the field is informational.
- */
-function extractSubscriptions(params: unknown): unknown {
-  if (!params || typeof params !== "object") return [];
-  const p = params as Record<string, unknown>;
-  return p.subscriptions ?? [];
 }
 
 // ── Validation ────────────────────────────────────────────────────────────

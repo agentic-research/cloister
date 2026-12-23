@@ -3,8 +3,11 @@ import type { TrustStore } from "./trust-store.ts";
 import type { CredentialVault } from "./vault-store.ts";
 
 // JSON-RPC 2.0 wire types — `id` is string | number | null per spec §4.
-// `null` is required for parse-error responses (where the server can't read
-// the request's id) and SHOULD be rejected as a request id.
+// `null` is JSON-RPC's id for an answer to a request whose own it cannot read
+// (§5), and SHOULD be rejected as a request id. MCP's 2026-07-28 schema has no
+// null id: a RequestId is a string or an integer, and an error response may
+// leave its `id` out, as the edge answers such a request on that revision
+// (`answerId`, src/routes/mcp.ts).
 export type JsonRpcId = string | number | null;
 
 export interface JsonRpcRequest {
@@ -18,15 +21,18 @@ export interface JsonRpcResponse {
   jsonrpc: "2.0";
   result?: unknown;
   error?: { code: number; message: string; data?: unknown };
-  id: JsonRpcId;
+  /** The id of the request answered, left out of an error to a request that has none the edge can read, on the sessionless revision. */
+  id?: JsonRpcId;
 }
 
 export function okResponse(id: JsonRpcId, result: unknown): JsonRpcResponse {
   return { jsonrpc: "2.0", id, result };
 }
 
-export function errResponse(id: JsonRpcId, code: number, message: string): JsonRpcResponse {
-  return { jsonrpc: "2.0", id, error: { code, message } };
+/** A JSON-RPC error answer. An `id` or a `data` that is undefined is not written. */
+export function errResponse(id: JsonRpcId | undefined, code: number, message: string, data?: unknown): JsonRpcResponse {
+  const error = data === undefined ? { code, message } : { code, message, data };
+  return id === undefined ? { jsonrpc: "2.0", error } : { jsonrpc: "2.0", id, error };
 }
 
 // MCP tool descriptor
