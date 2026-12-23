@@ -109,6 +109,11 @@ export const toolSchemas: Record<string, unknown> = {
           "done",
           "blocked"
         ]
+      },
+      "cursor": {
+        "type": "string",
+        "minLength": 1,
+        "description": "The nextCursor a previous call's result gave: the call returns the beads after it."
       }
     },
     "required": [
@@ -125,6 +130,11 @@ export const toolSchemas: Record<string, unknown> = {
       },
       "query": {
         "type": "string"
+      },
+      "cursor": {
+        "type": "string",
+        "minLength": 1,
+        "description": "The nextCursor a previous call's result gave: the call returns the beads after it."
       }
     },
     "required": [

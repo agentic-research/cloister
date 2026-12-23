@@ -48,9 +48,26 @@ export async function storeToolValue<T>(env: Env, repo: string, name: string, ar
   return JSON.parse(result.content[0]!.text) as T;
 }
 
-/** The beads a repository's store holds, as `bead_list` reads them. */
+/** A page of beads, as `bead_list` and `bead_search` return one. */
+export interface BeadPage {
+  beads:       Bead[];
+  nextCursor?: string;
+}
+
+/** The most pages `storedBeads` reads: a store a test fills holds far fewer. */
+const MAX_PAGES = 100;
+
+/** The beads a repository's store holds, as `bead_list` reads them: every page, in order. */
 export async function storedBeads(env: Env, repo: string): Promise<Bead[]> {
-  return (await storeToolValue<{ beads: Bead[] }>(env, repo, "bead_list", { repo })).beads;
+  const beads: Bead[] = [];
+  let cursor: string | undefined;
+  for (let pages = 0; pages < MAX_PAGES; pages++) {
+    const page = await storeToolValue<BeadPage>(env, repo, "bead_list", cursor === undefined ? { repo } : { repo, cursor });
+    beads.push(...page.beads);
+    if (page.nextCursor === undefined) return beads;
+    cursor = page.nextCursor;
+  }
+  throw new Error(`bead_list: ${repo} gave a cursor on each of ${MAX_PAGES} pages`);
 }
 
 /** The bead `id` a repository's store holds, or `undefined` when it holds none. */
