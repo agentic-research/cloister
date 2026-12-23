@@ -100,9 +100,9 @@ test("a declared short alias means its flag, and a repeatable flag collects ever
 
 test("help shows declared arguments, short aliases, repeatable flags and examples from the declaration", () => {
   const add = renderCommandHelp("add");
-  assert.match(add, /Arguments:\n {2}<ref> +the input: file:\/\/<abs-path>, .*io\.github\.org\/owner\/repo.* \(required\)/);
+  assert.match(add, /Arguments:\n {2}<ref> +the input's server\.json: file:\/\/<abs-path>, .*io\.github\.org\/owner\/repo.* \(required\)/);
   assert.match(add, /--provides <cap> +a capability this input provides, .* \(repeatable\)/);
-  assert.match(add, /Examples:\n {2}cloister add github:\/\/anthropic\/skills@main/);
+  assert.match(add, /Examples:\n {2}cloister add github:\/\/agentic-research\/rosary@main/);
   const pull = renderCommandHelp("artifacts pull");
   assert.match(pull, / {2}<input>\.\.\. +an input whose images to pull/);
   assert.match(pull, / {2}-y, --yes +approve the plan shown/);

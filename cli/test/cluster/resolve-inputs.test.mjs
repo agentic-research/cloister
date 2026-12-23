@@ -29,6 +29,7 @@ import {
   githubRefToHttpsUrl,
   rewriteIoGithubOrgSugar,
   parseServerJsonMeta,
+  readServerJson,
   deriveGeneratedBackends,
   deriveStripPrefix,
   parsePackagesOci,
@@ -59,13 +60,21 @@ function specDefaults(partial) {
   };
 }
 
+/**
+ * The bytes of a server.json, as an input's ref names one: a JSON object that
+ * declares its transport. `name` tells each test's bytes apart.
+ */
+function serverJson(name) {
+  return Buffer.from(JSON.stringify({ name, version: "0.1.0", remotes: [{ type: "streamable-http" }] }));
+}
+
 // ── file:// resolver ─────────────────────────────────────────────────────
 
 test("resolveInput: file:// — happy path returns resolved row with sha256", async () => {
   const dir = mkdtempSync(resolve(tmpdir(), "resolve-file-"));
   try {
     const path = resolve(dir, "payload.bin");
-    const payload = Buffer.from("hello cloister inputs");
+    const payload = serverJson("hello cloister inputs");
     writeFileSync(path, payload);
 
     const row = await resolveInput(specDefaults({
@@ -97,7 +106,7 @@ test("resolveInput: `from` (dev-loop override) wins over `ref`", async () => {
   const dir = mkdtempSync(resolve(tmpdir(), "resolve-from-"));
   try {
     const path = resolve(dir, "dev.bin");
-    writeFileSync(path, Buffer.from("dev-loop content"));
+    writeFileSync(path, serverJson("dev-loop content"));
 
     const row = await resolveInput(specDefaults({
       name: "alpha",
@@ -106,7 +115,7 @@ test("resolveInput: `from` (dev-loop override) wins over `ref`", async () => {
     }));
 
     assert.equal(row.fetchedFrom, `file://${path}`, "from must take precedence over ref");
-    assert.equal(row.bytes, "dev-loop content".length);
+    assert.equal(row.bytes, serverJson("dev-loop content").length);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -115,7 +124,7 @@ test("resolveInput: `from` (dev-loop override) wins over `ref`", async () => {
 // ── https:// resolver ────────────────────────────────────────────────────
 
 test("resolveInput: https:// — happy path fetches + hashes", async () => {
-  const payload = Buffer.from("https-fetched content");
+  const payload = serverJson("https-fetched content");
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (url) => {
     assert.equal(url, "https://example.com/server.json");
@@ -153,7 +162,7 @@ test("resolveInput: digest pin MATCH passes through", async () => {
   const dir = mkdtempSync(resolve(tmpdir(), "resolve-digest-ok-"));
   try {
     const path = resolve(dir, "pinned.bin");
-    const payload = Buffer.from("pinned content");
+    const payload = serverJson("pinned content");
     writeFileSync(path, payload);
     const pin = sha256hex(payload);
 
@@ -191,7 +200,7 @@ test("resolveInput: digest pin accepts the bare-hex form (no sha256: prefix)", a
   const dir = mkdtempSync(resolve(tmpdir(), "resolve-digest-bare-"));
   try {
     const path = resolve(dir, "bare.bin");
-    const payload = Buffer.from("bare digest content");
+    const payload = serverJson("bare digest content");
     writeFileSync(path, payload);
     const pin = sha256hex(payload);
 
@@ -349,17 +358,24 @@ test("parseGithubRef: non-string input throws", () => {
 
 // ── github:// scheme — githubRefToHttpsUrl (cloister-5f5aee) ─────────────
 
-test("githubRefToHttpsUrl: empty path → codeload tarball", () => {
+test("githubRefToHttpsUrl: empty path → the repository's root server.json", () => {
   assert.equal(
     githubRefToHttpsUrl({ owner: "anthropic", repo: "skills", path: "", gitRef: "main" }),
-    "https://codeload.github.com/anthropic/skills/tar.gz/main",
+    "https://raw.githubusercontent.com/anthropic/skills/main/server.json",
+  );
+});
+
+test("githubRefToHttpsUrl: a whole-repository ref names the file github://owner/repo/server.json@<ref> names", () => {
+  assert.equal(
+    githubRefToHttpsUrl(parseGithubRef("github://anthropic/skills@v1.2.0")),
+    githubRefToHttpsUrl(parseGithubRef("github://anthropic/skills/server.json@v1.2.0")),
   );
 });
 
 test("githubRefToHttpsUrl: empty path + SHA-shaped ref", () => {
   assert.equal(
     githubRefToHttpsUrl({ owner: "anthropic", repo: "skills", path: "", gitRef: "abc123def" }),
-    "https://codeload.github.com/anthropic/skills/tar.gz/abc123def",
+    "https://raw.githubusercontent.com/anthropic/skills/abc123def/server.json",
   );
 });
 
@@ -396,7 +412,7 @@ test("resolveInput: github:// malformed (missing repo) → ResolveError", async 
 // ── github:// scheme — resolveInput integration (cloister-5f5aee) ────────
 
 test("resolveInput: github:// integration — full code path with fetch mock", async () => {
-  const payload = Buffer.from("github-mocked tarball bytes");
+  const payload = serverJson("github-mocked tarball bytes");
   const originalFetch = globalThis.fetch;
   let observedUrl = null;
   globalThis.fetch = async (url) => {
@@ -410,10 +426,10 @@ test("resolveInput: github:// integration — full code path with fetch mock", a
     }));
     assert.equal(
       observedUrl,
-      "https://codeload.github.com/anthropic/skills/tar.gz/main",
-      "resolver must transform github:// → codeload tarball URL for whole-repo refs",
+      "https://raw.githubusercontent.com/anthropic/skills/main/server.json",
+      "a whole-repository github:// ref fetches the repository's root server.json",
     );
-    assert.equal(row.fetchedFrom, "https://codeload.github.com/anthropic/skills/tar.gz/main",
+    assert.equal(row.fetchedFrom, "https://raw.githubusercontent.com/anthropic/skills/main/server.json",
       "fetchedFrom records the actual https URL fetched, not the source github:// ref");
     assert.equal(row.ref, "github://anthropic/skills@main",
       "ref preserves the operator-authored shape (github://) for round-trip back to cluster.toml");
@@ -425,7 +441,7 @@ test("resolveInput: github:// integration — full code path with fetch mock", a
 });
 
 test("resolveInput: github:// + path → raw URL via fetch mock", async () => {
-  const payload = Buffer.from("# Skill\n\nbody");
+  const payload = serverJson("skill");
   const originalFetch = globalThis.fetch;
   let observedUrl = null;
   globalThis.fetch = async (url) => {
@@ -435,11 +451,11 @@ test("resolveInput: github:// + path → raw URL via fetch mock", async () => {
   try {
     await resolveInput(specDefaults({
       name: "gh-file",
-      ref:  "github://anthropic/skills/python-bridge.md@v1.2.0",
+      ref:  "github://anthropic/skills/mcp/server.json@v1.2.0",
     }));
     assert.equal(
       observedUrl,
-      "https://raw.githubusercontent.com/anthropic/skills/v1.2.0/python-bridge.md",
+      "https://raw.githubusercontent.com/anthropic/skills/v1.2.0/mcp/server.json",
       "single-file github:// refs MUST route through raw.githubusercontent.com",
     );
   } finally {
@@ -488,7 +504,7 @@ test("rewriteIoGithubOrgSugar: non-string input passes through unchanged", () =>
 });
 
 test("resolveInput: io.github.org/ sugar routes through github:// resolver via fetch mock", async () => {
-  const payload = Buffer.from("io.github sugar e2e payload");
+  const payload = serverJson("io.github sugar e2e payload");
   const originalFetch = globalThis.fetch;
   let observedUrl = null;
   globalThis.fetch = async (url) => {
@@ -502,15 +518,15 @@ test("resolveInput: io.github.org/ sugar routes through github:// resolver via f
     }));
     assert.equal(
       observedUrl,
-      "https://codeload.github.com/anthropics/skills/tar.gz/main",
-      "io.github.org/ ref MUST route through codeload.github.com (same path as github:// form)",
+      "https://raw.githubusercontent.com/anthropics/skills/main/server.json",
+      "io.github.org/ ref MUST fetch what the github:// form fetches: the root server.json",
     );
     // The lockfile preserves the ORIGINAL operator-authored ref shape
     // so subsequent re-resolves see the same input string.
     assert.equal(row.ref, "io.github.org/anthropics/skills@main",
       "ref column records the operator-authored io.github.org/ form, not the rewritten github://");
     // fetchedFrom records the actual URL, same as the github:// path.
-    assert.equal(row.fetchedFrom, "https://codeload.github.com/anthropics/skills/tar.gz/main");
+    assert.equal(row.fetchedFrom, "https://raw.githubusercontent.com/anthropics/skills/main/server.json");
     assert.equal(row.sha256, `sha256:${sha256hex(payload)}`);
   } finally {
     globalThis.fetch = originalFetch;
@@ -518,7 +534,7 @@ test("resolveInput: io.github.org/ sugar routes through github:// resolver via f
 });
 
 test("resolveInput: io.github.org/ sugar with single-file path routes to raw.githubusercontent.com", async () => {
-  const payload = Buffer.from("# Skill\n\nbody");
+  const payload = serverJson("skill");
   const originalFetch = globalThis.fetch;
   let observedUrl = null;
   globalThis.fetch = async (url) => {
@@ -528,11 +544,11 @@ test("resolveInput: io.github.org/ sugar with single-file path routes to raw.git
   try {
     await resolveInput(specDefaults({
       name: "io-sugar-file",
-      ref:  "io.github.org/anthropics/skills/python-bridge.md@v1.2.0",
+      ref:  "io.github.org/anthropics/skills/mcp/server.json@v1.2.0",
     }));
     assert.equal(
       observedUrl,
-      "https://raw.githubusercontent.com/anthropics/skills/v1.2.0/python-bridge.md",
+      "https://raw.githubusercontent.com/anthropics/skills/v1.2.0/mcp/server.json",
     );
   } finally {
     globalThis.fetch = originalFetch;
@@ -549,6 +565,23 @@ test("resolveInput: io.github.org/ sugar without @<ref> errors per github:// val
   );
 });
 
+test("resolveInput: github:// bytes that are no server.json are refused, naming both URLs", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response("[]", { status: 200 });
+  try {
+    await assert.rejects(
+      resolveInput(specDefaults({ name: "gh-array", ref: "github://anthropic/skills@main" })),
+      {
+        message: 'input "gh-array": https://raw.githubusercontent.com/anthropic/skills/main/server.json ' +
+          "(resolved from github://anthropic/skills@main) is not a server.json: " +
+          "its JSON value is an array, and a server.json is an object",
+      },
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("resolveInput: github:// fetch failure surfaces both URLs in the error", async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async () => new Response("not found", { status: 404, statusText: "Not Found" });
@@ -560,7 +593,7 @@ test("resolveInput: github:// fetch failure surfaces both URLs in the error", as
       })),
       (err) => err.inputName === "gh-404"
         && err.detail.includes("404")
-        && err.detail.includes("codeload.github.com")
+        && err.detail.includes("https://raw.githubusercontent.com/anthropic/skills/deadbeef/server.json")
         && err.detail.includes("github://anthropic/skills@deadbeef"),
     );
   } finally {
@@ -570,34 +603,58 @@ test("resolveInput: github:// fetch failure surfaces both URLs in the error", as
 
 // ── _meta.art.cloister/v1 — parser (cloister-cb7263, P3 of LLO-enablement arc) ─
 
-test("parseServerJsonMeta: non-JSON bytes returns null", () => {
-  // Bytes that don't parse as JSON (e.g. a tarball or arbitrary text)
-  // are legitimate — they mean "no _meta block available". The resolver
-  // falls back to single-backend heuristic.
-  const bytes = Buffer.from("\x1f\x8b\x08\x00not-json-just-some-bytes");
-  assert.equal(parseServerJsonMeta(bytes), null);
+// ── The server.json a ref names (ADR-0026, amended 2026-12-23) ──────────
+
+test("readServerJson: a JSON object is the server.json", () => {
+  const doc = { name: "io.github.example/foo", version: "0.1.0", remotes: [{ type: "streamable-http" }] };
+  assert.deepEqual(readServerJson(Buffer.from(JSON.stringify(doc))), doc);
+});
+
+test("readServerJson: a byte order mark before the text is read past (RFC 8259 §8.1)", () => {
+  assert.deepEqual(readServerJson(Buffer.from('\uFEFF{"name":"io.github.example/foo"}')), { name: "io.github.example/foo" });
+});
+
+test("readServerJson: bytes that are no server.json are refused by what they are", () => {
+  const cases = [
+    // The first bytes of a gzip stream, as a repository's tarball begins.
+    [Buffer.from([0x1f, 0x8b, 0x08, 0x00]), "its bytes are not UTF-8 text, as JSON's are (RFC 8259 §8.1)"],
+    [Buffer.from("not json at all"), "its text is not JSON (RFC 8259)"],
+    [Buffer.from("null"), "its JSON value is null, and a server.json is an object"],
+    [Buffer.from("[]"), "its JSON value is an array, and a server.json is an object"],
+    [Buffer.from('"server.json"'), "its JSON value is a string, and a server.json is an object"],
+    [Buffer.from("42"), "its JSON value is a number, and a server.json is an object"],
+    [Buffer.from("true"), "its JSON value is a boolean, and a server.json is an object"],
+  ];
+  for (const [bytes, message] of cases) {
+    assert.throws(() => readServerJson(bytes), { message }, bytes.toString("hex"));
+  }
+});
+
+test("readServerJson: the refusal does not repeat the text it could not read", () => {
+  const text = "token=not-a-secret-fixture-value";
+  assert.throws(() => readServerJson(Buffer.from(text)), (error) => !error.message.includes(text));
 });
 
 test("parseServerJsonMeta: JSON without _meta block returns null", () => {
-  const bytes = Buffer.from(JSON.stringify({
+  const doc = {
     remotes: [{ type: "streamable-http" }], name: "io.github.example/foo",
     remotes: [{ type: "streamable-http" }],
     version: "0.1.0",
-  }));
-  assert.equal(parseServerJsonMeta(bytes), null);
+  };
+  assert.equal(parseServerJsonMeta(doc), null);
 });
 
 test("parseServerJsonMeta: JSON with _meta but no art.cloister/v1 key returns null", () => {
-  const bytes = Buffer.from(JSON.stringify({
+  const doc = {
     remotes: [{ type: "streamable-http" }], name: "io.github.example/foo",
     remotes: [{ type: "streamable-http" }],
     _meta: { "other.vendor/v1": { groups: [] } },
-  }));
-  assert.equal(parseServerJsonMeta(bytes), null);
+  };
+  assert.equal(parseServerJsonMeta(doc), null);
 });
 
 test("parseServerJsonMeta: canonical LLO vector parses to three groups", () => {
-  const bytes = Buffer.from(JSON.stringify({
+  const doc = {
     "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
     name: "io.github.agentic-research/ley-line-open",
     version: "0.2.0",
@@ -611,8 +668,8 @@ test("parseServerJsonMeta: canonical LLO vector parses to three groups", () => {
         ],
       },
     },
-  }));
-  const meta = parseServerJsonMeta(bytes);
+  };
+  const meta = parseServerJsonMeta(doc);
   assert.ok(meta, "must return parsed _meta block");
   assert.equal(meta.groups.length, 3);
   assert.equal(meta.groups[0].name, "lsp");
@@ -625,54 +682,54 @@ test("parseServerJsonMeta: empty groups[] returns null (treated as opt-out per w
   // wire/meta-groups.md §"Top-level shape": "An empty `groups: []` means
   // 'this server author opted in but declared no groups.' It is
   // semantically equivalent to omitting `_meta.art.cloister/v1` entirely."
-  const bytes = Buffer.from(JSON.stringify({
+  const doc = {
     remotes: [{ type: "streamable-http" }], name: "io.github.example/foo",
     remotes: [{ type: "streamable-http" }],
     _meta: { "art.cloister/v1": { groups: [] } },
-  }));
-  assert.equal(parseServerJsonMeta(bytes), null);
+  };
+  assert.equal(parseServerJsonMeta(doc), null);
 });
 
 // ── _meta.art.cloister/v1 — malformed input shape errors ─────────────────
 
 test("parseServerJsonMeta: groups not an array throws explanatory error", () => {
-  const bytes = Buffer.from(JSON.stringify({
+  const doc = {
     remotes: [{ type: "streamable-http" }], name: "io.github.example/foo",
     remotes: [{ type: "streamable-http" }],
     _meta: { "art.cloister/v1": { groups: "lsp" } },
-  }));
+  };
   assert.throws(
-    () => parseServerJsonMeta(bytes),
+    () => parseServerJsonMeta(doc),
     (err) => err.message.includes("groups") && err.message.includes("array"),
   );
 });
 
 test("parseServerJsonMeta: group missing name throws", () => {
-  const bytes = Buffer.from(JSON.stringify({
+  const doc = {
     _meta: { "art.cloister/v1": { groups: [{ upstreamNames: ["foo"] }] } },
-  }));
+  };
   assert.throws(
-    () => parseServerJsonMeta(bytes),
+    () => parseServerJsonMeta(doc),
     (err) => err.message.includes("name"),
   );
 });
 
 test("parseServerJsonMeta: group with empty name throws", () => {
-  const bytes = Buffer.from(JSON.stringify({
+  const doc = {
     _meta: { "art.cloister/v1": { groups: [{ name: "", upstreamNames: ["foo"] }] } },
-  }));
+  };
   assert.throws(
-    () => parseServerJsonMeta(bytes),
+    () => parseServerJsonMeta(doc),
     (err) => err.message.includes("name"),
   );
 });
 
 test("parseServerJsonMeta: group missing upstreamNames throws", () => {
-  const bytes = Buffer.from(JSON.stringify({
+  const doc = {
     _meta: { "art.cloister/v1": { groups: [{ name: "lsp" }] } },
-  }));
+  };
   assert.throws(
-    () => parseServerJsonMeta(bytes),
+    () => parseServerJsonMeta(doc),
     (err) => err.message.includes("upstreamNames"),
   );
 });
@@ -681,11 +738,11 @@ test("parseServerJsonMeta: group with empty upstreamNames throws", () => {
   // wire/meta-groups.md: "Empty `upstreamNames` is a spec violation. A
   // group that claims no tools is a no-op backend; the resolver SHOULD
   // fail the build."
-  const bytes = Buffer.from(JSON.stringify({
+  const doc = {
     _meta: { "art.cloister/v1": { groups: [{ name: "lsp", upstreamNames: [] }] } },
-  }));
+  };
   assert.throws(
-    () => parseServerJsonMeta(bytes),
+    () => parseServerJsonMeta(doc),
     (err) => err.message.includes("upstreamNames") && err.message.includes("empty"),
   );
 });
@@ -693,14 +750,14 @@ test("parseServerJsonMeta: group with empty upstreamNames throws", () => {
 test("parseServerJsonMeta: duplicate group name within groups[] throws", () => {
   // wire/meta-groups.md: "two groups in the same `server.json` with the
   // same `name` is a spec violation."
-  const bytes = Buffer.from(JSON.stringify({
+  const doc = {
     _meta: { "art.cloister/v1": { groups: [
       { name: "lsp", upstreamNames: ["a"] },
       { name: "lsp", upstreamNames: ["b"] },
     ] } },
-  }));
+  };
   assert.throws(
-    () => parseServerJsonMeta(bytes),
+    () => parseServerJsonMeta(doc),
     (err) => err.message.includes("duplicate") && err.message.includes("lsp"),
   );
 });
@@ -908,27 +965,14 @@ test("resolveInput: file:// pointing at server.json with canonical _meta produce
   }
 });
 
-test("resolveInput: file:// pointing at non-JSON bytes emits heuristic fallback + warning", async () => {
-  const dir = mkdtempSync(resolve(tmpdir(), "resolve-meta-fallback-"));
+test("resolveInput: file:// pointing at bytes that are no server.json is refused, naming the file", async () => {
+  const dir = mkdtempSync(resolve(tmpdir(), "resolve-not-server-json-"));
   try {
     const path = resolve(dir, "tarball.bin");
-    writeFileSync(path, Buffer.from("\x1f\x8bnot json"));
-
-    const warnings = [];
-    const originalWarn = console.warn;
-    console.warn = (...args) => { warnings.push(args.join(" ")); };
-    try {
-      const row = await resolveInput(specDefaults({ name: "tarred", ref: `file://${path}` }));
-      assert.equal(row.generatedBackends.length, 1);
-      assert.deepEqual(row.generatedBackends[0].claims, [], "fallback claims=[]");
-      assert.equal(row.generatedBackends[0].handlesPrefix, "");
-      assert.equal(row.generatedBackends[0].dynamicTools, true);
-    } finally {
-      console.warn = originalWarn;
-    }
-    assert.ok(
-      warnings.some((w) => w.includes("tarred") && w.includes("_meta.art.cloister/v1") && w.includes("fallback")),
-      `expected fallback warning naming the input, got: ${JSON.stringify(warnings)}`,
+    writeFileSync(path, Buffer.from([0x1f, 0x8b, 0x08, 0x00]));
+    await assert.rejects(
+      resolveInput(specDefaults({ name: "tarred", ref: `file://${path}` })),
+      { message: `input "tarred": file://${path} is not a server.json: its bytes are not UTF-8 text, as JSON's are (RFC 8259 §8.1)` },
     );
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -1076,60 +1120,56 @@ const STDIO_DOC = { remotes: [{ type: "stdio" }] };
 // ── ADR-0038: packages[].oci → self-declared bundle image ────────────────
 
 test("parsePackagesOci: no packages[] → null", () => {
-  assert.equal(parsePackagesOci(Buffer.from(JSON.stringify({ remotes: [{ type: "streamable-http" }], name: "x", remotes: [{ type: "streamable-http" }], _meta: {} }))), null);
-});
-
-test("parsePackagesOci: non-JSON bytes → null", () => {
-  assert.equal(parsePackagesOci(Buffer.from("not json at all")), null);
+  assert.equal(parsePackagesOci({ remotes: [{ type: "streamable-http" }], name: "x", remotes: [{ type: "streamable-http" }], _meta: {} }), null);
 });
 
 test("parsePackagesOci: oci entry → identifier + version + empty digest", () => {
-  const bytes = Buffer.from(JSON.stringify({
+  const doc = {
     packages: [{ registryType: "oci", identifier: "ghcr.io/org/mache", version: "0.13.0" }],
-  }));
-  const { all, ...pin } = parsePackagesOci(bytes);
+  };
+  const { all, ...pin } = parsePackagesOci(doc);
   assert.deepEqual(pin, { identifier: "ghcr.io/org/mache", version: "0.13.0", digest: "" });
   assert.equal(all.length, 1, "a single-image producer carries exactly one artifact");
 });
 
 test("parsePackagesOci: snake_case registry_type is tolerated", () => {
-  const bytes = Buffer.from(JSON.stringify({
+  const doc = {
     packages: [{ registry_type: "oci", identifier: "ghcr.io/org/mache", version: "0.13.0" }],
-  }));
-  assert.equal(parsePackagesOci(bytes).identifier, "ghcr.io/org/mache");
+  };
+  assert.equal(parsePackagesOci(doc).identifier, "ghcr.io/org/mache");
 });
 
 test("parsePackagesOci: digest-pinned entry carries the digest", () => {
-  const bytes = Buffer.from(JSON.stringify({
+  const doc = {
     packages: [{ registryType: "oci", identifier: "ghcr.io/org/mache", digest: `sha256:${"d".repeat(64)}` }],
-  }));
-  const oci = parsePackagesOci(bytes);
+  };
+  const oci = parsePackagesOci(doc);
   assert.equal(oci.digest, `sha256:${"d".repeat(64)}`);
   assert.equal(oci.version, "");
 });
 
 test("parsePackagesOci: first oci entry wins; non-oci packages ignored", () => {
-  const bytes = Buffer.from(JSON.stringify({
+  const doc = {
     packages: [
       { registryType: "npm", identifier: "@org/mache" },
       { registryType: "oci", identifier: "ghcr.io/org/mache", version: "0.13.0" },
     ],
-  }));
-  assert.equal(parsePackagesOci(bytes).identifier, "ghcr.io/org/mache");
+  };
+  assert.equal(parsePackagesOci(doc).identifier, "ghcr.io/org/mache");
 });
 
 test("parsePackagesOci: packages[] with only non-oci entries → null", () => {
-  const bytes = Buffer.from(JSON.stringify({
+  const doc = {
     packages: [{ registryType: "npm", identifier: "@org/mache", version: "1.0.0" }],
-  }));
-  assert.equal(parsePackagesOci(bytes), null);
+  };
+  assert.equal(parsePackagesOci(doc), null);
 });
 
 test("parsePackagesOci: oci entry missing identifier throws (opt-in must be correct)", () => {
-  const bytes = Buffer.from(JSON.stringify({
+  const doc = {
     packages: [{ registryType: "oci", version: "0.13.0" }],
-  }));
-  assert.throws(() => parsePackagesOci(bytes), /identifier/);
+  };
+  assert.throws(() => parsePackagesOci(doc), /identifier/);
 });
 
 test("resolveInput: file:// server.json records an injected registry 404 as absent", async () => {
@@ -1347,6 +1387,7 @@ test("no connection block resolves exactly as before — mcpProxy via urlBinding
   const rows = deriveGeneratedBackends(
     { ...specDefaults({ name: "llo" }), urlBinding: "LLO_MCP_URL", serviceBinding: "LSP_MCP" },
     null,
+    HTTP_DOC,
   );
   assert.equal(rows[0].urlBinding, "LLO_MCP_URL");
   assert.equal(rows[0].serviceBinding, "LSP_MCP");
@@ -1896,7 +1937,7 @@ const ARTIFACT_ONLY = JSON.stringify({
 });
 
 test("parsePackagesOci: derives the OCI pin from artifacts[] when packages[] is absent", () => {
-  const { all, ...pin } = parsePackagesOci(Buffer.from(ARTIFACT_ONLY));
+  const { all, ...pin } = parsePackagesOci(JSON.parse(ARTIFACT_ONLY));
   assert.deepEqual(pin, {
     identifier: "ghcr.io/agentic-research/notme",
     version: "0.1.0-rc3",
@@ -1970,7 +2011,7 @@ test("parsePackagesOci: packages[] wins when BOTH are present", () => {
   // producer who adds the extension before dropping packages[].
   const both = JSON.parse(ARTIFACT_ONLY);
   both.packages = [{ registryType: "oci", identifier: "ghcr.io/x/from-packages", version: "v9" }];
-  const oci = parsePackagesOci(Buffer.from(JSON.stringify(both)));
+  const oci = parsePackagesOci(both);
   assert.equal(oci.identifier, "ghcr.io/x/from-packages");
 });
 
@@ -1980,13 +2021,13 @@ test("parsePackagesOci: a non-oci artifact is skipped, not misread", () => {
     { registryType: "npm", identifier: "@scope/pkg", version: "1.0.0" },
     { registryType: "oci", identifier: "ghcr.io/x/real", version: "v2" },
   ];
-  assert.equal(parsePackagesOci(Buffer.from(JSON.stringify(doc))).identifier, "ghcr.io/x/real");
+  assert.equal(parsePackagesOci(doc).identifier, "ghcr.io/x/real");
 });
 
 test("parsePackagesOci: an oci artifact with no identifier throws, like packages[]", () => {
   const doc = JSON.parse(ARTIFACT_ONLY);
   doc._meta[PUBLISHER_PROVIDED].artifacts = [{ registryType: "oci", version: "v1" }];
-  assert.throws(() => parsePackagesOci(Buffer.from(JSON.stringify(doc))), /no "identifier"/);
+  assert.throws(() => parsePackagesOci(doc), /no "identifier"/);
 });
 
 // ── The negative half: artifacts imply NOTHING about MCP ───────────────────
@@ -2051,7 +2092,7 @@ const pinOf = (oci) => { const { all: _all, ...pin } = oci; return pin; };
 
 test("parsePackagesOci: an entry in either form is read as the image's name, its tag and its digest", () => {
   const read = (entry) => {
-    const { all: [{ written }], ...pin } = parsePackagesOci(Buffer.from(JSON.stringify(serverOf(entry))));
+    const { all: [{ written }], ...pin } = parsePackagesOci(serverOf(entry));
     return { written, ...pin };
   };
   // Since 2025-10-11: the full reference, its tag inside it, no version.
@@ -2073,7 +2114,7 @@ test("parsePackagesOci: an entry in either form is read as the image's name, its
 });
 
 test("parsePackagesOci: an entry that states its tag or digest two ways is refused", () => {
-  const parse = (entry) => () => parsePackagesOci(Buffer.from(JSON.stringify(serverOf(entry))));
+  const parse = (entry) => () => parsePackagesOci(serverOf(entry));
   assert.throws(parse({ identifier: "ghcr.io/acme/db:1.0.0", version: "2.0.0" }),
     /declares oci "ghcr\.io\/acme\/db:1\.0\.0" with version "2\.0\.0": the identifier's tag is "1\.0\.0", and an entry states one tag/);
   assert.throws(parse({ identifier: `ghcr.io/acme/db@${DIGEST_A}`, digest: DIGEST_B }),
@@ -2085,7 +2126,7 @@ test("parsePackagesOci: an entry that states its tag or digest two ways is refus
 // probe's URL, so "../" in it asked the registry for another repository, and
 // the lock pinned that repository's digest under the reference as written.
 test("parsePackagesOci: an entry Docker would refuse, or whose digest is not sha256, is refused as written, before any registry is asked", () => {
-  const parse = (entry) => () => parsePackagesOci(Buffer.from(JSON.stringify(serverOf(entry))));
+  const parse = (entry) => () => parsePackagesOci(serverOf(entry));
   const GRAMMAR = /is not written as Docker's grammar writes a reference/;
   for (const identifier of [
     "ghcr.io/acme/db:", "ghcr.io/acme/db@", "ghcr.io/acme/../other:1", "ghcr.io/acme//db",

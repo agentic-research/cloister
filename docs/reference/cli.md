@@ -165,7 +165,7 @@ Adds the input to cluster.toml, written as `cloister cluster generate` writes it
 
 | Argument | | |
 |---|---|---|
-| `<ref>` | **required** | the input: file://<abs-path>, https://<url>, github://owner/repo[/path]@<ref>, or its registry name io.github.org/owner/repo[/path]@<ref>; a GitHub ref must pin a git ref |
+| `<ref>` | **required** | the input's server.json: file://<abs-path>, https://<url>, github://owner/repo[/path]@<ref> (with no path, the repository's root server.json), or its registry name io.github.org/owner/repo[/path]@<ref>; a GitHub ref must pin a git ref |
 
 | Flag | | |
 |---|---|---|
@@ -175,9 +175,9 @@ Adds the input to cluster.toml, written as `cloister cluster generate` writes it
 | `--requires <cap>` | repeatable | a capability this input requires, in the same shape |
 
 ```sh
-cloister add github://anthropic/skills@main
-cloister add github://anthropic/skills/python-bridge.md@v1.2.0 --name python-bridge --provides cloister/skill/v1
-cloister add file:///abs/path/to/skill --name local-skill
+cloister add github://agentic-research/rosary@main
+cloister add github://agentic-research/mache/server.json@main --name mache --provides cloister/code-intelligence/v1
+cloister add file:///abs/path/to/server.json --name local-tool
 ```
 
 ## cloister skills list
