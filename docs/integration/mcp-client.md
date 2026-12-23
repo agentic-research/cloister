@@ -150,8 +150,12 @@ request on `/mcp` or a vault proxy path, and answers any other itself
 signs each request it forwards with a certificate printed by the program
 `HARNESS_SHIM_CERTIFICATE_COMMAND` names
 ([Run it](../../src/harness-shim/README.md#run-it)), so point the client at
-`http://127.0.0.1:8799/mcp`. `cloister run` starts one for its agent, with
-the run's certificates.
+`http://127.0.0.1:8799/mcp`. It relays a 2xx answer on `/mcp` once the
+receipt the gateway signs for it verifies against the key it is given,
+`HARNESS_SHIM_RECEIPT_KEY`, and answers one without a valid receipt with 502
+([What it checks](../../src/harness-shim/README.md#what-it-checks)).
+`cloister run` starts one for its agent, with the run's certificates and its
+authority's receipt key.
 
 ## Common failure modes
 
@@ -161,6 +165,8 @@ the run's certificates.
 | `tools/list` returns empty | Upstream backends (notme, llo, mache, rosary) aren't wired | [GETTING-STARTED.md §6](../../GETTING-STARTED.md#6-wire-upstreams-only-what-you-need) — set `*_MCP_URL` env vars |
 | HTTP 401 with JSON-RPC error `-32001` | The request carries no lease: the client sent it straight to the gateway | Send it through the harness shim, or sign it ([Auth](#auth-every-call-carries-a-lease)) |
 | HTTP 503 with JSON-RPC error `-32005` | The gateway has no authority key to check a lease against | Give it the authority's public key as `INTERLACE_ROOT_PUBKEY` ([ADR-0053](../adr/0053-lease-gate-authority-resolution.md)) |
+| HTTP 502 `shim_receipt_refused` from the shim | The gateway's answer carries no receipt, or one that does not verify against the shim's key, epoch and fingerprint (`reason` says which) | Have the gateway sign receipts, and give the shim the key it signs with ([What it checks](../../src/harness-shim/README.md#what-it-checks)) |
+| HTTP 503 `shim_receipt_key_unset` from the shim | The shim was given no receipt key | Set `HARNESS_SHIM_RECEIPT_KEY` ([Run it](../../src/harness-shim/README.md#run-it)) |
 | 503 on `/identity/*` | notme isn't listening where the run reaches it | `cd ../notme/worker && wrangler dev --port 8788` (GETTING-STARTED.md §6b), the address `task serve:local` gives `cloister.NOTME`; run standalone, only `/identity/*` fails |
 | Tool calls hang | Backend (mache, ley-line-open) is unreachable | Check the specific `*_MCP_URL` env — `curl $URL` should return a response |
 

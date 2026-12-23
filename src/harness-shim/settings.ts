@@ -14,4 +14,13 @@ export const SHIM_SETTINGS = {
   preserveAuth: "HARNESS_SHIM_PRESERVE_AUTH",
   /** The program the shim asks for each certificate, when no run started it. */
   certificateCommand: "HARNESS_SHIM_CERTIFICATE_COMMAND",
+  /**
+   * The public key the gateway signs its receipts with, the base64 of its 32
+   * bytes. The shim forwards a request to `/mcp` only with it.
+   */
+  receiptKey: "HARNESS_SHIM_RECEIPT_KEY",
+  /** The epoch the gateway signs its receipts at, in decimal digits; 1 when unset. */
+  receiptEpoch: "HARNESS_SHIM_RECEIPT_EPOCH",
+  /** The actor fingerprint each receipt names, 64 hex digits; SHA-256 of the key when unset. */
+  receiptActorFp: "HARNESS_SHIM_RECEIPT_ACTOR_FP",
 } as const;

@@ -6,7 +6,7 @@
 // signer↔gate proof lives in test/routes/vault-proxy-lease-gate.test.ts.
 
 import { describe, expect, it } from "vitest";
-import { signLeaseHeaders, type EphemeralIdentity } from "../../src/harness-shim/lease-signer.ts";
+import { signLease, type EphemeralIdentity } from "../../src/harness-shim/lease-signer.ts";
 import { base64UrlEncode } from "../../src/wire/base64.ts";
 import { EPHEMERAL_PRIV_SEED_B64, EPHEMERAL_PUBKEY_B64, CERT_ADMIN_B64 } from "../wire/fixtures/cert-chain.ts";
 
@@ -42,18 +42,19 @@ const TS = 1_700_000_100_000;
 
 describe("harness-shim lease-signer", () => {
   it("attaches all four Signet headers in the expected shape", async () => {
-    const h = await signLeaseHeaders({ method: "POST", url: URL_, body: BODY, identity: IDENTITY, tsMs: TS, nonce: NONCE });
+    const { headers: h } = await signLease({ method: "POST", url: URL_, body: BODY, identity: IDENTITY, tsMs: TS, nonce: NONCE });
     expect(h.authorization).toBe(`Signet ${CERT_ADMIN_B64}`);
     expect(h["x-signet-ts"]).toBe(String(TS));
     expect(h["x-signet-nonce"]).toBe(base64UrlEncode(NONCE));
     expect(h["x-signet-sig"]).toMatch(/^[A-Za-z0-9_-]+$/);
   });
 
-  it("produces a signature that verifies over the canonical bytes", async () => {
-    const h = await signLeaseHeaders({ method: "POST", url: URL_, body: BODY, identity: IDENTITY, tsMs: TS, nonce: NONCE });
+  it("produces a signature that verifies over the canonical bytes, which it returns", async () => {
+    const { headers: h, canonical: returned } = await signLease({ method: "POST", url: URL_, body: BODY, identity: IDENTITY, tsMs: TS, nonce: NONCE });
     const canonical = new TextEncoder().encode(
       `POST\n${URL_}\n${TS}\n${base64UrlEncode(NONCE)}\n${BODY_TEXT}`,
     );
+    expect(returned).toEqual(canonical);
     const ok = await crypto.subtle.verify(
       "Ed25519", await importVerifyKey(), b64uDecode(h["x-signet-sig"]) as BufferSource, canonical as BufferSource,
     );
@@ -61,7 +62,7 @@ describe("harness-shim lease-signer", () => {
   });
 
   it("signature does NOT verify if the body changes (binds the body)", async () => {
-    const h = await signLeaseHeaders({ method: "POST", url: URL_, body: BODY, identity: IDENTITY, tsMs: TS, nonce: NONCE });
+    const { headers: h } = await signLease({ method: "POST", url: URL_, body: BODY, identity: IDENTITY, tsMs: TS, nonce: NONCE });
     const tamperedCanonical = new TextEncoder().encode(
       `POST\n${URL_}\n${TS}\n${base64UrlEncode(NONCE)}\n${BODY_TEXT}TAMPERED`,
     );
@@ -72,8 +73,8 @@ describe("harness-shim lease-signer", () => {
   });
 
   it("is deterministic for pinned ts + nonce", async () => {
-    const a = await signLeaseHeaders({ method: "POST", url: URL_, body: BODY, identity: IDENTITY, tsMs: TS, nonce: NONCE });
-    const b = await signLeaseHeaders({ method: "POST", url: URL_, body: BODY, identity: IDENTITY, tsMs: TS, nonce: NONCE });
+    const { headers: a } = await signLease({ method: "POST", url: URL_, body: BODY, identity: IDENTITY, tsMs: TS, nonce: NONCE });
+    const { headers: b } = await signLease({ method: "POST", url: URL_, body: BODY, identity: IDENTITY, tsMs: TS, nonce: NONCE });
     expect(a["x-signet-sig"]).toBe(b["x-signet-sig"]);
   });
 });

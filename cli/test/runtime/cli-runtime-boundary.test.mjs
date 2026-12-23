@@ -10,7 +10,7 @@ import { launchSession } from "../../lib/harness/launch.mjs";
 import { wranglerEnvironment } from "../../lib/harness/environment.mjs";
 import { LocalDevError, startLocalRouter } from "../../lib/dev/router.mjs";
 import { ENV_FILE_SETTINGS } from "../../lib/dev/wrangler-env-files.mjs";
-import { standInReceiptSigner } from "../fixtures/run-session.mjs";
+import { standInAuthority, standInReceiptSigner } from "../fixtures/run-session.mjs";
 import { sendNoSignals } from "../fixtures/stand-ins.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -63,6 +63,9 @@ test("launchSession starts the local router directly through pnpm", async (t) =>
     companions: [],
   };
   const artifacts = {
+    // The run's authority, whose key, epoch and fingerprint the shim holds the
+    // gateway's receipts to.
+    authority: standInAuthority(),
     identity: {
       certDerB64Url: "cert",
       ephemeralPrivSeedB64Url: "seed",

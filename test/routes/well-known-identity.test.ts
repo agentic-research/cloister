@@ -30,7 +30,7 @@ import {
   type VerifiedLease,
 } from "../../src/routes/lease-middleware.ts";
 import { needText } from "../../src/routes/lease-scope.ts";
-import { signLeaseHeaders, type EphemeralIdentity } from "../../src/harness-shim/lease-signer.ts";
+import { signLease, type EphemeralIdentity } from "../../src/harness-shim/lease-signer.ts";
 import { base64UrlEncode } from "../../src/wire/base64.ts";
 import { INTERLACE_RECEIPT_HEADER, sha256 } from "../../src/wire/receipts.ts";
 import {
@@ -794,7 +794,7 @@ describe("WellKnownIdentityBridgeRoute — a token answer carries its receipt (R
     const body = new TextEncoder().encode(form);
     const tsMs = Date.now();
     const nonce = crypto.getRandomValues(new Uint8Array(16));
-    const headers = await signLeaseHeaders({ method: "POST", url, body, identity: ADMIN, tsMs, nonce });
+    const { headers } = await signLease({ method: "POST", url, body, identity: ADMIN, tsMs, nonce });
     const head = new TextEncoder().encode(`POST\n${url}\n${tsMs}\n${base64UrlEncode(nonce)}\n`);
     const canonical = new Uint8Array(head.length + body.length);
     canonical.set(head, 0);

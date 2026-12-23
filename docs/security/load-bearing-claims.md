@@ -40,11 +40,15 @@ The property holds **in two halves with different load-bearing posture:**
 ### `interlace-spec 0.2.0` receipts (Phase 1 shipped)
 
 **Phase 1 shipped 2026-05-12** (bead `cloister-ae713f`, commit `a0d3fd3`).
-Full TypeScript implementation in **emit-but-don't-enforce mode** —
-the wire bytes are correct, peers receive receipts, but peers don't
-yet refuse responses lacking receipts. With neither notme's receipt
-signer (`NOTME_RECEIPTS`) answering nor `RECEIPT_SIGNING_KEY` set, the
-default, nothing is emitted; tests and dev set the key.
+Full TypeScript implementation. The gateway emits a receipt on each
+authenticated 2xx; of its peers, the harness shim refuses a 2xx answer
+on `/mcp` without a valid receipt (RECEIPTS.md §8.3; ADR-0040, amended
+2026-12-23), checked against the key, epoch and fingerprint it is
+given, and relays the vault proxy's answers, which carry none yet, as
+they arrive. With neither notme's receipt signer (`NOTME_RECEIPTS`)
+answering nor `RECEIPT_SIGNING_KEY` set, the default, nothing is
+emitted; tests and dev set the key, and a run's gateway signs through
+the run's authority.
 
 Commitment shape: `(nonce, request_hash, status, body_hash,
 headers_hash, timestamp_ms, actor_fp, epoch)`, with `origins_hash` when
@@ -61,6 +65,7 @@ Spec: [`interlace-spec/0.2.0-draft/RECEIPTS.md`](../../interlace-spec/0.2.0-draf
 (revised three times per math-friend review). Code:
 [`src/wire/receipts.ts`](../../src/wire/receipts.ts) (encode/decode/sign),
 [`src/routes/receipt-emitter.ts`](../../src/routes/receipt-emitter.ts) (emit on every authenticated 2xx),
+[`src/wire/receipt-verify.ts`](../../src/wire/receipt-verify.ts) (a peer's live check, which the harness shim runs on `/mcp`, [`src/harness-shim/index.ts`](../../src/harness-shim/index.ts)),
 [`src/routes/ca-bundle.ts`](../../src/routes/ca-bundle.ts) (archival surface).
 
 ### Tests defending §13.2
@@ -70,7 +75,9 @@ Spec: [`interlace-spec/0.2.0-draft/RECEIPTS.md`](../../interlace-spec/0.2.0-draf
   proves `BlobStore.digest == BeadStore.content_hash == peer_attestations.content_hash`
   (cross-DO content-addressed handoff per ADR-0012).
 - Receipt tests across `test/wire/`, `test/storage/`, `test/routes/`
-  and `test/spec/interlace-receipts.test.ts`.
+  and `test/spec/interlace-receipts.test.ts`; the harness shim's check
+  in `lint/test/harness-shim-receipts.test.mjs` and, before
+  `wrangler dev`, `cli/test/harness/receipt-wire.test.mjs`.
 - Lease counter chain pinned by
   [`test/storage/peer-lease-counters.test.ts`](../../test/storage/peer-lease-counters.test.ts);
   seen_nonces replay defense at
@@ -85,10 +92,13 @@ passes the same 27 conformance vectors as cloister's TypeScript runtime.
 
 ### Honest caveats
 
-- **The chain-completeness claim becomes load-bearing only at Phase 2
-  cutover** (operator flips `RECEIPT_SIGNING_KEY` env + peers
-  fail-closed on missing receipts). Phase 1 emits but doesn't enforce,
-  so selective-drop attacks remain undetectable in that phase.
+- **The chain-completeness claim is load-bearing only for answers a
+  peer refuses without a valid receipt** (Phase 2, RECEIPTS.md §8.3):
+  the gateway signs (`RECEIPT_SIGNING_KEY`, notme's signer or a run's
+  authority), and the peer fails closed. The harness shim does on
+  `/mcp` (ADR-0040, amended 2026-12-23). An answer no peer checks, the
+  vault proxy's among them, which carries no receipt yet, is in Phase 1,
+  where a selective drop goes undetected.
 - ADR-0021 per-bundle vault DO instances (Proposed not Implemented)
   means cross-bundle vault isolation is paper claim until ADR-0018's
   internal-bundle portion lands. Today only `cloister-router` reaches

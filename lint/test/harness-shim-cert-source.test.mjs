@@ -94,7 +94,7 @@ const { identity: IDENTITY } = await RUN.issue();
  * @returns {Promise<{status: number, body: string, failure: string}>}
  */
 async function request(source) {
-  const server = createShimServer({ port: 0, cloisterBaseUrl: "http://127.0.0.1:1", preserveAuth: false }, source);
+  const server = createShimServer({ port: 0, cloisterBaseUrl: "http://127.0.0.1:1", preserveAuth: false, receipts: null }, source);
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const { port } = server.address();
   const realError = console.error;
@@ -127,7 +127,7 @@ test("an async source is awaited, not handed to the signer as a Promise", async 
   };
   const { status, failure } = await request(source);
   // Signing SUCCEEDED and the request died dialling the unreachable upstream.
-  // Hand `signLeaseHeaders` a Promise instead and it dies at the key, which
+  // Hand `signLease` a Promise instead and it dies at the key, which
   // is what the last assertion excludes.
   assert.deepEqual(resolved, IDENTITY, "the async source must have been invoked");
   assert.equal(status, 502);

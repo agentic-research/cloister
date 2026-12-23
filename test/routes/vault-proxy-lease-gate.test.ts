@@ -24,7 +24,7 @@ import type { CredentialStore } from "../../src/routes/vault-proxy-credential-st
 import type { VaultProxyService } from "../../src/routes/vault-proxy.ts";
 import type { CABundle } from "../../src/storage/ca-bundle-cache.ts";
 import type { Env } from "../../src/types.ts";
-import { signLeaseHeaders, type EphemeralIdentity } from "../../src/harness-shim/lease-signer.ts";
+import { signLease, type EphemeralIdentity } from "../../src/harness-shim/lease-signer.ts";
 import {
   EPHEMERAL_PRIV_SEED_B64,
   EPHEMERAL_PUBKEY_B64,
@@ -142,7 +142,7 @@ beforeEach(async () => {
 describe("vault proxy — real lease gate (shim-signed)", () => {
   it("shim-signed request passes the live gate and the vaulted key is injected upstream", async () => {
     const body = new TextEncoder().encode(JSON.stringify({ model: "gpt-4o", messages: [{ role: "user", content: "hi" }] }));
-    const headers = await signLeaseHeaders({
+    const { headers } = await signLease({
       method: "POST", url: CLOISTER_URL, body,
       identity: IDENTITY, tsMs: HAPPY_NOW_MS, nonce: fixedNonce(1),
     });
@@ -162,7 +162,7 @@ describe("vault proxy — real lease gate (shim-signed)", () => {
 
   it("tampered signature is rejected 401 (gate is real)", async () => {
     const body = new TextEncoder().encode(JSON.stringify({ model: "gpt-4o", messages: [] }));
-    const headers = await signLeaseHeaders({
+    const { headers } = await signLease({
       method: "POST", url: CLOISTER_URL, body,
       identity: IDENTITY, tsMs: HAPPY_NOW_MS, nonce: fixedNonce(2),
     });
@@ -184,7 +184,7 @@ describe("vault proxy — real lease gate (shim-signed)", () => {
 
   it("a lease for another service is refused 401, and the upstream is not called", async () => {
     const body = new TextEncoder().encode(JSON.stringify({ model: "gpt-4o", messages: [] }));
-    const headers = await signLeaseHeaders({
+    const { headers } = await signLease({
       method: "POST", url: CLOISTER_URL, body,
       identity: await identityFor("vault:proxy:anthropic"), tsMs: HAPPY_NOW_MS, nonce: fixedNonce(3),
     });

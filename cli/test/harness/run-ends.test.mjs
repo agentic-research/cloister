@@ -474,7 +474,7 @@ test("the shim is started with an IPC channel, and each certificate it asks for 
 });
 
 for (const [mode, preserved] of [["audit", { HARNESS_SHIM_PRESERVE_AUTH: "1" }], ["custody", {}]]) {
-  test(`in ${mode} mode the shim is given the run's settings and none of the operator's: its certificates are the run's`, async (t) => {
+  test(`in ${mode} mode the shim is given the run's settings and none of the operator's: its certificates are the run's, and so is the key it checks receipts against`, async (t) => {
     const { plan, artifacts, deps, started } = confinedSession(t);
     plan.auth = { mode };
     const session = await launchSession(plan, artifacts, {
@@ -488,14 +488,21 @@ for (const [mode, preserved] of [["audit", { HARNESS_SHIM_PRESERVE_AUTH: "1" }],
         HARNESS_SHIM_PRESERVE_AUTH: "1",
         HARNESS_SHIM_PORT: "1",
         CLOISTER_BASE_URL: "https://elsewhere.example",
+        HARNESS_SHIM_RECEIPT_KEY: "operator-key-not-a-key",
+        HARNESS_SHIM_RECEIPT_EPOCH: "7",
+        HARNESS_SHIM_RECEIPT_ACTOR_FP: "ab".repeat(32),
       },
     });
     const { options } = started.find(isShim);
     // Its settings, which are all it reads: no variable of the operator's,
     // not even one every process keeps.
+    // The receipts of the gateway's answers are signed by the run's authority.
     assert.deepEqual(options.env, {
       HARNESS_SHIM_PORT: "8799",
       CLOISTER_BASE_URL: "http://127.0.0.1:8787",
+      HARNESS_SHIM_RECEIPT_KEY: "master",
+      HARNESS_SHIM_RECEIPT_EPOCH: "1",
+      HARNESS_SHIM_RECEIPT_ACTOR_FP: "09".repeat(32),
       ...preserved,
     });
     harnessOf(plan, started).end(0);

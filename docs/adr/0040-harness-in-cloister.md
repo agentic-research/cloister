@@ -11,9 +11,10 @@
 
 Amended 2026-12-22, below: a run authenticates only in a mode its target
 declares, and a target declares at least one. Amended 2026-12-23, below,
-three times: the shim's certificates come from the run that started it, or
+four times: the shim's certificates come from the run that started it, or
 from a program it runs; the shim forwards a request to the gateway's MCP edge
-and vault proxy alone; and it follows no redirect.
+and vault proxy alone; it follows no redirect; and it relays a 2xx answer on
+the MCP edge once the answer's receipt verifies.
 
 ## Context
 
@@ -332,3 +333,67 @@ status (301, 302, 303, 307, 308), a `POST` with a body and a `GET`, in audit
 mode: the client receives the status, the `Location` and the body the gateway
 wrote, the gateway receives each request once with the harness's credential,
 and the address the `Location` names receives nothing.
+
+## Amendment 2026-12-23 — the shim holds each answer on `/mcp` to its receipt (`cloister-ca2582`)
+
+The gateway signs each 2xx answer it gives a request admitted by a lease with
+a receipt, which commits to the request the lease signed and to the answer as
+the gateway wrote it (RECEIPTS.md §2.1, §2.6; ADR-0007, amended 2026-12-23).
+The shim relayed each answer as it arrived. It is the gateway's peer for the
+harness behind it: it signs the harness's requests with its certificate, so
+each receipt commits to a request the shim made, and RECEIPTS.md §8.3 has a
+peer treat a 2xx without a valid receipt as failed.
+
+### Decision
+
+**On `/mcp` the shim relays a 2xx answer once its receipt verifies**
+(`receiptRefusal`, `src/harness-shim/index.ts`), as a peer verifies one
+(RECEIPTS.md §2.2.1; `verifyReceiptPLive`, `src/wire/receipt-verify.ts`):
+
+- It is given the key the gateway signs its receipts with, the epoch it signs
+  at and the fingerprint its receipts name: `HARNESS_SHIM_RECEIPT_KEY`, the
+  base64 of the 32-byte Ed25519 public key, read as the gateway reads its
+  root's public key (`rootPublicKeyBytes`); `HARNESS_SHIM_RECEIPT_EPOCH`,
+  read as the gateway reads `RECEIPT_EPOCH`, 1 when unset; and
+  `HARNESS_SHIM_RECEIPT_ACTOR_FP`, read as it reads `RECEIPT_ACTOR_FP`, the
+  SHA-256 of the key when unset. A shim given an epoch or a fingerprint with
+  no key, or a setting written any other way, refuses to start, naming the
+  setting and not its value.
+- It verifies the receipt against the canonical bytes its lease signed, which
+  the signer now returns with the headers (`signLease`,
+  `src/harness-shim/lease-signer.ts`), and over the status, headers and body as
+  they arrived, against its clock as the answer arrived. It asks for the answer
+  in the identity coding, whatever the harness asked for, since the receipt
+  commits to the answer as the gateway wrote it (§2.2.1, amended 2026-12-23),
+  and reads the answer whole before it relays a byte.
+- A 2xx that carries no receipt, or whose receipt fails, is answered 502
+  (`shim_receipt_refused`, with the verifier's reason), as if the gateway had
+  answered 5xx (§2.2.1), and the shim says why on stderr. No byte of the
+  answer is relayed. A 3xx, 4xx or 5xx owes no receipt (§2.6), and is relayed
+  as it is. A verified answer is relayed with its receipt.
+- A shim given no key answers `/mcp` itself, 503 (`shim_receipt_key_unset`,
+  naming the setting), before it asks for a certificate. It still serves the
+  vault proxy, whose answers carry no receipt yet (§2.6), and streams them back
+  unchecked.
+- A run gives its shim its authority's key, epoch and fingerprint
+  (`shimEnvironment`, `cli/lib/harness/launch.mjs`): the authority signs the
+  receipts of the run's gateway (ADR-0042, amended 2026-12-23).
+
+The gateway's emitter, which a test of the shim runs under Node, now makes a
+signed 204 or 205 with a null body, as the Fetch standard makes a Response of a
+null body status; workerd admitted the empty body it made before, and Node's
+constructor refuses it.
+
+### Tests
+
+`lint/test/harness-shim-receipts.test.mjs`, before a stand-in gateway that
+signs with the gateway's emitter (`lint/test/fixtures/receipting-gateway.mjs`):
+a 2xx whose receipt verifies, a 204 and a 205, relayed; a 2xx with no
+receipt, one another key signed, one naming another fingerprint, one of an
+epoch the shim is not given, one whose body, header or status changed after it
+was signed, one compressed after it was signed, and another request's receipt,
+each refused with no byte relayed; a 404 and a 500 relayed; the identity coding
+asked for; a pinned epoch and fingerprint honoured; a shim with no key; and
+each setting's reading and refusals. `cli/test/harness/receipt-wire.test.mjs`
+puts the shim before `wrangler dev`, with a client that accepts gzip.
+`cli/test/harness/run-ends.test.mjs` holds the settings a run gives its shim.

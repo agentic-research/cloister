@@ -10,9 +10,12 @@
 // It forwards a request to those two surfaces alone (`forwarded`), and answers
 // any other itself, so the certificate it signs with reaches no other route,
 // and it follows no redirect, relaying a 3xx as the gateway wrote it
-// (ADR-0040, amended 2026-12-23). The harness holds a localhost URL only — not
-// the LLM key (vaulted in cloister) and not the signing key (held here). Per
-// cloister-caab2d / ADR-0040.
+// (ADR-0040, amended 2026-12-23). On `/mcp` it relays a 2xx answer only once
+// its receipt verifies against the key the gateway signs its receipts with,
+// which the shim is given, as a peer of the gateway does (RECEIPTS.md §2.2.1,
+// §2.6). The harness holds a localhost URL only — not the LLM key (vaulted in
+// cloister) and not the signing key (held here). Per cloister-caab2d /
+// ADR-0040.
 //
 //   Codex:        OPENAI_BASE_URL=http://127.0.0.1:8799/vault/proxy/openai
 //   Claude Code:  ANTHROPIC_BASE_URL=http://127.0.0.1:8799/vault/proxy/anthropic
@@ -29,10 +32,15 @@
 // sign-only-helper hardening (never hold the raw key) is the documented next
 // step.
 
+import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { isAbsolute } from "node:path";
 import { Readable } from "node:stream";
-import { tcpPortValue } from "../wire/decimal.ts";
+import { base64UrlDecode } from "../wire/base64.ts";
+import { canonicalDecimalValue, tcpPortValue } from "../wire/decimal.ts";
+import { hexDecode } from "../wire/hex.ts";
+import { verifyReceiptPLive } from "../wire/receipt-verify.ts";
+import { INTERLACE_RECEIPT_HEADER } from "../wire/receipts.ts";
 import { MCP_PATH, VAULT_PROXY_PREFIX } from "../manifest/route-paths.ts";
 import {
   channelAsk,
@@ -41,7 +49,7 @@ import {
   type CertSource,
   type RunChannel,
 } from "./certificate-source.ts";
-import { signLeaseHeaders, type EphemeralIdentity } from "./lease-signer.ts";
+import { signLease, type EphemeralIdentity } from "./lease-signer.ts";
 import { SHIM_SETTINGS } from "./settings.ts";
 
 interface ShimConfig {
@@ -60,6 +68,26 @@ interface ShimConfig {
    * cloister injects the vaulted key instead.
    */
   preserveAuth: boolean;
+  /**
+   * What the receipt of each 2xx answer on `/mcp` is held to, or null when
+   * no key is named, and the shim forwards no request to `/mcp`.
+   */
+  receipts: ReceiptPin | null;
+}
+
+/**
+ * What the shim holds the receipt of each 2xx answer on `/mcp` to (RECEIPTS.md
+ * §2.2.1, steps 6 to 9): the actor fingerprint each receipt names, and the
+ * public key that signs the gateway's receipts at one epoch. A receipt signed
+ * at another epoch is refused (step 7) until the shim is given that epoch and
+ * its key.
+ */
+export interface ReceiptPin {
+  /** The Ed25519 public key that signs at `epoch`, 32 bytes. */
+  key: Uint8Array;
+  epoch: number;
+  /** The fingerprint each receipt names, 32 bytes. */
+  actorFp: Uint8Array;
 }
 
 export type { CertSource, RunChannel };
@@ -124,13 +152,17 @@ const STRIP_ALWAYS = new Set(["host", "connection", "content-length"]);
 
 /**
  * Handle one inbound harness request on a surface: sign over the URL it goes
- * to (what the gateway verifies), forward, stream the response back untouched
- * (SSE fidelity).
+ * to (what the gateway verifies), and forward it. `pin` is what the answer's
+ * receipt is held to, on `/mcp`: there the answer is read whole, and relayed
+ * once a 2xx answer's receipt verifies. On the vault proxy, which signs no
+ * receipt yet (RECEIPTS.md §2.6), `pin` is null, and the answer is streamed
+ * back untouched (SSE fidelity).
  */
 async function handleRequest(
   cfg: ShimConfig,
   identity: EphemeralIdentity,
   target: Forwarded,
+  pin: ReceiptPin | null,
   req: IncomingMessage,
   res: ServerResponse,
 ): Promise<void> {
@@ -143,7 +175,7 @@ async function handleRequest(
     ? new Uint8Array(0)
     : await readBody(req);
 
-  const signet = await signLeaseHeaders({ method, url: cloisterUrl, body, identity });
+  const { headers: signet, canonical } = await signLease({ method, url: cloisterUrl, body, identity });
 
   const outHeaders = new Headers();
   for (const [k, v] of Object.entries(req.headers)) {
@@ -162,6 +194,10 @@ async function handleRequest(
   }
   // Lease headers set LAST so `Authorization: Signet` wins on this hop.
   for (const [k, v] of Object.entries(signet)) outHeaders.set(k, v);
+  // A receipt commits to the answer as the gateway writes it, so the answer
+  // whose receipt is checked is asked for in no other coding, whatever the
+  // harness asked for (RECEIPTS.md §2.2.1, amended 2026-12-23).
+  if (pin !== null) outHeaders.set("accept-encoding", "identity");
 
   // A 3xx is the gateway's answer, which the harness's client may follow
   // itself, as it would with no shim. A redirect followed here would send the
@@ -175,20 +211,77 @@ async function handleRequest(
     body: body.length === 0 ? undefined : body,
     redirect: "manual",
   });
+  // The shim's clock as the answer arrives, which a receipt's time is held to
+  // (RECEIPTS.md §2.2.1, step 12).
+  const arrivedMs = Date.now();
 
-  res.statusCode = upstream.status;
-  upstream.headers.forEach((value, key) => {
-    // fetch decodes the body, so a stale content-encoding/length would lie.
-    if (key === "content-encoding" || key === "content-length") return;
-    res.setHeader(key, value);
-  });
+  if (pin !== null) {
+    const answer = new Uint8Array(await upstream.arrayBuffer());
+    if (upstream.status >= 200 && upstream.status <= 299) {
+      const refusal = await receiptRefusal(pin, canonical, upstream, answer, arrivedMs);
+      if (refusal !== null) {
+        // As if the gateway had answered 5xx (§2.2.1): no byte of it is relayed.
+        shimAnswer(res, 502, { error: "shim_receipt_refused", reason: refusal });
+        // eslint-disable-next-line no-console -- operator-facing diagnostic
+        console.error(`harness-shim: the gateway's ${upstream.status} answer on ${MCP_PATH} is refused: ${refusal}`);
+        return;
+      }
+    }
+    // A 3xx, 4xx or 5xx answer owes no receipt (§2.6), and is relayed as it is.
+    relayHead(res, upstream);
+    res.end(answer);
+    return;
+  }
 
+  relayHead(res, upstream);
   if (upstream.body) {
     // Stream, do not buffer — preserves token-by-token SSE latency.
     Readable.fromWeb(upstream.body as Parameters<typeof Readable.fromWeb>[0]).pipe(res);
   } else {
     res.end();
   }
+}
+
+/** Write the gateway's status and headers to the harness. */
+function relayHead(res: ServerResponse, upstream: Response): void {
+  res.statusCode = upstream.status;
+  upstream.headers.forEach((value, key) => {
+    // fetch decodes the body, so a stale content-encoding/length would lie.
+    if (key === "content-encoding" || key === "content-length") return;
+    res.setHeader(key, value);
+  });
+}
+
+/**
+ * Why the receipt of `upstream`, the gateway's 2xx answer on `/mcp`, is
+ * refused, or null when it verifies, as a peer verifies one (RECEIPTS.md
+ * §2.2.1, `verifyReceiptPLive`): against the request whose canonical bytes
+ * are `requestCanon`, which the lease signed, and over the status and headers
+ * as they arrived and `body`, the bytes of the answer, which the shim asked
+ * for in the identity coding. An answer that carries no receipt is refused
+ * (§2.6). `arrivedMs` is the shim's clock as the answer arrived (step 12).
+ */
+async function receiptRefusal(
+  pin: ReceiptPin,
+  requestCanon: Uint8Array,
+  upstream: Response,
+  body: Uint8Array,
+  arrivedMs: number,
+): Promise<string | null> {
+  const headerValue = upstream.headers.get(INTERLACE_RECEIPT_HEADER);
+  if (headerValue === null) return "the answer carries no receipt";
+  const verified = await verifyReceiptPLive({
+    headerValue,
+    expectedActorFp: pin.actorFp,
+    currentEpoch: pin.epoch,
+    resolvePubkey: (epoch) => (epoch === pin.epoch ? pin.key : null),
+    requestCanon,
+    responseBody: body,
+    responseHeaders: upstream.headers,
+    responseStatus: upstream.status,
+    nowMs: arrivedMs,
+  });
+  return verified.ok ? null : verified.reason;
 }
 
 function readBody(req: IncomingMessage): Promise<Uint8Array<ArrayBuffer>> {
@@ -214,12 +307,20 @@ export function createShimServer(cfg: ShimConfig, source: CertSource) {
       shimAnswer(res, 404, { error: "shim_not_a_surface", surfaces: [MCP_PATH, VAULT_PROXY_PREFIX] });
       return;
     }
+    // An answer on `/mcp` is relayed once its receipt verifies, so a request
+    // there needs the key it is checked against, and with none it is answered
+    // here, before a certificate is asked for (RECEIPTS.md §2.6).
+    const pin = target.surface === "mcp" ? cfg.receipts : null;
+    if (target.surface === "mcp" && pin === null) {
+      shimAnswer(res, 503, { error: "shim_receipt_key_unset", setting: SHIM_SETTINGS.receiptKey });
+      return;
+    }
     // `source()` is now INSIDE the promise chain. It used to be evaluated as an
     // argument, so a source that threw synchronously escaped this `.catch` and
     // took down the request with no 502 and no diagnostic. Every source asks
     // for its certificates when a request needs one (./certificate-source.ts),
     // so any call may fail.
-    (async () => handleRequest(cfg, await source(), target, req, res))().catch((err) => {
+    (async () => handleRequest(cfg, await source(), target, pin, req, res))().catch((err) => {
       // Shim-side failure (cert mint, signing, config, upstream dial): 502,
       // never leak internals to the harness.
       shimAnswer(res, 502, { error: "shim_failure" });
@@ -277,11 +378,65 @@ function gatewayOrigin(getEnv: (k: string) => string | undefined): string {
   return url.origin;
 }
 
+/**
+ * What the shim holds each answer on `/mcp` to, as the receipt settings name
+ * it, or null when `HARNESS_SHIM_RECEIPT_KEY` is unset or empty: such a shim
+ * forwards no request to `/mcp`, whose answers it could not check
+ * (RECEIPTS.md §2.6). The key is read as the gateway reads its root key
+ * (`rootPublicKeyBytes`, src/storage/bundle-canonical.ts): base64 or base64url,
+ * padded or not, of 32 bytes. The epoch and the fingerprint are read as the
+ * gateway reads the ones it signs with, with their defaults (`RECEIPT_EPOCH`,
+ * `RECEIPT_ACTOR_FP`, src/routes/receipt-emitter.ts): decimal digits, 1 when
+ * unset; 64 hex digits in either case, SHA-256 of the key when unset. A value
+ * written any other way, or an epoch or a fingerprint set with no key, stops
+ * the shim, by the setting's name.
+ */
+export function receiptPin(getEnv: (k: string) => string | undefined): ReceiptPin | null {
+  const { receiptKey, receiptEpoch, receiptActorFp } = SHIM_SETTINGS;
+  const keyText = getEnv(receiptKey) ?? "";
+  const epochText = getEnv(receiptEpoch) ?? "";
+  const actorFpText = getEnv(receiptActorFp) ?? "";
+  if (keyText === "") {
+    const without = epochText !== "" ? receiptEpoch : actorFpText !== "" ? receiptActorFp : null;
+    if (without !== null) {
+      throw new Error(`harness-shim: ${without} is set, and ${receiptKey}, the key it goes with, is not`);
+    }
+    return null;
+  }
+  let key: Uint8Array;
+  try {
+    key = base64UrlDecode(keyText);
+  } catch {
+    // The decoder's error is atob's, which says no more than this.
+    throw new Error(`harness-shim: ${receiptKey} is not base64`);
+  }
+  if (key.length !== 32) {
+    throw new Error(`harness-shim: ${receiptKey} is ${key.length} bytes, and an Ed25519 public key is 32`);
+  }
+  const epoch = epochText === "" ? 1 : canonicalDecimalValue(epochText);
+  if (epoch === null) {
+    throw new Error(`harness-shim: ${receiptEpoch} is not a whole number written in decimal digits`);
+  }
+  if (actorFpText === "") return { key, epoch, actorFp: new Uint8Array(createHash("sha256").update(key).digest()) };
+  if (actorFpText.length !== 64) {
+    throw new Error(
+      `harness-shim: ${receiptActorFp} is ${actorFpText.length} characters long, where a fingerprint is 64 hex digits`,
+    );
+  }
+  try {
+    return { key, epoch, actorFp: hexDecode(actorFpText) };
+  } catch {
+    // The decoder's error says which, and holds none of the text.
+    throw new Error(`harness-shim: ${receiptActorFp} is not 64 hex digits`);
+  }
+}
+
 function loadConfig(getEnv: (k: string) => string | undefined): ShimConfig {
   const port = listenPort(getEnv);
   const cloisterBaseUrl = gatewayOrigin(getEnv);
   const preserveAuth = (getEnv(SHIM_SETTINGS.preserveAuth) ?? "") !== "";
-  return { port, cloisterBaseUrl, preserveAuth };
+  const receipts = receiptPin(getEnv);
+  return { port, cloisterBaseUrl, preserveAuth, receipts };
 }
 
 /**

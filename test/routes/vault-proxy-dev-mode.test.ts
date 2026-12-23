@@ -36,7 +36,7 @@ import {
 import { hexEncode } from "../../src/wire/hex.ts";
 import type { Env } from "../../src/types.ts";
 import { answer, refusal } from "../helpers/vault-outcome.ts";
-import { signLeaseHeaders, type EphemeralIdentity } from "../../src/harness-shim/lease-signer.ts";
+import { signLease, type EphemeralIdentity } from "../../src/harness-shim/lease-signer.ts";
 import { GOLDEN_POLICY } from "../helpers/signed-request.ts";
 
 /** A run's authority, and the identity of a certificate it issued: made once, before the tests. */
@@ -121,7 +121,7 @@ beforeEach(async () => {
 describe("vault proxy — CLOISTER_MODE=dev (ADR-0042)", () => {
   it("dev-signed request passes the REAL gate via the static dev bundle (no notme); key injected", async () => {
     const body = new TextEncoder().encode(JSON.stringify({ model: "claude-sonnet-5", messages: [] }));
-    const headers = await signLeaseHeaders({ method: "POST", url: CLOISTER_URL, body, identity: run.identity });
+    const { headers } = await signLease({ method: "POST", url: CLOISTER_URL, body, identity: run.identity });
 
     const req = new Request(CLOISTER_URL, { method: "POST", headers: new Headers(Object.entries(headers)), body });
     const res = await (await custodyRoute("dev-mode-custody")).handle(req, devEnv());
@@ -134,7 +134,7 @@ describe("vault proxy — CLOISTER_MODE=dev (ADR-0042)", () => {
 
   it("dev mode OFF → same request fails closed (ADR-0053 rule 5: 503, safe-closed, no notme, no anchor)", async () => {
     const body = new TextEncoder().encode(JSON.stringify({ model: "claude-sonnet-5", messages: [] }));
-    const headers = await signLeaseHeaders({ method: "POST", url: CLOISTER_URL, body, identity: run.identity });
+    const { headers } = await signLease({ method: "POST", url: CLOISTER_URL, body, identity: run.identity });
 
     const vault = watchedVault();
     const route = new VaultProxyRoute({
@@ -181,7 +181,7 @@ describe("vault proxy — the body's bytes", () => {
     [, overrides, routed]: (typeof PATHS)[number],
     body: () => BodyInit,
   ): Promise<{ request: Request; status: number; receivedHex: string; receipts: ProxyCallReceipt[] }> {
-    const headers = await signLeaseHeaders({ method: "POST", url: CLOISTER_URL, body: BYTES, identity: run.identity });
+    const { headers } = await signLease({ method: "POST", url: CLOISTER_URL, body: BYTES, identity: run.identity });
     const receipts: ProxyCallReceipt[] = [];
     const route = await routed({ emit: (r) => { receipts.push(r); } });
     const request = new Request(CLOISTER_URL, {
@@ -245,7 +245,7 @@ describe("dev-mode seams are pure + gated (ADR-0042)", () => {
 describe("vault proxy — audit passthrough (ADR-0040 amendment)", () => {
   it("forwards the harness's own auth + anthropic-beta, injects nothing, needs no credential, hides the lease", async () => {
     const body = new TextEncoder().encode(JSON.stringify({ model: "claude-sonnet-5", messages: [] }));
-    const headers = await signLeaseHeaders({ method: "POST", url: CLOISTER_URL, body, identity: run.identity });
+    const { headers } = await signLease({ method: "POST", url: CLOISTER_URL, body, identity: run.identity });
     const HARNESS_OAUTH = "Bearer max-oauth-token-xyz";
 
     let seen: Record<string, string | null> = {};
@@ -298,7 +298,7 @@ describe("vault proxy — audit passthrough (ADR-0040 amendment)", () => {
     for (const [sent, expected] of cases) {
       const url = `https://cloister.test/vault/proxy/anthropic${sent}`;
       const body = new TextEncoder().encode(JSON.stringify({ model: "claude-sonnet-5", messages: [] }));
-      const headers = await signLeaseHeaders({ method: "POST", url, body, identity: run.identity });
+      const { headers } = await signLease({ method: "POST", url, body, identity: run.identity });
 
       const requested: string[] = [];
       const upstream: UpstreamFetcher = {
@@ -343,7 +343,7 @@ describe("vault proxy — audit passthrough (ADR-0040 amendment)", () => {
       // The URL the server observes is the one a URL parser writes, and it is
       // what the lease signs.
       const observed = new Request(url).url;
-      const headers = await signLeaseHeaders({ method: "GET", url: observed, body: new Uint8Array(0), identity: run.identity });
+      const { headers } = await signLease({ method: "GET", url: observed, body: new Uint8Array(0), identity: run.identity });
 
       const requested: string[] = [];
       const upstream: UpstreamFetcher = {

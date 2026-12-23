@@ -4,7 +4,7 @@
 //
 // Given an ephemeral identity (cert + Ed25519 keypair) and the request a
 // harness wants to make, produce the four Signet headers cloister's lease
-// gate (`src/routes/lease-middleware.ts`) verifies:
+// gate (`src/routes/lease-middleware.ts`) verifies, and the bytes they sign:
 //
 //   Authorization:  Signet <base64url-cert-DER>
 //   X-Signet-Sig:   <base64url Ed25519 sig over canonical bytes>
@@ -56,7 +56,18 @@ export interface SignetHeaders {
 }
 
 /**
- * Build the four Signet headers for one request.
+ * A request's lease: its four Signet headers, and the request's canonical
+ * bytes, which the signature is over. A receipt of the answer commits to the
+ * same bytes (RECEIPTS.md §2.1, `request_hash`), so the shim checks one
+ * against them (./index.ts).
+ */
+export interface SignedLease {
+  headers: SignetHeaders;
+  canonical: Uint8Array;
+}
+
+/**
+ * Sign one request: its four Signet headers, and the bytes they sign.
  *
  * `url` MUST be the URL the *server* will observe (i.e. the cloister URL the
  * shim forwards to), because the signature binds it — signing the localhost
@@ -70,14 +81,14 @@ export interface SignetHeaders {
  * `tsMs` / `nonce` are injectable for deterministic tests; production omits
  * both (wall clock + a fresh 16-byte random nonce).
  */
-export async function signLeaseHeaders(args: {
+export async function signLease(args: {
   method: string;
   url: string;
   body: Uint8Array;
   identity: EphemeralIdentity;
   tsMs?: number;
   nonce?: Uint8Array;
-}): Promise<SignetHeaders> {
+}): Promise<SignedLease> {
   const tsText = String(args.tsMs ?? Date.now());
   const nonce = args.nonce ?? randomNonce();
   const canonical = canonicalRequestBytes(args.method, args.url, tsText, nonce, args.body);
@@ -88,10 +99,13 @@ export async function signLeaseHeaders(args: {
   );
 
   return {
-    authorization:    `Signet ${args.identity.certB64}`,
-    "x-signet-sig":   base64UrlEncode(sig),
-    "x-signet-ts":    tsText,
-    "x-signet-nonce": base64UrlEncode(nonce),
+    headers: {
+      authorization:    `Signet ${args.identity.certB64}`,
+      "x-signet-sig":   base64UrlEncode(sig),
+      "x-signet-ts":    tsText,
+      "x-signet-nonce": base64UrlEncode(nonce),
+    },
+    canonical,
   };
 }
 

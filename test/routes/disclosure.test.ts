@@ -536,7 +536,7 @@ describe("DisclosureRoute — auth gate", () => {
 // so the fixture's admin certificate, whose scope is `*`, verifies with no
 // notme. The receipt's key is made when the test runs.
 
-import { signLeaseHeaders, type EphemeralIdentity } from "../../src/harness-shim/lease-signer.ts";
+import { signLease, type EphemeralIdentity } from "../../src/harness-shim/lease-signer.ts";
 import {
   CERT_ADMIN_B64,
   EPHEMERAL_PRIV_SEED_B64,
@@ -569,7 +569,7 @@ describe("DisclosureRoute — receipts (RECEIPTS.md §2.6)", () => {
     const url = `http://x${path}`;
     const tsMs = Date.now();
     const nonce = crypto.getRandomValues(new Uint8Array(16));
-    const headers = await signLeaseHeaders({ method: "GET", url, body: new Uint8Array(0), identity: ADMIN, tsMs, nonce });
+    const { headers } = await signLease({ method: "GET", url, body: new Uint8Array(0), identity: ADMIN, tsMs, nonce });
     const canonical = new TextEncoder().encode(`GET\n${url}\n${tsMs}\n${base64UrlEncode(nonce)}\n`);
     return { request: new Request(url, { method: "GET", headers: new Headers(Object.entries(headers)) }), canonical, nonce };
   }

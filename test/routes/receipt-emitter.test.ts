@@ -124,6 +124,17 @@ describe("attachReceipt — per-request receipt emission", () => {
       expect(commitment.status).toBe(204);
       expect(commitment.headersHash).toEqual(await hashOf({ "access-control-expose-headers": INTERLACE_RECEIPT_HEADER }));
     });
+
+    it("gives a 204 and a 205 a null body, as the Fetch standard makes a Response of a null body status, and signs the empty body", async () => {
+      for (const status of [204, 205]) {
+        const wrapped = await attachReceipt(new Response(null, { status }), await makeContext());
+        expect(wrapped.status).toBe(status);
+        expect(wrapped.body).toBeNull();
+        // A 205 is sent with a length of 0 (RFC 9110 §15.3.6), a 204 with none.
+        expect(wrapped.headers.get("content-length")).toBe(status === 204 ? null : "0");
+        expect((await commitmentOf(wrapped)).bodyHash).toEqual(await sha256(new Uint8Array(0)));
+      }
+    });
   });
 
   it("appends INTERLACE_RECEIPT_HEADER to Access-Control-Expose-Headers", async () => {

@@ -11,7 +11,7 @@ import { OciRegistryRoute } from "../../src/routes/oci-registry.ts";
 import { type Digest } from "../../src/storage/types.ts";
 import { blobStoreStub } from "../../src/blob-store.ts";
 import { trustStoreStub } from "../../src/trust-store.ts";
-import { signLeaseHeaders, type EphemeralIdentity } from "../../src/harness-shim/lease-signer.ts";
+import { signLease, type EphemeralIdentity } from "../../src/harness-shim/lease-signer.ts";
 import {
   CERT_ADMIN_B64,
   EPHEMERAL_PRIV_SEED_B64,
@@ -564,7 +564,7 @@ describe("OciRegistryRoute — a lease-gated write signs the blob's bytes", () =
   async function push(sent: Uint8Array): Promise<{ res: Response; digest: string }> {
     const digest = await sha256Hex(BLOB);
     const url = `http://x/v2/notme/blobs/uploads/?digest=sha256:${digest}`;
-    const headers = await signLeaseHeaders({ method: "POST", url, body: BLOB, identity: ADMIN });
+    const { headers } = await signLease({ method: "POST", url, body: BLOB, identity: ADMIN });
     const res = await route.handle(
       new Request(url, { method: "POST", headers: new Headers(Object.entries(headers)), body: sent }),
       devEnv(),
@@ -981,7 +981,7 @@ describe("OciRegistryRoute — a lease-gated write's answer carries its receipt"
     const url = `http://x${path}`;
     const tsMs = Date.now();
     const nonce = crypto.getRandomValues(new Uint8Array(16));
-    const headers = await signLeaseHeaders({ method, url, body, identity: ADMIN, tsMs, nonce });
+    const { headers } = await signLease({ method, url, body, identity: ADMIN, tsMs, nonce });
     const head = new TextEncoder().encode(`${method}\n${url}\n${tsMs}\n${base64UrlEncode(nonce)}\n`);
     const canonical = new Uint8Array(head.byteLength + body.byteLength);
     canonical.set(head, 0);

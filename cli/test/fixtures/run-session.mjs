@@ -40,6 +40,7 @@ export function standInAuthority() {
     masterPubB64Std: "master",
     peerFp: "fp",
     epoch: 1,
+    actorFp: new Uint8Array(32).fill(9),
     lifetimeSeconds: 300,
     issued: 0,
     async issue() {

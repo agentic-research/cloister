@@ -440,11 +440,21 @@ export async function attachReceipt(
   const newHeaders = outgoingHeaders;
   newHeaders.set(INTERLACE_RECEIPT_HEADER, headerValue);
 
-  return new Response(bodyBuf, {
+  return new Response(nullBodyStatus(response.status) ? null : bodyBuf, {
     status: response.status,
     statusText: response.statusText,
     headers: newHeaders,
   });
+}
+
+/**
+ * Whether `status` is one the Fetch standard gives no body, a "null body
+ * status" (101, 103, 204, 205 and 304): a Response of one is made with a null
+ * body, and the standard's constructor refuses any other, an empty one too, as
+ * Node's does. A 204 or a 205 owes a receipt, which commits to the empty body.
+ */
+function nullBodyStatus(status: number): boolean {
+  return status === 101 || status === 103 || status === 204 || status === 205 || status === 304;
 }
 
 /**

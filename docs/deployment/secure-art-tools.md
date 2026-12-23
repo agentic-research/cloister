@@ -49,7 +49,10 @@ then inspect the unified tool list. Each call carries a lease, so these go
 through the harness shim at `127.0.0.1:8799`, which signs each request it
 forwards with a certificate under the gateway's trust root, printed by the
 program `HARNESS_SHIM_CERTIFICATE_COMMAND` names
-([src/harness-shim](../../src/harness-shim/README.md#run-it)):
+([src/harness-shim](../../src/harness-shim/README.md#run-it)), and relays a 2xx
+answer once its receipt verifies against the gateway's receipt key, which it
+is given as `HARNESS_SHIM_RECEIPT_KEY`
+([what it checks](../../src/harness-shim/README.md#what-it-checks)):
 
 ```sh
 curl -s -X POST http://127.0.0.1:8799/mcp \
