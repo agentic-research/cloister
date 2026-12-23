@@ -12,6 +12,9 @@
  *   - Upstream failure leaves Asserted catalog as fallback, and is recorded
  *     with why; so is a roots notification or a reverse-RPC answer the
  *     upstream was not given; a body the proxy does not read is let go of
+ *   - An answer is read by its media type, as Streamable HTTP writes it: one
+ *     JSON-RPC response, or an event stream read as HTML reads one, to the
+ *     request's id; any other is refused by name
  *   - Runtime validation rejects dynamicTools + empty handlesPrefix
  */
 import { afterEach, describe, expect, it, vi, type MockInstance } from "vitest";
@@ -19,7 +22,7 @@ import { McpProxyToolBackend } from "../../src/manifest/backends/mcp-proxy.ts";
 import { instantiate } from "../../src/manifest/runtime.ts";
 import type { Env } from "../../src/types.ts";
 import type { Gateway, HttpForwardBackend } from "../../src/manifest/types.ts";
-import { clientMessageDefinition, definitionRefusal } from "../../src/backends.ts";
+import { clientMessageDefinition, definitionRefusal, upstreamRpcRefusal } from "../../src/backends.ts";
 import mcpSchema from "../../src/generated/mcp/protocol.2026-07-28.json";
 
 // ── Helpers ────────────────────────────────────────────────────────────────
@@ -354,7 +357,7 @@ describe("McpProxyToolBackend — requiresSession", () => {
 
       if (method === "initialize") {
         initializeCount++;
-        return sessionResponseWithId(initializeCount === 1 ? SID_OLD : SID_NEW, {});
+        return sessionResponseWithId(initializeCount === 1 ? SID_OLD : SID_NEW, { protocolVersion: "2024-11-05", capabilities: {} });
       }
       if (method === "tools/call") {
         toolsCallCount++;
@@ -1173,5 +1176,178 @@ describe("McpProxyToolBackend — upstream cache metadata", () => {
     const b = new McpProxyToolBackend(spec, "mache_", fetcher);
     await b.refreshTools(envWith("http://stub/"));
     expect(b.cacheMeta()).toBeUndefined();
+  });
+});
+
+describe("McpProxyToolBackend — an upstream's answer, read as Streamable HTTP writes it", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  const STATIC: HttpForwardBackend = { urlBinding: "MACHE_MCP_URL", tools: [], dynamicTools: false, stripPrefix: "mache_" };
+  const DYNAMIC: HttpForwardBackend = { ...STATIC, dynamicTools: true };
+  const SESSION: HttpForwardBackend = { ...STATIC, requiresSession: true };
+  const CALL_RESULT = { content: [{ type: "text", text: "ok" }] };
+  const ANSWERS = "where MCP's Streamable HTTP has a server answer a request with application/json or text/event-stream";
+
+  /** A JSON-RPC response to request `id`, with `result`. */
+  const response = (result: unknown, id: unknown = 0) => ({ jsonrpc: "2.0", id, result });
+  /** One event of a stream, whose data is `message` as JSON, with an event ID if one is given. */
+  const sse = (message: unknown, id?: string) => `${id === undefined ? "" : `id: ${id}\n`}data: ${JSON.stringify(message)}\n\n`;
+
+  /**
+   * An answer whose Content-Type is `type` (none when undefined) and whose
+   * body is `chunks`, then its end: closed, failed with an error, or held
+   * open, so a reader that waited for it would wait for ever. `cancelled`
+   * records whether the proxy let go of it.
+   */
+  function answerOf(
+    type: string | undefined,
+    chunks: string[],
+    end: "close" | "open" | Error,
+    cancelled = { value: false },
+  ): Response {
+    const queue = [...chunks];
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        const next = queue.shift();
+        if (next !== undefined) controller.enqueue(new TextEncoder().encode(next));
+        else if (end === "close") controller.close();
+        else if (end instanceof Error) controller.error(end);
+      },
+      cancel() { cancelled.value = true; },
+    });
+    return new Response(body, { status: 200, headers: type === undefined ? {} : { "Content-Type": type } });
+  }
+
+  /** The message `invoke` is refused with. */
+  async function refusal(b: McpProxyToolBackend): Promise<string> {
+    return b.invoke("mache_x", {}, envWith("http://stub/")).then(
+      () => { throw new Error("the call was answered"); },
+      (error: unknown) => (error as Error).message,
+    );
+  }
+
+  /** A session upstream that answers `initialize` with `answer` and every call with CALL_RESULT. */
+  function sessionUpstream(answer: () => Response): typeof fetch {
+    return async (_input, init) => {
+      const method = JSON.parse(String(init?.body)).method;
+      if (method === "initialize") return answer();
+      if (method === "notifications/initialized") return new Response(null, { status: 202 });
+      return jsonResponse(CALL_RESULT);
+    };
+  }
+
+  it("a listing answered with an event stream is read past a comment, the priming event and a notification, and the rest is let go of", async () => {
+    const cancelled = { value: false };
+    const fetcher: typeof fetch = async () => answerOf("text/event-stream", [
+      ": the stream opens\n\n",
+      "id: 1\ndata:\n\n",
+      sse({ jsonrpc: "2.0", method: "notifications/message", params: { level: "info", data: "listing" } }),
+      sse(response(TOOLS_LIST_RESULT), "2"),
+    ], "open", cancelled);
+    const b = new McpProxyToolBackend(DYNAMIC, "mache_", fetcher);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    await b.refreshTools(envWith("http://stub/"));
+    expect(recorded(warn)).toEqual([]);
+    expect(b.tools().map((t) => t.name).sort()).toEqual(["mache_find_callers", "mache_get_overview"]);
+    expect(cancelled.value).toBe(true);
+  });
+
+  it("a media type is read by its grammar, whatever its case and parameters", async () => {
+    const asStream = new McpProxyToolBackend(STATIC, "mache_", async () =>
+      answerOf("Text/Event-Stream; charset=utf-8", [sse(response(CALL_RESULT))], "close"));
+    expect(await asStream.invoke("mache_x", {}, envWith("http://stub/"))).toEqual(CALL_RESULT);
+
+    const asJson = new McpProxyToolBackend(STATIC, "mache_", async () =>
+      answerOf("Application/JSON; charset=utf-8", [JSON.stringify(response(CALL_RESULT))], "close"));
+    expect(await asJson.invoke("mache_x", {}, envWith("http://stub/"))).toEqual(CALL_RESULT);
+  });
+
+  it("an answer of another media type, of none, or of a Content-Type that is no MIME type is refused by name, and let go of", async () => {
+    for (const [type, named] of [
+      ["text/plain", "the media type text/plain"],
+      ["application/jsonl", "the media type application/jsonl"],
+      ["text/event-streams", "the media type text/event-streams"],
+      [undefined, "no Content-Type"],
+      ["application/json, text/event-stream", 'the Content-Type "application/json, text/event-stream", which is no MIME type'],
+    ] as const) {
+      const cancelled = { value: false };
+      const b = new McpProxyToolBackend(STATIC, "mache_", async () =>
+        answerOf(type, [JSON.stringify(response(CALL_RESULT))], "open", cancelled));
+      expect(await refusal(b), String(type)).toBe(`upstream answered with ${named}, ${ANSWERS}`);
+      expect(cancelled.value, String(type)).toBe(true);
+    }
+  });
+
+  it("initialize answered with an event stream is read, and the version it names is checked", async () => {
+    const initialize = (result: unknown) => () => answerOf("text/event-stream", [sse(response(result))], "close");
+
+    const agreed = new McpProxyToolBackend(SESSION, "mache_", sessionUpstream(initialize({ protocolVersion: "2024-11-05", capabilities: {} })));
+    expect(await agreed.invoke("mache_x", {}, envWith("http://stub/"))).toEqual(CALL_RESULT);
+
+    const other = new McpProxyToolBackend(SESSION, "mache_", sessionUpstream(initialize({ protocolVersion: "1999-01-01", capabilities: {} })));
+    expect(await refusal(other)).toBe("upstream unreachable: upstream protocolVersion mismatch: got 1999-01-01, expected 2024-11-05");
+  });
+
+  it("initialize answered with no protocol version, or with an error, is refused", async () => {
+    const none = new McpProxyToolBackend(SESSION, "mache_", sessionUpstream(() => jsonResponse({ capabilities: {} })));
+    expect(await refusal(none)).toBe(
+      "upstream unreachable: upstream initialize answered with a result that names no protocol version: " +
+        "protocolVersion: Invalid input: expected string, received undefined",
+    );
+
+    const error = { code: -32000, message: "not ready" };
+    const refused = new McpProxyToolBackend(SESSION, "mache_", sessionUpstream(() =>
+      new Response(JSON.stringify({ jsonrpc: "2.0", id: 0, error }), { status: 200, headers: { "Content-Type": "application/json" } })));
+    expect(await refusal(refused)).toBe(`upstream unreachable: ${upstreamRpcRefusal("upstream initialize", error).message}`);
+  });
+
+  it("an event whose data is not JSON, or is no message MCP defines, is refused", async () => {
+    const reason = (() => {
+      try { JSON.parse("{not json"); } catch (error) { return (error as Error).message; }
+      throw new Error("the text parsed as JSON");
+    })();
+    for (const [data, expected] of [
+      ["{not json", `upstream sent an event whose data is not JSON: ${reason}`],
+      ["[1, 2]", "upstream sent an event whose data is JSON that is not a JSON-RPC message"],
+      [
+        JSON.stringify({ jsonrpc: "2.0", id: 0 }),
+        `upstream sent a JSON-RPC message MCP does not define: ${definitionRefusal("JSONRPCResultResponse", { jsonrpc: "2.0", id: 0 }, "message")}`,
+      ],
+    ] as const) {
+      const b = new McpProxyToolBackend(STATIC, "mache_", async () => answerOf("text/event-stream", [`data: ${data}\n\n`], "open"));
+      expect(await refusal(b), data).toBe(expected);
+    }
+  });
+
+  it("a response to another request is refused, and an error that names no request is the upstream's refusal", async () => {
+    for (const [answer, expected] of [
+      [JSON.stringify(response(CALL_RESULT, 7)), "upstream answered request 0 with the response to request 7"],
+      [JSON.stringify(response(CALL_RESULT, "0")), 'upstream answered request 0 with the response to request "0"'],
+    ] as const) {
+      const asJson = new McpProxyToolBackend(STATIC, "mache_", async () => answerOf("application/json", [answer], "close"));
+      expect(await refusal(asJson), answer).toBe(expected);
+      const asStream = new McpProxyToolBackend(STATIC, "mache_", async () => answerOf("text/event-stream", [`data: ${answer}\n\n`], "open"));
+      expect(await refusal(asStream), answer).toBe(expected);
+    }
+
+    const error = { code: -32000, message: "the request could not be read" };
+    const unnamed = new McpProxyToolBackend(STATIC, "mache_", async () =>
+      answerOf("application/json", [JSON.stringify({ jsonrpc: "2.0", error })], "close"));
+    expect(await refusal(unnamed)).toBe(upstreamRpcRefusal("upstream", error).message);
+  });
+
+  it("a stream that ends before the answer is refused, naming the last event ID it set", async () => {
+    const primed = new McpProxyToolBackend(STATIC, "mache_", async () => answerOf("text/event-stream", ["id: 5\ndata:\n\n"], "close"));
+    expect(await refusal(primed)).toBe('upstream ended its event stream before it answered; its last event ID was "5", and cloister resumes no stream');
+
+    const bare = new McpProxyToolBackend(STATIC, "mache_", async () => answerOf("text/event-stream", [": nothing\n\n"], "close"));
+    expect(await refusal(bare)).toBe("upstream ended its event stream before it answered");
+  });
+
+  it("a stream that fails as it is read is refused with its error", async () => {
+    const b = new McpProxyToolBackend(STATIC, "mache_", async () =>
+      answerOf("text/event-stream", ["id: 1\ndata:\n\n"], new Error("connection reset")));
+    expect(await refusal(b)).toBe("upstream's event stream failed as it was read: connection reset");
   });
 });

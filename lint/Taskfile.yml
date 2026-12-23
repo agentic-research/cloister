@@ -110,6 +110,11 @@ tasks:
     cmds:
       - node lint/mcp-error-codes.mjs
 
+  lint:media-type:
+    desc: "A message's Content-Type is read by the MIME grammar, in one place (cloister-ca2582): contentType (src/wire/media-type.ts). The rail reads each script of the gateway's code through its program, classifies each member of the platform's Headers, and refuses a call that reads the header named content-type, in any case, outside that file, and a member that reads a header by its name read other than called."
+    cmds:
+      - node lint/media-type.mjs
+
   lint:stop-listeners:
     desc: "A stop signal is heard only through listenForStop (cli/lib/child-processes.mjs), which records the first one, so a command it stops ends by it (endWith; ADR-0071, amended 2026-12-22). Every tracked script but a test's is read with TypeScript's parser, and a listener on process for a stop signal, or for an event the call does not write as text, is refused, as is removeAllListeners that would remove listenForStop's."
     cmds:

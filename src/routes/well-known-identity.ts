@@ -100,6 +100,7 @@ import { base64Decode, base64ToBase64Url, base64UrlEncode } from "../wire/base64
 import { bodyText } from "../wire/body-text.ts";
 import { boundedBody } from "../wire/bounded-body.ts";
 import { hexEncode } from "../wire/hex.ts";
+import { hasMediaType } from "../wire/media-type.ts";
 
 /** The lease gate, injectable for tests. Production uses `gateAndVerify`. */
 export type TokenGate = typeof gateAndVerify;
@@ -363,9 +364,11 @@ export class WellKnownIdentityBridgeRoute implements EdgeRoute {
 
   private async handleOauthToken(request: Request, env: Env): Promise<Response> {
     // RFC 6749 §4.4.2 — client_credentials request body is
-    // application/x-www-form-urlencoded.
-    const contentType = (request.headers.get("content-type") ?? "").toLowerCase();
-    if (!contentType.startsWith("application/x-www-form-urlencoded")) {
+    // application/x-www-form-urlencoded: the media type the request's
+    // Content-Type names, read by the MIME grammar (`hasMediaType`), so a
+    // parameter is the type's own and a longer type that starts the same is
+    // another.
+    if (!hasMediaType(request.headers, "application/x-www-form-urlencoded")) {
       return oauthError("invalid_request", "content-type must be application/x-www-form-urlencoded", 400);
     }
     // Kept as read: the lease gate verifies the caller's signature over these
