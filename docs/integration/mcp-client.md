@@ -1,10 +1,11 @@
 # Wire an MCP client to cloister
 
-Cloister exposes a single MCP endpoint at `/mcp` — JSON-RPC over HTTP
-with `text/event-stream` server-push (Streamable-HTTP transport). An
-MCP-compatible client connects to it the way it connects to any other MCP
-server, with one difference: every request carries a lease, a signature
-by a certificate the cluster's authority issued
+Cloister exposes a single MCP endpoint at `/mcp` — JSON-RPC in an HTTP
+`POST`, answered in that response (the Streamable HTTP transport). It sends
+no message a client did not ask for, so it offers no stream, and a `GET` is
+answered 405. An MCP-compatible client connects to it the way it connects to
+any other MCP server, with one difference: every request carries a lease, a
+signature by a certificate the cluster's authority issued
 ([Auth](#auth-every-call-carries-a-lease)). A client that cannot sign goes
 through the harness shim, which signs for it.
 

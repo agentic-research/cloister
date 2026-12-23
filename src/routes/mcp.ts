@@ -1,5 +1,5 @@
 /**
- * MCP edge route — JSON-RPC over POST /mcp + SSE notifications over GET /mcp.
+ * MCP edge route — JSON-RPC over POST /mcp, the one method it serves.
  *
  * Owns:
  *   - JSON-RPC lifecycle (initialize, ping, tools/list, tools/call)
@@ -9,7 +9,7 @@
  *     ADR-0015 Phase 2. No `subscriptions/listen`: see SERVER_CAPABILITIES.
  *   - tools/list aggregation across registered ToolBackends
  *   - tools/call dispatch to the first backend that handles(name)
- *   - SSE keep-alive stream for server-pushed notifications
+ *   - every other method: 405, naming POST (`methodNotAllowed`)
  *
  * Does NOT own:
  *   - HTTP transport multiplexing (that is the Router's job)
@@ -100,7 +100,6 @@ const PAYLOAD_TOO_LARGE = `Payload Too Large: Request body must not exceed ${MAX
 const SESSIONLESS_PROTOCOL_VERSION = "2026-07-28";
 
 const SERVER_INFO = { name: "cloister", version: "0.1.0" } as const;
-const KEEPALIVE_MS = 15_000;
 
 /**
  * HTTP header for per-request protocol-version negotiation (SEP-2575 +
@@ -297,9 +296,8 @@ export class McpEdgeRoute implements EdgeRoute {
 
   /** What the edge does once it has answered, it does under `ctx.waitUntil` (`AfterAnswer`). */
   async handle(request: Request, env: Env, ctx: AfterAnswer): Promise<Response> {
-    if (request.method === "GET")  return handleSse(request, env);
     if (request.method === "POST") return this.handlePost(request, env, ctx);
-    return new Response("method not allowed", { status: 405 });
+    return methodNotAllowed(request, env);
   }
 
   private async handlePost(request: Request, env: Env, ctx: AfterAnswer): Promise<Response> {
@@ -840,34 +838,26 @@ export class McpEdgeRoute implements EdgeRoute {
   }
 }
 
-// ── SSE handler ────────────────────────────────────────────────────────────
+// ── Every method but POST ─────────────────────────────────────────────────
 
-function handleSse(request: Request, env: Env): Response {
-  const allowOrigin = pickAllowedOrigin(request, env.ALLOWED_ORIGINS);
-  const encoder = new TextEncoder();
-  const stream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      const init: JsonRpcResponse = {
-        jsonrpc: "2.0",
-        id: 0,
-        result: { protocolVersion: SESSIONLESS_PROTOCOL_VERSION, capabilities: SERVER_CAPABILITIES },
-      };
-      controller.enqueue(encoder.encode(`data: ${JSON.stringify(init)}\n\n`));
-      const keepAlive = setInterval(() => {
-        try { controller.enqueue(encoder.encode(": ping\n\n")); }
-        catch {
-          // lint-allow-silent: enqueue throws only once the stream is closed or errored (the client has gone), and ending the keepalive is all there is to do.
-          clearInterval(keepAlive);
-        }
-      }, KEEPALIVE_MS);
-    },
-  });
-  return new Response(stream, {
+/**
+ * The answer to every method but POST, the one `/mcp` serves: 405, with the
+ * methods it serves (RFC 9110 §15.5.6).
+ *
+ * A GET is one of them. It asks for a stream of the messages a server sends a
+ * client unasked, and the edge sends none: it serves no `subscriptions/listen`,
+ * which on 2026-07-28 "Replaces the previous HTTP GET endpoint" (MCP's
+ * schema), and its capabilities name no notification (SERVER_CAPABILITIES).
+ * On the legacy revision, a server that offers no stream at its endpoint
+ * answers a GET with 405, so a client that asks for one is told there is none
+ * (ADR-0015, amended 2026-12-23).
+ */
+function methodNotAllowed(request: Request, env: Env): Response {
+  return new Response("method not allowed", {
+    status:  405,
     headers: {
-      "Content-Type":  "text/event-stream",
-      "Cache-Control": "no-cache",
-      "Connection":    "keep-alive",
-      "Access-Control-Allow-Origin": allowOrigin,
+      "Allow": "POST",
+      "Access-Control-Allow-Origin": pickAllowedOrigin(request, env.ALLOWED_ORIGINS),
     },
   });
 }
