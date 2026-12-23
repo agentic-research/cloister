@@ -718,3 +718,29 @@ and ran the tool that a `tools/call` with no id names.
 `test/contracts.test.ts` holds each case ("a notification is accepted with
 202 and no body"), and `test/spec/interlace-receipts.test.ts` holds the
 receipt of a notification the gate admits to its status and its empty body.
+
+## Amendment 2026-12-23 — `/mcp` serves POST alone
+
+`GET /mcp` answered with an event stream whose first event was a JSON-RPC
+response, with `id` 0 and a result naming a protocol version and the
+gateway's capabilities, and which carried nothing after it but a comment every
+15 seconds. That response answered no request: a response's `id` is the id of
+the request it answers (JSON-RPC 2.0 §5), and the client had sent none.
+
+- **The gateway sends no message a client did not ask for**, which is what a
+  stream would carry. It serves no `subscriptions/listen`, the 2026-07-28
+  request that "Replaces the previous HTTP GET endpoint" (MCP's schema), and
+  its capabilities name no notification (`SERVER_CAPABILITIES`,
+  `src/routes/mcp.ts`).
+- **So `/mcp` serves POST alone**, and answers every other method with 405
+  and an `Allow` header that names POST (RFC 9110 §15.5.6). On the legacy
+  revision, Streamable HTTP has a server that offers no stream at its
+  endpoint answer a GET so: a client that asks for one is told there is none,
+  and holds no connection open for it.
+- **When the gateway has a message to send unasked**, it serves
+  `subscriptions/listen`, and what a legacy client's GET is given is decided
+  with it.
+
+`test/contracts.test.ts` ("McpEdgeRoute HTTP methods") holds GET, HEAD, PUT
+and DELETE to the 405 at the route, and `test/mcp.test.ts` holds GET and
+DELETE to it through the Worker.

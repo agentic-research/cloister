@@ -52,23 +52,14 @@ describe("routing", () => {
     expect(res.status).toBe(404);
   });
 
-  it("DELETE /mcp returns 405", async () => {
-    const res = await SELF.fetch("http://localhost/mcp", { method: "DELETE" });
+  // `/mcp` serves POST alone, through the Worker as at the route: a GET asks
+  // for a stream of the messages a server sends unasked, and the edge sends
+  // none (ADR-0015, amended 2026-12-23).
+  it.each(["GET", "DELETE"])("%s /mcp returns 405, naming POST", async (method) => {
+    const res = await SELF.fetch("http://localhost/mcp", { method });
     expect(res.status).toBe(405);
-  });
-
-  it("GET /mcp returns SSE stream", async () => {
-    const res = await SELF.fetch("http://localhost/mcp");
-    expect(res.status).toBe(200);
-    expect(res.headers.get("Content-Type")).toBe("text/event-stream");
-    expect(res.headers.get("Cache-Control")).toBe("no-cache");
-    // Read the first event — should be the MCP init notification
-    const reader = res.body!.getReader();
-    const { value } = await reader.read();
-    const text = new TextDecoder().decode(value);
-    expect(text).toContain("data:");
-    expect(text).toContain("protocolVersion");
-    reader.cancel();
+    expect(res.headers.get("Allow")).toBe("POST");
+    await res.body?.cancel();
   });
 
   it("POST /mcp with bad JSON returns parse error", async () => {

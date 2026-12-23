@@ -20,7 +20,7 @@ the declaration and wires the right concrete `EdgeRoute` class into the
 
 | File | Surface | Responsibility |
 |------|---------|----------------|
-| `mcp.ts` | `POST /mcp`, `GET /mcp` | The primary MCP edge: JSON-RPC lifecycle (initialize, ping, tools/list, tools/call), SSE notifications, tool dispatch across registered `ToolBackend`s. Per [ADR-0001](../../docs/adr/0001-workerd-mcp-gateway.md). |
+| `mcp.ts` | `POST /mcp` (every other method 405) | The primary MCP edge: JSON-RPC lifecycle (initialize, ping, tools/list, tools/call), tool dispatch across registered `ToolBackend`s. Per [ADR-0001](../../docs/adr/0001-workerd-mcp-gateway.md). |
 | `lease-middleware.ts` | wraps `POST /mcp` | Always-on auth gate. Header parse → wasm32 cert chain verify → claims/epoch/window/scope → request-sig verify → atomic seen-nonces + lease-counter RPC. Per [ADR-0007](../../docs/adr/0007-interlace-substrate.md). |
 | `bead-create-orchestrator.ts` | invoked from `mcp.ts` for `tools/call bead_create` | The one state-boundary write that takes the cross-DO handoff: BlobStore.put → BeadStore.writeBead → TrustStore.applyAttestation → optional pending enqueue, after the call's arguments are read by `bead_create`'s schema (`src/tool-schemas/arguments.ts`). Per [ADR-0012](../../docs/adr/0012-truststore-vs-beadstore.md). |
 | `disclosure.ts` | `GET /interlace/peers/{fingerprint}` | Streams a peer's attestation chain + pending state as JSONL with HMAC-signed cursors and constant-time 404s. Lease-gated when `INTERLACE_ROOT_PUBKEY` is set. Threat-model §9. |

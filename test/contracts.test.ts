@@ -174,26 +174,18 @@ describe("McpEdgeRoute tools/call dispatch", () => {
 // ── HTTP method gating ─────────────────────────────────────────────────────
 
 describe("McpEdgeRoute HTTP methods", () => {
-  it("DELETE /mcp returns 405", async () => {
+  // `/mcp` serves POST alone. A GET asks for a stream of the messages a server
+  // sends a client unasked, and the edge sends none, so it is answered as every
+  // other method is: 405, naming the one served (ADR-0015, amended 2026-12-23).
+  it.each(["GET", "HEAD", "PUT", "DELETE"])("answers %s /mcp with 405, naming POST", async (method) => {
     const route = new McpEdgeRoute([]);
     const res = await route.handle(
-      new Request("http://x/mcp", { method: "DELETE" }),
+      new Request("http://x/mcp", { method }),
       fakeEnv(), createExecutionContext(),
     );
     expect(res.status).toBe(405);
-  });
-
-  it("GET /mcp returns SSE stream with init notification", async () => {
-    const route = new McpEdgeRoute([]);
-    const res = await route.handle(new Request("http://x/mcp"), fakeEnv(), createExecutionContext());
-    expect(res.status).toBe(200);
-    expect(res.headers.get("Content-Type")).toBe("text/event-stream");
-    const reader = res.body!.getReader();
-    const { value } = await reader.read();
-    const text = new TextDecoder().decode(value);
-    expect(text).toContain("data:");
-    expect(text).toContain("protocolVersion");
-    reader.cancel();
+    expect(res.headers.get("Allow")).toBe("POST");
+    expect(await res.text()).toBe("method not allowed");
   });
 
   it("GET /mcp echoes the request Origin in Access-Control-Allow-Origin (default)", async () => {
@@ -202,8 +194,9 @@ describe("McpEdgeRoute HTTP methods", () => {
       new Request("http://x/mcp", { headers: { Origin: "https://app.example.com" } }),
       fakeEnv(), createExecutionContext(),
     );
+    expect(res.status).toBe(405);
     expect(res.headers.get("Access-Control-Allow-Origin")).toBe("https://app.example.com");
-    res.body?.cancel();
+    await res.body?.cancel();
   });
 
   it("GET /mcp returns 'null' ACAO for an Origin not in ALLOWED_ORIGINS", async () => {
@@ -212,8 +205,9 @@ describe("McpEdgeRoute HTTP methods", () => {
       new Request("http://x/mcp", { headers: { Origin: "https://evil.example" } }),
       { ALLOWED_ORIGINS: "https://app.example.com" } as unknown as Env, createExecutionContext(),
     );
+    expect(res.status).toBe(405);
     expect(res.headers.get("Access-Control-Allow-Origin")).toBe("null");
-    res.body?.cancel();
+    await res.body?.cancel();
   });
 });
 

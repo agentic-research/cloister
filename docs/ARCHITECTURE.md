@@ -473,9 +473,12 @@ edge gates one as it gates a request, and accepts one the gate admits with 202
 and no body, which its receipt commits to
 ([ADR-0015](adr/0015-mcp-spec-alignment.md), amended 2026-12-23).
 
-`GET /mcp` still answers with the older HTTP+SSE stream. That transport is
-deprecated by the MCP specification and is kept only for its twelve-month
-window; nothing new should be built on it.
+`/mcp` serves POST alone, and answers every other method with 405 and
+`Allow: POST`. A `GET` asks for a stream of the messages a server sends a
+client unasked, and the gateway sends none: it serves no
+`subscriptions/listen`, which replaces the `GET` endpoint on `2026-07-28`, and
+a legacy client that asks for a stream is told there is none
+([ADR-0015](adr/0015-mcp-spec-alignment.md), amended 2026-12-23).
 
 ```mermaid
 sequenceDiagram
@@ -490,12 +493,8 @@ sequenceDiagram
     Note over GW: lease gate, then the gateway's own state alone
     GW-->>C: 202 and no body (+ Interlace-Receipt header)
 
-    Note over C,GW: deprecated, kept for the transition window
     C->>GW: GET /mcp
-    GW-->>C: 200 text/event-stream
-    loop every 15s
-        GW-->>C: comment ping, so proxies keep the connection
-    end
+    GW-->>C: 405 Method Not Allowed (Allow names POST)
 ```
 
 ## Component map
