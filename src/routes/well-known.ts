@@ -27,10 +27,10 @@ import type {
   Backend,
   Gateway,
   InterlacePolicy,
-  McpToolSpec,
   Route,
 } from "../manifest/types.ts";
 import type { ActorCaBundleEntry } from "../storage/actor-ca-bundle.ts";
+import { backendTools } from "../manifest/spec.ts";
 
 // ── Public route ──────────────────────────────────────────────────────────
 
@@ -189,22 +189,11 @@ function routeCapabilities(route: Route): CapabilityDoc[] {
 }
 
 function backendCapabilities(backend: Backend): CapabilityDoc[] {
-  const tools: readonly McpToolSpec[] = pickTools(backend);
-  return tools.map((tool) => ({
+  return backendTools(backend).map((tool) => ({
     name:        tool.name,
     description: tool.description,
     scopes:      [scopeFor(tool.name)],
   }));
-}
-
-function pickTools(backend: Backend): readonly McpToolSpec[] {
-  const k = backend.kind;
-  if ("durableObject"  in k) return k.durableObject.tools;
-  if ("mcpProxy"       in k) return k.mcpProxy.tools;
-  if ("serviceBinding" in k) return k.serviceBinding.tools;
-  if ("udsForward"     in k) return k.udsForward.tools;
-  if ("leylineNet"     in k) return k.leylineNet.tools;
-  return [];
 }
 
 /**

@@ -3,10 +3,21 @@
 // Which calls a backend with declared tools answers (`DeclaredTools`,
 // src/manifest/spec.ts): a call of a tool it declares, and no other, whatever
 // its prefix. Each of the four kinds that declare their tools answers by it.
+// The tools a backend declares are read one way, whatever its kind
+// (`backendTools`), and a kind the gateway does not read is refused.
 
 import { describe, it, expect } from "vitest";
-import { DeclaredTools } from "../../src/manifest/spec.ts";
-import type { DoBackend, LeylineNetBackend, McpToolSpec, ServiceBindingBackend, UdsForwardBackend } from "../../src/manifest/types.ts";
+import { DeclaredTools, backendTools } from "../../src/manifest/spec.ts";
+import type {
+  Backend,
+  BackendKind,
+  DoBackend,
+  HttpForwardBackend,
+  LeylineNetBackend,
+  McpToolSpec,
+  ServiceBindingBackend,
+  UdsForwardBackend,
+} from "../../src/manifest/types.ts";
 import type { ToolBackend } from "../../src/backends.ts";
 import { DurableObjectToolBackend } from "../../src/manifest/backends/durable-object.ts";
 import { ServiceBindingToolBackend } from "../../src/manifest/backends/service-binding.ts";
@@ -39,6 +50,27 @@ describe("DeclaredTools", () => {
   it("refuses a tool whose input schema is not JSON, naming the tool", () => {
     expect(() => new DeclaredTools([{ name: "broken", description: "", inputSchemaJson: "{" }]))
       .toThrow(/tool "broken" has invalid inputSchemaJson/);
+  });
+});
+
+describe("backendTools", () => {
+  const kinds: Record<string, BackendKind> = {
+    durableObject:  { durableObject:  { binding: "BEAD_STORE", keyArg: "repo", tools: TOOLS } as DoBackend },
+    mcpProxy:       { mcpProxy:       { urlBinding: "UPSTREAM_URL", tools: TOOLS } as HttpForwardBackend },
+    serviceBinding: { serviceBinding: { binding: "BEADS", tools: TOOLS } as ServiceBindingBackend },
+    udsForward:     { udsForward:     { socketPath: "/run/cloister-uds/beads.sock", tools: TOOLS } as UdsForwardBackend },
+    leylineNet:     { leylineNet:     { companionUrlBinding: "COMPANION_URL", upstreamId: "beads", tools: TOOLS } as LeylineNetBackend },
+  };
+
+  it.each(Object.entries(kinds))("reads the tools a %s backend declares", (_name, kind) => {
+    expect(backendTools({ name: "b", handlesPrefix: "bead_", kind })).toEqual(TOOLS);
+  });
+
+  it("refuses a backend of a kind the gateway does not read, rather than listing none of its tools", () => {
+    const unread = { name: "b", handlesPrefix: "", kind: { httpForward: { tools: TOOLS } } } as unknown as Backend;
+    expect(() => backendTools(unread)).toThrow(
+      new TypeError(`manifest: backend "b" has no kind the gateway reads: ${JSON.stringify({ httpForward: { tools: TOOLS } })}`),
+    );
   });
 });
 

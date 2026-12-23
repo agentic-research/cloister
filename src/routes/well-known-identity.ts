@@ -91,7 +91,8 @@
 import type { EdgeRoute } from "../router.ts";
 import type { Env } from "../types.ts";
 import { bindingText } from "../core-env.ts";
-import type { Backend, Gateway, McpToolSpec, Route } from "../manifest/types.ts";
+import type { Backend, Gateway, Route } from "../manifest/types.ts";
+import { backendTools } from "../manifest/spec.ts";
 import { resolveActorFingerprint } from "./actor-fingerprint.ts";
 import { ERR_CA_UNAVAILABLE, gateAndVerify } from "./lease-middleware.ts";
 import { readScope } from "./lease-scope.ts";
@@ -529,18 +530,7 @@ function routeCapabilityNames(route: Route): readonly string[] {
 }
 
 function backendCapabilityNames(backend: Backend): readonly string[] {
-  const tools: readonly McpToolSpec[] = pickTools(backend);
-  return tools.map((t) => t.name);
-}
-
-function pickTools(backend: Backend): readonly McpToolSpec[] {
-  const k = backend.kind;
-  if ("durableObject"  in k) return k.durableObject.tools;
-  if ("mcpProxy"       in k) return k.mcpProxy.tools;
-  if ("serviceBinding" in k) return k.serviceBinding.tools;
-  if ("udsForward"     in k) return k.udsForward.tools;
-  if ("leylineNet"     in k) return k.leylineNet.tools;
-  return [];
+  return backendTools(backend).map((t) => t.name);
 }
 
 // ── Notme delegation ─────────────────────────────────────────────────────

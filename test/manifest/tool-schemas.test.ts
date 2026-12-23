@@ -31,6 +31,7 @@ import { schemas as tsSchemas, TOOL_SCHEMAS_RECIPES_ONLY } from "../../src/tool-
 import { toolSchemas } from "../../src/generated/tool-schemas.ts";
 import { INVALID_PARAMS, JsonRpcInvocationError } from "../../src/backends.ts";
 import { servedToolSchemas, toolArguments } from "../../src/tool-schemas/arguments.ts";
+import { backendTools } from "../../src/manifest/spec.ts";
 
 /** Tool names declared anywhere in the manifest's mcp routes. */
 function manifestToolNames(): Set<string> {
@@ -38,21 +39,11 @@ function manifestToolNames(): Set<string> {
   for (const r of manifest.routes) {
     if (!("mcp" in r.kind) || !r.kind.mcp) continue;
     for (const b of r.kind.mcp.backends ?? []) {
-      // `b.kind` is a discriminated union; we need the inner.tools list
-      // regardless of which variant won.
-      const inner =
-        ("durableObject" in b.kind && b.kind.durableObject) ||
-        ("mcpProxy"      in b.kind && b.kind.mcpProxy)      ||
-        ("serviceBinding" in b.kind && b.kind.serviceBinding) ||
-        ("udsForward"    in b.kind && b.kind.udsForward)    ||
-        ("leylineNet"    in b.kind && b.kind.leylineNet);
-      if (!inner) continue;
       // mache uses dynamicTools=true and ships an empty static list —
       // its schemas come from a live tools/list query, not our registry.
       // Skip those.
-      const dynamic = "dynamicTools" in inner && inner.dynamicTools;
-      if (dynamic) continue;
-      for (const t of inner.tools ?? []) names.add(t.name);
+      if ("mcpProxy" in b.kind && b.kind.mcpProxy.dynamicTools) continue;
+      for (const t of backendTools(b)) names.add(t.name);
     }
   }
   return names;
@@ -86,16 +77,8 @@ describe("tool-schema parity (cloister-7ca96c)", () => {
     for (const r of manifest.routes) {
       if (!("mcp" in r.kind) || !r.kind.mcp) continue;
       for (const b of r.kind.mcp.backends ?? []) {
-        const inner =
-          ("durableObject" in b.kind && b.kind.durableObject) ||
-          ("mcpProxy"      in b.kind && b.kind.mcpProxy)      ||
-          ("serviceBinding" in b.kind && b.kind.serviceBinding) ||
-          ("udsForward"    in b.kind && b.kind.udsForward)    ||
-          ("leylineNet"    in b.kind && b.kind.leylineNet);
-        if (!inner) continue;
-        const dynamic = "dynamicTools" in inner && inner.dynamicTools;
-        if (dynamic) continue;
-        for (const t of inner.tools ?? []) {
+        if ("mcpProxy" in b.kind && b.kind.mcpProxy.dynamicTools) continue;
+        for (const t of backendTools(b)) {
           // Empty string would mean the start-time overlay didn't run —
           // a hard fail since the runtime advertises this on tools/list.
           expect(t.inputSchemaJson, `${t.name}: inputSchemaJson is empty — TS schema overlay didn't run`).not.toBe("");
