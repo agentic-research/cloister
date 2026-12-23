@@ -8,18 +8,11 @@ import {
   commitmentCborMap,
   decodeReceiptBytes,
   encodeReceiptEnvelope,
-  encodeStreamCloseCommitment,
-  encodeStreamOpenCommitment,
-  eventChainStep,
   makeReceiptSignerFromKeypair,
   sha256,
   signCommitmentToHeader,
-  signStreamCloseToEventPayload,
-  signStreamOpenToHeader,
   verifyEd25519,
   type ReceiptCommitment,
-  type StreamCloseCommitment,
-  type StreamOpenCommitment,
 } from "../../src/wire/receipts.ts";
 import { canonicalCbor } from "../../src/wire/receipts-cbor.ts";
 
@@ -190,69 +183,6 @@ describe("HEADER_ALLOWLIST + buildHeadersCommittedBytes", () => {
     for (let i = 1; i < HEADER_ALLOWLIST.length; i++) {
       expect(HEADER_ALLOWLIST[i - 1] < HEADER_ALLOWLIST[i]).toBe(true);
     }
-  });
-});
-
-describe("stream commitments (§2.4)", () => {
-  it("open + close round-trip via header / payload encoding", async () => {
-    const signer = await makeReceiptSignerFromKeypair(KEYPAIR);
-    const open: StreamOpenCommitment = {
-      nonce:       new Uint8Array(16).fill(1),
-      requestHash: new Uint8Array(32).fill(2),
-      status:      200,
-      streamMode:  "sse",
-      streamId:    new Uint8Array(16).fill(3),
-      timestampMs: 1700000000000,
-      actorFp:     new Uint8Array(32).fill(4),
-      epoch:       7,
-    };
-    const { commitmentHash: openHash } = await signStreamOpenToHeader(open, signer);
-    expect(openHash.length).toBe(32);
-
-    // Verify the open-hash matches manually-computed SHA-256 of canonical bytes
-    const canon = encodeStreamOpenCommitment(open);
-    const manual = await sha256(canon);
-    expect(Array.from(openHash)).toEqual(Array.from(manual));
-
-    const close: StreamCloseCommitment = {
-      streamId: open.streamId,
-      openCommitmentHash: openHash,
-      tipHash: openHash, // empty-stream case
-      eventCount: 0,
-      closeStatus: "ok",
-      timestampMs: 1700000000100,
-    };
-    const { payload } = await signStreamCloseToEventPayload(close, signer);
-    expect(payload).toMatch(/^[A-Za-z0-9_-]+$/);
-  });
-
-  it("encodeStreamCloseCommitment is byte-stable for identical inputs", () => {
-    const close: StreamCloseCommitment = {
-      streamId: new Uint8Array(16).fill(9),
-      openCommitmentHash: new Uint8Array(32).fill(8),
-      tipHash: new Uint8Array(32).fill(7),
-      eventCount: 5,
-      closeStatus: "ok",
-      timestampMs: 1700000000000,
-    };
-    expect(Array.from(encodeStreamCloseCommitment(close))).toEqual(Array.from(encodeStreamCloseCommitment(close)));
-  });
-});
-
-describe("event chain hashing (§2.4)", () => {
-  it("eventChainStep returns 32-byte SHA-256", async () => {
-    const h = await eventChainStep(new Uint8Array(32), new Uint8Array([1, 2, 3]), 0);
-    expect(h.length).toBe(32);
-  });
-
-  it("eventChainStep changes when prev / data / seq changes", async () => {
-    const base = await eventChainStep(new Uint8Array(32).fill(1), new Uint8Array([1, 2]), 0);
-    const diffPrev = await eventChainStep(new Uint8Array(32).fill(2), new Uint8Array([1, 2]), 0);
-    const diffData = await eventChainStep(new Uint8Array(32).fill(1), new Uint8Array([1, 3]), 0);
-    const diffSeq  = await eventChainStep(new Uint8Array(32).fill(1), new Uint8Array([1, 2]), 1);
-    expect(Array.from(diffPrev)).not.toEqual(Array.from(base));
-    expect(Array.from(diffData)).not.toEqual(Array.from(base));
-    expect(Array.from(diffSeq)).not.toEqual(Array.from(base));
   });
 });
 

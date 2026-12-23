@@ -19,21 +19,12 @@ import {
   buildHeadersCommittedBytes,
   decodeReceiptHeader,
   decodeReceiptBytes,
-  decodeStreamOpenEnvelopeBytes,
-  decodeStreamCloseEnvelopeBytes,
   encodeCommitment,
-  encodeStreamOpenCommitment,
-  encodeStreamCloseCommitment,
   sha256,
   verifyEd25519,
   type ReceiptCommitment,
   type ReceiptEnvelope,
-  type StreamOpenCommitment,
-  type StreamCloseCommitment,
-  type StreamOpenEnvelope,
-  type StreamCloseEnvelope,
 } from "./receipts.ts";
-import { base64UrlDecode } from "./base64.ts";
 
 export interface PLiveVerifyArgs {
   /** Receipt envelope value from the `Interlace-Receipt` HTTP header. */
@@ -208,105 +199,6 @@ export async function verifyReceiptVArchival(args: VArchivalVerifyArgs): Promise
   }
 
   return { ok: true, commitment: c, envelope, trustedUnderCompromise };
-}
-
-// ── Stream commitment verification (§2.4) ─────────────────────────────────
-
-export interface StreamOpenVerifyArgs {
-  /** The header value from the response's Interlace-Receipt. */
-  headerValue: string;
-  expectedActorFp: Uint8Array;
-  currentEpoch: number;
-  prevEpoch?: number;
-  resolvePubkey: (epoch: number) => Uint8Array | null;
-  expectedNonce: Uint8Array;
-  requestCanon: Uint8Array;
-  nowMs: number;
-}
-
-export type StreamOpenVerifyResult =
-  | { ok: true; envelope: StreamOpenEnvelope; openCommitmentHash: Uint8Array }
-  | { ok: false; reason: string };
-
-/** Verify a stream-open commitment (P-live). */
-export async function verifyStreamOpen(args: StreamOpenVerifyArgs): Promise<StreamOpenVerifyResult> {
-  let bytes: Uint8Array;
-  try {
-    bytes = base64UrlDecode(args.headerValue);
-  } catch (err) {
-    return { ok: false, reason: `base64url decode: ${(err as Error).message}` };
-  }
-  const decoded = decodeStreamOpenEnvelopeBytes(bytes);
-  if (!decoded.ok) return { ok: false, reason: `decode: ${decoded.reason}` };
-  const envelope = decoded.value;
-  const c = envelope.commitment;
-
-  if (!constantTimeEqual(c.nonce, args.expectedNonce)) return { ok: false, reason: "nonce mismatch" };
-  const expectedRequestHash = await sha256(args.requestCanon);
-  if (!constantTimeEqual(c.requestHash, expectedRequestHash)) {
-    return { ok: false, reason: "request_hash mismatch" };
-  }
-  if (!constantTimeEqual(c.actorFp, args.expectedActorFp)) {
-    return { ok: false, reason: "actor_fp mismatch" };
-  }
-  if (c.epoch !== args.currentEpoch && c.epoch !== args.prevEpoch) {
-    return { ok: false, reason: `epoch ${c.epoch} not in current/prev` };
-  }
-  const pubkey = args.resolvePubkey(c.epoch);
-  if (pubkey === null) return { ok: false, reason: `pubkey unavailable epoch ${c.epoch}` };
-  const canonical = encodeStreamOpenCommitment(c);
-  const sigOk = await verifyEd25519(pubkey, envelope.signature, canonical);
-  if (!sigOk) return { ok: false, reason: "Ed25519 verify failed" };
-
-  if (Math.abs(args.nowMs - c.timestampMs) > RECEIPT_CLOCK_SKEW_MS) {
-    return { ok: false, reason: "timestamp_ms out of skew window" };
-  }
-  if (c.status !== 200) return { ok: false, reason: `status not 200` };
-
-  const openCommitmentHash = await sha256(canonical);
-  return { ok: true, envelope, openCommitmentHash };
-}
-
-export interface StreamCloseVerifyArgs {
-  /** base64url payload from the `interlace-stream-close` SSE event data. */
-  payload: string;
-  /** Expected open_commitment_hash to bind close→open (§2.4 N1). */
-  expectedOpenCommitmentHash: Uint8Array;
-  /** Expected tip_hash from P's rolling event-chain state. */
-  expectedTipHash: Uint8Array;
-  /** Pubkey for the receipt's epoch. */
-  pubkey: Uint8Array;
-}
-
-export type StreamCloseVerifyResult =
-  | { ok: true; envelope: StreamCloseEnvelope }
-  | { ok: false; reason: string };
-
-/** Verify a stream-close commitment + binding to the open. */
-export async function verifyStreamClose(args: StreamCloseVerifyArgs): Promise<StreamCloseVerifyResult> {
-  let bytes: Uint8Array;
-  try {
-    bytes = base64UrlDecode(args.payload);
-  } catch (err) {
-    return { ok: false, reason: `base64url decode: ${(err as Error).message}` };
-  }
-  const decoded = decodeStreamCloseEnvelopeBytes(bytes);
-  if (!decoded.ok) return { ok: false, reason: `decode: ${decoded.reason}` };
-  const envelope = decoded.value;
-  const c = envelope.commitment;
-
-  if (!constantTimeEqual(c.openCommitmentHash, args.expectedOpenCommitmentHash)) {
-    return { ok: false, reason: "open_commitment_hash mismatch (close not bound to open)" };
-  }
-  if (!constantTimeEqual(c.tipHash, args.expectedTipHash)) {
-    return { ok: false, reason: "tip_hash mismatch (P's rolling chain diverged)" };
-  }
-
-  const canonical = encodeStreamCloseCommitment(c);
-  const sigOk = await verifyEd25519(args.pubkey, envelope.signature, canonical);
-  if (!sigOk) return { ok: false, reason: "Ed25519 verify failed" };
-
-  return { ok: true, envelope };
 }
 
 // ── helpers ───────────────────────────────────────────────────────────────

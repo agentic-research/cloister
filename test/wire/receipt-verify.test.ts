@@ -5,17 +5,11 @@ import {
   makeReceiptSignerFromKeypair,
   sha256,
   signCommitmentToHeader,
-  signStreamCloseToEventPayload,
-  signStreamOpenToHeader,
   type ReceiptCommitment,
-  type StreamCloseCommitment,
-  type StreamOpenCommitment,
 } from "../../src/wire/receipts.ts";
 import {
   verifyReceiptPLive,
   verifyReceiptVArchival,
-  verifyStreamClose,
-  verifyStreamOpen,
 } from "../../src/wire/receipt-verify.ts";
 
 // Same fixture as receipts.test.ts.
@@ -323,96 +317,5 @@ describe("verifyReceiptVArchival (§2.2.2 audit)", () => {
       expectedActorFp: ACTOR_FP,
     });
     expect(v.ok).toBe(false);
-  });
-});
-
-describe("verifyStreamOpen + verifyStreamClose (§2.4)", () => {
-  it("round-trips open + close binding via openCommitmentHash", async () => {
-    const signer = await makeReceiptSignerFromKeypair(KEYPAIR);
-    const requestCanon = new TextEncoder().encode("GET\n/mcp\n1\nn\n");
-    const nonce = new Uint8Array(16).fill(0x77);
-    const streamId = new Uint8Array(16).fill(0x88);
-    const open: StreamOpenCommitment = {
-      nonce, requestHash: await sha256(requestCanon),
-      status: 200, streamMode: "sse", streamId,
-      timestampMs: 1700000000000, actorFp: ACTOR_FP, epoch: EPOCH,
-    };
-    const openResult = await signStreamOpenToHeader(open, signer);
-    const openVerify = await verifyStreamOpen({
-      headerValue:     openResult.headerValue,
-      expectedActorFp: ACTOR_FP,
-      currentEpoch:    EPOCH,
-      resolvePubkey:   () => PUB,
-      expectedNonce:   nonce,
-      requestCanon,
-      nowMs:           1700000000000,
-    });
-    expect(openVerify.ok).toBe(true);
-    if (!openVerify.ok) return;
-
-    // Close commitment bound to open
-    const close: StreamCloseCommitment = {
-      streamId,
-      openCommitmentHash: openVerify.openCommitmentHash,
-      tipHash:            openVerify.openCommitmentHash, // empty stream
-      eventCount:         0,
-      closeStatus:        "ok",
-      timestampMs:        1700000000100,
-    };
-    const closeResult = await signStreamCloseToEventPayload(close, signer);
-    const closeVerify = await verifyStreamClose({
-      payload:                   closeResult.payload,
-      expectedOpenCommitmentHash: openVerify.openCommitmentHash,
-      expectedTipHash:           openVerify.openCommitmentHash,
-      pubkey:                    PUB,
-    });
-    expect(closeVerify.ok).toBe(true);
-  });
-
-  it("rejects swap attack (N1) — close bound to different open's hash", async () => {
-    const signer = await makeReceiptSignerFromKeypair(KEYPAIR);
-    const wrongOpenHash = new Uint8Array(32).fill(0xff);
-    const close: StreamCloseCommitment = {
-      streamId:           new Uint8Array(16).fill(0x88),
-      openCommitmentHash: wrongOpenHash, // bound to a DIFFERENT open
-      tipHash:            wrongOpenHash,
-      eventCount:         0,
-      closeStatus:        "ok",
-      timestampMs:        1700000000100,
-    };
-    const { payload } = await signStreamCloseToEventPayload(close, signer);
-    const v = await verifyStreamClose({
-      payload,
-      // Verifier expects this open's hash
-      expectedOpenCommitmentHash: new Uint8Array(32).fill(0xaa),
-      expectedTipHash:           new Uint8Array(32).fill(0xff),
-      pubkey:                    PUB,
-    });
-    expect(v.ok).toBe(false);
-    if (!v.ok) expect(v.reason).toContain("open_commitment_hash");
-  });
-
-  it("rejects on tip_hash divergence (chain break)", async () => {
-    const signer = await makeReceiptSignerFromKeypair(KEYPAIR);
-    const open = new Uint8Array(32).fill(0xaa);
-    const wrongTip = new Uint8Array(32).fill(0xbb);
-    const close: StreamCloseCommitment = {
-      streamId:           new Uint8Array(16).fill(0x88),
-      openCommitmentHash: open,
-      tipHash:            wrongTip,
-      eventCount:         3,
-      closeStatus:        "ok",
-      timestampMs:        1700000000100,
-    };
-    const { payload } = await signStreamCloseToEventPayload(close, signer);
-    const expectedTip = new Uint8Array(32).fill(0xcc); // P's rolling hash
-    const v = await verifyStreamClose({
-      payload,
-      expectedOpenCommitmentHash: open,
-      expectedTipHash:           expectedTip,
-      pubkey:                    PUB,
-    });
-    expect(v.ok).toBe(false);
-    if (!v.ok) expect(v.reason).toContain("tip_hash");
   });
 });

@@ -31,7 +31,6 @@ src/
 │   ├── disclosure.ts              # GET /interlace/peers/{fp} (peer attestation chain)
 │   ├── ca-bundle.ts               # GET /interlace/ca-bundle/[epoch] (RECEIPTS.md §2.3)
 │   ├── receipt-emitter.ts         # Interlace-Receipt header construction (RECEIPTS.md)
-│   ├── receipt-stream.ts          # SSE receipt-stream pairing (open_commitment_hash)
 │   ├── oci-registry.ts            # OCI Distribution Spec Phase 1+2 (cloister-3a3b0d)
 │   └── roots-state.ts             # MCP roots-state helpers
 │

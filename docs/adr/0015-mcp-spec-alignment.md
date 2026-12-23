@@ -816,3 +816,40 @@ examples, `test/wire/media-type.test.ts` the media type to the grammar, and
 `test/manifest/mcp-proxy-dynamic.test.ts` ("an upstream's answer, read as
 Streamable HTTP writes it") each answer the proxy reads, refuses and lets go
 of.
+
+## Amendment 2026-12-23 — the edge signs each answer whole
+
+The edge answers each request with one JSON body, or with 202 and none (the
+amendments above), and a receipt is a header over the whole body
+(RECEIPTS.md §2.1). The emitter left an answer whose media type is
+`text/event-stream` unsigned, for a stream signer, `wrapSseWithReceiptStream`,
+to sign with §2.4's paired commitments. No answer reached it, since the edge
+writes no stream, and no production code imported it or the verifiers of its
+commitments. It also read §2.4 its own way: it hashed each event's block as
+written, every line of it, where §2.4 chains the data lines; it found an
+event's end only at `\n\n`, where HTML's steps end a line at CR, LF or CRLF;
+and when the stream it read failed, it signed the close with `close_status`
+`ok`, the value for a stream that ended as it should. §2.4 has no value for
+a stream whose source failed.
+
+- **Every answer is signed whole.** `attachReceipt` signs each 2xx answer
+  over its body, whatever its media type. A streamed answer would be read
+  whole before its receipt is written, and so would not stream: the edge
+  writes none, and one it wrote unsigned would break §2.6, which has every
+  authenticated 2xx answer carry a receipt.
+- **The stream signer is retired**, with its commitments' types, encoders,
+  decoders, signers and verifiers (`src/routes/receipt-stream.ts`, and their
+  parts of `src/wire/receipts.ts` and `src/wire/receipt-verify.ts`). No
+  other implementation reads a stream receipt, and the spec's vectors cover
+  §2.1 alone.
+- **When the edge writes a stream**, as `subscriptions/listen` would have it
+  do (the amendment above that has `/mcp` serve POST alone), it signs the
+  stream as §2.4 has it, with a signer written then. The signer reads the
+  events it signs as HTML's steps do, as the proxy reads an upstream's
+  (`src/manifest/backends/event-stream.ts`), and before it ships §2.4 says
+  which bytes of an event are its `event_data` and gives `close_status` a
+  value for a stream its source ended early.
+
+RECEIPTS.md §2.4 says so in its status, and
+`test/routes/receipt-emitter.test.ts` holds an event-stream answer to a
+receipt over its whole body.

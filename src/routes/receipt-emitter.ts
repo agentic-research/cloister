@@ -13,8 +13,9 @@
 //   4. Returns a NEW Response carrying the original body + an added
 //      `Interlace-Receipt` header.
 //
-// Streaming responses are handled by the sibling
-// `wrapSseWithReceiptStream` helper (RECEIPTS.md §2.4).
+// Every answer is signed whole, whatever its media type: the edge writes no
+// stream (ADR-0015, amended 2026-12-23), and RECEIPTS.md §2.4's stream chain
+// is for an actor that streams.
 //
 // ## When does a receipt get emitted?
 //
@@ -42,7 +43,6 @@ import {
 import { base64Decode } from "../wire/base64.ts";
 import { canonicalDecimalValue } from "../wire/decimal.ts";
 import { hexDecode } from "../wire/hex.ts";
-import { hasMediaType } from "../wire/media-type.ts";
 import {
   type DelegatedReceiptSigner,
   delegatedReceiptSignerFrom,
@@ -274,12 +274,10 @@ function resolveEpoch(env: CoreEnv): number {
 // ── Per-request emission ──────────────────────────────────────────────────
 
 /**
- * Wrap a non-streaming response with an `Interlace-Receipt` header.
+ * Wrap a response with an `Interlace-Receipt` header.
  *
  * Behavior:
  *   - status outside 200..299 → return unchanged.
- *   - response body is a stream (e.g. SSE)  → return unchanged; caller
- *     should use the streaming wrapper instead.
  *   - context.signer is null → return unchanged (Phase 1).
  *   - otherwise: read the body, hash it, sign, attach header, return
  *     a new Response with the body bytes already buffered in memory.
@@ -291,8 +289,9 @@ function resolveEpoch(env: CoreEnv): number {
  * Body buffering matters: workerd Response bodies are usually streams,
  * so to commit to `body_hash` we read the body once. For typical
  * cloister responses (JSON-RPC over POST /mcp) the bodies are small
- * (KB range), so buffering is cheap. SSE responses NEVER hit this
- * function — they use the streaming wrapper.
+ * (KB range), so buffering is cheap. A streamed answer would be read whole
+ * here, and so would not stream: the edge writes none, and §2.1 signs every
+ * answer it writes, whatever its media type.
  *
  * NB: the call MUST happen AFTER the original response is built;
  * callers should not pre-buffer.
@@ -303,14 +302,6 @@ export async function attachReceipt(
 ): Promise<Response> {
   if (!ctx.signer && !ctx.delegated) return response;
   if (response.status < 200 || response.status >= 300) return response;
-
-  // An event stream is signed as it closes, by the streaming wrapper, so it
-  // is left to it: the response's media type says which it is, read by the
-  // MIME grammar (`hasMediaType`), and any other is signed here, whole.
-  if (hasMediaType(response.headers, "text/event-stream")) {
-    // Caller should be using wrapSseWithReceiptStream; pass through.
-    return response;
-  }
 
   // Read body bytes for hashing. workerd's Response stream is read-once.
   const bodyBuf = new Uint8Array(await response.arrayBuffer());
