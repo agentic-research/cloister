@@ -17,6 +17,8 @@ cloister-specific block under `_meta`.
   and warns you it did so.
 - Add `_meta."art.cloister/v1".groups[]` to partition your tools into
   **N** backends, one per group.
+- Publish more than one image? Add `bundles[]` to say which bundle runs
+  which (§4).
 - The wire schema (exhaustive field rules) lives in
   [`leyline-schema-spec/mcp-tool/v1/`](https://github.com/agentic-research/ley-line-open/blob/main/rs/ll-core/schema-spec/mcp-tool/v1/README.md);
   this page is the how-to.
@@ -49,7 +51,7 @@ root of the [rosary](https://github.com/agentic-research/rosary) repo:
 
 That is enough for cloister to consume the server. What it is **not**
 enough for is *fine-grained routing*: with no cloister block, all of the
-server's tools land in a single coarse backend (see §4).
+server's tools land in a single coarse backend (see §5).
 
 > **Vendor `_meta` is yours to use.** rosary also ships
 > `_meta."io.github.agentic-research.rosary/transports"` and
@@ -102,7 +104,7 @@ Three rules worth internalizing:
    list are not bound to any backend by this block.
 2. **Empty `upstreamNames` is invalid** (a no-op group). If you want to
    opt in but declare no groups, ship `groups: []` — but prefer just
-   omitting the block (§4).
+   omitting the block (§5).
 3. **Don't double-prefix.** If every `upstreamNames` entry already
    starts with `advertisedPrefix`, cloister advertises them verbatim
    rather than re-prefixing. So `advertisedPrefix: "rsry_bead_"` over
@@ -156,7 +158,61 @@ The framing is ADR-0030 §A5 (composable tenancy).
 
 ---
 
-## 4. What happens without the block (the fallback)
+## 4. (Optional) say which bundle runs which image
+
+A server that publishes more than one image says which bundle runs which, in
+a `bundles` list alongside `groups`. cloister cannot work it out from the
+images' names: notme's bundle `notme-identity` runs the image
+`ghcr.io/agentic-research/notme`. Each image is one of your `packages[]` oci
+entries, or, for a server that publishes images and serves no MCP, one of the
+`artifacts` under `_meta."io.modelcontextprotocol.registry/publisher-provided"`
+([ADR-0038](../adr/0038-derive-bundle-image-from-packages.md)).
+
+```json
+"art.cloister/v1": {
+  "bundles": [
+    {
+      "name": "acme-api",
+      "package": "ghcr.io/acme/api",
+      "tier": "cluster",
+      "kind": "external",
+      "httpPort": 8080,
+      "rationale": "Serves the API over HTTP."
+    },
+    {
+      "name": "acme-indexer",
+      "package": "ghcr.io/acme/indexer",
+      "kind": "external",
+      "ipcSocket": "/run/acme/indexer.sock"
+    }
+  ]
+}
+```
+
+| Field | Required? | Meaning |
+|---|---|---|
+| `name` | **yes** (non-empty, unique in this list) | The bundle, as the operator's `cluster.toml` names it. |
+| `package` | **yes** (non-empty) | The image the bundle runs: the `identifier` of one of your images, exactly as this file writes it. |
+| `tier` | no | `"hypervisor"` or `"cluster"`, the bundle's tier ([ADR-0011](../adr/0011-hypervisor-bundle-boundary.md)). |
+| `kind` | no | `"external"` for a process with its own image, `"workerd"` for a Worker in another bundle's workerd. |
+| `httpPort` | no | The TCP port the bundle serves HTTP on, from 0 to 65535. 0 means none. |
+| `ipcSocket` | no | The unix socket path the bundle serves tool calls on. `""` means none. |
+| `rationale` | no | Prose for a person reading the file. cloister does not read it. |
+
+When the input resolves, cloister pins each image a row names in
+`cluster.lock.toml` (`[[inputs.<name>.ociBundles]]`), with what the row says
+of its bundle. The operator's `cluster.toml` stays authoritative: `task lint`
+warns where it says otherwise (Inv 14). A row cloister cannot read refuses the
+input, naming the row and the field, and a field this list does not define is
+not read.
+
+The list is specified in
+[ADR-0041](../adr/0041-image-publish-contract.md) (amended 2026-12-23) until
+mcp-tool/v1 defines it.
+
+---
+
+## 5. What happens without the block (the fallback)
 
 A `server.json` with **no** `art.cloister/v1` block is **not** an error.
 The resolver falls back to a single coarse backend and emits a build
@@ -176,7 +232,7 @@ rosary from one coarse backend to per-group backends.
 
 ---
 
-## 5. The full loop — from `server.json` to routed tools
+## 6. The full loop — from `server.json` to routed tools
 
 ```
 your server.json  ──cloister add──▶  [inputs.<name>] in cluster.toml
@@ -262,12 +318,14 @@ from = "file:///Users/you/remotes/art/rosary/server.json"
 
 ---
 
-## 6. Reference
+## 7. Reference
 
 - **Wire schema (exhaustive field rules + constraint matrix):**
   [`leyline-schema-spec/mcp-tool/v1/wire/meta-groups.md`](https://github.com/agentic-research/ley-line-open/blob/main/rs/ll-core/schema-spec/mcp-tool/v1/wire/meta-groups.md)
 - **Spec proper + the synthetic multi-group vector:**
   [`leyline-schema-spec/mcp-tool/v1/README.md`](https://github.com/agentic-research/ley-line-open/blob/main/rs/ll-core/schema-spec/mcp-tool/v1/README.md)
+- **The `bundles` list:** ADR-0041, amended 2026-12-23,
+  [`adr/0041-image-publish-contract.md`](../adr/0041-image-publish-contract.md)
 - **Why `_meta` reverse-DNS is the extension surface:** ADR-0026,
   [`adr/0026-tool-composition-model.md`](../adr/0026-tool-composition-model.md)
 - **Running the resulting tools securely through cloister:**

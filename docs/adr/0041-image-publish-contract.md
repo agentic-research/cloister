@@ -315,6 +315,74 @@ moves is its own decision.
   a `digest` field, and a digest written inside the identifier; the documents
   read for this amendment do not say whether the registry accepts either.
 
+## Amendment 2026-12-23 — the topology block, specified and read as written (cloister-ca2582)
+
+### What was there
+
+The 2026-12-09 amendment pins each image a producer's topology block names
+(§2), and joins a bundle to its image by the identifier as the document
+writes it (§4). The block is a `bundles` list in the server.json's
+`_meta."art.cloister/v1"`. notme's names the bundle each of its two images
+runs, and says what each bundle's tier, kind and port or socket are, which
+the lock carries for Inv 14 to compare with what `cluster.toml` says
+(`cloister-d8e8fb`).
+
+No document specified the list. ley-line-open's mcp-tool/v1 specifies the
+`art.cloister/v1` block and defines its `groups` and `tenancy` and no other
+field
+([`leyline-schema-spec/mcp-tool/v1/wire/meta-groups.md`](https://github.com/agentic-research/ley-line-open/blob/main/rs/ll-core/schema-spec/mcp-tool/v1/wire/meta-groups.md)):
+a field it does not define is no error, and has no meaning in v1. The
+resolver read the list as it found it. A row with no `name` or no `package`
+was skipped, a fact of the wrong type was read as not stated, `package` was
+trimmed before §4 matched it, a second row of one name replaced the first,
+and a `bundles` that was not a list was read as none.
+
+### Decision
+
+1. **The list is specified here until mcp-tool/v1 defines it.** That spec is
+   ley-line-open's, and it gained `tenancy` the same way, from ADR-0030 §A5.
+   Each row is an object:
+
+   | Field | Required | Value |
+   |---|---|---|
+   | `name` | yes | The bundle, as `cluster.toml` names it: a non-empty string, unique in the list |
+   | `package` | yes | The image the bundle runs: an artifact's `identifier`, as the document writes it (§4) |
+   | `tier` | no | A `Tier`: `hypervisor` or `cluster` ([ADR-0011](0011-hypervisor-bundle-boundary.md)) |
+   | `kind` | no | The name of a member of `Bundle`'s `kind` union: `workerd` or `external` |
+   | `httpPort` | no | `ExternalBundle.httpPort`, a UInt16: an integer from 0 to 65535, 0 for none |
+   | `ipcSocket` | no | `ExternalBundle.ipcSocket`: a string, `""` for none |
+   | `rationale` | no | Prose for a reader, which cloister does not read |
+
+   The resolver reads the values `tier` and `kind` may take from the capnp
+   schema (`src/generated/cluster.schema.json`). A field the list does not
+   define is not read, as mcp-tool/v1 has it for a group's: a later version
+   may give it a meaning. An absent or `null` `bundles` is no list, as for
+   `groups`.
+2. **A row the resolver cannot read is refused**, naming the input, the row
+   and the field, before any registry is asked: a `bundles` that is not a
+   list, a row that is not an object, one with no `name` or no `package`, one
+   whose `name` an earlier row names, and a fact that is no value of its
+   field.
+3. **A row is read as written.** `package` is matched as written, with
+   nothing trimmed. A fact a row does not state is not stated.
+
+### What holds it
+
+`cli/test/cluster/resolve-inputs.test.mjs`:
+
+- Each refusal, by its message, and rows read as written, a package with
+  spaces around it among them.
+- A row the resolver cannot read refuses the input before any registry is
+  asked.
+- What each row says of its bundle reaches the bundle's lock row, and a port
+  of 0 reaches it as none.
+
+### Still open
+
+- mcp-tool/v1 does not define the list.
+- The generated schemas bound a UInt16 below and not above, so the resolver
+  writes `httpPort`'s upper bound itself.
+
 ## Coordinated with
 
 - `cloister-bd73a7` (this ADR + the publish wiring).
