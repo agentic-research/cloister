@@ -81,7 +81,7 @@ function realVerifier(): LeaseVerifier {
   };
   return async (request, body, verifierEnv, parsed) => {
     const verdict = await verifyAndUpsertLease({
-      req: request, body, id: 0, method: "vaultProxy",
+      req: request, body, method: "vaultProxy",
       params: parsed ?? {}, env: verifierEnv, bundle, nowMs: HAPPY_NOW_MS,
     });
     if ("code" in verdict) return { ok: false, status: 401 };

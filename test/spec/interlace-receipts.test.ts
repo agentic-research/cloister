@@ -6,7 +6,7 @@ import { McpEdgeRoute } from "../../src/routes/mcp.ts";
 import type { Env, McpTool } from "../../src/types.ts";
 import { valueResult, type ToolBackend } from "../../src/backends.ts";
 import { MASTER_PUBKEY_B64_STD } from "../wire/fixtures/cert-chain.ts";
-import { CERT_ADMIN_B64, signedMcpRequest } from "../helpers/signed-request.ts";
+import { CERT_ADMIN_B64, signedMcpRequest, signedRequest } from "../helpers/signed-request.ts";
 import { _resetCache } from "../../src/storage/ca-bundle-cache.ts";
 import { bundleCanonical } from "../../src/storage/bundle-canonical.ts";
 import {
@@ -127,6 +127,45 @@ describe("integration: receipt emission on POST /mcp", () => {
     expect(decoded.value.commitment.status).toBe(200);
     // Epoch committed must match env binding.
     expect(decoded.value.commitment.epoch).toBe(1);
+  });
+
+  // A notification the gate admits is accepted with 202 and no body, and its
+  // receipt is over that answer: the status and the empty body (RECEIPTS.md
+  // §2.1, §2.6). A notification's scope names no method the gateway serves,
+  // so the request is signed with a certificate whose scope is "*".
+  it("signs a receipt over the 202 and the empty body of a notification the gate admits", async () => {
+    const { privateKey: rootKey, publicKeyB64 } = await makeRootKey();
+    const bundle = await makeBundleResponder(rootKey);
+    const responder = async (req: Request) => {
+      if (new URL(req.url).pathname === "/internal/ca-bundle") {
+        return new Response(JSON.stringify(bundle), { status: 200 });
+      }
+      return new Response("not found", { status: 404 });
+    };
+    const testEnv = envWith({
+      INTERLACE_ROOT_PUBKEY: publicKeyB64,
+      RECEIPT_SIGNING_KEY:   KEYPAIR_B64STD,
+      RECEIPT_EPOCH:         "1",
+    }, responder);
+    const route = new McpEdgeRoute([NOOP_BACKEND]);
+    const { request } = await signedRequest({
+      body:    new TextEncoder().encode(JSON.stringify({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 3 } })),
+      url:     "https://example.com/mcp",
+      tsMs:    Date.now(),
+      certB64: CERT_ADMIN_B64,
+    });
+    const resp = await route.handle(request, testEnv);
+    expect(resp.status).toBe(202);
+    expect(await resp.text()).toBe("");
+
+    const headerValue = resp.headers.get(INTERLACE_RECEIPT_HEADER);
+    expect(headerValue).not.toBeNull();
+    const decoded = decodeReceiptHeader(headerValue!);
+    expect(decoded.ok).toBe(true);
+    if (!decoded.ok) return;
+    expect(await verifyEd25519(PUB, decoded.value.signature, encodeCommitment(decoded.value.commitment))).toBe(true);
+    expect(decoded.value.commitment.status).toBe(202);
+    expect(decoded.value.commitment.bodyHash).toEqual(await sha256(new Uint8Array(0)));
   });
 
   it("does NOT emit a receipt when RECEIPT_SIGNING_KEY is unset (Phase 1 mode)", async () => {

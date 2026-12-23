@@ -464,6 +464,11 @@ The MCP face is **Streamable HTTP**: a client sends JSON-RPC in a `POST /mcp`
 and reads the answer from that response. Every tool call above is one such
 request. The protocol version cloister advertises is `2026-07-28`.
 
+A message with no `id` is a notification, which no answer is written to. The
+edge gates one as it gates a request, and accepts one the gate admits with 202
+and no body, which its receipt commits to
+([ADR-0015](adr/0015-mcp-spec-alignment.md), amended 2026-12-23).
+
 `GET /mcp` still answers with the older HTTP+SSE stream. That transport is
 deprecated by the MCP specification and is kept only for its twelve-month
 window; nothing new should be built on it.
@@ -476,6 +481,10 @@ sequenceDiagram
     C->>GW: POST /mcp — JSON-RPC request
     Note over GW: lease gate, then dispatch to a backend
     GW-->>C: 200 — JSON-RPC result (+ Interlace-Receipt header)
+
+    C->>GW: POST /mcp — JSON-RPC notification, with no id
+    Note over GW: lease gate, then the gateway's own state alone
+    GW-->>C: 202 and no body (+ Interlace-Receipt header)
 
     Note over C,GW: deprecated, kept for the transition window
     C->>GW: GET /mcp

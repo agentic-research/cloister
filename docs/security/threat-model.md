@@ -910,6 +910,17 @@ message, its first, bounded (`definitionRefusal`, `src/backends.ts`), so
 what the edge writes for a refused message is bounded however many problems
 the message holds.
 
+A notification, a message with no `id` member (JSON-RPC 2.0 §4.1), is gated
+as a request is and is never dispatched (ADR-0015, amended 2026-12-23). One
+the gate refuses gets the gate's refusal, so leaving a message's `id` out
+reaches nothing the gate did not admit. One it admits is accepted with 202 and
+no body, and its receipt commits to that answer (RECEIPTS.md §2.1, §2.6). Its
+scope is `unknown:<method>`, as for any method the gateway does not serve, so
+only a certificate whose scope is `*` admits one (§6.3.1). What it does is
+the gateway's own state: on the legacy revision,
+`notifications/roots/list_changed` forgets the roots the gateway holds for the
+peer the lease names.
+
 ### Adversary model deltas
 
 | Adversary capability | Legacy mitigation | Sessionless mitigation | Delta |

@@ -251,7 +251,7 @@ describe("lease-pipeline bench (cloister-747d98)", () => {
         method: "tools/call", params: SAMPLE_PARAMS, tsMs: HAPPY_NOW_MS,
       });
       const r = await verifyAndUpsertLease({
-        req: signed.request, body: signed.body, id: 1,
+        req: signed.request, body: signed.body,
         method: "tools/call", params: SAMPLE_PARAMS,
         env, bundle, nowMs: HAPPY_NOW_MS,
       });
@@ -264,7 +264,7 @@ describe("lease-pipeline bench (cloister-747d98)", () => {
       });
       const t0 = performance.now();
       const r = await verifyAndUpsertLease({
-        req: signed.request, body: signed.body, id: 1,
+        req: signed.request, body: signed.body,
         method: "tools/call", params: SAMPLE_PARAMS,
         env, bundle, nowMs: HAPPY_NOW_MS,
       });

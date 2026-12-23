@@ -17,6 +17,13 @@ export interface JsonRpcRequest {
   id: JsonRpcId;
 }
 
+/** A JSON-RPC 2.0 notification (§4.1): a request with no `id` member, which no answer is written to. */
+export interface JsonRpcNotification {
+  jsonrpc: "2.0";
+  method: string;
+  params?: unknown;
+}
+
 export interface JsonRpcResponse {
   jsonrpc: "2.0";
   result?: unknown;
