@@ -29,7 +29,7 @@ export interface ToolBackend {
   /**
    * Invoke a tool. The optional `peerFp` carries the calling peer's
    * fingerprint from the verified lease (or the anonymous sentinel in
-   * dev/test mode). HttpForward backends thread this into the reverse-RPC
+   * dev/test mode). mcpProxy backends thread this into the reverse-RPC
    * handler so upstream `roots/list` requests answer with the right
    * peer's filesystem-roots cache. Static / non-MCP backends ignore it.
    */

@@ -65,7 +65,7 @@ function makeManifest(overrides: Partial<Gateway> = {}): Gateway {
                   },
                 },
               },
-              // httpForward — externally-shaped; should appear
+              // mcpProxy — externally-shaped; should appear
               {
                 name:          "lsp",
                 handlesPrefix: "lsp_",
@@ -78,7 +78,7 @@ function makeManifest(overrides: Partial<Gateway> = {}): Gateway {
                   },
                 },
               },
-              // httpForward + dynamic tools — should appear
+              // mcpProxy + dynamic tools — should appear
               {
                 name:          "mache",
                 handlesPrefix: "mache_",
@@ -146,7 +146,7 @@ describe("synthesizeAll", () => {
   it("emits one envelope per externally-shaped backend", () => {
     const out = synthesizeAll(makeManifest(), "http://cloister.example");
     // The fixture has 3 backends: bead (durableObject, excluded), lsp
-    // (httpForward), mache (httpForward dynamic). 2 entries expected.
+    // (mcpProxy), mache (mcpProxy dynamic). 2 entries expected.
     expect(out.length).toBe(2);
   });
 
@@ -256,8 +256,8 @@ describe("WellKnownMcpRegistryRoute — list endpoint", () => {
   });
 
   it("server count matches the number of external backends in the manifest", async () => {
-    // Construct a manifest with 1 durableObject + 3 httpForwards. Only
-    // the 3 httpForwards should be exposed.
+    // Construct a manifest with 1 durableObject + 3 mcpProxy backends.
+    // Only the 3 mcpProxy backends should be exposed.
     const m: Gateway = {
       ...makeManifest(),
       routes: [
@@ -473,7 +473,7 @@ describe("WellKnownMcpRegistryRoute — detail endpoint", () => {
   it("filter-included backends (lsp, leyline-lifecycle, mache) still return 200 with full server.json", async () => {
     // Lock the positive path: the fix must NOT regress the included
     // backend kinds. Use the realistic-shape fixture from the top of
-    // this file (lsp + mache are httpForward) plus a leyline-net entry
+    // this file (lsp + mache are mcpProxy) plus a leyline-net entry
     // to cover both included kinds.
     const m: Gateway = {
       ...makeManifest(),
@@ -489,17 +489,17 @@ describe("WellKnownMcpRegistryRoute — detail endpoint", () => {
                   kind: { durableObject: { binding: "BEAD_STORE", keyArg: "repo", tools: [] } },
                 },
                 {
-                  name:          "lsp",   // httpForward — included
+                  name:          "lsp",   // mcpProxy — included
                   handlesPrefix: "lsp_",
                   kind: { mcpProxy: { urlBinding: "LLO_MCP_URL", tools: [] } },
                 },
                 {
-                  name:          "leyline-lifecycle", // httpForward — included
+                  name:          "leyline-lifecycle", // mcpProxy — included
                   handlesPrefix: "",
                   kind: { mcpProxy: { urlBinding: "LLO_MCP_URL", tools: [] } },
                 },
                 {
-                  name:          "mache", // httpForward dynamic — included
+                  name:          "mache", // mcpProxy dynamic — included
                   handlesPrefix: "mache_",
                   kind: { mcpProxy: { urlBinding: "MACHE_MCP_URL", tools: [], dynamicTools: true } },
                 },

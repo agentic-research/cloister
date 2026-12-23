@@ -305,7 +305,7 @@ export class WellKnownMcpRegistryRoute implements EdgeRoute {
  *   - `serviceBinding` (notme) — same reasoning. Workerd Fetcher
  *     binding, not an addressable MCP server.
  *
- * Included: `httpForward` and `leylineNet` — both project to a real
+ * Included: `mcpProxy` and `leylineNet` — both project to a real
  * upstream that consumers could call directly given the right network
  * placement.
  */
@@ -333,7 +333,7 @@ export function synthesizeAll(manifest: Gateway, base: string): readonly ServerE
 function synthesizeOne(backend: Backend, base: string): ServerDetail | null {
   const k = backend.kind;
   if ("mcpProxy" in k) {
-    return buildDetailFromHttpForward(backend, k.mcpProxy, base);
+    return buildDetailFromMcpProxy(backend, k.mcpProxy, base);
   }
   if ("leylineNet" in k) {
     return buildDetailFromLeylineNet(backend, k.leylineNet, base);
@@ -343,15 +343,15 @@ function synthesizeOne(backend: Backend, base: string): ServerDetail | null {
   return null;
 }
 
-function buildDetailFromHttpForward(
+function buildDetailFromMcpProxy(
   backend:  Backend,
-  forward:  HttpForwardBackend,
+  proxy:    HttpForwardBackend,
   base:     string,
 ): ServerDetail {
   return {
     $schema:     SERVER_JSON_SCHEMA_URL,
     name:        `${SERVER_NAME_PREFIX}${backend.name}`,
-    description: describeBackend(backend, forward.tools.length, /* dynamic= */ !!forward.dynamicTools),
+    description: describeBackend(backend, proxy.tools.length, /* dynamic= */ !!proxy.dynamicTools),
     // Cloister doesn't track upstream versions — emit a placeholder
     // that's spec-valid (semver). When per-upstream version is wired
     // (e.g. via dynamic capabilities), this becomes the real value.
