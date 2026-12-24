@@ -28,6 +28,7 @@
 
 import { test } from "node:test";
 import { flatTaskfiles, taskGraph, tasksRun } from "../lib/taskfiles.mjs";
+import { trackedFiles } from "../lib/tracked-files.mjs";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { resolve, dirname } from "node:path";
@@ -583,6 +584,18 @@ test("PROPERTY: a task that takes arguments runs every time it is asked", () => 
     ([name]) => `${name} takes arguments, which nothing that skips it reads: \`task ${name} -- <other>\` would do nothing`,
     ([, t]) => !skips(t),
   );
+});
+
+// package.json's `dev` ran `wrangler dev` with no config and no env file named,
+// beside `task dev`, which names both, and no gate read it. A command written
+// once, as a task, is one the rails over the task graph read. A script by the
+// name of one of pnpm's lifecycle steps would run at each install too.
+test("PROPERTY: package.json names no script: a command of the checkout's is a task", () => {
+  const manifests = trackedFiles(ROOT, "package.json", "**/package.json");
+  assert.ok(manifests.includes("package.json"), "the checkout's own package.json is read");
+  const scripts = manifests.flatMap((path) =>
+    Object.keys(JSON.parse(readFileSync(resolve(ROOT, path), "utf8")).scripts ?? {}).map((name) => `${path}: ${name}`));
+  assert.deepEqual(scripts, []);
 });
 
 // scripts/ once held 25 files whose whole body was `export * from "../cli/..."`:

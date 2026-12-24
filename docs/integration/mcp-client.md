@@ -46,7 +46,7 @@ For the ART tool runbook (`mache` and `rosary` / `rsry`), see
 |---|---|
 | `task dev` (wrangler dev, single worker, local) | `http://localhost:8787/mcp` |
 | `task cluster:up` (full topology — cloister + notme + ley-line-open + mache + rosary) | `http://localhost:8787/mcp` (cloister-router is the public face) |
-| `pnpm exec wrangler deploy` (Cloudflare Workers production) | `https://<your-subdomain>.<account>.workers.dev/mcp` |
+| `pnpm exec wrangler deploy --config wrangler.toml` (Cloudflare Workers production) | `https://<your-subdomain>.<account>.workers.dev/mcp` |
 | `task image:run` (self-hosted OCI image, serving the cluster directory's `gateway/`) | `http://<host>:8787/mcp`, typically behind a tunnel — see [`docs/deployment/off-platform-peers.md`](../deployment/off-platform-peers.md) for the CF Tunnel / WARP shape |
 
 A client that signs its own requests points at one of these. One that does

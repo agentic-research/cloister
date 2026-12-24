@@ -40,11 +40,6 @@
   "bin": {
     "cloister": "./bin/cloister.mjs"
   },
-  "scripts": {
-    "dev": "wrangler dev",
-    "deploy": "wrangler deploy",
-    "type-check": "tsc --noEmit"
-  },
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "0.16.5",
     "@cloudflare/workers-types": "^4.20260702.1",
