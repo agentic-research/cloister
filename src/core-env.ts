@@ -256,6 +256,11 @@ export interface CoreEnv {
   /// Dev CA bundle epoch (decimal). Must equal the dev cert's epoch.
   /// Defaults to 1 when unset. Dev-only.
   DEV_CA_EPOCH?: string;
+  /// When the run made its authority, in Unix milliseconds (decimal), which
+  /// a run's gateway publishes as its epoch's `issued_at_ms` (RECEIPTS.md
+  /// §2.3; ADR-0042, amended 2026-12-24). Read only in a run, where it is
+  /// required. Dev-only.
+  DEV_CA_ISSUED_AT_MS?: string;
   /// The origin of the run's receipt signer, `http://127.0.0.1:<port>`, which
   /// `cloister run` serves the run's authority on (ADR-0042, amended
   /// 2026-12-23). When `CLOISTER_MODE === "dev"` and this is set, the gateway

@@ -6,22 +6,23 @@
  * declaration (gateway/gateway.json), never hand-maintained alongside.
  *
  * Schema follows Interlace §4.1 (extended Cloudflare Agent Skills RFC).
- * The actor's master public key bytes are loaded from the env binding
- * named in `actor.pubkeyBinding` and emitted as base64url at request
- * time; the binding name itself is in the manifest, the key bytes are
- * not.
+ * The actor and its receipt epochs are what the gateway publishes of
+ * itself (`publication`, `src/routes/published-actor.ts`): the declared
+ * actor, whose master public key is the text of the env binding named in
+ * `actor.pubkeyBinding`, as written, and the epochs TrustStore records;
+ * or, in a run, the run's authority and its one epoch (ADR-0042, amended
+ * 2026-12-24).
  *
- * Empty `actor.fingerprint` opts the cloister out of Interlace
- * discovery — the route returns 404 in that case so peers fall back to
- * out-of-band configuration.
+ * A gateway that publishes no actor (no `actor.fingerprint` and no
+ * `INTERLACE_ACTOR_FP`) opts out of Interlace discovery — the route
+ * returns 404 in that case so peers fall back to out-of-band
+ * configuration.
  */
 
 import { claimMatcher, type EdgeRoute } from "../router.ts";
 import { FIXED_MOUNTS } from "../manifest/route-claims.ts";
 import type { Env } from "../types.ts";
-import { bindingText } from "../core-env.ts";
-import { resolveActorFingerprint } from "./actor-fingerprint.ts";
-import { trustStoreStub } from "../trust-store.ts";
+import { publication, runMisconfigured, type Publication, type PublishedActor, type ReceiptEpochs } from "./published-actor.ts";
 import { logEvent } from "../obs/log.ts";
 import { scopeOf } from "./lease-scope.ts";
 import type {
@@ -48,16 +49,22 @@ export class WellKnownInterlaceRoute implements EdgeRoute {
   }
 
   async handle(_request: Request, env: Env): Promise<Response> {
-    if (!resolveActorFingerprint(this.manifest.actor.fingerprint, env)) {
+    let published: Publication;
+    try {
+      published = await publication(this.manifest, env);
+    } catch (error) {
+      return runMisconfigured(error, "well_known");
+    }
+    if (published.actor === null) {
       return new Response("interlace discovery disabled", { status: 404 });
     }
 
-    // Fetch CA bundle epochs from TrustStore for the §2.3 epoch index.
-    // Unreachable / empty TrustStore degrades to an empty array — the
-    // index still emits the 0.2.0 shape so clients can rely on
-    // `epochs: []` as a feature signal vs schema-missing.
-    const epochs = await fetchEpochSummaries(env);
-    const body = synthesize(this.manifest, env, epochs);
+    // Fetch the receipt epochs for the §2.3 epoch index. An unreachable
+    // or empty TrustStore degrades to an empty array — the index still
+    // emits the 0.2.0 shape so clients can rely on `epochs: []` as a
+    // feature signal vs schema-missing.
+    const epochs = await fetchEpochSummaries(published.epochs);
+    const body = synthesize(this.manifest, published.actor, epochs);
 
     return new Response(JSON.stringify(body, null, 2), {
       status: 200,
@@ -119,28 +126,28 @@ interface InterlaceDoc {
 }
 
 /**
- * Build the discovery doc body. Pure function over (manifest, env,
+ * Build the discovery doc body. Pure function over (manifest, actor,
  * epochs) so tests don't need a Request or a live TrustStore. The
- * route handler does the TrustStore RPC and passes the projection
- * in via `epochs`.
+ * route handler reads what the gateway publishes (`publication`) and
+ * passes the actor and the epochs in. The attestation repository and the
+ * tunnel are where the gateway is deployed, which the manifest declares.
  */
 export function synthesize(
   manifest: Gateway,
-  env: Env,
+  actor: PublishedActor,
   epochs: readonly ActorCaBundleEntry[] = [],
 ): InterlaceDoc {
-  const actor       = manifest.actor;
+  const declared    = manifest.actor;
   const policy      = manifest.policy;
-  const masterKeyB64 = bindingText(env, actor.pubkeyBinding) ?? "";
 
   const capabilities = manifest.routes.flatMap(routeCapabilities);
 
   const actorDoc: InterlaceDoc["actor"] = {
     fingerprint:       actor.fingerprint,
-    master_public_key: masterKeyB64,
+    master_public_key: actor.masterPublicKey,
     algorithm:         actor.algorithm,
-    ...(actor.attestationRepo ? { attestation_repo: actor.attestationRepo } : {}),
-    ...(actor.tunnelEndpoint  ? { tunnel: { endpoint: actor.tunnelEndpoint } } : {}),
+    ...(declared.attestationRepo ? { attestation_repo: declared.attestationRepo } : {}),
+    ...(declared.tunnelEndpoint  ? { tunnel: { endpoint: declared.tunnelEndpoint } } : {}),
   };
 
   const epochDocs = epochs.map(toEpochDoc);
@@ -217,14 +224,14 @@ function weakEtag(body: InterlaceDoc): string {
 // ── TrustStore epoch fetch ────────────────────────────────────────────────
 
 /**
- * Fetch the actor's CA bundle epochs from TrustStore. Returns an
- * empty array on any error (TrustStore binding missing, RPC throws,
- * etc.) — the index doc still emits the 0.2.0 shape with empty
- * epochs[] so clients can rely on the field's presence.
+ * Fetch the epochs the gateway publishes. Returns an empty array when
+ * TrustStore cannot list them (binding missing, RPC throws, etc.) — the
+ * index doc still emits the 0.2.0 shape with empty epochs[] so clients
+ * can rely on the field's presence.
  */
-async function fetchEpochSummaries(env: Env): Promise<readonly ActorCaBundleEntry[]> {
+async function fetchEpochSummaries(epochs: ReceiptEpochs): Promise<readonly ActorCaBundleEntry[]> {
   try {
-    return await trustStoreStub(env).listCaBundleEpochs();
+    return await epochs.list();
   } catch (error) {
     // TrustStore unreachable — degrade gracefully. The 0.2.0 shape
     // still lands; downstream readers see epochs: [].

@@ -13,6 +13,7 @@ import {
 import {
   attachReceipt,
   receiptedAnswer,
+  runAuthority,
   type ReceiptEmissionContext,
 } from "../../src/routes/receipt-emitter.ts";
 import type { VerifiedLease } from "../../src/routes/lease-middleware.ts";
@@ -20,10 +21,11 @@ import { CaBundleRoute } from "../../src/routes/ca-bundle.ts";
 import type { ReceiptKeyLedger } from "../../src/storage/actor-ca-bundle.ts";
 import { receiptKeyLedger, trustStoreStub } from "../../src/trust-store.ts";
 import { withTrustStoreOfItsOwn } from "../helpers/trust-store.ts";
+import { MISCONFIGURED_RUNS } from "../helpers/run-authority.ts";
 import { fetchedOrigin, originsDigest } from "../../src/wire/origin.ts";
 import { receiptKey, verifiedReceipt } from "../helpers/receipt-key.ts";
 import { NOT_AFTER } from "../wire/fixtures/cert-chain.ts";
-import { base64UrlDecode, base64UrlEncode } from "../../src/wire/base64.ts";
+import { base64Encode, base64UrlDecode, base64UrlEncode } from "../../src/wire/base64.ts";
 
 const SEED = new Uint8Array([
   0x9d, 0x61, 0xb1, 0x9d, 0xef, 0xfd, 0x5a, 0x60,
@@ -421,13 +423,15 @@ describe("receiptedAnswer — the receipt a lease-gated answer carries", () => {
     expect(failures[0]).toMatchObject({ target: "test_route", outcome: "failed", err: { type: "ReceiptConfigError" } });
   });
 
-  // ── in a run (ADR-0042, amended 2026-12-23) ──────────────────────────────
+  // ── in a run (ADR-0042, amended 2026-12-23 and 2026-12-24) ──────────────
   //
   // A run gives its gateway where its authority's signer listens, on the
   // host's loopback address, and the token it knows the gateway by. In dev
   // mode the gateway signs through it and no other signer: each other one
   // signs as an authority the run's gateway does not trust. The stand-in
-  // answers the global fetch the client asks with, for a key made now.
+  // answers the global fetch the client asks with, for a key made now. The
+  // run gives its gateway that authority too, which the gateway publishes as
+  // its actor and holds the signer's facts to.
 
   const SIGNER_ORIGIN = "http://127.0.0.1:4100";
   const SIGNER_TOKEN = "f".repeat(64);
@@ -456,7 +460,10 @@ describe("receiptedAnswer — the receipt a lease-gated answer carries", () => {
       const signature = new Uint8Array(await crypto.subtle.sign("Ed25519", pair.privateKey, init?.body as Uint8Array));
       return json({ signature: base64UrlEncode(signature), epoch: 3 });
     };
-    return { key: { setting: "", publicKey }, actorFp, asked, answer };
+    // What the run gives its gateway of the authority: its master, its epoch
+    // and when the run made it (cli/lib/harness/launch.mjs `runVariables`).
+    const variables = { DEV_CA_MASTER: base64Encode(publicKey), DEV_CA_EPOCH: "3", DEV_CA_ISSUED_AT_MS: "1700000000123" };
+    return { key: { setting: "", publicKey }, actorFp, asked, answer, variables };
   }
 
   /** `run` with the global fetch answered by `answer`, and the warnings it logged, parsed. */
@@ -478,7 +485,7 @@ describe("receiptedAnswer — the receipt a lease-gated answer carries", () => {
     const operator = await receiptKey();
     const answer = new Response("{\"ok\":true}", { status: 200, headers: { "content-type": "application/json" } });
     const { value: signed, warnings } = await withFetch(run.answer as typeof fetch, () =>
-      receiptedAnswer(answer, inRun({ RECEIPT_SIGNING_KEY: operator.setting }), keys, LEASE, "test_route"));
+      receiptedAnswer(answer, inRun({ ...run.variables, RECEIPT_SIGNING_KEY: operator.setting }), keys, LEASE, "test_route"));
 
     const commitment = await verifiedReceipt(signed, run.key);
     expect(commitment.actorFp).toEqual(run.actorFp);
@@ -497,7 +504,7 @@ describe("receiptedAnswer — the receipt a lease-gated answer carries", () => {
     const run = await runSigner({ code: "TIMESTAMP_OUT_OF_RANGE", message: "fixture refusal" });
     const answer = new Response("{\"ok\":true}", { status: 200 });
     const { value: returned, warnings } = await withFetch(run.answer as typeof fetch, () =>
-      receiptedAnswer(answer, inRun(), keys, LEASE, "test_route"));
+      receiptedAnswer(answer, inRun(run.variables), keys, LEASE, "test_route"));
 
     expect(returned).toBe(answer);
     expect(returned.headers.get(INTERLACE_RECEIPT_HEADER)).toBeNull();
@@ -512,10 +519,11 @@ describe("receiptedAnswer — the receipt a lease-gated answer carries", () => {
 
   it("a run's signer that cannot be reached leaves the answer unsigned: no other signer stands in, the operator's key included", async () => {
     const operator = await receiptKey();
+    const { variables } = await runSigner();
     const answer = new Response("{\"ok\":true}", { status: 200 });
     const unreachable = (async () => { throw new TypeError("fetch failed"); }) as typeof fetch;
     const { value: returned, warnings } = await withFetch(unreachable, () =>
-      receiptedAnswer(answer, inRun({ RECEIPT_SIGNING_KEY: operator.setting }), keys, LEASE, "test_route"));
+      receiptedAnswer(answer, inRun({ ...variables, RECEIPT_SIGNING_KEY: operator.setting }), keys, LEASE, "test_route"));
 
     expect(returned).toBe(answer);
     expect(returned.headers.get(INTERLACE_RECEIPT_HEADER)).toBeNull();
@@ -531,6 +539,51 @@ describe("receiptedAnswer — the receipt a lease-gated answer carries", () => {
 
     await verifiedReceipt(signed, operator);
     expect(run.asked).toEqual([]);
+  });
+
+  it.each([
+    ["another actor", async () => base64Encode((await runSigner()).key.publicKey), "3"],
+    ["another epoch", null, "4"],
+  ])("in a run, a signer that answers %s than the run's authority signs nothing: the answer goes unsigned, and the log says why", async (_what, master, epoch) => {
+    const run = await runSigner();
+    const answer = new Response("{\"ok\":true}", { status: 200 });
+    const variables = { ...run.variables, DEV_CA_MASTER: master === null ? run.variables.DEV_CA_MASTER : await master(), DEV_CA_EPOCH: epoch };
+    const { value: returned, warnings } = await withFetch(run.answer as typeof fetch, () =>
+      receiptedAnswer(answer, inRun(variables), keys, LEASE, "test_route"));
+
+    expect(returned).toBe(answer);
+    expect(returned.headers.get(INTERLACE_RECEIPT_HEADER)).toBeNull();
+    expect(warnings).toEqual([{ target: "receipt_emitter", op: "load_signer", outcome: "run_signer_not_the_run_authority" }]);
+    expect(run.asked).toEqual([`GET ${SIGNER_ORIGIN}/receipt-facts`]);
+  });
+
+  it.each(MISCONFIGURED_RUNS)(
+    "in a run whose variables give %s, the answer goes unsigned, the setting named and its value not repeated", async (_what, more, type, message) => {
+    const run = await runSigner();
+    const answer = new Response("{\"ok\":true}", { status: 200 });
+    const { value: returned, warnings } = await withFetch(run.answer as typeof fetch, () =>
+      receiptedAnswer(answer, inRun({ ...run.variables, ...more }), keys, LEASE, "test_route"));
+
+    expect(returned).toBe(answer);
+    expect(warnings).toEqual([{ target: "test_route", op: "attach_receipt", outcome: "failed", err: { type, message } }]);
+    for (const value of Object.values(more)) {
+      if (value) expect(JSON.stringify(warnings).includes(value), value).toBe(false);
+    }
+    expect(run.asked).toEqual([]);
+  });
+
+  it("the run's authority is read from the run's variables in a run, and not outside one", async () => {
+    const run = await runSigner();
+    expect(await runAuthority(inRun(run.variables))).toEqual({
+      master: run.key.publicKey,
+      actorFp: run.actorFp,
+      epoch: 3,
+      issuedAtMs: 1_700_000_000_123,
+    });
+    // Outside dev mode, and in dev mode with no run's signer named, nothing of it is read, a malformed value included.
+    const malformed = { ...run.variables, DEV_CA_MASTER: "bm90LWEta2V5", DEV_CA_ISSUED_AT_MS: "soon" };
+    expect(await runAuthority(inRun({ ...malformed, CLOISTER_MODE: "prod" }))).toBeNull();
+    expect(await runAuthority(inRun({ ...malformed, DEV_RECEIPT_SIGNER: "" }))).toBeNull();
   });
 
   const NOT_LOOPBACK =

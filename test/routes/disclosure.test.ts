@@ -544,7 +544,7 @@ import {
   MASTER_PUBKEY_B64_STD,
 } from "../wire/fixtures/cert-chain.ts";
 import { INTERLACE_RECEIPT_HEADER, sha256 } from "../../src/wire/receipts.ts";
-import { base64UrlEncode } from "../../src/wire/base64.ts";
+import { base64Decode, base64Encode, base64UrlEncode } from "../../src/wire/base64.ts";
 import { receiptKey, servedReceiptKey, verifiedReceipt, type ReceiptKey } from "../helpers/receipt-key.ts";
 import { GOLDEN_POLICY } from "../helpers/signed-request.ts";
 
@@ -597,6 +597,21 @@ describe("DisclosureRoute — receipts (RECEIPTS.md §2.6)", () => {
     expect(receipt.nonce).toEqual(nonce);
     expect(receipt.requestHash).toEqual(await sha256(canonical));
     expect(receipt.bodyHash).toEqual(await sha256(new Uint8Array(await res.arrayBuffer())));
+  });
+
+  it("the page's header names the key the gate verified the lease's certificate chain under: in dev mode, the dev master, whatever root is pinned", async () => {
+    _resetCache();
+    await trustStub().applyAttestation(baseAttestation({ contentHash: HASH_A, prevSelfRef: null }));
+    const { request } = await signedGet(`/interlace/peers/${PEER}`);
+    const pinned = Object.assign({}, receiptEnv(key.setting), { INTERLACE_ROOT_PUBKEY: MASTER_PUBKEY }) as typeof env;
+
+    const res = await new DisclosureRoute(GOLDEN_POLICY).handle(request, pinned);
+
+    expect(res.status).toBe(200);
+    const [header] = await readJsonl(res);
+    const master = base64Encode(base64Decode(MASTER_PUBKEY_B64_STD));
+    expect(master).not.toBe(MASTER_PUBKEY);
+    expect(header).toMatchObject({ type: "header", peer_fingerprint: PEER, master_public_key: master });
   });
 
   it("a 404 the gate admits carries no receipt, and is the 404 every other refusal is", async () => {

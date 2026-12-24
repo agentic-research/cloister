@@ -32,7 +32,7 @@
 // lease the gate verified (ADR-0007, amended 2026-12-23): every one but the
 // vault's proxy, which says why it signs nothing yet.
 
-import type { CoreEnv } from "../core-env.ts";
+import { boundText, type CoreEnv } from "../core-env.ts";
 import {
   INTERLACE_RECEIPT_HEADER,
   buildHeadersCommittedBytes,
@@ -44,7 +44,8 @@ import {
 } from "../wire/receipts.ts";
 import { base64Decode } from "../wire/base64.ts";
 import { canonicalDecimalValue } from "../wire/decimal.ts";
-import { hexDecode } from "../wire/hex.ts";
+import { hexDecode, hexEncode } from "../wire/hex.ts";
+import { devCa } from "../storage/ca-bundle-source.ts";
 import {
   DelegatedReceiptSigner,
   delegatedReceiptSignerFrom,
@@ -126,12 +127,20 @@ export async function buildEmissionContext(args: {
   // In a run, the run's signer and no other (ADR-0042, amended 2026-12-23).
   const run = runReceiptSigner(args.env);
   if (run !== null) {
+    const authority = await readRunAuthority(args.env);
     const facts = await run.probe();
     if (facts === null) {
       // No other signer stands in: each signs as another authority than the
       // one the run's gateway trusts, whose receipts a peer that trusts the
       // run's authority refuses.
       logEvent("warn", { target: "receipt_emitter", op: "load_signer", outcome: "run_signer_unavailable" });
+      return null;
+    }
+    if (hexEncode(facts.actorFp) !== hexEncode(authority.actorFp) || facts.epoch !== authority.epoch) {
+      // The gateway publishes the run's authority as its actor (ADR-0042,
+      // amended 2026-12-24), so it signs as no other: a receipt naming
+      // another actor or epoch is one the gateway's own index disowns.
+      logEvent("warn", { target: "receipt_emitter", op: "load_signer", outcome: "run_signer_not_the_run_authority" });
       return null;
     }
     return {
@@ -196,13 +205,23 @@ export async function buildEmissionContext(args: {
 }
 
 /**
- * The run's receipt signer, when the gateway serves a run (ADR-0042, amended
- * 2026-12-23): in dev mode, with `DEV_RECEIPT_SIGNER` set. A run's gateway
- * trusts the run's authority (`DEV_CA_MASTER`), and the run serves that
- * authority's signer on the host's loopback address, which this asks by
- * notme's contract over HTTP (`httpReceiptSigner`), authenticated by the
- * run's token, `DEV_RECEIPT_SIGNER_TOKEN`. Null outside a run, where neither
- * is read.
+ * Where the run's receipt signer listens, when the gateway serves a run
+ * (ADR-0042, amended 2026-12-23): in dev mode, with `DEV_RECEIPT_SIGNER`
+ * set. Undefined otherwise. This is the one test of whether the gateway
+ * serves a run: its signer (`runReceiptSigner`) and the actor it publishes
+ * (`runAuthority`) both take it from here.
+ */
+function runSignerOrigin(env: CoreEnv): string | undefined {
+  return env.CLOISTER_MODE === "dev" ? boundText(env.DEV_RECEIPT_SIGNER) : undefined;
+}
+
+/**
+ * The run's receipt signer, when the gateway serves a run (`runSignerOrigin`).
+ * A run's gateway trusts the run's authority (`DEV_CA_MASTER`), and the run
+ * serves that authority's signer on the host's loopback address, which this
+ * asks by notme's contract over HTTP (`httpReceiptSigner`), authenticated by
+ * the run's token, `DEV_RECEIPT_SIGNER_TOKEN`. Null outside a run, where
+ * neither is read.
  *
  * The origin is read as the run writes it, `http://127.0.0.1:<port>`, as the
  * URL parser writes an origin, so the token is sent to the host's loopback
@@ -212,8 +231,9 @@ export async function buildEmissionContext(args: {
  * no token.
  */
 function runReceiptSigner(env: CoreEnv): DelegatedReceiptSigner | null {
-  if (env.CLOISTER_MODE !== "dev" || !env.DEV_RECEIPT_SIGNER) return null;
-  if (!isLoopbackOrigin(env.DEV_RECEIPT_SIGNER)) {
+  const origin = runSignerOrigin(env);
+  if (origin === undefined) return null;
+  if (!isLoopbackOrigin(origin)) {
     throw new ReceiptConfigError(
       "DEV_RECEIPT_SIGNER is set and is not an origin on the host's loopback address, " +
       "written http://127.0.0.1:<port> as a URL parser writes an origin",
@@ -229,7 +249,65 @@ function runReceiptSigner(env: CoreEnv): DelegatedReceiptSigner | null {
   if (problem !== null) {
     throw new ReceiptConfigError(`DEV_RECEIPT_SIGNER_TOKEN is set and is not a bearer token: it ${problem}`);
   }
-  return new DelegatedReceiptSigner(httpReceiptSigner(env.DEV_RECEIPT_SIGNER, token));
+  return new DelegatedReceiptSigner(httpReceiptSigner(origin, token));
+}
+
+/** The run's authority, as its gateway publishes it (`runAuthority`). */
+export interface RunAuthority {
+  /** The master's raw Ed25519 public key, 32 bytes: `DEV_CA_MASTER`. */
+  readonly master: Uint8Array;
+  /** The actor fingerprint a receipt it signs carries: the SHA-256 of the master's key (RECEIPTS.md §2.1). */
+  readonly actorFp: Uint8Array;
+  /** The epoch its certificates and receipts carry: `DEV_CA_EPOCH`. */
+  readonly epoch: number;
+  /** When the run made it, in Unix milliseconds: `DEV_CA_ISSUED_AT_MS`. */
+  readonly issuedAtMs: number;
+}
+
+/**
+ * The run's authority, when the gateway serves a run (`runSignerOrigin`), and
+ * null otherwise: the master the run's gateway trusts, read as the lease gate
+ * reads it (`devCa`), the actor fingerprint and epoch a receipt it signs
+ * carries, and when the run made it. A run's gateway publishes it as its
+ * actor, with that one epoch, and signs as no other (ADR-0042, amended
+ * 2026-12-24).
+ *
+ * In a run, a `DEV_CA_MASTER` that is not set, and a `DEV_CA_ISSUED_AT_MS`
+ * that is not set or is not a canonical decimal (`canonicalDecimalValue`),
+ * throw `ReceiptConfigError`; a malformed `DEV_CA_MASTER` or `DEV_CA_EPOCH`
+ * throws `CaUnavailableError` (`devCa`). Each names the setting, never its
+ * value.
+ */
+export async function runAuthority(env: CoreEnv): Promise<RunAuthority | null> {
+  if (runSignerOrigin(env) === undefined) return null;
+  // Awaited here, not returned: `readRunAuthority` refuses before its first
+  // await, so its promise is rejected when it returns, and workerd reports a
+  // rejected promise nothing handles by the next microtask as unhandled,
+  // which a returned promise is until the caller's await adopts it.
+  return await readRunAuthority(env);
+}
+
+/** The run's authority, read from the run's variables (`runAuthority`), for a gateway that serves a run. */
+async function readRunAuthority(env: CoreEnv): Promise<RunAuthority> {
+  const ca = devCa(env);
+  if (ca === null) {
+    throw new ReceiptConfigError(
+      "DEV_RECEIPT_SIGNER is set and DEV_CA_MASTER, the master of the run's authority, is not",
+    );
+  }
+  const issued = boundText(env.DEV_CA_ISSUED_AT_MS);
+  if (issued === undefined) {
+    throw new ReceiptConfigError(
+      "DEV_RECEIPT_SIGNER is set and DEV_CA_ISSUED_AT_MS, when the run made its authority, is not",
+    );
+  }
+  const issuedAtMs = canonicalDecimalValue(issued);
+  if (issuedAtMs === null) {
+    throw new ReceiptConfigError(
+      "DEV_CA_ISSUED_AT_MS is set but is not a whole number written in decimal digits with no leading zero",
+    );
+  }
+  return { master: ca.master, actorFp: await sha256(ca.master), epoch: ca.epoch, issuedAtMs };
 }
 
 /**

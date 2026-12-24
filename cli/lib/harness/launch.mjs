@@ -403,12 +403,12 @@ export async function resolvePlan(request, deps = {}) {
   // (`performSetup`), as wrangler's reader reads it. Each value but the
   // authority's and its signer's is known now, the key and what the
   // declaration names, so one the file cannot carry is refused before
-  // anything is minted. The authority's are base64, hex and a number, and the
+  // anything is minted. The authority's are base64, hex and numbers, and the
   // signer's an origin and hex, which it carries as written.
   try {
     envFileText(runVariables(
       { target, service, auth },
-      { masterPubB64Std: "", epoch: 0, peerFp: "" },
+      { masterPubB64Std: "", epoch: 0, issuedAtMs: 0, peerFp: "" },
       { origin: "", token: "" },
     ));
   } catch (error) {
@@ -891,7 +891,7 @@ export const WRANGLER_REGISTRY = "registry";
  * the gateway's code reads.
  *
  * @param {Pick<import("./types.mjs").LaunchPlan, "target" | "service" | "auth">} plan
- * @param {Pick<import("./dev-authority.mjs").DevAuthority, "masterPubB64Std" | "epoch" | "peerFp">} authority
+ * @param {Pick<import("./dev-authority.mjs").DevAuthority, "masterPubB64Std" | "epoch" | "issuedAtMs" | "peerFp">} authority
  * @param {Pick<import("./receipt-signer.mjs").ReceiptSignerServer, "origin" | "token">} signer  the
  *   run's receipt signer
  * @returns {Record<string, string>}
@@ -904,6 +904,9 @@ export function runVariables(plan, authority, signer) {
     // gate trusts in place of notme's bundle (`devCaBundle`).
     DEV_CA_MASTER: authority.masterPubB64Std,
     DEV_CA_EPOCH: String(authority.epoch),
+    // When the authority was made, which the gateway publishes as the issue
+    // time of its one epoch, with the master as its actor (`runAuthority`).
+    DEV_CA_ISSUED_AT_MS: String(authority.issuedAtMs),
     // Merged into the service's allowed subjects (`applyDevAllowedSubs`),
     // which reads a list as JSON or as names split at commas: one name is both.
     DEV_ALLOWED_SUBS: authority.peerFp,
