@@ -1134,6 +1134,63 @@ Spec: `interlace-spec/0.2.0-draft/RECEIPTS.md` §2.1 and §2.2.1, amended
 2026-12-23. Tests: `test/routes/receipt-emitter.test.ts`,
 `cli/test/harness/receipt-wire.test.mjs`.
 
+## Amendment 2026-12-24 — the gateway records each receipt key at its epoch (cloister-ca2582)
+
+**Context.** A peer that checks a receipt reads its epoch against the
+current epoch in the actor's `index.json`, or the one before it
+(RECEIPTS.md §2.2.1 step 7), and takes the actor's key for that epoch from
+its CA bundle (step 8). An auditor takes it from the archival bundle
+(§2.2.2), which keeps every retired epoch (§2.3). The gateway serves both
+from TrustStore's `actor_ca_bundle` table: the discovery index
+(`/.well-known/interlace/index.json`, its `epochs` and `current_epoch`) and
+`GET /interlace/ca-bundle[/<epoch>]`. A gateway that signs with a key of
+its own signs with `RECEIPT_SIGNING_KEY` at the epoch `RECEIPT_EPOCH`
+names, 1 when it is unset.
+
+**Decision.**
+
+- The gateway records the key it signs with at the receipt's epoch before
+  it signs (`recordSigningKey`, `src/routes/receipt-emitter.ts`). One
+  function writes the table's keys, `recordEpochKey`
+  (`src/storage/actor-ca-bundle.ts`), in a TrustStore transaction
+  (`recordReceiptKey`). The emitter, which is core, reaches it through a
+  port of its own, `ReceiptKeyLedger`, which each lease-gated route hands
+  it (`receiptKeyLedger`, `src/trust-store.ts`).
+- An epoch is recorded once, with one key. The writer refuses another key
+  at a recorded epoch, an epoch whose row carries a compromise notice
+  (§2.7), and a new epoch older than the newest recorded, and leaves the
+  table as it was. The same key at its recorded epoch is recorded already,
+  whether that epoch is active or retired, and nothing is written: a peer
+  takes the epoch before the current one while a rotation is in flight
+  (step 7), so a gateway still signing at it signs at a recorded epoch.
+- A new epoch is active from when it is recorded, and the epoch active
+  before it is retired then, which is the retirement time §2.3 names.
+- A key the writer refuses signs nothing: the answer is sent whole and
+  unsigned, and the route logs the refusal as a failed `attach_receipt`,
+  a `ReceiptConfigError` naming `RECEIPT_SIGNING_KEY` and `RECEIPT_EPOCH`.
+  A key the trust store does not record, because it does not answer, signs
+  nothing either.
+- A gateway that delegates its signing (`NOTME_RECEIPTS`), and a run's
+  gateway, which signs through the run's signer, record nothing: their
+  signer's facts name an actor and an epoch and carry no key, which is the
+  signer's to publish.
+
+**Consequences.**
+
+- An epoch a receipt the gateway signs with its own key names is one the
+  index lists, and the key a peer or an auditor takes for it is the one
+  that signed the receipt, for as long as the table keeps the row (§2.3).
+- A rotation is a new key at a higher `RECEIPT_EPOCH`, set together. A new
+  key at the recorded epoch signs nothing until the epoch moves, and a
+  gateway set back to an older epoch signs nothing.
+- The gateway calls TrustStore once before each receipt it signs with its
+  own key.
+
+Spec: `interlace-spec/0.2.0-draft/RECEIPTS.md` §2.2.1, §2.2.2, §2.3 and
+§2.7; §9 amended 2026-12-24. Tests: `test/storage/actor-ca-bundle.test.ts`,
+`test/routes/receipt-emitter.test.ts`, `test/routes/ca-bundle.test.ts`,
+`test/routes/well-known.test.ts`, `test/spec/interlace-receipts.test.ts`.
+
 ## See also
 
 - [ADR-0001](0001-workerd-mcp-gateway.md) — workerd choice; closes the

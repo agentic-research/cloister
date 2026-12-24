@@ -825,6 +825,13 @@ RECEIPT_SIGNING_KEY=<base64 of the signer's 64-byte Ed25519 keypair: its seed, t
 RECEIPT_EPOCH=1
 ```
 
+The gateway records the public half of `RECEIPT_SIGNING_KEY` at
+`RECEIPT_EPOCH` before it signs, and serves it at
+`/interlace/ca-bundle/<epoch>`, where a peer or an auditor finds it. An epoch
+holds one key, so to rotate, set a new key and a higher epoch together: a new
+key at an epoch already recorded, or an epoch older than the newest recorded,
+signs nothing, and the gateway logs why.
+
 > **Why not `.dev.vars`?** Named no file, `wrangler dev` binds `.dev.vars`
 > in place of `.env.local`, so one there dropped every value of
 > `.env.local`, the vault's key among them, and an `INTERLACE_ROOT_PUBKEY`

@@ -1,7 +1,11 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { describe, it, expect } from "vitest";
+import { env } from "cloudflare:test";
 import { WellKnownInterlaceRoute, synthesize } from "../../src/routes/well-known.ts";
+import { trustStoreStub } from "../../src/trust-store.ts";
+import { base64UrlEncode } from "../../src/wire/base64.ts";
 import type { Env } from "../../src/types.ts";
+import { withTrustStoreOfItsOwn } from "../helpers/trust-store.ts";
 import type { Gateway } from "../../src/manifest/types.ts";
 
 // ── Fixtures ──────────────────────────────────────────────────────────────
@@ -303,5 +307,23 @@ describe("WellKnownInterlaceRoute.handle", () => {
     // No TrustStore binding in this test env → epochs: [] → current_epoch: null.
     const res = await route.handle(new Request(`http://x${PATH}`), fakeEnv());
     expect(res.headers.get("etag")).toMatch(/-none"$/);
+  });
+
+  it("indexes the epochs the gateway records its receipt keys at: the newest as current_epoch, the one before retired (RECEIPTS.md §2.2.1 step 7, §2.3)", async () => {
+    // A gateway of its own: the pool keeps the file's trust store across its tests.
+    const at = withTrustStoreOfItsOwn(Object.assign({}, env, fakeEnv()) as Env);
+    const trust = trustStoreStub(at);
+    expect(await trust.recordReceiptKey(1, new Uint8Array(32).fill(1))).toEqual({ recorded: true });
+    expect(await trust.recordReceiptKey(2, new Uint8Array(32).fill(2))).toEqual({ recorded: true });
+    const route = new WellKnownInterlaceRoute(PATH, makeManifest());
+    const res = await route.handle(new Request(`http://x${PATH}`), at);
+    const body = await res.json() as { current_epoch: number | null; epochs: Array<{ epoch: number; status: string }> };
+    expect(body.current_epoch).toBe(2);
+    expect(body.epochs.map(({ epoch, status }) => ({ epoch, status }))).toEqual([
+      { epoch: 2, status: "active" },
+      { epoch: 1, status: "retired" },
+    ]);
+    expect(res.headers.get("etag")).toMatch(/-2"$/);
+    expect((await trust.getCaBundle(2))?.signing_key_pubkey_b64u).toBe(base64UrlEncode(new Uint8Array(32).fill(2)));
   });
 });

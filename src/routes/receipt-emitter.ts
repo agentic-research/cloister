@@ -54,6 +54,7 @@ import {
 import { bearerTokenProblem } from "../../vault/src/kek-source.ts";
 import { logEvent } from "../obs/log.ts";
 import { originsDigest, type OriginSet } from "../wire/origin.ts";
+import type { ReceiptKeyLedger } from "../storage/actor-ca-bundle.ts";
 import type { VerifiedLease } from "./lease-middleware.ts";
 
 // One-shot guard so the "receipt emission disabled" signal (cloister-21e42e)
@@ -481,6 +482,10 @@ function owesReceipt(status: number): boolean {
  * Phase 1); and for a status that owes none (`owesReceipt`), before it asks
  * a signer anything.
  *
+ * A receipt the gateway signs with `RECEIPT_SIGNING_KEY` names the epoch a
+ * verifier finds its key at, so the key is recorded there first, in `keys`
+ * (`recordSigningKey`), and a key the ledger refuses signs nothing.
+ *
  * `attachReceipt` reads the body it signs, and signing can fail after that
  * read: a delegated signer can refuse the commitment, and a receipt setting
  * can be malformed (`ReceiptConfigError`). So it reads a copy, and when it
@@ -493,6 +498,7 @@ function owesReceipt(status: number): boolean {
 export async function receiptedAnswer(
   response: Response,
   env:      CoreEnv,
+  keys:     ReceiptKeyLedger,
   lease:    VerifiedLease | undefined,
   target:   string,
   origins:  OriginSet = [],
@@ -504,11 +510,36 @@ export async function receiptedAnswer(
       requestCanon: lease.requestCanon,
       nonce:        lease.nonce,
     });
-    if (ctx !== null) return await attachReceipt(response.clone(), { ...ctx, origins });
+    if (ctx !== null) {
+      await recordSigningKey(keys, ctx);
+      return await attachReceipt(response.clone(), { ...ctx, origins });
+    }
   } catch (error) {
     logEvent("warn", { target, op: "attach_receipt", outcome: "failed", err: error });
   }
   return response;
+}
+
+/**
+ * Record the key `ctx`'s receipt is signed with at the epoch it names, before
+ * it is signed (ADR-0007, amended 2026-12-24): a verifier finds the key by
+ * that epoch, in the discovery index and the CA bundle (RECEIPTS.md §2.2.1
+ * steps 7-8), and an auditor finds a retired epoch's the same way (§2.2.2,
+ * §2.3). A key the ledger refuses, a second key at a recorded epoch among
+ * them, is a configuration error, and signs nothing.
+ *
+ * Only the gateway's own key is recorded. A delegated signer's facts, and a
+ * run's, name an epoch and carry no key (`receiptFacts`): the key is the
+ * signer's, and so is publishing it.
+ */
+async function recordSigningKey(keys: ReceiptKeyLedger, ctx: ReceiptEmissionContext): Promise<void> {
+  if (ctx.delegated || ctx.signer === null) return;
+  const recorded = await keys.record({ epoch: ctx.epoch, pubkey: ctx.signer.pubkey });
+  if (!recorded.recorded) {
+    throw new ReceiptConfigError(
+      `RECEIPT_SIGNING_KEY's key signs no receipt at epoch ${ctx.epoch} (RECEIPT_EPOCH): ${recorded.refusal}`,
+    );
+  }
 }
 
 /**

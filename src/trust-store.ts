@@ -109,8 +109,10 @@ import {
   attachCompromiseNotice as attachCompromiseNoticeHelper,
   getActorCaBundle as getActorCaBundleHelper,
   listActorCaBundleEpochs as listActorCaBundleEpochsHelper,
-  upsertActorCaBundle as upsertActorCaBundleHelper,
+  recordEpochKey,
   type ActorCaBundleEntry,
+  type EpochKeyRecord,
+  type ReceiptKeyLedger,
 } from "./storage/actor-ca-bundle.ts";
 import { SCHEMA_ACCEPTED_CA_BUNDLES, admitAuthorityBundle } from "./storage/accepted-ca-bundles.ts";
 import type { BundleLedger, CABundle } from "./storage/ca-bundle-cache.ts";
@@ -233,6 +235,15 @@ export function trustStoreStub(env: Env): DurableObjectStub<TrustStore> {
  */
 export function caBundleLedger(env: Env): BundleLedger {
   return { admit: (anchor, bundle) => trustStoreStub(env).admitAuthorityBundle(anchor, bundle) };
+}
+
+/**
+ * Where the gateway records the keys it signs receipts with: the
+ * TrustStore's (`recordReceiptKey`), whose table the discovery index and
+ * GET /interlace/ca-bundle serve (ADR-0007, amended 2026-12-24).
+ */
+export function receiptKeyLedger(env: Env): ReceiptKeyLedger {
+  return { record: (key) => trustStoreStub(env).recordReceiptKey(key.epoch, key.pubkey) };
 }
 
 export class TrustStore extends DurableObject<Env> {
@@ -818,15 +829,28 @@ export class TrustStore extends DurableObject<Env> {
 
   // ── Actor CA bundle archive (RECEIPTS.md §2.3 + §2.7) ───────────────────
   //
-  // Each epoch's master signing key + cert + status (active/retired) +
-  // any compromise notice live here. The well-known endpoint /interlace/
+  // Each epoch's master signing key + status (active/retired) + any
+  // compromise notice live here. The well-known endpoint /interlace/
   // ca-bundle/<epoch> projects this table; the well-known/interlace/
   // index.json synthesis reads `status='active'` + previous to build the
   // epoch index.
 
-  /** Insert/update a CA bundle entry. Idempotent on (epoch). */
-  upsertCaBundle(row: ActorCaBundleEntry): void {
-    upsertActorCaBundleHelper(this.db, row);
+  /**
+   * Record the key the gateway signs receipts with at `epoch`, before it
+   * signs one (`recordEpochKey`; ADR-0007, amended 2026-12-24): the one
+   * writer of the epochs this table holds. A refusal is answered, not
+   * thrown, and leaves the table as it was. `epoch` is an unsigned
+   * integer and `pubkey` a raw Ed25519 public key, 32 bytes; anything else
+   * is the caller's error, thrown as a `TypeError`.
+   */
+  recordReceiptKey(epoch: number, pubkey: Uint8Array): EpochKeyRecord {
+    if (!Number.isSafeInteger(epoch) || epoch < 0) {
+      throw new TypeError("a receipt key's epoch is an unsigned integer");
+    }
+    if (!(pubkey instanceof Uint8Array) || pubkey.length !== 32) {
+      throw new TypeError("a receipt key is a raw Ed25519 public key, 32 bytes");
+    }
+    return this.ctx.storage.transactionSync(() => recordEpochKey(this.db, { epoch, pubkey }, Date.now()));
   }
 
   /** Look up the bundle for an epoch; null if not present. */
@@ -841,8 +865,8 @@ export class TrustStore extends DurableObject<Env> {
 
   /**
    * Attach a compromise notice to an existing epoch row. Returns false
-   * if the row doesn't exist (caller MUST upsert the bundle entry
-   * first).
+   * if the row doesn't exist (the epoch's key is recorded first, by
+   * `recordReceiptKey`).
    */
   attachCompromiseNoticeToEpoch(compromisedEpoch: number, noticeB64u: string): boolean {
     return attachCompromiseNoticeHelper(this.db, compromisedEpoch, noticeB64u);

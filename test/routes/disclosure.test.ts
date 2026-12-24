@@ -1,6 +1,6 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { env, runInDurableObject } from "cloudflare:test";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   CONSTANT_TIME_ERROR_BODY_LEN,
   DisclosureRoute,
@@ -545,10 +545,19 @@ import {
 } from "../wire/fixtures/cert-chain.ts";
 import { INTERLACE_RECEIPT_HEADER, sha256 } from "../../src/wire/receipts.ts";
 import { base64UrlEncode } from "../../src/wire/base64.ts";
-import { receiptKey, verifiedReceipt } from "../helpers/receipt-key.ts";
+import { receiptKey, servedReceiptKey, verifiedReceipt, type ReceiptKey } from "../helpers/receipt-key.ts";
 import { GOLDEN_POLICY } from "../helpers/signed-request.ts";
 
 describe("DisclosureRoute — receipts (RECEIPTS.md §2.6)", () => {
+  // One deployment signs with one key at its epoch. The gateway records the
+  // key there before it signs and refuses another key at a recorded epoch
+  // (ADR-0007, amended 2026-12-24), and the pool keeps the cluster's trust
+  // store for the whole file, so these tests share one key.
+  let key: ReceiptKey;
+  beforeAll(async () => {
+    key = await receiptKey();
+  });
+
   const ADMIN: EphemeralIdentity = {
     certB64:     CERT_ADMIN_B64,
     privSeedB64: EPHEMERAL_PRIV_SEED_B64,
@@ -577,13 +586,13 @@ describe("DisclosureRoute — receipts (RECEIPTS.md §2.6)", () => {
   it("a page the gate admits carries a receipt over its bytes and the request the lease signed", async () => {
     _resetCache();
     await trustStub().applyAttestation(baseAttestation({ contentHash: HASH_A, prevSelfRef: null }));
-    const key = await receiptKey();
     const { request, canonical, nonce } = await signedGet(`/interlace/peers/${PEER}`);
 
     const res = await new DisclosureRoute(GOLDEN_POLICY, () => MASTER_PUBKEY).handle(request, receiptEnv(key.setting));
 
     expect(res.status).toBe(200);
     const receipt = await verifiedReceipt(res, key);
+    expect(await servedReceiptKey(env, receipt.epoch)).toEqual(key.publicKey);
     expect(receipt.status).toBe(200);
     expect(receipt.nonce).toEqual(nonce);
     expect(receipt.requestHash).toEqual(await sha256(canonical));
@@ -592,7 +601,6 @@ describe("DisclosureRoute — receipts (RECEIPTS.md §2.6)", () => {
 
   it("a 404 the gate admits carries no receipt, and is the 404 every other refusal is", async () => {
     _resetCache();
-    const key = await receiptKey();
     const { request } = await signedGet(`/interlace/peers/${PEER2}`);
 
     const res = await new DisclosureRoute(GOLDEN_POLICY, () => MASTER_PUBKEY).handle(request, receiptEnv(key.setting));
@@ -605,7 +613,6 @@ describe("DisclosureRoute — receipts (RECEIPTS.md §2.6)", () => {
 
   it("a page the gate lets through with no lease carries no receipt: the gate is off, and no peer asked", async () => {
     await trustStub().applyAttestation(baseAttestation({ contentHash: HASH_A, prevSelfRef: null }));
-    const key = await receiptKey();
 
     const res = await new DisclosureRoute(GOLDEN_POLICY, () => MASTER_PUBKEY).handle(
       makeReq(`/interlace/peers/${PEER}`),

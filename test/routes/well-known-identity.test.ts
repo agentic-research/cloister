@@ -10,7 +10,7 @@
 // a working OIDC IdP from the consumer's point of view.
 
 import { env } from "cloudflare:test";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   MAX_TOKEN_REQUEST_BYTES,
   PATH_OIDC_DISCOVERY,
@@ -41,7 +41,7 @@ import {
   NOT_AFTER,
   NOT_BEFORE,
 } from "../wire/fixtures/cert-chain.ts";
-import { receiptKey, verifiedReceipt } from "../helpers/receipt-key.ts";
+import { receiptKey, servedReceiptKey, verifiedReceipt, type ReceiptKey } from "../helpers/receipt-key.ts";
 
 // ── Fixtures ──────────────────────────────────────────────────────────────
 
@@ -752,6 +752,15 @@ describe("WellKnownIdentityBridgeRoute — /oauth/token", () => {
 // the test runs.
 
 describe("WellKnownIdentityBridgeRoute — a token answer carries its receipt (RECEIPTS.md §2.6)", () => {
+  // One deployment signs with one key at its epoch. The gateway records the
+  // key there before it signs and refuses another key at a recorded epoch
+  // (ADR-0007, amended 2026-12-24), and the pool keeps the cluster's trust
+  // store for the whole file, so these tests share one key.
+  let key: ReceiptKey;
+  beforeAll(async () => {
+    key = await receiptKey();
+  });
+
   const ADMIN: EphemeralIdentity = {
     certB64:     CERT_ADMIN_B64,
     privSeedB64: EPHEMERAL_PRIV_SEED_B64,
@@ -808,13 +817,13 @@ describe("WellKnownIdentityBridgeRoute — a token answer carries its receipt (R
   }
 
   it("a token the gate admits is answered with a receipt over the answer's bytes and the request the lease signed", async () => {
-    const key = await receiptKey();
     const { request, canonical, nonce } = await signedTokenRequest(FORM);
 
     const res = await new WellKnownIdentityBridgeRoute(manifest).handle(request, receiptEnv(key.setting, await tokenSigner()));
 
     expect(res.status).toBe(200);
     const receipt = await verifiedReceipt(res, key);
+    expect(await servedReceiptKey(env, receipt.epoch)).toEqual(key.publicKey);
     expect(receipt.status).toBe(200);
     expect(receipt.nonce).toEqual(nonce);
     expect(receipt.requestHash).toEqual(await sha256(canonical));
@@ -824,7 +833,6 @@ describe("WellKnownIdentityBridgeRoute — a token answer carries its receipt (R
   });
 
   it("a 503 after the gate admitted the lease carries no receipt", async () => {
-    const key = await receiptKey();
     const { request } = await signedTokenRequest(FORM);
     const refusing: Env["NOTME_JWT"] = {
       async signJwt() { return { ok: false, code: "ISSUER_NOT_DELEGATED", message: "refused" }; },
@@ -839,7 +847,6 @@ describe("WellKnownIdentityBridgeRoute — a token answer carries its receipt (R
   });
 
   it("a lease the gate refuses is answered with no receipt", async () => {
-    const key = await receiptKey();
     // The lease signs one form and the request carries another, so its
     // signature does not verify over the bytes sent.
     const { request } = await signedTokenRequest(FORM);

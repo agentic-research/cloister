@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Test helper: a receipt signing key made when a test runs, and the receipt a
-// response carries, read and verified under it.
+// Test helper: a receipt signing key made when a test runs, the receipt a
+// response carries, read and verified under it, and the key the gateway's CA
+// bundle serves at a receipt's epoch.
 //
 // `RECEIPT_SIGNING_KEY` is the base64 of an Ed25519 keypair, 64 bytes: a seed
 // and then that seed's public key (`loadReceiptSigner`,
@@ -9,6 +10,8 @@
 // The key is generated with Web Crypto for each test that asks; no key is
 // committed.
 
+import { CaBundleRoute } from "../../src/routes/ca-bundle.ts";
+import type { Env } from "../../src/types.ts";
 import { base64Encode, base64UrlDecode } from "../../src/wire/base64.ts";
 import {
   INTERLACE_RECEIPT_HEADER,
@@ -51,4 +54,18 @@ export async function verifiedReceipt(response: Response, key: ReceiptKey): Prom
     throw new Error("the receipt's signature does not verify under the key");
   }
   return commitment;
+}
+
+/**
+ * The key the gateway's CA bundle serves at `epoch`
+ * (`GET /interlace/ca-bundle/<epoch>`), where a peer finds the key a receipt
+ * that names the epoch verifies under (RECEIPTS.md §2.2.1 step 8). The
+ * gateway records the key it signs with there before it signs (ADR-0007,
+ * amended 2026-12-24). Throws when the bundle serves none.
+ */
+export async function servedReceiptKey(gateway: Env, epoch: number): Promise<Uint8Array> {
+  const res = await new CaBundleRoute().handle(new Request(`https://gateway.test/interlace/ca-bundle/${epoch}`), gateway);
+  if (res.status !== 200) throw new Error(`the CA bundle serves no key at epoch ${epoch}: ${res.status}`);
+  const { signing_key_pubkey } = await res.json() as { signing_key_pubkey: string };
+  return base64UrlDecode(signing_key_pubkey);
 }

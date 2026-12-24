@@ -1,6 +1,6 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { env } from "cloudflare:test";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   INTERLACE_RECEIPT_HEADER,
   buildHeadersCommittedBytes,
@@ -16,6 +16,10 @@ import {
   type ReceiptEmissionContext,
 } from "../../src/routes/receipt-emitter.ts";
 import type { VerifiedLease } from "../../src/routes/lease-middleware.ts";
+import { CaBundleRoute } from "../../src/routes/ca-bundle.ts";
+import type { ReceiptKeyLedger } from "../../src/storage/actor-ca-bundle.ts";
+import { receiptKeyLedger, trustStoreStub } from "../../src/trust-store.ts";
+import { withTrustStoreOfItsOwn } from "../helpers/trust-store.ts";
 import { fetchedOrigin, originsDigest } from "../../src/wire/origin.ts";
 import { receiptKey, verifiedReceipt } from "../helpers/receipt-key.ts";
 import { NOT_AFTER } from "../wire/fixtures/cert-chain.ts";
@@ -248,6 +252,15 @@ describe("receiptedAnswer — the receipt a lease-gated answer carries", () => {
     certDer:      new Uint8Array([0x30]),
     sig:          new Uint8Array(64),
   };
+  // The gateway records each key it signs with in the cluster's trust store
+  // (ADR-0007, amended 2026-12-24), which the pool keeps for the whole file:
+  // each test's is a store of its own.
+  let own = env;
+  let keys: ReceiptKeyLedger = receiptKeyLedger(env);
+  beforeEach(() => {
+    own = withTrustStoreOfItsOwn(env);
+    keys = receiptKeyLedger(own);
+  });
   const withKey = (setting: string, more: Record<string, unknown> = {}) =>
     Object.assign({}, env, { RECEIPT_SIGNING_KEY: setting }, more) as typeof env;
 
@@ -261,7 +274,7 @@ describe("receiptedAnswer — the receipt a lease-gated answer carries", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
       vi.setSystemTime(signedAt);
-      signed = await receiptedAnswer(answer, withKey(key.setting), LEASE, "test_route");
+      signed = await receiptedAnswer(answer, withKey(key.setting), keys, LEASE, "test_route");
     } finally {
       vi.useRealTimers();
     }
@@ -280,7 +293,7 @@ describe("receiptedAnswer — the receipt a lease-gated answer carries", () => {
     const key = await receiptKey();
     const origins = [fetchedOrigin("https://example.com/page")];
 
-    const signed = await receiptedAnswer(new Response("{}"), withKey(key.setting), LEASE, "test_route", origins);
+    const signed = await receiptedAnswer(new Response("{}"), withKey(key.setting), keys, LEASE, "test_route", origins);
 
     expect((await verifiedReceipt(signed, key)).originsHash).toEqual(await originsDigest(origins));
   });
@@ -292,7 +305,7 @@ describe("receiptedAnswer — the receipt a lease-gated answer carries", () => {
     let returned: Response;
     let lines: string[];
     try {
-      returned = await receiptedAnswer(answer, withKey(key.setting), undefined, "test_route");
+      returned = await receiptedAnswer(answer, withKey(key.setting), keys, undefined, "test_route");
     } finally {
       lines = warn.mock.calls.map(([line]) => String(line));
       warn.mockRestore();
@@ -307,7 +320,68 @@ describe("receiptedAnswer — the receipt a lease-gated answer carries", () => {
     const answer = new Response("{}");
     const unsigned = Object.assign({}, env, { RECEIPT_SIGNING_KEY: undefined }) as typeof env;
 
-    expect(await receiptedAnswer(answer, unsigned, LEASE, "test_route")).toBe(answer);
+    expect(await receiptedAnswer(answer, unsigned, keys, LEASE, "test_route")).toBe(answer);
+  });
+
+  it("records the key it signs with at the receipt's epoch before it signs, so the CA bundle serves the key a verifier finds by that epoch (RECEIPTS.md §2.2.1 step 8)", async () => {
+    const key = await receiptKey();
+    const signed = await receiptedAnswer(new Response("{}"), withKey(key.setting, { RECEIPT_EPOCH: "4" }), keys, LEASE, "test_route");
+
+    const served = await new CaBundleRoute().handle(new Request("https://example.com/interlace/ca-bundle/4"), own);
+    const entry = await served.json() as { status: string; signing_key_pubkey: string };
+    expect(entry.status).toBe("active");
+    expect(base64UrlDecode(entry.signing_key_pubkey)).toEqual(key.publicKey);
+    expect((await verifiedReceipt(signed, { setting: "", publicKey: base64UrlDecode(entry.signing_key_pubkey) })).epoch).toBe(4);
+  });
+
+  /** What `run` returns, and the warnings it logged, parsed. */
+  async function warned<T>(run: () => Promise<T>): Promise<{ value: T; warnings: unknown[] }> {
+    // Restoring a spy clears its calls, so they are read before it is restored.
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const value = await run();
+      return { value, warnings: warn.mock.calls.map(([line]) => JSON.parse(String(line)) as unknown) };
+    } finally {
+      warn.mockRestore();
+    }
+  }
+
+  it("signs nothing with a key at an epoch recorded with another key: the answer goes whole and unsigned, the refusal logged by the binding's name", async () => {
+    const key = await receiptKey();
+    const other = await receiptKey();
+    expect(await trustStoreStub(own).recordReceiptKey(1, other.publicKey)).toEqual({ recorded: true });
+    const answer = new Response("{\"ok\":true}", { status: 200 });
+    const { value: returned, warnings } = await warned(() =>
+      receiptedAnswer(answer, withKey(key.setting, { NOTME_RECEIPTS: undefined }), keys, LEASE, "test_route"));
+
+    expect(returned).toBe(answer);
+    expect(returned.headers.get(INTERLACE_RECEIPT_HEADER)).toBeNull();
+    expect(await returned.text()).toBe("{\"ok\":true}");
+    expect(warnings).toEqual([{
+      target: "test_route", op: "attach_receipt", outcome: "failed",
+      err: {
+        type: "ReceiptConfigError",
+        message: "RECEIPT_SIGNING_KEY's key signs no receipt at epoch 1 (RECEIPT_EPOCH): epoch 1 is recorded with another key",
+      },
+    }]);
+    expect((await trustStoreStub(own).getCaBundle(1))?.signing_key_pubkey_b64u).toBe(base64UrlEncode(other.publicKey));
+  });
+
+  it("signs nothing when its key cannot be recorded: the answer goes whole and unsigned, the failure logged under the route's name", async () => {
+    const key = await receiptKey();
+    const unrecordable: ReceiptKeyLedger = {
+      record() { throw new Error("fixture: the trust store did not answer"); },
+    };
+    const answer = new Response("{\"ok\":true}", { status: 200 });
+    const { value: returned, warnings } = await warned(() =>
+      receiptedAnswer(answer, withKey(key.setting, { NOTME_RECEIPTS: undefined }), unrecordable, LEASE, "test_route"));
+
+    expect(returned).toBe(answer);
+    expect(returned.headers.get(INTERLACE_RECEIPT_HEADER)).toBeNull();
+    expect(warnings).toEqual([{
+      target: "test_route", op: "attach_receipt", outcome: "failed",
+      err: { type: "Error", message: "fixture: the trust store did not answer" },
+    }]);
   });
 
   it.each([300, 400, 401, 404, 500, 503])("returns a %s answer itself, and asks no signer anything (§2.6 owes none)", async (status) => {
@@ -319,7 +393,7 @@ describe("receiptedAnswer — the receipt a lease-gated answer carries", () => {
     const answer = new Response("refused", { status });
     const delegating = Object.assign({}, env, { NOTME_RECEIPTS: recording as unknown as typeof env.NOTME_RECEIPTS }) as typeof env;
 
-    expect(await receiptedAnswer(answer, delegating, LEASE, "test_route")).toBe(answer);
+    expect(await receiptedAnswer(answer, delegating, keys, LEASE, "test_route")).toBe(answer);
     expect(asked).toEqual([]);
   });
 
@@ -331,7 +405,7 @@ describe("receiptedAnswer — the receipt a lease-gated answer carries", () => {
     let returned: Response;
     let lines: string[];
     try {
-      returned = await receiptedAnswer(answer, withKey(key.setting, { RECEIPT_EPOCH: "seven" }), LEASE, "test_route");
+      returned = await receiptedAnswer(answer, withKey(key.setting, { RECEIPT_EPOCH: "seven" }), keys, LEASE, "test_route");
     } finally {
       lines = warn.mock.calls.map(([line]) => String(line));
       warn.mockRestore();
@@ -404,7 +478,7 @@ describe("receiptedAnswer — the receipt a lease-gated answer carries", () => {
     const operator = await receiptKey();
     const answer = new Response("{\"ok\":true}", { status: 200, headers: { "content-type": "application/json" } });
     const { value: signed, warnings } = await withFetch(run.answer as typeof fetch, () =>
-      receiptedAnswer(answer, inRun({ RECEIPT_SIGNING_KEY: operator.setting }), LEASE, "test_route"));
+      receiptedAnswer(answer, inRun({ RECEIPT_SIGNING_KEY: operator.setting }), keys, LEASE, "test_route"));
 
     const commitment = await verifiedReceipt(signed, run.key);
     expect(commitment.actorFp).toEqual(run.actorFp);
@@ -414,6 +488,8 @@ describe("receiptedAnswer — the receipt a lease-gated answer carries", () => {
     await expect(verifiedReceipt(signed, operator)).rejects.toThrow("the receipt's signature does not verify under the key");
     expect(run.asked).toEqual([`GET ${SIGNER_ORIGIN}/receipt-facts`, `POST ${SIGNER_ORIGIN}/sign-receipt`]);
     expect(warnings).toEqual([]);
+    // The run's authority holds its key and publishes it: its facts carry none, and the gateway records nothing.
+    expect(await trustStoreStub(own).listCaBundleEpochs()).toEqual([]);
     expect(await signed.text()).toBe("{\"ok\":true}");
   });
 
@@ -421,7 +497,7 @@ describe("receiptedAnswer — the receipt a lease-gated answer carries", () => {
     const run = await runSigner({ code: "TIMESTAMP_OUT_OF_RANGE", message: "fixture refusal" });
     const answer = new Response("{\"ok\":true}", { status: 200 });
     const { value: returned, warnings } = await withFetch(run.answer as typeof fetch, () =>
-      receiptedAnswer(answer, inRun(), LEASE, "test_route"));
+      receiptedAnswer(answer, inRun(), keys, LEASE, "test_route"));
 
     expect(returned).toBe(answer);
     expect(returned.headers.get(INTERLACE_RECEIPT_HEADER)).toBeNull();
@@ -439,7 +515,7 @@ describe("receiptedAnswer — the receipt a lease-gated answer carries", () => {
     const answer = new Response("{\"ok\":true}", { status: 200 });
     const unreachable = (async () => { throw new TypeError("fetch failed"); }) as typeof fetch;
     const { value: returned, warnings } = await withFetch(unreachable, () =>
-      receiptedAnswer(answer, inRun({ RECEIPT_SIGNING_KEY: operator.setting }), LEASE, "test_route"));
+      receiptedAnswer(answer, inRun({ RECEIPT_SIGNING_KEY: operator.setting }), keys, LEASE, "test_route"));
 
     expect(returned).toBe(answer);
     expect(returned.headers.get(INTERLACE_RECEIPT_HEADER)).toBeNull();
@@ -451,7 +527,7 @@ describe("receiptedAnswer — the receipt a lease-gated answer carries", () => {
     const operator = await receiptKey();
     const answer = new Response("{\"ok\":true}", { status: 200 });
     const { value: signed } = await withFetch(run.answer as typeof fetch, () =>
-      receiptedAnswer(answer, inRun({ CLOISTER_MODE: "prod", RECEIPT_SIGNING_KEY: operator.setting }), LEASE, "test_route"));
+      receiptedAnswer(answer, inRun({ CLOISTER_MODE: "prod", RECEIPT_SIGNING_KEY: operator.setting }), keys, LEASE, "test_route"));
 
     await verifiedReceipt(signed, operator);
     expect(run.asked).toEqual([]);
@@ -472,7 +548,7 @@ describe("receiptedAnswer — the receipt a lease-gated answer carries", () => {
     const run = await runSigner();
     const answer = new Response("{\"ok\":true}", { status: 200 });
     const { value: returned, warnings } = await withFetch(run.answer as typeof fetch, () =>
-      receiptedAnswer(answer, inRun({ DEV_RECEIPT_SIGNER: origin }), LEASE, "test_route"));
+      receiptedAnswer(answer, inRun({ DEV_RECEIPT_SIGNER: origin }), keys, LEASE, "test_route"));
 
     expect(returned).toBe(answer);
     expect(warnings).toEqual([{
@@ -493,7 +569,7 @@ describe("receiptedAnswer — the receipt a lease-gated answer carries", () => {
     const run = await runSigner();
     const answer = new Response("{\"ok\":true}", { status: 200 });
     const { value: returned, warnings } = await withFetch(run.answer as typeof fetch, () =>
-      receiptedAnswer(answer, inRun({ DEV_RECEIPT_SIGNER_TOKEN: token }), LEASE, "test_route"));
+      receiptedAnswer(answer, inRun({ DEV_RECEIPT_SIGNER_TOKEN: token }), keys, LEASE, "test_route"));
 
     expect(returned).toBe(answer);
     expect(warnings).toEqual([{ target: "test_route", op: "attach_receipt", outcome: "failed", err: { type: "ReceiptConfigError", message } }]);

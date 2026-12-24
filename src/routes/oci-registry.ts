@@ -87,7 +87,7 @@ import { receiptedAnswer } from "./receipt-emitter.ts";
 import { scopeOf } from "./lease-scope.ts";
 import { boundedBody } from "../wire/bounded-body.ts";
 import { logEvent } from "../obs/log.ts";
-import { trustStoreStub } from "../trust-store.ts";
+import { receiptKeyLedger, trustStoreStub } from "../trust-store.ts";
 import { blobStoreStub } from "../blob-store.ts";
 
 // ── URLPatterns (built once per instance) ─────────────────────────────────
@@ -738,7 +738,7 @@ export class OciRegistryRoute implements EdgeRoute {
     // `off` (dev opt-out) or `pass` → the write runs; with `off` there is no
     // lease, so its answer carries no receipt.
     const lease = verdict.kind === "pass" ? verdict.lease : undefined;
-    return receiptedAnswer(await write(), env, lease, "oci_registry");
+    return receiptedAnswer(await write(), env, receiptKeyLedger(env), lease, "oci_registry");
   }
 }
 
