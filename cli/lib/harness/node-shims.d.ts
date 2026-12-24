@@ -61,6 +61,9 @@ declare module "node:fs" {
   export function statSync(path: string, options: { bigint: true }): { dev: bigint; ino: bigint; isDirectory(): boolean };
   // ./launch.mjs reads the size of a run's receipt log once its shim stops.
   export function statSync(path: string): { isDirectory(): boolean; size: number };
+  // ../dev/wrangler-config.mjs reads whether a name is a file, and nothing
+  // where it names none (ENOENT, ENOTDIR), as wrangler reads a config's name.
+  export function statSync(path: string, options: { throwIfNoEntry: false }): { isFile(): boolean } | undefined;
   export function realpathSync(path: string): string;
   // The platform's realpath(3), which also writes each name in the case the
   // volume stores it.

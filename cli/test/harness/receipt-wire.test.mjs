@@ -112,7 +112,7 @@ test("a receipt the gateway makes verifies over the answer a peer of a run's wra
   const port = await freePort();
   const inspectorPort = await freePort();
   const child = spawn(process.execPath, [
-    installed.bin, "dev", ...envFileArgs([variables]),
+    installed.bin, "dev", "--config", join(worker, "wrangler.toml"), ...envFileArgs([variables]),
     "--ip", "127.0.0.1", "--port", String(port), "--inspector-port", String(inspectorPort),
   ], { cwd: worker, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
   let output = "";

@@ -122,6 +122,18 @@ if [[ ${#WRANGLER_SETTINGS[@]} -eq 0 ]]; then
   echo "✗ could not read wrangler's settings from $CLOISTER_DIR/cli/lib/dev/wrangler-env-files.mjs"
   exit 1
 fi
+# The config wrangler is named, read from where it is written
+# (checkoutWranglerConfig, cli/lib/dev/wrangler-config.mjs) before the
+# subshell below changes directory: named none, wrangler reads one it finds
+# from the directory it runs in, or from one above it.
+WRANGLER_CONFIG="$(node --input-type=module -e '
+  const { checkoutWranglerConfig } = await import(process.argv[1]);
+  console.log(checkoutWranglerConfig(process.argv[2]));
+' "$CLOISTER_DIR/cli/lib/dev/wrangler-config.mjs" "$CLOISTER_DIR")" || WRANGLER_CONFIG=""
+if [[ -z "$WRANGLER_CONFIG" ]]; then
+  echo "✗ could not read the checkout's wrangler config from $CLOISTER_DIR/cli/lib/dev/wrangler-config.mjs"
+  exit 1
+fi
 # wrangler is named one file, empty, so it binds no file of the checkout
 # (.dev.vars, .env, .env.local): the posture is the one stated below.
 : > "$WORK/gateway.env"
@@ -144,6 +156,7 @@ fi
   # the script was simply not declaring which posture it wanted.
   env "${WRANGLER_SETTINGS[@]}" pnpm exec wrangler dev \
     --port "$CLST_PORT" \
+    --config "$WRANGLER_CONFIG" \
     --env-file "$WORK/gateway.env" \
     --local \
     --var "CLOISTER_MODE:dev" \

@@ -23,7 +23,9 @@ import { dirname, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 
+import { checkoutWranglerConfig } from "../cli/lib/dev/wrangler-config.mjs";
 import { ENV_FILE_SETTINGS, envFileArgs } from "../cli/lib/dev/wrangler-env-files.mjs";
+import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -75,12 +77,19 @@ async function killChild(child) {
   });
 }
 
+/**
+ * What the bench runs with pnpm: wrangler dev, named the checkout's
+ * wrangler.toml and bound to its .env.local as `task dev` names them
+ * (cli/lib/dev/router.mjs), on PORT.
+ */
+export function benchWranglerArgs() {
+  return ["exec", "wrangler", "dev", "--config", checkoutWranglerConfig(ROOT), "--port", String(PORT), ...envFileArgs([resolve(ROOT, ".env.local")])];
+}
+
 async function oneRun() {
-  // pnpm exec wrangler dev, bound to the checkout's .env.local as `task dev`
-  // binds it (cli/lib/dev/router.mjs). Suppress its stdout/stderr so the
-  // bench output is clean.
+  // Suppress its stdout/stderr so the bench output is clean.
   const start = performance.now();
-  const child = spawn("pnpm", ["exec", "wrangler", "dev", "--port", String(PORT), ...envFileArgs([resolve(ROOT, ".env.local")])], {
+  const child = spawn("pnpm", benchWranglerArgs(), {
     cwd: ROOT,
     stdio: ["ignore", "ignore", "ignore"],
     detached: false,
@@ -149,7 +158,9 @@ async function main() {
   }
 }
 
-main().catch((e) => {
-  console.error("cold-start bench failed:", e);
-  process.exit(1);
-});
+if (startedAsScript(import.meta)) {
+  main().catch((e) => {
+    console.error("cold-start bench failed:", e);
+    process.exit(1);
+  });
+}

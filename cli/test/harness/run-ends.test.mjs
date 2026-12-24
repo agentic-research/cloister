@@ -9,7 +9,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -108,8 +108,20 @@ for (const which of ["the router (wrangler dev)", "the harness shim"]) {
   });
 }
 
+/**
+ * A companion Worker's directory, holding the config wrangler is named there
+ * (cli/lib/dev/wrangler-config.mjs).
+ *
+ * @param {import("node:test").TestContext} t
+ */
+function companionDirectory(t) {
+  const dir = testDirectory(t, "run-ends-companion-");
+  writeFileSync(join(dir, "wrangler.toml"), "");
+  return dir;
+}
+
 test("a companion Worker that ends costs the routes its binding serves, not the run", async (t) => {
-  const companionDir = testDirectory(t, "run-ends-companion-");
+  const companionDir = companionDirectory(t);
   const { plan, artifacts, deps, started } = confinedSession(t, {
     companions: [{ binding: "FIXTURE", service: "fixture-worker", envVar: "FIXTURE_DIR", port: 8790, dir: companionDir }],
   });
@@ -650,7 +662,7 @@ test("the confinement helper is given the variables its policy keeps that the op
 });
 
 test("each wrangler dev the run starts, the gateway's and a companion's, is given what the run states for it and no other variable of the operator's", async (t) => {
-  const companionDir = testDirectory(t, "run-ends-companion-");
+  const companionDir = companionDirectory(t);
   const { plan, artifacts, deps, started } = confinedSession(t, {
     companions: [{ binding: "FIXTURE", service: "fixture-worker", envVar: "FIXTURE_DIR", port: 8790, dir: companionDir }],
   });
@@ -676,7 +688,11 @@ test("each wrangler dev the run starts, the gateway's and a companion's, is give
     ...WRANGLER_RUN_SETTINGS,
   };
   const companion = companionIn(started, companionDir);
-  assert.deepEqual(companion.args, [join(companionDir, "node_modules/wrangler/bin/wrangler.js"), "dev", "--port", "8790"]);
+  // Named the config its directory holds, so wrangler reads none from a
+  // directory above.
+  assert.deepEqual(companion.args, [
+    join(companionDir, "node_modules/wrangler/bin/wrangler.js"), "dev", "--config", join(companionDir, "wrangler.toml"), "--port", "8790",
+  ]);
   assert.equal(companion.options.cwd, companionDir);
   assert.deepEqual(companion.options.env, stated);
   // The router's launcher adds the settings that it bind the run's files
@@ -695,7 +711,7 @@ for (const [why, wranglerBin, reason] of [
     (dir) => `the wrangler in ${dir} could not be read (fixture manifest names no command).\n${NOT_FATAL}`],
 ]) {
   test(`a companion Worker whose directory ${why} is reported, not started, and the run goes on`, async (t) => {
-    const companionDir = testDirectory(t, "run-ends-companion-");
+    const companionDir = companionDirectory(t);
     const { plan, artifacts, deps, started } = confinedSession(t, {
       companions: [{ binding: "FIXTURE", service: "fixture-worker", envVar: "FIXTURE_DIR", port: 8790, dir: companionDir }],
     });
@@ -708,6 +724,46 @@ for (const [why, wranglerBin, reason] of [
       wranglerBin: (/** @type {string} */ dir) => { looked.push(dir); return wranglerBin(); },
     });
     assert.deepEqual(looked, [companionDir]);
+    assert.equal(started.some(({ args }) => args.includes("dev")), false, "no wrangler dev is started");
+    assert.ok(said.includes(
+      `cloister — env.FIXTURE (fixture-worker) will report [not connected]: ${reason(companionDir)}`,
+    ), said.join("\n"));
+    assert.ok(shimOf(started), "the run goes on");
+    harnessOf(plan, started).end(0);
+    assert.deepEqual(await session.done, { code: 0, signal: null });
+  });
+}
+
+/** The message stat refuses `path` with. */
+function statRefusal(/** @type {string} */ path) {
+  try {
+    statSync(path);
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  throw new Error(`${path} was read`);
+}
+
+for (const [why, write, reason] of [
+  ["holds no wrangler config", () => {},
+    (/** @type {string} */ dir) => `${dir} holds no wrangler config (wrangler.json, wrangler.jsonc, wrangler.toml).\n` +
+      `  Write the config wrangler serves it with there to have this run start it.\n${NOT_FATAL}`],
+  // A link to itself, which stat cannot follow, as root or not.
+  ["holds a config that cannot be read", (/** @type {string} */ dir) => symlinkSync("wrangler.json", join(dir, "wrangler.json")),
+    (/** @type {string} */ dir) => `the wrangler config in ${dir} could not be read (${statRefusal(join(dir, "wrangler.json"))}).\n${NOT_FATAL}`],
+]) {
+  test(`a companion Worker whose directory ${why} is reported, not started, and the run goes on`, async (t) => {
+    const companionDir = testDirectory(t, "run-ends-companion-");
+    write(companionDir);
+    const { plan, artifacts, deps, started } = confinedSession(t, {
+      companions: [{ binding: "FIXTURE", service: "fixture-worker", envVar: "FIXTURE_DIR", port: 8790, dir: companionDir }],
+    });
+    const said = [];
+    const session = await launchSession(plan, artifacts, {
+      ...deps,
+      errLog: (line) => said.push(line),
+      wranglerBin: () => assert.fail("no wrangler is looked for in a directory with no config to name"),
+    });
     assert.equal(started.some(({ args }) => args.includes("dev")), false, "no wrangler dev is started");
     assert.ok(said.includes(
       `cloister — env.FIXTURE (fixture-worker) will report [not connected]: ${reason(companionDir)}`,

@@ -156,7 +156,8 @@ test("a run's wrangler dev serves its Worker with the environment the run states
   const port = await freePort();
   const inspectorPort = await freePort();
   const child = spawn(process.execPath, [
-    installed.bin, "dev", "--ip", "127.0.0.1", "--port", String(port), "--inspector-port", String(inspectorPort),
+    installed.bin, "dev", "--config", join(worker, "wrangler.toml"),
+    "--ip", "127.0.0.1", "--port", String(port), "--inspector-port", String(inspectorPort),
   ], { cwd: worker, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
   let output = "";
   child.stdout.on("data", (chunk) => { output += chunk; });

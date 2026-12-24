@@ -70,6 +70,7 @@ import { assertConfigSourcesSafe, ConfigSourceError } from "../dev/config-source
 import { startLocalRouter } from "../dev/router.mjs";
 import { CAS_WASM, ensureWorkerArtifacts } from "../dev/worker-artifacts.mjs";
 import { wranglerBin } from "../dev/wrangler-bin.mjs";
+import { WRANGLER_CONFIG_NAMES, wranglerConfigIn } from "../dev/wrangler-config.mjs";
 import { EnvFileError, envFileText } from "../dev/wrangler-env-files.mjs";
 import { resolveInstallLayout } from "../install-layout.mjs";
 import { signalStatus } from "../stop-signals.mjs";
@@ -1633,6 +1634,29 @@ export async function launchSession(plan, artifacts, deps = {}) {
         );
         continue;
       }
+      // The config its directory holds, which wrangler is named, as the
+      // gateway's is: named none, it reads one from a directory above
+      // (../dev/wrangler-config.mjs).
+      let config;
+      try {
+        config = wranglerConfigIn(c.dir);
+      } catch (error) {
+        log(
+          `cloister — env.${c.binding} (${c.service}) will report [not connected]: ` +
+          `the wrangler config in ${c.dir} could not be read (${error instanceof Error ? error.message : String(error)}).\n` +
+          `  Not fatal — it costs the routes that binding serves, nothing else.`,
+        );
+        continue;
+      }
+      if (config === null) {
+        log(
+          `cloister — env.${c.binding} (${c.service}) will report [not connected]: ` +
+          `${c.dir} holds no wrangler config (${WRANGLER_CONFIG_NAMES.join(", ")}).\n` +
+          `  Write the config wrangler serves it with there to have this run start it.\n` +
+          `  Not fatal — it costs the routes that binding serves, nothing else.`,
+        );
+        continue;
+      }
       // The wrangler installed for its directory, run by its bin with this
       // Node, as the gateway's is (../dev/wrangler-bin.mjs).
       let installed;
@@ -1655,8 +1679,8 @@ export async function launchSession(plan, artifacts, deps = {}) {
         );
         continue;
       }
-      log(`cloister — starting companion Worker ${c.service} (env.${c.binding}) on :${c.port} from ${c.dir}`);
-      const companion = spawn(process.execPath, [installed.bin, "dev", "--port", String(c.port)], {
+      log(`cloister — starting companion Worker ${c.service} (env.${c.binding}) on :${c.port} from ${config}`);
+      const companion = spawn(process.execPath, [installed.bin, "dev", "--config", config, "--port", String(c.port)], {
         cwd: c.dir, stdio: "inherit", detached: true, env: wranglerEnv,
       });
       // Stopped with the run, like every child: a wrangler dev left running

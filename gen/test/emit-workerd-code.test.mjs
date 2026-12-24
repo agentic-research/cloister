@@ -34,7 +34,7 @@ import { dirname, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 
-import { CODE_IMPORT, GATEWAY_BINDINGS, WORKER_MODULE, codeCapnp, renderGatewayConfig, templateCode, templateDigest } from "../../cli/lib/cluster/gateway-config.mjs";
+import { CODE_IMPORT, GATEWAY_BINDINGS, WORKER_ENTRY, WORKER_MODULE, codeCapnp, renderGatewayConfig, templateCode, templateDigest } from "../../cli/lib/cluster/gateway-config.mjs";
 import { GATEWAY_ARGS, GATEWAY_CONFIG, GATEWAY_DIRECTORY, GATEWAY_FILES, GATEWAY_IMPORT_PATH, GATEWAY_MOUNT, GATEWAY_WORKER } from "../../cli/lib/cluster/gateway-host.mjs";
 import { parseTomlToCluster } from "../../cli/lib/cluster/toml-to-cluster.mjs";
 import { evalGatewayConfig } from "../../lint/lib/workerd-config.mjs";
@@ -208,6 +208,41 @@ test("the build refuses, before wrangler runs, a directory that holds files, a m
   assert.equal(bad.status, 1, bad.stdout + bad.stderr);
   assert.equal(bad.stderr.trim(), `emit-workerd-code: ${why}`);
   assert.ok(!existsSync(join(elsewhere, "out")), "the build made its directory for a template it refused");
+});
+
+test("the build runs the wrangler installed in the checkout, by its bin with this Node, named the checkout's wrangler.toml", () => {
+  // A checkout of the test's own: the template, a wrangler.toml, and a
+  // wrangler installed there whose bin records what it is asked and writes
+  // what a build writes. Named no config, wrangler would read one from the
+  // entry's directory or above (cli/lib/dev/wrangler-config.mjs).
+  const checkout = join(work, "stand-in-checkout");
+  const bin = join(checkout, "node_modules", "wrangler", "bin");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(checkout, "config.capnp"), TEMPLATE);
+  writeFileSync(join(checkout, "wrangler.toml"), "");
+  writeFileSync(join(checkout, "node_modules", "wrangler", "package.json"),
+    JSON.stringify({ name: "wrangler", version: "0.0.0-fixture", bin: { wrangler: "bin/wrangler.js" } }));
+  const asked = join(work, "stand-in-asked.json");
+  writeFileSync(join(bin, "wrangler.js"), [
+    'const { writeFileSync } = require("node:fs");',
+    'const { join } = require("node:path");',
+    "const args = process.argv.slice(2);",
+    `writeFileSync(${JSON.stringify(asked)}, JSON.stringify({ args, execPath: process.execPath }));`,
+    'const out = args[args.indexOf("--outdir") + 1];',
+    `writeFileSync(join(out, ${JSON.stringify(WORKER_MODULE.file)}), "");`,
+    'writeFileSync(join(out, "fixture.wasm"), "");',
+    "",
+  ].join("\n"));
+  const out = join(work, "stand-in-out");
+  const ran = build(out, checkout);
+  assert.equal(ran.status, 0, ran.stdout + ran.stderr);
+  assert.deepEqual(JSON.parse(readFileSync(asked, "utf8")), {
+    // `work` is a real path (`sandbox`), so the checkout is named here as
+    // the build's working directory names it.
+    args: ["deploy", "--dry-run", "--config", join(checkout, "wrangler.toml"), "--outdir", out, WORKER_ENTRY],
+    execPath: process.execPath,
+  });
+  assert.deepEqual(readdirSync(out).sort(), ["code.capnp", "fixture.wasm", WORKER_MODULE.file].sort());
 });
 
 test("melange.yaml's step stages what the build wrote where the image keeps its code, and no config", { timeout: 180_000 }, () => {

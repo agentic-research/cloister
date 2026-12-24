@@ -310,7 +310,7 @@ test("the plan names each secret row of the gateway's host with the variable com
   // whatever it is named, with each literal as a var.
   // It binds the checkout's .env.local alone, and none of its own variables.
   assert.ok(plan.includes(
-    `  ✓ front              ${standIn} dev --local --port 8787 --inspector-port 9229 --env-file ${join(dir, ".env.local")} --var LEVEL:debug`,
+    `  ✓ front              ${standIn} dev --config ${join(dir, "wrangler.toml")} --local --port 8787 --inspector-port 9229 --env-file ${join(dir, ".env.local")} --var LEVEL:debug`,
   ), r.stdout);
   assert.ok(plan.includes(
     `    env: LEVEL=debug CLOISTER_DO_STORAGE_DIR=${join(dir, "do")} ` +
@@ -351,7 +351,7 @@ test("a process is given its bundle's declared rows over this shell's environmen
   // name or as a var: the shell's variable compose reads it from is the
   // shell's, and stays where it was.
   assert.deepEqual(printedBy(r.stdout, "front"), [
-    `argv dev --local --port 8787 --inspector-port 9229 --env-file ${join(dir, ".env.local")} --var LEVEL:debug`,
+    `argv dev --config ${join(dir, "wrangler.toml")} --local --port 8787 --inspector-port 9229 --env-file ${join(dir, ".env.local")} --var LEVEL:debug`,
     "LEVEL=debug",
     "KEY=<unset>",
     "PLACED=<unset>",
@@ -433,6 +433,43 @@ test("a dry run plans every external bundle of this repository's cluster, and it
   const planned = r.stdout.split("\n").filter((line) => line.startsWith("  ✓ ")).map((line) => line.slice(4).split(" ")[0]);
   assert.deepEqual(planned, external);
   assert.equal(r.stdout.includes("undefined"), false, r.stdout);
+  // notme's wrangler is named the config its directory holds.
+  const notme = r.stdout.split("\n").find((line) => line.startsWith("  ✓ notme-identity "));
+  assert.ok(notme?.includes(` dev --config ${join(dir, "wrangler.toml")} --local `), r.stdout);
+});
+
+test("a dry run skips notme's Worker when its directory holds no wrangler config, naming the directory, and plans the rest", async (t) => {
+  const cluster = await parseTomlToCluster(readFileSync(join(ROOT, "cluster.toml"), "utf8"));
+  const external = cluster.bundles.filter((b) => "external" in b.kind).map((b) => b.name);
+  assert.ok(external.includes("notme-identity"), "the cluster declares notme's Worker");
+  // A directory as notme's worker directory is checked out: an example
+  // config, and none wrangler reads.
+  const dir = mkdtempSync(join(tmpdir(), "cluster-dev-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, "no-binaries"));
+  writeFileSync(join(dir, "wrangler.toml.example"), "");
+  const r = spawnSync(process.execPath, [LAUNCHER], {
+    cwd: ROOT,
+    env: {
+      ...(process.env.TMPDIR === undefined ? {} : { TMPDIR: process.env.TMPDIR }),
+      PATH: join(dir, "no-binaries"),
+      CLUSTER_DEV_DRY_RUN: "1",
+      CLUSTER_DEV_RUN_DIR: join(dir, "run"),
+      CLUSTER_DEV_DO_DIR: join(dir, "do"),
+      CLUSTER_DEV_DIR_NOTME_IDENTITY: dir,
+      ...Object.fromEntries(external.map((name) => [binVariable(name), join(dir, "stand-in")])),
+    },
+    encoding: "utf8",
+    timeout: 120_000,
+  });
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  const lines = r.stdout.split("\n");
+  assert.ok(lines.includes(
+    `  ✗ notme-identity     skipped: ${dir} holds no wrangler config (wrangler.json, wrangler.jsonc, wrangler.toml) — ` +
+    "set CLUSTER_DEV_DIR_NOTME_IDENTITY to the directory wrangler serves notme's Worker from",
+  ), r.stdout);
+  const planned = lines.filter((line) => line.startsWith("  ✓ ")).map((line) => line.slice(4).split(" ")[0]);
+  assert.deepEqual(planned, external.filter((name) => name !== "notme-identity"));
 });
 
 // ── What a process writes ─────────────────────────────────────────────────

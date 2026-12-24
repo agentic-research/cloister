@@ -37,7 +37,10 @@
 //   Workers syntax".
 //
 // wrangler has no standalone `build`: `deploy --dry-run --outdir` bundles and
-// exits before it deploys, and reports a wrangler.toml it cannot read.
+// exits before it deploys, and reports a wrangler.toml it cannot read. It is
+// named the checkout's wrangler.toml: named none, it reads a config from the
+// entry's directory or one above it, a `wrangler.json` above before the
+// checkout's own (cli/lib/dev/wrangler-config.mjs).
 //
 // It stops, saying why, before wrangler runs: on a template that marks no
 // built Worker or leaves out a field of its code, and on a <dir> that holds
@@ -51,6 +54,7 @@ import path from "node:path";
 
 import { WORKER_ENTRY, WORKER_MODULE, codeCapnp, templateCode } from "../cli/lib/cluster/gateway-config.mjs";
 import { wranglerBin } from "../cli/lib/dev/wrangler-bin.mjs";
+import { checkoutWranglerConfig } from "../cli/lib/dev/wrangler-config.mjs";
 
 const ROOT = process.cwd();
 const DIR = path.resolve(ROOT, process.argv[2] ?? path.join("dist", "cloister"));
@@ -92,7 +96,7 @@ if (wrangler === null) die(`wrangler is not installed under ${ROOT} (run pnpm in
 // The banner's other line, a warning that Node is older than wrangler
 // supports, is not lost: wrangler's bin refuses that Node before it starts.
 console.log(`emit-workerd-code: wrangler ${wrangler.version} bundles ${WORKER_ENTRY}`);
-const built = spawnSync(process.execPath, [wrangler.bin, "deploy", "--dry-run", "--outdir", DIR, WORKER_ENTRY], {
+const built = spawnSync(process.execPath, [wrangler.bin, "deploy", "--dry-run", "--config", checkoutWranglerConfig(ROOT), "--outdir", DIR, WORKER_ENTRY], {
   cwd: ROOT,
   stdio: ["ignore", "inherit", "inherit"],
   env: { WRANGLER_HIDE_BANNER: "true", ...process.env },

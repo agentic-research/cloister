@@ -1,6 +1,6 @@
 ---
 title: "Threat model — Interlace lease + attestation surface"
-status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22, twenty times 2026-12-23 and three times 2026-12-24 — see callouts below)
+status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22, twenty times 2026-12-23 and four times 2026-12-24 — see callouts below)
 scope: cloister-bd7770 (lease middleware, shipped), cloister-9d49eb (cert chain verifier, shipped), cloister-bd5241 (TS wrapper, shipped), cloister-bdcbe7 (peer_attestations, shipped), cloister-bdef0c (disclosure endpoint, shipped), cloister-c80953 (confinement/v1 §7 identity-digest verify — the runner recomputes the enforced manifest's BLAKE3 digest and fail-closes against the cert-committed value before Sandbox::apply; shipped)
 related_adrs:
   - 0007-interlace-substrate.md
@@ -14,6 +14,22 @@ audit_log: _agent_log/theoretical-foundations-analyst_2026-05-09_agent_log.md (g
 > from outside in. The honest disposition of each invariant — covered, gap,
 > or known-weak — is recorded in §11 *Test contract*. Do not skip §11; that
 > is where the tests-vs-claims accounting lives.
+
+## Status update 2026-12-24 — the config each wrangler reads
+
+Named no config, wrangler reads one it finds from the directory it runs in,
+looking in each directory above it up to the root, a `wrangler.json` in any
+of them before a `wrangler.toml` beside it, and follows a redirect file a
+build writes there. Every wrangler cloister starts is now named its config:
+the gateway's, wherever it runs, the checkout's `wrangler.toml`, and a
+companion's in a run, the config its directory holds. A run starts no
+companion whose directory holds none, or whose config it cannot read, and
+reports it (ADR-0042, amended 2026-12-24). §19 records the seam. In §11 a
+row is added to group P:
+
+| Row | Change | Test |
+|---|---|---|
+| P.6 | **Added**: each wrangler cloister starts is named its config, and a companion directory with none is reported and not started | `cli/test/dev/wrangler-config.test.mjs`, `cli/test/harness/run-ends.test.mjs`, `cli/test/runtime/cli-runtime-boundary.test.mjs` |
 
 ## Status update 2026-12-24 — a run's gateway publishes the run's authority
 
@@ -1121,7 +1137,7 @@ under the current bead (cloister-bd32b1) or a derivative bead.
 | R.17 | A shim named a file by `HARNESS_SHIM_RECEIPT_LOG` relays a 2xx answer on `/mcp` whose receipt verifies once the receipt's record is written whole there and its data is on the disk (`fdatasync`): the receipt, the canonical bytes the lease signed, the status, committed headers and body as they arrived, the key it was checked against and the shim's clock, which V-archival verification accepts. A record it cannot write is answered 500 with no byte of the answer, and every later record is refused, so none follows a line written in part; a part line the file ends in is ended when the shim starts. A run names its shim a file of its own, `harness-receipts/<run id>.jsonl` beneath cloister's state directory, which outlives the run; the run makes the directory readable by the operator alone, and no grant of a confined run reaches it | `lint/test/harness-shim-receipt-log.test.mjs`, `cli/test/harness/receipt-wire.test.mjs`, `cli/test/harness/run-ends.test.mjs`, `cli/test/harness/run-variables.test.mjs`, `cli/test/harness/checkout-roots.test.mjs` |
 | R.18 | A run's gateway publishes the run's authority as its actor, read from the run's variables as the lease gate reads its trust from them (`runAuthority`, `devCa`): the discovery index names its master's fingerprint and key, and the index and the CA bundle its one epoch, issued when the run made it (`DEV_CA_ISSUED_AT_MS`) and never retired, whatever the declaration, `INTERLACE_ACTOR_FP` and TrustStore say, and the CA bundle serves no other epoch. A run's signer whose facts name another actor or epoch signs nothing, and a run whose variables name no authority publishes nothing: each publishing route answers 503 and logs the setting by its name | `test/routes/well-known.test.ts`, `test/routes/ca-bundle.test.ts`, `test/routes/receipt-emitter.test.ts` |
 
-### P. A run's host processes (ADR-0042, amended 2026-12-23)
+### P. A run's host processes (ADR-0042, amended 2026-12-23 and 2026-12-24)
 
 | ID | Invariant | Test |
 |---|---|---|
@@ -1130,6 +1146,7 @@ under the current bead (cloister-bd32b1) or a derivative bead.
 | P.3 | Each `wrangler dev` a run starts, the gateway's and each companion's, is given what every harness keeps, `XDG_CONFIG_HOME`, `SSL_CERT_FILE` and `SSL_CERT_DIR` when set and not empty, `TMPDIR`, `TMP` and `TEMP` in the run's directory, a dev registry of the run's own, and `WRANGLER_RUN_SETTINGS`, and no other variable of the operator's; the gateway's is also given `ENV_FILE_SETTINGS` (`wranglerEnvironment`) | `cli/test/harness/environment.test.mjs`, `cli/test/harness/run-ends.test.mjs`, `cli/test/runtime/cli-runtime-boundary.test.mjs` |
 | P.4 | The checkout's wrangler, started with that environment on a Worker, serves it, keeps Miniflare's files in the run's temporary directory and records the Worker in the run's registry; a variable Node reads reaches no process, and on Linux each workerd it starts holds no variable of the operator's that the run does not state | `cli/test/harness/run-wrangler.test.mjs` |
 | P.5 | Each `wrangler dev` is the package Node resolves from its directory, run by its bin with the Node that runs cloister; a companion directory with none is reported and not started, and a checkout with none refuses the launch | `cli/test/dev/wrangler-bin.test.mjs`, `cli/test/harness/run-ends.test.mjs`, `cli/test/runtime/cli-runtime-boundary.test.mjs` |
+| P.6 | Each wrangler cloister starts is named its config: the gateway's, wherever it runs, the checkout's `wrangler.toml` (`checkoutWranglerConfig`), and a companion's the first of wrangler's names that is a file in its directory (`wranglerConfigIn`), none from a directory above; a run reports a companion directory with none, or whose config it cannot read, and starts neither. Named none, the pinned wrangler reads a config from a directory above and follows a redirect file; named one, it reads that one | `cli/test/dev/wrangler-config.test.mjs`, `cli/test/harness/run-ends.test.mjs`, `cli/test/runtime/cli-runtime-boundary.test.mjs`, `dev/test/cluster-dev.test.mjs`, `gen/test/emit-workerd-code.test.mjs`, `dev/test/bench-cold-start.test.mjs` |
 
 ## 12. Doubt-but-not-disproval check
 
@@ -2664,6 +2681,13 @@ the subscription token audit gives the harness (ADR-0064). Each `wrangler dev`
 is the one installed for its directory, run by its bin with the Node that runs
 cloister, so no package manager runs between them; a companion directory with
 none is reported `[not connected]` and not started.
+
+**Each wrangler a run starts reads the config it is named (amended
+2026-12-24).** Named none, wrangler reads a config from the directory it runs
+in or from one above it, and follows a redirect file a build leaves there. A
+run names the gateway's wrangler the checkout's `wrangler.toml`, and each
+companion's the config its directory holds, so each serves the Worker the run
+starts it for; it starts no companion whose directory holds none.
 
 **A run's gateway signs its receipts with the run's authority (amended
 2026-12-23).** A receipt is signed with the master of the authority the
