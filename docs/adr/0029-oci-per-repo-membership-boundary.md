@@ -138,3 +138,57 @@ learns nothing a plain read does not.
 `test/routes/oci-cross-tenant-isolation.test.ts` holds a read of another
 repository's content to a read of what none holds, for both methods, with and
 without a condition.
+
+## Amendment — 2026-12-24, a manifest is served as what it was pushed as (cloister-ca2582)
+
+**A repository's row for a manifest holds the media type it was pushed as, and
+every read of the manifest is served as that type** (`media_type`,
+`src/storage/registry-membership.ts`). A manifest's bytes need not say what it
+is: an image index may leave its `mediaType` out, and then only the push's
+Content-Type tells it from an image manifest. The registry kept no record of
+that header. It read the type from the bytes at each read, and served a
+manifest that named none as an image manifest.
+
+The type is the repository's, not the digest's. The blob store holds bytes by
+their digest, whoever put them (ADR-0003), and two repositories may hold the
+same bytes as different types. A push writes its repository's row again, so
+the last push's type is the one served.
+
+A push is read for the type it names (`pushedManifest`,
+`src/routes/oci-manifest-type.ts`): the one in its Content-Type, or the
+manifest's own `mediaType` when the push has no Content-Type. Both are read by
+the gateway's one reader of a media type (`src/wire/media-type.ts`), as an
+essence, without parameters. A push is refused with 400 and the OCI code
+`MANIFEST_INVALID`, saying which of these it is, before any store is asked:
+
+- The manifest is not a JSON object, written in UTF-8 with no byte order mark.
+- The Content-Type, or the manifest's `mediaType`, names no media type.
+- The two name different types.
+- Neither names one. The registry does not guess what a manifest is.
+- The type is not a JSON one: `application/json`, `text/json`, or a type that
+  ends in `+json`. A manifest is a JSON document.
+
+Any JSON type is taken. build-cache/v1's `MANIFEST_MEDIATYPE_REFUSED` answers a
+type a provider does not recognise, and this registry has none.
+
+A lease signs a push's method, URL and body, not its headers (ADR-0007). A
+manifest that names its own type names it in what the lease signs, and the
+Content-Type is held to it. For one that names none, the header's word is taken.
+
+`getRegistryMembership` answers what the row holds, or null for a content the
+repository does not hold, where the pull side above asks
+`hasRegistryMembership`. A null is the same 404 as before. With the type in the
+row, a manifest's bytes are read only to be sent, as a blob's are, and not for
+a HEAD or a 304 as the amendment above has it.
+
+A 304 names the type too. A push may change what a manifest is served as and
+not its bytes, whose digest is the tag, and a cache's copy takes the type a 304
+names (RFC 9111 §4.3.4).
+
+A row written before has no type. Its manifest is read whoever asks, and served
+as the JSON type it names itself, or as an image manifest when it names none.
+No read writes the row: pushing the manifest again records its type.
+
+`test/routes/oci-manifest-type.test.ts` holds the reading of a push to each
+refusal, and `test/routes/oci-registry-push.test.ts` holds a push to what each
+read of it is served as.

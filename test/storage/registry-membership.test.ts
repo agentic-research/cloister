@@ -10,7 +10,7 @@ import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import {
   SCHEMA_REGISTRY_BLOB_MEMBERSHIP,
-  hasMembership,
+  getMembership,
   recordMembership,
   listReposWithMembership,
   type SqlExecutor,
@@ -55,17 +55,20 @@ describe("registry-membership helpers", () => {
   const REPO_A = "tenant-a/cache";
   const REPO_B = "tenant-b/cache";
   const NOW    = 1_748_345_600_000;
+  const BLOB   = { kind: "blob" } as const;
+  const IMAGE  = { kind: "manifest", mediaType: "application/vnd.oci.image.manifest.v1+json" } as const;
+  const INDEX  = { kind: "manifest", mediaType: "application/vnd.oci.image.index.v1+json" } as const;
 
-  it("recordMembership + hasMembership round-trip (same repo, same digest, same kind)", async () => {
+  it("recordMembership + getMembership round-trip (same repo, same digest, same kind)", async () => {
     await withFreshSubstrate((sql) => {
-      recordMembership(sql, REPO_A, DIGEST, "blob", NOW);
-      expect(hasMembership(sql, REPO_A, DIGEST, "blob")).toBe(true);
+      recordMembership(sql, REPO_A, DIGEST, BLOB, NOW);
+      expect(getMembership(sql, REPO_A, DIGEST, "blob")).toEqual({ mediaType: null });
     });
   });
 
-  it("hasMembership returns false when no row has been recorded (the fresh-substrate case)", async () => {
+  it("getMembership returns null when no row has been recorded (the fresh-substrate case)", async () => {
     await withFreshSubstrate((sql) => {
-      expect(hasMembership(sql, REPO_A, DIGEST, "blob")).toBe(false);
+      expect(getMembership(sql, REPO_A, DIGEST, "blob")).toBeNull();
     });
   });
 
@@ -75,34 +78,49 @@ describe("registry-membership helpers", () => {
     // story is broken and the build-cache/v1 substrate isn't
     // multi-tenant-safe.
     await withFreshSubstrate((sql) => {
-      recordMembership(sql, REPO_A, DIGEST, "blob", NOW);
-      expect(hasMembership(sql, REPO_A, DIGEST, "blob")).toBe(true);
-      expect(hasMembership(sql, REPO_B, DIGEST, "blob")).toBe(false);
+      recordMembership(sql, REPO_A, DIGEST, BLOB, NOW);
+      expect(getMembership(sql, REPO_A, DIGEST, "blob")).toEqual({ mediaType: null });
+      expect(getMembership(sql, REPO_B, DIGEST, "blob")).toBeNull();
     });
   });
 
   it("blob and manifest kinds are independent — recording one does NOT grant the other", async () => {
     await withFreshSubstrate((sql) => {
-      recordMembership(sql, REPO_A, DIGEST, "blob", NOW);
-      expect(hasMembership(sql, REPO_A, DIGEST, "blob")).toBe(true);
-      expect(hasMembership(sql, REPO_A, DIGEST, "manifest")).toBe(false);
+      recordMembership(sql, REPO_A, DIGEST, BLOB, NOW);
+      expect(getMembership(sql, REPO_A, DIGEST, "blob")).toEqual({ mediaType: null });
+      expect(getMembership(sql, REPO_A, DIGEST, "manifest")).toBeNull();
     });
   });
 
   it("recordMembership is idempotent on (repo, digest, kind) — no duplicate-row error", async () => {
     await withFreshSubstrate((sql) => {
-      recordMembership(sql, REPO_A, DIGEST, "blob", NOW);
-      recordMembership(sql, REPO_A, DIGEST, "blob", NOW + 1000);
-      recordMembership(sql, REPO_A, DIGEST, "blob", NOW + 2000);
+      recordMembership(sql, REPO_A, DIGEST, BLOB, NOW);
+      recordMembership(sql, REPO_A, DIGEST, BLOB, NOW + 1000);
+      recordMembership(sql, REPO_A, DIGEST, BLOB, NOW + 2000);
       // Membership still holds, no exception.
-      expect(hasMembership(sql, REPO_A, DIGEST, "blob")).toBe(true);
+      expect(getMembership(sql, REPO_A, DIGEST, "blob")).toEqual({ mediaType: null });
+    });
+  });
+
+  it("a manifest's row holds what it was pushed as: each repository's its own, and a re-push's the last", async () => {
+    await withFreshSubstrate((sql) => {
+      recordMembership(sql, REPO_A, DIGEST, INDEX, NOW);
+      recordMembership(sql, REPO_B, DIGEST, IMAGE, NOW);
+      expect(getMembership(sql, REPO_A, DIGEST, "manifest")).toEqual({ mediaType: INDEX.mediaType });
+      expect(getMembership(sql, REPO_B, DIGEST, "manifest")).toEqual({ mediaType: IMAGE.mediaType });
+      // The blob of those bytes is held apart, and has no type of its own.
+      recordMembership(sql, REPO_A, DIGEST, BLOB, NOW);
+      expect(getMembership(sql, REPO_A, DIGEST, "blob")).toEqual({ mediaType: null });
+
+      recordMembership(sql, REPO_A, DIGEST, IMAGE, NOW + 1000);
+      expect(getMembership(sql, REPO_A, DIGEST, "manifest")).toEqual({ mediaType: IMAGE.mediaType });
     });
   });
 
   it("recordMembership UPSERT refreshes recorded_at + recorded_by", async () => {
     await withFreshSubstrate((sql) => {
-      recordMembership(sql, REPO_A, DIGEST, "blob", NOW, "peerfp1");
-      recordMembership(sql, REPO_A, DIGEST, "blob", NOW + 5000, "peerfp2");
+      recordMembership(sql, REPO_A, DIGEST, BLOB, NOW, "peerfp1");
+      recordMembership(sql, REPO_A, DIGEST, BLOB, NOW + 5000, "peerfp2");
       // Verify the latest values stuck by reading directly.
       const rows = sql.exec(
         "SELECT recorded_at, recorded_by FROM registry_blob_membership WHERE repo = ? AND digest = ? AND kind = ?",
@@ -116,7 +134,7 @@ describe("registry-membership helpers", () => {
 
   it("recordMembership without peerFp stores NULL (dev mode / pre-lease-wiring)", async () => {
     await withFreshSubstrate((sql) => {
-      recordMembership(sql, REPO_A, DIGEST, "blob", NOW);
+      recordMembership(sql, REPO_A, DIGEST, BLOB, NOW);
       const rows = sql.exec(
         "SELECT recorded_by FROM registry_blob_membership WHERE repo = ? AND digest = ?",
         REPO_A, DIGEST,
@@ -127,9 +145,9 @@ describe("registry-membership helpers", () => {
 
   it("listReposWithMembership returns repos sorted lexicographically", async () => {
     await withFreshSubstrate((sql) => {
-      recordMembership(sql, "zebra/cache", DIGEST, "blob", NOW);
-      recordMembership(sql, "alpha/cache", DIGEST, "blob", NOW);
-      recordMembership(sql, "mango/cache", DIGEST, "blob", NOW);
+      recordMembership(sql, "zebra/cache", DIGEST, BLOB, NOW);
+      recordMembership(sql, "alpha/cache", DIGEST, BLOB, NOW);
+      recordMembership(sql, "mango/cache", DIGEST, BLOB, NOW);
       expect(listReposWithMembership(sql, DIGEST))
         .toEqual(["alpha/cache", "mango/cache", "zebra/cache"]);
     });
@@ -137,8 +155,8 @@ describe("registry-membership helpers", () => {
 
   it("listReposWithMembership does not double-count when the same repo holds blob + manifest kinds", async () => {
     await withFreshSubstrate((sql) => {
-      recordMembership(sql, REPO_A, DIGEST, "blob", NOW);
-      recordMembership(sql, REPO_A, DIGEST, "manifest", NOW);
+      recordMembership(sql, REPO_A, DIGEST, BLOB, NOW);
+      recordMembership(sql, REPO_A, DIGEST, IMAGE, NOW);
       expect(listReposWithMembership(sql, DIGEST)).toEqual([REPO_A]);
     });
   });

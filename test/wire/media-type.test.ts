@@ -1,10 +1,10 @@
-// The gateway's reading of a Content-Type (src/wire/media-type.ts): the MIME
-// type a header names, by WHATWG MIME Sniffing's "parse a MIME type", so a
-// type's parameters, its case and a longer type that starts the same are each
-// read as that grammar reads them.
+// The gateway's reading of a media type (src/wire/media-type.ts): the MIME
+// type a Content-Type or another text names, by WHATWG MIME Sniffing's "parse
+// a MIME type", so a type's parameters, its case and a longer type that
+// starts the same are each read as that grammar reads them.
 
 import { describe, expect, it } from "vitest";
-import { contentType, hasMediaType } from "../../src/wire/media-type.ts";
+import { contentType, hasMediaType, mediaType } from "../../src/wire/media-type.ts";
 
 /** The headers of a message whose Content-Type is `value`, or that has none. */
 const headers = (value?: string): Headers => new Headers(value === undefined ? {} : { "Content-Type": value });
@@ -51,6 +51,20 @@ describe("contentType", () => {
     two.append("Content-Type", "application/json");
     two.append("Content-Type", "text/event-stream");
     expect(contentType(two)).toEqual({ kind: "unread", value: "application/json, text/event-stream" });
+  });
+});
+
+describe("mediaType", () => {
+  it("reads a text as `contentType` reads the header that holds it", () => {
+    for (const value of ["application/json", "Application/JSON; charset=utf-8", "json", "", "application/json, text/html"]) {
+      expect(mediaType(value), JSON.stringify(value)).toEqual(contentType(headers(value)));
+    }
+  });
+
+  it("says a text that is no header's value is unread, with the text", () => {
+    const value = "application/json\r\nx: y";
+    expect(() => headers(value)).toThrow(TypeError);
+    expect(mediaType(value)).toEqual({ kind: "unread", value });
   });
 });
 

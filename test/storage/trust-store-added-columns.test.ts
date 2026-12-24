@@ -7,13 +7,16 @@
 // column reads as NULL there: it names no bead, makes no provenance claim,
 // and kept no request (ADR-0007, amended 2026-12-24). A pending row written
 // before its content type was kept is a bead's, which is all the queue held
-// (ADR-0012, amended 2026-12-24). The chain's rule is a statement of its own,
-// which a table made before it gains as the store starts.
+// (ADR-0012, amended 2026-12-24), and a registry's manifest recorded before
+// its media type was kept has none in its row (ADR-0029, amended
+// 2026-12-24). The chain's rule is a statement of its own, which a table
+// made before it gains as the store starts.
 
 import { describe, expect, it } from "vitest";
 import { env, runInDurableObject } from "cloudflare:test";
 import { appendAttestation, lastAttestationForPeer, listAttestationsForPeer } from "../../src/storage/peer-attestations.ts";
 import { dueRetries, enqueuePending, landPending, listPendingForPeer } from "../../src/storage/pending-attestations.ts";
+import { getMembership, recordMembership } from "../../src/storage/registry-membership.ts";
 import { asDigest } from "../../src/storage/types.ts";
 
 /** A trust store of its own for one test. */
@@ -50,6 +53,16 @@ const FIRST_PENDING = `CREATE TABLE pending_attestations (
   PRIMARY KEY (peer_fp, content_hash)
 )`;
 
+/** `registry_blob_membership` as the store first made it. */
+const FIRST_MEMBERSHIP = `CREATE TABLE registry_blob_membership (
+  repo        TEXT NOT NULL,
+  digest      TEXT NOT NULL,
+  kind        TEXT NOT NULL,
+  recorded_at INTEGER NOT NULL,
+  recorded_by TEXT,
+  PRIMARY KEY (repo, digest, kind)
+)`;
+
 const PEER = "sha256:abc123";
 const HASH = "a".repeat(64);
 const REQUEST = asDigest("b".repeat(64));
@@ -63,6 +76,9 @@ const PENDING_COLUMNS = [
   "next_retry_at", "created_at", "last_attempt_at",
   "request_hash", "content_type", "bead_id", "origins", "prev_peer_ref",
 ];
+
+/** The columns a new `registry_blob_membership` has. */
+const MEMBERSHIP_COLUMNS = ["repo", "digest", "kind", "recorded_at", "recorded_by", "media_type"];
 
 /** A table's columns, in the table's order. */
 const columns = (sql: SqlStorage, table: string): string[] =>
@@ -93,6 +109,7 @@ describe("the columns the trust store has added to its tables", () => {
         "content_type", "scope", "cert", "sig", "created_at", "bead_id", "origins", "request_hash",
       ]);
       expect(columns(sql, "pending_attestations")).toEqual(PENDING_COLUMNS);
+      expect(columns(sql, "registry_blob_membership")).toEqual(MEMBERSHIP_COLUMNS);
       expect(indexes(sql, "peer_attestations")).toEqual(["peer_attestations_bead_id", "peer_attestations_content"]);
       expect(indexes(sql, "pending_attestations")).toEqual(["pending_attestations_next_retry"]);
       expect(triggers(sql, "peer_attestations")).toEqual(CHAIN_RULE);
@@ -218,6 +235,27 @@ describe("the columns the trust store has added to its tables", () => {
         content_hash: HASH, scope: SCOPE, attempts: 2, next_retry_at: 31_000, created_at: 1_000, last_attempt_at: 9_000,
         request_hash: REQUEST, content_type: "bead/v1", bead_id: null, origins: null, prev_peer_ref: null,
       }]);
+    });
+  });
+
+  it("registry_blob_membership as first made gains the media type, and a manifest recorded before it names none", async () => {
+    const stub = trustStore("added-columns-membership");
+    await runInDurableObject(stub, (instance, state) => {
+      const sql = state.storage.sql;
+      sql.exec("DROP TABLE registry_blob_membership");
+      sql.exec(FIRST_MEMBERSHIP);
+      sql.exec("INSERT INTO registry_blob_membership VALUES ('notme', ?, 'manifest', 1000, NULL)", HASH);
+
+      instance["initSchema"]();
+
+      expect(columns(sql, "registry_blob_membership")).toEqual(MEMBERSHIP_COLUMNS);
+      expect(indexes(sql, "registry_blob_membership")).toEqual(["idx_membership_digest"]);
+      expect(getMembership(sql, "notme", HASH, "manifest")).toEqual({ mediaType: null });
+
+      // Pushed again, it has the type it was pushed as.
+      const mediaType = "application/vnd.oci.image.index.v1+json";
+      recordMembership(sql, "notme", HASH, { kind: "manifest", mediaType }, 2_000);
+      expect(getMembership(sql, "notme", HASH, "manifest")).toEqual({ mediaType });
     });
   });
 

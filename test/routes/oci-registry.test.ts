@@ -12,6 +12,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { OciRegistryRoute } from "../../src/routes/oci-registry.ts";
 import { blobStoreStub } from "../../src/blob-store.ts";
 import { digestBytes } from "../../src/storage/canonical.ts";
+import type { HeldAs } from "../../src/storage/registry-membership.ts";
 import { asDigest } from "../../src/storage/types.ts";
 import { trustStoreStub } from "../../src/trust-store.ts";
 import { GOLDEN_GATEWAY } from "../helpers/signed-request.ts";
@@ -213,7 +214,7 @@ describe("OciRegistryRoute — manifest pull", () => {
     const digest = await blob.put(manifestBytes);
     const trust  = trustStoreStub(env);
     await trust.upsertRegistryTag("notme", "0.1.0", "sha256:" + digest, 1_000);
-    await trust.recordRegistryMembership("notme", digest, "manifest", 1_000);
+    await trust.recordRegistryMembership("notme", digest, { kind: "manifest", mediaType: manifest.mediaType }, 1_000);
 
     const res = await route.handle(makeReq("/v2/notme/manifests/0.1.0"), env);
     expect(res.status).toBe(200);
@@ -229,39 +230,19 @@ describe("OciRegistryRoute — manifest pull", () => {
   });
 
   it("supports digest-direct manifest pull (bypasses tag index)", async () => {
-    const bytes = new TextEncoder().encode(
-      JSON.stringify({ schemaVersion: 2, mediaType: "application/vnd.oci.image.index.v1+json" }),
-    );
+    const mediaType = "application/vnd.oci.image.index.v1+json";
+    const bytes = new TextEncoder().encode(JSON.stringify({ schemaVersion: 2, mediaType }));
     const blob   = blobStoreStub(env);
     const digest = await blob.put(bytes);
     const trust  = trustStoreStub(env);
-    await trust.recordRegistryMembership("notme", digest, "manifest", 1_000);
+    await trust.recordRegistryMembership("notme", digest, { kind: "manifest", mediaType }, 1_000);
 
     const res = await route.handle(
       makeReq(`/v2/notme/manifests/sha256:${digest}`),
       env,
     );
     expect(res.status).toBe(200);
-    expect(res.headers.get("content-type")).toBe(
-      "application/vnd.oci.image.index.v1+json",
-    );
-  });
-
-  it("falls back to OCI v1 default media type when manifest is not JSON", async () => {
-    const bytes  = new TextEncoder().encode("not-json-bytes");
-    const blob   = blobStoreStub(env);
-    const digest = await blob.put(bytes);
-    const trust  = trustStoreStub(env);
-    await trust.recordRegistryMembership("x", digest, "manifest", 1_000);
-
-    const res = await route.handle(
-      makeReq(`/v2/x/manifests/sha256:${digest}`),
-      env,
-    );
-    expect(res.status).toBe(200);
-    expect(res.headers.get("content-type")).toBe(
-      "application/vnd.oci.image.manifest.v1+json",
-    );
+    expect(res.headers.get("content-type")).toBe(mediaType);
   });
 
   it("404 when a tag names a digest the repository did not record", async () => {
@@ -303,7 +284,7 @@ describe("OciRegistryRoute — blob pull", () => {
     const blob   = blobStoreStub(env);
     const digest = await blob.put(payload);
     const trust  = trustStoreStub(env);
-    await trust.recordRegistryMembership("cloister", digest, "blob", 1_000);
+    await trust.recordRegistryMembership("cloister", digest, { kind: "blob" }, 1_000);
 
     const res = await route.handle(
       makeReq(`/v2/cloister/blobs/sha256:${digest}`),
@@ -348,23 +329,25 @@ describe("OciRegistryRoute — blob pull", () => {
 const utf8 = (text: string): Uint8Array => new TextEncoder().encode(text);
 const headersOf = (response: Response): Record<string, string> => Object.fromEntries(response.headers);
 
-/** A content a repository holds, and the media type a read of it names. */
+/** A content a repository holds, what it holds it as, and the media type a read of it names. */
 interface Content {
-  readonly kind: "manifest" | "blob";
+  readonly held: HeldAs;
   readonly bytes: Uint8Array;
   readonly mediaType: string;
 }
-const manifestOf = (mediaType: string): Content =>
-  ({ kind: "manifest", bytes: utf8(JSON.stringify({ schemaVersion: 2, mediaType })), mediaType });
-const blobOf = (bytes: Uint8Array): Content => ({ kind: "blob", bytes, mediaType: "application/octet-stream" });
+const manifestOf = (mediaType: string, manifest: object = { schemaVersion: 2, mediaType }): Content =>
+  ({ held: { kind: "manifest", mediaType }, bytes: utf8(JSON.stringify(manifest)), mediaType });
+const blobOf = (bytes: Uint8Array): Content => ({ held: { kind: "blob" }, bytes, mediaType: "application/octet-stream" });
 
 const IMAGE = manifestOf("application/vnd.oci.image.manifest.v1+json");
 const INDEX = manifestOf("application/vnd.oci.image.index.v1+json");
+const UNNAMED_INDEX = manifestOf(INDEX.mediaType, { schemaVersion: 2, manifests: [] });
 const LAYER = blobOf(utf8("a layer"));
 
 const CONTENTS: readonly (readonly [string, Content])[] = [
   ["an image manifest", IMAGE],
   ["an image index", INDEX],
+  ["an image index that names no type itself", UNNAMED_INDEX],
   ["a blob", LAYER],
   ["an empty blob", blobOf(new Uint8Array(0))],
   ["a blob the store keeps in chunks", blobOf(new Uint8Array(2 * 1024 * 1024 + 5).fill(7))],
@@ -376,14 +359,24 @@ describe("OciRegistryRoute — a read is answered the same however it is asked f
   const VERSION = { "docker-distribution-api-version": "registry/2.0" };
 
   /** A content put in REPO as a push puts it: its digest, and each path that names it. */
-  async function pushed({ kind, bytes }: Content): Promise<{ digest: string; paths: string[] }> {
+  async function pushed({ held, bytes }: Content): Promise<{ digest: string; paths: string[] }> {
+    const { kind } = held;
     const digest = await blobStoreStub(env).put(bytes);
     const trust  = trustStoreStub(env);
-    await trust.recordRegistryMembership(REPO, digest, kind, 1_000);
+    await trust.recordRegistryMembership(REPO, digest, held, 1_000);
     const byDigest = `/v2/${REPO}/${kind}s/sha256:${digest}`;
     if (kind === "blob") return { digest, paths: [byDigest] };
     await trust.upsertRegistryTag(REPO, "latest", `sha256:${digest}`, 1_000);
     return { digest, paths: [byDigest, `/v2/${REPO}/manifests/latest`] };
+  }
+
+  /** A manifest `pushed` puts, as a registry from before it kept what one was pushed as: its row holds no type. */
+  async function pushedBefore(bytes: Uint8Array): Promise<{ digest: string; paths: string[] }> {
+    const at = await pushed({ held: { kind: "manifest", mediaType: "application/json" }, bytes, mediaType: "" });
+    await runInDurableObject(trustStoreStub(env), (_, state) => {
+      state.storage.sql.exec("UPDATE registry_blob_membership SET media_type = NULL WHERE digest = ?", at.digest);
+    });
+    return at;
   }
 
   it.each(CONTENTS)("a HEAD of %s is its GET's answer without the bytes", async (_what, content) => {
@@ -407,7 +400,7 @@ describe("OciRegistryRoute — a read is answered the same however it is asked f
     }
   });
 
-  it.each(CONTENTS)("a client that holds %s is told so, and sent nothing of it", async (_what, content) => {
+  it.each(CONTENTS)("a client that holds %s is told so, and sent its type alone", async (_what, content) => {
     const { digest, paths } = await pushed(content);
     const etag = `"sha256:${digest}"`;
     for (const path of paths) {
@@ -415,7 +408,7 @@ describe("OciRegistryRoute — a read is answered the same however it is asked f
         const answer = await route.handle(makeReq(path, method, { "if-none-match": etag }), env);
         expect(answer.status, `${method} ${path}`).toBe(304);
         expect(answer.body, `${method} ${path}`).toBeNull();
-        expect(headersOf(answer), `${method} ${path}`).toEqual({ ...VERSION, etag });
+        expect(headersOf(answer), `${method} ${path}`).toEqual({ ...VERSION, "content-type": content.mediaType, etag });
       }
     }
   });
@@ -434,8 +427,8 @@ describe("OciRegistryRoute — a read is answered the same however it is asked f
     const digest = asDigest("e".repeat(64));
     const conditions: readonly Record<string, string>[] = [{}, { "if-none-match": `"sha256:${digest}"` }];
     const trust = trustStoreStub(env);
-    await trust.recordRegistryMembership(REPO, digest, "manifest", 1_000);
-    await trust.recordRegistryMembership(REPO, digest, "blob", 1_000);
+    await trust.recordRegistryMembership(REPO, digest, IMAGE.held, 1_000);
+    await trust.recordRegistryMembership(REPO, digest, LAYER.held, 1_000);
     await trust.upsertRegistryTag(REPO, "gone", `sha256:${digest}`, 1_000);
     for (const [kind, reference, code] of [
       ["manifest", `sha256:${digest}`, "MANIFEST_UNKNOWN"],
@@ -452,17 +445,39 @@ describe("OciRegistryRoute — a read is answered the same however it is asked f
     }
   });
 
-  it("a blob's bytes are read only to be sent", async () => {
-    const { digest, paths: [path] } = await pushed(LAYER);
-    const reached = async (method: "GET" | "HEAD", headers: Record<string, string> = {}): Promise<string[]> => {
+  /** The stores a read reaches: by GET, by HEAD, and by GET from a client that holds the content. */
+  async function reached({ digest, paths: [path] }: { digest: string; paths: string[] }): Promise<string[][]> {
+    const asked = [["GET", {}], ["HEAD", {}], ["GET", { "if-none-match": `"sha256:${digest}"` }]] as const;
+    return Promise.all(asked.map(async ([method, headers]) => {
       const { callEnv, calls } = watchedStores(env);
       await route.handle(makeReq(path, method, headers), callEnv);
       return calls;
-    };
-    const held = { "if-none-match": `"sha256:${digest}"` };
-    expect(await reached("GET")).toEqual(["TRUST_STORE.hasRegistryMembership", "BLOB_STORE.get"]);
-    expect(await reached("HEAD")).toEqual(["TRUST_STORE.hasRegistryMembership", "BLOB_STORE.size"]);
-    expect(await reached("GET", held)).toEqual(["TRUST_STORE.hasRegistryMembership", "BLOB_STORE.size"]);
+    }));
+  }
+
+  it.each(CONTENTS)("the bytes of %s are read only to be sent", async (_what, content) => {
+    expect(await reached(await pushed(content))).toEqual([
+      ["TRUST_STORE.getRegistryMembership", "BLOB_STORE.get"],
+      ["TRUST_STORE.getRegistryMembership", "BLOB_STORE.size"],
+      ["TRUST_STORE.getRegistryMembership", "BLOB_STORE.size"],
+    ]);
+  });
+
+  it.each([
+    ["the JSON media type it names itself", INDEX.bytes, INDEX.mediaType],
+    ["an image manifest, when it names no type", UNNAMED_INDEX.bytes, IMAGE.mediaType],
+    ["an image manifest, when it is no JSON", utf8("not-json-bytes"), IMAGE.mediaType],
+  ] as const)("a manifest recorded before its type was kept is read, and served as %s", async (_what, bytes, mediaType) => {
+    const at = await pushedBefore(bytes);
+    for (const path of at.paths) {
+      const get = await route.handle(makeReq(path), env);
+      expect(headersOf(get), path).toMatchObject({ "content-type": mediaType, "content-length": String(bytes.byteLength) });
+      expect(new Uint8Array(await get.arrayBuffer()), path).toEqual(bytes);
+      const head = await route.handle(makeReq(path, "HEAD"), env);
+      expect([head.status, head.body, headersOf(head)], path).toEqual([200, null, headersOf(get)]);
+    }
+    const read = ["TRUST_STORE.getRegistryMembership", "BLOB_STORE.get"];
+    expect(await reached(at)).toEqual([read, read, read]);
   });
 });
 

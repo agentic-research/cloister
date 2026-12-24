@@ -92,14 +92,14 @@ describe("OCI cross-tenant isolation (cloister-7c0a0b / ADR-0029)", () => {
 
   it("a read of another repository's content is answered as a read of what no repository holds, however it is asked for", async () => {
     const absent = "0".repeat(64);
-    const pushed = {
-      blobs:     new TextEncoder().encode("asked-for-every-way"),
-      manifests: new TextEncoder().encode(JSON.stringify({ schemaVersion: 2, asked: "every way" })),
-    };
+    const pushed = [
+      ["blobs", { kind: "blob" }, "asked-for-every-way"],
+      ["manifests", { kind: "manifest", mediaType: "application/vnd.oci.image.index.v1+json" }, '{"schemaVersion":2,"manifests":[]}'],
+    ] as const;
     const trust = trustStoreStub(env);
-    for (const [collection, bytes] of Object.entries(pushed)) {
-      const digest = await blobStoreStub(env).put(bytes);
-      await trust.recordRegistryMembership("tenant-a/cache", digest, collection === "blobs" ? "blob" : "manifest", 1_000);
+    for (const [collection, held, content] of pushed) {
+      const digest = await blobStoreStub(env).put(new TextEncoder().encode(content));
+      await trust.recordRegistryMembership("tenant-a/cache", digest, held, 1_000);
       const read = (repo: string, name: string, method: "GET" | "HEAD", headers: Record<string, string>) =>
         route.handle(mkReq(`/v2/${repo}/${collection}/sha256:${name}`, method, { headers }), env);
 
