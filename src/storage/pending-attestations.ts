@@ -90,6 +90,7 @@ export interface PendingAttestation {
   scope:           string;
   cert:            Uint8Array;
   sig:             Uint8Array;
+  /** The retries that have failed. The write that failed first is no retry. */
   attempts:        number;
   next_retry_at:   number;
   created_at:      number;

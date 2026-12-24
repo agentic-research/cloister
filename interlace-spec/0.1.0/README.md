@@ -119,6 +119,13 @@ cached or older copy of this README should treat these as binding.
    signature covers, which a verifier needs to check it, is added to the
    record by [0.2.0-draft `DISCLOSURE.md`](../0.2.0-draft/DISCLOSURE.md),
    with the peer's lease counter (§6).
+7. **A pending record's `attempts` counts every try of the write** (§5.1).
+   §5.1 wrote `attempts` as an int and `wire/disclosure-jsonl.md` as an int
+   of 1 or more, and neither said what it counts. It is the tries of the
+   write, all failed: the one that failed as the actor made the record, and
+   each retry since. The vector agrees: the record in
+   `test-vectors/disclosure.json` has `attempts` 2 and the time of one
+   retry. §5.1 and `wire/disclosure-jsonl.md` now say so.
 
 The cloister-side threat-model document (`docs/security/threat-model.md`
 §7.7.e) inherits the same "alphabetical keys" wording as item (1); it
@@ -556,7 +563,7 @@ one record per line, with three record types in order:
    ```
 3. **Pending records** (zero or more, after all attestations):
    ```json
-   {"type":"pending","content_hash":"<hex>","scope":"<utf8>","attempts":<int>,"next_retry_at":<unix-ms>,"exhausted":<bool>,"created_at":<unix-ms>,"last_attempt_at":<unix-ms|null>}
+   {"type":"pending","content_hash":"<hex>","scope":"<utf8>","attempts":<int ≥ 1>,"next_retry_at":<unix-ms>,"exhausted":<bool>,"created_at":<unix-ms>,"last_attempt_at":<unix-ms|null>}
    ```
 
 A final `\n` terminator is included after the last line.

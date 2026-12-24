@@ -182,30 +182,27 @@ describe("DisclosureRoute.handle — happy path", () => {
       type:         "pending",
       content_hash: HASH_B,
       scope:        "tool:bead_create:/r/bar",
-      attempts:     0,
+      attempts:     1,
       exhausted:    false,
     });
   });
 
-  it("flags a pending row whose retries are spent (attempts == MAX_RETRY_ATTEMPTS), and no row before that", async () => {
+  it("counts each try of a pending write, the first and every retry, and flags the row once its retries are spent", async () => {
     await holdPending(trustStub(), pendingWrite());
     const route = new DisclosureRoute(GOLDEN_POLICY);
     const flags: [number, boolean][] = [];
-    for (let attempt = 0; attempt <= MAX_RETRY_ATTEMPTS; attempt++) {
+    for (let retries = 0; retries <= MAX_RETRY_ATTEMPTS; retries++) {
       // A failed retry, as the store's alarm counts one.
-      if (attempt > 0) {
+      if (retries > 0) {
         await runInDurableObject(trustStub(), (_, state) => {
-          recordFailedAttempt(state.storage.sql, PEER, HASH_A, 1_000 + attempt * 1_000_000);
+          recordFailedAttempt(state.storage.sql, PEER, HASH_A, 1_000 + retries * 1_000_000);
         });
       }
       const res = await route.handle(makeReq(`/interlace/peers/${PEER}`), makeEnv());
       const row = (await readJsonl(res))[1] as { attempts: number; exhausted: boolean };
       flags.push([row.attempts, row.exhausted]);
     }
-    expect(flags).toEqual([
-      ...Array.from({ length: MAX_RETRY_ATTEMPTS }, (_, attempts) => [attempts, false]),
-      [MAX_RETRY_ATTEMPTS, true],
-    ]);
+    expect(flags).toEqual([[1, false], [2, false], [3, false], [4, false], [5, false], [6, true]]);
   });
 });
 
@@ -944,11 +941,11 @@ describe("DisclosureRoute — the request each row's signature covers", () => {
 
     expect(lines.slice(1)).toEqual([
       {
-        type: "pending", content_hash: HASH_A, scope: "tool:bead_create:/r/foo", attempts: 0,
+        type: "pending", content_hash: HASH_A, scope: "tool:bead_create:/r/foo", attempts: 1,
         next_retry_at: 31_000, exhausted: false, created_at: 1_000, last_attempt_at: null, request_hash: digest,
       },
       {
-        type: "pending", content_hash: HASH_B, scope: "tool:bead_create:/r/foo", attempts: 0,
+        type: "pending", content_hash: HASH_B, scope: "tool:bead_create:/r/foo", attempts: 1,
         next_retry_at: 32_000, exhausted: false, created_at: 2_000, last_attempt_at: null, request_hash: null,
       },
     ]);

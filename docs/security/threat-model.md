@@ -944,8 +944,8 @@ opposed to lease-only auth).
   beside the chain it feeds. A row holds its write whole. The link to the
   peer's last row is no part of a write: the store computes it as it writes
   the row, the first time as on a retry.
-- *What the page shows meanwhile.* A `pending` record for the row, with its
-  attempts and its next retry, or `exhausted`.
+- *What the page shows meanwhile.* A `pending` record for the row, with how
+  many times its write has been tried and when it is next, or `exhausted`.
 
 The enqueue goes through a stub the orchestrator gets after the failure,
 since one whose object was reset under a call fails every later call. When

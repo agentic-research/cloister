@@ -1,5 +1,5 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
-import { env } from "cloudflare:test";
+import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import certVectors from "../../interlace-spec/0.1.0/test-vectors/cert-vectors.json";
 import disclosure01 from "../../interlace-spec/0.1.0/test-vectors/disclosure.json";
@@ -8,6 +8,7 @@ import envelopeVectors from "../../interlace-spec/0.1.0/test-vectors/lease-envel
 import vector from "../../interlace-spec/0.2.0-draft/test-vectors/disclosure.json";
 import { blobStoreStub } from "../../src/blob-store.ts";
 import { DisclosureRoute } from "../../src/routes/disclosure.ts";
+import { recordFailedAttempt, RETRY_BACKOFF_MS } from "../../src/storage/pending-attestations.ts";
 import { trustStoreStub } from "../../src/trust-store.ts";
 import { base64Decode, base64UrlDecode, base64UrlEncode } from "../../src/wire/base64.ts";
 import { hexEncode } from "../../src/wire/hex.ts";
@@ -15,7 +16,7 @@ import { MAX_CLOCK_SKEW_MS } from "../../src/wire/lease-envelope.ts";
 import { sha256 } from "../../src/wire/receipts.ts";
 import { ADMITTED_SKEW_MS, admittedTimestamps, checkAttestationRecord } from "../helpers/disclosure-check.ts";
 import { GOLDEN_POLICY } from "../helpers/signed-request.ts";
-import { withTrustStoreOfItsOwn } from "../helpers/trust-store.ts";
+import { holdPending, withTrustStoreOfItsOwn } from "../helpers/trust-store.ts";
 
 // interlace-spec 0.2.0-draft DISCLOSURE.md §6: the vector of a page that a
 // verifier who holds its cluster's master key checks. Three things are held
@@ -24,7 +25,8 @@ import { withTrustStoreOfItsOwn } from "../helpers/trust-store.ts";
 // read from its record what it says they read, pass each page and record it
 // lists as accepted, refuse each it lists as refused at the step it names,
 // and check none it lists as not checkable. And the gateway's route writes
-// the vector's page from the rows it describes.
+// the vector's page from the rows it describes, and 0.1.0's pending record
+// from a write that failed as that record says.
 
 type Line = Readonly<Record<string, unknown>>;
 
@@ -265,10 +267,18 @@ describe("checking a page's attestation record with a key the verifier holds (DI
 });
 
 describe("the gateway's page is the vector's (src/routes/disclosure.ts)", () => {
+  /** A gateway that serves the page, whose trust store holds nothing yet. */
+  const gateway = (): typeof env => withTrustStoreOfItsOwn(Object.assign({}, env, {
+    INTERLACE_DISCLOSURE_HMAC_KEY: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+  }) as typeof env);
+
+  /** What `own` answers for the vector's peer. */
+  const page = (own: typeof env): Promise<Response> =>
+    new DisclosureRoute(GOLDEN_POLICY, () => vector.inputs.master_public_key_b64)
+      .handle(new Request(`http://x/interlace/peers/${vector.inputs.peer_fingerprint}`), own);
+
   it("writes the vector's lines for a peer whose rows are the ones the vector describes", async () => {
-    const own = withTrustStoreOfItsOwn(Object.assign({}, env, {
-      INTERLACE_DISCLOSURE_HMAC_KEY: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
-    }) as typeof env);
+    const own = gateway();
     const store = trustStoreStub(own);
     const inputs = vector.inputs;
     const request = base64Decode(inputs.request_b64);
@@ -298,8 +308,7 @@ describe("the gateway's page is the vector's (src/routes/disclosure.ts)", () => 
       nowMs:           inputs.actor_clock_ms,
     });
 
-    const res = await new DisclosureRoute(GOLDEN_POLICY, () => inputs.master_public_key_b64)
-      .handle(new Request(`http://x/interlace/peers/${inputs.peer_fingerprint}`), own);
+    const res = await page(own);
 
     expect(res.status).toBe(disclosure01.success_response.status);
     expect({ "content-type": res.headers.get("content-type"), "cache-control": res.headers.get("cache-control") })
@@ -309,5 +318,35 @@ describe("the gateway's page is the vector's (src/routes/disclosure.ts)", () => 
     const lines = body.slice(0, -1).split("\n").map((line): Line => JSON.parse(line));
     expect(lines).toEqual(PAGE);
     expect(lines.map((line) => Object.keys(line))).toEqual(PAGE.map((line) => Object.keys(line)));
+  });
+
+  it("writes 0.1.0's pending record for a write whose first try and one retry failed when it says they did", async () => {
+    const own = gateway();
+    const store = trustStoreStub(own);
+    const record = lineOf(disclosure01.success_response.body_lines, "pending");
+    const contentHash = text(record["content_hash"]);
+    const retriedAt = Number(record["last_attempt_at"]);
+    await holdPending(store, {
+      peerFingerprint: vector.inputs.peer_fingerprint,
+      contentHash,
+      contentType:     vector.inputs.content_type,
+      scope:           text(record["scope"]),
+      cert:            base64Decode(vector.inputs.cert_der_b64),
+      sig:             base64Decode(vector.inputs.sig_b64),
+      requestHash:     null,
+      prevPeerRef:     null,
+      nowMs:           Number(record["created_at"]),
+    });
+    await runInDurableObject(store, (_, state) => {
+      recordFailedAttempt(state.storage.sql, vector.inputs.peer_fingerprint, contentHash, retriedAt);
+    });
+
+    const lines = (await (await page(own)).text()).trimEnd().split("\n").map((line): Line => JSON.parse(line));
+
+    // When the next retry runs is the actor's own schedule, and the request
+    // is 0.2.0's field (DISCLOSURE.md §2). Every other value is the record's.
+    expect(lineOf(lines, "pending")).toEqual({
+      ...record, next_retry_at: retriedAt + RETRY_BACKOFF_MS[1]!, request_hash: null,
+    });
   });
 });
