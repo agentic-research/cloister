@@ -412,11 +412,17 @@ says. Don't edit `CHANGELOG.md`; `task changelog:fold` writes it.
   decoder. Per ADR-0005 amendment, cloister ↔ companion is plain capnp
   IPC (no AEAD inside the trust boundary).
 - **Trust state lives in TrustStore (singleton)** — per ADR-0012, the
-  `peer_lease_counters` table is on a hypervisor-layer singleton DO
-  (`env.TRUST_STORE`, idFromName("cluster")), separate from per-repo
-  BeadStore. `peer_attestations` will live there too when bdcbe7 lands;
-  cross-DO writes use ADR-0003 content-addressed handoff so per-DO ACID
-  still holds. Lease writes attest on every authenticated call (§13.2).
+  `peer_lease_counters`, `peer_attestations` and `pending_attestations`
+  tables are on a hypervisor-layer singleton DO (`env.TRUST_STORE`,
+  idFromName("cluster")), separate from per-repo BeadStore. Cross-DO writes
+  use ADR-0003 content-addressed handoff so per-DO ACID still holds. Lease
+  writes attest on every authenticated call (§13.2). The store's one alarm
+  sweeps the nonce ledger and lands the pending attestations that are due,
+  each in one transaction, then sets itself for whichever comes next
+  (ADR-0012, amended 2026-12-24). A test of a pending row puts it in the
+  store with `holdPending` or runs the alarm with `runAlarmAfter`
+  (`test/helpers/trust-store.ts`): the pool runs an alarm by the machine's
+  clock.
 - **Lease verification lives in `src/routes/lease-middleware.ts`** —
   `verifyAndUpsertLease` runs the full pipeline: header parse → clock-
   skew bound → wasm32 cert chain verify → claims required → epoch +
@@ -446,8 +452,8 @@ says. Don't edit `CHANGELOG.md`; `task changelog:fold` writes it.
 - **Cross-DO `bead_create` orchestration lives in
   `src/routes/bead-create-orchestrator.ts`** — runs the ADR-0012 four-
   step handoff (BlobStore.put → BeadStore.writeBead → TrustStore.applyAttestation →
-  optional pending enqueue) for the one state-boundary write that
-  participates in the §13.4 audit. Step 1 puts the request's canonical
+  optional pending enqueue of the same write) for the one state-boundary
+  write that participates in the §13.4 audit. Step 1 puts the request's canonical
   bytes, the ones the lease signed, before the bead's, and the row names
   both digests (`request_hash`, `content_hash`; ADR-0007, amended
   2026-12-24). It reads the call's arguments by

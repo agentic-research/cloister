@@ -14,9 +14,9 @@
 //   4. TrustStore writes peer_attestations row referencing  (singleton, ACID)
 //      the same digest
 //
-// On step-4 failure: caller enqueues into pending_attestations
-// (cloister-c6d378 / src/storage/pending-attestations.ts) and a retry
-// pump claims-and-retries on a backoff schedule. Three states for a
+// On step-4 failure the caller enqueues the write into pending_attestations
+// (src/storage/pending-attestations.ts), and TrustStore's alarm lands it on
+// a backoff schedule (ADR-0012, amended 2026-12-24). Three states for a
 // peer's chain:
 //
 //   COMPLETE — every state-write has a peer_attestations row
@@ -121,16 +121,6 @@ export interface PeerAttestation {
    * kept (ADR-0007, amended 2026-12-24).
    */
   request_hash:     Digest | null;
-}
-
-/**
- * AttestationIntegrityError — kept for compatibility with callers that
- * want exception semantics. The helper itself returns a Result-shape;
- * see `ApplyAttestationResult`. Construct an instance from a
- * `prev_self_ref_mismatch` result if you need to throw.
- */
-export class AttestationIntegrityError extends Error {
-  override readonly name = "AttestationIntegrityError";
 }
 
 /**
@@ -263,30 +253,34 @@ export interface ApplyAttestationArgs {
 }
 
 /**
- * Append one peer_attestations row for a state-boundary write.
+ * A write, but for its link to the chain's head: what the chain's writer
+ * reads the head for (`appendAttestation`), and what a pending row holds
+ * (pending-attestations.ts).
+ */
+export type AttestationWrite = Omit<ApplyAttestationArgs, "prevSelfRef">;
+
+/**
+ * Append one peer_attestations row for a state-boundary write whose caller
+ * names the row before it.
  *
  * The caller already verified the cert + extracted scope + computed
  * content_hash via the cross-DO handoff (BlobStore-CAS step). This
  * helper:
  *   1. Looks up the peer's previous chain head
- *   2. Validates that caller-supplied prev_self_ref matches it
- *      (defense-in-depth — throws AttestationIntegrityError on
- *      mismatch; never writes a forked chain row)
- *   3. Appends the new row with seq = prevSeq + 1
+ *   2. Validates that caller-supplied prev_self_ref matches it, and on a
+ *      mismatch returns it and writes no row, so the chain never forks
+ *   3. Appends the new row (`appendAttestation`)
  *
- * Idempotency: caller guarantees content_hash uniqueness via BlobStore
- * CAS. If the same (peer_fingerprint, content_hash) is appended twice
- * (e.g. retry after partial failure), the SECOND write is a different
- * seq — the chain captures both observations. That's the right
- * semantic: each state-boundary observation is its own row even if the
- * underlying content didn't change.
+ * Two requests that attest the same content are two rows, at two seqs:
+ * each state-boundary observation is its own row even if the underlying
+ * content didn't change. The retry of ONE request asks first whether its
+ * row is in the chain (`attestationOfRequest`), and this helper does not.
  */
 export function applyAttestation(
   sql: SqlExecutor,
   args: ApplyAttestationArgs,
 ): ApplyAttestationResult {
-  const last = lastAttestationForPeer(sql, args.peerFingerprint);
-  const expectedPrevSelfRef = last?.content_hash ?? null;
+  const expectedPrevSelfRef = lastAttestationForPeer(sql, args.peerFingerprint)?.content_hash ?? null;
   if (args.prevSelfRef !== expectedPrevSelfRef) {
     return {
       ok: false,
@@ -298,46 +292,50 @@ export function applyAttestation(
       got:      args.prevSelfRef,
     };
   }
-  const seq = (last?.seq ?? 0) + 1;
+  const row = appendAttestation(sql, args);
+  return { ok: true, seq: row.seq, row };
+}
 
-  const beadId = args.beadId ?? null;
+/**
+ * Append a write to its peer's chain, after the head as this reads it: the
+ * row links to the one before it whatever has landed since the write was
+ * first made, so a chain written through this has no fork and no gap.
+ */
+export function appendAttestation(sql: SqlExecutor, write: AttestationWrite): PeerAttestation {
+  const head = lastAttestationForPeer(sql, write.peerFingerprint);
+  const row: PeerAttestation = {
+    peer_fingerprint: write.peerFingerprint,
+    seq:              (head?.seq ?? 0) + 1,
+    prev_self_ref:    head?.content_hash ?? null,
+    prev_peer_ref:    write.prevPeerRef,
+    content_hash:     write.contentHash,
+    content_type:     write.contentType,
+    scope:            write.scope,
+    cert:             write.cert,
+    sig:              write.sig,
+    created_at:       write.nowMs,
+    bead_id:          write.beadId ?? null,
+    origins:          write.origins ?? null,
+    request_hash:     write.requestHash,
+  };
   sql.exec(
     `INSERT INTO peer_attestations (${ROW_COLUMNS})
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    args.peerFingerprint,
-    seq,
-    args.prevSelfRef,
-    args.prevPeerRef,
-    args.contentHash,
-    args.contentType,
-    args.scope,
-    args.cert,
-    args.sig,
-    args.nowMs,
-    beadId,
-    args.origins ?? null,
-    args.requestHash,
+    row.peer_fingerprint,
+    row.seq,
+    row.prev_self_ref,
+    row.prev_peer_ref,
+    row.content_hash,
+    row.content_type,
+    row.scope,
+    row.cert,
+    row.sig,
+    row.created_at,
+    row.bead_id,
+    row.origins,
+    row.request_hash,
   );
-
-  return {
-    ok: true,
-    seq,
-    row: {
-      peer_fingerprint: args.peerFingerprint,
-      seq,
-      prev_self_ref:    args.prevSelfRef,
-      prev_peer_ref:    args.prevPeerRef,
-      content_hash:     args.contentHash,
-      content_type:     args.contentType,
-      scope:            args.scope,
-      cert:             args.cert,
-      sig:              args.sig,
-      created_at:       args.nowMs,
-      bead_id:          beadId,
-      origins:          args.origins ?? null,
-      request_hash:     args.requestHash,
-    },
-  };
+  return row;
 }
 
 /**
@@ -368,28 +366,29 @@ export function listAttestationsForPeer(
 }
 
 /**
- * Find an attestation by (peer_fingerprint, content_hash). Used by the
- * pending-attestations retry pump: before re-attempting a write, check
- * whether the row already exists (idempotency safeguard for crash-
- * mid-commit recovery).
+ * Whether the chain holds the row one request wrote: its peer, its content
+ * and its signature, which is over that request alone, its nonce and its
+ * time among the bytes signed. A retry asks before it writes
+ * (`landPending`, pending-attestations.ts), so a write whose answer was
+ * lost is not written twice.
  */
-export function findAttestationByContent(
+export function attestationOfRequest(
   sql: SqlExecutor,
   peerFingerprint: string,
   contentHash: string,
-): PeerAttestation | null {
+  sig: Uint8Array,
+): boolean {
   const rows = sql
     .exec(
-      `SELECT ${ROW_COLUMNS}
-         FROM peer_attestations
-        WHERE peer_fingerprint = ? AND content_hash = ?
-     ORDER BY seq DESC
+      `SELECT 1 FROM peer_attestations
+        WHERE peer_fingerprint = ? AND content_hash = ? AND sig = ?
         LIMIT 1`,
       peerFingerprint,
       contentHash,
+      sig,
     )
     .toArray();
-  return rows[0] ? rowToAttestation(rows[0]) : null;
+  return rows.length > 0;
 }
 
 // ── helpers ──────────────────────────────────────────────────────────────

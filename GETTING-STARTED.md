@@ -1148,7 +1148,7 @@ client POST /mcp ─→ McpEdgeRoute.handlePost
                         │               beadId  ← from Step 2's response (cloister-dea77c)
                         │             })
                         │             ↳ on failure: pending_attestations
-                        │                queue; drainPendingRetries retries
+                        │                queue; TrustStore's alarm retries
                         │
                         └─ JSON-RPC result back to client
 ```

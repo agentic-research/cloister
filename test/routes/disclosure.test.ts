@@ -7,7 +7,9 @@ import {
   DisclosureRoute,
   MAX_PAGE_REQUEST_BYTES,
 } from "../../src/routes/disclosure.ts";
-import type { ApplyAttestationArgs } from "../../src/storage/peer-attestations.ts";
+import type { ApplyAttestationArgs, AttestationWrite } from "../../src/storage/peer-attestations.ts";
+import { MAX_RETRY_ATTEMPTS, recordFailedAttempt } from "../../src/storage/pending-attestations.ts";
+import { holdPending } from "../helpers/trust-store.ts";
 
 // ── Helpers ──────────────────────────────────────────────────────────────
 
@@ -47,6 +49,12 @@ const baseAttestation = (over: Partial<ApplyAttestationArgs> = {}): ApplyAttesta
   nowMs:           1_000,
   ...over,
 });
+
+/** A write that waits on its retry: `baseAttestation` with no link to the chain's head. */
+const pendingWrite = (over: Partial<AttestationWrite> = {}): AttestationWrite => {
+  const { prevSelfRef: _link, ...write } = baseAttestation();
+  return { ...write, cert: new Uint8Array([0xAA]), sig: new Uint8Array([0xBB]), ...over };
+};
 
 function trustStub() {
   return env.TRUST_STORE.get(env.TRUST_STORE.idFromName("cluster"));
@@ -165,11 +173,9 @@ describe("DisclosureRoute.handle — happy path", () => {
 
   it("includes pending rows after the attestation chain", async () => {
     await trustStub().applyAttestation(baseAttestation({ contentHash: HASH_A, prevSelfRef: null }));
-    await trustStub().enqueuePendingAttestation({
-      peerFp: PEER, contentHash: HASH_B, scope: "tool:bead_create:/r/bar",
-      cert: new Uint8Array([0xAA]), sig: new Uint8Array([0xBB]),
-      requestHash: null, nowMs: 5_000,
-    });
+    await holdPending(trustStub(), pendingWrite({
+      contentHash: HASH_B, scope: "tool:bead_create:/r/bar", nowMs: 5_000,
+    }));
 
     const route = new DisclosureRoute(GOLDEN_POLICY);
     const res = await route.handle(makeReq(`/interlace/peers/${PEER}`), makeEnv());
@@ -187,21 +193,25 @@ describe("DisclosureRoute.handle — happy path", () => {
     });
   });
 
-  it("flags exhausted pending rows (attempts == MAX_RETRY_ATTEMPTS)", async () => {
-    await trustStub().enqueuePendingAttestation({
-      peerFp: PEER, contentHash: HASH_A, scope: "tool:bead_create:/r/foo",
-      cert: new Uint8Array([0xAA]), sig: new Uint8Array([0xBB]),
-      requestHash: null, nowMs: 1_000,
-    });
-    // Hammer through the backoff schedule.
-    for (let i = 0; i < 10; i++) {
-      await trustStub().recordPendingFailedAttempt(PEER, HASH_A, 1_000 + (i + 1) * 1_000_000);
-    }
-
+  it("flags a pending row whose retries are spent (attempts == MAX_RETRY_ATTEMPTS), and no row before that", async () => {
+    await holdPending(trustStub(), pendingWrite());
     const route = new DisclosureRoute(GOLDEN_POLICY);
-    const res = await route.handle(makeReq(`/interlace/peers/${PEER}`), makeEnv());
-    const rows = await readJsonl(res);
-    expect((rows[1] as { type: string; exhausted: boolean }).exhausted).toBe(true);
+    const flags: [number, boolean][] = [];
+    for (let attempt = 0; attempt <= MAX_RETRY_ATTEMPTS; attempt++) {
+      // A failed retry, as the store's alarm counts one.
+      if (attempt > 0) {
+        await runInDurableObject(trustStub(), (_, state) => {
+          recordFailedAttempt(state.storage.sql, PEER, HASH_A, 1_000 + attempt * 1_000_000);
+        });
+      }
+      const res = await route.handle(makeReq(`/interlace/peers/${PEER}`), makeEnv());
+      const row = (await readJsonl(res))[1] as { attempts: number; exhausted: boolean };
+      flags.push([row.attempts, row.exhausted]);
+    }
+    expect(flags).toEqual([
+      ...Array.from({ length: MAX_RETRY_ATTEMPTS }, (_, attempts) => [attempts, false]),
+      [MAX_RETRY_ATTEMPTS, true],
+    ]);
   });
 });
 
@@ -942,9 +952,8 @@ describe("DisclosureRoute — the request each row's signature covers", () => {
   it("a pending record names the request the row its retry writes will name, and carries no request", async () => {
     const own = withTrustStoreOfItsOwn(makeEnv());
     const digest = await held(utf8("a request a pending attestation names"));
-    const pending = { peerFp: PEER, scope: "tool:bead_create:/r/foo", cert: new Uint8Array([0xAA]), sig: new Uint8Array([0xBB]) };
-    await trustStoreStub(own).enqueuePendingAttestation({ ...pending, contentHash: HASH_A, requestHash: digest, nowMs: 1_000 });
-    await trustStoreStub(own).enqueuePendingAttestation({ ...pending, contentHash: HASH_B, requestHash: null, nowMs: 2_000 });
+    await holdPending(trustStoreStub(own), pendingWrite({ contentHash: HASH_A, requestHash: digest, nowMs: 1_000 }));
+    await holdPending(trustStoreStub(own), pendingWrite({ contentHash: HASH_B, requestHash: null, nowMs: 2_000 }));
 
     const lines = await linesOf(await route.handle(makeReq(`/interlace/peers/${PEER}`), own));
 

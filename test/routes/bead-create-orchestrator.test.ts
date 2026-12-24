@@ -17,11 +17,14 @@ import { BLOB_PUT_FAULT_DIGEST, blobStoreStub } from "../../src/blob-store.ts";
 import { runBeadCreateOrchestrator } from "../../src/routes/bead-create-orchestrator.ts";
 import { beadCanonicalBytesV1, beadCanonicalDigestV1 } from "../../src/storage/bead-canonical.ts";
 import { digestBytes } from "../../src/storage/canonical.ts";
+import { RETRY_BACKOFF_MS } from "../../src/storage/pending-attestations.ts";
 import { asDigest } from "../../src/storage/types.ts";
 import { MAX_LABELS } from "../../src/tool-schemas/beads.ts";
 import { trustStoreStub } from "../../src/trust-store.ts";
 import type { Bead, Env } from "../../src/types.ts";
+import { declaredOrigin, serializeOrigins } from "../../src/wire/origin.ts";
 import { storeToolCall, storeToolValue, storedBead as heldBead, storedBeads } from "../helpers/bead-store.ts";
+import { runAlarmAfter } from "../helpers/trust-store.ts";
 
 const gatewayEnv = env as unknown as Env;
 const CERT = new Uint8Array([0xCA, 0xFE, 0xDE, 0xAD]);
@@ -278,26 +281,42 @@ describe("bead_create's attestation names the request the lease signed", () => {
     expect(await storedBeads(gatewayEnv, repoPath)).toEqual([]);
   });
 
-  it("a pending attestation names the request, and the row its retry writes names it", async () => {
+  it("a pending attestation holds the write that failed, and the row the store's alarm lands is that write's", async () => {
     const repoPath = repo();
     const peerFp = peer();
     const request = requestBytes();
+    const source = "https://example.test/a-source";
+    // The write fails at the clock's time: the store sets its alarm for the
+    // row's retry, half a minute on, and the test runs the alarm then.
+    const failedAt = Date.now();
     faults().set("applyAttestation", { failOnce: true });
-    const result = await create({ repo: repoPath, title: "late" }, peerFp, 1_600_000_000_000, request);
+    const result = await create({ repo: repoPath, title: "late", origins: [source] }, peerFp, failedAt, request);
     faults().clear();
 
+    // What the write would have written, under the names both tables give it.
+    const wrote = {
+      content_hash: result.content_hash, content_type: "bead/v1", scope: "tool:bead_create:*",
+      request_hash: await digestBytes(request), bead_id: result.id,
+      origins: serializeOrigins([declaredOrigin(source, peerFp)]), prev_peer_ref: null,
+    };
     const trustStore = trustStoreStub(gatewayEnv);
     const pending = await trustStore.listPendingForPeer(peerFp);
-    expect(pending.map((row) => [row.content_hash, row.request_hash])).toEqual([
-      [result.content_hash, await digestBytes(request)],
-    ]);
+    expect(pending.length).toBe(1);
+    expect(pending[0]).toMatchObject({
+      ...wrote, attempts: 0, created_at: failedAt, next_retry_at: failedAt + RETRY_BACKOFF_MS[0]!,
+    });
     expect(await trustStore.lastAttestationForPeer(peerFp)).toBeNull();
 
-    await trustStore.drainPendingRetries({ nowMs: 1_600_000_000_000 + 3_600_000, contentType: "bead/v1" });
+    expect(await runAlarmAfter(trustStore, RETRY_BACKOFF_MS[0]! + 1_000)).toBe(true);
 
-    const head = await trustStore.lastAttestationForPeer(peerFp);
-    expect(head?.content_hash).toBe(result.content_hash);
-    expect(head?.request_hash).toBe(await digestBytes(request));
+    const rows = await trustStore.listAttestationsForPeer(peerFp);
+    expect(rows.length).toBe(1);
+    expect(rows[0]).toMatchObject({ ...wrote, seq: 1, prev_self_ref: null });
+    // The store's rows cross its RPC, where a blob may arrive as an ArrayBuffer.
+    expect(Array.from(new Uint8Array(rows[0]!.cert))).toEqual(Array.from(CERT));
+    expect(Array.from(new Uint8Array(rows[0]!.sig))).toEqual(Array.from(SIG));
     expect(await trustStore.listPendingForPeer(peerFp)).toEqual([]);
+    // The bead's row is the one the attestation names.
+    expect((await storedBead(repoPath, result.id)).content_hash).toBe(result.content_hash);
   });
 });

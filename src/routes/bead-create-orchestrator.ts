@@ -26,12 +26,12 @@
 //                                    prevPeerRef, nowMs})`
 //                                         — singleton DO write, ACID.
 //   5. On failure of step 4: `TrustStore.enqueuePendingAttestation(...)`
-//      so the retry queue can drain it. Per cloister-c6d378's
-//      `pending_attestations` design + cloister-fff647's drain RPC.
+//      with the write step 4 made, which TrustStore's alarm lands
+//      (ADR-0012, amended 2026-12-24).
 //
 // The bead row in BeadStore stays committed even if step 4 falls into the
 // retry queue. From the caller's perspective `bead_create` returns SUCCESS;
-// the attestation is best-effort durable via the retry pump.
+// the attestation lands at its first retry.
 //
 // ## Why this lives in `src/routes/` and not `src/manifest/backends/`
 //
@@ -87,6 +87,7 @@ import {
 import { upstreamToolCall } from "../mcp-client.ts";
 import { beadCanonicalBytesV1 } from "../storage/bead-canonical.ts";
 import type { Digest } from "../storage/types.ts";
+import type { AttestationWrite } from "../storage/peer-attestations.ts";
 import { BLOB_PUT_FAULT_DIGEST, blobStoreStub } from "../blob-store.ts";
 import { beadStoreStub, newBeadId, type WriteBeadResult } from "../beads.ts";
 import { trustStoreStub } from "../trust-store.ts";
@@ -310,26 +311,30 @@ export async function runBeadCreateOrchestrator(args: {
   const head = await trustStore.lastAttestationForPeer(args.context.peerFp);
   const prevSelfRef = head?.content_hash ?? null;
 
+  // The write, but for its link to the chain's head: step 3 makes it, and a
+  // step 3 that fails enqueues this same object, so the row a retry writes
+  // is the row this call would have (ADR-0012, amended 2026-12-24).
+  const write: AttestationWrite = {
+    peerFingerprint: args.context.peerFp,
+    contentHash:     digest,
+    contentType:     "bead/v1",
+    scope:           args.context.scope,
+    cert:            args.context.certDer,
+    sig:             args.context.sig,
+    requestHash,
+    origins:         serializeOrigins(origins),
+    // bead_id link per cloister-c8b907 sub-bead 1. The §13.4 audit
+    // chain reconstitutes via this column after BeadStore-DO is
+    // deprecated; the bead row in rsry/bd lacks content_hash but the
+    // join recovers it from the attestation row.
+    beadId:          beadResult.id,
+    prevPeerRef:     null,
+    nowMs:           args.nowMs,
+  };
+
   let applyOk = false;
   try {
-    const result = await trustStore.applyAttestation({
-      peerFingerprint: args.context.peerFp,
-      contentHash:     digest,
-      contentType:     "bead/v1",
-      scope:           args.context.scope,
-      cert:            args.context.certDer,
-      sig:             args.context.sig,
-      requestHash,
-      origins:         serializeOrigins(origins),
-      // bead_id link per cloister-c8b907 sub-bead 1. The §13.4 audit
-      // chain reconstitutes via this column after BeadStore-DO is
-      // deprecated; the bead row in rsry/bd lacks content_hash but the
-      // join recovers it from the attestation row.
-      beadId:          beadResult.id,
-      prevSelfRef,
-      prevPeerRef:     null,
-      nowMs:           args.nowMs,
-    });
+    const result = await trustStore.applyAttestation({ ...write, prevSelfRef });
     applyOk = result.ok;
   } catch (error) {
     logEvent("warn", {
@@ -343,20 +348,11 @@ export async function runBeadCreateOrchestrator(args: {
   }
 
   if (!applyOk) {
-    // ── Step 4: enqueue for retry. Best-effort durability. The caller's
-    //           bead_create remains successful; the retry pump
-    //           (TrustStore.drainPendingRetries via the alarm handler,
-    //           or a manual sweep) will land the attestation eventually.
+    // ── Step 4: enqueue the write for retry. The caller's bead_create
+    //           remains successful, and TrustStore's alarm lands the
+    //           attestation at its first retry.
     try {
-      await trustStore.enqueuePendingAttestation({
-        peerFp:      args.context.peerFp,
-        contentHash: digest,
-        scope:       args.context.scope,
-        cert:        args.context.certDer,
-        sig:         args.context.sig,
-        requestHash,
-        nowMs:       args.nowMs,
-      });
+      await trustStore.enqueuePendingAttestation(write);
     } catch (err) {
       // Enqueue itself failed — this is the GAP case the §8 audit calls
       // out. Surface as a 5xx; the caller can retry the whole bead_create,

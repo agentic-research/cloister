@@ -12,7 +12,7 @@
 //   2. BeadStore.writeBead (bead row references digest)      — per-repo ACID
 //   3. TrustStore.applyAttestation (attestation row)         — INJECTED FAIL
 //   4. Caller enqueues pending_attestations after step 3      — retry queue
-//   5. Drain pending retries; attestation now lands           — recovery
+//   5. TrustStore's alarm runs at the retry; attestation lands — recovery
 //
 // The fault-injection seam (`globalThis.__cloisterTestFaults`) is
 // described in `src/trust-store.ts` under the TEST-ONLY header. The
@@ -28,9 +28,11 @@
 //   reading the disclosure feed during the retry window sees
 //   COMPLETE + PENDING, not GAP.
 //
-//   §13.4 retry-pump correctness — after drain, attestation lands; the
-//   late row's prev_self_ref references the last attestation BEFORE
-//   the fault, not a forked branch.
+//   §13.4 retry correctness — once the store's alarm has run at the
+//   retry, the attestation is in the chain, as the row the write would
+//   have made (ADR-0012, amended 2026-12-24); the late row's
+//   prev_self_ref references the last attestation BEFORE the fault, not
+//   a forked branch.
 //
 // ── 2026-05-10 (cloister-492c08): wired to production orchestrator ──────
 //
@@ -47,13 +49,15 @@
 import { SELF, env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { PeerAttestation } from "../../src/storage/peer-attestations.ts";
-import type { PendingAttestation } from "../../src/storage/pending-attestations.ts";
+import { RETRY_BACKOFF_MS, type PendingAttestation } from "../../src/storage/pending-attestations.ts";
 import { runBeadCreateOrchestrator } from "../../src/routes/bead-create-orchestrator.ts";
 import { JsonRpcInvocationError } from "../../src/backends.ts";
 import { blobStoreStub } from "../../src/blob-store.ts";
 import { storedBead, storedBeads } from "../helpers/bead-store.ts";
 import { asDigest, type Digest } from "../../src/storage/types.ts";
 import { hexEncode } from "../../src/wire/hex.ts";
+import { declaredOrigin, serializeOrigins } from "../../src/wire/origin.ts";
+import { runAlarmAfter } from "../helpers/trust-store.ts";
 
 // ── Fault-injection seam (test-only — see src/trust-store.ts header) ────
 //
@@ -123,6 +127,8 @@ async function runBeadCreatePipeline(args: {
   cert:            Uint8Array;
   sig:             Uint8Array;
   nowMs:           number;
+  /** The origins the call declares; none when left out. */
+  origins?:        string[];
 }): Promise<PipelineResult> {
   // Snapshot pending count BEFORE the run so we can detect new enqueues
   // from this specific call (the orchestrator silently catches +
@@ -131,7 +137,10 @@ async function runBeadCreatePipeline(args: {
   const prePending = (await listPendingForPeer(args.peerFingerprint)).length;
   try {
     const result = await runBeadCreateOrchestrator({
-      toolArgs: { repo: args.repo, title: args.title },
+      toolArgs: {
+        repo: args.repo, title: args.title,
+        ...(args.origins === undefined ? {} : { origins: args.origins }),
+      },
       env:      env as unknown as import("../../src/types.ts").Env,
       context: {
         peerFp:  args.peerFingerprint,
@@ -215,9 +224,9 @@ async function listChain(peerFp: string): Promise<PeerAttestation[]> {
   return clusterTrustStore().listAttestationsForPeer(peerFp);
 }
 
-// Helper: lookup by content.
+// Helper: the row of the peer's chain that names a digest.
 async function findByContent(peerFp: string, hash: string): Promise<PeerAttestation | null> {
-  return clusterTrustStore().findAttestationByContent(peerFp, hash);
+  return (await listChain(peerFp)).find((row) => row.content_hash === hash) ?? null;
 }
 
 // ── Test inputs ─────────────────────────────────────────────────────────
@@ -264,9 +273,13 @@ describe("cross-DO recovery (cloister-fff647, wired to production orchestrator i
     expect(await listPendingForPeer(peer)).toEqual([]);
   });
 
-  it("full pipeline: step-3 fault → pending row → drain → attestation lands", async () => {
+  it("full pipeline: step-3 fault → pending row → alarm → attestation lands", async () => {
     const peer = freshPeer("step3");
     const repoPath = repo();
+    const source = "https://example.test/a-source";
+    // The faulted write's time is the clock's: the store sets its alarm for
+    // the row's retry, half a minute on, and the test runs the alarm then.
+    const failedAt = Date.now();
 
     // ── Pre-state: one prior successful attestation so the recovery
     //               row has a real prev_self_ref to chain against. This
@@ -300,7 +313,8 @@ describe("cross-DO recovery (cloister-fff647, wired to production orchestrator i
       scope:           "tool:bead_create:/repos/foo",
       cert:            CERT,
       sig:             SIG,
-      nowMs:           5_000,
+      nowMs:           failedAt,
+      origins:         [source],
     });
     expect(faulted.attestationOk).toBe(false);
     expect(faulted.pendingEnqueued).toBe(true);
@@ -334,10 +348,17 @@ describe("cross-DO recovery (cloister-fff647, wired to production orchestrator i
     expect(pendingDuringFault.length).toBe(1);
     expect(pendingDuringFault[0]!.content_hash).toBe(faultedDigest);
     expect(pendingDuringFault[0]!.attempts).toBe(0);
+    expect(pendingDuringFault[0]!.next_retry_at).toBe(failedAt + RETRY_BACKOFF_MS[0]!);
+    // The pending row holds the write that failed: its bead, its origins
+    // and its content type (ADR-0012, amended 2026-12-24).
+    const faultedOrigins = serializeOrigins([declaredOrigin(source, peer)]);
+    expect(pendingDuringFault[0]).toMatchObject({
+      content_type: "bead/v1", bead_id: faultedBeadId, origins: faultedOrigins, prev_peer_ref: null,
+    });
     // The pending row names the request the lease signed, which the store
     // already holds: the orchestrator puts it there before anything else
     // (ADR-0007, amended 2026-12-24).
-    const faultedRequest = requestOf({ repo: repoPath, title: "during-fault", nowMs: 5_000 });
+    const faultedRequest = requestOf({ repo: repoPath, title: "during-fault", nowMs: failedAt });
     const faultedRequestHash = await sha256Hex(faultedRequest);
     expect(pendingDuringFault[0]!.request_hash).toBe(faultedRequestHash);
     expect(await blobStoreStub(env).get(asDigest(faultedRequestHash))).toEqual(faultedRequest);
@@ -346,21 +367,11 @@ describe("cross-DO recovery (cloister-fff647, wired to production orchestrator i
     //           (failOnce semantics) but defense-in-depth: re-clear.
     clearFaults();
 
-    // ── Step D: drive the retry path via the drainPendingRetries RPC.
-    //           This is the same orchestration an alarm-driven retry
-    //           pump would do. The drain runs at `nowMs` >= the row's
-    //           `next_retry_at`; the row was enqueued with backoff of
-    //           30s, so we advance time accordingly.
-    const drainResult = await clusterTrustStore().drainPendingRetries({
-      nowMs:       5_000 + 60_000, // well past 30s backoff
-      contentType: "bead/v1",
-    });
-    // Cluster TrustStore is shared across tests within the suite; the
-    // drain may pick up rows from OTHER tests too. We only assert that
-    // OUR row was committed (>=1 of each) — assertion 5 below pins the
-    // per-peer count.
-    expect(drainResult.claimed).toBeGreaterThanOrEqual(1);
-    expect(drainResult.committed).toBeGreaterThanOrEqual(1);
+    // ── Step D: the store's alarm runs once the retry is due. The
+    //           cluster's store is every test's, so the run lands
+    //           whatever else is due in it; the assertions below are
+    //           this peer's.
+    expect(await runAlarmAfter(clusterTrustStore(), RETRY_BACKOFF_MS[0]! + 1_000)).toBe(true);
 
     // ── Assertion 4: attestation now lands in TrustStore.
     const recoveredRow = await findByContent(peer, faultedDigest);
@@ -376,8 +387,18 @@ describe("cross-DO recovery (cloister-fff647, wired to production orchestrator i
     //                from §13.4 + ADR-0012.
     expect(recoveredRow!.prev_self_ref).toBe(digestBeforeFault);
     expect(recoveredRow!.seq).toBe(headBeforeFault!.seq + 1);
-    // The row a retry writes names the request its write would have named.
+    // The row a retry writes names the request its write would have named,
+    // and its bead, its origins and its content type.
     expect(recoveredRow!.request_hash).toBe(faultedRequestHash);
+    expect(recoveredRow).toMatchObject({
+      content_type: "bead/v1", bead_id: faultedBeadId, origins: faultedOrigins, prev_peer_ref: null,
+      scope: "tool:bead_create:/repos/foo",
+    });
+    expect(Array.from(new Uint8Array(recoveredRow!.cert))).toEqual(Array.from(CERT));
+    expect(Array.from(new Uint8Array(recoveredRow!.sig))).toEqual(Array.from(SIG));
+    // The bead's attestation is found by its bead, as an auditor asks for it.
+    expect((await clusterTrustStore().attestationsForBead(faultedBeadId)).map((row) => row.content_hash))
+      .toEqual([faultedDigest]);
 
     // ── Assertion 7: chain is contiguous from genesis through the
     //                late row. No gaps in seq.
@@ -558,20 +579,23 @@ describe("cross-DO recovery (cloister-fff647, wired to production orchestrator i
     expect(await listPendingForPeer(peer)).toEqual([]);
   });
 
-  it("drain on empty pending queue is a no-op", async () => {
-    // Defensive: the drain RPC must not blow up if there's nothing to
-    // retry. (Alarm handlers will fire on schedule even when the queue
-    // happens to be empty.) Uses a fresh peer to avoid picking up
-    // residue from other tests.
-    const peer = freshPeer("drain-empty");
-    const before = await listPendingForPeer(peer);
-    expect(before).toEqual([]);
-    // Drain operates over the whole queue; we just verify it doesn't
-    // throw + that no new rows materialize for our peer.
-    await clusterTrustStore().drainPendingRetries({
-      nowMs:       10_000,
-      contentType: "bead/v1",
+  it("a write that completed is written once: the alarm finds nothing of it to land", async () => {
+    const peer = freshPeer("completed");
+    const completed = await runBeadCreatePipeline({
+      repo:            repo(),
+      title:           "completed",
+      peerFingerprint: peer,
+      scope:           "tool:bead_create:/repos/foo",
+      cert:            CERT,
+      sig:             SIG,
+      nowMs:           Date.now(),
     });
+    expect(completed.attestationOk).toBe(true);
+    expect(await listPendingForPeer(peer)).toEqual([]);
+
+    await runAlarmAfter(clusterTrustStore(), RETRY_BACKOFF_MS[0]! + 1_000);
+
+    expect((await listChain(peer)).map((row) => [row.seq, row.content_hash])).toEqual([[1, completed.digest]]);
     expect(await listPendingForPeer(peer)).toEqual([]);
   });
 });
