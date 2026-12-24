@@ -5,12 +5,14 @@
 // adds no column to a table that exists, so a store that starts on a table an
 // earlier version made adds each column the table lacks, and a row written
 // before a column reads as NULL there: it names no bead, makes no provenance
-// claim, and kept no request (ADR-0007, amended 2026-12-24).
+// claim, and kept no request (ADR-0007, amended 2026-12-24). A pending row
+// written before its content type was kept is a bead's, which is all the
+// queue held (ADR-0012, amended 2026-12-24).
 
 import { describe, expect, it } from "vitest";
 import { env, runInDurableObject } from "cloudflare:test";
 import { lastAttestationForPeer, listAttestationsForPeer } from "../../src/storage/peer-attestations.ts";
-import { enqueuePending, listPendingForPeer } from "../../src/storage/pending-attestations.ts";
+import { dueRetries, enqueuePending, landPending, listPendingForPeer } from "../../src/storage/pending-attestations.ts";
 import { asDigest } from "../../src/storage/types.ts";
 
 /** A trust store of its own for one test. */
@@ -33,8 +35,8 @@ const FIRST_ATTESTATIONS = `CREATE TABLE peer_attestations (
   PRIMARY KEY (peer_fingerprint, seq)
 )`;
 
-/** `pending_attestations` as the store made it before a row named its request. */
-const EARLIER_PENDING = `CREATE TABLE pending_attestations (
+/** `pending_attestations` as the store first made it. */
+const FIRST_PENDING = `CREATE TABLE pending_attestations (
   peer_fp        TEXT NOT NULL,
   content_hash   TEXT NOT NULL,
   scope          TEXT NOT NULL,
@@ -53,6 +55,13 @@ const REQUEST = asDigest("b".repeat(64));
 const SCOPE = "tool:bead_create:/r/foo";
 const CERT = new Uint8Array([0xCA, 0xFE]);
 const SIG = new Uint8Array([0xBA, 0xBE]);
+
+/** The columns a new `pending_attestations` has, in its order. */
+const PENDING_COLUMNS = [
+  "peer_fp", "content_hash", "scope", "cert", "sig", "attempts",
+  "next_retry_at", "created_at", "last_attempt_at",
+  "request_hash", "content_type", "bead_id", "origins", "prev_peer_ref",
+];
 
 /** A table's columns, in the table's order. */
 const columns = (sql: SqlStorage, table: string): string[] =>
@@ -74,11 +83,9 @@ describe("the columns the trust store has added to its tables", () => {
         "peer_fingerprint", "seq", "prev_self_ref", "prev_peer_ref", "content_hash",
         "content_type", "scope", "cert", "sig", "created_at", "bead_id", "origins", "request_hash",
       ]);
-      expect(columns(sql, "pending_attestations")).toEqual([
-        "peer_fp", "content_hash", "scope", "cert", "sig", "attempts",
-        "next_retry_at", "created_at", "last_attempt_at", "request_hash",
-      ]);
+      expect(columns(sql, "pending_attestations")).toEqual(PENDING_COLUMNS);
       expect(indexes(sql, "peer_attestations")).toEqual(["peer_attestations_bead_id", "peer_attestations_content"]);
+      expect(indexes(sql, "pending_attestations")).toEqual(["pending_attestations_next_retry"]);
     });
   });
 
@@ -111,12 +118,12 @@ describe("the columns the trust store has added to its tables", () => {
     });
   });
 
-  it("pending_attestations made before the column gains it, and a row enqueued before it names no request", async () => {
+  it("pending_attestations as first made gains each column, and a row enqueued before them lands as a bead's", async () => {
     const stub = trustStore("added-columns-pending");
     await runInDurableObject(stub, (instance, state) => {
       const sql = state.storage.sql;
       sql.exec("DROP TABLE pending_attestations");
-      sql.exec(EARLIER_PENDING);
+      sql.exec(FIRST_PENDING);
       sql.exec(
         "INSERT INTO pending_attestations VALUES (?, ?, ?, ?, ?, 0, 31000, 1000, NULL)",
         PEER, HASH, SCOPE, CERT, SIG,
@@ -124,18 +131,50 @@ describe("the columns the trust store has added to its tables", () => {
 
       instance["initSchema"]();
 
-      expect(columns(sql, "pending_attestations")).toEqual([
-        "peer_fp", "content_hash", "scope", "cert", "sig", "attempts",
-        "next_retry_at", "created_at", "last_attempt_at", "request_hash",
-      ]);
+      expect(columns(sql, "pending_attestations")).toEqual(PENDING_COLUMNS);
       expect(indexes(sql, "pending_attestations")).toEqual(["pending_attestations_next_retry"]);
-      expect(listPendingForPeer(sql, PEER).map((row) => [row.content_hash, row.request_hash])).toEqual([[HASH, null]]);
-      // A row enqueued after it names its request.
+      const kept = (row: ReturnType<typeof listPendingForPeer>[number]) =>
+        [row.content_hash, row.request_hash, row.content_type, row.bead_id, row.origins, row.prev_peer_ref];
+      expect(listPendingForPeer(sql, PEER).map(kept)).toEqual([[HASH, null, "bead/v1", null, null, null]]);
+
+      // A row enqueued after them holds its whole write.
+      const other = "c".repeat(64);
       enqueuePending(sql, {
-        peerFp: PEER, contentHash: "c".repeat(64), scope: SCOPE,
-        cert: CERT, sig: SIG, requestHash: REQUEST, nowMs: 2_000,
+        peerFingerprint: PEER, contentHash: other, contentType: "note/v1", scope: SCOPE,
+        cert: CERT, sig: SIG, requestHash: REQUEST, beadId: "bead-1", origins: "[]", prevPeerRef: HASH, nowMs: 2_000,
       });
-      expect(listPendingForPeer(sql, PEER).map((row) => row.request_hash)).toEqual([null, REQUEST]);
+      const whole = [other, REQUEST, "note/v1", "bead-1", "[]", HASH];
+      expect(listPendingForPeer(sql, PEER).map(kept)).toEqual([[HASH, null, "bead/v1", null, null, null], whole]);
+
+      // Each lands as the row it stands for.
+      for (const row of dueRetries(sql, 32_000, 2)) expect(landPending(sql, row, 32_000)).toBe("landed");
+      expect(listAttestationsForPeer(sql, PEER).map((row) =>
+        [row.content_hash, row.request_hash, row.content_type, row.bead_id, row.origins, row.prev_peer_ref]))
+        .toEqual([[HASH, null, "bead/v1", null, null, null], whole]);
+      expect(listPendingForPeer(sql, PEER)).toEqual([]);
+    });
+  });
+
+  it("pending_attestations with some of the columns gains the rest, and keeps what its rows hold", async () => {
+    const stub = trustStore("added-columns-pending-partial");
+    await runInDurableObject(stub, (instance, state) => {
+      const sql = state.storage.sql;
+      // The table as the store made it once a pending row named its request.
+      sql.exec("DROP TABLE pending_attestations");
+      sql.exec(FIRST_PENDING);
+      sql.exec("ALTER TABLE pending_attestations ADD COLUMN request_hash TEXT");
+      sql.exec(
+        "INSERT INTO pending_attestations VALUES (?, ?, ?, ?, ?, 2, 31000, 1000, 9000, ?)",
+        PEER, HASH, SCOPE, CERT, SIG, REQUEST,
+      );
+
+      instance["initSchema"]();
+
+      expect(columns(sql, "pending_attestations")).toEqual(PENDING_COLUMNS);
+      expect(listPendingForPeer(sql, PEER)).toMatchObject([{
+        content_hash: HASH, scope: SCOPE, attempts: 2, next_retry_at: 31_000, created_at: 1_000, last_attempt_at: 9_000,
+        request_hash: REQUEST, content_type: "bead/v1", bead_id: null, origins: null, prev_peer_ref: null,
+      }]);
     });
   });
 

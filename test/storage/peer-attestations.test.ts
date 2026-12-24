@@ -2,10 +2,10 @@
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import {
-  AttestationIntegrityError,
+  appendAttestation,
   applyAttestation,
+  attestationOfRequest,
   attestationsForBead,
-  findAttestationByContent,
   lastAttestationForPeer,
   listAttestationsForPeer,
   type ApplyAttestationArgs,
@@ -251,39 +251,100 @@ describe("listAttestationsForPeer", () => {
   });
 });
 
-// ── findAttestationByContent ─────────────────────────────────────────────
+// ── attestationOfRequest ─────────────────────────────────────────────────
 
-describe("findAttestationByContent", () => {
-  it("returns the row matching (peer, content_hash)", async () => {
+describe("attestationOfRequest", () => {
+  const OTHER_SIG = new Uint8Array([0xBA, 0xBF]);
+
+  it("finds the row one request wrote, by its peer, its content and its signature", async () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_, state) => {
-      applyAttestation(state.storage.sql, applyArgs({ contentHash: HASH_A, prevSelfRef: null }));
-      applyAttestation(state.storage.sql, applyArgs({ contentHash: HASH_B, prevSelfRef: HASH_A }));
-      const found = findAttestationByContent(state.storage.sql, PEER, HASH_B);
-      expect(found?.seq).toBe(2);
-      expect(found?.content_hash).toBe(HASH_B);
+      const sql = state.storage.sql;
+      applyAttestation(sql, applyArgs({ contentHash: HASH_A, prevSelfRef: null }));
+      applyAttestation(sql, applyArgs({ contentHash: HASH_B, sig: OTHER_SIG, prevSelfRef: HASH_A }));
+      expect(attestationOfRequest(sql, PEER, HASH_A, SIG)).toBe(true);
+      expect(attestationOfRequest(sql, PEER, HASH_B, OTHER_SIG)).toBe(true);
     });
   });
 
-  it("returns null when no match exists", async () => {
+  it("finds none where the content, the signature or the peer is another's", async () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_, state) => {
-      applyAttestation(state.storage.sql, applyArgs({ contentHash: HASH_A, prevSelfRef: null }));
-      expect(findAttestationByContent(state.storage.sql, PEER, HASH_C)).toBeNull();
+      const sql = state.storage.sql;
+      applyAttestation(sql, applyArgs({ contentHash: HASH_A, prevSelfRef: null }));
+      expect(attestationOfRequest(sql, PEER, HASH_C, SIG)).toBe(false);
+      // The same content, attested by another request: its row is not this one's.
+      expect(attestationOfRequest(sql, PEER, HASH_A, OTHER_SIG)).toBe(false);
+      expect(attestationOfRequest(sql, PEER2, HASH_A, SIG)).toBe(false);
     });
   });
 
-  it("supports retry-idempotency probe (caller checks before re-attempting)", async () => {
-    // This is the ADR-0012 recovery story: pending-attestations retry pump
-    // uses findAttestationByContent before re-attempting a write to avoid
-    // double-applying. If the row already exists, the retry already
-    // succeeded earlier and the pending row should be cleaned up.
+  it("finds none in a chain with no row", async () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_, state) => {
-      applyAttestation(state.storage.sql, applyArgs({ contentHash: HASH_A, prevSelfRef: null }));
-      const probe = findAttestationByContent(state.storage.sql, PEER, HASH_A);
-      expect(probe).not.toBeNull();
-      // Caller would now call commitPending and skip the re-attempt.
+      expect(attestationOfRequest(state.storage.sql, PEER, HASH_A, SIG)).toBe(false);
+    });
+  });
+});
+
+// ── appendAttestation ────────────────────────────────────────────────────
+
+describe("appendAttestation", () => {
+  /** A write as its caller holds it: `applyArgs` with no link to the head. */
+  function writeOf(over: Partial<ApplyAttestationArgs> = {}) {
+    const { prevSelfRef: _link, ...write } = applyArgs(over);
+    return write;
+  }
+
+  it("links each row to the head it reads: the first to none, the next to the row before it", async () => {
+    const stub = freshStub();
+    await runInDurableObject(stub, async (_, state) => {
+      const sql = state.storage.sql;
+      const first = appendAttestation(sql, writeOf({ contentHash: HASH_A, nowMs: 1_000 }));
+      const second = appendAttestation(sql, writeOf({ contentHash: HASH_B, nowMs: 2_000 }));
+      // A row another writer lands is the head the next one follows.
+      applied(applyAttestation(sql, applyArgs({ contentHash: HASH_C, prevSelfRef: HASH_B, nowMs: 3_000 })));
+      const fourth = appendAttestation(sql, writeOf({ contentHash: HASH_A, nowMs: 4_000 }));
+
+      expect([first, second, fourth].map((row) => [row.seq, row.prev_self_ref])).toEqual([
+        [1, null], [2, HASH_A], [4, HASH_C],
+      ]);
+      expect(listAttestationsForPeer(sql, PEER).map((row) => [row.seq, row.content_hash, row.prev_self_ref, row.created_at]))
+        .toEqual([
+          [1, HASH_A, null, 1_000],
+          [2, HASH_B, HASH_A, 2_000],
+          [3, HASH_C, HASH_B, 3_000],
+          [4, HASH_A, HASH_C, 4_000],
+        ]);
+    });
+  });
+
+  it("returns the row it wrote, which a read returns too", async () => {
+    const stub = freshStub();
+    await runInDurableObject(stub, async (_, state) => {
+      const sql = state.storage.sql;
+      const row = appendAttestation(sql, writeOf({
+        contentType: "note/v1", beadId: "bead-a", origins: "[]", prevPeerRef: HASH_C,
+        requestHash: asDigest("1".repeat(64)), nowMs: 5_000,
+      }));
+      expect({ ...row, cert: Array.from(row.cert), sig: Array.from(row.sig) }).toEqual({
+        peer_fingerprint: PEER, seq: 1, prev_self_ref: null, prev_peer_ref: HASH_C,
+        content_hash: HASH_A, content_type: "note/v1", scope: SCOPE,
+        cert: Array.from(CERT), sig: Array.from(SIG), created_at: 5_000,
+        bead_id: "bead-a", origins: "[]", request_hash: "1".repeat(64),
+      });
+      expect(lastAttestationForPeer(sql, PEER)).toEqual({ ...row, cert: expect.anything(), sig: expect.anything() });
+    });
+  });
+
+  it("keeps each peer's chain apart", async () => {
+    const stub = freshStub();
+    await runInDurableObject(stub, async (_, state) => {
+      const sql = state.storage.sql;
+      appendAttestation(sql, writeOf({ contentHash: HASH_A }));
+      const other = appendAttestation(sql, writeOf({ peerFingerprint: PEER2, contentHash: HASH_B }));
+      expect([other.seq, other.prev_self_ref]).toEqual([1, null]);
+      expect(appendAttestation(sql, writeOf({ contentHash: HASH_C })).prev_self_ref).toBe(HASH_A);
     });
   });
 });
@@ -455,7 +516,6 @@ describe("request_hash column (ADR-0007, amended 2026-12-24)", () => {
       expect([first.row.request_hash, second.row.request_hash]).toEqual([REQUEST_A, REQUEST_B]);
       expect(lastAttestationForPeer(sql, PEER)?.request_hash).toBe(REQUEST_B);
       expect(listAttestationsForPeer(sql, PEER).map((row) => row.request_hash)).toEqual([REQUEST_A, REQUEST_B]);
-      expect(findAttestationByContent(sql, PEER, HASH_A)?.request_hash).toBe(REQUEST_A);
       expect(attestationsForBead(sql, "bead-b").map((row) => row.request_hash)).toEqual([REQUEST_B]);
       // What a read returns is what the write returned.
       expect(lastAttestationForPeer(sql, PEER)).toEqual({ ...second.row, cert: expect.anything(), sig: expect.anything() });
@@ -470,7 +530,6 @@ describe("request_hash column (ADR-0007, amended 2026-12-24)", () => {
       expect(written.row.request_hash).toBeNull();
       expect(lastAttestationForPeer(sql, PEER)?.request_hash).toBeNull();
       expect(listAttestationsForPeer(sql, PEER).map((row) => row.request_hash)).toEqual([null]);
-      expect(findAttestationByContent(sql, PEER, HASH_A)?.request_hash).toBeNull();
       expect(attestationsForBead(sql, "bead-a").map((row) => row.request_hash)).toEqual([null]);
     });
   });

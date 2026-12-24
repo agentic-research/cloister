@@ -1,101 +1,438 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
-// Tests for the TrustStore DO alarm scaffolding (cloister-0719da).
+// The trust store's alarm (ADR-0012, amended 2026-12-24). Each run sweeps the
+// nonce ledger and lands the pending attestations that are due, then sets
+// itself for when it next has work: a sweep interval on, or the soonest
+// retry. An enqueue and a start bring it forward, and only a run moves it
+// later.
 //
-// The alarm runs hourly and sweeps the nonce ledger (seen_nonces). These
-// tests pin three invariants:
-//
-//   1. **Bootstrap** — the alarm is scheduled on first DO method call
-//      (via blockConcurrencyWhile in the constructor).
-//   2. **Sweep** — triggering the alarm via `runDurableObjectAlarm`
-//      deletes expired seen_nonces. Recent nonces survive.
-//   3. **Reschedule** — after the alarm body runs, `getAlarm()` is
-//      non-null again so the hourly cadence continues.
-//
-// Sweep detection uses the ledger's own function rather than peeking at
-// SQL directly: `recordSeenNonce` returns `{ fresh: true }` if the nonce
-// was pruned (no longer in the ledger).
+// The pool runs an alarm when its time comes by the machine's clock. Each
+// test works a day ahead of that clock (`vi.setSystemTime`, which the store's
+// `Date.now()` reads), so no alarm a test sets comes due while it runs, and a
+// test runs the alarm itself (`runDurableObjectAlarm`).
 
-import { describe, expect, it } from "vitest";
-import { env, runInDurableObject, runDurableObjectAlarm } from "cloudflare:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { abortAllDurableObjects, env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
+import { PENDING_BATCH, type TrustStore } from "../../src/trust-store.ts";
 import { recordSeenNonce } from "../../src/storage/seen-nonces.ts";
+import {
+  MAX_RETRY_ATTEMPTS,
+  RETRY_BACKOFF_MS,
+  enqueuePending,
+  listPendingForPeer,
+} from "../../src/storage/pending-attestations.ts";
+import { listAttestationsForPeer, type AttestationWrite } from "../../src/storage/peer-attestations.ts";
+import { asDigest } from "../../src/storage/types.ts";
+import { declaredOrigin, serializeOrigins } from "../../src/wire/origin.ts";
 
-/**
- * A trust store of its own for one test. The gateway's `Env` types the
- * namespace by its class, so a call the class does not answer fails the type
- * check.
- */
-function trustStore(name: string) {
-  return env.TRUST_STORE.get(env.TRUST_STORE.idFromName(name));
+const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
+const FIRST_RETRY = RETRY_BACKOFF_MS[0]!;
+
+const PEER = "sha256:abc123";
+const HASH_A = "a".repeat(64);
+const HASH_B = "b".repeat(64);
+const SCOPE = "tool:bead_create:/r/foo";
+const CERT = new Uint8Array([0xCA, 0xFE]);
+const SIG = new Uint8Array([0xBA, 0xBE]);
+const REQUEST = asDigest("1".repeat(64));
+const ORIGINS = serializeOrigins([declaredOrigin("https://example.test/a-source", PEER)]);
+
+/** The time the store's clock reads. */
+let now = 0;
+
+beforeEach(() => {
+  now = Date.now() + DAY;
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(now);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+/** Move the store's clock on. */
+function later(ms: number): void {
+  now += ms;
+  vi.setSystemTime(now);
 }
 
-describe("TrustStore DO alarm (cloister-0719da)", () => {
-  it("bootstraps an alarm on first method call (constructor's ensureAlarmScheduled)", async () => {
-    const stub = trustStore("alarm-bootstrap");
-    // Touch any method so the DO is instantiated. The constructor's
-    // blockConcurrencyWhile defers this call until the bootstrap
-    // resolves, so an alarm is guaranteed scheduled by the time we
-    // observe `getAlarm()`.
-    await stub.getLeaseCounter("dummy-peer");
-    await runInDurableObject(stub, async (_, state) => {
-      const alarmAt = await state.storage.getAlarm();
-      expect(alarmAt).not.toBeNull();
-      expect(typeof alarmAt).toBe("number");
-      expect(alarmAt).toBeGreaterThan(Date.now());
-    });
+/** A trust store of its own for one test. */
+function trustStore(name: string): DurableObjectStub<TrustStore> {
+  return env.TRUST_STORE.get(env.TRUST_STORE.idFromName(`trust-store-alarm/${name}`));
+}
+
+/**
+ * Stop every store and reach `name`'s again, so its next call starts it on
+ * what it stored. A stub from before the stop reaches nothing.
+ */
+async function restarted(name: string): Promise<DurableObjectStub<TrustStore>> {
+  await abortAllDurableObjects();
+  return trustStore(name);
+}
+
+/** A write that failed at the store's time: PEER's write of HASH_A, and `over`. */
+function write(over: Partial<AttestationWrite> = {}): AttestationWrite {
+  return {
+    peerFingerprint: PEER, contentHash: HASH_A, contentType: "bead/v1", scope: SCOPE,
+    cert: CERT, sig: SIG, requestHash: null, prevPeerRef: null, nowMs: now,
+    ...over,
+  };
+}
+
+/** What the store's alarm is set for. */
+function alarmOf(stub: DurableObjectStub<TrustStore>): Promise<number | null> {
+  return runInDurableObject(stub, (_, state) => state.storage.getAlarm());
+}
+
+/** A peer's chain and its pending rows, as the store holds them. */
+function held(stub: DurableObjectStub<TrustStore>, peer = PEER) {
+  return runInDurableObject(stub, (_, state) => ({
+    chain: listAttestationsForPeer(state.storage.sql, peer),
+    pending: listPendingForPeer(state.storage.sql, peer),
+  }));
+}
+
+/** Run SQL in the store, as a test does to refuse one of the store's statements. */
+function inStore(stub: DurableObjectStub<TrustStore>, statement: string): Promise<void> {
+  return runInDurableObject(stub, (_, state) => { state.storage.sql.exec(statement); });
+}
+
+/** Refuses every row written to the chain, or the rows of one peer. */
+const refuseChainRows = (peer?: string) =>
+  "CREATE TRIGGER refuse_chain_rows BEFORE INSERT ON peer_attestations " +
+  (peer === undefined ? "" : `WHEN NEW.peer_fingerprint = '${peer}' `) +
+  "BEGIN SELECT RAISE(ABORT, 'refused by the test'); END";
+
+/** The trust store's structured lines a spy on one console method caught. */
+function linesOf(spy: { mock: { calls: unknown[][] } }): Record<string, unknown>[] {
+  return spy.mock.calls
+    .map(([line]) => JSON.parse(String(line)) as Record<string, unknown>)
+    .filter((line) => line["target"] === "trust_store");
+}
+
+describe("the trust store's alarm: when it runs", () => {
+  it("a start sets it one sweep interval on", async () => {
+    const stub = trustStore("start");
+    expect(await alarmOf(stub)).toBe(now + HOUR);
   });
 
-  it("alarm() prunes ancient seen_nonces; recent nonces survive", async () => {
-    const stub = trustStore("alarm-sweep-nonces");
-    const now = Date.now();
-    await runInDurableObject(stub, async (_, state) => {
-      // Recent nonce (within retention window).
+  it("a run sets it one sweep interval on from the run, with no retry to come", async () => {
+    const stub = trustStore("run");
+    await stub.getLeaseCounter(PEER);
+    later(20 * 60_000);
+    expect(await runDurableObjectAlarm(stub)).toBe(true);
+    expect(await alarmOf(stub)).toBe(now + HOUR);
+  });
+
+  it("an enqueue brings it forward to the row's first retry, and never moves it later", async () => {
+    const stub = trustStore("enqueue");
+    const started = now;
+    expect(await alarmOf(stub)).toBe(started + HOUR);
+
+    expect(await stub.enqueuePendingAttestation(write())).toEqual({ enqueued: true });
+    expect(await alarmOf(stub)).toBe(started + FIRST_RETRY);
+
+    // A write that failed later has a later retry, and the alarm stays.
+    later(10_000);
+    expect(await stub.enqueuePendingAttestation(write({ contentHash: HASH_B }))).toEqual({ enqueued: true });
+    expect(await alarmOf(stub)).toBe(started + FIRST_RETRY);
+
+    // One that failed earlier than both has a sooner retry.
+    expect(await stub.enqueuePendingAttestation(write({ contentHash: "c".repeat(64), nowMs: started - 5_000 })))
+      .toEqual({ enqueued: true });
+    expect(await alarmOf(stub)).toBe(started - 5_000 + FIRST_RETRY);
+  });
+
+  it("an enqueue of a write already pending leaves its row and the alarm", async () => {
+    const stub = trustStore("enqueue-again");
+    const started = now;
+    await stub.enqueuePendingAttestation(write());
+    later(10_000);
+    expect(await stub.enqueuePendingAttestation(write({ scope: "another" }))).toEqual({ enqueued: false });
+    expect(await alarmOf(stub)).toBe(started + FIRST_RETRY);
+    expect((await held(stub)).pending.map((row) => [row.scope, row.next_retry_at]))
+      .toEqual([[SCOPE, started + FIRST_RETRY]]);
+  });
+
+  it("a start that finds a retry sooner than its alarm brings the alarm forward", async () => {
+    const stub = trustStore("restart");
+    const started = now;
+    // A row the store holds while its alarm waits on the next sweep.
+    await runInDurableObject(stub, (_, state) => { enqueuePending(state.storage.sql, write()); });
+    expect(await alarmOf(stub)).toBe(started + HOUR);
+
+    later(5_000);
+    expect(await alarmOf(await restarted("restart"))).toBe(started + FIRST_RETRY);
+
+    // A start that finds its alarm set for no later than its work leaves it.
+    later(5_000);
+    expect(await alarmOf(await restarted("restart"))).toBe(started + FIRST_RETRY);
+  });
+
+  it("a start leaves an alarm set for sooner than its work", async () => {
+    const stub = trustStore("restart-sooner");
+    const sooner = now + 60_000;
+    await runInDurableObject(stub, (_, state) => state.storage.setAlarm(sooner));
+    later(5_000);
+    expect(await alarmOf(await restarted("restart-sooner"))).toBe(sooner);
+  });
+
+  it("a start with no alarm set sets one", async () => {
+    const stub = trustStore("restart-no-alarm");
+    await runInDurableObject(stub, (_, state) => state.storage.deleteAlarm());
+    expect(await alarmOf(stub)).toBeNull();
+    later(5_000);
+    expect(await alarmOf(await restarted("restart-no-alarm"))).toBe(now + HOUR);
+  });
+});
+
+describe("the trust store's alarm: the nonce ledger", () => {
+  it("a run prunes the nonces past their retention and keeps the rest", async () => {
+    const stub = trustStore("sweep");
+    await runInDurableObject(stub, (_, state) => {
       recordSeenNonce(state.storage.sql, "cert-a", "nonce-recent", now - 1_000);
-      // Ancient nonce (well past the 1-hour SEEN_NONCES_RETENTION_MS).
-      recordSeenNonce(state.storage.sql, "cert-b", "nonce-ancient", now - (24 * 60 * 60 * 1000));
+      recordSeenNonce(state.storage.sql, "cert-b", "nonce-ancient", now - DAY);
     });
-    const ran = await runDurableObjectAlarm(stub);
-    expect(ran).toBe(true);
-    // Ledger probe: recordSeenNonce returns fresh:true if the
-    // nonce is no longer in the ledger (i.e. it was pruned and the
-    // re-record is the first observation). The recent nonce was kept,
-    // so re-recording it returns fresh:false.
-    await runInDurableObject(stub, async (_, state) => {
-      const recentResult = recordSeenNonce(state.storage.sql, "cert-a", "nonce-recent", now);
-      expect(recentResult.fresh).toBe(false);  // still there → not fresh
-      const ancientResult = recordSeenNonce(state.storage.sql, "cert-b", "nonce-ancient", now);
-      expect(ancientResult.fresh).toBe(true);  // pruned → fresh again
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    expect(await runDurableObjectAlarm(stub)).toBe(true);
+    expect(linesOf(log)).toEqual([{
+      target: "trust_store", op: "alarm", outcome: "trust_store_alarm_swept",
+      seen_nonces_deleted: 1, pending_landed: 0, pending_already_landed: 0, pending_failed: 0,
+    }]);
+    // A nonce the ledger holds is not fresh, and one it pruned is.
+    await runInDurableObject(stub, (_, state) => {
+      expect(recordSeenNonce(state.storage.sql, "cert-a", "nonce-recent", now).fresh).toBe(false);
+      expect(recordSeenNonce(state.storage.sql, "cert-b", "nonce-ancient", now).fresh).toBe(true);
     });
   });
 
-  it("alarm() reschedules itself so the hourly cadence continues", async () => {
-    const stub = trustStore("alarm-reschedule");
-    // Trigger one run.
-    await stub.getLeaseCounter("dummy");
+  it("a sweep that fails is logged, and the run lands what is due and sets the alarm", async () => {
+    const stub = trustStore("sweep-fails");
+    await stub.enqueuePendingAttestation(write());
+    await runInDurableObject(stub, (_, state) => {
+      recordSeenNonce(state.storage.sql, "cert-b", "nonce-ancient", now - DAY);
+    });
+    await inStore(stub,
+      "CREATE TRIGGER refuse_prune BEFORE DELETE ON seen_nonces " +
+      "BEGIN SELECT RAISE(ABORT, 'refused by the test'); END");
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+
+    later(FIRST_RETRY);
+    expect(await runDurableObjectAlarm(stub)).toBe(true);
+
+    expect(linesOf(error).map((line) => [line["op"], line["outcome"]])).toEqual([["alarm", "seen_nonces_prune_failed"]]);
+    expect(linesOf(log).map((line) => [line["seen_nonces_deleted"], line["pending_landed"]])).toEqual([[0, 1]]);
+    const { chain, pending } = await held(stub);
+    expect([chain.length, pending.length]).toEqual([1, 0]);
+    expect(await alarmOf(stub)).toBe(now + HOUR);
+  });
+});
+
+describe("the trust store's alarm: pending attestations", () => {
+  it("lands a row that is due as the row its write would have made, and not before", async () => {
+    const stub = trustStore("lands");
+    const failedAt = now;
+    await stub.enqueuePendingAttestation(write({
+      contentType: "note/v1", beadId: "bead-1", origins: ORIGINS, prevPeerRef: HASH_B, requestHash: REQUEST,
+    }));
+
+    // A run before the retry is due lands nothing and waits on the retry.
+    later(FIRST_RETRY - 1);
     await runDurableObjectAlarm(stub);
-    // After the alarm body returns, `setAlarm` should have re-armed.
-    await runInDurableObject(stub, async (_, state) => {
-      const alarmAt = await state.storage.getAlarm();
-      expect(alarmAt).not.toBeNull();
-      expect(typeof alarmAt).toBe("number");
-      expect(alarmAt).toBeGreaterThan(Date.now());
-    });
+    expect((await held(stub)).chain).toEqual([]);
+    expect(await alarmOf(stub)).toBe(failedAt + FIRST_RETRY);
+
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    later(1);
+    await runDurableObjectAlarm(stub);
+
+    const { chain, pending } = await held(stub);
+    expect(pending).toEqual([]);
+    expect(chain.map((row) => ({ ...row, cert: Array.from(new Uint8Array(row.cert)), sig: Array.from(new Uint8Array(row.sig)) })))
+      .toEqual([{
+        peer_fingerprint: PEER, seq: 1, prev_self_ref: null, prev_peer_ref: HASH_B,
+        content_hash: HASH_A, content_type: "note/v1", scope: SCOPE,
+        cert: Array.from(CERT), sig: Array.from(SIG), created_at: now,
+        bead_id: "bead-1", origins: ORIGINS, request_hash: REQUEST,
+      }]);
+    expect(linesOf(log)).toEqual([{
+      target: "trust_store", op: "alarm", outcome: "trust_store_alarm_swept",
+      seen_nonces_deleted: 0, pending_landed: 1, pending_already_landed: 0, pending_failed: 0,
+    }]);
+    expect(await alarmOf(stub)).toBe(now + HOUR);
   });
 
-  it("ensureAlarmScheduled is idempotent — pre-existing alarm is preserved", async () => {
-    const stub = trustStore("alarm-idempotent");
-    let firstAlarmAt: number | null = null;
-    await runInDurableObject(stub, async (_, state) => {
-      firstAlarmAt = await state.storage.getAlarm();
+  it("links a row to the chain's head as it lands, after the rows that landed while it waited", async () => {
+    const stub = trustStore("lands-after");
+    await stub.enqueuePendingAttestation(write());
+    // The peer's next write lands while the first waits.
+    const next = await stub.applyAttestation({
+      ...write({ contentHash: HASH_B, sig: new Uint8Array([7]) }), prevSelfRef: null,
     });
-    // A subsequent ensure call must NOT shift the deadline. The method is
-    // private, and TypeScript checks a private member named in brackets, so
-    // the test stops compiling if the method goes, where an optional call
-    // would call nothing and pass.
-    await runInDurableObject(stub, async (instance, state) => {
-      await instance["ensureAlarmScheduled"]();
-      const secondAlarmAt = await state.storage.getAlarm();
-      expect(secondAlarmAt).toBe(firstAlarmAt);
-    });
+    expect(next.ok).toBe(true);
+
+    later(FIRST_RETRY);
+    await runDurableObjectAlarm(stub);
+
+    expect((await held(stub)).chain.map((row) => [row.seq, row.content_hash, row.prev_self_ref])).toEqual([
+      [1, HASH_B, null],
+      [2, HASH_A, HASH_B],
+    ]);
+  });
+
+  it("writes nothing more for a write that is in the chain", async () => {
+    const stub = trustStore("already-landed");
+    const landedAt = now;
+    // The write landed, and its caller, hearing no answer, enqueued it.
+    expect((await stub.applyAttestation({ ...write(), prevSelfRef: null })).ok).toBe(true);
+    await stub.enqueuePendingAttestation(write());
+
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    later(FIRST_RETRY);
+    await runDurableObjectAlarm(stub);
+
+    const { chain, pending } = await held(stub);
+    expect(chain.map((row) => [row.seq, row.content_hash, row.created_at])).toEqual([[1, HASH_A, landedAt]]);
+    expect(pending).toEqual([]);
+    expect(linesOf(log).map((line) => [line["pending_landed"], line["pending_already_landed"]])).toEqual([[0, 1]]);
+  });
+
+  it("lands a batch a run, the row due longest first, and runs at once while more are due", async () => {
+    const stub = trustStore("batch");
+    const started = now;
+    const count = PENDING_BATCH + 3;
+    const hashOf = (i: number) => i.toString(16).padStart(64, "0");
+    for (let i = 0; i < count; i++) {
+      await stub.enqueuePendingAttestation(write({ contentHash: hashOf(i), nowMs: started + i }));
+    }
+
+    later(FIRST_RETRY + count);
+    await runDurableObjectAlarm(stub);
+    let { chain, pending } = await held(stub);
+    expect(chain.map((row) => row.content_hash)).toEqual(Array.from({ length: PENDING_BATCH }, (_, i) => hashOf(i)));
+    expect(pending.length).toBe(3);
+    // The soonest retry left is past, so the alarm is set for a time that has come.
+    expect(await alarmOf(stub)).toBe(started + PENDING_BATCH + FIRST_RETRY);
+
+    await runDurableObjectAlarm(stub);
+    ({ chain, pending } = await held(stub));
+    expect(chain.map((row) => [row.seq, row.content_hash])).toEqual(Array.from({ length: count }, (_, i) => [i + 1, hashOf(i)]));
+    expect(pending).toEqual([]);
+    expect(await alarmOf(stub)).toBe(now + HOUR);
+  });
+
+  it("a row that fails to land counts an attempt, waits out its backoff, and lands at its next retry", async () => {
+    const stub = trustStore("fails-then-lands");
+    await stub.enqueuePendingAttestation(write());
+    await inStore(stub, refuseChainRows());
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+
+    later(FIRST_RETRY);
+    await runDurableObjectAlarm(stub);
+
+    const failedAt = now;
+    expect(linesOf(warn)).toEqual([{
+      target: "trust_store", op: "land_pending", outcome: "attempt_failed",
+      peer_fp: PEER, content_hash: HASH_A,
+      err: { type: "Error", message: "refused by the test: SQLITE_CONSTRAINT (extended: SQLITE_CONSTRAINT_TRIGGER)" },
+    }]);
+    expect(linesOf(log).map((line) => [line["pending_landed"], line["pending_failed"]])).toEqual([[0, 1]]);
+    let { chain, pending } = await held(stub);
+    expect(chain).toEqual([]);
+    expect(pending.map((row) => [row.attempts, row.last_attempt_at, row.next_retry_at]))
+      .toEqual([[1, failedAt, failedAt + RETRY_BACKOFF_MS[1]!]]);
+    expect(await alarmOf(stub)).toBe(failedAt + RETRY_BACKOFF_MS[1]!);
+
+    // A run before the backoff is out does not try the row again.
+    later(RETRY_BACKOFF_MS[1]! - 1);
+    await runDurableObjectAlarm(stub);
+    expect((await held(stub)).pending.map((row) => row.attempts)).toEqual([1]);
+
+    await inStore(stub, "DROP TRIGGER refuse_chain_rows");
+    later(1);
+    await runDurableObjectAlarm(stub);
+    ({ chain, pending } = await held(stub));
+    expect(chain.map((row) => [row.seq, row.content_hash, row.created_at])).toEqual([[1, HASH_A, now]]);
+    expect(pending).toEqual([]);
+  });
+
+  it("a landing that fails after the chain's row is written leaves the chain without it", async () => {
+    const stub = trustStore("fails-part-way");
+    await stub.enqueuePendingAttestation(write());
+    // The landing's last statement, which deletes the pending row, is refused.
+    await inStore(stub,
+      "CREATE TRIGGER refuse_delete BEFORE DELETE ON pending_attestations " +
+      "BEGIN SELECT RAISE(ABORT, 'refused by the test'); END");
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    later(FIRST_RETRY);
+    await runDurableObjectAlarm(stub);
+
+    const { chain, pending } = await held(stub);
+    expect(chain).toEqual([]);
+    expect(pending.map((row) => row.attempts)).toEqual([1]);
+  });
+
+  it("one row's failure leaves the others to land", async () => {
+    const stub = trustStore("one-fails");
+    const refused = "sha256:refused";
+    await stub.enqueuePendingAttestation(write({ peerFingerprint: refused }));
+    await stub.enqueuePendingAttestation(write({ nowMs: now + 1 }));
+    await inStore(stub, refuseChainRows(refused));
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    later(FIRST_RETRY + 1);
+    await runDurableObjectAlarm(stub);
+
+    expect((await held(stub)).chain.map((row) => row.content_hash)).toEqual([HASH_A]);
+    const other = await held(stub, refused);
+    expect([other.chain.length, other.pending.map((row) => row.attempts)]).toEqual([0, [1]]);
+  });
+
+  it("a row whose last retry fails stays, spent: no run tries it and no alarm waits on it", async () => {
+    const stub = trustStore("spent");
+    await stub.enqueuePendingAttestation(write());
+    await inStore(stub, refuseChainRows());
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    for (const backoff of RETRY_BACKOFF_MS) {
+      later(backoff);
+      await runDurableObjectAlarm(stub);
+    }
+    expect(linesOf(warn).length).toBe(MAX_RETRY_ATTEMPTS);
+    expect((await held(stub)).pending.map((row) => [row.attempts, row.next_retry_at]))
+      .toEqual([[MAX_RETRY_ATTEMPTS, Number.MAX_SAFE_INTEGER]]);
+    expect(await alarmOf(stub)).toBe(now + HOUR);
+
+    // The chain takes rows again, and the spent row stays as it is.
+    await inStore(stub, "DROP TRIGGER refuse_chain_rows");
+    later(DAY);
+    await runDurableObjectAlarm(stub);
+    const { chain, pending } = await held(stub);
+    expect(chain).toEqual([]);
+    expect(pending.map((row) => row.attempts)).toEqual([MAX_RETRY_ATTEMPTS]);
+    expect(linesOf(warn).length).toBe(MAX_RETRY_ATTEMPTS);
+  });
+
+  it("a failure the run cannot count on its row ends the run with the error", async () => {
+    const stub = trustStore("cannot-count");
+    const failedAt = now;
+    await stub.enqueuePendingAttestation(write());
+    await inStore(stub, refuseChainRows());
+    await inStore(stub,
+      "CREATE TRIGGER refuse_count BEFORE UPDATE ON pending_attestations " +
+      "BEGIN SELECT RAISE(ABORT, 'no count either'); END");
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    later(FIRST_RETRY);
+    await expect(runDurableObjectAlarm(stub)).rejects.toThrow("no count either");
+
+    // The row is as it was, for the run the platform makes next.
+    expect((await held(stub)).pending.map((row) => [row.attempts, row.next_retry_at]))
+      .toEqual([[0, failedAt + FIRST_RETRY]]);
   });
 });

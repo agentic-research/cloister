@@ -11,31 +11,20 @@
 //     authenticated request. Captures every authenticated call so spec
 //     §13.2 "silence is evidence" holds even on read-only traffic.
 //
-//   - peer_attestations (planned, cloister-bdcbe7) — per-(actor, peer)
-//     bilateral chain entries on state-boundary writes.
+//   - peer_attestations — per-(actor, peer) chain entries on state-boundary
+//     writes, and pending_attestations, the writes still to land.
 //
 //   - accepted_ca_bundles — the newest CA bundle the gateway has accepted
 //     from each root, so it takes none older (ADR-0007, amended 2026-12-23).
-//
-//   - vault entries (planned, ADR-0010 phases 3-4) — sealed credentials.
 //
 // Keying: SINGLETON per cluster. The DO is reached via
 // `env.TRUST_STORE.idFromName("cluster")`. (When ADR-0010 phase 3 ships
 // multi-cluster deploys, the key becomes the cluster's actor fingerprint.)
 // This is distinct from BeadStore (per-repo, idFromName(repo)).
 //
-// Cross-DO transactional contract:
-//
-// ADR-0007's bolded transactional rule — attestation rows are written
-// "inside the same SQL transaction as the underlying state change" — held
-// when both tables lived in BeadStore. After the split, beads live in
-// BeadStore (per-repo) and attestations live in TrustStore (singleton).
-// Workerd's DO ACID is per-DO; cross-DO writes have no distributed
-// transaction primitive. The 2026-05-09 review identified this as
-// catastrophic if not handled.
-//
-// The handoff design (per the math friend's recommendation, requires
-// ADR-0003 phase 1 to land):
+// Cross-DO contract (ADR-0012). A bead lives in BeadStore and its
+// attestation here, and workerd's ACID is per DO, so the two are written by
+// a content-addressed handoff:
 //
 //   1. bead_create writes the canonical bead bytes to BlobStore (CAS;
 //      idempotent — same bytes → same digest).
@@ -44,14 +33,9 @@
 //   4. TrustStore writes a peer_attestations row referencing the digest
 //      (singleton DO; ACID).
 //
-// Failure between steps is recoverable: the blob is content-addressed,
-// so step 1 is idempotent; a missing peer_attestations row is exactly
+// A step 4 that fails leaves its write in pending_attestations, and this
+// object's alarm lands it (amended 2026-12-24). A bead with neither row is
 // the §13.2 evidence the audit amendment was designed to detect.
-//
-// Until ADR-0003 phase 1 ships, peer_attestations writes are NOT yet
-// transactionally safe across the BeadStore/TrustStore boundary. Only
-// peer_lease_counters writes (which don't reference bead state) are
-// landed in this DO today; peer_attestations waits.
 
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "./types.ts";
@@ -71,24 +55,23 @@ import {
 } from "./storage/seen-nonces.ts";
 import {
   SCHEMA_PENDING_ATTESTATIONS,
-  claimRetryBatch as claimRetryBatchHelper,
-  commitPending as commitPendingHelper,
+  dueRetries,
+  earliestRetryAt,
   enqueuePending as enqueuePendingHelper,
+  landPending,
   listPendingForPeer as listPendingForPeerHelper,
-  recordFailedAttempt as recordFailedAttemptHelper,
-  type EnqueuePendingArgs,
+  recordFailedAttempt,
   type PendingAttestation,
 } from "./storage/pending-attestations.ts";
 import {
-  AttestationIntegrityError,
   SCHEMA_PEER_ATTESTATIONS,
   applyAttestation as applyAttestationHelper,
   attestationsForBead as attestationsForBeadHelper,
-  findAttestationByContent as findAttestationByContentHelper,
   lastAttestationForPeer as lastAttestationForPeerHelper,
   listAttestationsForPeer as listAttestationsForPeerHelper,
   type ApplyAttestationArgs,
   type ApplyAttestationResult,
+  type AttestationWrite,
   type PeerAttestation,
 } from "./storage/peer-attestations.ts";
 import {
@@ -130,17 +113,17 @@ ${SCHEMA_ACCEPTED_CA_BUNDLES}
 `;
 
 /**
- * Add a nullable TEXT column to a table an earlier version of this object
- * made without it. The table's columns are read from SQLite
- * (`PRAGMA table_info`), each time, since an earlier call may have added
- * one. A table the database does not hold yet has no columns to read, and
- * the schema makes it whole. `table` and `column` are names this file
- * writes, never a caller's value.
+ * Add a column to a table an earlier version of this object made without
+ * it: a nullable TEXT one, unless `definition` says otherwise. The table's
+ * columns are read from SQLite (`PRAGMA table_info`), each time, since an
+ * earlier call may have added one. A table the database does not hold yet
+ * has no columns to read, and the schema makes it whole. `table`, `column`
+ * and `definition` are text this file writes, never a caller's value.
  */
-function addColumnWhereMissing(sql: SqlStorage, table: string, column: string): void {
+function addColumnWhereMissing(sql: SqlStorage, table: string, column: string, definition = "TEXT"): void {
   const columns = sql.exec<{ name: string }>(`PRAGMA table_info(${table})`).toArray();
   if (columns.length === 0 || columns.some((each) => each.name === column)) return;
-  sql.exec(`ALTER TABLE ${table} ADD COLUMN ${column} TEXT`);
+  sql.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
 }
 
 /**
@@ -180,8 +163,9 @@ const REPLAY_SENTINEL: unique symbol = Symbol("replay-sentinel");
 
 // ── DO alarm cadence (cloister-0719da) ───────────────────────────────────
 //
-// Runs hourly and sweeps the nonce ledger (seen_nonces), the one table here
-// kept for a bound rather than for good.
+// Runs at least hourly, to sweep the nonce ledger (seen_nonces), the one
+// table here kept for a bound rather than for good, and sooner when a
+// pending attestation's retry is due first (`nextAlarmAt`).
 //
 // Hour cadence: frequent enough to keep tables tidy under normal load
 // (1000 nonces/min → 60k entries between sweeps, still trivial on SQLite);
@@ -190,6 +174,13 @@ const REPLAY_SENTINEL: unique symbol = Symbol("replay-sentinel");
 // How long a nonce is kept, and the bound it is held to, is said beside the
 // ledger (SEEN_NONCES_RETENTION_MS, src/storage/seen-nonces.ts).
 const ALARM_INTERVAL_MS = 60 * 60 * 1000;
+
+/**
+ * The pending attestations one run of the alarm lands. A run that leaves
+ * more of them due sets the alarm for at once, so a backlog is worked off a
+ * batch a run, each a bounded piece of work.
+ */
+export const PENDING_BATCH = 32;
 
 // ── TEST-ONLY — DO NOT USE IN PRODUCTION ─────────────────────────────────
 //
@@ -268,35 +259,42 @@ export class TrustStore extends DurableObject<Env> {
     super(ctx, env);
     this.db = ctx.storage.sql;
     this.initSchema();
-    // Bootstrap the periodic-sweep alarm — idempotent (no-op if an
-    // alarm is already scheduled), so re-instantiation after a DO
-    // eviction doesn't reschedule on top of an existing one.
-    // blockConcurrencyWhile defers all method calls until bootstrap
-    // resolves, so callers always see a scheduled alarm.
-    ctx.blockConcurrencyWhile(async () => {
-      await this.ensureAlarmScheduled();
-    });
+    // No method runs before the alarm is set (blockConcurrencyWhile): for
+    // the next sweep, or sooner for a pending attestation a start finds.
+    ctx.blockConcurrencyWhile(() => this.bringAlarmForward());
   }
 
   /**
-   * Idempotent — schedules the periodic-sweep alarm if (and only if)
-   * none is currently scheduled. Called once on construction; safe to
-   * call again from any entry-point that wants to re-arm after a
-   * manual `deleteAlarm()`.
+   * When the alarm next has work, seen from `nowMs`: a sweep of the nonce
+   * ledger one interval on, or the soonest retry of a pending attestation,
+   * whichever comes first. An overdue retry is a time in the past, and an
+   * alarm set for one runs at once.
    */
-  private async ensureAlarmScheduled(): Promise<void> {
-    const existing = await this.ctx.storage.getAlarm();
-    if (existing !== null) return;
-    await this.ctx.storage.setAlarm(Date.now() + ALARM_INTERVAL_MS);
+  private nextAlarmAt(nowMs: number): number {
+    return Math.min(nowMs + ALARM_INTERVAL_MS, earliestRetryAt(this.db) ?? Infinity);
   }
 
   /**
-   * Periodic-sweep handler. Runs hourly per `ALARM_INTERVAL_MS`: sweeps the
-   * nonce ledger and reschedules itself so the cadence continues. Per
-   * cloister-0719da.
+   * Set the alarm for when it next has work, unless it is set for sooner.
+   * A start and an enqueue call it, and neither moves the alarm later, so
+   * nothing a caller does holds off a sweep or a retry.
+   */
+  private async bringAlarmForward(): Promise<void> {
+    const wanted = this.nextAlarmAt(Date.now());
+    const set = await this.ctx.storage.getAlarm();
+    if (set === null || wanted < set) await this.ctx.storage.setAlarm(wanted);
+  }
+
+  /**
+   * The store's periodic work (ADR-0012, amended 2026-12-24): sweep the
+   * nonce ledger, land the pending attestations that are due, and set the
+   * alarm for when it next has work.
    *
-   * A failed sweep doesn't stop the reschedule — a transient SQL error
-   * shouldn't cost us the alarm cadence.
+   * A sweep that fails is logged and the run goes on: the next run sweeps
+   * again. A pending row that fails to land is counted on the row
+   * (`landDuePending`). A failure the run cannot record, of that count or
+   * of setting the alarm, ends it with the error, and the platform runs an
+   * alarm that failed again.
    */
   override async alarm(): Promise<void> {
     const now = Date.now();
@@ -310,23 +308,50 @@ export class TrustStore extends DurableObject<Env> {
         err: e,
       });
     }
+    const pending = this.landDuePending(now);
     logEvent("info", {
       target: "trust_store", op: "alarm",
       outcome: "trust_store_alarm_swept",
       seen_nonces_deleted: noncesDeleted,
+      pending_landed: pending.landed,
+      pending_already_landed: pending.already_landed,
+      pending_failed: pending.failed,
     });
-    // Reschedule. If this fails, the alarm cadence stops — that's a
-    // hard failure worth surfacing.
-    await this.ctx.storage.setAlarm(Date.now() + ALARM_INTERVAL_MS);
+    await this.ctx.storage.setAlarm(this.nextAlarmAt(now));
+  }
+
+  /**
+   * Land each pending attestation that is due at `nowMs`, up to a batch,
+   * each in a transaction of its own (`landPending`): the chain gains the
+   * row and the queue loses it, or neither. One that fails is logged and
+   * counted on its row, which sets its next retry, and the rest go on.
+   */
+  private landDuePending(nowMs: number): Record<"landed" | "already_landed" | "failed", number> {
+    const counts = { landed: 0, already_landed: 0, failed: 0 };
+    for (const row of dueRetries(this.db, nowMs, PENDING_BATCH)) {
+      try {
+        counts[this.ctx.storage.transactionSync(() => landPending(this.db, row, nowMs))]++;
+      } catch (error) {
+        logEvent("warn", {
+          target: "trust_store", op: "land_pending",
+          outcome: "attempt_failed",
+          peer_fp: row.peer_fp,
+          content_hash: row.content_hash,
+          err: error,
+        });
+        recordFailedAttempt(this.db, row.peer_fp, row.content_hash, nowMs);
+        counts.failed++;
+      }
+    }
+    return counts;
   }
 
   private initSchema(): void {
     // `CREATE TABLE IF NOT EXISTS` adds no column to a table an earlier
     // version made, so each column added since is added first, where the
     // table lacks it (`addColumnWhereMissing`): the schema's statements name
-    // the columns (the index over `bead_id`), so they run after. Every one
-    // is nullable, and NULL is what a row written before it means, never a
-    // gap to backfill:
+    // the columns (the index over `bead_id`), so they run after. NULL is
+    // what a row written before a column means, never a gap to backfill:
     //
     //   - bead_id (cloister-c8b907 sub-bead 1): the bead a row audits.
     //   - origins (ADR-0065 phase 1, cloister-16f81c): a row written before
@@ -339,6 +364,15 @@ export class TrustStore extends DurableObject<Env> {
     addColumnWhereMissing(this.db, "peer_attestations", "origins");
     addColumnWhereMissing(this.db, "peer_attestations", "request_hash");
     addColumnWhereMissing(this.db, "pending_attestations", "request_hash");
+    // A pending row holds the rest of its write (ADR-0012, amended
+    // 2026-12-24). A row in a table made before was bead_create's, the
+    // queue's one writer, whose content type this is: SQLite adds a column
+    // that takes no NULL only with a default, which it gives the rows there.
+    // Such a row kept no bead, no origins and no reference of its peer's.
+    addColumnWhereMissing(this.db, "pending_attestations", "content_type", "TEXT NOT NULL DEFAULT 'bead/v1'");
+    addColumnWhereMissing(this.db, "pending_attestations", "bead_id");
+    addColumnWhereMissing(this.db, "pending_attestations", "origins");
+    addColumnWhereMissing(this.db, "pending_attestations", "prev_peer_ref");
     this.db.exec(SCHEMA);
     retireReceiptTable(this.db);
   }
@@ -497,8 +531,9 @@ export class TrustStore extends DurableObject<Env> {
    * blockConcurrencyWhile so the read-then-write across the prev-ref
    * lookup holds the input gate.
    *
-   * Returns the new (seq, row) pair on success. Throws
-   * AttestationIntegrityError if prev_self_ref is wrong.
+   * Returns the new (seq, row) pair on success, and
+   * `prev_self_ref_mismatch`, with no row written, when prev_self_ref is
+   * not the chain's head.
    */
   async applyAttestation(args: ApplyAttestationArgs): Promise<ApplyAttestationResult> {
     // TEST-ONLY fault-injection seam (cloister-fff647). The check is
@@ -618,111 +653,26 @@ export class TrustStore extends DurableObject<Env> {
     return held.includes(true);
   }
 
-  /** Lookup attestation by (peer, content_hash) — used for retry idempotency. */
-  findAttestationByContent(peerFp: string, contentHash: string): PeerAttestation | null {
-    return findAttestationByContentHelper(this.db, peerFp, contentHash);
-  }
-
-  // ── pending_attestations RPC (cloister-c6d378 retry queue) ──────────────
+  // ── pending_attestations (ADR-0012, amended 2026-12-24) ─────────────────
+  //
+  // The queue has three entries: this enqueue, the listing the disclosure
+  // page reads, and the alarm, which lands the rows (`landDuePending`).
 
   /**
-   * Enqueue a pending attestation after a TrustStore write fails or is
-   * deferred. Idempotent on (peer_fp, content_hash). Returns whether a
-   * new row was actually inserted (false = already pending).
+   * Keep an attestation write that failed, for the alarm to land, and bring
+   * the alarm forward to its first retry. Idempotent on (peer,
+   * content_hash): `enqueued` is false for a write already pending, whose
+   * row is left as it is.
    */
-  enqueuePendingAttestation(args: EnqueuePendingArgs): { enqueued: boolean } {
-    return enqueuePendingHelper(this.db, args);
-  }
-
-  /** Mark a pending row as committed (deleted) after successful retry. */
-  commitPendingAttestation(peerFp: string, contentHash: string): { deleted: boolean } {
-    return commitPendingHelper(this.db, peerFp, contentHash);
-  }
-
-  /** Increment retry attempts + push next_retry_at on failed retry. */
-  recordPendingFailedAttempt(
-    peerFp: string,
-    contentHash: string,
-    nowMs: number,
-  ): { newAttempts: number; nextRetryAt: number | null } {
-    return recordFailedAttemptHelper(this.db, peerFp, contentHash, nowMs);
+  async enqueuePendingAttestation(write: AttestationWrite): Promise<{ enqueued: boolean }> {
+    const result = enqueuePendingHelper(this.db, write);
+    await this.bringAlarmForward();
+    return result;
   }
 
   /** List all pending rows for a peer (disclosure endpoint feed). */
   listPendingForPeer(peerFp: string): PendingAttestation[] {
     return listPendingForPeerHelper(this.db, peerFp);
-  }
-
-  /**
-   * Drain due retry rows from `pending_attestations`. Sequenced as
-   * (claim → applyAttestation → commit) per row, with `recordFailedAttempt`
-   * on integrity-mismatch or thrown error. Returns counts for the caller.
-   *
-   * This is the same orchestration an alarm-driven retry pump would do.
-   * The alarm wiring is filed as a follow-up bead (see
-   * `src/storage/pending-attestations.ts` header); this method exposes
-   * the drain path explicitly so callers (the cross-DO recovery test
-   * cloister-fff647 today; an alarm handler tomorrow) don't have to
-   * reach into the helpers.
-   *
-   * `contentType` and `prevSelfRef`/`prevPeerRef` aren't stored on the
-   * pending row — the caller supplies them per-claim by looking up the
-   * current chain head + bead's content type. Genesis attestations use
-   * `prevSelfRef: null`. The retry path computes the prev-ref by reading
-   * the current chain head, so the drain is correct against concurrent
-   * direct writes.
-   */
-  async drainPendingRetries(args: {
-    nowMs:        number;
-    contentType:  string;
-    limit?:       number;
-  }): Promise<{ claimed: number; committed: number; failed: number }> {
-    const batch = claimRetryBatchHelper(this.db, args.nowMs, args.limit ?? 32);
-    let committed = 0;
-    let failed = 0;
-    for (const row of batch) {
-      try {
-        // Recompute prev_self_ref from the current chain head — handles
-        // the case where direct writes raced in while the row was pending.
-        const head = lastAttestationForPeerHelper(this.db, row.peer_fp);
-        const prevSelfRef = head?.content_hash ?? null;
-        const result = await this.ctx.blockConcurrencyWhile(async () =>
-          applyAttestationHelper(this.db, {
-            peerFingerprint: row.peer_fp,
-            contentHash:     row.content_hash,
-            contentType:     args.contentType,
-            scope:           row.scope,
-            cert:            row.cert,
-            sig:             row.sig,
-            // The request the pending row named: the row a retry writes
-            // names the one its write would have (ADR-0007, amended
-            // 2026-12-24).
-            requestHash:     row.request_hash,
-            prevSelfRef,
-            prevPeerRef:     null,
-            nowMs:           args.nowMs,
-          }),
-        );
-        if (result.ok) {
-          commitPendingHelper(this.db, row.peer_fp, row.content_hash);
-          committed++;
-        } else {
-          recordFailedAttemptHelper(this.db, row.peer_fp, row.content_hash, args.nowMs);
-          failed++;
-        }
-      } catch (error) {
-        logEvent("warn", {
-          target: "trust_store", op: "drain_pending_retries",
-          outcome: "apply_threw",
-          peer_fp: row.peer_fp,
-          content_hash: row.content_hash,
-          err: error,
-        });
-        recordFailedAttemptHelper(this.db, row.peer_fp, row.content_hash, args.nowMs);
-        failed++;
-      }
-    }
-    return { claimed: batch.length, committed, failed };
   }
 
   // ── OCI registry tag index (cloister-cabd57) ────────────────────────────
@@ -881,5 +831,4 @@ export class TrustStore extends DurableObject<Env> {
   }
 }
 
-export { AttestationIntegrityError };
 export type { ActorCaBundleEntry };

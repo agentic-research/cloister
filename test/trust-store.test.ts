@@ -2,9 +2,11 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import leaseCounterVectors from "../interlace-spec/0.1.0/test-vectors/lease-counter.json";
-import type { ApplyAttestationArgs } from "../src/storage/peer-attestations.ts";
+import type { ApplyAttestationArgs, AttestationWrite } from "../src/storage/peer-attestations.ts";
+import { RETRY_BACKOFF_MS } from "../src/storage/pending-attestations.ts";
 import { ZERO_HASH, nextChainHash } from "../src/storage/peer-lease-counters.ts";
 import { asDigest } from "../src/storage/types.ts";
+import { holdPending, runAlarmAfter } from "./helpers/trust-store.ts";
 
 // TrustStore RPC integration — exercises the methods exposed on the DO
 // (vs. the pure helpers tested per-module). Uses unique idFromName per
@@ -37,6 +39,12 @@ const baseApply = (over: Partial<ApplyAttestationArgs> = {}): ApplyAttestationAr
   nowMs:           1_000,
   ...over,
 });
+
+/** A write as its caller enqueues it: `baseApply` with no link to the chain's head. */
+const baseWrite = (over: Partial<AttestationWrite> = {}): AttestationWrite => {
+  const { prevSelfRef: _link, ...write } = baseApply();
+  return { ...write, ...over };
+};
 
 // ── applyAttestation RPC ─────────────────────────────────────────────────
 
@@ -122,69 +130,45 @@ describe("TrustStore.listAttestationsForPeer (RPC)", () => {
   });
 });
 
-// ── pending_attestations RPC + retry round-trip ──────────────────────────
+// ── pending_attestations: a write that failed, and the alarm that lands it ─
 
-describe("TrustStore.enqueuePending + commit (RPC)", () => {
-  it("enqueue → list returns the pending row", async () => {
+describe("TrustStore.enqueuePendingAttestation (RPC)", () => {
+  it("a failed write lands when the alarm runs: enqueue → alarm → the row its write would have made", async () => {
     const stub = freshStub();
-    const r = await stub.enqueuePendingAttestation({
-      peerFp: PEER, contentHash: HASH_A, scope: SCOPE,
-      cert: CERT, sig: SIG, requestHash: null, nowMs: 1_000,
-    });
-    expect(r.enqueued).toBe(true);
-    const list = await stub.listPendingForPeer(PEER);
-    expect(list.length).toBe(1);
-    expect(list[0]!.content_hash).toBe(HASH_A);
-  });
+    const request = asDigest("1".repeat(64));
+    const failedAt = Date.now();
 
-  it("commit removes the pending row", async () => {
-    const stub = freshStub();
-    await stub.enqueuePendingAttestation({
-      peerFp: PEER, contentHash: HASH_A, scope: SCOPE,
-      cert: CERT, sig: SIG, requestHash: null, nowMs: 1_000,
-    });
-    const c = await stub.commitPendingAttestation(PEER, HASH_A);
-    expect(c.deleted).toBe(true);
-    const list = await stub.listPendingForPeer(PEER);
-    expect(list).toEqual([]);
-  });
+    // 1. The state writes happened and their attestation writes failed, so
+    //    their caller enqueues each write.
+    expect(await stub.enqueuePendingAttestation(baseWrite({
+      requestHash: request, beadId: "bead-1", nowMs: failedAt,
+    }))).toEqual({ enqueued: true });
+    expect(await stub.enqueuePendingAttestation(baseWrite({
+      contentHash: HASH_B, nowMs: failedAt + 1,
+    }))).toEqual({ enqueued: true });
+    // A second enqueue of a write is no second row.
+    expect(await stub.enqueuePendingAttestation(baseWrite({ nowMs: failedAt + 2 }))).toEqual({ enqueued: false });
 
-  it("recordFailedAttempt increments attempts + pushes next_retry_at", async () => {
-    const stub = freshStub();
-    await stub.enqueuePendingAttestation({
-      peerFp: PEER, contentHash: HASH_A, scope: SCOPE,
-      cert: CERT, sig: SIG, requestHash: null, nowMs: 1_000,
-    });
-    const r = await stub.recordPendingFailedAttempt(PEER, HASH_A, 60_000);
-    expect(r.newAttempts).toBe(1);
-    expect(r.nextRetryAt).not.toBeNull();
-  });
+    // 2. PENDING: the peer's listing shows the rows, and its chain has none.
+    expect((await stub.listPendingForPeer(PEER)).map((row) => [row.content_hash, row.attempts, row.next_retry_at])).toEqual([
+      [HASH_A, 0, failedAt + RETRY_BACKOFF_MS[0]!],
+      [HASH_B, 0, failedAt + 1 + RETRY_BACKOFF_MS[0]!],
+    ]);
+    expect(await stub.listAttestationsForPeer(PEER)).toEqual([]);
 
-  it("complete bdcbe7 lifecycle: failed write → enqueue → retry success → commit", async () => {
-    const stub = freshStub();
+    // 3. The alarm runs once the retries are due.
+    expect(await runAlarmAfter(stub, RETRY_BACKOFF_MS[0]! + 1_000)).toBe(true);
 
-    // 1. State write happens; attestation write fails (simulated by skipping
-    //    the applyAttestation call). Caller enqueues to pending.
-    await stub.enqueuePendingAttestation({
-      peerFp: PEER, contentHash: HASH_A, scope: SCOPE,
-      cert: CERT, sig: SIG, requestHash: null, nowMs: 1_000,
-    });
-
-    // 2. Disclosure endpoint shows PENDING state for this hash.
-    const pending = await stub.listPendingForPeer(PEER);
-    expect(pending.length).toBe(1);
-    const found = await stub.findAttestationByContent(PEER, HASH_A);
-    expect(found).toBeNull();
-
-    // 3. Retry pump succeeds: append the attestation row, then commit
-    //    pending.
-    await stub.applyAttestation(baseApply({ contentHash: HASH_A, prevSelfRef: null }));
-    await stub.commitPendingAttestation(PEER, HASH_A);
-
-    // 4. State transitioned PENDING → COMPLETE: pending list empty,
-    //    attestation row present.
+    // 4. COMPLETE: no pending row, and each write's row in the chain, with
+    //    its request, its bead, its certificate and its signature.
     expect(await stub.listPendingForPeer(PEER)).toEqual([]);
-    expect((await stub.findAttestationByContent(PEER, HASH_A))?.seq).toBe(1);
+    const rows = await stub.listAttestationsForPeer(PEER);
+    expect(rows.map((row) => [row.seq, row.content_hash, row.prev_self_ref, row.request_hash, row.bead_id, row.scope])).toEqual([
+      [1, HASH_A, null, request, "bead-1", SCOPE],
+      [2, HASH_B, HASH_A, null, null, SCOPE],
+    ]);
+    expect(rows.map((row) => Array.from(new Uint8Array(row.sig)))).toEqual([Array.from(SIG), Array.from(SIG)]);
+    expect(rows.map((row) => Array.from(new Uint8Array(row.cert)))).toEqual([Array.from(CERT), Array.from(CERT)]);
   });
 });
 
@@ -374,15 +358,7 @@ describe("TrustStore.peerHasChain (RPC)", () => {
   it("returns true once a peer has only a pending row (no attestations)", async () => {
     const stub = freshStub();
     expect(await stub.peerHasChain(PEER)).toBe(false);
-    await stub.enqueuePendingAttestation({
-      peerFp:      PEER,
-      contentHash: HASH_A,
-      scope:       "test",
-      cert:        new Uint8Array([1]),
-      sig:         new Uint8Array([2]),
-      requestHash: null,
-      nowMs:       1_700_000_000_000,
-    });
+    await holdPending(stub, baseWrite({ nowMs: 1_700_000_000_000 }));
     expect(await stub.peerHasChain(PEER)).toBe(true);
   });
 
@@ -436,12 +412,7 @@ describe("TrustStore.peerHasChain (RPC)", () => {
     ] as const) {
       const stub = freshStub();
       if (attested) await stub.applyAttestation(baseApply());
-      if (pending) {
-        await stub.enqueuePendingAttestation({
-          peerFp: PEER, contentHash: HASH_B, scope: SCOPE,
-          cert: CERT, sig: SIG, requestHash: null, nowMs: 1_000,
-        });
-      }
+      if (pending) await holdPending(stub, baseWrite({ contentHash: HASH_B }));
       if (counted) {
         await stub.verifyLeaseAndAdvanceChain({
           peerFp: PEER, certFp: "f".repeat(64), nonce: "AAAAAAAAAAAAAAAAAAAAAA",
@@ -451,35 +422,6 @@ describe("TrustStore.peerHasChain (RPC)", () => {
       expect(await stub.peerHasChain(PEER), JSON.stringify({ attested, pending, counted }))
         .toBe(attested || pending || counted);
     }
-  });
-});
-
-// ── drainPendingRetries: the row a retry writes ───────────────────────────
-
-describe("TrustStore.drainPendingRetries (RPC)", () => {
-  it("writes the row a pending attestation's write would have written: its request, its certificate and its signature", async () => {
-    const stub = freshStub();
-    const request = asDigest("1".repeat(64));
-    await stub.enqueuePendingAttestation({
-      peerFp: PEER, contentHash: HASH_A, scope: SCOPE,
-      cert: CERT, sig: SIG, requestHash: request, nowMs: 1_000,
-    });
-    await stub.enqueuePendingAttestation({
-      peerFp: PEER, contentHash: HASH_B, scope: SCOPE,
-      cert: CERT, sig: SIG, requestHash: null, nowMs: 2_000,
-    });
-
-    const drained = await stub.drainPendingRetries({ nowMs: 3_600_000, contentType: "bead/v1" });
-
-    expect([drained.claimed, drained.committed]).toEqual([2, 2]);
-    const rows = await stub.listAttestationsForPeer(PEER);
-    expect(rows.map((row) => [row.seq, row.content_hash, row.request_hash, row.scope])).toEqual([
-      [1, HASH_A, request, SCOPE],
-      [2, HASH_B, null, SCOPE],
-    ]);
-    expect(rows.map((row) => Array.from(new Uint8Array(row.sig)))).toEqual([Array.from(SIG), Array.from(SIG)]);
-    expect(rows.map((row) => Array.from(new Uint8Array(row.cert)))).toEqual([Array.from(CERT), Array.from(CERT)]);
-    expect(await stub.listPendingForPeer(PEER)).toEqual([]);
   });
 });
 

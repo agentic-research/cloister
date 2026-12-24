@@ -256,6 +256,73 @@ this ADR):
   TrustStore. **Now blocked on ADR-0003 phase 1 hardening.**
 - **`cloister-bdef0c` (disclosure endpoint)** — Reads from TrustStore.
 
+## Amendment 2026-12-24 — the trust store's alarm lands a pending attestation (cloister-ca2582)
+
+**Context.** The handoff above is recoverable because its last step can be
+made again. A write to `peer_attestations` that fails leaves a row in
+`pending_attestations`, and interlace-spec 0.1.0 §4.3 has the actor retry it:
+PENDING is a state a write passes through. The threat model (§8) asks who
+retries, on what budget, where the pending state lives and what the retry
+writes. A pending row held the certificate, the signature, the scope and the
+two digests of its write. This amendment says what a pending row holds and
+what lands it.
+
+**Decision.**
+
+- A pending row holds every argument of the write it stands for but one:
+  `AttestationWrite` is `ApplyAttestationArgs` without `prevSelfRef`. It
+  keeps the content type, the bead (`bead_id`), the origins and the peer's
+  reference with the rest, and the orchestrator enqueues the object it wrote
+  from, so the two cannot differ. The argument left out is the link to the
+  chain's head, which depends on the order rows land in: a retry reads the
+  head in the step that writes its row.
+- The trust store's alarm is the queue's one pump. Each run sweeps the nonce
+  ledger ([ADR-0007](0007-interlace-substrate.md), amended 2026-12-23, "a
+  receipt is kept by the peer it is sent to") and lands the pending rows
+  that are due, a bounded batch a run. It then sets itself for a sweep
+  interval on, or for the earliest retry still to come, whichever is sooner,
+  so a batch that leaves rows due runs again at once. An enqueue brings the
+  alarm forward to its row's first retry, and so does a start that finds a
+  retry sooner than the alarm. Only a run of the alarm moves it later.
+- A row lands in one transaction. The store looks for the attestation the
+  write would have made, by its peer, its content and its signature, which
+  one request alone carries; where there is none it reads the peer's head,
+  appends the row to it and deletes the pending row. Where there is one, the
+  write had landed and its answer never reached its caller: the pending row
+  is deleted and nothing more is written, so one request makes one row.
+- A retry that fails leaves its pending row, counts an attempt and sets the
+  next by the backoff schedule (30 s, 1 m, 2 m, 5 m, 10 m). After the fifth
+  the row stays, and the disclosure page shows it as exhausted. A failure
+  the store cannot record ends the run with an error, and the platform runs
+  the alarm again, as it does any alarm that fails.
+- The store's queue has three entries: the enqueue, the listing the
+  disclosure page reads, and the alarm. Committing a row and counting a
+  failure are steps of the alarm's run, so the store has no method for
+  either, nor one that drains the queue on request.
+- A table made before this amendment gains the columns when the store
+  starts. A row there was `bead_create`'s, the queue's one writer, so its
+  content type is `bead/v1`: SQLite adds a column that takes no NULL only
+  with a default, and gives it to the rows already there. Such a row kept no
+  bead and no origins, and the row its retry writes names neither.
+
+**Consequences.**
+
+- A write that fails at its last step is in the peer's chain after its first
+  retry, 30 s on, with the bead, the origins and the request its first
+  attempt named.
+- The row a retry writes is dated when it lands, and follows the rows that
+  landed while it waited: the chain orders rows as the store wrote them, not
+  as their requests arrived.
+- Nothing redrives a row whose five attempts failed (threat model §11 row
+  H.6, open).
+
+Tests: `test/storage/trust-store-alarm.test.ts`,
+`test/storage/pending-attestations.test.ts`,
+`test/storage/peer-attestations.test.ts`, `test/trust-store.test.ts`,
+`test/routes/bead-create-orchestrator.test.ts`,
+`test/security/cross-do-recovery.test.ts`,
+`test/storage/trust-store-added-columns.test.ts`.
+
 ## See also
 
 - [ADR-0003](0003-content-addressed-bead-store.md) — content-addressed
