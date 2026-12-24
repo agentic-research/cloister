@@ -242,9 +242,10 @@ faster.
 
 Per [cluster.toml](cluster.toml), spawns cloister-router **plus**
 sibling bundles (notme-identity, mache, rosary) as native processes
-with UDS sockets in `/tmp/cloister-dev/run/`. Missing binaries are
-skipped with hints — you can dev cloister-router alone if mache/rosary
-aren't built. See
+with UDS sockets in `/tmp/cloister-dev/run/`. cloister-router and
+notme-identity run under the wrangler each one's checkout installs, and mache
+and rosary are binaries on your `PATH`. One that is missing is skipped with a
+hint — you can dev cloister-router alone if mache/rosary aren't built. See
 [docs/deployment/cluster-in-a-pod.md](docs/deployment/cluster-in-a-pod.md).
 
 ```sh

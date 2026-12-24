@@ -23,7 +23,7 @@ auto-detects, you don't pick.
 
 ## Three deployment targets
 
-### Mac dev — native binaries, no containers
+### Mac dev — native processes, no containers
 
 ```sh
 task cluster:dev   # spawns each bundle as a native process
@@ -51,17 +51,23 @@ at least 1 when a process had to be killed or left what it started running;
 and otherwise by the signal that stopped it, so a run stopped with every
 bundle up ends as Ctrl-C ended it.
 
-**Missing binaries are surfaced, not fatal.** If `mache` isn't on
-PATH or `../notme/worker/wrangler.toml` doesn't exist, that bundle is
-skipped with a clear hint; the rest of the cluster still boots. This
-lets you dev cloister-router without first building all sibling repos.
+**What runs a bundle.** The gateway's Worker and notme's each run under
+`wrangler dev`, by the wrangler installed for that Worker's directory (this
+checkout, and `../notme/worker`), whatever wrangler is on `PATH`. Every other
+bundle is its native binary, found on `PATH`.
+
+**A missing program is surfaced, not fatal.** If `mache` isn't on `PATH`, or
+`../notme/worker` holds no wrangler config or has no wrangler installed, that
+bundle is skipped, and the plan says what to install or set; the rest of the
+cluster still boots. This lets you dev cloister-router without first building
+all sibling repos.
 
 Useful env vars:
 
 | Var | Effect |
 |---|---|
 | `CLUSTER_DEV_DRY_RUN=1` | Print the launch plan, don't spawn |
-| `CLUSTER_DEV_BIN_<NAME>=/path` | Override the binary lookup for bundle NAME (upper-cased, hyphens → underscores) |
+| `CLUSTER_DEV_BIN_<NAME>=/path` | Run this program for bundle NAME (upper-cased, hyphens → underscores), in place of the one found for it |
 | `CLUSTER_DEV_DIR_NOTME_IDENTITY=/path` | Override the notme worker dir (default `../notme/worker`); its wrangler is named the config the dir holds, and a dir with none is skipped |
 | `CLUSTER_DEV_INTERLACE_ROOT_PUBKEY=<base64>` | Pass `--var INTERLACE_ROOT_PUBKEY:<base64>` to the router's Wrangler dev process |
 | `CLUSTER_DEV_INTERLACE_MASTER_PUBKEY=<base64>` | Pass `--var <name>:<base64>` to the router's Wrangler dev process, under the name `[gateway.actor].pubkeyBinding` gives the actor's public key |

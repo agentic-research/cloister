@@ -11,6 +11,9 @@
 // `cloister cluster generate` does, and the plan names each such row of the
 // gateway's host with the variable compose reads it from, and holds no value.
 //
+// What runs a bundle: the gateway's Worker and notme's by the wrangler
+// installed for each one's directory, and any other bundle by its binary.
+//
 // What a process writes is relayed a line at a time, headed by its bundle's
 // name: a line once it is whole, and one longer than 48 KiB in parts, each
 // cut where a character ends.
@@ -25,14 +28,16 @@
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { devNull, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { emitCompose } from "../../cli/lib/cluster/emit-compose.mjs";
 import { GATEWAY_ARGS, GATEWAY_WORKER } from "../../cli/lib/cluster/gateway-host.mjs";
+import { runsGateway } from "../../cli/lib/cluster/hosts.mjs";
 import { parseTomlToCluster, renderClusterTs } from "../../cli/lib/cluster/toml-to-cluster.mjs";
+import { wranglerBin } from "../../cli/lib/dev/wrangler-bin.mjs";
 import { STOP_SIGNALS } from "../../cli/lib/stop-signals.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -448,10 +453,11 @@ test("the run stops at a secret row compose refuses, with the refusal `cloister 
   }
 });
 
-test("a dry run plans every external bundle of this repository's cluster, and its plan holds no row without a value", async (t) => {
+test("a dry run plans every external bundle of this repository's cluster, the gateway's host on this checkout's wrangler, and its plan holds no row without a value", async (t) => {
   const cluster = await parseTomlToCluster(readFileSync(join(ROOT, "cluster.toml"), "utf8"));
   const external = cluster.bundles.filter((b) => "external" in b.kind).map((b) => b.name);
   assert.ok(external.length > 1, "the cluster declares one external bundle or none, so the plan was not read");
+  const gateway = cluster.bundles.find(runsGateway).name;
   // A directory that holds what the launcher looks for where notme's Worker is.
   const dir = mkdtempSync(join(tmpdir(), "cluster-dev-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -466,7 +472,8 @@ test("a dry run plans every external bundle of this repository's cluster, and it
       CLUSTER_DEV_RUN_DIR: join(dir, "run"),
       CLUSTER_DEV_DO_DIR: join(dir, "do"),
       CLUSTER_DEV_DIR_NOTME_IDENTITY: dir,
-      ...Object.fromEntries(external.map((name) => [binVariable(name), join(dir, "stand-in")])),
+      // No program is named for the gateway's host.
+      ...Object.fromEntries(external.filter((name) => name !== gateway).map((name) => [binVariable(name), join(dir, "stand-in")])),
     },
     encoding: "utf8",
     timeout: 120_000,
@@ -475,6 +482,10 @@ test("a dry run plans every external bundle of this repository's cluster, and it
   const planned = r.stdout.split("\n").filter((line) => line.startsWith("  ✓ ")).map((line) => line.slice(4).split(" ")[0]);
   assert.deepEqual(planned, external);
   assert.equal(r.stdout.includes("undefined"), false, r.stdout);
+  const installed = wranglerBin(ROOT);
+  assert.ok(installed, "this checkout has no wrangler installed: run pnpm install");
+  const host = r.stdout.split("\n").find((line) => line.startsWith(`  ✓ ${gateway} `));
+  assert.ok(host?.includes(` ${process.execPath} ${installed.bin} dev --config ${join(ROOT, "wrangler.toml")} --local `), r.stdout);
   // notme's wrangler is named the config its directory holds.
   const notme = r.stdout.split("\n").find((line) => line.startsWith("  ✓ notme-identity "));
   assert.ok(notme?.includes(` dev --config ${join(dir, "wrangler.toml")} --local `), r.stdout);
@@ -512,6 +523,102 @@ test("a dry run skips notme's Worker when its directory holds no wrangler config
   ), r.stdout);
   const planned = lines.filter((line) => line.startsWith("  ✓ ")).map((line) => line.slice(4).split(" ")[0]);
   assert.deepEqual(planned, external.filter((name) => name !== "notme-identity"));
+});
+
+// ── What runs a bundle ────────────────────────────────────────────────────
+
+/**
+ * A wrangler installed for `dir`, as a package manager lays a package out: a
+ * script that runs `before`, then prints which wrangler it is, the Node that
+ * runs it, where it runs and its arguments. Returns the script.
+ */
+function installWrangler(dir, before = "") {
+  const at = join(dir, "node_modules", "wrangler");
+  const script = join(at, "bin", "wrangler.js");
+  mkdirSync(dirname(script), { recursive: true });
+  writeFileSync(join(at, "package.json"), JSON.stringify({ name: "wrangler", version: "0.0.0-fixture", type: "module", bin: { wrangler: "./bin/wrangler.js" } }));
+  writeFileSync(script, `import { existsSync, writeFileSync } from "node:fs";
+${before}
+console.log(JSON.stringify({ wrangler: ${JSON.stringify(script)}, node: process.execPath, cwd: process.cwd(), args: process.argv.slice(2) }));
+`);
+  return script;
+}
+
+/** The plan's line for each bundle, from a run that exits 0. */
+function planOf(r) {
+  assert.equal(r.status, 0, r.stderr);
+  return r.stdout.split("\n").filter((line) => /^ {2}[✓✗] /.test(line)).map((line) => line.trimEnd());
+}
+
+test("a Worker is run by the wrangler installed for its directory, with the Node that runs the launcher, whatever wrangler PATH holds (ADR-0042)", async (t) => {
+  const { dir } = await checkout(t, clusterToml({ others: ["notme-identity"] }));
+  const notmeDir = join(dir, "notme", "worker");
+  mkdirSync(notmeDir, { recursive: true });
+  writeFileSync(join(notmeDir, "wrangler.toml"), "");
+  // The gateway's host is hypervisor-tier, so its end stops the run. It ends
+  // once notme's wrangler has ended, for thirty seconds at most.
+  const over = JSON.stringify(join(dir, "notme-is-over"));
+  const front = installWrangler(dir, `for (let i = 0; i < 600 && !existsSync(${over}); i++) await new Promise((next) => setTimeout(next, 50));`);
+  const notme = installWrangler(notmeDir, `process.on("exit", () => writeFileSync(${over}, ""));`);
+  // The one wrangler on PATH is neither, and nothing there is a Node.
+  const onPath = join(dir, "on-path");
+  mkdirSync(onPath);
+  program(onPath, "wrangler", ['echo "the wrangler on PATH"', "exit 9"]);
+  const r = launch(dir, { PATH: onPath, CLUSTER_DEV_DIR_NOTME_IDENTITY: notmeDir });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(printedBy(r.stdout, "front").map((line) => JSON.parse(line)), [{
+    wrangler: front,
+    node: process.execPath,
+    cwd: realpathSync(dir),
+    args: ["dev", "--config", join(dir, "wrangler.toml"), "--local", "--port", "8787", "--inspector-port", "9229", "--env-file", join(dir, ".env.local")],
+  }]);
+  assert.deepEqual(printedBy(r.stdout, "notme-identity").map((line) => JSON.parse(line)), [{
+    wrangler: notme,
+    node: process.execPath,
+    cwd: realpathSync(notmeDir),
+    args: ["dev", "--config", join(notmeDir, "wrangler.toml"), "--local", "--port", "8788", "--inspector-port", "9230"],
+  }]);
+});
+
+test("a Worker whose directory has no wrangler installed is skipped, and so is one whose wrangler names no command: the plan says what to install, and which variable names another program", async (t) => {
+  const { dir, standIn } = await checkout(t, clusterToml({ others: ["notme-identity"] }));
+  const notmeDir = join(dir, "notme-worker");
+  const manifest = join(notmeDir, "node_modules", "wrangler", "package.json");
+  mkdirSync(dirname(manifest), { recursive: true });
+  writeFileSync(join(notmeDir, "wrangler.toml"), "");
+  writeFileSync(manifest, JSON.stringify({ name: "wrangler", version: "0.0.0-fixture" }));
+  // A wrangler on PATH is installed for neither.
+  const onPath = join(dir, "on-path");
+  mkdirSync(onPath);
+  program(onPath, "wrangler", exits(9));
+  const shell = { CLUSTER_DEV_DRY_RUN: "1", PATH: onPath, CLUSTER_DEV_DIR_NOTME_IDENTITY: notmeDir, [binVariable("tool")]: standIn };
+  // A variable set empty names no program.
+  assert.deepEqual(planOf(launch(dir, { ...shell, [binVariable("front")]: "" })), [
+    `  ✗ front              skipped: no wrangler is installed in ${dir} (install its dependencies there, or set CLUSTER_DEV_BIN_FRONT to override)`,
+    `  ✓ tool               ${standIn} --flag`,
+    `  ✗ notme-identity     skipped: the wrangler in ${notmeDir} could not be read (${manifest} names no wrangler command: its "bin" has no "wrangler")`,
+  ]);
+  // A program the operator names runs in place of either, on the same arguments.
+  assert.deepEqual(planOf(launch(dir, { ...shell, [binVariable("front")]: standIn, [binVariable("notme-identity")]: standIn })), [
+    `  ✓ front              ${standIn} dev --config ${join(dir, "wrangler.toml")} --local --port 8787 --inspector-port 9229 --env-file ${join(dir, ".env.local")}`,
+    `  ✓ tool               ${standIn} --flag`,
+    `  ✓ notme-identity     ${standIn} dev --config ${join(notmeDir, "wrangler.toml")} --local --port 8788 --inspector-port 9230`,
+  ]);
+});
+
+test("any other bundle is run by its binary on PATH, rosary's being rsry, and one PATH holds none for is skipped: the plan names the binary, and the variable that names another program", async (t) => {
+  const { dir, standIn } = await checkout(t, clusterToml({ others: ["rosary", "absent"] }));
+  const onPath = join(dir, "on-path");
+  mkdirSync(onPath);
+  const tool = program(onPath, "tool", exits(0));
+  const rsry = program(onPath, "rsry", exits(0));
+  program(onPath, "rosary", exits(9));
+  const r = launch(dir, { CLUSTER_DEV_DRY_RUN: "1", PATH: onPath, [binVariable("front")]: standIn });
+  assert.deepEqual(planOf(r).slice(1), [
+    `  ✓ tool               ${tool} --flag`,
+    `  ✓ rosary             ${rsry}`,
+    '  ✗ absent             skipped: binary "absent" not found on PATH (set CLUSTER_DEV_BIN_ABSENT to override, or install it)',
+  ]);
 });
 
 // ── What a process writes ─────────────────────────────────────────────────
