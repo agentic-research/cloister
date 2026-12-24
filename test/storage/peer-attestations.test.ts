@@ -8,8 +8,10 @@ import {
   findAttestationByContent,
   lastAttestationForPeer,
   listAttestationsForPeer,
+  type ApplyAttestationArgs,
   type ApplyAttestationResult,
 } from "../../src/storage/peer-attestations.ts";
+import { asDigest } from "../../src/storage/types.ts";
 
 /** An attestation the store applied; the test fails, with the refusal, when the store refused it. */
 function applied(r: ApplyAttestationResult): Extract<ApplyAttestationResult, { ok: true }> {
@@ -33,7 +35,7 @@ const SCOPE  = "tool:bead_create:/r/foo";
 const CERT   = new Uint8Array([0xCA, 0xFE]);
 const SIG    = new Uint8Array([0xBA, 0xBE]);
 
-function applyArgs(over: Record<string, unknown> = {}) {
+function applyArgs(over: Partial<ApplyAttestationArgs> = {}): ApplyAttestationArgs {
   return {
     peerFingerprint: PEER,
     contentHash:     HASH_A,
@@ -41,11 +43,12 @@ function applyArgs(over: Record<string, unknown> = {}) {
     scope:           SCOPE,
     cert:            CERT,
     sig:             SIG,
+    requestHash:     null,
     prevSelfRef:     null,
     prevPeerRef:     null,
     nowMs:           1_000,
     ...over,
-  } as Parameters<typeof applyAttestation>[1];
+  };
 }
 
 // ── lastAttestationForPeer ───────────────────────────────────────────────
@@ -428,6 +431,60 @@ describe("bead_id column (cloister-c8b907)", () => {
       expect(found.length).toBe(1);
       expect(found[0]!.content_hash).toBe(HASH_A);
       // The §13.4 invariant: bead → attestation → content_hash. Recovered.
+    });
+  });
+});
+
+// ── request_hash: the request a row's signature covers ────────────────────
+
+describe("request_hash column (ADR-0007, amended 2026-12-24)", () => {
+  const REQUEST_A = asDigest("1".repeat(64));
+  const REQUEST_B = asDigest("2".repeat(64));
+
+  it("a row names the request its signature covers, in the write's result and in every read", async () => {
+    const stub = freshStub();
+    await runInDurableObject(stub, async (_, state) => {
+      const sql = state.storage.sql;
+      const first = applied(applyAttestation(sql, applyArgs({
+        contentHash: HASH_A, requestHash: REQUEST_A, beadId: "bead-a", nowMs: 1_000,
+      })));
+      const second = applied(applyAttestation(sql, applyArgs({
+        contentHash: HASH_B, requestHash: REQUEST_B, beadId: "bead-b", prevSelfRef: HASH_A, nowMs: 2_000,
+      })));
+
+      expect([first.row.request_hash, second.row.request_hash]).toEqual([REQUEST_A, REQUEST_B]);
+      expect(lastAttestationForPeer(sql, PEER)?.request_hash).toBe(REQUEST_B);
+      expect(listAttestationsForPeer(sql, PEER).map((row) => row.request_hash)).toEqual([REQUEST_A, REQUEST_B]);
+      expect(findAttestationByContent(sql, PEER, HASH_A)?.request_hash).toBe(REQUEST_A);
+      expect(attestationsForBead(sql, "bead-b").map((row) => row.request_hash)).toEqual([REQUEST_B]);
+      // What a read returns is what the write returned.
+      expect(lastAttestationForPeer(sql, PEER)).toEqual({ ...second.row, cert: expect.anything(), sig: expect.anything() });
+    });
+  });
+
+  it("a row written with no request names none, in the write's result and in every read", async () => {
+    const stub = freshStub();
+    await runInDurableObject(stub, async (_, state) => {
+      const sql = state.storage.sql;
+      const written = applied(applyAttestation(sql, applyArgs({ contentHash: HASH_A, requestHash: null, beadId: "bead-a" })));
+      expect(written.row.request_hash).toBeNull();
+      expect(lastAttestationForPeer(sql, PEER)?.request_hash).toBeNull();
+      expect(listAttestationsForPeer(sql, PEER).map((row) => row.request_hash)).toEqual([null]);
+      expect(findAttestationByContent(sql, PEER, HASH_A)?.request_hash).toBeNull();
+      expect(attestationsForBead(sql, "bead-a").map((row) => row.request_hash)).toEqual([null]);
+    });
+  });
+
+  it("a write the chain refuses writes no request either", async () => {
+    const stub = freshStub();
+    await runInDurableObject(stub, async (_, state) => {
+      const sql = state.storage.sql;
+      applied(applyAttestation(sql, applyArgs({ contentHash: HASH_A, requestHash: REQUEST_A })));
+      const refused = applyAttestation(sql, applyArgs({
+        contentHash: HASH_B, requestHash: REQUEST_B, prevSelfRef: HASH_C,
+      }));
+      expect(refused.ok).toBe(false);
+      expect(listAttestationsForPeer(sql, PEER).map((row) => row.request_hash)).toEqual([REQUEST_A]);
     });
   });
 });

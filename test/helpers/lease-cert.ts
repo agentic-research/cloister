@@ -21,6 +21,7 @@
 import { leaseCertificate, tbsCertificate as leaseTbsCertificate } from "../../cli/lib/harness/lease-certificate.mjs";
 import { base64Encode, base64UrlDecode, base64UrlEncode } from "../../src/wire/base64.ts";
 import { EPHEMERAL_PUBKEY_B64, NOT_AFTER, NOT_BEFORE } from "../wire/fixtures/cert-chain.ts";
+import { signedBundle } from "./ca-bundle.ts";
 
 /** The claims a minted certificate carries in its Interlace extensions. */
 export interface LeaseClaims {
@@ -47,7 +48,7 @@ export function windowAt(nowMs: number, lifetimeSeconds: number): ValidityWindow
   return { notBefore, notAfter: notBefore + lifetimeSeconds };
 }
 
-/** An authority a test made: the master key a CA bundle names, and a minter of certificates it signs. */
+/** An authority a test made: the master key a CA bundle names, a minter of certificates it signs, and its bundle. */
 export interface TestAuthority {
   /** The master's public key in standard base64 (RFC 4648 §4), as a CA bundle's `keys` write it. */
   readonly masterPubkeyB64Std: string;
@@ -57,6 +58,14 @@ export interface TestAuthority {
    * no padding).
    */
   mint(claims: LeaseClaims, window?: ValidityWindow): Promise<string>;
+  /**
+   * The authority's CA bundle, issued at the clock: its master is the active
+   * key and signs the bundle, as interlace-spec 0.1.0 §1.2 has a cluster's
+   * and notme writes its own. A gateway that pins the master as its root
+   * (`INTERLACE_ROOT_PUBKEY`) reads it, and names that key in a disclosure
+   * page's header.
+   */
+  caBundle(): ReturnType<typeof signedBundle>;
 }
 
 /** An authority with a master key of its own, generated now. */
@@ -73,6 +82,7 @@ export async function testAuthority(): Promise<TestAuthority> {
       );
       return base64UrlEncode(leaseCertificate(tbs, signature));
     },
+    caBundle: () => signedBundle(master.privateKey, base64Encode(masterPub)),
   };
 }
 

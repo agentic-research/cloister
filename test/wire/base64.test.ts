@@ -158,6 +158,29 @@ it("each reader gives back the bytes its writer wrote, at every length up to 64"
 });
 
 describe("the language's own codec, the module's exit", () => {
+  // The writer makes its text a run of 4096 bytes at a time, so each length
+  // about a multiple of a run is held to the language's codec, with every
+  // byte value at every place in a base64 group.
+  it("writes what the writers write about each run boundary, and for megabytes", () => {
+    const patterned = (length: number) => Uint8Array.from({ length }, (_, at) => (at * 31 + 7) & 0xff);
+    for (const length of [4095, 4096, 4097, 8191, 8192, 8193, 12288, 3 * 4096 + 1, 4 * 1024 * 1024 + 100]) {
+      const bytes = patterned(length);
+      const written = base64Encode(bytes);
+      expect(written === native.toBase64(bytes), `base64 of ${length} bytes`).toBe(true);
+      expect(base64UrlEncode(bytes) === native.toBase64(bytes, { alphabet: "base64url", omitPadding: true }), `base64url of ${length} bytes`).toBe(true);
+      const read = base64Decode(written);
+      expect(read.length).toBe(length);
+      expect(read.every((byte, at) => byte === bytes[at]), `the bytes read back, ${length} of them`).toBe(true);
+    }
+  });
+
+  it("writes a view's own bytes, wherever it starts in its buffer", () => {
+    const buffer = Uint8Array.from({ length: 3 * 4096 }, (_, at) => at & 0xff);
+    const view = buffer.subarray(5, 5 + 4096 + 7);
+    expect(base64Encode(view)).toBe(native.toBase64(view));
+    expect(base64Encode(new Uint8Array(0))).toBe("");
+  });
+
   it("writes what the writers write, at every length up to 64", () => {
     for (let length = 0; length <= 64; length++) {
       const bytes = crypto.getRandomValues(new Uint8Array(length));

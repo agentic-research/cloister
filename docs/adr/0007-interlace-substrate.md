@@ -1196,6 +1196,102 @@ Spec: `interlace-spec/0.2.0-draft/RECEIPTS.md` §2.2.1, §2.2.2, §2.3 and
 `test/routes/receipt-emitter.test.ts`, `test/routes/ca-bundle.test.ts`,
 `test/routes/well-known.test.ts`, `test/spec/interlace-receipts.test.ts`.
 
+## Amendment 2026-12-24 — a disclosed row carries the request its peer signed (cloister-ca2582)
+
+**Context.** The disclosure endpoint (`GET /interlace/peers/{fp}`) serves a
+peer's attestation rows so that the peer, or a third party holding the master
+key, can check them (§13.4; threat model §9). interlace-spec 0.1.0 §4.2
+defines a row's `sig` as Ed25519 over the state write's canonical bytes and
+`prev_self_ref`. No client signs those bytes: a peer's client signs each
+request (0.1.0 §3.2) and nothing more, and the row holds the signature the
+lease check verified (`VerifiedLease.sig`), over the request that made the
+write. The row kept the certificate and the signature, not the request, so
+only the gateway could check the signature. 0.1.0 §6 also has the endpoint
+surface the peer's lease-counter chain, the evidence a peer that only reads
+leaves (amendment 2026-05-08). The endpoint served no counter row, and it
+answered a peer that had one and no attestation with the 404 it gives a peer
+it has never seen.
+
+**Decision.**
+
+- An attestation row keeps the request its lease signed: the canonical
+  request bytes the gate verified (`VerifiedLease.requestCanon`: method, URL,
+  signed timestamp, nonce and body), named by their SHA-256, `request_hash`.
+  BlobStore holds the bytes under that digest (ADR-0003). The orchestrator
+  puts them there first, before the bead's canonical bytes and before it
+  writes any row (ADR-0012), so a row never names a request the store lacks.
+  BlobStore holds a request up to the bound `/mcp` reads a body to (4 MiB) in
+  its chunks, since a Durable Object's SQLite takes no value over about 2 MB.
+  A pending attestation keeps the digest, and the row its retry writes names
+  the same request.
+- `request_hash` is the digest a receipt for that request commits to
+  (RECEIPTS.md §2.1, §5), so the row and the receipt the peer was returned
+  for the write name one request.
+- A disclosed attestation record carries `request_hash` and the bytes,
+  `request_b64`. A verifier checks the record's `sig` over those bytes under
+  the key the record's certificate binds, and reads from the bytes the call
+  that made the write. It verifies the certificate under a master key it
+  holds, obtained apart from the page: the header names the key the gateway
+  verifies certificates under, which a verifier compares with its own and
+  takes no key from. It holds the request's signed timestamp to the
+  certificate's validity window, widened by the clock skew the lease check
+  admits, since the check holds its own clock to the window and the
+  timestamp to its clock.
+  A row written before this amendment keeps no request, and its record
+  carries `null` for both. A record whose `request_hash` is set and whose
+  `request_b64` is `null` names a request the store does not hold, and the
+  route logs it. A verifier reports a record with no request as one it
+  cannot check, never as passing.
+- A page carries the peer's lease-counter row as it stands when the page is
+  made, in a `lease_counter` record after the header, and the page's receipt
+  signs it with the rest (amendment 2026-12-23). A page asked for under the
+  peer's own lease has that request in the head. The endpoint answers a peer
+  that has any of its three rows, and a peer with none gets the constant-time
+  404 (threat model §9.2); the probe every request makes reads the counter's
+  table too (§9.4).
+- A page's attestation records join it in `seq` order while the request
+  bytes the page then carries are at most 4 MiB, and its first whatever its
+  size, so every page advances: a page holds one request as large as `/mcp`
+  admits, or many smaller ones. `next_cursor` starts the next page at the
+  first record left out. BlobStore applies the rule as it reads
+  (`getWithin`), in one call for the page, as a Kafka fetch returns its
+  first batch whatever its byte bound; and `base64Encode` writes the bytes
+  a run at a time.
+- The trust store adds `request_hash` to a table made before it, and adds
+  each column its tables lack before the schema's statements run.
+- interlace-spec 0.2.0-draft `DISCLOSURE.md` amends 0.1.0 §4.2, §5.1 and §6
+  to this. Its vector is built from 0.1.0's own: the certificate, the signed
+  request and the counter step those vectors already share.
+
+**Consequences.**
+
+- A holder of a page and of the cluster's master key checks each row's
+  signature and the counter's head without the gateway, and the page's
+  receipt holds the gateway to the page (threat model §11 rows D.1 and D.6,
+  and row 9.3). The gateway ships no reader of a page; the spec's steps run
+  as a test helper (`test/helpers/disclosure-check.ts`), which the vector
+  holds.
+- BlobStore keeps the bytes of each request that made an attested write: the
+  call's arguments, which the bead holds already, with the request's URL,
+  time and nonce. A page discloses them to the holder of a `disclosure:<fp>`
+  lease, as it does the row.
+- A page of large requests holds fewer rows; a reader follows `next_cursor`
+  as before.
+- A row a retry writes from a pending attestation enqueued before this
+  amendment keeps no request.
+
+Spec: `interlace-spec/0.2.0-draft/DISCLOSURE.md`. Tests:
+`test/routes/disclosure.test.ts`, `test/spec/interlace-disclosure.test.ts`
+(the vector), `test/security/disclosure-attestation-smoke.test.ts` (a third
+party checks the row `bead_create` wrote, on the gateway as declared),
+`test/routes/bead-create-orchestrator.test.ts`,
+`test/security/cross-do-recovery.test.ts`,
+`test/storage/peer-attestations.test.ts`,
+`test/storage/pending-attestations.test.ts`, `test/trust-store.test.ts`,
+`test/storage/trust-store-added-columns.test.ts`,
+`test/storage/workerd.test.ts`, `test/blob-store.test.ts`,
+`test/wire/base64.test.ts`.
+
 ## See also
 
 - [ADR-0001](0001-workerd-mcp-gateway.md) — workerd choice; closes the

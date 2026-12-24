@@ -48,10 +48,14 @@ A trailing LF after the last line is included.
 - `prev_self_ref` is `null` only for the genesis row.
 - `cert` is the full DER (so a third-party auditor with the
   `master_public_key` from the header can re-verify the cert chain
-  offline).
-- `sig` is `Ed25519(ephemeral, canonical_bytes || prev_self_ref)`
-  where `canonical_bytes` are the state-write's canonical bytes
-  (whose digest is `content_hash`).
+  offline). [0.2.0-draft `DISCLOSURE.md`](../../0.2.0-draft/DISCLOSURE.md)
+  §5 has the auditor verify it under a key it holds, and compare the
+  header's with that key.
+- `sig` is the lease's signature over the request that made the write:
+  `Ed25519(ephemeral, canonical request bytes)`, as
+  [`lease-envelope.md`](lease-envelope.md) writes them (README erratum
+  6). [0.2.0-draft `DISCLOSURE.md`](../../0.2.0-draft/DISCLOSURE.md) adds
+  those bytes to the record, so a verifier can check it.
 
 ### pending
 

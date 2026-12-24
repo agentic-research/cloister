@@ -76,6 +76,7 @@ import {
   enqueuePending as enqueuePendingHelper,
   listPendingForPeer as listPendingForPeerHelper,
   recordFailedAttempt as recordFailedAttemptHelper,
+  type EnqueuePendingArgs,
   type PendingAttestation,
 } from "./storage/pending-attestations.ts";
 import {
@@ -127,6 +128,20 @@ ${SCHEMA_REGISTRY_BLOB_MEMBERSHIP}
 ${SCHEMA_ACTOR_CA_BUNDLE}
 ${SCHEMA_ACCEPTED_CA_BUNDLES}
 `;
+
+/**
+ * Add a nullable TEXT column to a table an earlier version of this object
+ * made without it. The table's columns are read from SQLite
+ * (`PRAGMA table_info`), each time, since an earlier call may have added
+ * one. A table the database does not hold yet has no columns to read, and
+ * the schema makes it whole. `table` and `column` are names this file
+ * writes, never a caller's value.
+ */
+function addColumnWhereMissing(sql: SqlStorage, table: string, column: string): void {
+  const columns = sql.exec<{ name: string }>(`PRAGMA table_info(${table})`).toArray();
+  if (columns.length === 0 || columns.some((each) => each.name === column)) return;
+  sql.exec(`ALTER TABLE ${table} ADD COLUMN ${column} TEXT`);
+}
 
 /**
  * Drop `peer_receipts`, a table earlier versions of this object made for
@@ -306,47 +321,26 @@ export class TrustStore extends DurableObject<Env> {
   }
 
   private initSchema(): void {
+    // `CREATE TABLE IF NOT EXISTS` adds no column to a table an earlier
+    // version made, so each column added since is added first, where the
+    // table lacks it (`addColumnWhereMissing`): the schema's statements name
+    // the columns (the index over `bead_id`), so they run after. Every one
+    // is nullable, and NULL is what a row written before it means, never a
+    // gap to backfill:
+    //
+    //   - bead_id (cloister-c8b907 sub-bead 1): the bead a row audits.
+    //   - origins (ADR-0065 phase 1, cloister-16f81c): a row written before
+    //     made no provenance claim, which `deriveConfidence` reads NULL as
+    //     ("unknown"). Backfilling it would manufacture a claim nobody made.
+    //   - request_hash (ADR-0007, amended 2026-12-24), on both tables: a
+    //     row written before kept no request, and the disclosure page says
+    //     so of it.
+    addColumnWhereMissing(this.db, "peer_attestations", "bead_id");
+    addColumnWhereMissing(this.db, "peer_attestations", "origins");
+    addColumnWhereMissing(this.db, "peer_attestations", "request_hash");
+    addColumnWhereMissing(this.db, "pending_attestations", "request_hash");
     this.db.exec(SCHEMA);
     retireReceiptTable(this.db);
-
-    // ── cloister-c8b907 sub-bead 1 migration: bead_id column on
-    //    peer_attestations. CREATE TABLE IF NOT EXISTS doesn't add
-    //    columns to a pre-existing table; PRAGMA-detect + ALTER TABLE
-    //    when the column is missing.
-    //
-    // Same shape as vault-store.ts's destructive subject_fp migration
-    // (cloister-26546a), but additive — bead_id is NULL-able for old
-    // rows so no destructive recreate is required.
-    const cols = this.db
-      .exec("PRAGMA table_info(peer_attestations)")
-      .toArray() as unknown as Array<{ name: string }>;
-    const hasBeadId = cols.some((c) => c.name === "bead_id");
-    if (!hasBeadId && cols.length > 0) {
-      this.db.exec("ALTER TABLE peer_attestations ADD COLUMN bead_id TEXT");
-      // Re-create the partial index (CREATE INDEX IF NOT EXISTS in the
-      // SCHEMA is idempotent but only runs if the table CREATE ran).
-      this.db.exec(
-        "CREATE INDEX IF NOT EXISTS peer_attestations_bead_id " +
-        "ON peer_attestations(bead_id) WHERE bead_id IS NOT NULL",
-      );
-    }
-
-    // ── ADR-0065 phase 1 (cloister-16f81c): origins column. Same additive
-    //    PRAGMA-detect + ALTER shape as bead_id above, and additive for the
-    //    same reason — NULL is a meaningful value here, not a gap to backfill.
-    //    A row written before this column made no provenance claim, which is
-    //    exactly what `deriveConfidence` reads NULL as ("unknown"). Backfilling
-    //    it with anything would manufacture a claim nobody made.
-    //
-    //    Re-reads table_info rather than reusing `cols`: the ALTER above may
-    //    have just changed it, and a stale snapshot would skip this migration
-    //    on precisely the databases that needed both.
-    const colsNow = this.db
-      .exec("PRAGMA table_info(peer_attestations)")
-      .toArray() as unknown as Array<{ name: string }>;
-    if (colsNow.length > 0 && !colsNow.some((c) => c.name === "origins")) {
-      this.db.exec("ALTER TABLE peer_attestations ADD COLUMN origins TEXT");
-    }
   }
 
   // The DO has no inbound HTTP handler: the gateway reaches it through its
@@ -575,10 +569,12 @@ export class TrustStore extends DurableObject<Env> {
 
   /**
    * Constant-cost existence check for a peer's chain — returns true if
-   * EITHER `peer_attestations` OR `pending_attestations` has any row
-   * for the given fingerprint. Used by the disclosure endpoint as the
-   * "this peer has data" gate (per cloister-1c42ae §9.4 timing-oracle
-   * fix).
+   * `peer_attestations`, `pending_attestations` or `peer_lease_counters`
+   * has any row for the given fingerprint. Used by the disclosure endpoint
+   * as the "this peer has data" gate (per cloister-1c42ae §9.4
+   * timing-oracle fix). The counter's table is read since the page carries
+   * the counter's row (ADR-0007, amended 2026-12-24): a peer whose only row
+   * it is, one that has read and never written, is answered with it.
    *
    * Why this exists (vs. just calling `listAttestationsForPeer`):
    *
@@ -588,11 +584,13 @@ export class TrustStore extends DurableObject<Env> {
    *   different peers gets different timing back even on rejected
    *   requests because the DO returned different amounts of data.
    *
-   *   `peerHasChain` uses `SELECT 1 ... LIMIT 1` on both tables. SQLite
+   *   `peerHasChain` uses `SELECT 1 ... LIMIT 1` on each table. SQLite
    *   stops at the first match; the return value is a boolean. Both
    *   the SQL execution time AND the RPC marshaling cost are
    *   effectively constant in chain length — eliminating the cross-
    *   peer enumeration oracle that the row-count variation creates.
+   *   Every table is read on every call, whatever an earlier one held,
+   *   so the work does not depend on which table holds the peer's rows.
    *
    *   Callers MUST NOT use this method's result to gate ANY decision
    *   that's externally observable beyond a constant-time 404. The
@@ -605,22 +603,19 @@ export class TrustStore extends DurableObject<Env> {
    *   (the boolean says whether to fetch and emit).
    */
   peerHasChain(peerFp: string): boolean {
-    // NB: the two tables use different column names for the same
-    // logical field. peer_attestations uses `peer_fingerprint` (per
-    // its CREATE TABLE in src/storage/peer-attestations.ts);
+    // NB: the tables use different column names for the same logical
+    // field. peer_attestations and peer_lease_counters use
+    // `peer_fingerprint` (per their CREATE TABLEs in
+    // src/storage/peer-attestations.ts and peer-lease-counters.ts);
     // pending_attestations uses `peer_fp` (per
     // src/storage/pending-attestations.ts). Don't try to unify these
     // here — that's a separate migration if anyone cares to do it.
-    const attRow = this.db.exec(
+    const held = [
       "SELECT 1 FROM peer_attestations WHERE peer_fingerprint = ? LIMIT 1",
-      peerFp,
-    ).toArray();
-    if (attRow.length > 0) return true;
-    const pendingRow = this.db.exec(
       "SELECT 1 FROM pending_attestations WHERE peer_fp = ? LIMIT 1",
-      peerFp,
-    ).toArray();
-    return pendingRow.length > 0;
+      "SELECT 1 FROM peer_lease_counters WHERE peer_fingerprint = ? LIMIT 1",
+    ].map((query) => this.db.exec(query, peerFp).toArray().length > 0);
+    return held.includes(true);
   }
 
   /** Lookup attestation by (peer, content_hash) — used for retry idempotency. */
@@ -635,14 +630,7 @@ export class TrustStore extends DurableObject<Env> {
    * deferred. Idempotent on (peer_fp, content_hash). Returns whether a
    * new row was actually inserted (false = already pending).
    */
-  enqueuePendingAttestation(args: {
-    peerFp:      string;
-    contentHash: string;
-    scope:       string;
-    cert:        Uint8Array;
-    sig:         Uint8Array;
-    nowMs:       number;
-  }): { enqueued: boolean } {
+  enqueuePendingAttestation(args: EnqueuePendingArgs): { enqueued: boolean } {
     return enqueuePendingHelper(this.db, args);
   }
 
@@ -706,6 +694,10 @@ export class TrustStore extends DurableObject<Env> {
             scope:           row.scope,
             cert:            row.cert,
             sig:             row.sig,
+            // The request the pending row named: the row a retry writes
+            // names the one its write would have (ADR-0007, amended
+            // 2026-12-24).
+            requestHash:     row.request_hash,
             prevSelfRef,
             prevPeerRef:     null,
             nowMs:           args.nowMs,

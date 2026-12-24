@@ -757,6 +757,7 @@ export class McpEdgeRoute implements EdgeRoute {
             scope:   lease.scope,
             certDer: lease.certDer,
             sig:     lease.sig,
+            requestCanon: lease.requestCanon,
           },
           nowMs,
         });

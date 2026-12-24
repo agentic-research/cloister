@@ -1,6 +1,6 @@
 ---
 title: "Threat model — Interlace lease + attestation surface"
-status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22, twenty times 2026-12-23 and four times 2026-12-24 — see callouts below)
+status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22, twenty times 2026-12-23 and five times 2026-12-24 — see callouts below)
 scope: cloister-bd7770 (lease middleware, shipped), cloister-9d49eb (cert chain verifier, shipped), cloister-bd5241 (TS wrapper, shipped), cloister-bdcbe7 (peer_attestations, shipped), cloister-bdef0c (disclosure endpoint, shipped), cloister-c80953 (confinement/v1 §7 identity-digest verify — the runner recomputes the enforced manifest's BLAKE3 digest and fail-closes against the cert-committed value before Sandbox::apply; shipped)
 related_adrs:
   - 0007-interlace-substrate.md
@@ -14,6 +14,27 @@ audit_log: _agent_log/theoretical-foundations-analyst_2026-05-09_agent_log.md (g
 > from outside in. The honest disposition of each invariant — covered, gap,
 > or known-weak — is recorded in §11 *Test contract*. Do not skip §11; that
 > is where the tests-vs-claims accounting lives.
+
+## Status update 2026-12-24 — a disclosed row carries the request its peer signed
+
+The disclosure endpoint serves each attestation row with the request its
+peer's lease signed: the canonical request bytes the gate verified, which
+the gateway keeps in BlobStore by their SHA-256, the digest a receipt for
+that request commits to. A verifier checks the row's signature over them
+under the key the row's certificate binds, and the certificate under a
+master key it holds: the header's key is compared with that one and is no
+evidence of it. A row written before keeps no request, and its record says
+so. A page carries the peer's lease-counter
+row in a record of its own, which the page's receipt signs, and the endpoint
+answers a peer that has any row, a counter row included; a peer with none
+gets the constant-time 404 (ADR-0007, amended 2026-12-24; interlace-spec
+0.2.0-draft `DISCLOSURE.md`). The callouts of §7 and §9 change in place, and
+row 9.3 names what holds it. In §11 two rows close:
+
+| Row | Change | Test |
+|---|---|---|
+| D.1 | **Closed**: a page carries the peer's lease-counter row, and the endpoint answers a peer whose only row it is | `test/routes/disclosure.test.ts` |
+| D.6 | **Closed**: each row carries the request its signature covers, and a verifier that holds the master key checks the signature under the row's certificate; a row written before carries none | `test/routes/disclosure.test.ts`, `test/security/disclosure-attestation-smoke.test.ts`, `test/spec/interlace-disclosure.test.ts` |
 
 ## Status update 2026-12-24 — the config each wrangler reads
 
@@ -725,9 +746,10 @@ This is where §13.2 lives. Every authenticated request mutates the chain.
 > (`computeNextLeaseStep`) and checks it (`assertChainStep`) before it
 > writes it (rows 7.4 and 7.5, `cloister-c75da6`), in the transaction that
 > records the nonce (row 6.2.8). The Durable Object answers 405 to every
-> HTTP request (row 7.1). Disclosure (§9) does not return the counter's
-> row, so row 7.6 is open (§11 row D.1). The rows and the disposition
-> below are as first written; §11's T rows hold the current state.
+> HTTP request (row 7.1). Disclosure (§9) returns the counter's row, so
+> the evidence row 7.6 names is the peer's to read (§11 row D.1). The rows
+> and the disposition below are as first written; §11's T rows hold the
+> current state.
 
 | # | Adversary capability | Defensive invariant | Status |
 |---|---|---|---|
@@ -840,6 +862,14 @@ to assert that:
 
 Three rows, one digest, end-to-end visible from the public face.
 
+Since 2026-12-24 the page is read by a third party, under a lease of its
+own whose scope is that peer's disclosure, and checked with the two keys
+it holds, the authority's master and the gateway's receipt key: the
+page's receipt signs its bytes; the row passes interlace-spec 0.2.0-draft
+`DISCLOSURE.md` §5, so the request its signature covers is the call the
+peer sent, and the one the peer's own receipt commits to; and the
+`lease_counter` record is that request's step of the chain.
+
 Dev-mode exception: with the gate off, which it is only in dev mode with
 no authority (`CLOISTER_MODE=dev`, and neither `DEV_CA_MASTER` nor
 `INTERLACE_ROOT_PUBKEY`; ADR-0053), there is no verified cert to write an
@@ -903,17 +933,20 @@ becomes impossible. This is worth considering. Filed as
 > table that follows is the live contract (verified by
 > `test/routes/disclosure.test.ts`).
 
-> **Status 2026-12-22.** Two rows of that table are not what ships. The
-> endpoint returns the peer's `peer_attestations` and
-> `pending_attestations` rows, not its `peer_lease_counters` row (§11 row
-> D.1, reopened). It signs a page the gate admitted with a lease, with that
+> **Status 2026-12-24.** The table below is what ships. The endpoint
+> returns the peer's `peer_lease_counters` row, in a `lease_counter`
+> record, with its `peer_attestations` and `pending_attestations` rows,
+> and answers a peer that has any of the three (§11 row D.1, closed
+> 2026-12-24). It signs a page the gate admitted with a lease, with that
 > page's receipt (RECEIPTS.md §2.6), and no 404 (§11 row L.21, added
-> 2026-12-23); a page it serves with the gate off is unsigned. The header carries the
-> master key each row's cert chains to (§11 row D.4), and each row's
-> `sig_b64` is the lease's signature over the request that made the
-> write, which the row does not carry; `wire/disclosure-jsonl.md` defines
-> it over the state write's canonical bytes and `prev_self_ref` (row 9.3,
-> §11 row D.6).
+> 2026-12-23); a page it serves with the gate off is unsigned. The header
+> carries the master key the gateway verifies certificates under (§11 row
+> D.4), which a verifier compares with the one it holds, and each
+> row carries the request its `sig_b64` signs, the canonical request bytes
+> the lease check verified, so a verifier checks the signature under the
+> key the row's cert binds; a row written before 2026-12-24 carries none
+> (§11 row D.6, closed 2026-12-24; interlace-spec 0.2.0-draft
+> `DISCLOSURE.md`).
 
 Not yet implemented (cloister-bdef0c, blocked on bdcbe7 and bd7770). The
 threat model requires the endpoint expose:
@@ -931,7 +964,7 @@ The threat surface this opens:
 |---|---|---|---|
 | 9.1 | Read another peer's chain by enumerating fingerprints | The endpoint MUST scope strictly by fp; ADR-0007 amendment 3 specifically renames `prev_self_hash → prev_self_ref` to make per-peer scoping safe. | §11 row D.2 (proposed) |
 | 9.2 | Selective oracle — request multiple fingerprints, learn the existence of a third-party relationship | Return shapes must be identical for "absent" and "present-but-rejected" responses (constant-time error path) | §11 row D.3 (proposed) |
-| 9.3 | Divergence-detection bypass — peer claims a different chain head; cloister can lie | The disclosure response is signed; a third-party auditor with both peers' versions plus the cluster master pubkey can independently verify which is canonical | §11 row D.4 (proposed) |
+| 9.3 | Divergence-detection bypass — peer claims a different chain head; cloister can lie | The disclosure response is signed; a third-party auditor with both peers' versions plus the cluster master pubkey can independently verify which is canonical | Held: each page carries its receipt (§11 row L.21), the peer's counter row (D.1) and each row's signed request (D.6) |
 | 9.4 | Paginated-tail oracle — attacker requests `?from_seq=N` and learns whether the chain has reached N | Cursor is a signed token over `(fp, from_seq, ts)`; cloister rejects unsigned cursors | §11 row D.5 (proposed) |
 | 9.4.b | **Cross-peer timing oracle** — attacker times multiple 404 responses (auth-fail / bad-cursor / unknown-peer) and distinguishes them by the wall-clock cost of the DO read. Originally the no-peer path early-returned (~0.03 ms), the peer-exists-but-rejected path returned only after fetching the full chain (~0.53 ms) — a 17× signal. | **CLOSED 2026-05-10** — `cloister-1c42ae`. Every 404 path runs the same constant-cost existence probe (`TrustStore.peerHasChain`, `SELECT 1 ... LIMIT 1` on both `peer_attestations` and `pending_attestations`), and rows themselves are fetched ONLY on the happy path. Post-fix bench (`docs/perf/2026-05-10-disclosure-endpoint.md`): no-peer-404 = 0.345 ms, bad-cursor-404 = 0.285 ms, delta = 0.060 ms (~17% of mean, well inside workerd's 1ms `performance.now()` quantization floor). The pre-fix path (`listAttestationsForPeer` returning row-count-proportional bytes) is the row-count-marshaling oracle this fix retires; using the existence probe makes the DO RPC return a single boolean of constant marshaling cost regardless of chain length. | **CLOSED** — `cloister-1c42ae`; pinned by `test/trust-store.test.ts` (peerHasChain constant-shape contract) + `test/perf/disclosure-endpoint.test.ts` (empirical timing parity). |
 
@@ -1067,12 +1100,12 @@ under the current bead (cloister-bd32b1) or a derivative bead.
 
 | ID | Invariant | Test |
 |---|---|---|
-| D.1 | **OPEN** — Missing counter row visible at the endpoint | Reopened 2026-12-22. The endpoint returns the peer's attestation rows and its pending ones (COMPLETE / PENDING; a peer with neither is answered 404, GAP), which a peer can compare with the writes it made (`test/routes/disclosure.test.ts`); it does not return the peer's `peer_lease_counters` row (§7.6, §9). `cloister-ca2582` |
+| D.1 | **CLOSED** — Missing counter row visible at the endpoint | Closed 2026-12-24. A page carries the peer's `peer_lease_counters` row in a `lease_counter` record after the header, with its attestation rows and its pending ones (COMPLETE / PENDING), and the endpoint answers a peer that has any of the three; a peer with none is answered 404 (§7.6, §9). `test/routes/disclosure.test.ts` ("DisclosureRoute — the peer's lease counter"). `cloister-ca2582` |
 | D.2 | **CLOSED** — Per-fp scoping (cannot read another peer's chain) | `cloister-bdef0c` (closed). URLPattern `/interlace/peers/:fp` extracts the param; `test/routes/disclosure.test.ts` ("scopes strictly: PEER's data is not leaked through PEER2's URL") |
 | D.3 | **CLOSED** — Constant-time error path for "absent" vs "rejected" | `cloister-c7a184` (closed). `constantTimeErrorResponse` returns fixed-length body, same status, same content-type across all error classes. `test/routes/disclosure.test.ts` ("indistinguishability: gate-on auth-fail body == gate-off not-found body") |
-| D.4 | **CLOSED** — Response includes cluster master pubkey for offline verification | `cloister-bdef0c` (closed). JSONL header record carries `master_public_key` (base64-std). `test/routes/disclosure.test.ts` |
+| D.4 | **CLOSED** — Response includes cluster master pubkey for offline verification | `cloister-bdef0c` (closed). JSONL header record carries `master_public_key` (base64-std). `test/routes/disclosure.test.ts`. A verifier compares it with the master key it holds and takes no key from the page (interlace-spec 0.2.0-draft `DISCLOSURE.md` §5, 2026-12-24) |
 | D.5 | **CLOSED** — Cursor is signed; unsigned cursors rejected | `cloister-bdef0c` + `cloister-c7a184` (closed). HMAC-SHA256 over canonical JSON `{peerFp, fromSeq, ts}`. `test/routes/disclosure.test.ts` ("rejects unsigned cursor", "rejects cursor signed for different peer", "rejects cursor signed by different HMAC key") |
-| D.6 | **OPEN** — A row's signature can be checked from the response | Each row's `sig_b64` is the lease's signature over the request that made the write, which the row does not carry; `wire/disclosure-jsonl.md` defines it over the state write's canonical bytes and `prev_self_ref` (row 9.3). `cloister-ca2582` |
+| D.6 | **CLOSED** — A row's signature can be checked from the response | Closed 2026-12-24. Each row carries the request its `sig_b64` signs: the canonical request bytes the lease check verified (`request_b64`) and their SHA-256 (`request_hash`), which BlobStore holds; a row written before carries `null` for both. A verifier checks a record with a master key it holds and takes none from the page (interlace-spec 0.2.0-draft `DISCLOSURE.md` §5). `test/routes/disclosure.test.ts` ("DisclosureRoute — the request each row's signature covers"), `test/security/disclosure-attestation-smoke.test.ts` (a third party checks the row `bead_create` wrote), `test/spec/interlace-disclosure.test.ts` (the vector). `cloister-ca2582` |
 
 ### H. Cross-DO handoff (planned, cloister-bdcbe7)
 
@@ -1299,7 +1332,7 @@ Coverage today (cloister-fff647 + cloister-3dd355 + cloister-492c08):
 | `TrustStore.applyAttestation` (step 3, last hop) | "full pipeline: step-3 fault → pending row → drain → attestation lands" | §8 dangerous-case state (bead row committed, no attestation, pending enqueued); retry drains; chain integrity preserved (no fork) |
 | `BlobStore.put` (step 1, first hop) | "fault-at-BlobStore.put: no downstream writes; retry recovers full pipeline" | NO writes anywhere on fault; retry of bead_create lands a fresh end-to-end pipeline |
 | `BeadStore.writeBead` (step 2, middle hop) | "fault-at-BeadStore.write: idempotent BlobStore landed; no TrustStore write; retry recovers" | No bead row; **orchestrator did NOT attempt step 3** (short-circuit invariant); retry produces a fresh bead row + attestation |
-| end-to-end happy path | `test/security/disclosure-attestation-smoke.test.ts` "bead_create writes a chain row visible from GET /interlace/peers/<fp>" | Disclosure chain contains an attestation referencing the orchestrator's BlobStore digest; BlobStore.get(digest) round-trips to the canonical bead bytes; BeadStore row carries the same content_hash |
+| end-to-end happy path | `test/security/disclosure-attestation-smoke.test.ts` "a third party checks the row bead_create wrote from the peer's page" | Disclosure chain contains an attestation referencing the orchestrator's BlobStore digest; BlobStore.get(digest) round-trips to the canonical bead bytes; BeadStore row carries the same content_hash. A third party that holds the authority's master key and reads the page under a lease of its own checks the row by interlace-spec 0.2.0-draft `DISCLOSURE.md` §5: the request the row's signature covers is the call the peer sent, the one its receipt commits to, and the counter record is that request's step |
 
 **Net**: the audit found exactly one missed case (the lease pipeline,
 now closed). The structural pattern for new cross-DO writes is

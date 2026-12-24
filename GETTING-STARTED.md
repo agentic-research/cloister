@@ -1169,10 +1169,12 @@ A few things to notice:
 
 3. **Verify it yourself.** After running the smoke `bead_create`,
    `GET /interlace/peers/<actor_fp>` returns the JSONL stream with a
-   `header` line, a `counter` row for the lease-counter advance, AND
-   an `attestation` row whose `content_hash` matches the BlobStore
-   digest of the canonical bytes. A third party with the cluster's
-   master pubkey can independently reconstruct the chain.
+   `header` line, a `lease_counter` record for the lease-counter advance, AND
+   an `attestation` record whose `content_hash` matches the BlobStore
+   digest of the canonical bytes, with the request its lease signed
+   (`request_b64`). A third party with the cluster's
+   master pubkey checks each record's signature over that request
+   ([interlace-spec 0.2.0-draft `DISCLOSURE.md`](interlace-spec/0.2.0-draft/DISCLOSURE.md) §5).
 
 4. **With the gate off, none of this runs.** It is off only in dev mode
    with no authority: `CLOISTER_MODE=dev`, and neither `DEV_CA_MASTER` nor

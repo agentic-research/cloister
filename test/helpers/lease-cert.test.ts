@@ -1,5 +1,6 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { describe, expect, it } from "vitest";
+import { verifyBundleSignature } from "../../src/storage/bundle-canonical.ts";
 import { verifyCertChain } from "../../src/wire/signet-verify.ts";
 import { base64Decode, base64UrlDecode } from "../../src/wire/base64.ts";
 import { CERT_FULL_B64, EPHEMERAL_PUBKEY_B64 } from "../wire/fixtures/cert-chain.ts";
@@ -50,5 +51,14 @@ describe("testAuthority", () => {
     const other = await testAuthority();
     const cert = base64UrlDecode(await other.mint({ scope: "*" }));
     expect(verifyCertChain(cert, base64Decode(one.masterPubkeyB64Std)).ok).toBe(false);
+  });
+
+  it("its CA bundle is the spec's: the master is the active key and the bundle's signer (interlace-spec 0.1.0 §1.2)", async () => {
+    const authority = await testAuthority();
+    const other = await testAuthority();
+    const bundle = await authority.caBundle();
+    expect({ keyId: bundle.keyId, keys: bundle.keys }).toEqual({ keyId: "active", keys: { active: authority.masterPubkeyB64Std } });
+    expect(await verifyBundleSignature(bundle, authority.masterPubkeyB64Std)).toBe(true);
+    expect(await verifyBundleSignature(bundle, other.masterPubkeyB64Std)).toBe(false);
   });
 });

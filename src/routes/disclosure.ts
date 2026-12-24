@@ -14,13 +14,26 @@
 // The first line is a HEADER record carrying the cluster's master
 // public key + the cursor for the next page (if more rows follow).
 //
+// What a verifier checks a page with is on the page (ADR-0007, amended
+// 2026-12-24; interlace-spec 0.2.0-draft DISCLOSURE.md):
+//   - each attestation record carries the request its `sig_b64` signs, the
+//     canonical request bytes the lease check verified, which BlobStore
+//     holds under the row's `request_hash`. A row written before carries
+//     `null` for both;
+//   - a `lease_counter` record after the header carries the peer's
+//     `peer_lease_counters` row, the head of the chain every admitted
+//     request advances;
+//   - the request bytes one page carries are bounded
+//     (`MAX_PAGE_REQUEST_BYTES`), so a page of large requests holds fewer
+//     rows and `next_cursor` names the first left out.
+//
 // Three peer-chain states surfaced:
 //   - COMPLETE — every state-write has a peer_attestations row
 //   - PENDING  — pending_attestations row awaiting retry (status: "pending")
-//   - GAP      — neither row exists; the dangerous case (404 via
-//                constant-time error response, indistinguishable from
-//                "no peer" so the endpoint can't be used as a peer-
-//                existence oracle — threat model §9.2)
+//   - GAP      — neither row exists. A peer with no row of any kind, no
+//                counter row either, is answered the constant-time 404,
+//                indistinguishable from a refusal, so the endpoint can't be
+//                used as a peer-existence oracle (threat model §9.2)
 //
 // ## Auth gating (cloister-bdef0c)
 //
@@ -46,7 +59,10 @@ import { claimMatcher, type EdgeRoute } from "../router.ts";
 import { DISCLOSURE_PATH, FIXED_MOUNTS } from "../manifest/route-claims.ts";
 import type { Env } from "../types.ts";
 import { boundText } from "../core-env.ts";
+import { blobStoreStub } from "../blob-store.ts";
+import { logEvent } from "../obs/log.ts";
 import { certificateAuthorityKey } from "../storage/ca-bundle-source.ts";
+import type { PeerAttestation } from "../storage/peer-attestations.ts";
 import { receiptKeyLedger, trustStoreStub } from "../trust-store.ts";
 import {
   CONSTANT_TIME_ERROR_BODY_LEN,
@@ -60,8 +76,16 @@ import { scopeOf } from "./lease-scope.ts";
 import { receiptedAnswer } from "./receipt-emitter.ts";
 import { base64Encode } from "../wire/base64.ts";
 
-/** Default page size for the JSONL stream. */
-const DEFAULT_PAGE_SIZE = 100;
+/** The most attestation records one page carries. */
+export const DEFAULT_PAGE_SIZE = 100;
+
+/**
+ * The most request bytes one page's attestation records carry, counted as
+ * the bytes and not their base64 (interlace-spec 0.2.0-draft DISCLOSURE.md
+ * §4). A page's first record is carried whatever its size, so every page
+ * advances.
+ */
+export const MAX_PAGE_REQUEST_BYTES = 4 * 1024 * 1024;
 
 /** Header record emitted as the first line of the JSONL stream. */
 interface HeaderRecord {
@@ -74,6 +98,19 @@ interface HeaderRecord {
   next_cursor?:         string;
 }
 
+/**
+ * The peer's `peer_lease_counters` row as it stands when the page is made:
+ * the head of the chain every admitted request advances (interlace-spec
+ * 0.1.0 §4.1; 0.2.0-draft DISCLOSURE.md §3).
+ */
+interface LeaseCounterRecord {
+  type:             "lease_counter";
+  seq:              number;
+  last_chain_hash:  string;
+  last_cert_fp:     string;
+  updated_at:       number;
+}
+
 /** A completed-attestation row in the stream. */
 interface AttestationRecord {
   type:           "attestation";
@@ -84,8 +121,13 @@ interface AttestationRecord {
   content_type:   string;
   scope:          string;
   cert_b64:       string;
+  /** The lease's signature over the request `request_b64` carries. */
   sig_b64:        string;
   created_at:     number;
+  /** SHA-256 (hex) of the canonical request bytes, or null on a row that kept none. */
+  request_hash:   string | null;
+  /** Those bytes (base64-standard), or null where the row or the store holds none. */
+  request_b64:    string | null;
 }
 
 /** A pending-retry row (PENDING-state for the (peer, content_hash)). */
@@ -98,6 +140,8 @@ interface PendingRecord {
   exhausted:          boolean;  // true once attempts == MAX_RETRY_ATTEMPTS
   created_at:         number;
   last_attempt_at:    number | null;
+  /** The request the row its retry writes will name, or null. */
+  request_hash:       string | null;
 }
 
 /**
@@ -213,8 +257,10 @@ export class DisclosureRoute implements EdgeRoute {
     //
     // The §9.4 timing invariant requires every reject path AND every
     // existence-check to pay the same wall-clock cost regardless of
-    // the requested peer's chain length. `peerHasChain` uses two
-    // `SELECT 1 ... LIMIT 1` queries (one per table) — both SQL exec
+    // the requested peer's chain length. `peerHasChain` runs one
+    // `SELECT 1 ... LIMIT 1` query on each table that holds a peer's rows
+    // (attestations, pending attestations, the lease counter), all of them
+    // whatever an earlier one held — both SQL exec
     // time and RPC marshaling are effectively constant in N. This
     // closes the cross-peer enumeration oracle that `list*ForPeer`
     // would create (row-count-proportional marshaling).
@@ -230,7 +276,7 @@ export class DisclosureRoute implements EdgeRoute {
       return constantTimeErrorResponse(rejectReason);
     }
 
-    // GAP: peer has no rows in either table — unknown peer or active
+    // GAP: peer has no row of any kind — unknown peer or active
     // misbehavior. The constant-time response makes those two cases
     // externally indistinguishable (threat model §9.2).
     if (!hasChain) {
@@ -244,24 +290,28 @@ export class DisclosureRoute implements EdgeRoute {
     // a different timing class than the 404 paths — that's fine; the
     // §9.4 invariant is about distinguishing AMONG 404 cases, not
     // between 404 and 200.
-    const limit = DEFAULT_PAGE_SIZE;
-    const [attestations, pending] = await Promise.all([
-      trust.listAttestationsForPeer(peerFp, { fromSeq, limit: limit + 1 }),
+    //
+    // The counter is read here, after this request's own lease check, so a
+    // page asked for under the peer's own lease counts the request that
+    // asked for it (DISCLOSURE.md §3).
+    const [attestations, pending, counter] = await Promise.all([
+      trust.listAttestationsForPeer(peerFp, { fromSeq, limit: DEFAULT_PAGE_SIZE + 1 }),
       trust.listPendingForPeer(peerFp),
+      trust.getLeaseCounter(peerFp),
     ]);
 
-    // Defensive: if both lists came back empty despite hasChain=true
+    // Defensive: if every read came back empty despite hasChain=true
     // (extremely unlikely race — rows deleted between the existence
-    // probe and the list calls), fall through to the 404 path.
-    if (attestations.length === 0 && pending.length === 0) {
+    // probe and the reads), fall through to the 404 path.
+    if (attestations.length === 0 && pending.length === 0 && counter === null) {
       return constantTimeErrorResponse("not_found");
     }
 
-    // Build header + page. If we read `limit + 1` rows, there's a
-    // next page; emit a cursor that points at the next seq.
+    // Build header + page. A row the page leaves out, for its count or for
+    // the request bytes it would add, starts the next page: the cursor
+    // points at its seq.
     const masterKeyB64 = this.masterKey(env) ?? "";
-    const hasMore = attestations.length > limit;
-    const page = hasMore ? attestations.slice(0, limit) : attestations;
+    const { records, next } = await attestationPage(env, peerFp, attestations);
 
     const header: HeaderRecord = {
       type:                "header",
@@ -269,7 +319,7 @@ export class DisclosureRoute implements EdgeRoute {
       peer_fingerprint:    peerFp,
       master_public_key:   masterKeyB64,
     };
-    if (hasMore) {
+    if (next !== null) {
       // Invariant: reaching the happy path means rejectReason stayed
       // null, which means hmacKeyB64 was present (otherwise it'd be
       // "denied"). Hence hmacKey is non-null. Assert defensively in
@@ -278,29 +328,24 @@ export class DisclosureRoute implements EdgeRoute {
       if (hmacKey === null) {
         throw new Error("disclosure: invariant — hmacKey null on happy path");
       }
-      const lastSeq = page[page.length - 1]!.seq;
       header.next_cursor = await signCursor(
-        { peerFp, fromSeq: lastSeq + 1, ts: Date.now() },
+        { peerFp, fromSeq: next, ts: Date.now() },
         hmacKey,
       );
     }
 
     const lines: string[] = [JSON.stringify(header)];
-    for (const a of page) {
-      const rec: AttestationRecord = {
-        type:           "attestation",
-        seq:            a.seq,
-        prev_self_ref:  a.prev_self_ref,
-        prev_peer_ref:  a.prev_peer_ref,
-        content_hash:   a.content_hash,
-        content_type:   a.content_type,
-        scope:          a.scope,
-        cert_b64:       b64Std(a.cert),
-        sig_b64:        b64Std(a.sig),
-        created_at:     a.created_at,
+    if (counter !== null) {
+      const rec: LeaseCounterRecord = {
+        type:             "lease_counter",
+        seq:              counter.seq,
+        last_chain_hash:  counter.last_chain_hash,
+        last_cert_fp:     counter.last_cert_fp,
+        updated_at:       counter.updated_at,
       };
       lines.push(JSON.stringify(rec));
     }
+    for (const rec of records) lines.push(JSON.stringify(rec));
     // Pending rows trail the attestation chain so chronological readers
     // get the canonical chain first. Pending is a separate flat list;
     // exhausted rows are flagged.
@@ -314,6 +359,7 @@ export class DisclosureRoute implements EdgeRoute {
         exhausted:          p.next_retry_at === Number.MAX_SAFE_INTEGER,
         created_at:         p.created_at,
         last_attempt_at:    p.last_attempt_at,
+        request_hash:       p.request_hash,
       };
       lines.push(JSON.stringify(rec));
     }
@@ -328,6 +374,61 @@ export class DisclosureRoute implements EdgeRoute {
     return receiptedAnswer(answer, env, receiptKeyLedger(env), lease, "disclosure");
   }
 
+}
+
+/**
+ * One page's attestation records, each with the request its signature
+ * covers, and the seq the next page starts at, or null when `rows` end the
+ * chain.
+ *
+ * `rows` are in seq order, one more than a page holds when more follow. A
+ * row joins the page while the page holds at most `DEFAULT_PAGE_SIZE` rows
+ * and the request bytes it then carries are at most
+ * `MAX_PAGE_REQUEST_BYTES`; a page's first row joins whatever its size
+ * (DISCLOSURE.md §4). The store applies the byte bound, in one read
+ * (`BlobStore.getWithin`): it returns the requests of the rows that join.
+ *
+ * A row written before requests were kept names none, and carries null. One
+ * whose request the store does not hold carries null too and is logged,
+ * since the orchestrator puts a request there before it writes the row that
+ * names it.
+ */
+async function attestationPage(
+  env: Env,
+  peerFp: string,
+  rows: readonly PeerAttestation[],
+): Promise<{ records: AttestationRecord[]; next: number | null }> {
+  const offered = rows.slice(0, DEFAULT_PAGE_SIZE);
+  const requests = offered.length === 0 ? [] : await blobStoreStub(env).getWithin(
+    offered.map((row) => row.request_hash),
+    MAX_PAGE_REQUEST_BYTES,
+  );
+  const records = requests.map((request, at): AttestationRecord => {
+    const row = offered[at]!;
+    if (row.request_hash !== null && request === null) {
+      logEvent("warn", {
+        target: "disclosure", op: "signed_request",
+        outcome: "request_not_held",
+        peer_fp: peerFp, seq: row.seq, request_hash: row.request_hash,
+      });
+    }
+    return {
+      type:           "attestation",
+      seq:            row.seq,
+      prev_self_ref:  row.prev_self_ref,
+      prev_peer_ref:  row.prev_peer_ref,
+      content_hash:   row.content_hash,
+      content_type:   row.content_type,
+      scope:          row.scope,
+      cert_b64:       b64Std(row.cert),
+      sig_b64:        b64Std(row.sig),
+      created_at:     row.created_at,
+      request_hash:   row.request_hash,
+      request_b64:    request === null ? null : b64Std(request),
+    };
+  });
+  const left = rows[records.length];
+  return { records, next: left === undefined ? null : left.seq };
 }
 
 // ── helpers ──────────────────────────────────────────────────────────────

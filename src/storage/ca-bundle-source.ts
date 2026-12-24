@@ -158,8 +158,9 @@ function rootPublicKey(env: CoreEnv): string | undefined {
 
 /**
  * The key the lease gate verifies a certificate chain under, which the
- * disclosure header names so an auditor can verify a peer's chain offline
- * (interlace-spec 0.1.0, `wire/disclosure-jsonl.md`): the dev master in dev
+ * disclosure header names. A verifier compares it with the master key it
+ * holds and takes no key from the page (interlace-spec 0.2.0-draft
+ * DISCLOSURE.md §5). It is the dev master in dev
  * mode with `DEV_CA_MASTER` set, in base64 as the gate's bundle carries it
  * (`devCaBundle`), and otherwise the pinned root, which notme signs its bundle
  * with and publishes as its key (`generateBundle`,

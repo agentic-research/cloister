@@ -447,7 +447,10 @@ says. Don't edit `CHANGELOG.md`; `task changelog:fold` writes it.
   `src/routes/bead-create-orchestrator.ts`** — runs the ADR-0012 four-
   step handoff (BlobStore.put → BeadStore.writeBead → TrustStore.applyAttestation →
   optional pending enqueue) for the one state-boundary write that
-  participates in the §13.4 audit. It reads the call's arguments by
+  participates in the §13.4 audit. Step 1 puts the request's canonical
+  bytes, the ones the lease signed, before the bead's, and the row names
+  both digests (`request_hash`, `content_hash`; ADR-0007, amended
+  2026-12-24). It reads the call's arguments by
   `bead_create`'s schema first (`toolArguments`,
   `src/tool-schemas/arguments.ts`), refusing one it does not take with
   -32602 before anything is written, and the row it writes is the bead the
@@ -502,9 +505,14 @@ says. Don't edit `CHANGELOG.md`; `task changelog:fold` writes it.
   serves is a claim, not a pattern compared in `match()`: the check reads it
   under Node, where the CLI runs it.
 - **Disclosure endpoint lives in `src/routes/disclosure.ts`** —
-  `GET /interlace/peers/{fp}` streams a peer's attestation chain +
-  pending state as JSONL, with HMAC-signed cursors and constant-time
-  404 error responses (threat model §9). Declared as a `disclosure`
+  `GET /interlace/peers/{fp}` streams a peer's lease counter, attestation
+  chain + pending state as JSONL, with HMAC-signed cursors and constant-time
+  404 error responses (threat model §9). Each attestation record carries the
+  request its lease signed (`request_hash`, `request_b64`), read from
+  BlobStore in one call that bounds a page's bytes (`getWithin`), so a
+  holder of the page and the master key checks a row without the gateway
+  (ADR-0007, amended 2026-12-24; interlace-spec 0.2.0-draft DISCLOSURE.md,
+  whose §5 runs as `test/helpers/disclosure-check.ts`, held to its vector). Declared as a `disclosure`
   route kind (`manifest/cloister.capnp`). Lease-gated whenever the gate enforces
   (see `resolveLeaseGate` above — not merely "when
   `INTERLACE_ROOT_PUBKEY` is set"); scope `disclosure:<fp>`, the fingerprint

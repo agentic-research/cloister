@@ -1,10 +1,13 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { env, runInDurableObject } from "cloudflare:test";
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CONSTANT_TIME_ERROR_BODY_LEN,
+  DEFAULT_PAGE_SIZE,
   DisclosureRoute,
+  MAX_PAGE_REQUEST_BYTES,
 } from "../../src/routes/disclosure.ts";
+import type { ApplyAttestationArgs } from "../../src/storage/peer-attestations.ts";
 
 // ── Helpers ──────────────────────────────────────────────────────────────
 
@@ -30,15 +33,17 @@ function makeEnv(over: Partial<typeof env> = {}): typeof env {
   }) as typeof env;
 }
 
-const baseAttestation = (over: Record<string, unknown> = {}) => ({
+const baseAttestation = (over: Partial<ApplyAttestationArgs> = {}): ApplyAttestationArgs => ({
   peerFingerprint: PEER,
   contentHash:     HASH_A,
   contentType:     "bead/v1",
   scope:           "tool:bead_create:/r/foo",
   cert:            new Uint8Array([0xCA, 0xFE]),
   sig:             new Uint8Array([0xBA, 0xBE]),
-  prevSelfRef:     null as string | null,
-  prevPeerRef:     null as string | null,
+  // A row written before requests were kept: it names none.
+  requestHash:     null,
+  prevSelfRef:     null,
+  prevPeerRef:     null,
   nowMs:           1_000,
   ...over,
 });
@@ -163,7 +168,7 @@ describe("DisclosureRoute.handle — happy path", () => {
     await trustStub().enqueuePendingAttestation({
       peerFp: PEER, contentHash: HASH_B, scope: "tool:bead_create:/r/bar",
       cert: new Uint8Array([0xAA]), sig: new Uint8Array([0xBB]),
-      nowMs: 5_000,
+      requestHash: null, nowMs: 5_000,
     });
 
     const route = new DisclosureRoute(GOLDEN_POLICY);
@@ -186,7 +191,7 @@ describe("DisclosureRoute.handle — happy path", () => {
     await trustStub().enqueuePendingAttestation({
       peerFp: PEER, contentHash: HASH_A, scope: "tool:bead_create:/r/foo",
       cert: new Uint8Array([0xAA]), sig: new Uint8Array([0xBB]),
-      nowMs: 1_000,
+      requestHash: null, nowMs: 1_000,
     });
     // Hammer through the backoff schedule.
     for (let i = 0; i < 10; i++) {
@@ -544,9 +549,23 @@ import {
   MASTER_PUBKEY_B64_STD,
 } from "../wire/fixtures/cert-chain.ts";
 import { INTERLACE_RECEIPT_HEADER, sha256 } from "../../src/wire/receipts.ts";
-import { base64Decode, base64Encode, base64UrlEncode } from "../../src/wire/base64.ts";
+import { base64Decode, base64Encode, base64UrlDecode, base64UrlEncode } from "../../src/wire/base64.ts";
 import { receiptKey, servedReceiptKey, verifiedReceipt, type ReceiptKey } from "../helpers/receipt-key.ts";
-import { GOLDEN_POLICY } from "../helpers/signed-request.ts";
+import { GOLDEN_POLICY, signedRequest } from "../helpers/signed-request.ts";
+
+/**
+ * A gateway whose gate enforces under the static dev bundle (ADR-0042), so
+ * the fixture's certificates verify with no notme, and which signs its
+ * receipts with `signingKey`.
+ */
+function receiptEnv(signingKey: string): typeof env {
+  return makeEnv({
+    CLOISTER_MODE:       "dev",
+    DEV_CA_MASTER:       MASTER_PUBKEY_B64_STD,
+    DEV_CA_EPOCH:        "7",
+    RECEIPT_SIGNING_KEY: signingKey,
+  });
+}
 
 describe("DisclosureRoute — receipts (RECEIPTS.md §2.6)", () => {
   // One deployment signs with one key at its epoch. The gateway records the
@@ -563,15 +582,6 @@ describe("DisclosureRoute — receipts (RECEIPTS.md §2.6)", () => {
     privSeedB64: EPHEMERAL_PRIV_SEED_B64,
     pubKeyB64:   EPHEMERAL_PUBKEY_B64,
   };
-
-  function receiptEnv(signingKey: string): typeof env {
-    return makeEnv({
-      CLOISTER_MODE:       "dev",
-      DEV_CA_MASTER:       MASTER_PUBKEY_B64_STD,
-      DEV_CA_EPOCH:        "7",
-      RECEIPT_SIGNING_KEY: signingKey,
-    });
-  }
 
   /** A GET the lease signs, and the canonical bytes it signs (interlace-spec 0.1.0 §3.2). */
   async function signedGet(path: string): Promise<{ request: Request; canonical: Uint8Array; nonce: Uint8Array }> {
@@ -636,5 +646,418 @@ describe("DisclosureRoute — receipts (RECEIPTS.md §2.6)", () => {
 
     expect(res.status).toBe(200);
     expect(res.headers.get(INTERLACE_RECEIPT_HEADER)).toBeNull();
+  });
+});
+
+// ── What a verifier checks a page with (ADR-0007, amended 2026-12-24;
+//    interlace-spec 0.2.0-draft DISCLOSURE.md) ───────────────────────────
+//
+// After its header a page carries the peer's `peer_lease_counters` row, and
+// each attestation record carries the request its signature covers. A test
+// that counts a chain's steps or a store's rows runs on a trust store of its
+// own, which no other test in the file has written.
+
+import { blobStoreStub } from "../../src/blob-store.ts";
+import { asDigest, type Digest } from "../../src/storage/types.ts";
+import { trustStoreStub } from "../../src/trust-store.ts";
+import { hexEncode } from "../../src/wire/hex.ts";
+import { withTrustStoreOfItsOwn } from "../helpers/trust-store.ts";
+
+type Line = Record<string, unknown>;
+
+/** A page's lines, each an object. */
+async function linesOf(res: Response): Promise<Line[]> {
+  return (await readJsonl(res)) as Line[];
+}
+
+/**
+ * One step of the lease chain as interlace-spec 0.1.0 §4.1 states it:
+ * sha256_hex(prev || cert_fp || nonce || ts), the four as UTF-8 text with no
+ * separator. Written here, not imported, so a page is held to the spec's
+ * chain and a peer's own arithmetic.
+ */
+async function chainStep(prev: string, certFp: string, nonceB64: string, tsMs: number): Promise<string> {
+  return hexEncode(await sha256(new TextEncoder().encode(`${prev}${certFp}${nonceB64}${tsMs}`)));
+}
+
+/** The chain's value before a peer's first request (§4.1). */
+const CHAIN_GENESIS = "0".repeat(64);
+
+describe("DisclosureRoute — the peer's lease counter", () => {
+  /** The peer the fixture's certificates name. CERT_ADMIN is its, and its scope is `*`. */
+  const ASKER = "sha256:abc123def456";
+  /** A certificate's fingerprint and three nonces, as the lease check hands the store a request's. */
+  const CERT_FP = "5c".repeat(32);
+  const NONCES = ["AAAAAAAAAAAAAAAAAAAAAQ", "AAAAAAAAAAAAAAAAAAAAAg", "AAAAAAAAAAAAAAAAAAAAAw"] as const;
+  const route = new DisclosureRoute(GOLDEN_POLICY, () => MASTER_PUBKEY);
+
+  let key: ReceiptKey;
+  beforeAll(async () => {
+    key = await receiptKey();
+  });
+
+  /** A GET the fixture's peer signs now, with CERT_ADMIN, and what the chain folds of it. */
+  async function askedNow(path: string): Promise<{ request: Request; tsMs: number; nonceB64: string }> {
+    const tsMs = Date.now();
+    const nonce = crypto.getRandomValues(new Uint8Array(16));
+    const { request } = await signedRequest({ method: "GET", body: new Uint8Array(0), url: `http://x${path}`, tsMs, nonce });
+    return { request, tsMs, nonceB64: base64UrlEncode(nonce) };
+  }
+
+  it("a page carries the peer's counter row after the header and before its attestation records", async () => {
+    const own = withTrustStoreOfItsOwn(makeEnv());
+    const store = trustStoreStub(own);
+    await store.verifyLeaseAndAdvanceChain({ peerFp: PEER, certFp: CERT_FP, nonce: NONCES[0], signedTs: 1_000, nowMs: 2_000 });
+    await store.verifyLeaseAndAdvanceChain({ peerFp: PEER, certFp: CERT_FP, nonce: NONCES[1], signedTs: 3_000, nowMs: 4_500 });
+    await store.applyAttestation(baseAttestation());
+
+    const res = await route.handle(makeReq(`/interlace/peers/${PEER}`), own);
+
+    expect(res.status).toBe(200);
+    const lines = await linesOf(res);
+    expect(lines.map((line) => line.type)).toEqual(["header", "lease_counter", "attestation"]);
+    // The head a peer derives from what it sent: two steps from the genesis
+    // value. `updated_at` is the gateway's clock at the second.
+    const head = await chainStep(await chainStep(CHAIN_GENESIS, CERT_FP, NONCES[0], 1_000), CERT_FP, NONCES[1], 3_000);
+    expect(lines[1]).toEqual({
+      type:            "lease_counter",
+      seq:             2,
+      last_chain_hash: head,
+      last_cert_fp:    CERT_FP,
+      updated_at:      4_500,
+    });
+    expect(Object.keys(lines[1]!)).toEqual(["type", "seq", "last_chain_hash", "last_cert_fp", "updated_at"]);
+    // The record is the store's row, less the fingerprint the header carries.
+    expect(await store.getLeaseCounter(PEER)).toEqual({
+      peer_fingerprint: PEER, seq: 2, last_chain_hash: head, last_cert_fp: CERT_FP, updated_at: 4_500,
+    });
+  });
+
+  it("a peer whose only row is its counter is answered with the header and that row, and a peer with no row is not", async () => {
+    const own = withTrustStoreOfItsOwn(makeEnv());
+    await trustStoreStub(own).verifyLeaseAndAdvanceChain({ peerFp: PEER, certFp: CERT_FP, nonce: NONCES[0], signedTs: 1_000, nowMs: 2_000 });
+
+    const res = await route.handle(makeReq(`/interlace/peers/${PEER}`), own);
+    const other = await route.handle(makeReq(`/interlace/peers/${PEER2}`), own);
+
+    expect(res.status).toBe(200);
+    expect(await linesOf(res)).toEqual([
+      { type: "header", version: "v1", peer_fingerprint: PEER, master_public_key: MASTER_PUBKEY },
+      {
+        type:            "lease_counter",
+        seq:             1,
+        last_chain_hash: await chainStep(CHAIN_GENESIS, CERT_FP, NONCES[0], 1_000),
+        last_cert_fp:    CERT_FP,
+        updated_at:      2_000,
+      },
+    ]);
+    expect(other.status).toBe(404);
+    expect((await other.text()).length).toBe(CONSTANT_TIME_ERROR_BODY_LEN);
+  });
+
+  it("a page of a peer that has attestation rows and no counter row carries no counter record", async () => {
+    const own = withTrustStoreOfItsOwn(makeEnv());
+    await trustStoreStub(own).applyAttestation(baseAttestation());
+
+    const lines = await linesOf(await route.handle(makeReq(`/interlace/peers/${PEER}`), own));
+
+    expect(lines.map((line) => line.type)).toEqual(["header", "attestation"]);
+  });
+
+  it("the counter on a page is the page's peer's: a request advances the chain of the peer that signed it, and no other", async () => {
+    _resetCache();
+    const own = withTrustStoreOfItsOwn(receiptEnv(key.setting));
+    const store = trustStoreStub(own);
+    let head = CHAIN_GENESIS;
+    for (const [at, nonce] of NONCES.entries()) {
+      await store.verifyLeaseAndAdvanceChain({ peerFp: PEER, certFp: CERT_FP, nonce, signedTs: 1_000 + at, nowMs: 2_000 + at });
+      head = await chainStep(head, CERT_FP, nonce, 1_000 + at);
+    }
+    const asked = await askedNow(`/interlace/peers/${PEER}`);
+
+    const res = await new DisclosureRoute(GOLDEN_POLICY).handle(asked.request, own);
+
+    expect(res.status).toBe(200);
+    const lines = await linesOf(res);
+    expect(lines.map((line) => line.type)).toEqual(["header", "lease_counter"]);
+    expect(lines[1]).toEqual({ type: "lease_counter", seq: 3, last_chain_hash: head, last_cert_fp: CERT_FP, updated_at: 2_002 });
+    // The asker's chain took the step, from its own genesis.
+    const askerCertFp = hexEncode(await sha256(base64UrlDecode(CERT_ADMIN_B64)));
+    expect(await store.getLeaseCounter(ASKER)).toMatchObject({
+      seq:             1,
+      last_chain_hash: await chainStep(CHAIN_GENESIS, askerCertFp, asked.nonceB64, asked.tsMs),
+      last_cert_fp:    askerCertFp,
+    });
+  });
+
+  it("a page a peer asks for under its own lease counts the request that asked for it, under the page's receipt", async () => {
+    _resetCache();
+    const own = withTrustStoreOfItsOwn(receiptEnv(key.setting));
+    const gated = new DisclosureRoute(GOLDEN_POLICY);
+    const certFp = hexEncode(await sha256(base64UrlDecode(CERT_ADMIN_B64)));
+    const master = base64Encode(base64Decode(MASTER_PUBKEY_B64_STD));
+    // The peer has no row of any kind before it asks: the lease check writes
+    // its counter's first row, and the page carries it.
+    expect(await trustStoreStub(own).peerHasChain(ASKER)).toBe(false);
+
+    const before = Date.now();
+    const first = await askedNow(`/interlace/peers/${ASKER}`);
+    const res = await gated.handle(first.request, own);
+    const after = Date.now();
+
+    expect(res.status).toBe(200);
+    const receipt = await verifiedReceipt(res, key);
+    const body = new Uint8Array(await res.arrayBuffer());
+    // The receipt commits to the bytes that carry the counter (RECEIPTS.md §2.1).
+    expect(receipt.bodyHash).toEqual(await sha256(body));
+    const lines = new TextDecoder().decode(body).trim().split("\n").map((line) => JSON.parse(line) as Line);
+    const head = await chainStep(CHAIN_GENESIS, certFp, first.nonceB64, first.tsMs);
+    expect(lines).toEqual([
+      { type: "header", version: "v1", peer_fingerprint: ASKER, master_public_key: master },
+      { type: "lease_counter", seq: 1, last_chain_hash: head, last_cert_fp: certFp, updated_at: expect.any(Number) },
+    ]);
+    // `updated_at` is the gateway's clock when it verified the request.
+    expect(lines[1]!.updated_at).toBeGreaterThanOrEqual(before);
+    expect(lines[1]!.updated_at).toBeLessThanOrEqual(after);
+
+    const second = await askedNow(`/interlace/peers/${ASKER}`);
+    const next = await linesOf(await gated.handle(second.request, own));
+
+    expect(next[1]).toMatchObject({
+      type:            "lease_counter",
+      seq:             2,
+      last_chain_hash: await chainStep(head, certFp, second.nonceB64, second.tsMs),
+      last_cert_fp:    certFp,
+    });
+  });
+});
+
+describe("DisclosureRoute — the request each row's signature covers", () => {
+  const route = new DisclosureRoute(GOLDEN_POLICY, () => MASTER_PUBKEY);
+  const utf8 = (text: string) => new TextEncoder().encode(text);
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** `bytes`, held by the cluster's blob store as the orchestrator puts a request there, by their digest. */
+  async function held(bytes: Uint8Array): Promise<Digest> {
+    return blobStoreStub(env).put(bytes);
+  }
+
+  /** One attestation row a request, in order, each naming the row before it. */
+  async function chainOf(gateway: typeof env, requests: ReadonlyArray<Digest | null>): Promise<void> {
+    let prev: string | null = null;
+    for (const [at, requestHash] of requests.entries()) {
+      const contentHash = (at + 1).toString(16).padStart(64, "0");
+      const written = await trustStoreStub(gateway).applyAttestation(baseAttestation({ contentHash, prevSelfRef: prev, requestHash }));
+      expect(written.ok, `row ${at + 1} is written`).toBe(true);
+      prev = contentHash;
+    }
+  }
+
+  /** Each attestation record's seq and how many request bytes it carries, null where it carries none. */
+  function carried(lines: readonly Line[]): Array<[unknown, number | null]> {
+    return lines
+      .filter((line) => line.type === "attestation")
+      .map((line) => [line.seq, typeof line.request_b64 === "string" ? base64Decode(line.request_b64).length : null]);
+  }
+
+  /** The lines the route logged, read from the console's calls as `logEvent` writes them: one JSON object a call. */
+  function routeLogs(spy: { mock: { calls: ReadonlyArray<ReadonlyArray<unknown>> } }): Line[] {
+    return spy.mock.calls
+      .flatMap(([line]) => (typeof line === "string" && line.startsWith("{") ? [JSON.parse(line) as Line] : []))
+      .filter((event) => event.target === "disclosure");
+  }
+
+  it("an attestation record carries the request its row names: the bytes the store holds under that digest", async () => {
+    const own = withTrustStoreOfItsOwn(makeEnv());
+    // Canonical request bytes end with the body as it was sent, which need
+    // not be text (interlace-spec 0.1.0 §3.2).
+    const request = Uint8Array.from([...utf8("POST\nhttp://x/mcp\n1700000100000\nAAAAAAAAAAAAAAAAAAAAAA\n"), 0x00, 0xff, 0xfe, 0x80]);
+    const digest = await held(request);
+    await chainOf(own, [digest]);
+
+    const res = await route.handle(makeReq(`/interlace/peers/${PEER}`), own);
+
+    expect(res.status).toBe(200);
+    const [, record] = await linesOf(res);
+    expect(record).toEqual({
+      type:          "attestation",
+      seq:           1,
+      prev_self_ref: null,
+      prev_peer_ref: null,
+      content_hash:  "1".padStart(64, "0"),
+      content_type:  "bead/v1",
+      scope:         "tool:bead_create:/r/foo",
+      cert_b64:      "yv4=",
+      sig_b64:       "ur4=",
+      created_at:    1_000,
+      request_hash:  digest,
+      request_b64:   base64Encode(request),
+    });
+    expect(Object.keys(record!)).toEqual([
+      "type", "seq", "prev_self_ref", "prev_peer_ref", "content_hash", "content_type", "scope",
+      "cert_b64", "sig_b64", "created_at", "request_hash", "request_b64",
+    ]);
+    // The digest is the SHA-256 of the bytes the record carries, so a reader
+    // checks the pair with no key.
+    const carriedBytes = base64Decode(record!.request_b64 as string);
+    expect(Array.from(carriedBytes)).toEqual(Array.from(request));
+    expect(hexEncode(await sha256(carriedBytes))).toBe(digest);
+  });
+
+  it("a row written before requests were kept carries null for its request and its digest, and nothing is logged of it", async () => {
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const own = withTrustStoreOfItsOwn(makeEnv());
+    await chainOf(own, [null]);
+
+    const [, record] = await linesOf(await route.handle(makeReq(`/interlace/peers/${PEER}`), own));
+
+    expect(record).toMatchObject({ type: "attestation", seq: 1, request_hash: null, request_b64: null });
+    expect(routeLogs(warned)).toEqual([]);
+  });
+
+  it("a row whose request the store does not hold carries its digest and no request, and one log line names the row", async () => {
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const own = withTrustStoreOfItsOwn(makeEnv());
+    const present = await held(utf8("a request the store holds"));
+    // The digest of bytes no store was given: they are made here.
+    const absent = asDigest(hexEncode(await sha256(crypto.getRandomValues(new Uint8Array(32)))));
+    await chainOf(own, [present, absent, present]);
+
+    const lines = await linesOf(await route.handle(makeReq(`/interlace/peers/${PEER}`), own));
+
+    expect(lines.slice(1).map((line) => [line.seq, line.request_hash, line.request_b64])).toEqual([
+      [1, present, base64Encode(utf8("a request the store holds"))],
+      [2, absent, null],
+      [3, present, base64Encode(utf8("a request the store holds"))],
+    ]);
+    expect(routeLogs(warned)).toEqual([{
+      target: "disclosure", op: "signed_request", outcome: "request_not_held",
+      peer_fp: PEER, seq: 2, request_hash: absent,
+    }]);
+  });
+
+  it("a pending record names the request the row its retry writes will name, and carries no request", async () => {
+    const own = withTrustStoreOfItsOwn(makeEnv());
+    const digest = await held(utf8("a request a pending attestation names"));
+    const pending = { peerFp: PEER, scope: "tool:bead_create:/r/foo", cert: new Uint8Array([0xAA]), sig: new Uint8Array([0xBB]) };
+    await trustStoreStub(own).enqueuePendingAttestation({ ...pending, contentHash: HASH_A, requestHash: digest, nowMs: 1_000 });
+    await trustStoreStub(own).enqueuePendingAttestation({ ...pending, contentHash: HASH_B, requestHash: null, nowMs: 2_000 });
+
+    const lines = await linesOf(await route.handle(makeReq(`/interlace/peers/${PEER}`), own));
+
+    expect(lines.slice(1)).toEqual([
+      {
+        type: "pending", content_hash: HASH_A, scope: "tool:bead_create:/r/foo", attempts: 0,
+        next_retry_at: 31_000, exhausted: false, created_at: 1_000, last_attempt_at: null, request_hash: digest,
+      },
+      {
+        type: "pending", content_hash: HASH_B, scope: "tool:bead_create:/r/foo", attempts: 0,
+        next_retry_at: 32_000, exhausted: false, created_at: 2_000, last_attempt_at: null, request_hash: null,
+      },
+    ]);
+    expect(Object.keys(lines[1]!)).toEqual([
+      "type", "content_hash", "scope", "attempts", "next_retry_at", "exhausted", "created_at", "last_attempt_at", "request_hash",
+    ]);
+  });
+
+  it("the bounds are the ones DISCLOSURE.md §4 states: 4 MiB of requests, and 100 records", () => {
+    expect(MAX_PAGE_REQUEST_BYTES).toBe(4_194_304);
+    expect(DEFAULT_PAGE_SIZE).toBe(100);
+  });
+
+  it("a page carries requests up to the bound, a row with none adding none, and the first row left out starts the next page", async () => {
+    const own = withTrustStoreOfItsOwn(makeEnv());
+    const half = MAX_PAGE_REQUEST_BYTES / 2;
+    const small = utf8("a small request");
+    const [first, second, last] = [
+      await held(new Uint8Array(half).fill(1)),
+      await held(new Uint8Array(half).fill(2)),
+      await held(small),
+    ];
+    // Rows 1 to 4 carry the bound exactly. Row 5's request would pass it.
+    await chainOf(own, [first, null, second, null, last]);
+
+    const page = await linesOf(await route.handle(makeReq(`/interlace/peers/${PEER}`), own));
+
+    expect(carried(page)).toEqual([[1, half], [2, null], [3, half], [4, null]]);
+    expect(base64Decode(page[1]!.request_b64 as string).every((byte) => byte === 1)).toBe(true);
+    expect(base64Decode(page[3]!.request_b64 as string).every((byte) => byte === 2)).toBe(true);
+    const cursor = page[0]!.next_cursor;
+    expect(typeof cursor).toBe("string");
+
+    const next = await linesOf(await route.handle(
+      makeReq(`/interlace/peers/${PEER}?since=${encodeURIComponent(cursor as string)}`),
+      own,
+    ));
+
+    expect(carried(next)).toEqual([[5, small.length]]);
+    expect(next[0]!.next_cursor).toBeUndefined();
+  });
+
+  it("a row whose request would take a page one byte past the bound starts the next, and a page's first record is carried whatever its size", async () => {
+    const own = withTrustStoreOfItsOwn(makeEnv());
+    const half = MAX_PAGE_REQUEST_BYTES / 2;
+    const small = utf8("a small request");
+    await chainOf(own, [
+      await held(new Uint8Array(half).fill(1)),
+      await held(new Uint8Array(half + 1).fill(3)),
+      await held(new Uint8Array(MAX_PAGE_REQUEST_BYTES + 1).fill(4)),
+      await held(small),
+    ]);
+
+    // Every page moves forward: each cursor names the first row its page left out.
+    const pages: Array<Array<[unknown, number | null]>> = [];
+    let path = `/interlace/peers/${PEER}`;
+    for (let asked = 0; asked < 6; asked++) {
+      const lines = await linesOf(await route.handle(makeReq(path), own));
+      pages.push(carried(lines));
+      const cursor = lines[0]!.next_cursor;
+      if (typeof cursor !== "string") break;
+      path = `/interlace/peers/${PEER}?since=${encodeURIComponent(cursor)}`;
+    }
+
+    expect(pages).toEqual([
+      [[1, half]],
+      [[2, half + 1]],
+      [[3, MAX_PAGE_REQUEST_BYTES + 1]],
+      [[4, small.length]],
+    ]);
+  });
+
+  it("a page reads its rows' requests in one call of the store, in seq order under the bound, and a page of no attestation record reads none", async () => {
+    const calls: Array<{ entries: Array<Digest | null>; maxBytes: number }> = [];
+    const counting = {
+      idFromName: (name: string) => env.BLOB_STORE.idFromName(name),
+      get: () => ({
+        getWithin: async (entries: ReadonlyArray<Digest | null>, maxBytes: number) => {
+          calls.push({ entries: [...entries], maxBytes });
+          return blobStoreStub(env).getWithin(entries, maxBytes);
+        },
+      }),
+    } as unknown as typeof env.BLOB_STORE;
+    const own = withTrustStoreOfItsOwn(makeEnv({ BLOB_STORE: counting }));
+    const [one, two] = [await held(utf8("the first request")), await held(utf8("the second request"))];
+    await chainOf(own, [one, null, two]);
+
+    const lines = await linesOf(await route.handle(makeReq(`/interlace/peers/${PEER}`), own));
+
+    expect(carried(lines)).toEqual([[1, 17], [2, null], [3, 18]]);
+    expect(calls).toEqual([{ entries: [one, null, two], maxBytes: MAX_PAGE_REQUEST_BYTES }]);
+
+    // A peer whose only row is its counter: the page holds no attestation record.
+    const counterOnly = withTrustStoreOfItsOwn(makeEnv({ BLOB_STORE: counting }));
+    await trustStoreStub(counterOnly).verifyLeaseAndAdvanceChain({
+      peerFp: PEER, certFp: "5c".repeat(32), nonce: "AAAAAAAAAAAAAAAAAAAAAQ", signedTs: 1_000, nowMs: 2_000,
+    });
+    calls.length = 0;
+
+    const res = await route.handle(makeReq(`/interlace/peers/${PEER}`), counterOnly);
+
+    expect(res.status).toBe(200);
+    expect((await linesOf(res)).map((line) => line.type)).toEqual(["header", "lease_counter"]);
+    expect(calls).toEqual([]);
   });
 });

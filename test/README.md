@@ -20,7 +20,7 @@ Top-level files cover cross-cutting surfaces:
 | `blob-store.test.ts` | `BlobStore.put` / `BlobStore.get` round-trip + digest stability. |
 | `trust-store.test.ts` | TrustStore DO RPCs: lease-and-chain advance, attestation apply, pending enqueue/drain. |
 | `vault-store.test.ts` | CredentialVault DO: storage, identity gating, KEK source dispatch. |
-| `helpers/` | Shared test fixtures — `signed-request.ts` builds a valid lease envelope for any test that hits `/mcp`. |
+| `helpers/` | Shared test fixtures — `signed-request.ts` builds a valid lease envelope for any test that hits `/mcp`; `disclosure-check.ts` checks a disclosure page's records as a holder of the page and the master key does (interlace-spec 0.2.0-draft `DISCLOSURE.md` §5). |
 
 ## Subdirectories
 
@@ -29,7 +29,7 @@ Top-level files cover cross-cutting surfaces:
 | File | What it asserts |
 |------|----------------|
 | `cross-do-recovery.test.ts` | End-to-end fault injection of the BlobStore → BeadStore → TrustStore handoff. Closes the test-coverage gap acknowledged in threat-model §13.4. Per `cloister-fff647`. |
-| `disclosure-attestation-smoke.test.ts` | Production cross-DO `bead_create` orchestrator + the disclosure endpoint: signed envelope → orchestrator runs → JSONL chain returned. Per `cloister-492c08`. |
+| `disclosure-attestation-smoke.test.ts` | Production cross-DO `bead_create` orchestrator + the disclosure endpoint, on the gateway as declared: signed envelope → orchestrator runs → a third party reads the peer's page under a lease of its own and checks the row with the authority's key: the page's receipt, the request the row's signature covers, the counter's head, and the bead its digest names. Per `cloister-492c08`. |
 | `prompt-injection.test.ts` | A fully-compromised bundle (attacker code in its own V8 isolate) cannot exfiltrate credentials outside its slice grant. Demonstrates the ADR-0013 enforcement claim. Per `cloister-74ce00`. |
 | `orchestrator-rsry-mode-integration.test.ts` | Full bead_create orchestrator with `BEAD_STORAGE_BACKEND="rsry"`: BlobStore.put → rsry stub → TrustStore.applyAttestation lands an attestation row with bead_id linking to rsry's synthetic id. Pins the §13.4 audit-chain reconstitution through the rsry mode + the do-mode bead_id symmetry + the rsry §13.4 short-circuit + the deprecation-warning one-shot semantics. Per `cloister-decf0d` + `cloister-f34f7b`. |
 
@@ -45,6 +45,7 @@ Top-level files cover cross-cutting surfaces:
 |------|----------------|
 | `fixture-mcp-server.ts` | A strict-assert MCP server fixture that surfaces spec violations as recorded assertion targets. Phase 0 of ADR-0015. |
 | `mcp-proxy-server-compliance.test.ts` | The Phase 1/2/3 acceptance contract for cloister-as-MCP-Proxy-Server. All tests are `.skip` intentionally — they encode obligations the current `McpProxyToolBackend` does not yet satisfy. Per `cloister-a2b76f`. |
+| `interlace-disclosure.test.ts` | interlace-spec 0.2.0-draft `DISCLOSURE.md`'s vector: it is built from 0.1.0's vectors, each of §5's steps passes and refuses what it lists (through `helpers/disclosure-check.ts`), and the gateway's route writes its page. |
 
 ### `routes/` — per-route handler tests
 

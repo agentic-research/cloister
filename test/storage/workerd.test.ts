@@ -173,6 +173,114 @@ describe("WorkerdBlobStore", () => {
   });
 });
 
+// ── WorkerdBlobStore.getWithin ─────────────────────────────────────────────
+//
+// Blobs read in order, within a bound on their bytes (ADR-0007, amended
+// 2026-12-24): an entry is returned while the bytes then returned are at most
+// the bound, and the first whatever its size, so a reader that pages through a
+// list always moves forward.
+
+describe("WorkerdBlobStore.getWithin — blobs in order, within a byte bound", () => {
+  /** What a read returned, each blob as its length, a null as null. */
+  const lengths = (read: Array<Uint8Array | null>) => read.map((bytes) => (bytes === null ? null : bytes.length));
+
+  it("returns each blob while the bytes returned stay within the bound, and stops at the first that would pass it", async () => {
+    const stub = freshStub();
+    await runInDurableObject(stub, async (_inst, state) => {
+      const blobs = new WorkerdBlobStore(state.storage.sql, "w1");
+      const ten = await blobs.put(bigBlob(10));
+      const twenty = await blobs.put(bigBlob(20));
+      const thirty = await blobs.put(bigBlob(30));
+      const all = [ten, twenty, thirty];
+
+      expect(lengths(await blobs.getWithin(all, 60))).toEqual([10, 20, 30]); // on the bound
+      expect(lengths(await blobs.getWithin(all, 59))).toEqual([10, 20]);     // one byte under it
+      expect(lengths(await blobs.getWithin(all, 30))).toEqual([10, 20]);
+      expect(lengths(await blobs.getWithin(all, 29))).toEqual([10]);
+      expect(lengths(await blobs.getWithin(all, 10))).toEqual([10]);
+      expect(lengths(await blobs.getWithin([], 60))).toEqual([]);
+      // The bytes are the blobs', in the order asked for.
+      const read = await blobs.getWithin([thirty, ten], 40);
+      expect(bytesEqual(read[0]!, bigBlob(30))).toBe(true);
+      expect(bytesEqual(read[1]!, bigBlob(10))).toBe(true);
+      expect(read.length).toBe(2);
+    });
+  });
+
+  it("returns the first entry whatever its size, and nothing after one that passes the bound", async () => {
+    const stub = freshStub();
+    await runInDurableObject(stub, async (_inst, state) => {
+      const blobs = new WorkerdBlobStore(state.storage.sql, "w2");
+      const ten = await blobs.put(bigBlob(10));
+      const thirty = await blobs.put(bigBlob(30));
+      const empty = await blobs.put(new Uint8Array(0));
+
+      expect(lengths(await blobs.getWithin([thirty, ten], 9))).toEqual([30]);
+      expect(lengths(await blobs.getWithin([thirty, ten], 0))).toEqual([30]);
+      // Past the bound nothing joins: no blob, no empty blob, no entry that names none.
+      expect(lengths(await blobs.getWithin([thirty, empty], 29))).toEqual([30]);
+      expect(lengths(await blobs.getWithin([thirty, null], 29))).toEqual([30]);
+      // On the bound, an entry that adds no bytes still joins.
+      expect(lengths(await blobs.getWithin([thirty, null, empty, ten], 30))).toEqual([30, null, 0]);
+    });
+  });
+
+  it("counts each entry's bytes, so a blob named twice counts twice", async () => {
+    const stub = freshStub();
+    await runInDurableObject(stub, async (_inst, state) => {
+      const blobs = new WorkerdBlobStore(state.storage.sql, "w3");
+      const ten = await blobs.put(bigBlob(10));
+      expect(lengths(await blobs.getWithin([ten, ten, ten], 20))).toEqual([10, 10]);
+      expect(lengths(await blobs.getWithin([ten, ten, ten], 30))).toEqual([10, 10, 10]);
+    });
+  });
+
+  it("returns null for an entry that names no blob and for one the store does not hold, and counts no bytes for either", async () => {
+    const stub = freshStub();
+    await runInDurableObject(stub, async (_inst, state) => {
+      const blobs = new WorkerdBlobStore(state.storage.sql, "w4");
+      const ten = await blobs.put(bigBlob(10));
+      const twenty = await blobs.put(bigBlob(20));
+      const ghost = await digestBytes(enc("never stored"));
+
+      expect(lengths(await blobs.getWithin([null, ten, ghost, twenty, null], 30))).toEqual([null, 10, null, 20, null]);
+      // A first entry that is null is the first entry: the next joins only within the bound.
+      expect(lengths(await blobs.getWithin([null, twenty], 19))).toEqual([null]);
+      expect(lengths(await blobs.getWithin([ghost, twenty], 19))).toEqual([null]);
+      expect(lengths(await blobs.getWithin([ghost, twenty], 20))).toEqual([null, 20]);
+    });
+  });
+
+  it("returns an empty blob as empty bytes, not as one the store does not hold", async () => {
+    const stub = freshStub();
+    await runInDurableObject(stub, async (_inst, state) => {
+      const blobs = new WorkerdBlobStore(state.storage.sql, "w5");
+      const empty = await blobs.put(new Uint8Array(0));
+      const read = await blobs.getWithin([empty], 0);
+      expect(read.length).toBe(1);
+      expect(read[0]).not.toBeNull();
+      expect(read[0]!.length).toBe(0);
+    });
+  });
+
+  it("counts a blob kept in chunks by the bytes of all its chunks", async () => {
+    const stub = freshStub();
+    await runInDurableObject(stub, async (_inst, state) => {
+      const blobs = new WorkerdBlobStore(state.storage.sql, "w6");
+      const size = (1 << 20) + 1; // one byte past the chunk size: two chunks
+      const large = await blobs.put(bigBlob(size));
+      const ten = await blobs.put(bigBlob(10));
+      expect(countRowsIn(state.storage.sql, "w6_blob_chunks")).toBe(2);
+
+      expect(lengths(await blobs.getWithin([ten, large], size + 10))).toEqual([10, size]);
+      expect(lengths(await blobs.getWithin([ten, large], size + 9))).toEqual([10]);
+      expect(lengths(await blobs.getWithin([large, ten], size + 9))).toEqual([size]);
+      const read = await blobs.getWithin([large], 0);
+      expect(bytesEqual(read[0]!, bigBlob(size))).toBe(true);
+    });
+  });
+});
+
 // ── WorkerdRefStore ────────────────────────────────────────────────────────
 
 describe("WorkerdRefStore", () => {
