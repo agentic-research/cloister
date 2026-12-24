@@ -32,10 +32,10 @@
 //   - GET    /v2/                                       -> version handshake
 //   - GET    /v2/_catalog                               -> repo listing
 //   - GET    /v2/<name>/tags/list                       -> tag listing for repo
-//   - HEAD   /v2/<name>/manifests/<reference>           -> existence check
+//   - HEAD   /v2/<name>/manifests/<reference>           -> its GET's answer, without the bytes
 //   - GET    /v2/<name>/manifests/<reference>           -> manifest bytes
 //   - PUT    /v2/<name>/manifests/<reference>           -> store manifest + tag
-//   - HEAD   /v2/<name>/blobs/<digest>                  -> blob existence check
+//   - HEAD   /v2/<name>/blobs/<digest>                  -> its GET's answer, without the bytes
 //   - GET    /v2/<name>/blobs/<digest>                  -> blob bytes
 //   - POST   /v2/<name>/blobs/uploads/                  -> begin blob upload session
 //   - POST   /v2/<name>/blobs/uploads/?digest=...       -> single-shot (monolithic) blob upload
@@ -87,7 +87,7 @@ import { gateAndVerify } from "./lease-middleware.ts";
 import { receiptedAnswer, type ReceiptingGateway } from "./receipt-emitter.ts";
 import { scopeOf } from "./lease-scope.ts";
 import { boundedBody } from "../wire/bounded-body.ts";
-import { digestTag } from "../wire/entity-tag.ts";
+import { digestTag, namesTag } from "../wire/entity-tag.ts";
 import { logEvent } from "../obs/log.ts";
 import { receiptKeyLedger, trustStoreStub } from "../trust-store.ts";
 import { blobStoreStub } from "../blob-store.ts";
@@ -142,6 +142,9 @@ const API_VERSION_VALUE  = "registry/2.0";
  * Both work here.
  */
 const DEFAULT_MANIFEST_MEDIA_TYPE = "application/vnd.oci.image.manifest.v1+json";
+
+/** What a blob is served as: the registry knows it by its digest alone. */
+const BLOB_MEDIA_TYPE = "application/octet-stream";
 
 /**
  * Repo-name validator. OCI spec § "Repository name" grammar:
@@ -261,7 +264,6 @@ export class OciRegistryRoute implements EdgeRoute {
   async handle(request: Request, env: Env): Promise<Response> {
     const url    = request.url;
     const method = request.method;
-    const isHead = method === "HEAD";
 
     // ── Phase 2 push dispatch (POST/PATCH/PUT) ───────────────────────────
     //
@@ -357,30 +359,7 @@ export class OciRegistryRoute implements EdgeRoute {
           manifestDigest = asDigest(hex);
         }
 
-        // ADR-0029 pull-gate: consult per-repo membership BEFORE
-        // BlobStore.get/has. A `false` return collapses to the same
-        // constant-shape 404 a non-existent manifest would produce —
-        // the response body is byte-identical so an attacker probing
-        // cross-tenant namespace cannot distinguish "exists but not
-        // yours" from "doesn't exist anywhere" (§9.4 / ADR-0024).
-        const trustForRead = trustStoreStub(env);
-        const memberOK = await trustForRead.hasRegistryMembership(name, manifestDigest, "manifest");
-        if (!memberOK) {
-          return ociError(404, "MANIFEST_UNKNOWN", `manifest unknown: ${reference}`);
-        }
-        const blob = blobStoreStub(env);
-        if (isHead) {
-          const exists = await blob.has(manifestDigest);
-          if (!exists) {
-            return ociError(404, "MANIFEST_UNKNOWN", `manifest unknown: ${reference}`);
-          }
-          return manifestHeadResponse(manifestDigest);
-        }
-        const bytes = await blob.get(manifestDigest);
-        if (!bytes) {
-          return ociError(404, "MANIFEST_UNKNOWN", `manifest unknown: ${reference}`);
-        }
-        return manifestResponse(bytes, manifestDigest);
+        return readContent(request, env, { kind: "manifest", name, reference, digest: manifestDigest });
       }
     }
 
@@ -400,27 +379,7 @@ export class OciRegistryRoute implements EdgeRoute {
         if (!isDigest(hex)) {
           return ociError(404, "BLOB_UNKNOWN", `blob unknown: ${digest}`);
         }
-        const d = asDigest(hex);
-        // ADR-0029 pull-gate — see manifest pull above for rationale.
-        // Cross-tenant blob probes return constant-shape BLOB_UNKNOWN.
-        const trustForRead = trustStoreStub(env);
-        const memberOK = await trustForRead.hasRegistryMembership(name, d, "blob");
-        if (!memberOK) {
-          return ociError(404, "BLOB_UNKNOWN", `blob unknown: ${digest}`);
-        }
-        const blob = blobStoreStub(env);
-        if (isHead) {
-          const exists = await blob.has(d);
-          if (!exists) {
-            return ociError(404, "BLOB_UNKNOWN", `blob unknown: ${digest}`);
-          }
-          return blobHeadResponse(d);
-        }
-        const bytes = await blob.get(d);
-        if (!bytes) {
-          return ociError(404, "BLOB_UNKNOWN", `blob unknown: ${digest}`);
-        }
-        return blobResponse(bytes, d);
+        return readContent(request, env, { kind: "blob", name, reference: digest, digest: asDigest(hex) });
       }
     }
 
@@ -729,6 +688,83 @@ export class OciRegistryRoute implements EdgeRoute {
   }
 }
 
+// ── Reads of content ──────────────────────────────────────────────────────
+
+/** A manifest or a blob a client reads: its repository, and the digest its reference names. */
+interface ContentRead {
+  readonly kind: "manifest" | "blob";
+  readonly name: string;
+  /** What the request calls it: a digest, or a manifest's tag. */
+  readonly reference: string;
+  readonly digest: Digest;
+}
+
+/** What the store holds of a content: how it is served, and its bytes when they were asked for. */
+interface StoredContent {
+  readonly mediaType: string;
+  readonly length: number;
+  readonly bytes: Uint8Array | null;
+}
+
+/**
+ * The answer to a read of a manifest or a blob, by GET or by HEAD. A HEAD's
+ * is its GET's without the bytes (RFC 9110 §9.3.2). A request that names the
+ * content by its tag holds it already, so its answer is a 304, which says
+ * nothing of the content it leaves out (§13.1.2, §15.4.5).
+ *
+ * The repository's membership is asked first (ADR-0029). A digest it does not
+ * hold and one no repository holds get the same 404, byte for byte, whatever
+ * else the request says, so a client that asks across repositories learns
+ * nothing of another's (threat model §9.4, ADR-0024).
+ */
+async function readContent(request: Request, env: Env, read: ContentRead): Promise<Response> {
+  const { kind, name, reference, digest } = read;
+  const unknown = (): Response =>
+    ociError(404, kind === "manifest" ? "MANIFEST_UNKNOWN" : "BLOB_UNKNOWN", `${kind} unknown: ${reference}`);
+  if (!(await trustStoreStub(env).hasRegistryMembership(name, digest, kind))) return unknown();
+
+  const etag = digestTag(digest);
+  const held = namesTag(request.headers.get("if-none-match"), etag);
+  const sendsBytes = request.method !== "HEAD" && !held;
+  const content = await storedContent(env, kind, digest, sendsBytes);
+  if (content === null) return unknown();
+
+  const headers = { [API_VERSION_HEADER]: API_VERSION_VALUE, etag };
+  if (held) return new Response(null, { status: 304, headers });
+  return new Response(sendsBytes ? (content.bytes as BodyInit) : null, {
+    status: 200,
+    headers: {
+      ...headers,
+      "content-type":          content.mediaType,
+      "content-length":        String(content.length),
+      "docker-content-digest": `sha256:${digest}`,
+    },
+  });
+}
+
+/**
+ * What the store holds under `digest`, or null when it holds nothing there.
+ * A manifest is read whoever asks, since it names its own media type. A
+ * blob's bytes are read when they are to be sent, and otherwise the store
+ * says how many there are.
+ */
+async function storedContent(
+  env: Env,
+  kind: ContentRead["kind"],
+  digest: Digest,
+  withBytes: boolean,
+): Promise<StoredContent | null> {
+  const store = blobStoreStub(env);
+  if (kind === "manifest" || withBytes) {
+    const bytes = await store.get(digest);
+    if (bytes === null) return null;
+    const mediaType = kind === "manifest" ? pickManifestMediaType(bytes) : BLOB_MEDIA_TYPE;
+    return { mediaType, length: bytes.byteLength, bytes };
+  }
+  const length = await store.size(digest);
+  return length === null ? null : { mediaType: BLOB_MEDIA_TYPE, length, bytes: null };
+}
+
 // ── Response builders ─────────────────────────────────────────────────────
 
 function jsonResponse(body: object): Response {
@@ -763,57 +799,6 @@ function pickManifestMediaType(bytes: Uint8Array): string {
     // serve them with a reasonable type rather than fail the pull.
   }
   return DEFAULT_MANIFEST_MEDIA_TYPE;
-}
-
-function manifestResponse(bytes: Uint8Array, digest: Digest): Response {
-  const mediaType = pickManifestMediaType(bytes);
-  return new Response(bytes as BodyInit, {
-    status: 200,
-    headers: {
-      "content-type":          mediaType,
-      "content-length":        String(bytes.byteLength),
-      "docker-content-digest": `sha256:${digest}`,
-      [API_VERSION_HEADER]:    API_VERSION_VALUE,
-      "etag":                  digestTag(digest),
-    },
-  });
-}
-
-function manifestHeadResponse(digest: Digest): Response {
-  return new Response(null, {
-    status: 200,
-    headers: {
-      "content-type":          DEFAULT_MANIFEST_MEDIA_TYPE,
-      "docker-content-digest": `sha256:${digest}`,
-      [API_VERSION_HEADER]:    API_VERSION_VALUE,
-      "etag":                  digestTag(digest),
-    },
-  });
-}
-
-function blobResponse(bytes: Uint8Array, digest: Digest): Response {
-  return new Response(bytes as BodyInit, {
-    status: 200,
-    headers: {
-      "content-type":          "application/octet-stream",
-      "content-length":        String(bytes.byteLength),
-      "docker-content-digest": `sha256:${digest}`,
-      [API_VERSION_HEADER]:    API_VERSION_VALUE,
-      "etag":                  digestTag(digest),
-    },
-  });
-}
-
-function blobHeadResponse(digest: Digest): Response {
-  return new Response(null, {
-    status: 200,
-    headers: {
-      "content-type":          "application/octet-stream",
-      "docker-content-digest": `sha256:${digest}`,
-      [API_VERSION_HEADER]:    API_VERSION_VALUE,
-      "etag":                  digestTag(digest),
-    },
-  });
 }
 
 /**

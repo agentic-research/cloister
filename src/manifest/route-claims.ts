@@ -114,29 +114,36 @@ export const CA_BUNDLE_PATHS = {
   epoch: "/interlace/ca-bundle/:epoch",
 } as const;
 
-const GET = ["GET"] as const;
+/**
+ * How a client reads what a path names: by GET, or by HEAD, which asks for
+ * the GET's answer without its content (RFC 9110 §9.3.2). A route answers
+ * both with the answer it writes for a GET. The runtime sends a HEAD's
+ * without the content, and with the content's length.
+ */
 const READ = ["GET", "HEAD"] as const;
 const claim = (methods: ClaimMethods, pathname: string): Claim => ({ methods, pathname });
 
 /** Where each fixed kind is mounted, and what its route answers there. */
 export const FIXED_MOUNTS = {
-  health: { path: HEALTH_PATH, claims: [claim(GET, HEALTH_PATH)] },
+  health: { path: HEALTH_PATH, claims: [claim(READ, HEALTH_PATH)] },
   // The edge answers every method at its path: POST, and 405 for the rest.
   mcp: { path: MCP_PATH, claims: [claim("any", MCP_PATH)] },
   serviceBindingProxy: { path: "/identity", claims: [claim("any", IDENTITY_PROXY_PATH)] },
   wellKnownInterlace: {
     path: WELL_KNOWN_INTERLACE_PATH,
-    claims: [claim(GET, WELL_KNOWN_INTERLACE_PATH)],
+    claims: [claim(READ, WELL_KNOWN_INTERLACE_PATH)],
   },
-  disclosure: { path: "/interlace/peers", claims: [claim(GET, DISCLOSURE_PATH)] },
+  // No HEAD: a disclosure is content a receipt is signed over (RECEIPTS.md
+  // §2.1), and a HEAD's answer has none.
+  disclosure: { path: "/interlace/peers", claims: [claim(["GET"], DISCLOSURE_PATH)] },
   // Mounted at the root, which holds every path it serves.
   wellKnownIdentityBridge: {
     path: "/",
     claims: [
-      claim(GET, IDENTITY_BRIDGE_PATHS.oidcDiscovery),
-      claim(GET, IDENTITY_BRIDGE_PATHS.jwks),
-      claim(GET, IDENTITY_BRIDGE_PATHS.webfinger),
-      claim(GET, IDENTITY_BRIDGE_PATHS.nostr),
+      claim(READ, IDENTITY_BRIDGE_PATHS.oidcDiscovery),
+      claim(READ, IDENTITY_BRIDGE_PATHS.jwks),
+      claim(READ, IDENTITY_BRIDGE_PATHS.webfinger),
+      claim(READ, IDENTITY_BRIDGE_PATHS.nostr),
       claim(["POST"], IDENTITY_BRIDGE_PATHS.oauthToken),
     ],
   },
@@ -155,11 +162,11 @@ export const FIXED_MOUNTS = {
   },
   wellKnownMcpRegistry: {
     path: "/.well-known/mcp-registry",
-    claims: [claim(GET, MCP_REGISTRY_PATHS.list), claim(GET, MCP_REGISTRY_PATHS.detail)],
+    claims: [claim(READ, MCP_REGISTRY_PATHS.list), claim(READ, MCP_REGISTRY_PATHS.detail)],
   },
   caBundle: {
     path: "/interlace/ca-bundle",
-    claims: [claim(GET, CA_BUNDLE_PATHS.list), claim(GET, CA_BUNDLE_PATHS.epoch)],
+    claims: [claim(READ, CA_BUNDLE_PATHS.list), claim(READ, CA_BUNDLE_PATHS.epoch)],
   },
   vaultProxy: { path: VAULT_PROXY_PATH, claims: [claim("any", `${VAULT_PROXY_PREFIX}*`)] },
 } as const satisfies Record<FixedKind, Mount>;

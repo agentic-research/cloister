@@ -18,6 +18,9 @@
 // dials a binding at, which every placement sets (ADR-0075 §18). Given one,
 // a request through the binding names it, and a peer reads its own name.
 //
+// And it reads what the gateway sends as it is on the wire, where workerd has
+// the last word: a HEAD's answer goes without its content (ADR-0002).
+//
 // What it does not do: build the image. melange and apko are not part of the
 // gate, so the step's shell runs here, not in melange's.
 //
@@ -30,6 +33,7 @@ import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request } from "node:http";
 import { createRequire } from "node:module";
+import { connect } from "node:net";
 import { dirname, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
@@ -274,6 +278,46 @@ test("the staged code serves this checkout's gateway/ by the image's command", {
     }
     // The Durable Objects' store is the directory the run gave it.
     assert.ok(existsSync(join(dir, "store")));
+  } finally {
+    await stopWorkerd(workerd);
+  }
+});
+
+/**
+ * What the server on the unix socket `socketPath` sends in answer to one
+ * request, as it is on the wire: its head, and what follows it.
+ */
+function onTheWire(socketPath, method, path) {
+  return new Promise((done, fail) => {
+    const chunks = [];
+    const socket = connect(socketPath, () => socket.write(`${method} ${path} HTTP/1.1\r\nHost: gateway.test\r\nConnection: close\r\n\r\n`));
+    socket.setTimeout(30_000, () => socket.destroy(new Error(`no end to the answer to ${method} ${path} in 30 s`)));
+    socket.on("data", (chunk) => chunks.push(chunk));
+    socket.on("error", fail);
+    socket.on("end", () => {
+      const sent = Buffer.concat(chunks).toString("latin1");
+      const end = sent.indexOf("\r\n\r\n");
+      done({ head: sent.slice(0, end), content: sent.slice(end + 4) });
+    });
+  });
+}
+
+test("a HEAD is answered with its GET's status and fields, the content's length among them, and no content (ADR-0002)", { timeout: 180_000 }, async () => {
+  const { root } = stagedCode();
+  const dir = join(work, "head");
+  mkdirSync(dir);
+  const run = cluster(dir);
+  const workerd = await startWorkerd([...imageArgs(root, run.config), ...run.flags], run.sockets, { path: "/health", env: hostEnvironment() });
+  try {
+    // An answer a route writes as JSON text, a page it writes as bytes, and one of the registry's.
+    for (const path of ["/health", "/.well-known/mcp-registry/v0.1/servers", "/v2/_catalog"]) {
+      const get = await onTheWire(run.sockets[0], "GET", path);
+      const fields = get.head.toLowerCase().split("\r\n");
+      assert.equal(fields[0], "http/1.1 200 ok", path);
+      assert.ok(get.content.length > 0, `GET ${path} sent no content`);
+      assert.ok(fields.includes(`content-length: ${get.content.length}`), `GET ${path} does not name its content's length:\n${get.head}`);
+      assert.deepEqual(await onTheWire(run.sockets[0], "HEAD", path), { head: get.head, content: "" }, path);
+    }
   } finally {
     await stopWorkerd(workerd);
   }

@@ -24,7 +24,7 @@
 //   - get(digest)   -> Uint8Array | null
 //   - getWithin(entries, maxBytes) -> Array<Uint8Array | null>
 //                                     (blobs in order, within a byte bound)
-//   - has(digest)   -> boolean
+//   - size(digest)  -> number | null  (a blob's length, none of it read)
 //
 // Every method delegates to `WorkerdBlobStore` (src/storage/workerd.ts)
 // which carries the actual SQLite-backed implementation. This DO is the
@@ -86,9 +86,13 @@ export class BlobStore extends DurableObject<Env> {
     return this.inner.getWithin(entries, maxBytes);
   }
 
-  /** Cheap existence check — useful for cross-DO recovery probes. */
-  async has(digest: Digest): Promise<boolean> {
-    return this.inner.has(digest);
+  /**
+   * How many bytes the blob `digest` names holds, or null if absent. None is
+   * read, so a caller that wants a blob's length and not the blob asks this:
+   * the registry does, for a HEAD.
+   */
+  async size(digest: Digest): Promise<number | null> {
+    return this.inner.size(digest);
   }
 
   // No inbound HTTP — BlobStore is a pure cross-bundle RPC target.

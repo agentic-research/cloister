@@ -28,6 +28,7 @@ import { declaredOrigin, serializeOrigins } from "../../src/wire/origin.ts";
 import { storeToolCall, storeToolValue, storedBead as heldBead, storedBeads } from "../helpers/bead-store.ts";
 import { REFUSED, refuseRows, takeRows } from "../helpers/refuse-rows.ts";
 import { runAlarmAfter } from "../helpers/trust-store.ts";
+import { watchedStores } from "../helpers/watched-stores.ts";
 
 const gatewayEnv = env as unknown as Env;
 const CERT = new Uint8Array([0xCA, 0xFE, 0xDE, 0xAD]);
@@ -45,34 +46,6 @@ afterEach(async () => {
   await takeRows(blobStoreStub(gatewayEnv), "store_blobs");
   await takeRows(trustStoreStub(gatewayEnv), "peer_attestations");
 });
-
-/**
- * The gateway's env, and each call a store got through it, by the store's
- * binding and the method, in order. A store that is not among them is one the
- * call never reached.
- */
-function watched(): { callEnv: Env; calls: string[] } {
-  const calls: string[] = [];
-  const watch = (binding: "BLOB_STORE" | "BEAD_STORE" | "TRUST_STORE") => {
-    const real = gatewayEnv[binding] as DurableObjectNamespace;
-    return {
-      idFromName: (name: string) => real.idFromName(name),
-      get: (id: DurableObjectId) => {
-        const stub = real.get(id) as unknown as Record<string, (...args: unknown[]) => unknown>;
-        return new Proxy({}, {
-          get: (_, method) => (...args: unknown[]) => {
-            calls.push(`${binding}.${String(method)}`);
-            return stub[String(method)]!(...args);
-          },
-        });
-      },
-    };
-  };
-  const callEnv = Object.assign({}, gatewayEnv, {
-    BLOB_STORE: watch("BLOB_STORE"), BEAD_STORE: watch("BEAD_STORE"), TRUST_STORE: watch("TRUST_STORE"),
-  }) as unknown as Env;
-  return { callEnv, calls };
-}
 
 /**
  * The canonical request a lease signs for one call (interlace-spec 0.1.0
@@ -149,7 +122,7 @@ describe("bead_create's arguments are its schema's", () => {
       ["an origin that is empty", { repo: repoPath, title: "t", origins: [""] }],
       ["arguments that are not an object", "bead"],
     ];
-    const { callEnv, calls } = watched();
+    const { callEnv, calls } = watchedStores(gatewayEnv);
     for (const [label, args] of cases) {
       const refused = await refusal(args, peerFp, undefined, callEnv);
       expect(refused.code, label).toBe(INVALID_PARAMS);
@@ -232,7 +205,7 @@ describe("bead_create's row is the bead it hashed", () => {
 
 describe("bead_create's handoff, a store at a time", () => {
   it("puts the request and the bead, then writes the bead's row, then its attestation", async () => {
-    const { callEnv, calls } = watched();
+    const { callEnv, calls } = watchedStores(gatewayEnv);
     await create({ repo: repo(), title: "in order" }, peer(), undefined, undefined, callEnv);
     expect(calls).toEqual([
       "BLOB_STORE.put", "BLOB_STORE.put", "BEAD_STORE.writeBead", "TRUST_STORE.applyAttestation",
@@ -243,7 +216,7 @@ describe("bead_create's handoff, a store at a time", () => {
     const repoPath = repo();
     const peerFp = peer();
     const request = requestBytes();
-    const { callEnv, calls } = watched();
+    const { callEnv, calls } = watchedStores(gatewayEnv);
     await refuseRows(beadStoreStub(gatewayEnv, repoPath), "beads");
 
     const refused = await refusal({ repo: repoPath, title: "unwritten" }, peerFp, request, callEnv);
@@ -279,7 +252,7 @@ describe("bead_create's attestation names the request the lease signed", () => {
     const repoPath = repo();
     const peerFp = peer();
     const request = requestBytes();
-    const { callEnv, calls } = watched();
+    const { callEnv, calls } = watchedStores(gatewayEnv);
     await refuseRows(blobStoreStub(gatewayEnv), "store_blobs");
 
     const refused = await refusal({ repo: repoPath, title: "unheld" }, peerFp, request, callEnv);
@@ -287,7 +260,7 @@ describe("bead_create's attestation names the request the lease signed", () => {
     expect(refused.code).toBe(INTERNAL_ERROR);
     expect(refused.message).toBe(`bead_create: BlobStore.put failed: ${REFUSED}`);
     expect(calls).toEqual(["BLOB_STORE.put"]);
-    expect(await blobStoreStub(gatewayEnv).has(await digestBytes(request))).toBe(false);
+    expect(await blobStoreStub(gatewayEnv).size(await digestBytes(request))).toBeNull();
     expect(await attested(peerFp)).toEqual({ chain: [], pending: [] });
     expect(await storedBeads(gatewayEnv, repoPath)).toEqual([]);
   });
@@ -296,7 +269,7 @@ describe("bead_create's attestation names the request the lease signed", () => {
     const repoPath = repo();
     const peerFp = peer();
     const request = requestBytes();
-    const { callEnv, calls } = watched();
+    const { callEnv, calls } = watchedStores(gatewayEnv);
     // The store takes the request, the first put, and nothing else.
     await refuseRows(blobStoreStub(gatewayEnv), "store_blobs", `NEW.digest IS NOT '${await digestBytes(request)}'`);
 

@@ -355,6 +355,35 @@ over every pathname up to a length, each route's `match()` to its claims, and
 the containment the check decides to a count over every request up to a
 length.
 
+## Amendment — 2026-12-24, a HEAD is answered as its GET (cloister-ca2582)
+
+**A route answers a HEAD wherever it answers a GET.** RFC 9110 has a server
+support both (§9.1), and has a HEAD's answer be its GET's without the content,
+under the fields the GET's is sent with (§9.3.2). The claims of the amendment
+above named GET alone for every page but the registry's, so no route claimed a
+HEAD of one: the router answered it 404, as it answers a path nothing serves,
+or gave it to a later route that takes every method. Each such claim now names
+both methods (`READ`, `src/manifest/route-claims.ts`), and a route writes one
+answer for the two. The runtime sends a HEAD's without the content and with
+the content's length, so a page's route does nothing for a HEAD.
+
+**The disclosure alone takes no HEAD.** Its receipt is signed over the bytes
+of its answer (interlace-spec 0.2.0-draft RECEIPTS.md §2.1), and a peer checks
+it against the bytes it received (§2.2.1 step 10), of which a HEAD's answer
+has none.
+
+The registry's HEADs were answers of their own: a manifest's gave the default
+media type whatever the manifest was, and neither a manifest's nor a blob's
+gave the content's length. One function now answers each read of either
+(ADR-0029, amended 2026-12-24).
+
+`test/manifest/route-claims.test.ts` holds each claim that takes a GET, but
+for the disclosure's, to take a HEAD. `test/routes/published-page.test.ts`
+asks the shipped gateway for each such claim both ways and holds the two
+answers to one status and one set of fields, and
+`gen/test/emit-workerd-code.test.mjs` reads both off the wire, from the built
+gateway on the workerd its image runs.
+
 ## See also
 
 - [ADR-0001](0001-workerd-mcp-gateway.md) — workerd choice and packaging story

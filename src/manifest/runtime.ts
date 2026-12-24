@@ -110,7 +110,7 @@ function toEdgeRoute(route: Route, manifest: Gateway): EdgeRoute {
     return new WellKnownIdentityBridgeRoute(manifest);
   }
   if ("ociRegistry" in k) {
-    // OCI Distribution Spec (v1.1) registry, Phase 1 read-only (cloister-cabd57).
+    // OCI Distribution Spec (v1.1) registry: pulls and lease-gated pushes.
     // One EdgeRoute handles every `/v2/*` endpoint because they all
     // project the same content-addressed substrate: blobs from
     // BlobStore + tag→manifest mapping from TrustStore.registry_tags.
