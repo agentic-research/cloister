@@ -12,13 +12,21 @@ import { ENV_FILE_SETTINGS, envFileArgs } from "./wrangler-env-files.mjs";
 export class LocalDevError extends Error {}
 
 /**
+ * The port the local router serves at, which a run's health check and shim
+ * reach it at. Its wrangler is named it: named none, wrangler serves at another
+ * free port when this one is taken, and what holds this one answers instead
+ * (ADR-0042, amended 2026-12-24).
+ */
+export const ROUTER_PORT = 8787;
+
+/**
  * Start the local Worker router directly; Taskfile is only an optional alias.
  *
  * It runs the checkout's wrangler, `wrangler dev`, by its own bin with the
  * Node that runs this, and no package manager (./wrangler-bin.mjs), named
  * the checkout's `wrangler.toml`, so it reads no config from a directory
- * above (./wrangler-config.mjs). wrangler
- * binds the checkout's `.env.local`, then each of `envFiles`, a later file's
+ * above (./wrangler-config.mjs), and its port, so it serves there or ends.
+ * wrangler binds the checkout's `.env.local`, then each of `envFiles`, a later file's
  * value over an earlier one's, and no other file (./wrangler-env-files.mjs).
  * It is given `env` and the settings that it bind those files alone: a run
  * gives the environment it states for each `wrangler dev` it starts
@@ -53,7 +61,10 @@ export function startLocalRouter({
   if (wrangler === null) {
     throw new LocalDevError(`wrangler is not installed in ${checkout}.\nRun: cloister install`);
   }
-  return spawn(process.execPath, [wrangler.bin, "dev", "--config", checkoutWranglerConfig(checkout), ...envFileArgs([localEnv, ...envFiles], { existsSync })], {
+  return spawn(process.execPath, [
+    wrangler.bin, "dev", "--config", checkoutWranglerConfig(checkout), "--port", String(ROUTER_PORT),
+    ...envFileArgs([localEnv, ...envFiles], { existsSync }),
+  ], {
     cwd: checkout,
     stdio: "inherit",
     detached: true,

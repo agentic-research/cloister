@@ -139,6 +139,8 @@ export const SOCKET_MODULES = Object.freeze({
   "cli/lib/harness/receipt-signer.mjs":
     "None: it serves a run's receipt signer on the host's loopback address, to the run's gateway alone, by a " +
     "token (ADR-0042, amended 2026-12-23), and connects to nothing.",
+  "cli/lib/ports.mjs":
+    "None: it binds a TCP port to learn whether something holds it, lets it go, and connects to nothing.",
 });
 
 /** Whether `name` is a parameter of the function `node` lies in. */

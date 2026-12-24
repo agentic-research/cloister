@@ -21,13 +21,13 @@
 //
 // Lifecycle (ADR-0071 §1, `up`'s foreground rules):
 //   - every edge port is RESERVED before anything is started. Each port is
-//     first probed on every address (0.0.0.0 and [::], exclusive), because on
-//     macOS a loopback bind succeeds even while the same user listens on a
-//     wildcard address, and would silently take the port from that holder.
-//     Then it is bound on loopback. A busy port is refused by name. A holder
-//     that appears on a wildcard address between the probe and the bind is NOT
-//     detected. Nothing has been started at that point, so nothing needs
-//     stopping.
+//     first asked about at every loopback and wildcard address (`addressInUse`,
+//     ../ports.mjs), because on macOS a loopback bind succeeds even while the
+//     same user listens on a wildcard address, and would silently take the port
+//     from that holder. Then it is bound on loopback. A busy port is refused by
+//     name. A holder that appears on a wildcard address between the question
+//     and the bind is NOT detected. Nothing has been started at that point, so
+//     nothing needs stopping.
 //   - a connection that arrives before its bundle is bound is closed at once:
 //     there is nothing to relay to yet.
 //   - after the bundle is bound, `activate()` starts relaying.
@@ -37,6 +37,7 @@
 import { createServer as netCreateServer, connect as netConnect } from "node:net";
 import { join } from "node:path";
 
+import { addressInUse } from "../ports.mjs";
 import { checkableBundle, publishedPorts } from "./connections.mjs";
 
 /** Host address of every edge listener. Loopback only, never all interfaces. */
@@ -98,39 +99,23 @@ export async function openEdgeListeners(edges, deps = {}) {
   return listeners;
 }
 
-function busyError(edge) {
+function busyError(edge, at) {
   return new Error(
-    `host port ${EDGE_HOST}:${edge.port} is already in use, and bundle "${edge.bundle}" ` +
+    `host port ${at} is already in use, and bundle "${edge.bundle}" ` +
       `port "${edge.name}" (expose = "edge") publishes on it. Nothing was started. ` +
       `Find what holds it: lsof -nP -iTCP:${edge.port} -sTCP:LISTEN`,
   );
 }
 
-/** Bind-and-release one probe. Resolves null if free, else the error. */
-function probeBind(createServer, listenOptions) {
-  return new Promise((resolve) => {
-    const probe = createServer();
-    probe.once("error", (error) => resolve(error));
-    probe.listen({ ...listenOptions, exclusive: true }, () => probe.close(() => resolve(null)));
-  });
-}
-
-/**
- * Refuse a port some other listener holds on a wildcard address. Loopback bind
- * alone cannot see those on macOS (SO_REUSEADDR).
- */
+/** Refuse a port something holds at an address of this machine's. */
 async function assertNotHeld(edge, createServer) {
-  const v4 = await probeBind(createServer, { host: "0.0.0.0", port: edge.port });
-  if (v4) {
-    if (v4.code === "EADDRINUSE") throw busyError(edge);
-    throw new Error(`could not probe ${describeEdge(edge)} on 0.0.0.0 (${v4.code ?? "error"}): ${v4.message}`);
+  let at;
+  try {
+    at = await addressInUse(edge.port, { createServer });
+  } catch (error) {
+    throw new Error(`could not publish ${describeEdge(edge)}: ${error.message}`, { cause: error });
   }
-  const v6 = await probeBind(createServer, { host: "::", port: edge.port, ipv6Only: true });
-  if (v6) {
-    if (v6.code === "EADDRINUSE") throw busyError(edge);
-    if (v6.code === "EADDRNOTAVAIL" || v6.code === "EAFNOSUPPORT") return; // no IPv6 on this host
-    throw new Error(`could not probe ${describeEdge(edge)} on :: (${v6.code ?? "error"}): ${v6.message}`);
-  }
+  if (at !== null) throw busyError(edge, at);
 }
 
 async function listen(edge, { createServer, connect, errLog }) {
@@ -174,7 +159,7 @@ async function listen(edge, { createServer, connect, errLog }) {
     const onError = (error) => {
       server.off("listening", onListening);
       if (error.code === "EADDRINUSE") {
-        reject(busyError(edge));
+        reject(busyError(edge, `${EDGE_HOST}:${edge.port}`));
       } else {
         reject(new Error(`could not publish ${describeEdge(edge)}: ${error.message}`));
       }

@@ -155,6 +155,8 @@ test("a stop during the start ends the start, which throws the stop, with what i
   const { plan, artifacts, deps, started, router, runDir } = confinedSession(t);
   const stop = new AbortController();
   const starting = launchSession(plan, artifacts, { ...deps, stop: stop.signal, waitForHealth: waitsForTheEnd });
+  // The router is started, and the run waits for it.
+  await settled();
   const asked = new StopRequested("SIGINT");
   stop.abort(asked);
   await assert.rejects(starting, (error) => error === asked);
@@ -167,6 +169,7 @@ test("a stop during the start ends the start, which throws the stop, with what i
 test("a child that cannot start ends the start, which says why", async (t) => {
   const { plan, artifacts, deps, router, runDir } = confinedSession(t);
   const starting = launchSession(plan, artifacts, { ...deps, waitForHealth: waitsForTheEnd });
+  await settled();
   // What the system says of a program it cannot start: an error, and no exit.
   router.pid = undefined;
   router.emit("error", Object.assign(new Error("spawn node ENOENT"), { code: "ENOENT" }));
@@ -192,9 +195,46 @@ test("a port taken when the session starts is refused, with what the run wrote r
   const { plan, artifacts, deps, started, router, runDir } = confinedSession(t);
   const taken = new PreconditionError("port 8787 is in use");
   await assert.rejects(
-    launchSession(plan, artifacts, { ...deps, assertPortsFree: () => { throw taken; } }),
+    launchSession(plan, artifacts, { ...deps, assertPortsFree: async () => { throw taken; } }),
     (error) => error === taken,
   );
+  assert.deepEqual(started, []);
+  assert.deepEqual(router.signals, []);
+  assert.equal(existsSync(runDir), false);
+  assert.equal(artifacts.receiptSigner.closed, 1, "the run's receipt signer is stopped");
+});
+
+test("the ports a session asks about are the gateway's, the shim's and each companion's it starts", async (t) => {
+  const companionDir = testDirectory(t, "run-ends-companion-");
+  const { plan, artifacts, deps } = confinedSession(t, {
+    companions: [
+      { binding: "FIXTURE", service: "fixture-worker", envVar: "FIXTURE_DIR", port: 8810, dir: companionDir },
+      { binding: "ABSENT", service: "absent-worker", envVar: "ABSENT_DIR", port: 8811, dir: null },
+    ],
+  });
+  plan.shimPort = 9123;
+  /** @type {number[][]} */
+  const asked = [];
+  const session = await launchSession(plan, artifacts, { ...deps, assertPortsFree: async (ports) => { asked.push(ports); } });
+  assert.deepEqual(asked, [[8787, 9123, 8810]]);
+  await session.shutdown();
+});
+
+test("a run asked to stop while its ports are asked about starts nothing", async (t) => {
+  const { plan, artifacts, deps, started, router, runDir } = confinedSession(t);
+  const stop = new AbortController();
+  const asked = new StopRequested("SIGTERM");
+  let routers = 0;
+  await assert.rejects(
+    launchSession(plan, artifacts, {
+      ...deps,
+      stop: stop.signal,
+      startLocalRouter: () => { routers += 1; return router; },
+      assertPortsFree: async () => { stop.abort(asked); },
+    }),
+    (error) => error === asked,
+  );
+  assert.equal(routers, 0, "the router is not started");
   assert.deepEqual(started, []);
   assert.deepEqual(router.signals, []);
   assert.equal(existsSync(runDir), false);
@@ -480,7 +520,8 @@ test("a port taken before setup refuses the run, which makes no authority and wr
   await assert.rejects(
     launch(request, {
       ...deps,
-      assertPortsFree: () => { throw taken; },
+      assertPortsFree: async () => { throw taken; },
+      ensureWorkerArtifacts: async () => assert.fail("the Worker's modules were fetched"),
       devAuthority: async () => assert.fail("an authority was made"),
     }),
     (error) => error === taken,

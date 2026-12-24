@@ -4,7 +4,9 @@
 // it: by Node, with an IPC channel (`launchSession`, cli/lib/harness/launch.mjs).
 // It asks the run for a certificate when a request needs one, signs with the
 // one the run's authority issued, and ends when the channel closes, as Node
-// closes it when the run ends, however it ends.
+// closes it when the run ends, however it ends. It ends, too, when it cannot
+// listen at the port the run names it, so a run never reaches another server
+// there.
 //
 // node:test, as the shim's other tests are: the shim is a Node program, and
 // the worker tests run in workerd.
@@ -12,6 +14,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { createServer } from "node:http";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -52,14 +55,14 @@ function until(emitter, event, ready, what) {
 }
 
 /**
- * The shim, started as a run starts it, forwarding to `cloisterBaseUrl`, once
- * it listens.
+ * The shim, started as a run starts it, at `port`, forwarding to
+ * `cloisterBaseUrl`, and what it prints.
  *
  * @param {import("node:test").TestContext} t
+ * @param {number} port
  * @param {string} cloisterBaseUrl
  */
-async function startedShim(t, cloisterBaseUrl) {
-  const port = await freePort();
+function spawnShim(t, port, cloisterBaseUrl) {
   const shim = spawn(process.execPath, [MAIN], {
     stdio: ["ignore", "pipe", "pipe", "ipc"],
     env: { PATH: process.env.PATH, CLOISTER_BASE_URL: cloisterBaseUrl, HARNESS_SHIM_PORT: String(port) },
@@ -70,6 +73,18 @@ async function startedShim(t, cloisterBaseUrl) {
   t.after(() => {
     if (shim.exitCode === null && shim.signalCode === null) shim.kill("SIGKILL");
   });
+  return { shim, output };
+}
+
+/**
+ * The shim, started at a free port, once it listens.
+ *
+ * @param {import("node:test").TestContext} t
+ * @param {string} cloisterBaseUrl
+ */
+async function startedShim(t, cloisterBaseUrl) {
+  const port = await freePort();
+  const { shim, output } = spawnShim(t, port, cloisterBaseUrl);
   const listening = `harness-shim listening on http://127.0.0.1:${port} → ${cloisterBaseUrl}\n`;
   await until(shim.stdout, "data", () => output.stdout === listening, () => JSON.stringify(output));
   return { shim, port, output };
@@ -135,4 +150,16 @@ test("the shim ends when the channel to the run that started it closes", async (
   await until(shim, "exit", () => ended !== null, () => JSON.stringify(output));
   assert.deepEqual(ended, { code: 0, signal: null });
   assert.equal(output.stderr, "harness-shim: the run that started the shim has ended, and so does the shim\n");
+});
+
+test("the shim ends when something else holds its port, and says which address", async (t) => {
+  const holder = createServer();
+  await new Promise((listening) => holder.listen(0, "127.0.0.1", () => listening(undefined)));
+  t.after(() => new Promise((closed) => holder.close(() => closed(undefined))));
+  const { port } = /** @type {import("node:net").AddressInfo} */ (holder.address());
+  const { shim, output } = spawnShim(t, port, "http://127.0.0.1:9");
+  const [code, signal] = await once(shim, "close", { signal: AbortSignal.timeout(BOUND_MS) });
+  assert.deepEqual({ code, signal }, { code: 1, signal: null }, JSON.stringify(output));
+  assert.equal(output.stdout, "", "it never says that it listens");
+  assert.ok(output.stderr.includes(`listen EADDRINUSE: address already in use 127.0.0.1:${port}`), output.stderr);
 });

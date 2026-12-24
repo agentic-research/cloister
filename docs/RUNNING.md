@@ -141,8 +141,9 @@ This is a prerequisite for **`cloister run` only**. `task lint`, `task test` and
 `task verify` do not need it and must never need it — a gate that required a
 local credential to run would be a gate contributors could not run.
 
-**3. Ports 8787 and 8799 free.** A run checks both ports before it starts and
-names the process holding either one.
+**3. Ports 8787 and 8799 free**, and 8810 and up, one for each companion
+Worker the run starts. A run starts only while nothing else holds one of them
+([The ports a run serves at](#the-ports-a-run-serves-at)).
 
 **4. Companion Workers (optional).** A run may declare service bindings to other
 Workers — cloister's own `wrangler.toml` binds `env.NOTME` to `notme-bot`. A
@@ -254,6 +255,24 @@ when that is set). No grant of a confined run reaches that directory, and a
 The checkout holds no `.dev.vars`: no launch reads one, and a `wrangler dev`
 started by hand binds one in place of `.env.local`. `task lint` refuses one
 (`config:check`), and so does each launch.
+
+### The ports a run serves at
+
+| Port on `127.0.0.1` | What serves there |
+|---|---|
+| 8787 | cloister, by `wrangler dev` |
+| 8799, or what `HARNESS_SHIM_PORT` says | the harness shim |
+| 8810 and up | each companion Worker the run starts |
+
+The run, the shim and the harness each reach a server by its port, so what
+answers there must be what the run started. A run asks the system whether
+something holds one of its ports before it writes anything, and again before
+it starts anything. While something does, it starts nothing, and names each
+address held and the command that finds what holds it. Each process it starts
+is told its port, and ends when it cannot serve there, which ends the run or,
+for a companion Worker, costs the routes its binding serves.
+
+A shim port that is cloister's or a companion's is refused.
 
 ### What a run keeps
 
@@ -440,20 +459,6 @@ install dialog** rather than a clear denial.
 writable because nono's grants are a union — a read grant does not narrow a
 writable parent — so a skill substituted mid-run is caught on the *next* run.
 Relocating the skills tree behind a symlink closes this; see ADR-0061.
-
-**Ports ARE checked now, fail-closed.** A run refuses to start if 8787, 8799 or
-a companion's port (8810+) is held, and names how to find and clear the holder.
-
-This is not tidiness. `wrangler dev` does not fail on a busy port — it moves to
-the next free one. So a leaked cloister on 8787 meant the next run bound 8788
-while the health check polled 8787 and got a healthy 200 **from the stale
-server**: the run reported success while the shim talked to an old build. Five
-leaks accumulated that way during testing (8787–8791).
-
-The leak itself is fixed too — each process a run starts beside the harness
-leads a process group of its own, and the run stops the group, so it takes
-`cloister → wrangler → workerd` with it instead of only the leader ([How a run
-ends](#how-a-run-ends)).
 
 **No subscription auth**, as above. Custody lane only.
 
