@@ -53,11 +53,10 @@ import { pickAllowedOrigin } from "../cors.ts";
 import {
   gateAndVerify,
   leaseErrorResponse,
-  type LeasePolicy,
   type VerifiedLease,
 } from "./lease-middleware.ts";
 import { LEASE_ALONE, scopeOf, type LeaseNeed } from "./lease-scope.ts";
-import { receiptedAnswer } from "./receipt-emitter.ts";
+import { receiptedAnswer, type ReceiptIdentity, type ReceiptingGateway } from "./receipt-emitter.ts";
 import { receiptKeyLedger } from "../trust-store.ts";
 import { runBeadCreateOrchestrator } from "./bead-create-orchestrator.ts";
 import {
@@ -306,16 +305,16 @@ export class McpEdgeRoute implements EdgeRoute {
    */
   private readonly supportedVersions: readonly string[];
 
-  /** What the gateway declares of the certificates its lease check accepts. */
-  private readonly policy: LeasePolicy;
+  /** What the gateway declares of the certificates its lease check accepts, and of the actor its receipts name. */
+  private readonly gateway: ReceiptingGateway;
 
   constructor(
     backends: readonly ToolBackend[],
-    policy: LeasePolicy,
+    gateway: ReceiptingGateway,
     supportedVersions?: readonly string[],
   ) {
     this.backends = backends;
-    this.policy = policy;
+    this.gateway = gateway;
     assertNoDuplicateToolNames(backends);
     // Runtime default — manifest is authoritative when set, otherwise the
     // sessionless revision ALONE.
@@ -437,11 +436,12 @@ export class McpEdgeRoute implements EdgeRoute {
     // notification needs a valid lease alone: it is never dispatched, so it
     // calls nothing, whatever its method (SCOPES.md §4).
     const need = message.kind === "notification" ? LEASE_ALONE : requestNeed(method, params);
-    const verdict = await gateAndVerify(env, nowMs, { req: request, body, method, need, policy: this.policy });
+    const verdict = await gateAndVerify(env, nowMs, { req: request, body, method, need, policy: this.gateway.policy });
     if (verdict.kind === "reject") {
       return withCors(leaseErrorResponse(answerId(messageId(message), sessionless), verdict.code, verdict.message), allowOrigin);
     }
     const lease: VerifiedLease | undefined = verdict.kind === "pass" ? verdict.lease : undefined;
+    const identity: ReceiptIdentity = { actor: this.gateway.actor, keys: receiptKeyLedger(env) };
 
     // ── A notification (JSON-RPC 2.0 §4.1; ADR-0015, amended 2026-12-23) ──
     //
@@ -456,7 +456,7 @@ export class McpEdgeRoute implements EdgeRoute {
     if (message.kind === "notification") {
       this.notify(message.note, env, lease, sessionless, ctx);
       const accepted = new Response(null, { status: 202, headers: { "Access-Control-Allow-Origin": allowOrigin } });
-      return receiptedAnswer(accepted, env, receiptKeyLedger(env), lease, "mcp_edge");
+      return receiptedAnswer(accepted, env, identity, lease, "mcp_edge");
     }
 
     const out = await this.dispatch(message.req, env, lease, nowMs, sessionless);
@@ -482,7 +482,7 @@ export class McpEdgeRoute implements EdgeRoute {
     const answer = Response.json(out, {
       headers: { "Access-Control-Allow-Origin": allowOrigin },
     });
-    return receiptedAnswer(answer, env, receiptKeyLedger(env), lease, "mcp_edge", this.originsForRequest(text, env));
+    return receiptedAnswer(answer, env, identity, lease, "mcp_edge", this.originsForRequest(text, env));
   }
 
   /**

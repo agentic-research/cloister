@@ -75,9 +75,9 @@ test("a resolver that reads its binding nowhere is refused: the table names wher
   assert.deepEqual(sites("RECEIPT_SIGNING_KEY", "unread"), ["src/routes/receipt-emitter.ts"]);
 });
 
-test("the OWNED table covers the receipt + vault + dev-CA + dev-overlay + disclosure secrets", () => {
+test("the OWNED table covers the receipt + vault + dev-CA + dev-overlay + disclosure secrets, and the actor's fingerprint", () => {
   const names = new Set(OWNED.map((o) => o.name));
-  for (const expected of ["RECEIPT_SIGNING_KEY", "VAULT_KEK_SOURCE", "DEV_CA_MASTER", "DEV_PASSTHROUGH_SERVICES", "INTERLACE_DISCLOSURE_HMAC_KEY"]) {
+  for (const expected of ["RECEIPT_SIGNING_KEY", "VAULT_KEK_SOURCE", "DEV_CA_MASTER", "DEV_PASSTHROUGH_SERVICES", "INTERLACE_DISCLOSURE_HMAC_KEY", "INTERLACE_ACTOR_FP"]) {
     assert.ok(names.has(expected), `OWNED should cover ${expected}`);
   }
 });

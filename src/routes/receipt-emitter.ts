@@ -37,6 +37,7 @@ import {
   INTERLACE_RECEIPT_HEADER,
   buildHeadersCommittedBytes,
   makeReceiptSignerFromKeypair,
+  type CommitmentSigner,
   type ReceiptSigner,
   sha256,
   signCommitmentToHeader,
@@ -44,53 +45,57 @@ import {
 } from "../wire/receipts.ts";
 import { base64Decode } from "../wire/base64.ts";
 import { canonicalDecimalValue } from "../wire/decimal.ts";
-import { hexDecode, hexEncode } from "../wire/hex.ts";
 import { devCa } from "../storage/ca-bundle-source.ts";
 import {
   DelegatedReceiptSigner,
   delegatedReceiptSignerFrom,
+  epochMoved,
   httpReceiptSigner,
-  signDelegatedCommitmentToHeader,
 } from "../wire/receipt-delegated-signer.ts";
 import { bearerTokenProblem } from "../../vault/src/kek-source.ts";
 import { logEvent } from "../obs/log.ts";
 import { originsDigest, type OriginSet } from "../wire/origin.ts";
 import type { ReceiptKeyLedger } from "../storage/actor-ca-bundle.ts";
-import type { VerifiedLease } from "./lease-middleware.ts";
+import { fingerprintDigest, fingerprintOf, resolveActorFingerprint } from "./actor-fingerprint.ts";
+import type { LeasePolicy, VerifiedLease } from "./lease-middleware.ts";
 
 // One-shot guard so the "receipt emission disabled" signal (cloister-21e42e)
 // logs once per isolate, not on every emission attempt.
 let receiptEmissionDisabledLogged = false;
 
-// ── Receipt context (built per-request by the route layer) ────────────────
-
 /**
- * Context the route handler passes to the emitter. Most fields come
- * directly from the lease verification result + request capture.
- *
- * Optional fields:
- *   - `actorFp` and `epoch` default to env-derived values when unset.
- *   - When `signer` is undefined the emitter passes the response through
- *     unchanged (no receipt). This is the Phase 1 migration mode (§8.2).
+ * What a route that admits a request by a lease, and signs its answer, reads
+ * of the gateway's declaration (`Gateway`, `src/manifest/types.ts`): the
+ * policy its lease check applies, and the fingerprint of the actor its
+ * receipts name, "" where the declaration names none.
  */
+export interface ReceiptingGateway {
+  readonly policy: LeasePolicy;
+  readonly actor: { readonly fingerprint: string };
+}
+
+/** Whom a route's receipts name, and where the gateway records the keys of its own that sign them (`receiptedAnswer`). */
+export interface ReceiptIdentity extends Pick<ReceiptingGateway, "actor"> {
+  readonly keys: ReceiptKeyLedger;
+}
+
+// ── Receipt context (built per-request) ───────────────────────────────────
+
+/** What one receipt is made of: the request it answers, what signs it, and whom it names (`buildEmissionContext`). */
 export interface ReceiptEmissionContext {
   /** The canonical request bytes the caller's lease signature verified over (`VerifiedLease.requestCanon`). */
   requestCanon: Uint8Array;
   /** The request nonce from the lease envelope (raw bytes). */
   nonce: Uint8Array;
-  /** Pre-built receipt signer, OR null if Phase 1 (no emission). */
-  signer: ReceiptSigner | null;
+  /** What signs the receipt: a key the gateway holds, or a signer it asks. */
+  signer: CommitmentSigner;
   /**
-   * Delegated signer (notme's ReceiptSigner RPC entrypoint), when the
-   * `NOTME_RECEIPTS` binding is present. Takes precedence over `signer`.
-   *
-   * Separate field rather than a variant of `signer` because the two have
-   * genuinely different seams: the local signer signs canonical BYTES, while
-   * this one must own the encode so it can rebuild the commitment on an
-   * EPOCH_MISMATCH retry — the epoch is a field inside the bytes being signed.
+   * The public key of the key the gateway holds, which it records at `epoch`
+   * before it signs (`recordSigningKey`). Null for a signer it asks, whose
+   * key is the signer's to publish.
    */
-  delegated?: DelegatedReceiptSigner | null;
-  /** Actor fingerprint (32 bytes, raw). */
+  ownKey: Uint8Array | null;
+  /** The actor the receipt names: the 32 bytes of its fingerprint. */
   actorFp: Uint8Array;
   /** Actor epoch. */
   epoch: number;
@@ -118,9 +123,17 @@ export interface ReceiptEmissionContext {
  * signature verified over (`VerifiedLease.requestCanon`), so the
  * receipt's `request_hash` commits to the request the caller signed
  * (RECEIPTS.md §5); `nonce` is the lease's.
+ *
+ * The receipt names the actor the gateway publishes (RECEIPTS.md §2.1): a
+ * run's authority in a run, and otherwise the one `declared`, the
+ * declaration's `actor.fingerprint`, or `INTERLACE_ACTOR_FP` names, read as
+ * the pages that publish it read it (`resolveActorFingerprint`). A gateway
+ * that names none names the key it signs with, by its SHA-256, or the actor
+ * its signer states (ADR-0007, amended 2026-12-24).
  */
 export async function buildEmissionContext(args: {
   env:          CoreEnv;
+  declared:     string;
   requestCanon: Uint8Array;
   nonce:        Uint8Array;
 }): Promise<ReceiptEmissionContext | null> {
@@ -136,7 +149,7 @@ export async function buildEmissionContext(args: {
       logEvent("warn", { target: "receipt_emitter", op: "load_signer", outcome: "run_signer_unavailable" });
       return null;
     }
-    if (hexEncode(facts.actorFp) !== hexEncode(authority.actorFp) || facts.epoch !== authority.epoch) {
+    if (fingerprintOf(facts.actorFp) !== fingerprintOf(authority.actorFp) || facts.epoch !== authority.epoch) {
       // The gateway publishes the run's authority as its actor (ADR-0042,
       // amended 2026-12-24), so it signs as no other: a receipt naming
       // another actor or epoch is one the gateway's own index disowns.
@@ -146,8 +159,8 @@ export async function buildEmissionContext(args: {
     return {
       requestCanon: args.requestCanon,
       nonce: args.nonce,
-      signer: null,
-      delegated: run,
+      signer: run,
+      ownKey: null,
       actorFp: facts.actorFp,
       epoch: facts.epoch,
     };
@@ -170,11 +183,21 @@ export async function buildEmissionContext(args: {
   // `actorFp` arrives already hashed for the same reason.
   const facts = delegated === null ? null : await delegated.probe();
   if (delegated !== null && facts !== null) {
+    // A receipt that names another actor than the gateway publishes is one its
+    // own index disowns. So a signer that states another signs nothing, and no
+    // other key signs in its place.
+    const actor = resolveActorFingerprint(args.declared, args.env);
+    const stated = fingerprintOf(facts.actorFp);
+    if (actor !== null && actor !== stated) {
+      throw new ReceiptConfigError(
+        `NOTME_RECEIPTS signs for another actor: it states ${stated}, and the gateway's actor is ${actor}`,
+      );
+    }
     return {
       requestCanon: args.requestCanon,
       nonce: args.nonce,
-      signer: null,
-      delegated,
+      signer: delegated,
+      ownKey: null,
       actorFp: facts.actorFp,
       epoch: facts.epoch,
     };
@@ -192,15 +215,14 @@ export async function buildEmissionContext(args: {
 
   const signer = await loadReceiptSigner(args.env);
   if (signer === null) return null;
-  const actorFp = await resolveActorFingerprint(args.env, signer.pubkey);
-  const epoch = resolveEpoch(args.env);
+  const actor = resolveActorFingerprint(args.declared, args.env);
   return {
     requestCanon: args.requestCanon,
     nonce: args.nonce,
     signer,
-    delegated: null,
-    actorFp,
-    epoch,
+    ownKey: signer.pubkey,
+    actorFp: actor === null ? await sha256(signer.pubkey) : fingerprintDigest(actor),
+    epoch: resolveEpoch(args.env),
   };
 }
 
@@ -330,11 +352,13 @@ function isLoopbackOrigin(text: string): boolean {
 }
 
 /**
- * A receipt setting that is set and is not a value of its format. Its message
- * names the binding and never the value, which for `RECEIPT_SIGNING_KEY` is a
- * private key. The MCP edge catches it where it catches every failure to
- * attach a receipt and logs it, so the response carries no receipt and the
- * log says which setting stopped it. A malformed value had been read as unset,
+ * A receipt setting the gateway signs nothing by: one that is set and is not a
+ * value of its format, a key its ledger refuses, or a signer that states
+ * another actor than the gateway publishes. Its message names the binding and
+ * never the value, which for `RECEIPT_SIGNING_KEY` is a private key.
+ * `receiptedAnswer` catches it, as it catches every failure to attach a
+ * receipt, and logs it, so the response carries no receipt and the log says
+ * which setting stopped it. A malformed value had been read as unset,
  * or as another value, which left a response with no receipt, or with a
  * fingerprint or epoch the operator did not write, and nothing said why
  * (cloister-21e42e).
@@ -390,27 +414,6 @@ export async function loadReceiptSigner(env: CoreEnv): Promise<ReceiptSigner | n
 }
 
 /**
- * The actor fingerprint a receipt commits to (RECEIPTS.md §2.1, `actor_fp`):
- * the one `RECEIPT_ACTOR_FP` pins, 64 hex digits in either case, or, when it
- * is unset, SHA-256 of the signer's public key. Throws `ReceiptConfigError`
- * when it is set and is not 64 hex digits.
- */
-async function resolveActorFingerprint(env: CoreEnv, pubkey: Uint8Array): Promise<Uint8Array> {
-  const pinned = env.RECEIPT_ACTOR_FP;
-  if (!pinned) return sha256(pubkey);
-  if (pinned.length !== 64) {
-    throw new ReceiptConfigError(
-      `RECEIPT_ACTOR_FP is set but is ${pinned.length} characters long, where a fingerprint is 64 hex digits`,
-    );
-  }
-  try {
-    return hexDecode(pinned);
-  } catch (error) {
-    throw new ReceiptConfigError("RECEIPT_ACTOR_FP is set but is not 64 hex digits", { cause: error });
-  }
-}
-
-/**
  * The key epoch a receipt commits to (RECEIPTS.md §2.1, `epoch`, a uint):
  * `RECEIPT_EPOCH` read as the decimal digits of a whole number, or 1 when it
  * is unset. Throws `ReceiptConfigError` when it is set and is written any
@@ -434,7 +437,6 @@ function resolveEpoch(env: CoreEnv): number {
  *
  * Behavior:
  *   - status outside 200..299 → return unchanged.
- *   - context.signer is null → return unchanged (Phase 1).
  *   - otherwise: read the body, hash it, sign, attach header, return
  *     a new Response with the body bytes already buffered in memory.
  *
@@ -446,7 +448,7 @@ function resolveEpoch(env: CoreEnv): number {
  *
  * It reads `response`'s body whether it returns or throws: signing can fail
  * after the read. A caller that answers with `response` when it throws passes
- * a copy (`response.clone()`), as the MCP edge does.
+ * a copy (`response.clone()`), as `receiptedAnswer` does.
  *
  * Body buffering matters: workerd Response bodies are usually streams,
  * so to commit to `body_hash` we read the body once. For typical
@@ -462,7 +464,6 @@ export async function attachReceipt(
   response: Response,
   ctx: ReceiptEmissionContext,
 ): Promise<Response> {
-  if (!ctx.signer && !ctx.delegated) return response;
   if (!owesReceipt(response.status)) return response;
 
   // Read body bytes for hashing. workerd's Response stream is read-once.
@@ -506,13 +507,7 @@ export async function attachReceipt(
     ...(originsHash ? { originsHash } : {}),
   };
 
-  // Delegated path owns its own encode so it can rebuild on EPOCH_MISMATCH;
-  // it returns the commitment ACTUALLY signed, which differs from the one
-  // built above when a retry happened. Building the envelope from the
-  // original would emit a receipt whose commitment and signature disagree.
-  const { headerValue } = ctx.delegated
-    ? await signDelegatedCommitmentToHeader(commitment, ctx.delegated)
-    : await signCommitmentToHeader(commitment, ctx.signer!);
+  const { headerValue } = await signCommitmentToHeader(commitment, ctx.signer);
 
   // Now stamp the receipt header on. Not in HEADER_ALLOWLIST so this
   // does NOT affect the headers_hash we just computed.
@@ -560,13 +555,21 @@ function owesReceipt(status: number): boolean {
  * Phase 1); and for a status that owes none (`owesReceipt`), before it asks
  * a signer anything.
  *
- * A receipt the gateway signs with `RECEIPT_SIGNING_KEY` names the epoch a
- * verifier finds its key at, so the key is recorded there first, in `keys`
- * (`recordSigningKey`), and a key the ledger refuses signs nothing.
+ * The receipt names the actor the gateway publishes, `identity`'s
+ * (`buildEmissionContext`). One the gateway signs with `RECEIPT_SIGNING_KEY`
+ * names the epoch a verifier finds its key at, so the key is recorded there
+ * first, in `identity`'s ledger (`recordSigningKey`), and a key the ledger
+ * refuses signs nothing.
+ *
+ * A signer the gateway asks can move to another epoch between the facts it
+ * states and the commitment it is sent, and it then refuses that commitment
+ * (`epochMoved`). The receipt is made once more, from the start, since what
+ * it says of the actor is inside the bytes signed: the signer's facts are read
+ * again and held to what they were held to the first time.
  *
  * `attachReceipt` reads the body it signs, and signing can fail after that
- * read: a delegated signer can refuse the commitment, and a receipt setting
- * can be malformed (`ReceiptConfigError`). So it reads a copy, and when it
+ * read: a signer the gateway asks can refuse the commitment, and a receipt
+ * setting can be malformed (`ReceiptConfigError`). So it reads a copy, and when it
  * fails the answer is `response`, whole and unsigned, and the failure is
  * logged under `target`, the route's name. Peers may ignore a receipt in
  * §8.2's phase; once they enforce (§8.3) they treat an unsigned 2xx as
@@ -576,26 +579,34 @@ function owesReceipt(status: number): boolean {
 export async function receiptedAnswer(
   response: Response,
   env:      CoreEnv,
-  keys:     ReceiptKeyLedger,
+  identity: ReceiptIdentity,
   lease:    VerifiedLease | undefined,
   target:   string,
   origins:  OriginSet = [],
 ): Promise<Response> {
   if (lease === undefined || !owesReceipt(response.status)) return response;
-  try {
+  const signed = async (): Promise<Response> => {
     const ctx = await buildEmissionContext({
       env,
+      declared:     identity.actor.fingerprint,
       requestCanon: lease.requestCanon,
       nonce:        lease.nonce,
     });
-    if (ctx !== null) {
-      await recordSigningKey(keys, ctx);
-      return await attachReceipt(response.clone(), { ...ctx, origins });
+    if (ctx === null) return response;
+    await recordSigningKey(identity.keys, ctx);
+    return await attachReceipt(response.clone(), { ...ctx, origins });
+  };
+  try {
+    try {
+      return await signed();
+    } catch (error) {
+      if (!epochMoved(error)) throw error;
+      return await signed();
     }
   } catch (error) {
     logEvent("warn", { target, op: "attach_receipt", outcome: "failed", err: error });
+    return response;
   }
-  return response;
 }
 
 /**
@@ -606,13 +617,13 @@ export async function receiptedAnswer(
  * §2.3). A key the ledger refuses, a second key at a recorded epoch among
  * them, is a configuration error, and signs nothing.
  *
- * Only the gateway's own key is recorded. A delegated signer's facts, and a
- * run's, name an epoch and carry no key (`receiptFacts`): the key is the
+ * Only the gateway's own key is recorded. The facts of a signer it asks, a
+ * run's too, name an epoch and carry no key (`receiptFacts`): the key is the
  * signer's, and so is publishing it.
  */
 async function recordSigningKey(keys: ReceiptKeyLedger, ctx: ReceiptEmissionContext): Promise<void> {
-  if (ctx.delegated || ctx.signer === null) return;
-  const recorded = await keys.record({ epoch: ctx.epoch, pubkey: ctx.signer.pubkey });
+  if (ctx.ownKey === null) return;
+  const recorded = await keys.record({ epoch: ctx.epoch, pubkey: ctx.ownKey });
   if (!recorded.recorded) {
     throw new ReceiptConfigError(
       `RECEIPT_SIGNING_KEY's key signs no receipt at epoch ${ctx.epoch} (RECEIPT_EPOCH): ${recorded.refusal}`,

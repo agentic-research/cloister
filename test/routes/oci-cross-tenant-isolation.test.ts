@@ -13,7 +13,7 @@
 import { env, runInDurableObject } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { OciRegistryRoute } from "../../src/routes/oci-registry.ts";
-import { GOLDEN_POLICY } from "../helpers/signed-request.ts";
+import { GOLDEN_GATEWAY } from "../helpers/signed-request.ts";
 
 beforeEach(async () => {
   // Reset TrustStore tables so prior tests don't grant cross-test membership.
@@ -36,7 +36,7 @@ function mkReq(path: string, method: "POST" | "PUT" | "GET" | "HEAD", init: Requ
 }
 
 describe("OCI cross-tenant isolation (cloister-7c0a0b / ADR-0029)", () => {
-  const route = new OciRegistryRoute({ policy: GOLDEN_POLICY });
+  const route = new OciRegistryRoute({ gateway: GOLDEN_GATEWAY });
 
   it("blob pushed under repo A is NOT readable from repo B (constant-shape 404)", async () => {
     const payload = new TextEncoder().encode("tenant-A-private-bytes");

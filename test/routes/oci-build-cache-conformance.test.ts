@@ -18,7 +18,7 @@ import { env, runInDurableObject } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { blake3Hex as blake3HexCas } from "../../src/wire/cas-hash.ts";
 import { OciRegistryRoute } from "../../src/routes/oci-registry.ts";
-import { GOLDEN_POLICY } from "../helpers/signed-request.ts";
+import { GOLDEN_GATEWAY } from "../helpers/signed-request.ts";
 
 // ── Vectors ──────────────────────────────────────────────────────────────
 //
@@ -76,7 +76,7 @@ describe("build-cache/v1 vectors — fixture integrity", () => {
 });
 
 describe("build-cache/v1 conformance — blob round-trip via OciRegistryRoute", () => {
-  const route = new OciRegistryRoute({ policy: GOLDEN_POLICY });
+  const route = new OciRegistryRoute({ gateway: GOLDEN_GATEWAY });
 
   for (const name of ["chunk-001.bin", "chunk-002.bin", "lockfile-config.bin"] as const) {
     it(`${name}: POST .../blobs/uploads/?digest=sha256:<blake3> → 201, GET back byte-equal`, async () => {
@@ -107,7 +107,7 @@ describe("build-cache/v1 conformance — blob round-trip via OciRegistryRoute", 
 });
 
 describe("build-cache/v1 conformance — manifest round-trip via OciRegistryRoute", () => {
-  const route = new OciRegistryRoute({ policy: GOLDEN_POLICY });
+  const route = new OciRegistryRoute({ gateway: GOLDEN_GATEWAY });
 
   it("manifest.json: PUT .../manifests/sha256:<blake3> → 201, GET back byte-equal", async () => {
     const bytes = decodeB64(VECTORS_B64["manifest.json"]);
@@ -135,7 +135,7 @@ describe("build-cache/v1 conformance — manifest round-trip via OciRegistryRout
 });
 
 describe("build-cache/v1 conformance — end-to-end consumer walk", () => {
-  const route = new OciRegistryRoute({ policy: GOLDEN_POLICY });
+  const route = new OciRegistryRoute({ gateway: GOLDEN_GATEWAY });
 
   it("push everything, then walk manifest → config digest → layer digests; every pull byte-equal", async () => {
     for (const name of ["chunk-001.bin", "chunk-002.bin", "lockfile-config.bin"] as const) {

@@ -229,10 +229,10 @@ export const workerConfig = {
       // pass without ever declaring it wanted a signer.
       NOTME_JWT: async () => new Response("notme JwtSigner is RPC-only", { status: 503 }),
       // Same reasoning as NOTME_JWT: resolves the wrangler-declared name so
-      // workerd starts, without presenting `signReceipt`/`receiptFacts`. The
-      // shape check in delegatedReceiptSignerFrom() therefore treats it as
-      // absent and the emitter falls back to the env path — which is what an
-      // unbound deployment does, so tests exercise the real fallback.
+      // workerd starts, without implementing `receiptFacts`/`signReceipt`. The
+      // emitter asks it for its facts (`DelegatedReceiptSigner.probe`), gets
+      // none, logs that, and signs with the gateway's own key, as a deployment
+      // whose binding does not answer does.
       NOTME_RECEIPTS: async () => new Response("notme ReceiptSigner is RPC-only", { status: 503 }),
       // KEK_HELPER stub — same wire shape as leyline-sign-helper
       // (LLO `rs/ll-open/sign/`, ADR-0019).

@@ -35,7 +35,7 @@ export async function receiptKey() {
 /**
  * What a shim holds a receipt to (`ReceiptPin`, src/harness-shim/index.ts):
  * the public key `key` names, at `epoch`, named by the SHA-256 of the key,
- * which the gateway's receipts name when no fingerprint is pinned.
+ * which the receipts of a gateway that names no actor name.
  *
  * @param {{ publicKey: string }} key
  * @param {number} [epoch]
@@ -55,7 +55,7 @@ export function pinOf(key, epoch = 1) {
  * @param {object} options
  * @param {{ setting: string }} options.key  the key its receipts are signed with
  * @param {(request: Arrived) => Response} options.answer  the answer the edge's route gives a request
- * @param {Record<string, string>} [options.env]  more of the gateway's environment (`RECEIPT_EPOCH`, `RECEIPT_ACTOR_FP`)
+ * @param {Record<string, string>} [options.env]  more of the gateway's environment (`RECEIPT_EPOCH`, `INTERLACE_ACTOR_FP`)
  * @param {(answer: Response, request: Arrived) => Response | Promise<Response>} [options.sent]  what reaches the wire of the signed answer
  */
 export function receiptingGateway({ key, answer, env = {}, sent = (signed) => signed }) {
@@ -89,6 +89,8 @@ export function receiptingGateway({ key, answer, env = {}, sent = (signed) => si
       );
       const context = await buildEmissionContext({
         env: /** @type {any} */ ({ RECEIPT_SIGNING_KEY: key.setting, ...env }),
+        // Its declaration names no actor, so its environment's is the one its receipts name.
+        declared: "",
         requestCanon,
         nonce,
       });

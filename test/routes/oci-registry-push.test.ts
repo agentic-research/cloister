@@ -50,7 +50,7 @@ beforeEach(async () => {
 // ── match() — push verbs ─────────────────────────────────────────────────
 
 describe("OciRegistryRoute.match — push verbs", () => {
-  const route = new OciRegistryRoute({ policy: GOLDEN_POLICY });
+  const route = new OciRegistryRoute({ gateway: GOLDEN_GATEWAY });
 
   it("matches POST /v2/<name>/blobs/uploads/", () => {
     expect(route.match(mkReq("/v2/notme/blobs/uploads/", "POST"))).toBe(true);
@@ -86,7 +86,7 @@ describe("OciRegistryRoute.match — push verbs", () => {
 // ── Monolithic blob upload ───────────────────────────────────────────────
 
 describe("OciRegistryRoute — monolithic blob upload", () => {
-  const route = new OciRegistryRoute({ policy: GOLDEN_POLICY });
+  const route = new OciRegistryRoute({ gateway: GOLDEN_GATEWAY });
 
   it("POST .../uploads/?digest=... with body returns 201 + blob stored", async () => {
     const payload = new TextEncoder().encode("monolithic-payload-bytes");
@@ -141,7 +141,7 @@ describe("OciRegistryRoute — monolithic blob upload", () => {
 // ── Chunked blob upload ──────────────────────────────────────────────────
 
 describe("OciRegistryRoute — chunked blob upload", () => {
-  const route = new OciRegistryRoute({ policy: GOLDEN_POLICY });
+  const route = new OciRegistryRoute({ gateway: GOLDEN_GATEWAY });
 
   it("POST -> PATCH -> PUT round-trip stores the concatenated blob", async () => {
     // 1. POST to open the session.
@@ -268,7 +268,7 @@ describe("OciRegistryRoute — chunked blob upload", () => {
 // ── Manifest PUT ─────────────────────────────────────────────────────────
 
 describe("OciRegistryRoute — manifest PUT", () => {
-  const route = new OciRegistryRoute({ policy: GOLDEN_POLICY });
+  const route = new OciRegistryRoute({ gateway: GOLDEN_GATEWAY });
 
   it("stores the manifest + tag, then GET by tag returns the same bytes", async () => {
     const manifest = {
@@ -385,7 +385,7 @@ describe("OciRegistryRoute — manifest PUT", () => {
 // ── End-to-end: push then pull a complete image ───────────────────────────
 
 describe("OciRegistryRoute — push-then-pull round-trip", () => {
-  const route = new OciRegistryRoute({ policy: GOLDEN_POLICY });
+  const route = new OciRegistryRoute({ gateway: GOLDEN_GATEWAY });
 
   it("config blob + layer blob + manifest with tag round-trips byte-identical", async () => {
     // 1. Push a tiny config blob (monolithic upload).
@@ -492,7 +492,7 @@ function envWithGate(notmeResponder: (req: Request) => Promise<Response>): typeo
 }
 
 describe("OciRegistryRoute — auth gate (INTERLACE_ROOT_PUBKEY set)", () => {
-  const route = new OciRegistryRoute({ policy: GOLDEN_POLICY });
+  const route = new OciRegistryRoute({ gateway: GOLDEN_GATEWAY });
 
   it("POST upload without auth headers -> 401 DENIED", async () => {
     const e = envWithGate(async () => new Response("no bundle", { status: 503 }));
@@ -547,7 +547,7 @@ describe("OciRegistryRoute — auth gate (INTERLACE_ROOT_PUBKEY set)", () => {
 // authority, so the fixture's admin certificate, whose scope is `*`, verifies
 // with no notme.
 describe("OciRegistryRoute — a lease-gated write signs the blob's bytes", () => {
-  const route = new OciRegistryRoute({ policy: GOLDEN_POLICY });
+  const route = new OciRegistryRoute({ gateway: GOLDEN_GATEWAY });
   const ADMIN: EphemeralIdentity = {
     certB64:     CERT_ADMIN_B64,
     privSeedB64: EPHEMERAL_PRIV_SEED_B64,
@@ -593,7 +593,7 @@ describe("OciRegistryRoute — a lease-gated write signs the blob's bytes", () =
 });
 
 describe("OciRegistryRoute — auth gate (no authority outside dev mode)", () => {
-  const route = new OciRegistryRoute({ policy: GOLDEN_POLICY });
+  const route = new OciRegistryRoute({ gateway: GOLDEN_GATEWAY });
   // Leaving dev mode with no authority does not turn the gate off: it
   // enforces, resolveCABundle fails closed, and a write is refused with the
   // envelope of any other auth failure. The same write with the gate off,
@@ -633,10 +633,10 @@ describe("OciRegistryRoute — auth gate (no authority outside dev mode)", () =>
 // computes real SHA-256. These tests surface that gap.
 
 import { blake3Hex } from "../../src/wire/cas-hash.ts";
-import { GOLDEN_POLICY } from "../helpers/signed-request.ts";
+import { GOLDEN_GATEWAY } from "../helpers/signed-request.ts";
 
 describe("OciRegistryRoute — build-cache/v1 push (RED — exposes spec/reality gap)", () => {
-  const route = new OciRegistryRoute({ policy: GOLDEN_POLICY });
+  const route = new OciRegistryRoute({ gateway: GOLDEN_GATEWAY });
 
   it("POST /v2/<scope>/blobs/uploads/?digest=sha256:<blake3-hex> with body whose BLAKE3 matches", async () => {
     const payload = new TextEncoder().encode(
@@ -750,7 +750,7 @@ describe("OciRegistryRoute — body-size cap (push paths)", () => {
   const CAP = 1024; // 1KiB — small enough to test without ballooning memory.
 
   it("monolithic POST with body > cap returns 413 PAYLOAD_TOO_LARGE", async () => {
-    const route   = new OciRegistryRoute({ policy: GOLDEN_POLICY, maxBlobBytes: CAP });
+    const route   = new OciRegistryRoute({ gateway: GOLDEN_GATEWAY, maxBlobBytes: CAP });
     const payload = new Uint8Array(CAP + 1); // 1 byte over
     payload.fill(0x61); // ASCII 'a'
     const digest  = await sha256Hex(payload);
@@ -767,7 +767,7 @@ describe("OciRegistryRoute — body-size cap (push paths)", () => {
   });
 
   it("monolithic POST with Content-Length header > cap returns 413 (without buffering)", async () => {
-    const route = new OciRegistryRoute({ policy: GOLDEN_POLICY, maxBlobBytes: CAP });
+    const route = new OciRegistryRoute({ gateway: GOLDEN_GATEWAY, maxBlobBytes: CAP });
     // Small actual body but Content-Length claims big — the cheap check
     // rejects on the header alone, and the body is never read.
     const tiny = new Uint8Array(10);
@@ -790,7 +790,7 @@ describe("OciRegistryRoute — body-size cap (push paths)", () => {
   // signs the body, so the gate verifies the bytes the handler read, and a
   // body over the cap is refused before the gate is asked about it.
   it("refuses a push over the cap before the gate, on every push verb", async () => {
-    const route = new OciRegistryRoute({ policy: GOLDEN_POLICY, maxBlobBytes: CAP });
+    const route = new OciRegistryRoute({ gateway: GOLDEN_GATEWAY, maxBlobBytes: CAP });
     const e = envWithGate(async () => new Response("no bundle", { status: 503 }));
     const over = new Uint8Array(CAP + 1).fill(0x61);
     const digest = `sha256:${"0".repeat(64)}`;
@@ -810,7 +810,7 @@ describe("OciRegistryRoute — body-size cap (push paths)", () => {
   });
 
   it("chunked upload PATCH accumulating > cap returns 413", async () => {
-    const route = new OciRegistryRoute({ policy: GOLDEN_POLICY, maxBlobBytes: CAP });
+    const route = new OciRegistryRoute({ gateway: GOLDEN_GATEWAY, maxBlobBytes: CAP });
 
     // Begin a chunked upload.
     const begin = await route.handle(mkReq("/v2/notme/blobs/uploads/", "POST"), env);
@@ -833,7 +833,7 @@ describe("OciRegistryRoute — body-size cap (push paths)", () => {
   });
 
   it("manifest PUT with body > cap returns 413", async () => {
-    const route = new OciRegistryRoute({ policy: GOLDEN_POLICY, maxBlobBytes: CAP });
+    const route = new OciRegistryRoute({ gateway: GOLDEN_GATEWAY, maxBlobBytes: CAP });
     const oversize = new Uint8Array(CAP + 1);
     oversize.fill(0x7b); // '{' — start of JSON, harmless for size check
 
@@ -851,7 +851,7 @@ describe("OciRegistryRoute — body-size cap (push paths)", () => {
   });
 
   it("body exactly at cap is accepted (boundary — 201)", async () => {
-    const route = new OciRegistryRoute({ policy: GOLDEN_POLICY, maxBlobBytes: CAP });
+    const route = new OciRegistryRoute({ gateway: GOLDEN_GATEWAY, maxBlobBytes: CAP });
     const atCap = new Uint8Array(CAP);
     atCap.fill(0x64);
     const digest = await sha256Hex(atCap);
@@ -875,7 +875,7 @@ describe("OciRegistryRoute — body-size cap (push paths)", () => {
 // MUST NOT leak the hex values themselves.
 
 describe("OciRegistryRoute — DIGEST_INVALID error shape (no hash disclosure)", () => {
-  const route = new OciRegistryRoute({ policy: GOLDEN_POLICY });
+  const route = new OciRegistryRoute({ gateway: GOLDEN_GATEWAY });
   const HEX_64 = /\b[0-9a-f]{64}\b/g;
 
   // Helper: assert the error body mentions sha256 + blake3 (so the client
@@ -1017,14 +1017,14 @@ describe("OciRegistryRoute — a lease-gated write's answer carries its receipt"
     const blob = new TextEncoder().encode("a blob, uploaded whole");
     const sent = await signedWrite("POST", `/v2/notme/blobs/uploads/?digest=sha256:${await sha256Hex(blob)}`, blob);
 
-    const res = await new OciRegistryRoute({ policy: GOLDEN_POLICY }).handle(sent.request, receiptEnv(key));
+    const res = await new OciRegistryRoute({ gateway: GOLDEN_GATEWAY }).handle(sent.request, receiptEnv(key));
 
     expect(res.status).toBe(201);
     await expectReceipted(res, sent, key);
   });
 
   it("a chunked upload: the session's 202, the chunk's 202 and the finalized blob's 201 each carry their own", async () => {
-    const route = new OciRegistryRoute({ policy: GOLDEN_POLICY });
+    const route = new OciRegistryRoute({ gateway: GOLDEN_GATEWAY });
     const chunk = new TextEncoder().encode("a blob, in one chunk");
 
     const opened = await signedWrite("POST", "/v2/notme/blobs/uploads/", new Uint8Array(0));
@@ -1048,7 +1048,7 @@ describe("OciRegistryRoute — a lease-gated write's answer carries its receipt"
     const manifest = new TextEncoder().encode(JSON.stringify({ schemaVersion: 2, layers: [] }));
     const sent = await signedWrite("PUT", "/v2/notme/manifests/0.1.0", manifest);
 
-    const res = await new OciRegistryRoute({ policy: GOLDEN_POLICY }).handle(sent.request, receiptEnv(key));
+    const res = await new OciRegistryRoute({ gateway: GOLDEN_GATEWAY }).handle(sent.request, receiptEnv(key));
 
     expect(res.status).toBe(201);
     await expectReceipted(res, sent, key);
@@ -1058,7 +1058,7 @@ describe("OciRegistryRoute — a lease-gated write's answer carries its receipt"
     const blob = new TextEncoder().encode("a blob whose digest is claimed wrongly");
     const sent = await signedWrite("POST", `/v2/notme/blobs/uploads/?digest=sha256:${"0".repeat(64)}`, blob);
 
-    const res = await new OciRegistryRoute({ policy: GOLDEN_POLICY }).handle(sent.request, receiptEnv(key));
+    const res = await new OciRegistryRoute({ gateway: GOLDEN_GATEWAY }).handle(sent.request, receiptEnv(key));
 
     expect(res.status).toBe(400);
     expect(res.headers.get(INTERLACE_RECEIPT_HEADER)).toBeNull();
@@ -1066,7 +1066,7 @@ describe("OciRegistryRoute — a lease-gated write's answer carries its receipt"
 
   it("a write the gate lets through with no lease carries no receipt: the gate is off, and no peer asked", async () => {
     const blob = new TextEncoder().encode("a blob, with the gate off");
-    const res = await new OciRegistryRoute({ policy: GOLDEN_POLICY }).handle(
+    const res = await new OciRegistryRoute({ gateway: GOLDEN_GATEWAY }).handle(
       mkReq(`/v2/notme/blobs/uploads/?digest=sha256:${await sha256Hex(blob)}`, "POST", { body: blob }),
       Object.assign({}, env, { RECEIPT_SIGNING_KEY: key.setting }) as typeof env,
     );

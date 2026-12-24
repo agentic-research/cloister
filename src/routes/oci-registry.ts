@@ -83,8 +83,8 @@ import { FIXED_MOUNTS, OCI_REGISTRY_PATHS } from "../manifest/route-claims.ts";
 import type { Env } from "../types.ts";
 import { type Digest, asDigest, isDigest } from "../storage/types.ts";
 import { digestBytes, blake3HexBytes } from "../storage/canonical.ts";
-import { gateAndVerify, type LeasePolicy } from "./lease-middleware.ts";
-import { receiptedAnswer } from "./receipt-emitter.ts";
+import { gateAndVerify } from "./lease-middleware.ts";
+import { receiptedAnswer, type ReceiptingGateway } from "./receipt-emitter.ts";
 import { scopeOf } from "./lease-scope.ts";
 import { boundedBody } from "../wire/bounded-body.ts";
 import { logEvent } from "../obs/log.ts";
@@ -183,7 +183,7 @@ interface UploadSession {
  * Default upper bound on push body bytes. 256 MiB — chosen so that
  * realistic mache `.db` chunks and OCI image layers fit comfortably,
  * while a single push cannot exhaust workerd's per-isolate heap budget.
- * Override per-instance via `new OciRegistryRoute({ policy, maxBlobBytes })`
+ * Override per-instance via `new OciRegistryRoute({ gateway, maxBlobBytes })`
  * or per-deployment via the bundle manifest once the env-binding
  * surface lands.
  *
@@ -196,8 +196,8 @@ interface UploadSession {
 export const DEFAULT_MAX_BLOB_BYTES = 256 * 1024 * 1024;
 
 export interface OciRegistryRouteOptions {
-  /** What the gateway declares of the certificates its lease check accepts. */
-  policy: LeasePolicy;
+  /** What the gateway declares of the certificates its lease check accepts, and of the actor its receipts name. */
+  gateway: ReceiptingGateway;
   /** Maximum push body size in bytes. Defaults to DEFAULT_MAX_BLOB_BYTES. */
   maxBlobBytes?: number;
 }
@@ -211,10 +211,10 @@ export class OciRegistryRoute implements EdgeRoute {
 
   private readonly maxBlobBytes: number;
 
-  private readonly policy: LeasePolicy;
+  private readonly gateway: ReceiptingGateway;
 
   constructor(options: OciRegistryRouteOptions) {
-    this.policy = options.policy;
+    this.gateway = options.gateway;
     this.maxBlobBytes = options.maxBlobBytes ?? DEFAULT_MAX_BLOB_BYTES;
   }
 
@@ -711,7 +711,7 @@ export class OciRegistryRoute implements EdgeRoute {
       body,
       method: "oci-write",
       need:   scopeOf("oci", ["write", name]),
-      policy: this.policy,
+      policy: this.gateway.policy,
     });
     if (verdict.kind === "reject") {
       // Collapse every failure (auth failure OR CA-unavailable) to a generic
@@ -723,7 +723,8 @@ export class OciRegistryRoute implements EdgeRoute {
     // `off` (dev opt-out) or `pass` → the write runs; with `off` there is no
     // lease, so its answer carries no receipt.
     const lease = verdict.kind === "pass" ? verdict.lease : undefined;
-    return receiptedAnswer(await write(), env, receiptKeyLedger(env), lease, "oci_registry");
+    const identity = { actor: this.gateway.actor, keys: receiptKeyLedger(env) };
+    return receiptedAnswer(await write(), env, identity, lease, "oci_registry");
   }
 }
 

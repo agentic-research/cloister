@@ -26,9 +26,8 @@ import {
   DelegatedReceiptSignError,
   DelegatedReceiptSigner,
   httpReceiptSigner,
-  signDelegatedCommitmentToHeader,
 } from "../../../src/wire/receipt-delegated-signer.ts";
-import { buildHeadersCommittedBytes, encodeCommitment, sha256 } from "../../../src/wire/receipts.ts";
+import { buildHeadersCommittedBytes, encodeCommitment, sha256, signCommitmentToHeader } from "../../../src/wire/receipts.ts";
 import { verifyReceiptPLive } from "../../../src/wire/receipt-verify.ts";
 import { bearerTokenProblem } from "../../../vault/src/kek-source.ts";
 
@@ -252,7 +251,7 @@ test("a commitment the authority signs comes back as a signature its master veri
   });
   // The gateway's signer throws the refusal, and signs no receipt with it.
   await assert.rejects(
-    signDelegatedCommitmentToHeader(commitmentOf(authority, { status: 404 }), new DelegatedReceiptSigner(client)),
+    signCommitmentToHeader(commitmentOf(authority, { status: 404 }), new DelegatedReceiptSigner(client)),
     (error) => error instanceof DelegatedReceiptSignError && error.code === "STATUS_NOT_2XX" &&
       error.message === "the receipt signer refused the commitment (STATUS_NOT_2XX): \"status\" must be 200..299, not 404",
   );
@@ -271,7 +270,7 @@ test("the gateway's signer, asking it, writes a receipt the verifier a peer runs
   const requestCanon = TEXT.encode(`POST\nhttp://127.0.0.1:8799/vault/proxy/fixture\n${requestTs}\n${base64UrlEncode(nonce)}\n{}`);
   const responseBody = TEXT.encode("{\"ok\":true}");
   const responseHeaders = new Headers({ "content-type": "application/json" });
-  const { headerValue } = await signDelegatedCommitmentToHeader({
+  const { headerValue } = await signCommitmentToHeader({
     nonce,
     requestHash: await sha256(requestCanon),
     status: 200,

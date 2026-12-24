@@ -1424,6 +1424,72 @@ Threat model §2 and §11 row L.30. Tests: `test/routes/published-actor.test.ts`
 `test/routes/well-known-identity.test.ts`, `test/manifest/declaration.test.ts`,
 `cli/test/cluster/emit-gateway.test.mjs`.
 
+## Amendment 2026-12-24 — the receipts a gateway signs name the actor it publishes (cloister-ca2582)
+
+**Context.** A receipt names its actor: `actor_fp` is the SHA-256 of the
+actor's master public key (RECEIPTS.md §2.1), and a peer compares it with the
+fingerprint it pinned for that actor (§2.2.1 step 6). The gateway publishes a
+fingerprint too, in its discovery index and its identity bridge (amended
+above). Each had a setting of its own: the published one is
+`[gateway.actor].fingerprint`, or `INTERLACE_ACTOR_FP` where the declaration
+gives none, and a receipt's was `RECEIPT_ACTOR_FP`, or with that unset the
+SHA-256 of the key that signs. A signer the gateway asks, notme's
+(`NOTME_RECEIPTS`), states the actor it signs for (`receiptFacts`), and signs
+for no other.
+
+**Decision.**
+
+- A receipt names the actor the gateway publishes, read by the function each
+  page reads it by (`resolveActorFingerprint`,
+  `src/routes/actor-fingerprint.ts`). `RECEIPT_ACTOR_FP` is retired: one
+  setting names the actor. A gateway that names no actor publishes none, and
+  its receipts name the key that signs them by its SHA-256, as before.
+- The fingerprint names the actor, and the epoch names the key that signs.
+  RECEIPTS.md keeps one fingerprint across an actor's rotations (§2.7) and a
+  key for each epoch (§2.3), and a verifier finds the key by the epoch (§2.2.1
+  step 8). So a gateway that signs with `RECEIPT_SIGNING_KEY` names the actor
+  it publishes, whether or not that key is the actor's master, at an epoch its
+  index lists the key at (amended above).
+- A signer that states another actor signs nothing for the gateway: the answer
+  goes out whole and unsigned, the log names the binding and both
+  fingerprints, and no other signer stands in, as none does for a run's
+  (ADR-0042, amended 2026-12-24). A gateway that names no actor takes the one
+  its signer states.
+- The retry on `EPOCH_MISMATCH` makes the receipt again. A signer whose epoch
+  moves between the facts it states and the commitment it is sent refuses that
+  commitment, and the gateway tries once more, from the start
+  (`receiptedAnswer`): the facts are read again, and held to the actor the
+  gateway publishes, or in a run to the run's authority, as they were the
+  first time. So one function says what every receipt names
+  (`buildEmissionContext`), and the signer the gateway asks signs the bytes it
+  is given and keeps no facts (`DelegatedReceiptSigner`).
+- A peer is given the fingerprint as the gateway publishes it, `sha256:` and
+  64 lowercase hex digits, the harness shim included (ADR-0040, amended
+  2026-12-24).
+
+**Consequences.**
+
+- A peer that takes the actor, the epoch and its key from what a gateway
+  publishes verifies each receipt the gateway signs with a key of its own.
+- An operator who set `RECEIPT_ACTOR_FP` gives the actor's fingerprint in its
+  place, as `[gateway.actor].fingerprint` or `INTERLACE_ACTOR_FP`: `sha256:`
+  and the same digits, in lowercase. On workerd the render refuses an env row
+  of the retired name, as it refuses every value no binding reads (ADR-0090
+  §5).
+- The receipts of a gateway that names an actor and signs with a key of its
+  own name that actor, where they named the key. A peer that pinned the key's
+  SHA-256 pins the actor's fingerprint.
+- A gateway that asks notme to sign publishes notme's master as its actor, or
+  names none. When that master rotates, the operator gives the gateway the new
+  one's fingerprint and key as it pins the new root (amended above), and until
+  then notme signs nothing for it.
+
+Threat model §2 and §11 row L.31. Tests: `test/routes/receipt-emitter.test.ts`,
+`test/routes/published-receipts.test.ts`,
+`test/wire/receipt-delegated-signer.test.ts`,
+`test/spec/interlace-receipts.test.ts`,
+`lint/test/harness-shim-receipts.test.mjs`.
+
 ## See also
 
 - [ADR-0001](0001-workerd-mcp-gateway.md) — workerd choice; closes the

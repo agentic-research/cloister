@@ -75,7 +75,7 @@ function toEdgeRoute(route: Route, manifest: Gateway): EdgeRoute {
     // `supportedProtocolVersions` controls what cloister advertises in
     // `server/discover` and accepts on the `MCP-Protocol-Version`
     // header. Omitted ⇒ runtime default (legacy + sessionless).
-    return new McpEdgeRoute(backends, manifest.policy, manifest.supportedProtocolVersions);
+    return new McpEdgeRoute(backends, manifest, manifest.supportedProtocolVersions);
   }
   if ("serviceBindingProxy" in k) {
     // NotmeIdentityRoute serves "/identity/*" through the NOTME binding,
@@ -97,7 +97,7 @@ function toEdgeRoute(route: Route, manifest: Gateway): EdgeRoute {
     // chains. Lease-gated whenever the gate enforces (ADR-0053). It signs its
     // cursors with INTERLACE_DISCLOSURE_HMAC_KEY, and publishes the root the
     // lease gate pins as the master pubkey. See ADR-0007 §11 / cloister-bdef0c.
-    return new DisclosureRoute(manifest.policy);
+    return new DisclosureRoute(manifest);
   }
   if ("wellKnownIdentityBridge" in k) {
     // Multi-format identity discovery (cloister-c9922f). One EdgeRoute
@@ -116,7 +116,7 @@ function toEdgeRoute(route: Route, manifest: Gateway): EdgeRoute {
     // BlobStore + tag→manifest mapping from TrustStore.registry_tags.
     // Mounted at "/v2". Sibling tenant to the identity bridge — both are
     // non-MCP tenants on the same ADR-0002 seam.
-    return new OciRegistryRoute({ policy: manifest.policy });
+    return new OciRegistryRoute({ gateway: manifest });
   }
   if ("wellKnownMcpRegistry" in k) {
     // MCP Registry OpenAPI surface (ADR-0016, cloister-a30e40) — Phase 3

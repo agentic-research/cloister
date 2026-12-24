@@ -15,13 +15,12 @@
 import type { Env } from "../types.ts";
 import type { Gateway } from "../manifest/types.ts";
 import { bindingText } from "../core-env.ts";
-import { ActorConfigError, fingerprintFromPubkey, resolveActorFingerprint } from "./actor-fingerprint.ts";
+import { ActorConfigError, fingerprintFromPubkey, fingerprintOf, resolveActorFingerprint } from "./actor-fingerprint.ts";
 import { ReceiptConfigError, runAuthority, type RunAuthority } from "./receipt-emitter.ts";
 import { CaUnavailableError } from "../storage/ca-bundle-cache.ts";
 import type { ActorCaBundleEntry } from "../storage/actor-ca-bundle.ts";
 import { trustStoreStub } from "../trust-store.ts";
 import { base64UrlEncode } from "../wire/base64.ts";
-import { hexEncode } from "../wire/hex.ts";
 import { ed25519PublicKeyBytes } from "../wire/public-key.ts";
 import { logEvent } from "../obs/log.ts";
 
@@ -109,7 +108,7 @@ async function namedKey(text: string, setting: string, fingerprint: string): Pro
 /** A run's authority as its gateway publishes it. Its master is an Ed25519 key (`devCa`). */
 function runActor(run: RunAuthority): PublishedActor {
   return {
-    fingerprint: `sha256:${hexEncode(run.actorFp)}`,
+    fingerprint: fingerprintOf(run.actorFp),
     masterPublicKey: run.master,
     algorithm: "ed25519",
   };

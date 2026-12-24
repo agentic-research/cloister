@@ -186,11 +186,12 @@ INTERLACE_ROOT_PUBKEY            = ""
 INTERLACE_MASTER_PUBKEY          = ""
 INTERLACE_DISCLOSURE_HMAC_KEY    = ""    # HMAC for disclosure-endpoint cursor signing
 # Fallback for [gateway.actor].fingerprint — "sha256:<64 lowercase hex>" over
-# the actor's master public key, derived by `cloister dev bootstrap`. Without
+# the actor's master public key, derived by `cloister dev bootstrap`. The
+# gateway's receipts name it too (ADR-0007, amended 2026-12-24). Without
 # it the declared identity routes (wellKnownInterlace and
 # wellKnownIdentityBridge) 404 on every path, which is what they did until
 # gate-integrity started checking.
-INTERLACE_ACTOR_FP               = ""    # sha256:<hex>; empty = identity surfaces off
+INTERLACE_ACTOR_FP               = ""    # sha256:<hex>; empty = identity surfaces off, and a receipt names its signing key
 
 # ── Interlace 0.2.0 receipts (cloister-ae713f) ─────────────────────────────
 # Empty default = no emission (Phase 1 dev/test posture). Production
@@ -199,7 +200,6 @@ INTERLACE_ACTOR_FP               = ""    # sha256:<hex>; empty = identity surfac
 # not a code change.
 RECEIPT_SIGNING_KEY  = ""    # base64-std 64-byte keypair (seed || pub) for receipt signer
 RECEIPT_EPOCH        = ""    # numeric epoch stamp aligned to lease cert epoch
-RECEIPT_ACTOR_FP     = ""    # 64 hex digits to pin; empty = derived from the signer's public key
 
 # ── Settings ───────────────────────────────────────────────────────────────
 # Values of one deployment that are not secrets: a deployment sets them here.

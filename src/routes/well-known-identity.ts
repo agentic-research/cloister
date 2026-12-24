@@ -513,7 +513,7 @@ export class WellKnownIdentityBridgeRoute implements EdgeRoute {
     // over its status, its bytes and the request the lease signed
     // (ADR-0007, amended 2026-12-23). The receipt commits to the body's
     // hash, so it holds no token. A refusal above carries none.
-    return receiptedAnswer(answer, env, receiptKeyLedger(env), lease, "oauth_token");
+    return receiptedAnswer(answer, env, { actor: this.manifest.actor, keys: receiptKeyLedger(env) }, lease, "oauth_token");
   }
 }
 
