@@ -26,9 +26,10 @@
 // directory quietly forecloses the second. `--dir` costs nothing now and means
 // the multi-cluster case is a loop rather than a rewrite.
 
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve, isAbsolute, join, relative, sep } from "node:path";
+import { commandOnPath } from "../lib/executable.mjs";
 import { EXIT_FINDINGS, FailOnError, failingCounts, parseFailOn } from "../lib/fail-on.mjs";
 import { FlagsError, parseFlags } from "../lib/flags.mjs";
 
@@ -47,31 +48,24 @@ export const COMPOSE_RUNTIMES = Object.freeze([
 ]);
 
 /**
- * Pick a compose runtime, or explain what to install.
+ * Pick a compose runtime, the first of COMPOSE_RUNTIMES that `env`'s PATH
+ * holds, or explain what to install.
  *
  * `COMPOSE_CMD` overrides — the same env var the Taskfile honours, so an
  * operator's existing muscle memory keeps working.
  *
- * @param {{env?: Record<string,string|undefined>, which?: (bin: string) => boolean}} [deps]
+ * @param {{env?: Record<string,string|undefined>}} [deps]
  */
 export function resolveComposeCmd(deps = {}) {
   const env = deps.env ?? process.env;
   if (env.COMPOSE_CMD) return env.COMPOSE_CMD.split(/\s+/).filter(Boolean);
-  const has = deps.which ?? ((bin) => {
-    const r = spawnSyncSafe("which", [bin]);
-    return r === 0;
-  });
   for (const rt of COMPOSE_RUNTIMES) {
-    if (has(rt.bin)) return [rt.bin, ...rt.args];
+    if (commandOnPath(rt.bin, env) !== null) return [rt.bin, ...rt.args];
   }
   throw new ClusterUsageError(
     `no compose-capable runtime found (tried ${COMPOSE_RUNTIMES.map((r) => r.bin).join(", ")}). ` +
     `Install one, or set COMPOSE_CMD to the command that runs compose here.`,
   );
-}
-
-function spawnSyncSafe(bin, args) {
-  try { return spawnSync(bin, args, { stdio: "ignore" }).status; } catch { return 1; }
 }
 
 /**

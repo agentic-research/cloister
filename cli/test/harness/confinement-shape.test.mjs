@@ -72,10 +72,6 @@ function machine(t) {
     companionWorkers: () => [],
     loadHarnessConfig: async () => ({ ...SHIPPED, skills: [] }),
     exists: () => true,
-    execFileSync: (/** @type {string} */ file) => {
-      if (file === "which") return "/nonexistent-harness/bin/harness\n";
-      return assert.fail(`a plan starts nothing: ${file}`);
-    },
     realpathSync: (/** @type {string} */ path) => path,
     resolveNativeHelper: () => "/nonexistent-cloister/libexec/cloister-harness",
     writeFileSync: () => assert.fail("a plan writes nothing"),
@@ -84,7 +80,7 @@ function machine(t) {
   /** @param {string[]} workdirs @param {object} [extra] */
   const plan = (workdirs, extra = {}) => resolvePlan({
     root, targetName: null, setupOnly: true, wantsAudit: true, credentialEnv: {},
-    sandbox: { provider: "nono", workdirs, label: "--repo" }, ...extra,
+    sandbox: { provider: "nono", workdirs, label: "--repo", harnessBin: "/nonexistent-harness/bin/harness" }, ...extra,
   }, deps);
   return { root, home, temporary, deps, plan };
 }
@@ -288,12 +284,14 @@ test("the roots are validated BEFORE the toolchain — the error names the real 
       root: ROOT, targetName: null, setupOnly: true, wantsAudit: false, credentialEnv: {},
       sandbox: { provider: "nono", workdirs: ["/tmp/x", "/tmp/x/inner"], label: "--repo" },
     }, {
-      // Both would fail loudly if reached. Reaching either means the shape was
-      // not checked first. The root is this checkout, whose own config
-      // sources are not what the test reads.
+      // An environment that names no PATH holds no harness, and there is no
+      // confinement helper: either's refusal would be the one reported had the
+      // shape not been checked first. The root is this checkout, whose own
+      // config sources are not what the test reads.
+      env: {},
       exists: () => false,
       assertConfigSourcesSafe: () => {},
-      execFileSync: () => { throw new Error("toolchain reached before the shape was checked"); },
+      resolveNativeHelper: () => { throw new Error("toolchain reached before the shape was checked"); },
     }),
     /is inside/,
   );
@@ -315,11 +313,11 @@ test("scratch is per-run, and the shared /tmp grant is GONE", async (t) => {
     // The machine's own system grants, which this test is about, are held to
     // the checkout that serves the run: one at a path none of them reaches.
     root: "/nonexistent-cloister-checkout", targetName: "claude-code", setupOnly: true, wantsAudit: true,
-    credentialEnv: {}, sandbox: { provider: "nono", workdirs: [repo], label: "--repo" },
+    credentialEnv: {},
+    sandbox: { provider: "nono", workdirs: [repo], label: "--repo", harnessBin: "/usr/bin/true" },
   }, {
     exists: () => true,
     loadHarnessConfig: async () => shipped,
-    execFileSync: () => "/usr/bin/true\n",
     resolveNativeHelper: () => "/usr/bin/true",
   });
   const policy = buildPolicy(plan, COMMITMENT);

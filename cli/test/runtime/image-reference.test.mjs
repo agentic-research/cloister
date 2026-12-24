@@ -11,11 +11,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { accessSync, constants, rmSync, statSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { availableParallelism } from "node:os";
-import { delimiter, join } from "node:path";
+import { join } from "node:path";
 import { promisify } from "node:util";
 
+import { commandOnPath } from "../../lib/executable.mjs";
 import { ImageReferenceError, imageName, imageRefProblem, isLocalBuild, parseImageRef } from "../../lib/oci-artifact.mjs";
 import { makeChannelDir } from "../../lib/cluster/up.mjs";
 
@@ -248,21 +249,7 @@ test("a reference is read in time that grows with its length alone", { timeout: 
 });
 
 /** Docker's CLI on PATH, or null. Another CLI that answers to `docker` talks to no engine Docker's address names. */
-function dockerCli() {
-  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
-    if (dir === "") continue;
-    const file = join(dir, "docker");
-    try {
-      accessSync(file, constants.X_OK);
-      if (statSync(file).isFile()) return file;
-    } catch {
-      // Not in this directory.
-    }
-  }
-  return null;
-}
-
-const DOCKER = dockerCli();
+const DOCKER = commandOnPath("docker", process.env);
 
 test("Docker reads each reference as the vectors say, where its CLI is installed", {
   skip: DOCKER === null ? "Docker's CLI is not on PATH" : false,

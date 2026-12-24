@@ -138,6 +138,7 @@ import { endWith, isRunning as childIsRunning, listenForStop, signalGroup as sig
 import { wranglerBin } from "../cli/lib/dev/wrangler-bin.mjs";
 import { WRANGLER_CONFIG_NAMES, checkoutWranglerConfig, wranglerConfigIn } from "../cli/lib/dev/wrangler-config.mjs";
 import { ENV_FILE_SETTINGS, envFileArgs, localEnvFile } from "../cli/lib/dev/wrangler-env-files.mjs";
+import { commandOnPath } from "../cli/lib/executable.mjs";
 import { signalStatus } from "../cli/lib/stop-signals.mjs";
 
 const REPO  = process.cwd();
@@ -316,7 +317,7 @@ for (const b of cluster.bundles) {
     binArgs = [installed.bin];
   } else if (!bin) {
     const binary = BUNDLE_TO_BIN[b.name] ?? b.name;
-    bin = whichSync(binary);
+    bin = commandOnPath(binary, ENV);
     if (!bin) {
       skip(`binary "${binary}" not found on PATH (set ${overrideKey} to override, or install it)`);
       continue;
@@ -703,17 +704,6 @@ function parsePositiveInt(value, fallback) {
     process.exit(1);
   }
   return n;
-}
-
-function whichSync(bin) {
-  // Walk $PATH ourselves rather than spawning `which` (avoids a process
-  // per lookup and works the same on every platform we care about).
-  const paths = (ENV.PATH || "").split(":");
-  for (const p of paths) {
-    const candidate = join(p, bin);
-    if (existsSync(candidate)) return candidate;
-  }
-  return null;
 }
 
 /**

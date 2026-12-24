@@ -2,6 +2,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import {
   chmodSync,
   existsSync,
@@ -20,10 +21,11 @@ import {
   resolveProviderArtifact,
 } from "../../lib/runtime/provider-record.mjs";
 import { installCompatibilityProvider } from "../../lib/runtime/install-compatibility.mjs";
-import { hostRuntimeEnv, pinnedKrunWorkers } from "../../lib/runtime/compatibility-client.mjs";
+import { hostRuntimeEnv, pinnedKrunWorkers, resolveHostRuntime } from "../../lib/runtime/compatibility-client.mjs";
 import { resolveMicrovm } from "../../lib/runtime/provider-record.mjs";
 import { main as runtimeMain } from "../../commands/runtime.mjs";
 import { resolveNativeHelper } from "../../lib/harness/launch.mjs";
+import { PreconditionError } from "../../lib/harness/types.mjs";
 
 function tempRoot(t) {
   const root = mkdtempSync(join(tmpdir(), "cloister-provider-"));
@@ -151,15 +153,57 @@ test("confined harness launch resolves the native helper from the installed prov
   assert.equal(resolveNativeHelper({ root, env }), layout.nativeHelper);
 });
 
-test("an explicit native-helper override fails without falling back", () => {
-  assert.throws(
-    () => resolveNativeHelper({
-      root: "/src/cloister",
-      env: { CLOISTER_HARNESS_BIN: "/missing/cloister-harness" },
-      access: () => { throw new Error("not executable"); },
-    }),
-    /explicit override must fail closed/i,
-  );
+test("a helper or host runtime the operator names that is no program is refused, and the installed one does not run in its place", async (t) => {
+  const root = tempRoot(t);
+  const env = { CLOISTER_LIBEXEC_DIR: join(root, "libexec") };
+  const layout = resolveInstallLayout({ env, home: root, checkoutRoot: root });
+  await installCompatibilityProvider({ root, layout, spawn: fakeCargo(root, []), ...NO_MICROVM });
+  const directory = join(root, "a-directory");
+  mkdirSync(directory);
+  const unmarked = join(root, "unmarked");
+  writeFileSync(unmarked, "a program\n", { mode: 0o644 });
+  for (const named of [join(root, "absent"), directory, unmarked]) {
+    assert.throws(() => resolveNativeHelper({ root, env: { ...env, CLOISTER_HARNESS_BIN: named } }), {
+      message: `CLOISTER_HARNESS_BIN is not executable: ${named}\n` +
+        "No fallback was used because an explicit override must fail closed.",
+    });
+    assert.throws(() => resolveHostRuntime({ env: { ...env, CLOISTER_HOST_RUNTIME_BIN: named } }), {
+      message: `CLOISTER_HOST_RUNTIME_BIN is not executable: ${named}`,
+    });
+  }
+  const program = join(root, "a-program");
+  writeFileSync(program, "a program\n", { mode: 0o755 });
+  assert.equal(resolveNativeHelper({ root, env: { ...env, CLOISTER_HARNESS_BIN: program } }), program);
+  assert.deepEqual(resolveHostRuntime({ env: { ...env, CLOISTER_HOST_RUNTIME_BIN: program } }), {
+    command: program, source: "explicit override",
+  });
+});
+
+test("an installed helper or host runtime that may not be executed is refused by name, though its digest holds, and a run says why and what mends it", async (t) => {
+  const root = tempRoot(t);
+  const env = { CLOISTER_LIBEXEC_DIR: join(root, "libexec") };
+  const layout = resolveInstallLayout({ env, home: root, checkoutRoot: root });
+  const refusedWith = (message) => (error) =>
+    error instanceof PreconditionError && error.exitCode === 2 && error.message === message;
+  assert.throws(() => resolveNativeHelper({ root, env }), refusedWith(
+    "The execution runtime is not installed.\nRun: cloister runtime install",
+  ));
+
+  await installCompatibilityProvider({ root, layout, spawn: fakeCargo(root, []), ...NO_MICROVM });
+  for (const program of [layout.nativeHelper, layout.hostRuntime]) chmodSync(program, 0o644);
+  assert.throws(() => resolveNativeHelper({ root, env }), refusedWith(
+    `installed native helper is not executable: ${layout.nativeHelper}\nRun: cloister runtime install`,
+  ));
+  assert.throws(() => resolveHostRuntime({ env }), {
+    message: `installed host runtime is not executable: ${layout.hostRuntime}`,
+  });
+
+  const { sha256 } = readProviderRecord(layout).artifacts.nativeHelper;
+  writeFileSync(layout.nativeHelper, "tampered\n");
+  assert.throws(() => resolveNativeHelper({ root, env }), refusedWith(
+    `runtime provider digest mismatch for nativeHelper: expected ${sha256}, ` +
+    `got ${createHash("sha256").update("tampered\n").digest("hex")}\nRun: cloister runtime install`,
+  ));
 });
 
 test("provider selection rejects a record that changes the named compatibility contract", async (t) => {

@@ -68,10 +68,6 @@ async function noticeFor(t, { credentialFileExists, sandbox = true }) {
     // here; everything else must resolve so the plan is built.
     exists: (p) => (p.endsWith(".credentials.json") ? credentialFileExists : true),
     resolveNativeHelper: () => "/usr/bin/true",
-    execFileSync: (file) => {
-      if (file === "which") return "/usr/bin/true\n";
-      throw new Error(`a plan runs only which, not ${file}`);
-    },
     // A confined run's certificates commit to its manifest's digest, which
     // the CAS module computes: the module is not built here, and the digest
     // is the test's.
@@ -90,7 +86,7 @@ async function noticeFor(t, { credentialFileExists, sandbox = true }) {
     setupOnly: true,
     wantsAudit: true,
     credentialEnv: {},           // no API key ⇒ audit mode
-    sandbox: sandbox ? { provider: "nono", workdirs: [repo], label: "--repo" } : null,
+    sandbox: sandbox ? { provider: "nono", workdirs: [repo], label: "--repo", harnessBin: "/usr/bin/true" } : null,
   };
   await assert.rejects(launch(request, deps), /STOP-BEFORE-MINT/);
   return { out, home };
@@ -165,11 +161,10 @@ test("the plan grants the config FILE, not just the state directory", async (t) 
   const plan = await resolvePlan({
     root, targetName: "claude-code", setupOnly: true, wantsAudit: true,
     credentialEnv: {},
-    sandbox: { provider: "nono", workdirs: [repo], label: "--repo" },
+    sandbox: { provider: "nono", workdirs: [repo], label: "--repo", harnessBin: "/usr/bin/true" },
   }, {
     ...deps,
     exists: () => true,
-    execFileSync: () => "/usr/bin/true\n",
     resolveNativeHelper: () => "/usr/bin/true",
   });
 
@@ -191,11 +186,10 @@ test("buildPolicy actually EMITS grants for the config file and install tree, in
   const plan = await resolvePlan({
     root, targetName: "claude-code", setupOnly: true, wantsAudit: true,
     credentialEnv: {},
-    sandbox: { provider: "nono", workdirs: [repo], label: "--repo" },
+    sandbox: { provider: "nono", workdirs: [repo], label: "--repo", harnessBin: "/usr/bin/true" },
   }, {
     ...deps,
     exists: () => true,
-    execFileSync: () => "/usr/bin/true\n",
     resolveNativeHelper: () => "/usr/bin/true",
   });
 

@@ -167,10 +167,10 @@ export { isAffirmative };
  *
  * Exported for unit tests.
  */
-export function detectRuntime(env = process.env, deps = {}) {
+export function detectRuntime(env = process.env) {
   if (env.CONTAINER_CMD) return env.CONTAINER_CMD;
   try {
-    return engineFor(resolveComposeCmd({ ...deps, env }), env);
+    return engineFor(resolveComposeCmd({ env }), env);
   } catch (error) {
     if (error instanceof ClusterUsageError) return null;
     throw error;

@@ -295,7 +295,6 @@ async function dryRun(t, argv, { skills = [], held = [], broken = [], launchDeps
       env: {},
       loadHarnessConfig: async () => ({ ...SHIPPED, skills: declared }),
       writeFileSync: () => assert.fail("a dry run writes nothing"),
-      execFileSync: () => assert.fail("a dry run starts nothing"),
       mkdirSync: () => assert.fail("a dry run makes nothing"),
       // What the machine grants every confined run is the test's, so what the
       // dry run reports of the machine is what the test placed there.

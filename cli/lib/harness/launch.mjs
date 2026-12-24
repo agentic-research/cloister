@@ -42,7 +42,7 @@ import { execFileSync, spawn as nodeSpawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   writeFileSync, rmSync, existsSync, readFileSync, realpathSync,
-  lstatSync, mkdirSync, accessSync, constants, statSync,
+  lstatSync, mkdirSync, statSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { resolve, join, dirname } from "node:path";
@@ -63,7 +63,6 @@ import {
   StopRequested,
   isRunning,
   listenForStop,
-  runInGroup,
   stopGroup,
 } from "../child-processes.mjs";
 import { assertConfigSourcesSafe, ConfigSourceError } from "../dev/config-sources.mjs";
@@ -72,6 +71,7 @@ import { CAS_WASM, ensureWorkerArtifacts } from "../dev/worker-artifacts.mjs";
 import { wranglerBin } from "../dev/wrangler-bin.mjs";
 import { WRANGLER_CONFIG_NAMES, wranglerConfigIn } from "../dev/wrangler-config.mjs";
 import { EnvFileError, envFileText } from "../dev/wrangler-env-files.mjs";
+import { commandOnPath, isExecutableFile } from "../executable.mjs";
 import { resolveInstallLayout } from "../install-layout.mjs";
 import { signalStatus } from "../stop-signals.mjs";
 import {
@@ -358,7 +358,6 @@ export function verifySkills(plan, log, deps = {}) {
  * @returns {Promise<import("./types.mjs").LaunchPlan>}
  */
 export async function resolvePlan(request, deps = {}) {
-  const run = deps.execFileSync ?? execFileSync;
   const exists = deps.exists ?? existsSync;
   const { root, setupOnly } = request;
 
@@ -426,7 +425,6 @@ export async function resolvePlan(request, deps = {}) {
   let sandbox = null;
   if (request.sandbox) {
     sandbox = resolveSandbox(request.sandbox, target, root, companions, {
-      run,
       env: deps.env ?? process.env,
       deps,
       resolveNativeHelper: deps.resolveNativeHelper ?? resolveNativeHelper,
@@ -740,12 +738,12 @@ function resolveAuth(target, request) {
  * @param {string} root
  * @param {{service: string, envVar: string, dir: string | null}[]} companions  the Workers the run
  *   starts, whose directories serve it as the checkout does
- * @param {{run: Function, env: Record<string,string|undefined>, deps: LaunchDeps,
+ * @param {{env: Record<string,string|undefined>, deps: LaunchDeps,
  *          resolveNativeHelper: Function, state: {runs: string, receipts: string}}} io  `state`
  *   is where runs keep what is theirs (`runState`), which no grant may reach
  * @returns {import("./types.mjs").SandboxPlan}
  */
-function resolveSandbox(requested, target, root, companions, { run, env, deps, resolveNativeHelper, state }) {
+function resolveSandbox(requested, target, root, companions, { env, deps, resolveNativeHelper, state }) {
   // The roots are checked first, and what the run grants is held to the trees
   // no grant may reach before the installed helper is read and before the
   // executable's refusal is made. Neither of those is the security
@@ -774,9 +772,10 @@ function resolveSandbox(requested, target, root, companions, { run, env, deps, r
   /** @type {PreconditionError | null} */
   let unresolved = null;
   if (!cmd.includes("/")) {
-    try {
-      harnessBin = run("which", [cmd], { encoding: "utf8" }).trim();
-    } catch {
+    const found = commandOnPath(cmd, env);
+    if (found !== null) {
+      harnessBin = found;
+    } else {
       unresolved = new PreconditionError(
         `could not resolve ${JSON.stringify(cmd)} on $PATH. Declare an absolute ` +
         `\`entryPoint\` on the ${JSON.stringify(target.name)} [[gateway.harnessTargets]] ` +
@@ -831,24 +830,15 @@ function resolveSandbox(requested, target, root, companions, { run, env, deps, r
   };
 }
 
-/** @param {string} file @param {Function} [access] */
-function executable(file, access = accessSync) {
-  try {
-    access(file, constants.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/** Resolve only the installed provider or an explicit operator override. */
 /**
- * @param {{root?:string, env?:Record<string,string|undefined>, access?:Function}} [options]
+ * Resolve only the installed provider or an explicit operator override.
+ *
+ * @param {{root?:string, env?:Record<string,string|undefined>}} [options]
  */
-export function resolveNativeHelper({ root, env = process.env, access = accessSync } = {}) {
+export function resolveNativeHelper({ root, env = process.env } = {}) {
   const override = env.CLOISTER_HARNESS_BIN;
   if (override) {
-    if (!executable(override, access)) {
+    if (!isExecutableFile(override)) {
       throw new PreconditionError(
         `CLOISTER_HARNESS_BIN is not executable: ${override}\n` +
         "No fallback was used because an explicit override must fail closed.",
@@ -862,17 +852,15 @@ export function resolveNativeHelper({ root, env = process.env, access = accessSy
     const layout = resolveInstallLayout({ env, checkoutRoot: root ?? process.cwd() });
     const record = readProviderRecord(layout);
     const helper = resolveProviderArtifact(record, "nativeHelper");
-    if (!executable(helper, access)) {
+    if (!isExecutableFile(helper)) {
       throw new RuntimeProviderError(`installed native helper is not executable: ${helper}`);
     }
     return helper;
   } catch (error) {
     if (!(error instanceof RuntimeProviderError)) throw error;
-    throw new PreconditionError(
-      "The execution runtime is not installed or failed its digest check.\n" +
-      "Run: cloister runtime install",
-      2,
-    );
+    // The reason, and what mends it, which a missing record's already says.
+    const mend = "Run: cloister runtime install";
+    throw new PreconditionError(error.message.includes(mend) ? error.message : `${error.message}\n${mend}`, 2);
   }
 }
 

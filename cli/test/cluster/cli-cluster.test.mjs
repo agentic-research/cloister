@@ -10,7 +10,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, existsSync, readFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, existsSync, readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -203,9 +203,25 @@ test("COMPOSE_CMD overrides runtime detection", () => {
   );
 });
 
+test("the compose runtime is the first of nerdctl, podman and docker that PATH holds a program of", (t) => {
+  const bin = mkdtempSync(join(tmpdir(), "compose-runtime-"));
+  t.after(() => rmSync(bin, { recursive: true, force: true }));
+  const env = { PATH: bin };
+  // A directory of the name is no program, nor is a file no one may execute.
+  mkdirSync(join(bin, "nerdctl"));
+  writeFileSync(join(bin, "podman"), "#!/bin/sh\n", { mode: 0o644 });
+  writeFileSync(join(bin, "docker"), "#!/bin/sh\n", { mode: 0o755 });
+  assert.deepEqual(resolveComposeCmd({ env }), ["docker", "compose"]);
+  chmodSync(join(bin, "podman"), 0o755);
+  assert.deepEqual(resolveComposeCmd({ env }), ["podman", "compose"]);
+  rmSync(join(bin, "nerdctl"), { recursive: true });
+  writeFileSync(join(bin, "nerdctl"), "#!/bin/sh\n", { mode: 0o755 });
+  assert.deepEqual(resolveComposeCmd({ env }), ["nerdctl", "compose"]);
+});
+
 test("no compose runtime at all names what to install", () => {
   assert.throws(
-    () => resolveComposeCmd({ env: {}, which: () => false }),
+    () => resolveComposeCmd({ env: {} }),
     /no compose-capable runtime found.*nerdctl, podman, docker/s,
   );
 });

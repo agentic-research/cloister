@@ -20,7 +20,7 @@ import {
 } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -115,15 +115,18 @@ test("collectOciRefs: each operator image the lock pins is pulled by its digest 
   });
 });
 
-test("detectRuntime: the store `cluster up` starts from, by its own rule", () => {
+test("detectRuntime: the store `cluster up` starts from, by its own rule", (t) => {
   // On a machine with docker and podman, `cluster up` drives podman compose;
   // pulling into docker's store left an offline `cluster up` without its images.
-  const which = (bin) => ["docker", "podman"].includes(bin);
-  assert.equal(detectRuntime({}, { which }), "podman");
-  assert.equal(detectRuntime({}, { which }), engineFor(resolveComposeCmd({ env: {}, which }), {}));
-  assert.equal(detectRuntime({ COMPOSE_CMD: "docker compose" }, { which }), "docker");
-  assert.equal(detectRuntime({ CONTAINER_CMD: "nerdctl" }, { which }), "nerdctl");
-  assert.equal(detectRuntime({}, { which: () => false }), null);
+  const bin = mkdtempSync(join(tmpdir(), "pull-runtimes-"));
+  t.after(() => rmSync(bin, { recursive: true, force: true }));
+  for (const name of ["docker", "podman"]) writeFileSync(join(bin, name), "#!/bin/sh\n", { mode: 0o755 });
+  const env = { PATH: bin };
+  assert.equal(detectRuntime(env), "podman");
+  assert.equal(detectRuntime(env), engineFor(resolveComposeCmd({ env }), env));
+  assert.equal(detectRuntime({ ...env, COMPOSE_CMD: "docker compose" }), "docker");
+  assert.equal(detectRuntime({ ...env, CONTAINER_CMD: "nerdctl" }), "nerdctl");
+  assert.equal(detectRuntime({}), null);
 });
 
 // ── consent + immutable-artifact policy ──────────────────────────────

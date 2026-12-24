@@ -292,7 +292,6 @@ export class PreconditionError extends Error {
  * two or three it needs; nothing in the pipeline reaches for a global directly.
  *
  * @typedef {object} LaunchDeps
- * @property {Function} [execFileSync]
  * @property {Function} [spawn]
  * @property {(path: string, data: string, options?: {mode?: number, flag?: string}) => void} [writeFileSync]
  * @property {(path: string, options?: object) => void} [rmSync]

@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { constants, accessSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { spawn as nodeSpawn, spawnSync } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runInGroup, signalGroup } from "../child-processes.mjs";
+import { isExecutableFile } from "../executable.mjs";
 import { resolveInstallLayout } from "../install-layout.mjs";
 import { STOP_SIGNALS, signalStatus } from "../stop-signals.mjs";
 import { hearRunStops } from "./run-stops.mjs";
@@ -18,18 +19,9 @@ import {
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 
-function isExecutable(path) {
-  try {
-    accessSync(path, constants.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 export function resolveHostRuntime({ env = process.env } = {}) {
   if (env.CLOISTER_HOST_RUNTIME_BIN) {
-    if (!isExecutable(env.CLOISTER_HOST_RUNTIME_BIN)) {
+    if (!isExecutableFile(env.CLOISTER_HOST_RUNTIME_BIN)) {
       throw new RuntimeProviderError(
         `CLOISTER_HOST_RUNTIME_BIN is not executable: ${env.CLOISTER_HOST_RUNTIME_BIN}`,
       );
@@ -40,7 +32,7 @@ export function resolveHostRuntime({ env = process.env } = {}) {
   const layout = resolveInstallLayout({ env, checkoutRoot: REPO_ROOT });
   const record = readProviderRecord(layout);
   const command = resolveProviderArtifact(record, "hostRuntime");
-  if (!isExecutable(command)) {
+  if (!isExecutableFile(command)) {
     throw new RuntimeProviderError(`installed host runtime is not executable: ${command}`);
   }
   return { command, source: "compatibility provider", record };

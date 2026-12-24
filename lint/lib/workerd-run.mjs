@@ -15,12 +15,13 @@
 
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { accessSync, constants, existsSync, mkdtempSync, realpathSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync } from "node:fs";
 import { createServer, request } from "node:http";
 import { createRequire } from "node:module";
-import { delimiter, join } from "node:path";
+import { join } from "node:path";
 
 import { NO_NETWORK_BODY, NO_NETWORK_STATUS } from "../../cli/lib/cluster/workerd-no-network.mjs";
+import { commandOnPath } from "../../cli/lib/executable.mjs";
 
 /**
  * The workerd binary for this platform, its version, and the compatibility
@@ -95,18 +96,8 @@ export const FILE_CALLS = "%file";
  * no PATH to find it by.
  */
 function strace() {
-  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
-    if (dir === "") continue;
-    const candidate = join(dir, "strace");
-    try {
-      accessSync(candidate, constants.X_OK);
-      return candidate;
-    } catch {
-      // Not in this directory.
-    }
-  }
   // None on PATH: the name, so that what could not be run is said by the run.
-  return "strace";
+  return commandOnPath("strace", process.env) ?? "strace";
 }
 
 let untraceable;

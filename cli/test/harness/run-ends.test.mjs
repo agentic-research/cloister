@@ -377,10 +377,6 @@ function machine(t) {
     companionWorkers: () => [],
     exists: () => true,
     resolveNativeHelper: () => "/usr/bin/true",
-    execFileSync: (/** @type {string} */ file) => {
-      if (file === "which") return "/usr/bin/true\n";
-      throw new Error(`a plan runs only which, not ${file}`);
-    },
     errLog: (/** @type {string} */ line) => { said.push(line); },
     listenForStop: (/** @type {object} */ options) => listenForStop({ ...options, signals, streams: [] }),
     assertPortsFree: () => {},
@@ -406,7 +402,7 @@ function machine(t) {
   sendNoSignals(t);
   const request = {
     root, targetName: "claude-code", setupOnly: false, wantsAudit: true, credentialEnv: {},
-    sandbox: { provider: "nono", workdirs: [repo], label: "--repo" },
+    sandbox: { provider: "nono", workdirs: [repo], label: "--repo", harnessBin: "/usr/bin/true" },
   };
   // Where each run makes a directory of its own (`resolveInstallLayout`), in
   // the test's home: the run is given no CLOISTER_STATE_DIR.
