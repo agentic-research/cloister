@@ -65,12 +65,9 @@ import {
 } from "./storage/pending-attestations.ts";
 import {
   SCHEMA_PEER_ATTESTATIONS,
-  applyAttestation as applyAttestationHelper,
+  appendAttestation,
   attestationsForBead as attestationsForBeadHelper,
-  lastAttestationForPeer as lastAttestationForPeerHelper,
   listAttestationsForPeer as listAttestationsForPeerHelper,
-  type ApplyAttestationArgs,
-  type ApplyAttestationResult,
   type AttestationWrite,
   type PeerAttestation,
 } from "./storage/peer-attestations.ts";
@@ -181,48 +178,6 @@ const ALARM_INTERVAL_MS = 60 * 60 * 1000;
  * batch a run, each a bounded piece of work.
  */
 export const PENDING_BATCH = 32;
-
-// ── TEST-ONLY — DO NOT USE IN PRODUCTION ─────────────────────────────────
-//
-// Fault-injection seam for the cross-DO recovery test
-// (`test/security/cross-do-recovery.test.ts`, cloister-fff647 + the
-// expansion in cloister-3dd355 covering the earlier hops).
-//
-// At runtime in a deployed worker, `globalThis.__cloisterTestFaults` is
-// `undefined` — the `Map.get` call below short-circuits to `undefined`
-// and the production path proceeds unchanged. The seam is reachable
-// ONLY when a test explicitly installs the map and the fault key. Tests
-// install + remove the fault in `beforeEach`/`afterEach` so cross-test
-// bleed is impossible.
-//
-// This is the recommended seam per cloister-fff647: a `globalThis` Map
-// check is unambiguously test-only (production code never reads from
-// it), unlike an env-var gate which could in principle be flipped at
-// deploy time.
-//
-// The key type unions every fault key used across the pipeline DOs
-// (BlobStore.put, BeadStore.write, TrustStore.applyAttestation). The
-// per-DO seam files each filter to their own key locally; tests use
-// the union type to hold the Map.
-//
-// Reviewers: if you see code reading from `__cloisterTestFaults`
-// anywhere outside this file, that is a bug; the seam should never
-// have callers, only this defender's check.
-type FaultKey = "applyAttestation" | "blobStorePut" | "beadStoreWrite";
-type FaultInjectionMap = Map<FaultKey, { failOnce: boolean }>;
-function checkAndConsumeFault(key: FaultKey): boolean {
-  const faults = (globalThis as { __cloisterTestFaults?: FaultInjectionMap })
-    .__cloisterTestFaults;
-  if (faults === undefined) return false;
-  const entry = faults.get(key);
-  if (entry === undefined) return false;
-  if (entry.failOnce) {
-    // Single-shot: consume the fault so the retry path sees a clean store.
-    faults.delete(key);
-    return true;
-  }
-  return false;
-}
 
 /**
  * The cluster's one TrustStore (ADR-0012), reached by the one name every
@@ -525,51 +480,21 @@ export class TrustStore extends DurableObject<Env> {
   // ── peer_attestations RPC (cloister-bdcbe7) ─────────────────────────────
 
   /**
-   * Append one attestation row for a state-boundary write. The caller
-   * (lease middleware on a state-mutating tools/call) supplies the
-   * already-verified cert + canonical-bytes digest. Wrapped in
-   * blockConcurrencyWhile so the read-then-write across the prev-ref
-   * lookup holds the input gate.
+   * Append one attestation row for a state-boundary write, and return it.
+   * The caller (the bead_create orchestrator) supplies the cert its lease
+   * was verified by, and the digests of the bytes BlobStore holds. Where the
+   * row goes in its peer's chain is read here, in the step that writes it
+   * (`appendAttestation`), so calls in flight together land one after
+   * another, each linked to the row before it (ADR-0012, amended
+   * 2026-12-24).
    *
-   * Returns the new (seq, row) pair on success, and
-   * `prev_self_ref_mismatch`, with no row written, when prev_self_ref is
-   * not the chain's head.
+   * A write that fails throws, and no row is written. The method takes no
+   * `blockConcurrencyWhile`: it is synchronous, so no other call runs within
+   * it, and a throw inside one resets the object, where this leaves it
+   * serving the enqueue its caller makes next.
    */
-  async applyAttestation(args: ApplyAttestationArgs): Promise<ApplyAttestationResult> {
-    // TEST-ONLY fault-injection seam (cloister-fff647). The check is
-    // inert in production: `globalThis.__cloisterTestFaults` is
-    // `undefined` outside of cross-DO-recovery tests. See the
-    // checkAndConsumeFault header for the safety argument.
-    //
-    // Result-shape failure (not a throw) per cloister-175a3a: throws
-    // across the workerd RPC boundary surface as unhandled rejections
-    // in the vitest reporter. The Result return mirrors the real
-    // integrity-mismatch failure shape so the caller's recovery code
-    // path is identical for both cases.
-    if (checkAndConsumeFault("applyAttestation")) {
-      return {
-        ok:       false,
-        error:    "prev_self_ref_mismatch",
-        message:  "test-injected applyAttestation failure (cloister-fff647)",
-        expected: null,
-        got:      null,
-      };
-    }
-    // Helper returns a Result; we just pass it through. blockConcurrencyWhile
-    // serializes the read-then-write so concurrent calls can't both see the
-    // same chain head + race to a fork (cloister-c66fea pattern).
-    //
-    // No throws cross the gate boundary — the integrity-failure path is
-    // a Result. This eliminates the workerd-RPC unhandled-rejection
-    // noise vitest used to see on the test reporter (cloister-175a3a).
-    return this.ctx.blockConcurrencyWhile(async () =>
-      applyAttestationHelper(this.db, args),
-    );
-  }
-
-  /** Read the most-recent attestation for a peer, or null if none. */
-  lastAttestationForPeer(peerFp: string): PeerAttestation | null {
-    return lastAttestationForPeerHelper(this.db, peerFp);
+  applyAttestation(write: AttestationWrite): PeerAttestation {
+    return appendAttestation(this.db, write);
   }
 
   /** List a peer's attestation chain from `fromSeq` ascending. */

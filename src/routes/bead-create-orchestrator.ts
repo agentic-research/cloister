@@ -21,13 +21,13 @@
 //   3. `BeadStore.writeBead(bead, digest)` — per-repo DO write, ACID: the
 //      row is the bead step 1 hashed, every field of it, so the digest
 //      recomputed from the row is the one the attestation names.
-//   4. `TrustStore.applyAttestation({contentHash: digest, peerFp, scope,
-//                                    cert, sig, requestHash, prevSelfRef,
-//                                    prevPeerRef, nowMs})`
-//                                         — singleton DO write, ACID.
-//   5. On failure of step 4: `TrustStore.enqueuePendingAttestation(...)`
-//      with the write step 4 made, which TrustStore's alarm lands
-//      (ADR-0012, amended 2026-12-24).
+//   4. `TrustStore.applyAttestation(write)` — singleton DO write, ACID. The
+//      write names its peer, the two digests, the lease's scope, cert and
+//      sig, its bead and its origins (`AttestationWrite`); the store links
+//      its row to the peer's last one in the step that writes it (ADR-0012,
+//      amended 2026-12-24).
+//   5. On failure of step 4: `TrustStore.enqueuePendingAttestation(write)`,
+//      the same write, which TrustStore's alarm lands.
 //
 // The bead row in BeadStore stays committed even if step 4 falls into the
 // retry queue. From the caller's perspective `bead_create` returns SUCCESS;
@@ -70,9 +70,12 @@
 //     The BlobStore put already landed (idempotent CAS); a retry produces
 //     the same digest. Per §13.4 invariant: "BeadStore failure short-
 //     circuits before TrustStore is touched."
-//   - TrustStore.applyAttestation throws OR returns ok=false → orchestrator
-//     enqueues `pending_attestations` and returns SUCCESS to the caller.
-//     The bead row stays committed. Retry pump drains the queue.
+//   - TrustStore.applyAttestation throws → orchestrator enqueues the write
+//     in `pending_attestations`, through a new stub, and returns SUCCESS to
+//     the caller. The bead row stays committed, and the store's alarm lands
+//     the attestation.
+//   - The enqueue throws too → bubble JsonRpcInvocationError (-32603), which
+//     names the bead whose row is written and whose attestation is not.
 
 import type { Env, Bead, BeadPriority, BeadState } from "../types.ts";
 import { addressed } from "../core-env.ts";
@@ -158,15 +161,12 @@ async function putBlob(blobStore: ReturnType<typeof blobStoreStub>, bytes: Uint8
  * Build the deterministic canonical-bytes input for `bead_create`. The
  * orchestrator pins:
  *
- *   - id           — pre-allocated; deterministic across retries (same
- *                    id → same canonical bytes → same digest)
+ *   - id           — made here, one per call (`newBeadId`), since the bytes
+ *                    hold it
  *   - state        — always "open" at create time
  *   - labels       — sorted before hashing (see beadCanonicalBytesV1)
  *   - created_at   — `nowMs` rendered as an ISO-string-equivalent in
- *                    SQLite's `datetime('now')` format. Pinning this on
- *                    the orchestrator side keeps the digest deterministic
- *                    even if the DO's `datetime('now')` differs by a few ms
- *                    on a retry.
+ *                    SQLite's `datetime('now')` format
  *   - updated_at   — equal to `created_at` at create time
  *
  * The `nowMs` parameter is `Date.now()` from the calling context, rendered
@@ -302,18 +302,9 @@ export async function runBeadCreateOrchestrator(args: {
       ? await createBeadViaRsry(args.env, { ...a, id: bead.id, content_hash: digest })
       : await writeBeadToBeadStore(args.env, bead, digest);
 
-  // ── Step 3: TrustStore.applyAttestation — singleton DO. We recompute
-  //           prev_self_ref from the CURRENT chain head (per the
-  //           pending_attestations docstring's "no caller-provided
-  //           prev_self_ref" rule). If apply fails OR throws, enqueue
-  //           and continue — the bead row stays committed.
-  const trustStore = trustStoreStub(args.env);
-  const head = await trustStore.lastAttestationForPeer(args.context.peerFp);
-  const prevSelfRef = head?.content_hash ?? null;
-
-  // The write, but for its link to the chain's head: step 3 makes it, and a
-  // step 3 that fails enqueues this same object, so the row a retry writes
-  // is the row this call would have (ADR-0012, amended 2026-12-24).
+  // The write step 3 makes. A step 3 that fails enqueues this same object, so
+  // the row a retry writes is the row this call would have (ADR-0012, amended
+  // 2026-12-24).
   const write: AttestationWrite = {
     peerFingerprint: args.context.peerFp,
     contentHash:     digest,
@@ -332,10 +323,10 @@ export async function runBeadCreateOrchestrator(args: {
     nowMs:           args.nowMs,
   };
 
-  let applyOk = false;
+  // ── Step 3: TrustStore.applyAttestation — singleton DO. The store reads
+  //           the peer's last row and writes this one after it, in one step.
   try {
-    const result = await trustStore.applyAttestation({ ...write, prevSelfRef });
-    applyOk = result.ok;
+    await trustStoreStub(args.env).applyAttestation(write);
   } catch (error) {
     logEvent("warn", {
       target: "bead_create", op: "apply_attestation",
@@ -344,25 +335,23 @@ export async function runBeadCreateOrchestrator(args: {
       content_hash: digest,
       err: error,
     });
-    applyOk = false;
-  }
-
-  if (!applyOk) {
     // ── Step 4: enqueue the write for retry. The caller's bead_create
     //           remains successful, and TrustStore's alarm lands the
-    //           attestation at its first retry.
+    //           attestation at its first retry. A stub whose call failed may
+    //           be broken, as one is when its object was reset under the
+    //           call, and every later call on it fails the same way. So the
+    //           enqueue goes through a stub of its own.
     try {
-      await trustStore.enqueuePendingAttestation(write);
+      await trustStoreStub(args.env).enqueuePendingAttestation(write);
     } catch (err) {
       // Enqueue itself failed — this is the GAP case the §8 audit calls
-      // out. Surface as a 5xx; the caller can retry the whole bead_create,
-      // which is safe because BlobStore + BeadStore are idempotent on the
-      // pre-allocated id.
+      // out. Surface as a 5xx. The bead row is written, and a caller that
+      // calls again writes another: each call makes its bead's own id
+      // (`newBeadId`).
       //
-      // Include `bead_id` in the message so operators following up on this
-      // failure can run `TrustStore.attestationsForBead(bead_id)` to
-      // verify the attestation didn't land (returns empty array) AND
-      // identify which bead row was committed without audit. Per
+      // So the message names the bead: `TrustStore.attestationsForBead(id)`
+      // tells an operator whether its attestation landed, and which bead
+      // row was committed without audit when it did not. Per
       // cloister-dea77c — the bead_id link makes the §13.4 chain audit
       // queryable.
       throw new JsonRpcInvocationError(

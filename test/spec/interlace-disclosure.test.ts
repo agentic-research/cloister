@@ -286,7 +286,7 @@ describe("the gateway's page is the vector's (src/routes/disclosure.ts)", () => 
       signedTs: READS.request_fields.ts_ms,
       nowMs:    inputs.actor_clock_ms,
     });
-    const written = await store.applyAttestation({
+    await store.applyAttestation({
       peerFingerprint: inputs.peer_fingerprint,
       contentHash:     inputs.content_hash,
       contentType:     inputs.content_type,
@@ -294,11 +294,9 @@ describe("the gateway's page is the vector's (src/routes/disclosure.ts)", () => 
       cert,
       sig:             base64Decode(inputs.sig_b64),
       requestHash,
-      prevSelfRef:     null,
       prevPeerRef:     null,
       nowMs:           inputs.actor_clock_ms,
     });
-    expect(written.ok).toBe(true);
 
     const res = await new DisclosureRoute(GOLDEN_POLICY, () => inputs.master_public_key_b64)
       .handle(new Request(`http://x/interlace/peers/${inputs.peer_fingerprint}`), own);

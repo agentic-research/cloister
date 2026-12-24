@@ -1,6 +1,6 @@
 ---
 title: "Threat model — Interlace lease + attestation surface"
-status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22, twenty times 2026-12-23 and five times 2026-12-24 — see callouts below)
+status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22, twenty times 2026-12-23 and six times 2026-12-24 — see callouts below)
 scope: cloister-bd7770 (lease middleware, shipped), cloister-9d49eb (cert chain verifier, shipped), cloister-bd5241 (TS wrapper, shipped), cloister-bdcbe7 (peer_attestations, shipped), cloister-bdef0c (disclosure endpoint, shipped), cloister-c80953 (confinement/v1 §7 identity-digest verify — the runner recomputes the enforced manifest's BLAKE3 digest and fail-closes against the cert-committed value before Sandbox::apply; shipped)
 related_adrs:
   - 0007-interlace-substrate.md
@@ -14,6 +14,23 @@ audit_log: _agent_log/theoretical-foundations-analyst_2026-05-09_agent_log.md (g
 > from outside in. The honest disposition of each invariant — covered, gap,
 > or known-weak — is recorded in §11 *Test contract*. Do not skip §11; that
 > is where the tests-vs-claims accounting lives.
+
+## Status update 2026-12-24 — the last step of the attestation handoff
+
+`bead_create`'s last step (§8) is one step of the trust store's: the store
+reads the peer's last row and writes the next one after it, so a caller names
+no previous row, and the calls a peer has in flight together land one after
+another. The table holds the rule whatever writes to it. A row that does not
+follow its peer's last one is refused, and so is a change to a row. A write
+that fails waits in `pending_attestations`, whole, and the store's alarm
+lands it as the row it would have made (ADR-0012, amended twice 2026-12-24).
+In §11 one row of group H changes and two are added:
+
+| Row | Change | Test |
+|---|---|---|
+| H.2 | the store's alarm lands a pending row, in one transaction, and once | `test/storage/trust-store-alarm.test.ts`, `test/storage/pending-attestations.test.ts`, `test/trust-store.test.ts` |
+| H.6 | **Added, open**: a pending row whose retries are spent is redriven | `cloister-ca2582` |
+| H.7 | **Added**: a peer's attestation rows are one chain, whatever writes one | `test/storage/peer-attestations.test.ts`, `test/storage/peer-attestation-parity.test.ts`, `test/storage/trust-store-added-columns.test.ts`, `test/trust-store.test.ts` |
 
 ## Status update 2026-12-24 — a disclosed row carries the request its peer signed
 
@@ -788,7 +805,7 @@ This is documented in
 | 7.7.a | A second implementor adds a separator (e.g. `\|\|`, `:`, or a length prefix) between concatenated fields | Their chain digests diverge from cloister's, the disclosure cross-check fails, and §13.2 ("silence is evidence") generates false positives — both parties' chains "should" match but don't. The fix is the byte-exact concat described above. | `interlace-spec/0.1.0` ratifies the exact bytes; test vectors are the load-bearing assertion |
 | 7.7.b | An implementor changes the **encoding** of any field (hex case, base64 padding, ts representation) | `prev_chain_hash` MUST be 64 *lowercase* hex; `cert_fp` MUST be 64 *lowercase* hex; `nonce_b64` MUST be base64url *no padding* (RFC 4648 §5); `ts_str` MUST be decimal Unix-ms with no padding. Each invariant is pinned by a test-vector row. | Spec §4.1 + test vectors |
 | 7.7.c | An implementor uses sha256 *raw bytes* rather than sha256_hex for the next-iteration input | The cloister implementation chains over the **hex string** of the previous digest, not the 32-byte raw output. Using raw bytes would silently produce different digests. The recursion is over UTF-8 of the hex string. | Spec §4.1 spells this out; cloister-side reference at `src/storage/peer-lease-counters.ts:computeNextLeaseStep` |
-| 7.7.d | An implementor's `peer_attestations` chain diverges from the spec on row layout (per-peer seq, prev_self_ref invariant, content_hash preservation, null-genesis) | Cloister's `applyAttestation` is parity-tested against `interlace-spec/0.1.0/test-vectors/peer-attestation.json` at `test/storage/peer-attestation-parity.test.ts` (cloister-fff647). The three-row chain (genesis → middle → late) is replayed byte-for-byte; rejection-case `wrong_prev_self_ref` is also pinned. | Spec test vectors; cloister-side reference at `src/storage/peer-attestations.ts:applyAttestation` |
+| 7.7.d | An implementor's `peer_attestations` chain diverges from the spec on row layout (per-peer seq, prev_self_ref invariant, content_hash preservation, null-genesis) | Cloister's `appendAttestation` is parity-tested against `interlace-spec/0.1.0/test-vectors/peer-attestation.json` at `test/storage/peer-attestation-parity.test.ts` (cloister-fff647): it replays the vector's three writes (genesis → middle → late), and the rows it makes are the vector's, the `seq` and the `prev_self_ref` it computes included. The table takes the vector's own rows, and refuses the one its rejection case `wrong_prev_self_ref` writes (§11 row H.7). | Spec test vectors; cloister-side reference at `src/storage/peer-attestations.ts:appendAttestation` |
 | 7.7.e | An implementor's `CertClaims` canonical-JSON serialization differs from cloister's (key order, whitespace, trailing newline, number formatting) | Several spec test vectors carry a `claims_canonical_json` field — that's not a wire format, it's a *canonical input* the spec's identity payload uses. `cert_fp` itself is `sha256_hex(cert_der)` (the cert DER bytes, NOT the canonical JSON — see spec §3.4 step 9 + threat-model §7.7.b); `claims_canonical_json` is a separate canonical encoding used inside the cert payload. The exact serialization rules: **declaration order** (`epk, nb, na, ep, pf, sc` per spec §2.1, NOT alphabetical), NO whitespace, NO trailing newline, integer fields rendered as bare decimal (no `+`, no leading `0`, no `.0`), string fields wrapped in double quotes with minimal JSON escaping (RFC 8259). A second implementor whose JSON serializer emits `{"a":1, "b":2}` (with the space) or sorts keys alphabetically gets a different canonical payload and §13.2 false-positives across the cluster boundary. | Spec §2.1 + test vectors; cloister-side reference at `src/wire/cert-canonical.ts` (or wherever canonical-claims live) |
 | 7.7.f | An implementor folds its own clock as `ts_str`, in place of the timestamp the caller signed | The requester derives its chain from the `X-Signet-Ts` values it signed (§3.1), as it derives the nonces; a server clock in their place makes no step reconcile, which reads as §13.2 evidence against an actor that did nothing wrong. `ts_str` is the header's value as sent; `updated_at` and the replay ledger keep the server's clock, which the ±60 s skew bound (T.1) holds near it. | Spec §4.1 + erratum 4; `test/routes/lease-middleware.test.ts` ("the counter chain folds the X-Signet-Ts the caller signed: the spec's envelope request leaves the spec's genesis hash") |
 
@@ -924,10 +941,16 @@ opposed to lease-only auth).
   whose fifth fails stays pending, and nothing redrives it (§11 row H.6,
   open).
 - *Where the pending state is.* `pending_attestations`, in the trust store,
-  beside the chain it feeds. A row holds every argument of its write but the
-  link to the chain's head, which the retry reads as it writes.
+  beside the chain it feeds. A row holds its write whole. The link to the
+  peer's last row is no part of a write: the store computes it as it writes
+  the row, the first time as on a retry.
 - *What the page shows meanwhile.* A `pending` record for the row, with its
   attempts and its next retry, or `exhausted`.
+
+The enqueue goes through a stub the orchestrator gets after the failure,
+since one whose object was reset under a call fails every later call. When
+the enqueue fails too, the call is refused (-32603), and the message names
+the bead whose row is written and the digest no attestation names.
 
 A retry lands in one transaction: it appends the row to the peer's head and
 deletes the pending row. A write that had landed, whose answer never reached
@@ -1103,7 +1126,7 @@ under the current bead (cloister-bd32b1) or a derivative bead.
 | T.7 | Genesis from ZERO_HASH on first observation | "creates a counter on first call (genesis from ZERO_HASH)" |
 | T.8 | seq increments on each call | "increments seq on each call" |
 | T.9 | Per-peer isolation | "isolates counter per peer" |
-| T.10 | **CLOSED** — Concurrent same-peer upserts don't fork the chain | `cloister-c66fea` (closed). `blockConcurrencyWhile` wraps the read-then-write in `TrustStore.verifyLeaseAndAdvanceChain`, the counter's one writer; integrity defense in `applyAttestation` catches forks. `test/trust-store.test.ts` ("concurrent calls for one peer advance one chain: seq 1..N, each step folding the one before"; "stale-prev-ref fork returns ok:false; DO stays alive (no fork landed)") |
+| T.10 | **CLOSED** — Concurrent same-peer upserts don't fork the chain | `cloister-c66fea` (closed). `blockConcurrencyWhile` wraps the read-then-write in `TrustStore.verifyLeaseAndAdvanceChain`, the counter's one writer. `test/trust-store.test.ts` ("concurrent calls for one peer advance one chain: seq 1..N, each step folding the one before"). The attestation chain's rule is row H.7's |
 
 ### M. Replay defense
 
@@ -1135,6 +1158,7 @@ under the current bead (cloister-bd32b1) or a derivative bead.
 | H.4 | **CLOSED** — Disclosure distinguishes 3 chain states (COMPLETE / PENDING / GAP) | `cloister-bdef0c` + `cloister-c6d378` (closed). Records: `type: attestation` (COMPLETE), `type: pending` (PENDING), endpoint returns constant-time 404 (GAP). Pending rows flag `exhausted: true` after MAX_RETRY_ATTEMPTS. `test/routes/disclosure.test.ts` (pending tests + lifecycle test) |
 | H.5 | **CLOSED** — §13.2 invariant is runtime-load-bearing for `bead_create` | `cloister-492c08` (closed). The ADR-0012 four-step pipeline (BlobStore.put → BeadStore.writeBead → TrustStore.applyAttestation → optional pending enqueue) is the production code path at `src/routes/bead-create-orchestrator.ts`, wired into `McpEdgeRoute.callTool`. Before this, the pipeline lived only in test scaffolding while production was a single intra-DO INSERT. End-to-end smoke: `test/security/disclosure-attestation-smoke.test.ts` confirms BlobStore digest = BeadStore.content_hash = peer_attestations.content_hash visible via `GET /interlace/peers/<fp>`. Fault-injection tests at `test/security/cross-do-recovery.test.ts` now exercise the production orchestrator (not a test-only inline pipeline) for all three hop-fault cases. |
 | H.6 | **Added, open** — a pending row whose retries are spent is redriven | Nothing redrives one: it stays in `pending_attestations`, and the page shows it as `exhausted`. `cloister-ca2582` |
+| H.7 | **Added 2026-12-24** — a peer's attestation rows are one chain, whatever writes one: `seq` counts them from 1, and each `prev_self_ref` is the `content_hash` of the row before | The store computes both from the peer's last row in the synchronous step that inserts the row (`appendAttestation`), and `peer_attestations` refuses an INSERT that does not follow that row and any UPDATE, by two triggers a table made earlier gains as its store starts (ADR-0012, amended 2026-12-24). `test/trust-store.test.ts` ("writes of one peer in flight together each land, one after another, each linked to the row before it") + "the peer_attestations table holds the chain's rule (ADR-0012, amended 2026-12-24)" (`test/storage/peer-attestations.test.ts`) + `test/storage/peer-attestation-parity.test.ts` + "peer_attestations as first made gains the chain's rule: its rows stay as they are, and the next follows them" (`test/storage/trust-store-added-columns.test.ts`). `cloister-ca2582` |
 
 ### V. Vault cross-bundle isolation (cloister-26546a)
 
@@ -1341,16 +1365,20 @@ fault-injection-tested** at `test/security/cross-do-recovery.test.ts`,
 which since cloister-492c08 drives the PRODUCTION orchestrator
 (`src/routes/bead-create-orchestrator.ts`) rather than a test-only
 inline pipeline. New cross-DO sequences MUST add a corresponding test
-case before landing. The seam (`globalThis.__cloisterTestFaults` Map)
-is documented in the per-DO headers (`src/blob-store.ts`,
-`src/beads.ts`, `src/trust-store.ts`) and is production-inert (the Map
-is `undefined` outside of test runs).
+case before landing. A test makes a trust store's write fail at its
+table, by a trigger that refuses the row (`refuseRows`,
+`test/helpers/refuse-rows.ts`). The other two stores take a fault from a
+seam (`globalThis.__cloisterTestFaults` Map), documented in their headers
+(`src/blob-store.ts`, `src/beads.ts`) and production-inert (the Map is
+`undefined` outside of test runs).
 
 Coverage today (cloister-fff647 + cloister-3dd355 + cloister-492c08):
 
 | Hop faulted | Test case | Asserts |
 |---|---|---|
 | `TrustStore.applyAttestation` (step 3, last hop) | "full pipeline: step-3 fault → pending row → alarm → attestation lands" | §8 dangerous-case state (bead row committed, no attestation, pending enqueued); the store's alarm lands the row its write would have made; chain integrity preserved (no fork) |
+| `TrustStore.applyAttestation`, its object reset under the call | `test/routes/bead-create-orchestrator.test.ts` "a write whose store is reset under it waits too: the enqueue goes through a stub of its own" | The call succeeds, and the write waits in `pending_attestations`, whole |
+| `TrustStore.applyAttestation` and the enqueue after it | `test/routes/bead-create-orchestrator.test.ts` "refuses the call, -32603, when the enqueue fails too, and names the bead it wrote" | The bead's row is written, and neither an attestation nor a pending row; the refusal names the bead and the digest |
 | `BlobStore.put` (step 1, first hop) | "fault-at-BlobStore.put: no downstream writes; retry recovers full pipeline" | NO writes anywhere on fault; retry of bead_create lands a fresh end-to-end pipeline |
 | `BeadStore.writeBead` (step 2, middle hop) | "fault-at-BeadStore.write: idempotent BlobStore landed; no TrustStore write; retry recovers" | No bead row; **orchestrator did NOT attempt step 3** (short-circuit invariant); retry produces a fresh bead row + attestation |
 | end-to-end happy path | `test/security/disclosure-attestation-smoke.test.ts` "a third party checks the row bead_create wrote from the peer's page" | Disclosure chain contains an attestation referencing the orchestrator's BlobStore digest; BlobStore.get(digest) round-trips to the canonical bead bytes; BeadStore row carries the same content_hash. A third party that holds the authority's master key and reads the page under a lease of its own checks the row by interlace-spec 0.2.0-draft `DISCLOSURE.md` §5: the request the row's signature covers is the call the peer sent, the one its receipt commits to, and the counter record is that request's step |

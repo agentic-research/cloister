@@ -1,17 +1,18 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
-// The columns the trust store has added to its tables since it first made
-// them (`initSchema`, `src/trust-store.ts`). `CREATE TABLE IF NOT EXISTS`
-// adds no column to a table that exists, so a store that starts on a table an
-// earlier version made adds each column the table lacks, and a row written
-// before a column reads as NULL there: it names no bead, makes no provenance
-// claim, and kept no request (ADR-0007, amended 2026-12-24). A pending row
-// written before its content type was kept is a bead's, which is all the
-// queue held (ADR-0012, amended 2026-12-24).
+// What the trust store has added to its tables since it first made them
+// (`initSchema`, `src/trust-store.ts`). `CREATE TABLE IF NOT EXISTS` adds no
+// column to a table that exists, so a store that starts on a table an earlier
+// version made adds each column the table lacks, and a row written before a
+// column reads as NULL there: it names no bead, makes no provenance claim,
+// and kept no request (ADR-0007, amended 2026-12-24). A pending row written
+// before its content type was kept is a bead's, which is all the queue held
+// (ADR-0012, amended 2026-12-24). The chain's rule is a statement of its own,
+// which a table made before it gains as the store starts.
 
 import { describe, expect, it } from "vitest";
 import { env, runInDurableObject } from "cloudflare:test";
-import { lastAttestationForPeer, listAttestationsForPeer } from "../../src/storage/peer-attestations.ts";
+import { appendAttestation, lastAttestationForPeer, listAttestationsForPeer } from "../../src/storage/peer-attestations.ts";
 import { dueRetries, enqueuePending, landPending, listPendingForPeer } from "../../src/storage/pending-attestations.ts";
 import { asDigest } from "../../src/storage/types.ts";
 
@@ -73,6 +74,14 @@ const indexes = (sql: SqlStorage, table: string): string[] =>
     "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = ? AND sql IS NOT NULL ORDER BY name", table,
   ).toArray().map((index) => index.name);
 
+/** The names of a table's triggers. */
+const triggers = (sql: SqlStorage, table: string): string[] =>
+  sql.exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = ? ORDER BY name", table)
+    .toArray().map((trigger) => trigger.name);
+
+/** The triggers that hold the chain's rule. */
+const CHAIN_RULE = ["peer_attestations_follow_the_last", "peer_attestations_never_change"];
+
 describe("the columns the trust store has added to its tables", () => {
   it("a store that makes its tables makes them with every column", async () => {
     const stub = trustStore("added-columns-new");
@@ -86,6 +95,7 @@ describe("the columns the trust store has added to its tables", () => {
       expect(columns(sql, "pending_attestations")).toEqual(PENDING_COLUMNS);
       expect(indexes(sql, "peer_attestations")).toEqual(["peer_attestations_bead_id", "peer_attestations_content"]);
       expect(indexes(sql, "pending_attestations")).toEqual(["pending_attestations_next_retry"]);
+      expect(triggers(sql, "peer_attestations")).toEqual(CHAIN_RULE);
     });
   });
 
@@ -115,6 +125,39 @@ describe("the columns the trust store has added to its tables", () => {
       expect(row?.content_hash).toBe(HASH);
       expect([row?.bead_id, row?.origins, row?.request_hash]).toEqual([null, null, null]);
       expect(listAttestationsForPeer(sql, PEER).map((each) => each.request_hash)).toEqual([null]);
+    });
+  });
+
+  it("peer_attestations as first made gains the chain's rule: its rows stay as they are, and the next follows them", async () => {
+    const stub = trustStore("added-chain-rule");
+    await runInDurableObject(stub, (instance, state) => {
+      const sql = state.storage.sql;
+      sql.exec("DROP TABLE peer_attestations");
+      sql.exec(FIRST_ATTESTATIONS);
+      const insert = (seq: number, link: string | null, hash: string) => sql.exec(
+        "INSERT INTO peer_attestations (peer_fingerprint, seq, prev_self_ref, content_hash, content_type, scope, cert, sig, created_at) " +
+        "VALUES (?, ?, ?, ?, 'bead/v1', ?, ?, ?, 1000)",
+        PEER, seq, link, hash, SCOPE, CERT, SIG,
+      );
+      const second = "c".repeat(64);
+      insert(1, null, HASH);
+      insert(2, HASH, second);
+      expect(triggers(sql, "peer_attestations")).toEqual([]);
+
+      instance["initSchema"]();
+
+      expect(triggers(sql, "peer_attestations")).toEqual(CHAIN_RULE);
+      expect(() => insert(3, HASH, "d".repeat(64))).toThrow("prev_self_ref is not the content_hash of the peer's last row");
+      expect(() => insert(4, second, "d".repeat(64))).toThrow("seq does not follow the peer's last row");
+      expect(() => sql.exec("UPDATE peer_attestations SET scope = 'another' WHERE seq = 1")).toThrow("a row never changes");
+      const next = appendAttestation(sql, {
+        peerFingerprint: PEER, contentHash: "d".repeat(64), contentType: "bead/v1", scope: SCOPE,
+        cert: CERT, sig: SIG, requestHash: REQUEST, prevPeerRef: null, nowMs: 2_000,
+      });
+      expect([next.seq, next.prev_self_ref]).toEqual([3, second]);
+      expect(listAttestationsForPeer(sql, PEER).map((row) => [row.seq, row.content_hash, row.scope])).toEqual([
+        [1, HASH, SCOPE], [2, second, SCOPE], [3, "d".repeat(64), SCOPE],
+      ]);
     });
   });
 
@@ -183,12 +226,14 @@ describe("the columns the trust store has added to its tables", () => {
     await stub.getLeaseCounter(PEER);
     await runInDurableObject(stub, (instance, state) => {
       const sql = state.storage.sql;
-      const made = (table: string) =>
-        sql.exec<{ sql: string }>("SELECT sql FROM sqlite_master WHERE name = ?", table).one().sql;
-      const before = [made("peer_attestations"), made("pending_attestations")];
+      // Every table, index and trigger, as the statement that made it.
+      const made = () =>
+        sql.exec("SELECT type, name, tbl_name, sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY type, name").toArray();
+      const before = made();
+      expect(before.map((each) => each["name"])).toEqual(expect.arrayContaining(["peer_attestations", ...CHAIN_RULE]));
       instance["initSchema"]();
       instance["initSchema"]();
-      expect([made("peer_attestations"), made("pending_attestations")]).toEqual(before);
+      expect(made()).toEqual(before);
     });
   });
 });

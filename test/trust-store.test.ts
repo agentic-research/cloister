@@ -2,10 +2,11 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import leaseCounterVectors from "../interlace-spec/0.1.0/test-vectors/lease-counter.json";
-import type { ApplyAttestationArgs, AttestationWrite } from "../src/storage/peer-attestations.ts";
+import type { AttestationWrite } from "../src/storage/peer-attestations.ts";
 import { RETRY_BACKOFF_MS } from "../src/storage/pending-attestations.ts";
 import { ZERO_HASH, nextChainHash } from "../src/storage/peer-lease-counters.ts";
 import { asDigest } from "../src/storage/types.ts";
+import { REFUSED, refuseRows, takeRows } from "./helpers/refuse-rows.ts";
 import { holdPending, runAlarmAfter } from "./helpers/trust-store.ts";
 
 // TrustStore RPC integration — exercises the methods exposed on the DO
@@ -26,7 +27,8 @@ const SCOPE  = "tool:bead_create:/r/foo";
 const CERT   = new Uint8Array([0xCA, 0xFE]);
 const SIG    = new Uint8Array([0xBA, 0xBE]);
 
-const baseApply = (over: Partial<ApplyAttestationArgs> = {}): ApplyAttestationArgs => ({
+/** A write of PEER's that attests HASH_A, and `over`. */
+const baseWrite = (over: Partial<AttestationWrite> = {}): AttestationWrite => ({
   peerFingerprint: PEER,
   contentHash:     HASH_A,
   contentType:     "bead/v1",
@@ -34,78 +36,69 @@ const baseApply = (over: Partial<ApplyAttestationArgs> = {}): ApplyAttestationAr
   cert:            CERT,
   sig:             SIG,
   requestHash:     null,
-  prevSelfRef:     null,
   prevPeerRef:     null,
   nowMs:           1_000,
   ...over,
 });
 
-/** A write as its caller enqueues it: `baseApply` with no link to the chain's head. */
-const baseWrite = (over: Partial<AttestationWrite> = {}): AttestationWrite => {
-  const { prevSelfRef: _link, ...write } = baseApply();
-  return { ...write, ...over };
-};
-
 // ── applyAttestation RPC ─────────────────────────────────────────────────
 
 describe("TrustStore.applyAttestation (RPC)", () => {
-  it("appends a genesis row over RPC", async () => {
+  it("appends a peer's first row, and returns it", async () => {
     const stub = freshStub();
-    const r = await stub.applyAttestation(baseApply());
-    expect(r.ok).toBe(true);
-    if (r.ok) {
-      expect(r.seq).toBe(1);
-      expect(r.row.content_hash).toBe(HASH_A);
-    }
+    const row = await stub.applyAttestation(baseWrite());
+    expect([row.peer_fingerprint, row.seq, row.prev_self_ref, row.content_hash, row.created_at])
+      .toEqual([PEER, 1, null, HASH_A, 1_000]);
   });
 
   it("subsequent rows chain correctly across RPC calls", async () => {
     const stub = freshStub();
-    await stub.applyAttestation(baseApply({ contentHash: HASH_A, prevSelfRef: null }));
-    const r2 = await stub.applyAttestation(baseApply({ contentHash: HASH_B, prevSelfRef: HASH_A }));
-    expect(r2.ok).toBe(true);
-    if (r2.ok) {
-      expect(r2.seq).toBe(2);
-      expect(r2.row.prev_self_ref).toBe(HASH_A);
+    await stub.applyAttestation(baseWrite({ contentHash: HASH_A }));
+    const second = await stub.applyAttestation(baseWrite({ contentHash: HASH_B }));
+    expect([second.seq, second.prev_self_ref]).toEqual([2, HASH_A]);
+  });
+
+  it("writes of one peer in flight together each land, one after another, each linked to the row before it", async () => {
+    // Each caller reaches the store through a stub of its own, as the
+    // gateway's requests do, and none knows of the others. The other peer's
+    // writes land among them, in a chain of their own.
+    const id = env.TRUST_STORE.idFromName(`trust-store-rpc-test-in-flight-${Math.random()}`);
+    const other = "sha256:def456";
+    const hashOf = (i: number) => i.toString(16).padStart(64, "0");
+    const written = await Promise.all(Array.from({ length: 16 }, (_, i) =>
+      env.TRUST_STORE.get(id).applyAttestation(baseWrite({
+        contentHash: hashOf(i), peerFingerprint: i % 4 === 3 ? other : PEER,
+      }))));
+
+    for (const [peer, count] of [[PEER, 12], [other, 4]] as const) {
+      const chain = await env.TRUST_STORE.get(id).listAttestationsForPeer(peer);
+      expect(chain.map((row) => row.seq)).toEqual(Array.from({ length: count }, (_, i) => i + 1));
+      expect(chain.map((row) => row.prev_self_ref)).toEqual([null, ...chain.slice(0, -1).map((row) => row.content_hash)]);
+      // Every write is in the chain once, as the row its caller was given.
+      const mine = written.filter((row) => row.peer_fingerprint === peer).sort((a, b) => a.seq - b.seq);
+      expect(chain.map((row) => [row.seq, row.content_hash])).toEqual(mine.map((row) => [row.seq, row.content_hash]));
     }
   });
 
-  it("RPC surfaces integrity failure as a Result (not an exception)", async () => {
+  it("a write that fails throws the store's reason, writes no row, and leaves the store serving the same stub", async () => {
     const stub = freshStub();
-    const ok = await stub.applyAttestation(baseApply({ contentHash: HASH_A, prevSelfRef: null }));
-    expect(ok.ok).toBe(true);
+    await stub.applyAttestation(baseWrite({ contentHash: HASH_A }));
+    await refuseRows(stub, "peer_attestations");
 
-    const bad = await stub.applyAttestation(baseApply({
-      contentHash: HASH_B, prevSelfRef: "f".repeat(64),
-    }));
-    expect(bad.ok).toBe(false);
-    if (!bad.ok) {
-      expect(bad.error).toBe("prev_self_ref_mismatch");
-      expect(bad.expected).toBe(HASH_A);
-      expect(bad.got).toBe("f".repeat(64));
-      expect(bad.message).toMatch(/prev_self_ref mismatch/i);
-    }
-  });
+    const failed = baseWrite({ contentHash: HASH_B, nowMs: Date.now() });
+    // The call is given as a function: a promise an RPC returns can be called
+    // too, and `rejects` calls what can be, which would leave this one's
+    // rejection with no handler.
+    await expect(() => stub.applyAttestation(failed)).rejects.toThrow(REFUSED);
 
-  it("stale-prev-ref fork returns ok:false; DO stays alive (no fork landed)", async () => {
-    const stub = freshStub();
-    await stub.applyAttestation(baseApply({ contentHash: HASH_A, prevSelfRef: null }));
-    await stub.applyAttestation(baseApply({ contentHash: HASH_B, prevSelfRef: HASH_A }));
+    // The enqueue its caller makes next is taken.
+    expect(await stub.enqueuePendingAttestation(failed)).toEqual({ enqueued: true });
+    expect((await stub.listAttestationsForPeer(PEER)).map((row) => row.content_hash)).toEqual([HASH_A]);
 
-    // Stale-prev fork attempt — Result-shape failure, no exception.
-    const bad = await stub.applyAttestation(baseApply({
-      contentHash: "f".repeat(64), prevSelfRef: HASH_A,
-    }));
-    expect(bad.ok).toBe(false);
-    if (!bad.ok) expect(bad.error).toBe("prev_self_ref_mismatch");
-
-    // The DO is still healthy: subsequent reads succeed, chain has
-    // exactly 2 entries — no fork landed. This regression-tests the
-    // Result-shape contract (cloister-175a3a): a failed write must NOT
-    // poison the chain OR break the input gate.
-    const list = await stub.listAttestationsForPeer(PEER);
-    expect(list.length).toBe(2);
-    expect(list.map(r => r.content_hash)).toEqual([HASH_A, HASH_B]);
+    // The table takes rows again, and the next write follows the last row.
+    await takeRows(stub, "peer_attestations");
+    const next = await stub.applyAttestation(baseWrite({ contentHash: "c".repeat(64) }));
+    expect([next.seq, next.prev_self_ref]).toEqual([2, HASH_A]);
   });
 });
 
@@ -114,16 +107,16 @@ describe("TrustStore.applyAttestation (RPC)", () => {
 describe("TrustStore.listAttestationsForPeer (RPC)", () => {
   it("returns the chain in seq-ASC order", async () => {
     const stub = freshStub();
-    await stub.applyAttestation(baseApply({ contentHash: HASH_A, prevSelfRef: null }));
-    await stub.applyAttestation(baseApply({ contentHash: HASH_B, prevSelfRef: HASH_A }));
+    await stub.applyAttestation(baseWrite({ contentHash: HASH_A }));
+    await stub.applyAttestation(baseWrite({ contentHash: HASH_B }));
     const list = await stub.listAttestationsForPeer(PEER);
     expect(list.map(r => r.seq)).toEqual([1, 2]);
   });
 
   it("supports the fromSeq cursor", async () => {
     const stub = freshStub();
-    await stub.applyAttestation(baseApply({ contentHash: HASH_A, prevSelfRef: null }));
-    await stub.applyAttestation(baseApply({ contentHash: HASH_B, prevSelfRef: HASH_A }));
+    await stub.applyAttestation(baseWrite({ contentHash: HASH_A }));
+    await stub.applyAttestation(baseWrite({ contentHash: HASH_B }));
     const tail = await stub.listAttestationsForPeer(PEER, { fromSeq: 2 });
     expect(tail.length).toBe(1);
     expect(tail[0]!.seq).toBe(2);
@@ -351,7 +344,7 @@ describe("TrustStore.peerHasChain (RPC)", () => {
   it("returns true once a peer has even one attestation row", async () => {
     const stub = freshStub();
     expect(await stub.peerHasChain(PEER)).toBe(false);
-    await stub.applyAttestation(baseApply());
+    await stub.applyAttestation(baseWrite());
     expect(await stub.peerHasChain(PEER)).toBe(true);
   });
 
@@ -371,11 +364,9 @@ describe("TrustStore.peerHasChain (RPC)", () => {
     const stub = freshStub();
     // Build a peer with multiple rows
     for (let i = 0; i < 5; i++) {
-      await stub.applyAttestation({
-        ...baseApply(),
-        contentHash:  `${"c".repeat(63)}${i}`,
-      });
+      await stub.applyAttestation(baseWrite({ contentHash: `${"c".repeat(63)}${i}` }));
     }
+    expect((await stub.listAttestationsForPeer(PEER)).length).toBe(5);
     const r1 = await stub.peerHasChain(PEER);
     const r2 = await stub.peerHasChain("sha256:nonexistent");
     expect(typeof r1).toBe("boolean");
@@ -386,7 +377,7 @@ describe("TrustStore.peerHasChain (RPC)", () => {
 
   it("scopes by peer fingerprint exactly (no prefix bleed)", async () => {
     const stub = freshStub();
-    await stub.applyAttestation(baseApply());
+    await stub.applyAttestation(baseWrite());
     expect(await stub.peerHasChain(PEER)).toBe(true);
     expect(await stub.peerHasChain(PEER + "-suffix")).toBe(false);
     expect(await stub.peerHasChain("prefix-" + PEER)).toBe(false);
@@ -411,7 +402,7 @@ describe("TrustStore.peerHasChain (RPC)", () => {
       [true, true, false], [true, false, true], [false, true, true], [true, true, true],
     ] as const) {
       const stub = freshStub();
-      if (attested) await stub.applyAttestation(baseApply());
+      if (attested) await stub.applyAttestation(baseWrite());
       if (pending) await holdPending(stub, baseWrite({ contentHash: HASH_B }));
       if (counted) {
         await stub.verifyLeaseAndAdvanceChain({

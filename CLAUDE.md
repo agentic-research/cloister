@@ -416,13 +416,17 @@ says. Don't edit `CHANGELOG.md`; `task changelog:fold` writes it.
   tables are on a hypervisor-layer singleton DO (`env.TRUST_STORE`,
   idFromName("cluster")), separate from per-repo BeadStore. Cross-DO writes
   use ADR-0003 content-addressed handoff so per-DO ACID still holds. Lease
-  writes attest on every authenticated call (§13.2). The store's one alarm
-  sweeps the nonce ledger and lands the pending attestations that are due,
-  each in one transaction, then sets itself for whichever comes next
-  (ADR-0012, amended 2026-12-24). A test of a pending row puts it in the
-  store with `holdPending` or runs the alarm with `runAlarmAfter`
-  (`test/helpers/trust-store.ts`): the pool runs an alarm by the machine's
-  clock.
+  writes attest on every authenticated call (§13.2). An attestation's place
+  in its peer's chain is the store's: `appendAttestation` links a row to the
+  peer's last one in the synchronous step that writes it, no caller names
+  that row, and the table refuses a row out of its place and a change to
+  one. The store's one alarm sweeps the nonce ledger and lands the pending
+  attestations that are due, each in one transaction, then sets itself for
+  whichever comes next (ADR-0012, amended twice 2026-12-24). A test of a
+  pending row puts it in the store with `holdPending` or runs the alarm with
+  `runAlarmAfter` (`test/helpers/trust-store.ts`): the pool runs an alarm by
+  the machine's clock. A test that needs a store's write to fail has its
+  table refuse the row (`refuseRows`, `test/helpers/refuse-rows.ts`).
 - **Lease verification lives in `src/routes/lease-middleware.ts`** —
   `verifyAndUpsertLease` runs the full pipeline: header parse → clock-
   skew bound → wasm32 cert chain verify → claims required → epoch +

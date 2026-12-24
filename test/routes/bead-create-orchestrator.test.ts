@@ -6,10 +6,11 @@
 // digest recomputed from the row is the one the attestation names (ADR-0003,
 // amended 2026-12-22). The attestation names the request the lease signed
 // too, which the store holds before any row is written (ADR-0007, amended
-// 2026-12-24).
+// 2026-12-24). It is one step of the trust store's, and one that fails waits
+// there on the store's alarm (ADR-0012, amended 2026-12-24).
 
-import { env } from "cloudflare:test";
-import { afterEach, describe, expect, it } from "vitest";
+import { env, runInDurableObject } from "cloudflare:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { INTERNAL_ERROR, INVALID_PARAMS, JsonRpcInvocationError } from "../../src/backends.ts";
 import { beadStoreStub } from "../../src/beads.ts";
@@ -17,6 +18,7 @@ import { BLOB_PUT_FAULT_DIGEST, blobStoreStub } from "../../src/blob-store.ts";
 import { runBeadCreateOrchestrator } from "../../src/routes/bead-create-orchestrator.ts";
 import { beadCanonicalBytesV1, beadCanonicalDigestV1 } from "../../src/storage/bead-canonical.ts";
 import { digestBytes } from "../../src/storage/canonical.ts";
+import type { AttestationWrite } from "../../src/storage/peer-attestations.ts";
 import { RETRY_BACKOFF_MS } from "../../src/storage/pending-attestations.ts";
 import { asDigest } from "../../src/storage/types.ts";
 import { MAX_LABELS } from "../../src/tool-schemas/beads.ts";
@@ -24,6 +26,7 @@ import { trustStoreStub } from "../../src/trust-store.ts";
 import type { Bead, Env } from "../../src/types.ts";
 import { declaredOrigin, serializeOrigins } from "../../src/wire/origin.ts";
 import { storeToolCall, storeToolValue, storedBead as heldBead, storedBeads } from "../helpers/bead-store.ts";
+import { REFUSED, refuseRows, takeRows } from "../helpers/refuse-rows.ts";
 import { runAlarmAfter } from "../helpers/trust-store.ts";
 
 const gatewayEnv = env as unknown as Env;
@@ -34,17 +37,22 @@ let counter = 0;
 const repo = () => `/repos/bead-create-${counter++}-${crypto.randomUUID()}`;
 const peer = () => `sha256:bead-create-${counter++}-${crypto.randomUUID()}`;
 
-// Each store consumes its test fault when it is reached (src/blob-store.ts,
-// src/beads.ts, src/trust-store.ts), so a fault still installed after a call
-// is a store the call never reached.
-type FaultKey = "applyAttestation" | "blobStorePut" | "beadStoreWrite";
-const FAULT_KEYS: readonly FaultKey[] = ["applyAttestation", "beadStoreWrite", "blobStorePut"];
+// The blob store and the bead store each consume their test fault when they
+// are reached (src/blob-store.ts, src/beads.ts), so a fault still installed
+// after a call is a store the call never reached. The trust store writes a
+// row for any call that reaches it, in the peer's chain or its pending rows.
+type FaultKey = "blobStorePut" | "beadStoreWrite";
+const FAULT_KEYS: readonly FaultKey[] = ["beadStoreWrite", "blobStorePut"];
 function faults(): Map<FaultKey, { failOnce: boolean }> {
   const g = globalThis as { __cloisterTestFaults?: Map<FaultKey, { failOnce: boolean }> };
   g.__cloisterTestFaults ??= new Map();
   return g.__cloisterTestFaults;
 }
-afterEach(() => faults().clear());
+afterEach(async () => {
+  faults().clear();
+  vi.restoreAllMocks();
+  await takeRows(trustStoreStub(gatewayEnv), "peer_attestations");
+});
 
 /**
  * The canonical request a lease signs for one call (interlace-spec 0.1.0
@@ -77,6 +85,22 @@ async function refusal(
     throw error;
   }
   throw new Error("bead_create took the arguments");
+}
+
+/** What the cluster's trust store holds of a peer: its chain, and the writes that wait on a retry. */
+async function attested(peerFp: string) {
+  const trustStore = trustStoreStub(gatewayEnv);
+  return {
+    chain:   await trustStore.listAttestationsForPeer(peerFp),
+    pending: await trustStore.listPendingForPeer(peerFp),
+  };
+}
+
+/** The lines the orchestrator logged, of what a spy on one console method caught. */
+function linesOf(spy: { mock: { calls: unknown[][] } }): Record<string, unknown>[] {
+  return spy.mock.calls
+    .map(([line]) => JSON.parse(String(line)) as Record<string, unknown>)
+    .filter((line) => line["target"] === "bead_create");
 }
 
 /** The bead `id` the store holds; the test fails when it holds none. */
@@ -113,9 +137,7 @@ describe("bead_create's arguments are its schema's", () => {
       expect([...faults().keys()].sort(), label).toEqual([...FAULT_KEYS].sort());
     }
     faults().clear();
-    const trustStore = trustStoreStub(gatewayEnv);
-    expect(await trustStore.lastAttestationForPeer(peerFp)).toBeNull();
-    expect(await trustStore.listPendingForPeer(peerFp)).toEqual([]);
+    expect(await attested(peerFp)).toEqual({ chain: [], pending: [] });
     expect(await storedBeads(gatewayEnv, repoPath)).toEqual([]);
   });
 });
@@ -142,9 +164,9 @@ describe("bead_create's row is the bead it hashed", () => {
     expect(await beadCanonicalDigestV1(row)).toBe(result.content_hash);
     const blob = await blobStoreStub(gatewayEnv).get(asDigest(result.content_hash));
     expect(blob).toEqual(beadCanonicalBytesV1(row));
-    const head = await trustStoreStub(gatewayEnv).lastAttestationForPeer(peerFp);
-    expect(head?.content_hash).toBe(result.content_hash);
-    expect(head?.bead_id).toBe(result.id);
+    const { chain, pending } = await attested(peerFp);
+    expect(chain.map((each) => [each.content_hash, each.bead_id])).toEqual([[result.content_hash, result.id]]);
+    expect(pending).toEqual([]);
   });
 
   it("writes what the call leaves out as the bead has it, in the row and the hash alike", async () => {
@@ -213,19 +235,17 @@ describe("bead_create's attestation names the request the lease signed", () => {
     const peerFp = peer();
     const request = requestBytes();
     // The request is the first put, so it takes the store's one fault. The
-    // faults of the stores after it are still installed afterwards: a store
-    // consumes its fault when it is reached.
+    // bead store's is still installed afterwards: a store consumes its fault
+    // when it is reached.
     for (const key of FAULT_KEYS) faults().set(key, { failOnce: true });
     const refused = await refusal({ repo: repoPath, title: "unheld" }, peerFp, request);
     expect(refused.code).toBe(INTERNAL_ERROR);
     expect(refused.message).toBe("bead_create: BlobStore.put faulted (test-only sentinel)");
-    expect([...faults().keys()].sort()).toEqual(["applyAttestation", "beadStoreWrite"]);
+    expect([...faults().keys()]).toEqual(["beadStoreWrite"]);
     faults().clear();
 
     expect(await blobStoreStub(gatewayEnv).has(await digestBytes(request))).toBe(false);
-    const trustStore = trustStoreStub(gatewayEnv);
-    expect(await trustStore.lastAttestationForPeer(peerFp)).toBeNull();
-    expect(await trustStore.listPendingForPeer(peerFp)).toEqual([]);
+    expect(await attested(peerFp)).toEqual({ chain: [], pending: [] });
     expect(await storedBeads(gatewayEnv, repoPath)).toEqual([]);
   });
 
@@ -247,7 +267,7 @@ describe("bead_create's attestation names the request the lease signed", () => {
       }),
     };
     const callEnv = Object.assign({}, gatewayEnv, { BLOB_STORE: secondPutFails }) as unknown as Env;
-    for (const key of ["applyAttestation", "beadStoreWrite"] as const) faults().set(key, { failOnce: true });
+    faults().set("beadStoreWrite", { failOnce: true });
 
     const refused = await refusal({ repo: repoPath, title: "half" }, peerFp, request, callEnv);
 
@@ -255,12 +275,10 @@ describe("bead_create's attestation names the request the lease signed", () => {
     expect(refused.message).toBe("bead_create: BlobStore.put faulted (test-only sentinel)");
     expect(puts.length).toBe(2);
     expect(puts[0]).toEqual(request);
-    expect([...faults().keys()].sort()).toEqual(["applyAttestation", "beadStoreWrite"]);
+    expect([...faults().keys()]).toEqual(["beadStoreWrite"]);
     faults().clear();
     expect(await real.get(await digestBytes(request))).toEqual(request);
-    const trustStore = trustStoreStub(gatewayEnv);
-    expect(await trustStore.lastAttestationForPeer(peerFp)).toBeNull();
-    expect(await trustStore.listPendingForPeer(peerFp)).toEqual([]);
+    expect(await attested(peerFp)).toEqual({ chain: [], pending: [] });
     expect(await storedBeads(gatewayEnv, repoPath)).toEqual([]);
   });
 
@@ -277,11 +295,67 @@ describe("bead_create's attestation names the request the lease signed", () => {
 
     expect(refused.code).toBe(INTERNAL_ERROR);
     expect(refused.message).toBe("bead_create: BlobStore.put failed: the store is full");
-    expect(await trustStoreStub(gatewayEnv).lastAttestationForPeer(peerFp)).toBeNull();
+    expect(await attested(peerFp)).toEqual({ chain: [], pending: [] });
     expect(await storedBeads(gatewayEnv, repoPath)).toEqual([]);
   });
+});
 
-  it("a pending attestation holds the write that failed, and the row the store's alarm lands is that write's", async () => {
+describe("bead_create's attestation is one step of the trust store's", () => {
+  /**
+   * The gateway's env, whose trust store is reset as the first call arrives
+   * through each of the first `resets` stubs got of it: that call fails, and
+   * so does every later one on that stub. A stub got after those reaches the
+   * store as it starts again, on what it holds. `got` counts the stubs.
+   */
+  function resetUnder(resets: number): { callEnv: Env; got: () => number } {
+    const real = gatewayEnv.TRUST_STORE;
+    let stubs = 0;
+    const namespace = {
+      idFromName: (name: string) => real.idFromName(name),
+      get: (id: DurableObjectId) => {
+        const stub = real.get(id);
+        stubs += 1;
+        if (stubs > resets) return stub;
+        let arrived = false;
+        const reset = async (): Promise<void> => {
+          if (arrived) return;
+          arrived = true;
+          await expect(runInDurableObject(stub, (_, state) => { state.abort("reset by the test"); }))
+            .rejects.toThrow("reset by the test");
+        };
+        return {
+          applyAttestation: async (write: AttestationWrite) => {
+            await reset();
+            return await stub.applyAttestation(write);
+          },
+          enqueuePendingAttestation: async (write: AttestationWrite) => {
+            await reset();
+            return await stub.enqueuePendingAttestation(write);
+          },
+        };
+      },
+    };
+    return {
+      callEnv: Object.assign({}, gatewayEnv, { TRUST_STORE: namespace }) as unknown as Env,
+      got:     () => stubs,
+    };
+  }
+
+  it("the calls one peer has in flight together are each in its chain, one after another, and none waits", async () => {
+    const repoPath = repo();
+    const peerFp = peer();
+    const created = await Promise.all(Array.from({ length: 6 }, (_, i) =>
+      create({ repo: repoPath, title: `bead ${i}` }, peerFp)));
+
+    const { chain, pending } = await attested(peerFp);
+    expect(pending).toEqual([]);
+    expect(chain.map((row) => row.seq)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(chain.map((row) => row.prev_self_ref)).toEqual([null, ...chain.slice(0, -1).map((row) => row.content_hash)]);
+    expect(chain.map((row) => [row.bead_id, row.content_hash]).sort())
+      .toEqual(created.map((bead) => [bead.id, bead.content_hash]).sort());
+  });
+
+  it("a write the chain's table refuses waits, whole, and the row the store's alarm lands is that write's", async () => {
     const repoPath = repo();
     const peerFp = peer();
     const request = requestBytes();
@@ -289,9 +363,14 @@ describe("bead_create's attestation names the request the lease signed", () => {
     // The write fails at the clock's time: the store sets its alarm for the
     // row's retry, half a minute on, and the test runs the alarm then.
     const failedAt = Date.now();
-    faults().set("applyAttestation", { failOnce: true });
+    await refuseRows(trustStoreStub(gatewayEnv), "peer_attestations", `NEW.peer_fingerprint = '${peerFp}'`);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const result = await create({ repo: repoPath, title: "late", origins: [source] }, peerFp, failedAt, request);
-    faults().clear();
+    expect(linesOf(warn)).toEqual([{
+      target: "bead_create", op: "apply_attestation", outcome: "threw_enqueuing_retry",
+      peer_fp: peerFp, content_hash: result.content_hash, err: { type: "Error", message: REFUSED },
+    }]);
+    await takeRows(trustStoreStub(gatewayEnv), "peer_attestations");
 
     // What the write would have written, under the names both tables give it.
     const wrote = {
@@ -299,24 +378,62 @@ describe("bead_create's attestation names the request the lease signed", () => {
       request_hash: await digestBytes(request), bead_id: result.id,
       origins: serializeOrigins([declaredOrigin(source, peerFp)]), prev_peer_ref: null,
     };
-    const trustStore = trustStoreStub(gatewayEnv);
-    const pending = await trustStore.listPendingForPeer(peerFp);
-    expect(pending.length).toBe(1);
-    expect(pending[0]).toMatchObject({
+    const waiting = await attested(peerFp);
+    expect(waiting.chain).toEqual([]);
+    expect(waiting.pending.length).toBe(1);
+    expect(waiting.pending[0]).toMatchObject({
       ...wrote, attempts: 0, created_at: failedAt, next_retry_at: failedAt + RETRY_BACKOFF_MS[0]!,
     });
-    expect(await trustStore.lastAttestationForPeer(peerFp)).toBeNull();
 
-    expect(await runAlarmAfter(trustStore, RETRY_BACKOFF_MS[0]! + 1_000)).toBe(true);
+    expect(await runAlarmAfter(trustStoreStub(gatewayEnv), RETRY_BACKOFF_MS[0]! + 1_000)).toBe(true);
 
-    const rows = await trustStore.listAttestationsForPeer(peerFp);
-    expect(rows.length).toBe(1);
-    expect(rows[0]).toMatchObject({ ...wrote, seq: 1, prev_self_ref: null });
+    const landed = await attested(peerFp);
+    expect(landed.pending).toEqual([]);
+    expect(landed.chain.length).toBe(1);
+    const row = landed.chain[0]!;
+    expect(row).toMatchObject({ ...wrote, seq: 1, prev_self_ref: null });
     // The store's rows cross its RPC, where a blob may arrive as an ArrayBuffer.
-    expect(Array.from(new Uint8Array(rows[0]!.cert))).toEqual(Array.from(CERT));
-    expect(Array.from(new Uint8Array(rows[0]!.sig))).toEqual(Array.from(SIG));
-    expect(await trustStore.listPendingForPeer(peerFp)).toEqual([]);
+    expect(Array.from(new Uint8Array(row.cert))).toEqual(Array.from(CERT));
+    expect(Array.from(new Uint8Array(row.sig))).toEqual(Array.from(SIG));
     // The bead's row is the one the attestation names.
     expect((await storedBead(repoPath, result.id)).content_hash).toBe(result.content_hash);
+  });
+
+  it("a write whose store is reset under it waits too: the enqueue goes through a stub of its own", async () => {
+    const repoPath = repo();
+    const peerFp = peer();
+    const { callEnv, got } = resetUnder(1);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const result = await create({ repo: repoPath, title: "reset" }, peerFp, Date.now(), requestBytes(), callEnv);
+
+    expect(got()).toBe(2);
+    expect(linesOf(warn).map((line) => [line["outcome"], line["err"]]))
+      .toEqual([["threw_enqueuing_retry", { type: "Error", message: "reset by the test" }]]);
+    const { chain, pending } = await attested(peerFp);
+    expect(chain).toEqual([]);
+    expect(pending.map((row) => [row.content_hash, row.bead_id])).toEqual([[result.content_hash, result.id]]);
+  });
+
+  it("refuses the call, -32603, when the enqueue fails too, and names the bead it wrote", async () => {
+    const repoPath = repo();
+    const peerFp = peer();
+    const { callEnv, got } = resetUnder(2);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const refused = await refusal({ repo: repoPath, title: "unattested" }, peerFp, requestBytes(), callEnv);
+
+    expect(got()).toBe(2);
+    const beads = await storedBeads(gatewayEnv, repoPath);
+    expect(beads.map((bead) => bead.title)).toEqual(["unattested"]);
+    const { id, content_hash } = beads[0]!;
+    expect(refused.code).toBe(INTERNAL_ERROR);
+    expect(refused.message).toBe(
+      "bead_create: TrustStore.applyAttestation failed AND pending enqueue failed for bead " +
+      `${id} (content_hash=${content_hash}): reset by the test`,
+    );
+    // An operator asks by the bead the refusal names, and finds no attestation.
+    expect(await trustStoreStub(gatewayEnv).attestationsForBead(id)).toEqual([]);
+    expect(await attested(peerFp)).toEqual({ chain: [], pending: [] });
   });
 });
