@@ -10,13 +10,13 @@
 //   PENDING   a row here awaits its retry, or has spent its retries
 //   GAP       neither row exists
 //
-// A row holds every argument of the write it stands for but one
-// (`AttestationWrite`). The one is `prevSelfRef`, the link to the chain's
-// head. It depends on the order rows land in, so a retry reads the head in
-// the step that writes its row (`landPending`): a link kept from the first
-// attempt would name a head another write has since replaced, and the chain
-// would fork, two rows after one. The lease counter computes its step the
-// same way (`computeNextLeaseStep`, peer-lease-counters.ts). Don't add a
+// A row holds the whole write it stands for (`AttestationWrite`), and nothing
+// of where the write goes in its peer's chain. That depends on the order rows
+// land in, so a retry reads the chain's last row in the step that writes its
+// own (`landPending`), as a first attempt does (`appendAttestation`): a link
+// kept from the first attempt would name a row another write has since
+// followed. The lease counter computes its step the same way
+// (`computeNextLeaseStep`, peer-lease-counters.ts). Don't add a
 // `prev_self_ref` column here.
 //
 // TrustStore's alarm is the queue's pump (`TrustStore.alarm`). A retry that
@@ -100,7 +100,7 @@ export interface PendingAttestation {
    */
   request_hash:    Digest | null;
   content_type:    string;
-  /** The bead the write attests, or null (`ApplyAttestationArgs.beadId`). */
+  /** The bead the write attests, or null (`AttestationWrite.beadId`). */
   bead_id:         string | null;
   /** The serialized origin set, or null for a write that claims none. */
   origins:         string | null;

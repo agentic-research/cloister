@@ -1137,16 +1137,19 @@ client POST /mcp ─→ McpEdgeRoute.handlePost
                         │               → the arguments its schema reads, or -32602
                         │           ↳ src/storage/bead-canonical.ts
                         │               → canonical bytes
-                        │           ↳ BlobStore.put(bytes) → digest
+                        │           ↳ BlobStore.put(the request's bytes) → requestHash
+                        │           ↳ BlobStore.put(the bead's bytes) → digest
                         │           ↳ Step 2: bedStorageBackend(env) ─→
                         │              "do"   → BeadStore.writeBead(bead, digest)       (default; cloister-c8b907)
                         │              "rsry" → rsry's rsry_bead_create via ROSARY_BUNDLE
                         │           ↳ TrustStore.applyAttestation({
                         │               peerFingerprint, contentHash=digest,
-                        │               contentType="bead/v1", cert, sig,
-                        │               prevSelfRef, prevPeerRef, nowMs,
+                        │               contentType="bead/v1", scope, cert, sig,
+                        │               requestHash, origins, prevPeerRef, nowMs,
                         │               beadId  ← from Step 2's response (cloister-dea77c)
                         │             })
+                        │             ↳ the store links the row to the peer's
+                        │                last one as it writes it
                         │             ↳ on failure: pending_attestations
                         │                queue; TrustStore's alarm retries
                         │

@@ -15,9 +15,8 @@ import {
   type SqlExecutor,
 } from "../../src/storage/pending-attestations.ts";
 import {
-  applyAttestation,
+  appendAttestation,
   listAttestationsForPeer,
-  type ApplyAttestationArgs,
   type AttestationWrite,
 } from "../../src/storage/peer-attestations.ts";
 import { asDigest } from "../../src/storage/types.ts";
@@ -419,11 +418,6 @@ describe("landPending", () => {
   const REQUEST = asDigest("1".repeat(64));
   const HASH_C = "c".repeat(64);
 
-  /** A write as the chain's writer takes it: `over` on PEER's write of HASH_A. */
-  function landed(over: Partial<ApplyAttestationArgs>): ApplyAttestationArgs {
-    return { ...write(), prevSelfRef: null, ...over };
-  }
-
   /** The one row due in a queue a test wrote one row to. */
   function theDueRow(sql: SqlStorage) {
     const due = dueRetries(sql, LATER, EVERY);
@@ -439,7 +433,7 @@ describe("landPending", () => {
       enqueuePending(sql, write({
         contentType: "note/v1", beadId: "bead-1", origins: ORIGINS, prevPeerRef: HASH_C, requestHash: REQUEST,
       }));
-      expect(applyAttestation(sql, landed({ contentHash: HASH_B, sig: new Uint8Array([7]), nowMs: 2000 })).ok).toBe(true);
+      appendAttestation(sql, write({ contentHash: HASH_B, sig: new Uint8Array([7]), nowMs: 2000 }));
 
       expect(landPending(sql, theDueRow(sql), 90_000)).toBe("landed");
 
@@ -467,7 +461,7 @@ describe("landPending", () => {
     await runInDurableObject(stub, async (_, state) => {
       const sql = state.storage.sql;
       // The first attempt landed, and its caller, hearing nothing, enqueued it.
-      expect(applyAttestation(sql, landed({ nowMs: 1000 })).ok).toBe(true);
+      appendAttestation(sql, write({ nowMs: 1000 }));
       enqueuePending(sql, write());
 
       expect(landPending(sql, theDueRow(sql), 90_000)).toBe("already_landed");
@@ -482,7 +476,7 @@ describe("landPending", () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_, state) => {
       const sql = state.storage.sql;
-      expect(applyAttestation(sql, landed({ sig: new Uint8Array([7]), nowMs: 1000 })).ok).toBe(true);
+      appendAttestation(sql, write({ sig: new Uint8Array([7]), nowMs: 1000 }));
       enqueuePending(sql, write());
 
       expect(landPending(sql, theDueRow(sql), 90_000)).toBe("landed");
@@ -497,7 +491,7 @@ describe("landPending", () => {
     await runInDurableObject(stub, async (_, state) => {
       const sql = state.storage.sql;
       // Another peer's row has the same content and the same signature bytes.
-      expect(applyAttestation(sql, landed({ peerFingerprint: "sha256:other", nowMs: 1000 })).ok).toBe(true);
+      appendAttestation(sql, write({ peerFingerprint: "sha256:other", nowMs: 1000 }));
       enqueuePending(sql, write());
 
       expect(landPending(sql, theDueRow(sql), 90_000)).toBe("landed");

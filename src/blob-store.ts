@@ -39,10 +39,9 @@ import type { Digest } from "./storage/types.ts";
 // ── TEST-ONLY — DO NOT USE IN PRODUCTION ─────────────────────────────────
 //
 // Fault-injection seam for the cross-DO recovery test
-// (`test/security/cross-do-recovery.test.ts`, cloister-3dd355). Mirrors
-// the seam in `src/trust-store.ts` (cloister-fff647) for the earlier
-// hops of the BlobStore → BeadStore → TrustStore pipeline. Same shape,
-// same safety argument:
+// (`test/security/cross-do-recovery.test.ts`, cloister-3dd355), for the
+// first hop of the BlobStore → BeadStore → TrustStore pipeline. It is safe
+// to ship because:
 //
 //   - `globalThis.__cloisterTestFaults` is `undefined` at runtime in a
 //     deployed worker. The Map.get below short-circuits to `undefined`
@@ -57,7 +56,7 @@ import type { Digest } from "./storage/types.ts";
 // Reviewers: if you see code reading from `__cloisterTestFaults`
 // anywhere outside this seam-check site, that is a bug; the seam
 // should never have callers, only this defender's check.
-type FaultKey = "applyAttestation" | "blobStorePut" | "beadStoreWrite";
+type FaultKey = "blobStorePut" | "beadStoreWrite";
 type FaultInjectionMap = Map<FaultKey, { failOnce: boolean }>;
 function checkAndConsumeFault(key: FaultKey): boolean {
   const faults = (globalThis as { __cloisterTestFaults?: FaultInjectionMap })
@@ -122,11 +121,9 @@ export class BlobStore extends DurableObject<Env> {
     // We return a sentinel "fault digest" (BLOB_PUT_FAULT_DIGEST below)
     // rather than throwing. Throwing across the workerd RPC boundary
     // surfaces in the vitest reporter as an unhandled rejection even
-    // when the test's awaiter catches it cleanly — same motivation as
-    // cloister-fff647's switch to Result-shape returns on
-    // applyAttestation. The sentinel is NOT a valid sha256 hex digest
-    // (it's longer than 64 chars + uses `:`), so any downstream code
-    // that misuses it as a real digest fails closed.
+    // when the test's awaiter catches it cleanly. The sentinel is NOT a
+    // valid sha256 hex digest (it's longer than 64 chars + uses `:`), so
+    // any downstream code that misuses it as a real digest fails closed.
     if (checkAndConsumeFault("blobStorePut")) {
       return BLOB_PUT_FAULT_DIGEST;
     }

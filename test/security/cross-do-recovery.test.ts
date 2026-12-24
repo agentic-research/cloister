@@ -10,14 +10,17 @@
 //
 //   1. BlobStore.put       (digest)                          — idempotent CAS
 //   2. BeadStore.writeBead (bead row references digest)      — per-repo ACID
-//   3. TrustStore.applyAttestation (attestation row)         — INJECTED FAIL
+//   3. TrustStore.applyAttestation (attestation row)         — REFUSED BY ITS TABLE
 //   4. Caller enqueues pending_attestations after step 3      — retry queue
 //   5. TrustStore's alarm runs at the retry; attestation lands — recovery
 //
-// The fault-injection seam (`globalThis.__cloisterTestFaults`) is
-// described in `src/trust-store.ts` under the TEST-ONLY header. The
-// seam is inert in production: the production path reads `undefined`
-// and short-circuits to the existing helper call.
+// Step 3 fails at the table it writes to, which refuses the row
+// (`test/helpers/refuse-rows.ts`): the store and the orchestrator run the
+// code they run anywhere. Steps 1 and 2 fail through a fault-injection
+// seam (`globalThis.__cloisterTestFaults`), described in
+// `src/blob-store.ts` and `src/beads.ts` under the TEST-ONLY header. The
+// seam is inert in production: the production path reads `undefined` and
+// goes on to the write.
 //
 // Threat-model assertions checked here:
 //
@@ -57,17 +60,18 @@ import { storedBead, storedBeads } from "../helpers/bead-store.ts";
 import { asDigest, type Digest } from "../../src/storage/types.ts";
 import { hexEncode } from "../../src/wire/hex.ts";
 import { declaredOrigin, serializeOrigins } from "../../src/wire/origin.ts";
+import { refuseRows, takeRows } from "../helpers/refuse-rows.ts";
 import { runAlarmAfter } from "../helpers/trust-store.ts";
 
-// ── Fault-injection seam (test-only — see src/trust-store.ts header) ────
+// ── Fault-injection seam (test-only — see src/blob-store.ts header) ─────
 //
-// Key union widened in cloister-3dd355 to cover the EARLIER hops of the
-// BlobStore → BeadStore → TrustStore pipeline. Each DO's seam check
-// reads the same `globalThis.__cloisterTestFaults` Map and filters by
-// key; tests below install one key per case + assert recovery semantics
-// specific to that hop.
+// The EARLIER hops of the BlobStore → BeadStore → TrustStore pipeline
+// (cloister-3dd355). Each DO's seam check reads the same
+// `globalThis.__cloisterTestFaults` Map and filters by key; tests below
+// install one key per case + assert recovery semantics specific to that
+// hop.
 
-type FaultKey = "applyAttestation" | "blobStorePut" | "beadStoreWrite";
+type FaultKey = "blobStorePut" | "beadStoreWrite";
 type FaultInjectionMap = Map<FaultKey, { failOnce: boolean }>;
 
 function installFault(key: FaultKey): void {
@@ -214,14 +218,14 @@ async function listPendingForPeer(peerFp: string): Promise<PendingAttestation[]>
   return clusterTrustStore().listPendingForPeer(peerFp);
 }
 
-// Helper: peer-attestation chain head for the cluster's TrustStore.
-async function lastAttestation(peerFp: string): Promise<PeerAttestation | null> {
-  return clusterTrustStore().lastAttestationForPeer(peerFp);
-}
-
 // Helper: full chain (ordered ASC).
 async function listChain(peerFp: string): Promise<PeerAttestation[]> {
   return clusterTrustStore().listAttestationsForPeer(peerFp);
+}
+
+// Helper: the last row of the peer's chain, null when it has none.
+async function lastAttestation(peerFp: string): Promise<PeerAttestation | null> {
+  return (await listChain(peerFp)).at(-1) ?? null;
 }
 
 // Helper: the row of the peer's chain that names a digest.
@@ -251,7 +255,10 @@ function freshPeer(label: string): string {
 
 describe("cross-DO recovery (cloister-fff647, wired to production orchestrator in cloister-492c08)", () => {
   beforeEach(clearFaults);
-  afterEach(clearFaults);
+  afterEach(async () => {
+    clearFaults();
+    await takeRows(clusterTrustStore(), "peer_attestations");
+  });
 
   it("fault-injection seam is inert in absence of installFault (baseline)", async () => {
     // Sanity check: without installFault, the pipeline runs end-to-end
@@ -299,12 +306,12 @@ describe("cross-DO recovery (cloister-fff647, wired to production orchestrator i
     expect(headBeforeFault).not.toBeNull();
     const digestBeforeFault = headBeforeFault!.content_hash;
 
-    // ── Step A: inject fault for the next applyAttestation call.
-    installFault("applyAttestation");
+    // ── Step A: from here the chain's table refuses the peer's rows.
+    await refuseRows(clusterTrustStore(), "peer_attestations", `NEW.peer_fingerprint = '${peer}'`);
 
     // ── Step B: drive a bead_create through the pipeline. Step 2
-    //           (BeadStore) commits; step 3 (TrustStore) is injected to
-    //           throw; orchestrator catches + enqueues to
+    //           (BeadStore) commits; step 3 (TrustStore) throws the
+    //           table's refusal; orchestrator catches + enqueues to
     //           pending_attestations.
     const faulted = await runBeadCreatePipeline({
       repo:            repoPath,
@@ -336,7 +343,7 @@ describe("cross-DO recovery (cloister-fff647, wired to production orchestrator i
     expect(stored?.content_hash).toBe(faultedDigest);
 
     // ── Assertion 2: NO new attestation row in TrustStore (step 3
-    //                injected to fail). Head still points at the prior
+    //                failed). Head still points at the prior
     //                attestation; no row exists for the faulted digest.
     const headDuringFault = await lastAttestation(peer);
     expect(headDuringFault?.content_hash).toBe(digestBeforeFault);
@@ -363,9 +370,8 @@ describe("cross-DO recovery (cloister-fff647, wired to production orchestrator i
     expect(pendingDuringFault[0]!.request_hash).toBe(faultedRequestHash);
     expect(await blobStoreStub(env).get(asDigest(faultedRequestHash))).toEqual(faultedRequest);
 
-    // ── Step C: clear the fault. The seam consumed itself on first hit
-    //           (failOnce semantics) but defense-in-depth: re-clear.
-    clearFaults();
+    // ── Step C: the table takes the peer's rows again.
+    await takeRows(clusterTrustStore(), "peer_attestations");
 
     // ── Step D: the store's alarm runs once the retry is due. The
     //           cluster's store is every test's, so the run lands

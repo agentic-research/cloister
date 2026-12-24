@@ -26,6 +26,10 @@
 // Schema invariants:
 //   - PRIMARY KEY (peer_fingerprint, seq) — sequence is per-peer monotonic
 //   - prev_self_ref points at the previous row's content_hash (chain self)
+//   - a row follows its peer's last one in both, and never changes: the
+//     store computes them in the step that writes the row
+//     (`appendAttestation`), and the table refuses a statement that would
+//     break the chain (ADR-0012, amended 2026-12-24)
 //   - prev_peer_ref points at the peer-side counterpart digest (cross-chain)
 //   - cert + sig are stored in raw DER/bytes form so a holder of a
 //     disclosure page and the master key re-verifies them offline
@@ -80,6 +84,29 @@ CREATE INDEX IF NOT EXISTS peer_attestations_content
 -- case but not an invariant.
 CREATE INDEX IF NOT EXISTS peer_attestations_bead_id
   ON peer_attestations(bead_id) WHERE bead_id IS NOT NULL;
+-- The chain's rule, held by the table (interlace-spec 0.1.0 §4.2; ADR-0012,
+-- amended 2026-12-24). A row added is its peer's next: its seq is one more
+-- than the last row's, and its prev_self_ref is that row's content_hash. A
+-- peer's first row is seq 1 and links to none. A row the table holds never
+-- changes. A statement that would break either fails, and writes nothing.
+CREATE TRIGGER IF NOT EXISTS peer_attestations_follow_the_last
+  BEFORE INSERT ON peer_attestations
+BEGIN
+  SELECT RAISE(ABORT, 'peer_attestations: seq does not follow the peer''s last row')
+   WHERE NEW.seq IS NOT (
+     SELECT coalesce(max(seq), 0) + 1 FROM peer_attestations
+      WHERE peer_fingerprint = NEW.peer_fingerprint);
+  SELECT RAISE(ABORT, 'peer_attestations: prev_self_ref is not the content_hash of the peer''s last row')
+   WHERE NEW.prev_self_ref IS NOT (
+     SELECT content_hash FROM peer_attestations
+      WHERE peer_fingerprint = NEW.peer_fingerprint
+      ORDER BY seq DESC LIMIT 1);
+END;
+CREATE TRIGGER IF NOT EXISTS peer_attestations_never_change
+  BEFORE UPDATE ON peer_attestations
+BEGIN
+  SELECT RAISE(ABORT, 'peer_attestations: a row never changes');
+END;
 `;
 
 /** The columns of a row, in the order every read of one selects them. */
@@ -122,29 +149,6 @@ export interface PeerAttestation {
    */
   request_hash:     Digest | null;
 }
-
-/**
- * Result of `applyAttestation`. Returned (not thrown) so the failure mode
- * crosses workerd RPC boundaries cleanly. The integrity-failure path is
- * defense-in-depth — it should NEVER fire under correct caller behavior,
- * but when it does fire it must be observable as a value, not a hidden
- * unhandled rejection in the test reporter.
- *
- * - `ok: true`  — INSERT happened; row is the new chain entry.
- * - `ok: false, error: "prev_self_ref_mismatch"` — caller's claimed
- *   prev_self_ref didn't match the actual chain head. `expected` is
- *   what the chain says; `got` is what the caller supplied. No row was
- *   written.
- */
-export type ApplyAttestationResult =
-  | { ok: true;  seq: number; row: PeerAttestation }
-  | {
-      ok: false;
-      error: "prev_self_ref_mismatch";
-      message: string;
-      expected: string | null;
-      got: string | null;
-    };
 
 /** Read the most-recent attestation for a peer, or null if none exist. */
 export function lastAttestationForPeer(
@@ -191,11 +195,17 @@ export function attestationsForBead(
 }
 
 /**
- * What one attestation row is written from: the same type here and on the
- * TrustStore's RPC method (`TrustStore.applyAttestation`), which passes it
- * through, so a caller of the stub and the row it writes cannot disagree.
+ * A state-boundary write, as its caller hands it to the chain: the same type
+ * here, on the TrustStore's RPC methods (`TrustStore.applyAttestation` and
+ * `enqueuePendingAttestation`), which pass it through, and in a pending row
+ * (pending-attestations.ts), so a caller of the stub and the row it writes
+ * cannot disagree.
+ *
+ * It says nothing of the row's place in its peer's chain. That depends on the
+ * order rows land in, so the store reads it in the step that writes the row
+ * (`appendAttestation`).
  */
-export interface ApplyAttestationArgs {
+export interface AttestationWrite {
   peerFingerprint: string;
   /** sha256 hex of the canonical bead bytes (via BlobStore). */
   contentHash:     string;
@@ -216,8 +226,6 @@ export interface ApplyAttestationArgs {
    * (ADR-0007, amended 2026-12-24). Every caller states which.
    */
   requestHash:     Digest | null;
-  /** Caller's claim about the peer's previous chain head. */
-  prevSelfRef:     string | null;
   /** Cross-chain ref to the peer-side counterpart, or null at genesis. */
   prevPeerRef:     string | null;
   /** Server-side timestamp (Unix ms). */
@@ -253,53 +261,20 @@ export interface ApplyAttestationArgs {
 }
 
 /**
- * A write, but for its link to the chain's head: what the chain's writer
- * reads the head for (`appendAttestation`), and what a pending row holds
- * (pending-attestations.ts).
- */
-export type AttestationWrite = Omit<ApplyAttestationArgs, "prevSelfRef">;
-
-/**
- * Append one peer_attestations row for a state-boundary write whose caller
- * names the row before it.
+ * Append a write to its peer's chain and return the row it wrote: the one
+ * after the peer's last row as this reads it. Every row of the chain is
+ * written here. The read and the write are one synchronous step, which no
+ * other call to the store runs between, so each row follows the one before
+ * it whatever landed since the write was first made, and the chain has no
+ * fork and no gap (ADR-0012, amended 2026-12-24).
  *
- * The caller already verified the cert + extracted scope + computed
- * content_hash via the cross-DO handoff (BlobStore-CAS step). This
- * helper:
- *   1. Looks up the peer's previous chain head
- *   2. Validates that caller-supplied prev_self_ref matches it, and on a
- *      mismatch returns it and writes no row, so the chain never forks
- *   3. Appends the new row (`appendAttestation`)
+ * The caller has verified the lease the write's cert, scope and sig are of,
+ * and put the bytes its digests name in BlobStore.
  *
  * Two requests that attest the same content are two rows, at two seqs:
  * each state-boundary observation is its own row even if the underlying
  * content didn't change. The retry of ONE request asks first whether its
- * row is in the chain (`attestationOfRequest`), and this helper does not.
- */
-export function applyAttestation(
-  sql: SqlExecutor,
-  args: ApplyAttestationArgs,
-): ApplyAttestationResult {
-  const expectedPrevSelfRef = lastAttestationForPeer(sql, args.peerFingerprint)?.content_hash ?? null;
-  if (args.prevSelfRef !== expectedPrevSelfRef) {
-    return {
-      ok: false,
-      error: "prev_self_ref_mismatch",
-      message:
-        `prev_self_ref mismatch for peer ${args.peerFingerprint}: ` +
-        `expected ${expectedPrevSelfRef ?? "(genesis)"}, got ${args.prevSelfRef ?? "(genesis)"}`,
-      expected: expectedPrevSelfRef,
-      got:      args.prevSelfRef,
-    };
-  }
-  const row = appendAttestation(sql, args);
-  return { ok: true, seq: row.seq, row };
-}
-
-/**
- * Append a write to its peer's chain, after the head as this reads it: the
- * row links to the one before it whatever has landed since the write was
- * first made, so a chain written through this has no fork and no gap.
+ * row is in the chain (`attestationOfRequest`), and this does not.
  */
 export function appendAttestation(sql: SqlExecutor, write: AttestationWrite): PeerAttestation {
   const head = lastAttestationForPeer(sql, write.peerFingerprint);
@@ -411,7 +386,7 @@ function rowToAttestation(r: Record<string, unknown>): PeerAttestation {
     created_at:       r["created_at"]       as number,
     // bead_id: nullable per cloister-c8b907 sub-bead 1. Old rows
     // pre-migration return undefined → coerce to null. Newer rows
-    // carry the bead_id from `applyAttestation.args.beadId`.
+    // carry the bead_id of their write (`AttestationWrite.beadId`).
     bead_id:          (r["bead_id"]         as string | null | undefined) ?? null,
     // request_hash: NULL on a row written before the column (ADR-0007,
     // amended 2026-12-24), which the disclosure page says of it. Every read

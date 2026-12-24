@@ -7,7 +7,7 @@ import {
   DisclosureRoute,
   MAX_PAGE_REQUEST_BYTES,
 } from "../../src/routes/disclosure.ts";
-import type { ApplyAttestationArgs, AttestationWrite } from "../../src/storage/peer-attestations.ts";
+import type { AttestationWrite } from "../../src/storage/peer-attestations.ts";
 import { MAX_RETRY_ATTEMPTS, recordFailedAttempt } from "../../src/storage/pending-attestations.ts";
 import { holdPending } from "../helpers/trust-store.ts";
 
@@ -35,7 +35,7 @@ function makeEnv(over: Partial<typeof env> = {}): typeof env {
   }) as typeof env;
 }
 
-const baseAttestation = (over: Partial<ApplyAttestationArgs> = {}): ApplyAttestationArgs => ({
+const baseAttestation = (over: Partial<AttestationWrite> = {}): AttestationWrite => ({
   peerFingerprint: PEER,
   contentHash:     HASH_A,
   contentType:     "bead/v1",
@@ -44,17 +44,14 @@ const baseAttestation = (over: Partial<ApplyAttestationArgs> = {}): ApplyAttesta
   sig:             new Uint8Array([0xBA, 0xBE]),
   // A row written before requests were kept: it names none.
   requestHash:     null,
-  prevSelfRef:     null,
   prevPeerRef:     null,
   nowMs:           1_000,
   ...over,
 });
 
-/** A write that waits on its retry: `baseAttestation` with no link to the chain's head. */
-const pendingWrite = (over: Partial<AttestationWrite> = {}): AttestationWrite => {
-  const { prevSelfRef: _link, ...write } = baseAttestation();
-  return { ...write, cert: new Uint8Array([0xAA]), sig: new Uint8Array([0xBB]), ...over };
-};
+/** A write that waits on its retry, of another request than `baseAttestation`'s. */
+const pendingWrite = (over: Partial<AttestationWrite> = {}): AttestationWrite =>
+  baseAttestation({ cert: new Uint8Array([0xAA]), sig: new Uint8Array([0xBB]), ...over });
 
 function trustStub() {
   return env.TRUST_STORE.get(env.TRUST_STORE.idFromName("cluster"));
@@ -127,8 +124,8 @@ describe("DisclosureRoute.match", () => {
 
 describe("DisclosureRoute.handle — happy path", () => {
   it("returns header + attestation rows for a known peer (JSONL)", async () => {
-    await trustStub().applyAttestation(baseAttestation({ contentHash: HASH_A, prevSelfRef: null }));
-    await trustStub().applyAttestation(baseAttestation({ contentHash: HASH_B, prevSelfRef: HASH_A }));
+    await trustStub().applyAttestation(baseAttestation({ contentHash: HASH_A }));
+    await trustStub().applyAttestation(baseAttestation({ contentHash: HASH_B }));
 
     // Give the route the master pubkey it publishes, so the test sets it
     // WITHOUT setting INTERLACE_ROOT_PUBKEY, which turns the lease gate on.
@@ -154,10 +151,7 @@ describe("DisclosureRoute.handle — happy path", () => {
   it("encodes cert + sig as base64-standard for offline verification", async () => {
     const cert = new Uint8Array([1, 2, 3, 4, 0xFF]);
     const sig  = new Uint8Array([0xDE, 0xAD, 0xBE, 0xEF]);
-    await trustStub().applyAttestation(baseAttestation({
-      contentHash: HASH_A, prevSelfRef: null,
-      cert, sig,
-    }));
+    await trustStub().applyAttestation(baseAttestation({ contentHash: HASH_A, cert, sig }));
 
     const route = new DisclosureRoute(GOLDEN_POLICY);
     const res = await route.handle(makeReq(`/interlace/peers/${PEER}`), makeEnv());
@@ -172,7 +166,7 @@ describe("DisclosureRoute.handle — happy path", () => {
   });
 
   it("includes pending rows after the attestation chain", async () => {
-    await trustStub().applyAttestation(baseAttestation({ contentHash: HASH_A, prevSelfRef: null }));
+    await trustStub().applyAttestation(baseAttestation({ contentHash: HASH_A }));
     await holdPending(trustStub(), pendingWrite({
       contentHash: HASH_B, scope: "tool:bead_create:/r/bar", nowMs: 5_000,
     }));
@@ -220,11 +214,8 @@ describe("DisclosureRoute.handle — happy path", () => {
 describe("DisclosureRoute.handle — pagination", () => {
   it("emits next_cursor when chain exceeds the page size, omits it otherwise", async () => {
     // Default page size is 100; mint 105 rows.
-    let prev: string | null = null;
     for (let i = 0; i < 105; i++) {
-      const hash = i.toString(16).padStart(64, "0");
-      await trustStub().applyAttestation(baseAttestation({ contentHash: hash, prevSelfRef: prev }));
-      prev = hash;
+      await trustStub().applyAttestation(baseAttestation({ contentHash: i.toString(16).padStart(64, "0") }));
     }
 
     const route = new DisclosureRoute(GOLDEN_POLICY);
@@ -238,11 +229,8 @@ describe("DisclosureRoute.handle — pagination", () => {
 
   it("the second page picks up where the first left off (no overlap, no gap)", async () => {
     // 150 rows so we get exactly 2 pages of 100 + 50.
-    let prev: string | null = null;
     for (let i = 0; i < 150; i++) {
-      const hash = i.toString(16).padStart(64, "0");
-      await trustStub().applyAttestation(baseAttestation({ contentHash: hash, prevSelfRef: prev }));
-      prev = hash;
+      await trustStub().applyAttestation(baseAttestation({ contentHash: i.toString(16).padStart(64, "0") }));
     }
 
     const route = new DisclosureRoute(GOLDEN_POLICY);
@@ -270,7 +258,7 @@ describe("DisclosureRoute.handle — pagination", () => {
   });
 
   it("rejects an unsigned cursor (`since=raw_seq`) — paginated-tail oracle defense", async () => {
-    await trustStub().applyAttestation(baseAttestation({ contentHash: HASH_A, prevSelfRef: null }));
+    await trustStub().applyAttestation(baseAttestation({ contentHash: HASH_A }));
     const route = new DisclosureRoute(GOLDEN_POLICY);
     const res = await route.handle(
       makeReq(`/interlace/peers/${PEER}?since=42`),
@@ -283,7 +271,7 @@ describe("DisclosureRoute.handle — pagination", () => {
 
   it("rejects a cursor signed for a different peer (cross-peer cursor reuse)", async () => {
     // Sign a cursor for PEER2 manually, then submit it on PEER's URL.
-    await trustStub().applyAttestation(baseAttestation({ peerFingerprint: PEER, contentHash: HASH_A, prevSelfRef: null }));
+    await trustStub().applyAttestation(baseAttestation({ peerFingerprint: PEER, contentHash: HASH_A }));
     const { signCursor, importHmacKey } = await import("../../src/storage/disclosure-cursor.ts");
     const key = await importHmacKey(HMAC_KEY);
     const wrongCursor = await signCursor({ peerFp: PEER2, fromSeq: 1, ts: Date.now() }, key);
@@ -297,7 +285,7 @@ describe("DisclosureRoute.handle — pagination", () => {
   });
 
   it("rejects a cursor signed by a DIFFERENT HMAC key", async () => {
-    await trustStub().applyAttestation(baseAttestation({ contentHash: HASH_A, prevSelfRef: null }));
+    await trustStub().applyAttestation(baseAttestation({ contentHash: HASH_A }));
     const { signCursor, importHmacKey } = await import("../../src/storage/disclosure-cursor.ts");
     const otherKey = await importHmacKey("ZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmY=");
     const cursor = await signCursor({ peerFp: PEER, fromSeq: 1, ts: Date.now() }, otherKey);
@@ -330,7 +318,7 @@ describe("DisclosureRoute.handle — error paths (threat model §9.2)", () => {
   });
 
   it("returns the SAME constant-time body for not_found vs bad_cursor (no oracle)", async () => {
-    await trustStub().applyAttestation(baseAttestation({ contentHash: HASH_A, prevSelfRef: null }));
+    await trustStub().applyAttestation(baseAttestation({ contentHash: HASH_A }));
     const route = new DisclosureRoute(GOLDEN_POLICY);
 
     const notFound = await route.handle(makeReq(`/interlace/peers/unknown_peer`), makeEnv());
@@ -348,7 +336,7 @@ describe("DisclosureRoute.handle — error paths (threat model §9.2)", () => {
   });
 
   it("returns 404 when HMAC key is unset (denied via constant-time)", async () => {
-    await trustStub().applyAttestation(baseAttestation({ contentHash: HASH_A, prevSelfRef: null }));
+    await trustStub().applyAttestation(baseAttestation({ contentHash: HASH_A }));
     const route = new DisclosureRoute(GOLDEN_POLICY);
     const envNoKey = makeEnv({ INTERLACE_DISCLOSURE_HMAC_KEY: "" });
     const res = await route.handle(makeReq(`/interlace/peers/${PEER}`), envNoKey);
@@ -358,7 +346,7 @@ describe("DisclosureRoute.handle — error paths (threat model §9.2)", () => {
   });
 
   it("returns 404 when the HMAC key is null, which workerd binds when the gateway's host declares it and its process lacks the variable (ADR-0090 §5)", async () => {
-    await trustStub().applyAttestation(baseAttestation({ contentHash: HASH_A, prevSelfRef: null }));
+    await trustStub().applyAttestation(baseAttestation({ contentHash: HASH_A }));
     const route = new DisclosureRoute(GOLDEN_POLICY);
     const res = await route.handle(makeReq(`/interlace/peers/${PEER}`), makeEnv({ INTERLACE_DISCLOSURE_HMAC_KEY: null }));
     expect(res.status).toBe(404);
@@ -372,8 +360,8 @@ describe("DisclosureRoute.handle — error paths (threat model §9.2)", () => {
   });
 
   it("scopes strictly: PEER's data is not leaked through PEER2's URL", async () => {
-    await trustStub().applyAttestation(baseAttestation({ peerFingerprint: PEER,  contentHash: HASH_A, prevSelfRef: null }));
-    await trustStub().applyAttestation(baseAttestation({ peerFingerprint: PEER2, contentHash: HASH_C, prevSelfRef: null }));
+    await trustStub().applyAttestation(baseAttestation({ peerFingerprint: PEER,  contentHash: HASH_A }));
+    await trustStub().applyAttestation(baseAttestation({ peerFingerprint: PEER2, contentHash: HASH_C }));
 
     const route = new DisclosureRoute(GOLDEN_POLICY);
     const res = await route.handle(makeReq(`/interlace/peers/${PEER2}`), makeEnv());
@@ -605,7 +593,7 @@ describe("DisclosureRoute — receipts (RECEIPTS.md §2.6)", () => {
 
   it("a page the gate admits carries a receipt over its bytes and the request the lease signed", async () => {
     _resetCache();
-    await trustStub().applyAttestation(baseAttestation({ contentHash: HASH_A, prevSelfRef: null }));
+    await trustStub().applyAttestation(baseAttestation({ contentHash: HASH_A }));
     const { request, canonical, nonce } = await signedGet(`/interlace/peers/${PEER}`);
 
     const res = await new DisclosureRoute(GOLDEN_POLICY, () => MASTER_PUBKEY).handle(request, receiptEnv(key.setting));
@@ -621,7 +609,7 @@ describe("DisclosureRoute — receipts (RECEIPTS.md §2.6)", () => {
 
   it("the page's header names the key the gate verified the lease's certificate chain under: in dev mode, the dev master, whatever root is pinned", async () => {
     _resetCache();
-    await trustStub().applyAttestation(baseAttestation({ contentHash: HASH_A, prevSelfRef: null }));
+    await trustStub().applyAttestation(baseAttestation({ contentHash: HASH_A }));
     const { request } = await signedGet(`/interlace/peers/${PEER}`);
     const pinned = Object.assign({}, receiptEnv(key.setting), { INTERLACE_ROOT_PUBKEY: MASTER_PUBKEY }) as typeof env;
 
@@ -647,7 +635,7 @@ describe("DisclosureRoute — receipts (RECEIPTS.md §2.6)", () => {
   });
 
   it("a page the gate lets through with no lease carries no receipt: the gate is off, and no peer asked", async () => {
-    await trustStub().applyAttestation(baseAttestation({ contentHash: HASH_A, prevSelfRef: null }));
+    await trustStub().applyAttestation(baseAttestation({ contentHash: HASH_A }));
 
     const res = await new DisclosureRoute(GOLDEN_POLICY, () => MASTER_PUBKEY).handle(
       makeReq(`/interlace/peers/${PEER}`),
@@ -855,14 +843,11 @@ describe("DisclosureRoute — the request each row's signature covers", () => {
     return blobStoreStub(env).put(bytes);
   }
 
-  /** One attestation row a request, in order, each naming the row before it. */
+  /** One attestation row a request, in order. */
   async function chainOf(gateway: typeof env, requests: ReadonlyArray<Digest | null>): Promise<void> {
-    let prev: string | null = null;
     for (const [at, requestHash] of requests.entries()) {
       const contentHash = (at + 1).toString(16).padStart(64, "0");
-      const written = await trustStoreStub(gateway).applyAttestation(baseAttestation({ contentHash, prevSelfRef: prev, requestHash }));
-      expect(written.ok, `row ${at + 1} is written`).toBe(true);
-      prev = contentHash;
+      await trustStoreStub(gateway).applyAttestation(baseAttestation({ contentHash, requestHash }));
     }
   }
 

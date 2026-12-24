@@ -71,11 +71,15 @@ The `bead_create` tool is the one bead method that participates in the
 ADR-0012 §13.4 audit handoff. Per
 [`src/routes/bead-create-orchestrator.ts`](../../src/routes/bead-create-orchestrator.ts):
 
-1. `BlobStore.put(canonicalBytes)` — content-address the bead
+1. `BlobStore.put(bytes)`, twice — content-address the request the lease
+   signed, then the bead
 2. `BeadStore.writeBead(bead, contentHash)` — write the row: the bead the
    digest is over, its timestamps included
-3. `TrustStore.applyAttestation(certDer, peerFp, scope, sig)` — attest
-4. Optional pending-attestation enqueue if step 3 saw a contention 409
+3. `TrustStore.applyAttestation(write)` — attest: the write names the peer,
+   both digests, the lease's scope, certificate and signature, and the bead,
+   and the store links its row to the peer's last one
+4. If step 3 fails, `TrustStore.enqueuePendingAttestation(write)` — the same
+   write waits, and the store's alarm lands it
 
 `McpEdgeRoute.callTool` intercepts `tools/call bead_create` and
 delegates to the orchestrator when the lease gate is on. The store's

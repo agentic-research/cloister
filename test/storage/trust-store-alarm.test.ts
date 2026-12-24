@@ -24,6 +24,7 @@ import {
 import { listAttestationsForPeer, type AttestationWrite } from "../../src/storage/peer-attestations.ts";
 import { asDigest } from "../../src/storage/types.ts";
 import { declaredOrigin, serializeOrigins } from "../../src/wire/origin.ts";
+import { refuseRows, takeRows } from "../helpers/refuse-rows.ts";
 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
@@ -98,12 +99,6 @@ function held(stub: DurableObjectStub<TrustStore>, peer = PEER) {
 function inStore(stub: DurableObjectStub<TrustStore>, statement: string): Promise<void> {
   return runInDurableObject(stub, (_, state) => { state.storage.sql.exec(statement); });
 }
-
-/** Refuses every row written to the chain, or the rows of one peer. */
-const refuseChainRows = (peer?: string) =>
-  "CREATE TRIGGER refuse_chain_rows BEFORE INSERT ON peer_attestations " +
-  (peer === undefined ? "" : `WHEN NEW.peer_fingerprint = '${peer}' `) +
-  "BEGIN SELECT RAISE(ABORT, 'refused by the test'); END";
 
 /** The trust store's structured lines a spy on one console method caught. */
 function linesOf(spy: { mock: { calls: unknown[][] } }): Record<string, unknown>[] {
@@ -269,10 +264,7 @@ describe("the trust store's alarm: pending attestations", () => {
     const stub = trustStore("lands-after");
     await stub.enqueuePendingAttestation(write());
     // The peer's next write lands while the first waits.
-    const next = await stub.applyAttestation({
-      ...write({ contentHash: HASH_B, sig: new Uint8Array([7]) }), prevSelfRef: null,
-    });
-    expect(next.ok).toBe(true);
+    await stub.applyAttestation(write({ contentHash: HASH_B, sig: new Uint8Array([7]) }));
 
     later(FIRST_RETRY);
     await runDurableObjectAlarm(stub);
@@ -287,7 +279,7 @@ describe("the trust store's alarm: pending attestations", () => {
     const stub = trustStore("already-landed");
     const landedAt = now;
     // The write landed, and its caller, hearing no answer, enqueued it.
-    expect((await stub.applyAttestation({ ...write(), prevSelfRef: null })).ok).toBe(true);
+    await stub.applyAttestation(write());
     await stub.enqueuePendingAttestation(write());
 
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
@@ -327,7 +319,7 @@ describe("the trust store's alarm: pending attestations", () => {
   it("a row that fails to land counts an attempt, waits out its backoff, and lands at its next retry", async () => {
     const stub = trustStore("fails-then-lands");
     await stub.enqueuePendingAttestation(write());
-    await inStore(stub, refuseChainRows());
+    await refuseRows(stub, "peer_attestations");
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
 
@@ -352,7 +344,7 @@ describe("the trust store's alarm: pending attestations", () => {
     await runDurableObjectAlarm(stub);
     expect((await held(stub)).pending.map((row) => row.attempts)).toEqual([1]);
 
-    await inStore(stub, "DROP TRIGGER refuse_chain_rows");
+    await takeRows(stub, "peer_attestations");
     later(1);
     await runDurableObjectAlarm(stub);
     ({ chain, pending } = await held(stub));
@@ -382,7 +374,7 @@ describe("the trust store's alarm: pending attestations", () => {
     const refused = "sha256:refused";
     await stub.enqueuePendingAttestation(write({ peerFingerprint: refused }));
     await stub.enqueuePendingAttestation(write({ nowMs: now + 1 }));
-    await inStore(stub, refuseChainRows(refused));
+    await refuseRows(stub, "peer_attestations", `NEW.peer_fingerprint = '${refused}'`);
     vi.spyOn(console, "warn").mockImplementation(() => {});
 
     later(FIRST_RETRY + 1);
@@ -396,7 +388,7 @@ describe("the trust store's alarm: pending attestations", () => {
   it("a row whose last retry fails stays, spent: no run tries it and no alarm waits on it", async () => {
     const stub = trustStore("spent");
     await stub.enqueuePendingAttestation(write());
-    await inStore(stub, refuseChainRows());
+    await refuseRows(stub, "peer_attestations");
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
     for (const backoff of RETRY_BACKOFF_MS) {
@@ -409,7 +401,7 @@ describe("the trust store's alarm: pending attestations", () => {
     expect(await alarmOf(stub)).toBe(now + HOUR);
 
     // The chain takes rows again, and the spent row stays as it is.
-    await inStore(stub, "DROP TRIGGER refuse_chain_rows");
+    await takeRows(stub, "peer_attestations");
     later(DAY);
     await runDurableObjectAlarm(stub);
     const { chain, pending } = await held(stub);
@@ -422,7 +414,7 @@ describe("the trust store's alarm: pending attestations", () => {
     const stub = trustStore("cannot-count");
     const failedAt = now;
     await stub.enqueuePendingAttestation(write());
-    await inStore(stub, refuseChainRows());
+    await refuseRows(stub, "peer_attestations");
     await inStore(stub,
       "CREATE TRIGGER refuse_count BEFORE UPDATE ON pending_attestations " +
       "BEGIN SELECT RAISE(ABORT, 'no count either'); END");

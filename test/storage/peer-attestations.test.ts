@@ -3,21 +3,13 @@ import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import {
   appendAttestation,
-  applyAttestation,
   attestationOfRequest,
   attestationsForBead,
   lastAttestationForPeer,
   listAttestationsForPeer,
-  type ApplyAttestationArgs,
-  type ApplyAttestationResult,
+  type AttestationWrite,
 } from "../../src/storage/peer-attestations.ts";
 import { asDigest } from "../../src/storage/types.ts";
-
-/** An attestation the store applied; the test fails, with the refusal, when the store refused it. */
-function applied(r: ApplyAttestationResult): Extract<ApplyAttestationResult, { ok: true }> {
-  if (!r.ok) throw new Error(`the store refused the attestation: ${r.message}`);
-  return r;
-}
 
 let counter = 0;
 function freshStub() {
@@ -35,7 +27,8 @@ const SCOPE  = "tool:bead_create:/r/foo";
 const CERT   = new Uint8Array([0xCA, 0xFE]);
 const SIG    = new Uint8Array([0xBA, 0xBE]);
 
-function applyArgs(over: Partial<ApplyAttestationArgs> = {}): ApplyAttestationArgs {
+/** A write of PEER's that attests HASH_A, and `over`. */
+function write(over: Partial<AttestationWrite> = {}): AttestationWrite {
   return {
     peerFingerprint: PEER,
     contentHash:     HASH_A,
@@ -44,7 +37,6 @@ function applyArgs(over: Partial<ApplyAttestationArgs> = {}): ApplyAttestationAr
     cert:            CERT,
     sig:             SIG,
     requestHash:     null,
-    prevSelfRef:     null,
     prevPeerRef:     null,
     nowMs:           1_000,
     ...over,
@@ -64,136 +56,13 @@ describe("lastAttestationForPeer", () => {
   it("returns the highest-seq row for the peer", async () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_, state) => {
-      applyAttestation(state.storage.sql, applyArgs({ contentHash: HASH_A, prevSelfRef: null }));
-      applyAttestation(state.storage.sql, applyArgs({ contentHash: HASH_B, prevSelfRef: HASH_A }));
-      applyAttestation(state.storage.sql, applyArgs({ contentHash: HASH_C, prevSelfRef: HASH_B }));
+      appendAttestation(state.storage.sql, write({ contentHash: HASH_A }));
+      appendAttestation(state.storage.sql, write({ contentHash: HASH_B }));
+      appendAttestation(state.storage.sql, write({ contentHash: HASH_C }));
       const last = lastAttestationForPeer(state.storage.sql, PEER);
       expect(last).not.toBeNull();
       expect(last!.seq).toBe(3);
       expect(last!.content_hash).toBe(HASH_C);
-    });
-  });
-});
-
-// ── applyAttestation: chain progression ──────────────────────────────────
-
-describe("applyAttestation", () => {
-  it("genesis row: seq=1 with prev_self_ref=null", async () => {
-    const stub = freshStub();
-    await runInDurableObject(stub, async (_, state) => {
-      const r = applied(applyAttestation(state.storage.sql, applyArgs({
-        contentHash: HASH_A,
-        prevSelfRef: null,
-      })));
-      expect(r.seq).toBe(1);
-      expect(r.row.prev_self_ref).toBeNull();
-      expect(r.row.content_hash).toBe(HASH_A);
-    });
-  });
-
-  it("subsequent row: seq increments + prev_self_ref points at previous content_hash", async () => {
-    const stub = freshStub();
-    await runInDurableObject(stub, async (_, state) => {
-      const r1 = applied(applyAttestation(state.storage.sql, applyArgs({
-        contentHash: HASH_A, prevSelfRef: null,
-      })));
-      const r2 = applied(applyAttestation(state.storage.sql, applyArgs({
-        contentHash: HASH_B, prevSelfRef: HASH_A,
-      })));
-      expect(r1.seq).toBe(1);
-      expect(r2.seq).toBe(2);
-      expect(r2.row.prev_self_ref).toBe(HASH_A);
-    });
-  });
-
-  it("rejects mismatched prev_self_ref (chain integrity defense)", async () => {
-    const stub = freshStub();
-    await runInDurableObject(stub, async (_, state) => {
-      applyAttestation(state.storage.sql, applyArgs({
-        contentHash: HASH_A, prevSelfRef: null,
-      }));
-      // Caller LIES about the prev — should return ok:false, not throw.
-      const r = applyAttestation(state.storage.sql, applyArgs({
-        contentHash: HASH_B, prevSelfRef: "f".repeat(64),
-      }));
-      expect(r.ok).toBe(false);
-      if (!r.ok) {
-        expect(r.error).toBe("prev_self_ref_mismatch");
-        expect(r.expected).toBe(HASH_A);
-        expect(r.got).toBe("f".repeat(64));
-      }
-    });
-  });
-
-  it("rejects non-null prev_self_ref on genesis (must be null when no prior row)", async () => {
-    const stub = freshStub();
-    await runInDurableObject(stub, async (_, state) => {
-      const r = applyAttestation(state.storage.sql, applyArgs({
-        contentHash: HASH_A, prevSelfRef: HASH_B,
-      }));
-      expect(r.ok).toBe(false);
-      if (!r.ok) expect(r.error).toBe("prev_self_ref_mismatch");
-    });
-  });
-
-  it("rejects null prev_self_ref when a prior row exists (chain skip)", async () => {
-    const stub = freshStub();
-    await runInDurableObject(stub, async (_, state) => {
-      applyAttestation(state.storage.sql, applyArgs({
-        contentHash: HASH_A, prevSelfRef: null,
-      }));
-      const r = applyAttestation(state.storage.sql, applyArgs({
-        contentHash: HASH_B, prevSelfRef: null,
-      }));
-      expect(r.ok).toBe(false);
-      if (!r.ok) expect(r.error).toBe("prev_self_ref_mismatch");
-    });
-  });
-
-  it("integrity-failure leaves NO row written (only one valid INSERT)", async () => {
-    const stub = freshStub();
-    await runInDurableObject(stub, async (_, state) => {
-      applyAttestation(state.storage.sql, applyArgs({
-        contentHash: HASH_A, prevSelfRef: null,
-      }));
-      const bad = applyAttestation(state.storage.sql, applyArgs({
-        contentHash: HASH_B, prevSelfRef: "wrong",
-      }));
-      expect(bad.ok).toBe(false);
-
-      // Chain still exactly 1 row — no fork landed.
-      const list = listAttestationsForPeer(state.storage.sql, PEER);
-      expect(list.length).toBe(1);
-      expect(list[0]!.content_hash).toBe(HASH_A);
-    });
-  });
-
-  it("scopes per-peer: PEER and PEER2 chains advance independently", async () => {
-    const stub = freshStub();
-    await runInDurableObject(stub, async (_, state) => {
-      applyAttestation(state.storage.sql, applyArgs({
-        peerFingerprint: PEER, contentHash: HASH_A, prevSelfRef: null,
-      }));
-      applyAttestation(state.storage.sql, applyArgs({
-        peerFingerprint: PEER2, contentHash: HASH_A, prevSelfRef: null,
-      }));
-      applyAttestation(state.storage.sql, applyArgs({
-        peerFingerprint: PEER, contentHash: HASH_B, prevSelfRef: HASH_A,
-      }));
-
-      expect(lastAttestationForPeer(state.storage.sql, PEER)!.seq).toBe(2);
-      expect(lastAttestationForPeer(state.storage.sql, PEER2)!.seq).toBe(1);
-    });
-  });
-
-  it("preserves prev_peer_ref through the round-trip", async () => {
-    const stub = freshStub();
-    await runInDurableObject(stub, async (_, state) => {
-      const r = applied(applyAttestation(state.storage.sql, applyArgs({
-        contentHash: HASH_A, prevSelfRef: null,
-        prevPeerRef: "sha256:peer_chain_head",
-      })));
-      expect(r.row.prev_peer_ref).toBe("sha256:peer_chain_head");
     });
   });
 });
@@ -204,9 +73,9 @@ describe("listAttestationsForPeer", () => {
   it("returns rows ordered by seq ASC", async () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_, state) => {
-      applyAttestation(state.storage.sql, applyArgs({ contentHash: HASH_A, prevSelfRef: null }));
-      applyAttestation(state.storage.sql, applyArgs({ contentHash: HASH_B, prevSelfRef: HASH_A }));
-      applyAttestation(state.storage.sql, applyArgs({ contentHash: HASH_C, prevSelfRef: HASH_B }));
+      appendAttestation(state.storage.sql, write({ contentHash: HASH_A }));
+      appendAttestation(state.storage.sql, write({ contentHash: HASH_B }));
+      appendAttestation(state.storage.sql, write({ contentHash: HASH_C }));
       const list = listAttestationsForPeer(state.storage.sql, PEER);
       expect(list.map(r => r.seq)).toEqual([1, 2, 3]);
       expect(list.map(r => r.content_hash)).toEqual([HASH_A, HASH_B, HASH_C]);
@@ -216,9 +85,9 @@ describe("listAttestationsForPeer", () => {
   it("respects fromSeq for incremental tail reads", async () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_, state) => {
-      applyAttestation(state.storage.sql, applyArgs({ contentHash: HASH_A, prevSelfRef: null }));
-      applyAttestation(state.storage.sql, applyArgs({ contentHash: HASH_B, prevSelfRef: HASH_A }));
-      applyAttestation(state.storage.sql, applyArgs({ contentHash: HASH_C, prevSelfRef: HASH_B }));
+      appendAttestation(state.storage.sql, write({ contentHash: HASH_A }));
+      appendAttestation(state.storage.sql, write({ contentHash: HASH_B }));
+      appendAttestation(state.storage.sql, write({ contentHash: HASH_C }));
       const tail = listAttestationsForPeer(state.storage.sql, PEER, { fromSeq: 2 });
       expect(tail.map(r => r.seq)).toEqual([2, 3]);
     });
@@ -227,9 +96,9 @@ describe("listAttestationsForPeer", () => {
   it("respects the limit argument", async () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_, state) => {
-      applyAttestation(state.storage.sql, applyArgs({ contentHash: HASH_A, prevSelfRef: null }));
-      applyAttestation(state.storage.sql, applyArgs({ contentHash: HASH_B, prevSelfRef: HASH_A }));
-      applyAttestation(state.storage.sql, applyArgs({ contentHash: HASH_C, prevSelfRef: HASH_B }));
+      appendAttestation(state.storage.sql, write({ contentHash: HASH_A }));
+      appendAttestation(state.storage.sql, write({ contentHash: HASH_B }));
+      appendAttestation(state.storage.sql, write({ contentHash: HASH_C }));
       const limited = listAttestationsForPeer(state.storage.sql, PEER, { limit: 2 });
       expect(limited.length).toBe(2);
     });
@@ -238,12 +107,8 @@ describe("listAttestationsForPeer", () => {
   it("scopes strictly to the requested peer (no cross-peer leak)", async () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_, state) => {
-      applyAttestation(state.storage.sql, applyArgs({
-        peerFingerprint: PEER, contentHash: HASH_A, prevSelfRef: null,
-      }));
-      applyAttestation(state.storage.sql, applyArgs({
-        peerFingerprint: PEER2, contentHash: HASH_A, prevSelfRef: null,
-      }));
+      appendAttestation(state.storage.sql, write({ peerFingerprint: PEER }));
+      appendAttestation(state.storage.sql, write({ peerFingerprint: PEER2 }));
       const list = listAttestationsForPeer(state.storage.sql, PEER2);
       expect(list.length).toBe(1);
       expect(list[0]!.peer_fingerprint).toBe(PEER2);
@@ -260,8 +125,8 @@ describe("attestationOfRequest", () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_, state) => {
       const sql = state.storage.sql;
-      applyAttestation(sql, applyArgs({ contentHash: HASH_A, prevSelfRef: null }));
-      applyAttestation(sql, applyArgs({ contentHash: HASH_B, sig: OTHER_SIG, prevSelfRef: HASH_A }));
+      appendAttestation(sql, write({ contentHash: HASH_A }));
+      appendAttestation(sql, write({ contentHash: HASH_B, sig: OTHER_SIG }));
       expect(attestationOfRequest(sql, PEER, HASH_A, SIG)).toBe(true);
       expect(attestationOfRequest(sql, PEER, HASH_B, OTHER_SIG)).toBe(true);
     });
@@ -271,7 +136,7 @@ describe("attestationOfRequest", () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_, state) => {
       const sql = state.storage.sql;
-      applyAttestation(sql, applyArgs({ contentHash: HASH_A, prevSelfRef: null }));
+      appendAttestation(sql, write({ contentHash: HASH_A }));
       expect(attestationOfRequest(sql, PEER, HASH_C, SIG)).toBe(false);
       // The same content, attested by another request: its row is not this one's.
       expect(attestationOfRequest(sql, PEER, HASH_A, OTHER_SIG)).toBe(false);
@@ -290,32 +155,26 @@ describe("attestationOfRequest", () => {
 // ── appendAttestation ────────────────────────────────────────────────────
 
 describe("appendAttestation", () => {
-  /** A write as its caller holds it: `applyArgs` with no link to the head. */
-  function writeOf(over: Partial<ApplyAttestationArgs> = {}) {
-    const { prevSelfRef: _link, ...write } = applyArgs(over);
-    return write;
-  }
-
-  it("links each row to the head it reads: the first to none, the next to the row before it", async () => {
+  it("links each row to the one before it: a peer's first is seq 1 and links to none", async () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_, state) => {
       const sql = state.storage.sql;
-      const first = appendAttestation(sql, writeOf({ contentHash: HASH_A, nowMs: 1_000 }));
-      const second = appendAttestation(sql, writeOf({ contentHash: HASH_B, nowMs: 2_000 }));
-      // A row another writer lands is the head the next one follows.
-      applied(applyAttestation(sql, applyArgs({ contentHash: HASH_C, prevSelfRef: HASH_B, nowMs: 3_000 })));
-      const fourth = appendAttestation(sql, writeOf({ contentHash: HASH_A, nowMs: 4_000 }));
-
-      expect([first, second, fourth].map((row) => [row.seq, row.prev_self_ref])).toEqual([
-        [1, null], [2, HASH_A], [4, HASH_C],
-      ]);
+      const rows = [
+        appendAttestation(sql, write({ contentHash: HASH_A, nowMs: 1_000 })),
+        appendAttestation(sql, write({ contentHash: HASH_B, nowMs: 2_000 })),
+        // Content the chain attests already is a row of its own.
+        appendAttestation(sql, write({ contentHash: HASH_B, nowMs: 3_000 })),
+        appendAttestation(sql, write({ contentHash: HASH_A, nowMs: 4_000 })),
+      ];
+      const chain = [
+        [1, HASH_A, null, 1_000],
+        [2, HASH_B, HASH_A, 2_000],
+        [3, HASH_B, HASH_B, 3_000],
+        [4, HASH_A, HASH_B, 4_000],
+      ];
+      expect(rows.map((row) => [row.seq, row.content_hash, row.prev_self_ref, row.created_at])).toEqual(chain);
       expect(listAttestationsForPeer(sql, PEER).map((row) => [row.seq, row.content_hash, row.prev_self_ref, row.created_at]))
-        .toEqual([
-          [1, HASH_A, null, 1_000],
-          [2, HASH_B, HASH_A, 2_000],
-          [3, HASH_C, HASH_B, 3_000],
-          [4, HASH_A, HASH_C, 4_000],
-        ]);
+        .toEqual(chain);
     });
   });
 
@@ -323,7 +182,7 @@ describe("appendAttestation", () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_, state) => {
       const sql = state.storage.sql;
-      const row = appendAttestation(sql, writeOf({
+      const row = appendAttestation(sql, write({
         contentType: "note/v1", beadId: "bead-a", origins: "[]", prevPeerRef: HASH_C,
         requestHash: asDigest("1".repeat(64)), nowMs: 5_000,
       }));
@@ -341,10 +200,94 @@ describe("appendAttestation", () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_, state) => {
       const sql = state.storage.sql;
-      appendAttestation(sql, writeOf({ contentHash: HASH_A }));
-      const other = appendAttestation(sql, writeOf({ peerFingerprint: PEER2, contentHash: HASH_B }));
+      appendAttestation(sql, write({ contentHash: HASH_A }));
+      const other = appendAttestation(sql, write({ peerFingerprint: PEER2, contentHash: HASH_B }));
       expect([other.seq, other.prev_self_ref]).toEqual([1, null]);
-      expect(appendAttestation(sql, writeOf({ contentHash: HASH_C })).prev_self_ref).toBe(HASH_A);
+      const next = appendAttestation(sql, write({ contentHash: HASH_C }));
+      expect([next.seq, next.prev_self_ref]).toEqual([2, HASH_A]);
+    });
+  });
+});
+
+// ── The chain's rule, held by the table ──────────────────────────────────
+
+describe("the peer_attestations table holds the chain's rule (ADR-0012, amended 2026-12-24)", () => {
+  const TRIGGER = ": SQLITE_CONSTRAINT (extended: SQLITE_CONSTRAINT_TRIGGER)";
+  const SEQ_REFUSED = `peer_attestations: seq does not follow the peer's last row${TRIGGER}`;
+  const LINK_REFUSED =
+    `peer_attestations: prev_self_ref is not the content_hash of the peer's last row${TRIGGER}`;
+  const CHANGE_REFUSED = `peer_attestations: a row never changes${TRIGGER}`;
+
+  /** Add a row that says its own place in PEER's chain, by the verb given. */
+  function insert(sql: SqlStorage, seq: number | null, link: string | null, verb = "INSERT", peer = PEER): void {
+    sql.exec(
+      `${verb} INTO peer_attestations
+         (peer_fingerprint, seq, prev_self_ref, content_hash, content_type, scope, cert, sig, created_at)
+       VALUES (?, ?, ?, ?, 'bead/v1', ?, ?, ?, 9000)`,
+      peer, seq, link, HASH_C, SCOPE, CERT, SIG,
+    );
+  }
+
+  /** Each peer's chain, as the table holds it. */
+  function chains(sql: SqlStorage) {
+    return sql.exec("SELECT * FROM peer_attestations ORDER BY peer_fingerprint, seq").toArray();
+  }
+
+  it("takes the row that follows a peer's last one, and a first row that links to none", async () => {
+    const stub = freshStub();
+    await runInDurableObject(stub, async (_, state) => {
+      const sql = state.storage.sql;
+      insert(sql, 1, null);
+      insert(sql, 2, HASH_C);
+      insert(sql, 1, null, "INSERT", PEER2);
+      expect(chains(sql).map((row) => [row["peer_fingerprint"], row["seq"], row["prev_self_ref"]])).toEqual([
+        [PEER, 1, null], [PEER, 2, HASH_C], [PEER2, 1, null],
+      ]);
+    });
+  });
+
+  it("refuses a row out of its place, whatever its statement does on a conflict, and writes nothing", async () => {
+    const stub = freshStub();
+    await runInDurableObject(stub, async (_, state) => {
+      const sql = state.storage.sql;
+      appendAttestation(sql, write({ contentHash: HASH_A }));
+      appendAttestation(sql, write({ contentHash: HASH_B }));
+      const before = chains(sql);
+      const cases: [string, number | null, string | null, string, string?][] = [
+        // The next row is seq 3, and links to HASH_B.
+        ["a gap",                                  4,    HASH_B,         SEQ_REFUSED],
+        ["the last row's seq again",               2,    HASH_B,         SEQ_REFUSED],
+        ["a seq before the first",                 0,    HASH_B,         SEQ_REFUSED],
+        ["no seq",                                 null, HASH_B,         SEQ_REFUSED],
+        ["a link to an earlier row, a fork",       3,    HASH_A,         LINK_REFUSED],
+        ["a link to no row",                       3,    "f".repeat(64), LINK_REFUSED],
+        ["no link",                                3,    null,           LINK_REFUSED],
+        ["a peer's first row at another seq",      2,    null,           SEQ_REFUSED,  PEER2],
+        ["a peer's first row with another's link", 1,    HASH_B,         LINK_REFUSED, PEER2],
+      ];
+      for (const verb of ["INSERT", "INSERT OR REPLACE", "INSERT OR IGNORE", "INSERT OR FAIL"]) {
+        for (const [label, seq, link, refusal, peer] of cases) {
+          expect(() => insert(sql, seq, link, verb, peer), `${verb}: ${label}`).toThrow(new Error(refusal));
+        }
+      }
+      expect(chains(sql)).toEqual(before);
+    });
+  });
+
+  it("refuses to change a row it holds, in any column", async () => {
+    const stub = freshStub();
+    await runInDurableObject(stub, async (_, state) => {
+      const sql = state.storage.sql;
+      appendAttestation(sql, write({ contentHash: HASH_A }));
+      appendAttestation(sql, write({ contentHash: HASH_B }));
+      const before = chains(sql);
+      const columns = Object.keys(before[0]!);
+      expect(columns).toContain("content_hash");
+      for (const column of columns) {
+        expect(() => sql.exec(`UPDATE peer_attestations SET ${column} = ${column} WHERE seq = 1`), column)
+          .toThrow(new Error(CHANGE_REFUSED));
+      }
+      expect(chains(sql)).toEqual(before);
     });
   });
 });
@@ -355,9 +298,9 @@ describe("disclosure-endpoint round-trip", () => {
   it("a third-party verifier can reconstruct the chain from the disclosed rows", async () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_, state) => {
-      applyAttestation(state.storage.sql, applyArgs({ contentHash: HASH_A, prevSelfRef: null }));
-      applyAttestation(state.storage.sql, applyArgs({ contentHash: HASH_B, prevSelfRef: HASH_A }));
-      applyAttestation(state.storage.sql, applyArgs({ contentHash: HASH_C, prevSelfRef: HASH_B }));
+      appendAttestation(state.storage.sql, write({ contentHash: HASH_A }));
+      appendAttestation(state.storage.sql, write({ contentHash: HASH_B }));
+      appendAttestation(state.storage.sql, write({ contentHash: HASH_C }));
 
       // Simulate a third-party disclosure consumer: they get the rows
       // via the (future) /interlace/peers/{fp} endpoint and verify the
@@ -383,31 +326,21 @@ describe("disclosure-endpoint round-trip", () => {
 // ── cloister-c8b907 sub-bead 1: bead_id column + attestationsForBead ─────
 
 describe("bead_id column (cloister-c8b907)", () => {
-  it("applyAttestation persists beadId on the row and returns it in the result", async () => {
+  it("a write that names its bead is a row that names it", async () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_, state) => {
-      const result = applyAttestation(
-        state.storage.sql,
-        applyArgs({ contentHash: HASH_A, beadId: "cloister-1abcde" }),
-      );
-      expect(result.ok).toBe(true);
-      if (result.ok) {
-        expect(result.row.bead_id).toBe("cloister-1abcde");
-      }
+      const row = appendAttestation(state.storage.sql, write({ beadId: "cloister-1abcde" }));
+      expect(row.bead_id).toBe("cloister-1abcde");
+      expect(lastAttestationForPeer(state.storage.sql, PEER)?.bead_id).toBe("cloister-1abcde");
     });
   });
 
-  it("applyAttestation without beadId defaults to null bead_id (back-compat for non-bead-create attestations)", async () => {
+  it("a write that names no bead is a row whose bead_id is null (an attestation of something other than a bead)", async () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_, state) => {
-      const result = applyAttestation(
-        state.storage.sql,
-        applyArgs({ contentHash: HASH_A }),
-      );
-      expect(result.ok).toBe(true);
-      if (result.ok) {
-        expect(result.row.bead_id).toBeNull();
-      }
+      const row = appendAttestation(state.storage.sql, write());
+      expect(row.bead_id).toBeNull();
+      expect(lastAttestationForPeer(state.storage.sql, PEER)?.bead_id).toBeNull();
     });
   });
 
@@ -415,17 +348,14 @@ describe("bead_id column (cloister-c8b907)", () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_, state) => {
       // Two attestations for bead "cloister-aaa" (one per peer), one for bead "cloister-bbb".
-      applyAttestation(state.storage.sql, applyArgs({
-        peerFingerprint: PEER, contentHash: HASH_A, prevSelfRef: null,
-        beadId: "cloister-aaa", nowMs: 1_000,
+      appendAttestation(state.storage.sql, write({
+        peerFingerprint: PEER, contentHash: HASH_A, beadId: "cloister-aaa", nowMs: 1_000,
       }));
-      applyAttestation(state.storage.sql, applyArgs({
-        peerFingerprint: PEER2, contentHash: HASH_B, prevSelfRef: null,
-        beadId: "cloister-aaa", nowMs: 2_000,
+      appendAttestation(state.storage.sql, write({
+        peerFingerprint: PEER2, contentHash: HASH_B, beadId: "cloister-aaa", nowMs: 2_000,
       }));
-      applyAttestation(state.storage.sql, applyArgs({
-        peerFingerprint: PEER, contentHash: HASH_C, prevSelfRef: HASH_A,
-        beadId: "cloister-bbb", nowMs: 3_000,
+      appendAttestation(state.storage.sql, write({
+        peerFingerprint: PEER, contentHash: HASH_C, beadId: "cloister-bbb", nowMs: 3_000,
       }));
 
       const aaa = attestationsForBead(state.storage.sql, "cloister-aaa");
@@ -453,12 +383,7 @@ describe("bead_id column (cloister-c8b907)", () => {
     const stub = freshStub();
     const beadId = "cloister-rpc-test";
     await runInDurableObject(stub, async (instance, state) => {
-      applyAttestation(state.storage.sql, applyArgs({
-        contentHash: HASH_A,
-        beadId,
-        prevSelfRef: null,
-        nowMs: 100_000,
-      }));
+      appendAttestation(state.storage.sql, write({ contentHash: HASH_A, beadId, nowMs: 100_000 }));
       const rpc = instance as unknown as {
         attestationsForBead(beadId: string): unknown[];
       };
@@ -479,12 +404,9 @@ describe("bead_id column (cloister-c8b907)", () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_, state) => {
       // Simulate the orchestrator's bead_create call: BlobStore.put →
-      // bead_id from rsry → applyAttestation(content_hash, bead_id).
-      applyAttestation(state.storage.sql, applyArgs({
-        contentHash: HASH_A,
-        beadId:      "cloister-deadbeef",
-        prevSelfRef: null,
-        nowMs:       42_000,
+      // bead_id from rsry → the attestation of (content_hash, bead_id).
+      appendAttestation(state.storage.sql, write({
+        contentHash: HASH_A, beadId: "cloister-deadbeef", nowMs: 42_000,
       }));
 
       // Audit query: "what's the content_hash for cloister-deadbeef?"
@@ -506,19 +428,19 @@ describe("request_hash column (ADR-0007, amended 2026-12-24)", () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_, state) => {
       const sql = state.storage.sql;
-      const first = applied(applyAttestation(sql, applyArgs({
+      const first = appendAttestation(sql, write({
         contentHash: HASH_A, requestHash: REQUEST_A, beadId: "bead-a", nowMs: 1_000,
-      })));
-      const second = applied(applyAttestation(sql, applyArgs({
-        contentHash: HASH_B, requestHash: REQUEST_B, beadId: "bead-b", prevSelfRef: HASH_A, nowMs: 2_000,
-      })));
+      }));
+      const second = appendAttestation(sql, write({
+        contentHash: HASH_B, requestHash: REQUEST_B, beadId: "bead-b", nowMs: 2_000,
+      }));
 
-      expect([first.row.request_hash, second.row.request_hash]).toEqual([REQUEST_A, REQUEST_B]);
+      expect([first.request_hash, second.request_hash]).toEqual([REQUEST_A, REQUEST_B]);
       expect(lastAttestationForPeer(sql, PEER)?.request_hash).toBe(REQUEST_B);
       expect(listAttestationsForPeer(sql, PEER).map((row) => row.request_hash)).toEqual([REQUEST_A, REQUEST_B]);
       expect(attestationsForBead(sql, "bead-b").map((row) => row.request_hash)).toEqual([REQUEST_B]);
       // What a read returns is what the write returned.
-      expect(lastAttestationForPeer(sql, PEER)).toEqual({ ...second.row, cert: expect.anything(), sig: expect.anything() });
+      expect(lastAttestationForPeer(sql, PEER)).toEqual({ ...second, cert: expect.anything(), sig: expect.anything() });
     });
   });
 
@@ -526,24 +448,11 @@ describe("request_hash column (ADR-0007, amended 2026-12-24)", () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_, state) => {
       const sql = state.storage.sql;
-      const written = applied(applyAttestation(sql, applyArgs({ contentHash: HASH_A, requestHash: null, beadId: "bead-a" })));
-      expect(written.row.request_hash).toBeNull();
+      const written = appendAttestation(sql, write({ requestHash: null, beadId: "bead-a" }));
+      expect(written.request_hash).toBeNull();
       expect(lastAttestationForPeer(sql, PEER)?.request_hash).toBeNull();
       expect(listAttestationsForPeer(sql, PEER).map((row) => row.request_hash)).toEqual([null]);
       expect(attestationsForBead(sql, "bead-a").map((row) => row.request_hash)).toEqual([null]);
-    });
-  });
-
-  it("a write the chain refuses writes no request either", async () => {
-    const stub = freshStub();
-    await runInDurableObject(stub, async (_, state) => {
-      const sql = state.storage.sql;
-      applied(applyAttestation(sql, applyArgs({ contentHash: HASH_A, requestHash: REQUEST_A })));
-      const refused = applyAttestation(sql, applyArgs({
-        contentHash: HASH_B, requestHash: REQUEST_B, prevSelfRef: HASH_C,
-      }));
-      expect(refused.ok).toBe(false);
-      expect(listAttestationsForPeer(sql, PEER).map((row) => row.request_hash)).toEqual([REQUEST_A]);
     });
   });
 });

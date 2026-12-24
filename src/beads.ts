@@ -32,10 +32,9 @@ import type { ArgsOf } from "./tool-schemas/index.ts";
 // ── TEST-ONLY — DO NOT USE IN PRODUCTION ─────────────────────────────────
 //
 // Fault-injection seam for the cross-DO recovery test
-// (`test/security/cross-do-recovery.test.ts`, cloister-3dd355). Mirrors
-// the seam in `src/trust-store.ts` (cloister-fff647) for the middle hop
-// of the BlobStore → BeadStore → TrustStore pipeline. Same shape, same
-// safety argument:
+// (`test/security/cross-do-recovery.test.ts`, cloister-3dd355), for the
+// middle hop of the BlobStore → BeadStore → TrustStore pipeline. The same
+// shape as the seam in `src/blob-store.ts`, and the same safety argument:
 //
 //   - `globalThis.__cloisterTestFaults` is `undefined` at runtime in a
 //     deployed worker. The Map.get below short-circuits to `undefined`
@@ -56,7 +55,7 @@ import type { ArgsOf } from "./tool-schemas/index.ts";
 //
 // Reviewers: if you see code reading from `__cloisterTestFaults`
 // anywhere outside this seam-check site, that is a bug.
-type FaultKey = "applyAttestation" | "blobStorePut" | "beadStoreWrite";
+type FaultKey = "blobStorePut" | "beadStoreWrite";
 type FaultInjectionMap = Map<FaultKey, { failOnce: boolean }>;
 function checkAndConsumeFault(key: FaultKey): boolean {
   const faults = (globalThis as { __cloisterTestFaults?: FaultInjectionMap })
@@ -179,9 +178,9 @@ export class BeadStore extends DurableObject<Env> {
    * amended 2026-12-22). An id the store already holds is refused by the
    * table's key: a bead is written once.
    *
-   * A write that fails is answered, not thrown, as `TrustStore.applyAttestation`
-   * answers (cloister-175a3a): a throw across the RPC boundary reaches the
-   * test runner as an unhandled rejection, however its caller handles it.
+   * A write that fails is answered, not thrown (cloister-175a3a): a throw
+   * across the RPC boundary reaches the test runner as an unhandled
+   * rejection, however its caller handles it.
    */
   writeBead(bead: Bead, contentHash: Digest): WriteBeadResult {
     // TEST-ONLY fault-injection seam (cloister-3dd355). The check is

@@ -323,6 +323,61 @@ Tests: `test/storage/trust-store-alarm.test.ts`,
 `test/security/cross-do-recovery.test.ts`,
 `test/storage/trust-store-added-columns.test.ts`.
 
+## Amendment 2026-12-24 — an attestation links to its peer's last row in the step that writes it (cloister-ca2582)
+
+**Context.** A row of `peer_attestations` follows the one before it in its
+peer's chain: its `seq` is one more, and its `prev_self_ref` is that row's
+`content_hash` (interlace-spec 0.1.0 §4.2). Both depend on which row is last
+as the new one lands, and one peer may have many calls in flight. The
+amendment above has a retry read that row in the step that writes its own.
+This one has every write do so, and says what holds the rule.
+
+**Decision.**
+
+- The store computes a row's place. `appendAttestation` reads the peer's
+  last row and inserts the next one, in one synchronous step of the trust
+  store, and nothing else in the gateway inserts a row:
+  `TrustStore.applyAttestation` calls it, and so does the alarm, inside the
+  transaction that deletes the pending row. A caller names no previous row,
+  so an `AttestationWrite` is the whole write, for the call and for the
+  queue. `ApplyAttestationArgs`, which carried the link, is gone, and so is
+  the store's method that read a peer's last row for its caller.
+- The table holds the rule. Two triggers on `peer_attestations` refuse an
+  INSERT whose `seq` or `prev_self_ref` is not its peer's next, naming the
+  one that is not, and any UPDATE. A statement refused writes nothing. The
+  spec's vector asks this of an implementation (`wrong_prev_self_ref`:
+  refuse the INSERT and surface the mismatch), and a table refuses it
+  whatever statement writes the row. A table made before this amendment
+  gains both triggers when the store starts. Its rows stay as they are, and
+  the next row follows them.
+- A write that fails throws the store's reason, writes no row, and leaves
+  the store serving. The step awaits nothing, so no other call runs within
+  it and it holds no `blockConcurrencyWhile`, whose callback resets the
+  object when it throws.
+- The orchestrator enqueues the write that failed through a stub it gets
+  after the failure. A stub whose object was reset under a call fails every
+  later call on it, and a new one reaches the object as it starts again.
+  When the enqueue fails too, the call is refused (-32603), and the message
+  names the bead whose row is written and the digest no attestation names.
+
+**Consequences.**
+
+- Writes a peer has in flight together land one after another, in the order
+  the store takes them, each linked to the one before.
+- An insert reads its peer's last row by the primary key, once to compute
+  the next and twice for the table's rule.
+- Nothing deletes a row, and the table has no rule for a DELETE. The rule
+  reads a peer's last row alone, so a retention rule that drops a peer's
+  oldest rows keeps it, and has to say what a disclosure page then says of
+  where the chain starts.
+
+Tests: `test/storage/peer-attestations.test.ts`,
+`test/storage/peer-attestation-parity.test.ts`,
+`test/storage/trust-store-added-columns.test.ts`,
+`test/trust-store.test.ts`,
+`test/routes/bead-create-orchestrator.test.ts`,
+`test/security/cross-do-recovery.test.ts`.
+
 ## See also
 
 - [ADR-0003](0003-content-addressed-bead-store.md) — content-addressed

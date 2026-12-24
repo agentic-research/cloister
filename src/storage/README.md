@@ -33,8 +33,8 @@ addressed handoff.
 | File | Table / Cache | Responsibility |
 |------|---------------|----------------|
 | `peer_lease_counters.ts` | `peer_lease_counters` | One row per peer; hash-chained counter advanced on every authenticated request. Restores §13.2 "silence is evidence" for read-only-only peers. |
-| `peer-attestations.ts` | `peer_attestations` | Per-(peer, seq) bilateral chain entry written on state-boundary mutations. Cross-DO references the BeadStore row by content hash. |
-| `pending-attestations.ts` | `pending_attestations` | The attestation writes that failed, each held whole but for its link to the chain's head. The store's alarm lands each at its retry, in one transaction (ADR-0012, amended 2026-12-24). Backoff 30s → 10m; a row whose retries are spent stays, `attempts >= MAX_RETRY_ATTEMPTS`. |
+| `peer-attestations.ts` | `peer_attestations` | Per-(peer, seq) bilateral chain entry written on state-boundary mutations. Cross-DO references the BeadStore row by content hash. A row is linked to its peer's last one in the step that writes it, and the table refuses one that is not, and any change to one (ADR-0012, amended 2026-12-24). |
+| `pending-attestations.ts` | `pending_attestations` | The attestation writes that failed, each held whole. The store's alarm lands each at its retry, in one transaction (ADR-0012, amended 2026-12-24). Backoff 30s → 10m; a row whose retries are spent stays, `attempts >= MAX_RETRY_ATTEMPTS`. |
 | `seen-nonces.ts` | `seen_nonces` | Anti-replay ledger keyed on `(cert_fp, nonce)`. `INSERT … ON CONFLICT DO NOTHING RETURNING` for race-free fresh-vs-duplicate detection. |
 | `ca-bundle-cache.ts` | per-instance cache | Periodic fetch + Ed25519-verify of notme's `CABundle` for cert epoch / pubkey verification. Fail-closed beyond TTL. |
 | `accepted-ca-bundles.ts` | `accepted_ca_bundles` | The newest `CABundle` accepted from each root, named by its key's SPKI digest. The cache serves none older (ADR-0007, amended 2026-12-23). |

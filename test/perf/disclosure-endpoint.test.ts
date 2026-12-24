@@ -94,17 +94,14 @@ describe("Disclosure endpoint bench (cloister-e4daae surface 3)", () => {
     await clearTrustTables();
     const trust = getTrustStore();
     for (let i = 0; i < SCAN_ROWS; i++) {
-      const contentHash = i.toString(16).padStart(64, "0");
-      const prevRef = i === 0 ? null : (i - 1).toString(16).padStart(64, "0");
       await trust.applyAttestation({
         peerFingerprint: PEER_FP,
-        contentHash,
+        contentHash:     i.toString(16).padStart(64, "0"),
         contentType:     "bead/v1",
         scope:           `tool:bead_create:/r/bench/${i % 8}`,
         cert:            new Uint8Array([0xCA, 0xFE, i & 0xFF, (i >> 8) & 0xFF]),
         sig:             new Uint8Array([0xBA, 0xBE, i & 0xFF, (i >> 8) & 0xFF]),
         requestHash:     null,
-        prevSelfRef:     prevRef,
         prevPeerRef:     null,
         nowMs:           1_700_000_000_000 + i,
       });
