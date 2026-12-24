@@ -93,9 +93,6 @@ matchValue = "/t/bob"
 mode = "path-prefix"
 name = "bob"
 
-[gateway.actor]
-algorithm = "ed25519"
-
 [gateway.metadata]
 name = "cloister-multi-tenant-smoke"
 version = "0.1.0"

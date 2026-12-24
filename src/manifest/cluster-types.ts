@@ -1104,11 +1104,11 @@ export interface GatewayMetadata {
  * `.well-known/interlace/` doc.
  */
 export interface Actor {
-  /** SHA-256 fingerprint of the master pubkey, "sha256:<hex>". */
+  /** "sha256:" and the 64 lowercase hex digits of the SHA-256 of the master public key. */
   fingerprint:     string;
-  /** "ed25519" or "ml-dsa-44". */
+  /** The master key's algorithm: ed25519 unless declared, the one the gateway admits. */
   algorithm:       string;
-  /** Env-var binding holding the master pubkey (e.g. "INTERLACE_MASTER_PUBKEY"). */
+  /** The binding that holds the master public key (e.g. "INTERLACE_MASTER_PUBKEY"). */
   pubkeyBinding:   string;
   /** Off-platform attestation chain location, or empty for in-DO storage. */
   attestationRepo: string;

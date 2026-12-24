@@ -1234,7 +1234,8 @@
           "type": "string"
         },
         "algorithm": {
-          "type": "string"
+          "type": "string",
+          "default": "ed25519"
         },
         "pubkeyBinding": {
           "type": "string"

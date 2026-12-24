@@ -791,7 +791,7 @@ export interface GatewayMetadata {
 export const ActorSchema: z.ZodType<Actor> = z.lazy(() =>
   z.object({
     fingerprint: z.string().default(""),
-    algorithm: z.string().default(""),
+    algorithm: z.string().default("ed25519"),
     pubkeyBinding: z.string().default(""),
     attestationRepo: z.string().default(""),
     tunnelEndpoint: z.string().default(""),

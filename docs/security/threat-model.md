@@ -1,6 +1,6 @@
 ---
 title: "Threat model — Interlace lease + attestation surface"
-status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22, twenty times 2026-12-23 and seven times 2026-12-24 — see callouts below)
+status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22, twenty times 2026-12-23 and eight times 2026-12-24 — see callouts below)
 scope: cloister-bd7770 (lease middleware, shipped), cloister-9d49eb (cert chain verifier, shipped), cloister-bd5241 (TS wrapper, shipped), cloister-bdcbe7 (peer_attestations, shipped), cloister-bdef0c (disclosure endpoint, shipped), cloister-c80953 (confinement/v1 §7 identity-digest verify — the runner recomputes the enforced manifest's BLAKE3 digest and fail-closes against the cert-committed value before Sandbox::apply; shipped)
 related_adrs:
   - 0007-interlace-substrate.md
@@ -14,6 +14,25 @@ audit_log: _agent_log/theoretical-foundations-analyst_2026-05-09_agent_log.md (g
 > from outside in. The honest disposition of each invariant — covered, gap,
 > or known-weak — is recorded in §11 *Test contract*. Do not skip §11; that
 > is where the tests-vs-claims accounting lives.
+
+## Status update 2026-12-24 — the gateway publishes its actor's key as the key its fingerprint names
+
+An actor is its master public key, and its fingerprint is that key's SHA-256,
+which a receipt names and a verifier pins. The gateway reads both in one
+place, for its discovery index and its identity bridge alike: the fingerprint
+the declaration gives, or `INTERLACE_ACTOR_FP` where it gives none, and the 32
+bytes the declared binding writes, whose SHA-256 is that fingerprint. Each
+page writes those bytes in its own form. Settings that name no one actor
+publish nothing: each page answers 503, and the log names the setting and
+holds no key's text. A declaration whose fingerprint or algorithm the gateway
+cannot publish is refused when it is rendered and when the gateway starts. A
+JWKS that asks the delegated signer for its key serves it only when it is an
+Ed25519 key (ADR-0007, amended 2026-12-24). §2 names the settings. In §11 a
+row is added to group L:
+
+| Row | Change | Test |
+|---|---|---|
+| L.30 | **Added**: the key the gateway publishes for its actor is the one its fingerprint names, and settings that name no one actor publish nothing | `test/routes/published-actor.test.ts`, `test/routes/well-known.test.ts`, `test/routes/well-known-identity.test.ts`, `test/manifest/declaration.test.ts` |
 
 ## Status update 2026-12-24 — a CA bundle's active key is the root the gateway pins
 
@@ -529,9 +548,9 @@ the trust-state machinery that enforces §13.2 of the Interlace spec
 |---|---|---|
 | Master Ed25519 keypair | Mints any ephemeral cert with any scope | `notme` `SigningAuthority` DO; private half "born and dies in CF" |
 | A dev run's master (ADR-0042, amended 2026-12-23) | Mints that run's certificates, which only that run's gateway, in dev mode, trusts | The run's process, made by Web Crypto with a private half it cannot export, and gone when the run ends; its public half is the run's `DEV_CA_MASTER` (§19) |
-| `INTERLACE_ROOT_PUBKEY` env binding | The authority's master public key, the one root whose CA bundle the lease gate takes (§5, §11 row C.14). `INTERLACE_MASTER_PUBKEY` is the actor's public key, which the identity routes publish and no check reads | `wrangler secret put`, or an env row of the gateway's host in `cluster.toml` |
+| `INTERLACE_ROOT_PUBKEY` env binding | The authority's master public key, the one root whose CA bundle the lease gate takes (§5, §11 row C.14). `INTERLACE_MASTER_PUBKEY` is the actor's public key, which the identity routes publish as the key the actor's fingerprint names (§11 row L.30) and no check of a lease reads | `wrangler secret put`, or an env row of the gateway's host in `cluster.toml` |
 | Notme CA bundle | Identifies the live `(epoch, keyId)` pair plus rotation prevKey | `env.NOTME` service binding (intra-platform, unforgeable) |
-| Cloister actor fingerprint in `gateway/gateway.json` (declared in `cluster.toml`'s `[gateway.actor]`) | What we publish in `.well-known/interlace/index.json`, or `INTERLACE_ACTOR_FP` where the declaration names none (`resolveActorFingerprint`); a run's gateway publishes its run's authority instead (§19) | The build-pinned declaration |
+| Cloister actor fingerprint in `gateway/gateway.json` (declared in `cluster.toml`'s `[gateway.actor]`) | What we publish in `.well-known/interlace/index.json`, or `INTERLACE_ACTOR_FP` where the declaration names none (`resolveActorFingerprint`), beside the key it names (§11 row L.30); a run's gateway publishes its run's authority instead (§19) | The build-pinned declaration |
 | **leyline-sign-helper binary** (ADR-0019, post-cloister-99165e) | Signs payloads using OS-keystore-resident keys and returns no key bytes from `POST /sign`; returns from `GET /resolve` the bytes of a key its allow-list names, which is how the vault reads its key (row 15.1) | Host filesystem at operator-owned path; run in the foreground by `task helper:start`, since no supervisor unit ships (ADR-0019 asks for one); loopback-bound at `127.0.0.1:8786` |
 
 A compromise of the master key, a compromise of the notme worker, or a
@@ -1108,6 +1127,7 @@ under the current bead (cloister-bd32b1) or a derivative bead.
 | L.27 | A declaration whose policy the lease check cannot apply is refused where every declaration is checked: a `minAlgorithm` other than `"ed25519"`, and `requireInterlock = true`; `cloister cluster generate` writes none | "refuses a policy the lease check cannot apply" (`test/manifest/declaration.test.ts`) + "a policy the lease check cannot apply is refused, and nothing is written" (`cli/test/cluster/emit-gateway.test.mjs`) |
 | L.28 | A receipt commits to the length its answer is sent with: the gateway writes `content-length` as the count of the bytes it signs, over any a route wrote, and none on a 204 (RFC 9110 §8.6), so a peer that asks for the identity coding verifies it over the status, headers and body it receives, and an answer coded after the gateway signs is refused (RECEIPTS.md §2.1, §2.2.1, amended 2026-12-23) | "the length the answer is sent with" (`test/routes/receipt-emitter.test.ts`) + "a receipt the gateway makes verifies over the answer a peer of a run's wrangler dev receives, when the peer asks for the identity coding" (`cli/test/harness/receipt-wire.test.mjs`) |
 | L.29 | A receipt the gateway signs with `RECEIPT_SIGNING_KEY` names an epoch at which that key is recorded in TrustStore's `actor_ca_bundle` table, which the discovery index and `GET /interlace/ca-bundle[/<epoch>]` serve (RECEIPTS.md §2.2.1 steps 7-8, §2.3). The gateway records the key before it signs, and an epoch is recorded once, with one key: the writer refuses another key at a recorded epoch, an epoch whose row carries a compromise notice, and an epoch older than the newest recorded, leaving the table as it was, and a key refused, or one the trust store does not record, signs nothing. A new epoch is active from when it is recorded and retires the one before it (ADR-0007, amended 2026-12-24) | "recordEpochKey" and "TrustStore.recordReceiptKey" (`test/storage/actor-ca-bundle.test.ts`) + "records the key it signs with at the receipt's epoch before it signs, so the CA bundle serves the key a verifier finds by that epoch (RECEIPTS.md §2.2.1 step 8)", "signs nothing with a key at an epoch recorded with another key: the answer goes whole and unsigned, the refusal logged by the binding's name" and "signs nothing when its key cannot be recorded: the answer goes whole and unsigned, the failure logged under the route's name" (`test/routes/receipt-emitter.test.ts`) + `test/routes/ca-bundle.test.ts` + "indexes the epochs the gateway records its receipt keys at: the newest as current_epoch, the one before retired (RECEIPTS.md §2.2.1 step 7, §2.3)" (`test/routes/well-known.test.ts`) |
+| L.30 | The discovery index and the identity bridge publish one actor: its fingerprint, and the Ed25519 key whose SHA-256 that is, read from the declared binding as 32 bytes and written in each page's own form. Settings that name no one actor publish nothing: a fingerprint that is not `sha256:` and 64 lowercase hex digits, a text that is no Ed25519 key, or a key the fingerprint does not name gets a 503 on every page, logged by the setting's name with no key's text, and the token endpoint asks no gate and signs nothing. A declaration that gives such a fingerprint, or an algorithm other than `"ed25519"`, is refused where every declaration is checked. The JWKS serves the key of a signer bound as `NOTME_JWT` only when it is an Ed25519 key (ADR-0007, amended 2026-12-24) | "declaredActor" (`test/routes/published-actor.test.ts`) + "WellKnownInterlaceRoute.handle with settings that name no actor" (`test/routes/well-known.test.ts`) + "WellKnownIdentityBridgeRoute — settings that name no actor" and "JWKS publishes the key that SIGNS, not a copy of it" (`test/routes/well-known-identity.test.ts`) + "refuses an actor the gateway cannot publish" (`test/manifest/declaration.test.ts`) + "an actor the gateway cannot publish is refused, and nothing is written" (`cli/test/cluster/emit-gateway.test.mjs`) |
 
 ### C. Cert-chain tests (21 native Rust + 19 TS wasm-wrapper)
 

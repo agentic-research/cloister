@@ -58,7 +58,8 @@ import { WITHHELD } from "./withheld-fields.mjs";
 import { connectionProblem } from "./input-connection.mjs";
 import { undeclared } from "./toml-schema.mjs";
 import { capnpShape, isTable } from "./toml-shape.mjs";
-import { imageRefProblem } from "../oci-artifact.mjs";
+import { imageRefProblem, isSha256Digest } from "../oci-artifact.mjs";
+import { isActorFingerprint } from "../../../src/routes/actor-fingerprint.ts";
 
 // ── Public API ────────────────────────────────────────────────────────────
 
@@ -415,17 +416,8 @@ function findAllIndices(arr, target) {
 // one rung up: the sweep made emptiness safe, and this makes non-emptiness
 // *mean something*.
 //
-// Rule: empty (opt-out) OR exactly "sha256:" + 64 lowercase hex. Char scan, no
-// regex, per the operator's standing rule.
-const FP_PREFIX = "sha256:";
-const HEX_DIGITS = "0123456789abcdef";
-
-/** True if `s` is exactly 64 lowercase hex digits. Pure; exported for tests. */
-export function isSha256Hex(s) {
-  if (s.length !== 64) return false;
-  for (const ch of s) if (!HEX_DIGITS.includes(ch)) return false;
-  return true;
-}
+// Rule: empty (opt-out) OR a fingerprint as the gateway reads one
+// (`isActorFingerprint`).
 
 /**
  * Refuse a `[[gateway.skills]]` row no run can satisfy (4c-2a). A run lists
@@ -444,7 +436,7 @@ export function assertSkillRow({ name, digest }) {
         `one entry of the harness's skills directory, read by its name (ADR-0061)`,
     );
   }
-  if (digest !== "" && !(digest.startsWith(FP_PREFIX) && isSha256Hex(digest.slice(FP_PREFIX.length)))) {
+  if (digest !== "" && !isSha256Digest(digest)) {
     throw new Error(
       `[[gateway.skills]] "${name}" digest ${JSON.stringify(digest)} is no digest a run ` +
         `computes, so no skill matches it: pin it with \`cloister skills pin\`, which writes ` +
@@ -458,8 +450,7 @@ export function assertSkillRow({ name, digest }) {
  * well-formed `sha256:<64 hex>`; throw otherwise. Exported for tests.
  */
 export function assertActorFingerprint(fp) {
-  if (fp === "") return fp;
-  if (fp.startsWith(FP_PREFIX) && isSha256Hex(fp.slice(FP_PREFIX.length))) return fp;
+  if (fp === "" || isActorFingerprint(fp)) return fp;
   throw new Error(
     `toml-to-cluster: [gateway.actor] fingerprint is malformed: ${JSON.stringify(fp)}\n` +
     `  It must be "" (opt out of Interlace discovery) or "sha256:" + 64 lowercase hex.\n` +

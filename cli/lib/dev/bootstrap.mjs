@@ -36,7 +36,7 @@ import { resolve } from "node:path";
 
 import { boundText } from "../../../src/core-env.ts";
 import {
-  ActorFingerprintError,
+  ActorConfigError,
   fingerprintFromPubkey,
   resolveActorFingerprint,
 } from "../../../src/routes/actor-fingerprint.ts";
@@ -132,8 +132,7 @@ export async function planEnvLocal(values, { env, random, fetchPubkey }) {
     notes.push(`${KEY_SOURCE_VAR} names a source of your own, which bootstrap adds no key for`);
   }
   // The fingerprint, as the runtime reads it (`resolveActorFingerprint`),
-  // which refuses a malformed one whatever the key. Its refusal quotes the
-  // value, so bootstrap says its own.
+  // which refuses a malformed one whatever the key.
   const fp = values.get(ACTOR_FP_VAR);
   /** @type {string | null | undefined} */
   let readFp;
@@ -141,10 +140,9 @@ export async function planEnvLocal(values, { env, random, fetchPubkey }) {
   try {
     readFp = fp === undefined ? undefined : resolveActorFingerprint("", { [ACTOR_FP_VAR]: fp });
   } catch (error) {
-    if (!(error instanceof ActorFingerprintError)) throw error;
+    if (!(error instanceof ActorConfigError)) throw error;
     problems.push(
-      `${ACTOR_FP_VAR} is not a fingerprint the runtime reads, which refuses it whatever the key: ` +
-      `write the fingerprint of ${PUBKEY_VAR} there, or remove the line for bootstrap to add it.`,
+      `${error.message}: write the fingerprint of ${PUBKEY_VAR} there, or remove the line for bootstrap to add it.`,
     );
     fpRead = false;
   }

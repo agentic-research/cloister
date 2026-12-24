@@ -15,6 +15,7 @@ import {
   MAX_TOKEN_REQUEST_BYTES,
   WellKnownIdentityBridgeRoute,
 } from "../../src/routes/well-known-identity.ts";
+import { fingerprintFromPubkey } from "../../src/routes/actor-fingerprint.ts";
 import { IDENTITY_BRIDGE_PATHS } from "../../src/manifest/route-claims.ts";
 import type { Env } from "../../src/types.ts";
 import type { Gateway } from "../../src/manifest/types.ts";
@@ -37,14 +38,17 @@ import {
   NOT_AFTER,
   NOT_BEFORE,
 } from "../wire/fixtures/cert-chain.ts";
+import {
+  ACTOR_FINGERPRINT, ACTOR_KEY_B64, ACTOR_KEY_B64URL, ACTOR_KEY_HEX, MISCONFIGURED_ACTORS, OTHER_KEY_B64, OTHER_KEY_B64URL,
+} from "../helpers/actor.ts";
 import { receiptKey, servedReceiptKey, verifiedReceipt, type ReceiptKey } from "../helpers/receipt-key.ts";
+import { inRun } from "../helpers/run-authority.ts";
 
 // ── Fixtures ──────────────────────────────────────────────────────────────
 
-// Real Ed25519 keypair generated inside `beforeAll` per test that needs
-// it — we use Web Crypto end-to-end so the JWKS publishes the exact
-// bytes a verifier would consume.
-const FINGERPRINT  = "sha256:c9922f-test-fingerprint";
+// The declared actor is the helper's, whose key signs nothing here. A test
+// that verifies a signature generates a keypair of its own: Web Crypto end
+// to end, so the JWKS publishes the exact bytes a verifier would consume.
 const HOST         = "cloister.test";
 const BASE_URL     = `https://${HOST}`;
 
@@ -52,7 +56,7 @@ function makeManifest(overrides: Partial<Gateway> = {}): Gateway {
   return {
     metadata: { name: "cloister-test", version: "0.0.0" },
     actor: {
-      fingerprint:     FINGERPRINT,
+      fingerprint:     ACTOR_FINGERPRINT,
       algorithm:       "ed25519",
       pubkeyBinding:   "INTERLACE_MASTER_PUBKEY",
       attestationRepo: "",
@@ -68,16 +72,17 @@ function makeManifest(overrides: Partial<Gateway> = {}): Gateway {
   };
 }
 
-// 32-byte raw Ed25519 public key, base64-standard. The shape that
-// notme's CABundle.keys uses (per cloister-c614ae).
-const RAW_PUBKEY_B64_32 = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
+/** The manifest of a gateway whose actor is `publicKey`, fingerprint and all. */
+async function manifestOf(publicKey: Uint8Array): Promise<Gateway> {
+  return makeManifest({ actor: { ...makeManifest().actor, fingerprint: await fingerprintFromPubkey(publicKey) } });
+}
 
 function envWith(
   extras: Record<string, string | null> = {},
   jwtSigner?: Env["NOTME_JWT"],
 ): Env {
   return Object.assign({}, env, {
-    INTERLACE_MASTER_PUBKEY: RAW_PUBKEY_B64_32,
+    INTERLACE_MASTER_PUBKEY: ACTOR_KEY_B64,
     ...extras,
     // NOTME_JWT is UNBOUND unless a test asks for it. miniflare binds the name
     // globally from wrangler.toml (a fetch stub, so workerd starts), and an RPC
@@ -152,6 +157,54 @@ describe("WellKnownIdentityBridgeRoute — disable", () => {
   });
 });
 
+// ── Settings that name no actor (ADR-0007, amended 2026-12-24) ────────────
+
+describe("WellKnownIdentityBridgeRoute — settings that name no actor", () => {
+  const PATHS = Object.values(IDENTITY_BRIDGE_PATHS);
+
+  it.each(MISCONFIGURED_ACTORS)("answers every path 503 for %s, logged by the setting's name", async (_what, { declared, env: given, message, unsaid }) => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const asks: GateAsk[] = [];
+      const manifest = makeManifest({ actor: { ...makeManifest().actor, fingerprint: declared } });
+      // A signer is bound, as notme's is: its key is not published for an
+      // actor nobody can name, and it signs no token in that actor's `kid`.
+      let asked = 0;
+      const signer: Env["NOTME_JWT"] = {
+        async signJwt() { asked++; return { ok: true, signature: new Uint8Array(64), kid: "d" }; },
+        async issuerPublicKey() { asked++; return { ok: true, publicRawB64: OTHER_KEY_B64, kid: "d" }; },
+      };
+      const route = new WellKnownIdentityBridgeRoute(manifest, passingGate(asks));
+      for (const path of PATHS) {
+        const token = path === IDENTITY_BRIDGE_PATHS.oauthToken;
+        const request = token ? tokenRequest("grant_type=client_credentials&scope=tool%3Abead_create%3A%2A") : makeReq(path);
+        const res = await route.handle(request, envWith(given, signer));
+        expect(res.status, path).toBe(503);
+        expect(res.headers.get("cache-control"), path).toBe("no-store");
+        expect(await res.json(), path).toEqual(token
+          ? { error: "temporarily_unavailable", error_description: "token issuance unavailable" }
+          : { error: "actor_misconfigured" });
+      }
+      expect(asks).toEqual([]);
+      expect(asked).toBe(0);
+      const logged = error.mock.calls.map(([line]) => JSON.parse(String(line)) as unknown);
+      expect(logged).toEqual(PATHS.map(() => (
+        { target: "identity_bridge", op: "publish_actor", outcome: "actor_misconfigured", err: { type: "ActorConfigError", message } }
+      )));
+      for (const text of unsaid) expect(JSON.stringify(logged).includes(text), text).toBe(false);
+    } finally {
+      error.mockRestore();
+    }
+  });
+
+  it("publishes the declared actor in a run too, whose authority signs no token (ADR-0042, amended 2026-12-24)", async () => {
+    const res = await new WellKnownIdentityBridgeRoute(makeManifest()).handle(makeReq(IDENTITY_BRIDGE_PATHS.jwks), inRun(envWith()));
+    expect(res.status).toBe(200);
+    const { keys } = await res.json() as { keys: { x: string; kid: string }[] };
+    expect(keys.map(({ x, kid }) => ({ x, kid }))).toEqual([{ x: ACTOR_KEY_B64URL, kid: ACTOR_FINGERPRINT }]);
+  });
+});
+
 // ── /.well-known/openid-configuration ─────────────────────────────────────
 
 describe("WellKnownIdentityBridgeRoute — OIDC discovery", () => {
@@ -191,20 +244,11 @@ describe("WellKnownIdentityBridgeRoute — JWKS", () => {
     const route = new WellKnownIdentityBridgeRoute(makeManifest());
     const res = await route.handle(makeReq(IDENTITY_BRIDGE_PATHS.jwks), envWith());
     expect(res.status).toBe(200);
-    const body = await res.json() as { keys: Array<Record<string, string>> };
-    expect(Array.isArray(body.keys)).toBe(true);
-    expect(body.keys.length).toBe(1);
-    const jwk = body.keys[0]!;
     // RFC 8037 §2 — Ed25519 JWK MUST carry kty=OKP, crv=Ed25519, and
     // base64url-no-pad encoded `x`.
-    expect(jwk.kty).toBe("OKP");
-    expect(jwk.crv).toBe("Ed25519");
-    expect(jwk.alg).toBe("EdDSA");
-    expect(jwk.use).toBe("sig");
-    expect(jwk.kid).toBe(FINGERPRINT);
-    // No base64-standard chars allowed in base64url.
-    expect(jwk.x).not.toMatch(/[+/=]/);
-    expect(jwk.x.length).toBeGreaterThan(0);
+    expect(await res.json()).toEqual({
+      keys: [{ kty: "OKP", crv: "Ed25519", x: ACTOR_KEY_B64URL, kid: ACTOR_FINGERPRINT, alg: "EdDSA", use: "sig" }],
+    });
   });
 
   it("an off-the-shelf JOSE consumer can use the JWK to verify a signature", async () => {
@@ -219,7 +263,7 @@ describe("WellKnownIdentityBridgeRoute — JWKS", () => {
     const rawPub = new Uint8Array((await crypto.subtle.exportKey("raw", kp.publicKey)) as ArrayBuffer);
     const pubB64Std = b64Encode(rawPub);
 
-    const route = new WellKnownIdentityBridgeRoute(makeManifest());
+    const route = new WellKnownIdentityBridgeRoute(await manifestOf(rawPub));
     const res = await route.handle(
       makeReq(IDENTITY_BRIDGE_PATHS.jwks),
       envWith({ INTERLACE_MASTER_PUBKEY: pubB64Std }),
@@ -321,12 +365,23 @@ describe("WellKnownIdentityBridgeRoute — Nostr NIP-05", () => {
       envWith(),
     );
     expect(res.status).toBe(200);
-    const body = await res.json() as { names: Record<string, string>; relays: Record<string, unknown> };
-    const hex = body.names.cluster;
-    expect(typeof hex).toBe("string");
-    expect(hex).toMatch(/^[0-9a-f]+$/);  // lowercase hex
-    expect(hex.length).toBe(64);          // 32 bytes
-    expect(body.relays).toEqual({});
+    expect(await res.json()).toEqual({ names: { cluster: ACTOR_KEY_HEX }, relays: {} });
+  });
+
+  it("writes the same hex whatever form the binding holds the key in", async () => {
+    const route = new WellKnownIdentityBridgeRoute(makeManifest());
+    for (const written of [ACTOR_KEY_B64URL, `${ACTOR_KEY_B64}\n`]) {
+      const res = await route.handle(makeReq(IDENTITY_BRIDGE_PATHS.nostr), envWith({ INTERLACE_MASTER_PUBKEY: written }));
+      expect(res.status, JSON.stringify(written)).toBe(200);
+      expect((await res.json() as { names: Record<string, string> }).names).toEqual({ cluster: ACTOR_KEY_HEX });
+    }
+  });
+
+  it("503s while no key is bound", async () => {
+    const route = new WellKnownIdentityBridgeRoute(makeManifest());
+    const res = await route.handle(makeReq(IDENTITY_BRIDGE_PATHS.nostr), envWith({ INTERLACE_MASTER_PUBKEY: "" }));
+    expect(res.status).toBe(503);
+    expect(await res.text()).toBe("nostr: master pubkey binding unset");
   });
 
   it("emits wildcard CORS so JS clients can fetch it (NIP-05 requirement)", async () => {
@@ -360,7 +415,7 @@ describe("WellKnownIdentityBridgeRoute — Nostr NIP-05", () => {
 
 // ── /oauth/token ──────────────────────────────────────────────────────────
 
-// The caller a passing gate verified. Distinct from FINGERPRINT (the
+// The caller a passing gate verified. Distinct from ACTOR_FINGERPRINT (the
 // cluster's), so a token in the cluster's name cannot pass for one in the
 // caller's (ADR-0086).
 const CALLER_FP = "sha256:caller-lease-fingerprint";
@@ -405,8 +460,8 @@ describe("WellKnownIdentityBridgeRoute — /oauth/token", () => {
   it("end-to-end: POST client_credentials → JWT → JWKS-verifiable signature", async () => {
     // Build a real keypair so the JWKS publishes a key whose private
     // half exists for the test. The stand-in for NOTME_JWT below signs
-    // with that private key, as notme's signer does, without the real
-    // notme worker.
+    // with that private key and serves its public half, as notme's signer
+    // does, without the real notme worker. The actor's own key is another.
     const kp = await crypto.subtle.generateKey(
       { name: "Ed25519" },
       true,
@@ -441,10 +496,7 @@ describe("WellKnownIdentityBridgeRoute — /oauth/token", () => {
     const asks: GateAsk[] = [];
     const route = new WellKnownIdentityBridgeRoute(makeManifest(), passingGate(asks));
     const form = "grant_type=client_credentials&scope=tool%3Abead_create%3A%2A&audience=https%3A%2F%2Frp.example";
-    const tokenRes = await route.handle(
-      tokenRequest(form),
-      envWith({ INTERLACE_MASTER_PUBKEY: pubB64Std }, jwtSigner),
-    );
+    const tokenRes = await route.handle(tokenRequest(form), envWith({}, jwtSigner));
     expect(tokenRes.status).toBe(200);
     // The gate checked the caller's lease for exactly the scope the token
     // carries, over the exact bytes sent, and an off gate would have denied.
@@ -464,16 +516,13 @@ describe("WellKnownIdentityBridgeRoute — /oauth/token", () => {
     expect(token.scope).toBe("tool:bead_create:*");
 
     // Decompose JWS compact form and verify the signature with the
-    // JWK published at /.well-known/jwks.json (which is the same
-    // pubkey we generated above — the round-trip is the assertion).
+    // JWK published at /.well-known/jwks.json, which the route asks the
+    // signer for (the round-trip is the assertion).
     const parts = token.access_token.split(".");
     expect(parts.length).toBe(3);
     const [hB64, pB64, sB64] = parts as [string, string, string];
 
-    const jwksRes = await route.handle(
-      makeReq(IDENTITY_BRIDGE_PATHS.jwks),
-      envWith({ INTERLACE_MASTER_PUBKEY: pubB64Std }),
-    );
+    const jwksRes = await route.handle(makeReq(IDENTITY_BRIDGE_PATHS.jwks), envWith({}, jwtSigner));
     const { keys } = await jwksRes.json() as { keys: Array<JsonWebKey> };
     const verifier = await crypto.subtle.importKey(
       "jwk",
@@ -493,7 +542,7 @@ describe("WellKnownIdentityBridgeRoute — /oauth/token", () => {
     expect(payload.aud).toBe("https://rp.example");
     // The token is the caller's, never the cluster's (ADR-0086).
     expect(payload.sub).toBe(CALLER_FP);
-    expect(payload.sub).not.toBe(FINGERPRINT);
+    expect(payload.sub).not.toBe(ACTOR_FINGERPRINT);
     expect(payload.scope).toBe("tool:bead_create:*");
     expect(typeof payload.iat).toBe("number");
     expect(typeof payload.exp).toBe("number");
@@ -503,7 +552,7 @@ describe("WellKnownIdentityBridgeRoute — /oauth/token", () => {
     const header = JSON.parse(new TextDecoder().decode(b64UrlDecode(hB64))) as Record<string, unknown>;
     expect(header.alg).toBe("EdDSA");
     expect(header.typ).toBe("JWT");
-    expect(header.kid).toBe(FINGERPRINT);
+    expect(header.kid).toBe(ACTOR_FINGERPRINT);
   });
 
   // The token lives no longer than the gateway's declared maximum, and ends
@@ -868,13 +917,6 @@ function b64Encode(bytes: Uint8Array): string {
   return btoa(bin);
 }
 
-function b64UrlEncode(bytes: Uint8Array): string {
-  return b64Encode(bytes)
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
-}
-
 function b64UrlDecode(s: string): Uint8Array {
   const padded = s.replace(/-/g, "+").replace(/_/g, "/")
     + "===".slice((s.length + 3) % 4);
@@ -885,65 +927,73 @@ function b64UrlDecode(s: string): Uint8Array {
 }
 
 describe("JWKS publishes the key that SIGNS, not a copy of it", () => {
-  // The property the delegated path exists for. Before it, `pubkeyBinding`
-  // held a hand-copied value and nothing checked it against the signer — so
-  // "operator forgot to update it after notme moved to a delegated key" and
-  // "everything is fine" looked identical until a verifier rejected a token.
-  const MASTER = b64Encode(new Uint8Array(32).fill(0x11));
-  const DELEGATED = b64Encode(new Uint8Array(32).fill(0x22));
+  // The property the delegated path exists for. A signer that holds a key of
+  // its own is asked for it, and no setting holds a copy: the actor's binding
+  // holds the actor's master key, which signs no token.
+  const signerServing = (publicRawB64: string): Env["NOTME_JWT"] => ({
+    async signJwt() {
+      return { ok: true as const, signature: new Uint8Array(64), kid: "d" };
+    },
+    async issuerPublicKey() {
+      return { ok: true as const, publicRawB64, kid: "d" };
+    },
+  });
+  const jwks = (jwtSigner: Env["NOTME_JWT"], extras: Record<string, string | null> = {}) =>
+    new WellKnownIdentityBridgeRoute(makeManifest()).handle(makeReq(IDENTITY_BRIDGE_PATHS.jwks), envWith(extras, jwtSigner));
 
-  function signerServing(publicRawB64: string): Env["NOTME_JWT"] {
-    return {
-      async signJwt() {
-        return { ok: true as const, signature: new Uint8Array(64), kid: "d" };
-      },
-      async issuerPublicKey() {
-        return { ok: true as const, publicRawB64, kid: "d" };
-      },
-    };
-  }
-
-  it("serves the signer's key even when pubkeyBinding names a different one", async () => {
-    const res = await new WellKnownIdentityBridgeRoute(makeManifest()).handle(
-      makeReq(IDENTITY_BRIDGE_PATHS.jwks),
-      // The env still names the MASTER, exactly as a tree mid-migration would.
-      envWith({ INTERLACE_MASTER_PUBKEY: MASTER }, signerServing(DELEGATED)),
-    );
-    expect(res.status).toBe(200);
-    const { keys } = await res.json() as { keys: { x: string }[] };
-    expect(keys[0]!.x).toBe(b64UrlEncode(new Uint8Array(32).fill(0x22)));
-    expect(keys[0]!.x).not.toBe(b64UrlEncode(new Uint8Array(32).fill(0x11)));
+  it("serves the signer's key, under the actor's fingerprint, beside the actor's own key or none", async () => {
+    for (const bound of [ACTOR_KEY_B64, ""]) {
+      const res = await jwks(signerServing(OTHER_KEY_B64), { INTERLACE_MASTER_PUBKEY: bound });
+      expect(res.status).toBe(200);
+      const { keys } = await res.json() as { keys: { x: string; kid: string }[] };
+      expect(keys.map(({ x, kid }) => ({ x, kid }))).toEqual([{ x: OTHER_KEY_B64URL, kid: ACTOR_FINGERPRINT }]);
+    }
   });
 
   it("503s rather than publishing the master when the signer refuses", async () => {
-    // Falling back to pubkeyBinding here would publish the MASTER while notme
-    // signs delegated — the exact mismatch this path removes, wearing a 200.
-    const refusing: Env["NOTME_JWT"] = {
+    // Falling back to the actor's key here would publish the MASTER while
+    // notme signs delegated, wearing a 200.
+    const res = await jwks({
       async signJwt() { return { ok: false as const, code: "ISSUER_NOT_DELEGATED", message: "no" }; },
       async issuerPublicKey() { return { ok: false as const, code: "ISSUER_NOT_DELEGATED", message: "no" }; },
-    };
-    const res = await new WellKnownIdentityBridgeRoute(makeManifest()).handle(
-      makeReq(IDENTITY_BRIDGE_PATHS.jwks), envWith({ INTERLACE_MASTER_PUBKEY: MASTER }, refusing));
+    });
     expect(res.status).toBe(503);
-    expect(await res.text()).not.toContain(MASTER);
+    expect(await res.text()).toBe("jwks: issuer not delegated");
   });
 
   it("503s rather than publishing the master when the signer throws", async () => {
-    const broken: Env["NOTME_JWT"] = {
+    const res = await jwks({
       async signJwt(): Promise<never> { throw new Error("down"); },
       async issuerPublicKey(): Promise<never> { throw new Error("down"); },
-    };
-    const res = await new WellKnownIdentityBridgeRoute(makeManifest()).handle(
-      makeReq(IDENTITY_BRIDGE_PATHS.jwks), envWith({ INTERLACE_MASTER_PUBKEY: MASTER }, broken));
+    });
     expect(res.status).toBe(503);
+    expect(await res.text()).toBe("jwks: signer unreachable");
   });
 
-  it("falls back to pubkeyBinding only when NO signer is bound", async () => {
+  it.each([
+    ["not base64", "not a key!", "the signer's key is not base64 (RFC 4648 §4 or §5)"],
+    ["of another length", "bm90LWEta2V5", "the signer's key is 9 bytes, and an Ed25519 public key is 32"],
+  ])("503s when the signer serves a key that is %s, logged with none of its text", async (_what, served, message) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const res = await jwks(signerServing(served));
+      expect(res.status).toBe(503);
+      expect(await res.text()).toBe("jwks: signer key malformed");
+      const logged = warn.mock.calls.map(([line]) => JSON.parse(String(line)) as unknown);
+      expect(logged).toEqual([
+        { target: "jwks", op: "issuer_public_key", outcome: "signer_key_malformed", err: { type: "RangeError", message } },
+      ]);
+      expect(JSON.stringify(logged).includes(served)).toBe(false);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("publishes the actor's own key only when NO signer is bound", async () => {
     // The pre-delegation deployment shape, still supported.
-    const res = await new WellKnownIdentityBridgeRoute(makeManifest()).handle(
-      makeReq(IDENTITY_BRIDGE_PATHS.jwks), envWith({ INTERLACE_MASTER_PUBKEY: MASTER }));
+    const res = await jwks(undefined);
     expect(res.status).toBe(200);
     const { keys } = await res.json() as { keys: { x: string }[] };
-    expect(keys[0]!.x).toBe(b64UrlEncode(new Uint8Array(32).fill(0x11)));
+    expect(keys.map(({ x }) => x)).toEqual([ACTOR_KEY_B64URL]);
   });
 });

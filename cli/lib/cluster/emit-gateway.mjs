@@ -183,23 +183,14 @@ function withoutDefaults(value, defaults) {
 
 // The gateway's identity when cluster.toml declares no [gateway]: the values
 // the root's cloister.capnp carried before cluster.toml could declare them
-// (cloister-c919d7, ADR-0031). Its policy is the schema's, which states each
-// default once (ADR-0031, amended 2026-12-23).
+// (cloister-c919d7, ADR-0031). The reader gives each field it leaves out the
+// schema's default, which is stated there once (ADR-0031, amended 2026-12-23
+// and 2026-12-24).
 const DEFAULT_IDENTITY = {
   metadata: { name: "cloister-art", version: "0.1.0" },
-  actor: {
-    // Empty = the documented Interlace opt-out (src/routes/well-known.ts: an
-    // empty fingerprint makes /.well-known/interlace/index.json 404). This used
-    // to default to "sha256:placeholder-pinned-at-deploy-time", which is TRUTHY
-    // — it sailed past that opt-out guard and PUBLISHED a fabricated actor
-    // identity to any peer that discovered us. Empty fails closed; a placeholder
-    // fails open. Operators pin a real `sha256:<64 hex>` at deploy time.
-    fingerprint:     "",
-    algorithm:       "ed25519",
-    pubkeyBinding:   "INTERLACE_MASTER_PUBKEY",
-    attestationRepo: "",
-    tunnelEndpoint:  "",
-  },
+  // No fingerprint, which publishes no actor until the operator gives one: a
+  // placeholder would publish an actor that is nobody's.
+  actor: { pubkeyBinding: "INTERLACE_MASTER_PUBKEY" },
 };
 
 /**
@@ -208,11 +199,11 @@ const DEFAULT_IDENTITY = {
  * sets none of those to a value other than the schema's default (what
  * `parseTomlToCluster` gives a cluster.toml with no [gateway]) takes
  * DEFAULT_IDENTITY's metadata and actor, and one that sets any takes the
- * operator's values verbatim, with no merge: `oss-launch-minimal` sets
- * `actor.fingerprint = ""` to opt out of Interlace discovery, and a merge
- * would replace it. A value that is its default is the value the parser
- * gives a field the file leaves out, and the TOML writer leaves it out
- * (`writtenFields`, ./cluster-to-toml.mjs), so it declares nothing.
+ * operator's values verbatim, with no merge: `oss-launch-minimal` names no
+ * binding for an actor's key, and a merge would name one for it. A value that
+ * is its default is the value the parser gives a field the file leaves out,
+ * and the TOML writer leaves it out (`writtenFields`, ./cluster-to-toml.mjs),
+ * so it declares nothing.
  * [gateway]'s other members (harnessTargets, skills) are not the gateway's.
  */
 async function gatewayValue(cluster) {

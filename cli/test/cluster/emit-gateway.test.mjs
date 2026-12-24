@@ -420,10 +420,10 @@ test("with no [gateway], the gateway takes the default identity and policy", asy
   // published on /.well-known/interlace/index.json, so a placeholder default
   // once advertised an identity nobody holds.
   assert.equal(gateway.actor.fingerprint, "");
-  assert.equal(gateway.actor.algorithm, "ed25519");
   assert.equal(gateway.actor.pubkeyBinding, "INTERLACE_MASTER_PUBKEY");
-  // The policy is the schema's: cluster.capnp declares each default once
-  // (ADR-0031, amended 2026-12-23).
+  // The algorithm and the policy are the schema's: cluster.capnp declares
+  // each default once (ADR-0031, amended 2026-12-23 and 2026-12-24).
+  assert.equal(gateway.actor.algorithm, "ed25519");
   assert.deepEqual(gateway.policy, { maxCertLifetimeSeconds: 300, requireInterlock: false, minAlgorithm: "ed25519" });
 });
 
@@ -432,6 +432,9 @@ test("a [gateway] that sets each field to the schema's default declares nothing,
   // as the file that does not.
   const { gateway } = await generated({
     "cluster.toml": clusterToml(HEALTH, `
+[gateway.actor]
+algorithm = "ed25519"
+
 [gateway.policy]
 maxCertLifetimeSeconds = 300
 minAlgorithm = "ed25519"
@@ -479,7 +482,7 @@ version = "1.2.3"
 
 [gateway.actor]
 fingerprint = "${FINGERPRINT}"
-algorithm = "ml-dsa-44"
+algorithm = "ed25519"
 pubkeyBinding = "MY_PUBKEY"
 attestationRepo = "https://example.com/chain"
 tunnelEndpoint = "tunnel.example.com"
@@ -494,12 +497,36 @@ minAlgorithm = "ed25519"
   assert.equal(gateway.metadata.version, "1.2.3");
   assert.deepEqual(gateway.actor, {
     fingerprint: FINGERPRINT,
-    algorithm: "ml-dsa-44",
+    algorithm: "ed25519",
     pubkeyBinding: "MY_PUBKEY",
     attestationRepo: "https://example.com/chain",
     tunnelEndpoint: "tunnel.example.com",
   });
   assert.deepEqual(gateway.policy, { maxCertLifetimeSeconds: 600, requireInterlock: false, minAlgorithm: "ed25519" });
+});
+
+test("an actor the gateway cannot publish is refused, and nothing is written", async (t) => {
+  // The gateway publishes its actor's key as an Ed25519 key, under the
+  // fingerprint that names it (ADR-0007, amended 2026-12-24). The parser
+  // refuses the fingerprint, naming cluster.toml's key, and the
+  // declaration's check the algorithm.
+  for (const [actor, message] of [
+    ['algorithm = "ml-dsa-44"',
+      /: manifest: actor\.algorithm is "ml-dsa-44", but the gateway publishes the actor's key as an Ed25519 key, so the one it takes is "ed25519"$/],
+    ['algorithm = ""',
+      /: manifest: actor\.algorithm is "", but the gateway publishes the actor's key as an Ed25519 key, so the one it takes is "ed25519"$/],
+    ['fingerprint = "sha256:abc123"',
+      /: toml-to-cluster: \[gateway\.actor\] fingerprint is malformed: "sha256:abc123"\n/],
+  ]) {
+    const dir = clusterDir({ "cluster.toml": clusterToml(HEALTH, `\n[gateway.actor]\n${actor}\n`) }, t);
+    await assert.rejects(generateClusterArtifacts({ root: dir, env: {}, warn: () => {} }), (error) => {
+      assert.ok(error instanceof ClusterGenerationError);
+      assert.match(error.message, message);
+      assert.ok(error.message.startsWith(`${resolve(dir, "cluster.toml")}: `), error.message);
+      return true;
+    });
+    assert.equal(existsSync(join(dir, GATEWAY_DECLARATION)), false, "a refused declaration is not written");
+  }
 });
 
 test("a policy the lease check cannot apply is refused, and nothing is written", async (t) => {
@@ -524,8 +551,8 @@ test("a policy the lease check cannot apply is refused, and nothing is written",
   }
 });
 
-test("an empty fingerprint and pubkey binding a [gateway] writes stay empty (oss-launch-minimal's opt-out)", async (t) => {
-  // A field-by-field merge with the default would fill both in.
+test("a [gateway] that names no binding for its actor's key has none, whether it writes one empty or leaves it out (oss-launch-minimal)", async (t) => {
+  // A field-by-field merge with the default identity would name one.
   const { gateway, written } = await generated({
     "cluster.toml": clusterToml(HEALTH, `
 [gateway.metadata]

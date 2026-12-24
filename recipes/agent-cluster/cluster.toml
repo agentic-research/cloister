@@ -204,7 +204,6 @@ tools = []
 urlBinding = "ROSARY_MCP_URL"
 
 [gateway.actor]
-algorithm = "ed25519"
 pubkeyBinding = "INTERLACE_MASTER_PUBKEY"
 
 [gateway.metadata]

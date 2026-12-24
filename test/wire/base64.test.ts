@@ -8,7 +8,6 @@ import { describe, expect, it } from "vitest";
 import {
   base64Decode,
   base64Encode,
-  base64ToBase64Url,
   base64UrlDecode,
   base64UrlEncode,
   canonicalBase64UrlBytes,
@@ -61,12 +60,6 @@ describe("the writers", () => {
     expect(base64UrlEncode(bytes)).toBe("-_-_");
     expect(base64UrlEncode(new Uint8Array([0xfb, 0xff]))).toBe("-_8");
   });
-
-  it("base64ToBase64Url writes base64 text in the url alphabet and drops its padding, reading nothing", () => {
-    expect(base64ToBase64Url("+/8=")).toBe("-_8");
-    expect(base64ToBase64Url("Zg==")).toBe("Zg");
-    expect(base64ToBase64Url("not base64!")).toBe("not base64!");
-  });
 });
 
 describe("base64Decode reads what atob reads", () => {
@@ -89,10 +82,10 @@ describe("base64Decode reads what atob reads", () => {
 });
 
 describe("base64UrlDecode reads either alphabet, padded or not", () => {
-  it("reads RFC 4648 §10's vectors in both alphabets", () => {
+  it("reads RFC 4648 §10's vectors, which both alphabets write alike, with their padding or without it", () => {
     for (const [plain, encoded] of VECTORS) {
       expect(base64UrlDecode(encoded)).toEqual(text(plain));
-      expect(base64UrlDecode(base64ToBase64Url(encoded))).toEqual(text(plain));
+      expect(base64UrlDecode(encoded.replace(/=+$/, ""))).toEqual(text(plain));
     }
   });
 
@@ -165,7 +158,6 @@ it("each reader gives back the bytes its writer wrote, at every length up to 64"
     const bytes = crypto.getRandomValues(new Uint8Array(length));
     expect(base64Decode(base64Encode(bytes))).toEqual(bytes);
     expect(base64UrlDecode(base64UrlEncode(bytes))).toEqual(bytes);
-    expect(base64UrlEncode(bytes)).toBe(base64ToBase64Url(base64Encode(bytes)));
   }
 });
 

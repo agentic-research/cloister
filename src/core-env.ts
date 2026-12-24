@@ -225,8 +225,10 @@ export interface CoreEnv {
   ///
   /// Fallback for `manifest.actor.fingerprint` when that is empty, which gates
   /// BOTH published identity surfaces: the Interlace discovery doc and the
-  /// five-path identity bridge. The manifest value wins when set — an env var
-  /// must not silently repoint a committed identity.
+  /// five-path identity bridge. It names the key they publish, and a text of
+  /// another form names none, so they answer 503 (ADR-0007, amended
+  /// 2026-12-24). The manifest value wins when set — an env var must not
+  /// silently repoint a committed identity.
   ///
   /// Exists because the fingerprint is DERIVABLE from the pubkey, so an empty
   /// manifest value beside a present key is underspecified rather than

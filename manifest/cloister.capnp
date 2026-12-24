@@ -139,30 +139,35 @@ struct HeaderNamedSpec { name @0 :Text; }
 struct QueryParamSpec  { name @0 :Text; }
 struct BodyFieldSpec   { path @0 :Text; }
 
-# Interlace actor identity (ADR-0007). Pinned in the gateway's declaration
-# (gateway/gateway.json, ADR-0090); the
-# corresponding master public key bytes are loaded from the env binding
-# named by `pubkeyBinding`. Empty `fingerprint` disables Interlace discovery.
+# Interlace actor identity (ADR-0007): the master public key the binding
+# `pubkeyBinding` names holds, and its fingerprint, which the discovery index
+# and the identity bridge publish. Pinned in the gateway's declaration
+# (gateway/gateway.json, ADR-0090).
 struct Actor {
-  # SHA-256 fingerprint of the master public key, formatted as
-  # "sha256:<hex>". Empty string ⇒ Interlace discovery disabled.
+  # "sha256:" and the 64 lowercase hex digits of the SHA-256 of the actor's
+  # master public key; the gateway refuses any other text (ADR-0007, amended
+  # 2026-12-24). Empty, the gateway takes the fingerprint INTERLACE_ACTOR_FP
+  # gives, and with neither it publishes no actor.
   fingerprint     @0 :Text;
 
-  # Master-key signature algorithm: "ed25519" or "ml-dsa-44".
-  algorithm       @1 :Text;
+  # The master key's signature algorithm: ed25519 unless declared, and the
+  # gateway refuses any other, since each page that publishes the key writes an
+  # Ed25519 key (ADR-0007, amended 2026-12-24).
+  algorithm       @1 :Text = "ed25519";
 
-  # Name of the env-var binding holding the master public key in
-  # SPKI / raw-bytes form (e.g. "INTERLACE_MASTER_PUBKEY"). Cloister's
-  # discovery doc resolves this at runtime to publish the pubkey;
-  # the key bytes themselves never appear in the manifest.
+  # Name of the binding that holds the master public key (e.g.
+  # "INTERLACE_MASTER_PUBKEY"): its 32 bytes, in base64 or base64url. The key
+  # never appears in the declaration. The gateway publishes it only as the key
+  # `fingerprint` names: with another key bound, the discovery index and the
+  # identity bridge answer 503 (ADR-0007, amended 2026-12-24).
   #
   # The identity bridge publishes this key in `nostr.json`. Its JWKS
   # publishes it only when no delegated signer is bound: with `NOTME_JWT`
   # bound, JWKS asks notme for the key `/oauth/token` is signed with
   # (`JwtSigner.issuerPublicKey`) and publishes that instead.
   #
-  # ⚠ A DELEGATED JWT SIGNER MUST NOT SHARE THE MASTER KEY. If this ever
-  # points at a key some other party can be asked to sign arbitrary bytes
+  # ⚠ A DELEGATED JWT SIGNER MUST NOT SHARE THE MASTER KEY. If the master is
+  # ever a key some other party can be asked to sign arbitrary bytes
   # with, that is an authentication bypass rather than a forgery oracle:
   # notme's own access tokens (typ "at+jwt", iss "https://auth.notme.bot")
   # are signed with the master, and `verifyAccessToken`'s issuer check is
@@ -180,8 +185,9 @@ struct Actor {
   # payload has no schema; arbitrary claims ARE the useful surface, so there
   # is nothing to canonicalize and nothing left worth having.
   #
-  # Cloister is indifferent to WHICH key this names — the discovery doc
-  # publishes whatever the binding holds and takes `kid` from the manifest.
+  # So this binding never holds the delegated signer's key. The JWKS asks the
+  # signer for that one, and names either key by the actor's fingerprint, its
+  # `kid`.
   pubkeyBinding   @2 :Text;
 
   # Where this actor publishes its bilateral attestation chains. Empty

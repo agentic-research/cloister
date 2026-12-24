@@ -13,9 +13,10 @@
 // It imports nothing that reaches a platform, so the CLI can run it under
 // Node: the route modules it uses are read for pure functions only.
 
-import type { Backend, Gateway, HttpForwardBackend, InterlacePolicy, McpToolSpec, Route } from "./types.ts";
+import type { Actor, Backend, Gateway, HttpForwardBackend, InterlacePolicy, McpToolSpec, Route } from "./types.ts";
 import { backendTools, listableNames, ProxyToolNames, type ListableNames } from "./spec.ts";
 import { buildServiceRegistry } from "./vault-proxy-services.ts";
+import { isActorFingerprint } from "../routes/actor-fingerprint.ts";
 import { compileDispatchTable } from "../routes/tenant-dispatch.ts";
 import {
   claimBeneath,
@@ -74,11 +75,32 @@ export function checkGateway(g: Gateway): void {
     );
   }
 
+  checkActor(g.actor);
   checkPolicy(g.policy);
 
   // The vault proxy's service registry is built here as the route builds it,
   // so a list it refuses is refused before anything serves it.
   buildServiceRegistry(g.vaultProxyServices ?? []);
+}
+
+/**
+ * The actor the gateway publishes (`declaredActor`,
+ * src/routes/published-actor.ts), as far as its declaration says who it is: a
+ * fingerprint is one, and the algorithm is the key's. That the bound key is
+ * the one the fingerprint names, only the binding's value shows, so the pages
+ * that publish it hold that (ADR-0007, amended 2026-12-24).
+ */
+function checkActor(actor: Actor): void {
+  if (actor.fingerprint !== "" && !isActorFingerprint(actor.fingerprint)) {
+    throw new TypeError(
+      `manifest: actor.fingerprint is ${JSON.stringify(actor.fingerprint)}, which is no fingerprint: write "sha256:" and 64 lowercase hex digits, or leave it out`,
+    );
+  }
+  if (actor.algorithm !== "ed25519") {
+    throw new TypeError(
+      `manifest: actor.algorithm is "${actor.algorithm}", but the gateway publishes the actor's key as an Ed25519 key, so the one it takes is "ed25519"`,
+    );
+  }
 }
 
 /**

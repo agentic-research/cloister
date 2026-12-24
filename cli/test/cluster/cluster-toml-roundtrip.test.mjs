@@ -39,14 +39,15 @@ const REPO_ROOT = resolve(HERE, "../../..");
 /**
  * What a cluster.toml with no [gateway] parses to (cloister-c919d7 /
  * ADR-0031): each field the schema's default, which is its type's zero but
- * for the two the policy declares (ADR-0031, amended 2026-12-23). The
- * emitter takes the default identity for it.
+ * for the actor's algorithm and the two the policy declares (ADR-0031,
+ * amended 2026-12-23 and 2026-12-24). The emitter takes the default identity
+ * for it.
  */
 const EMPTY_GATEWAY = {
   metadata: { name: "", version: "", metaNamespace: "" },
   actor: {
     fingerprint: "",
-    algorithm: "",
+    algorithm: "ed25519",
     pubkeyBinding: "",
     attestationRepo: "",
     tunnelEndpoint: "",
@@ -2025,7 +2026,7 @@ test("gateway: partial population (only metadata.name) emits only that subtable"
     routes: [],
     gateway: {
       metadata: { name: "cloister-partial", version: "", metaNamespace: "" },
-      actor: { fingerprint: "", algorithm: "", pubkeyBinding: "", attestationRepo: "", tunnelEndpoint: "" },
+      actor: EMPTY_GATEWAY.actor,
       policy: EMPTY_GATEWAY.policy,
       vaultProxyServices: [],
       harnessTargets: [],

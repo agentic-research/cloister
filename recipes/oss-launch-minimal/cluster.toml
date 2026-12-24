@@ -118,9 +118,6 @@ stripPrefix = "mache_"
 tools = []
 urlBinding = "MACHE_MCP_URL"
 
-[gateway.actor]
-algorithm = "ed25519"
-
 [gateway.metadata]
 name = "cloister-oss-minimal"
 version = "0.1.0"

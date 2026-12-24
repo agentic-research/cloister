@@ -70,7 +70,7 @@ Useful env vars:
 | `CLUSTER_DEV_BIN_<NAME>=/path` | Run this program for bundle NAME (upper-cased, hyphens → underscores), in place of the one found for it |
 | `CLUSTER_DEV_DIR_NOTME_IDENTITY=/path` | Override the notme worker dir (default `../notme/worker`); its wrangler is named the config the dir holds, and a dir with none is skipped |
 | `CLUSTER_DEV_INTERLACE_ROOT_PUBKEY=<base64>` | Pass `--var INTERLACE_ROOT_PUBKEY:<base64>` to the router's Wrangler dev process |
-| `CLUSTER_DEV_INTERLACE_MASTER_PUBKEY=<base64>` | Pass `--var <name>:<base64>` to the router's Wrangler dev process, under the name `[gateway.actor].pubkeyBinding` gives the actor's public key |
+| `CLUSTER_DEV_INTERLACE_MASTER_PUBKEY=<base64>` | Pass `--var <name>:<base64>` to the router's Wrangler dev process, under the name `[gateway.actor].pubkeyBinding` gives the actor's public key. It is the key the actor's fingerprint names, `[gateway.actor].fingerprint` or `INTERLACE_ACTOR_FP` in `.env.local` |
 | `CLUSTER_DEV_RUN_DIR=/path` | UDS dir (default `/tmp/cloister-dev/run`) |
 | `CLUSTER_DEV_DO_DIR=/path` | DO storage dir (default `$HOME/.cache/cloister-dev/do`) |
 

@@ -32,8 +32,6 @@
       }
     }
   ],
-  "actor": {
-    "algorithm": "ed25519"
-  },
+  "actor": {},
   "policy": {}
 }

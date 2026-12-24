@@ -169,10 +169,11 @@ export interface Env extends CoreEnv {
         | { ok: true; signature: Uint8Array; kid: string }
         | { ok: false; code: string; message: string }
       >;
-    /// The delegated public key + kid, for cloister to publish in its JWKS.
-    /// `manifest.actor.pubkeyBinding` must hold THIS key, not the master —
-    /// publishing the master while signing delegated makes every token fail
-    /// verification (the right failure direction, but worth ordering).
+    /// The delegated public key + kid. The identity bridge asks for the key
+    /// and publishes it in its JWKS, under the actor's fingerprint as `kid`.
+    /// `[gateway.actor].pubkeyBinding` never holds this key: it holds the
+    /// actor's master key, the one the fingerprint names (ADR-0007, amended
+    /// 2026-12-24).
     issuerPublicKey(issuer: string): Promise<
       | { ok: true; publicRawB64: string; kid: string }
       | { ok: false; code: string; message: string }

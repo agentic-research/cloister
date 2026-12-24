@@ -25,7 +25,7 @@
 import { claimMatcher, type EdgeRoute } from "../router.ts";
 import { CA_BUNDLE_PATHS, FIXED_MOUNTS } from "../manifest/route-claims.ts";
 import type { Env } from "../types.ts";
-import { receiptEpochs, runMisconfigured, type ReceiptEpochs } from "./published-actor.ts";
+import { misconfigured, receiptEpochs, type ReceiptEpochs } from "./published-actor.ts";
 import { canonicalDecimalValue } from "../wire/decimal.ts";
 
 const PATTERN_LOOKUP = new URLPattern({ pathname: CA_BUNDLE_PATHS.epoch });
@@ -69,7 +69,7 @@ export class CaBundleRoute implements EdgeRoute {
     try {
       epochs = await receiptEpochs(env);
     } catch (error) {
-      return runMisconfigured(error, "ca_bundle");
+      return misconfigured(error, "ca_bundle");
     }
     const url = new URL(request.url);
 

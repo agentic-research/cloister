@@ -8,10 +8,10 @@
  * Schema follows Interlace §4.1 (extended Cloudflare Agent Skills RFC).
  * The actor and its receipt epochs are what the gateway publishes of
  * itself (`publication`, `src/routes/published-actor.ts`): the declared
- * actor, whose master public key is the text of the env binding named in
- * `actor.pubkeyBinding`, as written, and the epochs TrustStore records;
- * or, in a run, the run's authority and its one epoch (ADR-0042, amended
- * 2026-12-24).
+ * actor, with the key its fingerprint names, which the env binding named
+ * in `actor.pubkeyBinding` holds, and the epochs TrustStore records; or,
+ * in a run, the run's authority and its one epoch (ADR-0042, amended
+ * 2026-12-24). Settings that name no actor answer 503 (`misconfigured`).
  *
  * A gateway that publishes no actor (no `actor.fingerprint` and no
  * `INTERLACE_ACTOR_FP`) opts out of Interlace discovery — the route
@@ -22,7 +22,8 @@
 import { claimMatcher, type EdgeRoute } from "../router.ts";
 import { FIXED_MOUNTS } from "../manifest/route-claims.ts";
 import type { Env } from "../types.ts";
-import { publication, runMisconfigured, type Publication, type PublishedActor, type ReceiptEpochs } from "./published-actor.ts";
+import { misconfigured, publication, type Publication, type PublishedActor, type ReceiptEpochs } from "./published-actor.ts";
+import { base64Encode } from "../wire/base64.ts";
 import { logEvent } from "../obs/log.ts";
 import { scopeOf } from "./lease-scope.ts";
 import type {
@@ -53,7 +54,7 @@ export class WellKnownInterlaceRoute implements EdgeRoute {
     try {
       published = await publication(this.manifest, env);
     } catch (error) {
-      return runMisconfigured(error, "well_known");
+      return misconfigured(error, "well_known");
     }
     if (published.actor === null) {
       return new Response("interlace discovery disabled", { status: 404 });
@@ -102,7 +103,7 @@ interface InterlaceDoc {
   readonly version:      string;
   readonly actor: {
     readonly fingerprint:        string;
-    readonly master_public_key:  string;  // base64 SPKI/raw, or "" if env unset
+    readonly master_public_key:  string;  // base64 of the key's 32 bytes, or "" while no key is bound
     readonly algorithm:          string;
     readonly attestation_repo?:  string;
     readonly tunnel?: {
@@ -144,7 +145,7 @@ export function synthesize(
 
   const actorDoc: InterlaceDoc["actor"] = {
     fingerprint:       actor.fingerprint,
-    master_public_key: actor.masterPublicKey,
+    master_public_key: actor.masterPublicKey === null ? "" : base64Encode(actor.masterPublicKey),
     algorithm:         actor.algorithm,
     ...(declared.attestationRepo ? { attestation_repo: declared.attestationRepo } : {}),
     ...(declared.tunnelEndpoint  ? { tunnel: { endpoint: declared.tunnelEndpoint } } : {}),
