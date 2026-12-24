@@ -16,25 +16,30 @@
  *
  * Design choices:
  *
- * - **No containers** — uses native binaries on PATH (or override via
- *   $CLUSTER_DEV_BIN_<bundle>). The whole point of mac-dev mode is
- *   skipping the OCI build loop for iteration.
+ * - **No containers** — each bundle is a process of this host: a Worker's is
+ *   the wrangler installed for its directory, and any other bundle's is its
+ *   native binary, found on PATH. $CLUSTER_DEV_BIN_<bundle> names another
+ *   program for either. The whole point of mac-dev mode is skipping the OCI
+ *   build loop for iteration.
  * - **UDS in /tmp** — macOS doesn't have writable /run; we use a fresh
  *   /tmp/cloister-dev/run/ each invocation. The dir is removed when the
  *   run ends, so stale sockets don't accumulate.
  * - **DO storage in $HOME/.cache** — persists across invocations (so
  *   beads / attestations / lease counters survive a Ctrl-C). Wipe
  *   manually if you want a clean slate.
- * - **The gateway's host (cloister-router) is launched via `wrangler dev`**
- *   — it's a worker, so we boot it through the same path `task dev` uses,
- *   on this checkout's wrangler.toml. The mache /
- *   rosary / notme bundles are spawned as their native binaries with
- *   the cluster.toml-declared args.
- * - **Missing binaries are surfaced, not fatal** — if `mache` isn't on
- *   PATH, that bundle is skipped with a clear "install: ..." hint.
- *   The router still boots; you just lose the mache_* tools. This
- *   matches the user expectation that "I haven't built rosary yet"
- *   shouldn't block cloister dev.
+ * - **The gateway's host (cloister-router) and notme's Worker are launched
+ *   via `wrangler dev`**, the gateway's on this checkout's wrangler.toml and
+ *   notme's on the config its worker directory holds. Each runs the wrangler
+ *   installed for its directory, by its bin with the Node that runs this, as
+ *   `cloister run` starts one (cli/lib/dev/wrangler-bin.mjs): the version its
+ *   checkout pins, whatever wrangler the shell has on PATH. The mache and
+ *   rosary bundles are spawned as their native binaries with the
+ *   cluster.toml-declared args.
+ * - **A missing program is surfaced, not fatal** — if `mache` isn't on
+ *   PATH, or no wrangler is installed for a Worker's directory, that bundle
+ *   is skipped, and the plan says what to install. The router still boots;
+ *   you just lose the mache_* tools. This matches the user expectation that
+ *   "I haven't built rosary yet" shouldn't block cloister dev.
  * - **Each process's output is relayed a line at a time**, on the stream
  *   it was written to, headed by its bundle's name. A line goes once its
  *   newline arrives, with the bytes the process wrote, so a line of one
@@ -61,8 +66,8 @@
  *   Compose and `task serve:local` read one from the variable its secret
  *   names.
  * - **This shell's environment beneath those.** Each process is a program of
- *   this host, found on PATH, so its base environment is the host's, as a
- *   container's is its image's. A declared row is set over it. Only workerd
+ *   this host, so its base environment is the host's, as a container's is its
+ *   image's. A declared row is set over it. Only workerd
  *   started on the rendered config is given nothing of the shell's
  *   (`task serve:local`, ADR-0013).
  *
@@ -73,7 +78,8 @@
  *
  * Env overrides:
  *
- *   CLUSTER_DEV_BIN_<NAME>=/path        # override binary lookup for bundle NAME
+ *   CLUSTER_DEV_BIN_<NAME>=/path        # the program to run for bundle NAME, in place
+ *                                       # of the one found for it
  *                                       # (NAME is upper-cased, hyphens → underscores)
  *   CLUSTER_DEV_INSPECTOR_PORT_<NAME>=N # override wrangler dev inspector port
  *   CLUSTER_DEV_INSPECTOR_PORT_BASE=N   # first auto-assigned inspector port (default 9229)
@@ -129,6 +135,7 @@ import { URL_SCHEMES, envSource, hostAddresses, hostTarget, isSocketPort, startO
 import { placedEnvRows, runsGateway } from "../cli/lib/cluster/hosts.mjs";
 import { WORKSPACE_PATH } from "../cli/lib/cluster/workspace.mjs";
 import { endWith, isRunning as childIsRunning, listenForStop, signalGroup as signalChildGroup } from "../cli/lib/child-processes.mjs";
+import { wranglerBin } from "../cli/lib/dev/wrangler-bin.mjs";
 import { WRANGLER_CONFIG_NAMES, checkoutWranglerConfig, wranglerConfigIn } from "../cli/lib/dev/wrangler-config.mjs";
 import { ENV_FILE_SETTINGS, envFileArgs, localEnvFile } from "../cli/lib/dev/wrangler-env-files.mjs";
 import { signalStatus } from "../cli/lib/stop-signals.mjs";
@@ -190,7 +197,8 @@ function devAddress(bundle, row) {
 //   - the gateway's host (cloister-router): workerd via `wrangler dev`, on
 //                       this checkout's wrangler.toml (HTTP on httpPort,
 //                       DO storage in DO_DIR)
-//   - notme-identity:  workerd via wrangler too — same shape
+//   - notme-identity:  workerd via wrangler too, on the config its worker
+//                       directory holds
 //   - mache:           native `mache` binary, args from cluster.toml,
 //                       UDS socket path injected into the args
 //   - rosary:          native `rsry` binary (binary name differs from
@@ -203,12 +211,12 @@ function devAddress(bundle, row) {
 // CLUSTER_DEV_BIN_<BUNDLE>.
 
 /**
- * bundle-name → default binary lookup. Overridable via env. The gateway's
- * host has no entry: it is the bundle that runs this checkout's Worker
- * (`runsGateway`), whatever it is named, and `wrangler dev` runs that.
+ * bundle-name → the native binary found on PATH for it. Overridable via env.
+ * A bundle `wrangler dev` runs has no entry: the gateway's host, which is the
+ * one that runs this checkout's Worker (`runsGateway`), whatever it is named,
+ * and notme's Worker. Each is run by the wrangler installed for its directory.
  */
 const BUNDLE_TO_BIN = {
-  "notme-identity":  "wrangler",        // runs workerd via wrangler dev, named the config its worker directory holds
   "mache":           "mache",
   "rosary":          "rsry",            // binary name differs from bundle name
 };
@@ -256,19 +264,63 @@ for (const b of cluster.bundles) {
   // The bundle that runs the gateway's Worker is run by `wrangler dev`, on
   // this checkout's wrangler.toml.
   const gateway = runsGateway(b);
+  /** Leave the bundle out of the run, for the reason the plan gives. */
+  const skip = (ignoredReason) => launches.push(new Launch({ name: b.name, tier: b.tier, ignoredReason }));
 
+  // The Worker `wrangler dev` runs for the bundle: its directory, and the
+  // config wrangler is named there, since named none it reads one from a
+  // directory above (cli/lib/dev/wrangler-config.mjs). The gateway's is this
+  // checkout's. notme's is at ../notme/worker/, in a sibling checkout, or
+  // where CLUSTER_DEV_DIR_NOTME_IDENTITY says, for a different layout.
+  let worker = null;
+  if (gateway) {
+    worker = { dir: REPO, config: checkoutWranglerConfig(REPO) };
+  } else if (b.name === "notme-identity") {
+    const dir = ENV.CLUSTER_DEV_DIR_NOTME_IDENTITY ?? resolve(REPO, "../notme/worker");
+    let config;
+    try {
+      config = wranglerConfigIn(dir);
+    } catch (error) {
+      skip(`the wrangler config in ${dir} could not be read (${error instanceof Error ? error.message : String(error)})`);
+      continue;
+    }
+    if (config === null) {
+      skip(
+        `${dir} holds no wrangler config (${WRANGLER_CONFIG_NAMES.join(", ")}) — ` +
+        "set CLUSTER_DEV_DIR_NOTME_IDENTITY to the directory wrangler serves notme's Worker from",
+      );
+      continue;
+    }
+    worker = { dir, config };
+  }
+
+  // The program the bundle's process runs, and what it is given before the
+  // bundle's own arguments: the one the operator names, else a Worker's
+  // wrangler, by its bin with this Node, else the bundle's binary on PATH.
   const overrideKey = `CLUSTER_DEV_BIN_${b.name.toUpperCase().replace(/-/g, "_")}`;
-  const defaultBin  = gateway ? "wrangler" : BUNDLE_TO_BIN[b.name] ?? b.name;
-  const bin         = ENV[overrideKey] ?? whichSync(defaultBin);
-
-  if (!bin) {
-    launches.push(new Launch({
-      name: b.name,
-      tier: b.tier,
-      bin: defaultBin,
-      ignoredReason: `binary "${defaultBin}" not found on PATH (set ${overrideKey} to override, or install it)`,
-    }));
-    continue;
+  let bin = ENV[overrideKey];
+  let binArgs = [];
+  if (!bin && worker !== null) {
+    let installed;
+    try {
+      installed = wranglerBin(worker.dir);
+    } catch (error) {
+      skip(`the wrangler in ${worker.dir} could not be read (${error instanceof Error ? error.message : String(error)})`);
+      continue;
+    }
+    if (installed === null) {
+      skip(`no wrangler is installed in ${worker.dir} (install its dependencies there, or set ${overrideKey} to override)`);
+      continue;
+    }
+    bin = process.execPath;
+    binArgs = [installed.bin];
+  } else if (!bin) {
+    const binary = BUNDLE_TO_BIN[b.name] ?? b.name;
+    bin = whichSync(binary);
+    if (!bin) {
+      skip(`binary "${binary}" not found on PATH (set ${overrideKey} to override, or install it)`);
+      continue;
+    }
   }
 
   // Build the UDS path: cluster.toml declares /run/cloister-uds/X.sock
@@ -291,7 +343,7 @@ for (const b of cluster.bundles) {
     console.error(`cluster-dev: ${error.message}`);
     process.exit(1);
   }
-  const args = started.map((a) => {
+  const declaredArgs = started.map((a) => {
     if (a === ext.ipcSocket) return localSocket;
     if (!declaresWorkspace) return a;
     if (a === WORKSPACE_PATH) return workspaceDir;
@@ -331,9 +383,10 @@ for (const b of cluster.bundles) {
     Object.assign(env, ENV_FILE_SETTINGS);
   }
 
-  let resolvedArgs = args;
-  let cwd = REPO;
+  // `wrangler dev` listens on the port the bundle declares. The gateway's
+  // binds the checkout's .env.local, and the values its host declares over it.
   let note = null;
+  let bound = [];
   if (gateway) {
     let localEnv;
     try {
@@ -345,71 +398,29 @@ for (const b of cluster.bundles) {
     if (localEnv === devNull) {
       note = ".env.local: this checkout has none, so wrangler dev binds no value from it. `cloister dev bootstrap` writes one";
     }
-    // wrangler dev binds to httpPort (default 8787 from cluster.toml), named
-    // the checkout's wrangler.toml (cli/lib/dev/wrangler-config.mjs).
-    resolvedArgs = [
-      "dev",
-      "--config",
-      checkoutWranglerConfig(REPO),
-      "--local",
-      "--port",
-      String(ext.httpPort || 8787),
-      "--inspector-port",
-      String(inspectorPortFor(b.name)),
-      ...envFileArgs([localEnv]),
-      ...gatewayVarArgs(b),
-      ...interlaceWranglerVarArgs(b),
-    ];
-  } else if (b.name === "notme-identity") {
-    // notme's worker is at ../notme/worker/ (sibling repo). Allow
-    // CLUSTER_DEV_DIR_NOTME_IDENTITY to override the path for users
-    // with a different layout.
-    const notmeDir = ENV.CLUSTER_DEV_DIR_NOTME_IDENTITY ?? resolve(REPO, "../notme/worker");
-    // The config wrangler is named there: named none, it reads one from a
-    // directory above (cli/lib/dev/wrangler-config.mjs).
-    let notmeConfig;
-    try {
-      notmeConfig = wranglerConfigIn(notmeDir);
-    } catch (error) {
-      launches.push(new Launch({
-        name: b.name,
-        tier: b.tier,
-        bin: "wrangler",
-        ignoredReason: `the wrangler config in ${notmeDir} could not be read (${error instanceof Error ? error.message : String(error)})`,
-      }));
-      continue;
-    }
-    if (notmeConfig === null) {
-      launches.push(new Launch({
-        name: b.name,
-        tier: b.tier,
-        bin: "wrangler",
-        ignoredReason: `${notmeDir} holds no wrangler config (${WRANGLER_CONFIG_NAMES.join(", ")}) — set CLUSTER_DEV_DIR_NOTME_IDENTITY to the directory wrangler serves notme's Worker from`,
-      }));
-      continue;
-    }
-    cwd = notmeDir;
-    resolvedArgs = [
-      "dev",
-      "--config",
-      notmeConfig,
-      "--local",
-      "--port",
-      String(ext.httpPort || 8788),
-      "--inspector-port",
-      String(inspectorPortFor(b.name)),
-    ];
+    bound = [...envFileArgs([localEnv]), ...gatewayVarArgs(b), ...interlaceWranglerVarArgs(b)];
   }
+  const args = worker === null ? declaredArgs : [
+    "dev",
+    "--config",
+    worker.config,
+    "--local",
+    "--port",
+    String(ext.httpPort || (gateway ? 8787 : 8788)),
+    "--inspector-port",
+    String(inspectorPortFor(b.name)),
+    ...bound,
+  ];
 
   launches.push(new Launch({
     name: b.name,
     tier: b.tier,
     bin,
-    args: resolvedArgs,
+    args: [...binArgs, ...args],
     env,
     secrets: secretRows.filter((s) => s.bundle === b.name),
     note,
-    cwd,
+    cwd: worker?.dir ?? REPO,
   }));
 }
 

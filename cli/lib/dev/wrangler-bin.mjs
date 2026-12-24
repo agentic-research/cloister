@@ -5,7 +5,8 @@
 // manager's wrapper starts between them: pnpm reads settings of its own from
 // the environment, and may fetch another release of itself before it runs a
 // command. A run starts each `wrangler dev` so (cli/lib/harness/launch.mjs,
-// ./router.mjs), and the image's build its wrangler (gen/emit-workerd-code.mjs).
+// ./router.mjs), the cluster launcher each Worker's (dev/cluster-dev.mjs), and
+// the image's build its wrangler (gen/emit-workerd-code.mjs).
 
 import { existsSync as nodeExistsSync, readFileSync as nodeReadFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";

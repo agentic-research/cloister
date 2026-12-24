@@ -440,7 +440,11 @@ the run states for it, and no other variable of the operator's environment
   2026-12-24, below), is reported `[not connected]` and not started, as one
   with no directory is; a checkout with none refuses the launch, naming
   `cloister install`. `cloister dev serve` starts the checkout's wrangler the
-  same way, with the operator's environment.
+  same way, with the operator's environment, and so does `task cluster:dev`
+  (`dev/cluster-dev.mjs`) the wrangler of each Worker it runs, the gateway's
+  and notme's *(amended 2026-12-24)*. It skips a Worker whose directory has
+  none installed, as it skips a bundle whose binary is not on `PATH`, and
+  `CLUSTER_DEV_BIN_<BUNDLE>` names another program for either.
 
 A run passes no other variable. A list of variables an operator names for a
 run's processes is open until a run needs one.
@@ -454,7 +458,8 @@ Worker of its own: it serves the Worker, keeps Miniflare's files in the
 run's directory and records the Worker in the run's registry, a variable
 Node reads reaches no process, and on Linux each workerd it starts holds no
 other variable of the operator's. `cli/test/dev/wrangler-bin.test.mjs` holds
-the lookup to Node's resolver.
+the lookup to Node's resolver, and `dev/test/cluster-dev.test.mjs` which
+wrangler the cluster launcher starts for each Worker.
 
 ### A run's authority signs its gateway's receipts (amended 2026-12-23)
 
