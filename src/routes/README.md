@@ -29,8 +29,13 @@ the declaration and wires the right concrete `EdgeRoute` class into the
 | `well-known-identity.ts` | `GET /.well-known/{openid-configuration,jwks.json,webfinger,nostr.json}`, `POST /oauth/token` | Multi-format identity discovery bridge — OIDC / JWKS / WebFinger / NIP-05 + a working `client_credentials` OAuth2 IdP. |
 | `well-known-mcp-registry.ts` | `GET /.well-known/mcp-registry/v0.1/servers[/{name}]` | Surfaces the manifest's upstream catalog under the [MCP Registry](https://modelcontextprotocol.io/registry) OpenAPI shape. Per [ADR-0016](../../docs/adr/0016-cloister-as-private-mcp-registry.md). |
 | `published-page.ts` | every page a cache may keep | Writes the pages the three `well-known*.ts` files and `ca-bundle.ts` build: JSON, how long a cache may serve it, an `ETag` that is its SHA-256, and a 304 for a request that names that tag. Per [ADR-0007](../../docs/adr/0007-interlace-substrate.md), amended 2026-12-24. |
-| `oci-registry.ts` | `GET/HEAD /v2/*` | OCI Distribution v1.1 read-only pull path. Blobs live in BlobStore; tags in `TrustStore.registry_tags`. Sibling non-MCP tenant on the ADR-0002 substrate. |
+| `oci-registry.ts` | `/v2/*` | OCI Distribution v1.1: anonymous pulls, and pushes that need a lease (`oci:write:<name>`). Blobs live in BlobStore; tags, and which repository holds which content, in TrustStore ([ADR-0029](../../docs/adr/0029-oci-per-repo-membership-boundary.md)). Sibling non-MCP tenant on the ADR-0002 substrate. |
 | `health.ts` | `GET /health` | Liveness + configured-backends snapshot for external probes. |
+
+What the gateway answers a `GET` with here, it answers a `HEAD` with too,
+without the content, but for the disclosure
+([ADR-0002](../../docs/adr/0002-edge-router-protocol-agnostic-backends.md),
+amended 2026-12-24).
 
 ## How they compose
 

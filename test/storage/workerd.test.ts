@@ -118,13 +118,12 @@ describe("WorkerdBlobStore", () => {
     });
   });
 
-  it("has() finds a chunked blob", async () => {
+  it("size is a chunked blob's length, over every chunk", async () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_inst, state) => {
-      const blobs = new WorkerdBlobStore(state.storage, "hasc");
-      const d = await blobs.put(bigBlob(3 * 1024 * 1024));
-      expect(await blobs.has(d)).toBe(true);
-      expect(await blobs.has(asDigest("a".repeat(64)))).toBe(false);
+      const blobs = new WorkerdBlobStore(state.storage, "sizec");
+      expect(await blobs.size(await blobs.put(bigBlob(3 * 1024 * 1024 + 7)))).toBe(3 * 1024 * 1024 + 7);
+      expect(await blobs.size(asDigest("a".repeat(64)))).toBeNull();
     });
   });
 
@@ -138,14 +137,13 @@ describe("WorkerdBlobStore", () => {
     });
   });
 
-  it("has reflects presence", async () => {
+  it("size is a blob's length, 0 for an empty one, and null for one the store does not hold", async () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_inst, state) => {
       const blobs = new WorkerdBlobStore(state.storage, "t5");
-      const d = await blobs.put(enc("x"));
-      const ghost = await digestBytes(enc("y"));
-      expect(await blobs.has(d)).toBe(true);
-      expect(await blobs.has(ghost)).toBe(false);
+      expect(await blobs.size(await blobs.put(enc("x")))).toBe(1);
+      expect(await blobs.size(await blobs.put(new Uint8Array(0)))).toBe(0);
+      expect(await blobs.size(await digestBytes(enc("y")))).toBeNull();
     });
   });
 

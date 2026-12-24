@@ -48,7 +48,7 @@ describe("manifest runtime: validation", () => {
       ],
     };
     expect(() => instantiate(m)).toThrow(
-      new TypeError('manifest: route 2 (health at "/health") can answer no GET request to /health: route 1 (health at "/health") answers each one first'),
+      new TypeError('manifest: route 2 (health at "/health") can answer no GET or HEAD request to /health: route 1 (health at "/health") answers each one first'),
     );
   });
 

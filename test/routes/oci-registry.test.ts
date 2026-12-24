@@ -1,17 +1,21 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 // Phase 1 OCI registry tests (cloister-cabd57). Covers the /v2/ pull
 // path: handshake, catalog, tags/list, manifest + blob pull (both tag
-// and digest reference shapes), HEAD verbs, and the OCI-spec error
-// envelope. The headline assertion is the byte-equality round-trip
-// between BlobStore.put and a registry pull — that's what `docker pull`
-// will see when it asks the cluster for an image.
+// and digest reference shapes; by GET, by HEAD, and by a client that holds
+// the content already), and the OCI-spec error envelope. The headline
+// assertion is the byte-equality round-trip between BlobStore.put and a
+// registry pull — that's what `docker pull` will see when it asks the
+// cluster for an image.
 
 import { env, runInDurableObject } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { OciRegistryRoute } from "../../src/routes/oci-registry.ts";
 import { blobStoreStub } from "../../src/blob-store.ts";
+import { digestBytes } from "../../src/storage/canonical.ts";
+import { asDigest } from "../../src/storage/types.ts";
 import { trustStoreStub } from "../../src/trust-store.ts";
 import { GOLDEN_GATEWAY } from "../helpers/signed-request.ts";
+import { watchedStores } from "../helpers/watched-stores.ts";
 
 // ── Helpers ──────────────────────────────────────────────────────────────
 //
@@ -20,8 +24,8 @@ import { GOLDEN_GATEWAY } from "../helpers/signed-request.ts";
 // the push route) MUST also write membership (`recordRegistryMembership`),
 // otherwise the pull-gate returns 404.
 
-function makeReq(path: string, method: "GET" | "HEAD" = "GET"): Request {
-  return new Request(`http://x${path}`, { method });
+function makeReq(path: string, method: "GET" | "HEAD" = "GET", headers: Record<string, string> = {}): Request {
+  return new Request(`http://x${path}`, { method, headers });
 }
 
 // Reset registry_tags between tests so case ordering doesn't matter.
@@ -243,22 +247,6 @@ describe("OciRegistryRoute — manifest pull", () => {
     );
   });
 
-  it("HEAD returns headers + empty body when manifest exists", async () => {
-    const bytes  = new TextEncoder().encode(JSON.stringify({ schemaVersion: 2 }));
-    const blob   = blobStoreStub(env);
-    const digest = await blob.put(bytes);
-    const trust  = trustStoreStub(env);
-    await trust.upsertRegistryTag("notme", "latest", "sha256:" + digest, 1_000);
-    await trust.recordRegistryMembership("notme", digest, "manifest", 1_000);
-
-    const res = await route.handle(makeReq("/v2/notme/manifests/latest", "HEAD"), env);
-    expect(res.status).toBe(200);
-    expect(res.headers.get("docker-content-digest")).toBe("sha256:" + digest);
-    expect(res.headers.get("etag")).toBe(`"sha256:${digest}"`);
-    const body = await res.text();
-    expect(body).toBe("");
-  });
-
   it("falls back to OCI v1 default media type when manifest is not JSON", async () => {
     const bytes  = new TextEncoder().encode("not-json-bytes");
     const blob   = blobStoreStub(env);
@@ -276,7 +264,7 @@ describe("OciRegistryRoute — manifest pull", () => {
     );
   });
 
-  it("404 when the tag-index points at a digest absent from BlobStore", async () => {
+  it("404 when a tag names a digest the repository did not record", async () => {
     const trust = trustStoreStub(env);
     await trust.upsertRegistryTag(
       "notme", "0.9.9",
@@ -334,29 +322,6 @@ describe("OciRegistryRoute — blob pull", () => {
     }
   });
 
-  it("HEAD returns 200 + content headers when blob exists", async () => {
-    const blob   = blobStoreStub(env);
-    const digest = await blob.put(new TextEncoder().encode("head-blob"));
-    const trust  = trustStoreStub(env);
-    await trust.recordRegistryMembership("cloister", digest, "blob", 1_000);
-    const res    = await route.handle(
-      makeReq(`/v2/cloister/blobs/sha256:${digest}`, "HEAD"),
-      env,
-    );
-    expect(res.status).toBe(200);
-    expect(res.headers.get("docker-content-digest")).toBe("sha256:" + digest);
-    expect(res.headers.get("etag")).toBe(`"sha256:${digest}"`);
-    expect(await res.text()).toBe("");
-  });
-
-  it("HEAD returns 404 BLOB_UNKNOWN when blob doesn't exist", async () => {
-    const res = await route.handle(
-      makeReq("/v2/cloister/blobs/sha256:" + "e".repeat(64), "HEAD"),
-      env,
-    );
-    expect(res.status).toBe(404);
-  });
-
   it("rejects non-sha256 digest prefixes (forward-compat: future algos return 404)", async () => {
     const res = await route.handle(
       makeReq("/v2/cloister/blobs/sha512:" + "a".repeat(128)),
@@ -375,6 +340,129 @@ describe("OciRegistryRoute — blob pull", () => {
     expect(res.status).toBe(404);
     const body = await res.json() as { errors: { code: string }[] };
     expect(body.errors[0]!.code).toBe("BLOB_UNKNOWN");
+  });
+});
+
+// ── A read's answer, however it is asked for ─────────────────────────────
+
+const utf8 = (text: string): Uint8Array => new TextEncoder().encode(text);
+const headersOf = (response: Response): Record<string, string> => Object.fromEntries(response.headers);
+
+/** A content a repository holds, and the media type a read of it names. */
+interface Content {
+  readonly kind: "manifest" | "blob";
+  readonly bytes: Uint8Array;
+  readonly mediaType: string;
+}
+const manifestOf = (mediaType: string): Content =>
+  ({ kind: "manifest", bytes: utf8(JSON.stringify({ schemaVersion: 2, mediaType })), mediaType });
+const blobOf = (bytes: Uint8Array): Content => ({ kind: "blob", bytes, mediaType: "application/octet-stream" });
+
+const IMAGE = manifestOf("application/vnd.oci.image.manifest.v1+json");
+const INDEX = manifestOf("application/vnd.oci.image.index.v1+json");
+const LAYER = blobOf(utf8("a layer"));
+
+const CONTENTS: readonly (readonly [string, Content])[] = [
+  ["an image manifest", IMAGE],
+  ["an image index", INDEX],
+  ["a blob", LAYER],
+  ["an empty blob", blobOf(new Uint8Array(0))],
+  ["a blob the store keeps in chunks", blobOf(new Uint8Array(2 * 1024 * 1024 + 5).fill(7))],
+];
+
+describe("OciRegistryRoute — a read is answered the same however it is asked for", () => {
+  const route = new OciRegistryRoute({ gateway: GOLDEN_GATEWAY });
+  const REPO = "reads/app";
+  const VERSION = { "docker-distribution-api-version": "registry/2.0" };
+
+  /** A content put in REPO as a push puts it: its digest, and each path that names it. */
+  async function pushed({ kind, bytes }: Content): Promise<{ digest: string; paths: string[] }> {
+    const digest = await blobStoreStub(env).put(bytes);
+    const trust  = trustStoreStub(env);
+    await trust.recordRegistryMembership(REPO, digest, kind, 1_000);
+    const byDigest = `/v2/${REPO}/${kind}s/sha256:${digest}`;
+    if (kind === "blob") return { digest, paths: [byDigest] };
+    await trust.upsertRegistryTag(REPO, "latest", `sha256:${digest}`, 1_000);
+    return { digest, paths: [byDigest, `/v2/${REPO}/manifests/latest`] };
+  }
+
+  it.each(CONTENTS)("a HEAD of %s is its GET's answer without the bytes", async (_what, content) => {
+    const { digest, paths } = await pushed(content);
+    for (const path of paths) {
+      const get = await route.handle(makeReq(path), env);
+      expect(get.status, path).toBe(200);
+      expect(headersOf(get), path).toEqual({
+        ...VERSION,
+        "content-length":        String(content.bytes.byteLength),
+        "content-type":          content.mediaType,
+        "docker-content-digest": `sha256:${digest}`,
+        etag:                    `"sha256:${digest}"`,
+      });
+      expect(await digestBytes(new Uint8Array(await get.arrayBuffer())), path).toBe(digest);
+
+      const head = await route.handle(makeReq(path, "HEAD"), env);
+      expect(head.status, path).toBe(200);
+      expect(head.body, path).toBeNull();
+      expect(headersOf(head), path).toEqual(headersOf(get));
+    }
+  });
+
+  it.each(CONTENTS)("a client that holds %s is told so, and sent nothing of it", async (_what, content) => {
+    const { digest, paths } = await pushed(content);
+    const etag = `"sha256:${digest}"`;
+    for (const path of paths) {
+      for (const method of ["GET", "HEAD"] as const) {
+        const answer = await route.handle(makeReq(path, method, { "if-none-match": etag }), env);
+        expect(answer.status, `${method} ${path}`).toBe(304);
+        expect(answer.body, `${method} ${path}`).toBeNull();
+        expect(headersOf(answer), `${method} ${path}`).toEqual({ ...VERSION, etag });
+      }
+    }
+  });
+
+  it("a tag that moved is sent whole to a client that holds what it named before", async () => {
+    const before = await pushed(IMAGE);
+    await pushed(INDEX);
+    const answer = await route.handle(
+      makeReq(`/v2/${REPO}/manifests/latest`, "GET", { "if-none-match": `"sha256:${before.digest}"` }), env,
+    );
+    expect(answer.status).toBe(200);
+    expect(new Uint8Array(await answer.arrayBuffer())).toEqual(INDEX.bytes);
+  });
+
+  it("a content the repository recorded and the store does not hold is unknown, by the name it was asked for", async () => {
+    const digest = asDigest("e".repeat(64));
+    const conditions: readonly Record<string, string>[] = [{}, { "if-none-match": `"sha256:${digest}"` }];
+    const trust = trustStoreStub(env);
+    await trust.recordRegistryMembership(REPO, digest, "manifest", 1_000);
+    await trust.recordRegistryMembership(REPO, digest, "blob", 1_000);
+    await trust.upsertRegistryTag(REPO, "gone", `sha256:${digest}`, 1_000);
+    for (const [kind, reference, code] of [
+      ["manifest", `sha256:${digest}`, "MANIFEST_UNKNOWN"],
+      ["manifest", "gone", "MANIFEST_UNKNOWN"],
+      ["blob", `sha256:${digest}`, "BLOB_UNKNOWN"],
+    ] as const) {
+      for (const method of ["GET", "HEAD"] as const) {
+        for (const condition of conditions) {
+          const answer = await route.handle(makeReq(`/v2/${REPO}/${kind}s/${reference}`, method, condition), env);
+          expect(answer.status).toBe(404);
+          expect(await answer.json()).toEqual({ errors: [{ code, message: `${kind} unknown: ${reference}` }] });
+        }
+      }
+    }
+  });
+
+  it("a blob's bytes are read only to be sent", async () => {
+    const { digest, paths: [path] } = await pushed(LAYER);
+    const reached = async (method: "GET" | "HEAD", headers: Record<string, string> = {}): Promise<string[]> => {
+      const { callEnv, calls } = watchedStores(env);
+      await route.handle(makeReq(path, method, headers), callEnv);
+      return calls;
+    };
+    const held = { "if-none-match": `"sha256:${digest}"` };
+    expect(await reached("GET")).toEqual(["TRUST_STORE.hasRegistryMembership", "BLOB_STORE.get"]);
+    expect(await reached("HEAD")).toEqual(["TRUST_STORE.hasRegistryMembership", "BLOB_STORE.size"]);
+    expect(await reached("GET", held)).toEqual(["TRUST_STORE.hasRegistryMembership", "BLOB_STORE.size"]);
   });
 });
 

@@ -602,12 +602,10 @@ export class TrustStore extends DurableObject<Env> {
 
   // ── OCI registry tag index (cloister-cabd57) ────────────────────────────
   //
-  // Phase 1 (read-only pull path) — the RPC surface the OCI route relies
-  // on. Writes happen via the `dev/import-image.mjs` import path
-  // (operator-driven, deploy-time); reads happen on every `docker pull`.
-  // Schema lives in src/storage/registry-tags.ts; this class re-exports
-  // the helpers as DO RPC methods so callers don't poke at the SQL
-  // executor through the stub.
+  // The RPC surface the OCI route relies on: a pushed manifest writes its
+  // tag, and a pull by tag reads it. Schema lives in
+  // src/storage/registry-tags.ts; this class re-exports the helpers as DO
+  // RPC methods so callers don't poke at the SQL executor through the stub.
 
   /**
    * UPSERT a `(repo, tag) → manifest_digest` mapping. Idempotent on
@@ -616,9 +614,9 @@ export class TrustStore extends DurableObject<Env> {
    *
    * `manifestDigest` MUST be in "sha256:<64-hex>" form. The route layer
    * validates the prefix; this method trusts its caller. The bytes the
-   * digest points at MUST be in BlobStore — the OCI registry route
-   * doesn't check (the import script writes blob-then-tag, so the
-   * invariant holds at write time).
+   * digest points at MUST be in BlobStore: the route writes a manifest's
+   * blob and its repository's membership before its tag, so the
+   * invariant holds at write time.
    */
   upsertRegistryTag(
     repo:           string,

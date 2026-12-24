@@ -285,6 +285,26 @@ key still refuses a second row with one id (`test/bead-store.test.ts`,
 an id as a string, and the digest an attestation names is over the bead's id
 and its repository together.
 
+## Amendment 2026-12-24 — the store says how long a blob is (cloister-ca2582)
+
+`BlobStore.has` said that a blob is there and nothing more, so a caller that
+had to say how long it is, as the registry must of a HEAD (ADR-0002, amended
+2026-12-24), read all of it to count its bytes. `size` takes its place in the
+interface:
+
+```ts
+interface BlobStore {
+  put(bytes: Uint8Array): Promise<Digest>;
+  get(digest: Digest): Promise<Uint8Array | null>;
+  size(digest: Digest): Promise<number | null>;  // null when not present
+}
+```
+
+It answers both questions, a reachability scan's among them, and reads no
+blob: SQLite gives the length of a row's bytes without them, and a blob held
+in chunks is as long as its chunks are together. A store that gives no value's
+length keeps it beside the value when it puts it.
+
 ## See also
 
 - [ADR-0001](0001-workerd-mcp-gateway.md) — workerd choice; this ADR

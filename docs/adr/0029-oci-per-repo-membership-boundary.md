@@ -113,3 +113,28 @@ When `INTERLACE_ROOT_PUBKEY` is unset (dev mode), both endpoints remain unrestri
 5. **(follow-up)** auth-gate `_catalog` + `tags/list`.
 
 Each follow-up is independently shippable; this ADR establishes the model that makes them coherent.
+
+## Amendment — 2026-12-24, one read, however it is asked for (cloister-ca2582)
+
+**One function answers every read of a manifest or a blob, and it asks the
+repository's membership first** (`readContent`, `src/routes/oci-registry.ts`).
+The pull side above puts the check before each path's lookup, so four branches
+each made it: a manifest's and a blob's, by GET and by HEAD. The sketch's
+`blob.has` is now `size` (ADR-0003, amended 2026-12-24).
+
+A HEAD's answer is its GET's without the bytes (ADR-0002, amended 2026-12-24):
+the manifest's own media type, and the content's length. A blob's bytes are
+read from the store only to be sent. A manifest's are read however it is asked
+for, since it names its own media type.
+
+A client may name the content it holds by the tag every such answer carries
+(`If-None-Match`, RFC 9110 §13.1.2), and is answered 304 when what it asked for
+is still that. The membership comes before this too: a digest another
+repository recorded and one no repository holds get the same 404, byte for
+byte, whichever method asks and whatever condition it states, so a condition
+learns nothing a plain read does not.
+
+`test/routes/oci-registry.test.ts` holds each read to its GET, and
+`test/routes/oci-cross-tenant-isolation.test.ts` holds a read of another
+repository's content to a read of what none holds, for both methods, with and
+without a condition.

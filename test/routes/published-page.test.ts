@@ -3,11 +3,21 @@
 // The pages the gateway lets a cache keep (src/routes/published-page.ts). A
 // cache that is told its copy is current goes on serving it, so a page's tag
 // is its content's digest and a 304 answers that tag alone (ADR-0007, amended
-// 2026-12-24).
+// 2026-12-24). And the shipped gateway, asked at each path its routes claim:
+// which answers are such pages, and that a HEAD is answered as its GET is
+// (ADR-0002, amended 2026-12-24).
 
 import { beforeAll, describe, expect, it } from "vitest";
 import { createExecutionContext, env } from "cloudflare:test";
-import { CA_BUNDLE_PATHS, claimSegments, FIXED_MOUNTS, IDENTITY_BRIDGE_PATHS, MCP_REGISTRY_PATHS, WELL_KNOWN_INTERLACE_PATH } from "../../src/manifest/route-claims.ts";
+import {
+  CA_BUNDLE_PATHS,
+  claimSegments,
+  FIXED_MOUNTS,
+  IDENTITY_BRIDGE_PATHS,
+  MCP_REGISTRY_PATHS,
+  WELL_KNOWN_INTERLACE_PATH,
+  type Claim,
+} from "../../src/manifest/route-claims.ts";
 import { instantiate } from "../../src/manifest/runtime.ts";
 import { Router } from "../../src/router.ts";
 import { publishedPage } from "../../src/routes/published-page.ts";
@@ -74,9 +84,53 @@ describe("publishedPage", () => {
   });
 });
 
-// Every GET a fixed kind's route answers, asked of the shipped gateway. One
-// that a cache may keep is a page, so a claim added for a page that is written
-// another way is refused here.
+// ── The shipped gateway, asked at each path its routes claim ───────────────
+
+/** Where a claim whose route finds a thing by its name is asked for one there is. The registry's is read from its listing. */
+const NAMED = new Map<string, string>([
+  [IDENTITY_BRIDGE_PATHS.webfinger, "/.well-known/webfinger?resource=acct:cluster@gateway.test"],
+  [CA_BUNDLE_PATHS.epoch, "/interlace/ca-bundle/1"],
+]);
+
+/** The path a claim is asked at: a thing's there is, or its own with each parameter filled in. */
+const pathFor = (pathname: string): string =>
+  NAMED.get(pathname) ??
+  `/${claimSegments(pathname).map((s) => (s.kind === "literal" ? s.text : "x")).join("/")}`;
+
+const CLAIMS: readonly Claim[] = Object.values(FIXED_MOUNTS).flatMap((mount): readonly Claim[] => mount.claims);
+
+const router = new Router(
+  instantiate({ ...shippedGateway, actor: { ...shippedGateway.actor, fingerprint: ACTOR_FINGERPRINT } }),
+);
+let at: Env;
+const ask = (method: "GET" | "HEAD", pathname: string, headers: Record<string, string> = {}): Promise<Response> =>
+  router.handle(new Request(`https://gateway.test${pathFor(pathname)}`, { method, headers }), at, createExecutionContext());
+
+beforeAll(async () => {
+  // No NOTME_JWT: the JWKS publishes the actor's own key (the pool's stands in for a signer that refuses).
+  at = withTrustStoreOfItsOwn(
+    Object.assign({}, env, { INTERLACE_MASTER_PUBKEY: ACTOR_KEY_B64, NOTME_JWT: undefined }) as Env,
+  );
+  expect(await trustStoreStub(at).recordReceiptKey(1, new Uint8Array(32).fill(1))).toEqual({ recorded: true });
+  const listing = await (await ask("GET", MCP_REGISTRY_PATHS.list)).json() as { servers: { server: { name: string } }[] };
+  NAMED.set(MCP_REGISTRY_PATHS.detail, `${MCP_REGISTRY_PATHS.list}/${listing.servers[0].server.name}`);
+});
+
+// The runtime sends a HEAD's answer without its content, and with the
+// content's length (gen/test/emit-workerd-code.test.mjs reads it off the
+// wire), so a route answers one with the answer it writes for the GET.
+describe("a HEAD is answered as its GET is", () => {
+  const READS = CLAIMS.filter((claim) => claim.methods !== "any" && claim.methods.includes("HEAD")).map((claim) => claim.pathname);
+
+  it.each(READS)("%s", async (pathname) => {
+    const [get, head] = [await ask("GET", pathname), await ask("HEAD", pathname)];
+    expect(head.status).toBe(get.status);
+    expect(headersOf(head)).toEqual(headersOf(get));
+  });
+});
+
+// Every GET a fixed kind's route answers. One that a cache may keep is a page,
+// so a claim added for a page that is written another way is refused here.
 describe("each answer the gateway lets a cache keep", () => {
   /** What a page says of itself beside its tag. */
   const PAGE = {
@@ -100,45 +154,16 @@ describe("each answer the gateway lets a cache keep", () => {
     [MCP_REGISTRY_PATHS.detail, PAGE],
   ]);
 
-  /** Where a claim whose route finds a thing by its name is asked for one there is. The registry's is read from its listing. */
-  const NAMED = new Map<string, string>([
-    [IDENTITY_BRIDGE_PATHS.webfinger, "/.well-known/webfinger?resource=acct:cluster@gateway.test"],
-    [CA_BUNDLE_PATHS.epoch, "/interlace/ca-bundle/1"],
-  ]);
-
-  /** The path a claim is asked at: a thing's there is, or its own with each parameter filled in. */
-  const pathFor = (pathname: string): string =>
-    NAMED.get(pathname) ??
-    `/${claimSegments(pathname).map((s) => (s.kind === "literal" ? s.text : "x")).join("/")}`;
-
-  const GETS = Object.values(FIXED_MOUNTS)
-    .flatMap((mount): readonly { readonly methods: "any" | readonly string[]; readonly pathname: string }[] => mount.claims)
+  const GETS = CLAIMS
     .filter((claim) => claim.methods === "any" || claim.methods.includes("GET"))
     .map((claim) => claim.pathname);
-
-  const router = new Router(
-    instantiate({ ...shippedGateway, actor: { ...shippedGateway.actor, fingerprint: ACTOR_FINGERPRINT } }),
-  );
-  let at: Env;
-  const get = (pathname: string, headers: Record<string, string> = {}): Promise<Response> =>
-    router.handle(new Request(`https://gateway.test${pathFor(pathname)}`, { headers }), at, createExecutionContext());
-
-  beforeAll(async () => {
-    // No NOTME_JWT: the JWKS publishes the actor's own key (the pool's stands in for a signer that refuses).
-    at = withTrustStoreOfItsOwn(
-      Object.assign({}, env, { INTERLACE_MASTER_PUBKEY: ACTOR_KEY_B64, NOTME_JWT: undefined }) as Env,
-    );
-    expect(await trustStoreStub(at).recordReceiptKey(1, new Uint8Array(32).fill(1))).toEqual({ recorded: true });
-    const listing = await (await get(MCP_REGISTRY_PATHS.list)).json() as { servers: { server: { name: string } }[] };
-    NAMED.set(MCP_REGISTRY_PATHS.detail, `${MCP_REGISTRY_PATHS.list}/${listing.servers[0].server.name}`);
-  });
 
   it("names only claims a GET reaches", () => {
     expect([...PAGES.keys()].filter((pathname) => !GETS.includes(pathname))).toEqual([]);
   });
 
   it.each(GETS)("GET %s", async (pathname) => {
-    const answer = await get(pathname);
+    const answer = await ask("GET", pathname);
     const etag = await tagOf(await answer.arrayBuffer());
     const page = PAGES.get(pathname);
     if (page === undefined) {
@@ -148,7 +173,7 @@ describe("each answer the gateway lets a cache keep", () => {
     expect(answer.status).toBe(200);
     expect(headersOf(answer)).toEqual({ ...page, etag });
 
-    const held = await get(pathname, { "if-none-match": etag });
+    const held = await ask("GET", pathname, { "if-none-match": etag });
     const { "content-type": _type, ...fields } = page;
     expect(held.status).toBe(304);
     expect(headersOf(held)).toEqual({ ...fields, etag });

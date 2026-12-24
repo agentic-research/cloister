@@ -36,11 +36,11 @@ describe("BlobStore DO — basic ops", () => {
     expect(result).toBeNull();
   });
 
-  it("has returns true for stored digest, false otherwise", async () => {
+  it("size is the bytes a blob holds, 0 for an empty one, and null for a digest that was never put", async () => {
     const stub = blobStoreStub(env);
-    const d = await stub.put(enc("has-test"));
-    expect(await stub.has(d)).toBe(true);
-    expect(await stub.has(asDigest("f".repeat(64)))).toBe(false);
+    expect(await stub.size(await stub.put(enc("size-test: α")))).toBe(13);
+    expect(await stub.size(await stub.put(new Uint8Array(0)))).toBe(0);
+    expect(await stub.size(asDigest("f".repeat(64)))).toBeNull();
   });
 });
 
@@ -94,12 +94,13 @@ describe("BlobStore DO — a blob over 1 MiB, held as its chunks", () => {
     await expect(() => stub.put(bytes)).rejects.toThrow(REFUSED);
 
     expect(await heldChunks(digest)).toEqual([]);
-    expect([await stub.has(digest), await stub.get(digest), await stub.getWithin([digest], bytes.length)])
-      .toEqual([false, null, [null]]);
+    expect([await stub.size(digest), await stub.get(digest), await stub.getWithin([digest], bytes.length)])
+      .toEqual([null, null, [null]]);
 
     await takeRows(stub, "store_blob_chunks");
     expect(await stub.put(bytes)).toBe(digest);
     expect(await heldChunks(digest)).toEqual([0, 1, 2]);
+    expect(await stub.size(digest)).toBe(bytes.length);
     expect(await digestBytes((await stub.get(digest))!)).toBe(digest);
   });
 
@@ -207,7 +208,7 @@ describe("BlobStore DO + bead canonical bytes (ADR-0012 handoff invariant)", () 
     expect(dA).not.toBe(dB);
   });
 
-  it("simulated cross-DO recovery: caller A puts, caller B can recover via has()/get()", async () => {
+  it("simulated cross-DO recovery: caller A puts, caller B can recover via size()/get()", async () => {
     // Per ADR-0012's recovery path: if BeadStore writes a row referencing
     // a digest, TrustStore can later verify the blob exists (recovery
     // probe) and read its contents. This test simulates that handoff
@@ -219,7 +220,7 @@ describe("BlobStore DO + bead canonical bytes (ADR-0012 handoff invariant)", () 
     const bytes = beadCanonicalBytesV1(bead);
 
     const digest = await writer.put(bytes);
-    expect(await reader.has(digest)).toBe(true);
+    expect(await reader.size(digest)).toBe(bytes.length);
     const recovered = await reader.get(digest);
     expect(recovered).not.toBeNull();
     expect(dec(recovered!)).toBe(dec(bytes));

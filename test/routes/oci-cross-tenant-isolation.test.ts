@@ -12,7 +12,9 @@
 
 import { env, runInDurableObject } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
+import { blobStoreStub } from "../../src/blob-store.ts";
 import { OciRegistryRoute } from "../../src/routes/oci-registry.ts";
+import { trustStoreStub } from "../../src/trust-store.ts";
 import { GOLDEN_GATEWAY } from "../helpers/signed-request.ts";
 
 beforeEach(async () => {
@@ -86,6 +88,38 @@ describe("OCI cross-tenant isolation (cloister-7c0a0b / ADR-0029)", () => {
       mkReq(`/v2/tenant-b/cache/blobs/sha256:${digest}`, "HEAD"), env,
     );
     expect(crossRepoHead.status).toBe(404);
+  });
+
+  it("a read of another repository's content is answered as a read of what no repository holds, however it is asked for", async () => {
+    const absent = "0".repeat(64);
+    const pushed = {
+      blobs:     new TextEncoder().encode("asked-for-every-way"),
+      manifests: new TextEncoder().encode(JSON.stringify({ schemaVersion: 2, asked: "every way" })),
+    };
+    const trust = trustStoreStub(env);
+    for (const [collection, bytes] of Object.entries(pushed)) {
+      const digest = await blobStoreStub(env).put(bytes);
+      await trust.recordRegistryMembership("tenant-a/cache", digest, collection === "blobs" ? "blob" : "manifest", 1_000);
+      const read = (repo: string, name: string, method: "GET" | "HEAD", headers: Record<string, string>) =>
+        route.handle(mkReq(`/v2/${repo}/${collection}/sha256:${name}`, method, { headers }), env);
+
+      for (const method of ["GET", "HEAD"] as const) {
+        // No condition, the content's own tag, and any tag at all.
+        for (const condition of [undefined, (name: string) => `"sha256:${name}"`, () => "*"]) {
+          const headers = (name: string): Record<string, string> =>
+            condition === undefined ? {} : { "if-none-match": condition(name) };
+          const own = await read("tenant-a/cache", digest, method, headers(digest));
+          expect(own.status).toBe(condition === undefined ? 200 : 304);
+
+          const others = await read("tenant-b/cache", digest, method, headers(digest));
+          const nobodys = await read("tenant-b/cache", absent, method, headers(absent));
+          expect(others.status).toBe(404);
+          expect(others.status).toBe(nobodys.status);
+          expect([...others.headers]).toEqual([...nobodys.headers]);
+          expect((await others.text()).replace(digest, () => absent)).toBe(await nobodys.text());
+        }
+      }
+    }
   });
 
   it("manifest pushed by digest under repo A is NOT readable from repo B", async () => {

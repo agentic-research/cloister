@@ -84,24 +84,23 @@ describe("FIXED_MOUNTS", () => {
   // Written out here, not imported, so a path that moves in the module fails
   // a test rather than moving every test that reads it with it.
   it("mounts each kind where its specification, or the clients that call it, look for it", () => {
-    const GET = ["GET"];
     const READ = ["GET", "HEAD"];
     expect(FIXED_MOUNTS).toEqual({
-      health: { path: "/health", claims: [{ methods: GET, pathname: "/health" }] },
+      health: { path: "/health", claims: [{ methods: READ, pathname: "/health" }] },
       mcp: { path: "/mcp", claims: [{ methods: "any", pathname: "/mcp" }] },
       serviceBindingProxy: { path: "/identity", claims: [{ methods: "any", pathname: "/identity/*" }] },
       wellKnownInterlace: {
         path: "/.well-known/interlace/index.json",
-        claims: [{ methods: GET, pathname: "/.well-known/interlace/index.json" }],
+        claims: [{ methods: READ, pathname: "/.well-known/interlace/index.json" }],
       },
-      disclosure: { path: "/interlace/peers", claims: [{ methods: GET, pathname: "/interlace/peers/:fp" }] },
+      disclosure: { path: "/interlace/peers", claims: [{ methods: ["GET"], pathname: "/interlace/peers/:fp" }] },
       wellKnownIdentityBridge: {
         path: "/",
         claims: [
-          { methods: GET, pathname: "/.well-known/openid-configuration" },
-          { methods: GET, pathname: "/.well-known/jwks.json" },
-          { methods: GET, pathname: "/.well-known/webfinger" },
-          { methods: GET, pathname: "/.well-known/nostr.json" },
+          { methods: READ, pathname: "/.well-known/openid-configuration" },
+          { methods: READ, pathname: "/.well-known/jwks.json" },
+          { methods: READ, pathname: "/.well-known/webfinger" },
+          { methods: READ, pathname: "/.well-known/nostr.json" },
           { methods: ["POST"], pathname: "/oauth/token" },
         ],
       },
@@ -121,19 +120,29 @@ describe("FIXED_MOUNTS", () => {
       wellKnownMcpRegistry: {
         path: "/.well-known/mcp-registry",
         claims: [
-          { methods: GET, pathname: "/.well-known/mcp-registry/v0.1/servers" },
-          { methods: GET, pathname: "/.well-known/mcp-registry/v0.1/servers/:name+" },
+          { methods: READ, pathname: "/.well-known/mcp-registry/v0.1/servers" },
+          { methods: READ, pathname: "/.well-known/mcp-registry/v0.1/servers/:name+" },
         ],
       },
       caBundle: {
         path: "/interlace/ca-bundle",
         claims: [
-          { methods: GET, pathname: "/interlace/ca-bundle" },
-          { methods: GET, pathname: "/interlace/ca-bundle/:epoch" },
+          { methods: READ, pathname: "/interlace/ca-bundle" },
+          { methods: READ, pathname: "/interlace/ca-bundle/:epoch" },
         ],
       },
       vaultProxy: { path: "/vault/proxy", claims: [{ methods: "any", pathname: "/vault/proxy/*" }] },
     });
+  });
+
+  // RFC 9110 §9.1 has a server support both. A disclosure is content a
+  // receipt is signed over, and a HEAD's answer has none.
+  it("answers a HEAD wherever it answers a GET, but for a disclosure", () => {
+    const getAlone = Object.entries(FIXED_MOUNTS)
+      .flatMap(([kind, mount]) => (mount.claims as readonly Claim[]).map((claim) => [kind, claim.methods] as const))
+      .filter(([, methods]) => methods !== "any" && methods.includes("GET") && !methods.includes("HEAD"))
+      .map(([kind]) => kind);
+    expect(getAlone).toEqual(["disclosure"]);
   });
 
   it.each(Object.entries(FIXED_MOUNTS))("%s is mounted where requests reach, and answers only beneath it", (_kind, mount) => {
@@ -465,7 +474,7 @@ describe("checkGateway: where each route answers", () => {
     );
     refused(
       gateway(proxyAt("/.well-known"), { path: "/", kind: { wellKnownIdentityBridge: null } }),
-      'manifest: route 2 (wellKnownIdentityBridge at "/") can answer no GET request to /.well-known/openid-configuration: route 1 (httpProxy at "/.well-known") answers each one first',
+      'manifest: route 2 (wellKnownIdentityBridge at "/") can answer no GET or HEAD request to /.well-known/openid-configuration: route 1 (httpProxy at "/.well-known") answers each one first',
     );
     // One endpoint taken is enough: the catalog would never be served.
     refused(

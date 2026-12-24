@@ -216,7 +216,7 @@ export class WorkerdBlobStore implements BlobStore {
     const out: Array<Uint8Array | null> = [];
     let total = 0;
     for (const digest of entries) {
-      const size = digest === null ? null : this.size(digest);
+      const size = digest === null ? null : await this.size(digest);
       if (out.length > 0 && total + (size ?? 0) > maxBytes) break;
       total += size ?? 0;
       out.push(digest === null || size === null ? null : await this.get(digest));
@@ -224,8 +224,7 @@ export class WorkerdBlobStore implements BlobStore {
     return out;
   }
 
-  /** The byte length of the blob `digest` names, or null where the store holds none. */
-  private size(digest: Digest): number | null {
+  async size(digest: Digest): Promise<number | null> {
     const single = this.sql.run<{ n: number }>(
       `SELECT length(bytes) AS n FROM ${this.blobs} WHERE digest = ?`,
       digest,
@@ -238,20 +237,6 @@ export class WorkerdBlobStore implements BlobStore {
     );
     for (const row of chunked) return row.n;
     return null;
-  }
-
-  async has(digest: Digest): Promise<boolean> {
-    const cursor = this.sql.run<{ one: number }>(
-      `SELECT 1 AS one FROM ${this.blobs} WHERE digest = ? LIMIT 1`,
-      digest,
-    );
-    for (const _ of cursor) return true;
-    const chunked = this.sql.run<{ one: number }>(
-      `SELECT 1 AS one FROM ${this.chunks} WHERE digest = ? LIMIT 1`,
-      digest,
-    );
-    for (const _ of chunked) return true;
-    return false;
   }
 }
 

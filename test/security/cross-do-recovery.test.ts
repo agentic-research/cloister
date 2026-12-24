@@ -459,7 +459,7 @@ describe("cross-DO recovery (cloister-fff647, wired to production orchestrator i
 
     // ── Assertion: bead row in BeadStore now has the title + digest.
     const blobStore = blobStoreStub(env);
-    expect(await blobStore.has(recovered.digest!)).toBe(true);
+    expect(await blobStore.size(recovered.digest!)).toBeGreaterThan(0);
 
     // ── Assertion: attestation row landed for the recovered digest, no
     //              pending queue residue.
@@ -549,7 +549,7 @@ describe("cross-DO recovery (cloister-fff647, wired to production orchestrator i
 
     // ── Assertion: digest landed in BlobStore.
     const blobStore = blobStoreStub(env);
-    expect(await blobStore.has(recovered.digest!)).toBe(true);
+    expect(await blobStore.size(recovered.digest!)).toBeGreaterThan(0);
 
     // ── Assertion: attestation now in TrustStore, no pending residue.
     expect(await findByContent(peer, recovered.digest!)).not.toBeNull();

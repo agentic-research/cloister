@@ -56,8 +56,8 @@ export interface BlobStore {
   /** Read bytes by digest, or null if not present. */
   get(digest: Digest): Promise<Uint8Array | null>;
 
-  /** Cheap existence check — useful for GC reachability scans. */
-  has(digest: Digest): Promise<boolean>;
+  /** How many bytes the blob `digest` names holds, 0 for an empty one, or null if not present. None is read. */
+  size(digest: Digest): Promise<number | null>;
 }
 
 export interface RefStore {

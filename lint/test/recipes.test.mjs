@@ -200,7 +200,7 @@ test("Phase 2: a gateway/gateway.json the gateway refuses fails the lint, with t
     assert.equal(r.status, 1);
     assert.ok(
       r.stdout.includes(
-        'the gateway refuses gateway/gateway.json: manifest: route 2 (health at "/health") can answer no GET request to /health: route 1 (health at "/health") answers each one first',
+        'the gateway refuses gateway/gateway.json: manifest: route 2 (health at "/health") can answer no GET or HEAD request to /health: route 1 (health at "/health") answers each one first',
       ),
       r.stdout,
     );

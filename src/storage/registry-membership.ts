@@ -84,7 +84,7 @@ export function recordMembership(
 /**
  * Membership probe: does `repo` have access to `digest` (under `kind`)?
  *
- * The OCI pull surface calls this BEFORE BlobStore.get/has — a `false`
+ * The OCI pull surface calls this BEFORE BlobStore.get/size — a `false`
  * return means the route MUST return constant-shape 404 (matching the
  * §9.4 "exists but not yours" precedent from threat-model.md / ADR-0024).
  * The response is indistinguishable from "digest doesn't exist anywhere"
