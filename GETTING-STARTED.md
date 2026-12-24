@@ -605,7 +605,13 @@ The calls below go through the harness shim at `127.0.0.1:8799`, which signs
 each request it forwards with a certificate under the gateway's trust root,
 printed by the program `HARNESS_SHIM_CERTIFICATE_COMMAND` names
 ([src/harness-shim](src/harness-shim/README.md#run-it)); `cloister run` starts
-one for its agent, with the run's certificates.
+one for its agent, with the run's certificates. The shim relays a 2xx answer
+once its receipt verifies against the key the shim is given,
+`HARNESS_SHIM_RECEIPT_KEY`: the gateway signs receipts
+([`RECEIPT_SIGNING_KEY`](#10-hardening-for-prod), or notme's signer), and the
+shim is given the public key it signs with
+([what it checks](src/harness-shim/README.md#what-it-checks)). An answer
+without a valid receipt reaches you as `502 shim_receipt_refused`.
 
 ```sh
 # List the MCP tools cloister exposes (bead_* + lsp_* + lifecycle)
@@ -810,7 +816,8 @@ unavailable`). It is off only under `CLOISTER_MODE=dev` with no authority set
 INTERLACE_ROOT_PUBKEY=<base64-of-master-pubkey>
 INTERLACE_MASTER_PUBKEY=<same>
 INTERLACE_DISCLOSURE_HMAC_KEY=<random-hmac-key>
-# Interlace 0.2.0 receipts (optional Phase 1 emit; Phase 2 cutover is operator action)
+# Interlace 0.2.0 receipts: the gateway signs each answer a lease admitted, and
+# a peer, the harness shim among them, refuses one without a valid receipt
 RECEIPT_SIGNING_KEY=<base64 of the signer's 64-byte Ed25519 keypair: its seed, then the seed's public key>
 RECEIPT_EPOCH=1
 ```

@@ -5,7 +5,9 @@ Codex) reach cloister's `/vault/proxy/<name>` route. The harness points its
 provider base URL at the shim; the shim attaches a valid Interlace lease to
 each request and forwards to cloister, streaming the response back. An MCP
 client that cannot sign reaches the gateway's `/mcp` through it the same way
-([what it forwards](#what-it-forwards)).
+([what it forwards](#what-it-forwards)), and there the shim relays a 2xx
+answer once the receipt the gateway signs for it verifies
+([what it checks](#what-it-checks)).
 
 The harness ends up holding a **localhost URL only** — not the LLM API key
 (vaulted in cloister, injected inside the `CredentialVault` DO) and not the
@@ -46,6 +48,12 @@ its settings from the environment (`settings.ts`):
 | `HARNESS_SHIM_PORT` | local listen port, 1 to 65535 in decimal digits with no leading zero (`8799` when unset or empty; the shim refuses any other text at start) |
 | `HARNESS_SHIM_CERTIFICATE_COMMAND` | the absolute path of a program the shim runs, with no arguments, each time it needs a certificate |
 | `HARNESS_SHIM_PRESERVE_AUTH` | set to any text to carry the harness's own `Authorization` on, as an audit run does |
+| `HARNESS_SHIM_RECEIPT_KEY` | the base64 of the 32-byte Ed25519 public key the gateway signs its receipts with, in either alphabet, padded or not; with none the shim answers `/mcp` itself ([what it checks](#what-it-checks)) |
+| `HARNESS_SHIM_RECEIPT_EPOCH` | the epoch the gateway signs at, in decimal digits with no leading zero (`1` when unset or empty, as the gateway reads `RECEIPT_EPOCH`) |
+| `HARNESS_SHIM_RECEIPT_ACTOR_FP` | the fingerprint the gateway's receipts name, 64 hex digits (the SHA-256 of the key when unset or empty, as the gateway reads `RECEIPT_ACTOR_FP`) |
+
+The shim refuses at start an epoch or a fingerprint set with no key, and a
+setting written any other way, naming the setting and not its value.
 
 The program prints one JSON object of three texts, each base64url without
 padding: the certificate's DER, the 32-byte Ed25519 seed of the key it names,
@@ -68,6 +76,7 @@ printed.
 ```sh
 export CLOISTER_BASE_URL="https://cloister.example"
 export HARNESS_SHIM_CERTIFICATE_COMMAND=/usr/local/bin/print-lease-certificate
+export HARNESS_SHIM_RECEIPT_KEY="<the base64 of the gateway's receipt public key>"
 node src/harness-shim/main.ts
 ```
 
@@ -109,6 +118,47 @@ vault relays among them, is the answer the shim relays, with its `Location` as
 written, and the harness's client may follow it itself, as it would with no
 shim. So the request, its lease and, in audit mode, the harness's own
 `Authorization` go to the gateway alone (ADR-0040, amended 2026-12-23).
+
+## What it checks
+
+The gateway signs each 2xx answer it gives a request admitted by a lease: its
+`Interlace-Receipt` commits to the request the lease signed and to the answer
+as the gateway wrote it, its status, the headers
+[RECEIPTS.md](../../interlace-spec/0.2.0-draft/RECEIPTS.md) §2.1 lists, and
+its body. On `/mcp` the shim holds each answer to it as a peer of the gateway
+does (§2.2.1), with the verifier a peer runs (`verifyReceiptPLive`,
+[`src/wire/receipt-verify.ts`](../wire/receipt-verify.ts)), over the request
+its lease signed and the answer as it arrived:
+
+| Answer on `/mcp` | What the harness receives |
+|---|---|
+| a 2xx whose receipt verifies | the answer as the gateway wrote it, its receipt with it |
+| a 2xx with no receipt, or one that fails | `502 {"error":"shim_receipt_refused","reason":"…"}`, and no byte of the answer; the shim says why on stderr |
+| a 3xx, 4xx or 5xx | the answer as it is: none owes a receipt (§2.6) |
+| any, from a shim given no key | `503 {"error":"shim_receipt_key_unset","setting":"HARNESS_SHIM_RECEIPT_KEY"}`, before a certificate is asked for |
+
+It asks for the answer in the identity coding, whatever the harness asked
+for, since a receipt commits to the answer as the gateway wrote it, and reads
+it whole before it relays a byte. The vault proxy signs no receipt yet
+(§2.6), so its answers stream back unchecked, from a shim with a key or none.
+
+`cloister run` gives its shim the key, epoch and fingerprint of the run's
+authority, which signs the receipts of the run's gateway. Started by hand, the
+shim is given the gateway's. A gateway that signs with a key of its own,
+`RECEIPT_SIGNING_KEY` (the base64 of an Ed25519 seed and then its public key),
+signs at `RECEIPT_EPOCH` and names `RECEIPT_ACTOR_FP` in its receipts. The
+shim reads its two settings of those as the gateway reads them, with the same
+defaults, so where the gateway's are unset the shim is given the key alone.
+The public key is the last 32 of the 64 bytes the setting decodes to, which
+the shell takes without the setting reaching a command line:
+
+```sh
+export HARNESS_SHIM_RECEIPT_KEY="$(printf %s "$RECEIPT_SIGNING_KEY" | base64 -d | tail -c 32 | base64)"
+```
+
+A gateway bound to notme's receipt signer (`NOTME_RECEIPTS`) signs through
+notme instead, with notme's key and at notme's epoch, and its receipts name
+that key's SHA-256, so the shim is given notme's key and epoch.
 
 ## Where its certificates come from
 
@@ -159,6 +209,14 @@ The shim doesn't change that boundary; it only carries the lease.
   nothing; a request on a surface reaches the gateway at the URL it was
   signed over; and a redirect the gateway answers with reaches the client as
   the gateway wrote it, while the place it names receives nothing.
+- **What it checks** — `lint/test/harness-shim-receipts.test.mjs` puts the
+  shim before a stand-in that signs with the gateway's receipt emitter, and
+  watches it relay a 2xx whose receipt verifies, refuse one with none, one
+  another key signed, one of another epoch or fingerprint, one whose body,
+  header or status changed after it was signed, one compressed after it was
+  signed and another request's receipt, relay a 4xx or 5xx as it is, ask for
+  the identity coding, and read its settings as the gateway reads its own;
+  `cli/test/harness/receipt-wire.test.mjs` puts it before `wrangler dev`.
 - **Its certificates** — `lint/test/harness-shim-cert-source.test.mjs` holds
   the identity checks, the renewal, the run's channel and the program, with
   certificates a run's authority issued; `lint/test/harness-shim-lifeline.test.mjs`

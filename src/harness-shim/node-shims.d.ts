@@ -21,7 +21,7 @@ declare module "node:http" {
   export interface ServerResponse {
     statusCode: number;
     setHeader(name: string, value: string): void;
-    end(chunk?: string): void;
+    end(chunk?: string | Uint8Array): void;
   }
   export interface Server {
     listen(port: number, host: string, cb: () => void): Server;
@@ -49,6 +49,13 @@ declare module "node:child_process" {
 // A certificate the shim is given, read for the key it names and its window
 // (certificate-source.ts).
 declare module "node:crypto" {
+  // The actor fingerprint a receipt names unless one is pinned: SHA-256 of
+  // the key that signs it (index.ts).
+  export interface Hash {
+    update(data: Uint8Array): Hash;
+    digest(): Uint8Array;
+  }
+  export function createHash(algorithm: "sha256"): Hash;
   export interface KeyObject {
     asymmetricKeyType?: string;
     export(options: { format: "jwk" }): { x?: string };

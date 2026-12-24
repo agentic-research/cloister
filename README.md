@@ -420,7 +420,11 @@ decimal digits. A receipt covers the response's status, body and allowlisted
 headers as they are sent, its length among them, so a client that checks one
 asks for the identity coding (`Accept-Encoding: identity`): a coding applied
 after the gateway signs changes them
-([RECEIPTS.md](interlace-spec/0.2.0-draft/RECEIPTS.md) §2.1, §2.2.1).
+([RECEIPTS.md](interlace-spec/0.2.0-draft/RECEIPTS.md) §2.1, §2.2.1). The
+harness shim is such a client: on `/mcp` it relays a 2xx answer once its
+receipt verifies against the key it is given, and answers one without a valid
+receipt with 502
+([src/harness-shim](src/harness-shim/README.md#what-it-checks)).
 
 The same code runs on Cloudflare Workers (`wrangler.toml`) and under
 `workerd` (`gateway/config.capnp`), and `lint:binding-parity` holds the two to

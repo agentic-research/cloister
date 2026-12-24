@@ -505,7 +505,11 @@ Ed25519 sign.
 > names the same header as the audit receipt of its own committed fields
 > (`receipt-commitment.md`), leaving its encoding and signature
 > unspecified. No actor publishes the read-receipt log below yet: what
-> it holds is open (§11, question 8).
+> it holds is open (§11, question 8). Cloister's harness shim, a peer of
+> its gateway for the harness behind it, treats a 2xx answer on `/mcp`
+> without a valid receipt as failed (§8.3), and relays the
+> credential-isolation proxy's answers unchecked (cloister ADR-0040,
+> amended 2026-12-23).
 
 A's implementation **MUST** emit a valid receipt on every 2xx
 authenticated response. Failure to emit (no header, malformed header,
@@ -961,7 +965,12 @@ mandate a global cutover date.
    gateway signs receipts and is sent none: its requests to an
    upstream carry no lease. The `peer_receipts` table planned here is
    retired: TrustStore drops it when it holds no row and keeps one
-   that holds a row (cloister ADR-0007, amended 2026-12-23).
+   that holds a row (cloister ADR-0007, amended 2026-12-23). The
+   harness shim, which signs a harness's requests, is sent the
+   gateway's receipts on `/mcp`: it verifies each (§2.2.1) against
+   the key, epoch and fingerprint it is given, refuses a 2xx without a
+   valid one (§8.3), and relays a verified answer with its receipt
+   (cloister ADR-0040, amended 2026-12-23).
 4. Stream commitments are not implemented: the edge answers each
    request with one body and writes no stream (§2.4's status; cloister
    ADR-0015, amended 2026-12-23).

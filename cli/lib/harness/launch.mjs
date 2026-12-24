@@ -56,6 +56,7 @@ import {
 } from "../../../src/harness-shim/certificate-protocol.ts";
 import { SHIM_SETTINGS } from "../../../src/harness-shim/settings.ts";
 import { tcpPortValue } from "../../../src/wire/decimal.ts";
+import { hexEncode } from "../../../src/wire/hex.ts";
 import { MAX_CLOCK_SKEW_MS } from "../../../src/wire/lease-envelope.ts";
 import { VAULT_PROXY_PREFIX } from "../../../src/manifest/route-paths.ts";
 import {
@@ -1289,15 +1290,22 @@ export function assertPortsFree(ports, deps = {}) {
  * the operator's (ADR-0042, amended 2026-12-23). A shim a run starts serves
  * that run: its certificates are the run's, which it asks the run for over its
  * channel, so it is given no certificate command, and it carries the harness's
- * own Authorization on only in audit mode.
+ * own Authorization on only in audit mode. The run's authority signs the
+ * receipts of its gateway's answers (`runReceiptSigner`,
+ * src/routes/receipt-emitter.ts), so the shim holds each to the authority's
+ * key, epoch and fingerprint (ADR-0040, amended 2026-12-23).
  *
  * @param {Pick<import("./types.mjs").LaunchPlan, "shimPort" | "auth">} plan
+ * @param {Pick<import("./dev-authority.mjs").DevAuthority, "masterPubB64Std" | "epoch" | "actorFp">} authority
  * @returns {Record<string, string>}
  */
-export function shimEnvironment(plan) {
+export function shimEnvironment(plan, authority) {
   return {
     [SHIM_SETTINGS.port]: String(plan.shimPort),
     [SHIM_SETTINGS.cloisterBaseUrl]: CLOISTER_BASE,
+    [SHIM_SETTINGS.receiptKey]: authority.masterPubB64Std,
+    [SHIM_SETTINGS.receiptEpoch]: String(authority.epoch),
+    [SHIM_SETTINGS.receiptActorFp]: hexEncode(authority.actorFp),
     // Audit preserves the harness's own Authorization (OAuth) through to
     // cloister's passthrough proxy; custody strips it (cloister injects).
     ...(plan.auth.mode === "audit" ? { [SHIM_SETTINGS.preserveAuth]: "1" } : {}),
@@ -1617,7 +1625,7 @@ export async function launchSession(plan, artifacts, deps = {}) {
       // closes it when the run ends, which ends the shim.
       stdio: ["ignore", "inherit", "inherit", "ipc"],
       detached: true,
-      env: shimEnvironment(plan),
+      env: shimEnvironment(plan, authority),
     });
     started.push({ name: "the harness shim", child: shim });
     watch("the harness shim", shim, "required");

@@ -7,7 +7,9 @@
 // certificate (ADR-0040, amended 2026-12-23). It reads the target onto the
 // gateway's origin with the URL parser, and signs the URL it sends, as Node's
 // fetch writes it on the request line. It follows no redirect: a 3xx the
-// gateway answers with is the answer it relays.
+// gateway answers with is the answer it relays. Each answer on `/mcp` is
+// relayed once its receipt verifies (lint/test/harness-shim-receipts.test.mjs),
+// so the stand-in gateway signs each answer as the gateway's edge does.
 //
 // node:test, NOT vitest: the shim is a host-side Node program, and the worker
 // tests run inside workerd, where `node:http.createServer` throws.
@@ -20,6 +22,7 @@ import { createServer, request, Server } from "node:http";
 import { createShimServer, forwarded, startShim } from "../../src/harness-shim/index.ts";
 import { MCP_PATH, VAULT_PROXY_PREFIX } from "../../src/manifest/route-paths.ts";
 import { freePort } from "../../cli/test/cluster/free-ports.mjs";
+import { pinOf, receiptKey, receiptingGateway } from "./fixtures/receipting-gateway.mjs";
 
 const GATEWAY = "http://127.0.0.1:8787";
 
@@ -89,24 +92,17 @@ function closed(server) {
 }
 
 /**
- * A stand-in for the gateway, which records each request as it arrives, and a
- * shim in front of it whose certificate source counts what it is asked.
+ * A stand-in for the gateway, which records each request as it arrives and
+ * signs each answer's receipt, and a shim in front of it, holding receipts to
+ * its key, whose certificate source counts what it is asked.
  */
 async function shimBeforeGateway(t) {
   const { identity, publicKey } = await runIdentity();
-  /** @type {{ method: string, url: string, headers: import("node:http").IncomingHttpHeaders, body: Buffer }[]} */
-  const arrived = [];
-  const gateway = createServer((req, res) => {
-    const chunks = [];
-    req.on("data", (chunk) => chunks.push(chunk));
-    req.on("end", () => {
-      arrived.push({ method: req.method ?? "", url: req.url ?? "", headers: req.headers, body: Buffer.concat(chunks) });
-      res.end("ok");
-    });
-  });
+  const key = await receiptKey();
+  const { server: gateway, arrived } = receiptingGateway({ key, answer: () => new Response("ok") });
   const gatewayOrigin = `http://127.0.0.1:${await listening(gateway)}`;
   const asked = { count: 0 };
-  const shim = createShimServer({ port: 0, cloisterBaseUrl: gatewayOrigin, preserveAuth: false }, () => {
+  const shim = createShimServer({ port: 0, cloisterBaseUrl: gatewayOrigin, preserveAuth: false, receipts: pinOf(key) }, () => {
     asked.count += 1;
     return identity;
   });
@@ -178,6 +174,7 @@ test("a request on a surface goes to the URL the parser reads, signed over the U
   ]) {
     const answer = await sendAsWritten(shimPort, "POST", path, "{}");
     assert.equal(answer.status, 200, path);
+    assert.equal(answer.body, "ok", path);
     const { method, url, headers, body } = arrived.at(-1);
     assert.equal(url, received, path);
     // The signature is over the four fields' UTF-8, each ended by an LF, and
@@ -224,7 +221,10 @@ test("a redirect the gateway answers with is the answer the shim relays: it foll
   });
   const gatewayOrigin = `http://127.0.0.1:${await listening(gateway)}`;
   // Audit mode, which carries the harness's own Authorization to the gateway.
-  const shim = createShimServer({ port: 0, cloisterBaseUrl: gatewayOrigin, preserveAuth: true }, () => identity);
+  // A 3xx answer owes no receipt, so the key the shim holds receipts to
+  // signs none here.
+  const receipts = pinOf(await receiptKey());
+  const shim = createShimServer({ port: 0, cloisterBaseUrl: gatewayOrigin, preserveAuth: true, receipts }, () => identity);
   const shimPort = await listening(shim);
   t.after(async () => {
     await closed(shim);

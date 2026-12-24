@@ -1,6 +1,6 @@
 ---
 title: "Threat model — Interlace lease + attestation surface"
-status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22 and nineteen times 2026-12-23 — see callouts below)
+status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22 and twenty times 2026-12-23 — see callouts below)
 scope: cloister-bd7770 (lease middleware, shipped), cloister-9d49eb (cert chain verifier, shipped), cloister-bd5241 (TS wrapper, shipped), cloister-bdcbe7 (peer_attestations, shipped), cloister-bdef0c (disclosure endpoint, shipped), cloister-c80953 (confinement/v1 §7 identity-digest verify — the runner recomputes the enforced manifest's BLAKE3 digest and fail-closes against the cert-committed value before Sandbox::apply; shipped)
 related_adrs:
   - 0007-interlace-substrate.md
@@ -14,6 +14,25 @@ audit_log: _agent_log/theoretical-foundations-analyst_2026-05-09_agent_log.md (g
 > from outside in. The honest disposition of each invariant — covered, gap,
 > or known-weak — is recorded in §11 *Test contract*. Do not skip §11; that
 > is where the tests-vs-claims accounting lives.
+
+## Status update 2026-12-23 — the shim holds each answer on `/mcp` to its receipt
+
+The harness shim signs a harness's requests with its certificate, so the
+receipt of each answer the gateway gives it commits to a request it made. It
+now verifies the receipt of each 2xx answer on `/mcp` as a peer of the gateway
+does (RECEIPTS.md §2.2.1): against the key, epoch and fingerprint it is given,
+over the canonical bytes its lease signed and the answer as it arrived, which
+it asks for in the identity coding. A 2xx with no receipt, or one that fails,
+is answered 502 with no byte of it, as if the gateway had failed (§2.6, §8.3),
+and a shim given no key answers `/mcp` itself. A run gives its shim the key of
+the run's authority, which signs the receipts of the run's gateway (ADR-0040,
+amended 2026-12-23). The vault proxy's answers carry no receipt (W.15), and
+the shim relays them unchecked. In §11 two rows are added to group R:
+
+| Row | Change | Test, or where it is tracked |
+|---|---|---|
+| R.15 | **Added**: the shim relays a 2xx answer on `/mcp` once its receipt verifies, and no byte of one that does not | `lint/test/harness-shim-receipts.test.mjs`, `cli/test/harness/receipt-wire.test.mjs`, `cli/test/harness/run-ends.test.mjs` |
+| R.16 | **Added, open**: the shim relays the vault proxy's answers unchecked | `lint/test/harness-shim-receipts.test.mjs`, `cloister-ca2582` |
 
 ## Status update 2026-12-23 — the shim follows no redirect
 
@@ -1043,6 +1062,8 @@ under the current bead (cloister-bd32b1) or a derivative bead.
 | R.12 | A run serves its signer once its authority is made, for that authority, gives the gateway its origin and token in the run's own file, and stops it once, however the run ends; a stop while the authority is made starts none, and a Worker `wrangler dev` serves with a run's environment reaches it | `cli/test/harness/run-variables.test.mjs`, `cli/test/harness/run-ends.test.mjs`, `cli/test/harness/run-wrangler.test.mjs` |
 | R.13 | The shim forwards a request to the gateway's MCP edge (`/mcp`) and vault proxy (a path beneath `/vault/proxy/`) alone, the paths `src/manifest/route-paths.ts` writes, read from its target by the URL parser onto the gateway's origin with dot segments resolved. Any other path, and a target not in origin-form, it answers itself before it asks for a certificate, signing nothing and sending nothing. It signs the URL it sends, as Node's fetch writes it on the request line, and refuses a `CLOISTER_BASE_URL` that names no origin, naming the setting and not its value | `lint/test/harness-shim-surfaces.test.mjs` |
 | R.14 | The shim's request to the gateway follows no redirect (`redirect: "manual"`): a 3xx the gateway answers with reaches the harness with the status, `Location` and body the gateway wrote, and the address the `Location` names receives nothing from the shim, on either surface and for each method, in audit mode as in custody | `lint/test/harness-shim-surfaces.test.mjs` |
+| R.15 | The shim relays a 2xx answer the gateway gives it on `/mcp` once its receipt verifies as a peer verifies one (`verifyReceiptPLive`): against the key, epoch and fingerprint it is given, which a run gives as its authority's, over the canonical bytes its lease signed and the status, headers and body as they arrived, which it asks for in the identity coding whatever the harness asked for. A 2xx with no receipt, or one that fails, is answered 502 with no byte of it, and a 3xx, 4xx or 5xx is relayed as it is. A shim given no key answers `/mcp` 503 before it asks for a certificate, and one whose receipt settings are written otherwise refuses to start, naming the setting and not its value | `lint/test/harness-shim-receipts.test.mjs`, `cli/test/harness/receipt-wire.test.mjs`, `cli/test/harness/run-ends.test.mjs` |
+| R.16 | **OPEN** — The shim holds the vault proxy's answers to their receipts | The vault's answers carry none (W.15), so the shim streams them back unchecked, from a shim with a key or none (`lint/test/harness-shim-receipts.test.mjs`). `cloister-ca2582` |
 
 ### P. A run's host processes (ADR-0042, amended 2026-12-23)
 

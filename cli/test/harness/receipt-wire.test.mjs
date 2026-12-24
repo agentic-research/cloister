@@ -12,7 +12,9 @@
 // variables (cli/lib/dev/router.mjs), so wrangler prints it as hidden.
 // The transport writes a length for a body of known length, so the emitter
 // writes it too; and it recodes an answer for a client that accepts gzip, so a
-// peer asks for the identity coding.
+// peer asks for the identity coding. The harness shim is such a peer: it asks
+// for that coding whatever the harness's client accepts, and relays an answer
+// once its receipt verifies (src/harness-shim/index.ts).
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -29,6 +31,7 @@ import { stopGroup } from "../../lib/child-processes.mjs";
 import { wranglerBin } from "../../lib/dev/wrangler-bin.mjs";
 import { ENV_FILE_SETTINGS, envFileArgs } from "../../lib/dev/wrangler-env-files.mjs";
 import { wranglerEnvironment } from "../../lib/harness/environment.mjs";
+import { createShimServer } from "../../../src/harness-shim/index.ts";
 import { base64UrlEncode } from "../../../src/wire/base64.ts";
 import { canonicalRequestBytes } from "../../../src/wire/lease-envelope.ts";
 import { verifyReceiptPLive } from "../../../src/wire/receipt-verify.ts";
@@ -187,5 +190,33 @@ test("a receipt the gateway makes verifies over the answer a peer of a run's wra
     assert.equal(answer.headers.get("content-encoding"), "gzip");
     assert.equal(new TextDecoder().decode(responseBody), '{"ok":true}');
     assert.deepEqual(verified, { ok: false, reason: "headers_hash mismatch" });
+  });
+
+  await t.test("the shim relays an answer once its receipt verifies, having asked for it in the identity coding though the harness's client accepts gzip", async (t) => {
+    // The shim's identity, made here: the Worker reads the lease's ts and
+    // nonce and verifies no certificate.
+    const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+    const jwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
+    const identity = { certB64: "Y2VydA", privSeedB64: jwk.d, pubKeyB64: jwk.x };
+    const receipts = { key: pub, epoch: 1, actorFp: new Uint8Array(createHash("sha256").update(pub).digest()) };
+    const shim = createShimServer({ port: 0, cloisterBaseUrl: origin, preserveAuth: false, receipts }, () => identity);
+    await new Promise((done) => shim.listen(0, "127.0.0.1", () => done(undefined)));
+    t.after(() => new Promise((done) => shim.close(() => done(undefined))));
+    const { port: shimPort } = /** @type {import("node:net").AddressInfo} */ (shim.address());
+    /** @type {unknown[]} */
+    const said = [];
+    t.mock.method(console, "error", (/** @type {unknown} */ line) => said.push(line));
+    const answer = await fetch(`http://127.0.0.1:${shimPort}/mcp`, {
+      method: "POST",
+      body: '{"jsonrpc":"2.0","id":1,"method":"ping"}',
+      headers: { "content-type": "application/json", "accept-encoding": "gzip" },
+      signal: AbortSignal.timeout(5_000),
+    });
+    const text = await answer.text();
+    assert.deepEqual(said, []);
+    assert.equal(answer.status, 200, text);
+    assert.equal(text, '{"ok":true}');
+    assert.equal(answer.headers.get("content-encoding"), null);
+    assert.notEqual(answer.headers.get("interlace-receipt"), null);
   });
 });
