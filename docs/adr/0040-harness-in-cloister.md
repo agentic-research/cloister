@@ -14,7 +14,9 @@ declares, and a target declares at least one. Amended 2026-12-23, below,
 four times: the shim's certificates come from the run that started it, or
 from a program it runs; the shim forwards a request to the gateway's MCP edge
 and vault proxy alone; it follows no redirect; and it relays a 2xx answer on
-the MCP edge once the answer's receipt verifies.
+the MCP edge once the answer's receipt verifies. Amended 2026-12-24, below:
+the shim keeps each receipt it verifies, with what the receipt commits to,
+before it relays the answer, and a run names it a file of the run's own.
 
 ## Context
 
@@ -347,7 +349,7 @@ peer treat a 2xx without a valid receipt as failed.
 ### Decision
 
 **On `/mcp` the shim relays a 2xx answer once its receipt verifies**
-(`receiptRefusal`, `src/harness-shim/index.ts`), as a peer verifies one
+(`receiptVerdict`, `src/harness-shim/index.ts`), as a peer verifies one
 (RECEIPTS.md §2.2.1; `verifyReceiptPLive`, `src/wire/receipt-verify.ts`):
 
 - It is given the key the gateway signs its receipts with, the epoch it signs
@@ -397,3 +399,80 @@ asked for; a pinned epoch and fingerprint honoured; a shim with no key; and
 each setting's reading and refusals. `cli/test/harness/receipt-wire.test.mjs`
 puts the shim before `wrangler dev`, with a client that accepts gzip.
 `cli/test/harness/run-ends.test.mjs` holds the settings a run gives its shim.
+
+## Amendment 2026-12-24 — the shim keeps each receipt it verifies (`cloister-ca2582`)
+
+A receipt is kept by the peer it is sent to (RECEIPTS.md §2.5, §2.6): it is
+the peer's record that the gateway admitted its request and answered it so,
+which an auditor checks at any later time against the request it commits to
+and the answer as it arrived (§2.2.2). The shim verified each receipt on
+`/mcp` and relayed it with the answer, and kept none, so neither the request
+nor the answer as the shim received them, which no one else holds, was kept.
+
+### Decision
+
+**The shim keeps each receipt that verifies, with what it commits to, before
+it relays the answer** (`openReceiptLog`, `src/harness-shim/receipt-log.ts`):
+
+- It is named a file by its absolute path, `HARNESS_SHIM_RECEIPT_LOG`, and
+  opens it to append to when it starts, making it readable and writable by
+  its owner alone when there is none. A path that is not absolute, a file it
+  cannot open to append to or that is not a regular file, and the setting
+  given to a shim with no receipt key stop it at start, naming the setting
+  and not its value. A shim named no file keeps no receipt.
+- It writes one record a line (JSON Lines), in the format
+  `cloister/kept-receipt/v1`: the receipt as the answer carried it; the base64
+  of the canonical bytes the request's lease signed, which hold its method,
+  URL, time, nonce and body (interlace-spec §3.2); the answer's status, each
+  header the receipt commits to and the base64 of its body, as they arrived;
+  the base64 of the key the receipt was checked against; and the shim's clock
+  as the answer arrived. These are what V-archival audit takes (§2.2.2;
+  `verifyReceiptVArchival`, `src/wire/receipt-verify.ts`). The headers are
+  read by `committedHeaders` (`src/wire/receipts.ts`), which the receipt's
+  headers commitment is now computed from.
+- It relays the answer once the record's line is written whole and its data
+  is on the disk (`fdatasync`), as a write-ahead log acknowledges a write. So
+  each answer the harness receives on `/mcp` has its record in the file, and
+  a last line written in part is a record whose answer was not relayed. A
+  whole record's answer may not have reached the harness, which may have gone
+  away, or the shim been stopped, once the record was written.
+- A record it cannot write is its own failure: the request is answered 500
+  (`shim_receipt_not_kept`) with no byte of the answer, and the shim says why
+  on stderr, naming the system's code for the failure and not the file's
+  path. Every later record is refused the same way, so no record follows a
+  line written in part. A file that ends in part of a line when the shim
+  opens it is given the line's end first, and the part stays as written.
+- **A run names its shim a file of its own**: `<run id>.jsonl` in
+  `harness-receipts`, beneath cloister's state directory
+  (`~/.local/state/cloister`, or `$CLOISTER_STATE_DIR`), by the id the run's
+  directory in `harness-runs` is named by. The run makes `harness-receipts`
+  readable by the operator alone before it starts the shim, and the file
+  outlives the run. No grant of a confined run reaches the directory, which
+  is held as `harness-runs` is (ADR-0042, amended 2026-12-22): a `--repo`
+  that is it, lies inside it or holds it is refused, pointing at
+  `CLOISTER_STATE_DIR` to move it. When the run ends it removes the file if
+  the shim has ended and the file is empty, and otherwise says where the
+  receipts are kept, or that the file could not be read. A run's receipts are
+  signed by the run's own authority (amended 2026-12-23, above), whose public
+  key each record carries.
+
+The shim's check of a receipt now returns the receipt that verified, which
+is kept (`receiptVerdict`). A command that audits a receipt log is outside
+this amendment.
+
+### Tests
+
+`lint/test/harness-shim-receipt-log.test.mjs` puts the shim, named a log,
+before the stand-in gateway: each verified answer relayed with its record
+kept, which V-archival verification accepts, in a file made its owner's
+alone; nothing kept of a 404, of a refused receipt or of the vault proxy's
+answer; an answer whose record cannot be written answered 500 with no byte
+relayed, and each after it; records written whole and in order though the
+file system writes part of each at a time, and none after a failed write or
+sync; a part line ended at open; and the setting's refusals.
+`cli/test/harness/receipt-wire.test.mjs` keeps the record of an answer from
+`wrangler dev` and verifies it as an auditor does.
+`cli/test/harness/run-ends.test.mjs` holds the file a run names its shim and
+what the run says of it when it ends,
+`cli/test/harness/run-variables.test.mjs` the directory the run makes, and
+`cli/test/harness/checkout-roots.test.mjs` a grant that reaches it.

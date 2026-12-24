@@ -94,7 +94,7 @@ const { identity: IDENTITY } = await RUN.issue();
  * @returns {Promise<{status: number, body: string, failure: string}>}
  */
 async function request(source) {
-  const server = createShimServer({ port: 0, cloisterBaseUrl: "http://127.0.0.1:1", preserveAuth: false, receipts: null }, source);
+  const server = createShimServer({ port: 0, cloisterBaseUrl: "http://127.0.0.1:1", preserveAuth: false, receipts: null, receiptLog: null }, source);
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const { port } = server.address();
   const realError = console.error;

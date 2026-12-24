@@ -14,8 +14,8 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { isDevModeName } from "../../../lint/binding-parity.mjs";
@@ -76,13 +76,14 @@ function machine(t) {
     },
   };
   const runs = join(home, ".local/state/cloister/harness-runs");
+  const receipts = join(home, ".local/state/cloister/harness-receipts");
   const runsLeft = () => (existsSync(runs) ? readdirSync(runs) : []);
   /** A run of `target` in `mode`, the custody one given `key`. */
   const request = (target, mode, key = KEY) => ({
     root, targetName: target.name, setupOnly: true, wantsAudit: mode === "audit",
     credentialEnv: mode === "audit" ? {} : { [target.apiKeyEnv]: key }, sandbox: null,
   });
-  return { root, deps, runs, runsLeft, request, served };
+  return { root, deps, runs, receipts, runsLeft, request, served };
 }
 
 test("a run writes every dev-mode name the gateway reads, and no other", async (t) => {
@@ -164,6 +165,38 @@ test("setup writes them in a file of the run's own, 0600 in a 0700 directory ben
   );
   assert.deepEqual(readdirSync(plan.runDir).sort(), [GATEWAY_VARIABLES, WRANGLER_REGISTRY, WRANGLER_TMP].sort());
   assert.deepEqual(readdirSync(root), [], "nothing is written in the checkout");
+});
+
+test("setup makes the directory runs keep their receipts in, 0700, where the plan names the run's log, and the shim makes the log", async (t) => {
+  const { deps, receipts, request } = machine(t);
+  const plan = await resolvePlan(request(AUDIT, "audit"), deps);
+  assert.equal(dirname(plan.receiptLog), receipts);
+  assert.equal(basename(plan.receiptLog), `${basename(plan.runDir)}.jsonl`, "a run's log is named for the run");
+  assert.equal(existsSync(receipts), false, "a plan makes nothing");
+  const artifacts = await performSetup(plan, deps);
+  assert.equal(statSync(receipts).mode & 0o777, 0o700);
+  assert.deepEqual(readdirSync(receipts), [], "setup makes no log");
+  // The log outlives the run when it holds receipts, so the directory is not
+  // among what the run removes.
+  assert.deepEqual(artifacts.ephemeralPaths, [plan.runDir]);
+});
+
+test("a directory for receipts that cannot be made ends the setup, naming CLOISTER_STATE_DIR, and the run leaves nothing", async (t) => {
+  const { deps, receipts, request, runsLeft, served } = machine(t);
+  const plan = await resolvePlan(request(AUDIT, "audit"), deps);
+  // A file where the directory would be.
+  mkdirSync(dirname(receipts), { recursive: true });
+  writeFileSync(receipts, "");
+  const refused = await performSetup(plan, deps).then(() => assert.fail("the setup was not refused"), (error) => error);
+  assert.ok(refused instanceof PreconditionError && !(refused instanceof LaunchUsageError), String(refused));
+  assert.equal(refused.exitCode, 2);
+  assert.equal(
+    refused.message,
+    `the directory runs keep their receipts in, ${receipts}, could not be made (EEXIST). A run makes it beneath ` +
+    "cloister's state directory: set CLOISTER_STATE_DIR to a directory you can write.",
+  );
+  assert.deepEqual(runsLeft(), []);
+  assert.deepEqual(served.map(({ signer }) => signer.closed), [1], "the signer setup started is stopped");
 });
 
 test("setup serves the authority's own receipt signer on the host's loopback address, and writes where, and its token, for the gateway", async (t) => {

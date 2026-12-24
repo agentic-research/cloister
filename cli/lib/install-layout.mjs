@@ -35,5 +35,9 @@ export function resolveInstallLayout({
     // the gateway and no grant of a confined run reaches (ADR-0042, amended
     // 2026-12-22). The run makes it and removes it.
     harnessRuns: join(stateDir, "harness-runs"),
+    // Where each harness run keeps the receipts its shim verifies, a file of
+    // its own, which outlives the run and no grant of a confined run reaches
+    // (ADR-0040, amended 2026-12-24).
+    harnessReceipts: join(stateDir, "harness-receipts"),
   };
 }

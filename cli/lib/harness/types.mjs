@@ -197,6 +197,12 @@ export class PreconditionError extends Error {
  *                                         and writes the gateway's variables
  *                                         there, beneath a directory no grant
  *                                         of a confined run reaches.
+ * @property {string} receiptLog          The file the run's shim keeps the
+ *                                         receipts it verifies in, named for
+ *                                         the run and made by the shim,
+ *                                         beneath a directory no grant of a
+ *                                         confined run reaches; it outlives
+ *                                         the run when it holds any.
  * @property {object | null} confinementManifest  The confinement/v1 manifest
  *                                         a confined run's certificates commit
  *                                         to and its sandbox applies, built
@@ -333,6 +339,8 @@ export class PreconditionError extends Error {
  *   Follows the harness's executable to the install tree a run grants, and a
  *   relocated skills link to its store.
  * @property {(path: string, options: {recursive?: boolean, mode: number}) => void} [mkdirSync]
+ * @property {(path: string) => {size: number}} [statSync]
+ *   Reads the size of the run's receipt log once its shim has stopped.
  * @property {(dir: string) => {status: number | null, error?: Error}} [removeTree]
  *   Removes the run's scratch directory once the agent has ended.
  */

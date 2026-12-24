@@ -94,11 +94,15 @@ export function confinedSession(t, { companions = [] } = {}) {
   writeFileSync(variablesPath, "written by setup", { mode: 0o600 });
   const wrangler = { tmpDir: join(runDir, WRANGLER_TMP), registryDir: join(runDir, WRANGLER_REGISTRY) };
   for (const dir of [wrangler.tmpDir, wrangler.registryDir]) mkdirSync(dir, { mode: 0o700 });
+  // The directory runs keep their receipts in, as setup makes it; the shim
+  // makes the run's log there, and a stand-in shim makes none.
+  const receiptLog = join(testDirectory(t, "run-session-receipts-"), "run.jsonl");
   const plan = {
     root,
     target,
     auth: { mode: "audit" },
     shimPort: 8799,
+    receiptLog,
     baseUrl: "http://127.0.0.1:8799/vault/proxy/fixture",
     confinementManifest: {},
     companions,

@@ -3,7 +3,8 @@
 // No grant of a confined run reaches a tree the run is served from (ADR-0042,
 // amended 2026-12-21), or a directory that holds the operator's credentials
 // (amended 2026-12-22), or the directory runs keep the gateway's variables in
-// (amended 2026-12-22). The checkout `wrangler dev` runs the gateway from holds
+// (amended 2026-12-22), or the one they keep the receipts their harness shim
+// verifies in (ADR-0040, amended 2026-12-24). The checkout `wrangler dev` runs the gateway from holds
 // the vault's key (.env.local), the gateway's stored state
 // (.wrangler/) and the code wrangler reloads when it changes, and a companion
 // Worker's directory holds its own. A run once granted the directory it was
@@ -20,7 +21,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -160,8 +161,9 @@ test("a --repo that is, holds or lies inside a directory that holds credentials 
   const { root, home, deps } = machine(t);
   mkdirSync(join(home, ".ssh"));
   const why = "A directory that holds your credentials is reached by no grant of a confined run";
-  // The home holds all three, whether each exists or not, and the directory
-  // runs keep the gateway's variables in, which is cloister's state there.
+  // The home holds all three, whether each exists or not, and the directories
+  // runs keep the gateway's variables and their receipts in, which are
+  // cloister's state there.
   const run = await refusal(resolvePlan(request(root, [home]), deps), "--repo $HOME");
   assert.ok(run instanceof LaunchUsageError, String(run));
   assert.ok(
@@ -170,6 +172,7 @@ test("a --repo that is, holds or lies inside a directory that holds credentials 
       `--repo ${home} holds a directory that holds your credentials (${join(home, ".aws")}).`,
       `--repo ${home} holds a directory that holds your credentials (${join(home, ".config/gcloud")}).`,
       `--repo ${home} holds the directory runs keep the gateway's variables in (${join(home, ".local/state/cloister/harness-runs")}).`,
+      `--repo ${home} holds the directory runs keep the receipts their harness shim verifies in (${join(home, ".local/state/cloister/harness-receipts")}).`,
       why,
     ].join("\n")),
     run.message,
@@ -181,25 +184,41 @@ test("a --repo that is, holds or lies inside a directory that holds credentials 
   assert.equal(dry.message, run.message, "the dry run refuses in the run's words");
 });
 
-test("a --repo that holds the directory runs keep the gateway's variables in is refused, and the state directory moves it", async (t) => {
+test("a --repo that holds the directories runs keep their variables and receipts in is refused, and the state directory moves them", async (t) => {
   const { root, home, repo, deps } = machine(t);
   const state = join(home, ".local/state");
   const runs = join(state, "cloister/harness-runs");
-  const line = `--repo ${state} holds the directory runs keep the gateway's variables in (${runs}).`;
+  const receipts = join(state, "cloister/harness-receipts");
+  const lines = [
+    `--repo ${state} holds the directory runs keep the gateway's variables in (${runs}).`,
+    `--repo ${state} holds the directory runs keep the receipts their harness shim verifies in (${receipts}).`,
+  ];
   const run = await refusal(resolvePlan(request(root, [state]), deps), "--repo ~/.local/state");
   assert.ok(run instanceof LaunchUsageError, String(run));
-  assert.ok(run.message.startsWith(`${line}\nEach run keeps what it gives the gateway, in custody the harness's key, in a directory of its own there`), run.message);
+  assert.ok(run.message.startsWith(`${lines.join("\n")}\nEach run keeps what it gives the gateway, in custody the harness's key, in a directory of its own there`), run.message);
+  assert.ok(run.message.includes("\nEach run keeps there the gateway's receipts its harness shim verifies, with what each commits to"), run.message);
   const dry = await refusal(describeRun(request(root, [state]), deps), "a dry run with --repo ~/.local/state");
   assert.equal(dry.message, run.message, "the dry run refuses in the run's words");
-  // One that lies inside it is refused too.
+  // One that lies inside either is refused too.
   const inside = await refusal(resolvePlan(request(root, [join(runs, "a-run")]), deps), "--repo inside the runs directory");
   assert.ok(inside instanceof LaunchUsageError, String(inside));
-  // Moved, it is withheld where it is, and the directory it left is a grant.
+  mkdirSync(join(receipts, "a-run"), { recursive: true });
+  const insideReceipts = await refusal(resolvePlan(request(root, [join(receipts, "a-run")]), deps), "--repo inside the receipts directory");
+  assert.ok(insideReceipts instanceof LaunchUsageError, String(insideReceipts));
+  assert.ok(insideReceipts.message.startsWith(
+    `--repo ${join(receipts, "a-run")} lies inside the directory runs keep the receipts their harness shim verifies in (${receipts}).\n`,
+  ), insideReceipts.message);
+  // Moved, they are withheld where they are, and the directory they left is a grant.
   const moved = { ...deps, env: { CLOISTER_STATE_DIR: join(repo, "state") } };
   const plan = await resolvePlan(request(root, [state]), moved);
   assert.equal(dirname(plan.runDir), join(repo, "state/harness-runs"));
+  assert.equal(dirname(plan.receiptLog), join(repo, "state/harness-receipts"));
+  assert.equal(basename(plan.receiptLog), `${basename(plan.runDir)}.jsonl`, "a run's log is named for the run");
   const held = await refusal(resolvePlan(request(root, [repo]), moved), "--repo holding the moved state directory");
-  assert.ok(held.message.startsWith(`--repo ${repo} holds the directory runs keep the gateway's variables in (${join(repo, "state/harness-runs")}).\n`), held.message);
+  assert.ok(held.message.startsWith([
+    `--repo ${repo} holds the directory runs keep the gateway's variables in (${join(repo, "state/harness-runs")}).`,
+    `--repo ${repo} holds the directory runs keep the receipts their harness shim verifies in (${join(repo, "state/harness-receipts")}).`,
+  ].join("\n") + "\n"), held.message);
 });
 
 test("a directory every confined run is granted that holds credentials refuses a run, which the dry run reports", async (t) => {

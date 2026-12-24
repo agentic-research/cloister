@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   HEADER_ALLOWLIST,
   buildHeadersCommittedBytes,
+  committedHeaders,
   decodeReceiptHeader,
   encodeCommitment,
   commitmentCborMap,
@@ -177,6 +178,19 @@ describe("HEADER_ALLOWLIST + buildHeadersCommittedBytes", () => {
     const text = new TextDecoder().decode(bytes);
     expect(text).toContain("mcp-session-id");
     expect(text).toContain("mcp-protocol-version");
+  });
+
+  it("committedHeaders holds each allowlisted header as Headers.get reads it, and builds the same bytes", () => {
+    const h = new Headers();
+    h.append("Content-Type", "application/json");
+    h.append("Link", "<a>; rel=next");
+    h.append("Link", "<b>; rel=prev");
+    h.append("X-Custom", "not-committed");
+    const committed = committedHeaders(h);
+    expect(committed).toEqual({ "content-type": "application/json", link: "<a>; rel=next, <b>; rel=prev" });
+    // What a peer keeps rebuilds the bytes the receipt's headers_hash is over.
+    expect(Array.from(buildHeadersCommittedBytes(new Headers(committed))))
+      .toEqual(Array.from(buildHeadersCommittedBytes(h)));
   });
 
   it("HEADER_ALLOWLIST is bytewise-lex sorted", () => {

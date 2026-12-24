@@ -1,6 +1,6 @@
 ---
 title: "Threat model — Interlace lease + attestation surface"
-status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22 and twenty times 2026-12-23 — see callouts below)
+status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22, twenty times 2026-12-23 and 2026-12-24 — see callouts below)
 scope: cloister-bd7770 (lease middleware, shipped), cloister-9d49eb (cert chain verifier, shipped), cloister-bd5241 (TS wrapper, shipped), cloister-bdcbe7 (peer_attestations, shipped), cloister-bdef0c (disclosure endpoint, shipped), cloister-c80953 (confinement/v1 §7 identity-digest verify — the runner recomputes the enforced manifest's BLAKE3 digest and fail-closes against the cert-committed value before Sandbox::apply; shipped)
 related_adrs:
   - 0007-interlace-substrate.md
@@ -14,6 +14,22 @@ audit_log: _agent_log/theoretical-foundations-analyst_2026-05-09_agent_log.md (g
 > from outside in. The honest disposition of each invariant — covered, gap,
 > or known-weak — is recorded in §11 *Test contract*. Do not skip §11; that
 > is where the tests-vs-claims accounting lives.
+
+## Status update 2026-12-24 — the shim keeps each receipt it verifies
+
+A receipt is kept by the peer it is sent to (RECEIPTS.md §2.5). A shim named a
+file now keeps each receipt on `/mcp` that verifies there, with the canonical
+bytes its lease signed and the answer's status, committed headers and body as
+they arrived, which V-archival audit takes (§2.2.2), and relays the answer
+once the record is on the disk. A record it cannot write fails the request,
+500 with no byte of the answer, and every later one. A run names its shim a
+file of its own beneath cloister's state directory, which outlives the run
+and which no grant of a confined run reaches (ADR-0040, amended 2026-12-24).
+In §11 a row is added to group R:
+
+| Row | Change | Test, or where it is tracked |
+|---|---|---|
+| R.17 | **Added**: the shim relays a verified answer on `/mcp` once its receipt is kept, and a run keeps the file where no grant of its agent reaches | `lint/test/harness-shim-receipt-log.test.mjs`, `cli/test/harness/receipt-wire.test.mjs`, `cli/test/harness/run-ends.test.mjs`, `cli/test/harness/run-variables.test.mjs`, `cli/test/harness/checkout-roots.test.mjs` |
 
 ## Status update 2026-12-23 — the shim holds each answer on `/mcp` to its receipt
 
@@ -1064,6 +1080,7 @@ under the current bead (cloister-bd32b1) or a derivative bead.
 | R.14 | The shim's request to the gateway follows no redirect (`redirect: "manual"`): a 3xx the gateway answers with reaches the harness with the status, `Location` and body the gateway wrote, and the address the `Location` names receives nothing from the shim, on either surface and for each method, in audit mode as in custody | `lint/test/harness-shim-surfaces.test.mjs` |
 | R.15 | The shim relays a 2xx answer the gateway gives it on `/mcp` once its receipt verifies as a peer verifies one (`verifyReceiptPLive`): against the key, epoch and fingerprint it is given, which a run gives as its authority's, over the canonical bytes its lease signed and the status, headers and body as they arrived, which it asks for in the identity coding whatever the harness asked for. A 2xx with no receipt, or one that fails, is answered 502 with no byte of it, and a 3xx, 4xx or 5xx is relayed as it is. A shim given no key answers `/mcp` 503 before it asks for a certificate, and one whose receipt settings are written otherwise refuses to start, naming the setting and not its value | `lint/test/harness-shim-receipts.test.mjs`, `cli/test/harness/receipt-wire.test.mjs`, `cli/test/harness/run-ends.test.mjs` |
 | R.16 | **OPEN** — The shim holds the vault proxy's answers to their receipts | The vault's answers carry none (W.15), so the shim streams them back unchecked, from a shim with a key or none (`lint/test/harness-shim-receipts.test.mjs`). `cloister-ca2582` |
+| R.17 | A shim named a file by `HARNESS_SHIM_RECEIPT_LOG` relays a 2xx answer on `/mcp` whose receipt verifies once the receipt's record is written whole there and its data is on the disk (`fdatasync`): the receipt, the canonical bytes the lease signed, the status, committed headers and body as they arrived, the key it was checked against and the shim's clock, which V-archival verification accepts. A record it cannot write is answered 500 with no byte of the answer, and every later record is refused, so none follows a line written in part; a part line the file ends in is ended when the shim starts. A run names its shim a file of its own, `harness-receipts/<run id>.jsonl` beneath cloister's state directory, which outlives the run; the run makes the directory readable by the operator alone, and no grant of a confined run reaches it | `lint/test/harness-shim-receipt-log.test.mjs`, `cli/test/harness/receipt-wire.test.mjs`, `cli/test/harness/run-ends.test.mjs`, `cli/test/harness/run-variables.test.mjs`, `cli/test/harness/checkout-roots.test.mjs` |
 
 ### P. A run's host processes (ADR-0042, amended 2026-12-23)
 

@@ -469,13 +469,27 @@ export async function sha256(bytes: Uint8Array): Promise<Uint8Array> {
 export function buildHeadersCommittedBytes(headers: Headers): Uint8Array {
   const map: Record<string, Uint8Array> = {};
   const enc = new TextEncoder();
-  for (const name of HEADER_ALLOWLIST) {
-    const v = headers.get(name);
-    if (v !== null) {
-      map[name] = enc.encode(v);
-    }
+  for (const [name, value] of Object.entries(committedHeaders(headers))) {
+    map[name] = enc.encode(value);
   }
   return canonicalCbor(map);
+}
+
+/**
+ * The headers of `headers` a receipt commits to (§2.1): each name in
+ * `HEADER_ALLOWLIST` that `headers` holds, with its value as `Headers.get`
+ * reads it, a header sent more than once read as one value. A peer that keeps
+ * a receipt keeps these with it: `buildHeadersCommittedBytes` reads the same
+ * values from them, so a receipt checked later is checked against the headers
+ * it commits to.
+ */
+export function committedHeaders(headers: Headers): Record<string, string> {
+  const committed: Record<string, string> = {};
+  for (const name of HEADER_ALLOWLIST) {
+    const value = headers.get(name);
+    if (value !== null) committed[name] = value;
+  }
+  return committed;
 }
 
 // ── High-level sign + assemble ────────────────────────────────────────────

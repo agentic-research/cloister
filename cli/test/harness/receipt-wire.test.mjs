@@ -14,7 +14,8 @@
 // writes it too; and it recodes an answer for a client that accepts gzip, so a
 // peer asks for the identity coding. The harness shim is such a peer: it asks
 // for that coding whatever the harness's client accepts, and relays an answer
-// once its receipt verifies (src/harness-shim/index.ts).
+// once its receipt verifies (src/harness-shim/index.ts) and is kept, with what
+// an auditor checks it against (src/harness-shim/receipt-log.ts).
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -32,9 +33,10 @@ import { wranglerBin } from "../../lib/dev/wrangler-bin.mjs";
 import { ENV_FILE_SETTINGS, envFileArgs } from "../../lib/dev/wrangler-env-files.mjs";
 import { wranglerEnvironment } from "../../lib/harness/environment.mjs";
 import { createShimServer } from "../../../src/harness-shim/index.ts";
-import { base64UrlEncode } from "../../../src/wire/base64.ts";
-import { canonicalRequestBytes } from "../../../src/wire/lease-envelope.ts";
-import { verifyReceiptPLive } from "../../../src/wire/receipt-verify.ts";
+import { openReceiptLog } from "../../../src/harness-shim/receipt-log.ts";
+import { base64Decode, base64UrlDecode, base64UrlEncode } from "../../../src/wire/base64.ts";
+import { canonicalRequestBytes, readCanonicalRequest } from "../../../src/wire/lease-envelope.ts";
+import { verifyReceiptPLive, verifyReceiptVArchival } from "../../../src/wire/receipt-verify.ts";
 
 /** This checkout, whose emitter the Worker answers through. */
 const REPO = fileURLToPath(new URL("../../..", import.meta.url));
@@ -192,14 +194,17 @@ test("a receipt the gateway makes verifies over the answer a peer of a run's wra
     assert.deepEqual(verified, { ok: false, reason: "headers_hash mismatch" });
   });
 
-  await t.test("the shim relays an answer once its receipt verifies, having asked for it in the identity coding though the harness's client accepts gzip", async (t) => {
+  await t.test("the shim relays an answer once its receipt verifies and is kept, having asked for it in the identity coding though the harness's client accepts gzip", async (t) => {
     // The shim's identity, made here: the Worker reads the lease's ts and
     // nonce and verifies no certificate.
     const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
     const jwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
     const identity = { certB64: "Y2VydA", privSeedB64: jwk.d, pubKeyB64: jwk.x };
     const receipts = { key: pub, epoch: 1, actorFp: new Uint8Array(createHash("sha256").update(pub).digest()) };
-    const shim = createShimServer({ port: 0, cloisterBaseUrl: origin, preserveAuth: false, receipts }, () => identity);
+    const logPath = join(dir, "receipts.jsonl");
+    const receiptLog = openReceiptLog(logPath);
+    t.after(() => receiptLog.close());
+    const shim = createShimServer({ port: 0, cloisterBaseUrl: origin, preserveAuth: false, receipts, receiptLog }, () => identity);
     await new Promise((done) => shim.listen(0, "127.0.0.1", () => done(undefined)));
     t.after(() => new Promise((done) => shim.close(() => done(undefined))));
     const { port: shimPort } = /** @type {import("node:net").AddressInfo} */ (shim.address());
@@ -217,6 +222,26 @@ test("a receipt the gateway makes verifies over the answer a peer of a run's wra
     assert.equal(answer.status, 200, text);
     assert.equal(text, '{"ok":true}');
     assert.equal(answer.headers.get("content-encoding"), null);
-    assert.notEqual(answer.headers.get("interlace-receipt"), null);
+    const relayed = answer.headers.get("interlace-receipt");
+    assert.notEqual(relayed, null);
+    // Kept before it was relayed, with what an auditor checks it against: an
+    // auditor holding the actor's key verifies it (RECEIPTS.md §2.2.2).
+    const lines = readFileSync(logPath, "utf8").split("\n");
+    assert.equal(lines.pop(), "", "the log ends with a whole record");
+    assert.equal(lines.length, 1);
+    const record = JSON.parse(/** @type {string} */ (lines[0]));
+    assert.equal(record.receipt, relayed);
+    const requestCanon = base64Decode(record.request);
+    assert.equal(readCanonicalRequest(requestCanon)?.url, `${origin}/mcp`, "the request as the gateway received it");
+    const audited = await verifyReceiptVArchival({
+      envelopeBytes: base64UrlDecode(record.receipt),
+      requestCanon,
+      responseBody: base64Decode(record.body),
+      responseHeaders: new Headers(record.headers),
+      responseStatus: record.status,
+      archivalPubkey: pub,
+      expectedActorFp: receipts.actorFp,
+    });
+    assert.equal(audited.ok, true, audited.ok ? "" : audited.reason);
   });
 });
