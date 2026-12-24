@@ -7,8 +7,10 @@
  *
  * Tables (created on first use, idempotent):
  *
- *   <prefix>_blobs (digest TEXT PRIMARY KEY, bytes BLOB NOT NULL)
- *   <prefix>_refs  (name   TEXT PRIMARY KEY, digest TEXT NOT NULL)
+ *   <prefix>_blobs       (digest TEXT PRIMARY KEY, bytes BLOB NOT NULL)
+ *   <prefix>_blob_chunks (digest TEXT, seq INTEGER, bytes BLOB NOT NULL,
+ *                         PRIMARY KEY (digest, seq))
+ *   <prefix>_refs        (name   TEXT PRIMARY KEY, digest TEXT NOT NULL)
  *
  * The prefix exists so multiple stores can coexist in one DO (e.g. test
  * isolation, or future per-namespace storage in a single bead DO).
@@ -64,14 +66,19 @@ function asBlob(bytes: Uint8Array): ArrayBuffer {
 // workerd DO-SQLite's ~2 MB per-value ceiling (SQLITE_TOOBIG).
 const BLOB_CHUNK_SIZE = 1 << 20;
 
+/** What a blob store needs of its Durable Object: its SQLite, and a transaction over several statements. */
+type BlobStorage = Pick<DurableObjectStorage, "sql" | "transactionSync">;
+
 export class WorkerdBlobStore implements BlobStore {
+  private readonly storage: BlobStorage;
   private readonly sql: Sql;
   private readonly blobs: string;
   private readonly chunks: string;
 
-  constructor(sqlStorage: SqlStorage, prefix: string = "store") {
+  constructor(storage: BlobStorage, prefix: string = "store") {
     assertSafePrefix(prefix);
-    this.sql = new Sql(sqlStorage);
+    this.storage = storage;
+    this.sql = new Sql(storage.sql);
     this.blobs = `${prefix}_blobs`;
     this.chunks = `${prefix}_blob_chunks`;
     this.sql.run(
@@ -125,7 +132,8 @@ export class WorkerdBlobStore implements BlobStore {
     // single-row path; larger ones split across the chunks table and rejoin
     // transparently on read (a single DO-SQLite value over ~2 MB throws
     // SQLITE_TOOBIG). A given digest is deterministically small-or-large,
-    // so the two paths never collide.
+    // so the two paths never collide. The chunks are written in one
+    // transaction, so a put that fails leaves none of the blob.
     if (bytes.length <= BLOB_CHUNK_SIZE) {
       countRows(
         this.sql.run(
@@ -135,15 +143,16 @@ export class WorkerdBlobStore implements BlobStore {
         ),
       );
     } else {
-      for (let seq = 0, off = 0; off < bytes.length; seq++, off += BLOB_CHUNK_SIZE) {
-        const chunk = bytes.slice(off, Math.min(off + BLOB_CHUNK_SIZE, bytes.length));
-        this.sql.run(
-          `INSERT OR IGNORE INTO ${this.chunks} (digest, seq, bytes) VALUES (?, ?, ?)`,
-          d,
-          seq,
-          asBlob(chunk),
-        );
-      }
+      this.storage.transactionSync(() => {
+        for (let seq = 0, off = 0; off < bytes.length; seq++, off += BLOB_CHUNK_SIZE) {
+          this.sql.run(
+            `INSERT OR IGNORE INTO ${this.chunks} (digest, seq, bytes) VALUES (?, ?, ?)`,
+            d,
+            seq,
+            asBlob(bytes.subarray(off, off + BLOB_CHUNK_SIZE)),
+          );
+        }
+      });
     }
     return d;
   }

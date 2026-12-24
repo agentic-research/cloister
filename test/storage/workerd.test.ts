@@ -9,9 +9,9 @@ import { digestBytes } from "../../src/storage/canonical.ts";
 //
 // Each test grabs a fresh BEAD_STORE DO instance and runs storage operations
 // inside it via `runInDurableObject`, which gives us access to the DO's
-// real `state.storage.sql` handle. The BeadStore class itself isn't being
-// exercised — we're borrowing its SqlStorage as the substrate. Different DO
-// names give per-test isolation.
+// real `state.storage`. The BeadStore class itself isn't being exercised —
+// we're borrowing its storage as the substrate. Different DO names give
+// per-test isolation.
 
 let counter = 0;
 function freshStub() {
@@ -45,7 +45,7 @@ describe("WorkerdBlobStore", () => {
   it("put returns a 64-char lowercase hex Digest", async () => {
     const stub = freshStub();
     const d = await runInDurableObject(stub, async (_inst, state) => {
-      const blobs = new WorkerdBlobStore(state.storage.sql, "t1");
+      const blobs = new WorkerdBlobStore(state.storage, "t1");
       return await blobs.put(enc("hello"));
     });
     expect(isDigest(d)).toBe(true);
@@ -54,7 +54,7 @@ describe("WorkerdBlobStore", () => {
   it("put is idempotent — same bytes → same digest, no duplicate rows", async () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_inst, state) => {
-      const blobs = new WorkerdBlobStore(state.storage.sql, "t2");
+      const blobs = new WorkerdBlobStore(state.storage, "t2");
       const d1 = await blobs.put(enc("hello"));
       const d2 = await blobs.put(enc("hello"));
       expect(d1).toBe(d2);
@@ -71,7 +71,7 @@ describe("WorkerdBlobStore", () => {
   it("get returns the original bytes round-trip", async () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_inst, state) => {
-      const blobs = new WorkerdBlobStore(state.storage.sql, "t3");
+      const blobs = new WorkerdBlobStore(state.storage, "t3");
       const d = await blobs.put(enc("round trip me"));
       const got = await blobs.get(d);
       expect(got).not.toBeNull();
@@ -82,7 +82,7 @@ describe("WorkerdBlobStore", () => {
   it("large blob (> 2 MB) round-trips byte-for-byte via the chunks table (cloister-f193d3)", async () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_inst, state) => {
-      const blobs = new WorkerdBlobStore(state.storage.sql, "big");
+      const blobs = new WorkerdBlobStore(state.storage, "big");
       const bytes = bigBlob(3 * 1024 * 1024); // 3 MiB — over the ~2 MB single-value ceiling
       const d = await blobs.put(bytes);
       const got = await blobs.get(d);
@@ -97,7 +97,7 @@ describe("WorkerdBlobStore", () => {
   it("blob at the chunk-size boundary (1 MiB) stays single-row (back-compat)", async () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_inst, state) => {
-      const blobs = new WorkerdBlobStore(state.storage.sql, "bound");
+      const blobs = new WorkerdBlobStore(state.storage, "bound");
       const bytes = bigBlob(1 << 20); // exactly the chunk size → single row
       const d = await blobs.put(bytes);
       expect(bytesEqual((await blobs.get(d))!, bytes)).toBe(true);
@@ -109,7 +109,7 @@ describe("WorkerdBlobStore", () => {
   it("large-blob put is idempotent — no duplicate chunk rows", async () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_inst, state) => {
-      const blobs = new WorkerdBlobStore(state.storage.sql, "idem");
+      const blobs = new WorkerdBlobStore(state.storage, "idem");
       const bytes = bigBlob(3 * 1024 * 1024);
       const d1 = await blobs.put(bytes);
       const d2 = await blobs.put(bytes);
@@ -121,7 +121,7 @@ describe("WorkerdBlobStore", () => {
   it("has() finds a chunked blob", async () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_inst, state) => {
-      const blobs = new WorkerdBlobStore(state.storage.sql, "hasc");
+      const blobs = new WorkerdBlobStore(state.storage, "hasc");
       const d = await blobs.put(bigBlob(3 * 1024 * 1024));
       expect(await blobs.has(d)).toBe(true);
       expect(await blobs.has(asDigest("a".repeat(64)))).toBe(false);
@@ -131,7 +131,7 @@ describe("WorkerdBlobStore", () => {
   it("get returns null for unknown digest", async () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_inst, state) => {
-      const blobs = new WorkerdBlobStore(state.storage.sql, "t4");
+      const blobs = new WorkerdBlobStore(state.storage, "t4");
       const ghost = await digestBytes(enc("never stored"));
       const got = await blobs.get(ghost);
       expect(got).toBeNull();
@@ -141,7 +141,7 @@ describe("WorkerdBlobStore", () => {
   it("has reflects presence", async () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_inst, state) => {
-      const blobs = new WorkerdBlobStore(state.storage.sql, "t5");
+      const blobs = new WorkerdBlobStore(state.storage, "t5");
       const d = await blobs.put(enc("x"));
       const ghost = await digestBytes(enc("y"));
       expect(await blobs.has(d)).toBe(true);
@@ -155,7 +155,7 @@ describe("WorkerdBlobStore", () => {
     // if these diverge, sync between substrates would break.
     const stub = freshStub();
     await runInDurableObject(stub, async (_inst, state) => {
-      const blobs = new WorkerdBlobStore(state.storage.sql, "se");
+      const blobs = new WorkerdBlobStore(state.storage, "se");
       const bytes = enc("substrate-equivalence");
       const inside  = await blobs.put(bytes);
       const outside = await digestBytes(bytes);
@@ -166,9 +166,9 @@ describe("WorkerdBlobStore", () => {
   it("rejects unsafe prefixes at construction", async () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_inst, state) => {
-      expect(() => new WorkerdBlobStore(state.storage.sql, "Bad-Name")).toThrow();
-      expect(() => new WorkerdBlobStore(state.storage.sql, "1leading")).toThrow();
-      expect(() => new WorkerdBlobStore(state.storage.sql, "ok; DROP TABLE x;--")).toThrow();
+      expect(() => new WorkerdBlobStore(state.storage, "Bad-Name")).toThrow();
+      expect(() => new WorkerdBlobStore(state.storage, "1leading")).toThrow();
+      expect(() => new WorkerdBlobStore(state.storage, "ok; DROP TABLE x;--")).toThrow();
     });
   });
 });
@@ -187,7 +187,7 @@ describe("WorkerdBlobStore.getWithin — blobs in order, within a byte bound", (
   it("returns each blob while the bytes returned stay within the bound, and stops at the first that would pass it", async () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_inst, state) => {
-      const blobs = new WorkerdBlobStore(state.storage.sql, "w1");
+      const blobs = new WorkerdBlobStore(state.storage, "w1");
       const ten = await blobs.put(bigBlob(10));
       const twenty = await blobs.put(bigBlob(20));
       const thirty = await blobs.put(bigBlob(30));
@@ -210,7 +210,7 @@ describe("WorkerdBlobStore.getWithin — blobs in order, within a byte bound", (
   it("returns the first entry whatever its size, and nothing after one that passes the bound", async () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_inst, state) => {
-      const blobs = new WorkerdBlobStore(state.storage.sql, "w2");
+      const blobs = new WorkerdBlobStore(state.storage, "w2");
       const ten = await blobs.put(bigBlob(10));
       const thirty = await blobs.put(bigBlob(30));
       const empty = await blobs.put(new Uint8Array(0));
@@ -228,7 +228,7 @@ describe("WorkerdBlobStore.getWithin — blobs in order, within a byte bound", (
   it("counts each entry's bytes, so a blob named twice counts twice", async () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_inst, state) => {
-      const blobs = new WorkerdBlobStore(state.storage.sql, "w3");
+      const blobs = new WorkerdBlobStore(state.storage, "w3");
       const ten = await blobs.put(bigBlob(10));
       expect(lengths(await blobs.getWithin([ten, ten, ten], 20))).toEqual([10, 10]);
       expect(lengths(await blobs.getWithin([ten, ten, ten], 30))).toEqual([10, 10, 10]);
@@ -238,7 +238,7 @@ describe("WorkerdBlobStore.getWithin — blobs in order, within a byte bound", (
   it("returns null for an entry that names no blob and for one the store does not hold, and counts no bytes for either", async () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_inst, state) => {
-      const blobs = new WorkerdBlobStore(state.storage.sql, "w4");
+      const blobs = new WorkerdBlobStore(state.storage, "w4");
       const ten = await blobs.put(bigBlob(10));
       const twenty = await blobs.put(bigBlob(20));
       const ghost = await digestBytes(enc("never stored"));
@@ -254,7 +254,7 @@ describe("WorkerdBlobStore.getWithin — blobs in order, within a byte bound", (
   it("returns an empty blob as empty bytes, not as one the store does not hold", async () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_inst, state) => {
-      const blobs = new WorkerdBlobStore(state.storage.sql, "w5");
+      const blobs = new WorkerdBlobStore(state.storage, "w5");
       const empty = await blobs.put(new Uint8Array(0));
       const read = await blobs.getWithin([empty], 0);
       expect(read.length).toBe(1);
@@ -266,7 +266,7 @@ describe("WorkerdBlobStore.getWithin — blobs in order, within a byte bound", (
   it("counts a blob kept in chunks by the bytes of all its chunks", async () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_inst, state) => {
-      const blobs = new WorkerdBlobStore(state.storage.sql, "w6");
+      const blobs = new WorkerdBlobStore(state.storage, "w6");
       const size = (1 << 20) + 1; // one byte past the chunk size: two chunks
       const large = await blobs.put(bigBlob(size));
       const ten = await blobs.put(bigBlob(10));
@@ -389,7 +389,7 @@ describe("WorkerdBlobStore — caller-provided key verification (cloister-7e631b
   it("put(bytes, sha256-of-bytes) accepts (default content-addressed path)", async () => {
     const stub = freshStub();
     const d = await runInDurableObject(stub, async (_inst, state) => {
-      const blobs = new WorkerdBlobStore(state.storage.sql, "v1");
+      const blobs = new WorkerdBlobStore(state.storage, "v1");
       const bytes = enc("substrate-verified-sha256");
       const sha = await digestBytes(bytes);
       return await blobs.put(bytes, sha);
@@ -401,7 +401,7 @@ describe("WorkerdBlobStore — caller-provided key verification (cloister-7e631b
     // Use a known fixture: chunk-001.bin's BLAKE3 from leyline-schema-spec (LLO).
     const stub = freshStub();
     await runInDurableObject(stub, async (_inst, state) => {
-      const blobs = new WorkerdBlobStore(state.storage.sql, "v2");
+      const blobs = new WorkerdBlobStore(state.storage, "v2");
       const { blake3Hex: blake3HexCas } = await import("../../src/wire/cas-hash.ts");
       const bytes = enc("substrate-verified-blake3");
       const blake3Hex = blake3HexCas(bytes);
@@ -415,7 +415,7 @@ describe("WorkerdBlobStore — caller-provided key verification (cloister-7e631b
   it("put(bytes, wrong-key) throws — substrate refuses to store under unverified key", async () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_inst, state) => {
-      const blobs = new WorkerdBlobStore(state.storage.sql, "v3");
+      const blobs = new WorkerdBlobStore(state.storage, "v3");
       const bytes = enc("real-bytes");
       const wrongKey = asDigest("0".repeat(64)); // matches neither SHA-256 nor BLAKE3
       await expect(blobs.put(bytes, wrongKey)).rejects.toThrow(/digest.*mismatch|verification/i);
@@ -425,7 +425,7 @@ describe("WorkerdBlobStore — caller-provided key verification (cloister-7e631b
   it("put(bytes) with no key still works — default SHA-256 path unchanged", async () => {
     const stub = freshStub();
     const d = await runInDurableObject(stub, async (_inst, state) => {
-      const blobs = new WorkerdBlobStore(state.storage.sql, "v4");
+      const blobs = new WorkerdBlobStore(state.storage, "v4");
       return await blobs.put(enc("default-path"));
     });
     expect(isDigest(d)).toBe(true);

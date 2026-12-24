@@ -1,10 +1,12 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
-import { env } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
-import { asDigest } from "../src/storage/types.ts";
+import { env, runInDurableObject } from "cloudflare:test";
+import { afterEach, describe, expect, it } from "vitest";
+import { asDigest, type Digest } from "../src/storage/types.ts";
+import { digestBytes } from "../src/storage/canonical.ts";
 import { beadCanonicalBytesV1, beadCanonicalDigestV1 } from "../src/storage/bead-canonical.ts";
 import type { Bead } from "../src/types.ts";
 import { blobStoreStub } from "../src/blob-store.ts";
+import { REFUSED, refuseRows, takeRows } from "./helpers/refuse-rows.ts";
 
 const enc = (s: string) => new TextEncoder().encode(s);
 const dec = (b: Uint8Array) => new TextDecoder().decode(b);
@@ -63,6 +65,57 @@ describe("BlobStore DO — getWithin (ADR-0007, amended 2026-12-24)", () => {
     expect(text(await stub.getWithin(all, 0))).toEqual([dec(first)]);
     expect(text(await stub.getWithin(all, first.length))).toEqual([dec(first), null, null]);
     expect(text(await stub.getWithin([], 0))).toEqual([]);
+  });
+});
+
+// ── A blob of several chunks ─────────────────────────────────────────────
+
+describe("BlobStore DO — a blob over 1 MiB, held as its chunks", () => {
+  afterEach(() => takeRows(blobStoreStub(env), "store_blob_chunks"));
+
+  /** A blob of three chunks, two whole ones and a byte, that no other test puts. */
+  function ofThreeChunks(): Uint8Array {
+    const bytes = new Uint8Array((2 << 20) + 1);
+    crypto.getRandomValues(bytes.subarray(0, 16));
+    return bytes;
+  }
+
+  /** The place of each chunk the store holds of the blob `digest` names. */
+  const heldChunks = (digest: Digest) =>
+    runInDurableObject(blobStoreStub(env), (_, state) => state.storage.sql
+      .exec("SELECT seq FROM store_blob_chunks WHERE digest = ? ORDER BY seq", digest).toArray().map((row) => row["seq"]));
+
+  it.each([0, 1, 2])("a put whose chunk %i is refused fails and leaves none, and the next writes them all", async (seq) => {
+    const stub = blobStoreStub(env);
+    const bytes = ofThreeChunks();
+    const digest = await digestBytes(bytes);
+    await refuseRows(stub, "store_blob_chunks", `NEW.digest = '${digest}' AND NEW.seq = ${seq}`);
+
+    await expect(() => stub.put(bytes)).rejects.toThrow(REFUSED);
+
+    expect(await heldChunks(digest)).toEqual([]);
+    expect([await stub.has(digest), await stub.get(digest), await stub.getWithin([digest], bytes.length)])
+      .toEqual([false, null, [null]]);
+
+    await takeRows(stub, "store_blob_chunks");
+    expect(await stub.put(bytes)).toBe(digest);
+    expect(await heldChunks(digest)).toEqual([0, 1, 2]);
+    expect(await digestBytes((await stub.get(digest))!)).toBe(digest);
+  });
+
+  it("a put of a blob the store holds some chunks of writes the rest", async () => {
+    const stub = blobStoreStub(env);
+    const bytes = ofThreeChunks();
+    const digest = await stub.put(bytes);
+    await runInDurableObject(stub, (_, state) => {
+      state.storage.sql.exec("DELETE FROM store_blob_chunks WHERE digest = ? AND seq > 0", digest);
+    });
+    expect(await heldChunks(digest)).toEqual([0]);
+
+    expect(await stub.put(bytes)).toBe(digest);
+
+    expect(await heldChunks(digest)).toEqual([0, 1, 2]);
+    expect(await digestBytes((await stub.get(digest))!)).toBe(digest);
   });
 });
 
