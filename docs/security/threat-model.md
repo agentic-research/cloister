@@ -1,6 +1,6 @@
 ---
 title: "Threat model — Interlace lease + attestation surface"
-status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22, twenty times 2026-12-23 and 2026-12-24 — see callouts below)
+status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22, twenty times 2026-12-23 and twice 2026-12-24 — see callouts below)
 scope: cloister-bd7770 (lease middleware, shipped), cloister-9d49eb (cert chain verifier, shipped), cloister-bd5241 (TS wrapper, shipped), cloister-bdcbe7 (peer_attestations, shipped), cloister-bdef0c (disclosure endpoint, shipped), cloister-c80953 (confinement/v1 §7 identity-digest verify — the runner recomputes the enforced manifest's BLAKE3 digest and fail-closes against the cert-committed value before Sandbox::apply; shipped)
 related_adrs:
   - 0007-interlace-substrate.md
@@ -14,6 +14,24 @@ audit_log: _agent_log/theoretical-foundations-analyst_2026-05-09_agent_log.md (g
 > from outside in. The honest disposition of each invariant — covered, gap,
 > or known-weak — is recorded in §11 *Test contract*. Do not skip §11; that
 > is where the tests-vs-claims accounting lives.
+
+## Status update 2026-12-24 — the gateway records each receipt key at its epoch
+
+A peer takes the key a receipt's epoch names from the actor's CA bundle
+(RECEIPTS.md §2.2.1 step 8), and an auditor from the archival bundle, which
+keeps every retired epoch (§2.2.2, §2.3). The gateway serves both from
+TrustStore's `actor_ca_bundle` table. It now records the key it signs with
+there, at the receipt's epoch, before it signs. An epoch is recorded once,
+with one key: another key at a recorded epoch, an epoch whose row carries a
+compromise notice, and an epoch older than the newest recorded are refused,
+the table left as it was, and a key refused signs nothing (ADR-0007, amended
+2026-12-24). A new epoch retires the one before it. A gateway that delegates
+its signing records nothing: its signer's facts carry no key. In §11 a row is
+added to group L:
+
+| Row | Change | Test |
+|---|---|---|
+| L.29 | **Added**: the gateway signs with its own key only at an epoch where that key is recorded, once, and served | `test/storage/actor-ca-bundle.test.ts`, `test/routes/receipt-emitter.test.ts`, `test/routes/ca-bundle.test.ts`, `test/routes/well-known.test.ts` |
 
 ## Status update 2026-12-24 — the shim keeps each receipt it verifies
 
@@ -953,6 +971,7 @@ under the current bead (cloister-bd32b1) or a derivative bead.
 | L.26 | A token from `/oauth/token` lives for the declared maximum and ends no later than the certificate that asked for it (`exp` the earlier of now plus the maximum and `not_after + 1`), read from the clock reading its lease was checked at | "the token's life" (`test/routes/well-known-identity.test.ts`) |
 | L.27 | A declaration whose policy the lease check cannot apply is refused where every declaration is checked: a `minAlgorithm` other than `"ed25519"`, and `requireInterlock = true`; `cloister cluster generate` writes none | "refuses a policy the lease check cannot apply" (`test/manifest/declaration.test.ts`) + "a policy the lease check cannot apply is refused, and nothing is written" (`cli/test/cluster/emit-gateway.test.mjs`) |
 | L.28 | A receipt commits to the length its answer is sent with: the gateway writes `content-length` as the count of the bytes it signs, over any a route wrote, and none on a 204 (RFC 9110 §8.6), so a peer that asks for the identity coding verifies it over the status, headers and body it receives, and an answer coded after the gateway signs is refused (RECEIPTS.md §2.1, §2.2.1, amended 2026-12-23) | "the length the answer is sent with" (`test/routes/receipt-emitter.test.ts`) + "a receipt the gateway makes verifies over the answer a peer of a run's wrangler dev receives, when the peer asks for the identity coding" (`cli/test/harness/receipt-wire.test.mjs`) |
+| L.29 | A receipt the gateway signs with `RECEIPT_SIGNING_KEY` names an epoch at which that key is recorded in TrustStore's `actor_ca_bundle` table, which the discovery index and `GET /interlace/ca-bundle[/<epoch>]` serve (RECEIPTS.md §2.2.1 steps 7-8, §2.3). The gateway records the key before it signs, and an epoch is recorded once, with one key: the writer refuses another key at a recorded epoch, an epoch whose row carries a compromise notice, and an epoch older than the newest recorded, leaving the table as it was, and a key refused, or one the trust store does not record, signs nothing. A new epoch is active from when it is recorded and retires the one before it (ADR-0007, amended 2026-12-24) | "recordEpochKey" and "TrustStore.recordReceiptKey" (`test/storage/actor-ca-bundle.test.ts`) + "records the key it signs with at the receipt's epoch before it signs, so the CA bundle serves the key a verifier finds by that epoch (RECEIPTS.md §2.2.1 step 8)", "signs nothing with a key at an epoch recorded with another key: the answer goes whole and unsigned, the refusal logged by the binding's name" and "signs nothing when its key cannot be recorded: the answer goes whole and unsigned, the failure logged under the route's name" (`test/routes/receipt-emitter.test.ts`) + `test/routes/ca-bundle.test.ts` + "indexes the epochs the gateway records its receipt keys at: the newest as current_epoch, the one before retired (RECEIPTS.md §2.2.1 step 7, §2.3)" (`test/routes/well-known.test.ts`) |
 
 ### C. Cert-chain tests (21 native Rust + 19 TS wasm-wrapper)
 

@@ -57,9 +57,11 @@ the answer carries a content origin (ADR-0065); `headers_hash` covers
 the allowlisted headers. The edge answers each request with one body,
 which its receipt covers whole: it writes no stream, so it signs none
 with RECEIPTS.md §2.4's paired commitments (ADR-0015, amended
-2026-12-23). Archival CA-bundle resolution via the
-`/interlace/ca-bundle` endpoint lets V-archival verifiers replay
-receipts after key rotation. Compromise-notice mechanism (§2.7)
+2026-12-23). The gateway records the key it signs with at the
+receipt's epoch before it signs, one key to an epoch (ADR-0007,
+amended 2026-12-24), and the `/interlace/ca-bundle` endpoint serves
+each recorded epoch, so V-archival verifiers replay receipts after key
+rotation. Compromise-notice mechanism (§2.7)
 flags receipts signed after a master key is known-compromised.
 
 Spec: [`interlace-spec/0.2.0-draft/RECEIPTS.md`](../../interlace-spec/0.2.0-draft/RECEIPTS.md)

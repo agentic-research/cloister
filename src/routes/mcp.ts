@@ -58,6 +58,7 @@ import {
 } from "./lease-middleware.ts";
 import { LEASE_ALONE, scopeOf, type LeaseNeed } from "./lease-scope.ts";
 import { receiptedAnswer } from "./receipt-emitter.ts";
+import { receiptKeyLedger } from "../trust-store.ts";
 import { runBeadCreateOrchestrator } from "./bead-create-orchestrator.ts";
 import {
   ANONYMOUS_PEER,
@@ -454,7 +455,7 @@ export class McpEdgeRoute implements EdgeRoute {
     if (message.kind === "notification") {
       this.notify(message.note, env, lease, sessionless, ctx);
       const accepted = new Response(null, { status: 202, headers: { "Access-Control-Allow-Origin": allowOrigin } });
-      return receiptedAnswer(accepted, env, lease, "mcp_edge");
+      return receiptedAnswer(accepted, env, receiptKeyLedger(env), lease, "mcp_edge");
     }
 
     const out = await this.dispatch(message.req, env, lease, nowMs, sessionless);
@@ -480,7 +481,7 @@ export class McpEdgeRoute implements EdgeRoute {
     const answer = Response.json(out, {
       headers: { "Access-Control-Allow-Origin": allowOrigin },
     });
-    return receiptedAnswer(answer, env, lease, "mcp_edge", this.originsForRequest(text, env));
+    return receiptedAnswer(answer, env, receiptKeyLedger(env), lease, "mcp_edge", this.originsForRequest(text, env));
   }
 
   /**

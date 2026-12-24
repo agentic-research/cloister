@@ -289,9 +289,13 @@ export interface CoreEnv {
   /// Current key epoch for this actor (a uint, RECEIPTS.md §2.1), written
   /// in decimal digits with no sign, point or leading zero. 1 when unset
   /// or empty; a value set any other way stops every receipt
-  /// (`ReceiptConfigError`). Increments when the master signing key
-  /// rotates; old epochs remain resolvable via TrustStore's
-  /// actor_ca_bundle table.
+  /// (`ReceiptConfigError`). The gateway records RECEIPT_SIGNING_KEY's key
+  /// at this epoch before it signs (TrustStore's actor_ca_bundle table,
+  /// which the discovery index and /interlace/ca-bundle serve; ADR-0007,
+  /// amended 2026-12-24), and signs nothing with another key at a recorded
+  /// epoch, or at an epoch older than the newest recorded: a rotation is a
+  /// new key at a higher epoch, and the epochs before it stay listed,
+  /// retired.
   RECEIPT_EPOCH?: string | null;
   /// Actor fingerprint (SHA-256 of master pubkey, 64 hex digits in either
   /// case). Committed to every receipt's `actor_fp` field. When unset or

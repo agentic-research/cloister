@@ -46,7 +46,7 @@ import type { EdgeRoute } from "../router.ts";
 import type { Env } from "../types.ts";
 import { boundText } from "../core-env.ts";
 import { rootPublicKey } from "../storage/ca-bundle-source.ts";
-import { trustStoreStub } from "../trust-store.ts";
+import { receiptKeyLedger, trustStoreStub } from "../trust-store.ts";
 import {
   CONSTANT_TIME_ERROR_BODY_LEN,
   constantTimeErrorResponse,
@@ -323,7 +323,7 @@ export class DisclosureRoute implements EdgeRoute {
         "cache-control": "no-store",
       },
     });
-    return receiptedAnswer(answer, env, lease, "disclosure");
+    return receiptedAnswer(answer, env, receiptKeyLedger(env), lease, "disclosure");
   }
 
 }

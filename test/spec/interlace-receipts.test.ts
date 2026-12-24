@@ -21,6 +21,8 @@ import {
 } from "../../src/wire/receipts.ts";
 import { verifyReceiptPLive, verifyReceiptVArchival } from "../../src/wire/receipt-verify.ts";
 import { canonicalRequestBytes } from "../../src/wire/lease-envelope.ts";
+import { withTrustStoreOfItsOwn } from "../helpers/trust-store.ts";
+import { servedReceiptKey } from "../helpers/receipt-key.ts";
 
 // Same RFC 8032 vec1 keypair as receipts.test.ts.
 const SEED = new Uint8Array([
@@ -130,6 +132,9 @@ describe("integration: receipt emission on POST /mcp", () => {
     expect(decoded.value.commitment.status).toBe(200);
     // Epoch committed must match env binding.
     expect(decoded.value.commitment.epoch).toBe(1);
+    // The key a peer finds at that epoch, in the CA bundle the gateway
+    // serves, is the key that signed it (RECEIPTS.md §2.2.1 step 8).
+    expect(await servedReceiptKey(testEnv, decoded.value.commitment.epoch)).toEqual(PUB);
   });
 
   // A notification the gate admits is accepted with 202 and no body, and its
@@ -255,11 +260,14 @@ describe("integration: receipt emission on POST /mcp", () => {
       [null, 1],
     ];
     for (const [value, expected] of cases) {
-      const testEnv = envWith({
+      // Each case is a gateway of its own, set to its epoch: the gateway records
+      // its key at the epoch before it signs, and refuses an epoch older than
+      // one it has recorded (ADR-0007, amended 2026-12-24).
+      const testEnv = withTrustStoreOfItsOwn(envWith({
         INTERLACE_ROOT_PUBKEY: publicKeyB64,
         RECEIPT_SIGNING_KEY:   KEYPAIR_B64STD,
         RECEIPT_EPOCH:         value,
-      }, responder);
+      }, responder));
       if (value === undefined) delete testEnv.RECEIPT_EPOCH;
       const route = new McpEdgeRoute([NOOP_BACKEND], GOLDEN_POLICY);
       const { request } = await signedMcpRequest({

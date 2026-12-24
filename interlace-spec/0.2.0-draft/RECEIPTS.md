@@ -962,7 +962,11 @@ mandate a global cutover date.
    `receiptedAnswer` (`src/routes/receipt-emitter.ts`), which signs each
    2xx answer a lease admitted.
 2. The receipt signature uses the same master-key-via-NOTME-binding
-   that already mints leases. No new key infrastructure.
+   that already mints leases. No new key infrastructure. A gateway
+   that signs with a key of its own records the key at the receipt's
+   epoch before it signs, once, in TrustStore, and the discovery index
+   and `GET /interlace/ca-bundle[/<epoch>]` serve it there (§2.2.1
+   steps 7–8, §2.3; cloister ADR-0007, amended 2026-12-24).
 3. A receipt is kept by the peer it is sent to (§2.5). Cloister's
    gateway signs receipts and is sent none: its requests to an
    upstream carry no lease. The `peer_receipts` table planned here is

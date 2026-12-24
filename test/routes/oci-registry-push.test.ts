@@ -6,7 +6,7 @@
 // exercise round-trip flows that mix push and pull.
 
 import { env, runInDurableObject } from "cloudflare:test";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { OciRegistryRoute } from "../../src/routes/oci-registry.ts";
 import { type Digest } from "../../src/storage/types.ts";
 import { blobStoreStub } from "../../src/blob-store.ts";
@@ -20,7 +20,7 @@ import {
 } from "../wire/fixtures/cert-chain.ts";
 import { INTERLACE_RECEIPT_HEADER, sha256 } from "../../src/wire/receipts.ts";
 import { base64UrlEncode } from "../../src/wire/base64.ts";
-import { receiptKey, verifiedReceipt, type ReceiptKey } from "../helpers/receipt-key.ts";
+import { receiptKey, servedReceiptKey, verifiedReceipt, type ReceiptKey } from "../helpers/receipt-key.ts";
 
 // ── Helpers ──────────────────────────────────────────────────────────────
 
@@ -960,6 +960,15 @@ describe("OciRegistryRoute — DIGEST_INVALID error shape (no hash disclosure)",
 // write owes none (§2.6). The static dev bundle is the authority, as above;
 // the receipt's key is made when the test runs.
 describe("OciRegistryRoute — a lease-gated write's answer carries its receipt", () => {
+  // One deployment signs with one key at its epoch. The gateway records the
+  // key there before it signs and refuses another key at a recorded epoch
+  // (ADR-0007, amended 2026-12-24), and the pool keeps the cluster's trust
+  // store for the whole file, so these tests share one key.
+  let key: ReceiptKey;
+  beforeAll(async () => {
+    key = await receiptKey();
+  });
+
   const ADMIN: EphemeralIdentity = {
     certB64:     CERT_ADMIN_B64,
     privSeedB64: EPHEMERAL_PRIV_SEED_B64,
@@ -997,6 +1006,7 @@ describe("OciRegistryRoute — a lease-gated write's answer carries its receipt"
     key: ReceiptKey,
   ): Promise<void> {
     const receipt = await verifiedReceipt(res, key);
+    expect(await servedReceiptKey(env, receipt.epoch)).toEqual(key.publicKey);
     expect(receipt.status).toBe(res.status);
     expect(receipt.nonce).toEqual(sent.nonce);
     expect(receipt.requestHash).toEqual(await sha256(sent.canonical));
@@ -1004,7 +1014,6 @@ describe("OciRegistryRoute — a lease-gated write's answer carries its receipt"
   }
 
   it("a blob uploaded whole: the 201 carries its receipt", async () => {
-    const key = await receiptKey();
     const blob = new TextEncoder().encode("a blob, uploaded whole");
     const sent = await signedWrite("POST", `/v2/notme/blobs/uploads/?digest=sha256:${await sha256Hex(blob)}`, blob);
 
@@ -1015,7 +1024,6 @@ describe("OciRegistryRoute — a lease-gated write's answer carries its receipt"
   });
 
   it("a chunked upload: the session's 202, the chunk's 202 and the finalized blob's 201 each carry their own", async () => {
-    const key = await receiptKey();
     const route = new OciRegistryRoute({ policy: GOLDEN_POLICY });
     const chunk = new TextEncoder().encode("a blob, in one chunk");
 
@@ -1037,7 +1045,6 @@ describe("OciRegistryRoute — a lease-gated write's answer carries its receipt"
   });
 
   it("a manifest: the 201 carries its receipt", async () => {
-    const key = await receiptKey();
     const manifest = new TextEncoder().encode(JSON.stringify({ schemaVersion: 2, layers: [] }));
     const sent = await signedWrite("PUT", "/v2/notme/manifests/0.1.0", manifest);
 
@@ -1048,7 +1055,6 @@ describe("OciRegistryRoute — a lease-gated write's answer carries its receipt"
   });
 
   it("a write the gate admits and the registry refuses carries no receipt", async () => {
-    const key = await receiptKey();
     const blob = new TextEncoder().encode("a blob whose digest is claimed wrongly");
     const sent = await signedWrite("POST", `/v2/notme/blobs/uploads/?digest=sha256:${"0".repeat(64)}`, blob);
 
@@ -1059,7 +1065,6 @@ describe("OciRegistryRoute — a lease-gated write's answer carries its receipt"
   });
 
   it("a write the gate lets through with no lease carries no receipt: the gate is off, and no peer asked", async () => {
-    const key = await receiptKey();
     const blob = new TextEncoder().encode("a blob, with the gate off");
     const res = await new OciRegistryRoute({ policy: GOLDEN_POLICY }).handle(
       mkReq(`/v2/notme/blobs/uploads/?digest=sha256:${await sha256Hex(blob)}`, "POST", { body: blob }),

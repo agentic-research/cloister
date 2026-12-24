@@ -98,6 +98,7 @@ import { backendTools } from "../manifest/spec.ts";
 import { resolveActorFingerprint } from "./actor-fingerprint.ts";
 import { ERR_CA_UNAVAILABLE, gateAndVerify } from "./lease-middleware.ts";
 import { receiptedAnswer } from "./receipt-emitter.ts";
+import { receiptKeyLedger } from "../trust-store.ts";
 import { readScope } from "./lease-scope.ts";
 import { logEvent } from "../obs/log.ts";
 import { base64Decode, base64ToBase64Url, base64UrlEncode } from "../wire/base64.ts";
@@ -528,7 +529,7 @@ export class WellKnownIdentityBridgeRoute implements EdgeRoute {
     // over its status, its bytes and the request the lease signed
     // (ADR-0007, amended 2026-12-23). The receipt commits to the body's
     // hash, so it holds no token. A refusal above carries none.
-    return receiptedAnswer(answer, env, lease, "oauth_token");
+    return receiptedAnswer(answer, env, receiptKeyLedger(env), lease, "oauth_token");
   }
 }
 

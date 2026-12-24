@@ -366,7 +366,7 @@ cluster declares these:
 | `/oauth/token` | A JWT in the caller's own name, for one scope its lease covers | Required |
 | `/v2/` | An OCI registry: blobs from the blob store, tags from the trust store | To push |
 | `/identity/*` | notme, the identity authority, through a service binding | notme's own |
-| `/interlace/ca-bundle` | The authority's public keys by epoch, for checking old receipts | None |
+| `/interlace/ca-bundle` | The keys the gateway signs receipts with, by epoch, for checking old receipts | None |
 | `/.well-known/…` | Discovery: the Interlace index, OpenID configuration and JWKS, WebFinger, NIP-05 and an MCP registry listing | None |
 | `/health` | Liveness | None |
 
@@ -382,7 +382,7 @@ its content digest in `cluster.lock.toml`.
 **State.** Four Durable Objects, each a SQLite database: `BeadStore` (work
 items, one per repository), `TrustStore` (one per cluster: lease counters,
 seen nonces, attestations, the registry's tags and membership, and the
-authority's keys by epoch), `BlobStore` (content-addressed bytes) and
+keys the gateway signs receipts with, by epoch), `BlobStore` (content-addressed bytes) and
 `CredentialVault` (sealed API keys and each caller's rate limit).
 
 **The lease.** A caller signs each request. It sends its certificate as
@@ -416,7 +416,12 @@ setting that is set and malformed writes no receipt either, and the gateway
 logs its name, never its value, on each response: a key that is not a 64-byte
 Ed25519 keypair (a seed, then that seed's public key), a `RECEIPT_ACTOR_FP`
 that is not 64 hex digits, or a `RECEIPT_EPOCH` that is not a whole number in
-decimal digits. A receipt covers the response's status, body and allowlisted
+decimal digits. The gateway records the public half of `RECEIPT_SIGNING_KEY` at
+`RECEIPT_EPOCH` before it signs, and `/interlace/ca-bundle` serves it there. An
+epoch holds one key, so a rotation sets a new key and a higher epoch together:
+a key at an epoch recorded with another, or at an epoch older than the newest
+recorded, writes no receipt, and the gateway logs why. A receipt covers the
+response's status, body and allowlisted
 headers as they are sent, its length among them, so a client that checks one
 asks for the identity coding (`Accept-Encoding: identity`): a coding applied
 after the gateway signs changes them
