@@ -26,9 +26,13 @@ import { claimMatcher, type EdgeRoute } from "../router.ts";
 import { CA_BUNDLE_PATHS, FIXED_MOUNTS } from "../manifest/route-claims.ts";
 import type { Env } from "../types.ts";
 import { misconfigured, receiptEpochs, type ReceiptEpochs } from "./published-actor.ts";
+import { publishedPage } from "./published-page.ts";
 import { canonicalDecimalValue } from "../wire/decimal.ts";
 
 const PATTERN_LOOKUP = new URLPattern({ pathname: CA_BUNDLE_PATHS.epoch });
+
+/** How long a cache serves an answer of this route before it asks again. */
+const MAX_AGE_SECONDS = 60;
 
 interface CaBundleListEntry {
   epoch:                   number;
@@ -87,7 +91,7 @@ export class CaBundleRoute implements EdgeRoute {
           has_compromise_notice: e.compromise_notice_b64u !== null,
         })),
       };
-      return jsonResponse(body, 200);
+      return publishedPage(request, body, { maxAgeSeconds: MAX_AGE_SECONDS });
     }
 
     const m = PATTERN_LOOKUP.exec(request.url);
@@ -110,18 +114,8 @@ export class CaBundleRoute implements EdgeRoute {
     };
     if (entry.cert_der_b64u !== null)          body.cert_der          = entry.cert_der_b64u;
     if (entry.compromise_notice_b64u !== null) body.compromise_notice = entry.compromise_notice_b64u;
-    return jsonResponse(body, 200);
+    return publishedPage(request, body, { maxAgeSeconds: MAX_AGE_SECONDS });
   }
-}
-
-function jsonResponse(body: unknown, status: number): Response {
-  return new Response(JSON.stringify(body, null, 2), {
-    status,
-    headers: {
-      "content-type":  "application/json; charset=utf-8",
-      "cache-control": "public, max-age=60",
-    },
-  });
 }
 
 function notFound(): Response {

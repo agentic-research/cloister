@@ -23,6 +23,7 @@ import { claimMatcher, type EdgeRoute } from "../router.ts";
 import { FIXED_MOUNTS } from "../manifest/route-claims.ts";
 import type { Env } from "../types.ts";
 import { misconfigured, publication, type Publication, type PublishedActor, type ReceiptEpochs } from "./published-actor.ts";
+import { publishedPage } from "./published-page.ts";
 import { base64Encode } from "../wire/base64.ts";
 import { logEvent } from "../obs/log.ts";
 import { scopeOf } from "./lease-scope.ts";
@@ -49,7 +50,7 @@ export class WellKnownInterlaceRoute implements EdgeRoute {
     return this.answers(request);
   }
 
-  async handle(_request: Request, env: Env): Promise<Response> {
+  async handle(request: Request, env: Env): Promise<Response> {
     let published: Publication;
     try {
       published = await publication(this.manifest, env);
@@ -65,19 +66,7 @@ export class WellKnownInterlaceRoute implements EdgeRoute {
     // emits the 0.2.0 shape so clients can rely on `epochs: []` as a
     // feature signal vs schema-missing.
     const epochs = await fetchEpochSummaries(published.epochs);
-    const body = synthesize(this.manifest, published.actor, epochs);
-
-    return new Response(JSON.stringify(body, null, 2), {
-      status: 200,
-      headers: {
-        "content-type": "application/json; charset=utf-8",
-        // The doc reflects build-time pinned identity + manifest-derived
-        // capabilities — stable across the lifetime of a deploy. Long
-        // browser cache + ETag for cheap revalidation.
-        "cache-control": "public, max-age=300, must-revalidate",
-        "etag":          weakEtag(body),
-      },
-    });
+    return publishedPage(request, synthesize(this.manifest, published.actor, epochs));
   }
 }
 
@@ -209,17 +198,6 @@ function backendCapabilities(backend: Backend): CapabilityDoc[] {
  */
 function scopeFor(toolName: string): string {
   return scopeOf("tool", [toolName, undefined]).text;
-}
-
-// ── Helpers ───────────────────────────────────────────────────────────────
-
-function weakEtag(body: InterlaceDoc): string {
-  // Cheap stable hash — fingerprint ⊕ capability count ⊕ current epoch
-  // is plenty for cache validation; anything finer-grained would
-  // require crypto.subtle (async, not great inside a synthesize+respond
-  // path). Including current_epoch ensures a fresh ETag on key rotation.
-  const epochTag = body.current_epoch ?? "none";
-  return `W/"${body.actor.fingerprint}-${body.capabilities.length}-${epochTag}"`;
 }
 
 // ── TrustStore epoch fetch ────────────────────────────────────────────────

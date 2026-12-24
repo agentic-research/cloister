@@ -938,8 +938,8 @@ describe("JWKS publishes the key that SIGNS, not a copy of it", () => {
       return { ok: true as const, publicRawB64, kid: "d" };
     },
   });
-  const jwks = (jwtSigner: Env["NOTME_JWT"], extras: Record<string, string | null> = {}) =>
-    new WellKnownIdentityBridgeRoute(makeManifest()).handle(makeReq(IDENTITY_BRIDGE_PATHS.jwks), envWith(extras, jwtSigner));
+  const jwks = (jwtSigner: Env["NOTME_JWT"], extras: Record<string, string | null> = {}, init: RequestInit = {}) =>
+    new WellKnownIdentityBridgeRoute(makeManifest()).handle(makeReq(IDENTITY_BRIDGE_PATHS.jwks, init), envWith(extras, jwtSigner));
 
   it("serves the signer's key, under the actor's fingerprint, beside the actor's own key or none", async () => {
     for (const bound of [ACTOR_KEY_B64, ""]) {
@@ -948,6 +948,17 @@ describe("JWKS publishes the key that SIGNS, not a copy of it", () => {
       const { keys } = await res.json() as { keys: { x: string; kid: string }[] };
       expect(keys.map(({ x, kid }) => ({ x, kid }))).toEqual([{ x: OTHER_KEY_B64URL, kid: ACTOR_FINGERPRINT }]);
     }
+  });
+
+  it("answers a reader that holds the signer's key with a 304, and with the page once the signer has another", async () => {
+    const held = (await jwks(signerServing(OTHER_KEY_B64))).headers.get("etag") ?? "";
+    const holding = { headers: { "if-none-match": held } };
+    expect((await jwks(signerServing(OTHER_KEY_B64), {}, holding)).status).toBe(304);
+
+    const res = await jwks(signerServing(ACTOR_KEY_B64), {}, holding);
+    expect(res.status).toBe(200);
+    const { keys } = await res.json() as { keys: { x: string }[] };
+    expect(keys.map(({ x }) => x)).toEqual([ACTOR_KEY_B64URL]);
   });
 
   it("503s rather than publishing the master when the signer refuses", async () => {

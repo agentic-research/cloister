@@ -217,6 +217,7 @@ describe("OciRegistryRoute — manifest pull", () => {
       "application/vnd.oci.image.manifest.v1+json",
     );
     expect(res.headers.get("docker-content-digest")).toBe("sha256:" + digest);
+    expect(res.headers.get("etag")).toBe(`"sha256:${digest}"`);
     expect(res.headers.get("content-length")).toBe(String(manifestBytes.byteLength));
 
     const bodyBytes = new Uint8Array(await res.arrayBuffer());
@@ -253,6 +254,7 @@ describe("OciRegistryRoute — manifest pull", () => {
     const res = await route.handle(makeReq("/v2/notme/manifests/latest", "HEAD"), env);
     expect(res.status).toBe(200);
     expect(res.headers.get("docker-content-digest")).toBe("sha256:" + digest);
+    expect(res.headers.get("etag")).toBe(`"sha256:${digest}"`);
     const body = await res.text();
     expect(body).toBe("");
   });
@@ -323,6 +325,7 @@ describe("OciRegistryRoute — blob pull", () => {
     expect(res.headers.get("content-type")).toBe("application/octet-stream");
     expect(res.headers.get("content-length")).toBe(String(payload.byteLength));
     expect(res.headers.get("docker-content-digest")).toBe("sha256:" + digest);
+    expect(res.headers.get("etag")).toBe(`"sha256:${digest}"`);
 
     const got = new Uint8Array(await res.arrayBuffer());
     expect(got.byteLength).toBe(payload.byteLength);
@@ -342,6 +345,7 @@ describe("OciRegistryRoute — blob pull", () => {
     );
     expect(res.status).toBe(200);
     expect(res.headers.get("docker-content-digest")).toBe("sha256:" + digest);
+    expect(res.headers.get("etag")).toBe(`"sha256:${digest}"`);
     expect(await res.text()).toBe("");
   });
 

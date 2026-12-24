@@ -299,11 +299,6 @@ describe("WellKnownMcpRegistryRoute — list endpoint", () => {
     const body = await res.json() as { metadata: { count: number } };
     expect(body.metadata.count).toBe(3);
   });
-
-  it("emits a Cache-Control header for edge caching", async () => {
-    const res = await route.handle(new Request(`http://x${BASE_PATH}`), fakeEnv());
-    expect(res.headers.get("cache-control")).toMatch(/max-age=/);
-  });
 });
 
 // ── GET /.well-known/mcp-registry/v0.1/servers/{name} ────────────────────

@@ -87,6 +87,7 @@ import { gateAndVerify } from "./lease-middleware.ts";
 import { receiptedAnswer, type ReceiptingGateway } from "./receipt-emitter.ts";
 import { scopeOf } from "./lease-scope.ts";
 import { boundedBody } from "../wire/bounded-body.ts";
+import { digestTag } from "../wire/entity-tag.ts";
 import { logEvent } from "../obs/log.ts";
 import { receiptKeyLedger, trustStoreStub } from "../trust-store.ts";
 import { blobStoreStub } from "../blob-store.ts";
@@ -773,8 +774,7 @@ function manifestResponse(bytes: Uint8Array, digest: Digest): Response {
       "content-length":        String(bytes.byteLength),
       "docker-content-digest": `sha256:${digest}`,
       [API_VERSION_HEADER]:    API_VERSION_VALUE,
-      // ETag matches the content digest - caches can revalidate cheaply.
-      "etag":                  `"sha256:${digest}"`,
+      "etag":                  digestTag(digest),
     },
   });
 }
@@ -786,7 +786,7 @@ function manifestHeadResponse(digest: Digest): Response {
       "content-type":          DEFAULT_MANIFEST_MEDIA_TYPE,
       "docker-content-digest": `sha256:${digest}`,
       [API_VERSION_HEADER]:    API_VERSION_VALUE,
-      "etag":                  `"sha256:${digest}"`,
+      "etag":                  digestTag(digest),
     },
   });
 }
@@ -799,7 +799,7 @@ function blobResponse(bytes: Uint8Array, digest: Digest): Response {
       "content-length":        String(bytes.byteLength),
       "docker-content-digest": `sha256:${digest}`,
       [API_VERSION_HEADER]:    API_VERSION_VALUE,
-      "etag":                  `"sha256:${digest}"`,
+      "etag":                  digestTag(digest),
     },
   });
 }
@@ -811,7 +811,7 @@ function blobHeadResponse(digest: Digest): Response {
       "content-type":          "application/octet-stream",
       "docker-content-digest": `sha256:${digest}`,
       [API_VERSION_HEADER]:    API_VERSION_VALUE,
-      "etag":                  `"sha256:${digest}"`,
+      "etag":                  digestTag(digest),
     },
   });
 }

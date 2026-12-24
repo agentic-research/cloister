@@ -1490,6 +1490,55 @@ Threat model §2 and §11 row L.31. Tests: `test/routes/receipt-emitter.test.ts`
 `test/spec/interlace-receipts.test.ts`,
 `lint/test/harness-shim-receipts.test.mjs`.
 
+## Amendment 2026-12-24 — a page the gateway publishes is named by its digest (cloister-ca2582)
+
+**Context.** The gateway publishes pages that anyone may read and any cache
+may keep: the discovery index, the identity bridge's four documents, the
+epochs of its receipt keys (`/interlace/ca-bundle`) and the MCP registry's
+listing (ADR-0016). A cache serves its copy of a page for the age the page
+gives it, and then asks for the page again by the tag it came with. A 304
+tells it to go on serving the copy (RFC 9111 §4.3), so a tag serves its
+purpose only when it changes whenever the page does. The index is where an
+epoch's compromise notice is published, and a verifier reads it there
+(RECEIPTS.md §2.7).
+
+**Decision.**
+
+- One function writes each of these pages (`publishedPage`,
+  `src/routes/published-page.ts`): its JSON, how long a cache may serve it,
+  and its tag.
+- The tag is the SHA-256 of the page's bytes, a strong validator (RFC 9110
+  §8.8.1), written as the registry writes a blob's: `"sha256:<hex>"`.
+  `digestTag` (`src/wire/entity-tag.ts`) makes every tag the gateway writes,
+  the registry's included, and its type says so.
+- A request whose `If-None-Match` names the page gets a 304, with the page's
+  fields, less its media type, and none of its content (§13.1.2, §15.4.5). A
+  request that names another gets the page. The field is read by its grammar,
+  tag by tag, since a tag may hold a comma, and a tag is compared without the
+  `W/` a proxy writes when it compresses the answer (§8.8.3.2).
+- A page is served from a cache for five minutes, and the epochs for one, as
+  before. Each says `must-revalidate`, the epochs now too, so a cache that
+  cannot reach the gateway does not serve its copy past that.
+- No other answer the gateway writes tells a cache to keep it: a
+  `Cache-Control` written anywhere else is `no-store`. An answer it relays,
+  from the vault's upstreams, notme or an `httpProxy` route's, says what its
+  upstream wrote.
+
+**Consequences.**
+
+- A reader that holds a page is sent its fields alone while the page is
+  current, and the whole page once anything in it changes: a key, the policy,
+  a capability, an epoch, or an epoch's notice.
+- A page's age is what bounds how soon a reader behind a cache sees a change,
+  so a notice reaches one within five minutes of the index carrying it.
+- A page a later route publishes is written by the same function.
+  `lint/test/cached-answers.test.mjs` refuses a tag that is no digest and a
+  `Cache-Control` that lets a cache keep another answer.
+
+Threat model §11 row L.32. Tests: `test/routes/published-page.test.ts`,
+`test/wire/entity-tag.test.ts`, `test/routes/well-known.test.ts`,
+`lint/test/cached-answers.test.mjs`.
+
 ## See also
 
 - [ADR-0001](0001-workerd-mcp-gateway.md) — workerd choice; closes the
