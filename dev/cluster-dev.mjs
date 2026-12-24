@@ -56,6 +56,8 @@
  *   process and takes a secret from the checkout's `.env.local`, under the
  *   row's name: the one file it is named (cli/lib/dev/wrangler-env-files.mjs).
  *   So the plan names each such row, and this launcher reads no secret's value.
+ *   A checkout with no `.env.local` runs too, as one with a binary missing
+ *   does, and the plan says it has none.
  *   Compose and `task serve:local` read one from the variable its secret
  *   names.
  * - **This shell's environment beneath those.** Each process is a program of
@@ -118,7 +120,7 @@
 
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
-import { homedir } from "node:os";
+import { devNull, homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -128,7 +130,7 @@ import { placedEnvRows, runsGateway } from "../cli/lib/cluster/hosts.mjs";
 import { WORKSPACE_PATH } from "../cli/lib/cluster/workspace.mjs";
 import { endWith, isRunning as childIsRunning, listenForStop, signalGroup as signalChildGroup } from "../cli/lib/child-processes.mjs";
 import { WRANGLER_CONFIG_NAMES, checkoutWranglerConfig, wranglerConfigIn } from "../cli/lib/dev/wrangler-config.mjs";
-import { ENV_FILE_SETTINGS, envFileArgs } from "../cli/lib/dev/wrangler-env-files.mjs";
+import { ENV_FILE_SETTINGS, envFileArgs, localEnvFile } from "../cli/lib/dev/wrangler-env-files.mjs";
 import { signalStatus } from "../cli/lib/stop-signals.mjs";
 
 const REPO  = process.cwd();
@@ -213,7 +215,7 @@ const BUNDLE_TO_BIN = {
 
 /** A planned subprocess to spawn. */
 class Launch {
-  constructor({ name, tier, bin, args, env, secrets, cwd, ignoredReason }) {
+  constructor({ name, tier, bin, args, env, secrets, note, cwd, ignoredReason }) {
     this.name = name;
     // The bundle's declared tier: the end of a hypervisor-tier bundle's
     // process stops the run.
@@ -224,6 +226,8 @@ class Launch {
     // The rows that read a secret, each with the variable compose reads it
     // from. This launcher gives none: `wrangler dev` reads them itself.
     this.secrets = secrets ?? [];
+    // What else the plan says of it, or null.
+    this.note = note ?? null;
     this.cwd  = cwd ?? REPO;
     this.ignoredReason = ignoredReason ?? null;
   }
@@ -329,7 +333,18 @@ for (const b of cluster.bundles) {
 
   let resolvedArgs = args;
   let cwd = REPO;
+  let note = null;
   if (gateway) {
+    let localEnv;
+    try {
+      localEnv = localEnvFile(REPO);
+    } catch (error) {
+      console.error(`cluster-dev: ${error.message}`);
+      process.exit(1);
+    }
+    if (localEnv === devNull) {
+      note = ".env.local: this checkout has none, so wrangler dev binds no value from it. `cloister dev bootstrap` writes one";
+    }
     // wrangler dev binds to httpPort (default 8787 from cluster.toml), named
     // the checkout's wrangler.toml (cli/lib/dev/wrangler-config.mjs).
     resolvedArgs = [
@@ -341,7 +356,7 @@ for (const b of cluster.bundles) {
       String(ext.httpPort || 8787),
       "--inspector-port",
       String(inspectorPortFor(b.name)),
-      ...envFileArgs([resolve(REPO, ".env.local")]),
+      ...envFileArgs([localEnv]),
       ...gatewayVarArgs(b),
       ...interlaceWranglerVarArgs(b),
     ];
@@ -393,6 +408,7 @@ for (const b of cluster.bundles) {
     args: resolvedArgs,
     env,
     secrets: secretRows.filter((s) => s.bundle === b.name),
+    note,
     cwd,
   }));
 }
@@ -415,6 +431,7 @@ for (const l of launches) {
     for (const s of l.secrets) {
       console.log(`    secret: ${s.row} is not given here. wrangler dev reads it from .env.local; compose and \`task serve:local\` read it from the variable ${s.variable}`);
     }
+    if (l.note !== null) console.log(`    ${l.note}`);
     if (l.cwd !== REPO) console.log(`    cwd: ${l.cwd}`);
   }
 }

@@ -147,6 +147,7 @@ declare module "node:buffer" {
 }
 
 declare module "node:os" {
+  export const devNull: string;
   // A signal's number, which the status a signal ends a command with is 128 plus.
   export const constants: { signals: Record<string, number> };
   export function homedir(): string;

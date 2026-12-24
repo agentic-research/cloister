@@ -255,8 +255,9 @@ task cluster:dev                          # spawn it
 Each process gets its bundle's env rows over this shell's environment. The
 launcher gives no secret: it runs cloister-router through `wrangler dev`,
 which reads one from `.env.local`, the one file it is named, under the env
-row's name, and the plan names each such row. A secret row on any other bundle stops the run, as it
-stops `task cluster:toml`
+row's name, and the plan names each such row. A checkout with no `.env.local`
+runs too, and the plan says it has none. A secret row on any other bundle stops
+the run, as it stops `task cluster:toml`
 ([ADR-0074 §4](docs/adr/0074-the-graph-is-derived-cluster-toml-holds-intent.md)).
 
 Each line a process writes is printed once it is whole, after its bundle's

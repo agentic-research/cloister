@@ -22,8 +22,17 @@
 // encrypted vault in a file's place, `<file>.vault` (dotenv 16, `config`),
 // and the first read can set it: a variable its environment holds is kept
 // over a file's value, but not one held empty. So the settings empty it, and
-// `envFileArgs` refuses a file with a vault beside it, so each file is bound
-// as written.
+// a launch names no file with a vault beside it (`refuseVault`), so each file is
+// bound as written.
+//
+// Node reads each file too, before wrangler starts. It looks for `--env-file`
+// among a program's arguments as well as its own. It sets none of a file's
+// values for one it finds there, but it takes `NODE_OPTIONS` from the file, and
+// ends with status 9 at a file that does not exist. wrangler's bin is a Node
+// program, and it starts another with the same arguments. So a launch names
+// only files that exist (`envFileArgs`), and one that needs no `.env.local`
+// names an empty file where the checkout holds none (`localEnvFile`): named no
+// file, wrangler binds the ones above.
 //
 // `envFileText` writes a file that reader reads as the values it is given.
 // Each value is quoted, and each `$` is written `\$`, which dotenv-expand
@@ -45,8 +54,8 @@
 // `wrangler dev` does (`getVarsForDev`), in a workerd it starts and stops.
 
 import { closeSync, existsSync as nodeExistsSync, mkdtempSync, openSync, rmSync, writeSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { devNull, tmpdir } from "node:os";
+import { isAbsolute, join, resolve } from "node:path";
 
 import { runInGroup } from "../child-processes.mjs";
 
@@ -56,7 +65,7 @@ import { runInGroup } from "../child-processes.mjs";
  * vault is read in a file's place. Its process reads each from its
  * environment. A file it is named sets neither of the first two, since a
  * variable the environment holds is kept, but it can set `DOTENV_KEY`, which
- * is held empty, so `envFileArgs` refuses a file with a vault beside it too.
+ * is held empty, so a file with a vault beside it is refused too (`refuseVault`).
  */
 export const ENV_FILE_SETTINGS = Object.freeze({
   // "false" binds none of the files named.
@@ -67,7 +76,10 @@ export const ENV_FILE_SETTINGS = Object.freeze({
   DOTENV_KEY: "",
 });
 
-/** A refusal of a value wrangler's reader would not read back as written. */
+/**
+ * A refusal of a file a launch cannot name to wrangler, or of a value its
+ * reader would not read back as written.
+ */
 export class EnvFileError extends Error {}
 
 /**
@@ -82,16 +94,34 @@ function vaultOf(file) {
 }
 
 /**
+ * Refuse a file dotenv would read an encrypted vault in place of, since a file
+ * wrangler is named can set `DOTENV_KEY`.
+ *
+ * @param {string} file
+ * @param {{existsSync?: (path: string) => boolean}} [io]
+ * @throws {EnvFileError}
+ */
+export function refuseVault(file, { existsSync = nodeExistsSync } = {}) {
+  const vault = vaultOf(file);
+  if (vault === file) {
+    throw new EnvFileError(`${file} is named as dotenv names an encrypted vault, which it reads as one where DOTENV_KEY is set, and a file wrangler is named can set it`);
+  }
+  if (existsSync(vault)) {
+    throw new EnvFileError(`${vault} is read in place of ${file} where DOTENV_KEY is set, and a file wrangler is named can set it: remove ${vault}, so ${file} is bound as written`);
+  }
+}
+
+/**
  * wrangler dev's arguments that name the files it binds, in order: a later
- * file's value is bound over an earlier one's, and a file that does not exist
- * gives none. Each is absolute: wrangler reads a path against the directory it
- * starts in, and again against its config's directory when it binds. And each
- * is read as written: a file is refused when dotenv would read a vault in its
- * place, since a file wrangler is named can set `DOTENV_KEY`.
+ * file's value is bound over an earlier one's. Each is absolute: wrangler
+ * reads a path against the directory it starts in, and again against its
+ * config's directory when it binds. Each is read as written (`refuseVault`).
+ * And each exists, since the Node that runs wrangler ends at one that does not.
  *
  * @param {string[]} files
  * @param {{existsSync?: (path: string) => boolean}} [io]
  * @returns {string[]}
+ * @throws {EnvFileError}
  */
 export function envFileArgs(files, { existsSync = nodeExistsSync } = {}) {
   if (files.length === 0) {
@@ -99,15 +129,26 @@ export function envFileArgs(files, { existsSync = nodeExistsSync } = {}) {
   }
   return files.flatMap((file) => {
     if (!isAbsolute(file)) throw new EnvFileError(`${file} is not absolute, and wrangler reads a path against two directories`);
-    const vault = vaultOf(file);
-    if (vault === file) {
-      throw new EnvFileError(`${file} is named as dotenv names an encrypted vault, which it reads as one where DOTENV_KEY is set, and a file wrangler is named can set it`);
-    }
-    if (existsSync(vault)) {
-      throw new EnvFileError(`${vault} is read in place of ${file} where DOTENV_KEY is set, and a file wrangler is named can set it: remove ${vault}, so ${file} is bound as written`);
-    }
+    refuseVault(file, { existsSync });
+    if (!existsSync(file)) throw new EnvFileError(`${file} does not exist, and the Node that runs wrangler ends at a file it is named that does not`);
     return ["--env-file", file];
   });
+}
+
+/**
+ * The file a launch that needs no `.env.local` names for it: the checkout's,
+ * or an empty one (`/dev/null`) where the checkout holds none. One with a
+ * vault beside it is refused whether or not it is there.
+ *
+ * @param {string} checkout
+ * @param {{existsSync?: (path: string) => boolean}} [io]
+ * @returns {string}
+ * @throws {EnvFileError}
+ */
+export function localEnvFile(checkout, { existsSync = nodeExistsSync } = {}) {
+  const file = resolve(checkout, ".env.local");
+  refuseVault(file, { existsSync });
+  return existsSync(file) ? file : devNull;
 }
 
 /**

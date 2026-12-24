@@ -21,6 +21,9 @@ function withoutComments(source) {
     .replace(/^\s*\/\/.*$/gm, "");
 }
 
+/** A disk that holds each file a launch names, and no vault beside one. */
+const filesOnly = (/** @type {string} */ path) => !path.endsWith(".vault");
+
 function fakeChild() {
   return {
     pid: 1234,
@@ -86,7 +89,7 @@ test("launchSession starts the local router as the checkout's wrangler, run by i
     // seams; a unit test must not require the developer's ignored .env.local.
     startLocalRouter: (options) => startLocalRouter({
       ...options,
-      existsSync: () => true,
+      existsSync: filesOnly,
       assertConfigSourcesSafe: () => {},
       wranglerBin: () => ({ bin: "/fixture/wrangler/bin/wrangler.js", version: "0.0.0-fixture" }),
     }),
@@ -134,7 +137,7 @@ test("startLocalRouter names the checkout's wrangler.toml and .env.local to the 
       BASE: "kept", CLOUDFLARE_INCLUDE_PROCESS_ENV: "true", CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV: "false",
       DOTENV_KEY: "dotenv://:key_fixture@dotenv.local/vault/.env.vault?environment=development",
     },
-    existsSync: () => true,
+    existsSync: filesOnly,
     assertConfigSourcesSafe: (/** @type {string} */ root) => { checked.push(root); },
     wranglerBin: (/** @type {string} */ dir) => {
       looked.push(dir);
@@ -163,7 +166,7 @@ test("startLocalRouter refuses a checkout with no .env.local, and starts nothing
     () => startLocalRouter({
       root: "/tmp/cloister-fixture",
       env: {},
-      existsSync: (/** @type {string} */ path) => path !== "/tmp/cloister-fixture/.env.local",
+      existsSync: () => false,
       assertConfigSourcesSafe: () => {},
       wranglerBin: () => assert.fail("no wrangler is looked for before .env.local is"),
       spawn: (...args) => { calls.push(args); return fakeChild(); },
@@ -181,7 +184,7 @@ test("startLocalRouter refuses a checkout with no wrangler installed, after the 
     () => startLocalRouter({
       root: "/tmp/cloister-fixture",
       env: {},
-      existsSync: () => true,
+      existsSync: filesOnly,
       assertConfigSourcesSafe: (/** @type {string} */ root) => { checked.push(root); },
       wranglerBin: () => null,
       spawn: (...args) => { calls.push(args); return fakeChild(); },

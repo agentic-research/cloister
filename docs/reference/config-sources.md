@@ -35,8 +35,11 @@ Each launch names the files `wrangler dev` binds (`--env-file`, by absolute
 path; `cli/lib/dev/wrangler-env-files.mjs`), and wrangler binds those alone, a
 later file's value over an earlier one's and every file's over `[vars]`. A run
 names `.env.local` and then its own file; every other launch names
-`.env.local` alone, and `task smoke` names an empty file of its own. Each
-gives wrangler three settings over the shell's,
+`.env.local` alone, and `task smoke` names an empty file of its own. Each file
+named exists, since the Node that runs wrangler ends at one that does not:
+`task dev` and `cloister run` refuse a checkout with no `.env.local`, and
+`task cluster:dev` names an empty file there, `/dev/null`, and says so in its
+plan. Each launch gives wrangler three settings over the shell's,
 `CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=true`,
 `CLOUDFLARE_INCLUDE_PROCESS_ENV=false` and an empty `DOTENV_KEY`, so the shell
 can neither turn the files off, nor have wrangler bind its own variables, nor
