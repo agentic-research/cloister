@@ -277,6 +277,17 @@ the gateway could not parse what it read. `--setup-only` kept the file.
   been checked. No grant of a confined run reaches `harness-runs`: it is held
   as the trees a run is served from are, and a `--repo` that holds it is
   refused, pointing at `CLOISTER_STATE_DIR` to move it.
+- **The sandbox's policy is written there too** (amended 2026-12-24), as
+  `policy.json`, for the operator alone to read. A run wrote it in the
+  checkout, as `.harness-policy.json`, and added it to the paths its teardown
+  removes once it was written, so a stop while the run's authority issued the
+  certificate the policy carries left it there: the teardown had removed those
+  paths by then. The run looks for a stop once it has the certificate, before
+  it writes, and all it writes for the processes it starts is in its own
+  directory, which goes whole, so no list says what to remove. The run removes
+  the directory while those processes end, so a run killed outright then
+  leaves less, and again once they have ended: a `wrangler dev` asked to end
+  as it starts may write there first.
 - **The run writes every dev-mode name the gateway reads**: `CLOISTER_MODE`
   and each `DEV_*` name TypeScript's checker finds the gateway's code
   reading, one its mode does not use empty, which the gateway reads as

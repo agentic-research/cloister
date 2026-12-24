@@ -249,7 +249,8 @@ wrangler would read as something else, naming the variable and not the value.
 
 The file is readable by you alone, in a directory of the run's own beneath
 `~/.local/state/cloister/harness-runs/` (`$CLOISTER_STATE_DIR/harness-runs/`
-when that is set). No grant of a confined run reaches that directory, and a
+when that is set). A confined run writes the policy its sandbox reads there
+too, `policy.json`. No grant of a confined run reaches that directory, and a
 `--repo` that holds it is refused.
 
 The checkout holds no `.dev.vars`: no launch reads one, and a `wrangler dev`
@@ -313,10 +314,10 @@ cloister's router, the shim and each companion Worker run in a process group of
 their own, and the run stops the group, so wrangler's workerd goes with it:
 SIGTERM, then SIGKILL after five seconds. The harness runs in cloister's own
 group, so the run signals the harness alone, and what the harness started is
-the harness's to stop. The run removes its own directory with what it gives
-the gateway and the policy, and the run's scratch directory once the harness
-has ended. A stop while the run's authority is made, or an authority that
-cannot be made, leaves none of them. The file its shim keeps receipts in
+the harness's to stop. The run removes its own directory, which holds what it
+gives the gateway and the sandbox's policy, and its scratch directory once the
+harness has ended. A stop while the run's authority is made, or an authority
+that cannot be made, leaves none of them. The file its shim keeps receipts in
 stays ([above](#what-a-run-keeps)).
 Only a cloister killed outright (`kill -9`) leaves them, with its processes
 still holding their ports, which the next run refuses to start on.

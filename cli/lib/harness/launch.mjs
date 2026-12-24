@@ -868,6 +868,9 @@ export function resolveNativeHelper({ root, env = process.env } = {}) {
 /** The file a run writes in its directory, which wrangler dev binds after `.env.local`. */
 export const GATEWAY_VARIABLES = "gateway.env";
 
+/** The file a confined run writes there too, which its sandbox reads before it confines (`buildPolicy`). */
+export const SANDBOX_POLICY = "policy.json";
+
 /** The directories a run makes in its own for each `wrangler dev` it starts (`WranglerDirs`). */
 export const WRANGLER_TMP = "tmp";
 export const WRANGLER_REGISTRY = "registry";
@@ -987,26 +990,24 @@ function settleReceiptLog(path, shimEnded, { stat, rm, log }) {
     return;
   }
   if (size === 0 && shimEnded) {
-    removeWritten([path], rm, log);
+    removeWritten(path, rm, log);
     return;
   }
   log(`cloister — the receipts the harness shim verified are kept in ${path}.`);
 }
 
 /**
- * Remove what a run wrote, each path whole, and say which one stays.
+ * Remove what a run wrote, whole, and say so when it stays.
  *
- * @param {string[]} paths
- * @param {typeof rmSync} rm
+ * @param {string} path
+ * @param {(path: string, options: {force: boolean, recursive: boolean}) => void} rm
  * @param {(line: string) => void} log
  */
-function removeWritten(paths, rm, log) {
-  for (const path of paths) {
-    try {
-      rm(path, { force: true, recursive: true });
-    } catch (error) {
-      log(`cloister — ${path} was not removed: ${error instanceof Error ? error.message : String(error)}`);
-    }
+function removeWritten(path, rm, log) {
+  try {
+    rm(path, { force: true, recursive: true });
+  } catch (error) {
+    log(`cloister — ${path} was not removed: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
 
@@ -1063,9 +1064,8 @@ export async function performSetup(plan, deps = {}) {
     ?? ((/** @type {object} */ manifest) => confinementDigest(manifest, readFileSync(resolve(plan.root, CAS_WASM.path))));
 
   deps.stop?.throwIfAborted();
-  /** What this run has written, in order: teardown removes exactly this list. */
-  /** @type {string[]} */
-  const written = [];
+  /** Whether this setup made the run's directory, which is then its to remove. */
+  let made = false;
   /** @type {import("./receipt-signer.mjs").ReceiptSignerServer | null} */
   let receiptSigner = null;
   try {
@@ -1085,7 +1085,7 @@ export async function performSetup(plan, deps = {}) {
     const text = envFileText(runVariables(plan, authority, receiptSigner));
     deps.stop?.throwIfAborted();
     makeRunDir(plan.runDir, mkdir);
-    written.push(plan.runDir);
+    made = true;
     makeReceiptsDir(dirname(plan.receiptLog), mkdir);
     const variablesPath = join(plan.runDir, GATEWAY_VARIABLES);
     // Made by this write alone (`wx`), and readable by the operator alone.
@@ -1099,16 +1099,15 @@ export async function performSetup(plan, deps = {}) {
         `service ${plan.target.service}, ${plan.auth.mode === "audit" ? "passthrough" : "vaulted"}).`);
     log(`cloister — the run's authority signs the gateway's receipts at ${receiptSigner.origin}.`);
 
-    // What the run wrote is DATA, and teardown removes exactly this list. The
-    // alternative — a hand-mirrored `rm` list at the bottom of the file — is
-    // how a written file gets left behind: nothing fails, the disk just keeps
-    // a dev credential nobody meant to persist. The policy file is appended by
-    // launchSession, which is the step that writes it.
-    return { authority, receiptSigner, runDir: plan.runDir, variablesPath, wrangler, ephemeralPaths: written };
+    // What a run writes for the processes it starts goes in its directory,
+    // the sandbox's policy too, and teardown removes the directory whole. A
+    // list of files to remove is how a written one gets left behind: nothing
+    // fails, the disk just keeps a dev credential nobody meant to persist.
+    return { authority, receiptSigner, runDir: plan.runDir, variablesPath, wrangler };
   } catch (error) {
     // No run follows a setup that did not finish, so what it wrote goes, and
     // its signer stops.
-    removeWritten(written, rm, log);
+    if (made) removeWritten(plan.runDir, rm, log);
     if (receiptSigner !== null) await closeReceiptSigner(receiptSigner, log);
     throw error;
   }
@@ -1425,8 +1424,7 @@ export async function launchSession(plan, artifacts, deps = {}) {
   const waitPort = deps.waitForPort ?? waitForPort;
   const stopOne = deps.stopGroup ?? stopGroup;
   const { stop } = deps;
-  const { authority } = artifacts;
-  const ephemeral = [...artifacts.ephemeralPaths];
+  const { authority, runDir } = artifacts;
 
   // Read when the run was planned, before anything was minted (`resolvePlan`).
   const { companions } = plan;
@@ -1481,14 +1479,12 @@ export async function launchSession(plan, artifacts, deps = {}) {
         if (isRunning(confined)) confined.kill("SIGTERM");
         stopping = started.map(({ name, child }) => stopOne(child).then((how) => ({ name, child, how })));
       } finally {
-        // What the run wrote goes next, whatever else fails, while its
+        // The run's directory goes next, whatever else fails, while its
         // processes end: a cloister killed outright from here on leaves less
         // behind. Not before they are asked to end: wrangler restarts workerd
-        // when a file it reads changes. Removes exactly what was written —
-        // ephemeral is accumulated at each write site, not restated here. A
-        // hand-mirrored list is how a fourth written file gets left behind:
-        // nothing fails, the disk just keeps a dev credential.
-        removeWritten(ephemeral, rm, log);
+        // when a file it reads changes. What keeps it from going is said
+        // below, if it still does.
+        removeWritten(runDir, rm, () => {});
       }
       const [stopped] = await Promise.all([
         Promise.all(stopping),
@@ -1508,6 +1504,10 @@ export async function launchSession(plan, artifacts, deps = {}) {
       log(`cloister — stopping the run failed: ${error instanceof Error ? error.message : String(error)}`);
       end = { ...end, code: end.code || 1 };
     } finally {
+      // Once more, now that the run has stopped what it started: a wrangler
+      // asked to end as it starts may write there first, which keeps the
+      // removal above from finishing or makes the directory anew.
+      removeWritten(runDir, rm, log);
       // The receipts the shim kept are the operator's record of what the
       // gateway answered: the run says where they are, whatever else failed,
       // and removes a log that holds none only once the shim has ended.
@@ -1714,13 +1714,14 @@ export async function launchSession(plan, artifacts, deps = {}) {
       // before it confines: each commits to the manifest, and it reads only
       // the commitment, never the window.
       const certificate = await authority.issue();
-      const policyPath = resolve(plan.root, ".harness-policy.json");
-      const policy = buildPolicy(plan, { certDerB64Url: certificate.certDerB64Url, masterPubB64Std: authority.masterPubB64Std });
-      write(policyPath, JSON.stringify(policy, null, 2));
-      // Appended where it is WRITTEN, so cleanup cannot fall behind what exists.
-      ephemeral.push(policyPath);
-
+      // A stop that came meanwhile has ended the run, which writes nothing and
+      // starts nothing from here on.
       ending.signal.throwIfAborted();
+      const policy = buildPolicy(plan, { certDerB64Url: certificate.certDerB64Url, masterPubB64Std: authority.masterPubB64Std });
+      // Written as the gateway's variables are (`performSetup`).
+      const policyPath = join(runDir, SANDBOX_POLICY);
+      write(policyPath, JSON.stringify(policy, null, 2), { mode: 0o600, flag: "wx" });
+
       // Not a group of its own: the harness is the terminal's, in the
       // foreground with cloister, and the keys it sends are its own (`launch`).
       confined = spawn(plan.sandbox.confineBin, [policyPath], {
@@ -1754,7 +1755,7 @@ export async function launchSession(plan, artifacts, deps = {}) {
     throw endedBy ?? error;
   }
 
-  return { done, shutdown, confined, ephemeralPaths: ephemeral };
+  return { done, shutdown, confined };
 }
 
 /**
@@ -1907,7 +1908,7 @@ export async function launch(request, deps = {}) {
       try {
         await artifacts.authority.issue();
       } finally {
-        removeWritten(artifacts.ephemeralPaths, deps.rmSync ?? rmSync, log);
+        removeWritten(artifacts.runDir, deps.rmSync ?? rmSync, log);
         await closeReceiptSigner(artifacts.receiptSigner, log);
       }
       log("cloister — --setup-only: the run's authority issued a certificate and the gateway's variables " +

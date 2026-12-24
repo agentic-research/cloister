@@ -9,7 +9,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { existsSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -18,7 +18,7 @@ import { listenForStop, StopRequested } from "../../lib/child-processes.mjs";
 import { CAS_WASM } from "../../lib/dev/worker-artifacts.mjs";
 import { STOP_SIGNALS } from "../../lib/stop-signals.mjs";
 import { WRANGLER_RUN_SETTINGS } from "../../lib/harness/environment.mjs";
-import { HARNESS_SHIM, launch, launchSession, PreconditionError } from "../../lib/harness/launch.mjs";
+import { HARNESS_SHIM, launch, launchSession, PreconditionError, SANDBOX_POLICY } from "../../lib/harness/launch.mjs";
 import { loadHarnessConfig } from "../../lib/harness/targets.mjs";
 import { confinedSession, standInAuthority, standInReceiptSigner, testDirectory } from "../fixtures/run-session.mjs";
 import { sendNoSignals, standIn } from "../fixtures/stand-ins.mjs";
@@ -83,6 +83,23 @@ test("the shim is started at the plan's port, as the text String writes of it, a
   assert.deepEqual(shim?.args, [HARNESS_SHIM]);
   assert.equal(shim?.options.env.HARNESS_SHIM_PORT, "9123");
   assert.deepEqual(waited, ["http://127.0.0.1:9123/"]);
+  harnessOf(plan, started).end(0);
+  assert.deepEqual(await session.done, { code: 0, signal: null });
+});
+
+test("the policy the sandbox reads is a file of the run's own directory, for the operator alone to read, and the session writes no other", async (t) => {
+  const { plan, artifacts, deps, started, runDir } = confinedSession(t);
+  /** @type {{path: string, options: object}[]} */
+  const written = [];
+  const session = await launchSession(plan, artifacts, {
+    ...deps,
+    writeFileSync: (path, text, options) => { written.push({ path, options }); writeFileSync(path, text, options); },
+  });
+  const policy = join(runDir, SANDBOX_POLICY);
+  assert.deepEqual(started.find(({ command }) => command === plan.sandbox.confineBin)?.args, [policy]);
+  assert.deepEqual(written, [{ path: policy, options: { mode: 0o600, flag: "wx" } }]);
+  assert.equal(statSync(policy).mode & 0o777, 0o600);
+  assert.deepEqual(readdirSync(plan.root), [], "nothing is written in the checkout");
   harnessOf(plan, started).end(0);
   assert.deepEqual(await session.done, { code: 0, signal: null });
 });
@@ -164,6 +181,33 @@ test("a stop during the start ends the start, which throws the stop, with what i
   assert.equal(harnessOf(plan, started), undefined, "no harness is started");
   assert.equal(existsSync(runDir), false);
   assert.equal(artifacts.receiptSigner.closed, 1, "the run's receipt signer is stopped");
+});
+
+test("a run asked to stop while its sandbox's certificate is issued writes no policy and starts no harness", async (t) => {
+  const { plan, artifacts, deps, started, runDir, scratchDir } = confinedSession(t);
+  const stop = new AbortController();
+  const asked = new StopRequested("SIGTERM");
+  const { issue } = artifacts.authority;
+  artifacts.authority.issue = async () => {
+    stop.abort(asked);
+    // The run ends, and removes what it wrote, while the certificate is made.
+    await settled();
+    return issue();
+  };
+  /** @type {string[]} */
+  const written = [];
+  await assert.rejects(
+    launchSession(plan, artifacts, {
+      ...deps,
+      stop: stop.signal,
+      writeFileSync: (path, ...rest) => { written.push(path); writeFileSync(path, ...rest); },
+    }),
+    (error) => error === asked,
+  );
+  assert.deepEqual(readdirSync(plan.root), [], "nothing is left in the checkout");
+  assert.deepEqual(written, []);
+  assert.equal(harnessOf(plan, started), undefined, "no harness is started");
+  for (const dir of [runDir, scratchDir]) assert.equal(existsSync(dir), false, dir);
 });
 
 test("a child that cannot start ends the start, which says why", async (t) => {
@@ -273,6 +317,58 @@ test("what the run wrote is removed while its processes end, not after", async (
   release("ended");
   assert.deepEqual(await session.done, { code: 0, signal: null });
 });
+
+test("what a process still ending writes in the run's directory goes too, once it has ended", async (t) => {
+  const { plan, artifacts, deps, started, router, runDir } = confinedSession(t);
+  /** @type {boolean[]} */
+  const goneFirst = [];
+  const session = await launchSession(plan, artifacts, {
+    ...deps,
+    stopGroup: async (child) => {
+      await settled();
+      if (child === router) {
+        goneFirst.push(!existsSync(runDir));
+        // A wrangler asked to end as it starts can register its Worker first.
+        mkdirSync(artifacts.wrangler.registryDir, { recursive: true });
+        writeFileSync(join(artifacts.wrangler.registryDir, "fixture"), "{}");
+      }
+      child.kill("SIGTERM");
+      return "ended";
+    },
+  });
+  harnessOf(plan, started).end(0);
+  assert.deepEqual(await session.done, { code: 0, signal: null });
+  assert.deepEqual(goneFirst, [true], "removed while the run's processes end");
+  assert.equal(existsSync(runDir), false);
+});
+
+for (const [refusals, stays] of /** @type {const} */ ([[1, false], [2, true]])) {
+  test(`a removal of the run's directory that fails ${stays ? "again once the run's processes have ended is said, once" : "while the run's processes end is made again once they have, and nothing is said of it"}`, async (t) => {
+    const { plan, artifacts, deps, started, runDir } = confinedSession(t);
+    /** @type {string[]} */
+    const said = [];
+    /** @type {string[]} */
+    const asked = [];
+    const session = await launchSession(plan, artifacts, {
+      ...deps,
+      errLog: (line) => said.push(line),
+      rmSync: (path, options) => {
+        asked.push(path);
+        // What a removal says of a directory something wrote in as it ran.
+        if (asked.length <= refusals) throw Object.assign(new Error("ENOTEMPTY: directory not empty"), { code: "ENOTEMPTY" });
+        rmSync(path, options);
+      },
+    });
+    harnessOf(plan, started).end(0);
+    assert.deepEqual(await session.done, { code: 0, signal: null });
+    assert.deepEqual(asked, [runDir, runDir]);
+    assert.equal(existsSync(runDir), stays);
+    assert.deepEqual(
+      said.filter((line) => line.includes("was not removed")),
+      stays ? [`cloister — ${runDir} was not removed: ENOTEMPTY: directory not empty`] : [],
+    );
+  });
+}
 
 test("a step of the teardown that fails is reported, and the run still ends, with what it wrote removed", async (t) => {
   const { plan, artifacts, deps, started, runDir } = confinedSession(t);

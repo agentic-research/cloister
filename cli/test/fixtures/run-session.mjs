@@ -127,7 +127,6 @@ export function confinedSession(t, { companions = [] } = {}) {
     runDir,
     variablesPath,
     wrangler,
-    ephemeralPaths: [runDir],
   };
   /** @type {{command: string, args: string[], options: any, child: ReturnType<typeof standIn>}[]} */
   const started = [];

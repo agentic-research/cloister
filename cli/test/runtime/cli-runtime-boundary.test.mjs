@@ -3,14 +3,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { launchSession } from "../../lib/harness/launch.mjs";
+import { GATEWAY_VARIABLES, launchSession } from "../../lib/harness/launch.mjs";
 import { wranglerEnvironment } from "../../lib/harness/environment.mjs";
 import { LocalDevError, startLocalRouter } from "../../lib/dev/router.mjs";
 import { ENV_FILE_SETTINGS } from "../../lib/dev/wrangler-env-files.mjs";
-import { standInAuthority, standInReceiptSigner } from "../fixtures/run-session.mjs";
+import { standInAuthority, standInReceiptSigner, testDirectory } from "../fixtures/run-session.mjs";
 import { sendNoSignals } from "../fixtures/stand-ins.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -65,6 +65,7 @@ test("launchSession starts the local router as the checkout's wrangler, run by i
     // The Workers a launch starts beside cloister, read when it is planned.
     companions: [],
   };
+  const runDir = testDirectory(t, "cli-runtime-boundary-run-");
   const artifacts = {
     // The run's authority, whose key, epoch and fingerprint the shim holds the
     // gateway's receipts to.
@@ -74,10 +75,10 @@ test("launchSession starts the local router as the checkout's wrangler, run by i
       ephemeralPrivSeedB64Url: "seed",
       ephemeralPubB64Url: "pub",
     },
+    runDir,
     // Never read: the router is started through the seam below.
-    variablesPath: "/run/fixture/gateway.env",
-    wrangler: { tmpDir: "/run/fixture/tmp", registryDir: "/run/fixture/registry" },
-    ephemeralPaths: [],
+    variablesPath: join(runDir, GATEWAY_VARIABLES),
+    wrangler: { tmpDir: join(runDir, "tmp"), registryDir: join(runDir, "registry") },
     receiptSigner: standInReceiptSigner(),
   };
 
@@ -111,7 +112,7 @@ test("launchSession starts the local router as the checkout's wrangler, run by i
     process.execPath,
     [
       "/fixture/wrangler/bin/wrangler.js", "dev", "--config", resolve(ROOT, "wrangler.toml"), "--port", "8787",
-      "--env-file", resolve(ROOT, ".env.local"), "--env-file", "/run/fixture/gateway.env",
+      "--env-file", resolve(ROOT, ".env.local"), "--env-file", artifacts.variablesPath,
     ],
   ]);
   assert.equal(calls[0][2].cwd, ROOT);
