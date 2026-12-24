@@ -1358,7 +1358,7 @@ codebase where two state-mutating writes could span DOs. Findings:
 | **Peer attestations** (`peer_attestations` row write keyed by content digest from BlobStore) | Designed for cross-DO failure: idempotent BlobStore `put`, retry queue via `pending_attestations` (per cloister-c6d378), which the trust store's alarm drains (ADR-0012, amended 2026-12-24). The §8 dangerous-case ("3 succeeds, 4 fails") is acknowledged + has the retry path. | **CLOSED 2026-05-10** — `cloister-492c08`. The ADR-0012 four-step handoff is now load-bearing in production at `src/routes/bead-create-orchestrator.ts`, wired into `McpEdgeRoute.callTool` for `tools/call bead_create`. Pre-cloister-492c08 the orchestrator was test-only; production was a single intra-DO INSERT. End-to-end smoke at `test/security/disclosure-attestation-smoke.test.ts` confirms BlobStore digest = BeadStore.content_hash = peer_attestations.content_hash. |
 | **Disclosure endpoint** (`GET /interlace/peers/{fp}`) | Read-only. No writes; atomicity n/a. | n/a |
 | **CredentialVault** (`putCredential`, `proxyRequest`) | Intra-DO writes only (the vault DO writes its own SQLite). The vault → upstream HTTP fetch is downstream of the read but not a state mutation in cloister. | n/a |
-| **BlobStore** (`put`) | Single intra-DO write; idempotent by content addressing per ADR-0003. | n/a |
+| **BlobStore** (`put`) | One intra-DO write: a blob's one row, or for a blob over 1 MiB its chunks, all in one transaction (`transactionSync`). Idempotent by content addressing per ADR-0003. | n/a |
 
 **Every cross-DO state-mutating hop in the inventory above is
 fault-injection-tested** at `test/security/cross-do-recovery.test.ts`,

@@ -52,7 +52,7 @@ export class BlobStore extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    this.inner = new WorkerdBlobStore(ctx.storage.sql, "store");
+    this.inner = new WorkerdBlobStore(ctx.storage, "store");
   }
 
   /**
