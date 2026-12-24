@@ -607,17 +607,24 @@ test("a Worker whose directory has no wrangler installed is skipped, and so is o
 });
 
 test("any other bundle is run by its binary on PATH, rosary's being rsry, and one PATH holds none for is skipped: the plan names the binary, and the variable that names another program", async (t) => {
-  const { dir, standIn } = await checkout(t, clusterToml({ others: ["rosary", "absent"] }));
+  const { dir, standIn } = await checkout(t, clusterToml({ others: ["rosary", "absent", "unmarked"] }));
   const onPath = join(dir, "on-path");
   mkdirSync(onPath);
   const tool = program(onPath, "tool", exits(0));
   const rsry = program(onPath, "rsry", exits(0));
   program(onPath, "rosary", exits(9));
-  const r = launch(dir, { CLUSTER_DEV_DRY_RUN: "1", PATH: onPath, [binVariable("front")]: standIn });
+  // The names first as no program's: a directory's, and a file's that no one
+  // may execute.
+  const first = join(dir, "first");
+  mkdirSync(join(first, "tool"), { recursive: true });
+  writeFileSync(join(first, "rsry"), "", { mode: 0o644 });
+  writeFileSync(join(first, "unmarked"), "", { mode: 0o644 });
+  const r = launch(dir, { CLUSTER_DEV_DRY_RUN: "1", PATH: `${first}:${onPath}`, [binVariable("front")]: standIn });
   assert.deepEqual(planOf(r).slice(1), [
     `  ✓ tool               ${tool} --flag`,
     `  ✓ rosary             ${rsry}`,
     '  ✗ absent             skipped: binary "absent" not found on PATH (set CLUSTER_DEV_BIN_ABSENT to override, or install it)',
+    '  ✗ unmarked           skipped: binary "unmarked" not found on PATH (set CLUSTER_DEV_BIN_UNMARKED to override, or install it)',
   ]);
 });
 

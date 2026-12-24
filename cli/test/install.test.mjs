@@ -17,6 +17,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { spawnSync } from "node:child_process";
@@ -24,7 +25,7 @@ import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { installCliLink, uninstallCliLink } from "../commands/install.mjs";
+import { installCliLink, pathProblem, uninstallCliLink } from "../commands/install.mjs";
 import { DEFAULT_TARGET, harnessStateDir, loadHarnessConfig } from "../lib/harness/targets.mjs";
 import { resolveInstallLayout } from "../lib/install-layout.mjs";
 
@@ -178,6 +179,48 @@ test("uninstall removes only this checkout's symlink and keeps runtime files", (
   }
 });
 
+test("install links no command that may not be executed", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "cloister-unmarked-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const layout = resolveInstallLayout({ env: { CLOISTER_BIN_DIR: join(root, "installed/bin") }, home: root, checkoutRoot: root });
+  const command = join(root, "bin/cloister.mjs");
+  mkdirSync(dirname(command));
+  writeFileSync(command, "#!/usr/bin/env node\n", { mode: 0o644 });
+  assert.throws(() => installCliLink(layout), { message: `the Cloister command is not executable: ${command}` });
+  assert.equal(existsSync(layout.binDir), false);
+  chmodSync(command, 0o755);
+  assert.equal(installCliLink(layout), command);
+});
+
+test("install asks which file `cloister` runs: the command just installed, however PATH names it, another before it, or none", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "cloister-on-path-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const layout = resolveInstallLayout({
+    env: { CLOISTER_BIN_DIR: join(root, "installed/bin") },
+    home: root,
+    checkoutRoot: root,
+  });
+  mkdirSync(join(root, "bin"));
+  writeFileSync(join(root, "bin/cloister.mjs"), "#!/usr/bin/env node\n", { mode: 0o755 });
+  installCliLink(layout);
+  symlinkSync(layout.binDir, join(root, "by-another-path"));
+  const other = join(root, "other/cloister");
+  mkdirSync(dirname(other));
+  writeFileSync(other, "#!/bin/sh\n", { mode: 0o755 });
+
+  const problem = (...directories) => pathProblem(layout, { PATH: directories.join(":") });
+  assert.equal(problem(layout.binDir), null);
+  assert.equal(problem(join(root, "by-another-path")), null);
+  assert.equal(problem(layout.binDir, dirname(other)), null, "before another");
+  assert.equal(
+    problem(dirname(other), layout.binDir),
+    `\`cloister\` on PATH is ${other}, which is another command. Put ${layout.binDir} before it on PATH.`,
+  );
+  const absent = `${layout.binDir} is not on PATH. Add it to PATH, or set CLOISTER_BIN_DIR to a directory already there.`;
+  assert.equal(problem(join(root, "nothing-there")), absent);
+  assert.equal(pathProblem(layout, {}), absent);
+});
+
 test("task install bootstraps dependencies before exposing a usable CLI", async () => {
   const root = makeFreshProject();
   const binDir = join(root, ".install", "bin");
@@ -218,7 +261,9 @@ test("task install bootstraps dependencies before exposing a usable CLI", async 
         CLOISTER_STATE_DIR: join(root, ".install", "state"),
         CLOISTER_TEST_SOURCE_NODE_MODULES: resolve(REPO_ROOT, "node_modules"),
         CLOISTER_TEST_TOOL_LOG: toolLog,
-        PATH: `${shimDir}:${process.env.PATH}`,
+        // Where the command goes comes first, as an operator's PATH may have
+        // it before anything is there.
+        PATH: `${binDir}:${shimDir}:${process.env.PATH}`,
       },
       encoding: "utf8",
       timeout: 180_000,
@@ -230,6 +275,7 @@ test("task install bootstraps dependencies before exposing a usable CLI", async 
     );
 
     assert.ok(existsSync(join(binDir, "cloister")), "task install must create the CLI symlink");
+    assert.ok(install.stdout.includes("cloister install: ready — try: cloister --help\n"), install.stdout);
     const record = JSON.parse(readFileSync(join(libexecDir, "runtime-provider.json"), "utf8"));
     assert.equal(record.schema, "cloister/runtime-provider/v1");
     assert.equal(record.provider, "compatibility");

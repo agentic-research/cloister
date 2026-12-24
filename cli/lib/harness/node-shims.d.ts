@@ -59,8 +59,9 @@ declare module "node:fs" {
   // ./run-filesystem.mjs tells two names of one directory apart by the file
   // each names, its device and inode, read whole as bigints.
   export function statSync(path: string, options: { bigint: true }): { dev: bigint; ino: bigint; isDirectory(): boolean };
-  // ./launch.mjs reads the size of a run's receipt log once its shim stops.
-  export function statSync(path: string): { isDirectory(): boolean; size: number };
+  // ./launch.mjs reads the size of a run's receipt log once its shim stops,
+  // and ../executable.mjs whether a name is a file's.
+  export function statSync(path: string): { isDirectory(): boolean; isFile(): boolean; size: number };
   // ../dev/wrangler-config.mjs reads whether a name is a file, and nothing
   // where it names none (ENOENT, ENOTDIR), as wrangler reads a config's name.
   export function statSync(path: string, options: { throwIfNoEntry: false }): { isFile(): boolean } | undefined;
@@ -162,6 +163,7 @@ declare module "node:path" {
   export function dirname(path: string): string;
   export function isAbsolute(path: string): boolean;
   export function basename(path: string): string;
+  export const delimiter: string;
 }
 
 // A run's waits end when the run does (`launchSession`).

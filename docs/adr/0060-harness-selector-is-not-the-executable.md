@@ -81,6 +81,20 @@ Four rungs, each meaningful and each narrower than the last:
 `executable = "claude"` is declared on the claude-code row. `codex` declares
 nothing new and behaves exactly as before.
 
+**Amended 2026-12-24: one function finds the file a name runs.** Rungs 3 and 4
+give a name, and a confined run needs its file before it starts one: the run
+grants the harness the tree its program lies in, and inside the sandbox there
+is no `$PATH`. The run asked `which` for the file. That is a program of its
+own, which a machine may not have, and its absence read as the harness's.
+`commandOnPath` (`cli/lib/executable.mjs`) finds the file by the rule a process
+started by the name is found by, execvp(3)'s: the first file of the name, in
+`$PATH`'s order, that may be executed. A directory of the name is passed over,
+and so is a file with no execute permission. The compose runtime `cluster up`
+drives, the engine an image is pulled into, the command `cloister install`
+makes and the cluster launcher's binaries are found by the same function.
+`cli/test/executable.test.mjs` holds its answers to what Node's spawn runs, and
+refuses a script that looks a command up any other way.
+
 ### Flat field, not nested facets
 
 The three concerns above are real, and grouping them structurally

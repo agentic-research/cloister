@@ -158,8 +158,9 @@ export const LAYERS = Object.freeze({
   // ── core: support ──────────────────────────────────────────────────────
   // What core needs and that carries no policy of its own: the structured
   // log the trust surface writes (lint:log-shape), base64, hex, decimal and
-  // media types, atomic file writes, canonical paths, telling a script from an
-  // import, and the environment core reads, which every placement provides.
+  // media types, atomic file writes, canonical paths, the file a command's
+  // name runs, telling a script from an import, and the environment core reads,
+  // which every placement provides.
   "src/core-env.ts": "core/support",
   "src/obs/": "core/support",
   "src/wire/base64.ts": "core/support",
@@ -181,6 +182,11 @@ export const LAYERS = Object.freeze({
   // dev`, a run of the Node tests): a driver imports only core and itself, so
   // the one copy is here (ADR-0081 §4, raised 2026-12-22).
   "cli/lib/child-processes.mjs": "core/support",
+  // Which file a command's name runs. The microVM driver asks it of the host
+  // runtime it starts, and features of a compose runtime, a harness and the
+  // command `install` made: a driver imports only core and itself, so the one
+  // copy is here.
+  "cli/lib/executable.mjs": "core/support",
   // YAML text that every reader reads as written. Two drivers write YAML for
   // readers of different YAML versions (compose's, and kubectl's and kind's),
   // and a driver imports only core and itself, so the one writer is here. It

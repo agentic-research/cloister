@@ -32,11 +32,12 @@ import { test } from "node:test";
 import { strict as assert } from "node:assert";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { accessSync, constants, createReadStream, readFileSync, rmSync } from "node:fs";
+import { createReadStream, readFileSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 
+import { isExecutableFile } from "../../cli/lib/executable.mjs";
 import { projectLockfile, resolvedVersions } from "../lib/pnpm-lock.mjs";
 import { WORKERD, sandbox } from "../lib/workerd-run.mjs";
 
@@ -98,7 +99,7 @@ test("the image recipe installs the workerd the tests run, at the image's entryp
     assert.equal(ran.status, 0, `the step "${step.name}" failed:\n${ran.stdout}${ran.stderr}`);
 
     const installed = join(dir, entrypoint);
-    accessSync(installed, constants.X_OK);
+    assert.ok(isExecutableFile(installed), `the step "${step.name}" installed no program at ${entrypoint}`);
     assert.equal(
       await sha256(installed),
       await sha256(WORKERD),

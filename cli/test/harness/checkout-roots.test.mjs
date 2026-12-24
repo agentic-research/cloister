@@ -60,10 +60,6 @@ function machine(t) {
     companionWorkers: () => [],
     loadHarnessConfig: async () => ({ ...SHIPPED, skills: [] }),
     exists: () => true,
-    execFileSync: (/** @type {string} */ file) => {
-      if (file === "which") return "/nonexistent-harness/bin/harness\n";
-      return assert.fail(`a plan starts nothing: ${file}`);
-    },
     realpathSync: (/** @type {string} */ path) => path,
     resolveNativeHelper: () => "/nonexistent-cloister/libexec/cloister-harness",
     writeFileSync: () => assert.fail("a plan writes nothing"),
@@ -80,7 +76,7 @@ function request(root, workdirs, extra = {}) {
     setupOnly: true,
     wantsAudit: true,
     credentialEnv: {},
-    sandbox: { provider: "nono", workdirs, label: "--repo" },
+    sandbox: { provider: "nono", workdirs, label: "--repo", harnessBin: "/nonexistent-harness/bin/harness" },
     ...extra,
   };
 }

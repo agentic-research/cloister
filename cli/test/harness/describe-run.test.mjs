@@ -40,7 +40,6 @@ function homeDir(t, stateDir, held = []) {
 /** What nothing that only describes a run may call. */
 const INERT = {
   writeFileSync: () => assert.fail("describing a run writes nothing"),
-  execFileSync: () => assert.fail("describing a run starts nothing"),
   spawn: () => assert.fail("describing a run starts nothing"),
   mkdirSync: () => assert.fail("describing a run makes nothing"),
   // What the machine grants every confined run, and the Workers that serve
@@ -49,11 +48,11 @@ const INERT = {
   companionWorkers: () => [],
 };
 
-/** A confined run's request for a repository of the test's own. */
+/** A confined run's request for a repository of the test's own, and a harness at a path a plan only names. */
 function confined(t) {
   const repo = mkdtempSync(join(tmpdir(), "describe-run-repo-"));
   t.after(() => rmSync(repo, { recursive: true, force: true }));
-  return { provider: "nono", workdirs: [repo], label: "--repo" };
+  return { provider: "nono", workdirs: [repo], label: "--repo", harnessBin: "/opt/harness/bin/harness" };
 }
 
 const declaring = (skills, config = SHIPPED) => async () => ({ ...config, skills });
@@ -115,7 +114,6 @@ test("the directories described are the ones a run is granted", async (t) => {
     loadHarnessConfig: declaring([]),
     exists: () => true,
     // The harness's executable and the confinement helper are the machine's.
-    execFileSync: () => "/opt/harness/bin/harness\n",
     realpathSync: (/** @type {string} */ path) => path,
     resolveNativeHelper: () => "/opt/cloister/libexec/cloister-harness",
   };
@@ -151,7 +149,6 @@ test("an environment that moves the harness's state is refused by a run and its 
     tmpdir: () => home,
     loadHarnessConfig: declaring([]),
     exists: () => true,
-    execFileSync: () => "/opt/harness/bin/harness\n",
     realpathSync: (/** @type {string} */ path) => path,
     resolveNativeHelper: () => "/opt/cloister/libexec/cloister-harness",
   };

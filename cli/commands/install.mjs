@@ -8,24 +8,24 @@
 // cli/test/install.test.mjs runs it in a project that has no node_modules.
 
 import {
-  constants,
-  accessSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   readlinkSync,
+  realpathSync,
   rmdirSync,
   symlinkSync,
   unlinkSync,
 } from "node:fs";
 import { spawn as nodeSpawn } from "node:child_process";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { helpFor } from "../help.mjs";
 import { listenForStop, runInGroup, stopHeard } from "../lib/child-processes.mjs";
+import { commandOnPath, isExecutableFile } from "../lib/executable.mjs";
 import { FlagsError, parseFlags } from "../lib/flags.mjs";
 import { resolveInstallLayout } from "../lib/install-layout.mjs";
 import { signalStatus } from "../lib/stop-signals.mjs";
@@ -41,15 +41,6 @@ export class InstallError extends Error {
   constructor(message, { status = 1 } = {}) {
     super(message);
     this.status = status;
-  }
-}
-
-function isExecutable(file) {
-  try {
-    accessSync(file, constants.X_OK);
-    return true;
-  } catch {
-    return false;
   }
 }
 
@@ -69,7 +60,7 @@ function linkTarget(link) {
 
 export function installCliLink(layout) {
   const source = resolve(layout.checkoutRoot, "bin/cloister.mjs");
-  if (!isExecutable(source)) {
+  if (!isExecutableFile(source)) {
     throw new InstallError(`the Cloister command is not executable: ${source}`);
   }
   mkdirSync(layout.binDir, { recursive: true });
@@ -102,6 +93,26 @@ export function uninstallCliLink(layout) {
   }
   unlinkSync(layout.cliLink);
   return { removed: true, reason: "owned" };
+}
+
+/**
+ * What keeps a shell whose environment is `env` from running the command just
+ * installed when `cloister` is typed in it, or null when nothing does. It asks
+ * which file runs, not whether PATH holds the directory: PATH may name that
+ * directory by another path, or hold another `cloister` before it.
+ *
+ * @param {ReturnType<typeof resolveInstallLayout>} layout
+ * @param {Record<string, string | undefined>} env
+ * @returns {string | null}
+ */
+export function pathProblem({ binDir, cliLink }, env) {
+  const name = basename(cliLink);
+  const found = commandOnPath(name, env);
+  if (found === null) {
+    return `${binDir} is not on PATH. Add it to PATH, or set CLOISTER_BIN_DIR to a directory already there.`;
+  }
+  if (realpathSync(found) === realpathSync(cliLink)) return null;
+  return `\`${name}\` on PATH is ${found}, which is another command. Put ${binDir} before it on PATH.`;
 }
 
 /**
@@ -184,13 +195,6 @@ async function verifyInstalledCommand(layout, root, env, spawn, args, label, sto
     const ended = result.signal ? `was ended by ${result.signal}` : `failed with exit ${result.status}`;
     throw new InstallError(`${label} ${ended}${detail ? `: ${detail}` : ""}`);
   }
-}
-
-function binDirIsOnPath(binDir, env) {
-  return String(env.PATH || "")
-    .split(delimiter)
-    .filter(Boolean)
-    .some((entry) => resolve(entry) === resolve(binDir));
 }
 
 /**
@@ -311,14 +315,9 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
       `cloister install: ${record.provider} runtime (${record.maturity}) installed in ` +
       `${layout.libexecDir}`,
     );
-    if (binDirIsOnPath(layout.binDir, env)) {
-      log("cloister install: ready — try: cloister --help");
-    } else {
-      errLog(
-        `cloister install: ${layout.binDir} is not on PATH. Add it to PATH, ` +
-        `or set CLOISTER_BIN_DIR to a directory already there.`,
-      );
-    }
+    const problem = pathProblem(layout, env);
+    if (problem === null) log("cloister install: ready — try: cloister --help");
+    else errLog(`cloister install: ${problem}`);
     return 0;
   } catch (error) {
     if (stop.aborted) {

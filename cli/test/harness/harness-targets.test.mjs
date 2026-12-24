@@ -10,7 +10,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync, existsSync, mkdtempSync, rmSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,6 +18,7 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 
+import { commandOnPath } from "../../lib/executable.mjs";
 import {
   DEFAULT_TARGET,
   targetNames,
@@ -352,6 +353,44 @@ test("a target whose stateDir stem differs from its name MUST declare an executa
   }
 });
 
+test("a harness declared by its executable's name is the program PATH holds, and one PATH holds none of is refused", async (t) => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "harness-on-path-")));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const config = await loadHarnessConfig(resolve(ROOT, "cluster.toml"));
+  // Declared by a name, as the shipped rows are: no pinned path.
+  const target = { ...config.targets.find((row) => row.name === DEFAULT_TARGET), entryPoint: "" };
+  const name = target.executable || target.name;
+  const made = Object.fromEntries(["root", "home", "tmp", "repo", "bin", "unmarked"].map((directory) => {
+    mkdirSync(join(dir, directory));
+    return [directory, join(dir, directory)];
+  }));
+  // The name first as a directory's, then as a file's no one may execute.
+  mkdirSync(join(dir, "directory", name), { recursive: true });
+  writeFileSync(join(made.unmarked, name), "", { mode: 0o644 });
+  const harness = join(made.bin, name);
+  writeFileSync(harness, "#!/bin/sh\n", { mode: 0o755 });
+
+  /** @param {string[]} directories */
+  const plan = (...directories) => resolvePlan({
+    root: made.root, targetName: target.name, setupOnly: true, wantsAudit: true, credentialEnv: {},
+    sandbox: { provider: "nono", workdirs: [made.repo], label: "--repo" },
+  }, {
+    env: { PATH: directories.join(":") },
+    homedir: () => made.home,
+    tmpdir: () => made.tmp,
+    systemGrants: () => ({ readDirectories: [], readWriteDirectories: [], readFiles: [] }),
+    companionWorkers: () => [],
+    loadHarnessConfig: async () => ({ ...config, targets: [target], skills: [] }),
+    exists: () => true,
+    resolveNativeHelper: () => "/nonexistent-cloister/libexec/cloister-harness",
+  });
+  const { sandbox } = await plan(join(dir, "directory"), made.unmarked, made.bin);
+  assert.equal(sandbox.harnessBin, harness);
+  assert.equal(sandbox.installDir, made.bin, "the tree the program lies in is what the run grants it");
+  await assert.rejects(plan(join(dir, "directory"), made.unmarked), (error) =>
+    error instanceof PreconditionError && error.message.startsWith(`could not resolve ${JSON.stringify(name)} on $PATH. `));
+});
+
 test("every declared target's executable resolves on THIS machine", async (t) => {
   // Complements the declaration check above: that one proves the row is
   // self-consistent, this one proves the named binary is actually findable.
@@ -368,7 +407,7 @@ test("every declared target's executable resolves on THIS machine", async (t) =>
       continue;
     }
     const cmd = row.executable || row.name;
-    if (spawnSync("which", [cmd], { encoding: "utf8" }).status === 0) checked.push(`${row.name} → ${cmd}`);
+    if (commandOnPath(cmd, process.env) !== null) checked.push(`${row.name} → ${cmd}`);
     else missing.push(`${row.name} (looked for ${JSON.stringify(cmd)})`);
   }
 
