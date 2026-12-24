@@ -170,7 +170,13 @@ they silently win over the declared `ref`.
 The run starts a companion with the wrangler installed for its checkout, found
 as Node finds a package from that directory, so install the checkout's
 dependencies first: a checkout with no wrangler installed is reported
-`[not connected]` and not started. Like the gateway's, a companion's
+`[not connected]` and not started. The run names that wrangler the config the
+directory holds, the first of `wrangler.json`, `wrangler.jsonc` and
+`wrangler.toml` there, so it reads none from a directory above: a directory
+that holds none is reported `[not connected]` and not started too (ADR-0042,
+amended 2026-12-24). notme's `worker` directory ships only
+`wrangler.toml.example`, so a run starts notme's Worker once a
+`wrangler.toml` is written there. Like the gateway's, a companion's
 `wrangler dev` is given the environment the run states for it, not your
 shell's: what every process of a run keeps (your user, home, shell, path,
 terminal, locale and time zone), wrangler's configuration directory,

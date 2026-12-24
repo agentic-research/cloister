@@ -39,7 +39,7 @@ test("normal CLI execution names neither Task nor source-tree tools", () => {
   assert.doesNotMatch(launchSource, /tools\/harness-sandbox\/target/);
 });
 
-test("launchSession starts the local router directly through pnpm", async (t) => {
+test("launchSession starts the local router as the checkout's wrangler, run by its bin with this Node and named its config and the run's files", async (t) => {
   sendNoSignals(t);
   const calls = [];
   const spawn = (command, args, options) => {
@@ -98,11 +98,15 @@ test("launchSession starts the local router directly through pnpm", async (t) =>
   });
   await session.shutdown();
 
-  // wrangler binds the checkout's .env.local, then what the run gives it,
-  // and is run by its bin with this Node.
+  // wrangler reads the checkout's wrangler.toml, binds the checkout's
+  // .env.local, then what the run gives it, and is run by its bin with this
+  // Node.
   assert.deepEqual(calls[0].slice(0, 2), [
     process.execPath,
-    ["/fixture/wrangler/bin/wrangler.js", "dev", "--env-file", resolve(ROOT, ".env.local"), "--env-file", "/run/fixture/gateway.env"],
+    [
+      "/fixture/wrangler/bin/wrangler.js", "dev", "--config", resolve(ROOT, "wrangler.toml"),
+      "--env-file", resolve(ROOT, ".env.local"), "--env-file", "/run/fixture/gateway.env",
+    ],
   ]);
   assert.equal(calls[0][2].cwd, ROOT);
   assert.equal(calls[0][2].stdio, "inherit");
@@ -116,7 +120,7 @@ test("launchSession starts the local router directly through pnpm", async (t) =>
   assert.equal(calls.some(([command]) => command === "task"), false);
 });
 
-test("startLocalRouter names .env.local to the checkout's wrangler, run by its bin with this Node, and runs the safety check", () => {
+test("startLocalRouter names the checkout's wrangler.toml and .env.local to the checkout's wrangler, run by its bin with this Node, and runs the safety check", () => {
   const calls = [];
   /** @type {string[]} */
   const checked = [];
@@ -144,7 +148,7 @@ test("startLocalRouter names .env.local to the checkout's wrangler, run by its b
   assert.deepEqual(looked, ["/tmp/cloister-fixture"]);
   assert.deepEqual(calls[0].slice(0, 2), [
     process.execPath,
-    ["/fixture/wrangler/bin/wrangler.js", "dev", "--env-file", "/tmp/cloister-fixture/.env.local"],
+    ["/fixture/wrangler/bin/wrangler.js", "dev", "--config", "/tmp/cloister-fixture/wrangler.toml", "--env-file", "/tmp/cloister-fixture/.env.local"],
   ]);
   // .env.local is wrangler's to read: the environment it is started with
   // holds the caller's variables and the settings, as the launch pins them.

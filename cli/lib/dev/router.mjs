@@ -6,6 +6,7 @@ import { resolve } from "node:path";
 
 import { assertConfigSourcesSafe as defaultAssertConfigSourcesSafe } from "./config-sources.mjs";
 import { wranglerBin as defaultWranglerBin } from "./wrangler-bin.mjs";
+import { checkoutWranglerConfig } from "./wrangler-config.mjs";
 import { ENV_FILE_SETTINGS, envFileArgs } from "./wrangler-env-files.mjs";
 
 export class LocalDevError extends Error {}
@@ -14,7 +15,9 @@ export class LocalDevError extends Error {}
  * Start the local Worker router directly; Taskfile is only an optional alias.
  *
  * It runs the checkout's wrangler, `wrangler dev`, by its own bin with the
- * Node that runs this, and no package manager (./wrangler-bin.mjs). wrangler
+ * Node that runs this, and no package manager (./wrangler-bin.mjs), named
+ * the checkout's `wrangler.toml`, so it reads no config from a directory
+ * above (./wrangler-config.mjs). wrangler
  * binds the checkout's `.env.local`, then each of `envFiles`, a later file's
  * value over an earlier one's, and no other file (./wrangler-env-files.mjs).
  * It is given `env` and the settings that it bind those files alone: a run
@@ -50,7 +53,7 @@ export function startLocalRouter({
   if (wrangler === null) {
     throw new LocalDevError(`wrangler is not installed in ${checkout}.\nRun: cloister install`);
   }
-  return spawn(process.execPath, [wrangler.bin, "dev", ...envFileArgs([localEnv, ...envFiles])], {
+  return spawn(process.execPath, [wrangler.bin, "dev", "--config", checkoutWranglerConfig(checkout), ...envFileArgs([localEnv, ...envFiles])], {
     cwd: checkout,
     stdio: "inherit",
     detached: true,

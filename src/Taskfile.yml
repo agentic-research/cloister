@@ -17,7 +17,7 @@ tasks:
     desc: Bundle Worker for Cloudflare / wrangler dev
     deps: [tool-schemas, worker:wasm]
     cmds:
-      - pnpm exec wrangler build
+      - pnpm exec wrangler build --config "{{.ROOT_DIR}}/wrangler.toml"
 
   test:harness-shim:
     desc: "harness-shim CertSource contract (cloister-f2338f) — node:test, NOT vitest: the shim is a host-side Node program and the vitest suite runs inside workerd, where node:http.createServer is not implemented."

@@ -127,6 +127,7 @@ import { URL_SCHEMES, envSource, hostAddresses, hostTarget, isSocketPort, startO
 import { placedEnvRows, runsGateway } from "../cli/lib/cluster/hosts.mjs";
 import { WORKSPACE_PATH } from "../cli/lib/cluster/workspace.mjs";
 import { endWith, isRunning as childIsRunning, listenForStop, signalGroup as signalChildGroup } from "../cli/lib/child-processes.mjs";
+import { WRANGLER_CONFIG_NAMES, checkoutWranglerConfig, wranglerConfigIn } from "../cli/lib/dev/wrangler-config.mjs";
 import { ENV_FILE_SETTINGS, envFileArgs } from "../cli/lib/dev/wrangler-env-files.mjs";
 import { signalStatus } from "../cli/lib/stop-signals.mjs";
 
@@ -205,7 +206,7 @@ function devAddress(bundle, row) {
  * (`runsGateway`), whatever it is named, and `wrangler dev` runs that.
  */
 const BUNDLE_TO_BIN = {
-  "notme-identity":  "wrangler",        // runs workerd via wrangler dev; uses its own wrangler.toml in ../notme
+  "notme-identity":  "wrangler",        // runs workerd via wrangler dev, named the config its worker directory holds
   "mache":           "mache",
   "rosary":          "rsry",            // binary name differs from bundle name
 };
@@ -329,9 +330,12 @@ for (const b of cluster.bundles) {
   let resolvedArgs = args;
   let cwd = REPO;
   if (gateway) {
-    // wrangler dev binds to httpPort (default 8787 from cluster.toml).
+    // wrangler dev binds to httpPort (default 8787 from cluster.toml), named
+    // the checkout's wrangler.toml (cli/lib/dev/wrangler-config.mjs).
     resolvedArgs = [
       "dev",
+      "--config",
+      checkoutWranglerConfig(REPO),
       "--local",
       "--port",
       String(ext.httpPort || 8787),
@@ -346,18 +350,34 @@ for (const b of cluster.bundles) {
     // CLUSTER_DEV_DIR_NOTME_IDENTITY to override the path for users
     // with a different layout.
     const notmeDir = ENV.CLUSTER_DEV_DIR_NOTME_IDENTITY ?? resolve(REPO, "../notme/worker");
-    if (!existsSync(join(notmeDir, "wrangler.toml"))) {
+    // The config wrangler is named there: named none, it reads one from a
+    // directory above (cli/lib/dev/wrangler-config.mjs).
+    let notmeConfig;
+    try {
+      notmeConfig = wranglerConfigIn(notmeDir);
+    } catch (error) {
       launches.push(new Launch({
         name: b.name,
         tier: b.tier,
         bin: "wrangler",
-        ignoredReason: `${notmeDir}/wrangler.toml not found — set CLUSTER_DEV_DIR_NOTME_IDENTITY to its location`,
+        ignoredReason: `the wrangler config in ${notmeDir} could not be read (${error instanceof Error ? error.message : String(error)})`,
+      }));
+      continue;
+    }
+    if (notmeConfig === null) {
+      launches.push(new Launch({
+        name: b.name,
+        tier: b.tier,
+        bin: "wrangler",
+        ignoredReason: `${notmeDir} holds no wrangler config (${WRANGLER_CONFIG_NAMES.join(", ")}) — set CLUSTER_DEV_DIR_NOTME_IDENTITY to the directory wrangler serves notme's Worker from`,
       }));
       continue;
     }
     cwd = notmeDir;
     resolvedArgs = [
       "dev",
+      "--config",
+      notmeConfig,
       "--local",
       "--port",
       String(ext.httpPort || 8788),

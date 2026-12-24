@@ -425,10 +425,11 @@ the run states for it, and no other variable of the operator's environment
   run by its bin with the Node that runs cloister, as the image's build runs
   it (`gen/emit-workerd-code.mjs`), so no package manager starts between
   them, reading settings of its own from the environment. A companion
-  directory with no wrangler installed is reported `[not connected]` and not
-  started, as one with no directory is; a checkout with none refuses the
-  launch, naming `cloister install`. `cloister dev serve` starts the
-  checkout's wrangler the same way, with the operator's environment.
+  directory with no wrangler installed, or with no config for it (amended
+  2026-12-24, below), is reported `[not connected]` and not started, as one
+  with no directory is; a checkout with none refuses the launch, naming
+  `cloister install`. `cloister dev serve` starts the checkout's wrangler the
+  same way, with the operator's environment.
 
 A run passes no other variable. A list of variables an operator names for a
 run's processes is open until a run needs one.
@@ -624,6 +625,56 @@ run's authority alone, `test/storage/ca-bundle-source.test.ts` and
 `test/routes/disclosure.test.ts` the header's key.
 `cli/test/harness/run-variables.test.mjs` and
 `cli/test/harness/dev-authority.test.mjs` hold the variable the run writes.
+
+### Each wrangler cloister starts reads the config it is named (amended 2026-12-24)
+
+Named no config, wrangler finds one from the directory it runs in
+(`findWranglerConfig`, wrangler 4.91): it looks for `wrangler.json` there and
+in each directory above it, up to the root, then for `wrangler.jsonc` the
+same way, then for `wrangler.toml`, and reads the first file it finds. It
+looks upward, too, for a file a build writes to send it elsewhere,
+`.wrangler/deploy/config.json`, and reads the config that file names. So the
+Worker a `wrangler dev` serves depended on the directories above the one it
+runs in: in a companion directory that holds no config it read one from a
+directory above, and a `wrangler.json` in any directory above was read before
+the directory's own `wrangler.toml`. Named a config, with `--config`, wrangler
+reads that file, looks for no other and follows no redirect.
+
+- **Every wrangler cloister starts is named its config**
+  (`cli/lib/dev/wrangler-config.mjs`). The gateway's, in a run and in
+  `cloister dev serve` (`startLocalRouter`, `cli/lib/dev/router.mjs`), in
+  `task cluster:dev` (`dev/cluster-dev.mjs`), in the image's build
+  (`gen/emit-workerd-code.mjs`), in `task build`, in the smoke
+  (`dev/e2e-smoke.sh`) and in the cold-start bench
+  (`dev/bench-cold-start.mjs`), is named the checkout's `wrangler.toml`
+  (`checkoutWranglerConfig`), the one the rails read. The worker tests
+  already named it (`dev/worker-test-config.mjs`).
+- **A companion's config is the one its directory holds**
+  (`wranglerConfigIn`): the first of wrangler's names that is a file there,
+  in wrangler's order, and none from a directory above. A run reports a
+  companion directory that holds none `[not connected]`, naming the names it
+  looked for, and one whose config it cannot read, naming why, and starts
+  neither, as it starts no companion with no directory or no wrangler
+  installed; the run goes on. `task cluster:dev` skips notme's Worker the
+  same way, naming its directory.
+- **wrangler refuses a config it is named and cannot read**, so a checkout
+  with no `wrangler.toml` ends its gateway's wrangler with wrangler's own
+  error, which names the file, and cloister adds no check of its own.
+
+`cli/test/dev/wrangler-config.test.mjs` holds the reading to the pinned
+wrangler: named none, it builds the Worker of a `wrangler.json` in a
+directory above, from a directory that holds a `wrangler.toml` and from one
+that holds none, and the Worker a redirect file names; named the directory's
+config, it builds the directory's Worker. `cli/test/harness/run-ends.test.mjs`
+holds what a run starts a companion with, and what it reports of a directory
+with no config and of one whose config it cannot read;
+`cli/test/runtime/cli-runtime-boundary.test.mjs`,
+`dev/test/cluster-dev.test.mjs`, `gen/test/emit-workerd-code.test.mjs` and
+`dev/test/bench-cold-start.test.mjs` hold the gateway's arguments in a run,
+in the cluster launcher, in the image's build and in the bench, and
+`cli/test/dev/wrangler-config.test.mjs` `task build`'s. The smoke
+(`dev/e2e-smoke.sh`) reads its config from `checkoutWranglerConfig`, as it
+reads wrangler's settings, and no test reads its arguments.
 
 ## Consequences
 
