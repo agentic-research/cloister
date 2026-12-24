@@ -17,26 +17,61 @@ import type { Backend, Gateway, HttpForwardBackend, InterlacePolicy, McpToolSpec
 import { backendTools, listableNames, ProxyToolNames, type ListableNames } from "./spec.ts";
 import { buildServiceRegistry } from "./vault-proxy-services.ts";
 import { compileDispatchTable } from "../routes/tenant-dispatch.ts";
-import { MCP_PATH } from "./route-paths.ts";
+import {
+  claimBeneath,
+  FIXED_MOUNTS,
+  pathProblem,
+  routeAnswerers,
+  routeKind,
+  unreachable,
+  type Answerer,
+  type Claim,
+  type FixedKind,
+} from "./route-claims.ts";
 
 /**
  * Refuse a declaration the gateway cannot serve as declared, with a
  * `TypeError` naming the first problem.
  */
 export function checkGateway(g: Gateway): void {
-  const seenPaths = new Set<string>();
+  // What answers a request, in the order the router asks: each route, or each
+  // row of a tenantDispatch route (ADR-0002, amended 2026-12-24).
+  const answerers: Answerer[] = [];
 
-  for (const r of g.routes) {
-    if (seenPaths.has(r.path)) {
-      throw new TypeError(`manifest: duplicate route path "${r.path}"`);
+  for (const [i, r] of g.routes.entries()) {
+    const name = `route ${i + 1} (${routeKind(r)} at ${JSON.stringify(r.path)})`;
+    const problem = pathProblem(r.path);
+    if (problem !== undefined) {
+      throw new TypeError(`manifest: ${name} is mounted where no request reaches: ${problem}`);
     }
-    seenPaths.add(r.path);
     checkRouteKind(r);
+    for (const { row, claims } of routeAnswerers(r)) {
+      const answerer = row === undefined ? name : `row ${JSON.stringify(row.name)} of ${name}`;
+      for (const c of claims) {
+        if (!claimBeneath(c, r.path)) {
+          throw new TypeError(
+            `manifest: ${answerer} answers a ${requests(c)}, which is not at or beneath the route's path`,
+          );
+        }
+      }
+      answerers.push({ name: answerer, claims });
+    }
 
     if ("mcp" in r.kind) {
       for (const b of r.kind.mcp.backends) checkBackend(b);
       checkNamesDisjoint(r.kind.mcp.backends);
     }
+  }
+
+  // The router gives a request to the first route that matches it, so a claim
+  // whose every request an earlier route takes answers none of them.
+  const shadowed = unreachable(answerers);
+  if (shadowed !== undefined) {
+    const before = shadowed.before.map((a) => a.name).join(" and ");
+    throw new TypeError(
+      `manifest: ${shadowed.answerer.name} can answer no ${requests(shadowed.claim)}: ` +
+        `${before} ${shadowed.before.length === 1 ? "answers" : "answer"} each one first`,
+    );
   }
 
   checkPolicy(g.policy);
@@ -71,32 +106,34 @@ function checkPolicy(policy: InterlacePolicy): void {
   }
 }
 
+/** The requests a claim names, as a refusal writes them. */
+function requests(c: Claim): string {
+  const methods = c.methods === "any" ? "" : `${c.methods.join(" or ")} `;
+  const host = c.host === undefined ? "" : ` at ${c.host}`;
+  return `${methods}request to ${c.pathname}${host}`;
+}
+
 /** What a route of each kind requires of its path and payload. */
 function checkRouteKind(route: Route): void {
   const k = route.kind;
-  if ("health" in k && route.path !== "/health") {
-    throw new TypeError(`manifest: health route must have path "/health"; got "${route.path}"`);
+  const kind = routeKind(route);
+  // A fixed kind serves where its kind is mounted, so it declares that path.
+  if (kind !== "httpProxy" && kind !== "tenantDispatch") {
+    const mount = FIXED_MOUNTS[kind as FixedKind];
+    if (route.path !== mount.path) {
+      throw new TypeError(`manifest: ${kind} route must have path "${mount.path}"; got "${route.path}"`);
+    }
   }
-  if ("mcp" in k && route.path !== MCP_PATH) {
-    throw new TypeError(`manifest: mcp route must have path "${MCP_PATH}"; got "${route.path}"`);
-  }
-  if ("serviceBindingProxy" in k) {
+  if ("serviceBindingProxy" in k && k.serviceBindingProxy.binding !== "NOTME") {
     // NotmeIdentityRoute serves "/identity/*" through the NOTME binding, and
     // nothing else yet.
-    const spec = k.serviceBindingProxy;
-    if (route.path !== "/identity") {
-      throw new TypeError(
-        `manifest: serviceBindingProxy currently only supports path "/identity"; got "${route.path}"`,
-      );
-    }
-    if (spec.binding !== "NOTME") {
-      throw new TypeError(
-        `manifest: serviceBindingProxy currently only supports binding "NOTME"; got "${spec.binding}"`,
-      );
-    }
+    throw new TypeError(
+      `manifest: serviceBindingProxy currently only supports binding "NOTME"; got "${k.serviceBindingProxy.binding}"`,
+    );
   }
   // The table TenantDispatchRoute compiles: empty fields, an unknown mode, a
-  // duplicate name and a duplicate SNI value are refused.
+  // duplicate name, a duplicate SNI value and a value no request names are
+  // refused.
   if ("tenantDispatch" in k) compileDispatchTable(k.tenantDispatch);
 }
 

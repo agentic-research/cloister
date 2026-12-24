@@ -39,7 +39,7 @@ const proxy = (name: string, handlesPrefix: string, spec: Partial<HttpForwardBac
 // ── Validation ─────────────────────────────────────────────────────────────
 
 describe("manifest runtime: validation", () => {
-  it("rejects duplicate route paths", () => {
+  it("rejects a route the routes before it answer in full", () => {
     const m: Gateway = {
       ...IDENTITY,
       routes: [
@@ -47,7 +47,9 @@ describe("manifest runtime: validation", () => {
         { path: "/health", kind: { health: null } },
       ],
     };
-    expect(() => instantiate(m)).toThrow(/duplicate route path/);
+    expect(() => instantiate(m)).toThrow(
+      new TypeError('manifest: route 2 (health at "/health") can answer no GET request to /health: route 1 (health at "/health") answers each one first'),
+    );
   });
 
   // A call reaches the backend that lists its name, so the check refuses two

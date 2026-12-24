@@ -164,7 +164,9 @@ describe("readGatewayDeclaration", () => {
 
   it("runs the checks every declaration passes", () => {
     const twice = { ...IDENTITY, routes: [{ path: "/health", kind: { health: null } }, { path: "/health", kind: { health: null } }] };
-    expect(() => readGatewayDeclaration(twice, REGISTERED)).toThrow(/duplicate route path "\/health"/);
+    expect(() => readGatewayDeclaration(twice, REGISTERED)).toThrow(
+      new TypeError('manifest: route 2 (health at "/health") can answer no GET request to /health: route 1 (health at "/health") answers each one first'),
+    );
   });
 
   // The lease check applies the declared policy (ADR-0007, amended

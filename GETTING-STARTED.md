@@ -1305,10 +1305,9 @@ To add a service (`rsry_*`, `mache_*`, `crumb_*`, …):
    directory, `gateway/` (its declaration, `gateway.json`, and its workerd
    config, `config.capnp`), only once the gateway's own reader accepts the
    declaration (`readGatewayDeclaration`, `src/manifest/declaration.ts`), so
-   it refuses
-   what the gateway would refuse when it starts: a duplicate route path,
-   two backends that can list one tool name, a tool outside its backend's
-   prefix, a tool with no input schema.
+   it refuses what the gateway would refuse when it starts: a route the
+   routes before it answer in full, two backends that can list one tool
+   name, a tool outside its backend's prefix, a tool with no input schema.
    `src/manifest/check.ts` holds the full set. `cluster:ts` regenerates
    `src/generated/cluster.ts`, which this repository's rails read. Commit
    every file they change, and `cluster.lock.toml` if you resolved.

@@ -14,14 +14,18 @@ inspects the URL pathname and dispatches internally.
 
 Tracked in bead `cloister-c9922f`.
 
-## Wire (current as of 2026-05-12; see [`cluster.toml`](../../cluster.toml) for source of truth)
+## Declaration (see [`cluster.toml`](../../cluster.toml) for source of truth)
 
-```capnp
-( path = "/.well-known/identity-bridge",
-  kind = (wellKnownIdentityBridge = void) ),
+```toml
+[[routes]]
+kind = "wellKnownIdentityBridge"
+path = "/"
 ```
 
-The `path` is a **sentinel** — the actual served paths are:
+The route is mounted at `/`, which holds each path it serves, and the
+gateway refuses it declared at any other path (ADR-0002, amended
+2026-12-24). It answers these requests alone, so a route declared after it
+at `/` still serves every other path:
 
 | Path | What it serves |
 |---|---|

@@ -16,7 +16,8 @@
  * out-of-band configuration.
  */
 
-import type { EdgeRoute } from "../router.ts";
+import { claimMatcher, type EdgeRoute } from "../router.ts";
+import { FIXED_MOUNTS } from "../manifest/route-claims.ts";
 import type { Env } from "../types.ts";
 import { bindingText } from "../core-env.ts";
 import { resolveActorFingerprint } from "./actor-fingerprint.ts";
@@ -35,19 +36,15 @@ import { backendTools } from "../manifest/spec.ts";
 // ── Public route ──────────────────────────────────────────────────────────
 
 export class WellKnownInterlaceRoute implements EdgeRoute {
-  private readonly path:     string;
   private readonly manifest: Gateway;
+  private readonly answers = claimMatcher(FIXED_MOUNTS.wellKnownInterlace.claims);
 
-  constructor(path: string, manifest: Gateway) {
-    this.path     = path;
+  constructor(manifest: Gateway) {
     this.manifest = manifest;
   }
 
   match(request: Request): boolean {
-    return (
-      request.method === "GET" &&
-      new URL(request.url).pathname === this.path
-    );
+    return this.answers(request);
   }
 
   async handle(_request: Request, env: Env): Promise<Response> {

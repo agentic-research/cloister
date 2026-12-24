@@ -490,12 +490,17 @@ says. Don't edit `CHANGELOG.md`; `task changelog:fold` writes it.
   `toml-to-cluster`'s check 4z states what the schema structurally *cannot* —
   that is the one case where an explicit list is right.
 
-- **Path matching uses `URLPattern`** — Web Platform standard,
-  workerd-native, no regex. Exact-match routes use `pathname === "..."`;
-  parameterized routes use `new URLPattern({ pathname: "/foo/:bar" })`
-  patterns built once at construction. See `src/routes/disclosure.ts`,
-  `src/routes/notme-identity.ts`, `src/manifest/runtime.ts:HttpProxyRoute`
-  for examples.
+- **A route's path is where it is mounted, and it matches by its claims**
+  (ADR-0002, amended 2026-12-24). Each kind states what it answers in
+  `src/manifest/route-claims.ts`: methods, an optional host, and pathnames in
+  `URLPattern`'s syntax (Web Platform standard, workerd-native, no regex). A
+  kind that serves fixed paths states its mount there (`FIXED_MOUNTS`), an
+  `httpProxy` takes all of its path (`beneath`), and a tenant row what its
+  mode matches. A route's `match()` is `claimMatcher(claims)`
+  (`src/router.ts`), and `checkGateway` refuses a claim outside its route's
+  path and a route the routes before it answer in full. A new path a route
+  serves is a claim, not a pattern compared in `match()`: the check reads it
+  under Node, where the CLI runs it.
 - **Disclosure endpoint lives in `src/routes/disclosure.ts`** —
   `GET /interlace/peers/{fp}` streams a peer's attestation chain +
   pending state as JSONL, with HMAC-signed cursors and constant-time

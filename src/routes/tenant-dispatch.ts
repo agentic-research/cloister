@@ -40,6 +40,7 @@ import type { TenantDispatchSpec, TenantDispatchRow } from "../manifest/types.ts
 import type { Env } from "../types.ts";
 import { addressed, bindingNamed, isHttpEndpoint } from "../core-env.ts";
 import { constantTimeErrorResponse } from "../storage/disclosure-cursor.ts";
+import { hostProblem, pathProblem } from "../manifest/route-claims.ts";
 
 /**
  * 404 response shape — REUSE `constantTimeErrorResponse` from the
@@ -78,6 +79,9 @@ interface CompiledTable {
  *   - Unknown `mode` (must be "sni" | "path-prefix")
  *   - Duplicate `name` across rows
  *   - Duplicate SNI `matchValue` (two tenants can't claim the same host)
+ *   - A `matchValue` no request names: an SNI value that is not a hostname
+ *     as a URL parser writes one, a prefix that is not a path as it writes
+ *     one, or one with an empty segment (`hostProblem`, `pathProblem`)
  *
  * Exported for the test suite + the runtime instantiator.
  */
@@ -107,6 +111,13 @@ export function compileDispatchTable(spec: TenantDispatchSpec): CompiledTable {
     }
 
     if (row.mode === "sni") {
+      const problem = hostProblem(row.matchValue);
+      if (problem !== undefined) {
+        throw new TypeError(
+          `tenantDispatch: tenant ${JSON.stringify(row.name)} has the SNI value ` +
+            `${JSON.stringify(row.matchValue)}, which no request names: ${problem}`,
+        );
+      }
       if (sni.has(row.matchValue)) {
         throw new TypeError(
           `tenantDispatch: duplicate SNI matchValue ${JSON.stringify(row.matchValue)} ` +
@@ -115,10 +126,17 @@ export function compileDispatchTable(spec: TenantDispatchSpec): CompiledTable {
       }
       sni.set(row.matchValue, row);
     } else if (row.mode === "path-prefix") {
-      // Path-prefix duplicates are NOT rejected at compile time — the
-      // table-order precedence handles them at request time. Operators
-      // can layer specific prefixes over general ones (e.g.
-      // `/t/alice-staging` before `/t/alice`).
+      const problem = pathProblem(row.matchValue);
+      if (problem !== undefined) {
+        throw new TypeError(
+          `tenantDispatch: tenant ${JSON.stringify(row.name)} has the path prefix ` +
+            `${JSON.stringify(row.matchValue)}, which no request reaches: ${problem}`,
+        );
+      }
+      // Table order is the precedence, so an operator layers a specific
+      // prefix over a general one (`/t/alice/staging` before `/t/alice`).
+      // A row the rows before it answer in full is refused by the
+      // declaration's check, which reads each row's claims (`checkGateway`).
       pathPrefix.push(row);
     } else {
       throw new TypeError(
@@ -184,7 +202,11 @@ export function matchTenant(
     // check after the prefix bytes prevents that.
     let isMatch = false;
     let strippedPath = "/";
-    if (url.pathname === prefix) {
+    if (prefix === "/") {
+      // The root holds every path, and stripping it leaves the path.
+      isMatch = true;
+      strippedPath = url.pathname;
+    } else if (url.pathname === prefix) {
       isMatch = true;
     } else if (url.pathname.startsWith(prefix)) {
       const next = url.pathname.charAt(prefix.length);

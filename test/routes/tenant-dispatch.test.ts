@@ -12,7 +12,7 @@
 //   - Unknown tenant → constant-time 404 (no peer-existence oracle
 //     per threat-model §13.7.1)
 //   - Compile-time rejections: empty fields, unknown mode, duplicate
-//     names, duplicate SNI hosts
+//     names, duplicate SNI hosts, a value no request names
 //   - Misconfigured binding (declared but not wired) → 404, not 500
 //     (preserves the constant-time invariant under operator misconfig)
 
@@ -106,8 +106,33 @@ describe("compileDispatchTable: validation", () => {
     ).toThrow(/duplicate SNI matchValue/);
   });
 
+  it.each(["Alice.example", "alice.example:443", "user@alice.example", "a b", "bücher.example"])(
+    "rejects the SNI value %j, which no request names",
+    (host) => {
+      expect(() => compileDispatchTable(makeSpec([{ name: "alice", mode: "sni", matchValue: host, binding: "T1" }]))).toThrow(
+        new TypeError(
+          `tenantDispatch: tenant "alice" has the SNI value ${JSON.stringify(host)}, which no request names: ` +
+            "a URL parser reads it as another host, or as no host",
+        ),
+      );
+    },
+  );
+
+  it.each([
+    ["t/bob", "a URL parser reads it as another path"],
+    ["/t/bob/", "it has an empty segment"],
+    ["/t//bob", "it has an empty segment"],
+    ["/t/bob?x", "a URL parser reads it as another path"],
+  ])("rejects the path prefix %j, which no request reaches", (prefix, problem) => {
+    expect(() => compileDispatchTable(makeSpec([{ name: "bob", mode: "path-prefix", matchValue: prefix, binding: "T1" }]))).toThrow(
+      new TypeError(`tenantDispatch: tenant "bob" has the path prefix ${JSON.stringify(prefix)}, which no request reaches: ${problem}`),
+    );
+  });
+
   it("permits duplicate path-prefix matchValues (table-order precedence handles them)", () => {
-    // Operators can layer specific prefixes over general ones.
+    // Operators can layer specific prefixes over general ones. A row the
+    // rows before it answer in full is refused by checkGateway, which reads
+    // the table in this order (test/manifest/route-claims.test.ts).
     expect(() =>
       compileDispatchTable(makeSpec([
         { name: "alice-staging", mode: "path-prefix", matchValue: "/t/alice-staging", binding: "T1" },
@@ -201,6 +226,25 @@ describe("matchTenant: path-prefix mode", () => {
   it("no match → null", () => {
     const r = matchTenant(table, makeRequest("https://router.example/no/such/prefix"));
     expect(r).toBe(null);
+  });
+});
+
+describe("matchTenant: the root prefix holds every path, and strips nothing", () => {
+  const table = compileDispatchTable(makeSpec([
+    { name: "bob",  mode: "path-prefix", matchValue: "/t/bob", binding: "T_BOB" },
+    { name: "rest", mode: "path-prefix", matchValue: "/",      binding: "T_REST" },
+  ]));
+
+  it.each([
+    ["https://router.example/", "rest", "/"],
+    ["https://router.example/mcp", "rest", "/mcp"],
+    ["https://router.example/a/b/", "rest", "/a/b/"],
+    ["https://router.example//x", "rest", "//x"],
+    ["https://router.example/t/bob/x", "bob", "/x"],
+  ])("%s goes to %s at %s", (url, name, stripped) => {
+    const r = matchTenant(table, makeRequest(url));
+    expect(r?.row.name).toBe(name);
+    expect(r?.strippedPath).toBe(stripped);
   });
 });
 

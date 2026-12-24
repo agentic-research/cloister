@@ -72,7 +72,7 @@ Non-MCP tenants:
 
 - `/.well-known/interlace/index.json` — ADR-0007 discovery
 - `/interlace/peers/{fp}` — selective-disclosure stream (ADR-0007 §11)
-- `/.well-known/identity-bridge` — OIDC + WebFinger + Nostr NIP-05
+- `/.well-known/openid-configuration`, `jwks.json`, `webfinger`, `nostr.json` and `/oauth/token` — the identity bridge (OIDC + WebFinger + Nostr NIP-05)
 - `/.well-known/mcp-registry/v0.1/*` — MCP Registry surface (ADR-0016)
 - `/identity/*` — serviceBindingProxy → notme
 

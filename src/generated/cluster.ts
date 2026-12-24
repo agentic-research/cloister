@@ -521,13 +521,13 @@ export const cluster: Cluster = {
       }
     },
     {
-      "path": "/interlace/peers/:fp",
+      "path": "/interlace/peers",
       "kind": {
         "disclosure": null
       }
     },
     {
-      "path": "/.well-known/identity-bridge",
+      "path": "/",
       "kind": {
         "wellKnownIdentityBridge": null
       }

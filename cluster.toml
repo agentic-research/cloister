@@ -165,11 +165,11 @@ path = "/.well-known/interlace/index.json"
 
 [[routes]]
 kind = "disclosure"
-path = "/interlace/peers/:fp"
+path = "/interlace/peers"
 
 [[routes]]
 kind = "wellKnownIdentityBridge"
-path = "/.well-known/identity-bridge"
+path = "/"
 
 [[routes]]
 kind = "ociRegistry"

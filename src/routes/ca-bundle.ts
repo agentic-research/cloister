@@ -17,13 +17,13 @@
 // (V can be anyone, including untrusted observers, per the spec's
 // open-audit model). No lease gate on this endpoint.
 
-import type { EdgeRoute } from "../router.ts";
+import { claimMatcher, type EdgeRoute } from "../router.ts";
+import { CA_BUNDLE_PATHS, FIXED_MOUNTS } from "../manifest/route-claims.ts";
 import type { Env } from "../types.ts";
 import { trustStoreStub } from "../trust-store.ts";
 import { canonicalDecimalValue } from "../wire/decimal.ts";
 
-const PATTERN_LIST   = "/interlace/ca-bundle";
-const PATTERN_LOOKUP = new URLPattern({ pathname: "/interlace/ca-bundle/:epoch" });
+const PATTERN_LOOKUP = new URLPattern({ pathname: CA_BUNDLE_PATHS.epoch });
 
 interface CaBundleListEntry {
   epoch:                   number;
@@ -53,18 +53,17 @@ interface CaBundleEntryBody {
 }
 
 export class CaBundleRoute implements EdgeRoute {
+  private readonly answers = claimMatcher(FIXED_MOUNTS.caBundle.claims);
+
   match(request: Request): boolean {
-    if (request.method !== "GET") return false;
-    const path = new URL(request.url).pathname;
-    if (path === PATTERN_LIST) return true;
-    return PATTERN_LOOKUP.test(request.url);
+    return this.answers(request);
   }
 
   async handle(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     const trust = trustStoreStub(env);
 
-    if (url.pathname === PATTERN_LIST) {
+    if (url.pathname === CA_BUNDLE_PATHS.list) {
       const entries = await trust.listCaBundleEpochs();
       const body: CaBundleListBody = {
         version: "v1",

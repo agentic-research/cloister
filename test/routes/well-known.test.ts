@@ -258,14 +258,14 @@ describe("WellKnownInterlaceRoute.handle", () => {
   const PATH = "/.well-known/interlace/index.json";
 
   it("matches GET on the configured path", () => {
-    const route = new WellKnownInterlaceRoute(PATH, makeManifest());
+    const route = new WellKnownInterlaceRoute(makeManifest());
     expect(route.match(new Request(`http://x${PATH}`))).toBe(true);
     expect(route.match(new Request(`http://x${PATH}`, { method: "POST" }))).toBe(false);
     expect(route.match(new Request(`http://x/other`))).toBe(false);
   });
 
   it("returns 200 + Interlace doc when actor.fingerprint is set", async () => {
-    const route = new WellKnownInterlaceRoute(PATH, makeManifest());
+    const route = new WellKnownInterlaceRoute(makeManifest());
     const res = await route.handle(new Request(`http://x${PATH}`), fakeEnv());
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toMatch(/^application\/json/);
@@ -277,19 +277,19 @@ describe("WellKnownInterlaceRoute.handle", () => {
   it("returns 404 when actor.fingerprint is empty (Interlace disabled)", async () => {
     const m = makeManifest();
     const disabled: Gateway = { ...m, actor: { ...m.actor, fingerprint: "" } };
-    const route = new WellKnownInterlaceRoute(PATH, disabled);
+    const route = new WellKnownInterlaceRoute(disabled);
     const res = await route.handle(new Request(`http://x${PATH}`), fakeEnv());
     expect(res.status).toBe(404);
   });
 
   it("emits a Cache-Control header for edge caching", async () => {
-    const route = new WellKnownInterlaceRoute(PATH, makeManifest());
+    const route = new WellKnownInterlaceRoute(makeManifest());
     const res = await route.handle(new Request(`http://x${PATH}`), fakeEnv());
     expect(res.headers.get("cache-control")).toMatch(/max-age=/);
   });
 
   it("emits a weak ETag whose three segments are fingerprint, capability count, and current_epoch", async () => {
-    const route = new WellKnownInterlaceRoute(PATH, makeManifest());
+    const route = new WellKnownInterlaceRoute(makeManifest());
     const res = await route.handle(new Request(`http://x${PATH}`), fakeEnv());
     const etag = res.headers.get("etag");
     // Structural assertion (not a literal string match) so future
@@ -303,7 +303,7 @@ describe("WellKnownInterlaceRoute.handle", () => {
   });
 
   it("ETag epoch segment is 'none' when no active epoch is registered", async () => {
-    const route = new WellKnownInterlaceRoute(PATH, makeManifest());
+    const route = new WellKnownInterlaceRoute(makeManifest());
     // No TrustStore binding in this test env → epochs: [] → current_epoch: null.
     const res = await route.handle(new Request(`http://x${PATH}`), fakeEnv());
     expect(res.headers.get("etag")).toMatch(/-none"$/);
@@ -315,7 +315,7 @@ describe("WellKnownInterlaceRoute.handle", () => {
     const trust = trustStoreStub(at);
     expect(await trust.recordReceiptKey(1, new Uint8Array(32).fill(1))).toEqual({ recorded: true });
     expect(await trust.recordReceiptKey(2, new Uint8Array(32).fill(2))).toEqual({ recorded: true });
-    const route = new WellKnownInterlaceRoute(PATH, makeManifest());
+    const route = new WellKnownInterlaceRoute(makeManifest());
     const res = await route.handle(new Request(`http://x${PATH}`), at);
     const body = await res.json() as { current_epoch: number | null; epochs: Array<{ epoch: number; status: string }> };
     expect(body.current_epoch).toBe(2);

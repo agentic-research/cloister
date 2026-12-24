@@ -90,7 +90,8 @@
 // lease gate for the one scope it asks for, even with the gate off. The
 // token's subject is that caller, never the cluster.
 
-import type { EdgeRoute } from "../router.ts";
+import { claimMatcher, type EdgeRoute } from "../router.ts";
+import { FIXED_MOUNTS, IDENTITY_BRIDGE_PATHS } from "../manifest/route-claims.ts";
 import type { Env } from "../types.ts";
 import { bindingText } from "../core-env.ts";
 import type { Backend, Gateway, Route } from "../manifest/types.ts";
@@ -109,14 +110,6 @@ import { hasMediaType } from "../wire/media-type.ts";
 
 /** The lease gate, injectable for tests. Production uses `gateAndVerify`. */
 export type TokenGate = typeof gateAndVerify;
-
-// ── Path constants ────────────────────────────────────────────────────────
-
-export const PATH_OIDC_DISCOVERY = "/.well-known/openid-configuration";
-export const PATH_JWKS           = "/.well-known/jwks.json";
-export const PATH_WEBFINGER      = "/.well-known/webfinger";
-export const PATH_NOSTR_NIP05    = "/.well-known/nostr.json";
-export const PATH_OAUTH_TOKEN    = "/oauth/token";
 
 /**
  * The most bytes of a token request's form the endpoint reads: the bound the
@@ -140,19 +133,15 @@ export const MAX_TOKEN_REQUEST_BYTES = 100 * 1024;
  */
 export const RETIRED_NOTME_SIGN_JWT_PATH = "/internal/sign-jwt";
 
-const ALL_PATHS = new Set<string>([
-  PATH_OIDC_DISCOVERY,
-  PATH_JWKS,
-  PATH_WEBFINGER,
-  PATH_NOSTR_NIP05,
-  PATH_OAUTH_TOKEN,
-]);
-
 // ── Route ────────────────────────────────────────────────────────────────
 
 export class WellKnownIdentityBridgeRoute implements EdgeRoute {
   private readonly manifest: Gateway;
   private readonly gate:     TokenGate;
+  // /oauth/token is POST (RFC 6749 §4.4) and the four discovery endpoints
+  // are GET, so another method falls through to the router's 404, an answer
+  // no different from a path no route serves.
+  private readonly answers = claimMatcher(FIXED_MOUNTS.wellKnownIdentityBridge.claims);
 
   constructor(manifest: Gateway, gate: TokenGate = gateAndVerify) {
     this.manifest = manifest;
@@ -160,13 +149,7 @@ export class WellKnownIdentityBridgeRoute implements EdgeRoute {
   }
 
   match(request: Request): boolean {
-    const url = new URL(request.url);
-    if (!ALL_PATHS.has(url.pathname)) return false;
-    // /oauth/token is POST per RFC 6749 §4.4; the four discovery
-    // endpoints are GET. Reject other methods with 404 at the router
-    // level so the response is indistinguishable from "no such route."
-    if (url.pathname === PATH_OAUTH_TOKEN) return request.method === "POST";
-    return request.method === "GET";
+    return this.answers(request);
   }
 
   async handle(request: Request, env: Env): Promise<Response> {
@@ -182,11 +165,11 @@ export class WellKnownIdentityBridgeRoute implements EdgeRoute {
 
     const url = new URL(request.url);
     switch (url.pathname) {
-      case PATH_OIDC_DISCOVERY: return this.handleOidcDiscovery(request, env);
-      case PATH_JWKS:           return this.handleJwks(request, env);
-      case PATH_WEBFINGER:      return this.handleWebFinger(request, env);
-      case PATH_NOSTR_NIP05:    return this.handleNostrNip05(request, env);
-      case PATH_OAUTH_TOKEN:    return this.handleOauthToken(request, env);
+      case IDENTITY_BRIDGE_PATHS.oidcDiscovery: return this.handleOidcDiscovery(request, env);
+      case IDENTITY_BRIDGE_PATHS.jwks:           return this.handleJwks(request, env);
+      case IDENTITY_BRIDGE_PATHS.webfinger:      return this.handleWebFinger(request, env);
+      case IDENTITY_BRIDGE_PATHS.nostr:    return this.handleNostrNip05(request, env);
+      case IDENTITY_BRIDGE_PATHS.oauthToken:    return this.handleOauthToken(request, env);
     }
     // Unreachable — match() filters to the five paths above.
     return new Response("not found", { status: 404 });
@@ -198,8 +181,8 @@ export class WellKnownIdentityBridgeRoute implements EdgeRoute {
     const base = baseUrl(request);
     const doc = {
       issuer:                                base,
-      jwks_uri:                              `${base}${PATH_JWKS}`,
-      token_endpoint:                        `${base}${PATH_OAUTH_TOKEN}`,
+      jwks_uri:                              `${base}${IDENTITY_BRIDGE_PATHS.jwks}`,
+      token_endpoint:                        `${base}${IDENTITY_BRIDGE_PATHS.oauthToken}`,
       // The cluster master is Ed25519. RFC 8037 registers `EdDSA` as the
       // JWS `alg` value for Ed25519/Ed448 signatures.
       id_token_signing_alg_values_supported: ["EdDSA"],
@@ -310,7 +293,7 @@ export class WellKnownIdentityBridgeRoute implements EdgeRoute {
           // Self-link per RFC 7033 §8.4.
           rel:  "self",
           type: "application/jrd+json",
-          href: `${base}${PATH_WEBFINGER}?resource=${encodeURIComponent(expected)}`,
+          href: `${base}${IDENTITY_BRIDGE_PATHS.webfinger}?resource=${encodeURIComponent(expected)}`,
         },
       ],
     };

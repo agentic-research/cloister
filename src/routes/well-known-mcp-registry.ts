@@ -55,7 +55,8 @@
 // — but the symmetry costs nothing and keeps the response shape
 // uniform across cloister's well-known surface.
 
-import type { EdgeRoute } from "../router.ts";
+import { claimMatcher, type EdgeRoute } from "../router.ts";
+import { FIXED_MOUNTS, MCP_REGISTRY_PATHS } from "../manifest/route-claims.ts";
 import type { Env } from "../types.ts";
 import type {
   Backend,
@@ -67,12 +68,8 @@ import { MCP_PATH } from "../manifest/route-paths.ts";
 
 // ── URLPatterns ───────────────────────────────────────────────────────────
 
-const PATTERN_LIST   = new URLPattern({
-  pathname: "/.well-known/mcp-registry/v0.1/servers",
-});
-const PATTERN_DETAIL = new URLPattern({
-  pathname: "/.well-known/mcp-registry/v0.1/servers/:name+",
-});
+const PATTERN_LIST   = new URLPattern({ pathname: MCP_REGISTRY_PATHS.list });
+const PATTERN_DETAIL = new URLPattern({ pathname: MCP_REGISTRY_PATHS.detail });
 
 // ── Namespace conventions ─────────────────────────────────────────────────
 
@@ -229,16 +226,14 @@ interface ServerListResponse {
 export class WellKnownMcpRegistryRoute implements EdgeRoute {
   private readonly manifest: Gateway;
 
+  private readonly answers = claimMatcher(FIXED_MOUNTS.wellKnownMcpRegistry.claims);
+
   constructor(manifest: Gateway) {
     this.manifest = manifest;
   }
 
   match(request: Request): boolean {
-    if (request.method !== "GET") return false;
-    return (
-      PATTERN_LIST.test(request.url) ||
-      PATTERN_DETAIL.test(request.url)
-    );
+    return this.answers(request);
   }
 
   async handle(request: Request, _env: Env): Promise<Response> {

@@ -78,7 +78,8 @@
 //     - DENIED                - request was denied (auth failure on a write)
 //     - UNSUPPORTED           - method/path under /v2 we don't implement yet
 
-import type { EdgeRoute } from "../router.ts";
+import { claimMatcher, type EdgeRoute } from "../router.ts";
+import { FIXED_MOUNTS, OCI_REGISTRY_PATHS } from "../manifest/route-claims.ts";
 import type { Env } from "../types.ts";
 import { type Digest, asDigest, isDigest } from "../storage/types.ts";
 import { digestBytes, blake3HexBytes } from "../storage/canonical.ts";
@@ -99,22 +100,22 @@ import { blobStoreStub } from "../blob-store.ts";
 // run that still lets the literal-suffix segments match — verified by
 // the unit tests in test/routes/oci-registry.test.ts.
 
-const PATTERN_VERSION  = new URLPattern({ pathname: "/v2/" });
+const PATTERN_VERSION  = new URLPattern({ pathname: OCI_REGISTRY_PATHS.version });
 // Some clients (older docker) request `/v2` without the trailing slash.
 // The spec mandates `/v2/`, but we serve both to be forgiving.
-const PATTERN_VERSION_NO_SLASH = new URLPattern({ pathname: "/v2" });
-const PATTERN_CATALOG  = new URLPattern({ pathname: "/v2/_catalog" });
-const PATTERN_TAGS     = new URLPattern({ pathname: "/v2/:name+/tags/list" });
-const PATTERN_MANIFEST = new URLPattern({ pathname: "/v2/:name+/manifests/:reference" });
-const PATTERN_BLOB     = new URLPattern({ pathname: "/v2/:name+/blobs/:digest" });
+const PATTERN_VERSION_NO_SLASH = new URLPattern({ pathname: OCI_REGISTRY_PATHS.versionBare });
+const PATTERN_CATALOG  = new URLPattern({ pathname: OCI_REGISTRY_PATHS.catalog });
+const PATTERN_TAGS     = new URLPattern({ pathname: OCI_REGISTRY_PATHS.tags });
+const PATTERN_MANIFEST = new URLPattern({ pathname: OCI_REGISTRY_PATHS.manifest });
+const PATTERN_BLOB     = new URLPattern({ pathname: OCI_REGISTRY_PATHS.blob });
 // Phase 2 upload-session paths. The trailing-slash variant is what
 // `docker push` + `oras push` use to BEGIN an upload; the `:uuid`
 // variant is what subsequent PATCH/PUT requests target. URLPattern
 // disambiguates: `/v2/foo/blobs/uploads/` (literal trailing slash)
 // matches PATTERN_UPLOAD_BEGIN; `/v2/foo/blobs/uploads/abc-123`
 // matches PATTERN_UPLOAD_SESSION.
-const PATTERN_UPLOAD_BEGIN   = new URLPattern({ pathname: "/v2/:name+/blobs/uploads/" });
-const PATTERN_UPLOAD_SESSION = new URLPattern({ pathname: "/v2/:name+/blobs/uploads/:uuid" });
+const PATTERN_UPLOAD_BEGIN   = new URLPattern({ pathname: OCI_REGISTRY_PATHS.uploadBegin });
+const PATTERN_UPLOAD_SESSION = new URLPattern({ pathname: OCI_REGISTRY_PATHS.uploadSession });
 
 // ── Constants ─────────────────────────────────────────────────────────────
 
@@ -247,29 +248,13 @@ export class OciRegistryRoute implements EdgeRoute {
     return null;
   }
 
+  // Reads by GET or HEAD; writes by POST (an upload begins), PATCH and PUT
+  // (an upload session), and PUT of a manifest, whose path a read shares:
+  // handle() picks the branch by the method.
+  private readonly answers = claimMatcher(FIXED_MOUNTS.ociRegistry.claims);
+
   match(request: Request): boolean {
-    const m = request.method;
-    // Reads (Phase 1).
-    if (m === "GET" || m === "HEAD") {
-      return (
-        PATTERN_VERSION.test(request.url) ||
-        PATTERN_VERSION_NO_SLASH.test(request.url) ||
-        PATTERN_CATALOG.test(request.url) ||
-        PATTERN_TAGS.test(request.url) ||
-        PATTERN_MANIFEST.test(request.url) ||
-        PATTERN_BLOB.test(request.url)
-      );
-    }
-    // Writes (Phase 2). Manifest PUT lives on the same pattern matrix as
-    // manifest GET — method dispatch in handle() picks the branch.
-    if (m === "POST") return PATTERN_UPLOAD_BEGIN.test(request.url);
-    if (m === "PATCH" || m === "PUT") {
-      return (
-        PATTERN_UPLOAD_SESSION.test(request.url) ||
-        (m === "PUT" && PATTERN_MANIFEST.test(request.url))
-      );
-    }
-    return false;
+    return this.answers(request);
   }
 
   async handle(request: Request, env: Env): Promise<Response> {

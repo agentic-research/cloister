@@ -1106,7 +1106,10 @@ struct EdgeSpec {
 # evolution rules at the top of this file.
 
 struct Route {
-  # Path prefix. The router does first-match-wins over the routes list.
+  # Where the route is mounted: it answers only requests at this path or
+  # beneath it, segment by segment (ADR-0002, amended 2026-12-24). Mirrors
+  # manifest/cloister.capnp's Route; see that file for what each kind
+  # answers and where a kind that serves fixed paths is mounted.
   path @0 :Text;
 
   kind :union {
@@ -1119,7 +1122,7 @@ struct Route {
     # <path>/* → service binding (Fetcher), with optional prefix strip.
     serviceBindingProxy @3 :ServiceBindingProxySpec;
 
-    # <path>/* → HTTP forward to a URL (read from env var binding).
+    # <path> and <path>/* → HTTP forward to a URL (read from env var binding).
     httpProxy           @4 :HttpProxySpec;
 
     # GET <path> → Interlace `.well-known` discovery doc, body synthesized
@@ -1128,31 +1131,32 @@ struct Route {
     wellKnownInterlace  @5 :Void;
 
     # GET <path>/:fp → Selective disclosure of peer_attestations rows.
-    # Lease-gated when INTERLACE_ROOT_PUBKEY is set.
+    # Mounted at `/interlace/peers`. Lease-gated whenever the gate
+    # enforces (ADR-0053).
     disclosure          @6 :Void;
 
     # Multi-format identity discovery bridge — surfaces the cluster's
     # native Interlace identity under the OIDC, WebFinger, and Nostr
     # NIP-05 well-known paths, plus a minimal `client_credentials` token
-    # endpoint. Sentinel `path`; handler dispatches by URL internally.
+    # endpoint. Mounted at `/`, which holds each of those paths.
     wellKnownIdentityBridge @7 :Void;
 
-    # OCI Distribution Spec (v1.1) registry. Sentinel `path`; URLPatterns
-    # inside the handler match `/v2/*` endpoints.
+    # OCI Distribution Spec (v1.1) registry. Mounted at `/v2`; it answers
+    # the `/v2/*` endpoints.
     ociRegistry             @8 :Void;
 
     # MCP Registry OpenAPI surface — cloister as a private MCP Registry.
-    # Sentinel `path`; URLPatterns inside the handler match the v0.1
+    # Mounted at `/.well-known/mcp-registry`; it answers the v0.1
     # server-discovery sub-paths.
     wellKnownMcpRegistry    @9 :Void;
 
-    # Interlace 0.2.0 archival CA bundle endpoint. Sentinel `path`;
-    # URLPatterns inside the handler match `/interlace/ca-bundle` +
+    # Interlace 0.2.0 archival CA bundle endpoint. Mounted at
+    # `/interlace/ca-bundle`; it answers `/interlace/ca-bundle` +
     # `/interlace/ca-bundle/<epoch>`.
     caBundle                @10 :Void;
 
-    # `cloister/credential-isolation/v1` route. Sentinel `path`; handler
-    # matches `/vault/proxy/<service>/<rest...>` internally.
+    # `cloister/credential-isolation/v1` route. Mounted at `/vault/proxy`;
+    # it answers `/vault/proxy/<service>/<rest...>`.
     vaultProxy              @11 :VaultProxySpec;
 
     # Per-tenant dispatch route (ADR-0030 §A2 / cloister-0f144c).

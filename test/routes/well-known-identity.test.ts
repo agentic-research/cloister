@@ -13,13 +13,9 @@ import { env } from "cloudflare:test";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   MAX_TOKEN_REQUEST_BYTES,
-  PATH_OIDC_DISCOVERY,
-  PATH_JWKS,
-  PATH_WEBFINGER,
-  PATH_NOSTR_NIP05,
-  PATH_OAUTH_TOKEN,
   WellKnownIdentityBridgeRoute,
 } from "../../src/routes/well-known-identity.ts";
+import { IDENTITY_BRIDGE_PATHS } from "../../src/manifest/route-claims.ts";
 import type { Env } from "../../src/types.ts";
 import type { Gateway } from "../../src/manifest/types.ts";
 import type { TokenGate } from "../../src/routes/well-known-identity.ts";
@@ -102,24 +98,24 @@ function makeReq(path: string, init: RequestInit = {}): Request {
 describe("WellKnownIdentityBridgeRoute.match", () => {
   it("matches GET on each /.well-known/* identity path", () => {
     const route = new WellKnownIdentityBridgeRoute(makeManifest());
-    expect(route.match(makeReq(PATH_OIDC_DISCOVERY))).toBe(true);
-    expect(route.match(makeReq(PATH_JWKS))).toBe(true);
-    expect(route.match(makeReq(PATH_WEBFINGER))).toBe(true);
-    expect(route.match(makeReq(PATH_NOSTR_NIP05))).toBe(true);
+    expect(route.match(makeReq(IDENTITY_BRIDGE_PATHS.oidcDiscovery))).toBe(true);
+    expect(route.match(makeReq(IDENTITY_BRIDGE_PATHS.jwks))).toBe(true);
+    expect(route.match(makeReq(IDENTITY_BRIDGE_PATHS.webfinger))).toBe(true);
+    expect(route.match(makeReq(IDENTITY_BRIDGE_PATHS.nostr))).toBe(true);
   });
 
   it("matches POST on /oauth/token only (not GET)", () => {
     const route = new WellKnownIdentityBridgeRoute(makeManifest());
-    expect(route.match(makeReq(PATH_OAUTH_TOKEN, { method: "POST" }))).toBe(true);
-    expect(route.match(makeReq(PATH_OAUTH_TOKEN, { method: "GET" }))).toBe(false);
+    expect(route.match(makeReq(IDENTITY_BRIDGE_PATHS.oauthToken, { method: "POST" }))).toBe(true);
+    expect(route.match(makeReq(IDENTITY_BRIDGE_PATHS.oauthToken, { method: "GET" }))).toBe(false);
   });
 
   it("rejects POST on discovery paths (GET-only per RFC 8414 / 7033 / NIP-05)", () => {
     const route = new WellKnownIdentityBridgeRoute(makeManifest());
-    expect(route.match(makeReq(PATH_OIDC_DISCOVERY, { method: "POST" }))).toBe(false);
-    expect(route.match(makeReq(PATH_JWKS, { method: "POST" }))).toBe(false);
-    expect(route.match(makeReq(PATH_WEBFINGER, { method: "POST" }))).toBe(false);
-    expect(route.match(makeReq(PATH_NOSTR_NIP05, { method: "POST" }))).toBe(false);
+    expect(route.match(makeReq(IDENTITY_BRIDGE_PATHS.oidcDiscovery, { method: "POST" }))).toBe(false);
+    expect(route.match(makeReq(IDENTITY_BRIDGE_PATHS.jwks, { method: "POST" }))).toBe(false);
+    expect(route.match(makeReq(IDENTITY_BRIDGE_PATHS.webfinger, { method: "POST" }))).toBe(false);
+    expect(route.match(makeReq(IDENTITY_BRIDGE_PATHS.nostr, { method: "POST" }))).toBe(false);
   });
 
   it("does not match unrelated paths", () => {
@@ -143,12 +139,12 @@ describe("WellKnownIdentityBridgeRoute — disable", () => {
       },
     });
     const route = new WellKnownIdentityBridgeRoute(disabled);
-    for (const p of [PATH_OIDC_DISCOVERY, PATH_JWKS, PATH_WEBFINGER, PATH_NOSTR_NIP05]) {
+    for (const p of [IDENTITY_BRIDGE_PATHS.oidcDiscovery, IDENTITY_BRIDGE_PATHS.jwks, IDENTITY_BRIDGE_PATHS.webfinger, IDENTITY_BRIDGE_PATHS.nostr]) {
       const res = await route.handle(makeReq(p), envWith());
       expect(res.status).toBe(404);
     }
     const post = await route.handle(
-      makeReq(PATH_OAUTH_TOKEN, { method: "POST", body: "grant_type=client_credentials",
+      makeReq(IDENTITY_BRIDGE_PATHS.oauthToken, { method: "POST", body: "grant_type=client_credentials",
         headers: { "content-type": "application/x-www-form-urlencoded" } }),
       envWith(),
     );
@@ -161,15 +157,15 @@ describe("WellKnownIdentityBridgeRoute — disable", () => {
 describe("WellKnownIdentityBridgeRoute — OIDC discovery", () => {
   it("returns valid OIDC discovery JSON with spec-required fields", async () => {
     const route = new WellKnownIdentityBridgeRoute(makeManifest());
-    const res = await route.handle(makeReq(PATH_OIDC_DISCOVERY), envWith());
+    const res = await route.handle(makeReq(IDENTITY_BRIDGE_PATHS.oidcDiscovery), envWith());
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toMatch(/^application\/json/);
     const body = await res.json() as Record<string, unknown>;
     // RFC 8414 / OIDC Discovery 1.0 — issuer + jwks_uri + token_endpoint
     // plus the alg/subject/response/grant arrays we declare support for.
     expect(body.issuer).toBe(BASE_URL);
-    expect(body.jwks_uri).toBe(`${BASE_URL}${PATH_JWKS}`);
-    expect(body.token_endpoint).toBe(`${BASE_URL}${PATH_OAUTH_TOKEN}`);
+    expect(body.jwks_uri).toBe(`${BASE_URL}${IDENTITY_BRIDGE_PATHS.jwks}`);
+    expect(body.token_endpoint).toBe(`${BASE_URL}${IDENTITY_BRIDGE_PATHS.oauthToken}`);
     expect(body.id_token_signing_alg_values_supported).toEqual(["EdDSA"]);
     expect(body.subject_types_supported).toEqual(["public"]);
     expect(body.response_types_supported).toEqual(["id_token"]);
@@ -178,12 +174,12 @@ describe("WellKnownIdentityBridgeRoute — OIDC discovery", () => {
 
   it("jwks_uri resolves to a real route (round-trip)", async () => {
     const route = new WellKnownIdentityBridgeRoute(makeManifest());
-    const disc = await route.handle(makeReq(PATH_OIDC_DISCOVERY), envWith());
+    const disc = await route.handle(makeReq(IDENTITY_BRIDGE_PATHS.oidcDiscovery), envWith());
     const body = await disc.json() as { jwks_uri: string };
     // Use the published URI to re-enter the route.
     const url = new URL(body.jwks_uri);
     const jwks = await route.handle(new Request(body.jwks_uri, { method: "GET" }), envWith());
-    expect(url.pathname).toBe(PATH_JWKS);
+    expect(url.pathname).toBe(IDENTITY_BRIDGE_PATHS.jwks);
     expect(jwks.status).toBe(200);
   });
 });
@@ -193,7 +189,7 @@ describe("WellKnownIdentityBridgeRoute — OIDC discovery", () => {
 describe("WellKnownIdentityBridgeRoute — JWKS", () => {
   it("publishes the master pubkey in standard JWK format (OKP/Ed25519)", async () => {
     const route = new WellKnownIdentityBridgeRoute(makeManifest());
-    const res = await route.handle(makeReq(PATH_JWKS), envWith());
+    const res = await route.handle(makeReq(IDENTITY_BRIDGE_PATHS.jwks), envWith());
     expect(res.status).toBe(200);
     const body = await res.json() as { keys: Array<Record<string, string>> };
     expect(Array.isArray(body.keys)).toBe(true);
@@ -225,7 +221,7 @@ describe("WellKnownIdentityBridgeRoute — JWKS", () => {
 
     const route = new WellKnownIdentityBridgeRoute(makeManifest());
     const res = await route.handle(
-      makeReq(PATH_JWKS),
+      makeReq(IDENTITY_BRIDGE_PATHS.jwks),
       envWith({ INTERLACE_MASTER_PUBKEY: pubB64Std }),
     );
     const body = await res.json() as { keys: Array<{ x: string; kty: string; crv: string }> };
@@ -250,7 +246,7 @@ describe("WellKnownIdentityBridgeRoute — JWKS", () => {
     const route = new WellKnownIdentityBridgeRoute(makeManifest());
     // Empty string for the binding — readEnvString returns undefined.
     const res = await route.handle(
-      makeReq(PATH_JWKS),
+      makeReq(IDENTITY_BRIDGE_PATHS.jwks),
       envWith({ INTERLACE_MASTER_PUBKEY: "" }),
     );
     expect(res.status).toBe(503);
@@ -258,7 +254,7 @@ describe("WellKnownIdentityBridgeRoute — JWKS", () => {
 
   it("503s when the pubkey binding is null, which workerd binds when the gateway's host declares it and its process lacks the variable (ADR-0090 §5)", async () => {
     const route = new WellKnownIdentityBridgeRoute(makeManifest());
-    const res = await route.handle(makeReq(PATH_JWKS), envWith({ INTERLACE_MASTER_PUBKEY: null }));
+    const res = await route.handle(makeReq(IDENTITY_BRIDGE_PATHS.jwks), envWith({ INTERLACE_MASTER_PUBKEY: null }));
     expect(res.status).toBe(503);
   });
 });
@@ -270,7 +266,7 @@ describe("WellKnownIdentityBridgeRoute — WebFinger", () => {
     const route = new WellKnownIdentityBridgeRoute(makeManifest());
     const resource = `acct:cluster@${HOST}`;
     const res = await route.handle(
-      makeReq(`${PATH_WEBFINGER}?resource=${encodeURIComponent(resource)}`),
+      makeReq(`${IDENTITY_BRIDGE_PATHS.webfinger}?resource=${encodeURIComponent(resource)}`),
       envWith(),
     );
     expect(res.status).toBe(200);
@@ -292,7 +288,7 @@ describe("WellKnownIdentityBridgeRoute — WebFinger", () => {
     const route = new WellKnownIdentityBridgeRoute(makeManifest());
     const resource = `acct:cluster@${HOST}`;
     const res = await route.handle(
-      makeReq(`${PATH_WEBFINGER}?resource=${encodeURIComponent(resource)}`),
+      makeReq(`${IDENTITY_BRIDGE_PATHS.webfinger}?resource=${encodeURIComponent(resource)}`),
       envWith(),
     );
     // RFC 7033 §5 — server SHOULD make cross-origin access available.
@@ -301,14 +297,14 @@ describe("WellKnownIdentityBridgeRoute — WebFinger", () => {
 
   it("returns 400 when resource is missing (RFC 7033 §4.2)", async () => {
     const route = new WellKnownIdentityBridgeRoute(makeManifest());
-    const res = await route.handle(makeReq(PATH_WEBFINGER), envWith());
+    const res = await route.handle(makeReq(IDENTITY_BRIDGE_PATHS.webfinger), envWith());
     expect(res.status).toBe(400);
   });
 
   it("returns 404 for an unknown account", async () => {
     const route = new WellKnownIdentityBridgeRoute(makeManifest());
     const res = await route.handle(
-      makeReq(`${PATH_WEBFINGER}?resource=acct:someone-else@${HOST}`),
+      makeReq(`${IDENTITY_BRIDGE_PATHS.webfinger}?resource=acct:someone-else@${HOST}`),
       envWith(),
     );
     expect(res.status).toBe(404);
@@ -321,7 +317,7 @@ describe("WellKnownIdentityBridgeRoute — Nostr NIP-05", () => {
   it("publishes the cluster's pubkey as 64-char lowercase hex", async () => {
     const route = new WellKnownIdentityBridgeRoute(makeManifest());
     const res = await route.handle(
-      makeReq(`${PATH_NOSTR_NIP05}?name=cluster`),
+      makeReq(`${IDENTITY_BRIDGE_PATHS.nostr}?name=cluster`),
       envWith(),
     );
     expect(res.status).toBe(200);
@@ -336,7 +332,7 @@ describe("WellKnownIdentityBridgeRoute — Nostr NIP-05", () => {
   it("emits wildcard CORS so JS clients can fetch it (NIP-05 requirement)", async () => {
     const route = new WellKnownIdentityBridgeRoute(makeManifest());
     const res = await route.handle(
-      makeReq(`${PATH_NOSTR_NIP05}?name=cluster`),
+      makeReq(`${IDENTITY_BRIDGE_PATHS.nostr}?name=cluster`),
       envWith(),
     );
     expect(res.headers.get("access-control-allow-origin")).toBe("*");
@@ -345,7 +341,7 @@ describe("WellKnownIdentityBridgeRoute — Nostr NIP-05", () => {
   it("returns empty names mapping for unknown name query (NIP-05 default)", async () => {
     const route = new WellKnownIdentityBridgeRoute(makeManifest());
     const res = await route.handle(
-      makeReq(`${PATH_NOSTR_NIP05}?name=other`),
+      makeReq(`${IDENTITY_BRIDGE_PATHS.nostr}?name=other`),
       envWith(),
     );
     const body = await res.json() as { names: Record<string, string> };
@@ -356,7 +352,7 @@ describe("WellKnownIdentityBridgeRoute — Nostr NIP-05", () => {
     // NIP-05 servers MAY return the full mapping when no name is given;
     // we choose to surface only the canonical `cluster` entry.
     const route = new WellKnownIdentityBridgeRoute(makeManifest());
-    const res = await route.handle(makeReq(PATH_NOSTR_NIP05), envWith());
+    const res = await route.handle(makeReq(IDENTITY_BRIDGE_PATHS.nostr), envWith());
     const body = await res.json() as { names: Record<string, string> };
     expect(Object.keys(body.names)).toEqual(["cluster"]);
   });
@@ -397,7 +393,7 @@ function refusingGate(code: LeaseErrorCode, asks: GateAsk[] = []): TokenGate {
 }
 
 function tokenRequest(body: string): Request {
-  return makeReq(PATH_OAUTH_TOKEN, {
+  return makeReq(IDENTITY_BRIDGE_PATHS.oauthToken, {
     method:  "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body,
@@ -475,7 +471,7 @@ describe("WellKnownIdentityBridgeRoute — /oauth/token", () => {
     const [hB64, pB64, sB64] = parts as [string, string, string];
 
     const jwksRes = await route.handle(
-      makeReq(PATH_JWKS),
+      makeReq(IDENTITY_BRIDGE_PATHS.jwks),
       envWith({ INTERLACE_MASTER_PUBKEY: pubB64Std }),
     );
     const { keys } = await jwksRes.json() as { keys: Array<JsonWebKey> };
@@ -572,7 +568,7 @@ describe("WellKnownIdentityBridgeRoute — /oauth/token", () => {
   it("rejects non-form content-types with invalid_request", async () => {
     const route = new WellKnownIdentityBridgeRoute(makeManifest());
     const res = await route.handle(
-      makeReq(PATH_OAUTH_TOKEN, {
+      makeReq(IDENTITY_BRIDGE_PATHS.oauthToken, {
         method:  "POST",
         headers: { "content-type": "application/json" },
         body:    '{"grant_type":"client_credentials"}',
@@ -587,7 +583,7 @@ describe("WellKnownIdentityBridgeRoute — /oauth/token", () => {
   it("rejects unsupported grant types per RFC 6749 §5.2", async () => {
     const route = new WellKnownIdentityBridgeRoute(makeManifest());
     const res = await route.handle(
-      makeReq(PATH_OAUTH_TOKEN, {
+      makeReq(IDENTITY_BRIDGE_PATHS.oauthToken, {
         method:  "POST",
         headers: { "content-type": "application/x-www-form-urlencoded" },
         body:    "grant_type=password&username=x&password=y",
@@ -675,7 +671,7 @@ describe("WellKnownIdentityBridgeRoute — /oauth/token", () => {
     const sent = new Uint8Array([...new TextEncoder().encode(form), 0xFF]);
     const asks: GateAsk[] = [];
     const res = await new WellKnownIdentityBridgeRoute(makeManifest(), passingGate(asks)).handle(
-      makeReq(PATH_OAUTH_TOKEN, {
+      makeReq(IDENTITY_BRIDGE_PATHS.oauthToken, {
         method:  "POST",
         headers: { "content-type": "application/x-www-form-urlencoded" },
         body:    sent,
@@ -695,7 +691,7 @@ describe("WellKnownIdentityBridgeRoute — /oauth/token", () => {
     const form = "grant_type=client_credentials&scope=tool%3Abead_create%3A%2A";
     const asks: GateAsk[] = [];
     const res = await new WellKnownIdentityBridgeRoute(makeManifest(), passingGate(asks)).handle(
-      makeReq(PATH_OAUTH_TOKEN, {
+      makeReq(IDENTITY_BRIDGE_PATHS.oauthToken, {
         method:  "POST",
         headers: { "content-type": "application/x-www-form-urlencoded" },
         body:    new Uint8Array([0xEF, 0xBB, 0xBF, ...new TextEncoder().encode(form)]),
@@ -799,7 +795,7 @@ describe("WellKnownIdentityBridgeRoute — a token answer carries its receipt (R
 
   /** A token request the admin certificate's lease signs, and the canonical bytes it signs (interlace-spec 0.1.0 §3.2). */
   async function signedTokenRequest(form: string): Promise<{ request: Request; canonical: Uint8Array; nonce: Uint8Array }> {
-    const url = `${BASE_URL}${PATH_OAUTH_TOKEN}`;
+    const url = `${BASE_URL}${IDENTITY_BRIDGE_PATHS.oauthToken}`;
     const body = new TextEncoder().encode(form);
     const tsMs = Date.now();
     const nonce = crypto.getRandomValues(new Uint8Array(16));
@@ -909,7 +905,7 @@ describe("JWKS publishes the key that SIGNS, not a copy of it", () => {
 
   it("serves the signer's key even when pubkeyBinding names a different one", async () => {
     const res = await new WellKnownIdentityBridgeRoute(makeManifest()).handle(
-      makeReq(PATH_JWKS),
+      makeReq(IDENTITY_BRIDGE_PATHS.jwks),
       // The env still names the MASTER, exactly as a tree mid-migration would.
       envWith({ INTERLACE_MASTER_PUBKEY: MASTER }, signerServing(DELEGATED)),
     );
@@ -927,7 +923,7 @@ describe("JWKS publishes the key that SIGNS, not a copy of it", () => {
       async issuerPublicKey() { return { ok: false as const, code: "ISSUER_NOT_DELEGATED", message: "no" }; },
     };
     const res = await new WellKnownIdentityBridgeRoute(makeManifest()).handle(
-      makeReq(PATH_JWKS), envWith({ INTERLACE_MASTER_PUBKEY: MASTER }, refusing));
+      makeReq(IDENTITY_BRIDGE_PATHS.jwks), envWith({ INTERLACE_MASTER_PUBKEY: MASTER }, refusing));
     expect(res.status).toBe(503);
     expect(await res.text()).not.toContain(MASTER);
   });
@@ -938,14 +934,14 @@ describe("JWKS publishes the key that SIGNS, not a copy of it", () => {
       async issuerPublicKey(): Promise<never> { throw new Error("down"); },
     };
     const res = await new WellKnownIdentityBridgeRoute(makeManifest()).handle(
-      makeReq(PATH_JWKS), envWith({ INTERLACE_MASTER_PUBKEY: MASTER }, broken));
+      makeReq(IDENTITY_BRIDGE_PATHS.jwks), envWith({ INTERLACE_MASTER_PUBKEY: MASTER }, broken));
     expect(res.status).toBe(503);
   });
 
   it("falls back to pubkeyBinding only when NO signer is bound", async () => {
     // The pre-delegation deployment shape, still supported.
     const res = await new WellKnownIdentityBridgeRoute(makeManifest()).handle(
-      makeReq(PATH_JWKS), envWith({ INTERLACE_MASTER_PUBKEY: MASTER }));
+      makeReq(IDENTITY_BRIDGE_PATHS.jwks), envWith({ INTERLACE_MASTER_PUBKEY: MASTER }));
     expect(res.status).toBe(200);
     const { keys } = await res.json() as { keys: { x: string }[] };
     expect(keys[0]!.x).toBe(b64UrlEncode(new Uint8Array(32).fill(0x11)));
