@@ -26,7 +26,7 @@ import { test } from "node:test";
 import { strict as assert } from "node:assert";
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { devNull, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -100,10 +100,13 @@ image = "${name}:test"
 `).join("")}`;
 }
 
+/** The one value in a checkout's .env.local, which is wrangler's to read. */
+const IN_ENV_LOCAL = "value-in-env-local";
+
 /**
- * A checkout that holds what the launcher reads, and a stand-in for every
- * binary: it prints its arguments, then each of `names` as its process holds
- * it. Removed when the test ends.
+ * A checkout that holds what the launcher reads, an .env.local, and a
+ * stand-in for every binary: it prints its arguments, then each of `names` as
+ * its process holds it. Removed when the test ends.
  */
 async function checkout(t, toml, names = []) {
   const dir = mkdtempSync(join(tmpdir(), "cluster-dev-"));
@@ -113,6 +116,7 @@ async function checkout(t, toml, names = []) {
   mkdirSync(join(dir, "no-binaries"));
   writeFileSync(join(dir, "src/generated/cluster.ts"), renderClusterTs(await parseTomlToCluster(toml)));
   cpSync(join(ROOT, "src/manifest/cluster-types.ts"), join(dir, "src/manifest/cluster-types.ts"));
+  writeFileSync(join(dir, ".env.local"), `KEY=${IN_ENV_LOCAL}\n`);
   const standIn = join(dir, "stand-in");
   writeFileSync(standIn, `#!/bin/sh\nprintf 'argv %s\\n' "$*"\n${names.map((name) => `printf '${name}=%s\\n' "\${${name}-<unset>}"\n`).join("")}`);
   chmodSync(standIn, 0o755);
@@ -322,10 +326,12 @@ test("the plan names each secret row of the gateway's host with the variable com
   ]);
   assert.ok(plan.includes(`  ✓ tool               ${standIn} --flag`), r.stdout);
   assert.ok(plan.includes("    env: DECLARED=declared OVER=declared"), r.stdout);
+  // The checkout has an .env.local, so nothing is said of one missing.
+  assert.equal(plan.some((line) => line.startsWith("    .env.local")), false, r.stdout);
   // No row is written with no value, and no secret's value is written.
   const said = r.stdout + r.stderr;
   assert.equal(said.includes("undefined"), false, said);
-  for (const value of [SHELL.GATEWAY_KEY, SHELL.PLACED_VARIABLE]) assert.equal(said.includes(value), false, "the plan holds a secret's value");
+  for (const value of [SHELL.GATEWAY_KEY, SHELL.PLACED_VARIABLE, IN_ENV_LOCAL]) assert.equal(said.includes(value), false, "the plan holds a secret's value");
   // Nothing was started, and nothing was made for a run.
   assert.match(r.stdout, /CLUSTER_DEV_DRY_RUN=1, exiting before spawn/);
   assert.deepEqual(printedBy(r.stdout, "front").concat(printedBy(r.stdout, "tool")), []);
@@ -374,6 +380,42 @@ test("a process is given its bundle's declared rows over this shell's environmen
     "OVER=declared",
     "SHELL_ONLY=from the shell",
   ]);
+});
+
+test("in a checkout with no .env.local the gateway's wrangler is named an empty file, and the plan says the checkout has none (ADR-0042)", async (t) => {
+  const { dir, standIn } = await checkout(t, clusterToml());
+  rmSync(join(dir, ".env.local"));
+  // wrangler is a Node program, and Node reads the files its command line
+  // names before the program starts.
+  const script = join(dir, "wrangler.mjs");
+  writeFileSync(script, "console.log(process.argv.slice(2).join(' '));\n");
+  const r = launch(dir, {
+    [binVariable("front")]: program(dir, "wrangler", [`exec "${process.execPath}" "${script}" "$@"`]),
+    [binVariable("tool")]: standIn,
+  });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.ok(r.stdout.split("\n").includes(
+    "    .env.local: this checkout has none, so wrangler dev binds no value from it. `cloister dev bootstrap` writes one",
+  ), r.stdout);
+  assert.deepEqual(printedBy(r.stdout, "front"), [
+    `dev --config ${join(dir, "wrangler.toml")} --local --port 8787 --inspector-port 9229 --env-file ${devNull}`,
+  ]);
+});
+
+test("the run stops where the checkout's .env.local has a vault beside it, and says which file to remove (ADR-0042)", async (t) => {
+  const { dir, standIn } = await checkout(t, clusterToml());
+  const file = join(dir, ".env.local");
+  writeFileSync(`${file}.vault`, "");
+  const r = launch(dir, { [binVariable("front")]: standIn, [binVariable("tool")]: standIn });
+  assert.equal(r.status, 1, r.stdout);
+  assert.equal(
+    r.stderr,
+    `cluster-dev: ${file}.vault is read in place of ${file} where DOTENV_KEY is set, and a file wrangler is named can set it: ` +
+    `remove ${file}.vault, so ${file} is bound as written\n`,
+  );
+  // Nothing was planned or started.
+  assert.equal(r.stdout, "");
+  assert.equal(existsSync(join(dir, "run")), false);
 });
 
 test("the run stops at a secret row compose refuses, with the refusal `cloister cluster generate` gives (ADR-0074 §4)", async (t) => {

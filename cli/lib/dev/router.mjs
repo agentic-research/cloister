@@ -53,7 +53,7 @@ export function startLocalRouter({
   if (wrangler === null) {
     throw new LocalDevError(`wrangler is not installed in ${checkout}.\nRun: cloister install`);
   }
-  return spawn(process.execPath, [wrangler.bin, "dev", "--config", checkoutWranglerConfig(checkout), ...envFileArgs([localEnv, ...envFiles])], {
+  return spawn(process.execPath, [wrangler.bin, "dev", "--config", checkoutWranglerConfig(checkout), ...envFileArgs([localEnv, ...envFiles], { existsSync })], {
     cwd: checkout,
     stdio: "inherit",
     detached: true,

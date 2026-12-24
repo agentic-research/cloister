@@ -24,7 +24,7 @@ import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 
 import { checkoutWranglerConfig } from "../cli/lib/dev/wrangler-config.mjs";
-import { ENV_FILE_SETTINGS, envFileArgs } from "../cli/lib/dev/wrangler-env-files.mjs";
+import { ENV_FILE_SETTINGS, envFileArgs, localEnvFile } from "../cli/lib/dev/wrangler-env-files.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -80,10 +80,11 @@ async function killChild(child) {
 /**
  * What the bench runs with pnpm: wrangler dev, named the checkout's
  * wrangler.toml and bound to its .env.local as `task dev` names them
- * (cli/lib/dev/router.mjs), on PORT.
+ * (cli/lib/dev/router.mjs), on PORT. What it measures needs no .env.local, so
+ * where the checkout holds none wrangler is named an empty file.
  */
-export function benchWranglerArgs() {
-  return ["exec", "wrangler", "dev", "--config", checkoutWranglerConfig(ROOT), "--port", String(PORT), ...envFileArgs([resolve(ROOT, ".env.local")])];
+export function benchWranglerArgs(checkout = ROOT) {
+  return ["exec", "wrangler", "dev", "--config", checkoutWranglerConfig(checkout), "--port", String(PORT), ...envFileArgs([localEnvFile(checkout)])];
 }
 
 async function oneRun() {

@@ -6,21 +6,24 @@
 // binds a Worker's variables as `wrangler dev` does (`getVarsForDev`), from
 // its config, the files it is named and the environment of its process, in a
 // process of the test's own, which starts a workerd and stops it
-// (cli/test/fixtures/wrangler-bound-text.mjs). Fixture values only.
+// (cli/test/fixtures/wrangler-bound-text.mjs). wrangler's own command line is
+// run too, since Node reads the files named there before wrangler starts.
+// Fixture values only.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createCipheriv, randomBytes } from "node:crypto";
 import { fstatSync, mkdirSync, mkdtempSync, readFileSync, readSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { devNull, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { parse } from "smol-toml";
 
+import { wranglerBin } from "../../lib/dev/wrangler-bin.mjs";
 import {
-  ENV_FILE_SETTINGS, EnvFileError, envFileArgs, envFileText, wranglerReads,
+  ENV_FILE_SETTINGS, EnvFileError, envFileArgs, envFileText, localEnvFile, wranglerReads,
 } from "../../lib/dev/wrangler-env-files.mjs";
 import { AWKWARD } from "../fixtures/awkward-strings.mjs";
 
@@ -287,7 +290,7 @@ test("wrangler binds the files it is named, a later one over an earlier one and 
   writeFileSync(join(m.checkout, ".env.local"), "FROM_DOT_ENV_LOCAL='dot env local'\nOVER='dot env local'\n");
   writeFileSync(join(m.run, "first.env"), envFileText({ OVER: "first", ONLY_FIRST: "first", OVER_CONFIG: "first" }));
   writeFileSync(join(m.run, "second.env"), envFileText({ OVER: "second" }));
-  const files = [join(m.run, "first.env"), join(m.run, "second.env"), join(m.run, "missing.env")];
+  const files = [join(m.run, "first.env"), join(m.run, "second.env")];
   // The shell's own settings are the opposite of the ones a launch gives, and
   // a launch gives its own over them, as each launcher does.
   const got = bound(m, files, {
@@ -329,22 +332,62 @@ test("a value the reader cannot carry is refused, naming the variable and never 
   assert.throws(() => envFileText({ NUMBER: 1 }), (error) => error instanceof EnvFileError && error.message === "NUMBER is not given text, and the file holds only text");
 });
 
-test("wrangler dev is named each file by its absolute path, and is never named none", () => {
-  const none = { existsSync: () => false };
-  assert.deepEqual(envFileArgs(["/a/.env.local", "/b/gateway.env"], none), ["--env-file", "/a/.env.local", "--env-file", "/b/gateway.env"]);
+/** A disk that holds these paths and no other. */
+const holding = (...paths) => ({ existsSync: (path) => paths.includes(path) });
+
+/** The check that a call is refused with an EnvFileError whose message starts so. */
+const refusal = (start) => (error) => error instanceof EnvFileError && error.message.startsWith(start);
+
+test("wrangler dev is named each file by its absolute path, each one that exists, and is never named none", () => {
+  const both = holding("/a/.env.local", "/b/gateway.env");
+  assert.deepEqual(envFileArgs(["/a/.env.local", "/b/gateway.env"], both), ["--env-file", "/a/.env.local", "--env-file", "/b/gateway.env"]);
   // Named none, it binds .dev.vars, or .env and .env.local, in their place.
-  assert.throws(() => envFileArgs([], none), EnvFileError);
+  assert.throws(() => envFileArgs([], both), refusal("wrangler dev is named no file to bind"));
   // A relative path is read against two directories.
-  assert.throws(() => envFileArgs(["gateway.env"], none), EnvFileError);
+  assert.throws(() => envFileArgs(["gateway.env"], holding("gateway.env")), refusal("gateway.env is not absolute"));
+  // The Node that runs wrangler ends at one that does not exist.
+  assert.throws(() => envFileArgs(["/a/.env.local", "/b/gateway.env"], holding("/a/.env.local")), refusal("/b/gateway.env does not exist"));
 });
 
 test("wrangler dev is named no file dotenv reads a vault in place of", () => {
   // The vault dotenv reads in a file's place: the file with `.vault` added,
   // or the file itself when its name ends so.
-  const asked = [];
-  const beside = { existsSync: (path) => { asked.push(path); return path === "/b/gateway.env.vault"; } };
+  const beside = holding("/a/.env.local", "/b/gateway.env", "/b/gateway.env.vault");
   assert.deepEqual(envFileArgs(["/a/.env.local"], beside), ["--env-file", "/a/.env.local"]);
-  assert.deepEqual(asked, ["/a/.env.local.vault"]);
-  assert.throws(() => envFileArgs(["/a/.env.local", "/b/gateway.env"], beside), (error) => error instanceof EnvFileError && error.message.includes("/b/gateway.env.vault"));
-  assert.throws(() => envFileArgs(["/a/secrets.vault"], { existsSync: () => false }), (error) => error instanceof EnvFileError && error.message.includes("/a/secrets.vault"));
+  assert.throws(() => envFileArgs(["/a/.env.local", "/b/gateway.env"], beside), refusal("/b/gateway.env.vault is read in place of /b/gateway.env"));
+  assert.throws(() => envFileArgs(["/a/secrets.vault"], holding("/a/secrets.vault")), refusal("/a/secrets.vault is named as dotenv names an encrypted vault"));
+});
+
+test("a launch that needs no .env.local is given the checkout's, or an empty file where the checkout holds none, and is refused one with a vault beside it either way", () => {
+  assert.equal(localEnvFile("/a", holding("/a/.env.local")), "/a/.env.local");
+  assert.equal(localEnvFile("/a", holding("/a/.env", "/a/.dev.vars")), devNull);
+  for (const held of [["/a/.env.local.vault"], ["/a/.env.local", "/a/.env.local.vault"]]) {
+    assert.throws(() => localEnvFile("/a", holding(...held)), refusal("/a/.env.local.vault is read in place of /a/.env.local"));
+  }
+});
+
+test("wrangler starts in a checkout with no .env.local, and binds none of the files it binds when it is named none", (t) => {
+  const m = machine(t);
+  writeFileSync(join(m.checkout, ".dev.vars"), "FROM_DEV_VARS='dev vars'\n");
+  writeFileSync(join(m.checkout, ".env"), "FROM_DOT_ENV='dot env'\n");
+  const wrangler = wranglerBin(REPO);
+  assert.ok(wrangler, "the checkout has a wrangler installed");
+  // The command line a launch starts, which Node reads before wrangler does.
+  // `--version` ends it once wrangler has started.
+  const starts = () => {
+    const r = spawnSync(process.execPath, [wrangler.bin, ...envFileArgs([localEnvFile(m.checkout)]), "--version"], {
+      cwd: m.checkout,
+      env: { HOME: join(m.dir, "home"), TMPDIR: join(m.dir, "tmp"), WRANGLER_WRITE_LOGS: "false", ...ENV_FILE_SETTINGS },
+      encoding: "utf8",
+      timeout: 120_000,
+    });
+    return { status: r.status, stdout: r.stdout.trim(), stderr: r.stderr };
+  };
+  const started = { status: 0, stdout: wrangler.version, stderr: "" };
+  assert.deepEqual(starts(), started);
+  assert.deepEqual(bound(m, [localEnvFile(m.checkout)], ENV_FILE_SETTINGS), FROM_CONFIG);
+  // Once the checkout holds one, it is the file wrangler binds.
+  writeFileSync(join(m.checkout, ".env.local"), envFileText({ FROM_DOT_ENV_LOCAL: "dot env local" }));
+  assert.deepEqual(starts(), started);
+  assert.deepEqual(bound(m, [localEnvFile(m.checkout)], ENV_FILE_SETTINGS), { ...FROM_CONFIG, FROM_DOT_ENV_LOCAL: "dot env local" });
 });

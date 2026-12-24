@@ -259,6 +259,15 @@ the gateway could not parse what it read. `--setup-only` kept the file.
   `DOTENV_KEY` before it reads the next, so a launch refuses a file with a
   vault beside it. wrangler also loads each into its own environment, which
   it starts workerd with.
+- **Each file a launch names exists** (amended 2026-12-24). Node reads the
+  files too, before wrangler starts: it looks for `--env-file` among a
+  program's arguments as well as its own, takes `NODE_OPTIONS` from each file,
+  and ends with status 9 at one that does not exist. So a launch refuses to
+  name a missing file. `task dev` and `cloister run` need the checkout's
+  `.env.local`, and say what writes one. `task cluster:dev` and the cold-start
+  bench need none. Where the checkout holds none they name an empty file,
+  `/dev/null`, since wrangler named no file binds the ones above, and
+  `task cluster:dev` says so in its plan.
 - **The run's file is its own.** It is `gateway.env`, readable by the
   operator alone and created only where none exists, in a directory of the
   run's own, `harness-runs/<uuid>`, beneath cloister's state directory
@@ -289,7 +298,9 @@ to wrangler's own reader, through `getPlatformProxy`, which binds a Worker's
 variables as `wrangler dev` does, in a workerd it starts and stops: every string of
 `cli/test/fixtures/awkward-strings.mjs` and of dotenv's syntax the writer
 accepts is bound as written, and the refused ones are the ones it cannot
-carry. `cli/test/harness/run-variables.test.mjs` holds the names, the
+carry. It also starts wrangler by the command line a launch writes, which Node
+reads first, in a checkout with an `.env.local` and in one without.
+`cli/test/harness/run-variables.test.mjs` holds the names, the
 values, the file's modes and place, and the refusals.
 
 ### What dev bootstrap writes (amended 2026-12-22)
