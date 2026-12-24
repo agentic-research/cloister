@@ -72,6 +72,10 @@ A trailing LF after the last line is included.
 }
 ```
 
+- `attempts` counts the tries of the write, all failed: the one that
+  failed as the actor made the record, and each retry since. A record no
+  retry has run for has `attempts` 1 and a null `last_attempt_at`, the
+  time of the last retry (README erratum 7).
 - `exhausted: true` means the retry budget has been spent and the
   actor will not attempt the write again. The state-write is in GAP
   status (no attestation, no further retries).

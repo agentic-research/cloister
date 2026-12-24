@@ -135,9 +135,10 @@ interface PendingRecord {
   type:               "pending";
   content_hash:       string;
   scope:              string;
+  /** The tries of the write, all failed: the first, and each retry since (interlace-spec 0.1.0, erratum 7). */
   attempts:           number;
   next_retry_at:      number;
-  exhausted:          boolean;  // true once attempts == MAX_RETRY_ATTEMPTS
+  exhausted:          boolean;  // true once the last retry has failed
   created_at:         number;
   last_attempt_at:    number | null;
   /** The request the row its retry writes will name, or null. */
@@ -354,7 +355,8 @@ export class DisclosureRoute implements EdgeRoute {
         type:               "pending",
         content_hash:       p.content_hash,
         scope:              p.scope,
-        attempts:           p.attempts,
+        // The row counts its retries, and the write failed once before them.
+        attempts:           p.attempts + 1,
         next_retry_at:      p.next_retry_at,
         exhausted:          p.next_retry_at === Number.MAX_SAFE_INTEGER,
         created_at:         p.created_at,

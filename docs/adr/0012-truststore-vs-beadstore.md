@@ -313,7 +313,7 @@ what lands it.
 - The row a retry writes is dated when it lands, and follows the rows that
   landed while it waited: the chain orders rows as the store wrote them, not
   as their requests arrived.
-- Nothing redrives a row whose five attempts failed (threat model §11 row
+- Nothing redrives a row whose five retries failed (threat model §11 row
   H.6, open).
 
 Tests: `test/storage/trust-store-alarm.test.ts`,
