@@ -42,8 +42,8 @@ MCP backends advertised on `/mcp`:
   this recipe to the public internet without first wiring identity.**
 - No `rosary` orchestrator — `rsry_*` tools are NOT advertised.
 - No `lsp_*` / `reparse` / `enrich` / `status` from leyline LLO.
-- No `/.well-known/identity-bridge`, no `/v2/*` OCI registry, no
-  selective-disclosure endpoint, no MCP Registry surface.
+- No identity bridge (OIDC, WebFinger, NIP-05), no `/v2/*` OCI registry,
+  no selective-disclosure endpoint, no MCP Registry surface.
 - No companion / leyline-net wires.
 
 ## When to pick it

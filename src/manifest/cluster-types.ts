@@ -795,10 +795,11 @@ export function validateCluster(c: Cluster): void {
 
 /**
  * One route in the cluster's gateway. The `kind` discriminator picks the
- * route variant; the runtime dispatches by `path` + first-match-wins.
+ * route variant; the router gives a request to the first route whose claims
+ * answer it (`src/manifest/route-claims.ts`).
  */
 export interface Route {
-  /** Path prefix (or sentinel marker for routes that match internally). */
+  /** Where the route is mounted: it answers only requests at this path or beneath it. */
   path: string;
   /** Discriminated union: exactly one variant key present. */
   kind: RouteKind;

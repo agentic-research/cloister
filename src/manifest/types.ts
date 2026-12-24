@@ -138,6 +138,11 @@ export interface InterlacePolicy {
 // ── Routes ────────────────────────────────────────────────────────────────
 
 export interface Route {
+  /**
+   * Where the route is mounted: it answers only requests at this path or
+   * beneath it, segment by segment (ADR-0002, amended 2026-12-24). What it
+   * answers there is its kind's claims (`./route-claims.ts`).
+   */
   path: string;
   kind: RouteKind;
 }
@@ -173,16 +178,14 @@ export type RouteKind =
    *   - `/.well-known/nostr.json`            (NIP-05)
    *   - `/oauth/token`                       (client_credentials grant)
    *
-   * The route's `path` field is a sentinel marker — the handler matches
-   * on the actual paths above via its own `match()`. See
+   * Mounted at `/`, which holds each of the paths above. See
    * `src/routes/well-known-identity.ts`.
    */
   | { wellKnownIdentityBridge: null }
   /**
    * OCI Distribution Spec (v1.1) registry, Phase 1 read-only pull path
    * (cloister-cabd57). Handler serves all `v2/*` endpoints under one
-   * route declaration; the route's `path` is a sentinel marker. The
-   * inner URLPatterns match:
+   * route declaration, mounted at `/v2`. It answers:
    *
    *   - `GET  /v2/`                              (version handshake)
    *   - `GET  /v2/_catalog`                      (repo listing)
@@ -205,18 +208,18 @@ export type RouteKind =
    *   - `GET /.well-known/mcp-registry/v0.1/servers`         (list)
    *   - `GET /.well-known/mcp-registry/v0.1/servers/{name}`  (detail)
    *
-   * The route's `path` is a sentinel marker — actual matching happens
-   * inside the handler. The server catalog is synthesized from the
-   * manifest's mcp routes (one server.json per externally-shaped
-   * backend; mcpProxy + leylineNet today). Read-only in this phase.
+   * Mounted at `/.well-known/mcp-registry`. The server catalog is
+   * synthesized from the manifest's mcp routes (one server.json per
+   * externally-shaped backend; mcpProxy + leylineNet today). Read-only in
+   * this phase.
    *
    * See `src/routes/well-known-mcp-registry.ts`.
    */
   | { wellKnownMcpRegistry:    null }
   /**
    * Interlace 0.2.0 archival CA bundle endpoint (RECEIPTS.md §2.3, §2.7).
-   * Sentinel `path` marker — handler matches `GET /interlace/ca-bundle`
-   * and `GET /interlace/ca-bundle/<epoch>` internally via URLPattern.
+   * Mounted at `/interlace/ca-bundle`; it answers `GET /interlace/ca-bundle`
+   * and `GET /interlace/ca-bundle/<epoch>`.
    * Backed by TrustStore.actor_ca_bundle table. Per cloister-ae713f.
    *
    * See `src/routes/ca-bundle.ts`.
@@ -224,8 +227,8 @@ export type RouteKind =
   | { caBundle:                null }
   /**
    * `cloister/credential-isolation/v1` route (ADR-0024, cloister-8f57f0).
-   * Sentinel `path` marker — handler matches `/vault/proxy/<service>/<rest>`
-   * internally via URLPattern. The five injection strategies + identity
+   * Mounted at `/vault/proxy`; it answers `/vault/proxy/<service>/<rest>`.
+   * The five injection strategies + identity
    * gates + streaming pass-through + audit receipts + per-(peerFp, service)
    * rate limit + no-plaintext-leak invariants are all wired through
    * `src/routes/vault-proxy.ts` (29 baseline tests green per PRs #29-#32).
@@ -272,7 +275,8 @@ export interface VaultProxySpec {
  *
  * The router does O(1) SNI hash-table lookup + first-match path-prefix
  * scan; mixed mode is permitted (different tenants may use different
- * modes within the same table).
+ * modes within the same table). Each row answers beneath the route's path
+ * (`tenantRowClaims`, `./route-claims.ts`).
  */
 export interface TenantDispatchSpec {
   readonly tenants: readonly TenantDispatchRow[];

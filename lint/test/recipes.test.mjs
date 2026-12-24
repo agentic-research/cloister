@@ -198,7 +198,12 @@ test("Phase 2: a gateway/gateway.json the gateway refuses fails the lint, with t
   try {
     const r = runLint(fx.dir, { skipDeclaration: false });
     assert.equal(r.status, 1);
-    assert.match(r.stdout, /the gateway refuses gateway\/gateway\.json: manifest: duplicate route path "\/health"/);
+    assert.ok(
+      r.stdout.includes(
+        'the gateway refuses gateway/gateway.json: manifest: route 2 (health at "/health") can answer no GET request to /health: route 1 (health at "/health") answers each one first',
+      ),
+      r.stdout,
+    );
   } finally { fx.cleanup(); }
 });
 

@@ -18,7 +18,7 @@
  *      httpProxy into a generic HttpProxyRoute (created here, kept tiny).
  */
 
-import type { EdgeRoute } from "../router.ts";
+import { claimMatcher, type EdgeRoute } from "../router.ts";
 import type { Env } from "../types.ts";
 import { bindingText, type BindingName } from "../core-env.ts";
 import type { ToolBackend } from "../backends.ts";
@@ -41,6 +41,7 @@ import { TenantDispatchRoute } from "../routes/tenant-dispatch.ts";
 import { consoleMetricEmitter, consoleReceiptEmitter } from "../routes/vault-proxy.ts";
 import { buildServiceRegistry } from "./vault-proxy-services.ts";
 import { checkGateway } from "./check.ts";
+import { beneath } from "./route-claims.ts";
 import { DurableObjectToolBackend } from "./backends/durable-object.ts";
 import { McpProxyToolBackend } from "./backends/mcp-proxy.ts";
 import { ServiceBindingToolBackend } from "./backends/service-binding.ts";
@@ -51,9 +52,10 @@ import { LeylineNetToolBackend } from "./backends/leyline-net.ts";
 
 /**
  * Compile a manifest into the EdgeRoute table. Throws a TypeError on any
- * problem `checkGateway` finds. The `path` field on each route is preserved
- * as the route's match target; HealthRoute and NotmeIdentityRoute know their
- * own paths, and `checkGateway` holds each route's path to its kind.
+ * problem `checkGateway` finds. Each route matches by its claims, at or
+ * beneath the path it declares (./route-claims.ts): an httpProxy route takes
+ * all of its path, a route of a fixed kind serves where its kind is mounted,
+ * and `checkGateway` holds the declared path to that mount.
  */
 export function instantiate(manifest: Gateway): EdgeRoute[] {
   checkGateway(manifest);
@@ -88,7 +90,7 @@ function toEdgeRoute(route: Route, manifest: Gateway): EdgeRoute {
     // Receives the full manifest — synthesizes capabilities from mcp
     // routes, identity from `manifest.actor`, policy from `manifest.policy`.
     // See ADR-0007.
-    return new WellKnownInterlaceRoute(route.path, manifest);
+    return new WellKnownInterlaceRoute(manifest);
   }
   if ("disclosure" in k) {
     // GET /interlace/peers/:fp — selective disclosure of peer_attestations
@@ -104,8 +106,7 @@ function toEdgeRoute(route: Route, manifest: Gateway): EdgeRoute {
     // `/.well-known/nostr.json`, `/oauth/token`) because they all project
     // the same identity surface — `manifest.actor` + the master pubkey
     // bound at `env[actor.pubkeyBinding]`. First non-MCP tenant on the
-    // router. The route's `path` field is a sentinel marker; the actual
-    // path matching happens inside the handler.
+    // router. Mounted at "/", which holds each of those paths.
     return new WellKnownIdentityBridgeRoute(manifest);
   }
   if ("ociRegistry" in k) {
@@ -113,10 +114,8 @@ function toEdgeRoute(route: Route, manifest: Gateway): EdgeRoute {
     // One EdgeRoute handles every `/v2/*` endpoint because they all
     // project the same content-addressed substrate: blobs from
     // BlobStore + tag→manifest mapping from TrustStore.registry_tags.
-    // The route's `path` field is a sentinel marker; the actual path
-    // matching happens inside the handler's URLPatterns. Sibling tenant
-    // to the identity bridge — both are non-MCP tenants on the same
-    // ADR-0002 seam.
+    // Mounted at "/v2". Sibling tenant to the identity bridge — both are
+    // non-MCP tenants on the same ADR-0002 seam.
     return new OciRegistryRoute({ policy: manifest.policy });
   }
   if ("wellKnownMcpRegistry" in k) {
@@ -124,10 +123,8 @@ function toEdgeRoute(route: Route, manifest: Gateway): EdgeRoute {
     // of the MCP spec-alignment arc. One EdgeRoute handles the v0.1
     // server discovery sub-paths under `/.well-known/mcp-registry/`. The
     // server catalog is synthesized from the manifest's mcp routes at
-    // request time; the route's `path` is a sentinel marker — actual
-    // matching happens inside the handler's URLPatterns. Third
-    // metadata-surface route, sibling to wellKnownInterlace and
-    // wellKnownIdentityBridge.
+    // request time. Third metadata-surface route, sibling to
+    // wellKnownInterlace and wellKnownIdentityBridge.
     return new WellKnownMcpRegistryRoute(manifest);
   }
   if ("caBundle" in k) {
@@ -136,8 +133,7 @@ function toEdgeRoute(route: Route, manifest: Gateway): EdgeRoute {
     // GET /interlace/ca-bundle/<epoch> (per-epoch bundle + compromise notice).
     // V-archival verifiers consume this to replay receipts after key
     // rotation. Backed by TrustStore.actor_ca_bundle table.
-    // Sibling metadata-surface route to wellKnownInterlace; the route's
-    // `path` is a sentinel marker — actual matching is in the handler.
+    // Sibling metadata-surface route to wellKnownInterlace.
     return new CaBundleRoute();
   }
   if ("vaultProxy" in k) {
@@ -188,7 +184,7 @@ function toEdgeRoute(route: Route, manifest: Gateway): EdgeRoute {
     // Per-tenant dispatch route — ADR-0030 §A2 / cloister-0f144c.
     // Compiles the routing table at instantiation; validation throws
     // on operator errors (empty fields, unknown mode, duplicate name,
-    // duplicate SNI matchValue). Lease verification happens BEFORE
+    // duplicate SNI matchValue, a value no request names). Lease verification happens BEFORE
     // dispatch via the lease middleware on individual routes inside
     // each tenant's workerd. Unknown tenant → constant-time 404 per
     // threat-model §13.7.1.
@@ -229,30 +225,22 @@ function toToolBackend(b: Backend): ToolBackend {
 // purely an outer-layer proxy.
 
 class HttpProxyRoute implements EdgeRoute {
-  private readonly path:           string;
-  private readonly urlBinding:     BindingName<"text", "cloudflare">;
-  private readonly stripPrefix:    string;
-  private readonly exactPattern:   URLPattern;
-  private readonly subpathPattern: URLPattern;
+  private readonly urlBinding:  BindingName<"text", "cloudflare">;
+  private readonly stripPrefix: string;
+  private readonly answers:     (request: Request) => boolean;
   constructor(
     path:        string,
     urlBinding:  BindingName<"text", "cloudflare">,
     stripPrefix: string,
   ) {
-    this.path        = path;
     this.urlBinding  = urlBinding;
     this.stripPrefix = stripPrefix;
-    // URLPattern matches `<path>` exactly via `exactPattern` and any
-    // subpath via `subpathPattern`. Built once at construction so each
-    // request is just two `.test()` calls — cheaper than re-parsing
-    // the URL or doing startsWith with manual segment-boundary checks.
-    this.exactPattern   = new URLPattern({ pathname: path });
-    this.subpathPattern = new URLPattern({ pathname: `${path}/*` });
+    // The path and every path beneath it, segment by segment.
+    this.answers     = claimMatcher(beneath(path));
   }
 
   match(request: Request): boolean {
-    return this.exactPattern.test(request.url) ||
-           this.subpathPattern.test(request.url);
+    return this.answers(request);
   }
 
   async handle(request: Request, env: Env): Promise<Response> {

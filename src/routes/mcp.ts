@@ -29,7 +29,7 @@
  *   weaken authentication — see docs/security/threat-model.md §6.
  */
 
-import type { AfterAnswer, EdgeRoute } from "../router.ts";
+import { claimMatcher, type AfterAnswer, type EdgeRoute } from "../router.ts";
 import type { OriginSet } from "../wire/origin.ts";
 import type { Env, JsonRpcId, JsonRpcNotification, JsonRpcRequest, JsonRpcResponse, McpTool } from "../types.ts";
 import { okResponse, errResponse } from "../types.ts";
@@ -70,7 +70,7 @@ import {
 import { McpProxyToolBackend } from "../manifest/backends/mcp-proxy.ts";
 import { bodyText } from "../wire/body-text.ts";
 import { boundedBody } from "../wire/bounded-body.ts";
-import { MCP_PATH } from "../manifest/route-paths.ts";
+import { FIXED_MOUNTS } from "../manifest/route-claims.ts";
 
 /**
  * The most bytes of a call's body the edge reads: the bound the MCP
@@ -297,6 +297,7 @@ interface UnsupportedProtocolVersionData {
 
 export class McpEdgeRoute implements EdgeRoute {
   private readonly backends: readonly ToolBackend[];
+  private readonly answers = claimMatcher(FIXED_MOUNTS.mcp.claims);
 
   /**
    * Set of protocol versions this gateway accepts on the sessionless
@@ -344,7 +345,7 @@ export class McpEdgeRoute implements EdgeRoute {
   }
 
   match(request: Request): boolean {
-    return new URL(request.url).pathname === MCP_PATH;
+    return this.answers(request);
   }
 
   /** What the edge does once it has answered, it does under `ctx.waitUntil` (`AfterAnswer`). */

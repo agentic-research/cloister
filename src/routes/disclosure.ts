@@ -42,7 +42,8 @@
 // bytes (§2.1). No 404 carries one: a constant-time 404 is no admission
 // (§2.6), and every 404 stays byte-identical to every other.
 
-import type { EdgeRoute } from "../router.ts";
+import { claimMatcher, type EdgeRoute } from "../router.ts";
+import { DISCLOSURE_PATH, FIXED_MOUNTS } from "../manifest/route-claims.ts";
 import type { Env } from "../types.ts";
 import { boundText } from "../core-env.ts";
 import { rootPublicKey } from "../storage/ca-bundle-source.ts";
@@ -108,13 +109,12 @@ interface PendingRecord {
  * The pattern rejects subpaths, trailing slashes, and empty fp
  * segments, so we don't need defensive parsing in `handle`.
  */
-const PEER_DISCLOSURE_PATTERN = new URLPattern({
-  pathname: "/interlace/peers/:fp",
-});
+const PEER_DISCLOSURE_PATTERN = new URLPattern({ pathname: DISCLOSURE_PATH });
 
 export class DisclosureRoute implements EdgeRoute {
   private readonly masterKey: (env: Env) => string | undefined;
   private readonly policy: LeasePolicy;
+  private readonly answers = claimMatcher(FIXED_MOUNTS.disclosure.claims);
 
   /**
    * @param policy    what the gateway declares of the certificates its lease
@@ -131,8 +131,7 @@ export class DisclosureRoute implements EdgeRoute {
   }
 
   match(request: Request): boolean {
-    if (request.method !== "GET") return false;
-    return PEER_DISCLOSURE_PATTERN.test(request.url);
+    return this.answers(request);
   }
 
   async handle(request: Request, env: Env): Promise<Response> {

@@ -234,8 +234,8 @@ test("PROPERTY: every recipe on disk is instantiable by the init CLI", async () 
 // ── a declared identity route must be answerable ─────────────────────────
 //
 // Same shape as the recipe property above, one layer down. Two things state
-// whether cloister publishes an identity: the ROUTE LIST says "serve
-// /.well-known/identity-bridge", and `[gateway.actor].fingerprint` decides
+// whether cloister publishes an identity: the ROUTE LIST says "serve the
+// identity bridge", and `[gateway.actor].fingerprint` decides
 // whether that route answers at all — empty means every path 404s.
 //
 // Nothing reconciled them, so both the root cluster.toml AND

@@ -26,7 +26,7 @@ import { buildDenialAuditEntry } from "../../vault/src/handler.ts";
 import { gateAndVerify, ERR_CA_UNAVAILABLE, type LeasePolicy, type VerifiedLease } from "./lease-middleware.ts";
 import { scopeOf, type Scope } from "./lease-scope.ts";
 import { preAuthBurstLimit } from "./pre-auth-budget.ts";
-import type { EdgeRoute } from "../router.ts";
+import { claimMatcher, type EdgeRoute } from "../router.ts";
 import type { Env } from "../types.ts";
 import { logEvent } from "../obs/log.ts";
 import {
@@ -45,7 +45,7 @@ import {
 import type { CredentialStore } from "./vault-proxy-credential-store.ts";
 import { VaultDoCredentialStore } from "./vault-do-credential-store.ts";
 import type { DeclaredService } from "../../vault/src/inject.ts";
-import { VAULT_PROXY_PREFIX } from "../manifest/route-paths.ts";
+import { FIXED_MOUNTS } from "../manifest/route-claims.ts";
 
 /**
  * Resolve a service name (`openai`, `anthropic`, ...) to its
@@ -124,6 +124,8 @@ export class VaultProxyRoute implements EdgeRoute {
    * Per cloister-e2a12a (D2 of the DO saga).
    */
   private vaultDoStore: VaultDoCredentialStore | null = null;
+  /** Every request beneath the vault proxy's prefix, by any method. */
+  private readonly answers = claimMatcher(FIXED_MOUNTS.vaultProxy.claims);
 
   constructor(deps: VaultProxyRouteDeps) {
     this.credentials          = deps.credentials;
@@ -187,8 +189,7 @@ export class VaultProxyRoute implements EdgeRoute {
   }
 
   match(request: Request): boolean {
-    const url = new URL(request.url);
-    return url.pathname.startsWith(VAULT_PROXY_PREFIX);
+    return this.answers(request);
   }
 
   async handle(request: Request, env: Env): Promise<Response> {

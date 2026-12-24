@@ -5,12 +5,15 @@
  * `backends` field reports configured (not necessarily reachable) targets.
  */
 
-import type { EdgeRoute } from "../router.ts";
+import { claimMatcher, type EdgeRoute } from "../router.ts";
 import type { Env } from "../types.ts";
+import { FIXED_MOUNTS } from "../manifest/route-claims.ts";
 
 export class HealthRoute implements EdgeRoute {
+  private readonly answers = claimMatcher(FIXED_MOUNTS.health.claims);
+
   match(request: Request): boolean {
-    return request.method === "GET" && new URL(request.url).pathname === "/health";
+    return this.answers(request);
   }
 
   async handle(_request: Request, env: Env): Promise<Response> {

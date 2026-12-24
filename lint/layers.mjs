@@ -249,6 +249,9 @@ export const LAYERS = Object.freeze({
   // cluster.toml and runs the same reader before it writes it.
   "src/manifest/declaration.ts": "feature/mcp-gateway",
   "src/manifest/check.ts": "feature/mcp-gateway",
+  // Where each route answers: the mounts and claims the routes match by and
+  // check.ts reads (ADR-0002, amended 2026-12-24).
+  "src/manifest/route-claims.ts": "feature/mcp-gateway",
   "cli/lib/cluster/emit-gateway.mjs": "feature/mcp-gateway",
   "src/backends.ts": "feature/mcp-gateway",
   "src/mcp-client.ts": "feature/mcp-gateway",

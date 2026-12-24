@@ -243,7 +243,13 @@ struct Metadata {
 # ── Routes: the outer HTTP/SSE multiplexing layer (ADR-0002 §"EdgeRoute") ─
 
 struct Route {
-  # Path prefix. The router does first-match-wins over the routes list.
+  # Where the route is mounted: it answers only requests at this path or
+  # beneath it, segment by segment (ADR-0002, amended 2026-12-24). What it
+  # answers there is its kind's claims (`src/manifest/route-claims.ts`), and
+  # the router gives a request to the first route in the list whose claims
+  # answer it. A kind that serves where a specification or a client looks for
+  # it is mounted there, and the gateway refuses that kind at any other path.
+  # It refuses a route the routes before it answer in full, too.
   path @0 :Text;
 
   kind :union {
@@ -254,22 +260,24 @@ struct Route {
     mcp                 @2 :McpRouteSpec;
 
     # <path>/* → service binding (Fetcher), with optional prefix strip.
+    # Mounted at `/identity`, for the NOTME binding.
     serviceBindingProxy @3 :ServiceBindingProxySpec;
 
-    # <path>/* → HTTP forward to a URL (read from env var binding). Cloudflare's
-    # alone: a workerd config holds no URL, so `cloister cluster generate`
-    # refuses one where it renders a config (ADR-0090 §8).
+    # <path> and <path>/* → HTTP forward to a URL (read from env var
+    # binding). Cloudflare's alone: a workerd config holds no URL, so
+    # `cloister cluster generate` refuses one where it renders a config
+    # (ADR-0090 §8).
     httpProxy           @4 :HttpProxySpec;
 
     # GET <path> → Interlace `.well-known` discovery doc, body synthesized
     # at request time from the Gateway's actor + policy fields and the
-    # capabilities aggregated across the manifest's mcp routes.
-    # See ADR-0007.
+    # capabilities aggregated across the manifest's mcp routes. Mounted at
+    # `/.well-known/interlace/index.json`. See ADR-0007.
     wellKnownInterlace  @5 :Void;
 
     # GET <path>/:fp → Selective disclosure of peer_attestations rows
-    # (cloister-bdef0c). Lease-gated when INTERLACE_ROOT_PUBKEY is set.
-    # See ADR-0007 §11 + threat model §9.
+    # (cloister-bdef0c). Mounted at `/interlace/peers`. Lease-gated whenever
+    # the gate enforces (ADR-0053). See ADR-0007 §11 + threat model §9.
     disclosure          @6 :Void;
 
     # Multi-format identity discovery bridge — surfaces the cluster's
@@ -279,18 +287,16 @@ struct Route {
     # router (per ADR-0002). One route entry covers five concrete paths
     # because they all derive from the same identity surface — adding a
     # path-per-format would multiply manifest entries with no semantic
-    # gain. The handler internally dispatches by URL pathname; the
-    # `path` on this Route is a sentinel marker (the actual paths are
+    # gain. Mounted at `/`, which holds each of its paths:
     # `/.well-known/openid-configuration`, `/.well-known/jwks.json`,
-    # `/.well-known/webfinger`, `/.well-known/nostr.json`,
-    # `/oauth/token`). cloister-c9922f.
+    # `/.well-known/webfinger`, `/.well-known/nostr.json` and
+    # `/oauth/token`. cloister-c9922f.
     wellKnownIdentityBridge @7 :Void;
 
     # OCI Distribution Spec (v1.1) registry — Phase 1 read-only pull
     # path (cloister-cabd57). The handler serves all v2/* endpoints
-    # under one route declaration; `path` here is a sentinel marker.
-    # URLPatterns inside the handler match `/v2/`, `/v2/_catalog`,
-    # `/v2/<name>/tags/list`, `/v2/<name>/manifests/<ref>`, and
+    # under one route declaration, mounted at `/v2`. It answers `/v2/`,
+    # `/v2/_catalog`, `/v2/<name>/tags/list`, `/v2/<name>/manifests/<ref>`, and
     # `/v2/<name>/blobs/<digest>`. Blob bytes flow from BlobStore;
     # the tag → manifest mapping lives in `TrustStore.registry_tags`.
     # Second non-MCP tenant after `wellKnownIdentityBridge` — together
@@ -301,8 +307,8 @@ struct Route {
 
     # MCP Registry OpenAPI surface — cloister as a private MCP Registry
     # (ADR-0016, cloister-a30e40). The handler serves all v0.1 server
-    # discovery endpoints under one route declaration; `path` here is a
-    # sentinel marker. URLPatterns inside the handler match:
+    # discovery endpoints under one route declaration, mounted at
+    # `/.well-known/mcp-registry`. It answers:
     #
     #   - `GET /.well-known/mcp-registry/v0.1/servers`        (list)
     #   - `GET /.well-known/mcp-registry/v0.1/servers/{name}` (detail)
@@ -315,18 +321,17 @@ struct Route {
     wellKnownMcpRegistry    @9 :Void;
 
     # Interlace 0.2.0 archival CA bundle endpoint (RECEIPTS.md §2.3, §2.7).
-    # Serves GET /interlace/ca-bundle (list) and
-    # GET /interlace/ca-bundle/<epoch> (per-epoch bundle).
+    # Mounted at `/interlace/ca-bundle`, it serves GET /interlace/ca-bundle
+    # (list) and GET /interlace/ca-bundle/<epoch> (per-epoch bundle).
     # V-archival verifiers fetch retired-epoch pubkeys + compromise notices
     # via this surface to replay receipts after key rotation.
     # Backed by TrustStore.actor_ca_bundle table (cloister-ae713f).
     caBundle                @10 :Void;
 
     # `cloister/credential-isolation/v1` route — ADR-0024, cloister-8f57f0.
-    # Handler matches `/vault/proxy/<service>/<rest...>` internally; the
-    # route's `path` is a sentinel marker. Lease-gated when
-    # `INTERLACE_ROOT_PUBKEY` is set (deployment-binding granularity, same
-    # contract as the MCP edge route).
+    # Mounted at `/vault/proxy`, it answers `/vault/proxy/<service>/<rest...>`.
+    # Lease-gated whenever the gate enforces (ADR-0053; deployment-binding
+    # granularity, same contract as the MCP edge route).
     #
     # The five injection strategies (Bearer / Basic / named header /
     # queryParam / bodyField) + per-(peerFp, service) rate limit + audit
@@ -352,7 +357,9 @@ struct Route {
     # Routes inbound requests to the matching per-tenant workerd via a
     # service-binding Fetcher declared in config.capnp. Two match
     # modes (SNI + path-prefix) — operator picks per tenant in the
-    # routing table.
+    # routing table. Each row answers beneath the route's path: an SNI row
+    # every path at its host, so its route is mounted at `/`, and a
+    # path-prefix row its prefix and every path beneath it.
     #
     # The route is the entry-point for multi-tenant deployments; lease
     # verification still happens BEFORE dispatch (the per-tenant scope
@@ -377,8 +384,10 @@ struct Route {
 # to sibling Workers).
 
 struct TenantDispatchSpec {
-  # Table rows. First-match-wins (matters for path-prefix; SNI uniqueness
-  # is asserted at instantiation).
+  # Table rows. A request goes to the SNI row of its host, else to the
+  # first path-prefix row, in order, that holds its path. SNI uniqueness is
+  # asserted at instantiation, and the gateway refuses a row the rows
+  # before it answer in full (ADR-0002, amended 2026-12-24).
   tenants @0 :List(TenantDispatchRow);
 }
 

@@ -9,18 +9,18 @@
  * sends a request's URL authority as its `Host`.
  */
 
-import type { EdgeRoute } from "../router.ts";
+import { claimMatcher, type EdgeRoute } from "../router.ts";
 import type { Env } from "../types.ts";
 import { addressed } from "../core-env.ts";
-
-const IDENTITY_PATTERN = new URLPattern({ pathname: "/identity/*" });
+import { FIXED_MOUNTS } from "../manifest/route-claims.ts";
 
 export class NotmeIdentityRoute implements EdgeRoute {
+  // Every path beneath "/identity/", not "/identity" itself: the proxy
+  // forwards the rest of the path as it is.
+  private readonly answers = claimMatcher(FIXED_MOUNTS.serviceBindingProxy.claims);
+
   match(request: Request): boolean {
-    // URLPattern rejects "/identity" (no trailing segment), accepts
-    // "/identity/<anything>". The `*` greedy matcher captures the rest
-    // of the path so the proxy can forward it as-is.
-    return IDENTITY_PATTERN.test(request.url);
+    return this.answers(request);
   }
 
   async handle(request: Request, env: Env): Promise<Response> {

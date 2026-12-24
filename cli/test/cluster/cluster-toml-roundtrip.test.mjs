@@ -1666,9 +1666,10 @@ kind = "vaultProxy"
 });
 
 test("routes: all void variants emit + parse correctly", async () => {
-  // Every void Route.kind variant — sentinel markers for routes whose
-  // handler internally dispatches across multiple URLs (well-known
-  // discovery doc, OCI v2/*, MCP registry, CA bundle, identity bridge).
+  // Every void Route.kind variant: a kind whose route serves where its kind
+  // is mounted, beneath its declared path, and needs nothing else declared
+  // (well-known discovery doc, disclosure, OCI v2/*, MCP registry, CA
+  // bundle, identity bridge).
   const voidVariants = [
     "wellKnownInterlace",
     "disclosure",
@@ -1767,7 +1768,7 @@ kind                = "external"
   assert.deepEqual(parsed.routes, [], "missing [[routes]] → empty array");
 });
 
-test("routes: full repository fixture (health + sentinels + identity + mcp) round-trips byte-equal", async () => {
+test("routes: full repository fixture (health + fixed mounts + identity + mcp) round-trips byte-equal", async () => {
   // The richest fixture — every variant the ART default deployment uses.
   // If this passes, real `cluster.toml` migration in Commit 4 is safe.
   const cluster = {
@@ -1778,8 +1779,8 @@ test("routes: full repository fixture (health + sentinels + identity + mcp) roun
     routes: [
       { path: "/health", kind: { health: null } },
       { path: "/.well-known/interlace/index.json", kind: { wellKnownInterlace: null } },
-      { path: "/interlace/peers/:fp", kind: { disclosure: null } },
-      { path: "/.well-known/identity-bridge", kind: { wellKnownIdentityBridge: null } },
+      { path: "/interlace/peers", kind: { disclosure: null } },
+      { path: "/", kind: { wellKnownIdentityBridge: null } },
       { path: "/v2", kind: { ociRegistry: null } },
       { path: "/.well-known/mcp-registry", kind: { wellKnownMcpRegistry: null } },
       { path: "/interlace/ca-bundle", kind: { caBundle: null } },

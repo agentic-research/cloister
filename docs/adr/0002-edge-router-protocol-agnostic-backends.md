@@ -313,6 +313,48 @@ which lists rosary's tools. `agent-cluster` runs rosary on a unix socket in
 place of the companion, and `rosary-dev`, which connected rosary but
 declared no backend for its tools, declares that backend.
 
+## Amendment — 2026-12-24, a route's path is where it is mounted (cloister-ca2582)
+
+**A route's path is its mount.** §1 has the router ask each route's
+`match()` in order and give a request to the first that takes it, and the
+schema called `Route.path` a prefix. Each kind now states what it answers as
+claims: sets of requests named by their methods, an optional host, and
+pathnames written in URLPattern's syntax as whole segments
+(`src/manifest/route-claims.ts`). A route's `match()` is built from its
+claims (`claimMatcher`, `src/router.ts`), and each claim lies at or beneath
+the route's path, so a route answers only requests at its path or beneath
+it, segment by segment.
+
+**A kind that serves where a specification or a client looks for it is
+mounted there.** The OCI distribution API's endpoints are fixed beneath
+`/v2`; RFC 8615 places the well-known URIs at a host's root, and the
+identity bridge serves its token endpoint, `/oauth/token`, beside them, so
+the bridge is mounted at `/`; the MCP edge is at `/mcp`, where a run's shim
+forwards. Each such kind's mount and claims are stated once (`FIXED_MOUNTS`),
+and the check refuses the kind declared at any other path, naming its mount.
+The declarations this repository ships move with it: the disclosure route
+is mounted at `/interlace/peers`, the identity bridge at `/`. An `httpProxy`
+route answers its path and every path beneath it. A `tenantDispatch` row
+answers what its mode matches: an SNI row every path at its host, so its
+route is mounted at `/`, and a path-prefix row its prefix and every path
+beneath it. A row's value is a host or a path a request can carry, or the
+table refuses it, and a row whose prefix is `/` takes every path and strips
+nothing.
+
+**A route the routes before it answer in full is refused.** The check
+compared paths as text and refused two routes at one path. Two routes may
+share a path, or one be mounted beneath another, so long as each answers some
+request: an `httpProxy` at `/` declared after the identity bridge serves every
+request the bridge does not. The check now refuses a route with a claim whose
+every request (its methods, its host and its pathnames) the routes before it
+answer, naming the routes that answer first, and a tenant row the rows before
+it answer, in the order the table reads them (`unreachable`). It reads a
+pattern as URLPattern reads it, under Node too, where the CLI runs the
+check: `test/manifest/route-claims.test.ts` holds the reading to URLPattern
+over every pathname up to a length, each route's `match()` to its claims, and
+the containment the check decides to a count over every request up to a
+length.
+
 ## See also
 
 - [ADR-0001](0001-workerd-mcp-gateway.md) — workerd choice and packaging story
