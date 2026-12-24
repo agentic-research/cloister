@@ -282,6 +282,10 @@ export const LAYERS = Object.freeze({
   // What the gateway publishes of itself in its discovery index and CA
   // bundle: the declared actor, or a run's authority (receipt-emitter.ts).
   "src/routes/published-actor.ts": "feature/mcp-gateway",
+  // Each page the gateway lets a cache keep, and the tag an answer's content
+  // is named by.
+  "src/routes/published-page.ts": "feature/mcp-gateway",
+  "src/wire/entity-tag.ts": "feature/mcp-gateway",
   "src/routes/roots-state.ts": "feature/mcp-gateway",
   "src/routes/health.ts": "feature/mcp-gateway",
   "src/routes/tenant-dispatch.ts": "feature/mcp-gateway",

@@ -96,6 +96,7 @@ import type { Env } from "../types.ts";
 import type { Backend, Gateway, Route } from "../manifest/types.ts";
 import { backendTools } from "../manifest/spec.ts";
 import { declaredActor, misconfigured, type PublishedActor } from "./published-actor.ts";
+import { publishedPage } from "./published-page.ts";
 import { ERR_CA_UNAVAILABLE, gateAndVerify } from "./lease-middleware.ts";
 import { receiptedAnswer } from "./receipt-emitter.ts";
 import { receiptKeyLedger } from "../trust-store.ts";
@@ -183,7 +184,7 @@ export class WellKnownIdentityBridgeRoute implements EdgeRoute {
 
   // ── /.well-known/openid-configuration ───────────────────────────────────
 
-  private handleOidcDiscovery(request: Request, _env: Env): Response {
+  private handleOidcDiscovery(request: Request, _env: Env): Promise<Response> {
     const base = baseUrl(request);
     const doc = {
       issuer:                                base,
@@ -199,7 +200,7 @@ export class WellKnownIdentityBridgeRoute implements EdgeRoute {
       response_types_supported:              ["id_token"],
       grant_types_supported:                 ["client_credentials"],
     };
-    return jsonResponse(doc);
+    return publishedPage(request, doc);
   }
 
   // ── /.well-known/jwks.json ─────────────────────────────────────────────
@@ -248,7 +249,7 @@ export class WellKnownIdentityBridgeRoute implements EdgeRoute {
         });
         return new Response("jwks: signer key malformed", { status: 503 });
       }
-      return jsonResponse({ keys: [jwkFor(key, actor.fingerprint)] });
+      return publishedPage(request, { keys: [jwkFor(key, actor.fingerprint)] });
     }
 
     // No delegated signer bound: the pre-delegation path, where cloister
@@ -259,12 +260,12 @@ export class WellKnownIdentityBridgeRoute implements EdgeRoute {
       // ca-bundle-cache `CaUnavailableError` convention.
       return new Response("jwks: master pubkey binding unset", { status: 503 });
     }
-    return jsonResponse({ keys: [jwkFor(actor.masterPublicKey, actor.fingerprint)] });
+    return publishedPage(request, { keys: [jwkFor(actor.masterPublicKey, actor.fingerprint)] });
   }
 
   // ── /.well-known/webfinger ─────────────────────────────────────────────
 
-  private handleWebFinger(request: Request, _env: Env): Response {
+  private async handleWebFinger(request: Request, _env: Env): Promise<Response> {
     const url = new URL(request.url);
     const resource = url.searchParams.get("resource");
     if (!resource) {
@@ -302,22 +303,18 @@ export class WellKnownIdentityBridgeRoute implements EdgeRoute {
         },
       ],
     };
-    // RFC 7033 §4.2 — content-type MUST be `application/jrd+json`.
-    return new Response(JSON.stringify(jrd, null, 2), {
-      status: 200,
-      headers: {
-        "content-type":                "application/jrd+json; charset=utf-8",
-        // RFC 7033 §5 — cross-origin access. WebFinger queries from
-        // browsers (e.g. Mastodon's federation UI) require CORS.
-        "access-control-allow-origin": "*",
-        "cache-control":               "public, max-age=300, must-revalidate",
-      },
+    return publishedPage(request, jrd, {
+      // RFC 7033 §4.2 — content-type MUST be `application/jrd+json`.
+      contentType: "application/jrd+json; charset=utf-8",
+      // RFC 7033 §5 — cross-origin access. WebFinger queries from
+      // browsers (e.g. Mastodon's federation UI) require CORS.
+      anyOrigin: true,
     });
   }
 
   // ── /.well-known/nostr.json ────────────────────────────────────────────
 
-  private handleNostrNip05(request: Request, actor: PublishedActor): Response {
+  private async handleNostrNip05(request: Request, actor: PublishedActor): Promise<Response> {
     // NIP-05 takes an optional `?name=<local>` query. The spec allows a
     // server to ignore unknown names; clients query for a specific name
     // before treating the response as a binding. We expose a single
@@ -338,18 +335,9 @@ export class WellKnownIdentityBridgeRoute implements EdgeRoute {
     const names = requestedName === null || requestedName === "cluster"
       ? { cluster: pubHex }
       : {};  // unknown name → empty mapping (NIP-05 §"Showing just the public key")
-    const body = { names, relays: {} as Record<string, string[]> };
-    return new Response(JSON.stringify(body), {
-      status: 200,
-      headers: {
-        "content-type": "application/json; charset=utf-8",
-        // NIP-05 §"Allowing access from JavaScript apps" — wildcard
-        // CORS is REQUIRED so browser-based clients can discover the
-        // mapping.
-        "access-control-allow-origin": "*",
-        "cache-control": "public, max-age=300, must-revalidate",
-      },
-    });
+    // NIP-05 §"Allowing access from JavaScript apps" — wildcard CORS is
+    // REQUIRED so browser-based clients can discover the mapping.
+    return publishedPage(request, { names, relays: {} }, { anyOrigin: true });
   }
 
   // ── /oauth/token ───────────────────────────────────────────────────────
@@ -612,16 +600,6 @@ function baseUrl(request: Request): string {
   // origin, so this is the canonical issuer for the deployment.
   const url = new URL(request.url);
   return `${url.protocol}//${url.host}`;
-}
-
-function jsonResponse(body: unknown): Response {
-  return new Response(JSON.stringify(body, null, 2), {
-    status: 200,
-    headers: {
-      "content-type":  "application/json; charset=utf-8",
-      "cache-control": "public, max-age=300, must-revalidate",
-    },
-  });
 }
 
 function oauthError(

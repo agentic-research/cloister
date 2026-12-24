@@ -65,6 +65,7 @@ import type {
   LeylineNetBackend,
 } from "../manifest/types.ts";
 import { MCP_PATH } from "../manifest/route-paths.ts";
+import { publishedPage } from "./published-page.ts";
 
 // ── URLPatterns ───────────────────────────────────────────────────────────
 
@@ -255,7 +256,7 @@ export class WellKnownMcpRegistryRoute implements EdgeRoute {
           nextCursor: null,
         },
       };
-      return jsonResponse(body);
+      return publishedPage(request, body);
     }
 
     // ── /.well-known/mcp-registry/v0.1/servers/{name} ──────────────────────
@@ -276,7 +277,7 @@ export class WellKnownMcpRegistryRoute implements EdgeRoute {
         if (!entry) {
           return constantTime404();
         }
-        return jsonResponse(entry);
+        return publishedPage(request, entry);
       }
     }
 
@@ -442,19 +443,6 @@ function baseUrl(request: Request): string {
   // hostname for the deployment.
   const url = new URL(request.url);
   return `${url.protocol}//${url.host}`;
-}
-
-function jsonResponse(body: unknown): Response {
-  return new Response(JSON.stringify(body, null, 2), {
-    status: 200,
-    headers: {
-      "content-type":  "application/json; charset=utf-8",
-      // Catalog is derived from the build-time manifest; stable across
-      // a deploy. 5-minute browser cache matches the other well-known
-      // routes (well-known.ts, well-known-identity.ts).
-      "cache-control": "public, max-age=300, must-revalidate",
-    },
-  });
 }
 
 /**

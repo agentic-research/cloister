@@ -1,6 +1,6 @@
 ---
 title: "Threat model — Interlace lease + attestation surface"
-status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22, twenty times 2026-12-23 and nine times 2026-12-24 — see callouts below)
+status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22, twenty times 2026-12-23 and ten times 2026-12-24 — see callouts below)
 scope: cloister-bd7770 (lease middleware, shipped), cloister-9d49eb (cert chain verifier, shipped), cloister-bd5241 (TS wrapper, shipped), cloister-bdcbe7 (peer_attestations, shipped), cloister-bdef0c (disclosure endpoint, shipped), cloister-c80953 (confinement/v1 §7 identity-digest verify — the runner recomputes the enforced manifest's BLAKE3 digest and fail-closes against the cert-committed value before Sandbox::apply; shipped)
 related_adrs:
   - 0007-interlace-substrate.md
@@ -14,6 +14,20 @@ audit_log: _agent_log/theoretical-foundations-analyst_2026-05-09_agent_log.md (g
 > from outside in. The honest disposition of each invariant — covered, gap,
 > or known-weak — is recorded in §11 *Test contract*. Do not skip §11; that
 > is where the tests-vs-claims accounting lives.
+
+## Status update 2026-12-24 — a page the gateway publishes is named by its digest
+
+The discovery index, the identity bridge's documents, the epochs of the
+gateway's receipt keys and the MCP registry's listing are pages any cache may
+keep. A cache asks whether its copy is current by the page's `ETag`, and a 304
+tells it to go on serving the copy. The tag is the SHA-256 of the page's
+bytes, so a reader whose copy lacks anything the page holds, an epoch's
+compromise notice among it, is sent the page (ADR-0007, amended 2026-12-24;
+RECEIPTS.md §2.7). In §11 a row is added to group L:
+
+| Row | Change | Test |
+|---|---|---|
+| L.32 | **Added**: a page the gateway publishes is named by its digest, and a 304 answers that digest alone | `test/routes/published-page.test.ts`, `test/routes/well-known.test.ts`, `lint/test/cached-answers.test.mjs` |
 
 ## Status update 2026-12-24 — the receipts a gateway signs name the actor it publishes
 
@@ -1148,6 +1162,7 @@ under the current bead (cloister-bd32b1) or a derivative bead.
 | L.29 | A receipt the gateway signs with `RECEIPT_SIGNING_KEY` names an epoch at which that key is recorded in TrustStore's `actor_ca_bundle` table, which the discovery index and `GET /interlace/ca-bundle[/<epoch>]` serve (RECEIPTS.md §2.2.1 steps 7-8, §2.3). The gateway records the key before it signs, and an epoch is recorded once, with one key: the writer refuses another key at a recorded epoch, an epoch whose row carries a compromise notice, and an epoch older than the newest recorded, leaving the table as it was, and a key refused, or one the trust store does not record, signs nothing. A new epoch is active from when it is recorded and retires the one before it (ADR-0007, amended 2026-12-24) | "recordEpochKey" and "TrustStore.recordReceiptKey" (`test/storage/actor-ca-bundle.test.ts`) + "records the key it signs with at the receipt's epoch before it signs, so the CA bundle serves the key a verifier finds by that epoch (RECEIPTS.md §2.2.1 step 8)", "signs nothing with a key at an epoch recorded with another key: the answer goes whole and unsigned, the refusal logged by the binding's name" and "signs nothing when its key cannot be recorded: the answer goes whole and unsigned, the failure logged under the route's name" (`test/routes/receipt-emitter.test.ts`) + `test/routes/ca-bundle.test.ts` + "indexes the epochs the gateway records its receipt keys at: the newest as current_epoch, the one before retired (RECEIPTS.md §2.2.1 step 7, §2.3)" (`test/routes/well-known.test.ts`) |
 | L.30 | The discovery index and the identity bridge publish one actor: its fingerprint, and the Ed25519 key whose SHA-256 that is, read from the declared binding as 32 bytes and written in each page's own form. Settings that name no one actor publish nothing: a fingerprint that is not `sha256:` and 64 lowercase hex digits, a text that is no Ed25519 key, or a key the fingerprint does not name gets a 503 on every page, logged by the setting's name with no key's text, and the token endpoint asks no gate and signs nothing. A declaration that gives such a fingerprint, or an algorithm other than `"ed25519"`, is refused where every declaration is checked. The JWKS serves the key of a signer bound as `NOTME_JWT` only when it is an Ed25519 key (ADR-0007, amended 2026-12-24) | "declaredActor" (`test/routes/published-actor.test.ts`) + "WellKnownInterlaceRoute.handle with settings that name no actor" (`test/routes/well-known.test.ts`) + "WellKnownIdentityBridgeRoute — settings that name no actor" and "JWKS publishes the key that SIGNS, not a copy of it" (`test/routes/well-known-identity.test.ts`) + "refuses an actor the gateway cannot publish" (`test/manifest/declaration.test.ts`) + "an actor the gateway cannot publish is refused, and nothing is written" (`cli/test/cluster/emit-gateway.test.mjs`) |
 | L.31 | A receipt names the actor the gateway publishes, by the fingerprint the declaration gives, or `INTERLACE_ACTOR_FP` where it gives none, whichever key signs it, and the key that signs it where the gateway names no actor. A fingerprint set in another form signs nothing, and the log names the setting and not its value. A signer the gateway asks (`NOTME_RECEIPTS`) that states another actor signs nothing, and no other key signs in its place. A receipt a signer refuses because its epoch moved is made once more, and what the signer then states is held as it was the first time: to the actor the gateway publishes, or in a run to the run's authority (RECEIPTS.md §2.1, §2.2.1 step 6; ADR-0007, amended 2026-12-24) | "a peer verifies a route's receipt with the actor, epoch and key the gateway publishes" (`test/routes/published-receipts.test.ts`) + "the actor a receipt names" and "a receipt refused because the signer's epoch moved" (`test/routes/receipt-emitter.test.ts`) + "epochMoved — the one refusal the signer's facts, read again, can answer" (`test/wire/receipt-delegated-signer.test.ts`) + "names the actor INTERLACE_ACTOR_FP names, and the key that signs it when it is unset, empty or null (ADR-0090 §5)" (`test/spec/interlace-receipts.test.ts`) |
+| L.32 | Each page the gateway lets a cache keep (the discovery index, the identity bridge's documents, the epochs of its receipt keys, the MCP registry's listing) carries an `ETag` that is the SHA-256 of its bytes, and a 304 answers a request that names that tag alone. So a reader whose copy lacks an epoch's compromise notice (RECEIPTS.md §2.7) is sent the page, once its copy's age is past: five minutes, one for the epochs. No other answer the gateway writes tells a cache to keep it (ADR-0007, amended 2026-12-24) | "each answer the gateway lets a cache keep" (`test/routes/published-page.test.ts`) + "answers a reader whose copy lacks a notice of an epoch's compromise with the page, not a 304 (RECEIPTS.md §2.7)" (`test/routes/well-known.test.ts`) + "the tree passes: each ETag the gateway writes is its content's digest, and what a cache may keep is a page" (`lint/test/cached-answers.test.mjs`) |
 
 ### C. Cert-chain tests (21 native Rust + 19 TS wasm-wrapper)
 

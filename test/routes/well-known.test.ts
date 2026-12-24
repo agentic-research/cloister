@@ -306,14 +306,13 @@ describe("WellKnownInterlaceRoute.handle", () => {
     expect(body.actor.fingerprint).toBe(ACTOR_FINGERPRINT);
   });
 
-  it("serves the fingerprint INTERLACE_ACTOR_FP gives where the manifest declares none, in the document and its ETag", async () => {
+  it("serves the fingerprint INTERLACE_ACTOR_FP gives where the manifest declares none", async () => {
     const m = makeManifest();
     const route = new WellKnownInterlaceRoute({ ...m, actor: { ...m.actor, fingerprint: "" } });
     const res = await route.handle(new Request(`http://x${PATH}`), fakeEnv(ENV_ACTOR));
     expect(res.status).toBe(200);
     const body = await res.json() as { actor: { fingerprint: string } };
     expect(body.actor.fingerprint).toBe(OTHER_FINGERPRINT);
-    expect(res.headers.get("etag")).toBe(`W/"${OTHER_FINGERPRINT}-2-none"`);
   });
 
   it("returns 404 when actor.fingerprint is empty (Interlace disabled)", async () => {
@@ -324,29 +323,23 @@ describe("WellKnownInterlaceRoute.handle", () => {
     expect(res.status).toBe(404);
   });
 
-  it("emits a Cache-Control header for edge caching", async () => {
+  it("answers a reader whose copy lacks a notice of an epoch's compromise with the page, not a 304 (RECEIPTS.md §2.7)", async () => {
+    const at = withTrustStoreOfItsOwn(Object.assign({}, env, fakeEnv()) as Env);
+    const trust = trustStoreStub(at);
+    expect(await trust.recordReceiptKey(1, new Uint8Array(32).fill(1))).toEqual({ recorded: true });
     const route = new WellKnownInterlaceRoute(makeManifest());
-    const res = await route.handle(new Request(`http://x${PATH}`), fakeEnv());
-    expect(res.headers.get("cache-control")).toMatch(/max-age=/);
-  });
+    const read = async (held?: string) => {
+      const res = await route.handle(new Request(`http://x${PATH}`, held === undefined ? {} : { headers: { "if-none-match": held } }), at);
+      return { status: res.status, etag: res.headers.get("etag") ?? "", text: await res.text() };
+    };
+    const before = await read();
+    expect(await read(before.etag)).toEqual({ status: 304, etag: before.etag, text: "" });
 
-  it("emits a weak ETag whose three segments are fingerprint, capability count, and current_epoch", async () => {
-    const route = new WellKnownInterlaceRoute(makeManifest());
-    const res = await route.handle(new Request(`http://x${PATH}`), fakeEnv());
-    const etag = res.headers.get("etag");
-    // Structural assertion (not a literal string match) so future
-    // additions to makeManifest() — e.g. a third backend tool — don't
-    // silently break an unrelated test by shifting the cap count.
-    // The three segments are: actor fingerprint, capability count,
-    // current_epoch (numeric epoch, or "none" when null).
-    expect(etag).toMatch(new RegExp(`^W/"${ACTOR_FINGERPRINT}-\\d+-(none|\\d+)"$`));
-  });
-
-  it("ETag epoch segment is 'none' when no active epoch is registered", async () => {
-    const route = new WellKnownInterlaceRoute(makeManifest());
-    // No TrustStore binding in this test env → epochs: [] → current_epoch: null.
-    const res = await route.handle(new Request(`http://x${PATH}`), fakeEnv());
-    expect(res.headers.get("etag")).toMatch(/-none"$/);
+    expect(await trust.attachCompromiseNoticeToEpoch(1, "the-notice-b64u")).toBe(true);
+    const after = await read(before.etag);
+    expect(after.status).toBe(200);
+    expect(JSON.parse(after.text)).toMatchObject({ epochs: [{ epoch: 1, compromise_notice: "the-notice-b64u" }] });
+    expect(await read(after.etag)).toEqual({ status: 304, etag: after.etag, text: "" });
   });
 
   it("indexes the epochs the gateway records its receipt keys at: the newest as current_epoch, the one before retired (RECEIPTS.md §2.2.1 step 7, §2.3)", async () => {
@@ -363,7 +356,6 @@ describe("WellKnownInterlaceRoute.handle", () => {
       { epoch: 2, status: "active" },
       { epoch: 1, status: "retired" },
     ]);
-    expect(res.headers.get("etag")).toMatch(/-2"$/);
     expect((await trust.getCaBundle(2))?.signing_key_pubkey_b64u).toBe(base64UrlEncode(new Uint8Array(32).fill(2)));
   });
 });
@@ -424,7 +416,6 @@ describe("WellKnownInterlaceRoute.handle in a run", () => {
       retired_at_ms: null,
       compromise_notice: null,
     }]);
-    expect(res.headers.get("etag")).toBe(`W/"${fingerprint}-2-${RUN_EPOCH}"`);
   });
 
   it("publishes the run's authority though the manifest and the environment give no fingerprint", async () => {
