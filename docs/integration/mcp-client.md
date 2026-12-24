@@ -163,7 +163,7 @@ authority's receipt key and a file of the run's own to keep receipts in.
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| `connection refused` on `/mcp` | Cloister isn't running, or it's bound to a different port | `task dev` (port 8787) or `task cluster:up`; check `lsof -i :8787` |
+| `connection refused` on `/mcp` | Nothing serves at that port: cloister, or the harness shim the request goes through, isn't running | `task dev` serves cloister at 8787 or ends saying why it cannot, and `task cluster:up` starts the cluster; for the shim, [its README](../../src/harness-shim/README.md#run-it) |
 | `tools/list` returns empty | Upstream backends (notme, llo, mache, rosary) aren't wired | [GETTING-STARTED.md §6](../../GETTING-STARTED.md#6-wire-upstreams-only-what-you-need) — set `*_MCP_URL` env vars |
 | HTTP 401 with JSON-RPC error `-32001` | The request carries no lease: the client sent it straight to the gateway | Send it through the harness shim, or sign it ([Auth](#auth-every-call-carries-a-lease)) |
 | HTTP 503 with JSON-RPC error `-32005` | The gateway has no authority key to check a lease against | Give it the authority's public key as `INTERLACE_ROOT_PUBKEY` ([ADR-0053](../adr/0053-lease-gate-authority-resolution.md)) |

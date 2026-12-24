@@ -1052,12 +1052,11 @@ while the command ran in the background. A program that asks at a terminal
 decides without one: pnpm decides by the settings in `pnpm-workspace.yaml`.
 
 This is not tidiness. `task dev` starts wrangler which starts workerd — those
-are grandchildren, and killing only the leader left them holding ports. Because
-wrangler silently moves to the next free port when one is taken, a later run
-would bind 8788 while its health check polled 8787 and got a healthy response
-**from the stale server**: every signal said fine while the tool talked to an
-old build. A fail-closed port preflight now refuses to start on a held port.
-Per `cloister-de4c78`.
+are grandchildren, and killing only the leader left them holding ports, so an
+old gateway answered a later run's health check. A run also starts only while
+nothing else holds a port it serves at, and tells each server it starts its
+port, so the server serves there or ends (ADR-0042, amended 2026-12-24). Per
+`cloister-de4c78`.
 
 ### Where the code lives
 

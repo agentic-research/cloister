@@ -22,6 +22,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -35,6 +36,7 @@ import {
 import { KEPT_EVERYWHERE } from "../../lib/harness/environment.mjs";
 import { loadHarnessConfig } from "../../lib/harness/targets.mjs";
 import { validate } from "../../lib/runtime/json-schema-subset.mjs";
+import { freePorts } from "../cluster/free-ports.mjs";
 
 const SCHEMA = JSON.parse(readFileSync(resolve(ROOT, "test/fixtures/llo-confinement-v1/confinement.schema.json"), "utf8"));
 const SHIPPED = await loadHarnessConfig(resolve(ROOT, "cluster.toml"));
@@ -433,30 +435,39 @@ test("the SHIPPED wrangler.toml's service bindings are all covered", () => {
     `NOTME must be among the derived companions; got: ${real.map((w) => w.binding).join(", ")}`);
 });
 
-// ── Run affinity ───────────────────────────────────────────────────────────
+// ── The ports a run serves at ──────────────────────────────────────────────
 //
-// Five runs leaked five cloisters (8787-8791), because `task dev` spawns
-// wrangler which spawns workerd — grandchildren that survive killing the
-// leader. The leak made the HEALTH CHECK LIE: wrangler falls forward to the
-// next free port, so a later run bound 8788 while waitForHealth polled 8787 and
-// got a healthy 200 from the stale server.
+// A run's health check, its shim and its harness each reach a server by its
+// port, so a run starts only while nothing else holds one of its own (ADR-0042,
+// amended 2026-12-24). What holds a port is cli/test/ports.test.mjs's.
 
-test("assertPortsFree: a free set passes", () => {
-  assertPortsFree([8787, 8799], { probe: () => false });
+test("a run may start while nothing holds a port of its own", async () => {
+  await assertPortsFree(await freePorts(3));
 });
 
-test("assertPortsFree: a busy port is FAIL-CLOSED, and says how to clear it", () => {
-  // Fail-closed is the whole point: wrangler does not fail on a busy port, it
-  // moves to the next one. A warning here would leave the lying health check.
-  let err;
-  try { assertPortsFree([8787, 8799], { probe: (p) => p === 8787 }); }
-  catch (e) { err = e; }
-  assert.ok(err, "a busy port must throw, not warn");
-  assert.match(err.message, /8787/);
-  assert.match(err.message, /lsof/, "names how to find the holder");
-  assert.match(err.message, /pkill/, "…and how to clear it");
-  // The reason must survive, or the next reader re-derives it from scratch.
-  assert.match(err.message, /wrangler does NOT fail on a busy port/);
+test("a run is refused while something holds a port of its own, and is told each and how to find what does", async (t) => {
+  const [first, free, second] = await freePorts(3);
+  for (const port of [first, second]) {
+    const holder = createServer();
+    await new Promise((resolve, reject) => { holder.once("error", reject); holder.listen({ host: "127.0.0.1", port }, () => resolve(undefined)); });
+    t.after(() => holder.close());
+  }
+  await assert.rejects(assertPortsFree([first, free, second]), (/** @type {any} */ error) => {
+    assert.ok(error instanceof PreconditionError);
+    const lines = error.message.split("\n").map((line) => line.trim());
+    assert.equal(lines[0], `already in use: 127.0.0.1:${first}, 127.0.0.1:${second}`);
+    assert.ok(lines.includes(`Find what does: lsof -nP -iTCP:${first},${second} -sTCP:LISTEN`), error.message);
+    return true;
+  });
+});
+
+test("a run is refused a shim port another of its own processes serves at, free or not", async () => {
+  for (const ports of [[8787, 8787, 8810], [8787, 8810, 8810]]) {
+    await assert.rejects(assertPortsFree(ports), {
+      name: "PreconditionError",
+      message: `port ${ports[1]} is the harness shim's, and another of the run's own processes serves there: name the shim another port (HARNESS_SHIM_PORT)`,
+    });
+  }
 });
 
 // A run stops each child it starts by its process group, so what wrangler

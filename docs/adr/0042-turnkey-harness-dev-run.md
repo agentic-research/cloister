@@ -692,6 +692,49 @@ in the cluster launcher, in the image's build and in the bench, and
 (`dev/e2e-smoke.sh`) reads its config from `checkoutWranglerConfig`, as it
 reads wrangler's settings, and no test reads its arguments.
 
+### The ports a run serves at (amended 2026-12-24)
+
+A run's health check, its shim and its harness each reach a server by its
+port, so what answers there must be what the run started.
+
+- **Each `wrangler dev` cloister starts is named its port** (`--port`). Named
+  none, wrangler 4.91 serves at 8787, or at another free port when something
+  holds that one, and says which only in what it prints. A run started its
+  gateway so, and asked 8787 for its health, which whatever held 8787
+  answered. Named a port something holds, wrangler serves nowhere, prints the
+  address it could not have and ends, and a run ends when its gateway does.
+  The gateway's port is one constant, `ROUTER_PORT`
+  (`cli/lib/dev/router.mjs`): a run and `cloister dev serve` start wrangler at
+  it, and the run's health check and shim ask it there. The shim ends, too, at
+  a port it cannot have.
+- **A run asks whether something holds a port by binding it** (`addressInUse`,
+  `cli/lib/ports.mjs`): the gateway's, the shim's and each companion's it
+  starts, before it writes anything, and again before it starts anything. The
+  port is bound at the loopback and the wildcard address of each IP version,
+  as a server that is to listen there binds it, and let go. On Linux a
+  listener at one of the two keeps a server from the other; on macOS it does
+  not, and one of the two servers takes the other's clients, so each is
+  asked. A bind the system refuses for another reason is reported, not read as
+  a free port.
+- **That needs no program on the machine.** The check had run `lsof`. Where a
+  machine has none, every port read as free, and where it has one, a client's
+  connection to a port counted as a server at it.
+- **No two of a run's own processes are given one port.** A shim port
+  (`HARNESS_SHIM_PORT`) that is the gateway's or a companion's is refused.
+
+`cloister cluster up` asks about an edge port with the same function before it
+publishes one (ADR-0069 §2).
+
+`cli/test/ports.test.mjs` holds the answer to listeners at each address, and
+to a stand-in for a machine that refuses one address alone, as macOS does.
+`cli/test/harness/confinement-shape.test.mjs` holds what refuses a run,
+`cli/test/harness/run-ends.test.mjs` which ports a session asks about and that
+one stopped while it asks starts nothing, and
+`cli/test/runtime/cli-runtime-boundary.test.mjs` the port the gateway's
+wrangler is named. `cli/test/harness/run-wrangler.test.mjs` and
+`lint/test/harness-shim-lifeline.test.mjs` start the pinned wrangler and the
+shim at a port something holds.
+
 ## Consequences
 
 - A developer runs Claude Code / Codex in cloister with **one command**, key

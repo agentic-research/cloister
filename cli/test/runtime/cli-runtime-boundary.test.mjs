@@ -81,6 +81,8 @@ test("launchSession starts the local router as the checkout's wrangler, run by i
     receiptSigner: standInReceiptSigner(),
   };
 
+  /** @type {string[]} */
+  const asked = [];
   const session = await launchSession(plan, artifacts, {
     spawn,
     // The operator's environment: a run gives wrangler what it states for it.
@@ -94,20 +96,21 @@ test("launchSession starts the local router as the checkout's wrangler, run by i
       wranglerBin: () => ({ bin: "/fixture/wrangler/bin/wrangler.js", version: "0.0.0-fixture" }),
     }),
     assertPortsFree: () => {},
-    waitForHealth: async () => {},
+    waitForHealth: async (url) => { asked.push(url); },
     waitForPort: async () => {},
     stopGroup: async () => "ended",
     errLog: () => {},
   });
   await session.shutdown();
 
-  // wrangler reads the checkout's wrangler.toml, binds the checkout's
-  // .env.local, then what the run gives it, and is run by its bin with this
-  // Node.
+  // wrangler reads the checkout's wrangler.toml, serves at the port the run
+  // asks its health at, binds the checkout's .env.local, then what the run
+  // gives it, and is run by its bin with this Node.
+  assert.deepEqual(asked, ["http://127.0.0.1:8787/health"]);
   assert.deepEqual(calls[0].slice(0, 2), [
     process.execPath,
     [
-      "/fixture/wrangler/bin/wrangler.js", "dev", "--config", resolve(ROOT, "wrangler.toml"),
+      "/fixture/wrangler/bin/wrangler.js", "dev", "--config", resolve(ROOT, "wrangler.toml"), "--port", "8787",
       "--env-file", resolve(ROOT, ".env.local"), "--env-file", "/run/fixture/gateway.env",
     ],
   ]);
@@ -123,7 +126,7 @@ test("launchSession starts the local router as the checkout's wrangler, run by i
   assert.equal(calls.some(([command]) => command === "task"), false);
 });
 
-test("startLocalRouter names the checkout's wrangler.toml and .env.local to the checkout's wrangler, run by its bin with this Node, and runs the safety check", () => {
+test("startLocalRouter names the checkout's wrangler.toml, its port and .env.local to the checkout's wrangler, run by its bin with this Node, and runs the safety check", () => {
   const calls = [];
   /** @type {string[]} */
   const checked = [];
@@ -151,7 +154,10 @@ test("startLocalRouter names the checkout's wrangler.toml and .env.local to the 
   assert.deepEqual(looked, ["/tmp/cloister-fixture"]);
   assert.deepEqual(calls[0].slice(0, 2), [
     process.execPath,
-    ["/fixture/wrangler/bin/wrangler.js", "dev", "--config", "/tmp/cloister-fixture/wrangler.toml", "--env-file", "/tmp/cloister-fixture/.env.local"],
+    [
+      "/fixture/wrangler/bin/wrangler.js", "dev", "--config", "/tmp/cloister-fixture/wrangler.toml", "--port", "8787",
+      "--env-file", "/tmp/cloister-fixture/.env.local",
+    ],
   ]);
   // .env.local is wrangler's to read: the environment it is started with
   // holds the caller's variables and the settings, as the launch pins them.

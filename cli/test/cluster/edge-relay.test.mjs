@@ -62,6 +62,21 @@ test("two bundle ports on one host port are refused by name", () => {
   assert.throws(() => edgePorts(moved, ["a", "b"], "/c", "dev"), /host port 127\.0\.0\.1:7000 is wanted by both a\.p and b\.q/);
 });
 
+/**
+ * The error publishing `edges` is refused with. Edges that are published are
+ * closed before the test fails, so a listener left open holds up no run.
+ */
+async function refusedWith(edges, deps = {}) {
+  let listeners;
+  try {
+    listeners = await openEdgeListeners(edges, { errLog: () => {}, ...deps });
+  } catch (error) {
+    return error;
+  }
+  await Promise.all(listeners.map((listener) => listener.close()));
+  return assert.fail("every edge port was published");
+}
+
 test("a busy host port is refused by name, and nothing stays bound", async (t) => {
   const holder = createServer();
   await new Promise((r) => holder.listen({ host: EDGE_HOST, port: 0 }, r));
@@ -73,8 +88,8 @@ test("a busy host port is refused by name, and nothing stays bound", async (t) =
     { bundle: "orders", name: "grpc", port: free, appProtocol: "art.grpc", socketPath: "/nowhere" },
     { bundle: "dolt", name: "mysql", port: busy, appProtocol: "art.mysql", socketPath: "/nowhere" },
   ];
-  await assert.rejects(
-    openEdgeListeners(edges, { errLog: () => {} }),
+  assert.match(
+    (await refusedWith(edges)).message,
     new RegExp(`host port 127\\.0\\.0\\.1:${busy} is already in use, and bundle "dolt" port "mysql" \\(expose = "edge"\\) publishes on it\\. Nothing was started\\.`),
   );
   // The listener that DID bind first was closed again.
@@ -107,9 +122,11 @@ for (const [label, listenArgs] of [
       { bundle: "orders", name: "grpc", port: free, appProtocol: "art.grpc", socketPath: "/nowhere" },
       { bundle: "dolt", name: "mysql", port: held, appProtocol: "art.mysql", socketPath: "/nowhere" },
     ];
-    await assert.rejects(
-      openEdgeListeners(edges, { errLog: () => {} }),
-      new RegExp(`host port 127\\.0\\.0\\.1:${held} is already in use, and bundle "dolt" port "mysql" \\(expose = "edge"\\) publishes on it\\. Nothing was started\\.`),
+    assert.match(
+      (await refusedWith(edges)).message,
+      // At the loopback address on Linux, where a wildcard listener holds it
+      // too, and at the wildcard one on macOS, where it does not.
+      new RegExp(`host port (127\\.0\\.0\\.1|0\\.0\\.0\\.0|\\[::\\]):${held} is already in use, and bundle "dolt" port "mysql" \\(expose = "edge"\\) publishes on it\\. Nothing was started\\.`),
     );
     // The listener that bound first was released; the holder still serves.
     const again = createServer();
@@ -118,6 +135,42 @@ for (const [label, listenArgs] of [
     assert.equal(await exchange(held, ""), "held", "the holder still serves its port");
   });
 }
+
+/** A `createServer` of a machine that answers the binds `refuses` gives a code for with it, and makes any other. */
+const refusing = (refuses) => (onConnection) => {
+  const server = createServer(onConnection);
+  const listen = server.listen.bind(server);
+  server.listen = (options, bound) => {
+    const code = refuses(options);
+    if (code === undefined) return listen(options, bound);
+    queueMicrotask(() => server.emit("error", Object.assign(new Error(`listen ${code}: ${options.host}:${options.port}`), { code })));
+    return server;
+  };
+  return server;
+};
+
+test("a port held at a wildcard address alone, as macOS lets one be, is refused by name before the loopback bind that would take it", async () => {
+  const port = await freePort(EDGE_HOST);
+  for (const [host, at] of [["0.0.0.0", `0.0.0.0:${port}`], ["::", `[::]:${port}`]]) {
+    const { message } = await refusedWith(
+      [{ bundle: "dolt", name: "mysql", port, appProtocol: "art.mysql", socketPath: "/nowhere" }],
+      { createServer: refusing((options) => (options.host === host ? "EADDRINUSE" : undefined)) },
+    );
+    assert.ok(message.startsWith(`host port ${at} is already in use, and bundle "dolt" port "mysql" (expose = "edge") publishes on it. Nothing was started.`), message);
+  }
+});
+
+test("an edge port whose bind is refused for another reason is refused by name, with why, and nothing stays bound", async () => {
+  const free = await freePort(EDGE_HOST);
+  const { message } = await refusedWith([
+    { bundle: "orders", name: "grpc", port: free, appProtocol: "art.grpc", socketPath: "/nowhere" },
+    { bundle: "web", name: "http", port: 80, appProtocol: "art.http", socketPath: "/nowhere" },
+  ], { createServer: refusing(({ port }) => (port === 80 ? "EACCES" : undefined)) });
+  assert.equal(message, "could not publish edge: 127.0.0.1:80 → web.http (art.http): could not tell whether port 80 is free: listen EACCES: 127.0.0.1:80");
+  const again = createServer();
+  await new Promise((resolve, reject) => { again.once("error", reject); again.listen({ host: EDGE_HOST, port: free }, resolve); });
+  await new Promise((r) => again.close(r));
+});
 
 test("listeners bind loopback only, relay bytes after activation, and free the port on close", async (t) => {
   // The directory `cluster up` gives a bundle's sockets, short enough for

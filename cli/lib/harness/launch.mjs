@@ -38,7 +38,7 @@
 // Per cloister-eb27ae (mint-before-precondition) and cloister-eb33d4
 // (--help minted a credential). Both were ordering bugs in a script.
 
-import { execFileSync, spawn as nodeSpawn } from "node:child_process";
+import { spawn as nodeSpawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   writeFileSync, rmSync, existsSync, readFileSync, realpathSync,
@@ -66,13 +66,14 @@ import {
   stopGroup,
 } from "../child-processes.mjs";
 import { assertConfigSourcesSafe, ConfigSourceError } from "../dev/config-sources.mjs";
-import { startLocalRouter } from "../dev/router.mjs";
+import { ROUTER_PORT, startLocalRouter } from "../dev/router.mjs";
 import { CAS_WASM, ensureWorkerArtifacts } from "../dev/worker-artifacts.mjs";
 import { wranglerBin } from "../dev/wrangler-bin.mjs";
 import { WRANGLER_CONFIG_NAMES, wranglerConfigIn } from "../dev/wrangler-config.mjs";
 import { EnvFileError, envFileText } from "../dev/wrangler-env-files.mjs";
 import { commandOnPath, isExecutableFile } from "../executable.mjs";
 import { resolveInstallLayout } from "../install-layout.mjs";
+import { addressInUse } from "../ports.mjs";
 import { signalStatus } from "../stop-signals.mjs";
 import {
   readProviderRecord,
@@ -114,7 +115,7 @@ import {
 
 export { LaunchUsageError, PreconditionError, validateWorkdirSet };
 
-const CLOISTER_BASE = "http://127.0.0.1:8787";
+const CLOISTER_BASE = `http://127.0.0.1:${ROUTER_PORT}`;
 const DEFAULT_SHIM_PORT = 8799;
 
 /**
@@ -162,7 +163,7 @@ function runState(deps) {
 export const HARNESS_SHIM = "src/harness-shim/main.ts";
 // Companion Workers start here, above cloister's 8787 and the shim's 8799.
 // wrangler dev defaults to 8787 for EVERY worker, so an unported companion
-// takes cloister's port and the run dies on `Address already in use`.
+// takes cloister's port, which cloister's own wrangler is then refused.
 const COMPANION_PORT_BASE = 8810;
 
 /**
@@ -1186,8 +1187,8 @@ export function buildPolicy(plan, commitment) {
  *
  * `wrangler dev` defaults to 8787 and NEITHER cloister's wrangler.toml nor
  * notme's declares a port. Started with no `--port`, the companion binds 8787
- * first and then cloister's own `task dev` dies on `Address already in use` —
- * so the feature meant to connect a binding would instead break every run.
+ * first and then cloister's own `wrangler dev`, which is named it, is refused
+ * it, so the feature meant to connect a binding would instead break every run.
  *
  * Ports are assigned off COMPANION_PORT_BASE by index, which is safe because
  * wrangler pairs service bindings through its dev registry by worker NAME, not
@@ -1267,72 +1268,49 @@ export function resolveCompanionWorkers(wranglerToml, env = process.env) {
  * own, and the run stops the group, not the child: SIGTERM, then SIGKILL when
  * it has not ended within the grace (`stopGroup`, ../child-processes.mjs).
  *
- * ── Why the child alone is not enough ──────────────────────────────────────
- *
  * cloister is started through wrangler, which spawns `workerd`. That is a
  * GRANDCHILD: stopping only wrangler can leave it running, holding its ports,
- * after the run has exited.
- *
- * Observed directly — five leaked cloisters after five runs:
- *
- *     8787: BUSY -> …/workerd     8790: BUSY -> …/workerd
- *     8788: BUSY -> …/workerd     8791: BUSY -> …/workerd
- *     8789: BUSY -> …/workerd
- *
- * The leak is worse than untidy. wrangler falls forward to the next free port,
- * so run N+1's cloister binds 8788 while `waitForHealth` polls 8787 — and gets
- * a healthy 200 from the STALE server. The run then looks fine while the shim
- * talks to an old build. A leak that makes the health check lie is the failure
- * mode "silence is evidence" is meant to prevent.
+ * after the run has exited, as five runs once left five, at 8787 to 8791.
  */
 
-/** The ports a run owns: the router's, the shim's, and each companion Worker's it starts. */
+/** The ports a run serves at: the router's, the shim's, and each companion Worker's it starts. */
 function ownedPorts(/** @type {import("./types.mjs").LaunchPlan} */ plan) {
-  return [8787, plan.shimPort, ...plan.companions.filter((c) => c.dir).map((c) => c.port)];
+  return [ROUTER_PORT, plan.shimPort, ...plan.companions.filter((c) => c.dir).map((c) => c.port)];
 }
 
 /**
- * Refuse to launch when a port the run OWNS is already taken.
+ * Refuse a run while something else holds a port it serves at. Its health
+ * check, its shim and its harness each reach a server by its port, so what
+ * answers there must be what the run started: a gateway that an earlier run
+ * left, say, answers a health check as well as this run's (ADR-0042, amended
+ * 2026-12-24).
  *
- * ── Why this is fail-closed and not a warning ──────────────────────────────
- *
- * `wrangler dev` does not fail on a busy port — it falls forward to the next
- * free one. So a leaked cloister on 8787 means run N+1 binds 8788 while
- * `waitForHealth` polls 8787 and gets a healthy 200 from the STALE server. The
- * run reports success, and the shim spends the session talking to an old build.
- * Every signal says fine. Observed exactly this, five leaks deep.
- *
- * Stopping each child's group stops this run from leaking. This stops a run
- * from STARTING on top of anything else holding the port — another session, a
- * `cloister dev serve` in a terminal, or an unrelated server. The two are complements:
- * neither alone makes the health check trustworthy.
- *
- * Named, with the fix in the message, because "port busy" is only actionable if
- * you know which process to look for.
+ * A port taken after this is refused by the process the run named it to, which
+ * ends.
  *
  * @param {number[]} ports
- * @param {{probe?: (port: number) => boolean}} [deps]
+ * @returns {Promise<void>}
  */
-export function assertPortsFree(ports, deps = {}) {
-  const probe = deps.probe ?? ((/** @type {number} */ port) => {
-    try {
-      execFileSync("lsof", ["-ti", `:${port}`], { stdio: ["ignore", "pipe", "ignore"] });
-      return true;  // lsof exits 0 only when something holds the port
-    } catch {
-      return false; // non-zero = nothing listening. Also the case when lsof is
-                    // absent, which degrades to today's behaviour rather than
-                    // blocking a launch over a missing diagnostic tool.
-    }
-  });
-  const busy = ports.filter((p) => probe(p));
-  if (busy.length === 0) return;
+export async function assertPortsFree(ports) {
+  const twice = ports.find((port, i) => ports.indexOf(port) !== i);
+  if (twice !== undefined) {
+    // The router's and the companions' differ, so the shim's is one of the two.
+    throw new PreconditionError(
+      `port ${twice} is the harness shim's, and another of the run's own processes serves there: ` +
+        "name the shim another port (HARNESS_SHIM_PORT)",
+    );
+  }
+  const held = [];
+  for (const port of ports) {
+    const at = await addressInUse(port);
+    if (at !== null) held.push({ port, at });
+  }
+  if (held.length === 0) return;
   throw new PreconditionError(
-    `port${busy.length > 1 ? "s" : ""} already in use: ${busy.join(", ")}\n` +
-    `  A run owns these, and wrangler does NOT fail on a busy port — it moves to\n` +
-    `  the next one, so the health check would pass against whatever is already\n` +
-    `  there and the session would talk to the wrong server.\n` +
-    `  Find it:  lsof -ti :${busy[0]}\n` +
-    `  Clear it: pkill -f workerd; pkill -f "wrangler dev"`,
+    `already in use: ${held.map(({ at }) => at).join(", ")}\n` +
+      "  A run serves at its own ports, and starts only while nothing else holds one.\n" +
+      `  Find what does: lsof -nP -iTCP:${held.map(({ port }) => port).join(",")} -sTCP:LISTEN\n` +
+      "  A workerd there may be one a killed run left: stop its `wrangler dev`.",
   );
 }
 
@@ -1607,7 +1585,10 @@ export async function launchSession(plan, artifacts, deps = {}) {
   try {
     // A port taken while the run's authority was made is refused here, with
     // what the run wrote removed (`launch` refused one taken before it).
-    (deps.assertPortsFree ?? assertPortsFree)(ownedPorts(plan));
+    await (deps.assertPortsFree ?? assertPortsFree)(ownedPorts(plan));
+    // A stop that came meanwhile has ended the run, which would stop nothing
+    // started from here on.
+    ending.signal.throwIfAborted();
 
     // Companion Workers FIRST: wrangler pairs service bindings through its dev
     // registry at startup, so one started after cloister still reports
@@ -1911,7 +1892,7 @@ export async function launch(request, deps = {}) {
     const ensure = deps.ensureWorkerArtifacts ?? ensureWorkerArtifacts;
     const env = deps.env ?? process.env;
     if (!plan.setupOnly) {
-      (deps.assertPortsFree ?? assertPortsFree)(ownedPorts(plan));
+      await (deps.assertPortsFree ?? assertPortsFree)(ownedPorts(plan));
       await ensure({ root: plan.root, env, log, stop });
     } else if (plan.confinementManifest) {
       await ensure({ root: plan.root, env, log, stop, modules: [CAS_WASM] });

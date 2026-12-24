@@ -9,11 +9,14 @@
 // holds besides reaches it, or the workerd it starts. The Worker reaches a
 // server on the host's loopback address, as the run's gateway reaches the
 // run's receipt signer (cli/lib/harness/receipt-signer.mjs). The environment's
-// exact values are held in cli/test/harness/environment.test.mjs.
+// exact values are held in cli/test/harness/environment.test.mjs. Named a port
+// something holds, it serves nowhere and ends, which is why a run names each
+// of its own its port.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
 import { createServer } from "node:net";
@@ -89,7 +92,8 @@ function environmentNamesOf(/** @type {string} */ pid) {
   return readFileSync(`/proc/${pid}/environ`, "utf8").split("\0").filter(Boolean).map((entry) => entry.slice(0, entry.indexOf("=")));
 }
 
-test("a run's wrangler dev serves its Worker with the environment the run states, keeps its files in the run's directories, and holds nothing else of the operator's", async (t) => {
+/** A Worker of the test's own, a home, and the directories a run gives its wranglers, beneath one the caller removes. */
+function runDirectories() {
   const installed = wranglerBin(REPO);
   assert.ok(installed, "the checkout has a wrangler installed");
   const dir = mkdtempSync(join(tmpdir(), "run-wrangler-"));
@@ -111,6 +115,15 @@ test("a run's wrangler dev serves its Worker with the environment the run states
     "};",
     "",
   ].join("\n"));
+  // The update check's answer, as recent: were it asked, it asks no registry.
+  mkdirSync(join(dirs.tmpDir, "update-check"));
+  writeFileSync(join(dirs.tmpDir, "update-check", "wrangler-latest.json"),
+    JSON.stringify({ latest: installed.version, lastUpdate: Date.now() }));
+  return { installed, dir, home, worker, dirs };
+}
+
+test("a run's wrangler dev serves its Worker with the environment the run states, keeps its files in the run's directories, and holds nothing else of the operator's", async (t) => {
+  const { installed, dir, home, worker, dirs } = runDirectories();
   // A server on the host's loopback address, as a run's receipt signer listens.
   const loopbackAsked = [];
   const loopback = createHttpServer((request, response) => {
@@ -128,10 +141,6 @@ test("a run's wrangler dev serves its Worker with the environment the run states
   const marked = join(dir, "node-options-reached");
   writeFileSync(preload, `require("node:fs").writeFileSync(${JSON.stringify(marked)}, "");\n`);
   const configDump = join(dir, "workerd-config.txt");
-  // The update check's answer, as recent: were it asked, it asks no registry.
-  mkdirSync(join(dirs.tmpDir, "update-check"));
-  writeFileSync(join(dirs.tmpDir, "update-check", "wrangler-latest.json"),
-    JSON.stringify({ latest: installed.version, lastUpdate: Date.now() }));
 
   const operatorEnv = {
     HOME: home,
@@ -207,4 +216,27 @@ test("a run's wrangler dev serves its Worker with the environment the run states
 
   // It ends on the run's stop, within the grace a run gives it.
   assert.equal(await stopGroup(child), "ended");
+});
+
+test("a wrangler dev named a port something holds serves nowhere, says which address it could not bind, and ends", async (t) => {
+  const { installed, dir, home, worker, dirs } = runDirectories();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  // The port is held by a server that answers nothing: a run's health check
+  // would ask it in the gateway's place.
+  const holder = createServer();
+  await new Promise((done, fail) => { holder.once("error", fail); holder.listen(0, "127.0.0.1", () => done(undefined)); });
+  t.after(() => holder.close());
+  const { port } = /** @type {import("node:net").AddressInfo} */ (holder.address());
+  const child = spawn(process.execPath, [
+    installed.bin, "dev", "--config", join(worker, "wrangler.toml"),
+    "--ip", "127.0.0.1", "--port", String(port), "--inspector-port", String(await freePort()),
+  ], { cwd: worker, env: wranglerEnvironment({ HOME: home, PATH: process.env.PATH ?? "" }, dirs), stdio: ["ignore", "pipe", "pipe"], detached: true });
+  t.after(() => stopGroup(child));
+  let output = "";
+  child.stdout.on("data", (chunk) => { output += chunk; });
+  child.stderr.on("data", (chunk) => { output += chunk; });
+  const [code, signal] = await once(child, "close", { signal: AbortSignal.timeout(90_000) });
+  assert.deepEqual({ code, signal }, { code: 1, signal: null }, output);
+  assert.ok(output.includes(`Address already in use (127.0.0.1:${port})`), output);
+  assert.equal(output.includes("Ready on"), false, output);
 });

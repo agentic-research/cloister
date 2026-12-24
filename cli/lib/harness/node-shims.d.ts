@@ -28,11 +28,6 @@ declare module "node:child_process" {
     args: readonly string[],
     options?: Record<string, unknown>,
   ): ChildProcess;
-  export function execFileSync(
-    file: string,
-    args?: readonly string[],
-    options?: Record<string, unknown>,
-  ): string;
   // ensureWorkerArtifacts (cli/lib/dev/worker-artifacts.mjs) builds the
   // Worker's wasm with cargo before the router starts (cloister-1b92fa).
   export function spawnSync(
@@ -130,6 +125,16 @@ declare module "node:http" {
     options: { requestTimeout: number; headersTimeout: number; connectionsCheckingInterval: number },
     handler: (request: IncomingMessage, response: ServerResponse) => void,
   ): Server;
+}
+
+// The port check (cli/lib/ports.mjs) binds a port and lets it go.
+declare module "node:net" {
+  export interface Server {
+    once(event: "error", cb: (error: Error & { code?: string }) => void): void;
+    listen(address: { host: string; port: number }, cb: () => void): void;
+    close(cb: () => void): void;
+  }
+  export function createServer(onConnection: (client: { destroy(): void }) => void): Server;
 }
 
 // A media type is read by the MIME grammar (./receipt-signer.mjs, and

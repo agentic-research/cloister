@@ -187,6 +187,10 @@ export const LAYERS = Object.freeze({
   // command `install` made: a driver imports only core and itself, so the one
   // copy is here.
   "cli/lib/executable.mjs": "core/support",
+  // Whether something holds a TCP port. The microVM driver asks it before it
+  // publishes an edge port, and a run, a feature, before it starts: a driver
+  // imports only core and itself, so the one copy is here.
+  "cli/lib/ports.mjs": "core/support",
   // YAML text that every reader reads as written. Two drivers write YAML for
   // readers of different YAML versions (compose's, and kubectl's and kind's),
   // and a driver imports only core and itself, so the one writer is here. It

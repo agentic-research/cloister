@@ -304,7 +304,7 @@ export class PreconditionError extends Error {
  * @property {(url: string, timeoutMs: number, signal?: AbortSignal) => Promise<void>} [waitForPort]
  * @property {(child: any) => Promise<"ended" | "killed" | "running">} [stopGroup]
  *   Stops a child's process group (../child-processes.mjs).
- * @property {(ports: number[]) => void} [assertPortsFree]
+ * @property {(ports: number[]) => void | Promise<void>} [assertPortsFree]
  * @property {AbortSignal} [stop]  Aborted, with a StopRequested, when the run
  *   is asked to stop (`launch` listens).
  * @property {(options: object) => import("../child-processes.mjs").StopListening} [listenForStop]
