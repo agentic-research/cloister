@@ -1,6 +1,6 @@
 ---
 title: "Threat model — Interlace lease + attestation surface"
-status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22 and eighteen times 2026-12-23 — see callouts below)
+status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22 and nineteen times 2026-12-23 — see callouts below)
 scope: cloister-bd7770 (lease middleware, shipped), cloister-9d49eb (cert chain verifier, shipped), cloister-bd5241 (TS wrapper, shipped), cloister-bdcbe7 (peer_attestations, shipped), cloister-bdef0c (disclosure endpoint, shipped), cloister-c80953 (confinement/v1 §7 identity-digest verify — the runner recomputes the enforced manifest's BLAKE3 digest and fail-closes against the cert-committed value before Sandbox::apply; shipped)
 related_adrs:
   - 0007-interlace-substrate.md
@@ -14,6 +14,20 @@ audit_log: _agent_log/theoretical-foundations-analyst_2026-05-09_agent_log.md (g
 > from outside in. The honest disposition of each invariant — covered, gap,
 > or known-weak — is recorded in §11 *Test contract*. Do not skip §11; that
 > is where the tests-vs-claims accounting lives.
+
+## Status update 2026-12-23 — the shim follows no redirect
+
+The harness shim follows no redirect: a 3xx the gateway answers with, an
+upstream's that the vault relays among them (ADR-0082, amended 2026-12-21),
+is the answer the shim relays to the harness, whose client may follow it
+itself (ADR-0040, amended 2026-12-23). So what the shim sends, the lease's
+headers and in audit mode the harness's own credential among it, goes to the
+gateway alone, whatever the gateway answers. In §11 a row is added to
+group R:
+
+| Row | Change | Test |
+|---|---|---|
+| R.14 | **Added**: the shim follows no redirect, and relays a 3xx as the gateway wrote it | `lint/test/harness-shim-surfaces.test.mjs` |
 
 ## Status update 2026-12-23 — a receipt commits to the length its answer is sent with
 
@@ -1028,6 +1042,7 @@ under the current bead (cloister-bd32b1) or a derivative bead.
 | R.11 | With `CLOISTER_MODE=dev` and `DEV_RECEIPT_SIGNER` set, the gateway signs each receipt through the run's signer alone, reading its origin as one on `127.0.0.1` as the URL parser writes an origin and its token as a `b64token`, and refusing either by the variable's name. When the signer refuses a commitment or does not answer, the answer carries no receipt, and no other key signs it. Outside dev mode neither name is read | `test/routes/receipt-emitter.test.ts`, `test/wire/receipt-delegated-signer.test.ts` |
 | R.12 | A run serves its signer once its authority is made, for that authority, gives the gateway its origin and token in the run's own file, and stops it once, however the run ends; a stop while the authority is made starts none, and a Worker `wrangler dev` serves with a run's environment reaches it | `cli/test/harness/run-variables.test.mjs`, `cli/test/harness/run-ends.test.mjs`, `cli/test/harness/run-wrangler.test.mjs` |
 | R.13 | The shim forwards a request to the gateway's MCP edge (`/mcp`) and vault proxy (a path beneath `/vault/proxy/`) alone, the paths `src/manifest/route-paths.ts` writes, read from its target by the URL parser onto the gateway's origin with dot segments resolved. Any other path, and a target not in origin-form, it answers itself before it asks for a certificate, signing nothing and sending nothing. It signs the URL it sends, as Node's fetch writes it on the request line, and refuses a `CLOISTER_BASE_URL` that names no origin, naming the setting and not its value | `lint/test/harness-shim-surfaces.test.mjs` |
+| R.14 | The shim's request to the gateway follows no redirect (`redirect: "manual"`): a 3xx the gateway answers with reaches the harness with the status, `Location` and body the gateway wrote, and the address the `Location` names receives nothing from the shim, on either surface and for each method, in audit mode as in custody | `lint/test/harness-shim-surfaces.test.mjs` |
 
 ### P. A run's host processes (ADR-0042, amended 2026-12-23)
 

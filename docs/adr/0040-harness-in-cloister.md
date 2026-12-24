@@ -11,9 +11,9 @@
 
 Amended 2026-12-22, below: a run authenticates only in a mode its target
 declares, and a target declares at least one. Amended 2026-12-23, below,
-twice: the shim's certificates come from the run that started it, or from a
-program it runs; and the shim forwards a request to the gateway's MCP edge and
-vault proxy alone.
+three times: the shim's certificates come from the run that started it, or
+from a program it runs; the shim forwards a request to the gateway's MCP edge
+and vault proxy alone; and it follows no redirect.
 
 ## Context
 
@@ -301,3 +301,34 @@ not paths, answered by the shim with nothing sent and no certificate asked
 for; a path whose dot segments reach a surface or leave one; the URL the
 gateway receives and the signature over it; and `CLOISTER_BASE_URL`'s
 refusals, which repeat no value.
+
+## Amendment 2026-12-23 — the shim follows no redirect (`cloister-ca2582`)
+
+The shim's request to the gateway followed a redirect, as `fetch` does unless
+a request says otherwise. The vault's request to an upstream follows none: it
+relays a 3xx to its caller, the shim, as a reverse proxy relays one (ADR-0082,
+amended 2026-12-21). The shim then followed it to the address its `Location`
+named: after a 301, 302 or 303 as a `GET`, and after a 307 or 308 with the
+method and body it had sent, which `fetch` could not send again, so the
+request failed. `fetch` drops `Authorization` when a redirect leaves the
+gateway's origin and keeps every other header, so a request it followed
+carried the lease's other headers there, and in audit mode the harness's own
+`Authorization`, which the shim carries as `x-harness-authorization`.
+
+### Decision
+
+**The shim follows no redirect.** Its request to the gateway sets
+`redirect: "manual"`, as the vault's request to an upstream does
+(`outboundRequest`, `vault/src/inject.ts`), and a 3xx the gateway answers with
+is the answer the shim relays: its status, its `Location` and its body, which
+the harness's client may follow itself, as it would with no shim. So what the
+shim sends goes to the gateway's two surfaces alone (the amendment above),
+whatever the gateway answers.
+
+### Tests
+
+`lint/test/harness-shim-surfaces.test.mjs`: on each surface, for each redirect
+status (301, 302, 303, 307, 308), a `POST` with a body and a `GET`, in audit
+mode: the client receives the status, the `Location` and the body the gateway
+wrote, the gateway receives each request once with the harness's credential,
+and the address the `Location` names receives nothing.
