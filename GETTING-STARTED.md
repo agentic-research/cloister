@@ -817,9 +817,10 @@ unavailable`). It is off only under `CLOISTER_MODE=dev` with no authority set
 `wrangler dev`, which binds it over `wrangler.toml`'s `[vars]`:
 
 ```sh
-# .env.local (gitignored; `task dev:bootstrap` writes it)
+# .env.local (gitignored; `task dev:bootstrap` adds the first two)
 INTERLACE_ROOT_PUBKEY=<base64-of-master-pubkey>
-INTERLACE_MASTER_PUBKEY=<same>
+INTERLACE_ACTOR_FP=<that key's fingerprint, sha256:...>
+INTERLACE_MASTER_PUBKEY=<the same key>
 INTERLACE_DISCLOSURE_HMAC_KEY=<random-hmac-key>
 # Interlace 0.2.0 receipts: the gateway signs each answer a lease admitted, and
 # a peer, the harness shim among them, refuses one without a valid receipt
@@ -829,18 +830,26 @@ RECEIPT_EPOCH=1
 
 `INTERLACE_ROOT_PUBKEY` is the key the authority signs with now, and the
 gateway takes the CA bundle of no other
-([ADR-0007](docs/adr/0007-interlace-substrate.md), amended 2026-12-24). When
-the authority rotates its master key, give the gateway the new one here and as
-`INTERLACE_MASTER_PUBKEY`: until then it refuses each lease with `-32005`, and
-its log names both keys. signet prints the key of an authority that is running:
+([ADR-0007](docs/adr/0007-interlace-substrate.md), amended 2026-12-24).
+`INTERLACE_MASTER_PUBKEY` is the key it publishes as its actor's, in its
+discovery index and identity bridge, and `INTERLACE_ACTOR_FP` is that key's
+fingerprint. When the authority rotates its master key, give the gateway the
+new one as both, and its fingerprint. Until then it refuses each lease with
+`-32005`, and its log names both keys. While the actor's key and fingerprint
+do not match, the pages that publish them answer 503, and its log names both
+fingerprints. signet prints the key of an authority that is running, and the
+fingerprint is the SHA-256 of its 32 bytes:
 
 ```sh
-signet authority pubkey --url https://auth.notme.bot
+key=$(signet authority pubkey --url https://auth.notme.bot)
+echo "$key"
+echo "sha256:$(printf %s "$key" | base64 -d | shasum -a 256 | cut -c1-64)"
 ```
 
 For a local notme, delete the `INTERLACE_ROOT_PUBKEY` and `INTERLACE_ACTOR_FP`
 lines of `.env.local` and run `task dev:bootstrap` again, which adds the key
-notme signs with now and its fingerprint.
+notme signs with now and its fingerprint. Then give `INTERLACE_MASTER_PUBKEY`
+the same key, if the file sets it.
 
 The gateway records the public half of `RECEIPT_SIGNING_KEY` at
 `RECEIPT_EPOCH` before it signs, and serves it at

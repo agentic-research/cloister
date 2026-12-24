@@ -107,14 +107,20 @@ export interface Metadata {
 // ── Interlace identity + policy (ADR-0007) ────────────────────────────────
 
 export interface Actor {
-  /** "sha256:<hex>" — empty string disables Interlace discovery. */
+  /**
+   * "sha256:" and the 64 lowercase hex digits of the SHA-256 of the master
+   * public key, which `checkGateway` holds it to. Empty, `INTERLACE_ACTOR_FP`
+   * gives it, and with neither the gateway publishes no actor.
+   */
   fingerprint:     string;
-  /** "ed25519" | "ml-dsa-44" */
+  /** The master key's algorithm: ed25519 unless declared, the one `checkGateway` admits. */
   algorithm:       string;
   /**
-   * Env-var binding name holding the master public key (SPKI/raw bytes).
-   * Left out, the identity routes publish no key, as they do when the
-   * binding's value is empty; a cluster that declares none of them gives none.
+   * The binding that holds the master public key, its 32 bytes in base64 or
+   * base64url, which the identity routes publish only as the key `fingerprint`
+   * names (`declaredActor`, src/routes/published-actor.ts). Left out, they
+   * publish no key, as they do when the binding's value is empty; a cluster
+   * that declares none of them gives none.
    */
   pubkeyBinding:   BindingName<"text"> | "";
   /** URL to attestation chain repo, or empty for in-DO storage. */

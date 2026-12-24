@@ -1637,13 +1637,18 @@ struct GatewayMetadata {
 }
 
 struct Actor {
-  # SHA-256 fingerprint of the master public key, formatted as
-  # "sha256:<hex>". Empty string ⇒ Interlace discovery disabled.
+  # "sha256:" and the 64 lowercase hex digits of the SHA-256 of the actor's
+  # master public key. Empty, the gateway takes the fingerprint
+  # INTERLACE_ACTOR_FP gives, and with neither it publishes no actor.
   fingerprint     @0 :Text;
-  # Master-key signature algorithm: "ed25519" or "ml-dsa-44".
-  algorithm       @1 :Text;
-  # Name of the env-var binding holding the master public key (e.g.
-  # "INTERLACE_MASTER_PUBKEY"). Key bytes never appear in the manifest.
+  # The master key's signature algorithm: ed25519 unless declared, and the
+  # gateway refuses any other, since it publishes the key as an Ed25519 key
+  # (ADR-0007, amended 2026-12-24).
+  algorithm       @1 :Text = "ed25519";
+  # Name of the binding that holds the master public key (e.g.
+  # "INTERLACE_MASTER_PUBKEY"): its 32 bytes, in base64 or base64url, which
+  # the gateway publishes only as the key `fingerprint` names. The key never
+  # appears here.
   pubkeyBinding   @2 :Text;
   # Where this actor publishes its bilateral attestation chains. Empty
   # ⇒ in-DO storage (the BeadStore `peer_attestations` table per

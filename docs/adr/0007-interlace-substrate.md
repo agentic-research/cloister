@@ -1360,6 +1360,70 @@ and §11 rows C.14 to C.16. Tests: `test/storage/bundle-canonical.test.ts`,
 `test/storage/ca-bundle-cache.test.ts`, `test/storage/ca-bundle-source.test.ts`,
 `test/routes/lease-middleware.test.ts`, `test/routes/disclosure.test.ts`.
 
+## Amendment 2026-12-24 — the gateway publishes its actor's key as the key its fingerprint names (cloister-ca2582)
+
+**Context.** An actor is its master public key (interlace-spec 0.1.0 §1.1),
+and its fingerprint is the SHA-256 of that key's 32 bytes, which a receipt
+names as `actor_fp` (RECEIPTS.md §2.1) and a verifier compares with the one it
+pinned (§2.2.1 step 6). The gateway publishes both. The discovery index gives
+them as `fingerprint` and `master_public_key`, and the identity bridge as the
+`kid` and `x` of a JWK and as the hex of a NIP-05 name. Two settings give them
+to the gateway: the fingerprint is `[gateway.actor].fingerprint`, or
+`INTERLACE_ACTOR_FP` where the declaration gives none, and the key is the text
+of the binding `[gateway.actor].pubkeyBinding` names. Each page writes the key
+in a form of its own: base64 in the index, base64url in a JWK (RFC 8037 §2),
+hex in NIP-05.
+
+**Decision.**
+
+- One reader gives the index and the identity bridge the actor
+  (`declaredActor`, `src/routes/published-actor.ts`): its fingerprint, and the
+  32 bytes its key's binding writes, in base64 or base64url
+  (`ed25519PublicKeyBytes`, amended above). The key is the one the fingerprint
+  names, its SHA-256 compared with it. Each page writes those bytes in its own
+  form.
+- What a declaration says of its actor is checked where every declaration is
+  (`checkGateway`). A `fingerprint` is empty, or `sha256:` and 64 lowercase
+  hex digits: one form, which `cluster.toml`'s parser and `INTERLACE_ACTOR_FP`
+  are held to by the same function (`isActorFingerprint`,
+  `src/routes/actor-fingerprint.ts`). The `algorithm` is `"ed25519"`, since
+  each of these pages writes an Ed25519 key, and the schema gives it as the
+  default (ADR-0031, amended 2026-12-24).
+- What only a binding's value shows is refused when a page is asked for. When
+  `INTERLACE_ACTOR_FP` is no fingerprint, when the binding's text writes no
+  Ed25519 key, and when the key is not the one the fingerprint names, the
+  gateway cannot say who its actor is, so the index and each of the bridge's
+  five paths answer 503, as a run's gateway does when its variables name no
+  authority (ADR-0042, amended 2026-12-24). The log names the setting, and for
+  a key that is another's, the two fingerprints. It never holds a key's text,
+  or a fingerprint setting that is no fingerprint.
+- The binding holds the actor's master public key, never a delegated
+  signer's. With `NOTME_JWT` bound, the JWKS asks that signer for the key it
+  signs tokens with, reads it as it reads the actor's, and answers 503 when it
+  is no Ed25519 key. The JWK's `kid` is the actor's fingerprint either way, as
+  the token's is (ADR-0086).
+- A fingerprint with no key bound is published without one, as in a checkout
+  `cloister dev bootstrap` set up: the index writes an empty
+  `master_public_key`, and the pages that are a key, NIP-05 and a JWKS with no
+  signer bound, answer 503, as before.
+
+**Consequences.**
+
+- A peer that takes the actor from any of these pages takes the key its
+  fingerprint names.
+- An operator whose binding holds another key, a delegated signer's among
+  them, gives it the master's (`signet authority pubkey` prints it) or leaves
+  it empty. These routes answer 503 until then. A new master key has a new
+  fingerprint, so a rotation gives the gateway both.
+- A `[gateway.actor]` that declares another algorithm, or a fingerprint of
+  another form, is refused when the declaration is rendered and when the
+  gateway starts.
+
+Threat model §2 and §11 row L.30. Tests: `test/routes/published-actor.test.ts`,
+`test/routes/actor-fingerprint.test.ts`, `test/routes/well-known.test.ts`,
+`test/routes/well-known-identity.test.ts`, `test/manifest/declaration.test.ts`,
+`cli/test/cluster/emit-gateway.test.mjs`.
+
 ## See also
 
 - [ADR-0001](0001-workerd-mcp-gateway.md) — workerd choice; closes the

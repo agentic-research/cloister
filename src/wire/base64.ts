@@ -42,16 +42,7 @@ export function base64Encode(bytes: Uint8Array): string {
 
 /** RFC 4648 §5 base64url of `bytes`, without padding (§3.2). */
 export function base64UrlEncode(bytes: Uint8Array): string {
-  return base64ToBase64Url(base64Encode(bytes));
-}
-
-/**
- * The base64url text of base64 `text`: each of §4's two characters written as
- * §5's, and the padding dropped. It reads no bytes, so text that is not base64
- * comes back as it was but for those three characters.
- */
-export function base64ToBase64Url(text: string): string {
-  return text.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return base64Encode(bytes).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
 /**

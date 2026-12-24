@@ -23,12 +23,12 @@
 //                                            carries its receipt
 //                                            (RECEIPTS.md §2.6)
 //
-// All five concrete paths share one EdgeRoute because they all project
-// the same underlying identity surface: `manifest.actor.fingerprint`,
-// the master pubkey at `env[actor.pubkeyBinding]`, and the capabilities
-// aggregated across the manifest's mcp routes. Splitting into five
-// EdgeRoute classes would multiply boilerplate (constructor, match,
-// readEnv, JSON envelope) with no semantic gain.
+// All five concrete paths share one EdgeRoute because they all publish
+// one identity: the actor the gateway's declaration names, its fingerprint
+// and the key that fingerprint names, which one reader gives them and the
+// discovery index alike (`declaredActor`, `published-actor.ts`). Splitting
+// into five EdgeRoute classes would multiply boilerplate (constructor,
+// match, readEnv, JSON envelope) with no semantic gain.
 //
 // ## What this is NOT
 //
@@ -37,11 +37,11 @@
 //   - No ActivityPub inbox/outbox. WebFinger only handles identity
 //     discovery, not message delivery.
 //   - No relay implementation. NIP-05 is just identity mapping.
-//   - No placeholder identity. The fingerprint, pubkey, and capabilities
-//     all derive from the manifest's real `actor` block + the master
-//     pubkey bytes pinned at deploy time. If `actor.fingerprint` is
-//     empty (Interlace discovery disabled), the bridge returns 404
-//     across all formats — symmetric with WellKnownInterlaceRoute.
+//   - No placeholder identity. The fingerprint and the key are the
+//     declared actor's, the key the one the fingerprint names. With no
+//     fingerprint (Interlace discovery disabled) the bridge returns 404
+//     across all formats, and with settings that name no actor 503,
+//     symmetric with WellKnownInterlaceRoute.
 //
 // ## Token signing
 //
@@ -82,9 +82,9 @@
 // WHICH KEY JWKS PUBLISHES. With `NOTME_JWT` bound, /.well-known/jwks.json
 // asks notme for the delegated key (`JwtSigner.issuerPublicKey(issuer)`) and
 // publishes that, so it always names the key tokens are signed with; it fails
-// closed (503) rather than fall back when the signer refuses or is
-// unreachable. `manifest.actor.pubkeyBinding` is published only when no
-// signer is bound, and then no token can be signed either.
+// closed (503) rather than fall back when the signer refuses, is unreachable
+// or answers with no Ed25519 key. The actor's master key is published only
+// when no signer is bound, and then no token can be signed either.
 //
 // WHO GETS A TOKEN (ADR-0086). Only a caller holding a lease, checked by the
 // lease gate for the one scope it asks for, even with the gate off. The
@@ -93,20 +93,20 @@
 import { claimMatcher, type EdgeRoute } from "../router.ts";
 import { FIXED_MOUNTS, IDENTITY_BRIDGE_PATHS } from "../manifest/route-claims.ts";
 import type { Env } from "../types.ts";
-import { bindingText } from "../core-env.ts";
 import type { Backend, Gateway, Route } from "../manifest/types.ts";
 import { backendTools } from "../manifest/spec.ts";
-import { resolveActorFingerprint } from "./actor-fingerprint.ts";
+import { declaredActor, misconfigured, type PublishedActor } from "./published-actor.ts";
 import { ERR_CA_UNAVAILABLE, gateAndVerify } from "./lease-middleware.ts";
 import { receiptedAnswer } from "./receipt-emitter.ts";
 import { receiptKeyLedger } from "../trust-store.ts";
 import { readScope } from "./lease-scope.ts";
 import { logEvent } from "../obs/log.ts";
-import { base64Decode, base64ToBase64Url, base64UrlEncode } from "../wire/base64.ts";
+import { base64UrlEncode } from "../wire/base64.ts";
 import { bodyText } from "../wire/body-text.ts";
 import { boundedBody } from "../wire/bounded-body.ts";
 import { hexEncode } from "../wire/hex.ts";
 import { hasMediaType } from "../wire/media-type.ts";
+import { ed25519PublicKeyBytes } from "../wire/public-key.ts";
 
 /** The lease gate, injectable for tests. Production uses `gateAndVerify`. */
 export type TokenGate = typeof gateAndVerify;
@@ -153,23 +153,29 @@ export class WellKnownIdentityBridgeRoute implements EdgeRoute {
   }
 
   async handle(request: Request, env: Env): Promise<Response> {
-    // Identity bridge is opt-in via the same lever as the native
-    // One resolver, shared with the discovery doc: manifest value, else the
-    // INTERLACE_ACTOR_FP binding, else genuinely disabled. Before this, an
-    // operator with a live identity who had not restated its digest in the
-    // manifest got the same bare 404 as one who had opted out.
-    const fingerprint = resolveActorFingerprint(this.manifest.actor.fingerprint, env);
-    if (!fingerprint) {
+    const { pathname } = new URL(request.url);
+
+    // The actor every path publishes, read once, as the discovery index reads
+    // it. The bridge is opt-in by the same lever: with no fingerprint, the
+    // manifest's or INTERLACE_ACTOR_FP's, it is genuinely disabled.
+    let actor: PublishedActor | null;
+    try {
+      actor = await declaredActor(this.manifest, env);
+    } catch (error) {
+      const refusal = misconfigured(error, "identity_bridge");
+      // The token endpoint's errors are OAuth's (RFC 6749 §5.2).
+      return pathname === IDENTITY_BRIDGE_PATHS.oauthToken ? tokenIssuanceUnavailable() : refusal;
+    }
+    if (actor === null) {
       return new Response("identity bridge disabled", { status: 404 });
     }
 
-    const url = new URL(request.url);
-    switch (url.pathname) {
+    switch (pathname) {
       case IDENTITY_BRIDGE_PATHS.oidcDiscovery: return this.handleOidcDiscovery(request, env);
-      case IDENTITY_BRIDGE_PATHS.jwks:           return this.handleJwks(request, env);
-      case IDENTITY_BRIDGE_PATHS.webfinger:      return this.handleWebFinger(request, env);
-      case IDENTITY_BRIDGE_PATHS.nostr:    return this.handleNostrNip05(request, env);
-      case IDENTITY_BRIDGE_PATHS.oauthToken:    return this.handleOauthToken(request, env);
+      case IDENTITY_BRIDGE_PATHS.jwks:          return this.handleJwks(request, env, actor);
+      case IDENTITY_BRIDGE_PATHS.webfinger:     return this.handleWebFinger(request, env);
+      case IDENTITY_BRIDGE_PATHS.nostr:         return this.handleNostrNip05(request, actor);
+      case IDENTITY_BRIDGE_PATHS.oauthToken:    return this.handleOauthToken(request, env, actor);
     }
     // Unreachable — match() filters to the five paths above.
     return new Response("not found", { status: 404 });
@@ -198,30 +204,19 @@ export class WellKnownIdentityBridgeRoute implements EdgeRoute {
 
   // ── /.well-known/jwks.json ─────────────────────────────────────────────
 
-  private async handleJwks(request: Request, env: Env): Promise<Response> {
-    // Resolved, not raw: when the fallback supplied the fingerprint the raw
-    // manifest value is "", and a JWK published under an empty `kid` matches
-    // nothing a verifier looks up.
-    const fingerprint = resolveActorFingerprint(this.manifest.actor.fingerprint, env) ?? "";
-
+  private async handleJwks(request: Request, env: Env, actor: PublishedActor): Promise<Response> {
     // ── Ask the signer for its own key ───────────────────────────────────
     //
     // The key published here MUST be the key /oauth/token is signed with, or
-    // every token this IdP issues fails verification. Those are two different
-    // values in two different repos, and the previous arrangement kept them
-    // aligned by asking an operator to copy one into the other by hand —
-    // notme's migration note says "point pubkeyBinding at the delegated key".
-    //
-    // A hand-copied derived value is the drift class this whole surface exists
-    // to remove. It is also unnecessary: notme SERVES the key, and its own
-    // design doc observes that cloister "is already indifferent to which key it
-    // publishes" because `kid` comes from the manifest rather than the key. The
-    // indifference that made copying safe is exactly what makes asking safe.
+    // every token this IdP issues fails verification. The delegated signer
+    // holds that key and serves it, so it is asked for. No setting holds a
+    // copy: the actor's key binding holds the actor's master key, the one its
+    // fingerprint names, and `kid` names either key by that fingerprint.
     //
     // FAIL CLOSED rather than falling back. If the binding exists but the call
-    // fails, publishing `pubkeyBinding` would publish the MASTER while notme
-    // signs with the delegated key — the precise mismatch this removes, and it
-    // would look healthy. A 503 says "not operational", which is true.
+    // fails, publishing the actor's key would publish the MASTER while notme
+    // signs with the delegated key: a mismatch that would look healthy. A 503
+    // says "not operational", which is true.
     const signer = env.NOTME_JWT;
     if (signer && typeof signer.issuerPublicKey === "function") {
       const issuer = baseUrl(request);
@@ -242,19 +237,29 @@ export class WellKnownIdentityBridgeRoute implements EdgeRoute {
         });
         return new Response("jwks: issuer not delegated", { status: 503 });
       }
-      return jsonResponse({ keys: [jwkFor(delegated.publicRawB64, fingerprint)] });
+      let key: Uint8Array;
+      try {
+        key = ed25519PublicKeyBytes(delegated.publicRawB64, "the signer's key");
+      } catch (error) {
+        if (!(error instanceof RangeError)) throw error;
+        logEvent("warn", {
+          target: "jwks", op: "issuer_public_key", outcome: "signer_key_malformed",
+          err: error,
+        });
+        return new Response("jwks: signer key malformed", { status: 503 });
+      }
+      return jsonResponse({ keys: [jwkFor(key, actor.fingerprint)] });
     }
 
-    // No delegated signer bound — the pre-delegation path, where cloister
-    // publishes whatever key the manifest names.
-    const masterB64 = bindingText(env, this.manifest.actor.pubkeyBinding);
-    if (!masterB64) {
+    // No delegated signer bound: the pre-delegation path, where cloister
+    // publishes the actor's own key.
+    if (actor.masterPublicKey === null) {
       // The pubkey binding is unset — without it we can't publish a
       // verification key, so the IdP isn't operational. 503 matches the
       // ca-bundle-cache `CaUnavailableError` convention.
       return new Response("jwks: master pubkey binding unset", { status: 503 });
     }
-    return jsonResponse({ keys: [jwkFor(masterB64, fingerprint)] });
+    return jsonResponse({ keys: [jwkFor(actor.masterPublicKey, actor.fingerprint)] });
   }
 
   // ── /.well-known/webfinger ─────────────────────────────────────────────
@@ -312,7 +317,7 @@ export class WellKnownIdentityBridgeRoute implements EdgeRoute {
 
   // ── /.well-known/nostr.json ────────────────────────────────────────────
 
-  private handleNostrNip05(request: Request, env: Env): Response {
+  private handleNostrNip05(request: Request, actor: PublishedActor): Response {
     // NIP-05 takes an optional `?name=<local>` query. The spec allows a
     // server to ignore unknown names; clients query for a specific name
     // before treating the response as a binding. We expose a single
@@ -320,8 +325,7 @@ export class WellKnownIdentityBridgeRoute implements EdgeRoute {
     // other formats.
     const url = new URL(request.url);
     const requestedName = url.searchParams.get("name");
-    const masterB64 = bindingText(env, this.manifest.actor.pubkeyBinding);
-    if (!masterB64) {
+    if (actor.masterPublicKey === null) {
       return new Response("nostr: master pubkey binding unset", { status: 503 });
     }
     // NIP-05 maps `name → pubkey-hex` (raw 32-byte Ed25519/secp256k1 key
@@ -330,7 +334,7 @@ export class WellKnownIdentityBridgeRoute implements EdgeRoute {
     // secp256k1, but the spec doesn't constrain the curve, only the
     // encoding. Consumers that strictly require secp256k1 will reject
     // this entry; that's fine — they fall back to other discovery.
-    const pubHex = base64StdToHex(masterB64);
+    const pubHex = hexEncode(actor.masterPublicKey);
     const names = requestedName === null || requestedName === "cluster"
       ? { cluster: pubHex }
       : {};  // unknown name → empty mapping (NIP-05 §"Showing just the public key")
@@ -350,7 +354,7 @@ export class WellKnownIdentityBridgeRoute implements EdgeRoute {
 
   // ── /oauth/token ───────────────────────────────────────────────────────
 
-  private async handleOauthToken(request: Request, env: Env): Promise<Response> {
+  private async handleOauthToken(request: Request, env: Env, actor: PublishedActor): Promise<Response> {
     // RFC 6749 §4.4.2 — client_credentials request body is
     // application/x-www-form-urlencoded: the media type the request's
     // Content-Type names, read by the MIME grammar (`hasMediaType`), so a
@@ -411,7 +415,7 @@ export class WellKnownIdentityBridgeRoute implements EdgeRoute {
       req: request, body: requestBody, method: "oauth-token", need: asked.scope, policy: this.manifest.policy,
     }, { denyWhenOff: true });
     if (verdict.kind === "reject" && verdict.code === ERR_CA_UNAVAILABLE) {
-      return oauthError("temporarily_unavailable", "token issuance unavailable", 503);
+      return tokenIssuanceUnavailable();
     }
     if (verdict.kind !== "pass") {
       // RFC 6749 §5.2: invalid_client is 401, with the scheme the client used.
@@ -435,13 +439,10 @@ export class WellKnownIdentityBridgeRoute implements EdgeRoute {
     // is at most the second after the certificate's last.
     const nowSec = Math.floor(nowMs / 1000);
     const expSec = Math.min(nowSec + this.manifest.policy.maxCertLifetimeSeconds, lease.notAfter + 1);
-    // Same resolver as the gate above; `handle()` already refused the request
-    // if this is null, so the ?? "" is unreachable rather than a default.
-    const fingerprint = resolveActorFingerprint(this.manifest.actor.fingerprint, env) ?? "";
     const header = {
       alg: "EdDSA",
       typ: "JWT",
-      kid: fingerprint,
+      kid: actor.fingerprint,
     };
     // The subject is the caller, never the cluster (ADR-0086): a token in the
     // cluster's own name would let any lease holder speak as the cluster.
@@ -645,27 +646,25 @@ function oauthError(
   );
 }
 
+/** What the token endpoint answers while the gateway cannot say who its actor is, or check a lease. */
+function tokenIssuanceUnavailable(): Response {
+  return oauthError("temporarily_unavailable", "token issuance unavailable", 503);
+}
+
 /**
- * RFC 8037 §2 EdDSA JWK. `x` is base64url-no-pad over the raw public key; the
- * stored/served value may be base64-standard (mirroring CABundle.keys per
- * cloister-c614ae), so it is converted here.
+ * RFC 8037 §2 EdDSA JWK. `x` is base64url-no-pad over the raw public key.
  *
  * `kid` is the cluster's actor fingerprint, NOT derived from the key — which is
  * what lets the published key change (master → delegated) without every
  * verifier's pinned identifier moving.
  */
-function jwkFor(pubkeyB64: string, kid: string) {
+function jwkFor(publicKey: Uint8Array, kid: string) {
   return {
     kty: "OKP",
     crv: "Ed25519",
-    x: base64ToBase64Url(pubkeyB64),
+    x: base64UrlEncode(publicKey),
     kid,
     alg: "EdDSA",
     use: "sig",
   };
-}
-
-/** base64-standard → lowercase hex. */
-function base64StdToHex(s: string): string {
-  return hexEncode(base64Decode(s));
 }

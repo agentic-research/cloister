@@ -265,7 +265,7 @@ test("PROPERTY: every recipe on disk is instantiable by the init CLI", async () 
 // and never mentioned that a fingerprint is required for any of it to answer.
 // A reader who followed it reached five 404s and no stated reason.
 
-const IDENTITY_ROUTES = new Set(["wellKnownIdentityBridge", "wellKnownInterlace", "disclosure"]);
+const IDENTITY_ROUTES = new Set(["wellKnownIdentityBridge", "wellKnownInterlace"]);
 
 /** Routes declared by a cluster.toml that only answer with a fingerprint. */
 function identityRoutesIn(cluster) {

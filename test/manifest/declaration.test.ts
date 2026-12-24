@@ -9,6 +9,7 @@
 import { describe, expect, it } from "vitest";
 import { ProtocolModeSchema } from "../../src/generated/cloister.zod.ts";
 import { parseGatewayDeclaration, readGatewayDeclaration } from "../../src/manifest/declaration.ts";
+import { ACTOR_FINGERPRINT } from "../helpers/actor.ts";
 
 const IDENTITY = { metadata: { name: "gw", version: "0.0.0" }, actor: {}, policy: {} };
 
@@ -167,6 +168,30 @@ describe("readGatewayDeclaration", () => {
     expect(() => readGatewayDeclaration(twice, REGISTERED)).toThrow(
       new TypeError('manifest: route 2 (health at "/health") can answer no GET request to /health: route 1 (health at "/health") answers each one first'),
     );
+  });
+
+  // The gateway publishes its actor's key as an Ed25519 key, under the
+  // fingerprint that names it (ADR-0007, amended 2026-12-24), so a
+  // declaration that says otherwise is refused when the gateway reads it.
+  it("refuses an actor the gateway cannot publish", () => {
+    const acting = (actor: Record<string, unknown>) =>
+      () => readGatewayDeclaration({ ...IDENTITY, actor, routes: [{ path: "/health", kind: { health: null } }] }, REGISTERED);
+    for (const algorithm of ["ml-dsa-44", "Ed25519", ""]) {
+      expect(acting({ algorithm })).toThrow(new TypeError(
+        `manifest: actor.algorithm is "${algorithm}", but the gateway publishes the actor's key as an Ed25519 key, ` +
+          'so the one it takes is "ed25519"',
+      ));
+    }
+    for (const fingerprint of ["sha256:abc123", ACTOR_FINGERPRINT.slice("sha256:".length), ACTOR_FINGERPRINT.toUpperCase(), `${ACTOR_FINGERPRINT}\n`]) {
+      expect(acting({ fingerprint })).toThrow(new TypeError(
+        `manifest: actor.fingerprint is ${JSON.stringify(fingerprint)}, which is no fingerprint: ` +
+          'write "sha256:" and 64 lowercase hex digits, or leave it out',
+      ));
+    }
+    expect(acting({ fingerprint: ACTOR_FINGERPRINT, algorithm: "ed25519" })().actor.fingerprint).toBe(ACTOR_FINGERPRINT);
+    expect(acting({})().actor).toEqual({
+      fingerprint: "", algorithm: "ed25519", pubkeyBinding: "", attestationRepo: "", tunnelEndpoint: "",
+    });
   });
 
   // The lease check applies the declared policy (ADR-0007, amended

@@ -432,6 +432,24 @@ states a default for the policy's fields.
   declares, as the writer, which leaves it out, needs. Any other value is the
   operator's, verbatim, with nothing merged.
 
+## Amendment 2026-12-24 — the actor's algorithm is the schema's default (cloister-ca2582)
+
+`manifest/cluster.capnp` and `manifest/cloister.capnp` write
+`algorithm @1 :Text = "ed25519"` in `Actor`, as the amendment above has the
+policy's `minAlgorithm`. Every shipped `cluster.toml` and the ART-default
+identity wrote that value, and a `[gateway]` that declared something else and
+no algorithm gave the gateway an empty one.
+
+It is the one value the gateway takes: `checkGateway` refuses any other,
+since each page that publishes the actor's key writes an Ed25519 key
+(ADR-0007, amended 2026-12-24). So a cluster.toml that leaves it out declares
+what one that writes it does. By the writer's rule above, the shipped
+`cluster.toml` files and `gateway/gateway.json` no longer write it, and the
+two recipes whose `[gateway.actor]` held nothing else no longer have the
+table. The ART-default identity (`DEFAULT_IDENTITY`,
+`cli/lib/cluster/emit-gateway.mjs`) states only what is not the schema's
+default.
+
 ## Coordinated with
 
 - **ADR-0004** — capnp schema-evolution rules apply to

@@ -189,7 +189,7 @@ function composeCluster(image) {
     routes: [],
     gateway: {
       metadata: { name: "", version: "" },
-      actor: { fingerprint: "", algorithm: "", pubkeyBinding: "", attestationRepo: "", tunnelEndpoint: "" },
+      actor: { fingerprint: "", algorithm: "ed25519", pubkeyBinding: "", attestationRepo: "", tunnelEndpoint: "" },
       policy: { maxCertLifetimeSeconds: 0, requireInterlock: false, minAlgorithm: "" },
     },
     edges: [],

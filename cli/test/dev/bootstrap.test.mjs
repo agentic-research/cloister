@@ -143,7 +143,7 @@ test("a fingerprint the file sets: the key's is kept, an empty one is kept, anot
   // Malformed, it is refused whatever the key, unshown, and no key is asked for.
   const malformed = await plan({ ...VAULT, INTERLACE_ACTOR_FP: "sha256:fixture-secret" }, { fetched: ANSWERED });
   assert.deepEqual(malformed.problems, [
-    "INTERLACE_ACTOR_FP is not a fingerprint the runtime reads, which refuses it whatever the key: " +
+    'INTERLACE_ACTOR_FP is not a fingerprint, which is "sha256:" and 64 lowercase hex digits: ' +
     "write the fingerprint of INTERLACE_ROOT_PUBKEY there, or remove the line for bootstrap to add it.",
   ]);
   assert.equal(malformed.asked, 0);

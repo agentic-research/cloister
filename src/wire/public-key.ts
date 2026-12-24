@@ -2,8 +2,10 @@
 //
 // public-key — the one reader of an Ed25519 public key written as text: the
 // lease gate's settings (`src/storage/ca-bundle-source.ts`), the harness
-// shim's (`src/harness-shim/index.ts`), the key `cloister dev bootstrap`
-// takes a fingerprint of, and a certificate's claims (`signet-verify.ts`).
+// shim's (`src/harness-shim/index.ts`), the actor's key and its token
+// signer's (`src/routes/published-actor.ts`, `well-known-identity.ts`), the
+// key `cloister dev bootstrap` takes a fingerprint of, and a certificate's
+// claims (`signet-verify.ts`).
 
 import { base64UrlDecode } from "./base64.ts";
 

@@ -242,7 +242,6 @@ inputSchemaJson = ""
 name = "bead_comment"
 
 [gateway.actor]
-algorithm = "ed25519"
 pubkeyBinding = "INTERLACE_MASTER_PUBKEY"
 
 [[gateway.harnessTargets]]

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // actor-fingerprint — the ONE resolver for the Interlace actor fingerprint
-// (cloister-5f7e5c, the first-party local-deployment thread).
+// (cloister-5f7e5c, the first-party local-deployment thread), and the one
+// statement of a fingerprint's form.
 //
 // ── The problem this fixes ───────────────────────────────────────────────────
 //
@@ -46,22 +47,26 @@
 // depended on which one you looked at. Two routes need this value; two inline
 // `env.INTERLACE_ACTOR_FP` reads would be that same shape at a smaller scale.
 
-import type { CoreEnv } from "../core-env.ts";
+import { boundText, type CoreEnv } from "../core-env.ts";
 import { hexEncode } from "../wire/hex.ts";
 
 /** Manifest-declared fingerprint wins; env is the fallback. */
 export const ACTOR_FP_BINDING = "INTERLACE_ACTOR_FP";
 
 /**
- * `sha256:` followed by 64 lowercase hex chars — the format
- * `manifest/cloister.capnp` states for `Actor.fingerprint`.
+ * Whether `text` is an actor's fingerprint: `sha256:` and 64 lowercase hex
+ * digits, as `fingerprintFromPubkey` writes one. The one statement of the
+ * form: `cluster.toml`'s parser, the gateway's check of its declaration
+ * (`checkGateway`) and the resolver below each ask it.
  *
- * Validated rather than trusted because an operator-supplied env value lands
- * verbatim in a JWT `kid`, in the discovery doc, and in `sub`. A malformed one
- * would propagate to every consumer of those documents, and the failure would
- * surface as "your tokens don't verify" somewhere with no view of this file.
+ * Held rather than trusted because a fingerprint lands verbatim in the
+ * discovery index and in a JWT's `kid`. A malformed one would reach every
+ * reader of those, and the failure would surface as "your tokens don't
+ * verify" somewhere with no view of this file.
  */
-const FINGERPRINT_RE = /^sha256:[0-9a-f]{64}$/;
+export function isActorFingerprint(text: string): boolean {
+  return /^sha256:[0-9a-f]{64}$/.test(text);
+}
 
 /**
  * Resolve the actor fingerprint, or null when the actor surface is genuinely
@@ -74,30 +79,32 @@ const FINGERPRINT_RE = /^sha256:[0-9a-f]{64}$/;
  *
  * `declared` is the manifest's `actor.fingerprint`, passed by the caller, so
  * this resolver (core, ADR-0081) does not read the gateway's manifest types.
+ * Either value is held to the one form.
  */
 export function resolveActorFingerprint(declared: string, env: CoreEnv): string | null {
-  if (declared) return declared;
-
-  const fromEnv = env.INTERLACE_ACTOR_FP;
-  if (typeof fromEnv !== "string") return null;
-
-  const trimmed = fromEnv.trim();
-  if (trimmed.length === 0) return null;
+  const [setting, fingerprint] = declared === ""
+    ? [ACTOR_FP_BINDING, (boundText(env.INTERLACE_ACTOR_FP) ?? "").trim()]
+    : ["[gateway.actor].fingerprint", declared];
+  if (fingerprint === "") return null;
   // A malformed value is NOT a silent fall-through to "disabled": that would
   // reproduce the bug this file exists to fix, one level down — an operator who
   // set the variable and typoed it would see the same bare 404 as one who never
   // set it at all.
-  if (!FINGERPRINT_RE.test(trimmed)) {
-    throw new ActorFingerprintError(
-      `${ACTOR_FP_BINDING} is set but malformed: expected "sha256:<64 lowercase hex>", ` +
-      `got ${JSON.stringify(trimmed.slice(0, 80))}`,
-    );
+  if (!isActorFingerprint(fingerprint)) {
+    throw new ActorConfigError(`${setting} is not a fingerprint, which is "sha256:" and 64 lowercase hex digits`);
   }
-  return trimmed;
+  return fingerprint;
 }
 
-export class ActorFingerprintError extends Error {
-  override readonly name = "ActorFingerprintError";
+/**
+ * A setting that names the actor names none: a fingerprint of another form, a
+ * key that is no Ed25519 public key, or one the fingerprint does not name
+ * (`declaredActor`, `published-actor.ts`). The message names the setting, and
+ * for a key that is another's the two fingerprints. It never holds a key's
+ * text, or a fingerprint setting that is no fingerprint.
+ */
+export class ActorConfigError extends Error {
+  override readonly name = "ActorConfigError";
 }
 
 /**

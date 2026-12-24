@@ -1,6 +1,7 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
-// The one resolver for the Interlace actor fingerprint (cloister-5f7e5c).
+// The one resolver for the Interlace actor fingerprint (cloister-5f7e5c), and
+// the one reading of a fingerprint's form.
 //
 // What it exists to prevent, measured rather than imagined: with notme running
 // and every binding connected, `POST /oauth/token` answered
@@ -10,16 +11,49 @@
 import { describe, expect, it } from "vitest";
 import {
   ACTOR_FP_BINDING,
-  ActorFingerprintError,
+  ActorConfigError,
   fingerprintFromPubkey,
+  isActorFingerprint,
   resolveActorFingerprint,
 } from "../../src/routes/actor-fingerprint.ts";
 import type { CoreEnv } from "../../src/core-env.ts";
+import { ACTOR_FINGERPRINT, ACTOR_KEY, OTHER_FINGERPRINT, OTHER_KEY } from "../helpers/actor.ts";
 
 const VALID = `sha256:${"a".repeat(64)}`;
 const OTHER = `sha256:${"b".repeat(64)}`;
 
+/** Texts that are no fingerprint, each with what is wrong with it. */
+const MALFORMED = [
+  ["missing prefix", "a".repeat(64)],
+  ["wrong prefix", `sha512:${"a".repeat(64)}`],
+  ["too short", `sha256:${"a".repeat(63)}`],
+  ["too long", `sha256:${"a".repeat(65)}`],
+  ["uppercase hex", `sha256:${"A".repeat(64)}`],
+  ["non-hex", `sha256:${"g".repeat(64)}`],
+  ["a line before it", `sha256:\n${VALID}`],
+] as const;
+
 const envWith = (v?: string) => ({ INTERLACE_ACTOR_FP: v } as unknown as CoreEnv);
+
+/** What `f` throws, or a failure when it returns. */
+function thrownBy(f: () => unknown): unknown {
+  try {
+    f();
+  } catch (error) {
+    return error;
+  }
+  throw new Error("it returned");
+}
+
+describe("isActorFingerprint", () => {
+  it("reads what `fingerprintFromPubkey` writes, and nothing written another way", async () => {
+    expect(isActorFingerprint(await fingerprintFromPubkey(ACTOR_KEY))).toBe(true);
+    for (const [what, text] of MALFORMED) expect(isActorFingerprint(text), what).toBe(false);
+    for (const text of ["", `${VALID}\n`, ` ${VALID}`, `${VALID}\n${VALID}`]) {
+      expect(isActorFingerprint(text), JSON.stringify(text)).toBe(false);
+    }
+  });
+});
 
 describe("precedence", () => {
   it("prefers the manifest value over the env fallback", () => {
@@ -33,12 +67,13 @@ describe("precedence", () => {
     expect(resolveActorFingerprint("", envWith(VALID))).toBe(VALID);
   });
 
-  it("does not validate the manifest value", () => {
-    // The manifest is a committed declaration checked at build time by the
-    // capnp schema; re-validating it here would be a second opinion about a
-    // contract this file does not own.
-    const odd = "not-a-fingerprint";
-    expect(resolveActorFingerprint(odd, envWith())).toBe(odd);
+  it.each(MALFORMED)("holds the manifest value to the same form, whatever the env gives: %s", (_what, value) => {
+    // `checkGateway` refuses such a declaration by this function when the
+    // gateway reads it, so what the resolver gives is a fingerprint whichever
+    // of the two settings gave it.
+    expect(thrownBy(() => resolveActorFingerprint(value, envWith(VALID)))).toEqual(new ActorConfigError(
+      '[gateway.actor].fingerprint is not a fingerprint, which is "sha256:" and 64 lowercase hex digits',
+    ));
   });
 });
 
@@ -70,29 +105,16 @@ describe("a malformed env value is loud, not silently disabled", () => {
   // The point of the whole file. Falling through to null here would reproduce
   // the original bug one level down: an operator who SET the variable and
   // typo'd it would get the identical bare 404 as one who never set it.
-  it.each([
-    ["missing prefix", "a".repeat(64)],
-    ["wrong prefix", `sha512:${"a".repeat(64)}`],
-    ["too short", `sha256:${"a".repeat(63)}`],
-    ["too long", `sha256:${"a".repeat(65)}`],
-    ["uppercase hex", `sha256:${"A".repeat(64)}`],
-    ["non-hex", `sha256:${"g".repeat(64)}`],
-  ])("throws on %s", (_label, value) => {
-    expect(() => resolveActorFingerprint("", envWith(value)))
-      .toThrow(ActorFingerprintError);
-  });
-
-  it("names the binding and shows the offending value", () => {
-    // An operator reading this in a log should not have to guess which variable
-    // or what it currently holds.
-    try {
-      resolveActorFingerprint("", envWith("nope"));
-      expect.unreachable("should have thrown");
-    } catch (e) {
-      const msg = (e as Error).message;
-      expect(msg).toContain(ACTOR_FP_BINDING);
-      expect(msg).toContain("nope");
-    }
+  it.each(MALFORMED)("throws on %s, naming the binding and never what it holds", (_label, value) => {
+    // What it holds may be anything pasted into the wrong line, so the
+    // message gives the form instead.
+    const error = thrownBy(() => resolveActorFingerprint("", envWith(value))) as Error;
+    expect(error).toEqual(new ActorConfigError(
+      `${ACTOR_FP_BINDING} is not a fingerprint, which is "sha256:" and 64 lowercase hex digits`,
+    ));
+    expect(error).toBeInstanceOf(ActorConfigError);
+    expect(error.name).toBe("ActorConfigError");
+    expect(error.message.includes(value)).toBe(false);
   });
 
   it("trims before validating, so trailing newlines are accepted", () => {
@@ -104,23 +126,12 @@ describe("a malformed env value is loud, not silently disabled", () => {
 
 describe("derivation", () => {
   it("is SHA-256 over the raw pubkey, in the format the resolver accepts", async () => {
-    const pubkey = new Uint8Array(32).fill(7);
-    const derived = await fingerprintFromPubkey(pubkey);
-
-    const expected = new Uint8Array(await crypto.subtle.digest("SHA-256", pubkey));
-    const hex = [...expected].map((b) => b.toString(16).padStart(2, "0")).join("");
-    expect(derived).toBe(`sha256:${hex}`);
+    // The two fingerprints are written out in the helper, computed elsewhere.
+    expect(await fingerprintFromPubkey(ACTOR_KEY)).toBe(ACTOR_FINGERPRINT);
+    expect(await fingerprintFromPubkey(OTHER_KEY)).toBe(OTHER_FINGERPRINT);
 
     // Round-trip: what the deriver produces, the validator must accept. These
     // are the two halves that `cloister dev bootstrap` sits between.
-    expect(resolveActorFingerprint("", envWith(derived))).toBe(derived);
-  });
-
-  it("distinguishes different keys", async () => {
-    // Guards against a derivation that ignores its input — which would pass
-    // every format assertion above.
-    const a = await fingerprintFromPubkey(new Uint8Array(32).fill(1));
-    const b = await fingerprintFromPubkey(new Uint8Array(32).fill(2));
-    expect(a).not.toBe(b);
+    expect(resolveActorFingerprint("", envWith(ACTOR_FINGERPRINT))).toBe(ACTOR_FINGERPRINT);
   });
 });

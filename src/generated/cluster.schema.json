@@ -516,7 +516,7 @@
       "type": "object",
       "properties": {
         "fingerprint": { "type": "string" },
-        "algorithm": { "type": "string" },
+        "algorithm": { "type": "string", "default": "ed25519" },
         "pubkeyBinding": { "type": "string" },
         "attestationRepo": { "type": "string" },
         "tunnelEndpoint": { "type": "string" }
