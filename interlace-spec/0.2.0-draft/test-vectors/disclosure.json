@@ -1,0 +1,494 @@
+{
+  "$comment": "A disclosure page whose attestation record a verifier that holds the master key checks from the page (DISCLOSURE.md §5). Its values come from 0.1.0's vectors, which share one request: test-vectors/lease-envelope.json's sample_envelope is signed by the key test-vectors/cert-vectors.json's cert_full binds, and test-vectors/lease-counter.json's genesis step is that request's. The records under `accepted` and `rejections` whose request differs from the sample's are signed by the same key. No value here is a private key.",
+  "sources": {
+    "cert_der": "0.1.0 test-vectors/cert-vectors.json, cert_full: input_cert_b64url_no_pad",
+    "master_public_key": "0.1.0 test-vectors/cert-vectors.json, fixed_inputs.master_pubkey_b64_standard",
+    "request": "0.1.0 test-vectors/lease-envelope.json, sample_envelope: expected_canonical_bytes_hex",
+    "sig": "0.1.0 test-vectors/lease-envelope.json, sample_envelope: expected_signature_b64url_no_pad",
+    "lease_counter": "0.1.0 test-vectors/lease-counter.json, genesis",
+    "row": "0.1.0 test-vectors/disclosure.json, success_response: the attestation with seq 1",
+    "certificate_of_another_master": "0.1.0 test-vectors/cert-vectors.json, cert_wrong_master: input_cert_b64url_no_pad",
+    "another_master": "RFC 8032 section 7.1, TEST 1: the public key"
+  },
+  "inputs": {
+    "peer_fingerprint": "sha256:abc123def456",
+    "master_public_key_b64": "ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ=",
+    "cert_der_b64": "MIIBEDCBw6ADAgECAgEBMAUGAytlcDAAMB4XDTIzMTExNDIyMTMyMFoXDTQ5MTIzMTIzNTk1OVowADAqMAUGAytlcAMhAM0Us3+VbpUxlP9/tzs9gdzFYdYadTgJS3w+GmQ+5fOqo2IwYDARBgorBgEEAYaNHwEEBAMCAQcwIwYKKwYBBAGGjR8BBQQVDBNzaGEyNTY6YWJjMTIzZGVmNDU2MCYGCisGAQQBho0fAQYEGAwWYmVhZF9jcmVhdGU6L3JlcG9zL2ZvbzAFBgMrZXADQQAke7lJkybGWHBxDUQujgF/qWaui0cUeUkmjfXFaJqnyjtRQX/WUfhKwhRXMIkAKDOMbic31bXNne6ijmdSppAD",
+    "request_b64": "UE9TVApodHRwOi8veC9tY3AKMTcwMDAwMDEwMDAwMApvYUtqcEtXbXA2aXBxcXVzcmE2dnNBCnsianNvbnJwYyI6IjIuMCIsImlkIjoxLCJtZXRob2QiOiJ0b29scy9jYWxsIiwicGFyYW1zIjp7Im5hbWUiOiJiZWFkX2NyZWF0ZSIsImFyZ3VtZW50cyI6eyJyZXBvIjoiL3JlcG9zL2ZvbyJ9fX0=",
+    "sig_b64": "AhN2uSj4KIk2ZGXd06kHthcFw0/Cs6JPGtOedQn1l6TWH1UzIFrZaOHmPqXaFMAhPyRmUNI+QUbObx2vxD4PAA==",
+    "content_hash": "1111111111111111111111111111111111111111111111111111111111111111",
+    "content_type": "application/vnd.cloister.bead.v1+cbor",
+    "scope": "bead_create:/repos/foo",
+    "actor_clock_ms": 1700000100000
+  },
+  "body_lines": [
+    {
+      "type": "header",
+      "version": "v1",
+      "peer_fingerprint": "sha256:abc123def456",
+      "master_public_key": "ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ="
+    },
+    {
+      "type": "lease_counter",
+      "seq": 1,
+      "last_chain_hash": "549167a8c86aa0ea24bb14a968784a5b15bdb7d9f63dca16a55746fee205df64",
+      "last_cert_fp": "faec491cb52fe7908ae6f5817a342dc261b70fafbea906f211651b0320787c73",
+      "updated_at": 1700000100000
+    },
+    {
+      "type": "attestation",
+      "seq": 1,
+      "prev_self_ref": null,
+      "prev_peer_ref": null,
+      "content_hash": "1111111111111111111111111111111111111111111111111111111111111111",
+      "content_type": "application/vnd.cloister.bead.v1+cbor",
+      "scope": "bead_create:/repos/foo",
+      "cert_b64": "MIIBEDCBw6ADAgECAgEBMAUGAytlcDAAMB4XDTIzMTExNDIyMTMyMFoXDTQ5MTIzMTIzNTk1OVowADAqMAUGAytlcAMhAM0Us3+VbpUxlP9/tzs9gdzFYdYadTgJS3w+GmQ+5fOqo2IwYDARBgorBgEEAYaNHwEEBAMCAQcwIwYKKwYBBAGGjR8BBQQVDBNzaGEyNTY6YWJjMTIzZGVmNDU2MCYGCisGAQQBho0fAQYEGAwWYmVhZF9jcmVhdGU6L3JlcG9zL2ZvbzAFBgMrZXADQQAke7lJkybGWHBxDUQujgF/qWaui0cUeUkmjfXFaJqnyjtRQX/WUfhKwhRXMIkAKDOMbic31bXNne6ijmdSppAD",
+      "sig_b64": "AhN2uSj4KIk2ZGXd06kHthcFw0/Cs6JPGtOedQn1l6TWH1UzIFrZaOHmPqXaFMAhPyRmUNI+QUbObx2vxD4PAA==",
+      "created_at": 1700000100000,
+      "request_hash": "5e1c29ddf0ffb301f73d34c42103e04296c35caf8b37c9d634bc9b281729e932",
+      "request_b64": "UE9TVApodHRwOi8veC9tY3AKMTcwMDAwMDEwMDAwMApvYUtqcEtXbXA2aXBxcXVzcmE2dnNBCnsianNvbnJwYyI6IjIuMCIsImlkIjoxLCJtZXRob2QiOiJ0b29scy9jYWxsIiwicGFyYW1zIjp7Im5hbWUiOiJiZWFkX2NyZWF0ZSIsImFyZ3VtZW50cyI6eyJyZXBvIjoiL3JlcG9zL2ZvbyJ9fX0="
+    }
+  ],
+  "trailing_newline": true,
+  "verification": {
+    "$comment": "What DISCLOSURE.md §5's steps read from the attestation record of body_lines, each in order, for a verifier that holds inputs.master_public_key_b64.",
+    "request_sha256_hex": "5e1c29ddf0ffb301f73d34c42103e04296c35caf8b37c9d634bc9b281729e932",
+    "cert_chain": "ok",
+    "cert_fp_sha256_hex": "faec491cb52fe7908ae6f5817a342dc261b70fafbea906f211651b0320787c73",
+    "ephemeral_pubkey_b64url_no_pad": "zRSzf5VulTGU_3-3Oz2B3MVh1hp1OAlLfD4aZD7l86o",
+    "cert_not_before": 1700000000,
+    "cert_not_after": 2524607999,
+    "signature": "ok",
+    "request_fields": {
+      "method": "POST",
+      "url": "http://x/mcp",
+      "ts_ms": 1700000100000,
+      "nonce_b64url_no_pad": "oaKjpKWmp6ipqqusra6vsA",
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"bead_create\",\"arguments\":{\"repo\":\"/repos/foo\"}}}"
+    },
+    "timestamp_bound": {
+      "$comment": "Step 5: not_before × 1000 − 60 000 ≤ ts_ms ≤ not_after × 1000 + 999 + 60 000.",
+      "skew_ms": 60000,
+      "earliest_ts_ms": 1699999940000,
+      "latest_ts_ms": 2524608059999
+    }
+  },
+  "accepted": [
+    {
+      "name": "timestamp_at_the_earliest",
+      "description": "The sample's request with the earliest timestamp step 5 admits under the certificate, signed by its key: every step passes.",
+      "ts_ms": 1699999940000,
+      "held_master_public_keys": [
+        "ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ="
+      ],
+      "master_public_key": "ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ=",
+      "record": {
+        "type": "attestation",
+        "seq": 1,
+        "prev_self_ref": null,
+        "prev_peer_ref": null,
+        "content_hash": "1111111111111111111111111111111111111111111111111111111111111111",
+        "content_type": "application/vnd.cloister.bead.v1+cbor",
+        "scope": "bead_create:/repos/foo",
+        "cert_b64": "MIIBEDCBw6ADAgECAgEBMAUGAytlcDAAMB4XDTIzMTExNDIyMTMyMFoXDTQ5MTIzMTIzNTk1OVowADAqMAUGAytlcAMhAM0Us3+VbpUxlP9/tzs9gdzFYdYadTgJS3w+GmQ+5fOqo2IwYDARBgorBgEEAYaNHwEEBAMCAQcwIwYKKwYBBAGGjR8BBQQVDBNzaGEyNTY6YWJjMTIzZGVmNDU2MCYGCisGAQQBho0fAQYEGAwWYmVhZF9jcmVhdGU6L3JlcG9zL2ZvbzAFBgMrZXADQQAke7lJkybGWHBxDUQujgF/qWaui0cUeUkmjfXFaJqnyjtRQX/WUfhKwhRXMIkAKDOMbic31bXNne6ijmdSppAD",
+        "sig_b64": "uCtdx9NSdZpkPGT2JA0xplQeSxGDBtBbvoOYA+WHbh99qWRnUSmxhjTyPEphS+k1tQa/wKrdnza2U9Z2EJcbAg==",
+        "created_at": 1700000100000,
+        "request_hash": "7ec9456b4d32ec854c7b83c42102ec366e6282bf0783180bd2a797118db15754",
+        "request_b64": "UE9TVApodHRwOi8veC9tY3AKMTY5OTk5OTk0MDAwMApvYUtqcEtXbXA2aXBxcXVzcmE2dnNBCnsianNvbnJwYyI6IjIuMCIsImlkIjoxLCJtZXRob2QiOiJ0b29scy9jYWxsIiwicGFyYW1zIjp7Im5hbWUiOiJiZWFkX2NyZWF0ZSIsImFyZ3VtZW50cyI6eyJyZXBvIjoiL3JlcG9zL2ZvbyJ9fX0="
+      }
+    },
+    {
+      "name": "timestamp_at_the_latest",
+      "description": "The sample's request with the latest timestamp step 5 admits under the certificate, signed by its key: every step passes.",
+      "ts_ms": 2524608059999,
+      "held_master_public_keys": [
+        "ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ="
+      ],
+      "master_public_key": "ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ=",
+      "record": {
+        "type": "attestation",
+        "seq": 1,
+        "prev_self_ref": null,
+        "prev_peer_ref": null,
+        "content_hash": "1111111111111111111111111111111111111111111111111111111111111111",
+        "content_type": "application/vnd.cloister.bead.v1+cbor",
+        "scope": "bead_create:/repos/foo",
+        "cert_b64": "MIIBEDCBw6ADAgECAgEBMAUGAytlcDAAMB4XDTIzMTExNDIyMTMyMFoXDTQ5MTIzMTIzNTk1OVowADAqMAUGAytlcAMhAM0Us3+VbpUxlP9/tzs9gdzFYdYadTgJS3w+GmQ+5fOqo2IwYDARBgorBgEEAYaNHwEEBAMCAQcwIwYKKwYBBAGGjR8BBQQVDBNzaGEyNTY6YWJjMTIzZGVmNDU2MCYGCisGAQQBho0fAQYEGAwWYmVhZF9jcmVhdGU6L3JlcG9zL2ZvbzAFBgMrZXADQQAke7lJkybGWHBxDUQujgF/qWaui0cUeUkmjfXFaJqnyjtRQX/WUfhKwhRXMIkAKDOMbic31bXNne6ijmdSppAD",
+        "sig_b64": "w4x9XoUi+PovwWIgLfwf5ELWMYx/aIWvah7djBJP+zw/AAWx9Ufxc9Sb2DJgrwRwDwZ7P00MuCbQO//gIscMAA==",
+        "created_at": 1700000100000,
+        "request_hash": "6ec3a036b9a07366fcccaa9b3bc11b537f41ba5dbe63606e99030da14f769d0a",
+        "request_b64": "UE9TVApodHRwOi8veC9tY3AKMjUyNDYwODA1OTk5OQpvYUtqcEtXbXA2aXBxcXVzcmE2dnNBCnsianNvbnJwYyI6IjIuMCIsImlkIjoxLCJtZXRob2QiOiJ0b29scy9jYWxsIiwicGFyYW1zIjp7Im5hbWUiOiJiZWFkX2NyZWF0ZSIsImFyZ3VtZW50cyI6eyJyZXBvIjoiL3JlcG9zL2ZvbyJ9fX0="
+      }
+    },
+    {
+      "name": "certificate_of_an_earlier_master",
+      "description": "A page after a rotation (0.1.0 §1.2): its header names another master, and the verifier holds that one and the vectors' master, which signed the record's certificate. Step 1 passes on the first and step 3 on the second: every step passes.",
+      "held_master_public_keys": [
+        "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
+        "ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ="
+      ],
+      "master_public_key": "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
+      "record": {
+        "type": "attestation",
+        "seq": 1,
+        "prev_self_ref": null,
+        "prev_peer_ref": null,
+        "content_hash": "1111111111111111111111111111111111111111111111111111111111111111",
+        "content_type": "application/vnd.cloister.bead.v1+cbor",
+        "scope": "bead_create:/repos/foo",
+        "cert_b64": "MIIBEDCBw6ADAgECAgEBMAUGAytlcDAAMB4XDTIzMTExNDIyMTMyMFoXDTQ5MTIzMTIzNTk1OVowADAqMAUGAytlcAMhAM0Us3+VbpUxlP9/tzs9gdzFYdYadTgJS3w+GmQ+5fOqo2IwYDARBgorBgEEAYaNHwEEBAMCAQcwIwYKKwYBBAGGjR8BBQQVDBNzaGEyNTY6YWJjMTIzZGVmNDU2MCYGCisGAQQBho0fAQYEGAwWYmVhZF9jcmVhdGU6L3JlcG9zL2ZvbzAFBgMrZXADQQAke7lJkybGWHBxDUQujgF/qWaui0cUeUkmjfXFaJqnyjtRQX/WUfhKwhRXMIkAKDOMbic31bXNne6ijmdSppAD",
+        "sig_b64": "AhN2uSj4KIk2ZGXd06kHthcFw0/Cs6JPGtOedQn1l6TWH1UzIFrZaOHmPqXaFMAhPyRmUNI+QUbObx2vxD4PAA==",
+        "created_at": 1700000100000,
+        "request_hash": "5e1c29ddf0ffb301f73d34c42103e04296c35caf8b37c9d634bc9b281729e932",
+        "request_b64": "UE9TVApodHRwOi8veC9tY3AKMTcwMDAwMDEwMDAwMApvYUtqcEtXbXA2aXBxcXVzcmE2dnNBCnsianNvbnJwYyI6IjIuMCIsImlkIjoxLCJtZXRob2QiOiJ0b29scy9jYWxsIiwicGFyYW1zIjp7Im5hbWUiOiJiZWFkX2NyZWF0ZSIsImFyZ3VtZW50cyI6eyJyZXBvIjoiL3JlcG9zL2ZvbyJ9fX0="
+      }
+    }
+  ],
+  "rejections": [
+    {
+      "name": "another_master",
+      "description": "A page whose header names a key the verifier does not hold: step 1 refuses the page, whatever its records hold.",
+      "failing_step": 1,
+      "held_master_public_keys": [
+        "ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ="
+      ],
+      "master_public_key": "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
+      "record": {
+        "type": "attestation",
+        "seq": 1,
+        "prev_self_ref": null,
+        "prev_peer_ref": null,
+        "content_hash": "1111111111111111111111111111111111111111111111111111111111111111",
+        "content_type": "application/vnd.cloister.bead.v1+cbor",
+        "scope": "bead_create:/repos/foo",
+        "cert_b64": "MIIBEDCBw6ADAgECAgEBMAUGAytlcDAAMB4XDTIzMTExNDIyMTMyMFoXDTQ5MTIzMTIzNTk1OVowADAqMAUGAytlcAMhAM0Us3+VbpUxlP9/tzs9gdzFYdYadTgJS3w+GmQ+5fOqo2IwYDARBgorBgEEAYaNHwEEBAMCAQcwIwYKKwYBBAGGjR8BBQQVDBNzaGEyNTY6YWJjMTIzZGVmNDU2MCYGCisGAQQBho0fAQYEGAwWYmVhZF9jcmVhdGU6L3JlcG9zL2ZvbzAFBgMrZXADQQAke7lJkybGWHBxDUQujgF/qWaui0cUeUkmjfXFaJqnyjtRQX/WUfhKwhRXMIkAKDOMbic31bXNne6ijmdSppAD",
+        "sig_b64": "AhN2uSj4KIk2ZGXd06kHthcFw0/Cs6JPGtOedQn1l6TWH1UzIFrZaOHmPqXaFMAhPyRmUNI+QUbObx2vxD4PAA==",
+        "created_at": 1700000100000,
+        "request_hash": "5e1c29ddf0ffb301f73d34c42103e04296c35caf8b37c9d634bc9b281729e932",
+        "request_b64": "UE9TVApodHRwOi8veC9tY3AKMTcwMDAwMDEwMDAwMApvYUtqcEtXbXA2aXBxcXVzcmE2dnNBCnsianNvbnJwYyI6IjIuMCIsImlkIjoxLCJtZXRob2QiOiJ0b29scy9jYWxsIiwicGFyYW1zIjp7Im5hbWUiOiJiZWFkX2NyZWF0ZSIsImFyZ3VtZW50cyI6eyJyZXBvIjoiL3JlcG9zL2ZvbyJ9fX0="
+      }
+    },
+    {
+      "name": "another_master_and_no_request",
+      "description": "A page whose header names a key the verifier does not hold, with a record that carries no request: step 1 refuses the page, so the record is not one reported as not checkable.",
+      "failing_step": 1,
+      "held_master_public_keys": [
+        "ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ="
+      ],
+      "master_public_key": "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
+      "record": {
+        "type": "attestation",
+        "seq": 1,
+        "prev_self_ref": null,
+        "prev_peer_ref": null,
+        "content_hash": "1111111111111111111111111111111111111111111111111111111111111111",
+        "content_type": "application/vnd.cloister.bead.v1+cbor",
+        "scope": "bead_create:/repos/foo",
+        "cert_b64": "MIIBEDCBw6ADAgECAgEBMAUGAytlcDAAMB4XDTIzMTExNDIyMTMyMFoXDTQ5MTIzMTIzNTk1OVowADAqMAUGAytlcAMhAM0Us3+VbpUxlP9/tzs9gdzFYdYadTgJS3w+GmQ+5fOqo2IwYDARBgorBgEEAYaNHwEEBAMCAQcwIwYKKwYBBAGGjR8BBQQVDBNzaGEyNTY6YWJjMTIzZGVmNDU2MCYGCisGAQQBho0fAQYEGAwWYmVhZF9jcmVhdGU6L3JlcG9zL2ZvbzAFBgMrZXADQQAke7lJkybGWHBxDUQujgF/qWaui0cUeUkmjfXFaJqnyjtRQX/WUfhKwhRXMIkAKDOMbic31bXNne6ijmdSppAD",
+        "sig_b64": "AhN2uSj4KIk2ZGXd06kHthcFw0/Cs6JPGtOedQn1l6TWH1UzIFrZaOHmPqXaFMAhPyRmUNI+QUbObx2vxD4PAA==",
+        "created_at": 1700000100000,
+        "request_hash": null,
+        "request_b64": null
+      }
+    },
+    {
+      "name": "no_master",
+      "description": "A page whose header names no key, as an actor that holds none writes it: step 1 refuses the page.",
+      "failing_step": 1,
+      "held_master_public_keys": [
+        "ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ="
+      ],
+      "master_public_key": "",
+      "record": {
+        "type": "attestation",
+        "seq": 1,
+        "prev_self_ref": null,
+        "prev_peer_ref": null,
+        "content_hash": "1111111111111111111111111111111111111111111111111111111111111111",
+        "content_type": "application/vnd.cloister.bead.v1+cbor",
+        "scope": "bead_create:/repos/foo",
+        "cert_b64": "MIIBEDCBw6ADAgECAgEBMAUGAytlcDAAMB4XDTIzMTExNDIyMTMyMFoXDTQ5MTIzMTIzNTk1OVowADAqMAUGAytlcAMhAM0Us3+VbpUxlP9/tzs9gdzFYdYadTgJS3w+GmQ+5fOqo2IwYDARBgorBgEEAYaNHwEEBAMCAQcwIwYKKwYBBAGGjR8BBQQVDBNzaGEyNTY6YWJjMTIzZGVmNDU2MCYGCisGAQQBho0fAQYEGAwWYmVhZF9jcmVhdGU6L3JlcG9zL2ZvbzAFBgMrZXADQQAke7lJkybGWHBxDUQujgF/qWaui0cUeUkmjfXFaJqnyjtRQX/WUfhKwhRXMIkAKDOMbic31bXNne6ijmdSppAD",
+        "sig_b64": "AhN2uSj4KIk2ZGXd06kHthcFw0/Cs6JPGtOedQn1l6TWH1UzIFrZaOHmPqXaFMAhPyRmUNI+QUbObx2vxD4PAA==",
+        "created_at": 1700000100000,
+        "request_hash": "5e1c29ddf0ffb301f73d34c42103e04296c35caf8b37c9d634bc9b281729e932",
+        "request_b64": "UE9TVApodHRwOi8veC9tY3AKMTcwMDAwMDEwMDAwMApvYUtqcEtXbXA2aXBxcXVzcmE2dnNBCnsianNvbnJwYyI6IjIuMCIsImlkIjoxLCJtZXRob2QiOiJ0b29scy9jYWxsIiwicGFyYW1zIjp7Im5hbWUiOiJiZWFkX2NyZWF0ZSIsImFyZ3VtZW50cyI6eyJyZXBvIjoiL3JlcG9zL2ZvbyJ9fX0="
+      }
+    },
+    {
+      "name": "master_held_by_another_verifier",
+      "description": "The page as it is, read by a verifier that holds another key and not the vectors' master: step 1 refuses the page.",
+      "failing_step": 1,
+      "held_master_public_keys": [
+        "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo="
+      ],
+      "master_public_key": "ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ=",
+      "record": {
+        "type": "attestation",
+        "seq": 1,
+        "prev_self_ref": null,
+        "prev_peer_ref": null,
+        "content_hash": "1111111111111111111111111111111111111111111111111111111111111111",
+        "content_type": "application/vnd.cloister.bead.v1+cbor",
+        "scope": "bead_create:/repos/foo",
+        "cert_b64": "MIIBEDCBw6ADAgECAgEBMAUGAytlcDAAMB4XDTIzMTExNDIyMTMyMFoXDTQ5MTIzMTIzNTk1OVowADAqMAUGAytlcAMhAM0Us3+VbpUxlP9/tzs9gdzFYdYadTgJS3w+GmQ+5fOqo2IwYDARBgorBgEEAYaNHwEEBAMCAQcwIwYKKwYBBAGGjR8BBQQVDBNzaGEyNTY6YWJjMTIzZGVmNDU2MCYGCisGAQQBho0fAQYEGAwWYmVhZF9jcmVhdGU6L3JlcG9zL2ZvbzAFBgMrZXADQQAke7lJkybGWHBxDUQujgF/qWaui0cUeUkmjfXFaJqnyjtRQX/WUfhKwhRXMIkAKDOMbic31bXNne6ijmdSppAD",
+        "sig_b64": "AhN2uSj4KIk2ZGXd06kHthcFw0/Cs6JPGtOedQn1l6TWH1UzIFrZaOHmPqXaFMAhPyRmUNI+QUbObx2vxD4PAA==",
+        "created_at": 1700000100000,
+        "request_hash": "5e1c29ddf0ffb301f73d34c42103e04296c35caf8b37c9d634bc9b281729e932",
+        "request_b64": "UE9TVApodHRwOi8veC9tY3AKMTcwMDAwMDEwMDAwMApvYUtqcEtXbXA2aXBxcXVzcmE2dnNBCnsianNvbnJwYyI6IjIuMCIsImlkIjoxLCJtZXRob2QiOiJ0b29scy9jYWxsIiwicGFyYW1zIjp7Im5hbWUiOiJiZWFkX2NyZWF0ZSIsImFyZ3VtZW50cyI6eyJyZXBvIjoiL3JlcG9zL2ZvbyJ9fX0="
+      }
+    },
+    {
+      "name": "request_changed",
+      "description": "The record's request_b64 with its last byte changed (XOR 0x01), its request_hash as it was: step 2 refuses it, since the bytes are not the ones request_hash names.",
+      "failing_step": 2,
+      "held_master_public_keys": [
+        "ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ="
+      ],
+      "master_public_key": "ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ=",
+      "record": {
+        "type": "attestation",
+        "seq": 1,
+        "prev_self_ref": null,
+        "prev_peer_ref": null,
+        "content_hash": "1111111111111111111111111111111111111111111111111111111111111111",
+        "content_type": "application/vnd.cloister.bead.v1+cbor",
+        "scope": "bead_create:/repos/foo",
+        "cert_b64": "MIIBEDCBw6ADAgECAgEBMAUGAytlcDAAMB4XDTIzMTExNDIyMTMyMFoXDTQ5MTIzMTIzNTk1OVowADAqMAUGAytlcAMhAM0Us3+VbpUxlP9/tzs9gdzFYdYadTgJS3w+GmQ+5fOqo2IwYDARBgorBgEEAYaNHwEEBAMCAQcwIwYKKwYBBAGGjR8BBQQVDBNzaGEyNTY6YWJjMTIzZGVmNDU2MCYGCisGAQQBho0fAQYEGAwWYmVhZF9jcmVhdGU6L3JlcG9zL2ZvbzAFBgMrZXADQQAke7lJkybGWHBxDUQujgF/qWaui0cUeUkmjfXFaJqnyjtRQX/WUfhKwhRXMIkAKDOMbic31bXNne6ijmdSppAD",
+        "sig_b64": "AhN2uSj4KIk2ZGXd06kHthcFw0/Cs6JPGtOedQn1l6TWH1UzIFrZaOHmPqXaFMAhPyRmUNI+QUbObx2vxD4PAA==",
+        "created_at": 1700000100000,
+        "request_hash": "5e1c29ddf0ffb301f73d34c42103e04296c35caf8b37c9d634bc9b281729e932",
+        "request_b64": "UE9TVApodHRwOi8veC9tY3AKMTcwMDAwMDEwMDAwMApvYUtqcEtXbXA2aXBxcXVzcmE2dnNBCnsianNvbnJwYyI6IjIuMCIsImlkIjoxLCJtZXRob2QiOiJ0b29scy9jYWxsIiwicGFyYW1zIjp7Im5hbWUiOiJiZWFkX2NyZWF0ZSIsImFyZ3VtZW50cyI6eyJyZXBvIjoiL3JlcG9zL2ZvbyJ9fXw="
+      }
+    },
+    {
+      "name": "request_unnamed",
+      "description": "The record with a null request_hash and its request_b64 as it was: step 2 refuses it, since no digest names the bytes.",
+      "failing_step": 2,
+      "held_master_public_keys": [
+        "ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ="
+      ],
+      "master_public_key": "ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ=",
+      "record": {
+        "type": "attestation",
+        "seq": 1,
+        "prev_self_ref": null,
+        "prev_peer_ref": null,
+        "content_hash": "1111111111111111111111111111111111111111111111111111111111111111",
+        "content_type": "application/vnd.cloister.bead.v1+cbor",
+        "scope": "bead_create:/repos/foo",
+        "cert_b64": "MIIBEDCBw6ADAgECAgEBMAUGAytlcDAAMB4XDTIzMTExNDIyMTMyMFoXDTQ5MTIzMTIzNTk1OVowADAqMAUGAytlcAMhAM0Us3+VbpUxlP9/tzs9gdzFYdYadTgJS3w+GmQ+5fOqo2IwYDARBgorBgEEAYaNHwEEBAMCAQcwIwYKKwYBBAGGjR8BBQQVDBNzaGEyNTY6YWJjMTIzZGVmNDU2MCYGCisGAQQBho0fAQYEGAwWYmVhZF9jcmVhdGU6L3JlcG9zL2ZvbzAFBgMrZXADQQAke7lJkybGWHBxDUQujgF/qWaui0cUeUkmjfXFaJqnyjtRQX/WUfhKwhRXMIkAKDOMbic31bXNne6ijmdSppAD",
+        "sig_b64": "AhN2uSj4KIk2ZGXd06kHthcFw0/Cs6JPGtOedQn1l6TWH1UzIFrZaOHmPqXaFMAhPyRmUNI+QUbObx2vxD4PAA==",
+        "created_at": 1700000100000,
+        "request_hash": null,
+        "request_b64": "UE9TVApodHRwOi8veC9tY3AKMTcwMDAwMDEwMDAwMApvYUtqcEtXbXA2aXBxcXVzcmE2dnNBCnsianNvbnJwYyI6IjIuMCIsImlkIjoxLCJtZXRob2QiOiJ0b29scy9jYWxsIiwicGFyYW1zIjp7Im5hbWUiOiJiZWFkX2NyZWF0ZSIsImFyZ3VtZW50cyI6eyJyZXBvIjoiL3JlcG9zL2ZvbyJ9fX0="
+      }
+    },
+    {
+      "name": "certificate_of_another_master",
+      "description": "The record with a certificate another master signed: step 3 refuses it under the key the verifier holds.",
+      "failing_step": 3,
+      "held_master_public_keys": [
+        "ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ="
+      ],
+      "master_public_key": "ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ=",
+      "record": {
+        "type": "attestation",
+        "seq": 1,
+        "prev_self_ref": null,
+        "prev_peer_ref": null,
+        "content_hash": "1111111111111111111111111111111111111111111111111111111111111111",
+        "content_type": "application/vnd.cloister.bead.v1+cbor",
+        "scope": "bead_create:/repos/foo",
+        "cert_b64": "MIIBEDCBw6ADAgECAgEBMAUGAytlcDAAMB4XDTIzMTExNDIyMTMyMFoXDTQ5MTIzMTIzNTk1OVowADAqMAUGAytlcAMhAM0Us3+VbpUxlP9/tzs9gdzFYdYadTgJS3w+GmQ+5fOqo2IwYDARBgorBgEEAYaNHwEEBAMCAQcwIwYKKwYBBAGGjR8BBQQVDBNzaGEyNTY6YWJjMTIzZGVmNDU2MCYGCisGAQQBho0fAQYEGAwWYmVhZF9jcmVhdGU6L3JlcG9zL2ZvbzAFBgMrZXADQQCVKYCrsFsvCV9c0KDjaDyacj4byKm5Ci4fMkBBXKpL1+vuLIr0PfS+WiEH3JRlzOfzwyN2JRza8CYk2/FLdxUI",
+        "sig_b64": "AhN2uSj4KIk2ZGXd06kHthcFw0/Cs6JPGtOedQn1l6TWH1UzIFrZaOHmPqXaFMAhPyRmUNI+QUbObx2vxD4PAA==",
+        "created_at": 1700000100000,
+        "request_hash": "5e1c29ddf0ffb301f73d34c42103e04296c35caf8b37c9d634bc9b281729e932",
+        "request_b64": "UE9TVApodHRwOi8veC9tY3AKMTcwMDAwMDEwMDAwMApvYUtqcEtXbXA2aXBxcXVzcmE2dnNBCnsianNvbnJwYyI6IjIuMCIsImlkIjoxLCJtZXRob2QiOiJ0b29scy9jYWxsIiwicGFyYW1zIjp7Im5hbWUiOiJiZWFkX2NyZWF0ZSIsImFyZ3VtZW50cyI6eyJyZXBvIjoiL3JlcG9zL2ZvbyJ9fX0="
+      }
+    },
+    {
+      "name": "request_changed_and_renamed",
+      "description": "The record's request_b64 with its last byte changed (XOR 0x01) and request_hash recomputed over the changed bytes: step 4 refuses it, since the signature covers the request the peer sent.",
+      "failing_step": 4,
+      "held_master_public_keys": [
+        "ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ="
+      ],
+      "master_public_key": "ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ=",
+      "record": {
+        "type": "attestation",
+        "seq": 1,
+        "prev_self_ref": null,
+        "prev_peer_ref": null,
+        "content_hash": "1111111111111111111111111111111111111111111111111111111111111111",
+        "content_type": "application/vnd.cloister.bead.v1+cbor",
+        "scope": "bead_create:/repos/foo",
+        "cert_b64": "MIIBEDCBw6ADAgECAgEBMAUGAytlcDAAMB4XDTIzMTExNDIyMTMyMFoXDTQ5MTIzMTIzNTk1OVowADAqMAUGAytlcAMhAM0Us3+VbpUxlP9/tzs9gdzFYdYadTgJS3w+GmQ+5fOqo2IwYDARBgorBgEEAYaNHwEEBAMCAQcwIwYKKwYBBAGGjR8BBQQVDBNzaGEyNTY6YWJjMTIzZGVmNDU2MCYGCisGAQQBho0fAQYEGAwWYmVhZF9jcmVhdGU6L3JlcG9zL2ZvbzAFBgMrZXADQQAke7lJkybGWHBxDUQujgF/qWaui0cUeUkmjfXFaJqnyjtRQX/WUfhKwhRXMIkAKDOMbic31bXNne6ijmdSppAD",
+        "sig_b64": "AhN2uSj4KIk2ZGXd06kHthcFw0/Cs6JPGtOedQn1l6TWH1UzIFrZaOHmPqXaFMAhPyRmUNI+QUbObx2vxD4PAA==",
+        "created_at": 1700000100000,
+        "request_hash": "6d608e0726a3500515c99c35263fc4e180715d856bd4d6319a3d79152a8a43b3",
+        "request_b64": "UE9TVApodHRwOi8veC9tY3AKMTcwMDAwMDEwMDAwMApvYUtqcEtXbXA2aXBxcXVzcmE2dnNBCnsianNvbnJwYyI6IjIuMCIsImlkIjoxLCJtZXRob2QiOiJ0b29scy9jYWxsIiwicGFyYW1zIjp7Im5hbWUiOiJiZWFkX2NyZWF0ZSIsImFyZ3VtZW50cyI6eyJyZXBvIjoiL3JlcG9zL2ZvbyJ9fXw="
+      }
+    },
+    {
+      "name": "signature_changed",
+      "description": "The record's sig_b64 with its first byte changed (XOR 0x01): step 4 refuses it.",
+      "failing_step": 4,
+      "held_master_public_keys": [
+        "ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ="
+      ],
+      "master_public_key": "ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ=",
+      "record": {
+        "type": "attestation",
+        "seq": 1,
+        "prev_self_ref": null,
+        "prev_peer_ref": null,
+        "content_hash": "1111111111111111111111111111111111111111111111111111111111111111",
+        "content_type": "application/vnd.cloister.bead.v1+cbor",
+        "scope": "bead_create:/repos/foo",
+        "cert_b64": "MIIBEDCBw6ADAgECAgEBMAUGAytlcDAAMB4XDTIzMTExNDIyMTMyMFoXDTQ5MTIzMTIzNTk1OVowADAqMAUGAytlcAMhAM0Us3+VbpUxlP9/tzs9gdzFYdYadTgJS3w+GmQ+5fOqo2IwYDARBgorBgEEAYaNHwEEBAMCAQcwIwYKKwYBBAGGjR8BBQQVDBNzaGEyNTY6YWJjMTIzZGVmNDU2MCYGCisGAQQBho0fAQYEGAwWYmVhZF9jcmVhdGU6L3JlcG9zL2ZvbzAFBgMrZXADQQAke7lJkybGWHBxDUQujgF/qWaui0cUeUkmjfXFaJqnyjtRQX/WUfhKwhRXMIkAKDOMbic31bXNne6ijmdSppAD",
+        "sig_b64": "AxN2uSj4KIk2ZGXd06kHthcFw0/Cs6JPGtOedQn1l6TWH1UzIFrZaOHmPqXaFMAhPyRmUNI+QUbObx2vxD4PAA==",
+        "created_at": 1700000100000,
+        "request_hash": "5e1c29ddf0ffb301f73d34c42103e04296c35caf8b37c9d634bc9b281729e932",
+        "request_b64": "UE9TVApodHRwOi8veC9tY3AKMTcwMDAwMDEwMDAwMApvYUtqcEtXbXA2aXBxcXVzcmE2dnNBCnsianNvbnJwYyI6IjIuMCIsImlkIjoxLCJtZXRob2QiOiJ0b29scy9jYWxsIiwicGFyYW1zIjp7Im5hbWUiOiJiZWFkX2NyZWF0ZSIsImFyZ3VtZW50cyI6eyJyZXBvIjoiL3JlcG9zL2ZvbyJ9fX0="
+      }
+    },
+    {
+      "name": "not_a_request",
+      "description": "Bytes the certificate's key signed that are no request: the sample's body alone. Steps 1 to 4 pass and step 5 refuses it, since the bytes do not read as §3.2 writes a request.",
+      "failing_step": 5,
+      "held_master_public_keys": [
+        "ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ="
+      ],
+      "master_public_key": "ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ=",
+      "record": {
+        "type": "attestation",
+        "seq": 1,
+        "prev_self_ref": null,
+        "prev_peer_ref": null,
+        "content_hash": "1111111111111111111111111111111111111111111111111111111111111111",
+        "content_type": "application/vnd.cloister.bead.v1+cbor",
+        "scope": "bead_create:/repos/foo",
+        "cert_b64": "MIIBEDCBw6ADAgECAgEBMAUGAytlcDAAMB4XDTIzMTExNDIyMTMyMFoXDTQ5MTIzMTIzNTk1OVowADAqMAUGAytlcAMhAM0Us3+VbpUxlP9/tzs9gdzFYdYadTgJS3w+GmQ+5fOqo2IwYDARBgorBgEEAYaNHwEEBAMCAQcwIwYKKwYBBAGGjR8BBQQVDBNzaGEyNTY6YWJjMTIzZGVmNDU2MCYGCisGAQQBho0fAQYEGAwWYmVhZF9jcmVhdGU6L3JlcG9zL2ZvbzAFBgMrZXADQQAke7lJkybGWHBxDUQujgF/qWaui0cUeUkmjfXFaJqnyjtRQX/WUfhKwhRXMIkAKDOMbic31bXNne6ijmdSppAD",
+        "sig_b64": "6dm1OVNX6KtwWhQ6OxFvaQkjdycweAJF5en0b3QThKt4FRx9vvYcQweF0oEKsaJhClLChwxZA/lYN4pmFgIkDQ==",
+        "created_at": 1700000100000,
+        "request_hash": "be034dd514f90f2a8338f3a3779415d6af6ff9ad2fdd25328d8edfd23c8203ef",
+        "request_b64": "eyJqc29ucnBjIjoiMi4wIiwiaWQiOjEsIm1ldGhvZCI6InRvb2xzL2NhbGwiLCJwYXJhbXMiOnsibmFtZSI6ImJlYWRfY3JlYXRlIiwiYXJndW1lbnRzIjp7InJlcG8iOiIvcmVwb3MvZm9vIn19fQ=="
+      }
+    },
+    {
+      "name": "timestamp_before_the_earliest",
+      "description": "The sample's request with a timestamp one millisecond before the earliest step 5 admits, signed by the certificate's key: steps 1 to 4 pass and step 5 refuses it.",
+      "failing_step": 5,
+      "ts_ms": 1699999939999,
+      "held_master_public_keys": [
+        "ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ="
+      ],
+      "master_public_key": "ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ=",
+      "record": {
+        "type": "attestation",
+        "seq": 1,
+        "prev_self_ref": null,
+        "prev_peer_ref": null,
+        "content_hash": "1111111111111111111111111111111111111111111111111111111111111111",
+        "content_type": "application/vnd.cloister.bead.v1+cbor",
+        "scope": "bead_create:/repos/foo",
+        "cert_b64": "MIIBEDCBw6ADAgECAgEBMAUGAytlcDAAMB4XDTIzMTExNDIyMTMyMFoXDTQ5MTIzMTIzNTk1OVowADAqMAUGAytlcAMhAM0Us3+VbpUxlP9/tzs9gdzFYdYadTgJS3w+GmQ+5fOqo2IwYDARBgorBgEEAYaNHwEEBAMCAQcwIwYKKwYBBAGGjR8BBQQVDBNzaGEyNTY6YWJjMTIzZGVmNDU2MCYGCisGAQQBho0fAQYEGAwWYmVhZF9jcmVhdGU6L3JlcG9zL2ZvbzAFBgMrZXADQQAke7lJkybGWHBxDUQujgF/qWaui0cUeUkmjfXFaJqnyjtRQX/WUfhKwhRXMIkAKDOMbic31bXNne6ijmdSppAD",
+        "sig_b64": "zow8/xHuo1ROCK1C3uHS+s5WN7VyE9p948Gbd2ARpjQkg+8YMA5CJxnv0J404ddYSQNe9reNWZ6tzpF13bnPCA==",
+        "created_at": 1700000100000,
+        "request_hash": "5692afd73d052185cff61e7525a1bb11dccbfc02de54fcb9b858fe441072f5f1",
+        "request_b64": "UE9TVApodHRwOi8veC9tY3AKMTY5OTk5OTkzOTk5OQpvYUtqcEtXbXA2aXBxcXVzcmE2dnNBCnsianNvbnJwYyI6IjIuMCIsImlkIjoxLCJtZXRob2QiOiJ0b29scy9jYWxsIiwicGFyYW1zIjp7Im5hbWUiOiJiZWFkX2NyZWF0ZSIsImFyZ3VtZW50cyI6eyJyZXBvIjoiL3JlcG9zL2ZvbyJ9fX0="
+      }
+    },
+    {
+      "name": "timestamp_after_the_latest",
+      "description": "The sample's request with a timestamp one millisecond after the latest step 5 admits, signed by the certificate's key: steps 1 to 4 pass and step 5 refuses it.",
+      "failing_step": 5,
+      "ts_ms": 2524608060000,
+      "held_master_public_keys": [
+        "ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ="
+      ],
+      "master_public_key": "ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ=",
+      "record": {
+        "type": "attestation",
+        "seq": 1,
+        "prev_self_ref": null,
+        "prev_peer_ref": null,
+        "content_hash": "1111111111111111111111111111111111111111111111111111111111111111",
+        "content_type": "application/vnd.cloister.bead.v1+cbor",
+        "scope": "bead_create:/repos/foo",
+        "cert_b64": "MIIBEDCBw6ADAgECAgEBMAUGAytlcDAAMB4XDTIzMTExNDIyMTMyMFoXDTQ5MTIzMTIzNTk1OVowADAqMAUGAytlcAMhAM0Us3+VbpUxlP9/tzs9gdzFYdYadTgJS3w+GmQ+5fOqo2IwYDARBgorBgEEAYaNHwEEBAMCAQcwIwYKKwYBBAGGjR8BBQQVDBNzaGEyNTY6YWJjMTIzZGVmNDU2MCYGCisGAQQBho0fAQYEGAwWYmVhZF9jcmVhdGU6L3JlcG9zL2ZvbzAFBgMrZXADQQAke7lJkybGWHBxDUQujgF/qWaui0cUeUkmjfXFaJqnyjtRQX/WUfhKwhRXMIkAKDOMbic31bXNne6ijmdSppAD",
+        "sig_b64": "TLVcmjoDvoq9xflOeRvIhzJN2+MBE0v4w6Ewi67rEd4VPLQm3XeMexoQVv6oyoOiD6DfAMyFhOx/xnc7iDwrBg==",
+        "created_at": 1700000100000,
+        "request_hash": "6fd607d61b64767503525c528c989413360dc5be7c3668dea6907e9696e73d43",
+        "request_b64": "UE9TVApodHRwOi8veC9tY3AKMjUyNDYwODA2MDAwMApvYUtqcEtXbXA2aXBxcXVzcmE2dnNBCnsianNvbnJwYyI6IjIuMCIsImlkIjoxLCJtZXRob2QiOiJ0b29scy9jYWxsIiwicGFyYW1zIjp7Im5hbWUiOiJiZWFkX2NyZWF0ZSIsImFyZ3VtZW50cyI6eyJyZXBvIjoiL3JlcG9zL2ZvbyJ9fX0="
+      }
+    }
+  ],
+  "not_checkable": [
+    {
+      "name": "no_request",
+      "description": "A record written before its actor kept requests: request_hash and request_b64 are null. A verifier reports it as not checkable from the page, never as passing.",
+      "held_master_public_keys": [
+        "ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ="
+      ],
+      "master_public_key": "ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ=",
+      "record": {
+        "type": "attestation",
+        "seq": 1,
+        "prev_self_ref": null,
+        "prev_peer_ref": null,
+        "content_hash": "1111111111111111111111111111111111111111111111111111111111111111",
+        "content_type": "application/vnd.cloister.bead.v1+cbor",
+        "scope": "bead_create:/repos/foo",
+        "cert_b64": "MIIBEDCBw6ADAgECAgEBMAUGAytlcDAAMB4XDTIzMTExNDIyMTMyMFoXDTQ5MTIzMTIzNTk1OVowADAqMAUGAytlcAMhAM0Us3+VbpUxlP9/tzs9gdzFYdYadTgJS3w+GmQ+5fOqo2IwYDARBgorBgEEAYaNHwEEBAMCAQcwIwYKKwYBBAGGjR8BBQQVDBNzaGEyNTY6YWJjMTIzZGVmNDU2MCYGCisGAQQBho0fAQYEGAwWYmVhZF9jcmVhdGU6L3JlcG9zL2ZvbzAFBgMrZXADQQAke7lJkybGWHBxDUQujgF/qWaui0cUeUkmjfXFaJqnyjtRQX/WUfhKwhRXMIkAKDOMbic31bXNne6ijmdSppAD",
+        "sig_b64": "AhN2uSj4KIk2ZGXd06kHthcFw0/Cs6JPGtOedQn1l6TWH1UzIFrZaOHmPqXaFMAhPyRmUNI+QUbObx2vxD4PAA==",
+        "created_at": 1700000100000,
+        "request_hash": null,
+        "request_b64": null
+      }
+    },
+    {
+      "name": "request_not_held",
+      "description": "A record whose request the actor's store does not hold: request_hash names it and request_b64 is null. A verifier reports it as not checkable from the page, never as passing.",
+      "held_master_public_keys": [
+        "ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ="
+      ],
+      "master_public_key": "ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ=",
+      "record": {
+        "type": "attestation",
+        "seq": 1,
+        "prev_self_ref": null,
+        "prev_peer_ref": null,
+        "content_hash": "1111111111111111111111111111111111111111111111111111111111111111",
+        "content_type": "application/vnd.cloister.bead.v1+cbor",
+        "scope": "bead_create:/repos/foo",
+        "cert_b64": "MIIBEDCBw6ADAgECAgEBMAUGAytlcDAAMB4XDTIzMTExNDIyMTMyMFoXDTQ5MTIzMTIzNTk1OVowADAqMAUGAytlcAMhAM0Us3+VbpUxlP9/tzs9gdzFYdYadTgJS3w+GmQ+5fOqo2IwYDARBgorBgEEAYaNHwEEBAMCAQcwIwYKKwYBBAGGjR8BBQQVDBNzaGEyNTY6YWJjMTIzZGVmNDU2MCYGCisGAQQBho0fAQYEGAwWYmVhZF9jcmVhdGU6L3JlcG9zL2ZvbzAFBgMrZXADQQAke7lJkybGWHBxDUQujgF/qWaui0cUeUkmjfXFaJqnyjtRQX/WUfhKwhRXMIkAKDOMbic31bXNne6ijmdSppAD",
+        "sig_b64": "AhN2uSj4KIk2ZGXd06kHthcFw0/Cs6JPGtOedQn1l6TWH1UzIFrZaOHmPqXaFMAhPyRmUNI+QUbObx2vxD4PAA==",
+        "created_at": 1700000100000,
+        "request_hash": "5e1c29ddf0ffb301f73d34c42103e04296c35caf8b37c9d634bc9b281729e932",
+        "request_b64": null
+      }
+    },
+    {
+      "name": "record_of_0_1_0",
+      "description": "A record as a 0.1.0 actor writes it, with neither field. A verifier reports it as not checkable from the page, never as passing.",
+      "held_master_public_keys": [
+        "ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ="
+      ],
+      "master_public_key": "ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ=",
+      "record": {
+        "type": "attestation",
+        "seq": 1,
+        "prev_self_ref": null,
+        "prev_peer_ref": null,
+        "content_hash": "1111111111111111111111111111111111111111111111111111111111111111",
+        "content_type": "application/vnd.cloister.bead.v1+cbor",
+        "scope": "bead_create:/repos/foo",
+        "cert_b64": "MIIBEDCBw6ADAgECAgEBMAUGAytlcDAAMB4XDTIzMTExNDIyMTMyMFoXDTQ5MTIzMTIzNTk1OVowADAqMAUGAytlcAMhAM0Us3+VbpUxlP9/tzs9gdzFYdYadTgJS3w+GmQ+5fOqo2IwYDARBgorBgEEAYaNHwEEBAMCAQcwIwYKKwYBBAGGjR8BBQQVDBNzaGEyNTY6YWJjMTIzZGVmNDU2MCYGCisGAQQBho0fAQYEGAwWYmVhZF9jcmVhdGU6L3JlcG9zL2ZvbzAFBgMrZXADQQAke7lJkybGWHBxDUQujgF/qWaui0cUeUkmjfXFaJqnyjtRQX/WUfhKwhRXMIkAKDOMbic31bXNne6ijmdSppAD",
+        "sig_b64": "AhN2uSj4KIk2ZGXd06kHthcFw0/Cs6JPGtOedQn1l6TWH1UzIFrZaOHmPqXaFMAhPyRmUNI+QUbObx2vxD4PAA==",
+        "created_at": 1700000100000
+      }
+    }
+  ]
+}

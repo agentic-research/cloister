@@ -103,6 +103,7 @@ describe("Disclosure endpoint bench (cloister-e4daae surface 3)", () => {
         scope:           `tool:bead_create:/r/bench/${i % 8}`,
         cert:            new Uint8Array([0xCA, 0xFE, i & 0xFF, (i >> 8) & 0xFF]),
         sig:             new Uint8Array([0xBA, 0xBE, i & 0xFF, (i >> 8) & 0xFF]),
+        requestHash:     null,
         prevSelfRef:     prevRef,
         prevPeerRef:     null,
         nowMs:           1_700_000_000_000 + i,

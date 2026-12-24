@@ -21,10 +21,24 @@
 // `fromBase64` reads one alphabet a call, so taking the exit decides which
 // alphabet each format's reader takes.
 
+/**
+ * How many bytes `base64Encode` gives `String.fromCharCode` in one call. A
+ * call's arguments lie on the stack, so the count is one an engine takes at
+ * any depth, and a longer run writes no faster.
+ */
+const RUN = 4096;
+
 /** RFC 4648 §4 base64 of `bytes`, padded. */
 export function base64Encode(bytes: Uint8Array): string {
+  // `btoa` reads text of one byte per character, which is made a run of
+  // bytes at a time: a disclosure page writes megabytes of requests
+  // (ADR-0007, amended 2026-12-24), and text made a character at a time
+  // costs about twenty times as much to make.
   let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
+  for (let at = 0; at < bytes.length; at += RUN) {
+    const run: string = Reflect.apply(String.fromCharCode, null, bytes.subarray(at, at + RUN));
+    binary += run;
+  }
   return btoa(binary);
 }
 

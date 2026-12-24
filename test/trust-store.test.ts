@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import leaseCounterVectors from "../interlace-spec/0.1.0/test-vectors/lease-counter.json";
 import type { ApplyAttestationArgs } from "../src/storage/peer-attestations.ts";
 import { ZERO_HASH, nextChainHash } from "../src/storage/peer-lease-counters.ts";
+import { asDigest } from "../src/storage/types.ts";
 
 // TrustStore RPC integration — exercises the methods exposed on the DO
 // (vs. the pure helpers tested per-module). Uses unique idFromName per
@@ -23,18 +24,19 @@ const SCOPE  = "tool:bead_create:/r/foo";
 const CERT   = new Uint8Array([0xCA, 0xFE]);
 const SIG    = new Uint8Array([0xBA, 0xBE]);
 
-const baseApply = (over: Record<string, unknown> = {}) => ({
+const baseApply = (over: Partial<ApplyAttestationArgs> = {}): ApplyAttestationArgs => ({
   peerFingerprint: PEER,
   contentHash:     HASH_A,
   contentType:     "bead/v1",
   scope:           SCOPE,
   cert:            CERT,
   sig:             SIG,
-  prevSelfRef:     null as string | null,
-  prevPeerRef:     null as string | null,
+  requestHash:     null,
+  prevSelfRef:     null,
+  prevPeerRef:     null,
   nowMs:           1_000,
   ...over,
-}) as ApplyAttestationArgs;
+});
 
 // ── applyAttestation RPC ─────────────────────────────────────────────────
 
@@ -127,7 +129,7 @@ describe("TrustStore.enqueuePending + commit (RPC)", () => {
     const stub = freshStub();
     const r = await stub.enqueuePendingAttestation({
       peerFp: PEER, contentHash: HASH_A, scope: SCOPE,
-      cert: CERT, sig: SIG, nowMs: 1_000,
+      cert: CERT, sig: SIG, requestHash: null, nowMs: 1_000,
     });
     expect(r.enqueued).toBe(true);
     const list = await stub.listPendingForPeer(PEER);
@@ -139,7 +141,7 @@ describe("TrustStore.enqueuePending + commit (RPC)", () => {
     const stub = freshStub();
     await stub.enqueuePendingAttestation({
       peerFp: PEER, contentHash: HASH_A, scope: SCOPE,
-      cert: CERT, sig: SIG, nowMs: 1_000,
+      cert: CERT, sig: SIG, requestHash: null, nowMs: 1_000,
     });
     const c = await stub.commitPendingAttestation(PEER, HASH_A);
     expect(c.deleted).toBe(true);
@@ -151,7 +153,7 @@ describe("TrustStore.enqueuePending + commit (RPC)", () => {
     const stub = freshStub();
     await stub.enqueuePendingAttestation({
       peerFp: PEER, contentHash: HASH_A, scope: SCOPE,
-      cert: CERT, sig: SIG, nowMs: 1_000,
+      cert: CERT, sig: SIG, requestHash: null, nowMs: 1_000,
     });
     const r = await stub.recordPendingFailedAttempt(PEER, HASH_A, 60_000);
     expect(r.newAttempts).toBe(1);
@@ -165,7 +167,7 @@ describe("TrustStore.enqueuePending + commit (RPC)", () => {
     //    the applyAttestation call). Caller enqueues to pending.
     await stub.enqueuePendingAttestation({
       peerFp: PEER, contentHash: HASH_A, scope: SCOPE,
-      cert: CERT, sig: SIG, nowMs: 1_000,
+      cert: CERT, sig: SIG, requestHash: null, nowMs: 1_000,
     });
 
     // 2. Disclosure endpoint shows PENDING state for this hash.
@@ -378,6 +380,7 @@ describe("TrustStore.peerHasChain (RPC)", () => {
       scope:       "test",
       cert:        new Uint8Array([1]),
       sig:         new Uint8Array([2]),
+      requestHash: null,
       nowMs:       1_700_000_000_000,
     });
     expect(await stub.peerHasChain(PEER)).toBe(true);
@@ -411,6 +414,72 @@ describe("TrustStore.peerHasChain (RPC)", () => {
     expect(await stub.peerHasChain(PEER)).toBe(true);
     expect(await stub.peerHasChain(PEER + "-suffix")).toBe(false);
     expect(await stub.peerHasChain("prefix-" + PEER)).toBe(false);
+  });
+
+  // The disclosure page carries a peer's lease counter (ADR-0007, amended
+  // 2026-12-24), so a peer whose only row is its counter has a page.
+  it("returns true once a peer has only a lease counter row (no attestation, no pending row)", async () => {
+    const stub = freshStub();
+    expect(await stub.peerHasChain(PEER)).toBe(false);
+    await stub.verifyLeaseAndAdvanceChain({
+      peerFp: PEER, certFp: "f".repeat(64), nonce: "AAAAAAAAAAAAAAAAAAAAAA",
+      signedTs: 1_700_000_000_000, nowMs: 1_700_000_000_000,
+    });
+    expect(await stub.peerHasChain(PEER)).toBe(true);
+    expect(await stub.peerHasChain(PEER + "-suffix")).toBe(false);
+  });
+
+  it("is true for a peer with a row of any of the three kinds, and false with none: every combination", async () => {
+    for (const [attested, pending, counted] of [
+      [false, false, false], [true, false, false], [false, true, false], [false, false, true],
+      [true, true, false], [true, false, true], [false, true, true], [true, true, true],
+    ] as const) {
+      const stub = freshStub();
+      if (attested) await stub.applyAttestation(baseApply());
+      if (pending) {
+        await stub.enqueuePendingAttestation({
+          peerFp: PEER, contentHash: HASH_B, scope: SCOPE,
+          cert: CERT, sig: SIG, requestHash: null, nowMs: 1_000,
+        });
+      }
+      if (counted) {
+        await stub.verifyLeaseAndAdvanceChain({
+          peerFp: PEER, certFp: "f".repeat(64), nonce: "AAAAAAAAAAAAAAAAAAAAAA",
+          signedTs: 1_700_000_000_000, nowMs: 1_700_000_000_000,
+        });
+      }
+      expect(await stub.peerHasChain(PEER), JSON.stringify({ attested, pending, counted }))
+        .toBe(attested || pending || counted);
+    }
+  });
+});
+
+// ── drainPendingRetries: the row a retry writes ───────────────────────────
+
+describe("TrustStore.drainPendingRetries (RPC)", () => {
+  it("writes the row a pending attestation's write would have written: its request, its certificate and its signature", async () => {
+    const stub = freshStub();
+    const request = asDigest("1".repeat(64));
+    await stub.enqueuePendingAttestation({
+      peerFp: PEER, contentHash: HASH_A, scope: SCOPE,
+      cert: CERT, sig: SIG, requestHash: request, nowMs: 1_000,
+    });
+    await stub.enqueuePendingAttestation({
+      peerFp: PEER, contentHash: HASH_B, scope: SCOPE,
+      cert: CERT, sig: SIG, requestHash: null, nowMs: 2_000,
+    });
+
+    const drained = await stub.drainPendingRetries({ nowMs: 3_600_000, contentType: "bead/v1" });
+
+    expect([drained.claimed, drained.committed]).toEqual([2, 2]);
+    const rows = await stub.listAttestationsForPeer(PEER);
+    expect(rows.map((row) => [row.seq, row.content_hash, row.request_hash, row.scope])).toEqual([
+      [1, HASH_A, request, SCOPE],
+      [2, HASH_B, null, SCOPE],
+    ]);
+    expect(rows.map((row) => Array.from(new Uint8Array(row.sig)))).toEqual([Array.from(SIG), Array.from(SIG)]);
+    expect(rows.map((row) => Array.from(new Uint8Array(row.cert)))).toEqual([Array.from(CERT), Array.from(CERT)]);
+    expect(await stub.listPendingForPeer(PEER)).toEqual([]);
   });
 });
 

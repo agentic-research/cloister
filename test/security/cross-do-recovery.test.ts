@@ -52,7 +52,8 @@ import { runBeadCreateOrchestrator } from "../../src/routes/bead-create-orchestr
 import { JsonRpcInvocationError } from "../../src/backends.ts";
 import { blobStoreStub } from "../../src/blob-store.ts";
 import { storedBead, storedBeads } from "../helpers/bead-store.ts";
-import type { Digest } from "../../src/storage/types.ts";
+import { asDigest, type Digest } from "../../src/storage/types.ts";
+import { hexEncode } from "../../src/wire/hex.ts";
 
 // ── Fault-injection seam (test-only — see src/trust-store.ts header) ────
 //
@@ -137,6 +138,7 @@ async function runBeadCreatePipeline(args: {
         scope:   args.scope,
         certDer: args.cert,
         sig:     args.sig,
+        requestCanon: requestOf(args),
       },
       nowMs: args.nowMs,
     });
@@ -176,6 +178,24 @@ async function runBeadCreatePipeline(args: {
     }
     throw err;  // unexpected error shape
   }
+}
+
+/**
+ * The canonical request a lease would sign for one call (interlace-spec
+ * 0.1.0 §3.2): its method, URL, timestamp and nonce, each ended by LF, then
+ * the body. One per call, as each request a peer sends is.
+ */
+function requestOf(args: { repo: string; title: string; nowMs: number }): Uint8Array {
+  const body = JSON.stringify({
+    jsonrpc: "2.0", id: 1, method: "tools/call",
+    params: { name: "bead_create", arguments: { repo: args.repo, title: args.title } },
+  });
+  return new TextEncoder().encode(`POST\nhttp://x/mcp\n${args.nowMs}\nAAAAAAAAAAAAAAAAAAAAAA\n${body}`);
+}
+
+/** The digest BlobStore holds bytes under: their SHA-256, in lowercase hex. */
+async function sha256Hex(bytes: Uint8Array): Promise<string> {
+  return hexEncode(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
 }
 
 // Helper: list pending attestations for a peer on the cluster TrustStore.
@@ -314,6 +334,13 @@ describe("cross-DO recovery (cloister-fff647, wired to production orchestrator i
     expect(pendingDuringFault.length).toBe(1);
     expect(pendingDuringFault[0]!.content_hash).toBe(faultedDigest);
     expect(pendingDuringFault[0]!.attempts).toBe(0);
+    // The pending row names the request the lease signed, which the store
+    // already holds: the orchestrator puts it there before anything else
+    // (ADR-0007, amended 2026-12-24).
+    const faultedRequest = requestOf({ repo: repoPath, title: "during-fault", nowMs: 5_000 });
+    const faultedRequestHash = await sha256Hex(faultedRequest);
+    expect(pendingDuringFault[0]!.request_hash).toBe(faultedRequestHash);
+    expect(await blobStoreStub(env).get(asDigest(faultedRequestHash))).toEqual(faultedRequest);
 
     // ── Step C: clear the fault. The seam consumed itself on first hit
     //           (failOnce semantics) but defense-in-depth: re-clear.
@@ -349,6 +376,8 @@ describe("cross-DO recovery (cloister-fff647, wired to production orchestrator i
     //                from §13.4 + ADR-0012.
     expect(recoveredRow!.prev_self_ref).toBe(digestBeforeFault);
     expect(recoveredRow!.seq).toBe(headBeforeFault!.seq + 1);
+    // The row a retry writes names the request its write would have named.
+    expect(recoveredRow!.request_hash).toBe(faultedRequestHash);
 
     // ── Assertion 7: chain is contiguous from genesis through the
     //                late row. No gaps in seq.

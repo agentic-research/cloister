@@ -28,6 +28,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   runBeadCreateOrchestrator,
   __resetBeadStoreDoWarnedForTest,
+  type BeadCreateContext,
 } from "../../src/routes/bead-create-orchestrator.ts";
 import { attestationsForBead } from "../../src/storage/peer-attestations.ts";
 import type { Env } from "../../src/types.ts";
@@ -86,17 +87,15 @@ function makeRsryStub(syntheticId: string): {
 const CERT = new Uint8Array([0xCA, 0xFE]);
 const SIG  = new Uint8Array([0xBA, 0xBE]);
 
-function ctx(peerFp: string): {
-  peerFp:  string;
-  scope:   string;
-  certDer: Uint8Array;
-  sig:     Uint8Array;
-} {
+const REQUEST = new TextEncoder().encode("POST\nhttp://x/mcp\n1000000\nAAAAAAAAAAAAAAAAAAAAAA\n{}");
+
+function ctx(peerFp: string): BeadCreateContext {
   return {
     peerFp,
     scope:   "tool:bead_create:/r/test",
     certDer: CERT,
     sig:     SIG,
+    requestCanon: REQUEST,
   };
 }
 

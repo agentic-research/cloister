@@ -13,6 +13,7 @@ import { readGatewayDeclaration } from "../../src/manifest/declaration.ts";
 import { instantiate } from "../../src/manifest/runtime.ts";
 import { toolSchemas } from "../../src/generated/tool-schemas.ts";
 import type { Gateway } from "../../src/manifest/types.ts";
+import { DisclosureRoute } from "../../src/routes/disclosure.ts";
 import { McpEdgeRoute } from "../../src/routes/mcp.ts";
 
 export const shippedGateway: Gateway = readGatewayDeclaration(declaration, toolSchemas);
@@ -41,5 +42,16 @@ export const clusterGateways: ReadonlyMap<string, Gateway> = new Map(
 export function shippedMcpRoute(): McpEdgeRoute {
   const route = instantiate(shippedGateway).find((candidate) => candidate instanceof McpEdgeRoute);
   if (route === undefined) throw new Error("gateway/gateway.json declares no mcp route");
+  return route;
+}
+
+/**
+ * The shipped gateway's disclosure route, built as the gateway builds it when
+ * it starts: with the policy it declares, and naming in a page's header the
+ * key its lease gate verifies a certificate under.
+ */
+export function shippedDisclosureRoute(): DisclosureRoute {
+  const route = instantiate(shippedGateway).find((candidate) => candidate instanceof DisclosureRoute);
+  if (route === undefined) throw new Error("gateway/gateway.json declares no disclosure route");
   return route;
 }

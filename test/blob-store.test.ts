@@ -42,6 +42,30 @@ describe("BlobStore DO — basic ops", () => {
   });
 });
 
+// ── A page of blobs in one call ──────────────────────────────────────────
+
+describe("BlobStore DO — getWithin (ADR-0007, amended 2026-12-24)", () => {
+  it("returns blobs in order within a byte bound, in one call across the object's RPC", async () => {
+    const stub = blobStoreStub(env);
+    const first = enc("getWithin: the first request");
+    const second = enc("getWithin: the second request, a little longer");
+    const third = enc("getWithin: the third");
+    const digests = [await stub.put(first), await stub.put(second), await stub.put(third)];
+    const never = asDigest("e".repeat(64));
+    const text = (read: Array<Uint8Array | null>) => read.map((bytes) => (bytes === null ? null : dec(bytes)));
+
+    const all = [digests[0]!, null, never, digests[1]!, digests[2]!];
+    expect(text(await stub.getWithin(all, first.length + second.length + third.length)))
+      .toEqual([dec(first), null, null, dec(second), dec(third)]);
+    expect(text(await stub.getWithin(all, first.length + second.length + third.length - 1)))
+      .toEqual([dec(first), null, null, dec(second)]);
+    // The first entry whatever its size, and past the bound nothing joins, a null included.
+    expect(text(await stub.getWithin(all, 0))).toEqual([dec(first)]);
+    expect(text(await stub.getWithin(all, first.length))).toEqual([dec(first), null, null]);
+    expect(text(await stub.getWithin([], 0))).toEqual([]);
+  });
+});
+
 // ── Idempotency: the load-bearing invariant for ADR-0012 ─────────────────
 
 describe("BlobStore DO — idempotency (ADR-0012 cross-DO recovery contract)", () => {

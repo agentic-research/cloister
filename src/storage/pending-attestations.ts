@@ -37,7 +37,8 @@
 //
 // ── Why `prev_self_ref` is NOT a column on this table ────────────────────
 //
-// The pending row stores `cert`, `sig`, `scope`, and `content_hash` —
+// The pending row stores `cert`, `sig`, `scope`, `content_hash` and
+// `request_hash`, the request `sig` signs (ADR-0007, amended 2026-12-24) —
 // enough to recompute the attestation but NOT enough to blindly replay
 // the original `applyAttestation` call. That's deliberate, and worth
 // preserving.
@@ -61,7 +62,8 @@
 // To avoid forking, the drain re-reads the chain head at retry time
 // and computes prev_self_ref fresh. The pending row carries the
 // inputs that don't depend on chain ordering (cert/sig/scope/
-// content_hash); the order-dependent piece is re-derived at write.
+// content_hash/request_hash); the order-dependent piece is re-derived at
+// write.
 // This matches the lease-counter chain pattern in
 // peer-lease-counters.ts:computeNextLeaseStep — order-dependent
 // fields are computed at write time against the current chain head,
@@ -70,6 +72,8 @@
 // Implication for callers: do NOT add a `prev_self_ref` column here
 // without a design conversation. Its absence is load-bearing for
 // concurrent-write correctness.
+
+import type { Digest } from "./types.ts";
 
 /** Hard-coded backoff schedule (milliseconds). Index = attempt count. */
 export const RETRY_BACKOFF_MS: readonly number[] = [
@@ -95,12 +99,21 @@ CREATE TABLE IF NOT EXISTS pending_attestations (
   next_retry_at  INTEGER NOT NULL,
   created_at     INTEGER NOT NULL,
   last_attempt_at INTEGER,
+  -- request_hash: the request sig signs, as peer_attestations names it
+  -- (ADR-0007, amended 2026-12-24); the row a retry writes carries it.
+  -- NULL for a row enqueued before the column.
+  request_hash   TEXT,
   PRIMARY KEY (peer_fp, content_hash)
 );
 CREATE INDEX IF NOT EXISTS pending_attestations_next_retry
   ON pending_attestations(next_retry_at)
   WHERE attempts < ${MAX_RETRY_ATTEMPTS};
 `;
+
+/** The columns of a row, in the order every read of one selects them. */
+const ROW_COLUMNS =
+  "peer_fp, content_hash, scope, cert, sig, attempts, next_retry_at, " +
+  "created_at, last_attempt_at, request_hash";
 
 /** Minimal SQL executor surface — same shape as the other storage helpers. */
 export interface SqlExecutor {
@@ -119,6 +132,30 @@ export interface PendingAttestation {
   next_retry_at:   number;
   created_at:      number;
   last_attempt_at: number | null;
+  /**
+   * SHA-256 (lowercase hex) of the canonical request bytes `sig` signs, or
+   * null for a row enqueued before the request was kept.
+   */
+  request_hash:    Digest | null;
+}
+
+/**
+ * What one pending row is enqueued from: the same type here and on the
+ * TrustStore's RPC method (`TrustStore.enqueuePendingAttestation`), which
+ * passes it through.
+ */
+export interface EnqueuePendingArgs {
+  peerFp:      string;
+  contentHash: string;
+  scope:       string;
+  cert:        Uint8Array;
+  sig:         Uint8Array;
+  /**
+   * The request `sig` signs, as `ApplyAttestationArgs.requestHash` names it:
+   * the digest BlobStore holds its bytes under. Every caller states it.
+   */
+  requestHash: Digest | null;
+  nowMs:       number;
 }
 
 /**
@@ -140,14 +177,7 @@ export function backoffNextRetry(attempts: number, nowMs: number): number | null
  */
 export function enqueuePending(
   sql: SqlExecutor,
-  args: {
-    peerFp:      string;
-    contentHash: string;
-    scope:       string;
-    cert:        Uint8Array;
-    sig:         Uint8Array;
-    nowMs:       number;
-  },
+  args: EnqueuePendingArgs,
 ): { enqueued: boolean } {
   const nextRetry = backoffNextRetry(0, args.nowMs);
   // ON CONFLICT DO NOTHING: if a pending row already exists for this
@@ -156,8 +186,9 @@ export function enqueuePending(
   const rows = sql
     .exec(
       `INSERT INTO pending_attestations
-         (peer_fp, content_hash, scope, cert, sig, attempts, next_retry_at, created_at)
-       VALUES (?, ?, ?, ?, ?, 0, ?, ?)
+         (peer_fp, content_hash, scope, cert, sig, attempts, next_retry_at, created_at,
+          request_hash)
+       VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)
        ON CONFLICT (peer_fp, content_hash) DO NOTHING
        RETURNING peer_fp`,
       args.peerFp,
@@ -167,6 +198,7 @@ export function enqueuePending(
       args.sig,
       nextRetry,
       args.nowMs,
+      args.requestHash,
     )
     .toArray();
   return { enqueued: rows.length === 1 };
@@ -186,8 +218,7 @@ export function claimRetryBatch(
 ): PendingAttestation[] {
   const rows = sql
     .exec(
-      `SELECT peer_fp, content_hash, scope, cert, sig, attempts,
-              next_retry_at, created_at, last_attempt_at
+      `SELECT ${ROW_COLUMNS}
          FROM pending_attestations
         WHERE next_retry_at <= ? AND attempts < ?
      ORDER BY next_retry_at ASC
@@ -197,17 +228,7 @@ export function claimRetryBatch(
       limit,
     )
     .toArray();
-  return rows.map((r) => ({
-    peer_fp:         r["peer_fp"]         as string,
-    content_hash:    r["content_hash"]    as string,
-    scope:           r["scope"]           as string,
-    cert:            r["cert"]            as Uint8Array,
-    sig:             r["sig"]             as Uint8Array,
-    attempts:        r["attempts"]        as number,
-    next_retry_at:   r["next_retry_at"]   as number,
-    created_at:      r["created_at"]      as number,
-    last_attempt_at: (r["last_attempt_at"] as number | null) ?? null,
-  }));
+  return rows.map(rowToPending);
 }
 
 /**
@@ -282,15 +303,20 @@ export function listPendingForPeer(
 ): PendingAttestation[] {
   const rows = sql
     .exec(
-      `SELECT peer_fp, content_hash, scope, cert, sig, attempts,
-              next_retry_at, created_at, last_attempt_at
+      `SELECT ${ROW_COLUMNS}
          FROM pending_attestations
         WHERE peer_fp = ?
      ORDER BY created_at ASC`,
       peerFp,
     )
     .toArray();
-  return rows.map((r) => ({
+  return rows.map(rowToPending);
+}
+
+// ── helpers ──────────────────────────────────────────────────────────────
+
+function rowToPending(r: Record<string, unknown>): PendingAttestation {
+  return {
     peer_fp:         r["peer_fp"]         as string,
     content_hash:    r["content_hash"]    as string,
     scope:           r["scope"]           as string,
@@ -300,5 +326,6 @@ export function listPendingForPeer(
     next_retry_at:   r["next_retry_at"]   as number,
     created_at:      r["created_at"]      as number,
     last_attempt_at: (r["last_attempt_at"] as number | null) ?? null,
-  }));
+    request_hash:    r["request_hash"]    as Digest | null,
+  };
 }

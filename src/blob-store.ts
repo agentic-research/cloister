@@ -22,9 +22,11 @@
 // API surface (RPC, via `extends DurableObject`):
 //   - put(bytes)    -> Digest         (idempotent)
 //   - get(digest)   -> Uint8Array | null
+//   - getWithin(entries, maxBytes) -> Array<Uint8Array | null>
+//                                     (blobs in order, within a byte bound)
 //   - has(digest)   -> boolean
 //
-// All three methods delegate to `WorkerdBlobStore` (src/storage/workerd.ts)
+// Every method delegates to `WorkerdBlobStore` (src/storage/workerd.ts)
 // which carries the actual SQLite-backed implementation. This DO is the
 // addressing wrapper — it adds a binding and a singleton key; the storage
 // substrate underneath is the same one tested in test/storage/workerd.test.ts.
@@ -134,6 +136,19 @@ export class BlobStore extends DurableObject<Env> {
   /** Read bytes by digest, or null if absent. */
   async get(digest: Digest): Promise<Uint8Array | null> {
     return this.inner.get(digest);
+  }
+
+  /**
+   * Read blobs in order within a bound on their bytes, in one call
+   * (`WorkerdBlobStore.getWithin`): the first whatever its size, each next
+   * while the bytes returned stay within `maxBytes`. The disclosure page
+   * reads the requests its rows name this way.
+   */
+  async getWithin(
+    entries: ReadonlyArray<Digest | null>,
+    maxBytes: number,
+  ): Promise<Array<Uint8Array | null>> {
+    return this.inner.getWithin(entries, maxBytes);
   }
 
   /** Cheap existence check — useful for cross-DO recovery probes. */

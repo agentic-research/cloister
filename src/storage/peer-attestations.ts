@@ -27,8 +27,13 @@
 //   - PRIMARY KEY (peer_fingerprint, seq) — sequence is per-peer monotonic
 //   - prev_self_ref points at the previous row's content_hash (chain self)
 //   - prev_peer_ref points at the peer-side counterpart digest (cross-chain)
-//   - cert + sig are stored in raw DER/bytes form so disclosure can
-//     re-verify offline against the peer-shipped master pubkey
+//   - cert + sig are stored in raw DER/bytes form so a holder of a
+//     disclosure page and the master key re-verifies them offline
+//   - request_hash names the request sig signs, whose bytes BlobStore
+//     holds, so a verifier has what the signature covers (ADR-0007,
+//     amended 2026-12-24)
+
+import type { Digest } from "./types.ts";
 
 /** SQL DDL — idempotent via CREATE IF NOT EXISTS. */
 export const SCHEMA_PEER_ATTESTATIONS = `
@@ -60,6 +65,12 @@ CREATE TABLE IF NOT EXISTS peer_attestations (
   -- NULL means the row makes no provenance claim and derives origin-unknown;
   -- absence must never read as vouched.
   origins          TEXT,
+  -- request_hash: ADR-0007, amended 2026-12-24. The SHA-256 (lowercase hex)
+  -- of the canonical request bytes the lease check verified, the bytes sig
+  -- signs (interlace-spec 0.1.0 §3.2), which BlobStore holds under it. The
+  -- receipt for that request commits to the same digest (RECEIPTS.md §5).
+  -- NULL for a row written before the column, which kept no request.
+  request_hash     TEXT,
   PRIMARY KEY (peer_fingerprint, seq)
 );
 CREATE INDEX IF NOT EXISTS peer_attestations_content
@@ -70,6 +81,11 @@ CREATE INDEX IF NOT EXISTS peer_attestations_content
 CREATE INDEX IF NOT EXISTS peer_attestations_bead_id
   ON peer_attestations(bead_id) WHERE bead_id IS NOT NULL;
 `;
+
+/** The columns of a row, in the order every read of one selects them. */
+const ROW_COLUMNS =
+  "peer_fingerprint, seq, prev_self_ref, prev_peer_ref, content_hash, " +
+  "content_type, scope, cert, sig, created_at, bead_id, origins, request_hash";
 
 /** Minimal SQL executor surface. */
 export interface SqlExecutor {
@@ -99,6 +115,12 @@ export interface PeerAttestation {
   bead_id:          string | null;
   /** Serialized origin set, or null for a row making no provenance claim. */
   origins:          string | null;
+  /**
+   * SHA-256 (lowercase hex) of the canonical request bytes `sig` signs, which
+   * BlobStore holds under it. Null for a row written before the request was
+   * kept (ADR-0007, amended 2026-12-24).
+   */
+  request_hash:     Digest | null;
 }
 
 /**
@@ -141,9 +163,7 @@ export function lastAttestationForPeer(
 ): PeerAttestation | null {
   const rows = sql
     .exec(
-      `SELECT peer_fingerprint, seq, prev_self_ref, prev_peer_ref,
-              content_hash, content_type, scope, cert, sig, created_at, bead_id,
-              origins
+      `SELECT ${ROW_COLUMNS}
          FROM peer_attestations
         WHERE peer_fingerprint = ?
      ORDER BY seq DESC
@@ -170,9 +190,7 @@ export function attestationsForBead(
 ): PeerAttestation[] {
   const rows = sql
     .exec(
-      `SELECT peer_fingerprint, seq, prev_self_ref, prev_peer_ref,
-              content_hash, content_type, scope, cert, sig, created_at, bead_id,
-              origins
+      `SELECT ${ROW_COLUMNS}
          FROM peer_attestations
         WHERE bead_id = ?
      ORDER BY created_at ASC`,
@@ -195,8 +213,19 @@ export interface ApplyAttestationArgs {
   scope:           string;
   /** Cert DER from the verified lease envelope. */
   cert:            Uint8Array;
-  /** Ed25519 sig over (canonical bead bytes || prev_self_ref). */
+  /**
+   * The lease's signature: Ed25519 over the canonical request bytes the
+   * lease check verified (interlace-spec 0.1.0 §3.2), under the key `cert`
+   * binds. `requestHash` names those bytes.
+   */
   sig:             Uint8Array;
+  /**
+   * SHA-256 (lowercase hex) of the canonical request bytes `sig` signs, which
+   * the caller has put in BlobStore under it. Null where no request was
+   * kept: the retry of a pending attestation enqueued before one was
+   * (ADR-0007, amended 2026-12-24). Every caller states which.
+   */
+  requestHash:     Digest | null;
   /** Caller's claim about the peer's previous chain head. */
   prevSelfRef:     string | null;
   /** Cross-chain ref to the peer-side counterpart, or null at genesis. */
@@ -273,11 +302,8 @@ export function applyAttestation(
 
   const beadId = args.beadId ?? null;
   sql.exec(
-    `INSERT INTO peer_attestations
-       (peer_fingerprint, seq, prev_self_ref, prev_peer_ref,
-        content_hash, content_type, scope, cert, sig, created_at, bead_id,
-        origins)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO peer_attestations (${ROW_COLUMNS})
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     args.peerFingerprint,
     seq,
     args.prevSelfRef,
@@ -290,6 +316,7 @@ export function applyAttestation(
     args.nowMs,
     beadId,
     args.origins ?? null,
+    args.requestHash,
   );
 
   return {
@@ -308,6 +335,7 @@ export function applyAttestation(
       created_at:       args.nowMs,
       bead_id:          beadId,
       origins:          args.origins ?? null,
+      request_hash:     args.requestHash,
     },
   };
 }
@@ -326,9 +354,7 @@ export function listAttestationsForPeer(
   const limit = options.limit ?? 1000;
   const rows = sql
     .exec(
-      `SELECT peer_fingerprint, seq, prev_self_ref, prev_peer_ref,
-              content_hash, content_type, scope, cert, sig, created_at, bead_id,
-              origins
+      `SELECT ${ROW_COLUMNS}
          FROM peer_attestations
         WHERE peer_fingerprint = ? AND seq >= ?
      ORDER BY seq ASC
@@ -354,9 +380,7 @@ export function findAttestationByContent(
 ): PeerAttestation | null {
   const rows = sql
     .exec(
-      `SELECT peer_fingerprint, seq, prev_self_ref, prev_peer_ref,
-              content_hash, content_type, scope, cert, sig, created_at, bead_id,
-              origins
+      `SELECT ${ROW_COLUMNS}
          FROM peer_attestations
         WHERE peer_fingerprint = ? AND content_hash = ?
      ORDER BY seq DESC
@@ -390,5 +414,9 @@ function rowToAttestation(r: Record<string, unknown>): PeerAttestation {
     // pre-migration return undefined → coerce to null. Newer rows
     // carry the bead_id from `applyAttestation.args.beadId`.
     bead_id:          (r["bead_id"]         as string | null | undefined) ?? null,
+    // request_hash: NULL on a row written before the column (ADR-0007,
+    // amended 2026-12-24), which the disclosure page says of it. Every read
+    // names the column (ROW_COLUMNS), so the value is text or NULL.
+    request_hash:     r["request_hash"]     as Digest | null,
   };
 }

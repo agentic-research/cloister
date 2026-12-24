@@ -11,6 +11,7 @@ import {
   listPendingForPeer,
   recordFailedAttempt,
 } from "../../src/storage/pending-attestations.ts";
+import { asDigest } from "../../src/storage/types.ts";
 
 let counter = 0;
 function freshStub() {
@@ -58,7 +59,7 @@ describe("enqueuePending", () => {
     await runInDurableObject(stub, async (_, state) => {
       const r = enqueuePending(state.storage.sql, {
         peerFp: PEER, contentHash: HASH_A, scope: SCOPE,
-        cert: CERT, sig: SIG, nowMs: 1000,
+        cert: CERT, sig: SIG, requestHash: null, nowMs: 1000,
       });
       expect(r.enqueued).toBe(true);
     });
@@ -69,11 +70,11 @@ describe("enqueuePending", () => {
     await runInDurableObject(stub, async (_, state) => {
       const a = enqueuePending(state.storage.sql, {
         peerFp: PEER, contentHash: HASH_A, scope: SCOPE,
-        cert: CERT, sig: SIG, nowMs: 1000,
+        cert: CERT, sig: SIG, requestHash: null, nowMs: 1000,
       });
       const b = enqueuePending(state.storage.sql, {
         peerFp: PEER, contentHash: HASH_A, scope: "different",
-        cert: new Uint8Array([0xFF]), sig: new Uint8Array([0xEE]), nowMs: 9000,
+        cert: new Uint8Array([0xFF]), sig: new Uint8Array([0xEE]), requestHash: null, nowMs: 9000,
       });
       expect(a.enqueued).toBe(true);
       expect(b.enqueued).toBe(false);
@@ -91,11 +92,11 @@ describe("enqueuePending", () => {
     await runInDurableObject(stub, async (_, state) => {
       enqueuePending(state.storage.sql, {
         peerFp: PEER, contentHash: HASH_A, scope: SCOPE,
-        cert: CERT, sig: SIG, nowMs: 1000,
+        cert: CERT, sig: SIG, requestHash: null, nowMs: 1000,
       });
       enqueuePending(state.storage.sql, {
         peerFp: PEER, contentHash: HASH_B, scope: SCOPE,
-        cert: CERT, sig: SIG, nowMs: 1000,
+        cert: CERT, sig: SIG, requestHash: null, nowMs: 1000,
       });
       const list = listPendingForPeer(state.storage.sql, PEER);
       expect(list.length).toBe(2);
@@ -111,7 +112,7 @@ describe("claimRetryBatch", () => {
     await runInDurableObject(stub, async (_, state) => {
       enqueuePending(state.storage.sql, {
         peerFp: PEER, contentHash: HASH_A, scope: SCOPE,
-        cert: CERT, sig: SIG, nowMs: 1000,
+        cert: CERT, sig: SIG, requestHash: null, nowMs: 1000,
       });
       // First retry is scheduled at 1000 + RETRY_BACKOFF_MS[0] = 1000 + 30000.
       const tooEarly = claimRetryBatch(state.storage.sql, 5_000);
@@ -130,7 +131,7 @@ describe("claimRetryBatch", () => {
     await runInDurableObject(stub, async (_, state) => {
       enqueuePending(state.storage.sql, {
         peerFp: PEER, contentHash: HASH_A, scope: SCOPE,
-        cert: CERT, sig: SIG, nowMs: 1000,
+        cert: CERT, sig: SIG, requestHash: null, nowMs: 1000,
       });
       // Hammer the retry until exhausted.
       for (let i = 0; i < MAX_RETRY_ATTEMPTS; i++) {
@@ -153,7 +154,7 @@ describe("claimRetryBatch", () => {
         const hash = i.toString(16).padStart(64, "0");
         enqueuePending(state.storage.sql, {
           peerFp: PEER, contentHash: hash, scope: SCOPE,
-          cert: CERT, sig: SIG, nowMs: 1000,
+          cert: CERT, sig: SIG, requestHash: null, nowMs: 1000,
         });
       }
       const batch = claimRetryBatch(state.storage.sql, Number.MAX_SAFE_INTEGER - 1, 3);
@@ -166,11 +167,11 @@ describe("claimRetryBatch", () => {
     await runInDurableObject(stub, async (_, state) => {
       enqueuePending(state.storage.sql, {
         peerFp: PEER, contentHash: HASH_A, scope: SCOPE,
-        cert: CERT, sig: SIG, nowMs: 5000,
+        cert: CERT, sig: SIG, requestHash: null, nowMs: 5000,
       });
       enqueuePending(state.storage.sql, {
         peerFp: PEER, contentHash: HASH_B, scope: SCOPE,
-        cert: CERT, sig: SIG, nowMs: 1000,  // earlier → due first
+        cert: CERT, sig: SIG, requestHash: null, nowMs: 1000,  // earlier → due first
       });
       const batch = claimRetryBatch(state.storage.sql, Number.MAX_SAFE_INTEGER - 1);
       expect(batch[0]!.content_hash).toBe(HASH_B);
@@ -187,7 +188,7 @@ describe("commitPending", () => {
     await runInDurableObject(stub, async (_, state) => {
       enqueuePending(state.storage.sql, {
         peerFp: PEER, contentHash: HASH_A, scope: SCOPE,
-        cert: CERT, sig: SIG, nowMs: 1000,
+        cert: CERT, sig: SIG, requestHash: null, nowMs: 1000,
       });
       const r = commitPending(state.storage.sql, PEER, HASH_A);
       expect(r.deleted).toBe(true);
@@ -212,7 +213,7 @@ describe("recordFailedAttempt", () => {
     await runInDurableObject(stub, async (_, state) => {
       enqueuePending(state.storage.sql, {
         peerFp: PEER, contentHash: HASH_A, scope: SCOPE,
-        cert: CERT, sig: SIG, nowMs: 1000,
+        cert: CERT, sig: SIG, requestHash: null, nowMs: 1000,
       });
       const r = recordFailedAttempt(state.storage.sql, PEER, HASH_A, 60_000);
       expect(r.newAttempts).toBe(1);
@@ -230,7 +231,7 @@ describe("recordFailedAttempt", () => {
     await runInDurableObject(stub, async (_, state) => {
       enqueuePending(state.storage.sql, {
         peerFp: PEER, contentHash: HASH_A, scope: SCOPE,
-        cert: CERT, sig: SIG, nowMs: 1000,
+        cert: CERT, sig: SIG, requestHash: null, nowMs: 1000,
       });
       let r;
       for (let i = 0; i < MAX_RETRY_ATTEMPTS; i++) {
@@ -262,11 +263,11 @@ describe("listPendingForPeer", () => {
     await runInDurableObject(stub, async (_, state) => {
       enqueuePending(state.storage.sql, {
         peerFp: PEER, contentHash: HASH_A, scope: SCOPE,
-        cert: CERT, sig: SIG, nowMs: 5000,
+        cert: CERT, sig: SIG, requestHash: null, nowMs: 5000,
       });
       enqueuePending(state.storage.sql, {
         peerFp: PEER, contentHash: HASH_B, scope: SCOPE,
-        cert: CERT, sig: SIG, nowMs: 1000,
+        cert: CERT, sig: SIG, requestHash: null, nowMs: 1000,
       });
       const list = listPendingForPeer(state.storage.sql, PEER);
       expect(list.map(r => r.content_hash)).toEqual([HASH_B, HASH_A]);
@@ -286,11 +287,11 @@ describe("listPendingForPeer", () => {
     await runInDurableObject(stub, async (_, state) => {
       enqueuePending(state.storage.sql, {
         peerFp: PEER, contentHash: HASH_A, scope: SCOPE,
-        cert: CERT, sig: SIG, nowMs: 1000,
+        cert: CERT, sig: SIG, requestHash: null, nowMs: 1000,
       });
       enqueuePending(state.storage.sql, {
         peerFp: PEER_OTHER, contentHash: HASH_A, scope: SCOPE,
-        cert: CERT, sig: SIG, nowMs: 1000,
+        cert: CERT, sig: SIG, requestHash: null, nowMs: 1000,
       });
       const a = listPendingForPeer(state.storage.sql, PEER);
       const b = listPendingForPeer(state.storage.sql, PEER_OTHER);
@@ -298,6 +299,64 @@ describe("listPendingForPeer", () => {
       expect(b.length).toBe(1);
       expect(a[0]!.peer_fp).toBe(PEER);
       expect(b[0]!.peer_fp).toBe(PEER_OTHER);
+    });
+  });
+});
+
+// ── request_hash: the request a pending row's signature covers ────────────
+
+describe("request_hash column (ADR-0007, amended 2026-12-24)", () => {
+  const REQUEST = asDigest("1".repeat(64));
+
+  it("a pending row names its request to the peer's listing and to the retry that claims it", async () => {
+    const stub = freshStub();
+    await runInDurableObject(stub, async (_, state) => {
+      const sql = state.storage.sql;
+      enqueuePending(sql, {
+        peerFp: PEER, contentHash: HASH_A, scope: SCOPE,
+        cert: CERT, sig: SIG, requestHash: REQUEST, nowMs: 1000,
+      });
+      enqueuePending(sql, {
+        peerFp: PEER, contentHash: HASH_B, scope: SCOPE,
+        cert: CERT, sig: SIG, requestHash: null, nowMs: 2000,
+      });
+
+      expect(listPendingForPeer(sql, PEER).map((row) => [row.content_hash, row.request_hash]))
+        .toEqual([[HASH_A, REQUEST], [HASH_B, null]]);
+      const claimed = claimRetryBatch(sql, 2000 + RETRY_BACKOFF_MS[0]!);
+      expect(claimed.map((row) => [row.content_hash, row.request_hash]))
+        .toEqual([[HASH_A, REQUEST], [HASH_B, null]]);
+    });
+  });
+
+  it("a second enqueue of a row leaves the request the first one named", async () => {
+    const stub = freshStub();
+    await runInDurableObject(stub, async (_, state) => {
+      const sql = state.storage.sql;
+      const first = enqueuePending(sql, {
+        peerFp: PEER, contentHash: HASH_A, scope: SCOPE,
+        cert: CERT, sig: SIG, requestHash: REQUEST, nowMs: 1000,
+      });
+      const again = enqueuePending(sql, {
+        peerFp: PEER, contentHash: HASH_A, scope: SCOPE,
+        cert: CERT, sig: SIG, requestHash: asDigest("2".repeat(64)), nowMs: 1500,
+      });
+      expect([first.enqueued, again.enqueued]).toEqual([true, false]);
+      expect(listPendingForPeer(sql, PEER).map((row) => row.request_hash)).toEqual([REQUEST]);
+    });
+  });
+
+  it("a failed attempt leaves the row's request as it was", async () => {
+    const stub = freshStub();
+    await runInDurableObject(stub, async (_, state) => {
+      const sql = state.storage.sql;
+      enqueuePending(sql, {
+        peerFp: PEER, contentHash: HASH_A, scope: SCOPE,
+        cert: CERT, sig: SIG, requestHash: REQUEST, nowMs: 1000,
+      });
+      recordFailedAttempt(sql, PEER, HASH_A, 40_000);
+      const rows = listPendingForPeer(sql, PEER);
+      expect(rows.map((row) => [row.attempts, row.request_hash])).toEqual([[1, REQUEST]]);
     });
   });
 });

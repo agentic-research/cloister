@@ -105,6 +105,20 @@ cached or older copy of this README should treat these as binding.
    through verbatim. Every body in `test-vectors/` is UTF-8 JSON with no
    byte order mark, whose bytes are its encoding, so no vector changes.
    §3.2 and `wire/lease-envelope.md` now say so.
+6. **A row's `sig` is the lease's signature over the request that made
+   the write** (§4.2, §5.1). §4.2 wrote an attestation row's `sig` as
+   Ed25519 over the state write's canonical bytes and `prev_self_ref`.
+   No client signs those bytes: a peer's client signs each request
+   (§3.2) and nothing else, and the row holds the signature the actor
+   verified when it admitted the request that made the write. The
+   vectors hold no signature of the other form:
+   `test-vectors/peer-attestation.json` and `test-vectors/disclosure.json`
+   write `sig_b64` as placeholder text, which still words it the first
+   way, and no digest depends on it. §4.2 and
+   `wire/disclosure-jsonl.md` now say what the row holds. The request the
+   signature covers, which a verifier needs to check it, is added to the
+   record by [0.2.0-draft `DISCLOSURE.md`](../0.2.0-draft/DISCLOSURE.md),
+   with the peer's lease counter (§6).
 
 The cloister-side threat-model document (`docs/security/threat-model.md`
 §7.7.e) inherits the same "alphabetical keys" wording as item (1); it
@@ -494,7 +508,7 @@ peer_attestations {
   content_type:  text NOT NULL,
   scope:         text NOT NULL,
   cert:          blob NOT NULL,  -- raw cert DER (so disclosure is self-contained)
-  sig:           blob NOT NULL,  -- Ed25519 over (canonical_bytes || prev_self_ref)
+  sig:           blob NOT NULL,  -- the lease's signature (§3.2) over the request that made the write
   created_at:    int  NOT NULL,  -- server unix-ms
 }
 ```

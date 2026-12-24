@@ -14,12 +14,16 @@
 //   1. Build canonical `bead/v1` bytes from the arguments, the bead's id
 //      (`newBeadId`, made here, since the bytes hold it) and timestamps.
 //   2. `BlobStore.put(bytes) → digest`   — idempotent CAS per ADR-0003.
+//      Two puts: the request the lease signed, whose digest the
+//      attestation names as `request_hash`, so a disclosure page can carry
+//      what the row's signature covers (ADR-0007, amended 2026-12-24),
+//      then the bead's bytes.
 //   3. `BeadStore.writeBead(bead, digest)` — per-repo DO write, ACID: the
 //      row is the bead step 1 hashed, every field of it, so the digest
 //      recomputed from the row is the one the attestation names.
 //   4. `TrustStore.applyAttestation({contentHash: digest, peerFp, scope,
-//                                    cert, sig, prevSelfRef, prevPeerRef,
-//                                    nowMs})`
+//                                    cert, sig, requestHash, prevSelfRef,
+//                                    prevPeerRef, nowMs})`
 //                                         — singleton DO write, ACID.
 //   5. On failure of step 4: `TrustStore.enqueuePendingAttestation(...)`
 //      so the retry queue can drain it. Per cloister-c6d378's
@@ -98,7 +102,9 @@ import { declaredOrigin, serializeOrigins, unionOrigins } from "../wire/origin.t
  *
  * `cert` is the raw DER bytes of the caller's cert (the one whose chain
  * was verified). `sig` is the Ed25519 signature over the canonical
- * request bytes (already verified). `scope` is the cert's claimed scope
+ * request bytes (already verified), and `requestCanon` is those bytes
+ * (`VerifiedLease.requestCanon`), which the attestation's row names by
+ * their digest. `scope` is the cert's claimed scope
  * (after the middleware's need check, `meets`). `peerFp` is the
  * fingerprint claimed by the cert. The shape mirrors `VerifiedLease`
  * but adds the cert+sig bytes that the verifier collected on the way.
@@ -116,6 +122,35 @@ export interface BeadCreateContext {
   scope:  string;
   certDer: Uint8Array;
   sig:    Uint8Array;
+  /** The canonical request bytes `sig` signs (interlace-spec 0.1.0 §3.2). */
+  requestCanon: Uint8Array;
+}
+
+/**
+ * Put bytes in BlobStore and return the digest it holds them under. A put
+ * that fails refuses the call (-32603), as the test seam's sentinel does, so
+ * no row is written for bytes the store does not hold.
+ */
+async function putBlob(blobStore: ReturnType<typeof blobStoreStub>, bytes: Uint8Array): Promise<Digest> {
+  let digest: Digest;
+  try {
+    digest = await blobStore.put(bytes);
+  } catch (err) {
+    throw new JsonRpcInvocationError(
+      INTERNAL_ERROR,
+      `bead_create: BlobStore.put failed: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+  // Fault-injection sentinel (test mode only). In production the sentinel
+  // is never emitted by BlobStore.put; the check is inert. See
+  // BLOB_PUT_FAULT_DIGEST header in src/blob-store.ts.
+  if (digest === BLOB_PUT_FAULT_DIGEST) {
+    throw new JsonRpcInvocationError(
+      INTERNAL_ERROR,
+      "bead_create: BlobStore.put faulted (test-only sentinel)",
+    );
+  }
+  return digest;
 }
 
 /**
@@ -242,28 +277,15 @@ export async function runBeadCreateOrchestrator(args: {
     nowMs:       args.nowMs,
   });
 
-  // ── Step 1: BlobStore.put — idempotent CAS. Same canonical bytes →
-  //           same digest; retry-safe.
-  const canonicalBytes = beadCanonicalBytesV1(bead);
+  // ── Step 1: BlobStore.put — idempotent CAS. Same bytes → same digest;
+  //           retry-safe. The request the lease signed goes first: its
+  //           digest is the one the attestation's row names, and the one
+  //           the call's receipt commits to (RECEIPTS.md §5), and a row
+  //           never names a request the store lacks (ADR-0007, amended
+  //           2026-12-24). Then the bead's canonical bytes.
   const blobStore = blobStoreStub(args.env);
-  let digest: Digest;
-  try {
-    digest = await blobStore.put(canonicalBytes);
-  } catch (err) {
-    throw new JsonRpcInvocationError(
-      INTERNAL_ERROR,
-      `bead_create: BlobStore.put failed: ${err instanceof Error ? err.message : String(err)}`,
-    );
-  }
-  // Fault-injection sentinel (test mode only). In production the sentinel
-  // is never emitted by BlobStore.put; the check is inert. See
-  // BLOB_PUT_FAULT_DIGEST header in src/blob-store.ts.
-  if (digest === BLOB_PUT_FAULT_DIGEST) {
-    throw new JsonRpcInvocationError(
-      INTERNAL_ERROR,
-      "bead_create: BlobStore.put faulted (test-only sentinel)",
-    );
-  }
+  const requestHash = await putBlob(blobStore, args.context.requestCanon);
+  const digest = await putBlob(blobStore, beadCanonicalBytesV1(bead));
 
   // ── Step 2: write the bead row. Branch on BEAD_STORAGE_BACKEND
   //           (cloister-decf0d / ADR-0033 D5 amendment): default "do"
@@ -297,6 +319,7 @@ export async function runBeadCreateOrchestrator(args: {
       scope:           args.context.scope,
       cert:            args.context.certDer,
       sig:             args.context.sig,
+      requestHash,
       origins:         serializeOrigins(origins),
       // bead_id link per cloister-c8b907 sub-bead 1. The §13.4 audit
       // chain reconstitutes via this column after BeadStore-DO is
@@ -331,6 +354,7 @@ export async function runBeadCreateOrchestrator(args: {
         scope:       args.context.scope,
         cert:        args.context.certDer,
         sig:         args.context.sig,
+        requestHash,
         nowMs:       args.nowMs,
       });
     } catch (err) {

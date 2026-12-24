@@ -189,6 +189,48 @@ export class WorkerdBlobStore implements BlobStore {
     return out;
   }
 
+  /**
+   * Read the blobs `entries` name, in order, within a bound on their bytes:
+   * an entry is read while the bytes then returned are at most `maxBytes`,
+   * and the first entry is read whatever its size, so a reader that pages by
+   * this always advances (as a Kafka fetch returns its first batch whatever
+   * its byte bound). An entry that names no blob (null), and one the store
+   * does not hold, are returned as null and count no bytes. Returns one
+   * element for each entry it read, so what it left starts at the returned
+   * length. One call, so a caller in another object reads a page of blobs
+   * with one request and never holds more than the bound, or one blob.
+   */
+  async getWithin(
+    entries: ReadonlyArray<Digest | null>,
+    maxBytes: number,
+  ): Promise<Array<Uint8Array | null>> {
+    const out: Array<Uint8Array | null> = [];
+    let total = 0;
+    for (const digest of entries) {
+      const size = digest === null ? null : this.size(digest);
+      if (out.length > 0 && total + (size ?? 0) > maxBytes) break;
+      total += size ?? 0;
+      out.push(digest === null || size === null ? null : await this.get(digest));
+    }
+    return out;
+  }
+
+  /** The byte length of the blob `digest` names, or null where the store holds none. */
+  private size(digest: Digest): number | null {
+    const single = this.sql.run<{ n: number }>(
+      `SELECT length(bytes) AS n FROM ${this.blobs} WHERE digest = ?`,
+      digest,
+    );
+    for (const row of single) return row.n;
+    // SUM over no rows is one row holding NULL: a digest with no chunk either.
+    const chunked = this.sql.run<{ n: number | null }>(
+      `SELECT sum(length(bytes)) AS n FROM ${this.chunks} WHERE digest = ?`,
+      digest,
+    );
+    for (const row of chunked) return row.n;
+    return null;
+  }
+
   async has(digest: Digest): Promise<boolean> {
     const cursor = this.sql.run<{ one: number }>(
       `SELECT 1 AS one FROM ${this.blobs} WHERE digest = ? LIMIT 1`,
