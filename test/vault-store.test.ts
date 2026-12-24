@@ -1022,17 +1022,17 @@ describe("CredentialVault DO — VAULT_KEK_SOURCE pin (cloister-fbc6eb)", () => 
   });
 });
 
-// ── ADR-0042: what the dev seed logs ─────────────────────────────────────
+// ── ADR-0042: the dev seed ───────────────────────────────────────────────
 
-describe("CredentialVault DO — the dev seed's logs (ADR-0042)", () => {
-  type Proxying = { proxyRequest: ReturnType<typeof vaultStub>["proxyRequest"] };
-
+describe("CredentialVault DO — the dev seed (ADR-0042)", () => {
   /**
-   * Every line a vault prints while its first proxy request runs the dev
-   * seed, with `seed` as DEV_VAULT_SEED in dev mode. Each name is a vault of
-   * its own, whose seed has not run.
+   * What `run` returns, and every line the vault prints while it runs, in the
+   * vault's own context, with `seed` as its DEV_VAULT_SEED in dev mode. Each
+   * name is a vault of its own, whose seed has not run.
    */
-  async function printedWhileSeeding(name: string, seed: string): Promise<string[]> {
+  async function whileSeeding<T>(name: string, seed: string, run: (vault: InsideVault) => Promise<T>): Promise<{
+    result: T; printed: string[];
+  }> {
     const printed: string[] = [];
     const print = (line: unknown) => { printed.push(String(line)); };
     vi.spyOn(console, "log").mockImplementation(print);
@@ -1040,14 +1040,27 @@ describe("CredentialVault DO — the dev seed's logs (ADR-0042)", () => {
     vi.spyOn(console, "error").mockImplementation(print);
     try {
       const stub = env.VAULT_STORE!.get(env.VAULT_STORE!.idFromName(name));
-      await runInDurableObject(stub, async (inst) => {
-        const vault = inst as unknown as { env: object } & Proxying;
-        vault.env = Object.assign(Object.create(vault.env) as object, { CLOISTER_MODE: "dev", DEV_VAULT_SEED: seed });
-        await vault.proxyRequest(SUBJECT_FP_A, "unseeded-svc", "anybody", new Request("https://gateway.test/"), ANY_DECLARED, heldLifeline());
+      const result = await runInDurableObject(stub, async (inst) => {
+        const vault = inst as unknown as InsideVault;
+        withEnv(vault, { CLOISTER_MODE: "dev", DEV_VAULT_SEED: seed });
+        return run(vault);
       });
+      return { result, printed };
     } finally {
       vi.restoreAllMocks();
     }
+  }
+
+  /** Give the vault each of `bindings` in place of the one it has. */
+  function withEnv(vault: InsideVault, bindings: Partial<Env>): void {
+    vault.env = Object.assign(Object.create(vault.env) as object, bindings) as Env;
+  }
+
+  /** Every line a vault prints while its first proxy request runs the dev seed. */
+  async function printedWhileSeeding(name: string, seed: string): Promise<string[]> {
+    const { printed } = await whileSeeding(name, seed, async (vault) => {
+      await vault.proxyRequest(SUBJECT_FP_A, "unseeded-svc", "anybody", new Request("https://gateway.test/"), ANY_DECLARED, heldLifeline());
+    });
     return printed;
   }
 
@@ -1088,6 +1101,93 @@ describe("CredentialVault DO — the dev seed's logs (ADR-0042)", () => {
       err: { type: "Error", message: "vault: rejected credential — upstream must be an https:// URL, since a credential is sent to it" },
     }]);
   });
+
+  /** A credential for the tests' answer host, and what its service declares. */
+  const SEED = JSON.stringify({
+    peerFp: SUBJECT_FP_A, service: "answer-svc", upstream: "https://answer.test", credential: "hunter2", allowedSubs: ["*"],
+  });
+  const SEEDED: DeclaredService = {
+    injection:          { kind: "headerNamed", name: "x-api-key" },
+    upstreamBaseUrl:    "https://answer.test",
+    upstreamPath:       "/status/200",
+    rateLimitPerMinute: 0,
+  };
+  const STORED = { target: "vault", op: "dev_seed", outcome: "seeded", service: "answer-svc", peer_fp: SUBJECT_FP_A };
+  /** The key helper's answer the first time it is asked, and what the vault logs of the seed then. */
+  const unknownKey = () => new Response(null, { status: 404 });
+  const FAILED = {
+    target: "vault", op: "dev_seed", outcome: "failed",
+    err: { type: "Error", message: "kek-source: KEK_HELPER keychain:// lookup returned 404" },
+  };
+
+  /** What a call for the seeded credential came to: its kind and its status. */
+  async function called(vault: InsideVault): Promise<string> {
+    const outcome = await vault.proxyRequest(
+      SUBJECT_FP_A, "answer-svc", "anybody", new Request("https://gateway.test/", { method: "GET" }), SEEDED, heldLifeline(),
+    );
+    if (outcome.kind !== "refused" && outcome.kind !== "answered") return outcome.kind;
+    await outcome.response.text();
+    return `${outcome.kind} ${outcome.response.status}`;
+  }
+
+  // The vault asks the key helper for its key as it stores the seed, so the
+  // helper here makes the calls that arrive meanwhile. It makes them in a later
+  // microtask: none arrives inside the synchronous step that asks it.
+
+  it("serves a call made while the seed is being stored once it is, and stores it once", async () => {
+    const { result, printed } = await whileSeeding("dev-seed-waited-for", SEED, async (vault) => {
+      const helper = vault.env.KEK_HELPER!;
+      const meanwhile: Array<Promise<string>> = [];
+      withEnv(vault, {
+        KEK_HELPER: {
+          fetch: async (request: Request) => {
+            await Promise.resolve();
+            meanwhile.push(called(vault), called(vault));
+            return helper.fetch(request);
+          },
+        },
+      });
+      const first = await called(vault);
+      return [first, ...await Promise.all(meanwhile), await called(vault)];
+    });
+    expect(result).toEqual(["answered 200", "answered 200", "answered 200", "answered 200"]);
+    expect(seedLines(printed)).toEqual([STORED]);
+  });
+
+  it("tries a seed it could not store again at the next call, one try for the calls made meanwhile", async () => {
+    const { result, printed } = await whileSeeding("dev-seed-tried-again", SEED, async (vault) => {
+      const helper = vault.env.KEK_HELPER!;
+      const meanwhile: Array<Promise<string>> = [];
+      let asked = 0;
+      withEnv(vault, {
+        KEK_HELPER: {
+          fetch: async (request: Request) => {
+            await Promise.resolve();
+            asked += 1;
+            if (asked > 1) return helper.fetch(request);
+            meanwhile.push(called(vault));
+            return unknownKey();
+          },
+        },
+      });
+      const first = await called(vault);
+      return [first, ...await Promise.all(meanwhile), await called(vault), await called(vault)];
+    });
+    expect(result).toEqual(["refused 404", "refused 404", "answered 200", "answered 200"]);
+    expect(seedLines(printed)).toEqual([FAILED, STORED]);
+  });
+
+  it.each([["unset", undefined], ["empty", ""], ["prod", "prod"], ["dev in capitals", "DEV"]])(
+    "stores no seed where CLOISTER_MODE is %s",
+    async (what, mode) => {
+      const { result, printed } = await whileSeeding(`dev-seed-not-read-${what}`, SEED, (vault) => {
+        withEnv(vault, { CLOISTER_MODE: mode });
+        return called(vault);
+      });
+      expect(result).toBe("refused 404");
+      expect(seedLines(printed)).toEqual([]);
+    },
+  );
 });
 
 // ── ADR-0014, amended 2026-12-23: the key unseals what the vault holds ───

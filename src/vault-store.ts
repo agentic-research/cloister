@@ -566,23 +566,33 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
     return this.#listRows(subjectFp);
   }
 
-  /** Ephemeral in-instance guard so the dev seed runs at most once per DO. */
-  #devSeeded = false;
+  /**
+   * The try at storing the dev seed that is under way, or the one that stored
+   * it. Null before the first, and after one that failed.
+   */
+  #seeding: Promise<void> | null = null;
 
   /**
    * Dev boot-seed (ADR-0042). When `CLOISTER_MODE === "dev"` and
-   * `DEV_VAULT_SEED` is set, ingest one credential via the existing
-   * `putCredential` on first `proxyRequest` — in-boundary, no external write
-   * route. Idempotent (`putCredential` overwrites); the flag just avoids
-   * re-parsing per request. A no-op outside dev mode, so production is
-   * untouched. Failures are logged, never thrown — a bad seed must not brick
-   * the proxy path.
+   * `DEV_VAULT_SEED` is set, the vault stores that credential through its own
+   * `putCredential` before it serves its first `proxyRequest`: in-boundary, no
+   * external write route. Calls made meanwhile wait for the same try, so each
+   * finds what it stored. A try that fails is logged, never thrown, since a
+   * bad seed must not stop the calls for a credential the vault holds, and the
+   * next call tries again. A no-op outside dev mode, so production is
+   * untouched.
    */
   async #maybeDevSeed(): Promise<void> {
-    if (this.#devSeeded) return;
-    this.#devSeeded = true;
     const env = this.env;
     if (env.CLOISTER_MODE !== "dev" || !env.DEV_VAULT_SEED) return;
+    this.#seeding ??= this.#storeSeed(env.DEV_VAULT_SEED).then((stored) => {
+      if (!stored) this.#seeding = null;
+    });
+    await this.#seeding;
+  }
+
+  /** Store the credential `text` writes. Answers whether it did, and logs which; throws nothing. */
+  async #storeSeed(text: string): Promise<boolean> {
     let seed: {
       peerFp: string;
       service: string;
@@ -592,13 +602,13 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
       allowedSubs?: string[];
     };
     try {
-      seed = JSON.parse(env.DEV_VAULT_SEED) as typeof seed;
+      seed = JSON.parse(text) as typeof seed;
     } catch {
       // lint-allow-silent: JSON.parse's message quotes the text where it
       // stopped, and the seed holds a credential. What it throws is always a
       // SyntaxError, so the outcome says all the error does but the quote.
       logEvent("error", { target: "vault", op: "dev_seed", outcome: "not_json" });
-      return;
+      return false;
     }
     try {
       await this.putCredential(seed.peerFp, seed.service, {
@@ -608,8 +618,10 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
         allowedSubs: seed.allowedSubs ?? [],
       });
       logEvent("info", { target: "vault", op: "dev_seed", outcome: "seeded", service: seed.service, peer_fp: seed.peerFp });
+      return true;
     } catch (e) {
       logEvent("error", { target: "vault", op: "dev_seed", outcome: "failed", err: e });
+      return false;
     }
   }
 
@@ -629,9 +641,8 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
       signal: lifelineSignal(lifeline, (watch) => this.ctx.waitUntil(watch)),
     });
 
-    // Dev boot-seed (ADR-0042) — ingest DEV_VAULT_SEED on first use when
-    // CLOISTER_MODE=dev, via the existing putCredential (in-boundary, no
-    // external write route). No-op outside dev mode.
+    // In dev mode, the credential DEV_VAULT_SEED gives is stored before any
+    // call is served (ADR-0042). No-op outside it.
     await this.#maybeDevSeed();
 
     // F1 burst gate: concurrent in-flight proxies are capped because
