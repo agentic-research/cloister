@@ -226,14 +226,15 @@ export class PreconditionError extends Error {
  *                                      the gateway asks on the host's loopback
  *                                      address, and teardown stops.
  * @property {string} runDir             The run's own directory, which holds
- *                                      its variables file.
+ *                                      what it writes for the processes it
+ *                                      starts: its variables file, its
+ *                                      wranglers' directories and its
+ *                                      sandbox's policy. Teardown removes it
+ *                                      whole.
  * @property {string} variablesPath      What the run gives the gateway, the
  *                                      file wrangler dev binds after .env.local.
  * @property {WranglerDirs} wrangler     The run's own directories for each
  *                                      `wrangler dev` it starts.
- * @property {string[]} ephemeralPaths  Everything teardown removes, each path
- *                                      whole. DATA, so the cleanup cannot drift
- *                                      from what was written.
  */
 
 /**
@@ -265,8 +266,6 @@ export class PreconditionError extends Error {
  *                                Non-null iff plan.sandbox was non-null —
  *                                asserted by rail, since this is the pairing
  *                                whose breakage would be silent.
- * @property {string[]} ephemeralPaths  What shutdown() removed, accumulated at
- *                                      each write site rather than restated.
  */
 
 /**

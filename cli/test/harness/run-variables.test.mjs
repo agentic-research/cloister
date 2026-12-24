@@ -148,7 +148,6 @@ test("setup writes them in a file of the run's own, 0600 in a 0700 directory ben
     tmpDir: join(plan.runDir, WRANGLER_TMP),
     registryDir: join(plan.runDir, WRANGLER_REGISTRY),
   });
-  assert.deepEqual(artifacts.ephemeralPaths, [plan.runDir], "teardown removes the run's directory whole");
   assert.equal(statSync(runs).mode & 0o777, 0o700);
   assert.equal(statSync(plan.runDir).mode & 0o777, 0o700);
   assert.equal(statSync(artifacts.variablesPath).mode & 0o777, 0o600);
@@ -178,9 +177,9 @@ test("setup makes the directory runs keep their receipts in, 0700, where the pla
   const artifacts = await performSetup(plan, deps);
   assert.equal(statSync(receipts).mode & 0o777, 0o700);
   assert.deepEqual(readdirSync(receipts), [], "setup makes no log");
-  // The log outlives the run when it holds receipts, so the directory is not
-  // among what the run removes.
-  assert.deepEqual(artifacts.ephemeralPaths, [plan.runDir]);
+  // The log outlives the run when it holds receipts, so its directory is not
+  // in the one the run removes.
+  assert.ok(relative(artifacts.runDir, receipts).startsWith(".."), receipts);
 });
 
 test("a directory for receipts that cannot be made ends the setup, naming CLOISTER_STATE_DIR, and the run leaves nothing", async (t) => {
@@ -269,6 +268,22 @@ test("a write that fails once the run's directory is made removes the directory"
     (error) => error === full,
   );
   assert.deepEqual(runsLeft(), []);
+  assert.deepEqual(served.map(({ signer }) => signer.closed), [1], "the signer setup started is stopped");
+});
+
+test("a run's directory that is there already is refused, naming CLOISTER_STATE_DIR, and left as it was", async (t) => {
+  const { deps, request, served } = machine(t);
+  const plan = await resolvePlan(request(AUDIT, "audit"), deps);
+  mkdirSync(plan.runDir, { recursive: true });
+  writeFileSync(join(plan.runDir, "kept"), "");
+  const refused = await performSetup(plan, deps).then(() => assert.fail("the setup was not refused"), (error) => error);
+  assert.ok(refused instanceof PreconditionError && !(refused instanceof LaunchUsageError), String(refused));
+  assert.equal(
+    refused.message,
+    `the run's directory ${plan.runDir} could not be made (EEXIST). A run makes it beneath ` +
+    "cloister's state directory: set CLOISTER_STATE_DIR to a directory you can write.",
+  );
+  assert.deepEqual(readdirSync(plan.runDir), ["kept"]);
   assert.deepEqual(served.map(({ signer }) => signer.closed), [1], "the signer setup started is stopped");
 });
 

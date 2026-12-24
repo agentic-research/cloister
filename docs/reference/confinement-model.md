@@ -65,9 +65,9 @@ unconfined — useful for debugging, but not the isolated path.
 ### What it confines to
 
 `cloister run` writes the run's confinement/v1 manifest into its policy
-(`.harness-policy.json`), and `cloister-harness` checks that the run's identity
-commits to it, compiles it into the kernel's rules and applies them: the
-manifest is the only list of grants the sandbox is given
+(`policy.json`, in the run's own directory), and `cloister-harness` checks that
+the run's identity commits to it, compiles it into the kernel's rules and
+applies them: the manifest is the only list of grants the sandbox is given
 ([ADR-0042](../adr/0042-turnkey-harness-dev-run.md), amended 2026-12-22). The
 harness gets:
 
