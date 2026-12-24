@@ -341,7 +341,7 @@ test("a setting written any other way stops the shim, by its name and not its va
   const { publicKey } = await receiptKey();
   /** @type {[Record<string, string>, string][]} */
   const table = [
-    [{ HARNESS_SHIM_RECEIPT_KEY: "not base64!" }, "HARNESS_SHIM_RECEIPT_KEY is not base64"],
+    [{ HARNESS_SHIM_RECEIPT_KEY: "not base64!" }, "HARNESS_SHIM_RECEIPT_KEY is not base64 (RFC 4648 §4 or §5)"],
     [{ HARNESS_SHIM_RECEIPT_KEY: base64Encode(new Uint8Array(31)) }, "HARNESS_SHIM_RECEIPT_KEY is 31 bytes, and an Ed25519 public key is 32"],
     [{ HARNESS_SHIM_RECEIPT_KEY: base64Encode(new Uint8Array(64)) }, "HARNESS_SHIM_RECEIPT_KEY is 64 bytes, and an Ed25519 public key is 32"],
     ...["01", "+1", "-1", "1.0", "1e3", " 1", "0x10", "abc", String(Number.MAX_SAFE_INTEGER + 1)].map(

@@ -38,9 +38,10 @@ import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { isAbsolute } from "node:path";
 import { Readable } from "node:stream";
-import { base64Encode, base64UrlDecode } from "../wire/base64.ts";
+import { base64Encode } from "../wire/base64.ts";
 import { canonicalDecimalValue, tcpPortValue } from "../wire/decimal.ts";
 import { hexDecode } from "../wire/hex.ts";
+import { ed25519PublicKeyBytes } from "../wire/public-key.ts";
 import { verifyReceiptPLive } from "../wire/receipt-verify.ts";
 import { committedHeaders, INTERLACE_RECEIPT_HEADER } from "../wire/receipts.ts";
 import { MCP_PATH, VAULT_PROXY_PREFIX } from "../manifest/route-paths.ts";
@@ -421,8 +422,7 @@ function gatewayOrigin(getEnv: (k: string) => string | undefined): string {
  * it, or null when `HARNESS_SHIM_RECEIPT_KEY` is unset or empty: such a shim
  * forwards no request to `/mcp`, whose answers it could not check
  * (RECEIPTS.md §2.6). The key is read as the gateway reads its root key
- * (`rootPublicKeyBytes`, src/storage/bundle-canonical.ts): base64 or base64url,
- * padded or not, of 32 bytes. The epoch and the fingerprint are read as the
+ * (`ed25519PublicKeyBytes`). The epoch and the fingerprint are read as the
  * gateway reads the ones it signs with, with their defaults (`RECEIPT_EPOCH`,
  * `RECEIPT_ACTOR_FP`, src/routes/receipt-emitter.ts): decimal digits, 1 when
  * unset; 64 hex digits in either case, SHA-256 of the key when unset. A value
@@ -443,13 +443,10 @@ export function receiptPin(getEnv: (k: string) => string | undefined): ReceiptPi
   }
   let key: Uint8Array;
   try {
-    key = base64UrlDecode(keyText);
-  } catch {
-    // The decoder's error is atob's, which says no more than this.
-    throw new Error(`harness-shim: ${receiptKey} is not base64`);
-  }
-  if (key.length !== 32) {
-    throw new Error(`harness-shim: ${receiptKey} is ${key.length} bytes, and an Ed25519 public key is 32`);
+    key = ed25519PublicKeyBytes(keyText, receiptKey);
+  } catch (error) {
+    if (error instanceof RangeError) throw new Error(`harness-shim: ${error.message}`);
+    throw error;
   }
   const epoch = epochText === "" ? 1 : canonicalDecimalValue(epochText);
   if (epoch === null) {

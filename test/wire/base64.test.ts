@@ -1,8 +1,8 @@
 // The gateway's one base64 codec (src/wire/base64.ts). The writers are held to
-// RFC 4648 §10's vectors; the readers to what the readers they replaced read,
-// which is what `atob` reads under each. Both are held to the language's own
-// codec, the module's exit, which workerd has and TypeScript 5.9 does not
-// declare, as far as it goes: it reads one alphabet a call.
+// RFC 4648 §10's vectors; the readers to what `atob` reads, in one alphabet and
+// in either. Both are held to the language's own codec, the module's exit,
+// which workerd has and TypeScript 5.9 does not declare, as far as it goes: it
+// reads one alphabet a call.
 
 import { describe, expect, it } from "vitest";
 import {
@@ -102,9 +102,21 @@ describe("base64UrlDecode reads either alphabet, padded or not", () => {
     }
   });
 
-  it("refuses text in neither alphabet, and a length no bytes have", () => {
-    for (const refused of ["Zm9vY", "Zm9v!", "Zm9v%"]) {
-      expect((thrownBy(() => base64UrlDecode(refused)) as DOMException).name).toBe("InvalidCharacterError");
+  it("skips ASCII whitespace in either alphabet, however much there is and wherever it is", () => {
+    for (const bytes of [[0xfb], [0xfb, 0xff], [0xfb, 0xff, 0xbf]].map((values) => new Uint8Array(values))) {
+      for (const encoded of [base64Encode(bytes), base64UrlEncode(bytes)]) {
+        for (const space of ["\n", "\r\n", "\t\f ", "    ", "     "]) {
+          for (const written of [`${encoded}${space}`, `${space}${encoded}`, `${encoded[0]}${space}${encoded.slice(1)}`]) {
+            expect(base64UrlDecode(written), JSON.stringify(written)).toEqual(bytes);
+          }
+        }
+      }
+    }
+  });
+
+  it("refuses text in neither alphabet, a length no bytes have, and padding that is neither whole nor left out", () => {
+    for (const refused of ["Zm9vY", "Zm9v!", "Zm9v%", "Zg=", "Zm8==", "Zm9v="]) {
+      expect((thrownBy(() => base64UrlDecode(refused)) as DOMException)?.name, refused).toBe("InvalidCharacterError");
     }
   });
 });

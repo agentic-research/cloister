@@ -147,7 +147,7 @@ describe("gateAndVerify records every refusal (ADR-0085)", () => {
     expect(events[0]).toMatchObject({ code: ERR_CA_UNAVAILABLE, reason: "CA bundle unavailable", scope: null });
     expect(events[0].err).toEqual({
       type: "CaUnavailableError",
-      message: "DEV_CA_MASTER is set but is 48 bytes, and an Ed25519 public key is 32",
+      message: "DEV_CA_MASTER is 48 bytes, and an Ed25519 public key is 32",
     });
     expect(JSON.stringify(events[0])).not.toContain(master);
   });
@@ -162,7 +162,7 @@ describe("gateAndVerify records every refusal (ADR-0085)", () => {
     expect(events[0]).toMatchObject({ code: ERR_CA_UNAVAILABLE, reason: "CA bundle unavailable", scope: null });
     expect(events[0].err).toEqual({
       type: "CaUnavailableError",
-      message: "INTERLACE_ROOT_PUBKEY is refused: the root public key is 48 bytes, and an Ed25519 public key is 32",
+      message: "INTERLACE_ROOT_PUBKEY is 48 bytes, and an Ed25519 public key is 32",
     });
     expect(JSON.stringify(events[0])).not.toContain(pinned);
   });

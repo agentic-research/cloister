@@ -419,6 +419,26 @@ function b64uEncode(bytes: Uint8Array): string {
   return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
+describe("_parseClaimsJson — epk (the ephemeral key) claim", () => {
+  const claims = { nb: NOT_BEFORE, na: NOT_AFTER };
+
+  it("reads the key's 32 bytes, which the wasm writes in base64url", () => {
+    const key = new Uint8Array(32).fill(0xfb);
+    const result = _parseClaimsJson(JSON.stringify({ ...claims, epk: b64uEncode(key) }));
+    expect(result.ok && result.claims.ephemeralPubkey).toEqual(key);
+  });
+
+  it("refuses one that writes no Ed25519 public key, saying why and not the text", () => {
+    for (const [epk, reason] of [
+      ["bad*base64*chars", "claims epk is not base64 (RFC 4648 §4 or §5)"],
+      [b64uEncode(new Uint8Array(31)), "claims epk is 31 bytes, and an Ed25519 public key is 32"],
+      [b64uEncode(new Uint8Array(33)), "claims epk is 33 bytes, and an Ed25519 public key is 32"],
+    ]) {
+      expect(_parseClaimsJson(JSON.stringify({ ...claims, epk })), epk).toEqual({ ok: false, reason });
+    }
+  });
+});
+
 describe("_parseClaimsJson — cd (confinementDigest) claim", () => {
   // A minimal well-formed claims object the wasm would emit: epk is a valid
   // 32-byte base64url pubkey (reuse the fixture), plus the required nb/na.

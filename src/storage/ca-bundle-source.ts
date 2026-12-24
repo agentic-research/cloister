@@ -14,14 +14,11 @@
 // ADR-0053), which every lease-gated route reaches through `gateAndVerify`.
 
 import { boundText, type CoreEnv } from "../core-env.ts";
-import { rootPublicKeyBytes } from "./bundle-canonical.ts";
 import { CaUnavailableError, getCABundle, type BundleLedger, type CABundle } from "./ca-bundle-cache.ts";
 import { notmeBundleFetcher } from "./notme-bundle-fetcher.ts";
-import { base64Decode, base64Encode } from "../wire/base64.ts";
+import { base64Encode } from "../wire/base64.ts";
 import { canonicalDecimalValue } from "../wire/decimal.ts";
-
-/** The length of an Ed25519 public key, in bytes (RFC 8032 §5.1.5). */
-const ED25519_PUBLIC_KEY_BYTES = 32;
+import { ed25519PublicKeyBytes } from "../wire/public-key.ts";
 
 /**
  * The dev authority (ADR-0042): the master the lease gate trusts in dev mode
@@ -41,16 +38,14 @@ export interface DevCa {
  * reading of the two settings: the gate's bundle (`devCaBundle`), the key the
  * disclosure header names (`certificateAuthorityKey`) and a run's published
  * actor (`runAuthority`, `src/routes/receipt-emitter.ts`) take them from it.
- * `DEV_CA_MASTER` is read as the lease check reads a bundle's key, as base64
- * (`base64Decode`), and must be an Ed25519 public key's 32 bytes. A setting
- * written any other way throws `CaUnavailableError`, which names the setting
- * and not its value, so the gate refuses each lease and records why
- * (ADR-0085).
+ * A setting that writes no key or no epoch throws `CaUnavailableError`, which
+ * names the setting and not its value, so the gate refuses each lease and
+ * records why (ADR-0085).
  */
 export function devCa(env: CoreEnv): DevCa | null {
   const text = boundText(env.DEV_CA_MASTER);
   if (env.CLOISTER_MODE !== "dev" || text === undefined) return null;
-  return { master: devCaMaster(text), epoch: devCaEpoch(env) };
+  return { master: settingKey("DEV_CA_MASTER", text), epoch: devCaEpoch(env) };
 }
 
 /**
@@ -79,27 +74,17 @@ export function devCaBundle(env: CoreEnv): CABundle | null {
 }
 
 /**
- * The dev master's bytes: `text` read as base64, as `base64Decode` reads it,
- * when it is an Ed25519 public key's 32 bytes. Otherwise throws
- * `CaUnavailableError` naming the setting and not its value.
+ * The bytes of the authority's key that `text`, the value of `setting`, writes
+ * (`ed25519PublicKeyBytes`). One that writes none throws `CaUnavailableError`,
+ * which names the setting and not its value.
  */
-function devCaMaster(text: string): Uint8Array {
-  let master: Uint8Array;
+function settingKey(setting: "DEV_CA_MASTER" | "INTERLACE_ROOT_PUBKEY", text: string): Uint8Array {
   try {
-    master = base64Decode(text);
+    return ed25519PublicKeyBytes(text, setting);
   } catch (error) {
-    // `atob` refuses text that is no base64 with a DOMException.
-    if (error instanceof DOMException) {
-      throw new CaUnavailableError("DEV_CA_MASTER is set but is not base64 (RFC 4648 §4)");
-    }
+    if (error instanceof RangeError) throw new CaUnavailableError(error.message);
     throw error;
   }
-  if (master.length !== ED25519_PUBLIC_KEY_BYTES) {
-    throw new CaUnavailableError(
-      `DEV_CA_MASTER is set but is ${master.length} bytes, and an Ed25519 public key is ${ED25519_PUBLIC_KEY_BYTES}`,
-    );
-  }
-  return master;
 }
 
 /**
@@ -151,21 +136,14 @@ export async function resolveCABundle(env: CoreEnv, nowMs: number, ledger: Bundl
 }
 
 /**
- * The root public key the lease gate pins, or null when none is set: the bytes
- * `rootPublicKeyBytes` reads, read here rather than from `env`
- * (lint:lease-gate-source). A setting that writes no key throws
- * `CaUnavailableError`, which names the setting and not its value, so the gate
- * refuses each lease before it asks notme and records why (ADR-0085).
+ * The root public key the lease gate pins, or null when none is set, read here
+ * rather than from `env` (lint:lease-gate-source). A setting that writes no
+ * key is refused (`settingKey`), so the gate refuses each lease before it asks
+ * notme and records why (ADR-0085).
  */
 function rootPublicKey(env: CoreEnv): Uint8Array | null {
   const text = boundText(env.INTERLACE_ROOT_PUBKEY);
-  if (text === undefined) return null;
-  try {
-    return rootPublicKeyBytes(text);
-  } catch (error) {
-    if (error instanceof RangeError) throw new CaUnavailableError(`INTERLACE_ROOT_PUBKEY is refused: ${error.message}`);
-    throw error;
-  }
+  return text === undefined ? null : settingKey("INTERLACE_ROOT_PUBKEY", text);
 }
 
 /**

@@ -7,7 +7,6 @@ import {
   bundleRootProblem,
   previousKeyId,
   rootAnchor,
-  rootPublicKeyBytes,
 } from "../../src/storage/bundle-canonical.ts";
 import type { CABundle } from "../../src/storage/ca-bundle-cache.ts";
 import { base64Decode, base64Encode, base64UrlEncode } from "../../src/wire/base64.ts";
@@ -249,31 +248,7 @@ describe("bundleRootProblem", () => {
   });
 });
 
-// ── The pinned root's text ───────────────────────────────────────────────
-
-describe("rootPublicKeyBytes", () => {
-  it("reads the key's 32 bytes from base64 or base64url, padded or not", () => {
-    const standard = base64Encode(BOTH_ALPHABETS);
-    const url = base64UrlEncode(BOTH_ALPHABETS);
-    const texts = [standard, standard.replace(/=+$/, () => ""), url, `${url}=`];
-    expect(new Set(texts).size).toBe(4);
-    for (const text of texts) expect(rootPublicKeyBytes(text), text).toEqual(BOTH_ALPHABETS);
-  });
-
-  it("throws, saying why and never the text, on text that is no root key", () => {
-    const notBase64 = new RangeError("the root public key is not base64 (RFC 4648 §4 or §5)");
-    const ofLength = (n: number) => new RangeError(`the root public key is ${n} bytes, and an Ed25519 public key is 32`);
-    const cases: Array<[string, RangeError]> = [
-      ["not!base64", notBase64],
-      ["ed25519:AAAA", notBase64],
-      ["", ofLength(0)],
-      [base64Encode(new Uint8Array(31)), ofLength(31)],
-      [base64Encode(new Uint8Array(33)), ofLength(33)],
-      ["ab".repeat(32), ofLength(48)], // the key in hex
-    ];
-    for (const [text, thrown] of cases) expect(() => rootPublicKeyBytes(text), text).toThrow(thrown);
-  });
-});
+// ── The pinned root's name ───────────────────────────────────────────────
 
 describe("rootAnchor", () => {
   // RFC 8032 §7.1 TEST 1's public key, and its SubjectPublicKeyInfo as RFC

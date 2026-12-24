@@ -33,11 +33,14 @@ const MASTER_B64 = base64Encode(MASTER);
 const ROOT = new Uint8Array(32).fill(0xFB);
 const ROOT_B64 = base64Encode(ROOT);
 
-/** The texts that write no Ed25519 public key, each with what is said of it. */
-const NO_ROOT_KEY: ReadonlyArray<readonly [string, string]> = [
-  ["not base64!", "INTERLACE_ROOT_PUBKEY is refused: the root public key is not base64 (RFC 4648 §4 or §5)"],
-  [base64Encode(ROOT.subarray(0, 31)), "INTERLACE_ROOT_PUBKEY is refused: the root public key is 31 bytes, and an Ed25519 public key is 32"],
-  ["a".repeat(64), "INTERLACE_ROOT_PUBKEY is refused: the root public key is 48 bytes, and an Ed25519 public key is 32"],
+/** The ways a setting may write ROOT: each alphabet, padded and not, and with a newline after it. */
+const ROOT_TEXTS: readonly string[] = [ROOT_B64, ROOT_B64.replace(/=+$/, () => ""), base64UrlEncode(ROOT), `${ROOT_B64}\n`];
+
+/** The texts that write no Ed25519 public key, each with what is said of the setting that holds it. */
+const NO_KEY: ReadonlyArray<readonly [string, string]> = [
+  ["not base64!", "is not base64 (RFC 4648 §4 or §5)"],
+  [base64Encode(ROOT.subarray(0, 31)), "is 31 bytes, and an Ed25519 public key is 32"],
+  ["a".repeat(64), "is 48 bytes, and an Ed25519 public key is 32"],
 ];
 
 describe("resolveCABundle — fail-closed trust anchor", () => {
@@ -79,29 +82,21 @@ describe("resolveCABundle — fail-closed trust anchor", () => {
 });
 
 describe("resolveCABundle — the dev bundle's master", () => {
-  it("is DEV_CA_MASTER read as the lease check reads a bundle's key, as base64, and carried in base64", async () => {
-    // atob's forgiving reading takes the text with no padding, and with ASCII
-    // whitespace inside it; the bundle carries the bytes it reads.
-    for (const written of [MASTER_B64, MASTER_B64.replace(/=+$/, () => ""), ` ${MASTER_B64.slice(0, 20)}\n${MASTER_B64.slice(20)} `]) {
+  it("is the key DEV_CA_MASTER writes, in either alphabet, carried in base64", async () => {
+    for (const written of ROOT_TEXTS) {
       const bundle = await resolveCABundle(envWith({ CLOISTER_MODE: "dev", DEV_CA_MASTER: written }), Date.now(), UNREAD);
-      expect(bundle.keys[bundle.keyId], JSON.stringify(written)).toBe(MASTER_B64);
+      expect(bundle.keys[bundle.keyId], JSON.stringify(written)).toBe(ROOT_B64);
     }
   });
 
-  it("refuses a DEV_CA_MASTER that is no Ed25519 public key, naming the setting and not its value", async () => {
-    const cases: Array<[string, string]> = [
-      ["not base64!", "DEV_CA_MASTER is set but is not base64 (RFC 4648 §4)"],
-      [base64Encode(MASTER.subarray(0, 31)), "DEV_CA_MASTER is set but is 31 bytes, and an Ed25519 public key is 32"],
-      [base64Encode(Uint8Array.from([...MASTER, 0])), "DEV_CA_MASTER is set but is 33 bytes, and an Ed25519 public key is 32"],
-      ["a".repeat(64), "DEV_CA_MASTER is set but is 48 bytes, and an Ed25519 public key is 32"],
-    ];
-    for (const [written, message] of cases) {
+  it("refuses a DEV_CA_MASTER that writes no Ed25519 public key, naming the setting and not its value", async () => {
+    for (const [written, why] of NO_KEY) {
       const refused: unknown = await resolveCABundle(envWith({ CLOISTER_MODE: "dev", DEV_CA_MASTER: written }), Date.now(), UNREAD).then(
         () => null,
         (error: unknown) => error,
       );
       expect(refused, written).toBeInstanceOf(CaUnavailableError);
-      expect((refused as Error).message, written).toBe(message);
+      expect((refused as Error).message, written).toBe(`DEV_CA_MASTER ${why}`);
     }
   });
 
@@ -130,13 +125,13 @@ describe("resolveCABundle — the pinned root", () => {
   it("refuses one that writes no Ed25519 public key before notme is asked, naming the setting and not its value", async () => {
     let asked = 0;
     const NOTME = { fetch: async () => { asked++; return new Response("", { status: 503 }); } };
-    for (const [written, message] of NO_ROOT_KEY) {
+    for (const [written, why] of NO_KEY) {
       const refused: unknown = await resolveCABundle(envWith({ INTERLACE_ROOT_PUBKEY: written, NOTME }), Date.now(), UNREAD).then(
         () => null,
         (error: unknown) => error,
       );
       expect(refused, written).toBeInstanceOf(CaUnavailableError);
-      expect((refused as Error).message, written).toBe(message);
+      expect((refused as Error).message, written).toBe(`INTERLACE_ROOT_PUBKEY ${why}`);
     }
     expect(asked).toBe(0);
   });
@@ -149,10 +144,9 @@ describe("certificateAuthorityKey — the key the gate verifies a certificate ch
   });
 
   it("is the pinned root otherwise, in base64 however the setting writes it (interlace-spec 0.1.0 §5.1)", () => {
-    const texts = [ROOT_B64, ROOT_B64.replace(/=+$/, () => ""), base64UrlEncode(ROOT)];
-    expect(new Set(texts).size).toBe(3);
-    for (const written of texts) {
-      expect(certificateAuthorityKey(envWith({ INTERLACE_ROOT_PUBKEY: written })), written).toBe(ROOT_B64);
+    expect(new Set(ROOT_TEXTS).size).toBe(ROOT_TEXTS.length);
+    for (const written of ROOT_TEXTS) {
+      expect(certificateAuthorityKey(envWith({ INTERLACE_ROOT_PUBKEY: written })), JSON.stringify(written)).toBe(ROOT_B64);
     }
     expect(certificateAuthorityKey(envWith({ CLOISTER_MODE: "dev", INTERLACE_ROOT_PUBKEY: ROOT_B64 }))).toBe(ROOT_B64);
     expect(certificateAuthorityKey(envWith({ CLOISTER_MODE: "prod", DEV_CA_MASTER: MASTER_B64, INTERLACE_ROOT_PUBKEY: ROOT_B64 }))).toBe(ROOT_B64);
@@ -163,15 +157,12 @@ describe("certificateAuthorityKey — the key the gate verifies a certificate ch
     expect(certificateAuthorityKey(envWith({ CLOISTER_MODE: "dev", DEV_CA_MASTER: "", INTERLACE_ROOT_PUBKEY: "" }))).toBeUndefined();
   });
 
-  it("refuses a dev master the gate refuses, as the gate does", () => {
-    expect(() => certificateAuthorityKey(envWith({ CLOISTER_MODE: "dev", DEV_CA_MASTER: "a".repeat(64) }))).toThrow(
-      new CaUnavailableError("DEV_CA_MASTER is set but is 48 bytes, and an Ed25519 public key is 32"),
-    );
-  });
-
-  it("refuses a pinned root the gate refuses, as the gate does", () => {
-    for (const [written, message] of NO_ROOT_KEY) {
-      expect(() => certificateAuthorityKey(envWith({ INTERLACE_ROOT_PUBKEY: written })), written).toThrow(new CaUnavailableError(message));
+  it("refuses a dev master or a pinned root the gate refuses, as the gate does", () => {
+    for (const [written, why] of NO_KEY) {
+      expect(() => certificateAuthorityKey(envWith({ CLOISTER_MODE: "dev", DEV_CA_MASTER: written })), written)
+        .toThrow(new CaUnavailableError(`DEV_CA_MASTER ${why}`));
+      expect(() => certificateAuthorityKey(envWith({ INTERLACE_ROOT_PUBKEY: written })), written)
+        .toThrow(new CaUnavailableError(`INTERLACE_ROOT_PUBKEY ${why}`));
     }
   });
 });

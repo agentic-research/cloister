@@ -40,7 +40,7 @@ import {
   fingerprintFromPubkey,
   resolveActorFingerprint,
 } from "../../../src/routes/actor-fingerprint.ts";
-import { rootPublicKeyBytes } from "../../../src/storage/bundle-canonical.ts";
+import { ed25519PublicKeyBytes } from "../../../src/wire/public-key.ts";
 import { runInGroup } from "../child-processes.mjs";
 import { envFileText, refuseVault, wranglerReads } from "./wrangler-env-files.mjs";
 
@@ -151,7 +151,7 @@ export async function planEnvLocal(values, { env, random, fetchPubkey }) {
 
   // The authority's key, as the CA bundle's source reads it: none when empty
   // (`rootPublicKey`, src/storage/ca-bundle-source.ts), else the bytes
-  // `rootPublicKeyBytes` reads. None is asked for while a value the file sets
+  // `ed25519PublicKeyBytes` reads. None is asked for while a value the file sets
   // stands in the way, since nothing is written then.
   let pubkey = values.get(PUBKEY_VAR);
   /** @type {string | null} where a key bootstrap adds comes from */
@@ -177,11 +177,12 @@ export async function planEnvLocal(values, { env, random, fetchPubkey }) {
     else if (fpRead) notes.push(`kept ${ACTOR_FP_VAR}`);
     return { additions, problems, notes };
   }
-  const derived = await actorFingerprintOf(pubkey);
+  const derived = await actorFingerprintOf(
+    pubkey,
+    fetchedVia === null ? PUBKEY_VAR : `the key ${fetchedVia} answers with`,
+  );
   if (derived.error !== undefined) {
-    problems.push(fetchedVia === null
-      ? `${PUBKEY_VAR} is not a key the runtime reads: ${derived.error}.`
-      : `the key ${fetchedVia} answers with is not one the runtime reads: ${derived.error}.`);
+    problems.push(`${derived.error}.`);
     return { additions, problems, notes };
   }
   if (fetchedVia !== null) {
@@ -207,21 +208,22 @@ export async function planEnvLocal(values, { env, random, fetchPubkey }) {
 
 /**
  * The actor fingerprint of the root public key written as `text`, by the
- * runtime's own functions: the key as the CA bundle's verifier reads
- * `INTERLACE_ROOT_PUBKEY` (`rootPublicKeyBytes`), digested by
+ * runtime's own functions: the key as the gateway reads
+ * `INTERLACE_ROOT_PUBKEY` (`ed25519PublicKeyBytes`), digested by
  * `fingerprintFromPubkey`. So it is the fingerprint of the key the runtime
  * verifies with, and a key text the runtime cannot read is reported, never
- * digested: `{ error }` says why.
+ * digested: `{ error }` says why, of the key as `name` calls it.
  *
- * @param {string} text
+ * @param {string} text @param {string} name
  * @returns {Promise<{fingerprint: string, error?: undefined} | {error: string}>}
  */
-async function actorFingerprintOf(text) {
+async function actorFingerprintOf(text, name) {
   let key;
   try {
-    key = rootPublicKeyBytes(text);
+    key = ed25519PublicKeyBytes(text, name);
   } catch (error) {
-    return { error: error instanceof Error ? error.message : String(error) };
+    if (!(error instanceof RangeError)) throw error;
+    return { error: error.message };
   }
   return { fingerprint: await fingerprintFromPubkey(key) };
 }

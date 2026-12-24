@@ -44,7 +44,7 @@ export const MISCONFIGURED_RUNS: ReadonlyArray<readonly [string, Readonly<Record
   ["no master", { DEV_CA_MASTER: undefined }, "ReceiptConfigError",
     "DEV_RECEIPT_SIGNER is set and DEV_CA_MASTER, the master of the run's authority, is not"],
   ["a master that is no key", { DEV_CA_MASTER: "bm90LWEta2V5" }, "CaUnavailableError",
-    "DEV_CA_MASTER is set but is 9 bytes, and an Ed25519 public key is 32"],
+    "DEV_CA_MASTER is 9 bytes, and an Ed25519 public key is 32"],
   ["an epoch written another way", { DEV_CA_EPOCH: "05" }, "CaUnavailableError",
     "DEV_CA_EPOCH is set but is not a whole number written in decimal digits with no leading zero"],
   ["no time the authority was made", { DEV_CA_ISSUED_AT_MS: undefined }, "ReceiptConfigError",
