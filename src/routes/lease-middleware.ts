@@ -37,6 +37,7 @@
 
 import type { Env } from "../types.ts";
 import { errResponse, type JsonRpcId } from "../types.ts";
+import { bundleKey, previousKeyId } from "../storage/bundle-canonical.ts";
 import { CaUnavailableError, isCertEpochCurrent, type CABundle } from "../storage/ca-bundle-cache.ts";
 import { resolveCABundle } from "../storage/ca-bundle-source.ts";
 import { leaseEnforced } from "./lease-gate.ts";
@@ -272,18 +273,16 @@ export type VerifyError = {
 
 /**
  * Resolve the master pubkey to verify a cert against. Returns the active
- * key first; if `prevKeyId` is set we may need to retry the verify with
- * the previous key (rotation window). Caller does the retry.
+ * key first; if the bundle names a previous key (`previousKeyId`) we may need
+ * to retry the verify with it (rotation window). Caller does the retry.
  */
 function bundleMasterPubkeys(bundle: CABundle): { active: Uint8Array; prev?: Uint8Array } {
   // notme writes the bundle's keys in base64 (RFC 4648 §4), as Go's
   // encoding/json writes bytes (notme:worker/src/revocation.ts).
-  const active = base64Decode(bundle.keys[bundle.keyId] ?? "");
-  if (bundle.prevKeyId !== undefined) {
-    const prev = bundle.keys[bundle.prevKeyId];
-    if (prev !== undefined) return { active, prev: base64Decode(prev) };
-  }
-  return { active };
+  const active = base64Decode(bundleKey(bundle, bundle.keyId) ?? "");
+  const prevKeyId = previousKeyId(bundle);
+  const prev = prevKeyId === undefined ? undefined : bundleKey(bundle, prevKeyId);
+  return prev === undefined ? { active } : { active, prev: base64Decode(prev) };
 }
 
 /**

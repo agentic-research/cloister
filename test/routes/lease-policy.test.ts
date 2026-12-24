@@ -18,7 +18,6 @@ import type { Env } from "../../src/types.ts";
 import { ERR_UNAUTHENTICATED } from "../../src/routes/lease-middleware.ts";
 import { _resetPreAuthBuckets } from "../../src/routes/pre-auth-budget.ts";
 import { _resetCache } from "../../src/storage/ca-bundle-cache.ts";
-import { makeRootKey, signedBundle } from "../helpers/ca-bundle.ts";
 import { testAuthority, windowAt } from "../helpers/lease-cert.ts";
 import { signedMcpRequest, signedRequest } from "../helpers/signed-request.ts";
 
@@ -104,8 +103,7 @@ describe("every lease-gated route applies the declared maximum certificate lifet
 
   async function answered(route: GatedRoute, lifetimeSeconds: number): Promise<Response> {
     const authority = await testAuthority();
-    const root = await makeRootKey();
-    const bundle = await signedBundle(root.privateKey, authority.masterPubkeyB64Std);
+    const bundle = await authority.caBundle();
     const nowMs = Date.now();
     const certB64 = await authority.mint({ scope: "*" }, windowAt(nowMs, lifetimeSeconds));
     // The gateway's identity is the operator's to give: the shipped
@@ -113,7 +111,7 @@ describe("every lease-gated route applies the declared maximum certificate lifet
     // only for one (`resolveActorFingerprint`).
     const gatewayEnv = Object.assign({}, env, {
       INTERLACE_ACTOR_FP: `sha256:${"cd".repeat(32)}`,
-      INTERLACE_ROOT_PUBKEY: root.publicKeyB64,
+      INTERLACE_ROOT_PUBKEY: authority.masterPubkeyB64Std,
       NOTME: { fetch: async () => Response.json(bundle) } as unknown as Env["NOTME"],
       NOTME_JWT: undefined,
     }) as Env;

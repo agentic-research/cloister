@@ -1,6 +1,6 @@
 ---
 title: "Threat model — Interlace lease + attestation surface"
-status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22, twenty times 2026-12-23 and six times 2026-12-24 — see callouts below)
+status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22, twenty times 2026-12-23 and seven times 2026-12-24 — see callouts below)
 scope: cloister-bd7770 (lease middleware, shipped), cloister-9d49eb (cert chain verifier, shipped), cloister-bd5241 (TS wrapper, shipped), cloister-bdcbe7 (peer_attestations, shipped), cloister-bdef0c (disclosure endpoint, shipped), cloister-c80953 (confinement/v1 §7 identity-digest verify — the runner recomputes the enforced manifest's BLAKE3 digest and fail-closes against the cert-committed value before Sandbox::apply; shipped)
 related_adrs:
   - 0007-interlace-substrate.md
@@ -14,6 +14,26 @@ audit_log: _agent_log/theoretical-foundations-analyst_2026-05-09_agent_log.md (g
 > from outside in. The honest disposition of each invariant — covered, gap,
 > or known-weak — is recorded in §11 *Test contract*. Do not skip §11; that
 > is where the tests-vs-claims accounting lives.
+
+## Status update 2026-12-24 — a CA bundle's active key is the root the gateway pins
+
+A CA bundle names its active key, the one certificates verify under. The
+gateway takes a bundle, fetched or held, when that key is the root it pins,
+compared as 32 bytes, and the bundle's signature verifies under it. So one key
+signs the bundle, verifies the certificates it admits, and is named in a
+disclosure header, and a bundle whose active key is another is refused,
+whoever signed it: after the authority rotates its master key, until the
+operator pins the new one. An empty previous key id is an absent one, which
+the signed form writes alike, and opens no rotation window. The pinned root is
+read once, as the 32 bytes it writes (ADR-0007, amended 2026-12-24;
+interlace-spec 0.1.0 §1.3, erratum 8). §2 names the root and §5 records the
+rule. In §11 three rows are added to group C:
+
+| Row | Change | Test |
+|---|---|---|
+| C.14 | **Added**: a bundle's active key is the root the gateway pins, and its signature verifies under that key | `test/storage/bundle-canonical.test.ts` ("bundleRootProblem"), `test/storage/ca-bundle-cache.test.ts` ("getCABundle — the pinned root's bundle") |
+| C.15 | **Added**: an empty previous key id opens no rotation window | `test/storage/ca-bundle-cache.test.ts` ("isCertEpochCurrent"), `test/routes/lease-middleware.test.ts` |
+| C.16 | **Added**: a pinned root that writes no key is refused, by the setting's name, before a bundle is fetched, and a disclosure header writes the root in base64 | `test/storage/ca-bundle-source.test.ts`, `test/routes/disclosure.test.ts` |
 
 ## Status update 2026-12-24 — the last step of the attestation handoff
 
@@ -471,7 +491,7 @@ current state**.
 |---|---|---|---|
 | M.1, M.2, M.3 (replay defense) | INSERT … ON CONFLICT `seen_nonces` ledger | `cloister-c5c846` (closed) | `test/storage/seen-nonces.test.ts`, `test/routes/lease-middleware.test.ts` |
 | T.10 (counter-race) | `blockConcurrencyWhile` across read-then-write | `cloister-c66fea` (closed) | `test/storage/peer-lease-counters.test.ts`, `test/trust-store.test.ts` |
-| C.5 (bundle signature verify) | `verifyBundleSignature` wired into `getCABundle` | `cloister-c614ae` (closed) | `test/storage/bundle-canonical.test.ts`, `test/storage/ca-bundle-cache.test.ts` |
+| C.5 (bundle signature verify) | the signature is verified in `getCABundle`, under the pinned root (`bundleRootProblem`) | `cloister-c614ae` (closed) | `test/storage/bundle-canonical.test.ts`, `test/storage/ca-bundle-cache.test.ts` |
 | C.6 (critical unknown ext rejected) | `cert_chain.rs` rejects per RFC 5280 §4.2 | `cloister-c71977` (closed) | LLO `leyline-sign` `cert_chain.rs` (SHA-pinned dep; the cloister fork was deleted in #119 per ADR-0035/0045), `test/wire/signet-verify.test.ts` |
 | T.1 (clock-skew bound) | `MAX_CLOCK_SKEW_MS = 60s` check in `verifyAndUpsertLease` | `cloister-c7e3e3` (closed) | `test/routes/lease-middleware.test.ts` |
 | T.3, T.4 (counter monotonicity + chain integrity) | `assertChainStep()` defense in `computeNextLeaseStep` | `cloister-c75da6` (closed) | `test/storage/peer-lease-counters.test.ts` |
@@ -509,7 +529,7 @@ the trust-state machinery that enforces §13.2 of the Interlace spec
 |---|---|---|
 | Master Ed25519 keypair | Mints any ephemeral cert with any scope | `notme` `SigningAuthority` DO; private half "born and dies in CF" |
 | A dev run's master (ADR-0042, amended 2026-12-23) | Mints that run's certificates, which only that run's gateway, in dev mode, trusts | The run's process, made by Web Crypto with a private half it cannot export, and gone when the run ends; its public half is the run's `DEV_CA_MASTER` (§19) |
-| `INTERLACE_MASTER_PUBKEY` env binding | Used as initial pin for verifier bootstrap | wrangler / config.capnp |
+| `INTERLACE_ROOT_PUBKEY` env binding | The authority's master public key, the one root whose CA bundle the lease gate takes (§5, §11 row C.14). `INTERLACE_MASTER_PUBKEY` is the actor's public key, which the identity routes publish and no check reads | `wrangler secret put`, or an env row of the gateway's host in `cluster.toml` |
 | Notme CA bundle | Identifies the live `(epoch, keyId)` pair plus rotation prevKey | `env.NOTME` service binding (intra-platform, unforgeable) |
 | Cloister actor fingerprint in `gateway/gateway.json` (declared in `cluster.toml`'s `[gateway.actor]`) | What we publish in `.well-known/interlace/index.json`, or `INTERLACE_ACTOR_FP` where the declaration names none (`resolveActorFingerprint`); a run's gateway publishes its run's authority instead (§19) | The build-pinned declaration |
 | **leyline-sign-helper binary** (ADR-0019, post-cloister-99165e) | Signs payloads using OS-keystore-resident keys and returns no key bytes from `POST /sign`; returns from `GET /resolve` the bytes of a key its allow-list names, which is how the vault reads its key (row 15.1) | Host filesystem at operator-owned path; run in the foreground by `task helper:start`, since no supervisor unit ships (ADR-0019 asks for one); loopback-bound at `127.0.0.1:8786` |
@@ -587,6 +607,13 @@ treats nonce as an input to the chain hash but does not enforce nonce
 `not_after`. See `cloister-rt-replay` (filed) for the fix.
 
 ## 5. Seam: bundle distribution (notme → cloister CA bundle cache)
+
+> **Status 2026-12-24.** Row 5.3: a bundle's active key is the root the
+> gateway pins, compared as bytes, and the bundle is signed by it. One whose
+> active key is another is refused, whoever signed it, so after the authority
+> rotates its master key the gateway takes its bundle once the new key is
+> pinned (§11 row C.14). An empty previous key id is an absent one, and opens
+> no rotation window (row C.15).
 
 > **Status 2026-12-23.** Row 5.1's bound is read from the bundle. The cache
 > served a bundle for 4 min after each fetch and did not read when it was
@@ -1090,7 +1117,7 @@ under the current bead (cloister-bd32b1) or a derivative bead.
 | C.2 | Reject cert.epoch > bundle.epoch | `isCertEpochCurrent` "rejects cert.epoch > bundle.epoch" |
 | C.3 | notme down ≤ TTL accepts cached | `getCABundle` "respects custom refresh window" + cache test |
 | C.4 | notme down > TTL fails closed | `getCABundle` "throws CaUnavailableError when fetcher returns null and cache is stale" |
-| C.5 | **CLOSED** — Bundle signature verified | `cloister-c614ae` (closed). `test/storage/bundle-canonical.test.ts` (15 tests), `test/storage/ca-bundle-cache.test.ts` |
+| C.5 | **CLOSED** — Bundle signature verified | `cloister-c614ae` (closed). `test/storage/bundle-canonical.test.ts`, `test/storage/ca-bundle-cache.test.ts` |
 | C.6 | **CLOSED** — Critical unknown extension rejected | `cloister-c71977` (closed). `rs/crates/sign/src/cert_chain.rs` (3 tests), `test/wire/signet-verify.test.ts` (2 tests) |
 | C.7 | Truncated cert DER rejected | `cert_chain.rs` "truncated_cert_rejects" + TS "rejects truncated cert" |
 | C.8 | Wrong master pubkey rejects | `cert_chain.rs` "wrong_master_pubkey_rejects" + TS "rejects cert when master pubkey doesn't match" |
@@ -1099,6 +1126,9 @@ under the current bead (cloister-bd32b1) or a derivative bead.
 | C.11 | **GAP** — TBS round-trip canonicalization holds | **parked** (no bead filed; defensive coverage for an unsurfaced parser bug) |
 | C.12 | A bundle issued more than `BUNDLE_MAX_AGE_MS` before the gateway's clock, or more than `MAX_CLOCK_SKEW_MS` after it, is refused, fetched or held (ADR-0007, amended 2026-12-23) | `test/storage/ca-bundle-cache.test.ts` ("getCABundle — a bundle's age") |
 | C.13 | A bundle with a lower seqno than the newest the gateway has accepted from its root is not served: the newer is, while it is current (ADR-0007, amended 2026-12-23) | `test/storage/accepted-ca-bundles.test.ts`, `test/storage/ca-bundle-cache.test.ts` ("getCABundle — a bundle older than one accepted") |
+| C.14 | A bundle, fetched or held, is taken when its active key is the root the gateway pins, compared as 32 bytes, and its signature verifies under that key; one whose active key is another is refused, whoever signed it (ADR-0007, amended 2026-12-24) | `test/storage/bundle-canonical.test.ts` ("bundleRootProblem"), `test/storage/ca-bundle-cache.test.ts` ("getCABundle — the pinned root's bundle") |
+| C.15 | An empty `prevKeyId` is an absent one: the epoch before is not current, and no certificate verifies under a previous key (ADR-0007, amended 2026-12-24) | `test/storage/ca-bundle-cache.test.ts` ("isCertEpochCurrent"), `test/routes/lease-middleware.test.ts` ("takes no previous key and no previous epoch from a bundle whose prevKeyId is empty") |
+| C.16 | A pinned root that writes no Ed25519 public key is refused before a bundle is fetched, by the setting's name and not its value; one written in base64url is the same root, and a disclosure header writes it in base64 (ADR-0007, amended 2026-12-24) | `test/storage/ca-bundle-source.test.ts` ("resolveCABundle — the pinned root"), `test/routes/lease-gate.test.ts`, `test/routes/disclosure.test.ts` |
 
 ### S. Signet wasm wrapper tests
 

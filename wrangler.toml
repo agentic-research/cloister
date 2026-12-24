@@ -167,13 +167,17 @@ VAULT_KEK_SOURCE = ""
 # key when it changes, since the key would change with it.
 VAULT_KEK_TENANT_SCOPED = ""
 
-# ── Interlace lease pipeline activation (ADR-0007) ─────────────────────────
-# Empty default = lease gate INACTIVE (dev mode). Operators activate by
-# setting non-empty values via `.env.local` (sourced by `task dev`) or
-# `wrangler secret put` in production. Per cloister-e14804: must be
-# declared here so the dev runtime exposes them as `env.X` — wrangler
-# doesn't auto-thread shell env to the worker.
-INTERLACE_ROOT_PUBKEY            = ""    # base64 Ed25519 master pubkey; non-empty turns lease gate ON
+# ── The lease gate's authority, and the identity routes (ADR-0007) ─────────
+# Each is empty here and given its value by `.env.local`, which every launch
+# names to wrangler, or by `wrangler secret put` in production. Per
+# cloister-e14804: must be declared here so the dev runtime exposes them as
+# `env.X` — wrangler doesn't auto-thread shell env to the worker.
+#
+# The authority's master Ed25519 public key, in base64 or base64url. The gate
+# takes the CA bundle of this key alone, so it must be the key the authority
+# signs with now. Empty turns nothing off: the gate refuses every call, but in
+# dev mode with no DEV_CA_MASTER, where it is off (ADR-0053).
+INTERLACE_ROOT_PUBKEY            = ""
 # The actor's public key, which the identity routes publish: the binding
 # [gateway.actor].pubkeyBinding names (ADR-0090 §8). In dev it is the master
 # key INTERLACE_ROOT_PUBKEY holds.

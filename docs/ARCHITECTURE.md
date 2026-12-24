@@ -728,7 +728,7 @@ what each is for, not every entry.
 | Durable Objects | `BEAD_STORE`, `TRUST_STORE`, `BLOB_STORE`, `VAULT_STORE` | beads, lease counters and attestations, content-addressed blobs, per-bundle credentials |
 | Service bindings | `NOTME`, `NOTME_JWT`, `NOTME_RECEIPTS`, `LSP_MCP`, `MACHE_MCP`, `KEK_HELPER` | identity, token verification, receipt signing, tool upstreams, key-encryption-key resolution. A service binding is an unforgeable in-process reference, not a URL |
 | Upstream URLs | `ROSARY_MCP_URL`, `COMPANION_URL`, `SIGNET_URL`, which the code reads by name, and each backend's `urlBinding` (`LLO_MCP_URL`, `MACHE_MCP_URL`, `CANONICAL_HOURS_MCP_URL`), which only `wrangler.toml` declares | where a peer is reached on Cloudflare, which has no service binding to it. Under workerd its binding reaches it, and the config holds no URL (ADR-0075 §14) |
-| Trust anchors | `INTERLACE_ROOT_PUBKEY`, `INTERLACE_MASTER_PUBKEY`, `INTERLACE_DISCLOSURE_HMAC_KEY` | the lease gate's authority, cert-chain root, disclosure cursor signing |
+| Trust anchors | `INTERLACE_ROOT_PUBKEY`, `INTERLACE_MASTER_PUBKEY`, `INTERLACE_DISCLOSURE_HMAC_KEY` | the authority's master key, whose CA bundle the lease gate takes; the actor's public key, which the identity routes publish; disclosure cursor signing |
 | Receipts | `RECEIPT_SIGNING_KEY`, `RECEIPT_EPOCH`, `RECEIPT_ACTOR_FP`, `INTERLACE_ACTOR_FP` | signed response receipts |
 | Vault | `VAULT_KEK_SOURCE`, `VAULT_KEK_TENANT_SCOPED`, `KEK_HELPER_TOKEN` | where the key-encryption key comes from (a URL spec, ADR-0014), and, under workerd, the caller token the vault sends the key helper (ADR-0019, amended 2026-12-23) |
 | Operator knobs | `CLOISTER_MODE`, `BEAD_STORAGE_BACKEND`, `ALLOWED_ORIGINS` | dev mode, bead storage path (ADR-0033), CORS allow-list |
@@ -858,7 +858,10 @@ the JSON-RPC dispatch. The pipeline:
 2. **Cert chain verify** — `verifyCertChain` (TS wrapper around
    wasm32-built `leyline-sign`) checks the cert is signed by the active
    master in the CA bundle, falling back to the previous master during
-   a rotation window. Source: LLO `rs/ll-open/sign/src/cert_chain.rs` →
+   a rotation window. The active master is the key the gateway pins,
+   `INTERLACE_ROOT_PUBKEY`, which signed the bundle: the gateway takes no
+   bundle that names another (`bundleRootProblem`; ADR-0007, amended
+   2026-12-24). Source: LLO `rs/ll-open/sign/src/cert_chain.rs` →
    `src/wire/signet-verify.ts`.
 3. **Claims required** — the cert must carry `epoch` + `peer_fp` + `scope`
    (Interlace OID extensions at `1.3.6.1.4.1.99999.1.{4,5,6}`). Certs
@@ -867,7 +870,7 @@ the JSON-RPC dispatch. The pipeline:
    SCOPES.md), and one it does not read is refused -32001, naming the rule
    it breaks.
 4. **Epoch currency** — `isCertEpochCurrent` accepts the current bundle
-   epoch and (during a rotation window) `bundle.epoch - 1`.
+   epoch and, while the bundle names a previous master, `bundle.epoch - 1`.
 5. **Validity window** — server clock ∈ `[not_before, not_after]`.
 6. **Request signature** — `crypto.subtle.verify("Ed25519", …)` over
    `canonicalRequestBytes(method, url, ts, nonce, body)`, with `ts` the

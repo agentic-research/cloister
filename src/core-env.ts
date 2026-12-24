@@ -211,11 +211,13 @@ export interface CoreEnv {
 
   // ── Authority: the trust root and the lease gate (ADR-0053) ────────────
 
-  /// Cluster root Ed25519 public key (base64-standard, 32 bytes). Pinned
-  /// trust root for CA bundle signature verification (cloister-c614ae).
-  /// Bundles fetched from notme that don't verify against this key are
-  /// rejected. Empty disables verification (dev only — production MUST
-  /// have it set).
+  /// The authority's master Ed25519 public key: 32 bytes, in base64 or
+  /// base64url (`rootPublicKeyBytes`). The lease gate takes a CA bundle whose
+  /// active key is this one and which this key signed (`bundleRootProblem`;
+  /// ADR-0007, amended 2026-12-24), so once the authority rotates its master
+  /// key, this must be the new one. Unset, null or empty pins no key: every
+  /// lease is refused, except in dev mode, where `DEV_CA_MASTER` gives the
+  /// authority and the gate is off with neither (`resolveLeaseGate`, ADR-0053).
   INTERLACE_ROOT_PUBKEY?: string | null;
   /// Interlace ACTOR fingerprint — "sha256:<64 lowercase hex>" over the master
   /// public key. Read ONLY by src/routes/actor-fingerprint.ts

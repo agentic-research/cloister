@@ -1,12 +1,14 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { env } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   NOTME_BUNDLE_PATH,
   notmeBundleFetcher,
 } from "../../src/storage/notme-bundle-fetcher.ts";
-import type { CABundle } from "../../src/storage/ca-bundle-cache.ts";
+import { CaUnavailableError, _resetCache, getCABundle, type CABundle } from "../../src/storage/ca-bundle-cache.ts";
+import { caBundleLedger } from "../../src/trust-store.ts";
 import type { Env } from "../../src/types.ts";
+import { makeRootKey, signedBundle, type RootKey } from "../helpers/ca-bundle.ts";
 
 // ── Fake NOTME service binding ──────────────────────────────────────────
 //
@@ -119,7 +121,7 @@ describe("notmeBundleFetcher — failures return null (no exceptions leak)", () 
 describe("notmeBundleFetcher — trust-isolation contract", () => {
   it("returns the bundle UNVERIFIED — signature checking is the cache layer's job", async () => {
     // The fetcher must not try to verify the signature; that's
-    // getCABundle's job (via verifyBundleSignature). Here we hand a
+    // getCABundle's job (via bundleRootProblem). Here we hand a
     // bundle with an obviously-bogus signature and confirm the fetcher
     // returns it as-is. Any unverified data leaks would surface as a
     // mismatch with this test.
@@ -132,81 +134,25 @@ describe("notmeBundleFetcher — trust-isolation contract", () => {
 
 // ── End-to-end: fetcher → getCABundle → verify ───────────────────────────
 
-import { _resetCache, getCABundle, type BundleFetcher } from "../../src/storage/ca-bundle-cache.ts";
-import { caBundleLedger } from "../../src/trust-store.ts";
-import { bundleCanonical } from "../../src/storage/bundle-canonical.ts";
-
-async function makeRootKeyPair(): Promise<{ privateKey: CryptoKey; publicKeyB64: string }> {
-  const kp = (await crypto.subtle.generateKey(
-    { name: "Ed25519" },
-    true,
-    ["sign", "verify"],
-  )) as CryptoKeyPair;
-  const raw = (await crypto.subtle.exportKey("raw", kp.publicKey)) as ArrayBuffer;
-  let bin = "";
-  const bytes = new Uint8Array(raw);
-  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]!);
-  return { privateKey: kp.privateKey, publicKeyB64: btoa(bin) };
-}
-
-async function signedBundle(
-  base: Omit<CABundle, "signature">,
-  key: CryptoKey,
-): Promise<CABundle> {
-  const sig = new Uint8Array(
-    (await crypto.subtle.sign(
-      "Ed25519",
-      key,
-      bundleCanonical({ ...base, signature: "" }) as BufferSource,
-    )) as ArrayBuffer,
-  );
-  let bin = "";
-  for (let i = 0; i < sig.length; i++) bin += String.fromCharCode(sig[i]!);
-  return { ...base, signature: btoa(bin) };
-}
-
 describe("notmeBundleFetcher — end-to-end with getCABundle", () => {
-  it("fetches via NOTME, verifies signature, returns the bundle", async () => {
-    _resetCache();
-    const root = await makeRootKeyPair();
-    const base: Omit<CABundle, "signature"> = {
-      epoch: 7, seqno: 1,
-      keys: { active: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=" },
-      keyId: "active",
-      issuedAt: 1_700_000_050,
-    };
-    const signed = await signedBundle(base, root.privateKey);
+  beforeEach(() => { _resetCache(); });
+  afterEach(() => { _resetCache(); });
 
-    // Wire: fake NOTME → notmeBundleFetcher → getCABundle → verify
-    const e = envWithNotme(async () => Response.json(signed));
-    const fetcher: BundleFetcher = notmeBundleFetcher(e);
-    // The cache runs at the time the bundle was issued: it serves no bundle
-    // issued more than BUNDLE_MAX_AGE_MS before its clock.
-    const result = await getCABundle(fetcher, base.issuedAt * 1000, {
-      rootPubkey: root.publicKeyB64,
-      ledger: caBundleLedger(e),
-    });
-    expect(result.epoch).toBe(7);
+  /** The bundle a gateway that pins `root` reads when notme answers with `served`, at the time it was issued. */
+  function read(served: CABundle, root: RootKey): Promise<CABundle> {
+    const e = envWithNotme(async () => Response.json(served));
+    return getCABundle(notmeBundleFetcher(e), served.issuedAt * 1000, { root: root.publicKey, ledger: caBundleLedger(e) });
+  }
+
+  it("fetches via NOTME, holds the bundle to the pinned root, and returns it", async () => {
+    const root = await makeRootKey();
+    const signed = await signedBundle(root);
+    expect(await read(signed, root)).toEqual(signed);
   });
 
-  it("rejects bundle with tampered signature (verification gates the cache)", async () => {
-    _resetCache();
-    const root = await makeRootKeyPair();
-    const otherRoot = await makeRootKeyPair();
-    const base: Omit<CABundle, "signature"> = {
-      epoch: 7, seqno: 1,
-      keys: { active: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=" },
-      keyId: "active",
-      issuedAt: 1_700_000_050,
-    };
-    // Sign with a DIFFERENT root — should reject under root.publicKeyB64.
-    const signed = await signedBundle(base, otherRoot.privateKey);
-
-    const e = envWithNotme(async () => Response.json(signed));
-    const fetcher: BundleFetcher = notmeBundleFetcher(e);
-    const { CaUnavailableError } = await import("../../src/storage/ca-bundle-cache.ts");
-    await expect(
-      getCABundle(fetcher, base.issuedAt * 1000, { rootPubkey: root.publicKeyB64, ledger: caBundleLedger(e) }),
-    ).rejects.toThrow(CaUnavailableError);
+  it("refuses a bundle another key signed: the check gates the cache", async () => {
+    const root = await makeRootKey();
+    const forged = await signedBundle(await makeRootKey(), { keys: { active: root.publicKeyB64 } });
+    await expect(read(forged, root)).rejects.toThrow(CaUnavailableError);
   });
 });

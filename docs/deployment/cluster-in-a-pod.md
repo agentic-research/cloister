@@ -331,8 +331,10 @@ When a fresh container comes up:
 
 1. **cloister-router** starts first. Its Durable Object volume (see
    [Persistence](#persistence)) is empty if this is the first boot.
-2. **notme-identity** mints a fresh `SigningAuthority` master if its
-   DO storage is empty; otherwise reuses the persisted master.
+2. **notme-identity** makes its master key on the first request that needs
+   it. The workerd config its image runs keeps the key in memory alone
+   (`NOTME_KEY_STORAGE = "ephemeral"`), so it makes a new one each time its
+   Durable Object starts.
 3. **cloister-router** fetches the CA bundle from notme-identity through
    `env.NOTME`, the binding of its connection `notme`, and caches it for
    4 min.
@@ -342,11 +344,14 @@ When a fresh container comes up:
 5. cloister-router opens HTTP on its `httpPort` (default 8787) for
    external clients.
 
-A new cluster mints a fresh master by default. To **import** a master
-from a sealed secret (rather than mint), set the
-`INTERLACE_ROOT_PUBKEY` + `INTERLACE_MASTER_PRIV_SEED` env vars on
-the notme-identity bundle before `cluster:up`. (Not yet documented
-end-to-end; track as a follow-up bead.)
+notme makes its own master key, and nothing imports one. The gateway is
+given the public half, `INTERLACE_ROOT_PUBKEY`, and takes the CA bundle of
+that key alone ([ADR-0007](../adr/0007-interlace-substrate.md), amended
+2026-12-24), so when notme makes a new key, every lease is refused until the
+gateway is given the new one
+([CA bundle unavailable](#ca-bundle-unavailable-503-from-mcp)). A cluster
+whose notme keeps one key waits on notme: its config writes how the key is
+stored, and reads no variable for it (`cloister-ca2582`).
 
 ## Persistence
 
@@ -498,15 +503,22 @@ to, and no others. `cloister cluster graph` lists who holds which.
 ### CA bundle unavailable (503 from /mcp)
 
 The lease gate answers `-32005` when it has no CA bundle to check a lease
-against: cloister-router has no `INTERLACE_ROOT_PUBKEY` to verify notme's
-bundle with, or notme does not answer for it. The gate is off only in dev
-mode with no authority ([ADR-0053](../adr/0053-lease-gate-authority-resolution.md)),
-which no configuration this repository ships turns on (`lint:no-dev-mode`),
-so without the key every call is refused. Declare `INTERLACE_ROOT_PUBKEY` as an env row of
-cloister-router in `cluster.toml`, which the placement sets
+against: cloister-router has no `INTERLACE_ROOT_PUBKEY`, or one that is not
+the key notme signs with now, or notme does not answer. The gateway logs each
+refusal with its cause (`"target":"lease_gate"`), and names both keys when
+they differ.
+
+Declare notme's current public key
+([how to read it](../../GETTING-STARTED.md#10-hardening-for-prod)) as
+`INTERLACE_ROOT_PUBKEY`, an env row of cloister-router in `cluster.toml`,
+which the placement sets
 ([ADR-0090 §5](../adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)),
-and keep notme running. See [ADR-0007](../adr/0007-interlace-substrate.md) +
-the [threat model](../security/threat-model.md) for the full pipeline.
+and keep notme running. The gate is off only in dev mode with no authority
+([ADR-0053](../adr/0053-lease-gate-authority-resolution.md)), which no
+configuration this repository ships turns on (`lint:no-dev-mode`), so without
+the key every call is refused. See
+[ADR-0007](../adr/0007-interlace-substrate.md) + the
+[threat model](../security/threat-model.md) for the full pipeline.
 
 ### "is declared more than once: a variable has one value"
 

@@ -52,9 +52,11 @@ that supersede earlier in-flight assumptions:
   runs the full pipeline (header parse → wasm32 cert verify → claims
   required → epoch + window → Web Crypto Ed25519 sig → scope →
   TrustStore RPC). Wired into `McpEdgeRoute.handlePost` per
-  `cloister-b89fdb` (closed). Active when `INTERLACE_ROOT_PUBKEY` is
-  set; skipped in dev/test when unset (deployment-binding granularity,
-  NOT per-request bypass).
+  `cloister-b89fdb` (closed). Always enforced, but in dev mode with no
+  authority (`CLOISTER_MODE=dev`, and neither `DEV_CA_MASTER` nor
+  `INTERLACE_ROOT_PUBKEY`), and with no authority in any other mode every
+  call is refused (ADR-0053). The deployment's bindings decide it, NOT the
+  request.
 - **CredentialVault is wired** as a hypervisor-tier singleton DO
   (`env.VAULT_STORE`) per ADR-0013 (slice-grant enforcement via V8
   isolate + service-binding-as-syscall). Envelope encryption + per-

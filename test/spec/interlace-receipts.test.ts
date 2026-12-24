@@ -5,10 +5,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { McpEdgeRoute } from "../../src/routes/mcp.ts";
 import type { Env, McpTool } from "../../src/types.ts";
 import { valueResult, type ToolBackend } from "../../src/backends.ts";
-import { MASTER_PUBKEY_B64_STD } from "../wire/fixtures/cert-chain.ts";
-import { CERT_ADMIN_B64, signedMcpRequest, signedRequest, GOLDEN_POLICY } from "../helpers/signed-request.ts";
+import { testAuthority } from "../helpers/lease-cert.ts";
+import { signedMcpRequest, signedRequest, GOLDEN_POLICY } from "../helpers/signed-request.ts";
 import { _resetCache } from "../../src/storage/ca-bundle-cache.ts";
-import { bundleCanonical } from "../../src/storage/bundle-canonical.ts";
 import {
   INTERLACE_RECEIPT_HEADER,
   buildHeadersCommittedBytes,
@@ -51,37 +50,44 @@ beforeEach(async () => {
   });
 });
 
-async function makeRootKey(): Promise<{ privateKey: CryptoKey; publicKeyB64: string }> {
-  const kp = (await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"])) as CryptoKeyPair;
-  const raw = (await crypto.subtle.exportKey("raw", kp.publicKey)) as ArrayBuffer;
-  const bytes = new Uint8Array(raw);
-  let bin = "";
-  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]!);
-  return { privateKey: kp.privateKey, publicKeyB64: btoa(bin) };
-}
-
-async function makeBundleResponder(root: CryptoKey) {
-  const base = {
-    epoch: 7, seqno: 1,
-    keys: { active: MASTER_PUBKEY_B64_STD },
-    keyId: "active",
-    // Issued at the clock, as notme issues one when it is asked: the gateway
-    // serves no bundle issued more than BUNDLE_MAX_AGE_MS before its clock.
-    issuedAt: Math.floor(Date.now() / 1000),
+/**
+ * An authority made for a test, as a gateway that pins it reads it
+ * (interlace-spec 0.1.0 §1.3): `bindings` holds its master key and a notme
+ * that answers with the CA bundle the key signed. `certB64` is a certificate
+ * it issued, whose scope admits every request here.
+ */
+async function pinnedAuthority(): Promise<{
+  bindings: Pick<Env, "INTERLACE_ROOT_PUBKEY" | "NOTME">;
+  certB64:  string;
+}> {
+  const authority = await testAuthority();
+  const bundle = await authority.caBundle();
+  const notme = {
+    fetch: async (req: Request) =>
+      new URL(req.url).pathname === "/internal/ca-bundle"
+        ? Response.json(bundle)
+        : new Response("not found", { status: 404 }),
   };
-  const sig = new Uint8Array(
-    (await crypto.subtle.sign("Ed25519", root, bundleCanonical({ ...base, signature: "" }) as BufferSource)) as ArrayBuffer,
-  );
-  let bin = "";
-  for (let i = 0; i < sig.length; i++) bin += String.fromCharCode(sig[i]!);
-  return { ...base, signature: btoa(bin) };
+  return {
+    bindings: { INTERLACE_ROOT_PUBKEY: authority.masterPubkeyB64Std, NOTME: notme as unknown as Env["NOTME"] },
+    certB64:  await authority.mint({ scope: "*" }),
+  };
 }
 
-function envWith(over: Partial<Env>, notmeResponder?: (req: Request) => Promise<Response>): Env {
-  return Object.assign({}, env, {
-    NOTME: notmeResponder ? { fetch: notmeResponder } as unknown as Env["NOTME"] : env.NOTME,
-    ...over,
-  }) as Env;
+function envWith(over: Partial<Env>): Env {
+  return Object.assign({}, env, over) as Env;
+}
+
+/** A `bead_create` call the holder of `certB64` signed at `tsMs`, now when left out. */
+async function beadCreateCall(certB64: string, tsMs = Date.now()): Promise<Request> {
+  const { request } = await signedMcpRequest({
+    method: "tools/call",
+    params: { name: "bead_create", arguments: { repo: "/repos/foo", title: "receipted" } },
+    url: "https://example.com/mcp",
+    tsMs,
+    certB64,
+  });
+  return request;
 }
 
 const NOOP_BACKEND: ToolBackend = {
@@ -92,29 +98,11 @@ const NOOP_BACKEND: ToolBackend = {
 
 describe("integration: receipt emission on POST /mcp", () => {
   it("emits valid Interlace-Receipt on a 200 authenticated response", async () => {
-    const { privateKey: rootKey, publicKeyB64 } = await makeRootKey();
-    const bundle = await makeBundleResponder(rootKey);
-    const responder = async (req: Request) => {
-      if (new URL(req.url).pathname === "/internal/ca-bundle") {
-        return new Response(JSON.stringify(bundle), { status: 200 });
-      }
-      return new Response("not found", { status: 404 });
-    };
-    const testEnv = envWith({
-      INTERLACE_ROOT_PUBKEY: publicKeyB64,
-      RECEIPT_SIGNING_KEY:   KEYPAIR_B64STD,
-      RECEIPT_EPOCH:         "1",
-    }, responder);
+    const { bindings, certB64 } = await pinnedAuthority();
+    const testEnv = envWith({ ...bindings, RECEIPT_SIGNING_KEY: KEYPAIR_B64STD, RECEIPT_EPOCH: "1" });
 
     const route = new McpEdgeRoute([NOOP_BACKEND], GOLDEN_POLICY);
-    const { request, body, nowMs } = await signedMcpRequest({
-      method: "tools/call",
-      params: { name: "bead_create", arguments: { repo: "/repos/foo", title: "receipted" } },
-      url: "https://example.com/mcp",
-      tsMs: Date.now(),
-    });
-    void nowMs;
-    void body;
+    const request = await beadCreateCall(certB64);
     const resp = await route.handle(request, testEnv, createExecutionContext());
     expect(resp.status).toBe(200);
 
@@ -142,25 +130,14 @@ describe("integration: receipt emission on POST /mcp", () => {
   // §2.1, §2.6). A notification's scope names no method the gateway serves,
   // so the request is signed with a certificate whose scope is "*".
   it("signs a receipt over the 202 and the empty body of a notification the gate admits", async () => {
-    const { privateKey: rootKey, publicKeyB64 } = await makeRootKey();
-    const bundle = await makeBundleResponder(rootKey);
-    const responder = async (req: Request) => {
-      if (new URL(req.url).pathname === "/internal/ca-bundle") {
-        return new Response(JSON.stringify(bundle), { status: 200 });
-      }
-      return new Response("not found", { status: 404 });
-    };
-    const testEnv = envWith({
-      INTERLACE_ROOT_PUBKEY: publicKeyB64,
-      RECEIPT_SIGNING_KEY:   KEYPAIR_B64STD,
-      RECEIPT_EPOCH:         "1",
-    }, responder);
+    const { bindings, certB64 } = await pinnedAuthority();
+    const testEnv = envWith({ ...bindings, RECEIPT_SIGNING_KEY: KEYPAIR_B64STD, RECEIPT_EPOCH: "1" });
     const route = new McpEdgeRoute([NOOP_BACKEND], GOLDEN_POLICY);
     const { request } = await signedRequest({
       body:    new TextEncoder().encode(JSON.stringify({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 3 } })),
       url:     "https://example.com/mcp",
       tsMs:    Date.now(),
-      certB64: CERT_ADMIN_B64,
+      certB64,
     });
     const resp = await route.handle(request, testEnv, createExecutionContext());
     expect(resp.status).toBe(202);
@@ -177,26 +154,11 @@ describe("integration: receipt emission on POST /mcp", () => {
   });
 
   it("does NOT emit a receipt when RECEIPT_SIGNING_KEY is unset (Phase 1 mode)", async () => {
-    const { privateKey: rootKey, publicKeyB64 } = await makeRootKey();
-    const bundle = await makeBundleResponder(rootKey);
-    const responder = async (req: Request) => {
-      if (new URL(req.url).pathname === "/internal/ca-bundle") {
-        return new Response(JSON.stringify(bundle), { status: 200 });
-      }
-      return new Response("not found", { status: 404 });
-    };
-    const testEnv = envWith({
-      INTERLACE_ROOT_PUBKEY: publicKeyB64,
-      // RECEIPT_SIGNING_KEY intentionally unset.
-    }, responder);
+    const { bindings, certB64 } = await pinnedAuthority();
+    const testEnv = envWith(bindings); // RECEIPT_SIGNING_KEY is unset.
 
     const route = new McpEdgeRoute([NOOP_BACKEND], GOLDEN_POLICY);
-    const { request } = await signedMcpRequest({
-      method: "tools/call",
-      params: { name: "bead_create", arguments: { repo: "/repos/foo", title: "receipted" } },
-      url: "https://example.com/mcp",
-      tsMs: Date.now(),
-    });
+    const request = await beadCreateCall(certB64);
     const resp = await route.handle(request, testEnv, createExecutionContext());
     expect(resp.status).toBe(200);
     expect(resp.headers.get(INTERLACE_RECEIPT_HEADER)).toBeNull();
@@ -206,23 +168,11 @@ describe("integration: receipt emission on POST /mcp", () => {
   // lacks (ADR-0090 §5). Each binding reads it as unset, and so it reads the
   // empty text, which wrangler.toml's [vars] declares.
   it("does NOT emit a receipt when RECEIPT_SIGNING_KEY is null or empty, as when it is unset, and logs no failure (ADR-0090 §5)", async () => {
-    const { privateKey: rootKey, publicKeyB64 } = await makeRootKey();
-    const bundle = await makeBundleResponder(rootKey);
-    const responder = async (req: Request) => {
-      if (new URL(req.url).pathname === "/internal/ca-bundle") {
-        return new Response(JSON.stringify(bundle), { status: 200 });
-      }
-      return new Response("not found", { status: 404 });
-    };
+    const { bindings, certB64 } = await pinnedAuthority();
     for (const value of [null, ""]) {
-      const testEnv = envWith({ INTERLACE_ROOT_PUBKEY: publicKeyB64, RECEIPT_SIGNING_KEY: value }, responder);
+      const testEnv = envWith({ ...bindings, RECEIPT_SIGNING_KEY: value });
       const route = new McpEdgeRoute([NOOP_BACKEND], GOLDEN_POLICY);
-      const { request } = await signedMcpRequest({
-        method: "tools/call",
-        params: { name: "bead_create", arguments: { repo: "/repos/foo", title: "receipted" } },
-        url: "https://example.com/mcp",
-        tsMs: Date.now(),
-      });
+      const request = await beadCreateCall(certB64);
       // Restoring a spy clears its calls, so they are read before it is restored.
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
       let resp: Response;
@@ -243,14 +193,7 @@ describe("integration: receipt emission on POST /mcp", () => {
   });
 
   it("commits the epoch RECEIPT_EPOCH writes, and epoch 1 when it is unset, empty or null (ADR-0090 §5)", async () => {
-    const { privateKey: rootKey, publicKeyB64 } = await makeRootKey();
-    const bundle = await makeBundleResponder(rootKey);
-    const responder = async (req: Request) => {
-      if (new URL(req.url).pathname === "/internal/ca-bundle") {
-        return new Response(JSON.stringify(bundle), { status: 200 });
-      }
-      return new Response("not found", { status: 404 });
-    };
+    const { bindings, certB64 } = await pinnedAuthority();
     const cases: Array<[string | null | undefined, number]> = [
       ["0", 0],
       ["7", 7],
@@ -264,18 +207,11 @@ describe("integration: receipt emission on POST /mcp", () => {
       // its key at the epoch before it signs, and refuses an epoch older than
       // one it has recorded (ADR-0007, amended 2026-12-24).
       const testEnv = withTrustStoreOfItsOwn(envWith({
-        INTERLACE_ROOT_PUBKEY: publicKeyB64,
-        RECEIPT_SIGNING_KEY:   KEYPAIR_B64STD,
-        RECEIPT_EPOCH:         value,
-      }, responder));
+        ...bindings, RECEIPT_SIGNING_KEY: KEYPAIR_B64STD, RECEIPT_EPOCH: value,
+      }));
       if (value === undefined) delete testEnv.RECEIPT_EPOCH;
       const route = new McpEdgeRoute([NOOP_BACKEND], GOLDEN_POLICY);
-      const { request } = await signedMcpRequest({
-        method: "tools/call",
-        params: { name: "bead_create", arguments: { repo: "/repos/foo", title: "receipted" } },
-        url: "https://example.com/mcp",
-        tsMs: Date.now(),
-      });
+      const request = await beadCreateCall(certB64);
       const resp = await route.handle(request, testEnv, createExecutionContext());
       expect(resp.status, String(value)).toBe(200);
       const decoded = decodeReceiptHeader(resp.headers.get(INTERLACE_RECEIPT_HEADER)!);
@@ -286,14 +222,7 @@ describe("integration: receipt emission on POST /mcp", () => {
   });
 
   it("carries the fingerprint RECEIPT_ACTOR_FP pins, and the signer's derived one when it is unset, empty or null (ADR-0090 §5)", async () => {
-    const { privateKey: rootKey, publicKeyB64 } = await makeRootKey();
-    const bundle = await makeBundleResponder(rootKey);
-    const responder = async (req: Request) => {
-      if (new URL(req.url).pathname === "/internal/ca-bundle") {
-        return new Response(JSON.stringify(bundle), { status: 200 });
-      }
-      return new Response("not found", { status: 404 });
-    };
+    const { bindings, certB64 } = await pinnedAuthority();
     const derived = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", PUB as BufferSource)));
     const cases: Array<[string | null | undefined, number[]]> = [
       ["ab".repeat(32), Array(32).fill(0xab)],
@@ -303,19 +232,10 @@ describe("integration: receipt emission on POST /mcp", () => {
       [null, derived],
     ];
     for (const [value, expected] of cases) {
-      const testEnv = envWith({
-        INTERLACE_ROOT_PUBKEY: publicKeyB64,
-        RECEIPT_SIGNING_KEY:   KEYPAIR_B64STD,
-        RECEIPT_ACTOR_FP:      value,
-      }, responder);
+      const testEnv = envWith({ ...bindings, RECEIPT_SIGNING_KEY: KEYPAIR_B64STD, RECEIPT_ACTOR_FP: value });
       if (value === undefined) delete testEnv.RECEIPT_ACTOR_FP;
       const route = new McpEdgeRoute([NOOP_BACKEND], GOLDEN_POLICY);
-      const { request } = await signedMcpRequest({
-        method: "tools/call",
-        params: { name: "bead_create", arguments: { repo: "/repos/foo", title: "receipted" } },
-        url: "https://example.com/mcp",
-        tsMs: Date.now(),
-      });
+      const request = await beadCreateCall(certB64);
       const resp = await route.handle(request, testEnv, createExecutionContext());
       expect(resp.status, String(value)).toBe(200);
       const decoded = decodeReceiptHeader(resp.headers.get(INTERLACE_RECEIPT_HEADER)!);
@@ -326,14 +246,7 @@ describe("integration: receipt emission on POST /mcp", () => {
   });
 
   it("attaches no receipt when a receipt setting is set and malformed, and logs which setting, never its value", async () => {
-    const { privateKey: rootKey, publicKeyB64 } = await makeRootKey();
-    const bundle = await makeBundleResponder(rootKey);
-    const responder = async (req: Request) => {
-      if (new URL(req.url).pathname === "/internal/ca-bundle") {
-        return new Response(JSON.stringify(bundle), { status: 200 });
-      }
-      return new Response("not found", { status: 404 });
-    };
+    const { bindings, certB64 } = await pinnedAuthority();
     const base64Of = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
     const seedTwice = new Uint8Array(64);
     seedTwice.set(SEED, 0);
@@ -361,18 +274,9 @@ describe("integration: receipt emission on POST /mcp", () => {
       ["RECEIPT_EPOCH", String(Number.MAX_SAFE_INTEGER + 1), notEpoch],
     ];
     for (const [name, value, message] of cases) {
-      const testEnv = envWith({
-        INTERLACE_ROOT_PUBKEY: publicKeyB64,
-        RECEIPT_SIGNING_KEY:   KEYPAIR_B64STD,
-        [name]:                value,
-      }, responder);
+      const testEnv = envWith({ ...bindings, RECEIPT_SIGNING_KEY: KEYPAIR_B64STD, [name]: value });
       const route = new McpEdgeRoute([NOOP_BACKEND], GOLDEN_POLICY);
-      const { request } = await signedMcpRequest({
-        method: "tools/call",
-        params: { name: "bead_create", arguments: { repo: "/repos/foo", title: "receipted" } },
-        url: "https://example.com/mcp",
-        tsMs: Date.now(),
-      });
+      const request = await beadCreateCall(certB64);
       // Restoring a spy clears its calls, so they are read before it is restored.
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
       let resp: Response;
@@ -403,14 +307,7 @@ describe("integration: receipt emission on POST /mcp", () => {
   // without a receipt then, and logs why, as it does for any failure to attach
   // one, and the answer it writes is the whole answer.
   it("answers whole, with no receipt, when a receipt cannot be signed after its body is read, and logs why", async () => {
-    const { privateKey: rootKey, publicKeyB64 } = await makeRootKey();
-    const bundle = await makeBundleResponder(rootKey);
-    const responder = async (req: Request) => {
-      if (new URL(req.url).pathname === "/internal/ca-bundle") {
-        return new Response(JSON.stringify(bundle), { status: 200 });
-      }
-      return new Response("not found", { status: 404 });
-    };
+    const { bindings, certB64 } = await pinnedAuthority();
     const signs: Uint8Array[] = [];
     const refusing = {
       async receiptFacts() { return { actorFp: new Uint8Array(32).fill(7), epoch: 1 }; },
@@ -419,17 +316,14 @@ describe("integration: receipt emission on POST /mcp", () => {
         return { ok: false as const, code: "COMMITMENT_REFUSED", message: "refused by the test" };
       },
     };
-    const testEnv = envWith({
-      INTERLACE_ROOT_PUBKEY: publicKeyB64,
-      NOTME_RECEIPTS:        refusing as unknown as Env["NOTME_RECEIPTS"],
-    }, responder);
+    const testEnv = envWith({ ...bindings, NOTME_RECEIPTS: refusing as unknown as Env["NOTME_RECEIPTS"] });
     const route = new McpEdgeRoute([NOOP_BACKEND], GOLDEN_POLICY);
     const { request } = await signedMcpRequest({
       method:  "tools/list",
       params:  {},
       url:     "https://example.com/mcp",
       tsMs:    Date.now(),
-      certB64: CERT_ADMIN_B64,
+      certB64,
     });
     // Restoring a spy clears its calls, so they are read before it is restored.
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -455,50 +349,43 @@ describe("integration: receipt emission on POST /mcp", () => {
     expect(failures[0]!.err?.message).toContain("COMMITMENT_REFUSED");
   });
 
-  it("does NOT emit a receipt on a 401 lease-rejection response", async () => {
-    const { publicKeyB64 } = await makeRootKey();
-    // NOTME returns nothing useful — but the route should still 401
-    // because the cert won't be in the root key's chain.
-    const responder = async () => new Response("err", { status: 500 });
-    const testEnv = envWith({
-      INTERLACE_ROOT_PUBKEY: publicKeyB64,
-      RECEIPT_SIGNING_KEY:   KEYPAIR_B64STD,
-    }, responder);
-
-    const route = new McpEdgeRoute([NOOP_BACKEND], GOLDEN_POLICY);
-    const { request } = await signedMcpRequest({ method: "ping", url: "https://example.com/mcp", tsMs: Date.now() });
-    const resp = await route.handle(request, testEnv, createExecutionContext());
-    // Either a 401 or 503; both are <200 so no receipt.
-    expect(resp.status).toBeGreaterThanOrEqual(400);
-    expect(resp.headers.get(INTERLACE_RECEIPT_HEADER)).toBeNull();
+  // A receipt is over the answer to a request the gate admitted
+  // (RECEIPTS.md §2.6), and the gate admits neither of these.
+  it("does NOT emit a receipt when the gate refuses a certificate (401), or has no CA bundle to check one with (503)", async () => {
+    const { bindings, certB64 } = await pinnedAuthority();
+    const other = await pinnedAuthority();
+    const silent = { fetch: async () => new Response("err", { status: 500 }) } as unknown as Env["NOTME"];
+    const cases: Array<[string, Partial<Env>, string, number]> = [
+      ["another authority's certificate", bindings, other.certB64, 401],
+      ["no answer from notme", { ...bindings, NOTME: silent }, certB64, 503],
+    ];
+    for (const [name, over, cert, status] of cases) {
+      _resetCache();
+      const { request } = await signedMcpRequest({ method: "ping", url: "https://example.com/mcp", tsMs: Date.now(), certB64: cert });
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      let resp: Response;
+      try {
+        resp = await new McpEdgeRoute([NOOP_BACKEND], GOLDEN_POLICY).handle(
+          request, envWith({ ...over, RECEIPT_SIGNING_KEY: KEYPAIR_B64STD }), createExecutionContext(),
+        );
+      } finally {
+        warn.mockRestore();
+      }
+      expect(resp.status, name).toBe(status);
+      expect(resp.headers.get(INTERLACE_RECEIPT_HEADER), name).toBeNull();
+    }
   });
 
   it("full P-live verify against the emitted receipt", async () => {
-    const { privateKey: rootKey, publicKeyB64 } = await makeRootKey();
-    const bundle = await makeBundleResponder(rootKey);
-    const responder = async (req: Request) => {
-      if (new URL(req.url).pathname === "/internal/ca-bundle") {
-        return new Response(JSON.stringify(bundle), { status: 200 });
-      }
-      return new Response("not found", { status: 404 });
-    };
-    const testEnv = envWith({
-      INTERLACE_ROOT_PUBKEY: publicKeyB64,
-      RECEIPT_SIGNING_KEY:   KEYPAIR_B64STD,
-      RECEIPT_EPOCH:         "1",
-    }, responder);
+    const { bindings, certB64 } = await pinnedAuthority();
+    const testEnv = envWith({ ...bindings, RECEIPT_SIGNING_KEY: KEYPAIR_B64STD, RECEIPT_EPOCH: "1" });
 
     // P signs 5 s before the gateway's clock reads the request, inside the
     // lease's skew bound. The receipt's request_hash is over the bytes P
     // signed (RECEIPTS.md §5), so P verifies it from its own request,
     // whatever the gateway's clock read.
     const route = new McpEdgeRoute([NOOP_BACKEND], GOLDEN_POLICY);
-    const { request } = await signedMcpRequest({
-      method: "tools/call",
-      params: { name: "bead_create", arguments: { repo: "/repos/foo", title: "receipted" } },
-      url: "https://example.com/mcp",
-      tsMs: Date.now() - 5_000,
-    });
+    const request = await beadCreateCall(certB64, Date.now() - 5_000);
 
     // P's copy of what it sent: the body, and the lease headers as it wrote them.
     const reqBody = await request.clone().text();
@@ -585,16 +472,8 @@ describe("integration: receipt emission on POST /mcp", () => {
   });
 
   it("a slow answer carries the time it was signed, which P verifies (RECEIPTS.md §2.1, §2.2.1 step 12)", async () => {
-    const { privateKey: rootKey, publicKeyB64 } = await makeRootKey();
-    const bundle = await makeBundleResponder(rootKey);
-    const testEnv = envWith({
-      INTERLACE_ROOT_PUBKEY: publicKeyB64,
-      RECEIPT_SIGNING_KEY:   KEYPAIR_B64STD,
-      RECEIPT_EPOCH:         "1",
-    }, async (req: Request) =>
-      new URL(req.url).pathname === "/internal/ca-bundle"
-        ? new Response(JSON.stringify(bundle), { status: 200 })
-        : new Response("not found", { status: 404 }));
+    const { bindings, certB64 } = await pinnedAuthority();
+    const testEnv = envWith({ ...bindings, RECEIPT_SIGNING_KEY: KEYPAIR_B64STD, RECEIPT_EPOCH: "1" });
 
     // The gate admits the request at once, and the backend answers ten
     // minutes later: past any bound on the time between them.
@@ -617,6 +496,7 @@ describe("integration: receipt emission on POST /mcp", () => {
         params: { name: "slow_tool", arguments: {} },
         url: "https://example.com/mcp",
         tsMs: admittedAt,
+        certB64,
       }));
       const reqBody = await request.clone().text();
       const requestCanon = new TextEncoder().encode(
@@ -655,11 +535,10 @@ describe("integration: receipt emission on POST /mcp", () => {
 
 /** A backend that declares an ingress origin, as an mcpProxy does. */
 const ORIGIN_BACKEND: ToolBackend = {
-  // `bead_create` because the only cert fixture scopes to it. The orchestrator
-  // still intercepts the CALL — which is the point: `originsForRequest`
-  // resolves the backend independently of who serves the invocation, so a
-  // proxy-backed tool's ingress is committed even on a path that never reaches
-  // `invoke()`.
+  // `bead_create`, whose call the orchestrator intercepts — which is the point:
+  // `originsForRequest` resolves the backend independently of who serves the
+  // invocation, so a proxy-backed tool's ingress is committed even on a path
+  // that never reaches `invoke()`.
   handles: (n: string) => n === "bead_create",
   tools(): McpTool[] { return []; },
   async invoke() { return valueResult({ ok: true }); },
@@ -667,25 +546,10 @@ const ORIGIN_BACKEND: ToolBackend = {
 };
 
 async function receiptFor(backend: ToolBackend) {
-  const { privateKey: rootKey, publicKeyB64 } = await makeRootKey();
-  const bundle = await makeBundleResponder(rootKey);
-  const testEnv = envWith({
-    INTERLACE_ROOT_PUBKEY: publicKeyB64,
-    RECEIPT_SIGNING_KEY:   KEYPAIR_B64STD,
-    RECEIPT_EPOCH:         "1",
-  }, async (req: Request) =>
-    new URL(req.url).pathname === "/internal/ca-bundle"
-      ? new Response(JSON.stringify(bundle), { status: 200 })
-      : new Response("not found", { status: 404 }));
-
+  const { bindings, certB64 } = await pinnedAuthority();
+  const testEnv = envWith({ ...bindings, RECEIPT_SIGNING_KEY: KEYPAIR_B64STD, RECEIPT_EPOCH: "1" });
   const route = new McpEdgeRoute([backend], GOLDEN_POLICY);
-  const { request } = await signedMcpRequest({
-    method: "tools/call",
-    params: { name: "bead_create", arguments: { repo: "/repos/foo", title: "receipted" } },
-    url: "https://example.com/mcp",
-    tsMs: Date.now(),
-  });
-  const resp = await route.handle(request, testEnv, createExecutionContext());
+  const resp = await route.handle(await beadCreateCall(certB64), testEnv, createExecutionContext());
   const header = resp.headers.get(INTERLACE_RECEIPT_HEADER);
   const decoded = header ? decodeReceiptHeader(header) : null;
   return { resp, decoded };

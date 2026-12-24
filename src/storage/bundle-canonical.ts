@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Bundle canonical encoding + signature verification (cloister-c614ae).
+// A CA bundle's canonical encoding, its keys, and the check that it is the
+// pinned root's (cloister-c614ae).
 //
 // Lifted from notme/worker/src/revocation.ts (Apache-2.0 origin, re-licensed
 // AGPL-3.0-or-later — the same crate-level license bump as ll-open's leyline-
@@ -17,12 +18,13 @@
 // The threat-model finding §5 cloister-c614ae required this: cloister was
 // caching whatever JSON it fetched without checking the signature, so a
 // MITM that broke notme's TLS could swap in a malicious bundle. Now every
-// bundle is verified against `INTERLACE_ROOT_PUBKEY` before caching.
+// bundle is held to `INTERLACE_ROOT_PUBKEY` before caching (`bundleRootProblem`).
 
 import { Encoder } from "cbor-x";
 import type { CABundle } from "./ca-bundle-cache.ts";
-import { base64UrlDecode } from "../wire/base64.ts";
+import { base64Decode, base64Encode, base64UrlDecode } from "../wire/base64.ts";
 import { hexEncode } from "../wire/hex.ts";
+import { verifyEd25519 } from "../wire/receipts.ts";
 
 // CBOR encoder configured to match signet/Go's fxamacker/cbor canonical
 // output byte-for-byte. Three settings matter:
@@ -79,7 +81,7 @@ function sortStringKeysCanonical(
  */
 export function bundleCanonical(bundle: CABundle): Uint8Array {
   const keysEntries = sortStringKeysCanonical(
-    Object.entries(bundle.keys).map(([kid, b64]) => [kid, base64UrlDecode(b64)]),
+    Object.entries(bundle.keys).map(([kid, b64]) => [kid, base64Decode(b64)]),
   );
   const keysMap = new Map<string, Uint8Array>(keysEntries);
 
@@ -101,16 +103,42 @@ export function bundleCanonical(bundle: CABundle): Uint8Array {
 }
 
 /**
+ * The text of the key `kid` names in `bundle`, or undefined when it lists none
+ * by that id. A JSON object answers for names it does not hold
+ * ("constructor"), so its own keys alone are read.
+ */
+export function bundleKey(bundle: CABundle, kid: string): string | undefined {
+  return Object.hasOwn(bundle.keys, kid) ? bundle.keys[kid] : undefined;
+}
+
+/**
+ * The id of the key before the active one, or undefined when no rotation is in
+ * flight. An empty `prevKeyId` is an absent one (interlace-spec 0.1.0 §1.2):
+ * the signed form writes both as the empty text, so a signature does not tell
+ * them apart (ADR-0007, amended 2026-12-24).
+ */
+export function previousKeyId(bundle: CABundle): string | undefined {
+  return bundle.prevKeyId === "" ? undefined : bundle.prevKeyId;
+}
+
+/**
  * The bytes of the cluster root public key, read from the text
  * `INTERLACE_ROOT_PUBKEY` holds: a raw Ed25519 public key, 32 bytes (RFC 8032),
  * written in base64-standard or base64url, padded or not (`base64UrlDecode`).
- * Throws, saying why, when the text is not one.
+ * Throws a RangeError, saying why and never the text, when it writes none.
  *
- * Exported so `cloister dev bootstrap` reads the key as the verifier below does
- * when it writes the key's fingerprint.
+ * Exported so `cloister dev bootstrap` reads the key as the gateway does
+ * (`resolveCABundle`) when it writes the key's fingerprint.
  */
 export function rootPublicKeyBytes(text: string): Uint8Array {
-  const bytes = base64UrlDecode(text);
+  let bytes: Uint8Array;
+  try {
+    bytes = base64UrlDecode(text);
+  } catch (error) {
+    // `atob` refuses text that is no base64 with a DOMException.
+    if (error instanceof DOMException) throw new RangeError("the root public key is not base64 (RFC 4648 §4 or §5)");
+    throw error;
+  }
   if (bytes.length !== 32) {
     throw new RangeError(`the root public key is ${bytes.length} bytes, and an Ed25519 public key is 32`);
   }
@@ -118,19 +146,17 @@ export function rootPublicKeyBytes(text: string): Uint8Array {
 }
 
 /**
- * The name of the root `text` writes, as the gateway keeps what it has
- * accepted from that root under it (`BundleLedger`, `ca-bundle-cache.ts`):
+ * The name of the root key `root`, as the gateway keeps what it has accepted
+ * from that root under it (`BundleLedger`, `ca-bundle-cache.ts`):
  * `root-spki-sha256:` and the hex of the SHA-256 of the key's
  * SubjectPublicKeyInfo (RFC 8410 §4), as signet names a pinned root's
  * rollback state (`anchorStateID`, signet `cmd/signet/verify_revocation.go`).
- * So a root has one name however its text is written, and a new root starts
- * with nothing accepted. Throws, saying why, when the text is no root key
- * (`rootPublicKeyBytes`).
+ * A new root starts with nothing accepted.
  */
-export async function rootAnchor(text: string): Promise<string> {
+export async function rootAnchor(root: Uint8Array): Promise<string> {
   const key = await crypto.subtle.importKey(
     "raw",
-    rootPublicKeyBytes(text) as BufferSource,
+    root as BufferSource,
     { name: "Ed25519" },
     true,
     ["verify"],
@@ -141,37 +167,36 @@ export async function rootAnchor(text: string): Promise<string> {
 }
 
 /**
- * Verify a CABundle's Ed25519 signature against the cluster root pubkey.
+ * Why `bundle` is not the bundle of the master key `root`, or null when it is
+ * (interlace-spec 0.1.0 §1.3): its active key is `root`, compared as bytes, and
+ * its signature verifies under that key. So one key signs a bundle and verifies
+ * the certificates it admits. A bundle whose active key is another is refused
+ * whoever signed it, as it is after the authority rotates its master key, until
+ * the gateway pins the new one (ADR-0007, amended 2026-12-24).
  *
- * @param bundle           — the bundle to verify (signature field is the
- *                          base64-encoded sig over `bundleCanonical(bundle)`)
- * @param rootPublicKeyB64 — the root key's text, read by `rootPublicKeyBytes`
- *
- * Returns `true` iff the signature is valid. `false` on any failure
- * (parse error, length mismatch, sig mismatch). Failures are silent —
- * caller decides whether to log.
+ * The reason names each key by the first characters of its text, which is
+ * public: the two tell an operator which key the gateway was given and which
+ * the authority now signs with (cloister-3ad090).
  */
-export async function verifyBundleSignature(
-  bundle: CABundle,
-  rootPublicKeyB64: string,
-): Promise<boolean> {
+export async function bundleRootProblem(bundle: CABundle, root: Uint8Array): Promise<string | null> {
+  const written = bundleKey(bundle, bundle.keyId);
+  if (written === undefined) return "it lists no key by its keyId, so it names no active key";
+  let active: string, signature: Uint8Array, signed: Uint8Array;
   try {
-    const keyBytes = rootPublicKeyBytes(rootPublicKeyB64);
-    const key = await crypto.subtle.importKey(
-      "raw",
-      keyBytes as BufferSource,
-      { name: "Ed25519" },
-      false,
-      ["verify"],
-    );
-    return await crypto.subtle.verify(
-      "Ed25519",
-      key,
-      base64UrlDecode(bundle.signature) as BufferSource,
-      bundleCanonical(bundle) as BufferSource,
-    );
-  } catch {
-    // lint-allow-silent: verify predicate — false = signature does not verify (bad sig or malformed key)
-    return false;
+    active = base64Encode(base64Decode(written));
+    signature = base64Decode(bundle.signature);
+    signed = bundleCanonical(bundle);
+  } catch (error) {
+    // `atob` refuses text that is no base64 with a DOMException.
+    if (error instanceof DOMException) return "a key it lists, or its signature, is not base64 (RFC 4648 §4)";
+    throw error;
   }
+  const pinned = base64Encode(root);
+  if (active !== pinned) {
+    return `its active key, ${active.slice(0, 12)}…, is not the root key the gateway pins, ${pinned.slice(0, 12)}…: ` +
+      "INTERLACE_ROOT_PUBKEY must be the authority's current master key";
+  }
+  return (await verifyEd25519(root, signature, signed))
+    ? null
+    : "its signature does not verify under its active key, the root key the gateway pins";
 }

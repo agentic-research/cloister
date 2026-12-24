@@ -827,6 +827,21 @@ RECEIPT_SIGNING_KEY=<base64 of the signer's 64-byte Ed25519 keypair: its seed, t
 RECEIPT_EPOCH=1
 ```
 
+`INTERLACE_ROOT_PUBKEY` is the key the authority signs with now, and the
+gateway takes the CA bundle of no other
+([ADR-0007](docs/adr/0007-interlace-substrate.md), amended 2026-12-24). When
+the authority rotates its master key, give the gateway the new one here and as
+`INTERLACE_MASTER_PUBKEY`: until then it refuses each lease with `-32005`, and
+its log names both keys. signet prints the key of an authority that is running:
+
+```sh
+signet authority pubkey --url https://auth.notme.bot
+```
+
+For a local notme, delete the `INTERLACE_ROOT_PUBKEY` and `INTERLACE_ACTOR_FP`
+lines of `.env.local` and run `task dev:bootstrap` again, which adds the key
+notme signs with now and its fingerprint.
+
 The gateway records the public half of `RECEIPT_SIGNING_KEY` at
 `RECEIPT_EPOCH` before it signs, and serves it at
 `/interlace/ca-bundle/<epoch>`, where a peer or an auditor finds it. An epoch

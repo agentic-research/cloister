@@ -115,8 +115,8 @@ test("a key text the runtime cannot read is a problem, from the file or from an 
   // Node's Buffer skips a character outside the alphabet and decodes the rest;
   // the runtime refuses the text, so no fingerprint of it is the key's.
   const unread = [
-    [`${KEY_TEXT.slice(0, 10)}!${KEY_TEXT.slice(10)}`, /character/i],
-    [`${KEY_TEXT} trailing`, /character/i],
+    [`${KEY_TEXT.slice(0, 10)}!${KEY_TEXT.slice(10)}`, /is not base64 \(RFC 4648 §4 or §5\)/],
+    [`${KEY_TEXT} trailing`, /is not base64 \(RFC 4648 §4 or §5\)/],
     ...[1, 31, 33, 64].map((length) => [Buffer.alloc(length, 0xff).toString("base64"), new RegExp(`is ${length} bytes`)]),
   ];
   for (const [text, why] of unread) {

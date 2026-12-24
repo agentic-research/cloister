@@ -20,6 +20,12 @@ import { GOLDEN_POLICY } from "./helpers/signed-request.ts";
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
+/**
+ * A root the gate pins with no notme behind it: RFC 8032 §7.1 TEST 1's public
+ * key, in base64. The gate enforces, finds no CA bundle, and refuses every call.
+ */
+const PINNED_ROOT = "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=";
+
 const tool = (name: string): McpTool => ({
   name,
   description: `${name} (test)`,
@@ -549,7 +555,7 @@ describe("Mcp-Method / Mcp-Name header agreement", () => {
     // Enforcing env (authority present), no lease headers at all: if the gate
     // ran first this would be ERR_UNAUTHENTICATED (-32001). Getting -32020
     // proves the header check precedes any gate work.
-    const enforcing = { INTERLACE_ROOT_PUBKEY: "ed25519:AAAA" } as unknown as Env;
+    const enforcing = { INTERLACE_ROOT_PUBKEY: PINNED_ROOT } as unknown as Env;
     const route = new McpEdgeRoute([], GOLDEN_POLICY);
     const res = await postWithHeaders(route, rpc("tools/list"), { "Mcp-Method": "tools/call" }, enforcing);
     expect(res.status).toBe(400);
@@ -619,7 +625,7 @@ describe("protocol version acceptance (cloister-c8e3bd)", () => {
 
 describe("server/discover gate posture", () => {
   it("unauthenticated discover is denied with the same shape as any unauthenticated call", async () => {
-    const enforcing = { INTERLACE_ROOT_PUBKEY: "ed25519:AAAA" } as unknown as Env;
+    const enforcing = { INTERLACE_ROOT_PUBKEY: PINNED_ROOT } as unknown as Env;
     const route = new McpEdgeRoute([], GOLDEN_POLICY);
     const call = (method: string) =>
       route.handle(
@@ -889,7 +895,7 @@ describe("every sessionless answer is MCP's", () => {
   // its definition whether the gateway serves its method or not, and one its
   // definition holds reaches the gate, as one MCP does not define does.
   it("answers a method it does not serve as one it serves, before the gate", async () => {
-    const enforcing = { INTERLACE_ROOT_PUBKEY: "ed25519:AAAA" } as unknown as Env;
+    const enforcing = { INTERLACE_ROOT_PUBKEY: PINNED_ROOT } as unknown as Env;
     const post = async (method: string, params: Record<string, unknown>) => {
       const res = await new McpEdgeRoute([new FakeBackend("a_", [tool("a_x")])], GOLDEN_POLICY).handle(
         new Request("http://x/mcp", {
@@ -1118,7 +1124,7 @@ describe("a notification is accepted with 202 and no body", () => {
     ["sessionless", undefined],
     ["legacy", null],
   ])("refuses a notification the gate refuses as it refuses a request, on the %s revision", async (revision, id) => {
-    const enforcing = { INTERLACE_ROOT_PUBKEY: "ed25519:AAAA" } as unknown as Env;
+    const enforcing = { INTERLACE_ROOT_PUBKEY: PINNED_ROOT } as unknown as Env;
     const route = new McpEdgeRoute([], GOLDEN_POLICY);
     const list = { jsonrpc: "2.0", id: 9, method: "tools/list" };
     const note = await post({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 3 } }, headersOf(revision), route, enforcing);

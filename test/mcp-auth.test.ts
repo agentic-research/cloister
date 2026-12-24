@@ -99,7 +99,7 @@ describe("McpEdgeRoute.handlePost — lease gate (no authority outside dev mode)
 describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", () => {
   it("rejects POST /mcp with no auth headers → ERR_UNAUTHENTICATED (401)", async () => {
     const root = await makeRootKey();
-    const bundle = await signedBundle(root.privateKey);
+    const bundle = await signedBundle(root);
     const route = new McpEdgeRoute([], GOLDEN_POLICY);
 
     const req = new Request("http://x/mcp", {
@@ -119,7 +119,7 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
 
   it("rejects POST with malformed auth (bad cert) → ERR_UNAUTHENTICATED", async () => {
     const root = await makeRootKey();
-    const bundle = await signedBundle(root.privateKey);
+    const bundle = await signedBundle(root);
     const route = new McpEdgeRoute([], GOLDEN_POLICY);
     const req = new Request("http://x/mcp", {
       method: "POST",
@@ -172,9 +172,8 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
     // passed" signal is "HTTP 200 with a successful bead-create result body",
     // for a call whose arguments are bead_create's schema's.
     _resetCache();
-    const root = await makeRootKey();
     const authority = await testAuthority();
-    const bundle = await signedBundle(root.privateKey, authority.masterPubkeyB64Std);
+    const bundle = await authority.caBundle();
     const route = shippedMcpRoute();
 
     const nowMs = Date.now();
@@ -186,7 +185,7 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
     });
 
     const res = await route.handle(request, envWith(
-      { INTERLACE_ROOT_PUBKEY: root.publicKeyB64 },
+      { INTERLACE_ROOT_PUBKEY: authority.masterPubkeyB64Std },
       async () => Response.json(bundle),
     ), createExecutionContext());
 
@@ -211,9 +210,8 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
     // The orchestrator reads the arguments by the schema tools/list gives
     // before it writes anything (src/routes/bead-create-orchestrator.ts).
     _resetCache();
-    const root = await makeRootKey();
     const authority = await testAuthority();
-    const bundle = await signedBundle(root.privateKey, authority.masterPubkeyB64Std);
+    const bundle = await authority.caBundle();
     const nowMs = Date.now();
     const { request } = await signedMcpRequest({
       method: "tools/call",
@@ -222,7 +220,7 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
       certB64: await shippedCert(authority, nowMs),
     });
     const res = await shippedMcpRoute().handle(request, envWith(
-      { INTERLACE_ROOT_PUBKEY: root.publicKeyB64 },
+      { INTERLACE_ROOT_PUBKEY: authority.masterPubkeyB64Std },
       async () => Response.json(bundle),
     ), createExecutionContext());
     expect(res.status).toBe(200);
@@ -240,15 +238,16 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
     // lease gate is on, so bead_create reaches the orchestrator only through
     // a route that declares it (src/routes/mcp.ts).
     _resetCache();
-    const root = await makeRootKey();
-    const bundle = await signedBundle(root.privateKey);
+    const authority = await testAuthority();
+    const bundle = await authority.caBundle();
     const { request } = await signedMcpRequest({
       method: "tools/call",
       params: { name: "bead_create", arguments: { repo: "/repos/foo", title: "leased" } },
       tsMs: Date.now(),
+      certB64: await authority.mint({ scope: "*" }),
     });
     const res = await new McpEdgeRoute([], GOLDEN_POLICY).handle(request, envWith(
-      { INTERLACE_ROOT_PUBKEY: root.publicKeyB64 },
+      { INTERLACE_ROOT_PUBKEY: authority.masterPubkeyB64Std },
       async () => Response.json(bundle),
     ), createExecutionContext());
     expect(res.status).toBe(200);
@@ -269,7 +268,7 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
     ]);
 
     // Each request carries a certificate the shipped gateway accepts, from one
-    // authority, whose master the bundle `handled` serves names.
+    // authority, whose bundle `handled` serves.
     let authority: TestAuthority;
     beforeAll(async () => { authority = await testAuthority(); });
     async function leased(body: Uint8Array) {
@@ -279,10 +278,9 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
 
     async function handled(request: Request): Promise<Response> {
       _resetCache();
-      const root = await makeRootKey();
-      const bundle = await signedBundle(root.privateKey, authority.masterPubkeyB64Std);
+      const bundle = await authority.caBundle();
       return shippedMcpRoute().handle(request, envWith(
-        { INTERLACE_ROOT_PUBKEY: root.publicKeyB64 },
+        { INTERLACE_ROOT_PUBKEY: authority.masterPubkeyB64Std },
         async () => Response.json(bundle),
       ), createExecutionContext());
     }
@@ -370,7 +368,7 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
 
   it("CORS Access-Control-Allow-Origin is set on lease-error responses", async () => {
     const root = await makeRootKey();
-    const bundle = await signedBundle(root.privateKey);
+    const bundle = await signedBundle(root);
     const route = new McpEdgeRoute([], GOLDEN_POLICY);
 
     const req = new Request("http://x/mcp", {
@@ -390,7 +388,7 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
 
   it("CORS Access-Control-Allow-Origin is set on the answer to a body over the bound", async () => {
     const root = await makeRootKey();
-    const bundle = await signedBundle(root.privateKey);
+    const bundle = await signedBundle(root);
     const req = new Request("http://x/mcp", {
       method: "POST",
       headers: {

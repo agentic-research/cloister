@@ -14,6 +14,7 @@
 // ADR-0053), which every lease-gated route reaches through `gateAndVerify`.
 
 import { boundText, type CoreEnv } from "../core-env.ts";
+import { rootPublicKeyBytes } from "./bundle-canonical.ts";
 import { CaUnavailableError, getCABundle, type BundleLedger, type CABundle } from "./ca-bundle-cache.ts";
 import { notmeBundleFetcher } from "./notme-bundle-fetcher.ts";
 import { base64Decode, base64Encode } from "../wire/base64.ts";
@@ -123,19 +124,20 @@ function devCaEpoch(env: CoreEnv): number {
 /**
  * Resolve the CA bundle for lease verification. In dev (`CLOISTER_MODE=dev` +
  * `DEV_CA_MASTER`) returns the static dev bundle; otherwise fetches notme's
- * signed bundle, verifies it against `INTERLACE_ROOT_PUBKEY`, and takes none
- * older than one `ledger` holds from that root (`getCABundle`). Throws
- * `CaUnavailableError` (with a diagnostic reason) when unavailable.
+ * signed bundle, takes it when it is that of the root key
+ * `INTERLACE_ROOT_PUBKEY` pins, and takes none older than one `ledger` holds
+ * from that root (`getCABundle`). Throws `CaUnavailableError` (with a
+ * diagnostic reason) when unavailable.
  *
  * Callers reach this whenever the lease gate enforces (`resolveLeaseGate`),
  * which it does with no authority too, outside dev mode (ADR-0053 rule 5). The
- * fetch path verifies every bundle against the pinned `rootPubkey`.
+ * fetch path holds every bundle to the pinned root key.
  */
 export async function resolveCABundle(env: CoreEnv, nowMs: number, ledger: BundleLedger): Promise<CABundle> {
   const dev = devCaBundle(env);
   if (dev) return dev;
-  const rootPubkey = rootPublicKey(env);
-  if (!rootPubkey) {
+  const root = rootPublicKey(env);
+  if (root === null) {
     // No trust anchor: neither a dev master nor a pinned root pubkey.
     // getCABundle refuses an empty key too; refusing here names what is
     // missing. This is how a gate that enforces with no authority (ADR-0053
@@ -145,15 +147,25 @@ export async function resolveCABundle(env: CoreEnv, nowMs: number, ledger: Bundl
         "or CLOISTER_MODE=dev + DEV_CA_MASTER (turnkey dev)",
     );
   }
-  return getCABundle(notmeBundleFetcher(env), nowMs, { rootPubkey, ledger });
+  return getCABundle(notmeBundleFetcher(env), nowMs, { root, ledger });
 }
 
 /**
- * The root public key the lease gate pins (base64-standard), or undefined when
- * none is set, read here rather than from `env` (lint:lease-gate-source).
+ * The root public key the lease gate pins, or null when none is set: the bytes
+ * `rootPublicKeyBytes` reads, read here rather than from `env`
+ * (lint:lease-gate-source). A setting that writes no key throws
+ * `CaUnavailableError`, which names the setting and not its value, so the gate
+ * refuses each lease before it asks notme and records why (ADR-0085).
  */
-function rootPublicKey(env: CoreEnv): string | undefined {
-  return boundText(env.INTERLACE_ROOT_PUBKEY);
+function rootPublicKey(env: CoreEnv): Uint8Array | null {
+  const text = boundText(env.INTERLACE_ROOT_PUBKEY);
+  if (text === undefined) return null;
+  try {
+    return rootPublicKeyBytes(text);
+  } catch (error) {
+    if (error instanceof RangeError) throw new CaUnavailableError(`INTERLACE_ROOT_PUBKEY is refused: ${error.message}`);
+    throw error;
+  }
 }
 
 /**
@@ -161,13 +173,13 @@ function rootPublicKey(env: CoreEnv): string | undefined {
  * disclosure header names. A verifier compares it with the master key it
  * holds and takes no key from the page (interlace-spec 0.2.0-draft
  * DISCLOSURE.md §5). It is the dev master in dev
- * mode with `DEV_CA_MASTER` set, in base64 as the gate's bundle carries it
- * (`devCaBundle`), and otherwise the pinned root, which notme signs its bundle
- * with and publishes as its key (`generateBundle`,
- * `notme:worker/src/signing-authority.ts`). Undefined when the gate has
- * neither, as it has when it is off.
+ * mode with `DEV_CA_MASTER` set, and otherwise the pinned root, which is the
+ * active key of every bundle the gate takes (`bundleRootProblem`). It is
+ * written in base64 (RFC 4648 §4), as the header is (interlace-spec 0.1.0
+ * §5.1), however the setting writes it. Undefined when the gate has neither, as
+ * it has when it is off.
  */
 export function certificateAuthorityKey(env: CoreEnv): string | undefined {
-  const ca = devCa(env);
-  return ca === null ? rootPublicKey(env) : base64Encode(ca.master);
+  const key = devCa(env)?.master ?? rootPublicKey(env);
+  return key === null ? undefined : base64Encode(key);
 }

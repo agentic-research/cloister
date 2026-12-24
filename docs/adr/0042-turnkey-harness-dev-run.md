@@ -630,8 +630,9 @@ authority.
   back as canonical standard base64.
 - **The disclosure page's header names the key the gate verifies certificate
   chains under** (`certificateAuthorityKey`): the dev master in dev mode,
-  where the gate verifies under it, and `INTERLACE_ROOT_PUBKEY` as written
-  otherwise.
+  where the gate verifies under it, and the root `INTERLACE_ROOT_PUBKEY` pins
+  otherwise, each written in base64 (ADR-0007, amended 2026-12-24: a CA
+  bundle's active key is the root the gateway pins).
 - **The identity bridge is unchanged.** Its JWKS publishes the key its tokens
   are signed with, and the run's authority signs no token.
 - **Why a dev-mode variable may name the actor.** `resolveActorFingerprint`

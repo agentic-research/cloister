@@ -24,7 +24,7 @@ addressed handoff.
 | File | Responsibility |
 |------|----------------|
 | `bead-canonical.ts` | `bead/v1` canonical-bytes encoder. Byte-stable digest both BeadStore and TrustStore compute independently so attestation rows reference the same hash. |
-| `bundle-canonical.ts` | CBOR canonical encoding for notme's `CABundle` + signature verification against `INTERLACE_ROOT_PUBKEY`. Byte-equal to notme's `pkg/revocation/checker.go`. |
+| `bundle-canonical.ts` | CBOR canonical encoding for notme's `CABundle`, byte-equal to signet's `pkg/revocation/checker.go`, and the check that a bundle is the pinned root's: its active key is that root, which signed it (`bundleRootProblem`; ADR-0007, amended 2026-12-24). |
 | `canonical.ts` | Lower-level canonical-bytes primitive: sorted-key JSON, UTF-8, no whitespace, SHA-256 digest. Used by every other canonicalizer. |
 | `typed-cid.ts` | Falsifiability stub for the ley-line substrate hypothesis (codec + typeFingerprint + contentHash). Parallel to `Digest` in `types.ts`; promoted-or-deleted per `cloister-df79a5`. |
 

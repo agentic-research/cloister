@@ -10,10 +10,10 @@ import {
   ERR_CA_UNAVAILABLE,
 } from "../../src/routes/lease-middleware.ts";
 import { LEASE_ALONE, scopeOf } from "../../src/routes/lease-scope.ts";
-import { bundleCanonical } from "../../src/storage/bundle-canonical.ts";
-import { _resetCache, type CABundle } from "../../src/storage/ca-bundle-cache.ts";
+import { _resetCache } from "../../src/storage/ca-bundle-cache.ts";
 import type { Env } from "../../src/types.ts";
 import { base64Encode } from "../../src/wire/base64.ts";
+import { makeRootKey, signedBundle } from "../helpers/ca-bundle.ts";
 import { GOLDEN_POLICY } from "../helpers/signed-request.ts";
 
 // The body each request below carries, as the gate reads it: its bytes.
@@ -152,12 +152,27 @@ describe("gateAndVerify records every refusal (ADR-0085)", () => {
     expect(JSON.stringify(events[0])).not.toContain(master);
   });
 
+  it("a pinned root that is no Ed25519 public key fails closed for want of a CA bundle, recorded by the setting's name and not its value", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const req = new Request("http://x/mcp", { method: "POST", body: "{}" });
+    const pinned = "a".repeat(64);
+    await gateAndVerify(env({ INTERLACE_ROOT_PUBKEY: pinned }), 0, { policy: GOLDEN_POLICY, req, body: BODY, method: "tools/list", need: LEASE_ALONE });
+    const events = recorded(warn);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ code: ERR_CA_UNAVAILABLE, reason: "CA bundle unavailable", scope: null });
+    expect(events[0].err).toEqual({
+      type: "CaUnavailableError",
+      message: "INTERLACE_ROOT_PUBKEY is refused: the root public key is 48 bytes, and an Ed25519 public key is 32",
+    });
+    expect(JSON.stringify(events[0])).not.toContain(pinned);
+  });
+
   it("a refusal because notme served no bundle is recorded with why the bundle was refused", async () => {
     _resetCache();
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const NOTME = { fetch: async () => new Response("", { status: 503 }) };
     const req = new Request("http://x/mcp", { method: "POST", body: "{}" });
-    await gateAndVerify(env({ INTERLACE_ROOT_PUBKEY: "k", NOTME }), 0, { policy: GOLDEN_POLICY, req, body: BODY, method: "tools/list", need: LEASE_ALONE });
+    await gateAndVerify(env({ INTERLACE_ROOT_PUBKEY: base64Encode(new Uint8Array(32)), NOTME }), 0, { policy: GOLDEN_POLICY, req, body: BODY, method: "tools/list", need: LEASE_ALONE });
     const events = recorded(warn);
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({ code: ERR_CA_UNAVAILABLE, reason: "CA bundle unavailable", scope: null });
@@ -206,18 +221,12 @@ describe("gateAndVerify takes no CA bundle older than one the cluster has accept
   it("serves the newer bundle the cluster accepted when notme serves an older one", async () => {
     _resetCache();
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const root = (await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"])) as CryptoKeyPair;
-    const rootPubkey = base64Encode(new Uint8Array((await crypto.subtle.exportKey("raw", root.publicKey)) as ArrayBuffer));
+    const root = await makeRootKey();
     const nowMs = Date.now();
-    const signed = async (seqno: number, issuedAt: number): Promise<CABundle> => {
-      const unsigned = { epoch: 7, seqno, keys: { active: rootPubkey }, keyId: "active", issuedAt };
-      const signature = await crypto.subtle.sign("Ed25519", root.privateKey, bundleCanonical({ ...unsigned, signature: "" }) as BufferSource);
-      return { ...unsigned, signature: base64Encode(new Uint8Array(signature as ArrayBuffer)) };
-    };
-    const issued = Math.floor(nowMs / 1000);
-    let served = await signed(2, issued);
+    const issuedAt = Math.floor(nowMs / 1000);
+    let served = await signedBundle(root, { seqno: 2, issuedAt });
     const NOTME = { fetch: async () => Response.json(served) };
-    const gateEnv = Object.assign({}, poolEnv, { INTERLACE_ROOT_PUBKEY: rootPubkey, NOTME }) as Env;
+    const gateEnv = Object.assign({}, poolEnv, { INTERLACE_ROOT_PUBKEY: root.publicKeyB64, NOTME }) as Env;
     const ask = () =>
       gateAndVerify(gateEnv, nowMs, {
         policy: GOLDEN_POLICY, req: new Request("http://x/mcp", { method: "POST", body: "{}" }),
@@ -228,7 +237,7 @@ describe("gateAndVerify takes no CA bundle older than one the cluster has accept
 
     await ask();
     _resetCache(); // another isolate, which holds nothing
-    served = await signed(1, issued - 60);
+    served = await signedBundle(root, { seqno: 1, issuedAt: issuedAt - 60 });
     await ask();
 
     const bundleEvents = warn.mock.calls.map((args) => JSON.parse(String(args[0]))).filter((e) => e.target === "ca_bundle");

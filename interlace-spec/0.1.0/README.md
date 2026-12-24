@@ -126,6 +126,16 @@ cached or older copy of this README should treat these as binding.
    each retry since. The vector agrees: the record in
    `test-vectors/disclosure.json` has `attempts` 2 and the time of one
    retry. §5.1 and `wire/disclosure-jsonl.md` now say so.
+8. **A bundle's active key is the master key its verifier holds** (§1.3).
+   §1.3 has a verifier check a bundle's signature under `keys[keyId]`, a key
+   the bundle itself names, and did not say how the verifier knows that key.
+   It is the cluster's master key (§1.1), which a verifier holds before it
+   reads a bundle, and a verifier refuses a bundle whose active key is
+   another. After a rotation (§1.2) the active key is the new master key, so a
+   verifier takes the bundle once it holds that one. An empty `prevKeyId` on
+   the wire is an absent one, as §1.2's table has it: the signed form writes
+   both as the empty string, so the signature does not tell them apart. No
+   vector changes. §1.3 now says both.
 
 The cloister-side threat-model document (`docs/security/threat-model.md`
 §7.7.e) inherits the same "alphabetical keys" wording as item (1); it
@@ -259,6 +269,18 @@ Verifiers MUST recompute `bundleCanonical(bundle)` and verify
 [`wire/ca-bundle.cddl`](wire/ca-bundle.cddl) for the formal schema and
 [`test-vectors/ca-bundle.json`](test-vectors/ca-bundle.json) for a
 fixed input + expected CBOR digest.
+
+**The active key is one the verifier holds.** A verifier holds the
+cluster's master public key (§1.1) before it reads a bundle, obtained
+apart from it, and MUST refuse a bundle whose `keys[keyId]` is not that
+key, compared as 32 bytes. A signature that verifies under a key the
+bundle names shows that the bundle's writer holds that key, and nothing
+of whose it is. After a rotation a verifier needs the new master key,
+and until it holds it, it refuses the bundle.
+
+**An empty `prevKeyId` is an absent one.** Both have one canonical form,
+so a signature holds over either. A verifier reads neither as a rotation
+in flight (§3.4 steps 3 and 5).
 
 ### 1.4 Ephemeral cert ("lease")
 
