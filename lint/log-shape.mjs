@@ -37,8 +37,9 @@ import { fileURLToPath } from "node:url";
 
 import ts from "typescript";
 
+import { namesGlobal } from "./lib/gateway-program.mjs";
 import { markersIn } from "./lib/markers.mjs";
-import { isJsonStringify, isWrapper, lineOf, namesConsole, trustSurface, unwrapped } from "./lib/trust-surface.mjs";
+import { isJsonStringify, isWrapper, lineOf, trustSurface, unwrapped } from "./lib/trust-surface.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -104,7 +105,7 @@ export function unstructuredLogs(rel, sourceFile, checker) {
   const markers = markersIn(sourceFile, ALLOW_MARKER).filter((marker) => marker.reason !== "");
   const out = [];
   const visit = (node) => {
-    if (ts.isIdentifier(node) && !inTypeQuery(node) && namesConsole(node, checker)) {
+    if (ts.isIdentifier(node) && !inTypeQuery(node) && namesGlobal(node, "console", checker)) {
       const call = consoleCallOf(node);
       const line = lineOf(node);
       const marked = markers.some((marker) => marker.line <= line && line - marker.line <= ALLOW_LOOKBACK);

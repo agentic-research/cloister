@@ -180,7 +180,7 @@ describe("bead_comment", () => {
       id: "0000c0de", title: "commented", description: "", state: "open", priority: 0, labels: [],
       created_at: "2020-09-13 12:26:40", updated_at: "2020-09-13 12:26:40", repo: repoPath,
     };
-    expect(await beadStoreStub(gatewayEnv, repoPath).writeBead(bead, asDigest("a".repeat(64)))).toEqual({ ok: true });
+    await beadStoreStub(gatewayEnv, repoPath).writeBead(bead, asDigest("a".repeat(64)));
     expect(await storeToolValue(gatewayEnv, repoPath, "bead_comment", { repo: repoPath, id: bead.id, body: "looks good" }))
       .toEqual({ commented: true });
     expect((await storedBead(gatewayEnv, repoPath, bead.id))?.updated_at).not.toBe(bead.updated_at);
@@ -231,7 +231,7 @@ describe("bead_list and bead_search, a page at a time", () => {
   /** The store holding each bead as written, its timestamps included (`writeBead`). */
   async function holding(repoPath: string, beads: readonly Bead[]): Promise<void> {
     const store = beadStoreStub(gatewayEnv, repoPath);
-    for (const each of beads) expect(await store.writeBead(each, asDigest("a".repeat(64)))).toEqual({ ok: true });
+    for (const each of beads) await store.writeBead(each, asDigest("a".repeat(64)));
   }
 
   /** `count` beads with ids of no order, created four to a minute, the first earliest. */

@@ -65,6 +65,35 @@ export function gatewayCode(root) {
   };
 }
 
+/** The platform's global value of each name, by checker. */
+const globals = new WeakMap();
+
+/** The platform's global value `name` (`console`, `JSON`), as the checker resolves it outside any module. */
+export function globalValue(checker, name) {
+  if (!globals.has(checker)) globals.set(checker, new Map());
+  const values = globals.get(checker);
+  if (!values.has(name)) values.set(name, checker.resolveName(name, undefined, ts.SymbolFlags.Value, false));
+  return values.get(name);
+}
+
+/**
+ * Whether the identifier `node` names the platform's global value `name`,
+ * written as itself or as a shorthand property (`{ console }`).
+ *
+ * @param {import("typescript").Identifier} node
+ * @param {string} name
+ * @param {import("typescript").TypeChecker} checker
+ */
+export function namesGlobal(node, name, checker) {
+  const value = globalValue(checker, name);
+  if (value === undefined) return false;
+  const symbol =
+    ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node
+      ? checker.getShorthandAssignmentValueSymbol(node.parent)
+      : checker.getSymbolAtLocation(node);
+  return symbol === value;
+}
+
 /** `file` relative to the checkout at `root`, written with `/`. */
 export function relativePath(root, file) {
   return relative(resolve(root), resolve(file)).split(sep).join("/");

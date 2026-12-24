@@ -29,47 +29,6 @@ import type { Digest } from "./storage/types.ts";
 import { isServedTool, toolArguments } from "./tool-schemas/arguments.ts";
 import type { ArgsOf } from "./tool-schemas/index.ts";
 
-// ── TEST-ONLY — DO NOT USE IN PRODUCTION ─────────────────────────────────
-//
-// Fault-injection seam for the cross-DO recovery test
-// (`test/security/cross-do-recovery.test.ts`, cloister-3dd355), for the
-// middle hop of the BlobStore → BeadStore → TrustStore pipeline. The same
-// shape as the seam in `src/blob-store.ts`, and the same safety argument:
-//
-//   - `globalThis.__cloisterTestFaults` is `undefined` at runtime in a
-//     deployed worker. The Map.get below short-circuits to `undefined`
-//     and the production path proceeds unchanged.
-//   - The seam is reachable ONLY when a test explicitly installs the
-//     map + the fault key. Tests install + remove the fault in
-//     `beforeEach`/`afterEach` so cross-test bleed is impossible.
-//   - A `globalThis` Map check is unambiguously test-only (production
-//     code never reads from it).
-//
-// We trip the fault inside `writeBead()` only — the cross-DO recovery
-// audit (§13.4) is concerned with `bead_create` as the entry point to
-// the multi-hop pipeline, whose step 2 is that write. The tools the store
-// serves itself (`bead_create` called with no lease, `bead_update`,
-// `bead_close`, `bead_comment`) are intra-DO writes, each one transaction
-// (§13.4), and don't participate in the cross-DO retry contract; no seam
-// needed.
-//
-// Reviewers: if you see code reading from `__cloisterTestFaults`
-// anywhere outside this seam-check site, that is a bug.
-type FaultKey = "blobStorePut" | "beadStoreWrite";
-type FaultInjectionMap = Map<FaultKey, { failOnce: boolean }>;
-function checkAndConsumeFault(key: FaultKey): boolean {
-  const faults = (globalThis as { __cloisterTestFaults?: FaultInjectionMap })
-    .__cloisterTestFaults;
-  if (faults === undefined) return false;
-  const entry = faults.get(key);
-  if (entry === undefined) return false;
-  if (entry.failOnce) {
-    faults.delete(key);
-    return true;
-  }
-  return false;
-}
-
 /** The most beads one `bead_list` result holds; a client reads the rest a page at a time (`BeadStore.page`). */
 const LIST_PAGE = 100;
 
@@ -137,9 +96,6 @@ CREATE TABLE IF NOT EXISTS comments (
  */
 const ADD_CONTENT_HASH = `ALTER TABLE beads ADD COLUMN content_hash TEXT`;
 
-/** What `BeadStore.writeBead` did: the row is written, or why it is not. */
-export type WriteBeadResult = { ok: true } | { ok: false; message: string };
-
 /**
  * A repository's BeadStore, reached by the name every caller uses, the
  * repository, and typed by this class, so its methods are the class's own.
@@ -176,32 +132,16 @@ export class BeadStore extends DurableObject<Env> {
    * bead's, its timestamps included, so a reader that recomputes
    * `digest(canonical(bead))` from the row gets `contentHash` (ADR-0003,
    * amended 2026-12-22). An id the store already holds is refused by the
-   * table's key: a bead is written once.
-   *
-   * A write that fails is answered, not thrown (cloister-175a3a): a throw
-   * across the RPC boundary reaches the test runner as an unhandled
-   * rejection, however its caller handles it.
+   * table's key: a bead is written once. A write that fails throws the
+   * store's reason, and writes no row.
    */
-  writeBead(bead: Bead, contentHash: Digest): WriteBeadResult {
-    // TEST-ONLY fault-injection seam (cloister-3dd355). The check is
-    // inert in production — see header above. It answers BEFORE the
-    // INSERT so the assertion "no bead row in BeadStore on faulted
-    // write" holds, as a real write failure (a SQL constraint
-    // violation) reaches the orchestrator.
-    if (checkAndConsumeFault("beadStoreWrite")) {
-      return { ok: false, message: "test-injected beadStoreWrite failure (cloister-3dd355)" };
-    }
-    try {
-      this.query(
-        `INSERT INTO beads (id, title, description, state, priority, labels, created_at, updated_at, created_by, repo, notes, content_hash)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        bead.id, bead.title, bead.description, bead.state, bead.priority, JSON.stringify(bead.labels),
-        bead.created_at, bead.updated_at, bead.created_by ?? null, bead.repo, bead.notes ?? null, contentHash,
-      );
-    } catch (error) {
-      return { ok: false, message: error instanceof Error ? error.message : String(error) };
-    }
-    return { ok: true };
+  writeBead(bead: Bead, contentHash: Digest): void {
+    this.query(
+      `INSERT INTO beads (id, title, description, state, priority, labels, created_at, updated_at, created_by, repo, notes, content_hash)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      bead.id, bead.title, bead.description, bead.state, bead.priority, JSON.stringify(bead.labels),
+      bead.created_at, bead.updated_at, bead.created_by ?? null, bead.repo, bead.notes ?? null, contentHash,
+    );
   }
 
   /**

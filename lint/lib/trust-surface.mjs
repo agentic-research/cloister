@@ -14,12 +14,12 @@
 // hold is named, so a rail refuses it rather than leave it unread.
 //
 // A log line reaches the platform's console, which the checker resolves
-// (`namesConsole`). What the checker cannot resolve, a value typed `any`, is
-// outside what this reads.
+// (`namesGlobal`, lint/lib/gateway-program.mjs). What the checker cannot
+// resolve, a value typed `any`, is outside what this reads.
 
 import ts from "typescript";
 
-import { gatewayCode } from "./gateway-program.mjs";
+import { gatewayCode, globalValue } from "./gateway-program.mjs";
 
 /** The surface: each directory (ending `/`) and file, relative to the checkout. */
 export const TRUST_SURFACE = Object.freeze(["src/storage/", "src/wire/", "src/routes/", "src/trust-store.ts", "src/vault-store.ts"]);
@@ -45,34 +45,6 @@ export function trustSurface(root) {
     files: files.filter(({ rel }) => onTrustSurface(rel)),
     unread: unread.filter((rel) => onTrustSurface(rel)),
   };
-}
-
-/** The platform's global value of each name, by checker. */
-const globals = new WeakMap();
-
-/** The platform's global value `name` (`console`, `JSON`), as the checker resolves it outside any module. */
-function globalValue(checker, name) {
-  if (!globals.has(checker)) globals.set(checker, new Map());
-  const values = globals.get(checker);
-  if (!values.has(name)) values.set(name, checker.resolveName(name, undefined, ts.SymbolFlags.Value, false));
-  return values.get(name);
-}
-
-/**
- * Whether the identifier `node` names the platform's `console`, written as
- * itself or as a shorthand property (`{ console }`).
- *
- * @param {import("typescript").Identifier} node
- * @param {import("typescript").TypeChecker} checker
- */
-export function namesConsole(node, checker) {
-  const console = globalValue(checker, "console");
-  if (console === undefined) return false;
-  const symbol =
-    ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node
-      ? checker.getShorthandAssignmentValueSymbol(node.parent)
-      : checker.getSymbolAtLocation(node);
-  return symbol === console;
 }
 
 /**

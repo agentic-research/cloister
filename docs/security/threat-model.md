@@ -1365,12 +1365,12 @@ fault-injection-tested** at `test/security/cross-do-recovery.test.ts`,
 which since cloister-492c08 drives the PRODUCTION orchestrator
 (`src/routes/bead-create-orchestrator.ts`) rather than a test-only
 inline pipeline. New cross-DO sequences MUST add a corresponding test
-case before landing. A test makes a trust store's write fail at its
-table, by a trigger that refuses the row (`refuseRows`,
-`test/helpers/refuse-rows.ts`). The other two stores take a fault from a
-seam (`globalThis.__cloisterTestFaults` Map), documented in their headers
-(`src/blob-store.ts`, `src/beads.ts`) and production-inert (the Map is
-`undefined` outside of test runs).
+case before landing. A test makes a store's write fail at its table, by a
+trigger that refuses the row (`refuseRows`, `test/helpers/refuse-rows.ts`),
+so the stores and the orchestrator run the code a deployment runs. The
+gateway's code reads no property of the global object, where a test could
+otherwise leave it a path of the test's own
+(`lint/test/gateway-globals.test.mjs`).
 
 Coverage today (cloister-fff647 + cloister-3dd355 + cloister-492c08):
 
@@ -1380,7 +1380,7 @@ Coverage today (cloister-fff647 + cloister-3dd355 + cloister-492c08):
 | `TrustStore.applyAttestation`, its object reset under the call | `test/routes/bead-create-orchestrator.test.ts` "a write whose store is reset under it waits too: the enqueue goes through a stub of its own" | The call succeeds, and the write waits in `pending_attestations`, whole |
 | `TrustStore.applyAttestation` and the enqueue after it | `test/routes/bead-create-orchestrator.test.ts` "refuses the call, -32603, when the enqueue fails too, and names the bead it wrote" | The bead's row is written, and neither an attestation nor a pending row; the refusal names the bead and the digest |
 | `BlobStore.put` (step 1, first hop) | "fault-at-BlobStore.put: no downstream writes; retry recovers full pipeline" | NO writes anywhere on fault; retry of bead_create lands a fresh end-to-end pipeline |
-| `BeadStore.writeBead` (step 2, middle hop) | "fault-at-BeadStore.write: idempotent BlobStore landed; no TrustStore write; retry recovers" | No bead row; **orchestrator did NOT attempt step 3** (short-circuit invariant); retry produces a fresh bead row + attestation |
+| `BeadStore.writeBead` (step 2, middle hop) | "fault-at-BeadStore.write: idempotent BlobStore landed; no TrustStore write; retry recovers" | No bead row; **orchestrator did NOT attempt step 3** (short-circuit invariant, read from the calls each store got in `test/routes/bead-create-orchestrator.test.ts`); retry produces a fresh bead row + attestation |
 | end-to-end happy path | `test/security/disclosure-attestation-smoke.test.ts` "a third party checks the row bead_create wrote from the peer's page" | Disclosure chain contains an attestation referencing the orchestrator's BlobStore digest; BlobStore.get(digest) round-trips to the canonical bead bytes; BeadStore row carries the same content_hash. A third party that holds the authority's master key and reads the page under a lease of its own checks the row by interlace-spec 0.2.0-draft `DISCLOSURE.md` §5: the request the row's signature covers is the call the peer sent, the one its receipt commits to, and the counter record is that request's step |
 
 **Net**: the audit found exactly one missed case (the lease pipeline,

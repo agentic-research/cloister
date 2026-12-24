@@ -62,11 +62,10 @@
 //
 //   - The arguments are not the schema's → refused (-32602) before step 1;
 //     nothing is written.
-//   - BlobStore.put throws (sentinel digest in test mode) → orchestrator
-//     short-circuits; no BeadStore/TrustStore writes; bubble JsonRpcInvocationError.
-//   - BeadStore.writeBead fails (it answers `ok: false`, or the call to it
-//     throws) → orchestrator short-circuits; bubble JsonRpcInvocationError
-//     (-32603); no TrustStore write.
+//   - BlobStore.put throws → orchestrator short-circuits; bubble
+//     JsonRpcInvocationError (-32603); no BeadStore/TrustStore writes.
+//   - BeadStore.writeBead throws → orchestrator short-circuits; bubble
+//     JsonRpcInvocationError (-32603); no TrustStore write.
 //     The BlobStore put already landed (idempotent CAS); a retry produces
 //     the same digest. Per §13.4 invariant: "BeadStore failure short-
 //     circuits before TrustStore is touched."
@@ -91,8 +90,8 @@ import { upstreamToolCall } from "../mcp-client.ts";
 import { beadCanonicalBytesV1 } from "../storage/bead-canonical.ts";
 import type { Digest } from "../storage/types.ts";
 import type { AttestationWrite } from "../storage/peer-attestations.ts";
-import { BLOB_PUT_FAULT_DIGEST, blobStoreStub } from "../blob-store.ts";
-import { beadStoreStub, newBeadId, type WriteBeadResult } from "../beads.ts";
+import { blobStoreStub } from "../blob-store.ts";
+import { beadStoreStub, newBeadId } from "../beads.ts";
 import { trustStoreStub } from "../trust-store.ts";
 import { toolArguments } from "../tool-schemas/arguments.ts";
 import type { ArgsOf } from "../tool-schemas/index.ts";
@@ -132,29 +131,26 @@ export interface BeadCreateContext {
 
 /**
  * Put bytes in BlobStore and return the digest it holds them under. A put
- * that fails refuses the call (-32603), as the test seam's sentinel does, so
- * no row is written for bytes the store does not hold.
+ * that fails refuses the call (-32603), so no row is written for bytes the
+ * store does not hold.
  */
 async function putBlob(blobStore: ReturnType<typeof blobStoreStub>, bytes: Uint8Array): Promise<Digest> {
-  let digest: Digest;
   try {
-    digest = await blobStore.put(bytes);
+    return await blobStore.put(bytes);
   } catch (err) {
     throw new JsonRpcInvocationError(
       INTERNAL_ERROR,
       `bead_create: BlobStore.put failed: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
-  // Fault-injection sentinel (test mode only). In production the sentinel
-  // is never emitted by BlobStore.put; the check is inert. See
-  // BLOB_PUT_FAULT_DIGEST header in src/blob-store.ts.
-  if (digest === BLOB_PUT_FAULT_DIGEST) {
-    throw new JsonRpcInvocationError(
-      INTERNAL_ERROR,
-      "bead_create: BlobStore.put faulted (test-only sentinel)",
-    );
-  }
-  return digest;
+}
+
+/** A time as SQLite writes `datetime('now')`: `YYYY-MM-DD HH:MM:SS`, in UTC. */
+function formatSqliteUtcNow(nowMs: number): string {
+  const d = new Date(nowMs);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ` +
+         `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`;
 }
 
 /**
@@ -177,13 +173,6 @@ async function putBlob(blobStore: ReturnType<typeof blobStoreStub>, bytes: Uint8
  * from the row alone must get the value the attestation references, and
  * two clocks agree only within a second.
  */
-function formatSqliteUtcNow(nowMs: number): string {
-  const d = new Date(nowMs);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ` +
-         `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`;
-}
-
 function buildBead(args: {
   id:          string;
   title:       string;
@@ -210,16 +199,6 @@ function buildBead(args: {
 }
 
 /**
- * Run the full ADR-0012 handoff for `bead_create`. Inputs come from the
- * MCP tools/call argument bag + the verified-lease context.
- *
- * Returns the bead summary the JSON-RPC caller expects (id + state +
- * content_hash). Throws `JsonRpcInvocationError` on BlobStore / BeadStore
- * failure (those short-circuit the pipeline; the caller cannot proceed).
- * A TrustStore failure does NOT throw — the attestation is enqueued for
- * retry and the bead row stays committed; eventual consistency.
- */
-/**
  * The CONTENT origin set for a bead_create (ADR-0065 phase 1).
  *
  * Exported and standalone because the first cut was inline, and being inline is
@@ -227,7 +206,7 @@ function buildBead(args: {
  * and asserted that an EMPTY origin set derives origin-unknown — true, and
  * irrelevant, because this path never produced an empty set. The function was
  * tested; the path was not. Making the path a function is the structural half of
- * the fix, and `scripts/test/…`/`test/wire/origin.test.ts` now drive THIS.
+ * the fix, and `test/wire/origin.test.ts` drives THIS.
  *
  * Content origins only. The submitter is NOT included — it is a fact about an
  * actor, it lives in `peer_fingerprint` + `cert` on the same row, and unioning
@@ -255,6 +234,17 @@ export function buildContentOrigins(
   return unionOrigins((args.origins ?? []).map((uri) => declaredOrigin(uri, peerFp)));
 }
 
+/**
+ * Run the full ADR-0012 handoff for `bead_create`. Inputs come from the
+ * MCP tools/call argument bag + the verified-lease context.
+ *
+ * Returns the bead summary the JSON-RPC caller expects (id + state +
+ * content_hash). Throws `JsonRpcInvocationError` for arguments the schema
+ * refuses (-32602), and on BlobStore / BeadStore failure (-32603; those
+ * short-circuit the pipeline; the caller cannot proceed). A TrustStore
+ * failure does not throw: the attestation is enqueued for retry, and the
+ * bead row stays committed. If the enqueue fails too, it throws (-32603).
+ */
 export async function runBeadCreateOrchestrator(args: {
   toolArgs:   unknown;
   env:        Env;
@@ -436,14 +426,13 @@ async function writeBeadToBeadStore(
   bead:   Bead,
   digest: Digest,
 ): Promise<{ id: string; title: string; state: BeadState }> {
-  let written: WriteBeadResult;
   try {
-    written = await beadStoreStub(env, bead.repo).writeBead(bead, digest);
+    await beadStoreStub(env, bead.repo).writeBead(bead, digest);
   } catch (err) {
-    written = { ok: false, message: err instanceof Error ? err.message : String(err) };
-  }
-  if (!written.ok) {
-    throw new JsonRpcInvocationError(INTERNAL_ERROR, `bead_create: BeadStore.writeBead failed: ${written.message}`);
+    throw new JsonRpcInvocationError(
+      INTERNAL_ERROR,
+      `bead_create: BeadStore.writeBead failed: ${err instanceof Error ? err.message : String(err)}`,
+    );
   }
   return { id: bead.id, title: bead.title, state: bead.state };
 }
