@@ -36,8 +36,8 @@ The vault has a working read side and no production write side.
   declarations on a bundle" — instructing authors to use a field ADR-0010 never
   decided to create. That overstatement is itself worth correcting (this ADR
   does not fix CLAUDE.md; a separate change should).
-- `putCredential` — exactly one caller: `vault-store.ts`'s `#devSeed`, gated on
-  `CLOISTER_MODE === "dev"` and `DEV_VAULT_SEED`.
+- `putCredential` — exactly one caller: `vault-store.ts`'s `#maybeDevSeed`,
+  gated on `CLOISTER_MODE === "dev"` and `DEV_VAULT_SEED`.
 - `/vault/proxy` — the only vault route, and it is the read/inject side.
 
 So today the only way a credential enters the vault is a dev seam that
@@ -127,10 +127,10 @@ the stored secret.)
 ### C. Ingestion stays in-boundary
 
 The vault DO resolves declared slices on first use and calls its existing
-`putCredential`. That is the same in-boundary path `#devSeed` uses — the dev
-seam was the right *mechanism* attached to the wrong *source*. No new route, no
-external write surface, and `putCredential`'s rate-limit and payload-validation
-gates apply unchanged.
+`putCredential`. That is the same in-boundary path `#maybeDevSeed` uses — the
+dev seam was the right *mechanism* attached to the wrong *source*. No new
+route, no external write surface, and `putCredential`'s rate-limit and
+payload-validation gates apply unchanged.
 
 ## Consequences
 

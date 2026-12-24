@@ -46,7 +46,7 @@ env-cert (dev) from notme-mint (prod).
 |---|---|---|---|
 | Identity | the shim's certificate source (`src/harness-shim/certificate-source.ts`) | the run's authority, a **dev master** held in the run's memory, issues a lease cert each time the shim asks for one (amended 2026-12-23, below); `DEV_CA_MASTER` = its master | a program the shim runs that asks notme (`HARNESS_SHIM_CERTIFICATE_COMMAND`, ADR-0040, amended 2026-12-23; `cloister-c3c7b9`) |
 | CA bundle | `BundleFetcher` | **static dev bundle** built from the dev master (`{epoch, keys:{active: devMaster}, keyId}`), no notme fetch | `notmeBundleFetcher` |
-| Key → vault | `CredentialIngest` (new) | **boot-time seed**: the vault DO ingests a `DEV_VAULT_SEED` entry via existing `putCredential` — in-boundary, no external write route | designed ingestion surface (future ADR) |
+| Key → vault | `CredentialIngest` (new) | **boot-time seed**: the vault DO ingests a `DEV_VAULT_SEED` entry via existing `putCredential` — in-boundary, no external write route. The calls it proxies wait for the seed, and one that was not stored is tried again at the next call (amended 2026-12-24) | designed ingestion surface (future ADR) |
 | Authz | `defaultAllowedSubs` | dev **overlay** sets the target service's subs to the dev `peerFp` (not committed to the shared `cluster.toml`) | operator-managed |
 
 `task harness:dev` orchestrates: mint the dev master+cert → write the dev env

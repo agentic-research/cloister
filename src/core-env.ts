@@ -367,9 +367,9 @@ export interface CoreEnv {
   /// the host declares it and its process lacks the variable. Read only by
   /// `kekHelperToken` (src/vault-store.ts).
   KEK_HELPER_TOKEN?: string | null;
-  /// Dev vault seed (JSON) — one credential the vault DO ingests at first
-  /// use when `CLOISTER_MODE === "dev"`, via the existing putCredential
-  /// (in-boundary, no external write route). Shape:
+  /// Dev vault seed (JSON) — one credential the vault DO ingests before it
+  /// serves a call when `CLOISTER_MODE === "dev"`, via the existing
+  /// putCredential (in-boundary, no external write route). Shape:
   /// `{ "peerFp", "service", "upstream", "credential", "username"?, "allowedSubs": [..] }`.
   /// `credential` is the secret itself; the vault presents it as the service
   /// declares (ADR-0082). Dev-only; production uses the designed ingestion
