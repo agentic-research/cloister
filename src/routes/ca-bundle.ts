@@ -10,9 +10,6 @@
 // retired entries MUST remain resolvable until the operator's
 // `ca_decommission_after` elapses.
 //
-// Constant-time 404 (per §9.4) — unknown epoch returns the same shape
-// as a known-but-empty bundle entry to avoid epoch-enumeration oracles.
-//
 // Auth gating: the bundle entries themselves are PUBLIC by design
 // (V can be anyone, including untrusted observers, per the spec's
 // open-audit model). No lease gate on this endpoint.
@@ -20,12 +17,13 @@
 // The entries are the epochs the gateway publishes (`receiptEpochs`,
 // `src/routes/published-actor.ts`): those TrustStore records its own
 // receipt keys at, or, in a run, the run's authority's one epoch
-// (ADR-0042, amended 2026-12-24).
+// (ADR-0042, amended 2026-12-24). An empty list, or a 404, says there are
+// none, so epochs that cannot be read answer 503 (`unpublished`).
 
 import { claimMatcher, type EdgeRoute } from "../router.ts";
 import { CA_BUNDLE_PATHS, FIXED_MOUNTS } from "../manifest/route-claims.ts";
 import type { Env } from "../types.ts";
-import { misconfigured, receiptEpochs, type ReceiptEpochs } from "./published-actor.ts";
+import { receiptEpochs, unpublished, type ReceiptEpochs } from "./published-actor.ts";
 import { publishedPage } from "./published-page.ts";
 import { canonicalDecimalValue } from "../wire/decimal.ts";
 
@@ -69,12 +67,15 @@ export class CaBundleRoute implements EdgeRoute {
   }
 
   async handle(request: Request, env: Env): Promise<Response> {
-    let epochs: ReceiptEpochs;
     try {
-      epochs = await receiptEpochs(env);
+      return await this.answer(request, await receiptEpochs(env));
     } catch (error) {
-      return misconfigured(error, "ca_bundle");
+      return unpublished(error, "ca_bundle");
     }
+  }
+
+  /** What `request` asks of the epochs the gateway publishes: their list, or one's entry. */
+  private async answer(request: Request, epochs: ReceiptEpochs): Promise<Response> {
     const url = new URL(request.url);
 
     if (url.pathname === CA_BUNDLE_PATHS.list) {

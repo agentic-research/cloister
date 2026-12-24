@@ -429,7 +429,8 @@ says. Don't edit `CHANGELOG.md`; `task changelog:fold` writes it.
   pending row puts it in the store with `holdPending` or runs the alarm with
   `runAlarmAfter` (`test/helpers/trust-store.ts`): the pool runs an alarm by
   the machine's clock. A test that needs a store's write to fail has its
-  table refuse the row (`refuseRows`, `test/helpers/refuse-rows.ts`).
+  table refuse the row (`refuseRows`, `test/helpers/refuse-rows.ts`), and one
+  that needs a read to fail takes the table away (`loseTable`).
 - **Lease verification lives in `src/routes/lease-middleware.ts`** —
   `verifyAndUpsertLease` runs the full pipeline: header parse → clock-
   skew bound → wasm32 cert chain verify → claims required → epoch +

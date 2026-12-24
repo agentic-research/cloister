@@ -1,6 +1,6 @@
 ---
 title: "Threat model — Interlace lease + attestation surface"
-status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22, twenty times 2026-12-23 and ten times 2026-12-24 — see callouts below)
+status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22, twenty times 2026-12-23 and eleven times 2026-12-24 — see callouts below)
 scope: cloister-bd7770 (lease middleware, shipped), cloister-9d49eb (cert chain verifier, shipped), cloister-bd5241 (TS wrapper, shipped), cloister-bdcbe7 (peer_attestations, shipped), cloister-bdef0c (disclosure endpoint, shipped), cloister-c80953 (confinement/v1 §7 identity-digest verify — the runner recomputes the enforced manifest's BLAKE3 digest and fail-closes against the cert-committed value before Sandbox::apply; shipped)
 related_adrs:
   - 0007-interlace-substrate.md
@@ -14,6 +14,20 @@ audit_log: _agent_log/theoretical-foundations-analyst_2026-05-09_agent_log.md (g
 > from outside in. The honest disposition of each invariant — covered, gap,
 > or known-weak — is recorded in §11 *Test contract*. Do not skip §11; that
 > is where the tests-vs-claims accounting lives.
+
+## Status update 2026-12-24 — a gateway that cannot read its epochs says so
+
+A peer finds the key a receipt's epoch names in what the gateway publishes,
+and an auditor a retired epoch's (RECEIPTS.md §2.2.1 steps 7-8, §2.2.2, §2.3).
+The gateway reads its epochs from TrustStore as it answers. When it cannot,
+the discovery index and the epochs' own pages answer 503, not to be cached,
+and the log holds why. A page that lists no epoch, and a 404 for one, are what
+the store records (ADR-0007, amended 2026-12-24). In §11 a row is added to
+group L:
+
+| Row | Change | Test |
+|---|---|---|
+| L.33 | **Added**: a gateway whose epochs cannot be read answers so, and publishes no index or list without them | `test/routes/well-known.test.ts`, `test/routes/ca-bundle.test.ts` |
 
 ## Status update 2026-12-24 — a page the gateway publishes is named by its digest
 
@@ -1163,6 +1177,7 @@ under the current bead (cloister-bd32b1) or a derivative bead.
 | L.30 | The discovery index and the identity bridge publish one actor: its fingerprint, and the Ed25519 key whose SHA-256 that is, read from the declared binding as 32 bytes and written in each page's own form. Settings that name no one actor publish nothing: a fingerprint that is not `sha256:` and 64 lowercase hex digits, a text that is no Ed25519 key, or a key the fingerprint does not name gets a 503 on every page, logged by the setting's name with no key's text, and the token endpoint asks no gate and signs nothing. A declaration that gives such a fingerprint, or an algorithm other than `"ed25519"`, is refused where every declaration is checked. The JWKS serves the key of a signer bound as `NOTME_JWT` only when it is an Ed25519 key (ADR-0007, amended 2026-12-24) | "declaredActor" (`test/routes/published-actor.test.ts`) + "WellKnownInterlaceRoute.handle with settings that name no actor" (`test/routes/well-known.test.ts`) + "WellKnownIdentityBridgeRoute — settings that name no actor" and "JWKS publishes the key that SIGNS, not a copy of it" (`test/routes/well-known-identity.test.ts`) + "refuses an actor the gateway cannot publish" (`test/manifest/declaration.test.ts`) + "an actor the gateway cannot publish is refused, and nothing is written" (`cli/test/cluster/emit-gateway.test.mjs`) |
 | L.31 | A receipt names the actor the gateway publishes, by the fingerprint the declaration gives, or `INTERLACE_ACTOR_FP` where it gives none, whichever key signs it, and the key that signs it where the gateway names no actor. A fingerprint set in another form signs nothing, and the log names the setting and not its value. A signer the gateway asks (`NOTME_RECEIPTS`) that states another actor signs nothing, and no other key signs in its place. A receipt a signer refuses because its epoch moved is made once more, and what the signer then states is held as it was the first time: to the actor the gateway publishes, or in a run to the run's authority (RECEIPTS.md §2.1, §2.2.1 step 6; ADR-0007, amended 2026-12-24) | "a peer verifies a route's receipt with the actor, epoch and key the gateway publishes" (`test/routes/published-receipts.test.ts`) + "the actor a receipt names" and "a receipt refused because the signer's epoch moved" (`test/routes/receipt-emitter.test.ts`) + "epochMoved — the one refusal the signer's facts, read again, can answer" (`test/wire/receipt-delegated-signer.test.ts`) + "names the actor INTERLACE_ACTOR_FP names, and the key that signs it when it is unset, empty or null (ADR-0090 §5)" (`test/spec/interlace-receipts.test.ts`) |
 | L.32 | Each page the gateway lets a cache keep (the discovery index, the identity bridge's documents, the epochs of its receipt keys, the MCP registry's listing) carries an `ETag` that is the SHA-256 of its bytes, and a 304 answers a request that names that tag alone. So a reader whose copy lacks an epoch's compromise notice (RECEIPTS.md §2.7) is sent the page, once its copy's age is past: five minutes, one for the epochs. No other answer the gateway writes tells a cache to keep it (ADR-0007, amended 2026-12-24) | "each answer the gateway lets a cache keep" (`test/routes/published-page.test.ts`) + "answers a reader whose copy lacks a notice of an epoch's compromise with the page, not a 304 (RECEIPTS.md §2.7)" (`test/routes/well-known.test.ts`) + "the tree passes: each ETag the gateway writes is its content's digest, and what a cache may keep is a page" (`lint/test/cached-answers.test.mjs`) |
+| L.33 | The discovery index, the list of the gateway's epochs and an epoch's own entry are written from the epochs TrustStore records. A read of them that fails, whatever stops it, is answered 503, `epochs_unavailable`, not to be cached, with what the read threw in the log. So an index or a list that names no epoch, and a 404 for one, say what the store records (RECEIPTS.md §2.3; ADR-0007, amended 2026-12-24) | "answers 503, and no index without its epochs, when its trust store cannot read them, and logs why" (`test/routes/well-known.test.ts`) + "answers 503 when the epochs cannot be read, the list and an epoch alike, and logs why: neither says there is none" (`test/routes/ca-bundle.test.ts`) + "unpublished" (`test/routes/published-actor.test.ts`) |
 
 ### C. Cert-chain tests (21 native Rust + 19 TS wasm-wrapper)
 

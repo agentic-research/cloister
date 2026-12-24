@@ -6,6 +6,7 @@ import { declaredActor } from "../../src/routes/published-actor.ts";
 import { trustStoreStub } from "../../src/trust-store.ts";
 import { base64Encode, base64UrlEncode } from "../../src/wire/base64.ts";
 import type { Env } from "../../src/types.ts";
+import { loseTable } from "../helpers/refuse-rows.ts";
 import { withTrustStoreOfItsOwn } from "../helpers/trust-store.ts";
 import {
   ACTOR_FINGERPRINT, ACTOR_KEY_B64, ACTOR_KEY_B64URL, MISCONFIGURED_ACTORS, OTHER_FINGERPRINT, OTHER_KEY_B64,
@@ -72,6 +73,10 @@ function makeManifest(overrides: Partial<Gateway> = {}): Gateway {
 function fakeEnv(extras: Record<string, string> = {}): Env {
   return { INTERLACE_MASTER_PUBKEY: ACTOR_KEY_B64, ...extras } as unknown as Env;
 }
+
+/** `fakeEnv` with a trust store no other test writes, which an index that names an actor reads its epochs from. */
+const gatewayEnv = (extras: Record<string, string> = {}): Env =>
+  withTrustStoreOfItsOwn(Object.assign({}, env, fakeEnv(extras)) as Env);
 
 /** The document for the actor `manifest` declares, as the route writes it outside a run (`declaredActor`). */
 async function synthesizeDeclared(manifest: Gateway, at: Env, epochs: Parameters<typeof synthesize>[2] = []) {
@@ -298,7 +303,7 @@ describe("WellKnownInterlaceRoute.handle", () => {
 
   it("returns 200 + Interlace doc when actor.fingerprint is set", async () => {
     const route = new WellKnownInterlaceRoute(makeManifest());
-    const res = await route.handle(new Request(`http://x${PATH}`), fakeEnv());
+    const res = await route.handle(new Request(`http://x${PATH}`), gatewayEnv());
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toMatch(/^application\/json/);
     const body = await res.json() as { version: string; actor: { fingerprint: string } };
@@ -309,7 +314,7 @@ describe("WellKnownInterlaceRoute.handle", () => {
   it("serves the fingerprint INTERLACE_ACTOR_FP gives where the manifest declares none", async () => {
     const m = makeManifest();
     const route = new WellKnownInterlaceRoute({ ...m, actor: { ...m.actor, fingerprint: "" } });
-    const res = await route.handle(new Request(`http://x${PATH}`), fakeEnv(ENV_ACTOR));
+    const res = await route.handle(new Request(`http://x${PATH}`), gatewayEnv(ENV_ACTOR));
     expect(res.status).toBe(200);
     const body = await res.json() as { actor: { fingerprint: string } };
     expect(body.actor.fingerprint).toBe(OTHER_FINGERPRINT);
@@ -324,7 +329,7 @@ describe("WellKnownInterlaceRoute.handle", () => {
   });
 
   it("answers a reader whose copy lacks a notice of an epoch's compromise with the page, not a 304 (RECEIPTS.md §2.7)", async () => {
-    const at = withTrustStoreOfItsOwn(Object.assign({}, env, fakeEnv()) as Env);
+    const at = gatewayEnv();
     const trust = trustStoreStub(at);
     expect(await trust.recordReceiptKey(1, new Uint8Array(32).fill(1))).toEqual({ recorded: true });
     const route = new WellKnownInterlaceRoute(makeManifest());
@@ -343,8 +348,7 @@ describe("WellKnownInterlaceRoute.handle", () => {
   });
 
   it("indexes the epochs the gateway records its receipt keys at: the newest as current_epoch, the one before retired (RECEIPTS.md §2.2.1 step 7, §2.3)", async () => {
-    // A gateway of its own: the pool keeps the file's trust store across its tests.
-    const at = withTrustStoreOfItsOwn(Object.assign({}, env, fakeEnv()) as Env);
+    const at = gatewayEnv();
     const trust = trustStoreStub(at);
     expect(await trust.recordReceiptKey(1, new Uint8Array(32).fill(1))).toEqual({ recorded: true });
     expect(await trust.recordReceiptKey(2, new Uint8Array(32).fill(2))).toEqual({ recorded: true });
@@ -357,6 +361,41 @@ describe("WellKnownInterlaceRoute.handle", () => {
       { epoch: 1, status: "retired" },
     ]);
     expect((await trust.getCaBundle(2))?.signing_key_pubkey_b64u).toBe(base64UrlEncode(new Uint8Array(32).fill(2)));
+  });
+
+  it("indexes no epoch, and no current one, before the gateway records a receipt key", async () => {
+    const res = await new WellKnownInterlaceRoute(makeManifest()).handle(new Request(`http://x${PATH}`), gatewayEnv());
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ current_epoch: null, epochs: [] });
+  });
+
+  // RECEIPTS.md §2.3: the index keeps every epoch it has listed, so one that
+  // lists none says the gateway has recorded none.
+  it.each([
+    ["its trust store cannot read them", async () => {
+      const at = gatewayEnv();
+      expect(await trustStoreStub(at).recordReceiptKey(1, new Uint8Array(32).fill(1))).toEqual({ recorded: true });
+      await loseTable(trustStoreStub(at), "actor_ca_bundle");
+      return at;
+    }, { type: "Error", message: "no such table: actor_ca_bundle: SQLITE_ERROR" }],
+    ["it has no trust store", async () => fakeEnv(), { type: "TypeError", message: "Cannot read properties of undefined (reading 'get')" }],
+  ])("answers 503, and no index without its epochs, when %s, and logs why", async (_what, deployed, cause) => {
+    const at = await deployed();
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const res = await new WellKnownInterlaceRoute(makeManifest()).handle(new Request(`http://x${PATH}`), at);
+      expect(res.status).toBe(503);
+      expect(res.headers.get("content-type")).toBe("application/json; charset=utf-8");
+      expect(res.headers.get("cache-control")).toBe("no-store");
+      expect(res.headers.get("etag")).toBeNull();
+      expect(await res.json()).toEqual({ error: "epochs_unavailable" });
+      expect(error.mock.calls.map(([line]) => JSON.parse(String(line)) as unknown)).toEqual([{
+        target: "well_known", op: "publish_actor", outcome: "epochs_unavailable",
+        err: { type: "EpochsUnavailableError", message: "the trust store's epochs cannot be read", cause },
+      }]);
+    } finally {
+      error.mockRestore();
+    }
   });
 });
 
@@ -391,7 +430,7 @@ describe("WellKnownInterlaceRoute.handle in a run", () => {
   const PATH = "/.well-known/interlace/index.json";
 
   it("publishes the run's authority and its one epoch, whatever the manifest, the environment and TrustStore say, and the deployment's facts the manifest declares", async () => {
-    const at = withTrustStoreOfItsOwn(Object.assign({}, env, fakeEnv(ENV_ACTOR)) as Env);
+    const at = gatewayEnv(ENV_ACTOR);
     expect(await trustStoreStub(at).recordReceiptKey(1, new Uint8Array(32).fill(1))).toEqual({ recorded: true });
     const m = makeManifest();
     const route = new WellKnownInterlaceRoute({ ...m, actor: { ...m.actor, attestationRepo: "github.com/example/attestations" } });
@@ -436,7 +475,7 @@ describe("WellKnownInterlaceRoute.handle in a run", () => {
 
   it("is not a run without a run's signer: dev mode alone publishes the declared actor", async () => {
     const res = await new WellKnownInterlaceRoute(makeManifest()).handle(
-      new Request(`http://x${PATH}`), inRun(fakeEnv(), { DEV_RECEIPT_SIGNER: undefined }));
+      new Request(`http://x${PATH}`), inRun(gatewayEnv(), { DEV_RECEIPT_SIGNER: undefined }));
     expect(res.status).toBe(200);
     expect((await res.json() as { actor: { fingerprint: string } }).actor.fingerprint).toBe(ACTOR_FINGERPRINT);
   });

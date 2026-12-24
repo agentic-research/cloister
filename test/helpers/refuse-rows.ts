@@ -1,7 +1,9 @@
-// A store whose table refuses rows. A test of what follows a write that fails
-// makes the statement that writes fail, with a SQLite trigger on the table it
-// writes to. The store and its caller run the code they run anywhere, and see
-// what a failed statement gives them, so nothing in `src/` is there for a test.
+// A store whose table refuses rows, or is gone. A test of what follows a
+// write that fails makes the statement that writes fail, with a SQLite
+// trigger on the table it writes to (`refuseRows`), and one of what follows a
+// read that fails takes the table away (`loseTable`). The store and its
+// caller run the code they run anywhere, and see what a failed statement
+// gives them, so nothing in `src/` is there for a test.
 //
 // Called through a stub, the method that writes the rows is not `async`, or
 // awaits something before it writes them. The pool's wrapper of a Durable
@@ -30,6 +32,18 @@ export async function refuseRows<O extends DurableObject>(
       `CREATE TRIGGER refuse_${table} BEFORE INSERT ON ${table} ${when === undefined ? "" : `WHEN ${when} `}` +
       "BEGIN SELECT RAISE(ABORT, 'refused by the test'); END",
     );
+  });
+}
+
+/**
+ * `table` is gone: every statement that reads it fails from now on, as every
+ * one that writes to it does. SQLite fires a trigger on no read, so a test of
+ * what follows a read that fails takes the table away. A store that starts
+ * again makes its tables anew, so the store is one no other test reads.
+ */
+export async function loseTable<O extends DurableObject>(stub: DurableObjectStub<O>, table: string): Promise<void> {
+  await runInDurableObject(stub, (_, state) => {
+    state.storage.sql.exec(`DROP TABLE ${table}`);
   });
 }
 

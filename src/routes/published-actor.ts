@@ -34,7 +34,11 @@ export interface PublishedActor {
   readonly algorithm: string;
 }
 
-/** Where a verifier finds the key a receipt's epoch names (RECEIPTS.md §2.2.1 step 8). */
+/**
+ * Where a verifier finds the key a receipt's epoch names (RECEIPTS.md §2.2.1
+ * step 8). An empty list, or a null, says the gateway publishes none, so a
+ * read that fails throws `EpochsUnavailableError`.
+ */
 export interface ReceiptEpochs {
   /** Every epoch the gateway publishes, newest first. */
   list(): Promise<readonly ActorCaBundleEntry[]>;
@@ -53,7 +57,7 @@ export interface Publication {
  * What the gateway publishes of itself: in a run, the run's authority and its
  * epoch; otherwise the declared actor (`declaredActor`) and the epochs
  * TrustStore records. Throws what each throws for settings that name no
- * actor, which `misconfigured` answers.
+ * actor, which `unpublished` answers.
  */
 export async function publication(manifest: Gateway, env: Env): Promise<Publication> {
   const run = await runAuthority(env);
@@ -139,20 +143,33 @@ function runEpochs(run: RunAuthority): ReceiptEpochs {
 
 /** The epochs TrustStore records the gateway's own receipt keys at (ADR-0007, amended 2026-12-24). */
 function recordedEpochs(env: Env): ReceiptEpochs {
+  const read = async <T>(ask: () => Promise<T>): Promise<T> => {
+    try {
+      return await ask();
+    } catch (error) {
+      throw new EpochsUnavailableError("the trust store's epochs cannot be read", { cause: error });
+    }
+  };
   return {
-    list: () => trustStoreStub(env).listCaBundleEpochs(),
-    entry: (epoch) => trustStoreStub(env).getCaBundle(epoch),
+    list: () => read(() => trustStoreStub(env).listCaBundleEpochs()),
+    entry: (epoch) => read(() => trustStoreStub(env).getCaBundle(epoch)),
   };
 }
 
+/** The epochs a gateway records cannot be read. The cause is what asking its trust store threw. */
+export class EpochsUnavailableError extends Error {
+  override readonly name = "EpochsUnavailableError";
+}
+
 /**
- * The answer a publishing route gives when the gateway's settings name no
- * actor, a run's (`runAuthority`) or the declared one's (`declaredActor`): a
- * 503, since what it would publish is no actor's, logged under `target` with
- * the error, which names the setting. Any other error is thrown again.
+ * The answer a publishing route gives when it cannot say what the gateway
+ * publishes: a 503, not to be kept, logged under `target` with the error. The
+ * settings name no actor, a run's (`runAuthority`) or the declared one's
+ * (`declaredActor`), and the error names the setting; or the epochs cannot be
+ * read (`recordedEpochs`). Any other error is thrown again.
  */
-export function misconfigured(error: unknown, target: string): Response {
-  const outcome = misconfiguration(error);
+export function unpublished(error: unknown, target: string): Response {
+  const outcome = unpublishedOutcome(error);
   if (outcome === null) throw error;
   logEvent("error", { target, op: "publish_actor", outcome, err: error });
   return new Response(JSON.stringify({ error: outcome }), {
@@ -161,8 +178,9 @@ export function misconfigured(error: unknown, target: string): Response {
   });
 }
 
-/** Whose settings `error` refuses, as a log and an answer name it, or null when it refuses none. */
-function misconfiguration(error: unknown): "run_misconfigured" | "actor_misconfigured" | null {
+/** Why `error` leaves the gateway nothing to publish, as a log and an answer name it, or null when it does not say. */
+function unpublishedOutcome(error: unknown): "run_misconfigured" | "actor_misconfigured" | "epochs_unavailable" | null {
   if (error instanceof ReceiptConfigError || error instanceof CaUnavailableError) return "run_misconfigured";
-  return error instanceof ActorConfigError ? "actor_misconfigured" : null;
+  if (error instanceof ActorConfigError) return "actor_misconfigured";
+  return error instanceof EpochsUnavailableError ? "epochs_unavailable" : null;
 }

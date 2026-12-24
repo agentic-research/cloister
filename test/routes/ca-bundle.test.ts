@@ -5,6 +5,7 @@ import { CaBundleRoute } from "../../src/routes/ca-bundle.ts";
 import { trustStoreStub } from "../../src/trust-store.ts";
 import type { Env } from "../../src/types.ts";
 import { base64UrlEncode } from "../../src/wire/base64.ts";
+import { loseTable } from "../helpers/refuse-rows.ts";
 import { withTrustStoreOfItsOwn } from "../helpers/trust-store.ts";
 import { MISCONFIGURED_RUNS, RUN_EPOCH, RUN_ISSUED_AT_MS, RUN_MASTER, inRun } from "../helpers/run-authority.ts";
 
@@ -113,6 +114,33 @@ describe("CaBundleRoute", () => {
     expect(resp.status).toBe(200);
     const body = await resp.json() as { compromise_notice?: string };
     expect(body.compromise_notice).toBe("the-notice-b64u");
+  });
+
+  it("answers 503 when the epochs cannot be read, the list and an epoch alike, and logs why: neither says there is none", async () => {
+    const at = deployment();
+    await recordKey(at, 1);
+    await loseTable(trustStoreStub(at), "actor_ca_bundle");
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      for (const path of ["/interlace/ca-bundle", "/interlace/ca-bundle/1"]) {
+        const resp = await route.handle(new Request(`https://example.com${path}`), at);
+        expect(resp.status, path).toBe(503);
+        expect(resp.headers.get("content-type"), path).toBe("application/json; charset=utf-8");
+        expect(resp.headers.get("cache-control"), path).toBe("no-store");
+        expect(resp.headers.get("etag"), path).toBeNull();
+        expect(await resp.json(), path).toEqual({ error: "epochs_unavailable" });
+      }
+      const record = {
+        target: "ca_bundle", op: "publish_actor", outcome: "epochs_unavailable",
+        err: {
+          type: "EpochsUnavailableError", message: "the trust store's epochs cannot be read",
+          cause: { type: "Error", message: "no such table: actor_ca_bundle: SQLITE_ERROR" },
+        },
+      };
+      expect(error.mock.calls.map(([line]) => JSON.parse(String(line)) as unknown)).toEqual([record, record]);
+    } finally {
+      error.mockRestore();
+    }
   });
 });
 

@@ -1539,6 +1539,43 @@ Threat model §11 row L.32. Tests: `test/routes/published-page.test.ts`,
 `test/wire/entity-tag.test.ts`, `test/routes/well-known.test.ts`,
 `lint/test/cached-answers.test.mjs`.
 
+## Amendment 2026-12-24 — a gateway that cannot read its epochs says so (cloister-ca2582)
+
+**Context.** The discovery index lists every epoch the gateway records a
+receipt key at, the retired ones with the current one, and keeps them
+(RECEIPTS.md §2.3). A peer takes a receipt's epoch and its key from what the
+gateway publishes (§2.2.1 steps 7-8), and an auditor a retired epoch's
+(§2.2.2). So an index that lists no epoch says that the gateway has recorded
+none, and any cache may keep it. The gateway reads its epochs from TrustStore
+as it answers, and a read can fail.
+
+**Decision.**
+
+- A gateway that cannot read its epochs publishes none of what it writes from
+  them. The index, `/interlace/ca-bundle` and `/interlace/ca-bundle/<epoch>`
+  answer 503, `{"error":"epochs_unavailable"}`, not to be cached, and the log
+  holds what asking the trust store threw.
+- One function writes that answer, as it writes the one for settings that name
+  no actor (`unpublished`, `src/routes/published-actor.ts`). The read itself
+  says that it failed (`EpochsUnavailableError`), whatever stopped it, a
+  binding the deployment lacks included, so no route has to tell a failed read
+  from an empty one.
+- The index is not served in part. Its actor, policy and capabilities are the
+  declaration's, and could be written without the store, but the page would
+  hold no epochs, which is what it says when there are none.
+- A gateway that names no actor answers its index 404 and reads no epochs, and
+  a run's gateway takes its authority's one epoch from the run's variables
+  (ADR-0042, amended 2026-12-24). Neither asks the store.
+
+**Consequences.**
+
+- A page that lists no epoch, and a 404 for one, are what the store records.
+- A reader whose copy is within its age goes on with it, and any other is told
+  to ask again later. The answer names no time, since the gateway knows none.
+
+Threat model §11 row L.33. Tests: `test/routes/well-known.test.ts`,
+`test/routes/ca-bundle.test.ts`, `test/routes/published-actor.test.ts`.
+
 ## See also
 
 - [ADR-0001](0001-workerd-mcp-gateway.md) — workerd choice; closes the
