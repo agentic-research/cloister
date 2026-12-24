@@ -153,9 +153,11 @@ signs each request it forwards with a certificate printed by the program
 `http://127.0.0.1:8799/mcp`. It relays a 2xx answer on `/mcp` once the
 receipt the gateway signs for it verifies against the key it is given,
 `HARNESS_SHIM_RECEIPT_KEY`, and answers one without a valid receipt with 502
-([What it checks](../../src/harness-shim/README.md#what-it-checks)).
-`cloister run` starts one for its agent, with the run's certificates and its
-authority's receipt key.
+([What it checks](../../src/harness-shim/README.md#what-it-checks)), keeping
+each receipt that verifies in the file `HARNESS_SHIM_RECEIPT_LOG` names
+([What it keeps](../../src/harness-shim/README.md#what-it-keeps)).
+`cloister run` starts one for its agent, with the run's certificates, its
+authority's receipt key and a file of the run's own to keep receipts in.
 
 ## Common failure modes
 
@@ -166,6 +168,7 @@ authority's receipt key.
 | HTTP 401 with JSON-RPC error `-32001` | The request carries no lease: the client sent it straight to the gateway | Send it through the harness shim, or sign it ([Auth](#auth-every-call-carries-a-lease)) |
 | HTTP 503 with JSON-RPC error `-32005` | The gateway has no authority key to check a lease against | Give it the authority's public key as `INTERLACE_ROOT_PUBKEY` ([ADR-0053](../adr/0053-lease-gate-authority-resolution.md)) |
 | HTTP 502 `shim_receipt_refused` from the shim | The gateway's answer carries no receipt, or one that does not verify against the shim's key, epoch and fingerprint (`reason` says which) | Have the gateway sign receipts, and give the shim the key it signs with ([What it checks](../../src/harness-shim/README.md#what-it-checks)) |
+| HTTP 500 `shim_receipt_not_kept` from the shim | The shim could not write a receipt to the file `HARNESS_SHIM_RECEIPT_LOG` names (its stderr names the system's error, such as `ENOSPC`), and answers every later one so until it is restarted | Free the disk or mend the file, then restart the shim ([What it keeps](../../src/harness-shim/README.md#what-it-keeps)) |
 | HTTP 503 `shim_receipt_key_unset` from the shim | The shim was given no receipt key | Set `HARNESS_SHIM_RECEIPT_KEY` ([Run it](../../src/harness-shim/README.md#run-it)) |
 | 503 on `/identity/*` | notme isn't listening where the run reaches it | `cd ../notme/worker && wrangler dev --port 8788` (GETTING-STARTED.md §6b), the address `task serve:local` gives `cloister.NOTME`; run standalone, only `/identity/*` fails |
 | Tool calls hang | Backend (mache, ley-line-open) is unreachable | Check the specific `*_MCP_URL` env — `curl $URL` should return a response |

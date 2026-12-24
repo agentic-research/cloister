@@ -42,7 +42,7 @@ import { execFileSync, spawn as nodeSpawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   writeFileSync, rmSync, existsSync, readFileSync, realpathSync,
-  lstatSync, mkdirSync, accessSync, constants,
+  lstatSync, mkdirSync, accessSync, constants, statSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { resolve, join, dirname } from "node:path";
@@ -139,14 +139,18 @@ function requestedShimPort(request) {
 }
 
 /**
- * The directory each run keeps what it gives the gateway in, a directory of
- * its own beneath it (`performSetup`): one of the operator's state, which no
- * grant of a confined run reaches (`withheldTrees`).
+ * Where runs keep what is theirs in the operator's state, which no grant of a
+ * confined run reaches (`withheldTrees`): the directory each run keeps what it
+ * gives the gateway in, a directory of its own beneath it (`performSetup`),
+ * and the one each keeps the receipts its shim verifies in, a file of its own
+ * there, which outlives the run.
  *
  * @param {LaunchDeps} deps
+ * @returns {{runs: string, receipts: string}}
  */
-function harnessRuns(deps) {
-  return resolveInstallLayout({ env: deps.env ?? process.env, home: (deps.homedir ?? homedir)() }).harnessRuns;
+function runState(deps) {
+  const layout = resolveInstallLayout({ env: deps.env ?? process.env, home: (deps.homedir ?? homedir)() });
+  return { runs: layout.harnessRuns, receipts: layout.harnessReceipts };
 }
 
 /**
@@ -417,7 +421,7 @@ export async function resolvePlan(request, deps = {}) {
   // checkout does, and the sandbox is held to both. --setup-only starts none.
   const companions = setupOnly ? [] : companionWorkers(root, deps);
 
-  const runs = harnessRuns(deps);
+  const state = runState(deps);
   let sandbox = null;
   if (request.sandbox) {
     sandbox = resolveSandbox(request.sandbox, target, root, companions, {
@@ -425,9 +429,10 @@ export async function resolvePlan(request, deps = {}) {
       env: deps.env ?? process.env,
       deps,
       resolveNativeHelper: deps.resolveNativeHelper ?? resolveNativeHelper,
-      runs,
+      state,
     });
   }
+  const runId = randomUUID();
 
   return {
     root,
@@ -444,7 +449,11 @@ export async function resolvePlan(request, deps = {}) {
     certificateLifetimeSeconds,
     // The run's own directory, named now and made once the run's authority
     // is, beneath one no grant reaches (`withheldTrees`).
-    runDir: join(runs, randomUUID()),
+    runDir: join(state.runs, runId),
+    // The file the run's shim keeps the receipts it verifies in, named for
+    // the run beneath a directory no grant reaches, which setup makes; the
+    // shim makes the file (src/harness-shim/receipt-log.ts).
+    receiptLog: join(state.receipts, `${runId}.jsonl`),
     // Declared skills, carried so verifySkills can run against the resolved
     // plan — BEFORE performSetup mints anything (ADR-0061).
     skills,
@@ -553,7 +562,7 @@ export async function describeRun(request, deps = {}) {
   const confined = confinedFilesystem(request.sandbox, workdirs, target, null, deps);
   const overlaps = withheldOverlaps(
     confined.filesystem.grants,
-    withheldTrees(request.root, companions, confined.home, harnessRuns(deps)),
+    withheldTrees(request.root, companions, confined.home, runState(deps)),
   );
   // A root the command names that reaches a tree is the command's to change,
   // so the dry run refuses it as a run does, in the same words.
@@ -731,11 +740,11 @@ function resolveAuth(target, request) {
  * @param {{service: string, envVar: string, dir: string | null}[]} companions  the Workers the run
  *   starts, whose directories serve it as the checkout does
  * @param {{run: Function, env: Record<string,string|undefined>, deps: LaunchDeps,
- *          resolveNativeHelper: Function, runs: string}} io  `runs` is the directory each
- *   run keeps its gateway variables in, which no grant may reach
+ *          resolveNativeHelper: Function, state: {runs: string, receipts: string}}} io  `state`
+ *   is where runs keep what is theirs (`runState`), which no grant may reach
  * @returns {import("./types.mjs").SandboxPlan}
  */
-function resolveSandbox(requested, target, root, companions, { run, env, deps, resolveNativeHelper, runs }) {
+function resolveSandbox(requested, target, root, companions, { run, env, deps, resolveNativeHelper, state }) {
   // The roots are checked first, and what the run grants is held to the trees
   // no grant may reach before the installed helper is read and before the
   // executable's refusal is made. Neither of those is the security
@@ -800,7 +809,7 @@ function resolveSandbox(requested, target, root, companions, { run, env, deps, r
   // and 2026-12-22). One list: the run's manifest states the grants checked
   // here, and the sandbox applies that manifest.
   const placed = confinedFilesystem(requested, workdirs, target, installDir, deps);
-  refuseWithheld(withheldOverlaps(placed.filesystem.grants, withheldTrees(root, companions, placed.home, runs)));
+  refuseWithheld(withheldOverlaps(placed.filesystem.grants, withheldTrees(root, companions, placed.home, state)));
   if (unresolved) throw unresolved;
 
   const confineBin = resolveNativeHelper({ root, env });
@@ -942,6 +951,56 @@ function makeRunDir(runDir, mkdir) {
 }
 
 /**
+ * Make the directory runs keep the receipts their harness shim verifies in,
+ * as needed, which only the operator may open. Each run's log is a file of its
+ * own there, which the shim makes (src/harness-shim/receipt-log.ts), and which
+ * outlives the run, so the directory is not among what the run removes.
+ *
+ * @param {string} dir
+ * @param {(path: string, options: {recursive?: boolean, mode: number}) => void} mkdir
+ */
+function makeReceiptsDir(dir, mkdir) {
+  try {
+    mkdir(dir, { recursive: true, mode: 0o700 });
+  } catch (error) {
+    throw new PreconditionError(
+      `the directory runs keep their receipts in, ${dir}, could not be made ` +
+      `(${String(/** @type {{code?: unknown}} */ (error)?.code ?? error)}). A run makes it beneath ` +
+      `cloister's state directory: set CLOISTER_STATE_DIR to a directory you can write.`,
+      2,
+    );
+  }
+}
+
+/**
+ * What becomes of a run's receipt log once the run's shim has stopped: a log
+ * that holds receipts stays, the operator's record of what the gateway
+ * answered, and the run says where it is; one that holds none goes. A shim
+ * that has not ended may still write to it, so then the log stays whatever it
+ * holds. A shim that stopped before it made the file leaves none.
+ *
+ * @param {string} path
+ * @param {boolean} shimEnded
+ * @param {{stat: (path: string) => {size: number}, rm: typeof rmSync, log: (line: string) => void}} io
+ */
+function settleReceiptLog(path, shimEnded, { stat, rm, log }) {
+  let size;
+  try {
+    size = stat(path).size;
+  } catch (error) {
+    const code = /** @type {{code?: unknown}} */ (error)?.code;
+    if (code === "ENOENT") return;
+    log(`cloister — the receipts the harness shim verified are in ${path}, which could not be read (${String(code ?? error)}).`);
+    return;
+  }
+  if (size === 0 && shimEnded) {
+    removeWritten([path], rm, log);
+    return;
+  }
+  log(`cloister — the receipts the harness shim verified are kept in ${path}.`);
+}
+
+/**
  * Remove what a run wrote, each path whole, and say which one stays.
  *
  * @param {string[]} paths
@@ -1034,6 +1093,7 @@ export async function performSetup(plan, deps = {}) {
     deps.stop?.throwIfAborted();
     makeRunDir(plan.runDir, mkdir);
     written.push(plan.runDir);
+    makeReceiptsDir(dirname(plan.receiptLog), mkdir);
     const variablesPath = join(plan.runDir, GATEWAY_VARIABLES);
     // Made by this write alone (`wx`), and readable by the operator alone.
     write(variablesPath, text, { mode: 0o600, flag: "wx" });
@@ -1293,9 +1353,11 @@ export function assertPortsFree(ports, deps = {}) {
  * own Authorization on only in audit mode. The run's authority signs the
  * receipts of its gateway's answers (`runReceiptSigner`,
  * src/routes/receipt-emitter.ts), so the shim holds each to the authority's
- * key, epoch and fingerprint (ADR-0040, amended 2026-12-23).
+ * key, epoch and fingerprint (ADR-0040, amended 2026-12-23), and keeps each
+ * that verifies in the run's receipt log before it relays the answer
+ * (ADR-0040, amended 2026-12-24).
  *
- * @param {Pick<import("./types.mjs").LaunchPlan, "shimPort" | "auth">} plan
+ * @param {Pick<import("./types.mjs").LaunchPlan, "shimPort" | "auth" | "receiptLog">} plan
  * @param {Pick<import("./dev-authority.mjs").DevAuthority, "masterPubB64Std" | "epoch" | "actorFp">} authority
  * @returns {Record<string, string>}
  */
@@ -1306,6 +1368,8 @@ export function shimEnvironment(plan, authority) {
     [SHIM_SETTINGS.receiptKey]: authority.masterPubB64Std,
     [SHIM_SETTINGS.receiptEpoch]: String(authority.epoch),
     [SHIM_SETTINGS.receiptActorFp]: hexEncode(authority.actorFp),
+    // Each receipt that verifies is kept there before its answer is relayed.
+    [SHIM_SETTINGS.receiptLog]: plan.receiptLog,
     // Audit preserves the harness's own Authorization (OAuth) through to
     // cloister's passthrough proxy; custody strips it (cloister injects).
     ...(plan.auth.mode === "audit" ? { [SHIM_SETTINGS.preserveAuth]: "1" } : {}),
@@ -1407,6 +1471,8 @@ export async function launchSession(plan, artifacts, deps = {}) {
   const started = [];
   /** @type {any} */
   let confined = null;
+  /** @type {any} the harness shim, once it is started, which keeps the run's receipts */
+  let shimChild = null;
   let scratchMade = false;
 
   // The waits a start makes end when the run does, whatever ends it.
@@ -1429,6 +1495,8 @@ export async function launchSession(plan, artifacts, deps = {}) {
    * @param {import("./types.mjs").SessionEnd} end
    */
   const tearDown = async (end) => {
+    /** Whether the shim is known to have ended, so it writes no more receipts. */
+    let shimEnded = false;
     try {
       stop?.removeEventListener("abort", onStop);
       ending.abort();
@@ -1464,10 +1532,16 @@ export async function launchSession(plan, artifacts, deps = {}) {
         if (how === "killed") log(`cloister — ${name} had not ended a grace period after SIGTERM, and was killed`);
         if (how === "running") log(`cloister — ${name} (process group ${child.pid}) has not ended after SIGKILL`);
       }
+      const shimStop = stopped.find(({ child }) => child === shimChild);
+      shimEnded = shimStop !== undefined && shimStop.how !== "running";
     } catch (error) {
       log(`cloister — stopping the run failed: ${error instanceof Error ? error.message : String(error)}`);
       end = { ...end, code: end.code || 1 };
     } finally {
+      // The receipts the shim kept are the operator's record of what the
+      // gateway answered: the run says where they are, whatever else failed,
+      // and removes a log that holds none only once the shim has ended.
+      if (shimChild !== null) settleReceiptLog(plan.receiptLog, shimEnded, { stat: deps.statSync ?? statSync, rm, log });
       // The run's receipt signer stops last, once what it signs for has been
       // stopped, whatever else failed.
       await closeReceiptSigner(artifacts.receiptSigner, log);
@@ -1628,6 +1702,7 @@ export async function launchSession(plan, artifacts, deps = {}) {
       env: shimEnvironment(plan, authority),
     });
     started.push({ name: "the harness shim", child: shim });
+    shimChild = shim;
     watch("the harness shim", shim, "required");
     serveCertificates(shim, authority, log);
     // The harness's first request goes to the shim, so it is listening first.

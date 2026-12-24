@@ -249,6 +249,18 @@ The checkout holds no `.dev.vars`: no launch reads one, and a `wrangler dev`
 started by hand binds one in place of `.env.local`. `task lint` refuses one
 (`config:check`), and so does each launch.
 
+### What a run keeps
+
+The harness shim keeps each receipt it verifies on `/mcp`, with what the
+receipt commits to, before it relays the answer
+([what it keeps](../src/harness-shim/README.md#what-it-keeps)), in a file of
+the run's own, `~/.local/state/cloister/harness-receipts/<run id>.jsonl`
+(`$CLOISTER_STATE_DIR/harness-receipts/` when that is set). The directory is
+readable by you alone, no grant of a confined run reaches it, and a `--repo`
+that holds it is refused. The file outlives the run: when the run ends it
+says where the receipts are kept, and removes the file when the shim kept
+none.
+
 ---
 
 ## How a run ends
@@ -279,7 +291,8 @@ group, so the run signals the harness alone, and what the harness started is
 the harness's to stop. The run removes its own directory with what it gives
 the gateway and the policy, and the run's scratch directory once the harness
 has ended. A stop while the run's authority is made, or an authority that
-cannot be made, leaves none of them.
+cannot be made, leaves none of them. The file its shim keeps receipts in
+stays ([above](#what-a-run-keeps)).
 Only a cloister killed outright (`kill -9`) leaves them, with its processes
 still holding their ports, which the next run refuses to start on.
 

@@ -23,4 +23,9 @@ export const SHIM_SETTINGS = {
   receiptEpoch: "HARNESS_SHIM_RECEIPT_EPOCH",
   /** The actor fingerprint each receipt names, 64 hex digits; SHA-256 of the key when unset. */
   receiptActorFp: "HARNESS_SHIM_RECEIPT_ACTOR_FP",
+  /**
+   * The absolute path of the file the shim keeps each receipt it verifies in,
+   * with what the receipt commits to; unset, it keeps none.
+   */
+  receiptLog: "HARNESS_SHIM_RECEIPT_LOG",
 } as const;

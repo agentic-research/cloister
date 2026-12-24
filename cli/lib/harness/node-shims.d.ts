@@ -59,7 +59,8 @@ declare module "node:fs" {
   // ./run-filesystem.mjs tells two names of one directory apart by the file
   // each names, its device and inode, read whole as bigints.
   export function statSync(path: string, options: { bigint: true }): { dev: bigint; ino: bigint; isDirectory(): boolean };
-  export function statSync(path: string): { isDirectory(): boolean };
+  // ./launch.mjs reads the size of a run's receipt log once its shim stops.
+  export function statSync(path: string): { isDirectory(): boolean; size: number };
   export function realpathSync(path: string): string;
   // The platform's realpath(3), which also writes each name in the case the
   // volume stores it.

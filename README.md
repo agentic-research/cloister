@@ -424,7 +424,10 @@ after the gateway signs changes them
 harness shim is such a client: on `/mcp` it relays a 2xx answer once its
 receipt verifies against the key it is given, and answers one without a valid
 receipt with 502
-([src/harness-shim](src/harness-shim/README.md#what-it-checks)).
+([src/harness-shim](src/harness-shim/README.md#what-it-checks)). It keeps
+each receipt that verifies, with what it commits to, in the file it is named,
+and `cloister run` names its shim a file of the run's own
+([what it keeps](src/harness-shim/README.md#what-it-keeps)).
 
 The same code runs on Cloudflare Workers (`wrangler.toml`) and under
 `workerd` (`gateway/config.capnp`), and `lint:binding-parity` holds the two to

@@ -102,7 +102,7 @@ async function shimBeforeGateway(t) {
   const { server: gateway, arrived } = receiptingGateway({ key, answer: () => new Response("ok") });
   const gatewayOrigin = `http://127.0.0.1:${await listening(gateway)}`;
   const asked = { count: 0 };
-  const shim = createShimServer({ port: 0, cloisterBaseUrl: gatewayOrigin, preserveAuth: false, receipts: pinOf(key) }, () => {
+  const shim = createShimServer({ port: 0, cloisterBaseUrl: gatewayOrigin, preserveAuth: false, receipts: pinOf(key), receiptLog: null }, () => {
     asked.count += 1;
     return identity;
   });
@@ -224,7 +224,7 @@ test("a redirect the gateway answers with is the answer the shim relays: it foll
   // A 3xx answer owes no receipt, so the key the shim holds receipts to
   // signs none here.
   const receipts = pinOf(await receiptKey());
-  const shim = createShimServer({ port: 0, cloisterBaseUrl: gatewayOrigin, preserveAuth: true, receipts }, () => identity);
+  const shim = createShimServer({ port: 0, cloisterBaseUrl: gatewayOrigin, preserveAuth: true, receipts, receiptLog: null }, () => identity);
   const shimPort = await listening(shim);
   t.after(async () => {
     await closed(shim);

@@ -3,7 +3,7 @@
 // The shim is a host-side Node program that lives outside the workers tsconfig
 // (which types globals via @cloudflare/workers-types, not @types/node). Rather
 // than add @types/node — which fights this repo's pinned-pnpm store — we declare
-// exactly the surface the shim (`index.ts`, `main.ts`, `certificate-source.ts`) touches. Web APIs (fetch, Headers, Response,
+// exactly the surface the shim (`index.ts`, `main.ts`, `certificate-source.ts`, `receipt-log.ts`) touches. Web APIs (fetch, Headers, Response,
 // crypto, ReadableStream, TextEncoder, atob/btoa) come from `lib: ["DOM"]` in
 // this directory's tsconfig. Runtime correctness is proven by the smoke run in
 // README.md, not just tsc. Per cloister-caab2d.
@@ -68,7 +68,32 @@ declare module "node:crypto" {
   }
 }
 
-// The certificate command is named by its absolute path (index.ts).
+// The file the shim keeps the receipts it verifies in (receipt-log.ts): opened
+// to append, a line written whole at a time, and synced to the disk after each.
+declare module "node:fs" {
+  export interface Stats {
+    readonly size: number;
+    isFile(): boolean;
+  }
+  export function openSync(path: string, flags: "a+", mode: number): number;
+  export function fstatSync(fd: number): Stats;
+  export function readSync(fd: number, buffer: Uint8Array, offset: number, length: number, position: number): number;
+  export function writeSync(fd: number, buffer: Uint8Array): number;
+  // With a null position, a file opened to append is written at its end.
+  export function write(
+    fd: number,
+    buffer: Uint8Array,
+    offset: number,
+    length: number,
+    position: null,
+    callback: (error: Error | null, written: number) => void,
+  ): void;
+  export function fdatasync(fd: number, callback: (error: Error | null) => void): void;
+  export function closeSync(fd: number): void;
+}
+
+// The certificate command and the receipt log are named by their absolute
+// paths (index.ts).
 declare module "node:path" {
   export function isAbsolute(path: string): boolean;
 }

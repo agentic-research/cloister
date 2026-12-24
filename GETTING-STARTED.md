@@ -611,7 +611,10 @@ once its receipt verifies against the key the shim is given,
 ([`RECEIPT_SIGNING_KEY`](#10-hardening-for-prod), or notme's signer), and the
 shim is given the public key it signs with
 ([what it checks](src/harness-shim/README.md#what-it-checks)). An answer
-without a valid receipt reaches you as `502 shim_receipt_refused`.
+without a valid receipt reaches you as `502 shim_receipt_refused`. A shim
+named a file by `HARNESS_SHIM_RECEIPT_LOG` keeps each receipt there, with what
+it commits to, before it relays the answer, as the one `cloister run` starts
+does ([what it keeps](src/harness-shim/README.md#what-it-keeps)).
 
 ```sh
 # List the MCP tools cloister exposes (bead_* + lsp_* + lifecycle)

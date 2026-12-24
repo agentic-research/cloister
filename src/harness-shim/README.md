@@ -7,7 +7,8 @@ each request and forwards to cloister, streaming the response back. An MCP
 client that cannot sign reaches the gateway's `/mcp` through it the same way
 ([what it forwards](#what-it-forwards)), and there the shim relays a 2xx
 answer once the receipt the gateway signs for it verifies
-([what it checks](#what-it-checks)).
+([what it checks](#what-it-checks)), keeping the receipt, when it is named a
+file, before it relays the answer ([what it keeps](#what-it-keeps)).
 
 The harness ends up holding a **localhost URL only** — not the LLM API key
 (vaulted in cloister, injected inside the `CredentialVault` DO) and not the
@@ -51,9 +52,11 @@ its settings from the environment (`settings.ts`):
 | `HARNESS_SHIM_RECEIPT_KEY` | the base64 of the 32-byte Ed25519 public key the gateway signs its receipts with, in either alphabet, padded or not; with none the shim answers `/mcp` itself ([what it checks](#what-it-checks)) |
 | `HARNESS_SHIM_RECEIPT_EPOCH` | the epoch the gateway signs at, in decimal digits with no leading zero (`1` when unset or empty, as the gateway reads `RECEIPT_EPOCH`) |
 | `HARNESS_SHIM_RECEIPT_ACTOR_FP` | the fingerprint the gateway's receipts name, 64 hex digits (the SHA-256 of the key when unset or empty, as the gateway reads `RECEIPT_ACTOR_FP`) |
+| `HARNESS_SHIM_RECEIPT_LOG` | the absolute path of the file, in a directory that exists, the shim keeps each receipt it verifies in, which it makes readable and writable by its owner alone when there is none; with none it keeps no receipt ([what it keeps](#what-it-keeps)) |
 
-The shim refuses at start an epoch or a fingerprint set with no key, and a
-setting written any other way, naming the setting and not its value.
+The shim refuses at start an epoch, a fingerprint or a log set with no key, a
+log it cannot keep receipts in, and a setting written any other way, naming
+the setting and not its value.
 
 The program prints one JSON object of three texts, each base64url without
 padding: the certificate's DER, the 32-byte Ed25519 seed of the key it names,
@@ -132,7 +135,8 @@ its lease signed and the answer as it arrived:
 
 | Answer on `/mcp` | What the harness receives |
 |---|---|
-| a 2xx whose receipt verifies | the answer as the gateway wrote it, its receipt with it |
+| a 2xx whose receipt verifies | the answer as the gateway wrote it, its receipt with it, once the receipt is kept when the shim is named a log |
+| a 2xx whose receipt verifies, from a shim that cannot keep it | `500 {"error":"shim_receipt_not_kept"}`, and no byte of the answer; the shim says why on stderr ([what it keeps](#what-it-keeps)) |
 | a 2xx with no receipt, or one that fails | `502 {"error":"shim_receipt_refused","reason":"…"}`, and no byte of the answer; the shim says why on stderr |
 | a 3xx, 4xx or 5xx | the answer as it is: none owes a receipt (§2.6) |
 | any, from a shim given no key | `503 {"error":"shim_receipt_key_unset","setting":"HARNESS_SHIM_RECEIPT_KEY"}`, before a certificate is asked for |
@@ -159,6 +163,50 @@ export HARNESS_SHIM_RECEIPT_KEY="$(printf %s "$RECEIPT_SIGNING_KEY" | base64 -d 
 A gateway bound to notme's receipt signer (`NOTME_RECEIPTS`) signs through
 notme instead, with notme's key and at notme's epoch, and its receipts name
 that key's SHA-256, so the shim is given notme's key and epoch.
+
+## What it keeps
+
+A receipt is kept by the peer it is sent to (RECEIPTS.md §2.5): an auditor
+checks it at any later time against the request it commits to and the answer
+as it arrived (§2.2.2), which only the shim holds. A shim named a file by
+`HARNESS_SHIM_RECEIPT_LOG` writes each receipt that verifies there, one record
+a line (JSON Lines), and relays the answer once the record's line is written
+whole and its data is on the disk (`receipt-log.ts`). So each answer the
+harness receives on `/mcp` has its record in the file, and a last line written
+in part, as a shim stopped while it wrote leaves, is a record whose answer was
+not relayed. A whole record's answer may not have reached the harness, which
+may have gone away once the record was written.
+
+Each record is a JSON object of the format `cloister/kept-receipt/v1`:
+
+| Field | What it holds |
+|---|---|
+| `version` | `"cloister/kept-receipt/v1"` |
+| `receipt` | the `Interlace-Receipt` header's value, as the answer carried it |
+| `request` | the base64 of the canonical bytes the request's lease signed: its method, URL, time, nonce and body (interlace-spec §3.2) |
+| `status` | the answer's status |
+| `headers` | each header of the answer the receipt commits to (RECEIPTS.md §2.1), as it arrived |
+| `body` | the base64 of the answer's body, as it arrived |
+| `key` | the base64 of the public key the shim checked the receipt against |
+| `arrivedMs` | the shim's clock as the answer arrived, in Unix milliseconds |
+
+They are what an auditor's check takes (`verifyReceiptVArchival`,
+[`src/wire/receipt-verify.ts`](../wire/receipt-verify.ts)).
+
+A record the shim cannot write is its own failure: it answers the request
+`500 {"error":"shim_receipt_not_kept"}`, with no byte of the answer, says why
+on stderr, naming the system's code for the failure and not the file's path,
+and refuses every later record the same way, so no record follows a line
+written in part. A file that ends in part of a line when the shim starts is
+given the line's end first.
+
+`cloister run` names its shim a file of the run's own,
+`~/.local/state/cloister/harness-receipts/<run id>.jsonl`
+(`$CLOISTER_STATE_DIR/harness-receipts/` when that is set), which outlives the
+run and no grant of a confined run reaches. When the run ends it says where
+the receipts are kept, and removes the file when the shim has ended and kept
+none. A run's receipts are signed by the run's own authority, whose public key
+each record carries.
 
 ## Where its certificates come from
 
@@ -217,6 +265,15 @@ The shim doesn't change that boundary; it only carries the lease.
   signed and another request's receipt, relay a 4xx or 5xx as it is, ask for
   the identity coding, and read its settings as the gateway reads its own;
   `cli/test/harness/receipt-wire.test.mjs` puts it before `wrangler dev`.
+- **What it keeps** — `lint/test/harness-shim-receipt-log.test.mjs` names the
+  shim a log and watches it keep each verified answer's receipt with what an
+  auditor checks it against, which V-archival verification accepts, before it
+  relays the answer; keep nothing of an answer that owes no receipt, one whose
+  receipt is refused, or the vault proxy's; answer 500 with no byte relayed
+  when a record cannot be written, and refuse each later one; write records
+  whole and in order; end a part line it finds; and refuse a log it cannot
+  keep receipts in. `cli/test/harness/receipt-wire.test.mjs` verifies the
+  record of an answer from `wrangler dev` as an auditor does.
 - **Its certificates** — `lint/test/harness-shim-cert-source.test.mjs` holds
   the identity checks, the renewal, the run's channel and the program, with
   certificates a run's authority issued; `lint/test/harness-shim-lifeline.test.mjs`

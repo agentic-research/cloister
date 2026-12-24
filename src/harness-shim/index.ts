@@ -13,7 +13,9 @@
 // (ADR-0040, amended 2026-12-23). On `/mcp` it relays a 2xx answer only once
 // its receipt verifies against the key the gateway signs its receipts with,
 // which the shim is given, as a peer of the gateway does (RECEIPTS.md §2.2.1,
-// §2.6). The harness holds a localhost URL only — not the LLM key (vaulted in
+// §2.6), and, when it is given a file to keep them in, once the receipt is
+// kept there with what it commits to (./receipt-log.ts; ADR-0040, amended
+// 2026-12-24). The harness holds a localhost URL only — not the LLM key (vaulted in
 // cloister) and not the signing key (held here). Per cloister-caab2d /
 // ADR-0040.
 //
@@ -36,11 +38,11 @@ import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { isAbsolute } from "node:path";
 import { Readable } from "node:stream";
-import { base64UrlDecode } from "../wire/base64.ts";
+import { base64Encode, base64UrlDecode } from "../wire/base64.ts";
 import { canonicalDecimalValue, tcpPortValue } from "../wire/decimal.ts";
 import { hexDecode } from "../wire/hex.ts";
 import { verifyReceiptPLive } from "../wire/receipt-verify.ts";
-import { INTERLACE_RECEIPT_HEADER } from "../wire/receipts.ts";
+import { committedHeaders, INTERLACE_RECEIPT_HEADER } from "../wire/receipts.ts";
 import { MCP_PATH, VAULT_PROXY_PREFIX } from "../manifest/route-paths.ts";
 import {
   channelAsk,
@@ -50,6 +52,7 @@ import {
   type RunChannel,
 } from "./certificate-source.ts";
 import { signLease, type EphemeralIdentity } from "./lease-signer.ts";
+import { KEPT_RECEIPT_VERSION, openReceiptLog, type ReceiptLog } from "./receipt-log.ts";
 import { SHIM_SETTINGS } from "./settings.ts";
 
 interface ShimConfig {
@@ -73,6 +76,11 @@ interface ShimConfig {
    * no key is named, and the shim forwards no request to `/mcp`.
    */
   receipts: ReceiptPin | null;
+  /**
+   * The file each receipt that verifies is kept in, before its answer is
+   * relayed, or null when none is named, and the shim keeps none.
+   */
+  receiptLog: ReceiptLog | null;
 }
 
 /**
@@ -154,7 +162,8 @@ const STRIP_ALWAYS = new Set(["host", "connection", "content-length"]);
  * Handle one inbound harness request on a surface: sign over the URL it goes
  * to (what the gateway verifies), and forward it. `pin` is what the answer's
  * receipt is held to, on `/mcp`: there the answer is read whole, and relayed
- * once a 2xx answer's receipt verifies. On the vault proxy, which signs no
+ * once a 2xx answer's receipt verifies and, when the shim keeps receipts, is
+ * kept. On the vault proxy, which signs no
  * receipt yet (RECEIPTS.md §2.6), `pin` is null, and the answer is streamed
  * back untouched (SSE fidelity).
  */
@@ -218,13 +227,39 @@ async function handleRequest(
   if (pin !== null) {
     const answer = new Uint8Array(await upstream.arrayBuffer());
     if (upstream.status >= 200 && upstream.status <= 299) {
-      const refusal = await receiptRefusal(pin, canonical, upstream, answer, arrivedMs);
-      if (refusal !== null) {
+      const verdict = await receiptVerdict(pin, canonical, upstream, answer, arrivedMs);
+      if ("refusal" in verdict) {
         // As if the gateway had answered 5xx (§2.2.1): no byte of it is relayed.
-        shimAnswer(res, 502, { error: "shim_receipt_refused", reason: refusal });
+        shimAnswer(res, 502, { error: "shim_receipt_refused", reason: verdict.refusal });
         // eslint-disable-next-line no-console -- operator-facing diagnostic
-        console.error(`harness-shim: the gateway's ${upstream.status} answer on ${MCP_PATH} is refused: ${refusal}`);
+        console.error(`harness-shim: the gateway's ${upstream.status} answer on ${MCP_PATH} is refused: ${verdict.refusal}`);
         return;
+      }
+      if (cfg.receiptLog !== null) {
+        // The answer is relayed once its receipt is on the disk, with what an
+        // auditor checks it against (RECEIPTS.md §2.2.2), so the harness holds
+        // no answer whose receipt the operator does not.
+        try {
+          await cfg.receiptLog.keep({
+            version: KEPT_RECEIPT_VERSION,
+            receipt: verdict.receipt,
+            request: base64Encode(canonical),
+            status: upstream.status,
+            headers: committedHeaders(upstream.headers),
+            body: base64Encode(answer),
+            key: base64Encode(pin.key),
+            arrivedMs,
+          });
+        } catch (error) {
+          // The shim's own failure, and no byte of the answer is relayed.
+          shimAnswer(res, 500, { error: "shim_receipt_not_kept" });
+          const why = error instanceof Error ? error.message : String(error);
+          // eslint-disable-next-line no-console -- operator-facing diagnostic
+          console.error(
+            `harness-shim: the gateway's ${upstream.status} answer on ${MCP_PATH} is not relayed: its receipt is not kept: ${why}`,
+          );
+          return;
+        }
       }
     }
     // A 3xx, 4xx or 5xx answer owes no receipt (§2.6), and is relayed as it is.
@@ -252,24 +287,27 @@ function relayHead(res: ServerResponse, upstream: Response): void {
   });
 }
 
+/** What became of a 2xx answer's receipt: the receipt, which verified, or why it is refused. */
+type ReceiptVerdict = { receipt: string } | { refusal: string };
+
 /**
- * Why the receipt of `upstream`, the gateway's 2xx answer on `/mcp`, is
- * refused, or null when it verifies, as a peer verifies one (RECEIPTS.md
- * §2.2.1, `verifyReceiptPLive`): against the request whose canonical bytes
- * are `requestCanon`, which the lease signed, and over the status and headers
- * as they arrived and `body`, the bytes of the answer, which the shim asked
- * for in the identity coding. An answer that carries no receipt is refused
+ * The receipt of `upstream`, the gateway's 2xx answer on `/mcp`, when it
+ * verifies, as a peer verifies one (RECEIPTS.md §2.2.1, `verifyReceiptPLive`),
+ * or why it is refused: against the request whose canonical bytes are
+ * `requestCanon`, which the lease signed, and over the status and headers as
+ * they arrived and `body`, the bytes of the answer, which the shim asked for
+ * in the identity coding. An answer that carries no receipt is refused
  * (§2.6). `arrivedMs` is the shim's clock as the answer arrived (step 12).
  */
-async function receiptRefusal(
+async function receiptVerdict(
   pin: ReceiptPin,
   requestCanon: Uint8Array,
   upstream: Response,
   body: Uint8Array,
   arrivedMs: number,
-): Promise<string | null> {
+): Promise<ReceiptVerdict> {
   const headerValue = upstream.headers.get(INTERLACE_RECEIPT_HEADER);
-  if (headerValue === null) return "the answer carries no receipt";
+  if (headerValue === null) return { refusal: "the answer carries no receipt" };
   const verified = await verifyReceiptPLive({
     headerValue,
     expectedActorFp: pin.actorFp,
@@ -281,7 +319,7 @@ async function receiptRefusal(
     responseStatus: upstream.status,
     nowMs: arrivedMs,
   });
-  return verified.ok ? null : verified.reason;
+  return verified.ok ? { receipt: headerValue } : { refusal: verified.reason };
 }
 
 function readBody(req: IncomingMessage): Promise<Uint8Array<ArrayBuffer>> {
@@ -431,12 +469,40 @@ export function receiptPin(getEnv: (k: string) => string | undefined): ReceiptPi
   }
 }
 
+/**
+ * The file `HARNESS_SHIM_RECEIPT_LOG` names, open to keep the receipts the
+ * shim verifies in (./receipt-log.ts), or null when it is unset or empty, and
+ * the shim keeps none. The file is named by its absolute path, since the
+ * directory the shim starts in is not the operator's to choose when a run
+ * starts it, and is made when there is none. A path that is not absolute, a
+ * file the shim cannot open to append to or that is not a regular file, and a
+ * log set where `pin` is null, as no request to `/mcp` is forwarded and no
+ * receipt would be kept, stop the shim, by the setting's name and not its
+ * value.
+ */
+function receiptLogAt(getEnv: (k: string) => string | undefined, pin: ReceiptPin | null): ReceiptLog | null {
+  const name = SHIM_SETTINGS.receiptLog;
+  const path = getEnv(name) ?? "";
+  if (path === "") return null;
+  if (pin === null) {
+    throw new Error(`harness-shim: ${name} is set, and ${SHIM_SETTINGS.receiptKey}, the key it goes with, is not`);
+  }
+  if (!isAbsolute(path)) throw new Error(`harness-shim: ${name} is not an absolute path`);
+  try {
+    return openReceiptLog(path);
+  } catch (error) {
+    const why = error instanceof Error ? error.message : String(error);
+    throw new Error(`harness-shim: ${name} names no file the shim can keep receipts in: ${why}`);
+  }
+}
+
 function loadConfig(getEnv: (k: string) => string | undefined): ShimConfig {
   const port = listenPort(getEnv);
   const cloisterBaseUrl = gatewayOrigin(getEnv);
   const preserveAuth = (getEnv(SHIM_SETTINGS.preserveAuth) ?? "") !== "";
   const receipts = receiptPin(getEnv);
-  return { port, cloisterBaseUrl, preserveAuth, receipts };
+  const receiptLog = receiptLogAt(getEnv, receipts);
+  return { port, cloisterBaseUrl, preserveAuth, receipts, receiptLog };
 }
 
 /**

@@ -80,7 +80,7 @@ async function shimBeforeGateway(t, options = {}) {
   const identity = await runIdentity();
   const asked = { count: 0 };
   const receipts = options.receipts === undefined ? pinOf(key) : options.receipts;
-  const shim = createShimServer({ port: 0, cloisterBaseUrl: gatewayOrigin, preserveAuth: false, receipts }, () => {
+  const shim = createShimServer({ port: 0, cloisterBaseUrl: gatewayOrigin, preserveAuth: false, receipts, receiptLog: null }, () => {
     asked.count += 1;
     return identity;
   });

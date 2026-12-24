@@ -9,7 +9,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -230,10 +230,102 @@ test("a step of the teardown that fails is reported, and the run still ends, wit
     errLog: (line) => said.push(line),
     stopGroup: () => { throw new Error("no such group"); },
   });
+  // The shim kept a receipt before the run ended.
+  writeFileSync(plan.receiptLog, "kept\n", { mode: 0o600 });
   harnessOf(plan, started).end(0);
   assert.deepEqual(await session.done, { code: 1, signal: null });
   assert.ok(said.includes("cloister — stopping the run failed: no such group"), said.join("\n"));
   assert.equal(existsSync(runDir), false);
+  // Whatever else failed, the run says where the receipts are, and keeps them.
+  assert.ok(said.includes(`cloister — the receipts the harness shim verified are kept in ${plan.receiptLog}.`), said.join("\n"));
+  assert.equal(readFileSync(plan.receiptLog, "utf8"), "kept\n");
+});
+
+// ── the receipts the shim kept ───────────────────────────────────────────
+
+/** What a run said of its receipt log. */
+const ofReceipts = (/** @type {string[]} */ said) => said.filter((line) => line.includes("receipts"));
+
+test("the receipts the shim kept stay where the run named them, as the shim wrote them, and the run says where once the shim has stopped", async (t) => {
+  const { plan, artifacts, deps, started } = confinedSession(t);
+  /** @type {string[]} */
+  const said = [];
+  const session = await launchSession(plan, artifacts, { ...deps, errLog: (line) => said.push(line) });
+  // The shim makes the log and keeps each receipt it verifies there
+  // (src/harness-shim/receipt-log.ts); a stand-in leaves what it would.
+  const kept = `${JSON.stringify({ version: "cloister/kept-receipt/v1" })}\n`;
+  writeFileSync(plan.receiptLog, kept, { mode: 0o600 });
+  assert.deepEqual(ofReceipts(said), [], "nothing is said of the log while the run runs");
+  harnessOf(plan, started).end(0);
+  assert.deepEqual(await session.done, { code: 0, signal: null });
+  assert.equal(readFileSync(plan.receiptLog, "utf8"), kept);
+  assert.deepEqual(ofReceipts(said), [`cloister — the receipts the harness shim verified are kept in ${plan.receiptLog}.`]);
+});
+
+test("a log that holds no receipt goes once the shim has ended, and the directory runs keep their receipts in stays", async (t) => {
+  const { plan, artifacts, deps, started } = confinedSession(t);
+  /** @type {string[]} */
+  const said = [];
+  const session = await launchSession(plan, artifacts, { ...deps, errLog: (line) => said.push(line) });
+  writeFileSync(plan.receiptLog, "", { mode: 0o600 });
+  harnessOf(plan, started).end(0);
+  assert.deepEqual(await session.done, { code: 0, signal: null });
+  assert.equal(existsSync(plan.receiptLog), false);
+  assert.equal(existsSync(dirname(plan.receiptLog)), true);
+  assert.deepEqual(ofReceipts(said), []);
+});
+
+test("a shim that made no log leaves nothing to say of one", async (t) => {
+  const { plan, artifacts, deps, started } = confinedSession(t);
+  /** @type {string[]} */
+  const said = [];
+  const session = await launchSession(plan, artifacts, { ...deps, errLog: (line) => said.push(line) });
+  harnessOf(plan, started).end(0);
+  assert.deepEqual(await session.done, { code: 0, signal: null });
+  assert.equal(existsSync(plan.receiptLog), false);
+  assert.deepEqual(ofReceipts(said), []);
+});
+
+test("a shim that has not ended may still write its log, so the run keeps the log, empty or not, and says where", async (t) => {
+  const { plan, artifacts, deps, started } = confinedSession(t);
+  /** @type {string[]} */
+  const said = [];
+  const session = await launchSession(plan, artifacts, {
+    ...deps,
+    errLog: (line) => said.push(line),
+    // The shim's group has not ended after SIGKILL; every other child ends.
+    stopGroup: async (/** @type {ReturnType<typeof standIn>} */ child) => {
+      child.kill("SIGTERM");
+      return child === shimOf(started) ? "running" : "ended";
+    },
+  });
+  writeFileSync(plan.receiptLog, "", { mode: 0o600 });
+  harnessOf(plan, started).end(0);
+  assert.deepEqual(await session.done, { code: 0, signal: null });
+  assert.equal(readFileSync(plan.receiptLog, "utf8"), "");
+  assert.deepEqual(ofReceipts(said), [`cloister — the receipts the harness shim verified are kept in ${plan.receiptLog}.`]);
+});
+
+test("a log whose size cannot be read is left as it is, and the run says where it is and why", async (t) => {
+  const { plan, artifacts, deps, started } = confinedSession(t);
+  /** @type {string[]} */
+  const said = [];
+  const denied = Object.assign(new Error("permission denied"), { code: "EACCES" });
+  const session = await launchSession(plan, artifacts, {
+    ...deps,
+    errLog: (line) => said.push(line),
+    statSync: (/** @type {string} */ path) => {
+      assert.equal(path, plan.receiptLog);
+      throw denied;
+    },
+  });
+  writeFileSync(plan.receiptLog, "", { mode: 0o600 });
+  harnessOf(plan, started).end(0);
+  assert.deepEqual(await session.done, { code: 0, signal: null });
+  assert.equal(existsSync(plan.receiptLog), true);
+  assert.deepEqual(ofReceipts(said), [
+    `cloister — the receipts the harness shim verified are in ${plan.receiptLog}, which could not be read (EACCES).`,
+  ]);
 });
 
 // ── the run, from the plan ───────────────────────────────────────────────
@@ -491,18 +583,21 @@ for (const [mode, preserved] of [["audit", { HARNESS_SHIM_PRESERVE_AUTH: "1" }],
         HARNESS_SHIM_RECEIPT_KEY: "operator-key-not-a-key",
         HARNESS_SHIM_RECEIPT_EPOCH: "7",
         HARNESS_SHIM_RECEIPT_ACTOR_FP: "ab".repeat(32),
+        HARNESS_SHIM_RECEIPT_LOG: "/operator/receipts.jsonl",
       },
     });
     const { options } = started.find(isShim);
     // Its settings, which are all it reads: no variable of the operator's,
     // not even one every process keeps.
-    // The receipts of the gateway's answers are signed by the run's authority.
+    // The receipts of the gateway's answers are signed by the run's authority,
+    // and the shim keeps each it verifies in the log the run names for it.
     assert.deepEqual(options.env, {
       HARNESS_SHIM_PORT: "8799",
       CLOISTER_BASE_URL: "http://127.0.0.1:8787",
       HARNESS_SHIM_RECEIPT_KEY: "master",
       HARNESS_SHIM_RECEIPT_EPOCH: "1",
       HARNESS_SHIM_RECEIPT_ACTOR_FP: "09".repeat(32),
+      HARNESS_SHIM_RECEIPT_LOG: plan.receiptLog,
       ...preserved,
     });
     harnessOf(plan, started).end(0);

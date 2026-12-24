@@ -95,7 +95,9 @@ refuses to start when one is the tree, lies inside it or holds it
 does one reach the directory runs keep what they give the gateway in, the dev
 CA's master and, in custody, the harness's key
 (`~/.local/state/cloister/harness-runs/`, beneath `$CLOISTER_STATE_DIR` when
-that is set; amended 2026-12-22).
+that is set; amended 2026-12-22), or the one they keep the receipts their
+harness shim verifies in (`harness-receipts/`, beside it;
+[ADR-0040](../adr/0040-harness-in-cloister.md), amended 2026-12-24).
 
 ### What is proven today
 

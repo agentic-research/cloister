@@ -492,7 +492,7 @@ Ed25519 sign.
 
 ### 2.6 Mandatory emission
 
-> **Status (2026-12-23):** cloister signs each 2xx answer of every route
+> **Status (2026-12-24):** cloister signs each 2xx answer of every route
 > that admits a request by a lease, when a signer is configured: `/mcp`,
 > the disclosure endpoint's pages, the OCI registry's writes, and the
 > tokens its identity bridge issues (`POST /oauth/token`) (cloister
@@ -507,9 +507,11 @@ Ed25519 sign.
 > unspecified. No actor publishes the read-receipt log below yet: what
 > it holds is open (§11, question 8). Cloister's harness shim, a peer of
 > its gateway for the harness behind it, treats a 2xx answer on `/mcp`
-> without a valid receipt as failed (§8.3), and relays the
-> credential-isolation proxy's answers unchecked (cloister ADR-0040,
-> amended 2026-12-23).
+> without a valid receipt as failed (§8.3), keeps each valid one, in the
+> file it is named, with what V's audit checks it against (§2.2.2) before
+> it relays the answer, and relays the credential-isolation proxy's
+> answers unchecked (cloister ADR-0040, amended 2026-12-23 and
+> 2026-12-24).
 
 A's implementation **MUST** emit a valid receipt on every 2xx
 authenticated response. Failure to emit (no header, malformed header,
@@ -969,8 +971,11 @@ mandate a global cutover date.
    harness shim, which signs a harness's requests, is sent the
    gateway's receipts on `/mcp`: it verifies each (§2.2.1) against
    the key, epoch and fingerprint it is given, refuses a 2xx without a
-   valid one (§8.3), and relays a verified answer with its receipt
-   (cloister ADR-0040, amended 2026-12-23).
+   valid one (§8.3), keeps each valid one, in the file it is named, with
+   the request's canonical bytes and the answer's status, committed
+   headers and body, which V's audit takes (§2.2.2), and then relays a
+   verified answer with its receipt (cloister ADR-0040, amended
+   2026-12-23 and 2026-12-24).
 4. Stream commitments are not implemented: the edge answers each
    request with one body and writes no stream (§2.4's status; cloister
    ADR-0015, amended 2026-12-23).

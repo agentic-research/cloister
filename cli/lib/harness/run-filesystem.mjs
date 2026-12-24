@@ -13,7 +13,8 @@
 // read it or to write it, hands the agent what its confinement is for. What a
 // run gives the gateway, the custody key and the dev CA's master among it, is
 // kept in a directory of the run's own, which no grant reaches either
-// (`withheldTrees`, ADR-0042, amended 2026-12-22).
+// (`withheldTrees`, ADR-0042, amended 2026-12-22), and so are the receipts its
+// harness shim verifies, which outlive it (ADR-0040, amended 2026-12-24).
 //
 // So a run's grants are one list (`runFilesystem`), which the run's confinement
 // manifest states (`confinementManifest`) and which `withheldOverlaps` holds to
@@ -219,6 +220,13 @@ const RUN_VARIABLES =
   "there, so a confined run grants the agent nothing that reaches it (ADR-0042, amended 2026-12-22). " +
   "Name a directory that does not hold it, or set CLOISTER_STATE_DIR to move it.";
 
+/** Why no grant reaches the directory runs keep their receipts in, as a refusal ends. */
+const RUN_RECEIPTS =
+  "Each run keeps there the gateway's receipts its harness shim verifies, with what each commits to, " +
+  "the operator's record of what the gateway answered, so a confined run grants the agent nothing that " +
+  "reaches it (ADR-0040, amended 2026-12-24). Name a directory that does not hold it, or set " +
+  "CLOISTER_STATE_DIR to move it.";
+
 /** Why no grant reaches a credential directory, as a refusal ends. */
 const CREDENTIALS =
   "A directory that holds your credentials is reached by no grant of a confined run: the sandbox " +
@@ -266,14 +274,16 @@ export function credentialTrees(home) {
  * @param {string} root
  * @param {{service: string, envVar: string, dir: string | null}[]} companions
  * @param {string} home
- * @param {string} runs the directory each run keeps its gateway variables in
- *   (`resolveInstallLayout().harnessRuns`)
+ * @param {{runs: string, receipts: string}} state  the directory each run keeps
+ *   its gateway variables in, and the one each keeps the receipts its shim
+ *   verifies in (`resolveInstallLayout().harnessRuns`, `.harnessReceipts`)
  */
-export function withheldTrees(root, companions, home, runs) {
+export function withheldTrees(root, companions, home, state) {
   return [
     ...servingTrees(root, companions),
     ...credentialTrees(home),
-    { path: runs, what: "the directory runs keep the gateway's variables in", why: RUN_VARIABLES },
+    { path: state.runs, what: "the directory runs keep the gateway's variables in", why: RUN_VARIABLES },
+    { path: state.receipts, what: "the directory runs keep the receipts their harness shim verifies in", why: RUN_RECEIPTS },
   ];
 }
 
