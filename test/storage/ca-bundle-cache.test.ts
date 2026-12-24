@@ -1,7 +1,7 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { bundleCanonical, rootAnchor } from "../../src/storage/bundle-canonical.ts";
+import { rootAnchor } from "../../src/storage/bundle-canonical.ts";
 import {
   BUNDLE_MAX_AGE_MS,
   BUNDLE_REFRESH_MS,
@@ -15,75 +15,60 @@ import {
 } from "../../src/storage/ca-bundle-cache.ts";
 import { caBundleLedger } from "../../src/trust-store.ts";
 import { MAX_CLOCK_SKEW_MS } from "../../src/wire/lease-envelope.ts";
+import { makeRootKey, signedBundle, type RootKey, type UnsignedBundle } from "../helpers/ca-bundle.ts";
 
 // ── Fixtures ──────────────────────────────────────────────────────────────
 
-const BASE: Omit<CABundle, "signature"> = {
-  epoch:     7,
-  seqno:     42,
-  keys:      { kid_a: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" },
-  keyId:     "kid_a",
-  issuedAt:  1_700_000_000,
-};
+/** What each bundle here says of itself unless a test says otherwise. */
+const BASE = { epoch: 7, seqno: 42, issuedAt: 1_700_000_000 } as const;
 
 // The clock, in milliseconds, when BASE was issued: a cache test runs the
 // cache at times measured from it, since a bundle is current only near the
 // time it was issued (`bundleAgeProblem`).
 const T0 = BASE.issuedAt * 1000;
 
-/** A bundle as the epoch checks read it; its signature is never verified. */
+/** A bundle as the epoch checks read it; its key and signature are never read. */
 function makeBundle(overrides: Partial<CABundle> = {}): CABundle {
-  return { ...BASE, signature: "sig-base64-placeholder", ...overrides };
+  return { ...BASE, keys: { active: "unread" }, keyId: "active", signature: "unread", ...overrides };
 }
 
-async function makeRootKeyPair(): Promise<{ privateKey: CryptoKey; publicKeyB64: string }> {
-  const kp = (await crypto.subtle.generateKey(
-    { name: "Ed25519" },
-    true,
-    ["sign", "verify"],
-  )) as CryptoKeyPair;
-  const raw = (await crypto.subtle.exportKey("raw", kp.publicKey)) as ArrayBuffer;
-  let bin = "";
-  const bytes = new Uint8Array(raw);
-  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]!);
-  return { privateKey: kp.privateKey, publicKeyB64: btoa(bin) };
-}
-
-async function signedBundle(
-  base: Omit<CABundle, "signature">,
-  key: CryptoKey,
-): Promise<CABundle> {
-  const sig = new Uint8Array(
-    (await crypto.subtle.sign("Ed25519", key, bundleCanonical({ ...base, signature: "" }) as BufferSource)) as ArrayBuffer,
-  );
-  let bin = "";
-  for (let i = 0; i < sig.length; i++) bin += String.fromCharCode(sig[i]!);
-  return { ...base, signature: btoa(bin) };
-}
-
-// The cache tests verify every bundle as production does: each is signed by
-// one root, and each call pins its key.
-let root: { privateKey: CryptoKey; publicKeyB64: string };
-beforeEach(async () => { root = await makeRootKeyPair(); });
+// The cache tests hold every bundle as production does: each is signed by
+// one root, its active key, and each call pins that key.
+let root: RootKey;
+beforeEach(async () => { root = await makeRootKey(); });
 
 /** A bundle the root signed, with `overrides` written before it signed. */
-function rootSigned(overrides: Partial<Omit<CABundle, "signature">> = {}): Promise<CABundle> {
-  return signedBundle({ ...BASE, ...overrides }, root.privateKey);
+function rootSigned(overrides: Partial<UnsignedBundle> = {}): Promise<CABundle> {
+  return signedBundle(root, { ...BASE, ...overrides });
 }
 
 /**
- * The options that pin `rootPubkey`, with the ledger the gateway keeps: the
+ * The options that pin `rootKey`, with the ledger the gateway keeps: the
  * cluster's TrustStore. Each test's root is its own, so what one test's root
  * has accepted is nothing to another's.
  */
-function verifiedBy(rootPubkey: string, ledger: BundleLedger = caBundleLedger(env)): GetBundleOptions {
-  return { rootPubkey, ledger };
+function verifiedBy(rootKey: Uint8Array, ledger: BundleLedger = caBundleLedger(env)): GetBundleOptions {
+  return { root: rootKey, ledger };
 }
 
 /** The options a cache test passes: the root's key, and a refresh window when it names one. */
 function pinned(refreshMs?: number): GetBundleOptions {
-  return refreshMs === undefined ? verifiedBy(root.publicKeyB64) : { ...verifiedBy(root.publicKeyB64), refreshMs };
+  return refreshMs === undefined ? verifiedBy(root.publicKey) : { ...verifiedBy(root.publicKey), refreshMs };
 }
+
+/** What the cache throws for want of a bundle it may serve, and logs as the reason. */
+function unavailable(reason: string): { thrown: CaUnavailableError; reason: string } {
+  return { thrown: new CaUnavailableError(`notme CA bundle unavailable: ${reason}`), reason };
+}
+
+/** Why a gateway that pins the root refuses a bundle whose active key is `active`. */
+function notActive(active: RootKey): string {
+  return `its active key, ${active.publicKeyB64.slice(0, 12)}…, is not the root key the gateway pins, ` +
+    `${root.publicKeyB64.slice(0, 12)}…: INTERLACE_ROOT_PUBKEY must be the authority's current master key`;
+}
+
+/** Why it refuses one that names the root its active key and that another key signed. */
+const NOT_SIGNED = "its signature does not verify under its active key, the root key the gateway pins";
 
 afterEach(() => {
   _resetCache();
@@ -196,12 +181,6 @@ describe("getCABundle", () => {
 // serves none that is not, fetched or held.
 
 describe("getCABundle — a bundle's age", () => {
-  /** What the cache throws, and logs as the reason, when the bundle it fetched is not current. */
-  function notCurrent(why: string): { thrown: CaUnavailableError; reason: string } {
-    const reason = `the fetched bundle is not current: ${why}`;
-    return { thrown: new CaUnavailableError(`notme CA bundle unavailable: ${reason}`), reason };
-  }
-
   it("serves a bundle issued BUNDLE_MAX_AGE_MS before the clock, as notme does", async () => {
     const bundle = await rootSigned();
     expect(await getCABundle(async () => bundle, T0 + BUNDLE_MAX_AGE_MS, pinned())).toBe(bundle);
@@ -213,8 +192,8 @@ describe("getCABundle — a bundle's age", () => {
     let calls = 0;
     const fetcher = async () => { calls++; return bundle; };
     const now = T0 + BUNDLE_MAX_AGE_MS + 1;
-    const { thrown, reason } = notCurrent(
-      `it was issued at ${BASE.issuedAt} s, more than ${BUNDLE_MAX_AGE_MS} ms before the gateway's clock, ${now} ms`,
+    const { thrown, reason } = unavailable(
+      `the fetched bundle is refused: it was issued at ${BASE.issuedAt} s, more than ${BUNDLE_MAX_AGE_MS} ms before the gateway's clock, ${now} ms`,
     );
 
     const refused = await getCABundle(fetcher, now, pinned()).then(() => null, (e: unknown) => e);
@@ -227,18 +206,19 @@ describe("getCABundle — a bundle's age", () => {
     expect(calls).toBe(2);
   });
 
-  it("verifies the signature before it reads the age: an unverified bundle's issuedAt says nothing", async () => {
+  it("holds a bundle to the root before it reads the age: what another's bundle says of its age is nothing", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const other = await makeRootKeyPair();
-    const forged = await signedBundle({ ...BASE, issuedAt: 1 }, other.privateKey);
-
-    await expect(getCABundle(async () => forged, T0, pinned())).rejects.toBeInstanceOf(CaUnavailableError);
-    const reasons = warn.mock.calls.map(([line]) => (JSON.parse(line as string) as { reason: string }).reason);
-    expect(reasons).toEqual([
-      `signature verify FAILED — the fetched bundle is not signed by the pinned root pubkey ` +
-        `(rootPubkey=${root.publicKeyB64.slice(0, 12)}… vs bundle signer ${BASE.keys[BASE.keyId]!.slice(0, 12)}…). ` +
-        `Check INTERLACE_ROOT_PUBKEY matches the authority that signed the bundle (notme's master key).`,
-    ]);
+    const other = await makeRootKey();
+    const reasons: string[] = [];
+    for (const [bundle, why] of [
+      [await signedBundle(other, { ...BASE, issuedAt: 1 }), notActive(other)],
+      [await signedBundle(other, { ...BASE, issuedAt: 1, keys: { active: root.publicKeyB64 } }), NOT_SIGNED],
+    ] as const) {
+      const { thrown, reason } = unavailable(`the fetched bundle is refused: ${why}`);
+      await expect(getCABundle(async () => bundle, T0, pinned())).rejects.toEqual(thrown);
+      reasons.push(reason);
+    }
+    expect(warn.mock.calls.map(([line]) => (JSON.parse(line as string) as { reason: string }).reason)).toEqual(reasons);
   });
 
   it("fetches again when the bundle it holds ages out inside the refresh window", async () => {
@@ -264,9 +244,7 @@ describe("getCABundle — a bundle's age", () => {
     await getCABundle(fetcher, T0 + BUNDLE_MAX_AGE_MS, pinned());
     next = null;
     await expect(getCABundle(fetcher, T0 + BUNDLE_MAX_AGE_MS + 1, pinned())).rejects.toEqual(
-      new CaUnavailableError(
-        "notme CA bundle unavailable: fetch returned null (notme unreachable / non-200 / bad JSON / shape mismatch)",
-      ),
+      unavailable("fetch returned null (notme unreachable / non-200 / bad JSON / shape mismatch)").thrown,
     );
   });
 
@@ -278,8 +256,8 @@ describe("getCABundle — a bundle's age", () => {
   it("refuses a bundle issued later than that, which would stay current as long as its time is ahead", async () => {
     const bundle = await rootSigned();
     const now = T0 - MAX_CLOCK_SKEW_MS - 1;
-    const { thrown } = notCurrent(
-      `it was issued at ${BASE.issuedAt} s, more than ${MAX_CLOCK_SKEW_MS} ms after the gateway's clock, ${now} ms`,
+    const { thrown } = unavailable(
+      `the fetched bundle is refused: it was issued at ${BASE.issuedAt} s, more than ${MAX_CLOCK_SKEW_MS} ms after the gateway's clock, ${now} ms`,
     );
     await expect(getCABundle(async () => bundle, now, pinned())).rejects.toEqual(thrown);
   });
@@ -288,7 +266,7 @@ describe("getCABundle — a bundle's age", () => {
     "refuses a bundle whose issuedAt is %s, which is no positive number of seconds",
     async (issuedAt) => {
       const bundle = await rootSigned({ issuedAt });
-      const { thrown } = notCurrent(`its issuedAt, ${String(issuedAt)}, is no positive number of seconds`);
+      const { thrown } = unavailable(`the fetched bundle is refused: its issuedAt, ${String(issuedAt)}, is no positive number of seconds`);
       await expect(getCABundle(async () => bundle, T0, pinned())).rejects.toEqual(thrown);
     },
   );
@@ -350,27 +328,30 @@ describe("getCABundle — a bundle older than one accepted", () => {
 
     expect(await getCABundle(async () => newer, T0, pinned())).toBe(newer);
     const now = T0 + BUNDLE_MAX_AGE_MS + 1;
-    const reason =
+    const { thrown, reason } = unavailable(
       `the fetched bundle's seqno, ${BASE.seqno}, is lower than ${BASE.seqno + 1}, the newest accepted from ` +
-      `this root, which is refused: it was issued at ${BASE.issuedAt} s, more than ${BUNDLE_MAX_AGE_MS} ms ` +
-      `before the gateway's clock, ${now} ms`;
-    await expect(getCABundle(async () => older, now, pinned())).rejects.toEqual(
-      new CaUnavailableError(`notme CA bundle unavailable: ${reason}`),
+        `this root, which is refused: it was issued at ${BASE.issuedAt} s, more than ${BUNDLE_MAX_AGE_MS} ms ` +
+        `before the gateway's clock, ${now} ms`,
     );
+    await expect(getCABundle(async () => older, now, pinned())).rejects.toEqual(thrown);
     expect(warnings(warn)).toEqual([{ target: "ca_bundle", op: "get", outcome: "unavailable", reason }]);
   });
 
-  it("refuses a newer bundle the ledger answers with whose signature does not verify", async () => {
-    const other = await makeRootKeyPair();
-    const forged = await signedBundle({ ...BASE, seqno: BASE.seqno + 1 }, other.privateKey);
-    const ledger: BundleLedger = { admit: async () => forged };
-    const reason =
-      `the fetched bundle's seqno, ${BASE.seqno}, is lower than ${BASE.seqno + 1}, the newest accepted from ` +
-      `this root, which is refused: its signature does not verify`;
-
-    await expect(getCABundle(async () => rootSigned(), T0, verifiedBy(root.publicKeyB64, ledger))).rejects.toEqual(
-      new CaUnavailableError(`notme CA bundle unavailable: ${reason}`),
-    );
+  it("holds the newer bundle the ledger answers with to all a fetched one is held to", async () => {
+    const other = await makeRootKey();
+    const seqno = BASE.seqno + 1;
+    for (const [held, why] of [
+      [await rootSigned({ seqno, keys: { active: other.publicKeyB64 } }), notActive(other)],
+      [await signedBundle(other, { ...BASE, seqno, keys: { active: root.publicKeyB64 } }), NOT_SIGNED],
+      [await rootSigned({ seqno: seqno + 0.5 }), `its seqno, ${seqno + 0.5}, is no whole number from 0 to ${Number.MAX_SAFE_INTEGER}`],
+    ] as const) {
+      const ledger: BundleLedger = { admit: async () => held };
+      const { thrown } = unavailable(
+        `the fetched bundle's seqno, ${BASE.seqno}, is lower than ${held.seqno}, the newest accepted from ` +
+          `this root, which is refused: ${why}`,
+      );
+      await expect(getCABundle(async () => rootSigned(), T0, verifiedBy(root.publicKey, ledger))).rejects.toEqual(thrown);
+    }
   });
 
   it("offers the ledger the bundle it fetched, under the root's anchor", async () => {
@@ -378,22 +359,23 @@ describe("getCABundle — a bundle older than one accepted", () => {
     const offers: [string, CABundle][] = [];
     const ledger: BundleLedger = { admit: async (anchor, offered) => { offers.push([anchor, offered]); return offered; } };
 
-    expect(await getCABundle(async () => bundle, T0, verifiedBy(root.publicKeyB64, ledger))).toBe(bundle);
-    expect(offers).toEqual([[await rootAnchor(root.publicKeyB64), bundle]]);
+    expect(await getCABundle(async () => bundle, T0, verifiedBy(root.publicKey, ledger))).toBe(bundle);
+    expect(offers).toEqual([[await rootAnchor(root.publicKey), bundle]]);
   });
 
   it("offers the ledger no bundle it refuses", async () => {
     const offers: CABundle[] = [];
     const ledger: BundleLedger = { admit: async (_anchor, offered) => { offers.push(offered); return offered; } };
-    const other = await makeRootKeyPair();
+    const other = await makeRootKey();
 
     for (const fetched of [
-      await signedBundle(BASE, other.privateKey), // another root's
+      await signedBundle(other, BASE), // another root's
+      await rootSigned({ keys: { active: other.publicKeyB64 } }), // the root signed it, and its active key is another
       await rootSigned({ issuedAt: 1 }), // not current
       await rootSigned({ seqno: -1 }), // no whole seqno
     ]) {
       _resetCache();
-      await expect(getCABundle(async () => fetched, T0, verifiedBy(root.publicKeyB64, ledger))).rejects.toBeInstanceOf(
+      await expect(getCABundle(async () => fetched, T0, verifiedBy(root.publicKey, ledger))).rejects.toBeInstanceOf(
         CaUnavailableError,
       );
     }
@@ -406,13 +388,11 @@ describe("getCABundle — a bundle older than one accepted", () => {
     const ledger: BundleLedger = { admit: () => { throw thrown; } };
     const bundle = await rootSigned();
 
-    const refused = await getCABundle(async () => bundle, T0, verifiedBy(root.publicKeyB64, ledger)).then(
+    const refused = await getCABundle(async () => bundle, T0, verifiedBy(root.publicKey, ledger)).then(
       () => null,
       (e: unknown) => e,
     );
-    expect(refused).toEqual(
-      new CaUnavailableError("notme CA bundle unavailable: the ledger of accepted bundles was not read"),
-    );
+    expect(refused).toEqual(unavailable("the ledger of accepted bundles was not read").thrown);
     expect((refused as CaUnavailableError).cause).toBe(thrown);
     expect(warnings(warn)).toEqual([
       {
@@ -429,12 +409,10 @@ describe("getCABundle — a bundle older than one accepted", () => {
     "refuses a bundle whose seqno is %s, which is no whole number the ledger compares exactly",
     async (seqno) => {
       const bundle = await rootSigned({ seqno });
-      await expect(getCABundle(async () => bundle, T0, pinned())).rejects.toEqual(
-        new CaUnavailableError(
-          `notme CA bundle unavailable: the fetched bundle is refused: its seqno, ${String(seqno)}, ` +
-            `is no whole number from 0 to ${Number.MAX_SAFE_INTEGER}`,
-        ),
+      const { thrown } = unavailable(
+        `the fetched bundle is refused: its seqno, ${String(seqno)}, is no whole number from 0 to ${Number.MAX_SAFE_INTEGER}`,
       );
+      await expect(getCABundle(async () => bundle, T0, pinned())).rejects.toEqual(thrown);
     },
   );
 
@@ -470,110 +448,104 @@ describe("isCertEpochCurrent", () => {
     expect(isCertEpochCurrent(4, noWindow)).toBe(false);
   });
 
+  it("reads an empty prevKeyId as an absent one: no rotation is in flight (interlace-spec 0.1.0 §1.2)", async () => {
+    const empty = makeBundle({ epoch: 5, prevKeyId: "" });
+    expect(isCertEpochCurrent(4, empty)).toBe(false);
+    expect(isCertEpochCurrent(5, empty)).toBe(true);
+    // The two have one signed form, so a bundle given an empty one after it
+    // was signed is still the root's, and opens no window either.
+    const given = { ...(await rootSigned()), prevKeyId: "" };
+    expect(isCertEpochCurrent(BASE.epoch - 1, await getCABundle(async () => given, T0, pinned()))).toBe(false);
+  });
+
   it("rejects cert.epoch === bundle.epoch - 2 even with prevKeyId", () => {
     const inWindow = makeBundle({ epoch: 5, prevKeyId: "kid_old" });
     expect(isCertEpochCurrent(3, inWindow)).toBe(false);
   });
 });
 
-// ── Signature verification integration (cloister-c614ae) ─────────────────
+// ── The pinned root's bundle (cloister-c614ae; ADR-0007, amended 2026-12-24) ─
 
-describe("getCABundle — signature verification", () => {
-  const baseBundle = (): Omit<CABundle, "signature"> => ({
-    epoch:    7,
-    seqno:    1,
-    keys:     { active: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=" },
-    keyId:    "active",
-    issuedAt: 1_700_000_050,
-  });
-  // The clock when baseBundle was issued, which each call here runs the cache at.
-  const ISSUED_MS = baseBundle().issuedAt * 1000;
-
-  it("accepts a properly-signed bundle when rootPubkey is set", async () => {
-    _resetCache();
-    const root = await makeRootKeyPair();
-    const signed = await signedBundle(baseBundle(), root.privateKey);
-
-    const result = await getCABundle(
-      async () => signed,
-      ISSUED_MS,
-      verifiedBy(root.publicKeyB64),
-    );
-    expect(result.epoch).toBe(7);
+describe("getCABundle — the pinned root's bundle", () => {
+  it("takes a bundle whose active key is the root and which the root signed", async () => {
+    const signed = await rootSigned();
+    expect(await getCABundle(async () => signed, T0, pinned())).toBe(signed);
   });
 
-  it("rejects a bundle signed by a DIFFERENT root", async () => {
-    _resetCache();
-    const root = await makeRootKeyPair();
-    const otherRoot = await makeRootKeyPair();
-    const signed = await signedBundle(baseBundle(), otherRoot.privateKey);
-
-    await expect(
-      getCABundle(async () => signed, ISSUED_MS, verifiedBy(root.publicKeyB64)),
-    ).rejects.toThrow(CaUnavailableError);
+  it("refuses a bundle whose active key is another, whoever signed it, naming both keys", async () => {
+    const other = await makeRootKey();
+    const { thrown } = unavailable(`the fetched bundle is refused: ${notActive(other)}`);
+    for (const signer of [root, other]) {
+      const bundle = await signedBundle(signer, { ...BASE, keys: { active: other.publicKeyB64 } });
+      await expect(getCABundle(async () => bundle, T0, pinned())).rejects.toEqual(thrown);
+    }
   });
 
-  it("rejects a tampered bundle (epoch swapped post-sign)", async () => {
-    _resetCache();
-    const root = await makeRootKeyPair();
-    const signed = await signedBundle(baseBundle(), root.privateKey);
-    const tampered: CABundle = { ...signed, epoch: 999 };
-
-    await expect(
-      getCABundle(async () => tampered, ISSUED_MS, verifiedBy(root.publicKeyB64)),
-    ).rejects.toThrow(CaUnavailableError);
+  it("refuses a bundle that names the root its active key and that another key signed", async () => {
+    const forged = await signedBundle(await makeRootKey(), { ...BASE, keys: { active: root.publicKeyB64 } });
+    const { thrown } = unavailable(`the fetched bundle is refused: ${NOT_SIGNED}`);
+    await expect(getCABundle(async () => forged, T0, pinned())).rejects.toEqual(thrown);
   });
 
-  it("does NOT cache an unverified bundle (next fetch sees a fresh failure)", async () => {
-    _resetCache();
-    const root = await makeRootKeyPair();
-    const otherRoot = await makeRootKeyPair();
-    const bad = await signedBundle(baseBundle(), otherRoot.privateKey);
+  it("refuses a bundle changed after it was signed", async () => {
+    const changed: CABundle = { ...(await rootSigned()), epoch: 999 };
+    const { thrown } = unavailable(`the fetched bundle is refused: ${NOT_SIGNED}`);
+    await expect(getCABundle(async () => changed, T0, pinned())).rejects.toEqual(thrown);
+  });
 
+  // The authority rotated its master key (interlace-spec 0.1.0 §1.2): its
+  // bundle's active key is the new one, and the pin is still the old. Nothing
+  // in the bundle vouches for the new key, so the gateway refuses it until the
+  // operator pins that key.
+  it("takes a rotated authority's bundle once the new key is pinned, and not before", async () => {
+    const next = await makeRootKey();
+    const rotated = await signedBundle(next, {
+      ...BASE, epoch: BASE.epoch + 1, keyId: "next", prevKeyId: "old",
+      keys: { next: next.publicKeyB64, old: root.publicKeyB64 },
+    });
+    const { thrown } = unavailable(`the fetched bundle is refused: ${notActive(next)}`);
+    await expect(getCABundle(async () => rotated, T0, pinned())).rejects.toEqual(thrown);
+    expect(await getCABundle(async () => rotated, T0, verifiedBy(next.publicKey))).toBe(rotated);
+    // Its rotation window is open: a certificate of the epoch before is current.
+    expect(isCertEpochCurrent(BASE.epoch, rotated)).toBe(true);
+  });
+
+  it("caches no bundle it refuses: the next call asks again", async () => {
+    const forged = await signedBundle(await makeRootKey(), { ...BASE, keys: { active: root.publicKeyB64 } });
     let calls = 0;
-    const fetcher = async () => { calls++; return bad; };
-    await expect(
-      getCABundle(fetcher, ISSUED_MS, verifiedBy(root.publicKeyB64)),
-    ).rejects.toThrow(CaUnavailableError);
-    await expect(
-      getCABundle(fetcher, ISSUED_MS, verifiedBy(root.publicKeyB64)),
-    ).rejects.toThrow(CaUnavailableError);
-    expect(calls).toBe(2);  // fetched fresh both times — no poison-cache
+    const fetcher = async () => { calls++; return forged; };
+    await expect(getCABundle(fetcher, T0, pinned())).rejects.toBeInstanceOf(CaUnavailableError);
+    await expect(getCABundle(fetcher, T0, pinned())).rejects.toBeInstanceOf(CaUnavailableError);
+    expect(calls).toBe(2);
   });
 
-  it("refuses an empty root key before it fetches: no bundle is returned unverified", async () => {
-    _resetCache();
-    const root = await makeRootKeyPair();
-    const signed = await signedBundle(baseBundle(), root.privateKey);
+  it("refuses a root key that is not 32 bytes before it asks: no bundle is returned unverified", async () => {
+    const signed = await rootSigned();
     let calls = 0;
-
-    await expect(
-      getCABundle(async () => { calls++; return signed; }, ISSUED_MS, verifiedBy("")),
-    ).rejects.toThrow(CaUnavailableError);
+    const fetcher = async () => { calls++; return signed; };
+    const thrown = new CaUnavailableError("no root public key to verify the CA bundle with");
+    for (const length of [0, 31, 33]) {
+      await expect(getCABundle(fetcher, T0, verifiedBy(new Uint8Array(length)))).rejects.toEqual(thrown);
+    }
     expect(calls).toBe(0);
   });
 
   it("refuses an empty root key while a verified bundle is cached", async () => {
-    _resetCache();
-    const root = await makeRootKeyPair();
-    const signed = await signedBundle(baseBundle(), root.privateKey);
-
-    await getCABundle(async () => signed, ISSUED_MS, verifiedBy(root.publicKeyB64));
+    const signed = await rootSigned();
+    await getCABundle(async () => signed, T0, pinned());
     await expect(
-      getCABundle(async () => signed, ISSUED_MS + 1, verifiedBy("")),
+      getCABundle(async () => signed, T0 + 1, verifiedBy(new Uint8Array(0))),
     ).rejects.toThrow(CaUnavailableError);
   });
 
   it("takes no call without a root key, nor a bare refresh window", async () => {
-    _resetCache();
-    const root = await makeRootKeyPair();
-    const signed = await signedBundle(baseBundle(), root.privateKey);
+    const signed = await rootSigned();
 
     // Each is a type error, which the gate's tsc holds; at run time each is
     // refused all the same.
     // @ts-expect-error — the root key is required.
-    await expect(getCABundle(async () => signed, ISSUED_MS, {})).rejects.toThrow(CaUnavailableError);
+    await expect(getCABundle(async () => signed, T0, {})).rejects.toThrow(CaUnavailableError);
     // @ts-expect-error — the third argument is the options, not a refresh window.
-    await expect(getCABundle(async () => signed, ISSUED_MS, 60_000)).rejects.toThrow(CaUnavailableError);
+    await expect(getCABundle(async () => signed, T0, 60_000)).rejects.toThrow(CaUnavailableError);
   });
 });

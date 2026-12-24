@@ -377,48 +377,15 @@ describe("DisclosureRoute.handle — error paths (threat model §9.2)", () => {
 // test/mcp-auth.test.ts.
 
 import { _resetCache } from "../../src/storage/ca-bundle-cache.ts";
-import { bundleCanonical } from "../../src/storage/bundle-canonical.ts";
-
-async function makeRootKey(): Promise<{ privateKey: CryptoKey; publicKeyB64: string }> {
-  const kp = (await crypto.subtle.generateKey(
-    { name: "Ed25519" }, true, ["sign", "verify"],
-  )) as CryptoKeyPair;
-  const raw = (await crypto.subtle.exportKey("raw", kp.publicKey)) as ArrayBuffer;
-  const bytes = new Uint8Array(raw);
-  let bin = "";
-  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]!);
-  return { privateKey: kp.privateKey, publicKeyB64: btoa(bin) };
-}
-
-async function signedBundle(root: CryptoKey, masterB64Std: string) {
-  const base = {
-    epoch:    7,
-    seqno:    1,
-    keys:     { active: masterB64Std },
-    keyId:    "active",
-    // Issued at the clock, as notme issues one when it is asked: the gateway
-    // serves no bundle issued more than BUNDLE_MAX_AGE_MS before its clock.
-    issuedAt: Math.floor(Date.now() / 1000),
-  };
-  const sig = new Uint8Array(
-    (await crypto.subtle.sign(
-      "Ed25519", root,
-      bundleCanonical({ ...base, signature: "" }) as BufferSource,
-    )) as ArrayBuffer,
-  );
-  let bin = "";
-  for (let i = 0; i < sig.length; i++) bin += String.fromCharCode(sig[i]!);
-  return { ...base, signature: btoa(bin) };
-}
+import { makeRootKey, signedBundle } from "../helpers/ca-bundle.ts";
 
 function envWithGate(
-  root: CryptoKey,
-  rootPubkeyB64: string,
+  rootPubkey: string,
   notmeResponder: (req: Request) => Promise<Response>,
 ): typeof env {
   return Object.assign({}, env, {
     INTERLACE_DISCLOSURE_HMAC_KEY: HMAC_KEY,
-    INTERLACE_ROOT_PUBKEY: rootPubkeyB64,
+    INTERLACE_ROOT_PUBKEY: rootPubkey,
     NOTME: { fetch: notmeResponder } as unknown as typeof env.NOTME,
   }) as typeof env;
 }
@@ -427,12 +394,12 @@ describe("DisclosureRoute — auth gate", () => {
   it("rejects (constant-time 404) when no auth headers are present", async () => {
     _resetCache();
     const root = await makeRootKey();
-    const bundle = await signedBundle(root.privateKey, MASTER_PUBKEY);
+    const bundle = await signedBundle(root);
     const route = new DisclosureRoute(GOLDEN_POLICY);
 
     const res = await route.handle(
       makeReq(`/interlace/peers/${PEER}`),
-      envWithGate(root.privateKey, root.publicKeyB64, async () => Response.json(bundle)),
+      envWithGate(root.publicKeyB64, async () => Response.json(bundle)),
     );
 
     expect(res.status).toBe(404);
@@ -447,7 +414,7 @@ describe("DisclosureRoute — auth gate", () => {
 
     const res = await route.handle(
       makeReq(`/interlace/peers/${PEER}`),
-      envWithGate(root.privateKey, root.publicKeyB64, async () =>
+      envWithGate(root.publicKeyB64, async () =>
         new Response("nope", { status: 503 }),
       ),
     );
@@ -463,7 +430,7 @@ describe("DisclosureRoute — auth gate", () => {
   it("rejects with malformed Signet cert (constant-time 404)", async () => {
     _resetCache();
     const root = await makeRootKey();
-    const bundle = await signedBundle(root.privateKey, MASTER_PUBKEY);
+    const bundle = await signedBundle(root);
     const route = new DisclosureRoute(GOLDEN_POLICY);
 
     const req = new Request(`http://x/interlace/peers/${PEER}`, {
@@ -480,7 +447,7 @@ describe("DisclosureRoute — auth gate", () => {
 
     const res = await route.handle(
       req,
-      envWithGate(root.privateKey, root.publicKeyB64, async () => Response.json(bundle)),
+      envWithGate(root.publicKeyB64, async () => Response.json(bundle)),
     );
 
     expect(res.status).toBe(404);
@@ -508,13 +475,13 @@ describe("DisclosureRoute — auth gate", () => {
   it("indistinguishability: gate-on auth-fail body == gate-off not-found body", async () => {
     _resetCache();
     const root = await makeRootKey();
-    const bundle = await signedBundle(root.privateKey, MASTER_PUBKEY);
+    const bundle = await signedBundle(root);
     const route = new DisclosureRoute(GOLDEN_POLICY);
 
     // gate-on: no auth headers → constant-time 404
     const denied = await route.handle(
       makeReq(`/interlace/peers/${PEER}`),
-      envWithGate(root.privateKey, root.publicKeyB64, async () => Response.json(bundle)),
+      envWithGate(root.publicKeyB64, async () => Response.json(bundle)),
     );
 
     // gate-off: unknown peer → constant-time 404
@@ -545,6 +512,7 @@ import {
 } from "../wire/fixtures/cert-chain.ts";
 import { INTERLACE_RECEIPT_HEADER, sha256 } from "../../src/wire/receipts.ts";
 import { base64Decode, base64Encode, base64UrlDecode, base64UrlEncode } from "../../src/wire/base64.ts";
+import { testAuthority } from "../helpers/lease-cert.ts";
 import { receiptKey, servedReceiptKey, verifiedReceipt, type ReceiptKey } from "../helpers/receipt-key.ts";
 import { GOLDEN_POLICY, signedRequest } from "../helpers/signed-request.ts";
 
@@ -578,12 +546,14 @@ describe("DisclosureRoute — receipts (RECEIPTS.md §2.6)", () => {
     pubKeyB64:   EPHEMERAL_PUBKEY_B64,
   };
 
-  /** A GET the lease signs, and the canonical bytes it signs (interlace-spec 0.1.0 §3.2). */
-  async function signedGet(path: string): Promise<{ request: Request; canonical: Uint8Array; nonce: Uint8Array }> {
+  /** A GET `identity`'s lease signs, the admin's unless one is given, and the canonical bytes it signs (interlace-spec 0.1.0 §3.2). */
+  async function signedGet(
+    path: string, identity: EphemeralIdentity = ADMIN,
+  ): Promise<{ request: Request; canonical: Uint8Array; nonce: Uint8Array }> {
     const url = `http://x${path}`;
     const tsMs = Date.now();
     const nonce = crypto.getRandomValues(new Uint8Array(16));
-    const { headers } = await signLease({ method: "GET", url, body: new Uint8Array(0), identity: ADMIN, tsMs, nonce });
+    const { headers } = await signLease({ method: "GET", url, body: new Uint8Array(0), identity, tsMs, nonce });
     const canonical = new TextEncoder().encode(`GET\n${url}\n${tsMs}\n${base64UrlEncode(nonce)}\n`);
     return { request: new Request(url, { method: "GET", headers: new Headers(Object.entries(headers)) }), canonical, nonce };
   }
@@ -617,6 +587,28 @@ describe("DisclosureRoute — receipts (RECEIPTS.md §2.6)", () => {
     const master = base64Encode(base64Decode(MASTER_PUBKEY_B64_STD));
     expect(master).not.toBe(MASTER_PUBKEY);
     expect(header).toMatchObject({ type: "header", peer_fingerprint: PEER, master_public_key: master });
+  });
+
+  it("the page's header names the pinned root outside dev mode, in base64 however the setting writes it (interlace-spec 0.1.0 §5.1)", async () => {
+    // A root whose base64 and base64url texts differ, so the header shows
+    // which of the two it writes.
+    let authority = await testAuthority();
+    while (!/[+/]/.test(authority.masterPubkeyB64Std)) authority = await testAuthority();
+    const bundle = await authority.caBundle();
+    const certB64 = await authority.mint({ scope: "*" });
+    await trustStub().applyAttestation(baseAttestation({ contentHash: HASH_A }));
+    const written = base64UrlEncode(base64Decode(authority.masterPubkeyB64Std));
+    expect(written).not.toBe(authority.masterPubkeyB64Std.replace(/=+$/, () => ""));
+
+    _resetCache();
+    const { request } = await signedGet(`/interlace/peers/${PEER}`, { ...ADMIN, certB64 });
+    const res = await new DisclosureRoute(GOLDEN_POLICY).handle(
+      request, envWithGate(written, async () => Response.json(bundle)),
+    );
+
+    expect(res.status).toBe(200);
+    const [header] = await readJsonl(res);
+    expect(header).toMatchObject({ type: "header", peer_fingerprint: PEER, master_public_key: authority.masterPubkeyB64Std });
   });
 
   it("a 404 the gate admits carries no receipt, and is the 404 every other refusal is", async () => {

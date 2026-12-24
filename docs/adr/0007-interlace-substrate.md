@@ -1292,6 +1292,72 @@ party checks the row `bead_create` wrote, on the gateway as declared),
 `test/storage/workerd.test.ts`, `test/blob-store.test.ts`,
 `test/wire/base64.test.ts`.
 
+## Amendment 2026-12-24 — a CA bundle's active key is the root the gateway pins (cloister-ca2582)
+
+**Context.** A cluster has one master key (interlace-spec 0.1.0 §1.1). It
+signs the cluster's CA bundle, and the bundle lists it as the active key,
+`keys[keyId]`, which a verifier checks the signature under (§1.3) and
+certificates under (§3.4). The operator gives the gateway that key as
+`INTERLACE_ROOT_PUBKEY`. The gateway checks a bundle's signature under the key
+it pins and a certificate under the key the bundle names, and a disclosure
+header names the first as the key certificates verify under. notme writes one
+key in both places (`generateBundle`,
+`notme:worker/src/signing-authority.ts`). signet's `verify` holds a bundle to
+it: it looks for the root it pins among the bundle's keys, and a bundle that
+does not list it has revoked it (`anchorKeyID`, signet
+`cmd/signet/verify_revocation.go`).
+
+**Decision.**
+
+- The gateway takes a bundle when its active key is the root it pins, compared
+  as 32 bytes, and the bundle's signature verifies under that key
+  (`bundleRootProblem`, `src/storage/bundle-canonical.ts`). It reads a fetched
+  bundle and the newer one the ledger holds (amended 2026-12-23) alike. So one
+  key signs the bundle, verifies the certificates it admits, and is named in a
+  disclosure header. 0.1.0 §1.3 now says that a verifier holds the master key
+  before it reads a bundle, and refuses one whose active key is another
+  (README erratum 8): a signature that verifies under a key the bundle names
+  shows that the bundle's writer holds that key, and nothing of whose it is.
+- A new master key is pinned by the operator. After the authority rotates
+  (§1.2) its bundle's active key is the new one, and the gateway refuses it
+  until `INTERLACE_ROOT_PUBKEY` is that key. Each lease is answered `-32005 CA
+  bundle unavailable`, and the log names both keys by the first characters of
+  their text. Nothing in a bundle vouches for a new root. Once the new key is
+  pinned, a certificate of the epoch before verifies under the key the bundle
+  names as the previous one (§3.4 steps 3 and 5).
+- The pinned key is read once, as its 32 bytes, from base64 or base64url
+  (`rootPublicKeyBytes`). A setting that writes no key is refused before a
+  bundle is fetched, by the setting's name and never its value, as
+  `DEV_CA_MASTER` is (ADR-0042, amended 2026-12-24).
+- A disclosure header writes the key in base64 (RFC 4648 §4), as 0.1.0 §5.1
+  has it, whichever alphabet the setting uses.
+- An empty `prevKeyId` is an absent one, as §1.2 has it, so neither admits a
+  certificate of the epoch before. The signed form writes both as the empty
+  text (§1.3), so a signature does not tell them apart. signet's checker
+  matches no empty key id either (`IsRevoked`, signet
+  `pkg/revocation/checker.go`).
+- A bundle's keys and its signature are read as 0.1.0 §1.2 writes them, in
+  base64 (RFC 4648 §4), wherever the gateway reads one.
+
+**Consequences.**
+
+- What notme serves is taken as before.
+- An operator whose authority rotates its master key gives the gateway the new
+  one. The guides that set `INTERLACE_ROOT_PUBKEY` say so. The ledger keeps
+  what it has accepted under the root's name (amended 2026-12-23), so a newly
+  pinned key starts with nothing accepted.
+- An offline root that signs bundles for an online master key, or a new master
+  key that the one before it vouches for, is another trust model: 0.1.0 has
+  one master key a cluster. Either would be a later version of the spec,
+  written with notme and signet.
+- An authority a test makes signs its bundle with the key it lists as active,
+  as notme does.
+
+Spec: `interlace-spec/0.1.0/README.md` §1.3 and erratum 8. Threat model §2, §5
+and §11 rows C.14 to C.16. Tests: `test/storage/bundle-canonical.test.ts`,
+`test/storage/ca-bundle-cache.test.ts`, `test/storage/ca-bundle-source.test.ts`,
+`test/routes/lease-middleware.test.ts`, `test/routes/disclosure.test.ts`.
+
 ## See also
 
 - [ADR-0001](0001-workerd-mcp-gateway.md) — workerd choice; closes the

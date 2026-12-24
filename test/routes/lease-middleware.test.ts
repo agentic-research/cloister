@@ -38,6 +38,7 @@ import {
   SAMPLE_TS_MS,
   SAMPLE_URL,
 } from "../wire/fixtures/cert-chain.ts";
+import { makeRootKey } from "../helpers/ca-bundle.ts";
 import { testAuthority, windowAt } from "../helpers/lease-cert.ts";
 import { signedRequest, DEFAULT_NOW_MS, GOLDEN_POLICY } from "../helpers/signed-request.ts";
 
@@ -489,6 +490,46 @@ describe("verifyAndUpsertLease", () => {
 
     if ("code" in result) throw new Error(`expected ok, got ${result.code}: ${result.message}`);
     expect(result.epoch).toBe(7);
+  });
+
+  // An empty previous key id is an absent one (interlace-spec 0.1.0 §1.2):
+  // the bundle's signed form writes both alike, so neither the key nor the
+  // epoch before is taken for a bundle that names none.
+  it("takes no previous key and no previous epoch from a bundle whose prevKeyId is empty", async () => {
+    const next = (await makeRootKey()).publicKeyB64;
+    const cases: Array<[Partial<CABundle>, number]> = [
+      [{ keyId: "next", keys: { next, "": MASTER_PUBKEY_B64_STD } }, ERR_UNAUTHENTICATED],
+      [{ epoch: 8 }, ERR_EPOCH_MISMATCH],
+    ];
+    for (const [over, code] of cases) {
+      const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: happyHeaders() });
+      const result = await verifyAndUpsertLease({
+        policy: GOLDEN_POLICY, req, body: SAMPLE_BODY,
+        need: SAMPLE_NEED,
+        env, bundle: makeBundle({ prevKeyId: "", ...over }), nowMs: HAPPY_NOW_MS,
+      });
+      expect(result, JSON.stringify(Object.keys(over))).toMatchObject({ code });
+    }
+  });
+
+  // A key id names a key the bundle lists, and no property an object has
+  // whatever it lists.
+  it("takes no key by a prevKeyId or a keyId the bundle lists none by, the names an object answers for among them", async () => {
+    const next = (await makeRootKey()).publicKeyB64;
+    for (const kid of ["old", "constructor", "toString", "__proto__"]) {
+      for (const [bundle, code] of [
+        [makeBundle({ keyId: "next", prevKeyId: kid, keys: { next } }), ERR_UNAUTHENTICATED],
+        [makeBundle({ keyId: kid }), ERR_CA_UNAVAILABLE],
+      ] as const) {
+        const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: happyHeaders() });
+        const result = await verifyAndUpsertLease({
+          policy: GOLDEN_POLICY, req, body: SAMPLE_BODY,
+          need: SAMPLE_NEED,
+          env, bundle, nowMs: HAPPY_NOW_MS,
+        });
+        expect(result, `${bundle.keyId}, ${bundle.prevKeyId}`).toMatchObject({ code });
+      }
+    }
   });
 
   it("rejects when bundle has empty active key → ERR_CA_UNAVAILABLE (503)", async () => {

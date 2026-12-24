@@ -5,8 +5,8 @@
 //
 // Per ADR-0007 audit amendment 2026-05-08: cloister fetches notme's
 // JSON `CABundle` shape on a periodic refresh, verifies its Ed25519
-// signature against the pinned root pubkey, and uses the resulting
-// keys map as the cluster master pubkey set for cert verification.
+// signature under the pinned root pubkey, its active key, and uses the
+// resulting keys map as the cluster master pubkey set for cert verification.
 //
 // notme-side endpoint: cloister calls `env.NOTME.fetch("/internal/ca-bundle")`
 // (see `notme-internal-ca-bundle` bead for the cross-repo work), addressed to
@@ -15,7 +15,7 @@
 //
 // This module is intentionally thin: it owns the transport (service
 // binding URL + JSON parsing + error swallowing). Signature verification
-// happens upstream in `getCABundle` via `verifyBundleSignature`. That
+// happens upstream in `getCABundle` via `bundleRootProblem`. That
 // keeps the trust-decision logic in one place — this fetcher cannot
 // accidentally accept an unverified bundle.
 

@@ -13,9 +13,9 @@
 //     ENSHRINED it: two assertions pinned the broken value verbatim, turning a
 //     fail-open bug into a requirement.
 //   * `resolveCABundle`'s fail-closed guard could be deleted entirely — falling
-//     through to `getCABundle(..., { rootPubkey: "" })`, which SKIPS signature
-//     verification — and all 1396 tests still passed. The behaviour was correct
-//     and asserted only by a comment.
+//     through to `getCABundle` with an empty root key, which then SKIPPED
+//     signature verification — and all 1396 tests still passed. The behaviour
+//     was correct and asserted only by a comment.
 //
 // Coverage answers "was this line executed". Mutation answers the question that
 // actually matters: "would the suite NOTICE if the behaviour changed".
@@ -296,9 +296,9 @@ export const MUTANTS = [
     file: "src/storage/ca-bundle-source.ts",
     anchor: 'throw new CaUnavailableError(\n      "no CA trust anchor',
     replace:
-      'return await getCABundle(notmeBundleFetcher(env), nowMs, { rootPubkey: "" }); throw new CaUnavailableError(\n      "no CA trust anchor',
+      'return await getCABundle(notmeBundleFetcher(env), nowMs, { root: new Uint8Array(0), ledger }); throw new CaUnavailableError(\n      "no CA trust anchor',
     suite: vitest("test/storage/ca-bundle-source.test.ts"),
-    why: "falling through with an empty rootPubkey SKIPS signature verification — this survived 1396 tests until a test was written for it",
+    why: "falling through with an empty root key once SKIPPED signature verification — this survived 1396 tests until a test was written for it",
   },
 
   // ── how a log writes a caught value (src/obs/log.ts).

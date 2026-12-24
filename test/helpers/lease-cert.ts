@@ -19,9 +19,10 @@
 // as it is declared mints one for a window that fits it (`windowAt`).
 
 import { leaseCertificate, tbsCertificate as leaseTbsCertificate } from "../../cli/lib/harness/lease-certificate.mjs";
-import { base64Encode, base64UrlDecode, base64UrlEncode } from "../../src/wire/base64.ts";
+import { base64UrlDecode, base64UrlEncode } from "../../src/wire/base64.ts";
+import type { CABundle } from "../../src/storage/ca-bundle-cache.ts";
 import { EPHEMERAL_PUBKEY_B64, NOT_AFTER, NOT_BEFORE } from "../wire/fixtures/cert-chain.ts";
-import { signedBundle } from "./ca-bundle.ts";
+import { makeRootKey, signedBundle } from "./ca-bundle.ts";
 
 /** The claims a minted certificate carries in its Interlace extensions. */
 export interface LeaseClaims {
@@ -65,16 +66,15 @@ export interface TestAuthority {
    * (`INTERLACE_ROOT_PUBKEY`) reads it, and names that key in a disclosure
    * page's header.
    */
-  caBundle(): ReturnType<typeof signedBundle>;
+  caBundle(): Promise<CABundle>;
 }
 
 /** An authority with a master key of its own, generated now. */
 export async function testAuthority(): Promise<TestAuthority> {
-  const master = (await crypto.subtle.generateKey({ name: "Ed25519" }, false, ["sign", "verify"])) as CryptoKeyPair;
-  const masterPub = new Uint8Array((await crypto.subtle.exportKey("raw", master.publicKey)) as ArrayBuffer);
+  const master = await makeRootKey();
   const subjectPub = base64UrlDecode(EPHEMERAL_PUBKEY_B64);
   return {
-    masterPubkeyB64Std: base64Encode(masterPub),
+    masterPubkeyB64Std: master.publicKeyB64,
     async mint(claims, window = GOLDEN_WINDOW) {
       const tbs = tbsCertificate(claims, subjectPub, window);
       const signature = new Uint8Array(
@@ -82,7 +82,7 @@ export async function testAuthority(): Promise<TestAuthority> {
       );
       return base64UrlEncode(leaseCertificate(tbs, signature));
     },
-    caBundle: () => signedBundle(master.privateKey, base64Encode(masterPub)),
+    caBundle: () => signedBundle(master),
   };
 }
 
