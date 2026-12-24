@@ -71,9 +71,9 @@ import {
   signCursor,
   verifyCursor,
 } from "../storage/disclosure-cursor.ts";
-import { gateAndVerify, type LeasePolicy } from "./lease-middleware.ts";
+import { gateAndVerify } from "./lease-middleware.ts";
 import { scopeOf } from "./lease-scope.ts";
-import { receiptedAnswer } from "./receipt-emitter.ts";
+import { receiptedAnswer, type ReceiptingGateway } from "./receipt-emitter.ts";
 import { base64Encode } from "../wire/base64.ts";
 
 /** The most attestation records one page carries. */
@@ -158,12 +158,12 @@ const PEER_DISCLOSURE_PATTERN = new URLPattern({ pathname: DISCLOSURE_PATH });
 
 export class DisclosureRoute implements EdgeRoute {
   private readonly masterKey: (env: Env) => string | undefined;
-  private readonly policy: LeasePolicy;
+  private readonly gateway: ReceiptingGateway;
   private readonly answers = claimMatcher(FIXED_MOUNTS.disclosure.claims);
 
   /**
-   * @param policy    what the gateway declares of the certificates its lease
-   *                  check accepts.
+   * @param gateway   what the gateway declares of the certificates its lease
+   *                  check accepts, and of the actor its receipts name.
    * @param masterKey where the header's master public key (b64-standard)
    *                  comes from: the key the lease gate verifies a
    *                  certificate chain under (`certificateAuthorityKey`),
@@ -173,8 +173,8 @@ export class DisclosureRoute implements EdgeRoute {
    *                  The cursor key is `INTERLACE_DISCLOSURE_HMAC_KEY`
    *                  (b64-std/url, 32+ bytes), read by name.
    */
-  constructor(policy: LeasePolicy, masterKey: (env: Env) => string | undefined = certificateAuthorityKey) {
-    this.policy = policy;
+  constructor(gateway: ReceiptingGateway, masterKey: (env: Env) => string | undefined = certificateAuthorityKey) {
+    this.gateway = gateway;
     this.masterKey = masterKey;
   }
 
@@ -222,7 +222,7 @@ export class DisclosureRoute implements EdgeRoute {
     const nowMs = Date.now();
     const gateVerdict = await gateAndVerify(env, nowMs, {
       req: request, body: new Uint8Array(0), method: "disclosure",
-      need: scopeOf("disclosure", [peerFp]), policy: this.policy,
+      need: scopeOf("disclosure", [peerFp]), policy: this.gateway.policy,
     });
     if (gateVerdict.kind === "reject") rejectReason ??= "denied";
     const lease = gateVerdict.kind === "pass" ? gateVerdict.lease : undefined;
@@ -373,7 +373,7 @@ export class DisclosureRoute implements EdgeRoute {
         "cache-control": "no-store",
       },
     });
-    return receiptedAnswer(answer, env, receiptKeyLedger(env), lease, "disclosure");
+    return receiptedAnswer(answer, env, { actor: this.gateway.actor, keys: receiptKeyLedger(env) }, lease, "disclosure");
   }
 
 }

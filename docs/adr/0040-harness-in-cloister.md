@@ -357,10 +357,10 @@ peer treat a 2xx without a valid receipt as failed.
   base64 of the 32-byte Ed25519 public key, read as the gateway reads its
   root's public key (`ed25519PublicKeyBytes`); `HARNESS_SHIM_RECEIPT_EPOCH`,
   read as the gateway reads `RECEIPT_EPOCH`, 1 when unset; and
-  `HARNESS_SHIM_RECEIPT_ACTOR_FP`, read as it reads `RECEIPT_ACTOR_FP`, the
-  SHA-256 of the key when unset. A shim given an epoch or a fingerprint with
-  no key, or a setting written any other way, refuses to start, naming the
-  setting and not its value.
+  `HARNESS_SHIM_RECEIPT_ACTOR_FP`, read as the gateway reads its actor's
+  fingerprint (amended below, 2026-12-24), the SHA-256 of the key when unset.
+  A shim given an epoch or a fingerprint with no key, or a setting written any
+  other way, refuses to start, naming the setting and not its value.
 - It verifies the receipt against the canonical bytes its lease signed, which
   the signer now returns with the headers (`signLease`,
   `src/harness-shim/lease-signer.ts`), and over the status, headers and body as
@@ -476,3 +476,37 @@ sync; a part line ended at open; and the setting's refusals.
 what the run says of it when it ends,
 `cli/test/harness/run-variables.test.mjs` the directory the run makes, and
 `cli/test/harness/checkout-roots.test.mjs` a grant that reaches it.
+
+## Amendment 2026-12-24 — the shim takes the actor's fingerprint as the gateway publishes it (`cloister-ca2582`)
+
+The shim holds each receipt to the fingerprint it is given for the gateway
+(amended 2026-12-23, above). It read that as the gateway read
+`RECEIPT_ACTOR_FP`: 64 hex digits, in either case. That setting is retired. A
+gateway's receipts name the actor its discovery index publishes (ADR-0007,
+amended 2026-12-24), and a published fingerprint has one form, `sha256:` and 64
+lowercase hex digits.
+
+### Decision
+
+**The shim reads the actor's fingerprint in the form the gateway publishes it**
+(`receiptPin`, `src/harness-shim/index.ts`), by the check the gateway's own
+reader makes (`isActorFingerprint`, `src/routes/actor-fingerprint.ts`):
+
+- `HARNESS_SHIM_RECEIPT_ACTOR_FP` is `sha256:` and 64 lowercase hex digits, the
+  text the gateway is given and its index publishes as `actor.fingerprint`.
+  Unset or empty, it is the SHA-256 of the key, which the receipts of a gateway
+  that names no actor name. Any other form stops the shim at start, naming the
+  setting and not its value.
+- A run gives its shim its authority's fingerprint in that form
+  (`shimEnvironment`, `cli/lib/harness/launch.mjs`).
+
+A gateway that names an actor names it in every receipt, whichever key signs.
+So a shim given such a gateway's key is given the actor's fingerprint too, and
+one given the key alone refuses each answer (`actor_fp mismatch`). A
+fingerprint that was written as 64 hex digits gains the prefix, in lowercase.
+
+### Tests
+
+`lint/test/harness-shim-receipts.test.mjs` holds the form, the default and each
+refusal, and puts the shim before a gateway that names an actor.
+`cli/test/harness/run-ends.test.mjs` holds what a run gives its shim.

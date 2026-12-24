@@ -237,7 +237,8 @@ const cloisterWorker :Workerd.Worker = (
       fromEnvironment = "INTERLACE_DISCLOSURE_HMAC_KEY",
     ),
     # Fallback for `[gateway.actor].fingerprint` when the manifest leaves it
-    # empty — "sha256:<64 lowercase hex>" over the master pubkey. Read only by
+    # empty — "sha256:<64 lowercase hex>" over the master pubkey, which the
+    # identity routes publish and the gateway's receipts name. Read only by
     # src/routes/actor-fingerprint.ts.
     #
     # Declared because cluster.toml declares the identity routes and does NOT
@@ -254,11 +255,6 @@ const cloisterWorker :Workerd.Worker = (
     ),
     ( name = "RECEIPT_EPOCH",
       fromEnvironment = "RECEIPT_EPOCH",
-    ),
-    # The fingerprint receipts carry, 64 hex digits, when the operator pins
-    # it. Empty or null derives it from the signer's public key.
-    ( name = "RECEIPT_ACTOR_FP",
-      fromEnvironment = "RECEIPT_ACTOR_FP",
     ),
     # Two settings: the bead store, "do" or "rsry" (ADR-0033 D5), "do" when
     # empty or null; and the origins CORS admits, comma-separated, any origin

@@ -16,7 +16,7 @@ import {
 } from "../src/backends.ts";
 import mcpSchema from "../src/generated/mcp/protocol.2026-07-28.json";
 import type { Env, JsonRpcResponse, McpTool } from "../src/types.ts";
-import { GOLDEN_POLICY } from "./helpers/signed-request.ts";
+import { GOLDEN_GATEWAY } from "./helpers/signed-request.ts";
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
@@ -78,13 +78,13 @@ async function postMcp(route: McpEdgeRoute, body: unknown): Promise<JsonRpcRespo
 
 describe("McpEdgeRoute.match", () => {
   it("matches /mcp exactly", () => {
-    const r = new McpEdgeRoute([], GOLDEN_POLICY);
+    const r = new McpEdgeRoute([], GOLDEN_GATEWAY);
     expect(r.match(new Request("http://x/mcp"))).toBe(true);
     expect(r.match(new Request("http://x/mcp?q=1"))).toBe(true);
   });
 
   it("does not match /mcp/foo or other paths", () => {
-    const r = new McpEdgeRoute([], GOLDEN_POLICY);
+    const r = new McpEdgeRoute([], GOLDEN_GATEWAY);
     expect(r.match(new Request("http://x/mcp/foo"))).toBe(false);
     expect(r.match(new Request("http://x/health"))).toBe(false);
     expect(r.match(new Request("http://x/"))).toBe(false);
@@ -97,14 +97,14 @@ describe("McpEdgeRoute tools/list aggregation", () => {
   it("returns union of tools across all backends in declaration order", async () => {
     const a = new FakeBackend("a_", [tool("a_one"), tool("a_two")]);
     const b = new FakeBackend("b_", [tool("b_one")]);
-    const route = new McpEdgeRoute([a, b], GOLDEN_POLICY);
+    const route = new McpEdgeRoute([a, b], GOLDEN_GATEWAY);
     const res = await postMcp(route, { jsonrpc: "2.0", method: "tools/list", id: 1 });
     const names = ((res.result as { tools: McpTool[] }).tools).map(t => t.name);
     expect(names).toEqual(["a_one", "a_two", "b_one"]);
   });
 
   it("returns empty list when no backends are registered", async () => {
-    const route = new McpEdgeRoute([], GOLDEN_POLICY);
+    const route = new McpEdgeRoute([], GOLDEN_GATEWAY);
     const res = await postMcp(route, { jsonrpc: "2.0", method: "tools/list", id: 1 });
     expect((res.result as { tools: McpTool[] }).tools).toEqual([]);
   });
@@ -112,7 +112,7 @@ describe("McpEdgeRoute tools/list aggregation", () => {
   it("rejects construction when two backends advertise the same tool name", () => {
     const a = new FakeBackend("a_", [tool("dup")]);
     const b = new FakeBackend("b_", [tool("dup")]);
-    expect(() => new McpEdgeRoute([a, b], GOLDEN_POLICY)).toThrow(/duplicate tool name/i);
+    expect(() => new McpEdgeRoute([a, b], GOLDEN_GATEWAY)).toThrow(/duplicate tool name/i);
   });
 });
 
@@ -122,7 +122,7 @@ describe("McpEdgeRoute tools/call dispatch", () => {
   it("routes to the first backend whose handles(name) is true", async () => {
     const a = new FakeBackend("a_", [tool("a_x")], async () => ({ from: "a" }));
     const b = new FakeBackend("b_", [tool("b_x")], async () => ({ from: "b" }));
-    const route = new McpEdgeRoute([a, b], GOLDEN_POLICY);
+    const route = new McpEdgeRoute([a, b], GOLDEN_GATEWAY);
 
     await postMcp(route, {
       jsonrpc: "2.0", method: "tools/call",
@@ -134,7 +134,7 @@ describe("McpEdgeRoute tools/call dispatch", () => {
 
   it("wraps backend result as MCP content text", async () => {
     const a = new FakeBackend("a_", [tool("a_x")], async () => ({ count: 42 }));
-    const route = new McpEdgeRoute([a], GOLDEN_POLICY);
+    const route = new McpEdgeRoute([a], GOLDEN_GATEWAY);
     const res = await postMcp(route, {
       jsonrpc: "2.0", method: "tools/call",
       params: { name: "a_x", arguments: {} }, id: 1,
@@ -146,7 +146,7 @@ describe("McpEdgeRoute tools/call dispatch", () => {
 
   it("returns -32602 for an unknown tool name, as MCP's InvalidParamsError", async () => {
     const a = new FakeBackend("a_", [tool("a_x")]);
-    const route = new McpEdgeRoute([a], GOLDEN_POLICY);
+    const route = new McpEdgeRoute([a], GOLDEN_GATEWAY);
     const res = await postMcp(route, {
       jsonrpc: "2.0", method: "tools/call",
       params: { name: "z_unknown", arguments: {} }, id: 9,
@@ -158,7 +158,7 @@ describe("McpEdgeRoute tools/call dispatch", () => {
     const a = new FakeBackend("a_", [tool("a_x")], async () => {
       throw new JsonRpcInvocationError(-32602, "bad arg");
     });
-    const route = new McpEdgeRoute([a], GOLDEN_POLICY);
+    const route = new McpEdgeRoute([a], GOLDEN_GATEWAY);
     const res = await postMcp(route, {
       jsonrpc: "2.0", method: "tools/call",
       params: { name: "a_x", arguments: {} }, id: 3,
@@ -169,7 +169,7 @@ describe("McpEdgeRoute tools/call dispatch", () => {
 
   it("maps unexpected throws to -32603 internal error", async () => {
     const a = new FakeBackend("a_", [tool("a_x")], async () => { throw new Error("boom"); });
-    const route = new McpEdgeRoute([a], GOLDEN_POLICY);
+    const route = new McpEdgeRoute([a], GOLDEN_GATEWAY);
     const res = await postMcp(route, {
       jsonrpc: "2.0", method: "tools/call",
       params: { name: "a_x", arguments: {} }, id: 4,
@@ -226,7 +226,7 @@ describe("McpEdgeRoute — a call reaches the backend that lists its name (ADR-0
         { protocolMode: "current", urlBinding: "LLO_MCP_URL", tools: [], dynamicTools: true, claims: ["find_callers"] },
         "", llo.fetcher,
       ),
-    ], GOLDEN_POLICY);
+    ], GOLDEN_GATEWAY);
 
     // Before either backend has asked its upstream for its tools.
     const call = (id: number, name: string) => post(route, { jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: {} } });
@@ -246,7 +246,7 @@ describe("McpEdgeRoute HTTP methods", () => {
   // sends a client unasked, and the edge sends none, so it is answered as every
   // other method is: 405, naming the one served (ADR-0015, amended 2026-12-23).
   it.each(["GET", "HEAD", "PUT", "DELETE"])("answers %s /mcp with 405, naming POST", async (method) => {
-    const route = new McpEdgeRoute([], GOLDEN_POLICY);
+    const route = new McpEdgeRoute([], GOLDEN_GATEWAY);
     const res = await route.handle(
       new Request("http://x/mcp", { method }),
       fakeEnv(), createExecutionContext(),
@@ -257,7 +257,7 @@ describe("McpEdgeRoute HTTP methods", () => {
   });
 
   it("GET /mcp echoes the request Origin in Access-Control-Allow-Origin (default)", async () => {
-    const route = new McpEdgeRoute([], GOLDEN_POLICY);
+    const route = new McpEdgeRoute([], GOLDEN_GATEWAY);
     const res = await route.handle(
       new Request("http://x/mcp", { headers: { Origin: "https://app.example.com" } }),
       fakeEnv(), createExecutionContext(),
@@ -268,7 +268,7 @@ describe("McpEdgeRoute HTTP methods", () => {
   });
 
   it("GET /mcp returns 'null' ACAO for an Origin not in ALLOWED_ORIGINS", async () => {
-    const route = new McpEdgeRoute([], GOLDEN_POLICY);
+    const route = new McpEdgeRoute([], GOLDEN_GATEWAY);
     const res = await route.handle(
       new Request("http://x/mcp", { headers: { Origin: "https://evil.example" } }),
       { ALLOWED_ORIGINS: "https://app.example.com" } as unknown as Env, createExecutionContext(),
@@ -332,7 +332,7 @@ describe("McpEdgeRoute sessionless protocol (Phase 2)", () => {
   const NEXT = "2026-07-28";  // the released revision (was the 2026-XX-XX placeholder)
 
   it("server/discover answers MCP's DiscoverResult: the versions, the capabilities and how long to keep them", async () => {
-    const route = new McpEdgeRoute([], GOLDEN_POLICY);
+    const route = new McpEdgeRoute([], GOLDEN_GATEWAY);
     const { body } = await postSessionless(
       route,
       withSessionlessMeta({ jsonrpc: "2.0", id: 1, method: "server/discover" }),
@@ -358,13 +358,13 @@ describe("McpEdgeRoute sessionless protocol (Phase 2)", () => {
   });
 
   it("server/discover without MCP-Protocol-Version header returns -32601", async () => {
-    const route = new McpEdgeRoute([], GOLDEN_POLICY);
+    const route = new McpEdgeRoute([], GOLDEN_GATEWAY);
     const res = await postMcp(route, { jsonrpc: "2.0", id: 2, method: "server/discover" });
     expect(res.error?.code).toBe(-32601);
   });
 
   it("initialize via sessionless header returns -32601 (SEP-2575 removed initialize)", async () => {
-    const route = new McpEdgeRoute([], GOLDEN_POLICY);
+    const route = new McpEdgeRoute([], GOLDEN_GATEWAY);
     const { body } = await postSessionless(
       route,
       { jsonrpc: "2.0", id: 3, method: "initialize" },
@@ -374,7 +374,7 @@ describe("McpEdgeRoute sessionless protocol (Phase 2)", () => {
   });
 
   it("subscriptions/listen is a method the gateway does not implement: it delivers no notification", async () => {
-    const route = new McpEdgeRoute([], GOLDEN_POLICY);
+    const route = new McpEdgeRoute([], GOLDEN_GATEWAY);
     const { body } = await postSessionless(
       route,
       withSessionlessMeta({
@@ -389,13 +389,13 @@ describe("McpEdgeRoute sessionless protocol (Phase 2)", () => {
   });
 
   it("subscriptions/listen without MCP-Protocol-Version header returns -32601", async () => {
-    const route = new McpEdgeRoute([], GOLDEN_POLICY);
+    const route = new McpEdgeRoute([], GOLDEN_GATEWAY);
     const res = await postMcp(route, { jsonrpc: "2.0", id: 5, method: "subscriptions/listen" });
     expect(res.error?.code).toBe(-32601);
   });
 
   it("unsupported protocol version returns HTTP-400 UnsupportedProtocolVersionError", async () => {
-    const route = new McpEdgeRoute([], GOLDEN_POLICY);
+    const route = new McpEdgeRoute([], GOLDEN_GATEWAY);
     const { res, body } = await postSessionless(
       route,
       { jsonrpc: "2.0", id: 6, method: "ping" },
@@ -412,7 +412,7 @@ describe("McpEdgeRoute sessionless protocol (Phase 2)", () => {
   });
 
   it("_meta protocolVersion mismatch returns HTTP-400", async () => {
-    const route = new McpEdgeRoute([], GOLDEN_POLICY);
+    const route = new McpEdgeRoute([], GOLDEN_GATEWAY);
     const { res, body } = await postSessionless(
       route,
       withSessionlessMeta({ jsonrpc: "2.0", id: 7, method: "tools/list" }, "2024-11-05"),
@@ -427,7 +427,7 @@ describe("McpEdgeRoute sessionless protocol (Phase 2)", () => {
 
   it("tools/list is shared across legacy and sessionless paths", async () => {
     const a = new FakeBackend("a_", [tool("a_one")]);
-    const route = new McpEdgeRoute([a], GOLDEN_POLICY);
+    const route = new McpEdgeRoute([a], GOLDEN_GATEWAY);
 
     const { body: sessionlessBody } = await postSessionless(
       route,
@@ -453,7 +453,7 @@ describe("McpEdgeRoute sessionless protocol (Phase 2)", () => {
       outputSchema: { type: "array", items: { type: "number" } },
     };
     const bare: McpTool = { name: "a_bare", inputSchema: { type: "object" } };
-    const route = new McpEdgeRoute([new FakeBackend("a_", [titled, bare])], GOLDEN_POLICY);
+    const route = new McpEdgeRoute([new FakeBackend("a_", [titled, bare])], GOLDEN_GATEWAY);
 
     const { body: sessionlessBody } = await postSessionless(
       route,
@@ -472,7 +472,7 @@ describe("McpEdgeRoute sessionless protocol (Phase 2)", () => {
   });
 
   it("supportedProtocolVersions in constructor overrides the runtime default", async () => {
-    const route = new McpEdgeRoute([], GOLDEN_POLICY, ["custom-version-1", "custom-version-2"]);
+    const route = new McpEdgeRoute([], GOLDEN_GATEWAY, ["custom-version-1", "custom-version-2"]);
     const { body } = await postSessionless(
       route,
       withSessionlessMeta({ jsonrpc: "2.0", id: 10, method: "server/discover" }, "custom-version-1"),
@@ -513,7 +513,7 @@ describe("Mcp-Method / Mcp-Name header agreement", () => {
     ({ jsonrpc: "2.0", id: 1, method, ...(params !== undefined ? { params } : {}) });
 
   it("Mcp-Method disagreeing with the body is rejected -32020 (HTTP 400)", async () => {
-    const route = new McpEdgeRoute([], GOLDEN_POLICY);
+    const route = new McpEdgeRoute([], GOLDEN_GATEWAY);
     const res = await postWithHeaders(route, rpc("tools/call", { name: "bead_list", arguments: {} }), {
       "Mcp-Method": "tools/list",
     });
@@ -524,7 +524,7 @@ describe("Mcp-Method / Mcp-Name header agreement", () => {
   });
 
   it("Mcp-Name disagreeing with params.name on tools/call is rejected -32020", async () => {
-    const route = new McpEdgeRoute([], GOLDEN_POLICY);
+    const route = new McpEdgeRoute([], GOLDEN_GATEWAY);
     const res = await postWithHeaders(route, rpc("tools/call", { name: "bead_list", arguments: {} }), {
       "Mcp-Method": "tools/call",
       "Mcp-Name":   "bead_close",
@@ -535,7 +535,7 @@ describe("Mcp-Method / Mcp-Name header agreement", () => {
   });
 
   it("agreeing headers pass through to normal dispatch", async () => {
-    const route = new McpEdgeRoute([], GOLDEN_POLICY);
+    const route = new McpEdgeRoute([], GOLDEN_GATEWAY);
     const res = await postWithHeaders(route, rpc("tools/list"), { "Mcp-Method": "tools/list" });
     expect(res.status).toBe(200);
     const body = (await res.json()) as JsonRpcResponse;
@@ -546,7 +546,7 @@ describe("Mcp-Method / Mcp-Name header agreement", () => {
     // The spec obliges CLIENTS to send them; cloister's trust layer does not
     // depend on them, so absence is not an error — enforcement of a client
     // obligation would only break legacy clients for zero trust benefit.
-    const route = new McpEdgeRoute([], GOLDEN_POLICY);
+    const route = new McpEdgeRoute([], GOLDEN_GATEWAY);
     const res = await postWithHeaders(route, rpc("tools/list"), {});
     expect(res.status).toBe(200);
   });
@@ -556,7 +556,7 @@ describe("Mcp-Method / Mcp-Name header agreement", () => {
     // ran first this would be ERR_UNAUTHENTICATED (-32001). Getting -32020
     // proves the header check precedes any gate work.
     const enforcing = { INTERLACE_ROOT_PUBKEY: PINNED_ROOT } as unknown as Env;
-    const route = new McpEdgeRoute([], GOLDEN_POLICY);
+    const route = new McpEdgeRoute([], GOLDEN_GATEWAY);
     const res = await postWithHeaders(route, rpc("tools/list"), { "Mcp-Method": "tools/call" }, enforcing);
     expect(res.status).toBe(400);
     const body = (await res.json()) as JsonRpcResponse;
@@ -578,7 +578,7 @@ describe("Mcp-Method / Mcp-Name header agreement", () => {
 describe("protocol version acceptance (cloister-c8e3bd)", () => {
   const rpc = { jsonrpc: "2.0", id: 1, method: "tools/list" };
   const call = (version: string) =>
-    new McpEdgeRoute([], GOLDEN_POLICY).handle(
+    new McpEdgeRoute([], GOLDEN_GATEWAY).handle(
       new Request("http://x/mcp", {
         method: "POST",
         headers: { "Content-Type": "application/json", "MCP-Protocol-Version": version },
@@ -626,7 +626,7 @@ describe("protocol version acceptance (cloister-c8e3bd)", () => {
 describe("server/discover gate posture", () => {
   it("unauthenticated discover is denied with the same shape as any unauthenticated call", async () => {
     const enforcing = { INTERLACE_ROOT_PUBKEY: PINNED_ROOT } as unknown as Env;
-    const route = new McpEdgeRoute([], GOLDEN_POLICY);
+    const route = new McpEdgeRoute([], GOLDEN_GATEWAY);
     const call = (method: string) =>
       route.handle(
         new Request("http://x/mcp", {
@@ -671,7 +671,7 @@ describe("server/discover gate posture", () => {
 // surface. Legacy (2025-11-25) responses stay byte-shaped as before — that
 // revision has no resultType, and its clients still legitimately send ping.
 describe("2026-07-28 result shape and removed methods", () => {
-  const route = () => new McpEdgeRoute([], GOLDEN_POLICY);
+  const route = () => new McpEdgeRoute([], GOLDEN_GATEWAY);
   const post = (body: Record<string, unknown>, sessionless: boolean) =>
     route().handle(
       new Request("http://x/mcp", {
@@ -774,7 +774,7 @@ describe("every sessionless answer is MCP's", () => {
       params: { ...params, _meta: sessionlessMeta(opts.version ?? VERSION) },
     });
   const answer = async (body: string | Uint8Array, headers: Record<string, string> = {}) => {
-    const res = await new McpEdgeRoute([new FakeBackend("a_", [tool("a_x")])], GOLDEN_POLICY).handle(
+    const res = await new McpEdgeRoute([new FakeBackend("a_", [tool("a_x")])], GOLDEN_GATEWAY).handle(
       new Request("http://x/mcp", {
         method: "POST",
         headers: { "Content-Type": "application/json", "MCP-Protocol-Version": VERSION, ...headers },
@@ -861,7 +861,7 @@ describe("every sessionless answer is MCP's", () => {
   });
 
   it("answers a body that is not JSON with JSON-RPC 2.0's null id on the legacy revision", async () => {
-    const res = await new McpEdgeRoute([], GOLDEN_POLICY).handle(
+    const res = await new McpEdgeRoute([], GOLDEN_GATEWAY).handle(
       new Request("http://x/mcp", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{" }),
       fakeEnv(), createExecutionContext(),
     );
@@ -897,7 +897,7 @@ describe("every sessionless answer is MCP's", () => {
   it("answers a method it does not serve as one it serves, before the gate", async () => {
     const enforcing = { INTERLACE_ROOT_PUBKEY: PINNED_ROOT } as unknown as Env;
     const post = async (method: string, params: Record<string, unknown>) => {
-      const res = await new McpEdgeRoute([new FakeBackend("a_", [tool("a_x")])], GOLDEN_POLICY).handle(
+      const res = await new McpEdgeRoute([new FakeBackend("a_", [tool("a_x")])], GOLDEN_GATEWAY).handle(
         new Request("http://x/mcp", {
           method: "POST",
           headers: { "Content-Type": "application/json", "MCP-Protocol-Version": VERSION },
@@ -949,7 +949,7 @@ describe("every sessionless answer is MCP's", () => {
 // the params it uses.
 describe("the legacy revision reads a message by JSON-RPC 2.0", () => {
   const post = async (body: string) => {
-    const res = await new McpEdgeRoute([new FakeBackend("a_", [tool("a_x")])], GOLDEN_POLICY).handle(
+    const res = await new McpEdgeRoute([new FakeBackend("a_", [tool("a_x")])], GOLDEN_GATEWAY).handle(
       new Request("http://x/mcp", { method: "POST", headers: { "Content-Type": "application/json" }, body }),
       fakeEnv(), createExecutionContext(),
     );
@@ -1032,7 +1032,7 @@ describe("a notification is accepted with 202 and no body", () => {
     const res = await post(
       { jsonrpc: "2.0", method, ...(params === undefined ? {} : { params }) },
       headersOf(revision),
-      new McpEdgeRoute([backend], GOLDEN_POLICY),
+      new McpEdgeRoute([backend], GOLDEN_GATEWAY),
     );
     expect(res.status).toBe(202);
     expect(res.headers.get("Content-Type")).toBeNull();
@@ -1045,7 +1045,7 @@ describe("a notification is accepted with 202 and no body", () => {
   it.each(["sessionless", "legacy"])("calls no tool for a tools/call with no id on the %s revision", async (revision) => {
     const backend = new FakeBackend("a_", [tool("a_x")]);
     const params = { name: "a_x", arguments: {}, ...(revision === "sessionless" ? { _meta: sessionlessMeta() } : {}) };
-    const res = await post({ jsonrpc: "2.0", method: "tools/call", params }, headersOf(revision), new McpEdgeRoute([backend], GOLDEN_POLICY));
+    const res = await post({ jsonrpc: "2.0", method: "tools/call", params }, headersOf(revision), new McpEdgeRoute([backend], GOLDEN_GATEWAY));
     expect(res.status).toBe(202);
     expect(await res.text()).toBe("");
     expect(backend.invocations).toEqual([]);
@@ -1063,7 +1063,7 @@ describe("a notification is accepted with 202 and no body", () => {
     const res = await post(
       { jsonrpc: "2.0", id, method, ...(params === undefined ? {} : { params }) },
       headersOf(revision),
-      new McpEdgeRoute([], GOLDEN_POLICY),
+      new McpEdgeRoute([], GOLDEN_GATEWAY),
     );
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ jsonrpc: "2.0", id, error: { code: -32601, message: `method not found: ${method}` } });
@@ -1092,7 +1092,7 @@ describe("a notification is accepted with 202 and no body", () => {
     setRoots(ANONYMOUS_PEER, [{ uri: "file:///work" }]);
     const upstreams = [proxied("p_"), proxied("q_")];
     const { handed, afterAnswer } = recording();
-    const res = await post({ jsonrpc: "2.0", method: "notifications/roots/list_changed" }, {}, new McpEdgeRoute(upstreams, GOLDEN_POLICY), fakeEnv(), afterAnswer);
+    const res = await post({ jsonrpc: "2.0", method: "notifications/roots/list_changed" }, {}, new McpEdgeRoute(upstreams, GOLDEN_GATEWAY), fakeEnv(), afterAnswer);
     expect(res.status).toBe(202);
     expect(await res.text()).toBe("");
     expect(getRoots(ANONYMOUS_PEER)).toBeUndefined();
@@ -1110,7 +1110,7 @@ describe("a notification is accepted with 202 and no body", () => {
   it("keeps the peer's roots when a sessionless client sends notifications/roots/list_changed, which its revision does not define", async () => {
     setRoots(ANONYMOUS_PEER, [{ uri: "file:///work" }]);
     const { handed, afterAnswer } = recording();
-    const res = await post({ jsonrpc: "2.0", method: "notifications/roots/list_changed" }, SESSIONLESS, new McpEdgeRoute([proxied("p_")], GOLDEN_POLICY), fakeEnv(), afterAnswer);
+    const res = await post({ jsonrpc: "2.0", method: "notifications/roots/list_changed" }, SESSIONLESS, new McpEdgeRoute([proxied("p_")], GOLDEN_GATEWAY), fakeEnv(), afterAnswer);
     expect(res.status).toBe(202);
     expect(await res.text()).toBe("");
     expect(getRoots(ANONYMOUS_PEER)?.roots).toEqual([{ uri: "file:///work" }]);
@@ -1125,7 +1125,7 @@ describe("a notification is accepted with 202 and no body", () => {
     ["legacy", null],
   ])("refuses a notification the gate refuses as it refuses a request, on the %s revision", async (revision, id) => {
     const enforcing = { INTERLACE_ROOT_PUBKEY: PINNED_ROOT } as unknown as Env;
-    const route = new McpEdgeRoute([], GOLDEN_POLICY);
+    const route = new McpEdgeRoute([], GOLDEN_GATEWAY);
     const list = { jsonrpc: "2.0", id: 9, method: "tools/list" };
     const note = await post({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 3 } }, headersOf(revision), route, enforcing);
     const request = await post(revision === "sessionless" ? withSessionlessMeta(list) : list, headersOf(revision), route, enforcing);
@@ -1164,13 +1164,13 @@ describe("a tool's result is written whole", () => {
     new FakeBackend("a_", [tool("a_x")], async () => new ToolResult(structuredClone(result)));
 
   it("writes the backend's result as it is on the legacy revision", async () => {
-    const res = await postMcp(new McpEdgeRoute([backend(WHOLE)], GOLDEN_POLICY), CALL);
+    const res = await postMcp(new McpEdgeRoute([backend(WHOLE)], GOLDEN_GATEWAY), CALL);
     expect(res.error).toBeUndefined();
     expect(res.result).toEqual(WHOLE);
   });
 
   it("adds only resultType and cloister's serverInfo on the sessionless revision", async () => {
-    const { body } = await postSessionless(new McpEdgeRoute([backend(WHOLE)], GOLDEN_POLICY), withSessionlessMeta(CALL), "2026-07-28");
+    const { body } = await postSessionless(new McpEdgeRoute([backend(WHOLE)], GOLDEN_GATEWAY), withSessionlessMeta(CALL), "2026-07-28");
     expect(body.result).toEqual({
       ...WHOLE,
       resultType: "complete",
@@ -1179,7 +1179,7 @@ describe("a tool's result is written whole", () => {
   });
 
   it("refuses a result MCP does not define as an internal error, writing none of it", async () => {
-    const res = await postMcp(new McpEdgeRoute([backend({ content: [{ type: "text" }] })], GOLDEN_POLICY), CALL);
+    const res = await postMcp(new McpEdgeRoute([backend({ content: [{ type: "text" }] })], GOLDEN_GATEWAY), CALL);
     expect(res.result).toBeUndefined();
     expect(res.error?.code).toBe(-32603);
     expect(res.error?.message).toContain("the tool's result is not one MCP defines: content.0");
@@ -1196,7 +1196,7 @@ describe("a tool's result is written whole", () => {
 // correctness bug, not a tuning choice); no reports ⇒ 0 (always revalidate).
 describe("CacheableResult on tools/list", () => {
   const post = (backends: ToolBackend[]) =>
-    new McpEdgeRoute(backends, GOLDEN_POLICY).handle(
+    new McpEdgeRoute(backends, GOLDEN_GATEWAY).handle(
       new Request("http://x/mcp", {
         method: "POST",
         headers: { "Content-Type": "application/json", "MCP-Protocol-Version": "2026-07-28" },
@@ -1251,7 +1251,7 @@ describe("CacheableResult on tools/list", () => {
   });
 
   it("legacy tools/list stays byte-shaped — no cache fields", async () => {
-    const res = await new McpEdgeRoute([stubBackend("a_tool")], GOLDEN_POLICY).handle(
+    const res = await new McpEdgeRoute([stubBackend("a_tool")], GOLDEN_GATEWAY).handle(
       new Request("http://x/mcp", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

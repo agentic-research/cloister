@@ -427,7 +427,8 @@ each request it forwards with a certificate under the gateway's trust root,
 printed by the program `HARNESS_SHIM_CERTIFICATE_COMMAND` names
 ([src/harness-shim](../../src/harness-shim/README.md#run-it)), and relays a 2xx
 answer once its receipt verifies against the gateway's receipt key, which it
-is given as `HARNESS_SHIM_RECEIPT_KEY`
+is given as `HARNESS_SHIM_RECEIPT_KEY`, and the actor the gateway names, given
+as `HARNESS_SHIM_RECEIPT_ACTOR_FP`
 ([what it checks](../../src/harness-shim/README.md#what-it-checks)).
 
 ```sh

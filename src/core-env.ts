@@ -225,18 +225,19 @@ export interface CoreEnv {
   ///
   /// Fallback for `manifest.actor.fingerprint` when that is empty, which gates
   /// BOTH published identity surfaces: the Interlace discovery doc and the
-  /// five-path identity bridge. It names the key they publish, and a text of
-  /// another form names none, so they answer 503 (ADR-0007, amended
-  /// 2026-12-24). The manifest value wins when set — an env var must not
-  /// silently repoint a committed identity.
+  /// five-path identity bridge. It names the key they publish and the actor
+  /// the gateway's receipts name, and a text of another form names none, so
+  /// they answer 503 and no receipt is signed (ADR-0007, amended 2026-12-24).
+  /// The manifest value wins when set — an env var must not silently repoint a
+  /// committed identity.
   ///
   /// Exists because the fingerprint is DERIVABLE from the pubkey, so an empty
   /// manifest value beside a present key is underspecified rather than
   /// switched off — and "disabled" and "not filled in yet" were previously the
-  /// same 404. Same shape as `RECEIPT_ACTOR_FP` below, which already resolved
-  /// the receipt half of one actor's identity this way.
+  /// same 404.
   ///
-  /// Neither set still means disabled. `cloister dev bootstrap` derives and
+  /// Neither set still means disabled, and a receipt then names the key that
+  /// signs it, by its SHA-256. `cloister dev bootstrap` derives and
   /// writes this so a local scaffold publishes a live surface instead of a
   /// declared-but-dead one.
   INTERLACE_ACTOR_FP?: string | null;
@@ -306,13 +307,6 @@ export interface CoreEnv {
   /// new key at a higher epoch, and the epochs before it stay listed,
   /// retired.
   RECEIPT_EPOCH?: string | null;
-  /// Actor fingerprint (SHA-256 of master pubkey, 64 hex digits in either
-  /// case). Committed to every receipt's `actor_fp` field. When unset or
-  /// empty, SHA-256 of the signer's public key; a value set that is not 64
-  /// hex digits stops every receipt (`ReceiptConfigError`). Pinning it via
-  /// binding lets the operator publish a stable fingerprint across pubkey
-  /// reloads in dev.
-  RECEIPT_ACTOR_FP?: string | null;
   /// Interlace receipt signing delegated to notme's `ReceiptSigner` RPC
   /// entrypoint (notme ADR-014 / cloister-35ccf7). Its OWN binding, NOT an
   /// `entrypoint` pinned on `NOTME` above — that binding is live for the

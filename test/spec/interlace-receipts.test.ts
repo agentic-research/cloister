@@ -6,7 +6,7 @@ import { McpEdgeRoute } from "../../src/routes/mcp.ts";
 import type { Env, McpTool } from "../../src/types.ts";
 import { valueResult, type ToolBackend } from "../../src/backends.ts";
 import { testAuthority } from "../helpers/lease-cert.ts";
-import { signedMcpRequest, signedRequest, GOLDEN_POLICY } from "../helpers/signed-request.ts";
+import { signedMcpRequest, signedRequest, GOLDEN_GATEWAY } from "../helpers/signed-request.ts";
 import { _resetCache } from "../../src/storage/ca-bundle-cache.ts";
 import {
   INTERLACE_RECEIPT_HEADER,
@@ -101,7 +101,7 @@ describe("integration: receipt emission on POST /mcp", () => {
     const { bindings, certB64 } = await pinnedAuthority();
     const testEnv = envWith({ ...bindings, RECEIPT_SIGNING_KEY: KEYPAIR_B64STD, RECEIPT_EPOCH: "1" });
 
-    const route = new McpEdgeRoute([NOOP_BACKEND], GOLDEN_POLICY);
+    const route = new McpEdgeRoute([NOOP_BACKEND], GOLDEN_GATEWAY);
     const request = await beadCreateCall(certB64);
     const resp = await route.handle(request, testEnv, createExecutionContext());
     expect(resp.status).toBe(200);
@@ -132,7 +132,7 @@ describe("integration: receipt emission on POST /mcp", () => {
   it("signs a receipt over the 202 and the empty body of a notification the gate admits", async () => {
     const { bindings, certB64 } = await pinnedAuthority();
     const testEnv = envWith({ ...bindings, RECEIPT_SIGNING_KEY: KEYPAIR_B64STD, RECEIPT_EPOCH: "1" });
-    const route = new McpEdgeRoute([NOOP_BACKEND], GOLDEN_POLICY);
+    const route = new McpEdgeRoute([NOOP_BACKEND], GOLDEN_GATEWAY);
     const { request } = await signedRequest({
       body:    new TextEncoder().encode(JSON.stringify({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 3 } })),
       url:     "https://example.com/mcp",
@@ -157,7 +157,7 @@ describe("integration: receipt emission on POST /mcp", () => {
     const { bindings, certB64 } = await pinnedAuthority();
     const testEnv = envWith(bindings); // RECEIPT_SIGNING_KEY is unset.
 
-    const route = new McpEdgeRoute([NOOP_BACKEND], GOLDEN_POLICY);
+    const route = new McpEdgeRoute([NOOP_BACKEND], GOLDEN_GATEWAY);
     const request = await beadCreateCall(certB64);
     const resp = await route.handle(request, testEnv, createExecutionContext());
     expect(resp.status).toBe(200);
@@ -171,7 +171,7 @@ describe("integration: receipt emission on POST /mcp", () => {
     const { bindings, certB64 } = await pinnedAuthority();
     for (const value of [null, ""]) {
       const testEnv = envWith({ ...bindings, RECEIPT_SIGNING_KEY: value });
-      const route = new McpEdgeRoute([NOOP_BACKEND], GOLDEN_POLICY);
+      const route = new McpEdgeRoute([NOOP_BACKEND], GOLDEN_GATEWAY);
       const request = await beadCreateCall(certB64);
       // Restoring a spy clears its calls, so they are read before it is restored.
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -210,7 +210,7 @@ describe("integration: receipt emission on POST /mcp", () => {
         ...bindings, RECEIPT_SIGNING_KEY: KEYPAIR_B64STD, RECEIPT_EPOCH: value,
       }));
       if (value === undefined) delete testEnv.RECEIPT_EPOCH;
-      const route = new McpEdgeRoute([NOOP_BACKEND], GOLDEN_POLICY);
+      const route = new McpEdgeRoute([NOOP_BACKEND], GOLDEN_GATEWAY);
       const request = await beadCreateCall(certB64);
       const resp = await route.handle(request, testEnv, createExecutionContext());
       expect(resp.status, String(value)).toBe(200);
@@ -221,20 +221,19 @@ describe("integration: receipt emission on POST /mcp", () => {
     }
   });
 
-  it("carries the fingerprint RECEIPT_ACTOR_FP pins, and the signer's derived one when it is unset, empty or null (ADR-0090 §5)", async () => {
+  it("names the actor INTERLACE_ACTOR_FP names, and the key that signs it when it is unset, empty or null (ADR-0090 §5)", async () => {
     const { bindings, certB64 } = await pinnedAuthority();
     const derived = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", PUB as BufferSource)));
     const cases: Array<[string | null | undefined, number[]]> = [
-      ["ab".repeat(32), Array(32).fill(0xab)],
-      ["AB".repeat(32), Array(32).fill(0xab)],
+      [`sha256:${"ab".repeat(32)}`, Array(32).fill(0xab)],
       [undefined, derived],
       ["", derived],
       [null, derived],
     ];
     for (const [value, expected] of cases) {
-      const testEnv = envWith({ ...bindings, RECEIPT_SIGNING_KEY: KEYPAIR_B64STD, RECEIPT_ACTOR_FP: value });
-      if (value === undefined) delete testEnv.RECEIPT_ACTOR_FP;
-      const route = new McpEdgeRoute([NOOP_BACKEND], GOLDEN_POLICY);
+      const testEnv = envWith({ ...bindings, RECEIPT_SIGNING_KEY: KEYPAIR_B64STD, INTERLACE_ACTOR_FP: value });
+      if (value === undefined) delete testEnv.INTERLACE_ACTOR_FP;
+      const route = new McpEdgeRoute([NOOP_BACKEND], GOLDEN_GATEWAY);
       const request = await beadCreateCall(certB64);
       const resp = await route.handle(request, testEnv, createExecutionContext());
       expect(resp.status, String(value)).toBe(200);
@@ -245,7 +244,7 @@ describe("integration: receipt emission on POST /mcp", () => {
     }
   });
 
-  it("attaches no receipt when a receipt setting is set and malformed, and logs which setting, never its value", async () => {
+  it("attaches no receipt when a setting it is made of is set and malformed, and logs which setting, never its value", async () => {
     const { bindings, certB64 } = await pinnedAuthority();
     const base64Of = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
     const seedTwice = new Uint8Array(64);
@@ -254,15 +253,16 @@ describe("integration: receipt emission on POST /mcp", () => {
     const notBase64 = "RECEIPT_SIGNING_KEY is set but is not base64";
     const notKeypair = "RECEIPT_SIGNING_KEY is set but is not an Ed25519 keypair";
     const notEpoch = "RECEIPT_EPOCH is set but is not a whole number written in decimal digits";
-    const cases: Array<[keyof Env & `RECEIPT_${string}`, string, string]> = [
+    const notActor = 'INTERLACE_ACTOR_FP is not a fingerprint, which is "sha256:" and 64 lowercase hex digits';
+    const cases: Array<["RECEIPT_SIGNING_KEY" | "INTERLACE_ACTOR_FP" | "RECEIPT_EPOCH", string, string]> = [
       ["RECEIPT_SIGNING_KEY", "*not-base64*", notBase64],
       ["RECEIPT_SIGNING_KEY", base64Of(KEYPAIR.slice(0, 63)), notKeypair],
       ["RECEIPT_SIGNING_KEY", base64Of(new Uint8Array([...KEYPAIR, 0])), notKeypair],
       ["RECEIPT_SIGNING_KEY", base64Of(SEED), notKeypair],
       ["RECEIPT_SIGNING_KEY", base64Of(seedTwice), notKeypair],
-      ["RECEIPT_ACTOR_FP", "ab".repeat(31), "RECEIPT_ACTOR_FP is set but is 62 characters long"],
-      ["RECEIPT_ACTOR_FP", `sha256:${"ab".repeat(32)}`, "RECEIPT_ACTOR_FP is set but is 71 characters long"],
-      ["RECEIPT_ACTOR_FP", "zz".repeat(32), "RECEIPT_ACTOR_FP is set but is not 64 hex digits"],
+      ["INTERLACE_ACTOR_FP", `sha256:${"ab".repeat(31)}`, notActor],
+      ["INTERLACE_ACTOR_FP", "ab".repeat(32), notActor],
+      ["INTERLACE_ACTOR_FP", `sha256:${"zz".repeat(32)}`, notActor],
       ["RECEIPT_EPOCH", "-1", notEpoch],
       ["RECEIPT_EPOCH", "+1", notEpoch],
       ["RECEIPT_EPOCH", "01", notEpoch],
@@ -275,7 +275,7 @@ describe("integration: receipt emission on POST /mcp", () => {
     ];
     for (const [name, value, message] of cases) {
       const testEnv = envWith({ ...bindings, RECEIPT_SIGNING_KEY: KEYPAIR_B64STD, [name]: value });
-      const route = new McpEdgeRoute([NOOP_BACKEND], GOLDEN_POLICY);
+      const route = new McpEdgeRoute([NOOP_BACKEND], GOLDEN_GATEWAY);
       const request = await beadCreateCall(certB64);
       // Restoring a spy clears its calls, so they are read before it is restored.
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -293,7 +293,7 @@ describe("integration: receipt emission on POST /mcp", () => {
         .map((line) => JSON.parse(line) as { target: string; op: string; outcome: string; err?: { type: string; message: string } })
         .filter((event) => event.target === "mcp_edge" && event.op === "attach_receipt" && event.outcome === "failed");
       expect(failures, `${name}=${value}`).toHaveLength(1);
-      expect(failures[0]!.err?.type, `${name}=${value}`).toBe("ReceiptConfigError");
+      expect(failures[0]!.err?.type, `${name}=${value}`).toBe(name === "INTERLACE_ACTOR_FP" ? "ActorConfigError" : "ReceiptConfigError");
       expect(failures[0]!.err?.message, `${name}=${value}`).toContain(message);
       for (const line of lines) {
         expect(line.includes(value), `${name}=${value}`).toBe(false);
@@ -317,7 +317,7 @@ describe("integration: receipt emission on POST /mcp", () => {
       },
     };
     const testEnv = envWith({ ...bindings, NOTME_RECEIPTS: refusing as unknown as Env["NOTME_RECEIPTS"] });
-    const route = new McpEdgeRoute([NOOP_BACKEND], GOLDEN_POLICY);
+    const route = new McpEdgeRoute([NOOP_BACKEND], GOLDEN_GATEWAY);
     const { request } = await signedMcpRequest({
       method:  "tools/list",
       params:  {},
@@ -365,7 +365,7 @@ describe("integration: receipt emission on POST /mcp", () => {
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
       let resp: Response;
       try {
-        resp = await new McpEdgeRoute([NOOP_BACKEND], GOLDEN_POLICY).handle(
+        resp = await new McpEdgeRoute([NOOP_BACKEND], GOLDEN_GATEWAY).handle(
           request, envWith({ ...over, RECEIPT_SIGNING_KEY: KEYPAIR_B64STD }), createExecutionContext(),
         );
       } finally {
@@ -384,7 +384,7 @@ describe("integration: receipt emission on POST /mcp", () => {
     // lease's skew bound. The receipt's request_hash is over the bytes P
     // signed (RECEIPTS.md §5), so P verifies it from its own request,
     // whatever the gateway's clock read.
-    const route = new McpEdgeRoute([NOOP_BACKEND], GOLDEN_POLICY);
+    const route = new McpEdgeRoute([NOOP_BACKEND], GOLDEN_GATEWAY);
     const request = await beadCreateCall(certB64, Date.now() - 5_000);
 
     // P's copy of what it sent: the body, and the lease headers as it wrote them.
@@ -484,7 +484,7 @@ describe("integration: receipt emission on POST /mcp", () => {
       tools(): McpTool[] { return []; },
       async invoke() { vi.setSystemTime(answeredAt); return valueResult({ ok: true }); },
     };
-    const route = new McpEdgeRoute([slow], GOLDEN_POLICY);
+    const route = new McpEdgeRoute([slow], GOLDEN_GATEWAY);
 
     let request: Request;
     let resp: Response;
@@ -548,7 +548,7 @@ const ORIGIN_BACKEND: ToolBackend = {
 async function receiptFor(backend: ToolBackend) {
   const { bindings, certB64 } = await pinnedAuthority();
   const testEnv = envWith({ ...bindings, RECEIPT_SIGNING_KEY: KEYPAIR_B64STD, RECEIPT_EPOCH: "1" });
-  const route = new McpEdgeRoute([backend], GOLDEN_POLICY);
+  const route = new McpEdgeRoute([backend], GOLDEN_GATEWAY);
   const resp = await route.handle(await beadCreateCall(certB64), testEnv, createExecutionContext());
   const header = resp.headers.get(INTERLACE_RECEIPT_HEADER);
   const decoded = header ? decodeReceiptHeader(header) : null;

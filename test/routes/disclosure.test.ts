@@ -80,26 +80,26 @@ async function readJsonl(res: Response): Promise<unknown[]> {
 
 describe("DisclosureRoute.match", () => {
   it("matches GET /interlace/peers/<fp>", () => {
-    const route = new DisclosureRoute(GOLDEN_POLICY);
+    const route = new DisclosureRoute(GOLDEN_GATEWAY);
     expect(route.match(makeReq(`/interlace/peers/${PEER}`))).toBe(true);
   });
 
   it("does not match other methods", () => {
-    const route = new DisclosureRoute(GOLDEN_POLICY);
+    const route = new DisclosureRoute(GOLDEN_GATEWAY);
     expect(
       route.match(new Request(`http://x/interlace/peers/${PEER}`, { method: "POST" })),
     ).toBe(false);
   });
 
   it("does not match other paths", () => {
-    const route = new DisclosureRoute(GOLDEN_POLICY);
+    const route = new DisclosureRoute(GOLDEN_GATEWAY);
     expect(route.match(makeReq("/health"))).toBe(false);
     expect(route.match(makeReq("/.well-known/interlace/index.json"))).toBe(false);
     expect(route.match(makeReq("/mcp"))).toBe(false);
   });
 
   it("URLPattern shape: rejects subpaths under /interlace/peers/", () => {
-    const route = new DisclosureRoute(GOLDEN_POLICY);
+    const route = new DisclosureRoute(GOLDEN_GATEWAY);
     // /interlace/peers/<fp>/divergence is a sibling endpoint (per
     // ADR-0007 §6.4) — must NOT match this route. URLPattern's
     // segment-match prevents the "swallow everything" bug startsWith
@@ -109,12 +109,12 @@ describe("DisclosureRoute.match", () => {
   });
 
   it("URLPattern shape: rejects empty fp segment", () => {
-    const route = new DisclosureRoute(GOLDEN_POLICY);
+    const route = new DisclosureRoute(GOLDEN_GATEWAY);
     expect(route.match(makeReq("/interlace/peers/"))).toBe(false);
   });
 
   it("URLPattern shape: rejects bare /interlace or /interlace/peers", () => {
-    const route = new DisclosureRoute(GOLDEN_POLICY);
+    const route = new DisclosureRoute(GOLDEN_GATEWAY);
     expect(route.match(makeReq("/interlace"))).toBe(false);
     expect(route.match(makeReq("/interlace/peers"))).toBe(false);
   });
@@ -130,7 +130,7 @@ describe("DisclosureRoute.handle — happy path", () => {
     // Give the route the master pubkey it publishes, so the test sets it
     // WITHOUT setting INTERLACE_ROOT_PUBKEY, which turns the lease gate on.
     // This test is about response shape, not auth.
-    const route = new DisclosureRoute(GOLDEN_POLICY, () => MASTER_PUBKEY);
+    const route = new DisclosureRoute(GOLDEN_GATEWAY, () => MASTER_PUBKEY);
     const res = await route.handle(makeReq(`/interlace/peers/${PEER}`), makeEnv());
 
     expect(res.status).toBe(200);
@@ -153,7 +153,7 @@ describe("DisclosureRoute.handle — happy path", () => {
     const sig  = new Uint8Array([0xDE, 0xAD, 0xBE, 0xEF]);
     await trustStub().applyAttestation(baseAttestation({ contentHash: HASH_A, cert, sig }));
 
-    const route = new DisclosureRoute(GOLDEN_POLICY);
+    const route = new DisclosureRoute(GOLDEN_GATEWAY);
     const res = await route.handle(makeReq(`/interlace/peers/${PEER}`), makeEnv());
     const rows = await readJsonl(res);
     const att = rows[1] as { cert_b64: string; sig_b64: string };
@@ -171,7 +171,7 @@ describe("DisclosureRoute.handle — happy path", () => {
       contentHash: HASH_B, scope: "tool:bead_create:/r/bar", nowMs: 5_000,
     }));
 
-    const route = new DisclosureRoute(GOLDEN_POLICY);
+    const route = new DisclosureRoute(GOLDEN_GATEWAY);
     const res = await route.handle(makeReq(`/interlace/peers/${PEER}`), makeEnv());
     const rows = await readJsonl(res);
 
@@ -189,7 +189,7 @@ describe("DisclosureRoute.handle — happy path", () => {
 
   it("counts each try of a pending write, the first and every retry, and flags the row once its retries are spent", async () => {
     await holdPending(trustStub(), pendingWrite());
-    const route = new DisclosureRoute(GOLDEN_POLICY);
+    const route = new DisclosureRoute(GOLDEN_GATEWAY);
     const flags: [number, boolean][] = [];
     for (let retries = 0; retries <= MAX_RETRY_ATTEMPTS; retries++) {
       // A failed retry, as the store's alarm counts one.
@@ -215,7 +215,7 @@ describe("DisclosureRoute.handle — pagination", () => {
       await trustStub().applyAttestation(baseAttestation({ contentHash: i.toString(16).padStart(64, "0") }));
     }
 
-    const route = new DisclosureRoute(GOLDEN_POLICY);
+    const route = new DisclosureRoute(GOLDEN_GATEWAY);
     const res = await route.handle(makeReq(`/interlace/peers/${PEER}`), makeEnv());
     const rows = await readJsonl(res);
     const header = rows[0] as { next_cursor?: string };
@@ -230,7 +230,7 @@ describe("DisclosureRoute.handle — pagination", () => {
       await trustStub().applyAttestation(baseAttestation({ contentHash: i.toString(16).padStart(64, "0") }));
     }
 
-    const route = new DisclosureRoute(GOLDEN_POLICY);
+    const route = new DisclosureRoute(GOLDEN_GATEWAY);
     const page1 = await readJsonl(await route.handle(
       makeReq(`/interlace/peers/${PEER}`),
       makeEnv(),
@@ -256,7 +256,7 @@ describe("DisclosureRoute.handle — pagination", () => {
 
   it("rejects an unsigned cursor (`since=raw_seq`) — paginated-tail oracle defense", async () => {
     await trustStub().applyAttestation(baseAttestation({ contentHash: HASH_A }));
-    const route = new DisclosureRoute(GOLDEN_POLICY);
+    const route = new DisclosureRoute(GOLDEN_GATEWAY);
     const res = await route.handle(
       makeReq(`/interlace/peers/${PEER}?since=42`),
       makeEnv(),
@@ -273,7 +273,7 @@ describe("DisclosureRoute.handle — pagination", () => {
     const key = await importHmacKey(HMAC_KEY);
     const wrongCursor = await signCursor({ peerFp: PEER2, fromSeq: 1, ts: Date.now() }, key);
 
-    const route = new DisclosureRoute(GOLDEN_POLICY);
+    const route = new DisclosureRoute(GOLDEN_GATEWAY);
     const res = await route.handle(
       makeReq(`/interlace/peers/${PEER}?since=${encodeURIComponent(wrongCursor)}`),
       makeEnv(),
@@ -287,7 +287,7 @@ describe("DisclosureRoute.handle — pagination", () => {
     const otherKey = await importHmacKey("ZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmY=");
     const cursor = await signCursor({ peerFp: PEER, fromSeq: 1, ts: Date.now() }, otherKey);
 
-    const route = new DisclosureRoute(GOLDEN_POLICY);
+    const route = new DisclosureRoute(GOLDEN_GATEWAY);
     const res = await route.handle(
       makeReq(`/interlace/peers/${PEER}?since=${encodeURIComponent(cursor)}`),
       makeEnv(),
@@ -300,14 +300,14 @@ describe("DisclosureRoute.handle — pagination", () => {
 
 describe("DisclosureRoute.handle — error paths (threat model §9.2)", () => {
   it("the constant-time 404 carries no-store — a cached deny outlives the gate (cloister-db6ac8)", async () => {
-    const route = new DisclosureRoute(GOLDEN_POLICY);
+    const route = new DisclosureRoute(GOLDEN_GATEWAY);
     const res = await route.handle(makeReq(`/interlace/peers/${PEER}`), makeEnv());
     expect(res.status).toBe(404);
     expect(res.headers.get("cache-control")).toBe("no-store");
   });
 
   it("returns 404 with constant-time body for an unknown peer (no rows)", async () => {
-    const route = new DisclosureRoute(GOLDEN_POLICY);
+    const route = new DisclosureRoute(GOLDEN_GATEWAY);
     const res = await route.handle(makeReq(`/interlace/peers/${PEER}`), makeEnv());
     expect(res.status).toBe(404);
     const body = await res.text();
@@ -316,7 +316,7 @@ describe("DisclosureRoute.handle — error paths (threat model §9.2)", () => {
 
   it("returns the SAME constant-time body for not_found vs bad_cursor (no oracle)", async () => {
     await trustStub().applyAttestation(baseAttestation({ contentHash: HASH_A }));
-    const route = new DisclosureRoute(GOLDEN_POLICY);
+    const route = new DisclosureRoute(GOLDEN_GATEWAY);
 
     const notFound = await route.handle(makeReq(`/interlace/peers/unknown_peer`), makeEnv());
     const badCursor = await route.handle(
@@ -334,7 +334,7 @@ describe("DisclosureRoute.handle — error paths (threat model §9.2)", () => {
 
   it("returns 404 when HMAC key is unset (denied via constant-time)", async () => {
     await trustStub().applyAttestation(baseAttestation({ contentHash: HASH_A }));
-    const route = new DisclosureRoute(GOLDEN_POLICY);
+    const route = new DisclosureRoute(GOLDEN_GATEWAY);
     const envNoKey = makeEnv({ INTERLACE_DISCLOSURE_HMAC_KEY: "" });
     const res = await route.handle(makeReq(`/interlace/peers/${PEER}`), envNoKey);
     expect(res.status).toBe(404);
@@ -344,14 +344,14 @@ describe("DisclosureRoute.handle — error paths (threat model §9.2)", () => {
 
   it("returns 404 when the HMAC key is null, which workerd binds when the gateway's host declares it and its process lacks the variable (ADR-0090 §5)", async () => {
     await trustStub().applyAttestation(baseAttestation({ contentHash: HASH_A }));
-    const route = new DisclosureRoute(GOLDEN_POLICY);
+    const route = new DisclosureRoute(GOLDEN_GATEWAY);
     const res = await route.handle(makeReq(`/interlace/peers/${PEER}`), makeEnv({ INTERLACE_DISCLOSURE_HMAC_KEY: null }));
     expect(res.status).toBe(404);
     expect((await res.text()).length).toBe(CONSTANT_TIME_ERROR_BODY_LEN);
   });
 
   it("returns 404 for an empty fingerprint segment", async () => {
-    const route = new DisclosureRoute(GOLDEN_POLICY);
+    const route = new DisclosureRoute(GOLDEN_GATEWAY);
     const res = await route.handle(makeReq(`/interlace/peers/`), makeEnv());
     expect(res.status).toBe(404);
   });
@@ -360,7 +360,7 @@ describe("DisclosureRoute.handle — error paths (threat model §9.2)", () => {
     await trustStub().applyAttestation(baseAttestation({ peerFingerprint: PEER,  contentHash: HASH_A }));
     await trustStub().applyAttestation(baseAttestation({ peerFingerprint: PEER2, contentHash: HASH_C }));
 
-    const route = new DisclosureRoute(GOLDEN_POLICY);
+    const route = new DisclosureRoute(GOLDEN_GATEWAY);
     const res = await route.handle(makeReq(`/interlace/peers/${PEER2}`), makeEnv());
     const rows = await readJsonl(res);
     const attRows = rows.slice(1) as { content_hash: string }[];
@@ -395,7 +395,7 @@ describe("DisclosureRoute — auth gate", () => {
     _resetCache();
     const root = await makeRootKey();
     const bundle = await signedBundle(root);
-    const route = new DisclosureRoute(GOLDEN_POLICY);
+    const route = new DisclosureRoute(GOLDEN_GATEWAY);
 
     const res = await route.handle(
       makeReq(`/interlace/peers/${PEER}`),
@@ -410,7 +410,7 @@ describe("DisclosureRoute — auth gate", () => {
   it("rejects (constant-time 404) when notme CA bundle is unreachable", async () => {
     _resetCache();
     const root = await makeRootKey();
-    const route = new DisclosureRoute(GOLDEN_POLICY);
+    const route = new DisclosureRoute(GOLDEN_GATEWAY);
 
     const res = await route.handle(
       makeReq(`/interlace/peers/${PEER}`),
@@ -431,7 +431,7 @@ describe("DisclosureRoute — auth gate", () => {
     _resetCache();
     const root = await makeRootKey();
     const bundle = await signedBundle(root);
-    const route = new DisclosureRoute(GOLDEN_POLICY);
+    const route = new DisclosureRoute(GOLDEN_GATEWAY);
 
     const req = new Request(`http://x/interlace/peers/${PEER}`, {
       method: "GET",
@@ -461,7 +461,7 @@ describe("DisclosureRoute — auth gate", () => {
     // mode with no authority does not turn the gate off. It enforces,
     // resolveCABundle fails closed, and the peer reads as not found.
     await trustStub().applyAttestation(baseAttestation());
-    const route = new DisclosureRoute(GOLDEN_POLICY);
+    const route = new DisclosureRoute(GOLDEN_GATEWAY);
     const res = await route.handle(
       makeReq(`/interlace/peers/${PEER}`),
       makeEnv({ CLOISTER_MODE: "prod", INTERLACE_ROOT_PUBKEY: "" }),
@@ -476,7 +476,7 @@ describe("DisclosureRoute — auth gate", () => {
     _resetCache();
     const root = await makeRootKey();
     const bundle = await signedBundle(root);
-    const route = new DisclosureRoute(GOLDEN_POLICY);
+    const route = new DisclosureRoute(GOLDEN_GATEWAY);
 
     // gate-on: no auth headers → constant-time 404
     const denied = await route.handle(
@@ -514,7 +514,7 @@ import { INTERLACE_RECEIPT_HEADER, sha256 } from "../../src/wire/receipts.ts";
 import { base64Decode, base64Encode, base64UrlDecode, base64UrlEncode } from "../../src/wire/base64.ts";
 import { testAuthority } from "../helpers/lease-cert.ts";
 import { receiptKey, servedReceiptKey, verifiedReceipt, type ReceiptKey } from "../helpers/receipt-key.ts";
-import { GOLDEN_POLICY, signedRequest } from "../helpers/signed-request.ts";
+import { GOLDEN_GATEWAY, signedRequest } from "../helpers/signed-request.ts";
 
 /**
  * A gateway whose gate enforces under the static dev bundle (ADR-0042), so
@@ -563,7 +563,7 @@ describe("DisclosureRoute — receipts (RECEIPTS.md §2.6)", () => {
     await trustStub().applyAttestation(baseAttestation({ contentHash: HASH_A }));
     const { request, canonical, nonce } = await signedGet(`/interlace/peers/${PEER}`);
 
-    const res = await new DisclosureRoute(GOLDEN_POLICY, () => MASTER_PUBKEY).handle(request, receiptEnv(key.setting));
+    const res = await new DisclosureRoute(GOLDEN_GATEWAY, () => MASTER_PUBKEY).handle(request, receiptEnv(key.setting));
 
     expect(res.status).toBe(200);
     const receipt = await verifiedReceipt(res, key);
@@ -580,7 +580,7 @@ describe("DisclosureRoute — receipts (RECEIPTS.md §2.6)", () => {
     const { request } = await signedGet(`/interlace/peers/${PEER}`);
     const pinned = Object.assign({}, receiptEnv(key.setting), { INTERLACE_ROOT_PUBKEY: MASTER_PUBKEY }) as typeof env;
 
-    const res = await new DisclosureRoute(GOLDEN_POLICY).handle(request, pinned);
+    const res = await new DisclosureRoute(GOLDEN_GATEWAY).handle(request, pinned);
 
     expect(res.status).toBe(200);
     const [header] = await readJsonl(res);
@@ -602,7 +602,7 @@ describe("DisclosureRoute — receipts (RECEIPTS.md §2.6)", () => {
 
     _resetCache();
     const { request } = await signedGet(`/interlace/peers/${PEER}`, { ...ADMIN, certB64 });
-    const res = await new DisclosureRoute(GOLDEN_POLICY).handle(
+    const res = await new DisclosureRoute(GOLDEN_GATEWAY).handle(
       request, envWithGate(written, async () => Response.json(bundle)),
     );
 
@@ -615,8 +615,8 @@ describe("DisclosureRoute — receipts (RECEIPTS.md §2.6)", () => {
     _resetCache();
     const { request } = await signedGet(`/interlace/peers/${PEER2}`);
 
-    const res = await new DisclosureRoute(GOLDEN_POLICY, () => MASTER_PUBKEY).handle(request, receiptEnv(key.setting));
-    const notFound = await new DisclosureRoute(GOLDEN_POLICY, () => MASTER_PUBKEY).handle(makeReq(`/interlace/peers/unknown`), makeEnv());
+    const res = await new DisclosureRoute(GOLDEN_GATEWAY, () => MASTER_PUBKEY).handle(request, receiptEnv(key.setting));
+    const notFound = await new DisclosureRoute(GOLDEN_GATEWAY, () => MASTER_PUBKEY).handle(makeReq(`/interlace/peers/unknown`), makeEnv());
 
     expect(res.status).toBe(404);
     expect(res.headers.get(INTERLACE_RECEIPT_HEADER)).toBeNull();
@@ -626,7 +626,7 @@ describe("DisclosureRoute — receipts (RECEIPTS.md §2.6)", () => {
   it("a page the gate lets through with no lease carries no receipt: the gate is off, and no peer asked", async () => {
     await trustStub().applyAttestation(baseAttestation({ contentHash: HASH_A }));
 
-    const res = await new DisclosureRoute(GOLDEN_POLICY, () => MASTER_PUBKEY).handle(
+    const res = await new DisclosureRoute(GOLDEN_GATEWAY, () => MASTER_PUBKEY).handle(
       makeReq(`/interlace/peers/${PEER}`),
       makeEnv({ RECEIPT_SIGNING_KEY: key.setting }),
     );
@@ -676,7 +676,7 @@ describe("DisclosureRoute — the peer's lease counter", () => {
   /** A certificate's fingerprint and three nonces, as the lease check hands the store a request's. */
   const CERT_FP = "5c".repeat(32);
   const NONCES = ["AAAAAAAAAAAAAAAAAAAAAQ", "AAAAAAAAAAAAAAAAAAAAAg", "AAAAAAAAAAAAAAAAAAAAAw"] as const;
-  const route = new DisclosureRoute(GOLDEN_POLICY, () => MASTER_PUBKEY);
+  const route = new DisclosureRoute(GOLDEN_GATEWAY, () => MASTER_PUBKEY);
 
   let key: ReceiptKey;
   beforeAll(async () => {
@@ -762,7 +762,7 @@ describe("DisclosureRoute — the peer's lease counter", () => {
     }
     const asked = await askedNow(`/interlace/peers/${PEER}`);
 
-    const res = await new DisclosureRoute(GOLDEN_POLICY).handle(asked.request, own);
+    const res = await new DisclosureRoute(GOLDEN_GATEWAY).handle(asked.request, own);
 
     expect(res.status).toBe(200);
     const lines = await linesOf(res);
@@ -780,7 +780,7 @@ describe("DisclosureRoute — the peer's lease counter", () => {
   it("a page a peer asks for under its own lease counts the request that asked for it, under the page's receipt", async () => {
     _resetCache();
     const own = withTrustStoreOfItsOwn(receiptEnv(key.setting));
-    const gated = new DisclosureRoute(GOLDEN_POLICY);
+    const gated = new DisclosureRoute(GOLDEN_GATEWAY);
     const certFp = hexEncode(await sha256(base64UrlDecode(CERT_ADMIN_B64)));
     const master = base64Encode(base64Decode(MASTER_PUBKEY_B64_STD));
     // The peer has no row of any kind before it asks: the lease check writes
@@ -820,7 +820,7 @@ describe("DisclosureRoute — the peer's lease counter", () => {
 });
 
 describe("DisclosureRoute — the request each row's signature covers", () => {
-  const route = new DisclosureRoute(GOLDEN_POLICY, () => MASTER_PUBKEY);
+  const route = new DisclosureRoute(GOLDEN_GATEWAY, () => MASTER_PUBKEY);
   const utf8 = (text: string) => new TextEncoder().encode(text);
 
   afterEach(() => {

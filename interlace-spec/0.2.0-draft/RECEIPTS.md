@@ -172,6 +172,20 @@ disambiguation when V holds receipts from multiple actors and bounds
 the receipt's claim to a specific master identity even before pubkey
 resolution.
 
+An actor that publishes `.well-known/interlace/index.json` names itself
+there by the same fingerprint: `actor.fingerprint` is `sha256:` and the
+64 lowercase hexadecimal digits of these 32 bytes. A **MUST NOT** sign a
+commitment that names another, so a peer that pins the fingerprint it
+reads there finds it in each of A's receipts (§2.2.1 step 6). The
+fingerprint names A across its key epochs (§2.7, `rotation_actor_fp`),
+and the key that signs is the one A publishes for the receipt's `epoch`
+(§2.3).
+
+> **Amended 2026-12-24 (`cloister-ca2582`).** The paragraph above is new.
+> §2.2.1 step 6 holds `actor_fp` to a fingerprint P pinned, and the
+> draft did not say where P learns it, or that the one A's index
+> publishes is the one A's receipts name.
+
 The `timestamp_ms` field is when A signs the commitment, read from A's
 clock as it signs. The request's own time is its `ts` (0.1.0 §3.1),
 which `request_canon` holds and `request_hash` commits to, so a receipt

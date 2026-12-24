@@ -181,10 +181,9 @@ test("the answer is asked for in the identity coding, whatever the harness asked
 
 test("a receipt signed at the epoch the shim is given, and by the fingerprint it is given, verifies", async (t) => {
   const key = await receiptKey();
-  const fingerprint = "AB".repeat(32);
   const { send, said } = await shimBeforeGateway(t, {
     key,
-    env: { RECEIPT_EPOCH: "7", RECEIPT_ACTOR_FP: fingerprint },
+    env: { RECEIPT_EPOCH: "7", INTERLACE_ACTOR_FP: `sha256:${"ab".repeat(32)}` },
     receipts: { ...pinOf(key, 7), actorFp: new Uint8Array(32).fill(0xab) },
   });
   assert.equal((await send("/mcp")).status, 200);
@@ -308,7 +307,7 @@ test("the key is read as the gateway reads a public key: base64 in either alphab
   }
 });
 
-test("the epoch and fingerprint are read as the gateway reads its own, and default as its own do", async () => {
+test("the epoch and fingerprint are read as the gateway writes its own, and default as its own do", async () => {
   const { publicKey } = await receiptKey();
   const bytes = base64UrlDecode(publicKey);
   assert.deepEqual(
@@ -318,12 +317,11 @@ test("the epoch and fingerprint are read as the gateway reads its own, and defau
   for (const [text, epoch] of [["0", 0], ["7", 7], [String(Number.MAX_SAFE_INTEGER), Number.MAX_SAFE_INTEGER]]) {
     assert.equal(receiptPin(envOf({ HARNESS_SHIM_RECEIPT_KEY: publicKey, HARNESS_SHIM_RECEIPT_EPOCH: text }))?.epoch, epoch);
   }
-  for (const text of ["ab".repeat(32), "AB".repeat(32), "aB".repeat(32)]) {
-    assert.deepEqual(
-      receiptPin(envOf({ HARNESS_SHIM_RECEIPT_KEY: publicKey, HARNESS_SHIM_RECEIPT_ACTOR_FP: text }))?.actorFp,
-      new Uint8Array(32).fill(0xab),
-    );
-  }
+  // The fingerprint is what the gateway's index gives as `actor.fingerprint`.
+  assert.deepEqual(
+    receiptPin(envOf({ HARNESS_SHIM_RECEIPT_KEY: publicKey, HARNESS_SHIM_RECEIPT_ACTOR_FP: `sha256:${"ab".repeat(32)}` }))?.actorFp,
+    new Uint8Array(32).fill(0xab),
+  );
 });
 
 test("with no key, nothing is pinned, and an epoch or fingerprint set without one stops the shim by name", () => {
@@ -350,18 +348,12 @@ test("a setting written any other way stops the shim, by its name and not its va
         "HARNESS_SHIM_RECEIPT_EPOCH is not a whole number written in decimal digits",
       ]),
     ),
-    [
-      { HARNESS_SHIM_RECEIPT_KEY: publicKey, HARNESS_SHIM_RECEIPT_ACTOR_FP: "ab".repeat(31) + "a" },
-      "HARNESS_SHIM_RECEIPT_ACTOR_FP is 63 characters long, where a fingerprint is 64 hex digits",
-    ],
-    [
-      { HARNESS_SHIM_RECEIPT_KEY: publicKey, HARNESS_SHIM_RECEIPT_ACTOR_FP: `sha256:${"ab".repeat(32)}` },
-      "HARNESS_SHIM_RECEIPT_ACTOR_FP is 71 characters long, where a fingerprint is 64 hex digits",
-    ],
-    [
-      { HARNESS_SHIM_RECEIPT_KEY: publicKey, HARNESS_SHIM_RECEIPT_ACTOR_FP: "zz".repeat(32) },
-      "HARNESS_SHIM_RECEIPT_ACTOR_FP is not 64 hex digits",
-    ],
+    ...["ab".repeat(32), `sha256:${"ab".repeat(31)}a`, `sha256:${"AB".repeat(32)}`, `sha256:${"zz".repeat(32)}`].map(
+      (text) => /** @type {[Record<string, string>, string]} */ ([
+        { HARNESS_SHIM_RECEIPT_KEY: publicKey, HARNESS_SHIM_RECEIPT_ACTOR_FP: text },
+        'HARNESS_SHIM_RECEIPT_ACTOR_FP is not a fingerprint, which is "sha256:" and 64 lowercase hex digits',
+      ]),
+    ),
   ];
   for (const [settings, message] of table) {
     assert.throws(() => receiptPin(envOf(settings)), { name: "Error", message: `harness-shim: ${message}` }, JSON.stringify(settings));

@@ -15,7 +15,7 @@ import { hexEncode } from "../../src/wire/hex.ts";
 import { MAX_CLOCK_SKEW_MS } from "../../src/wire/lease-envelope.ts";
 import { sha256 } from "../../src/wire/receipts.ts";
 import { ADMITTED_SKEW_MS, admittedTimestamps, checkAttestationRecord } from "../helpers/disclosure-check.ts";
-import { GOLDEN_POLICY } from "../helpers/signed-request.ts";
+import { GOLDEN_GATEWAY } from "../helpers/signed-request.ts";
 import { holdPending, withTrustStoreOfItsOwn } from "../helpers/trust-store.ts";
 
 // interlace-spec 0.2.0-draft DISCLOSURE.md §6: the vector of a page that a
@@ -274,7 +274,7 @@ describe("the gateway's page is the vector's (src/routes/disclosure.ts)", () => 
 
   /** What `own` answers for the vector's peer. */
   const page = (own: typeof env): Promise<Response> =>
-    new DisclosureRoute(GOLDEN_POLICY, () => vector.inputs.master_public_key_b64)
+    new DisclosureRoute(GOLDEN_GATEWAY, () => vector.inputs.master_public_key_b64)
       .handle(new Request(`http://x/interlace/peers/${vector.inputs.peer_fingerprint}`), own);
 
   it("writes the vector's lines for a peer whose rows are the ones the vector describes", async () => {

@@ -252,7 +252,8 @@ const cloisterWorker :Workerd.Worker = (
       text = "",
     ),
     # Fallback for `[gateway.actor].fingerprint` when the manifest leaves it
-    # empty — "sha256:<64 lowercase hex>" over the master pubkey. Read only by
+    # empty — "sha256:<64 lowercase hex>" over the master pubkey, which the
+    # identity routes publish and the gateway's receipts name. Read only by
     # src/routes/actor-fingerprint.ts.
     #
     # Declared because cluster.toml declares the identity routes and does NOT
@@ -268,11 +269,6 @@ const cloisterWorker :Workerd.Worker = (
       text = "",
     ),
     ( name = "RECEIPT_EPOCH",
-      text = "",
-    ),
-    # The fingerprint receipts carry, 64 hex digits, when the operator pins
-    # it. Empty or null derives it from the signer's public key.
-    ( name = "RECEIPT_ACTOR_FP",
       text = "",
     ),
     # Two settings: the bead store, "do" or "rsry" (ADR-0033 D5), "do" when
@@ -307,7 +303,7 @@ const cloisterWorker :Workerd.Worker = (
     # with and of the one the image's code was built with. The gateway reads
     # all three when it starts.
     ( name = "CLOISTER_GATEWAY", json = embed "gateway.json" ),
-    ( name = "CLOISTER_TEMPLATE_RENDERED", text = "sha256:dd392f93710c23207ad485ed2bcbe8ca8b5f28eba462176bdfe3e410cd6ab032" ),
+    ( name = "CLOISTER_TEMPLATE_RENDERED", text = "sha256:bc8376791a87391afe9c7272300397bd5cc6a3e45168efa8d159eb6f2034334b" ),
     ( name = "CLOISTER_TEMPLATE_BUILT", text = Code.templateDigest ),
     # The authority the host dials each binding at, which every placement
     # sets in the host's environment from the addresses it gives. The gateway

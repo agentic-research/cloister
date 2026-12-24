@@ -28,12 +28,10 @@
 //
 // The fingerprint is DERIVABLE — it is `sha256:<hex>` over the master public
 // key — so an empty fingerprint next to a present pubkey is underspecified
-// rather than switched off. `RECEIPT_ACTOR_FP` already established exactly this
-// shape for the receipt surface: "Actor fingerprint... When unset, derived from
-// the pubkey at startup. Pinning it via binding lets the operator publish a
-// stable fingerprint across pubkey reloads in dev." This is that, for the
-// identity surface, so the two halves of one actor's identity stop resolving by
-// different rules.
+// rather than switched off. The gateway's receipts name the actor by the same
+// resolver (`buildEmissionContext`, src/routes/receipt-emitter.ts; ADR-0007,
+// amended 2026-12-24), so the actor the gateway publishes and the one it signs
+// as are one.
 //
 // The opt-out SURVIVES: neither manifest value nor env value means disabled.
 // What changes is that "I have an identity but did not restate its digest in
@@ -44,11 +42,12 @@
 // `lint:trust-env-locality` requires a trust-surface env var to be read in its
 // own resolver and nowhere else, and ADR-0053 records why: the lease gate had
 // its authority read in several places and they drifted, so the posture
-// depended on which one you looked at. Two routes need this value; two inline
-// `env.INTERLACE_ACTOR_FP` reads would be that same shape at a smaller scale.
+// depended on which one you looked at. Two routes and the receipt emitter need
+// this value; an inline `env.INTERLACE_ACTOR_FP` read in each would be that same
+// shape at a smaller scale.
 
 import { boundText, type CoreEnv } from "../core-env.ts";
-import { hexEncode } from "../wire/hex.ts";
+import { hexDecode, hexEncode } from "../wire/hex.ts";
 
 /** Manifest-declared fingerprint wins; env is the fallback. */
 export const ACTOR_FP_BINDING = "INTERLACE_ACTOR_FP";
@@ -66,6 +65,16 @@ export const ACTOR_FP_BINDING = "INTERLACE_ACTOR_FP";
  */
 export function isActorFingerprint(text: string): boolean {
   return /^sha256:[0-9a-f]{64}$/.test(text);
+}
+
+/** The fingerprint `digest` is, the SHA-256 of a master public key, as a receipt names its actor (RECEIPTS.md §2.1). */
+export function fingerprintOf(digest: Uint8Array): string {
+  return `sha256:${hexEncode(digest)}`;
+}
+
+/** The digest `fingerprint` writes, which `isActorFingerprint` admits: what a receipt that names its actor holds. */
+export function fingerprintDigest(fingerprint: string): Uint8Array {
+  return hexDecode(fingerprint.slice("sha256:".length));
 }
 
 /**
@@ -115,6 +124,5 @@ export class ActorConfigError extends Error {
  * published digest and the real key drift apart.
  */
 export async function fingerprintFromPubkey(pubkey: Uint8Array): Promise<string> {
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", pubkey));
-  return `sha256:${hexEncode(digest)}`;
+  return fingerprintOf(new Uint8Array(await crypto.subtle.digest("SHA-256", pubkey as BufferSource)));
 }

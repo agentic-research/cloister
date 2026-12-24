@@ -37,7 +37,6 @@ export const OWNED = [
   { name: "KEK_HELPER_TOKEN",         allow: ["src/vault-store.ts"] },
   { name: "DEV_VAULT_SEED",           allow: ["src/vault-store.ts"] },
   { name: "RECEIPT_SIGNING_KEY",      allow: ["src/routes/receipt-emitter.ts"] },
-  { name: "RECEIPT_ACTOR_FP",         allow: ["src/routes/receipt-emitter.ts"] },
   { name: "RECEIPT_EPOCH",            allow: ["src/routes/receipt-emitter.ts"] },
   { name: "DEV_RECEIPT_SIGNER",       allow: ["src/routes/receipt-emitter.ts"] },
   { name: "DEV_RECEIPT_SIGNER_TOKEN", allow: ["src/routes/receipt-emitter.ts"] },
@@ -46,6 +45,7 @@ export const OWNED = [
   { name: "DEV_CA_ISSUED_AT_MS",      allow: ["src/routes/receipt-emitter.ts"] },
   { name: "DEV_ALLOWED_SUBS",         allow: ["src/routes/vault-proxy-route.ts"] },
   { name: "DEV_PASSTHROUGH_SERVICES", allow: ["src/routes/vault-proxy-route.ts"] },
+  { name: "INTERLACE_ACTOR_FP",       allow: ["src/routes/actor-fingerprint.ts"] },
   { name: "INTERLACE_DISCLOSURE_HMAC_KEY", allow: ["src/routes/disclosure.ts"] },
 ];
 

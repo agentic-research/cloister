@@ -12,7 +12,9 @@ import { describe, expect, it } from "vitest";
 import {
   ACTOR_FP_BINDING,
   ActorConfigError,
+  fingerprintDigest,
   fingerprintFromPubkey,
+  fingerprintOf,
   isActorFingerprint,
   resolveActorFingerprint,
 } from "../../src/routes/actor-fingerprint.ts";
@@ -133,5 +135,11 @@ describe("derivation", () => {
     // Round-trip: what the deriver produces, the validator must accept. These
     // are the two halves that `cloister dev bootstrap` sits between.
     expect(resolveActorFingerprint("", envWith(ACTOR_FINGERPRINT))).toBe(ACTOR_FINGERPRINT);
+  });
+
+  it("a digest and its fingerprint each give the other: a receipt holds the one, and a page writes the other", async () => {
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", ACTOR_KEY));
+    expect(fingerprintOf(digest)).toBe(ACTOR_FINGERPRINT);
+    expect(fingerprintDigest(ACTOR_FINGERPRINT)).toEqual(digest);
   });
 });

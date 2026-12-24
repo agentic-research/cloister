@@ -29,7 +29,7 @@ import { describe, it } from "vitest";
 
 import { OciRegistryRoute } from "../../src/routes/oci-registry.ts";
 import type { Env } from "../../src/types.ts";
-import { GOLDEN_POLICY } from "../helpers/signed-request.ts";
+import { GOLDEN_GATEWAY } from "../helpers/signed-request.ts";
 
 const REPO         = "bench/oci";
 const ITERATIONS   = 200;
@@ -79,7 +79,7 @@ function randomBytes(n: number): Uint8Array {
 // Hold one OciRegistryRoute instance for the duration of the bench so
 // the in-route upload-session Map persists across chunked-PATCH calls.
 function makeRoute(): OciRegistryRoute {
-  return new OciRegistryRoute({ policy: GOLDEN_POLICY });
+  return new OciRegistryRoute({ gateway: GOLDEN_GATEWAY });
 }
 
 function makeEnv(): Env {

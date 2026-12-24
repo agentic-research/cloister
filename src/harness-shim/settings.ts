@@ -21,7 +21,7 @@ export const SHIM_SETTINGS = {
   receiptKey: "HARNESS_SHIM_RECEIPT_KEY",
   /** The epoch the gateway signs its receipts at, in decimal digits; 1 when unset. */
   receiptEpoch: "HARNESS_SHIM_RECEIPT_EPOCH",
-  /** The actor fingerprint each receipt names, 64 hex digits; SHA-256 of the key when unset. */
+  /** The fingerprint of the actor each receipt names, as the gateway publishes it: `sha256:` and 64 lowercase hex digits; the key's own when unset. */
   receiptActorFp: "HARNESS_SHIM_RECEIPT_ACTOR_FP",
   /**
    * The absolute path of the file the shim keeps each receipt it verifies in,

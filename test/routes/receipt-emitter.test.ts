@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   INTERLACE_RECEIPT_HEADER,
   buildHeadersCommittedBytes,
+  decodeCommitment,
   decodeReceiptHeader,
   encodeCommitment,
   makeReceiptSignerFromKeypair,
@@ -15,12 +16,16 @@ import {
   receiptedAnswer,
   runAuthority,
   type ReceiptEmissionContext,
+  type ReceiptIdentity,
 } from "../../src/routes/receipt-emitter.ts";
+import type { NotmeReceiptSignerStub } from "../../src/wire/receipt-delegated-signer.ts";
+import { fingerprintOf } from "../../src/routes/actor-fingerprint.ts";
 import type { VerifiedLease } from "../../src/routes/lease-middleware.ts";
 import { CaBundleRoute } from "../../src/routes/ca-bundle.ts";
 import type { ReceiptKeyLedger } from "../../src/storage/actor-ca-bundle.ts";
 import { receiptKeyLedger, trustStoreStub } from "../../src/trust-store.ts";
 import { withTrustStoreOfItsOwn } from "../helpers/trust-store.ts";
+import { ACTOR_FINGERPRINT, ACTOR_KEY, OTHER_FINGERPRINT, OTHER_KEY } from "../helpers/actor.ts";
 import { MISCONFIGURED_RUNS } from "../helpers/run-authority.ts";
 import { fetchedOrigin, originsDigest } from "../../src/wire/origin.ts";
 import { receiptKey, verifiedReceipt } from "../helpers/receipt-key.ts";
@@ -49,6 +54,7 @@ async function makeContext(): Promise<ReceiptEmissionContext> {
     requestCanon: new TextEncoder().encode("POST\n/mcp\n1700000000000\nnonce\n{}"),
     nonce:        new Uint8Array(16).fill(0xab),
     signer,
+    ownKey:       PUB,
     actorFp:      new Uint8Array(32).fill(0x55),
     epoch:        1,
   };
@@ -196,19 +202,6 @@ describe("attachReceipt — per-request receipt emission", () => {
     expect(await wrapped.text()).toBe(body);
   });
 
-  it("no-op when signer is null (Phase 1 mode)", async () => {
-    const ctx: ReceiptEmissionContext = {
-      requestCanon: new Uint8Array(0),
-      nonce: new Uint8Array(16),
-      signer: null,
-      actorFp: new Uint8Array(32),
-      epoch: 1,
-    };
-    const resp = new Response("{}", { status: 200 });
-    const wrapped = await attachReceipt(resp, ctx);
-    expect(wrapped.headers.get(INTERLACE_RECEIPT_HEADER)).toBeNull();
-  });
-
   it("body_hash differs between two different bodies", async () => {
     const ctx = await makeContext();
     const a = await attachReceipt(new Response(`{"a":1}`, { status: 200 }), ctx);
@@ -258,11 +251,14 @@ describe("receiptedAnswer — the receipt a lease-gated answer carries", () => {
   // (ADR-0007, amended 2026-12-24), which the pool keeps for the whole file:
   // each test's is a store of its own.
   let own = env;
-  let keys: ReceiptKeyLedger = receiptKeyLedger(env);
+  // The identity of a gateway whose declaration names no actor.
+  let identity: ReceiptIdentity = { actor: { fingerprint: "" }, keys: receiptKeyLedger(env) };
   beforeEach(() => {
     own = withTrustStoreOfItsOwn(env);
-    keys = receiptKeyLedger(own);
+    identity = { actor: { fingerprint: "" }, keys: receiptKeyLedger(own) };
   });
+  /** `identity`, of a gateway whose declaration names the actor `fingerprint`. */
+  const declaring = (fingerprint: string): ReceiptIdentity => ({ ...identity, actor: { fingerprint } });
   const withKey = (setting: string, more: Record<string, unknown> = {}) =>
     Object.assign({}, env, { RECEIPT_SIGNING_KEY: setting }, more) as typeof env;
 
@@ -276,7 +272,7 @@ describe("receiptedAnswer — the receipt a lease-gated answer carries", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
       vi.setSystemTime(signedAt);
-      signed = await receiptedAnswer(answer, withKey(key.setting), keys, LEASE, "test_route");
+      signed = await receiptedAnswer(answer, withKey(key.setting), identity, LEASE, "test_route");
     } finally {
       vi.useRealTimers();
     }
@@ -295,7 +291,7 @@ describe("receiptedAnswer — the receipt a lease-gated answer carries", () => {
     const key = await receiptKey();
     const origins = [fetchedOrigin("https://example.com/page")];
 
-    const signed = await receiptedAnswer(new Response("{}"), withKey(key.setting), keys, LEASE, "test_route", origins);
+    const signed = await receiptedAnswer(new Response("{}"), withKey(key.setting), identity, LEASE, "test_route", origins);
 
     expect((await verifiedReceipt(signed, key)).originsHash).toEqual(await originsDigest(origins));
   });
@@ -307,7 +303,7 @@ describe("receiptedAnswer — the receipt a lease-gated answer carries", () => {
     let returned: Response;
     let lines: string[];
     try {
-      returned = await receiptedAnswer(answer, withKey(key.setting), keys, undefined, "test_route");
+      returned = await receiptedAnswer(answer, withKey(key.setting), identity, undefined, "test_route");
     } finally {
       lines = warn.mock.calls.map(([line]) => String(line));
       warn.mockRestore();
@@ -322,12 +318,12 @@ describe("receiptedAnswer — the receipt a lease-gated answer carries", () => {
     const answer = new Response("{}");
     const unsigned = Object.assign({}, env, { RECEIPT_SIGNING_KEY: undefined }) as typeof env;
 
-    expect(await receiptedAnswer(answer, unsigned, keys, LEASE, "test_route")).toBe(answer);
+    expect(await receiptedAnswer(answer, unsigned, identity, LEASE, "test_route")).toBe(answer);
   });
 
   it("records the key it signs with at the receipt's epoch before it signs, so the CA bundle serves the key a verifier finds by that epoch (RECEIPTS.md §2.2.1 step 8)", async () => {
     const key = await receiptKey();
-    const signed = await receiptedAnswer(new Response("{}"), withKey(key.setting, { RECEIPT_EPOCH: "4" }), keys, LEASE, "test_route");
+    const signed = await receiptedAnswer(new Response("{}"), withKey(key.setting, { RECEIPT_EPOCH: "4" }), identity, LEASE, "test_route");
 
     const served = await new CaBundleRoute().handle(new Request("https://example.com/interlace/ca-bundle/4"), own);
     const entry = await served.json() as { status: string; signing_key_pubkey: string };
@@ -354,7 +350,7 @@ describe("receiptedAnswer — the receipt a lease-gated answer carries", () => {
     expect(await trustStoreStub(own).recordReceiptKey(1, other.publicKey)).toEqual({ recorded: true });
     const answer = new Response("{\"ok\":true}", { status: 200 });
     const { value: returned, warnings } = await warned(() =>
-      receiptedAnswer(answer, withKey(key.setting, { NOTME_RECEIPTS: undefined }), keys, LEASE, "test_route"));
+      receiptedAnswer(answer, withKey(key.setting, { NOTME_RECEIPTS: undefined }), identity, LEASE, "test_route"));
 
     expect(returned).toBe(answer);
     expect(returned.headers.get(INTERLACE_RECEIPT_HEADER)).toBeNull();
@@ -376,7 +372,7 @@ describe("receiptedAnswer — the receipt a lease-gated answer carries", () => {
     };
     const answer = new Response("{\"ok\":true}", { status: 200 });
     const { value: returned, warnings } = await warned(() =>
-      receiptedAnswer(answer, withKey(key.setting, { NOTME_RECEIPTS: undefined }), unrecordable, LEASE, "test_route"));
+      receiptedAnswer(answer, withKey(key.setting, { NOTME_RECEIPTS: undefined }), { ...identity, keys: unrecordable }, LEASE, "test_route"));
 
     expect(returned).toBe(answer);
     expect(returned.headers.get(INTERLACE_RECEIPT_HEADER)).toBeNull();
@@ -395,7 +391,7 @@ describe("receiptedAnswer — the receipt a lease-gated answer carries", () => {
     const answer = new Response("refused", { status });
     const delegating = Object.assign({}, env, { NOTME_RECEIPTS: recording as unknown as typeof env.NOTME_RECEIPTS }) as typeof env;
 
-    expect(await receiptedAnswer(answer, delegating, keys, LEASE, "test_route")).toBe(answer);
+    expect(await receiptedAnswer(answer, delegating, identity, LEASE, "test_route")).toBe(answer);
     expect(asked).toEqual([]);
   });
 
@@ -407,7 +403,7 @@ describe("receiptedAnswer — the receipt a lease-gated answer carries", () => {
     let returned: Response;
     let lines: string[];
     try {
-      returned = await receiptedAnswer(answer, withKey(key.setting, { RECEIPT_EPOCH: "seven" }), keys, LEASE, "test_route");
+      returned = await receiptedAnswer(answer, withKey(key.setting, { RECEIPT_EPOCH: "seven" }), identity, LEASE, "test_route");
     } finally {
       lines = warn.mock.calls.map(([line]) => String(line));
       warn.mockRestore();
@@ -421,6 +417,211 @@ describe("receiptedAnswer — the receipt a lease-gated answer carries", () => {
       .filter((event) => event.op === "attach_receipt");
     expect(failures).toHaveLength(1);
     expect(failures[0]).toMatchObject({ target: "test_route", outcome: "failed", err: { type: "ReceiptConfigError" } });
+  });
+
+  /**
+   * A signer the gateway asks, by notme's contract, for a key made now. It is
+   * at the first of `states` and moves to the next each time it states its
+   * facts, staying at the last, so a commitment written from the facts before
+   * a move is refused for its epoch. Given a `refusal`, it refuses every
+   * commitment with it. A state that names no actor names the key's own.
+   */
+  async function askedSigner(
+    states: readonly { epoch: number; actorFp?: Uint8Array }[],
+    refusal: { code: string; message: string } | null = null,
+  ) {
+    const pair = (await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"])) as CryptoKeyPair;
+    const { x } = (await crypto.subtle.exportKey("jwk", pair.publicKey)) as JsonWebKey;
+    if (x === undefined) throw new Error("the generated key exported no public key");
+    const publicKey = base64UrlDecode(x);
+    const actorFp = await sha256(publicKey);
+    const asked: string[] = [];
+    let at = 0;
+    const signer: NotmeReceiptSignerStub = {
+      async receiptFacts() {
+        asked.push("receiptFacts");
+        const state = states[at]!;
+        at = Math.min(at + 1, states.length - 1);
+        return { actorFp: state.actorFp ?? actorFp, epoch: state.epoch };
+      },
+      async signReceipt(canonical) {
+        asked.push("signReceipt");
+        if (refusal !== null) return { ok: false, ...refusal };
+        const { epoch } = states[at]!;
+        const commitment = decodeCommitment(canonical);
+        if (!commitment.ok) return { ok: false, code: "NOT_CANONICAL", message: commitment.reason };
+        if (commitment.value.epoch !== epoch) return { ok: false, code: "EPOCH_MISMATCH", message: `the signer is at epoch ${epoch}` };
+        const signature = new Uint8Array(await crypto.subtle.sign("Ed25519", pair.privateKey, canonical as BufferSource));
+        return { ok: true, signature, epoch };
+      },
+    };
+    return { key: { setting: "", publicKey }, actorFp, asked, signer };
+  }
+
+  /** The gateway's bindings with `signer` as the signer it asks, and no key of its own. */
+  const asking = (signer: NotmeReceiptSignerStub, more: Record<string, unknown> = {}) =>
+    Object.assign({}, env, { RECEIPT_SIGNING_KEY: undefined, NOTME_RECEIPTS: signer }, more) as typeof env;
+
+  // ── whom it names (RECEIPTS.md §2.1; ADR-0007, amended 2026-12-24) ──────
+  //
+  // A peer takes the actor from the gateway's index and refuses a receipt
+  // that names another (§2.2.1 step 6), so a receipt names the actor the
+  // index publishes, read as the index reads it.
+  describe("the actor a receipt names", () => {
+    it.each([
+      ["the actor the declaration names", ACTOR_FINGERPRINT, "", ACTOR_KEY],
+      ["the actor INTERLACE_ACTOR_FP names, when the declaration names none", "", ACTOR_FINGERPRINT, ACTOR_KEY],
+      ["the declaration's actor, when INTERLACE_ACTOR_FP names another", ACTOR_FINGERPRINT, OTHER_FINGERPRINT, ACTOR_KEY],
+      ["the key that signs, when neither names an actor", "", "", null],
+    ])("the gateway's own key signs a receipt that names %s", async (_what, declared, bound, master) => {
+      const key = await receiptKey();
+      const gateway = withKey(key.setting, { NOTME_RECEIPTS: undefined, INTERLACE_ACTOR_FP: bound });
+      const receipt = await verifiedReceipt(await receiptedAnswer(new Response("{}"), gateway, declaring(declared), LEASE, "test_route"), key);
+
+      expect(receipt.actorFp).toEqual(await sha256(master ?? key.publicKey));
+      // A verifier finds the key by the epoch, whichever actor the receipt names.
+      expect((await trustStoreStub(own).getCaBundle(receipt.epoch))?.signing_key_pubkey_b64u).toBe(base64UrlEncode(key.publicKey));
+    });
+
+    const NOT_A_FINGERPRINT = 'is not a fingerprint, which is "sha256:" and 64 lowercase hex digits';
+    it.each([
+      ["INTERLACE_ACTOR_FP", "64 hex digits with no prefix", "cd".repeat(32)],
+      ["INTERLACE_ACTOR_FP", "its digits in capitals", `sha256:${"CD".repeat(32)}`],
+      ["[gateway.actor].fingerprint", "62 digits", `sha256:${"cd".repeat(31)}`],
+    ])("an actor %s writes as %s signs nothing, with the gateway's key or a signer it asks, the setting named and its value not repeated", async (setting, _form, text) => {
+      const key = await receiptKey();
+      const standIn = await askedSigner([{ epoch: 3 }]);
+      const bound = setting === "INTERLACE_ACTOR_FP" ? { INTERLACE_ACTOR_FP: text } : {};
+      const named = setting === "INTERLACE_ACTOR_FP" ? identity : declaring(text);
+      for (const gateway of [withKey(key.setting, { NOTME_RECEIPTS: undefined, ...bound }), asking(standIn.signer, bound)]) {
+        const answer = new Response("{\"ok\":true}");
+        const { value: returned, warnings } = await warned(() => receiptedAnswer(answer, gateway, named, LEASE, "test_route"));
+
+        expect(returned).toBe(answer);
+        expect(returned.headers.get(INTERLACE_RECEIPT_HEADER)).toBeNull();
+        expect(warnings).toEqual([{
+          target: "test_route", op: "attach_receipt", outcome: "failed",
+          err: { type: "ActorConfigError", message: `${setting} ${NOT_A_FINGERPRINT}` },
+        }]);
+      }
+      expect(standIn.asked).toEqual(["receiptFacts"]);
+      expect(await trustStoreStub(own).listCaBundleEpochs()).toEqual([]);
+    });
+
+    it.each([
+      ["states the actor the gateway names", (stated: string) => stated],
+      ["states its actor to a gateway that names none", () => ""],
+    ])("a signer the gateway asks signs a receipt that names the actor it states, when it %s", async (_what, declared) => {
+      const standIn = await askedSigner([{ epoch: 3 }]);
+      const answer = new Response("{\"ok\":true}");
+      const { value: signed, warnings } = await warned(() =>
+        receiptedAnswer(answer, asking(standIn.signer), declaring(declared(fingerprintOf(standIn.actorFp))), LEASE, "test_route"));
+
+      const receipt = await verifiedReceipt(signed, standIn.key);
+      expect(receipt.actorFp).toEqual(standIn.actorFp);
+      expect(receipt.epoch).toBe(3);
+      expect(standIn.asked).toEqual(["receiptFacts", "signReceipt"]);
+      expect(warnings).toEqual([]);
+      // Its facts carry no key, so the gateway has none to record.
+      expect(await trustStoreStub(own).listCaBundleEpochs()).toEqual([]);
+    });
+
+    it("a signer that states another actor than the gateway names signs nothing, and no other key signs in its place", async () => {
+      const operator = await receiptKey();
+      const standIn = await askedSigner([{ epoch: 3 }]);
+      const answer = new Response("{\"ok\":true}");
+      const { value: returned, warnings } = await warned(() => receiptedAnswer(
+        answer, asking(standIn.signer, { RECEIPT_SIGNING_KEY: operator.setting }), declaring(ACTOR_FINGERPRINT), LEASE, "test_route"));
+
+      expect(returned).toBe(answer);
+      expect(returned.headers.get(INTERLACE_RECEIPT_HEADER)).toBeNull();
+      expect(await returned.text()).toBe("{\"ok\":true}");
+      expect(warnings).toEqual([{
+        target: "test_route", op: "attach_receipt", outcome: "failed",
+        err: {
+          type: "ReceiptConfigError",
+          message: `NOTME_RECEIPTS signs for another actor: it states ${fingerprintOf(standIn.actorFp)}, and the gateway's actor is ${ACTOR_FINGERPRINT}`,
+        },
+      }]);
+      expect(standIn.asked).toEqual(["receiptFacts"]);
+      expect(await trustStoreStub(own).listCaBundleEpochs()).toEqual([]);
+    });
+  });
+
+  // ── when the signer's epoch moves (notme ADR-014) ───────────────────────
+  //
+  // The epoch is inside the bytes that are signed, so a commitment refused for
+  // its epoch is refused again when it is sent again. The receipt is made
+  // again instead, from the facts as they are then, and once: a second move
+  // between those facts and the signature leaves the answer unsigned.
+  describe("a receipt refused because the signer's epoch moved", () => {
+    it("is made again from the signer's facts as they are then, and the answer carries it", async () => {
+      const standIn = await askedSigner([{ epoch: 3 }, { epoch: 4 }]);
+      const answer = new Response("{\"ok\":true}", { status: 201, headers: { "content-type": "application/json" } });
+      const { value: signed, warnings } = await warned(() =>
+        receiptedAnswer(answer, asking(standIn.signer), identity, LEASE, "test_route"));
+
+      const receipt = await verifiedReceipt(signed, standIn.key);
+      expect(receipt.epoch).toBe(4);
+      expect(receipt.status).toBe(201);
+      expect(receipt.bodyHash).toEqual(await sha256(new TextEncoder().encode("{\"ok\":true}")));
+      expect(receipt.requestHash).toEqual(await sha256(LEASE.requestCanon));
+      expect(await signed.text()).toBe("{\"ok\":true}");
+      expect(standIn.asked).toEqual(["receiptFacts", "signReceipt", "receiptFacts", "signReceipt"]);
+      expect(warnings).toEqual([]);
+    });
+
+    it("is made again once: when the epoch moved a second time, the answer goes whole and unsigned, the refusal logged", async () => {
+      const standIn = await askedSigner([{ epoch: 3 }, { epoch: 4 }, { epoch: 5 }]);
+      const answer = new Response("{\"ok\":true}");
+      const { value: returned, warnings } = await warned(() =>
+        receiptedAnswer(answer, asking(standIn.signer), identity, LEASE, "test_route"));
+
+      expect(returned).toBe(answer);
+      expect(returned.headers.get(INTERLACE_RECEIPT_HEADER)).toBeNull();
+      expect(await returned.text()).toBe("{\"ok\":true}");
+      expect(standIn.asked).toEqual(["receiptFacts", "signReceipt", "receiptFacts", "signReceipt"]);
+      expect(warnings).toEqual([{
+        target: "test_route", op: "attach_receipt", outcome: "failed",
+        err: {
+          type: "DelegatedReceiptSignError",
+          message: "the receipt signer refused the commitment (EPOCH_MISMATCH): the signer is at epoch 5",
+        },
+      }]);
+    });
+
+    it("names no other actor when it is made again: a signer that states another by then signs nothing", async () => {
+      const standIn = await askedSigner([{ epoch: 3 }, { epoch: 4, actorFp: await sha256(OTHER_KEY) }]);
+      const published = fingerprintOf(standIn.actorFp);
+      const answer = new Response("{\"ok\":true}");
+      const { value: returned, warnings } = await warned(() =>
+        receiptedAnswer(answer, asking(standIn.signer), declaring(published), LEASE, "test_route"));
+
+      expect(returned).toBe(answer);
+      expect(standIn.asked).toEqual(["receiptFacts", "signReceipt", "receiptFacts"]);
+      expect(warnings).toEqual([{
+        target: "test_route", op: "attach_receipt", outcome: "failed",
+        err: {
+          type: "ReceiptConfigError",
+          message: `NOTME_RECEIPTS signs for another actor: it states ${OTHER_FINGERPRINT}, and the gateway's actor is ${published}`,
+        },
+      }]);
+    });
+
+    it.each(["ACTOR_FP_MISMATCH", "NOT_CANONICAL", "TIMESTAMP_OUT_OF_RANGE"])(
+      "is the only one made again: a refusal with %s leaves the answer unsigned after one try", async (code) => {
+      const standIn = await askedSigner([{ epoch: 3 }, { epoch: 4 }], { code, message: "fixture refusal" });
+      const answer = new Response("{\"ok\":true}");
+      const { value: returned, warnings } = await warned(() =>
+        receiptedAnswer(answer, asking(standIn.signer), identity, LEASE, "test_route"));
+
+      expect(returned).toBe(answer);
+      expect(standIn.asked).toEqual(["receiptFacts", "signReceipt"]);
+      expect(warnings).toEqual([{
+        target: "test_route", op: "attach_receipt", outcome: "failed",
+        err: { type: "DelegatedReceiptSignError", message: `the receipt signer refused the commitment (${code}): fixture refusal` },
+      }]);
+    });
   });
 
   // ── in a run (ADR-0042, amended 2026-12-23 and 2026-12-24) ──────────────
@@ -442,28 +643,27 @@ describe("receiptedAnswer — the receipt a lease-gated answer carries", () => {
   const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
-  /** A run's signer for a key made now, answering the gateway's fetch: refusing every commitment when given a refusal. */
-  async function runSigner(refusal: { code: string; message: string } | null = null) {
-    const pair = (await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"])) as CryptoKeyPair;
-    const { x } = (await crypto.subtle.exportKey("jwk", pair.publicKey)) as JsonWebKey;
-    if (x === undefined) throw new Error("the generated key exported no public key");
-    const publicKey = base64UrlDecode(x);
-    const actorFp = await sha256(publicKey);
+  /** A run's signer, answering the gateway's fetch by its contract (`httpReceiptSigner`): `askedSigner`, at each of `epochs`. */
+  async function runSigner(epochs: readonly number[] = [3], refusal: { code: string; message: string } | null = null) {
+    const { key, actorFp, signer } = await askedSigner(epochs.map((epoch) => ({ epoch })), refusal);
     const asked: string[] = [];
     const answer = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
       const url = String(input);
       asked.push(`${init?.method ?? "GET"} ${url}`);
       if (new Headers(init?.headers).get("authorization") !== `Bearer ${SIGNER_TOKEN}`) return json({ error: "unauthorized" }, 401);
-      if (url === `${SIGNER_ORIGIN}/receipt-facts`) return json({ actorFp: base64UrlEncode(actorFp), epoch: 3 });
+      if (url === `${SIGNER_ORIGIN}/receipt-facts`) {
+        const facts = await signer.receiptFacts();
+        return json({ actorFp: base64UrlEncode(facts.actorFp), epoch: facts.epoch });
+      }
       if (url !== `${SIGNER_ORIGIN}/sign-receipt`) return json({ error: "not_found" }, 404);
-      if (refusal !== null) return json(refusal, 422);
-      const signature = new Uint8Array(await crypto.subtle.sign("Ed25519", pair.privateKey, init?.body as Uint8Array));
-      return json({ signature: base64UrlEncode(signature), epoch: 3 });
+      const signed = await signer.signReceipt(init?.body as Uint8Array);
+      if (!signed.ok) return json({ code: signed.code, message: signed.message }, 422);
+      return json({ signature: base64UrlEncode(signed.signature), epoch: signed.epoch });
     };
     // What the run gives its gateway of the authority: its master, its epoch
     // and when the run made it (cli/lib/harness/launch.mjs `runVariables`).
-    const variables = { DEV_CA_MASTER: base64Encode(publicKey), DEV_CA_EPOCH: "3", DEV_CA_ISSUED_AT_MS: "1700000000123" };
-    return { key: { setting: "", publicKey }, actorFp, asked, answer, variables };
+    const variables = { DEV_CA_MASTER: base64Encode(key.publicKey), DEV_CA_EPOCH: String(epochs[0]), DEV_CA_ISSUED_AT_MS: "1700000000123" };
+    return { key, actorFp, asked, answer, variables };
   }
 
   /** `run` with the global fetch answered by `answer`, and the warnings it logged, parsed. */
@@ -485,7 +685,7 @@ describe("receiptedAnswer — the receipt a lease-gated answer carries", () => {
     const operator = await receiptKey();
     const answer = new Response("{\"ok\":true}", { status: 200, headers: { "content-type": "application/json" } });
     const { value: signed, warnings } = await withFetch(run.answer as typeof fetch, () =>
-      receiptedAnswer(answer, inRun({ ...run.variables, RECEIPT_SIGNING_KEY: operator.setting }), keys, LEASE, "test_route"));
+      receiptedAnswer(answer, inRun({ ...run.variables, RECEIPT_SIGNING_KEY: operator.setting }), identity, LEASE, "test_route"));
 
     const commitment = await verifiedReceipt(signed, run.key);
     expect(commitment.actorFp).toEqual(run.actorFp);
@@ -501,10 +701,10 @@ describe("receiptedAnswer — the receipt a lease-gated answer carries", () => {
   });
 
   it("a commitment the run's authority refuses leaves the answer whole and unsigned, the refusal logged under the route's name", async () => {
-    const run = await runSigner({ code: "TIMESTAMP_OUT_OF_RANGE", message: "fixture refusal" });
+    const run = await runSigner([3], { code: "TIMESTAMP_OUT_OF_RANGE", message: "fixture refusal" });
     const answer = new Response("{\"ok\":true}", { status: 200 });
     const { value: returned, warnings } = await withFetch(run.answer as typeof fetch, () =>
-      receiptedAnswer(answer, inRun(run.variables), keys, LEASE, "test_route"));
+      receiptedAnswer(answer, inRun(run.variables), identity, LEASE, "test_route"));
 
     expect(returned).toBe(answer);
     expect(returned.headers.get(INTERLACE_RECEIPT_HEADER)).toBeNull();
@@ -523,7 +723,7 @@ describe("receiptedAnswer — the receipt a lease-gated answer carries", () => {
     const answer = new Response("{\"ok\":true}", { status: 200 });
     const unreachable = (async () => { throw new TypeError("fetch failed"); }) as typeof fetch;
     const { value: returned, warnings } = await withFetch(unreachable, () =>
-      receiptedAnswer(answer, inRun({ ...variables, RECEIPT_SIGNING_KEY: operator.setting }), keys, LEASE, "test_route"));
+      receiptedAnswer(answer, inRun({ ...variables, RECEIPT_SIGNING_KEY: operator.setting }), identity, LEASE, "test_route"));
 
     expect(returned).toBe(answer);
     expect(returned.headers.get(INTERLACE_RECEIPT_HEADER)).toBeNull();
@@ -535,7 +735,7 @@ describe("receiptedAnswer — the receipt a lease-gated answer carries", () => {
     const operator = await receiptKey();
     const answer = new Response("{\"ok\":true}", { status: 200 });
     const { value: signed } = await withFetch(run.answer as typeof fetch, () =>
-      receiptedAnswer(answer, inRun({ CLOISTER_MODE: "prod", RECEIPT_SIGNING_KEY: operator.setting }), keys, LEASE, "test_route"));
+      receiptedAnswer(answer, inRun({ CLOISTER_MODE: "prod", RECEIPT_SIGNING_KEY: operator.setting }), identity, LEASE, "test_route"));
 
     await verifiedReceipt(signed, operator);
     expect(run.asked).toEqual([]);
@@ -549,7 +749,7 @@ describe("receiptedAnswer — the receipt a lease-gated answer carries", () => {
     const answer = new Response("{\"ok\":true}", { status: 200 });
     const variables = { ...run.variables, DEV_CA_MASTER: master === null ? run.variables.DEV_CA_MASTER : await master(), DEV_CA_EPOCH: epoch };
     const { value: returned, warnings } = await withFetch(run.answer as typeof fetch, () =>
-      receiptedAnswer(answer, inRun(variables), keys, LEASE, "test_route"));
+      receiptedAnswer(answer, inRun(variables), identity, LEASE, "test_route"));
 
     expect(returned).toBe(answer);
     expect(returned.headers.get(INTERLACE_RECEIPT_HEADER)).toBeNull();
@@ -557,12 +757,26 @@ describe("receiptedAnswer — the receipt a lease-gated answer carries", () => {
     expect(run.asked).toEqual([`GET ${SIGNER_ORIGIN}/receipt-facts`]);
   });
 
+  it("in a run, a receipt made again is held to the run's authority again: a signer that moved to another epoch signs nothing", async () => {
+    const run = await runSigner([3, 4]);
+    const answer = new Response("{\"ok\":true}", { status: 200 });
+    const { value: returned, warnings } = await withFetch(run.answer as typeof fetch, () =>
+      receiptedAnswer(answer, inRun(run.variables), identity, LEASE, "test_route"));
+
+    expect(returned).toBe(answer);
+    expect(returned.headers.get(INTERLACE_RECEIPT_HEADER)).toBeNull();
+    expect(warnings).toEqual([{ target: "receipt_emitter", op: "load_signer", outcome: "run_signer_not_the_run_authority" }]);
+    expect(run.asked).toEqual([
+      `GET ${SIGNER_ORIGIN}/receipt-facts`, `POST ${SIGNER_ORIGIN}/sign-receipt`, `GET ${SIGNER_ORIGIN}/receipt-facts`,
+    ]);
+  });
+
   it.each(MISCONFIGURED_RUNS)(
     "in a run whose variables give %s, the answer goes unsigned, the setting named and its value not repeated", async (_what, more, type, message) => {
     const run = await runSigner();
     const answer = new Response("{\"ok\":true}", { status: 200 });
     const { value: returned, warnings } = await withFetch(run.answer as typeof fetch, () =>
-      receiptedAnswer(answer, inRun({ ...run.variables, ...more }), keys, LEASE, "test_route"));
+      receiptedAnswer(answer, inRun({ ...run.variables, ...more }), identity, LEASE, "test_route"));
 
     expect(returned).toBe(answer);
     expect(warnings).toEqual([{ target: "test_route", op: "attach_receipt", outcome: "failed", err: { type, message } }]);
@@ -601,7 +815,7 @@ describe("receiptedAnswer — the receipt a lease-gated answer carries", () => {
     const run = await runSigner();
     const answer = new Response("{\"ok\":true}", { status: 200 });
     const { value: returned, warnings } = await withFetch(run.answer as typeof fetch, () =>
-      receiptedAnswer(answer, inRun({ DEV_RECEIPT_SIGNER: origin }), keys, LEASE, "test_route"));
+      receiptedAnswer(answer, inRun({ DEV_RECEIPT_SIGNER: origin }), identity, LEASE, "test_route"));
 
     expect(returned).toBe(answer);
     expect(warnings).toEqual([{
@@ -622,7 +836,7 @@ describe("receiptedAnswer — the receipt a lease-gated answer carries", () => {
     const run = await runSigner();
     const answer = new Response("{\"ok\":true}", { status: 200 });
     const { value: returned, warnings } = await withFetch(run.answer as typeof fetch, () =>
-      receiptedAnswer(answer, inRun({ DEV_RECEIPT_SIGNER_TOKEN: token }), keys, LEASE, "test_route"));
+      receiptedAnswer(answer, inRun({ DEV_RECEIPT_SIGNER_TOKEN: token }), identity, LEASE, "test_route"));
 
     expect(returned).toBe(answer);
     expect(warnings).toEqual([{ target: "test_route", op: "attach_receipt", outcome: "failed", err: { type: "ReceiptConfigError", message } }]);

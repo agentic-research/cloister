@@ -443,7 +443,6 @@ test("a binding the template takes from the environment stays so when the gatewa
     "INTERLACE_ACTOR_FP",
     "RECEIPT_SIGNING_KEY",
     "RECEIPT_EPOCH",
-    "RECEIPT_ACTOR_FP",
     "BEAD_STORAGE_BACKEND",
     "ALLOWED_ORIGINS",
     "KEK_HELPER_TOKEN",

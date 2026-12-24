@@ -412,26 +412,29 @@ This repository declares two services, `anthropic` and `openai`.
 `Interlace-Receipt` header: a signature over the request and the response, made
 with `RECEIPT_SIGNING_KEY` or by notme's receipt signer. With neither
 configured, no receipt is written, and the gateway logs that once. A receipt
-setting that is set and malformed writes no receipt either, and the gateway
-logs its name, never its value, on each response: a key that is not a 64-byte
-Ed25519 keypair (a seed, then that seed's public key), a `RECEIPT_ACTOR_FP`
-that is not 64 hex digits, or a `RECEIPT_EPOCH` that is not a whole number in
-decimal digits. The gateway records the public half of `RECEIPT_SIGNING_KEY` at
+names the actor the gateway publishes, by the fingerprint its declaration or
+`INTERLACE_ACTOR_FP` gives, and the key that signs it where the gateway names
+no actor. A receipt setting that is set and malformed writes no receipt either,
+and the gateway logs its name, never its value, on each response: a key that is
+not a 64-byte Ed25519 keypair (a seed, then that seed's public key), an
+`INTERLACE_ACTOR_FP` that is not `sha256:` and 64 lowercase hex digits, or a
+`RECEIPT_EPOCH` that is not a whole number in decimal digits. A signer that
+states another actor than the gateway's writes none, and the gateway logs both
+fingerprints. The gateway records the public half of `RECEIPT_SIGNING_KEY` at
 `RECEIPT_EPOCH` before it signs, and `/interlace/ca-bundle` serves it there. An
 epoch holds one key, so a rotation sets a new key and a higher epoch together:
 a key at an epoch recorded with another, or at an epoch older than the newest
 recorded, writes no receipt, and the gateway logs why. A receipt covers the
-response's status, body and allowlisted
-headers as they are sent, its length among them, so a client that checks one
-asks for the identity coding (`Accept-Encoding: identity`): a coding applied
-after the gateway signs changes them
-([RECEIPTS.md](interlace-spec/0.2.0-draft/RECEIPTS.md) §2.1, §2.2.1). The
+response's status, body and allowlisted headers as they are sent, its length
+among them, so a client that checks one asks for the identity coding
+(`Accept-Encoding: identity`): a coding applied after the gateway signs changes
+them ([RECEIPTS.md](interlace-spec/0.2.0-draft/RECEIPTS.md) §2.1, §2.2.1). The
 harness shim is such a client: on `/mcp` it relays a 2xx answer once its
-receipt verifies against the key it is given, and answers one without a valid
-receipt with 502
-([src/harness-shim](src/harness-shim/README.md#what-it-checks)). It keeps
-each receipt that verifies, with what it commits to, in the file it is named,
-and `cloister run` names its shim a file of the run's own
+receipt verifies against the key and the actor it is given, and answers one
+without a valid receipt with 502
+([src/harness-shim](src/harness-shim/README.md#what-it-checks)). It keeps each
+receipt that verifies, with what it commits to, in the file it is named, and
+`cloister run` names its shim a file of the run's own
 ([what it keeps](src/harness-shim/README.md#what-it-keeps)).
 
 The same code runs on Cloudflare Workers (`wrangler.toml`) and under

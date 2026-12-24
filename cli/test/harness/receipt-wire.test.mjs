@@ -66,7 +66,7 @@ function workerSource() {
     "    const body = new Uint8Array(await request.arrayBuffer());",
     '    const nonce = base64UrlDecode(request.headers.get("x-signet-nonce"));',
     '    const requestCanon = canonicalRequestBytes(request.method, request.url, request.headers.get("x-signet-ts"), nonce, body);',
-    "    const context = await buildEmissionContext({ env, requestCanon, nonce });",
+    '    const context = await buildEmissionContext({ env, declared: "", requestCanon, nonce });',
     '    const answer = new URL(request.url).pathname === "/no-content"',
     "      ? new Response(null, { status: 204 })",
     "      : new Response('{\"ok\":true}', { headers: { \"content-type\": \"application/json\" } });",

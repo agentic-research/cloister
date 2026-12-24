@@ -55,8 +55,8 @@ import {
   refusedAnswer,
 } from "../../../src/harness-shim/certificate-protocol.ts";
 import { SHIM_SETTINGS } from "../../../src/harness-shim/settings.ts";
+import { fingerprintOf } from "../../../src/routes/actor-fingerprint.ts";
 import { tcpPortValue } from "../../../src/wire/decimal.ts";
-import { hexEncode } from "../../../src/wire/hex.ts";
 import { MAX_CLOCK_SKEW_MS } from "../../../src/wire/lease-envelope.ts";
 import { VAULT_PROXY_PREFIX } from "../../../src/manifest/route-paths.ts";
 import {
@@ -1336,7 +1336,7 @@ export function shimEnvironment(plan, authority) {
     [SHIM_SETTINGS.cloisterBaseUrl]: CLOISTER_BASE,
     [SHIM_SETTINGS.receiptKey]: authority.masterPubB64Std,
     [SHIM_SETTINGS.receiptEpoch]: String(authority.epoch),
-    [SHIM_SETTINGS.receiptActorFp]: hexEncode(authority.actorFp),
+    [SHIM_SETTINGS.receiptActorFp]: fingerprintOf(authority.actorFp),
     // Each receipt that verifies is kept there before its answer is relayed.
     [SHIM_SETTINGS.receiptLog]: plan.receiptLog,
     // Audit preserves the harness's own Authorization (OAuth) through to

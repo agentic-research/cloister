@@ -339,6 +339,18 @@ function isPlainMap(v: unknown): v is ReceiptCborMap {
 // ── Signing primitives ────────────────────────────────────────────────────
 
 /**
+ * What signs a receipt: a key the gateway holds (`ReceiptSigner`), or a signer
+ * it asks (`DelegatedReceiptSigner`, `receipt-delegated-signer.ts`).
+ */
+export interface CommitmentSigner {
+  /**
+   * Sign canonical commitment bytes with the master Ed25519 private key.
+   * Returns the 64-byte signature.
+   */
+  sign(canonical: Uint8Array): Promise<Uint8Array>;
+}
+
+/**
  * Ed25519 keypair holder for receipt signing. The keypair is the 64-byte
  * concatenation: seed (32 bytes) || pubkey (32 bytes). Web Crypto's
  * pkcs8 form is different; we wrap it for ergonomics here.
@@ -346,12 +358,7 @@ function isPlainMap(v: unknown): v is ReceiptCborMap {
  * `pubkey` is the 32-byte raw Ed25519 public key. Test fixtures and
  * `RECEIPT_SIGNING_KEY` env binding parse to this shape.
  */
-export interface ReceiptSigner {
-  /**
-   * Sign canonical commitment bytes with the master Ed25519 private key.
-   * Returns the 64-byte signature.
-   */
-  sign(canonical: Uint8Array): Promise<Uint8Array>;
+export interface ReceiptSigner extends CommitmentSigner {
   /** The 32-byte raw Ed25519 public key paired with this signer. */
   pubkey: Uint8Array;
 }
@@ -501,7 +508,7 @@ export function committedHeaders(headers: Headers): Record<string, string> {
  */
 export async function signCommitmentToHeader(
   c: ReceiptCommitment,
-  signer: ReceiptSigner,
+  signer: CommitmentSigner,
 ): Promise<{ headerValue: string; envelopeBytes: Uint8Array; signature: Uint8Array }> {
   const canon = encodeCommitment(c);
   const signature = await signer.sign(canon);

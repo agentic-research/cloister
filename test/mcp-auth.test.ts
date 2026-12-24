@@ -4,7 +4,7 @@ import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { MAX_REQUEST_BODY_BYTES, McpEdgeRoute } from "../src/routes/mcp.ts";
 import type { Env } from "../src/types.ts";
 import { NOT_BEFORE } from "./wire/fixtures/cert-chain.ts";
-import { signedMcpRequest, signedRequest, DEFAULT_NOW_MS, GOLDEN_POLICY } from "./helpers/signed-request.ts";
+import { signedMcpRequest, signedRequest, DEFAULT_NOW_MS, GOLDEN_GATEWAY } from "./helpers/signed-request.ts";
 import { shippedGateway, shippedMcpRoute } from "./helpers/shipped-gateway.ts";
 import { testAuthority, windowAt, type TestAuthority } from "./helpers/lease-cert.ts";
 import { UUID_V4 } from "./helpers/bead-store.ts";
@@ -63,7 +63,7 @@ const TIME_NEAR_NOW = DEFAULT_NOW_MS;  // Inside cert validity window.
 
 describe("McpEdgeRoute.handlePost — lease gate (CLOISTER_MODE=dev opt-out)", () => {
   it("processes unauth POST /mcp normally under an explicit dev opt-out", async () => {
-    const route = new McpEdgeRoute([], GOLDEN_POLICY);
+    const route = new McpEdgeRoute([], GOLDEN_GATEWAY);
     const req = new Request("http://x/mcp", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -78,7 +78,7 @@ describe("McpEdgeRoute.handlePost — lease gate (CLOISTER_MODE=dev opt-out)", (
 
 describe("McpEdgeRoute.handlePost — lease gate (no authority outside dev mode)", () => {
   it("rule 5 (empty-value fix): prod + empty anchor does NOT pass through — fails closed", async () => {
-    const route = new McpEdgeRoute([], GOLDEN_POLICY);
+    const route = new McpEdgeRoute([], GOLDEN_GATEWAY);
     const req = new Request("http://x/mcp", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -100,7 +100,7 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
   it("rejects POST /mcp with no auth headers → ERR_UNAUTHENTICATED (401)", async () => {
     const root = await makeRootKey();
     const bundle = await signedBundle(root);
-    const route = new McpEdgeRoute([], GOLDEN_POLICY);
+    const route = new McpEdgeRoute([], GOLDEN_GATEWAY);
 
     const req = new Request("http://x/mcp", {
       method: "POST",
@@ -120,7 +120,7 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
   it("rejects POST with malformed auth (bad cert) → ERR_UNAUTHENTICATED", async () => {
     const root = await makeRootKey();
     const bundle = await signedBundle(root);
-    const route = new McpEdgeRoute([], GOLDEN_POLICY);
+    const route = new McpEdgeRoute([], GOLDEN_GATEWAY);
     const req = new Request("http://x/mcp", {
       method: "POST",
       headers: {
@@ -143,7 +143,7 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
 
   it("returns 503 ERR_CA_UNAVAILABLE when notme is unreachable", async () => {
     const root = await makeRootKey();  // we DO have a pubkey
-    const route = new McpEdgeRoute([], GOLDEN_POLICY);
+    const route = new McpEdgeRoute([], GOLDEN_GATEWAY);
 
     const { request } = await signedMcpRequest({
       method: "tools/call",
@@ -246,7 +246,7 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
       tsMs: Date.now(),
       certB64: await authority.mint({ scope: "*" }),
     });
-    const res = await new McpEdgeRoute([], GOLDEN_POLICY).handle(request, envWith(
+    const res = await new McpEdgeRoute([], GOLDEN_GATEWAY).handle(request, envWith(
       { INTERLACE_ROOT_PUBKEY: authority.masterPubkeyB64Std },
       async () => Response.json(bundle),
     ), createExecutionContext());
@@ -369,7 +369,7 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
   it("CORS Access-Control-Allow-Origin is set on lease-error responses", async () => {
     const root = await makeRootKey();
     const bundle = await signedBundle(root);
-    const route = new McpEdgeRoute([], GOLDEN_POLICY);
+    const route = new McpEdgeRoute([], GOLDEN_GATEWAY);
 
     const req = new Request("http://x/mcp", {
       method: "POST",
@@ -398,7 +398,7 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
       },
       body: "{}",
     });
-    const res = await new McpEdgeRoute([], GOLDEN_POLICY).handle(req, envWith(
+    const res = await new McpEdgeRoute([], GOLDEN_GATEWAY).handle(req, envWith(
       { INTERLACE_ROOT_PUBKEY: root.publicKeyB64, ALLOWED_ORIGINS: "https://example.com" },
       async () => Response.json(bundle),
     ), createExecutionContext());

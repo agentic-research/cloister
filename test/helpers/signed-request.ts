@@ -30,6 +30,7 @@ import {
   SAMPLE_URL,
 } from "../wire/fixtures/cert-chain.ts";
 import type { LeasePolicy } from "../../src/routes/lease-middleware.ts";
+import type { ReceiptingGateway } from "../../src/routes/receipt-emitter.ts";
 
 interface SignedRequestArgs {
   method: string;
@@ -110,6 +111,13 @@ export const DEFAULT_NOW_MS = (NOT_BEFORE + 100) * 1000;
  * states its own.
  */
 export const GOLDEN_POLICY: LeasePolicy = { maxCertLifetimeSeconds: NOT_AFTER - NOT_BEFORE };
+
+/**
+ * What a route that admits a golden certificate reads of its gateway's
+ * declaration (`ReceiptingGateway`): `GOLDEN_POLICY`, and no actor, so the
+ * receipts of such a gateway name the key that signs them.
+ */
+export const GOLDEN_GATEWAY: ReceiptingGateway = { policy: GOLDEN_POLICY, actor: { fingerprint: "" } };
 
 let nonceCounter = 0;
 function freshNonce(): Uint8Array {

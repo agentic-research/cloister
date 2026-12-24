@@ -51,7 +51,7 @@ its settings from the environment (`settings.ts`):
 | `HARNESS_SHIM_PRESERVE_AUTH` | set to any text to carry the harness's own `Authorization` on, as an audit run does |
 | `HARNESS_SHIM_RECEIPT_KEY` | the base64 of the 32-byte Ed25519 public key the gateway signs its receipts with, in either alphabet, padded or not; with none the shim answers `/mcp` itself ([what it checks](#what-it-checks)) |
 | `HARNESS_SHIM_RECEIPT_EPOCH` | the epoch the gateway signs at, in decimal digits with no leading zero (`1` when unset or empty, as the gateway reads `RECEIPT_EPOCH`) |
-| `HARNESS_SHIM_RECEIPT_ACTOR_FP` | the fingerprint the gateway's receipts name, 64 hex digits (the SHA-256 of the key when unset or empty, as the gateway reads `RECEIPT_ACTOR_FP`) |
+| `HARNESS_SHIM_RECEIPT_ACTOR_FP` | the fingerprint of the actor the gateway names, as the gateway publishes it: `sha256:` and 64 lowercase hex digits (the SHA-256 of the key when unset or empty, which the receipts of a gateway that names no actor name) |
 | `HARNESS_SHIM_RECEIPT_LOG` | the absolute path of the file, in a directory that exists, the shim keeps each receipt it verifies in, which it makes readable and writable by its owner alone when there is none; with none it keeps no receipt ([what it keeps](#what-it-keeps)) |
 
 The shim refuses at start an epoch, a fingerprint or a log set with no key, a
@@ -80,6 +80,8 @@ printed.
 export CLOISTER_BASE_URL="https://cloister.example"
 export HARNESS_SHIM_CERTIFICATE_COMMAND=/usr/local/bin/print-lease-certificate
 export HARNESS_SHIM_RECEIPT_KEY="<the base64 of the gateway's receipt public key>"
+# Where the gateway names an actor
+export HARNESS_SHIM_RECEIPT_ACTOR_FP="<the actor's fingerprint, sha256:...>"
 node src/harness-shim/main.ts
 ```
 
@@ -148,21 +150,29 @@ it whole before it relays a byte. The vault proxy signs no receipt yet
 
 `cloister run` gives its shim the key, epoch and fingerprint of the run's
 authority, which signs the receipts of the run's gateway. Started by hand, the
-shim is given the gateway's. A gateway that signs with a key of its own,
-`RECEIPT_SIGNING_KEY` (the base64 of an Ed25519 seed and then its public key),
-signs at `RECEIPT_EPOCH` and names `RECEIPT_ACTOR_FP` in its receipts. The
-shim reads its two settings of those as the gateway reads them, with the same
-defaults, so where the gateway's are unset the shim is given the key alone.
-The public key is the last 32 of the 64 bytes the setting decodes to, which
-the shell takes without the setting reaching a command line:
+shim is given the gateway's.
+
+A gateway's receipts name its actor, whichever key signs them: the fingerprint
+its declaration gives (`[gateway.actor].fingerprint`) or its
+`INTERLACE_ACTOR_FP` does, which its discovery index publishes as
+`actor.fingerprint`. Give the shim the same text. A shim that is given none
+expects the key's SHA-256, which only the receipts of a gateway that names no
+actor name, and it refuses any other receipt with `actor_fp mismatch`.
+
+A gateway that signs with a key of its own, `RECEIPT_SIGNING_KEY` (the base64
+of an Ed25519 seed and then its public key), signs at `RECEIPT_EPOCH`, which is
+1 when unset, for the gateway and the shim alike. The public key is the last 32
+of the 64 bytes the setting decodes to, which the shell takes without the
+setting reaching a command line:
 
 ```sh
 export HARNESS_SHIM_RECEIPT_KEY="$(printf %s "$RECEIPT_SIGNING_KEY" | base64 -d | tail -c 32 | base64)"
 ```
 
 A gateway bound to notme's receipt signer (`NOTME_RECEIPTS`) signs through
-notme instead, with notme's key and at notme's epoch, and its receipts name
-that key's SHA-256, so the shim is given notme's key and epoch.
+notme instead, with notme's key and at notme's epoch. Its actor is notme, whose
+fingerprint is that key's SHA-256, so the shim is given notme's key and epoch
+and needs no fingerprint.
 
 ## What it keeps
 

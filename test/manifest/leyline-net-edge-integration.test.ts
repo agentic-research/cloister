@@ -6,7 +6,7 @@ import { LeylineNetToolBackend } from "../../src/manifest/backends/leyline-net.t
 import type { Env, JsonRpcResponse } from "../../src/types.ts";
 import { encodeToolResult } from "../../src/wire/tool-result.ts";
 import { decodeToolCall } from "../../src/wire/tool-call.ts";
-import { GOLDEN_POLICY } from "../helpers/signed-request.ts";
+import { GOLDEN_GATEWAY } from "../helpers/signed-request.ts";
 
 /**
  * Phase 2D-wire end-to-end integration (cloister-5183bc, iteration 11).
@@ -54,7 +54,7 @@ describe("McpEdgeRoute + LeylineNetToolBackend integration", () => {
   it("tools/list aggregates leylineNet tools alongside other backends", async () => {
     const upstream = encodeToolResult({ content: [{ kind: "text", text: "{}" }], isError: false });
     const backend = new LeylineNetToolBackend(BASE_SPEC, "rsry_", () => Promise.resolve(new Response(bin(upstream))));
-    const route = new McpEdgeRoute([backend], GOLDEN_POLICY);
+    const route = new McpEdgeRoute([backend], GOLDEN_GATEWAY);
 
     const res = await postMcp(route, { jsonrpc: "2.0", method: "tools/list", id: 1 }, envWith("http://x/"));
     const body = (await res.json()) as JsonRpcResponse;
@@ -75,7 +75,7 @@ describe("McpEdgeRoute + LeylineNetToolBackend integration", () => {
                  init?.body instanceof ArrayBuffer ? new Uint8Array(init.body) : null;
       return new Response(bin(upstream));
     });
-    const route = new McpEdgeRoute([backend], GOLDEN_POLICY);
+    const route = new McpEdgeRoute([backend], GOLDEN_GATEWAY);
 
     const res = await postMcp(
       route,
@@ -104,7 +104,7 @@ describe("McpEdgeRoute + LeylineNetToolBackend integration", () => {
       captured = init?.body instanceof Uint8Array ? init.body : new Uint8Array(init!.body as ArrayBuffer);
       return new Response(bin(upstream));
     });
-    const route = new McpEdgeRoute([backend], GOLDEN_POLICY);
+    const route = new McpEdgeRoute([backend], GOLDEN_GATEWAY);
     await postMcp(
       route,
       {
@@ -126,7 +126,7 @@ describe("McpEdgeRoute + LeylineNetToolBackend integration", () => {
       isError: true,
     });
     const backend = new LeylineNetToolBackend(BASE_SPEC, "rsry_", () => Promise.resolve(new Response(bin(upstream))));
-    const route = new McpEdgeRoute([backend], GOLDEN_POLICY);
+    const route = new McpEdgeRoute([backend], GOLDEN_GATEWAY);
 
     const res = await postMcp(
       route,
@@ -142,7 +142,7 @@ describe("McpEdgeRoute + LeylineNetToolBackend integration", () => {
     const backend = new LeylineNetToolBackend(BASE_SPEC, "rsry_", () =>
       Promise.resolve(new Response("companion is down", { status: 502 })),
     );
-    const route = new McpEdgeRoute([backend], GOLDEN_POLICY);
+    const route = new McpEdgeRoute([backend], GOLDEN_GATEWAY);
 
     const res = await postMcp(
       route,
@@ -158,7 +158,7 @@ describe("McpEdgeRoute + LeylineNetToolBackend integration", () => {
     const backend = new LeylineNetToolBackend(BASE_SPEC, "rsry_",
       () => Promise.reject(new Error("ECONNREFUSED")),
     );
-    const route = new McpEdgeRoute([backend], GOLDEN_POLICY);
+    const route = new McpEdgeRoute([backend], GOLDEN_GATEWAY);
 
     const res = await postMcp(
       route,
@@ -174,7 +174,7 @@ describe("McpEdgeRoute + LeylineNetToolBackend integration", () => {
     const backend = new LeylineNetToolBackend(BASE_SPEC, "rsry_",
       () => { throw new Error("fetcher should not be called when URL is missing"); },
     );
-    const route = new McpEdgeRoute([backend], GOLDEN_POLICY);
+    const route = new McpEdgeRoute([backend], GOLDEN_GATEWAY);
 
     const res = await postMcp(
       route,
@@ -189,7 +189,7 @@ describe("McpEdgeRoute + LeylineNetToolBackend integration", () => {
   it("tools/call: unknown tool name (not handled by any backend) → JSON-RPC error -32602", async () => {
     const upstream = encodeToolResult({ content: [{ kind: "text", text: "{}" }], isError: false });
     const backend = new LeylineNetToolBackend(BASE_SPEC, "rsry_", () => Promise.resolve(new Response(bin(upstream))));
-    const route = new McpEdgeRoute([backend], GOLDEN_POLICY);
+    const route = new McpEdgeRoute([backend], GOLDEN_GATEWAY);
 
     const res = await postMcp(
       route,

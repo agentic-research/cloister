@@ -148,8 +148,8 @@ appended one included, in `CLOISTER_AUTHORITIES`, which the gateway refuses
 to start without ([ADR-0075 §18](docs/adr/0075-one-graph.md)).
 
 **Where Path B's configuration values come from:** the trust anchors, the
-receipt key, epoch and fingerprint pin, the actor fingerprint, the vault's KEK
-source and per-tenant flag, the bead store and the origins CORS admits are
+receipt key and epoch, the actor fingerprint, the vault's KEK source and
+per-tenant flag, the bead store and the origins CORS admits are
 values of one deployment. The gateway reads one only when `cloister-router`
 declares it in `cluster.toml`, as an env row of the binding's name bound to
 no connection
@@ -611,7 +611,9 @@ one for its agent, with the run's certificates. The shim relays a 2xx answer
 once its receipt verifies against the key the shim is given,
 `HARNESS_SHIM_RECEIPT_KEY`: the gateway signs receipts
 ([`RECEIPT_SIGNING_KEY`](#10-hardening-for-prod), or notme's signer), and the
-shim is given the public key it signs with
+shim is given the public key it signs with. Where the gateway names an actor,
+as one with `task dev:bootstrap`'s values does, the shim is given that
+fingerprint too, `INTERLACE_ACTOR_FP`'s value as `HARNESS_SHIM_RECEIPT_ACTOR_FP`
 ([what it checks](src/harness-shim/README.md#what-it-checks)). An answer
 without a valid receipt reaches you as `502 shim_receipt_refused`. A shim
 named a file by `HARNESS_SHIM_RECEIPT_LOG` keeps each receipt there, with what
@@ -853,7 +855,9 @@ the same key, if the file sets it.
 
 The gateway records the public half of `RECEIPT_SIGNING_KEY` at
 `RECEIPT_EPOCH` before it signs, and serves it at
-`/interlace/ca-bundle/<epoch>`, where a peer or an auditor finds it. An epoch
+`/interlace/ca-bundle/<epoch>`, where a peer or an auditor finds it. Each
+receipt names the actor by `INTERLACE_ACTOR_FP`, whichever key signs it, so a
+peer is given that fingerprint with the key it checks receipts by. An epoch
 holds one key, so to rotate, set a new key and a higher epoch together: a new
 key at an epoch already recorded, or an epoch older than the newest recorded,
 signs nothing, and the gateway logs why.

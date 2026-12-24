@@ -40,11 +40,11 @@ import { isAbsolute } from "node:path";
 import { Readable } from "node:stream";
 import { base64Encode } from "../wire/base64.ts";
 import { canonicalDecimalValue, tcpPortValue } from "../wire/decimal.ts";
-import { hexDecode } from "../wire/hex.ts";
 import { ed25519PublicKeyBytes } from "../wire/public-key.ts";
 import { verifyReceiptPLive } from "../wire/receipt-verify.ts";
 import { committedHeaders, INTERLACE_RECEIPT_HEADER } from "../wire/receipts.ts";
 import { MCP_PATH, VAULT_PROXY_PREFIX } from "../manifest/route-paths.ts";
+import { fingerprintDigest, isActorFingerprint } from "../routes/actor-fingerprint.ts";
 import {
   channelAsk,
   commandAsk,
@@ -422,12 +422,13 @@ function gatewayOrigin(getEnv: (k: string) => string | undefined): string {
  * it, or null when `HARNESS_SHIM_RECEIPT_KEY` is unset or empty: such a shim
  * forwards no request to `/mcp`, whose answers it could not check
  * (RECEIPTS.md §2.6). The key is read as the gateway reads its root key
- * (`ed25519PublicKeyBytes`). The epoch and the fingerprint are read as the
- * gateway reads the ones it signs with, with their defaults (`RECEIPT_EPOCH`,
- * `RECEIPT_ACTOR_FP`, src/routes/receipt-emitter.ts): decimal digits, 1 when
- * unset; 64 hex digits in either case, SHA-256 of the key when unset. A value
- * written any other way, or an epoch or a fingerprint set with no key, stops
- * the shim, by the setting's name.
+ * (`ed25519PublicKeyBytes`), and the epoch as it reads the one it signs at
+ * (`RECEIPT_EPOCH`, src/routes/receipt-emitter.ts): decimal digits, 1 when
+ * unset. The fingerprint is the actor's, as the gateway publishes it
+ * (`isActorFingerprint`); unset, it is the SHA-256 of the key, which the
+ * receipts of a gateway that publishes none name (ADR-0040, amended
+ * 2026-12-24). A value written any other way, or an epoch or a fingerprint set
+ * with no key, stops the shim, by the setting's name.
  */
 export function receiptPin(getEnv: (k: string) => string | undefined): ReceiptPin | null {
   const { receiptKey, receiptEpoch, receiptActorFp } = SHIM_SETTINGS;
@@ -453,17 +454,10 @@ export function receiptPin(getEnv: (k: string) => string | undefined): ReceiptPi
     throw new Error(`harness-shim: ${receiptEpoch} is not a whole number written in decimal digits`);
   }
   if (actorFpText === "") return { key, epoch, actorFp: new Uint8Array(createHash("sha256").update(key).digest()) };
-  if (actorFpText.length !== 64) {
-    throw new Error(
-      `harness-shim: ${receiptActorFp} is ${actorFpText.length} characters long, where a fingerprint is 64 hex digits`,
-    );
+  if (!isActorFingerprint(actorFpText)) {
+    throw new Error(`harness-shim: ${receiptActorFp} is not a fingerprint, which is "sha256:" and 64 lowercase hex digits`);
   }
-  try {
-    return { key, epoch, actorFp: hexDecode(actorFpText) };
-  } catch {
-    // The decoder's error says which, and holds none of the text.
-    throw new Error(`harness-shim: ${receiptActorFp} is not 64 hex digits`);
-  }
+  return { key, epoch, actorFp: fingerprintDigest(actorFpText) };
 }
 
 /**
