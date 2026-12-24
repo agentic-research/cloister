@@ -46,6 +46,7 @@ addressed handoff.
 | File | Responsibility |
 |------|----------------|
 | `registry-tags.ts` | `registry_tags` table — `(repo, tag) → manifest digest`. Mutable pointer index sitting next to BlobStore-backed immutable content. Per `cloister-cabd57`. |
+| `registry-membership.ts` | `registry_blob_membership` table — which repository holds which blob or manifest, and what each manifest was pushed as. The registry asks it before every read of either ([ADR-0029](../../docs/adr/0029-oci-per-repo-membership-boundary.md), amended 2026-12-24). |
 
 ### Workerd substrate (shared)
 

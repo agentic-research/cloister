@@ -72,7 +72,7 @@
 //     - BLOB_UPLOAD_INVALID   - upload request malformed (Phase 2)
 //     - DIGEST_INVALID        - client-claimed digest disagrees with bytes (Phase 2)
 //     - MANIFEST_UNKNOWN      - manifest digest / tag not resolvable
-//     - MANIFEST_INVALID      - manifest body malformed (Phase 2)
+//     - MANIFEST_INVALID      - manifest no JSON object, or no JSON media type named for it (Phase 2)
 //     - NAME_INVALID          - repo name failed validation
 //     - NAME_UNKNOWN          - repo has no tags
 //     - DENIED                - request was denied (auth failure on a write)
@@ -88,6 +88,7 @@ import { receiptedAnswer, type ReceiptingGateway } from "./receipt-emitter.ts";
 import { scopeOf } from "./lease-scope.ts";
 import { boundedBody } from "../wire/bounded-body.ts";
 import { digestTag, namesTag } from "../wire/entity-tag.ts";
+import { pushedManifest, unrecordedManifestType } from "./oci-manifest-type.ts";
 import { logEvent } from "../obs/log.ts";
 import { receiptKeyLedger, trustStoreStub } from "../trust-store.ts";
 import { blobStoreStub } from "../blob-store.ts";
@@ -123,25 +124,6 @@ const PATTERN_UPLOAD_SESSION = new URLPattern({ pathname: OCI_REGISTRY_PATHS.upl
 /** Required handshake header - every response carries it. */
 const API_VERSION_HEADER = "Docker-Distribution-API-Version";
 const API_VERSION_VALUE  = "registry/2.0";
-
-/**
- * Default manifest content-type. The OCI spec defines several:
- *   application/vnd.oci.image.manifest.v1+json    - single-platform image
- *   application/vnd.oci.image.index.v1+json       - multi-platform index
- *   application/vnd.docker.distribution.manifest.v2+json - Docker v2
- *   application/vnd.docker.distribution.manifest.list.v2+json - Docker v2 list
- *
- * Phase 1 doesn't parse manifests - it just hands the bytes back. But
- * `docker pull` cares about the `Content-Type` header matching the
- * manifest's own `mediaType` field. We therefore peek at the bytes to
- * find the `mediaType` and echo it back. If we can't find one, we fall
- * back to the OCI v1 default.
- *
- * apko-built images use `application/vnd.oci.image.manifest.v1+json`;
- * Docker-built images use the `vnd.docker.distribution.*` variants.
- * Both work here.
- */
-const DEFAULT_MANIFEST_MEDIA_TYPE = "application/vnd.oci.image.manifest.v1+json";
 
 /** What a blob is served as: the registry knows it by its digest alone. */
 const BLOB_MEDIA_TYPE = "application/octet-stream";
@@ -435,7 +417,7 @@ export class OciRegistryRoute implements EdgeRoute {
         // is gated correctly. Same ordering as the §"BlobStore.put
         // first, then index" discipline from ADR-0012.
         const trust = trustStoreStub(env);
-        await trust.recordRegistryMembership(name, verified.key, "blob", Date.now());
+        await trust.recordRegistryMembership(name, verified.key, { kind: "blob" }, Date.now());
         return blobCreatedResponse(name, asDigest(verified.key));
       }
 
@@ -554,7 +536,7 @@ export class OciRegistryRoute implements EdgeRoute {
       await blob.put(full, asDigest(parsed));
       // ADR-0029 push-record — see handleUploadBegin for rationale.
       const trust = trustStoreStub(env);
-      await trust.recordRegistryMembership(name, parsed, "blob", Date.now());
+      await trust.recordRegistryMembership(name, parsed, { kind: "blob" }, Date.now());
       this.uploads.delete(uuid);
       return blobCreatedResponse(name, asDigest(parsed));
     });
@@ -563,10 +545,11 @@ export class OciRegistryRoute implements EdgeRoute {
   /**
    * `PUT /v2/<name>/manifests/<reference>`
    *
-   * Store the manifest body in BlobStore + (if reference is a tag)
-   * update the tag → digest mapping in TrustStore.registry_tags. If a
-   * client-provided `Docker-Content-Digest` header is present, verify it
-   * against the computed digest.
+   * Store the manifest body in BlobStore, record what it was pushed as
+   * (`pushedManifest`), and (if reference is a tag) update the tag →
+   * digest mapping in TrustStore.registry_tags. If a client-provided
+   * `Docker-Content-Digest` header is present, verify it against the
+   * computed digest.
    *
    * The `<reference>` may be either a tag or a digest. If it's a digest,
    * we just verify the body hashes to it and skip the tag write.
@@ -582,9 +565,8 @@ export class OciRegistryRoute implements EdgeRoute {
     const body = await this.readPush(request);
     if (body instanceof Response) return body;
     return this.gatedWrite(request, env, name, body, async () => {
-      if (body.byteLength === 0) {
-        return ociError(400, "MANIFEST_INVALID", "empty manifest body");
-      }
+      const pushed = pushedManifest(request.headers, body);
+      if (pushed.kind === "refused") return ociError(400, "MANIFEST_INVALID", pushed.reason);
 
       // Determine the storage key. Two reference shapes:
       //   - sha256:<hex>  → verify body matches it (SHA-256 fast path,
@@ -633,7 +615,7 @@ export class OciRegistryRoute implements EdgeRoute {
       await blob.put(body, asDigest(storageKey));
       // ADR-0029 push-record: write per-repo membership so the manifest
       // pull (this repo's, any tenant's) goes through the gate.
-      await trust.recordRegistryMembership(name, storageKey, "manifest", Date.now());
+      await trust.recordRegistryMembership(name, storageKey, pushed, Date.now());
       if (!reference.startsWith("sha256:")) {
         await trust.upsertRegistryTag(name, reference, storageRef, Date.now());
       }
@@ -709,8 +691,10 @@ interface StoredContent {
 /**
  * The answer to a read of a manifest or a blob, by GET or by HEAD. A HEAD's
  * is its GET's without the bytes (RFC 9110 §9.3.2). A request that names the
- * content by its tag holds it already, so its answer is a 304, which says
- * nothing of the content it leaves out (§13.1.2, §15.4.5).
+ * content by its tag holds the bytes already, so its answer is a 304, which
+ * says no more of them than their type (§13.1.2, §15.4.5): a push may change
+ * what a manifest is served as and not its bytes, and a cache's copy takes
+ * the type a 304 names (RFC 9111 §4.3.4).
  *
  * The repository's membership is asked first (ADR-0029). A digest it does not
  * hold and one no repository holds get the same 404, byte for byte, whatever
@@ -721,21 +705,21 @@ async function readContent(request: Request, env: Env, read: ContentRead): Promi
   const { kind, name, reference, digest } = read;
   const unknown = (): Response =>
     ociError(404, kind === "manifest" ? "MANIFEST_UNKNOWN" : "BLOB_UNKNOWN", `${kind} unknown: ${reference}`);
-  if (!(await trustStoreStub(env).hasRegistryMembership(name, digest, kind))) return unknown();
+  const membership = await trustStoreStub(env).getRegistryMembership(name, digest, kind);
+  if (membership === null) return unknown();
 
   const etag = digestTag(digest);
   const held = namesTag(request.headers.get("if-none-match"), etag);
   const sendsBytes = request.method !== "HEAD" && !held;
-  const content = await storedContent(env, kind, digest, sendsBytes);
+  const content = await storedContent(env, digest, kind === "blob" ? BLOB_MEDIA_TYPE : membership.mediaType, sendsBytes);
   if (content === null) return unknown();
 
-  const headers = { [API_VERSION_HEADER]: API_VERSION_VALUE, etag };
+  const headers = { [API_VERSION_HEADER]: API_VERSION_VALUE, etag, "content-type": content.mediaType };
   if (held) return new Response(null, { status: 304, headers });
   return new Response(sendsBytes ? (content.bytes as BodyInit) : null, {
     status: 200,
     headers: {
       ...headers,
-      "content-type":          content.mediaType,
       "content-length":        String(content.length),
       "docker-content-digest": `sha256:${digest}`,
     },
@@ -743,26 +727,25 @@ async function readContent(request: Request, env: Env, read: ContentRead): Promi
 }
 
 /**
- * What the store holds under `digest`, or null when it holds nothing there.
- * A manifest is read whoever asks, since it names its own media type. A
- * blob's bytes are read when they are to be sent, and otherwise the store
- * says how many there are.
+ * What the store holds under `digest`, served as `mediaType`, or null when
+ * it holds nothing there. Its bytes are read when they are to be sent, and
+ * otherwise the store says how many there are. A manifest whose row holds no
+ * type is read whoever asks, for the one it names itself.
  */
 async function storedContent(
   env: Env,
-  kind: ContentRead["kind"],
   digest: Digest,
+  mediaType: string | null,
   withBytes: boolean,
 ): Promise<StoredContent | null> {
   const store = blobStoreStub(env);
-  if (kind === "manifest" || withBytes) {
+  if (mediaType === null || withBytes) {
     const bytes = await store.get(digest);
     if (bytes === null) return null;
-    const mediaType = kind === "manifest" ? pickManifestMediaType(bytes) : BLOB_MEDIA_TYPE;
-    return { mediaType, length: bytes.byteLength, bytes };
+    return { mediaType: mediaType ?? unrecordedManifestType(bytes), length: bytes.byteLength, bytes };
   }
   const length = await store.size(digest);
-  return length === null ? null : { mediaType: BLOB_MEDIA_TYPE, length, bytes: null };
+  return length === null ? null : { mediaType, length, bytes: null };
 }
 
 // ── Response builders ─────────────────────────────────────────────────────
@@ -775,30 +758,6 @@ function jsonResponse(body: object): Response {
       [API_VERSION_HEADER]: API_VERSION_VALUE,
     },
   });
-}
-
-/**
- * Sniff a manifest's `mediaType` field so the response Content-Type
- * matches what the client expects. Cheap JSON parse - manifests are
- * small (few KB), bounded by spec. If parsing fails or the field is
- * missing, fall back to the OCI v1 default.
- */
-function pickManifestMediaType(bytes: Uint8Array): string {
-  try {
-    // Default options: { fatal: false, ignoreBOM: false } — non-fatal
-    // decoding is what we want (a manifest with malformed UTF-8 falls
-    // through to the default media type rather than throwing).
-    const text = new TextDecoder().decode(bytes);
-    const obj  = JSON.parse(text) as { mediaType?: unknown };
-    if (typeof obj.mediaType === "string" && obj.mediaType.length > 0) {
-      return obj.mediaType;
-    }
-  } catch {
-    // lint-allow-silent: a manifest that is not a JSON object has no mediaType to read, and the default below is its type.
-    // Non-JSON manifest bytes are not spec-compliant, but we still want to
-    // serve them with a reasonable type rather than fail the pull.
-  }
-  return DEFAULT_MANIFEST_MEDIA_TYPE;
 }
 
 /**

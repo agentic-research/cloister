@@ -306,6 +306,7 @@ export const LAYERS = Object.freeze({
   "src/routes/bead-create-orchestrator.ts": "feature/beads",
   "src/storage/bead-canonical.ts": "feature/beads",
   "src/routes/oci-registry.ts": "feature/registries",
+  "src/routes/oci-manifest-type.ts": "feature/registries",
   "src/routes/well-known-mcp-registry.ts": "feature/registries",
   "src/storage/registry-membership.ts": "feature/registries",
   "src/storage/registry-tags.ts": "feature/registries",

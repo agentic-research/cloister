@@ -21,6 +21,7 @@ import {
 import { INTERLACE_RECEIPT_HEADER, sha256 } from "../../src/wire/receipts.ts";
 import { base64UrlEncode } from "../../src/wire/base64.ts";
 import { receiptKey, servedReceiptKey, verifiedReceipt, type ReceiptKey } from "../helpers/receipt-key.ts";
+import { watchedStores } from "../helpers/watched-stores.ts";
 
 // ── Helpers ──────────────────────────────────────────────────────────────
 
@@ -38,6 +39,10 @@ function mkReq(
 ): Request {
   return new Request(`http://x${path}`, { method, ...init });
 }
+
+/** The headers a client pushes an image manifest with, and an image index. */
+const AS_IMAGE = { "content-type": "application/vnd.oci.image.manifest.v1+json" };
+const AS_INDEX = { "content-type": "application/vnd.oci.image.index.v1+json" };
 
 // Each test resets the registry table so case ordering doesn't matter.
 beforeEach(async () => {
@@ -282,7 +287,7 @@ describe("OciRegistryRoute — manifest PUT", () => {
     const digest = await sha256Hex(bytes);
 
     const put = await route.handle(
-      mkReq("/v2/notme/manifests/0.1.0", "PUT", { body: bytes }),
+      mkReq("/v2/notme/manifests/0.1.0", "PUT", { headers: AS_IMAGE, body: bytes }),
       env,
     );
     expect(put.status).toBe(201);
@@ -305,7 +310,7 @@ describe("OciRegistryRoute — manifest PUT", () => {
     const digest = await sha256Hex(bytes);
 
     const put = await route.handle(
-      mkReq(`/v2/notme/manifests/sha256:${digest}`, "PUT", { body: bytes }),
+      mkReq(`/v2/notme/manifests/sha256:${digest}`, "PUT", { headers: AS_IMAGE, body: bytes }),
       env,
     );
     expect(put.status).toBe(201);
@@ -324,7 +329,7 @@ describe("OciRegistryRoute — manifest PUT", () => {
     const wrong = "sha256:" + "0".repeat(64);
 
     const put = await route.handle(
-      mkReq(`/v2/notme/manifests/${wrong}`, "PUT", { body: bytes }),
+      mkReq(`/v2/notme/manifests/${wrong}`, "PUT", { headers: AS_IMAGE, body: bytes }),
       env,
     );
     expect(put.status).toBe(400);
@@ -339,7 +344,7 @@ describe("OciRegistryRoute — manifest PUT", () => {
     const put = await route.handle(
       new Request("http://x/v2/notme/manifests/0.1.0", {
         method: "PUT",
-        headers: { "docker-content-digest": wrong },
+        headers: { ...AS_IMAGE, "docker-content-digest": wrong },
         body: bytes,
       }),
       env,
@@ -351,7 +356,7 @@ describe("OciRegistryRoute — manifest PUT", () => {
 
   it("empty manifest body -> 400 MANIFEST_INVALID", async () => {
     const put = await route.handle(
-      mkReq("/v2/notme/manifests/latest", "PUT", { body: new Uint8Array(0) }),
+      mkReq("/v2/notme/manifests/latest", "PUT", { headers: AS_IMAGE, body: new Uint8Array(0) }),
       env,
     );
     expect(put.status).toBe(400);
@@ -360,13 +365,13 @@ describe("OciRegistryRoute — manifest PUT", () => {
   });
 
   it("re-tagging an existing manifest overwrites in place", async () => {
-    const bytesA = new TextEncoder().encode("{\"schemaVersion\":2,\"mediaType\":\"a\"}");
-    const bytesB = new TextEncoder().encode("{\"schemaVersion\":2,\"mediaType\":\"b\"}");
+    const bytesA = new TextEncoder().encode("{\"schemaVersion\":2,\"annotations\":{\"build\":\"a\"}}");
+    const bytesB = new TextEncoder().encode("{\"schemaVersion\":2,\"annotations\":{\"build\":\"b\"}}");
     const digA = await sha256Hex(bytesA);
     const digB = await sha256Hex(bytesB);
 
-    await route.handle(mkReq("/v2/notme/manifests/latest", "PUT", { body: bytesA }), env);
-    await route.handle(mkReq("/v2/notme/manifests/latest", "PUT", { body: bytesB }), env);
+    await route.handle(mkReq("/v2/notme/manifests/latest", "PUT", { headers: AS_IMAGE, body: bytesA }), env);
+    await route.handle(mkReq("/v2/notme/manifests/latest", "PUT", { headers: AS_IMAGE, body: bytesB }), env);
 
     const cur = await trustStoreStub(env).getRegistryManifestDigestForTag("notme", "latest");
     expect(cur).toBe(`sha256:${digB}`);
@@ -379,6 +384,60 @@ describe("OciRegistryRoute — manifest PUT", () => {
     expect(pullA.status).toBe(200);
     const pullB = await route.handle(mkReq(`/v2/notme/manifests/sha256:${digB}`, "GET"), env);
     expect(pullB.status).toBe(200);
+  });
+
+  // An image index that names no type itself, as the OCI image spec allows:
+  // only the push says what it is (ADR-0029, amended 2026-12-24).
+  const UNNAMED = new TextEncoder().encode("{\"schemaVersion\":2,\"manifests\":[]}");
+
+  /** Pushes `body` to `repo` under the tag `v1`, and the digest the answer names it by. */
+  async function push(repo: string, body: Uint8Array, headers: Record<string, string>): Promise<string> {
+    const put = await route.handle(mkReq(`/v2/${repo}/manifests/v1`, "PUT", { headers, body }), env);
+    expect(put.status).toBe(201);
+    return put.headers.get("docker-content-digest")!;
+  }
+  /** What a read of `repo`'s manifest says it is, by each name it has: to a GET, to a HEAD, and to a client that holds its bytes. */
+  async function servedAs(repo: string, digest: string): Promise<[number, string | null][]> {
+    const asked = [["GET", {}], ["HEAD", {}], ["GET", { "if-none-match": `"${digest}"` }]] as const;
+    const reads = ["v1", digest].flatMap((name) => asked.map(([method, headers]) => [name, method, headers] as const));
+    return Promise.all(reads.map(async ([name, method, headers]): Promise<[number, string | null]> => {
+      const answer = await route.handle(mkReq(`/v2/${repo}/manifests/${name}`, method, { headers }), env);
+      return [answer.status, answer.headers.get("content-type")];
+    }));
+  }
+  const everyRead = (type: string): [number, string][] => [200, 200, 304, 200, 200, 304].map((status) => [status, type]);
+
+  it("serves a manifest as the type it was pushed as, when its bytes name none", async () => {
+    const digest = await push("typed/app", UNNAMED, { "content-type": `${AS_INDEX["content-type"]}; charset=utf-8` });
+    expect(await servedAs("typed/app", digest)).toEqual(everyRead(AS_INDEX["content-type"]));
+  });
+
+  it("keeps each repository's type of the same bytes, and the last push's in one", async () => {
+    const digest = await push("typed/one", UNNAMED, AS_INDEX);
+    expect(await push("typed/two", UNNAMED, AS_IMAGE)).toBe(digest);
+    expect(await servedAs("typed/one", digest)).toEqual(everyRead(AS_INDEX["content-type"]));
+    expect(await servedAs("typed/two", digest)).toEqual(everyRead(AS_IMAGE["content-type"]));
+
+    await push("typed/one", UNNAMED, AS_IMAGE);
+    expect(await servedAs("typed/one", digest)).toEqual(everyRead(AS_IMAGE["content-type"]));
+  });
+
+  it("refuses a manifest the push names no JSON media type for, by why, and reaches no store", async () => {
+    const named = new TextEncoder().encode(`{"mediaType":"${AS_INDEX["content-type"]}"}`);
+    const refused: readonly (readonly [Record<string, string>, Uint8Array, string])[] = [
+      [AS_IMAGE, new TextEncoder().encode("not-json-bytes"), "a manifest is a JSON object"],
+      [{}, UNNAMED, "neither a Content-Type nor the manifest's mediaType says what the manifest is"],
+      [AS_IMAGE, named, "the manifest's mediaType is not the Content-Type it is pushed as"],
+      [{ "content-type": "text/html" }, UNNAMED, "a manifest is JSON, and its media type is not a JSON one"],
+    ];
+    for (const [headers, body, message] of refused) {
+      for (const reference of ["v1", `sha256:${await sha256Hex(body)}`]) {
+        const { callEnv, calls } = watchedStores(env);
+        const put = await route.handle(mkReq(`/v2/typed/refused/manifests/${reference}`, "PUT", { headers, body }), callEnv);
+        expect([put.status, await put.json()]).toEqual([400, { errors: [{ code: "MANIFEST_INVALID", message }] }]);
+        expect(calls).toEqual([]);
+      }
+    }
   });
 });
 
@@ -434,7 +493,7 @@ describe("OciRegistryRoute — push-then-pull round-trip", () => {
 
     // 4. PUT the manifest under tag "0.1.0".
     const putM = await route.handle(
-      mkReq("/v2/cloister/manifests/0.1.0", "PUT", { body: manifestBytes }),
+      mkReq("/v2/cloister/manifests/0.1.0", "PUT", { headers: AS_IMAGE, body: manifestBytes }),
       env,
     );
     expect(putM.status).toBe(201);
@@ -1045,7 +1104,8 @@ describe("OciRegistryRoute — a lease-gated write's answer carries its receipt"
   });
 
   it("a manifest: the 201 carries its receipt", async () => {
-    const manifest = new TextEncoder().encode(JSON.stringify({ schemaVersion: 2, layers: [] }));
+    const mediaType = AS_IMAGE["content-type"];
+    const manifest = new TextEncoder().encode(JSON.stringify({ schemaVersion: 2, mediaType, layers: [] }));
     const sent = await signedWrite("PUT", "/v2/notme/manifests/0.1.0", manifest);
 
     const res = await new OciRegistryRoute({ gateway: GOLDEN_GATEWAY }).handle(sent.request, receiptEnv(key));

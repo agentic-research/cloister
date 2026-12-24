@@ -80,9 +80,11 @@ import {
 } from "./storage/registry-tags.ts";
 import {
   SCHEMA_REGISTRY_BLOB_MEMBERSHIP,
-  hasMembership as hasMembershipHelper,
+  getMembership as getMembershipHelper,
   recordMembership as recordMembershipHelper,
   listReposWithMembership as listReposWithMembershipHelper,
+  type HeldAs,
+  type Membership,
   type MembershipKind,
 } from "./storage/registry-membership.ts";
 import {
@@ -315,10 +317,13 @@ export class TrustStore extends DurableObject<Env> {
     //   - request_hash (ADR-0007, amended 2026-12-24), on both tables: a
     //     row written before kept no request, and the disclosure page says
     //     so of it.
+    //   - media_type (ADR-0029, amended 2026-12-24): what a repository's
+    //     manifest was pushed as, which the registry did not keep.
     addColumnWhereMissing(this.db, "peer_attestations", "bead_id");
     addColumnWhereMissing(this.db, "peer_attestations", "origins");
     addColumnWhereMissing(this.db, "peer_attestations", "request_hash");
     addColumnWhereMissing(this.db, "pending_attestations", "request_hash");
+    addColumnWhereMissing(this.db, "registry_blob_membership", "media_type");
     // A pending row holds the rest of its write (ADR-0012, amended
     // 2026-12-24). A row in a table made before was bead_create's, the
     // queue's one writer, whose content type this is: SQLite adds a column
@@ -645,16 +650,16 @@ export class TrustStore extends DurableObject<Env> {
   // ── Registry blob membership (ADR-0029, cloister-7c0a0b) ────────────────
   //
   // Per-repo membership index over the cluster-singleton BlobStore. The
-  // OCI pull surface consults `hasRegistryMembership` BEFORE serving
+  // OCI pull surface consults `getRegistryMembership` BEFORE serving
   // bytes from BlobStore; the push surface writes via
   // `recordRegistryMembership` as a side effect of every successful
   // blob/manifest persist. See docs/adr/0029-oci-per-repo-membership-
   // boundary.md for the design rationale.
 
   /**
-   * Record that `repo` has access to `digest` (under `kind`). Idempotent
-   * on the primary key (repo, digest, kind) — re-pushes refresh the
-   * recorded_at + recorded_by columns in place.
+   * Record that `repo` has access to `digest`, and what it holds it as.
+   * Idempotent on the primary key (repo, digest, kind) — re-pushes write
+   * the other columns again in place.
    *
    * `digest` MUST be the bare hex (caller strips the "sha256:" prefix).
    * `peerFp` is the verified Interlace lease subject when available; null
@@ -664,27 +669,28 @@ export class TrustStore extends DurableObject<Env> {
   recordRegistryMembership(
     repo:    string,
     digest:  string,
-    kind:    MembershipKind,
+    held:    HeldAs,
     nowMs:   number,
     peerFp?: string | null,
   ): void {
-    recordMembershipHelper(this.db, repo, digest, kind, nowMs, peerFp);
+    recordMembershipHelper(this.db, repo, digest, held, nowMs, peerFp);
   }
 
   /**
-   * Pull-side gate: does `repo` have access to `digest` (under `kind`)?
+   * Pull-side gate: what `repo` records of `digest` (under `kind`), or
+   * null when it has no access to it.
    *
-   * A `false` return MUST translate to a constant-shape 404 at the OCI
+   * A null return MUST translate to a constant-shape 404 at the OCI
    * route (matching the §9.4 "exists but not yours" precedent — the
    * response is indistinguishable from "digest doesn't exist anywhere"
    * so that the index can't be used as a cross-tenant existence oracle).
    */
-  hasRegistryMembership(
+  getRegistryMembership(
     repo:   string,
     digest: string,
     kind:   MembershipKind,
-  ): boolean {
-    return hasMembershipHelper(this.db, repo, digest, kind);
+  ): Membership | null {
+    return getMembershipHelper(this.db, repo, digest, kind);
   }
 
   /** Diagnostic: list repos with membership of a digest. NOT on pull path. */

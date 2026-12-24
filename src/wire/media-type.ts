@@ -14,9 +14,9 @@
 
 import { MIMEType } from "node:util";
 
-/** What a message's Content-Type header says it holds. */
+/** What a message's Content-Type, or a document's own field in its place, says it holds. */
 export type ContentType =
-  /** The message has no Content-Type. */
+  /** It says nothing: the message has no Content-Type. */
   | { readonly kind: "absent" }
   /**
    * Its Content-Type is no MIME type, as the parser reads one: a value that
@@ -31,7 +31,11 @@ export type ContentType =
 /** What `headers`' Content-Type says the message holds. */
 export function contentType(headers: Headers): ContentType {
   const value = headers.get("content-type");
-  if (value === null) return { kind: "absent" };
+  return value === null ? { kind: "absent" } : mediaType(value);
+}
+
+/** What `value` names as a media type. */
+export function mediaType(value: string): ContentType {
   try {
     return { kind: "media", essence: new MIMEType(value).essence };
   } catch {

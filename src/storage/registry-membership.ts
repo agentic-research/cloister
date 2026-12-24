@@ -22,9 +22,11 @@
 //     gain at the size we ship today.
 //
 // Schema (repo, digest, kind) PK prevents duplicates; an UPSERT
-// on-conflict refreshes recorded_at + recorded_by so re-pushes stay
+// on-conflict writes the other columns again so re-pushes stay
 // current. The digest column holds bare hex (caller strips the
 // "sha256:" prefix to match BlobStore's internal addressing).
+// media_type holds what a manifest was pushed as, which its bytes
+// need not say (ADR-0029, amended 2026-12-24).
 //
 // Mirrors src/storage/registry-tags.ts: pure-function helpers over
 // an injected SQL executor; DO surface in src/trust-store.ts.
@@ -37,14 +39,29 @@ CREATE TABLE IF NOT EXISTS registry_blob_membership (
   kind        TEXT NOT NULL,
   recorded_at INTEGER NOT NULL,
   recorded_by TEXT,
+  media_type  TEXT,
   PRIMARY KEY (repo, digest, kind)
 );
 CREATE INDEX IF NOT EXISTS idx_membership_digest
   ON registry_blob_membership(digest);
 `;
 
+/** What a repository holds a content as: a blob, or a manifest of the media type it was pushed as. */
+export type HeldAs =
+  | { readonly kind: "blob" }
+  | { readonly kind: "manifest"; readonly mediaType: string };
+
 /** Two membership kinds, matching the two OCI GET shapes. */
-export type MembershipKind = "blob" | "manifest";
+export type MembershipKind = HeldAs["kind"];
+
+/** What a repository records of a content it holds. */
+export interface Membership {
+  /**
+   * What a manifest was pushed as. Null on a blob, which has no type of
+   * its own, and on a manifest recorded before the table had the column.
+   */
+  readonly mediaType: string | null;
+}
 
 /**
  * SQL executor shape — matches workerd's `SqlStorage` API. Same shape
@@ -58,7 +75,7 @@ export interface SqlExecutor {
 
 /**
  * UPSERT a membership row. Idempotent on (repo, digest, kind); a
- * re-push refreshes recorded_at + recorded_by in place. `digest` MUST
+ * re-push writes the other columns again in place. `digest` MUST
  * be the bare hex (no "sha256:" prefix). `peerFp` is the verified
  * Interlace lease subject when available, null otherwise (dev mode
  * or pre-lease-wiring callers).
@@ -67,24 +84,26 @@ export function recordMembership(
   sql:     SqlExecutor,
   repo:    string,
   digest:  string,
-  kind:    MembershipKind,
+  held:    HeldAs,
   nowMs:   number,
   peerFp?: string | null,
 ): void {
   sql.exec(
-    `INSERT INTO registry_blob_membership (repo, digest, kind, recorded_at, recorded_by)
-     VALUES (?, ?, ?, ?, ?)
+    `INSERT INTO registry_blob_membership (repo, digest, kind, recorded_at, recorded_by, media_type)
+     VALUES (?, ?, ?, ?, ?, ?)
      ON CONFLICT(repo, digest, kind) DO UPDATE SET
        recorded_at = excluded.recorded_at,
-       recorded_by = excluded.recorded_by`,
-    repo, digest, kind, nowMs, peerFp ?? null,
+       recorded_by = excluded.recorded_by,
+       media_type  = excluded.media_type`,
+    repo, digest, held.kind, nowMs, peerFp ?? null, held.kind === "manifest" ? held.mediaType : null,
   );
 }
 
 /**
- * Membership probe: does `repo` have access to `digest` (under `kind`)?
+ * Membership probe: what `repo` records of `digest` (under `kind`), or null
+ * when it has no access to it.
  *
- * The OCI pull surface calls this BEFORE BlobStore.get/size — a `false`
+ * The OCI pull surface calls this BEFORE BlobStore.get/size — a null
  * return means the route MUST return constant-shape 404 (matching the
  * §9.4 "exists but not yours" precedent from threat-model.md / ADR-0024).
  * The response is indistinguishable from "digest doesn't exist anywhere"
@@ -92,18 +111,18 @@ export function recordMembership(
  * differentiate "blob exists in some other tenant" from "blob doesn't
  * exist" on a 404.
  */
-export function hasMembership(
+export function getMembership(
   sql:    SqlExecutor,
   repo:   string,
   digest: string,
   kind:   MembershipKind,
-): boolean {
+): Membership | null {
   const rows = sql.exec(
-    `SELECT 1 AS one FROM registry_blob_membership
+    `SELECT media_type FROM registry_blob_membership
      WHERE repo = ? AND digest = ? AND kind = ? LIMIT 1`,
     repo, digest, kind,
-  ).toArray();
-  return rows.length > 0;
+  ).toArray() as { media_type: string | null }[];
+  return rows.length === 0 ? null : { mediaType: rows[0].media_type };
 }
 
 /**
