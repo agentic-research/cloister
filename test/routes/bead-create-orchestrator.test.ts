@@ -14,7 +14,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { INTERNAL_ERROR, INVALID_PARAMS, JsonRpcInvocationError } from "../../src/backends.ts";
 import { beadStoreStub } from "../../src/beads.ts";
-import { BLOB_PUT_FAULT_DIGEST, blobStoreStub } from "../../src/blob-store.ts";
+import { blobStoreStub } from "../../src/blob-store.ts";
 import { runBeadCreateOrchestrator } from "../../src/routes/bead-create-orchestrator.ts";
 import { beadCanonicalBytesV1, beadCanonicalDigestV1 } from "../../src/storage/bead-canonical.ts";
 import { digestBytes } from "../../src/storage/canonical.ts";
@@ -37,22 +37,42 @@ let counter = 0;
 const repo = () => `/repos/bead-create-${counter++}-${crypto.randomUUID()}`;
 const peer = () => `sha256:bead-create-${counter++}-${crypto.randomUUID()}`;
 
-// The blob store and the bead store each consume their test fault when they
-// are reached (src/blob-store.ts, src/beads.ts), so a fault still installed
-// after a call is a store the call never reached. The trust store writes a
-// row for any call that reaches it, in the peer's chain or its pending rows.
-type FaultKey = "blobStorePut" | "beadStoreWrite";
-const FAULT_KEYS: readonly FaultKey[] = ["beadStoreWrite", "blobStorePut"];
-function faults(): Map<FaultKey, { failOnce: boolean }> {
-  const g = globalThis as { __cloisterTestFaults?: Map<FaultKey, { failOnce: boolean }> };
-  g.__cloisterTestFaults ??= new Map();
-  return g.__cloisterTestFaults;
-}
+// The blob store and the trust store are every test's, so what a test has one
+// refuse is undone after it. A bead store is a repository's, and each test
+// names a repository of its own.
 afterEach(async () => {
-  faults().clear();
   vi.restoreAllMocks();
+  await takeRows(blobStoreStub(gatewayEnv), "store_blobs");
   await takeRows(trustStoreStub(gatewayEnv), "peer_attestations");
 });
+
+/**
+ * The gateway's env, and each call a store got through it, by the store's
+ * binding and the method, in order. A store that is not among them is one the
+ * call never reached.
+ */
+function watched(): { callEnv: Env; calls: string[] } {
+  const calls: string[] = [];
+  const watch = (binding: "BLOB_STORE" | "BEAD_STORE" | "TRUST_STORE") => {
+    const real = gatewayEnv[binding] as DurableObjectNamespace;
+    return {
+      idFromName: (name: string) => real.idFromName(name),
+      get: (id: DurableObjectId) => {
+        const stub = real.get(id) as unknown as Record<string, (...args: unknown[]) => unknown>;
+        return new Proxy({}, {
+          get: (_, method) => (...args: unknown[]) => {
+            calls.push(`${binding}.${String(method)}`);
+            return stub[String(method)]!(...args);
+          },
+        });
+      },
+    };
+  };
+  const callEnv = Object.assign({}, gatewayEnv, {
+    BLOB_STORE: watch("BLOB_STORE"), BEAD_STORE: watch("BEAD_STORE"), TRUST_STORE: watch("TRUST_STORE"),
+  }) as unknown as Env;
+  return { callEnv, calls };
+}
 
 /**
  * The canonical request a lease signs for one call (interlace-spec 0.1.0
@@ -129,14 +149,13 @@ describe("bead_create's arguments are its schema's", () => {
       ["an origin that is empty", { repo: repoPath, title: "t", origins: [""] }],
       ["arguments that are not an object", "bead"],
     ];
+    const { callEnv, calls } = watched();
     for (const [label, args] of cases) {
-      for (const key of FAULT_KEYS) faults().set(key, { failOnce: true });
-      const refused = await refusal(args, peerFp);
+      const refused = await refusal(args, peerFp, undefined, callEnv);
       expect(refused.code, label).toBe(INVALID_PARAMS);
       expect(refused.message.startsWith("bead_create: invalid arguments: "), label).toBe(true);
-      expect([...faults().keys()].sort(), label).toEqual([...FAULT_KEYS].sort());
     }
-    faults().clear();
+    expect(calls).toEqual([]);
     expect(await attested(peerFp)).toEqual({ chain: [], pending: [] });
     expect(await storedBeads(gatewayEnv, repoPath)).toEqual([]);
   });
@@ -182,11 +201,10 @@ describe("bead_create's row is the bead it hashed", () => {
     const repoPath = repo();
     const result = await create({ repo: repoPath, title: "first" }, peer(), 1_600_000_000_000);
     const first = await storedBead(repoPath, result.id);
-    const again = await beadStoreStub(gatewayEnv, repoPath).writeBead(
+    await expect(() => beadStoreStub(gatewayEnv, repoPath).writeBead(
       { ...first, title: "second" },
       asDigest(result.content_hash),
-    );
-    expect(again.ok).toBe(false);
+    )).rejects.toThrow("UNIQUE constraint failed: beads.id: SQLITE_CONSTRAINT (extended: SQLITE_CONSTRAINT_PRIMARYKEY)");
     expect(await storedBead(repoPath, result.id)).toEqual(first);
   });
 
@@ -212,6 +230,33 @@ describe("bead_create's row is the bead it hashed", () => {
   });
 });
 
+describe("bead_create's handoff, a store at a time", () => {
+  it("puts the request and the bead, then writes the bead's row, then its attestation", async () => {
+    const { callEnv, calls } = watched();
+    await create({ repo: repo(), title: "in order" }, peer(), undefined, undefined, callEnv);
+    expect(calls).toEqual([
+      "BLOB_STORE.put", "BLOB_STORE.put", "BEAD_STORE.writeBead", "TRUST_STORE.applyAttestation",
+    ]);
+  });
+
+  it("refuses the call, -32603, when the bead's store does not take the row: the store after it is not reached, and no row is written", async () => {
+    const repoPath = repo();
+    const peerFp = peer();
+    const request = requestBytes();
+    const { callEnv, calls } = watched();
+    await refuseRows(beadStoreStub(gatewayEnv, repoPath), "beads");
+
+    const refused = await refusal({ repo: repoPath, title: "unwritten" }, peerFp, request, callEnv);
+
+    expect(refused.code).toBe(INTERNAL_ERROR);
+    expect(refused.message).toBe(`bead_create: BeadStore.writeBead failed: ${REFUSED}`);
+    expect(calls).toEqual(["BLOB_STORE.put", "BLOB_STORE.put", "BEAD_STORE.writeBead"]);
+    expect(await blobStoreStub(gatewayEnv).get(await digestBytes(request))).toEqual(request);
+    expect(await attested(peerFp)).toEqual({ chain: [], pending: [] });
+    expect(await storedBeads(gatewayEnv, repoPath)).toEqual([]);
+  });
+});
+
 describe("bead_create's attestation names the request the lease signed", () => {
   it("the row names the request by its SHA-256, the store holds its bytes, and the two rows of two calls name two requests", async () => {
     const repoPath = repo();
@@ -234,16 +279,14 @@ describe("bead_create's attestation names the request the lease signed", () => {
     const repoPath = repo();
     const peerFp = peer();
     const request = requestBytes();
-    // The request is the first put, so it takes the store's one fault. The
-    // bead store's is still installed afterwards: a store consumes its fault
-    // when it is reached.
-    for (const key of FAULT_KEYS) faults().set(key, { failOnce: true });
-    const refused = await refusal({ repo: repoPath, title: "unheld" }, peerFp, request);
-    expect(refused.code).toBe(INTERNAL_ERROR);
-    expect(refused.message).toBe("bead_create: BlobStore.put faulted (test-only sentinel)");
-    expect([...faults().keys()]).toEqual(["beadStoreWrite"]);
-    faults().clear();
+    const { callEnv, calls } = watched();
+    await refuseRows(blobStoreStub(gatewayEnv), "store_blobs");
 
+    const refused = await refusal({ repo: repoPath, title: "unheld" }, peerFp, request, callEnv);
+
+    expect(refused.code).toBe(INTERNAL_ERROR);
+    expect(refused.message).toBe(`bead_create: BlobStore.put failed: ${REFUSED}`);
+    expect(calls).toEqual(["BLOB_STORE.put"]);
     expect(await blobStoreStub(gatewayEnv).has(await digestBytes(request))).toBe(false);
     expect(await attested(peerFp)).toEqual({ chain: [], pending: [] });
     expect(await storedBeads(gatewayEnv, repoPath)).toEqual([]);
@@ -253,48 +296,16 @@ describe("bead_create's attestation names the request the lease signed", () => {
     const repoPath = repo();
     const peerFp = peer();
     const request = requestBytes();
-    // A store that takes its first put and answers the second as the fault
-    // seam does. The first put is the request's, the second the bead's.
-    const real = blobStoreStub(gatewayEnv);
-    const puts: Uint8Array[] = [];
-    const secondPutFails = {
-      idFromName: (name: string) => gatewayEnv.BLOB_STORE.idFromName(name),
-      get: () => ({
-        put: async (bytes: Uint8Array) => {
-          puts.push(bytes);
-          return puts.length === 2 ? BLOB_PUT_FAULT_DIGEST : real.put(bytes);
-        },
-      }),
-    };
-    const callEnv = Object.assign({}, gatewayEnv, { BLOB_STORE: secondPutFails }) as unknown as Env;
-    faults().set("beadStoreWrite", { failOnce: true });
+    const { callEnv, calls } = watched();
+    // The store takes the request, the first put, and nothing else.
+    await refuseRows(blobStoreStub(gatewayEnv), "store_blobs", `NEW.digest IS NOT '${await digestBytes(request)}'`);
 
     const refused = await refusal({ repo: repoPath, title: "half" }, peerFp, request, callEnv);
 
     expect(refused.code).toBe(INTERNAL_ERROR);
-    expect(refused.message).toBe("bead_create: BlobStore.put faulted (test-only sentinel)");
-    expect(puts.length).toBe(2);
-    expect(puts[0]).toEqual(request);
-    expect([...faults().keys()]).toEqual(["beadStoreWrite"]);
-    faults().clear();
-    expect(await real.get(await digestBytes(request))).toEqual(request);
-    expect(await attested(peerFp)).toEqual({ chain: [], pending: [] });
-    expect(await storedBeads(gatewayEnv, repoPath)).toEqual([]);
-  });
-
-  it("a put that throws refuses the call with the store's reason", async () => {
-    const repoPath = repo();
-    const peerFp = peer();
-    const throwing = {
-      idFromName: (name: string) => gatewayEnv.BLOB_STORE.idFromName(name),
-      get: () => ({ put: (): never => { throw new Error("the store is full"); } }),
-    };
-    const callEnv = Object.assign({}, gatewayEnv, { BLOB_STORE: throwing }) as unknown as Env;
-
-    const refused = await refusal({ repo: repoPath, title: "thrown" }, peerFp, requestBytes(), callEnv);
-
-    expect(refused.code).toBe(INTERNAL_ERROR);
-    expect(refused.message).toBe("bead_create: BlobStore.put failed: the store is full");
+    expect(refused.message).toBe(`bead_create: BlobStore.put failed: ${REFUSED}`);
+    expect(calls).toEqual(["BLOB_STORE.put", "BLOB_STORE.put"]);
+    expect(await blobStoreStub(gatewayEnv).get(await digestBytes(request))).toEqual(request);
     expect(await attested(peerFp)).toEqual({ chain: [], pending: [] });
     expect(await storedBeads(gatewayEnv, repoPath)).toEqual([]);
   });

@@ -14,13 +14,9 @@
 //   4. Caller enqueues pending_attestations after step 3      — retry queue
 //   5. TrustStore's alarm runs at the retry; attestation lands — recovery
 //
-// Step 3 fails at the table it writes to, which refuses the row
-// (`test/helpers/refuse-rows.ts`): the store and the orchestrator run the
-// code they run anywhere. Steps 1 and 2 fail through a fault-injection
-// seam (`globalThis.__cloisterTestFaults`), described in
-// `src/blob-store.ts` and `src/beads.ts` under the TEST-ONLY header. The
-// seam is inert in production: the production path reads `undefined` and
-// goes on to the write.
+// Each step fails at the table it writes to, which refuses the row
+// (`test/helpers/refuse-rows.ts`): the stores and the orchestrator run the
+// code they run anywhere.
 //
 // Threat-model assertions checked here:
 //
@@ -49,12 +45,13 @@
 // is achieved by giving each test a unique peer fingerprint (peer_attestations
 // is keyed by peer_fingerprint, so different peer ⇒ different chain).
 
-import { SELF, env } from "cloudflare:test";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { env } from "cloudflare:test";
+import { afterEach, describe, expect, it } from "vitest";
 import type { PeerAttestation } from "../../src/storage/peer-attestations.ts";
 import { RETRY_BACKOFF_MS, type PendingAttestation } from "../../src/storage/pending-attestations.ts";
 import { runBeadCreateOrchestrator } from "../../src/routes/bead-create-orchestrator.ts";
 import { JsonRpcInvocationError } from "../../src/backends.ts";
+import { beadStoreStub } from "../../src/beads.ts";
 import { blobStoreStub } from "../../src/blob-store.ts";
 import { storedBead, storedBeads } from "../helpers/bead-store.ts";
 import { asDigest, type Digest } from "../../src/storage/types.ts";
@@ -63,36 +60,12 @@ import { declaredOrigin, serializeOrigins } from "../../src/wire/origin.ts";
 import { refuseRows, takeRows } from "../helpers/refuse-rows.ts";
 import { runAlarmAfter } from "../helpers/trust-store.ts";
 
-// ── Fault-injection seam (test-only — see src/blob-store.ts header) ─────
-//
-// The EARLIER hops of the BlobStore → BeadStore → TrustStore pipeline
-// (cloister-3dd355). Each DO's seam check reads the same
-// `globalThis.__cloisterTestFaults` Map and filters by key; tests below
-// install one key per case + assert recovery semantics specific to that
-// hop.
-
-type FaultKey = "blobStorePut" | "beadStoreWrite";
-type FaultInjectionMap = Map<FaultKey, { failOnce: boolean }>;
-
-function installFault(key: FaultKey): void {
-  const g = globalThis as { __cloisterTestFaults?: FaultInjectionMap };
-  if (g.__cloisterTestFaults === undefined) g.__cloisterTestFaults = new Map();
-  g.__cloisterTestFaults.set(key, { failOnce: true });
-}
-
-function clearFaults(): void {
-  const g = globalThis as { __cloisterTestFaults?: FaultInjectionMap };
-  g.__cloisterTestFaults?.clear();
-}
-
 // ── The cluster TrustStore ──────────────────────────────────────────────
 
 // All tests use the CLUSTER-singleton TrustStore (per the production
 // orchestrator). Per-test isolation is via unique peer fingerprints +
 // unique repo paths; both attestation chains and bead rows are keyed by
-// those values. The shared cluster TrustStore still needs its replay-
-// defense table cleared between tests (verifyLeaseAndAdvanceChain isn't
-// exercised here but the table is shared); that's done in `beforeEach`.
+// those values.
 const clusterTrustStore = () =>
   env.TRUST_STORE.get(env.TRUST_STORE.idFromName("cluster"));
 
@@ -102,8 +75,8 @@ const clusterTrustStore = () =>
 // the `PipelineResult.failedStep` shape the existing assertions use. The
 // `failedStep` is inferred from where in the pipeline the throw landed:
 //
-//   - BlobStore.put faulted → JsonRpcInvocationError with
-//     "BlobStore.put faulted (test-only sentinel)" / "BlobStore.put failed"
+//   - BlobStore.put threw → JsonRpcInvocationError with
+//     "BlobStore.put failed"
 //   - BeadStore.writeBead threw → JsonRpcInvocationError
 //     with "BeadStore.writeBead failed"
 //   - TrustStore.applyAttestation failed → orchestrator catches + enqueues;
@@ -254,17 +227,16 @@ function freshPeer(label: string): string {
 // ── Tests ───────────────────────────────────────────────────────────────
 
 describe("cross-DO recovery (cloister-fff647, wired to production orchestrator in cloister-492c08)", () => {
-  beforeEach(clearFaults);
+  // The blob store and the trust store are every test's, so what a test has
+  // one refuse is undone after it.
   afterEach(async () => {
-    clearFaults();
+    await takeRows(blobStoreStub(env), "store_blobs");
     await takeRows(clusterTrustStore(), "peer_attestations");
   });
 
-  it("fault-injection seam is inert in absence of installFault (baseline)", async () => {
-    // Sanity check: without installFault, the pipeline runs end-to-end
-    // clean. This proves the seam doesn't poison production-path execution
-    // — if the next test fails, it's the fault, not a regression in the
-    // seam check itself.
+  it("a call whose stores each take their row completes (baseline)", async () => {
+    // Sanity check: the pipeline runs end-to-end clean, so where the next
+    // test fails, the refused row is why.
     const peer = freshPeer("baseline");
     const r = await runBeadCreatePipeline({
       repo:            repo(),
@@ -433,12 +405,12 @@ describe("cross-DO recovery (cloister-fff647, wired to production orchestrator i
     const peer = freshPeer("blob-fault");
     const repoPath = repo();
 
-    // ── Step A: inject fault for the next BlobStore.put call.
-    installFault("blobStorePut");
+    // ── Step A: from here the blob store's table refuses every blob.
+    await refuseRows(blobStoreStub(env), "store_blobs");
 
-    // ── Step B: drive bead_create. The orchestrator catches the
-    //           BlobStore throw and short-circuits with failedStep =
-    //           "blobStorePut"; no BeadStore or TrustStore RPC issued.
+    // ── Step B: drive bead_create. Step 1 (BlobStore) throws the table's
+    //           refusal; the orchestrator refuses the call there, and
+    //           issues no BeadStore or TrustStore RPC.
     const faulted = await runBeadCreatePipeline({
       repo:            repoPath,
       title:           "blob-fault-case",
@@ -466,8 +438,8 @@ describe("cross-DO recovery (cloister-fff647, wired to production orchestrator i
     // ── Assertion: no pending row.
     expect(await listPendingForPeer(peer)).toEqual([]);
 
-    // ── Step C: clear faults (defense-in-depth — failOnce already consumed).
-    clearFaults();
+    // ── Step C: the table takes blobs again.
+    await takeRows(blobStoreStub(env), "store_blobs");
 
     // ── Step D: retry bead_create. Should run end-to-end clean.
     const recovered = await runBeadCreatePipeline({
@@ -518,13 +490,12 @@ describe("cross-DO recovery (cloister-fff647, wired to production orchestrator i
     const peer = freshPeer("bead-fault");
     const repoPath = repo();
 
-    // ── Step A: inject fault for the next BeadStore.writeBead call.
-    installFault("beadStoreWrite");
+    // ── Step A: from here the repository's store refuses every bead.
+    await refuseRows(beadStoreStub(env, repoPath), "beads");
 
     // ── Step B: drive bead_create. Step 1 (BlobStore) succeeds; step 2
-    //           (BeadStore) throws, dispatch() converts to a JSON-RPC
-    //           error response, orchestrator short-circuits with
-    //           failedStep = "beadStoreWrite".
+    //           (BeadStore) throws the table's refusal, and the
+    //           orchestrator refuses the call there.
     const faulted = await runBeadCreatePipeline({
       repo:            repoPath,
       title:           "bead-fault-case",
@@ -539,8 +510,8 @@ describe("cross-DO recovery (cloister-fff647, wired to production orchestrator i
     expect(faulted.attestationOk).toBe(false);
     expect(faulted.pendingEnqueued).toBe(false); // step 4 not reached — short-circuit invariant
 
-    // ── Assertion: no bead row in BeadStore (write was faulted before
-    //              the SQL INSERT ran).
+    // ── Assertion: no bead row in BeadStore: a statement its table
+    //              refuses writes nothing.
     expect((await storedBeads(env, repoPath)).filter(b => b.title === "bead-fault-case")).toEqual([]);
 
     // ── Assertion: NO attestation row in TrustStore — the orchestrator
@@ -555,8 +526,8 @@ describe("cross-DO recovery (cloister-fff647, wired to production orchestrator i
     //              actually attempted-and-failed).
     expect(await listPendingForPeer(peer)).toEqual([]);
 
-    // ── Step C: clear faults.
-    clearFaults();
+    // ── Step C: the table takes the repository's beads again.
+    await takeRows(beadStoreStub(env, repoPath), "beads");
 
     // ── Step D: retry bead_create. Fresh attempt → fresh id → fresh
     //           digest; BlobStore.put is idempotent on content, not on
@@ -606,8 +577,3 @@ describe("cross-DO recovery (cloister-fff647, wired to production orchestrator i
   });
 });
 
-// SELF is unused in this file (the pipeline is invoked DO-direct rather
-// than over the public HTTP face), but the import keeps the test
-// runner's expectation of a configured worker entrypoint satisfied for
-// some workerd configurations. Silence the lint complaint:
-void SELF;
