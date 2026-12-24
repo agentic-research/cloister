@@ -46,7 +46,7 @@ import { claimMatcher, type EdgeRoute } from "../router.ts";
 import { DISCLOSURE_PATH, FIXED_MOUNTS } from "../manifest/route-claims.ts";
 import type { Env } from "../types.ts";
 import { boundText } from "../core-env.ts";
-import { rootPublicKey } from "../storage/ca-bundle-source.ts";
+import { certificateAuthorityKey } from "../storage/ca-bundle-source.ts";
 import { receiptKeyLedger, trustStoreStub } from "../trust-store.ts";
 import {
   CONSTANT_TIME_ERROR_BODY_LEN,
@@ -120,12 +120,15 @@ export class DisclosureRoute implements EdgeRoute {
    * @param policy    what the gateway declares of the certificates its lease
    *                  check accepts.
    * @param masterKey where the header's master public key (b64-standard)
-   *                  comes from: the root the lease gate pins. A test passes
-   *                  its own, to read the header without turning the gate on.
+   *                  comes from: the key the lease gate verifies a
+   *                  certificate chain under (`certificateAuthorityKey`),
+   *                  the dev master in dev mode and the pinned root
+   *                  otherwise. A test passes its own, to read the header
+   *                  without turning the gate on.
    *                  The cursor key is `INTERLACE_DISCLOSURE_HMAC_KEY`
    *                  (b64-std/url, 32+ bytes), read by name.
    */
-  constructor(policy: LeasePolicy, masterKey: (env: Env) => string | undefined = rootPublicKey) {
+  constructor(policy: LeasePolicy, masterKey: (env: Env) => string | undefined = certificateAuthorityKey) {
     this.policy = policy;
     this.masterKey = masterKey;
   }

@@ -1,11 +1,13 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { env } from "cloudflare:test";
 import { WellKnownInterlaceRoute, synthesize } from "../../src/routes/well-known.ts";
+import { declaredActor } from "../../src/routes/published-actor.ts";
 import { trustStoreStub } from "../../src/trust-store.ts";
-import { base64UrlEncode } from "../../src/wire/base64.ts";
+import { base64Encode, base64UrlEncode } from "../../src/wire/base64.ts";
 import type { Env } from "../../src/types.ts";
 import { withTrustStoreOfItsOwn } from "../helpers/trust-store.ts";
+import { MISCONFIGURED_RUNS, RUN_EPOCH, RUN_ISSUED_AT_MS, RUN_MASTER, inRun, runFingerprint } from "../helpers/run-authority.ts";
 import type { Gateway } from "../../src/manifest/types.ts";
 
 // ── Fixtures ──────────────────────────────────────────────────────────────
@@ -70,11 +72,21 @@ function fakeEnv(extras: Record<string, string> = {}): Env {
   return { INTERLACE_MASTER_PUBKEY: TEST_PUBKEY_B64, ...extras } as unknown as Env;
 }
 
+/** The document for the actor `manifest` declares, as the route writes it outside a run (`declaredActor`). */
+function synthesizeDeclared(manifest: Gateway, at: Env, epochs: Parameters<typeof synthesize>[2] = []) {
+  const actor = declaredActor(manifest, at);
+  if (actor === null) throw new Error("the manifest and the environment give no fingerprint");
+  return synthesize(manifest, actor, epochs);
+}
+
+/** A fingerprint the environment gives, written as the resolver reads one. */
+const ENV_FINGERPRINT = `sha256:${"ab".repeat(32)}`;
+
 // ── Body synthesis ────────────────────────────────────────────────────────
 
 describe("WellKnownInterlaceRoute / synthesize", () => {
   it("emits Interlace §4.1 schema with version + actor + capabilities + policy", () => {
-    const body = synthesize(makeManifest(), fakeEnv());
+    const body = synthesizeDeclared(makeManifest(), fakeEnv());
 
     expect(body.version).toBe("0.2.0");
     expect(body.actor.fingerprint).toBe("sha256:abc123");
@@ -89,7 +101,7 @@ describe("WellKnownInterlaceRoute / synthesize", () => {
   });
 
   it("aggregates capabilities from every mcp backend's tools", () => {
-    const body = synthesize(makeManifest(), fakeEnv());
+    const body = synthesizeDeclared(makeManifest(), fakeEnv());
     const names = body.capabilities.map((c) => c.name);
     expect(names).toContain("bead_create");
     expect(names).toContain("bead_close");
@@ -97,13 +109,13 @@ describe("WellKnownInterlaceRoute / synthesize", () => {
   });
 
   it("each capability carries the scope that covers every call of its tool (SCOPES.md §4)", () => {
-    const body = synthesize(makeManifest(), fakeEnv());
+    const body = synthesizeDeclared(makeManifest(), fakeEnv());
     const create = body.capabilities.find((c) => c.name === "bead_create");
     expect(create?.scopes).toEqual(["tool:bead_create:*"]);
   });
 
   it("excludes non-mcp routes from capabilities", () => {
-    const body = synthesize(makeManifest(), fakeEnv());
+    const body = synthesizeDeclared(makeManifest(), fakeEnv());
     // /health and /.well-known/* are not mcp routes — must not produce capabilities.
     for (const cap of body.capabilities) {
       expect(cap.name.startsWith("bead_")).toBe(true);
@@ -111,13 +123,13 @@ describe("WellKnownInterlaceRoute / synthesize", () => {
   });
 
   it("omits attestation_repo when empty", () => {
-    const body = synthesize(makeManifest(), fakeEnv());
+    const body = synthesizeDeclared(makeManifest(), fakeEnv());
     expect(body.actor).not.toHaveProperty("attestation_repo");
   });
 
   it("includes attestation_repo when set", () => {
     const m = makeManifest();
-    const body = synthesize(
+    const body = synthesizeDeclared(
       { ...m, actor: { ...m.actor, attestationRepo: "https://example.com/attest.git" } },
       fakeEnv(),
     );
@@ -125,33 +137,41 @@ describe("WellKnownInterlaceRoute / synthesize", () => {
   });
 
   it("omits tunnel block when endpoint empty", () => {
-    const body = synthesize(makeManifest(), fakeEnv());
+    const body = synthesizeDeclared(makeManifest(), fakeEnv());
     expect(body.actor).not.toHaveProperty("tunnel");
   });
 
   it("includes tunnel block when endpoint set", () => {
     const m = makeManifest();
-    const body = synthesize(
+    const body = synthesizeDeclared(
       { ...m, actor: { ...m.actor, tunnelEndpoint: "tunnel.example.com" } },
       fakeEnv(),
     );
     expect(body.actor.tunnel).toEqual({ endpoint: "tunnel.example.com" });
   });
 
+  it("publishes the fingerprint INTERLACE_ACTOR_FP gives where the manifest declares none, and the declared one where it declares one", () => {
+    const m = makeManifest();
+    const undeclared: Gateway = { ...m, actor: { ...m.actor, fingerprint: "" } };
+    expect(synthesizeDeclared(undeclared, fakeEnv({ INTERLACE_ACTOR_FP: ENV_FINGERPRINT })).actor.fingerprint).toBe(ENV_FINGERPRINT);
+    expect(synthesizeDeclared(m, fakeEnv({ INTERLACE_ACTOR_FP: ENV_FINGERPRINT })).actor.fingerprint).toBe("sha256:abc123");
+    expect(declaredActor(undeclared, fakeEnv())).toBeNull();
+  });
+
   it("emits empty master_public_key when env binding is unset", () => {
-    const body = synthesize(makeManifest(), {} as Env);
+    const body = synthesizeDeclared(makeManifest(), {} as Env);
     expect(body.actor.master_public_key).toBe("");
   });
 
   // ── cloister-c13fa5: epoch index synthesis (RECEIPTS.md §2.3) ───────────
 
   it("bumps version to 0.2.0 (Interlace 0.2.0 receipts capability)", () => {
-    const body = synthesize(makeManifest(), fakeEnv());
+    const body = synthesizeDeclared(makeManifest(), fakeEnv());
     expect(body.version).toBe("0.2.0");
   });
 
   it("emits empty epochs[] + null current_epoch when TrustStore is empty", () => {
-    const body = synthesize(makeManifest(), fakeEnv(), []);
+    const body = synthesizeDeclared(makeManifest(), fakeEnv(), []);
     expect(body.epochs).toEqual([]);
     expect(body.current_epoch).toBeNull();
   });
@@ -167,7 +187,7 @@ describe("WellKnownInterlaceRoute / synthesize", () => {
       compromise_notice_b64u:  null,
       external_anchor_uri:     null,
     }];
-    const body = synthesize(makeManifest(), fakeEnv(), epochs);
+    const body = synthesizeDeclared(makeManifest(), fakeEnv(), epochs);
     expect(body.current_epoch).toBe(3);
     expect(body.epochs).toEqual([{
       epoch:               3,
@@ -197,7 +217,7 @@ describe("WellKnownInterlaceRoute / synthesize", () => {
         status: "retired" as const, compromise_notice_b64u: null, external_anchor_uri: null,
       },
     ];
-    const body = synthesize(makeManifest(), fakeEnv(), epochs);
+    const body = synthesizeDeclared(makeManifest(), fakeEnv(), epochs);
     expect(body.current_epoch).toBe(3);
     expect(body.epochs.length).toBe(3);
     expect(body.epochs.map((e) => e.epoch)).toEqual([3, 2, 1]); // most-recent first
@@ -213,7 +233,7 @@ describe("WellKnownInterlaceRoute / synthesize", () => {
       compromise_notice_b64u: "signed-notice-b64u-blob",
       external_anchor_uri: null,
     }];
-    const body = synthesize(makeManifest(), fakeEnv(), epochs);
+    const body = synthesizeDeclared(makeManifest(), fakeEnv(), epochs);
     expect(body.epochs[0].compromise_notice).toBe("signed-notice-b64u-blob");
   });
 
@@ -224,7 +244,7 @@ describe("WellKnownInterlaceRoute / synthesize", () => {
       status: "active" as const, compromise_notice_b64u: null,
       external_anchor_uri: "https://anchors.example/cloister/epoch-1.json",
     }];
-    const body = synthesize(makeManifest(), fakeEnv(), epochs);
+    const body = synthesizeDeclared(makeManifest(), fakeEnv(), epochs);
     expect(body.epochs[0].external_anchor_uri).toBe("https://anchors.example/cloister/epoch-1.json");
   });
 
@@ -234,7 +254,7 @@ describe("WellKnownInterlaceRoute / synthesize", () => {
       issued_at_ms: 1_700_000_000_000, retired_at_ms: null,
       status: "active" as const, compromise_notice_b64u: null, external_anchor_uri: null,
     }];
-    const body = synthesize(makeManifest(), fakeEnv(), epochs);
+    const body = synthesizeDeclared(makeManifest(), fakeEnv(), epochs);
     expect(body.epochs[0]).not.toHaveProperty("external_anchor_uri");
   });
 
@@ -244,7 +264,7 @@ describe("WellKnownInterlaceRoute / synthesize", () => {
       issued_at_ms: 1_700_000_000_000, retired_at_ms: null,
       status: "active" as const, compromise_notice_b64u: null, external_anchor_uri: null,
     }];
-    const body = synthesize(makeManifest(), fakeEnv(), epochs);
+    const body = synthesizeDeclared(makeManifest(), fakeEnv(), epochs);
     expect(body.actor.fingerprint).toBe("sha256:abc123");
     expect(body.actor.master_public_key).toBe(TEST_PUBKEY_B64);
     expect(body.capabilities.length).toBe(2);
@@ -272,6 +292,16 @@ describe("WellKnownInterlaceRoute.handle", () => {
     const body = await res.json() as { version: string; actor: { fingerprint: string } };
     expect(body.version).toBe("0.2.0");
     expect(body.actor.fingerprint).toBe("sha256:abc123");
+  });
+
+  it("serves the fingerprint INTERLACE_ACTOR_FP gives where the manifest declares none, in the document and its ETag", async () => {
+    const m = makeManifest();
+    const route = new WellKnownInterlaceRoute({ ...m, actor: { ...m.actor, fingerprint: "" } });
+    const res = await route.handle(new Request(`http://x${PATH}`), fakeEnv({ INTERLACE_ACTOR_FP: ENV_FINGERPRINT }));
+    expect(res.status).toBe(200);
+    const body = await res.json() as { actor: { fingerprint: string } };
+    expect(body.actor.fingerprint).toBe(ENV_FINGERPRINT);
+    expect(res.headers.get("etag")).toBe(`W/"${ENV_FINGERPRINT}-2-none"`);
   });
 
   it("returns 404 when actor.fingerprint is empty (Interlace disabled)", async () => {
@@ -325,5 +355,73 @@ describe("WellKnownInterlaceRoute.handle", () => {
     ]);
     expect(res.headers.get("etag")).toMatch(/-2"$/);
     expect((await trust.getCaBundle(2))?.signing_key_pubkey_b64u).toBe(base64UrlEncode(new Uint8Array(32).fill(2)));
+  });
+});
+
+// A run's gateway publishes the run's authority, which signs the run's
+// receipts, and its one epoch (ADR-0042, amended 2026-12-24).
+describe("WellKnownInterlaceRoute.handle in a run", () => {
+  const PATH = "/.well-known/interlace/index.json";
+
+  it("publishes the run's authority and its one epoch, whatever the manifest, the environment and TrustStore say, and the deployment's facts the manifest declares", async () => {
+    const at = withTrustStoreOfItsOwn(Object.assign({}, env, fakeEnv({ INTERLACE_ACTOR_FP: ENV_FINGERPRINT })) as Env);
+    expect(await trustStoreStub(at).recordReceiptKey(1, new Uint8Array(32).fill(1))).toEqual({ recorded: true });
+    const m = makeManifest();
+    const route = new WellKnownInterlaceRoute({ ...m, actor: { ...m.actor, attestationRepo: "github.com/example/attestations" } });
+
+    const res = await route.handle(new Request(`http://x${PATH}`), inRun(at));
+
+    expect(res.status).toBe(200);
+    const body = await res.json() as { actor: unknown; current_epoch: unknown; epochs: unknown };
+    const fingerprint = await runFingerprint();
+    expect(body.actor).toEqual({
+      fingerprint,
+      master_public_key: base64Encode(RUN_MASTER),
+      algorithm: "ed25519",
+      attestation_repo: "github.com/example/attestations",
+    });
+    expect(body.current_epoch).toBe(RUN_EPOCH);
+    expect(body.epochs).toEqual([{
+      epoch: RUN_EPOCH,
+      pubkey: base64UrlEncode(RUN_MASTER),
+      status: "active",
+      issued_at_ms: RUN_ISSUED_AT_MS,
+      retired_at_ms: null,
+      compromise_notice: null,
+    }]);
+    expect(res.headers.get("etag")).toBe(`W/"${fingerprint}-2-${RUN_EPOCH}"`);
+  });
+
+  it("publishes the run's authority though the manifest and the environment give no fingerprint", async () => {
+    const m = makeManifest();
+    const route = new WellKnownInterlaceRoute({ ...m, actor: { ...m.actor, fingerprint: "" } });
+    const res = await route.handle(new Request(`http://x${PATH}`), inRun(fakeEnv()));
+    expect(res.status).toBe(200);
+    expect((await res.json() as { actor: { fingerprint: string } }).actor.fingerprint).toBe(await runFingerprint());
+  });
+
+  it("is not a run without a run's signer: dev mode alone publishes the declared actor", async () => {
+    const res = await new WellKnownInterlaceRoute(makeManifest()).handle(
+      new Request(`http://x${PATH}`), inRun(fakeEnv(), { DEV_RECEIPT_SIGNER: undefined }));
+    expect(res.status).toBe(200);
+    expect((await res.json() as { actor: { fingerprint: string } }).actor.fingerprint).toBe("sha256:abc123");
+  });
+
+  it.each(MISCONFIGURED_RUNS)("answers a run whose variables give %s with a 503, logged by the setting's name and not its value", async (_what, more, type, message) => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const res = await new WellKnownInterlaceRoute(makeManifest()).handle(new Request(`http://x${PATH}`), inRun(fakeEnv(), more));
+      expect(res.status).toBe(503);
+      expect(res.headers.get("cache-control")).toBe("no-store");
+      expect(res.headers.get("content-type")).toBe("application/json; charset=utf-8");
+      expect(await res.json()).toEqual({ error: "run_misconfigured" });
+      const logged = error.mock.calls.map(([line]) => JSON.parse(String(line)) as unknown);
+      expect(logged).toEqual([{ target: "well_known", op: "publish_actor", outcome: "run_misconfigured", err: { type, message } }]);
+      for (const value of Object.values(more)) {
+        if (value) expect(JSON.stringify(logged).includes(value), value).toBe(false);
+      }
+    } finally {
+      error.mockRestore();
+    }
   });
 });

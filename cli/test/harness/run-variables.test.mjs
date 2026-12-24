@@ -35,7 +35,7 @@ const SHIPPED = await loadHarnessConfig(resolve(ROOT, "cluster.toml"));
  * the values the gateway is given, and a run's setup issues no certificate.
  */
 const AUTHORITY = Object.freeze({
-  masterPubB64Std: "bWFzdGVy", peerFp: "0f1e2d3c", epoch: 7, lifetimeSeconds: 300,
+  masterPubB64Std: "bWFzdGVy", peerFp: "0f1e2d3c", epoch: 7, issuedAtMs: 1_700_000_000_123, lifetimeSeconds: 300,
   issue: () => assert.fail("setup issues no certificate"),
 });
 
@@ -106,6 +106,7 @@ test("each value is written as the gateway reads it, and one a mode does not use
     CLOISTER_MODE: "dev",
     DEV_CA_MASTER: AUTHORITY.masterPubB64Std,
     DEV_CA_EPOCH: "7",
+    DEV_CA_ISSUED_AT_MS: "1700000000123",
     DEV_ALLOWED_SUBS: AUTHORITY.peerFp,
     DEV_RECEIPT_SIGNER: SIGNER.origin,
     DEV_RECEIPT_SIGNER_TOKEN: SIGNER.token,
@@ -118,6 +119,7 @@ test("each value is written as the gateway reads it, and one a mode does not use
     CLOISTER_MODE: "dev",
     DEV_CA_MASTER: AUTHORITY.masterPubB64Std,
     DEV_CA_EPOCH: "7",
+    DEV_CA_ISSUED_AT_MS: "1700000000123",
     DEV_ALLOWED_SUBS: AUTHORITY.peerFp,
     DEV_RECEIPT_SIGNER: SIGNER.origin,
     DEV_RECEIPT_SIGNER_TOKEN: SIGNER.token,

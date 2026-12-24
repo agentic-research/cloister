@@ -340,7 +340,8 @@ own, which issues a certificate each time the shim asks for one.
   written nowhere. The run gives the gateway its public key as the dev CA's
   master (`DEV_CA_MASTER`), the epoch every run's authority carries
   (`RUN_EPOCH`, 1) as `DEV_CA_EPOCH`, and the fingerprint every certificate
-  claims as `DEV_ALLOWED_SUBS`.
+  claims as `DEV_ALLOWED_SUBS` *(and, since 2026-12-24, when it made the
+  authority, as `DEV_CA_ISSUED_AT_MS`: below)*.
 - **Each certificate** names a key pair made when it is issued, has a serial
   of its own, and is valid from the second it is issued for the gateway's
   declared maximum, `[gateway.policy].maxCertLifetimeSeconds` (300 seconds
@@ -548,6 +549,81 @@ the signer for the authority it made and writing where it listens, and
 serves with a run's environment to reaching a server on the host's loopback
 address, which Miniflare's network for a Worker allows (`private`, which
 workerd's schema reads as a superset of `local`).
+
+### A run's gateway publishes the run's authority (amended 2026-12-24)
+
+A peer that checks a receipt takes the actor's fingerprint from the gateway's
+discovery index and the key of the receipt's epoch from its CA bundle
+(RECEIPTS.md §2.2.1 steps 6-8). The run's authority signs every receipt of a
+run (above), and the run's gateway published the actor its declaration names,
+with the epochs TrustStore records, whose rows outlive the run in the
+checkout it serves its gateway from. A run's gateway now publishes the run's
+authority.
+
+- **One test says whether the gateway serves a run**: dev mode, with
+  `DEV_RECEIPT_SIGNER` set (`runSignerOrigin`, `src/routes/receipt-emitter.ts`).
+  The signer the gateway asks and the actor it publishes both take it from
+  there.
+- **The run's authority is read from the run's variables** (`runAuthority`):
+  the master the run gives as `DEV_CA_MASTER`, read as the lease gate reads
+  it (`devCa`, below); its fingerprint, the SHA-256 of that key, which a
+  receipt it signs carries (RECEIPTS.md §2.1); the epoch `DEV_CA_EPOCH`
+  names; and when the run made it, `DEV_CA_ISSUED_AT_MS`, in Unix
+  milliseconds, a decimal with no leading zero. The run writes it with its
+  other variables (`runVariables`, `cli/lib/harness/launch.mjs`), from the
+  time its authority records when it makes its master (`devAuthority`).
+- **The discovery index names it** (`/.well-known/interlace/index.json`;
+  `publication`, `src/routes/published-actor.ts`): its fingerprint, its key
+  in standard base64, and `ed25519`, the algorithm of every master a run
+  makes. What the deployment declares of itself, its attestation repository
+  and its tunnel, is still the declaration's. The index's `epochs` list the
+  run's one epoch, active from `DEV_CA_ISSUED_AT_MS` and never retired, which
+  is its `current_epoch`, and the index is served whether or not the
+  declaration or `INTERLACE_ACTOR_FP` names a fingerprint.
+- **The CA bundle serves that epoch alone** (`GET /interlace/ca-bundle[/<epoch>]`):
+  it lists that epoch and answers its entry, and answers any other epoch 404.
+  A run's gateway reads no row of TrustStore's `actor_ca_bundle` table and
+  writes none (ADR-0007, amended 2026-12-24).
+- **It signs as no other.** The emitter reads the run's authority before it
+  asks the run's signer for its facts, and when they name another actor or
+  epoch it signs nothing: the answer is sent whole, without a receipt, and
+  the log says `run_signer_not_the_run_authority`.
+- **A run whose variables do not name its authority publishes none**: one
+  with no `DEV_CA_MASTER` or no `DEV_CA_ISSUED_AT_MS`, or with either of
+  them, or `DEV_CA_EPOCH`, malformed. The discovery index and the CA bundle
+  answer 503, `{"error":"run_misconfigured"}`, which is not to be cached, and
+  log the error, which names the setting and never its value. The emitter
+  signs nothing and logs a failed `attach_receipt`.
+- **`DEV_CA_MASTER` is read once, as the gate reads it** (`devCa`,
+  `src/storage/ca-bundle-source.ts`): base64 as `atob` reads it, refused,
+  naming the setting, unless it is 32 bytes, the length of an Ed25519 public
+  key. The gate refuses such a master as it refuses a CA bundle it cannot
+  have (`CaUnavailableError`), and the dev CA bundle carries the key written
+  back as canonical standard base64.
+- **The disclosure page's header names the key the gate verifies certificate
+  chains under** (`certificateAuthorityKey`): the dev master in dev mode,
+  where the gate verifies under it, and `INTERLACE_ROOT_PUBKEY` as written
+  otherwise.
+- **The identity bridge is unchanged.** Its JWKS publishes the key its tokens
+  are signed with, and the run's authority signs no token.
+- **Why a dev-mode variable may name the actor.** `resolveActorFingerprint`
+  lets `INTERLACE_ACTOR_FP` name a fingerprint only where the declaration
+  names none, so a deployment's environment cannot repoint the actor its
+  build declares. A run's variables are read in dev mode alone, where they
+  already name the authority the gate trusts, and `lint:no-dev-mode` holds
+  dev mode and every `DEV_*` name out of each configuration this repository
+  ships.
+
+`test/routes/well-known.test.ts` and `test/routes/ca-bundle.test.ts` hold the
+routes, in a run, to the run's authority and its one epoch whatever the
+declaration, `INTERLACE_ACTOR_FP` and TrustStore say, and to the 503 for each
+misconfigured run (`MISCONFIGURED_RUNS`, `test/helpers/run-authority.ts`).
+`test/routes/receipt-emitter.test.ts` holds the emitter to signing as the
+run's authority alone, `test/storage/ca-bundle-source.test.ts` and
+`test/routes/lease-gate.test.ts` the master's reading, and
+`test/routes/disclosure.test.ts` the header's key.
+`cli/test/harness/run-variables.test.mjs` and
+`cli/test/harness/dev-authority.test.mjs` hold the variable the run writes.
 
 ## Consequences
 

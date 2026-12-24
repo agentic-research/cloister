@@ -16,11 +16,16 @@
 // Auth gating: the bundle entries themselves are PUBLIC by design
 // (V can be anyone, including untrusted observers, per the spec's
 // open-audit model). No lease gate on this endpoint.
+//
+// The entries are the epochs the gateway publishes (`receiptEpochs`,
+// `src/routes/published-actor.ts`): those TrustStore records its own
+// receipt keys at, or, in a run, the run's authority's one epoch
+// (ADR-0042, amended 2026-12-24).
 
 import { claimMatcher, type EdgeRoute } from "../router.ts";
 import { CA_BUNDLE_PATHS, FIXED_MOUNTS } from "../manifest/route-claims.ts";
 import type { Env } from "../types.ts";
-import { trustStoreStub } from "../trust-store.ts";
+import { receiptEpochs, runMisconfigured, type ReceiptEpochs } from "./published-actor.ts";
 import { canonicalDecimalValue } from "../wire/decimal.ts";
 
 const PATTERN_LOOKUP = new URLPattern({ pathname: CA_BUNDLE_PATHS.epoch });
@@ -60,11 +65,16 @@ export class CaBundleRoute implements EdgeRoute {
   }
 
   async handle(request: Request, env: Env): Promise<Response> {
+    let epochs: ReceiptEpochs;
+    try {
+      epochs = await receiptEpochs(env);
+    } catch (error) {
+      return runMisconfigured(error, "ca_bundle");
+    }
     const url = new URL(request.url);
-    const trust = trustStoreStub(env);
 
     if (url.pathname === CA_BUNDLE_PATHS.list) {
-      const entries = await trust.listCaBundleEpochs();
+      const entries = await epochs.list();
       const body: CaBundleListBody = {
         version: "v1",
         epochs: entries.map((e) => ({
@@ -86,7 +96,7 @@ export class CaBundleRoute implements EdgeRoute {
     const epoch = epochRaw === undefined ? null : canonicalDecimalValue(epochRaw);
     if (epoch === null) return notFound();
 
-    const entry = await trust.getCaBundle(epoch);
+    const entry = await epochs.entry(epoch);
     if (entry === null) return notFound();
 
     const body: CaBundleEntryBody = {

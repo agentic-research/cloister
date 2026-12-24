@@ -1,6 +1,6 @@
 ---
 title: "Threat model — Interlace lease + attestation surface"
-status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22, twenty times 2026-12-23 and twice 2026-12-24 — see callouts below)
+status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22, twenty times 2026-12-23 and three times 2026-12-24 — see callouts below)
 scope: cloister-bd7770 (lease middleware, shipped), cloister-9d49eb (cert chain verifier, shipped), cloister-bd5241 (TS wrapper, shipped), cloister-bdcbe7 (peer_attestations, shipped), cloister-bdef0c (disclosure endpoint, shipped), cloister-c80953 (confinement/v1 §7 identity-digest verify — the runner recomputes the enforced manifest's BLAKE3 digest and fail-closes against the cert-committed value before Sandbox::apply; shipped)
 related_adrs:
   - 0007-interlace-substrate.md
@@ -14,6 +14,25 @@ audit_log: _agent_log/theoretical-foundations-analyst_2026-05-09_agent_log.md (g
 > from outside in. The honest disposition of each invariant — covered, gap,
 > or known-weak — is recorded in §11 *Test contract*. Do not skip §11; that
 > is where the tests-vs-claims accounting lives.
+
+## Status update 2026-12-24 — a run's gateway publishes the run's authority
+
+A peer checks a receipt against the actor the gateway's discovery index names
+and the key its CA bundle gives the receipt's epoch (RECEIPTS.md §2.2.1 steps
+6-8). In a run the run's authority signs every receipt (§19), and the gateway
+now publishes it there, read from the run's variables: its master's
+fingerprint and key, and one epoch, issued when the run made it and never
+retired. A run reads and writes none of TrustStore's epochs, which outlive it
+in the checkout. A run's signer whose facts name another actor or epoch signs
+nothing, and a run whose variables name no authority publishes nothing, each
+publishing route answering 503 (ADR-0042, amended 2026-12-24). The disclosure
+page's header names the key the gate verifies a lease's certificate chain
+under: the dev master in dev mode, the pinned root otherwise. In §11 a row is
+added to group R:
+
+| Row | Change | Test |
+|---|---|---|
+| R.18 | **Added**: a run's gateway publishes the run's authority and its one epoch, and signs as no other | `test/routes/well-known.test.ts`, `test/routes/ca-bundle.test.ts`, `test/routes/receipt-emitter.test.ts` |
 
 ## Status update 2026-12-24 — the gateway records each receipt key at its epoch
 
@@ -438,7 +457,7 @@ the trust-state machinery that enforces §13.2 of the Interlace spec
 | A dev run's master (ADR-0042, amended 2026-12-23) | Mints that run's certificates, which only that run's gateway, in dev mode, trusts | The run's process, made by Web Crypto with a private half it cannot export, and gone when the run ends; its public half is the run's `DEV_CA_MASTER` (§19) |
 | `INTERLACE_MASTER_PUBKEY` env binding | Used as initial pin for verifier bootstrap | wrangler / config.capnp |
 | Notme CA bundle | Identifies the live `(epoch, keyId)` pair plus rotation prevKey | `env.NOTME` service binding (intra-platform, unforgeable) |
-| Cloister actor fingerprint in `gateway/gateway.json` (declared in `cluster.toml`'s `[gateway.actor]`) | What we publish in `.well-known/interlace/index.json` | The build-pinned declaration |
+| Cloister actor fingerprint in `gateway/gateway.json` (declared in `cluster.toml`'s `[gateway.actor]`) | What we publish in `.well-known/interlace/index.json`, or `INTERLACE_ACTOR_FP` where the declaration names none (`resolveActorFingerprint`); a run's gateway publishes its run's authority instead (§19) | The build-pinned declaration |
 | **leyline-sign-helper binary** (ADR-0019, post-cloister-99165e) | Signs payloads using OS-keystore-resident keys and returns no key bytes from `POST /sign`; returns from `GET /resolve` the bytes of a key its allow-list names, which is how the vault reads its key (row 15.1) | Host filesystem at operator-owned path; run in the foreground by `task helper:start`, since no supervisor unit ships (ADR-0019 asks for one); loopback-bound at `127.0.0.1:8786` |
 
 A compromise of the master key, a compromise of the notme worker, or a
@@ -1100,6 +1119,7 @@ under the current bead (cloister-bd32b1) or a derivative bead.
 | R.15 | The shim relays a 2xx answer the gateway gives it on `/mcp` once its receipt verifies as a peer verifies one (`verifyReceiptPLive`): against the key, epoch and fingerprint it is given, which a run gives as its authority's, over the canonical bytes its lease signed and the status, headers and body as they arrived, which it asks for in the identity coding whatever the harness asked for. A 2xx with no receipt, or one that fails, is answered 502 with no byte of it, and a 3xx, 4xx or 5xx is relayed as it is. A shim given no key answers `/mcp` 503 before it asks for a certificate, and one whose receipt settings are written otherwise refuses to start, naming the setting and not its value | `lint/test/harness-shim-receipts.test.mjs`, `cli/test/harness/receipt-wire.test.mjs`, `cli/test/harness/run-ends.test.mjs` |
 | R.16 | **OPEN** — The shim holds the vault proxy's answers to their receipts | The vault's answers carry none (W.15), so the shim streams them back unchecked, from a shim with a key or none (`lint/test/harness-shim-receipts.test.mjs`). `cloister-ca2582` |
 | R.17 | A shim named a file by `HARNESS_SHIM_RECEIPT_LOG` relays a 2xx answer on `/mcp` whose receipt verifies once the receipt's record is written whole there and its data is on the disk (`fdatasync`): the receipt, the canonical bytes the lease signed, the status, committed headers and body as they arrived, the key it was checked against and the shim's clock, which V-archival verification accepts. A record it cannot write is answered 500 with no byte of the answer, and every later record is refused, so none follows a line written in part; a part line the file ends in is ended when the shim starts. A run names its shim a file of its own, `harness-receipts/<run id>.jsonl` beneath cloister's state directory, which outlives the run; the run makes the directory readable by the operator alone, and no grant of a confined run reaches it | `lint/test/harness-shim-receipt-log.test.mjs`, `cli/test/harness/receipt-wire.test.mjs`, `cli/test/harness/run-ends.test.mjs`, `cli/test/harness/run-variables.test.mjs`, `cli/test/harness/checkout-roots.test.mjs` |
+| R.18 | A run's gateway publishes the run's authority as its actor, read from the run's variables as the lease gate reads its trust from them (`runAuthority`, `devCa`): the discovery index names its master's fingerprint and key, and the index and the CA bundle its one epoch, issued when the run made it (`DEV_CA_ISSUED_AT_MS`) and never retired, whatever the declaration, `INTERLACE_ACTOR_FP` and TrustStore say, and the CA bundle serves no other epoch. A run's signer whose facts name another actor or epoch signs nothing, and a run whose variables name no authority publishes nothing: each publishing route answers 503 and logs the setting by its name | `test/routes/well-known.test.ts`, `test/routes/ca-bundle.test.ts`, `test/routes/receipt-emitter.test.ts` |
 
 ### P. A run's host processes (ADR-0042, amended 2026-12-23)
 
@@ -2546,6 +2566,7 @@ seam).
 | `applyDevAllowedSubs` | Overlays `DEV_ALLOWED_SUBS` onto the matched service's `defaultAllowedSubs` | Opens the deny-all manifest gate for the **dev identity only**; the per-request lease still binds that identity cryptographically. | Committed manifest `defaultAllowedSubs` |
 | `devAuthority` (amended 2026-12-23) | The run's certificates come from an authority the run makes, not notme's `SigningAuthority` (§4) | The master is made for the run with a private half Web Crypto cannot export, held by the run's process alone, and trusted by that run's gateway alone, through `DEV_CA_MASTER`. Each certificate is valid from its issue for the gateway's declared maximum, and the lease pipeline verifies it in full. §11 group R. | A program the shim runs that asks notme (`HARNESS_SHIM_CERTIFICATE_COMMAND`, `cloister-c3c7b9`) |
 | `serveReceiptSigner` (amended 2026-12-23) | The run's gateway's receipts are signed by the run's authority, through a signer the run serves, not by notme's `ReceiptSigner` | It listens on the host's loopback address, which a confined harness does not dial, and answers the one caller that holds the run's token, which the run writes in the file only the operator reads. It signs a commitment and nothing else, after notme's checks, and a gateway given it in dev mode asks no other signer. §11 group R. | `NOTME_RECEIPTS` (notme's `ReceiptSigner`) |
+| `publication` (amended 2026-12-24) | The run's gateway publishes the run's authority as its actor, and its one epoch, in its discovery index and CA bundle, not the declared actor and the epochs TrustStore records | The run's authority signs every receipt of the run, and a peer checks one against what the gateway publishes (RECEIPTS.md §2.2.1 steps 6-8). The values are the run's own, in its own file, and dev mode's, which `lint:no-dev-mode` holds out of every configuration this repository ships. The run writes nothing to TrustStore, whose rows outlive it. §11 R.18. | The declared actor (`[gateway.actor]`, or `INTERLACE_ACTOR_FP`) and TrustStore's epochs (ADR-0007, amended 2026-12-24) |
 
 **Non-weakening invariant.** This is the same discipline as ADR-0007's rejection
 of `INTERLACE_DEV_BYPASS`: **no per-request bypass exists.** Dev mode changes the
@@ -2656,6 +2677,22 @@ certificate. That gateway asks no other signer: a receipt another key
 signed would name another authority than the one whose certificates it
 admits.
 
+**A run's gateway publishes the run's authority (amended 2026-12-24).** A
+peer checks a receipt against the actor the gateway's discovery index names
+and the key its CA bundle gives the receipt's epoch (RECEIPTS.md §2.2.1 steps
+6-8). In a run those are the run's authority: its master's fingerprint and
+key, and one epoch, issued when the run made it and never retired, read from
+the run's variables as the lease gate reads its trust from them. The run
+reads and writes none of TrustStore's epochs, which outlive it in the
+checkout, and the gateway holds the facts of the run's signer to the
+authority it publishes: a signer that names another actor or epoch signs
+nothing. A run whose variables name no authority publishes nothing, each
+publishing route answering 503 and logging the setting by its name. The
+disclosure page's header names the key the gate verifies a lease's
+certificate chain under (`certificateAuthorityKey`), the dev master in dev
+mode, and the identity bridge, whose key is the token signer's, is unchanged:
+the run's authority signs no token.
+
 **Related:** ADR-0042; `lint/no-dev-mode.mjs`; `cli/lib/harness/run-filesystem.mjs`
 (`cli/test/harness/checkout-roots.test.mjs`, `cli/test/harness/run-scratch.test.mjs`);
 `confinementManifest` (`cli/lib/harness/launch.mjs`) and `capabilities_from_manifest`
@@ -2682,7 +2719,12 @@ the shim's certificate source (`src/harness-shim/certificate-source.ts`;
 (`cli/test/harness/dev-authority.test.mjs`), and `runReceiptSigner`
 (`src/routes/receipt-emitter.ts`; `test/routes/receipt-emitter.test.ts`) with
 `httpReceiptSigner` (`src/wire/receipt-delegated-signer.ts`;
-`test/wire/receipt-delegated-signer.test.ts`). Open: a
+`test/wire/receipt-delegated-signer.test.ts`); `runAuthority`
+(`src/routes/receipt-emitter.ts`) and `publication`
+(`src/routes/published-actor.ts`; `test/routes/well-known.test.ts`,
+`test/routes/ca-bundle.test.ts`), and `devCa` and `certificateAuthorityKey`
+(`src/storage/ca-bundle-source.ts`; `test/storage/ca-bundle-source.test.ts`,
+`test/routes/disclosure.test.ts`). Open: a
 certificate program that asks notme (`cloister-c3c7b9`); prod
 credential-ingestion surface (own ADR).
 

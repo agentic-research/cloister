@@ -137,6 +137,21 @@ describe("gateAndVerify records every refusal (ADR-0085)", () => {
     });
   });
 
+  it("a dev master that is no Ed25519 public key fails closed for want of a CA bundle, recorded by the setting's name and not its value", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const req = new Request("http://x/mcp", { method: "POST", body: "{}" });
+    const master = "a".repeat(64);
+    await gateAndVerify(env({ CLOISTER_MODE: "dev", DEV_CA_MASTER: master }), 0, { policy: GOLDEN_POLICY, req, body: BODY, method: "tools/list", need: LEASE_ALONE });
+    const events = recorded(warn);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ code: ERR_CA_UNAVAILABLE, reason: "CA bundle unavailable", scope: null });
+    expect(events[0].err).toEqual({
+      type: "CaUnavailableError",
+      message: "DEV_CA_MASTER is set but is 48 bytes, and an Ed25519 public key is 32",
+    });
+    expect(JSON.stringify(events[0])).not.toContain(master);
+  });
+
   it("a refusal because notme served no bundle is recorded with why the bundle was refused", async () => {
     _resetCache();
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -167,7 +182,7 @@ describe("gateAndVerify records every refusal (ADR-0085)", () => {
       method: "POST", body: "{}",
       headers: { Authorization: "Signet CERTBYTES", "X-Signet-Sig": "SIGBYTES", "X-Signet-Nonce": "NONCEBYTES", "X-Signet-Ts": "not-a-number" },
     });
-    const v = await gateAndVerify(env({ CLOISTER_MODE: "dev", DEV_CA_MASTER: "a".repeat(64) }), 0, { policy: GOLDEN_POLICY, req, body: BODY, method: "tools/list", need: LEASE_ALONE });
+    const v = await gateAndVerify(env({ CLOISTER_MODE: "dev", DEV_CA_MASTER: base64Encode(new Uint8Array(32)) }), 0, { policy: GOLDEN_POLICY, req, body: BODY, method: "tools/list", need: LEASE_ALONE });
     expect(v.kind).toBe("reject");
     const events = recorded(warn);
     expect(events).toHaveLength(1);

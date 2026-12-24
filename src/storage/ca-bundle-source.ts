@@ -16,7 +16,41 @@
 import { boundText, type CoreEnv } from "../core-env.ts";
 import { CaUnavailableError, getCABundle, type BundleLedger, type CABundle } from "./ca-bundle-cache.ts";
 import { notmeBundleFetcher } from "./notme-bundle-fetcher.ts";
+import { base64Decode, base64Encode } from "../wire/base64.ts";
 import { canonicalDecimalValue } from "../wire/decimal.ts";
+
+/** The length of an Ed25519 public key, in bytes (RFC 8032 §5.1.5). */
+const ED25519_PUBLIC_KEY_BYTES = 32;
+
+/**
+ * The dev authority (ADR-0042): the master the lease gate trusts in dev mode
+ * in place of notme's bundle, and the epoch its certificates carry. A run
+ * gives it its authority's (cli/lib/harness/dev-authority.mjs).
+ */
+export interface DevCa {
+  /** The master's raw Ed25519 public key, 32 bytes: `DEV_CA_MASTER`. */
+  readonly master: Uint8Array;
+  /** The epoch its certificates carry: `DEV_CA_EPOCH`. */
+  readonly epoch: number;
+}
+
+/**
+ * The dev authority when `CLOISTER_MODE` is `dev` and `DEV_CA_MASTER` is set,
+ * and null otherwise, so production never reads either. This is the one
+ * reading of the two settings: the gate's bundle (`devCaBundle`), the key the
+ * disclosure header names (`certificateAuthorityKey`) and a run's published
+ * actor (`runAuthority`, `src/routes/receipt-emitter.ts`) take them from it.
+ * `DEV_CA_MASTER` is read as the lease check reads a bundle's key, as base64
+ * (`base64Decode`), and must be an Ed25519 public key's 32 bytes. A setting
+ * written any other way throws `CaUnavailableError`, which names the setting
+ * and not its value, so the gate refuses each lease and records why
+ * (ADR-0085).
+ */
+export function devCa(env: CoreEnv): DevCa | null {
+  const text = boundText(env.DEV_CA_MASTER);
+  if (env.CLOISTER_MODE !== "dev" || text === undefined) return null;
+  return { master: devCaMaster(text), epoch: devCaEpoch(env) };
+}
 
 /**
  * Static dev CA bundle (ADR-0042). When `CLOISTER_MODE === "dev"` and
@@ -27,18 +61,44 @@ import { canonicalDecimalValue } from "../wire/decimal.ts";
  * Ed25519 request-sig + scope + replay pipeline against `keys[active]`. This
  * relaxes only the *source* of the trust anchor (local, ephemeral), never the
  * per-request verification (ADR-0042 safety rail). Returns null outside dev
- * mode, so production always takes the notme-fetch path.
+ * mode, so production always takes the notme-fetch path. Its key is written
+ * in base64 (RFC 4648 §4), as notme writes a bundle's keys.
  */
 export function devCaBundle(env: CoreEnv): CABundle | null {
-  if (env.CLOISTER_MODE !== "dev" || !env.DEV_CA_MASTER) return null;
+  const ca = devCa(env);
+  if (ca === null) return null;
   return {
-    epoch: devCaEpoch(env),
+    epoch: ca.epoch,
     seqno: 1,
-    keys: { active: env.DEV_CA_MASTER },
+    keys: { active: base64Encode(ca.master) },
     keyId: "active",
     issuedAt: Math.floor(Date.now() / 1000),
     signature: "",
   };
+}
+
+/**
+ * The dev master's bytes: `text` read as base64, as `base64Decode` reads it,
+ * when it is an Ed25519 public key's 32 bytes. Otherwise throws
+ * `CaUnavailableError` naming the setting and not its value.
+ */
+function devCaMaster(text: string): Uint8Array {
+  let master: Uint8Array;
+  try {
+    master = base64Decode(text);
+  } catch (error) {
+    // `atob` refuses text that is no base64 with a DOMException.
+    if (error instanceof DOMException) {
+      throw new CaUnavailableError("DEV_CA_MASTER is set but is not base64 (RFC 4648 §4)");
+    }
+    throw error;
+  }
+  if (master.length !== ED25519_PUBLIC_KEY_BYTES) {
+    throw new CaUnavailableError(
+      `DEV_CA_MASTER is set but is ${master.length} bytes, and an Ed25519 public key is ${ED25519_PUBLIC_KEY_BYTES}`,
+    );
+  }
+  return master;
 }
 
 /**
@@ -90,9 +150,23 @@ export async function resolveCABundle(env: CoreEnv, nowMs: number, ledger: Bundl
 
 /**
  * The root public key the lease gate pins (base64-standard), or undefined when
- * none is set. The disclosure route publishes it, and reads it here rather
- * than from `env` (lint:lease-gate-source).
+ * none is set, read here rather than from `env` (lint:lease-gate-source).
  */
-export function rootPublicKey(env: CoreEnv): string | undefined {
+function rootPublicKey(env: CoreEnv): string | undefined {
   return boundText(env.INTERLACE_ROOT_PUBKEY);
+}
+
+/**
+ * The key the lease gate verifies a certificate chain under, which the
+ * disclosure header names so an auditor can verify a peer's chain offline
+ * (interlace-spec 0.1.0, `wire/disclosure-jsonl.md`): the dev master in dev
+ * mode with `DEV_CA_MASTER` set, in base64 as the gate's bundle carries it
+ * (`devCaBundle`), and otherwise the pinned root, which notme signs its bundle
+ * with and publishes as its key (`generateBundle`,
+ * `notme:worker/src/signing-authority.ts`). Undefined when the gate has
+ * neither, as it has when it is off.
+ */
+export function certificateAuthorityKey(env: CoreEnv): string | undefined {
+  const ca = devCa(env);
+  return ca === null ? rootPublicKey(env) : base64Encode(ca.master);
 }

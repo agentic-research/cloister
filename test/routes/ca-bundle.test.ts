@@ -1,11 +1,12 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { env } from "cloudflare:test";
 import { CaBundleRoute } from "../../src/routes/ca-bundle.ts";
 import { trustStoreStub } from "../../src/trust-store.ts";
 import type { Env } from "../../src/types.ts";
 import { base64UrlEncode } from "../../src/wire/base64.ts";
 import { withTrustStoreOfItsOwn } from "../helpers/trust-store.ts";
+import { MISCONFIGURED_RUNS, RUN_EPOCH, RUN_ISSUED_AT_MS, RUN_MASTER, inRun } from "../helpers/run-authority.ts";
 
 const route = new CaBundleRoute();
 
@@ -112,5 +113,60 @@ describe("CaBundleRoute", () => {
     expect(resp.status).toBe(200);
     const body = await resp.json() as { compromise_notice?: string };
     expect(body.compromise_notice).toBe("the-notice-b64u");
+  });
+});
+
+// A run's gateway publishes the run's one epoch, at which the run's authority
+// signs every receipt of the run, and none TrustStore records: the store
+// outlives the run, in the checkout (ADR-0042, amended 2026-12-24).
+describe("CaBundleRoute in a run", () => {
+  it("lists the run's one epoch, and no epoch TrustStore records", async () => {
+    const at = deployment();
+    await recordKey(at, 1);
+    const resp = await route.handle(new Request("https://example.com/interlace/ca-bundle"), inRun(at));
+    expect(resp.status).toBe(200);
+    expect(await resp.json()).toEqual({
+      version: "v1",
+      epochs: [{
+        epoch: RUN_EPOCH, status: "active", issued_at_ms: RUN_ISSUED_AT_MS, retired_at_ms: null,
+        signing_key_pubkey: base64UrlEncode(RUN_MASTER), external_anchor_uri: null, has_compromise_notice: false,
+      }],
+    });
+  });
+
+  it("serves the run's epoch, and no other, an epoch TrustStore records included", async () => {
+    const at = deployment();
+    await recordKey(at, 1);
+    const run = inRun(at);
+    const found = await route.handle(new Request(`https://example.com/interlace/ca-bundle/${RUN_EPOCH}`), run);
+    expect(found.status).toBe(200);
+    expect(await found.json()).toEqual({
+      version: "v1", epoch: RUN_EPOCH, status: "active", signing_key_pubkey: base64UrlEncode(RUN_MASTER),
+      issued_at_ms: RUN_ISSUED_AT_MS, retired_at_ms: null, external_anchor_uri: null,
+    });
+    const recorded = await route.handle(new Request("https://example.com/interlace/ca-bundle/1"), run);
+    expect(recorded.status).toBe(404);
+    expect(await recorded.json()).toEqual({ version: "v1", error: "not_found" });
+  });
+
+  it.each(MISCONFIGURED_RUNS)("answers a run whose variables give %s with a 503, logged by the setting's name and not its value", async (_what, more, type, message) => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      for (const path of ["/interlace/ca-bundle", `/interlace/ca-bundle/${RUN_EPOCH}`]) {
+        const resp = await route.handle(new Request(`https://example.com${path}`), inRun(deployment(), more));
+        expect(resp.status, path).toBe(503);
+        expect(resp.headers.get("cache-control"), path).toBe("no-store");
+        expect(resp.headers.get("content-type"), path).toBe("application/json; charset=utf-8");
+        expect(await resp.json(), path).toEqual({ error: "run_misconfigured" });
+      }
+      const logged = error.mock.calls.map(([line]) => JSON.parse(String(line)) as unknown);
+      const record = { target: "ca_bundle", op: "publish_actor", outcome: "run_misconfigured", err: { type, message } };
+      expect(logged).toEqual([record, record]);
+      for (const value of Object.values(more)) {
+        if (value) expect(JSON.stringify(logged).includes(value), value).toBe(false);
+      }
+    } finally {
+      error.mockRestore();
+    }
   });
 });

@@ -77,6 +77,7 @@ const RUN_SCOPE = "*";
  * @property {string} masterPubB64Std  the master's public key in standard base64, as DEV_CA_MASTER carries it
  * @property {string} peerFp  the peer fingerprint every certificate claims, `sha256:` and the hex of the first 12 bytes of the master key's SHA-256
  * @property {number} epoch  RUN_EPOCH
+ * @property {number} issuedAtMs  when the authority was made, in Unix milliseconds, which its gateway publishes as its epoch's issue time (`DEV_CA_ISSUED_AT_MS`)
  * @property {number} lifetimeSeconds  how long each certificate is valid, the gateway's declared maximum
  * @property {Uint8Array} actorFp  the SHA-256 of the master's public key, which a receipt's `actor_fp` carries (RECEIPTS.md §2.1)
  * @property {() => Promise<RunCertificate>} issue  a certificate valid from now, naming a key pair of its own
@@ -102,11 +103,13 @@ export async function devAuthority({ lifetimeSeconds, confinementDigest, now = D
   const masterPub = new Uint8Array(/** @type {ArrayBuffer} */ (await crypto.subtle.exportKey("raw", master.publicKey)));
   const masterDigest = new Uint8Array(await crypto.subtle.digest("SHA-256", masterPub));
   const peerFp = `sha256:${hexEncode(masterDigest.subarray(0, 12))}`;
+  const issuedAtMs = now();
   let issued = 0;
   return {
     masterPubB64Std: base64Encode(masterPub),
     peerFp,
     epoch: RUN_EPOCH,
+    issuedAtMs,
     lifetimeSeconds,
     get actorFp() {
       return masterDigest.slice();

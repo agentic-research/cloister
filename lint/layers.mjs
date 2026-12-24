@@ -268,6 +268,9 @@ export const LAYERS = Object.freeze({
   // own declaration. The proxy it feeds (vault-proxy.ts) is core.
   "src/manifest/vault-proxy-services.ts": "feature/mcp-gateway",
   "src/routes/ca-bundle.ts": "feature/mcp-gateway",
+  // What the gateway publishes of itself in its discovery index and CA
+  // bundle: the declared actor, or a run's authority (receipt-emitter.ts).
+  "src/routes/published-actor.ts": "feature/mcp-gateway",
   "src/routes/roots-state.ts": "feature/mcp-gateway",
   "src/routes/health.ts": "feature/mcp-gateway",
   "src/routes/tenant-dispatch.ts": "feature/mcp-gateway",

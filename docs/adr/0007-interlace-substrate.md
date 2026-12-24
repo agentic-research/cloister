@@ -1173,7 +1173,12 @@ names, 1 when it is unset.
 - A gateway that delegates its signing (`NOTME_RECEIPTS`), and a run's
   gateway, which signs through the run's signer, record nothing: their
   signer's facts name an actor and an epoch and carry no key, which is the
-  signer's to publish.
+  signer's to publish. A run's gateway publishes its run's authority itself,
+  read from the run's variables, with that authority's one epoch, and reads
+  none of the table's rows (ADR-0042, amended 2026-12-24).
+- The index names the fingerprint that decides whether it is served: the
+  declared one, or `INTERLACE_ACTOR_FP` where the declaration names none
+  (`resolveActorFingerprint`; `declaredActor`, `src/routes/published-actor.ts`).
 
 **Consequences.**
 

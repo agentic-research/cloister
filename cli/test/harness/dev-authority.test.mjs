@@ -89,8 +89,17 @@ test("every run's master is its own, and the authority gives nothing but its pub
   const cert = new X509Certificate(Buffer.from((await other.issue()).certDerB64Url, "base64url"));
   assert.equal(cert.verify(masterKey(one)), false);
   assert.deepEqual(Object.keys(one), [
-    "masterPubB64Std", "peerFp", "epoch", "lifetimeSeconds", "actorFp", "signReceipt", "issue",
+    "masterPubB64Std", "peerFp", "epoch", "issuedAtMs", "lifetimeSeconds", "actorFp", "signReceipt", "issue",
   ]);
+});
+
+test("the authority says when it was made, by the clock it is given, whatever it issues later", async () => {
+  let clock = NOW_MS + 7;
+  const authority = await devAuthority({ lifetimeSeconds: 300, confinementDigest: null, now: () => clock });
+  assert.equal(authority.issuedAtMs, NOW_MS + 7);
+  clock = NOW_MS + 60_000;
+  await authority.issue();
+  assert.equal(authority.issuedAtMs, NOW_MS + 7);
 });
 
 test("the master's private half is a key Web Crypto will not export", async (t) => {
