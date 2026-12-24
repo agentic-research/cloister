@@ -212,7 +212,7 @@ export interface CoreEnv {
   // ── Authority: the trust root and the lease gate (ADR-0053) ────────────
 
   /// The authority's master Ed25519 public key: 32 bytes, in base64 or
-  /// base64url (`rootPublicKeyBytes`). The lease gate takes a CA bundle whose
+  /// base64url (`ed25519PublicKeyBytes`). The lease gate takes a CA bundle whose
   /// active key is this one and which this key signed (`bundleRootProblem`;
   /// ADR-0007, amended 2026-12-24), so once the authority rotates its master
   /// key, this must be the new one. Unset, null or empty pins no key: every
@@ -249,7 +249,7 @@ export interface CoreEnv {
   /// vault boot-seed. It never weakens per-request verification (ADR-0042
   /// safety rail; same discipline as ADR-0007's no-INTERLACE_DEV_BYPASS).
   CLOISTER_MODE?: string;
-  /// Dev CA master pubkey (base64-STANDARD, 32-byte Ed25519): the master of
+  /// Dev CA master pubkey, written as INTERLACE_ROOT_PUBKEY is: the master of
   /// the run's authority (cli/lib/harness/dev-authority.mjs), which
   /// `cloister run` makes for each run. When `CLOISTER_MODE === "dev"`, the lease verifier
   /// builds a static CA bundle from this instead of fetching from notme.

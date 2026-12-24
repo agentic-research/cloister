@@ -623,11 +623,12 @@ authority.
   log the error, which names the setting and never its value. The emitter
   signs nothing and logs a failed `attach_receipt`.
 - **`DEV_CA_MASTER` is read once, as the gate reads it** (`devCa`,
-  `src/storage/ca-bundle-source.ts`): base64 as `atob` reads it, refused,
-  naming the setting, unless it is 32 bytes, the length of an Ed25519 public
-  key. The gate refuses such a master as it refuses a CA bundle it cannot
-  have (`CaUnavailableError`), and the dev CA bundle carries the key written
-  back as canonical standard base64.
+  `src/storage/ca-bundle-source.ts`): as the pinned root is, the 32 bytes of
+  an Ed25519 public key in base64 or base64url (ADR-0007, amended
+  2026-12-24), and refused, naming the setting, when it writes none. The gate
+  refuses such a master as it refuses a CA bundle it cannot have
+  (`CaUnavailableError`), and the dev CA bundle carries the key written back
+  as canonical standard base64.
 - **The disclosure page's header names the key the gate verifies certificate
   chains under** (`certificateAuthorityKey`): the dev master in dev mode,
   where the gate verifies under it, and the root `INTERLACE_ROOT_PUBKEY` pins

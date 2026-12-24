@@ -22,7 +22,7 @@
 
 import { Encoder } from "cbor-x";
 import type { CABundle } from "./ca-bundle-cache.ts";
-import { base64Decode, base64Encode, base64UrlDecode } from "../wire/base64.ts";
+import { base64Decode, base64Encode } from "../wire/base64.ts";
 import { hexEncode } from "../wire/hex.ts";
 import { verifyEd25519 } from "../wire/receipts.ts";
 
@@ -119,30 +119,6 @@ export function bundleKey(bundle: CABundle, kid: string): string | undefined {
  */
 export function previousKeyId(bundle: CABundle): string | undefined {
   return bundle.prevKeyId === "" ? undefined : bundle.prevKeyId;
-}
-
-/**
- * The bytes of the cluster root public key, read from the text
- * `INTERLACE_ROOT_PUBKEY` holds: a raw Ed25519 public key, 32 bytes (RFC 8032),
- * written in base64-standard or base64url, padded or not (`base64UrlDecode`).
- * Throws a RangeError, saying why and never the text, when it writes none.
- *
- * Exported so `cloister dev bootstrap` reads the key as the gateway does
- * (`resolveCABundle`) when it writes the key's fingerprint.
- */
-export function rootPublicKeyBytes(text: string): Uint8Array {
-  let bytes: Uint8Array;
-  try {
-    bytes = base64UrlDecode(text);
-  } catch (error) {
-    // `atob` refuses text that is no base64 with a DOMException.
-    if (error instanceof DOMException) throw new RangeError("the root public key is not base64 (RFC 4648 §4 or §5)");
-    throw error;
-  }
-  if (bytes.length !== 32) {
-    throw new RangeError(`the root public key is ${bytes.length} bytes, and an Ed25519 public key is 32`);
-  }
-  return bytes;
 }
 
 /**

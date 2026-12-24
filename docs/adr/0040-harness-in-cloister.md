@@ -355,7 +355,7 @@ peer treat a 2xx without a valid receipt as failed.
 - It is given the key the gateway signs its receipts with, the epoch it signs
   at and the fingerprint its receipts name: `HARNESS_SHIM_RECEIPT_KEY`, the
   base64 of the 32-byte Ed25519 public key, read as the gateway reads its
-  root's public key (`rootPublicKeyBytes`); `HARNESS_SHIM_RECEIPT_EPOCH`,
+  root's public key (`ed25519PublicKeyBytes`); `HARNESS_SHIM_RECEIPT_EPOCH`,
   read as the gateway reads `RECEIPT_EPOCH`, 1 when unset; and
   `HARNESS_SHIM_RECEIPT_ACTOR_FP`, read as it reads `RECEIPT_ACTOR_FP`, the
   SHA-256 of the key when unset. A shim given an epoch or a fingerprint with

@@ -6,13 +6,11 @@
 // (`+`, `/`, padded) and §5's url alphabet (`-`, `_`), which the formats here
 // write without padding (§3.2).
 //
-// Two readers are as lenient as the readers they replaced, each of which
-// `atob` sits under: `base64Decode` reads what `atob` reads, and
-// `base64UrlDecode` reads either alphabet with or without padding. The third,
-// `canonicalBase64UrlBytes`, reads only the one url text of its bytes, as the
-// lease headers are read, so no other text of them is taken for it. The vault
-// library keeps its own (`vault/src/`): it imports nothing of `src/`, which
-// imports it.
+// Two readers read as `atob` does: `base64Decode` in §4's alphabet, and
+// `base64UrlDecode` in either. The third, `canonicalBase64UrlBytes`, reads
+// only the one url text of its bytes, as the lease headers are read, so no
+// other text of them is taken for it. The vault library keeps its own
+// (`vault/src/`): it imports nothing of `src/`, which imports it.
 //
 // Its exit is the language's own codec, `Uint8Array.fromBase64` and
 // `toBase64`, which the pinned workerd has. The harness shim imports this
@@ -66,13 +64,12 @@ export function base64Decode(text: string): Uint8Array {
 }
 
 /**
- * The bytes of base64url `text`, or of base64 text: either alphabet, the
- * padding optional. Each of §5's two characters is read as §4's, the text is
- * padded by its length to whole four-character groups, and `atob` reads it, so
- * it throws `atob`'s `DOMException` on text that is neither.
+ * The bytes of base64url `text`, or of base64 text: each of §5's two
+ * characters is read as §4's, and the text as `base64Decode` reads it, the
+ * padding whole or left out.
  */
 export function base64UrlDecode(text: string): Uint8Array {
-  return bytesOf(atob(text.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((text.length + 3) % 4)));
+  return base64Decode(text.replace(/-/g, "+").replace(/_/g, "/"));
 }
 
 /**

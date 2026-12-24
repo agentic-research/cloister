@@ -4,7 +4,7 @@
 // checkout's .env.local, and that it changes nothing the file sets.
 // `planEnvLocal` decides from what wrangler reads in the file: these hold each
 // rule, and the fingerprint to the runtime's own derivation, which reads the
-// key as the CA bundle's verifier reads it (rootPublicKeyBytes) and digests it
+// key as the gateway reads its root (ed25519PublicKeyBytes) and digests it
 // (fingerprintFromPubkey). `bootstrapLocalDev` reads the file, and the file
 // with what it adds, through this checkout's wrangler, in a directory of the
 // test's own. Fixture values only.
@@ -115,18 +115,18 @@ test("a key text the runtime cannot read is a problem, from the file or from an 
   // Node's Buffer skips a character outside the alphabet and decodes the rest;
   // the runtime refuses the text, so no fingerprint of it is the key's.
   const unread = [
-    [`${KEY_TEXT.slice(0, 10)}!${KEY_TEXT.slice(10)}`, /is not base64 \(RFC 4648 §4 or §5\)/],
-    [`${KEY_TEXT} trailing`, /is not base64 \(RFC 4648 §4 or §5\)/],
-    ...[1, 31, 33, 64].map((length) => [Buffer.alloc(length, 0xff).toString("base64"), new RegExp(`is ${length} bytes`)]),
+    [`${KEY_TEXT.slice(0, 10)}!${KEY_TEXT.slice(10)}`, "is not base64 (RFC 4648 §4 or §5)"],
+    [`${KEY_TEXT} trailing`, "is not base64 (RFC 4648 §4 or §5)"],
+    ...[1, 31, 33, 64].map((length) => [
+      Buffer.alloc(length, 0xff).toString("base64"),
+      `is ${length} bytes, and an Ed25519 public key is 32`,
+    ]),
   ];
   for (const [text, why] of unread) {
     const inFile = await plan({ ...VAULT, INTERLACE_ROOT_PUBKEY: text });
-    assert.match(inFile.problems.join("\n"), /^INTERLACE_ROOT_PUBKEY is not a key the runtime reads: /);
-    assert.match(inFile.problems.join("\n"), why);
-    assert.deepEqual(inFile.additions, {});
+    assert.deepEqual([inFile.additions, inFile.problems], [{}, [`INTERLACE_ROOT_PUBKEY ${why}.`]]);
     const answered = await plan(VAULT, { fetched: { ok: true, pubkey: text, via: "the fixture's authority" } });
-    assert.match(answered.problems.join("\n"), /^the key the fixture's authority answers with is not one the runtime reads: /);
-    assert.deepEqual(answered.additions, {});
+    assert.deepEqual([answered.additions, answered.problems], [{}, [`the key the fixture's authority answers with ${why}.`]]);
   }
 });
 

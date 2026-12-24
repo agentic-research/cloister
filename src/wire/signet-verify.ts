@@ -47,6 +47,7 @@
 
 import wasmModule from "../../rs/target/llo-wasm/leyline_sign.wasm";
 import { base64UrlDecode } from "./base64.ts";
+import { ed25519PublicKeyBytes } from "./public-key.ts";
 
 // ── wasm exports — must match rs/ll-open/sign/src/ffi.rs (LLO) ────────
 
@@ -413,13 +414,10 @@ export function _parseClaimsJson(json: string): CertChainResult {
   let ephemeralPubkey: Uint8Array;
   try {
     // The wasm writes the ephemeral key as base64url without padding.
-    ephemeralPubkey = base64UrlDecode(epkRaw);
-  } catch {
-    // lint-allow-silent: base64UrlDecode throws only atob's error, for text that is not base64, which this reason names.
-    return { ok: false, reason: "claims epk not valid base64url" };
-  }
-  if (ephemeralPubkey.length !== 32) {
-    return { ok: false, reason: "claims epk wrong length (expected 32 bytes Ed25519)" };
+    ephemeralPubkey = ed25519PublicKeyBytes(epkRaw, "claims epk");
+  } catch (error) {
+    if (error instanceof RangeError) return { ok: false, reason: error.message };
+    throw error;
   }
 
   const claims: CertClaims = {

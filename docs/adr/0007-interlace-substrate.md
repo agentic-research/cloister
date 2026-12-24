@@ -1325,10 +1325,12 @@ does not list it has revoked it (`anchorKeyID`, signet
   their text. Nothing in a bundle vouches for a new root. Once the new key is
   pinned, a certificate of the epoch before verifies under the key the bundle
   names as the previous one (§3.4 steps 3 and 5).
-- The pinned key is read once, as its 32 bytes, from base64 or base64url
-  (`rootPublicKeyBytes`). A setting that writes no key is refused before a
-  bundle is fetched, by the setting's name and never its value, as
-  `DEV_CA_MASTER` is (ADR-0042, amended 2026-12-24).
+- An Ed25519 public key's text is read one way, as the key's 32 bytes, from
+  base64 or base64url (`ed25519PublicKeyBytes`, `src/wire/public-key.ts`):
+  the pinned root, the dev master (`DEV_CA_MASTER`, ADR-0042), the key a
+  harness shim is given for the gateway's receipts (ADR-0040), and the key a
+  certificate's claims carry. A setting that writes no key is refused before a
+  bundle is fetched, by the setting's name and never its value.
 - A disclosure header writes the key in base64 (RFC 4648 §4), as 0.1.0 §5.1
   has it, whichever alphabet the setting uses.
 - An empty `prevKeyId` is an absent one, as §1.2 has it, so neither admits a
