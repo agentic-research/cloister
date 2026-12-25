@@ -133,6 +133,8 @@ rendered or checked. All were read on 2026-12-04.
   named containers. `cluster.toml` declares five bundles, and the script does
   not wait for `notme-proxy`. The services are in the compose file
   `cloister cluster generate` writes.
+  *Done 2026-12-21: it asks compose which services that file runs, and
+  waits for each.*
 
 Each slice does what §1 says: it renders its copy from the declaration, with a
 drift gate, or replaces the copy with a link.

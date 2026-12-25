@@ -1944,7 +1944,7 @@ threat boundary.
 | **Mitigation 2** | **The substrate does NOT defend against supervisor compromise.** This is the explicit threat boundary the ADR-0030 §A1 supervisor choice trades on: a compose-shape supervisor inherits the operator's runtime-trust model. The substrate's claim is "per-tenant workerd boundary scopes BLAST RADIUS"; it is not "supervisor cannot be compromised." |
 | **Adversary capabilities** | The substrate trusts the supervisor. Reducing supervisor trust is a v2 concern (cloister-owned supervisor, signed-bundle-only loads, etc.) — out of scope for ADR-0030. |
 | **Residual risk** | A compromised supervisor IS a cluster-wide compromise. Operators MUST harden the supervisor surface (rootless containers, supervisord with limited privilege, etc.) per their deployment. |
-| **Test ref** | compose-emitter integration test boots N tenants; integration-test.sh extension kills one workerd via the compose runtime and asserts siblings survive (mitigation 1). No test for mitigation 2 — it's an explicit non-property. |
+| **Test ref** | Mitigation 1: `cli/test/cluster/emit-compose.test.mjs`, `emitCompose: a per-tenant instance mounts its tenant's state, <state>-<tenant>, at /data` and `emitCompose: each tenant's instance mounts its own socket directory and no other tenant's`; and the `compose-hold` CI job, which runs two tenants of one bundle and has each try the other's socket. **OPEN** — no test ends one tenant's process and asks the others. No test for mitigation 2 — it's an explicit non-property. |
 
 ### 13.7.5 Cross-tenant edge labels are NOT authorization
 

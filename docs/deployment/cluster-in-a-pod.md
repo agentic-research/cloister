@@ -213,8 +213,12 @@ matrix table at the end:
    - `ley-line-open` — POST `/mcp` `tools/list`.
    - `cloister` — verified by phase B.
 2. **Cluster boot.** Runs `task cluster:emit` then `task cluster:up`,
-   waits ≤60s for all four bundles to be `Up`, then hits
-   `:8787/health` and `:8787/.well-known/interlace/index.json`. Always
+   waits ≤60s for every service the compose file runs to be `Up` and
+   times how long `:8787/health` takes to answer, then asks the gateway
+   what it answers a caller with no lease: its health, the MCP servers
+   its registry lists, notme's health at `/identity/health`, and the
+   refusal at `/mcp`
+   ([`dev/gateway-answers.mjs`](../../dev/gateway-answers.mjs)). Always
    runs `task cluster:down` via an `EXIT` trap.
 
 Run it before cutting a release or after touching any of:
@@ -232,9 +236,16 @@ SKIP_PHASE_B=1 task cluster:test   # image smokes only
 
 `task cluster:test` is **not** wired into `task lint`. The inner-loop
 gate (`task lint`) boots no cluster; integration is opt-in. Logs land
-under `/tmp/cloister-integration/`. Authenticated traffic through the
-cluster is **out of scope** here — that's covered by Tier 2 (which
-requires the companion-in-pod topology).
+under `/tmp/cloister-integration/`.
+
+It sends no call a lease admits: this cluster's gateway pins no
+authority, so it admits none
+([ADR-0053](../adr/0053-lease-gate-authority-resolution.md)). The gate
+does, to the gateway the image's build makes: it asks that one the same
+questions, and a caller a lease admits is listed the tools of every MCP
+server the gateway's host dials, each a stand-in there
+(`gen/test/emit-workerd-code.test.mjs`). `task smoke` lists and calls
+ley-line-open's and mache's own, through a gateway in dev mode.
 
 ## Schema anatomy
 

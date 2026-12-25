@@ -22,8 +22,9 @@
 #      2. `task cluster:up` (background) brings up the services the compose
 #         file runs
 #      3. Wait ≤60s for every one of them to be Up
-#      4. GET :8787/health         → expect 200
-#      5. GET :8787/.well-known/interlace/index.json → expect valid JSON
+#      4. GET :8787/health until it answers 200: how long the boot took
+#      5. Ask the gateway what it answers a caller with no lease
+#         (dev/gateway-answers.mjs)
 #      6. `task cluster:down` always runs via EXIT trap
 #
 # Exit codes:
@@ -477,77 +478,41 @@ if [ "${SKIP_PHASE_B:-0}" != "1" ]; then
       done
       if [ "$health_ok" = "1" ]; then
         boot_ms=$((boot_t1_ms - boot_t0_ms))
-        body=$(cat "$LOG_DIR/cluster-health.log")
-        if echo "$body" | python3 -c "import json,sys; d=json.loads(sys.stdin.read()); sys.exit(0 if d.get('ok', True) is not False else 1)" 2>/dev/null; then
-          step "B-03" "OK" "/health returned 200 with JSON (${boot_ms}ms from cluster:up)"
-          CLUSTER_ROWS+=("/health|OK|200 with JSON")
-        else
-          step "B-03" "OK" "/health returned 200 (body: ${body:0:80}; ${boot_ms}ms from cluster:up)"
-          CLUSTER_ROWS+=("/health|OK|200 (non-JSON or no 'ok' field)")
-        fi
+        step "B-03" "OK" "/health returned 200 (${boot_ms}ms from cluster:up)"
         CLUSTER_ROWS+=("/health 200 first reached|OK|${boot_ms}ms from cluster:up")
       else
-        step "B-03" "FAIL" "/health no 200 after 60s"
-        CLUSTER_ROWS+=("/health|FAIL|no 200 after 60s; see $LOG_DIR/cluster-health.log")
+        step "B-03" "FAIL" "/health no 200 after 60s — see $LOG_DIR/cluster-health.log"
         CLUSTER_ROWS+=("/health 200 first reached|FAIL|never reached within 60s")
         fail_total
       fi
 
-      # Step B-4: /.well-known/interlace/index.json
-      wk_body=$(curl -s -m 3 "http://localhost:8787/.well-known/interlace/index.json" 2>/dev/null || true)
-      if echo "$wk_body" | python3 -c "import json,sys; d=json.loads(sys.stdin.read()); sys.exit(0 if isinstance(d, dict) else 1)" 2>/dev/null; then
-        step "B-04" "OK" "/.well-known/interlace/index.json returned valid JSON"
-        CLUSTER_ROWS+=("/.well-known/interlace/index.json|OK|valid JSON")
+      # Step B-4: what the gateway answers a caller with no lease. The gate
+      # asks the same of the code the image is built from, beside a stand-in
+      # for notme. Here notme answers for itself, and may start to listen
+      # after the gateway does, so while one is not the expected one they are
+      # all asked for again, until 30s have passed.
+      answers_log="$LOG_DIR/gateway-answers.log"
+      answers_ok=0
+      answers_by=$((SECONDS + 30))
+      while true; do
+        if (cd "$CLOISTER_DIR" && node dev/gateway-answers.mjs http://localhost:8787) >"$answers_log" 2>&1; then
+          answers_ok=1; break
+        fi
+        if [ "$SECONDS" -ge "$answers_by" ]; then break; fi
+        sleep 1
+      done
+      if [ "$answers_ok" = "1" ]; then
+        step "B-04" "OK" "the gateway answers a caller with no lease as expected"
+        CLUSTER_ROWS+=("answers with no lease|OK|$(wc -l <"$answers_log" | tr -d ' ') as expected")
       else
-        step "B-04" "FAIL" "/.well-known/interlace/index.json invalid: ${wk_body:0:120}"
-        CLUSTER_ROWS+=("/.well-known/interlace/index.json|FAIL|invalid JSON")
-        fail_total
-      fi
-
-      # Step B-4b: /mcp tools/list contains mache_* and lsp_* — the
-      # dynamic-tools discovery regression guard. Filed as cloister-91e5d4
-      # (mache empty) + caught 2026-05-11 after Phase 1's lifecycle fix
-      # appeared to pass in fixture tests but the workerd network
-      # restriction silently blocked the real outbound. This step probes
-      # the LIVE MCP face and asserts the dynamic catalog is non-empty
-      # for both upstream MCP servers. Without this guard, future
-      # regressions in the lifecycle / network-allow / session-handshake
-      # paths would only surface to end users running `task cluster:up`.
-      tools_body=$(curl -s -m 5 -X POST "http://localhost:8787/mcp" \
-        -H 'Content-Type: application/json' \
-        -d '{"jsonrpc":"2.0","method":"tools/list","id":1}' 2>/dev/null || true)
-      mache_count=$(echo "$tools_body" | python3 -c "
-import json, sys
-try:
-    d = json.loads(sys.stdin.read())
-    tools = d.get('result', {}).get('tools', [])
-    print(sum(1 for t in tools if t.get('name', '').startswith('mache_')))
-except Exception:
-    print(0)
-" 2>/dev/null || echo "0")
-      lsp_count=$(echo "$tools_body" | python3 -c "
-import json, sys
-try:
-    d = json.loads(sys.stdin.read())
-    tools = d.get('result', {}).get('tools', [])
-    print(sum(1 for t in tools if t.get('name', '').startswith('lsp_')))
-except Exception:
-    print(0)
-" 2>/dev/null || echo "0")
-      if [ "$mache_count" -gt 0 ] && [ "$lsp_count" -gt 0 ]; then
-        step "B-04b" "OK" "/mcp tools/list — $mache_count mache_* + $lsp_count lsp_* tools advertised"
-        CLUSTER_ROWS+=("/mcp tools/list mache_*|OK|$mache_count tools")
-        CLUSTER_ROWS+=("/mcp tools/list lsp_*|OK|$lsp_count tools")
-      else
-        step "B-04b" "FAIL" "/mcp tools/list — mache_*=$mache_count lsp_*=$lsp_count (one or both empty)"
-        CLUSTER_ROWS+=("/mcp tools/list mache_*|FAIL|$mache_count tools (expected >0); see cloister-91e5d4")
-        CLUSTER_ROWS+=("/mcp tools/list lsp_*|FAIL|$lsp_count tools (expected >0)")
+        step "B-04" "FAIL" "the gateway answers a caller with no lease otherwise — see $answers_log"
+        cat "$answers_log"
+        CLUSTER_ROWS+=("answers with no lease|FAIL|see $answers_log")
         fail_total
       fi
     else
       step "B-03" "SKIP" "/health (cluster not up)"
-      step "B-04" "SKIP" "/.well-known (cluster not up)"
-      step "B-04b" "SKIP" "/mcp tools/list (cluster not up)"
+      step "B-04" "SKIP" "answers with no lease (cluster not up)"
       CLUSTER_ROWS+=("/health 200 first reached|SKIP|only $last_status services Up")
     fi
 

@@ -8,8 +8,9 @@ and normal `cloister` commands must not depend on them at runtime.
 The first-party command lives under [`cli/`](../cli/) with its entry point at
 [`bin/cloister.mjs`](../bin/cloister.mjs).
 
-[`Taskfile.yml`](../Taskfile.yml) names the task that runs each file here.
-Find a file's task by searching the Taskfile for its path.
+A task runs most of these files: search the Taskfiles for a file's path to
+find its task. The comment at the top of a file no task names says what runs
+it.
 
 Tests for these files are in [`dev/test/`](test/).
 

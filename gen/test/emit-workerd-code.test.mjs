@@ -25,6 +25,11 @@
 // length, pushed by a client a lease admits, over two runs of the gateway
 // (ADR-0003).
 //
+// And it asks this checkout's gateway what `task cluster:test` asks the one
+// it starts from the images (dev/gateway-answers.mjs), and what that run
+// cannot: the tools it lists for a caller a lease admits, from each MCP
+// server its host dials.
+//
 // What it does not do: build the image. melange and apko are not part of the
 // gate, so the step's shell runs here, not in melange's.
 //
@@ -33,8 +38,8 @@
 
 import { after, test } from "node:test";
 import { strict as assert } from "node:assert";
-import { spawnSync } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
+import { execFile, spawnSync } from "node:child_process";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request } from "node:http";
@@ -42,11 +47,13 @@ import { createRequire } from "node:module";
 import { connect, createServer as createSocketServer } from "node:net";
 import { dirname, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { parse as parseYaml } from "yaml";
 
 import { CODE_IMPORT, GATEWAY_BINDINGS, WORKER_ENTRY, WORKER_MODULE, codeCapnp, renderGatewayConfig, templateCode, templateDigest } from "../../cli/lib/cluster/gateway-config.mjs";
 import { GATEWAY_ARGS, GATEWAY_CONFIG, GATEWAY_DIRECTORY, GATEWAY_FILES, GATEWAY_IMPORT_PATH, GATEWAY_MOUNT, GATEWAY_WORKER } from "../../cli/lib/cluster/gateway-host.mjs";
 import { parseTomlToCluster } from "../../cli/lib/cluster/toml-to-cluster.mjs";
+import { authorityOf } from "../../cli/lib/cluster/worker-connections.mjs";
 import { evalGatewayConfig } from "../../lint/lib/workerd-config.mjs";
 import { get, runToExit, sandbox, startWorkerd, stopWorkerd } from "../../lint/lib/workerd-run.mjs";
 import { testAuthority, windowAt } from "../../test/helpers/lease-cert.ts";
@@ -158,6 +165,29 @@ function cluster(dir, from = REPO) {
   assert.ok(sockets.length > 0, "the gateway's config serves no socket");
   const flags = [`--directory-path=${disks[0].name}=${join(dir, "store")}`, ...sockets.map((s) => `--socket-addr=${s.name}=unix:${s.path}`)];
   return { mount, config, flags, sockets: sockets.map((s) => s.path) };
+}
+
+/**
+ * Serve `run` (`cluster`) with the staged code, by the image's command. The
+ * gateway dials each binding in `addresses` at the address there, given as a
+ * placement gives it (`hostStart`, cli/lib/cluster/worker-connections.mjs): a
+ * flag, and the authority a request through the binding names. workerd's
+ * environment is `env`, and those authorities.
+ */
+function serve({ config, flags, sockets }, addresses = {}, env = process.env) {
+  const dialled = Object.entries(addresses);
+  return startWorkerd(
+    [...imageArgs(stagedCode().root, config), ...flags, ...dialled.map(([name, address]) => `--external-addr=${GATEWAY_WORKER}.${name}=${address}`)],
+    sockets,
+    { path: "/health", env: hostEnvironment(Object.fromEntries(dialled.map(([name, address]) => [name, authorityOf(address)])), env) },
+  );
+}
+
+/** Have `server` listen on the unix socket `path` until the test `t` ends. Its address, as workerd reads one. */
+async function listening(t, server, path) {
+  await new Promise((done, fail) => server.once("error", fail).listen(path, done));
+  t.after(() => new Promise((closed) => server.close(closed)));
+  return `unix:${path}`;
 }
 
 test("the build writes the Worker wrangler bundles and code.capnp beside it, which names each wasm module it wrote", { timeout: 180_000 }, () => {
@@ -273,11 +303,10 @@ test("melange.yaml's step stages what the build wrote where the image keeps its 
 });
 
 test("the staged code serves this checkout's gateway/ by the image's command", { timeout: 180_000 }, async () => {
-  const { root } = stagedCode();
   const dir = join(work, "serve");
   mkdirSync(dir);
   const run = cluster(dir);
-  const workerd = await startWorkerd([...imageArgs(root, run.config), ...run.flags], run.sockets, { path: "/health", env: hostEnvironment() });
+  const workerd = await serve(run);
   try {
     for (const socket of run.sockets) {
       const health = await get(socket, "/health");
@@ -325,11 +354,10 @@ function onTheWire(socketPath, method, path, host = "gateway.test") {
 }
 
 test("a HEAD is answered with its GET's status and fields, the content's length among them, and no content (ADR-0002)", { timeout: 180_000 }, async () => {
-  const { root } = stagedCode();
   const dir = join(work, "head");
   mkdirSync(dir);
   const run = cluster(dir);
-  const workerd = await startWorkerd([...imageArgs(root, run.config), ...run.flags], run.sockets, { path: "/health", env: hostEnvironment() });
+  const workerd = await serve(run);
   try {
     // An answer a route writes as JSON text, a page it writes as bytes, and one of the registry's.
     for (const path of ["/health", "/.well-known/mcp-registry/v0.1/servers", "/v2/_catalog"]) {
@@ -346,19 +374,17 @@ test("a HEAD is answered with its GET's status and fields, the content's length 
 });
 
 test("a request the gateway has nothing for is answered alike, byte for byte: where no tenant is, and by a tenant's own gateway (ADR-0002, amended 2026-12-25)", { timeout: 180_000 }, async () => {
-  const { root } = stagedCode();
-  const run = async (name, from, authorities, flags) => {
+  const run = async (name, from, addresses) => {
     const dir = join(work, name);
     mkdirSync(dir);
-    const { config, flags: own, sockets } = cluster(dir, from);
-    const workerd = await startWorkerd([...imageArgs(root, config), ...own, ...flags], sockets, { path: "/health", env: hostEnvironment(authorities) });
-    return { workerd, socket: sockets[0] };
+    const served = cluster(dir, from);
+    return { workerd: await serve(served, addresses), socket: served.sockets[0] };
   };
   // This checkout's gateway is alice's, and in front of it is the gateway of
   // a cluster that serves tenants.
-  const alice = await run("tenant", REPO, {}, []);
+  const alice = await run("tenant", REPO, {});
   try {
-    const front = await run("tenants", join(REPO, "recipes", "multi-tenant-smoke"), { T_ALICE: "localhost" }, [`--external-addr=${GATEWAY_WORKER}.T_ALICE=unix:${alice.socket}`]);
+    const front = await run("tenants", join(REPO, "recipes", "multi-tenant-smoke"), { T_ALICE: `unix:${alice.socket}` });
     try {
       const ask = (host, path) => onTheWire(front.socket, "GET", path, host);
       const peer = `/interlace/peers/sha256:${"0".repeat(64)}`;
@@ -383,7 +409,6 @@ test("a request the gateway has nothing for is answered alike, byte for byte: wh
 });
 
 test("a relayed request is answered as far as its peer goes, and 502 when the peer gives no answer (ADR-0002, amended 2026-12-25)", { timeout: 180_000 }, async (t) => {
-  const { root } = stagedCode();
   // What alice's peer sends, by the path it is asked for, before it ends the
   // connection. It holds one it is asked for /held on. bob's has no address.
   const sends = {
@@ -394,7 +419,6 @@ test("a relayed request is answered as far as its peer goes, and 502 when the pe
     "/length":   "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\npart",
     "/chunks":   "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\npart\r\n",
   };
-  const at = sandbox("cloister-peer-");
   const peer = createSocketServer((socket) => {
     socket.on("error", () => {});
     socket.once("data", (asked) => {
@@ -403,21 +427,14 @@ test("a relayed request is answered as far as its peer goes, and 502 when the pe
       else socket.end(sends[path]);
     });
   });
-  t.after(async () => {
-    await new Promise((done) => peer.close(done));
-    rmSync(at, { recursive: true });
-  });
-  await new Promise((done, fail) => peer.once("error", fail).listen(join(at, "alice"), done));
-
   const dir = join(work, "relays");
   mkdirSync(dir);
-  const { config, flags, sockets } = cluster(dir, join(REPO, "recipes", "multi-tenant-smoke"));
-  const run = await startWorkerd(
-    [...imageArgs(root, config), ...flags, `--external-addr=${GATEWAY_WORKER}.T_ALICE=unix:${join(at, "alice")}`],
-    sockets, { path: "/health", env: hostEnvironment({ T_ALICE: "localhost" }) },
-  );
+  const T_ALICE = await listening(t, peer, join(dir, "alice.sock"));
+  const served = cluster(dir, join(REPO, "recipes", "multi-tenant-smoke"));
+  const [gateway] = served.sockets;
+  const run = await serve(served, { T_ALICE });
   try {
-    const ask = (host, path) => onTheWire(sockets[0], "GET", path, host);
+    const ask = (host, path) => onTheWire(gateway, "GET", path, host);
     const nothing = await ask("alice.cluster.example", "/nothing");
     assert.match(nothing.head, /^HTTP\/1\.1 502 Bad Gateway\r\n/);
     assert.equal(nothing.content, "bad gateway");
@@ -441,7 +458,7 @@ test("a relayed request is answered as far as its peer goes, and 502 when the pe
     assert.equal(chunks.content, "4\r\npart\r\n0\r\n\r\n");
 
     // A client that leaves ends its request at the peer, which is no failure of the peer's.
-    const client = connect(sockets[0], () => client.write("GET /held HTTP/1.1\r\nHost: alice.cluster.example\r\n\r\n"));
+    const client = connect(gateway, () => client.write("GET /held HTTP/1.1\r\nHost: alice.cluster.example\r\n\r\n"));
     client.on("error", () => {});
     const [held] = await once(peer, "held", { signal: AbortSignal.timeout(30_000) });
     client.destroy();
@@ -455,7 +472,6 @@ test("a relayed request is answered as far as its peer goes, and 502 when the pe
 });
 
 test("a value of the gateway's configuration is read from its host's environment when the host declares it, and never when it does not (§5)", { timeout: 180_000 }, async () => {
-  const { root } = stagedCode();
   // The identity bridge answers by the actor's fingerprint, which cluster.toml
   // leaves to INTERLACE_ACTOR_FP, and is disabled, a 404, without one.
   const name = "INTERLACE_ACTOR_FP";
@@ -474,7 +490,7 @@ test("a value of the gateway's configuration is read from its host's environment
     mkdirSync(dir);
     const run = cluster(dir);
     if (text !== null) writeFileSync(run.config, text);
-    const workerd = await startWorkerd([...imageArgs(root, run.config), ...run.flags], run.sockets, { path: "/health", env: hostEnvironment({}, { ...ambient, ...env }) });
+    const workerd = await serve(run, {}, { ...ambient, ...env });
     try {
       const got = await get(run.sockets[0], "/.well-known/openid-configuration");
       assert.equal(got.status, status, `${label}: ${got.body}`);
@@ -500,7 +516,6 @@ function getAs(socketPath, path, host) {
 }
 
 test("a request through a binding names the authority of the address its host dials, and the client's path and query (ADR-0075 §18)", { timeout: 180_000 }, async () => {
-  const { root } = stagedCode();
   // notme-identity, which the identity route reaches through NOTME: it
   // answers with the Host and the target each request names.
   const seen = [];
@@ -525,8 +540,7 @@ test("a request through a binding names the authority of the address its host di
     const dir = join(work, `authorities-${i}`);
     mkdirSync(dir);
     const run = cluster(dir);
-    const flag = `--external-addr=${GATEWAY_WORKER}.NOTME=${address}`;
-    const workerd = await startWorkerd([...imageArgs(root, run.config), ...run.flags, flag], run.sockets, { path: "/health", env: hostEnvironment({ NOTME: authority }) });
+    const workerd = await serve(run, { NOTME: address });
     try {
       seen.length = 0;
       const got = await getAs(run.sockets[0], "/identity/x/y?z=1", "client.example");
@@ -556,29 +570,33 @@ function send(socketPath, { request: signed, body }) {
   });
 }
 
-test("a blob larger than one call to its store carries is pushed over two runs of the gateway, and pulled with its length (ADR-0003, amended 2026-12-25)", { timeout: 180_000 }, async () => {
-  const { root } = stagedCode();
-  // notme-identity, whose CA bundle names the key the gateway's host pins as
-  // its root: the gateway admits a push signed under a certificate of its.
+/**
+ * This checkout's cluster, in `dir`, with a gateway that admits a caller: its
+ * host pins the root of an authority made here, and dials for notme-identity
+ * a server that gives out that authority's CA bundle. `start` serves it, its
+ * gateway dialling `addresses` too, and `certified` is a certificate the
+ * authority mints for `scope`, as long as the gateway's policy lets one be.
+ */
+async function admitting(t, dir) {
   const authority = await testAuthority();
-  const notme = createServer((_, res) => {
+  const NOTME = await listening(t, createServer((_, res) => {
     authority.caBundle().then((bundle) => res.end(JSON.stringify(bundle)), (error) => res.destroy(error));
-  });
-  await new Promise((listening) => notme.listen(0, "127.0.0.1", listening));
-  const address = `127.0.0.1:${notme.address().port}`;
+  }), join(dir, "NOTME.sock"));
   const pin = { INTERLACE_ROOT_PUBKEY: authority.masterPubkeyB64Std };
-
-  const dir = join(work, "registry");
-  mkdirSync(dir);
   const run = cluster(dir);
   writeFileSync(run.config, renderGatewayConfig(TEMPLATE, await clusterDeclaring("INTERLACE_ROOT_PUBKEY", pin.INTERLACE_ROOT_PUBKEY), DECLARATION));
-  const serve = () => startWorkerd(
-    [...imageArgs(root, run.config), ...run.flags, `--external-addr=${GATEWAY_WORKER}.NOTME=${address}`],
-    run.sockets,
-    { path: "/health", env: hostEnvironment({ NOTME: address }, { ...process.env, ...pin }) },
-  );
+  return {
+    run,
+    start: (addresses = {}) => serve(run, { NOTME, ...addresses }, { ...process.env, ...pin }),
+    certified: (scope) => authority.mint({ scope }, windowAt(Date.now(), DECLARATION.policy.maxCertLifetimeSeconds ?? 300)),
+  };
+}
 
-  const certificate = await authority.mint({ scope: "oci:write:wire/app" }, windowAt(Date.now(), DECLARATION.policy.maxCertLifetimeSeconds ?? 300));
+test("a blob larger than one call to its store carries is pushed over two runs of the gateway, and pulled with its length (ADR-0003, amended 2026-12-25)", { timeout: 180_000 }, async (t) => {
+  const dir = join(work, "registry");
+  mkdirSync(dir);
+  const { run, start, certified } = await admitting(t, dir);
+  const certificate = await certified("oci:write:wire/app");
   const push = async (method, path, body) => send(run.sockets[0], await signedRequest({
     method, url: `http://gateway.test${path}`, body, tsMs: Date.now(), certB64: certificate,
   }));
@@ -586,7 +604,7 @@ test("a blob larger than one call to its store carries is pushed over two runs o
   const digest = `sha256:${createHash("sha256").update(blob).digest("hex")}`;
   const half = (17 << 20) + 3;
 
-  let workerd = await serve();
+  let workerd = await start();
   try {
     const opened = await push("POST", "/v2/wire/app/blobs/uploads/", Buffer.alloc(0));
     assert.equal(opened.status, 202, opened.text);
@@ -597,7 +615,7 @@ test("a blob larger than one call to its store carries is pushed over two runs o
     // What has arrived is the store's, so the next request may reach another run.
     await stopWorkerd(workerd);
     for (const socket of run.sockets) rmSync(socket, { force: true });
-    workerd = await serve();
+    workerd = await start();
     const ended = await push("PUT", `${upload}?digest=${digest}`, blob.subarray(half));
     assert.deepEqual([ended.status, ended.headers["docker-content-digest"]], [201, digest], ended.text);
 
@@ -610,7 +628,84 @@ test("a blob larger than one call to its store carries is pushed over two runs o
     assert.deepEqual(await onTheWire(run.sockets[0], "HEAD", path), { head: pulled.head, content: "" });
   } finally {
     await stopWorkerd(workerd);
+  }
+});
+
+test("this checkout's gateway answers a caller with no lease as `task cluster:test` expects it to, notme's health among the answers", { timeout: 180_000 }, async (t) => {
+  const dir = join(work, "no-lease");
+  mkdirSync(dir);
+  const notme = createServer((req, res) => (req.url === "/health" ? res.end("ok") : res.writeHead(404).end()));
+  const NOTME = await listening(t, notme, join(dir, "NOTME.sock"));
+  const run = cluster(dir);
+  const workerd = await serve(run, { NOTME });
+  try {
+    const asked = () => promisify(execFile)(process.execPath, [join(REPO, "dev", "gateway-answers.mjs"), `unix:${run.sockets[0]}`], { timeout: 60_000 });
+    const lines = (health) => ["ok    GET /health", "ok    GET /.well-known/mcp-registry/v0.1/servers", health, "ok    POST /mcp", ""].join("\n");
+    assert.deepEqual(await asked(), { stdout: lines("ok    GET /identity/health"), stderr: "" });
+    // The health it read is notme's: with notme gone, the gateway has none to relay.
     await new Promise((closed) => notme.close(closed));
+    await assert.rejects(asked(), { code: 1, stdout: lines('FAIL  GET /identity/health is answered 502 "bad gateway", not 200 saying "ok"'), stderr: "" });
+  } finally {
+    await stopWorkerd(workerd);
+  }
+});
+
+/** An MCP server with sessions, which speaks the version it is asked to and lists a tool for each of `names`. */
+function mcpServer(names) {
+  const session = randomUUID();
+  return createServer((req, res) => {
+    let message = "";
+    req.setEncoding("utf8");
+    req.on("data", (chunk) => (message += chunk));
+    req.on("end", () => {
+      const { id, method, params } = JSON.parse(message);
+      const answer = (result, headers) => {
+        res.writeHead(200, { "content-type": "application/json", ...headers });
+        res.end(JSON.stringify({ jsonrpc: "2.0", id, result }));
+      };
+      if (method === "initialize") {
+        answer(
+          { protocolVersion: params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "a stand-in", version: "0" } },
+          { "mcp-session-id": session },
+        );
+      } else if (req.headers["mcp-session-id"] !== session) {
+        res.writeHead(400).end();
+      } else if (method === "tools/list") {
+        answer({ tools: names.map((name) => ({ name, inputSchema: { type: "object" } })) });
+      } else {
+        res.writeHead(202).end();
+      }
+    });
+  });
+}
+
+test("a caller a lease admits is listed every tool this checkout declares, from each MCP server its gateway's host dials (ADR-0015, ADR-0075 §14)", { timeout: 180_000 }, async (t) => {
+  const dir = join(work, "listing");
+  mkdirSync(dir);
+  const { run, start, certified } = await admitting(t, dir);
+  const kinds = DECLARATION.routes.flatMap(({ kind }) => kind.mcp?.backends ?? []).map(({ kind }) => kind);
+  // Each server lists the tools its backends claim of it.
+  const servers = Map.groupBy(kinds.flatMap(({ mcpProxy }) => mcpProxy ?? []), ({ serviceBinding }) => serviceBinding);
+  const addresses = {};
+  for (const [binding, proxies] of servers) {
+    addresses[binding] = await listening(t, mcpServer([...new Set(proxies.flatMap(({ claims }) => claims))]), join(dir, `${binding}.sock`));
+  }
+  const declared = kinds.flatMap(({ durableObject, mcpProxy }) => [
+    ...(durableObject?.tools ?? []).map(({ name }) => name),
+    ...(mcpProxy?.claims ?? []).map((claim) => `${mcpProxy.stripPrefix ?? ""}${claim}`),
+  ]);
+  const workerd = await start(addresses);
+  try {
+    const listed = await send(run.sockets[0], await signedRequest({
+      url: "http://gateway.test/mcp",
+      body: Buffer.from(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" })),
+      tsMs: Date.now(),
+      certB64: await certified("*"),
+    }));
+    assert.equal(listed.status, 200, listed.text);
+    assert.deepEqual(JSON.parse(listed.text).result.tools.map(({ name }) => name).sort(), declared.sort());
+  } finally {
+    await stopWorkerd(workerd);
   }
 });
 
