@@ -143,8 +143,8 @@ export function getActorCaBundle(sql: SqlExecutor, epoch: number): ActorCaBundle
 
 /**
  * List all epochs in the archive, ordered by epoch DESC (most recent
- * first). Used to synthesize the `.well-known/interlace/index.json`
- * epoch index + the `/interlace/ca-bundle/list` debugging view.
+ * first): what `.well-known/interlace/index.json` and
+ * `/interlace/ca-bundle` list.
  */
 export function listActorCaBundleEpochs(sql: SqlExecutor): ActorCaBundleEntry[] {
   const rows = sql.exec(

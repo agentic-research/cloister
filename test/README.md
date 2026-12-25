@@ -20,7 +20,7 @@ Top-level files cover cross-cutting surfaces:
 | `blob-store.test.ts` | `BlobStore.put` / `BlobStore.get` round-trip + digest stability. |
 | `trust-store.test.ts` | TrustStore DO RPCs: lease-and-chain advance, attestation append, pending enqueue. |
 | `vault-store.test.ts` | CredentialVault DO: storage, identity gating, KEK source dispatch. |
-| `helpers/` | Shared test fixtures — `signed-request.ts` builds a valid lease envelope for any test that hits `/mcp`; `disclosure-check.ts` checks a disclosure page's records as a holder of the page and the master key does (interlace-spec 0.2.0-draft `DISCLOSURE.md` §5); `refuse-rows.ts` makes a store's table refuse rows, for a test of what follows a write that fails. |
+| `helpers/` | Shared test fixtures — `signed-request.ts` builds a valid lease envelope for any test that hits `/mcp`; `disclosure-check.ts` checks a disclosure page's records as a holder of the page and the master key does (interlace-spec 0.2.0-draft `DISCLOSURE.md` §5); `refuse-rows.ts` makes a store's table refuse rows, for a test of what follows a write that fails, or takes it away, for one of what follows a read that fails. |
 
 ## Subdirectories
 

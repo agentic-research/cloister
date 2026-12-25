@@ -11,7 +11,8 @@
  * actor, with the key its fingerprint names, which the env binding named
  * in `actor.pubkeyBinding` holds, and the epochs TrustStore records; or,
  * in a run, the run's authority and its one epoch (ADR-0042, amended
- * 2026-12-24). Settings that name no actor answer 503 (`misconfigured`).
+ * 2026-12-24). Settings that name no actor answer 503, and so do epochs
+ * that cannot be read (`unpublished`).
  *
  * A gateway that publishes no actor (no `actor.fingerprint` and no
  * `INTERLACE_ACTOR_FP`) opts out of Interlace discovery — the route
@@ -22,10 +23,9 @@
 import { claimMatcher, type EdgeRoute } from "../router.ts";
 import { FIXED_MOUNTS } from "../manifest/route-claims.ts";
 import type { Env } from "../types.ts";
-import { misconfigured, publication, type Publication, type PublishedActor, type ReceiptEpochs } from "./published-actor.ts";
+import { publication, unpublished, type PublishedActor } from "./published-actor.ts";
 import { publishedPage } from "./published-page.ts";
 import { base64Encode } from "../wire/base64.ts";
-import { logEvent } from "../obs/log.ts";
 import { scopeOf } from "./lease-scope.ts";
 import type {
   Backend,
@@ -51,22 +51,15 @@ export class WellKnownInterlaceRoute implements EdgeRoute {
   }
 
   async handle(request: Request, env: Env): Promise<Response> {
-    let published: Publication;
     try {
-      published = await publication(this.manifest, env);
+      const { actor, epochs } = await publication(this.manifest, env);
+      if (actor === null) {
+        return new Response("interlace discovery disabled", { status: 404 });
+      }
+      return await publishedPage(request, synthesize(this.manifest, actor, await epochs.list()));
     } catch (error) {
-      return misconfigured(error, "well_known");
+      return unpublished(error, "well_known");
     }
-    if (published.actor === null) {
-      return new Response("interlace discovery disabled", { status: 404 });
-    }
-
-    // Fetch the receipt epochs for the §2.3 epoch index. An unreachable
-    // or empty TrustStore degrades to an empty array — the index still
-    // emits the 0.2.0 shape so clients can rely on `epochs: []` as a
-    // feature signal vs schema-missing.
-    const epochs = await fetchEpochSummaries(published.epochs);
-    return publishedPage(request, synthesize(this.manifest, published.actor, epochs));
   }
 }
 
@@ -109,8 +102,8 @@ interface InterlaceDoc {
   // The epoch index lets archival verifiers (V-archival) resolve
   // historical pubkeys when replaying receipts against retired epochs.
   // `current_epoch` is the entry with status='active'; null when no
-  // active epoch is registered (e.g. fresh deploy with no key rotated
-  // yet). `epochs[]` carries every archived entry, most-recent first.
+  // epoch is recorded, as before the gateway signs its first receipt.
+  // `epochs[]` carries every recorded entry, most-recent first.
   readonly current_epoch: number | null;
   readonly epochs:        readonly EpochDoc[];
 }
@@ -125,7 +118,7 @@ interface InterlaceDoc {
 export function synthesize(
   manifest: Gateway,
   actor: PublishedActor,
-  epochs: readonly ActorCaBundleEntry[] = [],
+  epochs: readonly ActorCaBundleEntry[],
 ): InterlaceDoc {
   const declared    = manifest.actor;
   const policy      = manifest.policy;
@@ -198,23 +191,4 @@ function backendCapabilities(backend: Backend): CapabilityDoc[] {
  */
 function scopeFor(toolName: string): string {
   return scopeOf("tool", [toolName, undefined]).text;
-}
-
-// ── TrustStore epoch fetch ────────────────────────────────────────────────
-
-/**
- * Fetch the epochs the gateway publishes. Returns an empty array when
- * TrustStore cannot list them (binding missing, RPC throws, etc.) — the
- * index doc still emits the 0.2.0 shape with empty epochs[] so clients
- * can rely on the field's presence.
- */
-async function fetchEpochSummaries(epochs: ReceiptEpochs): Promise<readonly ActorCaBundleEntry[]> {
-  try {
-    return await epochs.list();
-  } catch (error) {
-    // TrustStore unreachable — degrade gracefully. The 0.2.0 shape
-    // still lands; downstream readers see epochs: [].
-    logEvent("warn", { target: "well_known", op: "list_ca_bundle_epochs", outcome: "unavailable", err: error });
-    return [];
-  }
 }

@@ -2,13 +2,14 @@
 //
 // published-actor — what the gateway publishes of itself. `declaredActor`
 // reads the actor the declaration names, whose key is the one its fingerprint
-// names, and `misconfigured` answers for settings that name none. The routes
-// that publish an actor hold what they publish of it
+// names, and `unpublished` answers for settings that name none and for epochs
+// that cannot be read. The routes that publish an actor hold what they publish
+// of it
 // (test/routes/well-known.test.ts, test/routes/well-known-identity.test.ts,
 // test/routes/ca-bundle.test.ts).
 import { describe, it, expect, vi } from "vitest";
 import { ActorConfigError } from "../../src/routes/actor-fingerprint.ts";
-import { declaredActor, misconfigured } from "../../src/routes/published-actor.ts";
+import { EpochsUnavailableError, declaredActor, unpublished } from "../../src/routes/published-actor.ts";
 import { ReceiptConfigError } from "../../src/routes/receipt-emitter.ts";
 import { CaUnavailableError } from "../../src/storage/ca-bundle-cache.ts";
 import type { Env } from "../../src/types.ts";
@@ -87,21 +88,22 @@ describe("declaredActor", () => {
   });
 });
 
-describe("misconfigured", () => {
+describe("unpublished", () => {
   it.each([
-    ["run_misconfigured", new ReceiptConfigError("a run's setting")],
-    ["run_misconfigured", new CaUnavailableError("a run's setting")],
-    ["actor_misconfigured", new ActorConfigError("the actor's setting")],
-  ])("answers a 503 that says %s, not to be cached, and logs the error under the page's name", async (outcome, thrown) => {
+    ["run_misconfigured", new ReceiptConfigError("a run's setting"), {}],
+    ["run_misconfigured", new CaUnavailableError("a run's setting"), {}],
+    ["actor_misconfigured", new ActorConfigError("the actor's setting"), {}],
+    ["epochs_unavailable", new EpochsUnavailableError("the epochs", { cause: new TypeError("why") }), { cause: { type: "TypeError", message: "why" } }],
+  ])("answers a 503 that says %s, not to be cached, and logs the error under the page's name", async (outcome, thrown, more) => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
-      const res = misconfigured(thrown, "a_page");
+      const res = unpublished(thrown, "a_page");
       expect(res.status).toBe(503);
       expect(res.headers.get("content-type")).toBe("application/json; charset=utf-8");
       expect(res.headers.get("cache-control")).toBe("no-store");
       expect(await res.json()).toEqual({ error: outcome });
       expect(error.mock.calls.map(([line]) => JSON.parse(String(line)) as unknown)).toEqual([
-        { target: "a_page", op: "publish_actor", outcome, err: { type: thrown.name, message: thrown.message } },
+        { target: "a_page", op: "publish_actor", outcome, err: { type: thrown.name, message: thrown.message, ...more } },
       ]);
     } finally {
       error.mockRestore();
@@ -112,11 +114,11 @@ describe("misconfigured", () => {
     ["a TypeError", () => new TypeError("not a setting")],
     ["an Error of no class of its own", () => new Error("not a setting")],
     ["a value that is no Error", () => "not a setting"],
-  ])("throws %s again, as no setting's, and logs nothing", (_what, make) => {
+  ])("throws %s again, as it says nothing of what the gateway publishes, and logs nothing", (_what, make) => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       const thrown = make();
-      expect(thrownBy(() => misconfigured(thrown, "well_known"))).toBe(thrown);
+      expect(thrownBy(() => unpublished(thrown, "well_known"))).toBe(thrown);
       expect(error).not.toHaveBeenCalled();
     } finally {
       error.mockRestore();

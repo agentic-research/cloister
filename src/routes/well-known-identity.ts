@@ -95,7 +95,7 @@ import { FIXED_MOUNTS, IDENTITY_BRIDGE_PATHS } from "../manifest/route-claims.ts
 import type { Env } from "../types.ts";
 import type { Backend, Gateway, Route } from "../manifest/types.ts";
 import { backendTools } from "../manifest/spec.ts";
-import { declaredActor, misconfigured, type PublishedActor } from "./published-actor.ts";
+import { declaredActor, unpublished, type PublishedActor } from "./published-actor.ts";
 import { publishedPage } from "./published-page.ts";
 import { ERR_CA_UNAVAILABLE, gateAndVerify } from "./lease-middleware.ts";
 import { receiptedAnswer } from "./receipt-emitter.ts";
@@ -163,7 +163,7 @@ export class WellKnownIdentityBridgeRoute implements EdgeRoute {
     try {
       actor = await declaredActor(this.manifest, env);
     } catch (error) {
-      const refusal = misconfigured(error, "identity_bridge");
+      const refusal = unpublished(error, "identity_bridge");
       // The token endpoint's errors are OAuth's (RFC 6749 §5.2).
       return pathname === IDENTITY_BRIDGE_PATHS.oauthToken ? tokenIssuanceUnavailable() : refusal;
     }
