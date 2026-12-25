@@ -1373,6 +1373,14 @@ upstream through a URL var, which a workerd config does not hold, so it runs
 on Cloudflare alone: `cloister cluster generate` refuses one where it renders
 the gateway's workerd config
 ([ADR-0090](docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md) §8).
+The var, which `urlBinding` names, holds an `http` or `https` URL with no
+username, password, query or fragment. A request is made at that URL with the
+client's path and query beneath it, once the route's `stripPrefix` (its path,
+a path above it, or empty) is taken off: with `https://api.example/v1` in the
+var, a route at `/proxy` that strips `/proxy` sends `/proxy/users?page=2` to
+`https://api.example/v1/users?page=2`
+([ADR-0002](docs/adr/0002-edge-router-protocol-agnostic-backends.md), amended
+2026-12-25).
 
 ## 14. Where to go from here
 

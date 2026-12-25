@@ -389,6 +389,8 @@ test("a relayed request is answered as far as its peer goes, and 502 when the pe
   const sends = {
     "/nothing":  "",
     "/not-http": "hello\r\n\r\n",
+    "/moved":    "HTTP/1.1 302 Found\r\nLocation: /length\r\nContent-Length: 0\r\n\r\n",
+    "//bob/":    "HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\nalice's",
     "/length":   "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\npart",
     "/chunks":   "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\npart\r\n",
   };
@@ -421,6 +423,12 @@ test("a relayed request is answered as far as its peer goes, and 502 when the pe
     assert.equal(nothing.content, "bad gateway");
     assert.deepEqual(await ask("alice.cluster.example", "/not-http"), nothing);
     assert.deepEqual(await ask("gateway.test", "/t/bob/"), nothing);
+
+    // The request goes to the peer alone: its redirect is the answer, and a
+    // path that names another host is a path of the peer's.
+    const moved = await ask("alice.cluster.example", "/moved");
+    assert.match(moved.head, /^HTTP\/1\.1 302 Found\r\n(.*\r\n)*Location: \/length(\r\n|$)/);
+    assert.equal((await ask("alice.cluster.example", "//bob/")).content, "alice's");
 
     // An answer that has begun is relayed as far as it goes. Its client can
     // tell that it stops short of its length. In chunks it cannot: workerd

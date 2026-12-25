@@ -229,7 +229,7 @@ export function upstreamBaseRefusal(base: unknown): string | null {
  * The URL a call is made at: the upstream base, then the path and the query
  * the route parsed, as the caller sent them. Every request the gateway makes
  * to an upstream is at a URL built here, with a credential injected or with
- * none (the audit passthrough).
+ * none (the audit passthrough, an `httpProxy` route's).
  *
  * A caller chooses the path and the query, and nothing else: the path is
  * empty or begins with `/`, the query is empty or begins with `?`, and the

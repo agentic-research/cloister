@@ -21,6 +21,7 @@ import { compileDispatchTable } from "../routes/tenant-dispatch.ts";
 import {
   claimBeneath,
   FIXED_MOUNTS,
+  pathBeneath,
   pathProblem,
   routeAnswerers,
   routeKind,
@@ -153,10 +154,26 @@ function checkRouteKind(route: Route): void {
       `manifest: serviceBindingProxy currently only supports binding "NOTME"; got "${k.serviceBindingProxy.binding}"`,
     );
   }
+  if ("serviceBindingProxy" in k) checkStripPrefix(route, k.serviceBindingProxy.stripPrefix);
+  if ("httpProxy" in k) checkStripPrefix(route, k.httpProxy.stripPrefix);
   // The table TenantDispatchRoute compiles: empty fields, an unknown mode, a
   // duplicate name, a duplicate SNI value and a value no request names are
   // refused.
   if ("tenantDispatch" in k) compileDispatchTable(k.tenantDispatch);
+}
+
+/**
+ * What a proxy takes off a path before it hands the request on is whole
+ * segments every path the route answers begins with (`pathBeneath`): the
+ * route's path, or one above it.
+ */
+function checkStripPrefix(route: Route, stripPrefix: string): void {
+  if (pathBeneath(route.path, stripPrefix) === undefined) {
+    throw new TypeError(
+      `manifest: ${routeKind(route)} route at "${route.path}" has the stripPrefix ${JSON.stringify(stripPrefix)}, ` +
+        "which is neither that path nor a path above it",
+    );
+  }
 }
 
 function checkBackend(b: Backend): void {

@@ -17,6 +17,7 @@ import {
   covers,
   FIXED_MOUNTS,
   hostProblem,
+  pathBeneath,
   pathProblem,
   routeAnswerers,
   unreachable,
@@ -432,6 +433,26 @@ describe("pathProblem", () => {
   });
 });
 
+describe("pathBeneath", () => {
+  // The paths up to four segments, each the prefixes' own, one a prefix is
+  // the start of, or empty.
+  const paths = pathnames(["a", "b", "ab", "a:b", ""], 4);
+
+  it.each(["/", "/a", "/a/b", "/a:b", "/b/a/b"])("leaves something of a path exactly where the claims beneath %s take it", (at) => {
+    const claims = beneath(at);
+    for (const path of paths) {
+      const left = pathBeneath(path, at);
+      expect(left !== undefined, path).toBe(claims.some((c) => claimAnswers(c, "GET", new URL(ORIGIN + path))));
+      if (left !== undefined) expect(`${at === "/" ? "" : at}${left}`).toBe(path);
+    }
+  });
+
+  it("leaves nothing of the prefix itself, and every path whole of an empty prefix", () => {
+    expect(pathBeneath("/a/b", "/a/b")).toBe("");
+    for (const path of paths) expect(pathBeneath(path, "")).toBe(path);
+  });
+});
+
 describe("hostProblem", () => {
   it.each(["alice.example", "alice.example.", "127.0.0.1", "[::1]", "xn--bcher-kva.example"])("%s names a host", (host) => {
     expect(hostProblem(host)).toBeUndefined();
@@ -466,6 +487,22 @@ describe("checkGateway: where each route answers", () => {
     ["/a?b", "a URL parser reads it as another path"],
   ])("refuses a route mounted at %j", (path, problem) => {
     refused(gateway(proxyAt(path)), `manifest: route 1 (httpProxy at ${JSON.stringify(path)}) is mounted where no request reaches: ${problem}`);
+  });
+
+  it.each([
+    ["httpProxy", "/proxy", (stripPrefix: string) => ({ httpProxy: { urlBinding: "U", stripPrefix } }), ["", "/", "/proxy"], ["/pro", "/proxy/", "/proxy/a", "proxy", "/other"]],
+    ["httpProxy", "/a/b", (stripPrefix: string) => ({ httpProxy: { urlBinding: "U", stripPrefix } }), ["", "/", "/a", "/a/b"], ["/b", "/a/b/c", "a/b"]],
+    ["serviceBindingProxy", "/identity", (stripPrefix: string) => ({ serviceBindingProxy: { binding: "NOTME", stripPrefix } }), ["", "/", "/identity"], ["/id", "/identity/", "/identity/a", "identity"]],
+  ] as const)("holds the prefix a %s route at %s strips to its path or one above it", (kind, path, stripping, taken, others) => {
+    for (const stripPrefix of taken) {
+      expect(() => instantiate(gateway({ path, kind: stripping(stripPrefix) })), stripPrefix).not.toThrow();
+    }
+    for (const stripPrefix of others) {
+      refused(
+        gateway({ path, kind: stripping(stripPrefix) }),
+        `manifest: ${kind} route at "${path}" has the stripPrefix ${JSON.stringify(stripPrefix)}, which is neither that path nor a path above it`,
+      );
+    }
   });
 
   it("refuses a route the routes before it answer in full", () => {

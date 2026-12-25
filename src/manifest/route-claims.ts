@@ -179,7 +179,7 @@ export const FIXED_MOUNTS = {
 const PATTERN_SYNTAX = new Set(["\\", ":", "*", "(", ")", "{", "}", "?", "+"]);
 
 /** What a URL parser (WHATWG URL) reads `text` as, or undefined when it reads no URL. */
-function parsedUrl(text: string, base?: string): URL | undefined {
+export function parsedUrl(text: string, base?: string): URL | undefined {
   try {
     return new URL(text, base);
   } catch {
@@ -227,6 +227,17 @@ export function beneath(path: string): Claim[] {
   if (path === "/") return [claim("any", "/*")];
   const pattern = literalPattern(path);
   return [claim("any", pattern), claim("any", `${pattern}/*`)];
+}
+
+/**
+ * What is left of a request's path once `prefix` is taken off, or undefined
+ * when the path is neither `prefix` nor beneath it: a path `beneath(prefix)`
+ * does not claim. Nothing is left of the prefix itself. The root holds every
+ * path, and taking it off, or an empty prefix, leaves the path as it is.
+ */
+export function pathBeneath(pathname: string, prefix: string): string | undefined {
+  const taken = prefix === "/" ? "" : prefix;
+  return pathname === taken || pathname.startsWith(`${taken}/`) ? pathname.slice(taken.length) : undefined;
 }
 
 /**

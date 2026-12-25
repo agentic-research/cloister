@@ -1,5 +1,4 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
-import { createExecutionContext } from "cloudflare:test";
 import { describe, it, expect } from "vitest";
 import { instantiate } from "../../src/manifest/runtime.ts";
 import type { Backend, Gateway, HttpForwardBackend } from "../../src/manifest/types.ts";
@@ -333,21 +332,6 @@ describe("manifest runtime: httpProxy route kind", () => {
     expect(route.match(new Request("http://x/proxy/something"))).toBe(true);
     expect(route.match(new Request("http://x/proxyx"))).toBe(false); // not a prefix
     expect(route.match(new Request("http://x/other"))).toBe(false);
-  });
-
-  it("returns 503 when the urlBinding is empty", async () => {
-    const m: Gateway = {
-      ...IDENTITY,
-      routes: [
-        { path: "/proxy", kind: { httpProxy: { urlBinding: "ROSARY_MCP_URL", stripPrefix: "/proxy" } } },
-      ],
-    };
-    const [route] = instantiate(m);
-    const res = await route.handle(
-      new Request("http://x/proxy/anything"),
-      { ROSARY_MCP_URL: "" } as unknown as Parameters<typeof route.handle>[1], createExecutionContext(),
-    );
-    expect(res.status).toBe(503);
   });
 });
 

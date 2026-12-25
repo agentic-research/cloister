@@ -292,6 +292,7 @@ export const LAYERS = Object.freeze({
   "src/routes/method-not-allowed.ts": "feature/mcp-gateway",
   "src/routes/not-found.ts": "feature/mcp-gateway",
   "src/routes/relay.ts": "feature/mcp-gateway",
+  "src/routes/http-proxy.ts": "feature/mcp-gateway",
   "src/routes/tenant-dispatch.ts": "feature/mcp-gateway",
   "src/routes/well-known.ts": "feature/mcp-gateway",
   "src/routes/well-known-identity.ts": "feature/mcp-gateway",
