@@ -19,7 +19,9 @@
 // a request through the binding names it, and a peer reads its own name.
 //
 // And it reads what the gateway sends as it is on the wire, where workerd has
-// the last word: a HEAD's answer goes without its content (ADR-0002).
+// the last word: a HEAD's answer goes without its content (ADR-0002), and a
+// blob the registry reads in parts goes with its length, pushed by a client a
+// lease admits, over two runs of the gateway (ADR-0003).
 //
 // What it does not do: build the image. melange and apko are not part of the
 // gate, so the step's shell runs here, not in melange's.
@@ -30,6 +32,7 @@
 import { after, test } from "node:test";
 import { strict as assert } from "node:assert";
 import { spawnSync } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request } from "node:http";
 import { createRequire } from "node:module";
@@ -43,6 +46,8 @@ import { GATEWAY_ARGS, GATEWAY_CONFIG, GATEWAY_DIRECTORY, GATEWAY_FILES, GATEWAY
 import { parseTomlToCluster } from "../../cli/lib/cluster/toml-to-cluster.mjs";
 import { evalGatewayConfig } from "../../lint/lib/workerd-config.mjs";
 import { get, runToExit, sandbox, startWorkerd, stopWorkerd } from "../../lint/lib/workerd-run.mjs";
+import { testAuthority, windowAt } from "../../test/helpers/lease-cert.ts";
+import { signedRequest } from "../../test/helpers/signed-request.ts";
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const SCRIPT = join(REPO, "gen", "emit-workerd-code.mjs");
@@ -284,6 +289,18 @@ test("the staged code serves this checkout's gateway/ by the image's command", {
 });
 
 /**
+ * This checkout's cluster.toml, parsed, its gateway's host declaring one more
+ * env row, `name`, that holds `value`. The parser freezes what it returns, so
+ * the row is added to a copy, as a cluster.toml that declares it would parse.
+ */
+async function clusterDeclaring(name, value) {
+  const parsed = structuredClone(await parseTomlToCluster(readFileSync(join(REPO, "cluster.toml"), "utf8")));
+  const host = parsed.bundles.find((b) => b.workerdServiceName === GATEWAY_WORKER && b.kind.external);
+  host.kind.external.env.push({ name, value, connection: "", path: "", secret: "", secretKey: "" });
+  return parsed;
+}
+
+/**
  * What the server on the unix socket `socketPath` sends in answer to one
  * request, as it is on the wire: its head, and what follows it.
  */
@@ -329,12 +346,8 @@ test("a value of the gateway's configuration is read from its host's environment
   // leaves to INTERLACE_ACTOR_FP, and is disabled, a 404, without one.
   const name = "INTERLACE_ACTOR_FP";
   const fingerprint = `sha256:${"ab".repeat(32)}`;
-  // The parser freezes what it returns; the row is added to a copy, as a
-  // cluster.toml that declares it would parse.
-  const parsed = structuredClone(await parseTomlToCluster(readFileSync(join(REPO, "cluster.toml"), "utf8")));
+  const parsed = await clusterDeclaring(name, fingerprint);
   assert.equal(parsed.gateway.actor.fingerprint, "", "cluster.toml declares the actor's fingerprint, so the bridge would not read the environment");
-  const host = parsed.bundles.find((b) => b.workerdServiceName === GATEWAY_WORKER && b.kind.external);
-  host.kind.external.env.push({ name, value: fingerprint, connection: "", path: "", secret: "", secretKey: "" });
   // workerd's environment is the run's alone, so a variable it is not given is unset.
   const { [name]: _, ...ambient } = process.env;
   const runs = [
@@ -410,6 +423,80 @@ test("a request through a binding names the authority of the address its host di
       await stopWorkerd(workerd);
       await new Promise((closed) => peer.close(closed));
     }
+  }
+});
+
+/** The answer of the server on the unix socket `socketPath` to a request a lease signs. */
+function send(socketPath, { request: signed, body }) {
+  return new Promise((done, fail) => {
+    const { host, pathname, search } = new URL(signed.url);
+    const headers = { ...Object.fromEntries(signed.headers), host, "content-length": body.length };
+    const req = request({ socketPath, path: pathname + search, method: signed.method, headers }, (res) => {
+      let text = "";
+      res.setEncoding("utf8");
+      res.on("data", (chunk) => (text += chunk));
+      res.on("end", () => done({ status: res.statusCode, headers: res.headers, text }));
+    });
+    req.on("error", fail);
+    req.end(body);
+  });
+}
+
+test("a blob larger than one call to its store carries is pushed over two runs of the gateway, and pulled with its length (ADR-0003, amended 2026-12-25)", { timeout: 180_000 }, async () => {
+  const { root } = stagedCode();
+  // notme-identity, whose CA bundle names the key the gateway's host pins as
+  // its root: the gateway admits a push signed under a certificate of its.
+  const authority = await testAuthority();
+  const notme = createServer((_, res) => {
+    authority.caBundle().then((bundle) => res.end(JSON.stringify(bundle)), (error) => res.destroy(error));
+  });
+  await new Promise((listening) => notme.listen(0, "127.0.0.1", listening));
+  const address = `127.0.0.1:${notme.address().port}`;
+  const pin = { INTERLACE_ROOT_PUBKEY: authority.masterPubkeyB64Std };
+
+  const dir = join(work, "registry");
+  mkdirSync(dir);
+  const run = cluster(dir);
+  writeFileSync(run.config, renderGatewayConfig(TEMPLATE, await clusterDeclaring("INTERLACE_ROOT_PUBKEY", pin.INTERLACE_ROOT_PUBKEY), DECLARATION));
+  const serve = () => startWorkerd(
+    [...imageArgs(root, run.config), ...run.flags, `--external-addr=${GATEWAY_WORKER}.NOTME=${address}`],
+    run.sockets,
+    { path: "/health", env: hostEnvironment({ NOTME: address }, { ...process.env, ...pin }) },
+  );
+
+  const certificate = await authority.mint({ scope: "oci:write:wire/app" }, windowAt(Date.now(), DECLARATION.policy.maxCertLifetimeSeconds ?? 300));
+  const push = async (method, path, body) => send(run.sockets[0], await signedRequest({
+    method, url: `http://gateway.test${path}`, body, tsMs: Date.now(), certB64: certificate,
+  }));
+  const blob = randomBytes((33 << 20) + 7);
+  const digest = `sha256:${createHash("sha256").update(blob).digest("hex")}`;
+  const half = (17 << 20) + 3;
+
+  let workerd = await serve();
+  try {
+    const opened = await push("POST", "/v2/wire/app/blobs/uploads/", Buffer.alloc(0));
+    assert.equal(opened.status, 202, opened.text);
+    const upload = opened.headers.location;
+    const begun = await push("PATCH", upload, blob.subarray(0, half));
+    assert.deepEqual([begun.status, begun.headers.range], [202, `0-${half - 1}`], begun.text);
+
+    // What has arrived is the store's, so the next request may reach another run.
+    await stopWorkerd(workerd);
+    for (const socket of run.sockets) rmSync(socket, { force: true });
+    workerd = await serve();
+    const ended = await push("PUT", `${upload}?digest=${digest}`, blob.subarray(half));
+    assert.deepEqual([ended.status, ended.headers["docker-content-digest"]], [201, digest], ended.text);
+
+    const path = `/v2/wire/app/blobs/${digest}`;
+    const pulled = await onTheWire(run.sockets[0], "GET", path);
+    const fields = pulled.head.toLowerCase().split("\r\n");
+    assert.equal(fields[0], "http/1.1 200 ok");
+    assert.ok(fields.includes(`content-length: ${blob.length}`), `the pull does not name its content's length:\n${pulled.head}`);
+    assert.ok(Buffer.from(pulled.content, "latin1").equals(blob), "the pull's bytes are not the ones pushed");
+    assert.deepEqual(await onTheWire(run.sockets[0], "HEAD", path), { head: pulled.head, content: "" });
+  } finally {
+    await stopWorkerd(workerd);
+    await new Promise((closed) => notme.close(closed));
   }
 });
 

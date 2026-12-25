@@ -1,7 +1,8 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { describe, it, expect } from "vitest";
-import { canonical, digestBytes, digestValue } from "../../src/storage/canonical.ts";
+import { algorithmOf, canonical, digestBytes, digestValue, type Content } from "../../src/storage/canonical.ts";
 import { isDigest } from "../../src/storage/types.ts";
+import { blake3Hex } from "../../src/wire/cas-hash.ts";
 
 const decode = (b: Uint8Array) => new TextDecoder().decode(b);
 
@@ -83,6 +84,45 @@ describe("digest", () => {
     const a = await digestValue({ x: 1 });
     const b = await digestValue({ x: 2 });
     expect(a).not.toBe(b);
+  });
+});
+
+// ── algorithmOf ───────────────────────────────────────────────────────────
+
+describe("algorithmOf", () => {
+  /** `text` as content in the parts it is given, and how often it was read. */
+  function contentOf(...texts: string[]): { content: Content; reads: () => number } {
+    const parts = texts.map((text) => new TextEncoder().encode(text));
+    let reads = 0;
+    const length = parts.reduce((sum, part) => sum + part.byteLength, 0);
+    return { content: { length, parts: () => (reads += 1, parts) }, reads: () => reads };
+  }
+  const WHOLE = new TextEncoder().encode("content in parts");
+
+  it.each([
+    [["content in parts"]],
+    [["content ", "in ", "parts"]],
+    [["", "content in part", "", "s", ""]],
+  ])("says which algorithm names content in the parts %j", async (parts) => {
+    const sha256 = contentOf(...parts);
+    expect(algorithmOf(await digestBytes(WHOLE), sha256.content)).toBe("sha256");
+    // An OCI client's content is hashed once.
+    expect(sha256.reads()).toBe(1);
+    expect(algorithmOf(blake3Hex(WHOLE), contentOf(...parts).content)).toBe("blake3");
+  });
+
+  it("names no content by a digest of other bytes, or by one written another way", async () => {
+    const { content } = contentOf("content ", "in parts");
+    const other = await digestBytes(new TextEncoder().encode("other content"));
+    for (const digest of [other, "", (await digestBytes(WHOLE)).toUpperCase(), `sha256:${await digestBytes(WHOLE)}`]) {
+      expect(algorithmOf(digest, content)).toBeNull();
+    }
+  });
+
+  it("says so of no content too", async () => {
+    const nothing = new Uint8Array(0);
+    expect(algorithmOf(await digestBytes(nothing), contentOf().content)).toBe("sha256");
+    expect(algorithmOf(blake3Hex(nothing), contentOf("").content)).toBe("blake3");
   });
 });
 

@@ -429,8 +429,9 @@ says. Don't edit `CHANGELOG.md`; `task changelog:fold` writes it.
   pending row puts it in the store with `holdPending` or runs the alarm with
   `runAlarmAfter` (`test/helpers/trust-store.ts`): the pool runs an alarm by
   the machine's clock. A test that needs a store's write to fail has its
-  table refuse the row (`refuseRows`, `test/helpers/refuse-rows.ts`), and one
-  that needs a read to fail takes the table away (`loseTable`).
+  table refuse the row, or its removal (`refuseRows` and `refuseRemoval`,
+  `test/helpers/refuse-rows.ts`), and one that needs a read to fail takes the
+  table away (`loseTable`).
 - **Lease verification lives in `src/routes/lease-middleware.ts`** —
   `verifyAndUpsertLease` runs the full pipeline: header parse → clock-
   skew bound → wasm32 cert chain verify → claims required → epoch +
@@ -610,14 +611,22 @@ says. Don't edit `CHANGELOG.md`; `task changelog:fold` writes it.
   and a regeneration reads the lock it replaces with `previousLock`
   (ADR-0083, amended 2026-12-22: the lock is read one way, and its rows are
   declared). Don't parse the lock anywhere else.
+- **One call to a Durable Object carries at most 32 MiB**, so the registry's
+  blobs cross to and from the blob store in parts of at most 8 MiB
+  (`BLOB_PART_SIZE`), and what has arrived of an upload is held in the store
+  (`src/storage/blob-uploads.ts`), never in an isolate's memory: a push's next
+  request may reach another one (ADR-0003 and ADR-0029, amended 2026-12-25).
+  Send a part as a copy (`slice`), not a view (`subarray`), which crosses as
+  the whole buffer it looks into.
 - **Two CAS hash algorithms, intentionally distinct.** SHA-256
   (`crypto.subtle.digest`) is the application-layer digest: bead
   `content_hash`, attestation references, default BlobStore keying.
   BLAKE3-256 (wasm32 FFI to LLO `leyline-cas-ffi`, synchronous via
   `src/wire/cas-hash.ts`) is the substrate digest: blob identity in
   build-cache/v1, arena roots. The build-cache/v1 wire overloads the
-  OCI `sha256:` prefix with BLAKE3 hex — `BlobStore.put` dual-verifies
-  against both algorithms. See
+  OCI `sha256:` prefix with BLAKE3 hex — `algorithmOf`
+  (`src/storage/canonical.ts`) checks a digest a caller names against both
+  algorithms, for a `put` and for an upload's commit. See
   `leyline-schema-spec/build-cache/v1/wire/digest-encoding.md` for the full
   encoding rule.
 

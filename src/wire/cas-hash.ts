@@ -22,7 +22,7 @@
 //     makes too, with the module the build writes.
 
 import wasmModule from "../../rs/target/wasm32-unknown-unknown/release/cloister_cas.wasm";
-import { blake3With, type CasWasmExports } from "./cas-wasm.ts";
+import { blake3OfParts, blake3With, type CasWasmExports } from "./cas-wasm.ts";
 import { hexEncode } from "./hex.ts";
 
 export { BLAKE3_DIGEST_LEN, CasWasmError } from "./cas-wasm.ts";
@@ -35,11 +35,9 @@ export { BLAKE3_DIGEST_LEN, CasWasmError } from "./cas-wasm.ts";
 
 let _instance: WebAssembly.Instance | null = null;
 
-function instance(): WebAssembly.Instance {
-  if (!_instance) {
-    _instance = new WebAssembly.Instance(wasmModule);
-  }
-  return _instance;
+function casExports(): CasWasmExports {
+  _instance ??= new WebAssembly.Instance(wasmModule);
+  return _instance.exports as unknown as CasWasmExports;
 }
 
 /** Test-only — drop the cached instance so a re-instantiation happens. */
@@ -58,19 +56,19 @@ export function _resetInstance(): void {
  * implementation comes from LLO's `leyline-cas-ffi` crate, pinned by
  * SHA in `rs/crates/cas/Cargo.toml` — same hash function every consumer
  * of the substrate sees, byte-for-byte. The instance lives as long as the
- * isolate, so a leak would persist across requests: `blake3With` pairs every
- * alloc with one free.
+ * isolate, so a leak would persist across requests: `blake3OfParts` pairs
+ * every alloc with one free.
  */
 export function blake3Hash(bytes: Uint8Array): Uint8Array {
-  return blake3With(instance().exports as unknown as CasWasmExports, bytes);
+  return blake3With(casExports(), bytes);
 }
 
-/**
- * Convenience: BLAKE3-256 of `bytes`, hex-encoded lowercase. Mirrors the
- * shape of the previous `blake3HexBytes` helper in canonical.ts so the
- * callers (verifyClaimedDigest, BlobStore.put substrate-verify) keep
- * working as drop-in.
- */
+/** BLAKE3-256 of `bytes`, hex-encoded lowercase. */
 export function blake3Hex(bytes: Uint8Array): string {
   return hexEncode(blake3Hash(bytes));
+}
+
+/** BLAKE3-256 of the `length` bytes `parts` hold, one after the other, hex-encoded lowercase. */
+export function blake3HexOfParts(length: number, parts: Iterable<Uint8Array>): string {
+  return hexEncode(blake3OfParts(casExports(), length, parts));
 }

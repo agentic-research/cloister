@@ -1,7 +1,8 @@
-// A store whose table refuses rows, or is gone. A test of what follows a
-// write that fails makes the statement that writes fail, with a SQLite
-// trigger on the table it writes to (`refuseRows`), and one of what follows a
-// read that fails takes the table away (`loseTable`). The store and its
+// A store whose table refuses rows, or their removal, or is gone. A test of
+// what follows a write that fails makes the statement that writes fail, with a
+// SQLite trigger on the table it writes to (`refuseRows`, `refuseRemoval`),
+// and one of what follows a read that fails takes the table away
+// (`loseTable`). The store and its
 // caller run the code they run anywhere, and see what a failed statement
 // gives them, so nothing in `src/` is there for a test.
 //
@@ -24,12 +25,26 @@ export const REFUSED = "refused by the test: SQLITE_CONSTRAINT (extended: SQLITE
  * nothing. A store many tests share is given a `when` of the test's own, and a
  * test undoes it (`takeRows`) before another refuses the same table's rows.
  */
-export async function refuseRows<O extends DurableObject>(
+export function refuseRows<O extends DurableObject>(
   stub: DurableObjectStub<O>, table: string, when?: string,
+): Promise<void> {
+  return refuse(stub, "INSERT", table, when);
+}
+
+/** From now on no row of `table` is removed, or none that `when` holds for (over `OLD`): `refuseRows`, of a removal. */
+export function refuseRemoval<O extends DurableObject>(
+  stub: DurableObjectStub<O>, table: string, when?: string,
+): Promise<void> {
+  return refuse(stub, "DELETE", table, when);
+}
+
+/** Refuse one kind of statement on `table`. The trigger's name is the table's, so `takeRows` drops either. */
+async function refuse<O extends DurableObject>(
+  stub: DurableObjectStub<O>, statement: "INSERT" | "DELETE", table: string, when?: string,
 ): Promise<void> {
   await runInDurableObject(stub, (_, state) => {
     state.storage.sql.exec(
-      `CREATE TRIGGER refuse_${table} BEFORE INSERT ON ${table} ${when === undefined ? "" : `WHEN ${when} `}` +
+      `CREATE TRIGGER refuse_${table} BEFORE ${statement} ON ${table} ${when === undefined ? "" : `WHEN ${when} `}` +
       "BEGIN SELECT RAISE(ABORT, 'refused by the test'); END",
     );
   });
@@ -47,7 +62,7 @@ export async function loseTable<O extends DurableObject>(stub: DurableObjectStub
   });
 }
 
-/** `table` takes every row again. A table that refused none is left as it is. */
+/** `table` takes every row again, and lets each go. A table that refused none is left as it is. */
 export async function takeRows<O extends DurableObject>(stub: DurableObjectStub<O>, table: string): Promise<void> {
   await runInDurableObject(stub, (_, state) => {
     state.storage.sql.exec(`DROP TRIGGER IF EXISTS refuse_${table}`);

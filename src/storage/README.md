@@ -25,7 +25,7 @@ addressed handoff.
 |------|----------------|
 | `bead-canonical.ts` | `bead/v1` canonical-bytes encoder. Byte-stable digest both BeadStore and TrustStore compute independently so attestation rows reference the same hash. |
 | `bundle-canonical.ts` | CBOR canonical encoding for notme's `CABundle`, byte-equal to signet's `pkg/revocation/checker.go`, and the check that a bundle is the pinned root's: its active key is that root, which signed it (`bundleRootProblem`; ADR-0007, amended 2026-12-24). |
-| `canonical.ts` | Lower-level canonical-bytes primitive: sorted-key JSON, UTF-8, no whitespace, SHA-256 digest. Used by every other canonicalizer. |
+| `canonical.ts` | Lower-level canonical-bytes primitive: sorted-key JSON, UTF-8, no whitespace, SHA-256 digest. Used by every other canonicalizer. `algorithmOf` says which of the store's two digest algorithms names content, read by its parts. |
 | `typed-cid.ts` | Falsifiability stub for the ley-line substrate hypothesis (codec + typeFingerprint + contentHash). Parallel to `Digest` in `types.ts`; promoted-or-deleted per `cloister-df79a5`. |
 
 ### TrustStore (singleton per cluster)
@@ -52,7 +52,8 @@ addressed handoff.
 
 | File | Responsibility |
 |------|----------------|
-| `workerd.ts` | DO-SQLite-backed `BlobStore` + `RefStore` implementations. Single-threaded DO = consensus boundary; no locks, no Raft. Prefix-namespaced so multiple stores can coexist. A blob over 1 MiB is held as its chunks, written in one transaction, so the blob store takes the object's `storage`, not its `sql` alone. |
+| `workerd.ts` | DO-SQLite-backed `BlobStore` + `RefStore` implementations. Single-threaded DO = consensus boundary; no locks, no Raft. Prefix-namespaced so multiple stores can coexist. A blob over 1 MiB is held as its chunks, written in one transaction, so the blob store takes the object's `storage`, not its `sql` alone. One call to the object carries at most 32 MiB, so a blob is read in parts of at most 8 MiB ([ADR-0003](../../docs/adr/0003-content-addressed-bead-store.md), amended 2026-12-25). |
+| `blob-uploads.ts` | The registry's uploads: what has arrived of each, held apart from the blobs until its commit makes it one, in one step, or it is removed, a day after its last write (ADR-0003, amended 2026-12-25). |
 | `types.ts` | `Digest` (branded hex string), `BlobStore` / `RefStore` interfaces, `asDigest` / `isDigest` guards. The substrate-free algebra. |
 
 The `CredentialVault` DO lives at [`src/vault-store.ts`](../vault-store.ts)

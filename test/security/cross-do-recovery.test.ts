@@ -18,6 +18,9 @@
 // (`test/helpers/refuse-rows.ts`): the stores and the orchestrator run the
 // code they run anywhere.
 //
+// A push to the registry writes to the blob store and the trust store, and
+// has each of its writes fail the same way (ADR-0029, amended 2026-12-25).
+//
 // Threat-model assertions checked here:
 //
 //   §8 "dangerous case" (3 succeeds, 4 fails) — bead row present but
@@ -44,6 +47,16 @@
 // CLUSTER-singleton TrustStore (idFromName("cluster")); per-test isolation
 // is achieved by giving each test a unique peer fingerprint (peer_attestations
 // is keyed by peer_fingerprint, so different peer ⇒ different chain).
+//
+// ── A push to the registry ──────────────────────────────────────────────
+//
+// The registry's writes cross stores too (`src/routes/oci-registry.ts`;
+// ADR-0029, amended 2026-12-25): the content to BlobStore, that its
+// repository holds it to TrustStore, a tag after that, and last the end of
+// the upload the content came by. No retry queue holds a push, since its
+// client holds the bytes: a push that fails at any of its writes is completed
+// by the same request made again. The last describe here fails each write in
+// turn and makes the request again.
 
 import { env } from "cloudflare:test";
 import { afterEach, describe, expect, it } from "vitest";
@@ -57,7 +70,9 @@ import { storedBead, storedBeads } from "../helpers/bead-store.ts";
 import { asDigest, type Digest } from "../../src/storage/types.ts";
 import { hexEncode } from "../../src/wire/hex.ts";
 import { declaredOrigin, serializeOrigins } from "../../src/wire/origin.ts";
-import { refuseRows, takeRows } from "../helpers/refuse-rows.ts";
+import { OciRegistryRoute } from "../../src/routes/oci-registry.ts";
+import { REFUSED, refuseRemoval, refuseRows, takeRows } from "../helpers/refuse-rows.ts";
+import { GOLDEN_GATEWAY } from "../helpers/signed-request.ts";
 import { runAlarmAfter } from "../helpers/trust-store.ts";
 
 // ── The cluster TrustStore ──────────────────────────────────────────────
@@ -577,3 +592,106 @@ describe("cross-DO recovery (cloister-fff647, wired to production orchestrator i
   });
 });
 
+describe("cross-DO recovery — a push to the registry (ADR-0029, amended 2026-12-25)", () => {
+  // Each request is served by a route of its own, as one that reaches another
+  // isolate is. The pool names no authority, so the gate is off, and each
+  // test pushes to a repository and content no other names.
+  const send = (method: string, path: string, body?: Uint8Array): Promise<Response> =>
+    new OciRegistryRoute({ gateway: GOLDEN_GATEWAY })
+      .handle(new Request(`http://localhost${path}`, { method, body: body ?? null }), env);
+
+  /** Content no other test pushes, which may be a manifest or a layer, and the digest that names it. */
+  async function content(): Promise<{ bytes: Uint8Array; digest: string }> {
+    const manifest = { mediaType: "application/vnd.oci.image.manifest.v1+json", one: crypto.randomUUID() };
+    const bytes = new TextEncoder().encode(JSON.stringify(manifest));
+    return { bytes, digest: await sha256Hex(bytes) };
+  }
+  const repository = () => `recovery/${crypto.randomUUID()}`;
+
+  /** What reading `path` gives: its status, and its content where it has one. */
+  async function read(path: string): Promise<[number, string | null]> {
+    const response = await send("GET", path);
+    const text = await response.text();
+    return [response.status, response.status === 200 ? text : null];
+  }
+
+  afterEach(async () => {
+    for (const table of ["store_blobs", "store_uploads"]) await takeRows(blobStoreStub(env), table);
+    for (const table of ["registry_blob_membership", "registry_tags"]) await takeRows(clusterTrustStore(), table);
+  });
+
+  it.each([
+    {
+      write: "the blob's bytes",
+      fail: (digest: string) => refuseRows(blobStoreStub(env), "store_blobs", `NEW.digest = '${digest}'`),
+      meanwhile: 404,
+    },
+    {
+      write: "that its repository holds it",
+      fail: (digest: string) => refuseRows(clusterTrustStore(), "registry_blob_membership", `NEW.digest = '${digest}'`),
+      meanwhile: 404,
+    },
+    {
+      write: "the end of its upload",
+      fail: () => refuseRemoval(blobStoreStub(env), "store_uploads"),
+      meanwhile: 200,
+    },
+  ])("a blob's push that fails at $write is completed by the same finalize, sent again", async ({ fail, meanwhile }) => {
+    const repo = repository();
+    const { bytes, digest } = await content();
+    const upload = (await send("POST", `/v2/${repo}/blobs/uploads/`)).headers.get("location")!;
+    expect((await send("PATCH", upload, bytes.slice(0, 9))).status).toBe(202);
+    const finalize = () => send("PUT", `${upload}?digest=sha256:${digest}`, bytes.slice(9));
+    await fail(digest);
+
+    await expect(finalize()).rejects.toThrow(REFUSED);
+
+    // What a reader finds in between: no blob its repository does not hold.
+    expect((await read(`/v2/${repo}/blobs/sha256:${digest}`))[0]).toBe(meanwhile);
+
+    for (const table of ["store_blobs", "store_uploads"]) await takeRows(blobStoreStub(env), table);
+    await takeRows(clusterTrustStore(), "registry_blob_membership");
+    expect((await finalize()).status).toBe(201);
+    expect(await read(`/v2/${repo}/blobs/sha256:${digest}`)).toEqual([200, new TextDecoder().decode(bytes)]);
+
+    // The upload is over: one more finalize finds none.
+    const more = await finalize();
+    expect([more.status, await more.json()]).toEqual([
+      404,
+      { errors: [{ code: "BLOB_UPLOAD_UNKNOWN", message: `upload not found: ${upload.split("/").at(-1)}` }] },
+    ]);
+  });
+
+  it.each([
+    {
+      write: "its bytes",
+      fail: (digest: string) => refuseRows(blobStoreStub(env), "store_blobs", `NEW.digest = '${digest}'`),
+      meanwhile: [404, 404],
+    },
+    {
+      write: "that its repository holds it",
+      fail: (digest: string) => refuseRows(clusterTrustStore(), "registry_blob_membership", `NEW.digest = '${digest}'`),
+      meanwhile: [404, 404],
+    },
+    {
+      write: "its tag",
+      fail: () => refuseRows(clusterTrustStore(), "registry_tags"),
+      meanwhile: [200, 404],
+    },
+  ])("a manifest's push that fails at $write is completed by the same one, sent again", async ({ fail, meanwhile }) => {
+    const repo = repository();
+    const { bytes, digest } = await content();
+    const [byDigest, byTag] = [`/v2/${repo}/manifests/sha256:${digest}`, `/v2/${repo}/manifests/latest`];
+    const push = () => send("PUT", byTag, bytes);
+    await fail(digest);
+
+    await expect(push()).rejects.toThrow(REFUSED);
+    expect([(await read(byDigest))[0], (await read(byTag))[0]]).toEqual(meanwhile);
+
+    await takeRows(blobStoreStub(env), "store_blobs");
+    for (const table of ["registry_blob_membership", "registry_tags"]) await takeRows(clusterTrustStore(), table);
+    expect((await push()).status).toBe(201);
+    const text = new TextDecoder().decode(bytes);
+    expect([await read(byDigest), await read(byTag)]).toEqual([[200, text], [200, text]]);
+  });
+});

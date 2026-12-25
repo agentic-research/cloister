@@ -188,3 +188,16 @@ refusals (Shape R: 401, 403, 404, 429; Shape U: 502, 503), and defines
 neither a bound nor an answer for a body over one, so a bound here would give
 the capability an answer it does not have. It waits on the capability
 (threat model §11 row W.12, `cloister-ca2582`).
+
+## Amendment 2026-12-25 — a manifest has a bound of its own
+
+The registry read a manifest up to its cap on a blob. It now reads one up to
+16 MiB, the size build-cache/v1 asks a provider to support
+(`leyline-schema-spec/build-cache/v1/wire/manifest-shape.md`), or up to the
+cap on a blob where that is less. A manifest is stored in one call, which
+carries at most 32 MiB. One over the bound gets the same answer as before:
+413, `SIZE_INVALID`.
+
+A blob's cap is unchanged, and an upload is held to it whatever brings its
+bytes: a request that would take the upload past it is refused before any of
+its bytes are stored (ADR-0003, amended 2026-12-25).

@@ -14,7 +14,9 @@ import { blobStoreStub } from "../../src/blob-store.ts";
 import { digestBytes } from "../../src/storage/canonical.ts";
 import type { HeldAs } from "../../src/storage/registry-membership.ts";
 import { asDigest } from "../../src/storage/types.ts";
+import { BLOB_PART_SIZE } from "../../src/storage/workerd.ts";
 import { trustStoreStub } from "../../src/trust-store.ts";
+import { randomBytes } from "../helpers/random-bytes.ts";
 import { GOLDEN_GATEWAY } from "../helpers/signed-request.ts";
 import { watchedStores } from "../helpers/watched-stores.ts";
 
@@ -351,6 +353,7 @@ const CONTENTS: readonly (readonly [string, Content])[] = [
   ["a blob", LAYER],
   ["an empty blob", blobOf(new Uint8Array(0))],
   ["a blob the store keeps in chunks", blobOf(new Uint8Array(2 * 1024 * 1024 + 5).fill(7))],
+  ["a blob read in several parts", blobOf(randomBytes(BLOB_PART_SIZE + 5))],
 ];
 
 describe("OciRegistryRoute — a read is answered the same however it is asked for", () => {
@@ -457,7 +460,7 @@ describe("OciRegistryRoute — a read is answered the same however it is asked f
 
   it.each(CONTENTS)("the bytes of %s are read only to be sent", async (_what, content) => {
     expect(await reached(await pushed(content))).toEqual([
-      ["TRUST_STORE.getRegistryMembership", "BLOB_STORE.get"],
+      ["TRUST_STORE.getRegistryMembership", "BLOB_STORE.read"],
       ["TRUST_STORE.getRegistryMembership", "BLOB_STORE.size"],
       ["TRUST_STORE.getRegistryMembership", "BLOB_STORE.size"],
     ]);

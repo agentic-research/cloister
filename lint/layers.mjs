@@ -207,6 +207,7 @@ export const LAYERS = Object.freeze({
   // split, which ADR-0081's import rail lists.
   "src/types.ts": "driver/workerd",
   "src/storage/workerd.ts": "driver/workerd",
+  "src/storage/blob-uploads.ts": "driver/workerd",
   // The vault's CredentialStore, implemented over its Durable Object: core's
   // port (vault-proxy-credential-store.ts), as this driver provides it.
   "src/routes/vault-do-credential-store.ts": "driver/workerd",

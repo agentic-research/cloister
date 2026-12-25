@@ -12,10 +12,13 @@
  * `null` and primitives serialize as JSON. Arrays preserve order. Functions /
  * symbols / undefined are rejected — there is no canonical encoding for them.
  *
- * The digest is SHA-256 over the canonical bytes, hex-encoded lowercase.
+ * The digest is SHA-256 over the canonical bytes, hex-encoded lowercase. A
+ * digest a client gives may be a BLAKE3 one: `algorithmOf` says which.
  */
 
-import { blake3Hex } from "../wire/cas-hash.ts";
+import { createHash } from "node:crypto";
+
+import { blake3HexOfParts } from "../wire/cas-hash.ts";
 import { hexEncode } from "../wire/hex.ts";
 
 import { type Digest, asDigest } from "./types.ts";
@@ -44,24 +47,34 @@ export async function digestValue(value: CanonicalValue): Promise<Digest> {
   return digestBytes(canonical(value));
 }
 
+/** Content in parts: how many bytes it has, and its parts in order, the same each time they are asked for. */
+export interface Content {
+  readonly length: number;
+  parts(): Iterable<Uint8Array>;
+}
+
+/** What a digest here may be the digest of content by. */
+export type DigestAlgorithm = "sha256" | "blake3";
+
 /**
- * BLAKE3-256 of arbitrary bytes, hex-encoded lowercase.
+ * The algorithm by which `digest` names `content`: its SHA-256, or its
+ * BLAKE3-256, or null when it is neither.
  *
- * The build-cache/v1 wire spec reuses the OCI `sha256:` digest prefix,
- * but the bytes inside are BLAKE3 (per Σ §3.4 — LLO substrate is
- * BLAKE3-locked). Cloister-as-build-cache-provider needs to verify
- * uploads against BOTH algorithms: SHA-256 for OCI-native clients
- * (Docker, ORAS, cosign), BLAKE3 for build-cache/v1 clients like
- * `mache cache push --remote`.
+ * A digest does not say which it is. build-cache/v1 writes a BLAKE3 one, the
+ * algorithm LLO's substrate names content by (Σ §3.4), behind OCI's `sha256:`
+ * (leyline-schema-spec/build-cache/v1/wire/digest-encoding.md), and OCI's own
+ * clients (Docker, ORAS, cosign) write a SHA-256. A collision in either is
+ * infeasible, so content that either names is the content its client means.
+ * SHA-256 is asked first, so an OCI client's content is hashed once.
  *
- * Implementation: delegates to the LLO `leyline-cas-ffi` crate via
- * the in-tree cloister-cas wasm32 bridge (bead cloister-713b4e).
- * Previously was a TS `@noble/hashes` reimplementation; the substrate
- * guarantee (BLAKE3 lock per Σ §3.4) is now enforced in Rust source
- * rather than pinned by an npm package version.
+ * It is synchronous, so a store checks content and writes it with nothing
+ * between.
  */
-export function blake3HexBytes(bytes: Uint8Array): string {
-  return blake3Hex(bytes);
+export function algorithmOf(digest: string, content: Content): DigestAlgorithm | null {
+  const sha256 = createHash("sha256");
+  for (const part of content.parts()) sha256.update(part);
+  if (hexEncode(sha256.digest()) === digest) return "sha256";
+  return blake3HexOfParts(content.length, content.parts()) === digest ? "blake3" : null;
 }
 
 // ── internals ──────────────────────────────────────────────────────────────

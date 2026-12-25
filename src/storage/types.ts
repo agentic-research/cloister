@@ -18,9 +18,10 @@
  */
 
 /**
- * Hex-encoded SHA-256 of canonical bytes (64 lowercase hex chars).
- * Branded so the type system catches "passed a regular string where a
- * digest is required."
+ * Hex-encoded digest of content (64 lowercase hex chars): its SHA-256, or,
+ * where a build-cache/v1 client named it, its BLAKE3-256 (`algorithmOf`,
+ * canonical.ts). Branded so the type system catches "passed a regular string
+ * where a digest is required."
  */
 export type Digest = string & { readonly __digest: unique symbol };
 
@@ -45,11 +46,10 @@ export interface BlobStore {
    *
    * Override (`key` provided): store under the caller-provided key. Used by
    * the OCI registry route to honor the BLAKE3-in-`sha256:` convention from
-   * `leyline-schema-spec/build-cache/v1` — the route has already verified the body
-   * matches the key under either SHA-256 or BLAKE3 via
-   * `verifyClaimedDigest()`, so the substrate's content-addressed invariant
-   * holds under the union "key is SHA-256 OR BLAKE3 of the bytes." Callers
-   * that pass a `key` are responsible for that verification.
+   * `leyline-schema-spec/build-cache/v1`. The store holds the key to the
+   * bytes, under either SHA-256 or BLAKE3 (`algorithmOf`), and rejects one
+   * that names others, so the substrate's content-addressed invariant holds
+   * under the union "key is SHA-256 OR BLAKE3 of the bytes."
    */
   put(bytes: Uint8Array, key?: Digest): Promise<Digest>;
 

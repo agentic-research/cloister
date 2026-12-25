@@ -2,8 +2,10 @@
 import { describe, expect, it } from "vitest";
 import {
   BLAKE3_DIGEST_LEN,
+  CasWasmError,
   blake3Hash,
   blake3Hex,
+  blake3HexOfParts,
 } from "../../src/wire/cas-hash.ts";
 
 describe("cas-hash — synchronous BLAKE3 via wasm32", () => {
@@ -36,6 +38,28 @@ describe("cas-hash — synchronous BLAKE3 via wasm32", () => {
     const a = blake3Hex(new TextEncoder().encode("a"));
     const b = blake3Hex(new TextEncoder().encode("b"));
     expect(a).not.toBe(b);
+  });
+});
+
+describe("cas-hash — content in parts", () => {
+  const WHOLE = Uint8Array.from({ length: 300 }, (_, i) => (i * 7) & 0xff);
+
+  it("hashes parts as the bytes they hold, one after the other", () => {
+    for (const ends of [[300], [0, 300], [1, 300], [64, 128, 300], [299, 299, 300, 300]]) {
+      const parts = ends.map((end, i) => WHOLE.subarray(ends[i - 1] ?? 0, end));
+      expect(blake3HexOfParts(300, parts), String(ends)).toBe(blake3Hex(WHOLE));
+    }
+    expect(blake3HexOfParts(0, [])).toBe(blake3Hex(new Uint8Array(0)));
+  });
+
+  it("refuses parts that hold another number of bytes, and hashes the next content as it would have", () => {
+    const before = blake3Hex(WHOLE);
+    expect(() => blake3HexOfParts(301, [WHOLE])).toThrow(new CasWasmError("content of 301 bytes came as 300"));
+    expect(() => blake3HexOfParts(299, [WHOLE])).toThrow(RangeError);
+    expect(() => blake3HexOfParts(300, [WHOLE, WHOLE.subarray(0, 1)])).toThrow(RangeError);
+    const failing = (function* () { yield WHOLE.subarray(0, 9); throw new Error("the read failed"); })();
+    expect(() => blake3HexOfParts(300, failing)).toThrow(new Error("the read failed"));
+    expect(blake3Hex(WHOLE)).toBe(before);
   });
 });
 
