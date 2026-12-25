@@ -73,6 +73,13 @@ that the bundle was unavailable, and for a gateway with no anchor nothing else
 said why. The message names bindings and the first characters of public keys,
 none of what item 2 excludes.
 
+**Amended 2026-12-25:** item 4 is of lease refusals. A request whose tenant
+gives no answer may have reached no gateway that could record it, so the
+dispatcher does, with the binding and the error's type (`relayed`,
+`src/routes/relay.ts`;
+[ADR-0002](0002-edge-router-protocol-agnostic-backends.md), amended
+2026-12-25).
+
 ## Consequences
 
 - **Volume.** Each refused request is one event, so a flood of refused

@@ -28,6 +28,9 @@
 //     (`notFound`), and so is a request no row takes, by the Router: the
 //     answer a tenant's own gateway gives a disclosure it refuses (§9.2),
 //     so the entry-point isn't a cross-tenant peer-existence oracle.
+//   - A request whose tenant gives no answer is answered 502 (`relayed`),
+//     as one relayed to any peer is. That says a tenant is declared there,
+//     as what it answers anyone does while it runs.
 //   - Lease verification runs INSIDE the target tenant's gateway, after
 //     dispatch (threat model §13.7.1): this route is a pre-auth
 //     dispatcher, the routing primitive, and makes no access-control
@@ -42,6 +45,7 @@ import type { Env } from "../types.ts";
 import { addressed, bindingNamed, isHttpEndpoint } from "../core-env.ts";
 import { hostProblem, pathProblem, tenantRowClaims, type Claim } from "../manifest/route-claims.ts";
 import { notFound } from "./not-found.ts";
+import { relayed } from "./relay.ts";
 
 // ── Compile-time route construction ──────────────────────────────────────
 
@@ -329,6 +333,6 @@ export class TenantDispatchRoute implements EdgeRoute {
     // by, not the gateway's (ADR-0075 §18).
     const url = new URL(request.url);
     const forwardedRequest = new Request(addressed(env, row.binding, strippedPath + url.search), request);
-    return bound.fetch(forwardedRequest);
+    return relayed(row.binding, bound.fetch(forwardedRequest));
   }
 }

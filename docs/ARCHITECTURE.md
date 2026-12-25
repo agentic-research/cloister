@@ -330,11 +330,13 @@ Each `EdgeRoute` answers `match(request)` and `handle(request, env,
 afterAnswer)`. The router tries them in order, and the first match wins. When
 none takes a request, the Router answers it: 405, with `Allow` naming the
 methods, at a path the routes serve by others, and at any other path the
-gateway's one 404, the same as a refused disclosure's
+gateway's one 404, the same as a refused disclosure's. A route that relays
+a request whole, to a tenant, to notme or to an `httpProxy`'s upstream,
+answers it 502 when that peer gives no answer
 ([ADR-0002](adr/0002-edge-router-protocol-agnostic-backends.md), amended
-twice 2026-12-25). Routes never see one another and never call back into
-the Router. `afterAnswer` holds the request's `waitUntil` alone, which keeps
-work a route starts running after it answers (`AfterAnswer`,
+three times 2026-12-25). Routes never see one another and never call back
+into the Router. `afterAnswer` holds the request's `waitUntil` alone, which
+keeps work a route starts running after it answers (`AfterAnswer`,
 `src/router.ts`); a route reads no identity from it, and derives the
 caller's from the lease.
 

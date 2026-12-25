@@ -521,6 +521,15 @@ the key every call is refused. See
 [ADR-0007](../adr/0007-interlace-substrate.md) + the
 [threat model](../security/threat-model.md) for the full pipeline.
 
+### "bad gateway" (502)
+
+cloister-router relays `/identity/*` to notme, and a tenant's requests to
+that tenant's gateway. It answers 502 when the one it relays to gives no
+answer, and logs the binding the request went through (`"target":"relay"`).
+Check that the bundle the binding reaches is running, and that both ends
+share its socket's directory
+([above](#bundle-cant-reach-another-bundles-uds)).
+
 ### "is declared more than once: a variable has one value"
 
 An env row's name is declared once per bundle, the rows bound to

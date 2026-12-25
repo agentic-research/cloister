@@ -13,6 +13,7 @@ import { claimMatcher, type EdgeRoute } from "../router.ts";
 import type { Env } from "../types.ts";
 import { addressed } from "../core-env.ts";
 import { FIXED_MOUNTS } from "../manifest/route-claims.ts";
+import { relayed } from "./relay.ts";
 
 export class NotmeIdentityRoute implements EdgeRoute {
   // Every path beneath "/identity/", not "/identity" itself: the proxy
@@ -23,6 +24,6 @@ export class NotmeIdentityRoute implements EdgeRoute {
   async handle(request: Request, env: Env): Promise<Response> {
     const url      = new URL(request.url);
     const stripped = url.pathname.replace(/^\/identity/, "") || "/";
-    return env.NOTME.fetch(new Request(addressed(env, "NOTME", stripped + url.search), request));
+    return relayed("NOTME", env.NOTME.fetch(new Request(addressed(env, "NOTME", stripped + url.search), request)));
   }
 }

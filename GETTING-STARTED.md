@@ -681,8 +681,9 @@ Then from cloister:
 curl -s http://localhost:8787/identity/health | jq
 ```
 
-If notme isn't running, `/identity/*` returns 503 — the rest of cloister
-keeps working.
+If notme isn't running, wrangler answers `/identity/*` in its place, with a
+503 that says so. A gateway that workerd serves answers 502. The rest of
+cloister keeps working either way.
 
 ### c) Production wiring — not yet constructible
 

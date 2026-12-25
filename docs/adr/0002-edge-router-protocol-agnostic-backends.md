@@ -450,6 +450,44 @@ directory here declares at each path its routes name methods for, by each
 method they do not name. `test/manifest/route-claims.test.ts` holds each
 route's claims to the ones the declaration's check reads.
 
+## Amendment — 2026-12-25, a relayed request whose peer gives no answer gets a 502 (cloister-ca2582)
+
+**A request the gateway relays is answered, whatever becomes of its peer.**
+Three kinds of route hand a request on whole and give back its peer's answer:
+a tenant's row, to the tenant's gateway; the proxy to notme; and an
+`httpProxy`, to its upstream. When the peer had no address, refused, reset or
+closed the connection before it answered, the failure left the route, and
+workerd closed the client's connection with no answer. The client could not
+tell a peer that is down from a gateway that is. A peer that answered
+something other than HTTP, or whose unix socket did not exist, gave the
+runtime's bare 500. Each of these requests is now answered 502 (RFC 9110
+§15.6.3). One function writes it, and each relay hands that function the
+answer it waits for (`relayed`, `src/routes/relay.ts`). Go's
+`httputil.ReverseProxy` answers so, and so does the vault's proxy for an
+upstream it does not reach ([ADR-0082](0082-one-credential-injection-applied-by-the-vault-as-declared.md)).
+
+**The answer names no peer, and the log names its binding.** The 502 is the
+same for every relay. It is not the 404 above, which would tell a client that
+what it asked for does not exist. A tenant's says that a tenant is there, as
+the closed connection did, and as what a tenant answers anyone does; the
+threat model keeps it (§13.7.1). Each such request is logged once
+(`"target":"relay"`), with its binding and the error's type. The error's
+message is left out: it can name the URL, and a relayed URL's query is its
+client's.
+
+**An answer that has begun is relayed as far as it goes.** Where a peer stops
+partway through one, a client can tell if the answer stated its length. In
+chunks it cannot: workerd writes the last chunk all the same, as it does for a
+Worker's own body that fails partway, so the gateway could tell the client
+only by holding each answer whole before it sent any of it.
+
+`test/routes/relay.test.ts` holds what a peer is asked, what its client is
+answered and what is logged, for each relay, and asks a gateway with a route
+of every kind at each path its routes claim, with no peer that answers.
+`gen/test/emit-workerd-code.test.mjs` asks on the wire: of a peer that closes
+the connection, of one that does not speak HTTP, of a tenant with no address,
+and of a peer that stops partway through its answer.
+
 ## See also
 
 - [ADR-0001](0001-workerd-mcp-gateway.md) — workerd choice and packaging story
