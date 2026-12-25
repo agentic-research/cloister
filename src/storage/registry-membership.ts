@@ -125,6 +125,22 @@ export function getMembership(
   return rows.length === 0 ? null : { mediaType: rows[0].media_type };
 }
 
+/** A content a manifest names, and what its repository may hold it as: where there are two, either will do. */
+export interface NamedContent {
+  readonly digest: string;
+  readonly kinds:  readonly MembershipKind[];
+}
+
+/**
+ * Those of `named` that `repo` holds as none of their kinds, in the order
+ * given: what a manifest pushed to `repo` may not name yet. Each is asked as
+ * a pull asks it (`getMembership`), so a manifest the registry takes is one
+ * whose contents its repository's pulls are given.
+ */
+export function listNotHeld(sql: SqlExecutor, repo: string, named: readonly NamedContent[]): NamedContent[] {
+  return named.filter(({ digest, kinds }) => kinds.every((kind) => getMembership(sql, repo, digest, kind) === null));
+}
+
 /**
  * List repos with membership of a digest. Diagnostic helper — NOT used
  * on the pull path. Useful for GC reachability scans (a digest with

@@ -11,8 +11,10 @@ import { describe, expect, it } from "vitest";
 import {
   SCHEMA_REGISTRY_BLOB_MEMBERSHIP,
   getMembership,
+  listNotHeld,
   recordMembership,
   listReposWithMembership,
+  type MembershipKind,
   type SqlExecutor,
 } from "../../src/storage/registry-membership.ts";
 
@@ -99,6 +101,24 @@ describe("registry-membership helpers", () => {
       recordMembership(sql, REPO_A, DIGEST, BLOB, NOW + 2000);
       // Membership still holds, no exception.
       expect(getMembership(sql, REPO_A, DIGEST, "blob")).toEqual({ mediaType: null });
+    });
+  });
+
+  it("listNotHeld is the contents a repository holds as none of their kinds, as they are given and in that order", async () => {
+    const [D, B, C, A] = ["d", "b", "c", "a"].map((digit) => digit.repeat(64)) as [string, string, string, string];
+    const as = (kinds: readonly MembershipKind[], ...digests: string[]) => digests.map((digest) => ({ digest, kinds }));
+    await withFreshSubstrate((sql) => {
+      recordMembership(sql, REPO_A, B, BLOB, NOW);
+      recordMembership(sql, REPO_A, C, IMAGE, NOW);
+      recordMembership(sql, REPO_B, D, BLOB, NOW);
+      expect(listNotHeld(sql, REPO_A, as(["blob"], D, B, C, A))).toEqual(as(["blob"], D, C, A));
+      expect(listNotHeld(sql, REPO_A, as(["manifest"], D, B, C, A))).toEqual(as(["manifest"], D, B, A));
+      for (const either of [["blob", "manifest"], ["manifest", "blob"]] as const) {
+        expect(listNotHeld(sql, REPO_A, as(either, D, B, C, A))).toEqual(as(either, D, A));
+      }
+      expect(listNotHeld(sql, REPO_B, as(["blob"], D, B, C, A))).toEqual(as(["blob"], B, C, A));
+      expect(listNotHeld(sql, REPO_A, [...as(["blob"], B), ...as(["manifest"], C)])).toEqual([]);
+      expect(listNotHeld(sql, REPO_A, [])).toEqual([]);
     });
   });
 

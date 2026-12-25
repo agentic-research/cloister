@@ -627,7 +627,11 @@ says. Don't edit `CHANGELOG.md`; `task changelog:fold` writes it.
   (`src/storage/blob-uploads.ts`), never in an isolate's memory: a push's next
   request may reach another one (ADR-0003 and ADR-0029, amended 2026-12-25).
   Send a part as a copy (`slice`), not a view (`subarray`), which crosses as
-  the whole buffer it looks into.
+  the whole buffer it looks into. The registry takes a manifest once its
+  repository holds what the manifest names (`pushedManifest`,
+  `src/routes/oci-manifest.ts`). A membership row is written by a push of its
+  own content and nothing else, so a manifest gives its repository nothing it
+  names (ADR-0029, amended 2026-12-25).
 - **Two CAS hash algorithms, intentionally distinct.** SHA-256
   (`crypto.subtle.digest`) is the application-layer digest: bead
   `content_hash`, attestation references, default BlobStore keying.

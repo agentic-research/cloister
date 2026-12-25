@@ -64,17 +64,24 @@
 //   of them is sent again as it was, and completes the push. A single-shot
 //   push takes the same path, through an upload of its own.
 //
+//   A manifest is taken once its repository holds each content it names
+//   (`pushedManifest`, `notHeld`), so a client that pulls it finds them
+//   there. Naming a content does not make it the repository's (ADR-0029,
+//   amended 2026-12-25).
+//
 // Error shape:
 //   The OCI spec mandates a specific JSON error envelope:
-//     { "errors": [ { "code": "<CODE>", "message": "..." } ] }
-//   Standard codes used here:
+//     { "errors": [ { "code": "<CODE>", "message": "...", "detail": { ... } } ] }
+//   A failure gets OCI's own code where OCI has one, and build-cache/v1's
+//   where only that names it. Codes used here:
 //     - BLOB_UNKNOWN          - blob digest not in BlobStore
 //     - BLOB_UPLOAD_UNKNOWN   - the repository has no such upload
 //     - BLOB_UPLOAD_INVALID   - another request began to write the upload after this one did (409)
-//     - SIZE_INVALID          - a body, or what an upload would hold with it, over its cap (413)
+//     - BLOB_TOO_LARGE        - a body, or what an upload would hold with it, over its cap (413; build-cache/v1's)
 //     - DIGEST_INVALID        - client-claimed digest disagrees with bytes (Phase 2)
 //     - MANIFEST_UNKNOWN      - manifest digest / tag not resolvable
-//     - MANIFEST_INVALID      - manifest no JSON object, or no JSON media type named for it (Phase 2)
+//     - MANIFEST_INVALID      - manifest no JSON object, no JSON media type named for it, or a content named by no digest (Phase 2)
+//     - MANIFEST_BLOB_UNKNOWN - manifest names a content its repository does not hold; one error each (400)
 //     - NAME_INVALID          - repo name failed validation
 //     - NAME_UNKNOWN          - repo has no tags
 //     - DENIED                - request was denied (auth failure on a write)
@@ -87,14 +94,15 @@ import { type Digest, asDigest, isDigest } from "../storage/types.ts";
 import { type DigestAlgorithm, algorithmOf, digestBytes } from "../storage/canonical.ts";
 import { BLOB_PART_SIZE, type BlobPart, chunksOf } from "../storage/workerd.ts";
 import type { Appended, Committed, UploadRefusal, UploadWrite } from "../storage/blob-uploads.ts";
+import type { NamedContent } from "../storage/registry-membership.ts";
 import { gateAndVerify } from "./lease-middleware.ts";
 import { receiptedAnswer, type ReceiptingGateway } from "./receipt-emitter.ts";
 import { scopeOf } from "./lease-scope.ts";
 import { boundedBody } from "../wire/bounded-body.ts";
 import { digestTag, namesTag } from "../wire/entity-tag.ts";
-import { pushedManifest, unrecordedManifestType } from "./oci-manifest-type.ts";
+import { digestNamed, pushedManifest, unrecordedManifestType } from "./oci-manifest.ts";
 import { logEvent } from "../obs/log.ts";
-import { receiptKeyLedger, trustStoreStub } from "../trust-store.ts";
+import { receiptKeyLedger, type TrustStore, trustStoreStub } from "../trust-store.ts";
 import { type BlobStore, blobStoreStub } from "../blob-store.ts";
 
 // ── URLPatterns (built once per instance) ─────────────────────────────────
@@ -172,6 +180,20 @@ export const DEFAULT_MAX_BLOB_BYTES = 256 * 1024 * 1024;
  */
 export const MAX_MANIFEST_BYTES = 16 * 1024 * 1024;
 
+/**
+ * How many of the contents a manifest names one call asks the trust store
+ * about. The store answers a call in one step, and answers every lease's too,
+ * so a manifest that names a hundred thousand is asked about in parts.
+ */
+export const NAMED_PER_CALL = 1000;
+
+/**
+ * How many errors a refused manifest's answer holds, one for each content its
+ * repository does not hold. Each says how many there are, so an answer that
+ * stops short of them all says so.
+ */
+export const MAX_UNKNOWN_NAMED = 100;
+
 export interface OciRegistryRouteOptions {
   /** What the gateway declares of the certificates its lease check accepts, and of the actor its receipts name. */
   gateway: ReceiptingGateway;
@@ -200,7 +222,7 @@ export class OciRegistryRoute implements EdgeRoute {
   private async readPush(request: Request, maxBytes: number): Promise<Uint8Array | Response> {
     const read = await boundedBody(request, maxBytes);
     if (read.kind === "read") return read.bytes;
-    return ociError(413, "SIZE_INVALID", `body exceeds ${maxBytes} bytes`);
+    return ociError(413, "BLOB_TOO_LARGE", `body exceeds ${maxBytes} bytes`);
   }
 
   /** What the store is told of a request's writing of an upload: whose it is, which request, and how much it brings. */
@@ -370,7 +392,7 @@ export class OciRegistryRoute implements EdgeRoute {
     if (body instanceof Response) return body;
     return this.gatedWrite(request, env, name, body, async () => {
       const claimedDigest = new URL(request.url).searchParams.get("digest");
-      const digest = claimedDigest === null ? null : parseSha256Param(claimedDigest);
+      const digest = claimedDigest === null ? null : digestNamed(claimedDigest);
       if (claimedDigest !== null && digest === null) {
         return ociError(400, "DIGEST_INVALID", `digest must be sha256:<64-hex>: ${claimedDigest}`);
       }
@@ -441,7 +463,7 @@ export class OciRegistryRoute implements EdgeRoute {
       if (claimedDigest === null) {
         return ociError(400, "DIGEST_INVALID", "finalize PUT requires ?digest=sha256:<hex>");
       }
-      const digest = parseSha256Param(claimedDigest);
+      const digest = digestNamed(claimedDigest);
       if (digest === null) {
         return ociError(400, "DIGEST_INVALID", `digest must be sha256:<64-hex>: ${claimedDigest}`);
       }
@@ -497,6 +519,12 @@ export class OciRegistryRoute implements EdgeRoute {
    * `Docker-Content-Digest` header is present, verify it against the
    * computed digest.
    *
+   * A manifest that names a content the repository does not hold is refused
+   * before any of that. The repository's own rows are what is asked, so the
+   * refusal is the same whether another repository holds the content or none
+   * does. No row is ever removed, so what is held when it is asked is held
+   * when the manifest is stored.
+   *
    * The `<reference>` may be either a tag or a digest. If it's a digest,
    * we just verify the body hashes to it and skip the tag write.
    */
@@ -549,15 +577,17 @@ export class OciRegistryRoute implements EdgeRoute {
         );
       }
 
+      const trust = trustStoreStub(env);
+      const unknown = await notHeld(trust, name, pushed.names);
+      if (unknown.length > 0) return unknownNamedResponse(unknown);
+
       // Persist bytes + tag. BlobStore.put is idempotent so re-pushing the
       // same manifest is a no-op at the blob level; the tag UPSERT replaces
       // any existing mapping for (repo, tag).
-      const blob  = blobStoreStub(env);
-      const trust = trustStoreStub(env);
-      await blob.put(body, digest);
+      await blobStoreStub(env).put(body, digest);
       // ADR-0029 push-record: write per-repo membership so the manifest
       // pull (this repo's, any tenant's) goes through the gate.
-      await trust.recordRegistryMembership(name, digest, pushed, Date.now());
+      await trust.recordRegistryMembership(name, digest, pushed.held, Date.now());
       if (!reference.startsWith("sha256:")) {
         await trust.upsertRegistryTag(name, reference, `sha256:${digest}`, Date.now());
       }
@@ -758,14 +788,26 @@ function jsonResponse(body: object): Response {
   });
 }
 
+/** One failure, as the OCI envelope writes it. */
+interface OciError {
+  readonly code: string;
+  readonly message: string;
+  /** What a client may act on: the digest the failure is about. */
+  readonly detail?: { readonly digest: string };
+}
+
+/** The answer to a request that failed in one way. */
+function ociError(status: number, code: string, message: string): Response {
+  return ociErrors(status, [{ code, message }]);
+}
+
 /**
  * OCI-spec error envelope. The shape is non-negotiable - `docker pull`
  * inspects `errors[].code` to decide whether to retry, fall back, or
  * surface a clear message.
  */
-function ociError(status: number, code: string, message: string): Response {
-  const body = JSON.stringify({ errors: [{ code, message }] });
-  return new Response(body, {
+function ociErrors(status: number, errors: readonly OciError[]): Response {
+  return new Response(JSON.stringify({ errors }), {
     status,
     headers: {
       "content-type":       "application/json; charset=utf-8",
@@ -813,8 +855,17 @@ function uploadRefusedResponse(refusal: UploadRefusal, write: UploadWrite): Resp
     case "superseded":
       return ociError(409, "BLOB_UPLOAD_INVALID", `another request is writing upload ${write.upload}`);
     case "over":
-      return ociError(413, "SIZE_INVALID", `upload exceeds ${write.maxBytes} bytes`);
+      return ociError(413, "BLOB_TOO_LARGE", `upload exceeds ${write.maxBytes} bytes`);
   }
+}
+
+/** The answer to a manifest that names the contents `unknown`, which its repository does not hold. */
+function unknownNamedResponse(unknown: readonly NamedContent[]): Response {
+  return ociErrors(400, unknown.slice(0, MAX_UNKNOWN_NAMED).map(({ digest, kinds }, i) => ({
+    code:    "MANIFEST_BLOB_UNKNOWN",
+    message: `the manifest names sha256:${digest}, which this repository does not hold as a ${kinds.join(" or a ")} (${i + 1} of ${unknown.length})`,
+    detail:  { digest: `sha256:${digest}` },
+  })));
 }
 
 /**
@@ -875,19 +926,22 @@ async function sendParts<Done>(
   return last(offset, body.slice(offset));
 }
 
-/**
- * Parse a `sha256:<64-hex>` value (from a query param or header).
- * Returns the bare hex on success, `null` on any malformed input.
- */
-function parseSha256Param(value: string): Digest | null {
-  if (!value.startsWith("sha256:")) return null;
-  const hex = value.slice("sha256:".length);
-  return isDigest(hex) ? hex : null;
+/** Those of the contents a manifest names that `repo` does not hold, in the manifest's order. */
+async function notHeld(
+  trust: DurableObjectStub<TrustStore>,
+  repo:  string,
+  named: readonly NamedContent[],
+): Promise<NamedContent[]> {
+  const unknown: NamedContent[] = [];
+  for (let at = 0; at < named.length; at += NAMED_PER_CALL) {
+    unknown.push(...await trust.listRegistryNotHeld(repo, named.slice(at, at + NAMED_PER_CALL)));
+  }
+  return unknown;
 }
 
 /** The digest a client claims a manifest by, or null when it names other bytes than the manifest's, or none. */
 function verifiedDigest(body: Uint8Array, claimedDigest: string): Digest | null {
-  const digest = parseSha256Param(claimedDigest);
+  const digest = digestNamed(claimedDigest);
   const algorithm = digest === null ? null : algorithmOf(digest, chunksOf(body));
   if (algorithm === null) return null;
   recordAlgorithm(algorithm);

@@ -7,8 +7,14 @@
 
 import { env, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { MAX_MANIFEST_BYTES, OciRegistryRoute } from "../../src/routes/oci-registry.ts";
+import {
+  MAX_MANIFEST_BYTES,
+  MAX_UNKNOWN_NAMED,
+  NAMED_PER_CALL,
+  OciRegistryRoute,
+} from "../../src/routes/oci-registry.ts";
 import { digestBytes } from "../../src/storage/canonical.ts";
+import { recordMembership } from "../../src/storage/registry-membership.ts";
 import { type Digest } from "../../src/storage/types.ts";
 import { BLOB_PART_SIZE } from "../../src/storage/workerd.ts";
 import type { Env } from "../../src/types.ts";
@@ -453,11 +459,18 @@ describe("OciRegistryRoute — manifest PUT", () => {
   const route = new OciRegistryRoute({ gateway: GOLDEN_GATEWAY });
 
   it("stores the manifest + tag, then GET by tag returns the same bytes", async () => {
+    const config = new TextEncoder().encode("{}");
+    const configDigest = `sha256:${await sha256Hex(config)}`;
+    const pushed = await route.handle(
+      mkReq(`/v2/notme/blobs/uploads/?digest=${configDigest}`, "POST", { body: config }),
+      env,
+    );
+    expect(pushed.status).toBe(201);
     const manifest = {
       schemaVersion: 2,
       mediaType:     "application/vnd.oci.image.manifest.v1+json",
       config:        { mediaType: "application/vnd.oci.image.config.v1+json",
-                       digest: "sha256:" + "0".repeat(64), size: 0 },
+                       digest: configDigest, size: config.byteLength },
       layers:        [],
     };
     const bytes  = new TextEncoder().encode(JSON.stringify(manifest));
@@ -618,6 +631,146 @@ describe("OciRegistryRoute — manifest PUT", () => {
   });
 });
 
+// ── A manifest names what its repository holds ───────────────────────────
+//
+// A client that pulls a manifest asks the same repository for each content it
+// names, so the registry takes a manifest once the repository holds them
+// (ADR-0029, amended 2026-12-25). `oci-manifest.test.ts` holds what a manifest
+// of each type names.
+
+describe("OciRegistryRoute — a manifest names what its repository holds", () => {
+  const route = new OciRegistryRoute({ gateway: GOLDEN_GATEWAY });
+  const utf8 = (text: string): Uint8Array => new TextEncoder().encode(text);
+  const digestOf = async (text: string): Promise<string> => `sha256:${await sha256Hex(utf8(text))}`;
+
+  /** Pushes `text` to `repo` as a blob. */
+  async function pushBlob(repo: string, text: string): Promise<void> {
+    const res = await route.handle(
+      mkReq(`/v2/${repo}/blobs/uploads/?digest=${await digestOf(text)}`, "POST", { body: utf8(text) }), env,
+    );
+    expect(res.status).toBe(201);
+  }
+  /** The answer to a push of `manifest` to `path`, and the calls the stores got for it. */
+  async function pushManifest(
+    path: string, manifest: unknown, headers: Record<string, string>, base: Env = env,
+  ): Promise<{ answer: [number, unknown]; calls: string[] }> {
+    const { callEnv, calls } = watchedStores(base);
+    const res = await route.handle(mkReq(`/v2/${path}`, "PUT", { headers, body: utf8(JSON.stringify(manifest)) }), callEnv);
+    return { answer: [res.status, res.status === 201 ? null : await res.json()], calls };
+  }
+  /** The refusal of a manifest that names `of` contents its repository does not hold as `what`, `digests` the ones the answer names. */
+  const refusal = (
+    what: "blob" | "manifest" | "manifest or a blob", digests: readonly string[], of = digests.length,
+  ): [number, unknown] => [400, {
+    errors: digests.map((digest, i) => ({
+      code: "MANIFEST_BLOB_UNKNOWN",
+      message: `the manifest names ${digest}, which this repository does not hold as a ${what} (${i + 1} of ${of})`,
+      detail: { digest },
+    })),
+  }];
+  /** The calls the stores get for a manifest the registry takes, by a tag. */
+  const TAKEN = [
+    "TRUST_STORE.listRegistryNotHeld", "BLOB_STORE.put",
+    "TRUST_STORE.recordRegistryMembership", "TRUST_STORE.upsertRegistryTag",
+  ];
+
+  it("refuses an image's manifest until the repository holds its config and each layer, naming each it lacks, and stores nothing", async () => {
+    const [config, first, second] = [await digestOf("a config"), await digestOf("a layer"), await digestOf("another layer")];
+    const manifest = { config: { digest: config }, layers: [{ digest: second }, { digest: first }, { digest: second }] };
+    const push = () => pushManifest("names/image/manifests/v1", manifest, AS_IMAGE);
+
+    expect(await push()).toEqual({ answer: refusal("blob", [config, second, first]), calls: ["TRUST_STORE.listRegistryNotHeld"] });
+    await pushBlob("names/image", "another layer");
+    expect(await push()).toEqual({ answer: refusal("blob", [config, first]), calls: ["TRUST_STORE.listRegistryNotHeld"] });
+    await pushBlob("names/image", "a layer");
+    await pushBlob("names/image", "a config");
+    expect(await push()).toEqual({ answer: [201, null], calls: TAKEN });
+  });
+
+  it("asks for an index's manifests as manifests: a blob of the same bytes is none, and a manifest is no layer", async () => {
+    const child = { schemaVersion: 2, layers: [] };
+    const digest = await digestOf(JSON.stringify(child));
+    const index = { manifests: [{ mediaType: AS_IMAGE["content-type"], digest }] };
+    const image = { layers: [{ digest }] };
+
+    await pushBlob("names/index", JSON.stringify(child));
+    expect((await pushManifest("names/index/manifests/v1", index, AS_INDEX)).answer).toEqual(refusal("manifest", [digest]));
+    expect((await pushManifest(`names/index/manifests/${digest}`, child, AS_IMAGE)).answer).toEqual([201, null]);
+    expect((await pushManifest("names/index/manifests/v1", index, AS_INDEX)).answer).toEqual([201, null]);
+
+    expect((await pushManifest(`names/child/manifests/${digest}`, child, AS_IMAGE)).answer).toEqual([201, null]);
+    expect((await pushManifest("names/child/manifests/v1", image, AS_IMAGE)).answer).toEqual(refusal("blob", [digest]));
+  });
+
+  it("takes an index's entry of any other media type held as a blob, as a client that goes by it pushes a layer, or as a manifest", async () => {
+    const layer = { mediaType: "application/vnd.oci.image.layer.v1.tar+gzip", digest: await digestOf("a cache's layer") };
+    const theirs = { schemaVersion: 2, theirs: true };
+    const other = { mediaType: "application/vnd.example.manifest.v1+json", digest: await digestOf(JSON.stringify(theirs)) };
+    const push = () => pushManifest("names/cache/manifests/v1", { manifests: [layer, other] }, AS_INDEX);
+
+    expect((await push()).answer).toEqual(refusal("manifest or a blob", [layer.digest, other.digest]));
+    await pushBlob("names/cache", "a cache's layer");
+    expect((await push()).answer).toEqual(refusal("manifest or a blob", [other.digest]));
+    const own = await pushManifest(`names/cache/manifests/${other.digest}`, theirs, { "content-type": other.mediaType });
+    expect(own.answer).toEqual([201, null]);
+    expect((await push()).answer).toEqual([201, null]);
+  });
+
+  it(`names the first ${MAX_UNKNOWN_NAMED} a manifest lacks, and of how many`, async () => {
+    const digests = Array.from({ length: MAX_UNKNOWN_NAMED + 1 }, (_, i) => `sha256:${i.toString(16).padStart(64, "0")}`);
+    const push = (named: readonly string[]) =>
+      pushManifest("names/many/manifests/v1", { layers: named.map((digest) => ({ digest })) }, AS_IMAGE);
+
+    expect(MAX_UNKNOWN_NAMED).toBe(100);
+    expect((await push(digests)).answer).toEqual(refusal("blob", digests.slice(0, MAX_UNKNOWN_NAMED), digests.length));
+    const all = digests.slice(1);
+    expect((await push(all)).answer).toEqual(refusal("blob", all));
+  });
+
+  it(`asks the trust store about ${NAMED_PER_CALL} at a time, and reads each part's answer`, async () => {
+    const digests = Array.from({ length: 2 * NAMED_PER_CALL + 1 }, (_, i) => (i + 1).toString(16).padStart(64, "0"));
+    const lacked = [digests[7]!, digests[NAMED_PER_CALL]!, digests[2 * NAMED_PER_CALL]!];
+    await runInDurableObject(trustStoreStub(env), (_, { storage }) => {
+      for (const digest of digests.filter((each) => !lacked.includes(each))) {
+        recordMembership(storage.sql, "names/parts", digest, { kind: "blob" }, 1_000);
+      }
+    });
+    const manifest = { layers: digests.map((digest) => ({ digest: `sha256:${digest}` })) };
+
+    expect(await pushManifest("names/parts/manifests/v1", manifest, AS_IMAGE)).toEqual({
+      answer: refusal("blob", lacked.map((digest) => `sha256:${digest}`)),
+      calls: Array<string>(3).fill("TRUST_STORE.listRegistryNotHeld"),
+    });
+  });
+
+  it("asks nothing for a manifest that names nothing, and takes one of a type whose fields it does not know", async () => {
+    const taken = TAKEN.filter((call) => call !== "TRUST_STORE.listRegistryNotHeld");
+    const lacked = { digest: await digestOf("never pushed") };
+    for (const [manifest, headers] of [
+      [{ layers: [] }, AS_IMAGE],
+      [{ subject: lacked, layers: [{ ...lacked, urls: ["https://mirror.example/layer"] }] }, AS_IMAGE],
+      [{ config: lacked, layers: [lacked], manifests: [lacked] }, { "content-type": "application/json" }],
+    ] as const) {
+      expect(await pushManifest("names/nothing/manifests/v1", manifest, headers)).toEqual({ answer: [201, null], calls: taken });
+    }
+  });
+
+  it("answers what is wrong with the push itself first, and asks nothing for it", async () => {
+    const lacked = await digestOf("never pushed");
+    const manifest = { layers: [{ digest: lacked }] };
+    const wrong = `sha256:${"0".repeat(64)}`;
+    for (const [path, body, headers, code] of [
+      [`manifests/${wrong}`, manifest, AS_IMAGE, "DIGEST_INVALID"],
+      ["manifests/v1", manifest, { ...AS_IMAGE, "docker-content-digest": wrong }, "DIGEST_INVALID"],
+      ["manifests/no%20tag", manifest, AS_IMAGE, "MANIFEST_INVALID"],
+      ["manifests/v1", { layers: [{ digest: lacked }, { digest: "sha256:none" }] }, AS_IMAGE, "MANIFEST_INVALID"],
+    ] as const) {
+      const { answer: [status, said], calls } = await pushManifest(`names/wrong/${path}`, body, headers);
+      expect([status, (said as { errors: { code: string }[] }).errors.map((error) => error.code), calls], path).toEqual([400, [code], []]);
+    }
+  });
+});
+
 // ── End-to-end: push then pull a complete image ───────────────────────────
 
 describe("OciRegistryRoute — push-then-pull round-trip", () => {
@@ -758,6 +911,15 @@ describe("OciRegistryRoute — auth gate (INTERLACE_ROOT_PUBKEY set)", () => {
     expect(res.status).toBe(401);
     const body = await res.json() as { errors: { code: string }[] };
     expect(body.errors[0]!.code).toBe("DENIED");
+  });
+
+  it("a manifest pushed without a lease is told nothing of what its repository holds", async () => {
+    const { callEnv, calls } = watchedStores(envWithGate(async () => new Response("no bundle", { status: 503 })));
+    const manifest = new TextEncoder().encode(JSON.stringify({ layers: [{ digest: `sha256:${"a".repeat(64)}` }] }));
+    const res = await route.handle(mkReq("/v2/notme/manifests/0.1.0", "PUT", { headers: AS_IMAGE, body: manifest }), callEnv);
+    expect(res.status).toBe(401);
+    expect((await res.json() as { errors: { code: string }[] }).errors.map((error) => error.code)).toEqual(["DENIED"]);
+    expect(calls).toEqual([]);
   });
 
   it("GET pull paths stay anonymous even with the gate on", async () => {
@@ -982,7 +1144,7 @@ describe("OciRegistryRoute — build-cache/v1 push", () => {
 describe("OciRegistryRoute — body-size cap (push paths)", () => {
   const CAP = 1024; // 1KiB — small enough to test without ballooning memory.
 
-  it("monolithic POST with body > cap returns 413 SIZE_INVALID", async () => {
+  it("monolithic POST with body > cap returns 413 BLOB_TOO_LARGE", async () => {
     const route   = new OciRegistryRoute({ gateway: GOLDEN_GATEWAY, maxBlobBytes: CAP });
     const payload = new Uint8Array(CAP + 1); // 1 byte over
     payload.fill(0x61); // ASCII 'a'
@@ -995,7 +1157,7 @@ describe("OciRegistryRoute — body-size cap (push paths)", () => {
 
     expect(res.status).toBe(413);
     const body = await res.json() as { errors: { code: string; message: string }[] };
-    expect(body.errors[0].code).toBe("SIZE_INVALID");
+    expect(body.errors[0].code).toBe("BLOB_TOO_LARGE");
     expect(body.errors[0].message).toContain(String(CAP));
   });
 
@@ -1015,7 +1177,7 @@ describe("OciRegistryRoute — body-size cap (push paths)", () => {
 
     expect(res.status).toBe(413);
     const body = await res.json() as { errors: { code: string; message: string }[] };
-    expect(body.errors[0].code).toBe("SIZE_INVALID");
+    expect(body.errors[0].code).toBe("BLOB_TOO_LARGE");
     expect(request.bodyUsed).toBe(false);
   });
 
@@ -1038,7 +1200,7 @@ describe("OciRegistryRoute — body-size cap (push paths)", () => {
       const res = await route.handle(mkReq(path, method, { body: over }), e);
       expect(res.status, `${method} ${path}`).toBe(413);
       const body = await res.json() as { errors: { code: string }[] };
-      expect(body.errors[0]!.code, `${method} ${path}`).toBe("SIZE_INVALID");
+      expect(body.errors[0]!.code, `${method} ${path}`).toBe("BLOB_TOO_LARGE");
     }
   });
 
@@ -1062,7 +1224,7 @@ describe("OciRegistryRoute — body-size cap (push paths)", () => {
     const p2 = await route.handle(mkReq(loc, "PATCH", { body: half2over }), env);
     expect(p2.status).toBe(413);
     const body = await p2.json() as { errors: { code: string; message: string }[] };
-    expect(body.errors[0].code).toBe("SIZE_INVALID");
+    expect(body.errors[0].code).toBe("BLOB_TOO_LARGE");
   });
 
   it("manifest PUT with body > cap returns 413", async () => {
@@ -1080,7 +1242,7 @@ describe("OciRegistryRoute — body-size cap (push paths)", () => {
 
     expect(res.status).toBe(413);
     const body = await res.json() as { errors: { code: string; message: string }[] };
-    expect(body.errors[0].code).toBe("SIZE_INVALID");
+    expect(body.errors[0].code).toBe("BLOB_TOO_LARGE");
   });
 
   // A manifest is one JSON document, held whole to be read, so it has a bound
@@ -1098,7 +1260,7 @@ describe("OciRegistryRoute — body-size cap (push paths)", () => {
     expect(MAX_MANIFEST_BYTES).toBe(16 * 1024 * 1024);
     const over = await push(manifest(MAX_MANIFEST_BYTES + 1));
     expect([over.status, await over.json()]).toEqual([
-      413, { errors: [{ code: "SIZE_INVALID", message: `body exceeds ${MAX_MANIFEST_BYTES} bytes` }] },
+      413, { errors: [{ code: "BLOB_TOO_LARGE", message: `body exceeds ${MAX_MANIFEST_BYTES} bytes` }] },
     ]);
     const largest = manifest(MAX_MANIFEST_BYTES);
     expect((await push(largest)).status).toBe(201);

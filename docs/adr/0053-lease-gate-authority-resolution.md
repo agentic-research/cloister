@@ -174,7 +174,7 @@ bytes. Each bound is one a client already meets:
 |---|---|---|---|
 | MCP edge (`POST /mcp`) | 4 MiB | the SDK's Streamable HTTP transport, `DEFAULT_MAX_REQUEST_BODY_SIZE` | 413, JSON-RPC `-32000`, `id` null, the SDK's message |
 | Token endpoint (`POST /oauth/token`) | 100 KiB | the SDK's token endpoint parses its form with `express.urlencoded`, whose limit, given none, is body-parser's 102400 bytes | 413, `invalid_request` in RFC 6749 §5.2's shape |
-| OCI registry (each push) | `maxBlobBytes`, 256 MiB unless the route is given another | the cap the registry declared | 413, `SIZE_INVALID` |
+| OCI registry (each push) | `maxBlobBytes`, 256 MiB unless the route is given another | the cap the registry declared | 413, `BLOB_TOO_LARGE` (ADR-0029, amended 2026-12-25; `SIZE_INVALID` before) |
 
 A bound is the route's, not the gate's: the gate takes the bytes it is given,
 and what a route receives, and how it answers a body over its bound, is the
@@ -195,8 +195,8 @@ The registry read a manifest up to its cap on a blob. It now reads one up to
 16 MiB, the size build-cache/v1 asks a provider to support
 (`leyline-schema-spec/build-cache/v1/wire/manifest-shape.md`), or up to the
 cap on a blob where that is less. A manifest is stored in one call, which
-carries at most 32 MiB. One over the bound gets the same answer as before:
-413, `SIZE_INVALID`.
+carries at most 32 MiB. One over the bound gets the answer a blob over its cap
+does: 413, `BLOB_TOO_LARGE` (ADR-0029, amended 2026-12-25).
 
 A blob's cap is unchanged, and an upload is held to it whatever brings its
 bytes: a request that would take the upload past it is refused before any of
