@@ -1,6 +1,6 @@
 ---
 title: "Threat model — Interlace lease + attestation surface"
-status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22, twenty times 2026-12-23 and eleven times 2026-12-24 — see callouts below)
+status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22, twenty times 2026-12-23, eleven times 2026-12-24 and 2026-12-25 — see callouts below)
 scope: cloister-bd7770 (lease middleware, shipped), cloister-9d49eb (cert chain verifier, shipped), cloister-bd5241 (TS wrapper, shipped), cloister-bdcbe7 (peer_attestations, shipped), cloister-bdef0c (disclosure endpoint, shipped), cloister-c80953 (confinement/v1 §7 identity-digest verify — the runner recomputes the enforced manifest's BLAKE3 digest and fail-closes against the cert-committed value before Sandbox::apply; shipped)
 related_adrs:
   - 0007-interlace-substrate.md
@@ -14,6 +14,29 @@ audit_log: _agent_log/theoretical-foundations-analyst_2026-05-09_agent_log.md (g
 > from outside in. The honest disposition of each invariant — covered, gap,
 > or known-weak — is recorded in §11 *Test contract*. Do not skip §11; that
 > is where the tests-vs-claims accounting lives.
+
+## Status update 2026-12-25 — an upload is held in the store until it is a blob
+
+One call to a Durable Object carries at most 32 MiB, so a blob crosses
+between the registry and its store in parts of at most 8 MiB. What has
+arrived of an upload is held in the store, apart from the blobs. A push's
+next request finds it whichever isolate serves it, and an isolate holds no
+more of a push than the request it is answering. An upload is one
+repository's. A request's bytes count once all of them are in, so one that
+fails partway leaves the upload as it was, and can be sent again. A commit
+checks the upload's bytes against the digest and writes the blob in one step.
+The upload ends once its repository is recorded to hold the blob, or a day
+after its last write (ADR-0003 and ADR-0029, amended 2026-12-25). A manifest
+is read up to 16 MiB (ADR-0053, amended 2026-12-25). §13.4 names a push's
+writes, and the tests that have each one fail. In §11 rows are added to group
+L, and L.18 gains the manifest's bound:
+
+| Row | Change | Test |
+|---|---|---|
+| L.18 | **Changed**: a manifest is read up to a bound of its own, 16 MiB | `test/routes/oci-registry-push.test.ts` |
+| L.34 | **Added**: an upload is one repository's, one request writes it at a time, and it becomes a blob whole or not at all | `test/storage/blob-uploads.test.ts`, `test/blob-store.test.ts` |
+| L.35 | **Added**: an upload nothing writes to for a day is removed | `test/storage/blob-store-alarm.test.ts` |
+| L.36 | **Added, open**: how much a peer that may push keeps in the blob store is bounded | `cloister-ca2582` |
 
 ## Status update 2026-12-24 — a gateway that cannot read its epochs says so
 
@@ -1162,7 +1185,7 @@ under the current bead (cloister-bd32b1) or a derivative bead.
 | L.15 | A name that holds `:` is one component: its `:` is written `%3A` | "tool:a:* does not cover tool:a%3Ab:x" + "spells "a:b" as "a%3Ab"" (`test/routes/lease-scope.test.ts`) |
 | L.16 | Counter row written on happy path | "happy path writes a lease counter row to TrustStore" |
 | L.17 | Body verified as the bytes sent | "verifies a body that is not UTF-8 over its bytes as they arrived" + "refuses the byte 0xFF under a signature over EF BF BD, the bytes its decoded text writes" + "refuses a body that starts with a byte order mark under a signature over the body without it" |
-| L.18 | A body is read up to a bound before its lease is checked: the MCP edge 4 MiB, the token endpoint 100 KiB, the registry its `maxBlobBytes` (ADR-0053, amended 2026-12-22) | `test/wire/bounded-body.test.ts` (a declared length over the bound refused unread, the bytes counted whatever the length declares, a body that never ends cancelled) + "refuses a body one byte past the bound as the MCP TypeScript SDK does, before its lease is read" + "reads a body of the bound and checks its lease" + "refuses a Content-Length over the bound before reading the body" (`test/mcp-auth.test.ts`) + "refuses a form one byte past the bound as invalid_request, before the gate is asked" (`test/routes/well-known-identity.test.ts`) + "refuses a push over the cap before the gate, on every push verb" (`test/routes/oci-registry-push.test.ts`) |
+| L.18 | A body is read up to a bound before its lease is checked: the MCP edge 4 MiB, the token endpoint 100 KiB, the registry its `maxBlobBytes`, or 16 MiB for a manifest (ADR-0053, amended 2026-12-22 and 2026-12-25) | `test/wire/bounded-body.test.ts` (a declared length over the bound refused unread, the bytes counted whatever the length declares, a body that never ends cancelled) + "refuses a body one byte past the bound as the MCP TypeScript SDK does, before its lease is read" + "reads a body of the bound and checks its lease" + "refuses a Content-Length over the bound before reading the body" (`test/mcp-auth.test.ts`) + "refuses a form one byte past the bound as invalid_request, before the gate is asked" (`test/routes/well-known-identity.test.ts`) + "refuses a push over the cap before the gate, on every push verb" + "a manifest holds at most 16 MiB, whatever a blob may" (`test/routes/oci-registry-push.test.ts`) |
 | L.19 | A certificate whose scope the grammar does not read is refused as unauthenticated, naming the rule it breaks, whatever the request needs | "refuses a cert whose scope the grammar does not read as ERR_UNAUTHENTICATED, naming the rule it breaks" (`test/routes/lease-middleware.test.ts`) + "refuses a certificate whose scope the grammar does not read as unauthenticated, naming the rule it breaks" (`test/routes/lease-scope.test.ts`) |
 | L.20 | A call through the vault needs `vault:proxy:<service>`: a lease for another service is refused, and the upstream is not called | "a lease for another service is refused 401, and the upstream is not called" (`test/routes/vault-proxy-lease-gate.test.ts`) |
 | L.21 | A 2xx answer a lease admitted carries its receipt, over its status, its bytes and the request the lease signed (RECEIPTS.md §2.1, §2.6), on `/mcp`, the disclosure endpoint, the registry's writes and the token endpoint; a refusal, a 404, and an answer the gate let through with no lease carry none (`receiptedAnswer`, ADR-0007, amended 2026-12-23) | "receiptedAnswer — the receipt a lease-gated answer carries" (`test/routes/receipt-emitter.test.ts`) + "DisclosureRoute — receipts (RECEIPTS.md §2.6)" (`test/routes/disclosure.test.ts`) + "OciRegistryRoute — a lease-gated write's answer carries its receipt" (`test/routes/oci-registry-push.test.ts`) + "WellKnownIdentityBridgeRoute — a token answer carries its receipt (RECEIPTS.md §2.6)" (`test/routes/well-known-identity.test.ts`) + `test/spec/interlace-receipts.test.ts` |
@@ -1178,6 +1201,9 @@ under the current bead (cloister-bd32b1) or a derivative bead.
 | L.31 | A receipt names the actor the gateway publishes, by the fingerprint the declaration gives, or `INTERLACE_ACTOR_FP` where it gives none, whichever key signs it, and the key that signs it where the gateway names no actor. A fingerprint set in another form signs nothing, and the log names the setting and not its value. A signer the gateway asks (`NOTME_RECEIPTS`) that states another actor signs nothing, and no other key signs in its place. A receipt a signer refuses because its epoch moved is made once more, and what the signer then states is held as it was the first time: to the actor the gateway publishes, or in a run to the run's authority (RECEIPTS.md §2.1, §2.2.1 step 6; ADR-0007, amended 2026-12-24) | "a peer verifies a route's receipt with the actor, epoch and key the gateway publishes" (`test/routes/published-receipts.test.ts`) + "the actor a receipt names" and "a receipt refused because the signer's epoch moved" (`test/routes/receipt-emitter.test.ts`) + "epochMoved — the one refusal the signer's facts, read again, can answer" (`test/wire/receipt-delegated-signer.test.ts`) + "names the actor INTERLACE_ACTOR_FP names, and the key that signs it when it is unset, empty or null (ADR-0090 §5)" (`test/spec/interlace-receipts.test.ts`) |
 | L.32 | Each page the gateway lets a cache keep (the discovery index, the identity bridge's documents, the epochs of its receipt keys, the MCP registry's listing) carries an `ETag` that is the SHA-256 of its bytes, and a 304 answers a request that names that tag alone. So a reader whose copy lacks an epoch's compromise notice (RECEIPTS.md §2.7) is sent the page, once its copy's age is past: five minutes, one for the epochs. No other answer the gateway writes tells a cache to keep it (ADR-0007, amended 2026-12-24) | "each answer the gateway lets a cache keep" (`test/routes/published-page.test.ts`) + "answers a reader whose copy lacks a notice of an epoch's compromise with the page, not a 304 (RECEIPTS.md §2.7)" (`test/routes/well-known.test.ts`) + "the tree passes: each ETag the gateway writes is its content's digest, and what a cache may keep is a page" (`lint/test/cached-answers.test.mjs`) |
 | L.33 | The discovery index, the list of the gateway's epochs and an epoch's own entry are written from the epochs TrustStore records. A read of them that fails, whatever stops it, is answered 503, `epochs_unavailable`, not to be cached, with what the read threw in the log. So an index or a list that names no epoch, and a 404 for one, say what the store records (RECEIPTS.md §2.3; ADR-0007, amended 2026-12-24) | "answers 503, and no index without its epochs, when its trust store cannot read them, and logs why" (`test/routes/well-known.test.ts`) + "answers 503 when the epochs cannot be read, the list and an epoch alike, and logs why: neither says there is none" (`test/routes/ca-bundle.test.ts`) + "unpublished" (`test/routes/published-actor.test.ts`) |
+| L.34 | What has arrived of an upload is held in the blob store, under the name of the upload and of the repository it was opened for: a request the gate admits for another repository finds none of it. One request writes an upload at a time, and its bytes count once all of them are in: one that stops partway leaves the upload as it was, a request that begins while another is under way takes the upload from it, and one that would pass the cap is refused before any of it is stored. A commit makes the upload a blob whole, in one step, under a digest its bytes have, or stores nothing (ADR-0003, amended 2026-12-25) | "is one repository's: another's request finds no such upload, and ends none" + "a request that stops partway leaves the upload as it was, and the same one made again completes it" + "a request that begins while another is under way takes the upload, and the other's rest is refused" + "a request that would pass the cap is refused by its first part, and none of it is stored" + "whose digest names other bytes stores nothing, and the upload can be committed under the right one" (`test/storage/blob-uploads.test.ts`) + "a commit whose chunk %i is refused fails and leaves none, and the same one again writes them all" (`test/blob-store.test.ts`) |
+| L.35 | An upload ends with its bytes: once its push is recorded, or by the blob store's alarm once a day has passed since a request last wrote to it. A start of the store that finds an upload sets the alarm for it (ADR-0003, amended 2026-12-25) | "removes an upload nothing has written to for a day, with its bytes, and says so" + "is set by a start that finds an upload and no alarm, or one set for later, and by none that finds one set for sooner" (`test/storage/blob-store-alarm.test.ts`) + "a blob's push that fails at $write is completed by the same finalize, sent again" (`test/security/cross-do-recovery.test.ts`) |
+| L.36 | **OPEN** — How much a peer that may push keeps in the blob store is bounded. One upload is held to the registry's cap, and one left unfinished to a day; how many a peer opens and commits is held to nothing | `cloister-ca2582` |
 
 ### C. Cert-chain tests (21 native Rust + 19 TS wasm-wrapper)
 
@@ -1458,7 +1484,8 @@ codebase where two state-mutating writes could span DOs. Findings:
 | **Peer attestations** (`peer_attestations` row write keyed by content digest from BlobStore) | Designed for cross-DO failure: idempotent BlobStore `put`, retry queue via `pending_attestations` (per cloister-c6d378), which the trust store's alarm drains (ADR-0012, amended 2026-12-24). The §8 dangerous-case ("3 succeeds, 4 fails") is acknowledged + has the retry path. | **CLOSED 2026-05-10** — `cloister-492c08`. The ADR-0012 four-step handoff is now load-bearing in production at `src/routes/bead-create-orchestrator.ts`, wired into `McpEdgeRoute.callTool` for `tools/call bead_create`. Pre-cloister-492c08 the orchestrator was test-only; production was a single intra-DO INSERT. End-to-end smoke at `test/security/disclosure-attestation-smoke.test.ts` confirms BlobStore digest = BeadStore.content_hash = peer_attestations.content_hash. |
 | **Disclosure endpoint** (`GET /interlace/peers/{fp}`) | Read-only. No writes; atomicity n/a. | n/a |
 | **CredentialVault** (`putCredential`, `proxyRequest`) | Intra-DO writes only (the vault DO writes its own SQLite). The vault → upstream HTTP fetch is downstream of the read but not a state mutation in cloister. | n/a |
-| **BlobStore** (`put`) | One intra-DO write: a blob's one row, or for a blob over 1 MiB its chunks, all in one transaction (`transactionSync`). Idempotent by content addressing per ADR-0003. | n/a |
+| **BlobStore** (`put`, and the registry's uploads) | Intra-DO writes only, each in one transaction (`transactionSync`): a blob's one row, or for a blob over 1 MiB its chunks; a part of an upload, with the turn its request takes. An upload's commit checks its bytes against the digest and writes the blob's rows in one synchronous step. Idempotent by content addressing per ADR-0003. | n/a |
+| **Registry push** (`oci-registry.ts` → BlobStore, TrustStore, BlobStore) | Cross-DO, each write idempotent: a blob's commit (or a manifest's `put`), then that the repository holds it (`registry_blob_membership`, and a manifest's tag), then the end of the blob's upload. No read finds content its repository is not recorded to hold, and an upload ends once that is recorded, so the request that failed completes the push when it is sent again. The 201 follows the last write (ADR-0029, amended 2026-12-25). | n/a |
 
 **Every cross-DO state-mutating hop in the inventory above is
 fault-injection-tested** at `test/security/cross-do-recovery.test.ts`,
@@ -1481,6 +1508,8 @@ Coverage today (cloister-fff647 + cloister-3dd355 + cloister-492c08):
 | `TrustStore.applyAttestation` and the enqueue after it | `test/routes/bead-create-orchestrator.test.ts` "refuses the call, -32603, when the enqueue fails too, and names the bead it wrote" | The bead's row is written, and neither an attestation nor a pending row; the refusal names the bead and the digest |
 | `BlobStore.put` (step 1, first hop) | "fault-at-BlobStore.put: no downstream writes; retry recovers full pipeline" | NO writes anywhere on fault; retry of bead_create lands a fresh end-to-end pipeline |
 | `BeadStore.writeBead` (step 2, middle hop) | "fault-at-BeadStore.write: idempotent BlobStore landed; no TrustStore write; retry recovers" | No bead row; **orchestrator did NOT attempt step 3** (short-circuit invariant, read from the calls each store got in `test/routes/bead-create-orchestrator.test.ts`); retry produces a fresh bead row + attestation |
+| A blob's push: `BlobStore.commitUpload`, `TrustStore.recordRegistryMembership`, `BlobStore.dropUpload` | "a blob's push that fails at $write is completed by the same finalize, sent again" | The push is not answered 201. No read finds the blob until its repository is recorded to hold it. The same finalize, sent again, completes the push, and one more finds no upload |
+| A manifest's push: `BlobStore.put`, `TrustStore.recordRegistryMembership`, `TrustStore.upsertRegistryTag` | "a manifest's push that fails at $write is completed by the same one, sent again" | The push is not answered 201. No read finds the manifest until its repository is recorded to hold it, nor by its tag until the tag is written. The same push, sent again, completes it |
 | end-to-end happy path | `test/security/disclosure-attestation-smoke.test.ts` "a third party checks the row bead_create wrote from the peer's page" | Disclosure chain contains an attestation referencing the orchestrator's BlobStore digest; BlobStore.get(digest) round-trips to the canonical bead bytes; BeadStore row carries the same content_hash. A third party that holds the authority's master key and reads the page under a lease of its own checks the row by interlace-spec 0.2.0-draft `DISCLOSURE.md` §5: the request the row's signature covers is the call the peer sent, the one its receipt commits to, and the counter record is that request's step |
 
 **Net**: the audit found exactly one missed case (the lease pipeline,
@@ -1871,15 +1900,15 @@ still flows through Signet leases + per-tenant scopes (ADR-0007).
 > **Status 2026-12-22.** A lease-gated route reads a request's body before
 > its lease is checked, because the lease signs the body's bytes as they
 > arrived (interlace-spec 0.1.0 §3.2), and each now reads it up to a bound
-> (ADR-0053, amended 2026-12-22): the MCP edge 4 MiB and the token endpoint
-> 100 KiB, the bounds the MCP TypeScript SDK holds the same reads to, and
-> the registry its `maxBlobBytes`. A `Content-Length` over the bound is
-> refused before a byte is read, and a body is read no further than the
-> chunk that passes it (§11 row L.18). So what one request the router
-> forwards makes a tenant's gateway hold is bounded, but at the vault
-> route, whose bound waits on credential-isolation/v1 (§11 row W.12). How
-> many requests arrive is not, so (e) below stands: operators front the
-> router with a rate limiter.
+> (ADR-0053, amended 2026-12-22 and 2026-12-25): the MCP edge 4 MiB and the
+> token endpoint 100 KiB, the bounds the MCP TypeScript SDK holds the same
+> reads to, and the registry its `maxBlobBytes`, or 16 MiB for a manifest. A
+> `Content-Length` over the bound is refused before a byte is read, and a
+> body is read no further than the chunk that passes it (§11 row L.18). So
+> what one request the router forwards makes a tenant's gateway hold is
+> bounded, but at the vault route, whose bound waits on
+> credential-isolation/v1 (§11 row W.12). How many requests arrive is not, so
+> (e) below stands: operators front the router with a rate limiter.
 
 **Added 2026-06-22 from adversarial cycle** (cloister-92e846,
 cloister-9339c0). The router is a PRE-AUTH dispatcher: it forwards

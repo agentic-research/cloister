@@ -305,6 +305,56 @@ blob: SQLite gives the length of a row's bytes without them, and a blob held
 in chunks is as long as its chunks are together. A store that gives no value's
 length keeps it beside the value when it puts it.
 
+## Amendment 2026-12-25 — content crosses to the store in parts, and an upload is the store's (cloister-ca2582)
+
+`put` and `get` each carry a blob whole, in one call to the store's Durable
+Object, and workerd refuses a call that carries more than 32 MiB. The registry
+takes a blob of up to 256 MiB, so an image layer over 32 MiB could be neither
+pushed nor pulled.
+
+**A blob that one call may not hold crosses in parts of at most 8 MiB**
+(`BLOB_PART_SIZE`, eight of the rows a blob is held in), each part a call of
+its own. The store holds nothing for a caller between two of them, so an
+object that starts again between two parts loses nothing. `put`, `get` and
+`size` are as they were, for content that one call holds: a bead, a request, a
+manifest.
+
+- **Read**: `read(digest, at)` answers the part that begins at `at`, and how
+  long the whole is.
+- **Written**: as an *upload* (`src/storage/blob-uploads.ts`), which the store
+  holds apart from its blobs until it is one. `openUpload` begins it,
+  `appendUpload` adds a part, `commitUpload` makes it a blob, and
+  `dropUpload` ends it.
+
+**An upload becomes a blob in one step.** `commitUpload` reads the upload's
+bytes, checks that the digest names them, and writes the blob's rows, with no
+other call to the object between. Bytes the digest does not name are never a
+blob. The check is `algorithmOf` (`src/storage/canonical.ts`), which `put`
+makes of a key it is given and the registry of a manifest's digest: the
+content's SHA-256, or its BLAKE3-256, or neither. It takes content by its
+parts, so the store hashes an upload without holding it whole. BLAKE3 is the
+exception. LLO's FFI hashes one buffer, so content that SHA-256 does not name
+is copied whole into the wasm module's memory, until LLO hashes in parts
+(asked for).
+
+**A request's bytes count once all of them are in.** One request may take
+several calls, so each names the request (`writer`, a name no other has) and
+the length of its whole body. The upload keeps what finished requests left
+(`kept`), and the parts of the one still writing follow it. The next request
+to begin starts from `kept`, whatever an unfinished one left behind it, and
+the earlier one's later parts are refused. So two requests never mix in an
+upload, and one that fails partway may be sent again as it was. A request that
+would take an upload past what it may hold is refused before any of its bytes
+are stored.
+
+**An upload nobody writes for a day is removed.** The store's alarm removes
+the one untouched longest, one to a run, so other calls go between.
+
+A stream over the call was the alternative: workerd carries a `ReadableStream`
+in one, of any length. It would keep each transfer open in the cluster's one
+blob store for as long as its client takes, and end it whenever that object
+starts again.
+
 ## See also
 
 - [ADR-0001](0001-workerd-mcp-gateway.md) — workerd choice; this ADR

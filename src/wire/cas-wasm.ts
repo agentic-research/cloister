@@ -12,8 +12,10 @@
 // the digest the gateway computes are one function's.
 //
 //   - Linear memory is shared; each call allocs input + output buffers,
-//     hashes, copies output back, frees. try/finally guards the free path on
-//     throw.
+//     copies the input in, hashes, copies output back, frees. try/finally
+//     guards the free path on throw.
+//   - The FFI hashes one buffer, so content given in parts is joined there,
+//     and the memory keeps the size of the largest content it has hashed.
 //   - Symbols exported by the wasm: `memory`, `cloister_cas_alloc`,
 //     `cloister_cas_free`, `leyline_hash_bytes` (the FFI surface from
 //     leyline-cas-ffi, carried through by the bridge crate's `pub use`).
@@ -52,21 +54,35 @@ export const BLAKE3_DIGEST_LEN = 32;
 // ── Buffer marshaling helpers ─────────────────────────────────────────
 
 /**
- * Allocate `bytes.length` bytes in wasm memory and copy `bytes` in.
- * Returns the pointer (caller must free via cloister_cas_free).
+ * Allocate `length` bytes in wasm memory. Returns the pointer (caller must
+ * free via cloister_cas_free).
  */
-function copyIn(exports: CasWasmExports, bytes: Uint8Array): number {
+function alloc(exports: CasWasmExports, length: number): number {
   // Empty-slice case: cloister_cas_alloc(0) returns a sentinel non-null
   // pointer from Vec::with_capacity(0), and the bridge crate guards
   // size > 0 on free, so a 0-length call is safe to pass through.
-  const ptr = exports.cloister_cas_alloc(bytes.length);
-  if (ptr === 0 && bytes.length > 0) {
-    throw new CasWasmError("cloister_cas_alloc returned null");
-  }
-  if (bytes.length > 0) {
-    new Uint8Array(exports.memory.buffer, ptr, bytes.length).set(bytes);
+  const ptr = exports.cloister_cas_alloc(length);
+  if (ptr === 0 && length > 0) {
+    throw new CasWasmError(`cloister_cas_alloc returned null for ${length} bytes`);
   }
   return ptr;
+}
+
+/**
+ * Copy `parts` into the `length` bytes at `ptr`, one after the other. The
+ * view is of those bytes alone, so a part that would run past them is refused
+ * (a RangeError) and not written.
+ */
+function copyIn(exports: CasWasmExports, ptr: number, length: number, parts: Iterable<Uint8Array>): void {
+  const buffer = new Uint8Array(exports.memory.buffer, ptr, length);
+  let filled = 0;
+  for (const part of parts) {
+    buffer.set(part, filled);
+    filled += part.length;
+  }
+  if (filled !== length) {
+    throw new CasWasmError(`content of ${length} bytes came as ${filled}`);
+  }
 }
 
 /**
@@ -77,37 +93,42 @@ function copyOut(exports: CasWasmExports, ptr: number, length: number): Uint8Arr
   return new Uint8Array(exports.memory.buffer, ptr, length).slice();
 }
 
+/** BLAKE3-256 of `bytes`: `blake3OfParts` of the one part. */
+export function blake3With(exports: CasWasmExports, bytes: Uint8Array): Uint8Array {
+  return blake3OfParts(exports, bytes.length, [bytes]);
+}
+
 /**
- * Compute BLAKE3-256 of `bytes` with the bridge whose exports are `exports`.
- * Returns the 32-byte digest as a Uint8Array. Throws on wasm-side failure
- * (allocator OOM or unexpected FFI error code).
+ * Compute BLAKE3-256 of the `length` bytes `parts` hold, one after the other,
+ * with the bridge whose exports are `exports`. Returns the 32-byte digest as
+ * a Uint8Array. Throws on wasm-side failure (allocator OOM or unexpected FFI
+ * error code), and on parts that hold another number of bytes.
  *
  * Substrate guarantee: the algorithm is BLAKE3 per Σ §3.4. The
  * implementation comes from LLO's `leyline-cas-ffi` crate, pinned by
  * SHA in `rs/crates/cas/Cargo.toml` — same hash function every consumer
  * of the substrate sees, byte-for-byte.
  */
-export function blake3With(exports: CasWasmExports, bytes: Uint8Array): Uint8Array {
-  const inPtr = copyIn(exports, bytes);
-  const outPtr = exports.cloister_cas_alloc(BLAKE3_DIGEST_LEN);
-  if (outPtr === 0) {
-    exports.cloister_cas_free(inPtr, bytes.length);
-    throw new CasWasmError("cloister_cas_alloc returned null for output buffer");
-  }
-
+export function blake3OfParts(exports: CasWasmExports, length: number, parts: Iterable<Uint8Array>): Uint8Array {
+  // Always free; pair every alloc with exactly one free even on throw — an
+  // instance can outlive the call, and its leaks with it.
+  const inPtr = alloc(exports, length);
   try {
-    const rc = exports.leyline_hash_bytes(
-      inPtr, bytes.length,
-      outPtr, BLAKE3_DIGEST_LEN,
-    );
-    if (rc !== BLAKE3_DIGEST_LEN) {
-      throw new CasWasmError(`leyline_hash_bytes returned ${rc}, expected ${BLAKE3_DIGEST_LEN}`);
+    copyIn(exports, inPtr, length, parts);
+    const outPtr = alloc(exports, BLAKE3_DIGEST_LEN);
+    try {
+      const rc = exports.leyline_hash_bytes(
+        inPtr, length,
+        outPtr, BLAKE3_DIGEST_LEN,
+      );
+      if (rc !== BLAKE3_DIGEST_LEN) {
+        throw new CasWasmError(`leyline_hash_bytes returned ${rc}, expected ${BLAKE3_DIGEST_LEN}`);
+      }
+      return copyOut(exports, outPtr, BLAKE3_DIGEST_LEN);
+    } finally {
+      exports.cloister_cas_free(outPtr, BLAKE3_DIGEST_LEN);
     }
-    return copyOut(exports, outPtr, BLAKE3_DIGEST_LEN);
   } finally {
-    // Always free; pair every alloc with exactly one free even on throw — an
-    // instance can outlive the call, and its leaks with it.
-    exports.cloister_cas_free(inPtr, bytes.length);
-    exports.cloister_cas_free(outPtr, BLAKE3_DIGEST_LEN);
+    exports.cloister_cas_free(inPtr, length);
   }
 }

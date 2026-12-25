@@ -6,6 +6,9 @@ import { digestBytes } from "../src/storage/canonical.ts";
 import { beadCanonicalBytesV1, beadCanonicalDigestV1 } from "../src/storage/bead-canonical.ts";
 import type { Bead } from "../src/types.ts";
 import { blobStoreStub } from "../src/blob-store.ts";
+import type { UploadWrite } from "../src/storage/blob-uploads.ts";
+import { BLOB_PART_SIZE } from "../src/storage/workerd.ts";
+import { randomBytes } from "./helpers/random-bytes.ts";
 import { REFUSED, refuseRows, takeRows } from "./helpers/refuse-rows.ts";
 
 const enc = (s: string) => new TextEncoder().encode(s);
@@ -104,6 +107,58 @@ describe("BlobStore DO — a blob over 1 MiB, held as its chunks", () => {
     expect(await digestBytes((await stub.get(digest))!)).toBe(digest);
   });
 
+  it.each([0, 1, 2])("a commit whose chunk %i is refused fails and leaves none, and the same one again writes them all", async (seq) => {
+    const stub = blobStoreStub(env);
+    const bytes = ofThreeChunks();
+    const digest = await digestBytes(bytes);
+    const upload = await stub.openUpload("commits/app");
+    const write: UploadWrite =
+      { upload, repo: "commits/app", writer: "the push", length: bytes.length, maxBytes: bytes.length };
+    await refuseRows(stub, "store_blob_chunks", `NEW.digest = '${digest}' AND NEW.seq = ${seq}`);
+
+    await expect(() => stub.commitUpload(write, 0, bytes, digest)).rejects.toThrow(REFUSED);
+
+    expect(await heldChunks(digest)).toEqual([]);
+    expect([await stub.size(digest), await stub.read(digest, 0)]).toEqual([null, null]);
+
+    await takeRows(stub, "store_blob_chunks");
+    expect(await stub.commitUpload(write, 0, bytes, digest)).toEqual({ kind: "stored", algorithm: "sha256" });
+    expect(await heldChunks(digest)).toEqual([0, 1, 2]);
+    expect(await digestBytes((await stub.get(digest))!)).toBe(digest);
+    await stub.dropUpload(upload, "commits/app");
+  });
+
+  it.each([0, 1, 2])("a part whose chunk %i is refused leaves its upload as it was, and the request sent again completes it", async (seq) => {
+    const stub = blobStoreStub(env);
+    const bytes = ofThreeChunks();
+    const digest = await digestBytes(bytes);
+    const upload = await stub.openUpload("parts/app");
+    const request = (writer: string, length: number): UploadWrite =>
+      ({ upload, repo: "parts/app", writer, length, maxBytes: bytes.length });
+    /** The upload's row, but for when it was last written to, and how long each of its chunks is. */
+    const held = () => runInDurableObject(stub, (_, state) => [
+      ...state.storage.sql.exec("SELECT repo, kept, writer FROM store_uploads WHERE id = ?", upload),
+      ...state.storage.sql.exec("SELECT seq, length(bytes) AS n FROM store_upload_chunks WHERE id = ? ORDER BY seq", upload),
+    ]);
+    // What the upload keeps ends inside its first chunk, so the next request's part writes that row anew.
+    const kept = [{ repo: "parts/app", kept: 5, writer: "the first" }, { seq: 0, n: 5 }];
+    await stub.appendUpload(request("the first", 5), 0, bytes.slice(0, 5));
+    expect(await held()).toEqual(kept);
+    const rest = bytes.slice(5);
+    await refuseRows(stub, "store_upload_chunks", `NEW.id = '${upload}' AND NEW.seq = ${seq}`);
+
+    await expect(() => stub.appendUpload(request("the second", rest.length), 0, rest)).rejects.toThrow(REFUSED);
+
+    expect(await held()).toEqual(kept);
+    await takeRows(stub, "store_upload_chunks");
+    expect(await stub.appendUpload(request("the second", rest.length), 0, rest))
+      .toEqual({ kind: "appended", size: bytes.length });
+    expect(await stub.commitUpload(request("the end", 0), 0, new Uint8Array(0), digest))
+      .toEqual({ kind: "stored", algorithm: "sha256" });
+    expect(await digestBytes((await stub.get(digest))!)).toBe(digest);
+    await stub.dropUpload(upload, "parts/app");
+  });
+
   it("a put of a blob the store holds some chunks of writes the rest", async () => {
     const stub = blobStoreStub(env);
     const bytes = ofThreeChunks();
@@ -117,6 +172,37 @@ describe("BlobStore DO — a blob over 1 MiB, held as its chunks", () => {
 
     expect(await heldChunks(digest)).toEqual([0, 1, 2]);
     expect(await digestBytes((await stub.get(digest))!)).toBe(digest);
+  });
+});
+
+// ── A blob larger than a call carries ────────────────────────────────────
+
+describe("BlobStore DO — a blob over 32 MiB, the most one call carries (ADR-0003, amended 2026-12-25)", () => {
+  it("goes in by an upload and comes back by read, a part to a call", async () => {
+    const stub = blobStoreStub(env);
+    const bytes = randomBytes((33 << 20) + 5);
+    const digest = await digestBytes(bytes);
+
+    const upload = await stub.openUpload("large/app");
+    const write: UploadWrite =
+      { upload, repo: "large/app", writer: "the push", length: bytes.length, maxBytes: bytes.length };
+    const last = bytes.length - (bytes.length % BLOB_PART_SIZE);
+    for (let at = 0; at < last; at += BLOB_PART_SIZE) {
+      expect(await stub.appendUpload(write, at, bytes.slice(at, at + BLOB_PART_SIZE)))
+        .toEqual({ kind: "appended", size: at + BLOB_PART_SIZE });
+    }
+    expect(await stub.commitUpload(write, last, bytes.slice(last), digest)).toEqual({ kind: "stored", algorithm: "sha256" });
+    await stub.dropUpload(upload, "large/app");
+
+    expect(await stub.size(digest)).toBe(bytes.length);
+    const back = new Uint8Array(bytes.length);
+    for (let at = 0; at < bytes.length;) {
+      const part = (await stub.read(digest, at))!;
+      expect(part.size).toBe(bytes.length);
+      back.set(part.bytes, at);
+      at += part.bytes.length;
+    }
+    expect(await digestBytes(back)).toBe(digest);
   });
 });
 

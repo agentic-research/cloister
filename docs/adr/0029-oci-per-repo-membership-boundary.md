@@ -192,3 +192,38 @@ No read writes the row: pushing the manifest again records its type.
 `test/routes/oci-manifest-type.test.ts` holds the reading of a push to each
 refusal, and `test/routes/oci-registry-push.test.ts` holds a push to what each
 read of it is served as.
+
+## Amendment — 2026-12-25, a push is done when its repository holds it (cloister-ca2582)
+
+A blob is pushed over several requests, and the registry held what had arrived
+in the memory of the isolate that took the first. It now holds it in the blob
+store, as an upload (ADR-0003, amended 2026-12-25), so any isolate takes the
+next request, and an upload outlasts the gateway's restart.
+
+**An upload belongs to the repository it was opened for.** A request that
+names it through another repository gets the 404 an unknown upload gets
+(`BLOB_UPLOAD_UNKNOWN`), and leaves it as it was.
+
+**A push ends in three steps, and each may be made again.** The blob store
+commits the upload, the repository's row is written, and the upload is
+dropped. A request that fails at any of them is sent again as it was, trailing
+bytes included, and completes the push. After the first step alone, the blob
+store holds a blob that no repository's row names, and no read answers for
+one, since the row is asked first. A blob pushed in one request (`POST` with
+`?digest=`) takes the same path, through an upload of its own.
+
+**One request writes an upload at a time.** Where a second begins before the
+first is done, the second has the upload, and the first is answered 409,
+`BLOB_UPLOAD_INVALID`.
+
+A manifest is stored in one call, and is at most 16 MiB, the size
+build-cache/v1 asks a provider to support
+(`leyline-schema-spec/build-cache/v1/wire/manifest-shape.md`). It is pushed in
+the same order: its bytes, its repository's row, and then its tag.
+
+What a push may not do yet: say where its chunk goes (`Content-Range`), ask
+how much of an upload has arrived (`GET`), or cancel one (`DELETE`).
+
+`test/routes/oci-registry-push.test.ts` pushes and pulls a blob larger than a
+call carries, and `test/security/cross-do-recovery.test.ts` has each step of a
+push fail and the same request complete it.

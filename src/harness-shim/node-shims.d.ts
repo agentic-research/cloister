@@ -50,7 +50,9 @@ declare module "node:child_process" {
 // (certificate-source.ts).
 declare module "node:crypto" {
   // The actor fingerprint a receipt names unless one is pinned: SHA-256 of
-  // the key that signs it (index.ts).
+  // the key that signs it (index.ts). The gateway's type-check reads this
+  // file too, and src/storage/canonical.ts hashes content by its parts with
+  // this, under workerd's `nodejs_compat`.
   export interface Hash {
     update(data: Uint8Array): Hash;
     digest(): Uint8Array;

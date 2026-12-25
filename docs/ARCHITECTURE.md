@@ -196,7 +196,7 @@ Each class's tier is ADR-0011's three-criterion test applied to it:
 | DO | Keyed by | Tier | Holds |
 |---|---|---|---|
 | **`TrustStore`** | `idFromName("cluster")`: one per cluster | hypervisor | Lease counters, the nonce ledger, receipts and the actor CA bundle archive ([ADR-0012](adr/0012-truststore-vs-beadstore.md)) |
-| **`BlobStore`** | `idFromName("cluster")`: one per cluster | hypervisor | Content-addressed bytes, one row per `content_hash` |
+| **`BlobStore`** | `idFromName("cluster")`: one per cluster | hypervisor | Content-addressed bytes, each blob under its digest, and what has arrived of each upload to the registry until it is one |
 | **`CredentialVault`** | `idFromName(bundleIdName)`: one per bundle ([ADR-0021](adr/0021-per-bundle-vault-instances.md)), named by a `vaultProxy` route's `bundleIdName` | hypervisor | KEK-sealed credentials. One bundle's credentials are a different object from another's. Every instance uses the same KEK unless `VAULT_KEK_TENANT_SCOPED=1`, which derives one per instance |
 | **`BeadStore`** | `idFromName(repo)`: one per repo | cluster | Bead state, partitioned by repo. ADR-0012 moved it out of the hypervisor tier |
 
@@ -690,7 +690,7 @@ Cloister uses **two** content-addressing schemes at different layers:
 
 | Layer | Algorithm | Implementation | Used for |
 | --- | --- | --- | --- |
-| Application | SHA-256 | `crypto.subtle.digest` (`src/storage/canonical.ts`) | Bead `content_hash`, attestation references, default `BlobStore` key, OCI tag verification |
+| Application | SHA-256 | `crypto.subtle.digest`, or `node:crypto`'s hash for content read in parts (`src/storage/canonical.ts`) | Bead `content_hash`, attestation references, default `BlobStore` key, OCI tag verification |
 | Storage | BLAKE3-256 | wasm32 FFI to LLO `leyline-cas-ffi` (`src/wire/cas-hash.ts`) | Blob identity in build-cache/v1, arena roots |
 
 Both produce 64-character lowercase hex digests. The BLAKE3 path is
@@ -700,10 +700,10 @@ and must never yield mid-digest.
 **The build-cache/v1 wire overloads the OCI `sha256:` prefix with
 BLAKE3 hex** — `sha256:<blake3-hex>`, not `sha256:<sha256-hex>`. This
 is a deliberate v1 convention documented in
-`leyline-schema-spec/build-cache/v1/wire/digest-encoding.md`. `BlobStore.put`
-dual-verifies caller-provided keys against both algorithms
-(`src/storage/workerd.ts`) so OCI-native and build-cache clients both
-work.
+`leyline-schema-spec/build-cache/v1/wire/digest-encoding.md`. A digest a
+caller names is checked against both algorithms (`algorithmOf`,
+`src/storage/canonical.ts`), whether its content is put in one call or
+uploaded in parts, so OCI-native and build-cache clients both work.
 
 ## Bindings
 

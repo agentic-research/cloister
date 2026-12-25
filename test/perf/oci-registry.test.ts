@@ -76,8 +76,6 @@ function randomBytes(n: number): Uint8Array {
   return out;
 }
 
-// Hold one OciRegistryRoute instance for the duration of the bench so
-// the in-route upload-session Map persists across chunked-PATCH calls.
 function makeRoute(): OciRegistryRoute {
   return new OciRegistryRoute({ gateway: GOLDEN_GATEWAY });
 }

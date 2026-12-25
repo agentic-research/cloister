@@ -6,9 +6,12 @@
 // exercise round-trip flows that mix push and pull.
 
 import { env, runInDurableObject } from "cloudflare:test";
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { OciRegistryRoute } from "../../src/routes/oci-registry.ts";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { MAX_MANIFEST_BYTES, OciRegistryRoute } from "../../src/routes/oci-registry.ts";
+import { digestBytes } from "../../src/storage/canonical.ts";
 import { type Digest } from "../../src/storage/types.ts";
+import { BLOB_PART_SIZE } from "../../src/storage/workerd.ts";
+import type { Env } from "../../src/types.ts";
 import { blobStoreStub } from "../../src/blob-store.ts";
 import { trustStoreStub } from "../../src/trust-store.ts";
 import { signLease, type EphemeralIdentity } from "../../src/harness-shim/lease-signer.ts";
@@ -20,6 +23,7 @@ import {
 } from "../wire/fixtures/cert-chain.ts";
 import { INTERLACE_RECEIPT_HEADER, sha256 } from "../../src/wire/receipts.ts";
 import { base64UrlEncode } from "../../src/wire/base64.ts";
+import { randomBytes } from "../helpers/random-bytes.ts";
 import { receiptKey, servedReceiptKey, verifiedReceipt, type ReceiptKey } from "../helpers/receipt-key.ts";
 import { watchedStores } from "../helpers/watched-stores.ts";
 
@@ -267,6 +271,179 @@ describe("OciRegistryRoute — chunked blob upload", () => {
     const pull = await route.handle(mkReq(`/v2/notme/blobs/sha256:${digest}`, "GET"), env);
     const back = new Uint8Array(await pull.arrayBuffer());
     expect(Array.from(back)).toEqual(Array.from(full));
+  });
+});
+
+// ── An upload, held in the store ─────────────────────────────────────────
+//
+// What has arrived of an upload is the store's (ADR-0003, amended
+// 2026-12-25), and it crosses to the store in parts of what one call carries.
+// So each request here is answered by a route of its own, as one that reaches
+// another isolate is.
+
+describe("OciRegistryRoute — an upload is held in the store", () => {
+  const send = (path: string, method: "POST" | "PUT" | "PATCH" | "GET", body?: Uint8Array, at: Env = env) =>
+    new OciRegistryRoute({ gateway: GOLDEN_GATEWAY }).handle(mkReq(path, method, { body: body ?? null }), at);
+  /** Opens an upload in `repo`: the path its requests go to. */
+  const opened = async (repo: string) => (await send(`/v2/${repo}/blobs/uploads/`, "POST")).headers.get("location")!;
+  /** How many uploads the store holds for `repo`. */
+  const uploadsOf = (repo: string): Promise<number> =>
+    runInDurableObject(blobStoreStub(env), (_, state) =>
+      state.storage.sql.exec("SELECT id FROM store_uploads WHERE repo = ?", repo).toArray().length);
+  const refusalOf = async (response: Response) => [response.status, await response.json()];
+
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  // One call to the blob store carries at most 32 MiB (build-cache/v1's
+  // clients send a blob whole, by the finalizing PUT).
+  const LARGE = (33 << 20) + 7;
+  it.each<[string, (repo: string, blob: Uint8Array, digest: string) => Promise<Response>]>([
+    ["whole, by the POST that names it", (repo, blob, digest) =>
+      send(`/v2/${repo}/blobs/uploads/?digest=${digest}`, "POST", blob)],
+    ["whole, by the PUT that ends its upload", async (repo, blob, digest) =>
+      send(`${await opened(repo)}?digest=${digest}`, "PUT", blob)],
+    ["by two PATCHes, and the PUT that brings the rest", async (repo, blob, digest) => {
+      const upload = await opened(repo);
+      const ends = [(12 << 20) + 1, 21 << 20];
+      for (const [i, end] of ends.entries()) {
+        const patched = await send(upload, "PATCH", blob.slice(ends[i - 1] ?? 0, end));
+        expect([patched.status, patched.headers.get("range")]).toEqual([202, `0-${end - 1}`]);
+      }
+      return send(`${upload}?digest=${digest}`, "PUT", blob.slice(ends[1]));
+    }],
+  ])("a blob larger than one call to its store carries is pushed %s, and pulled a part at a time", async (_how, push) => {
+    const repo = `large/${crypto.randomUUID()}`;
+    const blob = randomBytes(LARGE);
+    const digest = `sha256:${await digestBytes(blob)}`;
+
+    const pushed = await push(repo, blob, digest);
+    expect([pushed.status, pushed.headers.get("docker-content-digest")]).toEqual([201, digest]);
+    expect(await uploadsOf(repo)).toBe(0);
+
+    const { callEnv, calls } = watchedStores(env);
+    const pull = await send(`/v2/${repo}/blobs/${digest}`, "GET", undefined, callEnv);
+    expect([pull.status, pull.headers.get("content-length")]).toEqual([200, String(LARGE)]);
+    // One part is read to answer, and the next when the client has taken it.
+    expect(calls).toEqual(["TRUST_STORE.getRegistryMembership", "BLOB_STORE.read"]);
+    expect(`sha256:${await digestBytes(new Uint8Array(await pull.arrayBuffer()))}`).toBe(digest);
+    expect(calls).toEqual(["TRUST_STORE.getRegistryMembership", ...Array(5).fill("BLOB_STORE.read")]);
+  });
+
+  it("a finalize refused for its digest leaves the upload as it was: the same body is sent again under the right one", async () => {
+    const repo = `again/${crypto.randomUUID()}`;
+    const [first, rest] = [randomBytes(100), randomBytes(50)];
+    const upload = await opened(repo);
+    await send(upload, "PATCH", first);
+    const wrong = "f".repeat(64);
+    expect(await refusalOf(await send(`${upload}?digest=sha256:${wrong}`, "PUT", rest))).toEqual([400, {
+      errors: [{
+        code:    "DIGEST_INVALID",
+        message: `digest mismatch: client=sha256:${wrong} body matches neither sha256 nor blake3`,
+      }],
+    }]);
+
+    const blob = new Uint8Array([...first, ...rest]);
+    const digest = `sha256:${await digestBytes(blob)}`;
+    expect((await send(`${upload}?digest=${digest}`, "PUT", rest)).status).toBe(201);
+    const pull = await send(`/v2/${repo}/blobs/${digest}`, "GET");
+    expect(new Uint8Array(await pull.arrayBuffer())).toEqual(blob);
+    expect(await uploadsOf(repo)).toBe(0);
+  });
+
+  it("a push of a whole blob that is refused leaves no upload behind, since its client was told of none", async () => {
+    const repo = `whole/${crypto.randomUUID()}`;
+    for (const digest of [`sha256:${"f".repeat(64)}`, "sha256:short"]) {
+      const refused = await send(`/v2/${repo}/blobs/uploads/?digest=${digest}`, "POST", randomBytes(9));
+      expect(refused.status).toBe(400);
+      expect(await uploadsOf(repo)).toBe(0);
+    }
+  });
+
+  it("a request that begins while another is sending its parts takes the upload, and the other is refused", async () => {
+    const repo = `two/${crypto.randomUUID()}`;
+    const upload = await opened(repo);
+    const second = randomBytes(9);
+    /** The gateway's env, whose blob store has `between` happen after the first part it is sent. */
+    const interrupted = (between: () => Promise<void>): Env => {
+      let parts = 0;
+      const stub = blobStoreStub(env) as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+      const get = () => new Proxy({}, {
+        get: (_, method) => async (...args: unknown[]) => {
+          const answer = await stub[String(method)]!(...args);
+          if (method === "appendUpload" && ++parts === 1) await between();
+          return answer;
+        },
+      });
+      const store = { idFromName: (name: string) => env.BLOB_STORE.idFromName(name), get };
+      return Object.assign({}, env, { BLOB_STORE: store }) as unknown as Env;
+    };
+
+    const other: Response[] = [];
+    const first = await send(upload, "PATCH", randomBytes(BLOB_PART_SIZE + 1),
+      interrupted(async () => { other.push(await send(upload, "PATCH", second)); }));
+
+    expect(other.map((response) => [response.status, response.headers.get("range")])).toEqual([[202, "0-8"]]);
+    expect(await refusalOf(first)).toEqual([409, {
+      errors: [{ code: "BLOB_UPLOAD_INVALID", message: `another request is writing upload ${upload.split("/").at(-1)}` }],
+    }]);
+    // The upload is the second request's bytes, whole.
+    const digest = `sha256:${await digestBytes(second)}`;
+    expect((await send(`${upload}?digest=${digest}`, "PUT")).status).toBe(201);
+  });
+
+  /** A blob of two parts, pushed to a repository of its own: its digest, and the path that names it. */
+  async function twoParts(): Promise<{ blob: Uint8Array; digest: Digest; path: string }> {
+    const repo = `parts/${crypto.randomUUID()}`;
+    const blob = randomBytes(BLOB_PART_SIZE + 5);
+    const digest = await digestBytes(blob);
+    expect((await send(`/v2/${repo}/blobs/uploads/?digest=sha256:${digest}`, "POST", blob)).status).toBe(201);
+    return { blob, digest, path: `/v2/${repo}/blobs/sha256:${digest}` };
+  }
+
+  it("a request whose first part the store refuses is sent no further", async () => {
+    const { callEnv, calls } = watchedStores(env);
+    const upload = `/v2/none/${crypto.randomUUID()}/blobs/uploads/${crypto.randomUUID()}`;
+    const refused = await send(upload, "PATCH", randomBytes(BLOB_PART_SIZE + 1), callEnv);
+    expect(await refusalOf(refused)).toEqual([404, {
+      errors: [{ code: "BLOB_UPLOAD_UNKNOWN", message: `upload not found: ${upload.split("/").at(-1)}` }],
+    }]);
+    expect(calls).toEqual(["BLOB_STORE.appendUpload"]);
+  });
+
+  it("a pull whose store fails partway is cut short, and the gateway says where", async () => {
+    const { blob, digest, path } = await twoParts();
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const pull = await send(path, "GET");
+    await runInDurableObject(blobStoreStub(env), (_, state) => {
+      state.storage.sql.exec("DELETE FROM store_blob_chunks WHERE digest = ? AND seq >= 8", digest);
+    });
+
+    expect(pull.status).toBe(200);
+    const message = `the store holds nothing at byte ${BLOB_PART_SIZE} of a blob of ${blob.byteLength}`;
+    await expect(pull.arrayBuffer()).rejects.toThrow(new Error(message));
+    expect(error.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual([{
+      target: "oci_registry", op: "read_blob", outcome: "cut_short",
+      digest, at: BLOB_PART_SIZE, err: { type: "Error", message },
+    }]);
+  });
+
+  it("a client that goes away partway has no more of the blob read for it", async () => {
+    const { digest, path } = await twoParts();
+    const info = vi.spyOn(console, "log").mockImplementation(() => {});
+    const { callEnv, calls } = watchedStores(env);
+
+    const reader = (await send(path, "GET", undefined, callEnv)).body!.getReader();
+    expect((await reader.read()).done).toBe(false);
+    await reader.cancel(new Error("the client went away"));
+
+    await vi.waitFor(() => {
+      expect(info.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual([{
+        target: "oci_registry", op: "read_blob", outcome: "client_gone",
+        digest, err: { type: "Error", message: "the client went away" },
+      }]);
+    });
+    expect(calls).toEqual(["TRUST_STORE.getRegistryMembership", "BLOB_STORE.read"]);
   });
 });
 
@@ -687,14 +864,13 @@ describe("OciRegistryRoute — auth gate (no authority outside dev mode)", () =>
 //
 // Tests cloister's `/v2/` as a build-cache/v1 provider. The build-cache/v1
 // wire spec (leyline-schema-spec/build-cache/v1/README.md §"Digest encoding")
-// reuses the `sha256:` prefix but the bytes inside are BLAKE3. This
-// contradicts cloister's existing DIGEST_INVALID verification, which
-// computes real SHA-256. These tests surface that gap.
+// reuses the `sha256:` prefix but the bytes inside are BLAKE3. So a push is
+// verified under SHA-256, and then under BLAKE3.
 
 import { blake3Hex } from "../../src/wire/cas-hash.ts";
 import { GOLDEN_GATEWAY } from "../helpers/signed-request.ts";
 
-describe("OciRegistryRoute — build-cache/v1 push (RED — exposes spec/reality gap)", () => {
+describe("OciRegistryRoute — build-cache/v1 push", () => {
   const route = new OciRegistryRoute({ gateway: GOLDEN_GATEWAY });
 
   it("POST /v2/<scope>/blobs/uploads/?digest=sha256:<blake3-hex> with body whose BLAKE3 matches", async () => {
@@ -703,10 +879,8 @@ describe("OciRegistryRoute — build-cache/v1 push (RED — exposes spec/reality
     );
     const wireDigest = "sha256:" + blake3Hex(payload);
 
-    // Per the spec, this SHOULD be accepted (digest claim is the BLAKE3
-    // hex with sha256: prefix; cloister-as-provider needs to honor it).
-    // Today this returns 400 DIGEST_INVALID because cloister verifies
-    // with real SHA-256.
+    // The digest claim is the BLAKE3 hex with OCI's sha256: prefix, which a
+    // provider honors.
     const res = await route.handle(
       mkReq(`/v2/mache/test-repo/abc123/blobs/uploads/?digest=${wireDigest}`, "POST", {
         body: payload,
@@ -721,12 +895,12 @@ describe("OciRegistryRoute — build-cache/v1 push (RED — exposes spec/reality
   // cloister-24c13a / ADR-0056. Accepting the BLAKE3-under-`sha256:` claim is
   // deliberate (the test above pins it), but accepting it SILENTLY is not.
   //
-  // `verifyClaimedDigest` already computes both hashes and therefore already
-  // knows which one matched — it just discards that fact and returns the same
-  // shape either way. So nothing anywhere distinguishes "BLAKE3 wearing a
-  // sha256: label" from "genuine SHA-256", which is §13.2's failure mode
-  // exactly: the absence of a record is indistinguishable from the absence of
-  // the condition.
+  // The store that verifies a push says which algorithm matched
+  // (`algorithmOf`), and the route records the one its label does not name
+  // (`recordAlgorithm`). Without that, nothing would distinguish "BLAKE3
+  // wearing a sha256: label" from "genuine SHA-256", which is §13.2's failure
+  // mode exactly: the absence of a record is indistinguishable from the
+  // absence of the condition.
   //
   // Making it observable is strictly weaker than making it impossible, and is
   // the first increment: the algorithm is present-and-recorded before it is
@@ -808,7 +982,7 @@ describe("OciRegistryRoute — build-cache/v1 push (RED — exposes spec/reality
 describe("OciRegistryRoute — body-size cap (push paths)", () => {
   const CAP = 1024; // 1KiB — small enough to test without ballooning memory.
 
-  it("monolithic POST with body > cap returns 413 PAYLOAD_TOO_LARGE", async () => {
+  it("monolithic POST with body > cap returns 413 SIZE_INVALID", async () => {
     const route   = new OciRegistryRoute({ gateway: GOLDEN_GATEWAY, maxBlobBytes: CAP });
     const payload = new Uint8Array(CAP + 1); // 1 byte over
     payload.fill(0x61); // ASCII 'a'
@@ -907,6 +1081,29 @@ describe("OciRegistryRoute — body-size cap (push paths)", () => {
     expect(res.status).toBe(413);
     const body = await res.json() as { errors: { code: string; message: string }[] };
     expect(body.errors[0].code).toBe("SIZE_INVALID");
+  });
+
+  // A manifest is one JSON document, held whole to be read, so it has a bound
+  // of its own beneath the blobs' (ADR-0053, amended 2026-12-25).
+  it("a manifest holds at most 16 MiB, whatever a blob may", async () => {
+    const route = new OciRegistryRoute({ gateway: GOLDEN_GATEWAY });
+    const manifest = (length: number): Uint8Array => {
+      const bytes = new Uint8Array(length).fill(0x20);
+      bytes.set(new TextEncoder().encode(`{"mediaType":"${AS_IMAGE["content-type"]}"}`));
+      return bytes;
+    };
+    const push = (bytes: Uint8Array) =>
+      route.handle(mkReq("/v2/notme/manifests/large", "PUT", { headers: AS_IMAGE, body: bytes }), env);
+
+    expect(MAX_MANIFEST_BYTES).toBe(16 * 1024 * 1024);
+    const over = await push(manifest(MAX_MANIFEST_BYTES + 1));
+    expect([over.status, await over.json()]).toEqual([
+      413, { errors: [{ code: "SIZE_INVALID", message: `body exceeds ${MAX_MANIFEST_BYTES} bytes` }] },
+    ]);
+    const largest = manifest(MAX_MANIFEST_BYTES);
+    expect((await push(largest)).status).toBe(201);
+    const pull = await route.handle(mkReq("/v2/notme/manifests/large", "GET"), env);
+    expect(await digestBytes(new Uint8Array(await pull.arrayBuffer()))).toBe(await digestBytes(largest));
   });
 
   it("body exactly at cap is accepted (boundary — 201)", async () => {

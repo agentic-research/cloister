@@ -55,21 +55,23 @@
 //   `INTERLACE_ROOT_PUBKEY`). With no authority in any other mode, every
 //   write is refused.
 //
-// Upload session state (Phase 2, v0.1):
-//   Sessions live in an instance-local `Map<uuid, {name, chunks}>` —
-//   ephemeral, no cross-instance resumability. The OCI spec ALLOWS this
-//   (resumable uploads are a SHOULD, not a MUST) and the workerd model
-//   means a single isolate handles each push in practice. A future phase
-//   can promote this to a Durable Object if multi-isolate resume becomes
-//   a real signal.
+// Uploads:
+//   What has arrived of a blob is held in the blob store, as an upload of the
+//   repository it was opened for (ADR-0003 and ADR-0029, amended 2026-12-25),
+//   so any isolate takes the push's next request. A push ends in three steps:
+//   the store commits the upload, the repository's row is written, and the
+//   upload is dropped. Each may be made again, so a request that fails at any
+//   of them is sent again as it was, and completes the push. A single-shot
+//   push takes the same path, through an upload of its own.
 //
 // Error shape:
 //   The OCI spec mandates a specific JSON error envelope:
 //     { "errors": [ { "code": "<CODE>", "message": "..." } ] }
 //   Standard codes used here:
 //     - BLOB_UNKNOWN          - blob digest not in BlobStore
-//     - BLOB_UPLOAD_UNKNOWN   - upload UUID not in the session table
-//     - BLOB_UPLOAD_INVALID   - upload request malformed (Phase 2)
+//     - BLOB_UPLOAD_UNKNOWN   - the repository has no such upload
+//     - BLOB_UPLOAD_INVALID   - another request began to write the upload after this one did (409)
+//     - SIZE_INVALID          - a body, or what an upload would hold with it, over its cap (413)
 //     - DIGEST_INVALID        - client-claimed digest disagrees with bytes (Phase 2)
 //     - MANIFEST_UNKNOWN      - manifest digest / tag not resolvable
 //     - MANIFEST_INVALID      - manifest no JSON object, or no JSON media type named for it (Phase 2)
@@ -82,7 +84,9 @@ import { claimMatcher, type EdgeRoute } from "../router.ts";
 import { FIXED_MOUNTS, OCI_REGISTRY_PATHS } from "../manifest/route-claims.ts";
 import type { Env } from "../types.ts";
 import { type Digest, asDigest, isDigest } from "../storage/types.ts";
-import { digestBytes, blake3HexBytes } from "../storage/canonical.ts";
+import { type DigestAlgorithm, algorithmOf, digestBytes } from "../storage/canonical.ts";
+import { BLOB_PART_SIZE, type BlobPart, chunksOf } from "../storage/workerd.ts";
+import type { Appended, Committed, UploadRefusal, UploadWrite } from "../storage/blob-uploads.ts";
 import { gateAndVerify } from "./lease-middleware.ts";
 import { receiptedAnswer, type ReceiptingGateway } from "./receipt-emitter.ts";
 import { scopeOf } from "./lease-scope.ts";
@@ -91,7 +95,7 @@ import { digestTag, namesTag } from "../wire/entity-tag.ts";
 import { pushedManifest, unrecordedManifestType } from "./oci-manifest-type.ts";
 import { logEvent } from "../obs/log.ts";
 import { receiptKeyLedger, trustStoreStub } from "../trust-store.ts";
-import { blobStoreStub } from "../blob-store.ts";
+import { type BlobStore, blobStoreStub } from "../blob-store.ts";
 
 // ── URLPatterns (built once per instance) ─────────────────────────────────
 //
@@ -140,33 +144,11 @@ const REPO_NAME_RE = /^[a-z0-9][a-z0-9._/-]{0,254}$/;
 /** Tag validator - OCI spec § "Tags" grammar (lightened). */
 const TAG_RE = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/;
 
-// ── Upload sessions (Phase 2) ─────────────────────────────────────────────
-//
-// Holds in-flight chunked uploads keyed by an ephemeral UUID. The session
-// table is INSTANCE-LOCAL — a worker restart drops all open sessions, and
-// resumability is best-effort only. Per the bead acceptance criteria, this
-// is fine for v0.1; tighter durability lives behind a future DO-backed
-// session table.
-//
-// Each session accumulates Uint8Array chunks; the final PUT concatenates
-// them, hashes once, verifies against the client-claimed digest, and
-// hands the bytes to BlobStore. Memory footprint is bounded by the
-// caller's push size (no global cap today — push of >100MB during dev
-// would exceed workerd's per-isolate budget, that's the existing limit).
-
-interface UploadSession {
-  /** Repo name the upload was opened against. PUT must match. */
-  name:    string;
-  /** Accumulated chunks in arrival order. */
-  chunks:  Uint8Array[];
-  /** Total bytes written so far — kept current to avoid recomputing. */
-  size:    number;
-}
-
 // ── Public route ──────────────────────────────────────────────────────────
 
 /**
- * Default upper bound on push body bytes. 256 MiB — chosen so that
+ * Default upper bound on a blob: on a push's body, and on what an upload
+ * holds of all its requests' bodies. 256 MiB — chosen so that
  * realistic mache `.db` chunks and OCI image layers fit comfortably,
  * while a single push cannot exhaust workerd's per-isolate heap budget.
  * Override per-instance via `new OciRegistryRoute({ gateway, maxBlobBytes })`
@@ -181,20 +163,23 @@ interface UploadSession {
  */
 export const DEFAULT_MAX_BLOB_BYTES = 256 * 1024 * 1024;
 
+/**
+ * The most a manifest holds, where the cap on a blob is no less: the size
+ * build-cache/v1 asks a provider to support
+ * (leyline-schema-spec/build-cache/v1/wire/manifest-shape.md). A manifest is
+ * stored in one call, which carries at most 32 MiB (ADR-0053, amended
+ * 2026-12-25).
+ */
+export const MAX_MANIFEST_BYTES = 16 * 1024 * 1024;
+
 export interface OciRegistryRouteOptions {
   /** What the gateway declares of the certificates its lease check accepts, and of the actor its receipts name. */
   gateway: ReceiptingGateway;
-  /** Maximum push body size in bytes. Defaults to DEFAULT_MAX_BLOB_BYTES. */
+  /** The most a blob holds, in bytes. Defaults to DEFAULT_MAX_BLOB_BYTES. */
   maxBlobBytes?: number;
 }
 
 export class OciRegistryRoute implements EdgeRoute {
-  /**
-   * Open upload sessions, keyed by an ephemeral UUID. Instance-local.
-   * Cleared when the worker isolate restarts.
-   */
-  private readonly uploads = new Map<string, UploadSession>();
-
   private readonly maxBlobBytes: number;
 
   private readonly gateway: ReceiptingGateway;
@@ -212,26 +197,21 @@ export class OciRegistryRoute implements EdgeRoute {
    * a body that sends more is refused once it has (`boundedBody`), so the
    * isolate never holds a body over the cap. Returns the bytes, or a 413.
    */
-  private async readPush(request: Request): Promise<Uint8Array | Response> {
-    const read = await boundedBody(request, this.maxBlobBytes);
+  private async readPush(request: Request, maxBytes: number): Promise<Uint8Array | Response> {
+    const read = await boundedBody(request, maxBytes);
     if (read.kind === "read") return read.bytes;
-    return ociError(413, "SIZE_INVALID", `body exceeds maxBlobBytes=${this.maxBlobBytes}`);
+    return ociError(413, "SIZE_INVALID", `body exceeds ${maxBytes} bytes`);
   }
 
-  /**
-   * An upload session may not grow past the cap, however small each chunk
-   * that grows it, so a client cannot pace PATCHes to pass it. Returns null
-   * when the session's size fits, or a 413 response when it doesn't.
-   */
-  private checkSessionSize(sessionBytes: number): Response | null {
-    if (sessionBytes > this.maxBlobBytes) {
-      return ociError(
-        413,
-        "SIZE_INVALID",
-        `upload of ${sessionBytes} bytes exceeds maxBlobBytes=${this.maxBlobBytes}`,
-      );
-    }
-    return null;
+  /** What the store is told of a request's writing of an upload: whose it is, which request, and how much it brings. */
+  private uploadWrite(name: string, uuid: string, body: Uint8Array): UploadWrite {
+    return {
+      upload:   uuid,
+      repo:     name,
+      writer:   crypto.randomUUID(),
+      length:   body.byteLength,
+      maxBytes: this.maxBlobBytes,
+    };
   }
 
   // Reads by GET or HEAD; writes by POST (an upload begins), PATCH and PUT
@@ -375,12 +355,12 @@ export class OciRegistryRoute implements EdgeRoute {
    * `POST /v2/<name>/blobs/uploads/`
    *
    * Two shapes:
-   *   1. Without `?digest=` — open an upload session. Allocate a UUID,
-   *      seed a session with the request body (if any), return 202 Accepted
-   *      with `Location: /v2/<name>/blobs/uploads/<uuid>` and `Range: 0-N`.
-   *   2. With `?digest=sha256:...` — monolithic single-shot upload. Hash
-   *      the body, verify against the claimed digest, BlobStore.put, and
-   *      return 201 Created with `Location: /v2/<name>/blobs/<digest>`.
+   *   1. Without `?digest=` — open an upload, holding the request body (if
+   *      any), and return 202 Accepted with `Location:
+   *      /v2/<name>/blobs/uploads/<uuid>` and `Range: 0-N`.
+   *   2. With `?digest=sha256:...` — monolithic single-shot upload: the body
+   *      is the whole blob. Return 201 Created with `Location:
+   *      /v2/<name>/blobs/<digest>`.
    */
   private async handleUploadBegin(request: Request, env: Env): Promise<Response> {
     const m = PATTERN_UPLOAD_BEGIN.exec(request.url);
@@ -389,55 +369,35 @@ export class OciRegistryRoute implements EdgeRoute {
       return ociError(400, "NAME_INVALID", `invalid repository name: ${name}`);
     }
 
-    const body = await this.readPush(request);
+    const body = await this.readPush(request, this.maxBlobBytes);
     if (body instanceof Response) return body;
     return this.gatedWrite(request, env, name, body, async () => {
-      const url = new URL(request.url);
-      const claimedDigest = url.searchParams.get("digest");
-
-      // Monolithic upload: the entire blob is in this request body and the
-      // client claims the digest up front. We hash + verify + persist in one
-      // shot — no session bookkeeping needed.
-      if (claimedDigest !== null) {
-        if (parseSha256Param(claimedDigest) === null) {
-          return ociError(400, "DIGEST_INVALID", `digest must be sha256:<64-hex>: ${claimedDigest}`);
-        }
-        const verified = await verifyClaimedDigest(body, claimedDigest);
-        if (!verified.ok) {
-          return ociError(
-            400,
-            "DIGEST_INVALID",
-            `digest mismatch: client=${claimedDigest} body matches neither sha256 nor blake3`,
-          );
-        }
-        const blob = blobStoreStub(env);
-        await blob.put(body, asDigest(verified.key));
-        // ADR-0029 push-record: write per-repo membership so the
-        // subsequent pull (or any tenant's pull of the same digest)
-        // is gated correctly. Same ordering as the §"BlobStore.put
-        // first, then index" discipline from ADR-0012.
-        const trust = trustStoreStub(env);
-        await trust.recordRegistryMembership(name, verified.key, { kind: "blob" }, Date.now());
-        return blobCreatedResponse(name, asDigest(verified.key));
+      const claimedDigest = new URL(request.url).searchParams.get("digest");
+      const digest = claimedDigest === null ? null : parseSha256Param(claimedDigest);
+      if (claimedDigest !== null && digest === null) {
+        return ociError(400, "DIGEST_INVALID", `digest must be sha256:<64-hex>: ${claimedDigest}`);
       }
 
-      // Otherwise: open a session. Per the spec, the body MAY contain initial
-      // bytes (rare in practice — most clients send an empty POST, then one
-      // or more PATCHes). We accept either.
-      const uuid = newUploadId();
-      this.uploads.set(uuid, {
-        name,
-        chunks: body.byteLength > 0 ? [body] : [],
-        size:   body.byteLength,
-      });
-      return uploadAcceptedResponse(name, uuid, body.byteLength);
+      const store = blobStoreStub(env);
+      const uuid = await store.openUpload(name);
+      if (digest === null) {
+        // Per the spec, the body MAY contain initial bytes (rare in practice —
+        // most clients send an empty POST, then one or more PATCHes).
+        return body.byteLength === 0
+          ? uploadAcceptedResponse(name, uuid, 0)
+          : this.appendBody(env, name, uuid, body);
+      }
+      const answer = await this.commitBody(env, name, uuid, body, digest);
+      // The client was never told of this upload, so none can come back to it.
+      if (answer.status !== 201) await store.dropUpload(uuid, name);
+      return answer;
     });
   }
 
   /**
    * `PATCH /v2/<name>/blobs/uploads/<uuid>`
    *
-   * Append the request body to the session. Per spec we return 202
+   * Add the request body to the upload. Per spec we return 202
    * Accepted with `Range: 0-N` reflecting the new size. We do NOT enforce
    * `Content-Range` strictly — Phase 2 v0.1 treats every PATCH as
    * append-only; out-of-order writes simply concat. (Adding strict
@@ -452,32 +412,22 @@ export class OciRegistryRoute implements EdgeRoute {
       return ociError(400, "NAME_INVALID", `invalid repository name: ${name}`);
     }
 
-    const chunk = await this.readPush(request);
+    const chunk = await this.readPush(request, this.maxBlobBytes);
     if (chunk instanceof Response) return chunk;
-    return this.gatedWrite(request, env, name, chunk, async () => {
-      const sess = this.uploads.get(uuid);
-      if (sess === undefined || sess.name !== name) {
-        return ociError(404, "BLOB_UPLOAD_UNKNOWN", `upload not found: ${uuid}`);
-      }
-      // Cumulative size check: this chunk PLUS already-accumulated session
-      // bytes must fit under the cap.
-      const sizeReject = this.checkSessionSize(sess.size + chunk.byteLength);
-      if (sizeReject !== null) return sizeReject;
-      if (chunk.byteLength > 0) {
-        sess.chunks.push(chunk);
-        sess.size += chunk.byteLength;
-      }
-      return uploadAcceptedResponse(name, uuid, sess.size);
-    });
+    return this.gatedWrite(request, env, name, chunk, () => this.appendBody(env, name, uuid, chunk));
   }
 
   /**
    * `PUT /v2/<name>/blobs/uploads/<uuid>?digest=sha256:...`
    *
-   * Finalize: append any trailing body, hash the concatenated bytes,
-   * verify against the client-claimed digest, BlobStore.put, drop the
-   * session. The OCI spec REQUIRES the `digest` query parameter on the
+   * Finalize: the upload, with this request's body as its end, becomes the
+   * blob the client names. Some clients (older docker) ship the final chunk
+   * here rather than via a separate PATCH, and build-cache/v1's ship the
+   * whole blob. The OCI spec REQUIRES the `digest` query parameter on the
    * finalize PUT — we reject 400 if it's absent.
+   *
+   * A refused or failed finalize leaves the upload as it was, so the client
+   * may send it again, with the same body or under the digest it meant.
    */
   private async handleUploadFinalize(request: Request, env: Env): Promise<Response> {
     const m = PATTERN_UPLOAD_SESSION.exec(request.url);
@@ -487,59 +437,58 @@ export class OciRegistryRoute implements EdgeRoute {
       return ociError(400, "NAME_INVALID", `invalid repository name: ${name}`);
     }
 
-    const trailing = await this.readPush(request);
+    const trailing = await this.readPush(request, this.maxBlobBytes);
     if (trailing instanceof Response) return trailing;
     return this.gatedWrite(request, env, name, trailing, async () => {
-      const sess = this.uploads.get(uuid);
-      if (sess === undefined || sess.name !== name) {
-        return ociError(404, "BLOB_UPLOAD_UNKNOWN", `upload not found: ${uuid}`);
-      }
-
-      const url = new URL(request.url);
-      const claimedDigest = url.searchParams.get("digest");
+      const claimedDigest = new URL(request.url).searchParams.get("digest");
       if (claimedDigest === null) {
         return ociError(400, "DIGEST_INVALID", "finalize PUT requires ?digest=sha256:<hex>");
       }
-      if (parseSha256Param(claimedDigest) === null) {
+      const digest = parseSha256Param(claimedDigest);
+      if (digest === null) {
         return ociError(400, "DIGEST_INVALID", `digest must be sha256:<64-hex>: ${claimedDigest}`);
       }
-
-      // Append any trailing body — some clients (older docker) ship the
-      // final chunk on the PUT itself rather than via a separate PATCH.
-      // Cumulative session bytes (previously accumulated + this trailing)
-      // must fit under the cap.
-      const sizeReject = this.checkSessionSize(sess.size + trailing.byteLength);
-      if (sizeReject !== null) return sizeReject;
-      if (trailing.byteLength > 0) {
-        sess.chunks.push(trailing);
-        sess.size += trailing.byteLength;
-      }
-
-      // Concat → hash → verify (SHA-256 fast path, BLAKE3 fallback per
-      // build-cache/v1 wire compatibility — see verifyClaimedDigest doc).
-      const full = concatChunks(sess.chunks, sess.size);
-      const verified = await verifyClaimedDigest(full, claimedDigest);
-      if (!verified.ok) {
-        // Don't drop the session — let the client retry the finalize (it
-        // may have sent the wrong digest claim against the right bytes,
-        // or vice versa). The OCI spec doesn't require we keep it, but
-        // dropping it would force a full re-push.
-        return ociError(
-          400,
-          "DIGEST_INVALID",
-          `digest mismatch: client=${claimedDigest} body matches neither sha256 nor blake3`,
-        );
-      }
-      const parsed = verified.key;
-
-      const blob = blobStoreStub(env);
-      await blob.put(full, asDigest(parsed));
-      // ADR-0029 push-record — see handleUploadBegin for rationale.
-      const trust = trustStoreStub(env);
-      await trust.recordRegistryMembership(name, parsed, { kind: "blob" }, Date.now());
-      this.uploads.delete(uuid);
-      return blobCreatedResponse(name, asDigest(parsed));
+      return this.commitBody(env, name, uuid, trailing, digest);
     });
+  }
+
+  /** Add a request's body to an upload, and answer how much of it has arrived. */
+  private async appendBody(env: Env, name: string, uuid: string, body: Uint8Array): Promise<Response> {
+    const store = blobStoreStub(env);
+    const write = this.uploadWrite(name, uuid, body);
+    const appended = await sendParts<Appended>(store, write, body, async (offset, bytes) =>
+      await store.appendUpload(write, offset, bytes));
+    if (appended.kind !== "appended") return uploadRefusedResponse(appended, write);
+    return uploadAcceptedResponse(name, uuid, appended.size);
+  }
+
+  /**
+   * Make an upload, with a request's body as its end, the blob `digest`
+   * names, and record that the repository holds it (ADR-0029), so the
+   * subsequent pull (or any tenant's pull of the same digest) is gated
+   * correctly. Bytes first, then the row that names them, as ADR-0012 has a
+   * write that crosses stores; the upload goes last, so until the row is
+   * written the same request may be sent again.
+   */
+  private async commitBody(
+    env: Env, name: string, uuid: string, body: Uint8Array, digest: Digest,
+  ): Promise<Response> {
+    const store = blobStoreStub(env);
+    const write = this.uploadWrite(name, uuid, body);
+    const committed = await sendParts<Committed>(store, write, body, async (offset, bytes) =>
+      await store.commitUpload(write, offset, bytes, digest));
+    if (committed.kind === "mismatch") {
+      return ociError(
+        400,
+        "DIGEST_INVALID",
+        `digest mismatch: client=sha256:${digest} body matches neither sha256 nor blake3`,
+      );
+    }
+    if (committed.kind !== "stored") return uploadRefusedResponse(committed, write);
+    recordAlgorithm(committed.algorithm);
+    await trustStoreStub(env).recordRegistryMembership(name, digest, { kind: "blob" }, Date.now());
+    await store.dropUpload(uuid, name);
+    return blobCreatedResponse(name, digest);
   }
 
   /**
@@ -562,7 +511,7 @@ export class OciRegistryRoute implements EdgeRoute {
       return ociError(400, "NAME_INVALID", `invalid repository name: ${name}`);
     }
 
-    const body = await this.readPush(request);
+    const body = await this.readPush(request, Math.min(this.maxBlobBytes, MAX_MANIFEST_BYTES));
     if (body instanceof Response) return body;
     return this.gatedWrite(request, env, name, body, async () => {
       const pushed = pushedManifest(request.headers, body);
@@ -574,37 +523,33 @@ export class OciRegistryRoute implements EdgeRoute {
       //                     key is the verified hex.
       //   - <tag>         → no claim to verify; storage key is the body's
       //                     real SHA-256 (OCI-native tag semantics).
-      let storageKey: string;
+      let digest: Digest;
       if (reference.startsWith("sha256:")) {
-        const verified = await verifyClaimedDigest(body, reference);
-        if (!verified.ok) {
+        const verified = verifiedDigest(body, reference);
+        if (verified === null) {
           return ociError(
             400,
             "DIGEST_INVALID",
             `manifest digest mismatch: ref=${reference} body matches neither sha256 nor blake3`,
           );
         }
-        storageKey = verified.key;
+        digest = verified;
       } else {
         if (!TAG_RE.test(reference)) {
           return ociError(400, "MANIFEST_INVALID", `invalid tag: ${reference}`);
         }
-        storageKey = await digestBytes(body);
+        digest = await digestBytes(body);
       }
-      const storageRef = `sha256:${storageKey}`;
 
       // Cross-check the client's optional `Docker-Content-Digest` header
-      // against either algorithm (matching the verifyClaimedDigest contract).
+      // against either algorithm (`verifiedDigest`).
       const headerDigest = request.headers.get("docker-content-digest");
-      if (headerDigest !== null) {
-        const headerVerified = await verifyClaimedDigest(body, headerDigest);
-        if (!headerVerified.ok) {
-          return ociError(
-            400,
-            "DIGEST_INVALID",
-            `header digest mismatch: header=${headerDigest} body matches neither sha256 nor blake3`,
-          );
-        }
+      if (headerDigest !== null && verifiedDigest(body, headerDigest) === null) {
+        return ociError(
+          400,
+          "DIGEST_INVALID",
+          `header digest mismatch: header=${headerDigest} body matches neither sha256 nor blake3`,
+        );
       }
 
       // Persist bytes + tag. BlobStore.put is idempotent so re-pushing the
@@ -612,14 +557,14 @@ export class OciRegistryRoute implements EdgeRoute {
       // any existing mapping for (repo, tag).
       const blob  = blobStoreStub(env);
       const trust = trustStoreStub(env);
-      await blob.put(body, asDigest(storageKey));
+      await blob.put(body, digest);
       // ADR-0029 push-record: write per-repo membership so the manifest
       // pull (this repo's, any tenant's) goes through the gate.
-      await trust.recordRegistryMembership(name, storageKey, pushed, Date.now());
+      await trust.recordRegistryMembership(name, digest, pushed, Date.now());
       if (!reference.startsWith("sha256:")) {
-        await trust.upsertRegistryTag(name, reference, storageRef, Date.now());
+        await trust.upsertRegistryTag(name, reference, `sha256:${digest}`, Date.now());
       }
-      return manifestCreatedResponse(name, reference, asDigest(storageKey));
+      return manifestCreatedResponse(name, reference, digest);
     });
   }
 
@@ -681,11 +626,11 @@ interface ContentRead {
   readonly digest: Digest;
 }
 
-/** What the store holds of a content: how it is served, and its bytes when they were asked for. */
+/** What the store holds of a content: how it is served, and its bytes, null when they were not asked for. */
 interface StoredContent {
   readonly mediaType: string;
   readonly length: number;
-  readonly bytes: Uint8Array | null;
+  readonly body: BodyInit | null;
 }
 
 /**
@@ -716,7 +661,7 @@ async function readContent(request: Request, env: Env, read: ContentRead): Promi
 
   const headers = { [API_VERSION_HEADER]: API_VERSION_VALUE, etag, "content-type": content.mediaType };
   if (held) return new Response(null, { status: 304, headers });
-  return new Response(sendsBytes ? (content.bytes as BodyInit) : null, {
+  return new Response(content.body, {
     status: 200,
     headers: {
       ...headers,
@@ -730,7 +675,7 @@ async function readContent(request: Request, env: Env, read: ContentRead): Promi
  * What the store holds under `digest`, served as `mediaType`, or null when
  * it holds nothing there. Its bytes are read when they are to be sent, and
  * otherwise the store says how many there are. A manifest whose row holds no
- * type is read whoever asks, for the one it names itself.
+ * type is read whole whoever asks, for the one it names itself.
  */
 async function storedContent(
   env: Env,
@@ -739,13 +684,69 @@ async function storedContent(
   withBytes: boolean,
 ): Promise<StoredContent | null> {
   const store = blobStoreStub(env);
-  if (mediaType === null || withBytes) {
+  if (mediaType === null) {
     const bytes = await store.get(digest);
     if (bytes === null) return null;
-    return { mediaType: mediaType ?? unrecordedManifestType(bytes), length: bytes.byteLength, bytes };
+    return {
+      mediaType: unrecordedManifestType(bytes),
+      length:    bytes.byteLength,
+      body:      withBytes ? (bytes as BodyInit) : null,
+    };
   }
-  const length = await store.size(digest);
-  return length === null ? null : { mediaType, length, bytes: null };
+  if (!withBytes) {
+    const length = await store.size(digest);
+    return length === null ? null : { mediaType, length, body: null };
+  }
+  const first = await store.read(digest, 0);
+  return first === null ? null : { mediaType, length: first.size, body: contentBody(store, digest, first) };
+}
+
+/**
+ * The bytes of a content whose first part is read. One that part holds whole
+ * is sent as it is. A longer one's answer says how long the whole is
+ * (`FixedLengthStream`: a stream's answer says no length of its own), and its
+ * parts are written to it as the client takes them (`writeParts`).
+ */
+function contentBody(store: DurableObjectStub<BlobStore>, digest: Digest, first: BlobPart): BodyInit {
+  if (first.bytes.byteLength === first.size) return first.bytes as BodyInit;
+  const { readable, writable } = new FixedLengthStream(first.size);
+  void writeParts(writable.getWriter(), store, digest, first).catch((reason: unknown) => {
+    logEvent("info", { target: "oci_registry", op: "read_blob", outcome: "client_gone", digest, err: reason });
+  });
+  return readable;
+}
+
+/**
+ * Write a content to its answer, whose first part is read, a part at a time:
+ * each is read once the client has taken the one before, so the gateway
+ * holds one, and reads no more for a client that has gone. It fails where the
+ * runtime tells of one that has.
+ *
+ * A read that fails partway ends the answer short of its length, which is how
+ * the client tells it from the whole, and is logged: the answer's status is
+ * sent by then.
+ */
+async function writeParts(
+  answer: WritableStreamDefaultWriter<Uint8Array>,
+  store:  DurableObjectStub<BlobStore>,
+  digest: Digest,
+  first:  BlobPart,
+): Promise<void> {
+  let part: BlobPart | null = first;
+  for (let at = 0; ;) {
+    await answer.write(part.bytes);
+    at += part.bytes.byteLength;
+    if (at === first.size) return await answer.close();
+    try {
+      part = await store.read(digest, at);
+      if (part === null || part.bytes.byteLength === 0) {
+        throw new Error(`the store holds nothing at byte ${at} of a blob of ${first.size}`);
+      }
+    } catch (error) {
+      logEvent("error", { target: "oci_registry", op: "read_blob", outcome: "cut_short", digest, at, err: error });
+      return await answer.abort(error);
+    }
+  }
 }
 
 // ── Response builders ─────────────────────────────────────────────────────
@@ -779,7 +780,7 @@ function ociError(status: number, code: string, message: string): Response {
 // ── Phase 2 response builders ─────────────────────────────────────────────
 
 /**
- * `202 Accepted` for opened / appended upload sessions.
+ * `202 Accepted` for opened / appended uploads.
  *
  * The spec requires:
  *   Location: /v2/<name>/blobs/uploads/<uuid>
@@ -787,13 +788,13 @@ function ociError(status: number, code: string, message: string): Response {
  *   Docker-Upload-UUID: <uuid>            (legacy header; docker push reads it)
  *
  * `Range` reports the bytes already written, so the client knows where
- * to start the next PATCH. Empty session → "0-0" per common practice
- * (some clients want a Range even on an empty session).
+ * to start the next PATCH. Empty upload → "0-0" per common practice
+ * (some clients want a Range even on an empty upload).
  */
 function uploadAcceptedResponse(name: string, uuid: string, size: number): Response {
-  // Range is inclusive; for an empty session we emit "0-0" rather than
+  // Range is inclusive; for an empty upload we emit "0-0" rather than
   // a degenerate "0--1" — matches what go-containerregistry/registry/v2
-  // returns on a freshly-opened session.
+  // returns on a freshly-opened upload.
   const rangeEnd = size === 0 ? 0 : size - 1;
   return new Response(null, {
     status: 202,
@@ -805,6 +806,18 @@ function uploadAcceptedResponse(name: string, uuid: string, size: number): Respo
       [API_VERSION_HEADER]:  API_VERSION_VALUE,
     },
   });
+}
+
+/** The answer to a request whose body an upload did not take. */
+function uploadRefusedResponse(refusal: UploadRefusal, write: UploadWrite): Response {
+  switch (refusal.kind) {
+    case "unknown":
+      return ociError(404, "BLOB_UPLOAD_UNKNOWN", `upload not found: ${write.upload}`);
+    case "superseded":
+      return ociError(409, "BLOB_UPLOAD_INVALID", `another request is writing upload ${write.upload}`);
+    case "over":
+      return ociError(413, "SIZE_INVALID", `upload exceeds ${write.maxBytes} bytes`);
+  }
 }
 
 /**
@@ -846,55 +859,53 @@ function manifestCreatedResponse(name: string, reference: string, digest: Digest
 // ── Phase 2 helpers ───────────────────────────────────────────────────────
 
 /**
+ * Send a request's body to its upload in parts of at most BLOB_PART_SIZE, in
+ * order: `last` takes the one that ends the body, and the first refusal ends
+ * the sending. Each part is a copy, since a view crosses a call to a Durable
+ * Object as the whole buffer it is a view of.
+ */
+async function sendParts<Done>(
+  store: DurableObjectStub<BlobStore>,
+  write: UploadWrite,
+  body: Uint8Array,
+  last: (offset: number, bytes: Uint8Array) => Promise<Done>,
+): Promise<Done | UploadRefusal> {
+  let offset = 0;
+  for (; body.byteLength - offset > BLOB_PART_SIZE; offset += BLOB_PART_SIZE) {
+    const appended = await store.appendUpload(write, offset, body.slice(offset, offset + BLOB_PART_SIZE));
+    if (appended.kind !== "appended") return appended;
+  }
+  return last(offset, body.slice(offset));
+}
+
+/**
  * Parse a `sha256:<64-hex>` value (from a query param or header).
  * Returns the bare hex on success, `null` on any malformed input.
  */
-function parseSha256Param(value: string): string | null {
+function parseSha256Param(value: string): Digest | null {
   if (!value.startsWith("sha256:")) return null;
   const hex = value.slice("sha256:".length);
   return isDigest(hex) ? hex : null;
 }
 
-/**
- * Verify a client's claimed digest against the body. Returns `ok: true`
- * if the body hashes to the claimed hex under SHA-256 OR BLAKE3.
- *
- * The BLAKE3 fallback exists for build-cache/v1 wire compatibility
- * (leyline-schema-spec/build-cache/v1/README.md §"Digest encoding" reuses
- * `sha256:` prefix for BLAKE3 hex). cloister-as-build-cache-provider
- * needs to accept either; existing OCI-native clients (Docker, ORAS,
- * cosign) hit the SHA-256 fast-path and never pay BLAKE3 compute.
- *
- * Returns `ok: false` with both computed hashes in the error payload
- * so the client diagnostic names what cloister actually saw.
- *
- * Cryptographic argument: a collision in either SHA-256 or BLAKE3 is
- * infeasible under current adversary budgets. A client that claims
- * `sha256:<X>` and whose body hashes to X under either algorithm is
- * either honest or has broken cryptography; either way, the substrate
- * accepts the bytes as-claimed.
- */
-async function verifyClaimedDigest(
-  body: Uint8Array,
-  claimedDigest: string,
-): Promise<
-  | { ok: true; key: string; algorithm: "sha256" | "blake3" }
-  | { ok: false; sha256: string; blake3: string }
-> {
-  const parsed = parseSha256Param(claimedDigest);
-  if (parsed === null) {
-    return { ok: false, sha256: "?invalid-claim?", blake3: "?invalid-claim?" };
-  }
-  const sha256 = await digestBytes(body);
-  if (sha256 === parsed) return { ok: true, key: parsed, algorithm: "sha256" };
-  const blake3 = blake3HexBytes(body);
-  if (blake3 === parsed) {
+/** The digest a client claims a manifest by, or null when it names other bytes than the manifest's, or none. */
+function verifiedDigest(body: Uint8Array, claimedDigest: string): Digest | null {
+  const digest = parseSha256Param(claimedDigest);
+  const algorithm = digest === null ? null : algorithmOf(digest, chunksOf(body));
+  if (algorithm === null) return null;
+  recordAlgorithm(algorithm);
+  return digest;
+}
+
+/** Record which algorithm a client's digest named its bytes by, where that is not the one it wrote. */
+function recordAlgorithm(algorithm: DigestAlgorithm): void {
+  if (algorithm === "blake3") {
     // The `sha256:` prefix is the build-cache/v1 wire convention, but these
     // bytes are BLAKE3 — the label asserts an algorithm they did not come
     // from. Accepting is deliberate (the wire spec requires it); accepting
-    // SILENTLY is not. This function computes both hashes, so it is the only
-    // place in the system that knows which one actually matched, and it used
-    // to discard that fact — returning an identical shape either way.
+    // SILENTLY is not. Only the check knows which one actually matched
+    // (`algorithmOf`), and it used to discard that fact — returning an
+    // identical shape either way.
     //
     // Nothing downstream could then distinguish "BLAKE3 wearing a sha256:
     // label" from "genuine SHA-256", which is threat-model §13.2's failure
@@ -912,33 +923,5 @@ async function verifyClaimedDigest(
         "build-cache/v1 reuses the sha256: prefix for BLAKE3 hex; accepted under the documented "
         + "'key is SHA-256 OR BLAKE3' union invariant, per ADR-0056",
     });
-    return { ok: true, key: parsed, algorithm: "blake3" };
   }
-  return { ok: false, sha256, blake3 };
-}
-
-/**
- * Concatenate accumulated chunks into one contiguous Uint8Array.
- *
- * Bounded by `size` (precomputed across PATCHes) so we don't have to
- * walk the chunk list twice. Single allocation, single copy.
- */
-function concatChunks(chunks: readonly Uint8Array[], size: number): Uint8Array {
-  const out = new Uint8Array(size);
-  let off = 0;
-  for (const c of chunks) {
-    out.set(c, off);
-    off += c.byteLength;
-  }
-  return out;
-}
-
-/**
- * Allocate an upload UUID. We use `crypto.randomUUID()` (workerd-native,
- * Web Platform standard). The UUIDs are ephemeral, instance-local, and
- * not security-bearing — the lease scope handles authorization. We use
- * a UUID anyway so an attacker can't enumerate active sessions cheaply.
- */
-function newUploadId(): string {
-  return crypto.randomUUID();
 }
