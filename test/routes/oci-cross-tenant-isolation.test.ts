@@ -127,7 +127,6 @@ describe("OCI cross-tenant isolation (cloister-7c0a0b / ADR-0029)", () => {
       JSON.stringify({
         schemaVersion: 2,
         mediaType: "application/vnd.oci.image.manifest.v1+json",
-        config: { mediaType: "application/vnd.test", digest: `sha256:${"a".repeat(64)}`, size: 0 },
         layers: [],
       }),
     );
@@ -153,6 +152,61 @@ describe("OCI cross-tenant isolation (cloister-7c0a0b / ADR-0029)", () => {
     expect(crossRepoPull.status).toBe(404);
     const body = await crossRepoPull.json() as { errors: { code: string }[] };
     expect(body.errors[0].code).toBe("MANIFEST_UNKNOWN");
+  });
+
+  // A push that names a content asks whether its repository holds it, and that
+  // is all it asks (ADR-0029, amended 2026-12-25).
+  it("a manifest that names another repository's content is refused as one that names what no repository holds", async () => {
+    const absent = "0".repeat(64);
+    const trust = trustStoreStub(env);
+    const IMAGE = "application/vnd.oci.image.manifest.v1+json";
+    const INDEX = "application/vnd.oci.image.index.v1+json";
+    for (const [type, field, held] of [
+      [IMAGE, "layers", { kind: "blob" }],
+      [INDEX, "manifests", { kind: "manifest", mediaType: IMAGE }],
+    ] as const) {
+      const digest = await blobStoreStub(env).put(new TextEncoder().encode(`{"held as":"${held.kind}"}`));
+      await trust.recordRegistryMembership("tenant-a/cache", digest, held, 1_000);
+      const naming = (repo: string, name: string) => route.handle(
+        mkReq(`/v2/${repo}/manifests/v1`, "PUT", {
+          headers: { "content-type": type },
+          body: new TextEncoder().encode(JSON.stringify({ [field]: [{ digest: `sha256:${name}` }] })),
+        }),
+        env,
+      );
+
+      expect((await naming("tenant-a/cache", digest)).status).toBe(201);
+      const others = await naming("tenant-b/cache", digest);
+      const nobodys = await naming("tenant-b/cache", absent);
+      expect(others.status).toBe(400);
+      expect(others.status).toBe(nobodys.status);
+      expect([...others.headers]).toEqual([...nobodys.headers]);
+      expect((await others.text()).replaceAll(digest, () => absent)).toBe(await nobodys.text());
+    }
+  });
+
+  it("a manifest the registry takes gives its repository none of the contents it mentions", async () => {
+    const payload = new TextEncoder().encode("mentioned, not pushed");
+    const digest = `sha256:${await sha256Hex(payload)}`;
+    await trustStoreStub(env).recordRegistryMembership(
+      "tenant-a/cache", await blobStoreStub(env).put(payload), { kind: "blob" }, 1_000,
+    );
+    const IMAGE = "application/vnd.oci.image.manifest.v1+json";
+    for (const [type, manifest] of [
+      ["application/json", { config: { digest }, layers: [{ digest }] }],
+      [IMAGE, { layers: [{ digest, urls: ["https://mirror.example/layer"] }] }],
+      [IMAGE, { subject: { digest } }],
+    ] as const) {
+      const push = await route.handle(
+        mkReq("/v2/tenant-b/cache/manifests/v1", "PUT", {
+          headers: { "content-type": type }, body: new TextEncoder().encode(JSON.stringify(manifest)),
+        }),
+        env,
+      );
+      expect(push.status).toBe(201);
+      const pull = await route.handle(mkReq(`/v2/tenant-b/cache/blobs/${digest}`, "GET"), env);
+      expect(pull.status).toBe(404);
+    }
   });
 
   it("blob pushed to a sub-path repo (tenant-a/cache/sub) is not visible at parent (tenant-a)", async () => {

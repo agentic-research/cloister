@@ -15,6 +15,20 @@ audit_log: _agent_log/theoretical-foundations-analyst_2026-05-09_agent_log.md (g
 > or known-weak — is recorded in §11 *Test contract*. Do not skip §11; that
 > is where the tests-vs-claims accounting lives.
 
+## Status update 2026-12-25 — a manifest names what its repository holds
+
+The registry takes a manifest once its repository holds each content the
+manifest names, and refuses one with an error for each content it does not
+(ADR-0029, amended 2026-12-25). It asks the repository's own rows, and only
+for a push the gate admits. So a push learns what the repository it may write
+to holds, and nothing of another's: a content another repository holds is
+answered as one no repository does. Naming a content does not make it the
+repository's. In §11 a row is added to group L:
+
+| Row | Change | Test |
+|---|---|---|
+| L.37 | **Added**: a manifest's push is answered from its own repository's rows, and writes no row for what the manifest names | `test/routes/oci-registry-push.test.ts`, `test/routes/oci-cross-tenant-isolation.test.ts` |
+
 ## Status update 2026-12-25 — a relayed request goes to its peer alone
 
 A request the gateway relays, to a tenant, to notme or to an `httpProxy`'s
@@ -1266,6 +1280,7 @@ under the current bead (cloister-bd32b1) or a derivative bead.
 | L.34 | What has arrived of an upload is held in the blob store, under the name of the upload and of the repository it was opened for: a request the gate admits for another repository finds none of it. One request writes an upload at a time, and its bytes count once all of them are in: one that stops partway leaves the upload as it was, a request that begins while another is under way takes the upload from it, and one that would pass the cap is refused before any of it is stored. A commit makes the upload a blob whole, in one step, under a digest its bytes have, or stores nothing (ADR-0003, amended 2026-12-25) | "is one repository's: another's request finds no such upload, and ends none" + "a request that stops partway leaves the upload as it was, and the same one made again completes it" + "a request that begins while another is under way takes the upload, and the other's rest is refused" + "a request that would pass the cap is refused by its first part, and none of it is stored" + "whose digest names other bytes stores nothing, and the upload can be committed under the right one" (`test/storage/blob-uploads.test.ts`) + "a commit whose chunk %i is refused fails and leaves none, and the same one again writes them all" (`test/blob-store.test.ts`) |
 | L.35 | An upload ends with its bytes: once its push is recorded, or by the blob store's alarm once a day has passed since a request last wrote to it. A start of the store that finds an upload sets the alarm for it (ADR-0003, amended 2026-12-25) | "removes an upload nothing has written to for a day, with its bytes, and says so" + "is set by a start that finds an upload and no alarm, or one set for later, and by none that finds one set for sooner" (`test/storage/blob-store-alarm.test.ts`) + "a blob's push that fails at $write is completed by the same finalize, sent again" (`test/security/cross-do-recovery.test.ts`) |
 | L.36 | **OPEN** — How much a peer that may push keeps in the blob store is bounded. One upload is held to the registry's cap, and one left unfinished to a day; how many a peer opens and commits is held to nothing | `cloister-ca2582` |
+| L.37 | The registry takes a manifest once its repository holds each content the manifest names, as the blob or the manifest that its field and its descriptor's media type say it is. It asks the repository's own rows, once the gate has admitted the push: the refusal of a content another repository holds is the refusal of one none does, byte for byte, and nothing is written for it. A manifest the registry takes gets its own row and none for what it mentions, so what a repository could not read it still cannot. The trust store, which answers every lease check too, is asked about at most 1,000 contents in a call (ADR-0029, amended 2026-12-25) | "refuses an image's manifest until the repository holds its config and each layer, naming each it lacks, and stores nothing" + "asks for an index's manifests as manifests: a blob of the same bytes is none, and a manifest is no layer" + "asks the trust store about 1000 at a time, and reads each part's answer" + "a manifest pushed without a lease is told nothing of what its repository holds" (`test/routes/oci-registry-push.test.ts`) + "a manifest that names another repository's content is refused as one that names what no repository holds" + "a manifest the registry takes gives its repository none of the contents it mentions" (`test/routes/oci-cross-tenant-isolation.test.ts`) |
 
 ### C. Cert-chain tests (21 native Rust + 19 TS wasm-wrapper)
 
@@ -1551,7 +1566,7 @@ codebase where two state-mutating writes could span DOs. Findings:
 | **Disclosure endpoint** (`GET /interlace/peers/{fp}`) | Read-only. No writes; atomicity n/a. | n/a |
 | **CredentialVault** (`putCredential`, `proxyRequest`) | Intra-DO writes only (the vault DO writes its own SQLite). The vault → upstream HTTP fetch is downstream of the read but not a state mutation in cloister. | n/a |
 | **BlobStore** (`put`, and the registry's uploads) | Intra-DO writes only, each in one transaction (`transactionSync`): a blob's one row, or for a blob over 1 MiB its chunks; a part of an upload, with the turn its request takes. An upload's commit checks its bytes against the digest and writes the blob's rows in one synchronous step. Idempotent by content addressing per ADR-0003. | n/a |
-| **Registry push** (`oci-registry.ts` → BlobStore, TrustStore, BlobStore) | Cross-DO, each write idempotent: a blob's commit (or a manifest's `put`), then that the repository holds it (`registry_blob_membership`, and a manifest's tag), then the end of the blob's upload. No read finds content its repository is not recorded to hold, and an upload ends once that is recorded, so the request that failed completes the push when it is sent again. The 201 follows the last write (ADR-0029, amended 2026-12-25). | n/a |
+| **Registry push** (`oci-registry.ts` → BlobStore, TrustStore, BlobStore) | Cross-DO, each write idempotent: a blob's commit (or a manifest's `put`), then that the repository holds it (`registry_blob_membership`, and a manifest's tag), then the end of the blob's upload. No read finds content its repository is not recorded to hold, and an upload ends once that is recorded, so the request that failed completes the push when it is sent again. A manifest's push first asks which of the contents it names its repository holds; no row is ever removed, so the answer stands when it writes. The 201 follows the last write (ADR-0029, amended 2026-12-25). | n/a |
 
 **Every cross-DO state-mutating hop in the inventory above is
 fault-injection-tested** at `test/security/cross-do-recovery.test.ts`,

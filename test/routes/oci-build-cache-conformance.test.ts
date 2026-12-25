@@ -109,11 +109,16 @@ describe("build-cache/v1 conformance — blob round-trip via OciRegistryRoute", 
 describe("build-cache/v1 conformance — manifest round-trip via OciRegistryRoute", () => {
   const route = new OciRegistryRoute({ gateway: GOLDEN_GATEWAY });
 
-  it("manifest.json: PUT .../manifests/sha256:<blake3> → 201, GET back byte-equal", async () => {
+  // leyline-schema-spec/build-cache/v1/wire/push-protocol.md pushes a
+  // manifest's config and chunks before the manifest. A provider refuses one
+  // whose contents it does not hold (error-responses.md), with a code of
+  // OCI's or of its own; this registry answers with OCI's (ADR-0029, amended
+  // 2026-12-25).
+  it("manifest.json: PUT .../manifests/sha256:<blake3> → 400 until its blobs are pushed, then 201, GET back byte-equal", async () => {
+    const REPO = "mache/conformance-manifest";
     const bytes = decodeB64(VECTORS_B64["manifest.json"]);
     const ref = `sha256:${EXPECTED["manifest.json"].blake3}`;
-
-    const pushRes = await route.handle(
+    const push = () => route.handle(
       new Request(`http://x/v2/${REPO}/manifests/${ref}`, {
         method: "PUT",
         body: bytes,
@@ -121,6 +126,24 @@ describe("build-cache/v1 conformance — manifest round-trip via OciRegistryRout
       }),
       env,
     );
+
+    const lacked = ["lockfile-config.bin", "chunk-001.bin", "chunk-002.bin"];
+    const early = await push();
+    expect(early.status).toBe(400);
+    const { errors } = await early.json() as { errors: { code: string; detail: { digest: string } }[] };
+    expect(errors.map(({ code, detail }) => [code, detail.digest]))
+      .toEqual(lacked.map((name) => ["MANIFEST_BLOB_UNKNOWN", `sha256:${EXPECTED[name].blake3}`]));
+
+    for (const name of lacked) {
+      const blob = await route.handle(
+        new Request(`http://x/v2/${REPO}/blobs/uploads/?digest=sha256:${EXPECTED[name].blake3}`, {
+          method: "POST", body: decodeB64(VECTORS_B64[name]),
+        }),
+        env,
+      );
+      expect(blob.status, `push ${name}`).toBe(201);
+    }
+    const pushRes = await push();
     expect(pushRes.status).toBe(201);
 
     const pullRes = await route.handle(

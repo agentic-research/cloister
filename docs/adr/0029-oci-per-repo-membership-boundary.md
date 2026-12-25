@@ -91,7 +91,7 @@ When `INTERLACE_ROOT_PUBKEY` is unset (dev mode), both endpoints remain unrestri
 
 1. **Pre-existing blobs**: cloister has been running multi-tenant since cloister-cabd57 (Phase 1 pull). Existing blobs have no membership rows. Do we backfill on first GET (lazy, by inferring membership from `registry_tags`)? Or refuse pulls until a backfill migration runs? **Tentative**: lazy backfill — if `registry_tags` for some repo points at the digest, infer membership and write it.
 
-2. **Manifest layer reachability**: when a tenant pulls a manifest, the OCI client typically follows it to pull config + layer blobs. Each is a separate `GET .../blobs/<digest>` against the same tenant repo. The membership check at each is correct, but should manifest pull ALSO grant transitive membership to its referenced blobs? **Tentative**: yes — parse the manifest at push-time, write membership rows for `config.digest` and every `layers[].digest` under the same repo. Otherwise every cross-blob-but-same-manifest pull pays an unnecessary 404 and the consumer breaks.
+2. **Manifest layer reachability**: when a tenant pulls a manifest, the OCI client typically follows it to pull config + layer blobs. Each is a separate `GET .../blobs/<digest>` against the same tenant repo. The membership check at each is correct, but should manifest pull ALSO grant transitive membership to its referenced blobs? **Tentative**: yes — parse the manifest at push-time, write membership rows for `config.digest` and every `layers[].digest` under the same repo. Otherwise every cross-blob-but-same-manifest pull pays an unnecessary 404 and the consumer breaks. **Answered 2026-12-25** (amended below): no. The registry takes a manifest once its repository holds what it names, and naming a content does not make it the repository's.
 
 3. **`peerFp` propagation**: today the OCI route's `gateWrite` verifies the lease but doesn't propagate the verified `peerFp` into the membership write. Lands as a separate bead (already noted on cloister-667ea6 — upload-session attribution gap).
 
@@ -108,7 +108,7 @@ When `INTERLACE_ROOT_PUBKEY` is unset (dev mode), both endpoints remain unrestri
 
 1. **cloister-7c0a0b** (this ADR): schema + read-side membership check + write-side membership record.
 2. **(follow-up)** lazy backfill for pre-existing blobs via `registry_tags`.
-3. **(follow-up)** manifest-walk membership grant at push time (open question 2).
+3. ~~**(follow-up)** manifest-walk membership grant at push time (open question 2).~~ Withdrawn 2026-12-25 with that question's answer.
 4. **(follow-up)** `peerFp` propagation through `UploadSession` (closes a separate cloister-667ea6 finding).
 5. **(follow-up)** auth-gate `_catalog` + `tags/list`.
 
@@ -155,7 +155,7 @@ same bytes as different types. A push writes its repository's row again, so
 the last push's type is the one served.
 
 A push is read for the type it names (`pushedManifest`,
-`src/routes/oci-manifest-type.ts`): the one in its Content-Type, or the
+`src/routes/oci-manifest.ts`): the one in its Content-Type, or the
 manifest's own `mediaType` when the push has no Content-Type. Both are read by
 the gateway's one reader of a media type (`src/wire/media-type.ts`), as an
 essence, without parameters. A push is refused with 400 and the OCI code
@@ -189,7 +189,7 @@ A row written before has no type. Its manifest is read whoever asks, and served
 as the JSON type it names itself, or as an image manifest when it names none.
 No read writes the row: pushing the manifest again records its type.
 
-`test/routes/oci-manifest-type.test.ts` holds the reading of a push to each
+`test/routes/oci-manifest.test.ts` holds the reading of a push to each
 refusal, and `test/routes/oci-registry-push.test.ts` holds a push to what each
 read of it is served as.
 
@@ -227,3 +227,83 @@ how much of an upload has arrived (`GET`), or cancel one (`DELETE`).
 `test/routes/oci-registry-push.test.ts` pushes and pulls a blob larger than a
 call carries, and `test/security/cross-do-recovery.test.ts` has each step of a
 push fail and the same request complete it.
+
+## Amendment — 2026-12-25, a manifest names what its repository holds (cloister-ca2582)
+
+**The registry takes a manifest once its repository holds each content the
+manifest names.** A client that pulls a manifest asks the same repository for
+each of them, and the registry took a manifest whatever it named, so a push
+could succeed and every pull of it fail. A push that names a content the
+repository does not hold is now refused before anything is written, and the
+same push is taken once the content is there. build-cache/v1 pushes in that
+order already: a manifest's config and chunks, and then the manifest
+(`leyline-schema-spec/build-cache/v1/wire/push-protocol.md`).
+
+**Naming a content does not make it the repository's.** This answers open
+question 2 the other way, and withdraws the plan's item 3. A row says that a
+content was pushed to its repository, and a pull is answered by the row alone.
+A manifest is read against the rows, and its push writes one: its own.
+
+What a manifest names is said by the media type it is pushed as
+(`pushedManifest`, `src/routes/oci-manifest.ts`):
+
+| Pushed as | Its fields that name contents | Which are |
+|---|---|---|
+| `application/vnd.oci.image.manifest.v1+json`, `application/vnd.docker.distribution.manifest.v2+json`, `application/vnd.cloister.build-cache.v1.manifest+json` | `config`, `layers` | blobs |
+| `application/vnd.oci.image.index.v1+json`, `application/vnd.docker.distribution.manifest.list.v2+json` | `manifests` | manifests |
+
+A manifest of any other type names nothing the registry knows of. It is taken
+as before: the registry takes every JSON type, and does not guess what another
+means by a field of the same name. Two things in the types above are not asked
+for. A manifest's `subject` is what the manifest is about, and a pull does not
+need it. A descriptor that gives `urls` says where else its content is.
+
+**A content is held as what its field and its own media type say.** A
+descriptor names its content's media type, and that says what the content is
+too: a manifest when it is one of the five types above, and a blob when it is
+any other. Clients go by either. `docker buildx` copies an index by its
+entries' media types (0.39.0): it pushes one of a layer's type as a blob, and
+reads it as one. So an index may name blobs, and an image a layer that is a
+manifest. Where the field and the media type agree, the repository holds the
+content as that. Where they differ, holding it as either will do.
+
+A field holds one descriptor or a list of them, and one that is absent, or
+null, names nothing. A descriptor that is no JSON object, or whose digest is
+not `sha256:` and 64 lowercase hex digits, the one form this registry names
+content by, is refused with 400 and `MANIFEST_INVALID`.
+
+**The refusal is 400, `MANIFEST_BLOB_UNKNOWN`, with one error for each content
+the repository does not hold**, in the manifest's order, and its digest as the
+error's `detail`. The first 100 are named, and each error says how many there
+are. The rows asked are the repository's own, so the answer is the same
+whether another repository holds the content or none does. The trust store is
+asked about at most 1,000 contents in one call, each as a pull asks for it: a
+16 MiB manifest can name about 200,000, and the store answers every lease
+check too.
+
+The rows are asked and the manifest is written in two steps. No row is ever
+removed, so what was held when it was asked is held when the manifest is
+written. Anything that removes rows will have to join the two.
+
+**One failure has one code, whoever pushed.** OCI's clients and build-cache/v1's
+producers push to one address. build-cache/v1 defines codes of its own for some
+failures, and lets a provider answer with OCI's instead
+(`leyline-schema-spec/build-cache/v1/wire/error-responses.md`). So the registry
+answers with OCI's code where OCI has one, and with build-cache/v1's where only
+that names the failure:
+
+| Failure | Code | Not |
+|---|---|---|
+| A content the repository does not hold | `MANIFEST_BLOB_UNKNOWN`, 400 | `MANIFEST_CONFIG_MISSING`, `MANIFEST_LAYER_MISSING` |
+| Bytes that do not have the digest they are pushed under | `DIGEST_INVALID`, 400 | `BLOB_DIGEST_MISMATCH`, whose detail names the digest the bytes do have |
+| A blob, or a manifest, over the registry's bound (ADR-0053) | `BLOB_TOO_LARGE`, 413 | `SIZE_INVALID`, OCI's for content that is not the length its client said |
+
+The third is a change: it was `SIZE_INVALID`. build-cache/v1 has a provider
+that bounds a blob say so with `BLOB_TOO_LARGE`.
+
+`test/routes/oci-manifest.test.ts` holds what a manifest of each type names,
+`test/routes/oci-registry-push.test.ts` holds each refusal and that nothing is
+written for one, `test/routes/oci-cross-tenant-isolation.test.ts` holds a
+manifest that names another repository's content to one that names what none
+holds, and `test/routes/oci-build-cache-conformance.test.ts` pushes
+build-cache/v1's own vectors before and after their blobs.

@@ -81,9 +81,11 @@ import {
 import {
   SCHEMA_REGISTRY_BLOB_MEMBERSHIP,
   getMembership as getMembershipHelper,
+  listNotHeld as listNotHeldHelper,
   recordMembership as recordMembershipHelper,
   listReposWithMembership as listReposWithMembershipHelper,
   type HeldAs,
+  type NamedContent,
   type Membership,
   type MembershipKind,
 } from "./storage/registry-membership.ts";
@@ -691,6 +693,15 @@ export class TrustStore extends DurableObject<Env> {
     kind:   MembershipKind,
   ): Membership | null {
     return getMembershipHelper(this.db, repo, digest, kind);
+  }
+
+  /**
+   * Push-side gate for a manifest: those of the contents it names that the
+   * repository does not hold, each asked as a pull's is. One synchronous
+   * step, so a caller asks of a bounded number at a time.
+   */
+  listRegistryNotHeld(repo: string, named: readonly NamedContent[]): NamedContent[] {
+    return listNotHeldHelper(this.db, repo, named);
   }
 
   /** Diagnostic: list repos with membership of a digest. NOT on pull path. */
