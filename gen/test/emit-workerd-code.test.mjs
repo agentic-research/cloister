@@ -19,9 +19,11 @@
 // a request through the binding names it, and a peer reads its own name.
 //
 // And it reads what the gateway sends as it is on the wire, where workerd has
-// the last word: a HEAD's answer goes without its content (ADR-0002), and a
-// blob the registry reads in parts goes with its length, pushed by a client a
-// lease admits, over two runs of the gateway (ADR-0003).
+// the last word: a HEAD's answer goes without its content, and a tenant's
+// gateway and the one in front of it answer a request for nothing with the
+// same bytes (ADR-0002); a blob the registry reads in parts goes with its
+// length, pushed by a client a lease admits, over two runs of the gateway
+// (ADR-0003).
 //
 // What it does not do: build the image. melange and apko are not part of the
 // gate, so the step's shell runs here, not in melange's.
@@ -138,14 +140,14 @@ function imageArgs(root, config) {
 const hostEnvironment = (authorities = {}, base = process.env) => ({ ...base, [GATEWAY_BINDINGS.authorities]: JSON.stringify(authorities) });
 
 /**
- * This checkout's gateway/, given at GATEWAY_MOUNT under `dir` as every
- * placement gives it, and what a run of it on this host adds to the image's
- * command: each socket the config serves on a unix socket here, and its
- * store in a directory here.
+ * A cluster directory's gateway/ (this checkout's own, unless `from` names
+ * another), given at GATEWAY_MOUNT under `dir` as every placement gives it,
+ * and what a run of it on this host adds to the image's command: each socket
+ * the config serves on a unix socket here, and its store in a directory here.
  */
-function cluster(dir) {
+function cluster(dir, from = REPO) {
   const mount = join(dir, GATEWAY_MOUNT);
-  cpSync(join(REPO, GATEWAY_DIRECTORY), mount, { recursive: true });
+  cpSync(join(from, GATEWAY_DIRECTORY), mount, { recursive: true });
   const config = join(mount, GATEWAY_FILES.config);
   const evaluated = evalGatewayConfig(config, REPO);
   const disks = evaluated.services.filter((s) => s.disk?.writable);
@@ -302,12 +304,13 @@ async function clusterDeclaring(name, value) {
 
 /**
  * What the server on the unix socket `socketPath` sends in answer to one
- * request, as it is on the wire: its head, and what follows it.
+ * request of a client that names `host`, as it is on the wire: its head, and
+ * what follows it.
  */
-function onTheWire(socketPath, method, path) {
+function onTheWire(socketPath, method, path, host = "gateway.test") {
   return new Promise((done, fail) => {
     const chunks = [];
-    const socket = connect(socketPath, () => socket.write(`${method} ${path} HTTP/1.1\r\nHost: gateway.test\r\nConnection: close\r\n\r\n`));
+    const socket = connect(socketPath, () => socket.write(`${method} ${path} HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`));
     socket.setTimeout(30_000, () => socket.destroy(new Error(`no end to the answer to ${method} ${path} in 30 s`)));
     socket.on("data", (chunk) => chunks.push(chunk));
     socket.on("error", fail);
@@ -337,6 +340,43 @@ test("a HEAD is answered with its GET's status and fields, the content's length 
     }
   } finally {
     await stopWorkerd(workerd);
+  }
+});
+
+test("a request the gateway has nothing for is answered alike, byte for byte: where no tenant is, and by a tenant's own gateway (ADR-0002, amended 2026-12-25)", { timeout: 180_000 }, async () => {
+  const { root } = stagedCode();
+  const run = async (name, from, authorities, flags) => {
+    const dir = join(work, name);
+    mkdirSync(dir);
+    const { config, flags: own, sockets } = cluster(dir, from);
+    const workerd = await startWorkerd([...imageArgs(root, config), ...own, ...flags], sockets, { path: "/health", env: hostEnvironment(authorities) });
+    return { workerd, socket: sockets[0] };
+  };
+  // This checkout's gateway is alice's, and in front of it is the gateway of
+  // a cluster that serves tenants.
+  const alice = await run("tenant", REPO, {}, []);
+  try {
+    const front = await run("tenants", join(REPO, "recipes", "multi-tenant-smoke"), { T_ALICE: "localhost" }, [`--external-addr=${GATEWAY_WORKER}.T_ALICE=unix:${alice.socket}`]);
+    try {
+      const ask = (host, path) => onTheWire(front.socket, "GET", path, host);
+      const peer = `/interlace/peers/sha256:${"0".repeat(64)}`;
+      // A page alice's gateway serves and the one in front does not: alice is reached.
+      assert.match((await ask("alice.cluster.example", "/.well-known/mcp-registry/v0.1/servers")).head, /^HTTP\/1\.1 200 OK\r\n/);
+      const nothing = await ask("nobody.cluster.example", peer);
+      assert.match(nothing.head, /^HTTP\/1\.1 404 Not Found\r\n/);
+      assert.equal(nothing.content, "0".repeat(256));
+      for (const [host, path] of [
+        ["gateway.test", `/t/nobody${peer}`],
+        ["alice.cluster.example", peer],
+        ["alice.cluster.example", "/no/such/path"],
+      ]) {
+        assert.deepEqual(await ask(host, path), nothing, `${host}${path}`);
+      }
+    } finally {
+      await stopWorkerd(front.workerd);
+    }
+  } finally {
+    await stopWorkerd(alice.workerd);
   }
 });
 

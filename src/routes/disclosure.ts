@@ -46,9 +46,9 @@
 // must cover `disclosure:<peerFp>`. Only dev mode with no authority
 // runs without auth — the same deployment-binding pattern as `/mcp`.
 //
-// Auth failure collapses into `constantTimeErrorResponse("denied")` so
-// the response is byte-identical to "no such peer" — threat-model §9.2
-// (no peer-existence + cert-validity oracle).
+// Auth failure collapses into the gateway's one 404 (`notFound`,
+// ./not-found.ts), so the response is byte-identical to "no such peer" —
+// threat-model §9.2 (no peer-existence + cert-validity oracle).
 //
 // A page the gate admitted carries its Interlace-Receipt (`receiptedAnswer`;
 // RECEIPTS.md §2.6: an authenticated read emits one), signed over the page's
@@ -64,15 +64,10 @@ import { logEvent } from "../obs/log.ts";
 import { certificateAuthorityKey } from "../storage/ca-bundle-source.ts";
 import type { PeerAttestation } from "../storage/peer-attestations.ts";
 import { receiptKeyLedger, trustStoreStub } from "../trust-store.ts";
-import {
-  CONSTANT_TIME_ERROR_BODY_LEN,
-  constantTimeErrorResponse,
-  importHmacKey,
-  signCursor,
-  verifyCursor,
-} from "../storage/disclosure-cursor.ts";
+import { importHmacKey, signCursor, verifyCursor } from "../storage/disclosure-cursor.ts";
 import { gateAndVerify } from "./lease-middleware.ts";
 import { scopeOf } from "./lease-scope.ts";
+import { notFound } from "./not-found.ts";
 import { receiptedAnswer, type ReceiptingGateway } from "./receipt-emitter.ts";
 import { base64Encode } from "../wire/base64.ts";
 
@@ -189,19 +184,19 @@ export class DisclosureRoute implements EdgeRoute {
     // missing-peer failures and only paid the TrustStore round-trip on
     // the "peer truly doesn't exist" path. That made the 404 cases
     // distinguishable by timing (~17×) for an in-DC attacker. Fix:
-    // funnel every reject into one `rejectReason` flag and run the
+    // funnel every reject into one `refused` flag and run the
     // same DO RPC pair regardless before returning. The DO calls use
     // the request's ACTUAL `peerFp` (which may be the empty string if
     // the URL match returned nothing — DO returns 0 rows for that,
     // same as for any other unknown peer). No placeholder values; the
     // request's own bytes drive the work.
-    let rejectReason: "not_found" | "denied" | "bad_cursor" | null = null;
+    let refused = false;
 
     const m = PEER_DISCLOSURE_PATTERN.exec(request.url);
     // `match()` already gates on URLPattern, so a null here means a
     // direct call (test/test) bypassed match — fail closed identically.
     const peerFp = m?.pathname.groups.fp ?? "";
-    if (!peerFp) rejectReason ??= "not_found";
+    if (!peerFp) refused = true;
 
     const url = new URL(request.url);
 
@@ -215,7 +210,7 @@ export class DisclosureRoute implements EdgeRoute {
     // — success/auth-failure must be indistinguishable). The DO RPCs
     // at the bottom still run regardless so wall-clock converges.
     // ADR-0053 (cloister-220c9d): one flow owns gate → verify → verdict.
-    // Constant-time §9.4: NEVER early-return — a reject just sets rejectReason
+    // Constant-time §9.4: NEVER early-return — a reject just sets `refused`
     // (collapses into the same constant-time 404). `off` (dev opt-out) yields no
     // reject; `pass` authorizes; `reject` (auth failure OR prod fail-closed on
     // an empty anchor) denies. The DO RPCs below still run regardless.
@@ -224,18 +219,18 @@ export class DisclosureRoute implements EdgeRoute {
       req: request, body: new Uint8Array(0), method: "disclosure",
       need: scopeOf("disclosure", [peerFp]), policy: this.gateway.policy,
     });
-    if (gateVerdict.kind === "reject") rejectReason ??= "denied";
+    if (gateVerdict.kind === "reject") refused = true;
     const lease = gateVerdict.kind === "pass" ? gateVerdict.lease : undefined;
 
     // Cursor — if present, MUST validate. Reject unsigned / tampered
     // cursors with a constant-time 404 (threat model §9.4).
     const hmacKeyB64 = boundText(env.INTERLACE_DISCLOSURE_HMAC_KEY);
-    if (!hmacKeyB64) rejectReason ??= "denied";
+    if (!hmacKeyB64) refused = true;
 
     // Import the key once if available; both cursor-verify (incoming)
     // and cursor-sign (outgoing, for the next-page header) use it.
     // Hoisted out of the cursor-check block so the happy-path emit
-    // below can reach it. If the binding is missing, rejectReason was
+    // below can reach it. If the binding is missing, `refused` was
     // already set above and the response will 404; hmacKey staying
     // null on that path is fine because next_cursor signing happens
     // only on the happy path (which requires hmacKey by definition).
@@ -248,7 +243,7 @@ export class DisclosureRoute implements EdgeRoute {
     if (cursorParam && hmacKey) {
       const decoded = await verifyCursor(cursorParam, hmacKey);
       if (!decoded || decoded.peerFp !== peerFp) {
-        rejectReason ??= "bad_cursor";
+        refused = true;
       } else {
         fromSeq = decoded.fromSeq;
       }
@@ -273,15 +268,15 @@ export class DisclosureRoute implements EdgeRoute {
     // If any reject condition was set above, return now — `hasChain`
     // is discarded. The wall-clock cost matches every other 404 path
     // because the same constant-cost existence probe ran.
-    if (rejectReason !== null) {
-      return constantTimeErrorResponse(rejectReason);
+    if (refused) {
+      return notFound();
     }
 
     // GAP: peer has no row of any kind — unknown peer or active
     // misbehavior. The constant-time response makes those two cases
     // externally indistinguishable (threat model §9.2).
     if (!hasChain) {
-      return constantTimeErrorResponse("not_found");
+      return notFound();
     }
 
     // ── Happy path: fetch the actual page ─────────────────────────────
@@ -305,7 +300,7 @@ export class DisclosureRoute implements EdgeRoute {
     // (extremely unlikely race — rows deleted between the existence
     // probe and the reads), fall through to the 404 path.
     if (attestations.length === 0 && pending.length === 0 && counter === null) {
-      return constantTimeErrorResponse("not_found");
+      return notFound();
     }
 
     // Build header + page. A row the page leaves out, for its count or for
@@ -321,11 +316,11 @@ export class DisclosureRoute implements EdgeRoute {
       master_public_key:   masterKeyB64,
     };
     if (next !== null) {
-      // Invariant: reaching the happy path means rejectReason stayed
-      // null, which means hmacKeyB64 was present (otherwise it'd be
-      // "denied"). Hence hmacKey is non-null. Assert defensively in
-      // case the flow ever changes — better a loud failure here than
-      // an unsigned cursor leaking.
+      // Invariant: reaching the happy path means `refused` stayed
+      // false, which means hmacKeyB64 was present (a missing one sets
+      // it). Hence hmacKey is non-null. Assert defensively in case the
+      // flow ever changes — better a loud failure here than an
+      // unsigned cursor leaking.
       if (hmacKey === null) {
         throw new Error("disclosure: invariant — hmacKey null on happy path");
       }
@@ -440,6 +435,3 @@ function b64Std(bytes: Uint8Array | ArrayBuffer): string {
   // SqlStorage row reads can do the same. Normalize before iterating.
   return base64Encode(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
 }
-
-// Re-export the constant-time body length so tests can assert on it.
-export { CONSTANT_TIME_ERROR_BODY_LEN };

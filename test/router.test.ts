@@ -3,6 +3,7 @@ import { createExecutionContext } from "cloudflare:test";
 import { describe, it, expect } from "vitest";
 import { Router, type EdgeRoute } from "../src/router.ts";
 import type { Env } from "../src/types.ts";
+import { NOT_FOUND, wholeAnswer } from "./helpers/whole-answer.ts";
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 //
@@ -26,16 +27,16 @@ const route = (overrides: Partial<EdgeRoute>): EdgeRoute => ({
 // ── Tests ──────────────────────────────────────────────────────────────────
 
 describe("Router", () => {
-  it("returns 404 when no route matches", async () => {
+  it("answers the gateway's one 404 when no route matches", async () => {
     const router = new Router([route({ match: () => false })]);
     const res = await router.handle(req("http://x/missing"), fakeEnv(), createExecutionContext());
-    expect(res.status).toBe(404);
+    expect(await wholeAnswer(res)).toEqual(NOT_FOUND);
   });
 
-  it("returns 404 for an empty route table", async () => {
+  it("answers the gateway's one 404 for an empty route table", async () => {
     const router = new Router([]);
     const res = await router.handle(req("http://x/anything"), fakeEnv(), createExecutionContext());
-    expect(res.status).toBe(404);
+    expect(await wholeAnswer(res)).toEqual(NOT_FOUND);
   });
 
   it("dispatches to the only matching route", async () => {

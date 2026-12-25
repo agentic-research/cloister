@@ -1,12 +1,6 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { describe, expect, it } from "vitest";
-import {
-  CONSTANT_TIME_ERROR_BODY_LEN,
-  constantTimeErrorResponse,
-  importHmacKey,
-  signCursor,
-  verifyCursor,
-} from "../../src/storage/disclosure-cursor.ts";
+import { importHmacKey, signCursor, verifyCursor } from "../../src/storage/disclosure-cursor.ts";
 
 const KEY_B64_STD = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";  // 32 bytes
 const KEY_B64_URL = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";    // url-no-pad
@@ -100,37 +94,5 @@ describe("signCursor + verifyCursor", () => {
     expect(diffPeer).not.toBe(base);
     expect(diffSeq).not.toBe(base);
     expect(diffTs).not.toBe(base);
-  });
-});
-
-// ── constantTimeErrorResponse ────────────────────────────────────────────
-
-describe("constantTimeErrorResponse", () => {
-  it("returns 404 status for every error class", () => {
-    expect(constantTimeErrorResponse("not_found").status).toBe(404);
-    expect(constantTimeErrorResponse("denied").status).toBe(404);
-    expect(constantTimeErrorResponse("bad_cursor").status).toBe(404);
-  });
-
-  it("body is exactly CONSTANT_TIME_ERROR_BODY_LEN bytes for every error class", async () => {
-    const a = await constantTimeErrorResponse("not_found").text();
-    const b = await constantTimeErrorResponse("denied").text();
-    const c = await constantTimeErrorResponse("bad_cursor").text();
-    expect(a.length).toBe(CONSTANT_TIME_ERROR_BODY_LEN);
-    expect(b.length).toBe(CONSTANT_TIME_ERROR_BODY_LEN);
-    expect(c.length).toBe(CONSTANT_TIME_ERROR_BODY_LEN);
-    // The bodies must be IDENTICAL — not just same length — so an attacker
-    // can't distinguish error classes by content.
-    expect(a).toBe(b);
-    expect(b).toBe(c);
-  });
-
-  it("Content-Length header matches body length", () => {
-    const r = constantTimeErrorResponse("not_found");
-    expect(r.headers.get("content-length")).toBe(String(CONSTANT_TIME_ERROR_BODY_LEN));
-  });
-
-  it("uses cache-control: no-store (don't let intermediaries cache the discrimination signal)", () => {
-    expect(constantTimeErrorResponse("not_found").headers.get("cache-control")).toBe("no-store");
   });
 });

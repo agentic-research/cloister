@@ -35,8 +35,8 @@
 //
 // Properties pinned:
 //
-//   - §13.7.1 / cloister-92e846 (C1): byte-equivalent 404 across every
-//     "did not dispatch" path — unmatched, unwired-binding, path-not-found
+//   - §13.7.1 / cloister-92e846 (C1): one 404, whole, for every request
+//     that is not dispatched — unmatched, unwired-binding, path-not-found
 //   - §13.7.6(b) / cloister-92e846: path-prefix scan walks all rows (proven
 //     via first-match-preservation under table extension)
 //   - §13.7.6(c) / cloister-92e846: match() + handle() share one scan via
@@ -47,11 +47,14 @@
 //   - Cross-tenant routing isolation: alice's stub Fetcher receives only
 //     alice's requests; bob's receives only bob's; neither sees the other
 
+import { createExecutionContext } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { instantiate } from "../../src/manifest/runtime.ts";
+import { Router } from "../../src/router.ts";
 import { TenantDispatchRoute } from "../../src/routes/tenant-dispatch.ts";
 import type { Gateway, TenantDispatchSpec } from "../../src/manifest/types.ts";
 import type { Env } from "../../src/types.ts";
+import { NOT_FOUND, wholeAnswer } from "../helpers/whole-answer.ts";
 
 // ── Manifest fixture ─────────────────────────────────────────────────────
 
@@ -177,10 +180,7 @@ describe("multi-tenant reality smoke: instantiate() → TenantDispatchRoute (clo
       for (let i = 0; i < 7; i++) {
         const req = new Request(`https://router.example/t/carol/probe-${i}`);
         const res = await route.handle(req, env);
-        expect(res.status).toBe(404);
-        const body = await res.text();
-        expect(body.length).toBe(256);
-        expect(body).toBe("0".repeat(256));
+        expect(await wholeAnswer(res)).toEqual(NOT_FOUND);
       }
     } finally {
       console.warn = orig;
@@ -201,57 +201,23 @@ describe("multi-tenant reality smoke: instantiate() → TenantDispatchRoute (clo
     expect(bobSeen()).toEqual([]);
   });
 
-  it("byte-equivalence across every 'did not dispatch' path — unmatched, unwired-binding, disclosure 404", async () => {
-    const route = buildRoute();
+  it("answers alike every request it does not dispatch: for a tenant whose binding is not wired, and for one that is not there (§13.7.1)", async () => {
+    // Through the Router, which answers what no row takes. The answer is the
+    // one a tenant's own gateway gives a disclosure it refuses: the spec's
+    // (test/routes/not-found.test.ts asks a tenant's gateway too).
+    const router = new Router([buildRoute()]);
     const env = {} as Env; // No bindings wired at all; alice + bob also fail to dispatch.
-
-    const probes = [
-      "https://alice.example/x",                  // matched-but-unwired (alice)
-      "https://router.example/t/bob/x",           // matched-but-unwired (bob)
-      "https://router.example/t/carol/x",         // matched-but-unwired (carol, always unwired)
-    ];
-    interface ResponseShape {
-      status:         number;
-      contentType:    string | null;
-      contentLength:  string | null;
-      cacheControl:   string | null;
-      body:           string;
+    for (const url of [
+      "https://alice.example/x",                  // declared by host, not wired
+      "https://router.example/t/bob/x",           // declared by prefix, not wired
+      "https://router.example/t/carol/x",         // the same, never wired
+      "https://dave.example/x",                   // a host no row declares
+      "https://router.example/t/dave/x",          // a prefix none declares
+      "https://router.example/no/such/path",
+    ]) {
+      const answer = await router.handle(new Request(url), env, createExecutionContext());
+      expect(await wholeAnswer(answer), url).toEqual(NOT_FOUND);
     }
-    const responses: ResponseShape[] = [];
-    for (const url of probes) {
-      const req = new Request(url);
-      const res = await route.handle(req, env);
-      expect(res.status).toBe(404);
-      responses.push({
-        status:         res.status,
-        contentType:    res.headers.get("content-type"),
-        contentLength:  res.headers.get("content-length"),
-        cacheControl:   res.headers.get("cache-control"),
-        body:           await res.text(),
-      });
-    }
-    // All three responses must be byte-identical across every observable
-    // dimension. If they aren't, a tenant-existence oracle re-opens.
-    for (let i = 1; i < responses.length; i++) {
-      expect(responses[i].status).toBe(responses[0].status);
-      expect(responses[i].contentType).toBe(responses[0].contentType);
-      expect(responses[i].contentLength).toBe(responses[0].contentLength);
-      expect(responses[i].cacheControl).toBe(responses[0].cacheControl);
-      expect(responses[i].body).toBe(responses[0].body);
-    }
-    expect(responses[0].body.length).toBe(256);
-
-    // And must equal disclosure's `constantTimeErrorResponse("not_found")`
-    // — the cross-route invariant from §9.4.b + §13.7.1.
-    const { constantTimeErrorResponse } = await import(
-      "../../src/storage/disclosure-cursor.ts"
-    );
-    const ref = constantTimeErrorResponse("not_found");
-    expect(responses[0].status).toBe(ref.status);
-    expect(responses[0].contentType).toBe(ref.headers.get("content-type"));
-    expect(responses[0].contentLength).toBe(ref.headers.get("content-length"));
-    expect(responses[0].cacheControl).toBe(ref.headers.get("cache-control"));
-    expect(responses[0].body).toBe(await ref.text());
   });
 
   it("match() + handle() share scan via WeakMap (§13.7.6(c)): cache populated after match()", async () => {

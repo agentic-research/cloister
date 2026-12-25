@@ -2,7 +2,8 @@
  * Edge router — protocol-agnostic dispatch over an ordered table of EdgeRoutes.
  *
  * Routes are tried in declaration order; the first whose `match(request)` returns
- * true handles the request. No match → 404. Routes never see one another and
+ * true handles the request, and a request none matches gets the gateway's one
+ * 404 (`notFound`; ADR-0002, amended 2026-12-25). Routes never see one another and
  * never call back into the Router; they return a Response. A route matches by
  * its claims (`claimMatcher`), each at or beneath the path it declares, and
  * the declaration's check refuses a route the routes before it answer in full
@@ -14,6 +15,7 @@
 
 import type { Env } from "./types.ts";
 import type { Claim } from "./manifest/route-claims.ts";
+import { notFound } from "./routes/not-found.ts";
 
 /**
  * What a route is handed of the request's execution context: a way to keep
@@ -67,6 +69,6 @@ export class Router {
     for (const route of this.routes) {
       if (route.match(request)) return route.handle(request, env, afterAnswer);
     }
-    return new Response("not found", { status: 404 });
+    return notFound();
   }
 }

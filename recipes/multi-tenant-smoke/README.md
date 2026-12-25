@@ -46,7 +46,7 @@ serves its own routes (this is the substrate-as-shell pattern; ADR-0030
 - **Cross-tenant 404 byte-equivalence** (`cloister-92e846` / §13.7.1):
   `curl https://no.such.tenant.example/` returns the SAME 256-byte
   constant-time 404 as `curl https://alice.cluster.example/` when alice
-  isn't wired. No tenant-existence oracle.
+  isn't wired, so the answer doesn't say which tenants are declared.
 - **Path-prefix routing** (§13.7.6(b)): `curl https://router/t/bob/foo`
   is dispatched to bob's workerd with `/foo` (prefix stripped).
 - **SNI routing**: `curl --resolve alice.cluster.example:8787:127.0.0.1

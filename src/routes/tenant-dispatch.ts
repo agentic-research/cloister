@@ -24,9 +24,10 @@
 //
 // Per threat-model §13.7.1:
 //
-//   - Unknown tenant collapses into a constant-time 404 — same response
-//     shape as the disclosure endpoint (§9.2), so the entry-point isn't
-//     a cross-tenant peer-existence oracle.
+//   - A row whose binding is not wired is answered the gateway's one 404
+//     (`notFound`), and so is a request no row takes, by the Router: the
+//     answer a tenant's own gateway gives a disclosure it refuses (§9.2),
+//     so the entry-point isn't a cross-tenant peer-existence oracle.
 //   - Lease verification runs INSIDE the target tenant's gateway, after
 //     dispatch (threat model §13.7.1): this route is a pre-auth
 //     dispatcher, the routing primitive, and makes no access-control
@@ -39,26 +40,8 @@ import type { EdgeRoute } from "../router.ts";
 import type { TenantDispatchSpec, TenantDispatchRow } from "../manifest/types.ts";
 import type { Env } from "../types.ts";
 import { addressed, bindingNamed, isHttpEndpoint } from "../core-env.ts";
-import { constantTimeErrorResponse } from "../storage/disclosure-cursor.ts";
 import { hostProblem, pathProblem } from "../manifest/route-claims.ts";
-
-/**
- * 404 response shape — REUSE `constantTimeErrorResponse` from the
- * disclosure-cursor module so the bytes are BYTE-IDENTICAL to the
- * disclosure endpoint's 404. Per threat-model §13.7.1 + §9.4.b, every
- * 404 path on the substrate's outer wire MUST share the same shape so
- * an attacker can't distinguish "no such tenant" from "no such peer"
- * from "denied".
- *
- * Prior implementation used a 10-byte "Not Found\n" body — caught in
- * adversarial cycle 2026-06-22 (cloister-92e846 / C1): an attacker
- * probing `/t/<guess>/interlace/peers/<fp>` could distinguish
- * tenant-existence by the response length (10 bytes for unmatched
- * tenant vs 256 bytes for matched-but-no-peer). Now byte-equivalent.
- */
-function notFoundResponse(): Response {
-  return constantTimeErrorResponse("not_found");
-}
+import { notFound } from "./not-found.ts";
 
 // ── Compile-time route construction ──────────────────────────────────────
 
@@ -289,9 +272,9 @@ export class TenantDispatchRoute implements EdgeRoute {
   /**
    * The route is the FIRST matcher in the table — it claims any request
    * whose host or path matches a tenant row. Requests that don't match
-   * fall through to subsequent routes. (If `match()` returns true but
-   * the request can't be dispatched, `handle()` returns a 404 — the
-   * router never sees the failure.)
+   * fall through to subsequent routes, and past the last to the Router's
+   * 404. (If `match()` returns true but the request can't be dispatched,
+   * `handle()` returns the same one — the router never sees the failure.)
    *
    * The result of `matchTenant` is cached on the request via `matchCache`,
    * so a subsequent `handle()` for the same request does NOT re-scan the
@@ -306,7 +289,7 @@ export class TenantDispatchRoute implements EdgeRoute {
     if (matched === null) {
       // Defensive: match() returned true but matchTenant returned null.
       // Can't happen unless the request object mutates between calls.
-      return notFoundResponse();
+      return notFound();
     }
     const { row, strippedPath } = matched;
     const bound = bindingNamed(env, row.binding);
@@ -333,7 +316,7 @@ export class TenantDispatchRoute implements EdgeRoute {
           bead:    "cloister-9339c0",
         }));
       }
-      return notFoundResponse();
+      return notFound();
     }
 
     // Build the forwarded request: the client's path, its prefix stripped in

@@ -536,7 +536,9 @@ says. Don't edit `CHANGELOG.md`; `task changelog:fold` writes it.
   `INTERLACE_ROOT_PUBKEY` is set"); scope `disclosure:<fp>`, the fingerprint
   written as a scope value (`disclosure:sha256%3A…`).
   Auth-failure collapses into the same constant-time 404 to avoid
-  peer-existence + cert-validity oracles.
+  peer-existence + cert-validity oracles: the gateway's one 404 (`notFound`,
+  `src/routes/not-found.ts`), which the Router gives a request no route takes
+  and a tenant row one it cannot dispatch (ADR-0002, amended 2026-12-25).
 - **Threat model is the contract** for the lease/attestation surface —
   `docs/security/threat-model.md` (math-friend authored, cross-linked
   from ADR-0007/0011/0012 frontmatter). Adding a new seam (cert mint,

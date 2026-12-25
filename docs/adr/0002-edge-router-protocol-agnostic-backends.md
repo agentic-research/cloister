@@ -384,6 +384,36 @@ answers to one status and one set of fields, and
 `gen/test/emit-workerd-code.test.mjs` reads both off the wire, from the built
 gateway on the workerd its image runs.
 
+## Amendment — 2026-12-25, one 404 for a request nothing takes (cloister-ca2582)
+
+**A request the gateway has nothing for is answered one way.** Three things
+answer one. The Router answers a request no route takes. A tenant row answers
+one for a tenant whose binding is not wired. The disclosure answers for a peer
+it holds nothing of, and one it refuses, with the 404 interlace-spec 0.1.0
+§5.3 fixes to the byte, so that no answer says which. A tenant that is a
+gateway is asked for its disclosures through the Router in front of it, so its
+404 is read beside that Router's: where the two differ, they say that a tenant
+is there. One function now writes all three (`notFound`,
+`src/routes/not-found.ts`), in the spec's form, which a peer of any
+implementation reads. The Router's had been the text `not found`, sent with no
+word to a cache.
+
+**A route with more to say of what it lacks says it in its own 404.** The
+registry's is the OCI distribution API's error, the MCP registry's is that
+API's, and the epochs' pages say which page it is.
+
+What still shows a tenant is what it answers anyone, the time an answer
+takes, and a request that fails because the tenant cannot be reached; the
+threat model keeps each (§13.7.1).
+
+`test/routes/not-found.test.ts` holds the function to the spec's vector, asks
+every gateway a cluster directory here declares for a path none of its routes
+takes, and asks the multi-tenant recipe's, with this repository's gateway
+behind one tenant's binding, for each way a request reaches nothing.
+`gen/test/emit-workerd-code.test.mjs` asks on the wire, each gateway in a
+workerd of its own, where no tenant is and of a tenant's gateway, and compares
+the answers byte for byte.
+
 ## See also
 
 - [ADR-0001](0001-workerd-mcp-gateway.md) — workerd choice and packaging story

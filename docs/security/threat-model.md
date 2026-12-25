@@ -1,6 +1,6 @@
 ---
 title: "Threat model — Interlace lease + attestation surface"
-status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22, twenty times 2026-12-23, eleven times 2026-12-24 and 2026-12-25 — see callouts below)
+status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22, twenty times 2026-12-23, eleven times 2026-12-24 and twice 2026-12-25 — see callouts below)
 scope: cloister-bd7770 (lease middleware, shipped), cloister-9d49eb (cert chain verifier, shipped), cloister-bd5241 (TS wrapper, shipped), cloister-bdcbe7 (peer_attestations, shipped), cloister-bdef0c (disclosure endpoint, shipped), cloister-c80953 (confinement/v1 §7 identity-digest verify — the runner recomputes the enforced manifest's BLAKE3 digest and fail-closes against the cert-committed value before Sandbox::apply; shipped)
 related_adrs:
   - 0007-interlace-substrate.md
@@ -14,6 +14,23 @@ audit_log: _agent_log/theoretical-foundations-analyst_2026-05-09_agent_log.md (g
 > from outside in. The honest disposition of each invariant — covered, gap,
 > or known-weak — is recorded in §11 *Test contract*. Do not skip §11; that
 > is where the tests-vs-claims accounting lives.
+
+## Status update 2026-12-25 — one 404 for a request the gateway has nothing for
+
+A disclosure that is refused, or whose peer has no row, is answered with the
+404 interlace-spec 0.1.0 §5.3 writes, so that the answer does not say which
+(§9.2). A request no route takes gets that answer too, and so does one for a
+tenant whose binding is not wired: one function writes all of them
+(`notFound`, `src/routes/not-found.ts`; ADR-0002, amended 2026-12-25). So a
+disclosure asked of a tenant that is not there, which the Router in front of
+the tenants answers, reads as one that a tenant refuses. What still shows that
+a tenant is there is what it answers anyone, the time an answer takes, and a
+request that fails because the tenant cannot be reached (§13.7.1). In §11 a
+row is added to group D:
+
+| Row | Change | Test |
+|---|---|---|
+| D.7 | **Added**: a request that reaches no route and no tenant is answered as a refused disclosure is | `test/routes/not-found.test.ts`, `gen/test/emit-workerd-code.test.mjs` |
 
 ## Status update 2026-12-25 — an upload is held in the store until it is a blob
 
@@ -585,7 +602,7 @@ current state**.
 | T.1 (clock-skew bound) | `MAX_CLOCK_SKEW_MS = 60s` check in `verifyAndUpsertLease` | `cloister-c7e3e3` (closed) | `test/routes/lease-middleware.test.ts` |
 | T.3, T.4 (counter monotonicity + chain integrity) | `assertChainStep()` defense in `computeNextLeaseStep` | `cloister-c75da6` (closed) | `test/storage/peer-lease-counters.test.ts` |
 | H.2, H.3, H.4 (cross-DO handoff retry) | `pending_attestations` table, which the trust store's alarm drains (ADR-0012, amended 2026-12-24) | `cloister-c6d378` (closed) | `test/storage/pending-attestations.test.ts`, `test/storage/trust-store-alarm.test.ts`, `test/trust-store.test.ts` |
-| D.3 (constant-time error path) | `constantTimeErrorResponse` with fixed-length body | `cloister-c7a184` (closed) | `test/storage/disclosure-cursor.test.ts`, `test/routes/disclosure.test.ts` |
+| D.3 (constant-time error path) | `notFound` (`src/routes/not-found.ts`), one answer with a fixed-length body | `cloister-c7a184` (closed) | `test/routes/not-found.test.ts`, `test/routes/disclosure.test.ts` |
 | D.1, D.2, D.4, D.5 (disclosure endpoint) | `DisclosureRoute` registered + HMAC cursor + auth gate | `cloister-bdef0c` (closed) | `test/routes/disclosure.test.ts` (24 tests) |
 
 **Still GAP** (low-priority, parked):
@@ -1269,10 +1286,11 @@ under the current bead (cloister-bd32b1) or a derivative bead.
 |---|---|---|
 | D.1 | **CLOSED** — Missing counter row visible at the endpoint | Closed 2026-12-24. A page carries the peer's `peer_lease_counters` row in a `lease_counter` record after the header, with its attestation rows and its pending ones (COMPLETE / PENDING), and the endpoint answers a peer that has any of the three; a peer with none is answered 404 (§7.6, §9). `test/routes/disclosure.test.ts` ("DisclosureRoute — the peer's lease counter"). `cloister-ca2582` |
 | D.2 | **CLOSED** — Per-fp scoping (cannot read another peer's chain) | `cloister-bdef0c` (closed). URLPattern `/interlace/peers/:fp` extracts the param; `test/routes/disclosure.test.ts` ("scopes strictly: PEER's data is not leaked through PEER2's URL") |
-| D.3 | **CLOSED** — Constant-time error path for "absent" vs "rejected" | `cloister-c7a184` (closed). `constantTimeErrorResponse` returns fixed-length body, same status, same content-type across all error classes. `test/routes/disclosure.test.ts` ("indistinguishability: gate-on auth-fail body == gate-off not-found body") |
+| D.3 | **CLOSED** — Constant-time error path for "absent" vs "rejected" | `cloister-c7a184` (closed). Every error class is answered by `notFound`, which takes no reason: one status, one set of headers and one fixed-length body, interlace-spec 0.1.0 §5.3's, held to its vector by `test/routes/not-found.test.ts`. `test/routes/disclosure.test.ts` ("indistinguishability: gate-on auth-fail body == gate-off not-found body") |
 | D.4 | **CLOSED** — Response includes cluster master pubkey for offline verification | `cloister-bdef0c` (closed). JSONL header record carries `master_public_key` (base64-std). `test/routes/disclosure.test.ts`. A verifier compares it with the master key it holds and takes no key from the page (interlace-spec 0.2.0-draft `DISCLOSURE.md` §5, 2026-12-24) |
 | D.5 | **CLOSED** — Cursor is signed; unsigned cursors rejected | `cloister-bdef0c` + `cloister-c7a184` (closed). HMAC-SHA256 over canonical JSON `{peerFp, fromSeq, ts}`. `test/routes/disclosure.test.ts` ("rejects unsigned cursor", "rejects cursor signed for different peer", "rejects cursor signed by different HMAC key") |
 | D.6 | **CLOSED** — A row's signature can be checked from the response | Closed 2026-12-24. Each row carries the request its `sig_b64` signs: the canonical request bytes the lease check verified (`request_b64`) and their SHA-256 (`request_hash`), which BlobStore holds; a row written before carries `null` for both. A verifier checks a record with a master key it holds and takes none from the page (interlace-spec 0.2.0-draft `DISCLOSURE.md` §5). `test/routes/disclosure.test.ts` ("DisclosureRoute — the request each row's signature covers"), `test/security/disclosure-attestation-smoke.test.ts` (a third party checks the row `bead_create` wrote), `test/spec/interlace-disclosure.test.ts` (the vector). `cloister-ca2582` |
+| D.7 | A request that reaches no route and no tenant is answered as a disclosure that is refused is, whole: a host or a path no tenant's row matches, a tenant whose binding is not wired, and a path a gateway serves nothing at (§13.7.1; ADR-0002, amended 2026-12-25) | "is answered alike where no tenant is, where one's binding is not wired, and by a tenant's own gateway" + "is answered 404 by the gateway %s declares, at a path no route of it claims" (test/routes/not-found.test.ts) + "answers alike every request it does not dispatch: for a tenant whose binding is not wired, and for one that is not there (§13.7.1)" (test/integration/multi-tenant-dispatch.test.ts) + "a request the gateway has nothing for is answered alike, byte for byte: where no tenant is, and by a tenant's own gateway (ADR-0002, amended 2026-12-25)" (gen/test/emit-workerd-code.test.mjs). `cloister-ca2582` |
 
 ### H. Cross-DO handoff (planned, cloister-bdcbe7)
 
@@ -1829,10 +1847,10 @@ disclosure MUST NOT reveal tenant T2's attestation chain.
 | Aspect | Detail |
 |---|---|
 | **Attack** | Cross-tenant peer enumeration: attacker probes `/interlace/peers/<fp>` against tenant T1's router endpoint hoping to learn T2's peer set or attestation state. |
-| **Mitigation** | Router dispatches by `route_mode` + `route_value` (SNI or path-prefix) per `[[tenants]]` to the target tenant's workerd. **Lease verification runs INSIDE the target workerd, not at the router** — this means the router is a pre-auth dispatcher: it absorbs body bytes and forwards before any signature check. Pre-auth surface explicitly captured in §13.7.6. Each tenant's workerd has its OWN TrustStore DO; the disclosure handler inside the dispatched-to workerd can only see its own tenant's `peer_attestations` table. **Constant-time 404**: tenant-dispatch's no-match / no-binding response body MUST be byte-identical to disclosure's `constantTimeErrorResponse("not_found")` — see `cloister-92e846` (fixed in `1d03ed9`); previously a 10-byte vs 256-byte enumeration oracle. Pinned by golden test in `test/routes/tenant-dispatch.test.ts`. |
+| **Mitigation** | Router dispatches by `route_mode` + `route_value` (SNI or path-prefix) per `[[tenants]]` to the target tenant's workerd. **Lease verification runs INSIDE the target workerd, not at the router** — this means the router is a pre-auth dispatcher: it absorbs body bytes and forwards before any signature check. Pre-auth surface explicitly captured in §13.7.6. Each tenant's workerd has its OWN TrustStore DO; the disclosure handler inside the dispatched-to workerd can only see its own tenant's `peer_attestations` table. **Constant-time 404**: the answer to a request no tenant's row takes, which is the Router's, and to one for a tenant whose binding is not wired MUST be the answer a tenant's disclosure gives a peer it refuses: `notFound` writes all three (`cloister-92e846`, `1d03ed9`; ADR-0002, amended 2026-12-25). `test/routes/not-found.test.ts` holds each whole to interlace-spec 0.1.0's vector, and `gen/test/emit-workerd-code.test.mjs` compares them byte for byte on the wire. |
 | **Constant-time** | Cross-tenant lookups + unknown-tenant lookups both collapse to the same 404 response shape (constant-time per §9.2 / §9.4); no peer-existence oracle across tenants. |
-| **Residual risk** | A misconfigured router (operator declares tenant T1 with SNI `t1.example` but the workerd serving T1's TrustStore actually has T2's storage attached) defeats the boundary. Caught by `cloister-104199` (lint-1) workerd-boundary property check. |
-| **Test ref** | router-table tests in `test/routes/tenant-dispatch.test.ts`; vault-1's `test/security/cross-tenant-vault.test.ts` exercises the cross-tenant 404 path |
+| **Residual risk** | A misconfigured router (operator declares tenant T1 with SNI `t1.example` but the workerd serving T1's TrustStore actually has T2's storage attached) defeats the boundary. Caught by `cloister-104199` (lint-1) workerd-boundary property check. The 404s do not say whether a tenant is there, but what it answers anyone does, a page of a gateway's discovery documents among them. So does a request that fails because the tenant cannot be reached, and so can the time an answer takes: the Router answers for a tenant that is not there itself, and asks one that is. A name that must not be known needs a gate in front of the Router. |
+| **Test ref** | router-table tests in `test/routes/tenant-dispatch.test.ts`; `test/routes/not-found.test.ts` and `gen/test/emit-workerd-code.test.mjs` for the 404; vault-1's `test/security/cross-tenant-vault.test.ts` exercises the cross-tenant 404 path |
 
 ### 13.7.2 Silence-is-evidence holds per-tenant
 
@@ -1920,11 +1938,11 @@ characteristics) a tenant-enumeration surface.
 | Aspect | Detail |
 |---|---|
 | **Attack** | Unauthenticated probe enumerates the tenant table via (a) constant-time 404 body-length differential (CLOSED in `1d03ed9`); (b) path-prefix O(N) linear-scan timing; (c) match()-then-handle() double-scan timing amplification; (d) unwired-binding `console.warn` log-channel leakage of tenant names; (e) tenant-existence DoS via unauthenticated body forwarding to target workerd. |
-| **Mitigation (shipped)** | (a) tenant-dispatch 404 uses `constantTimeErrorResponse("not_found")` — byte-equivalent with disclosure's 404 (`cloister-92e846`, `1d03ed9`). (b) path-prefix scan is now FULL-WALK with first-match-precedence recorded — no early-break, so an attacker can't probe row position via latency (`cloister-92e846`, `src/routes/tenant-dispatch.ts:matchTenant`). (c) `match()` and `handle()` share a per-request `WeakMap` cache so `handle()` no longer re-scans the table — matched requests now cost exactly one scan, same as unmatched (`cloister-92e846`, `src/routes/tenant-dispatch.ts:resolveMatch`). (d) unwired-binding warn is throttled to one emit per binding per route lifetime + tenant name elided (`cloister-9339c0`, `0f3f8ba`). |
+| **Mitigation (shipped)** | (a) the Router's 404, tenant-dispatch's and the disclosure's are one answer, `notFound`'s (`cloister-92e846`, `1d03ed9`; ADR-0002, amended 2026-12-25). (b) path-prefix scan is now FULL-WALK with first-match-precedence recorded — no early-break, so an attacker can't probe row position via latency (`cloister-92e846`, `src/routes/tenant-dispatch.ts:matchTenant`). (c) `match()` and `handle()` share a per-request `WeakMap` cache so `handle()` no longer re-scans the table — matched requests now cost exactly one scan, same as unmatched (`cloister-92e846`, `src/routes/tenant-dispatch.ts:resolveMatch`). (d) unwired-binding warn is throttled to one emit per binding per route lifetime + tenant name elided (`cloister-9339c0`, `0f3f8ba`). |
 | **Mitigation (pending)** | (e) **explicit residual non-mitigation**: body-bytes DoS persists until lease verification moves to the router or a per-tenant rate-bucket lands at the dispatch tier. Operators MUST front-end the router with their own rate limiter (CF WAF, cloudflared, etc.) if the deployment is exposed to untrusted peers. **Sub-residual:** per-row path-prefix work still depends on the prefix string's length (`startsWith` + `slice` cost scales with prefix length). For realistic deployments (single-digit tenants, prefix lengths <50 chars) this micro-variance is below HTTP-level detection threshold. A truly constant-time string compare requires constant-padded comparisons against a max-prefix-length buffer — deferred until a deployment with adversarial-tier probing requires it. |
 | **Adversary capabilities** | Anyone who can speak HTTP to the router can probe. Asymmetry: probe cost is O(1); target-tenant absorption is O(body-bytes). |
 | **Residual risk** | Body-bytes DoS + path-prefix timing oracle remain until follow-up beads land. Operators MUST front-end the router with their own rate limiter (CF WAF, cloudflared, etc.) if the deployment is exposed to untrusted peers. |
-| **Test ref** | Golden 404 byte-equivalence test at `test/routes/tenant-dispatch.test.ts` (covers (a)); path-prefix timing histogram test deferred to (b) follow-up. |
+| **Test ref** | `test/routes/not-found.test.ts` and `test/integration/multi-tenant-dispatch.test.ts` (cover (a)); path-prefix timing histogram test deferred to (b) follow-up. |
 
 ### 13.7.7 Hybrid-tier alignment (Inv 6 resolution gap)
 
@@ -2395,7 +2413,8 @@ oracle-friend's code-path audit on `src/routes/disclosure.ts` confirmed
 every 404-emitting branch flows through:
 
   - `peerHasChain` at line 219 (constant-cost SELECT 1 ... LIMIT 1)
-  - `constantTimeErrorResponse` (fixed 256-byte body, three-header set)
+  - `constantTimeErrorResponse` (fixed 256-byte body, three-header set;
+    `notFound` since 2026-12-25)
 
 Pinned by `test/routes/disclosure.test.ts:312-368` (byte-identity across
 `not_found` / `denied` / `bad_cursor`) + `test/storage/disclosure-cursor.test.ts:108-134`

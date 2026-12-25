@@ -1,15 +1,11 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { env, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  CONSTANT_TIME_ERROR_BODY_LEN,
-  DEFAULT_PAGE_SIZE,
-  DisclosureRoute,
-  MAX_PAGE_REQUEST_BYTES,
-} from "../../src/routes/disclosure.ts";
+import { DEFAULT_PAGE_SIZE, DisclosureRoute, MAX_PAGE_REQUEST_BYTES } from "../../src/routes/disclosure.ts";
 import type { AttestationWrite } from "../../src/storage/peer-attestations.ts";
 import { MAX_RETRY_ATTEMPTS, recordFailedAttempt } from "../../src/storage/pending-attestations.ts";
 import { holdPending } from "../helpers/trust-store.ts";
+import { NOT_FOUND, wholeAnswer } from "../helpers/whole-answer.ts";
 
 // ── Helpers ──────────────────────────────────────────────────────────────
 
@@ -261,9 +257,7 @@ describe("DisclosureRoute.handle — pagination", () => {
       makeReq(`/interlace/peers/${PEER}?since=42`),
       makeEnv(),
     );
-    expect(res.status).toBe(404);
-    const body = await res.text();
-    expect(body.length).toBe(CONSTANT_TIME_ERROR_BODY_LEN);
+    expect(await wholeAnswer(res)).toEqual(NOT_FOUND);
   });
 
   it("rejects a cursor signed for a different peer (cross-peer cursor reuse)", async () => {
@@ -309,9 +303,7 @@ describe("DisclosureRoute.handle — error paths (threat model §9.2)", () => {
   it("returns 404 with constant-time body for an unknown peer (no rows)", async () => {
     const route = new DisclosureRoute(GOLDEN_GATEWAY);
     const res = await route.handle(makeReq(`/interlace/peers/${PEER}`), makeEnv());
-    expect(res.status).toBe(404);
-    const body = await res.text();
-    expect(body.length).toBe(CONSTANT_TIME_ERROR_BODY_LEN);
+    expect(await wholeAnswer(res)).toEqual(NOT_FOUND);
   });
 
   it("returns the SAME constant-time body for not_found vs bad_cursor (no oracle)", async () => {
@@ -324,12 +316,10 @@ describe("DisclosureRoute.handle — error paths (threat model §9.2)", () => {
       makeEnv(),
     );
 
-    const a = await notFound.text();
-    const b = await badCursor.text();
-    // Bodies must be byte-identical so an attacker probing for peer
-    // existence can't distinguish "no peer" from "bad cursor".
-    expect(a).toBe(b);
-    expect(a.length).toBe(CONSTANT_TIME_ERROR_BODY_LEN);
+    // Answered alike, so an attacker probing for peer existence can't
+    // distinguish "no peer" from "bad cursor".
+    expect(await wholeAnswer(notFound)).toEqual(NOT_FOUND);
+    expect(await wholeAnswer(badCursor)).toEqual(NOT_FOUND);
   });
 
   it("returns 404 when HMAC key is unset (denied via constant-time)", async () => {
@@ -337,23 +327,22 @@ describe("DisclosureRoute.handle — error paths (threat model §9.2)", () => {
     const route = new DisclosureRoute(GOLDEN_GATEWAY);
     const envNoKey = makeEnv({ INTERLACE_DISCLOSURE_HMAC_KEY: "" });
     const res = await route.handle(makeReq(`/interlace/peers/${PEER}`), envNoKey);
-    expect(res.status).toBe(404);
-    const body = await res.text();
-    expect(body.length).toBe(CONSTANT_TIME_ERROR_BODY_LEN);
+    expect(await wholeAnswer(res)).toEqual(NOT_FOUND);
   });
 
   it("returns 404 when the HMAC key is null, which workerd binds when the gateway's host declares it and its process lacks the variable (ADR-0090 §5)", async () => {
     await trustStub().applyAttestation(baseAttestation({ contentHash: HASH_A }));
     const route = new DisclosureRoute(GOLDEN_GATEWAY);
     const res = await route.handle(makeReq(`/interlace/peers/${PEER}`), makeEnv({ INTERLACE_DISCLOSURE_HMAC_KEY: null }));
-    expect(res.status).toBe(404);
-    expect((await res.text()).length).toBe(CONSTANT_TIME_ERROR_BODY_LEN);
+    expect(await wholeAnswer(res)).toEqual(NOT_FOUND);
   });
 
   it("returns 404 for an empty fingerprint segment", async () => {
+    // It names no peer, whatever rows the store holds.
+    await trustStub().applyAttestation(baseAttestation({ peerFingerprint: "" }));
     const route = new DisclosureRoute(GOLDEN_GATEWAY);
     const res = await route.handle(makeReq(`/interlace/peers/`), makeEnv());
-    expect(res.status).toBe(404);
+    expect(await wholeAnswer(res)).toEqual(NOT_FOUND);
   });
 
   it("scopes strictly: PEER's data is not leaked through PEER2's URL", async () => {
@@ -402,9 +391,7 @@ describe("DisclosureRoute — auth gate", () => {
       envWithGate(root.publicKeyB64, async () => Response.json(bundle)),
     );
 
-    expect(res.status).toBe(404);
-    const body = await res.text();
-    expect(body.length).toBe(CONSTANT_TIME_ERROR_BODY_LEN);
+    expect(await wholeAnswer(res)).toEqual(NOT_FOUND);
   });
 
   it("rejects (constant-time 404) when notme CA bundle is unreachable", async () => {
@@ -422,9 +409,7 @@ describe("DisclosureRoute — auth gate", () => {
     // Auth-fail collapses into the same 404 as "not_found" — the threat-
     // model §9.2 indistinguishability contract holds even when the cause
     // is bundle-unavailable rather than missing-headers.
-    expect(res.status).toBe(404);
-    const body = await res.text();
-    expect(body.length).toBe(CONSTANT_TIME_ERROR_BODY_LEN);
+    expect(await wholeAnswer(res)).toEqual(NOT_FOUND);
   });
 
   it("rejects with malformed Signet cert (constant-time 404)", async () => {
@@ -450,9 +435,7 @@ describe("DisclosureRoute — auth gate", () => {
       envWithGate(root.publicKeyB64, async () => Response.json(bundle)),
     );
 
-    expect(res.status).toBe(404);
-    const body = await res.text();
-    expect(body.length).toBe(CONSTANT_TIME_ERROR_BODY_LEN);
+    expect(await wholeAnswer(res)).toEqual(NOT_FOUND);
   });
 
   it("rejects (constant-time 404) outside dev mode with no authority (ADR-0053 rule 5)", async () => {
@@ -467,9 +450,7 @@ describe("DisclosureRoute — auth gate", () => {
       makeEnv({ CLOISTER_MODE: "prod", INTERLACE_ROOT_PUBKEY: "" }),
     );
 
-    expect(res.status).toBe(404);
-    const body = await res.text();
-    expect(body.length).toBe(CONSTANT_TIME_ERROR_BODY_LEN);
+    expect(await wholeAnswer(res)).toEqual(NOT_FOUND);
   });
 
   it("indistinguishability: gate-on auth-fail body == gate-off not-found body", async () => {
@@ -487,10 +468,8 @@ describe("DisclosureRoute — auth gate", () => {
     // gate-off: unknown peer → constant-time 404
     const notFound = await route.handle(makeReq(`/interlace/peers/unknown`), makeEnv());
 
-    const deniedBody = await denied.text();
-    const notFoundBody = await notFound.text();
-    expect(deniedBody).toBe(notFoundBody);
-    expect(deniedBody.length).toBe(CONSTANT_TIME_ERROR_BODY_LEN);
+    expect(await wholeAnswer(denied)).toEqual(NOT_FOUND);
+    expect(await wholeAnswer(notFound)).toEqual(NOT_FOUND);
   });
 });
 
@@ -738,8 +717,7 @@ describe("DisclosureRoute — the peer's lease counter", () => {
         updated_at:      2_000,
       },
     ]);
-    expect(other.status).toBe(404);
-    expect((await other.text()).length).toBe(CONSTANT_TIME_ERROR_BODY_LEN);
+    expect(await wholeAnswer(other)).toEqual(NOT_FOUND);
   });
 
   it("a page of a peer that has attestation rows and no counter row carries no counter record", async () => {
