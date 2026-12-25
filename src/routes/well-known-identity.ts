@@ -95,6 +95,7 @@ import { FIXED_MOUNTS, IDENTITY_BRIDGE_PATHS } from "../manifest/route-claims.ts
 import type { Env } from "../types.ts";
 import type { Backend, Gateway, Route } from "../manifest/types.ts";
 import { backendTools } from "../manifest/spec.ts";
+import { notFound } from "./not-found.ts";
 import { declaredActor, unpublished, type PublishedActor } from "./published-actor.ts";
 import { publishedPage } from "./published-page.ts";
 import { ERR_CA_UNAVAILABLE, gateAndVerify } from "./lease-middleware.ts";
@@ -179,7 +180,7 @@ export class WellKnownIdentityBridgeRoute implements EdgeRoute {
       case IDENTITY_BRIDGE_PATHS.oauthToken:    return this.handleOauthToken(request, env, actor);
     }
     // Unreachable — match() filters to the five paths above.
-    return new Response("not found", { status: 404 });
+    return notFound();
   }
 
   // ── /.well-known/openid-configuration ───────────────────────────────────

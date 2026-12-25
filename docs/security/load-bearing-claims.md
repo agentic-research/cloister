@@ -124,16 +124,19 @@ identical 404s in within-clock-grain time.
 1. `TrustStore.peerHasChain` — a `SELECT 1 ... LIMIT 1` query that
    short-circuits regardless of the chain's row count. Constant
    marshaling cost (boolean) regardless of payload.
-2. `constantTimeErrorResponse` — fixed 256-byte response body,
-   three-header set (`content-type`, `cache-control`, `content-length`).
-   No padding placeholders; the byte-identity is structural.
+2. `notFound` (`src/routes/not-found.ts`) — one answer, which takes no
+   reason: a fixed 256-byte response body and a three-header set
+   (`content-type`, `cache-control`, `content-length`), as interlace-spec
+   0.1.0 §5.3 writes them. The Router answers a request no route takes with
+   it too, so a disclosure asked where no tenant is reads as a refused one.
 
 ### Pinned by
 
-- [`test/routes/disclosure.test.ts:312-368`](../../test/routes/disclosure.test.ts) —
-  byte-identity across `not_found` / `denied` / `bad_cursor`.
-- [`test/storage/disclosure-cursor.test.ts:108-134`](../../test/storage/disclosure-cursor.test.ts) —
-  status + body-text equality.
+- [`test/routes/not-found.test.ts`](../../test/routes/not-found.test.ts) —
+  the answer is the spec's, by its vector, for every way a request reaches
+  nothing.
+- [`test/routes/disclosure.test.ts`](../../test/routes/disclosure.test.ts) —
+  an unknown peer, a refused caller and a bad cursor each get it, whole.
 - [`test/trust-store.test.ts:425-480`](../../test/trust-store.test.ts) —
   `peerHasChain` constant-shape contract.
 - [`docs/perf/2026-05-10-disclosure-endpoint.md`](../perf/2026-05-10-disclosure-endpoint.md) —

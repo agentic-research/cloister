@@ -39,7 +39,7 @@ addressed handoff.
 | `ca-bundle-cache.ts` | per-instance cache | Periodic fetch + Ed25519-verify of notme's `CABundle` for cert epoch / pubkey verification. Fail-closed beyond TTL. |
 | `accepted-ca-bundles.ts` | `accepted_ca_bundles` | The newest `CABundle` accepted from each root, named by its key's SPKI digest. The cache serves none older (ADR-0007, amended 2026-12-23). |
 | `notme-bundle-fetcher.ts` | service-binding | Thin transport wrapper that hands `getCABundle` a `BundleFetcher` callback talking to `env.NOTME`. |
-| `disclosure-cursor.ts` | (signing helper) | HMAC-signed pagination cursors + constant-time error helpers for the disclosure endpoint. Closes threat-model §9.2 + §9.4 oracle classes. |
+| `disclosure-cursor.ts` | (signing helper) | HMAC-signed pagination cursors for the disclosure endpoint. Closes threat-model §9.4's oracle. |
 
 ### OCI registry (TrustStore)
 

@@ -25,6 +25,7 @@ import {
 } from "../../src/routes/tenant-dispatch.ts";
 import type { TenantDispatchSpec } from "../../src/manifest/types.ts";
 import type { Env } from "../../src/types.ts";
+import { NOT_FOUND, wholeAnswer } from "../helpers/whole-answer.ts";
 
 // ── Test fixtures ────────────────────────────────────────────────────────
 
@@ -296,44 +297,15 @@ describe("TenantDispatchRoute: end-to-end", () => {
     const route = new TenantDispatchRoute(makeSpec([
       { name: "alice", mode: "sni", matchValue: "alice.cluster.example", binding: "T_ALICE" },
     ]));
-    // env doesn't have T_ALICE wired (operator misconfig).
+    // env doesn't have T_ALICE wired (operator misconfig). The answer is the
+    // gateway's one 404, which the Router gives a request no tenant takes and
+    // a tenant's own disclosure gives a peer it does not answer for, so none
+    // of the three can be told from another (threat model §13.7.1;
+    // test/routes/not-found.test.ts asks for all three).
     const env = {} as Env;
     const req = makeRequest("https://alice.cluster.example/x");
     expect(route.match(req)).toBe(true);
-    const res = await route.handle(req, env);
-    expect(res.status).toBe(404);
-    // Body is the 256-byte zero-padded constant-time shape, not the
-    // legacy "Not Found\n" (which was a 10-byte enumeration oracle —
-    // cloister-92e846 / C1 fix).
-    const body = await res.text();
-    expect(body.length).toBe(256);
-    expect(body).toBe("0".repeat(256));
-  });
-
-  it("404 body bytes are byte-equivalent with disclosure's constantTimeErrorResponse (cloister-92e846 fix)", async () => {
-    // CRITICAL property per threat-model §13.7.1 + §9.4.b: tenant-
-    // dispatch's no-match / no-binding 404 must be BYTE-IDENTICAL to
-    // the disclosure endpoint's 404 so an attacker probing
-    // `/t/<guess>/interlace/peers/<fp>` cannot distinguish
-    // tenant-existence by response length / shape.
-    const { constantTimeErrorResponse } = await import(
-      "../../src/storage/disclosure-cursor.ts"
-    );
-    const route = new TenantDispatchRoute(makeSpec([
-      { name: "alice", mode: "sni", matchValue: "alice.cluster.example", binding: "T_ALICE" },
-    ]));
-    const env = {} as Env;
-    const tenantRes = await route.handle(
-      makeRequest("https://alice.cluster.example/x"),
-      env,
-    );
-    const refRes = constantTimeErrorResponse("not_found");
-
-    expect(tenantRes.status).toBe(refRes.status);
-    expect(tenantRes.headers.get("content-type")).toBe(refRes.headers.get("content-type"));
-    expect(tenantRes.headers.get("content-length")).toBe(refRes.headers.get("content-length"));
-    expect(tenantRes.headers.get("cache-control")).toBe(refRes.headers.get("cache-control"));
-    expect(await tenantRes.text()).toBe(await refRes.text());
+    expect(await wholeAnswer(await route.handle(req, env))).toEqual(NOT_FOUND);
   });
 });
 

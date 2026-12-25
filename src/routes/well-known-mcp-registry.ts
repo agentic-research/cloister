@@ -448,9 +448,9 @@ function baseUrl(request: Request): string {
 /**
  * Constant-shape 404 for unknown server names. Body is fixed-length
  * JSON envelope so probing for which names exist by response size is
- * defeated — modelled on the disclosure endpoint's
- * `constantTimeErrorResponse`. The status code itself is observable,
- * but that's intentional: the spec's GET-on-unknown-name is 404.
+ * defeated, as it is by the gateway's one 404 (`notFound`,
+ * ./not-found.ts). The status code itself is observable, but that's
+ * intentional: the spec's GET-on-unknown-name is 404.
  */
 function constantTime404(): Response {
   // Fixed-shape envelope, padded with a constant comment field to a

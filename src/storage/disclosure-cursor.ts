@@ -1,26 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Disclosure-endpoint cursor signing + constant-time error helpers.
+// The disclosure endpoint's cursors (cloister-c7a184 / threat-model §9.4).
 //
-// Substrate for cloister-c7a184 / threat-model §9.2 + §9.4. The
-// disclosure endpoint (cloister-bdef0c, not yet implemented) needs:
-//
-//   1. Cursors that aren't oracles. An attacker who can request
-//      `?from_seq=N` and learn whether seq N exists for a peer (§9.4)
-//      uses cloister as an existence-disclosure side-channel. Mitigation:
-//      cursors are HMAC-signed tokens over (peer_fp, from_seq, ts);
-//      cloister rejects unsigned cursors.
-//
-//   2. Constant-time error responses. An attacker who probes
-//      `/interlace/peers/{fp}` for many fingerprints (§9.2) and
-//      distinguishes "no peer" from "peer exists but rejected" learns
-//      relationship state. Mitigation: error responses pad to a
-//      constant size + use a fixed message regardless of failure class.
-//
-// Both helpers are pure / substrate-y and ship now so the disclosure
-// endpoint (when it lands) doesn't have to roll its own. The HMAC key
-// comes from `INTERLACE_DISCLOSURE_HMAC_KEY` (env binding, base64-std,
-// 32+ bytes recommended).
+// An attacker who can request `?from_seq=N` and learn whether seq N exists
+// for a peer uses cloister as an existence-disclosure side-channel. So a
+// cursor is an HMAC-signed token over (peer_fp, from_seq, ts), and cloister
+// rejects one it did not sign. The HMAC key comes from
+// `INTERLACE_DISCLOSURE_HMAC_KEY` (env binding, base64-std, 32+ bytes
+// recommended).
 
 import { base64UrlDecode, base64UrlEncode } from "../wire/base64.ts";
 
@@ -124,32 +111,6 @@ export async function importHmacKey(rawKeyB64: string): Promise<CryptoKey> {
     false,
     ["sign", "verify"],
   );
-}
-
-// ── Constant-time error response (cloister-c7a184 / threat-model §9.2) ──
-
-/** Fixed body length for disclosure-endpoint error responses. */
-export const CONSTANT_TIME_ERROR_BODY_LEN = 256;
-
-/**
- * Build a Response with a fixed-size body so an attacker probing for
- * peer existence can't distinguish failure classes by response size.
- * The status code is always 404 — "not found" is the only externally
- * observable failure shape. The internal `kind` is logged separately
- * (caller's responsibility) but does NOT bleed into the response.
- *
- * We pad to a fixed length using ASCII '0' so the body is valid UTF-8.
- */
-export function constantTimeErrorResponse(_kind: "not_found" | "denied" | "bad_cursor"): Response {
-  const body = "0".repeat(CONSTANT_TIME_ERROR_BODY_LEN);
-  return new Response(body, {
-    status: 404,
-    headers: {
-      "content-type":   "application/octet-stream",
-      "cache-control":  "no-store",
-      "content-length": String(CONSTANT_TIME_ERROR_BODY_LEN),
-    },
-  });
 }
 
 // ── helpers ──────────────────────────────────────────────────────────────
