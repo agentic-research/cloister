@@ -6,7 +6,8 @@
 // path or beneath it, segment by segment, and no others. What it answers there
 // are its claims, each a set of requests named by their methods, their host
 // and their pathnames, the pathnames written in URLPattern's syntax. A route
-// matches a request by its claims (`claimMatcher`, src/router.ts), and
+// matches a request by its claims (`claimMatcher`, src/router.ts), the router
+// answers a request no route takes by the methods they name at its path, and
 // `checkGateway` (./check.ts) reads the same claims: each lies at or beneath
 // its route's path, and none is answered in full by the routes before it,
 // since the router gives a request to the first route that matches it.
@@ -126,7 +127,8 @@ const claim = (methods: ClaimMethods, pathname: string): Claim => ({ methods, pa
 /** Where each fixed kind is mounted, and what its route answers there. */
 export const FIXED_MOUNTS = {
   health: { path: HEALTH_PATH, claims: [claim(READ, HEALTH_PATH)] },
-  // The edge answers every method at its path: POST, and 405 for the rest.
+  // The edge answers every method at its path: POST, and the 405 for the rest
+  // under the header a browser's client reads it by, which the Router's lacks.
   mcp: { path: MCP_PATH, claims: [claim("any", MCP_PATH)] },
   serviceBindingProxy: { path: "/identity", claims: [claim("any", IDENTITY_PROXY_PATH)] },
   wellKnownInterlace: {

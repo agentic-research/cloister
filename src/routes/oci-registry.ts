@@ -217,11 +217,8 @@ export class OciRegistryRoute implements EdgeRoute {
   // Reads by GET or HEAD; writes by POST (an upload begins), PATCH and PUT
   // (an upload session), and PUT of a manifest, whose path a read shares:
   // handle() picks the branch by the method.
-  private readonly answers = claimMatcher(FIXED_MOUNTS.ociRegistry.claims);
-
-  match(request: Request): boolean {
-    return this.answers(request);
-  }
+  readonly claims = FIXED_MOUNTS.ociRegistry.claims;
+  readonly match = claimMatcher(this.claims);
 
   async handle(request: Request, env: Env): Promise<Response> {
     const url    = request.url;

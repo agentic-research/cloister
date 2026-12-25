@@ -514,8 +514,11 @@ says. Don't edit `CHANGELOG.md`; `task changelog:fold` writes it.
   `URLPattern`'s syntax (Web Platform standard, workerd-native, no regex). A
   kind that serves fixed paths states its mount there (`FIXED_MOUNTS`), an
   `httpProxy` takes all of its path (`beneath`), and a tenant row what its
-  mode matches. A route's `match()` is `claimMatcher(claims)`
-  (`src/router.ts`), and `checkGateway` refuses a claim outside its route's
+  mode matches. A route carries its `claims`, and its `match` is
+  `claimMatcher(claims)` (`src/router.ts`). A request no route takes is
+  answered 405 where the claims name other methods at its path, with `Allow`
+  naming them (`methodNotAllowed`), and 404 where they name none (amended
+  2026-12-25). `checkGateway` refuses a claim outside its route's
   path and a route the routes before it answer in full. A new path a route
   serves is a claim, not a pattern compared in `match()`: the check reads it
   under Node, where the CLI runs it. A path read by GET is claimed for HEAD
@@ -537,8 +540,9 @@ says. Don't edit `CHANGELOG.md`; `task changelog:fold` writes it.
   written as a scope value (`disclosure:sha256%3A…`).
   Auth-failure collapses into the same constant-time 404 to avoid
   peer-existence + cert-validity oracles: the gateway's one 404 (`notFound`,
-  `src/routes/not-found.ts`), which the Router gives a request no route takes
-  and a tenant row one it cannot dispatch (ADR-0002, amended 2026-12-25).
+  `src/routes/not-found.ts`), which the Router gives a request for a path no
+  route takes and a tenant row one it cannot dispatch (ADR-0002, amended
+  2026-12-25).
 - **Threat model is the contract** for the lease/attestation surface —
   `docs/security/threat-model.md` (math-friend authored, cross-linked
   from ADR-0007/0011/0012 frontmatter). Adding a new seam (cert mint,

@@ -10,11 +10,8 @@ import type { Env } from "../types.ts";
 import { FIXED_MOUNTS } from "../manifest/route-claims.ts";
 
 export class HealthRoute implements EdgeRoute {
-  private readonly answers = claimMatcher(FIXED_MOUNTS.health.claims);
-
-  match(request: Request): boolean {
-    return this.answers(request);
-  }
+  readonly claims = FIXED_MOUNTS.health.claims;
+  readonly match = claimMatcher(this.claims);
 
   async handle(_request: Request, env: Env): Promise<Response> {
     return Response.json({

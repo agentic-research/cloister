@@ -2,8 +2,10 @@
  * Edge router — protocol-agnostic dispatch over an ordered table of EdgeRoutes.
  *
  * Routes are tried in declaration order; the first whose `match(request)` returns
- * true handles the request, and a request none matches gets the gateway's one
- * 404 (`notFound`; ADR-0002, amended 2026-12-25). Routes never see one another and
+ * true handles the request. One none matches is answered by the Router: 405,
+ * naming the methods, where the routes answer its path by others
+ * (`methodNotAllowed`), and the gateway's one 404 where they answer it by none
+ * (`notFound`; ADR-0002, amended 2026-12-25). Routes never see one another and
  * never call back into the Router; they return a Response. A route matches by
  * its claims (`claimMatcher`), each at or beneath the path it declares, and
  * the declaration's check refuses a route the routes before it answer in full
@@ -15,6 +17,7 @@
 
 import type { Env } from "./types.ts";
 import type { Claim } from "./manifest/route-claims.ts";
+import { methodNotAllowed } from "./routes/method-not-allowed.ts";
 import { notFound } from "./routes/not-found.ts";
 
 /**
@@ -33,23 +36,34 @@ export interface AfterAnswer {
 }
 
 export interface EdgeRoute {
+  /**
+   * What the route answers (src/manifest/route-claims.ts). `match` says
+   * whether one of them takes a request, and the Router reads by which
+   * methods they answer the path of a request no route takes.
+   */
+  readonly claims: readonly Claim[];
   match(request: Request): boolean;
   handle(request: Request, env: Env, afterAnswer: AfterAnswer): Promise<Response>;
 }
 
 /**
+ * The pathnames a claim answers: its URLPattern pattern, compiled. A claim
+ * that names a host is a tenantDispatch row's, which its route's own table
+ * matches (`matchTenant`).
+ */
+function pathnames(claim: Claim): URLPattern {
+  if (claim.host !== undefined) {
+    throw new TypeError(`a claim that names a host is matched by its route's table: ${claim.host}`);
+  }
+  return new URLPattern({ pathname: claim.pathname });
+}
+
+/**
  * A route's `match`, built from its claims: whether one of them answers the
- * request. A claim's pathname is a URLPattern pattern, compiled here once. A
- * claim that names a host is a tenantDispatch row's, which its route's own
- * table matches (`matchTenant`).
+ * request. Each claim's pattern is compiled here, once.
  */
 export function claimMatcher(claims: readonly Claim[]): (request: Request) => boolean {
-  const compiled = claims.map((claim) => {
-    if (claim.host !== undefined) {
-      throw new TypeError(`a claim that names a host is matched by its route's table: ${claim.host}`);
-    }
-    return { methods: claim.methods, pattern: new URLPattern({ pathname: claim.pathname }) };
-  });
+  const compiled = claims.map((claim) => ({ methods: claim.methods, pattern: pathnames(claim) }));
   return (request) =>
     compiled.some(
       ({ methods, pattern }) =>
@@ -57,11 +71,26 @@ export function claimMatcher(claims: readonly Claim[]): (request: Request) => bo
     );
 }
 
+/**
+ * The methods `claims` name for a request's path, each once, in order. A claim
+ * that takes every method names none: a request at its path is its route's.
+ */
+function claimedMethods(claims: readonly Claim[]): (request: Request) => string[] {
+  const named = claims.flatMap((claim) =>
+    claim.methods === "any" ? [] : [{ methods: claim.methods, pattern: pathnames(claim) }],
+  );
+  return (request) =>
+    [...new Set(named.flatMap(({ methods, pattern }) => (pattern.test(request.url) ? methods : [])))].sort();
+}
+
 export class Router {
   private readonly routes: readonly EdgeRoute[];
+  /** By which methods the routes answer a request's path, read for one that none of them takes. */
+  private readonly methodsAt: (request: Request) => string[];
 
   constructor(routes: readonly EdgeRoute[]) {
     this.routes = routes;
+    this.methodsAt = claimedMethods(routes.flatMap((route) => route.claims));
   }
 
   async handle(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
@@ -69,6 +98,7 @@ export class Router {
     for (const route of this.routes) {
       if (route.match(request)) return route.handle(request, env, afterAnswer);
     }
-    return notFound();
+    const methods = this.methodsAt(request);
+    return methods.length === 0 ? notFound() : methodNotAllowed(methods);
   }
 }

@@ -125,7 +125,8 @@ export class VaultProxyRoute implements EdgeRoute {
    */
   private vaultDoStore: VaultDoCredentialStore | null = null;
   /** Every request beneath the vault proxy's prefix, by any method. */
-  private readonly answers = claimMatcher(FIXED_MOUNTS.vaultProxy.claims);
+  readonly claims = FIXED_MOUNTS.vaultProxy.claims;
+  readonly match = claimMatcher(this.claims);
 
   constructor(deps: VaultProxyRouteDeps) {
     this.credentials          = deps.credentials;
@@ -186,10 +187,6 @@ export class VaultProxyRoute implements EdgeRoute {
       }));
     }
     return null;
-  }
-
-  match(request: Request): boolean {
-    return this.answers(request);
   }
 
   async handle(request: Request, env: Env): Promise<Response> {

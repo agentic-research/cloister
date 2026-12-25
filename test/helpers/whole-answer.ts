@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// An answer as its reader has it, whole, and the one the gateway gives a
-// request it has nothing for.
+// An answer as its reader has it, whole, and the two the gateway gives a
+// request none of its routes takes.
 
 import disclosure from "../../interlace-spec/0.1.0/test-vectors/disclosure.json";
 
@@ -28,3 +28,18 @@ export const NOT_FOUND: WholeAnswer = {
   headers: constant.headers,
   content: String.fromCharCode(Number.parseInt(constant.body_hex_repeat, 16)).repeat(constant.body_length_bytes),
 };
+
+/**
+ * The gateway's one 405 (`methodNotAllowed`, src/routes/method-not-allowed.ts)
+ * for a path it serves by `methods`: `Allow` names them (RFC 9110 §15.5.6),
+ * and no cache keeps it.
+ */
+export const notAllowed = (...methods: string[]): WholeAnswer => ({
+  status:  405,
+  headers: {
+    "allow":         methods.join(", "),
+    "cache-control": "no-store",
+    "content-type":  "text/plain;charset=UTF-8",
+  },
+  content: "method not allowed",
+});

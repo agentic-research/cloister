@@ -227,14 +227,11 @@ interface ServerListResponse {
 export class WellKnownMcpRegistryRoute implements EdgeRoute {
   private readonly manifest: Gateway;
 
-  private readonly answers = claimMatcher(FIXED_MOUNTS.wellKnownMcpRegistry.claims);
+  readonly claims = FIXED_MOUNTS.wellKnownMcpRegistry.claims;
+  readonly match = claimMatcher(this.claims);
 
   constructor(manifest: Gateway) {
     this.manifest = manifest;
-  }
-
-  match(request: Request): boolean {
-    return this.answers(request);
   }
 
   async handle(request: Request, _env: Env): Promise<Response> {

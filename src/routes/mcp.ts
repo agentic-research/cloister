@@ -59,6 +59,7 @@ import { LEASE_ALONE, scopeOf, type LeaseNeed } from "./lease-scope.ts";
 import { receiptedAnswer, type ReceiptIdentity, type ReceiptingGateway } from "./receipt-emitter.ts";
 import { receiptKeyLedger } from "../trust-store.ts";
 import { runBeadCreateOrchestrator } from "./bead-create-orchestrator.ts";
+import { methodNotAllowed } from "./method-not-allowed.ts";
 import {
   ANONYMOUS_PEER,
   clearRoots,
@@ -296,7 +297,8 @@ interface UnsupportedProtocolVersionData {
 
 export class McpEdgeRoute implements EdgeRoute {
   private readonly backends: readonly ToolBackend[];
-  private readonly answers = claimMatcher(FIXED_MOUNTS.mcp.claims);
+  readonly claims = FIXED_MOUNTS.mcp.claims;
+  readonly match = claimMatcher(this.claims);
 
   /**
    * Set of protocol versions this gateway accepts on the sessionless
@@ -343,14 +345,24 @@ export class McpEdgeRoute implements EdgeRoute {
         : [SESSIONLESS_PROTOCOL_VERSION];
   }
 
-  match(request: Request): boolean {
-    return this.answers(request);
-  }
-
-  /** What the edge does once it has answered, it does under `ctx.waitUntil` (`AfterAnswer`). */
+  /**
+   * `/mcp` serves POST, and answers every other method with 405, which says
+   * so (`methodNotAllowed`), under the header a browser's client reads it by.
+   *
+   * A GET is one of them. It asks for a stream of the messages a server sends a
+   * client unasked, and the edge sends none: it serves no `subscriptions/listen`,
+   * which on 2026-07-28 "Replaces the previous HTTP GET endpoint" (MCP's
+   * schema), and its capabilities name no notification (SERVER_CAPABILITIES).
+   * On the legacy revision, a server that offers no stream at its endpoint
+   * answers a GET with 405, so a client that asks for one is told there is none
+   * (ADR-0015, amended 2026-12-23).
+   *
+   * What the edge does once it has answered, it does under `ctx.waitUntil`
+   * (`AfterAnswer`).
+   */
   async handle(request: Request, env: Env, ctx: AfterAnswer): Promise<Response> {
     if (request.method === "POST") return this.handlePost(request, env, ctx);
-    return methodNotAllowed(request, env);
+    return withCors(methodNotAllowed(["POST"]), pickAllowedOrigin(request, env.ALLOWED_ORIGINS));
   }
 
   private async handlePost(request: Request, env: Env, ctx: AfterAnswer): Promise<Response> {
@@ -848,30 +860,6 @@ export class McpEdgeRoute implements EdgeRoute {
       if (b instanceof McpProxyToolBackend) ctx.waitUntil(b.notifyRootsChanged(env));
     }
   }
-}
-
-// ── Every method but POST ─────────────────────────────────────────────────
-
-/**
- * The answer to every method but POST, the one `/mcp` serves: 405, with the
- * methods it serves (RFC 9110 §15.5.6).
- *
- * A GET is one of them. It asks for a stream of the messages a server sends a
- * client unasked, and the edge sends none: it serves no `subscriptions/listen`,
- * which on 2026-07-28 "Replaces the previous HTTP GET endpoint" (MCP's
- * schema), and its capabilities name no notification (SERVER_CAPABILITIES).
- * On the legacy revision, a server that offers no stream at its endpoint
- * answers a GET with 405, so a client that asks for one is told there is none
- * (ADR-0015, amended 2026-12-23).
- */
-function methodNotAllowed(request: Request, env: Env): Response {
-  return new Response("method not allowed", {
-    status:  405,
-    headers: {
-      "Allow": "POST",
-      "Access-Control-Allow-Origin": pickAllowedOrigin(request, env.ALLOWED_ORIGINS),
-    },
-  });
 }
 
 // ── CORS helper for lease-error responses ─────────────────────────────────

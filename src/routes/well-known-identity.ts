@@ -141,17 +141,14 @@ export class WellKnownIdentityBridgeRoute implements EdgeRoute {
   private readonly manifest: Gateway;
   private readonly gate:     TokenGate;
   // /oauth/token is POST (RFC 6749 §4.4) and the four discovery endpoints
-  // are GET, so another method falls through to the router's 404, an answer
-  // no different from a path no route serves.
-  private readonly answers = claimMatcher(FIXED_MOUNTS.wellKnownIdentityBridge.claims);
+  // are read, so the Router answers another method 405, naming the ones that
+  // are taken.
+  readonly claims = FIXED_MOUNTS.wellKnownIdentityBridge.claims;
+  readonly match = claimMatcher(this.claims);
 
   constructor(manifest: Gateway, gate: TokenGate = gateAndVerify) {
     this.manifest = manifest;
     this.gate     = gate;
-  }
-
-  match(request: Request): boolean {
-    return this.answers(request);
   }
 
   async handle(request: Request, env: Env): Promise<Response> {
