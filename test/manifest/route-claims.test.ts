@@ -25,6 +25,7 @@ import {
 } from "../../src/manifest/route-claims.ts";
 import { instantiate } from "../../src/manifest/runtime.ts";
 import type { Gateway, Route, TenantDispatchRow } from "../../src/manifest/types.ts";
+import { ROUTE_KINDS } from "../helpers/route-claims.ts";
 import { shippedGateway } from "../helpers/shipped-gateway.ts";
 
 // ── Helpers ────────────────────────────────────────────────────────────────
@@ -224,9 +225,7 @@ describe("each route matches a request when one of its claims answers it", () =>
   });
 
   it("builds a route of every kind", () => {
-    expect(new Set(cases.map(([, route]) => Object.keys(route.kind)[0]))).toEqual(
-      new Set([...Object.keys(FIXED_MOUNTS), "httpProxy", "tenantDispatch"]),
-    );
+    expect(new Set(cases.map(([, route]) => Object.keys(route.kind)[0]))).toEqual(ROUTE_KINDS);
   });
 
   it.each(cases)("%s", (_name, route, edge) => {

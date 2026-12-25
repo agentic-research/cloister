@@ -524,7 +524,9 @@ says. Don't edit `CHANGELOG.md`; `task changelog:fold` writes it.
   under Node, where the CLI runs it. A path read by GET is claimed for HEAD
   too (`READ`), and one answer is written for both: the runtime sends a
   HEAD's without the content. The disclosure alone takes no HEAD, since its
-  receipt is over the body it sends.
+  receipt is over the body it sends. A route that relays a request whole
+  returns `relayed(binding, answer)` (`src/routes/relay.ts`), which answers
+  502 when the peer gives none.
 - **Disclosure endpoint lives in `src/routes/disclosure.ts`** —
   `GET /interlace/peers/{fp}` streams a peer's lease counter, attestation
   chain + pending state as JSONL, with HMAC-signed cursors and constant-time

@@ -35,10 +35,11 @@ import { after, test } from "node:test";
 import { strict as assert } from "node:assert";
 import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
+import { once } from "node:events";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request } from "node:http";
 import { createRequire } from "node:module";
-import { connect } from "node:net";
+import { connect, createServer as createSocketServer } from "node:net";
 import { dirname, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
@@ -305,12 +306,13 @@ async function clusterDeclaring(name, value) {
 /**
  * What the server on the unix socket `socketPath` sends in answer to one
  * request of a client that names `host`, as it is on the wire: its head, and
- * what follows it.
+ * what follows it. The client ends its side once it has asked: workerd holds
+ * an open connection for another request for 5 s after it answers.
  */
 function onTheWire(socketPath, method, path, host = "gateway.test") {
   return new Promise((done, fail) => {
     const chunks = [];
-    const socket = connect(socketPath, () => socket.write(`${method} ${path} HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`));
+    const socket = connect(socketPath, () => socket.end(`${method} ${path} HTTP/1.1\r\nHost: ${host}\r\n\r\n`));
     socket.setTimeout(30_000, () => socket.destroy(new Error(`no end to the answer to ${method} ${path} in 30 s`)));
     socket.on("data", (chunk) => chunks.push(chunk));
     socket.on("error", fail);
@@ -378,6 +380,70 @@ test("a request the gateway has nothing for is answered alike, byte for byte: wh
   } finally {
     await stopWorkerd(alice.workerd);
   }
+});
+
+test("a relayed request is answered as far as its peer goes, and 502 when the peer gives no answer (ADR-0002, amended 2026-12-25)", { timeout: 180_000 }, async (t) => {
+  const { root } = stagedCode();
+  // What alice's peer sends, by the path it is asked for, before it ends the
+  // connection. It holds one it is asked for /held on. bob's has no address.
+  const sends = {
+    "/nothing":  "",
+    "/not-http": "hello\r\n\r\n",
+    "/length":   "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\npart",
+    "/chunks":   "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\npart\r\n",
+  };
+  const at = sandbox("cloister-peer-");
+  const peer = createSocketServer((socket) => {
+    socket.on("error", () => {});
+    socket.once("data", (asked) => {
+      const path = asked.toString("latin1").split(" ")[1];
+      if (path === "/held") peer.emit("held", socket);
+      else socket.end(sends[path]);
+    });
+  });
+  t.after(async () => {
+    await new Promise((done) => peer.close(done));
+    rmSync(at, { recursive: true });
+  });
+  await new Promise((done, fail) => peer.once("error", fail).listen(join(at, "alice"), done));
+
+  const dir = join(work, "relays");
+  mkdirSync(dir);
+  const { config, flags, sockets } = cluster(dir, join(REPO, "recipes", "multi-tenant-smoke"));
+  const run = await startWorkerd(
+    [...imageArgs(root, config), ...flags, `--external-addr=${GATEWAY_WORKER}.T_ALICE=unix:${join(at, "alice")}`],
+    sockets, { path: "/health", env: hostEnvironment({ T_ALICE: "localhost" }) },
+  );
+  try {
+    const ask = (host, path) => onTheWire(sockets[0], "GET", path, host);
+    const nothing = await ask("alice.cluster.example", "/nothing");
+    assert.match(nothing.head, /^HTTP\/1\.1 502 Bad Gateway\r\n/);
+    assert.equal(nothing.content, "bad gateway");
+    assert.deepEqual(await ask("alice.cluster.example", "/not-http"), nothing);
+    assert.deepEqual(await ask("gateway.test", "/t/bob/"), nothing);
+
+    // An answer that has begun is relayed as far as it goes. Its client can
+    // tell that it stops short of its length. In chunks it cannot: workerd
+    // writes the last one all the same.
+    const length = await ask("alice.cluster.example", "/length");
+    assert.match(length.head, /^HTTP\/1\.1 200 OK\r\n(.*\r\n)*Content-Length: 10(\r\n|$)/);
+    assert.equal(length.content, "part");
+    const chunks = await ask("alice.cluster.example", "/chunks");
+    assert.match(chunks.head, /^HTTP\/1\.1 200 OK\r\n/);
+    assert.equal(chunks.content, "4\r\npart\r\n0\r\n\r\n");
+
+    // A client that leaves ends its request at the peer, which is no failure of the peer's.
+    const client = connect(sockets[0], () => client.write("GET /held HTTP/1.1\r\nHost: alice.cluster.example\r\n\r\n"));
+    client.on("error", () => {});
+    const [held] = await once(peer, "held", { signal: AbortSignal.timeout(30_000) });
+    client.destroy();
+    await once(held, "close", { signal: AbortSignal.timeout(30_000) });
+  } finally {
+    await stopWorkerd(run);
+  }
+  const logged = run.output().split("\n").filter((line) => line.startsWith("{")).map((line) => JSON.parse(line));
+  const unreached = (binding) => ({ target: "relay", op: "request", outcome: "unreached", binding, err_type: "Error" });
+  assert.deepEqual(logged.filter((event) => event.target === "relay"), ["T_ALICE", "T_ALICE", "T_BOB"].map(unreached));
 });
 
 test("a value of the gateway's configuration is read from its host's environment when the host declares it, and never when it does not (§5)", { timeout: 180_000 }, async () => {

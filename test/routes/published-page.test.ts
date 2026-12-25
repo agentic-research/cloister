@@ -11,7 +11,6 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { createExecutionContext, env } from "cloudflare:test";
 import {
   CA_BUNDLE_PATHS,
-  claimSegments,
   FIXED_MOUNTS,
   IDENTITY_BRIDGE_PATHS,
   MCP_REGISTRY_PATHS,
@@ -25,6 +24,7 @@ import { digestBytes } from "../../src/storage/canonical.ts";
 import { trustStoreStub } from "../../src/trust-store.ts";
 import type { Env } from "../../src/types.ts";
 import { ACTOR_FINGERPRINT, ACTOR_KEY_B64 } from "../helpers/actor.ts";
+import { claimedPath } from "../helpers/route-claims.ts";
 import { shippedGateway } from "../helpers/shipped-gateway.ts";
 import { withTrustStoreOfItsOwn } from "../helpers/trust-store.ts";
 
@@ -93,9 +93,7 @@ const NAMED = new Map<string, string>([
 ]);
 
 /** The path a claim is asked at: a thing's there is, or its own with each parameter filled in. */
-const pathFor = (pathname: string): string =>
-  NAMED.get(pathname) ??
-  `/${claimSegments(pathname).map((s) => (s.kind === "literal" ? s.text : "x")).join("/")}`;
+const pathFor = (pathname: string): string => NAMED.get(pathname) ?? claimedPath(pathname);
 
 const CLAIMS: readonly Claim[] = Object.values(FIXED_MOUNTS).flatMap((mount): readonly Claim[] => mount.claims);
 

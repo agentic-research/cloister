@@ -60,6 +60,8 @@ serves its own routes (this is the substrate-as-shell pattern; ADR-0030
   that as `Host`, not the name the client called
   ([ADR-0075](../../docs/adr/0075-one-graph.md) §18). Here each tenant is
   served on a unix socket, so it reads `localhost`.
+- **A tenant that gives no answer** (ADR-0002, amended 2026-12-25): the
+  router answers its requests 502, and logs the binding each went through.
 - **Unwired-binding throttle** (`cloister-9339c0` / §13.7.6(d)):
   repeated probes against a tenant whose binding the operator declared
   but didn't wire emit AT MOST ONE structured log line per binding,

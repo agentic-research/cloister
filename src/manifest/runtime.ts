@@ -38,6 +38,7 @@ import { WellKnownMcpRegistryRoute } from "../routes/well-known-mcp-registry.ts"
 import { CaBundleRoute } from "../routes/ca-bundle.ts";
 import { gatedLeaseVerifier, VaultProxyRoute } from "../routes/vault-proxy-route.ts";
 import { TenantDispatchRoute } from "../routes/tenant-dispatch.ts";
+import { relayed } from "../routes/relay.ts";
 import { consoleMetricEmitter, consoleReceiptEmitter } from "../routes/vault-proxy.ts";
 import { buildServiceRegistry } from "./vault-proxy-services.ts";
 import { checkGateway } from "./check.ts";
@@ -251,7 +252,7 @@ class HttpProxyRoute implements EdgeRoute {
       ? reqUrl.pathname.replace(new RegExp(`^${escapeRegex(this.stripPrefix)}`), "") || "/"
       : reqUrl.pathname;
     const target = new URL(stripped + reqUrl.search, upstream);
-    return fetch(new Request(target.toString(), request));
+    return relayed(this.urlBinding, fetch(new Request(target.toString(), request)));
   }
 }
 

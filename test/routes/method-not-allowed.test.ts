@@ -2,11 +2,12 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { createExecutionContext, env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { claimSegments, routeAnswerers, type Claim } from "../../src/manifest/route-claims.ts";
+import { routeAnswerers } from "../../src/manifest/route-claims.ts";
 import { instantiate } from "../../src/manifest/runtime.ts";
 import type { Gateway } from "../../src/manifest/types.ts";
 import { Router } from "../../src/router.ts";
 import { ACTOR_FINGERPRINT } from "../helpers/actor.ts";
+import { claimedPath } from "../helpers/route-claims.ts";
 import { clusterGateways, shippedGateway } from "../helpers/shipped-gateway.ts";
 import { watchedStores } from "../helpers/watched-stores.ts";
 import { notAllowed, wholeAnswer } from "../helpers/whole-answer.ts";
@@ -24,10 +25,6 @@ function gatewayOf(declared: Gateway): (method: string, path: string) => Promise
   return (method, path) =>
     router.handle(new Request(`https://gateway.example${path}`, { method }), callEnv, createExecutionContext());
 }
-
-/** A path a claim answers, each of its parameters written "x". */
-const pathOf = (claim: Claim): string =>
-  `/${claimSegments(claim.pathname).map((s) => (s.kind === "literal" ? s.text : "x")).join("/")}`;
 
 describe("a path the gateway serves, asked by a method it does not serve there", () => {
   const ask = gatewayOf(shippedGateway);
@@ -75,8 +72,8 @@ describe("a path the gateway serves, asked by a method it does not serve there",
     const claims = declared.routes.flatMap(routeAnswerers).flatMap((answerer) => answerer.claims);
     const named = claims.filter((claim) => claim.methods !== "any");
     expect(named.length).toBeGreaterThan(0);
-    for (const path of new Set(named.map(pathOf))) {
-      const methods = new Set(named.filter((claim) => pathOf(claim) === path).flatMap((claim) => [...claim.methods]));
+    for (const path of new Set(named.map((claim) => claimedPath(claim.pathname)))) {
+      const methods = new Set(named.filter((claim) => claimedPath(claim.pathname) === path).flatMap((claim) => [...claim.methods]));
       for (const method of ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"].filter((m) => !methods.has(m))) {
         const answer = await wholeAnswer(await asks(method, path));
         expect(answer, `${method} ${path}`).toEqual(notAllowed(...[...methods].sort()));
