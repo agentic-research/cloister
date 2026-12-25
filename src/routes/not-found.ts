@@ -5,13 +5,15 @@
 //
 // interlace-spec 0.1.0 §5.3 writes it for a disclosure that is refused, or
 // whose peer has no row, so that no answer says which. A request the gateway
-// has nothing for gets it too: one no route takes (src/router.ts), and one for
-// a tenant whose binding is not wired (./tenant-dispatch.ts). A tenant that is
-// a gateway runs this code too, so a disclosure it refuses reads as one asked
-// where no tenant is.
+// has nothing for gets it too: one for a path no route takes (src/router.ts),
+// and one for a tenant whose binding is not wired (./tenant-dispatch.ts). A
+// tenant that is a gateway runs this code too, so a disclosure it refuses
+// reads as one asked where no tenant is.
 //
-// A route that has more to say of what it does not hold says it in its own
-// 404: the registry's is the OCI distribution API's error body.
+// A path some route takes by another method is answered 405, which names it
+// (./method-not-allowed.ts). A route that has more to say of what it does not
+// hold says it in its own 404: the registry's is the OCI distribution API's
+// error body.
 
 /** The content interlace-spec 0.1.0 §5.3 writes: 256 ASCII zeros. */
 const CONTENT = "0".repeat(256);

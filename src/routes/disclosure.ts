@@ -154,7 +154,8 @@ const PEER_DISCLOSURE_PATTERN = new URLPattern({ pathname: DISCLOSURE_PATH });
 export class DisclosureRoute implements EdgeRoute {
   private readonly masterKey: (env: Env) => string | undefined;
   private readonly gateway: ReceiptingGateway;
-  private readonly answers = claimMatcher(FIXED_MOUNTS.disclosure.claims);
+  readonly claims = FIXED_MOUNTS.disclosure.claims;
+  readonly match = claimMatcher(this.claims);
 
   /**
    * @param gateway   what the gateway declares of the certificates its lease
@@ -171,10 +172,6 @@ export class DisclosureRoute implements EdgeRoute {
   constructor(gateway: ReceiptingGateway, masterKey: (env: Env) => string | undefined = certificateAuthorityKey) {
     this.gateway = gateway;
     this.masterKey = masterKey;
-  }
-
-  match(request: Request): boolean {
-    return this.answers(request);
   }
 
   async handle(request: Request, env: Env): Promise<Response> {

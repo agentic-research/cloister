@@ -40,7 +40,7 @@ import type { EdgeRoute } from "../router.ts";
 import type { TenantDispatchSpec, TenantDispatchRow } from "../manifest/types.ts";
 import type { Env } from "../types.ts";
 import { addressed, bindingNamed, isHttpEndpoint } from "../core-env.ts";
-import { hostProblem, pathProblem } from "../manifest/route-claims.ts";
+import { hostProblem, pathProblem, tenantRowClaims, type Claim } from "../manifest/route-claims.ts";
 import { notFound } from "./not-found.ts";
 
 // ── Compile-time route construction ──────────────────────────────────────
@@ -210,6 +210,8 @@ export function matchTenant(
 // ── EdgeRoute implementation ─────────────────────────────────────────────
 
 export class TenantDispatchRoute implements EdgeRoute {
+  /** What each row answers, in the order the table reads them: every method, at its host or its prefix. */
+  readonly claims: readonly Claim[];
   private readonly table: CompiledTable;
   /**
    * Bindings already warned about. Per cloister-9339c0 (C3 of adversarial
@@ -248,6 +250,7 @@ export class TenantDispatchRoute implements EdgeRoute {
 
   constructor(spec: TenantDispatchSpec) {
     this.table = compileDispatchTable(spec);
+    this.claims = [...this.table.sni.values(), ...this.table.pathPrefix].flatMap(tenantRowClaims);
   }
 
   /**

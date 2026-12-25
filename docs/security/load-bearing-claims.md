@@ -127,8 +127,12 @@ identical 404s in within-clock-grain time.
 2. `notFound` (`src/routes/not-found.ts`) — one answer, which takes no
    reason: a fixed 256-byte response body and a three-header set
    (`content-type`, `cache-control`, `content-length`), as interlace-spec
-   0.1.0 §5.3 writes them. The Router answers a request no route takes with
-   it too, so a disclosure asked where no tenant is reads as a refused one.
+   0.1.0 §5.3 writes them. The Router answers a request for a path no route
+   takes with it too, so a disclosure asked where no tenant is reads as a
+   refused one.
+
+A request for the path by another method is no disclosure: the Router answers
+it 405, from the declaration alone, the same for every peer (`§11` row D.8).
 
 ### Pinned by
 

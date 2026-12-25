@@ -40,14 +40,11 @@ import { backendTools } from "../manifest/spec.ts";
 
 export class WellKnownInterlaceRoute implements EdgeRoute {
   private readonly manifest: Gateway;
-  private readonly answers = claimMatcher(FIXED_MOUNTS.wellKnownInterlace.claims);
+  readonly claims = FIXED_MOUNTS.wellKnownInterlace.claims;
+  readonly match = claimMatcher(this.claims);
 
   constructor(manifest: Gateway) {
     this.manifest = manifest;
-  }
-
-  match(request: Request): boolean {
-    return this.answers(request);
   }
 
   async handle(request: Request, env: Env): Promise<Response> {

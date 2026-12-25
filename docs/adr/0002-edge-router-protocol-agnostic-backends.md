@@ -414,6 +414,42 @@ behind one tenant's binding, for each way a request reaches nothing.
 workerd of its own, where no tenant is and of a tenant's gateway, and compares
 the answers byte for byte.
 
+## Amendment — 2026-12-25, a path asked by another method is answered 405 (cloister-ca2582)
+
+**A path the routes serve, asked by a method none of them takes there, is
+answered 405.** A claim names the methods its route answers at a path, so the
+gateway knows by which a path is served. Yet a request by another got the 404
+of a path nothing serves. RFC 9110 has a server tell the two apart: a 405 says
+the path takes other methods, and its `Allow` names them (§15.5.6). Each route
+now carries the claims its matcher is built from (`EdgeRoute.claims`,
+`src/router.ts`). When no route takes a request, the Router reads which of the
+claims take its path. Where some do, the answer is the 405 one function writes
+(`methodNotAllowed`, `src/routes/method-not-allowed.ts`), and `Allow` names
+every method they name there, whichever route's they are. Where none does, it
+is the 404 of the amendment above. Go's `http.ServeMux` answers so, and looks
+for the other methods as late: a request some route takes costs what it did.
+
+**A route that takes every method answers for itself.** An `httpProxy`, a
+tenant's row and the proxies to notme and the vault each claim every method at
+their paths, so the Router never writes a 405 there. The MCP edge claims every
+method at `/mcp` too, and answers all but POST with the same 405, under the
+header a browser's client reads an answer by
+([ADR-0015](0015-mcp-spec-alignment.md), amended 2026-12-23).
+
+**The answer is the declaration's.** The Router writes it having handed the
+request to no route, so it is the same for every peer a disclosure's path may
+name, and for every repository and digest the registry's may. A disclosure's
+own answers still say nothing of whether a peer has rows. No cache may keep a
+405, which one otherwise may (RFC 9110 §15.5.6): what a path takes changes
+with the declaration.
+
+`test/router.test.ts` holds the rule over claims of its own.
+`test/routes/method-not-allowed.test.ts` asks the shipped gateway at each path
+it serves, holds that no store is reached, and asks every gateway a cluster
+directory here declares at each path its routes name methods for, by each
+method they do not name. `test/manifest/route-claims.test.ts` holds each
+route's claims to the ones the declaration's check reads.
+
 ## See also
 
 - [ADR-0001](0001-workerd-mcp-gateway.md) — workerd choice and packaging story

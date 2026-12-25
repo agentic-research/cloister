@@ -41,7 +41,7 @@ import { TenantDispatchRoute } from "../routes/tenant-dispatch.ts";
 import { consoleMetricEmitter, consoleReceiptEmitter } from "../routes/vault-proxy.ts";
 import { buildServiceRegistry } from "./vault-proxy-services.ts";
 import { checkGateway } from "./check.ts";
-import { beneath } from "./route-claims.ts";
+import { beneath, type Claim } from "./route-claims.ts";
 import { DurableObjectToolBackend } from "./backends/durable-object.ts";
 import { McpProxyToolBackend } from "./backends/mcp-proxy.ts";
 import { ServiceBindingToolBackend } from "./backends/service-binding.ts";
@@ -227,7 +227,9 @@ function toToolBackend(b: Backend): ToolBackend {
 class HttpProxyRoute implements EdgeRoute {
   private readonly urlBinding:  BindingName<"text", "cloudflare">;
   private readonly stripPrefix: string;
-  private readonly answers:     (request: Request) => boolean;
+  /** The path and every path beneath it, segment by segment. */
+  readonly claims: readonly Claim[];
+  readonly match:  (request: Request) => boolean;
   constructor(
     path:        string,
     urlBinding:  BindingName<"text", "cloudflare">,
@@ -235,12 +237,8 @@ class HttpProxyRoute implements EdgeRoute {
   ) {
     this.urlBinding  = urlBinding;
     this.stripPrefix = stripPrefix;
-    // The path and every path beneath it, segment by segment.
-    this.answers     = claimMatcher(beneath(path));
-  }
-
-  match(request: Request): boolean {
-    return this.answers(request);
+    this.claims      = beneath(path);
+    this.match       = claimMatcher(this.claims);
   }
 
   async handle(request: Request, env: Env): Promise<Response> {

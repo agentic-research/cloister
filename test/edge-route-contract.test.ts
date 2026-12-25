@@ -10,6 +10,7 @@
 // Cloister has zero instances — and not by vigilance:
 //
 //     export interface EdgeRoute {
+//       readonly claims: readonly Claim[];
 //       match(request: Request): boolean;
 //       handle(request: Request, env: Env, afterAnswer: AfterAnswer): Promise<Response>;
 //     }
@@ -49,6 +50,7 @@ describe("EdgeRoute — the boundary contract", () => {
     // downstream would evaluate a claim rather than a fact.
     let received: unknown[] = [];
     const spy: EdgeRoute = {
+      claims: [],
       match: () => true,
       handle: (...args: unknown[]) => {
         received = args;
@@ -73,6 +75,7 @@ describe("EdgeRoute — the boundary contract", () => {
     let finish = (): void => {};
     let finished = false;
     const route: EdgeRoute = {
+      claims: [],
       match: () => true,
       handle: async (_request, _env, afterAnswer) => {
         afterAnswer.waitUntil(new Promise<void>((resolve) => { finish = resolve; }).then(() => { finished = true; }));
@@ -98,6 +101,7 @@ describe("EdgeRoute — the boundary contract", () => {
     // "no slot for identity" is not a limitation someone would need to work
     // around. A handler derives identity inside itself instead.
     const route: EdgeRoute = {
+      claims: [],
       match: (r) => new URL(r.url).pathname === "/ok",
       handle: async () => new Response("derived-inside"),
     };
@@ -110,6 +114,7 @@ describe("EdgeRoute — the boundary contract", () => {
     // not receive the request, or `match` stops being the gate it looks like.
     let called = false;
     const never: EdgeRoute = {
+      claims: [],
       match: () => false,
       handle: async () => { called = true; return new Response("should not happen"); },
     };

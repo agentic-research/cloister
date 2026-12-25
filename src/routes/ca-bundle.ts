@@ -60,11 +60,8 @@ interface CaBundleEntryBody {
 }
 
 export class CaBundleRoute implements EdgeRoute {
-  private readonly answers = claimMatcher(FIXED_MOUNTS.caBundle.claims);
-
-  match(request: Request): boolean {
-    return this.answers(request);
-  }
+  readonly claims = FIXED_MOUNTS.caBundle.claims;
+  readonly match = claimMatcher(this.claims);
 
   async handle(request: Request, env: Env): Promise<Response> {
     try {

@@ -1,6 +1,6 @@
 ---
 title: "Threat model — Interlace lease + attestation surface"
-status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22, twenty times 2026-12-23, eleven times 2026-12-24 and twice 2026-12-25 — see callouts below)
+status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22, twenty times 2026-12-23, eleven times 2026-12-24 and three times 2026-12-25 — see callouts below)
 scope: cloister-bd7770 (lease middleware, shipped), cloister-9d49eb (cert chain verifier, shipped), cloister-bd5241 (TS wrapper, shipped), cloister-bdcbe7 (peer_attestations, shipped), cloister-bdef0c (disclosure endpoint, shipped), cloister-c80953 (confinement/v1 §7 identity-digest verify — the runner recomputes the enforced manifest's BLAKE3 digest and fail-closes against the cert-committed value before Sandbox::apply; shipped)
 related_adrs:
   - 0007-interlace-substrate.md
@@ -14,6 +14,22 @@ audit_log: _agent_log/theoretical-foundations-analyst_2026-05-09_agent_log.md (g
 > from outside in. The honest disposition of each invariant — covered, gap,
 > or known-weak — is recorded in §11 *Test contract*. Do not skip §11; that
 > is where the tests-vs-claims accounting lives.
+
+## Status update 2026-12-25 — a path asked by a method it does not take
+
+A path the gateway serves, asked by a method none of its routes takes there,
+is answered 405, naming the methods the path does take (`methodNotAllowed`,
+`src/routes/method-not-allowed.ts`; ADR-0002, amended 2026-12-25). It had been
+answered 404, as a path nothing serves is. The Router writes the answer from
+the declaration, having handed the request to no route, so it is the same for
+every fingerprint a disclosure's path may name and no store is asked: it tells
+a caller nothing of a peer (§9.2). It does say which paths a gateway serves,
+as their other answers to anyone do, and so that a tenant whose gateway gives
+it is there (§13.7.1). In §11 a row is added to group D:
+
+| Row | Change | Test |
+|---|---|---|
+| D.8 | **Added**: a disclosure's path asked by another method is answered from the declaration alone | `test/routes/method-not-allowed.test.ts`, `test/router.test.ts` |
 
 ## Status update 2026-12-25 — one 404 for a request the gateway has nothing for
 
@@ -1291,6 +1307,7 @@ under the current bead (cloister-bd32b1) or a derivative bead.
 | D.5 | **CLOSED** — Cursor is signed; unsigned cursors rejected | `cloister-bdef0c` + `cloister-c7a184` (closed). HMAC-SHA256 over canonical JSON `{peerFp, fromSeq, ts}`. `test/routes/disclosure.test.ts` ("rejects unsigned cursor", "rejects cursor signed for different peer", "rejects cursor signed by different HMAC key") |
 | D.6 | **CLOSED** — A row's signature can be checked from the response | Closed 2026-12-24. Each row carries the request its `sig_b64` signs: the canonical request bytes the lease check verified (`request_b64`) and their SHA-256 (`request_hash`), which BlobStore holds; a row written before carries `null` for both. A verifier checks a record with a master key it holds and takes none from the page (interlace-spec 0.2.0-draft `DISCLOSURE.md` §5). `test/routes/disclosure.test.ts` ("DisclosureRoute — the request each row's signature covers"), `test/security/disclosure-attestation-smoke.test.ts` (a third party checks the row `bead_create` wrote), `test/spec/interlace-disclosure.test.ts` (the vector). `cloister-ca2582` |
 | D.7 | A request that reaches no route and no tenant is answered as a disclosure that is refused is, whole: a host or a path no tenant's row matches, a tenant whose binding is not wired, and a path a gateway serves nothing at (§13.7.1; ADR-0002, amended 2026-12-25) | "is answered alike where no tenant is, where one's binding is not wired, and by a tenant's own gateway" + "is answered 404 by the gateway %s declares, at a path no route of it claims" (test/routes/not-found.test.ts) + "answers alike every request it does not dispatch: for a tenant whose binding is not wired, and for one that is not there (§13.7.1)" (test/integration/multi-tenant-dispatch.test.ts) + "a request the gateway has nothing for is answered alike, byte for byte: where no tenant is, and by a tenant's own gateway (ADR-0002, amended 2026-12-25)" (gen/test/emit-workerd-code.test.mjs). `cloister-ca2582` |
+| D.8 | A peer's disclosure path, asked by any method but GET, is answered 405 by the Router, from the declaration alone: it hands the request to no route and reaches no store, so the answer is the same for every peer (§9.2; ADR-0002, amended 2026-12-25) | "at %s, is told it is served by %s" (test/routes/method-not-allowed.test.ts) + "hands no route a request it refuses, and a route each one it takes" (test/router.test.ts). `cloister-ca2582` |
 
 ### H. Cross-DO handoff (planned, cloister-bdcbe7)
 
@@ -1849,7 +1866,7 @@ disclosure MUST NOT reveal tenant T2's attestation chain.
 | **Attack** | Cross-tenant peer enumeration: attacker probes `/interlace/peers/<fp>` against tenant T1's router endpoint hoping to learn T2's peer set or attestation state. |
 | **Mitigation** | Router dispatches by `route_mode` + `route_value` (SNI or path-prefix) per `[[tenants]]` to the target tenant's workerd. **Lease verification runs INSIDE the target workerd, not at the router** — this means the router is a pre-auth dispatcher: it absorbs body bytes and forwards before any signature check. Pre-auth surface explicitly captured in §13.7.6. Each tenant's workerd has its OWN TrustStore DO; the disclosure handler inside the dispatched-to workerd can only see its own tenant's `peer_attestations` table. **Constant-time 404**: the answer to a request no tenant's row takes, which is the Router's, and to one for a tenant whose binding is not wired MUST be the answer a tenant's disclosure gives a peer it refuses: `notFound` writes all three (`cloister-92e846`, `1d03ed9`; ADR-0002, amended 2026-12-25). `test/routes/not-found.test.ts` holds each whole to interlace-spec 0.1.0's vector, and `gen/test/emit-workerd-code.test.mjs` compares them byte for byte on the wire. |
 | **Constant-time** | Cross-tenant lookups + unknown-tenant lookups both collapse to the same 404 response shape (constant-time per §9.2 / §9.4); no peer-existence oracle across tenants. |
-| **Residual risk** | A misconfigured router (operator declares tenant T1 with SNI `t1.example` but the workerd serving T1's TrustStore actually has T2's storage attached) defeats the boundary. Caught by `cloister-104199` (lint-1) workerd-boundary property check. The 404s do not say whether a tenant is there, but what it answers anyone does, a page of a gateway's discovery documents among them. So does a request that fails because the tenant cannot be reached, and so can the time an answer takes: the Router answers for a tenant that is not there itself, and asks one that is. A name that must not be known needs a gate in front of the Router. |
+| **Residual risk** | A misconfigured router (operator declares tenant T1 with SNI `t1.example` but the workerd serving T1's TrustStore actually has T2's storage attached) defeats the boundary. Caught by `cloister-104199` (lint-1) workerd-boundary property check. The 404s do not say whether a tenant is there, but what it answers anyone does: a page of a gateway's discovery documents, or the 405 it gives a method one of its paths does not take. So does a request that fails because the tenant cannot be reached, and so can the time an answer takes: the Router answers for a tenant that is not there itself, and asks one that is. A name that must not be known needs a gate in front of the Router. |
 | **Test ref** | router-table tests in `test/routes/tenant-dispatch.test.ts`; `test/routes/not-found.test.ts` and `gen/test/emit-workerd-code.test.mjs` for the 404; vault-1's `test/security/cross-tenant-vault.test.ts` exercises the cross-tenant 404 path |
 
 ### 13.7.2 Silence-is-evidence holds per-tenant

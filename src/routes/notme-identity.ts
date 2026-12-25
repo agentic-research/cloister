@@ -17,11 +17,8 @@ import { FIXED_MOUNTS } from "../manifest/route-claims.ts";
 export class NotmeIdentityRoute implements EdgeRoute {
   // Every path beneath "/identity/", not "/identity" itself: the proxy
   // forwards the rest of the path as it is.
-  private readonly answers = claimMatcher(FIXED_MOUNTS.serviceBindingProxy.claims);
-
-  match(request: Request): boolean {
-    return this.answers(request);
-  }
+  readonly claims = FIXED_MOUNTS.serviceBindingProxy.claims;
+  readonly match = claimMatcher(this.claims);
 
   async handle(request: Request, env: Env): Promise<Response> {
     const url      = new URL(request.url);

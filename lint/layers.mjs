@@ -289,6 +289,7 @@ export const LAYERS = Object.freeze({
   "src/wire/entity-tag.ts": "feature/mcp-gateway",
   "src/routes/roots-state.ts": "feature/mcp-gateway",
   "src/routes/health.ts": "feature/mcp-gateway",
+  "src/routes/method-not-allowed.ts": "feature/mcp-gateway",
   "src/routes/not-found.ts": "feature/mcp-gateway",
   "src/routes/tenant-dispatch.ts": "feature/mcp-gateway",
   "src/routes/well-known.ts": "feature/mcp-gateway",

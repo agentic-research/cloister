@@ -231,6 +231,8 @@ describe("each route matches a request when one of its claims answers it", () =>
 
   it.each(cases)("%s", (_name, route, edge) => {
     const claims = routeAnswerers(route).flatMap((a) => a.claims);
+    // The ones the Router names methods from are the ones the check reads.
+    expect(edge.claims).toEqual(claims);
     const tried = new Set(claims.flatMap(triedPathnames));
     const disagree: string[] = [];
     for (const host of HOSTS) {
