@@ -480,6 +480,10 @@ export interface LeylineNetBackend {
  */
 export interface ServiceBindingProxySpec {
   binding:      BindingName<"service">;
+  /**
+   * What comes off a request's path before it is handed on (`pathBeneath`):
+   * the route's path, one above it, or nothing (ADR-0002, amended 2026-12-25).
+   */
   stripPrefix:  string;
 }
 
@@ -488,8 +492,11 @@ export interface HttpProxySpec {
    * The URL var Cloudflare reaches the upstream through. A workerd config
    * holds no URL (ADR-0090 §5), so `cloister cluster generate` refuses this
    * route where it renders one; `serviceBindingProxy` reaches a peer there.
+   * It holds an http or https URL with no username, password, query or
+   * fragment, which a request's path and query go beneath.
    */
   urlBinding:  BindingName<"text", "cloudflare">;
+  /** As `ServiceBindingProxySpec`'s. */
   stripPrefix: string;
 }
 

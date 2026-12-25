@@ -1,6 +1,6 @@
 ---
 title: "Threat model — Interlace lease + attestation surface"
-status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22, twenty times 2026-12-23, eleven times 2026-12-24 and four times 2026-12-25 — see callouts below)
+status: Living (drafted 2026-05-09; status updates 2026-05-10, 2026-12-22, twenty times 2026-12-23, eleven times 2026-12-24 and five times 2026-12-25 — see callouts below)
 scope: cloister-bd7770 (lease middleware, shipped), cloister-9d49eb (cert chain verifier, shipped), cloister-bd5241 (TS wrapper, shipped), cloister-bdcbe7 (peer_attestations, shipped), cloister-bdef0c (disclosure endpoint, shipped), cloister-c80953 (confinement/v1 §7 identity-digest verify — the runner recomputes the enforced manifest's BLAKE3 digest and fail-closes against the cert-committed value before Sandbox::apply; shipped)
 related_adrs:
   - 0007-interlace-substrate.md
@@ -14,6 +14,20 @@ audit_log: _agent_log/theoretical-foundations-analyst_2026-05-09_agent_log.md (g
 > from outside in. The honest disposition of each invariant — covered, gap,
 > or known-weak — is recorded in §11 *Test contract*. Do not skip §11; that
 > is where the tests-vs-claims accounting lives.
+
+## Status update 2026-12-25 — a relayed request goes to its peer alone
+
+A request the gateway relays, to a tenant, to notme or to an `httpProxy`'s
+upstream, is made at the URL its route gives that peer, with the client's path
+and query beneath it (ADR-0002, amended 2026-12-25). So a client names a path
+of the peer's and nothing else of where its request goes: neither the peer
+nor, for an `httpProxy`, a path above the one its upstream's URL names. No
+redirect is followed: the peer's is the answer (`relayed`,
+`src/routes/relay.ts`). In §11 a row is added to group D:
+
+| Row | Change | Test |
+|---|---|---|
+| D.10 | **Added**: a relayed request goes to the peer its route declares, whatever its path, and follows no redirect | `test/routes/relay.test.ts`, `test/routes/http-proxy.test.ts`, `gen/test/emit-workerd-code.test.mjs` |
 
 ## Status update 2026-12-25 — a relayed request whose peer gives no answer
 
@@ -1324,6 +1338,7 @@ under the current bead (cloister-bd32b1) or a derivative bead.
 | D.7 | A request that reaches no route and no tenant is answered as a disclosure that is refused is, whole: a host or a path no tenant's row matches, a tenant whose binding is not wired, and a path a gateway serves nothing at (§13.7.1; ADR-0002, amended 2026-12-25) | "is answered alike where no tenant is, where one's binding is not wired, and by a tenant's own gateway" + "is answered 404 by the gateway %s declares, at a path no route of it claims" (test/routes/not-found.test.ts) + "answers alike every request it does not dispatch: for a tenant whose binding is not wired, and for one that is not there (§13.7.1)" (test/integration/multi-tenant-dispatch.test.ts) + "a request the gateway has nothing for is answered alike, byte for byte: where no tenant is, and by a tenant's own gateway (ADR-0002, amended 2026-12-25)" (gen/test/emit-workerd-code.test.mjs). `cloister-ca2582` |
 | D.8 | A peer's disclosure path, asked by any method but GET, is answered 405 by the Router, from the declaration alone: it hands the request to no route and reaches no store, so the answer is the same for every peer (§9.2; ADR-0002, amended 2026-12-25) | "at %s, is told it is served by %s" (test/routes/method-not-allowed.test.ts) + "hands no route a request it refuses, and a route each one it takes" (test/router.test.ts). `cloister-ca2582` |
 | D.9 | A request relayed to a peer that gives no answer is answered 502, the same for every tenant, for notme and for an `httpProxy`'s upstream, and is logged with its binding and the error's type alone: neither the tenant's name nor anything of the request (§13.7.1, §13.7.6; ADR-0002, amended 2026-12-25) | "to %s is answered 502 when it fails, and the log names the binding and nothing of the request" (test/routes/relay.test.ts) + "a relayed request is answered as far as its peer goes, and 502 when the peer gives no answer (ADR-0002, amended 2026-12-25)" (gen/test/emit-workerd-code.test.mjs). `cloister-ca2582` |
+| D.10 | A relayed request goes to the peer its route declares and to no other place: the client's path and query go beneath that peer's URL, for an `httpProxy` beneath the path of its upstream's own, and a redirect is the peer's answer, not followed (§13.7; ADR-0002, amended 2026-12-25) | "to %s goes to that peer alone, whatever its path says" + "to %s follows no redirect: the peer's is the answer" (test/routes/relay.test.ts) + "of %s for %s is made at %s" (test/routes/http-proxy.test.ts) + "a relayed request is answered as far as its peer goes, and 502 when the peer gives no answer (ADR-0002, amended 2026-12-25)" (gen/test/emit-workerd-code.test.mjs). `cloister-ca2582` |
 
 ### H. Cross-DO handoff (planned, cloister-bdcbe7)
 

@@ -923,11 +923,14 @@ export interface ServiceBindingProxySpec {
   binding:      string;
   /** Retired (ADR-0075 §18): the gateway's declaration reader refuses a value. */
   upstreamHost: string;
+  /** What comes off a request's path: the route's path, one above it, or nothing (ADR-0002, amended 2026-12-25). */
   stripPrefix:  string;
 }
 
 export interface HttpProxySpec {
+  /** The var that holds the upstream's URL, which a request's path and query go beneath. */
   urlBinding:  string;
+  /** As `ServiceBindingProxySpec`'s. */
   stripPrefix: string;
 }
 

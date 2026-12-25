@@ -15,12 +15,10 @@
  *
  *   3. Route instantiation — wrap McpRoute backends in McpEdgeRoute,
  *      health into HealthRoute, serviceBindingProxy into NotmeIdentityRoute,
- *      httpProxy into a generic HttpProxyRoute (created here, kept tiny).
+ *      httpProxy into HttpProxyRoute.
  */
 
-import { claimMatcher, type EdgeRoute } from "../router.ts";
-import type { Env } from "../types.ts";
-import { bindingText, type BindingName } from "../core-env.ts";
+import type { EdgeRoute } from "../router.ts";
 import type { ToolBackend } from "../backends.ts";
 import {
   type Backend,
@@ -29,6 +27,7 @@ import {
 } from "./types.ts";
 import { McpEdgeRoute } from "../routes/mcp.ts";
 import { HealthRoute } from "../routes/health.ts";
+import { HttpProxyRoute } from "../routes/http-proxy.ts";
 import { NotmeIdentityRoute } from "../routes/notme-identity.ts";
 import { WellKnownInterlaceRoute } from "../routes/well-known.ts";
 import { WellKnownIdentityBridgeRoute } from "../routes/well-known-identity.ts";
@@ -38,11 +37,9 @@ import { WellKnownMcpRegistryRoute } from "../routes/well-known-mcp-registry.ts"
 import { CaBundleRoute } from "../routes/ca-bundle.ts";
 import { gatedLeaseVerifier, VaultProxyRoute } from "../routes/vault-proxy-route.ts";
 import { TenantDispatchRoute } from "../routes/tenant-dispatch.ts";
-import { relayed } from "../routes/relay.ts";
 import { consoleMetricEmitter, consoleReceiptEmitter } from "../routes/vault-proxy.ts";
 import { buildServiceRegistry } from "./vault-proxy-services.ts";
 import { checkGateway } from "./check.ts";
-import { beneath, type Claim } from "./route-claims.ts";
 import { DurableObjectToolBackend } from "./backends/durable-object.ts";
 import { McpProxyToolBackend } from "./backends/mcp-proxy.ts";
 import { ServiceBindingToolBackend } from "./backends/service-binding.ts";
@@ -82,7 +79,7 @@ function toEdgeRoute(route: Route, manifest: Gateway): EdgeRoute {
     // NotmeIdentityRoute serves "/identity/*" through the NOTME binding,
     // addressed to the authority the host dials notme at (ADR-0075 §18);
     // `checkGateway` refuses any other path or binding.
-    return new NotmeIdentityRoute();
+    return new NotmeIdentityRoute(k.serviceBindingProxy.stripPrefix);
   }
   if ("httpProxy" in k) {
     return new HttpProxyRoute(route.path, k.httpProxy.urlBinding, k.httpProxy.stripPrefix);
@@ -217,45 +214,4 @@ function toToolBackend(b: Backend): ToolBackend {
   const _exhaustive: never = k;
   void _exhaustive;
   throw new TypeError(`manifest: unknown backend kind on backend "${b.name}"`);
-}
-
-// ── Generic HTTP-proxy EdgeRoute ──────────────────────────────────────────
-//
-// Tiny — used by the manifest's `httpProxy` route kind. Strips a prefix and
-// forwards to a URL named by an env-var binding. No tools, no backends —
-// purely an outer-layer proxy.
-
-class HttpProxyRoute implements EdgeRoute {
-  private readonly urlBinding:  BindingName<"text", "cloudflare">;
-  private readonly stripPrefix: string;
-  /** The path and every path beneath it, segment by segment. */
-  readonly claims: readonly Claim[];
-  readonly match:  (request: Request) => boolean;
-  constructor(
-    path:        string,
-    urlBinding:  BindingName<"text", "cloudflare">,
-    stripPrefix: string,
-  ) {
-    this.urlBinding  = urlBinding;
-    this.stripPrefix = stripPrefix;
-    this.claims      = beneath(path);
-    this.match       = claimMatcher(this.claims);
-  }
-
-  async handle(request: Request, env: Env): Promise<Response> {
-    const upstream = bindingText(env, this.urlBinding);
-    if (upstream === undefined) {
-      return new Response(`manifest: ${this.urlBinding} not configured`, { status: 503 });
-    }
-    const reqUrl  = new URL(request.url);
-    const stripped = this.stripPrefix
-      ? reqUrl.pathname.replace(new RegExp(`^${escapeRegex(this.stripPrefix)}`), "") || "/"
-      : reqUrl.pathname;
-    const target = new URL(stripped + reqUrl.search, upstream);
-    return relayed(this.urlBinding, fetch(new Request(target.toString(), request)));
-  }
-}
-
-function escapeRegex(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }

@@ -525,8 +525,10 @@ says. Don't edit `CHANGELOG.md`; `task changelog:fold` writes it.
   too (`READ`), and one answer is written for both: the runtime sends a
   HEAD's without the content. The disclosure alone takes no HEAD, since its
   receipt is over the body it sends. A route that relays a request whole
-  returns `relayed(binding, answer)` (`src/routes/relay.ts`), which answers
-  502 when the peer gives none.
+  returns `relayed(binding, peer, url, request)` (`src/routes/relay.ts`),
+  which follows no redirect and answers 502 when the peer gives no answer.
+  The URL is the peer's with the client's path joined beneath it, never
+  resolved against it, and a prefix comes off a path by `pathBeneath`.
 - **Disclosure endpoint lives in `src/routes/disclosure.ts`** —
   `GET /interlace/peers/{fp}` streams a peer's lease counter, attestation
   chain + pending state as JSONL, with HMAC-signed cursors and constant-time

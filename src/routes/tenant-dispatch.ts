@@ -43,7 +43,7 @@ import type { EdgeRoute } from "../router.ts";
 import type { TenantDispatchSpec, TenantDispatchRow } from "../manifest/types.ts";
 import type { Env } from "../types.ts";
 import { addressed, bindingNamed, isHttpEndpoint } from "../core-env.ts";
-import { hostProblem, pathProblem, tenantRowClaims, type Claim } from "../manifest/route-claims.ts";
+import { hostProblem, pathBeneath, pathProblem, tenantRowClaims, type Claim } from "../manifest/route-claims.ts";
 import { notFound } from "./not-found.ts";
 import { relayed } from "./relay.ts";
 
@@ -183,29 +183,13 @@ export function matchTenant(
   // row-position oracle (cloister-92e846 / §13.7.6(b)).
   let firstMatch: { row: TenantDispatchRow; strippedPath: string } | null = null;
   for (const row of table.pathPrefix) {
-    const prefix = row.matchValue;
     // A path-prefix "/t/alice" matches "/t/alice", "/t/alice/", "/t/alice/foo",
-    // but NOT "/t/alice-bar" (substring-but-not-prefix). The next-char
-    // check after the prefix bytes prevents that.
-    let isMatch = false;
-    let strippedPath = "/";
-    if (prefix === "/") {
-      // The root holds every path, and stripping it leaves the path.
-      isMatch = true;
-      strippedPath = url.pathname;
-    } else if (url.pathname === prefix) {
-      isMatch = true;
-    } else if (url.pathname.startsWith(prefix)) {
-      const next = url.pathname.charAt(prefix.length);
-      if (next === "/" || next === "") {
-        isMatch = true;
-        strippedPath = url.pathname.slice(prefix.length) || "/";
-      }
-    }
+    // but NOT "/t/alice-bar" (substring-but-not-prefix).
+    const rest = pathBeneath(url.pathname, row.matchValue);
     // Record FIRST match (preserves table-order precedence) but DO NOT
     // break — that would re-introduce the row-position oracle.
-    if (isMatch && firstMatch === null) {
-      firstMatch = { row, strippedPath };
+    if (rest !== undefined && firstMatch === null) {
+      firstMatch = { row, strippedPath: rest || "/" };
     }
   }
   return firstMatch;
@@ -326,13 +310,12 @@ export class TenantDispatchRoute implements EdgeRoute {
       return notFound();
     }
 
-    // Build the forwarded request: the client's path, its prefix stripped in
+    // The tenant is asked for the client's path, its prefix stripped in
     // path-prefix mode, and its query, addressed to the authority the
     // gateway's host dials the tenant's binding at. workerd sends a request's
     // URL authority as its `Host`, so the tenant reads the name it was dialled
     // by, not the gateway's (ADR-0075 §18).
     const url = new URL(request.url);
-    const forwardedRequest = new Request(addressed(env, row.binding, strippedPath + url.search), request);
-    return relayed(row.binding, bound.fetch(forwardedRequest));
+    return relayed(row.binding, bound, addressed(env, row.binding, strippedPath + url.search), request);
   }
 }

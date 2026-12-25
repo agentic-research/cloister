@@ -689,17 +689,22 @@ struct ServiceBindingProxySpec {
   # stays (ADR-0004), and `parseGatewayDeclaration` refuses a value.
   upstreamHost @1 :Text;
 
-  # Prefix to strip from the request path before forwarding ("/identity").
-  # Empty string = no strip.
+  # What comes off a request's path before it is forwarded, in whole segments:
+  # this route's path, one above it, or nothing (empty). Any other is refused
+  # (ADR-0002, amended 2026-12-25).
   stripPrefix  @2 :Text;
 }
 
 struct HttpProxySpec {
   # Name of the text-var binding holding the upstream URL, which Cloudflare
   # binds; a workerd config holds no URL (ADR-0090 §5).
+  # A request's path and query go beneath the URL, so it is http or https with
+  # no username, password, query or fragment (ADR-0002, amended 2026-12-25).
   urlBinding  @0 :Text;
 
-  # Prefix to strip before forwarding (or empty).
+  # What comes off a request's path before it is forwarded, in whole segments:
+  # this route's path, one above it, or nothing (empty). Any other is refused
+  # (ADR-0002, amended 2026-12-25).
   stripPrefix @1 :Text;
 }
 

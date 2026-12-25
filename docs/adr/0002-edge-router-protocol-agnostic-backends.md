@@ -488,6 +488,53 @@ of every kind at each path its routes claim, with no peer that answers.
 the connection, of one that does not speak HTTP, of a tenant with no address,
 and of a peer that stops partway through its answer.
 
+## Amendment — 2026-12-25, a relayed request goes to its peer alone (cloister-ca2582)
+
+**Where a relayed request goes is its route's to say.** The three kinds of
+route above name their peer: a tenant's row and the proxy to notme by a
+binding, an `httpProxy` by a variable that holds its upstream's URL. The
+client gives a path and a query, and the request is made at the peer's URL
+with those beneath it. They are joined to it, never resolved against it, so
+nothing a path holds is read as part of where the request goes. For a binding
+the URL is the authority the gateway's host dials (`addressed`,
+[ADR-0075](0075-one-graph.md) §18). For an `httpProxy` it
+is written by the function that writes every URL the vault's proxy asks
+(`upstreamUrl`, `vault/src/inject.ts`;
+[ADR-0082](0082-one-credential-injection-applied-by-the-vault-as-declared.md)),
+so the path of the upstream's own URL is kept: with `https://api.example/v1`
+in the variable, `/proxy/users` reaches `/v1/users`. It had reached `/users`.
+
+**A peer's redirect is the answer.** The function that waits for a relay's
+answer makes its request too (`relayed`, `src/routes/relay.ts`), and it
+follows no redirect, as the vault's does not. A client that is told of another
+place may ask there itself.
+
+**What is left of a path is said once.** A proxy takes its `stripPrefix` off
+the path, and a tenant's row in `path-prefix` mode its `matchValue`. Each did
+so in its own way: by a pattern made from the prefix, by comparing text, and
+by a prefix written in the route's code. One function now takes off whole
+segments (`pathBeneath`, `src/manifest/route-claims.ts`), from exactly the
+paths the claims beneath that prefix take. The proxy to notme takes off the
+prefix its route declares; it had taken off `/identity` whatever that was.
+`checkGateway` holds a proxy's prefix to its route's path, a path above it, or
+none, since no request the route answers has any other to take off.
+
+**An upstream is an http or https URL with no username or password, no query
+and no fragment.** A request's path and query go beneath it, so it can hold
+none of its own after its path. Where the variable holds any other text, or
+none, the request is answered 503, and the log says which
+(`"target":"http_proxy"`), naming the variable and never its text. The vault
+admits an https upstream alone, since a credential is sent to it; an
+`httpProxy` sends only what its client sent, and an upstream beside a local
+gateway may have no certificate.
+
+`test/routes/relay.test.ts` holds, for each relay, that the peer asked is the
+one its route declares, whatever the path, and that no redirect is followed.
+`test/routes/http-proxy.test.ts` holds the URL an `httpProxy` asks and what it
+takes for an upstream. `test/manifest/route-claims.test.ts` holds
+`pathBeneath` to the claims, and the check to its rule.
+`gen/test/emit-workerd-code.test.mjs` asks a tenant on the wire.
+
 ## See also
 
 - [ADR-0001](0001-workerd-mcp-gateway.md) — workerd choice and packaging story
