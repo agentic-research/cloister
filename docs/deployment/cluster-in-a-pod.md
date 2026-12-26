@@ -552,63 +552,99 @@ bundle "cloister-router" env "NOTME" is declared more than once: a variable has 
 
 Give each row a name of its own.
 
-## Self-distribution — in-cluster OCI registry (cloister-cabd57)
+## The gateway's OCI registry (cloister-cabd57)
 
-Phase 1 (read-only pull path) lets a running cluster serve OCI images
-from its own `BlobStore` over the standard
-[OCI Distribution Spec v1.1](https://github.com/opencontainers/distribution-spec/blob/main/spec.md)
-`/v2/` API. The deploy story for an air-gapped cluster becomes:
+The gateway serves an OCI registry at `/v2/`, over the API of the
+[OCI Distribution Spec v1.1](https://github.com/opencontainers/distribution-spec/blob/main/spec.md).
+[`cluster.toml`](../../cluster.toml) declares it, a route of the kind
+`ociRegistry`, and [`src/routes/oci-registry.ts`](../../src/routes/oci-registry.ts)
+answers it from the gateway's own stores:
+
+- **What an image is made of** (its manifests, its config, its layers) is in
+  `BlobStore`, by its digest
+  ([ADR-0003](../adr/0003-content-addressed-bead-store.md)).
+- **A repository's tags, and which contents it holds**, are in `TrustStore`
+  ([ADR-0029](../adr/0029-oci-per-repo-membership-boundary.md)).
+
+Both are in the volume the gateway keeps ([Persistence](#persistence)), so an
+image outlasts the gateway's restart.
+
+### Read an image
+
+A read takes no lease. Whoever reaches the gateway reads what its registry
+holds, the list of its repositories included.
 
 ```sh
-# 1. Build the image locally.
-task image                           # → cloister.tar (apko output)
-
-# 2. Bring the cluster up.
-task cluster:up                      # → http://localhost:8787
-
-# 3. Import the image into the cluster's own registry.
-IMAGE=cloister.tar task registry:import
-
-# 4. Pull from the cluster (no external registry involved).
-docker pull localhost:8787/cloister:latest
+docker buildx imagetools inspect 127.0.0.1:8787/cloister/router:1.0
 ```
 
-Once imported, subsequent `task cluster:up` invocations can pull
-bundle images from the cluster itself — no external registry,
-no public hub, nothing leaks. The cluster is self-sufficient for its
-own re-deployment loop.
+### Push an image
 
-What rides on what:
+Each request of a push needs a lease whose scope covers `oci:write:<name>`, the
+repository's name. An OCI client signs none, so it pushes through the harness
+shim, which signs for it and relays each of the gateway's answers once its
+receipt verifies
+([ADR-0040](../adr/0040-harness-in-cloister.md), amended three times
+2026-12-26).
 
-- **Blobs** (image config + every layer tarball) live in `BlobStore`
-  (ADR-0003 phase 1). The OCI digest `sha256:<hex>` is literally the
-  `BlobStore` key — no translation layer.
-- **Tags** (mutable `(repo, tag) → manifest_digest` pointers) live in
-  `TrustStore.registry_tags`. One row per tag; UPSERT on import,
-  read-only on pull.
-- **Route table** declares one `ociRegistry` route in
-  [`cluster.toml`](../../cluster.toml), which `cloister cluster generate`
-  writes into [`gateway/gateway.json`](../../gateway/gateway.json); the handler
-  [`src/routes/oci-registry.ts`](../../src/routes/oci-registry.ts) maps
-  every `/v2/*` endpoint to BlobStore + TrustStore reads internally.
+So the gateway needs two settings, each an env row of cloister-router in
+`cluster.toml`: the authority whose leases it admits
+([CA bundle unavailable](#ca-bundle-unavailable-503-from-mcp)), and the key it
+signs receipts with
+([how to make one](../../GETTING-STARTED.md#10-hardening-for-prod)), which
+compose reads from the variable its secret names:
 
-### Auth posture (Phase 1)
+```toml
+[[bundles.external.env]]
+name = "INTERLACE_ROOT_PUBKEY"
+value = "<notme's current public key>"
 
-Pulls are anonymous. The "stand up a cluster, pull from it" loop is
-the simple-deploy story; any cluster reachable on the network can
-serve its catalog publicly. Phase 2 adds an `oci:push:<repo>` scope
-on the Signet lease for the write path, and Phase 2 callers MAY also
-require an `oci:pull` scope on reads if a private registry is wanted.
+[[bundles.external.env]]
+name = "RECEIPT_SIGNING_KEY"
+secret = "RECEIPT_SIGNING_KEY"
+```
 
-### What's NOT here yet
+Then start a shim for the one repository. The program it asks for a certificate
+prints one of the scope `oci:write:cloister/router`
+([Run it](../../src/harness-shim/README.md#run-it)), and the key it is given is
+the public half of the gateway's receipt key
+([what it checks](../../src/harness-shim/README.md#what-it-checks)):
 
-- **Push** (`POST/PATCH/PUT /v2/<name>/blobs/uploads/*`) is deferred.
-  Phase-1 import uses an out-of-band loader (`dev/import-image.mjs`,
-  invoked via `task registry:import`).
-- The import script's live-upload path requires an admin-write seam
-  on cloister-router that doesn't exist yet (filed as a follow-up bead
-  alongside Phase-2 OCI push). For now `--dry-run` mode plans the
-  upload and prints the digests, which the test suite exercises.
+```sh
+export CLOISTER_BASE_URL=http://127.0.0.1:8787
+export HARNESS_SHIM_SURFACES=oci
+export HARNESS_SHIM_CERTIFICATE_COMMAND=/usr/local/bin/print-lease-certificate
+export HARNESS_SHIM_RECEIPT_KEY="<the base64 of the gateway's receipt public key>"
+node src/harness-shim/main.ts
+```
+
+Push to the shim's address as to any registry. This copies an image from
+another one:
+
+```sh
+docker buildx imagetools create \
+  --tag 127.0.0.1:8799/cloister/router:1.0 \
+  ghcr.io/example/router:1.0
+```
+
+The image keeps its digest: the registry stores the manifest a client sends,
+byte for byte, and serves it so. An image that is an archive, as `task image`
+writes one (`cloister.tar`), takes a client that reads archives, such as
+`crane push`.
+
+The client is a process on this machine, since the shim listens on its
+loopback. `docker push` is not one: it asks the Docker daemon, which makes the
+push, so it reaches the shim only where the daemon shares that loopback.
+
+Stop the shim once the image is pushed. While it runs, every program on this
+machine that reaches its port pushes with its certificate.
+
+| What the client is told | Why | What to do |
+|---|---|---|
+| 401 `DENIED` | The registry does not admit the request: the certificate names another repository, say, or another authority issued it | Read the reason in the gateway's log (`"target":"lease_gate"`) |
+| 413 `BLOB_TOO_LARGE` | A blob is at most 256 MiB, and a manifest 16 MiB | Build the image with smaller layers |
+| 502 `shim_receipt_refused` | The gateway's answer carries no receipt, or one that does not verify against what the shim is given | Give the gateway a receipt key, and the shim its public half, epoch and fingerprint ([what it checks](../../src/harness-shim/README.md#what-it-checks)) |
+| 503 `shim_receipt_key_unset` | The shim was given no receipt key | Set `HARNESS_SHIM_RECEIPT_KEY` |
 
 ## Cross-repo dependencies
 

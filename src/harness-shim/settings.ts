@@ -8,15 +8,22 @@
 export const SHIM_SETTINGS = {
   /** Cloister's origin, which the shim forwards each request to. */
   cloisterBaseUrl: "CLOISTER_BASE_URL",
+  /**
+   * The surfaces of the gateway the shim forwards a request to: `mcp`, `vault`
+   * and `oci`, each at most once, with a comma between two; `mcp,vault` when
+   * unset.
+   */
+  surfaces: "HARNESS_SHIM_SURFACES",
   /** The loopback port the shim listens on. */
   port: "HARNESS_SHIM_PORT",
-  /** Set (to any text) to carry the harness's own Authorization on, in audit mode. */
+  /** Set (to any text) to carry the harness's own Authorization on to the vault proxy, in audit mode. */
   preserveAuth: "HARNESS_SHIM_PRESERVE_AUTH",
   /** The program the shim asks for each certificate, when no run started it. */
   certificateCommand: "HARNESS_SHIM_CERTIFICATE_COMMAND",
   /**
    * The public key the gateway signs its receipts with, the base64 of its 32
-   * bytes. The shim forwards a request to `/mcp` only with it.
+   * bytes. The shim forwards a request to `/mcp`, and one of a push to the
+   * registry, only with it.
    */
   receiptKey: "HARNESS_SHIM_RECEIPT_KEY",
   /** The epoch the gateway signs its receipts at, in decimal digits; 1 when unset. */

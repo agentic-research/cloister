@@ -23,8 +23,8 @@ const BOUND_MS = 15_000;
 const NOT_LOOPBACK = { error: "shim_not_a_loopback_name", names: ["127.0.0.1", "localhost", "[::1]"] };
 const BY_A_PAGE = { error: "shim_sent_by_a_page" };
 
-/** What a request may ask of the shim: its two surfaces, and a path on neither. */
-const TARGETS = ["/mcp", "/vault/proxy/anthropic/v1/messages", "/"];
+/** What a request may ask of the shim: each surface, the registry's read and pushed to, and a path on none. */
+const TARGETS = ["/mcp", "/vault/proxy/anthropic/v1/messages", "/v2/", "/v2/app/blobs/uploads/", "/"];
 
 const ORIGIN = "https://page.example";
 
@@ -61,6 +61,7 @@ async function shimBeforeGateway(t) {
   const shim = createShimServer({
     port: 0,
     cloisterBaseUrl: `http://127.0.0.1:${await listening(gateway)}`,
+    surfaces: ["mcp", "vault", "oci"],
     preserveAuth: false,
     receipts: pinOf(key),
     receiptLog: null,
@@ -169,7 +170,7 @@ test("a program's request is taken, by each loopback name, and so is an address 
     ["one that names the IPv6 loopback address", { host: `[::1]:${port}` }],
     ["a browser, for a person", { "sec-fetch-site": "none", "sec-fetch-mode": "navigate" }],
   ]) {
-    for (const path of ["/mcp", "/vault/proxy/anthropic/v1/messages"]) {
+    for (const path of ["/mcp", "/vault/proxy/anthropic/v1/messages", "/v2/app/blobs/uploads/"]) {
       const answer = await ask(port, "POST", path, headers, "{}");
       assert.equal(answer.status, 200, `${what}: ${path}`);
       assert.equal(answer.body, "ok", `${what}: ${path}`);

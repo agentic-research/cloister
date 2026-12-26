@@ -73,7 +73,8 @@ Plus the non-MCP tenants:
 - `/.well-known/interlace/index.json` — ADR-0007 discovery
 - `/interlace/peers/{fp}` — selective-disclosure stream (ADR-0007 §11)
 - `/.well-known/openid-configuration`, `jwks.json`, `webfinger`, `nostr.json` and `/oauth/token` — the identity bridge (OIDC + WebFinger + Nostr NIP-05)
-- `/v2/*` — OCI Distribution Spec registry (read-only Phase 1)
+- `/v2/*` — an OCI registry (OCI Distribution Spec): anyone pulls, and a push
+  needs a lease
 - `/.well-known/mcp-registry/v0.1/*` — MCP Registry surface (ADR-0016)
 
 ## What's NOT included

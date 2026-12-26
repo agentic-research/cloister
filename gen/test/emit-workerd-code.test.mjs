@@ -23,7 +23,8 @@
 // gateway and the one in front of it answer a request for nothing with the
 // same bytes (ADR-0002); a blob the registry reads in parts goes with its
 // length, pushed by a client a lease admits, over two runs of the gateway
-// (ADR-0003).
+// (ADR-0003). And it has a client that signs no lease push an image through
+// the harness shim, which signs for it (ADR-0040).
 //
 // And it runs two tenants, each a gateway of its own behind the one in front
 // (ADR-0030): what each discloses, whom each admits, and what is left of each
@@ -63,8 +64,12 @@ import { parseTomlToCluster } from "../../cli/lib/cluster/toml-to-cluster.mjs";
 import { authorityOf } from "../../cli/lib/cluster/worker-connections.mjs";
 import { evalGatewayConfig } from "../../lint/lib/workerd-config.mjs";
 import { get, runToExit, sandbox, startWorkerd, stopWorkerd } from "../../lint/lib/workerd-run.mjs";
+import { closed, listening as listeningOnLoopback } from "../../lint/test/fixtures/harness-shim.mjs";
+import { pinOf, receiptKey } from "../../lint/test/fixtures/receipting-gateway.mjs";
+import { createShimServer } from "../../src/harness-shim/index.ts";
 import { testAuthority, windowAt } from "../../test/helpers/lease-cert.ts";
 import { signedMcpRequest, signedRequest } from "../../test/helpers/signed-request.ts";
+import { EPHEMERAL_PRIV_SEED_B64, EPHEMERAL_PUBKEY_B64 } from "../../test/wire/fixtures/cert-chain.ts";
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const SCRIPT = join(REPO, "gen", "emit-workerd-code.mjs");
@@ -757,6 +762,87 @@ test("a blob larger than one call to its store carries is pushed over two runs o
     assert.ok(Buffer.concat([blob.subarray(0, have), Buffer.from(rest.content, "latin1")]).equals(blob), "the rest is not the blob's");
   } finally {
     await stopWorkerd(workerd);
+  }
+});
+
+test("a client that signs no lease pushes an image through the harness shim, to the one repository its certificate names, and anyone pulls it by the digest it was pushed with (ADR-0040, amended three times 2026-12-26)", { timeout: 180_000 }, async (t) => {
+  const dir = join(work, "through-the-shim");
+  mkdirSync(dir);
+  // The gateway signs receipts, which the shim holds each answer to a push to.
+  const key = await receiptKey();
+  const { run, start, certified } = await admitting(t, dir, { RECEIPT_SIGNING_KEY: key.setting });
+  const certB64 = await certified("oci:write:wire/app");
+  const workerd = await start();
+  t.after(() => stopWorkerd(workerd));
+  // The shim dials a gateway by its origin: the gateway's socket, at a port of loopback.
+  const at = createSocketServer((client) => {
+    const gateway = connect(run.sockets[0]);
+    client.on("error", () => gateway.destroy()).pipe(gateway).on("error", () => client.destroy()).pipe(client);
+  });
+  const cloisterBaseUrl = `http://127.0.0.1:${await listeningOnLoopback(at)}`;
+  t.after(() => new Promise((done) => at.close(done)));
+  const shim = createShimServer(
+    { port: 0, cloisterBaseUrl, surfaces: ["oci"], preserveAuth: false, receipts: pinOf(key), receiptLog: null },
+    () => ({ certB64, privSeedB64: EPHEMERAL_PRIV_SEED_B64, pubKeyB64: EPHEMERAL_PUBKEY_B64 }),
+  );
+  const registry = `http://127.0.0.1:${await listeningOnLoopback(shim)}`;
+  t.after(() => closed(shim));
+
+  /** What a registry answers a client's request, which carries no credential. */
+  const ask = async (origin, method, path, body, headers = {}) => {
+    const answer = await fetch(new URL(path, origin), { method, body, headers, signal: AbortSignal.timeout(30_000) });
+    return { status: answer.status, headers: answer.headers, bytes: Buffer.from(await answer.arrayBuffer()) };
+  };
+  const digestOf = (bytes) => `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+  const AS_BLOB = { "content-type": "application/octet-stream" };
+  /** The answer to a request of a push: `status`, and its receipt, which the shim has checked. */
+  const pushed = (answer, status) => {
+    assert.equal(answer.status, status, String(answer.bytes));
+    assert.ok(answer.headers.has("interlace-receipt"));
+    return answer;
+  };
+
+  // The config in one request, and a layer in two chunks.
+  const config = Buffer.from(JSON.stringify({ architecture: "amd64", os: "linux", rootfs: { type: "layers", diff_ids: [] } }));
+  const layer = randomBytes((3 << 20) + 5);
+  assert.equal((await ask(registry, "HEAD", `/v2/wire/app/blobs/${digestOf(config)}`)).status, 404);
+  pushed(await ask(registry, "POST", `/v2/wire/app/blobs/uploads/?digest=${digestOf(config)}`, config, AS_BLOB), 201);
+  const upload = pushed(await ask(registry, "POST", "/v2/wire/app/blobs/uploads/"), 202).headers.get("location");
+  const half = 1 << 20;
+  pushed(await ask(registry, "PATCH", upload, layer.subarray(0, half), { ...AS_BLOB, "content-range": `0-${half - 1}` }), 202);
+  const held = pushed(await ask(registry, "GET", upload), 204);
+  assert.equal(held.headers.get("range"), `0-${half - 1}`);
+  pushed(await ask(registry, "PUT", `${upload}?digest=${digestOf(layer)}`, layer.subarray(half), AS_BLOB), 201);
+
+  // The manifest a client has, byte for byte, spaces and all.
+  const mediaType = "application/vnd.oci.image.manifest.v1+json";
+  const named = (type, bytes) => ({ mediaType: `application/vnd.oci.image.${type}`, digest: digestOf(bytes), size: bytes.length });
+  const manifest = Buffer.from(JSON.stringify({
+    schemaVersion: 2, mediaType, config: named("config.v1+json", config), layers: [named("layer.v1.tar", layer)],
+  }, null, 3));
+  const tagged = pushed(await ask(registry, "PUT", "/v2/wire/app/manifests/1.0", manifest, { "content-type": mediaType }), 201);
+  assert.equal(tagged.headers.get("docker-content-digest"), digestOf(manifest));
+
+  // It is read with no lease, through the shim and of the gateway itself.
+  for (const [where, origin] of [["the shim", registry], ["the gateway", cloisterBaseUrl]]) {
+    const pulled = await ask(origin, "GET", "/v2/wire/app/manifests/1.0");
+    assert.equal(pulled.status, 200, where);
+    assert.equal(pulled.headers.get("content-type"), mediaType, where);
+    assert.ok(pulled.bytes.equals(manifest), `${where}: the manifest's bytes`);
+    for (const { digest } of [JSON.parse(String(pulled.bytes)).config, ...JSON.parse(String(pulled.bytes)).layers]) {
+      const blob = await ask(origin, "GET", `/v2/wire/app/blobs/${digest}`);
+      assert.deepEqual([blob.status, digestOf(blob.bytes)], [200, digest], where);
+      assert.equal(blob.headers.has("interlace-receipt"), false, where);
+    }
+  }
+
+  // The gateway admits no push without a lease, and its answer to one for a
+  // repository the certificate does not name goes back as it wrote it.
+  const refused = await ask(cloisterBaseUrl, "POST", "/v2/wire/app/blobs/uploads/");
+  const elsewhere = await ask(registry, "POST", "/v2/wire/other/blobs/uploads/");
+  for (const [what, answer] of [["with no lease", refused], ["for another repository", elsewhere]]) {
+    assert.equal(answer.status, 401, what);
+    assert.deepEqual(JSON.parse(String(answer.bytes)).errors.map(({ code }) => code), ["DENIED"], what);
   }
 });
 

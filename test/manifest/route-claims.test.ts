@@ -113,8 +113,10 @@ describe("FIXED_MOUNTS", () => {
           { methods: READ, pathname: "/v2" },
           { methods: READ, pathname: "/v2/_catalog" },
           { methods: READ, pathname: "/v2/:name+/tags/list" },
-          { methods: [...READ, "PUT"], pathname: "/v2/:name+/manifests/:reference" },
+          { methods: READ, pathname: "/v2/:name+/manifests/:reference" },
           { methods: READ, pathname: "/v2/:name+/blobs/:digest" },
+          // A push's (OCI_PUSH_CLAIMS).
+          { methods: ["PUT"], pathname: "/v2/:name+/manifests/:reference" },
           { methods: ["POST"], pathname: "/v2/:name+/blobs/uploads/" },
           { methods: [...READ, "PATCH", "PUT", "DELETE"], pathname: "/v2/:name+/blobs/uploads/:uuid" },
         ],

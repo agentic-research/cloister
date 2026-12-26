@@ -511,7 +511,7 @@ Ed25519 sign.
 
 ### 2.6 Mandatory emission
 
-> **Status (2026-12-24):** cloister signs each 2xx answer of every route
+> **Status (2026-12-26):** cloister signs each 2xx answer of every route
 > that admits a request by a lease, when a signer is configured: `/mcp`,
 > the disclosure endpoint's pages, the OCI registry's writes, and the
 > tokens its identity bridge issues (`POST /oauth/token`) (cloister
@@ -525,12 +525,12 @@ Ed25519 sign.
 > (`receipt-commitment.md`), leaving its encoding and signature
 > unspecified. No actor publishes the read-receipt log below yet: what
 > it holds is open (§11, question 8). Cloister's harness shim, a peer of
-> its gateway for the harness behind it, treats a 2xx answer on `/mcp`
-> without a valid receipt as failed (§8.3), keeps each valid one, in the
-> file it is named, with what V's audit checks it against (§2.2.2) before
-> it relays the answer, and relays the credential-isolation proxy's
-> answers unchecked (cloister ADR-0040, amended 2026-12-23 and
-> 2026-12-24).
+> its gateway for the client behind it, treats a 2xx answer on `/mcp`, or
+> to a write to the OCI registry, without a valid receipt as failed
+> (§8.3), keeps each valid one, in the file it is named, with what V's
+> audit checks it against (§2.2.2) before it relays the answer, and
+> relays the credential-isolation proxy's answers unchecked (cloister
+> ADR-0040, amended 2026-12-23, 2026-12-24 and 2026-12-26).
 
 A's implementation **MUST** emit a valid receipt on every 2xx
 authenticated response. Failure to emit (no header, malformed header,

@@ -125,6 +125,20 @@ export const CA_BUNDLE_PATHS = {
 const READ = ["GET", "HEAD"] as const;
 const claim = (methods: ClaimMethods, pathname: string): Claim => ({ methods, pathname });
 
+/**
+ * The requests of a push to the registry: the POST that begins an upload, each
+ * request of that upload, and the PUT of a manifest. The registry admits each
+ * of these by a lease that may write the repository it names, and signs a
+ * receipt for its 2xx answer (ADR-0029); it answers any other request whoever
+ * asks. The harness shim signs these alone (ADR-0040, amended three times
+ * 2026-12-26).
+ */
+export const OCI_PUSH_CLAIMS = [
+  claim(["PUT"], OCI_REGISTRY_PATHS.manifest),
+  claim(["POST"], OCI_REGISTRY_PATHS.uploadBegin),
+  claim([...READ, "PATCH", "PUT", "DELETE"], OCI_REGISTRY_PATHS.uploadSession),
+] as const;
+
 /** Where each fixed kind is mounted, and what its route answers there. */
 export const FIXED_MOUNTS = {
   health: { path: HEALTH_PATH, claims: [claim(READ, HEALTH_PATH)] },
@@ -158,10 +172,9 @@ export const FIXED_MOUNTS = {
       claim(READ, OCI_REGISTRY_PATHS.versionBare),
       claim(READ, OCI_REGISTRY_PATHS.catalog),
       claim(READ, OCI_REGISTRY_PATHS.tags),
-      claim([...READ, "PUT"], OCI_REGISTRY_PATHS.manifest),
+      claim(READ, OCI_REGISTRY_PATHS.manifest),
       claim(READ, OCI_REGISTRY_PATHS.blob),
-      claim(["POST"], OCI_REGISTRY_PATHS.uploadBegin),
-      claim([...READ, "PATCH", "PUT", "DELETE"], OCI_REGISTRY_PATHS.uploadSession),
+      ...OCI_PUSH_CLAIMS,
     ],
   },
   wellKnownMcpRegistry: {

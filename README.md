@@ -364,7 +364,7 @@ cluster declares these:
 | `/vault/proxy/<service>/<path>` | A request to the upstream a service declares, with the stored API key added | Required |
 | `/interlace/peers/<fp>` | A peer's attestation history, as JSON lines | Required |
 | `/oauth/token` | A JWT in the caller's own name, for one scope its lease covers | Required |
-| `/v2/` | An OCI registry: blobs from the blob store, tags from the trust store | To push |
+| `/v2/` | An OCI registry: blobs from the blob store, tags from the trust store ([how to push](docs/deployment/cluster-in-a-pod.md#push-an-image)) | To push |
 | `/identity/*` | notme, the identity authority, through a service binding | notme's own |
 | `/interlace/ca-bundle` | The keys the gateway signs receipts with, by epoch, for checking old receipts | None |
 | `/.well-known/…` | Discovery: the Interlace index, OpenID configuration and JWKS, WebFinger, NIP-05 and an MCP registry listing | None |
@@ -429,9 +429,9 @@ response's status, body and allowlisted headers as they are sent, its length
 among them, so a client that checks one asks for the identity coding
 (`Accept-Encoding: identity`): a coding applied after the gateway signs changes
 them ([RECEIPTS.md](interlace-spec/0.2.0-draft/RECEIPTS.md) §2.1, §2.2.1). The
-harness shim is such a client: on `/mcp` it relays a 2xx answer once its
-receipt verifies against the key and the actor it is given, and answers one
-without a valid receipt with 502
+harness shim is such a client: on `/mcp`, and for a push to the registry, it
+relays a 2xx answer once its receipt verifies against the key and the actor it
+is given, and answers one without a valid receipt with 502
 ([src/harness-shim](src/harness-shim/README.md#what-it-checks)). It keeps each
 receipt that verifies, with what it commits to, in the file it is named, and
 `cloister run` names its shim a file of the run's own

@@ -1,25 +1,30 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// harness-shim — the lease-aware local proxy that lets a STOCK agent harness
-// (Claude Code, Codex) reach cloister's credential vault.
+// harness-shim — the lease-aware local proxy that lets a STOCK client, which
+// signs no lease, reach the gateway: an agent harness (Claude Code, Codex) its
+// credential vault, an MCP client its `/mcp`, and an OCI client its registry.
 //
 // The harness points its provider base URL at this shim; the shim attaches a
 // valid Interlace lease to each request (via `lease-signer.ts`) and forwards
 // to cloister's `/vault/proxy/<name>` route, streaming the response back. An
 // MCP client points at the shim's `/mcp`, which it forwards to the gateway's.
+// A shim whose operator names it the registry forwards that too, signing the
+// requests of a push, which the registry admits by a lease, and no other
+// (ADR-0040, amended three times 2026-12-26).
 // It takes a request that a program sends it by a loopback name, and none that
 // a web page asked for (`callerRefusal`; ADR-0040, amended twice 2026-12-26).
-// It forwards a request to those two surfaces alone (`forwarded`), and answers
-// any other itself, so the certificate it signs with reaches no other route,
-// and it follows no redirect, relaying a 3xx as the gateway wrote it
+// It forwards a request to the surfaces it is given alone (`forwarded`), and
+// answers any other itself, so the certificate it signs with reaches no other
+// route, and it follows no redirect, relaying a 3xx as the gateway wrote it
 // (ADR-0040, amended 2026-12-23). It relays each message as it is, less what
 // belongs to the connection it came on, and on the vault's surface either end's
-// leaving ends the other's exchange (ADR-0040, amended 2026-12-26). On `/mcp`
-// it carries each exchange to its end, and relays a 2xx answer only once its
-// receipt verifies against the key the gateway signs its receipts with, which
-// the shim is given, as a peer of the gateway does (RECEIPTS.md §2.2.1, §2.6),
-// and, when it is given a file to keep them in, once the receipt is kept there
-// with what it commits to (./receipt-log.ts; ADR-0040, amended 2026-12-24).
+// leaving ends the other's exchange (ADR-0040, amended 2026-12-26). On `/mcp`,
+// and for a push, it carries each exchange to its end, and relays a 2xx answer
+// only once its receipt verifies against the key the gateway signs its receipts
+// with, which the shim is given, as a peer of the gateway does (RECEIPTS.md
+// §2.2.1, §2.6), and, when it is given a file to keep them in, once the receipt
+// is kept there with what it commits to (./receipt-log.ts; ADR-0040, amended
+// 2026-12-24).
 // The harness holds a localhost URL only — not the LLM key (vaulted in
 // cloister) and not the signing key (held here). Per cloister-caab2d /
 // ADR-0040.
@@ -50,6 +55,7 @@ import { canonicalDecimalValue, tcpPortValue } from "../wire/decimal.ts";
 import { ed25519PublicKeyBytes } from "../wire/public-key.ts";
 import { verifyReceiptPLive } from "../wire/receipt-verify.ts";
 import { committedHeaders, INTERLACE_RECEIPT_HEADER } from "../wire/receipts.ts";
+import { claimAnswers, FIXED_MOUNTS, OCI_PUSH_CLAIMS, pathBeneath } from "../manifest/route-claims.ts";
 import { MCP_PATH, VAULT_PROXY_PREFIX } from "../manifest/route-paths.ts";
 import { fingerprintDigest, isActorFingerprint } from "../routes/actor-fingerprint.ts";
 import {
@@ -59,7 +65,7 @@ import {
   type CertSource,
   type RunChannel,
 } from "./certificate-source.ts";
-import { signLease, type EphemeralIdentity } from "./lease-signer.ts";
+import { SIGNET_HEADERS, signLease } from "./lease-signer.ts";
 import { KEPT_RECEIPT_VERSION, openReceiptLog, type ReceiptLog } from "./receipt-log.ts";
 import { SHIM_SETTINGS } from "./settings.ts";
 
@@ -71,17 +77,19 @@ interface ShimConfig {
    * reads `CLOISTER_BASE_URL`.
    */
   cloisterBaseUrl: string;
+  /** The surfaces of the gateway the shim forwards a request to. */
+  surfaces: readonly Surface[];
   /**
    * Audit mode (ADR-0040 amendment). When true, the caller's own
-   * `Authorization` header is **preserved** (not stripped) so an
-   * OAuth-subscription harness (Claude Code Max) can forward its credential
-   * through to cloister's passthrough proxy. Off (custody mode) strips it —
-   * cloister injects the vaulted key instead.
+   * `Authorization` header is **preserved** (not stripped) on its way to the
+   * vault proxy, so an OAuth-subscription harness (Claude Code Max) can
+   * forward its credential through to cloister's passthrough. Off (custody
+   * mode) strips it — cloister injects the vaulted key instead.
    */
   preserveAuth: boolean;
   /**
-   * What the receipt of each 2xx answer on `/mcp` is held to, or null when
-   * no key is named, and the shim forwards no request to `/mcp`.
+   * What each receipt the gateway owes the shim is held to, or null when no
+   * key is named, and the shim forwards no request whose answer owes one.
    */
   receipts: ReceiptPin | null;
   /**
@@ -92,8 +100,8 @@ interface ShimConfig {
 }
 
 /**
- * What the shim holds the receipt of each 2xx answer on `/mcp` to (RECEIPTS.md
- * §2.2.1, steps 6 to 9): the actor fingerprint each receipt names, and the
+ * What the shim holds the receipt of a 2xx answer to (RECEIPTS.md §2.2.1,
+ * steps 6 to 9): the actor fingerprint each receipt names, and the
  * public key that signs the gateway's receipts at one epoch. A receipt signed
  * at another epoch is refused (step 7) until the shim is given that epoch and
  * its key.
@@ -142,10 +150,32 @@ export function callerRefusal(
   return null;
 }
 
-/** A surface the shim forwards a request to (ADR-0040, amended 2026-12-23). */
-export type Surface = "mcp" | "vault";
+/**
+ * The surfaces of the gateway a shim may forward a request to, by the names
+ * `HARNESS_SHIM_SURFACES` gives them: its MCP edge, its vault proxy and its OCI
+ * registry (ADR-0040, amended 2026-12-23 and three times 2026-12-26).
+ */
+const SURFACES = ["mcp", "vault", "oci"] as const;
+export type Surface = (typeof SURFACES)[number];
 
-/** A request the shim forwards: where it goes, and the surface its path addresses. */
+/** The surfaces of a shim that is named none: the two a harness uses. */
+export const HARNESS_SURFACES: readonly Surface[] = ["mcp", "vault"];
+
+/** What the shim calls each surface where it says which it forwards: its path, or what its paths begin with. */
+const SURFACE_PATHS: Readonly<Record<Surface, string>> = {
+  mcp: MCP_PATH,
+  vault: VAULT_PROXY_PREFIX,
+  oci: `${FIXED_MOUNTS.ociRegistry.path}/`,
+};
+
+/** The surface a path is on, as the gateway's routes read the path, or null when it is on none. */
+function surfaceAt(pathname: string): Surface | null {
+  if (pathname === MCP_PATH) return "mcp";
+  if (pathname.startsWith(VAULT_PROXY_PREFIX)) return "vault";
+  return pathBeneath(pathname, FIXED_MOUNTS.ociRegistry.path) === undefined ? null : "oci";
+}
+
+/** A request the shim forwards: where it goes, and how the gateway admits it there. */
 export interface Forwarded {
   /**
    * The URL the shim signs the request over and sends it to: the gateway's
@@ -156,28 +186,50 @@ export interface Forwarded {
    */
   url: string;
   surface: Surface;
+  /** Whether the gateway admits it by a lease, so the shim signs it. */
+  signed: boolean;
+  /**
+   * Whether the gateway signs a receipt for its 2xx answer, which the shim
+   * holds the answer to. It signs one for none that no lease admitted
+   * (RECEIPTS.md §2.6).
+   */
+  receipted: boolean;
 }
 
 /**
- * Where a request with this target goes, or why it goes nowhere. The target is
- * read in origin-form (RFC 9112 §3.2.1), a path and a query, by the URL parser
- * onto the gateway's origin: one that does not begin with `/` is in another
- * form, which only a client that takes the shim for a proxy sends, and one that
- * does parses whatever follows, onto the gateway's origin, since the parser
- * ends a URL's host at the first `/` and fails on no path, query or fragment.
- * Its surface is read from the path as the parser leaves it,
- * with its dot segments resolved, which is the path the gateway's routes read:
- * the MCP edge's, or one beneath the vault proxy's prefix (`route-paths.ts`).
- * Any other path is no surface.
+ * Where a request by `method` for this target goes, or why it goes nowhere.
+ * The target is read in origin-form (RFC 9112 §3.2.1), a path and a query, by
+ * the URL parser onto the gateway's origin: one that does not begin with `/` is
+ * in another form, which only a client that takes the shim for a proxy sends,
+ * and one that does parses whatever follows, onto the gateway's origin, since
+ * the parser ends a URL's host at the first `/` and fails on no path, query or
+ * fragment. Its surface is read from the path as the parser leaves it, with its
+ * dot segments resolved, which is the path the gateway's routes read: the MCP
+ * edge's, one beneath the vault proxy's prefix (`route-paths.ts`), or the
+ * registry's or one beneath it (`route-claims.ts`). A path on no surface, or on
+ * one the shim is not given, goes nowhere.
+ *
+ * The MCP edge and the vault proxy admit every request by a lease, and the
+ * vault proxy signs no receipt yet (RECEIPTS.md §2.6). The registry admits a
+ * push by one and signs a receipt for it, and answers any other request
+ * whoever asks.
  */
-export function forwarded(gateway: string, target: string): Forwarded | "not a path" | "no surface" {
+export function forwarded(
+  { cloisterBaseUrl, surfaces }: Pick<ShimConfig, "cloisterBaseUrl" | "surfaces">,
+  method: string,
+  target: string,
+): Forwarded | "not a path" | "no surface" {
   if (!target.startsWith("/")) return "not a path";
-  const url = new URL(gateway + target);
-  const surface: Surface | null = url.pathname === MCP_PATH
-    ? "mcp"
-    : url.pathname.startsWith(VAULT_PROXY_PREFIX) ? "vault" : null;
-  if (surface === null) return "no surface";
-  return { url: url.origin + url.pathname + url.search, surface };
+  const url = new URL(cloisterBaseUrl + target);
+  const surface = surfaceAt(url.pathname);
+  if (surface === null || !surfaces.includes(surface)) return "no surface";
+  const signed = surface !== "oci" || OCI_PUSH_CLAIMS.some((push) => claimAnswers(push, method, url));
+  return {
+    url: url.origin + url.pathname + url.search,
+    surface,
+    signed,
+    receipted: signed && surface !== "vault",
+  };
 }
 
 /** Answer the harness with the shim's own JSON. */
@@ -249,92 +301,108 @@ function gatewayAnswer(
 }
 
 /**
+ * The names of the lines the shim writes, which are never the harness's though
+ * a request carries no line of one: `Host`, which Node writes from the URL, the
+ * length of the content as it is sent on, the lease's, and what the harness's
+ * `Authorization` was.
+ */
+const SHIM_WRITES: readonly string[] = ["host", "content-length", ...SIGNET_HEADERS, HARNESS_AUTHORIZATION];
+
+/**
  * The header lines of the request the shim makes for `req`: the harness's, less
  * its connection's and each whose name the shim writes, then `own`, the lines
- * the shim writes for this request. A name the shim writes is never the
- * harness's, though this request carries no line of it: `Host`, which Node
- * writes from the URL, the length of the content as it is sent on, and what the
- * harness's `Authorization` was. The shim's lines come after the harness's
- * connection is read, so naming one in `Connection` leaves none out.
+ * the shim writes for this request. They come after the harness's connection is
+ * read, so naming one in `Connection` leaves none out.
  */
 function askingLines(
   req: http.IncomingMessage,
   own: ReadonlyArray<readonly [string, string]>,
 ): Array<readonly [string, string]> {
-  const written = new Set(["host", "content-length", HARNESS_AUTHORIZATION, ...own.map(([name]) => name)]);
+  const written = new Set([...SHIM_WRITES, ...own.map(([name]) => name)]);
   return [...relayedFields(fieldLines(req)).filter(([name]) => !written.has(name)), ...own];
 }
 
 /**
- * Handle one inbound harness request on a surface: sign over the URL it goes
- * to (what the gateway verifies), forward it, and relay the answer. `left` is
- * aborted when the harness leaves.
+ * Handle one inbound harness request on a surface: sign it, where the gateway
+ * admits it by a lease, over the URL it goes to (what the gateway verifies),
+ * forward it, and relay the answer. `left` is aborted when the harness leaves.
  *
- * `pin` is what the answer's receipt is held to, on `/mcp`: there the answer
- * is read whole, and relayed once a 2xx answer's receipt verifies and, when
- * the shim keeps receipts, is kept. The receipt is the operator's record of
- * what the gateway did, so the exchange is carried to its end though the
- * harness has left. On the vault proxy, which signs no receipt yet
- * (RECEIPTS.md §2.6), `pin` is null, and the answer is relayed as it arrives.
+ * `pin` is what a 2xx answer's receipt is held to, where the gateway owes one:
+ * there the answer is read whole, and relayed once its receipt verifies and,
+ * when the shim keeps receipts, is kept. The receipt is the operator's record
+ * of what the gateway did, so the exchange is carried to its end though the
+ * harness has left. Where none is owed `pin` is null, and the answer is relayed
+ * as it arrives.
  */
 async function handleRequest(
   cfg: ShimConfig,
-  identity: EphemeralIdentity,
+  source: CertSource,
   target: Forwarded,
+  method: string,
   pin: ReceiptPin | null,
   req: http.IncomingMessage,
   res: http.ServerResponse,
   left: AbortSignal,
 ): Promise<void> {
-  const method = req.method ?? "GET";
-
   // The harness's body as it arrived: signed and sent on as these bytes, so
   // a body that is not UTF-8 (a compressed one) reaches cloister unchanged. A
   // GET's and a HEAD's is signed as empty (interlace-spec 0.1.0 §3.2), so none
   // is sent on.
   const body = method === "GET" || method === "HEAD" ? new Uint8Array(0) : await contentOf(req);
 
-  const { headers: signet, canonical } = await signLease({ method, url: target.url, body, identity });
-
-  const own: Array<[string, string]> = Object.entries(signet);
+  const own: Array<[string, string]> = [];
+  // Where the answer owes a receipt: what the receipt is held to, and the
+  // request it commits to, which the lease signed.
+  let owed: { pin: ReceiptPin; canonical: Uint8Array } | null = null;
+  if (target.signed) {
+    // The certificate is asked for once the request is whole, however long
+    // that took, so it is valid when it signs.
+    const lease = await signLease({ method, url: target.url, body, identity: await source() });
+    own.push(...Object.entries(lease.headers));
+    if (pin !== null) owed = { pin, canonical: lease.canonical };
+  }
   if (body.length > 0) own.push(["content-length", String(body.length)]);
   // The lease holds the `Authorization` of this hop. In audit mode the
-  // harness's own (a subscription's OAuth token, say) goes beside it, and
-  // cloister restores it upstream; in custody mode it goes nowhere, and
-  // cloister injects the vaulted key. Per ADR-0040 amendment.
+  // harness's own (a subscription's OAuth token, say) goes beside it to the
+  // vault proxy, which restores it upstream; in custody mode it goes nowhere,
+  // and cloister injects the vaulted key. No other surface reads it, so none
+  // is sent it. Per ADR-0040 amendment.
   const { authorization } = req.headers;
-  if (cfg.preserveAuth && authorization !== undefined) own.push([HARNESS_AUTHORIZATION, authorization]);
+  if (cfg.preserveAuth && target.surface === "vault" && authorization !== undefined) {
+    own.push([HARNESS_AUTHORIZATION, authorization]);
+  }
   // A receipt commits to the answer as the gateway writes it, so the answer
   // whose receipt is checked is asked for in no other coding, whatever the
   // harness asked for (RECEIPTS.md §2.2.1, amended 2026-12-23).
-  if (pin !== null) own.push(["accept-encoding", "identity"]);
+  if (owed !== null) own.push(["accept-encoding", "identity"]);
 
   // A 3xx is the gateway's answer, which the harness's client may follow
   // itself, as it would with no shim. A redirect followed here would send the
   // request, the lease's headers and, in audit mode, the harness's own
-  // credential to the address it names, which is neither surface (ADR-0040,
+  // credential to the address it names, which is no surface (ADR-0040,
   // amended 2026-12-23). The vault relays an upstream's 3xx the same way
   // (`outboundRequest`, vault/src/inject.ts).
   const upstream = await gatewayAnswer(
-    target.url, method, askingLines(req, own), body, pin === null ? left : undefined,
+    target.url, method, askingLines(req, own), body, owed === null ? left : undefined,
   );
   // The shim's clock as the answer arrives, which a receipt's time is held to
   // (RECEIPTS.md §2.2.1, step 12).
   const arrivedMs = Date.now();
 
-  if (pin !== null) {
+  if (owed !== null) {
+    const at = SURFACE_PATHS[target.surface];
     const status = upstream.statusCode;
     const answer = await contentOf(upstream).catch((error) => {
       throw new Error(brokeOff(upstream, error), { cause: error });
     });
     if (status >= 200 && status <= 299) {
       const headers = new Headers(fieldLines(upstream));
-      const verdict = await receiptVerdict(pin, canonical, status, headers, answer, arrivedMs);
+      const verdict = await receiptVerdict(owed.pin, owed.canonical, status, headers, answer, arrivedMs);
       if ("refusal" in verdict) {
         // As if the gateway had answered 5xx (§2.2.1): no byte of it is relayed.
         shimAnswer(res, 502, { error: "shim_receipt_refused", reason: verdict.refusal });
         // eslint-disable-next-line no-console -- operator-facing diagnostic
-        console.error(`harness-shim: the gateway's ${status} answer on ${MCP_PATH} is refused: ${verdict.refusal}`);
+        console.error(`harness-shim: the gateway's ${status} answer on ${at} is refused: ${verdict.refusal}`);
         return;
       }
       if (cfg.receiptLog !== null) {
@@ -345,11 +413,11 @@ async function handleRequest(
           await cfg.receiptLog.keep({
             version: KEPT_RECEIPT_VERSION,
             receipt: verdict.receipt,
-            request: base64Encode(canonical),
+            request: base64Encode(owed.canonical),
             status,
             headers: committedHeaders(headers),
             body: base64Encode(answer),
-            key: base64Encode(pin.key),
+            key: base64Encode(owed.pin.key),
             arrivedMs,
           });
         } catch (error) {
@@ -357,7 +425,7 @@ async function handleRequest(
           shimAnswer(res, 500, { error: "shim_receipt_not_kept" });
           // eslint-disable-next-line no-console -- operator-facing diagnostic
           console.error(
-            `harness-shim: the gateway's ${status} answer on ${MCP_PATH} is not relayed: its receipt is not kept: ${why(error)}`,
+            `harness-shim: the gateway's ${status} answer on ${at} is not relayed: its receipt is not kept: ${why(error)}`,
           );
           return;
         }
@@ -410,8 +478,8 @@ function why(error: unknown): string {
 type ReceiptVerdict = { receipt: string } | { refusal: string };
 
 /**
- * The receipt of the gateway's 2xx answer on `/mcp`, when it verifies, as a
- * peer verifies one (RECEIPTS.md §2.2.1, `verifyReceiptPLive`), or why it is
+ * The receipt of a 2xx answer of the gateway's, when it verifies, as a peer
+ * verifies one (RECEIPTS.md §2.2.1, `verifyReceiptPLive`), or why it is
  * refused: against the request whose canonical bytes are `requestCanon`, which
  * the lease signed, and over the answer's `status`, `headers` and `body` as
  * they arrived, which the shim asked for in the identity coding. An answer
@@ -453,20 +521,21 @@ export function createShimServer(cfg: ShimConfig, source: CertSource) {
       shimAnswer(res, 403, refusal);
       return;
     }
-    const target = forwarded(cfg.cloisterBaseUrl, req.url ?? "");
+    const method = req.method ?? "GET";
+    const target = forwarded(cfg, method, req.url ?? "");
     if (target === "not a path") {
       shimAnswer(res, 400, { error: "shim_not_a_path" });
       return;
     }
     if (target === "no surface") {
-      shimAnswer(res, 404, { error: "shim_not_a_surface", surfaces: [MCP_PATH, VAULT_PROXY_PREFIX] });
+      shimAnswer(res, 404, { error: "shim_not_a_surface", surfaces: cfg.surfaces.map((surface) => SURFACE_PATHS[surface]) });
       return;
     }
-    // An answer on `/mcp` is relayed once its receipt verifies, so a request
-    // there needs the key it is checked against, and with none it is answered
-    // here, before a certificate is asked for (RECEIPTS.md §2.6).
-    const pin = target.surface === "mcp" ? cfg.receipts : null;
-    if (target.surface === "mcp" && pin === null) {
+    // An answer that owes a receipt is relayed once it verifies, so its request
+    // needs the key it is checked against, and with none it is answered here,
+    // before a certificate is asked for (RECEIPTS.md §2.6).
+    const pin = target.receipted ? cfg.receipts : null;
+    if (target.receipted && pin === null) {
       shimAnswer(res, 503, { error: "shim_receipt_key_unset", setting: SHIM_SETTINGS.receiptKey });
       return;
     }
@@ -474,19 +543,19 @@ export function createShimServer(cfg: ShimConfig, source: CertSource) {
     // closed once whole too, when nothing is left to call off.
     const left = new AbortController();
     res.on("close", () => left.abort());
-    // `source()` is now INSIDE the promise chain. It used to be evaluated as an
-    // argument, so a source that threw synchronously escaped this `.catch` and
-    // took down the request with no 502 and no diagnostic. Every source asks
-    // for its certificates when a request needs one (./certificate-source.ts),
-    // so any call may fail.
-    (async () => handleRequest(cfg, await source(), target, pin, req, res, left.signal))().catch((err) => {
+    // The source is asked inside the promise `handleRequest` gives. It used to
+    // be asked as an argument, so a source that threw synchronously escaped
+    // this `.catch` and took down the request with no 502 and no diagnostic.
+    // Every source asks for its certificates when a request needs one
+    // (./certificate-source.ts), so any call may fail.
+    handleRequest(cfg, source, target, method, pin, req, res, left.signal).catch((err) => {
       // The harness left before its request was whole, or the shim called its
       // own off since the harness left: nobody waits for an answer, and
       // nothing failed.
       if (err === req.errored || (err instanceof Error && err.name === "AbortError")) return;
       // Shim-side failure (cert mint, signing, config, upstream dial, or an
-      // answer on `/mcp` that broke off): 502, never leak internals to the
-      // harness. Nothing has been written to it yet: what `handleRequest`
+      // answer that owes a receipt and broke off): 502, never leak internals to
+      // the harness. Nothing has been written to it yet: what `handleRequest`
       // relays, it does not wait for.
       shimAnswer(res, 502, { error: "shim_failure" });
       // eslint-disable-next-line no-console -- operator-facing diagnostic
@@ -544,10 +613,31 @@ function gatewayOrigin(getEnv: (k: string) => string | undefined): string {
 }
 
 /**
- * What the shim holds each answer on `/mcp` to, as the receipt settings name
- * it, or null when `HARNESS_SHIM_RECEIPT_KEY` is unset or empty: such a shim
- * forwards no request to `/mcp`, whose answers it could not check
- * (RECEIPTS.md §2.6). The key is read as the gateway reads its root key
+ * The surfaces `HARNESS_SHIM_SURFACES` names, or the two a harness uses when it
+ * is unset or empty. A value that is not a list of their names, each at most
+ * once with a comma between two and nothing else, stops the shim, by the
+ * setting's name, rather than have it forward what the text does not say.
+ */
+function surfacesNamed(getEnv: (k: string) => string | undefined): readonly Surface[] {
+  const text = getEnv(SHIM_SETTINGS.surfaces);
+  if (!text) return HARNESS_SURFACES;
+  const names = text.split(",");
+  const surfaces = SURFACES.filter((surface) => names.includes(surface));
+  // Each surface is found once however often it is named, and any other name not at all.
+  if (surfaces.length !== names.length) {
+    throw new Error(
+      `harness-shim: ${SHIM_SETTINGS.surfaces} is not a list of the surfaces ${SURFACES.join(", ")}, ` +
+      "each named at most once, with a comma and nothing else between two",
+    );
+  }
+  return surfaces;
+}
+
+/**
+ * What the shim holds each receipt to, as the receipt settings name it, or
+ * null when `HARNESS_SHIM_RECEIPT_KEY` is unset or empty: such a shim forwards
+ * no request whose answer owes one, which it could not check (RECEIPTS.md
+ * §2.6). The key is read as the gateway reads its root key
  * (`ed25519PublicKeyBytes`), and the epoch as it reads the one it signs at
  * (`RECEIPT_EPOCH`, src/routes/receipt-emitter.ts): decimal digits, 1 when
  * unset. The fingerprint is the actor's, as the gateway publishes it
@@ -593,9 +683,9 @@ export function receiptPin(getEnv: (k: string) => string | undefined): ReceiptPi
  * directory the shim starts in is not the operator's to choose when a run
  * starts it, and is made when there is none. A path that is not absolute, a
  * file the shim cannot open to append to or that is not a regular file, and a
- * log set where `pin` is null, as no request to `/mcp` is forwarded and no
- * receipt would be kept, stop the shim, by the setting's name and not its
- * value.
+ * log set where `pin` is null, as no request whose answer owes a receipt is
+ * forwarded and none would be kept, stop the shim, by the setting's name and
+ * not its value.
  */
 function receiptLogAt(getEnv: (k: string) => string | undefined, pin: ReceiptPin | null): ReceiptLog | null {
   const name = SHIM_SETTINGS.receiptLog;
@@ -616,10 +706,11 @@ function receiptLogAt(getEnv: (k: string) => string | undefined, pin: ReceiptPin
 function loadConfig(getEnv: (k: string) => string | undefined): ShimConfig {
   const port = listenPort(getEnv);
   const cloisterBaseUrl = gatewayOrigin(getEnv);
+  const surfaces = surfacesNamed(getEnv);
   const preserveAuth = (getEnv(SHIM_SETTINGS.preserveAuth) ?? "") !== "";
   const receipts = receiptPin(getEnv);
   const receiptLog = receiptLogAt(getEnv, receipts);
-  return { port, cloisterBaseUrl, preserveAuth, receipts, receiptLog };
+  return { port, cloisterBaseUrl, surfaces, preserveAuth, receipts, receiptLog };
 }
 
 /**

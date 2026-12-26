@@ -29,7 +29,9 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -42,8 +44,9 @@ import {
   renewingSource,
   usableAt,
 } from "../../src/harness-shim/certificate-source.ts";
-import { certificateSource, createShimServer } from "../../src/harness-shim/index.ts";
+import { certificateSource, createShimServer, HARNESS_SURFACES } from "../../src/harness-shim/index.ts";
 import { base64UrlEncode } from "../../src/wire/base64.ts";
+import { closed, listening } from "./fixtures/harness-shim.mjs";
 
 /** @typedef {import("../../src/harness-shim/lease-signer.ts").EphemeralIdentity} EphemeralIdentity */
 
@@ -94,7 +97,10 @@ const { identity: IDENTITY } = await RUN.issue();
  * @returns {Promise<{status: number, body: string, failure: string}>}
  */
 async function request(source) {
-  const server = createShimServer({ port: 0, cloisterBaseUrl: "http://127.0.0.1:1", preserveAuth: false, receipts: null, receiptLog: null }, source);
+  const server = createShimServer(
+    { port: 0, cloisterBaseUrl: "http://127.0.0.1:1", surfaces: HARNESS_SURFACES, preserveAuth: false, receipts: null, receiptLog: null },
+    source,
+  );
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const { port } = server.address();
   const realError = console.error;
@@ -117,6 +123,40 @@ async function request(source) {
     await new Promise((r) => server.close(r));
   }
 }
+
+test("a certificate is asked for once the request is whole, however long that takes", async (t) => {
+  let asked = 0;
+  const server = createShimServer(
+    { port: 0, cloisterBaseUrl: "http://127.0.0.1:1", surfaces: HARNESS_SURFACES, preserveAuth: false, receipts: null, receiptLog: null },
+    () => {
+      asked += 1;
+      return IDENTITY;
+    },
+  );
+  const port = await listening(server);
+  t.after(() => closed(server));
+  t.mock.method(console, "error", () => {});
+  const req = httpRequest({
+    host: "127.0.0.1",
+    port,
+    method: "POST",
+    path: "/vault/proxy/svc/v1/messages",
+    headers: { "content-length": "2", expect: "100-continue" },
+    agent: false,
+    timeout: 5_000,
+  });
+  req.on("timeout", () => req.destroy(new Error("the shim did not answer within 5 s")));
+  req.flushHeaders();
+  // The server tells its client to go on as it hands the shim the request, so
+  // by now the shim has begun on it, and waits for its content.
+  await once(req, "continue");
+  assert.equal(asked, 0, "none is asked for while the content is on its way");
+  req.end("{}");
+  const [answer] = await once(req, "response");
+  answer.resume();
+  assert.equal(answer.statusCode, 502, "signed, and sent to a gateway that is not there");
+  assert.equal(asked, 1);
+});
 
 test("an async source is awaited, not handed to the signer as a Promise", async () => {
   let resolved = null;

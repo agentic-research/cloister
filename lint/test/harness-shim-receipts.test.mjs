@@ -23,7 +23,7 @@ import { createHash } from "node:crypto";
 import { Server } from "node:http";
 import { gzipSync } from "node:zlib";
 
-import { createShimServer, receiptPin, startShim } from "../../src/harness-shim/index.ts";
+import { createShimServer, HARNESS_SURFACES, receiptPin, startShim } from "../../src/harness-shim/index.ts";
 import { base64Encode, base64UrlDecode } from "../../src/wire/base64.ts";
 import { INTERLACE_RECEIPT_HEADER } from "../../src/wire/receipts.ts";
 import { closed, listening, runIdentity } from "./fixtures/harness-shim.mjs";
@@ -61,10 +61,13 @@ async function shimBeforeGateway(t, options = {}) {
   const { identity } = await runIdentity();
   const asked = { count: 0 };
   const receipts = options.receipts === undefined ? pinOf(key) : options.receipts;
-  const shim = createShimServer({ port: 0, cloisterBaseUrl: gatewayOrigin, preserveAuth: false, receipts, receiptLog: null }, () => {
-    asked.count += 1;
-    return identity;
-  });
+  const shim = createShimServer(
+    { port: 0, cloisterBaseUrl: gatewayOrigin, surfaces: HARNESS_SURFACES, preserveAuth: false, receipts, receiptLog: null },
+    () => {
+      asked.count += 1;
+      return identity;
+    },
+  );
   const shimPort = await listening(shim);
   t.after(async () => {
     await closed(shim);

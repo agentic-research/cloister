@@ -24,7 +24,7 @@ import { Server } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 
-import { createShimServer, startShim } from "../../src/harness-shim/index.ts";
+import { createShimServer, HARNESS_SURFACES, startShim } from "../../src/harness-shim/index.ts";
 import { KEPT_RECEIPT_VERSION, openReceiptLog } from "../../src/harness-shim/receipt-log.ts";
 import { base64Decode, base64Encode, base64UrlDecode } from "../../src/wire/base64.ts";
 import { readCanonicalRequest } from "../../src/wire/lease-envelope.ts";
@@ -91,7 +91,7 @@ async function shimBeforeGateway(t, receiptLog) {
   const gatewayOrigin = `http://127.0.0.1:${await listening(gateway)}`;
   const { identity } = await runIdentity();
   const shim = createShimServer(
-    { port: 0, cloisterBaseUrl: gatewayOrigin, preserveAuth: false, receipts: pinOf(key), receiptLog },
+    { port: 0, cloisterBaseUrl: gatewayOrigin, surfaces: HARNESS_SURFACES, preserveAuth: false, receipts: pinOf(key), receiptLog },
     () => identity,
   );
   const shimPort = await listening(shim);

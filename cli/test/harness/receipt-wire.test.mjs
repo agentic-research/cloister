@@ -32,7 +32,7 @@ import { stopGroup } from "../../lib/child-processes.mjs";
 import { wranglerBin } from "../../lib/dev/wrangler-bin.mjs";
 import { ENV_FILE_SETTINGS, envFileArgs } from "../../lib/dev/wrangler-env-files.mjs";
 import { wranglerEnvironment } from "../../lib/harness/environment.mjs";
-import { createShimServer } from "../../../src/harness-shim/index.ts";
+import { createShimServer, HARNESS_SURFACES } from "../../../src/harness-shim/index.ts";
 import { openReceiptLog } from "../../../src/harness-shim/receipt-log.ts";
 import { base64Decode, base64UrlDecode, base64UrlEncode } from "../../../src/wire/base64.ts";
 import { canonicalRequestBytes, readCanonicalRequest } from "../../../src/wire/lease-envelope.ts";
@@ -204,7 +204,10 @@ test("a receipt the gateway makes verifies over the answer a peer of a run's wra
     const logPath = join(dir, "receipts.jsonl");
     const receiptLog = openReceiptLog(logPath);
     t.after(() => receiptLog.close());
-    const shim = createShimServer({ port: 0, cloisterBaseUrl: origin, preserveAuth: false, receipts, receiptLog }, () => identity);
+    const shim = createShimServer(
+      { port: 0, cloisterBaseUrl: origin, surfaces: HARNESS_SURFACES, preserveAuth: false, receipts, receiptLog },
+      () => identity,
+    );
     await new Promise((done) => shim.listen(0, "127.0.0.1", () => done(undefined)));
     t.after(() => new Promise((done) => shim.close(() => done(undefined))));
     const { port: shimPort } = /** @type {import("node:net").AddressInfo} */ (shim.address());
