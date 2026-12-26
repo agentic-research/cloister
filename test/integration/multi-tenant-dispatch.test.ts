@@ -24,23 +24,15 @@
 //     - Concurrent probe load to stress the WeakMap match cache + the
 //       warnedBindings throttle Set together
 //
-//   Per the user's "are we testing reality" framing (2026-06-22): the
-//   substrate's operator-facing path to declare `tenantDispatch` in
-//   `cluster.toml` is not yet shipped (the implementation epic
-//   `cloister-f289c8` is the path to that). Until then, this file is the
-//   closest production-shaped exercise of the multi-tenant dispatch
-//   surface — the manifest pipeline is real, the workerd isolate is real,
-//   the routes are real, the only thing simulated is the upstream tenant
-//   workerds (stub Fetchers).
+//   The manifest pipeline is real, the workerd isolate is real and the
+//   routes are real; the upstream tenant workerds are stub Fetchers.
+//   `gen/test/emit-workerd-code.test.mjs` runs two real ones, behind the
+//   gateway `recipes/multi-tenant-smoke` renders.
 //
 // Properties pinned:
 //
 //   - §13.7.1 / cloister-92e846 (C1): one 404, whole, for every request
 //     that is not dispatched — unmatched, unwired-binding, path-not-found
-//   - §13.7.6(b) / cloister-92e846: path-prefix scan walks all rows (proven
-//     via first-match-preservation under table extension)
-//   - §13.7.6(c) / cloister-92e846: match() + handle() share one scan via
-//     the WeakMap cache (verified by direct cache inspection)
 //   - §13.7.6(d) / cloister-9339c0 (C3): unwired-binding warn fires AT
 //     MOST ONCE per binding regardless of probe count, AND never echoes
 //     the tenant name
@@ -218,25 +210,6 @@ describe("multi-tenant reality smoke: instantiate() → TenantDispatchRoute (clo
       const answer = await router.handle(new Request(url), env, createExecutionContext());
       expect(await wholeAnswer(answer), url).toEqual(NOT_FOUND);
     }
-  });
-
-  it("match() + handle() share scan via WeakMap (§13.7.6(c)): cache populated after match()", async () => {
-    const route = buildRoute();
-    const { fetcher: aliceF } = makeStubFetcher("alice");
-    const env = { T_ALICE: aliceF } as unknown as Env;
-
-    const req = new Request("https://alice.example/x");
-    expect(route.match(req)).toBe(true);
-
-    const cache = (route as unknown as {
-      matchCache: WeakMap<Request, unknown>;
-    }).matchCache;
-    expect(cache.has(req)).toBe(true);
-
-    // handle() reuses cache — verify behavior + status; the no-double-scan
-    // property is structural (see resolveMatch() source).
-    const res = await route.handle(req, env);
-    expect(res.status).toBe(200);
   });
 
   it("concurrent probes against the same tenant: warn throttle holds, all requests forwarded", async () => {

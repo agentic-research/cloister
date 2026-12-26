@@ -3,7 +3,8 @@
 // Unit tests for the per-tenant dispatch route (ADR-0030 §A2 /
 // cloister-0f144c).
 //
-// Properties pinned (these are the §13.7.1 + §13.7.5 contract):
+// Properties pinned (the router's half of threat model §13.7.1 and §13.7.6;
+// gen/test/emit-workerd-code.test.mjs runs two tenants behind it):
 //   - SNI mode: exact host-header match (O(1) hash-table lookup)
 //   - Path-prefix mode: starts-with match with separator-aware
 //     boundary (`/t/alice` matches `/t/alice/foo` but NOT `/t/alice-bar`)
@@ -104,7 +105,7 @@ describe("compileDispatchTable: validation", () => {
         { name: "alice", mode: "sni", matchValue: "shared.example", binding: "T1" },
         { name: "bob",   mode: "sni", matchValue: "shared.example", binding: "T2" },
       ])),
-    ).toThrow(/duplicate SNI matchValue/);
+    ).toThrow(new TypeError('tenantDispatch: duplicate SNI matchValue "shared.example" (tenants "alice" and "bob")'));
   });
 
   it.each(["Alice.example", "alice.example:443", "user@alice.example", "a b", "bücher.example"])(
@@ -309,139 +310,83 @@ describe("TenantDispatchRoute: end-to-end", () => {
   });
 });
 
-// ── cloister-92e846 / §13.7.6(b): path-prefix scan is constant-time WRT row position ─
+// ── cloister-92e846 / §13.7.6(b), (c): what a scan of the table reads ────
+
+/**
+ * Path-prefix rows that write each read of their prefix into `read`. A
+ * compiled table keeps the rows it is given, so what a scan reads of the
+ * table is counted here, with no clock.
+ */
+function rowsThatCount(...prefixes: string[]): { read: string[]; tenants: TenantDispatchSpec["tenants"] } {
+  const read: string[] = [];
+  return {
+    read,
+    tenants: prefixes.map((prefix) => ({
+      name: `tenant at ${prefix}`,
+      mode: "path-prefix",
+      get matchValue() {
+        read.push(prefix);
+        return prefix;
+      },
+      binding: "T_ANY",
+    })),
+  };
+}
 
 describe("§13.7.6(b): path-prefix scan does not early-break (cloister-92e846)", () => {
-  // We can't measure wall-clock timing in a unit test (workerd quantizes
-  // and Node's perf is noisy), so we pin the STRUCTURAL property: every
-  // row's prefix is examined on every call, regardless of which row
-  // matches. We do this by spying on a custom .startsWith via String
-  // proxying — too brittle. Instead we count via a derived invariant:
-  // the function returns AFTER iterating all rows, so any side effect
-  // we attach to row iteration must fire N times.
-  //
-  // Practical approach: build a table with a sentinel row whose
-  // matchValue intentionally would NOT match the request URL. Verify
-  // that probing an earlier-matching row STILL terminates correctly
-  // (preserving first-match-precedence) — which is sufficient evidence
-  // that we kept walking past the match point in the iteration order.
+  // A scan that stopped at the row it matched would read fewer rows for a
+  // tenant declared early, and the time a request takes would say where in
+  // the table its tenant is.
+  it.each([
+    ["the first row matches", "/t/alice/x", "tenant at /t/alice"],
+    ["a row between two others matches", "/t/bob/x", "tenant at /t/bob"],
+    ["the last row matches", "/t/carol/x", "tenant at /t/carol"],
+    ["no row matches", "/t/dave/x", undefined],
+  ])("reads every row once, in the table's order, when %s", (_, path, tenant) => {
+    const { read, tenants } = rowsThatCount("/t/alice", "/t/bob", "/t/carol");
+    const table = compileDispatchTable(makeSpec(tenants));
+    read.length = 0;
+    expect(matchTenant(table, makeRequest(`https://router.example${path}`))?.row.name).toBe(tenant);
+    expect(read).toEqual(["/t/alice", "/t/bob", "/t/carol"]);
+  });
 
   it("first-match precedence preserved even when subsequent rows would also match", () => {
-    // Both /t/a and /t/a/sub would match the request URL /t/a/sub/x;
-    // table order puts /t/a first, so first-match wins. If early-break
-    // were re-introduced, this test would still pass — but the
-    // strucutral property below covers the timing-relevant case.
+    // Both prefixes hold the request's path, and the table names /t/a first.
     const table = compileDispatchTable(makeSpec([
       { name: "a-outer",  mode: "path-prefix", matchValue: "/t/a",     binding: "T_OUTER" },
       { name: "a-inner",  mode: "path-prefix", matchValue: "/t/a/sub", binding: "T_INNER" },
     ]));
     const r = matchTenant(table, makeRequest("https://router.example/t/a/sub/x"));
-    expect(r?.row.name).toBe("a-outer"); // first-match
-    expect(r?.strippedPath).toBe("/sub/x"); // /t/a stripped, leaving /sub/x
-  });
-
-  it("structural: matchTenant returns the SAME first match regardless of whether later rows match too", () => {
-    // Two equivalent tables: same prefix order, but the second has
-    // additional later rows that also match. If we early-broke, both
-    // would short-circuit at the first match and return identically.
-    // After the §13.7.6(b) fix, both still return the first match —
-    // and (more importantly) the function ITSELF doesn't return early,
-    // which we can't observe directly. We assert the result agreement
-    // as a baseline; the timing property is documented in the source.
-    const tableA = compileDispatchTable(makeSpec([
-      { name: "alice", mode: "path-prefix", matchValue: "/t/alice", binding: "TA" },
-    ]));
-    const tableB = compileDispatchTable(makeSpec([
-      { name: "alice", mode: "path-prefix", matchValue: "/t/alice", binding: "TA" },
-      { name: "bob",   mode: "path-prefix", matchValue: "/t/bob",   binding: "TB" },
-      { name: "alice-also", mode: "path-prefix", matchValue: "/t/alice", binding: "TC" },
-    ]));
-    const req = makeRequest("https://router.example/t/alice/x");
-    const a = matchTenant(tableA, req);
-    const b = matchTenant(tableB, req);
-    expect(a?.row.name).toBe("alice");
-    expect(b?.row.name).toBe("alice"); // first match wins; bob + alice-also examined but not returned
-  });
-
-  it("no path-prefix row matches → null (full table walked, no false positive)", () => {
-    const table = compileDispatchTable(makeSpec([
-      { name: "alice", mode: "path-prefix", matchValue: "/t/alice", binding: "TA" },
-      { name: "bob",   mode: "path-prefix", matchValue: "/t/bob",   binding: "TB" },
-      { name: "carol", mode: "path-prefix", matchValue: "/t/carol", binding: "TC" },
-    ]));
-    const r = matchTenant(table, makeRequest("https://router.example/t/dave/x"));
-    expect(r).toBe(null);
+    expect(r?.row.name).toBe("a-outer");
+    expect(r?.strippedPath).toBe("/sub/x");
   });
 });
 
-// ── cloister-92e846 / §13.7.6(c): match() / handle() dedup via WeakMap cache ─
-
 describe("§13.7.6(c): match() and handle() share a per-request scan cache (cloister-92e846)", () => {
-  it("handle() does NOT call matchTenant a second time when match() was already called", async () => {
-    // Spy on matchTenant via a route-instance-level counter. We can't
-    // intercept the exported function from inside the route, but we can
-    // count calls indirectly by routing requests through a small fixture
-    // that uses a derived counter. Workable approach: use a tiny custom
-    // path-prefix table where matchTenant ALSO mutates a Map keyed by
-    // request URL — but matchTenant is pure. Instead, assert behavior
-    // via WeakMap presence: after match() returns true, the cache MUST
-    // have an entry for this request.
-    const { fetcher } = makeStubFetcher();
-    const route = new TenantDispatchRoute(makeSpec([
-      { name: "alice", mode: "sni", matchValue: "alice.example", binding: "T_ALICE" },
-    ]));
-    const env = { T_ALICE: fetcher } as unknown as Env;
-    const req = makeRequest("https://alice.example/x");
-
-    // First call: match() populates the cache.
-    expect(route.match(req)).toBe(true);
-
-    // Inspect the private cache via type cast — internal API; test is
-    // tightly coupled to the implementation by design (this is the
-    // §13.7.6(c) invariant).
-    const cache = (route as unknown as {
-      matchCache: WeakMap<Request, unknown>;
-    }).matchCache;
-    expect(cache.has(req)).toBe(true);
-
-    // handle() re-reads from cache; result is the same row, no new scan.
-    const res = await route.handle(req, env);
-    expect(res.status).toBe(200);
+  it("a request matched and then handled is scanned once, and each request for itself", async () => {
+    const { read, tenants } = rowsThatCount("/t/alice", "/t/bob");
+    const { fetcher, lastUrl } = makeStubFetcher();
+    const route = new TenantDispatchRoute(makeSpec(tenants));
+    for (const path of ["/t/bob/x", "/t/alice/y"]) {
+      const request = makeRequest(`https://router.example${path}`);
+      read.length = 0;
+      expect(route.match(request)).toBe(true);
+      expect((await route.handle(request, { T_ANY: fetcher } as unknown as Env)).status).toBe(200);
+      expect(new URL(lastUrl()!).pathname).toBe(path.slice(-2));
+      expect(read, path).toEqual(["/t/alice", "/t/bob"]);
+    }
   });
 
-  it("cache miss for never-matched request: handle() computes fresh (defensive)", async () => {
-    const route = new TenantDispatchRoute(makeSpec([
-      { name: "alice", mode: "sni", matchValue: "alice.example", binding: "T_ALICE" },
-    ]));
-    const env = {} as Env;
-    // Direct call to handle() without prior match() — handle() should
-    // still work via the resolveMatch() fallback compute path.
-    const req = makeRequest("https://nope.example/x");
-    const res = await route.handle(req, env);
-    // Cache populated by handle()'s own resolveMatch() call.
-    const cache = (route as unknown as {
-      matchCache: WeakMap<Request, unknown>;
-    }).matchCache;
-    expect(cache.has(req)).toBe(true);
-    // Match result was null → 404.
-    expect(res.status).toBe(404);
-  });
-
-  it("distinct requests cache independently (WeakMap key is the request object)", async () => {
-    const route = new TenantDispatchRoute(makeSpec([
-      { name: "alice", mode: "sni", matchValue: "alice.example", binding: "T_ALICE" },
-    ]));
-    const reqA = makeRequest("https://alice.example/x");
-    const reqB = makeRequest("https://nope.example/x");
-    route.match(reqA);
-    route.match(reqB);
-    const cache = (route as unknown as {
-      matchCache: WeakMap<Request, unknown>;
-    }).matchCache;
-    expect(cache.has(reqA)).toBe(true);
-    expect(cache.has(reqB)).toBe(true);
-    expect(cache.get(reqA)).not.toBe(null); // alice matched
-    expect(cache.get(reqB)).toBe(null);     // nope did not
+  it("a request no row takes is scanned once, whether match() is asked first or handle() alone", async () => {
+    const { read, tenants } = rowsThatCount("/t/alice", "/t/bob");
+    const route = new TenantDispatchRoute(makeSpec(tenants));
+    for (const asked of [true, false]) {
+      const request = makeRequest("https://router.example/t/dave/x");
+      read.length = 0;
+      if (asked) expect(route.match(request)).toBe(false);
+      expect((await route.handle(request, {} as Env)).status).toBe(404);
+      expect(read, `match() asked first: ${asked}`).toEqual(["/t/alice", "/t/bob"]);
+    }
   });
 });
 
@@ -519,27 +464,5 @@ describe("§13.7.6 contract: unwired-binding warn does not enumerate tenants (cl
       expect(arg).not.toContain("alice");
       expect(arg).not.toContain("bob");
     }
-  });
-});
-
-// ── §13.7.5 contract: app_protocol labels are NOT authorization ──────────
-
-describe("§13.7.5 contract: dispatch does not gate access (labels ≠ auth)", () => {
-  it("dispatch route doesn't read app_protocol; it only does routing", () => {
-    // The dispatch route's match logic looks at host + path only. It
-    // doesn't read [[edges]] or app_protocol at all — those are
-    // metadata for routing+observability, not access-control. Any
-    // tenant that matches the table gets forwarded; the destination
-    // tenant's lease middleware enforces authorization per ADR-0007.
-    const route = new TenantDispatchRoute(makeSpec([
-      { name: "alice", mode: "sni", matchValue: "a.example", binding: "T_ALICE" },
-    ]));
-    const req = makeRequest("https://a.example/x");
-    expect(route.match(req)).toBe(true);
-    // The route doesn't expose any "authorize" hook — its only
-    // public API is match()/handle(). §13.7.5 contract structurally
-    // enforced: there's no way to wire app_protocol into the
-    // dispatch decision.
-    expect(typeof (route as unknown as Record<string, unknown>).authorize).toBe("undefined");
   });
 });

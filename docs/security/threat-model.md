@@ -15,6 +15,21 @@ audit_log: _agent_log/theoretical-foundations-analyst_2026-05-09_agent_log.md (g
 > or known-weak — is recorded in §11 *Test contract*. Do not skip §11; that
 > is where the tests-vs-claims accounting lives.
 
+## Status update 2026-12-26 — two tenants' gateways run behind one
+
+The entries on tenants (§13.7) name the tests that hold them, by file and by
+title, and say **OPEN** where none does. The gate runs this repository's
+gateway as two tenants, each with a store and an authority of its own, behind
+the gateway the multi-tenant recipe renders:
+
+| Entry | What the tests show | Test |
+|---|---|---|
+| §13.7.1 | A tenant's gateway discloses the peers of its own store, and answers for a peer of another tenant's as for one no gateway knows | `gen/test/emit-workerd-code.test.mjs` |
+| §13.7.2 | A tenant's gateway killed while it writes, and started again on its store, discloses every write it answered, each linked to the one before it | `gen/test/emit-workerd-code.test.mjs` |
+| §13.7.4 | While it is gone, the other tenant's gateway answers as it did, and takes a write | `gen/test/emit-workerd-code.test.mjs` |
+| §13.7.5 | A gateway is given the same config, declaration and start under each label a binding's connection may carry, and refuses a call with no lease, and one under another tenant's authority | `cli/test/cluster/gateway-config.test.mjs`, `gen/test/emit-workerd-code.test.mjs` |
+| §13.7.6 | A lookup reads every row of the tenant table once, whichever row matches, and a request is looked up once | `test/routes/tenant-dispatch.test.ts` |
+
 ## Status update 2026-12-25 — an upload is asked after, and ended, by its own push
 
 A client can say where in an upload a request's body goes, ask how much of the
@@ -1211,16 +1226,19 @@ The threat surface this opens:
 
 | # | Adversary capability | Defensive invariant | Status |
 |---|---|---|---|
-| 9.1 | Read another peer's chain by enumerating fingerprints | The endpoint MUST scope strictly by fp; ADR-0007 amendment 3 specifically renames `prev_self_hash → prev_self_ref` to make per-peer scoping safe. | §11 row D.2 (proposed) |
-| 9.2 | Selective oracle — request multiple fingerprints, learn the existence of a third-party relationship | Return shapes must be identical for "absent" and "present-but-rejected" responses (constant-time error path) | §11 row D.3 (proposed) |
+| 9.1 | Read another peer's chain by enumerating fingerprints | The endpoint MUST scope strictly by fp; ADR-0007 amendment 3 specifically renames `prev_self_hash → prev_self_ref` to make per-peer scoping safe. | Held: §11 row D.2 |
+| 9.2 | Selective oracle — request multiple fingerprints, learn the existence of a third-party relationship | Return shapes must be identical for "absent" and "present-but-rejected" responses (constant-time error path) | Held: §11 row D.3 |
 | 9.3 | Divergence-detection bypass — peer claims a different chain head; cloister can lie | The disclosure response is signed; a third-party auditor with both peers' versions plus the cluster master pubkey can independently verify which is canonical | Held: each page carries its receipt (§11 row L.21), the peer's counter row (D.1) and each row's signed request (D.6) |
-| 9.4 | Paginated-tail oracle — attacker requests `?from_seq=N` and learns whether the chain has reached N | Cursor is a signed token over `(fp, from_seq, ts)`; cloister rejects unsigned cursors | §11 row D.5 (proposed) |
+| 9.4 | Paginated-tail oracle — attacker requests `?from_seq=N` and learns whether the chain has reached N | Cursor is a signed token over `(fp, from_seq, ts)`; cloister rejects unsigned cursors | Held: §11 row D.5 |
 | 9.4.b | **Cross-peer timing oracle** — attacker times multiple 404 responses (auth-fail / bad-cursor / unknown-peer) and distinguishes them by the wall-clock cost of the DO read. Originally the no-peer path early-returned (~0.03 ms), the peer-exists-but-rejected path returned only after fetching the full chain (~0.53 ms) — a 17× signal. | **CLOSED 2026-05-10** — `cloister-1c42ae`. Every 404 path runs the same constant-cost existence probe (`TrustStore.peerHasChain`, `SELECT 1 ... LIMIT 1` on both `peer_attestations` and `pending_attestations`), and rows themselves are fetched ONLY on the happy path. Post-fix bench (`docs/perf/2026-05-10-disclosure-endpoint.md`): no-peer-404 = 0.345 ms, bad-cursor-404 = 0.285 ms, delta = 0.060 ms (~17% of mean, well inside workerd's 1ms `performance.now()` quantization floor). The pre-fix path (`listAttestationsForPeer` returning row-count-proportional bytes) is the row-count-marshaling oracle this fix retires; using the existence probe makes the DO RPC return a single boolean of constant marshaling cost regardless of chain length. | **CLOSED** — `cloister-1c42ae`; pinned by `test/trust-store.test.ts` (peerHasChain constant-shape contract) + `test/perf/disclosure-endpoint.test.ts` (empirical timing parity). |
 
-**Honest disposition.** This is all paper today. The endpoint is the
-load-bearing seam for §13.2's third-party verifiability. Until the
-implementation lands AND a verifier-against-malicious-cloister test
-passes, the §13.2 claim has not been validated end-to-end.
+**Honest disposition.** The endpoint is the load-bearing seam for §13.2's
+third-party verifiability. A verifier that holds the master key checks each
+record apart from the gateway, and refuses one altered at any step it reads:
+`test/spec/interlace-disclosure.test.ts` (`refuses %s at step %i`), and
+`test/security/disclosure-attestation-smoke.test.ts` (`a third party checks the row bead_create wrote from the peer's page: the page is the gateway's, the row's request is the call the peer signed, and content_hash links BlobStore ↔ BeadStore ↔ disclosure`).
+**OPEN**: no test has a gateway leave a row out of its page, which no check of
+one record can see (§13.2).
 
 ## 10. Seam: compute substrate (workerd today; Firecracker / WASI per ADR-0009)
 
@@ -1365,7 +1383,7 @@ under the current bead (cloister-bd32b1) or a derivative bead.
 | D.2 | **CLOSED** — Per-fp scoping (cannot read another peer's chain) | `cloister-bdef0c` (closed). URLPattern `/interlace/peers/:fp` extracts the param; `test/routes/disclosure.test.ts` ("scopes strictly: PEER's data is not leaked through PEER2's URL") |
 | D.3 | **CLOSED** — Constant-time error path for "absent" vs "rejected" | `cloister-c7a184` (closed). Every error class is answered by `notFound`, which takes no reason: one status, one set of headers and one fixed-length body, interlace-spec 0.1.0 §5.3's, held to its vector by `test/routes/not-found.test.ts`. `test/routes/disclosure.test.ts` ("indistinguishability: gate-on auth-fail body == gate-off not-found body") |
 | D.4 | **CLOSED** — Response includes cluster master pubkey for offline verification | `cloister-bdef0c` (closed). JSONL header record carries `master_public_key` (base64-std). `test/routes/disclosure.test.ts`. A verifier compares it with the master key it holds and takes no key from the page (interlace-spec 0.2.0-draft `DISCLOSURE.md` §5, 2026-12-24) |
-| D.5 | **CLOSED** — Cursor is signed; unsigned cursors rejected | `cloister-bdef0c` + `cloister-c7a184` (closed). HMAC-SHA256 over canonical JSON `{peerFp, fromSeq, ts}`. `test/routes/disclosure.test.ts` ("rejects unsigned cursor", "rejects cursor signed for different peer", "rejects cursor signed by different HMAC key") |
+| D.5 | **CLOSED** — Cursor is signed; unsigned cursors rejected | `cloister-bdef0c` + `cloister-c7a184` (closed). HMAC-SHA256 over canonical JSON `{peerFp, fromSeq, ts}`. `test/routes/disclosure.test.ts` (``rejects an unsigned cursor (`since=raw_seq`) — paginated-tail oracle defense``, `rejects a cursor signed for a different peer (cross-peer cursor reuse)`, `rejects a cursor signed by a DIFFERENT HMAC key`) |
 | D.6 | **CLOSED** — A row's signature can be checked from the response | Closed 2026-12-24. Each row carries the request its `sig_b64` signs: the canonical request bytes the lease check verified (`request_b64`) and their SHA-256 (`request_hash`), which BlobStore holds; a row written before carries `null` for both. A verifier checks a record with a master key it holds and takes none from the page (interlace-spec 0.2.0-draft `DISCLOSURE.md` §5). `test/routes/disclosure.test.ts` ("DisclosureRoute — the request each row's signature covers"), `test/security/disclosure-attestation-smoke.test.ts` (a third party checks the row `bead_create` wrote), `test/spec/interlace-disclosure.test.ts` (the vector). `cloister-ca2582` |
 | D.7 | A request that reaches no route and no tenant is answered as a disclosure that is refused is, whole: a host or a path no tenant's row matches, a tenant whose binding is not wired, and a path a gateway serves nothing at (§13.7.1; ADR-0002, amended 2026-12-25) | "is answered alike where no tenant is, where one's binding is not wired, and by a tenant's own gateway" + "is answered 404 by the gateway %s declares, at a path no route of it claims" (test/routes/not-found.test.ts) + "answers alike every request it does not dispatch: for a tenant whose binding is not wired, and for one that is not there (§13.7.1)" (test/integration/multi-tenant-dispatch.test.ts) + "a request the gateway has nothing for is answered alike, byte for byte: where no tenant is, and by a tenant's own gateway (ADR-0002, amended 2026-12-25)" (gen/test/emit-workerd-code.test.mjs). `cloister-ca2582` |
 | D.8 | A peer's disclosure path, asked by any method but GET, is answered 405 by the Router, from the declaration alone: it hands the request to no route and reaches no store, so the answer is the same for every peer (§9.2; ADR-0002, amended 2026-12-25) | "at %s, is told it is served by %s" (test/routes/method-not-allowed.test.ts) + "hands no route a request it refuses, and a route each one it takes" (test/router.test.ts). `cloister-ca2582` |
@@ -1903,20 +1921,13 @@ documented.
 ## 13.7 Multi-workerd substrate (ADR-0030 / cloister-f289c8)
 
 Added 2026-06-22 to capture the threat-model invariants the ADR-0030
-multi-workerd direction extends — five new entries scoped to the
+multi-workerd direction extends — entries scoped to the
 substrate that workerd-process-per-tenant adds OUTSIDE V8's
 slice-grant boundary (ADR-0013 stays load-bearing INSIDE each
 per-tenant workerd).
 
-The §13.7 entries are the **contract** the implementation sub-beads
-test against:
-
-- vault-1 (`cloister-0ffb3f`) — tests against §13.7.1 + §13.7.2 +
-  §13.7.4
-- router-table (`cloister-0f144c`) — tests against §13.7.1 + §13.7.5
-- secrets-three-tier (`cloister-0f60a8`) — tests against §13.7.3
-- compose-emitter (`cloister-0ecb6c`) — tests against §13.7.4
-- app-protocol-validator (`cloister-0fa3d7`) — tests against §13.7.5
+Each entry's **Test ref** row names the tests that hold it, a file and the
+titles in it, and says **OPEN** where no test shows a part of it.
 
 ### 13.7.1 Per-tenant disclosure dispatch
 
@@ -1927,10 +1938,10 @@ disclosure MUST NOT reveal tenant T2's attestation chain.
 | Aspect | Detail |
 |---|---|
 | **Attack** | Cross-tenant peer enumeration: attacker probes `/interlace/peers/<fp>` against tenant T1's router endpoint hoping to learn T2's peer set or attestation state. |
-| **Mitigation** | Router dispatches by `route_mode` + `route_value` (SNI or path-prefix) per `[[tenants]]` to the target tenant's workerd. **Lease verification runs INSIDE the target workerd, not at the router** — this means the router is a pre-auth dispatcher: it absorbs body bytes and forwards before any signature check. Pre-auth surface explicitly captured in §13.7.6. Each tenant's workerd has its OWN TrustStore DO; the disclosure handler inside the dispatched-to workerd can only see its own tenant's `peer_attestations` table. **Constant-time 404**: the answer to a request no tenant's row takes, which is the Router's, and to one for a tenant whose binding is not wired MUST be the answer a tenant's disclosure gives a peer it refuses: `notFound` writes all three (`cloister-92e846`, `1d03ed9`; ADR-0002, amended 2026-12-25). `test/routes/not-found.test.ts` holds each whole to interlace-spec 0.1.0's vector, and `gen/test/emit-workerd-code.test.mjs` compares them byte for byte on the wire. |
+| **Mitigation** | The router dispatches by each tenant row's `mode` (`sni` or `path-prefix`) and `matchValue`, to the workerd its `binding` reaches. **Lease verification runs INSIDE the target workerd, not at the router** — this means the router is a pre-auth dispatcher: it absorbs body bytes and forwards before any signature check. Pre-auth surface explicitly captured in §13.7.6. Each tenant's workerd has its OWN TrustStore DO; the disclosure handler inside the dispatched-to workerd can only see its own tenant's `peer_attestations` table. **Constant-time 404**: the answer to a request no tenant's row takes, which is the Router's, and to one for a tenant whose binding is not wired MUST be the answer a tenant's disclosure gives a peer it refuses: `notFound` writes all three (`cloister-92e846`, `1d03ed9`; ADR-0002, amended 2026-12-25). |
 | **Constant-time** | Cross-tenant lookups + unknown-tenant lookups both collapse to the same 404 response shape (constant-time per §9.2 / §9.4); no peer-existence oracle across tenants. |
-| **Residual risk** | A misconfigured router (operator declares tenant T1 with SNI `t1.example` but the workerd serving T1's TrustStore actually has T2's storage attached) defeats the boundary. Caught by `cloister-104199` (lint-1) workerd-boundary property check. The 404s do not say whether a tenant is there, but what it answers anyone does: a page of a gateway's discovery documents, or the 405 it gives a method one of its paths does not take. So does the 502 a request gets when the tenant gives no answer, and so can the time an answer takes: the Router answers for a tenant that is not there itself, and asks one that is. A name that must not be known needs a gate in front of the Router. |
-| **Test ref** | router-table tests in `test/routes/tenant-dispatch.test.ts`; `test/routes/not-found.test.ts` and `gen/test/emit-workerd-code.test.mjs` for the 404; vault-1's `test/security/cross-tenant-vault.test.ts` exercises the cross-tenant 404 path |
+| **Residual risk** | A workerd that serves tenant T1 over a store that was T2's defeats the boundary. Of what a declaration says, two parts are held: no two bundles name one state (`assertStates`, `cli/lib/cluster/state.mjs`; ADR-0078 §4), and in a cluster that declares inputs a row's binding reaches the bundle of the row's name (`lint:bundle-isolation`, Inv 7). Nothing knows whose data a state holds, so one renamed in the declaration, or copied on the host, is the operator's to get right. The 404s do not say whether a tenant is there, but what it answers anyone does: a page of a gateway's discovery documents, or the 405 it gives a method one of its paths does not take. So does the 502 a request gets when the tenant gives no answer, and so can the time an answer takes: the Router answers for a tenant that is not there itself, and asks one that is. A name that must not be known needs a gate in front of the Router. |
+| **Test ref** | Two tenants' gateways behind one: `gen/test/emit-workerd-code.test.mjs` (`each tenant's gateway discloses the peers of its own store and admits its own authority's callers, and no other's (ADR-0030)`). The 404, whole: `test/routes/not-found.test.ts` (`is the answer interlace-spec 0.1.0 §5.3 writes, by its vector`, `is answered alike where no tenant is, where one's binding is not wired, and by a tenant's own gateway`), and on the wire `gen/test/emit-workerd-code.test.mjs` (`a request the gateway has nothing for is answered alike, byte for byte: where no tenant is, and by a tenant's own gateway (ADR-0002, amended 2026-12-25)`). Which row takes a request: `test/routes/tenant-dispatch.test.ts` (`TenantDispatchRoute: end-to-end`). What a declaration may say: `lint/test/bundle-isolation.test.mjs` (`Inv 7 — a tenant row named for another bundle than the one it reaches is rejected`) and `cli/test/cluster/state.test.mjs` (`two bundles naming one state are refused: two processes would write one store`) |
 
 ### 13.7.2 Silence-is-evidence holds per-tenant
 
@@ -1945,7 +1956,7 @@ T1's workerd.
 | **Mitigation** | TrustStore state is **persistent on disk** (DO storage = SQLite per ADR-0021). A workerd termination doesn't lose committed state; restart picks up where the previous instance left off. A peer auditing T1's disclosure post-restart sees the same chain. |
 | **Adversary capabilities** | A privileged operator who CAN both (a) kill T1's workerd AND (b) tamper with T1's DO storage on disk can rewrite history. This is the explicit threat boundary in §13.7.4. |
 | **Residual risk** | Supervisor compromise + disk write IS a catastrophic compromise of one tenant. The substrate does NOT defend against the supervisor itself; it scopes the blast radius to ONE tenant's chain (vs all-tenants pre-ADR-0030). |
-| **Test ref** | vault-1's `test/security/cross-tenant-vault.test.ts` — boot 2 tenants, write to each, kill tenant-A's workerd mid-write, verify tenant-B's chain unaffected on read; restart tenant-A's workerd, verify chain rejoin |
+| **Test ref** | `gen/test/emit-workerd-code.test.mjs` (`a tenant's gateway killed while it writes, and started again, discloses each write it answered, and another tenant's answers throughout (ADR-0030)`): four clients write to one tenant when its process is killed, the other tenant's chain is as it was, and the first, started again on its store, discloses each write it answered, in an unbroken chain its next write extends. It ends a process, not the machine under it |
 
 ### 13.7.3 Cluster master compromise = explicit threat boundary
 
@@ -1957,10 +1968,10 @@ tenants**. This is explicit, not implicit.
 |---|---|
 | **Attack** | Attacker exfiltrates the cluster master KEK source (Keychain entry, file, sign-helper key, etc.). With the root, attacker derives every cluster-tier tenant's KEK via HKDF + the public tenant_name list. |
 | **Mitigation** | Cluster master source is operator-controlled via ADR-0014 URL-spec resolver. Operator picks the protection level (Keychain / libsecret / age-encrypted file / hardware-key-backed sign-helper). The substrate makes no claims about the operator's choice. |
-| **Independent surface** | **Service-tier KEKs survive cluster-master compromise — DESIGN, not yet PROOF.** Per ADR-0030 §A3, service-tier secrets are operator-provisioned per service (separate URL-spec resolver target). An attacker with the cluster master CANNOT derive a service-tier KEK without ALSO compromising that service's separate source. **Empirical caveat (cloister-93d674 / C7-b):** as of 2026-06-22 there are NO service-tier consumers shipped in tree. The independent-surface property is structural-by-construction (HKDF input domains are different) but UNPROVEN against a deployed cross-tier read attempt because nothing tries to read across. First service-tier consumer to land MUST ship a property test that asserts cross-tier RPC returns "tier_mismatch" — see `vault/src/__tests__/kek-scope.test.ts:"cluster + service scopes are distinct types"` for the type-level pattern; the runtime-level pattern is open. |
+| **Independent surface** | **Service-tier KEKs survive cluster-master compromise — DESIGN, not yet PROOF.** Per ADR-0030 §A3, service-tier secrets are operator-provisioned per service (separate URL-spec resolver target). An attacker with the cluster master CANNOT derive a service-tier KEK without ALSO compromising that service's separate source. **Empirical caveat (cloister-93d674 / C7-b):** as of 2026-06-22 there are NO service-tier consumers shipped in tree. The independent-surface property is structural-by-construction (HKDF input domains are different) but UNPROVEN against a deployed cross-tier read attempt because nothing tries to read across. First service-tier consumer to land MUST ship a property test that asserts cross-tier RPC returns "tier_mismatch" — see `vault/src/__tests__/kek-scope.test.ts` (`cluster + service scopes are distinct types`) for the type-level pattern; the runtime-level pattern is open. |
 | **Adversary capabilities** | The substrate explicitly does NOT defend against operator-master compromise. The defense is operator opsec on the chosen URL-spec source. |
 | **Residual risk** | A deployment that uses cluster-tier for ALL secrets (no service-tier separation declared) has cluster-master-compromise = full-compromise. Operators who want service-tier separation MUST declare it. **Also:** until a service-tier consumer ships, the §A3 cross-tier defense is design-only — operators reading this section should NOT yet treat service-tier separation as a deployed mitigation. |
-| **Test ref** | `vault/src/__tests__/kek-scope.test.ts`: the same tenant name gives the same key, different names give independent keys, each tenant's key is pinned by known answers computed apart from the vault's code, and a cluster scope and a service scope are distinct types. `test/security/cross-tenant-vault.test.ts` runs the vault in workerd: an instance reached by name (`idFromName`, `getByName`) derives its name's key, and one woken through an id with no name (`idFromString`, `newUniqueId`) derives none (ADR-0030 §A3, amended 2026-12-21); `lint:vault-id-source` refuses the gateway's code such an id for the vault. Threat-model entry asserts but does NOT test the master-compromise → tenant-compromise property (it's structural by HKDF). |
+| **Test ref** | A tenant's key follows from the root and the tenant's name: `vault/src/__tests__/kek-scope.test.ts` (`is deterministic: same inputs → same output`, `each tenant gets distinct bytes from the same root`, and `deriveClusterTenantKek: known answers, computed apart from this code`). So whoever holds the root has each tenant's: `test/security/cross-tenant-vault.test.ts` (`attacker holding cluster master CAN re-derive any tenant's KEK from tenantName (the explicit threat-model boundary)`). A service's key comes from a source of its own: `vault/src/__tests__/kek-scope.test.ts` (`service-tier KEK is NOT derivable from the cluster root`, `cluster + service scopes are distinct types`). In workerd, an instance reached by name (`idFromName`, `getByName`) derives its name's key, and one woken through an id with no name (`idFromString`, `newUniqueId`) derives none (ADR-0030 §A3, amended 2026-12-21): `test/security/cross-tenant-vault.test.ts` (`a vault's tenant key is its name's, and a vault with no name has none (ADR-0030 §A3, amended 2026-12-21)`); `lint:vault-id-source` refuses the gateway's code such an id for the vault. **OPEN**: a cross-tier read refused at run time, for which there is no service-tier consumer yet |
 
 ### 13.7.4 Workerd-process termination is a denial vector
 
@@ -1971,27 +1982,29 @@ threat boundary.
 | Aspect | Detail |
 |---|---|
 | **Attack 1 (cross-tenant denial)** | Attacker inside tenant T1's workerd attempts to SIGTERM tenant T2's workerd, drain T2's disk, or starve T2 of CPU/memory. |
-| **Mitigation 1** | Process boundary is kernel-enforced. T1's workerd has no signal capability over T2's PID, no write access to T2's storage volume (per-tenant volume per A1 compose), no shared resource limits (compose `cpus:` + `mem_limit:` per-service). |
+| **Mitigation 1** | Process boundary is kernel-enforced. T1's workerd has no signal capability over T2's PID, no write access to T2's storage volume (per-tenant volume per A1 compose), and no share in the CPU and memory T2's bundle declares: compose holds each service to its own bundle's limits (`cpu_quota`, `mem_limit`; ADR-0088). A bundle that declares none has none, and may take what the machine has. |
 | **Attack 2 (supervisor compromise)** | Attacker gains arbitrary code execution AS the compose runtime (Docker Desktop, colima, podman, nerdctl, docker) — kills, restarts, rebuilds any workerd. |
 | **Mitigation 2** | **The substrate does NOT defend against supervisor compromise.** This is the explicit threat boundary the ADR-0030 §A1 supervisor choice trades on: a compose-shape supervisor inherits the operator's runtime-trust model. The substrate's claim is "per-tenant workerd boundary scopes BLAST RADIUS"; it is not "supervisor cannot be compromised." |
 | **Adversary capabilities** | The substrate trusts the supervisor. Reducing supervisor trust is a v2 concern (cloister-owned supervisor, signed-bundle-only loads, etc.) — out of scope for ADR-0030. |
 | **Residual risk** | A compromised supervisor IS a cluster-wide compromise. Operators MUST harden the supervisor surface (rootless containers, supervisord with limited privilege, etc.) per their deployment. |
-| **Test ref** | Mitigation 1: `cli/test/cluster/emit-compose.test.mjs`, `emitCompose: a per-tenant instance mounts its tenant's state, <state>-<tenant>, at /data` and `emitCompose: each tenant's instance mounts its own socket directory and no other tenant's`; and the `compose-hold` CI job, which runs two tenants of one bundle and has each try the other's socket. **OPEN** — no test ends one tenant's process and asks the others. No test for mitigation 2 — it's an explicit non-property. |
+| **Test ref** | Mitigation 1: `cli/test/cluster/emit-compose.test.mjs` (`emitCompose: a per-tenant instance mounts its tenant's state, <state>-<tenant>, at /data`, `emitCompose: each tenant's instance mounts its own socket directory and no other tenant's`); the `compose-hold` CI job, which runs two tenants of one bundle and has each try the other's socket; `cli/test/cluster/limits.test.mjs` (`compose applies a CFS quota and period and a byte count, never a suffix it reads in other units`); and `gen/test/emit-workerd-code.test.mjs` (`a tenant's gateway killed while it writes, and started again, discloses each write it answered, and another tenant's answers throughout (ADR-0030)`), where the other tenant answers and takes a write while the first is gone. **OPEN**: no test has one tenant's process signal another's, or take CPU or memory from it. Mitigation 2 has no test: it is an explicit non-property |
 
 ### 13.7.5 Cross-tenant edge labels are NOT authorization
 
-The `app_protocol` labels on `[[edges]]` (ADR-0030 §A4) classify
-traffic shape; they do NOT grant access. Cross-tenant authorization
-still flows through Signet leases + per-tenant scopes (ADR-0007).
+A label, `appProtocol`, says what a bundle's port speaks, and what a
+connection to it does (ADR-0030 §A4; ADR-0069 §2, which put it on ports and
+`[[connections]]`). It classifies traffic; it does NOT grant access. What
+admits a request is the lease check of the gateway that receives it
+(ADR-0007).
 
 | Aspect | Detail |
 |---|---|
-| **Attack** | Attacker declares an `[[edges]]` row from tenant T1 to tenant T2 with `app_protocol = "art.mcp-jsonrpc"`, expecting the label to grant T1 access to T2's tools. |
-| **Mitigation** | Labels are operator-declared traffic shape metadata. The substrate uses them for routing + observability + future policy enforcement. The `app_protocol` value does NOT bypass lease verification: any cross-tenant call STILL requires a Signet lease covering the destination's scope per ADR-0007. |
-| **Validator** | `lint-app-protocol` (`cloister-0fa3d7`) enforces the namespace shape (`art.*` blessed + `x-<v>-*` extensible; other shapes rejected) but does NOT make any access-control claim. A well-formed label is a NECESSARY but NOT SUFFICIENT condition for the edge to function. |
-| **Adversary capabilities** | A misconfigured operator who omits per-tenant Signet lease scope declarations would have only `app_protocol` labels as the cross-tenant boundary — which is no boundary at all. Substrate cannot detect this; it's an operator misconfiguration. |
-| **Residual risk** | Operators who treat `app_protocol` as a security boundary will be surprised. Doc states the property explicitly in ADR-0030 §A4 "What this is NOT" + this section. |
-| **Test ref** | app-protocol-validator's `lint/test/app-protocol.test.mjs` validates the NAMESPACE only; vault-1 integration tests assert that cross-tenant calls without a valid lease return 401 regardless of `app_protocol` value |
+| **Attack** | A `[[connections]]` row from tenant T1 to tenant T2 is declared with `appProtocol = "art.mcp-jsonrpc"`, in the expectation that the label grants T1 access to T2's tools. |
+| **Mitigation** | A label is the operator's word for the wire. The parser holds a connection to its port's, and a placement reads it to write an address (a URL's scheme, a Service port's protocol) or to refuse a wire it cannot carry. No gateway is given it: the config, the declaration and the start a gateway's host gets are the same under each label a binding's connection may carry. So a call to a tenant's gateway needs a lease that gateway admits, whatever the connection is labelled (ADR-0007). |
+| **Validator** | `validateAppProtocol` (`cli/lib/app-protocol.mjs`, `cloister-0fa3d7`) holds each port's and connection's label to the namespace (`art.*` blessed + `x-<vendor>-*` extensible; other shapes rejected), and makes no access-control claim. A well-formed label is a NECESSARY but NOT SUFFICIENT condition for the connection to function. |
+| **Adversary capabilities** | A tenant that is not a gateway checks no lease (§13.7.9), so what can reach its port can call it: the bundles the declaration connects to it, and whoever the router sends it. A label on those connections is no boundary, and the substrate cannot tell whether a server checks its callers. |
+| **Residual risk** | An operator who takes a label for a security boundary has none there. ADR-0030 says so ("`app_protocol` labels are metadata, not code", under "What this is NOT"), and so does this section. |
+| **Test ref** | A label changes nothing a gateway is given: `cli/test/cluster/gateway-config.test.mjs` (`a connection's label changes nothing its gateway is given: under each one a binding carries, its config, its declaration and its start are the same (threat model §13.7.5)`). A tenant's gateway refuses a call with no lease, and one under a certificate of another tenant's authority, with 401: `gen/test/emit-workerd-code.test.mjs` (`each tenant's gateway discloses the peers of its own store and admits its own authority's callers, and no other's (ADR-0030)`). The namespace: `lint/test/app-protocol.test.mjs` (`validateAppProtocol: rejects unknown art.* (closed-set property)`, `validateAppProtocol: accepts well-formed x-<vendor>-<protocol>`, `validateAppProtocol: rejects bare protocol name (no namespace)`). The parser refuses a label out of it on a port and on a connection, and two ends that differ: `cli/test/cluster/declared-connections.test.mjs` (`toml-to-cluster refuses by name: ${label}`, `toml-to-cluster refuses by name: connection ${label}`) |
 
 ### 13.7.6 Pre-auth pipeline surface (router DoS + timing)
 
@@ -2021,8 +2034,8 @@ characteristics) a tenant-enumeration surface.
 | **Mitigation (shipped)** | (a) the Router's 404, tenant-dispatch's and the disclosure's are one answer, `notFound`'s (`cloister-92e846`, `1d03ed9`; ADR-0002, amended 2026-12-25). (b) path-prefix scan is now FULL-WALK with first-match-precedence recorded — no early-break, so an attacker can't probe row position via latency (`cloister-92e846`, `src/routes/tenant-dispatch.ts:matchTenant`). (c) `match()` and `handle()` share a per-request `WeakMap` cache so `handle()` no longer re-scans the table — matched requests now cost exactly one scan, same as unmatched (`cloister-92e846`, `src/routes/tenant-dispatch.ts:resolveMatch`). (d) unwired-binding warn is throttled to one emit per binding per route lifetime + tenant name elided (`cloister-9339c0`, `0f3f8ba`). A request whose tenant gives no answer is logged each time, since the failure is that request's and not the configuration's, and its line names the binding, not the tenant, and holds nothing of the request (`relayed`, `src/routes/relay.ts`; ADR-0002, amended 2026-12-25). |
 | **Mitigation (pending)** | (e) **explicit residual non-mitigation**: body-bytes DoS persists until lease verification moves to the router or a per-tenant rate-bucket lands at the dispatch tier. Operators MUST front-end the router with their own rate limiter (CF WAF, cloudflared, etc.) if the deployment is exposed to untrusted peers. **Sub-residual:** per-row path-prefix work still depends on the prefix string's length (`startsWith` + `slice` cost scales with prefix length). For realistic deployments (single-digit tenants, prefix lengths <50 chars) this micro-variance is below HTTP-level detection threshold. A truly constant-time string compare requires constant-padded comparisons against a max-prefix-length buffer — deferred until a deployment with adversarial-tier probing requires it. |
 | **Adversary capabilities** | Anyone who can speak HTTP to the router can probe. Asymmetry: probe cost is O(1); target-tenant absorption is O(body-bytes). |
-| **Residual risk** | Body-bytes DoS + path-prefix timing oracle remain until follow-up beads land. Operators MUST front-end the router with their own rate limiter (CF WAF, cloudflared, etc.) if the deployment is exposed to untrusted peers. |
-| **Test ref** | `test/routes/not-found.test.ts` and `test/integration/multi-tenant-dispatch.test.ts` (cover (a)); path-prefix timing histogram test deferred to (b) follow-up. |
+| **Residual risk** | Body-bytes DoS, and what a prefix's length costs a scan, remain until follow-up beads land. Operators MUST front-end the router with their own rate limiter (CF WAF, cloudflared, etc.) if the deployment is exposed to untrusted peers. |
+| **Test ref** | (a) `test/routes/not-found.test.ts` (`is answered alike where no tenant is, where one's binding is not wired, and by a tenant's own gateway`) and `test/integration/multi-tenant-dispatch.test.ts` (`answers alike every request it does not dispatch: for a tenant whose binding is not wired, and for one that is not there (§13.7.1)`). (b) `test/routes/tenant-dispatch.test.ts` (`§13.7.6(b): path-prefix scan does not early-break (cloister-92e846)`): a lookup reads every row's prefix once, in the table's order, whichever row matches. (c) `test/routes/tenant-dispatch.test.ts` (`§13.7.6(c): match() and handle() share a per-request scan cache (cloister-92e846)`). (d) `test/routes/tenant-dispatch.test.ts` (`§13.7.6 contract: unwired-binding warn does not enumerate tenants (cloister-9339c0)`), and for a tenant that gives no answer `test/routes/relay.test.ts` (`to %s is answered 502 when it fails, and the log names the binding and nothing of the request`). (e) What one request makes a tenant hold is §11 row L.18's. **OPEN**: (b) and (c) are held by what a lookup reads, and no test times one, so none shows what a prefix's length costs |
 
 ### 13.7.7 Hybrid-tier alignment (Inv 6 resolution gap)
 
@@ -2048,25 +2061,25 @@ refuses `trustedTier = true` on an input that runs in none.
 | **Attack** | Operator declares `sharesWorkerdWith=["notme"]` (notme resolves to hypervisor) without explicit `workerdId` + without `trustedTier=true`. Pre-fix: Inv 6 passed because the explicit-workerdId branch was skipped. Cluster-tier tool code lands inside the trusted hypervisor workerd via the back-compat rung. |
 | **Mitigation (shipped)** | Inv 6 now runs the trustedTier-alignment check against the RESOLVED `workerd_id` from the three-rung resolver (explicit / same-name / sharesWorkerdWith-transitive). The narrow back-compat exemption is preserved ONLY for pure rung-3 gateway-fallback (empty workerdId + no same-name bundle + no sharesWorkerdWith) — that's the path pre-ADR-0030 cluster.toml used legitimately. Error message names the resolution rung so operators see WHICH lookup path led to the trust grant. Closed in `1d03ed9`. **Superseded 2026-12-08:** one reading of an input's host (`inputHosts`), with no rung through a co-tenant or the gateway and no exemption; the message says whether the host was declared or is the bundle of the input's name. |
 | **Residual risk** | Pre-ADR-0030 deployments with empty `inputs[]` get no Inv 6 protection — acceptable, no cross-workerd dispatch is present in that shape, so there's no resolution-rung to bypass in the first place. **Made explicit per cloister-93d674 / C7-c:** the lint is a NO-OP on `cluster.inputs == []`, which is the correct behavior (nothing to check), but operators migrating an existing zero-input cluster.toml to ADR-0030 multi-workerd MUST re-run Inv 6 after adding the first `[inputs.*]` row. CI tracks this implicitly via `task lint` running on every PR; there is no manual reminder. |
-| **Test ref** | `lint/test/bundle-isolation.test.mjs` "Inv 6 (cloister-93132f / C2) — sharesHostWith places nothing, so it cannot carry a cluster-tier input into a hypervisor host" |
+| **Test ref** | `lint/test/bundle-isolation.test.mjs` (`Inv 6 (cloister-93132f / C2) — sharesHostWith places nothing, so it cannot carry a cluster-tier input into a hypervisor host`) |
 
 ### 13.7.8 Boot-time operator-config error channel (SNI dup-name + similar)
 
 **Added 2026-06-22 from adversarial cycle** (cloister-93d674 / C7-a). The
-manifest compiler in `src/routes/tenant-dispatch.ts:106-109`
-(`compileDispatchTable`) throws on operator config errors with a message
-that names BOTH conflicting tenant rows. That throw is a fail-fast boot
-gate — exactly what we want for misconfiguration — but the error
-*message* is a structured-log-tier surface: it carries both tenant names
-in plaintext.
+compiler of the tenant table (`compileDispatchTable`,
+`src/routes/tenant-dispatch.ts`) throws on operator config errors with a
+message that names the tenant at fault, and BOTH where two claim one host.
+That throw is a fail-fast boot gate — exactly what we want for
+misconfiguration — but the error *message* is a structured-log-tier surface:
+it carries tenant names in plaintext.
 
 | Aspect | Detail |
 |---|---|
-| **Attack** | An observer with read access to the operator's boot logs (process supervisor stderr, CI job output, container logs aggregated to a third-party tier) learns tenant names from a duplicate-SNI compile failure. The compile-time errors that name both tenants today: duplicate `name` across rows; duplicate `matchValue` under `mode=sni` (`tenant-dispatch.ts:88-89` + `:106-109`); analogous `compose-emitter` validators. |
+| **Attack** | An observer with read access to the operator's boot logs (process supervisor stderr, CI job output, container logs aggregated to a third-party tier) learns tenant names from a compile failure. Each of the compiler's errors but an empty name's gives one: a name two rows share, a row whose `matchValue`, `binding` or `mode` it refuses, and, with both names, two rows of one SNI value. The parser and the compose emitter name a tenant they refuse something of, too. |
 | **Adversary model** | Boot-log-reader. Strictly inside the operator's trust boundary by definition — the operator *wrote* the names — but the trust boundary leaks if logs are aggregated to a coarser observer tier (centralized log SaaS, infra ops vendor, CI artifact archive). |
 | **Mitigation** | **Explicit non-mitigation.** Operator-facing config errors NEED both names for diagnosis — a redacted "duplicate SNI on two tenants" would force an unnecessary `git log -p cluster.toml` dive. The substrate refuses to weaken the diagnostic signal. The threat is the log-tier-boundary, not the error message: operators with a log-aggregator-tier threat model MUST scrub or scope these logs at the supervisor layer. |
 | **Residual risk** | Documented and explicit. The substrate trusts the operator's boot-log discipline. This applies to every fail-fast validator: `compileDispatchTable`, `buildKekScopeSource`'s mode collisions, the toml-to-cluster pipeline's `[[bundles]]` schema errors. **Not exhaustive list:** any new compile-time validator that names tenant rows in its error message inherits this residual; new validators do NOT need their own §13.7.8.x sub-entry, but their reviewer should sanity-check the error wording against the same threat model. |
-| **Test ref** | None — the property is "we keep both names in the error" which is asserted by the existing compile-error tests (`test/routes/tenant-dispatch.test.ts:"rejects duplicate SNI matchValue"`); the residual is doc-only. |
+| **Test ref** | The error keeps both names: `test/routes/tenant-dispatch.test.ts` (`rejects duplicate SNI matchValue`), which holds the message whole. Where an operator's logs go has no test: it is an explicit non-mitigation |
 
 ### 13.7.9 What ties a signed request to one tenant
 
@@ -2087,7 +2100,7 @@ tell apart.
 | **Mitigation (designed, not built)** | A lease names its tenant in its scope (`tenant:<id>:*`, ADR-0034, Tool 4), so a lease for one tenant is refused at another whatever URL was signed. notme mints no such scope, and the lease check reads none. |
 | **Not the mitigation** | The host. interlace-spec 0.2.0's [URL canonicalization](../../interlace-spec/0.2.0-draft/URL-CANONICALIZATION.md) (`cloister-aecd26`) takes the scheme, the host and the prefix out of the signed bytes, because a proxy between caller and recipient rewrites them, and the router is such a proxy. It rebuilds none of them from a `Forwarded` header (its Option 6), and the router sends none (ADR-0075 §18, "Not done"). |
 | **Residual risk** | None in a cluster cloister renders today: a placement gives a gateway's configuration to one bundle ([ADR-0090](../adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md) §4), so no tenant is a gateway, and a tenant that is not one checks no lease ([ADR-0085](../adr/0085-every-lease-refusal-is-recorded.md)). The first tenant that is a gateway needs the tenant scope minted and checked before it is placed. Its callers also have to sign the URL it observes, which they cannot read from the URL they call. 0.2.0's path-suffix ends that, with the row's `matchValue` as the declared prefix in path-prefix mode. |
-| **Test ref** | `test/routes/tenant-dispatch.test.ts` holds what the router sends ("forwards an SNI-matched request's path and query to the authority the host dials the tenant at"). Nothing tests a tenant scope, because there is none. |
+| **Test ref** | What the router sends: `test/routes/tenant-dispatch.test.ts` (`forwards an SNI-matched request's path and query to the authority the host dials the tenant at`). Two gateways run as tenants, each pinning an authority of its own, refuse a certificate of the other's: `gen/test/emit-workerd-code.test.mjs` (`each tenant's gateway discloses the peers of its own store and admits its own authority's callers, and no other's (ADR-0030)`). **OPEN**: two tenants under one authority, which a tenant's scope is to tell apart, and there is none yet |
 
 ### 13.7 Summary
 
@@ -2097,7 +2110,7 @@ tell apart.
 | §13.7.2 silence-per-tenant | One tenant's chain integrity | Workerd termination as silencing | DO storage persistence + per-tenant chain ownership |
 | §13.7.3 cluster-master = all-cluster-tier | All cluster-tier tenants | Operator-master compromise | Service-tier separation (operator-declared, **design-only — no consumer shipped, cross-tier reject is structural-not-empirical**) |
 | §13.7.4 supervisor = catastrophic | All tenants on that supervisor | Supervisor compromise | Explicit non-defense; operator opsec |
-| §13.7.5 app_protocol ≠ auth | Cross-tenant access control | Operator misconfiguration | Signet leases + per-tenant scopes (ADR-0007) |
+| §13.7.5 app_protocol ≠ auth | Cross-tenant access control | Operator misconfiguration | The lease check of the gateway that receives a request (ADR-0007) |
 | §13.7.6 pre-auth pipeline | Tenant enumeration + body-bytes DoS | Pre-lease-verify dispatch surface | Byte-equivalent 404 + full-walk path-prefix scan + match/handle WeakMap dedup (cloister-92e846) + unwired-binding warn throttle/redact (cloister-9339c0) + a body read up to a bound before its lease is checked (§11 L.18; the vault route's is W.12, open); the rate of requests is the explicit residual |
 | §13.7.7 hybrid-tier alignment | Cluster-tier-on-hypervisor escalation | Lint resolution-rung bypass | Inv 6 runs on every input's host, read by one function with no inference (cloister-93132f, ADR-0089 §5); no-op on empty `inputs[]` by design |
 | §13.7.8 boot-time config errors | Tenant-name leak via supervisor stderr | Log-aggregator-tier observer reading boot logs | Explicit non-mitigation; operator scrubs at log-supervisor layer |
@@ -2110,7 +2123,7 @@ tell apart.
 - ADR-0021 — per-bundle vault DO instances inside each per-tenant workerd
 - §13.2 — original silence-is-evidence invariant (now scoped per-tenant)
 - §9 — disclosure endpoint (now per-tenant dispatched)
-- Beads: `cloister-f289c8` (epic), `cloister-0ffb3f` (vault-1 tests against §13.7.1+.2+.4), `cloister-0f144c` (router-table tests against §13.7.1+.5), `cloister-0f60a8` (secrets tests against §13.7.3), `cloister-0ecb6c` (compose-emitter tests against §13.7.4), `cloister-0fa3d7` (app-protocol-validator tests against §13.7.5)
+- Beads: `cloister-f289c8` (epic), `cloister-0ffb3f` (vault), `cloister-0f144c` (router table), `cloister-0f60a8` (secrets in three tiers), `cloister-0ecb6c` (compose emitter), `cloister-0fa3d7` (label validator)
 
 
 ## 13.8 bd substrate binding (ADR-0033 / cloister-c2bd47)
@@ -2124,11 +2137,11 @@ binding adds.
 
 | Aspect | Detail |
 |---|---|
-| **Attack** | Same-user process on the cluster host (or co-tenant inside the workerd-process-shared substrate, ADR-0030 hybrid model) connects to `/run/cloister-uds/rosary.sock` and issues `rsry_bead_*` MCP calls without an attestation. |
+| **Attack** | Same-user process on the cluster host (or co-tenant inside the workerd-process-shared substrate, ADR-0030 hybrid model) connects to `/run/cloister-uds/rosary/rosary.sock` and issues `rsry_bead_*` MCP calls without an attestation. |
 | **Mitigation (shipped Phase 1)** | UDS filesystem ACL is the perimeter — same posture as the existing `mache` + `lsp_*` backends (per `docs/tenants/rsry-mcp.md`). Inside the cluster trust boundary (post-V8-isolate per ADR-0013); no cross-tenant exposure in single-workerd deployments. |
 | **Mitigation (Phase 2, deferred)** | Bearer-token auth mediated by vault per ADR-0024 cred-iso/v1. Token injected by Vault DO at dispatch time; opaque to cloister; rotatable at deploy boundary. Triggers when a deployment shape needs cross-tenant rsry consumption (e.g. ADR-0030 multi-workerd-per-tenant with shared rsry; or external-network-reachable rsry). |
 | **Residual risk** | Phase 1 is unauthenticated. A bundle in the same workerd that compromises the V8 sandbox can read rsry's MCP surface. The threat boundary mirrors mache + llo — accepted as a substrate-default, not specific to bd. Phase 2 closes the gap when threat surfaces. |
-| **Test ref** | `test/manifest/rsry-backend.test.ts` (7 cases, structural pin); `test/integration/rsry-backend-e2e.test.ts` (9 cases, claim routing + tools/list passthrough); `test/integration/recipe-multi-tenant-instantiate.test.ts` (5 cases, end-to-end pipeline). |
+| **Test ref** | Where a call goes: `test/manifest/rsry-backend.test.ts` (`ADR-0033 / cloister-c2bd47 — rsry_* mcpProxy backend pinned in manifest`) and `test/integration/rsry-backend-e2e.test.ts` (`rsry_* mcpProxy: tools/list passthrough (cloister-c2bd47)`, `rsry_* mcpProxy: handles() routing (claim-aware per cloister-8ede3f)`). Who may connect, under compose: the socket's directory is mounted into the containers of rosary and its declared callers alone (ADR-0075 §5), and the `compose-hold` CI job has every bundle of its fixture try every socket. **OPEN**: no test has a process of the host's try rosary's |
 
 ### 13.8.2 rsry → bd Dolt: storage trust boundary
 
@@ -2206,7 +2219,7 @@ tightens the boundary for local deployments.
 | **Mitigation (ADR-0039)** | At-rest encryption of the DO storage dir via a KEK held in the OS keystore — the vault KEK schemes ALREADY provide key custody (`apple-password://`/`keychain://` Mac; `secret-tool://`/`keyring://` Linux; `op://`). Mac-first Phase 1: encrypted APFS volume mounted at `CLOISTER_DO_PATH` (ADR-0023 indirection), passphrase in Keychain; covers the whole file incl WAL/-shm. Phase 3: selective column sealing (generalize the §18 vault envelope; HKDF sub-keys per `vault/src/kek-scope.ts`) for secret-valued columns that don't need SQL queryability. |
 | **Adversary capabilities** | Same-UID code execution, or offline access to a disk/backup copy. NOT root (§13.7.4 supervisor boundary unchanged). |
 | **Residual risk** | While the encrypted volume is MOUNTED, same-UID reads still succeed — Phase 1 defends the offline/backup case, not the live-mounted same-UID reader; Phase 3 column-sealing narrows that. FileVault covers stolen-disk but not backup-copy/synced-dir. |
-| **Test ref** | Deferred to ADR-0039 impl; `task dev:securevol` preflight asserts the mount before serve. |
+| **Test ref** | **OPEN**: no test. `task dev:securevol` makes and mounts the volume and refuses a directory that holds a store already; nothing checks, when a gateway starts, that its store is on one (ADR-0039's remaining preflight) |
 
 ### 13.9.2 Same-UID at-rest tamper (integrity)
 
