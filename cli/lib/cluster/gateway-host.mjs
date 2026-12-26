@@ -47,12 +47,14 @@ export const GATEWAY_IMPORT_PATH = "/usr/share";
 export const GATEWAY_ARGS = Object.freeze(["serve", "--experimental", `-I${GATEWAY_IMPORT_PATH}`, GATEWAY_CONFIG]);
 
 /**
- * The bindings the render writes onto the gateway's Worker, which the workerd
- * entry reads when it starts (src/gateway.ts): the declaration and the
- * digests of the two templates, written into the config (ADR-0090 §2, §6),
- * and the authority the host dials each binding at, which the config takes
- * from the host's environment, where every placement sets it (`hostStart`,
- * ADR-0075 §18). The host declares no env row of any of these names
+ * The bindings the render writes onto the gateway's Worker. The workerd entry
+ * reads four when it starts (src/gateway.ts): the declaration and the digests
+ * of the two templates, written into the config (ADR-0090 §2, §6), and the
+ * authority the host dials each binding at. The fifth, the name the host has
+ * on its placement's network, is one the gateway answers to
+ * (src/routes/gateway-names.ts). The config takes those last two from the
+ * host's environment, where every placement sets them (`hostStart`, ADR-0075
+ * §18). The host declares no env row of any of these names
  * (`workerConnections`).
  */
 export const GATEWAY_BINDINGS = Object.freeze({
@@ -60,6 +62,7 @@ export const GATEWAY_BINDINGS = Object.freeze({
   rendered: "CLOISTER_TEMPLATE_RENDERED",
   built: "CLOISTER_TEMPLATE_BUILT",
   authorities: "CLOISTER_AUTHORITIES",
+  names: "CLOISTER_NAMES",
 });
 
 /**

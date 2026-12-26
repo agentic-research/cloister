@@ -26,10 +26,11 @@
 // digest of the template it was rendered with. The gateway compares the two
 // digests when it starts and refuses to start when they differ (§6): a
 // binding the code reads comes from the template, and so does a Durable
-// Object namespace a binding names. It binds one value no cluster declares,
-// too: CLOISTER_AUTHORITIES, the authority the host dials each binding at,
-// which every placement sets in the host's environment from the addresses it
-// gives (ADR-0075 §18).
+// Object namespace a binding names. It binds two values no cluster declares,
+// too, which every placement sets in the host's environment (ADR-0075 §18):
+// CLOISTER_AUTHORITIES, the authority the host dials each binding at, from the
+// addresses the placement gives, and CLOISTER_NAMES, the name its network
+// gives the host.
 //
 // Both read the template as text (capnp-text.mjs), at places it marks, so
 // neither needs a capnp compiler. Their tests evaluate what they write.
@@ -739,6 +740,9 @@ export function renderGatewayConfig(template, cluster, declaration) {
         `${bindingIndent}# sets in the host's environment from the addresses it gives. The gateway`,
         `${bindingIndent}# reads it when it starts, and names it in each request (ADR-0075 §18).`,
         `${bindingIndent}( name = "${GATEWAY_BINDINGS.authorities}", fromEnvironment = "${GATEWAY_BINDINGS.authorities}" ),`,
+        `${bindingIndent}# The name the host has on its placement's network, which the placement`,
+        `${bindingIndent}# sets there too, and the gateway answers to (ADR-0002, ADR-0075 §18).`,
+        `${bindingIndent}( name = "${GATEWAY_BINDINGS.names}", fromEnvironment = "${GATEWAY_BINDINGS.names}" ),`,
         ...written.flatMap(({ field, name }) => [
           `${bindingIndent}# Named by gateway.json's ${field} (ADR-0090 §8).`,
           `${bindingIndent}# ${given.has(name) ? `"${host.name}" declares its value, which the placement sets (§5).` : `"${host.name}" declares no value of that name, so it is empty (§5).`}`,

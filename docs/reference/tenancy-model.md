@@ -94,6 +94,14 @@ This is the routing table — it tells the substrate where to send
 incoming requests. It does NOT declare what runs inside each
 tenant's workerd; that's the per-input tenancy above.
 
+An `sni` row's host is its tenant's whole: every request for it goes to that
+tenant, at every path, before any other route of the gateway in front, so it
+needs no entry in `ALLOWED_HOSTS`. For any other host the gateway answers only by
+its own names: an address, `localhost`, the name its placement gives it and the
+hosts `ALLOWED_HOSTS` holds. A `path-prefix` row is asked by one of those
+([ADR-0002](../adr/0002-edge-router-protocol-agnostic-backends.md), amended
+2026-12-26).
+
 ## How they compose
 
 Per ADR-0034, the substrate's tenancy model is the COMPOSITION of

@@ -154,7 +154,7 @@ ${table}${envRows("workerd", env)}${port}${after}`;
 }
 
 /** An ordinary process, serving HTTP on 9000 and a SQL wire on 3306. */
-function api({ name = "api", placed = [], mode = "" } = {}) {
+function api({ name = "api", placed = [], mode = "", env = [] } = {}) {
   return `
 [[bundles]]
 name = "${name}"
@@ -164,7 +164,7 @@ tier = "cluster"
 [bundles.external]
 image = "example.com/${name}:1"
 entryPoint = "/bin/${name}"${mode === "" ? "" : `\nexecutionMode = "${mode}"`}
-
+${envRows("external", env)}
 [[bundles.ports]]
 name = "http"
 port = 9000
@@ -1054,18 +1054,30 @@ test("compose: a Worker's edge out of its host is its host's, and only the bindi
 });
 
 // The gateway names, in each request through a binding that leaves its host,
-// the authority of the address the host dials that binding at, which the
-// placement gives the host as one variable (ADR-0075 §18). The parser places
-// the gateway's host only where it is given its config (GATEWAY_PLACEMENTS,
-// ADR-0090 §4). Each of those placements starts it here, so one added to the
-// list fails this test until it is started below.
+// the authority of the address the host dials that binding at, and answers to
+// the name the host has on its placement's network. The placement gives the
+// host each as a variable (ADR-0075 §18). The parser places the gateway's host
+// only where it is given its config (GATEWAY_PLACEMENTS, ADR-0090 §4). Each of
+// those placements starts it here, so one added to the list fails these tests
+// until it is started below. `dialled` is the URL the placement gives the
+// bundle "caller" to reach it by, over the connection "gateway".
 const GATEWAY_STARTS = {
   compose: async (toml) => {
-    const { edge } = objectsIn(emitCompose(await parseTomlToCluster(toml), new Map(), { warn: () => {} }))[0].services;
-    const environment = Object.fromEntries((edge.environment ?? []).map((e) => [e.slice(0, e.indexOf("=")), e.slice(e.indexOf("=") + 1)]));
-    return { args: edge.command, environment };
+    const { edge, caller } = objectsIn(emitCompose(await parseTomlToCluster(toml), new Map(), { warn: () => {} }))[0].services;
+    const variables = (service) => Object.fromEntries((service?.environment ?? []).map((e) => [e.slice(0, e.indexOf("=")), e.slice(e.indexOf("=") + 1)]));
+    return { args: edge.command, environment: variables(edge), dialled: variables(caller).GATEWAY_URL };
   },
 };
+
+test("each placement that starts the gateway's host gives it the name a connection declared into it is dialled by (ADR-0075 §18)", async () => {
+  assert.deepEqual(Object.keys(GATEWAY_STARTS), [...GATEWAY_PLACEMENTS]);
+  for (const kind of GATEWAY_PLACEMENTS) {
+    const caller = api({ name: "caller", placed: [[kind, kind]], env: [["GATEWAY_URL", "gateway"]] });
+    const toml = [HEAD, gateway({ placed: [[kind, kind]] }), caller, connection("caller", "gateway", [[kind, "edge", "http"]])].join("");
+    const { environment, dialled } = await GATEWAY_STARTS[kind](toml);
+    assert.equal(environment[GATEWAY_BINDINGS.names], new URL(dialled).hostname, kind);
+  }
+});
 
 test("each placement that starts the gateway's host gives it the authority of the address of each binding that leaves it (ADR-0075 §18)", async () => {
   assert.deepEqual(Object.keys(GATEWAY_STARTS), [...GATEWAY_PLACEMENTS]);

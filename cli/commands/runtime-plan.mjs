@@ -225,15 +225,16 @@ export function buildLaunchPlan(cluster, lock, options) {
   // is given on its command line, after the bundle's args (`hostStart`,
   // ADR-0075 §14), whichever Worker of the workerd reads it (ADR-0089 §4).
   // The gateway's host has variables too: the authority of each of those
-  // addresses, which its requests name (ADR-0075 §18), and its configuration
-  // values, which its config takes from its environment (ADR-0090 §5).
+  // addresses, which its requests name, and the name its network gives it,
+  // which a guest has none of (ADR-0075 §18), and its configuration values,
+  // which its config takes from its environment (ADR-0090 §5).
   const { flags, environment: hostEnvironment } = hostStart(cluster, bundle, (r) => {
     const dial = dials.get(connectionKey(r.bundle, r.connection));
     if (!dial) {
       throw new Error(`bundle ${JSON.stringify(r.bundle)} reads connection ${JSON.stringify(r.connection)} as binding ${JSON.stringify(r.name)}, which this bundle does not declare for this environment, so no grant presents it`);
     }
     return `127.0.0.1:${dial.guestPort}`;
-  });
+  }, "");
   const environment = [
     ...Object.entries(hostEnvironment).map(([name, value]) => ({ name, value })),
     ...lowerEnvironment(bundle.name, placedEnvRows(bundle), dials),

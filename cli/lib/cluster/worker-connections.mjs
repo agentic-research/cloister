@@ -120,9 +120,7 @@ export function workerConnections(cluster, of = () => true) {
       if (rendered && runsGateway(b)) {
         throw new Error(
           `${who} declares env row "${row.name}", and the render writes a binding of that name onto the gateway's Worker: ` +
-            (rendered[0] === "authorities"
-              ? "the authority the host dials each binding at, which every placement sets from the addresses it gives (ADR-0075 §18)"
-              : "the gateway's declaration or a digest of a template (ADR-0090 §2, §6)") +
+            (PLACED[rendered[0]] ?? "the gateway's declaration or a digest of a template (ADR-0090 §2, §6)") +
             `. Name the row otherwise`,
         );
       }
@@ -262,6 +260,12 @@ export function hostBindings(cluster, host) {
   return workerConnections(cluster, (b) => hostOf(b, byName)?.name === host.name).filter((r) => r.external);
 }
 
+/** What each binding is that the render takes from the host's environment, where every placement sets it, by its key in GATEWAY_BINDINGS. */
+const PLACED = Object.freeze({
+  authorities: "the authority the host dials each binding at, which every placement sets from the addresses it gives (ADR-0075 §18)",
+  names: "the name the host has on its placement's network, which every placement sets (ADR-0075 §18)",
+});
+
 /** The authority a request names for a unix socket, whose path a URL cannot hold (RFC 6761 §6.3). */
 export const SOCKET_AUTHORITY = "localhost";
 
@@ -301,23 +305,34 @@ export function authorityOf(address) {
  *   leaves the host to the authority of its address (`authorityOf`), which
  *   the gateway addresses its requests through that binding to (`addressed`,
  *   src/core-env.ts, ADR-0075 §18). It is set, as `{}` when no binding
- *   leaves, since the gateway refuses to start without it. Every other host's
- *   environment is empty here: no other Worker reads a variable, and no
- *   placement writes one for a service binding (`placedEnvRows`, ADR-0090 §5).
+ *   leaves, since the gateway refuses to start without it.
+ * - For that host too, GATEWAY_BINDINGS.names: `name`, which the gateway
+ *   answers to (src/routes/gateway-names.ts, ADR-0002, amended 2026-12-26).
  *
- * Every placement that starts a host writes both, from the one address it
- * gives each binding, so the flag and the authority cannot name two places.
+ * Every other host's environment is empty here: no other Worker reads a
+ * variable, and no placement writes one for a service binding
+ * (`placedEnvRows`, ADR-0090 §5).
+ *
+ * Every placement that starts a host writes all it returns, from the one
+ * address it gives each binding, so the flag and the authority cannot name two
+ * places.
  *
  * `addressOf(row)` is the placement's: where the row's connection is reached
  * from where it runs the host, as workerd reads an address (`<host>:<port>`,
  * or `unix:<path>`). It throws for a connection it has no address for.
  *
+ * `name` is the placement's too: the name its network gives the host, which a
+ * connection declared into the host is dialled by, and the empty text where
+ * the host is reached by an address alone. The gateway's host is refused a
+ * placement that says neither, since its peers would be told it is not there.
+ *
  * @param {{bundles?: Array<object>, connections?: Array<object>}} cluster the cluster as declared
  * @param {object} host the bundle the placement starts
  * @param {(row: {worker: string, bundle: string, host: string, name: string, connection: string, appProtocol: string, service: string}) => string} addressOf
+ * @param {string} name
  * @returns {{flags: Array<string>, environment: Record<string, string>}}
  */
-export function hostStart(cluster, host, addressOf) {
+export function hostStart(cluster, host, addressOf, name) {
   const rows = hostBindings(cluster, host);
   const problem = hostArgsProblem(host, rows);
   if (problem) throw new Error(problem);
@@ -328,7 +343,17 @@ export function hostStart(cluster, host, addressOf) {
     flags.push(`--external-addr=${r.service}=${address}`);
     if (r.bundle === host.name) authorities.push([r.name, authorityOf(address)]);
   }
-  return { flags, environment: runsGateway(host) ? { [GATEWAY_BINDINGS.authorities]: JSON.stringify(Object.fromEntries(authorities)) } : {} };
+  if (!runsGateway(host)) return { flags, environment: {} };
+  if (typeof name !== "string") {
+    throw new Error(`the placement that starts "${host.name}", the gateway's host, says no name for it: the one its network gives the host, or "" where it gives none (ADR-0075 §18)`);
+  }
+  return {
+    flags,
+    environment: {
+      [GATEWAY_BINDINGS.authorities]: JSON.stringify(Object.fromEntries(authorities)),
+      [GATEWAY_BINDINGS.names]: name === "" ? "" : authorityOf(name),
+    },
+  };
 }
 
 /**

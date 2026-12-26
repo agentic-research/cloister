@@ -23,7 +23,7 @@ const { callEnv, calls } = watchedStores(env);
 function gatewayOf(declared: Gateway): (method: string, path: string) => Promise<Response> {
   const router = new Router(instantiate(declared));
   return (method, path) =>
-    router.handle(new Request(`https://gateway.example${path}`, { method }), callEnv, createExecutionContext());
+    router.handle(new Request(`https://localhost${path}`, { method }), callEnv, createExecutionContext());
 }
 
 describe("a path the gateway serves, asked by a method it does not serve there", () => {

@@ -47,7 +47,7 @@ For the ART tool runbook (`mache` and `rosary` / `rsry`), see
 | `task dev` (wrangler dev, single worker, local) | `http://localhost:8787/mcp` |
 | `task serve:local` (workerd on this machine, serving the cluster directory's `gateway/`) | `http://localhost:8787/mcp` |
 | `task cluster:up` (full topology — cloister + notme + ley-line-open + mache + rosary) | `http://localhost:8787/mcp` (cloister-router is the public face) |
-| `pnpm exec wrangler deploy --config wrangler.toml` (Cloudflare Workers production) | `https://<your-subdomain>.<account>.workers.dev/mcp` |
+| `pnpm exec wrangler deploy --config wrangler.toml` (Cloudflare Workers production) | `https://<your-subdomain>.<account>.workers.dev/mcp`, once `ALLOWED_HOSTS` in `wrangler.toml` holds that host ([GETTING-STARTED.md §10](../../GETTING-STARTED.md#10-hardening-for-prod)) |
 | `task image:run` (self-hosted OCI image, serving the cluster directory's `gateway/`) | `http://localhost:8787/mcp`, and from another machine a tunnel's own URL: see [`docs/deployment/off-platform-peers.md`](../deployment/off-platform-peers.md) for the CF Tunnel / WARP shape |
 
 A client that signs its own requests points at one of these. One that does
@@ -59,7 +59,10 @@ Each way of running it on your own machine listens on that machine's loopback
 alone, the port `task image:run` publishes included
 ([ADR-0078 §5](../adr/0078-needs-are-declared-once-every-placement-provides-them.md)).
 For a client on another machine, run a tunnel beside it (CF Tunnel, Tailscale,
-etc.) and give the client the tunnel's hostname.
+etc.), name the tunnel's hostname in `ALLOWED_HOSTS`, and give it to the client:
+a gateway answers to its own names alone
+([ADR-0002](../adr/0002-edge-router-protocol-agnostic-backends.md), amended
+2026-12-26).
 
 ## Client snippets
 
@@ -170,6 +173,7 @@ authority's receipt key and a file of the run's own to keep receipts in.
 |---|---|---|
 | `connection refused` on `/mcp` | Nothing serves at that port: cloister, or the harness shim the request goes through, isn't running | `task dev` serves cloister at 8787 or ends saying why it cannot, and `task cluster:up` starts the cluster; for the shim, [its README](../../src/harness-shim/README.md#run-it) |
 | `tools/list` returns empty | Upstream backends (notme, llo, mache, rosary) aren't wired | [GETTING-STARTED.md §6](../../GETTING-STARTED.md#6-wire-upstreams-only-what-you-need) — set `*_MCP_URL` env vars |
+| HTTP 404 at every path, with 256 zeros | The client asks by a host that is none of the gateway's names: it answers to `localhost`, an IP address, the name its placement gives it and the hosts its operator names | Name the host the gateway's log gives (`"target":"router","op":"name"`) in `ALLOWED_HOSTS` ([GETTING-STARTED.md §10](../../GETTING-STARTED.md#10-hardening-for-prod)) |
 | HTTP 401 with JSON-RPC error `-32001` | The request carries no lease: the client sent it straight to the gateway | Send it through the harness shim, or sign it ([Auth](#auth-every-call-carries-a-lease)) |
 | HTTP 403 with JSON-RPC error `-32000`, "a web page asked, and ALLOWED_ORIGINS does not name its origin" | The client runs in a web page, or in an application whose window is one, and its browser wrote the page's origin on the request | Name the origin the gateway's log gives in `ALLOWED_ORIGINS` ([GETTING-STARTED.md §10](../../GETTING-STARTED.md#10-hardening-for-prod)). The page needs a lease as every client does |
 | HTTP 503 with JSON-RPC error `-32005` | The gateway has no CA bundle to check a lease against: it was given no authority key, or one the authority no longer signs with, or the authority does not answer. Its log says which | Give it the authority's current public key as `INTERLACE_ROOT_PUBKEY` ([GETTING-STARTED.md §10](../../GETTING-STARTED.md#10-hardening-for-prod), [ADR-0053](../adr/0053-lease-gate-authority-resolution.md)) |

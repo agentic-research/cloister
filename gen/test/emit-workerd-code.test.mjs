@@ -350,11 +350,14 @@ async function clusterDeclaring(values) {
 /**
  * What the server on the unix socket `socketPath` sends in answer to one
  * request with `headers`, as it is on the wire: its head, and what follows
- * it. The client ends its side once it has asked: workerd holds an open
- * connection for another request for 5 s after it answers.
+ * it. The request is for localhost unless `headers` names a host; a list is
+ * its header lines as they are sent, a `Host` or none. The client ends its
+ * side once it has asked: workerd holds an open connection for another
+ * request for 5 s after it answers.
  */
 function onTheWire(socketPath, method, path, headers = {}) {
-  const fields = Object.entries({ host: "gateway.test", ...headers }).map(([name, value]) => `${name}: ${value}\r\n`);
+  const lines = Array.isArray(headers) ? headers : Object.entries({ host: "localhost", ...headers }).map(([name, value]) => `${name}: ${value}`);
+  const fields = lines.map((line) => `${line}\r\n`);
   return new Promise((done, fail) => {
     const chunks = [];
     const socket = connect(socketPath, () => socket.end(`${method} ${path} HTTP/1.1\r\n${fields.join("")}\r\n`));
@@ -389,6 +392,63 @@ test("a HEAD is answered with its GET's status and fields, the content's length 
   }
 });
 
+test("the gateway answers to its names alone, in every form of Host workerd hands on, and logs each it refuses (ADR-0002, amended 2026-12-26)", { timeout: 180_000 }, async () => {
+  const dir = join(work, "names");
+  mkdirSync(dir);
+  const run = cluster(dir);
+  // The operator's setting, declared as any value of the gateway's is, and
+  // the name a placement gives the host.
+  const declared = { ALLOWED_HOSTS: "app.example" };
+  writeFileSync(run.config, renderGatewayConfig(TEMPLATE, await clusterDeclaring(declared), DECLARATION));
+  const workerd = await serve(run, {}, { ...process.env, ...declared, [GATEWAY_BINDINGS.names]: "cloister-router" });
+  const ask = (path, ...hosts) => onTheWire(run.sockets[0], "GET", path, hosts.map((host) => `Host: ${host}`));
+  const refused = ["gateway.example", "localhost.", "app.localhost", "api.app.example", "router", "localhost:99999"];
+  try {
+    for (const host of [
+      "localhost", "LocalHost:8787", "127.0.0.1:8787", "127.1", "[::1]:8787", "cloister-router:8787", "app.example", "APP.example:443",
+    ]) {
+      assert.match((await ask("/health", host)).head, /^HTTP\/1\.1 200 OK\r\n/, host);
+    }
+    // The answer is the one for a path nothing is at, byte for byte.
+    const nothing = await ask("/no/such/path", "localhost");
+    assert.match(nothing.head, /^HTTP\/1\.1 404 Not Found\r\n/);
+    for (const host of refused) assert.deepEqual(await ask("/health", host), nothing, host);
+    // workerd hands on no request that names no host, or two.
+    for (const hosts of [[], ["localhost", "gateway.example"], ["gateway.example", "localhost"]]) {
+      assert.match((await ask("/health", ...hosts)).head, /^HTTP\/1\.1 [45]\d\d /, `${hosts.length} hosts`);
+    }
+  } finally {
+    await stopWorkerd(workerd);
+  }
+  const logged = workerd.output().split("\n").filter((line) => line.startsWith("{")).map((line) => JSON.parse(line));
+  // A host whose port no port can be is in no URL, so there is none to name.
+  assert.deepEqual(logged.filter((event) => event.target === "router"), refused.map((host) => (
+    { target: "router", op: "name", outcome: "refused", host: host === "localhost:99999" ? null : host }
+  )));
+});
+
+test("a tenant's host is its tenant's at every path, the ones the gateway in front serves by its own names among them (ADR-0002, amended 2026-12-26)", { timeout: 180_000 }, async (t) => {
+  const dir = join(work, "tenant-host");
+  mkdirSync(dir);
+  const run = cluster(dir, join(REPO, "recipes", "multi-tenant-smoke"));
+  // What answers for alice says what it was asked.
+  const alice = createServer((req, res) => res.end(`alice: ${req.method} ${req.url}`));
+  const workerd = await serve(run, { T_ALICE: await listening(t, alice, join(dir, "alice.sock")) });
+  t.after(() => stopWorkerd(workerd));
+  const ask = (host, method, path) => onTheWire(run.sockets[0], method, path, { host });
+  // The gateway in front serves /health, declared before its tenants, and by no other method.
+  assert.equal(JSON.parse((await ask("localhost", "GET", "/health")).content).service, "cloister");
+  assert.match((await ask("localhost", "DELETE", "/health")).head, /^HTTP\/1\.1 405 /);
+  for (const [host, method, path] of [
+    ["alice.cluster.example", "GET", "/health"],
+    ["alice.cluster.example", "DELETE", "/health"],
+    ["ALICE.cluster.example:8787", "GET", "/health?deep"],
+    ["alice.cluster.example", "GET", "/t/bob/health"],
+  ]) {
+    assert.equal((await ask(host, method, path)).content, `alice: ${method} ${path}`, `${host} ${method} ${path}`);
+  }
+});
+
 test("a request the gateway has nothing for is answered alike, byte for byte: where no tenant is, and by a tenant's own gateway (ADR-0002, amended 2026-12-25)", { timeout: 180_000 }, async () => {
   const run = async (name, from, addresses) => {
     const dir = join(work, name);
@@ -410,7 +470,7 @@ test("a request the gateway has nothing for is answered alike, byte for byte: wh
       assert.match(nothing.head, /^HTTP\/1\.1 404 Not Found\r\n/);
       assert.equal(nothing.content, "0".repeat(256));
       for (const [host, path] of [
-        ["gateway.test", `/t/nobody${peer}`],
+        ["localhost", `/t/nobody${peer}`],
         ["alice.cluster.example", peer],
         ["alice.cluster.example", "/no/such/path"],
       ]) {
@@ -455,7 +515,7 @@ test("a relayed request is answered as far as its peer goes, and 502 when the pe
     assert.match(nothing.head, /^HTTP\/1\.1 502 Bad Gateway\r\n/);
     assert.equal(nothing.content, "bad gateway");
     assert.deepEqual(await ask("alice.cluster.example", "/not-http"), nothing);
-    assert.deepEqual(await ask("gateway.test", "/t/bob/"), nothing);
+    assert.deepEqual(await ask("localhost", "/t/bob/"), nothing);
 
     // The request goes to the peer alone: its redirect is the answer, and a
     // path that names another host is a path of the peer's.
@@ -644,7 +704,7 @@ test("a request through a binding names the authority of the address its host di
     const workerd = await serve(run, { NOTME: address });
     try {
       seen.length = 0;
-      const got = await getAs(run.sockets[0], "/identity/x/y?z=1", "client.example");
+      const got = await getAs(run.sockets[0], "/identity/x/y?z=1", "192.0.2.1");
       assert.equal(got.status, 200, `${label}: ${got.body}`);
       assert.equal(got.body, "notme", label);
       assert.deepEqual(seen, [{ host: authority, target: "/x/y?z=1" }], label);
@@ -708,7 +768,7 @@ test("a blob larger than one call to its store carries is pushed over two runs o
   const { run, start, certified } = await admitting(t, dir);
   const certificate = await certified("oci:write:wire/app");
   const push = async (method, path, body = Buffer.alloc(0), headers = {}) => send(run.sockets[0], await signedRequest({
-    method, url: `http://gateway.test${path}`, body, tsMs: Date.now(), certB64: certificate, headers,
+    method, url: `http://localhost${path}`, body, tsMs: Date.now(), certB64: certificate, headers,
   }));
   const blob = randomBytes((33 << 20) + 7);
   const digest = `sha256:${createHash("sha256").update(blob).digest("hex")}`;
@@ -920,7 +980,7 @@ async function tenants(t, name) {
     };
   };
   const alice = await tenant("alice", { to: "alice.cluster.example" });
-  const bob = await tenant("bob", { to: "gateway.test", prefix: "/t/bob" });
+  const bob = await tenant("bob", { to: "localhost", prefix: "/t/bob" });
   mkdirSync(join(dir, "front"));
   front = cluster(join(dir, "front"), join(REPO, "recipes", "multi-tenant-smoke"));
   await started(serve(front, { T_ALICE: `unix:${alice.socket}`, T_BOB: `unix:${bob.socket}` }));
@@ -1046,13 +1106,13 @@ test("a bead rosary writes for a caller that has left is attested (ADR-0012, ame
   const writer = await certified("tool:bead_create:/repos/left", peer);
   const reader = await certified(`disclosure:${encodeURIComponent(peer)}`, `sha256:${"a0".repeat(32)}`);
   const page = async () => pageOf(await send(run.sockets[0], await signedRequest({
-    method: "GET", url: `http://gateway.test/interlace/peers/${peer}`, tsMs: Date.now(), certB64: reader,
+    method: "GET", url: `http://localhost/interlace/peers/${peer}`, tsMs: Date.now(), certB64: reader,
   })));
 
   const workerd = await start({ ROSARY_BUNDLE });
   try {
     const caller = asking(run.sockets[0], await signedMcpRequest({
-      url: "http://gateway.test/mcp", tsMs: Date.now(), certB64: writer,
+      url: "http://localhost/mcp", tsMs: Date.now(), certB64: writer,
       method: "tools/call", params: { name: "bead_create", arguments: { repo: "/repos/left", title: "its caller left" } },
     }));
     caller.on("error", () => {}); // What it is told of the answer it leaves without.
@@ -1141,7 +1201,7 @@ test("a caller a lease admits is listed every tool this checkout declares, from 
   const workerd = await start(addresses);
   try {
     const listed = await send(run.sockets[0], await signedRequest({
-      url: "http://gateway.test/mcp",
+      url: "http://localhost/mcp",
       body: Buffer.from(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" })),
       tsMs: Date.now(),
       certB64: await certified("*"),

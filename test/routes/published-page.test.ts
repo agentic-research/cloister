@@ -88,7 +88,7 @@ describe("publishedPage", () => {
 
 /** Where a claim whose route finds a thing by its name is asked for one there is. The registry's is read from its listing. */
 const NAMED = new Map<string, string>([
-  [IDENTITY_BRIDGE_PATHS.webfinger, "/.well-known/webfinger?resource=acct:cluster@gateway.test"],
+  [IDENTITY_BRIDGE_PATHS.webfinger, "/.well-known/webfinger?resource=acct:cluster@localhost"],
   [CA_BUNDLE_PATHS.epoch, "/interlace/ca-bundle/1"],
 ]);
 
@@ -102,7 +102,7 @@ const router = new Router(
 );
 let at: Env;
 const ask = (method: "GET" | "HEAD", pathname: string, headers: Record<string, string> = {}): Promise<Response> =>
-  router.handle(new Request(`https://gateway.test${pathFor(pathname)}`, { method, headers }), at, createExecutionContext());
+  router.handle(new Request(`https://localhost${pathFor(pathname)}`, { method, headers }), at, createExecutionContext());
 
 beforeAll(async () => {
   // No NOTME_JWT: the JWKS publishes the actor's own key (the pool's stands in for a signer that refuses).

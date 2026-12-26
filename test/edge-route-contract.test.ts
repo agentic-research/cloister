@@ -60,7 +60,7 @@ describe("EdgeRoute — the boundary contract", () => {
 
     const env = {} as Env;
     const ctx = createExecutionContext();
-    await new Router([spy]).handle(new Request("https://x/"), env, ctx);
+    await new Router([spy]).handle(new Request("https://localhost/"), env, ctx);
 
     expect(received).toHaveLength(3);
     expect(received[0]).toBeInstanceOf(Request);
@@ -83,7 +83,7 @@ describe("EdgeRoute — the boundary contract", () => {
       },
     };
     const ctx = createExecutionContext();
-    const res = await new Router([route]).handle(new Request("https://x/"), {} as Env, ctx);
+    const res = await new Router([route]).handle(new Request("https://localhost/"), {} as Env, ctx);
     expect(await res.text()).toBe("answered");
     // The request's context waits for the route's work, which has not ended.
     let waited = false;
@@ -105,7 +105,7 @@ describe("EdgeRoute — the boundary contract", () => {
       match: (r) => new URL(r.url).pathname === "/ok",
       handle: async () => new Response("derived-inside"),
     };
-    const res = await new Router([route]).handle(new Request("https://x/ok"), {} as Env, createExecutionContext());
+    const res = await new Router([route]).handle(new Request("https://localhost/ok"), {} as Env, createExecutionContext());
     expect(await res.text()).toBe("derived-inside");
   });
 
@@ -118,7 +118,7 @@ describe("EdgeRoute — the boundary contract", () => {
       match: () => false,
       handle: async () => { called = true; return new Response("should not happen"); },
     };
-    const res = await new Router([never]).handle(new Request("https://x/nope"), {} as Env, createExecutionContext());
+    const res = await new Router([never]).handle(new Request("https://localhost/nope"), {} as Env, createExecutionContext());
     expect(res.status).toBe(404);
     expect(called).toBe(false);
   });

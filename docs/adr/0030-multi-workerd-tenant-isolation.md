@@ -371,6 +371,12 @@ SNI fits external-facing peers with their own cert chain; path-prefix
 fits internal/dev/single-host where TLS termination isn't worth the
 cert ops. Forcing one mechanism would exclude a real deployment.
 
+**Amended 2026-12-26:** a host is its tenant's whole. The router hands an SNI
+row every request for its host, at every path, before any route the gateway in
+front declares, so a tenant's `/health` by its own host is the tenant's
+([ADR-0002](0002-edge-router-protocol-agnostic-backends.md), amended the same
+day).
+
 ### A3 — Cross-workerd secrets: three-tier hierarchy
 
 **Decision:** three secret scopes, declared independently:

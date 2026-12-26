@@ -50,6 +50,8 @@ export const OWNED = [
   { name: "INTERLACE_ACTOR_FP",       allow: ["src/routes/actor-fingerprint.ts"] },
   { name: "INTERLACE_DISCLOSURE_HMAC_KEY", allow: ["src/routes/disclosure.ts"] },
   { name: "ALLOWED_ORIGINS",          allow: ["src/routes/web-page.ts"] },
+  { name: "ALLOWED_HOSTS",            allow: ["src/routes/gateway-names.ts"] },
+  { name: "CLOISTER_NAMES",           allow: ["src/routes/gateway-names.ts"] },
 ];
 
 /**

@@ -288,8 +288,9 @@ export interface VaultProxySpec {
  *
  * The router does O(1) SNI hash-table lookup + first-match path-prefix
  * scan; mixed mode is permitted (different tenants may use different
- * modes within the same table). Each row answers beneath the route's path
- * (`tenantRowClaims`, `./route-claims.ts`).
+ * modes within the same table). An SNI row answers every request for its
+ * host, whichever routes come before this one, and a path-prefix row
+ * beneath the route's path (`tenantRowClaims`, `./route-claims.ts`).
  */
 export interface TenantDispatchSpec {
   readonly tenants: readonly TenantDispatchRow[];

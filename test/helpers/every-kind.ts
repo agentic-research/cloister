@@ -38,14 +38,16 @@ export const CLAIMED: ReadonlyArray<{ readonly kind: KindName; readonly method: 
 export type Peer = (request: Request) => Promise<Response>;
 
 /**
- * What the gateway of `declared` answers when `peer` is behind each binding it
- * relays through, its other bindings the pool's and `over`. It replaces the
- * Worker's own fetch, which `vi.restoreAllMocks` puts back.
+ * What the gateway of `declared`, reached by the name gateway.example, answers
+ * when `peer` is behind each binding it relays through, its other bindings the
+ * pool's and `over`. It replaces the Worker's own fetch, which
+ * `vi.restoreAllMocks` puts back.
  */
 export function gatewayReaching(peer: Peer, declared: Gateway = EVERY_KIND, over: Partial<Env> = {}): Peer {
   // An httpProxy's peer is named by a URL, and reached by the Worker's own fetch.
   vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => peer(new Request(input, init)));
   const bound = Object.assign({}, env, {
+    ALLOWED_HOSTS: "gateway.example",
     NOTME: { fetch: peer }, T_ALICE: { fetch: peer }, T_BOB: { fetch: peer }, PROXIED: "https://upstream.example",
   }, over) as Env;
   const router = new Router(instantiate(declared));

@@ -33,9 +33,10 @@
 // on workerd's command line, after the bundle's args, as
 // `--external-addr=<service>=<host>:<port>`: the same host and port as above,
 // with no scheme, since workerd's external service speaks HTTP to it
-// (`hostStart`, ADR-0075 §14). The gateway's host is given the authority of
-// each of those addresses too, in its environment, as the one variable
-// CLOISTER_AUTHORITIES, which its requests name (ADR-0075 §18).
+// (`hostStart`, ADR-0075 §14). The gateway's host is given two variables too:
+// CLOISTER_AUTHORITIES, the authority of each of those addresses, which its
+// requests name, and CLOISTER_NAMES, its Service's DNS name, which it answers
+// to (ADR-0075 §18).
 //
 // Each value reaches the container as cluster.toml declares it. kubelet
 // expands `$(NAME)` in a container's command, args and env values, so each is
@@ -134,9 +135,9 @@ function urlOf(c, where, host, port) {
 /**
  * A bundle's env rows as Kubernetes `env` entries, with what each one is, and
  * how its workerd is started when it names a Worker (`hostStart`): the flags,
- * and for the gateway's host the variable that carries each address's
- * authority (ADR-0075 §18), which goes first among the entries. Shared by
- * every emitter that writes a pod spec.
+ * and for the gateway's host the variables that carry each address's
+ * authority and the host's own name (ADR-0075 §18), which go first among the
+ * entries. Shared by every emitter that writes a pod spec.
  *
  * `declared` is the cluster as declared: a Worker's bindings are read from the
  * env rows of every bundle in its host, which the checkable bundles do not carry.
@@ -165,11 +166,11 @@ function podEnv(bundle, { byName, connections, env, kind, declared }) {
       const { host, port } = clusterEndpoint(c, env, byName, kind, `${where} binding "${r.name}"`);
       bound.push(`binding ${r.name}: the address of connection "${r.connection}", on workerd's command line after the args (--external-addr=${r.service}=…)`);
       return `${host}:${port}`;
-    })
+    }, serviceHost({ name, namespace: name }))
     : { flags: [], environment: {} };
   for (const [variable, value] of Object.entries(environment)) {
     rows.push({ name: variable, value: kubeletLiteral(value) });
-    bound.push(`env ${variable}: the authority of each address on workerd's command line, which the gateway's requests name (ADR-0075 §18)`);
+    bound.push(`env ${variable}: what the gateway's host is told of the addresses it dials and of its own name (ADR-0075 §18)`);
   }
   for (const row of placedEnvRows(bundle)) {
     const source = envSource(row);

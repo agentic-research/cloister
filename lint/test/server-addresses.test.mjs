@@ -2,7 +2,8 @@
 //
 // A server a script of this repository starts says where it listens, and one
 // that runs on its operator's machine listens on that machine's loopback
-// (ADR-0078 §5, amended 2026-12-26).
+// (ADR-0078 §5, amended 2026-12-26). Under `wrangler dev` a Worker is given the
+// host each request names (ADR-0002, amended 2026-12-26).
 //
 // Node's `listen`, given a port and no host, listens at every address of the
 // machine, and nothing in the call says so. So each call of a member named
@@ -18,7 +19,11 @@
 //
 // `wrangler dev` listens where its config's `[dev]` says, `ip` for the Worker
 // and `inspector_ip` for its debugger, and on this machine alone where it says
-// nothing, by the pinned wrangler's own schema.
+// nothing, by the pinned wrangler's own schema. It writes a host of its own into
+// each request where its config gives it one, `[dev] host` or else the first
+// route's, and the Worker reads that one whatever the request named. So a
+// tracked config gives none: a gateway under it would find each request sent to
+// a name of its own.
 //
 // What is not read here: a member named `listen` that is read and not called
 // (a port's number has that name too), a program a script writes as text for
@@ -253,14 +258,34 @@ function devElsewhere(text) {
   return DEV_ADDRESSES.filter((name) => dev[name] !== undefined && !isLoopback(dev[name])).map((name) => `${name} = ${JSON.stringify(dev[name])}`);
 }
 
-test("no tracked wrangler.toml has wrangler dev listen anywhere but this machine's loopback, where the pinned wrangler listens when a config names no address", () => {
+/** The settings that publish a Worker to a route, whose host `wrangler dev` writes into each request. */
+const ROUTES = Object.freeze(["route", "routes"]);
+
+/** Each setting of a wrangler config's text that gives `wrangler dev` a host to write into a request, by its key: a route's, the config's own and each environment's, and `[dev] host`. */
+function devHosts(text) {
+  const config = parseToml(text);
+  const tables = [["", config], ...Object.entries(config.env ?? {}).map(([name, table]) => [`env.${name}.`, table])];
+  return [
+    ...tables.flatMap(([at, table]) => ROUTES.filter((name) => table[name] !== undefined).map((name) => `${at}${name}`)),
+    ...(config.dev?.host === undefined ? [] : ["dev.host"]),
+  ];
+}
+
+/** What `read` finds in the text of each tracked wrangler config, after the file's path. */
+function inConfigs(read) {
   const configs = trackedFiles(ROOT).filter((file) => basename(file) === "wrangler.toml");
   assert.ok(configs.includes("wrangler.toml"), `the root's wrangler.toml is not among ${JSON.stringify(configs)}`);
-  assert.deepEqual(configs.flatMap((file) => devElsewhere(readFileSync(join(ROOT, file), "utf8")).map((said) => `${file}: [dev] ${said}`)), []);
+  return configs.flatMap((file) => read(readFileSync(join(ROOT, file), "utf8")).map((said) => `${file}: ${said}`));
+}
+
+/** The pinned wrangler's own schema of its config: each table's settings, by the table's name there. */
+const wranglerTables = () => createRequire(import.meta.url)("wrangler/config-schema.json").definitions;
+
+test("no tracked wrangler.toml has wrangler dev listen anywhere but this machine's loopback, where the pinned wrangler listens when a config names no address", () => {
+  assert.deepEqual(inConfigs((text) => devElsewhere(text).map((said) => `[dev] ${said}`)), []);
 
   // What wrangler says of its own defaults, for the config it reads here.
-  const schema = createRequire(import.meta.url)("wrangler/config-schema.json");
-  const { ip, inspector_ip: inspector, ...rest } = schema.definitions.RawDevConfig.properties;
+  const { ip, inspector_ip: inspector, ...rest } = wranglerTables().RawDevConfig.properties;
   assert.deepEqual([ip.default, inspector.default].map(isLoopback), [true, true], "the pinned wrangler's defaults listen elsewhere: name an address in each config");
   // A setting it gains that names an address is one this test must read.
   assert.deepEqual(Object.keys(rest).filter((name) => /(^|_)ip$/.test(name)), []);
@@ -270,4 +295,22 @@ test("an address in a config's [dev] is read, the Worker's and its debugger's", 
   assert.deepEqual(devElsewhere('name = "x"\n'), []);
   assert.deepEqual(devElsewhere('[dev]\nport = 8787\nip = "localhost"\ninspector_ip = "::1"\n'), []);
   assert.deepEqual(devElsewhere('[dev]\nip = "0.0.0.0"\ninspector_ip = "*"\n'), ['ip = "0.0.0.0"', 'inspector_ip = "*"']);
+});
+
+test("no tracked wrangler.toml gives wrangler dev a host to write into a request, so a Worker under it reads the host each request names (ADR-0002, amended 2026-12-26)", () => {
+  assert.deepEqual(inConfigs(devHosts), [], "a deploy is given its route on the command line: wrangler deploy --routes, or --domains");
+
+  // Where wrangler reads each: one it moves is one this test must follow.
+  const { RawConfig, RawEnvironment, RawDevConfig } = wranglerTables();
+  const reads = (table, ...names) => names.filter((name) => name in table.properties);
+  assert.deepEqual([reads(RawConfig, ...ROUTES, "dev", "env"), reads(RawEnvironment, ...ROUTES, "dev"), reads(RawDevConfig, "host")], [
+    [...ROUTES, "dev", "env"], [...ROUTES], ["host"],
+  ]);
+});
+
+test("a host a config gives wrangler dev is read, a route's of any environment among them", () => {
+  assert.deepEqual(devHosts('name = "x"\nworkers_dev = true\n[dev]\nport = 8787\n[env.staging]\nname = "y"\n'), []);
+  assert.deepEqual(devHosts('route = "a.example/*"\n[dev]\nhost = "b.example"\n[env.staging]\nroutes = ["d.example/*"]\n[env.production]\nroute = { pattern = "c.example", custom_domain = true }\n'), [
+    "route", "env.staging.routes", "env.production.route", "dev.host",
+  ]);
 });

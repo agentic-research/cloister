@@ -370,14 +370,18 @@ function emitBundleContainer(services, b, cluster, colocation, tenant, stateVolu
   // A bundle that is a Worker reads its connections as service bindings, not
   // variables (ADR-0075 §14). Compose gives the address of each one that
   // leaves its workerd on workerd's command line, after the bundle's args,
-  // and the gateway's host the authority of each in its environment
-  // (`hostStart`, §18); one to a Worker in the same workerd needs neither.
-  // The address is the edge's from here: a socket's path, or a host and port.
+  // and the gateway's host the authority of each in its environment, with the
+  // name its networks give it (`hostStart`, §18); one to a Worker in the same
+  // workerd needs neither. The address is the edge's from here: a socket's
+  // path, or a host and port. The name is the service's, by which every
+  // container on a network of the host finds it, and one that joins another's
+  // namespace has none.
+  const nsHost = netPlan.hosts.get(b.name) ?? "";
   const { flags, environment: hostEnvironment } = hostStart(declared, b, (r) => {
     const edge = connectionEdgeOf(r.bundle, r.connection, netPlan);
     if (!edge) throw new Error(`emit-compose: bundle "${r.bundle}" reads connection "${r.connection}" as "${r.name}", which has no target for env "${netPlan.env}"`);
     return edge.kind === "socket" ? `unix:${edge.path}` : edge.hostPort;
-  });
+  }, nsHost ? "" : serviceName);
   // What the bundle starts with, as every placement lowers it (`startOf`):
   // its entryPoint is compose's `entrypoint`, which also drops the image's
   // own command, and its args are compose's `command`. Each argument reaches
@@ -391,7 +395,6 @@ function emitBundleContainer(services, b, cluster, colocation, tenant, stateVolu
 
   // A container is on the networks of its own connections and no others.
   // One that joins another's namespace is on that one's networks instead.
-  const nsHost = netPlan.hosts.get(b.name) ?? "";
   if (nsHost) svc.set("network_mode", quoted(`service:${nsHost}`));
   else svc.set("networks", networksFor(serviceName, netPlan));
 

@@ -391,10 +391,11 @@ struct Route {
 # to sibling Workers).
 
 struct TenantDispatchSpec {
-  # Table rows. A request goes to the SNI row of its host, else to the
-  # first path-prefix row, in order, that holds its path. SNI uniqueness is
-  # asserted at instantiation, and the gateway refuses a row the rows
-  # before it answer in full (ADR-0002, amended 2026-12-24).
+  # Table rows. A request for an SNI row's host goes to that row, whichever
+  # routes come before this one (ADR-0002, amended 2026-12-26). Any other this
+  # route is given goes to the first path-prefix row, in order, that holds its
+  # path. SNI uniqueness is asserted at instantiation, and the gateway refuses
+  # a row the rows before it answer in full (ADR-0002, amended 2026-12-24).
   tenants @0 :List(TenantDispatchRow);
 }
 

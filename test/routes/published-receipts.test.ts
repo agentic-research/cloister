@@ -29,7 +29,7 @@ import { receiptKey } from "../helpers/receipt-key.ts";
 import { signedMcpRequest, signedRequest, type SignedRequestResult } from "../helpers/signed-request.ts";
 import { withTrustStoreOfItsOwn } from "../helpers/trust-store.ts";
 
-const BASE = "https://cloister.test";
+const BASE = "https://localhost";
 const LIFETIME_SECONDS = 600;
 /** The peer the certificate names, whose own page it asks the disclosure endpoint for. */
 const PEER_FP = `sha256:${"ab".repeat(32)}`;

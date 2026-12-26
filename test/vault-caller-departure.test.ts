@@ -248,7 +248,7 @@ describe("the vault's route — the request keeps nothing under waitUntil", () =
     const id = crypto.randomUUID();
     try {
       const res = await router.handle(
-        new Request(`https://gateway.test/vault/proxy/${service}/stream/${id}`),
+        new Request(`https://localhost/vault/proxy/${service}/stream/${id}`),
         env as unknown as Env,
         ctx,
       );

@@ -189,8 +189,8 @@ describe("claimAnswers reads a claim's pathname as URLPattern does", () => {
     expect(claimAnswers({ methods: ["GET"], pathname: "/a" }, "GET", url)).toBe(true);
     expect(claimAnswers({ methods: ["GET"], pathname: "/a" }, "get", url)).toBe(false);
     expect(claimAnswers({ methods: ["GET"], pathname: "/a" }, "POST", url)).toBe(false);
-    expect(claimAnswers({ methods: "any", host: "alice.example", pathname: "/a" }, "PATCH", url)).toBe(true);
-    expect(claimAnswers({ methods: "any", host: "bob.example", pathname: "/a" }, "PATCH", url)).toBe(false);
+    expect(claimAnswers({ methods: "any", host: "alice.example", pathname: "/*" }, "PATCH", url)).toBe(true);
+    expect(claimAnswers({ methods: "any", host: "bob.example", pathname: "/*" }, "PATCH", url)).toBe(false);
   });
 
   it.each([
@@ -327,12 +327,13 @@ describe("unreachable", () => {
   });
 
   it("takes a claim in full only at every host it answers", () => {
-    const alice = answerer("alice", { methods: "any", host: "alice.example", pathname: "/*" });
+    const at = (name: string, host: string) => answerer(name, { methods: "any", host, pathname: "/*" });
+    const [alice, again] = [at("alice", "alice.example"), at("again", "alice.example")];
     expect(unreachable([alice, answerer("every host", any("/a"))])).toBeUndefined();
-    const atAlice = answerer("at alice", { methods: "any", host: "alice.example", pathname: "/a" });
-    expect(unreachable([alice, atAlice])?.answerer).toBe(atAlice);
-    expect(unreachable([answerer("every host", any("/*")), atAlice])?.answerer).toBe(atAlice);
-    expect(unreachable([answerer("bob", { methods: "any", host: "bob.example", pathname: "/*" }), atAlice])).toBeUndefined();
+    expect(unreachable([alice, again])).toEqual({ answerer: again, claim: again.claims[0], before: [alice] });
+    expect(unreachable([at("bob", "bob.example"), alice])).toBeUndefined();
+    // A request for a host a claim names is that claim's, whatever comes before it.
+    expect(unreachable([answerer("every host", any("/*")), alice])).toBeUndefined();
   });
 
   it("names each earlier answerer that takes part of the claim", () => {
@@ -347,39 +348,43 @@ describe("unreachable", () => {
 
   // The decision against a count over every request: each method a claim
   // names and one none does, each host a claim names and one none does, and
-  // every pathname of up to four segments.
+  // every pathname of up to four segments. A request for a host some claim
+  // names is asked of the claims that name it alone, as the Router asks them.
   it("agrees with a count over every request of up to four segments", () => {
     const random = seeded(0xc1a1);
     const SEGMENTS = ["a", "b", "", ":p", ":p+"];
     const METHOD_SETS: Claim["methods"][] = ["any", ["GET"], ["POST"], ["GET", "POST"]];
-    const HOST_CHOICES = [undefined, "h1", "h2"];
+    const HOST_CHOICES = [undefined, undefined, undefined, "h1", "h2"];
     const pick = <T>(of: readonly T[]): T => of[Math.floor(random() * of.length)];
     const claim = (): Claim => {
+      const host = pick(HOST_CHOICES);
+      if (host !== undefined) return { methods: "any", host, pathname: "/*" };
       const length = 1 + Math.floor(random() * 2);
       const written = Array.from({ length }, () => pick(SEGMENTS));
       if (random() < 0.3) written[length - 1] = "*";
-      const host = pick(HOST_CHOICES);
-      return { methods: pick(METHOD_SETS), ...(host === undefined ? {} : { host }), pathname: `/${written.join("/")}` };
+      return { methods: pick(METHOD_SETS), pathname: `/${written.join("/")}` };
     };
     const paths = pathnames(["a", "b", "", "x"], 4);
     const pathUrls = paths.map((p) => new URL(ORIGIN + p));
     const requests = ["h1", "h2", "other"].flatMap((host) =>
       paths.flatMap((p, path) =>
-        ["GET", "POST", "DELETE"].map((method) => ({ path, method, url: new URL(`https://${host}${p}`) })),
+        ["GET", "POST", "DELETE"].map((method) => ({ host, path, method, url: new URL(`https://${host}${p}`) })),
       ),
     );
-    // Which requests a claim takes: its pathnames read once, then each
-    // request at one of them asked with its method and host.
-    const takenBy = (c: Claim): boolean[] => {
+    // Which requests a claim takes, among claims that name `hosts`: its
+    // pathnames read once, then each request at one of them asked with its
+    // method and host.
+    const takenBy = (c: Claim, hosts: ReadonlySet<string | undefined>): boolean[] => {
       const pathTaken = pathUrls.map((url) => claimAnswers(any(c.pathname), "GET", url));
-      return requests.map((r) => pathTaken[r.path] && claimAnswers(c, r.method, r.url));
+      return requests.map((r) => pathTaken[r.path] && claimAnswers(c, r.method, r.url) && (c.host !== undefined || !hosts.has(r.host)));
     };
     const disagree: string[] = [];
     for (let n = 0; n < 150; n++) {
       const answerers = Array.from({ length: 2 + Math.floor(random() * 3) }, (_, i) =>
         answerer(`a${i}`, ...Array.from({ length: 1 + Math.floor(random() * 2) }, claim)),
       );
-      const taken = new Map(answerers.flatMap((a) => a.claims.map((c) => [c, takenBy(c)] as const)));
+      const hosts = new Set(answerers.flatMap((a) => a.claims.map((c) => c.host)));
+      const taken = new Map(answerers.flatMap((a) => a.claims.map((c) => [c, takenBy(c, hosts)] as const)));
       let byCount: { answerer: Answerer; claim: Claim } | undefined;
       search: for (const [i, a] of answerers.entries()) {
         const earlier = answerers.slice(0, i).flatMap((e) => e.claims.map((c) => taken.get(c)!));
@@ -466,6 +471,19 @@ describe("hostProblem", () => {
       expect(hostProblem(host)).toBe("a URL parser reads it as another host, or as no host");
     },
   );
+
+  // A URL parser keeps each of these as it is written.
+  it.each([
+    ["*", 'it holds a "*", and it names one host, never a pattern'],
+    ["*.alice.example", 'it holds a "*", and it names one host, never a pattern'],
+    ["alice.*", 'it holds a "*", and it names one host, never a pattern'],
+    [".alice.example", "it has an empty label"],
+    ["alice..example", "it has an empty label"],
+    [".", "it has an empty label"],
+  ])("%j is no one host's name", (host, problem) => {
+    expect(new URL(`https://${host}/`).hostname).toBe(host);
+    expect(hostProblem(host)).toBe(problem);
+  });
 });
 
 // ── The check ──────────────────────────────────────────────────────────────
@@ -534,6 +552,15 @@ describe("checkGateway: where each route answers", () => {
     expect(() =>
       instantiate(gateway(tenantsAt("/", sni("alice", "alice.example")), { path: "/", kind: { wellKnownIdentityBridge: null } })),
     ).not.toThrow();
+    // A tenant's host is its row's, whatever a route before it takes (ADR-0002, amended 2026-12-26).
+    expect(() => instantiate(gateway(proxyAt("/"), tenantsAt("/", sni("alice", "alice.example"))))).not.toThrow();
+  });
+
+  it("refuses a second route that names a tenant's host, so each host is one route's", () => {
+    refused(
+      gateway(tenantsAt("/", sni("alice", "alice.example")), tenantsAt("/", sni("bob", "bob.example"), sni("carol", "alice.example"))),
+      'manifest: row "carol" of route 2 (tenantDispatch at "/") can answer no request to /* at alice.example: row "alice" of route 1 (tenantDispatch at "/") answers each one first',
+    );
   });
 
   it("holds each tenant row to its route's path", () => {

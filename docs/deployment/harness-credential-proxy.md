@@ -48,6 +48,10 @@ export ANTHROPIC_BASE_URL="https://<cloister-host>/vault/proxy/anthropic"
 export OPENAI_BASE_URL="https://<cloister-host>/vault/proxy/openai"
 ```
 
+The host is one the gateway answers to: `localhost`, an IP address, or a name
+`ALLOWED_HOSTS` holds
+([GETTING-STARTED §10](../../GETTING-STARTED.md#10-hardening-for-prod)).
+
 The API key itself is **not** an env var on the harness — it is stored in
 the vault (`cloister/credential-isolation/v1`, keyed by the service name).
 On each call cloister decrypts inside the DO, injects it into the upstream

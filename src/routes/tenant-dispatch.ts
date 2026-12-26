@@ -9,7 +9,10 @@
 //   - "sni"         — exact match against the URL's host header. O(1)
 //                     hash-table lookup. Right for TLS-terminating
 //                     deployments where each tenant gets a distinct
-//                     subdomain (alice.cluster.example.com).
+//                     subdomain (alice.cluster.example.com). The host is
+//                     the tenant's: the Router gives this route every
+//                     request for it, whichever routes come before
+//                     (ADR-0002, amended 2026-12-26).
 //   - "path-prefix" — prefix match against the URL's pathname. First-
 //                     match-wins scan (table order is the precedence).
 //                     The prefix is STRIPPED before forwarding so the
@@ -66,9 +69,9 @@ interface CompiledTable {
  *   - Unknown `mode` (must be "sni" | "path-prefix")
  *   - Duplicate `name` across rows
  *   - Duplicate SNI `matchValue` (two tenants can't claim the same host)
- *   - A `matchValue` no request names: an SNI value that is not a hostname
- *     as a URL parser writes one, a prefix that is not a path as it writes
- *     one, or one with an empty segment (`hostProblem`, `pathProblem`)
+ *   - A `matchValue` no request names: an SNI value that is not one
+ *     hostname, as a URL parser writes one, a prefix that is not a path as it
+ *     writes one, or one with an empty segment (`hostProblem`, `pathProblem`)
  *
  * Exported for the test suite + the runtime instantiator.
  */
@@ -261,11 +264,12 @@ export class TenantDispatchRoute implements EdgeRoute {
   }
 
   /**
-   * The route is the FIRST matcher in the table — it claims any request
-   * whose host or path matches a tenant row. Requests that don't match
-   * fall through to subsequent routes, and past the last to the Router's
-   * 404. (If `match()` returns true but the request can't be dispatched,
-   * `handle()` returns the same one — the router never sees the failure.)
+   * Whether a tenant row takes the request, by its host or its path. The
+   * Router hands this route each request for a row's host without asking.
+   * One no row takes falls through to the routes after this, and past the
+   * last to the Router's 404. (If `match()` returns true but the request
+   * can't be dispatched, `handle()` returns the same one — the router never
+   * sees the failure.)
    *
    * The result of `matchTenant` is cached on the request via `matchCache`,
    * so a subsequent `handle()` for the same request does NOT re-scan the

@@ -34,7 +34,7 @@ function claiming(...claims: Claim[]): { route: EdgeRoute; handled: string[] } {
     handled.push(`${request.method} ${new URL(request.url).pathname}`);
     return new Response("handled");
   };
-  return { route: { claims, match: claimMatcher(claims), handle }, handled };
+  return { route: { claims, match: claimMatcher(claims.filter((claim) => claim.host === undefined)), handle }, handled };
 }
 
 // ── Tests ──────────────────────────────────────────────────────────────────
@@ -42,13 +42,13 @@ function claiming(...claims: Claim[]): { route: EdgeRoute; handled: string[] } {
 describe("Router", () => {
   it("answers the gateway's one 404 when no route matches", async () => {
     const router = new Router([route({ match: () => false })]);
-    const res = await router.handle(req("http://x/missing"), fakeEnv(), createExecutionContext());
+    const res = await router.handle(req("http://localhost/missing"), fakeEnv(), createExecutionContext());
     expect(await wholeAnswer(res)).toEqual(NOT_FOUND);
   });
 
   it("answers the gateway's one 404 for an empty route table", async () => {
     const router = new Router([]);
-    const res = await router.handle(req("http://x/anything"), fakeEnv(), createExecutionContext());
+    const res = await router.handle(req("http://localhost/anything"), fakeEnv(), createExecutionContext());
     expect(await wholeAnswer(res)).toEqual(NOT_FOUND);
   });
 
@@ -56,7 +56,7 @@ describe("Router", () => {
     const router = new Router([
       route({ match: () => true, handle: async () => new Response("hit", { status: 200 }) }),
     ]);
-    const res = await router.handle(req("http://x/"), fakeEnv(), createExecutionContext());
+    const res = await router.handle(req("http://localhost/"), fakeEnv(), createExecutionContext());
     expect(res.status).toBe(200);
     expect(await res.text()).toBe("hit");
   });
@@ -66,7 +66,7 @@ describe("Router", () => {
       route({ match: () => true, handle: async () => new Response("first") }),
       route({ match: () => true, handle: async () => new Response("second") }),
     ]);
-    const res = await router.handle(req("http://x/"), fakeEnv(), createExecutionContext());
+    const res = await router.handle(req("http://localhost/"), fakeEnv(), createExecutionContext());
     expect(await res.text()).toBe("first");
   });
 
@@ -75,7 +75,7 @@ describe("Router", () => {
       route({ match: () => false, handle: async () => new Response("skipped") }),
       route({ match: () => true,  handle: async () => new Response("used") }),
     ]);
-    const res = await router.handle(req("http://x/"), fakeEnv(), createExecutionContext());
+    const res = await router.handle(req("http://localhost/"), fakeEnv(), createExecutionContext());
     expect(await res.text()).toBe("used");
   });
 
@@ -85,7 +85,7 @@ describe("Router", () => {
       route({ handle: async (_r, env) => { seen = env; return new Response("ok"); } }),
     ]);
     const stub = { ROSARY_MCP_URL: "x", SIGNET_URL: "y" } as Env;
-    await router.handle(req("http://x/"), stub, createExecutionContext());
+    await router.handle(req("http://localhost/"), stub, createExecutionContext());
     expect(seen).toBe(stub);
   });
 
@@ -94,7 +94,7 @@ describe("Router", () => {
     const router = new Router([
       route({ handle: async (r) => { seen = r; return new Response("ok"); } }),
     ]);
-    const incoming = req("http://x/path?q=1", { method: "POST" });
+    const incoming = req("http://localhost/path?q=1", { method: "POST" });
     await router.handle(incoming, fakeEnv(), createExecutionContext());
     expect(seen).toBe(incoming);
   });
@@ -109,7 +109,7 @@ describe("Router, asked by a method no route takes at the path", () => {
   const proxy = claiming({ methods: "any", pathname: "/c/*" });
   const router = new Router([write.route, page.route, proxy.route]);
   const ask = (method: string, path: string): Promise<Response> =>
-    router.handle(req(`http://x${path}`, { method }), fakeEnv(), createExecutionContext());
+    router.handle(req(`http://localhost${path}`, { method }), fakeEnv(), createExecutionContext());
 
   it.each([
     ["DELETE", "/a/b", ["GET", "HEAD", "PUT"]],
@@ -141,13 +141,14 @@ describe("Router, asked by a method no route takes at the path", () => {
     ]);
   });
 
-  // By its pathname alone it would be answered at every host.
-  it("reads no claim that names a host: the route's own table does", () => {
-    const refusal = new TypeError("a claim that names a host is matched by its route's table: a.example");
-    const claim: Claim = { methods: ["GET"], host: "a.example", pathname: "/*" };
-    expect(() => claimMatcher([claim])).toThrow(refusal);
-    expect(() => new Router([route({ claims: [claim] })])).toThrow(refusal);
-    // A tenant's row takes every method at its host, so the Router has none of its to name.
-    expect(() => new Router([route({ claims: [{ ...claim, methods: "any" }] })])).not.toThrow();
+  it("gives a route every request for a host its claim names, before any route that names none, and none of its others", async () => {
+    const everywhere = claiming({ methods: "any", pathname: "/*" });
+    const tenants = claiming({ methods: "any", host: "a.example", pathname: "/*" }, { methods: ["GET"], pathname: "/t/b" });
+    const router = new Router([everywhere.route, tenants.route]);
+    const send = (method: string, url: string) => router.handle(new Request(url, { method }), {} as Env, createExecutionContext());
+    for (const [method, url] of [["GET", "https://a.example/"], ["DELETE", "https://A.example:8443/t/b?q"], ["GET", "https://localhost/t/b"]]) {
+      expect(await (await send(method, url)).text()).toBe("handled");
+    }
+    expect([everywhere.handled, tenants.handled]).toEqual([["GET /t/b"], ["GET /", "DELETE /t/b"]]);
   });
 });

@@ -226,10 +226,10 @@ request changes it (ADR-0007, amended 2026-05-08): what a request says of its
 page can only have it refused.
 
 What a route serves with no lease is not the gate's: the registry's content,
-the published pages. A browser writes no `Origin` on a `GET` of the page's own
-name, and a name can be made to resolve to any address, so those are served to
-whoever reaches the gateway, by any name. Which names a gateway answers to is
-open (threat model §11 L.41).
+the published pages. Those are served to whoever reaches the gateway by one of
+its names, which the Router asks before it looks for a route
+([ADR-0002](0002-edge-router-protocol-agnostic-backends.md), amended
+2026-12-26).
 
 `test/routes/lease-gate.test.ts` holds the gate's rule, and
 `test/routes/web-page.test.ts` asks a route of every kind there is what a page

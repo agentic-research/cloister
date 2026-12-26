@@ -1284,6 +1284,20 @@ address on its command line and no text binding there, so the authority
 reaches the Worker as a variable its config takes from the environment, as
 the gateway's configuration values do (ADR-0090 §5).
 
+**Amended 2026-12-26: the name the gateway's host has on its network.** A
+connection may be declared into the gateway too, and its caller then dials the
+name the placement gives the gateway's host. The gateway answers to its names
+([ADR-0002](0002-edge-router-protocol-agnostic-backends.md), amended the same
+day), so the placement says that one: `hostStart` takes it beside the addresses,
+and returns it as `CLOISTER_NAMES`, a second variable of the host's environment.
+Compose gives the name of the service, by which every container on its networks
+finds it. A gateway reached by an address has no such name, as one run on the
+operator's machine or in a guest is, and its placement says so with the empty
+text. `hostStart` refuses to start the gateway's host for a placement that says
+neither. Unlike the authorities, the variable may be unset: a host started by
+hand then answers by its address, by `localhost` and by the names its operator
+gives it, and its log says which name it was asked by.
+
 **`upstreamHost` retires.** `serviceBindingProxy.upstreamHost` named the
 host of the identity route's upstream URL. The route wrote that host as a
 literal and never read the field, and it now writes the authority instead.

@@ -39,6 +39,7 @@ services:
       - "./gateway:/etc/cloister:ro"
     environment:
       - "CLOISTER_AUTHORITIES={\"T_ALICE\":\"localhost\",\"T_BOB\":\"localhost\"}"
+      - "CLOISTER_NAMES=cloister-router"
 
   alice-tenant:
     image: cloister:0.1.0

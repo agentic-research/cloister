@@ -402,29 +402,32 @@ test("workerd's environment is what a placement writes for the gateway's host: e
     WORKERD_ALL_AUTOGATES: "",
     PATH: "/usr/bin",
     [GATEWAY_BINDINGS.authorities]: "from the shell",
+    [GATEWAY_BINDINGS.names]: "from.the.shell",
   };
+  // This host's network gives the gateway no name (ADR-0075 §18).
+  const unnamed = { [GATEWAY_BINDINGS.names]: "" };
   const before = { ...shell };
   // A literal is the declared one, the empty text included, as compose
   // writes it. A secret is the value of the variable the compose env calls it
   // by: the secret's name, or the one its compose placement gives, and never
   // the row's name. Two rows that read one secret read one variable.
   const declared = { LEVEL: "debug", EMPTY: "", KEY: "k$1", PLACED: "the placed variable", AGAIN: "k$1" };
-  assert.deepEqual(serveEnvironment(cluster, shell), { ...declared, [GATEWAY_BINDINGS.authorities]: "{}" });
+  assert.deepEqual(serveEnvironment(cluster, shell), { ...declared, ...unnamed, [GATEWAY_BINDINGS.authorities]: "{}" });
   assert.deepEqual(shell, before, "the shell's environment was changed");
   // Compose, run in the same shell, gives the gateway's host the same values.
   assert.deepEqual(composeValues(cluster, shell), declared);
   // The authorities are the run's, as a placement sets them (ADR-0075 §18).
   const only = { GATEWAY_KEY: "k", PLACED_VARIABLE: "p" };
-  assert.deepEqual(serveEnvironment(cluster, only, { TCP: "127.0.0.1:9000" }), { LEVEL: "debug", EMPTY: "", KEY: "k", PLACED: "p", AGAIN: "k", [GATEWAY_BINDINGS.authorities]: '{"TCP":"127.0.0.1:9000"}' });
+  assert.deepEqual(serveEnvironment(cluster, only, { TCP: "127.0.0.1:9000" }), { LEVEL: "debug", EMPTY: "", KEY: "k", PLACED: "p", AGAIN: "k", ...unnamed, [GATEWAY_BINDINGS.authorities]: '{"TCP":"127.0.0.1:9000"}' });
   // A cluster with no gateway's host declares no value.
-  assert.deepEqual(serveEnvironment({ bundles: [] }, shell), { [GATEWAY_BINDINGS.authorities]: "{}" });
+  assert.deepEqual(serveEnvironment({ bundles: [] }, shell), { ...unnamed, [GATEWAY_BINDINGS.authorities]: "{}" });
 });
 
 test("a run on this host hands workerd where the host keeps the certificates it trusts: the shell's SSL_CERT_FILE and SSL_CERT_DIR, each as it is, and neither when it is unset or empty (ADR-0013, amended 2026-12-20)", async () => {
   const { fileVariable, directoryVariable } = TRUSTED_CERTIFICATES;
   assert.deepEqual([fileVariable, directoryVariable], ["SSL_CERT_FILE", "SSL_CERT_DIR"]);
   const cluster = await withValues([["LEVEL", 'value = "debug"']]);
-  const placed = { LEVEL: "debug", [GATEWAY_BINDINGS.authorities]: "{}" };
+  const placed = { LEVEL: "debug", [GATEWAY_BINDINGS.authorities]: "{}", [GATEWAY_BINDINGS.names]: "" };
   const environment = (shell) => serveEnvironment(cluster, shell);
   assert.deepEqual(environment({}), placed);
   assert.deepEqual(environment({ [fileVariable]: "/elsewhere/certificates.pem" }), { ...placed, [fileVariable]: "/elsewhere/certificates.pem" });
@@ -435,7 +438,7 @@ test("a run on this host hands workerd where the host keeps the certificates it 
   // ones built into it.
   assert.deepEqual(environment({ [fileVariable]: "", [directoryVariable]: "" }), placed);
   // A cluster with no gateway's host is handed them too: they are the host's.
-  assert.deepEqual(serveEnvironment({ bundles: [] }, both), { ...both, [GATEWAY_BINDINGS.authorities]: "{}" });
+  assert.deepEqual(serveEnvironment({ bundles: [] }, both), { ...both, [GATEWAY_BINDINGS.authorities]: "{}", [GATEWAY_BINDINGS.names]: "" });
 });
 
 test("a run on this host stops while a secret's variable is unset or empty, as compose does, and names each one (ADR-0074 §4)", async () => {

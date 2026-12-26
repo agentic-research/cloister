@@ -310,6 +310,15 @@ name read in `src/` that neither path declares, except dev mode's
 (`CLOISTER_MODE` and `DEV_*`, as `lint:no-dev-mode` reads them), which only a
 dev run supplies.
 
+**One more value (2026-12-26).** `ALLOWED_HOSTS` names the hosts the gateway is
+reached by beyond the ones it knows itself
+([ADR-0002](0002-edge-router-protocol-agnostic-backends.md), amended the same
+day). It is not a secret, and it is declared as the four above are: taken
+`fromEnvironment` by the template, and empty in `wrangler.toml`'s `[vars]`. The
+render binds a second variable the placement sets, `CLOISTER_NAMES`, beside
+`CLOISTER_AUTHORITIES` ([ADR-0075](0075-one-graph.md) §18), and the parser
+refuses an env row of its name as it does of the first's.
+
 **Amended 2026-12-20: the vault's key.** The vault reads its key from where
 `VAULT_KEK_SOURCE` says ([ADR-0014](0014-pluggable-kek-source.md)): for
 `env://NAME`, the variable `NAME`, and for the other schemes, the key helper

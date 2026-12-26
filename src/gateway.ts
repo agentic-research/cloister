@@ -52,7 +52,9 @@ export type RenderedBindings = Pick<Env, "CLOISTER_GATEWAY" | "CLOISTER_TEMPLATE
  * authority the host dials each of the Worker's bindings at (ADR-0075 §18).
  * Without it every request through a connection would name a host the peer
  * was not dialled by, so the Worker refuses to start when the variable is
- * unset or is not what a placement writes.
+ * unset or is not what a placement writes. The other value a placement gives,
+ * CLOISTER_NAMES, is read with each request (./routes/gateway-names.ts):
+ * unset, it names nothing.
  *
  * Throws; workerd stops at start, before it serves.
  */

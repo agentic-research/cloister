@@ -32,7 +32,8 @@ refuses to start on an image built from another template.
 
 Routes advertised by `cloister-router`:
 
-- `/health` — substrate liveness probe.
+- `/health` — the router's own liveness probe, asked by one of its names, as
+  `localhost`. By a tenant's host it is the tenant's.
 - `/` — `tenantDispatch` catch-all that routes by SNI (Map lookup,
   O(1)) or path-prefix (full-walk no-early-break, constant-time WRT
   row position per `cloister-92e846`).
@@ -44,10 +45,12 @@ serves its own routes (this is the substrate-as-shell pattern; ADR-0030
 ## What this demonstrates
 
 - **Cross-tenant 404 byte-equivalence** (`cloister-92e846` / §13.7.1):
-  `curl https://no.such.tenant.example/` returns the SAME 256-byte
-  constant-time 404 as `curl https://alice.cluster.example/` when alice
-  isn't wired, so the answer doesn't say which tenants are declared.
-- **Path-prefix routing** (§13.7.6(b)): `curl https://router/t/bob/foo`
+  `curl --resolve no.such.tenant.example:8787:127.0.0.1
+  http://no.such.tenant.example:8787/` returns the SAME 256-byte
+  constant-time 404 as the same request for `alice.cluster.example` when
+  alice isn't wired, at every path, so the answer doesn't say which tenants
+  are declared.
+- **Path-prefix routing** (§13.7.6(b)): `curl http://localhost:8787/t/bob/foo`
   is dispatched to bob's workerd with `/foo` (prefix stripped).
 - **SNI routing**: `curl --resolve alice.cluster.example:8787:127.0.0.1
   http://alice.cluster.example:8787/anything` reaches alice's workerd with

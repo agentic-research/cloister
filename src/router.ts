@@ -1,6 +1,11 @@
 /**
  * Edge router — protocol-agnostic dispatch over an ordered table of EdgeRoutes.
  *
+ * A request for a host the declaration gives a tenant is that tenant's, at every
+ * path, and no other route sees it. Any other is the gateway's own, and one for
+ * a host that is none of the gateway's names is answered before any route sees
+ * it, with the gateway's one 404 (`unnamedHost`; ADR-0002, amended 2026-12-26).
+ *
  * Routes are tried in declaration order; the first whose `match(request)` returns
  * true handles the request. One none matches is answered by the Router: 405,
  * naming the methods, where the routes answer its path by others
@@ -16,9 +21,12 @@
  */
 
 import type { Env } from "./types.ts";
-import type { Claim } from "./manifest/route-claims.ts";
+import type { Claim, PathClaim } from "./manifest/route-claims.ts";
+import { logEvent } from "./obs/log.ts";
+import { unnamedHost } from "./routes/gateway-names.ts";
 import { methodNotAllowed } from "./routes/method-not-allowed.ts";
 import { notFound } from "./routes/not-found.ts";
+import { parsedUrl } from "./wire/url.ts";
 
 /**
  * What a route is handed of the request's execution context: a way to keep
@@ -46,23 +54,15 @@ export interface EdgeRoute {
   handle(request: Request, env: Env, afterAnswer: AfterAnswer): Promise<Response>;
 }
 
-/**
- * The pathnames a claim answers: its URLPattern pattern, compiled. A claim
- * that names a host is a tenantDispatch row's, which its route's own table
- * matches (`matchTenant`).
- */
-function pathnames(claim: Claim): URLPattern {
-  if (claim.host !== undefined) {
-    throw new TypeError(`a claim that names a host is matched by its route's table: ${claim.host}`);
-  }
-  return new URLPattern({ pathname: claim.pathname });
-}
+/** The pathnames a claim answers: its URLPattern pattern, compiled. */
+const pathnames = (claim: PathClaim): URLPattern => new URLPattern({ pathname: claim.pathname });
 
 /**
  * A route's `match`, built from its claims: whether one of them answers the
- * request. Each claim's pattern is compiled here, once.
+ * request. Each claim's pattern is compiled here, once. A route with a claim
+ * that names a host, a tenantDispatch, matches by its own table instead.
  */
-export function claimMatcher(claims: readonly Claim[]): (request: Request) => boolean {
+export function claimMatcher(claims: readonly PathClaim[]): (request: Request) => boolean {
   const compiled = claims.map((claim) => ({ methods: claim.methods, pattern: pathnames(claim) }));
   return (request) =>
     compiled.some(
@@ -85,16 +85,31 @@ function claimedMethods(claims: readonly Claim[]): (request: Request) => string[
 
 export class Router {
   private readonly routes: readonly EdgeRoute[];
+  /**
+   * The route each host a claim names is given to, whole (`HostClaim`). It has
+   * one: the declaration's check refuses a second route that names the host.
+   */
+  private readonly tenants: ReadonlyMap<string, EdgeRoute>;
   /** By which methods the routes answer a request's path, read for one that none of them takes. */
   private readonly methodsAt: (request: Request) => string[];
 
   constructor(routes: readonly EdgeRoute[]) {
     this.routes = routes;
+    this.tenants = new Map(routes.flatMap((route) =>
+      route.claims.flatMap(({ host }) => (host === undefined ? [] : [[host, route] as const]))));
     this.methodsAt = claimedMethods(routes.flatMap((route) => route.claims));
   }
 
   async handle(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const afterAnswer: AfterAnswer = { waitUntil: (promise) => ctx.waitUntil(promise) };
+    const host = parsedUrl(request.url)?.hostname;
+    const tenant = host === undefined ? undefined : this.tenants.get(host);
+    if (tenant !== undefined) return tenant.handle(request, env, afterAnswer);
+    const unnamed = unnamedHost(host, env);
+    if (unnamed !== undefined) {
+      logEvent("warn", { target: "router", op: "name", outcome: "refused", ...unnamed });
+      return notFound();
+    }
     for (const route of this.routes) {
       if (route.match(request)) return route.handle(request, env, afterAnswer);
     }

@@ -184,6 +184,8 @@ for (const where of DECLARATIONS) {
       assert.deepEqual(named(GATEWAY_BINDINGS.declaration), [{ name: GATEWAY_BINDINGS.declaration, json: declaration }]);
       assert.deepEqual(named(GATEWAY_BINDINGS.rendered), [{ name: GATEWAY_BINDINGS.rendered, text: templateDigest(TEMPLATE) }]);
       assert.deepEqual(named(GATEWAY_BINDINGS.built), [{ name: GATEWAY_BINDINGS.built, text: templateDigest(TEMPLATE) }]);
+      // What the placement gives the host, the config takes from its environment.
+      for (const name of [GATEWAY_BINDINGS.authorities, GATEWAY_BINDINGS.names]) assert.deepEqual(named(name), [{ name, fromEnvironment: name }]);
 
       // A socket for each port the host declares, serving its own Worker.
       const host = cluster.bundles.find((b) => b.workerdServiceName === GATEWAY_WORKER && !b.kind?.workerd);
@@ -436,7 +438,7 @@ test("a binding the template takes from the environment stays so when the gatewa
   // test/routes/well-known-identity.test.ts, test/routes/disclosure.test.ts,
   // test/routes/actor-fingerprint.test.ts, test/spec/interlace-receipts.test.ts,
   // test/routes/bead-create-orchestrator-backend.test.ts,
-  // test/routes/web-page.test.ts).
+  // test/routes/web-page.test.ts, test/routes/gateway-names.test.ts).
   // A value added here gets one.
   assert.deepEqual(templateEnvironment(TEMPLATE), [
     "VAULT_KEK_SOURCE",
@@ -448,6 +450,7 @@ test("a binding the template takes from the environment stays so when the gatewa
     "RECEIPT_EPOCH",
     "BEAD_STORAGE_BACKEND",
     "ALLOWED_ORIGINS",
+    "ALLOWED_HOSTS",
     "KEK_HELPER_TOKEN",
   ]);
 });
@@ -746,7 +749,7 @@ test("a connection's label changes nothing its gateway is given: under each one 
     const cluster = structuredClone(await parseTomlToCluster(GATEWAY_CLUSTER));
     cluster.connections.find((c) => c.name === "peer").appProtocol = label;
     cluster.bundles.find((b) => b.name === "peer").ports[0].appProtocol = label;
-    given.push({ ...(await renderGateway(cluster, [])), ...hostStart(cluster, cluster.bundles.find((b) => b.name === "gateway"), () => "127.0.0.1:9000") });
+    given.push({ ...(await renderGateway(cluster, [])), ...hostStart(cluster, cluster.bundles.find((b) => b.name === "gateway"), () => "127.0.0.1:9000", "gateway") });
   }
   assert.ok(given.length > 1, "a service binding carries one label, so this compares nothing");
   for (const one of given) {
