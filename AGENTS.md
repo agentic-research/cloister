@@ -70,13 +70,13 @@ that supersede earlier in-flight assumptions:
   bundle Worker — see `cloister-ac30e7`).
 - **`leyline-sign` lives upstream in LLO** at `rs/ll-open/sign/` as of
   2026-07-09 (bead ley-line-open-7226e3 / LLO PR #160; cloister-side
-  deletion `cloister-8f4d3f`). Cloister pulls it via a git dep pinned
-  by SHA in `rs/crates/cas/Cargo.toml`; the wasm build output
-  (`rs/target/wasm32-unknown-unknown/release/leyline_sign.wasm`)
-  stays at the same path. Historical: the crate was lifted from
-  agentic-research/ley-line 2026-05-08/09 as `rs/crates/sign/`, then
-  reconsolidated back upstream once ll-open's `leyline-sign` proved
-  the canonical home per ADR-0035.
+  deletion `cloister-8f4d3f`). Cloister builds the key helper from it,
+  through a git dep pinned by SHA in `rs/crates/cas/Cargo.toml`; the
+  Worker's `leyline_sign.wasm` is LLO's release asset, pinned by digest
+  in `schema-bridge.lock.json` (`cloister dev wasm`). Historical: the
+  crate was lifted from agentic-research/ley-line 2026-05-08/09 as
+  `rs/crates/sign/`, then reconsolidated back upstream once ll-open's
+  `leyline-sign` proved the canonical home per ADR-0035.
 - **Threat model is the contract** for completing the lease/attestation
   arc. See `docs/security/threat-model.md` (math-friend authored,
   `cloister-bd32b1`).

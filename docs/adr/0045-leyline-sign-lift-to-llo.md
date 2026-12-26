@@ -47,6 +47,20 @@ genuinely-additive scope, not part of this. The beads the draft spawned
 LL agent's reconciliation. Read the sections below as *historical context for the
 invariants*, not the plan.
 
+## Amendment 2026-12-26 — I3 names no version, and the verifier's wasm is fetched
+
+I3 has ADR-0019's `ed25519-dalek ~2.1` pin travel with the crate, and the
+Follow-up says ley-line-open enforces it. The crate names `ed25519-dalek = "3"`
+(`ley-line-open:rs/ll-open/sign/Cargo.toml`). The version is ley-line-open's to
+name, and [ADR-0019](0019-sign-only-helper-protocol.md), amended the same day,
+says what holds each thing the pin stood for.
+
+The Follow-up ends with the local cargo build as the only way cloister obtains
+`leyline_sign.wasm`. The Worker's is ley-line-open's release asset now:
+`schema-bridge.lock.json` pins it by digest, and `cloister dev wasm` fetches it
+(`cloister-dbe9c3`). `crates/cas` still builds `cloister_cas.wasm` here, and
+[ADR-0084](0084-cloister-keeps-no-rust.md) names its exit.
+
 ## Context
 
 `rs/crates/sign` (package `leyline-sign`) is the last un-consolidated

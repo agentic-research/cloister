@@ -15,6 +15,22 @@ audit_log: _agent_log/theoretical-foundations-analyst_2026-05-09_agent_log.md (g
 > that it is open — is recorded in §11 *Test contract*. Do not skip §11; that
 > is where the tests-vs-claims accounting lives.
 
+## Status update 2026-12-26 — the signing helper's rows say what its pinned commit does
+
+The signing helper is ley-line-open's crate, which cloister builds from the
+commit it pins (ADR-0045). Three rows of §15 and one of §17 said what an
+earlier state of it did. Each now says what holds at that commit, with the
+status it was filed with, and §15's rows name their tests at the crate's path.
+Those tests are ley-line-open's: cloister's gate builds the crate
+(`rs:sign:host`) and runs none of them.
+
+| Row | Change | Test, or where it is tracked |
+|---|---|---|
+| 15.4 | **Changed, open**: neither repository ships a supervisor unit, and nothing that starts the helper checks the binary it starts | `cloister-7bb456` |
+| 15.5 | **Changed**: `/sign` takes `application/json` alone, from a caller it has authenticated | `ley-line-open:rs/ll-open/sign/tests/host_adversarial.rs` (`sign_must_reject_csrf_content_types`) |
+| 15.7 | **Changed**: ley-line-open's manifest names the signing library, `rs/Cargo.lock` records its version, and ADR-0019, amended 2026-12-26, says what holds each thing its pin stood for | `ley-line-open:rs/ll-open/sign/src/cert_chain.rs` (`fixed_seed_produces_stable_key_bytes`) |
+| 17.11 | **Changed**: `/healthz?deep=1` reads a key the operator names, and a helper that runs with tokens says nothing there of its platform | `ley-line-open:rs/ll-open/sign/tests/host_adversarial.rs` (`healthz_strips_platform_when_auth_required`, `healthz_deep_probe_returns_ok_for_seeded_url`) |
+
 ## Status update 2026-12-26 — the gateway serves a web page its operator names
 
 A browser writes whose page asked for a request, and the gateway asks it in two
@@ -2518,13 +2534,18 @@ Added 2026-05-12 by adversarial-cycle 2026-05-12 (see
 trust-root-friend's pre-merge review of PR #1 surfaced seven findings
 against the leyline-sign-helper implementation. Three independent P1s
 together regressed the substrate's trust-root posture below the
-predecessor (`scripts/kek-helper.mjs`). PR #1 is held pending fixes.
+predecessor (`scripts/kek-helper.mjs`). PR #1 was held until those three
+were closed (§15.A).
 
-The helper's design is correct per ADR-0019. The findings are
-implementation gaps where the substrate does not yet enforce what the
-spec promises. Each row below names the adversary capability, the
-defensive invariant the spec claims, the implementation status today,
-and the closing playbook.
+The helper's design is ADR-0019's, and the findings were gaps between
+that design and the implementation. The helper has been ley-line-open's
+crate since 2026-07-09 (ADR-0045), and cloister builds it from the commit
+it pins (`task rs:sign:helper`). Each row below names the adversary
+capability, the invariant the decision states, the status, and the closing
+playbook. The status says what holds at that commit, and keeps what it
+said when the row was filed; the other cells are as they were filed.
+The tests they name are ley-line-open's: cloister's gate builds the crate
+(`rs:sign:host`) and runs none of them.
 
 ### Row 15.1 — `GET /resolve` exfiltrates signing-key bytes
 
@@ -2535,7 +2556,7 @@ and the closing playbook.
 | **Status** | **CLOSED** helper-side (§15.A, `cloister-7aaab1`), with NEW-2's caveat. `/resolve` answers 403 to a URL that no prefix in `LEYLINE_SIGN_RESOLVE_ALLOW` begins, and with the variable unset the list names none; the helper refuses to start with an entry that names a signing key (`validate_resolve_allow_prefixes`, `ley-line-open:rs/ll-open/sign/src/bin/helper.rs`). A prefix is matched as text, so an entry that names a parent reaches every item beneath it (NEW-2). The list is the helper's, not a caller's: every caller the helper authenticates may resolve what it names (row 15.2). Original status (preserved for audit trail): "**OPEN** — the helper carries over the `kek-helper.mjs` `/resolve` endpoint with no path / scheme allow-list. `curl http://127.0.0.1:8786/resolve?url=keychain://com.cloister/master-sk` returns the raw 32-byte master signing seed." |
 | **Detection** | None today. Helper logs URL scheme only, not URL remainder. |
 | **Recovery** | Master rotation. Blast radius cluster-wide (master_sk forges every lease). |
-| **Closing playbook** | Delete `/resolve` outright, OR allow-list to non-signing-key URLs via a deploy-time `--allow-resolve=<scheme:keystore-prefix>` list, OR partition the keystore namespace such that `/resolve` cannot address the signing-key namespace. Test pinned at `rs/crates/sign/tests/host_adversarial.rs::resolve_must_reject_signing_key_urls`. |
+| **Closing playbook** | Delete `/resolve` outright, OR allow-list to non-signing-key URLs via a deploy-time `--allow-resolve=<scheme:keystore-prefix>` list, OR partition the keystore namespace such that `/resolve` cannot address the signing-key namespace. Test pinned at `ley-line-open:rs/ll-open/sign/tests/host_adversarial.rs` (`resolve_must_reject_signing_key_urls`). |
 | **Tracking** | Bead `cloister-7aaab1` (P1). |
 
 ### Row 15.2 — Loopback bind is not UID-scoped
@@ -2547,7 +2568,7 @@ and the closing playbook.
 | **Status** | **CLOSED** for a caller that holds no token (§15.A: cycle-1 code, cycle-2 deploy). When `LEYLINE_SIGN_CALLER_TOKENS` gives tokens, the helper answers a request to `/sign` or `/resolve` that bears none of them with 401, comparing in constant time, and `--require-auth` refuses to start with none (`ley-line-open:rs/ll-open/sign/src/host/auth.rs`, `server.rs`). The vault sends its own, the token `KEK_HELPER_TOKEN` binds, and asks nothing without it; `task helper:start` runs the helper with that token alone and `--require-auth` (ADR-0019, amended 2026-12-23; row V.5). Before that amendment the vault sent none, so it could read its key only from a helper run with no tokens, which authenticates no one. The listener is still loopback TCP, which carries no peer UID: the token is the one check of who asks, and closing-playbook option (a) is the helper's to offer. Original status (preserved for audit trail): "**OPEN** — claim is false on Linux and macOS. Loopback TCP has no UID scoping. The helper's own `ratelimit.rs:13-23` comment asserts the protection; the implementation provides none." |
 | **Detection** | None. |
 | **Recovery** | Master rotation. |
-| **Closing playbook** | One of: (a) UDS + peer-credential check (`SO_PEERCRED` on Linux, `getpeereid()` on macOS); (b) bearer-token auth where router and helper share a deploy-time secret; (c) mTLS. (a) is strongest; (b) is cheapest; (c) is over-engineered for same-host transport. Test pinned at `rs/crates/sign/tests/host_adversarial.rs::sign_must_require_authentication`. |
+| **Closing playbook** | One of: (a) UDS + peer-credential check (`SO_PEERCRED` on Linux, `getpeereid()` on macOS); (b) bearer-token auth where router and helper share a deploy-time secret; (c) mTLS. (a) is strongest; (b) is cheapest; (c) is over-engineered for same-host transport. Test pinned at `ley-line-open:rs/ll-open/sign/tests/host_adversarial.rs` (`sign_must_require_authentication`). |
 | **Tracking** | Bead `cloister-7afedc` (P1). |
 
 ### Row 15.3 — Rate-limit identity is wrong
@@ -2559,7 +2580,7 @@ and the closing playbook.
 | **Status** | **CLOSED** (§15.A, `cloister-7b5b9d`). `/sign` and `/resolve` check the limiter under the caller `authenticate` names (`ley-line-open:rs/ll-open/sign/src/host/server.rs`). A helper run with no tokens names every caller `ANONYMOUS_CALLER`, so its requests share one bucket: the limit is a caller's own only when the helper runs with tokens, as `task helper:start` runs it (row 15.2). Original status (preserved for audit trail): "**OPEN** — implementation keys the limiter HashMap on `current_uid()` of the helper's own process, not the caller. One global bucket. A single hostile caller saturates it and DoSes legitimate signing for everyone." |
 | **Detection** | Structured emit fires on rate-limit reject, but doesn't disambiguate caller identity (because there isn't one). |
 | **Recovery** | None during the attack — wait for the bucket to refill. |
-| **Closing playbook** | Add per-caller identity (lands with 15.2's auth fix) AND key the limiter on that identity. Test pinned at `rs/crates/sign/tests/host_adversarial.rs::rate_limit_must_be_per_caller`. |
+| **Closing playbook** | Add per-caller identity (lands with 15.2's auth fix) AND key the limiter on that identity. Test pinned at `ley-line-open:rs/ll-open/sign/tests/host_adversarial.rs` (`rate_limit_must_be_per_caller`). |
 | **Tracking** | Bead `cloister-7b5b9d` (P1). |
 
 ### Row 15.4 — Supervisor does not verify binary at launch
@@ -2568,7 +2589,7 @@ and the closing playbook.
 |---|---|
 | **Adversary capability** | Same-UID write to the helper binary's path (`~/.cargo/bin/leyline-sign-helper` on Linux, `/usr/local/bin/leyline-sign-helper` on macOS — both user-writable). |
 | **Invariant** | Supervisor MUST refuse to launch a binary whose hash drifts from a pinned attestation. |
-| **Status** | **OPEN** — launchd plist + systemd unit launch the binary unconditionally. Same-UID-write attacker swaps the binary, supervisor relaunches it on next start (or after SIGHUP), keystore ACL extends to the impostor. Compounds with 15.1 (impostor uses `/resolve` to exfil). |
+| **Status** | **OPEN** (`cloister-7bb456`): nothing that starts the helper checks the binary it starts. Neither repository ships a supervisor unit: `task helper:start` builds the helper and runs it in the foreground, and a unit an operator writes checks what its operator has it check. `/healthz` says a `build_sha`, which is `unknown` in the helper that task builds, since nothing sets it at build time (`LEYLINE_SIGN_BUILD_SHA`, `ley-line-open:rs/ll-open/sign/src/host/health.rs`), and a binary put in the helper's place would answer for itself. Original status (preserved for audit trail): "**OPEN** — launchd plist + systemd unit launch the binary unconditionally. Same-UID-write attacker swaps the binary, supervisor relaunches it on next start (or after SIGHUP), keystore ACL extends to the impostor. Compounds with 15.1 (impostor uses `/resolve` to exfil)." |
 | **Detection** | None unless operator manually `shasum`s the binary. |
 | **Recovery** | Reinstall + master rotation. |
 | **Closing playbook** | Supervisor-side `ExecCondition=` (systemd) / pre-launch script (launchd) that verifies a signed manifest. Or use the OS package manager's signing chain. Or add a `--require-build-sha=<sha>` flag the supervisor passes. Test pinned at the deploy layer, not the helper unit — note as "documented gap; supervisor-side test, not unit test." |
@@ -2580,10 +2601,10 @@ and the closing playbook.
 |---|---|
 | **Adversary capability** | A page the operator visits in a browser. No special access needed. |
 | **Invariant** | The helper rejects requests not originating from cloister-router. |
-| **Status** | **OPEN** — `/sign` accepts any `Content-Type`. `text/plain` is CORS-safelisted → no preflight → cross-origin `fetch` from a malicious page POSTs JSON, helper parses regardless of declared content-type, master_sk signs attacker-chosen payload. Attacker doesn't need to *read* the response; the signature is the side effect. |
+| **Status** | **CLOSED** (§15.A, `cloister-7c2179`). `/sign` authenticates its caller first, by a token no web page holds (row 15.2), then answers 415 to any `Content-Type` but `application/json`, before it parses the body (`post_sign`, `ley-line-open:rs/ll-open/sign/src/host/server.rs`). Original status (preserved for audit trail): "**OPEN** — `/sign` accepts any `Content-Type`. `text/plain` is CORS-safelisted → no preflight → cross-origin `fetch` from a malicious page POSTs JSON, helper parses regardless of declared content-type, master_sk signs attacker-chosen payload. Attacker doesn't need to *read* the response; the signature is the side effect." |
 | **Detection** | None. |
 | **Recovery** | Master rotation (the attacker can hold a valid signature on any payload of their choosing). |
-| **Closing playbook** | Strict `Content-Type: application/json` enforcement (returns 415 otherwise), OR a custom header (`X-Helper-Auth: ...`) that forces CORS preflight. Composes with 15.2's auth fix. Test pinned at `rs/crates/sign/tests/host_adversarial.rs::sign_must_reject_csrf_content_types`. |
+| **Closing playbook** | Strict `Content-Type: application/json` enforcement (returns 415 otherwise), OR a custom header (`X-Helper-Auth: ...`) that forces CORS preflight. Composes with 15.2's auth fix. Test pinned at `ley-line-open:rs/ll-open/sign/tests/host_adversarial.rs` (`sign_must_reject_csrf_content_types`). |
 | **Tracking** | Bead `cloister-7c2179` (P2). |
 
 ### Row 15.6 — Content-Length cap bypassable
@@ -2595,7 +2616,7 @@ and the closing playbook.
 | **Status** | **CLOSED** (2026-06-17, cloister-d0f0f3) — `tower_http::limit::RequestBodyLimitLayer::new(64 * 1024)` installed in `host::server::build_router`, layered around `content_length_guard`. The guard fast-paths the with-CL case to the spec'd `{"error":"payload_too_large", ...}` 413 JSON body; the layer is the safety net for the no-CL / chunked-transfer case. Original status (preserved for audit trail): "**OPEN** — `content_length_guard` enforces the cap when a `Content-Length` header is present, but the fallthrough on missing CL lets the request through to axum's 2 MiB default (30× the spec'd ceiling). Helper's own source comment admits the gap and points at the unhandled fix." |
 | **Detection** | None. |
 | **Recovery** | None needed (no key compromise), but allows amplifying request memory cost during DoS. |
-| **Closing playbook** | One-line fix: install `tower_http::limit::RequestBodyLimitLayer::new(64 * 1024)`. Test pinned at `rs/crates/sign/tests/host_adversarial.rs::sign_must_enforce_body_size_cap` (no-CL chunked path) and `::sign_body_size_cap_boundary` (with-CL 63/64/65 KiB boundary triple). **Rejection-signal note (cloister-d0f0f3):** the test accepts EITHER HTTP 413 (preferred — both the layer and the guard produce this) OR a connection-reset / empty response, because hyper's chunked-transfer abort path can RST the stream before the layer's IntoResponse runs. Both signals are equivalent for the invariant: the body never reaches the handler. The original "expect 413, exactly" assertion was the source of the parallel-test-load flake closed by cloister-d0f0f3. |
+| **Closing playbook** | One-line fix: install `tower_http::limit::RequestBodyLimitLayer::new(64 * 1024)`. Test pinned at `ley-line-open:rs/ll-open/sign/tests/host_adversarial.rs` (`sign_must_enforce_body_size_cap`, the no-CL chunked path, and `sign_body_size_cap_boundary`, the with-CL 63/64/65 KiB boundary triple). **Rejection-signal note (cloister-d0f0f3):** the test accepts EITHER HTTP 413 (preferred — both the layer and the guard produce this) OR a connection-reset / empty response, because hyper's chunked-transfer abort path can RST the stream before the layer's IntoResponse runs. Both signals are equivalent for the invariant: the body never reaches the handler. The original "expect 413, exactly" assertion was the source of the parallel-test-load flake closed by cloister-d0f0f3. |
 | **Tracking** | Bead `cloister-7c737a` (P2, original); closed by `cloister-d0f0f3` (test de-flake + boundary test + layer install confirmation, 2026-06-17). |
 
 ### Row 15.7 — ed25519-dalek pin drift
@@ -2604,7 +2625,7 @@ and the closing playbook.
 |---|---|
 | **Adversary capability** | None directly exploitable today. The defense being eroded is a defense-in-depth claim, not a load-bearing invariant. |
 | **Invariant** (ADR-0019 §"Implementation pins") | `ed25519-dalek` pinned at `2.1.x` for the constant-time guarantees + algorithmic-substitution defense documented in the math-friend dual review. |
-| **Status** | **OPEN** — `rs/crates/sign/Cargo.toml:15` declares `version = "2.1"` (caret-pin = `^2.1` = `>= 2.1.0, < 3.0.0`). `rs/Cargo.lock:142` resolves to `2.2.0`. Documented promise diverges from shipping artifact. |
+| **Status** | **CLOSED** (`cloister-7cd202`) by the decision's amendment (ADR-0019, amended 2026-12-26), one of this row's two playbooks. The crate is ley-line-open's since ADR-0045, so its manifest names the library (`ed25519-dalek = "3"`, `ley-line-open:rs/ll-open/sign/Cargo.toml`), and `rs/Cargo.lock` here records the version cloister builds the helper with, and its checksum. The amendment says what holds each thing the pin stood for, and states no version to drift from. The build's identity at `/healthz` is row 15.4's. Original status (preserved for audit trail): "**OPEN** — `rs/crates/sign/Cargo.toml:15` declares `version = "2.1"` (caret-pin = `^2.1` = `>= 2.1.0, < 3.0.0`). `rs/Cargo.lock:142` resolves to `2.2.0`. Documented promise diverges from shipping artifact." |
 | **Detection** | Manual `cargo audit` / `cargo tree`. No CI gate today. |
 | **Recovery** | Bump to `2.2.x` and amend the ADR with a math-friend re-review, OR tighten the pin to `~2.1` / `=2.1.x` and let CI block 2.2 entries. |
 | **Closing playbook** | Two-line `Cargo.toml` fix (pin tightening) OR an ADR amendment. Pair with a CI check that asserts Cargo.lock's `ed25519-dalek` entry matches the ADR's documented version. Also wire `LEYLINE_SIGN_BUILD_SHA` (currently `option_env!` → `"unknown"` at `host/health.rs:35-38`) so `/healthz` exposes the binary identity for operator audit. |
@@ -2641,11 +2662,9 @@ cycle doesn't re-discover them as "open":
 
 At this cycle, PR #1 (`cloister-99165e-leyline-sign-helper`) was held
 pending fixes for rows 15.1, 15.2, 15.3 (P1) at minimum. §15.A records
-the second cycle, which verified them closed, and each row's Status says
-what holds now. Row 15.6's fix is one line and
-trivially bundled. Row 15.5's fix is one line and trivially bundled.
-Row 15.4 and Row 15.7 are acceptable as immediate follow-ups (not
-merge-blocking) once the helper's `/sign` surface is locked down.
+the second cycle, which verified them closed, and rows 15.5 and 15.6 with
+them. Row 15.7 closed with ADR-0019's amendment of 2026-12-26. Row 15.4
+is open.
 
 **Related:**
 - ADR-0019 — the spec these rows hold accountable to
@@ -2664,6 +2683,13 @@ landed in commit `de51d86`. Six rows (15.1, 15.2, 15.3, 15.5, 15.6,
 findings filed. NEW-1 was a P1 deployment-shape regression that
 re-opened §15.2 verbatim for any operator following the supervisor
 templates verbatim — closed in commit `af794fb`.
+
+This section is that cycle's record, as it was on its date. What holds now
+is in §15's rows. Of what it left open, row 15.4 still is. NEW-2: the
+helper now refuses to start with an allow-list entry whose text looks like
+a signing key's name, and an entry that names a parent still reaches what
+is beneath it (row 15.1). NEW-3 has nothing left to check: ADR-0019 states
+no version since its amendment of 2026-12-26 (row 15.7).
 
 ### Per-row status
 
@@ -2938,13 +2964,13 @@ regression, because the closure is present by construction there.
 | **Closing playbook** | Done. |
 | **Tracking** | `cloister-2a0faa` (closed). |
 
-### Row 17.11 — /healthz deep probe missing + unauthenticated platform leak (FOLLOW-UP)
+### Row 17.11 — /healthz deep probe missing + unauthenticated platform leak (CLOSED)
 
 | | |
 |---|---|
 | **Adversary capability** | `/healthz` returns 200 ok=true if the Worker boots, regardless of whether nono can actually reach `op` / `security` / keychain. Decouples liveness signal from user-visible behavior. Separately: `/healthz` is unauthenticated and exposes the `platform` field, narrowing scheme-probe targeting. |
 | **Invariant** | `/healthz?deep=1` must exercise the load-bearing keystore path. `/healthz` (liveness) MUST NOT leak OS family to unauthenticated callers. |
-| **Status** | **ACTIVE follow-up bead `cloister-8d933d`.** Cycle synthesis chose not to land deep-probe inline because the design needs a probe-URL convention (must not signal scheme existence to unauthenticated callers) and operator pre-seeding ergonomics. |
+| **Status** | **CLOSED** at the commit cloister pins (`cloister-8d933d`). `GET /healthz?deep=1` reads the key `LEYLINE_SIGN_HEALTHZ_PROBE_URL` names as `/resolve` reads one, and answers `ok: false` with a coarse label when that fails; with the variable unset it says `unconfigured`. A helper that runs with tokens leaves `platform`, and which keystore command-line tools it found, out of `/healthz` (`ley-line-open:rs/ll-open/sign/src/host/health.rs`). Tests: `ley-line-open:rs/ll-open/sign/tests/host_adversarial.rs` (`healthz_strips_platform_when_auth_required`, `healthz_deep_probe_returns_ok_for_seeded_url`, `healthz_deep_probe_reports_error_with_coarse_label_when_url_fails`). Original status (preserved for audit trail): "**ACTIVE follow-up bead `cloister-8d933d`.** Cycle synthesis chose not to land deep-probe inline because the design needs a probe-URL convention (must not signal scheme existence to unauthenticated callers) and operator pre-seeding ergonomics." |
 | **Closing playbook** | (a) `GET /healthz?deep=1` runs a synthetic resolve against `LEYLINE_SIGN_HEALTHZ_PROBE_URL`; returns `ok=false` + per-scheme status object on failure. (b) Auth-gate `/healthz` (or strip the `platform` field) when `AuthConfig::Required`. |
 | **Tracking** | `cloister-8d933d`. |
 
