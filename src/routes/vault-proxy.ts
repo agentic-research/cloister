@@ -106,9 +106,9 @@ export type VaultOutcome =
  * Make a request to an upstream: what it answered, as the caller receives it
  * (`returnedResponse`, by whose credential the request carried), `stopped`
  * when it failed after its signal was aborted, or `unreached` when it failed
- * before an answer otherwise. Every path that sends one sends it here, the
- * vault's Durable Object's included, so a failed request is one outcome
- * however it was made.
+ * before an answer otherwise, or the upstream's first response was an interim
+ * one. Every path that sends one sends it here, the vault's Durable Object's
+ * included, so a failed request is one outcome however it was made.
  *
  * A request carries its caller's signal (`outboundRequest`,
  * vault/src/inject.ts), and the vault's carries the one its lifeline aborts
@@ -125,9 +125,8 @@ export async function requestUpstream(
   fetcher: (request: Request) => Promise<Response>,
   credential: CarriedCredential,
 ): Promise<VaultOutcome> {
-  let answer: Response;
   try {
-    answer = await fetcher(request);
+    return { kind: "answered", response: await returnedResponse(await fetcher(request), credential) };
   } catch (err) {
     if (request.signal.aborted) return { kind: "stopped" };
     logEvent("error", {
@@ -138,7 +137,6 @@ export async function requestUpstream(
     });
     return { kind: "unreached" };
   }
-  return { kind: "answered", response: returnedResponse(answer, credential) };
 }
 
 /**
@@ -506,9 +504,7 @@ export const SHAPE_U_ERROR_BODY = JSON.stringify({
  * vector. Compared case-insensitively on the wire (HTTP §3.2).
  *
  * `Interlace-Receipt` is listed because the contract reserves it, NOT because
- * cloister emits it yet — that needs the master Ed25519 signing key the
- * vault-proxy handler does not have (see the known-gap test in
- * test/routes/vault-proxy-reserved-headers.test.ts).
+ * cloister emits it yet (`wireResponse` says why).
  */
 export const RESERVED_RESPONSE_HEADERS: readonly string[] = Object.freeze([
   "Interlace-Receipt",
@@ -531,9 +527,9 @@ export const PROXY_SERVER_HEADER_VALUE = "cloister/credential-isolation/v1";
  * would name the substrate and the registry's members on the wire (Oracle
  * O1 + O4, 2026-05-18 cycle), so its refusals are collapsed here.
  *
- * - `answered`: the upstream's answer, unchanged, with the proxy's `Server`
- *   ("All other upstream response headers MUST pass through unchanged",
- *   `proxy-envelope.md`). Its own 401, 404 or 429 is its authored error and
+ * - `answered`: the upstream's answer, as `returnedResponse` gives it
+ *   (vault/src/inject.ts), with the proxy's `Server` (`proxy-envelope.md`,
+ *   "Response"). Its own 401, 404 or 429 is its authored error and
  *   reaches the caller whole. Its 502 or 503 is written as Shape U, the one
  *   upstream status the spec has the proxy collapse.
  * - `refused`: the vault's own response in the shape of its class. 401,

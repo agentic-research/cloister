@@ -332,14 +332,15 @@ none takes a request, the Router answers it: 405, with `Allow` naming the
 methods, at a path the routes serve by others, and at any other path the
 gateway's one 404, the same as a refused disclosure's. A route that relays
 a request whole, to a tenant, to notme or to an `httpProxy`'s upstream,
-sends it to that peer alone, with the client's path beneath the peer's URL,
-and answers it 502 when the peer gives no answer
+sends it to that peer alone, with the client's path beneath the peer's URL.
+It hands on no field of either connection, and answers 502 when the peer
+gives no answer
 ([ADR-0002](adr/0002-edge-router-protocol-agnostic-backends.md), amended
-four times 2026-12-25). Routes never see one another and never call back
-into the Router. `afterAnswer` holds the request's `waitUntil` alone, which
-keeps work a route starts running after it answers (`AfterAnswer`,
-`src/router.ts`); a route reads no identity from it, and derives the
-caller's from the lease.
+four times 2026-12-25 and again 2026-12-26). Routes never see one another and
+never call back into the Router. `afterAnswer` holds the request's
+`waitUntil` alone, which keeps work a route starts running after it answers
+(`AfterAnswer`, `src/router.ts`); a route reads no identity from it, and
+derives the caller's from the lease.
 
 ### ToolBackend — MCP tool dispatch
 

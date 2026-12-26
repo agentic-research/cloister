@@ -535,6 +535,54 @@ takes for an upstream. `test/manifest/route-claims.test.ts` holds
 `pathBeneath` to the claims, and the check to its rule.
 `gen/test/emit-workerd-code.test.mjs` asks a tenant on the wire.
 
+## Amendment — 2026-12-26, a relay hands on no field of a connection, and no interim response (cloister-ca2582)
+
+**A connection's fields stay on it.** Some of a message's fields say something
+of one connection alone: which fields belong to it (`Connection`, and each one
+it names), how long it is kept, who a proxy's client is, and what a sender
+waits for before it sends its content (`Expect`). A relay stands between two
+connections, so it leaves them out (RFC 9110 §7.6.1), as Go's
+`httputil.ReverseProxy` does. workerd leaves out six itself, on every message
+it sends: `Connection`, `Keep-Alive`, `TE`, `Trailer`, `Transfer-Encoding` and
+`Upgrade`. It hands on the rest, and so did the gateway's relays:
+`Expect`, `Proxy-Connection`, `Proxy-Authorization`, `Proxy-Authenticate` and
+whatever `Connection` named. A request with `Expect: 100-continue`, as curl
+sends one with a large upload, asked the peer for a reply before its answer,
+and the client was given that reply for the answer. One function now names
+these fields for every relay cloister has (`connectionFields`,
+`vault/src/relayed-fields.ts`): the vault's proxy, the harness shim and the
+gateway's own, either way. Each other line goes on as it came.
+
+**An interim response is no answer.** A server may send responses below 200
+before its answer (RFC 9110 §15.2). workerd gives a Worker the first response a
+server sends, whichever it is, so the gateway never sees the answer that
+follows an interim one. A peer whose first response is one gave no answer: its
+client gets the 502 above and nothing of what the peer sent, and the log says
+`InterimResponse`. workerd sends none of its own either, so a client that waits
+to be told to send its content sends it once it has waited long enough
+(RFC 9110 §10.1.1).
+
+**A request for a WebSocket asks the peer for one.** The 101 that opens it is
+the answer, and it is the one change of protocol workerd carries. A request for
+another goes on without it, and is answered in HTTP.
+
+**One function says what of an answer returns: `returnedResponse`
+(`vault/src/inject.ts`).** It gave the vault's callers an upstream's answer
+([ADR-0082](0082-one-credential-injection-applied-by-the-vault-as-declared.md)),
+and reads what each relay's peer answers too, so both rules hold for every
+answer the gateway relays. An answer with nothing to leave out returns as it
+is. One with something returns as a copy without it, never written anew from its
+status and fields, which would lose the WebSocket it opens.
+
+`vault/src/__tests__/relayed-fields.test.ts` holds which fields are a
+connection's, and `vault/src/__tests__/vault-security.test.ts` what of an answer
+returns. `test/routes/relay.test.ts` holds both for each relay, and asks a
+gateway with a route of every kind at each path its routes claim, with a peer
+that says something of its connection and one whose response is interim.
+`gen/test/emit-workerd-code.test.mjs` asks on the wire: a request with `Expect`
+and its content, a peer whose first response is an interim one, and a
+WebSocket.
+
 ## See also
 
 - [ADR-0001](0001-workerd-mcp-gateway.md) — workerd choice and packaging story

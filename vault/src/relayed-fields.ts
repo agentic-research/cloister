@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // vault/src/relayed-fields.ts — which header fields of a message a relay hands
-// on (RFC 9110 §7.6.1; ADR-0040, amended 2026-12-26).
+// on (RFC 9110 §7.6.1; ADR-0040 and ADR-0002, amended 2026-12-26).
 //
 // A relay stands between two connections, and some of a message's fields say
 // something of one of them alone: how its content is framed there, how long the
@@ -10,10 +10,11 @@
 // it. So a relay hands on every other field, and says of its own connections
 // what is so.
 //
-// The vault reads a caller's fields by this rule (`forwardedHeaders`,
-// ./inject.ts), and the harness shim those of each message it relays, either
-// way (src/harness-shim/index.ts). It is written here since vault/src imports
-// nothing from src/ (../NOTICE says why), and src/ may import it.
+// Every relay reads a message's fields by this rule, either way: the vault
+// (`forwardedHeaders` and `returnedResponse`, ./inject.ts), the gateway's own
+// relays (src/routes/relay.ts) and the harness shim (src/harness-shim/index.ts).
+// It is written here since vault/src imports nothing from src/ (../NOTICE says
+// why), and src/ may import it.
 
 /** The fields that are one connection's in any message, by lowercase name. */
 const ONE_CONNECTIONS: ReadonlySet<string> = new Set([
@@ -36,12 +37,12 @@ const ONE_CONNECTIONS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * The fields of `fields`, a message's header section, that a relay hands on:
- * each line in its order, by its lowercase name, less the ones that belong to
- * the connection the message came on, which are those above and each one the
- * message's own `Connection` names.
+ * The names, in lowercase, of the fields of `fields`, a message's header
+ * section, that a relay leaves behind: the ones that belong to the connection
+ * the message came on, which are those above and each one the message's own
+ * `Connection` names. A name the message has no field of is not among them.
  */
-export function relayedFields(fields: Iterable<readonly [string, string]>): Array<[string, string]> {
+export function connectionFields(fields: Iterable<readonly [string, string]>): Set<string> {
   const lines = Array.from(fields, ([name, value]): [string, string] => [name.toLowerCase(), value]);
   const named = new Set(
     lines
@@ -49,5 +50,16 @@ export function relayedFields(fields: Iterable<readonly [string, string]>): Arra
       .flatMap(([, value]) => value.split(","))
       .map((option) => option.trim().toLowerCase()),
   );
-  return lines.filter(([name]) => !ONE_CONNECTIONS.has(name) && !named.has(name));
+  return new Set(lines.map(([name]) => name).filter((name) => ONE_CONNECTIONS.has(name) || named.has(name)));
+}
+
+/**
+ * The fields of `fields`, a message's header section, that a relay hands on:
+ * each line in its order, by its lowercase name, less the ones it leaves
+ * behind (`connectionFields`).
+ */
+export function relayedFields(fields: Iterable<readonly [string, string]>): Array<[string, string]> {
+  const lines = Array.from(fields, ([name, value]): [string, string] => [name.toLowerCase(), value]);
+  const left = connectionFields(lines);
+  return lines.filter(([name]) => !left.has(name));
 }

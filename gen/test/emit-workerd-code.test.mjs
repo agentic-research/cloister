@@ -482,6 +482,91 @@ test("a relayed request is answered as far as its peer goes, and 502 when the pe
   assert.deepEqual(logged.filter((event) => event.target === "relay"), ["T_ALICE", "T_ALICE", "T_BOB"].map(unreached));
 });
 
+test("a relay hands on no field of a connection, and no interim response (ADR-0002, amended 2026-12-26)", { timeout: 180_000 }, async (t) => {
+  // alice's peer, by the path it is asked for. It says its connection's fields
+  // beside its answer's, answers before its answer, and opens a WebSocket.
+  const answer = (content, ...lines) => ["HTTP/1.1 200 OK", `Content-Length: ${content.length}`, ...lines, "", content].join("\r\n");
+  const early = answer("one") + answer("two");
+  const asked = [];
+  const peer = createSocketServer((socket) => {
+    let heard = "";
+    socket.on("error", () => {});
+    socket.setEncoding("latin1").on("data", (part) => {
+      heard += part;
+      if (heard.startsWith("\x81")) return socket.write(Buffer.from([0x81, 5, ...Buffer.from("heard")]));
+      const [head, content] = heard.split("\r\n\r\n");
+      const [, path] = head.split(" ");
+      if (path === "/told" && content !== "all of it") return;
+      const key = /^Sec-WebSocket-Key: (.*)$/m.exec(head)?.[1];
+      heard = "";
+      asked.push(head.split("\r\n").slice(1).map((line) => (line.startsWith("Sec-WebSocket-Key: ") ? "Sec-WebSocket-Key: the gateway's" : line)).sort());
+      if (path === "/told") socket.write(answer("told", "Connection: X-Hop", "X-Hop: 1", "Proxy-Authenticate: Basic", "Set-Cookie: a=1", "Set-Cookie: b=2"));
+      if (path === "/early") socket.write(`HTTP/1.1 103 Early Hints\r\nContent-Length: ${early.length}\r\n\r\n${early}`);
+      if (path === "/own") socket.write(answer("its own"));
+      if (path === "/chat") {
+        const accept = createHash("sha1").update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest("base64");
+        socket.write(`HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+      }
+    });
+  });
+  const dir = join(work, "relayed-lines");
+  mkdirSync(dir);
+  const T_ALICE = await listening(t, peer, join(dir, "alice.sock"));
+  const served = cluster(dir, join(REPO, "recipes", "multi-tenant-smoke"));
+  const [gateway] = served.sockets;
+  const run = await serve(served, { T_ALICE });
+  const clients = [];
+  /** A client's connection: what this returns sends text on it, and gives all it has heard once that ends in `last`. */
+  const connected = () => {
+    const socket = connect(gateway);
+    clients.push(socket);
+    let heard = "";
+    socket.setEncoding("latin1").on("data", (part) => (heard += part));
+    return async (text, last) => {
+      socket.write(text, "latin1");
+      while (!heard.endsWith(last)) await once(socket, "data", { signal: AbortSignal.timeout(20_000) });
+      return heard;
+    };
+  };
+  const get = (path, ...lines) => [`GET ${path} HTTP/1.1`, "Host: alice.cluster.example", ...lines, "", ""].join("\r\n");
+  try {
+    // A client that waits to be told to send its content sends it all the
+    // same, and what it said of its connection stays on it.
+    const told = await connected()([
+      "POST /told HTTP/1.1", "Host: alice.cluster.example", "Connection: X-Mine", "X-Mine: 1", "Expect: 100-continue",
+      "Proxy-Authorization: Basic eA==", "Content-Length: 9", "X-Kept: 2", "", "all of it",
+    ].join("\r\n"), "told");
+    assert.deepEqual(asked.shift(), ["Content-Length: 9", "Host: localhost", "X-Kept: 2"]);
+    assert.deepEqual(told.split("\r\n").sort(), ["", "Content-Length: 4", "HTTP/1.1 200 OK", "Set-Cookie: a=1", "Set-Cookie: b=2", "told"]);
+
+    // A response the peer gives before its answer is none, so its client gets
+    // the 502 and nothing of it, on a connection that then carries the answer
+    // to the client's next request.
+    const both = await connected()(get("/early") + get("/own"), "its own");
+    assert.equal(both, [
+      "HTTP/1.1 502 Bad Gateway", "Content-Length: 11", "Content-Type: text/plain;charset=UTF-8", "",
+      "bad gatewayHTTP/1.1 200 OK", "Content-Length: 7", "", "its own",
+    ].join("\r\n"));
+    asked.length = 0;
+
+    // A WebSocket is opened at both ends, and carries what each sends.
+    const say = connected();
+    const opened = await say(get("/chat", "Connection: Upgrade", "Upgrade: websocket", "Sec-WebSocket-Version: 13", "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ=="), "\r\n\r\n");
+    assert.match(opened, /^HTTP\/1\.1 101 Switching Protocols\r\n/);
+    assert.deepEqual(asked, [["Connection: Upgrade", "Host: localhost", "Sec-WebSocket-Key: the gateway's", "Sec-WebSocket-Version: 13", "Upgrade: websocket"]]);
+    // A client masks what it sends (0x80), here by a mask of zeros.
+    assert.equal(await say("\x81\x82\0\0\0\0hi", "heard"), `${opened}\x81\x05heard`);
+  } finally {
+    // workerd, asked to stop, waits for a WebSocket to end.
+    for (const client of clients) client.destroy();
+    await stopWorkerd(run);
+  }
+  const logged = run.output().split("\n").filter((line) => line.startsWith("{")).map((line) => JSON.parse(line));
+  assert.deepEqual(logged.filter((event) => event.target === "relay"), [
+    { target: "relay", op: "request", outcome: "unreached", binding: "T_ALICE", err_type: "InterimResponse" },
+  ]);
+});
+
 test("a value of the gateway's configuration is read from its host's environment when the host declares it, and never when it does not (§5)", { timeout: 180_000 }, async () => {
   // The identity bridge answers by the actor's fingerprint, which cluster.toml
   // leaves to INTERLACE_ACTOR_FP, and is disabled, a 404, without one.

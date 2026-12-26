@@ -225,9 +225,9 @@ base.
   hop-by-hop fields, with each field `Connection` names, which a proxy
   removes (RFC 9110 §7.6.1); and `Host` and `Content-Length`, which the URL
   and the body sent decide (`HOP_HEADERS`, `STRIPPED_PREFIXES`). Since
-  2026-12-26 one function names a connection's own fields for the vault and for
-  the harness shim (`relayedFields`, `vault/src/relayed-fields.ts`), `Trailer`,
-  `Expect` and `Proxy-Authenticate` among them (ADR-0040, amended that day).
+  2026-12-26 one function names a connection's own fields for every relay
+  (`connectionFields`, `vault/src/relayed-fields.ts`), `Trailer`, `Expect` and
+  `Proxy-Authenticate` among them (ADR-0040 and ADR-0002, amended that day).
 - *The caller's own credentials, only in an audit passthrough.* `Cookie`,
   `DPoP`, and `X-Harness-Authorization`, carried as the `Authorization` it is
   (`CALLER_CREDENTIAL_HEADERS`). A request with the vault's credential
@@ -305,7 +305,7 @@ it for the wire:
 |---|---|---|---|
 | `refused` | The vault sent nothing: a gate refused, or the request could not be made | 401, 403, 404 and 429 in Shape R, a 429 keeping its `Retry-After`; 502 and 503 in Shape U; any other status (the 400 a caller's request earns) as the vault wrote it | none |
 | `answered` | The upstream answered | its status, headers (`returnedResponse`) and body, but a 502 or 503, which take Shape U | the upstream's status |
-| `unreached` | The request failed before an answer | 502 in Shape U | 502 |
+| `unreached` | The request failed before an answer, or, since 2026-12-26, the upstream's first response was an interim one | 502 in Shape U | 502 |
 | `unknown` | The vault failed, so whether a request was sent is not known | 502 in Shape U | 0 |
 
 Every response carries the proxy's `Server`. Shape U keeps the status alone,
@@ -323,7 +323,12 @@ with that credential, `Set-Cookie` and `Set-Cookie2` are withheld. The
 session is the vault's, and a caller holding its cookie would act as the
 vault's identity outside the vault's gates and its audit. With the caller's
 own credential, in an audit passthrough, every header returns: the session
-is the caller's. The spec says nothing of cookies.
+is the caller's. The spec lists `Set-Cookie` among the headers that pass
+unchanged, and does not say whose session a cookie opens. Since 2026-12-26 the
+fields of the upstream's own connection stay on it, whoever's the credential
+([ADR-0002](0002-edge-router-protocol-agnostic-backends.md), amended that day).
+The spec lists one of those too, `Transfer-Encoding`. It frames a message on
+one connection, and workerd writes it for each message it sends.
 
 **The vault's own failures are never the caller's 400.** `InjectionRefused`
 means a request the injection cannot serve as the caller wrote it, such as a
@@ -366,10 +371,11 @@ caller's to read.
 
 ### What is still open
 
-- **The spec.** It says nothing of cookies. Its error page says that a status
-  the proxy does not list came from the upstream, while its injection page
-  has the route answer a `bodyField` call it cannot serve with a 400. And it
-  does not say whether Shape U carries a `Retry-After`. Each is asked of LLO.
+- **The spec.** It does not say what a proxy that holds the credential does
+  with cookies. Its error page says that a status the proxy does not list came
+  from the upstream, while its injection page has the route answer a
+  `bodyField` call it cannot serve with a 400. And it does not say whether
+  Shape U carries a `Retry-After`. Each is asked of LLO.
 - **The route's in-memory path** (`vaultProxyHandler`), which only a test
   that hands the route its own store reaches, still makes its own request and
   writes its own response. It goes next, so that the vault's Durable Object

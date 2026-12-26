@@ -278,9 +278,11 @@ describe("an upstream base", () => {
 describe("the upstream's response, as the caller receives it", () => {
   // credential-isolation/v1 proxy-envelope.md: "All other upstream response
   // headers MUST pass through unchanged ... The proxy is wire-transparent."
-  // The one exception is the state an upstream sets for the vault's
-  // credential, a cookie, which stays in the vault (`returnedResponse`,
-  // vault/src/inject.ts; ADR-0082, amended 2026-12-21). An allowlist kept
+  // Two kinds do not: the fields of the upstream's own connection, which HTTP
+  // has every relay leave there (RFC 9110 §7.6.1), and the state an upstream
+  // sets for the vault's credential, a cookie, which stays in the vault
+  // (`returnedResponse`, vault/src/inject.ts; ADR-0082, amended 2026-12-21,
+  // and ADR-0002, amended 2026-12-26). An allowlist kept
   // seven headers before, and dropped every other, the rate-limit and
   // pagination headers a caller needs among them.
   const UPSTREAM_HEADERS: ReadonlyArray<[string, string]> = [
@@ -311,7 +313,7 @@ describe("the upstream's response, as the caller receives it", () => {
 
   it("keeps every header but a cookie, when the vault's credential made the request", async () => {
     const { returnedResponse } = await import("../inject.ts");
-    const returned = returnedResponse(upstream(), "vault");
+    const returned = await returnedResponse(upstream(), "vault");
     for (const [name, value] of UPSTREAM_HEADERS) expect(returned.headers.get(name), name).toBe(value);
     expect(returned.headers.get("set-cookie")).toBeNull();
     expect(returned.headers.get("set-cookie2")).toBeNull();
@@ -321,7 +323,7 @@ describe("the upstream's response, as the caller receives it", () => {
     const { returnedResponse } = await import("../inject.ts");
     for (const status of [200, 201, 307, 401, 404, 429, 500]) {
       const body = JSON.stringify({ status, cves: [{ id: "CVE-2026-1234" }] });
-      const returned = returnedResponse(upstream(status, body), "vault");
+      const returned = await returnedResponse(upstream(status, body), "vault");
       expect(returned.status).toBe(status);
       expect(returned.statusText).toBe("Upstream Says");
       expect(await returned.text()).toBe(body);
@@ -331,17 +333,52 @@ describe("the upstream's response, as the caller receives it", () => {
   it("returns the response itself when it sets no cookie", async () => {
     const { returnedResponse } = await import("../inject.ts");
     const answer = new Response("ok", { headers: { "x-ratelimit-remaining": "99" } });
-    expect(returnedResponse(answer, "vault")).toBe(answer);
+    expect(await returnedResponse(answer, "vault")).toBe(answer);
   });
 
   it("returns the response itself, cookies and all, when the caller's own credential made the request", async () => {
     const { returnedResponse } = await import("../inject.ts");
     const answer = upstream();
-    const returned = returnedResponse(answer, "caller");
+    const returned = await returnedResponse(answer, "caller");
     expect(returned).toBe(answer);
     // Headers joins the values of one name with ", " when it is read by `get`.
     expect(returned.headers.get("set-cookie")).toBe("upstream_session=abc; Path=/; HttpOnly, region=eu; Path=/");
     expect(returned.headers.get("set-cookie2")).toBe("legacy=1; Version=1");
+  });
+
+  it("leaves the fields of the upstream's connection on it, whoever's credential made the request", async () => {
+    const { returnedResponse } = await import("../inject.ts");
+    for (const [credential, kept] of [
+      ["vault", UPSTREAM_HEADERS],
+      ["caller", [...UPSTREAM_HEADERS, ...COOKIES]],
+    ] as const) {
+      const answer = upstream(429, "slow down");
+      for (const [name, value] of [
+        ["connection", "keep-alive, X-Totally-Custom"],
+        ["keep-alive", "timeout=5"],
+        ["proxy-connection", "keep-alive"],
+        ["proxy-authenticate", "Basic"],
+      ] as const) answer.headers.append(name, value);
+      const returned = await returnedResponse(answer, credential);
+      const lines = new Headers();
+      for (const [name, value] of kept) if (name !== "x-totally-custom") lines.append(name, value);
+      expect([...returned.headers], credential).toEqual([...lines]);
+      expect([returned.status, returned.statusText, await returned.text()]).toEqual([429, "Upstream Says", "slow down"]);
+    }
+  });
+
+  it("is none when what the upstream sent is an interim response, whose content is let go", async () => {
+    const { InterimResponse, returnedResponse } = await import("../inject.ts");
+    for (const status of [100, 101, 103, 199]) {
+      let letGo = false;
+      const content = new ReadableStream({ cancel() { letGo = true; } });
+      // workerd's `fetch` gives one, and no code can make one: the constructor takes a status from 200.
+      const interim = Object.defineProperty(new Response(content), "status", { value: status });
+      await expect(returnedResponse(interim, "vault"), String(status)).rejects.toThrow(
+        new InterimResponse(`the server's first response is an interim one, ${status}`),
+      );
+      expect(letGo, String(status)).toBe(true);
+    }
   });
 });
 

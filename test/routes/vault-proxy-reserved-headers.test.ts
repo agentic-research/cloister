@@ -22,6 +22,18 @@
 // what a proxy that holds the credential does with cookies; the two cases
 // below hold each half.
 //
+// ── Transfer-Encoding: said of the upstream's connection, which it stays on ──
+//
+// The vector lists `Transfer-Encoding: chunked` as returned too. It says how a
+// message is framed on one connection, so a relay leaves it there, with the
+// other fields that say something of a connection alone (RFC 9110 §7.6.1;
+// `connectionFields`, vault/src/relayed-fields.ts; ADR-0002, amended
+// 2026-12-26), and workerd writes the framing of every message it sends. The
+// vector's case is one no message carries: beside a `Content-Length`, which
+// `Transfer-Encoding` overrides and a relay removes (RFC 9112 §6.3).
+// credential-isolation/v1 does not say yet that its "all other headers" are
+// what HTTP lets a relay hand on.
+//
 // ── Scope: `Server` here, `Interlace-Receipt` NOT here ───────────────────────
 //
 // The vector names two reserved headers. Only one is implementable today.
@@ -63,11 +75,12 @@ import { returnedResponse, type CarriedCredential } from "../../vault/src/inject
 const [reservedSet, passThrough] = reservedVectors.vectors;
 
 /** The caller's response to an upstream's answer, as every answer reaches it. */
-function answered(upstream: Response, credential: CarriedCredential): Promise<Response> {
-  return wireResponse({ kind: "answered", response: returnedResponse(upstream, credential) });
+async function answered(upstream: Response, credential: CarriedCredential): Promise<Response> {
+  return wireResponse({ kind: "answered", response: await returnedResponse(upstream, credential) });
 }
 
 const UPSTREAM_STATE = new Set(["set-cookie", "set-cookie2"]);
+const CONNECTIONS = new Set(["transfer-encoding"]);
 
 describe("LLO reserved-response-headers vectors", () => {
   it("vendors the cases this suite claims to drive", () => {
@@ -93,10 +106,13 @@ describe("LLO reserved-response-headers vectors", () => {
     headers: passThrough.inputs.upstream_response_headers as Record<string, string>,
   });
 
-  it(`${passThrough.name}: in an audit passthrough, every upstream header survives, and Server is overwritten`, async () => {
+  it(`${passThrough.name}: in an audit passthrough, every upstream header returns but its connection's own, and Server is overwritten`, async () => {
     const out = await answered(upstream(), "caller");
+    expect(expected.some(([name]) => CONNECTIONS.has(name.toLowerCase()))).toBe(true);
     for (const [name, want] of expected) {
-      expect(out.headers.get(name), `${name} must be ${want}`).toBe(want);
+      const left = CONNECTIONS.has(name.toLowerCase());
+      expect(out.headers.get(name), left ? `${name} must stay on the upstream's connection` : `${name} must be ${want}`)
+        .toBe(left ? null : want);
     }
   });
 
@@ -104,20 +120,20 @@ describe("LLO reserved-response-headers vectors", () => {
     const out = await answered(upstream(), "vault");
     expect(expected.some(([name]) => UPSTREAM_STATE.has(name.toLowerCase()))).toBe(true);
     for (const [name, want] of expected) {
-      const kept = UPSTREAM_STATE.has(name.toLowerCase());
-      expect(out.headers.get(name), kept ? `${name} must stay in the vault` : `${name} must be ${want}`)
+      const kept = UPSTREAM_STATE.has(name.toLowerCase()) || CONNECTIONS.has(name.toLowerCase());
+      expect(out.headers.get(name), kept ? `${name} must not return` : `${name} must be ${want}`)
         .toBe(kept ? null : want);
     }
   });
 });
 
-describe("the body-framing headers", () => {
+describe("the headers of the body", () => {
   // Asserted one by one so a failure names the header, for each credential
   // a request to an upstream can carry.
   it.each([
     ["Content-Type", "application/json"],
     ["Content-Length", "348"],
-    ["Transfer-Encoding", "chunked"],
+    ["Content-Encoding", "zstd"],
   ])("passes %s through unchanged", async (name, value) => {
     for (const credential of ["vault", "caller"] as const) {
       const out = await answered(new Response("{}", { status: 200, headers: { [name]: value } }), credential);

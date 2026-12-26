@@ -2,11 +2,12 @@
 //
 // Which lines of a message's header section a relay hands on
 // (../relayed-fields.ts). What the vault leaves out besides is in
-// vault.test.ts, and what the harness shim does, on the wire, in
+// vault.test.ts, what the gateway's own relays do in
+// test/routes/relay.test.ts, and what the harness shim does, on the wire, in
 // lint/test/harness-shim-relay.test.mjs.
 
 import { describe, expect, it } from "vitest";
-import { relayedFields } from "../relayed-fields.ts";
+import { connectionFields, relayedFields } from "../relayed-fields.ts";
 
 describe("relayedFields", () => {
   it("hands on each line in its order, by its lowercase name", () => {
@@ -45,5 +46,26 @@ describe("relayedFields", () => {
 
   it("takes no other field for the one that names them", () => {
     expect(relayedFields([["X-Connection", "x-one"], ["X-One", "1"]])).toEqual([["x-connection", "x-one"], ["x-one", "1"]]);
+  });
+});
+
+describe("connectionFields", () => {
+  it("names the fields left out, each once and in lowercase, and none the message has no line of", () => {
+    const fields: Array<[string, string]> = [
+      ["Connection", "close, X-Hop, X-Absent, not a name"],
+      ["X-Hop", "1"],
+      ["x-hop", "2"],
+      ["TE", "trailers"],
+      ["X-Kept", "3"],
+    ];
+    expect(connectionFields(fields)).toEqual(new Set(["connection", "x-hop", "te"]));
+    // So each is a name `Headers` takes, whatever the message's Connection says.
+    const headers = new Headers(fields);
+    for (const name of connectionFields(headers)) headers.delete(name);
+    expect([...headers]).toEqual([["x-kept", "3"]]);
+  });
+
+  it("names none of a message that has none", () => {
+    expect(connectionFields(new Headers({ "x-kept": "1" }))).toEqual(new Set());
   });
 });
