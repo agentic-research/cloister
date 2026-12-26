@@ -56,8 +56,10 @@ export interface ToolBackend {
   cacheMeta?(): { ttlMs?: number; cacheScope?: "public" | "private" } | undefined;
   /**
    * The content-origin set for what this backend ingests (ADR-0065 phase 2,
-   * threat model §21). Optional — a backend that serves only content cloister
-   * itself composed has no ingress and omits it.
+   * threat model §21). A backend that omits it says nothing of where its
+   * content comes from, so what it answers derives origin-unknown. `mcpProxy`
+   * states one; what the other kinds owe is ADR-0065's (§4, amended
+   * 2026-12-26).
    *
    * A property of the BACKEND, not of a call: an `mcpProxy` always dials the
    * same operator-declared endpoint, so the origin does not vary per invocation
@@ -65,11 +67,11 @@ export interface ToolBackend {
    * result, and threading provenance through it would put a trust fact in a
    * channel MCP defines for the tool's output).
    *
-   * What it means is narrow, deliberately: cloister dialled THIS ENDPOINT. It is
+   * What it means is narrow, deliberately: cloister asks THIS ENDPOINT. It is
    * not a claim about the bytes returned. An upstream that itself relays content
-   * has origins of its own, and until it propagates them cloister's set is
-   * incomplete — which must present as origin-asserted, never as attestation of
-   * the part cloister never saw (§21.1).
+   * has origins of its own and does not name them, and the set says so
+   * (`upstreamOrigins`): it derives origin-asserted, never attestation of the
+   * part cloister never saw (§21.1).
    */
   contentOrigin?(env: Env): OriginSet;
 }

@@ -6,7 +6,7 @@ version: "3.55"
 
 tasks:
   lint:origin-derivation:
-    desc: "ADR-0065 decision 3 — a Confidence is DERIVED, never declared (cloister-16f81c). The vocabulary lives only in src/wire/origin.ts; everywhere else calls deriveConfidence(). Same locality shape as lint:lease-gate-source."
+    desc: "ADR-0065 decision 3 — a Confidence is DERIVED, never declared (cloister-16f81c), and an origin entry is written by one module (amended 2026-12-26). Both live only in src/wire/origin.ts; everywhere else calls deriveConfidence() and that module's constructors. Same locality shape as lint:lease-gate-source."
     cmds:
       - node lint/origin-derivation.mjs
 

@@ -991,6 +991,30 @@ describe("McpProxyToolBackend — where a call goes (threat model §21.2)", () =
   });
 });
 
+describe("McpProxyToolBackend — the origins of what its upstream answers (threat model §21.1)", () => {
+  const proxy = (declared: Partial<HttpForwardBackend>) =>
+    new McpProxyToolBackend({ protocolMode: "current", urlBinding: "", tools: [], ...declared }, "mache_");
+  const UNNAMED = { uri: "interlace:unnamed-origin", vouchedBy: "" };
+  const asked = (uri: string) => ({ uri, vouchedBy: "cloister/lease-gate" });
+
+  it("are the binding a call goes through, else the URL it goes to, and with either an origin nobody vouches for", () => {
+    const env = {
+      MACHE_MCP:     { fetch: async () => jsonResponse({}) },
+      MACHE_MCP_URL: "http://mache.stub/mcp",
+      // Where one placement reaches the binding, which is not what the peer is.
+      CLOISTER_AUTHORITIES: JSON.stringify({ MACHE_MCP: "mache:8384" }),
+    } as unknown as Env;
+    const binding = asked("cloister:service-binding/MACHE_MCP");
+    expect(proxy({ serviceBinding: "MACHE_MCP" }).contentOrigin(env)).toEqual([binding, UNNAMED]);
+    expect(proxy({ serviceBinding: "MACHE_MCP", urlBinding: "MACHE_MCP_URL" }).contentOrigin(env)).toEqual([binding, UNNAMED]);
+    expect(proxy({ urlBinding: "MACHE_MCP_URL" }).contentOrigin(env)).toEqual([asked("http://mache.stub/mcp"), UNNAMED]);
+  });
+
+  it("are none where nothing binds the names it declares, since no upstream is asked", () => {
+    expect(proxy({ serviceBinding: "MACHE_MCP", urlBinding: "MACHE_MCP_URL" }).contentOrigin({} as Env)).toEqual([]);
+  });
+});
+
 describe("McpProxyToolBackend — a mode the schema does not declare", () => {
   // The declaration reader holds a mode to the schema's ProtocolMode, and the
   // type to the same modes (ADR-0015, amended 2026-12-23), so only a value

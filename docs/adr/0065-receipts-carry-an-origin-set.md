@@ -233,3 +233,73 @@ established.
 Decision 3 is the general fix for that class, which is why it is stated as
 *derived, never declared* rather than as a validation rule. A validation rule
 can be forgotten at one call site. A derivation has no call site to forget.
+
+## Amendment 2026-12-26 — a set says when its sources are not all named (cloister-ca2582)
+
+**Context.** Of what an upstream answers, the gateway wrote one origin: the
+endpoint it asked, which cloister vouches for. That is a fact about the
+channel. An upstream may pass on what it read elsewhere, a file, a page or
+another server's answer, and none says whether it does. So the set held the
+endpoint and left the rest out, and nothing in it said so. Decision 3's
+derivation reads what a set holds, and the threat model has a set that leaves
+sources out derive no better than `origin-asserted` (§21.0).
+
+Two formats that list what went into a thing say whether the list is whole.
+The SLSA provenance npm writes for a package built on GitLab names the
+repository as its one material, and says `completeness.materials: false`
+(npm 10.9.9). A CycloneDX 1.6 composition says whether it is `complete`,
+`incomplete` or `unknown`, among others.
+
+**Decision.**
+
+- The set of what an upstream answers holds two origins: the endpoint, which
+  cloister vouches for, and `interlace:unnamed-origin`, which nobody does. The
+  second says that the content may derive from sources the set does not name.
+  Its name is Interlace's, as a peer's is, since any writer of a set may have
+  to say it.
+- Decision 3 stands as it was. A set is `origin-attested` where its reader
+  trusts the authority that vouches for each member, and no reader trusts an
+  origin nobody vouches for. So a set that holds the unnamed origin is
+  `origin-asserted` to every reader, and so is every union with it.
+- One function writes both (`upstreamOrigins`, `src/wire/origin.ts`), and no
+  other file of the gateway's code writes an origin entry
+  (`lint:origin-derivation`), so no stage writes the first and forgets the
+  second.
+- A peer says the same of the sources it declares by naming that origin among
+  them (`bead_create`'s `origins`, whose schema tells it how). Nobody vouches
+  for it there either, so a reader that trusts the peer does not take its list
+  for the whole.
+- A stored set is read whole or not at all (`parseOrigins`). An entry that
+  cannot be read is a source the rest would be read without, so a set that
+  holds one makes no claim.
+
+**Consequences.**
+
+- `origins_hash` in the receipt for a proxied tool call is the digest of the
+  new set. What the key means is as it was (interlace-spec 0.2.0-draft
+  RECEIPTS.md §2.1). The gateway keeps no copy of that set: it writes the set
+  from its declaration for each answer.
+- No set the gateway writes of what it fetched reaches `origin-attested`
+  today. One can when its upstream names the sources of an answer, under an
+  authority its reader trusts. How an upstream would say them, and what holds
+  it to them, is not decided here.
+- What an `mcpProxy` backend's upstream answers has a set. The backends of the
+  other kinds that ask a peer, the catalogues `tools/list` merges, and the
+  vault's upstreams have none yet, and derive `origin-unknown`. Decision 4
+  owes each one (`cloister-16f81c`; threat model §21, row 21.7).
+
+Rejected:
+
+- A flag, on the set or on the endpoint's entry, as those two formats have it.
+  A reader that does not know the flag takes the set for whole, and a union
+  needs a rule of its own to carry it. The rule there is reads a member nobody
+  vouches for as it should, and a union keeps every member.
+- A field by which an operator declares that an upstream's content is its own.
+  It would raise the word by a claim nothing checks, which decision 3 rules
+  out.
+- The endpoint once more, vouched for by nobody. It would say that nobody
+  stands behind the endpoint, and cloister does.
+- No origin for the endpoint. That drops the one thing cloister saw.
+
+Tests: `test/wire/origin.test.ts`, `test/manifest/mcp-proxy-dynamic.test.ts`,
+`test/spec/interlace-receipts.test.ts`, `lint/test/origin-derivation.test.mjs`.

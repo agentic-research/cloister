@@ -214,8 +214,8 @@ function buildBead(args: {
  * Every declared source is attributed to the DECLARING PEER, never to cloister:
  * cloister cannot check the claim, so the peer is accountable for it and cloister
  * only for having identified the peer. A caller therefore cannot reach
- * origin-attested by declaring anything at all — that requires an origin cloister
- * minted because it performed the fetch, which is phase 2.
+ * origin-attested by declaring anything at all: that takes a set whose every
+ * origin an authority its reader trusts vouches for.
  *
  * The declaration is the one bead_create's schema read (`toolArguments`):
  * each origin a string of at least one character and at most

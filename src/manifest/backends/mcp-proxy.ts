@@ -63,7 +63,7 @@
 
 import { z } from "zod";
 
-import { fetchedOrigin } from "../../wire/origin.ts";
+import { upstreamOrigins } from "../../wire/origin.ts";
 import type { OriginSet } from "../../wire/origin.ts";
 import type { Env, JsonRpcResponse, McpTool } from "../../types.ts";
 import { addressed, bindingEndpoint, bindingText } from "../../core-env.ts";
@@ -337,8 +337,9 @@ export class McpProxyToolBackend implements ToolBackend {
   }
 
   /**
-   * ADR-0065 phase 2 / threat model §21 — the endpoint cloister dials for this
-   * backend, as a cloister-vouched origin.
+   * ADR-0065 phase 2 / threat model §21 — the origins of what this backend's
+   * upstream answers: the endpoint cloister asks, which it vouches for, and
+   * the sources that endpoint does not name (`upstreamOrigins`).
    *
    * Both routes are operator-declared and neither is caller-steerable (§21.2):
    * the service-binding name and the URL var both come from the declaration,
@@ -359,10 +360,10 @@ export class McpProxyToolBackend implements ToolBackend {
    */
   contentOrigin(env: Env): OriginSet {
     if (bindingEndpoint(env, this.spec.serviceBinding)) {
-      return [fetchedOrigin(`cloister:service-binding/${this.spec.serviceBinding}`)];
+      return upstreamOrigins(`cloister:service-binding/${this.spec.serviceBinding}`);
     }
     const url = bindingText(env, this.spec.urlBinding);
-    return url === undefined ? [] : [fetchedOrigin(url)];
+    return url === undefined ? [] : upstreamOrigins(url);
   }
 
   tools(): McpTool[] {

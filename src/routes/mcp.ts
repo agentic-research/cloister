@@ -701,9 +701,10 @@ export class McpEdgeRoute implements EdgeRoute {
    * the wrong provenance to a signed commitment. Re-resolving the backend is a
    * cheap `handles()` scan and cannot race.
    *
-   * Only `tools/call` has content ingress — `tools/list`, `initialize` and the
-   * rest are cloister answering about itself, and an empty set is the true
-   * statement for them rather than an omission.
+   * Read for `tools/call` alone. A `tools/list` holds what upstreams wrote of
+   * their tools too, and states no origin yet (ADR-0065 §4, amended
+   * 2026-12-26). The other answers are cloister's own words, which have none
+   * to state.
    */
   private originsForRequest(text: string, env: Env): OriginSet {
     try {

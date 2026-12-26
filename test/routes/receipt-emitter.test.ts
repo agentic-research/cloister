@@ -27,7 +27,7 @@ import { receiptKeyLedger, trustStoreStub } from "../../src/trust-store.ts";
 import { withTrustStoreOfItsOwn } from "../helpers/trust-store.ts";
 import { ACTOR_FINGERPRINT, ACTOR_KEY, OTHER_FINGERPRINT, OTHER_KEY } from "../helpers/actor.ts";
 import { MISCONFIGURED_RUNS } from "../helpers/run-authority.ts";
-import { fetchedOrigin, originsDigest } from "../../src/wire/origin.ts";
+import { originsDigest, upstreamOrigins } from "../../src/wire/origin.ts";
 import { receiptKey, verifiedReceipt } from "../helpers/receipt-key.ts";
 import { NOT_AFTER } from "../wire/fixtures/cert-chain.ts";
 import { base64Encode, base64UrlDecode, base64UrlEncode } from "../../src/wire/base64.ts";
@@ -287,7 +287,7 @@ describe("receiptedAnswer — the receipt a lease-gated answer carries", () => {
 
   it("commits to the origins the answer carries (ADR-0065)", async () => {
     const key = await receiptKey();
-    const origins = [fetchedOrigin("https://example.com/page")];
+    const origins = upstreamOrigins("https://example.com/page");
 
     const signed = await receiptedAnswer(new Response("{}"), withKey(key.setting), identity, LEASE, "test_route", origins);
 

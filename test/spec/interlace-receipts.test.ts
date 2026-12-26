@@ -1,8 +1,8 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { env, runInDurableObject, createExecutionContext } from "cloudflare:test";
-import { originsDigest } from "../../src/wire/origin.ts";
 import { assert, beforeEach, describe, expect, it, vi } from "vitest";
 import { McpEdgeRoute } from "../../src/routes/mcp.ts";
+import { McpProxyToolBackend } from "../../src/manifest/backends/mcp-proxy.ts";
 import type { Env, McpTool } from "../../src/types.ts";
 import { valueResult, type ToolBackend } from "../../src/backends.ts";
 import { testAuthority } from "../helpers/lease-cert.ts";
@@ -527,46 +527,60 @@ describe("integration: receipt emission on POST /mcp", () => {
 // originsForRequest → receipt`. That gap is exactly the phase-1 defect one
 // level up: there, `deriveConfidence([])` was asserted while the orchestrator
 // never produced an empty set, so the function was tested and the path was not.
-// These drive the whole route.
+// These drive the whole route, with the proxy a declaration makes.
 
-/** A backend that declares an ingress origin, as an mcpProxy does. */
-const ORIGIN_BACKEND: ToolBackend = {
-  // `bead_create`, whose call the orchestrator intercepts — which is the point:
-  // `originsForRequest` resolves the backend independently of who serves the
-  // invocation, so a proxy-backed tool's ingress is committed even on a path
-  // that never reaches `invoke()`.
-  handles: (n: string) => n === "bead_create",
-  tools(): McpTool[] { return []; },
-  async invoke() { return valueResult({ ok: true }); },
-  contentOrigin() { return [{ uri: "http://localhost:8384/mcp", vouchedBy: "cloister/lease-gate" }]; },
+/** A proxy with one tool of its upstream's, which `MACHE_MCP` reaches. */
+const PROXY = new McpProxyToolBackend({
+  protocolMode:   "current",
+  serviceBinding: "MACHE_MCP",
+  urlBinding:     "",
+  tools:          [{ name: "mache_read", description: "reads", inputSchemaJson: '{"type":"object"}' }],
+}, "mache_");
+
+/** That upstream, whose every answer is one text. */
+const MACHE_MCP = {
+  fetch: async (request: Request) => {
+    const { id } = await request.json() as { id: unknown };
+    return Response.json({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: "a page read elsewhere" }] } });
+  },
 };
 
-async function receiptFor(backend: ToolBackend) {
+/** A call of the proxy's tool, which the holder of `certB64` signed. */
+async function proxiedCall(certB64: string): Promise<Request> {
+  const { request } = await signedMcpRequest({
+    method: "tools/call",
+    params: { name: "mache_read", arguments: {} },
+    url: "https://example.com/mcp",
+    tsMs: Date.now(),
+    certB64,
+  });
+  return request;
+}
+
+async function receiptFor(backend: ToolBackend, call: (certB64: string) => Promise<Request>) {
   const { bindings, certB64 } = await pinnedAuthority();
-  const testEnv = envWith({ ...bindings, RECEIPT_SIGNING_KEY: KEYPAIR_B64STD, RECEIPT_EPOCH: "1" });
+  const testEnv = Object.assign(
+    envWith({ ...bindings, RECEIPT_SIGNING_KEY: KEYPAIR_B64STD, RECEIPT_EPOCH: "1" }),
+    { MACHE_MCP },
+  );
   const route = new McpEdgeRoute([backend], GOLDEN_GATEWAY);
-  const resp = await route.handle(await beadCreateCall(certB64), testEnv, createExecutionContext());
+  const resp = await route.handle(await call(certB64), testEnv, createExecutionContext());
   const header = resp.headers.get(INTERLACE_RECEIPT_HEADER);
   const decoded = header ? decodeReceiptHeader(header) : null;
   return { resp, decoded };
 }
 
 describe("ADR-0065 2b: a backend's ingress origin reaches the signed receipt", () => {
-  it("commits originsHash when the serving backend declares an origin", async () => {
-    const { resp, decoded } = await receiptFor(ORIGIN_BACKEND);
+  it("the receipt for a proxied call commits to the endpoint asked and to an origin nobody vouches for", async () => {
+    const { resp, decoded } = await receiptFor(PROXY, proxiedCall);
     expect(resp.status).toBe(200);
+    expect(await resp.clone().json()).toMatchObject({ result: { content: [{ type: "text", text: "a page read elsewhere" }] } });
     assert(decoded?.ok);
 
-    const hash = decoded.value.commitment.originsHash;
-    expect(hash, "the backend's contentOrigin must reach the commitment").toBeDefined();
-    expect(hash).toHaveLength(32);
-
-    // It must be the digest of THAT origin set, not merely some 32 bytes —
-    // otherwise a wrong-but-present hash would pass.
-    const expected = await originsDigest([
-      { uri: "http://localhost:8384/mcp", vouchedBy: "cloister/lease-gate" },
-    ]);
-    expect(Array.from(hash!)).toEqual(Array.from(expected!));
+    // The digest of THIS text, written out as a reader in another
+    // implementation computes it, not merely some 32 bytes.
+    const set = '[{"uri":"cloister:service-binding/MACHE_MCP","vouchedBy":"cloister/lease-gate"},{"uri":"interlace:unnamed-origin","vouchedBy":""}]';
+    expect(decoded.value.commitment.originsHash).toEqual(await sha256(new TextEncoder().encode(set)));
 
     // And the whole commitment still verifies — adding the field must not
     // break the signature over the canonical bytes.
@@ -577,7 +591,7 @@ describe("ADR-0065 2b: a backend's ingress origin reaches the signed receipt", (
   it("omits originsHash entirely when no backend declares an origin", async () => {
     // The compatibility half: a receipt with nothing to claim must look exactly
     // like a pre-ADR-0065 one, so absence can never read as vouched.
-    const { resp, decoded } = await receiptFor(NOOP_BACKEND);
+    const { resp, decoded } = await receiptFor(NOOP_BACKEND, beadCreateCall);
     expect(resp.status).toBe(200);
     assert(decoded?.ok);
     expect("originsHash" in decoded.value.commitment).toBe(false);
