@@ -483,7 +483,7 @@ says. Don't edit `CHANGELOG.md`; `task changelog:fold` writes it.
   `bead_create`'s schema first (`toolArguments`,
   `src/tool-schemas/arguments.ts`), refusing one it does not take with
   -32602 before anything is written, and the row it writes is the bead the
-  digest is over (ADR-0003, amended 2026-12-22). `McpEdgeRoute.callTool` intercepts
+  digest is over (ADR-0003, amended 2026-12-22 and 2026-12-26). `McpEdgeRoute.callTool` intercepts
   `tools/call bead_create` and delegates here when the lease gate is
   on. The store's other tools (search, list, close, comment, update)
   stay intra-DO: the `durableObject` backend sends each to the store as

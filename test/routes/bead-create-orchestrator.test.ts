@@ -134,6 +134,7 @@ describe("bead_create's arguments are its schema's", () => {
         repo: repoPath, title: "t", labels: Array.from({ length: MAX_LABELS + 1 }, (_, i) => `l${i}`),
       }],
       ["an origin that is empty", { repo: repoPath, title: "t", origins: [""] }],
+      ["text no UTF-8 encodes", { repo: repoPath, title: "a\ud800" }],
       ["arguments that are not an object", "bead"],
     ];
     const { callEnv, calls } = watchedStores(gatewayEnv);
@@ -173,6 +174,20 @@ describe("bead_create's row is the bead it hashed", () => {
     const { chain, pending } = await attested(peerFp);
     expect(chain.map((each) => [each.content_hash, each.bead_id])).toEqual([[result.content_hash, result.id]]);
     expect(pending).toEqual([]);
+  });
+
+  it("keeps each text as it was sent, whatever UTF-8 encodes, so the digest recomputed from the row is the one attested", async () => {
+    const texts = [
+      "", "\u0000a\u0000", "\ufeffa byte order mark", "e\u0301 and \u00e9", "\r\n\t\u0085\u2028", "\u{1f600}", "\uffff\u{10ffff}", "\ufffd",
+    ];
+    const repoPath = repo();
+    for (const text of texts) {
+      const label = JSON.stringify(text);
+      const result = await create({ repo: repoPath, title: text, description: text, labels: [text], created_by: text }, peer());
+      const row = await storedBead(repoPath, result.id);
+      expect(row, label).toMatchObject({ title: text, description: text, labels: [text], created_by: text });
+      expect(await beadCanonicalDigestV1(row), label).toBe(result.content_hash);
+    }
   });
 
   it("writes what the call leaves out as the bead has it, in the row and the hash alike", async () => {

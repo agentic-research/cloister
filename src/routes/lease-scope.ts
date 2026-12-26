@@ -121,7 +121,7 @@ export function needText(need: LeaseNeed): string | null {
  * for: the empty text, and text with a lone surrogate, which no UTF-8 encodes.
  */
 export function valueText(value: string): string | null {
-  if (value === "" || !wellFormed(value)) return null;
+  if (value === "" || !value.isWellFormed()) return null;
   let text = "";
   for (const octet of UTF8_ENCODER.encode(value)) {
     text += writtenAsItself(octet) ? String.fromCharCode(octet) : `%${HEX[octet >> 4]}${HEX[octet & 0xF]}`;
@@ -183,19 +183,4 @@ function valueProblem(component: string): { readonly rule: ScopeRule; readonly w
     throw err;
   }
   return null;
-}
-
-/** Whether every surrogate in `text` is half of a pair (ECMA-262 IsStringWellFormedUnicode). */
-function wellFormed(text: string): boolean {
-  for (let at = 0; at < text.length; at++) {
-    const unit = text.charCodeAt(at);
-    if (unit >= 0xD800 && unit <= 0xDBFF) {
-      const next = text.charCodeAt(at + 1);
-      if (!(next >= 0xDC00 && next <= 0xDFFF)) return false;
-      at++;
-    } else if (unit >= 0xDC00 && unit <= 0xDFFF) {
-      return false;
-    }
-  }
-  return true;
 }
