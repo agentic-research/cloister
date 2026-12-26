@@ -1,0 +1,421 @@
+{
+  "$comment": "ORIGINS.md section 6. `unnamed_origin`: section 2.2's. `sets`: the parts a set is the union of (section 2), each as its writer gathered it; the set's canonical text (section 3); and the SHA-256 of that text in UTF-8, which is a commitment's origins_hash, or null for the empty set, which has none (section 4). `derivations`: a set, by its name; whom a reader trusts, in words and as the texts it trusts, the empty text, which names no authority, among them in some; and what the set derives for that reader (section 5). `malformed`: a text that is no set's canonical text, and what is wrong with it; each derives origin-unknown.",
+  "unnamed_origin": {
+    "uri": "interlace:unnamed-origin",
+    "vouchedBy": ""
+  },
+  "sets": [
+    {
+      "name": "none",
+      "comment": "Content nobody said anything of.",
+      "parts": [
+        []
+      ],
+      "canonical": "[]",
+      "origins_hash_hex": null
+    },
+    {
+      "name": "declared",
+      "comment": "What a peer declares it used.",
+      "parts": [
+        [
+          {
+            "uri": "https://example.com/README",
+            "vouchedBy": "interlace:peer/sha256:abababababababababababababababababababababababababababababababab"
+          }
+        ]
+      ],
+      "canonical": "[{\"uri\":\"https://example.com/README\",\"vouchedBy\":\"interlace:peer/sha256:abababababababababababababababababababababababababababababababab\"}]",
+      "origins_hash_hex": "621cbdf6dae3df3d16bdab54ee199520d7366832e606995e9d151e8c79a69de9"
+    },
+    {
+      "name": "upstream",
+      "comment": "What an upstream answers: the endpoint asked, and the unnamed origin (section 2.2).",
+      "parts": [
+        [
+          {
+            "uri": "cloister:service-binding/MACHE_MCP",
+            "vouchedBy": "cloister/lease-gate"
+          },
+          {
+            "uri": "interlace:unnamed-origin",
+            "vouchedBy": ""
+          }
+        ]
+      ],
+      "canonical": "[{\"uri\":\"cloister:service-binding/MACHE_MCP\",\"vouchedBy\":\"cloister/lease-gate\"},{\"uri\":\"interlace:unnamed-origin\",\"vouchedBy\":\"\"}]",
+      "origins_hash_hex": "7c78f86c7597d081bdfb204bd17235e9d3a20b5d790d8925b0286ac4a0f26b3a"
+    },
+    {
+      "name": "union",
+      "comment": "The union of three parts, two of which hold one origin, gathered in no order.",
+      "parts": [
+        [
+          {
+            "uri": "https://example.com/b",
+            "vouchedBy": "interlace:peer/sha256:abababababababababababababababababababababababababababababababab"
+          },
+          {
+            "uri": "https://example.com/a",
+            "vouchedBy": "interlace:peer/sha256:abababababababababababababababababababababababababababababababab"
+          }
+        ],
+        [
+          {
+            "uri": "interlace:unnamed-origin",
+            "vouchedBy": ""
+          },
+          {
+            "uri": "cloister:service-binding/MACHE_MCP",
+            "vouchedBy": "cloister/lease-gate"
+          }
+        ],
+        [
+          {
+            "uri": "https://example.com/a",
+            "vouchedBy": "interlace:peer/sha256:abababababababababababababababababababababababababababababababab"
+          }
+        ]
+      ],
+      "canonical": "[{\"uri\":\"cloister:service-binding/MACHE_MCP\",\"vouchedBy\":\"cloister/lease-gate\"},{\"uri\":\"https://example.com/a\",\"vouchedBy\":\"interlace:peer/sha256:abababababababababababababababababababababababababababababababab\"},{\"uri\":\"https://example.com/b\",\"vouchedBy\":\"interlace:peer/sha256:abababababababababababababababababababababababababababababababab\"},{\"uri\":\"interlace:unnamed-origin\",\"vouchedBy\":\"\"}]",
+      "origins_hash_hex": "7e013eb0e39dcb5d87692d79ae6fd637fca4660df82a2ed4ba6474a842ed1bd7"
+    },
+    {
+      "name": "two-authorities",
+      "comment": "A source the recipient vouches for, and one a peer declares.",
+      "parts": [
+        [
+          {
+            "uri": "urn:example:a-file-the-gateway-holds",
+            "vouchedBy": "cloister/lease-gate"
+          }
+        ],
+        [
+          {
+            "uri": "https://example.com/README",
+            "vouchedBy": "interlace:peer/sha256:abababababababababababababababababababababababababababababababab"
+          }
+        ]
+      ],
+      "canonical": "[{\"uri\":\"https://example.com/README\",\"vouchedBy\":\"interlace:peer/sha256:abababababababababababababababababababababababababababababababab\"},{\"uri\":\"urn:example:a-file-the-gateway-holds\",\"vouchedBy\":\"cloister/lease-gate\"}]",
+      "origins_hash_hex": "b66c41afcd57405bbab316e463e5d81fd23ab1d0f43359c454cf4f0b5f2e9d64"
+    },
+    {
+      "name": "one-uri-three-authorities",
+      "comment": "One source, that two peers and nobody say the content came from: three origins.",
+      "parts": [
+        [
+          {
+            "uri": "https://example.com/a",
+            "vouchedBy": "interlace:peer/sha256:cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+          },
+          {
+            "uri": "https://example.com/a",
+            "vouchedBy": ""
+          },
+          {
+            "uri": "https://example.com/a",
+            "vouchedBy": "interlace:peer/sha256:abababababababababababababababababababababababababababababababab"
+          }
+        ]
+      ],
+      "canonical": "[{\"uri\":\"https://example.com/a\",\"vouchedBy\":\"\"},{\"uri\":\"https://example.com/a\",\"vouchedBy\":\"interlace:peer/sha256:abababababababababababababababababababababababababababababababab\"},{\"uri\":\"https://example.com/a\",\"vouchedBy\":\"interlace:peer/sha256:cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd\"}]",
+      "origins_hash_hex": "e20be3bc8b4417128acce1131f551236010ea79e9031006dcc0e5188b78e252e"
+    },
+    {
+      "name": "pairs-that-join-alike",
+      "comment": "Four origins, whose two texts give one text for some of them when they are joined, by nothing or by U+0000.",
+      "parts": [
+        [
+          {
+            "uri": "urn:example:ab",
+            "vouchedBy": "c"
+          },
+          {
+            "uri": "urn:example:a",
+            "vouchedBy": "bc"
+          },
+          {
+            "uri": "urn:example:a\u0000b",
+            "vouchedBy": "c"
+          },
+          {
+            "uri": "urn:example:a",
+            "vouchedBy": "b\u0000c"
+          }
+        ]
+      ],
+      "canonical": "[{\"uri\":\"urn:example:a\",\"vouchedBy\":\"b\\u0000c\"},{\"uri\":\"urn:example:a\",\"vouchedBy\":\"bc\"},{\"uri\":\"urn:example:a\\u0000b\",\"vouchedBy\":\"c\"},{\"uri\":\"urn:example:ab\",\"vouchedBy\":\"c\"}]",
+      "origins_hash_hex": "d5d780d8f57c0152591ef13eb5ffeee199b0ca99d6bc3060e53d3daf69ab7732"
+    },
+    {
+      "name": "order-by-uri-first",
+      "comment": "The order is by uri, then by vouchedBy. Joining the two texts, or comparing the origins as they are written, gives another.",
+      "parts": [
+        [
+          {
+            "uri": "https://example.com/a/b",
+            "vouchedBy": ""
+          },
+          {
+            "uri": "https://example.com/a!",
+            "vouchedBy": ""
+          },
+          {
+            "uri": "https://example.com/a",
+            "vouchedBy": "interlace:peer/sha256:abababababababababababababababababababababababababababababababab"
+          }
+        ]
+      ],
+      "canonical": "[{\"uri\":\"https://example.com/a\",\"vouchedBy\":\"interlace:peer/sha256:abababababababababababababababababababababababababababababababab\"},{\"uri\":\"https://example.com/a!\",\"vouchedBy\":\"\"},{\"uri\":\"https://example.com/a/b\",\"vouchedBy\":\"\"}]",
+      "origins_hash_hex": "ac469db73ac5300052c4d3d3dd6fc4b28658df71b5986219bf57337c1494e1b3"
+    },
+    {
+      "name": "order-by-code-unit",
+      "comment": "The order of UTF-16 code units: U+1F600, whose first unit is D83D, comes before U+FF5E. In UTF-8, and by code point, it comes after.",
+      "parts": [
+        [
+          {
+            "uri": "https://example.com/\uff5e",
+            "vouchedBy": ""
+          },
+          {
+            "uri": "https://example.com/\ud83d\ude00",
+            "vouchedBy": ""
+          },
+          {
+            "uri": "https://example.com/\u00e9",
+            "vouchedBy": ""
+          }
+        ]
+      ],
+      "canonical": "[{\"uri\":\"https://example.com/\u00e9\",\"vouchedBy\":\"\"},{\"uri\":\"https://example.com/\ud83d\ude00\",\"vouchedBy\":\"\"},{\"uri\":\"https://example.com/\uff5e\",\"vouchedBy\":\"\"}]",
+      "origins_hash_hex": "09aa368649956fe3de6de9e5a98f3b845e3980577c2fda362acc9bdab1ab9a55"
+    },
+    {
+      "name": "escapes",
+      "comment": "What a JSON text escapes, and what it writes as itself: a slash, DEL, U+2028.",
+      "parts": [
+        [
+          {
+            "uri": "urn:example:\"\\/\b\t\n\f\r\u0000\u001f\u007f\u2028",
+            "vouchedBy": ""
+          }
+        ]
+      ],
+      "canonical": "[{\"uri\":\"urn:example:\\\"\\\\/\\b\\t\\n\\f\\r\\u0000\\u001f\u007f\u2028\",\"vouchedBy\":\"\"}]",
+      "origins_hash_hex": "fb01484f242c13dfd1894569faf51f1171d8acfc83a9ce6f1ca7cd7684d7515e"
+    }
+  ],
+  "derivations": [
+    {
+      "set": "none",
+      "trusts": "nobody",
+      "trusted": [],
+      "derives": "origin-unknown"
+    },
+    {
+      "set": "none",
+      "trusts": "every name",
+      "trusted": [
+        "",
+        "interlace:peer/sha256:abababababababababababababababababababababababababababababababab",
+        "interlace:peer/sha256:cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+        "cloister/lease-gate"
+      ],
+      "derives": "origin-unknown"
+    },
+    {
+      "set": "declared",
+      "trusts": "nobody",
+      "trusted": [],
+      "derives": "origin-asserted"
+    },
+    {
+      "set": "declared",
+      "trusts": "the recipient",
+      "trusted": [
+        "cloister/lease-gate"
+      ],
+      "derives": "origin-asserted"
+    },
+    {
+      "set": "declared",
+      "trusts": "another peer",
+      "trusted": [
+        "interlace:peer/sha256:cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+      ],
+      "derives": "origin-asserted"
+    },
+    {
+      "set": "declared",
+      "trusts": "the peer that declared it",
+      "trusted": [
+        "interlace:peer/sha256:abababababababababababababababababababababababababababababababab"
+      ],
+      "derives": "origin-attested"
+    },
+    {
+      "set": "upstream",
+      "trusts": "the recipient",
+      "trusted": [
+        "cloister/lease-gate"
+      ],
+      "derives": "origin-asserted"
+    },
+    {
+      "set": "upstream",
+      "trusts": "every name",
+      "trusted": [
+        "",
+        "interlace:peer/sha256:abababababababababababababababababababababababababababababababab",
+        "interlace:peer/sha256:cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+        "cloister/lease-gate"
+      ],
+      "derives": "origin-asserted"
+    },
+    {
+      "set": "union",
+      "trusts": "every name",
+      "trusted": [
+        "",
+        "interlace:peer/sha256:abababababababababababababababababababababababababababababababab",
+        "interlace:peer/sha256:cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+        "cloister/lease-gate"
+      ],
+      "derives": "origin-asserted"
+    },
+    {
+      "set": "two-authorities",
+      "trusts": "the recipient",
+      "trusted": [
+        "cloister/lease-gate"
+      ],
+      "derives": "origin-asserted"
+    },
+    {
+      "set": "two-authorities",
+      "trusts": "the peer",
+      "trusted": [
+        "interlace:peer/sha256:abababababababababababababababababababababababababababababababab"
+      ],
+      "derives": "origin-asserted"
+    },
+    {
+      "set": "two-authorities",
+      "trusts": "the recipient and the peer",
+      "trusted": [
+        "cloister/lease-gate",
+        "interlace:peer/sha256:abababababababababababababababababababababababababababababababab"
+      ],
+      "derives": "origin-attested"
+    },
+    {
+      "set": "one-uri-three-authorities",
+      "trusts": "both peers",
+      "trusted": [
+        "interlace:peer/sha256:abababababababababababababababababababababababababababababababab",
+        "interlace:peer/sha256:cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+      ],
+      "derives": "origin-asserted"
+    }
+  ],
+  "malformed": [
+    {
+      "problem": "its end cut off",
+      "text": "[{\"uri\":\"https://example.com/a\",\"vouchedBy\":\"\"}"
+    },
+    {
+      "problem": "an object in the array's place",
+      "text": "{\"uri\":\"https://example.com/a\",\"vouchedBy\":\"\"}"
+    },
+    {
+      "problem": "an element that is no object",
+      "text": "[{\"uri\":\"https://example.com/a\",\"vouchedBy\":\"\"},null]"
+    },
+    {
+      "problem": "an element that is an array of the two texts",
+      "text": "[[\"https://example.com/a\",\"\"]]"
+    },
+    {
+      "problem": "an origin with no vouchedBy",
+      "text": "[{\"uri\":\"https://example.com/a\",\"vouchedBy\":\"\"},{\"uri\":\"https://example.com/b\"}]"
+    },
+    {
+      "problem": "an origin with no uri",
+      "text": "[{\"uri\":\"https://example.com/a\",\"vouchedBy\":\"\"},{\"vouchedBy\":\"\"}]"
+    },
+    {
+      "problem": "an origin with a third member",
+      "text": "[{\"uri\":\"https://example.com/a\",\"vouchedBy\":\"\",\"trusted\":true}]"
+    },
+    {
+      "problem": "a uri that is no text",
+      "text": "[{\"uri\":1,\"vouchedBy\":\"\"}]"
+    },
+    {
+      "problem": "a vouchedBy that is no text",
+      "text": "[{\"uri\":\"https://example.com/a\",\"vouchedBy\":null}]"
+    },
+    {
+      "problem": "an empty uri",
+      "text": "[{\"uri\":\"\",\"vouchedBy\":\"\"}]"
+    },
+    {
+      "problem": "the unnamed origin, vouched for",
+      "text": "[{\"uri\":\"interlace:unnamed-origin\",\"vouchedBy\":\"interlace:peer/sha256:abababababababababababababababababababababababababababababababab\"}]"
+    },
+    {
+      "problem": "a lone surrogate in its uri",
+      "text": "[{\"uri\":\"https://example.com/\\ud800\",\"vouchedBy\":\"\"}]"
+    },
+    {
+      "problem": "a lone surrogate in its vouchedBy",
+      "text": "[{\"uri\":\"https://example.com/a\",\"vouchedBy\":\"\\udc00\"}]"
+    },
+    {
+      "problem": "its origins out of order",
+      "text": "[{\"uri\":\"https://example.com/b\",\"vouchedBy\":\"\"},{\"uri\":\"https://example.com/a\",\"vouchedBy\":\"\"}]"
+    },
+    {
+      "problem": "one origin twice",
+      "text": "[{\"uri\":\"https://example.com/a\",\"vouchedBy\":\"\"},{\"uri\":\"https://example.com/a\",\"vouchedBy\":\"\"}]"
+    },
+    {
+      "problem": "an origin's members in the other order",
+      "text": "[{\"vouchedBy\":\"\",\"uri\":\"https://example.com/a\"}]"
+    },
+    {
+      "problem": "white space between its origins",
+      "text": "[{\"uri\":\"https://example.com/a\",\"vouchedBy\":\"\"}, {\"uri\":\"https://example.com/b\",\"vouchedBy\":\"\"}]"
+    },
+    {
+      "problem": "a line end after it",
+      "text": "[{\"uri\":\"https://example.com/a\",\"vouchedBy\":\"\"}]\n"
+    },
+    {
+      "problem": "a character escaped that is written as itself",
+      "text": "[{\"uri\":\"https:\\/\\/example.com/a\",\"vouchedBy\":\"\"}]"
+    },
+    {
+      "problem": "an escape written the long way",
+      "text": "[{\"uri\":\"urn:example:\\u000a\",\"vouchedBy\":\"\"}]"
+    },
+    {
+      "problem": "an escape's digits in upper case",
+      "text": "[{\"uri\":\"urn:example:\\u001F\",\"vouchedBy\":\"\"}]"
+    },
+    {
+      "problem": "a member twice",
+      "text": "[{\"uri\":\"https://example.com/b\",\"uri\":\"https://example.com/a\",\"vouchedBy\":\"\"}]"
+    },
+    {
+      "problem": "a byte order mark before it",
+      "text": "\ufeff[{\"uri\":\"https://example.com/a\",\"vouchedBy\":\"\"}]"
+    },
+    {
+      "problem": "nothing in it",
+      "text": ""
+    }
+  ]
+}

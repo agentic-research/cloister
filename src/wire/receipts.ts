@@ -106,13 +106,13 @@ export interface ReceiptCommitment {
   /** SHA-256(A.master_pubkey). */
   actorFp:      Uint8Array;
   /**
-   * SHA-256 of the canonical origin set for this response's content
-   * (ADR-0065 phase 2b), or undefined when the response makes no provenance
-   * claim.
+   * SHA-256 of the canonical text of the origin set this response's content
+   * derives from (§2.1; ORIGINS.md §4), or undefined when the response makes
+   * no provenance claim.
    *
    * The DIGEST, not the set — §21.3: a receipt rides a response header, and
    * source URIs there would publish an agent's read history to anyone who sees
-   * the response. The set is disclosed under scope from the attestation row.
+   * the response. No surface gives the set yet (ORIGINS.md §9).
    *
    * OPTIONAL on the wire. Omitted when absent, so a receipt with no origins
    * encodes byte-identically to a pre-ADR-0065 one and existing verifiers are

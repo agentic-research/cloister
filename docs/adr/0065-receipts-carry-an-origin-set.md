@@ -303,3 +303,51 @@ Rejected:
 
 Tests: `test/wire/origin.test.ts`, `test/manifest/mcp-proxy-dynamic.test.ts`,
 `test/spec/interlace-receipts.test.ts`, `lint/test/origin-derivation.test.mjs`.
+
+## Amendment 2026-12-26 — the set is specified, with vectors (cloister-ca2582)
+
+**Context.** A receipt commits to a set by its digest, and whoever is given
+the set derives for itself what it supports (decision 3). So two
+implementations have to write one set as the same bytes and derive by the same
+rule. Both rules were in cloister's module alone (`src/wire/origin.ts`). The
+threat model had what `origin-attested` means still to be fixed by published
+vectors (§21, row 21.6). The module also read a set from any JSON that gave
+one, in any order, so many texts could say one thing where only one of them
+has the digest.
+
+**Decision.**
+
+- interlace-spec 0.2.0-draft
+  [ORIGINS.md](../../interlace-spec/0.2.0-draft/ORIGINS.md) defines the set:
+  what an origin and an authority are, the set's one text, its digest, and
+  what a reader derives. Its vectors (`test-vectors/origins.json`) hold each.
+  What `origin-attested` means is that rule, which anyone can run, and no
+  authority is asked for it.
+- The text is the one cloister already writes: RFC 8785's form of the list,
+  ordered by `uri` and then `vouchedBy`, each by its UTF-16 code units. No
+  digest changes.
+- A set is read from that text and from no other (`parseOrigins`). JSON in
+  another order, with white space, or with an origin or a member twice makes
+  no claim. Neither does a set that holds an empty `uri`, text no UTF-8
+  encodes, or the unnamed origin under an authority.
+- The digest is over the text alone, so it does not hide a set that can be
+  guessed. ORIGINS.md says so (§7). The sets committed today name the endpoint
+  asked and nothing it read, and row 21.3 of the threat model has the rest
+  open: it comes before a receipt commits to sources that were read.
+
+**Consequences.** Any other implementation that writes a set, or is given one,
+can be held to the same file. No code of the gateway's reads a stored set back
+yet: a row keeps it for whoever is given it, by a surface that is still to be
+decided (ORIGINS.md §9).
+
+Rejected:
+
+- A set read from any JSON that gives it, with the digest checked over the text
+  as it was given. A member written twice is one origin to one parser and
+  another to the next, so two readers of one text would not have one set.
+- CBOR, which the commitment is written in. A row keeps its set as text, and
+  each digest made so far is over that text.
+- A salt in the digest now. Whoever is given the set needs the salt too, so
+  what gives a set decides it, and nothing does yet.
+
+Tests: `test/spec/interlace-origins.test.ts`, `test/wire/origin.test.ts`.

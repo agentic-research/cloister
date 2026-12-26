@@ -118,9 +118,9 @@ commitment_cbor = canonical_cbor({
   "epoch":         <uint; A's current key epoch from .well-known/interlace/index.json>,
 
   # Optional keys. Each appears only as stated, and no other key may appear.
-  "origins_hash":  <bytes-32; SHA-256 of the canonical serialization of the origin set
-                    the answer's content derives from (cloister ADR-0065); present
-                    only when that set is not empty>,
+  "origins_hash":  <bytes-32; SHA-256 of the canonical text of the origin set the
+                    answer's content derives from (ORIGINS.md §4); present only
+                    when that set is not empty>,
   "delegation":    <bytes; the UTF-8 text, never empty, of the delegation the answer
                     was made under, as the holder of A's key derived it from the
                     credential presented to it; present only when that holder derived
@@ -206,10 +206,11 @@ the JWT was issued") and HTTP Message Signatures' `created` is (RFC
 
 The two optional keys are the only keys a commitment holds beyond the
 eight, so it holds eight, nine or ten. `origins_hash` commits to where the
-answer's content came from without saying it: the set is disclosed under
-scope, never in a response header. `delegation` says on whose behalf A
-answered. It is the statement of whoever holds A's key, as every key is:
-notme, which holds the key for a gateway it signs for, signs a commitment
+answer's content came from, by the digest of the set [ORIGINS.md](ORIGINS.md)
+defines. The set itself is never in a response header, and this version
+defines no surface that gives it (ORIGINS.md §9). `delegation` says on whose
+behalf A answered. It is the statement of whoever holds A's key, as every key
+is: notme, which holds the key for a gateway it signs for, signs a commitment
 only when its `delegation` is the one notme derived from the credential
 presented to it (notme-9f84e6). A verifier admits each optional key in the
 form above,
@@ -223,6 +224,10 @@ optional key in another form. In canonical order `delegation` follows
 > `delegation`, and notme's signer admitted `delegation` and refused
 > `origins_hash`. Both are now named here, with the rule that admits no
 > other.
+
+> **Amended 2026-12-26 (`cloister-ca2582`).** The set was cloister's, defined
+> by its ADR-0065, and the text above had it "disclosed under scope", which no
+> surface does. ORIGINS.md now defines the set, its text and its digest.
 
 ### 2.2 Receipt verification — split by audience
 

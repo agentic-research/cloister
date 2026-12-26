@@ -318,7 +318,7 @@ describe("§21.5 — declared origins are bounded, and REFUSED not truncated", (
 
 // ── phase 2b: consumption ─────────────────────────────────────────────────
 
-describe("originsDigest — commit publicly, disclose under scope (§21.3)", () => {
+describe("originsDigest: what a receipt commits to (§21.3)", () => {
   it("returns null for an empty set, so the receipt omits the field entirely", async () => {
     // This is what keeps a no-origins receipt byte-identical to a pre-ADR-0065
     // one, and therefore what stops absent from reading as vouched: there is
@@ -342,15 +342,5 @@ describe("originsDigest — commit publicly, disclose under scope (§21.3)", () 
     const declared = await originsDigest([declaredOrigin("https://x.example/", PEER)]);
     const vouched  = await originsDigest([cloisterMinted("https://x.example/")]);
     expect(Array.from(declared!)).not.toEqual(Array.from(vouched!));
-  });
-
-  it("does not leak the URIs — the digest is the commitment", async () => {
-    // §21.3 in one assertion: a receipt rides a response header, so the source
-    // URI must not be recoverable from what it carries.
-    const secret = "https://internal.example/very-specific-path";
-    const digest = await originsDigest(upstreamOrigins(secret));
-    const asText = new TextDecoder().decode(digest!);
-    expect(asText).not.toContain("internal.example");
-    expect(asText).not.toContain("very-specific-path");
   });
 });
