@@ -592,13 +592,13 @@ async function admitting(t, dir) {
   };
 }
 
-test("a blob larger than one call to its store carries is pushed over two runs of the gateway, and pulled with its length (ADR-0003, amended 2026-12-25)", { timeout: 180_000 }, async (t) => {
+test("a blob larger than one call to its store carries is pushed over two runs of the gateway, the second asked how much the first took, and pulled with its length (ADR-0003 and ADR-0029, amended 2026-12-25)", { timeout: 180_000 }, async (t) => {
   const dir = join(work, "registry");
   mkdirSync(dir);
   const { run, start, certified } = await admitting(t, dir);
   const certificate = await certified("oci:write:wire/app");
-  const push = async (method, path, body) => send(run.sockets[0], await signedRequest({
-    method, url: `http://gateway.test${path}`, body, tsMs: Date.now(), certB64: certificate,
+  const push = async (method, path, body = Buffer.alloc(0), headers = {}) => send(run.sockets[0], await signedRequest({
+    method, url: `http://gateway.test${path}`, body, tsMs: Date.now(), certB64: certificate, headers,
   }));
   const blob = randomBytes((33 << 20) + 7);
   const digest = `sha256:${createHash("sha256").update(blob).digest("hex")}`;
@@ -606,18 +606,31 @@ test("a blob larger than one call to its store carries is pushed over two runs o
 
   let workerd = await start();
   try {
-    const opened = await push("POST", "/v2/wire/app/blobs/uploads/", Buffer.alloc(0));
+    const opened = await push("POST", "/v2/wire/app/blobs/uploads/");
     assert.equal(opened.status, 202, opened.text);
     const upload = opened.headers.location;
     const begun = await push("PATCH", upload, blob.subarray(0, half));
     assert.deepEqual([begun.status, begun.headers.range], [202, `0-${half - 1}`], begun.text);
 
-    // What has arrived is the store's, so the next request may reach another run.
+    // What has arrived is the store's, so the next request may reach another
+    // run, which says how much that is. Its answer has no content, so it names
+    // no length (RFC 9110 §8.6), and these are its headers, every one.
     await stopWorkerd(workerd);
     for (const socket of run.sockets) rmSync(socket, { force: true });
     workerd = await start();
-    const ended = await push("PUT", `${upload}?digest=${digest}`, blob.subarray(half));
+    const version = { "docker-distribution-api-version": "registry/2.0" };
+    const holding = { ...version, "docker-upload-uuid": upload.split("/").at(-1), location: upload, range: `0-${half - 1}` };
+    for (const method of ["GET", "HEAD"]) {
+      assert.deepEqual(await push(method, upload), { status: 204, headers: holding, text: "" }, method);
+    }
+    const again = await push("PATCH", upload, blob.subarray(0, 10), { "content-range": "0-9" });
+    assert.deepEqual([again.status, again.headers.range, again.headers.location], [416, holding.range, upload], again.text);
+    const ended = await push("PUT", `${upload}?digest=${digest}`, blob.subarray(half), { "content-range": `${half}-${blob.length - 1}` });
     assert.deepEqual([ended.status, ended.headers["docker-content-digest"]], [201, digest], ended.text);
+
+    const givenUp = (await push("POST", "/v2/wire/app/blobs/uploads/")).headers.location;
+    assert.deepEqual(await push("DELETE", givenUp), { status: 204, headers: version, text: "" });
+    assert.equal((await push("GET", givenUp)).status, 404);
 
     const path = `/v2/wire/app/blobs/${digest}`;
     const pulled = await onTheWire(run.sockets[0], "GET", path);

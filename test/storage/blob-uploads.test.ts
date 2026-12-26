@@ -65,7 +65,7 @@ class Store {
 
 /** What one request says of its write to `upload`, its body `length` bytes long. */
 const request = (upload: string, length: number, given: Partial<UploadWrite> = {}): UploadWrite =>
-  ({ upload, repo: REPO, writer: crypto.randomUUID(), length, maxBytes: 64 * C, ...given });
+  ({ upload, repo: REPO, writer: crypto.randomUUID(), length, begins: null, maxBytes: 64 * C, ...given });
 
 /** Runs `test` on a store in a Durable Object of its own. */
 async function inStore(test: (store: Store) => Promise<void> | void): Promise<void> {
@@ -128,23 +128,70 @@ describe("BlobUploads — what an upload holds", () => {
     const others = request(upload, 0, { repo: "uploads/other" });
     expect(uploads.append(others, 0, NONE, 0)).toEqual({ kind: "unknown" });
     expect(uploads.commit(others, 0, NONE, digest, 0)).toEqual({ kind: "unknown" });
-    uploads.drop(upload, "uploads/other");
+    expect(uploads.kept(upload, "uploads/other")).toBeNull();
+    expect(uploads.drop(upload, "uploads/other")).toBe(false);
     expect(await store.blobs.size(digest)).toBeNull();
+    expect(uploads.kept(upload, REPO)).toBe(16);
     expect(uploads.commit(request(upload, 0), 0, NONE, digest, 0)).toEqual({ kind: "stored", algorithm: "sha256" });
   }));
 
-  it("ends with its bytes, and only its own; ending it again is no error", () => inStore((store) => {
+  it("ends with its bytes, and only its own; one that has ended is no more", () => inStore((store) => {
     const { uploads } = store;
     const [ended, other] = [store.upload(randomBytes(C + 1)), store.upload(enc("another"))];
-    uploads.drop(ended, REPO);
-    uploads.drop(ended, REPO);
+    expect([uploads.drop(ended, REPO), uploads.drop(ended, REPO)]).toEqual([true, false]);
     expect(store.counts()).toEqual([1, 1, 0, 0]);
     expect(store.held(other)).toEqual(enc("another"));
+    expect(uploads.kept(ended, REPO)).toBeNull();
     expect(uploads.append(request(ended, 1), 0, enc("x"), 0)).toEqual({ kind: "unknown" });
   }));
 });
 
 describe("BlobUploads — one request writes an upload at a time, whole", () => {
+  it("an upload keeps what finished requests sent: what one still under way has is not counted", () => inStore(({ uploads }) => {
+    const upload = uploads.open(REPO, 0);
+    const kept = () => uploads.kept(upload, REPO);
+    expect(kept()).toBe(0);
+    const write = request(upload, 5);
+    uploads.append(write, 0, enc("abc"), 0);
+    expect(kept()).toBe(0);
+    uploads.append(write, 3, enc("de"), 0);
+    expect(kept()).toBe(5);
+    uploads.append(request(upload, 9), 0, enc("fgh"), 0);
+    expect(kept()).toBe(5);
+  }));
+
+  it("a request that says where its body begins is taken where what the upload keeps ends, by each of its parts", () =>
+    inStore(async (store) => {
+      const { uploads } = store;
+      const upload = store.upload(enc("kept, "));
+      const write = request(upload, 11, { begins: 6 });
+      expect(uploads.append(write, 0, enc("then "), 0)).toEqual({ kind: "appended", size: 11 });
+      expect(uploads.append(write, 5, enc("this, "), 0)).toEqual({ kind: "appended", size: 17 });
+      const last = request(upload, 8, { begins: 17 });
+      uploads.append(last, 0, enc("and "), 0);
+      expect(uploads.commit(last, 4, enc("this"), await digestBytes(enc("kept, then this, and this")), 0))
+        .toEqual({ kind: "stored", algorithm: "sha256" });
+    }));
+
+  it("one that says it begins anywhere else is refused, told where that is, and takes nothing", () => inStore(async (store) => {
+    const { uploads } = store;
+    const upload = store.upload(enc("kept, "));
+    const underWay = request(upload, 9);
+    uploads.append(underWay, 0, enc("part"), 0);
+    const digest = await digestBytes(enc("kept, added"));
+    // At the start, inside what is kept, past it, and where the unfinished
+    // request's part ends, which is not kept.
+    for (const begins of [0, 5, 7, 10]) {
+      const elsewhere = request(upload, 5, { begins });
+      expect(uploads.append(elsewhere, 0, enc("added"), 0), `at ${begins}`).toEqual({ kind: "misplaced", size: 6 });
+      expect(uploads.commit(elsewhere, 0, enc("added"), digest, 0), `at ${begins}`).toEqual({ kind: "misplaced", size: 6 });
+    }
+    expect(store.held(upload)).toEqual(enc("kept, part"));
+    expect(store.counts()).toEqual([1, 1, 0, 0]);
+    // The upload is still the request's that had it.
+    expect(uploads.append(underWay, 4, enc("ially"), 0)).toEqual({ kind: "appended", size: 15 });
+  }));
+
   it("a request that stops partway leaves the upload as it was, and the same one made again completes it", () =>
     inStore(async (store) => {
       const { uploads } = store;
@@ -178,7 +225,7 @@ describe("BlobUploads — one request writes an upload at a time, whole", () => 
     inStore(async (store) => {
       const { uploads } = store;
       const upload = store.upload(enc("kept, "));
-      const [first, second] = [request(upload, 12), request(upload, 12)];
+      const [first, second] = [request(upload, 12, { begins: 6 }), request(upload, 12, { begins: 6 })];
       uploads.append(first, 0, enc("first "), 0);
       expect(uploads.append(second, 0, enc("second"), 0)).toEqual({ kind: "appended", size: 12 });
 
@@ -187,6 +234,7 @@ describe("BlobUploads — one request writes an upload at a time, whole", () => 
         .toEqual({ kind: "superseded" });
 
       expect(uploads.append(second, 6, enc("writer"), 0)).toEqual({ kind: "appended", size: 18 });
+      expect(uploads.append(first, 6, enc("writer"), 0)).toEqual({ kind: "superseded" });
       expect(store.held(upload)).toEqual(enc("kept, secondwriter"));
     }));
 
@@ -198,6 +246,9 @@ describe("BlobUploads — one request writes an upload at a time, whole", () => 
     expect(uploads.commit(over, 0, enc("789ab"), await digestBytes(enc("123456789ab")), 0)).toEqual({ kind: "over" });
     expect(store.held(upload)).toEqual(enc("123456"));
     expect(uploads.append(request(upload, 4, { maxBytes: 10 }), 0, enc("789a"), 0)).toEqual({ kind: "appended", size: 10 });
+    // The last part of a full upload, sent again: it is refused as one the
+    // upload has, not as one it has no room for.
+    expect(uploads.append(request(upload, 4, { maxBytes: 10, begins: 6 }), 0, enc("789a"), 0)).toEqual({ kind: "misplaced", size: 10 });
   }));
 
   it("a part belongs to its request: one that passes its end, or does not follow the one before it, is an error", () =>
@@ -283,6 +334,7 @@ describe("BlobUploads — an upload nothing writes to", () => {
     const upload = uploads.open(REPO, 1_000);
     uploads.append(request(upload, 5, { maxBytes: 4 }), 0, enc("12345"), 9_000);
     uploads.append(request(upload, 1, { repo: "uploads/other" }), 0, enc("1"), 9_000);
+    uploads.append(request(upload, 1, { begins: 1 }), 0, enc("1"), 9_000);
     expect(uploads.nextExpiry()).toBe(1_000 + UPLOAD_KEPT_MS);
   }));
 });

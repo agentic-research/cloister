@@ -63,7 +63,7 @@ const held = (stub: DurableObjectStub<BlobStore>): Promise<{ uploads: unknown[];
 /** Sends `text` to an upload, as one request. */
 async function send(stub: DurableObjectStub<BlobStore>, upload: string, text: string): Promise<void> {
   const bytes = new TextEncoder().encode(text);
-  const write = { upload, repo: REPO, writer: crypto.randomUUID(), length: bytes.byteLength, maxBytes: 1024 };
+  const write = { upload, repo: REPO, writer: crypto.randomUUID(), length: bytes.byteLength, begins: null, maxBytes: 1024 };
   expect((await stub.appendUpload(write, 0, bytes)).kind).toBe("appended");
 }
 
@@ -144,7 +144,7 @@ describe("the blob store's alarm", () => {
     const stub = blobStore("committed");
     const upload = await stub.openUpload(REPO);
     const bytes = new TextEncoder().encode("a whole push");
-    const write = { upload, repo: REPO, writer: crypto.randomUUID(), length: bytes.byteLength, maxBytes: 1024 };
+    const write = { upload, repo: REPO, writer: crypto.randomUUID(), length: bytes.byteLength, begins: null, maxBytes: 1024 };
     const digest = await digestBytes(bytes);
     expect(await stub.commitUpload(write, 0, bytes, digest)).toEqual({ kind: "stored", algorithm: "sha256" });
     await stub.dropUpload(upload, REPO);

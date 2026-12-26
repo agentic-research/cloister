@@ -48,12 +48,12 @@ describe("a path the gateway serves, asked by a method it does not serve there",
     ["/v2/a/b/manifests/latest", ["GET", "HEAD", "PUT"]],
     ["/v2/a/b/blobs/sha256:0", ["GET", "HEAD"]],
     ["/v2/a/b/blobs/uploads/", ["POST"]],
-    ["/v2/a/b/blobs/uploads/u", ["PATCH", "PUT"]],
+    ["/v2/a/b/blobs/uploads/u", ["DELETE", "GET", "HEAD", "PATCH", "PUT"]],
     // A receipt is over the bytes a page is sent with, and a HEAD's has none.
     [`/interlace/peers/${ACTOR_FINGERPRINT}`, ["GET"]],
   ])("at %s, is told it is served by %s", async (path, methods) => {
     calls.length = 0;
-    expect(await wholeAnswer(await ask("DELETE", path))).toEqual(notAllowed(...methods));
+    expect(await wholeAnswer(await ask("OPTIONS", path))).toEqual(notAllowed(...methods));
     // What the declaration says of the path, and nothing of what is stored.
     expect(calls).toEqual([]);
   });

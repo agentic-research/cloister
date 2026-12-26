@@ -755,9 +755,10 @@ answer over its status, its bytes and the request the lease signed (§2.1,
 request (the gate is off, ADR-0053), when no signer is configured (§8.2), and
 for any other status, before it asks a signer anything. The disclosure
 endpoint signs each page it serves and no 404, so every 404 stays the same
-bytes (threat model §9). The registry runs each write behind the gate
-(`gatedWrite`), so whatever a write answers passes through the function: a
-session opened (202), a chunk appended (202), a blob (201), a manifest (201).
+bytes (threat model §9). The registry runs each request of a push behind
+the gate (`gatedPush`), so whatever one answers passes through the function: a
+session opened (202), a chunk appended (202), a session asked after or ended
+(204), a blob (201), a manifest (201).
 
 The vault's proxy verifies a lease and signs none of its answers yet. It
 streams the upstream's answer back as it arrives (credential-isolation/v1,
