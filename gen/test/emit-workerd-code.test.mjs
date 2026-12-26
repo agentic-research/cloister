@@ -25,6 +25,10 @@
 // length, pushed by a client a lease admits, over two runs of the gateway
 // (ADR-0003).
 //
+// And it runs two tenants, each a gateway of its own behind the one in front
+// (ADR-0030): what each discloses, whom each admits, and what is left of each
+// when one's process is killed while it writes.
+//
 // And it asks this checkout's gateway what `task cluster:test` asks the one
 // it starts from the images (dev/gateway-answers.mjs), and what that run
 // cannot: the tools it lists for a caller a lease admits, from each MCP
@@ -57,7 +61,7 @@ import { authorityOf } from "../../cli/lib/cluster/worker-connections.mjs";
 import { evalGatewayConfig } from "../../lint/lib/workerd-config.mjs";
 import { get, runToExit, sandbox, startWorkerd, stopWorkerd } from "../../lint/lib/workerd-run.mjs";
 import { testAuthority, windowAt } from "../../test/helpers/lease-cert.ts";
-import { signedRequest } from "../../test/helpers/signed-request.ts";
+import { signedMcpRequest, signedRequest } from "../../test/helpers/signed-request.ts";
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const SCRIPT = join(REPO, "gen", "emit-workerd-code.mjs");
@@ -322,13 +326,16 @@ test("the staged code serves this checkout's gateway/ by the image's command", {
 
 /**
  * This checkout's cluster.toml, parsed, its gateway's host declaring one more
- * env row, `name`, that holds `value`. The parser freezes what it returns, so
- * the row is added to a copy, as a cluster.toml that declares it would parse.
+ * env row for each of `values`, by its name. The parser freezes what it
+ * returns, so the rows are added to a copy, as a cluster.toml that declares
+ * them would parse.
  */
-async function clusterDeclaring(name, value) {
+async function clusterDeclaring(values) {
   const parsed = structuredClone(await parseTomlToCluster(readFileSync(join(REPO, "cluster.toml"), "utf8")));
   const host = parsed.bundles.find((b) => b.workerdServiceName === GATEWAY_WORKER && b.kind.external);
-  host.kind.external.env.push({ name, value, connection: "", path: "", secret: "", secretKey: "" });
+  for (const [name, value] of Object.entries(values)) {
+    host.kind.external.env.push({ name, value, connection: "", path: "", secret: "", secretKey: "" });
+  }
   return parsed;
 }
 
@@ -477,7 +484,7 @@ test("a value of the gateway's configuration is read from its host's environment
   // leaves to INTERLACE_ACTOR_FP, and is disabled, a 404, without one.
   const name = "INTERLACE_ACTOR_FP";
   const fingerprint = `sha256:${"ab".repeat(32)}`;
-  const parsed = await clusterDeclaring(name, fingerprint);
+  const parsed = await clusterDeclaring({ [name]: fingerprint });
   assert.equal(parsed.gateway.actor.fingerprint, "", "cluster.toml declares the actor's fingerprint, so the bridge would not read the environment");
   // workerd's environment is the run's alone, so a variable it is not given is unset.
   const { [name]: _, ...ambient } = process.env;
@@ -555,12 +562,16 @@ test("a request through a binding names the authority of the address its host di
   }
 });
 
-/** The answer of the server on the unix socket `socketPath` to a request a lease signs. */
-function send(socketPath, { request: signed, body }) {
+/**
+ * The answer of the server on the unix socket `socketPath` to a request a
+ * lease signs. It is sent to the host the request signs unless `to` names
+ * another, and with the path it signs beneath `prefix`.
+ */
+function send(socketPath, { request: signed, body }, { to, prefix = "" } = {}) {
   return new Promise((done, fail) => {
     const { host, pathname, search } = new URL(signed.url);
-    const headers = { ...Object.fromEntries(signed.headers), host, "content-length": body.length };
-    const req = request({ socketPath, path: pathname + search, method: signed.method, headers }, (res) => {
+    const headers = { ...Object.fromEntries(signed.headers), host: to ?? host, "content-length": body.length };
+    const req = request({ socketPath, path: prefix + pathname + search, method: signed.method, headers }, (res) => {
       let text = "";
       res.setEncoding("utf8");
       res.on("data", (chunk) => (text += chunk));
@@ -574,22 +585,24 @@ function send(socketPath, { request: signed, body }) {
 /**
  * This checkout's cluster, in `dir`, with a gateway that admits a caller: its
  * host pins the root of an authority made here, and dials for notme-identity
- * a server that gives out that authority's CA bundle. `start` serves it, its
- * gateway dialling `addresses` too, and `certified` is a certificate the
- * authority mints for `scope`, as long as the gateway's policy lets one be.
+ * a server that gives out that authority's CA bundle. It declares `values`
+ * too, the gateway's other configuration, and sets each. `start` serves it,
+ * its gateway dialling `addresses` too, and `certified` is a certificate the
+ * authority mints for `scope`, as long as the gateway's policy lets one be,
+ * naming the peer `peerFp` when one is given.
  */
-async function admitting(t, dir) {
+async function admitting(t, dir, values = {}) {
   const authority = await testAuthority();
   const NOTME = await listening(t, createServer((_, res) => {
     authority.caBundle().then((bundle) => res.end(JSON.stringify(bundle)), (error) => res.destroy(error));
   }), join(dir, "NOTME.sock"));
-  const pin = { INTERLACE_ROOT_PUBKEY: authority.masterPubkeyB64Std };
+  const declared = { ...values, INTERLACE_ROOT_PUBKEY: authority.masterPubkeyB64Std };
   const run = cluster(dir);
-  writeFileSync(run.config, renderGatewayConfig(TEMPLATE, await clusterDeclaring("INTERLACE_ROOT_PUBKEY", pin.INTERLACE_ROOT_PUBKEY), DECLARATION));
+  writeFileSync(run.config, renderGatewayConfig(TEMPLATE, await clusterDeclaring(declared), DECLARATION));
   return {
     run,
-    start: (addresses = {}) => serve(run, { NOTME, ...addresses }, { ...process.env, ...pin }),
-    certified: (scope) => authority.mint({ scope }, windowAt(Date.now(), DECLARATION.policy.maxCertLifetimeSeconds ?? 300)),
+    start: (addresses = {}) => serve(run, { NOTME, ...addresses }, { ...process.env, ...declared }),
+    certified: (scope, peerFp) => authority.mint({ scope, peerFp }, windowAt(Date.now(), DECLARATION.policy.maxCertLifetimeSeconds ?? 300)),
   };
 }
 
@@ -654,6 +667,165 @@ test("a blob larger than one call to its store carries is pushed over two runs o
   } finally {
     await stopWorkerd(workerd);
   }
+});
+
+/**
+ * Two tenants behind one gateway, in `<work>/<name>`: `alice` and `bob` as the
+ * multi-tenant recipe's gateway routes to them, each this checkout's gateway
+ * with an authority and a store of its own. Nothing cloister renders runs a
+ * gateway as a tenant yet (threat model §13.7.9): this runs two.
+ *
+ * Every request goes through the gateway in front. A tenant's gateway observes
+ * the authority the front dials it at, so that is what a lease for it signs.
+ */
+async function tenants(t, name) {
+  const dir = join(work, name);
+  mkdirSync(dir);
+  const running = new Set();
+  t.after(() => Promise.all([...running].map(stopWorkerd)));
+  const started = async (starting) => {
+    const workerd = await starting;
+    running.add(workerd);
+    return workerd;
+  };
+  let front;
+  const tenant = async (who, at) => {
+    const own = join(dir, who);
+    mkdirSync(own);
+    const { run, start, certified } = await admitting(t, own, { INTERLACE_DISCLOSURE_HMAC_KEY: randomBytes(32).toString("base64") });
+    const observed = `http://${authorityOf(`unix:${run.sockets[0]}`)}`;
+    /** The answer of the front to a request for this tenant. */
+    const ask = (asked) => send(front.sockets[0], asked, at);
+    let workerd = await started(start());
+    return {
+      socket: run.sockets[0],
+      observed,
+      certified,
+      ask,
+      /** The answer to a `bead_create` of `title` under `certB64`, and what its signed request named. */
+      async write(title, certB64) {
+        const signed = await signedMcpRequest({
+          url: `${observed}/mcp`, tsMs: Date.now(), certB64,
+          method: "tools/call", params: { name: "bead_create", arguments: { repo: `/repos/${who}`, title } },
+        });
+        const { status, text } = await ask(signed);
+        const { headers } = signed.request;
+        return { status, text, nonce: headers.get("x-signet-nonce"), ts: headers.get("x-signet-ts") };
+      },
+      /** The answer to a request for `peer`'s page under a lease of this tenant's authority that asks for it. */
+      async disclosed(peer) {
+        const certB64 = await certified(`disclosure:${encodeURIComponent(peer)}`, `sha256:${"a0".repeat(32)}`);
+        return ask(await signedRequest({ method: "GET", url: `${observed}/interlace/peers/${peer}`, tsMs: Date.now(), certB64 }));
+      },
+      /** End this tenant's process at once, as `kill -9` does, and wait until it has ended. */
+      async kill() {
+        workerd.signal("SIGKILL");
+        running.delete(workerd);
+        return workerd.exited;
+      },
+      /** Serve this tenant again from what its store holds. */
+      async restart() {
+        for (const socket of run.sockets) rmSync(socket, { force: true });
+        workerd = await started(start());
+      },
+    };
+  };
+  const alice = await tenant("alice", { to: "alice.cluster.example" });
+  const bob = await tenant("bob", { to: "gateway.test", prefix: "/t/bob" });
+  mkdirSync(join(dir, "front"));
+  front = cluster(join(dir, "front"), join(REPO, "recipes", "multi-tenant-smoke"));
+  await started(serve(front, { T_ALICE: `unix:${alice.socket}`, T_BOB: `unix:${bob.socket}` }));
+  return { alice, bob };
+}
+
+/** The records of a disclosure page, by their type. */
+function pageOf({ status, text }) {
+  assert.equal(status, 200, text);
+  const records = text.trimEnd().split("\n").map((line) => JSON.parse(line));
+  const of = (type) => records.filter((record) => record.type === type);
+  return { counter: of("lease_counter")[0], rows: of("attestation"), pending: of("pending") };
+}
+
+test("each tenant's gateway discloses the peers of its own store and admits its own authority's callers, and no other's (ADR-0030)", { timeout: 180_000 }, async (t) => {
+  const { alice, bob } = await tenants(t, "two-tenants");
+  // The same peer is alice's alone, so what bob answers is of alice's store or of none.
+  const peer = `sha256:${"a1".repeat(32)}`;
+  const certificate = await alice.certified("tool:bead_create:/repos/alice", peer);
+  const wrote = await alice.write("alice's", certificate);
+  assert.equal(wrote.status, 200, wrote.text);
+
+  const { rows } = pageOf(await alice.disclosed(peer));
+  assert.equal(rows.length, 1);
+  const refused = await bob.disclosed(peer);
+  assert.deepEqual([refused.status, refused.text], [404, "0".repeat(256)]);
+  assert.deepEqual(await bob.disclosed(`sha256:${"ff".repeat(32)}`), refused, "bob answers for alice's peer otherwise than for one no gateway knows");
+
+  // The front forwards what it matches, whoever sent it, and bob's gateway
+  // refuses a call with no lease, and one under a certificate of alice's.
+  const body = Buffer.from(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }));
+  const unsigned = await bob.ask({ body, request: new Request(`${bob.observed}/mcp`, { method: "POST", headers: { "content-type": "application/json" }, body }) });
+  assert.equal(unsigned.status, 401, unsigned.text);
+  const crossed = await bob.write("alice's, at bob's", certificate);
+  assert.equal(crossed.status, 401, crossed.text);
+  const own = await bob.write("bob's", await bob.certified("tool:bead_create:/repos/bob", peer));
+  assert.equal(own.status, 200, own.text);
+  // So the peer bob's own authority names so has the one row its own call wrote.
+  assert.equal(pageOf(await bob.disclosed(peer)).rows.length, 1);
+  assert.deepEqual(pageOf(await alice.disclosed(peer)).rows, rows);
+});
+
+test("a tenant's gateway killed while it writes, and started again, discloses each write it answered, and another tenant's answers throughout (ADR-0030)", { timeout: 180_000 }, async (t) => {
+  const { alice, bob } = await tenants(t, "a-tenant-killed");
+  const peers = { alice: `sha256:${"a1".repeat(32)}`, bob: `sha256:${"b0".repeat(32)}` };
+  const certificates = {
+    alice: await alice.certified("tool:bead_create:/repos/alice", peers.alice),
+    bob: await bob.certified("tool:bead_create:/repos/bob", peers.bob),
+  };
+  const digestOf = ({ text }) => JSON.parse(JSON.parse(text).result.content[0].text).content_hash;
+
+  assert.equal((await alice.write("before", certificates.alice)).status, 200);
+  assert.equal((await bob.write("before", certificates.bob)).status, 200);
+  const before = { alice: pageOf(await alice.disclosed(peers.alice)), bob: await bob.disclosed(peers.bob) };
+
+  // Four clients write to alice, each its next as soon as its last is
+  // answered, so when the eighth answer arrives three wait for one of theirs.
+  // The kill comes then.
+  const answered = [];
+  let killed;
+  const client = async (name) => {
+    for (let i = 0; killed === undefined; i++) {
+      const wrote = await alice.write(`${name}-${i}`, certificates.alice);
+      if (wrote.status !== 200) return assert.equal(wrote.status, 502, wrote.text);
+      if (answered.push(digestOf(wrote)) === 8) killed = alice.kill();
+    }
+  };
+  await Promise.all(["one", "two", "three", "four"].map(client));
+  assert.deepEqual(await killed, { code: null, signal: "SIGKILL" });
+
+  // Alice answers nothing, and bob answers as he did, and takes a write.
+  assert.equal((await alice.disclosed(peers.alice)).status, 502);
+  assert.deepEqual(await bob.disclosed(peers.bob), before.bob);
+  assert.equal((await bob.write("while alice is down", certificates.bob)).status, 200);
+
+  // Started again, alice discloses what she had, then what she answered since.
+  await alice.restart();
+  const after = pageOf(await alice.disclosed(peers.alice));
+  assert.deepEqual(after.rows.slice(0, before.alice.rows.length), before.alice.rows);
+  assert.deepEqual(after.rows.map(({ seq }) => seq), after.rows.map((_, i) => i + 1));
+  assert.deepEqual(after.rows.map((row) => row.prev_self_ref), [null, ...after.rows.map((row) => row.content_hash)].slice(0, -1));
+  const disclosed = new Set(after.rows.map((row) => row.content_hash));
+  assert.deepEqual(answered.filter((digest) => !disclosed.has(digest)), []);
+  assert.ok(after.counter.seq >= before.alice.counter.seq + answered.length, `alice admitted ${answered.length} calls she answered after her count was ${before.alice.counter.seq}, and it is ${after.counter.seq}`);
+
+  // And the next request goes on from there: her chain, and the count of what she admitted.
+  const next = await alice.write("after", certificates.alice);
+  assert.equal(next.status, 200, next.text);
+  const last = pageOf(await alice.disclosed(peers.alice));
+  assert.deepEqual(last.rows.slice(0, -1), after.rows);
+  assert.equal(last.rows.at(-1).content_hash, digestOf(next));
+  const folded = `${after.counter.last_chain_hash}${after.counter.last_cert_fp}${next.nonce}${next.ts}`;
+  assert.equal(last.counter.seq, after.counter.seq + 1);
+  assert.equal(last.counter.last_chain_hash, createHash("sha256").update(folded).digest("hex"));
 });
 
 test("this checkout's gateway answers a caller with no lease as `task cluster:test` expects it to, notme's health among the answers", { timeout: 180_000 }, async (t) => {

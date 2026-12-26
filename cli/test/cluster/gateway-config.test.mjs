@@ -36,7 +36,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 
-import { generateClusterArtifacts } from "../../lib/cluster/generate.mjs";
+import { generateClusterArtifacts, renderGateway } from "../../lib/cluster/generate.mjs";
 import {
   BUILT_MODULES_MARKER,
   CODE_IMPORT,
@@ -55,7 +55,9 @@ import {
 } from "../../lib/cluster/gateway-config.mjs";
 import { GATEWAY_ARGS, GATEWAY_CONFIG, GATEWAY_FILES, GATEWAY_IMPORT_PATH, GATEWAY_MOUNT, GATEWAY_WORKER } from "../../lib/cluster/gateway-host.mjs";
 import { clusterGraph } from "../../lib/cluster/graph.mjs";
+import { BINDING_PROTOCOLS } from "../../lib/cluster/hosts.mjs";
 import { parseTomlToCluster, renderClusterTs } from "../../lib/cluster/toml-to-cluster.mjs";
+import { hostStart } from "../../lib/cluster/worker-connections.mjs";
 import { BINDINGS_MARKER, SERVICES_MARKER } from "../../lib/cluster/workerd-bindings.mjs";
 import { NO_NETWORK_SERVICE, capnpString, noNetworkServiceValue } from "../../lib/cluster/workerd-no-network.mjs";
 import { IMPLICIT_SERVICE, IMPLICIT_SERVICE_TEXT, evalCheckoutConfig, evalConstant, evalGatewayConfig, evalWorkerdConfig, evalWorkerdValue } from "../../../lint/lib/workerd-config.mjs";
@@ -735,6 +737,22 @@ test("a connection the gateway's binding cannot carry is refused with the rule's
   unparsed.connections.find((c) => c.name === "peer").appProtocol = "art.grpc";
   unparsed.bundles.find((b) => b.name === "peer").ports[0].appProtocol = "art.grpc";
   assert.throws(() => renderGatewayConfig(BASE, unparsed, NO_NAMES), message);
+});
+
+test("a connection's label changes nothing its gateway is given: under each one a binding carries, its config, its declaration and its start are the same (threat model §13.7.5)", async () => {
+  const given = [];
+  for (const label of BINDING_PROTOCOLS) {
+    const cluster = structuredClone(await parseTomlToCluster(GATEWAY_CLUSTER));
+    cluster.connections.find((c) => c.name === "peer").appProtocol = label;
+    cluster.bundles.find((b) => b.name === "peer").ports[0].appProtocol = label;
+    given.push({ ...(await renderGateway(cluster, [])), ...hostStart(cluster, cluster.bundles.find((b) => b.name === "gateway"), () => "127.0.0.1:9000") });
+  }
+  assert.ok(given.length > 1, "a service binding carries one label, so this compares nothing");
+  for (const one of given) {
+    assert.match(one.gatewayConfig, /name = "PEER"/);
+    assert.deepEqual(one.flags, [`--external-addr=${GATEWAY_WORKER}.PEER=127.0.0.1:9000`]);
+    assert.deepEqual(one, given[0]);
+  }
 });
 
 // ── The graph, held to what generate writes, for a host (ADR-0089 §4, Rails) ─
