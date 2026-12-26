@@ -2,14 +2,16 @@
 //
 // authenticateBundleRequest (ADR-0047 §20) — tested against REAL notme wire
 // format: an EdDSA at+jwt token + an ES256 EC DPoP proof + an EC cnf.jkt
-// (cloister-0ae913). The crypto verify itself is the vendored notme SDK (tested
-// upstream in notme); these tests exercise CLOISTER's composition — the
-// audience/issuer/scope pins and the §20.9 token-or-deny + §20.10 sub cross-check.
+// (cloister-0ae913). The crypto verify itself is notme's SDK
+// (`@agentic-research/dpop`, tested in notme); these tests exercise CLOISTER's
+// composition — the audience/issuer/scope pins, that a forged token or proof is
+// refused, and the §20.9 token-or-deny + §20.10 sub cross-check.
 
 import { describe, it, expect, beforeAll } from "vitest";
 import { authenticateBundleRequest, type BundleAuthContext } from "../../src/routes/bundle-auth.ts";
 import { grantedScopes, scopeGrants, deriveSubjectFp } from "../../src/routes/bundle-token-verify.ts";
 import { scopeOf } from "../../src/routes/lease-scope.ts";
+import { base64UrlEncode } from "../../src/wire/base64.ts";
 import { generateEd25519, generateP256, rawEd25519Pub, jktOf, mintToken, buildProof } from "./dpop-fixtures.ts";
 
 const SUB = "rosary";
@@ -61,6 +63,12 @@ async function validCredentials(tokenOverrides = {}, proofOverrides = {}) {
   return { token, proof };
 }
 
+/** A compact JWS's signed part, and its signature. */
+function splitSignature(jws: string): [signed: string, signature: string] {
+  const end = jws.lastIndexOf(".");
+  return [jws.slice(0, end), jws.slice(end + 1)];
+}
+
 describe("authenticateBundleRequest — real notme format (ES256 proof + EdDSA token)", () => {
   it("valid token + proof → ok, subjectFp derived from the verified sub", async () => {
     const r = await authenticateBundleRequest(baseCtx(await validCredentials()));
@@ -68,6 +76,27 @@ describe("authenticateBundleRequest — real notme format (ES256 proof + EdDSA t
     if (r.ok) {
       expect(r.sub).toBe(SUB);
       expect(r.subjectFp).toBe(await deriveSubjectFp(SUB));
+    }
+  });
+
+  it("a token another key signed denies, though it says all a valid one does (§20.1)", async () => {
+    const forger = await generateEd25519();
+    const r = await authenticateBundleRequest(baseCtx(await validCredentials({ signingKey: forger.privateKey })));
+    expect(r).toEqual({ ok: false, reason: "dpop-verify" });
+  });
+
+  it("a token's signature is checked as notme's Ed25519, whatever algorithm its header names (§20.1)", async () => {
+    // One with no signature, and one a holder of notme's public key, which
+    // notme publishes, makes with it as an HMAC key.
+    const [unsigned] = splitSignature(await validToken({ headerOverrides: { alg: "none" } }));
+    const [signed] = splitSignature(await validToken({ headerOverrides: { alg: "HS256" } }));
+    const hmacKey = await crypto.subtle.importKey(
+      "raw", notmePub as BufferSource, { name: "HMAC", hash: "SHA-256" }, false, ["sign"],
+    );
+    const mac = new Uint8Array(await crypto.subtle.sign("HMAC", hmacKey, new TextEncoder().encode(signed)));
+    for (const token of [`${unsigned}.`, `${signed}.${base64UrlEncode(mac)}`]) {
+      const r = await authenticateBundleRequest(baseCtx({ token, proof: await validProof(token) }));
+      expect(r).toEqual({ ok: false, reason: "dpop-verify" });
     }
   });
 
@@ -164,11 +193,11 @@ describe("authenticateBundleRequest — real notme format (ES256 proof + EdDSA t
   });
 
   it("multi-audience token denies even when it CONTAINS the expected aud", async () => {
-    // cloister is deliberately stricter than the vendored SDK here. RFC 7519
+    // cloister is deliberately stricter than the SDK here. RFC 7519
     // (and `validateClaims`) accept an `aud` array if ANY element matches; a
     // token minted for cloister AND another resource server is precisely the
     // confused-deputy shape the bundle path exists to reject. Pinning it means
-    // a future re-vendor cannot silently relax it back to SDK semantics.
+    // a later SDK cannot silently relax it back to SDK semantics.
     const r = await authenticateBundleRequest(
       baseCtx(await validCredentials({ audience: [AUD, "someone-else"] })),
     );
@@ -337,6 +366,15 @@ describe("authenticateBundleRequest — real notme format (ES256 proof + EdDSA t
       }),
     );
     expect(r.ok).toBe(false);
+  });
+
+  it("a proof that names the token's key and is signed by another denies (§20.2 proof-of-possession)", async () => {
+    // The key's thumbprint is the token's cnf.jkt: only the signature is not its own.
+    const other = await generateP256();
+    const token = await validToken();
+    const proof = await validProof(token, { keyPair: other.keyPair });
+    const r = await authenticateBundleRequest(baseCtx({ token, proof }));
+    expect(r).toEqual({ ok: false, reason: "dpop-verify" });
   });
 
   it("htu mismatch denies (RFC 9449 request binding)", async () => {

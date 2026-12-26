@@ -885,7 +885,7 @@ for (const [why, write, reason] of [
   ["holds a config that cannot be read", (/** @type {string} */ dir) => symlinkSync("wrangler.json", join(dir, "wrangler.json")),
     (/** @type {string} */ dir) => `the wrangler config in ${dir} could not be read (${statRefusal(join(dir, "wrangler.json"))}).\n${NOT_FATAL}`],
 ]) {
-  test(`a companion Worker whose directory ${why} is reported, not started, and the run goes on`, async (t) => {
+  test(`a companion Worker whose directory ${why} is reported, not started, its wrangler not looked for, and the run goes on`, async (t) => {
     const companionDir = testDirectory(t, "run-ends-companion-");
     write(companionDir);
     const { plan, artifacts, deps, started } = confinedSession(t, {

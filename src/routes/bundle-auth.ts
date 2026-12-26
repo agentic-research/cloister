@@ -2,12 +2,12 @@
 //
 // bundle-auth — the composed bundle→vault auth decision (ADR-0047, threat-model
 // §20). The CRYPTOGRAPHIC verify (token EdDSA sig + ES256 DPoP proof + RFC 9449
-// htm/htu + RFC 7638 cnf.jkt binding) is delegated to the vendored notme SDK
+// htm/htu + RFC 7638 cnf.jkt binding) is delegated to notme's SDK
 // (`@agentic-research/dpop::verifyDPoPToken`) so cloister's verify is byte-
 // identical to the notme issuer's — the prior hand-rolled path was Ed25519-only
 // and could not verify notme's ES256/EC-minted tokens (cloister-0ae913).
 //
-// notme-dffc5c (re-vendored): audience-confusion defense, issuer pin,
+// notme-dffc5c: audience-confusion defense, issuer pin,
 // access-token `typ` pin, and replay (proof `jti`) are now checked BY THE SDK
 // itself — this file used to hand-roll all four as app-layer checks over an
 // issuer-agnostic verifier; that duplicated the same hardening logic cloister

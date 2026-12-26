@@ -58,12 +58,11 @@ describe("LLO path-parsing vectors", () => {
         // Both reject kinds collapse to null — see the header note on why the
         // kind is deliberately not surfaced.
         expect(got).toBeNull();
-        return;
+      } else {
+        expect(got).not.toBeNull();
+        expect(got!.service).toBe(c.expected_service);
+        expect(got!.upstreamPath).toBe(c.expected_upstream_path);
       }
-
-      expect(got).not.toBeNull();
-      expect(got!.service).toBe(c.expected_service);
-      expect(got!.upstreamPath).toBe(c.expected_upstream_path);
     });
   }
 });

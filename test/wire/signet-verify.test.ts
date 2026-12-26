@@ -1,6 +1,9 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, assert, describe, expect, it } from "vitest";
+import { makeRootKey } from "../helpers/ca-bundle.ts";
+import { tbsCertificate } from "../helpers/lease-cert.ts";
 import { otherEncodings } from "../helpers/other-encodings.ts";
+import { certificate } from "../../src/wire/certificate.ts";
 import {
   SignetWasmError,
   _parseClaimsJson,
@@ -199,8 +202,7 @@ describe("verifyCertChain", () => {
     const cert = b64uDecode(CERT_FULL_B64);
     const result = await verifyCertChain(cert, masterPubkey);
 
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;  // narrow
+    assert(result.ok);
 
     expect(Array.from(result.claims.ephemeralPubkey))
       .toEqual(Array.from(b64uDecode(EPHEMERAL_PUBKEY_B64)));
@@ -215,8 +217,7 @@ describe("verifyCertChain", () => {
     const cert = b64uDecode(CERT_ADMIN_B64);
     const result = await verifyCertChain(cert, masterPubkey);
 
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    assert(result.ok);
 
     expect(result.claims.epoch).toBe(7);
     expect(result.claims.peerFp).toBe("sha256:abc123def456");
@@ -227,8 +228,7 @@ describe("verifyCertChain", () => {
     const cert = b64uDecode(CERT_MINIMAL_B64);
     const result = await verifyCertChain(cert, masterPubkey);
 
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    assert(result.ok);
 
     expect(Array.from(result.claims.ephemeralPubkey))
       .toEqual(Array.from(b64uDecode(EPHEMERAL_PUBKEY_B64)));
@@ -246,8 +246,7 @@ describe("verifyCertChain", () => {
     const cert = b64uDecode(CERT_FULL_B64);
     const result = await verifyCertChain(cert, masterPubkey);
 
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    assert(result.ok);
     expect(result.claims.confinementDigest).toBeUndefined();
   });
 
@@ -298,6 +297,26 @@ describe("verifyCertChain", () => {
     expect(taken).toEqual([]);
   });
 
+  // A certificate says what kind of key it carries (RFC 5280 §4.1.2.7), and the
+  // lease check reads its key as the Ed25519 one a request is signed with.
+  it("refuses a certificate its authority signed whose own key is said to be another kind than Ed25519", async () => {
+    const authority = await makeRootKey();
+    const signed = async (tbs: Uint8Array<ArrayBuffer>) =>
+      certificate(tbs, new Uint8Array(await crypto.subtle.sign("Ed25519", authority.privateKey, tbs)));
+    const key = b64uDecode(EPHEMERAL_PUBKEY_B64);
+    const tbs = tbsCertificate({ scope: "*" }, key);
+    expect(await verifyCertChain(await signed(tbs), b64uDecode(authority.publicKeyB64))).toMatchObject({ ok: true });
+
+    // The last octet of the algorithm the key is for, before the key's own
+    // three octets of header: 1.3.101.112 is Ed25519, 1.3.101.110 X25519 (RFC 8410 §3).
+    const at = tbs.findIndex((_, i) => key.every((byte, k) => tbs[i + k] === byte)) - 4;
+    expect(tbs[at]).toBe(112);
+    const forX25519 = tbs.slice();
+    forX25519[at] = 110;
+    expect(await verifyCertChain(await signed(forX25519), b64uDecode(authority.publicKeyB64)))
+      .toEqual({ ok: false, reason: "parse, sig, profile, or buffer" });
+  });
+
   it("rejects garbage cert bytes", async () => {
     const result = await verifyCertChain(
       new Uint8Array([0xDE, 0xAD, 0xBE, 0xEF]),
@@ -330,13 +349,11 @@ describe("verifyCertChain", () => {
 
   it("rejects master pubkey of wrong length (TS-side guard, never reaches wasm)", async () => {
     const tooShort = await verifyCertChain(b64uDecode(CERT_FULL_B64), new Uint8Array(16));
-    expect(tooShort.ok).toBe(false);
-    if (tooShort.ok) return;
+    assert(!tooShort.ok);
     expect(tooShort.reason).toMatch(/master pubkey must be 32 bytes/i);
 
     const tooLong = await verifyCertChain(b64uDecode(CERT_FULL_B64), new Uint8Array(64));
-    expect(tooLong.ok).toBe(false);
-    if (tooLong.ok) return;
+    assert(!tooLong.ok);
     expect(tooLong.reason).toMatch(/master pubkey must be 32 bytes/i);
   });
 
@@ -348,8 +365,7 @@ describe("verifyCertChain", () => {
       masterPubkey,
       { claimsOutLen: 8 },
     );
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
+    assert(!result.ok);
     expect(result.reason).toMatch(/parse, sig, profile, or buffer/i);
   });
 
@@ -406,8 +422,7 @@ describe("verifyCertChain", () => {
   it("accepts cert with non-critical unknown extension (RFC 5280 says MAY ignore)", async () => {
     const cert = b64uDecode(CERT_NONCRITICAL_UNKNOWN_EXT_B64);
     const result = await verifyCertChain(cert, masterPubkey);
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    assert(result.ok);
     // The cert was minted with epoch=7 + peer_fp + scope, same as
     // mint_test_cert_with_extra_ext defaults. Sanity check at least one.
     expect(result.claims.epoch).toBe(7);
@@ -477,16 +492,14 @@ describe("_parseClaimsJson — cd (confinementDigest) claim", () => {
     const json = JSON.stringify({ ...baseClaims, cd: b64uEncode(digest32) });
     const result = _parseClaimsJson(json);
 
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    assert(result.ok);
     expect(result.claims.confinementDigest).toBeDefined();
     expect(Array.from(result.claims.confinementDigest!)).toEqual(Array.from(digest32));
   });
 
   it("leaves confinementDigest undefined when cd is absent", () => {
     const result = _parseClaimsJson(JSON.stringify(baseClaims));
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    assert(result.ok);
     expect(result.claims.confinementDigest).toBeUndefined();
   });
 
@@ -495,8 +508,7 @@ describe("_parseClaimsJson — cd (confinementDigest) claim", () => {
     const json = JSON.stringify({ ...baseClaims, cd: b64uEncode(digest16) });
     const result = _parseClaimsJson(json);
 
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
+    assert(!result.ok);
     expect(result.reason).toMatch(/cd wrong length/i);
   });
 
@@ -504,8 +516,7 @@ describe("_parseClaimsJson — cd (confinementDigest) claim", () => {
     const json = JSON.stringify({ ...baseClaims, cd: "bad*base64*chars" });
     const result = _parseClaimsJson(json);
 
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
+    assert(!result.ok);
     expect(result.reason).toMatch(/cd not valid base64url/i);
   });
 
@@ -516,8 +527,7 @@ describe("_parseClaimsJson — cd (confinementDigest) claim", () => {
     const json = JSON.stringify({ ...baseClaims, cd: 12345 });
     const result = _parseClaimsJson(json);
 
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
+    assert(!result.ok);
     expect(result.reason).toMatch(/cd present but not a string/i);
   });
 });

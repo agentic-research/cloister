@@ -172,7 +172,7 @@ at their boundary, and no feature may weaken them.
 5. A need a placement cannot provide is refused by name, never dropped
    (ADR-0078).
 
-**What holds each one (amended 2026-12-09).** `GUARANTEES` in
+**What holds each one (amended 2026-12-09 and 2026-12-26).** `GUARANTEES` in
 `lint/guarantees.mjs` is the map. Core cites tests of the code every
 placement shares. Each placement kind cites the tests and CI jobs that check
 its driver keeps the guarantee, and lists its gaps. `lint:guarantees` refuses:
@@ -181,16 +181,18 @@ its driver keeps the guarantee, and lists its gaps. `lint:guarantees` refuses:
 - a guarantee whose core cites no test, and a placement kind with neither a
   check nor a gap;
 - a cited test the gate does not run, or one that may not run to its end: it
-  is registered with a modifier or option that skips it, on a condition, in a
-  loop or once per case, or its body or a hook may skip it or return early
-  (`lint/lib/test-registrations.mjs` reads this with TypeScript's parser, and
-  reports what it does not follow as not run);
+  is registered with a modifier or option that skips it, on a condition, or
+  from a list the file computes, which may hold no case, or its body or a hook
+  may skip it or return early (`lint/lib/test-registrations.mjs` reads this
+  with TypeScript's checker, and reports what it does not follow as not run);
 - a cited CI job that may not run on a pull request into main, or whose
   failure `ci-ok` does not fail on;
 - a gap whose exit names no bead, issue or ADR.
 
-It checks that a citation names a check that runs, not that the check is
-right. That is review's.
+The rules for a citation are `lint/lib/evidence.mjs`'s, which
+`lint:test-contract` holds the threat model's test contract to as well. Both
+check that a citation names a check that runs, not that the check is right.
+That is review's.
 
 Three guarantees hold within a scope:
 

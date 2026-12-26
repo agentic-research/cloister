@@ -1,6 +1,6 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { env, runInDurableObject } from "cloudflare:test";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, assert, beforeEach, describe, expect, it } from "vitest";
 import { verifyAndUpsertLease } from "../../src/routes/lease-middleware.ts";
 import { scopeOf } from "../../src/routes/lease-scope.ts";
 import { MASTER_PUBKEY_B64_STD } from "../wire/fixtures/cert-chain.ts";
@@ -154,8 +154,7 @@ describe("signedMcpRequest helper", () => {
       // the retry as "the same request continued" rather than a new one.
       const retry = await signedMcpRequest({ method: "tools/call", params: RETRY, nonce });
       const result = await verify(retry, RETRY);
-      expect("code" in result).toBe(true);
-      if (!("code" in result)) return;
+      assert("code" in result);
       expect(result.code).toBe(-32004);  // ERR_REPLAY
     });
   });
