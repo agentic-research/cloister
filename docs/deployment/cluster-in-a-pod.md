@@ -53,8 +53,9 @@ bundle up ends as Ctrl-C ended it.
 
 **What runs a bundle.** The gateway's Worker and notme's each run under
 `wrangler dev`, by the wrangler installed for that Worker's directory (this
-checkout, and `../notme/worker`), whatever wrangler is on `PATH`. Every other
-bundle is its native binary, found on `PATH`.
+checkout, and `../notme/worker`), whatever wrangler is on `PATH`. Each listens on
+`127.0.0.1` alone, whatever address its config names. Every other bundle is its
+native binary, found on `PATH`.
 
 **A missing program is surfaced, not fatal.** If `mache` isn't on `PATH`, or
 `../notme/worker` holds no wrangler config or has no wrangler installed, that

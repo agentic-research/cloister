@@ -177,7 +177,9 @@ directory holds, the first of `wrangler.json`, `wrangler.jsonc` and
 that holds none is reported `[not connected]` and not started too (ADR-0042,
 amended 2026-12-24). notme's `worker` directory ships only
 `wrangler.toml.example`, so a run starts notme's Worker once a
-`wrangler.toml` is written there. Like the gateway's, a companion's
+`wrangler.toml` is written there. A companion listens on `127.0.0.1` alone, and
+so does its debugger, whatever address the `[dev]` of its config names
+(ADR-0078 §5, amended 2026-12-26). Like the gateway's, a companion's
 `wrangler dev` is given the environment the run states for it, not your
 shell's: what every process of a run keeps (your user, home, shell, path,
 terminal, locale and time zone), wrangler's configuration directory,

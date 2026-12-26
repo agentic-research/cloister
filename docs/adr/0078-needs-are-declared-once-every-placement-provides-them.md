@@ -288,6 +288,34 @@ binding it, for a moment, at each address a server might hold it at. No tracked
 and asks the gateway at another address of this host, and `dev/test/` holds
 what the image's run and the integration script give docker.
 
+**Amended again 2026-12-26: so does a Worker whose config is another
+repository's.** `wrangler dev` listens where its config's `[dev]` says: `ip` for
+the Worker, and `inspector_ip` for its debugger. The configs this repository
+tracks move neither, as the check above holds. Two launchers start a Worker on a
+config another repository keeps, which may name every address, to serve the
+Worker from a container for instance: a run, each companion Worker, and
+`task cluster:dev`, notme's. Each now says where the Worker listens, by flags
+wrangler reads before the config: `--ip 127.0.0.1`, and `--inspector-ip
+127.0.0.1` from the release that takes it, 4.61.0. One before it has its debugger
+listen there by itself, and ends at a flag it does not know. `task cluster:dev`
+tells the gateway's Worker too, as it gives every bundle it starts this host's
+loopback.
+
+Nothing is lost by it. The gateway reaches a companion through wrangler's
+registry, by the Worker's name, wherever the Worker listens, and a run waits for
+one at 127.0.0.1.
+
+Told so, the pinned wrangler (4.91.0) opens no port anywhere else: started on a
+config that names every address for both, it listened at `0.0.0.0` on three
+ports, the Worker's, its debugger's and one of its choosing, and with the flags
+on `127.0.0.1` alone (read from the kernel's table of sockets, 2026-12-26).
+
+One function writes the flags (`listenArgs`, `cli/lib/dev/wrangler-listen.mjs`).
+`cli/test/harness/run-wrangler.test.mjs` starts the pinned wrangler on a config
+that names another address of this host, told nothing and then told where, and
+asks at both addresses. `cli/test/harness/run-ends.test.mjs` and
+`dev/test/cluster-dev.test.mjs` hold what each launcher gives.
+
 ### 6. Amendment (2026-12-21): an instance per tenant is a need
 
 `perTenant = true` says a bundle runs once per tenant: each tenant that

@@ -11,40 +11,32 @@
 // run's receipt signer (cli/lib/harness/receipt-signer.mjs). The environment's
 // exact values are held in cli/test/harness/environment.test.mjs. Named a port
 // something holds, it serves nowhere and ends, which is why a run names each
-// of its own its port.
+// of its own its port. Told where to listen, it listens there alone, whatever
+// the Worker's config says, which is why a run tells each companion Worker,
+// whose config is another repository's (ADR-0078 §5, amended 2026-12-26).
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
-import { createServer } from "node:net";
+import { createServer, isIPv6 } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { stopGroup } from "../../lib/child-processes.mjs";
 import { wranglerBin } from "../../lib/dev/wrangler-bin.mjs";
+import { listenArgs } from "../../lib/dev/wrangler-listen.mjs";
 import { wranglerEnvironment } from "../../lib/harness/environment.mjs";
+import { anotherAddress, freePort, freePorts } from "../cluster/free-ports.mjs";
 
 /** This checkout, whose wrangler a run starts. */
 const REPO = fileURLToPath(new URL("../../..", import.meta.url));
 
 /** The Worker's name, which its dev registry records. */
 const WORKER = "run-wrangler-fixture";
-
-/** A loopback port no process holds now. */
-function freePort() {
-  return new Promise((done, fail) => {
-    const server = createServer();
-    server.once("error", fail);
-    server.listen(0, "127.0.0.1", () => {
-      const { port } = /** @type {import("node:net").AddressInfo} */ (server.address());
-      server.close(() => done(port));
-    });
-  });
-}
 
 /**
  * The body `url` answers with, once it answers, within `ms`, or null when the
@@ -239,4 +231,43 @@ test("a wrangler dev named a port something holds serves nowhere, says which add
   assert.deepEqual({ code, signal }, { code: 1, signal: null }, output);
   assert.ok(output.includes(`Address already in use (127.0.0.1:${port})`), output);
   assert.equal(output.includes("Ready on"), false, output);
+});
+
+test("a Worker whose config moves it and its debugger to another address of this host listens at 127.0.0.1 alone when it is told to, as a run tells each companion", async (t) => {
+  const { installed, dir, home, worker, dirs } = runDirectories();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  // A Mac on no network has one beside 127.0.0.1: its loopback's `::1`.
+  const elsewhere = await anotherAddress() ?? "::1";
+  const config = join(worker, "wrangler.toml");
+  appendFileSync(config, `[dev]\nip = "${elsewhere}"\ninspector_ip = "${elsewhere}"\n`);
+  const url = (/** @type {string} */ host, /** @type {number} */ port, path = "/") =>
+    `http://${isIPv6(host) ? `[${host}]` : host}:${port}${path}`;
+  /** The status `at` answers with, or the code of what kept it from answering. */
+  const asked = (/** @type {string} */ at) => fetch(at, { signal: AbortSignal.timeout(5_000) })
+    .then(({ status }) => status, (error) => error.cause?.code ?? error.name);
+
+  // Told nothing, the Worker and its debugger listen where the config says. Told
+  // where, both listen there. Whichever address answers first, that is where.
+  for (const [told, at, notAt] of /** @type {[string[], string, string][]} */ ([
+    [[], elsewhere, "127.0.0.1"],
+    [listenArgs(installed.version), "127.0.0.1", elsewhere],
+  ])) {
+    const [port, inspectorPort] = await freePorts(2, at);
+    const child = spawn(process.execPath, [
+      installed.bin, "dev", "--config", config, ...told, "--port", String(port), "--inspector-port", String(inspectorPort),
+    ], { cwd: worker, env: wranglerEnvironment({ HOME: home, PATH: process.env.PATH ?? "" }, dirs), stdio: ["ignore", "pipe", "pipe"], detached: true });
+    t.after(() => stopGroup(child));
+    let output = `told ${told.join(" ") || "nothing"}\n`;
+    child.stdout.on("data", (chunk) => { output += chunk; });
+    child.stderr.on("data", (chunk) => { output += chunk; });
+    let exited = false;
+    child.once("exit", () => { exited = true; });
+    const answer = async (/** @type {string} */ host) => ({ host, ...await firstAnswer(url(host, port), 90_000, () => exited) });
+    assert.deepEqual(await Promise.race([answer(at), answer(notAt)]), { host: at, status: 200, body: "[]" }, output);
+    assert.deepEqual({
+      itsDebugger: await asked(url(at, inspectorPort, "/json/version")),
+      elsewhere: [await asked(url(notAt, port)), await asked(url(notAt, inspectorPort, "/json/version"))],
+    }, { itsDebugger: 200, elsewhere: ["ECONNREFUSED", "ECONNREFUSED"] }, output);
+    assert.equal(await stopGroup(child), "ended");
+  }
 });
