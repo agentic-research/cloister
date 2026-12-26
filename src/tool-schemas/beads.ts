@@ -29,7 +29,7 @@
 
 import { z } from "zod";
 
-import { MAX_DECLARED_ORIGINS, MAX_ORIGIN_URI_LENGTH } from "../wire/origin.ts";
+import { MAX_DECLARED_ORIGINS, MAX_ORIGIN_URI_LENGTH, UNNAMED_ORIGIN } from "../wire/origin.ts";
 
 /** The most labels a bead carries. */
 export const MAX_LABELS = 64;
@@ -72,7 +72,9 @@ export const beadCreate = toolArgs({
   // attributed to that peer (ADR-0065 phase 1). Caller input written to the
   // attestation row, so bounded (threat model §21.5): a declaration over the
   // bounds is refused, not cut.
-  origins:     z.array(z.string().min(1).max(MAX_ORIGIN_URI_LENGTH)).max(MAX_DECLARED_ORIGINS).optional(),
+  origins:     z.array(z.string().min(1).max(MAX_ORIGIN_URI_LENGTH)).max(MAX_DECLARED_ORIGINS)
+    .describe(`The sources the bead's content comes from, each a URI. Add ${UNNAMED_ORIGIN.uri} when there are others you cannot name.`)
+    .optional(),
 });
 
 export const beadUpdate = toolArgs({

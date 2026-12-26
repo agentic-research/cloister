@@ -85,7 +85,8 @@ export const toolSchemas: Record<string, unknown> = {
           "type": "string",
           "minLength": 1,
           "maxLength": 2048
-        }
+        },
+        "description": "The sources the bead's content comes from, each a URI. Add interlace:unnamed-origin when there are others you cannot name."
       }
     },
     "required": [

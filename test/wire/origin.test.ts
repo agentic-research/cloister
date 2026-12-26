@@ -12,13 +12,13 @@ import {
   MAX_DECLARED_ORIGINS,
   MAX_ORIGIN_URI_LENGTH,
   deriveConfidence,
-  fetchedOrigin,
   originsDigest,
   mayAttestFully,
   parseOrigins,
   serializeOrigins,
   unionOrigins,
   unvouchedOrigin,
+  upstreamOrigins,
 } from "../../src/wire/origin.ts";
 import { buildContentOrigins } from "../../src/routes/bead-create-orchestrator.ts";
 import { INVALID_PARAMS, JsonRpcInvocationError } from "../../src/backends.ts";
@@ -27,16 +27,14 @@ import { toolArguments } from "../../src/tool-schemas/arguments.ts";
 const PEER = "sha256:" + "a".repeat(64);
 const TRUSTED = new Set([CLOISTER_AUTHORITY]);
 
-/**
- * An origin cloister itself minted. There is no constructor for this yet — it
- * arrives with phase 2, when the proxy labels what IT fetched, which is the only
- * content fact cloister can actually stand behind. Written inline as a fixture
- * rather than exported from the module, so nothing in `src/` can reach for it
- * before there is a real fetch behind it.
- */
 /** Confidence ordering, weakest first — the ranking the incentive depends on. */
 const RANK = { "origin-unknown": 0, "origin-asserted": 1, "origin-attested": 2 } as const; // lint-allow-confidence-literal: the ordering itself is the assertion
 
+/**
+ * An origin cloister vouches for, by itself. No function of the module writes
+ * one so: `upstreamOrigins` writes it beside what it leaves out. A test of what
+ * a reader derives needs it alone.
+ */
 const cloisterMinted = (uri: string) => ({ uri, vouchedBy: CLOISTER_AUTHORITY });
 
 describe("deriveConfidence", () => {
@@ -48,7 +46,7 @@ describe("deriveConfidence", () => {
     expect(mayAttestFully(deriveConfidence([], TRUSTED))).toBe(false);
   });
 
-  it("cloister's own peer origin is attested — it is the one thing cloister verified", () => {
+  it("a set whose every origin its reader trusts an authority for is origin-attested", () => {
     expect(deriveConfidence([cloisterMinted("https://declared.example/")], TRUSTED)).toBe("origin-attested");
   });
 
@@ -145,16 +143,24 @@ describe("parseOrigins", () => {
     }
   });
 
-  it("drops entries that are not well-formed rather than trusting a partial one", () => {
-    const raw = JSON.stringify([
-      { uri: "https://good.example/", vouchedBy: CLOISTER_AUTHORITY },
+  it("reads a set whole or not at all: an entry it cannot read is a source the rest would be read without", () => {
+    const vouched = cloisterMinted("https://good.example/");
+    expect(deriveConfidence(parseOrigins(JSON.stringify([vouched])), TRUSTED)).toBe("origin-attested");
+    for (const unread of [
       { uri: 42, vouchedBy: CLOISTER_AUTHORITY },
+      { uri: "https://x.example/", vouchedBy: null },
       { vouchedBy: CLOISTER_AUTHORITY },
-      { uri: "https://nov.example/" },
-    ]);
-    expect(parseOrigins(raw)).toEqual([
-      { uri: "https://good.example/", vouchedBy: CLOISTER_AUTHORITY },
-    ]);
+      { uri: "https://x.example/" },
+      // One text more than an entry holds may take back what the two say.
+      { ...cloisterMinted("https://x.example/"), inPart: true },
+      [cloisterMinted("https://x.example/")],
+      "https://x.example/",
+      null,
+    ]) {
+      for (const entries of [[vouched, unread], [unread, vouched]]) {
+        expect(parseOrigins(JSON.stringify(entries)), JSON.stringify(entries)).toEqual([]);
+      }
+    }
   });
 });
 
@@ -202,8 +208,8 @@ describe("buildContentOrigins — the bead_create path", () => {
 
   it("no declaration can reach origin-attested on this path", () => {
     // A caller cannot vouch itself into full confidence, however much it
-    // declares. Reaching attested requires an origin cloister minted from its
-    // own fetch — phase 2 — and until then this path tops out at asserted.
+    // declares: each source is the peer's word, and the peer is no authority
+    // this reader trusts.
     for (const args of [
       { origins: ["https://a.example/"] },
       { origins: ["https://a.example/", "https://b.example/"] },
@@ -213,6 +219,18 @@ describe("buildContentOrigins — the bead_create path", () => {
       expect(c).not.toBe("origin-attested");
       expect(mayAttestFully(c)).toBe(false);
     }
+  });
+
+  it("a peer that says its sources are not all named has nobody vouch for the rest", () => {
+    // The peer vouches for each source it names, so a reader that trusts it
+    // takes them for the whole. The ones it does not name are nobody's word.
+    const trustsThePeer = new Set([`interlace:peer/${PEER}`]);
+    const named = declared({ origins: ["https://example.com/x"] });
+    expect(deriveConfidence(named, trustsThePeer)).toBe("origin-attested");
+
+    const notAll = declared({ origins: ["interlace:unnamed-origin", "https://example.com/x"] });
+    expect(notAll).toEqual([...named, { uri: "interlace:unnamed-origin", vouchedBy: "" }]);
+    expect(deriveConfidence(notAll, trustsThePeer)).toBe("origin-asserted");
   });
 
   it("refuses a malformed declaration whole, neither trusting nor dropping any of it", () => {
@@ -228,22 +246,41 @@ describe("buildContentOrigins — the bead_create path", () => {
 
 // ── phase 2: ingress (ADR-0065, threat model §21) ────────────────────────
 
-describe("fetchedOrigin — what cloister may vouch for at ingress", () => {
-  it("is cloister-vouched, so a fetched endpoint CAN reach origin-attested", () => {
-    // The first thing on any path that legitimately can. Phase 1 topped out at
-    // origin-asserted precisely because nothing cloister observed was in play.
-    expect(deriveConfidence([fetchedOrigin("http://localhost:8384/mcp")], TRUSTED))
-      .toBe("origin-attested");
+describe("upstreamOrigins — what cloister may say of an upstream's answer", () => {
+  const ENDPOINT = "http://localhost:8384/mcp";
+
+  /** Every authority a set names, the empty text of an origin nobody vouches for included. */
+  const everyAuthority = (origins: ReturnType<typeof unionOrigins>) => new Set(origins.map((o) => o.vouchedBy));
+
+  it("holds the endpoint, which cloister vouches for, and an origin nobody vouches for", () => {
+    // Written out, since a reader in another implementation reads these texts.
+    expect(upstreamOrigins(ENDPOINT)).toEqual([
+      { uri: ENDPOINT, vouchedBy: "cloister/lease-gate" },
+      { uri: "interlace:unnamed-origin", vouchedBy: "" },
+    ]);
+    // In a set's one order, wherever the endpoint's text falls in it.
+    expect(upstreamOrigins("unix:/run/mache.sock").map(({ uri }) => uri)).toEqual(["interlace:unnamed-origin", "unix:/run/mache.sock"]);
   });
 
-  it("does NOT launder a caller declaration sitting beside it", () => {
-    // §21.1, the channel-vs-content error one level up from phase 1's. A
-    // cloister-observed channel must not attest sources cloister never saw.
-    const mixed = unionOrigins(
-      [fetchedOrigin("http://localhost:8384/mcp")],
-      [declaredOrigin("https://evil.example/x", PEER)],
-    );
-    expect(deriveConfidence(mixed, TRUSTED)).toBe("origin-asserted");
+  it("derives origin-asserted, whichever authorities its reader trusts", () => {
+    // §21.1, the channel-vs-content error one level up from phase 1's: that
+    // cloister asked the endpoint does not say where the endpoint's content
+    // came from.
+    const origins = upstreamOrigins(ENDPOINT);
+    expect(everyAuthority(origins)).toEqual(new Set(["", CLOISTER_AUTHORITY]));
+    for (const trusted of [new Set<string>(), TRUSTED, new Set([""]), everyAuthority(origins)]) {
+      expect(deriveConfidence(origins, trusted)).toBe("origin-asserted");
+    }
+  });
+
+  it("keeps a set united with it from origin-attested, whatever else that set names", () => {
+    const whole = [cloisterMinted("https://declared.example/")];
+    expect(deriveConfidence(whole, TRUSTED)).toBe("origin-attested");
+
+    for (const beside of [whole, [declaredOrigin("https://example.com/x", PEER)], upstreamOrigins("http://localhost:9999/mcp")]) {
+      const united = unionOrigins(beside, upstreamOrigins(ENDPOINT));
+      expect(deriveConfidence(united, everyAuthority(united))).toBe("origin-asserted");
+    }
   });
 });
 
@@ -290,8 +327,8 @@ describe("originsDigest — commit publicly, disclose under scope (§21.3)", () 
   });
 
   it("is 32 bytes and stable across equal sets built in different orders", async () => {
-    const a = unionOrigins([fetchedOrigin("https://a.example/")], [unvouchedOrigin("https://b.example/")]);
-    const b = unionOrigins([unvouchedOrigin("https://b.example/")], [fetchedOrigin("https://a.example/")]);
+    const a = unionOrigins(upstreamOrigins("https://a.example/"), [unvouchedOrigin("https://b.example/")]);
+    const b = unionOrigins([unvouchedOrigin("https://b.example/")], upstreamOrigins("https://a.example/"));
     const da = await originsDigest(a);
     const db = await originsDigest(b);
     expect(da).toHaveLength(32);
@@ -300,18 +337,18 @@ describe("originsDigest — commit publicly, disclose under scope (§21.3)", () 
 
   it("distinguishes sets that differ only by vouching authority", async () => {
     // The digest must bind WHO vouched, not just which URIs appeared —
-    // otherwise a caller-declared source and a cloister-fetched one commit to
-    // the same value and the receipt cannot tell them apart.
+    // otherwise a source a caller declared and one cloister vouches for commit
+    // to the same value and the receipt cannot tell them apart.
     const declared = await originsDigest([declaredOrigin("https://x.example/", PEER)]);
-    const fetched  = await originsDigest([fetchedOrigin("https://x.example/")]);
-    expect(Array.from(declared!)).not.toEqual(Array.from(fetched!));
+    const vouched  = await originsDigest([cloisterMinted("https://x.example/")]);
+    expect(Array.from(declared!)).not.toEqual(Array.from(vouched!));
   });
 
   it("does not leak the URIs — the digest is the commitment", async () => {
     // §21.3 in one assertion: a receipt rides a response header, so the source
     // URI must not be recoverable from what it carries.
     const secret = "https://internal.example/very-specific-path";
-    const digest = await originsDigest([fetchedOrigin(secret)]);
+    const digest = await originsDigest(upstreamOrigins(secret));
     const asText = new TextDecoder().decode(digest!);
     expect(asText).not.toContain("internal.example");
     expect(asText).not.toContain("very-specific-path");

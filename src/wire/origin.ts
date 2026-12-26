@@ -55,10 +55,8 @@ export type OriginSet = readonly OriginEntry[];
 /**
  * The authority cloister itself speaks as.
  *
- * cloister vouches for exactly one class of fact: the identity of the peer that
- * submitted content, because `verifyAndUpsertLease` established it — cert chain,
- * epoch, validity window, request signature, scope, replay check. That is a real
- * verification and cloister can stand behind it.
+ * cloister vouches for one class of origin: the endpoint it asks for an answer,
+ * because it is the one that asks (`upstreamOrigins`).
  *
  * It does NOT vouch for anything a caller says about upstream sources. cloister
  * has no way to check whether a peer's claim "this came from example.com" is
@@ -123,32 +121,50 @@ export type Confidence =
  */
 
 /**
- * An origin cloister MINTED because cloister performed the fetch (ADR-0065
- * phase 2). The only content fact cloister can stand behind.
+ * What a set holds when its content may derive from sources it does not name
+ * (ADR-0065, amended 2026-12-26).
  *
- * Asserts exactly this: cloister dialled this endpoint, and the endpoint was
- * named by an operator-declared binding rather than by the caller. The URL comes
- * from `env[urlBinding]` / a service binding, names the operator's declaration
- * gives and no tool argument reaches, so a caller cannot steer it (§21.2).
- * lint:binding-parity holds each on the deployment path that binds it (threat
- * model §21, ADR-0090 §8, amended 2026-12-09).
+ * Nobody vouches for it, whoever puts it in a set, so by `deriveConfidence`'s
+ * one rule a set that holds it is never origin-attested, whichever authorities
+ * its reader trusts, and a reader that has never heard of this member reads it
+ * the same way. It is a member and not a flag on the set, so a union keeps it:
+ * content composed of a part whose sources are not all named does not have them
+ * all named either.
  *
- * It asserts NOTHING about the bytes that came back, and the distinction is the
- * whole reason this constructor is separate from `declaredOrigin`. "cloister
- * dialled E" is a fact about the CHANNEL. If E is itself a proxy — mache serving
- * a file it read, an MCP server relaying a web fetch — then E's content has
- * origins of its own, and vouching for the channel does not vouch for them
- * (§21.1). Where an upstream does not propagate its own set, cloister's set is
- * INCOMPLETE, not wrong, and incompleteness must present as origin-asserted
- * rather than attesting the missing part.
+ * Its name is Interlace's, as a peer's is (`interlace:peer/<fp>`), since any
+ * writer of a set may have to say it.
+ */
+export const UNNAMED_ORIGIN: OriginEntry = unvouchedOrigin("interlace:unnamed-origin");
+
+/**
+ * The origins of what an upstream answers (ADR-0065 phase 2): the endpoint
+ * cloister asks, which it vouches for, and `UNNAMED_ORIGIN`, for the sources
+ * that endpoint may have and does not name.
+ *
+ * The first asserts exactly this: cloister asks this endpoint, and the
+ * endpoint was named by an operator-declared binding rather than by the
+ * caller. It comes from `env[urlBinding]` / a service binding, names the
+ * operator's declaration gives and no tool argument reaches, so a caller
+ * cannot steer it (§21.2). lint:binding-parity holds each on the deployment
+ * path that binds it (threat model §21, ADR-0090 §8, amended 2026-12-09).
+ *
+ * It asserts NOTHING about the bytes that come back, which is why the second
+ * is there. "cloister asked E" is a fact about the CHANNEL. If E is itself a
+ * proxy — mache serving a file it read, an MCP server relaying a web fetch —
+ * then E's content has origins of its own, and vouching for the channel does
+ * not vouch for them (§21.1).
  *
  * This is the same category error phase 1 made one level down, where the
  * SUBMITTER sat in the content set and made silence outrank honesty. The lesson
  * generalises: a fact about how content ARRIVED is not a fact about where it
  * CAME FROM, however trustworthy the arrival.
+ *
+ * No other function writes an origin cloister vouches for, and no other file
+ * writes an origin entry (`lint:origin-derivation`), so none is written without
+ * what it leaves out.
  */
-export function fetchedOrigin(url: string): OriginEntry {
-  return { uri: url, vouchedBy: CLOISTER_AUTHORITY };
+export function upstreamOrigins(endpoint: string): OriginSet {
+  return unionOrigins([{ uri: endpoint, vouchedBy: CLOISTER_AUTHORITY }, UNNAMED_ORIGIN]);
 }
 
 /**
@@ -178,9 +194,14 @@ export const MAX_ORIGIN_URI_LENGTH = 2048;
  * recording it as though cloister had checked it would be exactly the
  * received-not-derived defect this module exists to prevent. The peer is
  * accountable for the claim; cloister is accountable for identifying the peer.
+ *
+ * A caller that names the unnamed origin among its sources says that they are
+ * not all it has. That is no source it stands behind, so nobody vouches for it
+ * here either, and a reader that trusts the peer does not take its list for the
+ * whole.
  */
 export function declaredOrigin(uri: string, declaringPeerFp: string): OriginEntry {
-  return { uri, vouchedBy: `interlace:peer/${declaringPeerFp}` };
+  return uri === UNNAMED_ORIGIN.uri ? UNNAMED_ORIGIN : { uri, vouchedBy: `interlace:peer/${declaringPeerFp}` };
 }
 
 /** An origin nobody vouches for. Ordinary, and distinct from "no origin at all". */
@@ -268,15 +289,26 @@ export function serializeOrigins(origins: OriginSet): string {
   return JSON.stringify(origins.map((o) => ({ uri: o.uri, vouchedBy: o.vouchedBy })));
 }
 
+/** Whether `value` is an entry as `serializeOrigins` writes one: its two texts and nothing else. */
+function isOriginEntry(value: unknown): value is OriginEntry {
+  if (typeof value !== "object" || value === null) return false;
+  const { uri, vouchedBy, ...rest } = value as Record<string, unknown>;
+  return typeof uri === "string" && typeof vouchedBy === "string" && Object.keys(rest).length === 0;
+}
+
 /**
  * Read a stored origin set back.
  *
  * Returns an EMPTY set for absent or malformed input, which then derives
- * `"unknown"` rather than throwing. Deliberate: a row written before ADR-0065
- * makes no provenance claim, and that is exactly what "unknown" means. Throwing
- * would make old rows unreadable; returning something more confident than
- * origin-unknown would let absence read as vouched, which the ADR names as the one
- * unacceptable reading.
+ * origin-unknown rather than throwing. Deliberate: a row written before ADR-0065
+ * makes no provenance claim, and that is exactly what origin-unknown means.
+ * Throwing would make old rows unreadable; returning something more confident
+ * than origin-unknown would let absence read as vouched, which the ADR names as
+ * the one unacceptable reading.
+ *
+ * A set is read whole or not at all: an entry that cannot be read is a source
+ * the rest would be read without, so a set that holds one is malformed
+ * (ADR-0065, amended 2026-12-26).
  */
 export function parseOrigins(raw: string | null | undefined): OriginSet {
   if (!raw) return [];
@@ -285,20 +317,12 @@ export function parseOrigins(raw: string | null | undefined): OriginSet {
     value = JSON.parse(raw);
   } catch {
     // lint-allow-silent: a malformed origin column is indistinguishable from an
-    // absent one for trust purposes — both yield "unknown", the weakest answer.
+    // absent one for trust purposes — both yield origin-unknown, the weakest answer.
     // Surfacing it as an error would fail a read whose correct outcome is
     // "this row makes no provenance claim".
     return [];
   }
-  if (!Array.isArray(value)) return [];
-  const entries: OriginEntry[] = [];
-  for (const item of value) {
-    if (typeof item !== "object" || item === null) continue;
-    const { uri, vouchedBy } = item as Record<string, unknown>;
-    if (typeof uri !== "string" || typeof vouchedBy !== "string") continue;
-    entries.push({ uri, vouchedBy });
-  }
-  return unionOrigins(entries);
+  return Array.isArray(value) && value.every(isOriginEntry) ? unionOrigins(value) : [];
 }
 
 /**
@@ -307,9 +331,10 @@ export function parseOrigins(raw: string | null | undefined): OriginSet {
  * A receipt commits to this DIGEST, never to the set itself, and threat model
  * §21.3 is why: a receipt travels to the caller in a response header, so putting
  * source URIs there would publish what an agent read to everyone who sees the
- * response — on the surface where peer existence was already an oracle. The set
- * lives on the attestation row, disclosed under scope; the receipt binds to it
- * without leaking it. Commit publicly, disclose under scope.
+ * response — on the surface where peer existence was already an oracle. Whoever
+ * is given the set checks it against the digest. The gateway keeps no copy of
+ * the set it commits to: it writes the set from its declaration for each answer
+ * (`ToolBackend.contentOrigin`).
  *
  * SHA-256 rather than BLAKE3 because this is an application-layer digest over an
  * application-layer structure, matching `content_hash` and the attestation

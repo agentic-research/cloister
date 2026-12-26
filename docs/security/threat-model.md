@@ -15,6 +15,22 @@ audit_log: _agent_log/theoretical-foundations-analyst_2026-05-09_agent_log.md (g
 > that it is open — is recorded in §11 *Test contract*. Do not skip §11; that
 > is where the tests-vs-claims accounting lives.
 
+## Status update 2026-12-26 — an origin set says when its sources are not all named
+
+What an upstream answers may come from places the upstream does not name. The
+set the gateway writes of it holds the endpoint, which cloister vouches for,
+and an origin nobody vouches for, which says so (ADR-0065, amended
+2026-12-26). So no such set, and no union with one, derives `origin-attested`,
+whichever authorities its reader trusts. A peer says the same of the sources it
+declares by naming that origin among them. In §21 one row closes, one is added
+and one changes:
+
+| Row | Change | Test |
+|---|---|---|
+| 21.1 | **Closed**: the set of an upstream's answer says that its sources are not all named | `test/wire/origin.test.ts`, `test/manifest/mcp-proxy-dynamic.test.ts`, `test/spec/interlace-receipts.test.ts`, `task lint:origin-derivation` |
+| 21.7 | **Added, open**: the stages that state no origin yet | `cloister-16f81c` |
+| 21.3 | **Changed**: names the test of the receipt for a proxied call | `test/spec/interlace-receipts.test.ts` |
+
 ## Status update 2026-12-26 — a bead is shown once the trust store has its attestation
 
 `bead_create` writes a bead in its repository's store and an attestation of it
@@ -3262,14 +3278,16 @@ notme's verify into a shared package is a future DRY step); `cloister-2b98c0`.
 
 ADR-0065 gave cloister a vocabulary for the trust of **data**, having previously
 had one only for the trust of **executors**. Phase 1 recorded caller-declared
-origins on `peer_attestations`. Phase 2 is the ingress seam: cloister minting an
-origin for content **it fetched itself**, which is the only content fact it can
-stand behind. Per CLAUDE.md, the model is extended before the seam ships.
+origins on `peer_attestations`. Phase 2 is the ingress seam: what cloister
+writes of content **it fetched itself**, the endpoint it asked being the only
+origin it can stand behind. Per CLAUDE.md, the model is extended before the seam
+ships.
 
 ### What cloister may vouch for, exactly
 
-`fetchedOrigin(url)` asserts one thing: *cloister dialled this endpoint, and the
-endpoint was named by an operator-declared binding rather than by the caller.*
+`upstreamOrigins(endpoint)` writes two origins of what an upstream answers. The
+first asserts one thing: *cloister asks this endpoint, and the endpoint was
+named by an operator-declared binding rather than by the caller.*
 The URL comes from `env[urlBinding]` / `serviceBinding`, names the operator's
 declaration gives (`gateway/gateway.json`) and no tool argument reaches, so a
 caller cannot steer it. `lint:binding-parity` holds each name the
@@ -3280,7 +3298,9 @@ declaration (ADR-0090 §8, amended 2026-12-09). A name no path binds resolves
 to no endpoint, and the backend refuses the call; it never dials one the caller
 chose.
 
-It asserts nothing about the bytes that came back.
+It asserts nothing about the bytes that came back. The second origin says so:
+they may derive from sources the set does not name, and nobody vouches for
+those (`interlace:unnamed-origin`; ADR-0065, amended 2026-12-26).
 
 ### 21.0 The category error this seam invites (and phase 1 already made once)
 
@@ -3294,20 +3314,23 @@ origin-asserted`. Silence outranked honesty (`cloister-16f81c`, fixed in
 > then E's content has origins of its own, and cloister vouching for the channel
 > does not vouch for them.
 
-So `origin-attested` means **cloister observed every source in the set**, not
-"the content is trustworthy." Where an upstream does not propagate its own
-origins, cloister's set is *incomplete*, not *wrong* — and incompleteness must
-present as `origin-asserted`/`origin-unknown`, never as attestation of the
-missing part.
+So `origin-attested` means **an authority the reader trusts vouches for every
+source, and the set names them all**, not "the content is trustworthy." Where an
+upstream does not propagate its own origins, cloister's set is *incomplete*, not
+*wrong* — and incompleteness must present as `origin-asserted`/`origin-unknown`,
+never as attestation of the missing part. So the set holds an origin nobody
+vouches for in place of the ones it cannot name, and one with no origin at all
+derives `origin-unknown`.
 
 | # | Attack | Defense | Test |
 |---|---|---|---|
-| 21.1 | **Channel-as-content laundering** — attacker gets content in through a declared upstream, and the `fetchedOrigin` reads as provenance for bytes cloister never saw the source of | `fetchedOrigin` names the ENDPOINT, never a source the endpoint relayed. An upstream that relays is to name its own origins; absent that, the set is incomplete, and is to derive no better than `origin-asserted` | `test/wire/origin.test.ts` (`does NOT launder a caller declaration sitting beside it`): one source the caller names is enough to stop the set. **OPEN**: a set does not say that its endpoint relays, so one that holds the endpoint alone derives `origin-attested`. Nothing here acts on the word yet (ADR-0065) |
+| 21.1 | **Channel-as-content laundering** — attacker gets content in through a declared upstream, and the endpoint's origin reads as provenance for bytes cloister never saw the source of | The set of what an upstream answers holds the ENDPOINT, never a source the endpoint relayed, and beside it `interlace:unnamed-origin`, which nobody vouches for (`upstreamOrigins`, `src/wire/origin.ts`). So the set, and every union with it, derives `origin-asserted`, whichever authorities its reader trusts. One module writes every origin entry, so no stage writes the endpoint alone. A peer that names that origin among the sources it declares says the same of them, and nobody vouches for it there either | What the set holds and derives: `test/wire/origin.test.ts` (`holds the endpoint, which cloister vouches for, and an origin nobody vouches for`, `derives origin-asserted, whichever authorities its reader trusts` and `keeps a set united with it from origin-attested, whatever else that set names`). A peer's own list: the same file (`a peer that says its sources are not all named has nobody vouch for the rest`). What a proxy states of its upstream: `test/manifest/mcp-proxy-dynamic.test.ts` (`are the binding a call goes through, else the URL it goes to, and with either an origin nobody vouches for`). What the receipt commits to: `test/spec/interlace-receipts.test.ts` (`the receipt for a proxied call commits to the endpoint asked and to an origin nobody vouches for`). The one writer: `task lint:origin-derivation` |
 | 21.2 | **Caller-steered ingress** — caller induces cloister to dial an attacker host so the fetch is cloister-vouched | URL comes from an operator-declared binding, never from tool args. `lint:binding-parity` holds the declared name on each path that binds it (see "What cloister may vouch for, exactly"); an unbound name refuses the call rather than dialling anything | `test/manifest/mcp-proxy-dynamic.test.ts` (`a call whose arguments name another place goes to the upstream the declaration names, by its URL or its binding` and `a call to an upstream whose declared names nothing binds is refused by those names, and asks nothing`) and `task lint:binding-parity` |
-| 21.3 | **Origin-set as a read-oracle** — source URIs in an attestation reveal what an agent read, on the surface where peer existence was already an oracle (§9) | A record has no field for its row's origins. What a page holds of them is in the request the peer signed: the ones that peer declared. The page is answered under §9's rules: its own scope, one constant-time 404, HMAC-signed cursors, and no question that names a URI. A receipt commits to the set by its digest alone (`origins_hash`) | A page is answered under its scope, and refused in one shape: `test/routes/disclosure.test.ts` (`indistinguishability: gate-on auth-fail body == gate-off not-found body` and `returns the SAME constant-time body for not_found vs bad_cursor (no oracle)`). A record's fields, its origins not among them: `test/routes/disclosure.test.ts` (`an attestation record carries the request its row names: the bytes the store holds under that digest`). A receipt holds a digest of the set: `test/wire/origin.test.ts` (`originsDigest — commit publicly, disclose under scope (§21.3)`) and `test/spec/interlace-receipts.test.ts` (`commits originsHash when the serving backend declares an origin` and `omits originsHash entirely when no backend declares an origin`) |
+| 21.3 | **Origin-set as a read-oracle** — source URIs in an attestation reveal what an agent read, on the surface where peer existence was already an oracle (§9) | A record has no field for its row's origins. What a page holds of them is in the request the peer signed: the ones that peer declared. The page is answered under §9's rules: its own scope, one constant-time 404, HMAC-signed cursors, and no question that names a URI. A receipt commits to the set by its digest alone (`origins_hash`) | A page is answered under its scope, and refused in one shape: `test/routes/disclosure.test.ts` (`indistinguishability: gate-on auth-fail body == gate-off not-found body` and `returns the SAME constant-time body for not_found vs bad_cursor (no oracle)`). A record's fields, its origins not among them: `test/routes/disclosure.test.ts` (`an attestation record carries the request its row names: the bytes the store holds under that digest`). A receipt holds a digest of the set: `test/wire/origin.test.ts` (`originsDigest — commit publicly, disclose under scope (§21.3)`) and `test/spec/interlace-receipts.test.ts` (`the receipt for a proxied call commits to the endpoint asked and to an origin nobody vouches for` and `omits originsHash entirely when no backend declares an origin`) |
 | 21.4 | **Volume/pattern side channel** — origin-set SIZE leaks how many sources a run consulted even when URIs are withheld | Size is metadata about the run, not about a peer. Treated as in-scope for the same lease gate that governs the attestation row; not separately padded — recorded here so the decision is deliberate rather than absent | **OPEN**: not padded, by decision: a set's size is read where its row is, under the page's scope (ADR-0065) |
 | 21.5 | **Unbounded origin growth** — a caller declares thousands of origins to bloat the attestation row / DO storage | Declared origins are caller input, bounded by `bead_create`'s schema (`src/tool-schemas/beads.ts`): at most `MAX_DECLARED_ORIGINS` (64), each a non-empty string of at most `MAX_ORIGIN_URI_LENGTH` (2048) characters. The orchestrator reads the call by that schema before anything is written, and a declaration it refuses refuses the call whole (`-32602`), never truncated or filtered: keeping part of it would record a provenance claim narrower than the one made. The schema counts the list before it reads an entry, so a declaration over the bound is one problem whatever it holds | `test/wire/origin.test.ts` (`§21.5 — declared origins are bounded, and REFUSED not truncated`), and the call refused before any store is reached: `test/routes/bead-create-orchestrator.test.ts` (`refuses arguments its schema refuses, -32602, before any store is reached`) |
 | 21.6 | **Origin-label denotation drift** — cloister and a federated peer disagree on what `origin-attested` means, so a peer over-trusts | The label is derived by whoever reads a set, against the authorities it trusts, and is never sent (ADR-0065 §2, §3). What it denotes is to be fixed by published vectors + pinned digests, NOT by a governing authority. Trust of the *authority* stays separate from denotation of the *label* | **OPEN**: no vector for a label is published yet (ADR-0065) |
+| 21.7 | **Ingress that states no origin** — content reaches a caller through a stage that writes no set for it, so nothing says that it came from outside | An absent set derives `origin-unknown`, the weakest word, so it reads as no claim and never as a vouched one. An `mcpProxy` backend states a set. The backends of the other kinds that ask a peer, the catalogues `tools/list` merges, and the vault's upstreams each owe one (ADR-0065 §4) | Absent reads as no claim: `test/wire/origin.test.ts` (`an absent origin set is origin-unknown, never something stronger`) and `test/spec/interlace-receipts.test.ts` (`omits originsHash entirely when no backend declares an origin`). **OPEN**: a set for each stage that states none (`cloister-16f81c`) |
 
 ### Open, and deliberately named
 
