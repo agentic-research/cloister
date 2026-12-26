@@ -37,7 +37,7 @@ async function advance(
   signedTs: number,
   nowMs: number = signedTs,
 ): Promise<{ seq: number; last_chain_hash: string }> {
-  const result = await stub.verifyLeaseAndAdvanceChain({ peerFp, certFp, nonce, signedTs, nowMs });
+  const result = await stub.verifyLeaseAndAdvanceChain({ peerFp, certFp, ephemeralPubkey: `key-of-${certFp}`, nonce, signedTs, nowMs });
   if (result.replayed) throw new Error(`${nonce} was refused as a replay`);
   return result;
 }

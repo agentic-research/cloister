@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // signet-verify.ts — TypeScript wrapper over LLO's leyline-sign wasm32
-// build. Provides a synchronous API for verifying CMS/PKCS#7 signatures
-// and Interlace cert chains from cloister's lease middleware.
+// build: verifies CMS/PKCS#7 signatures, and the Interlace certificates
+// cloister's lease middleware is sent.
 //
 // The name "signet" is historical — the CMS code originated in the Go
 // signet repo (agentic-research/signet, 2026-03-23) and was lifted
@@ -22,11 +22,12 @@
 // The wasm module is bundled into the Worker via the
 // `[[rules]] type = "CompiledWasm"` rule in wrangler.toml. Instantiated
 // synchronously via `new WebAssembly.Instance(module)` (workerd supports
-// this for CompiledWasm imports). Signet verification is on the
-// attestation path and must never yield mid-verify — same principle as
-// cas-hash.ts. Linear memory is shared across requests — verifiers must
-// alloc + free per call to avoid leaking. The wrapper functions handle
-// this for the caller via try/finally.
+// this for CompiledWasm imports). A call into the wasm never yields
+// between its first allocation and its last free, the same principle as
+// cas-hash.ts: `verifyCertChain` waits on Web Crypto before its call.
+// Linear memory is shared across requests — verifiers must alloc + free
+// per call to avoid leaking. The wrapper functions handle this for the
+// caller via try/finally.
 //
 // ## Threat model boundary
 //
@@ -47,7 +48,9 @@
 
 import wasmModule from "../../rs/target/llo-wasm/leyline_sign.wasm";
 import { base64UrlDecode } from "./base64.ts";
+import { certificateParts } from "./certificate.ts";
 import { ed25519PublicKeyBytes } from "./public-key.ts";
+import { verifyEd25519 } from "./receipts.ts";
 
 // ── wasm exports — must match rs/ll-open/sign/src/ffi.rs (LLO) ────────
 
@@ -331,17 +334,31 @@ const DEFAULT_CLAIMS_OUT_LEN = 1024;
  * On any failure: `{ ok: false, reason }` — same shape as
  * `verifyCmsSignature`. Callers branch on `ok`.
  *
+ * The master's signature is checked first, over the part of `certDer` it
+ * covers as it stands there, and `certDer` holds nothing else (ADR-0007,
+ * amended 2026-12-26). So nothing parses a certificate the master did not
+ * make, and the digest of one names the one it made. The wasm parses it
+ * then: it checks the signature over that part encoded again, as
+ * interlace-spec 0.1.0 §2 step 3 has it, and the certificate's profile.
+ *
  * The wasm module returns claims as compact JSON; we parse it once
  * into the typed `CertClaims` shape. Callers shouldn't need to touch
  * the JSON form directly.
  */
-export function verifyCertChain(
+export async function verifyCertChain(
   certDer: Uint8Array,
   masterPubkey: Uint8Array,
   options: { claimsOutLen?: number } = {},
-): CertChainResult {
+): Promise<CertChainResult> {
   if (masterPubkey.length !== 32) {
     return { ok: false, reason: "master pubkey must be 32 bytes (Ed25519)" };
+  }
+  const parts = certificateParts(certDer);
+  if (parts === undefined) {
+    return { ok: false, reason: "not an Ed25519 certificate written in DER" };
+  }
+  if (!(await verifyEd25519(masterPubkey, parts.signature, parts.signed))) {
+    return { ok: false, reason: "the master key did not sign it" };
   }
 
   const inst = instance();
@@ -371,7 +388,7 @@ export function verifyCertChain(
       // doesn't return structured error info; surface a generic reason.
       // Callers that want to log details can match on the verdict at the
       // Rust side via tests.
-      return { ok: false, reason: "cert chain verify failed (parse, sig, profile, or buffer)" };
+      return { ok: false, reason: "parse, sig, profile, or buffer" };
     }
 
     const jsonBytes = new Uint8Array(exports.memory.buffer, claimsOutPtr, result).slice();

@@ -41,6 +41,7 @@ import {
   parseAuthHeaders,
   verifyAndUpsertLease,
 } from "../../src/routes/lease-middleware.ts";
+import { base64UrlEncode } from "../../src/wire/base64.ts";
 import { canonicalRequestBytes } from "../../src/wire/lease-envelope.ts";
 import { meets, readScope } from "../../src/routes/lease-scope.ts";
 import { requestNeed } from "../../src/routes/mcp.ts";
@@ -195,9 +196,10 @@ describe("lease-pipeline bench (cloister-747d98)", () => {
       if (skew > 60_000) throw new Error("skew");
     }));
 
-    // Step 3: cert chain verify (wasm32). The hot, load-bearing one.
-    results.push(await benchStep("Cert chain verify (wasm32)", PER_STEP_N, () => {
-      const r = verifyCertChain(certDer, masterPubkey);
+    // Step 3: cert chain verify: the master's signature over the bytes as
+    // sent (Web Crypto), then LLO's verifier (wasm32).
+    results.push(await benchStep("Cert chain verify (Web Crypto, wasm32)", PER_STEP_N, async () => {
+      const r = await verifyCertChain(certDer, masterPubkey);
       if (!r.ok) throw new Error("chain failed: " + r.reason);
     }));
 
@@ -246,7 +248,8 @@ describe("lease-pipeline bench (cloister-747d98)", () => {
     await resetTrustStore();
     results.push(await benchStep("Replay ledger + lease counter (DO RPC)", PER_STEP_N, async (i) => {
       const result = await trustStore.verifyLeaseAndAdvanceChain({
-        peerFp: "sha256:abc123def456", certFp, nonce: `${SAMPLE_NONCE_B64}-${i}`, signedTs: HAPPY_NOW_MS, nowMs: HAPPY_NOW_MS,
+        peerFp: "sha256:abc123def456", certFp, ephemeralPubkey: base64UrlEncode(ephemeralPubkey),
+        nonce: `${SAMPLE_NONCE_B64}-${i}`, signedTs: HAPPY_NOW_MS, nowMs: HAPPY_NOW_MS,
       });
       if (result.replayed) throw new Error("not fresh");
     }));

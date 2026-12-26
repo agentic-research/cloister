@@ -14,7 +14,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { abortAllDurableObjects, env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { PENDING_BATCH, type TrustStore } from "../../src/trust-store.ts";
-import { recordSeenNonce } from "../../src/storage/seen-nonces.ts";
+import { recordSeenNonce, type SeenRequest } from "../../src/storage/seen-nonces.ts";
 import {
   MAX_RETRY_ATTEMPTS,
   RETRY_BACKOFF_MS,
@@ -184,11 +184,15 @@ describe("the trust store's alarm: when it runs", () => {
 });
 
 describe("the trust store's alarm: the nonce ledger", () => {
+  /** A request `ephemeralPubkey` signed, as the ledger holds it. */
+  const signedBy = (ephemeralPubkey: string, nonce: string, tsMs: number): SeenRequest =>
+    ({ ephemeralPubkey, nonce, certFp: `certificate-of-${ephemeralPubkey}`, tsMs });
+
   it("a run prunes the nonces past their retention and keeps the rest", async () => {
     const stub = trustStore("sweep");
     await runInDurableObject(stub, (_, state) => {
-      recordSeenNonce(state.storage.sql, "cert-a", "nonce-recent", now - 1_000);
-      recordSeenNonce(state.storage.sql, "cert-b", "nonce-ancient", now - DAY);
+      recordSeenNonce(state.storage.sql, signedBy("key-a", "nonce-recent", now - 1_000));
+      recordSeenNonce(state.storage.sql, signedBy("key-b", "nonce-ancient", now - DAY));
     });
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     expect(await runDurableObjectAlarm(stub)).toBe(true);
@@ -198,8 +202,8 @@ describe("the trust store's alarm: the nonce ledger", () => {
     }]);
     // A nonce the ledger holds is not fresh, and one it pruned is.
     await runInDurableObject(stub, (_, state) => {
-      expect(recordSeenNonce(state.storage.sql, "cert-a", "nonce-recent", now).fresh).toBe(false);
-      expect(recordSeenNonce(state.storage.sql, "cert-b", "nonce-ancient", now).fresh).toBe(true);
+      expect(recordSeenNonce(state.storage.sql, signedBy("key-a", "nonce-recent", now)).fresh).toBe(false);
+      expect(recordSeenNonce(state.storage.sql, signedBy("key-b", "nonce-ancient", now)).fresh).toBe(true);
     });
   });
 
@@ -207,7 +211,7 @@ describe("the trust store's alarm: the nonce ledger", () => {
     const stub = trustStore("sweep-fails");
     await stub.enqueuePendingAttestation(write());
     await runInDurableObject(stub, (_, state) => {
-      recordSeenNonce(state.storage.sql, "cert-b", "nonce-ancient", now - DAY);
+      recordSeenNonce(state.storage.sql, signedBy("key-b", "nonce-ancient", now - DAY));
     });
     await inStore(stub,
       "CREATE TRIGGER refuse_prune BEFORE DELETE ON seen_nonces " +

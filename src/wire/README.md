@@ -25,7 +25,8 @@ LLO's `rs/ll-open/sign/` and the Go bindings in
 | `manifest.ts` | `struct Manifest` | Fixed-176-byte leyline-net per-message header: sequence number + Ed25519 pubkey + signature + content hash. Per ADR-0005. |
 | `tool-call.ts` | `struct ToolCall` | Request payload: `upstreamId` + `toolName` + `argumentsJson` (canonical JSON, opaque). Three-pointer, zero data words. |
 | `tool-result.ts` | `struct ToolResult`, `Content`, `BinaryContent` | Response payload: `content[]` list + `isError` bool. `Content` is a union over text / binary / resource. Implements composite-list element shape (tag word + inline data+ptr per element). |
-| `signet-verify.ts` | (wasm32 FFI) | TypeScript wrapper over the in-tree leyline-sign wasm: `verifyCertChain(certDer, masterPubkey)` with alloc/free in linear memory. **Verification only** — no signing in cloister, no key custody. |
+| `certificate.ts` | X.509, DER | A certificate signed with Ed25519, as bytes: `certificate` writes the one its signed part and its signature make, and `certificateParts` reads the two from one written so. |
+| `signet-verify.ts` | (wasm32 FFI) | `verifyCertChain(certDer, masterPubkey)`: the master's signature over the certificate as sent (`certificate.ts`), then the in-tree leyline-sign wasm's checks and claims, with alloc/free in linear memory. **Verification only** — no signing in cloister, no key custody. |
 
 ## How they compose
 

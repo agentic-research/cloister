@@ -1577,6 +1577,63 @@ as it answers, and a read can fail.
 Threat model §11 row L.33. Tests: `test/routes/well-known.test.ts`,
 `test/routes/ca-bundle.test.ts`, `test/routes/published-actor.test.ts`.
 
+## Amendment 2026-12-26 — a request is known by the key that signed it (cloister-ca2582)
+
+**Context.** A lease signs a request's method, URL, time, nonce and body
+under the key its certificate names. The replay ledger named a request by the
+digest of its certificate and its nonce. The certificate is not part of what
+the request's signature covers, and one key may have more than one: a renewed
+certificate names the key the last one did. A certificate's digest is over its
+bytes as sent, while interlace-spec 0.1.0 §2 has its authority's signature
+checked over the signed part encoded again. So the two name one certificate
+only where the bytes sent are the ones the authority made.
+
+**Decision.**
+
+- The ledger names a request by what its signature binds: the key it verified
+  under and the nonce it covers (`ephemeral_pubkey`, `nonce`; interlace-spec
+  0.2.0-draft [REPLAY.md](../../interlace-spec/0.2.0-draft/REPLAY.md) §2). A
+  request is admitted once per key, whatever certificate it comes with.
+- A certificate is taken as its authority made it, byte for byte. DER writes a
+  value one way, so the signed part and the signature make one certificate.
+  One function writes it from the two (`certificate`,
+  `src/wire/certificate.ts`), for a run's authority and for the verifier,
+  which writes a certificate again from the parts it reads in it and compares.
+- The authority's signature is checked over the signed part as it stands in
+  the certificate (RFC 5280 §4.1.1.3), as Go's `crypto/x509` checks one, and
+  before anything else reads it. ley-line-open's verifier reads the
+  certificate after that and makes its own checks, over the part encoded again
+  as 0.1.0 has it.
+- The table keeps its first key, `(cert_fp, nonce)`. A row written before it
+  held the signing key names its certificate alone, and refuses its request
+  again by that until the hourly sweep removes the row.
+
+**Consequences.**
+
+- `cert_fp`, which the lease counter folds and a disclosure page carries, is
+  the digest of the certificate the authority made.
+- Each request of a key needs a nonce of its own across the key's
+  certificates. A caller that draws one per request, as 0.1.0 has it, changes
+  nothing.
+- A certificate written any other way is refused before it is parsed, and so
+  is one another key signed. A run's authority writes its certificates with
+  that function, and Go's `crypto/x509`, which signet mints with, writes DER.
+- The check costs one more Ed25519 verification for each request, about 60 µs
+  in the test pool, where the wasm's whole check takes about 140.
+- Once ley-line-open's verifier checks the bytes it is given, this check
+  repeats it and goes.
+
+Rejected: a request known by its nonce alone, since a peer that saw another's
+nonce in time could use it up; a list of the encodings to refuse, since it
+would have to name every one; and a new table read beside the old for an hour,
+since the old one's key still says what its rows mean.
+
+Threat model §11 rows C.11 and M.5. Tests: `test/spec/interlace-replay.test.ts`,
+`test/wire/certificate.test.ts`, `test/wire/signet-verify.test.ts`,
+`test/storage/seen-nonces.test.ts`, `test/trust-store.test.ts`,
+`test/storage/trust-store-added-columns.test.ts`,
+`test/routes/lease-middleware.test.ts`.
+
 ## See also
 
 - [ADR-0001](0001-workerd-mcp-gateway.md) — workerd choice; closes the

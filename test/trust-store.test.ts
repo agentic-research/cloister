@@ -184,11 +184,13 @@ describe("TrustStore.enqueuePendingAttestation (RPC)", () => {
 describe("TrustStore.verifyLeaseAndAdvanceChain (RPC, cloister-ee51b8)", () => {
   const PEER_FP = "sha256:test-peer-ee51b8";
   const CERT_FP = "sha256:test-cert-ee51b8";
+  /** An ephemeral public key as the lease step is given it: 32 bytes, in base64url. */
+  const KEY = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
   it("genesis call: returns seq=1 + computed chain hash, NOT replayed", async () => {
     const stub = freshStub();
     const r = await stub.verifyLeaseAndAdvanceChain({
-      peerFp: PEER_FP, certFp: CERT_FP, nonce: "nonce-1", signedTs: 1_000, nowMs: 1_000,
+      peerFp: PEER_FP, certFp: CERT_FP, ephemeralPubkey: KEY, nonce: "nonce-1", signedTs: 1_000, nowMs: 1_000,
     });
     expect(r.replayed).toBe(false);
     if (!r.replayed) {
@@ -200,10 +202,10 @@ describe("TrustStore.verifyLeaseAndAdvanceChain (RPC, cloister-ee51b8)", () => {
   it("second call: monotonic seq advance + chain extension", async () => {
     const stub = freshStub();
     await stub.verifyLeaseAndAdvanceChain({
-      peerFp: PEER_FP, certFp: CERT_FP, nonce: "nonce-1", signedTs: 1_000, nowMs: 1_000,
+      peerFp: PEER_FP, certFp: CERT_FP, ephemeralPubkey: KEY, nonce: "nonce-1", signedTs: 1_000, nowMs: 1_000,
     });
     const r2 = await stub.verifyLeaseAndAdvanceChain({
-      peerFp: PEER_FP, certFp: CERT_FP, nonce: "nonce-2", signedTs: 2_000, nowMs: 2_000,
+      peerFp: PEER_FP, certFp: CERT_FP, ephemeralPubkey: KEY, nonce: "nonce-2", signedTs: 2_000, nowMs: 2_000,
     });
     expect(r2.replayed).toBe(false);
     if (!r2.replayed) {
@@ -211,10 +213,10 @@ describe("TrustStore.verifyLeaseAndAdvanceChain (RPC, cloister-ee51b8)", () => {
     }
   });
 
-  it("duplicate (cert_fp, nonce) returns replayed:true; chain does NOT advance", async () => {
+  it("a nonce its key has signed with before returns replayed:true; chain does NOT advance", async () => {
     const stub = freshStub();
     const r1 = await stub.verifyLeaseAndAdvanceChain({
-      peerFp: PEER_FP, certFp: CERT_FP, nonce: "nonce-dup", signedTs: 1_000, nowMs: 1_000,
+      peerFp: PEER_FP, certFp: CERT_FP, ephemeralPubkey: KEY, nonce: "nonce-dup", signedTs: 1_000, nowMs: 1_000,
     });
     expect(r1.replayed).toBe(false);
     if (r1.replayed) throw new Error("first call should not be replayed");
@@ -224,10 +226,10 @@ describe("TrustStore.verifyLeaseAndAdvanceChain (RPC, cloister-ee51b8)", () => {
     expect(beforeReplay?.seq).toBe(1);
     const headHashBefore = beforeReplay?.last_chain_hash;
 
-    // Replay the same (cert_fp, nonce). MUST be rejected and MUST NOT
-    // advance the counter.
+    // Replay the same request. MUST be rejected and MUST NOT advance the
+    // counter.
     const r2 = await stub.verifyLeaseAndAdvanceChain({
-      peerFp: PEER_FP, certFp: CERT_FP, nonce: "nonce-dup", signedTs: 2_000, nowMs: 2_000,
+      peerFp: PEER_FP, certFp: CERT_FP, ephemeralPubkey: KEY, nonce: "nonce-dup", signedTs: 2_000, nowMs: 2_000,
     });
     expect(r2.replayed).toBe(true);
 
@@ -238,6 +240,20 @@ describe("TrustStore.verifyLeaseAndAdvanceChain (RPC, cloister-ee51b8)", () => {
     expect(afterReplay?.last_chain_hash).toBe(headHashBefore);
   });
 
+  it("a request is known by its key and its nonce: another certificate for the key is a replay, and another key is not", async () => {
+    // ADR-0007, amended 2026-12-26.
+    const stub = freshStub();
+    const step = (certFp: string, ephemeralPubkey: string) => stub.verifyLeaseAndAdvanceChain({
+      peerFp: PEER_FP, certFp, ephemeralPubkey, nonce: "nonce-1", signedTs: 1_000, nowMs: 1_000,
+    });
+    expect(await step(CERT_FP, KEY)).toMatchObject({ replayed: false, seq: 1 });
+    expect(await step("sha256:a-renewed-certificate", KEY)).toEqual({ replayed: true });
+    expect((await stub.getLeaseCounter(PEER_FP))?.seq).toBe(1);
+
+    // The nonce is another key's too, which drew it for itself.
+    expect(await step("sha256:another-certificate", "B".repeat(43))).toMatchObject({ replayed: false, seq: 2 });
+  });
+
   it("folds the timestamp the caller signed; updated_at and the replay ledger take the gateway's clock", async () => {
     // ADR-0007, amendment 2026-12-22: a peer reconstructs the chain from
     // the X-Signet-Ts it signed, and the gateway reads the request later.
@@ -245,7 +261,7 @@ describe("TrustStore.verifyLeaseAndAdvanceChain (RPC, cloister-ee51b8)", () => {
     const signedTs = 1_000;
     const nowMs = 100_000;
     const r = await stub.verifyLeaseAndAdvanceChain({
-      peerFp: PEER_FP, certFp: CERT_FP, nonce: "nonce-clock", signedTs, nowMs,
+      peerFp: PEER_FP, certFp: CERT_FP, ephemeralPubkey: KEY, nonce: "nonce-clock", signedTs, nowMs,
     });
     if (r.replayed) throw new Error("first call should not be replayed");
     expect(r.last_chain_hash).toBe(await nextChainHash(ZERO_HASH, CERT_FP, "nonce-clock", signedTs));
@@ -256,7 +272,7 @@ describe("TrustStore.verifyLeaseAndAdvanceChain (RPC, cloister-ee51b8)", () => {
     // envelope is still refused.
     expect(await stub.pruneSeenNonces((signedTs + nowMs) / 2)).toBe(0);
     const replay = await stub.verifyLeaseAndAdvanceChain({
-      peerFp: PEER_FP, certFp: CERT_FP, nonce: "nonce-clock", signedTs, nowMs: nowMs + 1,
+      peerFp: PEER_FP, certFp: CERT_FP, ephemeralPubkey: KEY, nonce: "nonce-clock", signedTs, nowMs: nowMs + 1,
     });
     expect(replay.replayed).toBe(true);
   });
@@ -274,7 +290,7 @@ describe("TrustStore.verifyLeaseAndAdvanceChain (RPC, cloister-ee51b8)", () => {
     const results = await Promise.all(calls.map(async (call) => ({
       call,
       result: await stub.verifyLeaseAndAdvanceChain({
-        peerFp: PEER_FP, certFp: CERT_FP, ...call, nowMs: 5_000,
+        peerFp: PEER_FP, certFp: CERT_FP, ephemeralPubkey: KEY, ...call, nowMs: 5_000,
       }),
     })));
 
@@ -317,7 +333,7 @@ describe("TrustStore.verifyLeaseAndAdvanceChain (RPC, cloister-ee51b8)", () => {
       // Each vector continues the chain the one before it left.
       expect(v.inputs.prev_chain_hash).toBe(head);
       const r = await stub.verifyLeaseAndAdvanceChain({
-        peerFp: SPEC_PEER_FP, certFp: v.inputs.cert_fp, nonce: v.inputs.nonce_b64,
+        peerFp: SPEC_PEER_FP, certFp: v.inputs.cert_fp, ephemeralPubkey: KEY, nonce: v.inputs.nonce_b64,
         signedTs: v.inputs.ts_ms, nowMs: v.inputs.ts_ms + 5_000,
       });
       expect(r.replayed).toBe(false);
@@ -389,7 +405,7 @@ describe("TrustStore.peerHasChain (RPC)", () => {
     const stub = freshStub();
     expect(await stub.peerHasChain(PEER)).toBe(false);
     await stub.verifyLeaseAndAdvanceChain({
-      peerFp: PEER, certFp: "f".repeat(64), nonce: "AAAAAAAAAAAAAAAAAAAAAA",
+      peerFp: PEER, certFp: "f".repeat(64), ephemeralPubkey: "A".repeat(43), nonce: "AAAAAAAAAAAAAAAAAAAAAA",
       signedTs: 1_700_000_000_000, nowMs: 1_700_000_000_000,
     });
     expect(await stub.peerHasChain(PEER)).toBe(true);
@@ -406,7 +422,7 @@ describe("TrustStore.peerHasChain (RPC)", () => {
       if (pending) await holdPending(stub, baseWrite({ contentHash: HASH_B }));
       if (counted) {
         await stub.verifyLeaseAndAdvanceChain({
-          peerFp: PEER, certFp: "f".repeat(64), nonce: "AAAAAAAAAAAAAAAAAAAAAA",
+          peerFp: PEER, certFp: "f".repeat(64), ephemeralPubkey: "A".repeat(43), nonce: "AAAAAAAAAAAAAAAAAAAAAA",
           signedTs: 1_700_000_000_000, nowMs: 1_700_000_000_000,
         });
       }

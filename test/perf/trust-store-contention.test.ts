@@ -54,10 +54,11 @@ async function prefillSeenNonces(rows: number): Promise<void> {
     const sql = state.storage.sql;
     for (let i = 0; i < rows; i++) {
       sql.exec(
-        `INSERT INTO seen_nonces (cert_fp, nonce, ts_ms) VALUES (?, ?, ?)`,
+        `INSERT INTO seen_nonces (cert_fp, nonce, ts_ms, ephemeral_pubkey) VALUES (?, ?, ?, ?)`,
         `prefill-cert-${(i % 8).toString(16)}`,
         `prefill-nonce-${i.toString(16).padStart(8, "0")}`,
         1_700_000_000_000 + i,
+        `prefill-key-${(i % 8).toString(16)}`,
       );
     }
   });
@@ -81,6 +82,7 @@ function summarize(samples: number[]): { mean: number; p50: number; p99: number;
 }
 
 const CERT_FP   = "sha256:bench-cert-fingerprint";
+const KEY       = "A".repeat(43); // An ephemeral public key, 32 bytes in base64url.
 const PEER_FP_A = "sha256:bench-peer-a";
 const TS_BASE   = 1_700_001_000_000;
 
@@ -100,7 +102,7 @@ describe("TrustStore contention bench (cloister-e4daae surface 2)", () => {
     for (let i = 0; i < WARMUP; i++) {
       await resetTrustStore();
       await trust.verifyLeaseAndAdvanceChain({
-        peerFp: PEER_FP_A, certFp: CERT_FP,
+        peerFp: PEER_FP_A, certFp: CERT_FP, ephemeralPubkey: KEY,
         nonce: `freshwarm-${i}`, signedTs: TS_BASE + i, nowMs: TS_BASE + i,
       });
     }
@@ -109,7 +111,7 @@ describe("TrustStore contention bench (cloister-e4daae surface 2)", () => {
       await resetTrustStore();
       const t0 = performance.now();
       const r = await trust.verifyLeaseAndAdvanceChain({
-        peerFp: PEER_FP_A, certFp: CERT_FP,
+        peerFp: PEER_FP_A, certFp: CERT_FP, ephemeralPubkey: KEY,
         nonce: `fresh-${i.toString(16)}`, signedTs: TS_BASE + i, nowMs: TS_BASE + i,
       });
       freshSamples.push(performance.now() - t0);
@@ -120,7 +122,7 @@ describe("TrustStore contention bench (cloister-e4daae surface 2)", () => {
     for (let i = 0; i < STEADY_STATE_N; i++) {
       await resetTrustStore();
       await trust.verifyLeaseAndAdvanceChain({
-        peerFp: PEER_FP_A, certFp: CERT_FP,
+        peerFp: PEER_FP_A, certFp: CERT_FP, ephemeralPubkey: KEY,
         nonce: `freshloop-${i.toString(16)}`, signedTs: TS_BASE + i, nowMs: TS_BASE + i,
       });
     }
@@ -144,7 +146,7 @@ describe("TrustStore contention bench (cloister-e4daae surface 2)", () => {
     await prefillSeenNonces(PREFILL_NONCE_ROWS);
     for (let i = 0; i < WARMUP; i++) {
       await trust.verifyLeaseAndAdvanceChain({
-        peerFp: PEER_FP_A, certFp: CERT_FP,
+        peerFp: PEER_FP_A, certFp: CERT_FP, ephemeralPubkey: KEY,
         nonce: `warm-${i.toString(16)}`, signedTs: TS_BASE + 1_000_000 + i, nowMs: TS_BASE + 1_000_000 + i,
       });
     }
@@ -152,7 +154,7 @@ describe("TrustStore contention bench (cloister-e4daae surface 2)", () => {
     for (let i = 0; i < STEADY_STATE_N; i++) {
       const t = performance.now();
       const r = await trust.verifyLeaseAndAdvanceChain({
-        peerFp: PEER_FP_A, certFp: CERT_FP,
+        peerFp: PEER_FP_A, certFp: CERT_FP, ephemeralPubkey: KEY,
         nonce: `steady-${i.toString(16)}`, signedTs: TS_BASE + 2_000_000 + i, nowMs: TS_BASE + 2_000_000 + i,
       });
       steadySamples.push(performance.now() - t);
@@ -161,7 +163,7 @@ describe("TrustStore contention bench (cloister-e4daae surface 2)", () => {
     t0 = performance.now();
     for (let i = 0; i < STEADY_STATE_N; i++) {
       await trust.verifyLeaseAndAdvanceChain({
-        peerFp: PEER_FP_A, certFp: CERT_FP,
+        peerFp: PEER_FP_A, certFp: CERT_FP, ephemeralPubkey: KEY,
         nonce: `steadyloop-${i.toString(16)}`, signedTs: TS_BASE + 3_000_000 + i, nowMs: TS_BASE + 3_000_000 + i,
       });
     }
@@ -201,7 +203,7 @@ describe("TrustStore contention bench (cloister-e4daae surface 2)", () => {
       const promises: Promise<unknown>[] = [];
       for (let j = 0; j < 5; j++) {
         promises.push(trust.verifyLeaseAndAdvanceChain({
-          peerFp: `peer-warm-${j}`, certFp: CERT_FP,
+          peerFp: `peer-warm-${j}`, certFp: CERT_FP, ephemeralPubkey: KEY,
           nonce: `cont-warm-${j}`, signedTs: TS_BASE + 5_000_000 + j, nowMs: TS_BASE + 5_000_000 + j,
         }));
       }
@@ -220,7 +222,7 @@ describe("TrustStore contention bench (cloister-e4daae surface 2)", () => {
         for (let j = 0; j < N; j++) {
           promises.push(trust.verifyLeaseAndAdvanceChain({
             peerFp: `peer-cont-${j}-${batch}`,
-            certFp: CERT_FP,
+            certFp: CERT_FP, ephemeralPubkey: KEY,
             nonce: `cont-${(base + j).toString(16)}`,
             signedTs: TS_BASE + 6_000_000 + base + j, nowMs: TS_BASE + 6_000_000 + base + j,
           }));

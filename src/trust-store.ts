@@ -321,11 +321,15 @@ export class TrustStore extends DurableObject<Env> {
     //     so of it.
     //   - media_type (ADR-0029, amended 2026-12-24): what a repository's
     //     manifest was pushed as, which the registry did not keep.
+    //   - ephemeral_pubkey (ADR-0007, amended 2026-12-26): the key a
+    //     request was signed with. A row written before names its
+    //     certificate alone, and is refused again by it until it is swept.
     addColumnWhereMissing(this.db, "peer_attestations", "bead_id");
     addColumnWhereMissing(this.db, "peer_attestations", "origins");
     addColumnWhereMissing(this.db, "peer_attestations", "request_hash");
     addColumnWhereMissing(this.db, "pending_attestations", "request_hash");
     addColumnWhereMissing(this.db, "registry_blob_membership", "media_type");
+    addColumnWhereMissing(this.db, "seen_nonces", "ephemeral_pubkey");
     // A pending row holds the rest of its write (ADR-0012, amended
     // 2026-12-24). A row in a table made before was bead_create's, the
     // queue's one writer, whose content type this is: SQLite adds a column
@@ -356,9 +360,10 @@ export class TrustStore extends DurableObject<Env> {
   }
 
   /**
-   * Atomically check the (cert_fp, nonce) replay ledger AND advance the
-   * peer's lease counter chain in ONE DO RPC + ONE SQL transaction. It is
-   * the counter's one writer, and the ledger's.
+   * Atomically check the replay ledger, which holds a request by the key
+   * that signed it and its nonce, AND advance the peer's lease counter
+   * chain in ONE DO RPC + ONE SQL transaction. It is the counter's one
+   * writer, and the ledger's.
    *
    * The lease middleware calls it on every authenticated POST /mcp, after
    * it has verified the cert and the request's signature. It does not
@@ -393,8 +398,8 @@ export class TrustStore extends DurableObject<Env> {
    *
    * Return values:
    *
-   *   - `{ replayed: true }`  — duplicate (cert_fp, nonce); caller MUST
-   *     reject as replay. Counter NOT advanced.
+   *   - `{ replayed: true }`  — the key has signed with this nonce
+   *     before; caller MUST reject as replay. Counter NOT advanced.
    *   - `{ replayed: false, seq, last_chain_hash }` — fresh; counter
    *     advanced. Caller proceeds with dispatch.
    *
@@ -418,11 +423,13 @@ export class TrustStore extends DurableObject<Env> {
    * `interlace-spec/0.1.0/test-vectors/lease-counter.json`.
    */
   async verifyLeaseAndAdvanceChain(args: {
-    peerFp:   string;
-    certFp:   string;
-    nonce:    string;
-    signedTs: number;
-    nowMs:    number;
+    peerFp:          string;
+    certFp:          string;
+    /** The key the request verified under, in base64url (`SeenRequest`). */
+    ephemeralPubkey: string;
+    nonce:           string;
+    signedTs:        number;
+    nowMs:           number;
   }): Promise<
     | { replayed: true }
     | { replayed: false; seq: number; last_chain_hash: string }
@@ -448,7 +455,12 @@ export class TrustStore extends DurableObject<Env> {
       let replayed = false;
       try {
         this.ctx.storage.transactionSync(() => {
-          const nonceResult = recordSeenNonceHelper(this.db, args.certFp, args.nonce, args.nowMs);
+          const nonceResult = recordSeenNonceHelper(this.db, {
+            certFp:          args.certFp,
+            ephemeralPubkey: args.ephemeralPubkey,
+            nonce:           args.nonce,
+            tsMs:            args.nowMs,
+          });
           if (!nonceResult.fresh) {
             replayed = true;
             throw REPLAY_SENTINEL;

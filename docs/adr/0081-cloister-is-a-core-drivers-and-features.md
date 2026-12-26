@@ -6,7 +6,7 @@ tags: [architecture, core, drivers, features, layering, tcb, budget]
 tracking-bead: cloister-ca2582
 # A coarse ceiling on core's size in lines, read by lint/layers.mjs (§4). A
 # tripwire, not a target: raising it is a change here that says why.
-core-budget: 27000
+core-budget: 28000
 relates_to:
   - 0002-edge-router-protocol-agnostic-backends.md
   - 0011-hypervisor-bundle-boundary.md
@@ -363,6 +363,30 @@ way, and decimal and base64 texts are read by their grammar
 from 4,464 lines to 4,452, as the lease counter came to have one writer, and
 credentials by 4. No driver or feature moved in. This ceiling sits 948 lines
 above core.
+
+**Raised from 27,000 to 28,000 on 2026-12-26.** With a request known by the
+key that signed it, and a certificate taken as its authority wrote it
+([ADR-0007](0007-interlace-substrate.md), amended 2026-12-26), core is 27,062
+lines, 62 over the ceiling; it was 26,937 before, 885 lines above where the
+raise above left it. The change adds 125 lines to authority, 65 of them the
+one writer of an Ed25519 certificate's bytes (`src/wire/certificate.ts`),
+which the verifier and a run's authority share. Since the raise above,
+authority had grown from 4,452 lines to 4,845: the scope grammar
+(`src/routes/lease-scope.ts`), a lease's headers read by theirs
+(`src/wire/lease-envelope.ts`), and a CA bundle held to its age, its root and
+the newest accepted (`src/storage/ca-bundle-cache.ts`,
+`src/storage/accepted-ca-bundles.ts`). The declaration grew from 11,412 lines
+to 12,017: the lock's rows are declared (`struct ClusterLock`) and read by the
+schema generated from them (`cli/lib/cluster/lockfile.mjs`), and an input's
+ref and the `server.json` it names are read by their grammars
+(`cli/lib/cluster/resolve-inputs.mjs`). Support grew from 1,491 lines to
+1,762: a command is found on PATH in one place (`cli/lib/executable.mjs`), a
+run asks whether a port is free by binding it (`cli/lib/ports.mjs`), and a
+media type and a public key are each read one way (`src/wire/media-type.ts`,
+`src/wire/public-key.ts`). Credentials grew by 68. Audit shrank from 3,598
+lines to 3,261, with the stream signer and the receipt table nothing used
+gone, and content addressing by 115. No driver or feature moved in. This
+ceiling sits 938 lines above core.
 
 What core must do is checked another way: by tests of its guarantees (§2),
 and by the import rule (§3), which keeps any one driver or feature out of

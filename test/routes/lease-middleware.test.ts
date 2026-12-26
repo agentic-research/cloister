@@ -22,6 +22,7 @@ import {
   CERT_FULL_B64,
   CERT_MINIMAL_B64,
   CERT_WRONG_MASTER_B64,
+  EPHEMERAL_PUBKEY_B64,
   MASTER_PUBKEY_B64_STD,
   NOT_AFTER,
   NOT_BEFORE,
@@ -40,6 +41,7 @@ import {
 } from "../wire/fixtures/cert-chain.ts";
 import { makeRootKey } from "../helpers/ca-bundle.ts";
 import { testAuthority, windowAt } from "../helpers/lease-cert.ts";
+import { otherEncodings } from "../helpers/other-encodings.ts";
 import { signedRequest, DEFAULT_NOW_MS, GOLDEN_POLICY } from "../helpers/signed-request.ts";
 
 // ── Fixture helpers ──────────────────────────────────────────────────────
@@ -326,7 +328,7 @@ const NEAR_NA_FUTURE_NOW_MS = (NOT_AFTER + 5)  * 1000;         // 5s past not_af
 
 // Reset replay-defense + counter state between tests. The fixture's
 // SAMPLE_NONCE_B64 is reused by every happy-path test; without this,
-// the first test recording the (cert_fp, nonce) tuple causes every
+// the first test recording its key and that nonce causes every
 // subsequent test to be rejected as a replay (correct production
 // behavior, hostile to test ergonomics).
 beforeEach(async () => {
@@ -924,6 +926,71 @@ describe("verifyAndUpsertLease — replay defense", () => {
 
     const seqAfterReplay = (await trustStub.getLeaseCounter("sha256:abc123def456"))?.seq ?? 0;
     expect(seqAfterReplay).toBe(seqBeforeReplay);  // unchanged
+  });
+
+  // What names a request is the key that signed it and its nonce, both of
+  // which its signature covers or verifies under. The certificate it came
+  // with is neither (ADR-0007, amended 2026-12-26).
+
+  it("the ledger names a request by the key its certificate carries and the nonce it sent, with that certificate's digest", async () => {
+    const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: happyHeaders() });
+    expect(await verifyAndUpsertLease({ policy: GOLDEN_POLICY, ...baseArgs(), req })).not.toHaveProperty("code");
+
+    const trustStore = env.TRUST_STORE.get(env.TRUST_STORE.idFromName("cluster"));
+    const ledger = await runInDurableObject(trustStore, (_, state) =>
+      state.storage.sql.exec("SELECT ephemeral_pubkey, nonce, cert_fp FROM seen_nonces").toArray());
+    expect(ledger).toEqual([{
+      ephemeral_pubkey: EPHEMERAL_PUBKEY_B64,
+      nonce: SAMPLE_NONCE_B64,
+      cert_fp: await certFingerprint(b64uDecode(CERT_ADMIN_B64)),
+    }]);
+  });
+
+  /** Presents `sent` with the certificate `certB64`, as a gateway that pins `authority` reads it. */
+  async function presented(sent: Awaited<ReturnType<typeof signedRequest>>, certB64: string, bundle: CABundle) {
+    const headers = new Headers(sent.request.headers);
+    headers.set("authorization", `Signet ${certB64}`);
+    const answer = await verifyAndUpsertLease({
+      policy: GOLDEN_POLICY, env, bundle, need: LEASE_ALONE, nowMs: sent.nowMs,
+      req: new Request(sent.request.url, { method: sent.request.method, headers }), body: sent.body,
+    });
+    return "code" in answer ? answer.code : "admitted";
+  }
+
+  const counted = async () =>
+    (await env.TRUST_STORE.get(env.TRUST_STORE.idFromName("cluster")).getLeaseCounter("sha256:abc123def456"))?.seq;
+
+  it("a request sent again under another certificate for its key is ERR_REPLAY", async () => {
+    const authority = await testAuthority();
+    const bundle = await authority.caBundle();
+    const first = await authority.mint({ scope: "*" }, windowAt(DEFAULT_NOW_MS, 300));
+    const renewed = await authority.mint({ scope: "*" }, windowAt(DEFAULT_NOW_MS, 301));
+    const sent = await signedRequest({ body: utf8("{}"), certB64: first });
+
+    expect(await presented(sent, first, bundle)).toBe("admitted");
+    expect(await presented(sent, renewed, bundle)).toBe(-32004);  // ERR_REPLAY
+    expect(await counted()).toBe(1);
+
+    // The other certificate is good: a request with a nonce of its own is admitted under it.
+    expect(await presented(await signedRequest({ body: utf8("{}"), certB64: renewed }), renewed, bundle)).toBe("admitted");
+    expect(await counted()).toBe(2);
+  });
+
+  it("refuses a request whose certificate is not written as its authority signed it, and counts none", async () => {
+    const authority = await testAuthority();
+    const bundle = await authority.caBundle();
+    const cert = await authority.mint({ scope: "*" });
+    const forms = otherEncodings(b64uDecode(cert));
+    expect(forms.length).toBeGreaterThan(100);
+
+    const answers: string[] = [];
+    for (const { what, bytes } of forms) {
+      const sent = await signedRequest({ body: utf8("{}"), certB64: cert });
+      const answer = await presented(sent, b64(bytes), bundle);
+      if (answer !== ERR_UNAUTHENTICATED) answers.push(`${what}: ${answer}`);
+    }
+    expect(answers).toEqual([]);
+    expect(await counted()).toBeUndefined();
   });
 });
 

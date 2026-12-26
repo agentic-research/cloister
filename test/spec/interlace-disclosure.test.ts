@@ -290,11 +290,12 @@ describe("the gateway's page is the vector's (src/routes/disclosure.ts)", () => 
     const requestHash = await blobStoreStub(own).put(request);
     expect(requestHash).toBe(READS.request_sha256_hex);
     await store.verifyLeaseAndAdvanceChain({
-      peerFp:   inputs.peer_fingerprint,
-      certFp:   await sha256Hex(cert),
-      nonce:    READS.request_fields.nonce_b64url_no_pad,
-      signedTs: READS.request_fields.ts_ms,
-      nowMs:    inputs.actor_clock_ms,
+      peerFp:          inputs.peer_fingerprint,
+      certFp:          await sha256Hex(cert),
+      ephemeralPubkey: READS.ephemeral_pubkey_b64url_no_pad,
+      nonce:           READS.request_fields.nonce_b64url_no_pad,
+      signedTs:        READS.request_fields.ts_ms,
+      nowMs:           inputs.actor_clock_ms,
     });
     await store.applyAttestation({
       peerFingerprint: inputs.peer_fingerprint,

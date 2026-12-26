@@ -862,10 +862,11 @@ the JSON-RPC dispatch. The pipeline:
    signature 64, and the timestamp only as the decimal text of its value.
    A missing or malformed header short-circuits to JSON-RPC error code
    -32001 / HTTP 401, naming the validator's kind.
-2. **Cert chain verify** — `verifyCertChain` (TS wrapper around
-   wasm32-built `leyline-sign`) checks the cert is signed by the active
-   master in the CA bundle, falling back to the previous master during
-   a rotation window. The active master is the key the gateway pins,
+2. **Cert chain verify** — `verifyCertChain` checks that the cert is, byte
+   for byte, one the active master in the CA bundle signed, falling back to
+   the previous master during a rotation window (`src/wire/certificate.ts`;
+   ADR-0007, amended 2026-12-26), and then has wasm32-built `leyline-sign`
+   check it and read its claims. The active master is the key the gateway pins,
    `INTERLACE_ROOT_PUBKEY`, which signed the bundle: the gateway takes no
    bundle that names another (`bundleRootProblem`; ADR-0007, amended
    2026-12-24). Source: LLO `rs/ll-open/sign/src/cert_chain.rs` →
