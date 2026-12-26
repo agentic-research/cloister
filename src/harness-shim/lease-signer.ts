@@ -43,17 +43,15 @@ export interface EphemeralIdentity {
   pubKeyB64: string;
 }
 
+/** The names of the four headers a lease is, lowercase. */
+export const SIGNET_HEADERS = ["authorization", "x-signet-sig", "x-signet-ts", "x-signet-nonce"] as const;
+
 /**
  * The four headers to attach to the outbound request. Keys are lowercase so
  * they merge cleanly into a `Headers` / a Node header object without case
  * collisions.
  */
-export interface SignetHeaders {
-  authorization: string;
-  "x-signet-sig": string;
-  "x-signet-ts": string;
-  "x-signet-nonce": string;
-}
+export type SignetHeaders = Record<(typeof SIGNET_HEADERS)[number], string>;
 
 /**
  * A request's lease: its four Signet headers, and the request's canonical

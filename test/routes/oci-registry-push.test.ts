@@ -13,6 +13,7 @@ import {
   NAMED_PER_CALL,
   OciRegistryRoute,
 } from "../../src/routes/oci-registry.ts";
+import { claimAnswers, FIXED_MOUNTS, OCI_PUSH_CLAIMS } from "../../src/manifest/route-claims.ts";
 import { _resetCache } from "../../src/storage/ca-bundle-cache.ts";
 import { digestBytes } from "../../src/storage/canonical.ts";
 import { recordMembership } from "../../src/storage/registry-membership.ts";
@@ -33,6 +34,7 @@ import { base64UrlEncode } from "../../src/wire/base64.ts";
 import { testAuthority, windowAt } from "../helpers/lease-cert.ts";
 import { randomBytes } from "../helpers/random-bytes.ts";
 import { receiptKey, servedReceiptKey, verifiedReceipt, type ReceiptKey } from "../helpers/receipt-key.ts";
+import { claimedPath } from "../helpers/route-claims.ts";
 import { watchedStores } from "../helpers/watched-stores.ts";
 import { wholeAnswer } from "../helpers/whole-answer.ts";
 
@@ -1073,6 +1075,34 @@ describe("OciRegistryRoute — auth gate (INTERLACE_ROOT_PUBKEY set)", () => {
     expect(blob.status).toBe(404);
     const body = await blob.json() as { errors: { code: string }[] };
     expect(body.errors[0]!.code).toBe("BLOB_UNKNOWN");
+  });
+
+  // A client that signs by OCI_PUSH_CLAIMS, as the harness shim does, signs
+  // each request the registry asks a lease of, and no other.
+  it("asks a lease of the requests OCI_PUSH_CLAIMS lists, and of no other its claims take", async () => {
+    const e = envWithGate(async () => new Response("no bundle", { status: 503 }));
+    const listed: string[] = [];
+    const refused: string[] = [];
+    let answered = 0;
+    for (const { methods, pathname } of FIXED_MOUNTS.ociRegistry.claims) {
+      if (methods === "any") throw new Error(`${pathname} claims any method, so this test cannot ask by each`);
+      for (const method of methods) {
+        const what = `${method} ${pathname}`;
+        const request = new Request(`http://x${claimedPath(pathname)}`, { method });
+        if (OCI_PUSH_CLAIMS.some((push) => claimAnswers(push, method, new URL(request.url)))) listed.push(what);
+        const { status } = await route.handle(request, e);
+        if (status === 401) refused.push(what);
+        else answered += 1;
+      }
+    }
+    expect(refused).toEqual(listed);
+    expect(listed).toEqual([
+      "PUT /v2/:name+/manifests/:reference",
+      "POST /v2/:name+/blobs/uploads/",
+      ...["GET", "HEAD", "PATCH", "PUT", "DELETE"].map((method) => `${method} /v2/:name+/blobs/uploads/:uuid`),
+    ]);
+    // The version, asked for by two paths, the catalog, the tags, a manifest and a blob, each by GET and HEAD.
+    expect(answered).toBe(12);
   });
 });
 

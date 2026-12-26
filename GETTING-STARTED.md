@@ -876,7 +876,15 @@ receipt names the actor by `INTERLACE_ACTOR_FP`, whichever key signs it, so a
 peer is given that fingerprint with the key it checks receipts by. An epoch
 holds one key, so to rotate, set a new key and a higher epoch together: a new
 key at an epoch already recorded, or an epoch older than the newest recorded,
-signs nothing, and the gateway logs why.
+signs nothing, and the gateway logs why. Node makes a key, whose last 32 bytes
+are its public half:
+
+```sh
+node -e '
+  const { d, x } = require("node:crypto").generateKeyPairSync("ed25519").privateKey.export({ format: "jwk" });
+  console.log(Buffer.concat([d, x].map((half) => Buffer.from(half, "base64url"))).toString("base64"));
+'
+```
 
 > **Why not `.dev.vars`?** Named no file, `wrangler dev` binds `.dev.vars`
 > in place of `.env.local`, so one there dropped every value of

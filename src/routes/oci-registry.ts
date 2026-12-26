@@ -7,10 +7,10 @@
 // the v2 API.
 //
 // Phase 2 (cloister-3a3b0d): the upload surface — `POST/PATCH/PUT
-// /v2/<name>/blobs/uploads/*` plus `PUT /v2/<name>/manifests/<reference>`.
-// External tools (oras, cosign, Zarf, `docker push`, `crane push`) can
-// push artifacts INTO cloister's BlobStore using the standard OCI
-// Distribution Spec v1.1 wire shape.
+// /v2/<name>/blobs/uploads/*` plus `PUT /v2/<name>/manifests/<reference>`,
+// in the standard OCI Distribution Spec v1.1 wire shape. An OCI client that
+// signs no lease, as no stock one does, pushes INTO cloister's BlobStore
+// through the harness shim (ADR-0040, amended three times 2026-12-26).
 //
 // Substrate map:
 //   - Blobs (manifests + configs + layer tarballs) are content-addressed
@@ -48,9 +48,10 @@
 // `sha256:<hex>` form. The route disambiguates by prefix.
 //
 // Auth posture:
-//   Reads of what a repository holds are anonymous. A push's requests, the
-//   ones that ask after an upload or end it included, are lease-gated
-//   whenever the gate enforces
+//   Reads of what a repository holds are anonymous. A push's requests
+//   (`OCI_PUSH_CLAIMS`, src/manifest/route-claims.ts), the ones that ask
+//   after an upload or end it included, are lease-gated whenever the gate
+//   enforces
 //   (`gateAndVerify`, ADR-0053; deployment-binding granularity, parallel to
 //   the disclosure endpoint pattern in `src/routes/disclosure.ts`). The
 //   required scope is `oci:write:<name>` — derived from the repo path.

@@ -8,7 +8,10 @@ client that cannot sign reaches the gateway's `/mcp` through it the same way
 ([what it forwards](#what-it-forwards)), and there the shim relays a 2xx
 answer once the receipt the gateway signs for it verifies
 ([what it checks](#what-it-checks)), keeping the receipt, when it is named a
-file, before it relays the answer ([what it keeps](#what-it-keeps)).
+file, before it relays the answer ([what it keeps](#what-it-keeps)). An OCI
+client that cannot sign pushes to the gateway's registry through it too, where
+its operator gives it that surface
+([push an image through it](#push-an-image-through-it)).
 
 The harness ends up holding a **localhost URL only** — not the LLM API key
 (vaulted in cloister, injected inside the `CredentialVault` DO) and not the
@@ -47,9 +50,10 @@ its settings from the environment (`settings.ts`):
 |---|---|
 | `CLOISTER_BASE_URL` | the gateway's origin, e.g. `https://cloister.example`: a scheme, a host and a port, with no path, query, fragment, username or password (the shim refuses one written otherwise, naming the setting and not its value) |
 | `HARNESS_SHIM_PORT` | local listen port, 1 to 65535 in decimal digits with no leading zero (`8799` when unset or empty; the shim refuses any other text at start) |
+| `HARNESS_SHIM_SURFACES` | the surfaces of the gateway it forwards to: `mcp`, `vault` and `oci`, each at most once, with a comma and nothing else between two (`mcp,vault` when unset or empty, the two a harness uses; [what it forwards](#what-it-forwards)) |
 | `HARNESS_SHIM_CERTIFICATE_COMMAND` | the absolute path of a program the shim runs, with no arguments, each time it needs a certificate |
-| `HARNESS_SHIM_PRESERVE_AUTH` | set to any text to carry the harness's own `Authorization` on, as an audit run does |
-| `HARNESS_SHIM_RECEIPT_KEY` | the base64 of the 32-byte Ed25519 public key the gateway signs its receipts with, in either alphabet, padded or not; with none the shim answers `/mcp` itself ([what it checks](#what-it-checks)) |
+| `HARNESS_SHIM_PRESERVE_AUTH` | set to any text to carry the harness's own `Authorization` on to the vault proxy, as an audit run does |
+| `HARNESS_SHIM_RECEIPT_KEY` | the base64 of the 32-byte Ed25519 public key the gateway signs its receipts with, in either alphabet, padded or not; with none the shim answers `/mcp`, and a push to the registry, itself ([what it checks](#what-it-checks)) |
 | `HARNESS_SHIM_RECEIPT_EPOCH` | the epoch the gateway signs at, in decimal digits with no leading zero (`1` when unset or empty, as the gateway reads `RECEIPT_EPOCH`) |
 | `HARNESS_SHIM_RECEIPT_ACTOR_FP` | the fingerprint of the actor the gateway names, as the gateway publishes it: `sha256:` and 64 lowercase hex digits (the SHA-256 of the key when unset or empty, which the receipts of a gateway that names no actor name) |
 | `HARNESS_SHIM_RECEIPT_LOG` | the absolute path of the file, in a directory that exists, the shim keeps each receipt it verifies in, which it makes readable and writable by its owner alone when there is none; with none it keeps no receipt ([what it keeps](#what-it-keeps)) |
@@ -98,6 +102,34 @@ export ANTHROPIC_BASE_URL="http://127.0.0.1:8799/vault/proxy/anthropic"
 The harness sets **no API key** — the key lives in the vault, keyed by the
 service name, and is injected inside cloister.
 
+## Push an image through it
+
+The gateway's registry admits each request of a push by a lease that covers
+`oci:write:<name>`, and a stock OCI client signs none. A shim given the
+registry signs for it. It takes the settings above, with two of its own: the
+surface, and a program that prints a certificate of that scope.
+
+```sh
+export HARNESS_SHIM_SURFACES=oci
+export HARNESS_SHIM_CERTIFICATE_COMMAND=/usr/local/bin/print-push-certificate
+node src/harness-shim/main.ts
+```
+
+Then name the shim's address as the registry's:
+
+```sh
+docker buildx imagetools create \
+  --tag 127.0.0.1:8799/cloister/router:1.0 \
+  ghcr.io/example/router:1.0
+```
+
+The shim holds each request whole while it signs it, so it needs memory for the
+largest layer a client sends in one, up to the 256 MiB the registry takes. While
+it runs, every program on the machine that reaches its port pushes with its
+certificate, so start it for one repository and stop it after
+([the pod guide](../../docs/deployment/cluster-in-a-pod.md#push-an-image) says
+what the gateway needs, and what an error means).
+
 ## What it forwards
 
 The shim takes a request that a program on its machine sends it by a loopback
@@ -106,19 +138,27 @@ browser sends what the pages it shows ask it to (ADR-0040, amended twice
 2026-12-26). Every program on the machine that reaches its port is answered
 alike, the harness or another.
 
-It forwards a request to two of the gateway's surfaces alone, the paths
-[`src/manifest/route-paths.ts`](../manifest/route-paths.ts) writes and the
-gateway's routes read: the MCP edge, `/mcp`, and the vault proxy, every path
-beneath `/vault/proxy/`. It reads a request's target onto the gateway's origin
-with the URL parser, so a path's dot segments are resolved as the gateway
-resolves them, and answers any other request itself, before it asks for a
-certificate:
+It forwards a request to the surfaces of the gateway it is given, and to no
+other (`HARNESS_SHIM_SURFACES`; ADR-0040, amended three times 2026-12-26):
+
+| Surface | Its paths | Which requests it signs |
+|---|---|---|
+| `mcp` | the MCP edge, `/mcp` | each |
+| `vault` | the vault proxy, every path beneath `/vault/proxy/` | each |
+| `oci` | the registry, `/v2` and every path beneath it | the requests of a push: the `POST` that begins an upload, each request of that upload, and the `PUT` of a manifest (`OCI_PUSH_CLAIMS`, [`src/manifest/route-claims.ts`](../manifest/route-claims.ts)). The registry answers any other whoever asks, so the shim sends one on with no lease, and asks for no certificate for it |
+
+They are the paths the gateway's own routes read
+([`src/manifest/route-paths.ts`](../manifest/route-paths.ts)). `cloister run`
+names its shim no surface, so a run's agent reaches the first two alone. The
+shim reads a request's target onto the gateway's origin with the URL parser, so
+a path's dot segments are resolved as the gateway resolves them, and answers any
+other request itself, before it asks for a certificate:
 
 | Request | Answer |
 |---|---|
 | one whose `Host` is not `127.0.0.1`, `localhost` or `[::1]`, at any port | `403 {"error":"shim_not_a_loopback_name","names":["127.0.0.1","localhost","[::1]"]}` |
 | one a web page asked for, which a browser says by `Origin`, or by a `Sec-Fetch-Site` other than `none` | `403 {"error":"shim_sent_by_a_page"}` |
-| a path on neither surface | `404 {"error":"shim_not_a_surface","surfaces":["/mcp","/vault/proxy/"]}` |
+| a path on none of its surfaces | `404 {"error":"shim_not_a_surface","surfaces":["/mcp","/vault/proxy/"]}`, which names each it is given |
 | a target that is not a path (absolute-form, `*`) | `400 {"error":"shim_not_a_path"}` |
 
 It signs the URL it sends: the gateway's origin, then the path and the query
@@ -137,21 +177,26 @@ came in, with its length. Two kinds of line stay behind:
   `TE`, `Trailer`, `Transfer-Encoding`, `Upgrade`, `Expect`, which the shim
   answers itself, `Proxy-Authenticate` and `Proxy-Authorization`. So do an
   interim (1xx) answer, the text beside an answer's status, and trailers.
-- What the shim writes itself, which is never the harness's: `Host`,
-  `Content-Length`, the lease's `Authorization` and `X-Signet-*`, and
-  `X-Harness-Authorization`, which carries the harness's own `Authorization`
-  in an audit run and is sent in no other.
+- What the shim writes itself, which is never the harness's, on a request it
+  signs or on one it does not: `Host`, `Content-Length`, the lease's
+  `Authorization` and `X-Signet-*`, and `X-Harness-Authorization`, which carries
+  the harness's own `Authorization` to the vault proxy in an audit run and is
+  sent nowhere else.
 
 A lease signs a `GET`'s content, and a `HEAD`'s, as empty (interlace-spec 0.1.0
 §3.2), so the shim sends none on.
 
 What becomes of an exchange that one end leaves, or that fails:
 
-| What happens | On the vault proxy | On `/mcp` |
+| What happens | On the vault proxy, and where the registry is read | On `/mcp`, and for a push |
 |---|---|---|
 | the harness leaves | the shim ends its request to the gateway, and the vault its request to the provider | once the harness's request is whole, the exchange is carried to its end: its receipt is the operator's record of what the gateway did |
 | an answer breaks off | the harness's answer breaks off too, and the shim says so on stderr | `502 {"error":"shim_failure"}`, and no byte of the answer; the shim says why on stderr |
 | the gateway cannot be reached | `502 {"error":"shim_failure"}`; the shim says why on stderr | the same |
+
+It asks for a certificate once a request is whole, however long its content
+takes to arrive, so a layer that a client reads from elsewhere as it sends it is
+signed under a certificate that is valid then.
 
 It asks the gateway with Node's own client, so Node's settings hold: the
 certificates Node trusts, and a proxy from the environment where
@@ -170,12 +215,13 @@ The gateway signs each 2xx answer it gives a request admitted by a lease: its
 `Interlace-Receipt` commits to the request the lease signed and to the answer
 as the gateway wrote it, its status, the headers
 [RECEIPTS.md](../../interlace-spec/0.2.0-draft/RECEIPTS.md) §2.1 lists, and
-its body. On `/mcp` the shim holds each answer to it as a peer of the gateway
-does (§2.2.1), with the verifier a peer runs (`verifyReceiptPLive`,
+its body. On `/mcp`, and for each request of a push, the shim holds each answer
+to it as a peer of the gateway does (§2.2.1), with the verifier a peer runs
+(`verifyReceiptPLive`,
 [`src/wire/receipt-verify.ts`](../wire/receipt-verify.ts)), over the request
 its lease signed and the answer as it arrived:
 
-| Answer on `/mcp` | What the harness receives |
+| Answer on `/mcp`, or to a push | What the harness receives |
 |---|---|
 | a 2xx whose receipt verifies | the answer as the gateway wrote it, its receipt with it, once the receipt is kept when the shim is named a log |
 | a 2xx whose receipt verifies, from a shim that cannot keep it | `500 {"error":"shim_receipt_not_kept"}`, and no byte of the answer; the shim says why on stderr ([what it keeps](#what-it-keeps)) |
@@ -187,6 +233,8 @@ It asks for the answer in the identity coding, whatever the harness asked
 for, since a receipt commits to the answer as the gateway wrote it, and reads
 it whole before it relays a byte. The vault proxy signs no receipt yet
 (§2.6), so its answers stream back unchecked, from a shim with a key or none.
+The registry signs none for a request no lease admitted, so what a client reads
+there streams back too, and the client checks it by its digest.
 
 `cloister run` gives its shim the key, epoch and fingerprint of the run's
 authority, which signs the receipts of the run's gateway. Started by hand, the
@@ -221,11 +269,11 @@ checks it at any later time against the request it commits to and the answer
 as it arrived (§2.2.2), which only the shim holds. A shim named a file by
 `HARNESS_SHIM_RECEIPT_LOG` writes each receipt that verifies there, one record
 a line (JSON Lines), and relays the answer once the record's line is written
-whole and its data is on the disk (`receipt-log.ts`). So each answer the
-harness receives on `/mcp` has its record in the file, and a last line written
-in part, as a shim stopped while it wrote leaves, is a record whose answer was
-not relayed. A whole record's answer may not have reached the harness, which
-may have gone away once the record was written.
+whole and its data is on the disk (`receipt-log.ts`). So each 2xx answer the
+harness receives on `/mcp`, or to a push, has its record in the file, and a last
+line written in part, as a shim stopped while it wrote leaves, is a record whose
+answer was not relayed. A whole record's answer may not have reached the
+harness, which may have gone away once the record was written.
 
 Each record is a JSON object of the format `cloister/kept-receipt/v1`:
 
@@ -233,7 +281,7 @@ Each record is a JSON object of the format `cloister/kept-receipt/v1`:
 |---|---|
 | `version` | `"cloister/kept-receipt/v1"` |
 | `receipt` | the `Interlace-Receipt` header's value, as the answer carried it |
-| `request` | the base64 of the canonical bytes the request's lease signed: its method, URL, time, nonce and body (interlace-spec §3.2) |
+| `request` | the base64 of the canonical bytes the request's lease signed: its method, URL, time, nonce and body (interlace-spec §3.2), so a push's record holds what it pushed |
 | `status` | the answer's status |
 | `headers` | each header of the answer the receipt commits to (RECEIPTS.md §2.1), as it arrived |
 | `body` | the base64 of the answer's body, as it arrived |
@@ -317,8 +365,16 @@ The shim doesn't change that boundary; it only carries the lease.
   shim other routes the gateway serves, and targets that are not paths, and
   watches it answer each itself, asking for no certificate and sending
   nothing; a request on a surface reaches the gateway at the URL it was
-  signed over; and a redirect the gateway answers with reaches the client as
-  the gateway wrote it, while the place it names receives nothing.
+  signed over; a redirect the gateway answers with reaches the client as
+  the gateway wrote it, while the place it names receives nothing; and a shim
+  forward to the surfaces its setting names alone.
+- **What it does for a push** — `lint/test/harness-shim-registry.test.mjs` puts
+  the shim before a stand-in for the registry, and watches it sign each request
+  of a push, relay the answer once its receipt verifies, and send any other
+  request on with no lease and none of the client's credential;
+  `gen/test/emit-workerd-code.test.mjs` pushes an image through it into the
+  gateway's built code, to the one repository its certificate names, and pulls
+  it with no lease.
 - **What it checks** — `lint/test/harness-shim-receipts.test.mjs` puts the
   shim before a stand-in that signs with the gateway's receipt emitter, and
   watches it relay a 2xx whose receipt verifies, refuse one with none, one
@@ -338,7 +394,8 @@ The shim doesn't change that boundary; it only carries the lease.
   record of an answer from `wrangler dev` as an auditor does.
 - **Its certificates** — `lint/test/harness-shim-cert-source.test.mjs` holds
   the identity checks, the renewal, the run's channel and the program, with
-  certificates a run's authority issued; `lint/test/harness-shim-lifeline.test.mjs`
+  certificates a run's authority issued, and that a certificate is asked for once
+  the request is whole; `lint/test/harness-shim-lifeline.test.mjs`
   starts the shim as a run does, and watches it ask over its channel, sign with
   what it is given, ask the gateway through a proxy its Node is told of, and end
   when the channel closes.

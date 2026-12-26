@@ -21,16 +21,15 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import dns from "node:dns";
 import { once } from "node:events";
-import { createServer, request } from "node:http";
+import { request } from "node:http";
 import { createServer as createTlsServer } from "node:https";
 import { connect } from "node:net";
 import { buffer, text } from "node:stream/consumers";
-import { setImmediate as turn, setTimeout as delay } from "node:timers/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import { getCACertificates, setDefaultCACertificates } from "node:tls";
 
-import { createShimServer } from "../../src/harness-shim/index.ts";
 import { testAuthority } from "../lib/x509.mjs";
-import { closed, listening, runIdentity } from "./fixtures/harness-shim.mjs";
+import { answerTo, askingShim, closed, gatewayAnswering, linesOf, listening, settled, shimBefore } from "./fixtures/harness-shim.mjs";
 import { pinOf, receiptKey, receiptingGateway } from "./fixtures/receipting-gateway.mjs";
 
 /** How long each test may take: one whose answer or whose close never comes fails by its name. */
@@ -58,84 +57,13 @@ const CONNECTIONS_OWN = [
 ];
 
 /**
- * The lines of a message's header section, in their order, by lowercase name.
- *
- * @param {import("node:http").IncomingMessage} message
- * @returns {Array<[string, string]>}
- */
-function linesOf({ rawHeaders }) {
-  return Array.from({ length: rawHeaders.length / 2 }, (_, at) => [rawHeaders[2 * at].toLowerCase(), rawHeaders[2 * at + 1]]);
-}
-
-/**
- * A server in the gateway's place, for the test.
- *
- * @param {import("node:test").TestContext} t
- * @param {import("node:http").RequestListener} answer
- * @param {import("node:http").ServerOptions} [options]
- */
-async function gatewayAnswering(t, answer, options = {}) {
-  const gateway = createServer(options, answer);
-  const origin = `http://127.0.0.1:${await listening(gateway)}`;
-  t.after(() => closed(gateway));
-  return { gateway, origin };
-}
-
-/**
- * A shim before the gateway at `cloisterBaseUrl`, for the test, and each line
- * it says on stderr.
- *
- * @param {import("node:test").TestContext} t
- * @param {string} cloisterBaseUrl
- * @param {Partial<import("../../src/harness-shim/index.ts").ShimConfig>} [config]
- */
-async function shimBefore(t, cloisterBaseUrl, config = {}) {
-  const { identity } = await runIdentity();
-  const shim = createShimServer(
-    { port: 0, cloisterBaseUrl, preserveAuth: false, receipts: null, receiptLog: null, ...config },
-    () => identity,
-  );
-  const port = await listening(shim);
-  t.after(() => closed(shim));
-  /** @type {string[]} */
-  const said = [];
-  t.mock.method(console, "error", (/** @type {string} */ line) => said.push(line));
-  return { shim, port, said };
-}
-
-/**
  * A request of the harness's to the shim at `port`, sent as it is written
- * here, on a connection of its own.
+ * here: to the vault's surface, unless it says elsewhere.
  *
  * @param {number} port
- * @param {{ method?: string, path?: string, lines?: Array<[string, string]>, content?: string }} [message]
+ * @param {Partial<Parameters<typeof askingShim>[1]>} [message]
  */
-function asking(port, { method = "POST", path = VAULT, lines = [], content = "" } = {}) {
-  return request({
-    host: "127.0.0.1",
-    port,
-    method,
-    path,
-    headers: [["Host", `127.0.0.1:${port}`], ...lines].flat(),
-    agent: false,
-  }).end(content);
-}
-
-/**
- * The answer to `req`, once its head has arrived.
- *
- * @param {import("node:http").ClientRequest} req
- * @returns {Promise<import("node:http").IncomingMessage>}
- */
-async function answerTo(req) {
-  const [answer] = await once(req, "response");
-  return answer;
-}
-
-/** Resolves once the shim has done, and said, what it does of a connection that has just ended. */
-async function settled() {
-  for (let turns = 0; turns < 5; turns += 1) await turn();
-}
+const asking = (port, message = {}) => askingShim(port, { method: "POST", path: VAULT, ...message });
 
 // ── what goes on ─────────────────────────────────────────────────────────
 

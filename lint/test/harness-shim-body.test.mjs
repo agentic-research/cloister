@@ -14,7 +14,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 
-import { createShimServer } from "../../src/harness-shim/index.ts";
+import { createShimServer, HARNESS_SURFACES } from "../../src/harness-shim/index.ts";
 import { closed, listening, runIdentity } from "./fixtures/harness-shim.mjs";
 
 test("the shim signs a body that is not UTF-8 as it is, and sends those bytes on", async () => {
@@ -35,7 +35,7 @@ test("the shim signs a body that is not UTF-8 as it is, and sends those bytes on
   });
   const cloisterBaseUrl = `http://127.0.0.1:${await listening(cloister)}`;
   const shim = createShimServer(
-    { port: 0, cloisterBaseUrl, preserveAuth: false, receipts: null, receiptLog: null },
+    { port: 0, cloisterBaseUrl, surfaces: HARNESS_SURFACES, preserveAuth: false, receipts: null, receiptLog: null },
     () => identity,
   );
   try {

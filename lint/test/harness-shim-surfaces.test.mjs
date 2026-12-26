@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// The harness shim forwards a request to the gateway's two surfaces alone: its
-// MCP edge (`/mcp`) and its vault proxy (`/vault/proxy/…`), the paths
-// src/manifest/route-paths.ts writes and the gateway's routes read. It answers
-// any other path itself, and a target that is not a path, before it asks for a
-// certificate (ADR-0040, amended 2026-12-23). It reads the target onto the
+// The harness shim forwards a request to the surfaces of the gateway it is
+// given alone: its MCP edge (`/mcp`) and its vault proxy (`/vault/proxy/…`), the
+// paths src/manifest/route-paths.ts writes and the gateway's routes read, and,
+// where `HARNESS_SHIM_SURFACES` names it, its OCI registry (`/v2/…`), whose own
+// list says which of its requests the shim signs
+// (lint/test/harness-shim-registry.test.mjs). It answers any other path itself,
+// and a target that is not a path, before it asks for a certificate (ADR-0040,
+// amended 2026-12-23 and three times 2026-12-26). It reads the target onto the
 // gateway's origin with the URL parser, and signs the URL it sends, as Node's
-// fetch writes it on the request line. It follows no redirect: a 3xx the
+// client writes it on the request line. It follows no redirect: a 3xx the
 // gateway answers with is the answer it relays. Each answer on `/mcp` is
 // relayed once its receipt verifies (lint/test/harness-shim-receipts.test.mjs),
 // so the stand-in gateway signs each answer as the gateway's edge does.
@@ -18,35 +21,50 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer, request, Server } from "node:http";
+import { text } from "node:stream/consumers";
 
-import { createShimServer, forwarded, startShim } from "../../src/harness-shim/index.ts";
+import { createShimServer, forwarded, HARNESS_SURFACES, startShim } from "../../src/harness-shim/index.ts";
+import { FIXED_MOUNTS } from "../../src/manifest/route-claims.ts";
 import { MCP_PATH, VAULT_PROXY_PREFIX } from "../../src/manifest/route-paths.ts";
 import { freePort } from "../../cli/test/cluster/free-ports.mjs";
-import { closed, listening, runIdentity } from "./fixtures/harness-shim.mjs";
+import { answerTo, askingShim, closed, listening, runIdentity, signedByItsLease } from "./fixtures/harness-shim.mjs";
 import { pinOf, receiptKey, receiptingGateway } from "./fixtures/receipting-gateway.mjs";
 
 const GATEWAY = "http://127.0.0.1:8787";
 
+/** What the shim does with a request to each surface: whether it signs it, and holds its answer to a receipt. */
+const MCP = { surface: "mcp", signed: true, receipted: true };
+const VAULT = { surface: "vault", signed: true, receipted: false };
+/** A request of a push to the registry, and any other. */
+const PUSH = { surface: "oci", signed: true, receipted: true };
+const READ = { surface: "oci", signed: false, receipted: false };
+
+/** A shim's configuration, as far as it says where a request goes. */
+const givenSurfaces = (/** @type {readonly import("../../src/harness-shim/index.ts").Surface[]} */ surfaces) =>
+  ({ cloisterBaseUrl: GATEWAY, surfaces });
+
 test("a target is read onto the gateway's origin, and forwarded only to a surface", () => {
   /** @type {[string, ReturnType<typeof forwarded>][]} */
   const table = [
-    ["/mcp", { url: `${GATEWAY}/mcp`, surface: "mcp" }],
-    ["/mcp?cursor=a%20b", { url: `${GATEWAY}/mcp?cursor=a%20b`, surface: "mcp" }],
+    ["/mcp", { url: `${GATEWAY}/mcp`, ...MCP }],
+    ["/mcp?cursor=a%20b", { url: `${GATEWAY}/mcp?cursor=a%20b`, ...MCP }],
     // Node's fetch sends neither a `?` with no query after it nor a fragment.
-    ["/mcp?", { url: `${GATEWAY}/mcp`, surface: "mcp" }],
-    ["/mcp#part", { url: `${GATEWAY}/mcp`, surface: "mcp" }],
-    ["/vault/proxy/anthropic/v1/messages", { url: `${GATEWAY}/vault/proxy/anthropic/v1/messages`, surface: "vault" }],
-    ["/vault/proxy/anthropic", { url: `${GATEWAY}/vault/proxy/anthropic`, surface: "vault" }],
-    ["/vault/proxy/", { url: `${GATEWAY}/vault/proxy/`, surface: "vault" }],
+    ["/mcp?", { url: `${GATEWAY}/mcp`, ...MCP }],
+    ["/mcp#part", { url: `${GATEWAY}/mcp`, ...MCP }],
+    ["/vault/proxy/anthropic/v1/messages", { url: `${GATEWAY}/vault/proxy/anthropic/v1/messages`, ...VAULT }],
+    ["/vault/proxy/anthropic", { url: `${GATEWAY}/vault/proxy/anthropic`, ...VAULT }],
+    ["/vault/proxy/", { url: `${GATEWAY}/vault/proxy/`, ...VAULT }],
     // The path as the parser leaves it, which is the one the gateway reads.
-    ["/vault/proxy/svc/../../../mcp", { url: `${GATEWAY}/mcp`, surface: "mcp" }],
-    ["/vault\\proxy/svc", { url: `${GATEWAY}/vault/proxy/svc`, surface: "vault" }],
+    ["/vault/proxy/svc/../../../mcp", { url: `${GATEWAY}/mcp`, ...MCP }],
+    ["/vault\\proxy/svc", { url: `${GATEWAY}/vault/proxy/svc`, ...VAULT }],
     ["/vault/proxy/../../oauth/token", "no surface"],
     ["/", "no surface"],
     ["/health", "no surface"],
     ["/oauth/token", "no surface"],
     ["/identity/token", "no surface"],
+    // A surface this shim is not given.
     ["/v2/", "no surface"],
+    ["/v2/app/blobs/uploads/", "no surface"],
     ["/interlace/peers/sha256%3Aab", "no surface"],
     ["/interlace/ca-bundle", "no surface"],
     ["/.well-known/interlace/index.json", "no surface"],
@@ -63,13 +81,70 @@ test("a target is read onto the gateway's origin, and forwarded only to a surfac
     ["", "not a path"],
   ];
   for (const [target, expected] of table) {
-    assert.deepEqual(forwarded(GATEWAY, target), expected, JSON.stringify(target));
+    // Neither surface asks which method a request is by.
+    for (const method of ["GET", "POST", "DELETE"]) {
+      assert.deepEqual(forwarded(givenSurfaces(HARNESS_SURFACES), method, target), expected, `${method} ${JSON.stringify(target)}`);
+    }
+  }
+});
+
+test("a shim forwards a request to the surfaces it is given, and to no other", () => {
+  /** @type {[import("../../src/harness-shim/index.ts").Surface, string][]} */
+  const targets = [["mcp", "/mcp"], ["vault", "/vault/proxy/svc/v1/messages"], ["oci", "/v2/"]];
+  /** @type {(readonly import("../../src/harness-shim/index.ts").Surface[])[]} */
+  const given = [
+    HARNESS_SURFACES, ["mcp"], ["vault"], ["oci"], ["mcp", "oci"], ["vault", "oci"], ["mcp", "vault", "oci"],
+  ];
+  for (const surfaces of given) {
+    for (const [surface, target] of targets) {
+      const read = forwarded(givenSurfaces(surfaces), "GET", target);
+      assert.equal(typeof read === "string" ? read : read.surface, surfaces.includes(surface) ? surface : "no surface", `${surfaces}: ${target}`);
+    }
+  }
+  assert.deepEqual(HARNESS_SURFACES, ["mcp", "vault"], "what a harness uses, which a run gives its shim by giving it no list");
+});
+
+test("on the registry the requests of a push are signed and owe a receipt, and any other is neither", () => {
+  const DIGEST = `sha256:${"a".repeat(64)}`;
+  /** @type {[string, string, ReturnType<typeof forwarded>][]} */
+  const table = [
+    ["POST", "/v2/app/blobs/uploads/", { url: `${GATEWAY}/v2/app/blobs/uploads/`, ...PUSH }],
+    ["POST", `/v2/app/blobs/uploads/?digest=${DIGEST}`, { url: `${GATEWAY}/v2/app/blobs/uploads/?digest=${DIGEST}`, ...PUSH }],
+    ["POST", "/v2/team/app/blobs/uploads/", { url: `${GATEWAY}/v2/team/app/blobs/uploads/`, ...PUSH }],
+    ...["GET", "HEAD", "PATCH", "PUT", "DELETE"].map((method) => /** @type {[string, string, ReturnType<typeof forwarded>]} */ (
+      [method, "/v2/app/blobs/uploads/one", { url: `${GATEWAY}/v2/app/blobs/uploads/one`, ...PUSH }]
+    )),
+    ["PUT", "/v2/app/manifests/1.0", { url: `${GATEWAY}/v2/app/manifests/1.0`, ...PUSH }],
+    ["PUT", `/v2/team/app/manifests/${DIGEST}`, { url: `${GATEWAY}/v2/team/app/manifests/${DIGEST}`, ...PUSH }],
+    // The path as the parser leaves it.
+    ["PUT", "/v2/app/tags/../manifests/1.0", { url: `${GATEWAY}/v2/app/manifests/1.0`, ...PUSH }],
+    ["GET", "/v2", { url: `${GATEWAY}/v2`, ...READ }],
+    ["GET", "/v2/", { url: `${GATEWAY}/v2/`, ...READ }],
+    ["HEAD", "/v2/", { url: `${GATEWAY}/v2/`, ...READ }],
+    ["GET", "/v2/_catalog?n=10", { url: `${GATEWAY}/v2/_catalog?n=10`, ...READ }],
+    ["GET", "/v2/app/tags/list", { url: `${GATEWAY}/v2/app/tags/list`, ...READ }],
+    ["GET", "/v2/app/manifests/1.0", { url: `${GATEWAY}/v2/app/manifests/1.0`, ...READ }],
+    ["HEAD", "/v2/app/manifests/1.0", { url: `${GATEWAY}/v2/app/manifests/1.0`, ...READ }],
+    ["GET", `/v2/app/blobs/${DIGEST}`, { url: `${GATEWAY}/v2/app/blobs/${DIGEST}`, ...READ }],
+    ["HEAD", `/v2/app/blobs/${DIGEST}`, { url: `${GATEWAY}/v2/app/blobs/${DIGEST}`, ...READ }],
+    // What the registry has nothing for, which it answers itself.
+    ["DELETE", "/v2/app/manifests/1.0", { url: `${GATEWAY}/v2/app/manifests/1.0`, ...READ }],
+    ["GET", `/v2/app/referrers/${DIGEST}`, { url: `${GATEWAY}/v2/app/referrers/${DIGEST}`, ...READ }],
+    ["GET", "/v2/app/blobs/uploads/", { url: `${GATEWAY}/v2/app/blobs/uploads/`, ...READ }],
+    ["GET", "/v2x", "no surface"],
+    ["GET", "/V2/", "no surface"],
+    ["GET", "//v2/", "no surface"],
+    ["PUT", "/v2/../oauth/token", "no surface"],
+  ];
+  for (const [method, target, expected] of table) {
+    assert.deepEqual(forwarded(givenSurfaces(["oci"]), method, target), expected, `${method} ${target}`);
   }
 });
 
 test("the surfaces are the paths the gateway's routes read", () => {
   assert.equal(MCP_PATH, "/mcp");
   assert.equal(VAULT_PROXY_PREFIX, "/vault/proxy/");
+  assert.equal(FIXED_MOUNTS.ociRegistry.path, "/v2");
 });
 
 /**
@@ -83,10 +158,13 @@ async function shimBeforeGateway(t) {
   const { server: gateway, arrived } = receiptingGateway({ key, answer: () => new Response("ok") });
   const gatewayOrigin = `http://127.0.0.1:${await listening(gateway)}`;
   const asked = { count: 0 };
-  const shim = createShimServer({ port: 0, cloisterBaseUrl: gatewayOrigin, preserveAuth: false, receipts: pinOf(key), receiptLog: null }, () => {
-    asked.count += 1;
-    return identity;
-  });
+  const shim = createShimServer(
+    { port: 0, cloisterBaseUrl: gatewayOrigin, surfaces: HARNESS_SURFACES, preserveAuth: false, receipts: pinOf(key), receiptLog: null },
+    () => {
+      asked.count += 1;
+      return identity;
+    },
+  );
   const shimPort = await listening(shim);
   t.after(async () => {
     await closed(shim);
@@ -156,20 +234,9 @@ test("a request on a surface goes to the URL the parser reads, signed over the U
     const answer = await sendAsWritten(shimPort, "POST", path, "{}");
     assert.equal(answer.status, 200, path);
     assert.equal(answer.body, "ok", path);
-    const { method, url, headers, body } = arrived.at(-1);
-    assert.equal(url, received, path);
-    // The signature is over the four fields' UTF-8, each ended by an LF, and
-    // then the body (interlace-spec 0.1.0 §3.2), written from the request as
-    // it arrived.
-    const head = new TextEncoder().encode(
-      `${method}\n${gatewayOrigin}${url}\n${headers["x-signet-ts"]}\n${headers["x-signet-nonce"]}\n`,
-    );
-    const signature = Buffer.from(String(headers["x-signet-sig"]), "base64url");
-    assert.equal(
-      await crypto.subtle.verify("Ed25519", publicKey, signature, new Uint8Array([...head, ...body])),
-      true,
-      `the lease signs the URL the gateway received for ${path}`,
-    );
+    const request = arrived.at(-1);
+    assert.equal(request.url, received, path);
+    assert.equal(await signedByItsLease(publicKey, gatewayOrigin, request), true, `the lease signs the URL the gateway received for ${path}`);
   }
   assert.equal(arrived.length, 4);
   assert.equal(asked.count, 4);
@@ -201,11 +268,14 @@ test("a redirect the gateway answers with is the answer the shim relays: it foll
     });
   });
   const gatewayOrigin = `http://127.0.0.1:${await listening(gateway)}`;
-  // Audit mode, which carries the harness's own Authorization to the gateway.
-  // A 3xx answer owes no receipt, so the key the shim holds receipts to
+  // Audit mode, which carries the harness's own Authorization to the vault
+  // proxy. A 3xx answer owes no receipt, so the key the shim holds receipts to
   // signs none here.
   const receipts = pinOf(await receiptKey());
-  const shim = createShimServer({ port: 0, cloisterBaseUrl: gatewayOrigin, preserveAuth: true, receipts, receiptLog: null }, () => identity);
+  const shim = createShimServer(
+    { port: 0, cloisterBaseUrl: gatewayOrigin, surfaces: ["mcp", "vault", "oci"], preserveAuth: true, receipts, receiptLog: null },
+    () => identity,
+  );
   const shimPort = await listening(shim);
   t.after(async () => {
     await closed(shim);
@@ -215,7 +285,12 @@ test("a redirect the gateway answers with is the answer the shim relays: it foll
 
   const HARNESS_CREDENTIAL = "Bearer harness-credential-not-a-secret";
   let sent = 0;
-  for (const path of ["/mcp", "/vault/proxy/svc/v1/messages"]) {
+  for (const [path, harnessAuthorization] of /** @type {const} */ ([
+    ["/mcp", undefined],
+    ["/vault/proxy/svc/v1/messages", HARNESS_CREDENTIAL],
+    // A push's first request by POST, and none the registry admits by a lease by GET.
+    ["/v2/app/blobs/uploads/", undefined],
+  ])) {
     for (const redirect of [301, 302, 303, 307, 308]) {
       for (const method of ["POST", "GET"]) {
         status = redirect;
@@ -233,7 +308,7 @@ test("a redirect the gateway answers with is the answer the shim relays: it foll
         assert.equal(answer.status, redirect, what);
         assert.equal(answer.headers.get("location"), location, what);
         assert.equal(await answer.text(), "moved", what);
-        assert.deepEqual(arrived.at(-1), { method, harnessAuthorization: HARNESS_CREDENTIAL }, what);
+        assert.deepEqual(arrived.at(-1), { method, harnessAuthorization }, what);
       }
     }
   }
@@ -276,6 +351,50 @@ test("CLOISTER_BASE_URL that names no origin stops the shim, by the setting's na
     assert.throws(
       () => startShim(envOf({ ...STARTS, CLOISTER_BASE_URL: value }), null),
       { name: "Error", message },
+      JSON.stringify(value),
+    );
+  }
+});
+
+test("HARNESS_SHIM_SURFACES names the surfaces a shim forwards to, and unset or empty means the two a harness uses", async (t) => {
+  t.mock.method(console, "log", () => {});
+  for (const [value, surfaces] of /** @type {const} */ ([
+    [undefined, ["/mcp", "/vault/proxy/"]],
+    ["", ["/mcp", "/vault/proxy/"]],
+    ["mcp,vault", ["/mcp", "/vault/proxy/"]],
+    ["mcp", ["/mcp"]],
+    ["vault", ["/vault/proxy/"]],
+    ["oci", ["/v2/"]],
+    ["oci,mcp", ["/mcp", "/v2/"]],
+    ["mcp,vault,oci", ["/mcp", "/vault/proxy/", "/v2/"]],
+  ])) {
+    const port = await freePort();
+    const server = startShim(envOf({
+      ...STARTS, HARNESS_SHIM_PORT: String(port), CLOISTER_BASE_URL: GATEWAY, HARNESS_SHIM_SURFACES: value,
+    }), null);
+    t.after(() => closed(server));
+    await once(server, "listening");
+    // What it says of a path on none names each it has.
+    const answer = await answerTo(askingShim(port, { method: "GET", path: "/" }));
+    assert.deepEqual(JSON.parse(await text(answer)), { error: "shim_not_a_surface", surfaces }, JSON.stringify(value));
+  }
+});
+
+test("HARNESS_SHIM_SURFACES written any other way stops the shim, by the setting's name and not its value", (t) => {
+  t.mock.method(Server.prototype, "listen", function () {
+    return this;
+  });
+  for (const value of [
+    "registry", "MCP", "all", "*", ",", "mcp,", ",mcp", "mcp,,vault", "mcp, vault", " mcp", "mcp ", "mcp vault", "mcp;vault",
+    "mcp,mcp", "mcp,vault,mcp", "mcp,registry", "/mcp", "toString",
+  ]) {
+    assert.throws(
+      () => startShim(envOf({ ...STARTS, CLOISTER_BASE_URL: GATEWAY, HARNESS_SHIM_SURFACES: value }), null),
+      {
+        name: "Error",
+        message: "harness-shim: HARNESS_SHIM_SURFACES is not a list of the surfaces mcp, vault, oci, " +
+          "each named at most once, with a comma and nothing else between two",
+      },
       JSON.stringify(value),
     );
   }

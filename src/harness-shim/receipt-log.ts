@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // The receipts the harness shim keeps (RECEIPTS.md §2.5, §2.6). Each receipt
-// the gateway signs for an answer on `/mcp` that verifies (./index.ts) is kept
-// with what an auditor checks it against at any later time (§2.2.2): the
-// request its lease signed, as the canonical bytes the lease is over
-// (interlace-spec §3.2), which hold the method, the URL, the time, the nonce
-// and the body; and the answer's status, the headers the receipt commits to
-// and its body, as the shim received them. The file the shim's settings name
+// the gateway signs for an answer the shim holds to one, once it verifies
+// (./index.ts), is kept with what an auditor checks it against at any later
+// time (§2.2.2): the request its lease signed, as the canonical bytes the lease
+// is over (interlace-spec §3.2), which hold the method, the URL, the time, the
+// nonce and the body; and the answer's status, the headers the receipt commits
+// to and its body, as the shim received them. The file the shim's settings name
 // holds them, one record a line (JSON Lines), and the shim relays an answer
 // once its record is on the disk, as a write-ahead log acknowledges a write:
 // the harness holds no answer whose receipt the operator does not hold

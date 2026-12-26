@@ -655,3 +655,91 @@ puts the shim before a stand-in for the gateway: requests by another name, and
 each kind of request a page can make, with the lines Chromium 158 writes, are
 answered by the shim, on both surfaces and on neither; a program's request by
 each loopback name, and one for an address a person typed, reach the gateway.
+
+## Amendment 2026-12-26 — an OCI client pushes through the shim (`cloister-ca2582`)
+
+The gateway's registry admits each request of a push by a lease (ADR-0029), and
+no stock OCI client signs one. The repository's own importer
+(`task registry:import`) read an archive, printed a plan and sent nothing. A
+stock client that cannot sign is what the shim is for.
+
+### Decision
+
+**The shim forwards a request to the surfaces it is given, and the registry is
+one it may be given.** `HARNESS_SHIM_SURFACES` names them: `mcp`, `vault` and
+`oci`, each at most once, with a comma between two. A shim given none forwards
+to the MCP edge and the vault proxy, the two a harness uses, as it did. Any
+other value stops the shim, by the setting's name.
+
+A run gives its shim none, so nothing a run's agent sends reaches the registry
+through it. A run's certificates have every scope, and what a run gives its
+agent is a model and the gateway's tools.
+
+**On the registry the shim signs the requests of a push, and no other.** The
+surface is `/v2` and every path beneath it. Which requests are a push's is
+written once, beside the registry's paths (`OCI_PUSH_CLAIMS`,
+`src/manifest/route-claims.ts`): the `POST` that begins an upload, each request
+of that upload, and the `PUT` of a manifest. The registry admits each by a
+lease and signs a receipt for its 2xx answer, so the shim does with each what it
+does with a request to `/mcp`: it signs it, and relays a 2xx answer once its
+receipt verifies and, where the shim keeps receipts, is kept. A shim with no
+receipt key answers a push 503.
+
+The registry answers any other request whoever asks, and signs no receipt for
+it. The shim sends one on with no lease, asks for no certificate for it, and
+relays the answer as it arrives. A client checks what it reads by its digest,
+as it does with no shim.
+
+**A client's own `Authorization` goes to the vault proxy alone.** In audit mode
+the shim carries it beside the lease, as `X-Harness-Authorization`, for the
+vault proxy to give the provider. It carried it to `/mcp` too, where nothing
+reads it.
+
+**The certificate is asked for once the request is whole.** The shim asked for
+it first. A layer that a client reads from elsewhere as it sends it may take
+longer to arrive than a certificate has left.
+
+`task registry:import` and its script are gone. The script would have made a
+manifest of its own for the image it read, so the image would have had another
+digest in the registry than where it was built. A client sends the manifest it
+has.
+
+### What a push through the shim takes
+
+- *A certificate for the repository.* The registry asks for
+  `oci:write:<name>`, so the program `HARNESS_SHIM_CERTIFICATE_COMMAND` names
+  prints a certificate of that scope. Every program on the machine that reaches
+  the shim's port pushes with it while the shim runs (threat model §11 R.22),
+  so a shim is started for one repository and stopped after.
+- *Memory.* A lease signs a request's content, so the shim holds a request
+  whole to sign it, as the gateway does to verify it. An upload's may be up to
+  256 MiB.
+- *A minute.* The gateway admits a request whose content has all arrived within
+  60 seconds of its signature. A client that sends a layer in parts has a
+  minute for each.
+
+### Alternatives considered
+
+- *A push client of cloister's own.* Several exist, and each would have to be
+  written again to sign a lease: `docker buildx`, `crane`, `skopeo`, `oras`.
+- *The registry API's token authentication*, where a client told 401 fetches a
+  bearer token and sends it with each request. Whoever holds the token may
+  push with it. A lease is held to the request it signs (ADR-0007).
+- *Forwarding the registry in every shim.* A run's agent could then write every
+  repository.
+- *Signing the reads too.* The registry reads no lease of one and signs no
+  receipt for its answer, so the shim would ask for a certificate that decides
+  nothing.
+
+### Tests
+
+`lint/test/harness-shim-surfaces.test.mjs` holds how the setting is read, and
+which requests a shim forwards for each value of it.
+`lint/test/harness-shim-registry.test.mjs` puts the shim before a stand-in for
+the registry: each request of a push signed, and its answer relayed once its
+receipt verifies; any other sent with no lease, and its answer relayed as it
+arrives. `test/routes/oci-registry-push.test.ts` asks the registry's route for
+every request its claims answer, and holds the ones it asks a lease of to
+`OCI_PUSH_CLAIMS`. `gen/test/emit-workerd-code.test.mjs` pushes an image through
+the shim into the built gateway, with a certificate for the one repository, and
+reads it back with no lease under the digest it was pushed with.

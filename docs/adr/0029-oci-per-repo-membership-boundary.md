@@ -411,3 +411,25 @@ by a registry that serves none, it was sent the whole layer each time.
 `test/routes/oci-cross-tenant-isolation.test.ts` the 404.
 `gen/test/emit-workerd-code.test.mjs` has the built gateway send the rest of a
 blob that takes several parts.
+
+## Amendment — 2026-12-26, a client that signs no lease pushes through the shim (cloister-ca2582)
+
+The registry admits each request of a push by a lease, and no stock OCI client
+signs one. The harness shim signs for a client that cannot, and may now be given
+the registry (ADR-0040, amended three times 2026-12-26). What the registry
+admits is as it was.
+
+**Which requests take a lease is written once**, beside the registry's paths:
+`OCI_PUSH_CLAIMS` (`src/manifest/route-claims.ts`), the `POST` that begins an
+upload, each request of that upload, and the `PUT` of a manifest. The route's
+claims are made of it and of the reads, and the shim signs by it.
+
+`docker buildx` (0.39.0), by hand, through the shim against the built gateway:
+`imagetools create` copied an index and its image, with a layer of 20 MiB, into
+a repository the shim's certificate names, and out again, each under the digest
+it was built with. To another repository its first `POST` was refused, 401.
+
+`test/routes/oci-registry-push.test.ts` asks the route for each request its
+claims take, and holds the ones it asks a lease of to the list.
+`gen/test/emit-workerd-code.test.mjs` pushes an image through the shim into the
+built gateway, and pulls it with no lease.
