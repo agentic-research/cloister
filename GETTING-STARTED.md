@@ -983,7 +983,7 @@ that revision's `rs/ll-open/sign/src/host/keystore.rs`. Its `POST /sign`
 signs with a key it never returns, the heap isolation
 [ADR-0018](docs/adr/0018-notme-co-location.md) requires. `GET /resolve`
 returns a key's bytes, which is how the vault gets its own, so the helper
-answers it only for what its allow-list names. Three things hold today:
+answers it only for what its allow-list names. Four things hold today:
 
 - **Only `task serve:local` gives `KEK_HELPER` an address**, the helper's
   `127.0.0.1:8786`. `task dev` (wrangler dev) binds no `KEK_HELPER`, and
@@ -1011,6 +1011,12 @@ answers it only for what its allow-list names. Three things hold today:
   2026-12-23). The token is the helper's one check of who asks: it listens
   on loopback TCP, which carries no peer user
   ([threat model](docs/security/threat-model.md) rows 15.2 and V.5).
+- **The helper `task helper:start` runs signs nothing.** The vault asks it
+  for a key's bytes and never for a signature, so the task gives it a
+  signing list that allows nothing, with `--require-sign-allow`, and it
+  answers the vault's token 403 on `POST /sign`
+  ([ADR-0019](docs/adr/0019-sign-only-helper-protocol.md), amended
+  2026-12-26).
 
 No supervisor unit ships: `task helper:start` runs the helper in the
 foreground, and the launchd and systemd units ADR-0019 asks for are in
@@ -1031,7 +1037,7 @@ export KEK_HELPER_TOKEN="$(openssl rand -hex 32)"
 # 3. Start the helper (a separate process: workerd is a sandboxed V8
 #    isolate with no child_process), allowing /resolve that item alone.
 export LEYLINE_SIGN_RESOLVE_ALLOW="keychain://com.cloister/kek"
-task helper:start    # binds 127.0.0.1:8786, answering KEK_HELPER_TOKEN alone
+task helper:start    # binds 127.0.0.1:8786, answers KEK_HELPER_TOKEN alone, signs nothing
 ```
 
 Then declare the key source on the gateway's host in `cluster.toml`,
@@ -1073,10 +1079,12 @@ The helper's default `host` build reads `keychain://`, `secret-tool://`,
 their URI checks (threat-model row 17.1). The vault refuses a `file://`
 spec before it asks the helper (above).
 
-The helper's `POST /sign` also takes a per-caller URL allow-list,
+A helper of your own that signs, for a caller other than the vault, takes a
+list of what each caller may sign with,
 `LEYLINE_SIGN_SIGN_ALLOW=<caller>=<prefix>[,<prefix>...][;...]`. See
 ADR-0019 §"Normative requirements" #14 for the grammar + worked
-examples, and pass `--require-sign-allow` to refuse to start without one.
+examples. Pass `--require-sign-allow` with it: a helper given no list takes
+any URL its keystore reads, and one with the flag refuses to start.
 
 **Round-trip check** (proves Keychain → helper → bytes works on your
 machine):

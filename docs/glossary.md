@@ -91,8 +91,9 @@ Properties:
   it ([ADR-0019](adr/0019-sign-only-helper-protocol.md), amended
   2026-12-23).
 - No supervisor unit ships: `task helper:start` runs it in the
-  foreground, with the vault's token as its one caller's and
-  `--require-auth`. ADR-0019 asks for a launchd unit on macOS and a
+  foreground, with the vault's token as its one caller's,
+  `--require-auth`, and a signing list that allows nothing, since the
+  vault never signs. ADR-0019 asks for a launchd unit on macOS and a
   systemd user unit on Linux, which neither repository has.
 
 **Not to be confused with:** `signet-sign` (sibling Rust library

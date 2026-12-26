@@ -14,6 +14,57 @@ relates_to:
 supersedes_framing: []
 ---
 
+## Amendment 2026-12-26 — the key helper this repository starts signs nothing
+
+**`task helper:start` gives the helper a signing list that allows nothing, and
+has it refuse to start without one.** The task runs the helper for one caller,
+the vault, which asks it for one thing, its key's bytes (`GET /resolve`,
+amended 2026-12-23). Nothing cloister runs sends it `POST /sign`.
+
+The helper reads what each route may use from a list of its own
+(`ley-line-open:rs/ll-open/sign/src/host/server.rs`), and an unset list means
+something else to each (`ley-line-open:rs/ll-open/sign/src/bin/helper.rs`):
+
+| Route | Its list | With the list unset |
+|---|---|---|
+| `GET /resolve` | `LEYLINE_SIGN_RESOLVE_ALLOW` | answers for no URL |
+| `POST /sign` | `LEYLINE_SIGN_SIGN_ALLOW` (normative requirement 14) | takes any URL its keystore reads, unless `--require-sign-allow` makes the helper refuse to start |
+
+So a helper that is to give one key and sign nothing is told so for both.
+
+### Decision
+
+- **The list allows nothing.** The task sets
+  `LEYLINE_SIGN_SIGN_ALLOW="nobody=none:"`. Requirement 14's grammar cannot say
+  that no caller may sign: the helper refuses an entry with no prefix, and
+  reads an empty list as an unset one. So the one entry is for `nobody`, a
+  caller the helper is given no token of, and names a scheme no keystore has.
+  The helper answers the vault's token 403 on `/sign`, whatever key is asked,
+  and any other caller 401.
+- **No list, no helper.** The task passes `--require-sign-allow` beside
+  `--require-auth`, so a helper that reads no list ends before it answers
+  anything.
+- **The list is the task's, whatever the shell holds.** This helper is the
+  vault's, and the vault never signs. An operator whose helper signs, for a
+  signing-key consumer of requirement 13, runs the binary with a list that
+  names each caller and what it may sign with.
+- **What stays ley-line-open's.** The two routes reading an unset list one
+  way, and a list that can say that a caller may sign with nothing, are the
+  helper's to give. Cloister asks for both, and the task's list goes once an
+  unset one denies.
+
+### What holds it
+
+- `dev/test/helper-start.test.mjs` runs the helper the gate builds from the
+  commit it pins, by the command the task writes, with keys made in the test.
+  It gives the vault's token the vault's key and no other, refuses to sign with
+  either key, and answers a caller with another token, or none, 401 on both
+  routes. By the same command without the list it ends with status 2, and with
+  neither the list nor the flag it signs, so the list is what refuses.
+- `test:node` runs `rs:sign:host` first, so the helper those tests run is built
+  from the pinned commit.
+- The threat model says it in §11's row V.6 and §17's row 17.2.
+
 ## Amendment 2026-12-26 — ley-line-open names the signing library's version, and no supervisor unit ships
 
 **Two parts of this decision describe files that went with the crate.** The
