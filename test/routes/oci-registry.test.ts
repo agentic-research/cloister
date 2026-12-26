@@ -393,6 +393,7 @@ describe("OciRegistryRoute — a read is answered the same however it is asked f
         "content-type":          content.mediaType,
         "docker-content-digest": `sha256:${digest}`,
         etag:                    `"sha256:${digest}"`,
+        ...(content.held.kind === "blob" ? { "accept-ranges": "bytes" } : {}),
       });
       expect(await digestBytes(new Uint8Array(await get.arrayBuffer())), path).toBe(digest);
 
@@ -481,6 +482,141 @@ describe("OciRegistryRoute — a read is answered the same however it is asked f
     }
     const read = ["TRUST_STORE.getRegistryMembership", "BLOB_STORE.get"];
     expect(await reached(at)).toEqual([read, read, read]);
+  });
+});
+
+// ── Part of a blob ───────────────────────────────────────────────────────
+
+// A GET of a blob that asks for a range of its bytes (ADR-0029, amended
+// 2026-12-26; RFC 9110 §14, §15.3.7, §15.5.17). How a range is read is held
+// by test/wire/byte-range.test.ts.
+describe("OciRegistryRoute — a blob is read in part", () => {
+  const route = new OciRegistryRoute({ gateway: GOLDEN_GATEWAY });
+  const REPO = "ranges/app";
+  const CHUNK = 1024 * 1024;
+
+  /** A blob put in REPO as a push puts it, and a GET, or another read, of it. */
+  async function held(bytes: Uint8Array) {
+    const digest = await blobStoreStub(env).put(bytes);
+    await trustStoreStub(env).recordRegistryMembership(REPO, digest, { kind: "blob" }, 1_000);
+    const etag = `"sha256:${digest}"`;
+    return {
+      etag,
+      /** What every answer that sends of the blob says of it, `sent` bytes of it sent. */
+      says: (sent: number) => ({
+        "docker-distribution-api-version": "registry/2.0",
+        "accept-ranges":                   "bytes",
+        "content-type":                    "application/octet-stream",
+        "content-length":                  String(sent),
+        "docker-content-digest":           `sha256:${digest}`,
+        etag,
+      }),
+      read: (headers: Record<string, string>, method: "GET" | "HEAD" = "GET", at = env) =>
+        route.handle(makeReq(`/v2/${REPO}/blobs/sha256:${digest}`, method, headers), at),
+    };
+  }
+
+  const LARGE = 2 * BLOB_PART_SIZE + CHUNK + 7;
+  it.each([
+    ["a blob in a single row", 9, [["0-0", 0, 1], ["3-6", 3, 7], ["8-8", 8, 9], ["0-8", 0, 9], ["4-", 4, 9], ["-2", 7, 9], ["5-99", 5, 9]]],
+    ["a blob read in several parts", LARGE, [
+      ["0-0", 0, 1],
+      [`${CHUNK - 1}-${CHUNK}`, CHUNK - 1, CHUNK + 1],
+      [`${CHUNK}-${2 * CHUNK - 1}`, CHUNK, 2 * CHUNK],
+      [`5-${BLOB_PART_SIZE + 4}`, 5, BLOB_PART_SIZE + 5],
+      [`${CHUNK + 5}-`, CHUNK + 5, LARGE],
+      [`-${BLOB_PART_SIZE + 1}`, LARGE - BLOB_PART_SIZE - 1, LARGE],
+      ["0-", 0, LARGE],
+    ]],
+  ] as const)("a GET of %s is answered with the range it asks for, and no other bytes", async (_what, size, ranges) => {
+    const bytes = randomBytes(size);
+    const { read, says } = await held(bytes);
+    for (const [range, from, to] of ranges) {
+      const { callEnv, calls } = watchedStores(env);
+      const answer = await read({ range: `bytes=${range}` }, "GET", callEnv);
+      expect([answer.status, headersOf(answer)], range)
+        .toEqual([206, { ...says(to - from), "content-range": `bytes ${from}-${to - 1}/${size}` }]);
+      expect(await digestBytes(new Uint8Array(await answer.arrayBuffer())), range).toBe(await digestBytes(bytes.slice(from, to)));
+      expect(calls.slice(0, 3), range).toEqual(["TRUST_STORE.getRegistryMembership", "BLOB_STORE.size", "BLOB_STORE.read"]);
+    }
+  });
+
+  it("a client whose read of a blob was cut short gets the rest, of that blob and no other", async () => {
+    const bytes = randomBytes(BLOB_PART_SIZE + 5);
+    const { read, etag } = await held(bytes);
+    const rest = { range: `bytes=${CHUNK + 3}-` };
+    for (const [condition, status, from] of [
+      [{}, 206, CHUNK + 3],
+      [{ "if-range": etag }, 206, CHUNK + 3],
+      // What it holds is of another content, so the rest of this one is no use to it.
+      [{ "if-range": `"sha256:${"0".repeat(64)}"` }, 200, 0],
+    ] as const) {
+      const answer = await read({ ...rest, ...condition });
+      expect(answer.status).toBe(status);
+      expect(await digestBytes(new Uint8Array(await answer.arrayBuffer()))).toBe(await digestBytes(bytes.slice(from)));
+    }
+  });
+
+  it.each(["bytes=9-", "bytes=9-12", "bytes=-0", "bytes=5-4", "bytes=x"])(
+    "%s of nine bytes is refused, and told how many there are, with none of them read",
+    async (range) => {
+      const { read } = await held(utf8("nine byte"));
+      const { callEnv, calls } = watchedStores(env);
+      const answer = await read({ range }, "GET", callEnv);
+      expect([answer.status, headersOf(answer), await answer.json()]).toEqual([
+        416,
+        {
+          "docker-distribution-api-version": "registry/2.0",
+          "content-type":                    "application/json; charset=utf-8",
+          "content-range":                   "bytes */9",
+        },
+        { errors: [{ code: "UNSUPPORTED", message: "the range holds no bytes of a blob of 9" }] },
+      ]);
+      expect(calls).toEqual(["TRUST_STORE.getRegistryMembership", "BLOB_STORE.size"]);
+    },
+  );
+
+  it.each([
+    ["a HEAD", "HEAD", { range: "bytes=0-3" }, 200],
+    ["a HEAD of bytes it does not have", "HEAD", { range: "bytes=99-" }, 200],
+    ["several ranges", "GET", { range: "bytes=0-1,4-5" }, 200],
+    ["another unit", "GET", { range: "pages=0-1" }, 200],
+  ] as const)("%s is answered as a read that asks for no range", async (_what, method, headers, status) => {
+    const { read } = await held(utf8("nine byte"));
+    const [answer, plain] = [await read(headers, method), await read({}, method)];
+    expect([answer.status, headersOf(answer), await answer.text()]).toEqual([status, headersOf(plain), await plain.text()]);
+  });
+
+  it("a client that holds the blob is told so, whatever range it asks for", async () => {
+    const { read, etag } = await held(utf8("nine byte"));
+    const plain = await read({ "if-none-match": etag });
+    expect(plain.status).toBe(304);
+    for (const range of ["bytes=0-3", "bytes=99-"]) {
+      const answer = await read({ "if-none-match": etag, range });
+      expect([answer.status, answer.body, headersOf(answer)], range).toEqual([304, null, headersOf(plain)]);
+    }
+  });
+
+  it("an empty blob is sent whole, since it has no part to send", async () => {
+    const { read, says } = await held(new Uint8Array(0));
+    const answer = await read({ range: "bytes=0-" });
+    expect([answer.status, headersOf(answer), await answer.text()]).toEqual([200, says(0), ""]);
+  });
+
+  it("a manifest is sent whole, whatever range is asked for", async () => {
+    const digest = await blobStoreStub(env).put(IMAGE.bytes);
+    await trustStoreStub(env).recordRegistryMembership(REPO, digest, IMAGE.held, 1_000);
+    const answer = await route.handle(makeReq(`/v2/${REPO}/manifests/sha256:${digest}`, "GET", { range: "bytes=0-3" }), env);
+    expect([answer.status, answer.headers.get("accept-ranges"), answer.headers.get("content-range")]).toEqual([200, null, null]);
+    expect(new Uint8Array(await answer.arrayBuffer())).toEqual(IMAGE.bytes);
+  });
+
+  it("a blob the repository recorded and the store does not hold is unknown, whatever range is asked for", async () => {
+    const digest = asDigest("d".repeat(64));
+    await trustStoreStub(env).recordRegistryMembership(REPO, digest, { kind: "blob" }, 1_000);
+    const answer = await route.handle(makeReq(`/v2/${REPO}/blobs/sha256:${digest}`, "GET", { range: "bytes=0-3" }), env);
+    expect([answer.status, await answer.json()])
+      .toEqual([404, { errors: [{ code: "BLOB_UNKNOWN", message: `blob unknown: sha256:${digest}` }] }]);
   });
 });
 

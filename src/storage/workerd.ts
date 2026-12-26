@@ -72,6 +72,15 @@ function blobBytes(raw: unknown): Uint8Array {
   return raw instanceof Uint8Array ? raw : new Uint8Array(raw as ArrayBuffer);
 }
 
+/**
+ * The bytes of `bytes` from `from` up to `to`, or to its end, in a buffer of
+ * their own: a view crosses a call to another object as the whole buffer it
+ * looks into. All of `bytes` is that already.
+ */
+function owned(bytes: Uint8Array, from: number, to: number): Uint8Array {
+  return from === 0 && to >= bytes.byteLength ? bytes : bytes.slice(from, to);
+}
+
 /** `parts`, one after the other, as one. */
 export function joined(parts: readonly Uint8Array[]): Uint8Array {
   const out = new Uint8Array(parts.reduce((length, part) => length + part.byteLength, 0));
@@ -87,13 +96,16 @@ export function joined(parts: readonly Uint8Array[]): Uint8Array {
 // workerd DO-SQLite's ~2 MB per-value ceiling (SQLITE_TOOBIG).
 export const BLOB_CHUNK_SIZE = 1 << 20;
 
+/** How many rows of a blob one call to its store reads. */
+const PART_CHUNKS = 8;
+
 /**
  * The most of a blob one call to its store carries, in either direction, when
  * the blob crosses in parts. workerd refuses a call that carries more than
- * 32 MiB (ADR-0003, amended 2026-12-25). A whole number of chunks, so the
- * parts a reader asks for begin where rows do.
+ * 32 MiB (ADR-0003, amended 2026-12-25). A whole number of chunks, so each
+ * part a reader asks for after its first begins where a row does.
  */
-export const BLOB_PART_SIZE = 8 * BLOB_CHUNK_SIZE;
+export const BLOB_PART_SIZE = PART_CHUNKS * BLOB_CHUNK_SIZE;
 
 /** `bytes` as content in parts of BLOB_CHUNK_SIZE, the last holding what is left. */
 export function chunksOf(bytes: Uint8Array): Content {
@@ -253,21 +265,25 @@ export class WorkerdBlobStore implements BlobStore {
   }
 
   /**
-   * The part of a blob that begins at its byte `at`, where a chunk does:
-   * BLOB_PART_SIZE bytes of it, or what is left, none from its end on. With
-   * it, how many bytes the whole holds, so a reader learns from the first
-   * part how many there are to ask for. Null if absent.
+   * The part of a blob that begins at its byte `at`: its bytes up to `end`,
+   * none from the blob's own end on, and at most what the PART_CHUNKS rows
+   * from the one `at` is in hold. So a reader that asks for one part after
+   * another reads each row once, wherever it began. With the part, how many
+   * bytes the whole holds, so a reader learns from the first one how many
+   * there are to ask for. Null if absent.
    */
-  read(digest: Digest, at: number): BlobPart | null {
-    if (at < 0 || !Number.isInteger(at / BLOB_CHUNK_SIZE)) {
-      throw new RangeError(`BlobStore.read: a part begins at a multiple of ${BLOB_CHUNK_SIZE}, not at ${at}`);
+  read(digest: Digest, at: number, end: number = Infinity): BlobPart | null {
+    if (at < 0 || !Number.isInteger(at)) {
+      throw new RangeError(`BlobStore.read: a part begins at a byte of the blob, not at ${at}`);
     }
     const row = this.row(digest);
-    if (row !== null) return { size: row.byteLength, bytes: at === 0 ? row : new Uint8Array(0) };
+    if (row !== null) return { size: row.byteLength, bytes: owned(row, at, end) };
     const size = this.chunks.length(digest);
     if (size === null) return null;
-    const first = at / BLOB_CHUNK_SIZE;
-    return { size, bytes: joined([...this.chunks.rows(digest, first, first + BLOB_PART_SIZE / BLOB_CHUNK_SIZE)]) };
+    const first = Math.floor(at / BLOB_CHUNK_SIZE);
+    const rows = this.chunks.rows(digest, first, Math.min(first + PART_CHUNKS, Math.ceil(end / BLOB_CHUNK_SIZE)));
+    const start = first * BLOB_CHUNK_SIZE;
+    return { size, bytes: owned(joined([...rows]), at - start, end - start) };
   }
 
   /** The bytes of a blob held in the single row, null when it is not. */

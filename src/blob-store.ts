@@ -96,13 +96,13 @@ export class BlobStore extends DurableObject<Env> {
   }
 
   /**
-   * The part of a blob that begins at byte `at`, and how long the whole is
-   * (`WorkerdBlobStore.read`), or null if absent. A blob does not change, so
-   * a reader that asks for one part after another reads one blob, whatever
-   * happens to the store between.
+   * The part of a blob that begins at byte `at`, no further than `end` where
+   * the caller names one, and how long the whole is (`WorkerdBlobStore.read`),
+   * or null if absent. A blob does not change, so a reader that asks for one
+   * part after another reads one blob, whatever happens to the store between.
    */
-  read(digest: Digest, at: number): BlobPart | null {
-    return this.inner.read(digest, at);
+  read(digest: Digest, at: number, end?: number): BlobPart | null {
+    return this.inner.read(digest, at, end);
   }
 
   /**

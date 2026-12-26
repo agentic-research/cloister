@@ -334,14 +334,15 @@ async function clusterDeclaring(name, value) {
 
 /**
  * What the server on the unix socket `socketPath` sends in answer to one
- * request of a client that names `host`, as it is on the wire: its head, and
- * what follows it. The client ends its side once it has asked: workerd holds
- * an open connection for another request for 5 s after it answers.
+ * request with `headers`, as it is on the wire: its head, and what follows
+ * it. The client ends its side once it has asked: workerd holds an open
+ * connection for another request for 5 s after it answers.
  */
-function onTheWire(socketPath, method, path, host = "gateway.test") {
+function onTheWire(socketPath, method, path, headers = {}) {
+  const fields = Object.entries({ host: "gateway.test", ...headers }).map(([name, value]) => `${name}: ${value}\r\n`);
   return new Promise((done, fail) => {
     const chunks = [];
-    const socket = connect(socketPath, () => socket.end(`${method} ${path} HTTP/1.1\r\nHost: ${host}\r\n\r\n`));
+    const socket = connect(socketPath, () => socket.end(`${method} ${path} HTTP/1.1\r\n${fields.join("")}\r\n`));
     socket.setTimeout(30_000, () => socket.destroy(new Error(`no end to the answer to ${method} ${path} in 30 s`)));
     socket.on("data", (chunk) => chunks.push(chunk));
     socket.on("error", fail);
@@ -386,7 +387,7 @@ test("a request the gateway has nothing for is answered alike, byte for byte: wh
   try {
     const front = await run("tenants", join(REPO, "recipes", "multi-tenant-smoke"), { T_ALICE: `unix:${alice.socket}` });
     try {
-      const ask = (host, path) => onTheWire(front.socket, "GET", path, host);
+      const ask = (host, path) => onTheWire(front.socket, "GET", path, { host });
       const peer = `/interlace/peers/sha256:${"0".repeat(64)}`;
       // A page alice's gateway serves and the one in front does not: alice is reached.
       assert.match((await ask("alice.cluster.example", "/.well-known/mcp-registry/v0.1/servers")).head, /^HTTP\/1\.1 200 OK\r\n/);
@@ -434,7 +435,7 @@ test("a relayed request is answered as far as its peer goes, and 502 when the pe
   const [gateway] = served.sockets;
   const run = await serve(served, { T_ALICE });
   try {
-    const ask = (host, path) => onTheWire(gateway, "GET", path, host);
+    const ask = (host, path) => onTheWire(gateway, "GET", path, { host });
     const nothing = await ask("alice.cluster.example", "/nothing");
     assert.match(nothing.head, /^HTTP\/1\.1 502 Bad Gateway\r\n/);
     assert.equal(nothing.content, "bad gateway");
@@ -639,6 +640,17 @@ test("a blob larger than one call to its store carries is pushed over two runs o
     assert.ok(fields.includes(`content-length: ${blob.length}`), `the pull does not name its content's length:\n${pulled.head}`);
     assert.ok(Buffer.from(pulled.content, "latin1").equals(blob), "the pull's bytes are not the ones pushed");
     assert.deepEqual(await onTheWire(run.sockets[0], "HEAD", path), { head: pulled.head, content: "" });
+
+    // A client whose pull broke asks for the rest, which is read in parts too,
+    // and says which blob it has the start of.
+    const have = (9 << 20) + 5;
+    const rest = await onTheWire(run.sockets[0], "GET", path, { range: `bytes=${have}-`, "if-range": `"${digest}"` });
+    const [status, ...said] = rest.head.toLowerCase().split("\r\n");
+    assert.equal(status, "http/1.1 206 partial content");
+    for (const field of [`content-range: bytes ${have}-${blob.length - 1}/${blob.length}`, `content-length: ${blob.length - have}`]) {
+      assert.ok(said.includes(field), `the rest does not say "${field}":\n${rest.head}`);
+    }
+    assert.ok(Buffer.concat([blob.subarray(0, have), Buffer.from(rest.content, "latin1")]).equals(blob), "the rest is not the blob's");
   } finally {
     await stopWorkerd(workerd);
   }

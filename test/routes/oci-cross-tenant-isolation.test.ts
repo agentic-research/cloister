@@ -104,12 +104,18 @@ describe("OCI cross-tenant isolation (cloister-7c0a0b / ADR-0029)", () => {
         route.handle(mkReq(`/v2/${repo}/${collection}/sha256:${name}`, method, { headers }), env);
 
       for (const method of ["GET", "HEAD"] as const) {
-        // No condition, the content's own tag, and any tag at all.
-        for (const condition of [undefined, (name: string) => `"sha256:${name}"`, () => "*"]) {
-          const headers = (name: string): Record<string, string> =>
-            condition === undefined ? {} : { "if-none-match": condition(name) };
+        // No condition, the content's own tag, and any tag at all; then a
+        // range of a blob's bytes, and one it has none of.
+        const ranged = collection === "blobs" && method === "GET";
+        for (const [headers, status] of [
+          [() => ({}), 200],
+          [(name: string) => ({ "if-none-match": `"sha256:${name}"` }), 304],
+          [() => ({ "if-none-match": "*" }), 304],
+          [() => ({ range: "bytes=0-3" }), ranged ? 206 : 200],
+          [() => ({ range: "bytes=99-" }), ranged ? 416 : 200],
+        ] as const satisfies readonly (readonly [(name: string) => Record<string, string>, number])[]) {
           const own = await read("tenant-a/cache", digest, method, headers(digest));
-          expect(own.status).toBe(condition === undefined ? 200 : 304);
+          expect(own.status).toBe(status);
 
           const others = await read("tenant-b/cache", digest, method, headers(digest));
           const nobodys = await read("tenant-b/cache", absent, method, headers(absent));
