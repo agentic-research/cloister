@@ -46,10 +46,12 @@ on `/mcp` without a valid receipt (RECEIPTS.md §8.3; ADR-0040, amended
 2026-12-23), checked against the key, epoch and fingerprint it is
 given, keeps each valid one, in the file it is named, with what an
 auditor checks it against (§2.2.2; amended 2026-12-24), and relays the
-vault proxy's answers, which carry none yet, as they arrive. With neither notme's receipt signer (`NOTME_RECEIPTS`)
-answering nor `RECEIPT_SIGNING_KEY` set, the default, nothing is
-emitted; tests and dev set the key, and a run's gateway signs through
-the run's authority.
+vault proxy's answers, which carry none yet, as they arrive.
+`cloister receipts verify` is that check, by a key its auditor names
+(amended 2026-12-26). With neither notme's receipt signer
+(`NOTME_RECEIPTS`) answering nor `RECEIPT_SIGNING_KEY` set, the default,
+nothing is emitted; tests and dev set the key, and a run's gateway signs
+through the run's authority.
 
 Commitment shape: `(nonce, request_hash, status, body_hash,
 headers_hash, timestamp_ms, actor_fp, epoch)`, with `origins_hash` when
@@ -70,6 +72,7 @@ Spec: [`interlace-spec/0.2.0-draft/RECEIPTS.md`](../../interlace-spec/0.2.0-draf
 [`src/routes/receipt-emitter.ts`](../../src/routes/receipt-emitter.ts) (emit on every authenticated 2xx),
 [`src/wire/receipt-verify.ts`](../../src/wire/receipt-verify.ts) (a peer's live check, which the harness shim runs on `/mcp`, [`src/harness-shim/index.ts`](../../src/harness-shim/index.ts)),
 [`src/harness-shim/receipt-log.ts`](../../src/harness-shim/receipt-log.ts) (the receipts the harness shim keeps, with what each commits to),
+[`cli/lib/harness/receipt-audit.mjs`](../../cli/lib/harness/receipt-audit.mjs) (the audit of what it kept),
 [`src/routes/ca-bundle.ts`](../../src/routes/ca-bundle.ts) (archival surface).
 
 ### Tests defending §13.2
@@ -82,7 +85,8 @@ Spec: [`interlace-spec/0.2.0-draft/RECEIPTS.md`](../../interlace-spec/0.2.0-draf
   and `test/spec/interlace-receipts.test.ts`; the harness shim's check
   in `lint/test/harness-shim-receipts.test.mjs`, what it keeps in
   `lint/test/harness-shim-receipt-log.test.mjs`, and both, before
-  `wrangler dev`, in `cli/test/harness/receipt-wire.test.mjs`.
+  `wrangler dev`, in `cli/test/harness/receipt-wire.test.mjs`; the
+  audit of what it kept in `cli/test/harness/receipt-audit.test.mjs`.
 - Lease counter chain pinned by
   [`test/storage/peer-lease-counters.test.ts`](../../test/storage/peer-lease-counters.test.ts);
   seen_nonces replay defense at

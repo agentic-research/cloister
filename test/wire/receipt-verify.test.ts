@@ -8,7 +8,6 @@
 import { describe, expect, it } from "vitest";
 import {
   buildHeadersCommittedBytes,
-  decodeReceiptBytes,
   decodeReceiptHeader,
   encodeReceiptEnvelope,
   makeReceiptSignerFromKeypair,
@@ -22,6 +21,7 @@ import {
   type PLiveVerifyArgs,
   type VArchivalVerifyArgs,
 } from "../../src/wire/receipt-verify.ts";
+import { base64UrlEncode } from "../../src/wire/base64.ts";
 import { MAX_CLOCK_SKEW_MS, canonicalRequestBytes } from "../../src/wire/lease-envelope.ts";
 
 // RFC 8032 §7.1 test 1's keypair, a published vector, as in receipts.test.ts.
@@ -63,7 +63,6 @@ interface Scenario {
   signedAtMs:      number;
   arrivedMs:       number;
   headerValue:     string;
-  envelopeBytes:   Uint8Array;
 }
 
 /**
@@ -92,14 +91,11 @@ async function buildScenario(
     ...(opts.delegation ? { delegation: opts.delegation } : {}),
   };
   const { headerValue } = await signCommitmentToHeader(c, signer);
-  const decoded = decodeReceiptHeader(headerValue);
-  if (!decoded.ok) throw new Error(decoded.reason);
   return {
     requestCanon, responseBody, responseHeaders, signedAtMs,
     responseStatus: c.status,
     arrivedMs: opts.arrivedMs ?? signedAtMs + 100,
     headerValue,
-    envelopeBytes: encodeReceiptEnvelope(decoded.value),
   };
 }
 
@@ -122,12 +118,12 @@ function pLive(s: Scenario, overrides: Partial<PLiveVerifyArgs> = {}) {
 /** An auditor's check of `s`, with `overrides` in place of what the archive holds. */
 function audit(s: Scenario, overrides: Partial<VArchivalVerifyArgs> = {}) {
   return verifyReceiptVArchival({
-    envelopeBytes:   s.envelopeBytes,
+    headerValue:     s.headerValue,
     requestCanon:    s.requestCanon,
     responseBody:    s.responseBody,
     responseHeaders: s.responseHeaders,
     responseStatus:  s.responseStatus,
-    archivalPubkey:  PUB,
+    resolvePubkey:   (epoch) => (epoch === EPOCH ? PUB : null),
     expectedActorFp: ACTOR_FP,
     ...overrides,
   });
@@ -271,8 +267,19 @@ describe("verifyReceiptVArchival (§2.2.2 audit)", () => {
 
   it("refuses against another key", async () => {
     const s = await buildScenario();
-    expect(await audit(s, { archivalPubkey: new Uint8Array(32).fill(0xfe) }))
-      .toEqual({ ok: false, reason: "Ed25519 verify failed (archival pubkey)" });
+    expect(await audit(s, { resolvePubkey: () => new Uint8Array(32).fill(0xfe) }))
+      .toEqual({ ok: false, reason: "Ed25519 verify failed" });
+  });
+
+  it("asks for the key of the epoch the receipt names, and refuses one the auditor holds no key for (step 7)", async () => {
+    const s = await buildScenario();
+    const asked: number[] = [];
+    const none = (epoch: number) => {
+      asked.push(epoch);
+      return null;
+    };
+    expect(await audit(s, { resolvePubkey: none })).toEqual({ ok: false, reason: `pubkey unavailable for epoch ${EPOCH}` });
+    expect(asked).toEqual([EPOCH]);
   });
 
   it("refuses a receipt whose nonce is not the claimed request's (step 4)", async () => {
@@ -322,13 +329,13 @@ describe("a receipt that names a delegation (§2.1)", () => {
 
   it("refuses a receipt whose delegation was changed after it was signed", async () => {
     const s = await buildScenario({ delegation });
-    const decoded = decodeReceiptBytes(s.envelopeBytes);
+    const decoded = decodeReceiptHeader(s.headerValue);
     if (!decoded.ok) throw new Error(decoded.reason);
     const changed = encodeReceiptEnvelope({
       commitment: { ...decoded.value.commitment, delegation: encoder.encode("principal/0123/other/") },
       signature:  decoded.value.signature,
     });
-    expect(await audit(s, { envelopeBytes: changed }))
-      .toEqual({ ok: false, reason: "Ed25519 verify failed (archival pubkey)" });
+    expect(await audit(s, { headerValue: base64UrlEncode(changed) }))
+      .toEqual({ ok: false, reason: "Ed25519 verify failed" });
   });
 });

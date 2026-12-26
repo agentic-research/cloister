@@ -291,8 +291,14 @@ the run's own, `~/.local/state/cloister/harness-receipts/<run id>.jsonl`
 (`$CLOISTER_STATE_DIR/harness-receipts/` when that is set). The directory is
 readable by you alone, no grant of a confined run reaches it, and a `--repo`
 that holds it is refused. The file outlives the run: when the run ends it
-says where the receipts are kept, and removes the file when the shim kept
-none.
+says where the receipts are kept and prints the command that checks them, or
+removes the file when the shim kept none.
+
+[`cloister receipts verify`](reference/cli.md#cloister-receipts-verify) checks
+each receipt again, at any later time, against the key of the run's authority.
+The authority ends with the run, so the command the run prints is where that
+key stands outside the file. Keep it if you mean to check the file later: each
+record holds the key the shim used too, but whoever writes the file writes that.
 
 ---
 

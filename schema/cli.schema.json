@@ -515,6 +515,43 @@
       },
       "required": ["formatVersion", "document", "workloads", "referencedByConfiguration", "routes", "requestPaths", "tunnels", "ingress", "privateServices", "accessApplications", "storage", "sections", "dns", "declaredWires", "declaredConnections", "unlisted", "findings", "skipped", "checkout", "locked"],
       "additionalProperties": false
+    },
+    "VerifiedReceipt": {
+      "type": "object",
+      "description": "A line whose receipt verifies, by what the receipt covers.",
+      "properties": {
+        "line": { "type": "integer", "minimum": 0, "description": "The line's number in the log, from 1." },
+        "method": { "type": "string", "description": "The request's method." },
+        "url": { "type": "string", "description": "The request's URL, as its lease signed it." },
+        "requestedMs": { "type": "integer", "minimum": 0, "description": "When the request's lease was signed, in Unix milliseconds, by the client's clock." },
+        "status": { "type": "integer", "minimum": 0, "description": "The answer's status." },
+        "epoch": { "type": "integer", "minimum": 0, "description": "The key epoch the gateway signed at." },
+        "signedMs": { "type": "integer", "minimum": 0, "description": "When the gateway signed, in Unix milliseconds, by its clock." }
+      },
+      "required": ["line", "method", "url", "requestedMs", "status", "epoch", "signedMs"],
+      "additionalProperties": false
+    },
+    "RefusedLine": {
+      "type": "object",
+      "description": "A line that is no record, or whose receipt does not verify.",
+      "properties": {
+        "line": { "type": "integer", "minimum": 0, "description": "The line's number in the log, from 1." },
+        "reason": { "type": "string", "description": "Why. It may quote the receipt." }
+      },
+      "required": ["line", "reason"],
+      "additionalProperties": false
+    },
+    "ReceiptAudit": {
+      "type": "object",
+      "description": "The output of `cloister receipts verify --json`. Every line of the log is in one of its two lists.",
+      "properties": {
+        "formatVersion": { "type": "string", "description": "\"MAJOR.MINOR\". Refuse a major you do not know; ignore fields you do not know." },
+        "actor": { "type": "string", "description": "The fingerprint each receipt was held to, by --key, --actor or --index." },
+        "verified": { "type": "array", "items": { "$ref": "#/$defs/VerifiedReceipt" }, "description": "The lines whose receipts verify, in the log's order." },
+        "refused": { "type": "array", "items": { "$ref": "#/$defs/RefusedLine" }, "description": "The lines that do not, in the log's order." }
+      },
+      "required": ["formatVersion", "actor", "verified", "refused"],
+      "additionalProperties": false
     }
   }
 }

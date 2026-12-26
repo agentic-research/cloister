@@ -104,6 +104,10 @@ export async function main(argv = process.argv.slice(2), context = {}) {
     const { main: skillsMain } = await import("./commands/skills.mjs");
     return skillsMain(rest, { output, env });
   }
+  if (command === "receipts") {
+    const { main: receiptsMain } = await import("./commands/receipts.mjs");
+    return receiptsMain(rest, { output, env });
+  }
   if (command === "cluster") {
     const { main: clusterMain } = await import("./commands/cluster.mjs");
     return clusterMain(rest, { log, errLog: error, env });

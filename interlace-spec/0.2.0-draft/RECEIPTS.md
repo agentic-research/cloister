@@ -143,6 +143,17 @@ lexicographic order over the serialized key, shortest length form for
 integers, no NaN, no -0.0, no indefinite-length). See §3.1 for
 canonicalization landmines that implementations must avoid.
 
+Each integer a commitment of this document holds is at most 2^53 − 1. A
+**MUST NOT** sign a larger one, and a verifier **MUST** reject a
+commitment that holds one. CBOR writes integers up to 2^64 − 1, and past
+2^53 − 1 a reader whose numbers are binary64, as JSON's commonly are
+(RFC 7493 §2.2), reads two of them as one, so two verifiers could read
+one receipt as signed at two times.
+
+> **Amended 2026-12-26 (`cloister-ca2582`).** The paragraph above is new.
+> The draft gave the integers no upper bound. Cloister's verifier refused
+> a larger `epoch` and rounded a larger `timestamp_ms`.
+
 The header map is the one A's response is sent with. A response §2.1
 signs has a body A holds whole, and a server that sends a body of known
 length writes its `Content-Length` where A has not, so A **MUST** write
@@ -320,6 +331,13 @@ Auditor V receiving a receipt + claimed request at time T:
 Step 2 is the key change from P's procedure. It requires the CA bundle
 to remain resolvable for past epochs indefinitely (§2.3); without
 that, A can defeat audits by aggressive key rotation.
+
+> **Status (2026-12-26):** cloister's command line makes steps 1 and 2
+> over the log its harness shim keeps (§2.6): `cloister receipts verify`
+> resolves each receipt's epoch from a saved copy of A's `index.json`,
+> or takes the one key its caller names, and never the key the log holds
+> (cloister ADR-0040, amended 2026-12-26). It does not fetch A's chain
+> (steps 3 to 5).
 
 ### 2.3 Archival CA bundle requirement
 
@@ -528,9 +546,10 @@ Ed25519 sign.
 > its gateway for the client behind it, treats a 2xx answer on `/mcp`, or
 > to a write to the OCI registry, without a valid receipt as failed
 > (§8.3), keeps each valid one, in the file it is named, with what V's
-> audit checks it against (§2.2.2) before it relays the answer, and
-> relays the credential-isolation proxy's answers unchecked (cloister
-> ADR-0040, amended 2026-12-23, 2026-12-24 and 2026-12-26).
+> audit checks it against before it relays the answer, and relays the
+> credential-isolation proxy's answers unchecked (cloister ADR-0040,
+> amended 2026-12-23, 2026-12-24 and 2026-12-26). `cloister receipts
+> verify` checks that file (§2.2.2).
 
 A's implementation **MUST** emit a valid receipt on every 2xx
 authenticated response. Failure to emit (no header, malformed header,
@@ -592,10 +611,12 @@ holding the leaked key. Soundness of §13.2 then collapses for the
 affected epoch's receipts unless V can distinguish pre-leak from
 post-leak signatures.
 
-A **MUST** publish a `compromise_notice` per affected epoch in
-`.well-known/interlace/index.json` immediately upon discovery, signed
-by the **next-epoch** master key (rotation precedes notice — see
-"bootstrap" below):
+A **MUST** publish a `compromise_notice` for each affected epoch, in the
+epoch's own entry of `.well-known/interlace/index.json`, immediately upon
+discovery, signed by the **next-epoch** master key (rotation precedes
+notice — see "bootstrap" below). Every entry holds the field, `null`
+where the epoch has no notice, so an index that says nothing of an
+epoch's key is not read as one that says the key is sound:
 
 ```
 compromise_notice_cbor = canonical_cbor({
@@ -608,18 +629,27 @@ compromise_notice_cbor = canonical_cbor({
 
 compromise_notice_sig = Ed25519_Sign(sk_{N+1}, compromise_notice_cbor)
 
-# Published as a new array entry in index.json:
+# Published in epoch N's entry of index.json:
 {
   ...existing fields...
-  "compromise_notices": [
+  "epochs": [
     {
-      "commitment": <canonical_cbor of compromise_notice_cbor>,
-      "signature":  <Ed25519 signature under sk_{N+1}>
+      "epoch": N,
+      ...the entry's other fields...
+      "compromise_notice": base64url(canonical_cbor({
+        "commitment": <the map whose encoding compromise_notice_cbor is>,
+        "signature":  compromise_notice_sig,
+      }))
     },
     ...
   ]
 }
 ```
+
+> **Amended 2026-12-26 (`cloister-ca2582`).** The notice was published in
+> an array of its own, `compromise_notices`, which no implementation
+> wrote: cloister's index has the field above in each epoch's entry. The
+> check below was placed in a step 9 that §2.2.2 does not have.
 
 **Bootstrap.** A discovering compromise of `sk_N` MUST rotate keys
 FIRST (mint `sk_{N+1}`), THEN sign the notice with `sk_{N+1}`. The
@@ -636,7 +666,8 @@ its external anchor (per §2.3 lost-bundle recovery), so an adversary
 controlling A's bundle cannot suppress it by taking down `index.json`.
 
 **V semantics.** V verifying a receipt under epoch N **MUST** check
-for a compromise notice for that epoch (in §2.2.2 step 9):
+for a compromise notice for that epoch, as it resolves the epoch's key
+(§2.2.2 step 2):
 
 - No notice exists → receipt remains trusted (EUF-CMA holds for all
   signatures under sk_N).
@@ -658,6 +689,11 @@ valid signature
 
 (Per math-friend round-3 review, deferred from round-2 §11 Q4 to this
 normative section.)
+
+> **Status (2026-12-26):** `cloister receipts verify` (§2.2.2) vouches for
+> no receipt under an epoch whose entry holds a notice, whenever it was
+> signed, and refuses an index whose entry does not hold the field. It
+> does not verify the notice.
 
 ## 3. Receipt format details
 
@@ -998,7 +1034,8 @@ mandate a global cutover date.
    the request's canonical bytes and the answer's status, committed
    headers and body, which V's audit takes (§2.2.2), and then relays a
    verified answer with its receipt (cloister ADR-0040, amended
-   2026-12-23 and 2026-12-24).
+   2026-12-23 and 2026-12-24). `cloister receipts verify` makes the
+   audit's steps 1 and 2 over that file (amended 2026-12-26).
 4. Stream commitments are not implemented: the edge answers each
    request with one body and writes no stream (§2.4's status; cloister
    ADR-0015, amended 2026-12-23).

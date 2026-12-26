@@ -1,5 +1,5 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
-import { describe, expect, it } from "vitest";
+import { assert, describe, expect, it } from "vitest";
 import {
   HEADER_ALLOWLIST,
   buildHeadersCommittedBytes,
@@ -7,14 +7,15 @@ import {
   decodeReceiptHeader,
   encodeCommitment,
   commitmentCborMap,
+  decodeCommitment,
   decodeReceiptBytes,
   encodeReceiptEnvelope,
   makeReceiptSignerFromKeypair,
-  sha256,
   signCommitmentToHeader,
   verifyEd25519,
   type ReceiptCommitment,
 } from "../../src/wire/receipts.ts";
+import { hexEncode } from "../../src/wire/hex.ts";
 import { canonicalCbor, type ReceiptCborValue } from "../../src/wire/receipts-cbor.ts";
 
 // ── Test fixtures ─────────────────────────────────────────────────────────
@@ -143,6 +144,57 @@ describe("commitment canonical bytes are byte-stable + sign-verify clean", () =>
     // A correct receipt → decode succeeds.
     const ok = decodeReceiptHeader(headerValue);
     expect(ok.ok).toBe(true);
+  });
+});
+
+describe("a commitment's integers", () => {
+  /** The bytes of a receipt whose commitment holds `value` under `key`. */
+  const holding = (key: string, value: ReceiptCborValue): Uint8Array => canonicalCbor({
+    commitment: { ...commitmentCborMap(makeCommitment()), [key]: value },
+    signature:  new Uint8Array(64),
+  });
+
+  it("an integer past 2^53 - 1 is refused, whichever field holds it (RECEIPTS.md §2.1)", () => {
+    const largest = Number.MAX_SAFE_INTEGER;
+    for (const [key, field] of [["epoch", "epoch"], ["status", "status"], ["timestamp_ms", "timestampMs"]] as const) {
+      const read = decodeReceiptBytes(holding(key, largest));
+      assert(read.ok, `${key} at 2^53 - 1`);
+      expect(read.value.commitment[field], key).toBe(largest);
+
+      for (const larger of [2n ** 53n, 2n ** 53n + 1n, 2n ** 64n - 1n]) {
+        expect(decodeReceiptBytes(holding(key, larger)), `${key} at ${larger}`).toEqual({ ok: false, reason: key });
+      }
+    }
+  });
+});
+
+describe("a commitment is read whole", () => {
+  it("what is read of any bytes is written back as those bytes, whichever byte of a commitment is changed (RECEIPTS.md §2.1)", () => {
+    // So a signer that checks what it reads has checked every byte it signs.
+    // The commitment holds every key §2.1 names, and an odd time, whose low
+    // bits a number past 2^53 would round.
+    const bytes = encodeCommitment(makeCommitment({
+      timestampMs: 1_700_000_000_001,
+      originsHash: new Uint8Array(32).fill(0x11),
+      delegation:  new TextEncoder().encode("agent"),
+    }));
+    const others: string[] = [];
+    let read = 0;
+    for (const at of bytes.keys()) {
+      const changed = bytes.slice();
+      for (let value = 0; value < 256; value += 1) {
+        changed[at] = value;
+        const decoded = decodeCommitment(changed);
+        if (!decoded.ok) continue;
+        read += 1;
+        const written = encodeCommitment(decoded.value);
+        if (written.length !== changed.length || written.some((byte, i) => byte !== changed[i])) others.push(hexEncode(changed));
+      }
+    }
+    expect(others).toEqual([]);
+    // Any value of a byte of the five hashes or of the nonce is a
+    // commitment's, and so are some of a time's, a status' and an epoch's.
+    expect(read).toBeGreaterThan(256 * (5 * 32 + 16));
   });
 });
 

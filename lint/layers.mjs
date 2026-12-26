@@ -197,6 +197,11 @@ export const LAYERS = Object.freeze({
   // publishes an edge port, and a run, a feature, before it starts: a driver
   // imports only core and itself, so the one copy is here.
   "cli/lib/ports.mjs": "core/support",
+  // A value as a word of a shell command, or as text a terminal only shows.
+  // The kubernetes driver writes both into a script and a config, and a run
+  // and `cloister receipts`, features, print them: a driver imports only core
+  // and itself, so the one copy is here.
+  "cli/lib/printed-text.mjs": "core/support",
   // YAML text that every reader reads as written. Two drivers write YAML for
   // readers of different YAML versions (compose's, and kubectl's and kind's),
   // and a driver imports only core and itself, so the one writer is here. It
@@ -326,6 +331,7 @@ export const LAYERS = Object.freeze({
   "src/harness-shim/": "feature/harness",
   "cli/lib/harness/": "feature/harness",
   "cli/commands/run.mjs": "feature/harness",
+  "cli/commands/receipts.mjs": "feature/harness",
   "tools/harness-sandbox/": "feature/harness",
   "cli/lib/facts/": "feature/plan-checker",
   "cli/commands/inspect.mjs": "feature/plan-checker",

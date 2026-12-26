@@ -6,9 +6,9 @@
 //     upstream actor's receipt at request time. Strict on
 //     current/previous epoch tolerance.
 //
-//   - V-archival verification (§2.2.2): replay a stored receipt against
-//     the archived CA bundle for that epoch + check compromise notice
-//     timestamp.
+//   - V-archival verification (§2.2.2): a kept receipt, at any later
+//     time, against the auditor's key for the epoch it names + check
+//     compromise notice timestamp.
 //
 // Both read the request a receipt answers from the bytes its lease signed
 // (`readCanonicalRequest`), and check the commitment against that request and
@@ -19,7 +19,6 @@
 import {
   buildHeadersCommittedBytes,
   decodeReceiptHeader,
-  decodeReceiptBytes,
   encodeCommitment,
   sha256,
   verifyEd25519,
@@ -107,8 +106,8 @@ export async function verifyReceiptPLive(args: PLiveVerifyArgs): Promise<Receipt
 // ── Archival audit (§2.2.2) ───────────────────────────────────────────────
 
 export interface VArchivalVerifyArgs {
-  /** The receipt envelope bytes (decoded from storage). */
-  envelopeBytes: Uint8Array;
+  /** The receipt, as the answer's `Interlace-Receipt` header carried it. */
+  headerValue: string;
   /**
    * The claimed request: the bytes its lease signed (interlace-spec 0.1.0
    * §3.2), whose nonce step 4 reads and whose ts step 12 reads. V re-derives
@@ -121,8 +120,12 @@ export interface VArchivalVerifyArgs {
   responseHeaders: Headers;
   /** The status code of the claimed response (step 13). */
   responseStatus: number;
-  /** Pubkey for the receipt's declared epoch, from archival CA bundle. */
-  archivalPubkey: Uint8Array;
+  /**
+   * The public key the auditor holds for an epoch, or null when it holds none.
+   * It is asked for the epoch the receipt names, whichever that is, so no
+   * caller chooses a receipt's key before the receipt is read.
+   */
+  resolvePubkey: (epoch: number) => Uint8Array | null;
   /** Expected actor fingerprint. */
   expectedActorFp: Uint8Array;
   /**
@@ -134,7 +137,14 @@ export interface VArchivalVerifyArgs {
 }
 
 export type VArchivalResult =
-  | { ok: true; commitment: ReceiptCommitment; envelope: ReceiptEnvelope; trustedUnderCompromise: boolean }
+  | {
+    ok: true;
+    commitment: ReceiptCommitment;
+    envelope: ReceiptEnvelope;
+    /** The request the receipt answers, read from its canonical bytes. */
+    request: CanonicalRequest;
+    trustedUnderCompromise: boolean;
+  }
   | { ok: false; reason: string };
 
 /**
@@ -149,7 +159,7 @@ export type VArchivalResult =
  * Caller MUST surface this distinction to the audit consumer per §2.7.
  */
 export async function verifyReceiptVArchival(args: VArchivalVerifyArgs): Promise<VArchivalResult> {
-  const decoded = decodeReceiptBytes(args.envelopeBytes);
+  const decoded = decodeReceiptHeader(args.headerValue);
   if (!decoded.ok) return { ok: false, reason: `decode: ${decoded.reason}` };
   const envelope = decoded.value;
   const c = envelope.commitment;
@@ -166,9 +176,11 @@ export async function verifyReceiptVArchival(args: VArchivalVerifyArgs): Promise
   }
 
   // Step 7 (audit form) + 9.
+  const pubkey = args.resolvePubkey(c.epoch);
+  if (pubkey === null) return { ok: false, reason: `pubkey unavailable for epoch ${c.epoch}` };
   const canonical = encodeCommitment(c);
-  const sigOk = await verifyEd25519(args.archivalPubkey, envelope.signature, canonical);
-  if (!sigOk) return { ok: false, reason: "Ed25519 verify failed (archival pubkey)" };
+  const sigOk = await verifyEd25519(pubkey, envelope.signature, canonical);
+  if (!sigOk) return { ok: false, reason: "Ed25519 verify failed" };
 
   // Steps 10–13 (step 12 in its audit form).
   const responseFails = await responseProblem(c, request, args, null);
@@ -183,7 +195,7 @@ export async function verifyReceiptVArchival(args: VArchivalVerifyArgs): Promise
     }
   }
 
-  return { ok: true, commitment: c, envelope, trustedUnderCompromise };
+  return { ok: true, commitment: c, envelope, request, trustedUnderCompromise };
 }
 
 // ── The checks both audiences make ────────────────────────────────────────

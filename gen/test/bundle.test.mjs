@@ -28,7 +28,9 @@ import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 
 import { bundleCli } from "../bundle.mjs";
 import { COMMANDS, STANDALONE, renderCommandHelp } from "../../cli/surface.mjs";
+import { keptBy, logOf } from "../../cli/test/fixtures/kept-receipts.mjs";
 import { asTheKindSmokeEdits } from "../../dev/lowered-kind-edits.mjs";
+import { receiptKey } from "../../lint/test/fixtures/receipting-gateway.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const SAMPLE = resolve(ROOT, "test/fixtures/terraform/kubernetes-plan.show.json");
@@ -199,14 +201,15 @@ const source = (args, cwd) => spawnSync(process.execPath, [resolve(ROOT, "bin/cl
 });
 
 /**
- * Run each of `steps` in turn in two copies of `fixture`, one with the one
- * file and one with the source CLI. A step is a command's arguments, or a
- * function given each copy's directory. Returns the last command's results.
+ * Run each of `steps` in turn in two copies of `fixture`, or in two empty
+ * directories where it is null, one with the one file and one with the source
+ * CLI. A step is a command's arguments, or a function given each directory.
+ * Returns the last command's results.
  */
 function bothIn(fixture, steps) {
   const make = (tag) => {
     const dir = mkdtempSync(join(work, `${tag}-`));
-    cpSync(resolve(ROOT, fixture), dir, { recursive: true });
+    if (fixture !== null) cpSync(resolve(ROOT, fixture), dir, { recursive: true });
     return dir;
   };
   const a = make("bundled");
@@ -228,7 +231,11 @@ function bothIn(fixture, steps) {
   return { bundled, source: fromSource, bundledTree: tree(a), sourceTree: tree(b) };
 }
 
-/** Each standalone command, run on a cluster it can work on. */
+/** A receipt log as a harness shim keeps one, signed with a key made here. */
+const signedBy = await receiptKey();
+const KEPT = logOf(await keptBy(signedBy), await keptBy(signedBy));
+
+/** Each standalone command, run on a cluster it can work on, or on the files it reads. */
 const LOWER = ["cluster", "lower", "--env", "local"];
 const RUNS = {
   "inspect": ["test/fixtures/terraform", [["inspect", "--terraform", "kubernetes-plan.show.json", "--json"]]],
@@ -238,6 +245,10 @@ const RUNS = {
   // the one edit the scenario's operator makes to them: the node port a
   // microvm bundle dials, which cluster.toml does not state (ADR-0070 §2).
   "cluster k8s": ["test/e2e/lowered-kind", [LOWER, asTheKindSmokeEdits, ["cluster", "k8s", "--env", "local", "--out", "k8s"]]],
+  "receipts verify": [null, [
+    (dir) => writeFileSync(join(dir, "receipts.jsonl"), KEPT),
+    ["receipts", "verify", "receipts.jsonl", "--key", signedBy.publicKey, "--json"],
+  ]],
 };
 
 test("every standalone command has a run here, and inspect is one of them", () => {

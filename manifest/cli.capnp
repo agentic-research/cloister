@@ -417,3 +417,31 @@ struct InspectReport $Traits.doc("The output of `cloister inspect --json`.") {
   checkout                  @18 :InspectCheckout $Traits.doc("What the checkout supplied, and what it checked. Empty lists when it supplied nothing.");
   locked                    @19 :Bool $Traits.doc("Whether --locked was given: each workload's image was held to the digest cluster.toml writes or cluster.lock.toml pins for its bundle, and any other was contradicted (ADR-0083 §5).");
 }
+
+# ── cloister receipts verify --json (ADR-0040, amended 2026-12-26) ───────────
+#
+# What the command says of a record is what its receipt covers. The key and the
+# arrival time a record also carries are the shim's own notes, which nothing
+# signs, so neither is here.
+
+struct VerifiedReceipt $Traits.doc("A line whose receipt verifies, by what the receipt covers.") {
+  line        @0 :UInt32 $Traits.doc("The line's number in the log, from 1.");
+  method      @1 :Text   $Traits.doc("The request's method.");
+  url         @2 :Text   $Traits.doc("The request's URL, as its lease signed it.");
+  requestedMs @3 :UInt64 $Traits.doc("When the request's lease was signed, in Unix milliseconds, by the client's clock.");
+  status      @4 :UInt16 $Traits.doc("The answer's status.");
+  epoch       @5 :UInt64 $Traits.doc("The key epoch the gateway signed at.");
+  signedMs    @6 :UInt64 $Traits.doc("When the gateway signed, in Unix milliseconds, by its clock.");
+}
+
+struct RefusedLine $Traits.doc("A line that is no record, or whose receipt does not verify.") {
+  line   @0 :UInt32 $Traits.doc("The line's number in the log, from 1.");
+  reason @1 :Text   $Traits.doc("Why. It may quote the receipt.");
+}
+
+struct ReceiptAudit $Traits.doc("The output of `cloister receipts verify --json`. Every line of the log is in one of its two lists.") {
+  formatVersion @0 :Text                  $Traits.doc("\"MAJOR.MINOR\". Refuse a major you do not know; ignore fields you do not know.");
+  actor         @1 :Text                  $Traits.doc("The fingerprint each receipt was held to, by --key, --actor or --index.");
+  verified      @2 :List(VerifiedReceipt) $Traits.doc("The lines whose receipts verify, in the log's order.");
+  refused       @3 :List(RefusedLine)     $Traits.doc("The lines that do not, in the log's order.");
+}

@@ -627,7 +627,8 @@ fingerprint too, `INTERLACE_ACTOR_FP`'s value as `HARNESS_SHIM_RECEIPT_ACTOR_FP`
 without a valid receipt reaches you as `502 shim_receipt_refused`. A shim
 named a file by `HARNESS_SHIM_RECEIPT_LOG` keeps each receipt there, with what
 it commits to, before it relays the answer, as the one `cloister run` starts
-does ([what it keeps](src/harness-shim/README.md#what-it-keeps)).
+does, and `cloister receipts verify` checks that file at any later time
+([what it keeps](src/harness-shim/README.md#what-it-keeps)).
 
 ```sh
 # List the MCP tools cloister exposes (bead_* + lsp_* + lifecycle)

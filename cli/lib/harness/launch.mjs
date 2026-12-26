@@ -75,6 +75,7 @@ import { listenArgs } from "../dev/wrangler-listen.mjs";
 import { commandOnPath, isExecutableFile } from "../executable.mjs";
 import { resolveInstallLayout } from "../install-layout.mjs";
 import { addressInUse } from "../ports.mjs";
+import { shellWord } from "../printed-text.mjs";
 import { signalStatus } from "../stop-signals.mjs";
 import {
   readProviderRecord,
@@ -972,15 +973,21 @@ function makeReceiptsDir(dir, mkdir) {
 /**
  * What becomes of a run's receipt log once the run's shim has stopped: a log
  * that holds receipts stays, the operator's record of what the gateway
- * answered, and the run says where it is; one that holds none goes. A shim
- * that has not ended may still write to it, so then the log stays whatever it
- * holds. A shim that stopped before it made the file leaves none.
+ * answered, and the run says where it is and the command that checks it; one
+ * that holds none goes. A shim that has not ended may still write to it, so
+ * then the log stays whatever it holds. A shim that stopped before it made the
+ * file leaves none.
+ *
+ * The command names the key the run's authority signed with, since nothing of
+ * the authority outlasts the run, and a log is checked by no key of its own
+ * (`cloister receipts verify`; ADR-0040, amended 2026-12-26).
  *
  * @param {string} path
+ * @param {string} key  the key the run's gateway signed its receipts with
  * @param {boolean} shimEnded
  * @param {{stat: (path: string) => {size: number}, rm: typeof rmSync, log: (line: string) => void}} io
  */
-function settleReceiptLog(path, shimEnded, { stat, rm, log }) {
+function settleReceiptLog(path, key, shimEnded, { stat, rm, log }) {
   let size;
   try {
     size = stat(path).size;
@@ -995,6 +1002,7 @@ function settleReceiptLog(path, shimEnded, { stat, rm, log }) {
     return;
   }
   log(`cloister — the receipts the harness shim verified are kept in ${path}.`);
+  log(`cloister — check them at any later time with: cloister receipts verify ${shellWord(path)} --key ${key}`);
 }
 
 /**
@@ -1515,7 +1523,9 @@ export async function launchSession(plan, artifacts, deps = {}) {
       // The receipts the shim kept are the operator's record of what the
       // gateway answered: the run says where they are, whatever else failed,
       // and removes a log that holds none only once the shim has ended.
-      if (shimChild !== null) settleReceiptLog(plan.receiptLog, shimEnded, { stat: deps.statSync ?? statSync, rm, log });
+      if (shimChild !== null) {
+        settleReceiptLog(plan.receiptLog, authority.masterPubB64Std, shimEnded, { stat: deps.statSync ?? statSync, rm, log });
+      }
       // The run's receipt signer stops last, once what it signs for has been
       // stopped, whatever else failed.
       await closeReceiptSigner(artifacts.receiptSigner, log);

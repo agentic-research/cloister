@@ -23,6 +23,7 @@
 // to apply it. Under `--out`, a file with one of those names is a manifest
 // for the cluster, and nothing else is.
 
+import { asciiText, shellWord } from "../printed-text.mjs";
 import { yamlStreamText } from "../yaml-text.mjs";
 
 /** The script that applies every directory, at the root of `--out`. */
@@ -56,29 +57,7 @@ export const kindContext = (cluster) => `kind-${cluster}`;
  *
  * @param {string} value
  */
-export const commentValue = (value) =>
-  JSON.stringify(value).replace(/[^\x20-\x7e]/g, (unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`);
-
-/** What a shell word may hold with no quoting: the characters `shlex.quote` leaves alone. */
-const PLAIN_WORD = /^[A-Za-z0-9_@%+=:,./-]+$/;
-
-/**
- * `value` as one word of a POSIX shell command, whatever it holds. A word of
- * plain characters is written as it is. Anything else goes in single quotes,
- * which take every character as itself, and a single quote is written by
- * closing them around an escaped one. This is the rule of Python's
- * `shlex.quote`.
- *
- * A NUL is refused: no argument of any command can hold one.
- *
- * @param {string} value
- */
-export function shellWord(value) {
-  if (typeof value !== "string") throw new TypeError(`a shell word is a string, not ${typeof value}`);
-  if (value.includes("\0")) throw new Error(`${JSON.stringify(value)} holds a NUL character, which no command argument can`);
-  if (PLAIN_WORD.test(value)) return value;
-  return `'${value.replaceAll("'", `'\\''`)}'`;
-}
+export const commentValue = (value) => asciiText(JSON.stringify(value));
 
 /**
  * One `kubectl apply` of a directory. `lead` comes first, then the namespace

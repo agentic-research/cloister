@@ -10,26 +10,27 @@
 // answer that owes none and the vault's answers keep nothing (ADR-0040,
 // amended 2026-12-24).
 //
-// Each kept record is checked as an auditor checks one, by the gateway's own
-// archival check (`verifyReceiptVArchival`, src/wire/receipt-verify.ts).
+// The log is checked as an auditor checks one, by the check `cloister receipts
+// verify` makes (cli/lib/harness/receipt-audit.mjs). What a line of it must be
+// is held in harness-shim-kept-receipt.test.mjs.
 //
 // node:test, NOT vitest: the shim is a host-side Node program, and the worker
 // tests run inside workerd, where `node:http.createServer` throws.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import { Server } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 
+import { auditReceipts, pinnedActor } from "../../cli/lib/harness/receipt-audit.mjs";
 import { createShimServer, HARNESS_SURFACES, startShim } from "../../src/harness-shim/index.ts";
-import { KEPT_RECEIPT_VERSION, openReceiptLog } from "../../src/harness-shim/receipt-log.ts";
-import { base64Decode, base64Encode, base64UrlDecode } from "../../src/wire/base64.ts";
+import { keptLine, keptReceipts } from "../../src/harness-shim/kept-receipt.ts";
+import { openReceiptLog } from "../../src/harness-shim/receipt-log.ts";
+import { base64Encode } from "../../src/wire/base64.ts";
 import { readCanonicalRequest } from "../../src/wire/lease-envelope.ts";
 import { committedHeaders, INTERLACE_RECEIPT_HEADER } from "../../src/wire/receipts.ts";
-import { verifyReceiptVArchival } from "../../src/wire/receipt-verify.ts";
 import { closed, listening, runIdentity } from "./fixtures/harness-shim.mjs";
 import { pinOf, receiptKey, receiptingGateway } from "./fixtures/receipting-gateway.mjs";
 
@@ -40,15 +41,10 @@ function logDirectory(t) {
   return dir;
 }
 
-/** Each record of the receipt log at `path`, one a line, each line ended. */
-function records(path) {
-  const text = fs.readFileSync(path, "utf8");
-  if (text === "") return [];
-  assert.ok(text.endsWith("\n"), "the log's last line is ended");
-  return text.slice(0, -1).split("\n").map((line) => JSON.parse(line));
-}
+const utf8 = (/** @type {string} */ text) => new TextEncoder().encode(text);
 
-const sha256 = (/** @type {Uint8Array} */ bytes) => new Uint8Array(createHash("sha256").update(bytes).digest());
+/** What the receipt log at `path` holds. */
+const textOf = (/** @type {string} */ path) => fs.readFileSync(path, "utf8");
 
 /** What the harness sends, and what the edge answers with: a JSON-RPC request and result. */
 const REQUEST = '{"jsonrpc":"2.0","id":1,"method":"tools/list"}';
@@ -139,37 +135,33 @@ test("each 2xx whose receipt verifies is kept, with what an auditor checks it ag
   assert.deepEqual(answers.map((a) => a.status), [200, 204]);
   assert.deepEqual(said, []);
 
-  const kept = records(path);
+  assert.ok(textOf(path).endsWith("\n"), "the log's last line is ended");
+  const kept = [];
+  for await (const each of keptReceipts(fs.createReadStream(path))) {
+    assert.ok(each.kept.ok, each.kept.ok ? "" : `line ${each.line}: ${each.kept.reason}`);
+    kept.push(each.kept.value);
+  }
   assert.equal(kept.length, 2);
   for (const [i, record] of kept.entries()) {
-    assert.deepEqual(Object.keys(record), ["version", "receipt", "request", "status", "headers", "body", "key", "arrivedMs"]);
-    assert.equal(record.version, KEPT_RECEIPT_VERSION);
     // The receipt the harness was sent with the answer, and the answer as it arrived.
     assert.equal(record.receipt, answers[i].headers.get(INTERLACE_RECEIPT_HEADER));
     assert.equal(record.status, answers[i].status);
-    assert.deepEqual(base64Decode(record.body), answers[i].body);
-    assert.deepEqual(record.headers, committedHeaders(signed[i].headers));
-    assert.equal(record.key, key.publicKey);
+    assert.deepEqual(record.body, answers[i].body);
+    assert.deepEqual(Object.fromEntries(record.headers), committedHeaders(signed[i].headers));
+    assert.deepEqual(record.key, pinOf(key).key);
     assert.ok(record.arrivedMs >= before && record.arrivedMs <= after, `${record.arrivedMs} in [${before}, ${after}]`);
     // The request, as the lease signed it.
-    const request = readCanonicalRequest(base64Decode(record.request));
+    const request = readCanonicalRequest(record.request);
     assert.ok(request !== null);
     assert.equal(request.method, "POST");
     assert.equal(request.url, `${gatewayOrigin}/mcp`);
-    assert.deepEqual(request.body, new TextEncoder().encode(REQUEST));
-    // An auditor's check, at any later time (§2.2.2).
-    const audit = await verifyReceiptVArchival({
-      envelopeBytes: base64UrlDecode(record.receipt),
-      requestCanon: base64Decode(record.request),
-      responseBody: base64Decode(record.body),
-      responseHeaders: new Headers(record.headers),
-      responseStatus: record.status,
-      archivalPubkey: base64Decode(record.key),
-      expectedActorFp: sha256(base64Decode(record.key)),
-    });
-    assert.equal(audit.ok, true, audit.ok ? "" : audit.reason);
+    assert.deepEqual(request.body, utf8(REQUEST));
   }
-  assert.equal(kept[1].body, "");
+  assert.equal(kept[1].body.length, 0);
+  // An auditor's check, at any later time (§2.2.2).
+  const { verified, refused } = await auditReceipts(fs.createReadStream(path), pinnedActor(pinOf(key)));
+  assert.deepEqual(refused, []);
+  assert.deepEqual(verified.map(({ line, status }) => [line, status]), [[1, 200], [2, 204]]);
   // Made when there was none, the file is its owner's alone.
   assert.equal(fs.statSync(path).mode & 0o777, 0o600);
 });
@@ -181,7 +173,7 @@ test("nothing is kept of an answer that owes no receipt, one whose receipt is re
   assert.equal((await send("/mcp", { "x-without-receipt": "1" })).status, 502);
   assert.equal((await send("/vault/proxy/upstream/v1/messages")).status, 200);
   assert.deepEqual(said, ["harness-shim: the gateway's 200 answer on /mcp is refused: the answer carries no receipt"]);
-  assert.deepEqual(records(path), []);
+  assert.equal(textOf(path), "");
 });
 
 // ── not kept ─────────────────────────────────────────────────────────────
@@ -203,24 +195,26 @@ test("an answer whose receipt cannot be kept is answered 500, with no byte of it
     `${notRelayed}: the record could not be written (ENOSPC)`,
     `${notRelayed}: the log stopped at an earlier record that could not be written (ENOSPC)`,
   ]);
-  assert.deepEqual(records(path), []);
+  assert.equal(textOf(path), "");
 });
 
 // ── the log ──────────────────────────────────────────────────────────────
 
-/** A record of the log's own shape, told apart by `n`. */
+/** A receipt and its exchange, as the shim keeps one, told apart by `n`. */
 function record(/** @type {number} */ n) {
   return {
-    version: KEPT_RECEIPT_VERSION,
     receipt: `receipt-${n}`,
-    request: base64Encode(new TextEncoder().encode(`request ${n}`)),
+    request: utf8(`request ${n}`),
     status: 200,
-    headers: { "content-type": "application/json" },
-    body: base64Encode(new TextEncoder().encode(`body ${n}`)),
-    key: base64Encode(new Uint8Array(32).fill(n)),
+    headers: new Headers({ "content-type": "application/json" }),
+    body: utf8(`body ${n}`),
+    key: new Uint8Array(32).fill(n),
     arrivedMs: n,
   };
 }
+
+/** The lines that keep each of `numbers`' records, each ended. */
+const linesOf = (/** @type {number[]} */ ...numbers) => numbers.map((n) => `${keptLine(record(n))}\n`).join("");
 
 test("records are written whole, a line each, in the order they are given, though the file system writes part of each at a time", async (t) => {
   const path = join(logDirectory(t), "receipts.jsonl");
@@ -235,7 +229,7 @@ test("records are written whole, a line each, in the order they are given, thoug
   });
   await Promise.all([log.keep(record(1)), log.keep(record(2)), log.keep(record(3))]);
   log.close();
-  assert.deepEqual(records(path), [record(1), record(2), record(3)]);
+  assert.equal(textOf(path), linesOf(1, 2, 3));
   assert.ok(lengths.length > 3, "each record took more than one write");
 });
 
@@ -257,7 +251,7 @@ test("after a record cannot be written or synced, no later record is written", a
     message: "the log stopped at an earlier record that could not be written (ENOSPC)",
   });
   once.close();
-  assert.deepEqual(records(written), []);
+  assert.equal(textOf(written), "");
   // A write that says it wrote none of the record, and no more, has failed:
   // asked again, this file system would write it.
   const none = join(dir, "none.jsonl");
@@ -275,7 +269,7 @@ test("after a record cannot be written or synced, no later record is written", a
     message: "the log stopped at an earlier record that could not be written (no system error code)",
   });
   nothing.close();
-  assert.deepEqual(records(none), []);
+  assert.equal(textOf(none), "");
   // A record written and not synced stays, and nothing follows it.
   const synced = join(dir, "sync.jsonl");
   const unsynced = openReceiptLog(synced, {
@@ -287,25 +281,25 @@ test("after a record cannot be written or synced, no later record is written", a
     message: "the log stopped at an earlier record that could not be written (EIO)",
   });
   unsynced.close();
-  assert.deepEqual(records(synced), [record(1)]);
+  assert.equal(textOf(synced), linesOf(1));
 });
 
 test("a log that ends in part of a line is given the line's end, and the part stays as written", async (t) => {
   const dir = logDirectory(t);
   const cut = join(dir, "cut.jsonl");
-  const part = JSON.stringify(record(1)).slice(0, 20);
+  const part = linesOf(1).slice(0, 20);
   fs.writeFileSync(cut, part);
   const log = openReceiptLog(cut);
   await log.keep(record(2));
   log.close();
-  assert.equal(fs.readFileSync(cut, "utf8"), `${part}\n${JSON.stringify(record(2))}\n`);
+  assert.equal(textOf(cut), `${part}\n${linesOf(2)}`);
   // A log whose last line is ended is written after it, with no line between.
   const whole = join(dir, "whole.jsonl");
-  fs.writeFileSync(whole, `${JSON.stringify(record(1))}\n`);
+  fs.writeFileSync(whole, linesOf(1));
   const again = openReceiptLog(whole);
   await again.keep(record(2));
   again.close();
-  assert.deepEqual(records(whole), [record(1), record(2)]);
+  assert.equal(textOf(whole), linesOf(1, 2));
 });
 
 test("a log is a regular file the shim can open to append to, and says why another is not, without its path", (t) => {

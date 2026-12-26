@@ -842,3 +842,66 @@ export interface InspectReport {
   locked: boolean;
 }
 
+/** A line whose receipt verifies, by what the receipt covers. */
+export const VerifiedReceiptSchema: z.ZodType<VerifiedReceipt> = z.lazy(() =>
+  z.object({
+    /** The line's number in the log, from 1. */
+    line: z.number().int().nonnegative().default(0),
+    /** The request's method. */
+    method: z.string().default(""),
+    /** The request's URL, as its lease signed it. */
+    url: z.string().default(""),
+    /** When the request's lease was signed, in Unix milliseconds, by the client's clock. */
+    requestedMs: z.number().int().nonnegative().default(0),
+    /** The answer's status. */
+    status: z.number().int().nonnegative().default(0),
+    /** The key epoch the gateway signed at. */
+    epoch: z.number().int().nonnegative().default(0),
+    /** When the gateway signed, in Unix milliseconds, by its clock. */
+    signedMs: z.number().int().nonnegative().default(0),
+  }).strict());
+
+export interface VerifiedReceipt {
+  line: number;
+  method: string;
+  url: string;
+  requestedMs: number;
+  status: number;
+  epoch: number;
+  signedMs: number;
+}
+
+/** A line that is no record, or whose receipt does not verify. */
+export const RefusedLineSchema: z.ZodType<RefusedLine> = z.lazy(() =>
+  z.object({
+    /** The line's number in the log, from 1. */
+    line: z.number().int().nonnegative().default(0),
+    /** Why. It may quote the receipt. */
+    reason: z.string().default(""),
+  }).strict());
+
+export interface RefusedLine {
+  line: number;
+  reason: string;
+}
+
+/** The output of `cloister receipts verify --json`. Every line of the log is in one of its two lists. */
+export const ReceiptAuditSchema: z.ZodType<ReceiptAudit> = z.lazy(() =>
+  z.object({
+    /** "MAJOR.MINOR". Refuse a major you do not know; ignore fields you do not know. */
+    formatVersion: z.string().default(""),
+    /** The fingerprint each receipt was held to, by --key, --actor or --index. */
+    actor: z.string().default(""),
+    /** The lines whose receipts verify, in the log's order. */
+    verified: z.array(VerifiedReceiptSchema).readonly().default([]),
+    /** The lines that do not, in the log's order. */
+    refused: z.array(RefusedLineSchema).readonly().default([]),
+  }).strict());
+
+export interface ReceiptAudit {
+  formatVersion: string;
+  actor: string;
+  verified: readonly VerifiedReceipt[];
+  refused: readonly RefusedLine[];
+}
+

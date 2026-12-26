@@ -19,6 +19,7 @@ import {
   verifyEd25519,
 } from "../../src/wire/receipts.ts";
 import { verifyReceiptPLive, verifyReceiptVArchival } from "../../src/wire/receipt-verify.ts";
+import { base64UrlEncode } from "../../src/wire/base64.ts";
 import { canonicalRequestBytes } from "../../src/wire/lease-envelope.ts";
 import { withTrustStoreOfItsOwn } from "../helpers/trust-store.ts";
 import { servedReceiptKey } from "../helpers/receipt-key.ts";
@@ -443,12 +444,12 @@ describe("integration: receipt emission on POST /mcp", () => {
 
     // V-archival verify against the SAME pubkey resolved from archive
     const v = await verifyReceiptVArchival({
-      envelopeBytes: envBytes,
+      headerValue: base64UrlEncode(envBytes),
       requestCanon,
       responseBody,
       responseHeaders,
       responseStatus: c.status,
-      archivalPubkey: PUB,
+      resolvePubkey: (epoch) => (epoch === c.epoch ? PUB : null),
       expectedActorFp: actorFp,
     });
     if (!v.ok) throw new Error(v.reason);
@@ -456,15 +457,15 @@ describe("integration: receipt emission on POST /mcp", () => {
 
     // V-archival against wrong pubkey → reject.
     const v2 = await verifyReceiptVArchival({
-      envelopeBytes: envBytes,
+      headerValue: base64UrlEncode(envBytes),
       requestCanon,
       responseBody,
       responseHeaders,
       responseStatus: c.status,
-      archivalPubkey: new Uint8Array(32).fill(0x12),
+      resolvePubkey: () => new Uint8Array(32).fill(0x12),
       expectedActorFp: actorFp,
     });
-    expect(v2).toEqual({ ok: false, reason: "Ed25519 verify failed (archival pubkey)" });
+    expect(v2).toEqual({ ok: false, reason: "Ed25519 verify failed" });
   });
 
   it("a slow answer carries the time it was signed, which P verifies (RECEIPTS.md §2.1, §2.2.1 step 12)", async () => {

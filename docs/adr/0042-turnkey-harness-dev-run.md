@@ -498,8 +498,12 @@ carries, and a signature over a commitment it checks first.
   (`ACTOR_FP_MISMATCH`), the epoch is `RUN_EPOCH` (`EPOCH_MISMATCH`), and the
   commitment names no delegation, since the run's authority derives none
   (`DELEGATION_MISMATCH`). Bytes the reader does not read as a commitment are
-  refused as `NOT_A_COMMITMENT`, with the reader's reason, and bytes
-  `encodeCommitment` does not write back as given as `NOT_CANONICAL`. A
+  refused as `NOT_A_COMMITMENT`, with the reader's reason. The reader reads no
+  bytes but the ones `encodeCommitment` writes for what it read, so no byte
+  signed says what the checks did not read. (Amended 2026-12-26: the signer
+  compared the two itself, and refused a difference as `NOT_CANONICAL`. A time
+  past 2^53 ms was the one there could be, since the reader rounded it, and
+  RECEIPTS.md §2.1 now has a reader refuse one.) A
   certificate the master signs is a DER `SEQUENCE` (`0x30`), and a
   commitment it signs a CBOR map of eight or nine keys (`0xa8`, `0xa9`), so
   no commitment is a certificate's bytes.

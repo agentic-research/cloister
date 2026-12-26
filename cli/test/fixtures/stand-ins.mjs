@@ -15,7 +15,7 @@ import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { chmodSync, writeFileSync } from "node:fs";
 
-import { shellWord } from "../../lib/cluster/k8s-run.mjs";
+import { shellWord } from "../../lib/printed-text.mjs";
 
 /**
  * A child process as the code that started it sees one: an id, how it ended,

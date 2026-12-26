@@ -13,5 +13,5 @@
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true
   },
-  "include": ["certificate-protocol.ts", "certificate-source.ts", "index.ts", "lease-signer.ts", "main.ts", "node-shims.d.ts", "receipt-log.ts", "settings.ts"]
+  "include": ["certificate-protocol.ts", "certificate-source.ts", "index.ts", "kept-receipt.ts", "lease-signer.ts", "main.ts", "node-shims.d.ts", "receipt-log.ts", "receipt-pin.ts", "settings.ts"]
 }

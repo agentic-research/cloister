@@ -47,7 +47,7 @@ import { strict as assert } from "node:assert";
 import { execFile, spawnSync } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request } from "node:http";
 import { createRequire } from "node:module";
 import { connect, createServer as createSocketServer } from "node:net";
@@ -62,11 +62,14 @@ import { CODE_IMPORT, GATEWAY_BINDINGS, WORKER_ENTRY, WORKER_MODULE, codeCapnp, 
 import { GATEWAY_ARGS, GATEWAY_CONFIG, GATEWAY_DIRECTORY, GATEWAY_FILES, GATEWAY_IMPORT_PATH, GATEWAY_MOUNT, GATEWAY_WORKER } from "../../cli/lib/cluster/gateway-host.mjs";
 import { parseTomlToCluster } from "../../cli/lib/cluster/toml-to-cluster.mjs";
 import { authorityOf } from "../../cli/lib/cluster/worker-connections.mjs";
+import { auditReceipts, publishedActor } from "../../cli/lib/harness/receipt-audit.mjs";
 import { evalGatewayConfig } from "../../lint/lib/workerd-config.mjs";
 import { get, runToExit, sandbox, startWorkerd, stopWorkerd } from "../../lint/lib/workerd-run.mjs";
 import { closed, listening as listeningOnLoopback } from "../../lint/test/fixtures/harness-shim.mjs";
 import { pinOf, receiptKey } from "../../lint/test/fixtures/receipting-gateway.mjs";
 import { createShimServer } from "../../src/harness-shim/index.ts";
+import { openReceiptLog } from "../../src/harness-shim/receipt-log.ts";
+import { fingerprintOf } from "../../src/routes/actor-fingerprint.ts";
 import { testAuthority, windowAt } from "../../test/helpers/lease-cert.ts";
 import { signedMcpRequest, signedRequest } from "../../test/helpers/signed-request.ts";
 import { EPHEMERAL_PRIV_SEED_B64, EPHEMERAL_PUBKEY_B64 } from "../../test/wire/fixtures/cert-chain.ts";
@@ -825,6 +828,30 @@ test("a blob larger than one call to its store carries is pushed over two runs o
   }
 });
 
+/**
+ * A harness shim of the test's own before the gateway `run` serves, which
+ * serves a registry's client, signs by the certificate `certB64`, and holds
+ * receipts to what `config` says. Both are named by their origins.
+ *
+ * The shim dials a gateway by its origin, so the gateway's is a port of
+ * loopback, which hands each connection to the gateway's socket.
+ */
+async function shimBefore(t, run, certB64, config) {
+  const at = createSocketServer((client) => {
+    const gateway = connect(run.sockets[0]);
+    client.on("error", () => gateway.destroy()).pipe(gateway).on("error", () => client.destroy()).pipe(client);
+  });
+  const gateway = `http://127.0.0.1:${await listeningOnLoopback(at)}`;
+  t.after(() => new Promise((done) => at.close(done)));
+  const shim = createShimServer(
+    { port: 0, cloisterBaseUrl: gateway, surfaces: ["oci"], preserveAuth: false, ...config },
+    () => ({ certB64, privSeedB64: EPHEMERAL_PRIV_SEED_B64, pubKeyB64: EPHEMERAL_PUBKEY_B64 }),
+  );
+  const shimmed = `http://127.0.0.1:${await listeningOnLoopback(shim)}`;
+  t.after(() => closed(shim));
+  return { gateway, shim: shimmed };
+}
+
 test("a client that signs no lease pushes an image through the harness shim, to the one repository its certificate names, and anyone pulls it by the digest it was pushed with (ADR-0040, amended three times 2026-12-26)", { timeout: 180_000 }, async (t) => {
   const dir = join(work, "through-the-shim");
   mkdirSync(dir);
@@ -834,19 +861,7 @@ test("a client that signs no lease pushes an image through the harness shim, to 
   const certB64 = await certified("oci:write:wire/app");
   const workerd = await start();
   t.after(() => stopWorkerd(workerd));
-  // The shim dials a gateway by its origin: the gateway's socket, at a port of loopback.
-  const at = createSocketServer((client) => {
-    const gateway = connect(run.sockets[0]);
-    client.on("error", () => gateway.destroy()).pipe(gateway).on("error", () => client.destroy()).pipe(client);
-  });
-  const cloisterBaseUrl = `http://127.0.0.1:${await listeningOnLoopback(at)}`;
-  t.after(() => new Promise((done) => at.close(done)));
-  const shim = createShimServer(
-    { port: 0, cloisterBaseUrl, surfaces: ["oci"], preserveAuth: false, receipts: pinOf(key), receiptLog: null },
-    () => ({ certB64, privSeedB64: EPHEMERAL_PRIV_SEED_B64, pubKeyB64: EPHEMERAL_PUBKEY_B64 }),
-  );
-  const registry = `http://127.0.0.1:${await listeningOnLoopback(shim)}`;
-  t.after(() => closed(shim));
+  const { gateway: cloisterBaseUrl, shim: registry } = await shimBefore(t, run, certB64, { receipts: pinOf(key), receiptLog: null });
 
   /** What a registry answers a client's request, which carries no credential. */
   const ask = async (origin, method, path, body, headers = {}) => {
@@ -994,6 +1009,47 @@ function pageOf({ status, text }) {
   const of = (type) => records.filter((record) => record.type === type);
   return { counter: of("lease_counter")[0], rows: of("attestation"), pending: of("pending") };
 }
+
+test("the receipts a shim keeps of this gateway's answers verify by the index the gateway published, once the gateway is gone (ADR-0040, amended 2026-12-26)", { timeout: 180_000 }, async (t) => {
+  const dir = join(work, "kept-receipts");
+  mkdirSync(dir);
+  const key = await receiptKey();
+  const actor = fingerprintOf(pinOf(key).actorFp);
+  const { run, start, certified } = await admitting(t, dir, { RECEIPT_SIGNING_KEY: key.setting, INTERLACE_ACTOR_FP: actor });
+  const certB64 = await certified("oci:write:wire/app");
+  const workerd = await start();
+  t.after(() => stopWorkerd(workerd));
+  const log = join(dir, "receipts.jsonl");
+  const { gateway, shim } = await shimBefore(t, run, certB64, { receipts: pinOf(key), receiptLog: openReceiptLog(log) });
+  const ask = (origin, method, path, body) => fetch(new URL(path, origin), { method, body, signal: AbortSignal.timeout(30_000) });
+
+  // A blob in one request, and an upload begun and cancelled: a body, and none.
+  const blob = randomBytes(70_000);
+  const whole = `/v2/wire/app/blobs/uploads/?digest=sha256:${createHash("sha256").update(blob).digest("hex")}`;
+  const uploads = "/v2/wire/app/blobs/uploads/";
+  assert.equal((await ask(shim, "POST", whole, blob)).status, 201);
+  const upload = (await ask(shim, "POST", uploads)).headers.get("location");
+  assert.equal((await ask(shim, "DELETE", upload)).status, 204);
+  const index = await (await ask(gateway, "GET", "/.well-known/interlace/index.json")).text();
+  await stopWorkerd(workerd);
+
+  const { verified, refused } = await auditReceipts(createReadStream(log), publishedActor(index));
+  assert.deepEqual(refused, []);
+  assert.deepEqual(
+    verified.map(({ line, method, url, status, epoch }) => [line, method, url, status, epoch]),
+    [
+      [1, "POST", `${gateway}${whole}`, 201, 1],
+      [2, "POST", `${gateway}${uploads}`, 202, 1],
+      [3, "DELETE", `${gateway}${upload}`, 204, 1],
+    ],
+  );
+  // Another gateway's index names another key, and none of them verifies by it.
+  const other = await receiptKey();
+  const elsewhere = JSON.parse(index);
+  elsewhere.epochs[0].pubkey = Buffer.from(other.publicKey, "base64").toString("base64url");
+  const byTheOther = await auditReceipts(createReadStream(log), publishedActor(JSON.stringify(elsewhere)));
+  assert.deepEqual([byTheOther.verified.length, byTheOther.refused.length], [0, 3]);
+});
 
 test("each tenant's gateway discloses the peers of its own store and admits its own authority's callers, and no other's (ADR-0030)", { timeout: 180_000 }, async (t) => {
   const { alice, bob } = await tenants(t, "two-tenants");

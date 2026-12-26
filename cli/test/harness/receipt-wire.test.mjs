@@ -15,13 +15,14 @@
 // peer asks for the identity coding. The harness shim is such a peer: it asks
 // for that coding whatever the harness's client accepts, and relays an answer
 // once its receipt verifies (src/harness-shim/index.ts) and is kept, with what
-// an auditor checks it against (src/harness-shim/receipt-log.ts).
+// an auditor checks it against (src/harness-shim/kept-receipt.ts), as
+// `cloister receipts verify` then does.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash, generateKeyPairSync, randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createReadStream, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -33,10 +34,11 @@ import { wranglerBin } from "../../lib/dev/wrangler-bin.mjs";
 import { ENV_FILE_SETTINGS, envFileArgs } from "../../lib/dev/wrangler-env-files.mjs";
 import { wranglerEnvironment } from "../../lib/harness/environment.mjs";
 import { createShimServer, HARNESS_SURFACES } from "../../../src/harness-shim/index.ts";
+import { keptReceipts } from "../../../src/harness-shim/kept-receipt.ts";
 import { openReceiptLog } from "../../../src/harness-shim/receipt-log.ts";
-import { base64Decode, base64UrlDecode, base64UrlEncode } from "../../../src/wire/base64.ts";
-import { canonicalRequestBytes, readCanonicalRequest } from "../../../src/wire/lease-envelope.ts";
-import { verifyReceiptPLive, verifyReceiptVArchival } from "../../../src/wire/receipt-verify.ts";
+import { base64Encode, base64UrlEncode } from "../../../src/wire/base64.ts";
+import { canonicalRequestBytes } from "../../../src/wire/lease-envelope.ts";
+import { verifyReceiptPLive } from "../../../src/wire/receipt-verify.ts";
 
 /** This checkout, whose emitter the Worker answers through. */
 const REPO = fileURLToPath(new URL("../../..", import.meta.url));
@@ -229,22 +231,21 @@ test("a receipt the gateway makes verifies over the answer a peer of a run's wra
     assert.notEqual(relayed, null);
     // Kept before it was relayed, with what an auditor checks it against: an
     // auditor holding the actor's key verifies it (RECEIPTS.md §2.2.2).
-    const lines = readFileSync(logPath, "utf8").split("\n");
-    assert.equal(lines.pop(), "", "the log ends with a whole record");
-    assert.equal(lines.length, 1);
-    const record = JSON.parse(/** @type {string} */ (lines[0]));
-    assert.equal(record.receipt, relayed);
-    const requestCanon = base64Decode(record.request);
-    assert.equal(readCanonicalRequest(requestCanon)?.url, `${origin}/mcp`, "the request as the gateway received it");
-    const audited = await verifyReceiptVArchival({
-      envelopeBytes: base64UrlDecode(record.receipt),
-      requestCanon,
-      responseBody: base64Decode(record.body),
-      responseHeaders: new Headers(record.headers),
-      responseStatus: record.status,
-      archivalPubkey: pub,
-      expectedActorFp: receipts.actorFp,
-    });
-    assert.equal(audited.ok, true, audited.ok ? "" : audited.reason);
+    const lines = [];
+    for await (const { kept } of keptReceipts(createReadStream(logPath))) lines.push(kept.ok ? kept.value.receipt : kept.reason);
+    assert.deepEqual(lines, [relayed]);
+    const audited = spawnSync(
+      process.execPath,
+      [join(REPO, "bin/cloister.mjs"), "receipts", "verify", logPath, "--key", base64Encode(pub), "--json"],
+      { encoding: "utf8", timeout: 30_000 },
+    );
+    assert.equal(audited.status, 0, audited.stderr);
+    const { verified, refused } = JSON.parse(audited.stdout);
+    assert.deepEqual(refused, []);
+    // The request as the gateway received it.
+    assert.deepEqual(
+      verified.map((/** @type {{method: string, url: string, status: number}} */ { method, url, status }) => [method, url, status]),
+      [["POST", `${origin}/mcp`, 200]],
+    );
   });
 });

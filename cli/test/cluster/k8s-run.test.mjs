@@ -32,7 +32,6 @@ import {
   kindContext,
   runFiles,
   runLines,
-  shellWord,
 } from "../../lib/cluster/k8s-run.mjs";
 import { KUBECTL_READS } from "../../lib/cluster/emit-k8s.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
@@ -190,41 +189,6 @@ test("apply.sh is created executable, and a script already there keeps the mode 
     writeUnder(dir, files);
     assert.equal(statSync(script).mode & 0o777, 0o640);
   });
-});
-
-// ── shell words ───────────────────────────────────────────────────────────
-
-test("shellWord leaves a plain word alone and quotes anything else, as shlex.quote does", () => {
-  for (const plain of ["kind-cloister", "/tmp/out/k8s/apply.sh", "a_b.c", "@%+=:,./-", "x=1"]) assert.equal(shellWord(plain), plain);
-  assert.equal(shellWord(""), "''");
-  assert.equal(shellWord("a b"), "'a b'");
-  assert.equal(shellWord("it's"), "'it'\\''s'");
-  assert.equal(shellWord("$HOME"), "'$HOME'");
-  assert.throws(() => shellWord("a\0b"), /holds a NUL character, which no command argument can/);
-  assert.throws(() => shellWord(1), TypeError);
-});
-
-/** Each of `values`, written as a shell word and read back by `sh`. */
-function throughShell(values) {
-  const r = spawnSync("sh", ["-c", `printf '%s\\0' ${values.map(shellWord).join(" ")}`], { encoding: "utf8" });
-  assert.equal(r.status, 0, r.stderr);
-  return r.stdout.split("\0").slice(0, -1);
-}
-
-test("every shell word is read back by sh as the value it was written from", () => {
-  const tricky = [
-    "", " ", "plain", "a b", "it's", "'", "''", "\"q\"", "$HOME", "${HOME}", "`id`", "$(id)", "a\nb", "\ttab",
-    "back\\slash", "*", "?", "[a]", "~", "#x", "a;b", "a&b", "a|b", "<x>", "{a,b}", "!", "-n", "--", "é", "日本",
-    "\u2028", "trailing\n", "\r",
-  ];
-  assert.deepEqual(throughShell(tricky), tricky);
-  // And many more, from a fixed seed: printable ASCII, the shell's own
-  // characters, line breaks and letters outside ASCII.
-  const alphabet = [..."ab Z09-_./'\"\\$`!*?[]{}()<>|&;#~=%@:,\n\t\r"].concat(["é", "日", "\u2028", "😀"]);
-  let seed = 20261208;
-  const next = () => (seed = (seed * 1103515245 + 12345) % 2147483648);
-  const generated = Array.from({ length: 300 }, () => Array.from({ length: next() % 13 }, () => alphabet[next() % alphabet.length]).join(""));
-  assert.deepEqual(throughShell(generated), generated);
 });
 
 // ── kind.conf ─────────────────────────────────────────────────────────────

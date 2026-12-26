@@ -44,20 +44,16 @@
 // sign-only-helper hardening (never hold the raw key) is the documented next
 // step.
 
-import { createHash } from "node:crypto";
 import * as http from "node:http";
 import * as https from "node:https";
 import { isAbsolute } from "node:path";
 import { pipeline } from "node:stream";
 import { relayedFields } from "../../vault/src/relayed-fields.ts";
-import { base64Encode } from "../wire/base64.ts";
-import { canonicalDecimalValue, tcpPortValue } from "../wire/decimal.ts";
-import { ed25519PublicKeyBytes } from "../wire/public-key.ts";
+import { tcpPortValue } from "../wire/decimal.ts";
 import { verifyReceiptPLive } from "../wire/receipt-verify.ts";
-import { committedHeaders, INTERLACE_RECEIPT_HEADER } from "../wire/receipts.ts";
+import { INTERLACE_RECEIPT_HEADER } from "../wire/receipts.ts";
 import { claimAnswers, FIXED_MOUNTS, OCI_PUSH_CLAIMS, pathBeneath } from "../manifest/route-claims.ts";
 import { MCP_PATH, VAULT_PROXY_PREFIX } from "../manifest/route-paths.ts";
-import { fingerprintDigest, isActorFingerprint } from "../routes/actor-fingerprint.ts";
 import {
   channelAsk,
   commandAsk,
@@ -66,7 +62,8 @@ import {
   type RunChannel,
 } from "./certificate-source.ts";
 import { SIGNET_HEADERS, signLease } from "./lease-signer.ts";
-import { KEPT_RECEIPT_VERSION, openReceiptLog, type ReceiptLog } from "./receipt-log.ts";
+import { openReceiptLog, type ReceiptLog } from "./receipt-log.ts";
+import { readReceiptPin, type ReceiptPin } from "./receipt-pin.ts";
 import { SHIM_SETTINGS } from "./settings.ts";
 
 interface ShimConfig {
@@ -97,21 +94,6 @@ interface ShimConfig {
    * relayed, or null when none is named, and the shim keeps none.
    */
   receiptLog: ReceiptLog | null;
-}
-
-/**
- * What the shim holds the receipt of a 2xx answer to (RECEIPTS.md §2.2.1,
- * steps 6 to 9): the actor fingerprint each receipt names, and the
- * public key that signs the gateway's receipts at one epoch. A receipt signed
- * at another epoch is refused (step 7) until the shim is given that epoch and
- * its key.
- */
-export interface ReceiptPin {
-  /** The Ed25519 public key that signs at `epoch`, 32 bytes. */
-  key: Uint8Array;
-  epoch: number;
-  /** The fingerprint each receipt names, 32 bytes. */
-  actorFp: Uint8Array;
 }
 
 export type { CertSource, RunChannel };
@@ -411,13 +393,12 @@ async function handleRequest(
         // no answer whose receipt the operator does not.
         try {
           await cfg.receiptLog.keep({
-            version: KEPT_RECEIPT_VERSION,
             receipt: verdict.receipt,
-            request: base64Encode(owed.canonical),
+            request: owed.canonical,
             status,
-            headers: committedHeaders(headers),
-            body: base64Encode(answer),
-            key: base64Encode(owed.pin.key),
+            headers,
+            body: answer,
+            key: owed.pin.key,
             arrivedMs,
           });
         } catch (error) {
@@ -637,14 +618,9 @@ function surfacesNamed(getEnv: (k: string) => string | undefined): readonly Surf
  * What the shim holds each receipt to, as the receipt settings name it, or
  * null when `HARNESS_SHIM_RECEIPT_KEY` is unset or empty: such a shim forwards
  * no request whose answer owes one, which it could not check (RECEIPTS.md
- * §2.6). The key is read as the gateway reads its root key
- * (`ed25519PublicKeyBytes`), and the epoch as it reads the one it signs at
- * (`RECEIPT_EPOCH`, src/routes/receipt-emitter.ts): decimal digits, 1 when
- * unset. The fingerprint is the actor's, as the gateway publishes it
- * (`isActorFingerprint`); unset, it is the SHA-256 of the key, which the
- * receipts of a gateway that publishes none name (ADR-0040, amended
- * 2026-12-24). A value written any other way, or an epoch or a fingerprint set
- * with no key, stops the shim, by the setting's name.
+ * §2.6). An epoch or a fingerprint left unset or empty is the one
+ * `readReceiptPin` takes for it. A value it does not read, or an epoch or a
+ * fingerprint set with no key, stops the shim, by the setting's name.
  */
 export function receiptPin(getEnv: (k: string) => string | undefined): ReceiptPin | null {
   const { receiptKey, receiptEpoch, receiptActorFp } = SHIM_SETTINGS;
@@ -658,22 +634,15 @@ export function receiptPin(getEnv: (k: string) => string | undefined): ReceiptPi
     }
     return null;
   }
-  let key: Uint8Array;
   try {
-    key = ed25519PublicKeyBytes(keyText, receiptKey);
+    return readReceiptPin(
+      { key: keyText, epoch: epochText || undefined, actorFp: actorFpText || undefined },
+      { key: receiptKey, epoch: receiptEpoch, actorFp: receiptActorFp },
+    );
   } catch (error) {
     if (error instanceof RangeError) throw new Error(`harness-shim: ${error.message}`);
     throw error;
   }
-  const epoch = epochText === "" ? 1 : canonicalDecimalValue(epochText);
-  if (epoch === null) {
-    throw new Error(`harness-shim: ${receiptEpoch} is not a whole number written in decimal digits`);
-  }
-  if (actorFpText === "") return { key, epoch, actorFp: new Uint8Array(createHash("sha256").update(key).digest()) };
-  if (!isActorFingerprint(actorFpText)) {
-    throw new Error(`harness-shim: ${receiptActorFp} is not a fingerprint, which is "sha256:" and 64 lowercase hex digits`);
-  }
-  return { key, epoch, actorFp: fingerprintDigest(actorFpText) };
 }
 
 /**

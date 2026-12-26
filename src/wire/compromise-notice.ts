@@ -14,7 +14,7 @@
 import { canonicalCbor, decodeCanonicalCbor, type ReceiptCborMap, type ReceiptCborValue } from "./receipts-cbor.ts";
 import { sha256, verifyEd25519 } from "./receipts.ts";
 import { base64UrlEncode } from "./base64.ts";
-import type { ReceiptSigner } from "./receipts.ts";
+import type { DecodeResult, ReceiptSigner } from "./receipts.ts";
 
 export interface CompromiseNoticeCommitment {
   /** N — the leaked epoch. */
@@ -67,8 +67,6 @@ export async function signCompromiseNotice(
   const envelopeBytes = encodeCompromiseNoticeEnvelope(envelope);
   return { envelope, envelopeBytes, headerB64u: base64UrlEncode(envelopeBytes) };
 }
-
-type DecodeResult<T> = { ok: true; value: T } | { ok: false; reason: string };
 
 export function decodeCompromiseNotice(bytes: Uint8Array): DecodeResult<CompromiseNoticeEnvelope> {
   let outer: ReceiptCborValue;
