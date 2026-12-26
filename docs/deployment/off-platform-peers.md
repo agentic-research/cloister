@@ -122,9 +122,13 @@ the underlying tunnel.
 
 ## Setting up the cloister side
 
-Cloister's deploy is unchanged. The `apko` image (`task image`) ships the
-default workerd runtime; production exposes `cloister.example.com`
-through the regular CF Worker hostname or a custom-domain Worker route.
+Cloister's deploy takes one setting: a gateway answers to its own names alone
+([ADR-0002](../adr/0002-edge-router-protocol-agnostic-backends.md), amended
+2026-12-26), so the public name its peers ask it by goes in `ALLOWED_HOSTS`
+([GETTING-STARTED §10](../../GETTING-STARTED.md#10-hardening-for-prod)). The
+`apko` image (`task image`) ships the default workerd runtime; production
+exposes `cloister.example.com` through the regular CF Worker hostname or a
+custom-domain Worker route.
 
 If your cloister is *self-hosted* (running the apko image on your own
 infrastructure rather than as a CF Worker), and you want CF Tunnel to
@@ -143,6 +147,11 @@ services:
       # The authority of each address its command gives a connection: none
       # here. The gateway stops at start without it (ADR-0075 §18).
       - 'CLOISTER_AUTHORITIES={}'
+      # The names the gateway answers to (ADR-0002): this service's own on
+      # cloister-net, and the public one the tunnel is reached by, which
+      # cluster.toml declares (below).
+      - 'CLOISTER_NAMES=cloister'
+      - 'ALLOWED_HOSTS=cloister.example.com'
     # No port mapping — cloudflared reaches it on the internal network.
     networks:
       - cloister-net
@@ -165,7 +174,17 @@ volumes:
 The image carries no config. `./gateway` is the cluster directory's
 `gateway/`, which `cloister cluster generate` renders from `cluster.toml`;
 `cloister cluster generate` also writes a `cluster.compose.yaml` that mounts
-it the same way, with every bundle the gateway connects to.
+it the same way, with every bundle the gateway connects to, and sets the
+gateway's `CLOISTER_AUTHORITIES` and `CLOISTER_NAMES`. The gateway reads
+`ALLOWED_HOSTS` from its environment only when `cluster.toml` declares it for
+`cloister-router`, and that compose file then sets it too
+([ADR-0090 §5](../adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)):
+
+```toml
+[[bundles.external.env]]
+name = "ALLOWED_HOSTS"
+value = "cloister.example.com"
+```
 
 The `apko.yaml` recipe ships an optional commented-out cloudflared
 package entry under `# off-platform deployment` — opt in by uncommenting

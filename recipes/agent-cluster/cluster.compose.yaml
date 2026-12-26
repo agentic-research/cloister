@@ -42,6 +42,7 @@ services:
       - "./gateway:/etc/cloister:ro"
     environment:
       - "CLOISTER_AUTHORITIES={\"MACHE_MCP\":\"127.0.0.1:7532\",\"NOTME\":\"notme-identity:8788\",\"ROSARY_BUNDLE\":\"localhost\"}"
+      - "CLOISTER_NAMES=cloister-router"
 
   notme-identity:
     image: notme:0.1.0

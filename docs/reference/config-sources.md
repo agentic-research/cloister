@@ -74,7 +74,9 @@ Serves `gateway/config.capnp`, which `task cluster:toml` renders from
 `dist/cloister` (ADR-0090 §1, §2); no env file is involved. Each external service's
 address is given at launch, on workerd's command line (`dev/serve-local.mjs`,
 ADR-0075 §14), and the authority of each in `CLOISTER_AUTHORITIES`, without
-which the gateway stops at start (§18). A configuration value reaches the
+which the gateway stops at start (§18). `CLOISTER_NAMES` is empty: this gateway
+is reached by an address and has no name on a network (§18). A configuration
+value reaches the
 gateway only when `cloister-router` declares it in `cluster.toml` (ADR-0090
 §5). A literal is given as written. A secret is the value of the variable
 compose reads it from, in the shell that runs the task, and the run stops

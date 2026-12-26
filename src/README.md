@@ -27,6 +27,7 @@ src/
 │   ├── well-known-mcp-registry.ts # GET /.well-known/cloister/mcp-registry (ADR-0016)
 │   ├── lease-middleware.ts        # Interlace lease verification (ADR-0007); gates /mcp + disclosure
 │   ├── web-page.ts                # which web pages the operator names (ALLOWED_ORIGINS; ADR-0015)
+│   ├── gateway-names.ts           # which hosts the gateway answers to (ALLOWED_HOSTS; ADR-0002)
 │   ├── bead-create-orchestrator.ts# Cross-DO bead_create handoff (ADR-0012 / §13.4) — Step 2 routes by BEAD_STORAGE_BACKEND env var (cloister-c8b907)
 │   ├── disclosure.ts              # GET /interlace/peers/{fp} (peer attestation chain)
 │   ├── ca-bundle.ts               # GET /interlace/ca-bundle/[epoch] (RECEIPTS.md §2.3)

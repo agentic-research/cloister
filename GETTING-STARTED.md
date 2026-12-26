@@ -149,10 +149,10 @@ to start without ([ADR-0075 §18](docs/adr/0075-one-graph.md)).
 
 **Where Path B's configuration values come from:** the trust anchors, the
 receipt key and epoch, the actor fingerprint, the vault's KEK source and
-per-tenant flag, the bead store and the web pages it serves are
-values of one deployment. The gateway reads one only when `cloister-router`
-declares it in `cluster.toml`, as an env row of the binding's name bound to
-no connection
+per-tenant flag, the bead store, the hosts it answers to and the web pages it
+serves are values of one deployment. The gateway reads one only when
+`cloister-router` declares it in `cluster.toml`, as an env row of the binding's
+name bound to no connection
 ([ADR-0090 §5](docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)).
 A literal row is the value. A secret row is read from the variable its
 secret names, in this shell, and `task serve:local` gives it to workerd under
@@ -191,7 +191,9 @@ the shell
 The image's config listens at every address of its container, and this run
 gives workerd another. `task serve:local -- --socket-addr=mcp=<address>:8787`
 moves it for a run: `mcp` is the port's name in `cluster.toml`, and workerd
-takes the last address it is given.
+takes the last address it is given. Asked there by a name, not by its address,
+the gateway answers once `ALLOWED_HOSTS` holds the name
+([§10](#10-hardening-for-prod)).
 
 **Where DO SQLite lands:** Path B writes to `/data/do` by default (the OCI
 image keeps its store at `/data`, the gateway's declared state, per
@@ -800,7 +802,9 @@ each fails at its first dial; `task cluster:up` runs it with its bundles. A
 placement gives the gateway the authority of each address it gives, in
 `CLOISTER_AUTHORITIES`, and the gateway stops at start without it, so a run
 that gives none says so, `{}`
-([ADR-0075 §18](docs/adr/0075-one-graph.md)).
+([ADR-0075 §18](docs/adr/0075-one-graph.md)). It answers at
+`http://localhost:8787`. Asked by a public name, it answers 404 until
+`ALLOWED_HOSTS` holds that name ([§10](#10-hardening-for-prod)).
 
 `task image:check` parses `melange.yaml` + `apko.yaml` end-to-end without
 running a real build — handy in CI. The output image is distroless: workerd
@@ -814,8 +818,20 @@ When you move past local dev, set:
 
 ```sh
 # wrangler.toml [vars], or an env row of cloister-router (Path B).
+ALLOWED_HOSTS="cloister.example.com"
 ALLOWED_ORIGINS="https://app.example.com,http://localhost:*"
 ```
+
+`ALLOWED_HOSTS` names the hosts the gateway is reached by, comma-separated, each
+written as a URL writes it: in lowercase, with no port. A gateway answers to its
+own names alone. It has some whatever this holds: an IP address, `localhost`,
+and the name its placement gives it, so one reached on its own machine needs no
+entry. One reached by a public name, on Cloudflare or behind a tunnel or a proxy
+that keeps the client's `Host`, needs that name here. Until it has it, every
+request gets a 404 of 256 zeros, and the gateway's log says which host was asked
+for (`"target":"router","op":"name"`). `*` alone names every host
+([ADR-0002](docs/adr/0002-edge-router-protocol-agnostic-backends.md), amended
+2026-12-26).
 
 `ALLOWED_ORIGINS` names the web pages the gateway serves, by their origins,
 comma-separated: a scheme, a host, and a port where it is not the scheme's own,
@@ -1249,10 +1265,10 @@ A few things to notice:
    with no authority: `CLOISTER_MODE=dev`, and neither `DEV_CA_MASTER` nor
    `INTERLACE_ROOT_PUBKEY` ([ADR-0053](docs/adr/0053-lease-gate-authority-resolution.md)).
    No lease means no peer fingerprint, no attestation, no §13.2 promise to
-   defend. It then serves the programs that reach it, and the web pages
-   `ALLOWED_ORIGINS` names. Every other configuration enforces, and one with no authority
-   refuses every call (`-32005`), so unsetting `INTERLACE_ROOT_PUBKEY` turns
-   nothing off. Production sets it.
+   defend. It then serves the programs that reach it by one of its names, and
+   the web pages `ALLOWED_ORIGINS` names. Every other configuration enforces,
+   and one with no authority refuses every call (`-32005`), so unsetting
+   `INTERLACE_ROOT_PUBKEY` turns nothing off. Production sets it.
 
 If any of those steps don't show up when you exercise the gate-on
 path, that's a bug. The threat model

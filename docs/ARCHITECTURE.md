@@ -327,7 +327,10 @@ tool family an input declares. The five kinds and when to use each are in
 ### EdgeRoute — HTTP/SSE multiplexing
 
 Each `EdgeRoute` answers `match(request)` and `handle(request, env,
-afterAnswer)`. The router tries them in order, and the first match wins. When
+afterAnswer)`. The router reads which host a request is for first. One for a
+tenant's own host goes to that tenant, whatever its path, and one for a host
+that is none of the gateway's names gets the gateway's one 404. It tries the
+routes with every other request in order, and the first match wins. When
 none takes a request, the Router answers it: 405, with `Allow` naming the
 methods, at a path the routes serve by others, and at any other path the
 gateway's one 404, the same as a refused disclosure's. A route that relays
@@ -336,7 +339,7 @@ sends it to that peer alone, with the client's path beneath the peer's URL.
 It hands on no field of either connection, and answers 502 when the peer
 gives no answer
 ([ADR-0002](adr/0002-edge-router-protocol-agnostic-backends.md), amended
-four times 2026-12-25 and again 2026-12-26). Routes never see one another and
+four times 2026-12-25 and twice 2026-12-26). Routes never see one another and
 never call back into the Router. `afterAnswer` holds the request's
 `waitUntil` alone, which keeps work a route starts running after it answers
 (`AfterAnswer`, `src/router.ts`); a route reads no identity from it, and
@@ -740,7 +743,8 @@ what each is for, not every entry.
 | Trust anchors | `INTERLACE_ROOT_PUBKEY`, `INTERLACE_MASTER_PUBKEY`, `INTERLACE_ACTOR_FP`, `INTERLACE_DISCLOSURE_HMAC_KEY` | the authority's master key, whose CA bundle the lease gate takes; the actor's public key, which the identity routes publish; that key's fingerprint, which they publish and each receipt names; disclosure cursor signing |
 | Receipts | `RECEIPT_SIGNING_KEY`, `RECEIPT_EPOCH` | signed response receipts |
 | Vault | `VAULT_KEK_SOURCE`, `VAULT_KEK_TENANT_SCOPED`, `KEK_HELPER_TOKEN` | where the key-encryption key comes from (a URL spec, ADR-0014), and, under workerd, the caller token the vault sends the key helper (ADR-0019, amended 2026-12-23) |
-| Operator knobs | `CLOISTER_MODE`, `BEAD_STORAGE_BACKEND`, `ALLOWED_ORIGINS` | dev mode, bead storage path (ADR-0033), the web pages the gateway serves (ADR-0015, amended 2026-12-26) |
+| Operator knobs | `CLOISTER_MODE`, `BEAD_STORAGE_BACKEND`, `ALLOWED_HOSTS`, `ALLOWED_ORIGINS` | dev mode, bead storage path (ADR-0033), the hosts the gateway answers to beyond the ones every gateway does (ADR-0002, amended 2026-12-26), the web pages it serves (ADR-0015, amended 2026-12-26) |
+| The placement's (workerd only) | `CLOISTER_AUTHORITIES`, `CLOISTER_NAMES` | the authority of each address the placement gives a binding, which every request through that binding names, and the name the gateway's host has on its network, which the gateway answers to (ADR-0075 §18) |
 | Dev only | `DEV_CA_MASTER`, `DEV_CA_EPOCH`, `DEV_CA_ISSUED_AT_MS`, `DEV_RECEIPT_SIGNER`, `DEV_RECEIPT_SIGNER_TOKEN`, `DEV_VAULT_SEED`, `DEV_ALLOWED_SUBS`, `DEV_PASSTHROUGH_SERVICES` | read only when `CLOISTER_MODE=dev`; `lint:no-dev-mode` rejects committed dev material. A run writes each, one its mode does not use empty: its authority's master, its epoch and when the run made it, which its gateway publishes as its actor, and where its receipt signer listens and the token it answers, among them (ADR-0042, amended 2026-12-22, 2026-12-23 and 2026-12-24) |
 | The gateway's directory (workerd only) | `CLOISTER_GATEWAY`, `CLOISTER_TEMPLATE_RENDERED`, `CLOISTER_TEMPLATE_BUILT` | written by the render into `gateway/config.capnp`: the declaration, and the digests of the template the config was rendered from and the code was built from, compared at start (ADR-0090). On Cloudflare the entry imports the declaration |
 
@@ -751,8 +755,8 @@ new `[vars]` entries (ADR-0010).
 **Where a configuration value comes from under workerd.** The trust anchors,
 the receipt key and epoch, `INTERLACE_ACTOR_FP`, `VAULT_KEK_SOURCE`,
 `VAULT_KEK_TENANT_SCOPED` and `KEK_HELPER_TOKEN`, and the settings
-`BEAD_STORAGE_BACKEND` and `ALLOWED_ORIGINS` are values of one deployment, so
-`config.capnp` takes each `fromEnvironment`. The
+`BEAD_STORAGE_BACKEND`, `ALLOWED_HOSTS` and `ALLOWED_ORIGINS` are values of one
+deployment, so `config.capnp` takes each `fromEnvironment`. The
 render keeps that when the gateway's host (`cloister-router`) declares an env
 row of the binding's name in `cluster.toml`, bound to no connection, and the
 placement sets the row as a variable of the gateway's process. It binds one
@@ -1104,7 +1108,7 @@ what stops it. The last column says where the decision and its history are.
 | BeadStore SQL | Injection | Parameterized queries throughout | |
 | TrustStore SQL | Injection; a replayed request; a forked history | Parameterized queries, one object so writes are atomic. A seen-nonce table rejects a replayed request. The attestation chain rejects a fork | `cloister-c5c846` (replay), `cloister-bdcbe7` (chain integrity) |
 | Upstream calls (notme, LLO, rosary) | A request makes cloister call an address the attacker chose | The upstream is never taken from a request. `NOTME` is a service binding; `LLO_MCP_URL` and `ROSARY_MCP_URL` are deployment config | |
-| A web page's request | A page a person visits asks their gateway for something, through their browser | A browser writes whose page asked in `Origin`. `/mcp` answers 403 to a page whose origin `ALLOWED_ORIGINS` does not name, before it reads what is asked, and a lease gate that is off refuses such a page as a caller with no lease. One function reads the setting (`unnamedPage`, `src/routes/web-page.ts`), and an empty one names no page. What is served with no lease is served by any name the gateway is reached by (threat model §11 L.41, open) | ADR-0015 and ADR-0053, amended 2026-12-26, threat model §6.7 |
+| A web page's request | A page a person visits asks their gateway for something, through their browser | A browser writes whose page asked in `Origin`. `/mcp` answers 403 to a page whose origin `ALLOWED_ORIGINS` does not name, before it reads what is asked, and a lease gate that is off refuses such a page as a caller with no lease. One function reads the setting (`unnamedPage`, `src/routes/web-page.ts`), and an empty one names no page. The browser also writes the name the page asked by in `Host`, and the gateway answers to its own names alone, before it looks for a route (`unnamedHost`, `src/routes/gateway-names.ts`) | ADR-0002, ADR-0015 and ADR-0053, amended 2026-12-26, threat model §6.7 |
 | notme vault | Reaching it from the network | It has no network. It is reachable only through the service binding | ADR-0002 |
 | Container | A shell, a package manager, or root inside the image | Distroless image: no shell, no package manager, runs as uid 65532 | |
 

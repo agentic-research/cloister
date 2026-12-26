@@ -271,14 +271,19 @@ const cloisterWorker :Workerd.Worker = (
     ( name = "RECEIPT_EPOCH",
       text = "",
     ),
-    # Two settings: the bead store, "do" or "rsry" (ADR-0033 D5), "do" when
-    # empty or null; and the origins of the web pages the gateway serves,
-    # comma-separated, none when empty or null (ADR-0015, amended 2026-12-26).
-    # Not secrets, but values of one deployment all the same.
+    # Three settings: the bead store, "do" or "rsry" (ADR-0033 D5), "do" when
+    # empty or null; the origins of the web pages the gateway serves,
+    # comma-separated, none when empty or null (ADR-0015, amended 2026-12-26);
+    # and the hosts it is reached by beyond the ones it knows, comma-separated,
+    # none when empty or null (ADR-0002, amended 2026-12-26). Not secrets, but
+    # values of one deployment all the same.
     ( name = "BEAD_STORAGE_BACKEND",
       text = "",
     ),
     ( name = "ALLOWED_ORIGINS",
+      text = "",
+    ),
+    ( name = "ALLOWED_HOSTS",
       text = "",
     ),
 
@@ -303,12 +308,15 @@ const cloisterWorker :Workerd.Worker = (
     # with and of the one the image's code was built with. The gateway reads
     # all three when it starts.
     ( name = "CLOISTER_GATEWAY", json = embed "gateway.json" ),
-    ( name = "CLOISTER_TEMPLATE_RENDERED", text = "sha256:0ebeb5031e43f02be3734cfc69289b1bb03c999b6c073451ca117f9818040f72" ),
+    ( name = "CLOISTER_TEMPLATE_RENDERED", text = "sha256:1fbcda6908cd2d54798651bc43c786e6cf613c37fe7831b644df0989d2ec98b7" ),
     ( name = "CLOISTER_TEMPLATE_BUILT", text = Code.templateDigest ),
     # The authority the host dials each binding at, which every placement
     # sets in the host's environment from the addresses it gives. The gateway
     # reads it when it starts, and names it in each request (ADR-0075 §18).
     ( name = "CLOISTER_AUTHORITIES", fromEnvironment = "CLOISTER_AUTHORITIES" ),
+    # The name the host has on its placement's network, which the placement
+    # sets there too, and the gateway answers to (ADR-0002, ADR-0075 §18).
+    ( name = "CLOISTER_NAMES", fromEnvironment = "CLOISTER_NAMES" ),
     # Named by gateway.json's actor.pubkeyBinding (ADR-0090 §8).
     # "cloister-router" declares no value of that name, so it is empty (§5).
     ( name = "INTERLACE_MASTER_PUBKEY", text = "" ),

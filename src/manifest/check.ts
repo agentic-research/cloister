@@ -65,8 +65,9 @@ export function checkGateway(g: Gateway): void {
     }
   }
 
-  // The router gives a request to the first route that matches it, so a claim
-  // whose every request an earlier route takes answers none of them.
+  // The router gives a request for a tenant's host to its route, and any other
+  // to the first route that matches it, so a claim whose every request an
+  // earlier route takes answers none of them.
   const shadowed = unreachable(answerers);
   if (shadowed !== undefined) {
     const before = shadowed.before.map((a) => a.name).join(" and ");

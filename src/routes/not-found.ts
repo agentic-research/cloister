@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // The gateway's one 404, which says nothing of why (ADR-0002, amended
-// 2026-12-25; threat model §9.2, §13.7.1).
+// 2026-12-25 and 2026-12-26; threat model §9.2, §13.7.1).
 //
 // interlace-spec 0.1.0 §5.3 writes it for a disclosure that is refused, or
 // whose peer has no row, so that no answer says which. A request the gateway
-// has nothing for gets it too: one for a path no route takes (src/router.ts),
+// has nothing for gets it too: one for a host that is none of the gateway's
+// names (./gateway-names.ts), one for a path no route takes (src/router.ts),
 // and one for a tenant whose binding is not wired (./tenant-dispatch.ts). A
 // tenant that is a gateway runs this code too, so a disclosure it refuses
 // reads as one asked where no tenant is.

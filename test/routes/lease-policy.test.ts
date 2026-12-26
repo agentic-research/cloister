@@ -22,7 +22,7 @@ import { testAuthority, windowAt } from "../helpers/lease-cert.ts";
 import { signedMcpRequest, signedRequest } from "../helpers/signed-request.ts";
 
 const MAX = 600;
-const BASE = "https://cloister.test";
+const BASE = "https://localhost";
 const PEER_FP = `sha256:${"ab".repeat(32)}`;
 const utf8 = (text: string): Uint8Array => new TextEncoder().encode(text);
 

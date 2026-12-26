@@ -131,7 +131,7 @@ export const DECLARED_ASYMMETRY = {
   COMPANION:     "workerd service binding, generated from the gateway's connection (ADR-0075 §14); the CF path reaches the companion via COMPANION_URL (or a leylineNet backend's companionUrlBinding) over HTTP",
   KEK_HELPER:    "workerd-only: the local sign-only KEK helper (ADR-0014 / ADR-0019) has no CF analogue; CF uses vault slices",
   KEK_HELPER_TOKEN: "workerd-only: the caller token the vault sends KEK_HELPER (ADR-0019, amended 2026-12-23), bound where the helper is; the CF path binds no helper, so no token",
-  // The four the render writes onto the gateway's Worker (ADR-0090 §2, §6,
+  // The five the render writes onto the gateway's Worker (ADR-0090 §2, §6,
   // ADR-0075 §18). Only the workerd entry, src/index.ts, reads the first
   // three (renderedDeclaration, src/gateway.ts). The Cloudflare entry,
   // src/cloudflare.ts, builds gateway/gateway.json into the Worker with its
@@ -140,6 +140,7 @@ export const DECLARED_ASYMMETRY = {
   [GATEWAY_BINDINGS.rendered]: "workerd-only: the digest of the template the config was rendered from, which the workerd entry compares with its code's (ADR-0090 §6); the Cloudflare entry is built with its declaration, and compares nothing",
   [GATEWAY_BINDINGS.built]: "workerd-only: the digest of the template the image's code was built from, written by the render from code.capnp (ADR-0090 §6); the Cloudflare entry is built with its declaration, and compares nothing",
   [GATEWAY_BINDINGS.authorities]: "workerd-only: the authority the gateway's host dials each binding at, which every placement sets from the addresses it gives workerd (ADR-0075 §18); a Cloudflare service binding is dialled at no address, so a request through one is addressed to localhost",
+  [GATEWAY_BINDINGS.names]: "workerd-only: the name the gateway's host has on its placement's network, which every placement that starts it sets (ADR-0075 §18); Cloudflare gives a Worker no name on a network, and the public one is ALLOWED_HOSTS's",
   // Inverse direction from those above: CF-only, not workerd-only.
   NOTME_RECEIPTS: "wrangler-path-only: an RPC entrypoint binding (notme's ReceiptSigner, ADR-014). Same mechanism as NOTME_JWT below. `task dev` reaches it; `task serve:local` (raw workerd) falls back to RECEIPT_SIGNING_KEY, the Phase-1 env path",
   NOTME_JWT:     "wrangler-path-only: an RPC entrypoint binding (notme's JwtSigner, ADR-015). Under workerd, NOTME is a binding to an external service, the gateway's connection to notme over HTTP (ADR-0075 §14), and an RPC entrypoint binds only to a Worker in the same process, so `task serve:local` has no delegated signing. `task dev` DOES — wrangler's dev registry wires named entrypoints between separately-running `wrangler dev` sessions. VERIFIED, after this comment first claimed CF-only and was wrong: with notme's worker running, cloister's dev session prints `env.NOTME_JWT (notme-bot#JwtSigner) Worker local [connected]`",
@@ -168,7 +169,7 @@ const inDirectory = (directory, file) => (directory === "." ? file : `${director
  * gateway's Worker in the config the gateway's host serves,
  * gateway/config.capnp, evaluated (ADR-0090 §2, §8). That is the template's,
  * one for each connection a Worker of the config reads and each input that
- * runs in no bundle (ADR-0075 §14), and the four the render writes onto the
+ * runs in no bundle (ADR-0075 §14), and the five the render writes onto the
  * gateway's Worker (GATEWAY_BINDINGS).
  *
  * A binding's kind is the member of workerd's `Worker.Binding` it sets, read

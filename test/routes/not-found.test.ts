@@ -50,7 +50,7 @@ describe("a request the gateway has nothing for", () => {
 
   it.each([...clusterGateways.keys()])("is answered 404 by the gateway %s declares, at a path no route of it claims", async (declared) => {
     const ask = gatewayOf(clusterGateways.get(declared), env);
-    expect(await wholeAnswer(await ask(new Request("https://gateway.example/no/such/path")))).toEqual(NOT_FOUND);
+    expect(await wholeAnswer(await ask(new Request("https://localhost/no/such/path")))).toEqual(NOT_FOUND);
   });
 
   it("is answered alike where no tenant is, where one's binding is not wired, and by a tenant's own gateway", async () => {
@@ -69,8 +69,8 @@ describe("a request the gateway has nothing for", () => {
     expect((await ask(new Request(`https://alice.cluster.example${PAGE}`))).status).toBe(200);
     for (const url of [
       `https://nobody.cluster.example${PEER}`,
-      `https://gateway.example/t/nobody${PEER}`,
-      `https://gateway.example/t/bob${PEER}`,
+      `https://localhost/t/nobody${PEER}`,
+      `https://localhost/t/bob${PEER}`,
       `https://alice.cluster.example${PEER}`,
       "https://alice.cluster.example/no/such/path",
     ]) {

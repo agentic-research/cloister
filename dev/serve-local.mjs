@@ -67,7 +67,9 @@
 //   authority, as every placement sets it (`hostStart`). Each binding is read
 //   from the config this run serves (`gatewayServiceBindings`), so the
 //   template's `KEK_HELPER` and the inputs that run in no bundle are named
-//   too. The gateway refuses to start without it.
+//   too. The gateway refuses to start without it. The other variable every
+//   placement sets, CLOISTER_NAMES, is empty: this host's network gives the
+//   gateway no name, and it is reached by an address or as localhost.
 // - Where the certificates the gateway trusts are, when this host says so:
 //   SSL_CERT_FILE and SSL_CERT_DIR, each as this shell holds it, when it is
 //   set and not empty. The gateway asks for an https:// URL through
@@ -259,7 +261,8 @@ export function hostStore(env = process.env) {
  * compose reads it from (`secretVariables`, ADR-0074 §4): `env`'s variable of
  * the name the compose env gives the secret, whatever the row is called. And
  * the authority of each address the run gives (`hostRunAuthorities`) is
- * GATEWAY_BINDINGS.authorities (ADR-0075 §18). The file and the directory
+ * GATEWAY_BINDINGS.authorities, and GATEWAY_BINDINGS.names is empty: the
+ * run's network gives the host no name (ADR-0075 §18). The file and the directory
  * workerd reads the certificates it trusts from are the host's to name: each
  * of TRUSTED_CERTIFICATES's two variables is passed as `env` holds it, when
  * it is set and not empty (ADR-0013, amended 2026-12-20). workerd reads other
@@ -308,6 +311,7 @@ export function serveEnvironment(cluster, env = process.env, authorities = {}) {
     );
   }
   out[GATEWAY_BINDINGS.authorities] = JSON.stringify(authorities);
+  out[GATEWAY_BINDINGS.names] = "";
   return out;
 }
 

@@ -133,6 +133,16 @@ export interface Env extends CoreEnv {
   /** The digest of the template the image's code was built from, read from its code.capnp. */
   CLOISTER_TEMPLATE_BUILT?: string;
 
+  // The names the gateway answers to beyond the ones every gateway has and the
+  // ones its declaration gives (ADR-0002, amended 2026-12-26). Each holds
+  // hosts with commas between them, each written as a URL parser writes it, in
+  // lowercase and with no port. Read ONLY by src/routes/gateway-names.ts
+  // (`lint:trust-env-locality`).
+  /** The operator's: the names a deployment is reached by. `*` alone names every host. Empty, unset or null names none. */
+  ALLOWED_HOSTS?: string | null;
+  /** The placement's: the name the gateway's host has on its network (ADR-0075 §18). Unset on Cloudflare. */
+  CLOISTER_NAMES?: string | null;
+
   // Service bindings (workerd-native)
   /// Delegated OAuth JWT signing (notme ADR-015 / notme PR #62,
   /// cloister-5f7e5c). An RPC entrypoint on notme-bot, NOT a Fetcher, and

@@ -48,7 +48,7 @@ its settings from the environment (`settings.ts`):
 
 | Env | Meaning |
 |---|---|
-| `CLOISTER_BASE_URL` | the gateway's origin, e.g. `https://cloister.example`: a scheme, a host and a port, with no path, query, fragment, username or password (the shim refuses one written otherwise, naming the setting and not its value) |
+| `CLOISTER_BASE_URL` | the gateway's origin, e.g. `https://cloister.example`: a scheme, a host and a port, with no path, query, fragment, username or password (the shim refuses one written otherwise, naming the setting and not its value). The host is one the gateway answers to: `localhost`, an address, or a name its `ALLOWED_HOSTS` holds |
 | `HARNESS_SHIM_PORT` | local listen port, 1 to 65535 in decimal digits with no leading zero (`8799` when unset or empty; the shim refuses any other text at start) |
 | `HARNESS_SHIM_SURFACES` | the surfaces of the gateway it forwards to: `mcp`, `vault` and `oci`, each at most once, with a comma and nothing else between two (`mcp,vault` when unset or empty, the two a harness uses; [what it forwards](#what-it-forwards)) |
 | `HARNESS_SHIM_CERTIFICATE_COMMAND` | the absolute path of a program the shim runs, with no arguments, each time it needs a certificate |

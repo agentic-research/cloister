@@ -11,7 +11,7 @@
 
 import { upstreamUrl } from "../../vault/src/inject.ts";
 import { bindingText, type BindingName, type HttpEndpoint } from "../core-env.ts";
-import { beneath, pathBeneath, type Claim } from "../manifest/route-claims.ts";
+import { beneath, pathBeneath, type PathClaim } from "../manifest/route-claims.ts";
 import { parsedUrl } from "../wire/url.ts";
 import { logEvent } from "../obs/log.ts";
 import { claimMatcher, type EdgeRoute } from "../router.ts";
@@ -26,7 +26,7 @@ export class HttpProxyRoute implements EdgeRoute {
   private readonly urlBinding:  BindingName<"text", "cloudflare">;
   private readonly stripPrefix: string;
   /** The path and every path beneath it, segment by segment. */
-  readonly claims: readonly Claim[];
+  readonly claims: readonly PathClaim[];
   readonly match:  (request: Request) => boolean;
 
   constructor(

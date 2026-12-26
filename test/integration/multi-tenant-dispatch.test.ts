@@ -201,11 +201,11 @@ describe("multi-tenant reality smoke: instantiate() → TenantDispatchRoute (clo
     const env = {} as Env; // No bindings wired at all; alice + bob also fail to dispatch.
     for (const url of [
       "https://alice.example/x",                  // declared by host, not wired
-      "https://router.example/t/bob/x",           // declared by prefix, not wired
-      "https://router.example/t/carol/x",         // the same, never wired
+      "https://localhost/t/bob/x",                // declared by prefix, not wired
+      "https://localhost/t/carol/x",              // the same, never wired
       "https://dave.example/x",                   // a host no row declares
-      "https://router.example/t/dave/x",          // a prefix none declares
-      "https://router.example/no/such/path",
+      "https://localhost/t/dave/x",               // a prefix none declares
+      "https://localhost/no/such/path",
     ]) {
       const answer = await router.handle(new Request(url), env, createExecutionContext());
       expect(await wholeAnswer(answer), url).toEqual(NOT_FOUND);

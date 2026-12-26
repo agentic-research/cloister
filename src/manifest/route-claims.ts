@@ -4,13 +4,14 @@
 //
 // A route's declared path is where it is mounted: it answers requests at that
 // path or beneath it, segment by segment, and no others. What it answers there
-// are its claims, each a set of requests named by their methods, their host
-// and their pathnames, the pathnames written in URLPattern's syntax. A route
-// matches a request by its claims (`claimMatcher`, src/router.ts), the router
-// answers a request no route takes by the methods they name at its path, and
-// `checkGateway` (./check.ts) reads the same claims: each lies at or beneath
-// its route's path, and none is answered in full by the routes before it,
-// since the router gives a request to the first route that matches it.
+// are its claims, each a set of requests: the ones for a tenant's host, or, at
+// every other host, the ones its methods and its pathnames name, the pathnames
+// written in URLPattern's syntax. A route matches a request by its claims
+// (`claimMatcher`, src/router.ts), the router answers a request no route takes
+// by the methods they name at its path, and `checkGateway` (./check.ts) reads
+// the same claims: each lies at or beneath its route's path, and none is
+// answered in full by the routes before it, since the router gives a request
+// to the first route that matches it.
 //
 // A kind whose route serves a surface where a specification or a client looks
 // for it is mounted there, and this file states its mount and its claims
@@ -34,11 +35,26 @@ import type { Route, RouteKind, TenantDispatchRow } from "./types.ts";
  */
 export type ClaimMethods = "any" | readonly string[];
 
-/** A set of requests a route answers. */
-export interface Claim {
+/**
+ * A set of requests a route answers. One that names a host is a tenant's, and
+ * takes every request for it: the Router gives its route each of them, before
+ * it asks any claim that names none (ADR-0002, amended 2026-12-26). So one
+ * that names none answers at every host but those.
+ */
+export type Claim = HostClaim | PathClaim;
+
+/** Every request for one host. */
+export interface HostClaim {
+  readonly methods: "any";
+  /** As a request URL's hostname reads. */
+  readonly host: string;
+  readonly pathname: "/*";
+}
+
+/** Requests by some methods for some paths, at every host no claim names. */
+export interface PathClaim {
   readonly methods: ClaimMethods;
-  /** The one host it answers, as a request URL's hostname reads; every host when it names none. */
-  readonly host?: string;
+  readonly host?: undefined;
   /**
    * The pathnames it answers, in URLPattern's syntax and in whole segments:
    * each segment a literal, `:name` (one segment, not empty), `:name+` (one
@@ -52,7 +68,7 @@ export interface Claim {
 export interface Mount {
   /** The path a route of the kind declares. */
   readonly path: string;
-  readonly claims: readonly Claim[];
+  readonly claims: readonly PathClaim[];
 }
 
 /** A route kind's name: the one key its declaration's `kind` union holds. */
@@ -123,7 +139,7 @@ export const CA_BUNDLE_PATHS = {
  * without the content, and with the content's length.
  */
 const READ = ["GET", "HEAD"] as const;
-const claim = (methods: ClaimMethods, pathname: string): Claim => ({ methods, pathname });
+const claim = (methods: ClaimMethods, pathname: string): PathClaim => ({ methods, pathname });
 
 /**
  * The requests of a push to the registry: the POST that begins an upload, each
@@ -210,12 +226,19 @@ export function pathProblem(path: string): string | undefined {
 /**
  * Why `host` names no host a request reaches, or undefined when it names
  * one: a request URL's hostname, as a URL parser writes it (lowercase, a
- * name of Unicode written in punycode). A tenant's SNI value is read so.
+ * name of Unicode written in punycode). It is one host: a URL parser takes
+ * `*` for a character of a name and keeps an empty label, and what holds
+ * either was meant for the names beneath one, or is no name. (A name's last
+ * dot is the root's, so `example.com.` is a host, and another one than
+ * `example.com`.) A tenant's SNI value is read so, and each host the
+ * gateway's settings name (src/routes/gateway-names.ts).
  */
 export function hostProblem(host: string): string | undefined {
   if (parsedUrl(`https://${host}/`)?.hostname !== host) {
     return "a URL parser reads it as another host, or as no host";
   }
+  if (host.includes("*")) return "it holds a \"*\", and it names one host, never a pattern";
+  if (host.startsWith(".") || host.includes("..")) return "it has an empty label";
   return undefined;
 }
 
@@ -228,7 +251,7 @@ function literalPattern(path: string): string {
 }
 
 /** The claims of a route that takes all of `path`: the path and every path beneath it. */
-export function beneath(path: string): Claim[] {
+export function beneath(path: string): PathClaim[] {
   if (path === "/") return [claim("any", "/*")];
   const pattern = literalPattern(path);
   return [claim("any", pattern), claim("any", `${pattern}/*`)];
@@ -498,12 +521,9 @@ export interface Unreachable {
   readonly before: readonly Answerer[];
 }
 
-/** Whether an earlier claim takes any of `method`'s requests to `host` (every host when it names none). */
+/** Whether an earlier claim takes any of `method`'s requests to `host`, or, when that is undefined, to a host no claim names. */
 function reaches(earlier: Claim, method: string, host: string | undefined): boolean {
-  return (
-    (earlier.methods === "any" || earlier.methods.includes(method)) &&
-    (earlier.host === undefined || earlier.host === host)
-  );
+  return (earlier.methods === "any" || earlier.methods.includes(method)) && earlier.host === host;
 }
 
 /**
@@ -513,9 +533,9 @@ function reaches(earlier: Claim, method: string, host: string | undefined): bool
  * answer.
  *
  * Methods and hosts are read as the claims name them: a method no claim names
- * is read once, as "", which no method is, and a claim with no host is read
- * where only the earlier claims with no host reach it, a host none of them
- * names.
+ * is read once, as "", which no method is. A request for a host some claim
+ * names goes to the claims that name it (src/router.ts), so a claim is taken by
+ * earlier ones of its own host alone, and one with no host by those with none.
  */
 export function unreachable(answerers: readonly Answerer[]): Unreachable | undefined {
   const named = [

@@ -348,9 +348,10 @@ request: an `httpProxy` at `/` declared after the identity bridge serves every
 request the bridge does not. The check now refuses a route with a claim whose
 every request (its methods, its host and its pathnames) the routes before it
 answer, naming the routes that answer first, and a tenant row the rows before
-it answer, in the order the table reads them (`unreachable`). It reads a
-pattern as URLPattern reads it, under Node too, where the CLI runs the
-check: `test/manifest/route-claims.test.ts` holds the reading to URLPattern
+it answer, in the order the table reads them (`unreachable`). A claim that
+names a host is read before every claim that names none since 2026-12-26 (the
+last amendment below). The check reads a pattern as URLPattern reads it, under
+Node too, where the CLI runs it: `test/manifest/route-claims.test.ts` holds the reading to URLPattern
 over every pathname up to a length, each route's `match()` to its claims, and
 the containment the check decides to a count over every request up to a
 length.
@@ -582,6 +583,96 @@ that says something of its connection and one whose response is interim.
 `gen/test/emit-workerd-code.test.mjs` asks on the wire: a request with `Expect`
 and its content, a peer whose first response is an interim one, and a
 WebSocket.
+
+## Amendment — 2026-12-26, a gateway answers to its names (cloister-ca2582)
+
+**A request says which host it is for.** Its `Host` is the host its client was
+given (RFC 9110 §7.2), and the client found the gateway's address by resolving
+that name. Whoever holds a name chooses what it resolves to, so a request that
+reached the gateway under a name does not say that the gateway goes by it. The
+gateway read the host in two places alone: a tenant's row matched by it, and the
+pages the gateway publishes of itself, which name the host they were asked by.
+
+**A tenant's host is its tenant's.** A `tenantDispatch` row matched by host
+takes every request for that host, whatever its path and method, and no other
+route sees one, wherever the table stands among the routes. The gateway in front
+serves pages of its own that say what that gateway is, its `/health` and its
+discovery document, and by a tenant's host the tenant answers for itself. So the
+Router gives a request for a host a claim names to that claim's route before it
+asks any other, and the type of such a claim says that it takes every request
+for its host (`HostClaim`, `src/manifest/route-claims.ts`). The declaration's
+check reads claims in the same order: a row matched by host is never out of
+reach behind a route that names none, and a second route that names the same
+host is refused. Go's `ServeMux` reads its patterns so: of two that conflict,
+the one with a host takes precedence (`net/http`, go1.24.7).
+
+**Any other host is held to the gateway's names.** A request whose URL names a
+host that is no tenant's and none of the gateway's names gets the one 404
+(`notFound`), whatever its path and method, and no route sees it. So does one
+whose URL cannot be read, such as one with a port no port can be. One function
+says which names are the gateway's (`unnamedHost`,
+`src/routes/gateway-names.ts`):
+
+| Name | Who gives it |
+|---|---|
+| an IP address | nobody: an address resolves to itself |
+| `localhost` | every resolver, which keeps it for the machine it runs on (RFC 6761 §6.3) |
+| the name the gateway's host has on its placement's network, under compose its service's | the placement, in `CLOISTER_NAMES` ([ADR-0075](0075-one-graph.md) §18, amended the same day), so a connection declared into the gateway needs no second declaration |
+| each host in `ALLOWED_HOSTS`, commas between them | the operator ([ADR-0090](0090-the-gateway-runs-what-its-cluster-directory-declares.md) §5, amended the same day) |
+
+An entry of either setting is one host, written as a URL parser writes it: in
+lowercase, with no port, since a gateway's name is the same at every port. A
+tenant row's host is held to the same rule (`hostProblem`), which refuses a
+pattern and an empty label too, since a URL parser takes either for a name. An
+entry that is no such host names nothing. In `ALLOWED_HOSTS`, `*` alone names
+every host, for a gateway whose name is another program's to check. There is no
+pattern for the names beneath one: no deployment has asked for one, and one
+added later changes no entry written now.
+
+**The answer is the 404, and the log says why.** HTTP has a status for a request
+sent to a server that does not answer for its host, 421 (RFC 9110 §15.5.20).
+Threat model §13.7.1 asks that no answer tell a tenant that is declared from one
+that is not. The host of a row whose binding is not wired gets the 404 at every
+path, so a host no row names gets the same bytes. Each refusal is one line in
+the log, which names the host as the setting would write it, and each entry of
+the settings that names nothing.
+
+**A public name is the operator's to give, wherever the gateway runs.** One on
+Cloudflare is reached by a public name, and so is one behind a tunnel or a proxy
+that hands on the client's `Host`. Until `ALLOWED_HOSTS` names it, every request
+to such a gateway gets the 404. `wrangler.toml` could have shipped `*`, since
+Cloudflare hands a Worker the requests of the routes it is published to. But
+`wrangler dev` reads the same file, and it listens on a person's own machine with
+nothing in front of it. So the setting has one default, which names nothing.
+
+`wrangler dev` has one more property to hold. Given a host by its config, a
+route's or `[dev]`'s own, it writes that host into every request, and the Worker
+reads no other (wrangler 4.91.0). So no tracked `wrangler.toml` gives it one
+(`lint/test/server-addresses.test.mjs`), and a deploy is told where it is
+published on its command line (`wrangler deploy --routes` or `--domains`).
+
+**Prior art.** Django's `ALLOWED_HOSTS` is a server's setting of this name.
+Vite's dev server refuses a request whose `Host` is no address, not `localhost`
+or beneath it, and not in `server.allowedHosts` (vite 7.3.8,
+`isHostAllowedInternal`), and `wrangler dev` holds a debugger's connection to
+the loopback names (wrangler 4.91.0, `InspectorProxyWorker.ts`). mcp-go answers
+403 to a `Host` that is not a loopback name when it is served on loopback
+(ADR-0075 §18). The harness shim takes a request by a loopback name alone
+([ADR-0040](0040-harness-in-cloister.md), amended 2026-12-26).
+
+**What it does not ask.** A gateway reached by its address or by `localhost`
+answers every program that reaches it so. Who may reach it is where it listens
+([ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md) §5),
+and what a caller may do is the lease gate's
+([ADR-0053](0053-lease-gate-authority-resolution.md)). A tenant that is a
+gateway itself reads the name the router dials it by, and names that in its own
+`ALLOWED_HOSTS` when it is dialled by a name.
+
+`test/routes/gateway-names.test.ts` holds what each name is and what each entry
+names, and asks a gateway with a route of every kind, at each path its routes
+claim, by a host that is not its and by a tenant's.
+`gen/test/emit-workerd-code.test.mjs` asks the built gateway on the wire, by each
+form of `Host` workerd hands on and by a tenant's host.
 
 ## See also
 
