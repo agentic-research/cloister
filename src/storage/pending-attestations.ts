@@ -7,7 +7,7 @@
 // three states of a peer's chain apart:
 //
 //   COMPLETE  every state-boundary write has a peer_attestations row
-//   PENDING   a row here awaits its retry, or has spent its retries
+//   PENDING   a row here awaits its retry
 //   GAP       neither row exists
 //
 // A row holds the whole write it stands for (`AttestationWrite`), and nothing
@@ -20,25 +20,30 @@
 // `prev_self_ref` column here.
 //
 // TrustStore's alarm is the queue's pump (`TrustStore.alarm`). A retry that
-// fails is made again on the schedule below, and a row whose retries are
-// spent stays, for the page to show as exhausted.
+// fails is made again on the schedule below, whose last wait repeats, so a
+// row leaves the queue as its write lands and in no other way (ADR-0012,
+// amended 2026-12-26).
 
 import { appendAttestation, attestationOfRequest, type AttestationWrite } from "./peer-attestations.ts";
 import type { Digest } from "./types.ts";
 
-/** Hard-coded backoff schedule (milliseconds). Index = attempt count. */
+/**
+ * How long after a try that failed the next is made, in milliseconds, by how
+ * many retries failed before it. The last is every later retry's too.
+ */
 export const RETRY_BACKOFF_MS: readonly number[] = [
-  30_000,    // 30s after first failure
+  30_000,    // 30s after the write failed
   60_000,    // 1m
   120_000,   // 2m
   300_000,   // 5m
-  600_000,   // 10m
+  600_000,   // 10m, and so on
 ];
 
-/** Max retry attempts. After this the row stays pending, and nothing retries it. */
-export const MAX_RETRY_ATTEMPTS = RETRY_BACKOFF_MS.length;
-
-/** SQL DDL for the pending_attestations table. Idempotent. */
+/**
+ * SQL DDL for the pending_attestations table. Idempotent. The index it drops
+ * is one the table had while a row's retries could be spent, and left such a
+ * row out.
+ */
 export const SCHEMA_PENDING_ATTESTATIONS = `
 CREATE TABLE IF NOT EXISTS pending_attestations (
   peer_fp        TEXT NOT NULL,
@@ -61,21 +66,15 @@ CREATE TABLE IF NOT EXISTS pending_attestations (
   prev_peer_ref  TEXT,
   PRIMARY KEY (peer_fp, content_hash)
 );
-CREATE INDEX IF NOT EXISTS pending_attestations_next_retry
-  ON pending_attestations(next_retry_at)
-  WHERE attempts < ${MAX_RETRY_ATTEMPTS};
+DROP INDEX IF EXISTS pending_attestations_next_retry;
+CREATE INDEX IF NOT EXISTS pending_attestations_due
+  ON pending_attestations(next_retry_at);
 `;
 
 /** The columns of a row, in the order every read and the insert name them. */
 const ROW_COLUMNS =
   "peer_fp, content_hash, scope, cert, sig, attempts, next_retry_at, " +
   "created_at, last_attempt_at, request_hash, content_type, bead_id, origins, prev_peer_ref";
-
-/**
- * A row whose retries are not spent: the condition the index above is
- * declared with, written as it is there so that SQLite reads by the index.
- */
-const AWAITS_RETRY = `attempts < ${MAX_RETRY_ATTEMPTS}`;
 
 /** Minimal SQL executor surface — same shape as the other storage helpers. */
 export interface SqlExecutor {
@@ -108,14 +107,19 @@ export interface PendingAttestation {
   prev_peer_ref:   string | null;
 }
 
+/** When a write is next tried, after a try that failed at `nowMs` and the `attempts` retries that have. */
+export function backoffNextRetry(attempts: number, nowMs: number): number {
+  return nowMs + (RETRY_BACKOFF_MS[attempts] ?? RETRY_BACKOFF_MS.at(-1)!);
+}
+
 /**
- * Compute the next-retry timestamp from the current attempt count.
- * Returns `null` once we've exhausted MAX_RETRY_ATTEMPTS — caller is
- * expected to keep the row but stop scheduling retries.
+ * Make each row whose retries were spent due at `nowMs`. The queue once gave a
+ * row five, and wrote the largest number JavaScript holds exactly as the next
+ * retry of one whose fifth had failed, a time that never comes. The store
+ * calls this as it starts.
  */
-export function backoffNextRetry(attempts: number, nowMs: number): number | null {
-  if (attempts >= MAX_RETRY_ATTEMPTS) return null;
-  return nowMs + RETRY_BACKOFF_MS[attempts]!;
+export function resumeSpentRows(sql: SqlExecutor, nowMs: number): void {
+  sql.exec("UPDATE pending_attestations SET next_retry_at = ? WHERE next_retry_at = ?", nowMs, Number.MAX_SAFE_INTEGER);
 }
 
 /**
@@ -155,10 +159,7 @@ export function enqueuePending(
   return { enqueued: rows.length === 1 };
 }
 
-/**
- * The rows whose retry is due at `nowMs`, the one due longest first, up to
- * `limit`. A row whose retries are spent is never due.
- */
+/** The rows whose retry is due at `nowMs`, the one due longest first, up to `limit`. */
 export function dueRetries(
   sql: SqlExecutor,
   nowMs: number,
@@ -168,7 +169,7 @@ export function dueRetries(
     .exec(
       `SELECT ${ROW_COLUMNS}
          FROM pending_attestations
-        WHERE next_retry_at <= ? AND ${AWAITS_RETRY}
+        WHERE next_retry_at <= ?
      ORDER BY next_retry_at ASC
         LIMIT ?`,
       nowMs,
@@ -178,10 +179,10 @@ export function dueRetries(
   return rows.map(rowToPending);
 }
 
-/** When the soonest retry is due, or null when no row awaits one. */
+/** When the soonest retry is due, or null when the queue is empty. */
 export function earliestRetryAt(sql: SqlExecutor): number | null {
   const rows = sql
-    .exec(`SELECT min(next_retry_at) AS at FROM pending_attestations WHERE ${AWAITS_RETRY}`)
+    .exec("SELECT min(next_retry_at) AS at FROM pending_attestations")
     .toArray();
   return (rows[0]?.["at"] as number | null | undefined) ?? null;
 }
@@ -245,11 +246,8 @@ export function commitPending(
 }
 
 /**
- * Record a FAILED retry attempt — increment attempts, push next_retry_at
- * forward by the backoff schedule. If attempts hits MAX_RETRY_ATTEMPTS,
- * `next_retry_at` is set to a sentinel (`Number.MAX_SAFE_INTEGER`) so
- * the row is never due again (`dueRetries`) but stays visible to the
- * disclosure endpoint, as exhausted.
+ * Count a retry that failed at `nowMs` on its row, and set the next one by
+ * the backoff schedule.
  */
 export function recordFailedAttempt(
   sql: SqlExecutor,
@@ -268,8 +266,7 @@ export function recordFailedAttempt(
     return { newAttempts: 0, nextRetryAt: null };
   }
   const newAttempts = (current[0]!["attempts"] as number) + 1;
-  const next = backoffNextRetry(newAttempts, nowMs);
-  const stored = next ?? Number.MAX_SAFE_INTEGER;
+  const nextRetryAt = backoffNextRetry(newAttempts, nowMs);
   sql.exec(
     `UPDATE pending_attestations
         SET attempts = ?,
@@ -277,12 +274,12 @@ export function recordFailedAttempt(
             last_attempt_at = ?
       WHERE peer_fp = ? AND content_hash = ?`,
     newAttempts,
-    stored,
+    nextRetryAt,
     nowMs,
     peerFp,
     contentHash,
   );
-  return { newAttempts, nextRetryAt: next };
+  return { newAttempts, nextRetryAt };
 }
 
 /**

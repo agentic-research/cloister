@@ -2,7 +2,6 @@
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import {
-  MAX_RETRY_ATTEMPTS,
   RETRY_BACKOFF_MS,
   backoffNextRetry,
   commitPending,
@@ -12,6 +11,7 @@ import {
   landPending,
   listPendingForPeer,
   recordFailedAttempt,
+  resumeSpentRows,
   type SqlExecutor,
 } from "../../src/storage/pending-attestations.ts";
 import {
@@ -55,29 +55,19 @@ const ORIGINS = serializeOrigins([declaredOrigin("https://example.test/a-source"
 /** More rows than any test here enqueues. */
 const EVERY = 100;
 
-/** A time at which every retry a test here schedules is due, short of a spent row's. */
+/** A time at which every retry a test here schedules is due. */
 const LATER = Number.MAX_SAFE_INTEGER - 1;
+
+/** The wait before every retry past the schedule's end: its last. */
+const LAST_WAIT = RETRY_BACKOFF_MS.at(-1)!;
 
 // ── backoffNextRetry ─────────────────────────────────────────────────────
 
 describe("backoffNextRetry", () => {
-  it("returns nowMs + RETRY_BACKOFF_MS[attempts] for attempts < MAX", () => {
-    expect(backoffNextRetry(0, 1000)).toBe(1000 + RETRY_BACKOFF_MS[0]);
-    expect(backoffNextRetry(1, 1000)).toBe(1000 + RETRY_BACKOFF_MS[1]);
-    expect(backoffNextRetry(MAX_RETRY_ATTEMPTS - 1, 1000)).toBe(
-      1000 + RETRY_BACKOFF_MS[MAX_RETRY_ATTEMPTS - 1],
-    );
-  });
-
-  it("returns null at MAX_RETRY_ATTEMPTS (no further retries scheduled)", () => {
-    expect(backoffNextRetry(MAX_RETRY_ATTEMPTS, 1000)).toBeNull();
-    expect(backoffNextRetry(MAX_RETRY_ATTEMPTS + 5, 1000)).toBeNull();
-  });
-
-  it("backoff schedule is monotonically non-decreasing", () => {
-    for (let i = 1; i < RETRY_BACKOFF_MS.length; i++) {
-      expect(RETRY_BACKOFF_MS[i]!).toBeGreaterThanOrEqual(RETRY_BACKOFF_MS[i - 1]!);
-    }
+  it("waits as the schedule says by how many retries have failed, and its last wait for every one after", () => {
+    const waits = Array.from({ length: RETRY_BACKOFF_MS.length + 3 }, (_, failed) => backoffNextRetry(failed, 1000) - 1000);
+    expect(waits).toEqual([30_000, 60_000, 120_000, 300_000, 600_000, 600_000, 600_000, 600_000]);
+    expect(backoffNextRetry(1_000_000, 1000)).toBe(1000 + LAST_WAIT);
   });
 });
 
@@ -138,21 +128,16 @@ describe("dueRetries", () => {
     });
   });
 
-  it("excludes rows that hit MAX_RETRY_ATTEMPTS", async () => {
+  it("returns a row again after any number of retries that failed", async () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_, state) => {
-      enqueuePending(state.storage.sql, write());
-      // Hammer the retry until exhausted.
-      for (let i = 0; i < MAX_RETRY_ATTEMPTS; i++) {
-        recordFailedAttempt(state.storage.sql, PEER, HASH_A, 1000 + (i + 1) * 1_000_000);
-      }
-      // Even at far-future nowMs, the exhausted row doesn't surface for retry.
-      const eligible = dueRetries(state.storage.sql, LATER, EVERY);
-      expect(eligible).toEqual([]);
-      // But it stays visible to the disclosure endpoint (PENDING-failed).
-      const visible = listPendingForPeer(state.storage.sql, PEER);
-      expect(visible.length).toBe(1);
-      expect(visible[0]!.attempts).toBe(MAX_RETRY_ATTEMPTS);
+      const sql = state.storage.sql;
+      enqueuePending(sql, write());
+      const failures = RETRY_BACKOFF_MS.length + 20;
+      const last = 1000 + failures * 1_000_000;
+      for (let i = 1; i <= failures; i++) recordFailedAttempt(sql, PEER, HASH_A, 1000 + i * 1_000_000);
+      expect(dueRetries(sql, last + LAST_WAIT - 1, EVERY)).toEqual([]);
+      expect(dueRetries(sql, last + LAST_WAIT, EVERY).map((row) => [row.content_hash, row.attempts])).toEqual([[HASH_A, failures]]);
     });
   });
 
@@ -220,19 +205,18 @@ describe("recordFailedAttempt", () => {
     });
   });
 
-  it("at MAX_RETRY_ATTEMPTS, sets next_retry_at to MAX_SAFE_INTEGER (effectively never)", async () => {
+  it("counts past the schedule's end, and sets each next retry its last wait on", async () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_, state) => {
-      enqueuePending(state.storage.sql, write());
-      let r;
-      for (let i = 0; i < MAX_RETRY_ATTEMPTS; i++) {
-        r = recordFailedAttempt(state.storage.sql, PEER, HASH_A, 60_000 + i * 1000);
+      const sql = state.storage.sql;
+      enqueuePending(sql, write());
+      for (let failed = 1; failed <= RETRY_BACKOFF_MS.length + 2; failed++) {
+        const at = 60_000 + failed * 1000;
+        const next = at + (RETRY_BACKOFF_MS[failed] ?? LAST_WAIT);
+        expect(recordFailedAttempt(sql, PEER, HASH_A, at)).toEqual({ newAttempts: failed, nextRetryAt: next });
+        expect(listPendingForPeer(sql, PEER).map((row) => [row.attempts, row.last_attempt_at, row.next_retry_at]))
+          .toEqual([[failed, at, next]]);
       }
-      expect(r!.nextRetryAt).toBeNull();
-
-      const list = listPendingForPeer(state.storage.sql, PEER);
-      expect(list[0]!.attempts).toBe(MAX_RETRY_ATTEMPTS);
-      expect(list[0]!.next_retry_at).toBe(Number.MAX_SAFE_INTEGER);
     });
   });
 
@@ -365,7 +349,7 @@ describe("earliestRetryAt", () => {
     });
   });
 
-  it("is the soonest retry of the rows that await one", async () => {
+  it("is the soonest retry of the rows in the queue", async () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_, state) => {
       const sql = state.storage.sql;
@@ -378,23 +362,50 @@ describe("earliestRetryAt", () => {
     });
   });
 
-  it("leaves out a row whose retries are spent", async () => {
+  it("counts a row whatever its retries: a queue of one that failed past the schedule's end has a next retry", async () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_, state) => {
       const sql = state.storage.sql;
       enqueuePending(sql, write());
-      for (let i = 0; i < MAX_RETRY_ATTEMPTS; i++) recordFailedAttempt(sql, PEER, HASH_A, 60_000 + i);
-      expect(earliestRetryAt(sql)).toBeNull();
-      enqueuePending(sql, write({ contentHash: HASH_B, nowMs: 7000 }));
-      expect(earliestRetryAt(sql)).toBe(7000 + RETRY_BACKOFF_MS[0]!);
+      const failures = RETRY_BACKOFF_MS.length + 1;
+      for (let i = 1; i <= failures; i++) recordFailedAttempt(sql, PEER, HASH_A, 60_000 + i);
+      expect(earliestRetryAt(sql)).toBe(60_000 + failures + LAST_WAIT);
     });
   });
 });
 
-// ── landPending ──────────────────────────────────────────────────────────
+// ── resumeSpentRows ──────────────────────────────────────────────────────
+
+describe("resumeSpentRows", () => {
+  it("makes a row whose retries were spent due, its count kept, and leaves every other row's retry as it is", async () => {
+    await runInDurableObject(freshStub(), (_, state) => {
+      const sql = state.storage.sql;
+      enqueuePending(sql, write());
+      enqueuePending(sql, write({ contentHash: HASH_B, nowMs: 9000 }));
+      // A row whose fifth retry had failed, as the queue once left one.
+      sql.exec(
+        "UPDATE pending_attestations SET attempts = 5, last_attempt_at = 8000, next_retry_at = 9007199254740991 WHERE content_hash = ?",
+        HASH_A,
+      );
+      const rows = () => listPendingForPeer(sql, PEER).map((row) => [row.content_hash, row.attempts, row.last_attempt_at, row.next_retry_at]);
+      expect(dueRetries(sql, LATER, EVERY).map((row) => row.content_hash)).toEqual([HASH_B]);
+
+      resumeSpentRows(sql, 20_000);
+
+      const resumed = [[HASH_A, 5, 8000, 20_000], [HASH_B, 0, null, 9000 + RETRY_BACKOFF_MS[0]!]];
+      expect(rows()).toEqual(resumed);
+      expect(dueRetries(sql, 20_000, EVERY).map((row) => row.content_hash)).toEqual([HASH_A]);
+      // A store that starts again finds no such row.
+      resumeSpentRows(sql, 30_000);
+      expect(rows()).toEqual(resumed);
+    });
+  });
+});
+
+// ── the queue's index ────────────────────────────────────────────────────
 
 describe("the queue's index", () => {
-  it("both reads the alarm makes of the queue go by it, spent rows left out of each", async () => {
+  it("each read the alarm makes of the queue goes by it, and the start's update of spent rows", async () => {
     await runInDurableObject(freshStub(), (_, state) => {
       const sql = state.storage.sql;
       const plans: string[] = [];
@@ -408,11 +419,14 @@ describe("the queue's index", () => {
       };
       dueRetries(planned, 1_000, EVERY);
       earliestRetryAt(planned);
-      expect(plans.length).toBe(2);
-      for (const plan of plans) expect(plan).toContain("USING INDEX pending_attestations_next_retry");
+      resumeSpentRows(planned, 1_000);
+      expect(plans.length).toBe(3);
+      for (const plan of plans) expect(plan).toMatch(/USING (COVERING )?INDEX pending_attestations_due\b/);
     });
   });
 });
+
+// ── landPending ──────────────────────────────────────────────────────────
 
 describe("landPending", () => {
   const REQUEST = asDigest("1".repeat(64));

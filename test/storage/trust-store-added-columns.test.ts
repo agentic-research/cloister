@@ -7,8 +7,9 @@
 // column reads as NULL there: it names no bead, makes no provenance claim,
 // and kept no request (ADR-0007, amended 2026-12-24). A pending row written
 // before its content type was kept is a bead's, which is all the queue held
-// (ADR-0012, amended 2026-12-24), and a registry's manifest recorded before
-// its media type was kept has none in its row (ADR-0029, amended
+// (ADR-0012, amended 2026-12-24), and the queue's index gives way to one that
+// leaves no row out (amended 2026-12-26). A registry's manifest recorded
+// before its media type was kept has none in its row (ADR-0029, amended
 // 2026-12-24). A request the replay ledger recorded before it kept the key
 // that signed it is known by its certificate until the row is swept
 // (ADR-0007, amended 2026-12-26). The chain's rule is a statement of its own,
@@ -55,6 +56,11 @@ const FIRST_PENDING = `CREATE TABLE pending_attestations (
   last_attempt_at INTEGER,
   PRIMARY KEY (peer_fp, content_hash)
 )`;
+
+/** Its index as first made: it left out a row whose five retries were spent. */
+const FIRST_PENDING_INDEX = `CREATE INDEX pending_attestations_next_retry
+  ON pending_attestations(next_retry_at)
+  WHERE attempts < 5`;
 
 /** `registry_blob_membership` as the store first made it. */
 const FIRST_MEMBERSHIP = `CREATE TABLE registry_blob_membership (
@@ -126,7 +132,7 @@ describe("the columns the trust store has added to its tables", () => {
       expect(columns(sql, "registry_blob_membership")).toEqual(MEMBERSHIP_COLUMNS);
       expect(columns(sql, "seen_nonces")).toEqual(LEDGER_COLUMNS);
       expect(indexes(sql, "peer_attestations")).toEqual(["peer_attestations_bead_id", "peer_attestations_content"]);
-      expect(indexes(sql, "pending_attestations")).toEqual(["pending_attestations_next_retry"]);
+      expect(indexes(sql, "pending_attestations")).toEqual(["pending_attestations_due"]);
       expect(indexes(sql, "seen_nonces")).toEqual(["seen_nonces_request"]);
       expect(triggers(sql, "peer_attestations")).toEqual(CHAIN_RULE);
     });
@@ -194,12 +200,14 @@ describe("the columns the trust store has added to its tables", () => {
     });
   });
 
-  it("pending_attestations as first made gains each column, and a row enqueued before them lands as a bead's", async () => {
+  it("pending_attestations as first made gains each column and the index over every row, and a row enqueued before them lands as a bead's", async () => {
     const stub = trustStore("added-columns-pending");
     await runInDurableObject(stub, (instance, state) => {
       const sql = state.storage.sql;
       sql.exec("DROP TABLE pending_attestations");
       sql.exec(FIRST_PENDING);
+      sql.exec(FIRST_PENDING_INDEX);
+      expect(indexes(sql, "pending_attestations")).toEqual(["pending_attestations_next_retry"]);
       sql.exec(
         "INSERT INTO pending_attestations VALUES (?, ?, ?, ?, ?, 0, 31000, 1000, NULL)",
         PEER, HASH, SCOPE, CERT, SIG,
@@ -208,7 +216,7 @@ describe("the columns the trust store has added to its tables", () => {
       instance["initSchema"]();
 
       expect(columns(sql, "pending_attestations")).toEqual(PENDING_COLUMNS);
-      expect(indexes(sql, "pending_attestations")).toEqual(["pending_attestations_next_retry"]);
+      expect(indexes(sql, "pending_attestations")).toEqual(["pending_attestations_due"]);
       const kept = (row: ReturnType<typeof listPendingForPeer>[number]) =>
         [row.content_hash, row.request_hash, row.content_type, row.bead_id, row.origins, row.prev_peer_ref];
       expect(listPendingForPeer(sql, PEER).map(kept)).toEqual([[HASH, null, "bead/v1", null, null, null]]);

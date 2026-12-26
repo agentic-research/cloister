@@ -2,8 +2,8 @@
 //
 // The blob store's alarm (ADR-0003, amended 2026-12-25). An upload nothing
 // has written to for a day is removed with its bytes, one to a run, and each
-// run sets the alarm for the next. Opening an upload sets it, and so does a
-// start that finds one.
+// run sets the alarm for the next, one that fails too (ADR-0012, amended
+// 2026-12-26). Opening an upload sets it, and so does a start that finds one.
 //
 // The pool runs an alarm when its time comes by the machine's clock. Each
 // test works a day ahead of that clock (`vi.setSystemTime`, which the store's
@@ -13,8 +13,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { abortAllDurableObjects, env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import type { BlobStore } from "../../src/blob-store.ts";
+import { RUN_AGAIN_MS } from "../../src/storage/alarm.ts";
 import { UPLOAD_KEPT_MS } from "../../src/storage/blob-uploads.ts";
 import { digestBytes } from "../../src/storage/canonical.ts";
+import { REFUSED, refuseRemoval, takeRows } from "../helpers/refuse-rows.ts";
 
 const HOUR = 60 * 60 * 1000;
 const REPO = "alarm/app";
@@ -137,6 +139,32 @@ describe("the blob store's alarm", () => {
     expect(await runDurableObjectAlarm(stub)).toBe(true);
     expect((await held(stub)).uploads).toEqual(uploads.slice(2));
     expect(await alarmOf(stub)).toBe(lastOpened + UPLOAD_KEPT_MS);
+  });
+
+  it("logs a removal that fails and runs again, however many have failed, until one ends the upload", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const stub = blobStore("removal-fails");
+    const upload = await stub.openUpload(REPO);
+    await send(stub, upload, "abandoned");
+    await refuseRemoval(stub, "store_uploads");
+
+    later(UPLOAD_KEPT_MS);
+    const runs = 10;
+    for (let run = 1; run <= runs; run++) {
+      expect(await runDurableObjectAlarm(stub)).toBe(true);
+      expect(await alarmOf(stub)).toBe(now + RUN_AGAIN_MS);
+      later(RUN_AGAIN_MS);
+    }
+    expect(linesOf(error).map(({ err, ...line }) => line)).toEqual(
+      Array.from({ length: runs }, () => ({ target: "blob_store", op: "alarm", outcome: "run_failed" })));
+    for (const line of linesOf(error)) expect((line["err"] as { message: string }).message).toContain(REFUSED);
+    expect(await held(stub)).toEqual({ uploads: [upload], chunks: 1 });
+
+    await takeRows(stub, "store_uploads");
+    await runDurableObjectAlarm(stub);
+    expect(await held(stub)).toEqual({ uploads: [], chunks: 0 });
+    expect(await alarmOf(stub)).toBeNull();
   });
 
   it("finds nothing of an upload that was committed and ended", async () => {

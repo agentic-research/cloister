@@ -1,10 +1,10 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
-// The trust store's alarm (ADR-0012, amended 2026-12-24). Each run sweeps the
-// nonce ledger and lands the pending attestations that are due, then sets
-// itself for when it next has work: a sweep interval on, or the soonest
-// retry. An enqueue and a start bring it forward, and only a run moves it
-// later.
+// The trust store's alarm (ADR-0012, amended 2026-12-24 and 2026-12-26). Each
+// run sweeps the nonce ledger and lands the pending attestations that are
+// due, then sets itself for when it next has work: a sweep interval on, or
+// the soonest retry. An enqueue and a start bring it forward, and only a run
+// moves it later. A run that fails is followed by another.
 //
 // The pool runs an alarm when its time comes by the machine's clock. Each
 // test works a day ahead of that clock (`vi.setSystemTime`, which the store's
@@ -14,9 +14,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { abortAllDurableObjects, env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { PENDING_BATCH, type TrustStore } from "../../src/trust-store.ts";
+import { RUN_AGAIN_MS } from "../../src/storage/alarm.ts";
 import { recordSeenNonce, type SeenRequest } from "../../src/storage/seen-nonces.ts";
 import {
-  MAX_RETRY_ATTEMPTS,
   RETRY_BACKOFF_MS,
   enqueuePending,
   listPendingForPeer,
@@ -333,7 +333,7 @@ describe("the trust store's alarm: pending attestations", () => {
     const failedAt = now;
     expect(linesOf(warn)).toEqual([{
       target: "trust_store", op: "land_pending", outcome: "attempt_failed",
-      peer_fp: PEER, content_hash: HASH_A,
+      peer_fp: PEER, content_hash: HASH_A, retries_failed: 1,
       err: { type: "Error", message: "refused by the test: SQLITE_CONSTRAINT (extended: SQLITE_CONSTRAINT_TRIGGER)" },
     }]);
     expect(linesOf(log).map((line) => [line["pending_landed"], line["pending_failed"]])).toEqual([[0, 1]]);
@@ -389,32 +389,56 @@ describe("the trust store's alarm: pending attestations", () => {
     expect([other.chain.length, other.pending.map((row) => row.attempts)]).toEqual([0, [1]]);
   });
 
-  it("a row whose last retry fails stays, spent: no run tries it and no alarm waits on it", async () => {
-    const stub = trustStore("spent");
+  it("a row is tried until it lands: past the schedule's end each run that is due tries it, at the last wait", async () => {
+    const stub = trustStore("until-it-lands");
     await stub.enqueuePendingAttestation(write());
     await refuseRows(stub, "peer_attestations");
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
-    for (const backoff of RETRY_BACKOFF_MS) {
-      later(backoff);
+    const lastWait = RETRY_BACKOFF_MS.at(-1)!;
+    const waits = [...RETRY_BACKOFF_MS, lastWait, lastWait, lastWait];
+    for (const [failed, wait] of waits.entries()) {
+      later(wait);
       await runDurableObjectAlarm(stub);
+      const next = now + (RETRY_BACKOFF_MS[failed + 1] ?? lastWait);
+      expect((await held(stub)).pending.map((row) => [row.attempts, row.next_retry_at])).toEqual([[failed + 1, next]]);
+      // The alarm waits on the row, however many of its retries have failed.
+      expect(await alarmOf(stub)).toBe(next);
     }
-    expect(linesOf(warn).length).toBe(MAX_RETRY_ATTEMPTS);
-    expect((await held(stub)).pending.map((row) => [row.attempts, row.next_retry_at]))
-      .toEqual([[MAX_RETRY_ATTEMPTS, Number.MAX_SAFE_INTEGER]]);
-    expect(await alarmOf(stub)).toBe(now + HOUR);
+    expect(linesOf(warn).map((line) => line["retries_failed"])).toEqual(waits.map((_, failed) => failed + 1));
 
-    // The chain takes rows again, and the spent row stays as it is.
+    // The chain takes rows again, and the next retry lands it.
     await takeRows(stub, "peer_attestations");
-    later(DAY);
+    later(lastWait);
     await runDurableObjectAlarm(stub);
     const { chain, pending } = await held(stub);
-    expect(chain).toEqual([]);
-    expect(pending.map((row) => row.attempts)).toEqual([MAX_RETRY_ATTEMPTS]);
-    expect(linesOf(warn).length).toBe(MAX_RETRY_ATTEMPTS);
+    expect(chain.map((row) => [row.seq, row.content_hash, row.created_at])).toEqual([[1, HASH_A, now]]);
+    expect(pending).toEqual([]);
+    expect(await alarmOf(stub)).toBe(now + HOUR);
   });
 
-  it("a failure the run cannot count on its row ends the run with the error", async () => {
+  it("a row an earlier version gave up on is tried again once the store starts", async () => {
+    const name = "spent-by-an-earlier-version";
+    const before = trustStore(name);
+    await before.enqueuePendingAttestation(write());
+    // As a run once left a row whose fifth retry had failed, and the alarm
+    // with no other row in the queue.
+    await inStore(before, "UPDATE pending_attestations SET attempts = 5, next_retry_at = 9007199254740991");
+    await runInDurableObject(before, (_, state) => state.storage.setAlarm(now + HOUR));
+
+    later(60_000);
+    const stub = await restarted(name);
+    // The start makes it due, and brings the alarm forward to it.
+    expect((await held(stub)).pending.map((row) => [row.attempts, row.next_retry_at])).toEqual([[5, now]]);
+    expect(await alarmOf(stub)).toBe(now);
+
+    await runDurableObjectAlarm(stub);
+    const { chain, pending } = await held(stub);
+    expect(chain.map((row) => [row.seq, row.content_hash, row.created_at])).toEqual([[1, HASH_A, now]]);
+    expect(pending).toEqual([]);
+  });
+
+  it("a failure the run cannot count on its row is logged, and a run follows it, however many have failed", async () => {
     const stub = trustStore("cannot-count");
     const failedAt = now;
     await stub.enqueuePendingAttestation(write());
@@ -423,12 +447,27 @@ describe("the trust store's alarm: pending attestations", () => {
       "CREATE TRIGGER refuse_count BEFORE UPDATE ON pending_attestations " +
       "BEGIN SELECT RAISE(ABORT, 'no count either'); END");
     vi.spyOn(console, "warn").mockImplementation(() => {});
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
 
     later(FIRST_RETRY);
-    await expect(runDurableObjectAlarm(stub)).rejects.toThrow("no count either");
-
-    // The row is as it was, for the run the platform makes next.
+    const runs = 10;
+    for (let run = 1; run <= runs; run++) {
+      expect(await runDurableObjectAlarm(stub)).toBe(true);
+      expect(await alarmOf(stub)).toBe(now + RUN_AGAIN_MS);
+      later(RUN_AGAIN_MS);
+    }
+    expect(linesOf(error)).toEqual(Array.from({ length: runs }, () => ({
+      target: "trust_store", op: "alarm", outcome: "run_failed",
+      err: { type: "Error", message: "no count either: SQLITE_CONSTRAINT (extended: SQLITE_CONSTRAINT_TRIGGER)" },
+    })));
+    // The row is as it was, and the next run lands it once the chain takes rows.
     expect((await held(stub)).pending.map((row) => [row.attempts, row.next_retry_at]))
       .toEqual([[0, failedAt + FIRST_RETRY]]);
+    await takeRows(stub, "peer_attestations");
+    await runDurableObjectAlarm(stub);
+    const { chain, pending } = await held(stub);
+    expect(chain.map((row) => [row.seq, row.content_hash, row.created_at])).toEqual([[1, HASH_A, now]]);
+    expect(pending).toEqual([]);
+    expect(await alarmOf(stub)).toBe(now + HOUR);
   });
 });

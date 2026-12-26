@@ -349,7 +349,9 @@ would take an upload past what it may hold is refused before any of its bytes
 are stored.
 
 **An upload nobody writes for a day is removed.** The store's alarm removes
-the one untouched longest, one to a run, so other calls go between.
+the one untouched longest, one to a run, so other calls go between. A run that
+fails is followed by another ([ADR-0012](0012-truststore-vs-beadstore.md),
+amended 2026-12-26).
 
 A stream over the call was the alternative: workerd carries a `ReadableStream`
 in one, of any length. It would keep each transfer open in the cluster's one

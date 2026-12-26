@@ -34,8 +34,9 @@
 //      (singleton DO; ACID).
 //
 // A step 4 that fails leaves its write in pending_attestations, and this
-// object's alarm lands it (amended 2026-12-24). A bead with neither row is
-// the §13.2 evidence the audit amendment was designed to detect.
+// object's alarm tries it until it lands (amended 2026-12-24 and 2026-12-26).
+// A bead with neither row is the §13.2 evidence the audit amendment was
+// designed to detect.
 
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "./types.ts";
@@ -53,6 +54,7 @@ import {
   pruneSeenNoncesBefore,
   recordSeenNonce as recordSeenNonceHelper,
 } from "./storage/seen-nonces.ts";
+import { bringAlarmForward, runAlarm } from "./storage/alarm.ts";
 import {
   SCHEMA_PENDING_ATTESTATIONS,
   dueRetries,
@@ -61,6 +63,7 @@ import {
   landPending,
   listPendingForPeer as listPendingForPeerHelper,
   recordFailedAttempt,
+  resumeSpentRows,
   type PendingAttestation,
 } from "./storage/pending-attestations.ts";
 import {
@@ -220,7 +223,7 @@ export class TrustStore extends DurableObject<Env> {
     this.initSchema();
     // No method runs before the alarm is set (blockConcurrencyWhile): for
     // the next sweep, or sooner for a pending attestation a start finds.
-    ctx.blockConcurrencyWhile(() => this.bringAlarmForward());
+    ctx.blockConcurrencyWhile(() => bringAlarmForward(ctx.storage, this.nextAlarmAt(Date.now())));
   }
 
   /**
@@ -234,49 +237,38 @@ export class TrustStore extends DurableObject<Env> {
   }
 
   /**
-   * Set the alarm for when it next has work, unless it is set for sooner.
-   * A start and an enqueue call it, and neither moves the alarm later, so
-   * nothing a caller does holds off a sweep or a retry.
-   */
-  private async bringAlarmForward(): Promise<void> {
-    const wanted = this.nextAlarmAt(Date.now());
-    const set = await this.ctx.storage.getAlarm();
-    if (set === null || wanted < set) await this.ctx.storage.setAlarm(wanted);
-  }
-
-  /**
-   * The store's periodic work (ADR-0012, amended 2026-12-24): sweep the
-   * nonce ledger, land the pending attestations that are due, and set the
-   * alarm for when it next has work.
+   * The store's periodic work (ADR-0012, amended 2026-12-24 and 2026-12-26):
+   * sweep the nonce ledger, land the pending attestations that are due, and
+   * say when there is more, which the alarm is set for.
    *
    * A sweep that fails is logged and the run goes on: the next run sweeps
    * again. A pending row that fails to land is counted on the row
-   * (`landDuePending`). A failure the run cannot record, of that count or
-   * of setting the alarm, ends it with the error, and the platform runs an
-   * alarm that failed again.
+   * (`landDuePending`). When the count fails too, the work ends there, and a
+   * run follows it as one does any that fails (`runAlarm`).
    */
-  override async alarm(): Promise<void> {
-    const now = Date.now();
-    let noncesDeleted = 0;
-    try {
-      noncesDeleted = this.pruneSeenNonces(now - SEEN_NONCES_RETENTION_MS);
-    } catch (e) {
-      logEvent("error", {
+  override alarm(): Promise<void> {
+    return runAlarm(this.ctx.storage, "trust_store", (now) => {
+      let noncesDeleted = 0;
+      try {
+        noncesDeleted = this.pruneSeenNonces(now - SEEN_NONCES_RETENTION_MS);
+      } catch (e) {
+        logEvent("error", {
+          target: "trust_store", op: "alarm",
+          outcome: "seen_nonces_prune_failed",
+          err: e,
+        });
+      }
+      const pending = this.landDuePending(now);
+      logEvent("info", {
         target: "trust_store", op: "alarm",
-        outcome: "seen_nonces_prune_failed",
-        err: e,
+        outcome: "trust_store_alarm_swept",
+        seen_nonces_deleted: noncesDeleted,
+        pending_landed: pending.landed,
+        pending_already_landed: pending.already_landed,
+        pending_failed: pending.failed,
       });
-    }
-    const pending = this.landDuePending(now);
-    logEvent("info", {
-      target: "trust_store", op: "alarm",
-      outcome: "trust_store_alarm_swept",
-      seen_nonces_deleted: noncesDeleted,
-      pending_landed: pending.landed,
-      pending_already_landed: pending.already_landed,
-      pending_failed: pending.failed,
+      return this.nextAlarmAt(now);
     });
-    await this.ctx.storage.setAlarm(this.nextAlarmAt(now));
   }
 
   /**
@@ -296,6 +288,7 @@ export class TrustStore extends DurableObject<Env> {
           outcome: "attempt_failed",
           peer_fp: row.peer_fp,
           content_hash: row.content_hash,
+          retries_failed: row.attempts + 1,
           err: error,
         });
         recordFailedAttempt(this.db, row.peer_fp, row.content_hash, nowMs);
@@ -340,6 +333,7 @@ export class TrustStore extends DurableObject<Env> {
     addColumnWhereMissing(this.db, "pending_attestations", "origins");
     addColumnWhereMissing(this.db, "pending_attestations", "prev_peer_ref");
     this.db.exec(SCHEMA);
+    resumeSpentRows(this.db, Date.now());
     retireReceiptTable(this.db);
   }
 
@@ -610,7 +604,7 @@ export class TrustStore extends DurableObject<Env> {
    */
   async enqueuePendingAttestation(write: AttestationWrite): Promise<{ enqueued: boolean }> {
     const result = enqueuePendingHelper(this.db, write);
-    await this.bringAlarmForward();
+    await bringAlarmForward(this.ctx.storage, this.nextAlarmAt(Date.now()));
     return result;
   }
 
