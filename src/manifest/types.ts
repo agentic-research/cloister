@@ -191,18 +191,22 @@ export type RouteKind =
   /**
    * OCI Distribution Spec (v1.1) registry (cloister-cabd57). Handler
    * serves all `v2/*` endpoints under one route declaration, mounted at
-   * `/v2`. It answers each `GET` below, and its `HEAD`, to anyone, and a
-   * push to a lease that covers `oci:write:<name>`:
+   * `/v2`. It answers a read, by `GET` or its `HEAD`, to anyone:
    *
-   *   - `GET   /v2/`                              (version handshake)
-   *   - `GET   /v2/_catalog`                      (repo listing)
-   *   - `GET   /v2/<name>/tags/list`              (tag listing)
-   *   - `GET   /v2/<name>/manifests/<reference>`  (manifest bytes)
-   *   - `PUT   /v2/<name>/manifests/<reference>`  (manifest push)
-   *   - `GET   /v2/<name>/blobs/<digest>`         (blob bytes)
-   *   - `POST  /v2/<name>/blobs/uploads/`         (blob push, begun or whole)
-   *   - `PATCH /v2/<name>/blobs/uploads/<uuid>`   (blob push, a chunk)
-   *   - `PUT   /v2/<name>/blobs/uploads/<uuid>`   (blob push, its end)
+   *   - `GET    /v2/`                              (version handshake)
+   *   - `GET    /v2/_catalog`                      (repo listing)
+   *   - `GET    /v2/<name>/tags/list`              (tag listing)
+   *   - `GET    /v2/<name>/manifests/<reference>`  (manifest bytes)
+   *   - `GET    /v2/<name>/blobs/<digest>`         (blob bytes)
+   *
+   * and each request of a push to a lease that covers `oci:write:<name>`:
+   *
+   *   - `POST   /v2/<name>/blobs/uploads/`         (a blob, begun or whole)
+   *   - `PATCH  /v2/<name>/blobs/uploads/<uuid>`   (a chunk of it)
+   *   - `GET    /v2/<name>/blobs/uploads/<uuid>`   (how much has arrived)
+   *   - `PUT    /v2/<name>/blobs/uploads/<uuid>`   (its end)
+   *   - `DELETE /v2/<name>/blobs/uploads/<uuid>`   (its end, given up)
+   *   - `PUT    /v2/<name>/manifests/<reference>`  (a manifest)
    *
    * Blob bytes flow from `BlobStore`; the tag → manifest mapping lives
    * in `TrustStore.registry_tags`. See `src/routes/oci-registry.ts`.

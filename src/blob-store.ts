@@ -144,9 +144,14 @@ export class BlobStore extends DurableObject<Env> {
     return this.uploads.commit(write, offset, bytes, digest, Date.now());
   }
 
-  /** End an upload of a repository's, with its bytes. One it does not have is no error. */
-  dropUpload(upload: string, repo: string): void {
-    this.uploads.drop(upload, repo);
+  /** How many bytes an upload of a repository's keeps, or null when it has no such upload. */
+  uploadKept(upload: string, repo: string): number | null {
+    return this.uploads.kept(upload, repo);
+  }
+
+  /** End an upload of a repository's, with its bytes. Answers whether it had one. */
+  dropUpload(upload: string, repo: string): boolean {
+    return this.uploads.drop(upload, repo);
   }
 
   /** Set the alarm for when the next upload is abandoned, unless it is set for sooner. */

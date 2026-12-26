@@ -159,7 +159,7 @@ export const FIXED_MOUNTS = {
       claim([...READ, "PUT"], OCI_REGISTRY_PATHS.manifest),
       claim(READ, OCI_REGISTRY_PATHS.blob),
       claim(["POST"], OCI_REGISTRY_PATHS.uploadBegin),
-      claim(["PATCH", "PUT"], OCI_REGISTRY_PATHS.uploadSession),
+      claim([...READ, "PATCH", "PUT", "DELETE"], OCI_REGISTRY_PATHS.uploadSession),
     ],
   },
   wellKnownMcpRegistry: {

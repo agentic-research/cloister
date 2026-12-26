@@ -116,7 +116,7 @@ describe("FIXED_MOUNTS", () => {
           { methods: [...READ, "PUT"], pathname: "/v2/:name+/manifests/:reference" },
           { methods: READ, pathname: "/v2/:name+/blobs/:digest" },
           { methods: ["POST"], pathname: "/v2/:name+/blobs/uploads/" },
-          { methods: ["PATCH", "PUT"], pathname: "/v2/:name+/blobs/uploads/:uuid" },
+          { methods: [...READ, "PATCH", "PUT", "DELETE"], pathname: "/v2/:name+/blobs/uploads/:uuid" },
         ],
       },
       wellKnownMcpRegistry: {

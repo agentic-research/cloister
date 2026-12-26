@@ -41,6 +41,8 @@ export interface UploadWrite {
   readonly writer: string;
   /** How many bytes the request's whole body holds. */
   readonly length: number;
+  /** Where in the upload the request says its body begins, or null when it does not say. */
+  readonly begins: number | null;
   /** The most the upload may hold. */
   readonly maxBytes: number;
 }
@@ -51,6 +53,8 @@ export type UploadRefusal =
   | { readonly kind: "unknown" }
   /** Another request began to write the upload after this one did. */
   | { readonly kind: "superseded" }
+  /** The request says its body begins elsewhere than where what the upload keeps ends, which is at `size`. */
+  | { readonly kind: "misplaced"; readonly size: number }
   /** The request would take the upload past what it may hold. */
   | { readonly kind: "over" };
 
@@ -165,15 +169,22 @@ export class BlobUploads {
     return { kind: "stored", algorithm };
   }
 
-  /** End an upload of `repo`'s: its bytes go with it. One it does not have is no error. */
-  drop(upload: string, repo: string): void {
-    this.storage.transactionSync(() => {
+  /** How many bytes an upload of `repo`'s keeps, or null when it has no such upload. */
+  kept(upload: string, repo: string): number | null {
+    return this.row(upload, repo)?.kept ?? null;
+  }
+
+  /** End an upload of `repo`'s: its bytes go with it. Answers whether it had one. */
+  drop(upload: string, repo: string): boolean {
+    return this.storage.transactionSync(() => {
       const [dropped] = this.storage.sql.exec(
         `DELETE FROM ${this.uploads} WHERE id = ? AND repo = ? RETURNING id`,
         upload,
         repo,
       ).toArray();
-      if (dropped !== undefined) this.chunks.remove(upload, 0);
+      if (dropped === undefined) return false;
+      this.chunks.remove(upload, 0);
+      return true;
     });
   }
 
@@ -196,6 +207,15 @@ export class BlobUploads {
     return { repo: oldest.repo, bytes };
   }
 
+  /** What the store records of an upload of `repo`'s, or undefined when it has no such upload. */
+  private row(upload: string, repo: string): { kept: number; writer: string | null } | undefined {
+    return this.storage.sql.exec<{ kept: number; writer: string | null }>(
+      `SELECT kept, writer FROM ${this.uploads} WHERE id = ? AND repo = ?`,
+      upload,
+      repo,
+    ).toArray()[0];
+  }
+
   /** The upload no request has written to for the longest. */
   private oldest(): { id: string; repo: string; touchedAt: number } | null {
     const [row] = this.storage.sql.exec<{ id: string; repo: string; touched_at: number }>(
@@ -208,7 +228,8 @@ export class BlobUploads {
    * Take the upload for a request, and say where its part goes. A request's
    * first part takes the upload from whichever had it, and begins where the
    * bytes the upload keeps end, whatever an unfinished one left after them.
-   * Its later parts follow its earlier ones, while no other has taken it.
+   * Its later parts follow its earlier ones, while no other has taken it. A
+   * request that says its body begins elsewhere takes nothing.
    */
   private place(write: UploadWrite, offset: number, bytes: Uint8Array, nowMs: number): Placed | UploadRefusal {
     if (offset + bytes.byteLength > write.length) {
@@ -216,13 +237,10 @@ export class BlobUploads {
         `an upload's part ends in its request: ${bytes.byteLength} bytes at ${offset} pass ${write.length}`,
       );
     }
-    const [row] = this.storage.sql.exec<{ kept: number; writer: string | null }>(
-      `SELECT kept, writer FROM ${this.uploads} WHERE id = ? AND repo = ?`,
-      write.upload,
-      write.repo,
-    ).toArray();
+    const row = this.row(write.upload, write.repo);
     if (row === undefined) return { kind: "unknown" };
     if (offset > 0 && row.writer !== write.writer) return { kind: "superseded" };
+    if (write.begins !== null && write.begins !== row.kept) return { kind: "misplaced", size: row.kept };
     if (row.kept + write.length > write.maxBytes) return { kind: "over" };
     const from = row.kept + offset;
     if (offset > 0 && this.chunks.length(write.upload) !== from) {

@@ -41,19 +41,23 @@
 //   - POST   /v2/<name>/blobs/uploads/?digest=...       -> single-shot (monolithic) blob upload
 //   - PATCH  /v2/<name>/blobs/uploads/<uuid>            -> append chunk to upload
 //   - PUT    /v2/<name>/blobs/uploads/<uuid>?digest=... -> finalize + verify digest
+//   - GET    /v2/<name>/blobs/uploads/<uuid>            -> how much of an upload has arrived (and its HEAD)
+//   - DELETE /v2/<name>/blobs/uploads/<uuid>            -> end an upload the client gives up
 //
 // `<reference>` may be a tag (e.g. "0.1.0", "latest") OR a digest in the
 // `sha256:<hex>` form. The route disambiguates by prefix.
 //
 // Auth posture:
-//   Reads are anonymous. Writes are lease-gated whenever the gate enforces
+//   Reads of what a repository holds are anonymous. A push's requests, the
+//   ones that ask after an upload or end it included, are lease-gated
+//   whenever the gate enforces
 //   (`gateAndVerify`, ADR-0053; deployment-binding granularity, parallel to
 //   the disclosure endpoint pattern in `src/routes/disclosure.ts`). The
 //   required scope is `oci:write:<name>` — derived from the repo path.
-//   Writes proceed without a lease only with the gate off: dev mode with no
+//   A push proceeds without a lease only with the gate off: dev mode with no
 //   authority (`CLOISTER_MODE=dev`, and neither `DEV_CA_MASTER` nor
 //   `INTERLACE_ROOT_PUBKEY`). With no authority in any other mode, every
-//   write is refused.
+//   push is refused.
 //
 // Uploads:
 //   What has arrived of a blob is held in the blob store, as an upload of the
@@ -63,6 +67,11 @@
 //   upload is dropped. Each may be made again, so a request that fails at any
 //   of them is sent again as it was, and completes the push. A single-shot
 //   push takes the same path, through an upload of its own.
+//
+//   A request that says where in the upload its body goes (`Content-Range`)
+//   is held to it, so a chunk sent twice, or out of its order, is refused as
+//   it arrives, and told where the next one begins (ADR-0029, amended
+//   2026-12-25).
 //
 //   A manifest is taken once its repository holds each content it names
 //   (`pushedManifest`, `notHeld`), so a client that pulls it finds them
@@ -76,9 +85,11 @@
 //   where only that names it. Codes used here:
 //     - BLOB_UNKNOWN          - blob digest not in BlobStore
 //     - BLOB_UPLOAD_UNKNOWN   - the repository has no such upload
-//     - BLOB_UPLOAD_INVALID   - another request began to write the upload after this one did (409)
+//     - BLOB_UPLOAD_INVALID   - another request began to write the upload after this one did (409), or the body
+//                               does not go where what the upload holds ends, or says where in no way we read (416)
 //     - BLOB_TOO_LARGE        - a body, or what an upload would hold with it, over its cap (413; build-cache/v1's)
 //     - DIGEST_INVALID        - client-claimed digest disagrees with bytes (Phase 2)
+//     - SIZE_INVALID          - the range a body says it is holds more or fewer bytes than it (400)
 //     - MANIFEST_UNKNOWN      - manifest digest / tag not resolvable
 //     - MANIFEST_INVALID      - manifest no JSON object, no JSON media type named for it, or a content named by no digest (Phase 2)
 //     - MANIFEST_BLOB_UNKNOWN - manifest names a content its repository does not hold; one error each (400)
@@ -225,20 +236,25 @@ export class OciRegistryRoute implements EdgeRoute {
     return ociError(413, "BLOB_TOO_LARGE", `body exceeds ${maxBytes} bytes`);
   }
 
-  /** What the store is told of a request's writing of an upload: whose it is, which request, and how much it brings. */
-  private uploadWrite(name: string, uuid: string, body: Uint8Array): UploadWrite {
+  /**
+   * What the store is told of a request's writing of an upload: whose it is,
+   * which request, how much it brings, and where it says that goes (`begins`,
+   * null where it does not say).
+   */
+  private uploadWrite(name: string, uuid: string, body: Uint8Array, begins: number | null): UploadWrite {
     return {
       upload:   uuid,
       repo:     name,
       writer:   crypto.randomUUID(),
       length:   body.byteLength,
+      begins,
       maxBytes: this.maxBlobBytes,
     };
   }
 
-  // Reads by GET or HEAD; writes by POST (an upload begins), PATCH and PUT
-  // (an upload session), and PUT of a manifest, whose path a read shares:
-  // handle() picks the branch by the method.
+  // What a repository holds is read by GET or HEAD. A push is a POST (an
+  // upload begins), requests of the upload, and the PUT of a manifest, whose
+  // path a read shares: handle() picks the branch by the method.
   readonly claims = FIXED_MOUNTS.ociRegistry.claims;
   readonly match = claimMatcher(this.claims);
 
@@ -246,20 +262,17 @@ export class OciRegistryRoute implements EdgeRoute {
     const url    = request.url;
     const method = request.method;
 
-    // ── Phase 2 push dispatch (POST/PATCH/PUT) ───────────────────────────
+    // ── Phase 2 push dispatch ────────────────────────────────────────────
     //
     // Handled before the read-path matrix so the GET handlers below stay
     // method-untouched. Each push handler reads its body, bounded
-    // (`readPush`), and runs its write behind the lease gate (`gatedWrite`),
-    // which verifies the lease over those bytes and signs the write's answer.
+    // (`readPush`), and runs behind the lease gate (`gatedPush`), which
+    // verifies the lease over those bytes and signs the push's answer.
     if (method === "POST" && PATTERN_UPLOAD_BEGIN.test(url)) {
       return this.handleUploadBegin(request, env);
     }
-    if (method === "PATCH" && PATTERN_UPLOAD_SESSION.test(url)) {
-      return this.handleUploadPatch(request, env);
-    }
-    if (method === "PUT" && PATTERN_UPLOAD_SESSION.test(url)) {
-      return this.handleUploadFinalize(request, env);
+    if (PATTERN_UPLOAD_SESSION.test(url)) {
+      return this.handleUpload(request, env);
     }
     if (method === "PUT" && PATTERN_MANIFEST.test(url)) {
       return this.handleManifestPut(request, env);
@@ -390,7 +403,7 @@ export class OciRegistryRoute implements EdgeRoute {
 
     const body = await this.readPush(request, this.maxBlobBytes);
     if (body instanceof Response) return body;
-    return this.gatedWrite(request, env, name, body, async () => {
+    return this.gatedPush(request, env, name, body, async () => {
       const claimedDigest = new URL(request.url).searchParams.get("digest");
       const digest = claimedDigest === null ? null : digestNamed(claimedDigest);
       if (claimedDigest !== null && digest === null) {
@@ -399,14 +412,16 @@ export class OciRegistryRoute implements EdgeRoute {
 
       const store = blobStoreStub(env);
       const uuid = await store.openUpload(name);
+      // The upload is new, so the body begins it.
+      const write = this.uploadWrite(name, uuid, body, null);
       if (digest === null) {
         // Per the spec, the body MAY contain initial bytes (rare in practice —
         // most clients send an empty POST, then one or more PATCHes).
         return body.byteLength === 0
           ? uploadAcceptedResponse(name, uuid, 0)
-          : this.appendBody(env, name, uuid, body);
+          : this.appendBody(env, write, body);
       }
-      const answer = await this.commitBody(env, name, uuid, body, digest);
+      const answer = await this.commitBody(env, write, body, digest);
       // The client was never told of this upload, so none can come back to it.
       if (answer.status !== 201) await store.dropUpload(uuid, name);
       return answer;
@@ -414,16 +429,23 @@ export class OciRegistryRoute implements EdgeRoute {
   }
 
   /**
-   * `PATCH /v2/<name>/blobs/uploads/<uuid>`
+   * `/v2/<name>/blobs/uploads/<uuid>`: a request of an upload that is open.
    *
-   * Add the request body to the upload. Per spec we return 202
-   * Accepted with `Range: 0-N` reflecting the new size. We do NOT enforce
-   * `Content-Range` strictly — Phase 2 v0.1 treats every PATCH as
-   * append-only; out-of-order writes simply concat. (Adding strict
-   * Content-Range checks is a follow-up bead — most clients send chunks
-   * sequentially anyway.)
+   *   - `PATCH` adds the body to it, and answers how much has arrived.
+   *   - `PUT ?digest=sha256:...` makes it, with the body as its end, the blob
+   *     the client names. Some clients (older docker) ship the final chunk
+   *     here rather than via a separate PATCH, and build-cache/v1's ship the
+   *     whole blob. The OCI spec REQUIRES the `digest` query parameter: we
+   *     reject 400 if it's absent. A refused or failed one leaves the upload
+   *     as it was, so the client may send it again, with the same body or
+   *     under the digest it meant.
+   *   - `GET`, or `HEAD`, answers how much has arrived, for a client whose
+   *     last answer did not reach it. What a request still writing has sent
+   *     is not counted: the next one begins before it.
+   *   - `DELETE` ends it, with what has arrived, for a client that gives it
+   *     up. One no client ends goes a day after the last write to it.
    */
-  private async handleUploadPatch(request: Request, env: Env): Promise<Response> {
+  private async handleUpload(request: Request, env: Env): Promise<Response> {
     const m = PATTERN_UPLOAD_SESSION.exec(request.url);
     const name = m?.pathname.groups.name ?? "";
     const uuid = m?.pathname.groups.uuid ?? "";
@@ -431,34 +453,24 @@ export class OciRegistryRoute implements EdgeRoute {
       return ociError(400, "NAME_INVALID", `invalid repository name: ${name}`);
     }
 
-    const chunk = await this.readPush(request, this.maxBlobBytes);
-    if (chunk instanceof Response) return chunk;
-    return this.gatedWrite(request, env, name, chunk, () => this.appendBody(env, name, uuid, chunk));
-  }
+    // Only a PATCH and a PUT bring content.
+    const writes = request.method === "PATCH" || request.method === "PUT";
+    const body = await this.readPush(request, writes ? this.maxBlobBytes : 0);
+    if (body instanceof Response) return body;
+    return this.gatedPush(request, env, name, body, async () => {
+      if (request.method === "DELETE") {
+        return await blobStoreStub(env).dropUpload(uuid, name) ? uploadEndedResponse() : uploadUnknownResponse(uuid);
+      }
+      if (!writes) {
+        const kept = await blobStoreStub(env).uploadKept(uuid, name);
+        return kept === null ? uploadUnknownResponse(uuid) : uploadStatusResponse(name, uuid, kept);
+      }
 
-  /**
-   * `PUT /v2/<name>/blobs/uploads/<uuid>?digest=sha256:...`
-   *
-   * Finalize: the upload, with this request's body as its end, becomes the
-   * blob the client names. Some clients (older docker) ship the final chunk
-   * here rather than via a separate PATCH, and build-cache/v1's ship the
-   * whole blob. The OCI spec REQUIRES the `digest` query parameter on the
-   * finalize PUT — we reject 400 if it's absent.
-   *
-   * A refused or failed finalize leaves the upload as it was, so the client
-   * may send it again, with the same body or under the digest it meant.
-   */
-  private async handleUploadFinalize(request: Request, env: Env): Promise<Response> {
-    const m = PATTERN_UPLOAD_SESSION.exec(request.url);
-    const name = m?.pathname.groups.name ?? "";
-    const uuid = m?.pathname.groups.uuid ?? "";
-    if (!REPO_NAME_RE.test(name)) {
-      return ociError(400, "NAME_INVALID", `invalid repository name: ${name}`);
-    }
+      const begins = saidStart(request.headers, body.byteLength);
+      if (begins instanceof Response) return begins;
+      const write = this.uploadWrite(name, uuid, body, begins);
+      if (request.method === "PATCH") return this.appendBody(env, write, body);
 
-    const trailing = await this.readPush(request, this.maxBlobBytes);
-    if (trailing instanceof Response) return trailing;
-    return this.gatedWrite(request, env, name, trailing, async () => {
       const claimedDigest = new URL(request.url).searchParams.get("digest");
       if (claimedDigest === null) {
         return ociError(400, "DIGEST_INVALID", "finalize PUT requires ?digest=sha256:<hex>");
@@ -467,18 +479,17 @@ export class OciRegistryRoute implements EdgeRoute {
       if (digest === null) {
         return ociError(400, "DIGEST_INVALID", `digest must be sha256:<64-hex>: ${claimedDigest}`);
       }
-      return this.commitBody(env, name, uuid, trailing, digest);
+      return this.commitBody(env, write, body, digest);
     });
   }
 
   /** Add a request's body to an upload, and answer how much of it has arrived. */
-  private async appendBody(env: Env, name: string, uuid: string, body: Uint8Array): Promise<Response> {
+  private async appendBody(env: Env, write: UploadWrite, body: Uint8Array): Promise<Response> {
     const store = blobStoreStub(env);
-    const write = this.uploadWrite(name, uuid, body);
     const appended = await sendParts<Appended>(store, write, body, async (offset, bytes) =>
       await store.appendUpload(write, offset, bytes));
     if (appended.kind !== "appended") return uploadRefusedResponse(appended, write);
-    return uploadAcceptedResponse(name, uuid, appended.size);
+    return uploadAcceptedResponse(write.repo, write.upload, appended.size);
   }
 
   /**
@@ -489,11 +500,8 @@ export class OciRegistryRoute implements EdgeRoute {
    * write that crosses stores; the upload goes last, so until the row is
    * written the same request may be sent again.
    */
-  private async commitBody(
-    env: Env, name: string, uuid: string, body: Uint8Array, digest: Digest,
-  ): Promise<Response> {
+  private async commitBody(env: Env, write: UploadWrite, body: Uint8Array, digest: Digest): Promise<Response> {
     const store = blobStoreStub(env);
-    const write = this.uploadWrite(name, uuid, body);
     const committed = await sendParts<Committed>(store, write, body, async (offset, bytes) =>
       await store.commitUpload(write, offset, bytes, digest));
     if (committed.kind === "mismatch") {
@@ -505,9 +513,9 @@ export class OciRegistryRoute implements EdgeRoute {
     }
     if (committed.kind !== "stored") return uploadRefusedResponse(committed, write);
     recordAlgorithm(committed.algorithm);
-    await trustStoreStub(env).recordRegistryMembership(name, digest, { kind: "blob" }, Date.now());
-    await store.dropUpload(uuid, name);
-    return blobCreatedResponse(name, digest);
+    await trustStoreStub(env).recordRegistryMembership(write.repo, digest, { kind: "blob" }, Date.now());
+    await store.dropUpload(write.upload, write.repo);
+    return blobCreatedResponse(write.repo, digest);
   }
 
   /**
@@ -538,7 +546,7 @@ export class OciRegistryRoute implements EdgeRoute {
 
     const body = await this.readPush(request, Math.min(this.maxBlobBytes, MAX_MANIFEST_BYTES));
     if (body instanceof Response) return body;
-    return this.gatedWrite(request, env, name, body, async () => {
+    return this.gatedPush(request, env, name, body, async () => {
       const pushed = pushedManifest(request.headers, body);
       if (pushed.kind === "refused") return ociError(400, "MANIFEST_INVALID", pushed.reason);
 
@@ -596,24 +604,24 @@ export class OciRegistryRoute implements EdgeRoute {
   }
 
   /**
-   * A lease-gated write: `write` runs only when the gate lets the request
-   * through, and its answer carries the request's Interlace-Receipt when a
-   * lease admitted it (`receiptedAnswer`; RECEIPTS.md §2.6: every 2xx
+   * A request of a push, lease-gated: `run` runs only when the gate lets the
+   * request through, and its answer carries the request's Interlace-Receipt
+   * when a lease admitted it (`receiptedAnswer`; RECEIPTS.md §2.6: every 2xx
    * authenticated answer emits one). A refused request is answered with a
-   * 401 OCI-spec error, and `write` does not run.
+   * 401 OCI-spec error, and `run` does not run.
    *
-   * The write needs `oci:write:<name>` (interlace-spec 0.2.0-draft
+   * It needs `oci:write:<name>` (interlace-spec 0.2.0-draft
    * SCOPES.md §4), parallel to `disclosure:<fp>` in
    * src/routes/disclosure.ts. The `<name>` is the repository's path, whose
    * `/` a scope writes as itself: `oci:write:cloister/router`. A lease with
    * `oci:write:*` covers every repository's, for the cluster-wide push role.
    */
-  private async gatedWrite(
+  private async gatedPush(
     request: Request,
     env:     Env,
     name:    string,
     body:    Uint8Array,
-    write:   () => Promise<Response>,
+    run:     () => Promise<Response>,
   ): Promise<Response> {
     // ADR-0053 (cloister-220c9d): one flow owns gate → verify → verdict. The
     // gate verifies the bytes the handler read before it (`readPush`): the
@@ -634,11 +642,11 @@ export class OciRegistryRoute implements EdgeRoute {
       // attacker the same precise oracle disclosure.ts works to suppress.
       return ociError(401, "DENIED", "authentication required");
     }
-    // `off` (dev opt-out) or `pass` → the write runs; with `off` there is no
+    // `off` (dev opt-out) or `pass` → the push runs; with `off` there is no
     // lease, so its answer carries no receipt.
     const lease = verdict.kind === "pass" ? verdict.lease : undefined;
     const identity = { actor: this.gateway.actor, keys: receiptKeyLedger(env) };
-    return receiptedAnswer(await write(), env, identity, lease, "oci_registry");
+    return receiptedAnswer(await run(), env, identity, lease, "oci_registry");
   }
 }
 
@@ -806,10 +814,11 @@ function ociError(status: number, code: string, message: string): Response {
  * inspects `errors[].code` to decide whether to retry, fall back, or
  * surface a clear message.
  */
-function ociErrors(status: number, errors: readonly OciError[]): Response {
+function ociErrors(status: number, errors: readonly OciError[], headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify({ errors }), {
     status,
     headers: {
+      ...headers,
       "content-type":       "application/json; charset=utf-8",
       [API_VERSION_HEADER]: API_VERSION_VALUE,
     },
@@ -819,9 +828,7 @@ function ociErrors(status: number, errors: readonly OciError[]): Response {
 // ── Phase 2 response builders ─────────────────────────────────────────────
 
 /**
- * `202 Accepted` for opened / appended uploads.
- *
- * The spec requires:
+ * What a client is told of an upload it may go on with. The spec requires:
  *   Location: /v2/<name>/blobs/uploads/<uuid>
  *   Range:    0-<bytes-written>           (closed range, inclusive)
  *   Docker-Upload-UUID: <uuid>            (legacy header; docker push reads it)
@@ -830,30 +837,52 @@ function ociErrors(status: number, errors: readonly OciError[]): Response {
  * to start the next PATCH. Empty upload → "0-0" per common practice
  * (some clients want a Range even on an empty upload).
  */
-function uploadAcceptedResponse(name: string, uuid: string, size: number): Response {
+function uploadHeaders(name: string, uuid: string, size: number): Record<string, string> {
   // Range is inclusive; for an empty upload we emit "0-0" rather than
   // a degenerate "0--1" — matches what go-containerregistry/registry/v2
   // returns on a freshly-opened upload.
   const rangeEnd = size === 0 ? 0 : size - 1;
-  return new Response(null, {
-    status: 202,
-    headers: {
-      "location":            `/v2/${name}/blobs/uploads/${uuid}`,
-      "range":               `0-${rangeEnd}`,
-      "content-length":      "0",
-      "docker-upload-uuid":  uuid,
-      [API_VERSION_HEADER]:  API_VERSION_VALUE,
-    },
-  });
+  return {
+    "location":           `/v2/${name}/blobs/uploads/${uuid}`,
+    "range":              `0-${rangeEnd}`,
+    "docker-upload-uuid": uuid,
+    [API_VERSION_HEADER]: API_VERSION_VALUE,
+  };
+}
+
+/** `202 Accepted` for an upload that is opened, or has taken a request's body. */
+function uploadAcceptedResponse(name: string, uuid: string, size: number): Response {
+  return new Response(null, { status: 202, headers: { ...uploadHeaders(name, uuid, size), "content-length": "0" } });
+}
+
+/** `204 No Content`: how much of an upload has arrived, for a client that asks. */
+function uploadStatusResponse(name: string, uuid: string, size: number): Response {
+  return new Response(null, { status: 204, headers: uploadHeaders(name, uuid, size) });
+}
+
+/** `204 No Content`: the upload the client gave up is no more. */
+function uploadEndedResponse(): Response {
+  return new Response(null, { status: 204, headers: { [API_VERSION_HEADER]: API_VERSION_VALUE } });
+}
+
+/** The answer to a request of an upload the repository does not have. */
+function uploadUnknownResponse(uuid: string): Response {
+  return ociError(404, "BLOB_UPLOAD_UNKNOWN", `upload not found: ${uuid}`);
 }
 
 /** The answer to a request whose body an upload did not take. */
 function uploadRefusedResponse(refusal: UploadRefusal, write: UploadWrite): Response {
   switch (refusal.kind) {
     case "unknown":
-      return ociError(404, "BLOB_UPLOAD_UNKNOWN", `upload not found: ${write.upload}`);
+      return uploadUnknownResponse(write.upload);
     case "superseded":
       return ociError(409, "BLOB_UPLOAD_INVALID", `another request is writing upload ${write.upload}`);
+    case "misplaced":
+      // The client goes on from where the answer says, with no need to ask.
+      return ociErrors(416, [{
+        code:    "BLOB_UPLOAD_INVALID",
+        message: `upload ${write.upload} holds ${refusal.size} bytes, so what follows begins at ${refusal.size}, not ${write.begins}`,
+      }], uploadHeaders(write.repo, write.upload, refusal.size));
     case "over":
       return ociError(413, "BLOB_TOO_LARGE", `upload exceeds ${write.maxBytes} bytes`);
   }
@@ -905,6 +934,27 @@ function manifestCreatedResponse(name: string, reference: string, digest: Digest
 }
 
 // ── Phase 2 helpers ───────────────────────────────────────────────────────
+
+/**
+ * Where in its upload a request says its body goes: the first of the bytes its
+ * `Content-Range` names, or null when it sends none. The registry's API writes
+ * the header `<first>-<last>`, both counted in the upload, which is a use of
+ * its own: HTTP's has a unit and a total (RFC 9110 §14.4). Or the refusal of
+ * one that is written any other way, or is not as long as the body.
+ */
+function saidStart(headers: Headers, length: number): number | null | Response {
+  const said = headers.get("content-range");
+  if (said === null) return null;
+  const range = /^([0-9]+)-([0-9]+)$/.exec(said);
+  if (range === null) {
+    return ociError(416, "BLOB_UPLOAD_INVALID", "Content-Range is not <first>-<last>, the bytes of the upload the body is");
+  }
+  const [first, last] = [Number(range[1]), Number(range[2])];
+  if (last - first + 1 !== length) {
+    return ociError(400, "SIZE_INVALID", `Content-Range names bytes ${said}, and the body holds ${length}`);
+  }
+  return first;
+}
 
 /**
  * Send a request's body to its upload in parts of at most BLOB_PART_SIZE, in

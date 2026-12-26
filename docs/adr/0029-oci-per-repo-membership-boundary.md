@@ -222,7 +222,8 @@ build-cache/v1 asks a provider to support
 the same order: its bytes, its repository's row, and then its tag.
 
 What a push may not do yet: say where its chunk goes (`Content-Range`), ask
-how much of an upload has arrived (`GET`), or cancel one (`DELETE`).
+how much of an upload has arrived (`GET`), or cancel one (`DELETE`). The last
+amendment of this date adds the three.
 
 `test/routes/oci-registry-push.test.ts` pushes and pulls a blob larger than a
 call carries, and `test/security/cross-do-recovery.test.ts` has each step of a
@@ -307,3 +308,58 @@ written for one, `test/routes/oci-cross-tenant-isolation.test.ts` holds a
 manifest that names another repository's content to one that names what none
 holds, and `test/routes/oci-build-cache-conformance.test.ts` pushes
 build-cache/v1's own vectors before and after their blobs.
+
+## Amendment — 2026-12-25, an upload says how much of it has arrived (cloister-ca2582)
+
+A client can now do the three things a push could not (the first amendment of
+2026-12-25): say where in an upload a request's body goes, ask how much of the
+upload has arrived, and end it.
+
+**A request that says where its body goes is held to it.** A `PATCH` or a
+`PUT` says so with `Content-Range: <first>-<last>`, the bytes of the upload
+that its body is. This is the registry API's own form, not HTTP's
+`bytes <first>-<last>/<size>`. The registry had appended each body whatever
+the header said. So a chunk sent again, because the answer to it was lost, was
+in the upload twice, and the push failed at its end. The blob store now
+compares where the body begins with where the upload ends, in the step that
+would write it:
+
+| The request says | It is answered |
+|---|---|
+| Nothing | Its body goes after what has arrived, as before. `docker buildx` (0.39.0) and build-cache/v1 send a blob whole, in the `PUT`, and say nothing |
+| Its body begins where the upload ends | The same |
+| Its body begins anywhere else | 416, `BLOB_UPLOAD_INVALID`. The upload stays as it was, and the answer's `Range` and `Location` say where to go on from |
+| A range that is not as long as its body | 400, `SIZE_INVALID` |
+| Anything but `<first>-<last>` | 416, `BLOB_UPLOAD_INVALID` |
+
+**An upload says how much of it has arrived.** A `GET` of it, or a `HEAD`, is
+answered 204, with the headers a request that writes to it gets: `Location`,
+`Docker-Upload-UUID`, and `Range: 0-<last>`. It counts what finished requests
+brought, since one that is cut off leaves the upload as it was. So a client
+whose connection broke asks, and sends the rest. An upload that holds nothing
+answers `0-0`, as the 202 that opens it does, and so does one that holds a
+single byte: the form has no way to say none. A refusal's message says the
+number of bytes. Asking does not keep an upload longer, since the day it is
+kept for runs from its last write.
+
+**A client ends an upload it gives up**, with `DELETE`. The upload and its
+bytes go in one step, the answer is 204, and every request finds it unknown
+after. The docker CLI (29.9.3) ends one it will not use. One that nobody ends
+is removed as before.
+
+**Each of these is a request of the push**, so each needs the push's lease,
+whose scope covers `oci:write:<name>`, and a 2xx carries its receipt. What has
+arrived of an upload is nothing the repository holds yet, and the anonymous
+reads are of what it holds. A request that asks after an upload, or ends it,
+brings no content, and one that does is refused with 413 before the gate.
+
+A push still cannot take a blob from another repository (`?mount=`): the
+registry opens an ordinary upload, and the client sends the bytes. The docker
+CLI's `manifest push` sends none, so it fails for an image of another
+repository. A row is written by a push of its own content and nothing else, so
+a mount needs a decision of its own.
+
+`test/storage/blob-uploads.test.ts` holds what the store takes and what it
+says, and `test/routes/oci-registry-push.test.ts` holds each answer, and that a
+refused request leaves the upload as it was. `gen/test/emit-workerd-code.test.mjs`
+has the built gateway go on with a push that another run of it began.

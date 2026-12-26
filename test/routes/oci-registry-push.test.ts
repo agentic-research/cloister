@@ -6,13 +6,14 @@
 // exercise round-trip flows that mix push and pull.
 
 import { env, runInDurableObject } from "cloudflare:test";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import {
   MAX_MANIFEST_BYTES,
   MAX_UNKNOWN_NAMED,
   NAMED_PER_CALL,
   OciRegistryRoute,
 } from "../../src/routes/oci-registry.ts";
+import { _resetCache } from "../../src/storage/ca-bundle-cache.ts";
 import { digestBytes } from "../../src/storage/canonical.ts";
 import { recordMembership } from "../../src/storage/registry-membership.ts";
 import { type Digest } from "../../src/storage/types.ts";
@@ -29,9 +30,11 @@ import {
 } from "../wire/fixtures/cert-chain.ts";
 import { INTERLACE_RECEIPT_HEADER, sha256 } from "../../src/wire/receipts.ts";
 import { base64UrlEncode } from "../../src/wire/base64.ts";
+import { testAuthority, windowAt } from "../helpers/lease-cert.ts";
 import { randomBytes } from "../helpers/random-bytes.ts";
 import { receiptKey, servedReceiptKey, verifiedReceipt, type ReceiptKey } from "../helpers/receipt-key.ts";
 import { watchedStores } from "../helpers/watched-stores.ts";
+import { wholeAnswer } from "../helpers/whole-answer.ts";
 
 // ── Helpers ──────────────────────────────────────────────────────────────
 
@@ -44,7 +47,7 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
 
 function mkReq(
   path: string,
-  method: "POST" | "PUT" | "PATCH" | "GET" | "HEAD",
+  method: "POST" | "PUT" | "PATCH" | "GET" | "HEAD" | "DELETE",
   init: RequestInit = {},
 ): Request {
   return new Request(`http://x${path}`, { method, ...init });
@@ -93,8 +96,15 @@ describe("OciRegistryRoute.match — push verbs", () => {
     expect(route.match(mkReq("/v2/notme/manifests/latest", "POST"))).toBe(false);
   });
 
-  it("does NOT match DELETE (out of scope per bead)", () => {
-    expect(route.match(mkReq("/v2/notme/blobs/uploads/abc-123", "DELETE" as "PUT"))).toBe(false);
+  it("matches GET, HEAD and DELETE of an upload", () => {
+    for (const method of ["GET", "HEAD", "DELETE"] as const) {
+      expect(route.match(mkReq("/v2/notme/blobs/uploads/abc-123", method)), method).toBe(true);
+    }
+  });
+
+  it("does NOT match DELETE of what a repository holds", () => {
+    expect(route.match(mkReq("/v2/notme/blobs/sha256:" + "a".repeat(64), "DELETE"))).toBe(false);
+    expect(route.match(mkReq("/v2/notme/manifests/latest", "DELETE"))).toBe(false);
   });
 });
 
@@ -253,6 +263,12 @@ describe("OciRegistryRoute — chunked blob upload", () => {
     expect(res.status).toBe(404);
     const body = await res.json() as { errors: { code: string }[] };
     expect(body.errors[0]!.code).toBe("BLOB_UPLOAD_UNKNOWN");
+
+    // Nor is it asked after, or ended, through one.
+    for (const method of ["GET", "DELETE"] as const) {
+      expect((await route.handle(mkReq(`/v2/other-repo/blobs/uploads/${uuid}`, method), env)).status, method).toBe(404);
+    }
+    expect((await route.handle(mkReq(loc, "GET"), env)).status).toBe(204);
   });
 
   it("PUT may carry the final chunk (older docker push)", async () => {
@@ -288,8 +304,10 @@ describe("OciRegistryRoute — chunked blob upload", () => {
 // another isolate is.
 
 describe("OciRegistryRoute — an upload is held in the store", () => {
-  const send = (path: string, method: "POST" | "PUT" | "PATCH" | "GET", body?: Uint8Array, at: Env = env) =>
-    new OciRegistryRoute({ gateway: GOLDEN_GATEWAY }).handle(mkReq(path, method, { body: body ?? null }), at);
+  type Method = Parameters<typeof mkReq>[1];
+  const send = (path: string, method: Method, body?: Uint8Array, at: Env = env, range?: string) =>
+    new OciRegistryRoute({ gateway: GOLDEN_GATEWAY }).handle(
+      mkReq(path, method, { body: body ?? null, ...(range !== undefined && { headers: { "content-range": range } }) }), at);
   /** Opens an upload in `repo`: the path its requests go to. */
   const opened = async (repo: string) => (await send(`/v2/${repo}/blobs/uploads/`, "POST")).headers.get("location")!;
   /** How many uploads the store holds for `repo`. */
@@ -365,25 +383,25 @@ describe("OciRegistryRoute — an upload is held in the store", () => {
     }
   });
 
+  /** The gateway's env, whose blob store has `between` happen after the first part it is sent. */
+  const interrupted = (between: () => Promise<void>): Env => {
+    let parts = 0;
+    const stub = blobStoreStub(env) as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+    const get = () => new Proxy({}, {
+      get: (_, method) => async (...args: unknown[]) => {
+        const answer = await stub[String(method)]!(...args);
+        if (method === "appendUpload" && ++parts === 1) await between();
+        return answer;
+      },
+    });
+    const store = { idFromName: (name: string) => env.BLOB_STORE.idFromName(name), get };
+    return Object.assign({}, env, { BLOB_STORE: store }) as unknown as Env;
+  };
+
   it("a request that begins while another is sending its parts takes the upload, and the other is refused", async () => {
     const repo = `two/${crypto.randomUUID()}`;
     const upload = await opened(repo);
     const second = randomBytes(9);
-    /** The gateway's env, whose blob store has `between` happen after the first part it is sent. */
-    const interrupted = (between: () => Promise<void>): Env => {
-      let parts = 0;
-      const stub = blobStoreStub(env) as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
-      const get = () => new Proxy({}, {
-        get: (_, method) => async (...args: unknown[]) => {
-          const answer = await stub[String(method)]!(...args);
-          if (method === "appendUpload" && ++parts === 1) await between();
-          return answer;
-        },
-      });
-      const store = { idFromName: (name: string) => env.BLOB_STORE.idFromName(name), get };
-      return Object.assign({}, env, { BLOB_STORE: store }) as unknown as Env;
-    };
-
     const other: Response[] = [];
     const first = await send(upload, "PATCH", randomBytes(BLOB_PART_SIZE + 1),
       interrupted(async () => { other.push(await send(upload, "PATCH", second)); }));
@@ -395,6 +413,114 @@ describe("OciRegistryRoute — an upload is held in the store", () => {
     // The upload is the second request's bytes, whole.
     const digest = `sha256:${await digestBytes(second)}`;
     expect((await send(`${upload}?digest=${digest}`, "PUT")).status).toBe(201);
+  });
+
+  it("a chunk that says which bytes of its upload it is follows the ones before it, or is refused and told where the next one begins", async () => {
+    const repo = `ranges/${crypto.randomUUID()}`;
+    const blob = randomBytes(30);
+    const digest = `sha256:${await digestBytes(blob)}`;
+    const upload = await opened(repo);
+    const uuid = upload.split("/").at(-1)!;
+    /** The bytes of the blob from `first` up to `end`, sent as those of the upload. */
+    const chunk = (first: number, end: number, method: Method = "PATCH", path = upload) =>
+      send(path, method, blob.slice(first, end), env, `${first}-${end - 1}`);
+
+    expect((await chunk(0, 10)).status).toBe(202);
+    // Sent again, as a client does whose answer was lost; from inside what
+    // has arrived; and ahead of its turn: a chunk, or the finalize that
+    // brings the last one.
+    for (const [first, end] of [[0, 10], [0, 30], [9, 20], [11, 20], [20, 30]] as const) {
+      for (const [method, path] of [["PATCH", upload], ["PUT", `${upload}?digest=${digest}`]] as const) {
+        expect(await wholeAnswer(await chunk(first, end, method, path)), `${method} ${first}-${end - 1}`).toEqual({
+          status:  416,
+          headers: {
+            "content-type":                    "application/json; charset=utf-8",
+            "docker-distribution-api-version": "registry/2.0",
+            "docker-upload-uuid":              uuid,
+            "location":                        upload,
+            "range":                           "0-9",
+          },
+          content: JSON.stringify({ errors: [{
+            code:    "BLOB_UPLOAD_INVALID",
+            message: `upload ${uuid} holds 10 bytes, so what follows begins at 10, not ${first}`,
+          }] }),
+        });
+      }
+    }
+    // None of them was taken, and the client goes on from where it was told.
+    expect((await chunk(10, 20)).headers.get("range")).toBe("0-19");
+    expect((await chunk(20, 30, "PUT", `${upload}?digest=${digest}`)).status).toBe(201);
+    const pull = await send(`/v2/${repo}/blobs/${digest}`, "GET");
+    expect(new Uint8Array(await pull.arrayBuffer())).toEqual(blob);
+  });
+
+  const NINE = randomBytes(9);
+  it.each<[string, Uint8Array, number, string, string]>([
+    ["0-7",           NINE,              400, "SIZE_INVALID", "Content-Range names bytes 0-7, and the body holds 9"],
+    ["0-9",           NINE,              400, "SIZE_INVALID", "Content-Range names bytes 0-9, and the body holds 9"],
+    ["8-0",           NINE,              400, "SIZE_INVALID", "Content-Range names bytes 8-0, and the body holds 9"],
+    ["0-0",           new Uint8Array(0), 400, "SIZE_INVALID", "Content-Range names bytes 0-0, and the body holds 0"],
+    ...["", "0", "0-", "-8", "+0-8", "0 - 8", "0-8/9", "bytes 0-8/9", "bytes=0-8", "0-8, 0-8"].map(
+      (range): [string, Uint8Array, number, string, string] => [
+        range, NINE, 416, "BLOB_UPLOAD_INVALID", "Content-Range is not <first>-<last>, the bytes of the upload the body is",
+      ]),
+  ])("a chunk whose Content-Range is \"%s\", which is not its body, is refused before the store is asked", async (range, body, status, code, message) => {
+    const upload = await opened(`misread/${crypto.randomUUID()}`);
+    const { callEnv, calls } = watchedStores(env);
+    expect(await refusalOf(await send(upload, "PATCH", body, callEnv, range))).toEqual([status, { errors: [{ code, message }] }]);
+    expect(calls).toEqual([]);
+  });
+
+  it.each(["GET", "HEAD"] as const)("a %s of an upload answers how much of it has arrived, with no content", async (method) => {
+    const upload = await opened(`asked/${crypto.randomUUID()}`);
+    const holding = (range: string) => ({
+      status:  204,
+      headers: {
+        "docker-distribution-api-version": "registry/2.0",
+        "docker-upload-uuid":              upload.split("/").at(-1),
+        "location":                        upload,
+        range,
+      },
+      content: "",
+    });
+    expect(await wholeAnswer(await send(upload, method))).toEqual(holding("0-0"));
+    await send(upload, "PATCH", randomBytes(1000));
+    expect(await wholeAnswer(await send(upload, method))).toEqual(holding("0-999"));
+    // An answer is of what is there, so what it says is so again.
+    expect(await wholeAnswer(await send(upload, method))).toEqual(holding("0-999"));
+  });
+
+  it("a DELETE ends an upload: what has arrived of it goes, and every request finds it unknown after", async () => {
+    const repo = `ended/${crypto.randomUUID()}`;
+    const [upload, other] = [await opened(repo), await opened(repo)];
+    for (const each of [upload, other]) await send(each, "PATCH", randomBytes(10));
+    /** How many chunks the store holds of an upload. */
+    const chunksOf = (path: string) => runInDurableObject(blobStoreStub(env), (_, state) =>
+      state.storage.sql.exec("SELECT seq FROM store_upload_chunks WHERE id = ?", path.split("/").at(-1)!).toArray().length);
+
+    expect(await wholeAnswer(await send(upload, "DELETE"))).toEqual({
+      status: 204, headers: { "docker-distribution-api-version": "registry/2.0" }, content: "",
+    });
+
+    expect([await uploadsOf(repo), await chunksOf(upload), await chunksOf(other)]).toEqual([1, 0, 1]);
+    const unknown = [404, { errors: [{ code: "BLOB_UPLOAD_UNKNOWN", message: `upload not found: ${upload.split("/").at(-1)}` }] }];
+    for (const [method, path] of [
+      ["DELETE", upload], ["GET", upload], ["PATCH", upload], ["PUT", `${upload}?digest=sha256:${"0".repeat(64)}`],
+    ] as const) {
+      expect(await refusalOf(await send(path, method)), method).toEqual(unknown);
+    }
+    expect((await send(other, "GET")).headers.get("range")).toBe("0-9");
+  });
+
+  it("an upload its client ends while a request is sending its parts is no more: that request finds none, and leaves nothing", async () => {
+    const repo = `ended-between/${crypto.randomUUID()}`;
+    const upload = await opened(repo);
+    const first = await send(upload, "PATCH", randomBytes(BLOB_PART_SIZE + 1),
+      interrupted(async () => { expect((await send(upload, "DELETE")).status).toBe(204); }));
+    expect(await refusalOf(first)).toEqual([404, {
+      errors: [{ code: "BLOB_UPLOAD_UNKNOWN", message: `upload not found: ${upload.split("/").at(-1)}` }],
+    }]);
+    expect(await uploadsOf(repo)).toBe(0);
   });
 
   /** A blob of two parts, pushed to a repository of its own: its digest, and the path that names it. */
@@ -900,6 +1026,17 @@ describe("OciRegistryRoute — auth gate (INTERLACE_ROOT_PUBKEY set)", () => {
     expect(res.status).toBe(401);
   });
 
+  it.each(["GET", "HEAD", "DELETE"] as const)("%s of an upload without auth headers -> 401 DENIED, and no store is asked", async (method) => {
+    const upload = (await route.handle(mkReq("/v2/notme/blobs/uploads/", "POST"), env)).headers.get("location")!;
+    const { callEnv, calls } = watchedStores(envWithGate(async () => new Response("no bundle", { status: 503 })));
+    const res = await route.handle(mkReq(upload, method), callEnv);
+    expect(res.status).toBe(401);
+    const body = await res.json() as { errors: { code: string }[] };
+    expect(body.errors.map((error) => error.code)).toEqual(["DENIED"]);
+    expect(calls).toEqual([]);
+    expect((await route.handle(mkReq(upload, "GET"), env)).status).toBe(204);
+  });
+
   it("PUT manifest without auth headers -> 401 DENIED", async () => {
     const e = envWithGate(async () => new Response("no bundle", { status: 503 }));
     const res = await route.handle(
@@ -990,6 +1127,54 @@ describe("OciRegistryRoute — a lease-gated write signs the blob's bytes", () =
   });
 });
 
+// What a push asks of its lease: a scope that names the repository in its path
+// (interlace-spec 0.2.0-draft SCOPES.md), whichever of the push's requests it is.
+describe("OciRegistryRoute — each request of a push asks for its own repository's scope", () => {
+  const MINE = "scoped/mine";
+  const BYTES = randomBytes(9);
+  type Asked = Pick<Parameters<typeof signedRequest>[0], "method" | "headers"> & { path: string; body?: Uint8Array };
+
+  let warn: MockInstance;
+  beforeEach(() => { _resetCache(); warn = vi.spyOn(console, "warn").mockImplementation(() => {}); });
+  afterEach(() => { warn.mockRestore(); _resetCache(); });
+
+  it.each<[string, number, (upload: string, digest: string) => Asked]>([
+    ["a POST that opens an upload", 202, () => ({ method: "POST", path: `/v2/${MINE}/blobs/uploads/` })],
+    ["a PATCH of an upload", 202, (upload) => ({ method: "PATCH", path: upload, body: BYTES })],
+    ["a GET of an upload", 204, (upload) => ({ method: "GET", path: upload })],
+    ["a HEAD of an upload", 204, (upload) => ({ method: "HEAD", path: upload })],
+    ["a PUT of an upload", 201, (upload, digest) => ({ method: "PUT", path: `${upload}?digest=${digest}`, body: BYTES })],
+    ["a DELETE of an upload", 204, (upload) => ({ method: "DELETE", path: upload })],
+    ["a PUT of a manifest", 201, () => ({
+      method: "PUT", path: `/v2/${MINE}/manifests/one`, body: new TextEncoder().encode("{}"), headers: { "content-type": "application/json" },
+    })],
+  ])("%s is refused with another repository's lease, and answered %i with its own", async (_what, status, asked) => {
+    const route = new OciRegistryRoute({ gateway: GOLDEN_GATEWAY });
+    const authority = await testAuthority();
+    const bundle = await authority.caBundle();
+    const gated = Object.assign({}, env, {
+      INTERLACE_ROOT_PUBKEY: authority.masterPubkeyB64Std,
+      NOTME: { fetch: async () => Response.json(bundle) } as unknown as Env["NOTME"],
+    }) as Env;
+    // Opened with the gate off.
+    const upload = (await route.handle(mkReq(`/v2/${MINE}/blobs/uploads/`, "POST"), env)).headers.get("location")!;
+    const { path, body = new Uint8Array(0), ...rest } = asked(upload, `sha256:${await digestBytes(BYTES)}`);
+    const withLease = async (scope: string) => {
+      const nowMs = Date.now();
+      const certB64 = await authority.mint({ scope }, windowAt(nowMs, 300));
+      return route.handle((await signedRequest({ ...rest, url: `http://x${path}`, body, tsMs: nowMs, certB64 })).request, gated);
+    };
+
+    const refused = await withLease("oci:write:scoped/other");
+    expect(refused.status).toBe(401);
+    const lines = warn.mock.calls.map(([line]) => JSON.parse(String(line)) as Record<string, unknown>);
+    expect(lines.filter(({ target }) => target === "lease_gate").map(({ outcome, scope }) => [outcome, scope]))
+      .toEqual([["refused", `oci:write:${MINE}`]]);
+
+    expect((await withLease(`oci:write:${MINE}`)).status).toBe(status);
+  });
+});
+
 describe("OciRegistryRoute — auth gate (no authority outside dev mode)", () => {
   const route = new OciRegistryRoute({ gateway: GOLDEN_GATEWAY });
   // Leaving dev mode with no authority does not turn the gate off: it
@@ -1030,7 +1215,7 @@ describe("OciRegistryRoute — auth gate (no authority outside dev mode)", () =>
 // verified under SHA-256, and then under BLAKE3.
 
 import { blake3Hex } from "../../src/wire/cas-hash.ts";
-import { GOLDEN_GATEWAY } from "../helpers/signed-request.ts";
+import { GOLDEN_GATEWAY, signedRequest } from "../helpers/signed-request.ts";
 
 describe("OciRegistryRoute — build-cache/v1 push", () => {
   const route = new OciRegistryRoute({ gateway: GOLDEN_GATEWAY });
@@ -1202,6 +1387,14 @@ describe("OciRegistryRoute — body-size cap (push paths)", () => {
       const body = await res.json() as { errors: { code: string }[] };
       expect(body.errors[0]!.code, `${method} ${path}`).toBe("BLOB_TOO_LARGE");
     }
+  });
+
+  it("a DELETE of an upload brings no content: one that does is refused before the gate", async () => {
+    const e = envWithGate(async () => new Response("no bundle", { status: 503 }));
+    const res = await new OciRegistryRoute({ gateway: GOLDEN_GATEWAY }).handle(
+      mkReq("/v2/notme/blobs/uploads/00000000-0000-4000-8000-000000000000", "DELETE", { body: new Uint8Array(1) }), e);
+    expect(res.status).toBe(413);
+    expect(await res.json()).toEqual({ errors: [{ code: "BLOB_TOO_LARGE", message: "body exceeds 0 bytes" }] });
   });
 
   it("chunked upload PATCH accumulating > cap returns 413", async () => {
@@ -1399,9 +1592,9 @@ describe("OciRegistryRoute — a lease-gated write's answer carries its receipt"
     RECEIPT_SIGNING_KEY: key.setting,
   }) as typeof env;
 
-  /** A write the lease signs, and the canonical bytes it signs (interlace-spec 0.1.0 §3.2). */
+  /** A request the lease signs, and the canonical bytes it signs (interlace-spec 0.1.0 §3.2). */
   async function signedWrite(
-    method: "POST" | "PATCH" | "PUT",
+    method: "POST" | "PATCH" | "PUT" | "GET" | "DELETE",
     path: string,
     body: Uint8Array,
   ): Promise<{ request: Request; canonical: Uint8Array; nonce: Uint8Array }> {
@@ -1413,7 +1606,9 @@ describe("OciRegistryRoute — a lease-gated write's answer carries its receipt"
     const canonical = new Uint8Array(head.byteLength + body.byteLength);
     canonical.set(head, 0);
     canonical.set(body, head.byteLength);
-    const request = new Request(url, { method, headers: new Headers(Object.entries(headers)), body });
+    // The platform makes no GET with a body, not even an empty one.
+    const content = body.byteLength === 0 ? null : body;
+    const request = new Request(url, { method, headers: new Headers(Object.entries(headers)), body: content });
     return { request, canonical, nonce };
   }
 
@@ -1460,6 +1655,17 @@ describe("OciRegistryRoute — a lease-gated write's answer carries its receipt"
     const finalize = await route.handle(finalized.request, receiptEnv(key));
     expect(finalize.status).toBe(201);
     await expectReceipted(finalize, finalized, key);
+  });
+
+  it("an upload asked after, and then ended: each 204 carries its own", async () => {
+    const route = new OciRegistryRoute({ gateway: GOLDEN_GATEWAY });
+    const upload = (await route.handle(mkReq("/v2/notme/blobs/uploads/", "POST"), env)).headers.get("location")!;
+    for (const method of ["GET", "DELETE"] as const) {
+      const sent = await signedWrite(method, upload, new Uint8Array(0));
+      const res = await route.handle(sent.request, receiptEnv(key));
+      expect(res.status, method).toBe(204);
+      await expectReceipted(res, sent, key);
+    }
   });
 
   it("a manifest: the 201 carries its receipt", async () => {

@@ -113,7 +113,7 @@ describe("BlobStore DO — a blob over 1 MiB, held as its chunks", () => {
     const digest = await digestBytes(bytes);
     const upload = await stub.openUpload("commits/app");
     const write: UploadWrite =
-      { upload, repo: "commits/app", writer: "the push", length: bytes.length, maxBytes: bytes.length };
+      { upload, repo: "commits/app", writer: "the push", length: bytes.length, begins: null, maxBytes: bytes.length };
     await refuseRows(stub, "store_blob_chunks", `NEW.digest = '${digest}' AND NEW.seq = ${seq}`);
 
     await expect(() => stub.commitUpload(write, 0, bytes, digest)).rejects.toThrow(REFUSED);
@@ -134,7 +134,7 @@ describe("BlobStore DO — a blob over 1 MiB, held as its chunks", () => {
     const digest = await digestBytes(bytes);
     const upload = await stub.openUpload("parts/app");
     const request = (writer: string, length: number): UploadWrite =>
-      ({ upload, repo: "parts/app", writer, length, maxBytes: bytes.length });
+      ({ upload, repo: "parts/app", writer, length, begins: null, maxBytes: bytes.length });
     /** The upload's row, but for when it was last written to, and how long each of its chunks is. */
     const held = () => runInDurableObject(stub, (_, state) => [
       ...state.storage.sql.exec("SELECT repo, kept, writer FROM store_uploads WHERE id = ?", upload),
@@ -185,7 +185,7 @@ describe("BlobStore DO — a blob over 32 MiB, the most one call carries (ADR-00
 
     const upload = await stub.openUpload("large/app");
     const write: UploadWrite =
-      { upload, repo: "large/app", writer: "the push", length: bytes.length, maxBytes: bytes.length };
+      { upload, repo: "large/app", writer: "the push", length: bytes.length, begins: null, maxBytes: bytes.length };
     const last = bytes.length - (bytes.length % BLOB_PART_SIZE);
     for (let at = 0; at < last; at += BLOB_PART_SIZE) {
       expect(await stub.appendUpload(write, at, bytes.slice(at, at + BLOB_PART_SIZE)))
