@@ -32,9 +32,10 @@
  *   notme's on the config its worker directory holds. Each runs the wrangler
  *   installed for its directory, by its bin with the Node that runs this, as
  *   `cloister run` starts one (cli/lib/dev/wrangler-bin.mjs): the version its
- *   checkout pins, whatever wrangler the shell has on PATH. The mache and
- *   rosary bundles are spawned as their native binaries with the
- *   cluster.toml-declared args.
+ *   checkout pins, whatever wrangler the shell has on PATH. Each listens on
+ *   this host's loopback, whatever that config says
+ *   (cli/lib/dev/wrangler-listen.mjs). The mache and rosary bundles are spawned
+ *   as their native binaries with the cluster.toml-declared args.
  * - **A missing program is surfaced, not fatal** — if `mache` isn't on
  *   PATH, or no wrangler is installed for a Worker's directory, that bundle
  *   is skipped, and the plan says what to install. The router still boots;
@@ -138,6 +139,7 @@ import { endWith, isRunning as childIsRunning, listenForStop, signalGroup as sig
 import { wranglerBin } from "../cli/lib/dev/wrangler-bin.mjs";
 import { WRANGLER_CONFIG_NAMES, checkoutWranglerConfig, wranglerConfigIn } from "../cli/lib/dev/wrangler-config.mjs";
 import { ENV_FILE_SETTINGS, envFileArgs, localEnvFile } from "../cli/lib/dev/wrangler-env-files.mjs";
+import { listenArgs } from "../cli/lib/dev/wrangler-listen.mjs";
 import { commandOnPath } from "../cli/lib/executable.mjs";
 import { signalStatus } from "../cli/lib/stop-signals.mjs";
 
@@ -301,6 +303,7 @@ for (const b of cluster.bundles) {
   const overrideKey = `CLUSTER_DEV_BIN_${b.name.toUpperCase().replace(/-/g, "_")}`;
   let bin = ENV[overrideKey];
   let binArgs = [];
+  let wranglerVersion; // of the wrangler found for a Worker
   if (!bin && worker !== null) {
     let installed;
     try {
@@ -315,6 +318,7 @@ for (const b of cluster.bundles) {
     }
     bin = process.execPath;
     binArgs = [installed.bin];
+    wranglerVersion = installed.version;
   } else if (!bin) {
     const binary = BUNDLE_TO_BIN[b.name] ?? b.name;
     bin = commandOnPath(binary, ENV);
@@ -384,8 +388,10 @@ for (const b of cluster.bundles) {
     Object.assign(env, ENV_FILE_SETTINGS);
   }
 
-  // `wrangler dev` listens on the port the bundle declares. The gateway's
-  // binds the checkout's .env.local, and the values its host declares over it.
+  // `wrangler dev` listens at the port the bundle declares, on this host's
+  // loopback as every bundle here does (ADR-0078 §5), whatever its config says.
+  // The gateway's binds the checkout's .env.local, and the values its host
+  // declares over it.
   let note = null;
   let bound = [];
   if (gateway) {
@@ -406,6 +412,7 @@ for (const b of cluster.bundles) {
     "--config",
     worker.config,
     "--local",
+    ...listenArgs(wranglerVersion),
     "--port",
     String(ext.httpPort || (gateway ? 8787 : 8788)),
     "--inspector-port",

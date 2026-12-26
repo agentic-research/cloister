@@ -319,7 +319,7 @@ test("the plan names each secret row of the gateway's host with the variable com
   // whatever it is named, with each literal as a var.
   // It binds the checkout's .env.local alone, and none of its own variables.
   assert.ok(plan.includes(
-    `  ✓ front              ${standIn} dev --config ${join(dir, "wrangler.toml")} --local --port 8787 --inspector-port 9229 --env-file ${join(dir, ".env.local")} --var LEVEL:debug`,
+    `  ✓ front              ${standIn} dev --config ${join(dir, "wrangler.toml")} --local --ip 127.0.0.1 --port 8787 --inspector-port 9229 --env-file ${join(dir, ".env.local")} --var LEVEL:debug`,
   ), r.stdout);
   assert.ok(plan.includes(
     `    env: LEVEL=debug CLOISTER_DO_STORAGE_DIR=${join(dir, "do")} ` +
@@ -362,7 +362,7 @@ test("a process is given its bundle's declared rows over this shell's environmen
   // name or as a var: the shell's variable compose reads it from is the
   // shell's, and stays where it was.
   assert.deepEqual(printedBy(r.stdout, "front"), [
-    `argv dev --config ${join(dir, "wrangler.toml")} --local --port 8787 --inspector-port 9229 --env-file ${join(dir, ".env.local")} --var LEVEL:debug`,
+    `argv dev --config ${join(dir, "wrangler.toml")} --local --ip 127.0.0.1 --port 8787 --inspector-port 9229 --env-file ${join(dir, ".env.local")} --var LEVEL:debug`,
     "LEVEL=debug",
     "KEY=<unset>",
     "PLACED=<unset>",
@@ -403,7 +403,7 @@ test("in a checkout with no .env.local the gateway's wrangler is named an empty 
     "    .env.local: this checkout has none, so wrangler dev binds no value from it. `cloister dev bootstrap` writes one",
   ), r.stdout);
   assert.deepEqual(printedBy(r.stdout, "front"), [
-    `dev --config ${join(dir, "wrangler.toml")} --local --port 8787 --inspector-port 9229 --env-file ${devNull}`,
+    `dev --config ${join(dir, "wrangler.toml")} --local --ip 127.0.0.1 --port 8787 --inspector-port 9229 --env-file ${devNull}`,
   ]);
 });
 
@@ -528,15 +528,15 @@ test("a dry run skips notme's Worker when its directory holds no wrangler config
 // ── What runs a bundle ────────────────────────────────────────────────────
 
 /**
- * A wrangler installed for `dir`, as a package manager lays a package out: a
- * script that runs `before`, then prints which wrangler it is, the Node that
- * runs it, where it runs and its arguments. Returns the script.
+ * A wrangler installed for `dir`, as a package manager lays a package out: the
+ * release `version`, a script that runs `before`, then prints which wrangler it
+ * is, the Node that runs it, where it runs and its arguments. Returns the script.
  */
-function installWrangler(dir, before = "") {
+function installWrangler(dir, { version = "0.0.0-fixture", before = "" } = {}) {
   const at = join(dir, "node_modules", "wrangler");
   const script = join(at, "bin", "wrangler.js");
   mkdirSync(dirname(script), { recursive: true });
-  writeFileSync(join(at, "package.json"), JSON.stringify({ name: "wrangler", version: "0.0.0-fixture", type: "module", bin: { wrangler: "./bin/wrangler.js" } }));
+  writeFileSync(join(at, "package.json"), JSON.stringify({ name: "wrangler", version, type: "module", bin: { wrangler: "./bin/wrangler.js" } }));
   writeFileSync(script, `import { existsSync, writeFileSync } from "node:fs";
 ${before}
 console.log(JSON.stringify({ wrangler: ${JSON.stringify(script)}, node: process.execPath, cwd: process.cwd(), args: process.argv.slice(2) }));
@@ -558,8 +558,8 @@ test("a Worker is run by the wrangler installed for its directory, with the Node
   // The gateway's host is hypervisor-tier, so its end stops the run. It ends
   // once notme's wrangler has ended, for thirty seconds at most.
   const over = JSON.stringify(join(dir, "notme-is-over"));
-  const front = installWrangler(dir, `for (let i = 0; i < 600 && !existsSync(${over}); i++) await new Promise((next) => setTimeout(next, 50));`);
-  const notme = installWrangler(notmeDir, `process.on("exit", () => writeFileSync(${over}, ""));`);
+  const front = installWrangler(dir, { before: `for (let i = 0; i < 600 && !existsSync(${over}); i++) await new Promise((next) => setTimeout(next, 50));` });
+  const notme = installWrangler(notmeDir, { before: `process.on("exit", () => writeFileSync(${over}, ""));` });
   // The one wrangler on PATH is neither, and nothing there is a Node.
   const onPath = join(dir, "on-path");
   mkdirSync(onPath);
@@ -570,14 +570,30 @@ test("a Worker is run by the wrangler installed for its directory, with the Node
     wrangler: front,
     node: process.execPath,
     cwd: realpathSync(dir),
-    args: ["dev", "--config", join(dir, "wrangler.toml"), "--local", "--port", "8787", "--inspector-port", "9229", "--env-file", join(dir, ".env.local")],
+    args: ["dev", "--config", join(dir, "wrangler.toml"), "--local", "--ip", "127.0.0.1", "--port", "8787", "--inspector-port", "9229", "--env-file", join(dir, ".env.local")],
   }]);
   assert.deepEqual(printedBy(r.stdout, "notme-identity").map((line) => JSON.parse(line)), [{
     wrangler: notme,
     node: process.execPath,
     cwd: realpathSync(notmeDir),
-    args: ["dev", "--config", join(notmeDir, "wrangler.toml"), "--local", "--port", "8788", "--inspector-port", "9230"],
+    args: ["dev", "--config", join(notmeDir, "wrangler.toml"), "--local", "--ip", "127.0.0.1", "--port", "8788", "--inspector-port", "9230"],
   }]);
+});
+
+test("each Worker is told to listen on this host's loopback, whatever its config says, and its debugger too where its wrangler takes the flag (ADR-0078 §5)", async (t) => {
+  const { dir, standIn } = await checkout(t, clusterToml({ others: ["notme-identity"] }));
+  const notmeDir = join(dir, "notme", "worker");
+  mkdirSync(notmeDir, { recursive: true });
+  writeFileSync(join(notmeDir, "wrangler.toml"), "");
+  // The last release that takes no flag for its debugger, and the first that does.
+  const front = installWrangler(dir, { version: "4.60.0" });
+  const notme = installWrangler(notmeDir, { version: "4.61.0" });
+  const shell = { CLUSTER_DEV_DRY_RUN: "1", CLUSTER_DEV_DIR_NOTME_IDENTITY: notmeDir, [binVariable("tool")]: standIn };
+  assert.deepEqual(planOf(launch(dir, shell)), [
+    `  ✓ front              ${process.execPath} ${front} dev --config ${join(dir, "wrangler.toml")} --local --ip 127.0.0.1 --port 8787 --inspector-port 9229 --env-file ${join(dir, ".env.local")}`,
+    `  ✓ tool               ${standIn} --flag`,
+    `  ✓ notme-identity     ${process.execPath} ${notme} dev --config ${join(notmeDir, "wrangler.toml")} --local --ip 127.0.0.1 --inspector-ip 127.0.0.1 --port 8788 --inspector-port 9230`,
+  ]);
 });
 
 test("a Worker whose directory has no wrangler installed is skipped, and so is one whose wrangler names no command: the plan says what to install, and which variable names another program", async (t) => {
@@ -600,9 +616,9 @@ test("a Worker whose directory has no wrangler installed is skipped, and so is o
   ]);
   // A program the operator names runs in place of either, on the same arguments.
   assert.deepEqual(planOf(launch(dir, { ...shell, [binVariable("front")]: standIn, [binVariable("notme-identity")]: standIn })), [
-    `  ✓ front              ${standIn} dev --config ${join(dir, "wrangler.toml")} --local --port 8787 --inspector-port 9229 --env-file ${join(dir, ".env.local")}`,
+    `  ✓ front              ${standIn} dev --config ${join(dir, "wrangler.toml")} --local --ip 127.0.0.1 --port 8787 --inspector-port 9229 --env-file ${join(dir, ".env.local")}`,
     `  ✓ tool               ${standIn} --flag`,
-    `  ✓ notme-identity     ${standIn} dev --config ${join(notmeDir, "wrangler.toml")} --local --port 8788 --inspector-port 9230`,
+    `  ✓ notme-identity     ${standIn} dev --config ${join(notmeDir, "wrangler.toml")} --local --ip 127.0.0.1 --port 8788 --inspector-port 9230`,
   ]);
 });
 

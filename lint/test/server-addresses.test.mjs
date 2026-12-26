@@ -19,18 +19,21 @@
 //
 // `wrangler dev` listens where its config's `[dev]` says, `ip` for the Worker
 // and `inspector_ip` for its debugger, and on this machine alone where it says
-// nothing, by the pinned wrangler's own schema. It writes a host of its own into
-// each request where its config gives it one, `[dev] host` or else the first
-// route's, and the Worker reads that one whatever the request named. So a
-// tracked config gives none: a gateway under it would find each request sent to
-// a name of its own.
+// nothing, by the pinned wrangler's own schema. So a tracked config names no
+// address off this machine, and a launcher tells a Worker whose config is another
+// repository's where to listen (`listenArgs`, cli/lib/dev/wrangler-listen.mjs).
+// Wrangler writes a host of its own into each request where its config gives it
+// one, `[dev] host` or else the first route's, and the Worker reads that one
+// whatever the request named. So a tracked config gives none: a gateway under it
+// would find each request sent to a name of its own.
 //
 // What is not read here: a member named `listen` that is read and not called
 // (a port's number has that name too), a program a script writes as text for
 // another process to run, and a server that is another program. What
-// `task serve:local` gives workerd, and the ports `task image:run` and the
-// integration matrix publish of a container, are held by tests of each
-// (dev/test/).
+// `task serve:local` gives workerd, the ports `task image:run` and the
+// integration matrix publish of a container, and what each launcher tells
+// `wrangler dev` are held by tests of each (dev/test/,
+// cli/test/harness/run-ends.test.mjs).
 //
 // Run with:
 //   node --test lint/test/server-addresses.test.mjs

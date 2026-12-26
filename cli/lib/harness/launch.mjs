@@ -71,6 +71,7 @@ import { CAS_WASM, ensureWorkerArtifacts } from "../dev/worker-artifacts.mjs";
 import { wranglerBin } from "../dev/wrangler-bin.mjs";
 import { WRANGLER_CONFIG_NAMES, wranglerConfigIn } from "../dev/wrangler-config.mjs";
 import { EnvFileError, envFileText } from "../dev/wrangler-env-files.mjs";
+import { listenArgs } from "../dev/wrangler-listen.mjs";
 import { commandOnPath, isExecutableFile } from "../executable.mjs";
 import { resolveInstallLayout } from "../install-layout.mjs";
 import { addressInUse } from "../ports.mjs";
@@ -1193,6 +1194,9 @@ export function buildPolicy(plan, commitment) {
  * wrangler pairs service bindings through its dev registry by worker NAME, not
  * by port. Nothing reads these; they only have to not collide.
  *
+ * Each listens at that port of 127.0.0.1, whatever its own config says, and so
+ * does its debugger (`listenArgs`).
+ *
  * @param {string} wranglerToml  contents of wrangler.toml
  * @param {Record<string,string|undefined>} env
  * @returns {{binding:string, service:string, dir:string|null, envVar:string, port:number}[]}
@@ -1649,9 +1653,9 @@ export async function launchSession(plan, artifacts, deps = {}) {
         continue;
       }
       log(`cloister — starting companion Worker ${c.service} (env.${c.binding}) on :${c.port} from ${config}`);
-      const companion = spawn(process.execPath, [installed.bin, "dev", "--config", config, "--port", String(c.port)], {
-        cwd: c.dir, stdio: "inherit", detached: true, env: wranglerEnv,
-      });
+      const companion = spawn(process.execPath, [
+        installed.bin, "dev", "--config", config, ...listenArgs(installed.version), "--port", String(c.port),
+      ], { cwd: c.dir, stdio: "inherit", detached: true, env: wranglerEnv });
       // Stopped with the run, like every child: a wrangler dev left running
       // holds its port, so the next run's companion fails to bind, which
       // presents as [not connected] again.

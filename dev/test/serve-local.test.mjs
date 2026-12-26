@@ -29,7 +29,6 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request } from "node:http";
-import { networkInterfaces } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -69,7 +68,7 @@ import { gatewayValueRows } from "../../cli/lib/cluster/hosts.mjs";
 import { parseTomlToCluster } from "../../cli/lib/cluster/toml-to-cluster.mjs";
 import { TRUSTED_CERTIFICATES } from "../../cli/lib/cluster/trusted-certificates.mjs";
 import { UNWIRED_ADDRESS } from "../../cli/lib/cluster/workerd-bindings.mjs";
-import { freePort } from "../../cli/test/cluster/free-ports.mjs";
+import { anotherAddress, freePort } from "../../cli/test/cluster/free-ports.mjs";
 import { bundleIn, editToml, named } from "../../cli/test/fixtures/parsed.mjs";
 import { evalGatewayConfig } from "../../lint/lib/workerd-config.mjs";
 import { compatibilityDate, get, sandbox, startWorkerd, stopWorkerd } from "../../lint/lib/workerd-run.mjs";
@@ -568,22 +567,6 @@ const askAt = (host, port, path = "/") =>
       .on("error", (e) => said(e.code))
       .end();
   });
-
-/** An address of this host that is not 127.0.0.1 and that a server may listen at: another of its loopback's, or a network's. */
-async function anotherAddress() {
-  const networks = Object.values(networkInterfaces()).flat().filter((a) => a.family === "IPv4" && !a.internal);
-  for (const host of ["127.0.0.2", ...networks.map((a) => a.address)]) {
-    const server = createServer();
-    const listens = await new Promise((said) => {
-      server.once("error", () => said(false));
-      server.listen({ host, port: 0 }, () => said(true));
-    });
-    if (!listens) continue;
-    await new Promise((closed) => server.close(closed));
-    return host;
-  }
-  return null;
-}
 
 /**
  * Start `task serve:local`'s program in `dir`, laid out as a checkout, with

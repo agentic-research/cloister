@@ -719,7 +719,8 @@ port, so what answers there must be what the run started.
   The gateway's port is one constant, `ROUTER_PORT`
   (`cli/lib/dev/router.mjs`): a run and `cloister dev serve` start wrangler at
   it, and the run's health check and shim ask it there. The shim ends, too, at
-  a port it cannot have.
+  a port it cannot have. A companion is told its address as well, since its
+  config is another repository's (ADR-0078 §5, amended 2026-12-26).
 - **A run asks whether something holds a port by binding it** (`addressInUse`,
   `cli/lib/ports.mjs`): the gateway's, the shim's and each companion's it
   starts, before it writes anything, and again before it starts anything. The

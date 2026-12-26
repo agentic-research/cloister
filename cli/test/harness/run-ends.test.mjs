@@ -823,9 +823,10 @@ test("each wrangler dev the run starts, the gateway's and a companion's, is give
   };
   const companion = companionIn(started, companionDir);
   // Named the config its directory holds, so wrangler reads none from a
-  // directory above.
+  // directory above, and where to listen.
   assert.deepEqual(companion.args, [
-    join(companionDir, "node_modules/wrangler/bin/wrangler.js"), "dev", "--config", join(companionDir, "wrangler.toml"), "--port", "8790",
+    join(companionDir, "node_modules/wrangler/bin/wrangler.js"), "dev", "--config", join(companionDir, "wrangler.toml"),
+    "--ip", "127.0.0.1", "--port", "8790",
   ]);
   assert.equal(companion.options.cwd, companionDir);
   assert.deepEqual(companion.options.env, stated);
@@ -836,6 +837,27 @@ test("each wrangler dev the run starts, the gateway's and a companion's, is give
   harnessOf(plan, started).end(0);
   assert.deepEqual(await session.done, { code: 0, signal: null });
 });
+
+// The last release that takes no flag for its debugger, and the first that does.
+for (const [version, told] of [
+  ["4.60.0", ["--ip", "127.0.0.1"]],
+  ["4.61.0", ["--ip", "127.0.0.1", "--inspector-ip", "127.0.0.1"]],
+]) {
+  test(`a companion Worker is told to listen on this host's loopback, whatever its config says, and its debugger too where its wrangler takes the flag: wrangler ${version}`, async (t) => {
+    const companionDir = companionDirectory(t);
+    const { plan, artifacts, deps, started } = confinedSession(t, {
+      companions: [{ binding: "FIXTURE", service: "fixture-worker", envVar: "FIXTURE_DIR", port: 8790, dir: companionDir }],
+    });
+    const session = await launchSession(plan, artifacts, {
+      ...deps, wranglerBin: (/** @type {string} */ dir) => ({ ...deps.wranglerBin(dir), version }),
+    });
+    assert.deepEqual(companionIn(started, companionDir).args.slice(1), [
+      "dev", "--config", join(companionDir, "wrangler.toml"), ...told, "--port", "8790",
+    ]);
+    harnessOf(plan, started).end(0);
+    assert.deepEqual(await session.done, { code: 0, signal: null });
+  });
+}
 
 const NOT_FATAL = "  Not fatal — it costs the routes that binding serves, nothing else.";
 for (const [why, wranglerBin, reason] of [
