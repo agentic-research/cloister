@@ -201,3 +201,36 @@ does: 413, `BLOB_TOO_LARGE` (ADR-0029, amended 2026-12-25).
 A blob's cap is unchanged, and an upload is held to it whatever brings its
 bytes: a request that would take the upload past it is refused before any of
 its bytes are stored (ADR-0003, amended 2026-12-25).
+
+## Amendment 2026-12-26 — an open gate admits a program, and a web page the operator names
+
+The gate is off in one posture: dev mode with no authority (rule 3). It then
+has no lease to say what a caller may do. A browser is one of the programs that
+reach a gateway on its machine, and it sends what the pages it shows ask for,
+so the gate asks what a browser says of them.
+
+- **A page the operator does not name is a caller with no lease.** The gate
+  asks `unnamedPage` (`src/routes/web-page.ts`), the function the MCP edge asks
+  (ADR-0015, amended 2026-12-26), and refuses such a request as an enforcing
+  gate refuses one that carries no lease (`-32001`), so each route answers it in
+  the shape it refuses in: the registry's 401, the disclosure's 404. The
+  refusal's event names the page (ADR-0085, amended 2026-12-26).
+- **It is asked in the one door.** Every route that asks for a lease asks
+  through `gateAndVerify`, so a route added later is covered without asking
+  itself.
+- **A gate that enforces reads no `Origin`.** The lease decides, and a page
+  that holds one is a peer.
+
+Which posture the gate is in is still the deployment's bindings alone, and no
+request changes it (ADR-0007, amended 2026-05-08): what a request says of its
+page can only have it refused.
+
+What a route serves with no lease is not the gate's: the registry's content,
+the published pages. A browser writes no `Origin` on a `GET` of the page's own
+name, and a name can be made to resolve to any address, so those are served to
+whoever reaches the gateway, by any name. Which names a gateway answers to is
+open (threat model §11 L.41).
+
+`test/routes/lease-gate.test.ts` holds the gate's rule, and
+`test/routes/web-page.test.ts` asks a route of every kind there is what a page
+gets of it.

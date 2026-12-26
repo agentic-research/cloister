@@ -387,44 +387,4 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
       expect(request.bodyUsed).toBe(false);
     });
   });
-
-  it("CORS Access-Control-Allow-Origin is set on lease-error responses", async () => {
-    const root = await makeRootKey();
-    const bundle = await signedBundle(root);
-    const route = new McpEdgeRoute([], GOLDEN_GATEWAY);
-
-    const req = new Request("http://x/mcp", {
-      method: "POST",
-      headers: {
-        "content-type":   "application/json",
-        "origin":         "https://example.com",
-      },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
-    });
-    const res = await route.handle(req, envWith(
-      { INTERLACE_ROOT_PUBKEY: root.publicKeyB64, ALLOWED_ORIGINS: "https://example.com" },
-      async () => Response.json(bundle),
-    ), createExecutionContext());
-    expect(res.headers.get("access-control-allow-origin")).toBe("https://example.com");
-  });
-
-  it("CORS Access-Control-Allow-Origin is set on the answer to a body over the bound", async () => {
-    const root = await makeRootKey();
-    const bundle = await signedBundle(root);
-    const req = new Request("http://x/mcp", {
-      method: "POST",
-      headers: {
-        "content-type":   "application/json",
-        "content-length": String(MAX_REQUEST_BODY_BYTES + 1),
-        "origin":         "https://example.com",
-      },
-      body: "{}",
-    });
-    const res = await new McpEdgeRoute([], GOLDEN_GATEWAY).handle(req, envWith(
-      { INTERLACE_ROOT_PUBKEY: root.publicKeyB64, ALLOWED_ORIGINS: "https://example.com" },
-      async () => Response.json(bundle),
-    ), createExecutionContext());
-    expect(res.status).toBe(413);
-    expect(res.headers.get("access-control-allow-origin")).toBe("https://example.com");
-  });
 });

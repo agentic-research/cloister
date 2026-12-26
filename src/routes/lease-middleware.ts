@@ -51,6 +51,7 @@ import { MAX_CLOCK_SKEW_MS, canonicalRequestBytes, leaseNonce, leaseTs } from ".
 import { hexEncode } from "../wire/hex.ts";
 import { caBundleLedger, trustStoreStub } from "../trust-store.ts";
 import { meets, needText, readScope, type LeaseNeed } from "./lease-scope.ts";
+import { UNNAMED_PAGE, unnamedPage, type UnnamedPage } from "./web-page.ts";
 
 // ── Error codes ──────────────────────────────────────────────────────────
 //
@@ -752,7 +753,10 @@ export type GateVerdict =
  * `denyWhenOff` (default false) turns an off gate into a reject rather than a
  * pass — for routes (e.g. the credential vault) that must deny even under the
  * dev opt-out. Pass-through routes (mcp, oci, disclosure) leave it false and
- * proceed on `{ kind: "off" }`.
+ * proceed on `{ kind: "off" }`, which an off gate gives a program, and a web
+ * page the operator names (`unnamedPage`; ADR-0053, amended 2026-12-26). Any
+ * other page's request is one with no lease, refused as it is when the gate
+ * enforces.
  *
  * Every reject is recorded here, once (ADR-0085): this is the one door every
  * lease-gated route uses, so no refusal goes unrecorded and none is recorded
@@ -773,13 +777,15 @@ export async function gateAndVerify(
   },
   opts: { denyWhenOff?: boolean } = {},
 ): Promise<GateVerdict> {
-  const refuse = (code: LeaseErrorCode, message: string, caught?: { readonly err: unknown }): GateVerdict => {
-    recordRefusal(verify, code, message, caught);
+  const refuse = (code: LeaseErrorCode, message: string, more?: RefusalDetail): GateVerdict => {
+    recordRefusal(verify, code, message, more);
     return { kind: "reject", code, message };
   };
 
   if (!leaseEnforced(env)) {
-    return opts.denyWhenOff ? refuse(ERR_UNAUTHENTICATED, "authentication required") : { kind: "off" };
+    if (opts.denyWhenOff) return refuse(ERR_UNAUTHENTICATED, "authentication required");
+    const page = unnamedPage(verify.req, env);
+    return page === undefined ? { kind: "off" } : refuse(ERR_UNAUTHENTICATED, UNNAMED_PAGE, page);
   }
 
   let bundle: CABundle;
@@ -797,6 +803,9 @@ export async function gateAndVerify(
   return { kind: "pass", lease: verdict };
 }
 
+/** What a refusal's record says beside its reason: the error caught, or the web page that asked. */
+type RefusalDetail = { readonly err: unknown } | UnnamedPage;
+
 /**
  * One structured event per lease refusal (ADR-0085), for the operator: the
  * route, the method, the scope the request needs (null when it needs a valid
@@ -807,13 +816,14 @@ export async function gateAndVerify(
  * timestamp header or body, and none is a credential. A refusal for want of a
  * CA bundle also carries what made it unavailable, the `CaUnavailableError`,
  * as `err` (ADR-0085, amended 2026-12-21): it names the anchor's binding, or
- * why notme's bundle was refused, with what a fetch threw as its cause.
+ * why notme's bundle was refused, with what a fetch threw as its cause. One
+ * for a web page carries the page's origin.
  */
 function recordRefusal(
   verify: { req: Request; method: string; need: LeaseNeed },
   code: LeaseErrorCode,
   reason: string,
-  caught?: { readonly err: unknown },
+  more?: RefusalDetail,
 ): void {
   logEvent("warn", {
     target:  "lease_gate",
@@ -824,6 +834,6 @@ function recordRefusal(
     route:   new URL(verify.req.url).pathname,
     method:  verify.method,
     scope:   needText(verify.need),
-    ...caught,
+    ...more,
   });
 }

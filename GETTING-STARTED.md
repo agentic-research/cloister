@@ -149,7 +149,7 @@ to start without ([ADR-0075 §18](docs/adr/0075-one-graph.md)).
 
 **Where Path B's configuration values come from:** the trust anchors, the
 receipt key and epoch, the actor fingerprint, the vault's KEK source and
-per-tenant flag, the bead store and the origins CORS admits are
+per-tenant flag, the bead store and the web pages it serves are
 values of one deployment. The gateway reads one only when `cloister-router`
 declares it in `cluster.toml`, as an env row of the binding's name bound to
 no connection
@@ -807,10 +807,18 @@ When you move past local dev, set:
 
 ```sh
 # wrangler.toml [vars], or an env row of cloister-router (Path B).
-# Comma-separated; supports a single :* port glob per entry. Disallowed
-# origins get the "null" sentinel back, which browsers refuse.
 ALLOWED_ORIGINS="https://app.example.com,http://localhost:*"
 ```
+
+`ALLOWED_ORIGINS` names the web pages the gateway serves, by their origins,
+comma-separated: a scheme, a host, and a port where it is not the scheme's own,
+as a browser writes one, with no path. `*` for the port names every port, and
+`*` alone names every page. Left empty, it names none, which is what a client
+that runs in no page needs: a request without `Origin` is served whatever it
+holds. A page it does not name gets 403 at `/mcp`, and the gateway's log says
+which origin asked
+([ADR-0015](docs/adr/0015-mcp-spec-alignment.md), amended 2026-12-26). A page
+it names needs a lease as every other client does.
 
 **Give the Interlace lease gate its authority** (ADR-0007). The gate
 always enforces, and with no authority it fails closed (`-32005 CA bundle
@@ -1218,7 +1226,8 @@ A few things to notice:
    with no authority: `CLOISTER_MODE=dev`, and neither `DEV_CA_MASTER` nor
    `INTERLACE_ROOT_PUBKEY` ([ADR-0053](docs/adr/0053-lease-gate-authority-resolution.md)).
    No lease means no peer fingerprint, no attestation, no §13.2 promise to
-   defend. Every other configuration enforces, and one with no authority
+   defend. It then serves the programs that reach it, and the web pages
+   `ALLOWED_ORIGINS` names. Every other configuration enforces, and one with no authority
    refuses every call (`-32005`), so unsetting `INTERLACE_ROOT_PUBKEY` turns
    nothing off. Production sets it.
 

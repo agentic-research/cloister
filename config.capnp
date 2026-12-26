@@ -257,9 +257,9 @@ const cloisterWorker :Workerd.Worker = (
       fromEnvironment = "RECEIPT_EPOCH",
     ),
     # Two settings: the bead store, "do" or "rsry" (ADR-0033 D5), "do" when
-    # empty or null; and the origins CORS admits, comma-separated, any origin
-    # when empty or null. Not secrets, but values of one deployment all the
-    # same.
+    # empty or null; and the origins of the web pages the gateway serves,
+    # comma-separated, none when empty or null (ADR-0015, amended 2026-12-26).
+    # Not secrets, but values of one deployment all the same.
     ( name = "BEAD_STORAGE_BACKEND",
       fromEnvironment = "BEAD_STORAGE_BACKEND",
     ),

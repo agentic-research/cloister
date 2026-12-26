@@ -11,8 +11,7 @@ Top-level files cover cross-cutting surfaces:
 
 | File | Surface |
 |------|---------|
-| `router.test.ts` | The `Router` dispatch chain — match-and-claim semantics, CORS interaction, fall-through. |
-| `cors.test.ts` | `pickAllowedOrigin` + the OPTIONS preflight policy. |
+| `router.test.ts` | The `Router` dispatch chain — match-and-claim semantics, fall-through. |
 | `contracts.test.ts` | Cross-component contracts not owned by any one module. |
 | `mcp.test.ts` | `McpEdgeRoute` JSON-RPC lifecycle (initialize, ping, tools/list, tools/call). |
 | `mcp-auth.test.ts` | End-to-end auth path: lease middleware + edge interaction. |

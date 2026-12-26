@@ -49,7 +49,6 @@ import {
   writtenToolResult,
   type ToolBackend,
 } from "../backends.ts";
-import { pickAllowedOrigin } from "../cors.ts";
 import {
   gateAndVerify,
   leaseErrorResponse,
@@ -60,6 +59,7 @@ import { receiptedAnswer, type ReceiptIdentity, type ReceiptingGateway } from ".
 import { receiptKeyLedger } from "../trust-store.ts";
 import { runBeadCreateOrchestrator } from "./bead-create-orchestrator.ts";
 import { methodNotAllowed } from "./method-not-allowed.ts";
+import { UNNAMED_PAGE, unnamedPage, type UnnamedPage } from "./web-page.ts";
 import {
   ANONYMOUS_PEER,
   clearRoots,
@@ -68,6 +68,7 @@ import {
   type Root,
 } from "./roots-state.ts";
 import { McpProxyToolBackend } from "../manifest/backends/mcp-proxy.ts";
+import { logEvent } from "../obs/log.ts";
 import { bodyText } from "../wire/body-text.ts";
 import { boundedBody } from "../wire/bounded-body.ts";
 import { FIXED_MOUNTS } from "../manifest/route-claims.ts";
@@ -81,7 +82,14 @@ import { FIXED_MOUNTS } from "../manifest/route-claims.ts";
  */
 export const MAX_REQUEST_BODY_BYTES = 4 * 1024 * 1024;
 
-/** What a body over the bound is answered with: the SDK's message, 413 and -32000. */
+/**
+ * The code of a request the edge refuses before it reads the message in it: a
+ * web page's that it does not serve (403), and one whose body is over the
+ * bound (413).
+ */
+const REFUSED_UNREAD = -32000;
+
+/** What a body over the bound is answered with: the SDK's message, 413 and its code. */
 const PAYLOAD_TOO_LARGE = `Payload Too Large: Request body must not exceed ${MAX_REQUEST_BODY_BYTES} bytes`;
 
 
@@ -346,8 +354,15 @@ export class McpEdgeRoute implements EdgeRoute {
   }
 
   /**
-   * `/mcp` serves POST, and answers every other method with 405, which says
-   * so (`methodNotAllowed`), under the header a browser's client reads it by.
+   * Whose request it is comes first, whatever its method: a web page the
+   * operator does not name in ALLOWED_ORIGINS is refused before anything else
+   * of its request is read (`unnamedPage`; ADR-0015, amended 2026-12-26). One
+   * that is named is answered as a program is, under the headers by which its
+   * browser lets it read the answer (`corsHeaders`).
+   *
+   * `/mcp` serves POST, and says that a page may send one when its browser
+   * asks (`isPreflight`). It answers every other method with 405, which says
+   * so (`methodNotAllowed`).
    *
    * A GET is one of them. It asks for a stream of the messages a server sends a
    * client unasked, and the edge sends none: it serves no `subscriptions/listen`,
@@ -361,12 +376,15 @@ export class McpEdgeRoute implements EdgeRoute {
    * (`AfterAnswer`).
    */
   async handle(request: Request, env: Env, ctx: AfterAnswer): Promise<Response> {
-    if (request.method === "POST") return this.handlePost(request, env, ctx);
-    return withCors(methodNotAllowed(["POST"]), pickAllowedOrigin(request, env.ALLOWED_ORIGINS));
+    const page = unnamedPage(request, env);
+    if (page !== undefined) return refusedPage(request, page);
+    const cors = corsHeaders(request);
+    if (request.method === "POST") return this.handlePost(request, env, ctx, cors);
+    if (isPreflight(request)) return preflightAnswer(request, cors);
+    return withHeaders(methodNotAllowed(["POST"]), cors);
   }
 
-  private async handlePost(request: Request, env: Env, ctx: AfterAnswer): Promise<Response> {
-    const allowOrigin = pickAllowedOrigin(request, env.ALLOWED_ORIGINS);
+  private async handlePost(request: Request, env: Env, ctx: AfterAnswer, cors: CorsHeaders): Promise<Response> {
     const nowMs = Date.now();
 
     // The `MCP-Protocol-Version` HTTP header marks a sessionless client
@@ -384,9 +402,9 @@ export class McpEdgeRoute implements EdgeRoute {
     // cannot read has no id it can answer with.
     const read = await boundedBody(request, MAX_REQUEST_BODY_BYTES);
     if (read.kind === "tooLarge") {
-      return Response.json(errResponse(answerId(undefined, sessionless), -32000, PAYLOAD_TOO_LARGE), {
+      return Response.json(errResponse(answerId(undefined, sessionless), REFUSED_UNREAD, PAYLOAD_TOO_LARGE), {
         status: 413,
-        headers: { "Access-Control-Allow-Origin": allowOrigin },
+        headers: cors,
       });
     }
     const body = read.bytes;
@@ -398,7 +416,7 @@ export class McpEdgeRoute implements EdgeRoute {
       // lint-allow-silent: JSON.parse throws only a SyntaxError, for text that is not JSON, which PARSE_ERROR names (JSON-RPC 2.0 §5.1).
       return Response.json(errResponse(answerId(undefined, sessionless), PARSE_ERROR, "parse error"), {
         status: 400,
-        headers: { "Access-Control-Allow-Origin": allowOrigin },
+        headers: cors,
       });
     }
 
@@ -417,7 +435,7 @@ export class McpEdgeRoute implements EdgeRoute {
     if (message.kind === "refused") {
       return Response.json(message.refusal.body, {
         status:  message.refusal.status,
-        headers: { "Access-Control-Allow-Origin": allowOrigin },
+        headers: cors,
       });
     }
     const { method, params } = messageBody(message);
@@ -450,7 +468,7 @@ export class McpEdgeRoute implements EdgeRoute {
     const need = message.kind === "notification" ? LEASE_ALONE : requestNeed(method, params);
     const verdict = await gateAndVerify(env, nowMs, { req: request, body, method, need, policy: this.gateway.policy });
     if (verdict.kind === "reject") {
-      return withCors(leaseErrorResponse(answerId(messageId(message), sessionless), verdict.code, verdict.message), allowOrigin);
+      return withHeaders(leaseErrorResponse(answerId(messageId(message), sessionless), verdict.code, verdict.message), cors);
     }
     const lease: VerifiedLease | undefined = verdict.kind === "pass" ? verdict.lease : undefined;
     const identity: ReceiptIdentity = { actor: this.gateway.actor, keys: receiptKeyLedger(env) };
@@ -467,7 +485,7 @@ export class McpEdgeRoute implements EdgeRoute {
     // nothing (`notify`).
     if (message.kind === "notification") {
       this.notify(message.note, env, lease, sessionless, ctx);
-      const accepted = new Response(null, { status: 202, headers: { "Access-Control-Allow-Origin": allowOrigin } });
+      const accepted = new Response(null, { status: 202, headers: cors });
       return receiptedAnswer(accepted, env, identity, lease, "mcp_edge");
     }
 
@@ -491,9 +509,7 @@ export class McpEdgeRoute implements EdgeRoute {
       result._meta = meta;
     }
 
-    const answer = Response.json(out, {
-      headers: { "Access-Control-Allow-Origin": allowOrigin },
-    });
+    const answer = Response.json(out, { headers: cors });
     return receiptedAnswer(answer, env, identity, lease, "mcp_edge", this.originsForRequest(text, env));
   }
 
@@ -867,11 +883,62 @@ export class McpEdgeRoute implements EdgeRoute {
   }
 }
 
-// ── CORS helper for lease-error responses ─────────────────────────────────
+// ── A web page's request (ADR-0015, amended 2026-12-26) ───────────────────
 
-function withCors(res: Response, allowOrigin: string): Response {
+/**
+ * The answer to a web page the operator does not name, before its request is
+ * read: 403, with the id of a request whose own the edge cannot read
+ * (`answerId`). The page cannot read it, since no header says it may, so the
+ * log names its origin.
+ */
+function refusedPage(request: Request, page: UnnamedPage): Response {
+  logEvent("warn", { target: "mcp_edge", op: "web_page", outcome: "refused", ...page });
+  const sessionless = request.headers.has(PROTOCOL_VERSION_HEADER);
+  return Response.json(errResponse(answerId(undefined, sessionless), REFUSED_UNREAD, UNNAMED_PAGE), { status: 403 });
+}
+
+/** The headers by which a browser lets the page that asked read an answer (Fetch's CORS protocol). */
+type CorsHeaders = Readonly<Record<string, string>>;
+
+/**
+ * What the edge's answers to `request` carry for a browser: the origin of the
+ * page that asked, which the operator names (`unnamedPage`), or nothing when
+ * no page did.
+ */
+function corsHeaders(request: Request): CorsHeaders {
+  const origin = request.headers.get("origin");
+  return origin === null ? {} : { "Access-Control-Allow-Origin": origin, "Vary": "Origin" };
+}
+
+/**
+ * Whether a browser asks if a page may send a request, as it does before one
+ * no form could send, MCP's JSON among them (Fetch, "CORS-preflight request").
+ */
+function isPreflight(request: Request): boolean {
+  return request.method === "OPTIONS" && request.headers.has("origin") && request.headers.has("access-control-request-method");
+}
+
+/**
+ * The answer to a preflight: the page may send a POST, with each header it
+ * asks to send. The edge reads the headers it knows and passes over any other,
+ * so it keeps no list of them.
+ */
+function preflightAnswer(request: Request, cors: CorsHeaders): Response {
+  const asked = request.headers.get("access-control-request-headers");
+  return new Response(null, {
+    status: 204,
+    headers: {
+      ...cors,
+      "Access-Control-Allow-Methods": "POST",
+      ...(asked === null ? {} : { "Access-Control-Allow-Headers": asked }),
+    },
+  });
+}
+
+/** `res` with `added` among its headers. */
+function withHeaders(res: Response, added: CorsHeaders): Response {
   const headers = new Headers(res.headers);
-  headers.set("Access-Control-Allow-Origin", allowOrigin);
+  for (const [name, value] of Object.entries(added)) headers.set(name, value);
   return new Response(res.body, { status: res.status, headers });
 }
 

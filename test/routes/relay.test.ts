@@ -1,13 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
-import { createExecutionContext, env } from "cloudflare:test";
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from "vitest";
-import { routeAnswerers } from "../../src/manifest/route-claims.ts";
-import { instantiate } from "../../src/manifest/runtime.ts";
-import type { Gateway } from "../../src/manifest/types.ts";
-import { Router } from "../../src/router.ts";
-import type { Env } from "../../src/types.ts";
-import { claimedPath, ROUTE_KINDS } from "../helpers/route-claims.ts";
+import { CLAIMED, gatewayReaching } from "../helpers/every-kind.ts";
+import { ROUTE_KINDS } from "../helpers/route-claims.ts";
 import { shippedGateway } from "../helpers/shipped-gateway.ts";
 import { wholeAnswer } from "../helpers/whole-answer.ts";
 
@@ -19,19 +14,6 @@ import { wholeAnswer } from "../helpers/whole-answer.ts";
 // asks on the wire, of a peer that redirects, of ones that are not there, of
 // ones that end the connection and of one that answers before its answer.
 
-/** This repository's gateway, with a route of each kind it does not declare: every kind there is. */
-const EVERY_KIND: Gateway = {
-  ...shippedGateway,
-  routes: [
-    ...shippedGateway.routes,
-    { path: "/proxy", kind: { httpProxy: { urlBinding: "PROXIED", stripPrefix: "/proxy" } } },
-    { path: "/", kind: { tenantDispatch: { tenants: [
-      { name: "alice", mode: "sni", matchValue: "alice.example", binding: "T_ALICE" },
-      { name: "bob", mode: "path-prefix", matchValue: "/t/bob", binding: "T_BOB" },
-    ] } } },
-  ],
-};
-
 /** Each relay: where a client reaches it, the binding its request goes through, and where the peer there is. */
 const RELAYS = [
   ["notme", "https://gateway.example/identity", "NOTME", "http://localhost"],
@@ -39,19 +21,6 @@ const RELAYS = [
   ["a tenant named by its host", "https://alice.example", "T_ALICE", "http://localhost"],
   ["a tenant named by a path", "https://gateway.example/t/bob", "T_BOB", "http://localhost"],
 ] as const;
-
-type Peer = (request: Request) => Promise<Response>;
-
-/** What the gateway of `declared` answers when `peer` is behind each binding it relays through. */
-function gatewayReaching(peer: Peer, declared: Gateway = EVERY_KIND): Peer {
-  // An httpProxy's peer is named by a URL, and reached by the Worker's own fetch.
-  vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => peer(new Request(input, init)));
-  const bound = Object.assign({}, env, {
-    NOTME: { fetch: peer }, T_ALICE: { fetch: peer }, T_BOB: { fetch: peer }, PROXIED: "https://upstream.example",
-  }) as Env;
-  const router = new Router(instantiate(declared));
-  return (request) => router.handle(request, bound, createExecutionContext());
-}
 
 let logged: unknown[];
 beforeEach(() => {
@@ -220,18 +189,13 @@ describe("a request the gateway relays", () => {
 });
 
 describe("a request a route takes", () => {
-  /** A request at each path a route of any kind claims, by each method it takes there. */
-  const claimed = EVERY_KIND.routes.flatMap(routeAnswerers).flatMap(({ claims }) => claims)
-    .flatMap(({ methods, host, pathname }) => (methods === "any" ? ["GET", "POST"] : methods)
-      .map((method) => [method, `https://${host ?? "gateway.example"}${claimedPath(pathname)}`] as const));
-
   it("is one of every kind of route", () => {
-    expect(new Set(EVERY_KIND.routes.map(({ kind }) => Object.keys(kind)[0]))).toEqual(ROUTE_KINDS);
+    expect(new Set(CLAIMED.map(({ kind }) => kind))).toEqual(ROUTE_KINDS);
   });
 
   it("is answered, whatever its kind of route, when no peer the gateway relays to answers", async () => {
     const ask = gatewayReaching(() => Promise.reject(new Error("Network connection lost.")));
-    for (const [method, url] of claimed) {
+    for (const { method, url } of CLAIMED) {
       await expect(ask(new Request(url, { method })), `${method} ${url}`).resolves.toBeInstanceOf(Response);
     }
   });
@@ -246,7 +210,7 @@ describe("a request a route takes", () => {
         asked += 1;
         return peers();
       });
-      for (const [method, url] of claimed) {
+      for (const { method, url } of CLAIMED) {
         const answer = await ask(new Request(url, { method }));
         const connections = ["connection", "proxy-authenticate", "x-hop"].filter((name) => answer.headers.has(name));
         expect([answer.status >= 200, connections], `${method} ${url}`).toEqual([true, []]);

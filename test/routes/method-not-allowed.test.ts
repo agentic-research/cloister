@@ -31,6 +31,7 @@ describe("a path the gateway serves, asked by a method it does not serve there",
 
   it.each([
     ["/health", ["GET", "HEAD"]],
+    ["/mcp", ["POST"]],
     ["/.well-known/interlace/index.json", ["GET", "HEAD"]],
     ["/.well-known/openid-configuration", ["GET", "HEAD"]],
     ["/.well-known/jwks.json", ["GET", "HEAD"]],
@@ -56,13 +57,6 @@ describe("a path the gateway serves, asked by a method it does not serve there",
     expect(await wholeAnswer(await ask("OPTIONS", path))).toEqual(notAllowed(...methods));
     // What the declaration says of the path, and nothing of what is stored.
     expect(calls).toEqual([]);
-  });
-
-  it("is told so at /mcp too, under the header a browser's client reads the answer by", async () => {
-    const { headers, ...answer } = notAllowed("POST");
-    expect(await wholeAnswer(await ask("DELETE", "/mcp"))).toEqual({
-      ...answer, headers: { ...headers, "access-control-allow-origin": "*" },
-    });
   });
 
   // Every cluster directory's, by the claims its check reads, so a route or a
