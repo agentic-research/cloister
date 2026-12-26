@@ -79,8 +79,10 @@ A trailing LF after the last line is included.
 - `exhausted: true` means the retry budget has been spent and the
   actor will not attempt the write again. The state-write is in GAP
   status (no attestation, no further retries).
-- `next_retry_at: 9007199254740991` (`Number.MAX_SAFE_INTEGER`) is
-  the sentinel cloister uses for exhausted rows.
+- An exhausted record has no next retry. Cloister wrote its
+  `next_retry_at` as `9007199254740991` (`Number.MAX_SAFE_INTEGER`)
+  until 2026-12-26. It has retried each write until it lands since, so
+  its pages hold no exhausted record.
 
 ## Cursor token format
 

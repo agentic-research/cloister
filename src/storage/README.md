@@ -32,9 +32,9 @@ addressed handoff.
 
 | File | Table / Cache | Responsibility |
 |------|---------------|----------------|
-| `peer_lease_counters.ts` | `peer_lease_counters` | One row per peer; hash-chained counter advanced on every authenticated request. Restores §13.2 "silence is evidence" for read-only-only peers. |
+| `peer-lease-counters.ts` | `peer_lease_counters` | One row per peer; hash-chained counter advanced on every authenticated request. Restores §13.2 "silence is evidence" for read-only-only peers. |
 | `peer-attestations.ts` | `peer_attestations` | Per-(peer, seq) bilateral chain entry written on state-boundary mutations. Cross-DO references the BeadStore row by content hash. A row is linked to its peer's last one in the step that writes it, and the table refuses one that is not, and any change to one (ADR-0012, amended 2026-12-24). |
-| `pending-attestations.ts` | `pending_attestations` | The attestation writes that failed, each held whole. The store's alarm lands each at its retry, in one transaction (ADR-0012, amended 2026-12-24). Backoff 30s → 10m; a row whose retries are spent stays, `attempts >= MAX_RETRY_ATTEMPTS`. |
+| `pending-attestations.ts` | `pending_attestations` | The attestation writes that failed, each held whole. The store's alarm lands each at its retry, in one transaction, and tries one that fails again after a wait that grows from 30s to 10m, until it lands (ADR-0012, amended 2026-12-24 and 2026-12-26). |
 | `seen-nonces.ts` | `seen_nonces` | Anti-replay ledger: each request admitted, by the key that signed it and its nonce (ADR-0007, amended 2026-12-26). `INSERT … ON CONFLICT DO NOTHING RETURNING` for race-free fresh-vs-duplicate detection. |
 | `ca-bundle-cache.ts` | per-instance cache | Periodic fetch + Ed25519-verify of notme's `CABundle` for cert epoch / pubkey verification. Fail-closed beyond TTL. |
 | `accepted-ca-bundles.ts` | `accepted_ca_bundles` | The newest `CABundle` accepted from each root, named by its key's SPKI digest. The cache serves none older (ADR-0007, amended 2026-12-23). |
@@ -52,6 +52,7 @@ addressed handoff.
 
 | File | Responsibility |
 |------|----------------|
+| `alarm.ts` | An object's one alarm, for the stores that have periodic work: set for when there is more, brought forward by a call that adds some, and set again by a run that fails, so no work is left to the platform's count of retries ([ADR-0012](../../docs/adr/0012-truststore-vs-beadstore.md), amended 2026-12-26). |
 | `workerd.ts` | DO-SQLite-backed `BlobStore` + `RefStore` implementations. Single-threaded DO = consensus boundary; no locks, no Raft. Prefix-namespaced so multiple stores can coexist. A blob over 1 MiB is held as its chunks, written in one transaction, so the blob store takes the object's `storage`, not its `sql` alone. One call to the object carries at most 32 MiB, so a blob is read in parts of at most 8 MiB, from any byte of it to any other ([ADR-0003](../../docs/adr/0003-content-addressed-bead-store.md), amended 2026-12-25). |
 | `blob-uploads.ts` | The registry's uploads: what has arrived of each, held apart from the blobs until its commit makes it one, in one step, its client ends it, or a day passes after its last write (ADR-0003 and ADR-0029, amended 2026-12-25). |
 | `types.ts` | `Digest` (branded hex string), `BlobStore` / `RefStore` interfaces, `asDigest` / `isDigest` guards. The substrate-free algebra. |

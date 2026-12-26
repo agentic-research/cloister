@@ -3,7 +3,7 @@ import { env, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_PAGE_SIZE, DisclosureRoute, MAX_PAGE_REQUEST_BYTES } from "../../src/routes/disclosure.ts";
 import type { AttestationWrite } from "../../src/storage/peer-attestations.ts";
-import { MAX_RETRY_ATTEMPTS, recordFailedAttempt } from "../../src/storage/pending-attestations.ts";
+import { RETRY_BACKOFF_MS, recordFailedAttempt } from "../../src/storage/pending-attestations.ts";
 import { holdPending } from "../helpers/trust-store.ts";
 import { NOT_FOUND, wholeAnswer } from "../helpers/whole-answer.ts";
 
@@ -183,22 +183,22 @@ describe("DisclosureRoute.handle — happy path", () => {
     });
   });
 
-  it("counts each try of a pending write, the first and every retry, and flags the row once its retries are spent", async () => {
+  it("counts each try of a pending write, the first and every retry, and names its next retry however many have failed", async () => {
     await holdPending(trustStub(), pendingWrite());
     const route = new DisclosureRoute(GOLDEN_GATEWAY);
-    const flags: [number, boolean][] = [];
-    for (let retries = 0; retries <= MAX_RETRY_ATTEMPTS; retries++) {
+    const lastWait = RETRY_BACKOFF_MS.at(-1)!;
+    for (let failed = 1; failed <= RETRY_BACKOFF_MS.length + 2; failed++) {
       // A failed retry, as the store's alarm counts one.
-      if (retries > 0) {
-        await runInDurableObject(trustStub(), (_, state) => {
-          recordFailedAttempt(state.storage.sql, PEER, HASH_A, 1_000 + retries * 1_000_000);
-        });
-      }
+      const at = 1_000 + failed * 1_000_000;
+      await runInDurableObject(trustStub(), (_, state) => {
+        recordFailedAttempt(state.storage.sql, PEER, HASH_A, at);
+      });
       const res = await route.handle(makeReq(`/interlace/peers/${PEER}`), makeEnv());
-      const row = (await readJsonl(res))[1] as { attempts: number; exhausted: boolean };
-      flags.push([row.attempts, row.exhausted]);
+      expect((await readJsonl(res))[1]).toMatchObject({
+        type: "pending", attempts: failed + 1, last_attempt_at: at,
+        next_retry_at: at + (RETRY_BACKOFF_MS[failed] ?? lastWait), exhausted: false,
+      });
     }
-    expect(flags).toEqual([[1, false], [2, false], [3, false], [4, false], [5, false], [6, true]]);
   });
 });
 

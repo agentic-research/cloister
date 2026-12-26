@@ -47,6 +47,7 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "./types.ts";
 import { logEvent } from "./obs/log.ts";
+import { bringAlarmForward, runAlarm } from "./storage/alarm.ts";
 import { type BlobPart, WorkerdBlobStore } from "./storage/workerd.ts";
 import { type Appended, BlobUploads, type Committed, type UploadWrite } from "./storage/blob-uploads.ts";
 import type { Digest } from "./storage/types.ts";
@@ -71,7 +72,7 @@ export class BlobStore extends DurableObject<Env> {
     this.inner = new WorkerdBlobStore(ctx.storage, "store");
     this.uploads = new BlobUploads(ctx.storage, this.inner, "store");
     // No method runs before the alarm is set for the uploads a start finds.
-    ctx.blockConcurrencyWhile(() => this.bringAlarmForward());
+    ctx.blockConcurrencyWhile(() => bringAlarmForward(ctx.storage, this.uploads.nextExpiry()));
   }
 
   /**
@@ -130,7 +131,7 @@ export class BlobStore extends DurableObject<Env> {
   /** Begin an upload for a repository, and name it. */
   async openUpload(repo: string): Promise<string> {
     const upload = this.uploads.open(repo, Date.now());
-    await this.bringAlarmForward();
+    await bringAlarmForward(this.ctx.storage, this.uploads.nextExpiry());
     return upload;
   }
 
@@ -154,25 +155,21 @@ export class BlobStore extends DurableObject<Env> {
     return this.uploads.drop(upload, repo);
   }
 
-  /** Set the alarm for when the next upload is abandoned, unless it is set for sooner. */
-  private async bringAlarmForward(): Promise<void> {
-    const wanted = this.uploads.nextExpiry();
-    if (wanted === null) return;
-    const set = await this.ctx.storage.getAlarm();
-    if (set === null || wanted < set) await this.ctx.storage.setAlarm(wanted);
-  }
-
   /**
-   * Remove an upload nothing has written to for a day, and set the alarm for
-   * the next. One to a run, so other calls go between two. A run finds none
-   * when a request has written to the upload it was set for since.
+   * Remove an upload nothing has written to for a day, and say when the next
+   * is abandoned, which the alarm is set for. One to a run, so other calls go
+   * between two. A run finds none when a request has written to the upload it
+   * was set for since. A run whose removal fails is followed by another
+   * (`runAlarm`).
    */
-  override async alarm(): Promise<void> {
-    const removed = this.uploads.removeAbandoned(Date.now());
-    if (removed !== null) {
-      logEvent("info", { target: "blob_store", op: "alarm", outcome: "abandoned_upload_removed", ...removed });
-    }
-    await this.bringAlarmForward();
+  override alarm(): Promise<void> {
+    return runAlarm(this.ctx.storage, "blob_store", (now) => {
+      const removed = this.uploads.removeAbandoned(now);
+      if (removed !== null) {
+        logEvent("info", { target: "blob_store", op: "alarm", outcome: "abandoned_upload_removed", ...removed });
+      }
+      return this.uploads.nextExpiry();
+    });
   }
 
   // No inbound HTTP — BlobStore is a pure cross-bundle RPC target.

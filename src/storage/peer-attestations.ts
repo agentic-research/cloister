@@ -15,12 +15,12 @@
 //      the same digest
 //
 // On step-4 failure the caller enqueues the write into pending_attestations
-// (src/storage/pending-attestations.ts), and TrustStore's alarm lands it on
-// a backoff schedule (ADR-0012, amended 2026-12-24). Three states for a
-// peer's chain:
+// (src/storage/pending-attestations.ts), and TrustStore's alarm tries it on
+// a backoff schedule until it lands (ADR-0012, amended 2026-12-24 and
+// 2026-12-26). Three states for a peer's chain:
 //
 //   COMPLETE — every state-write has a peer_attestations row
-//   PENDING  — pending_attestations row awaiting retry (maybe exhausted)
+//   PENDING  — pending_attestations row awaiting its retry
 //   GAP      — neither — real misbehavior or unrecoverable failure
 //
 // Schema invariants:

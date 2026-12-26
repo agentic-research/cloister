@@ -294,7 +294,8 @@ what lands it.
   next by the backoff schedule (30 s, 1 m, 2 m, 5 m, 10 m). After the fifth
   the row stays, and the disclosure page shows it as exhausted. A failure
   the store cannot record ends the run with an error, and the platform runs
-  the alarm again, as it does any alarm that fails.
+  the alarm again, as it does any alarm that fails. (Both replaced by the
+  amendment of 2026-12-26 below.)
 - The store's queue has three entries: the enqueue, the listing the
   disclosure page reads, and the alarm. Committing a row and counting a
   failure are steps of the alarm's run, so the store has no method for
@@ -314,7 +315,7 @@ what lands it.
   landed while it waited: the chain orders rows as the store wrote them, not
   as their requests arrived.
 - Nothing redrives a row whose five retries failed (threat model §11 row
-  H.6, open).
+  H.6, open until the amendment of 2026-12-26 below).
 
 Tests: `test/storage/trust-store-alarm.test.ts`,
 `test/storage/pending-attestations.test.ts`,
@@ -377,6 +378,57 @@ Tests: `test/storage/peer-attestations.test.ts`,
 `test/trust-store.test.ts`,
 `test/routes/bead-create-orchestrator.test.ts`,
 `test/security/cross-do-recovery.test.ts`.
+
+## Amendment 2026-12-26 — a pending attestation is retried until it lands (cloister-ca2582)
+
+**Context.** A pending row had five retries, the last about twenty minutes
+after its write failed. A row whose fifth failed stayed, and nothing tried it
+again, though it holds its write whole and the next try may land it. A run of
+the alarm that could not count a failure ended with the error, and the next
+run was the platform's to make. The pinned workerd runs an alarm that keeps
+failing seven times, over about two and a half minutes, and then no more, and
+a store that starts again finds none set.
+
+**Decision.**
+
+- A pending row is tried until its write lands. The waits are the ones there
+  were, and the last, ten minutes, is every later one's too. A row leaves the
+  queue as its write lands or is found to have landed, and in no other way.
+- A start of the store makes a row an earlier version gave up on due at once.
+  The queue's index leaves no row out, under a name of its own, and the start
+  drops the one it replaces.
+- A disclosure page's `exhausted`, interlace-spec 0.1.0's word for a write its
+  actor will not try again, is always false. How many tries have failed is in
+  the record (`attempts`) and in the line each failure logs
+  (`retries_failed`).
+- A run of an object's alarm sets the next one, whatever became of its work.
+  Work that fails is logged, and the next run comes a minute on, however many
+  have failed. One module does this for each object that has an alarm
+  (`src/storage/alarm.ts`): the trust store, which sweeps the nonce ledger by
+  it too, and the blob store, which removes abandoned uploads
+  ([ADR-0003](0003-content-addressed-bead-store.md), amended 2026-12-25).
+
+**Consequences.**
+
+- A write whose last step failed is in its peer's chain within about ten
+  minutes of the store taking rows again, however long it took none.
+- A write the chain never takes stays in the queue, and each try of it logs a
+  line, one every ten minutes. Nothing drops it: what the row says is that a
+  peer's request was admitted and its attestation is owed.
+- A run that cannot set the alarm ends with the error, and is the platform's
+  to make again. A start sets the alarm too, and the store serves nothing
+  until it has.
+
+Rejected: more retries, since any number runs out; and a command that tries a
+spent row again, since someone would have to notice the row first.
+
+Threat model §11 row H.6. Tests: `test/storage/alarm.test.ts`,
+`lint/test/object-alarms.test.mjs`, which holds each object's alarm to the
+module, `test/storage/trust-store-alarm.test.ts`,
+`test/storage/blob-store-alarm.test.ts`,
+`test/storage/pending-attestations.test.ts`,
+`test/storage/trust-store-added-columns.test.ts`,
+`test/routes/disclosure.test.ts`.
 
 ## See also
 

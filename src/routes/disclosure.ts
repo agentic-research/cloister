@@ -133,7 +133,8 @@ interface PendingRecord {
   /** The tries of the write, all failed: the first, and each retry since (interlace-spec 0.1.0, erratum 7). */
   attempts:           number;
   next_retry_at:      number;
-  exhausted:          boolean;  // true once the last retry has failed
+  /** Whether the actor will not try the write again. This one does until it lands (ADR-0012, amended 2026-12-26). */
+  exhausted:          false;
   created_at:         number;
   last_attempt_at:    number | null;
   /** The request the row its retry writes will name, or null. */
@@ -340,8 +341,7 @@ export class DisclosureRoute implements EdgeRoute {
     }
     for (const rec of records) lines.push(JSON.stringify(rec));
     // Pending rows trail the attestation chain so chronological readers
-    // get the canonical chain first. Pending is a separate flat list;
-    // exhausted rows are flagged.
+    // get the canonical chain first. Pending is a separate flat list.
     for (const p of pending) {
       const rec: PendingRecord = {
         type:               "pending",
@@ -350,7 +350,7 @@ export class DisclosureRoute implements EdgeRoute {
         // The row counts its retries, and the write failed once before them.
         attempts:           p.attempts + 1,
         next_retry_at:      p.next_retry_at,
-        exhausted:          p.next_retry_at === Number.MAX_SAFE_INTEGER,
+        exhausted:          false,
         created_at:         p.created_at,
         last_attempt_at:    p.last_attempt_at,
         request_hash:       p.request_hash,
