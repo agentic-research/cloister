@@ -250,7 +250,8 @@ Adversarial-test surface: LLO `rs/ll-open/sign/tests/host_adversarial.rs`
 (owned upstream since 2026-07-09 / bead `cloister-8f4d3f`). Those tests
 are ley-line-open's: cloister's gate builds the crate at the pinned
 revision (`rs:sign:host`, through `rs:test`) and runs none of them. What
-cloister's gate runs of this surface is the vault's side of it, row V.5.
+cloister's gate runs of this surface is the vault's side of it, row V.5,
+and that build of the helper, as `task helper:start` runs it, row V.6.
 
 ---
 

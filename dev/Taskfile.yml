@@ -15,7 +15,7 @@ tasks:
       - node dev/cluster-dev.mjs
 
   helper:start:
-    desc: "Start the leyline-sign-helper in the foreground on 127.0.0.1:8786, answering only the vault's caller token, KEK_HELPER_TOKEN (cloister-99165e, ADR-0019, amended 2026-12-23). Checks the token, then builds if needed."
+    desc: "Start the leyline-sign-helper in the foreground on 127.0.0.1:8786, answering only the vault's caller token, KEK_HELPER_TOKEN, and signing nothing (cloister-99165e, ADR-0019, amended 2026-12-23 and 2026-12-26). Checks the token, then builds if needed."
     # The vault sends the helper the caller token KEK_HELPER_TOKEN binds, and
     # the helper answers a caller whose token LEYLINE_SIGN_CALLER_TOKENS
     # gives, here the one caller "vault". --require-auth makes it refuse to
@@ -25,6 +25,13 @@ tasks:
     # token holds no comma or whitespace, so the helper reads "vault=<token>"
     # back as written. Task echoes a command as written, so it prints
     # $KEK_HELPER_TOKEN, never the token.
+    #
+    # The vault asks the helper for its key's bytes and for nothing else, so
+    # this helper signs nothing. LEYLINE_SIGN_SIGN_ALLOW lists what each
+    # caller may sign with, and its grammar cannot say that none may, so the
+    # one entry is for "nobody", a caller this helper is given no token of,
+    # and names a scheme no keystore has. --require-sign-allow makes a
+    # helper that reads no list refuse to start.
     preconditions:
       - sh: test -n "${KEK_HELPER_TOKEN:-}"
         msg: >-
@@ -42,7 +49,7 @@ tasks:
       # Task runs a task's deps before its preconditions, so the build is the
       # first command, after the token is read.
       - task: rs:sign:helper
-      - LEYLINE_SIGN_CALLER_TOKENS="vault=$KEK_HELPER_TOKEN" rs/target/release/leyline-sign-helper --bind 127.0.0.1:8786 --foreground --require-auth
+      - LEYLINE_SIGN_CALLER_TOKENS="vault=$KEK_HELPER_TOKEN" LEYLINE_SIGN_SIGN_ALLOW="nobody=none:" rs/target/release/leyline-sign-helper --bind 127.0.0.1:8786 --foreground --require-auth --require-sign-allow
 
   helper:status:
     desc: "Probe GET /healthz to confirm the leyline-sign-helper is reachable (cloister-99165e)."

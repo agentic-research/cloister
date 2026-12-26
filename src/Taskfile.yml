@@ -28,14 +28,10 @@ tasks:
     # `worker:wasm` provides the wasm modules src/ imports; without them
     # vitest-pool-workers fails every test file at module init.
     #
-    # `rs:sign:host` runs the host-binary integration + adversarial test
-    # suites (cloister-99165e, ADR-0019). Wired into `task test` so the
-    # threat-model §15 adversarial tests (upstream in LLO at
-    # `rs/ll-open/sign/tests/host_adversarial.rs`) block CI when red.
-    # The tests pin invariants from the trust-root-friend pre-merge
-    # review (adversarial-cycle 2026-05-12); they are the spec of
-    # correct behavior. Without this wire-up, the failing tests don't
-    # gate the merge — which defeats the entire point of the gate.
+    # `rs:test` runs the tests of cloister's own crates, and builds the
+    # key helper from the commit it is pinned to (rs:sign:host). The
+    # helper's own tests are ley-line-open's (threat model §15), and
+    # `test:node` runs it as `task helper:start` does.
     desc: Run tests inside workerd (real DOs, real SQLite)
     deps: [tool-schemas, rs:test, worker:wasm]
     # The suite runs through miniflare, so the installed packages are part of

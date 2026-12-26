@@ -301,8 +301,8 @@ jobs:
 
       - name: Install capnp, libdbus dev headers, strace and ShellCheck
         # See the lint job's matching step for the rationale. `task verify`
-        # additionally runs `rs:sign:host-extras` (cargo test with the
-        # nono closure) which also links against libdbus on Linux.
+        # additionally runs `rs:sign:host-extras` (cargo build with the
+        # nono closure), which also links against libdbus on Linux.
         #
         # `libcapnp-dev` is only needed here: `task verify` runs
         # `rs:host-runtime:llo`, whose `capnp-json` build script compiles a
