@@ -18,8 +18,9 @@
 // Schemas are strict: what `tools/list` gives says `additionalProperties:
 // false`, and a call that names an argument the schema does not is refused,
 // so a typo'd flag is not silently ignored. `toolArguments` (./arguments.ts)
-// reads a call's arguments by these; the bead_create orchestrator does before
-// it writes anything (ADR-0006, amended 2026-12-22).
+// reads a call's arguments by these, and refuses text no UTF-8 encodes
+// (ADR-0003, amended 2026-12-26); the bead_create orchestrator does before it
+// writes anything (ADR-0006, amended 2026-12-22).
 //
 // Every array is bounded. A check reports each element it refuses, so an
 // array with no bound costs what the caller sends: a request of two million

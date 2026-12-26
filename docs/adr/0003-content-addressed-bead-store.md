@@ -361,6 +361,29 @@ in one, of any length. It would keep each transfer open in the cluster's one
 blob store for as long as its client takes, and end it whenever that object
 starts again.
 
+## Amendment 2026-12-26 — a bead's text is text UTF-8 encodes (cloister-ca2582)
+
+A JSON string can hold half of a surrogate pair, written as an escape
+(`"\ud800"`), and no UTF-8 encodes the text it gives. A bead's canonical bytes
+write that half as its escape, while a store keeps text as UTF-8, so a row
+could only hold other text in its place, and would not be the bead its
+`content_hash` is over.
+
+So `toolArguments` (`src/tool-schemas/arguments.ts`), which reads the
+arguments of every tool the gateway serves itself, refuses a call when a text
+in them holds a lone surrogate: `-32602`, naming each by where it is, before
+any store is reached. RFC 8785, JSON's canonical form for what is signed or
+hashed, refuses it too (§3.2.2.2), and a scope's values are held to the same
+rule (interlace-spec 0.2.0-draft SCOPES.md §2). JSON Schema's `string` admits
+such text, so what `tools/list` gives does not say it is refused; the refusal
+does. Text that UTF-8 encodes is kept as it was sent, a NUL and a byte order
+mark included, so the digest recomputed from the row `bead_create` writes is
+the one attested (`test/routes/bead-create-orchestrator.test.ts`).
+
+Writing U+FFFD in its place, in the row and the canonical bytes alike, was
+rejected: the bead would not be the one its caller sent, and nothing would say
+so.
+
 ## See also
 
 - [ADR-0001](0001-workerd-mcp-gateway.md) — workerd choice; this ADR

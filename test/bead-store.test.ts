@@ -2,15 +2,15 @@
 //
 // A repository's bead store answers MCP's `tools/call` for the tools it
 // serves (src/beads.ts; ADR-0015, amended 2026-12-22). A request that is not
-// one, a method other than tools/call, a tool it does not serve and
-// arguments the tool's schema refuses are JSON-RPC errors, with the codes
-// JSON-RPC and MCP give them. A tool that runs answers MCP's CallToolResult,
-// and its own failure, a bead the store does not hold, is in it, with
-// `isError` set and nothing written. A bead it creates has an id of its own
-// making, a version 4 UUID. bead_list and bead_search return a page at a
-// time, newest first by when each bead was created, and a result that stops
-// short gives the cursor the next page starts after. A store started on a
-// table made before the table gained `content_hash` adds the column, read
+// one, a method other than tools/call, a tool it does not serve, arguments
+// the tool's schema refuses and text no UTF-8 encodes are JSON-RPC errors,
+// with the codes JSON-RPC and MCP give them. A tool that runs answers MCP's
+// CallToolResult, and its own failure, a bead the store does not hold, is in
+// it, with `isError` set and nothing written. A bead it creates has an id of
+// its own making, a version 4 UUID. bead_list and bead_search return a page
+// at a time, newest first by when each bead was created, and a result that
+// stops short gives the cursor the next page starts after. A store started on
+// a table made before the table gained `content_hash` adds the column, read
 // from the table's columns as SQLite lists them.
 
 import { env, runInDurableObject } from "cloudflare:test";
@@ -18,6 +18,7 @@ import { describe, expect, it } from "vitest";
 
 import { INVALID_PARAMS } from "../src/backends.ts";
 import { BeadStore, beadStoreStub } from "../src/beads.ts";
+import { toolSchemas } from "../src/generated/tool-schemas.ts";
 import { servedToolSchemas } from "../src/tool-schemas/arguments.ts";
 import type { Bead, Env } from "../src/types.ts";
 import {
@@ -101,7 +102,31 @@ describe("the bead store's requests", () => {
   });
 });
 
+/** A property of a tool's arguments, as `tools/list` describes it: text, a list of text, or another value. */
+interface ArgumentSchema { type?: string; enum?: unknown[]; items?: { type?: string } }
+
 describe("a bead tool's arguments", () => {
+  it("are text the store keeps as it was sent: each tool refuses one that no UTF-8 encodes, whichever argument it is", async () => {
+    const repoPath = repo();
+    const asked = new Set<string>();
+    for (const tool of Object.keys(servedToolSchemas)) {
+      const { properties, required } = toolSchemas[tool] as unknown as { properties: Record<string, ArgumentSchema>; required: string[] };
+      const whole = Object.fromEntries(required.map((name) => [name, name === "repo" ? repoPath : "x"]));
+      for (const [name, schema] of Object.entries(properties)) {
+        const text = schema.type === "string" && schema.enum === undefined;
+        if (!text && schema.items?.type !== "string") continue;
+        const answer = await storeToolCall(gatewayEnv, repoPath, tool, { ...whole, [name]: text ? "a\ud800" : ["a\ud800"] });
+        expect(answer.error, `${tool} ${name}`).toEqual({
+          code:    INVALID_PARAMS,
+          message: `${tool}: invalid arguments: ${text ? name : `${name}.0`}: holds a lone surrogate, which no UTF-8 encodes`,
+        });
+        asked.add(tool);
+      }
+    }
+    expect([...asked].sort()).toEqual(Object.keys(servedToolSchemas).sort());
+    expect(await storedBeads(gatewayEnv, repoPath)).toEqual([]);
+  });
+
   it("are read by the tool's schema, which names each problem, and a refused call writes nothing", async () => {
     const repoPath = repo();
     const cases: [string, unknown, string[]][] = [

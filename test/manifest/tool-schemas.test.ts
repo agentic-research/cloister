@@ -146,5 +146,19 @@ describe("the arguments of a tool the gateway serves itself", () => {
     expect(toolArguments("bead_update", { repo: "/repos/r", id: "b1", state: "done" }))
       .toEqual({ repo: "/repos/r", id: "b1", state: "done" });
   });
+
+  it("refuse each text no UTF-8 encodes, by where it is", () => {
+    // Half of a surrogate pair, which JSON can write as an escape. The pair
+    // whole is a character, and UTF-8 encodes it.
+    const args = {
+      repo: "/repos/r", title: "a\ud83d", description: "\ude00\ud83d", labels: ["ok", "\ude00b"],
+      created_by: "\ud83d\ude00", origins: ["https://example.com/", "https://example.com/\ud83d"],
+    };
+    const where = ["title", "description", "labels.1", "origins.1"];
+    expect(() => toolArguments("bead_create", args)).toThrow(new JsonRpcInvocationError(
+      INVALID_PARAMS,
+      `bead_create: invalid arguments: ${where.map((at) => `${at}: holds a lone surrogate, which no UTF-8 encodes`).join("; ")}`,
+    ));
+  });
 });
 
