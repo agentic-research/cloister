@@ -1023,3 +1023,114 @@ the gate, before its message is read; that every answer the edge writes to a
 page that is named is the one a program gets, with the two headers; the receipt
 over them; and the preflight. `lint:trust-env-locality` holds the setting to its
 one reader.
+
+## Amendment 2026-12-26 — a tool's request for input reaches the client, and its answer the tool (`cloister-ca2582`)
+
+On MCP 2026-07-28 a server sends its client no request. A tool that needs
+something of the client answers the call with an `InputRequiredResult`: a result
+whose `resultType` is `input_required`, with the requests it makes of the client
+(`inputRequests`) and a text of its own (`requestState`), one of the two at
+least. The client calls again, with its answers (`inputResponses`) and that text.
+A request for input is one of three: to ask the user (`elicitation/create`), to
+ask a model (`sampling/createMessage`), or to list the client's roots
+(`roots/list`).
+
+On this revision the proxy declared no client capability to its upstreams, so a
+tool behind the gateway could ask for nothing, and it refused a result that
+asked. A tool that needs input could not be used through the gateway.
+
+This rests on MCP's schema for the revision, vendored
+(`src/generated/mcp/protocol.2026-07-28.json`). MCP's pages on the pattern were
+not read for it.
+
+### Decision
+
+**The gateway carries a tool's request to the client that called it, and the
+client's answer to that tool.** It does so where both sides speak 2026-07-28:
+the client, and the upstream of an `mcpProxy` backend.
+
+- *What a client can be asked for is what it declares.* Each call the proxy makes
+  names the `elicitation`, `roots` and `sampling` of the client's own
+  `clientCapabilities`, as the client wrote them, and no other member. The
+  gateway does not know what a capability MCP does not define would have it
+  carry. A client on the legacy revision has no result that asks for input, so
+  its calls declare none.
+- *A result that asks is held to three things before it is passed on*: MCP's
+  definition of it, its rule that it carries requests or a state, and that each
+  request is of a kind the client declared on the call. One that fails is the
+  upstream's fault, `-32603`, and says which. One that passes is written to the
+  client as the call's result, with the upstream's own fields kept and dropped as
+  a complete result's are (`upstreamToolResult`, amended 2026-12-21). The edge
+  holds every backend's result to the same three. What a capability says within
+  itself (`elicitation`'s `url`, `sampling`'s `tools`) the upstream is told, and
+  it is the upstream's to heed.
+- *The gateway seals the state.* An upstream sees one client, the gateway, so it
+  cannot tell whose state it is given back. The gateway can, and it says so in
+  the state: the text a client gets is the upstream's own after a MAC over it,
+  the calling peer and the tool's name (`src/routes/request-state.ts`). A call
+  whose `requestState` carries no such seal, or another peer's, or another
+  tool's, is refused with `-32602` before any backend is asked, and the upstream
+  gets its own text back. The arguments are not in the seal, nor is a time: what
+  a state is good for, and how long, is the upstream's to say, as it is of a
+  client that calls it with no gateway between.
+- *TrustStore holds the seal's key.* It makes the key itself, from the
+  platform's random bytes, the first time one is asked for, keeps it in its own
+  storage, and does the sealing and the check, so the key is never read out of
+  it (`src/storage/seal-key.ts`). It is given a digest of what is sealed, not
+  the state. An operator sets nothing. A gateway whose store is lost refuses the
+  states it gave before, and its clients call again from the start.
+- *A call that brings answers goes only to a tool that can have asked.* Any
+  other tool's is refused with `-32602`: the answers would be dropped, and the
+  call would run as if there had been none. `bead_create` never asks (threat
+  model §13.12), so such a call of it is refused before a bead is made.
+- *A capability a tool needs and the client did not declare is said to the
+  client.* The upstream refuses the call with MCP's
+  `MissingRequiredClientCapabilityError`, and the gateway passes it on, with the
+  capabilities it names and HTTP 400, as MCP has it. When the capability is one
+  the gateway does not carry, or the client's revision has no such error, the
+  client could do nothing with it, so it is told that instead, as `-32603`.
+- *`auto` does not read such a refusal as a server of the old revision.* The mode
+  fell back to 2025-11-25 at any refused call. A server that answers with this
+  error, as 2026-07-28 defines it, speaks 2026-07-28, and so does one that asked
+  for the input a call brings, so neither falls back. What a refusal means goes by
+  the revision its request was written for, so a call refused while another moves
+  the backend to 2025-11-25 is made once more too, where it was given up.
+
+Each call is a call of its own (threat model §13.12): a lease admits it, its
+nonce is new, and its answer is receipted as any is. The gateway keeps nothing
+between the two.
+
+### Alternatives considered
+
+- *Pass the state on as the upstream wrote it.* A peer that came by another's
+  state could go on with the other's call, and neither the upstream nor the
+  gateway could tell.
+- *Keep the states and give the client a name for each.* The store would hold
+  every state until its client came back, which it may never do, so it would need
+  a bound and a sweep. A seal needs neither.
+- *Tell the upstream who calls*, so that it can bind the state itself. The proxy
+  tells an upstream nothing of its peers today, and an upstream that did not use
+  the name would bind nothing.
+- *A key from the environment*, as the disclosure cursors' is. The feature would
+  be off until an operator set one, and nobody but the store has a use for it.
+
+### Not done
+
+A server of the legacy revision asks inside the event stream of a call it has not
+answered. The proxy answers its `roots/list` from what the client gave, and
+refuses the other two, as before: to carry one to a client of 2026-07-28 it would
+have to hold that call open between the client's two.
+
+### Tests
+
+`test/routes/input-requests.test.ts` runs the whole of it through the edge with
+an upstream that asks: the requests and the state reach the client, its answers
+and the upstream's own state reach the tool, and another peer's state, another
+tool's and a changed one reach nobody. It holds what is declared to an upstream
+for each kind of client, each refusal, and the calls that bring answers to a tool
+that asked nothing. `test/backends.test.ts` holds the table of capabilities to
+MCP's schema, and each result that asks to its definition.
+`test/manifest/mcp-proxy-dynamic.test.ts` holds `auto`.
+`test/storage/seal-key.test.ts` holds the key: one for the store, kept when it
+starts again. `gen/test/emit-workerd-code.test.mjs` asks the built gateway, which
+is stopped and started again between the client's two calls.

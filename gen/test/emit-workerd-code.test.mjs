@@ -745,19 +745,21 @@ function send(socketPath, signed, at) {
  * This checkout's cluster, in `dir`, with a gateway that admits a caller: its
  * host pins the root of an authority made here, and dials for notme-identity
  * a server that gives out that authority's CA bundle. It declares `values`
- * too, the gateway's other configuration, and sets each. `start` serves it,
- * its gateway dialling `addresses` too, and `certified` is a certificate the
- * authority mints for `scope`, as long as the gateway's policy lets one be,
- * naming the peer `peerFp` when one is given.
+ * too, the gateway's other configuration, and sets each; its gateway's
+ * declaration is `declaration`, this checkout's when none is given. `start`
+ * serves it, its gateway dialling `addresses` too, and `certified` is a
+ * certificate the authority mints for `scope`, as long as the gateway's policy
+ * lets one be, naming the peer `peerFp` when one is given.
  */
-async function admitting(t, dir, values = {}) {
+async function admitting(t, dir, values = {}, declaration = DECLARATION) {
   const authority = await testAuthority();
   const NOTME = await listening(t, createServer((_, res) => {
     authority.caBundle().then((bundle) => res.end(JSON.stringify(bundle)), (error) => res.destroy(error));
   }), join(dir, "NOTME.sock"));
   const declared = { ...values, INTERLACE_ROOT_PUBKEY: authority.masterPubkeyB64Std };
   const run = cluster(dir);
-  writeFileSync(run.config, renderGatewayConfig(TEMPLATE, await clusterDeclaring(declared), DECLARATION));
+  writeFileSync(run.config, renderGatewayConfig(TEMPLATE, await clusterDeclaring(declared), declaration));
+  writeFileSync(join(run.mount, GATEWAY_FILES.declaration), JSON.stringify(declaration));
   return {
     run,
     start: (addresses = {}) => serve(run, { NOTME, ...addresses }, { ...process.env, ...declared }),
@@ -1267,6 +1269,89 @@ test("a caller a lease admits is listed every tool this checkout declares, from 
   } finally {
     await stopWorkerd(workerd);
   }
+});
+
+test("a tool's request for input reaches the client that called it, and the client's answer the tool, over two runs of the gateway (ADR-0015, amended 2026-12-26)", { timeout: 180_000 }, async (t) => {
+  const dir = join(work, "input");
+  mkdirSync(dir);
+  // This checkout's gateway with one of its upstreams on MCP 2026-07-28.
+  const REVISION = "2026-07-28";
+  const CAPABILITIES = "io.modelcontextprotocol/clientCapabilities";
+  const declaration = structuredClone(DECLARATION);
+  const proxies = declaration.routes.flatMap(({ kind }) => kind.mcp?.backends ?? []).flatMap(({ kind }) => kind.mcpProxy ?? [])
+    .filter(({ serviceBinding }) => serviceBinding === "MACHE_MCP");
+  for (const proxy of proxies) proxy.protocolMode = "next";
+  const [{ stripPrefix, claims: [claim] }] = proxies;
+
+  // The upstream's one tool asks for the client's roots, and ends once it is
+  // brought the state it gave.
+  const WHERE = { where: { method: "roots/list" } };
+  const ROOTS = { where: { roots: [{ uri: "file:///work" }] } };
+  const STATE = 'step 1 of "π".';
+  const asked = [];
+  const upstream = createServer((req, res) => {
+    let message = "";
+    req.setEncoding("utf8");
+    req.on("data", (chunk) => (message += chunk));
+    req.on("end", () => {
+      const { id, method, params: { name, inputResponses, requestState, _meta } = {} } = JSON.parse(message);
+      asked.push({ method, tool: name, inputResponses, requestState });
+      const answer = _meta?.[CAPABILITIES]?.roots === undefined
+        ? { error: { code: -32021, message: "where is the work?", data: { requiredCapabilities: { roots: {} } } } }
+        : requestState === undefined
+          ? { result: { resultType: "input_required", inputRequests: WHERE, requestState: STATE } }
+          : { result: { resultType: "complete", content: [{ type: "text", text: "done" }] } };
+      res.writeHead("error" in answer ? 400 : 200, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id, ...answer }));
+    });
+  });
+  const MACHE_MCP = await listening(t, upstream, join(dir, "MACHE_MCP.sock"));
+
+  const { run, start, certified } = await admitting(t, dir, {}, declaration);
+  const [alice, bob] = await Promise.all(["sha256:alice", "sha256:bob"].map((peer) => certified("*", peer)));
+  /** The gateway's answer to a call of the tool by a client that declares `capabilities` and brings `brings`. */
+  const call = async (certB64, capabilities, brings = {}) => {
+    const params = {
+      name: `${stripPrefix}${claim}`, ...brings,
+      _meta: { "io.modelcontextprotocol/protocolVersion": REVISION, [CAPABILITIES]: capabilities },
+    };
+    const { status, text } = await send(run.sockets[0], await signedRequest({
+      url: "http://localhost/mcp",
+      body: Buffer.from(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params })),
+      tsMs: Date.now(), nonce: randomBytes(16), certB64, headers: { "mcp-protocol-version": REVISION },
+    }));
+    return { status, ...JSON.parse(text) };
+  };
+
+  let workerd = await start({ MACHE_MCP });
+  let given;
+  try {
+    const { status, error } = await call(alice, {});
+    assert.deepEqual({ status, error }, {
+      status: 400, error: { code: -32021, message: "upstream refused the call: where is the work?", data: { requiredCapabilities: { roots: {} } } },
+    });
+    const { result } = await call(alice, { roots: {} });
+    assert.deepEqual([result?.resultType, result?.inputRequests], ["input_required", WHERE]);
+    given = result.requestState;
+    assert.equal(given.slice(44), STATE);
+  } finally {
+    await stopWorkerd(workerd);
+  }
+
+  // The gateway kept nothing of the call but the key of the state's seal,
+  // which its store has when it starts again.
+  for (const socket of run.sockets) rmSync(socket, { force: true });
+  workerd = await start({ MACHE_MCP });
+  try {
+    const brings = { inputResponses: ROOTS, requestState: given };
+    const { error } = await call(bob, { roots: {} }, brings);
+    assert.deepEqual(error, { code: -32602, message: "Invalid params: params.requestState is not one the gateway gave this client for this tool" });
+    const { result } = await call(alice, { roots: {} }, brings);
+    assert.deepEqual([result?.resultType, result?.content], ["complete", [{ type: "text", text: "done" }]]);
+  } finally {
+    await stopWorkerd(workerd);
+  }
+  const none = { inputResponses: undefined, requestState: undefined };
+  assert.deepEqual(asked, [none, none, { inputResponses: ROOTS, requestState: STATE }].map((brought) => ({ method: "tools/call", tool: claim, ...brought })));
 });
 
 test("the gateway stops at start when its host is not given the authorities, or is given what no placement writes (§18)", { timeout: 180_000 }, async () => {

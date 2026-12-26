@@ -39,14 +39,21 @@ import {
   INVALID_PARAMS,
   INVALID_REQUEST,
   JsonRpcInvocationError,
+  META_CLIENT_CAPABILITIES_KEY,
+  META_PROTOCOL_VERSION_KEY,
   METHOD_NOT_FOUND,
+  MISSING_CLIENT_CAPABILITY,
   PARSE_ERROR,
   UNSUPPORTED_PROTOCOL_VERSION,
+  answersInput,
+  asksForInput,
   clientMessageDefinition,
   definitionRefusal,
+  inputCapabilities,
   isRecord,
   valueResult,
   writtenToolResult,
+  type ClientInput,
   type ToolBackend,
 } from "../backends.ts";
 import {
@@ -59,6 +66,7 @@ import { receiptedAnswer, type ReceiptIdentity, type ReceiptingGateway } from ".
 import { receiptKeyLedger } from "../trust-store.ts";
 import { runBeadCreateOrchestrator } from "./bead-create-orchestrator.ts";
 import { methodNotAllowed } from "./method-not-allowed.ts";
+import { openedState, sealedState } from "./request-state.ts";
 import { UNNAMED_PAGE, unnamedPage, type UnnamedPage } from "./web-page.ts";
 import {
   ANONYMOUS_PEER,
@@ -268,12 +276,6 @@ export function validateMcpHeaders(
   return null;
 }
 
-/**
- * Per-request `_meta` key under which sessionless clients declare their
- * own protocol version. Must match the HTTP header. Spec-defined under
- * the `io.modelcontextprotocol` namespace.
- */
-const META_PROTOCOL_VERSION_KEY = "io.modelcontextprotocol/protocolVersion";
 /** Result-side `_meta` key: server identity on every sessionless result (SEP-2575 SHOULD). */
 const META_SERVER_INFO_KEY = "io.modelcontextprotocol/serverInfo";
 
@@ -494,9 +496,10 @@ export class McpEdgeRoute implements EdgeRoute {
     // ── 2026-07-28 result shape (cloister-c8e3bd) ─────────────────────────
     //
     // Every RESULT on the sessionless surface carries the required
-    // `resultType` ("complete" — cloister has no MRTR interim results yet,
-    // cloister-db14c3) and the SHOULD-level `_meta` serverInfo. Done at this
-    // single choke point so beads.ts and every future backend inherit it.
+    // `resultType` ("complete", but where a tool asks for input, whose result
+    // says so itself: `asksForInput`) and the SHOULD-level `_meta` serverInfo.
+    // Done at this single choke point so beads.ts and every future backend
+    // inherit it.
     // Deliberately sessionless-only: legacy 2025-11-25 responses stay
     // byte-shaped as before — that revision has no resultType. Errors are
     // untouched: resultType is a field of results, not error objects.
@@ -509,7 +512,11 @@ export class McpEdgeRoute implements EdgeRoute {
       result._meta = meta;
     }
 
-    const answer = Response.json(out, { headers: cors });
+    // An answer to a request the edge dispatched is a 200, an error's too,
+    // but for the one MCP gives a status: the capability a tool needs of its
+    // client, which the upstream says and the client may declare.
+    const status = out.error?.code === MISSING_CLIENT_CAPABILITY ? 400 : 200;
+    const answer = Response.json(out, { status, headers: cors });
     return receiptedAnswer(answer, env, identity, lease, "mcp_edge", this.originsForRequest(text, env));
   }
 
@@ -677,7 +684,7 @@ export class McpEdgeRoute implements EdgeRoute {
         });
       }
       case "tools/call":
-        return this.callTool(req, env, lease, nowMs, ctx);
+        return this.callTool(req, env, lease, nowMs, sessionless, ctx);
       case "ping":
         // REMOVED in 2026-07-28 (with logging/setLevel and roots notify) —
         // not deprecated, removed. Legacy clients keep it for the 2025-11-25
@@ -741,11 +748,12 @@ export class McpEdgeRoute implements EdgeRoute {
   }
 
   private async callTool(
-    req:   JsonRpcRequest,
-    env:   Env,
-    lease: VerifiedLease | undefined,
-    nowMs: number,
-    ctx:   AfterAnswer,
+    req:         JsonRpcRequest,
+    env:         Env,
+    lease:       VerifiedLease | undefined,
+    nowMs:       number,
+    sessionless: boolean,
+    ctx:         AfterAnswer,
   ): Promise<JsonRpcResponse> {
     // The params a call uses, read before any backend is asked: on the
     // sessionless revision its definition held them before the gate
@@ -766,6 +774,19 @@ export class McpEdgeRoute implements EdgeRoute {
     const backend = this.backends.find(b => b.handles(name));
     if (!backend) return errResponse(req.id, INVALID_PARAMS, `unknown tool: ${name}`);
 
+    // ── What the client says of input (ADR-0015, amended 2026-12-26) ───────
+    //
+    // On the sessionless revision a tool may ask its client for input, and
+    // the client calls again with its answers. A call that brings any goes
+    // only to a tool that can have asked: any other would run as if the call
+    // had brought none. `bead_create`, where the gateway runs it itself, asks
+    // for nothing (threat model §13.12).
+    let input = sessionless ? clientInput(params) : undefined;
+    const orchestrated = name === "bead_create" && lease !== undefined;
+    if (answersInput(input) && (orchestrated || backend.carriesInput !== true)) {
+      return errResponse(req.id, INVALID_PARAMS, `Invalid params: ${name} asks its client for no input, and the call answers a request for it`);
+    }
+
     // ── bead_create interceptor (cloister-492c08) ──────────────────────────
     //
     // `bead_create` is the §13.4 cross-DO state-boundary write. ADR-0012
@@ -779,7 +800,7 @@ export class McpEdgeRoute implements EdgeRoute {
     // the tool, the bead store, which writes the row with no attestation.
     // The gate's posture is the deployment's (`resolveLeaseGate`); it is
     // NOT a per-request bypass.
-    if (name === "bead_create" && lease !== undefined) {
+    if (orchestrated) {
       try {
         const result = await runBeadCreateOrchestrator({
           toolArgs: args,
@@ -806,14 +827,31 @@ export class McpEdgeRoute implements EdgeRoute {
     // (cloister-65a30f). Anonymous-mode tests get the sentinel key.
     const peerFp = lease?.peerFp ?? ANONYMOUS_PEER;
     try {
+      // The state a tool gave with its request comes back sealed for the peer
+      // it was given to and the tool that wrote it (request-state.ts), and
+      // the tool gets its own text.
+      const holder = { peerFp, tool: name };
+      if (input?.requestState !== undefined) {
+        const requestState = await openedState(env, input.requestState, holder);
+        if (requestState === undefined) {
+          logEvent("warn", { target: "mcp_edge", op: "request_state", outcome: "refused", peer_fp: peerFp, tool: name });
+          return errResponse(req.id, INVALID_PARAMS, "Invalid params: params.requestState is not one the gateway gave this client for this tool");
+        }
+        input = { ...input, requestState };
+      }
+
       // The backend's result is written as it is: an upstream's whole, with
       // every content block, `structuredContent` and `isError`, and a value
       // cloister composes as one JSON text (`valueResult`). The edge holds it
       // to MCP's schema first, so cloister never writes a result MCP does not
-      // define (`writtenToolResult`).
-      return okResponse(req.id, writtenToolResult(await backend.invoke(name, args, env, peerFp)));
+      // define (`writtenToolResult`), and seals the state in one that asks
+      // for input.
+      const result = writtenToolResult(await backend.invoke(name, args, env, { peerFp, input }), input);
+      return okResponse(req.id, asksForInput(result) && result.requestState !== undefined
+        ? { ...result, requestState: await sealedState(env, result.requestState, holder) }
+        : result);
     } catch (e) {
-      if (e instanceof JsonRpcInvocationError) return errResponse(req.id, e.code, e.message);
+      if (e instanceof JsonRpcInvocationError) return errResponse(req.id, e.code, e.message, e.data);
       return errResponse(req.id, INTERNAL_ERROR, e instanceof Error ? e.message : String(e));
     }
   }
@@ -992,6 +1030,24 @@ function readableId(parsed: unknown): JsonRpcId | undefined {
   if (!isRecord(parsed) || !Object.hasOwn(parsed, "id")) return undefined;
   const id = parsed.id;
   return definitionRefusal("RequestId", id, "id") === undefined ? id as JsonRpcId : undefined;
+}
+
+/**
+ * What the client of a `tools/call` on the sessionless revision says of input:
+ * the capabilities it declares that take a request for it, and what it
+ * answers. CallToolRequest, which has held `params` by now
+ * (`readSessionlessMessage`), requires the capabilities and gives the answers
+ * their types.
+ */
+function clientInput(params: Record<string, unknown>): ClientInput {
+  const { _meta, inputResponses, requestState } = params as {
+    _meta: Record<typeof META_CLIENT_CAPABILITIES_KEY, Record<string, unknown>>;
+  } & Omit<ClientInput, "capabilities">;
+  return {
+    capabilities: inputCapabilities(_meta[META_CLIENT_CAPABILITIES_KEY]),
+    ...(inputResponses === undefined ? {} : { inputResponses }),
+    ...(requestState === undefined ? {} : { requestState }),
+  };
 }
 
 /**

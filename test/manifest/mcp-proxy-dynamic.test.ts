@@ -939,6 +939,133 @@ describe("McpProxyToolBackend — protocolMode: 'auto' downgrade", () => {
   });
 });
 
+// What an upstream's refusal of a call means under "auto" (ADR-0015, amended
+// 2026-12-26): one that only a server of the sessionless revision gives says
+// nothing of an older one.
+describe("McpProxyToolBackend — protocolMode: 'auto' on a call an upstream refuses", () => {
+  const SPEC: HttpForwardBackend = {
+    protocolMode: "auto", urlBinding: "MACHE_MCP_URL", stripPrefix: "mache_", requiresSession: true,
+    tools: [{ name: "mache_x", description: "x", inputSchemaJson: '{"type":"object"}' }],
+  };
+  const env = envWith("http://stub/mcp");
+  const CLIENT = { peerFp: "sha256:a", input: { capabilities: { roots: {} } } };
+  const ANSWERING = { peerFp: "sha256:a", input: { capabilities: { roots: {} }, inputResponses: { w: { roots: [] } }, requestState: "s" } };
+  const DONE = { content: [{ type: "text", text: "done" }] };
+  const isSessionless = (body: SentCall) => body.params?._meta !== undefined;
+
+  interface SentCall { method: string; params?: Record<string, unknown> }
+
+  /** An upstream that answers a sessionless call with `refusal`, and serves the legacy lifecycle. */
+  function refusing(refusal: () => Response | Promise<Response>) {
+    const { fetcher, calls } = mockFetch((_, sent) => {
+      const body = sent as SentCall;
+      if (isSessionless(body)) return refusal();
+      if (body.method === "initialize") {
+        return new Response(JSON.stringify({ jsonrpc: "2.0", id: 0, result: { protocolVersion: "2024-11-05" } }), {
+          headers: { "Content-Type": "application/json", "Mcp-Session-Id": "sid" },
+        });
+      }
+      return body.method === "tools/call" ? jsonResponse(DONE) : new Response(null, { status: 202 });
+    });
+    const sent = () => calls.map(({ body }) => body as SentCall);
+    return { backend: new McpProxyToolBackend(SPEC, "mache_", fetcher), sent };
+  }
+  const needs = (requiredCapabilities: Record<string, unknown>) => Response.json(
+    { jsonrpc: "2.0", id: 1, error: { code: -32021, message: "asks", data: { requiredCapabilities } } }, { status: 400 },
+  );
+
+  it("makes the call once more on the legacy revision, which says nothing of the client, when the refusal is any server's", async () => {
+    const { backend, sent } = refusing(() => new Response("what is this", { status: 400 }));
+    expect(await backend.invoke("mache_x", { a: 1 }, env, CLIENT)).toEqual(DONE);
+    expect(sent().map(({ method }) => method)).toEqual(["tools/call", "initialize", "notifications/initialized", "tools/call"]);
+    expect(sent()[0]!.params).toMatchObject({ name: "x", arguments: { a: 1 }, _meta: { "io.modelcontextprotocol/clientCapabilities": { roots: {} } } });
+    expect(sent()[3]!.params).toEqual({ name: "x", arguments: { a: 1 } });
+  });
+
+  it("stays on the sessionless revision when the refusal is the one that revision defines, naming a capability", async () => {
+    const { backend, sent } = refusing(() => needs({ elicitation: {} }));
+    for (let call = 1; call <= 2; call++) {
+      await expect(backend.invoke("mache_x", {}, env, CLIENT)).rejects.toMatchObject({ code: -32021, data: { requiredCapabilities: { elicitation: {} } } });
+      expect(sent().map(isSessionless)).toEqual(Array(call).fill(true));
+    }
+  });
+
+  it("stays on the sessionless revision when the call refused brings what the upstream asked for, and says the refusal", async () => {
+    const { backend, sent } = refusing(() => new Response("that state is too old", { status: 400 }));
+    await expect(backend.invoke("mache_x", {}, env, ANSWERING)).rejects.toThrow(
+      new JsonRpcInvocationError(-32603, "upstream returned HTTP 400: that state is too old"),
+    );
+    expect(sent().map(({ params }) => params)).toEqual([{
+      name: "x", arguments: {}, inputResponses: { w: { roots: [] } }, requestState: "s", _meta: expect.anything(),
+    }]);
+    // The upstream still speaks the revision it asked in, so the next call is on it.
+    await backend.invoke("mache_x", {}, env, ANSWERING).catch(() => undefined);
+    expect(sent().map(isSessionless)).toEqual([true, true]);
+  });
+
+  it("carries no answer to an upstream it has found to be on the legacy revision, and asks it nothing", async () => {
+    const { backend, sent } = refusing(() => new Response("what is this", { status: 400 }));
+    await backend.invoke("mache_x", {}, env, CLIENT);
+    const before = sent().length;
+    await expect(backend.invoke("mache_x", {}, env, ANSWERING)).rejects.toThrow(new JsonRpcInvocationError(
+      -32602, "upstream is spoken to on the legacy revision of MCP, where no call answers a request for input",
+    ));
+    expect(sent()).toHaveLength(before);
+  });
+
+  it("answers two calls that arrive together, each refused on the sessionless revision, on the legacy one", async () => {
+    let arrived = 0;
+    let release = (): void => {};
+    const both = new Promise<void>((resolve) => { release = resolve; });
+    const { backend, sent } = refusing(async () => {
+      if (++arrived === 2) release();
+      await both;
+      return new Response("what is this", { status: 400 });
+    });
+    const answers = await Promise.all([1, 2].map(() => backend.invoke("mache_x", {}, env, CLIENT)));
+    expect(answers).toEqual([DONE, DONE]);
+    expect(sent().filter(isSessionless)).toHaveLength(2);
+    expect(sent().filter((body) => body.method === "initialize")).toHaveLength(1);
+  });
+
+  it("answers a call on the legacy revision whose refusal comes once another has found the upstream to be on it", async () => {
+    let arrived = 0;
+    let release = (): void => {};
+    const ended = new Promise<void>((resolve) => { release = resolve; });
+    const { backend, sent } = refusing(async () => {
+      if (++arrived === 2) await ended;
+      return new Response("what is this", { status: 400 });
+    });
+    const [first, second] = [1, 2].map(() => backend.invoke("mache_x", {}, env, CLIENT));
+    expect(await first).toEqual(DONE);
+    release();
+    expect(await second).toEqual(DONE);
+    expect(sent().filter(isSessionless)).toHaveLength(2);
+  });
+
+  it("passes on no request for input that an upstream on the legacy revision answers with", async () => {
+    const { fetcher } = mockFetch((_, sent) => {
+      const body = sent as SentCall;
+      return isSessionless(body)
+        ? new Response("what is this", { status: 400 })
+        : jsonResponse(body.method === "tools/call" ? { resultType: "input_required", inputRequests: { w: { method: "roots/list" } } } : {});
+    });
+    const backend = new McpProxyToolBackend({ ...SPEC, requiresSession: false }, "mache_", fetcher);
+    await expect(backend.invoke("mache_x", {}, env, CLIENT)).rejects.toThrow(new JsonRpcInvocationError(
+      -32603, 'upstream answered tools/call with resultType "input_required", and this call can end in a complete result only',
+    ));
+  });
+
+  it("falls back at nothing when the declaration names the revision", async () => {
+    const { fetcher, calls } = mockFetch(() => new Response("what is this", { status: 400 }));
+    const backend = new McpProxyToolBackend({ ...SPEC, protocolMode: "next" }, "mache_", fetcher);
+    await expect(backend.invoke("mache_x", {}, env, CLIENT)).rejects.toThrow(
+      new JsonRpcInvocationError(-32603, "upstream returned HTTP 400: what is this"),
+    );
+    expect(calls).toHaveLength(1);
+  });
+});
+
 describe("McpProxyToolBackend — where a call goes (threat model §21.2)", () => {
   const TOOLS = [{ name: "mache_x", description: "x", inputSchemaJson: '{"type":"object"}' }];
   /** Arguments that each name a place, some as a declaration names one. */
@@ -1464,6 +1591,14 @@ describe("McpProxyToolBackend — outbound header derivation", () => {
       ["notifications/initialized", "notifications/initialized", "sid-1"],
       ["tools/list", "tools/list", "sid-1"],
       ["notifications/roots/list_changed", "notifications/roots/list_changed", "sid-1"],
+    ]);
+
+    // A roots notification that comes first opens the session it goes in.
+    seen.length = 0;
+    const untold = new McpProxyToolBackend({ ...spec, protocolMode: "current", requiresSession: true }, "mache_", fetcher);
+    await untold.notifyRootsChanged(envWith("http://stub/"));
+    expect(seen.map((c) => [c.body.method, c.headers["mcp-session-id"]])).toEqual([
+      ["initialize", undefined], ["notifications/initialized", "sid-1"], ["notifications/roots/list_changed", "sid-1"],
     ]);
   });
 });

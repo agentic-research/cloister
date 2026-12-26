@@ -312,6 +312,14 @@ export class FixtureMcpServer {
     // SSE event, the SUT POSTs back here with the response.
     if (typeof req.method !== "string") {
       if (req.id !== undefined && (req.result !== undefined || req.error !== undefined)) {
+        // An answer to a request a session made is part of the session.
+        if (this.opts.mode === "current" && headerRecord["mcp-session-id"] !== this.sessionId) {
+          this.violations.push({
+            kind:    "missingMcpSessionId",
+            detail:  `the answer to request id=${req.id} did not name the session the request came in (MCP Transport §Session)`,
+            request: JSON.stringify(recorded),
+          });
+        }
         this.reverseRpcResponses.push({
           id:     req.id ?? null,
           result: req.result,

@@ -15,6 +15,25 @@ audit_log: _agent_log/theoretical-foundations-analyst_2026-05-09_agent_log.md (g
 > that it is open — is recorded in §11 *Test contract*. Do not skip §11; that
 > is where the tests-vs-claims accounting lives.
 
+## Status update 2026-12-26 — a tool's request for input is carried, and its state sealed
+
+On MCP 2026-07-28 a tool asks its client for input inside a result, and the
+client calls the tool again with its answers and the state the tool gave it. The
+gateway carries both between a client and an upstream that speak that revision
+(ADR-0015, amended 2026-12-26). An upstream is told nothing of the gateway's
+peers, so it cannot say whose state it is given back. The gateway can, and
+seals each state for the peer it gives it to and the tool that wrote it. §13.12
+says what the seal holds and what it leaves to the upstream, and gains a table:
+
+| Row | Change | Test |
+|---|---|---|
+| 13.12.1 | **Added**: a state reaches the tool that wrote it from the peer it was given to, and from no other | `test/routes/input-requests.test.ts` |
+| 13.12.2 | **Added**: the key of the seal is TrustStore's own, made there and kept there | `test/storage/seal-key.test.ts` |
+| 13.12.3 | **Added**: what an upstream is told of a client is what the client declares that takes a request for input | `test/routes/input-requests.test.ts` |
+| 13.12.4 | **Added**: a result that asks reaches a client only for what the client declared on that call | `test/routes/input-requests.test.ts`, `test/backends.test.ts` |
+| 13.12.5 | **Added**: a call that answers a tool that can have asked nothing runs nothing | `test/routes/input-requests.test.ts`, `test/manifest/mcp-proxy-dynamic.test.ts` |
+| 13.12.6 | **Added**: the call that brings the answers is a request of its own | `test/routes/input-requests.test.ts`, `test/helpers/signed-request.test.ts` |
+
 ## Status update 2026-12-26 — a kept receipt is checked by a key its auditor names
 
 The harness shim keeps each receipt it verifies, for a check at any later time
@@ -2139,10 +2158,10 @@ WAF metering that must be trusted, which today it is not).
 MCP 2026-07-28 replaces server-initiated requests with Multi Round-Trip
 Requests: a server returns `resultType: "input_required"` carrying
 `inputRequests`, and the client RETRIES THE ORIGINAL REQUEST with
-`inputResponses` attached. Cloister does not emit `input_required` yet; this
-section fixes the trust semantics BEFORE it does, so adoption is a code
-change against a decided model rather than a decision made under
-implementation pressure.
+`inputResponses` attached. This section fixed the trust semantics before
+cloister carried any of it. The gateway now carries an upstream's request to the
+client that called it, and the client's answer back (ADR-0015, amended
+2026-12-26). No tool cloister serves itself asks for input.
 
 ### Replay defense composes by construction
 
@@ -2178,6 +2197,45 @@ Correlation, when a consumer wants the logical view, rides the spec's own
 hook: servers encode their own identifier in `requestState` (the mechanism
 the spec names after removing `elicitationId`). That is a presentation
 concern for a disclosure consumer, not a change to what is attested.
+
+### What the gateway carries, and what it seals
+
+An upstream sees one client, the gateway. What a `requestState` it is given back
+is good for is its own to say, but it cannot say whose it is, since it is told of
+no peer. Two peers of one gateway are one client to it.
+
+**The adversary** is a peer with a lease of its own that has come by another
+peer's state, from a log or a shared transcript. It calls the tool with that
+state and answers of its own, and goes on with the other's call.
+
+**Disposition: the gateway seals what it hides.** The state a client gets is
+the upstream's behind a MAC over it, the peer it is given to and the tool that
+wrote it (`src/routes/request-state.ts`). A call that brings a state is refused
+before any backend is asked unless its seal is that of the peer the lease names
+and the tool called. The refusal is one for every state the gateway cannot take
+back, so it does not say whether a state was ever good. TrustStore makes the key
+from the platform's random bytes, keeps it, and uses it there
+(`src/storage/seal-key.ts`): no caller reads it, and no setting holds it.
+
+What the seal does not hold is the upstream's to hold, as it is with no gateway
+between: whether a state is still good, whether it was used before, and whether
+the arguments are those it was written for.
+
+**A request for input is the upstream's words, shown to a person or a model.**
+The gateway passes one on only where the client declared, on that call, that it
+takes one of its kind, and says nothing for it: the client asked one tool, by
+name, and the request is that tool's answer. Which server asks is the client's
+to show, and it sees one server, the gateway, with the tool's name. A client
+that shows the gateway alone shows a person less than it knows.
+
+| # | Invariant | Test |
+|---|---|---|
+| 13.12.1 | A `requestState` reaches the tool that wrote it from the peer it was given to, whole, and no other: another peer's, another tool's, a changed one and one the gateway did not write are refused with one answer before any backend is asked | `test/routes/input-requests.test.ts` (`reaches the client that called it as the tool wrote it, and the client's answers reach the tool, with the tool's own state`, `is taken back from the client it was given to, for the tool that wrote it, and from no other client or for no other tool`, `is taken back as it was given, and as nothing else`, `is not taken back by a gateway that did not give it` and `is no other client's where the two clients' names, the tool's and the states read as one text`), `gen/test/emit-workerd-code.test.mjs` (`a tool's request for input reaches the client that called it, and the client's answer the tool, over two runs of the gateway (ADR-0015, amended 2026-12-26)`) |
+| 13.12.2 | The key of the seal is one, TrustStore's own: made there at random, kept when the store starts again, and no other store's | `test/storage/seal-key.test.ts` (`is made by the store the first time it is asked for, one for two calls that arrive together, or for a check that comes first`, `is kept when the store starts again, so a seal it gave holds`, `is each store's own, so another store's seal does not hold` and `is one: the table takes no second, and none of another length`) |
+| 13.12.3 | An upstream is told the `elicitation`, `roots` and `sampling` the client declares on the call, and nothing else of the client; the calls of a client on the legacy revision, and what the gateway asks for itself, declare none | `test/routes/input-requests.test.ts` (`is what the client declares that takes a request for input, as the client wrote it, and nothing else of the client`, `is that it takes none, when the client declares none, or is on the legacy revision, whatever its call holds` and `is that it takes none, when the gateway asks for itself`) |
+| 13.12.4 | A result that asks for input is written to a client only if MCP defines it, it carries requests or a state, and the client declared on that call that it takes each kind of request in it | `test/routes/input-requests.test.ts` (`is refused, and none of it passed on, when the client did not declare on the call that it takes its kind`, `is refused to a client on the legacy revision, which has no result that asks` and `is held to what the client declared whichever kind of backend it comes from`), `test/backends.test.ts` (`refuses the whole of a result when one of its requests is of a kind the client did not declare`, `refuses one that carries neither requests nor a state` and `refuses one MCP does not define, naming where`) |
+| 13.12.5 | A call that brings answers or a state is refused, and nothing runs, unless its tool can have asked: `bead_create` with either makes no bead | `test/routes/input-requests.test.ts` (`is refused before a backend of another kind is asked, and runs when it brings none`, `is refused before an upstream on the legacy revision is asked` and `is refused before bead_create makes a bead, and makes one when it brings none`), `test/manifest/mcp-proxy-dynamic.test.ts` (`carries no answer to an upstream it has found to be on the legacy revision, and asks it nothing`) |
+| 13.12.6 | The call that brings the answers is a request of its own: its lease is checked, a nonce used before is refused, its peer's counter advances, and its answer carries a receipt | `test/routes/input-requests.test.ts` (`is answered by a call of its own: a lease admits it, its peer's counter moves, and its answer carries a receipt`), `test/helpers/signed-request.test.ts` (`a properly re-signed retry (fresh nonce) passes` and `a retry reusing the original nonce is rejected`) |
 
 ### Orchestrator re-entry
 
