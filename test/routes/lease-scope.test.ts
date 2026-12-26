@@ -45,11 +45,11 @@ describe("the scope grammar's vectors (SCOPES.md §7)", () => {
     const reading = readScope(vector.text);
     if (vector.refused !== undefined) {
       expect(reading).toMatchObject({ ok: false, rule: vector.refused });
-      return;
+    } else {
+      if (!reading.ok) throw new Error(`refused: ${reading.refusal}`);
+      expect({ text: reading.scope.text, kind: reading.scope.kind, components: reading.scope.components })
+        .toEqual({ text: vector.text, kind: vector.kind, components: vector.components });
     }
-    if (!reading.ok) throw new Error(`refused: ${reading.refusal}`);
-    expect({ text: reading.scope.text, kind: reading.scope.kind, components: reading.scope.components })
-      .toEqual({ text: vector.text, kind: vector.kind, components: vector.components });
   });
 
   it.each(rows(COVERS, (v) => `${v.granted} ${v.covers ? "covers" : "does not cover"} ${v.needed}`))("%s", (_title, vector) => {
@@ -147,9 +147,10 @@ describe("what the edge admits (SCOPES.md §4)", () => {
     // A lease whose scope is the need is admitted; one whose scope covers no
     // tool is admitted only where the need is a valid lease alone.
     expect(await refusalOf(await send(vector.message, vector.need ?? NO_TOOL))).toBeNull();
-    if (vector.need === null) return;
-    expect(await refusalOf(await send(vector.message, NO_TOOL)))
-      .toMatchObject({ status: 403, code: ERR_SCOPE_DENIED });
+    if (vector.need !== null) {
+      expect(await refusalOf(await send(vector.message, NO_TOOL)))
+        .toMatchObject({ status: 403, code: ERR_SCOPE_DENIED });
+    }
   });
 
   it("refuses a certificate whose scope the grammar does not read as unauthenticated, naming the rule it breaks", async () => {

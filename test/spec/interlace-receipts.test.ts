@@ -1,7 +1,7 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { env, runInDurableObject, createExecutionContext } from "cloudflare:test";
 import { originsDigest } from "../../src/wire/origin.ts";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { assert, beforeEach, describe, expect, it, vi } from "vitest";
 import { McpEdgeRoute } from "../../src/routes/mcp.ts";
 import type { Env, McpTool } from "../../src/types.ts";
 import { valueResult, type ToolBackend } from "../../src/backends.ts";
@@ -109,8 +109,7 @@ describe("integration: receipt emission on POST /mcp", () => {
     const headerValue = resp.headers.get(INTERLACE_RECEIPT_HEADER);
     expect(headerValue).not.toBeNull();
     const decoded = decodeReceiptHeader(headerValue!);
-    expect(decoded.ok).toBe(true);
-    if (!decoded.ok) return;
+    assert(decoded.ok);
 
     // Signature must verify under the configured receipt-signing pubkey.
     const canon = encodeCommitment(decoded.value.commitment);
@@ -146,8 +145,7 @@ describe("integration: receipt emission on POST /mcp", () => {
     const headerValue = resp.headers.get(INTERLACE_RECEIPT_HEADER);
     expect(headerValue).not.toBeNull();
     const decoded = decodeReceiptHeader(headerValue!);
-    expect(decoded.ok).toBe(true);
-    if (!decoded.ok) return;
+    assert(decoded.ok);
     expect(await verifyEd25519(PUB, decoded.value.signature, encodeCommitment(decoded.value.commitment))).toBe(true);
     expect(decoded.value.commitment.status).toBe(202);
     expect(decoded.value.commitment.bodyHash).toEqual(await sha256(new Uint8Array(0)));
@@ -215,8 +213,7 @@ describe("integration: receipt emission on POST /mcp", () => {
       const resp = await route.handle(request, testEnv, createExecutionContext());
       expect(resp.status, String(value)).toBe(200);
       const decoded = decodeReceiptHeader(resp.headers.get(INTERLACE_RECEIPT_HEADER)!);
-      expect(decoded.ok, String(value)).toBe(true);
-      if (!decoded.ok) return;
+      assert(decoded.ok, String(value));
       expect(decoded.value.commitment.epoch, String(value)).toBe(expected);
     }
   });
@@ -238,8 +235,7 @@ describe("integration: receipt emission on POST /mcp", () => {
       const resp = await route.handle(request, testEnv, createExecutionContext());
       expect(resp.status, String(value)).toBe(200);
       const decoded = decodeReceiptHeader(resp.headers.get(INTERLACE_RECEIPT_HEADER)!);
-      expect(decoded.ok, String(value)).toBe(true);
-      if (!decoded.ok) return;
+      assert(decoded.ok, String(value));
       expect(Array.from(decoded.value.commitment.actorFp), String(value)).toEqual(expected);
     }
   });
@@ -559,8 +555,7 @@ describe("ADR-0065 2b: a backend's ingress origin reaches the signed receipt", (
   it("commits originsHash when the serving backend declares an origin", async () => {
     const { resp, decoded } = await receiptFor(ORIGIN_BACKEND);
     expect(resp.status).toBe(200);
-    expect(decoded?.ok).toBe(true);
-    if (!decoded?.ok) return;
+    assert(decoded?.ok);
 
     const hash = decoded.value.commitment.originsHash;
     expect(hash, "the backend's contentOrigin must reach the commitment").toBeDefined();
@@ -584,8 +579,7 @@ describe("ADR-0065 2b: a backend's ingress origin reaches the signed receipt", (
     // like a pre-ADR-0065 one, so absence can never read as vouched.
     const { resp, decoded } = await receiptFor(NOOP_BACKEND);
     expect(resp.status).toBe(200);
-    expect(decoded?.ok).toBe(true);
-    if (!decoded?.ok) return;
+    assert(decoded?.ok);
     expect("originsHash" in decoded.value.commitment).toBe(false);
   });
 });

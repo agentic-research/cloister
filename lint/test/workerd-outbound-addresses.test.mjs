@@ -38,13 +38,14 @@
 //     written only through `connect()`. workerd hands such a host to the
 //     resolver, whose calls are the machine's own (the kernel's netlink, a
 //     unix socket), and it dials nothing;
-//   - by a name that resolves to a local address, `localhost`. A Worker
-//     allowed local addresses is asked for the same name in the same run and
-//     reaches the listener, so the name is seen to resolve to it. The Worker
-//     sent the gateway's way fails every way, and the listener accepts no
-//     connection but the first Worker's.
+//   - by a name that resolves to a local address, `localhost`.
 //
-// The last is not watched under strace. A resolver given a name makes calls
+// In the same run a Worker allowed local addresses is asked for one of them,
+// or for the same name, and reaches the listener. So the listener is seen to
+// be there and the name to resolve to it, and it accepts no connection but
+// that Worker's. That much is tried on every machine.
+//
+// The name is not watched under strace. A resolver given a name makes calls
 // of its own, which differ by machine, and it may connect a datagram socket
 // to each address it found to put them in order, which strace writes as it
 // writes a dial. What the listener accepted is the same on every machine.
@@ -224,7 +225,26 @@ function assertRefused(run, hosts) {
   for (const host of hosts) assert.deepEqual(run.answers[host], REFUSED, `asked for ${host}`);
 }
 
-test("sent the gateway's way out, a Worker reaches no address that is not public, and workerd dials nothing", { skip, timeout: 120_000 }, async () => {
+/**
+ * Asked for each of `hosts`, the Worker sent the gateway's way out reaches the
+ * listener by none, and a Worker allowed local addresses, asked for `control`
+ * in the same run, reaches it.
+ */
+async function assertNoneReached(hosts, control) {
+  const run = await asked({ hosts, allowedLocal: control });
+  assert.deepEqual(run.allowed, REACHED);
+  assertRefused(run, hosts);
+  // Every request the listener saw is the allowed Worker's, and it accepted
+  // no connection that carried none.
+  assert.deepEqual(run.arrived, arrivalsOf(ALLOWED_LOCAL));
+  assert.equal(run.silent, 0);
+}
+
+test("sent the gateway's way out, a Worker reaches no address that is not public, however it is written: a Worker allowed local addresses reaches the listener at one of them", { timeout: 60_000 }, async () => {
+  await assertNoneReached([...NOT_PUBLIC, ...READ_BY_THE_RESOLVER], "127.0.0.1");
+});
+
+test("asked for an address that is not public, as workerd reads one, it dials nothing", { skip, timeout: 120_000 }, async () => {
   assertWatched();
   const run = await asked({ hosts: NOT_PUBLIC, watch: true });
   assertRefused(run, NOT_PUBLIC);
@@ -234,7 +254,7 @@ test("sent the gateway's way out, a Worker reaches no address that is not public
   assert.equal(run.silent, 0);
 });
 
-test("nor loopback as only the system's resolver reads an address: what workerd asks is the machine's own, and it dials nothing", { skip, timeout: 60_000 }, async () => {
+test("asked for loopback as only the system's resolver reads an address, what workerd asks is the machine's own, and it dials nothing", { skip, timeout: 60_000 }, async () => {
   assertWatched();
   const run = await asked({ hosts: READ_BY_THE_RESOLVER, watch: true });
   assertRefused(run, READ_BY_THE_RESOLVER);
@@ -249,14 +269,6 @@ test("nor loopback as only the system's resolver reads an address: what workerd 
   assert.equal(run.silent, 0);
 });
 
-test("nor a name that resolves to a local address: a Worker allowed local addresses reaches the listener by it, and the gateway's way out does not", { timeout: 60_000 }, async () => {
-  const run = await asked({ hosts: [LOCAL_NAME], allowedLocal: LOCAL_NAME });
-  // The name resolves to the listener's address, and workerd dials it for a
-  // Worker that may.
-  assert.deepEqual(run.allowed, REACHED);
-  assertRefused(run, [LOCAL_NAME]);
-  // Every request the listener saw is the allowed Worker's, and it accepted
-  // no connection that carried none.
-  assert.deepEqual(run.arrived, arrivalsOf(ALLOWED_LOCAL));
-  assert.equal(run.silent, 0);
+test("sent the gateway's way out, a Worker reaches no name that resolves to a local address: a Worker allowed local addresses reaches the listener by it", { timeout: 60_000 }, async () => {
+  await assertNoneReached([LOCAL_NAME], LOCAL_NAME);
 });

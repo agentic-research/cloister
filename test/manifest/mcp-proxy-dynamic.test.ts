@@ -25,7 +25,9 @@ import { LISTED_TOOL_MEMBERS, McpProxyToolBackend } from "../../src/manifest/bac
 import { instantiate } from "../../src/manifest/runtime.ts";
 import type { Env } from "../../src/types.ts";
 import type { Gateway, HttpForwardBackend } from "../../src/manifest/types.ts";
-import { boundedQuote, clientMessageDefinition, definitionRefusal, upstreamRpcRefusal } from "../../src/backends.ts";
+import {
+  JsonRpcInvocationError, boundedQuote, clientMessageDefinition, definitionRefusal, upstreamRpcRefusal,
+} from "../../src/backends.ts";
 import mcpSchema from "../../src/generated/mcp/protocol.2026-07-28.json";
 
 // ── Helpers ────────────────────────────────────────────────────────────────
@@ -934,6 +936,58 @@ describe("McpProxyToolBackend — protocolMode: 'auto' downgrade", () => {
     expect(initializeCount).toBe(1);
     // Derived catalog populated via the legacy path.
     expect(b.tools().map(t => t.name).sort()).toEqual(["mache_find_callers", "mache_get_overview"]);
+  });
+});
+
+describe("McpProxyToolBackend — where a call goes (threat model §21.2)", () => {
+  const TOOLS = [{ name: "mache_x", description: "x", inputSchemaJson: '{"type":"object"}' }];
+  /** Arguments that each name a place, some as a declaration names one. */
+  const NAMING_ANOTHER_PLACE = {
+    url:            "http://other.example/mcp",
+    host:           "other.example",
+    serviceBinding: "OTHER_MCP",
+    urlBinding:     "OTHER_MCP_URL",
+  };
+
+  it("a call whose arguments name another place goes to the upstream the declaration names, by its URL or its binding", async () => {
+    const asked: string[] = [];
+    const upstream = (via: string) => async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+      asked.push(`${via} ${request.url}`);
+      const { params } = await request.json() as { params: { arguments: unknown } };
+      return jsonResponse({ content: [{ type: "text", text: JSON.stringify(params.arguments) }] });
+    };
+    const env = {
+      MACHE_MCP:     { fetch: upstream("the binding") },
+      MACHE_MCP_URL: "http://mache.stub/mcp",
+      OTHER_MCP:     { fetch: upstream("another binding") },
+      OTHER_MCP_URL: "http://other.example/mcp",
+    } as unknown as Env;
+    const declared: HttpForwardBackend[] = [
+      { protocolMode: "current", urlBinding: "MACHE_MCP_URL", tools: TOOLS },
+      { protocolMode: "current", serviceBinding: "MACHE_MCP", urlBinding: "", tools: TOOLS },
+    ];
+    for (const spec of declared) {
+      const backend = new McpProxyToolBackend(spec, "mache_", upstream("the network"));
+      const result = await backend.invoke("mache_x", NAMING_ANOTHER_PLACE, env);
+      // The arguments reached the tool, so the call was the one asked for.
+      expect(result).toMatchObject({ content: [{ type: "text", text: JSON.stringify(NAMING_ANOTHER_PLACE) }] });
+    }
+    expect(asked).toEqual(["the network http://mache.stub/mcp", "the binding http://localhost/mcp"]);
+  });
+
+  it("a call to an upstream whose declared names nothing binds is refused by those names, and asks nothing", async () => {
+    const { fetcher, calls } = mockFetch(() => jsonResponse({ content: [] }));
+    const spec: HttpForwardBackend = {
+      protocolMode: "current", serviceBinding: "MACHE_MCP", urlBinding: "MACHE_MCP_URL", tools: TOOLS,
+    };
+    const backend = new McpProxyToolBackend(spec, "mache_", fetcher);
+    const env = { OTHER_MCP_URL: "http://other.example/mcp" } as unknown as Env;
+    await expect(backend.invoke("mache_x", NAMING_ANOTHER_PLACE, env)).rejects.toThrow(new JsonRpcInvocationError(
+      -32603,
+      'manifest: neither service binding "MACHE_MCP" nor URL var "MACHE_MCP_URL" configured — cannot route mache_* calls',
+    ));
+    expect(calls).toEqual([]);
   });
 });
 

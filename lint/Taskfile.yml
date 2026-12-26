@@ -81,9 +81,14 @@ tasks:
       - node lint/runtime-processes.mjs
 
   lint:guarantees:
-    desc: "What holds each of core's five guarantees (ADR-0081 §2), in core and on every placement kind: GUARANTEES in lint/guarantees.mjs states them word for word as the ADR does, cites tests and CI jobs that check them, and lists each gap with the work that ends it. A cited test is one the gate runs, registered once under that title, and run to its end (lint/lib/test-registrations.mjs reports a skip, a condition, a loop, an early return or a skipping hook as not run); a cited CI job runs on every pull request into main with no condition of its own, ci-ok fails when it fails, and one of its steps runs exactly `task <name>` from the root; a gap's exit names a bead, a repo#N issue or an ADR."
+    desc: "What holds each of core's five guarantees (ADR-0081 §2), in core and on every placement kind: GUARANTEES in lint/guarantees.mjs states them word for word as the ADR does, cites tests and CI jobs that check them, and lists each gap with the work that ends it. What a citation must be is lint/lib/evidence.mjs's, which lint:test-contract reads too. A cited test is one the gate runs, registered once under that title, and run to its end (lint/lib/test-registrations.mjs reports a skip, a condition, a list the file computes, an early return or a skipping hook as not run); a cited CI job runs on every pull request into main with no condition of its own, ci-ok fails when it fails, and one of its steps runs exactly `task <name>` from the root; a gap's exit names a bead, a repo#N issue or an ADR."
     cmds:
       - node lint/guarantees.mjs
+
+  lint:test-contract:
+    desc: "Each row of the threat model's test contract (docs/security/threat-model.md §11, and the tables of §13 and §20–§22) cites what holds it by name: a test by its file's path and its title, which the gate runs to its end, a rail `task lint` runs, or a CI job ci-ok fails on. One that nothing in the gate holds, or not all of it, says **OPEN** and names the bead, issue or ADR that closes it. A test file named elsewhere in the document is one the gate runs, and a title after it is held. The document is read with a Markdown parser (lint/lib/markdown.mjs), and a section headed \"Status update\", which says what held on its date, is not read. It checks that a citation runs, not that it is right."
+    cmds:
+      - node lint/test-contract.mjs
 
   lint:conflict-markers:
     desc: "No merge-conflict markers (<<<<<<< , ||||||| , =======, >>>>>>> ) at line start in any tracked text file (cloister-991e65). Two diff3 base markers reached CHANGELOG.md, one already on main, because nothing parses markdown."

@@ -23,8 +23,9 @@
 //     links are followed from once it is folded in.
 //   - Out of scope: http(s)://, mailto:, URIs with the protocol-relative
 //     `//` form, and a fragment (`#section`, alone or after a path). GitHub
-//     gives a heading its id from the heading as it renders it, so reading
-//     one needs a Markdown parser, and this tree declares none.
+//     gives a heading its id from the heading as it renders it, so checking
+//     one means reading the headings with a Markdown parser and writing each
+//     id as GitHub does, which this rail does not.
 //
 // ── Run ──────────────────────────────────────────────────────────────────
 //

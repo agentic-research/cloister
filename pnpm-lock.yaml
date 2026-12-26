@@ -223,6 +223,9 @@ importers:
       jsdom:
         specifier: 25.0.1
         version: 25.0.1(supports-color@10.2.2)
+      marked:
+        specifier: ^16.4.2
+        version: 16.4.2
       mermaid:
         specifier: 12.4.1
         version: 12.4.1

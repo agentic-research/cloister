@@ -1,6 +1,6 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { env, runInDurableObject } from "cloudflare:test";
-import { beforeEach, describe, expect, it } from "vitest";
+import { assert, beforeEach, describe, expect, it } from "vitest";
 import leaseCounterVectors from "../../interlace-spec/0.1.0/test-vectors/lease-counter.json";
 import {
   ERR_BAD_REQUEST_SIG,
@@ -862,11 +862,9 @@ describe("verifyAndUpsertLease — replay defense", () => {
     const first  = await verifyAndUpsertLease({ policy: GOLDEN_POLICY, ...baseArgs(), req: req1 });
     const second = await verifyAndUpsertLease({ policy: GOLDEN_POLICY, ...baseArgs(), req: req2 });
 
-    expect("code" in first).toBe(false);  // first: clean pass
-    if ("code" in first) return;
+    assert(!("code" in first));  // first: clean pass
 
-    expect("code" in second).toBe(true);  // second: replay rejected
-    if (!("code" in second)) return;
+    assert("code" in second);  // second: replay rejected
     expect(second.code).toBe(-32004);  // ERR_REPLAY
     expect(second.message).toMatch(/replayed/i);
   });
@@ -900,8 +898,7 @@ describe("verifyAndUpsertLease — replay defense", () => {
       })),
     });
 
-    expect("code" in second).toBe(true);
-    if (!("code" in second)) return;
+    assert("code" in second);
     // Rejected — as replay if the nonce is checked first, or as a bad
     // signature because the body changed under a signature that covers it.
     // Either is correct and fail-closed; what must never happen is a pass.

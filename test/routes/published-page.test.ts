@@ -166,14 +166,14 @@ describe("each answer the gateway lets a cache keep", () => {
     const page = PAGES.get(pathname);
     if (page === undefined) {
       expect([null, "no-store"]).toContain(answer.headers.get("cache-control"));
-      return;
-    }
-    expect(answer.status).toBe(200);
-    expect(headersOf(answer)).toEqual({ ...page, etag });
+    } else {
+      expect(answer.status).toBe(200);
+      expect(headersOf(answer)).toEqual({ ...page, etag });
 
-    const held = await ask("GET", pathname, { "if-none-match": etag });
-    const { "content-type": _type, ...fields } = page;
-    expect(held.status).toBe(304);
-    expect(headersOf(held)).toEqual({ ...fields, etag });
+      const held = await ask("GET", pathname, { "if-none-match": etag });
+      const { "content-type": _type, ...fields } = page;
+      expect(held.status).toBe(304);
+      expect(headersOf(held)).toEqual({ ...fields, etag });
+    }
   });
 });

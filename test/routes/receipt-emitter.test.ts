@@ -1,6 +1,6 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { env } from "cloudflare:test";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { assert, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   INTERLACE_RECEIPT_HEADER,
   buildHeadersCommittedBytes,
@@ -70,8 +70,7 @@ describe("attachReceipt — per-request receipt emission", () => {
     expect(wrapped.headers.get(INTERLACE_RECEIPT_HEADER)).not.toBeNull();
     const headerValue = wrapped.headers.get(INTERLACE_RECEIPT_HEADER)!;
     const decoded = decodeReceiptHeader(headerValue);
-    expect(decoded.ok).toBe(true);
-    if (!decoded.ok) return;
+    assert(decoded.ok);
 
     // Signature must verify
     const canon = encodeCommitment(decoded.value.commitment);
@@ -193,8 +192,7 @@ describe("attachReceipt — per-request receipt emission", () => {
     });
     const wrapped = await attachReceipt(resp, ctx);
     const decoded = decodeReceiptHeader(wrapped.headers.get(INTERLACE_RECEIPT_HEADER) ?? "");
-    expect(decoded.ok).toBe(true);
-    if (!decoded.ok) return;
+    assert(decoded.ok);
     expect(await verifyEd25519(PUB, decoded.value.signature, encodeCommitment(decoded.value.commitment))).toBe(true);
     const bodyHash = await sha256(new TextEncoder().encode(body));
     expect(Array.from(decoded.value.commitment.bodyHash)).toEqual(Array.from(bodyHash));

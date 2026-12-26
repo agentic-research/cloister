@@ -17,6 +17,7 @@ import { describe, expect, it } from "vitest";
 import { buildServiceRegistry } from "../../src/manifest/vault-proxy-services.ts";
 import type { Gateway, VaultProxyServiceConfig } from "../../src/manifest/types.ts";
 import { instantiate } from "../../src/manifest/runtime.ts";
+import { clusterGateways } from "../helpers/shipped-gateway.ts";
 import { NOT_AFTER } from "../wire/fixtures/cert-chain.ts";
 
 const ACTOR_STUB = {
@@ -338,6 +339,16 @@ describe("buildServiceRegistry — pure-module conversion (cloister-8f57f0)", ()
     };
     const registry = buildServiceRegistry([cfg]);
     expect(registry.get("no-subs-typed")!.defaultAllowedSubs).toEqual([]);
+  });
+});
+
+describe("the vault services the cluster directories ship", () => {
+  it("each admits no caller: an operator names the harness identity it grants", () => {
+    const shipped = [...clusterGateways].flatMap(([path, { vaultProxyServices }]) =>
+      [...buildServiceRegistry(vaultProxyServices ?? []).values()]
+        .map(({ name, defaultAllowedSubs }) => ({ path, name, defaultAllowedSubs })));
+    expect(shipped.map(({ name }) => name)).toContain("anthropic");
+    expect(shipped.filter(({ defaultAllowedSubs }) => defaultAllowedSubs.length > 0)).toEqual([]);
   });
 });
 

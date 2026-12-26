@@ -50,18 +50,10 @@ describe("deriveClusterTenantKek", () => {
     expect(a).toBe(b);
   });
 
-  it("produces independent outputs for different tenantName (no shared bytes)", async () => {
+  it("produces independent outputs for different tenantName", async () => {
     const alice = await deriveClusterTenantKek(text("root-kek-A"), "alice");
     const bob = await deriveClusterTenantKek(text("root-kek-A"), "bob");
     expect(alice).not.toBe(bob);
-    // Hex strings are byte-for-byte different (HKDF property — no
-    // partial-match leaks).
-    for (let i = 0; i < alice.length; i += 2) {
-      if (alice.slice(i, i + 2) !== bob.slice(i, i + 2)) {
-        return; // at least one byte differs — pass
-      }
-    }
-    throw new Error("alice and bob KEKs are byte-identical");
   });
 
   it("produces independent outputs for different rootKek (cluster-master rotation)", async () => {

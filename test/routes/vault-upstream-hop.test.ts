@@ -104,21 +104,20 @@ const STRATEGIES: Array<[InjectionStrategy, Array<"GET" | "POST">]> = [
 ];
 
 describe("a request to an upstream follows no redirect", () => {
-  STRATEGIES.forEach(([injection, methods], index) => {
-    for (const method of methods) {
-      it(`the vault's Durable Object returns the redirect (${injection.kind}, ${method})`, async () => {
-        const peer = nextPeer();
-        const name = `redirecting-${index}-${method.toLowerCase()}`;
-        await storeInVault(peer, name, REDIRECTING_BASE);
-        const res = await route(peer, service(name, REDIRECTING_BASE, injection))
-          .handle(call(name, [], method), env as unknown as Env);
-        expect(res.status).toBe(307);
-        // The upstream's Location reaches the caller as it wrote it: the
-        // vault returns the answer's headers unchanged (vault-upstream-answer.test.ts).
-        expect(res.headers.get("location")).toBe("https://api.openai.com/v1/redirected");
-      });
-    }
-  });
+  it.each(STRATEGIES.flatMap(([injection, methods]) => methods.map((method) => ({ injection, method }))))(
+    "the vault's Durable Object returns the redirect ($injection.kind, $method)",
+    async ({ injection, method }) => {
+      const peer = nextPeer();
+      const name = "redirecting";
+      await storeInVault(peer, name, REDIRECTING_BASE);
+      const res = await route(peer, service(name, REDIRECTING_BASE, injection))
+        .handle(call(name, [], method), env as unknown as Env);
+      expect(res.status).toBe(307);
+      // The upstream's Location reaches the caller as it wrote it: the
+      // vault returns the answer's headers unchanged (vault-upstream-answer.test.ts).
+      expect(res.headers.get("location")).toBe("https://api.openai.com/v1/redirected");
+    },
+  );
 
   it("an audit passthrough returns the redirect", async () => {
     const svc = service("redirecting-passthrough", REDIRECTING_BASE, { kind: "passthrough" });

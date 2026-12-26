@@ -159,14 +159,12 @@ describe("credential-isolation/v1 injection vectors, through the vault's Durable
     expect(vectors.length).toBeGreaterThanOrEqual(8);
   });
 
-  vectors.forEach(([file, v], index) => {
-    it(`${file}: ${v.name}`, async () => {
-      const sent = await runThroughVault(v, index);
-      const expected = v.expected_upstream_request;
-      expect(sent.method).toBe(expected.method);
-      expect(sent.url).toBe(expected.url);
-      expect(headerSet(sent.headers)).toEqual(headerSet(headerEntries(v, expected.headers)));
-      expect(sent.body).toBe(expected.body);
-    });
+  it.each(vectors.map(([file, v], index) => ({ file, name: v.name, v, index })))("$file: $name", async ({ v, index }) => {
+    const sent = await runThroughVault(v, index);
+    const expected = v.expected_upstream_request;
+    expect(sent.method).toBe(expected.method);
+    expect(sent.url).toBe(expected.url);
+    expect(headerSet(sent.headers)).toEqual(headerSet(headerEntries(v, expected.headers)));
+    expect(sent.body).toBe(expected.body);
   });
 });

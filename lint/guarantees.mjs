@@ -25,36 +25,21 @@
 //   - a gap whose exit names no work (a bead, an issue in a named repository or
 //     an ADR, as ADR-0080 asks of an exemption), and an ADR docs/adr/ lacks.
 //
-// What it checks is that each citation names a check that runs, not that the
-// check is right. A test that checks the wrong thing passes here; review is
-// what catches it, as ADR-0082 found of the injection tests. Nor does it read
-// whether a merge waits for `ci-ok`: that is main's branch protection, a
-// setting of the repository and not a file in it.
+// lint/lib/evidence.mjs checks the citations. It checks that each names a
+// check that runs, not that the check is right.
 //
 // Exit 0 clean, 1 on problems.
 
-import { readFileSync, readdirSync } from "node:fs";
-import { dirname, matchesGlob, resolve } from "node:path";
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import ts from "typescript";
-import { parse as parseYaml } from "yaml";
 
 import { PLACEMENT_KINDS } from "../cli/lib/cluster/connections.mjs";
-import { discoverNodeTests } from "../cli/lib/dev/test-runner.mjs";
-import { namedExits } from "./lib/citations.mjs";
-import { parseScript } from "./lib/scripts.mjs";
-import { listedTasks } from "./lib/task-list.mjs";
-import { testsIn } from "./lib/test-registrations.mjs";
-import { trackedFiles } from "./lib/tracked-files.mjs";
+import { GATE_JOB, evidenceIn } from "./lib/evidence.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const GUARANTEES_ADR = "docs/adr/0081-cloister-is-a-core-drivers-and-features.md";
-export const CI_WORKFLOW = ".github/workflows/ci.yml";
-// The job docs/ARCHITECTURE.md names as "the one check to require": it fails
-// unless each job it needs passed.
-export const GATE_JOB = "ci-ok";
-export const DEFAULT_BRANCH = "main";
 
 const test = (file, title) => ({ test: file, title });
 const ci = (job, task) => ({ job, task });
@@ -366,91 +351,6 @@ export const GUARANTEES = Object.freeze([
   },
 ]);
 
-// ── What the gate runs ──────────────────────────────────────────────────────
-
-/** The string list a property of an object literal holds, [] when it has none, or null when it is not one. */
-function stringList(object, name) {
-  const prop = object.properties.find((p) => ts.isPropertyAssignment(p) && p.name.getText() === name);
-  if (prop === undefined) return [];
-  const value = prop.initializer;
-  if (!ts.isArrayLiteralExpression(value)) return null;
-  const out = value.elements.map((e) => (ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e) ? e.text : null));
-  return out.includes(null) ? null : out;
-}
-
-/**
- * vitest's `test.include` and `test.exclude`, read from vitest.config.ts with
- * TypeScript's parser. Lists written any other way are refused, not guessed at.
- */
-export function vitestGlobs(root = ROOT) {
-  const path = "vitest.config.ts";
-  const source = parseScript(path, readFileSync(resolve(root, path), "utf8"));
-  const exported = source.statements.find(ts.isExportAssignment)?.expression;
-  const config = exported !== undefined && ts.isCallExpression(exported) ? exported.arguments[0] : exported;
-  const testBlock = config !== undefined && ts.isObjectLiteralExpression(config)
-    ? config.properties.find((p) => ts.isPropertyAssignment(p) && p.name.getText() === "test")?.initializer
-    : undefined;
-  if (testBlock === undefined || !ts.isObjectLiteralExpression(testBlock)) {
-    throw new Error(`${path} exports no test object this rail can read`);
-  }
-  const include = stringList(testBlock, "include");
-  const exclude = stringList(testBlock, "exclude");
-  if (include === null || exclude === null || include.length === 0) {
-    throw new Error(`${path}'s test.include and test.exclude are not lists of strings written out`);
-  }
-  return { include, exclude };
-}
-
-/**
- * Which runner the gate runs a test file with: "node" for a file the Node
- * runner discovers, "vitest" for one vitest.config.ts includes and does not
- * exclude, or null.
- */
-export function gateRunners(root = ROOT, { node = discoverNodeTests(root), globs = vitestGlobs(root) } = {}) {
-  const discovered = new Set(node);
-  return (path) => {
-    if (discovered.has(path)) return "node";
-    if (globs.include.some((g) => matchesGlob(path, g)) && !globs.exclude.some((g) => matchesGlob(path, g))) return "vitest";
-    return null;
-  };
-}
-
-/** The CI workflow, as YAML 1.2 reads it (so its `on:` key is the string "on"). */
-export function ciWorkflow(root = ROOT) {
-  return parseYaml(readFileSync(resolve(root, CI_WORKFLOW), "utf8")) ?? {};
-}
-
-/**
- * Why the workflow may not run on every pull request into the default branch,
- * or null. Its `pull_request` trigger may name branches, one of them the
- * default branch, and filter on nothing else: a path, type or ignore filter
- * leaves some pull requests unchecked, and this rail does not read which.
- */
-export function triggerProblem(workflow) {
-  const on = workflow?.on;
-  if (on === "pull_request" || (Array.isArray(on) && on.includes("pull_request"))) return null;
-  if (on === null || typeof on !== "object" || Array.isArray(on) || !Object.hasOwn(on, "pull_request")) {
-    return `${CI_WORKFLOW} does not run on pull_request, so a change is not checked before it merges`;
-  }
-  const pr = on.pull_request;
-  if (pr === null) return null;
-  if (typeof pr !== "object" || Array.isArray(pr)) return `${CI_WORKFLOW}'s pull_request trigger is not a mapping this rail reads`;
-  const filters = Object.keys(pr).filter((key) => key !== "branches");
-  if (filters.length > 0) {
-    return `${CI_WORKFLOW} runs on a pull request only as its ${filters.join(", ")} filter allows, so not on every change`;
-  }
-  if (pr.branches !== undefined && !(Array.isArray(pr.branches) && pr.branches.includes(DEFAULT_BRANCH))) {
-    return `${CI_WORKFLOW} runs on a pull request only into ${JSON.stringify(pr.branches)}, which does not name ${DEFAULT_BRANCH}`;
-  }
-  return null;
-}
-
-/** A job's `needs`, which GitHub reads as a list whether it is written as one or as a single name. */
-function needsOf(job) {
-  const needs = job?.needs;
-  return needs === undefined ? [] : [].concat(needs);
-}
-
 // ── What ADR-0081 states ────────────────────────────────────────────────────
 
 const SECTION = "### 2. What core guarantees, in every deployment";
@@ -481,20 +381,12 @@ export function adrGuarantees(root = ROOT) {
   return items;
 }
 
-/** The ADR numbers docs/adr/ holds, as `ADR-NNNN`. */
-export function adrNumbers(root = ROOT) {
-  return new Set(
-    readdirSync(resolve(root, "docs/adr"))
-      .map((name) => /^(\d{4})-.*\.md$/.exec(name)?.[1])
-      .filter(Boolean)
-      .map((n) => `ADR-${n}`),
-  );
-}
-
 // ── The check ───────────────────────────────────────────────────────────────
 
 /**
- * Every way the map breaks its rules, as one sentence each.
+ * Every way the map breaks its rules, as one sentence each. `world` is what the
+ * citations are checked against, in place of any part of the repository's
+ * (`evidenceIn`).
  *
  * @returns {{problems: string[], tests: number, jobs: number, gaps: number}}
  */
@@ -502,13 +394,9 @@ export function guaranteeProblems(root = ROOT, {
   guarantees = GUARANTEES,
   placements = PLACEMENT_KINDS,
   stated = adrGuarantees(root),
-  tracked = new Set(trackedFiles(root)),
-  runnerOf = gateRunners(root),
-  workflow = ciWorkflow(root),
-  tasks = listedTasks(root),
-  adrs = adrNumbers(root),
-  read = (file) => readFileSync(resolve(root, file), "utf8"),
+  ...world
 } = {}) {
+  const evidence = evidenceIn(root, world);
   const problems = [];
   const where = (index, cell) => `guarantee ${index + 1} ${cell === "core" ? "in core" : `on ${cell}`}`;
 
@@ -521,75 +409,23 @@ export function guaranteeProblems(root = ROOT, {
     }
   });
 
-  const registered = new Map();
-  const testsOf = (file) => {
-    if (!registered.has(file)) registered.set(file, testsIn(file, read(file)));
-    return registered.get(file);
-  };
-  const jobs = workflow.jobs ?? {};
-  const gate = jobs[GATE_JOB];
   const counts = { tests: 0, jobs: 0, gaps: 0 };
-  let triggerRead = false;
-
-  const checkTest = ({ test: file, title }, at) => {
-    counts.tests++;
-    if (!tracked.has(file)) return problems.push(`${at} cites ${file}, which is not a tracked file`);
-    if (runnerOf(file) === null) {
-      return problems.push(`${at} cites ${file}, which no gate runs: the Node runner does not discover it, and vitest.config.ts does not include it`);
+  const checkEvidence = (cited, at) => {
+    if (typeof cited?.test === "string" && typeof cited.title === "string") {
+      counts.tests++;
+      problems.push(...evidence.test(cited.test, cited.title).map((p) => `${at} ${p}`));
+    } else if (typeof cited?.job === "string" && typeof cited.task === "string") {
+      if (counts.jobs++ === 0) problems.push(...evidence.workflow());
+      problems.push(...evidence.job(cited.job, cited.task).map((p) => `${at} ${p}`));
+    } else {
+      problems.push(`${at} cites ${JSON.stringify(cited)}, which is neither a test nor a CI job`);
     }
-    const matching = testsOf(file).filter((t) => t.title === title);
-    if (matching.length === 0) return problems.push(`${at} cites ${JSON.stringify(title)} in ${file}, which registers no test of that title`);
-    if (matching.length > 1) {
-      return problems.push(`${at} cites ${JSON.stringify(title)} in ${file}, which registers ${matching.length} tests of that title, at lines ${matching.map((t) => t.line).join(", ")}`);
-    }
-    const [found] = matching;
-    if (found.unrun !== null) {
-      problems.push(`${at} cites ${JSON.stringify(title)} at ${file}:${found.line}, which may not run, or may end without failing: ${found.unrun}`);
-    }
-  };
-
-  const checkJob = ({ job, task }, at) => {
-    counts.jobs++;
-    if (!triggerRead) {
-      triggerRead = true;
-      const trigger = triggerProblem(workflow);
-      if (trigger !== null) problems.push(trigger);
-      if (gate === undefined) problems.push(`${CI_WORKFLOW} declares no ${GATE_JOB} job, the one that fails when a job it needs fails`);
-    }
-    const declared = jobs[job];
-    if (declared === undefined) return problems.push(`${at} cites CI job ${job}, which ${CI_WORKFLOW} does not declare`);
-    if (declared.if !== undefined) problems.push(`${at} cites CI job ${job}, which runs only if ${JSON.stringify(declared.if)}`);
-    if (declared["continue-on-error"] !== undefined) problems.push(`${at} cites CI job ${job}, which sets continue-on-error`);
-    if (gate !== undefined && !needsOf(gate).includes(job)) {
-      problems.push(`${at} cites CI job ${job}, which ${GATE_JOB} does not need, so ${GATE_JOB} passes when it fails`);
-    }
-    if (!tasks.has(task)) problems.push(`${at} cites task ${task}, which Task does not list`);
-    const directory = workflow.defaults?.run?.["working-directory"] ?? declared.defaults?.run?.["working-directory"];
-    if (directory !== undefined) problems.push(`${at} cites CI job ${job}, whose steps run from ${JSON.stringify(directory)}, not the root`);
-    const steps = (declared.steps ?? []).filter((s) => typeof s?.run === "string" && s.run.trim() === `task ${task}`);
-    if (steps.length === 0) {
-      problems.push(`${at} cites CI job ${job} for task ${task}, and none of its steps runs exactly \`task ${task}\``);
-    } else if (steps.every((s) => s.if !== undefined || s["continue-on-error"] !== undefined || s["working-directory"] !== undefined)) {
-      problems.push(`${at} cites CI job ${job} for task ${task}, whose step runs only on a condition, may fail, or runs from another directory`);
-    }
-  };
-
-  const checkEvidence = (evidence, at) => {
-    if (evidence && typeof evidence.test === "string" && typeof evidence.title === "string") return checkTest(evidence, at);
-    if (evidence && typeof evidence.job === "string" && typeof evidence.task === "string") return checkJob(evidence, at);
-    problems.push(`${at} cites ${JSON.stringify(evidence)}, which is neither a test nor a CI job`);
   };
 
   const checkGap = (g, at) => {
     counts.gaps++;
     if (typeof g?.gap !== "string" || g.gap.trim() === "") problems.push(`${at} lists a gap that says nothing`);
-    const exits = namedExits(typeof g?.exit === "string" ? g.exit : "");
-    if (exits.length === 0) {
-      problems.push(`${at} lists a gap whose exit names no work: a bead, an issue in a named repository (repo#N) or an ADR`);
-    }
-    for (const adr of exits.filter((e) => e.startsWith("ADR-"))) {
-      if (!adrs.has(adr)) problems.push(`${at} lists a gap whose exit names ${adr}, which docs/adr/ does not hold`);
-    }
+    problems.push(...evidence.exit(typeof g?.exit === "string" ? g.exit : "").map((p) => `${at} lists a gap whose exit ${p}`));
   };
 
   const checkCell = (cell, at) => {
