@@ -268,7 +268,7 @@ test("each builtin SOCKET_BUILTINS lists connects to a unix socket by its path",
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const path = join(dir, "s.sock");
   const server = createServer((socket) => socket.destroy());
-  await new Promise((listening, failed) => server.once("error", failed).listen(path, listening));
+  await new Promise((listening, failed) => server.once("error", failed).listen({ path }, listening));
   t.after(() => new Promise((closed) => server.close(closed)));
   for (const [name, connect] of Object.entries(CONNECTORS)) {
     let timer;

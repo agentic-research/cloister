@@ -219,7 +219,7 @@ test("nono: --allow-unix-socket reaches the UDS seam", { skip: SKIP }, async () 
   const sockDir = realpathSync(mkdtempSync("/tmp/nono-uds-"));
   const sock = join(sockDir, "s.sock");
   const server = createServer((c) => { c.on("error", () => {}); c.end("uds-hello"); });
-  await new Promise((res) => server.listen(sock, res));
+  await new Promise((res) => server.listen({ path: sock }, res));
   try {
     const r = await confinedAsync([
       process.execPath, "-e",

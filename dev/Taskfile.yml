@@ -55,9 +55,9 @@ tasks:
         if command -v jq >/dev/null 2>&1; then printf '%s\n' "$resp" | jq .; else printf '%s\n' "$resp"; fi
 
   companion:stub:
-    desc: Run a local stub of cloister-companion (ADR-0005). HTTP listener on :8385 that decodes capnp ToolCall and returns canned ToolResult — lets `task dev` exercise leylineNet backends without a real Rust companion.
+    desc: Run a local stub of cloister-companion (ADR-0005). HTTP listener on 127.0.0.1:8385 that decodes capnp ToolCall and returns canned ToolResult — lets `task dev` exercise leylineNet backends without a real Rust companion.
     cmds:
-      - 'echo "[task] stub-companion starting on :8385 (PORT=N to override, STUB_COMPANION_VERBOSE=1 for per-request logs)"'
+      - 'echo "[task] stub-companion starting on 127.0.0.1:8385 (PORT=N to override, STUB_COMPANION_VERBOSE=1 for per-request logs)"'
       - node dev/stub-companion.mjs
 
   smoke:leyline-stub:
@@ -359,7 +359,7 @@ tasks:
         exit 1
 
   image:run:
-    desc: "Build, load, and run the cloister OCI image locally (cloister-a3681d). One-stop for `I want to validate it works in the container` — chains image → image:load → docker run with what every placement gives the gateway's host: this checkout's gateway/, read-only, at /etc/cloister, where the image's command finds the config `task cluster:toml` renders (ADR-0090 §4), and its state, the named volume cloister-do, at /data; 8787 forwarded. Foreground; Ctrl+C stops it. Extra args via `task image:run -- -d` pass through to `docker run` (-d to detach, --name foo, etc.). The gateway runs alone, its connections unwired: the image gives no address, so each fails at its first dial (ADR-0075 §14), and the run gives the gateway the authority of each address it gives, none, as CLOISTER_AUTHORITIES={}, without which the gateway stops at start (§18). `task cluster:up` runs it with its bundles, each connection's address given."
+    desc: "Build, load, and run the cloister OCI image locally (cloister-a3681d). One-stop for `I want to validate it works in the container` — chains image → image:load → docker run with what every placement gives the gateway's host: this checkout's gateway/, read-only, at /etc/cloister, where the image's command finds the config `task cluster:toml` renders (ADR-0090 §4), and its state, the named volume cloister-do, at /data; 8787 published on this host's loopback alone (ADR-0078 §5). Foreground; Ctrl+C stops it. Extra args via `task image:run -- -d` pass through to `docker run` (-d to detach, --name foo, `-p <address>:<port>:8787` to publish it elsewhere too, etc.). The gateway runs alone, its connections unwired: the image gives no address, so each fails at its first dial (ADR-0075 §14), and the run gives the gateway the authority of each address it gives, none, as CLOISTER_AUTHORITIES={}, without which the gateway stops at start (§18). `task cluster:up` runs it with its bundles, each connection's address given."
     deps: [image:load]
     vars:
       TAG: '{{.TAG | default "0.1.0"}}'
@@ -372,9 +372,11 @@ tasks:
       # compose mounts it (dev/test/image-run.test.mjs holds the two mounts to
       # the paths the CLI writes them at). The run gives no address, so it
       # gives the gateway no authority, `{}` (ADR-0075 §18; the same test
-      # holds it). CLI_ARGS pass through to `docker run` so the user can add
-      # -d, --env, --name, etc. without editing the Taskfile.
-      - 'docker run --rm -p 8787:8787 -v cloister-do:/data -v "{{.ROOT_DIR}}/gateway:/etc/cloister:ro" -e "CLOISTER_AUTHORITIES={}" {{.CLI_ARGS | default ""}} cloister:{{.TAG}}'
+      # holds it). The port is published on this host's loopback, as compose
+      # publishes one (ADR-0078 §5; the same test). CLI_ARGS pass through to
+      # `docker run` so the user can add -d, --env, --name, etc. without
+      # editing the Taskfile.
+      - 'docker run --rm -p 127.0.0.1:8787:8787 -v cloister-do:/data -v "{{.ROOT_DIR}}/gateway:/etc/cloister:ro" -e "CLOISTER_AUTHORITIES={}" {{.CLI_ARGS | default ""}} cloister:{{.TAG}}'
 
   image:check:
     desc: Validate melange.yaml + apko.yaml syntax without running a real build

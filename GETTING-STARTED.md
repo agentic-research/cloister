@@ -186,6 +186,13 @@ directory in `SSL_CERT_DIR`, and `task serve:local` hands those two on from
 the shell
 ([ADR-0013](docs/adr/0013-slice-grant-enforcement.md), amended 2026-12-20).
 
+**Where it listens:** at `127.0.0.1:8787`, so no other machine reaches it
+([ADR-0078 §5](docs/adr/0078-needs-are-declared-once-every-placement-provides-them.md)).
+The image's config listens at every address of its container, and this run
+gives workerd another. `task serve:local -- --socket-addr=mcp=<address>:8787`
+moves it for a run: `mcp` is the port's name in `cluster.toml`, and workerd
+takes the last address it is given.
+
 **Where DO SQLite lands:** Path B writes to `/data/do` by default (the OCI
 image keeps its store at `/data`, the gateway's declared state, per
 [ADR-0078 §4](docs/adr/0078-needs-are-declared-once-every-placement-provides-them.md)).
@@ -214,7 +221,7 @@ workerd-direct path closer to the OCI image's runtime shape.
 **OCI image path (third option for macOS, mirrors production):**
 `task image:run` composes the full build → load → retag → docker run
 pipeline, with the gateway's state, the named volume `cloister-do`,
-mounted at `/data`. One command:
+mounted at `/data`, and publishes the gateway at `127.0.0.1:8787`. One command:
 
 ```sh
 task image:run                   # build + load + run, foreground
@@ -269,9 +276,9 @@ Ctrl-C stops every process, and so does the end of a hypervisor-tier
 bundle's process. The launcher exits with the highest status a process ended
 with by itself, so a run it stopped with every bundle up exits 0.
 
-All three paths bind cloister-router on `:8787`. Storage paths differ
-slightly (`wrangler` uses `.wrangler/state/...`, `workerd` uses
-`/data/do` or `$CLOISTER_DO_PATH`, `cluster:dev` uses
+All three paths serve cloister-router on this machine's loopback, at 8787.
+Storage paths differ slightly (`wrangler` uses `.wrangler/state/...`,
+`workerd` uses `/data/do` or `$CLOISTER_DO_PATH`, `cluster:dev` uses
 `$HOME/.cache/cloister-dev/do/`); the DO API is identical.
 
 ### Optional path D — a workload in a microVM (macOS arm64)
@@ -777,7 +784,7 @@ If the second call returns `fn main()` info, the chain
 ```sh
 task apk:keygen   # one-time — generate the melange signing key
 task image:load   # melange build → apko compose → docker load, as cloister:0.1.0
-docker run --rm -p 8787:8787 -v cloister-do:/data \
+docker run --rm -p 127.0.0.1:8787:8787 -v cloister-do:/data \
   -v "$PWD/gateway:/etc/cloister:ro" -e 'CLOISTER_AUTHORITIES={}' cloister:0.1.0
 ```
 

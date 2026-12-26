@@ -34,7 +34,7 @@ const refusal = (/** @type {typeof netCreateServer} */ createServer, /** @type {
   new Promise((/** @type {(refused: (Error & {code?: string}) | null) => void} */ resolve) => {
     const server = createServer((client) => client.destroy());
     server.once("error", resolve);
-    server.listen(address, () => server.close(() => resolve(null)));
+    server.listen({ host: address.host, port: address.port }, () => server.close(() => resolve(null)));
   });
 
 /**

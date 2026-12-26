@@ -42,6 +42,12 @@
 //   where host runs have always kept them (ADR-0023), and the directory
 //   `task do:harden` locks down. It is given as
 //   `--directory-path=do-storage=<path>`, and must exist.
+// - Where the gateway listens. The config writes a socket for each port its
+//   host declares, at every address for a TCP one, as a container's network
+//   reaches it there. This run is on the operator's machine, so it gives each
+//   the address a run on this host gives a bundle's port
+//   (`hostRunSockets`): loopback, at the port's own number (ADR-0078 §5,
+//   amended 2026-12-26), as `--socket-addr=<port's name>=<address>`.
 //
 // And in workerd's environment, what a placement writes for the gateway's
 // host, where this host keeps the certificates it trusts, and nothing else
@@ -92,7 +98,9 @@
 // --external-addr=cloister.MACHE_MCP=127.0.0.1:9000` moves one peer for that
 // run, and the gateway names the moved address in its requests to it. Given
 // to workerd past this run, the flag would move the peer and not the
-// authority the gateway names.
+// authority the gateway names. One that moves a socket of the gateway's own
+// (`--socket-addr`) goes to workerd as it is: nothing else reads that
+// address, and workerd takes the last it is given for a socket.
 
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -101,7 +109,7 @@ import { isAbsolute, join } from "node:path";
 
 import { endWith, listenForStop, stopSignalHeard } from "../cli/lib/child-processes.mjs";
 import { secretVariableLines, secretVariables } from "../cli/lib/cluster/compose-placement.mjs";
-import { envSource, hostTarget } from "../cli/lib/cluster/connections.mjs";
+import { envSource, hostAddresses, hostTarget } from "../cli/lib/cluster/connections.mjs";
 import { GATEWAY_BINDINGS, GATEWAY_CONFIG_FILE, gatewayServiceBindings } from "../cli/lib/cluster/gateway-config.mjs";
 import { gatewayHost } from "../cli/lib/cluster/gateway-host.mjs";
 import { GATEWAY_TEMPLATE } from "../cli/lib/cluster/generate.mjs";
@@ -158,6 +166,21 @@ export function hostRunAddresses(cluster) {
     declared[row.service] = at;
   }
   return { ...declared, ...HAND_ADDRESSES };
+}
+
+/**
+ * Where the gateway, run on this host, listens, by the socket of its config:
+ * each TCP port of its host at the address a run on this host gives a
+ * bundle's port (`hostAddresses`, ADR-0078 §5), this host's loopback at the
+ * port's own number. The render names a socket for its port. A port served
+ * on a unix socket is left at the path the config writes.
+ *
+ * @param {object} cluster a parsed cluster
+ * @returns {Record<string, string>}
+ */
+export function hostRunSockets(cluster) {
+  const { ports } = hostAddresses(gatewayHost(cluster));
+  return Object.fromEntries([...ports].map(([name, at]) => [name, `${at.host}:${at.number}`]));
 }
 
 /**
@@ -291,17 +314,19 @@ export function serveEnvironment(cluster, env = process.env, authorities = {}) {
 /**
  * workerd's arguments for a run of a rendered gateway config: the image's
  * command (GATEWAY_ARGS) with this run's config and import path, then where
- * the store is kept, a flag per external service, and what follows `--`.
+ * the store is kept, a flag per external service, one per socket, and what
+ * follows `--`.
  *
  * @param {object} [run]
  * @param {string} [run.config] the rendered config to serve
  * @param {string} [run.importPath] the directory that holds cloister/code.capnp
  * @param {string | null} [run.store] the directory the Durable Objects are kept in, or null to leave the config's
  * @param {Readonly<Record<string, string>>} [run.addresses] service name → address (`hostRunAddresses`)
+ * @param {Readonly<Record<string, string>>} [run.sockets] socket name → the address it listens at (`hostRunSockets`)
  * @param {string[]} [run.extra] arguments given after `--`, last
  * @returns {string[]}
  */
-export function serveArgs({ config = GATEWAY_CONFIG_FILE, importPath = BUILD_IMPORT_PATH, store = HOST_STORE, addresses = {}, extra = [] } = {}) {
+export function serveArgs({ config = GATEWAY_CONFIG_FILE, importPath = BUILD_IMPORT_PATH, store = HOST_STORE, addresses = {}, sockets = {}, extra = [] } = {}) {
   return [
     "serve",
     "--experimental",
@@ -309,6 +334,7 @@ export function serveArgs({ config = GATEWAY_CONFIG_FILE, importPath = BUILD_IMP
     config,
     ...(store === null ? [] : [`--directory-path=${STORE_SERVICE}=${store}`]),
     ...Object.entries(addresses).map(([service, address]) => `--external-addr=${service}=${address}`),
+    ...Object.entries(sockets).map(([socket, address]) => `--socket-addr=${socket}=${address}`),
     ...extra,
   ];
 }
@@ -354,7 +380,7 @@ async function main(argv) {
     process.exit(1);
   }
   const workerd = workerdBinary();
-  const child = spawn(workerd, serveArgs({ store, addresses, extra }), { stdio: "inherit", env: environment });
+  const child = spawn(workerd, serveArgs({ store, addresses, sockets: hostRunSockets(cluster), extra }), { stdio: "inherit", env: environment });
   // Each signal that asks this to stop asks workerd to, and this ends when
   // workerd does: by the first of them (`endWith`), or with workerd's status
   // when none asked. One this did not hear (SIGQUIT, once) ended this and left

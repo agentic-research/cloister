@@ -173,7 +173,10 @@ directory:
   - the declaration, as a `json` binding: `CLOISTER_GATEWAY`, embedding
     `gateway.json`;
   - each connection's binding and external service (ADR-0075 §14);
-  - a socket for each port the host declares;
+  - a socket for each port the host declares, at every address where it is a
+    TCP port, as a container's network reaches it there
+    ([ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md)
+    §5); a run on the operator's own machine gives it that machine's loopback;
   - its state at `/data`
     ([ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md) §4);
   - the no-network Worker ([ADR-0013](0013-slice-grant-enforcement.md));
