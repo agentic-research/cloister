@@ -275,6 +275,11 @@ for a companion Worker, costs the routes its binding serves.
 
 A shim port that is cloister's or a companion's is refused.
 
+The shim signs what it forwards with the run's certificates. It takes a request
+from any program on the machine that names it by a loopback name, and none that
+a web page asked for
+([what it forwards](../src/harness-shim/README.md#what-it-forwards)).
+
 ### What a run keeps
 
 The harness shim keeps each receipt it verifies on `/mcp`, with what the

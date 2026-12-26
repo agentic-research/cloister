@@ -100,7 +100,13 @@ service name, and is injected inside cloister.
 
 ## What it forwards
 
-The shim forwards a request to two of the gateway's surfaces alone, the paths
+The shim takes a request that a program on its machine sends it by a loopback
+name, and none that a web page asked for: it signs what it forwards, and a
+browser sends what the pages it shows ask it to (ADR-0040, amended twice
+2026-12-26). Every program on the machine that reaches its port is answered
+alike, the harness or another.
+
+It forwards a request to two of the gateway's surfaces alone, the paths
 [`src/manifest/route-paths.ts`](../manifest/route-paths.ts) writes and the
 gateway's routes read: the MCP edge, `/mcp`, and the vault proxy, every path
 beneath `/vault/proxy/`. It reads a request's target onto the gateway's origin
@@ -110,6 +116,8 @@ certificate:
 
 | Request | Answer |
 |---|---|
+| one whose `Host` is not `127.0.0.1`, `localhost` or `[::1]`, at any port | `403 {"error":"shim_not_a_loopback_name","names":["127.0.0.1","localhost","[::1]"]}` |
+| one a web page asked for, which a browser says by `Origin`, or by a `Sec-Fetch-Site` other than `none` | `403 {"error":"shim_sent_by_a_page"}` |
 | a path on neither surface | `404 {"error":"shim_not_a_surface","surfaces":["/mcp","/vault/proxy/"]}` |
 | a target that is not a path (absolute-form, `*`) | `400 {"error":"shim_not_a_path"}` |
 
@@ -299,6 +307,12 @@ The shim doesn't change that boundary; it only carries the lease.
   breaks off do so for the harness, the next request answered; and a gateway
   asked over TLS, on a connection the shim keeps for less time than workerd
   does.
+- **Whose requests it takes** — `lint/test/harness-shim-callers.test.mjs` asks
+  the shim by other names, and sends it each kind of request a web page can
+  make, with the lines Chromium 158 was seen to write, and watches it answer
+  each itself, asking for no certificate and sending nothing; a program's
+  request by each loopback name, and one for an address a person typed, reach
+  the gateway.
 - **What it forwards** — `lint/test/harness-shim-surfaces.test.mjs` sends the
   shim other routes the gateway serves, and targets that are not paths, and
   watches it answer each itself, asking for no certificate and sending
