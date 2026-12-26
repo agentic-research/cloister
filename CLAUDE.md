@@ -462,7 +462,11 @@ says. Don't edit `CHANGELOG.md`; `task changelog:fold` writes it.
   enforces and then fails closed at `resolveCABundle` with
   `-32005 CA bundle unavailable`. Unsetting `INTERLACE_ROOT_PUBKEY`
   alone does **not** disable the gate. Granularity is the deployment
-  binding, NOT a per-request bypass.
+  binding, NOT a per-request bypass. An open gate admits programs, and the web
+  pages `ALLOWED_ORIGINS` names, an empty one naming none: `unnamedPage`
+  (`src/routes/web-page.ts`) is its one reader, asked there and at `/mcp`,
+  before the request is read, whatever the gate's posture (ADR-0015 and
+  ADR-0053, amended 2026-12-26).
   The verified `VerifiedLease` (peerFp + scope + cert DER + sig)
   is threaded into `callTool` so the cross-DO `bead_create` orchestrator
   can write attestation rows against the same cert that authorized the

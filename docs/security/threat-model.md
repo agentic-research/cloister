@@ -15,6 +15,20 @@ audit_log: _agent_log/theoretical-foundations-analyst_2026-05-09_agent_log.md (g
 > that it is open — is recorded in §11 *Test contract*. Do not skip §11; that
 > is where the tests-vs-claims accounting lives.
 
+## Status update 2026-12-26 — the gateway serves a web page its operator names
+
+A browser writes whose page asked for a request, and the gateway asks it in two
+places: at `/mcp`, before it reads anything else of the request, and at a lease
+gate that is off. Each serves a page whose origin `ALLOWED_ORIGINS` names, and
+an empty setting names none (§6.7; ADR-0015 and ADR-0053, amended 2026-12-26).
+In §11 three rows are added to group L:
+
+| Row | Change | Test |
+|---|---|---|
+| L.39 | **Added**: `/mcp` serves a web page the operator names, and no other | `test/routes/web-page.test.ts` |
+| L.40 | **Added**: a lease gate that is off admits a web page the operator names, and no other | `test/routes/lease-gate.test.ts`, `test/routes/web-page.test.ts` |
+| L.41 | **Added, open**: what the gateway serves with no lease, it serves by the names its operator gives it | `cloister-ca2582` |
+
 ## Status update 2026-12-26 — the harness shim takes what a program on its machine sends it
 
 The shim signs what it forwards. It takes a request that a program on its
@@ -1101,7 +1115,8 @@ between active and prev — is a non-issue because both are public.
 records each refusal once, as a structured `lease_gate` event. The event
 carries the code, the reason, the route's path, the method and the scope
 asked for. A refusal for want of a CA bundle also carries the error that made
-the bundle unavailable, as `err` (ADR-0085, amended 2026-12-21).
+the bundle unavailable, as `err`, and one of a web page the page's origin
+(ADR-0085, amended 2026-12-21 and 2026-12-26).
 
 | # | Adversary capability | Defensive invariant | Status |
 |---|---|---|---|
@@ -1125,6 +1140,23 @@ said it required a lease.
 | 6.6.3 | Widen authority through the token | One scope per request, and the gate checks the lease covers it; the token carries that scope only | Shipped; same test |
 | 6.6.4 | Replay a token request | The gate's nonce and counter checks (§6.2) apply as on every lease-gated route | By construction |
 | 6.6.5 | Use a stolen token | The token is a bearer token for 300 s: notme's delegated signer refuses `cnf`, so cloister cannot bind it to the lease's key | **Residual**: binding needs notme to accept a key binding the delegated issuer verified |
+
+### 6.7 Whose page asks (ADR-0015 and ADR-0053, amended 2026-12-26)
+
+A browser is one of the programs that reach a gateway, and it sends what the
+pages it shows ask for. It writes whose page asked in `Origin`, on every request
+but a `GET` or a `HEAD`, and on one of those when a page of another origin is
+to read the answer. Where a lease is asked for, the lease decides, and a page
+has none unless one was given to it. Where none is, `Origin` is what tells a
+page's request from a program's. One function reads it, and the operator's
+`ALLOWED_ORIGINS` (`unnamedPage`, `src/routes/web-page.ts`).
+
+| # | Adversary capability | Defensive invariant | Status |
+|---|---|---|---|
+| 6.7.1 | A page an operator visits asks for a tool at `/mcp` | The edge asks whose page it is before it reads the request, whatever the gate's posture | §11 row L.39 |
+| 6.7.2 | A page asks a gateway whose gate is off for something a lease is asked for elsewhere: a push, a disclosure, a route added later | The gate refuses it as a caller with no lease, in the one door each such route uses | §11 row L.40 |
+| 6.7.3 | A page of an origin near one the operator names: another scheme, port or subdomain | An entry names one origin, or each port of one scheme and host, compared as a URL parser reads them | §11 row L.39 |
+| 6.7.4 | A request that names the gateway by a name its operator did not give it | What is served with no lease is served by any name the gateway is reached by | **Open**, §11 row L.41 |
 
 ## 7. Seam: counter writes (TrustStore.applyLeaseCounter)
 
@@ -1514,6 +1546,9 @@ that it is the right test.
 | L.36 | How much a peer that may push keeps in the blob store is bounded. One upload is held to the registry's cap, and one left unfinished to a day; how many a peer opens and commits is held to nothing | **OPEN**: a bound on what one peer keeps, and the test of it (`cloister-ca2582`) |
 | L.37 | The registry takes a manifest once its repository holds each content the manifest names, as the blob or the manifest that its field and its descriptor's media type say it is. It asks the repository's own rows, once the gate has admitted the push: the refusal of a content another repository holds is the refusal of one none does, byte for byte, and nothing is written for it. A manifest the registry takes gets its own row and none for what it mentions, so what a repository could not read it still cannot. The trust store, which answers every lease check too, is asked about at most 1,000 contents in a call (ADR-0029, amended 2026-12-25) | `test/routes/oci-registry-push.test.ts` (`refuses an image's manifest until the repository holds its config and each layer, naming each it lacks, and stores nothing`, `asks for an index's manifests as manifests: a blob of the same bytes is none, and a manifest is no layer`, `asks the trust store about ${NAMED_PER_CALL} at a time, and reads each part's answer`, `a manifest pushed without a lease is told nothing of what its repository holds`), `test/routes/oci-cross-tenant-isolation.test.ts` (`a manifest that names another repository's content is refused as one that names what no repository holds`, `a manifest the registry takes gives its repository none of the contents it mentions`) |
 | L.38 | How much of an upload has arrived is told, and an upload is ended, by a request the gate admits as a push to the repository it was opened for, and by no other: with no lease each is refused before a store is asked, and through another repository each gets the answer an upload that never was gets. A body that says where in the upload it goes (`Content-Range`) goes there or nowhere: the store compares the two in the step that would write it, before the request has the upload, so a refused one takes it from no other. An upload that ends while a request is writing to it ends for that request too (ADR-0029, amended 2026-12-25) | `test/routes/oci-registry-push.test.ts` (`%s of an upload without auth headers -> 401 DENIED, and no store is asked`, `%s is refused with another repository's lease, and answered %i with its own`, `session is scoped to its repo (different repo on PUT -> 404)`, `a chunk that says which bytes of its upload it is follows the ones before it, or is refused and told where the next one begins`, `an upload its client ends while a request is sending its parts is no more: that request finds none, and leaves nothing`), `test/storage/blob-uploads.test.ts` (`one that says it begins anywhere else is refused, told where that is, and takes nothing`) |
+| L.39 | `/mcp` serves a web page whose origin `ALLOWED_ORIGINS` names, and no other. A request that carries another `Origin` is answered 403 before its body is read, whatever its method and whether the lease gate is off or on, under no header by which a browser lets the page read the answer, and the log names the origin. An entry names the one origin it is, written as a browser writes one, or with `*` for its port each port of its scheme and host. `*` alone names every page, and an empty setting none. An entry that is none of these names nothing, and the refusal's log line lists it. A named page's answers are a program's with the headers its browser reads, which the receipt covers, and its preflight is answered (ADR-0015, amended 2026-12-26) | `test/routes/web-page.test.ts` (`$setting names the pages of its origins and no other`, `%j names none`, `%s is no origin as a browser writes one, so it names none, and the refusal says so`, `is refused by %s when the operator does not name the page, whether the lease gate is off or on`, `is refused before its message is read, whatever it holds`, `is refused with the entries of the setting that are no origin in the log`, `is answered as a program's is when the operator names the page, and its browser is told the page may read it: $what`, `carries a receipt over what its browser is told, which the page may read, when the operator names the page`, `which it may, with each header it asks to send, when the operator names the page`) |
+| L.40 | A lease gate that is off, which it is in dev mode with no authority alone, admits a program, and a web page the operator names. Another page's request is refused as one with no lease, and the refusal's event names the page, so of a route of any kind the page gets what is served with no lease and nothing a lease is asked for. A gate that enforces reads no `Origin`: the lease decides (ADR-0053, amended 2026-12-26) | `test/routes/lease-gate.test.ts` (`dev opt-out (no authority): a web page passes where the operator names its origin, and is refused as a caller with no lease where not`, `an enforcing gate asks for a lease alone, whatever page asked`, `a refusal of a web page names the page`), `test/routes/web-page.test.ts` (`gets what is served with no lease, and nothing a lease is asked for, whatever the kind of route`, `gets what a program does when the operator names the page`) |
+| L.41 | What the gateway serves with no lease, it serves by the names its operator gives it | **OPEN**: it is served by any name the gateway is reached by, until the gateway holds a request's `Host` to the names it answers to, and the test of it (`cloister-ca2582`) |
 
 ### C. The certificate chain
 

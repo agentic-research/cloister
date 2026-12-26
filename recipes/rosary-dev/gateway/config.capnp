@@ -268,9 +268,9 @@ const cloisterWorker :Workerd.Worker = (
       text = "",
     ),
     # Two settings: the bead store, "do" or "rsry" (ADR-0033 D5), "do" when
-    # empty or null; and the origins CORS admits, comma-separated, any origin
-    # when empty or null. Not secrets, but values of one deployment all the
-    # same.
+    # empty or null; and the origins of the web pages the gateway serves,
+    # comma-separated, none when empty or null (ADR-0015, amended 2026-12-26).
+    # Not secrets, but values of one deployment all the same.
     ( name = "BEAD_STORAGE_BACKEND",
       text = "",
     ),
@@ -299,7 +299,7 @@ const cloisterWorker :Workerd.Worker = (
     # with and of the one the image's code was built with. The gateway reads
     # all three when it starts.
     ( name = "CLOISTER_GATEWAY", json = embed "gateway.json" ),
-    ( name = "CLOISTER_TEMPLATE_RENDERED", text = "sha256:bc8376791a87391afe9c7272300397bd5cc6a3e45168efa8d159eb6f2034334b" ),
+    ( name = "CLOISTER_TEMPLATE_RENDERED", text = "sha256:0ebeb5031e43f02be3734cfc69289b1bb03c999b6c073451ca117f9818040f72" ),
     ( name = "CLOISTER_TEMPLATE_BUILT", text = Code.templateDigest ),
     # The authority the host dials each binding at, which every placement
     # sets in the host's environment from the addresses it gives. The gateway

@@ -255,28 +255,6 @@ describe("McpEdgeRoute HTTP methods", () => {
     expect(res.headers.get("Allow")).toBe("POST");
     expect(await res.text()).toBe("method not allowed");
   });
-
-  it("GET /mcp echoes the request Origin in Access-Control-Allow-Origin (default)", async () => {
-    const route = new McpEdgeRoute([], GOLDEN_GATEWAY);
-    const res = await route.handle(
-      new Request("http://x/mcp", { headers: { Origin: "https://app.example.com" } }),
-      fakeEnv(), createExecutionContext(),
-    );
-    expect(res.status).toBe(405);
-    expect(res.headers.get("Access-Control-Allow-Origin")).toBe("https://app.example.com");
-    await res.body?.cancel();
-  });
-
-  it("GET /mcp returns 'null' ACAO for an Origin not in ALLOWED_ORIGINS", async () => {
-    const route = new McpEdgeRoute([], GOLDEN_GATEWAY);
-    const res = await route.handle(
-      new Request("http://x/mcp", { headers: { Origin: "https://evil.example" } }),
-      { ALLOWED_ORIGINS: "https://app.example.com" } as unknown as Env, createExecutionContext(),
-    );
-    expect(res.status).toBe(405);
-    expect(res.headers.get("Access-Control-Allow-Origin")).toBe("null");
-    await res.body?.cancel();
-  });
 });
 
 // ── Sessionless protocol surface (ADR-0015 Phase 2 / SEP-2575) ────────────

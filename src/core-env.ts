@@ -219,6 +219,14 @@ export interface CoreEnv {
   /// lease is refused, except in dev mode, where `DEV_CA_MASTER` gives the
   /// authority and the gate is off with neither (`resolveLeaseGate`, ADR-0053).
   INTERLACE_ROOT_PUBKEY?: string | null;
+  /// The web pages the gateway serves, by their origins, comma-separated. An
+  /// entry is an origin as a browser writes it, or one with `*` for its port,
+  /// which names every port: "https://app.example,http://localhost:*". `*`
+  /// alone names every page, and unset, null or empty names none. `/mcp`
+  /// serves no other page, and nor does any route behind the lease gate while
+  /// it is off (ADR-0015 and ADR-0053, amended 2026-12-26). Read ONLY by
+  /// src/routes/web-page.ts (`lint:trust-env-locality`).
+  ALLOWED_ORIGINS?: string | null;
   /// Interlace ACTOR fingerprint — "sha256:<64 lowercase hex>" over the master
   /// public key. Read ONLY by src/routes/actor-fingerprint.ts
   /// (`lint:trust-env-locality`).

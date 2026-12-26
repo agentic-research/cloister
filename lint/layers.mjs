@@ -109,6 +109,7 @@ export const LAYERS = Object.freeze({
   "src/wire/lease-envelope.ts": "core/authority",
   "src/routes/lease-gate.ts": "core/authority",
   "src/routes/lease-scope.ts": "core/authority",
+  "src/routes/web-page.ts": "core/authority",
   "src/routes/actor-fingerprint.ts": "core/authority",
   "src/routes/pre-auth-budget.ts": "core/authority",
   "src/routes/bundle-auth.ts": "core/authority",
@@ -159,10 +160,10 @@ export const LAYERS = Object.freeze({
   // ── core: support ──────────────────────────────────────────────────────
   // What core needs and that carries no policy of its own: the structured
   // log the trust surface writes (lint:log-shape), a store's alarm, kept set,
-  // base64, hex, decimal, the text of a public key and media types, atomic
-  // file writes, canonical paths, the file a command's name runs, telling a
-  // script from an import, and the environment core reads, which every
-  // placement provides.
+  // base64, hex, decimal, the text of a public key, media types and URLs,
+  // atomic file writes, canonical paths, the file a command's name runs,
+  // telling a script from an import, and the environment core reads, which
+  // every placement provides.
   "src/core-env.ts": "core/support",
   "src/obs/": "core/support",
   "src/storage/alarm.ts": "core/support",
@@ -171,6 +172,7 @@ export const LAYERS = Object.freeze({
   "src/wire/hex.ts": "core/support",
   "src/wire/media-type.ts": "core/support",
   "src/wire/public-key.ts": "core/support",
+  "src/wire/url.ts": "core/support",
   "cli/lib/canonical-path.mjs": "core/support",
   "cli/lib/atomic-write.mjs": "core/support",
   "cli/lib/started-as-script.mjs": "core/support",
@@ -306,7 +308,6 @@ export const LAYERS = Object.freeze({
   "src/wire/bounded-body.ts": "feature/mcp-gateway",
   "src/tool-schemas/": "feature/mcp-gateway",
   "src/manifest/spec.ts": "feature/mcp-gateway",
-  "src/cors.ts": "feature/mcp-gateway",
   "src/router.ts": "feature/mcp-gateway",
   "src/memoize/": "feature/mcp-gateway",
   "src/beads.ts": "feature/beads",

@@ -80,6 +80,13 @@ dispatcher does, with the binding and the error's type (`relayed`,
 [ADR-0002](0002-edge-router-protocol-agnostic-backends.md), amended
 2026-12-25).
 
+**Amended 2026-12-26:** a gate that is off refuses the request of a web page
+the operator does not name
+([ADR-0053](0053-lease-gate-authority-resolution.md), amended 2026-12-26), and
+that refusal's event carries the page's `origin`, as its browser wrote it. Where
+`ALLOWED_ORIGINS` holds entries that are no origin, and so name no page, the
+event lists them, as `not_origins`.
+
 ## Consequences
 
 - **Volume.** Each refused request is one event, so a flood of refused

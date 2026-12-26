@@ -11,7 +11,8 @@
 
 import { upstreamUrl } from "../../vault/src/inject.ts";
 import { bindingText, type BindingName, type HttpEndpoint } from "../core-env.ts";
-import { beneath, parsedUrl, pathBeneath, type Claim } from "../manifest/route-claims.ts";
+import { beneath, pathBeneath, type Claim } from "../manifest/route-claims.ts";
+import { parsedUrl } from "../wire/url.ts";
 import { logEvent } from "../obs/log.ts";
 import { claimMatcher, type EdgeRoute } from "../router.ts";
 import type { Env } from "../types.ts";

@@ -16,7 +16,6 @@ src/
 ├── blob-store.ts        # BlobStore Durable Object (content-addressed bytes, ADR-0003)
 ├── trust-store.ts       # TrustStore Durable Object (lease counters + receipts + CA bundles, ADR-0012)
 ├── vault-store.ts       # CredentialVault Durable Object (ADR-0013 + ADR-0014)
-├── cors.ts              # ALLOWED_ORIGINS allowlist + CORS helpers
 ├── types.ts             # Env shape (workerd bindings)
 │
 ├── routes/              # EdgeRoute implementations
@@ -27,6 +26,7 @@ src/
 │   ├── well-known-identity.ts     # GET /.well-known/cloister/identity
 │   ├── well-known-mcp-registry.ts # GET /.well-known/cloister/mcp-registry (ADR-0016)
 │   ├── lease-middleware.ts        # Interlace lease verification (ADR-0007); gates /mcp + disclosure
+│   ├── web-page.ts                # which web pages the operator names (ALLOWED_ORIGINS; ADR-0015)
 │   ├── bead-create-orchestrator.ts# Cross-DO bead_create handoff (ADR-0012 / §13.4) — Step 2 routes by BEAD_STORAGE_BACKEND env var (cloister-c8b907)
 │   ├── disclosure.ts              # GET /interlace/peers/{fp} (peer attestation chain)
 │   ├── ca-bundle.ts               # GET /interlace/ca-bundle/[epoch] (RECEIPTS.md §2.3)

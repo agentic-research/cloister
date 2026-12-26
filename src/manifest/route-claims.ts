@@ -24,6 +24,7 @@
 // pattern as URLPattern reads the patterns it accepts (`claimSegments`), and a
 // test holds the reading to URLPattern's (test/manifest/route-claims.test.ts).
 
+import { parsedUrl } from "../wire/url.ts";
 import { MCP_PATH, VAULT_PROXY_PATH, VAULT_PROXY_PREFIX } from "./route-paths.ts";
 import type { Route, RouteKind, TenantDispatchRow } from "./types.ts";
 
@@ -127,8 +128,9 @@ const claim = (methods: ClaimMethods, pathname: string): Claim => ({ methods, pa
 /** Where each fixed kind is mounted, and what its route answers there. */
 export const FIXED_MOUNTS = {
   health: { path: HEALTH_PATH, claims: [claim(READ, HEALTH_PATH)] },
-  // The edge answers every method at its path: POST, and the 405 for the rest
-  // under the header a browser's client reads it by, which the Router's lacks.
+  // The edge answers every method at its path: POST, a preflight, and the 405
+  // for the rest under the headers a page the operator names reads it by,
+  // which the Router's lacks.
   mcp: { path: MCP_PATH, claims: [claim("any", MCP_PATH)] },
   serviceBindingProxy: { path: "/identity", claims: [claim("any", IDENTITY_PROXY_PATH)] },
   wellKnownInterlace: {
@@ -177,16 +179,6 @@ export const FIXED_MOUNTS = {
 
 /** The characters URLPattern's pattern syntax reads as other than themselves. */
 const PATTERN_SYNTAX = new Set(["\\", ":", "*", "(", ")", "{", "}", "?", "+"]);
-
-/** What a URL parser (WHATWG URL) reads `text` as, or undefined when it reads no URL. */
-export function parsedUrl(text: string, base?: string): URL | undefined {
-  try {
-    return new URL(text, base);
-  } catch {
-    // The parser refuses it; what it read is the answer, not the error.
-    return undefined;
-  }
-}
 
 /**
  * Why `path` names no place a request reaches, or undefined when it names

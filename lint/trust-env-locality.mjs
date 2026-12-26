@@ -18,7 +18,9 @@
 // fail closed on empty). Those make emptiness SAFE at each resolver; this rail
 // keeps every trust-secret read INSIDE a resolver so a new one can't reintroduce
 // the scatter. INTERLACE_ROOT_PUBKEY is owned by lint:lease-gate-source; this
-// covers the rest. Extend OWNED when a new trust-secret binding lands.
+// covers the rest. Extend OWNED when a new trust-secret binding lands, or a
+// setting a trust decision rests on, as ALLOWED_ORIGINS is: which web pages the
+// gateway serves.
 
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -47,6 +49,7 @@ export const OWNED = [
   { name: "DEV_PASSTHROUGH_SERVICES", allow: ["src/routes/vault-proxy-route.ts"] },
   { name: "INTERLACE_ACTOR_FP",       allow: ["src/routes/actor-fingerprint.ts"] },
   { name: "INTERLACE_DISCLOSURE_HMAC_KEY", allow: ["src/routes/disclosure.ts"] },
+  { name: "ALLOWED_ORIGINS",          allow: ["src/routes/web-page.ts"] },
 ];
 
 /**

@@ -435,7 +435,8 @@ test("a binding the template takes from the environment stays so when the gatewa
   // test/storage/ca-bundle-source.test.ts,
   // test/routes/well-known-identity.test.ts, test/routes/disclosure.test.ts,
   // test/routes/actor-fingerprint.test.ts, test/spec/interlace-receipts.test.ts,
-  // test/routes/bead-create-orchestrator-backend.test.ts, test/cors.test.ts).
+  // test/routes/bead-create-orchestrator-backend.test.ts,
+  // test/routes/web-page.test.ts).
   // A value added here gets one.
   assert.deepEqual(templateEnvironment(TEMPLATE), [
     "VAULT_KEK_SOURCE",

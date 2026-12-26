@@ -204,4 +204,4 @@ RECEIPT_EPOCH        = ""    # numeric epoch stamp aligned to lease cert epoch
 # ── Settings ───────────────────────────────────────────────────────────────
 # Values of one deployment that are not secrets: a deployment sets them here.
 BEAD_STORAGE_BACKEND = ""    # "do" or "rsry" (ADR-0033 D5); empty = "do"
-ALLOWED_ORIGINS      = ""    # comma-separated CORS origins; empty = any origin
+ALLOWED_ORIGINS      = ""    # origins of the web pages served, comma-separated; empty = none (ADR-0015)

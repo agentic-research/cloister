@@ -76,6 +76,7 @@ describe("resolveLeaseGate (ADR-0053)", () => {
 describe("gateAndVerify (ADR-0053 flow)", () => {
   const req = new Request("http://x/mcp", { method: "POST", body: "{}" });
   const verify = { req, body: BODY, method: "ping", need: LEASE_ALONE, policy: GOLDEN_POLICY };
+  afterEach(() => vi.restoreAllMocks());
 
   it("dev opt-out (no authority), default → { off } (pass-through routes proceed)", async () => {
     const v = await gateAndVerify(env({ CLOISTER_MODE: "dev" }), 0, verify);
@@ -86,6 +87,29 @@ describe("gateAndVerify (ADR-0053 flow)", () => {
     const v = await gateAndVerify(env({ CLOISTER_MODE: "dev" }), 0, verify, { denyWhenOff: true });
     expect(v.kind).toBe("reject");
     if (v.kind === "reject") expect(v.code).toBe(ERR_UNAUTHENTICATED);
+  });
+
+  // An off gate is told who asks by nothing but what a browser writes: a web
+  // page's request is one with no lease unless the operator names the page
+  // (ADR-0053, amended 2026-12-26). What an entry names is held in
+  // test/routes/web-page.test.ts.
+  it("dev opt-out (no authority): a web page passes where the operator names its origin, and is refused as a caller with no lease where not", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const page = { ...verify, req: new Request("http://x/mcp", { method: "POST", body: "{}", headers: { origin: "https://app.example" } }) };
+    for (const [setting, verdict] of [
+      [undefined, { kind: "reject", code: ERR_UNAUTHENTICATED, message: "a web page asked, and ALLOWED_ORIGINS does not name its origin" }],
+      ["https://app.example", { kind: "off" }],
+    ] as const) {
+      expect(await gateAndVerify(env({ CLOISTER_MODE: "dev", ALLOWED_ORIGINS: setting }), 0, page)).toEqual(verdict);
+    }
+  });
+
+  it("an enforcing gate asks for a lease alone, whatever page asked", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const page = { ...verify, req: new Request("http://x/mcp", { method: "POST", body: "{}", headers: { origin: "https://app.example" } }) };
+    for (const setting of [undefined, "https://app.example"]) {
+      expect(await gateAndVerify(env({ ALLOWED_ORIGINS: setting }), 0, page)).toEqual(await gateAndVerify(env({}), 0, verify));
+    }
   });
 
   it("prod + no authority (rule 5) → reject ERR_CA_UNAVAILABLE (fails closed, never off)", async () => {
@@ -114,6 +138,18 @@ describe("gateAndVerify records every refusal (ADR-0085)", () => {
       target: "lease_gate", op: "verify", outcome: "refused",
       code: ERR_UNAUTHENTICATED, reason: "authentication required",
       route: "/vault/proxy/svc/v1", method: "vaultProxy", scope: "vault:proxy:svc",
+    }]);
+  });
+
+  it("a refusal of a web page names the page", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const req = new Request("http://x/v2/a/manifests/latest", { method: "PUT", body: "{}", headers: { origin: "https://page.example" } });
+    await gateAndVerify(env({ CLOISTER_MODE: "dev", ALLOWED_ORIGINS: "app.example" }), 0, { policy: GOLDEN_POLICY, req, body: BODY, method: "oci:manifest", need: scopeOf("oci", ["write", "a"]) });
+    expect(recorded(warn)).toEqual([{
+      target: "lease_gate", op: "verify", outcome: "refused",
+      code: ERR_UNAUTHENTICATED, reason: "a web page asked, and ALLOWED_ORIGINS does not name its origin",
+      route: "/v2/a/manifests/latest", method: "oci:manifest", scope: "oci:write:a",
+      origin: "https://page.example", not_origins: ["app.example"],
     }]);
   });
 

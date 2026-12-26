@@ -957,3 +957,69 @@ holds the gateway's reading of each mode, its refusals, and the default;
 mode that is not the default and leaves out one that is; and
 `test/manifest/mcp-proxy-dynamic.test.ts` holds that a mode the schema does
 not declare reaches no upstream.
+
+## Amendment 2026-12-26 — the edge serves a web page where its operator names the page's origin (`cloister-ca2582`)
+
+A browser sends what the page it shows asks for, whoever wrote the page, and
+writes whose page that is in `Origin`: Chromium 158 was seen to, on a page's
+`POST`, form, preflight and WebSocket and on a `fetch` whose answer the page is
+to read (ADR-0040, amended 2026-12-26). A program that shows no page has none to
+name. So the edge can tell whose request it is before it reads anything else,
+and its operator says which pages it serves.
+
+### Decision
+
+**`/mcp` serves a page whose origin `ALLOWED_ORIGINS` names, and no other.** One
+function reads the setting (`unnamedPage`, `src/routes/web-page.ts`), and the
+edge asks it first, whatever the request's method and whether the lease gate is
+on or off.
+
+- *What the setting names.* It is a list, comma-separated. An entry is an
+  origin as a browser writes one: a scheme, a host, and a port where it is not
+  the scheme's own (`https://app.example`, `http://localhost:3000`). `*` for
+  the port names every port (`http://localhost:*`), and `*` alone names every
+  page. **An empty setting names none, where it had named every one.** An entry
+  that is none of these names nothing. A browser writes `null` for a page whose
+  origin it does not tell, and many pages share it, so no entry names it but
+  `*`.
+- *A page that is not named* is answered 403 before its request's body is read,
+  with a JSON-RPC error: `-32000`, the code a body over the bound gets, and the
+  id of a request the edge cannot read. No header says the page may read the
+  answer, so the log is where the reason is found: one event with the page's
+  origin, and with the entries of the setting that are no origin, if it has any.
+- *A page that is named* is served as a program is. Each answer of the edge's,
+  a refusal too, carries the page's origin in `Access-Control-Allow-Origin`,
+  and `Vary: Origin`, written before the answer's receipt is signed.
+- *Its preflight is answered.* A browser asks before it sends what no form
+  could, and a request with JSON in it is one: it sends an `OPTIONS` with
+  `Origin` and `Access-Control-Request-Method` (Fetch, "CORS-preflight
+  request"). The answer is 204, and says that the page may send a `POST`, with
+  each header it asks to send. The edge reads the headers it knows and passes
+  over any other, so it keeps no list of them. The `cors` package vite bundles
+  answers so too when it is given no list.
+- *A request without `Origin`* is answered with no header for a browser. Those
+  answers had carried `*`, or the setting's first entry.
+
+A name for a page is no credential. When the lease gate is on, a named page's
+request needs the lease a program's does.
+
+### Alternatives considered
+
+- *Loopback origins by default*, as vite's dev server has it (7.3.8,
+  `defaultAllowedOrigins`). A page that another program on the machine serves
+  is no more its operator's than one on the internet, and one line of
+  configuration names it.
+- *One rule in the Router, for every route.* What the gateway publishes it
+  serves anyone, and some of it a page of any origin is to read, by the
+  specifications it is published under (ADR-0007, WebFinger and NIP-05). A
+  request the gateway relays is its peer's to refuse. The lease gate asks the
+  same function where it has no lease to go by (ADR-0053, amended 2026-12-26).
+
+### Tests
+
+`test/routes/web-page.test.ts` holds what an entry names and what it does not;
+that each method of a page that is not named is refused, in either posture of
+the gate, before its message is read; that every answer the edge writes to a
+page that is named is the one a program gets, with the two headers; the receipt
+over them; and the preflight. `lint:trust-env-locality` holds the setting to its
+one reader.
