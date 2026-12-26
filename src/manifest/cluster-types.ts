@@ -69,17 +69,7 @@ export interface Cluster {
    * see `gatewayValue` in `cli/lib/cluster/emit-gateway.mjs`.
    */
   gateway:  Gateway;
-  /**
-   * Cross-tenant edge declarations (ADR-0030 §A2 + §A4 /
-   * cloister-0e3004). Each entry names a `from` → `to` tenant pair
-   * and the `app_protocol` label classifying the traffic shape.
-   * Empty array = no cross-tenant edges (single-tenant deployments
-   * are the back-compat default).
-   *
-   * Optional in the TS mirror so pre-ADR-0030 cluster.toml continues
-   * to parse + type-check. When absent, the substrate treats it as
-   * an empty list.
-   */
+  /** Retired (ADR-0069 §4): always empty. An edge is a `connections` row. */
   edges?:   readonly EdgeSpec[];
   /**
    * Declared outbound connections (ADR-0069 §1 / cloister-991e65). Each
@@ -87,7 +77,7 @@ export interface Cluster {
    * one target row per environment. On the microvm placement each lowers to
    * a confinement/v1 §6 connect grant (ADR-0070 §4).
    *
-   * Optional in the TS mirror, like `edges`; absent = no connections.
+   * Optional in the TS mirror; absent = no connections.
    */
   connections?: readonly ConnectionSpec[];
   /**
@@ -359,27 +349,21 @@ export interface TenancySpec {
 }
 
 /**
- * Cross-tenant edge declaration (ADR-0030 §A2 + §A4 / cloister-0e3004).
- * Mirrors `manifest/cluster.capnp` `EdgeSpec` struct.
- *
- * Used for routing (§A2) + observability/policy via app_protocol (§A4).
- * Transport is operator-wired; substrate is intentionally transport-
- * agnostic (raptorq from ley-line explicitly out of scope per ADR-0030
- * §A4 / "What this is NOT").
+ * Retired (ADR-0069 §4). An edge said "tenant `from` reaches tenant `to`,
+ * speaking `appProtocol`" (ADR-0030 §A4), and nothing read one but a rail that
+ * checked the label. It is written as a connection: a `connections` row to a
+ * port `to` declares, whose `appProtocol` it takes. The type stays because
+ * capnp keeps the struct for the field's ordinal (ADR-0004), and the parser
+ * refuses an `[[edges]]` row.
  */
 export interface EdgeSpec {
-  /** Source tenant — references TenancySpec.host or InputSpec.name. */
+  /** The source tenant. */
   from: string;
-  /** Destination tenant — same resolution rules. */
+  /** The target tenant. */
   to: string;
-  /**
-   * Hybrid-namespace label per ADR-0030 §A4:
-   *   - `"art.*"`   — substrate-blessed canonical handling
-   *   - `"x-<v>-*"` — operator-extensible opaque pass-through
-   *   - other shapes rejected by `lint-app-protocol` (cloister-0fa3d7)
-   */
+  /** The label of what passed between them. A port states its own. */
   appProtocol: string;
-  /** Transport hint (e.g. `"loopback-http"`, `"uds:/path"`). Empty = default. */
+  /** What an edge declared as its transport. A connection's carrier is derived. */
   transport: string;
 }
 
@@ -461,7 +445,7 @@ export interface Bundle {
    * exposed port lowers to a §6 bind grant with `guestPort` — §6 grants are
    * derived from these and `Cluster.connections` by `cloister runtime plan`,
    * never declared on `confinement` directly. Required (not optional like
-   * `Cluster.edges`) because bundle-drift-guard.ts holds Bundle structurally
+   * `Cluster.connections`) because bundle-drift-guard.ts holds Bundle structurally
    * equal to the generated type; toml-to-cluster defaults it to `[]`.
    */
   ports: readonly PortSpec[];
@@ -739,7 +723,7 @@ export interface StoragePolicy {
  * `TypeError` with a precise message on any structural error:
  *
  *   - duplicate bundle names
- *   - a wire, retired by ADR-0075 §9
+ *   - a wire, retired by ADR-0075 §9, or an edge, retired by ADR-0069 §4
  *   - empty bundle name
  *   - bundle with unknown tier
  *
@@ -779,6 +763,14 @@ export function validateCluster(c: Cluster): void {
     throw new TypeError(
       `cluster.wires[]: ${c.wires.length} wire(s), which are retired: write each as a ` +
       `[[connections]] row and an env row on its source bound to it (ADR-0075 §9)`,
+    );
+  }
+  // An edge is a connection too (ADR-0069 §4), and the field is as empty.
+  const edges = c.edges?.length ?? 0;
+  if (edges > 0) {
+    throw new TypeError(
+      `cluster.edges[]: ${edges} edge(s), which are retired: write each as a ` +
+      `[[connections]] row to a port its target declares (ADR-0069 §4)`,
     );
   }
 }

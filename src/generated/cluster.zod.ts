@@ -201,11 +201,16 @@ export interface Gateway {
   skills: readonly SkillDeclaration[];
 }
 
+/** Retired: an edge is written as a connection (ADR-0069 §4). */
 export const EdgeSpecSchema: z.ZodType<EdgeSpec> = z.lazy(() =>
   z.object({
+    /** The source tenant. */
     from: z.string().default(""),
+    /** The target tenant. */
     to: z.string().default(""),
+    /** The label of what passed between them. A port states its own. */
     appProtocol: z.string().default(""),
+    /** What an edge declared as its transport. A connection's carrier is derived. */
     transport: z.string().default(""),
   }).strict());
 
@@ -270,7 +275,7 @@ export const ClusterSchema: z.ZodType<Cluster> = z.lazy(() =>
     routes: z.array(RouteSchema).readonly().default([]),
     /** The gateway's own identity and policy, and its vault proxy services, harness targets and skills. */
     gateway: GatewaySchema,
-    /** Cross-tenant edges: which tenant may reach which, and for what protocol. */
+    /** Retired: write each edge as a connection. The parser refuses an edge, saying what to write. */
     edges: z.array(EdgeSpecSchema).readonly().default([]),
     /** Declared outbound connections: which bundle dials which bundle's port, per environment. */
     connections: z.array(ConnectionSpecSchema).readonly().default([]),

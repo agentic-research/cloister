@@ -46,13 +46,6 @@
       "$ref": "#/$defs/Gateway",
       "description": "The gateway's own identity and policy, and its vault proxy services, harness targets and skills."
     },
-    "edges": {
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/EdgeSpec"
-      },
-      "description": "Cross-tenant edges: which tenant may reach which, and for what protocol."
-    },
     "connections": {
       "type": "array",
       "items": {
@@ -467,24 +460,6 @@
           "items": {
             "$ref": "#/$defs/SkillDeclaration"
           }
-        }
-      }
-    },
-    "EdgeSpec": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "from": {
-          "type": "string"
-        },
-        "to": {
-          "type": "string"
-        },
-        "appProtocol": {
-          "type": "string"
-        },
-        "transport": {
-          "type": "string"
         }
       }
     },

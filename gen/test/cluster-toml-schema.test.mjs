@@ -105,7 +105,6 @@ const shapeMistakes = [
   ["an unknown table under [gateway]", (t) => `${t}\n[gateway.metdata]\nname = "x"\n`, /"gateway\.metdata"/],
   ["an unknown key on a vault proxy service", (t) => `${t}\n[[gateway.vaultProxyServices]]\nname = "api"\ninjection = "authorizationBearer"\nupstreamBaseURL = "https://api.example.com"\n`, /"gateway\.vaultProxyServices\[0\]\.upstreamBaseURL"/],
   ["an unknown key on a skill", (t) => `${t}\n[[gateway.skills]]\nname = "review"\ndigets = "sha256:00"\n`, /"gateway\.skills\[0\]\.digets"/],
-  ["an unknown key on an edge", (t) => `${t}\n[[edges]]\nfrom = "a"\nto = "b"\nprotocol = "art.http"\n`, /"edges\[0\]\.protocol"/],
 ];
 for (const [label, edit, named] of shapeMistakes) {
   test(`a shape mistake is refused by the schema and by the parser: ${label}`, async () => {
@@ -178,6 +177,12 @@ const WITHHELD_CASES = {
     refusal: /\[\[wires\]\], which are retired[\s\S]*ADR-0075 §9[\s\S]*\[\[connections\]\]/,
     // Nothing a cluster.toml can write reaches the struct it held.
     unreached: "Wire",
+  },
+  "Cluster.edges": {
+    toml: `${BASE}\n[[edges]]\nfrom = "alice"\nto = "bob"\nappProtocol = "art.http"\n`,
+    schemaErrors: ['$: unexpected property "edges"'],
+    refusal: /^cluster\.toml declares \[\[edges\]\], which are retired: nothing read an edge\. What one bundle reaches of another is a \[\[connections\]\] row, to a \[\[bundles\.ports\]\] row the other declares, and its appProtocol is that port's \(ADR-0069 §4, amended 2026-12-26\)\. Remove \[\[edges\]\]$/,
+    unreached: "EdgeSpec",
   },
   "Cluster.storage": {
     toml: `${BASE}\n[storage]\ndoStoragePath = "/data/do"\n`,

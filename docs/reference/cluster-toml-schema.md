@@ -153,7 +153,7 @@ failure on the whole bundle. Cloister's parser names the table and the word.
   field in `cluster.capnp`. LLO's generator turns it into `description`, which
   is what an editor shows on hover. The cluster, bundles, ports, placements,
   connections, confinement, a bundle's state and the main input fields have
-  one. Routes, the gateway, harness targets, tenancy and edges do not yet.
+  one. Routes, the gateway and harness targets do not yet.
   The `#` comments in `cluster.capnp` reach no generated file
   (`ley-line-open-d554a0`), so a description has to be written as an
   annotation.

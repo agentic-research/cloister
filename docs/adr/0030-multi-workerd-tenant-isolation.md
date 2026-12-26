@@ -135,6 +135,12 @@ UDP-based reliable transport; the substrate adopts the IDEA of
 typed edges but not the specific transport. The substrate stays
 transport-agnostic.
 
+**Amended 2026-12-26 ([ADR-0069](0069-declared-connections.md) §4):** a
+cross-tenant edge is declared as a connection between the bundles the two
+tenants run in. The label is its `appProtocol`, which is the target port's,
+and a placement reads it to write an address or to refuse a wire it cannot
+carry. There is no `[[edges]]` table: nothing read one.
+
 ### D4 — Vault first, hybrid model preserved
 
 The first concrete migration is the **vault DO**. Rationale:
@@ -188,6 +194,7 @@ This means the substrate must support:
   app_protocol = "mcp-jsonrpc"
   transport = "loopback-http"  # operator-specified plumbing
   ```
+  Retired 2026-12-26: an edge is a `[[connections]]` row (D3, amended).
 - Schema changes land in `manifest/cluster.capnp` (append-only
   ordinals, per ADR-0004).
 
@@ -428,6 +435,13 @@ app_protocol = "x-myorg-redis"     # experimental, opaque pass-through
 
 Promotion path: an `x-*` label that proves load-bearing across enough
 operators moves to `art.*` via PR + ADR amendment. No silent sprawl.
+
+**Amended 2026-12-26 ([ADR-0069](0069-declared-connections.md) §4):** the
+namespace holds wherever a label is declared, which is on a port
+(`[[bundles.ports]]`) and on a connection (`[[connections]]`), as
+`appProtocol`. The parser holds each to it (`validateAppProtocol`,
+`cli/lib/app-protocol.mjs`). The `[[edges]]` table above is retired, and the
+parser refuses one.
 
 ### A5 — Hybrid-mode density: COMPOSABLE via server.json `_meta`
 

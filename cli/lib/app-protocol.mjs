@@ -3,9 +3,10 @@
 // cli/lib/app-protocol.mjs — the ONE `appProtocol` label validator
 // (ADR-0030 §A4, cloister-0fa3d7).
 //
-// Lives under cli/lib so the build path (toml-to-cluster's port/connection
-// checks, cloister-991e65) and the lint (lint/app-protocol.mjs, which
-// re-exports it) share one implementation. Do not write a second one.
+// Every reader of a label asks it: the parser, of each port's and each
+// connection's (cli/lib/cluster/connections.mjs, cloister-991e65), and the
+// facts checks, of the label a drafted port carries (cli/lib/facts/validate.mjs).
+// Do not write a second one.
 //
 // Per project convention (cloister-6f06cc resolution): NO REGEX. All
 // shape checks use substring + character-range probes.

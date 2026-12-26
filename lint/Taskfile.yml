@@ -175,11 +175,6 @@ tasks:
     cmds:
       - node lint/capability-scheme.mjs
 
-  lint:app-protocol:
-    desc: "ADR-0030 §A4 hybrid namespace lint — fails if any cluster.toml [[edges]].appProtocol isn't substrate-blessed (art.*) or operator-extensible (x-<vendor>-*) shape (cloister-0fa3d7). Pattern mirrors lint:capability-scheme."
-    cmds:
-      - node lint/app-protocol.mjs
-
   lint:tenant-docs:
     desc: "Drift gate for docs/tenants/ (cloister-c9df61) — asserts every tenant cluster.toml's [[routes]] declare + every non-substrate service in cluster.compose.yaml has a matching docs/tenants/<name>.md page."
     cmds:

@@ -153,6 +153,26 @@ describe("validateCluster — wires", () => {
   });
 });
 
+// ── edges are retired ───────────────────────────────────────────────────
+//
+// An edge named two tenants and the label of what passes between them, and
+// nothing read one (ADR-0069 §4). The field is as empty as `wires`.
+
+describe("validateCluster — edges", () => {
+  it("refuses any edge, naming the connection to write", () => {
+    expect(() => validateCluster(cluster({
+      bundles: [bundle("a"), bundle("b")],
+      edges: [{ from: "a", to: "b", appProtocol: "art.http", transport: "" }],
+    }))).toThrow(/cluster\.edges\[\]: 1 edge\(s\), which are retired: write each as a \[\[connections\]\] row to a port its target declares \(ADR-0069 §4\)/);
+  });
+
+  it("takes a cluster with no edges, and one that leaves the field out", () => {
+    const { edges: _edges, ...without } = cluster({ bundles: [bundle("a")], edges: [] });
+    expect(() => validateCluster(cluster({ bundles: [bundle("a")], edges: [] }))).not.toThrow();
+    expect(() => validateCluster(without)).not.toThrow();
+  });
+});
+
 // ── consumer manifest sanity ────────────────────────────────────────────
 
 describe("the generated cluster.ts (consumer manifest)", () => {
