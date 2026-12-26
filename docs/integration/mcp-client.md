@@ -166,6 +166,8 @@ each receipt that verifies in the file `HARNESS_SHIM_RECEIPT_LOG` names
 ([What it keeps](../../src/harness-shim/README.md#what-it-keeps)).
 `cloister run` starts one for its agent, with the run's certificates, its
 authority's receipt key and a file of the run's own to keep receipts in.
+[`cloister receipts verify`](../reference/cli.md#cloister-receipts-verify)
+checks a file of kept receipts at any later time.
 
 ## Common failure modes
 

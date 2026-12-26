@@ -6,11 +6,11 @@
 // time (§2.2.2): the request its lease signed, as the canonical bytes the lease
 // is over (interlace-spec §3.2), which hold the method, the URL, the time, the
 // nonce and the body; and the answer's status, the headers the receipt commits
-// to and its body, as the shim received them. The file the shim's settings name
-// holds them, one record a line (JSON Lines), and the shim relays an answer
-// once its record is on the disk, as a write-ahead log acknowledges a write:
-// the harness holds no answer whose receipt the operator does not hold
-// (ADR-0040, amended 2026-12-24).
+// to and its body, as the shim received them (./kept-receipt.ts, the format).
+// The file the shim's settings name holds them, one record a line (JSON
+// Lines), and the shim relays an answer once its record is on the disk, as a
+// write-ahead log acknowledges a write: the harness holds no answer whose
+// receipt the operator does not hold (ADR-0040, amended 2026-12-24).
 //
 // An error this module throws or rejects with names the system's code for
 // what failed (ENOENT, EACCES, ENOSPC, …) and never the file's path, which
@@ -18,37 +18,17 @@
 
 import { closeSync, fdatasync, fstatSync, openSync, readSync, write, writeSync } from "node:fs";
 
-/** The format each line of a receipt log is written in. */
-export const KEPT_RECEIPT_VERSION = "cloister/kept-receipt/v1";
-
-/** One line of a receipt log: a receipt, and what it commits to. */
-export interface KeptReceipt {
-  version: typeof KEPT_RECEIPT_VERSION;
-  /** The `Interlace-Receipt` header's value, as the answer carried it. */
-  receipt: string;
-  /** The base64 of the request's canonical bytes, which its lease signed. */
-  request: string;
-  /** The answer's status. */
-  status: number;
-  /** Each header of the answer the receipt commits to, as `committedHeaders` reads it (src/wire/receipts.ts). */
-  headers: Record<string, string>;
-  /** The base64 of the answer's body, as it arrived. */
-  body: string;
-  /** The base64 of the public key the shim checked the receipt against. */
-  key: string;
-  /** The shim's clock as the answer arrived, in Unix milliseconds. */
-  arrivedMs: number;
-}
+import { keptLine, type KeptReceipt } from "./kept-receipt.ts";
 
 /** A receipt log, open to append to. */
 export interface ReceiptLog {
   /**
-   * Append `record` as one line, and resolve once it is on the disk. Records
-   * are written one at a time, in the order they are given. After a record
-   * cannot be written, every later one is refused, and none is written, so no
-   * record follows a line written in part.
+   * Append the line that keeps `kept`, and resolve once it is on the disk.
+   * Records are written one at a time, in the order they are given. After a
+   * record cannot be written, every later one is refused, and none is written,
+   * so no record follows a line written in part.
    */
-  keep(record: KeptReceipt): Promise<void>;
+  keep(kept: KeptReceipt): Promise<void>;
   /** Close the file, once no record is being written. */
   close(): void;
 }
@@ -129,9 +109,9 @@ export function openReceiptLog(path: string, files: LogFiles = NODE_FILES): Rece
   });
 
   return {
-    keep(record) {
-      const line = new TextEncoder().encode(`${JSON.stringify(record)}\n`);
-      const kept = last.then(async () => {
+    keep(kept) {
+      const line = new TextEncoder().encode(`${keptLine(kept)}\n`);
+      const written = last.then(async () => {
         if (broken !== null) {
           throw new Error(`the log stopped at an earlier record that could not be written (${broken.code})`);
         }
@@ -145,8 +125,8 @@ export function openReceiptLog(path: string, files: LogFiles = NODE_FILES): Rece
       });
       // The next record waits for this one, whatever becomes of it; this
       // one's caller hears how it went.
-      last = kept.then(() => undefined, () => undefined);
-      return kept;
+      last = written.then(() => undefined, () => undefined);
+      return written;
     },
     close() {
       files.closeSync(fd);

@@ -276,7 +276,7 @@ test("an exchange on /mcp is carried to its end when the harness leaves: the rec
   });
   const origin = `http://127.0.0.1:${await listening(gateway)}`;
   t.after(() => closed(gateway));
-  /** @type {PromiseWithResolvers<import("../../src/harness-shim/receipt-log.ts").KeptReceipt>} */
+  /** @type {PromiseWithResolvers<import("../../src/harness-shim/kept-receipt.ts").KeptReceipt>} */
   const kept = Promise.withResolvers();
   const { shim, port, said } = await shimBefore(t, origin, {
     receipts: pinOf(key),
@@ -290,7 +290,7 @@ test("an exchange on /mcp is carried to its end when the harness leaves: the rec
   await once(res, "close");
   left.resolve();
   const { status, body } = await kept.promise;
-  assert.deepEqual({ status, body }, { status: 200, body: Buffer.from("{}").toString("base64") });
+  assert.deepEqual({ status, body: new TextDecoder().decode(body) }, { status: 200, body: "{}" });
   // The answer is written to a harness that is not there, which is no failure either.
   await settled();
   assert.deepEqual(said, []);

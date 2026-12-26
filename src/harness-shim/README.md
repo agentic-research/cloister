@@ -275,7 +275,8 @@ line written in part, as a shim stopped while it wrote leaves, is a record whose
 answer was not relayed. A whole record's answer may not have reached the
 harness, which may have gone away once the record was written.
 
-Each record is a JSON object of the format `cloister/kept-receipt/v1`:
+Each record is a JSON object of the format `cloister/kept-receipt/v1`, which
+`kept-receipt.ts` writes and reads:
 
 | Field | What it holds |
 |---|---|
@@ -288,8 +289,22 @@ Each record is a JSON object of the format `cloister/kept-receipt/v1`:
 | `key` | the base64 of the public key the shim checked the receipt against |
 | `arrivedMs` | the shim's clock as the answer arrived, in Unix milliseconds |
 
-They are what an auditor's check takes (`verifyReceiptVArchival`,
-[`src/wire/receipt-verify.ts`](../wire/receipt-verify.ts)).
+`cloister receipts verify` checks each record again, at any later time, as an
+auditor does (RECEIPTS.md §2.2.2):
+
+```sh
+cloister receipts verify receipts.jsonl --key "$HARNESS_SHIM_RECEIPT_KEY"
+```
+
+You say whose receipts these should be, since whoever writes a log writes the
+key in it too: by the key the gateway signs with, and `--epoch` and `--actor`
+where the shim is given them, or, with `--index`, by a saved copy of the
+gateway's discovery index, which holds the key of each epoch it has signed at.
+It prints each line that does not verify and why, and ends with 3 when one does
+not ([its reference](../../docs/reference/cli.md#cloister-receipts-verify)). It
+cannot tell whether a line was taken out. A record is read whole, and a push's
+holds what it pushed: checking the record of a 255 MiB push took 3.5 GiB of
+memory where it was measured (ADR-0040, amended 2026-12-26).
 
 A record the shim cannot write is its own failure: it answers the request
 `500 {"error":"shim_receipt_not_kept"}`, with no byte of the answer, says why
@@ -302,9 +317,10 @@ given the line's end first.
 `~/.local/state/cloister/harness-receipts/<run id>.jsonl`
 (`$CLOISTER_STATE_DIR/harness-receipts/` when that is set), which outlives the
 run and no grant of a confined run reaches. When the run ends it says where
-the receipts are kept, and removes the file when the shim has ended and kept
-none. A run's receipts are signed by the run's own authority, whose public key
-each record carries.
+the receipts are kept and prints the command that checks them, or removes the
+file when the shim has ended and kept none. A run's receipts are signed by the
+run's own authority, which ends with the run, so the command it prints is where
+the authority's public key stands outside the log.
 
 ## Where its certificates come from
 
@@ -390,8 +406,10 @@ The shim doesn't change that boundary; it only carries the lease.
   receipt is refused, or the vault proxy's; answer 500 with no byte relayed
   when a record cannot be written, and refuse each later one; write records
   whole and in order; end a part line it finds; and refuse a log it cannot
-  keep receipts in. `cli/test/harness/receipt-wire.test.mjs` verifies the
-  record of an answer from `wrangler dev` as an auditor does.
+  keep receipts in. `lint/test/harness-shim-kept-receipt.test.mjs` holds the
+  format: a line is read back as what it was written from, and any other text
+  is no record. `cli/test/harness/receipt-wire.test.mjs` has `cloister receipts
+  verify` check the record of an answer from `wrangler dev`.
 - **Its certificates** — `lint/test/harness-shim-cert-source.test.mjs` holds
   the identity checks, the renewal, the run's channel and the program, with
   certificates a run's authority issued, and that a certificate is asked for once

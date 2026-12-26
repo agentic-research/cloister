@@ -160,7 +160,7 @@ test("a push is carried to its end when its client leaves, and its receipt is ke
   const left = Promise.withResolvers();
   /** @type {PromiseWithResolvers<void>} */
   const signed = Promise.withResolvers();
-  /** @type {PromiseWithResolvers<import("../../src/harness-shim/receipt-log.ts").KeptReceipt>} */
+  /** @type {PromiseWithResolvers<import("../../src/harness-shim/kept-receipt.ts").KeptReceipt>} */
   const kept = Promise.withResolvers();
   const { shim, port, said, origin, arrived } = await shimBeforeRegistry(t, {
     // The answer waits until the client has gone.
@@ -181,7 +181,7 @@ test("a push is carried to its end when its client leaves, and its receipt is ke
   const { status, request, headers } = await kept.promise;
   const { "x-signet-ts": ts, "x-signet-nonce": nonce } = arrived[0].headers;
   assert.deepEqual(
-    { status, request: Buffer.from(request, "base64"), location: headers.location },
+    { status, request: Buffer.from(request), location: headers.get("location") },
     {
       status: 202,
       request: Buffer.concat([Buffer.from(`PATCH\n${origin}${UPLOAD}\n${ts}\n${nonce}\n`), LAYER]),

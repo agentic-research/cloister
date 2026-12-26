@@ -258,7 +258,8 @@ export function decodeCommitment(bytes: Uint8Array): DecodeResult<ReceiptCommitm
 
 // ── Map → typed-struct parsers ────────────────────────────────────────────
 
-type DecodeResult<T> = { ok: true; value: T } | { ok: false; reason: string };
+/** What a reader read, or why it read nothing. */
+export type DecodeResult<T> = { ok: true; value: T } | { ok: false; reason: string };
 
 function parseCommitmentMap(m: ReceiptCborMap): DecodeResult<ReceiptCommitment> {
   const required = ["actor_fp", "body_hash", "epoch", "headers_hash", "nonce", "request_hash", "status", "timestamp_ms"];
@@ -292,8 +293,9 @@ function parseCommitmentMap(m: ReceiptCborMap): DecodeResult<ReceiptCommitment> 
   if (!(m["nonce"]        instanceof Uint8Array) || m["nonce"].length < 16)          return { ok: false, reason: "nonce" };
   if (!(m["request_hash"] instanceof Uint8Array) || m["request_hash"].length !== 32) return { ok: false, reason: "request_hash" };
   if (typeof m["status"]  !== "number")                                              return { ok: false, reason: "status" };
-  const ts = m["timestamp_ms"];
-  if (typeof ts !== "number" && typeof ts !== "bigint")                              return { ok: false, reason: "timestamp_ms" };
+  // The decoder gives an integer past 2^53 - 1 as a bigint, so each of the
+  // three is one a number holds exactly (§2.1).
+  if (typeof m["timestamp_ms"] !== "number")                                         return { ok: false, reason: "timestamp_ms" };
 
   return {
     ok: true,
@@ -305,7 +307,7 @@ function parseCommitmentMap(m: ReceiptCborMap): DecodeResult<ReceiptCommitment> 
       nonce:       m["nonce"]        as Uint8Array,
       requestHash: m["request_hash"] as Uint8Array,
       status:      m["status"]       as number,
-      timestampMs: typeof ts === "bigint" ? Number(ts) : ts,
+      timestampMs: m["timestamp_ms"] as number,
       // Spread rather than `originsHash: … as Uint8Array | undefined`, so an
       // absent field stays ABSENT on the struct instead of becoming an explicit
       // `undefined`. Re-encoding a decoded commitment must reproduce the same

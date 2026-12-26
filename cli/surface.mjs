@@ -189,6 +189,40 @@ export const COMMANDS = [
     seeAlso: "docs/reference/confinement-model.md",
   },
   {
+    name: "receipts verify",
+    standalone: true,
+    usage: "cloister receipts verify <log> (--key <key> [--epoch <n>] [--actor <fingerprint>] | --index <file>) [--json]",
+    summary: "Check each receipt a harness shim kept, against the gateway's key",
+    detail:
+      "A harness shim keeps each receipt it verifies, one a line, with the request and the answer " +
+      "the receipt covers. A run says where its log is when it ends, and prints this command with " +
+      "the key to give it. Each line is checked again, at any later time: its receipt names the " +
+      "gateway, the gateway's key signed it, and it covers the request and the answer the line " +
+      "holds.\n\n" +
+      "You say whose receipts these should be, by the gateway's receipt key (--key) or by a saved " +
+      "copy of its discovery index (--index). Each line also carries the key the shim used, but " +
+      "whoever writes the log writes that too, so the check never rests on it.\n\n" +
+      "It prints each line that does not verify and why, then how many do. It exits 0 when every " +
+      "line does, 3 when one does not, and 1 when nothing could be checked, as for a log that " +
+      "holds no line. It reads the files it is given, asks no network and writes nothing. It " +
+      "cannot tell whether the log is whole: a line taken out leaves nothing to find.",
+    arguments: [
+      { name: "<log>", required: true, summary: "the receipt log: the file HARNESS_SHIM_RECEIPT_LOG names, or the one a run says it kept" },
+    ],
+    flags: [
+      { flag: "--key", value: "<key>", summary: "the Ed25519 public key the gateway signs its receipts with: its 32 bytes, in base64" },
+      { flag: "--epoch", value: "<n>", summary: "with --key: the epoch the gateway signs at (default: 1)" },
+      { flag: "--actor", value: "<fingerprint>", summary: "with --key: the actor its receipts name, sha256:<hex> (default: the SHA-256 of the key)" },
+      { flag: "--index", value: "<file>", summary: "a saved copy of the gateway's /.well-known/interlace/index.json, which names the actor and each epoch's key" },
+      { flag: "--json", summary: "print what each receipt covers as JSON: the ReceiptAudit format in schema/cli.schema.json, versioned by formatVersion" },
+    ],
+    examples: [
+      "cloister receipts verify receipts.jsonl --key \"$GATEWAY_RECEIPT_KEY\"",
+      "cloister receipts verify receipts.jsonl --index interlace-index.json --json",
+    ],
+    seeAlso: "docs/adr/0040-harness-in-cloister.md",
+  },
+  {
     name: "dev bootstrap",
     worksIn: "checkout",
     usage: "cloister dev bootstrap [--dir <checkout>]",

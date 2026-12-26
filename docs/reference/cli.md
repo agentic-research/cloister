@@ -21,6 +21,7 @@ Global options may appear before or after a command. Cloister stops reading them
 | [`cloister install`](#cloister-install) | Install Cloister and its experimental compatibility runtime |
 | [`cloister uninstall`](#cloister-uninstall) | Remove this checkout's installed command |
 | [`cloister run`](#cloister-run) | Run a harness confined to the repos you name |
+| [`cloister receipts verify`](#cloister-receipts-verify) | Check each receipt a harness shim kept, against the gateway's key |
 | [`cloister dev bootstrap`](#cloister-dev-bootstrap) | Prepare a checkout for local development |
 | [`cloister dev serve`](#cloister-dev-serve) | Run Cloister locally on port 8787 |
 | [`cloister dev wasm`](#cloister-dev-wasm) | Provide the wasm modules the local Worker imports |
@@ -91,6 +92,37 @@ A run ends when the harness does, with the harness's status, and with 1 when clo
 | `-- <args...>` |  | everything after this is passed to the harness itself. Required for a non-interactive run: with no TTY inside the sandbox the harness has no prompt to read |
 
 See also: [`docs/reference/confinement-model.md`](confinement-model.md)
+
+## cloister receipts verify
+
+```
+cloister receipts verify <log> (--key <key> [--epoch <n>] [--actor <fingerprint>] | --index <file>) [--json]
+```
+
+A harness shim keeps each receipt it verifies, one a line, with the request and the answer the receipt covers. A run says where its log is when it ends, and prints this command with the key to give it. Each line is checked again, at any later time: its receipt names the gateway, the gateway's key signed it, and it covers the request and the answer the line holds.
+
+You say whose receipts these should be, by the gateway's receipt key (--key) or by a saved copy of its discovery index (--index). Each line also carries the key the shim used, but whoever writes the log writes that too, so the check never rests on it.
+
+It prints each line that does not verify and why, then how many do. It exits 0 when every line does, 3 when one does not, and 1 when nothing could be checked, as for a log that holds no line. It reads the files it is given, asks no network and writes nothing. It cannot tell whether the log is whole: a line taken out leaves nothing to find.
+
+| Argument | | |
+|---|---|---|
+| `<log>` | **required** | the receipt log: the file HARNESS_SHIM_RECEIPT_LOG names, or the one a run says it kept |
+
+| Flag | | |
+|---|---|---|
+| `--key <key>` |  | the Ed25519 public key the gateway signs its receipts with: its 32 bytes, in base64 |
+| `--epoch <n>` |  | with --key: the epoch the gateway signs at (default: 1) |
+| `--actor <fingerprint>` |  | with --key: the actor its receipts name, sha256:<hex> (default: the SHA-256 of the key) |
+| `--index <file>` |  | a saved copy of the gateway's /.well-known/interlace/index.json, which names the actor and each epoch's key |
+| `--json` |  | print what each receipt covers as JSON: the ReceiptAudit format in schema/cli.schema.json, versioned by formatVersion |
+
+```sh
+cloister receipts verify receipts.jsonl --key "$GATEWAY_RECEIPT_KEY"
+cloister receipts verify receipts.jsonl --index interlace-index.json --json
+```
+
+See also: [`docs/adr/0040-harness-in-cloister.md`](../adr/0040-harness-in-cloister.md)
 
 ## cloister dev bootstrap
 

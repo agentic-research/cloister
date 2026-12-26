@@ -190,6 +190,7 @@ test("it signs nothing the gateway's reader does not read as a commitment of its
     ["a map with a key §2.1 does not name", canonicalCbor({ ...map, signer: "fixture" })],
     ["a map without a key §2.1 requires", canonicalCbor(withoutNonce)],
     ["a status written in more bytes than it takes", longStatus],
+    ["a time past 2^53 - 1 ms", canonicalCbor({ ...map, timestamp_ms: 2n ** 53n })],
   ]) {
     const read = decodeCommitment(bytes);
     assert.equal(read.ok, false, what);
@@ -238,35 +239,6 @@ test("it makes notme's checks in notme's order: a commitment with two faults is 
   const unnamedKey = canonicalCbor({ ...commitmentCborMap(commitmentOf(authority, NOW_MS, { status: 404 })), signer: "fixture" });
   const unread = await authority.signReceipt(unnamedKey);
   assert.equal(unread.ok ? "signed" : unread.code, "NOT_A_COMMITMENT");
-
-  // The bytes are checked last: a delegation the reader reads, with a time it
-  // rounds, past 2^53 ms, is refused for the delegation.
-  const nowMs = 2 ** 53 + 2;
-  const late53 = await devAuthority({ lifetimeSeconds: 300, confinementDigest: null, now: () => nowMs });
-  const rounded = canonicalCbor({
-    ...commitmentCborMap(commitmentOf(late53, nowMs, delegated)),
-    timestamp_ms: 2n ** 53n + 1n,
-  });
-  const read = decodeCommitment(rounded);
-  assert.equal(read.ok, true, "the reader reads it");
-  const refused = await late53.signReceipt(rounded);
-  assert.equal(refused.ok ? "signed" : refused.code, "DELEGATION_MISMATCH");
-});
-
-test("it signs only bytes that are the commitment they are read as: a time the reader rounds is NOT_CANONICAL", async () => {
-  // A clock no run reads, past 2^53 ms, so the time checks pass and the
-  // reading alone differs from the bytes: the reader reads a time as a number.
-  const nowMs = 2 ** 53 + 2;
-  const authority = await devAuthority({ lifetimeSeconds: 300, confinementDigest: null, now: () => nowMs });
-  const bytes = canonicalCbor({ ...commitmentCborMap(commitmentOf(authority, nowMs)), timestamp_ms: 2n ** 53n + 1n });
-  const read = decodeCommitment(bytes);
-  assert.equal(read.ok, true);
-  assert.equal(read.value.timestampMs, 2 ** 53, "the reader rounds the time");
-  assert.deepEqual(await authority.signReceipt(bytes), {
-    ok: false,
-    code: "NOT_CANONICAL",
-    message: "the commitment checked does not encode to the bytes given",
-  });
 });
 
 test("a lifetime that is not a whole number of seconds, one or more, is refused", async () => {

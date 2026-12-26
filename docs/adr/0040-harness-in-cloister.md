@@ -743,3 +743,124 @@ every request its claims answer, and holds the ones it asks a lease of to
 `OCI_PUSH_CLAIMS`. `gen/test/emit-workerd-code.test.mjs` pushes an image through
 the shim into the built gateway, with a certificate for the one repository, and
 reads it back with no lease under the digest it was pushed with.
+
+## Amendment 2026-12-26 — a command checks the receipts a shim kept (`cloister-ca2582`)
+
+The shim keeps each receipt it verifies, with the request and the answer it
+covers, for a check at any later time (amended 2026-12-24). Nothing here made
+that check. `cloister receipts verify <log>` makes it: the audit of
+RECEIPTS.md §2.2.2, by whoever holds the log, of what the gateway signed.
+
+### Decision
+
+**The auditor names the key.** Each record carries the key the shim checked
+its receipt against. A log held to the keys inside it agrees with itself, and
+says nothing of the gateway, since whoever writes the file writes the key too.
+So the command checks nothing until it is told whose receipts these should be,
+in one of two ways:
+
+- `--key`: the gateway's receipt key, with the epoch it signs at (`--epoch`)
+  and the fingerprint its receipts name (`--actor`) where they are not 1 and
+  the SHA-256 of the key. A shim pins its gateway by the same three, and one
+  function reads both (`readReceiptPin`, `src/harness-shim/receipt-pin.ts`).
+- `--index`: a copy of the gateway's discovery index
+  (`/.well-known/interlace/index.json`), which names the actor and the key of
+  each epoch it has signed at. RECEIPTS.md §2.3 asks an auditor to keep copies
+  of it. The command reads a file and asks no network: a key asked for as the
+  log is checked is what the gateway says today.
+
+Told neither, it refuses. Git refuses the same way: an SSH signature carries
+the key that made it, and Git verifies none until `gpg.ssh.allowedSignersFile`
+names the keys to accept.
+
+**A receipt's own epoch names the key that checks it.** The verifier's audit
+form (`verifyReceiptVArchival`, `src/wire/receipt-verify.ts`) took one key,
+which its caller had to choose before the receipt was read. It now asks for the
+key of the epoch the receipt names, as the live check does, and refuses a
+receipt of an epoch its caller has no key for. An index is refused whole unless
+each entry says whether a notice marks its epoch's key as leaked (RECEIPTS.md
+§2.7), so one that says nothing of a key is not read as saying the key is
+sound.
+
+**A line is a record when it is the text the shim writes for what it holds.**
+One module writes a record and reads one (`src/harness-shim/kept-receipt.ts`).
+To read a line it reads the values and writes the record from them again: a
+line that is any other text is no record. So a line cut short is refused, and
+one that names a field twice, one that holds a field the format does not have
+or a header the receipt does not commit to, and one that writes its base64
+another way, with no list of the ways to be wrong.
+
+**What it says of a record is what the receipt covers**: the request's method,
+URL and time, the answer's status, and the epoch and time the gateway signed
+at. The key and the arrival time a record also carries are the shim's own
+notes. The command checks neither, and says neither of a receipt that
+verifies. Where one does not, it says when the shim held it to a key the
+auditor does not name.
+
+**What the signer wrote neither stops the check nor reaches the terminal as
+written.** The actor under audit wrote the receipts. Each integer of a
+commitment is at most 2^53 − 1 (RECEIPTS.md §2.1, amended 2026-12-26), so each
+is one number in the command's JSON. A reason that quotes a receipt is printed
+in ASCII, each other character as its escape (`asciiText`,
+`cli/lib/printed-text.mjs`).
+
+**What it answers.** It prints each line that does not verify and why, then
+how many did. It exits 0 when every line does, and 3 when one does not, the
+code this CLI ends with for a finding. An empty log gives it nothing to check,
+so it exits 1, as `sha256sum --check` does for a list that holds no checksum.
+`--json` prints what each receipt covers, in a format declared in
+`manifest/cli.capnp` (ADR-0077). The command reads no checkout, so the
+one-file build runs it: the auditor need not be the operator.
+
+**A run says how to check its log.** When it ends it prints the command, with
+the public key its authority signed under. The authority ends with the run, so
+that line, in the operator's terminal or a CI job's log, is where the key
+stands outside the log.
+
+**A record is read whole.** A push's record holds what it pushed, on one line,
+and the receipt is over all of it. Checking the record of a 32 MiB blob took
+0.9 s and 0.5 GiB of memory where this was measured, and of a 255 MiB one,
+about the largest the registry takes, 6.4 s and 3.5 GiB. Reading one in parts
+would take a format that does not hold them as one JSON string. A line longer
+than a string of Node's can be is none the shim wrote, so it is refused, and
+its bytes are let go as they are read.
+
+### What it does not say
+
+- *That the log is whole.* A line taken out of it leaves nothing to find.
+- *What a receipt under a leaked key shows.* An epoch whose key leaked is
+  marked in the index by a compromise notice (RECEIPTS.md §2.7), and the
+  command vouches for no receipt under it, whenever it was signed.
+- *That the gateway recorded the request.* Steps 3 to 5 of §2.2.2 look for it
+  in the gateway's disclosure chain.
+- *Anything of the vault proxy's answers*, which carry no receipt (threat
+  model §11 R.16).
+
+### Alternatives considered
+
+- *Checking against the key in each record when none is named.* It would
+  answer another question than the one asked, and read as the answer to it.
+  Whoever wants it passes that key with `--key`, and has then said so.
+- *Reading a line for what it means, whatever its spacing or the order of its
+  fields.* Two readers may then take one line for two records: a field named
+  twice is read by one as its first value and by another as its last.
+- *Leaving out of the count what cannot be read.* The shim relays no answer
+  before its record is whole, so the line a stopped shim leaves in part is one
+  whose answer was not relayed. The command counts it all the same, since a
+  line cut later looks no different.
+
+### Tests
+
+- `lint/test/harness-shim-kept-receipt.test.mjs`: the format's text, written
+  out; that a line is read back as what it was written from; and that no other
+  text of it is a record, however the log's bytes arrive.
+- `cli/test/harness/receipt-audit.test.mjs`: the check, by a key and by an
+  index, and the command: what it prints, its JSON and its exit codes.
+- `lint/test/harness-shim-receipt-log.test.mjs` and
+  `cli/test/harness/receipt-wire.test.mjs`: the log of a running shim, checked,
+  the second by the command as a process, over answers `wrangler dev` serves.
+- `gen/test/emit-workerd-code.test.mjs`: the receipts of the built gateway,
+  checked by the index it published, once it has stopped.
+- `cli/test/harness/run-ends.test.mjs`: the command a run prints, run by a
+  shell on the log the run kept.
+- `gen/test/bundle.test.mjs`: the one-file build prints what the CLI does.

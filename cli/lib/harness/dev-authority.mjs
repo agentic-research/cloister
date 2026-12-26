@@ -37,7 +37,7 @@ import { base64Encode, base64UrlDecode, base64UrlEncode } from "../../../src/wir
 import { blake3With } from "../../../src/wire/cas-wasm.ts";
 import { hexEncode } from "../../../src/wire/hex.ts";
 import { MAX_CLOCK_SKEW_MS } from "../../../src/wire/lease-envelope.ts";
-import { decodeCommitment, encodeCommitment } from "../../../src/wire/receipts.ts";
+import { decodeCommitment } from "../../../src/wire/receipts.ts";
 import { canonicalJson } from "./confinement-canonical.mjs";
 import { leaseCertificate, tbsCertificate } from "./lease-certificate.mjs";
 
@@ -164,9 +164,11 @@ export async function devAuthority({ lifetimeSeconds, confinementDigest, now = D
  * order, with its codes. Where notme names the step of its reading that
  * refused bytes (`NOT_CBOR`, `WRONG_KEY_COUNT`, `FIELD_WRONG_LENGTH`, …),
  * this reading is the gateway's own (`decodeCommitment`), and its refusal is
- * `NOT_A_COMMITMENT`, with the reader's reason. The gateway acts on one code,
- * `EPOCH_MISMATCH`, which it reads the facts again for. A commitment names
- * no `delegation`, since the run's authority derives none from the
+ * `NOT_A_COMMITMENT`, with the reader's reason. The reader reads no bytes but
+ * the ones a verifier's encoder writes for what it read (RECEIPTS.md §2.1), so
+ * no byte signed says what these checks did not read. The gateway acts on one
+ * code, `EPOCH_MISMATCH`, which it reads the facts again for. A commitment
+ * names no `delegation`, since the run's authority derives none from the
  * certificates it issues, and the time it carries is within the lease's skew
  * bound of the authority's clock (`MAX_CLOCK_SKEW_MS`), the bound RECEIPTS.md
  * §2.2.1 step 12 holds a receipt's time to.
@@ -197,12 +199,6 @@ function commitmentRefusal(bytes, actorFp, nowMs) {
   }
   if (commitment.delegation !== undefined) {
     return { code: "DELEGATION_MISMATCH", message: `the commitment names a "delegation", and this authority derives none` };
-  }
-  // The bytes a verifier's encoder writes for the commitment checked are the
-  // bytes signed (RFC 8949 §4.2), so no byte of them says what the reading
-  // did not check.
-  if (Buffer.compare(encodeCommitment(commitment), bytes) !== 0) {
-    return { code: "NOT_CANONICAL", message: "the commitment checked does not encode to the bytes given" };
   }
   return null;
 }

@@ -33,7 +33,7 @@ export async function receiptKey() {
 }
 
 /**
- * What a shim holds a receipt to (`ReceiptPin`, src/harness-shim/index.ts):
+ * What a shim holds a receipt to (`ReceiptPin`, src/harness-shim/receipt-pin.ts):
  * the public key `key` names, at `epoch`, named by the SHA-256 of the key,
  * which the receipts of a gateway that names no actor name.
  *

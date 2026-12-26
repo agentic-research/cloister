@@ -3,10 +3,10 @@
 // The shim is a host-side Node program that lives outside the workers tsconfig
 // (which types globals via @cloudflare/workers-types, not @types/node). Rather
 // than add @types/node — which fights this repo's pinned-pnpm store — we declare
-// exactly the surface the shim (`index.ts`, `main.ts`, `certificate-source.ts`, `receipt-log.ts`) touches. Web APIs (Headers,
-// URL, AbortController, crypto, TextEncoder, atob/btoa) come from `lib: ["DOM"]` in
-// this directory's tsconfig. Runtime correctness is proven by the smoke run in
-// README.md, not just tsc. Per cloister-caab2d.
+// exactly the surface that the shim's files, which this directory's tsconfig
+// lists, touch. Web APIs (Headers, URL, AbortController, crypto, TextEncoder,
+// atob/btoa) come from `lib: ["DOM"]` there. Runtime correctness is proven by
+// the smoke run in README.md, not just tsc. Per cloister-caab2d.
 
 declare module "node:http" {
   // A message a server or a client was sent: a stream of its content, whose
@@ -140,6 +140,12 @@ declare module "node:stream" {
     to: import("node:http").ServerResponse,
     ended: (error: Error | null | undefined) => void,
   ): void;
+}
+
+// The longest a string can be, which bounds a line of a receipt log
+// (kept-receipt.ts).
+declare module "node:buffer" {
+  export const constants: { MAX_STRING_LENGTH: number };
 }
 
 // Node's Buffer, as the shim uses it: `concat` copies the chunks it is given

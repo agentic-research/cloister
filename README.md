@@ -62,6 +62,7 @@ mache, rosary, notme and ley-line-open.
 | `cloister cluster k8s --env <env> --out <dir>` | The manifests those placements name | Checks every address a container starts with against the connections, then writes a namespace per bundle, a default-deny `NetworkPolicy`, one policy per connection, `apply.sh` and `kind.conf`. Applies nothing |
 | `cloister inspect --terraform <plan.json>` | A Terraform or OpenTofu JSON document (plan or state), and wrangler configs with `--wrangler` | A report of each service, what it dials and who may invoke it. With `--dir` and `--env` it compares them with `cluster.toml`; with `--draft --env` it prints a `cluster.toml` |
 | `cloister run --harness <name> --repo <abs>` | The harness rows in `cluster.toml` | Runs the agent confined to the repositories, reaching its provider through the gateway's vault |
+| `cloister receipts verify <log> --key <key>` | A log of receipts, as a run's shim keeps | Checks each receipt again, against the key you name or, with `--index`, a saved copy of the gateway's discovery index, and names each that does not verify. Asks no network |
 | `cloister init --recipe <name> --out <dir>` | [`recipes/`](recipes/) | A cluster directory to start from |
 | `cloister add <ref>` | An MCP `server.json` reference | An `[inputs.*]` row, resolved into `cluster.lock.toml` |
 
@@ -434,7 +435,8 @@ relays a 2xx answer once its receipt verifies against the key and the actor it
 is given, and answers one without a valid receipt with 502
 ([src/harness-shim](src/harness-shim/README.md#what-it-checks)). It keeps each
 receipt that verifies, with what it commits to, in the file it is named, and
-`cloister run` names its shim a file of the run's own
+`cloister run` names its shim a file of the run's own.
+`cloister receipts verify` checks that file at any later time
 ([what it keeps](src/harness-shim/README.md#what-it-keeps)).
 
 The same code runs on Cloudflare Workers (`wrangler.toml`) and under

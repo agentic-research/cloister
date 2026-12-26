@@ -436,6 +436,36 @@
           }
         }
       }
+    },
+    "ReceiptAudit": {
+      "formatVersion": "1.0",
+      "shape": {
+        "ReceiptAudit": {
+          "fields": {
+            "formatVersion": "string",
+            "actor": "string",
+            "verified": "VerifiedReceipt[]",
+            "refused": "RefusedLine[]"
+          }
+        },
+        "RefusedLine": {
+          "fields": {
+            "line": "integer",
+            "reason": "string"
+          }
+        },
+        "VerifiedReceipt": {
+          "fields": {
+            "line": "integer",
+            "method": "string",
+            "url": "string",
+            "requestedMs": "integer",
+            "status": "integer",
+            "epoch": "integer",
+            "signedMs": "integer"
+          }
+        }
+      }
     }
   }
 }

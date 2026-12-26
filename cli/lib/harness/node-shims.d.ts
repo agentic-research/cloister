@@ -82,6 +82,7 @@ declare module "node:crypto" {
   export interface Hash {
     update(data: string | Uint8Array): Hash;
     digest(encoding: "hex"): string;
+    digest(): Uint8Array;
   }
   export function createHash(algorithm: string): Hash;
   export function randomBytes(size: number): { toString(encoding: "hex"): string };
@@ -147,9 +148,11 @@ declare module "node:util" {
 }
 
 // The run's authority tells a commitment's bytes from others
-// (./dev-authority.mjs).
+// (./dev-authority.mjs), and the reader of a receipt log bounds a line by the
+// longest a string can be (src/harness-shim/kept-receipt.ts).
 declare module "node:buffer" {
   export const Buffer: { compare(a: Uint8Array, b: Uint8Array): number };
+  export const constants: { MAX_STRING_LENGTH: number };
 }
 
 declare module "node:os" {

@@ -8,6 +8,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -20,8 +21,10 @@ import { STOP_SIGNALS } from "../../lib/stop-signals.mjs";
 import { WRANGLER_RUN_SETTINGS } from "../../lib/harness/environment.mjs";
 import { HARNESS_SHIM, launch, launchSession, PreconditionError, SANDBOX_POLICY } from "../../lib/harness/launch.mjs";
 import { loadHarnessConfig } from "../../lib/harness/targets.mjs";
+import { receiptKey } from "../../../lint/test/fixtures/receipting-gateway.mjs";
+import { keptBy, logOf } from "../fixtures/kept-receipts.mjs";
 import { confinedSession, standInAuthority, standInReceiptSigner, testDirectory } from "../fixtures/run-session.mjs";
-import { sendNoSignals, standIn } from "../fixtures/stand-ins.mjs";
+import { nodeProgram, sendNoSignals, standIn } from "../fixtures/stand-ins.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const SHIPPED = await loadHarnessConfig(resolve(ROOT, "cluster.toml"));
@@ -51,6 +54,16 @@ const isShim = (/** @type {{command: string, args: string[]}} */ { command, args
 
 /** The harness shim a session started. */
 const shimOf = (/** @type {any[]} */ started) => started.find(isShim)?.child;
+
+/** What a run said of its receipt log. */
+const ofReceipts = (/** @type {string[]} */ said) => said.filter((line) => line.includes("receipts"));
+
+/** What a run says of a log it keeps: where it is, and the command that checks it, by the key the run gave its shim. */
+const saidOfKept = (/** @type {any} */ plan, /** @type {any[]} */ started) => [
+  `cloister — the receipts the harness shim verified are kept in ${plan.receiptLog}.`,
+  "cloister — check them at any later time with: " +
+    `cloister receipts verify ${plan.receiptLog} --key ${started.find(isShim).options.env.HARNESS_SHIM_RECEIPT_KEY}`,
+];
 
 /** The `wrangler dev` a session started for a companion Worker in `dir`, by the bin the fixture names. */
 const companionIn = (/** @type {any[]} */ started, /** @type {string} */ dir) =>
@@ -385,14 +398,11 @@ test("a step of the teardown that fails is reported, and the run still ends, wit
   assert.ok(said.includes("cloister — stopping the run failed: no such group"), said.join("\n"));
   assert.equal(existsSync(runDir), false);
   // Whatever else failed, the run says where the receipts are, and keeps them.
-  assert.ok(said.includes(`cloister — the receipts the harness shim verified are kept in ${plan.receiptLog}.`), said.join("\n"));
+  assert.deepEqual(ofReceipts(said), saidOfKept(plan, started));
   assert.equal(readFileSync(plan.receiptLog, "utf8"), "kept\n");
 });
 
 // ── the receipts the shim kept ───────────────────────────────────────────
-
-/** What a run said of its receipt log. */
-const ofReceipts = (/** @type {string[]} */ said) => said.filter((line) => line.includes("receipts"));
 
 test("the receipts the shim kept stay where the run named them, as the shim wrote them, and the run says where once the shim has stopped", async (t) => {
   const { plan, artifacts, deps, started } = confinedSession(t);
@@ -407,7 +417,31 @@ test("the receipts the shim kept stay where the run named them, as the shim wrot
   harnessOf(plan, started).end(0);
   assert.deepEqual(await session.done, { code: 0, signal: null });
   assert.equal(readFileSync(plan.receiptLog, "utf8"), kept);
-  assert.deepEqual(ofReceipts(said), [`cloister — the receipts the harness shim verified are kept in ${plan.receiptLog}.`]);
+  assert.deepEqual(ofReceipts(said), saidOfKept(plan, started));
+});
+
+test("the command the run prints checks the log it kept, through a shell, whatever the log's path holds", async (t) => {
+  const { plan, artifacts, deps, started } = confinedSession(t);
+  // A key that signs, in place of the stand-in authority's text for one.
+  const key = await receiptKey();
+  artifacts.authority.masterPubB64Std = key.publicKey;
+  plan.receiptLog = join(dirname(plan.receiptLog), "the run's $log.jsonl");
+  /** @type {string[]} */
+  const said = [];
+  const session = await launchSession(plan, artifacts, { ...deps, errLog: (line) => said.push(line) });
+  writeFileSync(plan.receiptLog, logOf(await keptBy(key)), { mode: 0o600 });
+  harnessOf(plan, started).end(0);
+  assert.deepEqual(await session.done, { code: 0, signal: null });
+  const [, line] = ofReceipts(said);
+  const bin = testDirectory(t, "cloister-on-path-");
+  nodeProgram(join(bin, "cloister"), join(ROOT, "bin/cloister.mjs"));
+  const checked = spawnSync("sh", ["-c", line.slice(line.indexOf("cloister receipts verify"))], {
+    env: { PATH: `${bin}:${process.env.PATH}` },
+    encoding: "utf8",
+    timeout: 30_000,
+  });
+  assert.equal(checked.status, 0, checked.stderr);
+  assert.match(checked.stdout, /^verified 1 of 1 lines: signed by sha256:/);
 });
 
 test("a log that holds no receipt goes once the shim has ended, and the directory runs keep their receipts in stays", async (t) => {
@@ -451,7 +485,7 @@ test("a shim that has not ended may still write its log, so the run keeps the lo
   harnessOf(plan, started).end(0);
   assert.deepEqual(await session.done, { code: 0, signal: null });
   assert.equal(readFileSync(plan.receiptLog, "utf8"), "");
-  assert.deepEqual(ofReceipts(said), [`cloister — the receipts the harness shim verified are kept in ${plan.receiptLog}.`]);
+  assert.deepEqual(ofReceipts(said), saidOfKept(plan, started));
 });
 
 test("a log whose size cannot be read is left as it is, and the run says where it is and why", async (t) => {
