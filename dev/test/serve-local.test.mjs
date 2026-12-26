@@ -11,7 +11,8 @@
 // It holds what every placement relies on. compose writes the same flags with
 // its own addresses (cluster.compose.yaml), and this run gives them as
 // dev/serve-local.mjs does, with the authority of each in workerd's
-// environment (ADR-0075 §18).
+// environment (ADR-0075 §18). One test starts dev/serve-local.mjs itself, on
+// this checkout's own cluster, and asks where it listens (ADR-0078 §5).
 //
 // The last test reads the vault's key there, with the vault's own code: a
 // host that declares its key source as the literal env://NAME, and NAME as a
@@ -24,8 +25,11 @@
 
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
+import { createServer, request } from "node:http";
+import { networkInterfaces } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -38,12 +42,14 @@ import {
   STORE_SERVICE,
   hostRunAddresses,
   hostRunAuthorities,
+  hostRunSockets,
   hostStore,
   serveArgs,
   serveEnvironment,
   takeAddresses,
   workerdBinary,
 } from "../serve-local.mjs";
+import { endedWithin, stopGroup } from "../../cli/lib/child-processes.mjs";
 import { readCompose } from "../../cli/lib/cluster/compose-file.mjs";
 import { emitCompose } from "../../cli/lib/cluster/emit-compose.mjs";
 import {
@@ -63,6 +69,8 @@ import { gatewayValueRows } from "../../cli/lib/cluster/hosts.mjs";
 import { parseTomlToCluster } from "../../cli/lib/cluster/toml-to-cluster.mjs";
 import { TRUSTED_CERTIFICATES } from "../../cli/lib/cluster/trusted-certificates.mjs";
 import { UNWIRED_ADDRESS } from "../../cli/lib/cluster/workerd-bindings.mjs";
+import { freePort } from "../../cli/test/cluster/free-ports.mjs";
+import { bundleIn, editToml, named } from "../../cli/test/fixtures/parsed.mjs";
 import { evalGatewayConfig } from "../../lint/lib/workerd-config.mjs";
 import { compatibilityDate, get, sandbox, startWorkerd, stopWorkerd } from "../../lint/lib/workerd-run.mjs";
 
@@ -81,6 +89,17 @@ test("a run on this host gives an address to every external service of the root'
   assert.deepEqual(Object.keys(addresses).sort(), external);
   // Some come from cluster.toml, so the hand table is not the whole of it.
   assert.ok(Object.keys(addresses).length > Object.keys(HAND_ADDRESSES).length, "every address is a hand entry, so none was read from cluster.toml");
+});
+
+test("a run on this host gives every TCP socket of the root's rendered config this host's loopback, at the port it has, and names no other (ADR-0078 §5)", async () => {
+  const config = evalGatewayConfig(join(ROOT, GATEWAY_CONFIG_FILE), ROOT);
+  const sockets = hostRunSockets(await rootCluster());
+  // The image's config listens at every address, as a container's network
+  // reaches it there.
+  const rendered = config.sockets.map((s) => [s.name, s.address]);
+  assert.ok(rendered.length > 0, "the rendered config has no socket, so nothing was compared");
+  assert.deepEqual(rendered, Object.entries(sockets).map(([name, address]) => [name, address.replace("127.0.0.1:", "*:")]));
+  for (const address of Object.values(sockets)) assert.match(address, /^127\.0\.0\.1:\d+$/);
 });
 
 test("the store a run on this host moves is the rendered config's one writable disk", () => {
@@ -137,6 +156,14 @@ test("the authority of each address a run gives is named for the binding that re
   assert.throws(() => hostRunAuthorities(bindings, { "cloister.TCP": "127.0.0.1:9000/mcp" }), /is not a host and a port, or a unix socket/);
 });
 
+test("the gateway's port listens on this host's loopback where cluster.toml numbers it, a port on a unix socket is left where the config writes it, and a cluster with no gateway has none", async () => {
+  const toml = clusterToml([peer("tcp-peer", "TCP")]);
+  assert.deepEqual(hostRunSockets(await parseTomlToCluster(toml)), { http: "127.0.0.1:8787" });
+  const moved = toml.replace("port = 8787\n", "port = 9200\n").replace('expose = "edge"\n', () => `expose = "edge"\n${ON_A_SOCKET}`);
+  assert.deepEqual(hostRunSockets(await parseTomlToCluster(moved)), { http: "127.0.0.1:9200" });
+  assert.deepEqual(hostRunSockets({ bundles: [] }), {});
+});
+
 test("no address given is the one the image leaves unwired", async () => {
   for (const [service, address] of Object.entries(hostRunAddresses(await rootCluster()))) {
     assert.notEqual(address, UNWIRED_ADDRESS, `${service} would still fail at its first dial`);
@@ -151,25 +178,37 @@ test("the store is CLOISTER_DO_PATH, else /data/do, and a path that is not absol
   assert.throws(() => hostStore({ CLOISTER_DO_PATH: "relative/do" }), /^Error: CLOISTER_DO_PATH must be an absolute path, and is "relative\/do"/);
 });
 
-test("workerd's arguments: the image's command with this run's config and import path, then the store, a flag per service, then what follows --", () => {
+test("workerd's arguments: the image's command with this run's config and import path, then the store, a flag per service and per socket, then what follows --", () => {
   assert.deepEqual(
-    serveArgs({ config: "c.capnp", importPath: "out", store: "/s", addresses: { A: "127.0.0.1:1", B: "unix:/run/b.sock" }, extra: ["--verbose"] }),
-    ["serve", "--experimental", "-Iout", "c.capnp", "--directory-path=do-storage=/s", "--external-addr=A=127.0.0.1:1", "--external-addr=B=unix:/run/b.sock", "--verbose"],
+    serveArgs({ config: "c.capnp", importPath: "out", store: "/s", addresses: { A: "127.0.0.1:1", B: "unix:/run/b.sock" }, sockets: { mcp: "127.0.0.1:2", http: "127.0.0.1:3" }, extra: ["--socket-addr=mcp=*:2"] }),
+    [
+      "serve",
+      "--experimental",
+      "-Iout",
+      "c.capnp",
+      "--directory-path=do-storage=/s",
+      "--external-addr=A=127.0.0.1:1",
+      "--external-addr=B=unix:/run/b.sock",
+      "--socket-addr=mcp=127.0.0.1:2",
+      "--socket-addr=http=127.0.0.1:3",
+      "--socket-addr=mcp=*:2",
+    ],
   );
   // Given the config and import path the image's command names, and nothing
   // a placement gives, they are the image's command: a flag the image's
   // command gains is one this run must give too.
-  assert.deepEqual(serveArgs({ config: GATEWAY_CONFIG, importPath: GATEWAY_IMPORT_PATH, store: null, addresses: {} }), GATEWAY_ARGS);
+  assert.deepEqual(serveArgs({ config: GATEWAY_CONFIG, importPath: GATEWAY_IMPORT_PATH, store: null, addresses: {}, sockets: {} }), GATEWAY_ARGS);
   assert.deepEqual(serveArgs().slice(0, 5), ["serve", "--experimental", `-I${BUILD_IMPORT_PATH}`, GATEWAY_CONFIG_FILE, `--directory-path=${STORE_SERVICE}=${HOST_STORE}`]);
 });
 
 // ── workerd, on a rendered config, given the addresses ────────────────────
 
 // The gateway's Worker answers GET /<NAME> with what the peer bound as NAME
-// answers, or with what the dial threw, and GET /STORE with what its Durable
-// Object answers once it has written to its storage. It addresses a request
-// through a binding as the gateway does (`addressed`, src/core-env.ts): to
-// the authority its environment names for the binding, else localhost.
+// answers, or with what the dial threw, and GET /<NAME>?object with what one
+// of the Durable Objects bound as NAME answers once it has written to its
+// storage. It addresses a request through a binding as the gateway does
+// (`addressed`, src/core-env.ts): to the authority its environment names for
+// the binding, else localhost.
 const WORKER = `export class Store {
   constructor(state) {
     this.state = state;
@@ -182,8 +221,9 @@ const WORKER = `export class Store {
 
 export default {
   async fetch(request, env) {
-    const name = new URL(request.url).pathname.slice(1);
-    if (name === "STORE") return env.STORE.get(env.STORE.idFromName("one")).fetch(request);
+    const { pathname, search } = new URL(request.url);
+    const name = pathname.slice(1);
+    if (search === "?object") return env[name].get(env[name].idFromName("one")).fetch(request);
     try {
       const authority = JSON.parse(env.CLOISTER_AUTHORITIES)[name] ?? "localhost";
       const res = await env[name].fetch("http://" + authority + "/");
@@ -287,6 +327,15 @@ ${peers.map((p) => p.bundle).join("\n")}
 ${peers.map((p) => p.connection).join("\n")}
 `;
 }
+
+/** A second port of the fixture's gateway, served on a unix socket. */
+const ON_A_SOCKET = `
+[[bundles.ports]]
+name = "ready"
+socket = "/run/gateway/ready.sock"
+appProtocol = "art.http"
+expose = "cluster"
+`;
 
 test("a peer that is a bundle reached at a TCP port is reached where cluster.toml gives the port on this host, a socket's peer is the hand table's, and a hand entry cluster.toml gives is refused", async () => {
   const onSocket = peer("sock-peer", "SOCK");
@@ -423,26 +472,27 @@ test("a run on this host stops while a secret's variable is unset or empty, as c
 });
 
 /**
- * A directory as a run on this host has it: the code the build writes, under
- * code/ (code/cloister/code.capnp, beside the Worker's module and a wasm
- * module, the smallest valid one, which workerd compiles); the config the
- * render writes for `peers`, or for `cluster` when it is given, under etc/,
- * beside the declaration it embeds; and the store's directory. `template` and
- * `worker` are the fixture's unless given. Returns the paths serveArgs takes.
+ * A directory as a run on this host has it, each file where a checkout keeps
+ * it: the code the build writes, under dist/ (dist/cloister/code.capnp, beside
+ * the Worker's module and a wasm module, the smallest valid one, which workerd
+ * compiles); the config the render writes for `peers`, or for `cluster` when
+ * it is given, under gateway/, beside the declaration it embeds; and the
+ * store's directory. `template` and `worker` are the fixture's unless given.
+ * Returns the paths serveArgs takes.
  */
 async function hostRun(dir, peers, { template = TEMPLATE, worker = WORKER, cluster } = {}) {
-  const code = join(dir, "code", ...CODE_IMPORT.split("/").filter((part) => part !== ""));
+  const code = join(dir, BUILD_IMPORT_PATH, ...CODE_IMPORT.split("/").filter((part) => part !== ""));
   mkdirSync(dirname(code), { recursive: true });
   writeFileSync(join(dirname(code), WORKER_MODULE.file), worker);
   writeFileSync(join(dirname(code), "empty.wasm"), Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]));
   writeFileSync(code, codeCapnp(template, ["empty.wasm"]));
-  mkdirSync(join(dir, "etc"));
-  const config = join(dir, "etc", "config.capnp");
+  const config = join(dir, GATEWAY_CONFIG_FILE);
+  mkdirSync(dirname(config));
   // The declaration the config embeds is the empty one, which names no binding.
   writeFileSync(config, renderGatewayConfig(template, cluster ?? (await parseTomlToCluster(clusterToml(peers))), {}));
-  writeFileSync(join(dir, "etc", "gateway.json"), "{}\n");
+  writeFileSync(join(dirname(config), "gateway.json"), "{}\n");
   mkdirSync(join(dir, "do"));
-  return { config, importPath: join(dir, "code"), store: join(dir, "do") };
+  return { config, importPath: join(dir, BUILD_IMPORT_PATH), store: join(dir, "do") };
 }
 
 /** An HTTP server answering every request with `body` and the Host it was sent, listening on `at` (a path, or a port on loopback). */
@@ -450,7 +500,7 @@ async function serve(at, body) {
   const server = createServer((req, res) => res.end(`${body} to ${req.headers.host}`));
   await new Promise((done, fail) => {
     server.once("error", fail);
-    if (typeof at === "string") server.listen(at, done);
+    if (typeof at === "string") server.listen({ path: at }, done);
     else server.listen(at, "127.0.0.1", done);
   });
   return server;
@@ -492,11 +542,111 @@ test("workerd, serving a rendered config as a run on this host does, reaches eac
     assert.match(unwired.body, /^threw: /);
 
     // The config keeps the store at /data. The run's flag moved it.
-    assert.deepEqual(await get(gateway, "/STORE"), { status: 200, body: "stored" });
+    assert.deepEqual(await get(gateway, "/STORE?object"), { status: 200, body: "stored" });
     assert.ok(readdirSync(run.store).length > 0, `nothing was written to ${run.store}`);
   } finally {
     if (workerd) await stopWorkerd(workerd);
     for (const s of servers) s.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/** The text a GET of `path` at `host`:`port` answers, or the code its connection fails with. */
+const askAt = (host, port, path = "/") =>
+  new Promise((said) => {
+    request({ host, port, path, agent: false, timeout: 5_000 }, (res) => {
+      let body = "";
+      res.setEncoding("utf8").on("data", (text) => (body += text));
+      res.on("end", () => said(body));
+    })
+      .on("timeout", function () {
+        this.destroy(Object.assign(new Error("no answer in 5s"), { code: "NO_ANSWER" }));
+      })
+      .on("error", (e) => said(e.code))
+      .end();
+  });
+
+/** An address of this host that is not 127.0.0.1 and that a server may listen at: another of its loopback's, or a network's. */
+async function anotherAddress() {
+  const networks = Object.values(networkInterfaces()).flat().filter((a) => a.family === "IPv4" && !a.internal);
+  for (const host of ["127.0.0.2", ...networks.map((a) => a.address)]) {
+    const server = createServer();
+    const listens = await new Promise((said) => {
+      server.once("error", () => said(false));
+      server.listen({ host, port: 0 }, () => said(true));
+    });
+    if (!listens) continue;
+    await new Promise((closed) => server.close(closed));
+    return host;
+  }
+  return null;
+}
+
+/**
+ * Start `task serve:local`'s program in `dir`, laid out as a checkout, with
+ * `argv` as what follows the task's `--`, in a process group of its own, and
+ * wait until it serves at `port` of this host's loopback. Throws with what it
+ * wrote when it ends first, or serves nothing in 20 seconds.
+ */
+async function launched(dir, argv, port, env) {
+  const launcher = spawn(process.execPath, [join(ROOT, "dev", "serve-local.mjs"), ...argv], { cwd: dir, env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"], detached: true });
+  let wrote = "";
+  for (const stream of [launcher.stdout, launcher.stderr]) stream.setEncoding("utf8").on("data", (text) => (wrote += text));
+  for (let waited = 0; (await askAt("127.0.0.1", port)) === "ECONNREFUSED"; waited += 50) {
+    if (!(await endedWithin(launcher, 50)) && waited < 20_000) continue;
+    await stopGroup(launcher);
+    throw new Error(`the run served nothing at 127.0.0.1:${port}:\n${wrote}`);
+  }
+  return launcher;
+}
+
+test("task serve:local serves this checkout's gateway on this host's loopback alone, each peer at the address its run gives, and keeps the store where CLOISTER_DO_PATH says; a --socket-addr after `--` moves it", { timeout: 90_000 }, async (t) => {
+  const elsewhere = await anotherAddress();
+  if (elsewhere === null) return t.skip("this host has one address, so nothing could show that another is not listened at");
+  const dir = sandbox("serve-local-checkout-");
+  const helper = await serve(0, "the helper");
+  let launcher;
+  try {
+    // This checkout's own cluster, its gateway at a port nothing holds, and a
+    // build whose Worker is the fixture's, with each class config.capnp's
+    // Worker keeps Durable Objects of.
+    const port = await freePort();
+    const { name: gatewayName } = gatewayHost(await rootCluster());
+    const toml = editToml(readFileSync(join(ROOT, "cluster.toml"), "utf8"), (doc) => {
+      const host = bundleIn(doc, gatewayName);
+      host.external.httpPort = port;
+      named(host.ports, "mcp", "ports").port = port;
+    });
+    const { worker: gateway } = evalGatewayConfig(join(ROOT, GATEWAY_CONFIG_FILE), ROOT).services.find((s) => s.name === GATEWAY_WORKER);
+    const worker = [WORKER, ...gateway.durableObjectNamespaces.map((n) => `export class ${n.className} extends Store {}`)].join("\n");
+    const run = await hostRun(dir, [], { template: readFileSync(GATEWAY_TEMPLATE, "utf8"), worker, cluster: await parseTomlToCluster(toml) });
+    writeFileSync(join(dir, "cluster.toml"), toml);
+
+    const at = `127.0.0.1:${helper.address().port}`;
+    const answers = async (...argv) => {
+      launcher = await launched(dir, [`--external-addr=KEK_HELPER=${at}`, ...argv], port, { CLOISTER_DO_PATH: run.store });
+      const said = [await askAt("127.0.0.1", port, "/KEK_HELPER"), await askAt(elsewhere, port, "/BEAD_STORE?object")];
+      // The run ends by the signal that asked it to, once workerd has ended.
+      launcher.kill("SIGTERM");
+      const ended = await once(launcher, "exit");
+      if ((await askAt("127.0.0.1", port)) !== "ECONNREFUSED") {
+        // workerd is still of the run's group, so the group's id is no other's.
+        process.kill(-launcher.pid, "SIGKILL");
+        assert.fail("workerd served on once its run had ended");
+      }
+      assert.deepEqual(ended, [null, "SIGTERM"]);
+      launcher = undefined;
+      return said;
+    };
+    assert.deepEqual(await answers(), [`the helper to ${at}`, "ECONNREFUSED"], `the run listens at ${elsewhere} too, or its Worker reached no peer`);
+    // workerd keeps each class's objects in a directory of the class's own.
+    assert.deepEqual(readdirSync(run.store).sort(), gateway.durableObjectNamespaces.map((n) => n.uniqueKey).sort());
+    // The last address workerd is given for a socket is the one it takes, so
+    // what an operator asks for is what the run does.
+    assert.deepEqual(await answers(`--socket-addr=mcp=0.0.0.0:${port}`), [`the helper to ${at}`, "stored"]);
+  } finally {
+    if (launcher) await stopGroup(launcher);
+    helper.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });

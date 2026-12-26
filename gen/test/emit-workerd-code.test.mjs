@@ -192,7 +192,7 @@ function serve({ config, flags, sockets }, addresses = {}, env = process.env) {
 
 /** Have `server` listen on the unix socket `path` until the test `t` ends. Its address, as workerd reads one. */
 async function listening(t, server, path) {
-  await new Promise((done, fail) => server.once("error", fail).listen(path, done));
+  await new Promise((done, fail) => server.once("error", fail).listen({ path }, done));
   t.after(() => new Promise((closed) => server.close(closed)));
   return `unix:${path}`;
 }
@@ -626,7 +626,7 @@ test("a request through a binding names the authority of the address its host di
       return `127.0.0.1:${peer.address().port}`;
     }],
     ["over a unix socket", async () => {
-      await new Promise((listening) => peer.listen(socket, listening));
+      await new Promise((listening) => peer.listen({ path: socket }, listening));
       return `unix:${socket}`;
     }],
   ];

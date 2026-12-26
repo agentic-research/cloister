@@ -100,16 +100,16 @@ test("a busy host port is refused by name, and nothing stays bound", async (t) =
 
 // On macOS a loopback bind succeeds while the same user listens on a wildcard
 // address (SO_REUSEADDR), which silently took the port from that holder.
-for (const [label, listenArgs] of [
-  ["Node's default address", []],
-  ["0.0.0.0", ["0.0.0.0"]],
-  ["::", ["::"]],
+for (const [label, host] of [
+  ["Node's default address", undefined],
+  ["0.0.0.0", "0.0.0.0"],
+  ["::", "::"],
 ]) {
   test(`a port held on ${label} is refused by name, nothing stays bound, and the holder keeps it`, async (t) => {
     const holder = createServer((c) => c.end("held"));
     const bound = await new Promise((resolve) => {
       holder.once("error", (e) => resolve(e));
-      holder.listen(0, ...listenArgs, () => resolve(null));
+      holder.listen({ host, port: 0 }, () => resolve(null));
     });
     if (bound) {
       t.skip(`cannot bind ${label} on this host: ${bound.code}`);
@@ -179,7 +179,7 @@ test("listeners bind loopback only, relay bytes after activation, and free the p
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const socketPath = join(dir, "dolt.mysql.sock");
   const echo = createServer((c) => c.pipe(c));
-  await new Promise((r) => echo.listen(socketPath, r));
+  await new Promise((r) => echo.listen({ path: socketPath }, r));
   t.after(() => echo.close());
   const p = await freePort(EDGE_HOST);
   const [l] = await openEdgeListeners([{ bundle: "dolt", name: "mysql", port: p, appProtocol: "art.mysql", socketPath }], { errLog: () => {} });

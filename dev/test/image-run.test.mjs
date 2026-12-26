@@ -8,11 +8,13 @@
 // carries no config. It gives no connection an address, so it gives the
 // gateway the authority of none, `{}`, in the variable every placement sets
 // with the addresses it gives; without it the gateway stops at start
-// (ADR-0075 §18).
+// (ADR-0075 §18). And it publishes each TCP port of the gateway's host where
+// compose publishes one, on this host's loopback (ADR-0078 §5).
 //
-// The task's command is shell text, and nothing here parses a shell: each
-// mount is held as the one argument the command writes for it, built from the
-// paths the CLI writes them at, and so is the variable, from its name.
+// The task's command is shell text, and nothing here parses a shell: the
+// command is held whole, to one written here from the paths, the name and the
+// ports the CLI writes them at. So a mount, a variable or a port it gives
+// beside those is refused too.
 //
 // Run with:
 //   node --test dev/test/image-run.test.mjs
@@ -24,18 +26,30 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 
-import { GATEWAY_BINDINGS, GATEWAY_DIRECTORY, GATEWAY_MOUNT } from "../../cli/lib/cluster/gateway-host.mjs";
+import { hostAddresses } from "../../cli/lib/cluster/connections.mjs";
+import { GATEWAY_BINDINGS, GATEWAY_DIRECTORY, GATEWAY_MOUNT, gatewayHost } from "../../cli/lib/cluster/gateway-host.mjs";
+import { publishedPort } from "../../cli/lib/cluster/http-networks.mjs";
 import { STATE_PATH } from "../../cli/lib/cluster/state.mjs";
+import { parseTomlToCluster } from "../../cli/lib/cluster/toml-to-cluster.mjs";
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
-test("task image:run mounts the checkout's gateway/ read-only where the image's command reads it, and the state where the image keeps it, and gives no authority", () => {
+test("task image:run gives the image the checkout's gateway/, read-only, its state and no authority, and publishes the gateway's ports on this host's loopback, as compose does, and nothing else", async () => {
   const task = parseYaml(readFileSync(join(REPO, "dev", "Taskfile.yml"), "utf8")).tasks["image:run"];
-  const runs = task.cmds.filter((c) => typeof c === "string" && c.startsWith("docker run "));
-  assert.equal(runs.length, 1, "image:run runs the image once");
-  const [run] = runs;
-  assert.ok(run.includes(` -v "{{.ROOT_DIR}}/${GATEWAY_DIRECTORY}:${GATEWAY_MOUNT}:ro" `), `image:run does not mount ${GATEWAY_DIRECTORY}/ at ${GATEWAY_MOUNT}, read-only:\n${run}`);
-  assert.ok(run.includes(` -v cloister-do:${STATE_PATH} `), `image:run does not give the gateway its state at ${STATE_PATH}:\n${run}`);
-  // The image's command gives no --external-addr, and the task passes no argument to it.
-  assert.ok(run.includes(` -e "${GATEWAY_BINDINGS.authorities}=${JSON.stringify({})}" `), `image:run does not give the gateway ${GATEWAY_BINDINGS.authorities} as {}:\n${run}`);
+  const host = gatewayHost(await parseTomlToCluster(readFileSync(join(REPO, "cluster.toml"), "utf8")));
+  const ports = [...hostAddresses(host).ports.values()];
+  assert.ok(ports.length > 0, "the gateway's host declares no TCP port, so none was compared");
+  assert.deepEqual(task.cmds, [
+    [
+      "docker run --rm",
+      ...ports.map((at) => `-p ${publishedPort(at.number, at.number)}`),
+      `-v cloister-do:${STATE_PATH}`,
+      `-v "{{.ROOT_DIR}}/${GATEWAY_DIRECTORY}:${GATEWAY_MOUNT}:ro"`,
+      // The image's command gives no --external-addr, and the task passes no argument to it.
+      `-e "${GATEWAY_BINDINGS.authorities}=${JSON.stringify({})}"`,
+      // What the operator writes after `--`, for docker run.
+      '{{.CLI_ARGS | default ""}}',
+      "cloister:{{.TAG}}",
+    ].join(" "),
+  ]);
 });

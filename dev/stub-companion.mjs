@@ -34,7 +34,7 @@
  *   - Encode ToolResult, return
  *
  * Usage:
- *   task companion:stub                 # listens on :8385
+ *   task companion:stub                 # listens on 127.0.0.1:8385
  *   PORT=9999 task companion:stub       # custom port
  *
  * Validates: cloister's wire produces bytes a real listener parses
@@ -196,8 +196,8 @@ function proxyToUds(socketPath, payload) {
   });
 }
 
-server.listen(PORT, () => {
-  console.error(`stub-companion: listening on http://localhost:${PORT}/  (POST capnp ToolCall → capnp ToolResult)`);
+server.listen({ host: "127.0.0.1", port: PORT }, () => {
+  console.error(`stub-companion: listening on http://127.0.0.1:${PORT}/  (POST capnp ToolCall → capnp ToolResult)`);
   console.error(`stub-companion: stubs registered for ${Object.keys(STUBS).length} ${Object.keys(STUBS).length === 1 ? "tool" : "tools"}; unmatched calls echo args back`);
   console.error(`stub-companion: STUB_COMPANION_VERBOSE=1 to see per-request log lines`);
 });

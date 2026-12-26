@@ -31,6 +31,9 @@ and a bundle's `args` name it.
 Amended 2026-12-21 (§6): a bundle that runs once per tenant is placed only
 where each tenant is given an instance of its own.
 
+Amended 2026-12-26 (§5): what this repository runs on its operator's machine
+listens on that machine's loopback, the gateway included.
+
 ## Context
 
 Cloister is a hypervisor, and a hypervisor of hypervisors. The gateway runs
@@ -253,6 +256,37 @@ Two alternatives were rejected:
 
 Held by `cli/test/cluster/listen-addresses.test.mjs`, and by each
 placement's own tests of the start it writes.
+
+**Amended 2026-12-26: a run on this host listens on its loopback.** The table
+gives the dev launcher's bundles loopback, and other runs of this checkout on
+the operator's machine listened on every address of it:
+
+- `task serve:local` runs the gateway's workerd here, not in a container. The
+  config it serves writes each socket at every address (`*:<port>`, ADR-0090
+  §2), which is right in the container a placement gives it, and it was given
+  no other. It is a run on this host, so it gives each TCP port of the
+  gateway's host the address the dev launcher gives a bundle's
+  (`hostAddresses`), on workerd's command line, `--socket-addr`, as it gives
+  each peer's.
+- `task image:run`, `dev/integration-test.sh` and the guide's `docker run`
+  published a container's port with no address, which is every address of the
+  host. Each names 127.0.0.1, as the compose file does (`PUBLISH_ADDRESS`).
+- `dev/stub-companion.mjs` listened with no host, which Node reads as every
+  address.
+
+An operator who wants another address says so: the last `--socket-addr` for a
+socket is the one workerd takes, and `task serve:local` hands on what follows
+`--` last; `task image:run -- -p <address>:<port>:8787` publishes another.
+
+`lint/test/server-addresses.test.mjs` holds every script this repository
+tracks to it. Each call of Node's `listen` writes a host or a unix socket's
+path, and outside the tests the host is 127.0.0.1. One script is listed as
+listening elsewhere, `cli/lib/ports.mjs`: it asks whether a port is free by
+binding it, for a moment, at each address a server might hold it at. No tracked
+`wrangler.toml` moves `wrangler dev`, whose own default is `localhost`.
+`dev/test/serve-local.test.mjs` starts the launcher on this checkout's cluster
+and asks the gateway at another address of this host, and `dev/test/` holds
+what the image's run and the integration script give docker.
 
 ### 6. Amendment (2026-12-21): an instance per tenant is a need
 

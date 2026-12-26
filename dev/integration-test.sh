@@ -15,7 +15,7 @@
 #           - rosary:          `--version` exits 0 with output
 #           - ley-line-open:   HTTP /mcp tools/list on :18384, expect 200/JSON
 #           - cloister:        verified as part of phase B (cluster:up)
-#        4. Tear down each container; clean leftover UDS sockets.
+#        4. Tear down each container.
 #
 #   B. Cluster boot via `task cluster:up`
 #      1. `task cluster:emit` produces cluster.compose.yaml
@@ -52,7 +52,8 @@ ROSARY_DIR="${ROSARY_DIR:-${HOME}/remotes/art/rosary}"
 LLO_DIR="${LLO_DIR:-${HOME}/remotes/art/ley-line-open}"
 
 # Smoke ports. Use 1xxxx range to avoid colliding with cluster:up (which
-# binds the canonical 8787/8788 on the host).
+# binds the canonical 8787/8788 on the host). Each is published on this
+# machine's loopback, as the compose file publishes one (ADR-0078 §5).
 NOTME_SMOKE_PORT="${NOTME_SMOKE_PORT:-18788}"
 LLO_SMOKE_PORT="${LLO_SMOKE_PORT:-18384}"
 
@@ -128,8 +129,6 @@ cleanup_cluster() {
 cleanup_all() {
   cleanup_smoke_containers
   cleanup_cluster
-  # UDS dirs we may have touched
-  rm -rf /tmp/cloister-uds /tmp/cloister-integration-uds 2>/dev/null || true
 }
 
 trap cleanup_all EXIT INT TERM
@@ -242,7 +241,7 @@ build_and_smoke() {
     notme)
       docker rm -f cloister-smoke-notme >/dev/null 2>&1 || true
       if docker run -d --name cloister-smoke-notme \
-           -p "${NOTME_SMOKE_PORT}:8788" \
+           -p "127.0.0.1:${NOTME_SMOKE_PORT}:8788" \
            "$tag" >>"$smoke_log" 2>&1; then
         # Wait up to 20s for /health
         local ok=0 i
@@ -309,7 +308,7 @@ build_and_smoke() {
       docker rm -f cloister-smoke-llo >/dev/null 2>&1 || true
       # leyline daemon listens on 8384 inside the container; map to host smoke port.
       if docker run -d --rm --name cloister-smoke-llo \
-           -p "${LLO_SMOKE_PORT}:8384" \
+           -p "127.0.0.1:${LLO_SMOKE_PORT}:8384" \
            "$tag" >>"$smoke_log" 2>&1; then
         local ok=0 i
         for i in $(seq 1 40); do

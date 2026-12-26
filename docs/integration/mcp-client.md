@@ -45,19 +45,21 @@ For the ART tool runbook (`mache` and `rosary` / `rsry`), see
 | Where cloister is running | URL the client uses |
 |---|---|
 | `task dev` (wrangler dev, single worker, local) | `http://localhost:8787/mcp` |
+| `task serve:local` (workerd on this machine, serving the cluster directory's `gateway/`) | `http://localhost:8787/mcp` |
 | `task cluster:up` (full topology — cloister + notme + ley-line-open + mache + rosary) | `http://localhost:8787/mcp` (cloister-router is the public face) |
 | `pnpm exec wrangler deploy --config wrangler.toml` (Cloudflare Workers production) | `https://<your-subdomain>.<account>.workers.dev/mcp` |
-| `task image:run` (self-hosted OCI image, serving the cluster directory's `gateway/`) | `http://<host>:8787/mcp`, typically behind a tunnel — see [`docs/deployment/off-platform-peers.md`](../deployment/off-platform-peers.md) for the CF Tunnel / WARP shape |
+| `task image:run` (self-hosted OCI image, serving the cluster directory's `gateway/`) | `http://localhost:8787/mcp`, and from another machine a tunnel's own URL: see [`docs/deployment/off-platform-peers.md`](../deployment/off-platform-peers.md) for the CF Tunnel / WARP shape |
 
 A client that signs its own requests points at one of these. One that does
 not points at the shim, `http://127.0.0.1:8799/mcp`, which forwards each
 request to the gateway whose origin its `CLOISTER_BASE_URL` names, such as
 `http://localhost:8787`.
 
-The MCP-spec rule cloister enforces: servers MUST bind to loopback, not
-`0.0.0.0`. That means a self-hosted OCI image isn't directly internet-
-reachable on its own — point a tunnel at it (CF Tunnel, Tailscale, etc.)
-and have clients hit the tunnel's public hostname.
+Each way of running it on your own machine listens on that machine's loopback
+alone, the port `task image:run` publishes included
+([ADR-0078 §5](../adr/0078-needs-are-declared-once-every-placement-provides-them.md)).
+For a client on another machine, run a tunnel beside it (CF Tunnel, Tailscale,
+etc.) and give the client the tunnel's hostname.
 
 ## Client snippets
 
