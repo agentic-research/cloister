@@ -320,7 +320,8 @@ object that starts again between two parts loses nothing. `put`, `get` and
 manifest.
 
 - **Read**: `read(digest, at)` answers the part that begins at `at`, and how
-  long the whole is.
+  long the whole is. It takes an end too, for a client that asks for part of a
+  blob (ADR-0029, amended 2026-12-26).
 - **Written**: as an *upload* (`src/storage/blob-uploads.ts`), which the store
   holds apart from its blobs until it is one. `openUpload` begins it,
   `appendUpload` adds a part, `commitUpload` makes it a blob, and

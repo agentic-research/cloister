@@ -36,7 +36,7 @@
 //   - GET    /v2/<name>/manifests/<reference>           -> manifest bytes
 //   - PUT    /v2/<name>/manifests/<reference>           -> store manifest + tag
 //   - HEAD   /v2/<name>/blobs/<digest>                  -> its GET's answer, without the bytes
-//   - GET    /v2/<name>/blobs/<digest>                  -> blob bytes
+//   - GET    /v2/<name>/blobs/<digest>                  -> blob bytes, or the one range of them asked for
 //   - POST   /v2/<name>/blobs/uploads/                  -> begin blob upload session
 //   - POST   /v2/<name>/blobs/uploads/?digest=...       -> single-shot (monolithic) blob upload
 //   - PATCH  /v2/<name>/blobs/uploads/<uuid>            -> append chunk to upload
@@ -58,6 +58,10 @@
 //   authority (`CLOISTER_MODE=dev`, and neither `DEV_CA_MASTER` nor
 //   `INTERLACE_ROOT_PUBKEY`). With no authority in any other mode, every
 //   push is refused.
+//
+// Reads:
+//   A client whose read of a blob broke off asks for the rest of it (`Range`),
+//   and is sent that alone (`readRange`; ADR-0029, amended 2026-12-26).
 //
 // Uploads:
 //   What has arrived of a blob is held in the blob store, as an upload of the
@@ -110,6 +114,7 @@ import { gateAndVerify } from "./lease-middleware.ts";
 import { receiptedAnswer, type ReceiptingGateway } from "./receipt-emitter.ts";
 import { scopeOf } from "./lease-scope.ts";
 import { boundedBody } from "../wire/bounded-body.ts";
+import { askedBytes, type ByteSpan } from "../wire/byte-range.ts";
 import { digestTag, namesTag } from "../wire/entity-tag.ts";
 import { digestNamed, pushedManifest, unrecordedManifestType } from "./oci-manifest.ts";
 import { logEvent } from "../obs/log.ts";
@@ -691,17 +696,59 @@ async function readContent(request: Request, env: Env, read: ContentRead): Promi
   const etag = digestTag(digest);
   const held = namesTag(request.headers.get("if-none-match"), etag);
   const sendsBytes = request.method !== "HEAD" && !held;
+  // A range is of a GET alone (RFC 9110 §14.2), and of a blob: a manifest is sent whole.
+  if (kind === "blob" && sendsBytes && request.headers.has("range")) {
+    const part = await readRange(request.headers, env, digest);
+    if (part !== null) return part;
+  }
   const content = await storedContent(env, digest, kind === "blob" ? BLOB_MEDIA_TYPE : membership.mediaType, sendsBytes);
   if (content === null) return unknown();
 
-  const headers = { [API_VERSION_HEADER]: API_VERSION_VALUE, etag, "content-type": content.mediaType };
-  if (held) return new Response(null, { status: 304, headers });
-  return new Response(content.body, {
-    status: 200,
+  if (held) {
+    return new Response(null, {
+      status: 304,
+      headers: { [API_VERSION_HEADER]: API_VERSION_VALUE, etag, "content-type": content.mediaType },
+    });
+  }
+  return new Response(content.body, { status: 200, headers: contentHeaders(kind, digest, content.mediaType, content.length) });
+}
+
+/** What an answer says of the content it sends, or sends `length` bytes of. A blob is served in part (`readRange`), and says so. */
+function contentHeaders(kind: ContentRead["kind"], digest: Digest, mediaType: string, length: number): Record<string, string> {
+  return {
+    [API_VERSION_HEADER]:    API_VERSION_VALUE,
+    etag:                    digestTag(digest),
+    "content-type":          mediaType,
+    "content-length":        String(length),
+    "docker-content-digest": `sha256:${digest}`,
+    ...(kind === "blob" ? { "accept-ranges": "bytes" } : {}),
+  };
+}
+
+/**
+ * The answer to a GET that asks for one range of a blob's bytes
+ * (`askedBytes`): a 206 with those bytes, which are all the store is asked
+ * for, or a 416 that says how long the blob is, since the range holds none of
+ * it. Null when the blob is to be answered whole.
+ */
+async function readRange(headers: Headers, env: Env, digest: Digest): Promise<Response | null> {
+  const store = blobStoreStub(env);
+  const size = await store.size(digest);
+  if (size === null) return null;
+  const asked = askedBytes(headers, digestTag(digest), size);
+  if (asked === "whole") return null;
+  if (asked === "none") {
+    return ociErrors(416, [{ code: "UNSUPPORTED", message: `the range holds no bytes of a blob of ${size}` }], {
+      "content-range": `bytes */${size}`,
+    });
+  }
+  const first = await store.read(digest, asked.from, asked.to);
+  if (first === null) return null;
+  return new Response(contentBody(store, digest, asked, first), {
+    status: 206,
     headers: {
-      ...headers,
-      "content-length":        String(content.length),
-      "docker-content-digest": `sha256:${digest}`,
+      ...contentHeaders("blob", digest, BLOB_MEDIA_TYPE, asked.to - asked.from),
+      "content-range": `bytes ${asked.from}-${asked.to - 1}/${size}`,
     },
   });
 }
@@ -733,29 +780,32 @@ async function storedContent(
     return length === null ? null : { mediaType, length, body: null };
   }
   const first = await store.read(digest, 0);
-  return first === null ? null : { mediaType, length: first.size, body: contentBody(store, digest, first) };
+  if (first === null) return null;
+  return { mediaType, length: first.size, body: contentBody(store, digest, { from: 0, to: first.size }, first) };
 }
 
 /**
- * The bytes of a content whose first part is read. One that part holds whole
- * is sent as it is. A longer one's answer says how long the whole is
- * (`FixedLengthStream`: a stream's answer says no length of its own), and its
- * parts are written to it as the client takes them (`writeParts`).
+ * The bytes `span` names of a content, whose first part is read. Ones that
+ * part holds are sent as they are. More of them are an answer that says how
+ * many there are (`FixedLengthStream`: a stream's answer says no length of
+ * its own), and the parts are written to it as the client takes them
+ * (`writeParts`).
  */
-function contentBody(store: DurableObjectStub<BlobStore>, digest: Digest, first: BlobPart): BodyInit {
-  if (first.bytes.byteLength === first.size) return first.bytes as BodyInit;
-  const { readable, writable } = new FixedLengthStream(first.size);
-  void writeParts(writable.getWriter(), store, digest, first).catch((reason: unknown) => {
+function contentBody(store: DurableObjectStub<BlobStore>, digest: Digest, span: ByteSpan, first: BlobPart): BodyInit {
+  const length = span.to - span.from;
+  if (first.bytes.byteLength === length) return first.bytes as BodyInit;
+  const { readable, writable } = new FixedLengthStream(length);
+  void writeParts(writable.getWriter(), store, digest, span, first).catch((reason: unknown) => {
     logEvent("info", { target: "oci_registry", op: "read_blob", outcome: "client_gone", digest, err: reason });
   });
   return readable;
 }
 
 /**
- * Write a content to its answer, whose first part is read, a part at a time:
- * each is read once the client has taken the one before, so the gateway
- * holds one, and reads no more for a client that has gone. It fails where the
- * runtime tells of one that has.
+ * Write the bytes `span` names of a content to their answer, whose first part
+ * is read, a part at a time: each is read once the client has taken the one
+ * before, so the gateway holds one, and reads no more for a client that has
+ * gone. It fails where the runtime tells of one that has.
  *
  * A read that fails partway ends the answer short of its length, which is how
  * the client tells it from the whole, and is logged: the answer's status is
@@ -765,15 +815,16 @@ async function writeParts(
   answer: WritableStreamDefaultWriter<Uint8Array>,
   store:  DurableObjectStub<BlobStore>,
   digest: Digest,
+  span:   ByteSpan,
   first:  BlobPart,
 ): Promise<void> {
   let part: BlobPart | null = first;
-  for (let at = 0; ;) {
+  for (let at = span.from; ;) {
     await answer.write(part.bytes);
     at += part.bytes.byteLength;
-    if (at === first.size) return await answer.close();
+    if (at === span.to) return await answer.close();
     try {
-      part = await store.read(digest, at);
+      part = await store.read(digest, at, span.to);
       if (part === null || part.bytes.byteLength === 0) {
         throw new Error(`the store holds nothing at byte ${at} of a blob of ${first.size}`);
       }

@@ -1,6 +1,6 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { env, runInDurableObject } from "cloudflare:test";
-import { beforeAll, describe, it, expect } from "vitest";
+import { beforeAll, describe, it, expect, vi } from "vitest";
 import { BLOB_CHUNK_SIZE, BLOB_PART_SIZE, WorkerdBlobStore, WorkerdRefStore } from "../../src/storage/workerd.ts";
 import { asDigest, isDigest, type Digest } from "../../src/storage/types.ts";
 import { digestBytes } from "../../src/storage/canonical.ts";
@@ -328,27 +328,60 @@ describe("WorkerdBlobStore.read — the part of a blob that begins at a byte", (
     });
   });
 
-  it("gives the part from any chunk's start, nothing from the blob's end on, and null for a blob it does not hold", async () => {
+  it("gives the bytes from any one up to any other, in a buffer of their own, and none from the blob's end on", async () => {
     await runInDurableObject(freshStub(), async (_inst, state) => {
       const blobs = new WorkerdBlobStore(state.storage, "at");
-      const bytes = numbered(3 * BLOB_CHUNK_SIZE + 9);
-      const [large, small] = [await blobs.put(bytes), await blobs.put(enc("small"))];
-      expect(bytesEqual(blobs.read(large, 2 * BLOB_CHUNK_SIZE)!.bytes, bytes.slice(2 * BLOB_CHUNK_SIZE))).toBe(true);
-      const nothing = new Uint8Array(0);
-      expect(blobs.read(large, 4 * BLOB_CHUNK_SIZE)).toEqual({ size: bytes.length, bytes: nothing });
-      expect(blobs.read(small, BLOB_CHUNK_SIZE)).toEqual({ size: 5, bytes: nothing });
+      const chunk = BLOB_CHUNK_SIZE;
+      for (const [bytes, ends] of [
+        [numbered(3 * chunk + 9), [0, 1, chunk - 1, chunk, chunk + 1, 3 * chunk, 3 * chunk + 9, 4 * chunk, Infinity]],
+        [enc("small"), [0, 1, 4, 5, 6, chunk, Infinity]],
+      ] as const) {
+        const digest = await blobs.put(bytes);
+        for (const at of ends.slice(0, -1)) {
+          for (const end of ends) {
+            const part = blobs.read(digest, at, end)!;
+            expect(part.size).toBe(bytes.length);
+            expect(bytesEqual(part.bytes, bytes.slice(at, Math.max(at, end))), `${at} to ${end}`).toBe(true);
+            expect(part.bytes.buffer.byteLength, `${at} to ${end}`).toBe(part.bytes.byteLength);
+          }
+        }
+      }
       expect(blobs.read(asDigest("a".repeat(64)), 0)).toBeNull();
     });
   });
 
-  it("refuses to begin inside a chunk, whichever way the blob is held", async () => {
+  it("reads the rows its bytes are in, and no more than a part of them", async () => {
+    await runInDurableObject(freshStub(), async (_inst, state) => {
+      const chunk = BLOB_CHUNK_SIZE;
+      const blobs = new WorkerdBlobStore(state.storage, "rows");
+      const bytes = numbered(BLOB_PART_SIZE + 3 * chunk + 9);
+      const digest = await blobs.put(bytes);
+      const exec = vi.spyOn(state.storage.sql, "exec");
+      /** The rows a read asks for, by their numbers. */
+      const rowsOf = (at: number, end?: number): unknown[] => {
+        exec.mockClear();
+        blobs.read(digest, at, end);
+        return exec.mock.calls.filter(([sql]) => sql.includes("AND seq = ?")).map(([, , seq]) => seq);
+      };
+      expect(rowsOf(chunk + 5, chunk + 6)).toEqual([1]);
+      expect(rowsOf(chunk - 1, chunk + 1)).toEqual([0, 1]);
+      expect(rowsOf(chunk, 2 * chunk)).toEqual([1]);
+      expect(rowsOf(2 * chunk + 1, Infinity)).toEqual([2, 3, 4, 5, 6, 7, 8, 9]);
+      expect(rowsOf(0)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+      exec.mockRestore();
+      // So the part that follows one begins where a row does.
+      expect(blobs.read(digest, 2 * chunk + 1)!.bytes.byteLength).toBe(BLOB_PART_SIZE - 1);
+    });
+  });
+
+  it("refuses to begin anywhere but at a byte, whichever way the blob is held", async () => {
     await runInDurableObject(freshStub(), async (_inst, state) => {
       const blobs = new WorkerdBlobStore(state.storage, "inside");
       const held = [await blobs.put(bigBlob(BLOB_CHUNK_SIZE + 1)), await blobs.put(enc("small")), asDigest("a".repeat(64))];
       for (const digest of held) {
-        for (const at of [1, BLOB_CHUNK_SIZE - 1, BLOB_CHUNK_SIZE + 1, -BLOB_CHUNK_SIZE, 0.5, NaN, Infinity]) {
+        for (const at of [-1, -BLOB_CHUNK_SIZE, 0.5, NaN, Infinity]) {
           expect(() => blobs.read(digest, at))
-            .toThrow(new RangeError(`BlobStore.read: a part begins at a multiple of ${BLOB_CHUNK_SIZE}, not at ${at}`));
+            .toThrow(new RangeError(`BlobStore.read: a part begins at a byte of the blob, not at ${at}`));
         }
       }
     });

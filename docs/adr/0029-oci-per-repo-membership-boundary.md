@@ -363,3 +363,51 @@ a mount needs a decision of its own.
 says, and `test/routes/oci-registry-push.test.ts` holds each answer, and that a
 refused request leaves the upload as it was. `gen/test/emit-workerd-code.test.mjs`
 has the built gateway go on with a push that another run of it began.
+
+## Amendment — 2026-12-26, a blob is read in part (cloister-ca2582)
+
+A client whose read of a blob breaks off has the start of it, and asks for the
+rest (`Range`, RFC 9110 §14.2). The registry did not read that, and sent the
+whole blob each time, so a pull over a connection that breaks after so many
+bytes got no further, however often it was tried.
+
+**A `GET` of a blob is answered with the range of its bytes it asks for**
+(`askedBytes`, `src/wire/byte-range.ts`):
+
+| The request asks for | It is answered |
+|---|---|
+| `bytes=<first>-<last>`, `bytes=<first>-`, or `bytes=-<length>`, that many at the end | 206, with those bytes, as far as the blob goes. `Content-Range: bytes <first>-<last>/<size>` says which they are |
+| One range that holds none of the blob's bytes, or that is not written as one (`bytes=5-4`) | 416, `UNSUPPORTED`, the registry API's code for an "invalid set of parameters", since it has none for a range. `Content-Range: bytes */<size>` says how long the blob is |
+| A range of another content (`If-Range`) | 200, with the whole: what the client has is not the start of this blob |
+| Several ranges, or a range in another unit | 200, with the whole, as a server may answer any |
+| A range, by a client that holds the blob already (`If-None-Match`) | 304, as without one |
+
+An empty blob has no part to send, so it is sent whole, as Go's `net/http`
+sends it.
+
+**A blob's 200 and 206 say it is served in part**, a `HEAD`'s 200 among them:
+`Accept-Ranges: bytes`, which is how the registry API has a client find out. A
+manifest is sent whole, whatever is asked for.
+
+**The repository's membership is asked first here too.** A request with a range
+of a digest the repository does not hold gets the 404 it gets without one, byte
+for byte.
+
+**The store reads the rows the range is in, and no others.**
+`read(digest, at, end)` (ADR-0003, amended 2026-12-25) begins a part at any
+byte of the blob and ends it at any other. One call reads eight rows at most,
+from the one the part begins in, so each part after the first begins where a
+row does, and each row is read once. A request with a range asks the store how
+long the blob is before it reads. One with none costs what it did.
+
+`docker buildx` (0.39.0), by hand, against the built gateway: a layer whose
+answer was broken off twice was asked for from where each read had ended, and
+each request was answered with the rest. With the range dropped on the way, as
+by a registry that serves none, it was sent the whole layer each time.
+
+`test/wire/byte-range.test.ts` holds how a range is read,
+`test/storage/workerd.test.ts` what the store reads for one,
+`test/routes/oci-registry.test.ts` each answer, and
+`test/routes/oci-cross-tenant-isolation.test.ts` the 404.
+`gen/test/emit-workerd-code.test.mjs` has the built gateway send the rest of a
+blob that takes several parts.

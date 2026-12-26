@@ -197,7 +197,7 @@ export type RouteKind =
    *   - `GET    /v2/_catalog`                      (repo listing)
    *   - `GET    /v2/<name>/tags/list`              (tag listing)
    *   - `GET    /v2/<name>/manifests/<reference>`  (manifest bytes)
-   *   - `GET    /v2/<name>/blobs/<digest>`         (blob bytes)
+   *   - `GET    /v2/<name>/blobs/<digest>`         (blob bytes, or a range of them)
    *
    * and each request of a push to a lease that covers `oci:write:<name>`:
    *
