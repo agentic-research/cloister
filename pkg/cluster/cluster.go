@@ -288,11 +288,16 @@ type Gateway struct {
 	Skills             []SkillDeclaration  `json:"skills"`
 }
 
+// Retired: an edge is written as a connection (ADR-0069 §4).
 type EdgeSpec struct {
-	From        string `json:"from"`
-	To          string `json:"to"`
+	// The source tenant.
+	From string `json:"from"`
+	// The target tenant.
+	To string `json:"to"`
+	// The label of what passed between them. A port states its own.
 	AppProtocol string `json:"appProtocol"`
-	Transport   string `json:"transport"`
+	// What an edge declared as its transport. A connection's carrier is derived.
+	Transport string `json:"transport"`
 }
 
 // One declared outbound connection from a bundle to another bundle's port.
@@ -333,7 +338,7 @@ type Cluster struct {
 	Routes []Route `json:"routes"`
 	// The gateway's own identity and policy, and its vault proxy services, harness targets and skills.
 	Gateway Gateway `json:"gateway"`
-	// Cross-tenant edges: which tenant may reach which, and for what protocol.
+	// Retired: write each edge as a connection. The parser refuses an edge, saying what to write.
 	Edges []EdgeSpec `json:"edges"`
 	// Declared outbound connections: which bundle dials which bundle's port, per environment.
 	Connections []ConnectionSpec `json:"connections"`

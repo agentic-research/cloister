@@ -446,6 +446,36 @@ own data (the Go service and its database). So:
 | `Wire.binding` env | a `connection` env source |
 | `[[edges]].appProtocol` | `ports[]` + `connections` |
 
+#### Amendment (2026-12-26): `[[edges]]` is retired
+
+The row above derives an edge's label from the ports and connections declared
+beside it, and left the table itself declarable. Nothing but a rail read it:
+`lint:app-protocol` walked the rows and checked the form of each label. No
+placement carried an edge, no gateway was given one, and nothing held its
+`from` and `to` to names the file declares. So a row changed nothing, and a
+row that named no tenant passed.
+
+`[[edges]]` is retired, as `[[wires]]` was (ADR-0075 §9). What one tenant
+reaches of another is a connection between the bundles they run in, to a port
+the target declares:
+
+| An edge declared | As a connection |
+|---|---|
+| `from` | `from`, the source's bundle |
+| `to` | A `[[connections.targets]]` row per environment: the target's bundle and its port's name |
+| `appProtocol` | The port's `appProtocol`, which the connection's must equal (§2) |
+| `transport` | Derived from where the two ends run (ADR-0070 §4) |
+
+- The parser refuses an `[[edges]]` row, whatever it holds, and says what to
+  write (`WITHHELD`, `cli/lib/cluster/withheld-fields.mjs`). The published
+  schema does not offer the table.
+- `Cluster.edges` and `struct EdgeSpec` keep their ordinals (ADR-0004), and
+  the field is always empty.
+- `lint:app-protocol` goes with the rows it walked. A label is still held to
+  ADR-0030 §A4's namespace by the one validator, `validateAppProtocol`
+  (`cli/lib/app-protocol.mjs`), wherever one is read: the parser asks it of
+  each port's and each connection's.
+
 ### 5. Multiple listeners are required
 
 A real service binds more than one port. Cloister declares and derives the

@@ -46,6 +46,15 @@ export const WITHHELD = Object.freeze({
   // A wire is a connection, written as a [[connections]] row and an env row
   // bound to it.
   "Cluster.wires": { decision: "ADR-0075 §9", refusal: (_key, raw) => wiresRefusal(raw) },
+  // An edge named two tenants and the label of what passes between them. A
+  // connection names the port it reaches, which states the label.
+  "Cluster.edges": {
+    decision: "ADR-0069 §4",
+    refusal: () =>
+      `cluster.toml declares [[edges]], which are retired: nothing read an edge. What one bundle reaches of another is a ` +
+      `[[connections]] row, to a [[bundles.ports]] row the other declares, and its appProtocol is that port's ` +
+      `(ADR-0069 §4, amended 2026-12-26). Remove [[edges]]`,
+  },
   // State kept across runs is a need the bundle that keeps it declares, as
   // `state` in its [bundles.external].
   "Cluster.storage": { decision: "ADR-0078 §4", refusal: (_key, raw) => retiredStorageRefusal(raw) },

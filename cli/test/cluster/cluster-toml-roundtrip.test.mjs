@@ -110,7 +110,7 @@ function minimalCluster() {
     routes: [], // cloister-345ad1 / ADR-0031 Phase 2 — required schema field
     gateway: EMPTY_GATEWAY, // cloister-c919d7 / ADR-0031 Phase 4a — required schema field
     inspect: EMPTY_INSPECT,
-    edges: [], // ADR-0030 / cloister-0e3004 — required schema field (back-compat: pre-ADR-0030 = empty)
+    edges: [], // retired (ADR-0069 §4): always empty
   };
 }
 
@@ -190,7 +190,7 @@ function richCluster() {
     routes: [], // cloister-345ad1 / ADR-0031 Phase 2 — required schema field
     gateway: EMPTY_GATEWAY, // cloister-c919d7 / ADR-0031 Phase 4a — required schema field
     inspect: EMPTY_INSPECT,
-    edges: [], // ADR-0030 / cloister-0e3004 — required schema field (back-compat: pre-ADR-0030 = empty)
+    edges: [], // retired (ADR-0069 §4): always empty
   };
 }
 
@@ -446,6 +446,15 @@ test("cluster-to-toml: a cluster that carries a wire is refused, naming what to 
   assert.throws(
     () => clusterToToml(c),
     /the cluster carries 1 wire\(s\), which are retired: write each as a \[\[connections\]\] row and an env row on its source bound to it \(ADR-0075 §9\)/,
+  );
+});
+
+test("cluster-to-toml: a cluster that carries an edge is refused, naming what to write instead", () => {
+  const c = richCluster();
+  c.edges = [{ from: "alice", to: "bob", appProtocol: "art.http", transport: "" }];
+  assert.throws(
+    () => clusterToToml(c),
+    /the cluster carries 1 edge\(s\), which are retired: write each as a \[\[connections\]\] row to a port its target declares \(ADR-0069 §4\)/,
   );
 });
 
@@ -728,7 +737,7 @@ test("roundtrip: empty bundles/connections arrays are byte-equal across roundtri
     routes: [], // cloister-345ad1 / ADR-0031 Phase 2 — required schema field
     gateway: EMPTY_GATEWAY, // cloister-c919d7 / ADR-0031 Phase 4a — required schema field
     inspect: EMPTY_INSPECT,
-    edges: [], // ADR-0030 / cloister-0e3004 — required schema field
+    edges: [], // retired (ADR-0069 §4): always empty
     connections: [], // ADR-0069 / cloister-991e65 — schema default
     storage: { doStoragePath: "" }, // retired (ADR-0078 §4): the schema default, never written
   };
@@ -1221,7 +1230,7 @@ test("inputs: zod strict-mode ACCEPTS urlBinding + serviceBinding (P5 follow-up 
     routes: [], // cloister-345ad1 / ADR-0031 Phase 2 — required schema field
     gateway: EMPTY_GATEWAY, // cloister-c919d7 / ADR-0031 Phase 4a — required schema field
     inspect: EMPTY_INSPECT,
-    edges: [], // ADR-0030 / cloister-0e3004 — required schema field
+    edges: [], // retired (ADR-0069 §4): always empty
   };
   const out = ClusterSchema.parse(sample);
   assert.equal(out.inputs[0].urlBinding, "LLO_MCP_URL");

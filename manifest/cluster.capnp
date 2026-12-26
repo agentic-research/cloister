@@ -97,18 +97,11 @@ struct Cluster $Traits.doc("A cloister cluster: its bundles, how they connect, a
   #
   # Append-only ordinal per ADR-0004.
   gateway  @6 :Gateway $Traits.doc("The gateway's own identity and policy, and its vault proxy services, harness targets and skills.");
-  # ── Edges (Phase A of ADR-0030 multi-workerd substrate,
-  # cloister-f289c8 / cloister-0e3004) ──────────────────────────────
-  #
-  # Cross-tenant edge declarations. Each entry names a `from` → `to`
-  # tenant pair and the `app_protocol` label classifying the traffic.
-  # Per ADR-0030 §A2 (router-table) + §A4 (app_protocol namespace).
-  #
-  # Empty list = no cross-tenant edges (single-tenant deployments are
-  # the back-compat default; pre-ADR-0030 cluster.toml has no edges).
-  #
-  # Append-only ordinal per ADR-0004.
-  edges    @7 :List(EdgeSpec) $Traits.doc("Cross-tenant edges: which tenant may reach which, and for what protocol.");
+  # Retired by ADR-0069 §4 (amended 2026-12-26): nothing read an edge. What
+  # one bundle reaches of another is a `connections` row, to a port the other
+  # declares. The parser refuses an `[[edges]]` row and says what to write. The
+  # field keeps its ordinal (ADR-0004) and is always empty.
+  edges    @7 :List(EdgeSpec) $Traits.doc("Retired: write each edge as a connection. The parser refuses an edge, saying what to write.");
   # ── Connections (ADR-0069 §1, outbound; cloister-991e65) ─────────────────
   #
   # Declared outbound connections: bundle `from` dials the name `name`, and
@@ -1056,32 +1049,23 @@ struct TenancySpec $Traits.doc("Where an input runs in the cluster, and with whi
   sharesHostWith @5 :List(Text) $Traits.doc("Inputs that run in the same bundle as this one. Each must be an input whose host is this input's host.");
 }
 
-# ── EdgeSpec (ADR-0030 §A2 + §A4 / cloister-0e3004) ──────────────────────
+# ── EdgeSpec: retired (ADR-0069 §4, amended 2026-12-26) ──────────────────
 #
-# Cross-tenant edge declaration. The substrate uses these for routing
-# (§A2) and observability/policy classification via app_protocol (§A4);
-# the underlying transport is operator-wired (substrate is intentionally
-# transport-agnostic — see ADR-0030 §A4 "raptorq is out of scope").
-
-struct EdgeSpec {
-  # Source tenant. References either a TenancySpec.host or the
-  # name of an InputSpec whose host matches.
-  from @0 :Text;
-
-  # Destination tenant. Same resolution rules as `from`.
-  to @1 :Text;
-
-  # ADR-0030 §A4 hybrid namespace label:
-  #   - "art.*"    : substrate-blessed canonical handling
-  #   - "x-<v>-*"  : operator-extensible opaque pass-through
-  #   - other      : rejected by lint-app-protocol (cloister-0fa3d7)
-  appProtocol @2 :Text;
-
-  # Operator-specified transport hint (e.g. "loopback-http", "uds:/path",
-  # "cf-tunnel"). The substrate doesn't enforce semantics — this is
-  # observability + audit context. Empty string = emitter default
-  # (typically loopback HTTP within the compose).
-  transport @3 :Text;
+# An edge said "tenant A reaches tenant B, speaking P" (ADR-0030 §A4). A rail
+# checked the label P, and nothing else read the row: no placement carried an
+# edge, and no gateway was given one. What it said is a connection:
+#
+#   - A and B are bundles, and B declares the port that is reached;
+#   - P is that port's `appProtocol`, which the connection repeats;
+#   - the transport is derived from where A and B run, never declared.
+#
+# The parser refuses an `[[edges]]` row. The struct stays for the field's
+# ordinal.
+struct EdgeSpec $Traits.doc("Retired: an edge is written as a connection (ADR-0069 §4).") {
+  from        @0 :Text $Traits.doc("The source tenant.");
+  to          @1 :Text $Traits.doc("The target tenant.");
+  appProtocol @2 :Text $Traits.doc("The label of what passed between them. A port states its own.");
+  transport   @3 :Text $Traits.doc("What an edge declared as its transport. A connection's carrier is derived.");
 }
 
 # ── Route + per-kind specs (Phase 2 of "cloister.capnp as build artifact"

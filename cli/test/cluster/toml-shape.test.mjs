@@ -76,8 +76,6 @@ const WRONG_TYPES = [
   ],
   ["a harness target", file("[[gateway.harnessTargets]]\nname = 1"), "gateway.harnessTargets.0.name"],
   ["a skill", file('[[gateway.skills]]\nname = "review"\ndigest = 1'), "gateway.skills.0.digest"],
-  ["the edges", file("", 'edges = "a"'), "edges"],
-  ["an edge", file("[[edges]]\nfrom = 1"), "edges.0.from"],
   ["the routes", file("", 'routes = "a"'), "routes"],
   ["an mcp route's backends", file('[[routes]]\npath = "/mcp"\nkind = "mcp"\n\n[routes.mcp]\nbackends = "mache"'), "routes.0.kind.mcp.backends"],
 ];

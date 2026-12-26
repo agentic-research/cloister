@@ -105,15 +105,16 @@ function canonicalizeCluster(c) {
   // shape of the `[inputs]` + `[[routes]]` emit rules.
   const gatewayTable = canonicalizeGateway(c.gateway);
   if (gatewayTable !== null) out.gateway = gatewayTable;
-  // ADR-0030 §A2 + §A4 (cloister-0e3004): emit `[[edges]]` array-of-
-  // tables when populated. Skip on empty so single-tenant deployments
-  // don't gain stray edge rows on roundtrip.
-  if (Array.isArray(c.edges) && c.edges.length > 0) {
-    out.edges = c.edges.map(canonicalizeEdge);
+  // `[[edges]]` is retired too (ADR-0069 §4), and refused for the same reason.
+  if ((c.edges ?? []).length > 0) {
+    throw new Error(
+      `clusterToToml: the cluster carries ${c.edges.length} edge(s), which are retired: ` +
+        `write each as a [[connections]] row to a port its target declares (ADR-0069 §4)`,
+    );
   }
   // ADR-0069 §1 (cloister-991e65): `[[connections]]` with
-  // `[[connections.targets]]` rows. Skipped on empty, like edges, so a
-  // cluster with no declared connections round-trips byte-identically.
+  // `[[connections.targets]]` rows. Skipped on empty, so a cluster with no
+  // declared connections round-trips byte-identically.
   if (Array.isArray(c.connections) && c.connections.length > 0) {
     out.connections = c.connections.map(canonicalizeConnection);
   }
@@ -148,20 +149,6 @@ function canonicalizeInspect(inspect) {
   if (crds.length > 0) out.crds = crds;
   if (mappings.length > 0) out.mappings = mappings;
   return out;
-}
-
-/**
- * Canonicalize an EdgeSpec to TOML-row shape. Drops empty fields so
- * partial edges don't emit stray empty-string keys (consistent with
- * the inputs + routes emit rules).
- */
-function canonicalizeEdge(e) {
-  const body = {};
-  if (typeof e.from        === "string" && e.from        !== "") body.from        = e.from;
-  if (typeof e.to          === "string" && e.to          !== "") body.to          = e.to;
-  if (typeof e.appProtocol === "string" && e.appProtocol !== "") body.appProtocol = e.appProtocol;
-  if (typeof e.transport   === "string" && e.transport   !== "") body.transport   = e.transport;
-  return body;
 }
 
 /**

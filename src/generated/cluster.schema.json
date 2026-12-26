@@ -128,11 +128,12 @@
     },
     "EdgeSpec": {
       "type": "object",
+      "description": "Retired: an edge is written as a connection (ADR-0069 §4).",
       "properties": {
-        "from": { "type": "string" },
-        "to": { "type": "string" },
-        "appProtocol": { "type": "string" },
-        "transport": { "type": "string" }
+        "from": { "type": "string", "description": "The source tenant." },
+        "to": { "type": "string", "description": "The target tenant." },
+        "appProtocol": { "type": "string", "description": "The label of what passed between them. A port states its own." },
+        "transport": { "type": "string", "description": "What an edge declared as its transport. A connection's carrier is derived." }
       },
       "required": ["from", "to", "appProtocol", "transport"],
       "additionalProperties": false
@@ -171,7 +172,7 @@
         "inputs": { "type": "array", "items": { "$ref": "#/$defs/InputSpec" }, "description": "External tools, skills and bundles the cluster composes, each pinned by reference and version." },
         "routes": { "type": "array", "items": { "$ref": "#/$defs/Route" }, "description": "The HTTP routes the gateway serves." },
         "gateway": { "$ref": "#/$defs/Gateway", "description": "The gateway's own identity and policy, and its vault proxy services, harness targets and skills." },
-        "edges": { "type": "array", "items": { "$ref": "#/$defs/EdgeSpec" }, "description": "Cross-tenant edges: which tenant may reach which, and for what protocol." },
+        "edges": { "type": "array", "items": { "$ref": "#/$defs/EdgeSpec" }, "description": "Retired: write each edge as a connection. The parser refuses an edge, saying what to write." },
         "connections": { "type": "array", "items": { "$ref": "#/$defs/ConnectionSpec" }, "description": "Declared outbound connections: which bundle dials which bundle's port, per environment." },
         "inspect": { "$ref": "#/$defs/Inspect", "description": "The CRDs and mapping files this checkout supplies to `cloister inspect`." }
       },
