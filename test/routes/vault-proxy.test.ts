@@ -277,7 +277,7 @@ describe("wireResponse — the wire's response for what a call came to", () => {
 
 // ── What a request to an upstream came to ─────────────────────────────────
 
-describe("requestUpstream — a request whose caller stopped waiting", () => {
+describe("requestUpstream — a request that gets no answer", () => {
   // The vault's request carries the signal its lifeline aborts
   // (`lifelineSignal`, src/vault-store.ts), and the passthrough's its
   // caller's, so a request that fails once its signal is aborted was stopped
@@ -326,6 +326,27 @@ describe("requestUpstream — a request whose caller stopped waiting", () => {
     expect(seen.lines.map((line) => JSON.parse(line) as unknown)).toEqual([{
       target: "vault-proxy", op: "upstream-request", outcome: "unreached", err_type: "TypeError",
     }]);
+  });
+
+  it("is unreached when all the upstream gave is an interim response, whoever's credential it carried (ADR-0002, amended 2026-12-26)", async () => {
+    for (const credential of ["vault", "caller"] as const) {
+      const seen = logs();
+      let outcome: VaultOutcome;
+      try {
+        outcome = await requestUpstream(
+          new Request("https://answer.test/status/200"),
+          // One workerd's `fetch` gives, and no code can make: the constructor takes a status from 200.
+          async () => Object.defineProperty(new Response("what follows it"), "status", { value: 103 }),
+          credential,
+        );
+      } finally {
+        seen.restore();
+      }
+      expect(outcome, credential).toEqual({ kind: "unreached" });
+      expect(seen.lines.map((line) => JSON.parse(line) as unknown), credential).toEqual([{
+        target: "vault-proxy", op: "upstream-request", outcome: "unreached", err_type: "InterimResponse",
+      }]);
+    }
   });
 });
 

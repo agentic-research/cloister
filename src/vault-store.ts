@@ -875,12 +875,12 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
         response: errorResponse(400, JSON.stringify({ error: "bad_request", reason: e.message })),
       };
     }
-    // The upstream's answer returns as it gave it, but for the state it
-    // sets for the credential, which stays here (`returnedResponse`,
-    // ADR-0082, amended 2026-12-21). A request its caller stopped waiting
-    // for is stopped, and the gateway that would record the call has gone
-    // with its caller, so the vault records it (ADR-0082, amended again
-    // 2026-12-23).
+    // The upstream's answer returns as it gave it, but for the fields of its
+    // connection and the state it sets for the credential, which stay here
+    // (`returnedResponse`; ADR-0082, amended 2026-12-21, and ADR-0002, amended
+    // 2026-12-26). A request its caller stopped waiting for is stopped, and
+    // the gateway that would record the call has gone with its caller, so the
+    // vault records it (ADR-0082, amended again 2026-12-23).
     const outcome = await requestUpstream(proxyReq, (r) => fetch(r), "vault");
     if (outcome.kind === "stopped") {
       logEvent("info", {

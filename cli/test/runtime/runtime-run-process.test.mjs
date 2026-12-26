@@ -147,6 +147,9 @@ test("a second request says the run is still stopping, and a third kills a host 
     const pid = /** @type {number} */ (run.hostPid());
     run.child.kill("SIGINT");
     await run.saidMatches(/SIGINT: stopping the run/);
+    // The host runtime writes down what it hears in its own time, and the
+    // third request kills it, so that waits until it has.
+    await run.did(/ SIGINT$/m);
     run.child.kill("SIGINT");
     await run.saidMatches(new RegExp(`SIGINT: still stopping the run \\(host runtime pid ${pid}\\); one more signal kills the host runtime`));
     run.child.kill("SIGINT");

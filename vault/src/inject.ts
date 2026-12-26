@@ -6,12 +6,13 @@
 // Given the declared service (its injection strategy and upstream base), the
 // stored credential (the secret, and a username for Basic) and the caller's
 // request, `injectCredential` computes the request the upstream receives. It
-// does no I/O, and only `outboundRequest` uses a platform type, so the
-// vault's Durable Object, the one path a credential takes (ADR-0082, amended
-// 2026-12-23), and, later, the egress boundary's Wasm module (ADR-0082, "The
-// north star") compute the same request. LLO's credential-isolation/v1 injection vectors are its
-// acceptance test, run through the Durable Object in
-// test/routes/credential-isolation-conformance.test.ts.
+// does no I/O and uses no platform type, so the vault's Durable Object, the
+// one path a credential takes (ADR-0082, amended 2026-12-23), and, later, the
+// egress boundary's Wasm module (ADR-0082, "The north star") compute the same
+// request. LLO's credential-isolation/v1 injection vectors are its acceptance
+// test, run through the Durable Object in
+// test/routes/credential-isolation-conformance.test.ts. `outboundRequest`
+// makes that request, and `returnedResponse` says what of an answer returns.
 //
 // An audit passthrough injects nothing and carries the caller's own
 // credential (`passthroughRequest`). Its request is computed here too, from
@@ -20,7 +21,7 @@
 //
 // Like the rest of vault/src, it imports nothing from src/.
 
-import { relayedFields } from "./relayed-fields.ts";
+import { connectionFields, relayedFields } from "./relayed-fields.ts";
 
 /** How a declared service presents its credential upstream (credential-isolation/v1). */
 export type Injection =
@@ -286,10 +287,25 @@ export function forwardedHeaders(
   return forwarded;
 }
 
+/** What a server sent is an interim response (RFC 9110 §15.2), where its answer was asked for (`returnedResponse`). */
+export class InterimResponse extends Error {
+  override readonly name = "InterimResponse";
+}
+
 /**
- * The upstream's answer as the caller receives it: unchanged, but for the
- * state the upstream sets for the identity the request carried
- * (`UPSTREAM_STATE_HEADERS`) when that identity is the vault's.
+ * The answer to a request the gateway makes for a caller, as the caller
+ * receives it: as its server wrote it, but for the fields of the connection it
+ * came on, which no relay hands on (`connectionFields`), and for the state the
+ * server sets for the identity the request carried (`UPSTREAM_STATE_HEADERS`)
+ * when that identity is the vault's. Every answer the gateway relays is read
+ * here: an upstream's to the vault, and a peer's to a request handed on whole
+ * (`relayed`, src/routes/relay.ts).
+ *
+ * A response below 200 is an interim one, which a server may send before its
+ * answer. workerd's `fetch` gives a Worker the first response a server sends,
+ * whichever it is, so an interim one is refused here and nothing of it returns.
+ * The one response below 200 that is an answer opens a WebSocket (101), and the
+ * runtime gives it with that.
  *
  * A cookie the upstream sets in answer to the vault's credential is its
  * session for that credential, and a caller that held it could act as the
@@ -298,18 +314,21 @@ export function forwardedHeaders(
  * request with its credential carries none of the caller's cookies
  * (`forwardedHeaders`), and keeps none: each request authenticates with the
  * credential afresh. With the caller's own credential, in an audit
- * passthrough, the state is the caller's, and the answer returns whole.
+ * passthrough or a relayed request, the state is the caller's.
  */
-export function returnedResponse(response: Response, credential: CarriedCredential): Response {
-  if (credential === "caller") return response;
-  if (!UPSTREAM_STATE_HEADERS.some((name) => response.headers.has(name))) return response;
-  const headers = new Headers(response.headers);
-  for (const name of UPSTREAM_STATE_HEADERS) headers.delete(name);
-  return new Response(response.body, {
-    status:     response.status,
-    statusText: response.statusText,
-    headers,
-  });
+export async function returnedResponse(response: Response, credential: CarriedCredential): Promise<Response> {
+  if (response.status < 200 && !response.webSocket) {
+    await response.body?.cancel();
+    throw new InterimResponse(`the server's first response is an interim one, ${response.status}`);
+  }
+  const withheld = connectionFields(response.headers);
+  if (credential === "vault") {
+    for (const name of UPSTREAM_STATE_HEADERS) if (response.headers.has(name)) withheld.add(name);
+  }
+  if (withheld.size === 0) return response;
+  const returned = new Response(response.body, response);
+  for (const name of withheld) returned.headers.delete(name);
+  return returned;
 }
 
 /**

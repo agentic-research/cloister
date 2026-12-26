@@ -37,7 +37,7 @@ describe("ATTACK: a session the upstream sets for the vault's credential", () =>
     headers.append("set-cookie", "session=granted-for-the-api-key; Path=/; HttpOnly");
     headers.append("set-cookie", "csrf=abc; Path=/");
     headers.append("set-cookie2", "session2=granted; Version=1");
-    const returned = returnedResponse(new Response('{"ok": true}', { headers }), "vault");
+    const returned = await returnedResponse(new Response('{"ok": true}', { headers }), "vault");
     expect(returned.headers.get("set-cookie")).toBeNull();
     expect(returned.headers.get("set-cookie2")).toBeNull();
     expect(returned.headers.get("content-type")).toBe("application/json");

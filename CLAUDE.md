@@ -540,7 +540,10 @@ says. Don't edit `CHANGELOG.md`; `task changelog:fold` writes it.
   HEAD's without the content. The disclosure alone takes no HEAD, since its
   receipt is over the body it sends. A route that relays a request whole
   returns `relayed(binding, peer, url, request)` (`src/routes/relay.ts`),
-  which follows no redirect and answers 502 when the peer gives no answer.
+  which follows no redirect and answers 502 when the peer gives no answer. A
+  relay hands on no field of a connection, either way (`connectionFields`,
+  `vault/src/relayed-fields.ts`), and an interim (1xx) response is no answer
+  (amended 2026-12-26).
   The URL is the peer's with the client's path joined beneath it, never
   resolved against it, and a prefix comes off a path by `pathBeneath`.
 - **Disclosure endpoint lives in `src/routes/disclosure.ts`** —
@@ -585,10 +588,11 @@ says. Don't edit `CHANGELOG.md`; `task changelog:fold` writes it.
   too: `forwardedHeaders` says which of the caller's headers it carries, and
   `outboundRequest` makes it, following no redirect (ADR-0082, amended
   2026-12-21). What of the answer returns is said there too
-  (`returnedResponse`: every header but the cookies an upstream sets for the
-  vault's credential), and `wireResponse` (`src/routes/vault-proxy.ts`)
-  writes what happened to a call (`VaultOutcome`): a refusal in the constant
-  shape of its class, the upstream's answer as it was written.
+  (`returnedResponse`: every header but its connection's own and the cookies an
+  upstream sets for the vault's credential), and `wireResponse`
+  (`src/routes/vault-proxy.ts`) writes what happened to a call
+  (`VaultOutcome`): a refusal in the constant shape of its class, the
+  upstream's answer as it was written.
 - **What cloister sends LLO's execution provider is checked in one place:
   `callLloJson` (`cli/lib/runtime/llo-client.mjs`)** (ADR-0063 §1). Before it
   connects, it checks the line it writes, read back, against the pinned
