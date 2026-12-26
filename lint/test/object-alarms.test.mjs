@@ -87,7 +87,9 @@ function objectAlarms(root) {
 }
 
 test("the tree passes: each object's alarm is run by runAlarm, and set beside it", () => {
-  assert.deepEqual(objectAlarms(ROOT), { run: ["src/blob-store.ts", "src/trust-store.ts"], other: [], unread: [] });
+  assert.deepEqual(objectAlarms(ROOT), {
+    run: ["src/beads.ts", "src/blob-store.ts", "src/trust-store.ts"], other: [], unread: [],
+  });
 });
 
 /** What every checkout here holds: an object's storage as the platform types it, and the file that sets its alarm. */

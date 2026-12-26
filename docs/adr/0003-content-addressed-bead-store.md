@@ -252,6 +252,9 @@ time. The store now takes the bead itself through a typed call,
 timestamps included: the digest recomputed from the row is the row's
 `content_hash`, `BlobStore` holds the row's canonical bytes, and the
 attestation names that digest (`test/routes/bead-create-orchestrator.test.ts`).
+(Since 2026-12-26 the call takes the bead's attestation in the digest's place,
+which holds the digest, and shows the bead once the trust store has it:
+[ADR-0012](0012-truststore-vs-beadstore.md), amended twice that day.)
 The bead is made of the arguments `bead_create`'s schema takes (ADR-0006,
 amended 2026-12-22).
 

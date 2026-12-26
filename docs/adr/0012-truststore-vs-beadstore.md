@@ -299,7 +299,8 @@ what lands it.
 - The store's queue has three entries: the enqueue, the listing the
   disclosure page reads, and the alarm. Committing a row and counting a
   failure are steps of the alarm's run, so the store has no method for
-  either, nor one that drains the queue on request.
+  either, nor one that drains the queue on request. (The enqueue is a step of
+  the store's own since the second amendment of 2026-12-26 below.)
 - A table made before this amendment gains the columns when the store
   starts. A row there was `bead_create`'s, the queue's one writer, so its
   content type is `bead/v1`: SQLite adds a column that takes no NULL only
@@ -360,6 +361,7 @@ This one has every write do so, and says what holds the rule.
   later call on it, and a new one reaches the object as it starts again.
   When the enqueue fails too, the call is refused (-32603), and the message
   names the bead whose row is written and the digest no attestation names.
+  (Replaced by the second amendment of 2026-12-26 below.)
 
 **Consequences.**
 
@@ -429,6 +431,86 @@ module, `test/storage/trust-store-alarm.test.ts`,
 `test/storage/pending-attestations.test.ts`,
 `test/storage/trust-store-added-columns.test.ts`,
 `test/routes/disclosure.test.ts`.
+
+## Amendment 2026-12-26 — a bead is shown once the trust store has its attestation (cloister-ca2582)
+
+**Context.** The handoff wrote a bead's row in its repository's store, then
+its attestation in the trust store. No transaction spans two Durable Objects,
+so a gateway may end between the two writes, and interlace-spec 0.1.0 §4.3 has
+a peer read a write with neither an attestation nor a pending row as a gap in
+the actor's record. So the record comes first: a bead waits for its
+attestation where nobody reads it, and a handoff whose process has ended is
+taken up again.
+
+**Decision.**
+
+- `BeadStore.writeBead` takes the bead and the attestation it is owed, and
+  carries the rest of the handoff through. In one transaction it stages both:
+  the bead in `staged_beads`, a table with the columns of `beads` that no tool
+  reads, and the write in a `pending_attestations` of its own, the queue the
+  trust store has for writes still to land. It hands the write to the trust
+  store. Once that has it, the bead moves to `beads`, where the tools read it,
+  and its write leaves the queue, in one transaction.
+- The store's alarm, which is set before the stage, takes up a bead that is
+  still staged, by the queue's schedule and until it is shown. A staged bead is
+  never dropped: the trust store may have its attestation though the answer
+  was lost, and a chain gives no row back.
+- `TrustStore.applyAttestation` takes a write whatever becomes of its row. It
+  answers with the chain's row, or, when the chain does not take it, keeps the
+  write pending itself and answers null. The same request's write handed over
+  again is the row it made. So a caller whose call failed makes it once more,
+  through a stub it gets after the failure (`attest`), and
+  `enqueuePendingAttestation`, which a caller had to reach once its write had
+  failed, is gone.
+- A handoff that has begun ends, though its caller has gone: the orchestrator
+  gives the runtime its run to wait for (`waitUntil`).
+- With `BEAD_STORAGE_BACKEND = "rsry"` the bead is rosary's, which shows it as
+  it writes it. The orchestrator hands the attestation over once rosary has
+  answered, so a gateway that ends, or loses rosary's answer, once rosary has
+  written the bead leaves it without one. Threat model §11 row H.9 holds that
+  open.
+
+This is a transactional outbox, with one thing added: the record its message
+speaks of is held back until the message is taken.
+
+**Consequences.**
+
+- A bead `bead_create` writes in cloister's own store under a lease is on a
+  list, or found by a search, only once the trust store has its attestation or
+  a pending one, whenever the gateway ends. An attestation names a bead its
+  store shows or has staged.
+- When the trust store takes nothing, the call is refused (-32603) and the
+  message names the bead, which the store shows once a later hand-over
+  succeeds. A client that asks again makes a second bead, as it did when the
+  attestation failed after the bead's row was written.
+- It costs no availability: a call already needs the trust store for its
+  lease. A bead costs its store one more transaction, and a run of the alarm
+  that mostly finds nothing to do.
+- A run of the alarm may hand a bead over while its call still does. Each step
+  is made once however often it is asked for, so neither waits for the other.
+
+Rejected:
+
+- An outbox alone, which shows the bead and queues its write beside it: a
+  peer that reads the bead before the hand-over finds a gap.
+- The attestation first, with nothing staged: the bead's store may then refuse
+  the bead, and the chain keeps a row for one that does not exist.
+- An intent kept in the trust store: to settle one left in doubt it would have
+  to ask the bead's store, and core imports no feature
+  ([ADR-0081](0081-cloister-is-a-core-drivers-and-features.md)).
+- A success for a bead still staged: it names a bead no list holds.
+- A mark on the row in `beads`: every read, and every one written later, has
+  to leave marked rows out.
+
+Threat model §8, and §11 rows H.8 and H.9. Tests:
+`test/storage/bead-store-alarm.test.ts`,
+`test/routes/bead-create-orchestrator.test.ts`, `test/trust-store.test.ts`,
+`test/storage/pending-attestations.test.ts`,
+`test/storage/trust-store-alarm.test.ts`,
+`test/security/cross-do-recovery.test.ts`,
+`test/security/orchestrator-rsry-mode-integration.test.ts`,
+`test/mcp-auth.test.ts`, and on the built gateway
+`gen/test/emit-workerd-code.test.mjs`.
 
 ## See also
 

@@ -1171,7 +1171,8 @@ client POST /mcp ─→ McpEdgeRoute.handlePost
                         │           ↳ BlobStore.put(the request's bytes) → requestHash
                         │           ↳ BlobStore.put(the bead's bytes) → digest
                         │           ↳ Step 2: bedStorageBackend(env) ─→
-                        │              "do"   → BeadStore.writeBead(bead, digest)       (default; cloister-c8b907)
+                        │              "do"   → BeadStore.writeBead(bead, attestation)  (default; cloister-c8b907)
+                        │                       stages both, where no tool reads them
                         │              "rsry" → rsry's rsry_bead_create via ROSARY_BUNDLE
                         │           ↳ TrustStore.applyAttestation({
                         │               peerFingerprint, contentHash=digest,
@@ -1181,8 +1182,11 @@ client POST /mcp ─→ McpEdgeRoute.handlePost
                         │             })
                         │             ↳ the store links the row to the peer's
                         │                last one as it writes it
-                        │             ↳ on failure: pending_attestations
-                        │                queue; TrustStore's alarm retries
+                        │             ↳ a row the chain does not take waits in
+                        │                pending_attestations; TrustStore's
+                        │                alarm retries
+                        │           ↳ "do": BeadStore shows the bead, and list
+                        │              and search find it from here on
                         │
                         └─ JSON-RPC result back to client
 ```

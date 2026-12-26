@@ -73,13 +73,16 @@ ADR-0012 §13.4 audit handoff. Per
 
 1. `BlobStore.put(bytes)`, twice — content-address the request the lease
    signed, then the bead
-2. `BeadStore.writeBead(bead, contentHash)` — write the row: the bead the
-   digest is over, its timestamps included
-3. `TrustStore.applyAttestation(write)` — attest: the write names the peer,
-   both digests, the lease's scope, certificate and signature, and the bead,
-   and the store links its row to the peer's last one
-4. If step 3 fails, `TrustStore.enqueuePendingAttestation(write)` — the same
-   write waits, and the store's alarm lands it
+2. `BeadStore.writeBead(bead, attestation)` — stage the bead the digest is
+   over, its timestamps included, with the attestation it is owed, where no
+   tool reads them
+3. `TrustStore.applyAttestation(write)`, which the bead's store calls —
+   attest: the write names the peer, both digests, the lease's scope,
+   certificate and signature, and the bead, and the store links its row to the
+   peer's last one. A write its chain does not take waits, and the store's
+   alarm lands it
+4. The bead's store shows the bead, which the tools find from then on. Its
+   alarm takes up a bead that is still staged, until it is shown
 
 `McpEdgeRoute.callTool` intercepts `tools/call bead_create` and
 delegates to the orchestrator when the lease gate is on. The store's

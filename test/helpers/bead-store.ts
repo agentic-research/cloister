@@ -5,10 +5,12 @@
 // gateway's `durableObject` backend sends it. A test reads the store through
 // the tools a client is given, so it reads what a client would.
 
+import { runInDurableObject } from "cloudflare:test";
 import { beadStoreStub } from "../../src/beads.ts";
+import { beadCanonicalDigestV1 } from "../../src/storage/bead-canonical.ts";
+import type { AttestationWrite } from "../../src/storage/peer-attestations.ts";
 import type { Bead, Env, JsonRpcResponse } from "../../src/types.ts";
 
-/** A tool's result as the store writes it: MCP's `CallToolResult`. */
 /**
  * A version 4 UUID as RFC 9562 writes one (§4) and `crypto.randomUUID` gives
  * it, in lowercase: the version digit 4 and the variant bits 10 (§5.4). A
@@ -16,9 +18,23 @@ import type { Bead, Env, JsonRpcResponse } from "../../src/types.ts";
  */
 export const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
+/** A tool's result as the store writes it: MCP's `CallToolResult`. */
 export interface StoreToolResult {
   content: Array<{ type: string; text: string }>;
   isError?: boolean;
+}
+
+/**
+ * The attestation `bead` is owed, as the orchestrator hands it to the bead's
+ * store: `peerFp`'s, made at `nowMs`, over the bead's own digest. The bytes a
+ * lease would give it are a test's.
+ */
+export async function attestationOf(bead: Bead, peerFp: string, nowMs = Date.now()): Promise<Omit<AttestationWrite, "beadId">> {
+  return {
+    peerFingerprint: peerFp, contentHash: await beadCanonicalDigestV1(bead), contentType: "bead/v1",
+    scope: "tool:bead_create:*", cert: new Uint8Array([1, 2]), sig: new Uint8Array([3, 4]),
+    requestHash: null, prevPeerRef: null, nowMs,
+  };
 }
 
 /** The store's JSON-RPC answer to a `tools/call` of `name` with `args`. */
@@ -68,6 +84,23 @@ export async function storedBeads(env: Env, repo: string): Promise<Bead[]> {
     cursor = page.nextCursor;
   }
   throw new Error(`bead_list: ${repo} gave a cursor on each of ${MAX_PAGES} pages`);
+}
+
+/** A bead a repository's store has staged, as its row names it. */
+export interface StagedBead extends Record<string, SqlStorageValue> {
+  id:           string;
+  title:        string;
+  content_hash: string;
+}
+
+/**
+ * The beads a repository's store has staged, by title, read from its table:
+ * a bead waits there until TrustStore has its attestation, and no tool reads
+ * it (`BeadStore.writeBead`, src/beads.ts).
+ */
+export function stagedBeads(env: Env, repo: string): Promise<StagedBead[]> {
+  return runInDurableObject(beadStoreStub(env, repo), (_, state) =>
+    state.storage.sql.exec<StagedBead>("SELECT id, title, content_hash FROM staged_beads ORDER BY title").toArray());
 }
 
 /** The bead `id` a repository's store holds, or `undefined` when it holds none. */

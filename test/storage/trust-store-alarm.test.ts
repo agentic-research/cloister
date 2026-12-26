@@ -3,8 +3,9 @@
 // The trust store's alarm (ADR-0012, amended 2026-12-24 and 2026-12-26). Each
 // run sweeps the nonce ledger and lands the pending attestations that are
 // due, then sets itself for when it next has work: a sweep interval on, or
-// the soonest retry. An enqueue and a start bring it forward, and only a run
-// moves it later. A run that fails is followed by another.
+// the soonest retry. A write the chain did not take and a start bring it
+// forward, and only a run moves it later. A run that fails is followed by
+// another.
 //
 // The pool runs an alarm when its time comes by the machine's clock. Each
 // test works a day ahead of that clock (`vi.setSystemTime`, which the store's
@@ -13,18 +14,15 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { abortAllDurableObjects, env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
-import { PENDING_BATCH, type TrustStore } from "../../src/trust-store.ts";
+import type { TrustStore } from "../../src/trust-store.ts";
 import { RUN_AGAIN_MS } from "../../src/storage/alarm.ts";
 import { recordSeenNonce, type SeenRequest } from "../../src/storage/seen-nonces.ts";
-import {
-  RETRY_BACKOFF_MS,
-  enqueuePending,
-  listPendingForPeer,
-} from "../../src/storage/pending-attestations.ts";
+import { PENDING_BATCH, RETRY_BACKOFF_MS, listPendingForPeer } from "../../src/storage/pending-attestations.ts";
 import { listAttestationsForPeer, type AttestationWrite } from "../../src/storage/peer-attestations.ts";
 import { asDigest } from "../../src/storage/types.ts";
 import { declaredOrigin, serializeOrigins } from "../../src/wire/origin.ts";
-import { refuseRows, takeRows } from "../helpers/refuse-rows.ts";
+import { REFUSED, refuseRows, takeRows } from "../helpers/refuse-rows.ts";
+import { holdPending, leavePending } from "../helpers/trust-store.ts";
 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
@@ -121,41 +119,55 @@ describe("the trust store's alarm: when it runs", () => {
     expect(await alarmOf(stub)).toBe(now + HOUR);
   });
 
-  it("an enqueue brings it forward to the row's first retry, and never moves it later", async () => {
-    const stub = trustStore("enqueue");
+  it("a write the chain did not take brings it forward to its first retry, and never moves it later", async () => {
+    const stub = trustStore("waits");
     const started = now;
     expect(await alarmOf(stub)).toBe(started + HOUR);
 
-    expect(await stub.enqueuePendingAttestation(write())).toEqual({ enqueued: true });
+    await leavePending(stub, write());
     expect(await alarmOf(stub)).toBe(started + FIRST_RETRY);
 
-    // A write that failed later has a later retry, and the alarm stays.
+    // A write made later has a later retry, and the alarm stays.
     later(10_000);
-    expect(await stub.enqueuePendingAttestation(write({ contentHash: HASH_B }))).toEqual({ enqueued: true });
+    await leavePending(stub, write({ contentHash: HASH_B }));
     expect(await alarmOf(stub)).toBe(started + FIRST_RETRY);
 
-    // One that failed earlier than both has a sooner retry.
-    expect(await stub.enqueuePendingAttestation(write({ contentHash: "c".repeat(64), nowMs: started - 5_000 })))
-      .toEqual({ enqueued: true });
+    // One made earlier than both has a sooner retry.
+    await leavePending(stub, write({ contentHash: "c".repeat(64), nowMs: started - 5_000 }));
     expect(await alarmOf(stub)).toBe(started - 5_000 + FIRST_RETRY);
   });
 
-  it("an enqueue of a write already pending leaves its row and the alarm", async () => {
-    const stub = trustStore("enqueue-again");
+  it("a write handed over again while it waits leaves its row and the alarm", async () => {
+    const stub = trustStore("waits-again");
     const started = now;
-    await stub.enqueuePendingAttestation(write());
+    await leavePending(stub, write());
     later(10_000);
-    expect(await stub.enqueuePendingAttestation(write({ scope: "another" }))).toEqual({ enqueued: false });
+    await leavePending(stub, write());
     expect(await alarmOf(stub)).toBe(started + FIRST_RETRY);
-    expect((await held(stub)).pending.map((row) => [row.scope, row.next_retry_at]))
-      .toEqual([[SCOPE, started + FIRST_RETRY]]);
+    expect((await held(stub)).pending.map((row) => [row.created_at, row.next_retry_at]))
+      .toEqual([[started, started + FIRST_RETRY]]);
+  });
+
+  it("is set before the row it is for, so one the queue then refuses leaves a run with nothing to do", async () => {
+    const stub = trustStore("neither");
+    const started = now;
+    await refuseRows(stub, "peer_attestations");
+    await refuseRows(stub, "pending_attestations");
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    await expect(() => stub.applyAttestation(write())).rejects.toThrow(REFUSED);
+    expect(await held(stub)).toEqual({ chain: [], pending: [] });
+    expect(await alarmOf(stub)).toBe(started + FIRST_RETRY);
+
+    later(FIRST_RETRY);
+    await runDurableObjectAlarm(stub);
+    expect(await alarmOf(stub)).toBe(now + HOUR);
   });
 
   it("a start that finds a retry sooner than its alarm brings the alarm forward", async () => {
     const stub = trustStore("restart");
     const started = now;
     // A row the store holds while its alarm waits on the next sweep.
-    await runInDurableObject(stub, (_, state) => { enqueuePending(state.storage.sql, write()); });
+    await holdPending(stub, write());
     expect(await alarmOf(stub)).toBe(started + HOUR);
 
     later(5_000);
@@ -198,7 +210,7 @@ describe("the trust store's alarm: the nonce ledger", () => {
     expect(await runDurableObjectAlarm(stub)).toBe(true);
     expect(linesOf(log)).toEqual([{
       target: "trust_store", op: "alarm", outcome: "trust_store_alarm_swept",
-      seen_nonces_deleted: 1, pending_landed: 0, pending_already_landed: 0, pending_failed: 0,
+      seen_nonces_deleted: 1, pending_landed: 0, pending_failed: 0,
     }]);
     // A nonce the ledger holds is not fresh, and one it pruned is.
     await runInDurableObject(stub, (_, state) => {
@@ -209,7 +221,7 @@ describe("the trust store's alarm: the nonce ledger", () => {
 
   it("a sweep that fails is logged, and the run lands what is due and sets the alarm", async () => {
     const stub = trustStore("sweep-fails");
-    await stub.enqueuePendingAttestation(write());
+    await leavePending(stub, write());
     await runInDurableObject(stub, (_, state) => {
       recordSeenNonce(state.storage.sql, signedBy("key-b", "nonce-ancient", now - DAY));
     });
@@ -234,7 +246,7 @@ describe("the trust store's alarm: pending attestations", () => {
   it("lands a row that is due as the row its write would have made, and not before", async () => {
     const stub = trustStore("lands");
     const failedAt = now;
-    await stub.enqueuePendingAttestation(write({
+    await leavePending(stub, write({
       contentType: "note/v1", beadId: "bead-1", origins: ORIGINS, prevPeerRef: HASH_B, requestHash: REQUEST,
     }));
 
@@ -259,14 +271,14 @@ describe("the trust store's alarm: pending attestations", () => {
       }]);
     expect(linesOf(log)).toEqual([{
       target: "trust_store", op: "alarm", outcome: "trust_store_alarm_swept",
-      seen_nonces_deleted: 0, pending_landed: 1, pending_already_landed: 0, pending_failed: 0,
+      seen_nonces_deleted: 0, pending_landed: 1, pending_failed: 0,
     }]);
     expect(await alarmOf(stub)).toBe(now + HOUR);
   });
 
   it("links a row to the chain's head as it lands, after the rows that landed while it waited", async () => {
     const stub = trustStore("lands-after");
-    await stub.enqueuePendingAttestation(write());
+    await leavePending(stub, write());
     // The peer's next write lands while the first waits.
     await stub.applyAttestation(write({ contentHash: HASH_B, sig: new Uint8Array([7]) }));
 
@@ -282,18 +294,17 @@ describe("the trust store's alarm: pending attestations", () => {
   it("writes nothing more for a write that is in the chain", async () => {
     const stub = trustStore("already-landed");
     const landedAt = now;
-    // The write landed, and its caller, hearing no answer, enqueued it.
+    // The queue of an earlier version, whose caller enqueued a write that had
+    // landed when it heard no answer.
     await stub.applyAttestation(write());
-    await stub.enqueuePendingAttestation(write());
+    await holdPending(stub, write());
 
-    const log = vi.spyOn(console, "log").mockImplementation(() => {});
     later(FIRST_RETRY);
     await runDurableObjectAlarm(stub);
 
     const { chain, pending } = await held(stub);
     expect(chain.map((row) => [row.seq, row.content_hash, row.created_at])).toEqual([[1, HASH_A, landedAt]]);
     expect(pending).toEqual([]);
-    expect(linesOf(log).map((line) => [line["pending_landed"], line["pending_already_landed"]])).toEqual([[0, 1]]);
   });
 
   it("lands a batch a run, the row due longest first, and runs at once while more are due", async () => {
@@ -302,7 +313,7 @@ describe("the trust store's alarm: pending attestations", () => {
     const count = PENDING_BATCH + 3;
     const hashOf = (i: number) => i.toString(16).padStart(64, "0");
     for (let i = 0; i < count; i++) {
-      await stub.enqueuePendingAttestation(write({ contentHash: hashOf(i), nowMs: started + i }));
+      await leavePending(stub, write({ contentHash: hashOf(i), nowMs: started + i }));
     }
 
     later(FIRST_RETRY + count);
@@ -322,7 +333,7 @@ describe("the trust store's alarm: pending attestations", () => {
 
   it("a row that fails to land counts an attempt, waits out its backoff, and lands at its next retry", async () => {
     const stub = trustStore("fails-then-lands");
-    await stub.enqueuePendingAttestation(write());
+    await leavePending(stub, write());
     await refuseRows(stub, "peer_attestations");
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
@@ -358,7 +369,7 @@ describe("the trust store's alarm: pending attestations", () => {
 
   it("a landing that fails after the chain's row is written leaves the chain without it", async () => {
     const stub = trustStore("fails-part-way");
-    await stub.enqueuePendingAttestation(write());
+    await leavePending(stub, write());
     // The landing's last statement, which deletes the pending row, is refused.
     await inStore(stub,
       "CREATE TRIGGER refuse_delete BEFORE DELETE ON pending_attestations " +
@@ -376,8 +387,8 @@ describe("the trust store's alarm: pending attestations", () => {
   it("one row's failure leaves the others to land", async () => {
     const stub = trustStore("one-fails");
     const refused = "sha256:refused";
-    await stub.enqueuePendingAttestation(write({ peerFingerprint: refused }));
-    await stub.enqueuePendingAttestation(write({ nowMs: now + 1 }));
+    await leavePending(stub, write({ peerFingerprint: refused }));
+    await leavePending(stub, write({ nowMs: now + 1 }));
     await refuseRows(stub, "peer_attestations", `NEW.peer_fingerprint = '${refused}'`);
     vi.spyOn(console, "warn").mockImplementation(() => {});
 
@@ -391,7 +402,7 @@ describe("the trust store's alarm: pending attestations", () => {
 
   it("a row is tried until it lands: past the schedule's end each run that is due tries it, at the last wait", async () => {
     const stub = trustStore("until-it-lands");
-    await stub.enqueuePendingAttestation(write());
+    await leavePending(stub, write());
     await refuseRows(stub, "peer_attestations");
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
@@ -420,7 +431,7 @@ describe("the trust store's alarm: pending attestations", () => {
   it("a row an earlier version gave up on is tried again once the store starts", async () => {
     const name = "spent-by-an-earlier-version";
     const before = trustStore(name);
-    await before.enqueuePendingAttestation(write());
+    await leavePending(before, write());
     // As a run once left a row whose fifth retry had failed, and the alarm
     // with no other row in the queue.
     await inStore(before, "UPDATE pending_attestations SET attempts = 5, next_retry_at = 9007199254740991");
@@ -441,7 +452,7 @@ describe("the trust store's alarm: pending attestations", () => {
   it("a failure the run cannot count on its row is logged, and a run follows it, however many have failed", async () => {
     const stub = trustStore("cannot-count");
     const failedAt = now;
-    await stub.enqueuePendingAttestation(write());
+    await leavePending(stub, write());
     await refuseRows(stub, "peer_attestations");
     await inStore(stub,
       "CREATE TRIGGER refuse_count BEFORE UPDATE ON pending_attestations " +

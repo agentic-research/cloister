@@ -15,6 +15,24 @@ audit_log: _agent_log/theoretical-foundations-analyst_2026-05-09_agent_log.md (g
 > that it is open — is recorded in §11 *Test contract*. Do not skip §11; that
 > is where the tests-vs-claims accounting lives.
 
+## Status update 2026-12-26 — a bead is shown once the trust store has its attestation
+
+`bead_create` writes a bead in its repository's store and an attestation of it
+in the trust store, and no transaction spans the two (§8). The bead's store now
+holds the bead, and the write it is owed, where no tool reads them until the
+trust store has the write, and takes a bead left so up again until it is shown
+(ADR-0012, amended twice 2026-12-26). So wherever a gateway ends in the
+handoff, no tool of its store shows a bead the record lacks. A bead rosary
+writes is rosary's to show, and that half stays open. In §11 two rows are added
+to group H and two change, and §13.4's table names the tests of each hop:
+
+| Row | Change | Test |
+|---|---|---|
+| H.8 | **Added**: a bead is shown once the trust store has its attestation | `test/storage/bead-store-alarm.test.ts`, `test/security/cross-do-recovery.test.ts`, `gen/test/emit-workerd-code.test.mjs` |
+| H.9 | **Added, open**: the same of a bead rosary writes, where the gateway ends before the trust store has its attestation | `cloister-f34f7b` |
+| H.2 | **Changed**: the trust store keeps a write its chain does not take, in the call that hands it over | `test/trust-store.test.ts`, `test/storage/pending-attestations.test.ts` |
+| H.5 | **Changed**: the bead's store carries the handoff from its own step on | `test/security/cross-do-recovery.test.ts` |
+
 ## Status update 2026-12-26 — a pending attestation is retried until it lands
 
 The trust store's alarm tries a pending row until its write lands. After five
@@ -1120,6 +1138,16 @@ handoff:
 4. TrustStore writes peer_attestations referencing digest (singleton; ACID)
 ```
 
+Since 2026-12-26 step 3 stages the bead, with the attestation it is owed,
+where no tool reads it, and a fifth step shows the bead once step 4 is done
+(ADR-0012, amended twice that day):
+
+```
+3. BeadStore stages the bead and the attestation it is owed (per-repo DO; ACID)
+4. TrustStore takes the attestation: a row, or a pending one (singleton; ACID)
+5. BeadStore shows the bead                                 (per-repo DO; ACID)
+```
+
 ### Status update 2026-05-10 (cloister-492c08): **load-bearing in production**
 
 The four-step pipeline above is now the production code path for
@@ -1127,7 +1155,7 @@ The four-step pipeline above is now the production code path for
 ([ADR-0053](../adr/0053-lease-gate-authority-resolution.md)). Source of truth: [`src/routes/bead-create-orchestrator.ts`](../../src/routes/bead-create-orchestrator.ts).
 Wiring: `src/routes/mcp.ts` `McpEdgeRoute.callTool` intercepts
 `tools/call bead_create` and delegates to `runBeadCreateOrchestrator`,
-which pays all four steps before returning a JSON-RPC success body.
+which pays every step before returning a JSON-RPC success body.
 
 Prior to cloister-492c08, the four-step shape existed only in a
 TEST-ONLY orchestrator inside `test/security/cross-do-recovery.test.ts`;
@@ -1135,7 +1163,8 @@ production `bead_create` was a single intra-DO INSERT. The §13.2
 "silence is evidence" invariant was defended at the design level
 (ADR-0012) and the test level (cloister-3dd355) but not in production.
 This is now closed: every authenticated `bead_create` writes a row to
-all three DOs (or enqueues the attestation for retry when step 4 fails).
+all three DOs (a pending one in TrustStore when the chain does not take the
+attestation).
 
 End-to-end smoke test: `test/security/disclosure-attestation-smoke.test.ts`
 drives `POST /mcp tools/call bead_create` through the production
@@ -1179,8 +1208,9 @@ left, and is it distinguishable from misbehavior vs. a benign blip?
 | 1→2 | digest written | empty | empty | counter advanced | Same as above. The blob is orphan-recoverable but invisible to the chain. Looks identical to "step 1 fails." |
 | 2→3 | digest written | empty | empty | counter advanced | Indistinguishable from previous. |
 | 3 fails | digest written | empty | empty | counter advanced | Recoverable on retry: BlobStore.put is idempotent. Same audit signal as previous. |
-| 3 succeeds, 4 fails | digest written | bead row exists | NO attestation | counter advanced | **This is the dangerous case.** A `bead_create` succeeded (visible to all readers of BeadStore) but the attestation chain has no row. §13.2 reading: "missing row = misbehavior." But here, the missing row is a network blip — the actor and the cluster did NOT collude to skip attestation; the cluster's own write to its own TrustStore failed mid-pipeline. From the disclosure endpoint, this is INDISTINGUISHABLE from a malicious actor that wrote a bead and refused to record an attestation. |
-| 4 succeeds | digest written | bead row exists | attestation row exists | counter advanced | Happy path. |
+| 3 succeeds, 4 fails | digest written | bead staged, and shown by no tool | NO attestation | counter advanced | **This was the dangerous case** while step 3 wrote the bead where every reader of BeadStore sees it: a bead, and an attestation chain with no row. §13.2 reading: "missing row = misbehavior." But there the missing row is a network blip — the actor and the cluster did NOT collude to skip attestation; the cluster's own write to its own TrustStore failed mid-pipeline. From the disclosure endpoint, that is INDISTINGUISHABLE from a malicious actor that wrote a bead and refused to record an attestation. Since 2026-12-26 no reader sees the bead, so the signal is the one of the rows above, until the store's alarm hands the attestation over again. |
+| 4 succeeds, 5 fails | digest written | bead staged, and shown by no tool | attestation row exists | counter advanced | The record is whole, and names a bead no tool shows yet. The store's alarm shows it. |
+| 5 succeeds | digest written | bead row exists | attestation row exists | counter advanced | Happy path. |
 
 **Honest disposition.** The §13.2 invariant is preserved cleanly for the
 **counter chain** — every authenticated call writes to TrustStore *before*
@@ -1204,12 +1234,12 @@ opposed to lease-only auth).
 
 `cloister-tm-handoff-retry-policy` (filed) tracks this.
 
-**Status 2026-12-26.** ADR-0012 (amended 2026-12-24 and 2026-12-26) answers
-each:
+**Status 2026-12-26.** ADR-0012 (amended 2026-12-24 and twice 2026-12-26)
+answers each:
 
-- *Who retries.* The trust store's alarm. An enqueue brings it forward to
-  the row's first retry, and each run lands the rows that are due. A run that
-  fails is followed by another.
+- *Who retries.* The trust store's alarm. A write the chain does not take
+  brings it forward to the row's first retry, and each run lands the rows that
+  are due. A run that fails is followed by another.
 - *The budget.* None: a write is tried until it lands (§11 row H.6), 30 s
   after it failed, then 1 m, 2 m, 5 m and 10 m after each retry that fails,
   and every 10 m from there.
@@ -1220,15 +1250,31 @@ each:
 - *What the page shows meanwhile.* A `pending` record for the row, with how
   many times its write has been tried and when it is next.
 
-The enqueue goes through a stub the orchestrator gets after the failure,
-since one whose object was reset under a call fails every later call. When
-the enqueue fails too, the call is refused (-32603), and the message names
-the bead whose row is written and the digest no attestation names.
+One call hands a write over (`TrustStore.applyAttestation`): the store writes
+the chain's row, or keeps the write pending, and throws only where it can do
+neither. A caller whose call failed makes it once more, through a stub it
+gets after the failure, since one whose object was reset under a call fails
+every later call.
 
-A retry lands in one transaction: it appends the row to the peer's head and
-deletes the pending row. A write that had landed, whose answer never reached
-its caller, is found by its peer, its content and its signature, and the
-retry writes nothing more, so one request makes one row (§11 row H.2).
+A write lands in one transaction, its first try's or a retry's: it appends the
+row to the peer's head and deletes the pending row, if one waited. A write
+that had landed, whose answer never reached its caller, is found by its peer,
+its content and its signature, and nothing more is written, so one request
+makes one row (§11 row H.2).
+
+**A bead is shown once the trust store has its attestation** (§11 row H.8).
+From before the trust store hears of the write until it has it, the bead's
+store holds the bead and the write where no tool reads them. So a gateway that
+ends anywhere in the handoff, or a trust store that takes neither row, leaves
+at most a staged bead. The store's alarm hands the write over again, by the
+schedule above, until the bead is shown. A call whose hand-over fails is
+refused (-32603), and the message names the staged bead. A caller that leaves
+changes none of it: the runtime holds the run to its end.
+
+With `BEAD_STORAGE_BACKEND = "rsry"` the bead is rosary's, which shows it as it
+writes it. When the trust store takes neither row the call is refused, and the
+message names the bead. A gateway that ends, or loses rosary's answer, once
+rosary has written the bead leaves one the record lacks (§11 row H.9, open).
 
 A second, sharper observation: ADR-0012 §"Cross-DO consistency" puts
 TrustStore write LAST. Reversing the order — counter UPSERT, then BlobStore.put,
@@ -1236,6 +1282,11 @@ then TrustStore attestation INSERT, then BeadStore write — would put the
 state-write at the end so that "BeadStore has a row but TrustStore doesn't"
 becomes impossible. This is worth considering. Filed as
 `cloister-tm-handoff-order` for design discussion.
+
+**Answered 2026-12-26** (ADR-0012, amended twice that day). What a reader sees
+of the bead is written last, after the attestation. The bead is staged before
+it, because the attestation alone, written first, would stand in a chain that
+takes no row back when the bead's store then refused the bead.
 
 ## 9. Seam: disclosure endpoint (`GET /interlace/peers/{fp}`)
 
@@ -1456,12 +1507,14 @@ that it is the right test.
 | ID | Invariant | Test |
 |---|---|---|
 | H.1 | BlobStore.put idempotent under retry | `test/blob-store.test.ts` (`BlobStore DO — idempotency (ADR-0012 cross-DO recovery contract)`), `test/storage/workerd.test.ts` (`put is idempotent — same bytes → same digest, no duplicate rows`, `large-blob put is idempotent — no duplicate chunk rows`), and a call of `bead_create` made again, `test/security/cross-do-recovery.test.ts` (`fault-at-BeadStore.write: idempotent BlobStore landed; no TrustStore write; retry recovers`) |
-| H.2 | **CLOSED** — BeadStore-success / TrustStore-fail recovery | `cloister-c6d378` (closed). `pending_attestations` table, which the trust store's alarm drains: a row lands in one transaction, as the row its write would have made, and once (ADR-0012, amended 2026-12-24), and is tried until it does (H.6). The lifecycle, `test/trust-store.test.ts` (`a failed write lands when the alarm runs: enqueue → alarm → the row its write would have made`); the alarm's part, `test/storage/trust-store-alarm.test.ts` (`the trust store's alarm: pending attestations`); the step's, `test/storage/pending-attestations.test.ts` (`landPending`) |
+| H.2 | **CLOSED** — BeadStore-success / TrustStore-fail recovery | `cloister-c6d378` (closed). `pending_attestations` table, which the trust store's alarm drains: a row lands in one transaction, as the row its write would have made, and once (ADR-0012, amended 2026-12-24), and is tried until it does (H.6). The store keeps a write its chain does not take in the call that hands it over, and one handed over again is the row it made (amended 2026-12-26): `test/trust-store.test.ts` (`TrustStore.applyAttestation (RPC)`, `a write the chain refused lands when the alarm runs, as the row it would have made` and `attest`); the alarm's part, `test/storage/trust-store-alarm.test.ts` (`the trust store's alarm: pending attestations`); the step's, `test/storage/pending-attestations.test.ts` (`landAttestation`) |
 | H.3 | **CLOSED** — Retry-pending marker is explicit + visible | `cloister-c6d378` (closed). `pending_attestations` row IS the marker; `listPendingForPeer` exposes it. Surfaced in disclosure JSONL as `{ type: "pending" }`. `test/routes/disclosure.test.ts` (`includes pending rows after the attestation chain`) |
 | H.4 | **CLOSED** — Disclosure distinguishes 3 chain states (COMPLETE / PENDING / GAP) | `cloister-bdef0c` + `cloister-c6d378` (closed). Records: `type: attestation` (COMPLETE), `type: pending` (PENDING), endpoint returns constant-time 404 (GAP). A pending row's record says how many times its write has been tried and when it is next, however many retries have failed (H.6). `test/routes/disclosure.test.ts` (`returns header + attestation rows for a known peer (JSONL)`, `includes pending rows after the attestation chain`, `counts each try of a pending write, the first and every retry, and names its next retry however many have failed`, `returns 404 with constant-time body for an unknown peer (no rows)`) |
-| H.5 | **CLOSED** — §13.2 invariant is runtime-load-bearing for `bead_create` | `cloister-492c08` (closed). The ADR-0012 four-step pipeline (BlobStore.put → BeadStore.writeBead → TrustStore.applyAttestation → optional pending enqueue) is the production code path at `src/routes/bead-create-orchestrator.ts`, wired into `McpEdgeRoute.callTool`. Before this, the pipeline lived only in test scaffolding while production was a single intra-DO INSERT. End to end, BlobStore digest = BeadStore.content_hash = peer_attestations.content_hash visible via `GET /interlace/peers/<fp>`: `test/security/disclosure-attestation-smoke.test.ts` (`a third party checks the row bead_create wrote from the peer's page: the page is the gateway's, the row's request is the call the peer signed, and content_hash links BlobStore ↔ BeadStore ↔ disclosure`). A fault at each of the three hops, over the production orchestrator: `test/security/cross-do-recovery.test.ts` (`fault-at-BlobStore.put: no downstream writes; retry recovers full pipeline`, `fault-at-BeadStore.write: idempotent BlobStore landed; no TrustStore write; retry recovers`, `full pipeline: step-3 fault → pending row → alarm → attestation lands`) |
+| H.5 | **CLOSED** — §13.2 invariant is runtime-load-bearing for `bead_create` | `cloister-492c08` (closed). The ADR-0012 pipeline (BlobStore.put → BeadStore.writeBead → TrustStore.applyAttestation, called by the bead's store, which then shows the bead) is the production code path at `src/routes/bead-create-orchestrator.ts`, wired into `McpEdgeRoute.callTool`. Before this, the pipeline lived only in test scaffolding while production was a single intra-DO INSERT. End to end, BlobStore digest = BeadStore.content_hash = peer_attestations.content_hash visible via `GET /interlace/peers/<fp>`: `test/security/disclosure-attestation-smoke.test.ts` (`a third party checks the row bead_create wrote from the peer's page: the page is the gateway's, the row's request is the call the peer signed, and content_hash links BlobStore ↔ BeadStore ↔ disclosure`). A fault at each of the three hops, over the production orchestrator: `test/security/cross-do-recovery.test.ts` (`fault-at-BlobStore.put: no downstream writes; retry recovers full pipeline`, `fault-at-BeadStore.write: idempotent BlobStore landed; no TrustStore write; retry recovers`, `full pipeline: step-3 fault → pending row → alarm → attestation lands`) |
 | H.6 | **CLOSED** — A pending attestation is retried until it lands, however many retries have failed and whatever fails a run of the alarm. A start makes a row an earlier version gave up on due again (ADR-0012, amended 2026-12-26) | `test/storage/trust-store-alarm.test.ts` (`a row is tried until it lands: past the schedule's end each run that is due tries it, at the last wait`, `a failure the run cannot count on its row is logged, and a run follows it, however many have failed`, `a row an earlier version gave up on is tried again once the store starts`), `test/storage/pending-attestations.test.ts` (`returns a row again after any number of retries that failed`), `test/storage/alarm.test.ts` (`logs work that fails under the object's name, and sets the alarm for another run`). `cloister-ca2582` |
 | H.7 | **Added 2026-12-24** — a peer's attestation rows are one chain, whatever writes one: `seq` counts them from 1, and each `prev_self_ref` is the `content_hash` of the row before | The store computes both from the peer's last row in the synchronous step that inserts the row (`appendAttestation`), and `peer_attestations` refuses an INSERT that does not follow that row and any UPDATE, by two triggers a table made earlier gains as its store starts (ADR-0012, amended 2026-12-24). `test/trust-store.test.ts` (`writes of one peer in flight together each land, one after another, each linked to the row before it`), `test/storage/peer-attestations.test.ts` (`the peer_attestations table holds the chain's rule (ADR-0012, amended 2026-12-24)`), `test/storage/peer-attestation-parity.test.ts` (`peer-attestation parity vs interlace-spec/0.1.0/peer-attestation.json`), `test/storage/trust-store-added-columns.test.ts` (`peer_attestations as first made gains the chain's rule: its rows stay as they are, and the next follows them`). `cloister-ca2582` |
+| H.8 | **Added 2026-12-26** — a bead `bead_create` writes under a lease is shown once the trust store has its attestation, in its peer's chain or pending, wherever in the handoff the gateway ends and though its caller has left. An attestation names a bead its store shows or has staged | The bead's store stages the bead and the write it is owed in one transaction, where no tool reads them, hands the write over, and shows the bead in another. Its alarm takes up what is still staged (ADR-0012, amended twice 2026-12-26). `test/storage/bead-store-alarm.test.ts` (`a bead is shown once TrustStore has its attestation`, `shows a bead that was left staged, in a store that has started again, with the row its write makes now` and `a bead it cannot hand over yet leaves the rest to be shown`), `test/routes/bead-create-orchestrator.test.ts` (`bead_create's run ends, whether its caller waits or not`), `test/mcp-auth.test.ts` (`hands a leased bead_create's run to the runtime to hold, so it goes on though its caller leaves`). The built gateway, killed while it writes, lists no bead it holds no record of: `gen/test/emit-workerd-code.test.mjs` (`a tenant's gateway killed while it writes, and started again, discloses each write it answered, and another tenant's answers throughout (ADR-0030)`). `cloister-ca2582` |
+| H.9 | **Added 2026-12-26** — the same of a bead rosary writes (`BEAD_STORAGE_BACKEND = "rsry"`), which rosary shows as it writes it | Held while the gateway runs. A write the chain does not take waits, and one the trust store takes nowhere refuses the call and names the bead: `test/security/orchestrator-rsry-mode-integration.test.ts` (`rsry-mode: an attestation the chain does not take waits in TrustStore, and lands naming the bead rosary wrote` and `rsry-mode: a call whose attestation TrustStore takes nowhere is refused, -32603, and names the bead rosary wrote`). A caller that leaves changes neither: `gen/test/emit-workerd-code.test.mjs` (`a bead rosary writes for a caller that has left is attested (ADR-0012, amended 2026-12-26)`). **OPEN**: a gateway that ends, or loses rosary's answer, once rosary has written the bead and before the trust store has its attestation leaves the bead with no record. Closing it takes a create that rosary can be asked for twice and makes once, so the gateway keeps the write it owes before it asks (`cloister-f34f7b`, which makes rosary the default) |
 
 ### V. Vault cross-bundle isolation (cloister-26546a)
 
@@ -1553,11 +1606,12 @@ read but require qualification:
    from a network-blip mid-handoff. **2026-05-10 (`cloister-492c08`):
    the four-step ADR-0012 pipeline is now load-bearing in production for
    `bead_create`** — see §8 status update + §11 row H.5. Attestation-
-   silence is no longer ambiguous: the production orchestrator either
-   writes the `peer_attestations` row OR enqueues to `pending_attestations`
-   (visible at the disclosure endpoint as PENDING). A truly missing row
-   for an authenticated `bead_create` IS now §13.2 evidence rather than
-   a benign network-blip. The retry policy (`cloister-c6d378`) +
+   silence is no longer ambiguous: a bead its store shows has a
+   `peer_attestations` row or a pending one (visible at the disclosure
+   endpoint as PENDING), and the store shows it only then (§11 row H.8).
+   A truly missing row for an authenticated `bead_create` IS now §13.2
+   evidence rather than a benign network-blip. A bead rosary writes is
+   held open (§11 row H.9). The retry policy (`cloister-c6d378`) +
    disclosure endpoint (`cloister-bdef0c`) supply the durability +
    visibility halves; the orchestrator supplies the production write
    path that connects them.
@@ -1652,8 +1706,8 @@ codebase where two state-mutating writes could span DOs. Findings:
 | Site | Pattern | Status |
 |---|---|---|
 | **Lease pipeline** (`lease-middleware.ts` → `seen_nonces` + `peer_lease_counters`) | Two cross-DO RPCs (singleton `TrustStore`, sequential). **HAD the gap.** | **CLOSED** — `cloister-ee51b8`, one transactional RPC. |
-| **Bead writes** (`bead_create | update | close | comment`) | Intra-DO only (BeadStore), each write one transaction: one SQL statement, or for `bead_comment` the comment and the bead's `updated_at` together (`transactionSync`). A write that names a bead the store does not hold writes nothing. No cross-DO concern. | n/a |
-| **Peer attestations** (`peer_attestations` row write keyed by content digest from BlobStore) | Designed for cross-DO failure: idempotent BlobStore `put`, retry queue via `pending_attestations` (per cloister-c6d378), which the trust store's alarm drains (ADR-0012, amended 2026-12-24). The §8 dangerous-case ("3 succeeds, 4 fails") is acknowledged + has the retry path. | **CLOSED 2026-05-10** — `cloister-492c08`. The ADR-0012 four-step handoff is now load-bearing in production at `src/routes/bead-create-orchestrator.ts`, wired into `McpEdgeRoute.callTool` for `tools/call bead_create`. Pre-cloister-492c08 the orchestrator was test-only; production was a single intra-DO INSERT. End-to-end smoke at `test/security/disclosure-attestation-smoke.test.ts` confirms BlobStore digest = BeadStore.content_hash = peer_attestations.content_hash. |
+| **Bead writes** (`bead_update | close | comment`, and `bead_create` with the gate off) | Intra-DO only (BeadStore), each write one transaction: one SQL statement, or for `bead_comment` the comment and the bead's `updated_at` together (`transactionSync`). A write that names a bead the store does not hold writes nothing. No cross-DO concern. | n/a |
+| **Peer attestations** (`peer_attestations` row write keyed by content digest from BlobStore) | Designed for cross-DO failure: idempotent BlobStore `put`; the bead staged in its store, with the write it is owed, until TrustStore has that write; and TrustStore's queue of the writes its chain did not take, `pending_attestations` (per cloister-c6d378). Each store's alarm drains its own (ADR-0012, amended 2026-12-24 and twice 2026-12-26). The §8 dangerous case ("3 succeeds, 4 fails") leaves a staged bead, which no tool shows. | **CLOSED 2026-05-10** — `cloister-492c08`, and where the gateway ends between two stores, 2026-12-26 (H.8; a bead rosary writes, H.9, is open). The ADR-0012 handoff is now load-bearing in production at `src/routes/bead-create-orchestrator.ts`, wired into `McpEdgeRoute.callTool` for `tools/call bead_create`. Pre-cloister-492c08 the orchestrator was test-only; production was a single intra-DO INSERT. End-to-end smoke at `test/security/disclosure-attestation-smoke.test.ts` confirms BlobStore digest = BeadStore.content_hash = peer_attestations.content_hash. |
 | **Disclosure endpoint** (`GET /interlace/peers/{fp}`) | Read-only. No writes; atomicity n/a. | n/a |
 | **CredentialVault** (`putCredential`, `proxyRequest`) | Intra-DO writes only (the vault DO writes its own SQLite). The vault → upstream HTTP fetch is downstream of the read but not a state mutation in cloister. | n/a |
 | **BlobStore** (`put`, and the registry's uploads) | Intra-DO writes only, each in one transaction (`transactionSync`): a blob's one row, or for a blob over 1 MiB its chunks; a part of an upload, with the turn its request takes. An upload's commit checks its bytes against the digest and writes the blob's rows in one synchronous step. Idempotent by content addressing per ADR-0003. | n/a |
@@ -1675,11 +1729,12 @@ Coverage today (cloister-fff647 + cloister-3dd355 + cloister-492c08):
 
 | Hop faulted | What holds | Test |
 |---|---|---|
-| `TrustStore.applyAttestation` (step 3, last hop) | §8 dangerous-case state (bead row committed, no attestation, pending enqueued); the store's alarm lands the row its write would have made; chain integrity preserved (no fork) | `test/security/cross-do-recovery.test.ts` (`full pipeline: step-3 fault → pending row → alarm → attestation lands`) |
-| `TrustStore.applyAttestation`, its object reset under the call | The call succeeds, and the write waits in `pending_attestations`, whole | `test/routes/bead-create-orchestrator.test.ts` (`a write whose store is reset under it waits too: the enqueue goes through a stub of its own`) |
-| `TrustStore.applyAttestation` and the enqueue after it | The bead's row is written, and neither an attestation nor a pending row; the refusal names the bead and the digest | `test/routes/bead-create-orchestrator.test.ts` (`refuses the call, -32603, when the enqueue fails too, and names the bead it wrote`) |
+| `TrustStore.applyAttestation`: the chain does not take the row | The write waits in `pending_attestations`, whole, and the bead is shown; the store's alarm lands the row its write would have made; chain integrity preserved (no fork) | `test/security/cross-do-recovery.test.ts` (`full pipeline: step-3 fault → pending row → alarm → attestation lands`) and `test/routes/bead-create-orchestrator.test.ts` (`a write the chain's table refuses waits, whole, and the row the store's alarm lands is that write's`) |
+| `TrustStore.applyAttestation`, its object reset under the call, or its answer lost | The call is made again through a stub of its own, and one request makes one row | `test/trust-store.test.ts` (`makes a call that fails with its store's object again, through a stub of its own` and `writes one row where the first call's landed and its answer was lost`) |
+| `TrustStore.applyAttestation`: the store takes neither row | The call is refused, and names the bead, which no tool shows; its store's alarm shows it once TrustStore has its attestation | `test/security/cross-do-recovery.test.ts` (`fault-at-TrustStore: neither row is taken, no tool shows the bead, and its store's alarm shows it once one is`) and `test/routes/bead-create-orchestrator.test.ts` (`refuses the call, -32603, when the trust store takes neither row, and names the bead: no tool shows it until the trust store has its attestation`) |
+| `BeadStore.show` (the last hop) | The attestation stands, and no tool shows the bead; its store's alarm shows it, and the chain gains no second row | `test/security/cross-do-recovery.test.ts` (`fault-at-BeadStore.show: the attestation landed, no tool shows the bead, and its store's alarm shows it with no second row`) |
 | `BlobStore.put` (step 1, first hop) | No row is written in any store after it; a request the store took before it refused the bead is held, and no row names it; retry of bead_create lands a fresh end-to-end pipeline | `test/security/cross-do-recovery.test.ts` (`fault-at-BlobStore.put: no downstream writes; retry recovers full pipeline`) and `test/routes/bead-create-orchestrator.test.ts` (`refuses the call, -32603, when the store does not take the request: no store after it is reached and no row is written` and `refuses the call when the store takes the request and not the bead: the request is held, and no row names it`) |
-| `BeadStore.writeBead` (step 2, middle hop) | No bead row; **orchestrator did NOT attempt step 3** (short-circuit invariant, read from the calls each store got); retry produces a fresh bead row + attestation | `test/security/cross-do-recovery.test.ts` (`fault-at-BeadStore.write: idempotent BlobStore landed; no TrustStore write; retry recovers`) and `test/routes/bead-create-orchestrator.test.ts` (`refuses the call, -32603, when the bead's store does not take the row: the store after it is not reached, and no row is written`) |
+| `BeadStore.writeBead`: the store does not stage the bead | No bead, shown or staged, and **TrustStore was not asked** (short-circuit invariant, read from the calls each store got); retry produces a fresh bead row + attestation | `test/security/cross-do-recovery.test.ts` (`fault-at-BeadStore.write: idempotent BlobStore landed; no TrustStore write; retry recovers`) and `test/routes/bead-create-orchestrator.test.ts` (`refuses the call, -32603, when the bead's store does not take the row: the store after it is not reached, and no row is written`) |
 | A blob's push: `BlobStore.commitUpload`, `TrustStore.recordRegistryMembership`, `BlobStore.dropUpload` | The push is not answered 201. No read finds the blob until its repository is recorded to hold it. The same finalize, sent again, completes the push, and one more finds no upload | `test/security/cross-do-recovery.test.ts` (`a blob's push that fails at $write is completed by the same finalize, sent again`) |
 | A manifest's push: `BlobStore.put`, `TrustStore.recordRegistryMembership`, `TrustStore.upsertRegistryTag` | The push is not answered 201. No read finds the manifest until its repository is recorded to hold it, nor by its tag until the tag is written. The same push, sent again, completes it | `test/security/cross-do-recovery.test.ts` (`a manifest's push that fails at $write is completed by the same one, sent again`) |
 | end-to-end happy path | Disclosure chain contains an attestation referencing the orchestrator's BlobStore digest; BlobStore.get(digest) round-trips to the canonical bead bytes; BeadStore row carries the same content_hash. A third party that holds the authority's master key and reads the page under a lease of its own checks the row by interlace-spec 0.2.0-draft `DISCLOSURE.md` §5: the request the row's signature covers is the call the peer sent, the one its receipt commits to, and the counter record is that request's step | `test/security/disclosure-attestation-smoke.test.ts` (`a third party checks the row bead_create wrote from the peer's page: the page is the gateway's, the row's request is the call the peer signed, and content_hash links BlobStore ↔ BeadStore ↔ disclosure`) |
@@ -1895,17 +1950,17 @@ concern for a disclosure consumer, not a change to what is attested.
 
 ### Orchestrator re-entry
 
-`bead-create-orchestrator` runs the ADR-0012 four-step handoff. Step 2
-(`BlobStore.put`) is idempotent CAS — a retry produces the same digest — and
-`beads.content_hash` links the row to those bytes.
+`bead-create-orchestrator` runs the ADR-0012 handoff. A run makes the bead's
+id, then puts its bytes in BlobStore, and `beads.content_hash` links the row to
+those bytes.
 
 **Rule: `input_required` must never be returned from inside the
 orchestration.** If cloister ever interrupts a `bead_create`, it interrupts
-BEFORE step 1 or not at all. A mid-orchestration interrupt would re-enter a
-partially-completed four-step handoff on retry, and steps 3-4 (the
-TrustStore attestation write and the pending enqueue) are not idempotent the
-way step 2 is. Interrupting before step 1 costs nothing: no state has been
-written, and the retry is an ordinary first attempt.
+BEFORE step 1 or not at all. Each step of one run can be made again with one
+result, but the retry of an interrupted call is another run, with an id of its
+own, so it would write a second bead beside the first. Interrupting before
+step 1 costs nothing: no state has been written, and the retry is an ordinary
+first attempt.
 
 ## 14. Cross-references
 

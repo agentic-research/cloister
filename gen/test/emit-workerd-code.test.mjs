@@ -27,7 +27,8 @@
 //
 // And it runs two tenants, each a gateway of its own behind the one in front
 // (ADR-0030): what each discloses, whom each admits, and what is left of each
-// when one's process is killed while it writes.
+// when one's process is killed while it writes. And it has a caller leave
+// while rosary holds its answer: what the gateway began it ends (ADR-0012).
 //
 // And it asks this checkout's gateway what `task cluster:test` asks the one
 // it starts from the images (dev/gateway-answers.mjs), and what that run
@@ -50,6 +51,8 @@ import { createServer, request } from "node:http";
 import { createRequire } from "node:module";
 import { connect, createServer as createSocketServer } from "node:net";
 import { dirname, join, posix } from "node:path";
+import { json } from "node:stream/consumers";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { parse as parseYaml } from "yaml";
@@ -563,22 +566,25 @@ test("a request through a binding names the authority of the address its host di
 });
 
 /**
- * The answer of the server on the unix socket `socketPath` to a request a
- * lease signs. It is sent to the host the request signs unless `to` names
+ * A request a lease signs, sent to the server on the unix socket
+ * `socketPath`. It is sent to the host the request signs unless `to` names
  * another, and with the path it signs beneath `prefix`.
  */
-function send(socketPath, { request: signed, body }, { to, prefix = "" } = {}) {
+function asking(socketPath, { request: signed, body }, { to, prefix = "" } = {}) {
+  const { host, pathname, search } = new URL(signed.url);
+  const headers = { ...Object.fromEntries(signed.headers), host: to ?? host, "content-length": body.length };
+  return request({ socketPath, path: prefix + pathname + search, method: signed.method, headers }).end(body);
+}
+
+/** The answer to a request a lease signs, sent as `asking` sends it. */
+function send(socketPath, signed, at) {
   return new Promise((done, fail) => {
-    const { host, pathname, search } = new URL(signed.url);
-    const headers = { ...Object.fromEntries(signed.headers), host: to ?? host, "content-length": body.length };
-    const req = request({ socketPath, path: prefix + pathname + search, method: signed.method, headers }, (res) => {
+    asking(socketPath, signed, at).on("error", fail).on("response", (res) => {
       let text = "";
       res.setEncoding("utf8");
       res.on("data", (chunk) => (text += chunk));
       res.on("end", () => done({ status: res.statusCode, headers: res.headers, text }));
     });
-    req.on("error", fail);
-    req.end(body);
   });
 }
 
@@ -712,6 +718,18 @@ async function tenants(t, name) {
         const { headers } = signed.request;
         return { status, text, nonce: headers.get("x-signet-nonce"), ts: headers.get("x-signet-ts") };
       },
+      /** The beads this tenant's store lists, asked under a lease of a peer no test writes as. */
+      async listed() {
+        const certB64 = await certified(`tool:bead_list:/repos/${who}`, `sha256:${"a0".repeat(32)}`);
+        const { status, text } = await ask(await signedMcpRequest({
+          url: `${observed}/mcp`, tsMs: Date.now(), certB64,
+          method: "tools/call", params: { name: "bead_list", arguments: { repo: `/repos/${who}` } },
+        }));
+        assert.equal(status, 200, text);
+        const { beads, nextCursor } = JSON.parse(JSON.parse(text).result.content[0].text);
+        assert.equal(nextCursor, undefined, "the list is one page");
+        return beads;
+      },
       /** The answer to a request for `peer`'s page under a lease of this tenant's authority that asks for it. */
       async disclosed(peer) {
         const certB64 = await certified(`disclosure:${encodeURIComponent(peer)}`, `sha256:${"a0".repeat(32)}`);
@@ -815,6 +833,13 @@ test("a tenant's gateway killed while it writes, and started again, discloses ea
   assert.deepEqual(after.rows.map((row) => row.prev_self_ref), [null, ...after.rows.map((row) => row.content_hash)].slice(0, -1));
   const disclosed = new Set(after.rows.map((row) => row.content_hash));
   assert.deepEqual(answered.filter((digest) => !disclosed.has(digest)), []);
+  // She lists each bead she answered, and none whose attestation she holds
+  // nowhere, the ones she was killed over among them (ADR-0012, amended
+  // 2026-12-26).
+  const listed = new Set((await alice.listed()).map((bead) => bead.content_hash));
+  assert.deepEqual(answered.filter((digest) => !listed.has(digest)), []);
+  const owed = new Set([...disclosed, ...after.pending.map((row) => row.content_hash)]);
+  assert.deepEqual([...listed].filter((digest) => !owed.has(digest)), []);
   assert.ok(after.counter.seq >= before.alice.counter.seq + answered.length, `alice admitted ${answered.length} calls she answered after her count was ${before.alice.counter.seq}, and it is ${after.counter.seq}`);
 
   // And the next request goes on from there: her chain, and the count of what she admitted.
@@ -826,6 +851,57 @@ test("a tenant's gateway killed while it writes, and started again, discloses ea
   const folded = `${after.counter.last_chain_hash}${after.counter.last_cert_fp}${next.nonce}${next.ts}`;
   assert.equal(last.counter.seq, after.counter.seq + 1);
   assert.equal(last.counter.last_chain_hash, createHash("sha256").update(folded).digest("hex"));
+});
+
+test("a bead rosary writes for a caller that has left is attested (ADR-0012, amended 2026-12-26)", { timeout: 180_000 }, async (t) => {
+  const dir = join(work, "a-caller-that-leaves");
+  mkdirSync(dir);
+  const { run, start, certified } = await admitting(t, dir, {
+    INTERLACE_DISCLOSURE_HMAC_KEY: randomBytes(32).toString("base64"), BEAD_STORAGE_BACKEND: "rsry",
+  });
+  // Rosary has the call at `asked`, and answers it at `left`.
+  const asked = Promise.withResolvers();
+  const left = Promise.withResolvers();
+  const rosary = createServer(async (req, res) => {
+    const { id, params } = await json(req);
+    asked.resolve(params.arguments);
+    await left.promise;
+    const bead = { id: "rosary-1", title: params.arguments.title, state: "open" };
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(bead) }] } }));
+  });
+  const ROSARY_BUNDLE = await listening(t, rosary, join(dir, "ROSARY_BUNDLE.sock"));
+  const peer = `sha256:${"a1".repeat(32)}`;
+  const writer = await certified("tool:bead_create:/repos/left", peer);
+  const reader = await certified(`disclosure:${encodeURIComponent(peer)}`, `sha256:${"a0".repeat(32)}`);
+  const page = async () => pageOf(await send(run.sockets[0], await signedRequest({
+    method: "GET", url: `http://gateway.test/interlace/peers/${peer}`, tsMs: Date.now(), certB64: reader,
+  })));
+
+  const workerd = await start({ ROSARY_BUNDLE });
+  try {
+    const caller = asking(run.sockets[0], await signedMcpRequest({
+      url: "http://gateway.test/mcp", tsMs: Date.now(), certB64: writer,
+      method: "tools/call", params: { name: "bead_create", arguments: { repo: "/repos/left", title: "its caller left" } },
+    }));
+    caller.on("error", () => {}); // What it is told of the answer it leaves without.
+    const { content_hash } = await asked.promise;
+    await new Promise((gone) => caller.on("close", gone).destroy());
+    // The gateway hears that its caller has gone before it answers the next one.
+    assert.deepEqual((await page()).rows, []);
+    left.resolve();
+
+    const until = Date.now() + 10_000;
+    let disclosed = await page();
+    while (disclosed.rows.length === 0 && Date.now() < until) {
+      await delay(100);
+      disclosed = await page();
+    }
+    assert.deepEqual(disclosed.rows.map((row) => row.content_hash), [content_hash]);
+  } finally {
+    left.resolve();
+    await stopWorkerd(workerd);
+  }
 });
 
 test("this checkout's gateway answers a caller with no lease as `task cluster:test` expects it to, notme's health among the answers", { timeout: 180_000 }, async (t) => {

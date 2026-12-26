@@ -206,6 +206,28 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
     expect(orchestratorResult.state).toBe("open");
   });
 
+  it("hands a leased bead_create's run to the runtime to hold, so it goes on though its caller leaves", async () => {
+    // What a request gave the runtime to wait for is all of it that outlives
+    // its caller (`runBeadCreateOrchestrator`).
+    _resetCache();
+    const authority = await testAuthority();
+    const bundle = await authority.caBundle();
+    const nowMs = Date.now();
+    const { request } = await signedMcpRequest({
+      method: "tools/call",
+      params: { name: "bead_create", arguments: { repo: "/repos/foo", title: "held to its end" } },
+      tsMs: nowMs,
+      certB64: await shippedCert(authority, nowMs),
+    });
+    const held: Promise<unknown>[] = [];
+    const res = await shippedMcpRoute().handle(request, envWith(
+      { INTERLACE_ROOT_PUBKEY: authority.masterPubkeyB64Std },
+      async () => Response.json(bundle),
+    ), { waitUntil: (promise) => { held.push(promise); } });
+    expect(res.status).toBe(200);
+    expect(await Promise.all(held)).toEqual([undefined]);
+  });
+
   it("answers a leased bead_create whose arguments its schema refuses with -32602, naming each problem", async () => {
     // The orchestrator reads the arguments by the schema tools/list gives
     // before it writes anything (src/routes/bead-create-orchestrator.ts).

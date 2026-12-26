@@ -45,8 +45,11 @@ that supersede earlier in-flight assumptions:
   criterion test. Bead state stays in BeadStore (per-repo). See ADR-0012.
 - **Cross-DO writes use content-addressed handoff** (ADR-0003 phase 1).
   Workerd ACID is per-DO; `bead_create → BlobStore → BeadStore →
-  TrustStore` walks four steps, but BlobStore is idempotent so failure
-  recovery is well-defined. The bolded ADR-0007:154 "same SQL transaction"
+  TrustStore` walks several steps, and each can be made again with one
+  result. BeadStore holds a bead back, with the attestation it is owed, until
+  TrustStore has that, and its alarm takes up one left so, so recovery is
+  well-defined wherever the process ends (ADR-0012, amended twice
+  2026-12-26). The bolded ADR-0007:154 "same SQL transaction"
   rule is replaced by this multi-step but recoverable pattern.
 - **Lease middleware substrate is real and wired**. `verifyAndUpsertLease`
   runs the full pipeline (header parse → wasm32 cert verify → claims

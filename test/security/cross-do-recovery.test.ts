@@ -8,11 +8,16 @@
 // inspection of the pending-attestations helper tests + the ADR-0012
 // design doc. This file exercises the full pipeline:
 //
-//   1. BlobStore.put       (digest)                          — idempotent CAS
-//   2. BeadStore.writeBead (bead row references digest)      — per-repo ACID
-//   3. TrustStore.applyAttestation (attestation row)         — REFUSED BY ITS TABLE
-//   4. Caller enqueues pending_attestations after step 3      — retry queue
-//   5. TrustStore's alarm runs at the retry; attestation lands — recovery
+//   1. BlobStore.put (digest)                              — idempotent CAS
+//   2. BeadStore stages the bead with the attestation it is
+//      owed, where no tool reads it                         — per-repo ACID
+//   3. BeadStore hands TrustStore the attestation, which is
+//      a row of its peer's chain, or waits where the chain
+//      does not take it                                     — the chain's ACID
+//   4. BeadStore shows the bead                             — per-repo ACID
+//   5. TrustStore's alarm lands an attestation that waits   — recovery
+//   6. BeadStore's alarm takes up a bead left staged, from
+//      step 3 on                                            — recovery
 //
 // Each step fails at the table it writes to, which refuses the row
 // (`test/helpers/refuse-rows.ts`): the stores and the orchestrator run the
@@ -23,8 +28,9 @@
 //
 // Threat-model assertions checked here:
 //
-//   §8 "dangerous case" (3 succeeds, 4 fails) — bead row present but
-//   no attestation row; pending_attestations carries the recovery state.
+//   §8 "dangerous case" (the bead's row and no attestation row) — the bead
+//   is shown and pending_attestations carries the recovery state, or it is
+//   staged, and no tool shows it (ADR-0012, amended 2026-12-26).
 //
 //   §13.2 "silence is evidence" off-by-one — a peer-side verifier
 //   reading the disclosure feed during the retry window sees
@@ -58,15 +64,15 @@
 // by the same request made again. The last describe here fails each write in
 // turn and makes the request again.
 
-import { env } from "cloudflare:test";
-import { afterEach, describe, expect, it } from "vitest";
+import { createExecutionContext, env } from "cloudflare:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PeerAttestation } from "../../src/storage/peer-attestations.ts";
 import { RETRY_BACKOFF_MS, type PendingAttestation } from "../../src/storage/pending-attestations.ts";
 import { runBeadCreateOrchestrator } from "../../src/routes/bead-create-orchestrator.ts";
 import { JsonRpcInvocationError } from "../../src/backends.ts";
 import { beadStoreStub } from "../../src/beads.ts";
 import { blobStoreStub } from "../../src/blob-store.ts";
-import { storedBead, storedBeads } from "../helpers/bead-store.ts";
+import { stagedBeads, storedBead, storedBeads } from "../helpers/bead-store.ts";
 import { asDigest, type Digest } from "../../src/storage/types.ts";
 import { hexEncode } from "../../src/wire/hex.ts";
 import { declaredOrigin, serializeOrigins } from "../../src/wire/origin.ts";
@@ -94,8 +100,9 @@ const clusterTrustStore = () =>
 //     "BlobStore.put failed"
 //   - BeadStore.writeBead threw → JsonRpcInvocationError
 //     with "BeadStore.writeBead failed"
-//   - TrustStore.applyAttestation failed → orchestrator catches + enqueues;
-//     return shape says success with attestationOk=false, pendingEnqueued=true
+//   - TrustStore's chain did not take the row → TrustStore keeps the write
+//     pending, and the call succeeds; return shape says success with
+//     attestationOk=false, pendingEnqueued=true
 //
 // We assert each fault case's shape by message-prefix match below; the
 // orchestrator's message format is stable per cloister-492c08.
@@ -122,9 +129,9 @@ async function runBeadCreatePipeline(args: {
   /** The origins the call declares; none when left out. */
   origins?:        string[];
 }): Promise<PipelineResult> {
-  // Snapshot pending count BEFORE the run so we can detect new enqueues
-  // from this specific call (the orchestrator silently catches +
-  // enqueues TrustStore failures, so we infer "step-3 fault → pending
+  // Snapshot pending count BEFORE the run so we can detect a write this
+  // specific call left waiting (TrustStore keeps a write its chain does not
+  // take, and the call succeeds, so we infer "step-3 fault → pending
   // enqueued" by observing the queue size delta).
   const prePending = (await listPendingForPeer(args.peerFingerprint)).length;
   try {
@@ -142,9 +149,10 @@ async function runBeadCreatePipeline(args: {
         requestCanon: requestOf(args),
       },
       nowMs: args.nowMs,
+      afterAnswer: createExecutionContext(),
     });
-    // Orchestrator returned success. Distinguish "step-3 succeeded" from
-    // "step-3 caught + enqueued" by checking the pending queue.
+    // Orchestrator returned success. Distinguish "the chain has the row" from
+    // "the write waits" by checking the pending queue.
     const postPending = (await listPendingForPeer(args.peerFingerprint)).length;
     const enqueuedThisCall = postPending > prePending;
     return {
@@ -245,8 +253,10 @@ describe("cross-DO recovery (cloister-fff647, wired to production orchestrator i
   // The blob store and the trust store are every test's, so what a test has
   // one refuse is undone after it.
   afterEach(async () => {
+    vi.restoreAllMocks();
     await takeRows(blobStoreStub(env), "store_blobs");
     await takeRows(clusterTrustStore(), "peer_attestations");
+    await takeRows(clusterTrustStore(), "pending_attestations");
   });
 
   it("a call whose stores each take their row completes (baseline)", async () => {
@@ -297,9 +307,9 @@ describe("cross-DO recovery (cloister-fff647, wired to production orchestrator i
     await refuseRows(clusterTrustStore(), "peer_attestations", `NEW.peer_fingerprint = '${peer}'`);
 
     // ── Step B: drive a bead_create through the pipeline. Step 2
-    //           (BeadStore) commits; step 3 (TrustStore) throws the
-    //           table's refusal; orchestrator catches + enqueues to
-    //           pending_attestations.
+    //           (BeadStore) stages the bead; in step 3 TrustStore's chain
+    //           refuses the row, and TrustStore keeps the write in
+    //           pending_attestations; step 4 shows the bead.
     const faulted = await runBeadCreatePipeline({
       repo:            repoPath,
       title:           "during-fault",
@@ -314,13 +324,13 @@ describe("cross-DO recovery (cloister-fff647, wired to production orchestrator i
     expect(faulted.pendingEnqueued).toBe(true);
     expect(faulted.failedStep).toBe("applyAttestation");
     // Production orchestrator surfaces the digest + bead_id on success
-    // (TrustStore failure is caught, so the success path returns BOTH).
+    // (a write that waits is a success, so the success path returns BOTH).
     expect(faulted.digest).not.toBeNull();
     expect(faulted.bead_id).not.toBeNull();
     const faultedDigest = faulted.digest!;
     const faultedBeadId = faulted.bead_id!;
 
-    // ── Assertion 1: bead row IS in BeadStore (step 2 succeeded).
+    // ── Assertion 1: bead row IS in BeadStore (step 4 succeeded).
     //                Read it back through the store's own bead_list.
     const stored = await storedBead(env, repoPath, faultedBeadId);
     expect(stored?.id).toBe(faultedBeadId);
@@ -439,7 +449,7 @@ describe("cross-DO recovery (cloister-fff647, wired to production orchestrator i
     expect(faulted.digest).toBeNull();
     expect(faulted.bead_id).toBeNull();
     expect(faulted.attestationOk).toBe(false);
-    expect(faulted.pendingEnqueued).toBe(false); // step 4 not reached
+    expect(faulted.pendingEnqueued).toBe(false); // step 3 not reached
 
     // ── Assertion: no bead row in BeadStore for the canonical title.
     //              We can't search by digest (BeadStore doesn't index by
@@ -490,10 +500,10 @@ describe("cross-DO recovery (cloister-fff647, wired to production orchestrator i
     // idempotent. The fault is observable as "blob digest exists but
     // no bead row references it (yet)".
     //
-    // The orchestrator MUST NOT call TrustStore.applyAttestation when
-    // BeadStore returned an error — that's the cross-DO short-circuit
-    // invariant from §13.4. We assert this by checking that no
-    // attestation row exists for the peer after the fault.
+    // Nothing may be attested when BeadStore did not take the bead —
+    // that's the cross-DO short-circuit invariant from §13.4. We assert
+    // this by checking that no attestation row exists for the peer after
+    // the fault.
     //
     // 2026-05-10 cloister-492c08: the production orchestrator no longer
     // exposes the stage-1 digest on BeadStore failure (the caller has no
@@ -506,7 +516,7 @@ describe("cross-DO recovery (cloister-fff647, wired to production orchestrator i
     const repoPath = repo();
 
     // ── Step A: from here the repository's store refuses every bead.
-    await refuseRows(beadStoreStub(env, repoPath), "beads");
+    await refuseRows(beadStoreStub(env, repoPath), "staged_beads");
 
     // ── Step B: drive bead_create. Step 1 (BlobStore) succeeds; step 2
     //           (BeadStore) throws the table's refusal, and the
@@ -523,26 +533,25 @@ describe("cross-DO recovery (cloister-fff647, wired to production orchestrator i
     expect(faulted.failedStep).toBe("beadStoreWrite");
     expect(faulted.bead_id).toBeNull();    // step 2 didn't land
     expect(faulted.attestationOk).toBe(false);
-    expect(faulted.pendingEnqueued).toBe(false); // step 4 not reached — short-circuit invariant
+    expect(faulted.pendingEnqueued).toBe(false); // step 3 not reached — short-circuit invariant
 
     // ── Assertion: no bead row in BeadStore: a statement its table
     //              refuses writes nothing.
     expect((await storedBeads(env, repoPath)).filter(b => b.title === "bead-fault-case")).toEqual([]);
 
-    // ── Assertion: NO attestation row in TrustStore — the orchestrator
-    //              correctly short-circuited on BeadStore failure and
-    //              did NOT attempt step 3. (If this assertion ever
-    //              fires, the orchestrator is leaking writes past the
-    //              §13.4 short-circuit invariant; that's a separate
-    //              bead, not a fix in this file.)
+    // ── Assertion: NO attestation row in TrustStore — the store correctly
+    //              short-circuited on its own failure and did NOT attempt
+    //              step 3. (If this assertion ever fires, a write is
+    //              leaking past the §13.4 short-circuit invariant; that's
+    //              a separate bead, not a fix in this file.)
     expect(await lastAttestation(peer)).toBeNull();
 
-    // ── Assertion: no pending row (step 4 only runs after step 3
-    //              actually attempted-and-failed).
+    // ── Assertion: no pending row (step 3, which would write it, was not
+    //              reached).
     expect(await listPendingForPeer(peer)).toEqual([]);
 
     // ── Step C: the table takes the repository's beads again.
-    await takeRows(beadStoreStub(env, repoPath), "beads");
+    await takeRows(beadStoreStub(env, repoPath), "staged_beads");
 
     // ── Step D: retry bead_create. Fresh attempt → fresh id → fresh
     //           digest; BlobStore.put is idempotent on content, not on
@@ -571,10 +580,78 @@ describe("cross-DO recovery (cloister-fff647, wired to production orchestrator i
     expect(await listPendingForPeer(peer)).toEqual([]);
   });
 
-  it("a write that completed is written once: the alarm finds nothing of it to land", async () => {
+  it("fault-at-TrustStore: neither row is taken, no tool shows the bead, and its store's alarm shows it once one is", async () => {
+    // The hop between steps 3 and 4: TrustStore answers with an error, twice,
+    // as it would to a store whose own object is gone. The bead is staged and
+    // is not shown, so a reader of the store never sees a bead with neither
+    // an attestation nor a pending one.
+    const peer = freshPeer("trust-fault");
+    const repoPath = repo();
+    const { faulted, staged } = await stagedByAFault({
+      peer, repoPath, title: "trust-fault-case",
+      fault: async () => {
+        await refuseRows(clusterTrustStore(), "peer_attestations", `NEW.peer_fingerprint = '${peer}'`);
+        await refuseRows(clusterTrustStore(), "pending_attestations", `NEW.peer_fp = '${peer}'`);
+      },
+    });
+    expect(faulted.failedStep).toBe("beadStoreWrite");
+    expect(await listChain(peer)).toEqual([]);
+    expect(await listPendingForPeer(peer)).toEqual([]);
+
+    await takeRows(clusterTrustStore(), "peer_attestations");
+    await takeRows(clusterTrustStore(), "pending_attestations");
+    await shownWithItsAttestation(peer, repoPath, staged);
+  });
+
+  it("fault-at-BeadStore.show: the attestation landed, no tool shows the bead, and its store's alarm shows it with no second row", async () => {
+    // The hop between steps 4 and 5: TrustStore has the row, and BeadStore
+    // cannot show the bead. The attestation names a bead that is staged, and
+    // the run that shows it hands the write over again, which is the row it
+    // made.
+    const peer = freshPeer("show-fault");
+    const repoPath = repo();
+    const { faulted, staged } = await stagedByAFault({
+      peer, repoPath, title: "show-fault-case",
+      fault: () => refuseRows(beadStoreStub(env, repoPath), "beads"),
+    });
+    expect(faulted.failedStep).toBe("beadStoreWrite");
+    expect((await listChain(peer)).map((row) => [row.bead_id, row.content_hash])).toEqual([[staged.id, staged.content_hash]]);
+
+    await takeRows(beadStoreStub(env, repoPath), "beads");
+    await shownWithItsAttestation(peer, repoPath, staged);
+  });
+
+  /** A call made while `fault` holds, which is refused, and the bead it leaves staged, which no tool shows. */
+  async function stagedByAFault(args: { peer: string; repoPath: string; title: string; fault: () => Promise<void> }) {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    await args.fault();
+    const faulted = await runBeadCreatePipeline({
+      repo: args.repoPath, title: args.title, peerFingerprint: args.peer,
+      scope: "tool:bead_create:/repos/foo", cert: CERT, sig: SIG, nowMs: Date.now(),
+    });
+    const staged = await stagedBeads(env, args.repoPath);
+    expect(staged.map((bead) => bead.title)).toEqual([args.title]);
+    expect(await storedBeads(env, args.repoPath)).toEqual([]);
+    return { faulted, staged: staged[0]! };
+  }
+
+  /** Run the bead's store's alarm once its retry is due: the bead is shown, and the peer's chain holds its one row. */
+  async function shownWithItsAttestation(peer: string, repoPath: string, staged: { id: string; content_hash: string }) {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    expect(await runAlarmAfter(beadStoreStub(env, repoPath), RETRY_BACKOFF_MS[0]! + 1_000)).toBe(true);
+    expect((await storedBeads(env, repoPath)).map((bead) => [bead.id, bead.content_hash]))
+      .toEqual([[staged.id, staged.content_hash]]);
+    expect(await stagedBeads(env, repoPath)).toEqual([]);
+    expect((await listChain(peer)).map((row) => [row.seq, row.bead_id, row.content_hash]))
+      .toEqual([[1, staged.id, staged.content_hash]]);
+    expect(await listPendingForPeer(peer)).toEqual([]);
+  }
+
+  it("a write that completed is written once: neither store's alarm finds anything of it to land", async () => {
     const peer = freshPeer("completed");
+    const repoPath = repo();
     const completed = await runBeadCreatePipeline({
-      repo:            repo(),
+      repo:            repoPath,
       title:           "completed",
       peerFingerprint: peer,
       scope:           "tool:bead_create:/repos/foo",
@@ -586,9 +663,11 @@ describe("cross-DO recovery (cloister-fff647, wired to production orchestrator i
     expect(await listPendingForPeer(peer)).toEqual([]);
 
     await runAlarmAfter(clusterTrustStore(), RETRY_BACKOFF_MS[0]! + 1_000);
+    expect(await runAlarmAfter(beadStoreStub(env, repoPath), RETRY_BACKOFF_MS[0]! + 1_000)).toBe(true);
 
     expect((await listChain(peer)).map((row) => [row.seq, row.content_hash])).toEqual([[1, completed.digest]]);
     expect(await listPendingForPeer(peer)).toEqual([]);
+    expect((await storedBeads(env, repoPath)).map((bead) => bead.id)).toEqual([completed.bead_id]);
   });
 });
 

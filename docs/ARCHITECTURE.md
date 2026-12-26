@@ -527,7 +527,7 @@ graph TD
         M["routes/mcp.ts<br/>McpEdgeRoute<br/>(Streamable HTTP JSON-RPC)"]
         LG["routes/lease-gate.ts<br/>resolveLeaseGate<br/>(ADR-0053)"]
         LM["routes/lease-middleware.ts<br/>verifyAndUpsertLease<br/>(ADR-0007 pipeline)"]
-        BC["routes/bead-create-orchestrator.ts<br/>ADR-0012 four-step handoff<br/>(BlobStore → BeadStore → TrustStore<br/>→ pending-retry)"]
+        BC["routes/bead-create-orchestrator.ts<br/>ADR-0012 handoff<br/>(BlobStore → BeadStore → TrustStore)"]
         DR["routes/disclosure.ts<br/>GET /interlace/peers/:fp<br/>(JSONL stream, constant-time 404)"]
     end
 
@@ -573,7 +573,8 @@ graph TD
     BB --> BDO
     BC --> BLO
     BC --> BDO
-    BC --> TDO
+    BDO -->|"the bead's attestation"| TDO
+    BC -.->|"a bead rosary wrote"| TDO
     LM --> TDO
     DR --> TDO
     BL -.->|HTTP| LLO[(LLO_MCP_URL)]

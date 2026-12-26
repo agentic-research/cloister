@@ -1,13 +1,15 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
-import { env } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { env, runInDurableObject } from "cloudflare:test";
+import { afterEach, assert, describe, expect, it, vi } from "vitest";
 import leaseCounterVectors from "../interlace-spec/0.1.0/test-vectors/lease-counter.json";
-import type { AttestationWrite } from "../src/storage/peer-attestations.ts";
+import type { AttestationWrite, PeerAttestation } from "../src/storage/peer-attestations.ts";
 import { RETRY_BACKOFF_MS } from "../src/storage/pending-attestations.ts";
 import { ZERO_HASH, nextChainHash } from "../src/storage/peer-lease-counters.ts";
 import { asDigest } from "../src/storage/types.ts";
-import { REFUSED, refuseRows, takeRows } from "./helpers/refuse-rows.ts";
-import { holdPending, runAlarmAfter } from "./helpers/trust-store.ts";
+import { attest, trustStoreStub, type TrustStore } from "../src/trust-store.ts";
+import type { Env } from "../src/types.ts";
+import { REFUSED, refuseRemoval, refuseRows, takeRows } from "./helpers/refuse-rows.ts";
+import { holdPending, leavePending, runAlarmAfter } from "./helpers/trust-store.ts";
 
 // TrustStore RPC integration — exercises the methods exposed on the DO
 // (vs. the pure helpers tested per-module). Uses unique idFromName per
@@ -41,12 +43,21 @@ const baseWrite = (over: Partial<AttestationWrite> = {}): AttestationWrite => ({
   ...over,
 });
 
+/** Hand a store a write its chain takes, and give the row it is. */
+async function landed(stub: DurableObjectStub<TrustStore>, write: AttestationWrite): Promise<PeerAttestation> {
+  const row = await stub.applyAttestation(write);
+  assert(row !== null, "the chain did not take the write");
+  return row;
+}
+
 // ── applyAttestation RPC ─────────────────────────────────────────────────
 
 describe("TrustStore.applyAttestation (RPC)", () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+
   it("appends a peer's first row, and returns it", async () => {
     const stub = freshStub();
-    const row = await stub.applyAttestation(baseWrite());
+    const row = await landed(stub, baseWrite());
     expect([row.peer_fingerprint, row.seq, row.prev_self_ref, row.content_hash, row.created_at])
       .toEqual([PEER, 1, null, HASH_A, 1_000]);
   });
@@ -54,7 +65,7 @@ describe("TrustStore.applyAttestation (RPC)", () => {
   it("subsequent rows chain correctly across RPC calls", async () => {
     const stub = freshStub();
     await stub.applyAttestation(baseWrite({ contentHash: HASH_A }));
-    const second = await stub.applyAttestation(baseWrite({ contentHash: HASH_B }));
+    const second = await landed(stub, baseWrite({ contentHash: HASH_B }));
     expect([second.seq, second.prev_self_ref]).toEqual([2, HASH_A]);
   });
 
@@ -66,7 +77,7 @@ describe("TrustStore.applyAttestation (RPC)", () => {
     const other = "sha256:def456";
     const hashOf = (i: number) => i.toString(16).padStart(64, "0");
     const written = await Promise.all(Array.from({ length: 16 }, (_, i) =>
-      env.TRUST_STORE.get(id).applyAttestation(baseWrite({
+      landed(env.TRUST_STORE.get(id), baseWrite({
         contentHash: hashOf(i), peerFingerprint: i % 4 === 3 ? other : PEER,
       }))));
 
@@ -80,25 +91,79 @@ describe("TrustStore.applyAttestation (RPC)", () => {
     }
   });
 
-  it("a write that fails throws the store's reason, writes no row, and leaves the store serving the same stub", async () => {
+  it("a write handed over again is the row it made, one after another and in flight together", async () => {
+    const stub = freshStub();
+    const first = await landed(stub, baseWrite());
+    await stub.applyAttestation(baseWrite({ contentHash: HASH_B }));
+    const again = await Promise.all([2_000, 3_000, 4_000].map((nowMs) => landed(stub, baseWrite({ nowMs }))));
+    for (const row of again) expect([row.seq, row.content_hash, row.created_at]).toEqual([first.seq, HASH_A, 1_000]);
+    expect((await stub.listAttestationsForPeer(PEER)).map((row) => row.content_hash)).toEqual([HASH_A, HASH_B]);
+    expect(await stub.listPendingForPeer(PEER)).toEqual([]);
+  });
+
+  it("a write the chain refuses waits, and the store goes on serving the same stub", async () => {
     const stub = freshStub();
     await stub.applyAttestation(baseWrite({ contentHash: HASH_A }));
     await refuseRows(stub, "peer_attestations");
 
     const failed = baseWrite({ contentHash: HASH_B, nowMs: Date.now() });
-    // The call is given as a function: a promise an RPC returns can be called
-    // too, and `rejects` calls what can be, which would leave this one's
-    // rejection with no handler.
-    await expect(() => stub.applyAttestation(failed)).rejects.toThrow(REFUSED);
-
-    // The enqueue its caller makes next is taken.
-    expect(await stub.enqueuePendingAttestation(failed)).toEqual({ enqueued: true });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect(await stub.applyAttestation(failed)).toBeNull();
+    expect(warn.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual([{
+      target: "trust_store", op: "apply_attestation", outcome: "not_landed",
+      peer_fp: PEER, content_hash: HASH_B, err: { type: "Error", message: REFUSED },
+    }]);
     expect((await stub.listAttestationsForPeer(PEER)).map((row) => row.content_hash)).toEqual([HASH_A]);
+    expect((await stub.listPendingForPeer(PEER)).map((row) => row.content_hash)).toEqual([HASH_B]);
 
     // The table takes rows again, and the next write follows the last row.
     await takeRows(stub, "peer_attestations");
-    const next = await stub.applyAttestation(baseWrite({ contentHash: "c".repeat(64) }));
+    const next = await landed(stub, baseWrite({ contentHash: "c".repeat(64) }));
     expect([next.seq, next.prev_self_ref]).toEqual([2, HASH_A]);
+
+    // The write that waits, handed over again, is a row, and waits no more.
+    const late = await landed(stub, failed);
+    expect([late.seq, late.content_hash, late.prev_self_ref]).toEqual([3, HASH_B, "c".repeat(64)]);
+    expect(await stub.listPendingForPeer(PEER)).toEqual([]);
+  });
+
+  it("a write that waits is a row and waits no more, in one step: where its wait cannot end, it is no row", async () => {
+    const stub = freshStub();
+    const write = baseWrite({ nowMs: Date.now() });
+    await leavePending(stub, write);
+    const waiting = await stub.listPendingForPeer(PEER);
+    await refuseRemoval(stub, "pending_attestations");
+    expect(await stub.applyAttestation(write)).toBeNull();
+    expect(await stub.listAttestationsForPeer(PEER)).toEqual([]);
+    expect(await stub.listPendingForPeer(PEER)).toEqual(waiting);
+  });
+
+  it("a write neither the chain nor the queue takes is refused with the queue's reason, and leaves nothing", async () => {
+    const stub = freshStub();
+    await refuseRows(stub, "peer_attestations");
+    await refuseRows(stub, "pending_attestations");
+    const refused = baseWrite({ nowMs: Date.now() });
+    // The call is given as a function: a promise an RPC returns can be called
+    // too, and `rejects` calls what can be, which would leave this one's
+    // rejection with no handler.
+    await expect(() => stub.applyAttestation(refused)).rejects.toThrow(REFUSED);
+    expect(await stub.listAttestationsForPeer(PEER)).toEqual([]);
+    expect(await stub.listPendingForPeer(PEER)).toEqual([]);
+
+    // The same stub serves the next call.
+    await takeRows(stub, "pending_attestations");
+    await takeRows(stub, "peer_attestations");
+    expect((await landed(stub, refused)).seq).toBe(1);
+  });
+
+  it("another request's write of a content that waits is refused, and the one that waits stays", async () => {
+    const stub = freshStub();
+    await leavePending(stub, baseWrite({ nowMs: Date.now() }));
+    const waiting = await stub.listPendingForPeer(PEER);
+    await refuseRows(stub, "peer_attestations");
+    await expect(() => stub.applyAttestation(baseWrite({ sig: new Uint8Array([7]), nowMs: Date.now() })))
+      .rejects.toThrow(`another request's attestation of ${HASH_A} is pending for ${PEER}`);
+    expect(await stub.listPendingForPeer(PEER)).toEqual(waiting);
   });
 });
 
@@ -123,24 +188,101 @@ describe("TrustStore.listAttestationsForPeer (RPC)", () => {
   });
 });
 
-// ── pending_attestations: a write that failed, and the alarm that lands it ─
+// ── attest: the hand-over every caller makes ─────────────────────────────
 
-describe("TrustStore.enqueuePendingAttestation (RPC)", () => {
-  it("a failed write lands when the alarm runs: enqueue → alarm → the row its write would have made", async () => {
+describe("attest", () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  /** A peer of a test's own in the cluster's store, which every test shares. */
+  const peer = () => `sha256:attest-${crypto.randomUUID()}`;
+  const cluster = () => trustStoreStub(env as unknown as Env);
+
+  /**
+   * The gateway's env, whose first `failures` stubs of the trust store answer
+   * a call as `fail` does. A stub got after those reaches the store. `got`
+   * counts the stubs.
+   */
+  function failing(
+    failures: number, fail: (stub: DurableObjectStub<TrustStore>, write: AttestationWrite) => Promise<never>,
+  ): { callEnv: Env; got: () => number } {
+    const real = (env as unknown as Env).TRUST_STORE;
+    let stubs = 0;
+    const namespace = {
+      idFromName: (name: string) => real.idFromName(name),
+      get: (id: DurableObjectId) => {
+        const stub = real.get(id);
+        stubs += 1;
+        return stubs > failures ? stub : { applyAttestation: (write: AttestationWrite) => fail(stub, write) };
+      },
+    };
+    return { callEnv: Object.assign({}, env, { TRUST_STORE: namespace }) as unknown as Env, got: () => stubs };
+  }
+
+  /** The store's object is reset as the call reaches it, so this stub answers no more. */
+  async function reset(stub: DurableObjectStub<TrustStore>, write: AttestationWrite): Promise<never> {
+    await expect(runInDurableObject(stub, (_, state) => { state.abort("reset by the test"); }))
+      .rejects.toThrow("reset by the test");
+    await stub.applyAttestation(write);
+    throw new Error("a stub of an object that was reset answered");
+  }
+
+  const linesOf = (spy: { mock: { calls: unknown[][] } }) => spy.mock.calls
+    .map(([line]) => JSON.parse(String(line)) as Record<string, unknown>)
+    .filter((line) => line["target"] === "trust_store" && line["op"] === "attest");
+
+  it("makes a call that fails with its store's object again, through a stub of its own", async () => {
+    const peerFingerprint = peer();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { callEnv, got } = failing(1, reset);
+    await attest(callEnv, baseWrite({ peerFingerprint }));
+
+    expect(got()).toBe(2);
+    expect(linesOf(warn)).toEqual([{
+      target: "trust_store", op: "attest", outcome: "asked_again",
+      peer_fp: peerFingerprint, content_hash: HASH_A, err: { type: "Error", message: "reset by the test" },
+    }]);
+    expect((await cluster().listAttestationsForPeer(peerFingerprint)).map((row) => row.content_hash)).toEqual([HASH_A]);
+    expect(await cluster().listPendingForPeer(peerFingerprint)).toEqual([]);
+  });
+
+  it("writes one row where the first call's landed and its answer was lost", async () => {
+    const peerFingerprint = peer();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { callEnv, got } = failing(1, async (stub, write) => {
+      await stub.applyAttestation(write);
+      throw new Error("the answer was lost");
+    });
+    await attest(callEnv, baseWrite({ peerFingerprint }));
+
+    expect(got()).toBe(2);
+    expect((await cluster().listAttestationsForPeer(peerFingerprint)).map((row) => [row.seq, row.content_hash]))
+      .toEqual([[1, HASH_A]]);
+    expect(await cluster().listPendingForPeer(peerFingerprint)).toEqual([]);
+  });
+
+  it("throws the second call's reason, and asks no third time", async () => {
+    const peerFingerprint = peer();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    let calls = 0;
+    const { callEnv, got } = failing(3, () => { calls += 1; return Promise.reject(new Error(`no answer to call ${calls}`)); });
+    await expect(attest(callEnv, baseWrite({ peerFingerprint }))).rejects.toThrow(new Error("no answer to call 2"));
+    expect([got(), calls]).toEqual([2, 2]);
+  });
+});
+
+// ── pending_attestations: a write that waits, and the alarm that lands it ──
+
+describe("TrustStore's alarm lands what applyAttestation left waiting", () => {
+  it("a write the chain refused lands when the alarm runs, as the row it would have made", async () => {
     const stub = freshStub();
     const request = asDigest("1".repeat(64));
     const failedAt = Date.now();
 
-    // 1. The state writes happened and their attestation writes failed, so
-    //    their caller enqueues each write.
-    expect(await stub.enqueuePendingAttestation(baseWrite({
-      requestHash: request, beadId: "bead-1", nowMs: failedAt,
-    }))).toEqual({ enqueued: true });
-    expect(await stub.enqueuePendingAttestation(baseWrite({
-      contentHash: HASH_B, nowMs: failedAt + 1,
-    }))).toEqual({ enqueued: true });
-    // A second enqueue of a write is no second row.
-    expect(await stub.enqueuePendingAttestation(baseWrite({ nowMs: failedAt + 2 }))).toEqual({ enqueued: false });
+    // 1. The state writes happened, and the chain took neither's attestation.
+    await leavePending(stub, baseWrite({ requestHash: request, beadId: "bead-1", nowMs: failedAt }));
+    await leavePending(stub, baseWrite({ contentHash: HASH_B, nowMs: failedAt + 1 }));
+    // A write handed over again while it waits is no second row.
+    await leavePending(stub, baseWrite({ nowMs: failedAt + 2 }));
 
     // 2. PENDING: the peer's listing shows the rows, and its chain has none.
     expect((await stub.listPendingForPeer(PEER)).map((row) => [row.content_hash, row.attempts, row.next_retry_at])).toEqual([

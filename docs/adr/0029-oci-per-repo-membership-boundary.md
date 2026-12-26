@@ -15,7 +15,7 @@ PR #84 wired cloister into the `build-cache/v1` capability — making cloister a
 
 For a build-cache substrate, this is more than confidentiality — cache artifacts encode source-code structure, dependency graphs, derived ASTs. Cross-tenant disclosure is a **reconstruction attack on a competitor's private codebase from the digest namespace alone**.
 
-**The architectural constraint**: per `src/blob-store.ts:14-20`, partitioning BlobStore per-repo would break the ADR-0003 monoid axiom. The cross-DO handoff (BlobStore.put → BeadStore.bead_create → TrustStore.applyAttestation) relies on the global reachability property — every cluster participant must be able to fetch any committed blob by digest. Per-repo BlobStores would force per-repo cross-DO orchestrators and partition the substrate.
+**The architectural constraint**: per `src/blob-store.ts:14-20`, partitioning BlobStore per-repo would break the ADR-0003 monoid axiom. The cross-DO handoff (BlobStore.put → BeadStore.writeBead → TrustStore.applyAttestation) relies on the global reachability property — every cluster participant must be able to fetch any committed blob by digest. Per-repo BlobStores would force per-repo cross-DO orchestrators and partition the substrate.
 
 The fix must therefore be **orthogonal to storage**: a membership index that gates the OCI route's read surface without touching the BlobStore's global addressing.
 

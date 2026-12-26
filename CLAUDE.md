@@ -429,10 +429,12 @@ says. Don't edit `CHANGELOG.md`; `task changelog:fold` writes it.
   attestations that are due, each in one transaction and tried until it
   lands, then sets itself for whichever comes next, as every object's alarm
   does, a run that fails too (`runAlarm`, `src/storage/alarm.ts`; ADR-0012,
-  amended twice 2026-12-24 and 2026-12-26). A test of a
-  pending row puts it in the store with `holdPending` or runs the alarm with
-  `runAlarmAfter` (`test/helpers/trust-store.ts`): the pool runs an alarm by
-  the machine's clock. A test that needs a store's write to fail has its
+  amended twice 2026-12-24 and twice 2026-12-26). `applyAttestation` takes a
+  write whatever becomes of its row: one the chain does not take, it keeps
+  pending itself. A test of a
+  pending row puts it in the store with `holdPending` or `leavePending`, or
+  runs the alarm with `runAlarmAfter` (`test/helpers/trust-store.ts`): the
+  pool runs an alarm by the machine's clock. A test that needs a store's write to fail has its
   table refuse the row, or its removal (`refuseRows` and `refuseRemoval`,
   `test/helpers/refuse-rows.ts`), and one that needs a read to fail takes the
   table away (`loseTable`).
@@ -466,10 +468,15 @@ says. Don't edit `CHANGELOG.md`; `task changelog:fold` writes it.
   can write attestation rows against the same cert that authorized the
   call. Per cloister-492c08.
 - **Cross-DO `bead_create` orchestration lives in
-  `src/routes/bead-create-orchestrator.ts`** — runs the ADR-0012 four-
-  step handoff (BlobStore.put → BeadStore.writeBead → TrustStore.applyAttestation →
-  optional pending enqueue of the same write) for the one state-boundary
-  write that participates in the §13.4 audit. Step 1 puts the request's canonical
+  `src/routes/bead-create-orchestrator.ts`** — runs the ADR-0012 handoff
+  (BlobStore.put → BeadStore.writeBead → TrustStore.applyAttestation) for the
+  one state-boundary
+  write that participates in the §13.4 audit. `writeBead` carries the rest of
+  it through: it stages the bead and the attestation it is owed, where no tool
+  reads them, hands the attestation to TrustStore, and shows the bead once
+  TrustStore has it. Its store's alarm takes up a bead left staged, and the
+  runtime holds the run to its end though its caller leaves (ADR-0012, amended
+  twice 2026-12-26). Step 1 puts the request's canonical
   bytes, the ones the lease signed, before the bead's, and the row names
   both digests (`request_hash`, `content_hash`; ADR-0007, amended
   2026-12-24). It reads the call's arguments by
