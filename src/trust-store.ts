@@ -110,6 +110,8 @@ import {
 } from "./storage/actor-ca-bundle.ts";
 import { SCHEMA_ACCEPTED_CA_BUNDLES, admitAuthorityBundle } from "./storage/accepted-ca-bundles.ts";
 import type { BundleLedger, CABundle } from "./storage/ca-bundle-cache.ts";
+import { SCHEMA_SEAL_KEY, sealHolds, sealOf } from "./storage/seal-key.ts";
+import type { Digest } from "./storage/types.ts";
 
 const SCHEMA = `
 ${SCHEMA_PEER_LEASE_COUNTERS}
@@ -120,6 +122,7 @@ ${SCHEMA_REGISTRY_TAGS}
 ${SCHEMA_REGISTRY_BLOB_MEMBERSHIP}
 ${SCHEMA_ACTOR_CA_BUNDLE}
 ${SCHEMA_ACCEPTED_CA_BUNDLES}
+${SCHEMA_SEAL_KEY}
 `;
 
 /**
@@ -795,6 +798,21 @@ export class TrustStore extends DurableObject<Env> {
    */
   admitAuthorityBundle(anchor: string, bundle: CABundle): CABundle {
     return admitAuthorityBundle(this.db, anchor, bundle);
+  }
+
+  // ── Seals: what the gateway gives a client to bring back ──────────────────
+  //
+  // Under a key this object makes and gives no one (src/storage/seal-key.ts;
+  // ADR-0015, amended 2026-12-26).
+
+  /** The seal of `digest`, in base64url. */
+  seal(digest: Digest): Promise<string> {
+    return sealOf(this.db, digest);
+  }
+
+  /** Whether `seal` is the one this object gives `digest`. */
+  sealHolds(digest: Digest, seal: string): Promise<boolean> {
+    return sealHolds(this.db, digest, seal);
   }
 }
 

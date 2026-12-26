@@ -30,13 +30,18 @@ export interface ToolBackend {
   tools(): McpTool[];
   handles(toolName: string): boolean;
   /**
-   * Invoke a tool. The optional `peerFp` carries the calling peer's
-   * fingerprint from the verified lease (or the anonymous sentinel in
-   * dev/test mode). mcpProxy backends thread this into the reverse-RPC
-   * handler so upstream `roots/list` requests answer with the right
-   * peer's filesystem-roots cache. Static / non-MCP backends ignore it.
+   * Invoke a tool. `context` is who calls and what else the call brings,
+   * which the edge always gives; an `mcpProxy` backend reads it, and the
+   * other kinds have no use for it.
    */
-  invoke(toolName: string, args: Record<string, unknown>, env: Env, peerFp?: string): Promise<CallToolResult>;
+  invoke(toolName: string, args: Record<string, unknown>, env: Env, context?: CallContext): Promise<ToolResult>;
+  /**
+   * Whether the backend carries a tool's request for input to the client and
+   * its answers back (`CallContext.input`; ADR-0015, amended 2026-12-26). One
+   * that does not says nothing here, and the edge refuses a call of its tools
+   * that brings an answer, which the backend would drop.
+   */
+  readonly carriesInput?: true;
   /**
    * Optional pre-`tools/list` hook for backends with Derived schemas
    * (ADR-0006). The MCP edge calls this on every backend before
@@ -78,12 +83,46 @@ export interface ToolBackend {
 
 export class JsonRpcInvocationError extends Error {
   readonly code: number;
+  /** The error's `data`, for a code whose definition gives it one. */
+  readonly data?: unknown;
 
-  constructor(code: number, message: string) {
+  constructor(code: number, message: string, data?: unknown) {
     super(message);
     this.code = code;
+    this.data = data;
     this.name = "JsonRpcInvocationError";
   }
+}
+
+/** Who calls a tool, and what the call brings beside the tool's name and arguments. */
+export interface CallContext {
+  /**
+   * The calling peer's fingerprint, from its verified lease, or the anonymous
+   * sentinel with the gate off. The proxy answers an upstream's `roots/list`
+   * from this peer's cache.
+   */
+  readonly peerFp: string;
+  /** What the client can be asked for, and what it answers. Absent for a client on the legacy revision, which has neither. */
+  readonly input?: ClientInput;
+}
+
+/**
+ * What the client of a call on MCP 2026-07-28 says of input (ADR-0015,
+ * amended 2026-12-26): what a tool may ask it for on this call, and, when the
+ * call answers what the tool asked before, the answers and the tool's state.
+ */
+export interface ClientInput {
+  /** The client's declared capabilities that take a request for input (`inputCapabilities`), as it wrote them. */
+  readonly capabilities: Readonly<Record<string, unknown>>;
+  /** Its answers, by the keys of the requests they answer. */
+  readonly inputResponses?: Readonly<Record<string, unknown>>;
+  /** The state the tool gave with its requests, as the tool wrote it. */
+  readonly requestState?: string;
+}
+
+/** Whether a call answers what a tool asked for: it brings the tool's state, or an answer. A map of no answers is none. */
+export function answersInput(input: ClientInput | undefined): boolean {
+  return input !== undefined && (input.requestState !== undefined || Object.keys(input.inputResponses ?? {}).length > 0);
 }
 
 /**
@@ -99,6 +138,31 @@ export interface CallToolResult {
   isError?: boolean;
   _meta?: Record<string, unknown>;
   [field: string]: unknown;
+}
+
+/** The `resultType` of a result that asks the client for input before its call can end (MCP 2026-07-28, `ResultType`). */
+const INPUT_REQUIRED = "input_required";
+
+/**
+ * A `tools/call` result that asks the client for input, as MCP 2026-07-28
+ * defines `InputRequiredResult`: the requests it makes of the client, by keys
+ * of the server's, and a state of the server's own, which the client sends
+ * back with its answers.
+ */
+export interface InputRequiredResult {
+  resultType: typeof INPUT_REQUIRED;
+  inputRequests?: Record<string, unknown>;
+  requestState?: string;
+  _meta?: Record<string, unknown>;
+  [field: string]: unknown;
+}
+
+/** What a call of a tool ends in: its result, or what it asks for first. */
+export type ToolResult = CallToolResult | InputRequiredResult;
+
+/** Whether `result` asks the client for input. */
+export function asksForInput(result: ToolResult): result is InputRequiredResult {
+  return result.resultType === INPUT_REQUIRED;
 }
 
 /**
@@ -125,8 +189,9 @@ export function toolErrorResult(text: string): CallToolResult {
  * MCP's schema holds it. A refusal names `who` answered.
  *
  * - `resultType` must be `complete`. A server on a revision before 2026-07-28
- *   leaves it out, and MCP has a client read that as complete. Cloister carries
- *   no interim result, so it refuses one rather than pass it on as final.
+ *   leaves it out, and MCP has a client read that as complete. A result that
+ *   asks for input is `upstreamCallResult`'s to pass on, where the call may
+ *   end in one; here it is refused rather than passed on as final.
  * - The `_meta` keys MCP reserves describe the upstream's response to cloister
  *   (its `serverInfo`), not the tool's output, so they are dropped and the edge
  *   writes cloister's own. A key MCP does not reserve is the upstream's to
@@ -139,27 +204,99 @@ export function upstreamToolResult(who: string, result: unknown): CallToolResult
   if (!isRecord(result)) {
     throw new JsonRpcInvocationError(INTERNAL_ERROR, `${who} answered tools/call with no result object`);
   }
-  const { resultType, _meta, ...rest } = result;
+  const { resultType, ...rest } = result;
   if (resultType !== undefined && resultType !== "complete") {
     throw new JsonRpcInvocationError(
       INTERNAL_ERROR,
-      `${who} answered tools/call with resultType ${JSON.stringify(resultType)}, and cloister forwards a complete result only`,
+      `${who} answered tools/call with resultType ${JSON.stringify(resultType)}, and this call can end in a complete result only`,
     );
   }
   const refusal = definitionRefusal("CallToolResult", { ...result, resultType: "complete" }, "result");
   if (refusal !== undefined) {
     throw new JsonRpcInvocationError(INTERNAL_ERROR, `${who}'s tools/call result is not one MCP defines: ${refusal}`);
   }
+  return withOwnMeta(rest as CallToolResult);
+}
+
+/** `result`, an upstream's, without the `_meta` keys MCP reserves, which describe the upstream's response to cloister. */
+function withOwnMeta<R extends ToolResult>({ _meta, ...rest }: R): R {
   const kept = isRecord(_meta) ? Object.entries(_meta).filter(([key]) => !isReservedMetaKey(key)) : [];
-  return { ...(rest as CallToolResult), ...(kept.length > 0 ? { _meta: Object.fromEntries(kept) } : {}) };
+  return { ...rest, ...(kept.length > 0 ? { _meta: Object.fromEntries(kept) } : {}) } as R;
+}
+
+/**
+ * MCP's requests for input, by method, each with the client capability that
+ * says a client takes one (MCP 2026-07-28, `InputRequest` and
+ * `ClientCapabilities`). These are the capabilities the gateway carries to an
+ * upstream: any other a client declares would have it carry what it does not
+ * know of.
+ */
+export const INPUT_CAPABILITIES = {
+  "elicitation/create":     "elicitation",
+  "roots/list":             "roots",
+  "sampling/createMessage": "sampling",
+} as const;
+
+const CARRIED_CAPABILITIES: ReadonlySet<string> = new Set(Object.values(INPUT_CAPABILITIES));
+
+/** The capabilities of `declared`, a client's, that take a request for input, each as the client wrote it. */
+export function inputCapabilities(declared: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(declared).filter(([name]) => CARRIED_CAPABILITIES.has(name)));
+}
+
+/**
+ * `result`, one of `who`'s that asks for input, once it may be passed on for a
+ * call whose client said `input` of itself (ADR-0015, amended 2026-12-26):
+ *
+ * - MCP defines it, and it carries requests, a state, or both, as MCP says one
+ *   must.
+ * - The client said, on the call, that it takes each kind of request in it. A
+ *   client on the legacy revision said nothing, and has no such result.
+ *
+ * One that may not is refused whole, as an internal error.
+ */
+function askedFor(who: string, result: Record<string, unknown>, input: ClientInput | undefined): InputRequiredResult {
+  const refused = (why: string): JsonRpcInvocationError =>
+    new JsonRpcInvocationError(INTERNAL_ERROR, `${who} asked for input in a result ${why}`);
+  if (input === undefined) throw refused("the client's revision of MCP does not have");
+  const refusal = definitionRefusal("InputRequiredResult", result, "result");
+  if (refusal !== undefined) throw refused(`MCP does not define: ${refusal}`);
+  const asked = result as InputRequiredResult;
+  if (asked.inputRequests === undefined && asked.requestState === undefined) {
+    throw refused("that carries neither inputRequests nor requestState");
+  }
+  for (const [key, request] of Object.entries(asked.inputRequests ?? {})) {
+    const { method } = request as { method: keyof typeof INPUT_CAPABILITIES };
+    const capability = INPUT_CAPABILITIES[method];
+    if (!Object.hasOwn(input.capabilities, capability)) {
+      throw refused(`whose request ${boundedQuote(JSON.stringify(key))} is ${method}, and the client declared no ${capability} on the call`);
+    }
+  }
+  return asked;
+}
+
+/**
+ * An MCP upstream's `tools/call` result as cloister forwards it for a call
+ * whose client said `input` of itself: a complete one (`upstreamToolResult`),
+ * or one that asks for input, once it may be passed on (`askedFor`), its
+ * fields kept and dropped as a complete result's are. `input` is undefined for
+ * a call that can end in a complete result only: its client, or its upstream,
+ * is on the legacy revision.
+ */
+export function upstreamCallResult(who: string, result: unknown, input: ClientInput | undefined): ToolResult {
+  if (input === undefined || !isRecord(result) || result.resultType !== INPUT_REQUIRED) return upstreamToolResult(who, result);
+  return withOwnMeta(askedFor(who, result, input));
 }
 
 /**
  * `result`, once MCP's schema holds it: what the edge writes. A backend's
  * result that MCP does not define is cloister's fault, so it is refused as an
- * internal error rather than sent to a client that would misread it.
+ * internal error rather than sent to a client that would misread it. So is one
+ * that asks for what the client did not say it takes (`askedFor`); `input` is
+ * what the client said of itself on the call.
  */
-export function writtenToolResult(result: CallToolResult): CallToolResult {
+export function writtenToolResult(result: ToolResult, input?: ClientInput): ToolResult {
+  if (asksForInput(result)) return askedFor("the tool", result, input);
   const refusal = definitionRefusal("CallToolResult", { ...result, resultType: result.resultType ?? "complete" }, "result");
   if (refusal !== undefined) {
     throw new JsonRpcInvocationError(INTERNAL_ERROR, `the tool's result is not one MCP defines: ${refusal}`);
@@ -250,9 +387,13 @@ export async function upstreamBodyText(res: Response): Promise<string> {
  * (`upstreamBodyText`). `who` names the upstream, as the message begins.
  */
 export async function upstreamHttpRefusal(who: string, res: Response): Promise<JsonRpcInvocationError> {
-  const text = await upstreamBodyText(res);
-  const status = `${who} returned HTTP ${res.status}`;
-  return new JsonRpcInvocationError(INTERNAL_ERROR, text === "" ? status : `${status}: ${text}`);
+  return httpRefusal(who, res.status, await upstreamBodyText(res));
+}
+
+/** The refusal of a call whose upstream answered HTTP `status`, not 2xx, with `text`, its body as `upstreamBodyText` reads it. */
+export function httpRefusal(who: string, status: number, text: string): JsonRpcInvocationError {
+  const answered = `${who} returned HTTP ${status}`;
+  return new JsonRpcInvocationError(INTERNAL_ERROR, text === "" ? answered : `${answered}: ${text}`);
 }
 
 /**
@@ -304,6 +445,62 @@ export const HEADER_MISMATCH = schemaCode("HeaderMismatchError");
 export const UNSUPPORTED_PROTOCOL_VERSION = schemaCode("UnsupportedProtocolVersionError");
 
 /**
+ * MCP's code for a request that needs a capability its client did not
+ * declare, answered with HTTP 400 and the capabilities it needs, as `data`
+ * (`MissingRequiredClientCapabilityError`).
+ */
+export const MISSING_CLIENT_CAPABILITY = schemaCode("MissingRequiredClientCapabilityError");
+
+/** MCP's `MissingRequiredClientCapabilityError`, as an upstream wrote it: its words, and the capabilities it names. */
+export interface MissingClientCapability {
+  readonly message:              string;
+  readonly requiredCapabilities: Readonly<Record<string, unknown>>;
+}
+
+/**
+ * The `MissingRequiredClientCapabilityError` an upstream answered a call with,
+ * read from `status` and `text` (`upstreamBodyText`): HTTP 400, which MCP gives
+ * the error, and JSON its definition holds. `undefined` for any other answer.
+ */
+export function missingClientCapability(status: number, text: string): MissingClientCapability | undefined {
+  if (status !== 400) return undefined;
+  let answer: unknown;
+  try {
+    answer = JSON.parse(text);
+  } catch {
+    // lint-allow-silent: text that is not JSON is not the error, and the caller's refusal quotes it.
+    return undefined;
+  }
+  if (definitionProblems("MissingRequiredClientCapabilityError", answer, "answer").length > 0) return undefined;
+  const { message, data } = (answer as { error: { message: string; data: Pick<MissingClientCapability, "requiredCapabilities"> } }).error;
+  return { message, requiredCapabilities: data.requiredCapabilities };
+}
+
+/**
+ * The refusal a client is given of a call whose upstream needs a capability it
+ * was not told of (`missing`). The upstream's own error, when the client can
+ * act on it: it is on the revision that defines the error, and the gateway
+ * carries each capability named, so declaring it is the client's to do.
+ * Otherwise it could do nothing with the error, and gets an internal one that
+ * says which capabilities the tool needs.
+ */
+export function missingCapabilityRefusal(who: string, missing: MissingClientCapability, input: ClientInput | undefined): JsonRpcInvocationError {
+  const { requiredCapabilities } = missing;
+  const names = Object.keys(requiredCapabilities);
+  const text = boundedQuote(missing.message);
+  if (input !== undefined && names.every((name) => CARRIED_CAPABILITIES.has(name))) {
+    return new JsonRpcInvocationError(MISSING_CLIENT_CAPABILITY, `${who} refused the call: ${text}`, { requiredCapabilities });
+  }
+  const why = input === undefined
+    ? "the gateway carries to a client of MCP 2026-07-28 alone"
+    : `the gateway does not carry (it carries ${[...CARRIED_CAPABILITIES].join(", ")})`;
+  return new JsonRpcInvocationError(
+    INTERNAL_ERROR,
+    `${who} refused the call: it needs of its client ${boundedQuote(names.join(", "))}, which ${why}: ${text}`,
+  );
+}
+
+/**
  * The codes an upstream's JSON-RPC error keeps at the edge: an unknown tool or
  * arguments the tool refuses, and the upstream's own failure. Each says of the
  * client's call what it says of the call cloister made for it.
@@ -342,6 +539,14 @@ export function upstreamRpcRefusal(who: string, error: unknown): JsonRpcInvocati
 export interface RequestTarget {
   fetch(request: Request): Promise<Response>;
 }
+
+/**
+ * Two members of a request's `_meta` that MCP's RequestMetaObject requires
+ * (2026-07-28): the revision, which MUST match the `MCP-Protocol-Version`
+ * header, and the client's capabilities for the request.
+ */
+export const META_PROTOCOL_VERSION_KEY = "io.modelcontextprotocol/protocolVersion";
+export const META_CLIENT_CAPABILITIES_KEY = "io.modelcontextprotocol/clientCapabilities";
 
 /**
  * Whether MCP reserves the `_meta` key `key`: the second label of its prefix

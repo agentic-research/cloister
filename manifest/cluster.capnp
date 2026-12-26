@@ -1272,7 +1272,7 @@ struct HttpForwardBackend {
 enum ProtocolMode $Traits.doc("Which MCP revision the gateway speaks to an mcpProxy upstream.") {
   current @0;  # 2025-11-25: initialize, and a session when the backend requires one
   next    @1;  # 2026-07-28, sessionless: server/discover, and the revision on every request
-  auto    @2;  # next, and current once the upstream refuses next's revision
+  auto    @2;  # next first, and current once the upstream refuses it (ADR-0015, amended 2026-12-26)
 }
 
 struct ServiceBindingBackend {

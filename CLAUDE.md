@@ -578,6 +578,17 @@ says. Don't edit `CHANGELOG.md`; `task changelog:fold` writes it.
   `src/routes/not-found.ts`), which the Router gives a request for a path no
   route takes and a tenant row one it cannot dispatch (ADR-0002, amended
   2026-12-25).
+- **What the gateway gives a client to bring back is sealed for that client**
+  (ADR-0015, amended 2026-12-26). TrustStore makes the key, and makes and
+  checks each seal under it (`seal`, `sealHolds`; `src/storage/seal-key.ts`),
+  so no setting holds one. On MCP 2026-07-28 a tool may answer a call with a
+  request for its client's input: the state it gives with it reaches the client
+  sealed for that peer and that tool (`src/routes/request-state.ts`), and a
+  call that brings any other is refused before a backend is asked. An
+  `mcpProxy` backend tells its upstream only which of MCP's kinds of request the
+  client of the call declares that it takes (`inputCapabilities`,
+  `src/backends.ts`), and the edge holds every backend's result to them
+  (`writtenToolResult`).
 - **Threat model is the contract** for the lease/attestation surface —
   `docs/security/threat-model.md` (math-friend authored, cross-linked
   from ADR-0007/0011/0012 frontmatter). Adding a new seam (cert mint,
