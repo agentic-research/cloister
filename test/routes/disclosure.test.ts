@@ -654,6 +654,8 @@ describe("DisclosureRoute — the peer's lease counter", () => {
   const ASKER = "sha256:abc123def456";
   /** A certificate's fingerprint and three nonces, as the lease check hands the store a request's. */
   const CERT_FP = "5c".repeat(32);
+  /** The key that certificate names, as the lease step is given it. */
+  const KEY = "A".repeat(43);
   const NONCES = ["AAAAAAAAAAAAAAAAAAAAAQ", "AAAAAAAAAAAAAAAAAAAAAg", "AAAAAAAAAAAAAAAAAAAAAw"] as const;
   const route = new DisclosureRoute(GOLDEN_GATEWAY, () => MASTER_PUBKEY);
 
@@ -673,8 +675,8 @@ describe("DisclosureRoute — the peer's lease counter", () => {
   it("a page carries the peer's counter row after the header and before its attestation records", async () => {
     const own = withTrustStoreOfItsOwn(makeEnv());
     const store = trustStoreStub(own);
-    await store.verifyLeaseAndAdvanceChain({ peerFp: PEER, certFp: CERT_FP, nonce: NONCES[0], signedTs: 1_000, nowMs: 2_000 });
-    await store.verifyLeaseAndAdvanceChain({ peerFp: PEER, certFp: CERT_FP, nonce: NONCES[1], signedTs: 3_000, nowMs: 4_500 });
+    await store.verifyLeaseAndAdvanceChain({ peerFp: PEER, certFp: CERT_FP, ephemeralPubkey: KEY, nonce: NONCES[0], signedTs: 1_000, nowMs: 2_000 });
+    await store.verifyLeaseAndAdvanceChain({ peerFp: PEER, certFp: CERT_FP, ephemeralPubkey: KEY, nonce: NONCES[1], signedTs: 3_000, nowMs: 4_500 });
     await store.applyAttestation(baseAttestation());
 
     const res = await route.handle(makeReq(`/interlace/peers/${PEER}`), own);
@@ -701,7 +703,7 @@ describe("DisclosureRoute — the peer's lease counter", () => {
 
   it("a peer whose only row is its counter is answered with the header and that row, and a peer with no row is not", async () => {
     const own = withTrustStoreOfItsOwn(makeEnv());
-    await trustStoreStub(own).verifyLeaseAndAdvanceChain({ peerFp: PEER, certFp: CERT_FP, nonce: NONCES[0], signedTs: 1_000, nowMs: 2_000 });
+    await trustStoreStub(own).verifyLeaseAndAdvanceChain({ peerFp: PEER, certFp: CERT_FP, ephemeralPubkey: KEY, nonce: NONCES[0], signedTs: 1_000, nowMs: 2_000 });
 
     const res = await route.handle(makeReq(`/interlace/peers/${PEER}`), own);
     const other = await route.handle(makeReq(`/interlace/peers/${PEER2}`), own);
@@ -735,7 +737,7 @@ describe("DisclosureRoute — the peer's lease counter", () => {
     const store = trustStoreStub(own);
     let head = CHAIN_GENESIS;
     for (const [at, nonce] of NONCES.entries()) {
-      await store.verifyLeaseAndAdvanceChain({ peerFp: PEER, certFp: CERT_FP, nonce, signedTs: 1_000 + at, nowMs: 2_000 + at });
+      await store.verifyLeaseAndAdvanceChain({ peerFp: PEER, certFp: CERT_FP, ephemeralPubkey: KEY, nonce, signedTs: 1_000 + at, nowMs: 2_000 + at });
       head = await chainStep(head, CERT_FP, nonce, 1_000 + at);
     }
     const asked = await askedNow(`/interlace/peers/${PEER}`);
@@ -1011,7 +1013,8 @@ describe("DisclosureRoute — the request each row's signature covers", () => {
     // A peer whose only row is its counter: the page holds no attestation record.
     const counterOnly = withTrustStoreOfItsOwn(makeEnv({ BLOB_STORE: counting }));
     await trustStoreStub(counterOnly).verifyLeaseAndAdvanceChain({
-      peerFp: PEER, certFp: "5c".repeat(32), nonce: "AAAAAAAAAAAAAAAAAAAAAQ", signedTs: 1_000, nowMs: 2_000,
+      peerFp: PEER, certFp: "5c".repeat(32), ephemeralPubkey: "A".repeat(43), nonce: "AAAAAAAAAAAAAAAAAAAAAQ",
+      signedTs: 1_000, nowMs: 2_000,
     });
     calls.length = 0;
 

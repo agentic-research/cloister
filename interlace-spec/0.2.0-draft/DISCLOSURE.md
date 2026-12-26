@@ -128,8 +128,8 @@ not `null`:
 2. Decode `R.request_b64` to `bytes`. Refuse the record unless
    `sha256_hex(bytes)` equals `R.request_hash`.
 3. Verify the certificate `R.cert_b64` under the keys the verifier holds
-   (0.1.0 §2), and read its claims. Refuse the record when it verifies
-   under none of them.
+   (0.1.0 §2, with [REPLAY.md](REPLAY.md) §3's steps), and read its claims.
+   Refuse the record when it verifies under none of them.
 4. Verify `R.sig_b64` as an Ed25519 signature over `bytes` under the
    certificate's `ephemeral_pubkey` (0.1.0 §3.2). Refuse the record when
    it does not verify.

@@ -1,0 +1,153 @@
+{
+  "$comment": "REPLAY.md section 4. Built from 0.1.0's vectors, which hold two certificates one master signed for one key (`certificates.taken`) and requests that key signed. `certificates.refused` is the first of the two written other ways, each with the step of section 3 that refuses it. `sequence` is requests in the order a recipient that has admitted none of them reads them, and what its ledger says of each (section 2).",
+  "sources": {
+    "master_public_key": "0.1.0 test-vectors/cert-vectors.json, fixed_inputs.master_pubkey_b64_standard",
+    "cert_full": "0.1.0 test-vectors/cert-vectors.json, cert_full: input_cert_b64url_no_pad and expected_cert_fp_sha256_hex",
+    "cert_noncritical_unknown_ext": "0.1.0 test-vectors/cert-vectors.json, cert_noncritical_unknown_ext: input_cert_b64url_no_pad",
+    "sample_envelope": "0.1.0 test-vectors/lease-envelope.json, sample_envelope: inputs and expected_signature_b64url_no_pad",
+    "near_not_before_envelope": "0.1.0 test-vectors/lease-envelope.json, near_not_before_envelope: inputs and expected_signature_b64url_no_pad"
+  },
+  "master_public_key_b64": "ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ=",
+  "ephemeral_pubkey_b64url_no_pad": "zRSzf5VulTGU_3-3Oz2B3MVh1hp1OAlLfD4aZD7l86o",
+  "certificates": {
+    "taken": [
+      {
+        "name": "cert_full",
+        "cert_der_b64": "MIIBEDCBw6ADAgECAgEBMAUGAytlcDAAMB4XDTIzMTExNDIyMTMyMFoXDTQ5MTIzMTIzNTk1OVowADAqMAUGAytlcAMhAM0Us3+VbpUxlP9/tzs9gdzFYdYadTgJS3w+GmQ+5fOqo2IwYDARBgorBgEEAYaNHwEEBAMCAQcwIwYKKwYBBAGGjR8BBQQVDBNzaGEyNTY6YWJjMTIzZGVmNDU2MCYGCisGAQQBho0fAQYEGAwWYmVhZF9jcmVhdGU6L3JlcG9zL2ZvbzAFBgMrZXADQQAke7lJkybGWHBxDUQujgF/qWaui0cUeUkmjfXFaJqnyjtRQX/WUfhKwhRXMIkAKDOMbic31bXNne6ijmdSppAD",
+        "cert_fp_sha256_hex": "faec491cb52fe7908ae6f5817a342dc261b70fafbea906f211651b0320787c73"
+      },
+      {
+        "name": "cert_noncritical_unknown_ext",
+        "cert_der_b64": "MIIBDzCBwqADAgECAgEBMAUGAytlcDAAMB4XDTIzMTExNDIyMTMyMFoXDTQ5MTIzMTIzNTk1OVowADAqMAUGAytlcAMhAM0Us3+VbpUxlP9/tzs9gdzFYdYadTgJS3w+GmQ+5fOqo2EwXzARBgorBgEEAYaNHwEEBAMCAQcwGwYKKwYBBAGGjR8BBQQNDAtzaGEyNTY6dGVzdDAaBgorBgEEAYaNHwEGBAwMCnRlc3Q6c2NvcGUwEQYKKwYBBAGGjR8qAQQDBAEBMAUGAytlcANBAAJMBYsDsH7EQHsg/eL0ULzQrgBOkoLc8wJVicyXhNE15LIqR0fmhAXLAdHRPzIE9e18UXRTtSwI4z4cNVxlXwc=",
+        "cert_fp_sha256_hex": "c99df304f225cfbfc04fe22522e15e12cf53b350a432d08fe6ca212d3d445da3"
+      }
+    ],
+    "refused": [
+      {
+        "name": "outer_length_long",
+        "description": "The certificate's own length in one octet more than it needs.",
+        "failing_step": 1,
+        "cert_der_b64": "MIMAARAwgcOgAwIBAgIBATAFBgMrZXAwADAeFw0yMzExMTQyMjEzMjBaFw00OTEyMzEyMzU5NTlaMAAwKjAFBgMrZXADIQDNFLN/lW6VMZT/f7c7PYHcxWHWGnU4CUt8PhpkPuXzqqNiMGAwEQYKKwYBBAGGjR8BBAQDAgEHMCMGCisGAQQBho0fAQUEFQwTc2hhMjU2OmFiYzEyM2RlZjQ1NjAmBgorBgEEAYaNHwEGBBgMFmJlYWRfY3JlYXRlOi9yZXBvcy9mb28wBQYDK2VwA0EAJHu5SZMmxlhwcQ1ELo4Bf6lmrotHFHlJJo31xWiap8o7UUF/1lH4SsIUVzCJACgzjG4nN9W1zZ3uoo5nUqaQAw=="
+      },
+      {
+        "name": "algorithm_null_parameters",
+        "description": "signatureAlgorithm with NULL parameters. Ed25519's are absent (RFC 8410 section 3).",
+        "failing_step": 1,
+        "cert_der_b64": "MIIBEjCBw6ADAgECAgEBMAUGAytlcDAAMB4XDTIzMTExNDIyMTMyMFoXDTQ5MTIzMTIzNTk1OVowADAqMAUGAytlcAMhAM0Us3+VbpUxlP9/tzs9gdzFYdYadTgJS3w+GmQ+5fOqo2IwYDARBgorBgEEAYaNHwEEBAMCAQcwIwYKKwYBBAGGjR8BBQQVDBNzaGEyNTY6YWJjMTIzZGVmNDU2MCYGCisGAQQBho0fAQYEGAwWYmVhZF9jcmVhdGU6L3JlcG9zL2ZvbzAHBgMrZXAFAANBACR7uUmTJsZYcHENRC6OAX+pZq6LRxR5SSaN9cVomqfKO1FBf9ZR+ErCFFcwiQAoM4xuJzfVtc2d7qKOZ1KmkAM="
+      },
+      {
+        "name": "algorithm_other_parameters",
+        "description": "signatureAlgorithm with another element after its OID.",
+        "failing_step": 1,
+        "cert_der_b64": "MIIBEzCBw6ADAgECAgEBMAUGAytlcDAAMB4XDTIzMTExNDIyMTMyMFoXDTQ5MTIzMTIzNTk1OVowADAqMAUGAytlcAMhAM0Us3+VbpUxlP9/tzs9gdzFYdYadTgJS3w+GmQ+5fOqo2IwYDARBgorBgEEAYaNHwEEBAMCAQcwIwYKKwYBBAGGjR8BBQQVDBNzaGEyNTY6YWJjMTIzZGVmNDU2MCYGCisGAQQBho0fAQYEGAwWYmVhZF9jcmVhdGU6L3JlcG9zL2ZvbzAIBgMrZXCBAQADQQAke7lJkybGWHBxDUQujgF/qWaui0cUeUkmjfXFaJqnyjtRQX/WUfhKwhRXMIkAKDOMbic31bXNne6ijmdSppAD"
+      },
+      {
+        "name": "signature_length_long",
+        "description": "signatureValue's length in one octet more than it needs.",
+        "failing_step": 1,
+        "cert_der_b64": "MIIBETCBw6ADAgECAgEBMAUGAytlcDAAMB4XDTIzMTExNDIyMTMyMFoXDTQ5MTIzMTIzNTk1OVowADAqMAUGAytlcAMhAM0Us3+VbpUxlP9/tzs9gdzFYdYadTgJS3w+GmQ+5fOqo2IwYDARBgorBgEEAYaNHwEEBAMCAQcwIwYKKwYBBAGGjR8BBQQVDBNzaGEyNTY6YWJjMTIzZGVmNDU2MCYGCisGAQQBho0fAQYEGAwWYmVhZF9jcmVhdGU6L3JlcG9zL2ZvbzAFBgMrZXADgUEAJHu5SZMmxlhwcQ1ELo4Bf6lmrotHFHlJJo31xWiap8o7UUF/1lH4SsIUVzCJACgzjG4nN9W1zZ3uoo5nUqaQAw=="
+      },
+      {
+        "name": "signature_unused_bits",
+        "description": "signatureValue says one bit of its last octet is unused.",
+        "failing_step": 1,
+        "cert_der_b64": "MIIBEDCBw6ADAgECAgEBMAUGAytlcDAAMB4XDTIzMTExNDIyMTMyMFoXDTQ5MTIzMTIzNTk1OVowADAqMAUGAytlcAMhAM0Us3+VbpUxlP9/tzs9gdzFYdYadTgJS3w+GmQ+5fOqo2IwYDARBgorBgEEAYaNHwEEBAMCAQcwIwYKKwYBBAGGjR8BBQQVDBNzaGEyNTY6YWJjMTIzZGVmNDU2MCYGCisGAQQBho0fAQYEGAwWYmVhZF9jcmVhdGU6L3JlcG9zL2ZvbzAFBgMrZXADQQEke7lJkybGWHBxDUQujgF/qWaui0cUeUkmjfXFaJqnyjtRQX/WUfhKwhRXMIkAKDOMbic31bXNne6ijmdSppAD"
+      },
+      {
+        "name": "signature_segmented",
+        "description": "signatureValue as a constructed BIT STRING of one segment.",
+        "failing_step": 1,
+        "cert_der_b64": "MIIBEjCBw6ADAgECAgEBMAUGAytlcDAAMB4XDTIzMTExNDIyMTMyMFoXDTQ5MTIzMTIzNTk1OVowADAqMAUGAytlcAMhAM0Us3+VbpUxlP9/tzs9gdzFYdYadTgJS3w+GmQ+5fOqo2IwYDARBgorBgEEAYaNHwEEBAMCAQcwIwYKKwYBBAGGjR8BBQQVDBNzaGEyNTY6YWJjMTIzZGVmNDU2MCYGCisGAQQBho0fAQYEGAwWYmVhZF9jcmVhdGU6L3JlcG9zL2ZvbzAFBgMrZXAjQwNBACR7uUmTJsZYcHENRC6OAX+pZq6LRxR5SSaN9cVomqfKO1FBf9ZR+ErCFFcwiQAoM4xuJzfVtc2d7qKOZ1KmkAM="
+      },
+      {
+        "name": "element_after_signature",
+        "description": "A NULL after signatureValue, inside the certificate.",
+        "failing_step": 1,
+        "cert_der_b64": "MIIBEjCBw6ADAgECAgEBMAUGAytlcDAAMB4XDTIzMTExNDIyMTMyMFoXDTQ5MTIzMTIzNTk1OVowADAqMAUGAytlcAMhAM0Us3+VbpUxlP9/tzs9gdzFYdYadTgJS3w+GmQ+5fOqo2IwYDARBgorBgEEAYaNHwEEBAMCAQcwIwYKKwYBBAGGjR8BBQQVDBNzaGEyNTY6YWJjMTIzZGVmNDU2MCYGCisGAQQBho0fAQYEGAwWYmVhZF9jcmVhdGU6L3JlcG9zL2ZvbzAFBgMrZXADQQAke7lJkybGWHBxDUQujgF/qWaui0cUeUkmjfXFaJqnyjtRQX/WUfhKwhRXMIkAKDOMbic31bXNne6ijmdSppADBQA="
+      },
+      {
+        "name": "byte_after_certificate",
+        "description": "One octet, 0x00, after the certificate.",
+        "failing_step": 1,
+        "cert_der_b64": "MIIBEDCBw6ADAgECAgEBMAUGAytlcDAAMB4XDTIzMTExNDIyMTMyMFoXDTQ5MTIzMTIzNTk1OVowADAqMAUGAytlcAMhAM0Us3+VbpUxlP9/tzs9gdzFYdYadTgJS3w+GmQ+5fOqo2IwYDARBgorBgEEAYaNHwEEBAMCAQcwIwYKKwYBBAGGjR8BBQQVDBNzaGEyNTY6YWJjMTIzZGVmNDU2MCYGCisGAQQBho0fAQYEGAwWYmVhZF9jcmVhdGU6L3JlcG9zL2ZvbzAFBgMrZXADQQAke7lJkybGWHBxDUQujgF/qWaui0cUeUkmjfXFaJqnyjtRQX/WUfhKwhRXMIkAKDOMbic31bXNne6ijmdSppADAA=="
+      },
+      {
+        "name": "epoch_critical_written",
+        "description": "The epoch extension's critical flag written, as FALSE. FALSE is its default, which DER leaves out.",
+        "failing_step": 2,
+        "cert_der_b64": "MIIBEzCBxqADAgECAgEBMAUGAytlcDAAMB4XDTIzMTExNDIyMTMyMFoXDTQ5MTIzMTIzNTk1OVowADAqMAUGAytlcAMhAM0Us3+VbpUxlP9/tzs9gdzFYdYadTgJS3w+GmQ+5fOqo2UwYzAUBgorBgEEAYaNHwEEAQEABAMCAQcwIwYKKwYBBAGGjR8BBQQVDBNzaGEyNTY6YWJjMTIzZGVmNDU2MCYGCisGAQQBho0fAQYEGAwWYmVhZF9jcmVhdGU6L3JlcG9zL2ZvbzAFBgMrZXADQQAke7lJkybGWHBxDUQujgF/qWaui0cUeUkmjfXFaJqnyjtRQX/WUfhKwhRXMIkAKDOMbic31bXNne6ijmdSppAD"
+      },
+      {
+        "name": "peer_critical_written",
+        "description": "The peer extension's critical flag written, as FALSE.",
+        "failing_step": 2,
+        "cert_der_b64": "MIIBEzCBxqADAgECAgEBMAUGAytlcDAAMB4XDTIzMTExNDIyMTMyMFoXDTQ5MTIzMTIzNTk1OVowADAqMAUGAytlcAMhAM0Us3+VbpUxlP9/tzs9gdzFYdYadTgJS3w+GmQ+5fOqo2UwYzARBgorBgEEAYaNHwEEBAMCAQcwJgYKKwYBBAGGjR8BBQEBAAQVDBNzaGEyNTY6YWJjMTIzZGVmNDU2MCYGCisGAQQBho0fAQYEGAwWYmVhZF9jcmVhdGU6L3JlcG9zL2ZvbzAFBgMrZXADQQAke7lJkybGWHBxDUQujgF/qWaui0cUeUkmjfXFaJqnyjtRQX/WUfhKwhRXMIkAKDOMbic31bXNne6ijmdSppAD"
+      },
+      {
+        "name": "scope_critical_written",
+        "description": "The scope extension's critical flag written, as FALSE.",
+        "failing_step": 2,
+        "cert_der_b64": "MIIBEzCBxqADAgECAgEBMAUGAytlcDAAMB4XDTIzMTExNDIyMTMyMFoXDTQ5MTIzMTIzNTk1OVowADAqMAUGAytlcAMhAM0Us3+VbpUxlP9/tzs9gdzFYdYadTgJS3w+GmQ+5fOqo2UwYzARBgorBgEEAYaNHwEEBAMCAQcwIwYKKwYBBAGGjR8BBQQVDBNzaGEyNTY6YWJjMTIzZGVmNDU2MCkGCisGAQQBho0fAQYBAQAEGAwWYmVhZF9jcmVhdGU6L3JlcG9zL2ZvbzAFBgMrZXADQQAke7lJkybGWHBxDUQujgF/qWaui0cUeUkmjfXFaJqnyjtRQX/WUfhKwhRXMIkAKDOMbic31bXNne6ijmdSppAD"
+      },
+      {
+        "name": "tbs_length_long",
+        "description": "tbsCertificate's length in one octet more than it needs.",
+        "failing_step": 2,
+        "cert_der_b64": "MIIBETCCAMOgAwIBAgIBATAFBgMrZXAwADAeFw0yMzExMTQyMjEzMjBaFw00OTEyMzEyMzU5NTlaMAAwKjAFBgMrZXADIQDNFLN/lW6VMZT/f7c7PYHcxWHWGnU4CUt8PhpkPuXzqqNiMGAwEQYKKwYBBAGGjR8BBAQDAgEHMCMGCisGAQQBho0fAQUEFQwTc2hhMjU2OmFiYzEyM2RlZjQ1NjAmBgorBgEEAYaNHwEGBBgMFmJlYWRfY3JlYXRlOi9yZXBvcy9mb28wBQYDK2VwA0EAJHu5SZMmxlhwcQ1ELo4Bf6lmrotHFHlJJo31xWiap8o7UUF/1lH4SsIUVzCJACgzjG4nN9W1zZ3uoo5nUqaQAw=="
+      },
+      {
+        "name": "not_before_generalized",
+        "description": "notBefore, a UTCTime, written as the GeneralizedTime of the same second.",
+        "failing_step": 2,
+        "cert_der_b64": "MIIBEjCBxaADAgECAgEBMAUGAytlcDAAMCAYDzIwMjMxMTE0MjIxMzIwWhcNNDkxMjMxMjM1OTU5WjAAMCowBQYDK2VwAyEAzRSzf5VulTGU/3+3Oz2B3MVh1hp1OAlLfD4aZD7l86qjYjBgMBEGCisGAQQBho0fAQQEAwIBBzAjBgorBgEEAYaNHwEFBBUME3NoYTI1NjphYmMxMjNkZWY0NTYwJgYKKwYBBAGGjR8BBgQYDBZiZWFkX2NyZWF0ZTovcmVwb3MvZm9vMAUGAytlcANBACR7uUmTJsZYcHENRC6OAX+pZq6LRxR5SSaN9cVomqfKO1FBf9ZR+ErCFFcwiQAoM4xuJzfVtc2d7qKOZ1KmkAM="
+      }
+    ]
+  },
+  "sequence": [
+    {
+      "name": "first",
+      "description": "The key's first request.",
+      "certificate": "cert_full",
+      "request_b64": "UE9TVApodHRwOi8veC9tY3AKMTcwMDAwMDEwMDAwMApvYUtqcEtXbXA2aXBxcXVzcmE2dnNBCnsianNvbnJwYyI6IjIuMCIsImlkIjoxLCJtZXRob2QiOiJ0b29scy9jYWxsIiwicGFyYW1zIjp7Im5hbWUiOiJiZWFkX2NyZWF0ZSIsImFyZ3VtZW50cyI6eyJyZXBvIjoiL3JlcG9zL2ZvbyJ9fX0=",
+      "nonce_b64url_no_pad": "oaKjpKWmp6ipqqusra6vsA",
+      "sig_b64": "AhN2uSj4KIk2ZGXd06kHthcFw0/Cs6JPGtOedQn1l6TWH1UzIFrZaOHmPqXaFMAhPyRmUNI+QUbObx2vxD4PAA==",
+      "outcome": "admitted"
+    },
+    {
+      "name": "again",
+      "description": "The same request again.",
+      "certificate": "cert_full",
+      "request_b64": "UE9TVApodHRwOi8veC9tY3AKMTcwMDAwMDEwMDAwMApvYUtqcEtXbXA2aXBxcXVzcmE2dnNBCnsianNvbnJwYyI6IjIuMCIsImlkIjoxLCJtZXRob2QiOiJ0b29scy9jYWxsIiwicGFyYW1zIjp7Im5hbWUiOiJiZWFkX2NyZWF0ZSIsImFyZ3VtZW50cyI6eyJyZXBvIjoiL3JlcG9zL2ZvbyJ9fX0=",
+      "nonce_b64url_no_pad": "oaKjpKWmp6ipqqusra6vsA",
+      "sig_b64": "AhN2uSj4KIk2ZGXd06kHthcFw0/Cs6JPGtOedQn1l6TWH1UzIFrZaOHmPqXaFMAhPyRmUNI+QUbObx2vxD4PAA==",
+      "outcome": "replay"
+    },
+    {
+      "name": "again_under_another_certificate",
+      "description": "The same request, with the key's other certificate.",
+      "certificate": "cert_noncritical_unknown_ext",
+      "request_b64": "UE9TVApodHRwOi8veC9tY3AKMTcwMDAwMDEwMDAwMApvYUtqcEtXbXA2aXBxcXVzcmE2dnNBCnsianNvbnJwYyI6IjIuMCIsImlkIjoxLCJtZXRob2QiOiJ0b29scy9jYWxsIiwicGFyYW1zIjp7Im5hbWUiOiJiZWFkX2NyZWF0ZSIsImFyZ3VtZW50cyI6eyJyZXBvIjoiL3JlcG9zL2ZvbyJ9fX0=",
+      "nonce_b64url_no_pad": "oaKjpKWmp6ipqqusra6vsA",
+      "sig_b64": "AhN2uSj4KIk2ZGXd06kHthcFw0/Cs6JPGtOedQn1l6TWH1UzIFrZaOHmPqXaFMAhPyRmUNI+QUbObx2vxD4PAA==",
+      "outcome": "replay"
+    },
+    {
+      "name": "another_nonce",
+      "description": "Another request of the key's, with a nonce of its own.",
+      "certificate": "cert_noncritical_unknown_ext",
+      "request_b64": "UE9TVApodHRwOi8veC9tY3AKMTcwMDAwMDAwNTAwMApzYkt6dExXMnQ3aTV1cnU4dmI2X3dBCnsianNvbnJwYyI6IjIuMCIsImlkIjoxLCJtZXRob2QiOiJ0b29scy9jYWxsIiwicGFyYW1zIjp7Im5hbWUiOiJiZWFkX2NyZWF0ZSIsImFyZ3VtZW50cyI6eyJyZXBvIjoiL3JlcG9zL2ZvbyJ9fX0=",
+      "nonce_b64url_no_pad": "sbKztLW2t7i5uru8vb6_wA",
+      "sig_b64": "902EhK+twzr+1dhf+L3yqKgKm/1qR6cfDE8I8fAWQSgqAah3q1zdPu5Hm46wK4tkzwLAc0zbLBf4YMfnD2zgCQ==",
+      "outcome": "admitted"
+    },
+    {
+      "name": "another_nonce_under_the_first_certificate",
+      "description": "That request, with the first certificate.",
+      "certificate": "cert_full",
+      "request_b64": "UE9TVApodHRwOi8veC9tY3AKMTcwMDAwMDAwNTAwMApzYkt6dExXMnQ3aTV1cnU4dmI2X3dBCnsianNvbnJwYyI6IjIuMCIsImlkIjoxLCJtZXRob2QiOiJ0b29scy9jYWxsIiwicGFyYW1zIjp7Im5hbWUiOiJiZWFkX2NyZWF0ZSIsImFyZ3VtZW50cyI6eyJyZXBvIjoiL3JlcG9zL2ZvbyJ9fX0=",
+      "nonce_b64url_no_pad": "sbKztLW2t7i5uru8vb6_wA",
+      "sig_b64": "902EhK+twzr+1dhf+L3yqKgKm/1qR6cfDE8I8fAWQSgqAah3q1zdPu5Hm46wK4tkzwLAc0zbLBf4YMfnD2zgCQ==",
+      "outcome": "replay"
+    }
+  ]
+}

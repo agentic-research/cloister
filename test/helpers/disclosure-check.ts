@@ -93,7 +93,7 @@ export async function checkAttestationRecord(
   // 3. The certificate verifies under a key the verifier holds.
   const cert = base64Bytes(record["cert_b64"]);
   if (cert === null) return refused(3, "cert_b64 is not base64 text");
-  const claims = claimsUnder(cert, keys);
+  const claims = await claimsUnder(cert, keys);
   if (typeof claims === "string") return refused(3, claims);
 
   // 4. The signature is the certificate's key's, over the bytes.
@@ -133,10 +133,10 @@ function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
  * The claims of certificate `cert` under the first of `keys` it verifies
  * under, or, when it verifies under none, why each refused it.
  */
-function claimsUnder(cert: Uint8Array, keys: readonly Uint8Array[]): CertClaims | string {
+async function claimsUnder(cert: Uint8Array, keys: readonly Uint8Array[]): Promise<CertClaims | string> {
   const reasons: string[] = [];
   for (const key of keys) {
-    const chain = verifyCertChain(cert, key);
+    const chain = await verifyCertChain(cert, key);
     if (chain.ok) return chain.claims;
     reasons.push(chain.reason);
   }

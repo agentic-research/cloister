@@ -16,8 +16,8 @@ import { base64Decode, base64UrlDecode } from "../../src/wire/base64.ts";
 import { verifyCertChain, type CertClaims } from "../../src/wire/signet-verify.ts";
 
 /** The claims the gateway's verifier reads from `certDerB64Url` under `masterPubB64Std`. */
-function claimsOf(certDerB64Url: string, masterPubB64Std: string): CertClaims {
-  const chain = verifyCertChain(base64UrlDecode(certDerB64Url), base64Decode(masterPubB64Std));
+async function claimsOf(certDerB64Url: string, masterPubB64Std: string): Promise<CertClaims> {
+  const chain = await verifyCertChain(base64UrlDecode(certDerB64Url), base64Decode(masterPubB64Std));
   if (!chain.ok) throw new Error(`the run's certificate does not verify: ${chain.reason}`);
   return chain.claims;
 }
@@ -26,7 +26,7 @@ describe("a run's certificate, read by the gateway's verifier", () => {
   it("verifies under the run's master, with the run's claims and the key it names", async () => {
     const authority = await devAuthority({ lifetimeSeconds: 300, confinementDigest: null });
     const issued = await authority.issue();
-    const claims = claimsOf(issued.certDerB64Url, authority.masterPubB64Std);
+    const claims = await claimsOf(issued.certDerB64Url, authority.masterPubB64Std);
     expect(claims).toEqual({
       ephemeralPubkey: base64UrlDecode(issued.ephemeralPubB64Url),
       notBefore: issued.notBefore,
@@ -40,14 +40,14 @@ describe("a run's certificate, read by the gateway's verifier", () => {
   it("a confined run's certificate commits to its manifest's digest", async () => {
     const digest = new Uint8Array(32).map((_, i) => i);
     const authority = await devAuthority({ lifetimeSeconds: 300, confinementDigest: digest });
-    const claims = claimsOf((await authority.issue()).certDerB64Url, authority.masterPubB64Std);
+    const claims = await claimsOf((await authority.issue()).certDerB64Url, authority.masterPubB64Std);
     expect(claims.confinementDigest).toEqual(digest);
   });
 
   it("does not verify under another run's master", async () => {
     const one = await devAuthority({ lifetimeSeconds: 300, confinementDigest: null });
     const other = await devAuthority({ lifetimeSeconds: 300, confinementDigest: null });
-    const chain = verifyCertChain(base64UrlDecode((await other.issue()).certDerB64Url), base64Decode(one.masterPubB64Std));
+    const chain = await verifyCertChain(base64UrlDecode((await other.issue()).certDerB64Url), base64Decode(one.masterPubB64Std));
     expect(chain.ok).toBe(false);
   });
 
@@ -59,7 +59,7 @@ describe("a run's certificate, read by the gateway's verifier", () => {
   ])("reads the window it writes, %s", async (_name, nowMs) => {
     const authority = await devAuthority({ lifetimeSeconds: 300, confinementDigest: null, now: () => nowMs });
     const issued = await authority.issue();
-    const claims = claimsOf(issued.certDerB64Url, authority.masterPubB64Std);
+    const claims = await claimsOf(issued.certDerB64Url, authority.masterPubB64Std);
     expect([claims.notBefore, claims.notAfter]).toEqual([nowMs / 1000, nowMs / 1000 + 300]);
   });
 });

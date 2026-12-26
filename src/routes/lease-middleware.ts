@@ -6,10 +6,11 @@
 //
 //   1. Header parsing      — Authorization: Signet <cert>, X-Signet-Sig,
 //                            X-Signet-Ts, X-Signet-Nonce.
-//   2. Cert chain verify   — wasm32 leyline-sign verifies the cert is
-//                            signed by the cluster master (active key,
-//                            falling back to prev key during a rotation
-//                            window per the CA bundle).
+//   2. Cert chain verify   — the cert is, byte for byte, one the cluster
+//                            master signed (active key, falling back to
+//                            prev key during a rotation window per the CA
+//                            bundle), and wasm32 leyline-sign reads its
+//                            claims.
 //   3. Claims required     — Interlace certs MUST carry epoch + peer_fp +
 //                            scope, and the scope MUST be one the scope
 //                            grammar reads (`readScope`, lease-scope.ts);
@@ -28,9 +29,11 @@
 //                            SCOPES.md).
 //   8. Replay + chain      — TrustStore.verifyLeaseAndAdvanceChain
 //                            (cloister-ee51b8): single RPC, atomic
-//                            seen_nonces INSERT-OR-FAIL + lease counter
-//                            UPSERT inside one transactionSync. Replaces
-//                            the legacy two-RPC pair (e1d54e + c5c846).
+//                            seen_nonces INSERT-OR-FAIL, by the key that
+//                            signed the request and its nonce, + lease
+//                            counter UPSERT inside one transactionSync.
+//                            Replaces the legacy two-RPC pair (e1d54e +
+//                            c5c846).
 //   9. Dispatch            — caller passes through to McpEdgeRoute.
 //
 // Per ADR-0007: NO INTERLACE_DEV_BYPASS escape hatch. Always-on auth.
@@ -377,9 +380,9 @@ export async function verifyAndUpsertLease(args: {
   if (active.length === 0) {
     return { code: ERR_CA_UNAVAILABLE, message: "CA bundle missing active master pubkey" };
   }
-  let chain = verifyCertChain(headers.certDer, active);
+  let chain = await verifyCertChain(headers.certDer, active);
   if (!chain.ok && prev !== undefined) {
-    chain = verifyCertChain(headers.certDer, prev);
+    chain = await verifyCertChain(headers.certDer, prev);
   }
   if (!chain.ok) {
     return {
@@ -478,10 +481,12 @@ export async function verifyAndUpsertLease(args: {
   //     did nothing wrong. The new RPC wraps both writes in one
   //     `transactionSync` on the DO so either both land or neither does.
   //
-  // Semantics preserved: a duplicate (cert_fp, nonce) short-circuits to
-  // ERR_REPLAY BEFORE the counter advances (the chain never records
-  // replay attempts as legitimate calls). Per cloister-c5c846 / threat-
-  // model §6.2.3 + §6.2.8.
+  // Semantics preserved: a duplicate short-circuits to ERR_REPLAY BEFORE
+  // the counter advances (the chain never records replay attempts as
+  // legitimate calls). A request is known by the key it verified under in
+  // step 6 and its nonce, whatever certificate it comes with (ADR-0007,
+  // amended 2026-12-26). Per cloister-c5c846 / threat-model §6.2.3 +
+  // §6.2.8.
   const certFp = await certFingerprint(headers.certDer);
   const nonceB64 = base64UrlEncode(headers.nonce);
   const trustStore = trustStoreStub(args.env);
@@ -490,16 +495,17 @@ export async function verifyAndUpsertLease(args: {
   // reconstruct it; the row's updated_at and the ledger take the gateway's
   // clock (ADR-0007, amendment 2026-12-22).
   const result = await trustStore.verifyLeaseAndAdvanceChain({
-    peerFp:   claims.peerFp,
+    peerFp:          claims.peerFp,
     certFp,
-    nonce:    nonceB64,
-    signedTs: headers.ts,
-    nowMs:    args.nowMs,
+    ephemeralPubkey: base64UrlEncode(claims.ephemeralPubkey),
+    nonce:           nonceB64,
+    signedTs:        headers.ts,
+    nowMs:           args.nowMs,
   });
   if (result.replayed) {
     return {
       code: ERR_REPLAY,
-      message: "request envelope replayed (cert_fp, nonce) tuple already seen",
+      message: "request envelope replayed: its key has signed a request with this nonce before",
     };
   }
 

@@ -12,7 +12,10 @@
 // A run's authority writes its certificates with it (./dev-authority.mjs),
 // and the worker tests' authority theirs (test/helpers/lease-cert.ts), which
 // test/helpers/lease-cert.test.ts holds to LLO's golden certificate, byte
-// for byte.
+// for byte. The verifier takes a certificate only as `certificate`
+// (src/wire/certificate.ts) writes one, and so does this.
+
+import { certificate, der, ED25519_ALGORITHM } from "../../../src/wire/certificate.ts";
 
 /**
  * What a lease certificate states.
@@ -28,7 +31,6 @@
  * @property {Uint8Array} subjectPublicKey  the 32 bytes of the Ed25519 key the certificate names
  */
 
-const ED25519 = "1.3.101.112";
 const EPOCH_OID = "1.3.6.1.4.1.99999.1.4";
 const PEER_FP_OID = "1.3.6.1.4.1.99999.1.5";
 const SCOPE_OID = "1.3.6.1.4.1.99999.1.6";
@@ -84,11 +86,11 @@ export function tbsCertificate(fields) {
   return der(SEQUENCE,
     der(EXPLICIT_0, integer(2)),
     integer(fields.serial),
-    der(SEQUENCE, oid(ED25519)),
+    ED25519_ALGORITHM,
     der(SEQUENCE),
     der(SEQUENCE, time(fields.notBefore), time(fields.notAfter)),
     der(SEQUENCE),
-    der(SEQUENCE, der(SEQUENCE, oid(ED25519)), der(BIT_STRING, new Uint8Array([0]), fields.subjectPublicKey)),
+    der(SEQUENCE, ED25519_ALGORITHM, der(BIT_STRING, new Uint8Array([0]), fields.subjectPublicKey)),
     der(EXPLICIT_3, der(SEQUENCE, ...extensions)),
   );
 }
@@ -105,7 +107,7 @@ export function leaseCertificate(tbs, signature) {
   if (signature.length !== 64) {
     throw new RangeError(`an Ed25519 signature is 64 bytes, not ${signature.length}`);
   }
-  return der(SEQUENCE, tbs, der(SEQUENCE, oid(ED25519)), der(BIT_STRING, new Uint8Array([0]), signature));
+  return certificate(tbs, signature);
 }
 
 /**
@@ -133,32 +135,6 @@ function time(seconds) {
  */
 function extension(id, value) {
   return der(SEQUENCE, oid(id), der(OCTET_STRING, value));
-}
-
-/**
- * A DER element (X.690 §8.1): its tag, its length in the definite form, and
- * its contents.
- *
- * @param {number} tag
- * @param {...Uint8Array} contents
- * @returns {Uint8Array<ArrayBuffer>}
- */
-function der(tag, ...contents) {
-  const body = concat(contents);
-  return concat([new Uint8Array([tag]), length(body.length), body]);
-}
-
-/**
- * A definite length (X.690 §8.1.3): one octet below 128, else the long form.
- *
- * @param {number} n
- */
-function length(n) {
-  if (n < 0x80) return new Uint8Array([n]);
-  /** @type {number[]} */
-  const octets = [];
-  for (let rest = n; rest > 0; rest = Math.floor(rest / 256)) octets.unshift(rest % 256);
-  return new Uint8Array([0x80 | octets.length, ...octets]);
 }
 
 /**
@@ -196,18 +172,4 @@ function oid(text) {
 /** @param {string} text */
 function utf8(text) {
   return new TextEncoder().encode(text);
-}
-
-/**
- * @param {readonly Uint8Array[]} parts
- * @returns {Uint8Array<ArrayBuffer>}
- */
-function concat(parts) {
-  const out = new Uint8Array(parts.reduce((n, part) => n + part.length, 0));
-  let at = 0;
-  for (const part of parts) {
-    out.set(part, at);
-    at += part.length;
-  }
-  return out;
 }

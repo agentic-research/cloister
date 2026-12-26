@@ -21,14 +21,7 @@
 
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { isIPv4 } from "node:net";
-
-/** A DER value: its tag, the length of its content, its content (X.690 §8.1). */
-function der(tag, ...content) {
-  const body = Buffer.concat(content);
-  if (body.length > 0xffff) throw new Error(`a DER value of ${body.length} bytes is longer than this writer's two length bytes`);
-  const length = body.length < 0x80 ? [body.length] : body.length < 0x100 ? [0x81, body.length] : [0x82, body.length >> 8, body.length & 0xff];
-  return Buffer.concat([Buffer.from([tag, ...length]), body]);
-}
+import { der } from "../../src/wire/certificate.ts";
 
 const sequence = (...items) => der(0x30, ...items);
 const set = (...items) => der(0x31, ...items);
@@ -95,7 +88,7 @@ function alternativeNames(names) {
   );
 }
 
-const pem = (bytes) => `-----BEGIN CERTIFICATE-----\n${bytes.toString("base64").match(/.{1,64}/g).join("\n")}\n-----END CERTIFICATE-----\n`;
+const pem = (bytes) => `-----BEGIN CERTIFICATE-----\n${Buffer.from(bytes).toString("base64").match(/.{1,64}/g).join("\n")}\n-----END CERTIFICATE-----\n`;
 
 /** A certificate for `subject`'s key, signed with `issuerKey`, valid from an hour ago for a day. */
 function certificate({ subject, issuer, key, issuerKey, extensions }) {

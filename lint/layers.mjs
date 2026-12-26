@@ -120,6 +120,7 @@ export const LAYERS = Object.freeze({
   "src/storage/notme-bundle-fetcher.ts": "core/authority",
   "src/storage/peer-lease-counters.ts": "core/authority",
   "src/storage/seen-nonces.ts": "core/authority",
+  "src/wire/certificate.ts": "core/authority",
   "src/wire/signet-verify.ts": "core/authority",
   "src/wire/compromise-notice.ts": "core/authority",
   "src/storage/bundle-canonical.ts": "core/authority",

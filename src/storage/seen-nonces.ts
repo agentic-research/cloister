@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// seen_nonces — anti-replay nonce ledger keyed on (cert_fp, nonce).
+// seen_nonces — the anti-replay ledger: each request the gateway admitted,
+// by the key that signed it and its nonce.
 //
 // Closes cloister-c5c846 / threat-model §6.2.3: the lease middleware
 // advertises "replay defense via nonce window" but no uniqueness check
@@ -10,10 +11,17 @@
 //
 // Design:
 //
-//   - Key the ledger on (cert_fp, nonce) — NOT just nonce. Two different
-//     peers with independently-minted ephemeral certs could mint the
-//     same random nonce; that's not a replay. Only a duplicate within
-//     the same cert is.
+//   - A request is known by what its signature binds: the key it verifies
+//     under, which the certificate names, and the nonce it covers. The
+//     certificate is neither, and a key may have more than one, so the
+//     same request under another certificate is the same request
+//     (ADR-0007, amended 2026-12-26; interlace-spec 0.2.0-draft
+//     REPLAY.md). Not the nonce alone: two peers may each draw the same
+//     random nonce, and that is not a replay.
+//   - The table was first keyed on (cert_fp, nonce), and that key stays. A
+//     row written before the table held the signing key has none, and that
+//     key refuses its request again until the row is swept. For a row that
+//     has one it adds nothing: a certificate names one key.
 //   - Use INSERT ... ON CONFLICT DO NOTHING + RETURNING — the row count
 //     in the cursor distinguishes "fresh" (1 row returned) from
 //     "duplicate" (0 rows). Idiomatic SQLite, no read-then-write race.
@@ -40,14 +48,22 @@
  */
 export const SEEN_NONCES_RETENTION_MS = 60 * 60 * 1000;
 
-/** SQL DDL for the seen_nonces table. Idempotent — `CREATE IF NOT EXISTS`. */
+/**
+ * SQL DDL for the seen_nonces table. Idempotent — `CREATE IF NOT EXISTS`.
+ * A table made before `ephemeral_pubkey` gains it as the store starts
+ * (`initSchema`, src/trust-store.ts), and SQLite holds no two NULLs equal,
+ * so the rows it holds then do not meet in the index.
+ */
 export const SCHEMA_SEEN_NONCES = `
 CREATE TABLE IF NOT EXISTS seen_nonces (
-  cert_fp TEXT NOT NULL,
-  nonce   TEXT NOT NULL,
-  ts_ms   INTEGER NOT NULL,
+  cert_fp          TEXT NOT NULL,
+  nonce            TEXT NOT NULL,
+  ts_ms            INTEGER NOT NULL,
+  ephemeral_pubkey TEXT,
   PRIMARY KEY (cert_fp, nonce)
 );
+CREATE UNIQUE INDEX IF NOT EXISTS seen_nonces_request
+  ON seen_nonces (ephemeral_pubkey, nonce);
 `;
 
 /**
@@ -61,30 +77,39 @@ export interface SqlExecutor {
   };
 }
 
+/** One request the gateway admits, as the ledger holds it. */
+export interface SeenRequest {
+  /** The key the request's signature verified under, which its certificate names: 32 bytes, in base64url. */
+  ephemeralPubkey: string;
+  /** The request's `X-Signet-Nonce`, in base64url. */
+  nonce: string;
+  /** The digest of the certificate it came with. */
+  certFp: string;
+  /** The gateway's clock as it admitted the request, in Unix ms. */
+  tsMs: number;
+}
+
 /**
- * Atomically record a (cert_fp, nonce) tuple. Returns:
+ * Atomically record a request. Returns:
  *
- *   - `{ fresh: true }`  — first time we've seen this tuple; caller may
- *     proceed with the request.
+ *   - `{ fresh: true }`  — first time we've seen this key's nonce; caller
+ *     may proceed with the request.
  *   - `{ fresh: false }` — duplicate; caller MUST reject as replay.
  *
  * The check is a single SQL statement (INSERT ... ON CONFLICT DO
- * NOTHING RETURNING) — no read-then-write window.
+ * NOTHING RETURNING) — no read-then-write window. It names no conflict, so
+ * a row that meets either key is a duplicate.
  */
-export function recordSeenNonce(
-  sql: SqlExecutor,
-  certFp: string,
-  nonce: string,
-  tsMs: number,
-): { fresh: boolean } {
+export function recordSeenNonce(sql: SqlExecutor, seen: SeenRequest): { fresh: boolean } {
   const rows = sql
     .exec(
-      `INSERT INTO seen_nonces (cert_fp, nonce, ts_ms) VALUES (?, ?, ?)
-       ON CONFLICT(cert_fp, nonce) DO NOTHING
-       RETURNING cert_fp`,
-      certFp,
-      nonce,
-      tsMs,
+      `INSERT INTO seen_nonces (cert_fp, nonce, ts_ms, ephemeral_pubkey) VALUES (?, ?, ?, ?)
+       ON CONFLICT DO NOTHING
+       RETURNING nonce`,
+      seen.certFp,
+      seen.nonce,
+      seen.tsMs,
+      seen.ephemeralPubkey,
     )
     .toArray();
   return { fresh: rows.length === 1 };
@@ -92,8 +117,8 @@ export function recordSeenNonce(
 
 /**
  * Garbage-collect nonces older than `beforeTsMs`. Returns the number of
- * rows deleted. Safe to call ad-hoc; SQLite's PK lookup makes the
- * timestamp scan cheap on a covering range.
+ * rows deleted. Safe to call ad-hoc; it scans the table, which the hourly
+ * sweep bounds.
  */
 export function pruneSeenNoncesBefore(
   sql: SqlExecutor,

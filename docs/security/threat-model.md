@@ -15,6 +15,24 @@ audit_log: _agent_log/theoretical-foundations-analyst_2026-05-09_agent_log.md (g
 > or known-weak — is recorded in §11 *Test contract*. Do not skip §11; that
 > is where the tests-vs-claims accounting lives.
 
+## Status update 2026-12-26 — a request is admitted once per signing key
+
+The replay ledger names a request by what the request's signature binds: the
+key it verified under and the nonce it covers (ADR-0007, amended 2026-12-26;
+interlace-spec 0.2.0-draft
+[`REPLAY.md`](../../interlace-spec/0.2.0-draft/REPLAY.md)). A key may have
+more than one certificate, and a request sent again is refused whichever it
+comes with. A lease's certificate is admitted as its authority wrote it, byte
+for byte, so the digest a record names a certificate by (`cert_fp`) names one
+certificate. In §11 a row is added to group M, and four rows change:
+
+| Row | Change | Test |
+|---|---|---|
+| M.5 | **Added**: a request is admitted once per key and nonce, whatever certificate it comes with | `test/routes/lease-middleware.test.ts`, `test/storage/seen-nonces.test.ts`, `test/trust-store.test.ts`, `test/spec/interlace-replay.test.ts` |
+| C.11 | **Closed**: a certificate is admitted in the encoding its authority signed, and in no other | `test/wire/certificate.test.ts`, `test/wire/signet-verify.test.ts`, `test/spec/interlace-replay.test.ts` |
+| C.9 | **Changed**: names the test of the algorithm's bytes | `test/wire/certificate.test.ts` |
+| M.2, M.3 | **Changed**: a nonce belongs to the key that signed with it | `test/storage/seen-nonces.test.ts` |
+
 ## Status update 2026-12-26 — two tenants' gateways run behind one
 
 The entries on tenants (§13.7) name the tests that hold them, by file and by
@@ -763,7 +781,7 @@ client → POST /mcp                     ← cert + sig + ts + nonce in headers
   ├─[ MIDDLEWARE ]  verifyAndUpsertLease  (src/routes/lease-middleware.ts)
   │   1.   parseAuthHeaders             (header decode)
   │   1b.  |server clock − ts| ≤ 60 s   (MAX_CLOCK_SKEW_MS)
-  │   2.   verifyCertChain              (wasm Ed25519 vs master pubkey)
+  │   2.   verifyCertChain              (the master's signature over the cert as sent, then wasm)
   │   3.   require {epoch, peer_fp, scope} on the cert; readScope
   │   4.   isCertEpochCurrent           (CA bundle freshness)
   │   5.   server clock ∈ [not_before, not_after]
@@ -854,6 +872,15 @@ testable.
 
 ### 6.1 Cert chain verification (step 2)
 
+> **Status 2026-12-26.** The gateway checks the master's signature over the
+> part of the certificate it signed, as sent, before the wasm parses the
+> certificate, and refuses one whose other bytes are not the ones DER gives
+> it (`certificateParts`, `src/wire/certificate.ts`; ADR-0007, amended
+> 2026-12-26). So the certificates of rows 6.1.1, 6.1.2, 6.1.3 and 6.1.5 are
+> refused before they are parsed, and the wasm refuses one of row 6.1.6
+> (`cloister-c71977`). The rows below are as first written; §11 rows C.6 to
+> C.11 hold the current state.
+
 | # | Adversary capability | Defensive invariant | Status |
 |---|---|---|---|
 | 6.1.1 | Garbage / non-DER bytes in Authorization | `Certificate::from_der` returns `BadDer` | §11 row L.1, C.7 |
@@ -864,6 +891,10 @@ testable.
 | 6.1.6 | Cert with a critical unknown extension | Ignored (silent accept) | **§11 row C.6 (proposed) — known gap** |
 
 ### 6.2 Replay defense (steps 6 + 8)
+
+> **Status 2026-12-26.** The ledger names a request by the key that signed
+> it and its nonce, whatever certificate it comes with (§11 row M.5;
+> ADR-0007, amended 2026-12-26).
 
 > **Status 2026-12-23.** `lint:timing` holds the ledger's retention to at
 > least twice the skew bound (§11 row M.4): on one clock a replay passes step
@@ -884,7 +915,7 @@ testable.
 The current shape:
 
 - Request signature is Ed25519 over canonical-bytes (method | url | ts | nonce | body), the body as the bytes the request carried (spec §3.2, erratum 5).
-- The nonce is recorded under its cert in the `seen_nonces` ledger, and a (cert_fp, nonce) the ledger holds is refused (`ERR_REPLAY`) in the transaction that would advance the counter chain, which folds the nonce (`TrustStore.verifyLeaseAndAdvanceChain`).
+- The nonce is recorded under the key that signed the request in the `seen_nonces` ledger, and one that key has signed with before is refused (`ERR_REPLAY`) in the transaction that would advance the counter chain, which folds the nonce (`TrustStore.verifyLeaseAndAdvanceChain`).
 - The server clock is compared against the cert's validity window, and against `ts`: a skew beyond `MAX_CLOCK_SKEW_MS` (60 s) is refused (`ERR_CLOCK_SKEW`).
 
 | # | Adversary capability | Defensive invariant | Status |
@@ -1329,9 +1360,9 @@ under the current bead (cloister-bd32b1) or a derivative bead.
 | C.6 | **CLOSED** — Critical unknown extension rejected | `cloister-c71977` (closed). `rs/crates/sign/src/cert_chain.rs` (3 tests), `test/wire/signet-verify.test.ts` (2 tests) |
 | C.7 | Truncated cert DER rejected | `cert_chain.rs` "truncated_cert_rejects" + TS "rejects truncated cert" |
 | C.8 | Wrong master pubkey rejects | `cert_chain.rs` "wrong_master_pubkey_rejects" + TS "rejects cert when master pubkey doesn't match" |
-| C.9 | Non-Ed25519 sig algorithm rejected | Rust: covered by `NotEd25519` variant. TS: not directly tested. |
+| C.9 | Non-Ed25519 sig algorithm rejected: a certificate's outer algorithm is Ed25519's, with no parameters, in the bytes RFC 8410 gives it | `test/wire/certificate.test.ts` (`refuses a certificate with any bit changed outside its two parts, and reads one inside them as that part`) |
 | C.10 | Non-Ed25519 SPKI rejected | Rust: covered by `BadSpki`. TS: not directly tested. |
-| C.11 | **GAP** — TBS round-trip canonicalization holds | **parked** (no bead filed; defensive coverage for an unsurfaced parser bug) |
+| C.11 | **CLOSED** — A certificate is admitted in the encoding its authority signed, and in no other: the authority's signature is checked over the signed part as it stands, and every byte outside the signed part and the signature is the one DER gives it (ADR-0007, amended 2026-12-26) | Closed 2026-12-26. `test/wire/signet-verify.test.ts` (`takes a certificate only as its authority wrote it: no other encoding of LLO's golden certificate`, `refuses a certificate changed at any bit, cut short at any length, or with a byte after it`), `test/routes/lease-middleware.test.ts` (`refuses a request whose certificate is not written as its authority signed it, and counts none`), `test/spec/interlace-replay.test.ts` (`a certificate's bytes (REPLAY.md §3)`) |
 | C.12 | A bundle issued more than `BUNDLE_MAX_AGE_MS` before the gateway's clock, or more than `MAX_CLOCK_SKEW_MS` after it, is refused, fetched or held (ADR-0007, amended 2026-12-23) | `test/storage/ca-bundle-cache.test.ts` ("getCABundle — a bundle's age") |
 | C.13 | A bundle with a lower seqno than the newest the gateway has accepted from its root is not served: the newer is, while it is current (ADR-0007, amended 2026-12-23) | `test/storage/accepted-ca-bundles.test.ts`, `test/storage/ca-bundle-cache.test.ts` ("getCABundle — a bundle older than one accepted") |
 | C.14 | A bundle, fetched or held, is taken when its active key is the root the gateway pins, compared as 32 bytes, and its signature verifies under that key; one whose active key is another is refused, whoever signed it (ADR-0007, amended 2026-12-24) | `test/storage/bundle-canonical.test.ts` ("bundleRootProblem"), `test/storage/ca-bundle-cache.test.ts` ("getCABundle — the pinned root's bundle") |
@@ -1371,9 +1402,10 @@ under the current bead (cloister-bd32b1) or a derivative bead.
 | ID | Invariant | Test |
 |---|---|---|
 | M.1 | **CLOSED** — Same envelope replayed within cert TTL is rejected | `cloister-c5c846` (closed). `test/routes/lease-middleware.test.ts` ("verifyAndUpsertLease — replay defense") |
-| M.2 | **CLOSED** — Nonce reuse with different ts is rejected | `cloister-c5c846` (closed). `(cert_fp, nonce)` PK in `seen_nonces` table; `test/storage/seen-nonces.test.ts` ("duplicate (cert_fp, nonce)" + "triple-replay") |
-| M.3 | **CLOSED** — `(cert_fp, nonce)` table eviction matches cert TTL | `cloister-c5c846` (closed). `pruneSeenNoncesBefore()` helper; `test/storage/seen-nonces.test.ts` ("pruneSeenNoncesBefore") |
+| M.2 | **CLOSED** — Nonce reuse with different ts is rejected: a key signs with a nonce once | `cloister-c5c846` (closed). `test/storage/seen-nonces.test.ts` (`a nonce its key has signed with before returns fresh: false`, `triple-replay: only the first is fresh`) |
+| M.3 | **CLOSED** — The ledger forgets a nonce once its retention (M.4) has passed, and none before | `cloister-c5c846` (closed). `test/storage/seen-nonces.test.ts` (`pruneSeenNoncesBefore`), `test/storage/trust-store-alarm.test.ts` (`a run prunes the nonces past their retention and keeps the rest`) |
 | M.4 | A nonce is kept at least twice the skew bound after a gateway admitted it (`SEEN_NONCES_RETENTION_MS` ≥ 2 × `MAX_CLOCK_SKEW_MS`), whatever a certificate's lifetime | `lint:timing`; `lint/test/timing-invariants.test.mjs` |
+| M.5 | A request is admitted once per key and nonce, whatever certificate it comes with: a key's other certificates, a renewed one among them, bring it no second admission, and two keys that draw one nonce are two requests. A row recorded before the ledger held the signing key refuses its request by the certificate it names (ADR-0007, amended 2026-12-26) | `test/routes/lease-middleware.test.ts` (`a request sent again under another certificate for its key is ERR_REPLAY`, `the ledger names a request by the key its certificate carries and the nonce it sent, with that certificate's digest`), `test/storage/seen-nonces.test.ts` (`one key and one nonce are one request, whatever certificate it comes with`, `same nonce, different keys -> both fresh (the key is part of what a request is known by)`), `test/trust-store.test.ts` (`a request is known by its key and its nonce: another certificate for the key is a replay, and another key is not`), `test/storage/trust-store-added-columns.test.ts` (`seen_nonces as first made gains the signing key and its index, and a request recorded before them is refused by its certificate`), `test/spec/interlace-replay.test.ts` (`says of each request of the sequence what the vector says, and counts the ones it admits`) |
 
 ### D. Disclosure endpoint (planned, cloister-bdef0c)
 
@@ -1560,13 +1592,7 @@ In descending priority:
    assertion. Spec extraction tracked as `cloister-765132`
    (not yet filed; see beads).
 
-3. **C.11 — TBS re-encoding round-trip mismatch.** §6.1.5. The
-   verifier re-encodes `tbs_certificate` to derive what the master
-   signed; defensive coverage for a hypothetical x509-cert parser bug
-   that has not surfaced. Would be one regression test against a
-   hand-minted cert with non-canonical TBS. **Parked**, no bead filed.
-
-4. **Performance characterization.** The model says nothing about
+3. **Performance characterization.** The model says nothing about
    latency/throughput; threat surface considered, but operational
    cost not measured. Filed as `cloister-747d98` (P3).
 
@@ -1585,6 +1611,7 @@ For posterity, the original §13 items 1-8 — all closed by 2026-05-10:
 | 7. Counter monotonicity + chain integrity | `cloister-c75da6` | T.3, T.4 |
 | 8. Server clock skew bound | `cloister-c7e3e3` | T.1 |
 | 9. seen_nonces / lease_counter atomicity gap (§6.2.8) | `cloister-ee51b8` | (composed inside `TrustStore.verifyLeaseAndAdvanceChain`; parity tested against `interlace-spec/0.1.0/test-vectors/lease-counter.json`) |
+| The encoding a certificate is admitted in (§6.1.5), closed 2026-12-26 | `cloister-ca2582` | C.11, M.5 |
 | 10. Disclosure 404 cross-peer timing oracle (§9.4.b) | `cloister-1c42ae` | `TrustStore.peerHasChain` (constant-cost SELECT 1...LIMIT 1 across both attestation tables); pre-fix 17× delta → post-fix delta ≤ workerd `performance.now()` quantization. Test: `test/trust-store.test.ts` (shape contract) + `test/perf/disclosure-endpoint.test.ts` (empirical timing). |
 | 11. Tool name with embedded colon (§6.3.4, 2026-12-23) | `cloister-ca2582` | L.15 (interlace-spec 0.2.0-draft SCOPES.md: a value's `:` is written `%3A`, and no prefix of a scope's text is compared) |
 

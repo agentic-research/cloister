@@ -1,5 +1,6 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { afterEach, describe, expect, it } from "vitest";
+import { otherEncodings } from "../helpers/other-encodings.ts";
 import {
   SignetWasmError,
   _parseClaimsJson,
@@ -188,13 +189,15 @@ describe("signet-verify wasm wrapper", () => {
 //   5. Garbage / truncated / empty cert DER → all rejected.
 //   6. Master pubkey wrong length (TS-side guard, never hits wasm).
 //   7. Output buffer too small → rejected (parse-or-buffer reason).
+//   8. A certificate written any other way, or changed at any bit →
+//      rejected, before the wasm reads it.
 
 describe("verifyCertChain", () => {
   const masterPubkey = b64uDecode(MASTER_PUBKEY_B64);
 
-  it("happy path: full cert with all Interlace extensions returns expected claims", () => {
+  it("happy path: full cert with all Interlace extensions returns expected claims", async () => {
     const cert = b64uDecode(CERT_FULL_B64);
-    const result = verifyCertChain(cert, masterPubkey);
+    const result = await verifyCertChain(cert, masterPubkey);
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;  // narrow
@@ -208,9 +211,9 @@ describe("verifyCertChain", () => {
     expect(result.claims.scope).toBe("bead_create:/repos/foo");
   });
 
-  it("happy path: admin proof cert carries wildcard scope", () => {
+  it("happy path: admin proof cert carries wildcard scope", async () => {
     const cert = b64uDecode(CERT_ADMIN_B64);
-    const result = verifyCertChain(cert, masterPubkey);
+    const result = await verifyCertChain(cert, masterPubkey);
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -220,9 +223,9 @@ describe("verifyCertChain", () => {
     expect(result.claims.scope).toBe("*");
   });
 
-  it("happy path: minimal cert (no Interlace extensions) returns claims with undefined optionals", () => {
+  it("happy path: minimal cert (no Interlace extensions) returns claims with undefined optionals", async () => {
     const cert = b64uDecode(CERT_MINIMAL_B64);
-    const result = verifyCertChain(cert, masterPubkey);
+    const result = await verifyCertChain(cert, masterPubkey);
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -236,83 +239,111 @@ describe("verifyCertChain", () => {
     expect(result.claims.scope).toBeUndefined();
   });
 
-  it("full cert minted before v0.7.6 carries no confinementDigest (absent stays undefined)", () => {
+  it("full cert minted before v0.7.6 carries no confinementDigest (absent stays undefined)", async () => {
     // The golden CERT_FULL fixture predates the OID …1.7 extension, so a
     // real verified cert without a `cd` claim must leave confinementDigest
     // undefined — the fail-open-on-optionality half of cloister-c80953.
     const cert = b64uDecode(CERT_FULL_B64);
-    const result = verifyCertChain(cert, masterPubkey);
+    const result = await verifyCertChain(cert, masterPubkey);
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.claims.confinementDigest).toBeUndefined();
   });
 
-  it("rejects cert when master pubkey doesn't match the issuer", () => {
+  it("rejects cert when master pubkey doesn't match the issuer", async () => {
     const cert = b64uDecode(CERT_FULL_B64);
     const wrongMaster = new Uint8Array(32).fill(0xAA);
-    const result = verifyCertChain(cert, wrongMaster);
+    const result = await verifyCertChain(cert, wrongMaster);
 
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.reason).toMatch(/cert chain verify failed/i);
+    expect(result).toEqual({ ok: false, reason: "the master key did not sign it" });
   });
 
-  it("rejects cert minted by a different master against the canonical master", () => {
+  it("rejects cert minted by a different master against the canonical master", async () => {
     const cert = b64uDecode(CERT_WRONG_MASTER_B64);
-    const result = verifyCertChain(cert, masterPubkey);
+    const result = await verifyCertChain(cert, masterPubkey);
 
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.reason).toMatch(/cert chain verify failed/i);
+    expect(result).toEqual({ ok: false, reason: "the master key did not sign it" });
   });
 
-  it("rejects garbage cert bytes", () => {
-    const result = verifyCertChain(
+  // A certificate's digest names it (the replay ledger's row, the lease
+  // chain, an attestation), so its bytes are the ones its authority made
+  // (ADR-0007, amended 2026-12-26).
+  it("takes a certificate only as its authority wrote it: no other encoding of LLO's golden certificate", async () => {
+    const cert = b64uDecode(CERT_FULL_B64);
+    expect(await verifyCertChain(cert, masterPubkey)).toMatchObject({ ok: true });
+
+    const forms = otherEncodings(cert);
+    expect(forms.length).toBeGreaterThan(100);
+    const taken: string[] = [];
+    for (const { what, bytes } of forms) if ((await verifyCertChain(bytes, masterPubkey)).ok) taken.push(what);
+    expect(taken).toEqual([]);
+  });
+
+  it("refuses a certificate changed at any bit, cut short at any length, or with a byte after it", async () => {
+    const cert = b64uDecode(CERT_FULL_B64);
+    const taken: string[] = [];
+    const ask = async (what: string, bytes: Uint8Array) => {
+      if ((await verifyCertChain(bytes, masterPubkey)).ok) taken.push(what);
+    };
+    for (let at = 0; at < cert.length; at++) {
+      await ask(`its first ${at} bytes`, cert.subarray(0, at));
+      for (let bit = 0; bit < 8; bit++) {
+        const changed = cert.slice();
+        changed[at]! ^= 1 << bit;
+        await ask(`bit ${bit} of byte ${at}`, changed);
+      }
+    }
+    await ask("a byte after it", Uint8Array.of(...cert, 0));
+    expect(taken).toEqual([]);
+  });
+
+  it("rejects garbage cert bytes", async () => {
+    const result = await verifyCertChain(
       new Uint8Array([0xDE, 0xAD, 0xBE, 0xEF]),
       masterPubkey,
     );
-    expect(result.ok).toBe(false);
+    expect(result).toEqual({ ok: false, reason: "not an Ed25519 certificate written in DER" });
   });
 
-  it("rejects truncated cert (valid DER prefix, payload cut off)", () => {
+  it("rejects truncated cert (valid DER prefix, payload cut off)", async () => {
     const cert = b64uDecode(CERT_FULL_B64);
     const truncated = cert.slice(0, 32);
-    const result = verifyCertChain(truncated, masterPubkey);
+    const result = await verifyCertChain(truncated, masterPubkey);
     expect(result.ok).toBe(false);
   });
 
-  it("rejects empty cert", () => {
-    const result = verifyCertChain(new Uint8Array(0), masterPubkey);
+  it("rejects empty cert", async () => {
+    const result = await verifyCertChain(new Uint8Array(0), masterPubkey);
     expect(result.ok).toBe(false);
   });
 
-  it("rejects tampered cert (single byte flipped in signature region)", () => {
+  it("rejects tampered cert (single byte flipped in signature region)", async () => {
     const cert = b64uDecode(CERT_FULL_B64);
     const tampered = new Uint8Array(cert);
     // Flip a byte near the end — that's where the trailing Ed25519
     // signature lives, so this is a clean signature-mismatch path.
     tampered[tampered.length - 5] ^= 0xFF;
-    const result = verifyCertChain(tampered, masterPubkey);
+    const result = await verifyCertChain(tampered, masterPubkey);
     expect(result.ok).toBe(false);
   });
 
-  it("rejects master pubkey of wrong length (TS-side guard, never reaches wasm)", () => {
-    const tooShort = verifyCertChain(b64uDecode(CERT_FULL_B64), new Uint8Array(16));
+  it("rejects master pubkey of wrong length (TS-side guard, never reaches wasm)", async () => {
+    const tooShort = await verifyCertChain(b64uDecode(CERT_FULL_B64), new Uint8Array(16));
     expect(tooShort.ok).toBe(false);
     if (tooShort.ok) return;
     expect(tooShort.reason).toMatch(/master pubkey must be 32 bytes/i);
 
-    const tooLong = verifyCertChain(b64uDecode(CERT_FULL_B64), new Uint8Array(64));
+    const tooLong = await verifyCertChain(b64uDecode(CERT_FULL_B64), new Uint8Array(64));
     expect(tooLong.ok).toBe(false);
     if (tooLong.ok) return;
     expect(tooLong.reason).toMatch(/master pubkey must be 32 bytes/i);
   });
 
-  it("rejects when claims output buffer is too small", () => {
+  it("rejects when claims output buffer is too small", async () => {
     // Full cert claims serialize to ~120 bytes of JSON; bound the buffer
     // at 8 bytes so writeOut returns -1 inside the wasm.
-    const result = verifyCertChain(
+    const result = await verifyCertChain(
       b64uDecode(CERT_FULL_B64),
       masterPubkey,
       { claimsOutLen: 8 },
@@ -326,13 +357,12 @@ describe("verifyCertChain", () => {
   // A real notme Signet-profile cert, signed by the anchor passed in, is
   // REFUSED: its `.1.5`/`.1.6` carry authMethod and a peer binding, which an
   // Interlace reader would take as peer fingerprint and lease scope.
-  it("refuses a Signet-profile cert signed by the very anchor it is checked against", () => {
+  it("refuses a Signet-profile cert signed by the very anchor it is checked against", async () => {
     const signetCert = b64uDecode(NOTME_DIRECT_SIGNING_CERT_B64);
     const notmeRoot = b64uDecode(NOTME_ROOT_PUBKEY_B64);
-    const result = verifyCertChain(signetCert, notmeRoot);
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.reason).toMatch(/cert chain verify failed/i);
+    const result = await verifyCertChain(signetCert, notmeRoot);
+    // The wasm's refusal: the anchor's signature over it verified.
+    expect(result).toEqual({ ok: false, reason: "parse, sig, profile, or buffer" });
   });
 
   // The refusal above must be the PROFILE binding, not a signature or parse
@@ -367,17 +397,15 @@ describe("verifyCertChain", () => {
     }
   });
 
-  it("rejects cert with critical unknown extension (RFC 5280 §4.2 / cloister-c71977)", () => {
+  it("rejects cert with critical unknown extension (RFC 5280 §4.2 / cloister-c71977)", async () => {
     const cert = b64uDecode(CERT_CRITICAL_UNKNOWN_EXT_B64);
-    const result = verifyCertChain(cert, masterPubkey);
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.reason).toMatch(/cert chain verify failed/i);
+    const result = await verifyCertChain(cert, masterPubkey);
+    expect(result).toEqual({ ok: false, reason: "parse, sig, profile, or buffer" });
   });
 
-  it("accepts cert with non-critical unknown extension (RFC 5280 says MAY ignore)", () => {
+  it("accepts cert with non-critical unknown extension (RFC 5280 says MAY ignore)", async () => {
     const cert = b64uDecode(CERT_NONCRITICAL_UNKNOWN_EXT_B64);
-    const result = verifyCertChain(cert, masterPubkey);
+    const result = await verifyCertChain(cert, masterPubkey);
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     // The cert was minted with epoch=7 + peer_fp + scope, same as
@@ -385,14 +413,14 @@ describe("verifyCertChain", () => {
     expect(result.claims.epoch).toBe(7);
   });
 
-  it("multiple cert-chain verifies in sequence don't leak (allocs paired with frees)", () => {
+  it("multiple cert-chain verifies in sequence don't leak (allocs paired with frees)", async () => {
     const cert = b64uDecode(CERT_FULL_B64);
 
     const { exports } = allocWasmBuffer(new Uint8Array(0));
     const initialMemBytes = exports.memory.buffer.byteLength;
 
     for (let i = 0; i < 25; i++) {
-      const result = verifyCertChain(cert, masterPubkey);
+      const result = await verifyCertChain(cert, masterPubkey);
       expect(result.ok).toBe(true);
     }
 

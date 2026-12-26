@@ -9,14 +9,17 @@
 // before its content type was kept is a bead's, which is all the queue held
 // (ADR-0012, amended 2026-12-24), and a registry's manifest recorded before
 // its media type was kept has none in its row (ADR-0029, amended
-// 2026-12-24). The chain's rule is a statement of its own, which a table
-// made before it gains as the store starts.
+// 2026-12-24). A request the replay ledger recorded before it kept the key
+// that signed it is known by its certificate until the row is swept
+// (ADR-0007, amended 2026-12-26). The chain's rule is a statement of its own,
+// which a table made before it gains as the store starts.
 
 import { describe, expect, it } from "vitest";
 import { env, runInDurableObject } from "cloudflare:test";
 import { appendAttestation, lastAttestationForPeer, listAttestationsForPeer } from "../../src/storage/peer-attestations.ts";
 import { dueRetries, enqueuePending, landPending, listPendingForPeer } from "../../src/storage/pending-attestations.ts";
 import { getMembership, recordMembership } from "../../src/storage/registry-membership.ts";
+import { pruneSeenNoncesBefore } from "../../src/storage/seen-nonces.ts";
 import { asDigest } from "../../src/storage/types.ts";
 
 /** A trust store of its own for one test. */
@@ -63,6 +66,14 @@ const FIRST_MEMBERSHIP = `CREATE TABLE registry_blob_membership (
   PRIMARY KEY (repo, digest, kind)
 )`;
 
+/** `seen_nonces` as the store first made it. */
+const FIRST_LEDGER = `CREATE TABLE seen_nonces (
+  cert_fp TEXT NOT NULL,
+  nonce   TEXT NOT NULL,
+  ts_ms   INTEGER NOT NULL,
+  PRIMARY KEY (cert_fp, nonce)
+)`;
+
 const PEER = "sha256:abc123";
 const HASH = "a".repeat(64);
 const REQUEST = asDigest("b".repeat(64));
@@ -79,6 +90,9 @@ const PENDING_COLUMNS = [
 
 /** The columns a new `registry_blob_membership` has. */
 const MEMBERSHIP_COLUMNS = ["repo", "digest", "kind", "recorded_at", "recorded_by", "media_type"];
+
+/** The columns a new `seen_nonces` has. */
+const LEDGER_COLUMNS = ["cert_fp", "nonce", "ts_ms", "ephemeral_pubkey"];
 
 /** A table's columns, in the table's order. */
 const columns = (sql: SqlStorage, table: string): string[] =>
@@ -110,8 +124,10 @@ describe("the columns the trust store has added to its tables", () => {
       ]);
       expect(columns(sql, "pending_attestations")).toEqual(PENDING_COLUMNS);
       expect(columns(sql, "registry_blob_membership")).toEqual(MEMBERSHIP_COLUMNS);
+      expect(columns(sql, "seen_nonces")).toEqual(LEDGER_COLUMNS);
       expect(indexes(sql, "peer_attestations")).toEqual(["peer_attestations_bead_id", "peer_attestations_content"]);
       expect(indexes(sql, "pending_attestations")).toEqual(["pending_attestations_next_retry"]);
+      expect(indexes(sql, "seen_nonces")).toEqual(["seen_nonces_request"]);
       expect(triggers(sql, "peer_attestations")).toEqual(CHAIN_RULE);
     });
   });
@@ -256,6 +272,35 @@ describe("the columns the trust store has added to its tables", () => {
       const mediaType = "application/vnd.oci.image.index.v1+json";
       recordMembership(sql, "notme", HASH, { kind: "manifest", mediaType }, 2_000);
       expect(getMembership(sql, "notme", HASH, "manifest")).toEqual({ mediaType });
+    });
+  });
+
+  it("seen_nonces as first made gains the signing key and its index, and a request recorded before them is refused by its certificate", async () => {
+    const stub = trustStore("added-columns-ledger");
+    await runInDurableObject(stub, async (instance, state) => {
+      const sql = state.storage.sql;
+      sql.exec("DROP TABLE seen_nonces");
+      sql.exec(FIRST_LEDGER);
+      // Two requests of two certificates, with one nonce: neither row holds a key.
+      sql.exec("INSERT INTO seen_nonces VALUES ('cert-a', 'nonce-1', 1000), ('cert-b', 'nonce-1', 1000)");
+
+      instance["initSchema"]();
+
+      expect(columns(sql, "seen_nonces")).toEqual(LEDGER_COLUMNS);
+      expect(indexes(sql, "seen_nonces")).toEqual(["seen_nonces_request"]);
+      const replayed = async (certFp: string, ephemeralPubkey: string) =>
+        (await instance.verifyLeaseAndAdvanceChain({
+          peerFp: PEER, certFp, ephemeralPubkey, nonce: "nonce-1", signedTs: 2_000, nowMs: 2_000,
+        })).replayed;
+      expect([await replayed("cert-a", "key-a"), await replayed("cert-b", "key-b")]).toEqual([true, true]);
+      // A request recorded since is known by its key, under any certificate.
+      expect([await replayed("cert-c", "key-c"), await replayed("cert-c-renewed", "key-c")]).toEqual([false, true]);
+
+      // The rows made before the column are swept as the others are.
+      expect(pruneSeenNoncesBefore(sql, 2_000)).toBe(2);
+      expect(sql.exec("SELECT * FROM seen_nonces").toArray()).toEqual([
+        { cert_fp: "cert-c", nonce: "nonce-1", ts_ms: 2_000, ephemeral_pubkey: "key-c" },
+      ]);
     });
   });
 
