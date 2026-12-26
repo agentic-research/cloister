@@ -15,6 +15,19 @@ audit_log: _agent_log/theoretical-foundations-analyst_2026-05-09_agent_log.md (g
 > that it is open — is recorded in §11 *Test contract*. Do not skip §11; that
 > is where the tests-vs-claims accounting lives.
 
+## Status update 2026-12-26 — the harness shim takes what a program on its machine sends it
+
+The shim signs what it forwards. It takes a request that a program on its
+machine sends it by a loopback name, and answers 403 itself, before it reads
+what is asked, to one that names it otherwise and to one a browser says a web
+page asked for (ADR-0040, amended twice 2026-12-26). In §11 two rows are added
+to group R:
+
+| Row | Change | Test |
+|---|---|---|
+| R.21 | **Added**: the shim takes a request that names it by a loopback name and that no web page asked for | `lint/test/harness-shim-callers.test.mjs` |
+| R.22 | **Added, open**: the shim answers the harness it was started for alone | `cloister-ca2582` |
+
 ## Status update 2026-12-26 — a relay hands on no field of a connection, and no interim response
 
 A request the gateway relays, to a tenant, to notme or to an `httpProxy`'s
@@ -1646,6 +1659,8 @@ that it is the right test.
 | R.18 | A run's gateway publishes the run's authority as its actor, read from the run's variables as the lease gate reads its trust from them (`runAuthority`, `devCa`): the discovery index names its master's fingerprint and key, and the index and the CA bundle its one epoch, issued when the run made it (`DEV_CA_ISSUED_AT_MS`) and never retired, whatever the declaration, `INTERLACE_ACTOR_FP` and TrustStore say, and the CA bundle serves no other epoch. A run's signer whose facts name another actor or epoch signs nothing, and a run whose variables name no authority publishes nothing: each publishing route answers 503 and logs the setting by its name | `test/routes/well-known.test.ts` (`WellKnownInterlaceRoute.handle in a run`), `test/routes/ca-bundle.test.ts` (`CaBundleRoute in a run`), `test/routes/receipt-emitter.test.ts` (`in a run, a signer that answers %s than the run's authority signs nothing: the answer goes unsigned, and the log says why`, `in a run whose variables give %s, the answer goes unsigned, the setting named and its value not repeated`) |
 | R.19 | The shim hands on each line of a message but those of the connection it came on (`relayedFields`, `vault/src/relayed-fields.ts`), and each line it writes itself: `Host`, the content's length, the lease's `Authorization` and `X-Signet-*`, and `X-Harness-Authorization`, are the shim's or are not sent, in custody as in audit, though the harness sends one of the name or names one in its `Connection`. So what the gateway reads as the lease, or as the harness's own credential, the shim wrote, and in custody the harness's credential goes nowhere | `lint/test/harness-shim-relay.test.mjs` (`a request goes on with each line the harness sent, but its connection's and the ones the shim writes`, `an answer goes back with each line the gateway sent, but its connection's, and its content in the coding it came in`), `vault/src/__tests__/relayed-fields.test.ts` (`relayedFields`) |
 | R.20 | Either end's leaving reaches the other, and ends nothing else. On the vault proxy a harness that leaves ends the shim's request to the gateway, so the call stops (W.14), and an answer the gateway breaks off breaks off for the harness. On `/mcp` an exchange whose request is whole is carried to its end though the harness has left, so its receipt is kept (R.17), and an answer that breaks off is answered 502 with no byte of it. The shim serves the next request after each | `lint/test/harness-shim-relay.test.mjs` (`a harness that leaves ends the request the shim made to the vault for it, which is no failure`, `an exchange on /mcp is carried to its end when the harness leaves: the receipt is kept`, `an answer that breaks off breaks off for the harness, and the shim serves the next request`, `an answer on /mcp that breaks off is no answer: the harness gets 502 and no byte of it`) |
+| R.21 | The shim takes a request that names it by a loopback name, `Host` being `127.0.0.1`, `localhost` or `[::1]` at any port, and that no web page asked for, which a browser says by `Origin`, whatever it holds, or by a `Sec-Fetch-Site` other than `none`. It answers any other 403 before it reads what is asked, so no certificate is asked for, nothing is signed and nothing is sent, and its answer names no origin that may read it | `lint/test/harness-shim-callers.test.mjs` (`a loopback name is read as Host writes it, at any port, and any other name is refused`, `a request that names the shim by another name is answered by the shim: nothing is signed or sent`, `a browser says a page asked by Origin, whatever it holds, or by Sec-Fetch-Site, unless it is none`, `a request a web page asked for is answered by the shim: nothing is signed or sent`, `a program's request is taken, by each loopback name, and so is an address a person typed`) |
+| R.22 | The shim answers the harness it was started for alone | **OPEN**: every program on the machine that reaches its port, another user's among them, is answered as the harness is, until a request carries something only the harness was given (`cloister-ca2582`) |
 
 ### P. A run's host processes (ADR-0042, amended 2026-12-23 and 2026-12-24)
 

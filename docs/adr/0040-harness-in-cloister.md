@@ -596,3 +596,62 @@ on each surface; a gateway that cannot be reached; one at an https origin; and
 how long a connection is kept. `lint/test/harness-shim-lifeline.test.mjs` starts
 the shim with a proxy in Node's environment.
 `vault/src/__tests__/relayed-fields.test.ts` holds the function.
+
+## Amendment 2026-12-26 — the shim takes what a program on its machine sends it (`cloister-ca2582`)
+
+The shim signs what it forwards, so whose request it takes decides what a run's
+certificate is used for. It listens on `127.0.0.1`, where the programs of its
+machine reach it. A browser is one of them, and sends what the pages it shows
+ask it to. It says on a request that a page asked for it: Chromium 158 was seen
+to write `Origin` on a page's `POST`, form, preflight and WebSocket and on a
+`fetch` that reads its answer, and `Sec-Fetch-Site` on every request a page
+made to `127.0.0.1` but the WebSocket.
+
+### Decision
+
+**The shim takes a request that a program sends it by a loopback name, and none
+that a web page asked for.** It answers any other itself, 403
+(`callerRefusal`, `src/harness-shim/index.ts`), before it reads what is asked:
+no certificate is asked for, nothing is signed and nothing is sent.
+
+- *The name.* `Host` is `127.0.0.1`, `localhost` or `[::1]`, in any case and at
+  any port, since a forwarder may listen for the shim at another. A request
+  with another `Host`, or with none, is answered `shim_not_a_loopback_name`. A
+  browser writes there the name of the site it takes the shim for, whatever
+  address that name has.
+- *The page.* A request that carries `Origin`, whatever it holds, or a
+  `Sec-Fetch-Site` other than `none`, is answered `shim_sent_by_a_page`. A
+  browser writes `none` when no page asked, as for an address a person typed.
+  A program that shows no page has none to name: Node's clients write neither
+  field.
+- *No setting adds a name or an origin.* A run gives its harness a loopback
+  URL, and so do the guides an MCP client. A client that runs in a web page
+  cannot use the shim.
+
+Other servers on loopback read the same fields. wrangler's inspector proxy
+takes the same three names in `Host`, and holds `Origin` to a list (4.91.0,
+`InspectorProxyWorker`), and mcp-go answers 403 to a request whose `Host` is no
+loopback name when it serves on a loopback address (ADR-0075 §18).
+
+What the shim takes says nothing of which program sent it. Every program on the
+machine that reaches its port is answered as the harness is, and a browser that
+writes no `Sec-Fetch-Site` does not say that a page asked for a `GET`. Telling
+the harness from the others is open (threat model §11 R.22).
+
+### Alternatives considered
+
+- *Taking JSON alone*, as LLO's key helper takes a request to sign. The vault
+  proxy forwards what a provider's client sends, in the type the provider
+  asks for, and a `GET` has none.
+- *A secret in the URL the harness is given.* It would tell the harness from
+  every other program, and is one way to close R.22. An MCP client's URL is
+  written in a file an operator keeps, so how a client learns the secret is
+  decided with it.
+
+### Tests
+
+`lint/test/harness-shim-callers.test.mjs` holds how each field is read, and
+puts the shim before a stand-in for the gateway: requests by another name, and
+each kind of request a page can make, with the lines Chromium 158 writes, are
+answered by the shim, on both surfaces and on neither; a program's request by
+each loopback name, and one for an address a person typed, reach the gateway.

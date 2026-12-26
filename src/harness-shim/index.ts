@@ -7,6 +7,8 @@
 // valid Interlace lease to each request (via `lease-signer.ts`) and forwards
 // to cloister's `/vault/proxy/<name>` route, streaming the response back. An
 // MCP client points at the shim's `/mcp`, which it forwards to the gateway's.
+// It takes a request that a program sends it by a loopback name, and none that
+// a web page asked for (`callerRefusal`; ADR-0040, amended twice 2026-12-26).
 // It forwards a request to those two surfaces alone (`forwarded`), and answers
 // any other itself, so the certificate it signs with reaches no other route,
 // and it follows no redirect, relaying a 3xx as the gateway wrote it
@@ -110,6 +112,34 @@ function required(getEnv: (k: string) => string | undefined, key: string): strin
   const v = getEnv(key);
   if (!v) throw new Error(`harness-shim: missing required env ${key}`);
   return v;
+}
+
+/** The names a program on this machine reaches the shim by, as `Host` writes them. */
+const LOOPBACK_NAMES: readonly string[] = ["127.0.0.1", "localhost", "[::1]"];
+
+/**
+ * The shim's answer, whatever is asked of it, to a request it does not take, or
+ * null for one it does: a request that a program sends it by a loopback name
+ * (ADR-0040, amended twice 2026-12-26).
+ *
+ * The shim signs what it forwards, so what it takes is what the programs on
+ * this machine send. A browser is one of them, and sends what the pages it
+ * shows ask it to, and it says when a page asked: such a request carries
+ * `Origin`, or `Sec-Fetch-Site` with a value other than `none`, which is what
+ * it writes when no page did. A program that shows no page has none to name,
+ * and Node's clients write neither. A page from elsewhere whose own name now
+ * resolves to this machine is known by that name, which the browser writes as
+ * `Host`.
+ */
+export function callerRefusal(
+  headers: http.IncomingMessage["headers"],
+): { error: string; names?: readonly string[] } | null {
+  // The port is not read: a forwarder may listen for the shim at another.
+  const name = (headers.host ?? "").toLowerCase().replace(/:\d*$/, "");
+  if (!LOOPBACK_NAMES.includes(name)) return { error: "shim_not_a_loopback_name", names: LOOPBACK_NAMES };
+  const site = headers["sec-fetch-site"] ?? "none";
+  if (headers.origin !== undefined || site !== "none") return { error: "shim_sent_by_a_page" };
+  return null;
 }
 
 /** A surface the shim forwards a request to (ADR-0040, amended 2026-12-23). */
@@ -415,8 +445,14 @@ async function receiptVerdict(
 /** Build (but don't listen on) the shim server — handy for tests. */
 export function createShimServer(cfg: ShimConfig, source: CertSource) {
   return http.createServer((req, res) => {
-    // A request for anything but a surface is answered here, before a
-    // certificate is asked for: nothing is signed, and nothing sent.
+    // A request the shim does not take is answered here, before what it asks
+    // for is read, and one for anything but a surface next: no certificate is
+    // asked for, nothing is signed, and nothing sent.
+    const refusal = callerRefusal(req.headers);
+    if (refusal !== null) {
+      shimAnswer(res, 403, refusal);
+      return;
+    }
     const target = forwarded(cfg.cloisterBaseUrl, req.url ?? "");
     if (target === "not a path") {
       shimAnswer(res, 400, { error: "shim_not_a_path" });
