@@ -14,6 +14,42 @@ relates_to:
 supersedes_framing: []
 ---
 
+## Amendment 2026-12-26 — ley-line-open names the signing library's version, and no supervisor unit ships
+
+**Two parts of this decision describe files that went with the crate.** The
+helper has been ley-line-open's crate since 2026-07-09
+([ADR-0045](0045-leyline-sign-lift-to-llo.md)), and this decision still wrote
+the version of its signing library and said where its supervisor units are.
+
+### The library's version
+
+§"Implementation pins" writes `ed25519-dalek = "2.1"`, "already in
+`rs/crates/sign/Cargo.toml`". That manifest is gone. The crate's own names the
+library now (`ley-line-open:rs/ll-open/sign/Cargo.toml`, `ed25519-dalek = "3"`),
+and `rs/Cargo.lock` records the version cloister builds the helper with, and
+its checksum: 3.0.0 as this is written. **This decision states no version.** A
+second one written here would be read by nothing, which is how the first came
+to differ from what was built (threat model row 15.7).
+
+What the pin stood for, and what holds each part now:
+
+| What it stood for | What holds it |
+|---|---|
+| One implementation for the wasm verifier and the host signer | Both are ley-line-open's one crate: the verifier is its release asset, which `schema-bridge.lock.json` pins by digest, and the helper is built from the commit the Cargo manifests pin. `lint:upstream-pins` holds the two to one ley-line-open version |
+| Pure Ed25519 as RFC 8032 §5.1 writes it, keys and signatures | ley-line-open's `fixed_seed_produces_stable_key_bytes` (`rs/ll-open/sign/src/cert_chain.rs`), which holds the crate to the public key and the signature of a vector of §7.1 |
+| Signing in constant time over the secret key | The library's own statement, in its README. Cloister measures no timing of it |
+| No key used under another algorithm | Normative requirement 6, which the helper checks before it signs (`rs/ll-open/sign/src/host/sign.rs`), whatever the library's version |
+| No known advisory against it | `task rs:audit`, which `task verify` runs, reads every `Cargo.lock` here |
+
+### Supervision
+
+Operational requirement 1 has the helper run under a user-scoped supervisor,
+and says the repository ships its units at `rs/crates/sign/dist/`. Neither
+repository ships one. `task helper:start` runs the helper in the foreground,
+for as long as its shell. The requirement stands for a helper that is to
+outlive one: its operator writes the unit, and checks the binary it starts,
+which nothing does today (threat model row 15.4, open).
+
 ## Amendment 2026-12-23 — the vault sends the helper a caller token, and asks it for nothing without one
 
 **The vault asked the helper for its key with no caller token, so it could
@@ -463,7 +499,8 @@ latency is bounded + operator-tunable.
 
 ### Implementation pins
 
-- **Crate:** `ed25519-dalek = "2.1"` (already in `rs/crates/sign/Cargo.toml`).
+- **Crate** (amended 2026-12-26: ley-line-open's manifest names the version):
+  `ed25519-dalek = "2.1"` (already in `rs/crates/sign/Cargo.toml`).
   Same crate for the wasm verifier and the host signer — avoids
   cross-implementation divergence.
 - **Algorithm form:** RFC 8032 §5.1 **pure Ed25519**. NOT Ed25519ph.
@@ -684,7 +721,8 @@ user-space at all.
 
 ### Implementation correctness
 
-Per §"Implementation pins": `ed25519-dalek = "2.1"`. Curve25519-dalek
+Per §"Implementation pins": `ed25519-dalek = "2.1"` (amended 2026-12-26:
+ley-line-open's manifest names the version). Curve25519-dalek
 backend has constant-time field arithmetic. Sign is constant-time over
 the secret key. `SHA-512(prefix || M)` is not constant-time over
 `len(M)`, but `M` is public payload — acceptable.
@@ -708,7 +746,8 @@ Per math-friend #2's normative requirements:
    Task Scheduler on Windows). The supervisor MUST restart on crash
    with bounded backoff (`Restart=on-failure RestartSec=1
    StartLimitBurst=5 StartLimitIntervalSec=10`). The repo ships
-   templated units alongside the binary at `rs/crates/sign/dist/`.
+   templated units alongside the binary at `rs/crates/sign/dist/`
+   (amended 2026-12-26: neither repository ships one).
 
 2. **Lifecycle signals.** SIGTERM → stop accepting new requests,
    drain in-flight up to 5s, exit cleanly. SIGINT identical. **NO

@@ -41,21 +41,13 @@ leyline-cas-ffi = { git = "https://github.com/agentic-research/ley-line-open", r
 # below) so the wasm32 build graph resolves it too.
 leyline-core = { git = "https://github.com/agentic-research/ley-line-open", rev = "c5a14f6039c1071912d8d21a9f311b90cd004761", version = "0.32.0", package = "leyline-core" }
 
-# Pinned to LLO v0.7.6 (release commit a6eba83, bead ley-line-open-c79ea8 /
-# PR #196 + #197) — the release that adds the confinementDigest Interlace
-# cert extension (OID 1.3.6.1.4.1.99999.1.7). This rev is what teaches the
-# wasm's `claims_to_json` to emit the `"cd"` key that cloister's §7 verify
-# (cloister-c80953) parses. Previous pin was rev 6d13126 / v0.6.0 (PR #160,
-# ley-line-open-7226e3 — the merge that consolidated cloister's
-# `rs/crates/sign/` fork into LLO's `rs/ll-open/sign/`). Adding leyline-sign
-# as a dep here brings it into cloister's workspace resolution graph so
-# `cargo build -p leyline-sign --target wasm32-unknown-unknown` emits
-# `leyline_sign.wasm` (consumed by `src/wire/signet-verify.ts`) from
-# LLO's crate, and the ADR-0019 `leyline-sign-helper` binary builds
-# via `cargo build --features host --bin leyline-sign-helper
-# -p leyline-sign`. The crate is NOT `pub use`-d from cloister-cas'
-# lib.rs, so leyline-sign's symbols do not land in `cloister_cas.wasm`
-# — the two .wasm artifacts stay independent. Per bead cloister-8f4d3f.
+# LLO's leyline-sign, named here so that this workspace resolves it and
+# builds LLO's key helper, `leyline-sign-helper` (ADR-0019, `task
+# rs:sign:helper`). The Worker's `leyline_sign.wasm` is not built from it:
+# that is LLO's release asset, which schema-bridge.lock.json pins by digest
+# (cloister-dbe9c3), and `lint:upstream-pins` holds the two to one LLO
+# version. The crate is NOT `pub use`-d from cloister-cas' lib.rs, so
+# leyline-sign's symbols do not land in `cloister_cas.wasm`.
 # Base dep — no features. Wasm32 builds use only this row (leyline-sign's
 # own `#[cfg(all(feature="host", not(target_arch = "wasm32")))]` gate would
 # drop host code even if it were enabled here, but leaving the base dep

@@ -11,8 +11,8 @@
 // (`rs/ll-open/sign/`) via LLO PR #160 / bead ley-line-open-7226e3;
 // cloister's fork was deleted in cloister-8f4d3f (see ADR-0045
 // Follow-up). This wrapper has no dependency on the Go signet; it
-// calls LLO's `leyline-sign` wasm, pulled into cloister's workspace
-// via the git dep pinned in rs/crates/cas/Cargo.toml.
+// calls LLO's `leyline-sign` wasm, a release asset that
+// schema-bridge.lock.json pins by digest (`cloister dev wasm`).
 //
 // Phase 2 of cloister-bd5241. Phase 1 (rs/crates/sign/ with wasm32 build
 // pipeline + lsign_alloc/lsign_free exports) shipped at f587254.

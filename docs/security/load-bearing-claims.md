@@ -228,7 +228,8 @@ RPC boundary.
 The `leyline-sign-helper` Rust binary (ADR-0019, merged 2026-05-12)
 holds the substrate's master signing key. Threat-model §15 documents
 the attack surface in 7 rows. trust-root-friend's two adversarial
-cycles on 2026-05-12 closed 5 of the 7 code-side:
+cycles on 2026-05-12 closed 5 of the 7 code-side, the first five here,
+and ADR-0019's amendment of 2026-12-26 closed the sixth:
 
 - §15.1 `/resolve` allow-list gate
 - §15.2 bearer-token auth (`LEYLINE_SIGN_CALLER_TOKENS`). The vault
@@ -237,12 +238,13 @@ cycles on 2026-05-12 closed 5 of the 7 code-side:
 - §15.3 per-caller rate-limit (independent buckets per token)
 - §15.5 strict Content-Type rejection (closes CSRF simple-POST)
 - §15.6 `RequestBodyLimitLayer` (closes no-Content-Length bypass)
-- §15.7 `ed25519-dalek` tilde-pin (matches ADR-0019 declaration)
+- §15.7 the signing library's version, which ley-line-open's manifest
+  names and `rs/Cargo.lock` records
 
-§15.4 (supervisor binary integrity) deferred to phase-D binary
-attestation. NEW-1 from the cycle-2 verification (supervisor templates
-were dropping operators into `AuthConfig::Disabled`) closed via
-`--require-auth` fail-stop flag + EnvironmentFile wiring.
+§15.4 (what checks the helper's binary before it starts) is open. NEW-1
+from the cycle-2 verification (supervisor templates were dropping
+operators into `AuthConfig::Disabled`) closed via `--require-auth`
+fail-stop flag + EnvironmentFile wiring.
 
 Adversarial-test surface: LLO `rs/ll-open/sign/tests/host_adversarial.rs`
 (owned upstream since 2026-07-09 / bead `cloister-8f4d3f`). Those tests

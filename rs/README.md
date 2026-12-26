@@ -1,72 +1,41 @@
-# `rs/` — Rust workspace
+# `rs/` — the Rust cloister still has
 
-Cargo workspace hosting cloister's remaining Rust surface. The signing
-substrate (`leyline-sign` — CMS/PKCS#7 + Ed25519 verifier + ADR-0019
-`leyline-sign-helper` binary) now lives upstream in LLO
-(`agentic-research/ley-line-open`, `rs/ll-open/sign/`) as of
-**2026-07-09** (bead `ley-line-open-7226e3` / LLO PR #160). Cloister
-consumes it via a git dep pinned by SHA in
-[`crates/cas/Cargo.toml`](crates/cas/Cargo.toml), so:
-
-- `cargo build --target wasm32-unknown-unknown -p leyline-sign` still
-  emits `leyline_sign.wasm` at the same target path — cloister's
-  [`src/wire/signet-verify.ts`](../src/wire/signet-verify.ts) imports
-  it byte-identically to before.
-- `cargo build --features host --bin leyline-sign-helper -p
-  leyline-sign` still emits the ADR-0019 native helper.
-
-The remaining local member — [`crates/cas`](crates/cas/) — is a
-wasm-bridge crate that pulls LLO's `leyline-cas-ffi` (BLAKE3
-substrate) and doubles as the workspace anchor for `leyline-sign`.
+A Cargo workspace of two crates. Cloister keeps no Rust
+([ADR-0084](../docs/adr/0084-cloister-keeps-no-rust.md)): `RUST_EXITS`
+([`lint/rust-exits.mjs`](../lint/rust-exits.mjs)) names the work that ends
+each crate, and `task lint:rust-exits` refuses a new one.
 
 ## Layout
 
-| Path | Notes |
+| Path | Holds |
 |------|-------|
-| `Cargo.toml` | Workspace root. `resolver = "2"`. Single member. |
-| `Cargo.lock` | Pinned. Checked in so the wasm32 build is reproducible. |
-| `crates/cas/` | Wasm-bridge for LLO's `leyline-cas-ffi` (BLAKE3 CAS hash for the bundle pipeline, bead cloister-713b4e). Also the workspace anchor for `leyline-sign` — its Cargo.toml is where the two LLO git deps + SHA pins live. |
-| `target/` | Cargo build output. Gitignored. |
+| `crates/cas/` | `cloister-cas`: ley-line-open's BLAKE3 (`leyline-cas-ffi`) built for wasm32, with the exports cloister adds until ley-line-open's own build has them. Its `Cargo.toml` also names ley-line-open's `leyline-sign`, so this workspace can build the key helper |
+| `crates/host-runtime/` | `cloister-host-runtime`: the native confinement and microVM boundary for tools ([ADR-0049](../docs/adr/0049-cloister-host-runtime.md)) |
+| `Cargo.lock` | Every version the workspace builds with. `task rs:audit` checks each against the advisory database |
+| `.cargo/audit.toml`, `deny.toml` | What that audit lets through, each with its reason |
+| `rust-toolchain.toml` | The one toolchain release |
+| `target/` | What cargo builds, and `llo-wasm/`, what cloister fetches. Gitignored |
 
-## Build outputs cloister depends on
+The ley-line-open crates are pinned by commit and version, and move together
+([`CLAUDE.md`](../CLAUDE.md), "Pinning ley-line-open").
 
-```
-rs/target/wasm32-unknown-unknown/release/leyline_sign.wasm   # from LLO
-rs/target/wasm32-unknown-unknown/release/cloister_cas.wasm   # from crates/cas
-```
+## The wasm modules the Worker imports
 
-Those files are what cloister's wasm imports (declared in
-[`config.capnp`](../config.capnp) + the wrangler bundle rule) resolve
-to at workerd boot. Building cloister therefore requires a working
-Rust toolchain with the `wasm32-unknown-unknown` target installed; the
-melange/apko OCI image build pipeline pulls in the toolchain via
-[`melange.yaml`](../melange.yaml).
+`cloister dev wasm` puts both in place:
 
-To build both artifacts manually:
+| Module | Where it comes from |
+|---|---|
+| `target/llo-wasm/leyline_sign.wasm` | ley-line-open's release, held to the digest `schema-bridge.lock.json` pins. [`src/wire/signet-verify.ts`](../src/wire/signet-verify.ts) verifies certificate chains with it |
+| `target/wasm32-unknown-unknown/release/cloister_cas.wasm` | Built here, from `crates/cas`. [`src/wire/cas-hash.ts`](../src/wire/cas-hash.ts) hashes with it |
 
-```sh
-cd rs && cargo build --release --target wasm32-unknown-unknown -p leyline-sign
-cd rs && cargo build --release --target wasm32-unknown-unknown -p cloister-cas
-```
+They are wasm because workerd starts no process and loads no native library
+([ADR-0013](../docs/adr/0013-slice-grant-enforcement.md)), and ley-line-open's
+because every consumer of a certificate then reads it with one implementation
+([ADR-0035](../docs/adr/0035-cloister-llo-boundary.md)).
 
-## Decisions
+## The key helper
 
-- **Why bridge-only, not fork** — LLO owns the canonical `leyline-*`
-  crates per [ADR-0035](../docs/adr/0035-cloister-llo-boundary.md).
-  Cloister's remaining Rust is either bridge crates (LLO-adjacent
-  wasm-glue) or none (the ADR-0045 amendment sets the north star:
-  cloister consumes LLO-published wasm artifacts once the LLO
-  wasm-publish work — bead `ley-line-open-a2099a` — lands, at which
-  point `crates/cas` also retires).
-- **Why wasm32 + workerd, not a native binary** — workerd is a
-  sandboxed V8 isolate with no `child_process` and no native shared
-  libraries. The verifier has to run inside the isolate to be on the
-  lease-middleware hot path, which means wasm32. See
-  [ADR-0013](../docs/adr/0013-slice-grant-enforcement.md) for the
-  isolate boundary as a security claim.
-- **Why a Rust verifier at all** — the CMS / PKCS#7 / X.509 wire shapes
-  are not in the Web Crypto surface; rolling them in JS would mean
-  re-implementing X.509 in a non-audited substrate. Reusing LLO's
-  battle-tested crate keeps cloister and every other constellation
-  consumer on byte-equal cert handling. Per
-  [ADR-0007](../docs/adr/0007-interlace-substrate.md).
+`task rs:sign:helper` builds `leyline-sign-helper`, ley-line-open's program
+([ADR-0019](../docs/adr/0019-sign-only-helper-protocol.md)), from the commit
+`crates/cas/Cargo.toml` pins, and `task helper:start` runs it
+([GETTING-STARTED](../GETTING-STARTED.md#the-key-helper)).
