@@ -26,27 +26,8 @@ import { gzipSync } from "node:zlib";
 import { createShimServer, receiptPin, startShim } from "../../src/harness-shim/index.ts";
 import { base64Encode, base64UrlDecode } from "../../src/wire/base64.ts";
 import { INTERLACE_RECEIPT_HEADER } from "../../src/wire/receipts.ts";
+import { closed, listening, runIdentity } from "./fixtures/harness-shim.mjs";
 import { pinOf, receiptKey, receiptingGateway } from "./fixtures/receipting-gateway.mjs";
-
-/**
- * An identity made for this run: a key pair generated here, and a certificate
- * that is not one. Nothing here verifies the chain, only the signature.
- */
-async function runIdentity() {
-  const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
-  const jwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
-  return { certB64: "Y2VydA", privSeedB64: jwk.d, pubKeyB64: jwk.x };
-}
-
-/** Listen on an ephemeral loopback port, and say which. */
-async function listening(server) {
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  return server.address().port;
-}
-
-function closed(server) {
-  return new Promise((resolve) => server.close(resolve));
-}
 
 /** An answer of the edge's: a JSON-RPC result. */
 const RESULT = '{"jsonrpc":"2.0","id":1,"result":{"answer":"yes"}}';
@@ -77,7 +58,7 @@ async function shimBeforeGateway(t, options = {}) {
     sent: options.sent,
   });
   const gatewayOrigin = `http://127.0.0.1:${await listening(gateway)}`;
-  const identity = await runIdentity();
+  const { identity } = await runIdentity();
   const asked = { count: 0 };
   const receipts = options.receipts === undefined ? pinOf(key) : options.receipts;
   const shim = createShimServer({ port: 0, cloisterBaseUrl: gatewayOrigin, preserveAuth: false, receipts, receiptLog: null }, () => {
@@ -236,7 +217,7 @@ test("a header changed after it was signed is refused", async (t) => {
   refused(await send("/mcp"), said, "headers_hash mismatch");
 });
 
-test("an answer compressed after it was signed is refused, though fetch decodes its body", async (t) => {
+test("an answer compressed after it was signed is refused", async (t) => {
   const { send, said } = await shimBeforeGateway(t, {
     sent: async (signed) => {
       const compressed = gzipSync(new Uint8Array(await signed.arrayBuffer()));
@@ -246,7 +227,8 @@ test("an answer compressed after it was signed is refused, though fetch decodes 
       });
     },
   });
-  refused(await send("/mcp"), said, "headers_hash mismatch");
+  // What the receipt is held to is the content as it arrived, decoded by nobody.
+  refused(await send("/mcp"), said, "body_hash mismatch");
 });
 
 test("a status changed after it was signed is refused", async (t) => {

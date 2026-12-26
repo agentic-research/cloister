@@ -14,9 +14,12 @@ declares, and a target declares at least one. Amended 2026-12-23, below,
 four times: the shim's certificates come from the run that started it, or
 from a program it runs; the shim forwards a request to the gateway's MCP edge
 and vault proxy alone; it follows no redirect; and it relays a 2xx answer on
-the MCP edge once the answer's receipt verifies. Amended 2026-12-24, below:
-the shim keeps each receipt it verifies, with what the receipt commits to,
-before it relays the answer, and a run names it a file of the run's own.
+the MCP edge once the answer's receipt verifies. Amended 2026-12-24, below,
+twice: the shim keeps each receipt it verifies, with what the receipt commits
+to, before it relays the answer, and a run names it a file of the run's own;
+and it takes the actor's fingerprint as the gateway publishes it. Amended
+2026-12-26, below: the shim relays each message as it is, less what belongs to
+the connection it came on.
 
 ## Context
 
@@ -510,3 +513,86 @@ fingerprint that was written as 64 hex digits gains the prefix, in lowercase.
 `lint/test/harness-shim-receipts.test.mjs` holds the form, the default and each
 refusal, and puts the shim before a gateway that names an actor.
 `cli/test/harness/run-ends.test.mjs` holds what a run gives its shim.
+
+## Amendment 2026-12-26 — the shim relays each message as it is (`cloister-ca2582`)
+
+The shim asked the gateway with `fetch`, and relayed what `fetch` made of the
+answer. `fetch` writes its connection's header fields itself and refuses most of
+them from its caller, decodes an answer's content, and gives an answer that
+breaks off as an error in a stream. So, measured on Node 22.23.5 with a stand-in
+in the gateway's place:
+
+- A request with `Transfer-Encoding: chunked`, `Expect`, `Keep-Alive` or
+  `Upgrade` was answered 502 and never sent. Other fields of the harness's
+  connection were sent on, `TE` and the ones its `Connection` named among
+  them.
+- Of an answer's two `Set-Cookie` lines the harness received the last. An
+  answer's `Content-Length` was left out, a `HEAD`'s too, and content in a
+  coding `fetch` does not decode (zstd) came without the `Content-Encoding`
+  that names it.
+- A harness that left did not end the shim's request, so the provider went on
+  writing an answer nobody would read.
+- An answer the gateway broke off ended the shim's process, and a run's later
+  requests were refused.
+
+### Decision
+
+**The shim relays each message as it is, less what belongs to the connection
+it came on.** It asks the gateway with Node's own HTTP client
+(`src/harness-shim/index.ts`), which gives the lines of an answer as they came,
+decodes no content and follows no redirect.
+
+- *A connection's fields stay on it.* `relayedFields`
+  (`vault/src/relayed-fields.ts`) says which they are: `Connection` and each
+  field it names, `Keep-Alive`, `Proxy-Connection`, `TE`, `Transfer-Encoding`
+  and `Upgrade` (RFC 9110 §7.6.1), `Trailer`, `Expect`, `Proxy-Authenticate`
+  and `Proxy-Authorization`. They are the ones Go's reverse proxy removes
+  (`net/http/httputil`), and `Expect`, which the shim's own server answers.
+  Every other line goes on, in its order, however many have its name. The
+  vault reads its caller's fields by the same function (`forwardedHeaders`,
+  ADR-0082). It is written in `vault/src`, which imports nothing from `src/`
+  (`vault/NOTICE`).
+- *A name the shim writes is never the harness's*: `Host`, `Content-Length`,
+  the lease's `Authorization` and `X-Signet-*`, and `X-Harness-Authorization`,
+  which is sent in audit mode alone. The shim adds its lines after it has read
+  the harness's, so a harness that names one of them in its `Connection` has
+  none left out.
+- *Content goes on as its bytes*, in the coding it came in and with its length.
+  A lease signs a `GET`'s content, and a `HEAD`'s, as empty (interlace-spec
+  0.1.0 §3.2), so none is sent. An interim (1xx) answer, the text beside an
+  answer's status and a message's trailers are not relayed.
+- *On the vault proxy each end's leaving ends the other's exchange.* A harness
+  that leaves ends the shim's request, which stops the vault's request to the
+  provider (ADR-0082, amended twice 2026-12-23). An answer the gateway breaks
+  off breaks off for the harness, so it takes no part of one for the whole.
+- *On `/mcp` an exchange is carried to its end* once the harness's request is
+  whole, though the harness has left: the receipt is the operator's record of
+  what the gateway did, and a request the gateway may have served has one. An
+  answer that breaks off there is answered 502, with no byte of it.
+- *What failed is said on stderr*, by the error's code where Node gives it no
+  message. A harness that left is no failure, and nothing is said of it.
+- *The shim keeps its connections to the gateway, each idle for 4 seconds at
+  most.* workerd closes one that has been idle for 5 and says nothing of it
+  before, so a request sent on it then may be lost. Node's settings for its
+  client hold: the certificates it trusts, and a proxy from the environment
+  where `NODE_USE_ENV_PROXY` has it read one, which no run sets.
+
+### Alternatives considered
+
+- *Keeping `fetch` and repairing what it changes.* Some of it is not there to
+  repair: once `fetch` has read an answer, nothing says which coding its content
+  came in. The list would be `fetch`'s, and grow with it.
+- *A proxy library.* Node's client, `stream.pipeline` and one function that
+  names a connection's fields are what one would be used for here.
+
+### Tests
+
+`lint/test/harness-shim-relay.test.mjs` puts the shim between Node's own client
+and server: the lines, content and length of a request and of an answer, in
+custody and in audit; an answer's head sent before its content, and each part as
+it arrives; a harness that leaves before its request is whole, before the
+gateway answers and while it answers, and on `/mcp`; an answer that breaks off
+on each surface; a gateway that cannot be reached; one at an https origin; and
+how long a connection is kept. `lint/test/harness-shim-lifeline.test.mjs` starts
+the shim with a proxy in Node's environment.
+`vault/src/__tests__/relayed-fields.test.ts` holds the function.

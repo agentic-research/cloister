@@ -20,6 +20,8 @@
 //
 // Like the rest of vault/src, it imports nothing from src/.
 
+import { relayedFields } from "./relayed-fields.ts";
+
 /** How a declared service presents its credential upstream (credential-isolation/v1). */
 export type Injection =
   | { kind: "authorizationBearer" }
@@ -30,16 +32,14 @@ export type Injection =
 
 /**
  * Headers of the caller's hop to the gateway, which no request to an
- * upstream carries, whatever the service's strategy, by lowercase name.
+ * upstream carries, whatever the service's strategy, by lowercase name. The
+ * fields that are any connection's own are `relayedFields`'s to leave out.
  */
 export const HOP_HEADERS: readonly string[] = Object.freeze([
   // The caller's lease rides in `Authorization: Signet …`. A harness's own
   // `Authorization` reaches an upstream only as `X-Harness-Authorization`,
   // and only in an audit passthrough (`CALLER_CREDENTIAL_HEADERS`).
   "authorization",
-  // Credentials for a proxy, which apply to the next inbound proxy alone
-  // (RFC 9110 §11.7.2): the gateway.
-  "proxy-authorization",
   // What the platform, or a TLS terminator in front of the gateway, says of
   // the caller's hop: its address, location, route and client certificate.
   "cf-connecting-ip",
@@ -51,14 +51,6 @@ export const HOP_HEADERS: readonly string[] = Object.freeze([
   "x-forwarded-proto",
   "x-real-ip",
   "x-client-cert",
-  // Hop-by-hop fields, which a proxy does not forward (RFC 9110 §7.6.1),
-  // with each field the caller's `Connection` names (`forwardedHeaders`).
-  "connection",
-  "proxy-connection",
-  "keep-alive",
-  "te",
-  "transfer-encoding",
-  "upgrade",
   // The URL names the upstream's host, and the length is the body's as sent,
   // which `bodyField` rewrites.
   "host",
@@ -266,8 +258,8 @@ export function upstreamUrl(base: string, upstreamPath: string, search: string):
 /**
  * The caller's headers that a request to an upstream carries: lowercase
  * names, in the caller's order. None of the caller's hop to the gateway is
- * carried: `HOP_HEADERS`, `STRIPPED_PREFIXES`, and each field the caller's
- * `Connection` names, which RFC 9110 §7.6.1 has a proxy remove with it.
+ * carried: `HOP_HEADERS`, `STRIPPED_PREFIXES`, and the fields of the caller's
+ * connection, which no relay hands on (`relayedFields`).
  *
  * Whose credential the request carries decides the rest. With the vault's,
  * none of the caller's own is carried (`CALLER_CREDENTIAL_HEADERS`). With the
@@ -280,17 +272,9 @@ export function forwardedHeaders(
   headers: Iterable<[string, string]>,
   credential: CarriedCredential,
 ): Array<[string, string]> {
-  const entries = [...headers].map(([name, value]): [string, string] => [name.toLowerCase(), value]);
-  const connectionOptions = new Set(
-    entries
-      .filter(([name]) => name === "connection")
-      .flatMap(([, value]) => value.split(","))
-      .map((option) => option.trim().toLowerCase())
-      .filter((option) => option !== ""),
-  );
   const forwarded: Array<[string, string]> = [];
-  for (const [name, value] of entries) {
-    if (HOP_HEADERS.includes(name) || connectionOptions.has(name)) continue;
+  for (const [name, value] of relayedFields(headers)) {
+    if (HOP_HEADERS.includes(name)) continue;
     if (STRIPPED_PREFIXES.some((prefix) => name.startsWith(prefix))) continue;
     if (CALLER_CREDENTIAL_HEADERS.includes(name)) {
       if (credential === "vault") continue;

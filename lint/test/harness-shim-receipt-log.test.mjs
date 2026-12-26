@@ -30,27 +30,8 @@ import { base64Decode, base64Encode, base64UrlDecode } from "../../src/wire/base
 import { readCanonicalRequest } from "../../src/wire/lease-envelope.ts";
 import { committedHeaders, INTERLACE_RECEIPT_HEADER } from "../../src/wire/receipts.ts";
 import { verifyReceiptVArchival } from "../../src/wire/receipt-verify.ts";
+import { closed, listening, runIdentity } from "./fixtures/harness-shim.mjs";
 import { pinOf, receiptKey, receiptingGateway } from "./fixtures/receipting-gateway.mjs";
-
-/**
- * An identity made for this run: a key pair generated here, and a certificate
- * that is not one. Nothing here verifies the chain, only the signature.
- */
-async function runIdentity() {
-  const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
-  const jwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
-  return { certB64: "Y2VydA", privSeedB64: jwk.d, pubKeyB64: jwk.x };
-}
-
-/** Listen on an ephemeral loopback port, and say which. */
-async function listening(server) {
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  return server.address().port;
-}
-
-function closed(server) {
-  return new Promise((resolve) => server.close(resolve));
-}
 
 /** A directory of the test's own, removed after it. */
 function logDirectory(t) {
@@ -108,7 +89,7 @@ async function shimBeforeGateway(t, receiptLog) {
     },
   });
   const gatewayOrigin = `http://127.0.0.1:${await listening(gateway)}`;
-  const identity = await runIdentity();
+  const { identity } = await runIdentity();
   const shim = createShimServer(
     { port: 0, cloisterBaseUrl: gatewayOrigin, preserveAuth: false, receipts: pinOf(key), receiptLog },
     () => identity,

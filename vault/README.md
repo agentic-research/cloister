@@ -20,14 +20,15 @@ required by Apache 2.0 §4(c) and the divergence plan tracked in
 | File | Responsibility |
 |------|----------------|
 | `NOTICE` | Apache 2.0 §4(c) attribution + lift provenance + the AGPL re-licensing decision. |
-| `src/vault.ts` | The stored record and the storage interface (`VaultStorage`), the checks a credential passes before it is stored (`validateCredentialPayload`), the `allowedSubs` matcher (`checkAccess`), the constant-shape error body, and the strip of an upstream's response headers. |
+| `src/vault.ts` | The stored record and the storage interface (`VaultStorage`), the checks a credential passes before it is stored (`validateCredentialPayload`), the `allowedSubs` matcher (`checkAccess`), and the constant-shape error body. |
 | `src/inject.ts` | The one credential injection ([ADR-0082](../docs/adr/0082-one-credential-injection-applied-by-the-vault-as-declared.md)): the upstream request, computed from the declared strategy, the stored secret and the caller's request. Also what an upstream base is (`upstreamBaseRefusal`) and the one function that writes an upstream's URL (`upstreamUrl`). No platform types and no I/O. |
+| `src/relayed-fields.ts` | Which header fields of a message a relay hands on: each but the ones of the connection it came on (RFC 9110 §7.6.1). The vault reads a caller's fields by it, and the harness shim ([`src/harness-shim`](../src/harness-shim/README.md)) each message's. |
 | `src/crypto.ts` | AES-256-GCM envelope encryption. KEK (key-encryption-key) wraps a per-credential DEK (data-encryption-key). Pure Web Crypto — no npm deps. |
 | `src/handler.ts` | The denial audit: the structured record logged when the vault refuses a call. The request handler that came with the library went with ADR-0082. |
 | `src/kek-source.ts` | Pluggable KEK resolution. Accepts URL-driven sources: `env://NAME`, `http(s)://helper/...`, `keychain://`, `apple-password://`, `keyring://`, `op://`, `secret-tool://`. See ADR-0014; the helper-backed schemes resolve via the `leyline-sign-helper` Rust binary (ADR-0019). |
 | `src/kek-scope.ts` | Whose KEK a credential is sealed under: one derived per tenant from the cluster's, one a service declares, or one per peer (ADR-0030 §A3). |
 | `src/rate-bucket.ts` | The token bucket behind the Durable Object's rate budget, as pure functions over a state the Durable Object stores. |
-| `src/__tests__/` | Vitest suites — vault.test (storage + access), encryption.test (crypto primitives), vault-security.test (privilege boundary, the upstream rule), vault-adversarial.test (active-attack scenarios), kek-source.test (URL dispatch), kek-scope.test, rate-bucket.test, denial-audit.test. |
+| `src/__tests__/` | Vitest suites — vault.test (storage + access, what a request to an upstream carries), relayed-fields.test, encryption.test (crypto primitives), vault-security.test (privilege boundary, the upstream rule), vault-adversarial.test (active-attack scenarios), kek-source.test (URL dispatch), kek-scope.test, rate-bucket.test, denial-audit.test. |
 
 ## How it's wired in
 

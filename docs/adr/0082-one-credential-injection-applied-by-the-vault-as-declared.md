@@ -224,7 +224,10 @@ base.
   §11.7.2); what the platform or a TLS terminator says of the hop; the
   hop-by-hop fields, with each field `Connection` names, which a proxy
   removes (RFC 9110 §7.6.1); and `Host` and `Content-Length`, which the URL
-  and the body sent decide (`HOP_HEADERS`, `STRIPPED_PREFIXES`).
+  and the body sent decide (`HOP_HEADERS`, `STRIPPED_PREFIXES`). Since
+  2026-12-26 one function names a connection's own fields for the vault and for
+  the harness shim (`relayedFields`, `vault/src/relayed-fields.ts`), `Trailer`,
+  `Expect` and `Proxy-Authenticate` among them (ADR-0040, amended that day).
 - *The caller's own credentials, only in an audit passthrough.* `Cookie`,
   `DPoP`, and `X-Harness-Authorization`, carried as the `Authorization` it is
   (`CALLER_CREDENTIAL_HEADERS`). A request with the vault's credential

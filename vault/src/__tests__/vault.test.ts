@@ -314,6 +314,8 @@ describe("a request to an upstream goes to it alone (ADR-0082, amended 2026-12-2
     ["Keep-Alive", "timeout=5"],
     ["Proxy-Connection", "keep-alive"],
     ["TE", "trailers"],
+    ["Trailer", "X-Sum"],
+    ["Expect", "100-continue"],
     ["Upgrade", "websocket"],
     ["Host", "gateway.example.com"],
     ["Content-Length", "2"],

@@ -114,9 +114,41 @@ certificate:
 | a target that is not a path (absolute-form, `*`) | `400 {"error":"shim_not_a_path"}` |
 
 It signs the URL it sends: the gateway's origin, then the path and the query
-as the parser writes them, which is what Node's fetch writes on the request
+as the parser writes them, which is what Node's client writes on the request
 line, so neither a fragment nor a `?` with no query after it is sent or
 signed.
+
+It relays each message as it is (ADR-0040, amended 2026-12-26): the harness's
+request with each of its header lines, and the gateway's answer with its
+status and each of its header lines, each message's content in the coding it
+came in, with its length. Two kinds of line stay behind:
+
+- What belongs to one connection
+  ([`relayedFields`](../../vault/src/relayed-fields.ts), RFC 9110 §7.6.1):
+  `Connection` and each field it names, `Keep-Alive`, `Proxy-Connection`,
+  `TE`, `Trailer`, `Transfer-Encoding`, `Upgrade`, `Expect`, which the shim
+  answers itself, `Proxy-Authenticate` and `Proxy-Authorization`. So do an
+  interim (1xx) answer, the text beside an answer's status, and trailers.
+- What the shim writes itself, which is never the harness's: `Host`,
+  `Content-Length`, the lease's `Authorization` and `X-Signet-*`, and
+  `X-Harness-Authorization`, which carries the harness's own `Authorization`
+  in an audit run and is sent in no other.
+
+A lease signs a `GET`'s content, and a `HEAD`'s, as empty (interlace-spec 0.1.0
+§3.2), so the shim sends none on.
+
+What becomes of an exchange that one end leaves, or that fails:
+
+| What happens | On the vault proxy | On `/mcp` |
+|---|---|---|
+| the harness leaves | the shim ends its request to the gateway, and the vault its request to the provider | once the harness's request is whole, the exchange is carried to its end: its receipt is the operator's record of what the gateway did |
+| an answer breaks off | the harness's answer breaks off too, and the shim says so on stderr | `502 {"error":"shim_failure"}`, and no byte of the answer; the shim says why on stderr |
+| the gateway cannot be reached | `502 {"error":"shim_failure"}`; the shim says why on stderr | the same |
+
+It asks the gateway with Node's own client, so Node's settings hold: the
+certificates Node trusts, and a proxy from the environment where
+`NODE_USE_ENV_PROXY=1` has Node read one. A run gives its shim no such
+variable.
 
 It follows no redirect. A 3xx the gateway answers with, an upstream's that the
 vault relays among them, is the answer the shim relays, with its `Location` as
@@ -258,9 +290,15 @@ The shim doesn't change that boundary; it only carries the lease.
   `verifyAndUpsertLease` through `VaultProxyRoute`: a shim-signed request passes
   (200, vaulted key injected upstream), a tampered signature is rejected (401),
   a bare stock-harness request is rejected (401).
-- **The Node forwarder** — the request path forwards verbatim, the harness's
-  bare `Authorization` is stripped, all four Signet headers are attached, and
-  the SSE response streams back with `content-type` preserved (unbuffered).
+- **What it relays** — `lint/test/harness-shim-relay.test.mjs` puts the shim
+  between Node's own client and server, which report header lines as they came,
+  and watches each line of a message go on but its connection's and the ones the
+  shim writes, content go on in its coding and with its length, and an answer's
+  head and each part of its content as it arrives; a harness that leaves end
+  the vault's request, and on `/mcp` leave its receipt kept; an answer that
+  breaks off do so for the harness, the next request answered; and a gateway
+  asked over TLS, on a connection the shim keeps for less time than workerd
+  does.
 - **What it forwards** — `lint/test/harness-shim-surfaces.test.mjs` sends the
   shim other routes the gateway serves, and targets that are not paths, and
   watches it answer each itself, asking for no certificate and sending
@@ -288,7 +326,8 @@ The shim doesn't change that boundary; it only carries the lease.
   the identity checks, the renewal, the run's channel and the program, with
   certificates a run's authority issued; `lint/test/harness-shim-lifeline.test.mjs`
   starts the shim as a run does, and watches it ask over its channel, sign with
-  what it is given, and end when the channel closes.
+  what it is given, ask the gateway through a proxy its Node is told of, and end
+  when the channel closes.
 
 ## Type-checking
 
