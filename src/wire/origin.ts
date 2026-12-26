@@ -16,6 +16,10 @@
 // This is APAS L4 ("Verified Inputs") vocabulary. L3 proves the dispatch stayed
 // inside its declared boundary and states plainly what it does not prove: that
 // the inputs were not poisoned.
+//
+// What a set is, its one text, its digest and what a reader derives from it are
+// interlace-spec 0.2.0-draft ORIGINS.md's, whose vectors this module reproduces
+// (test/spec/interlace-origins.test.ts).
 
 import { sha256 } from "./receipts.ts";
 
@@ -36,7 +40,7 @@ import { sha256 } from "./receipts.ts";
  *      already treats CA authority.
  */
 export interface OriginEntry {
-  /** Where the content came from. Opaque to this module — a URI, a peer ref. */
+  /** A source the content derives from: never empty, compared as text, and resolved by nothing here. */
   readonly uri: string;
   /**
    * The authority asserting that `uri` is the source. Empty string means
@@ -49,7 +53,7 @@ export interface OriginEntry {
   readonly vouchedBy: string;
 }
 
-/** A canonically-ordered, deduplicated set of origins. */
+/** A set of origins. `unionOrigins` gives one in its canonical order, each origin once. */
 export type OriginSet = readonly OriginEntry[];
 
 /**
@@ -218,10 +222,10 @@ export function unvouchedOrigin(uri: string): OriginEntry {
  * reads as verified provenance while being a guess, so a consumer that trusts it
  * ends up worse off than one that knew nothing.
  *
- * Canonical ordering (ASCII by uri, then vouchedBy) because this value is
- * recorded alongside a content digest and compared across implementations —
- * same discipline as confinement/v1 §7 canonical JSON. Dedup is by the PAIR:
- * the same uri vouched by two different authorities is two facts, not one.
+ * In the set's canonical order, by `uri` and then `vouchedBy`, each by its
+ * UTF-16 code units, as JavaScript compares strings (ORIGINS.md §3). Dedup is
+ * by the PAIR: the same uri vouched by two different authorities is two facts,
+ * not one.
  */
 export function unionOrigins(...sets: OriginSet[]): OriginSet {
   const seen = new Map<string, OriginEntry>();
@@ -280,24 +284,28 @@ export function mayAttestFully(confidence: Confidence): boolean {
 }
 
 /**
- * Serialize for storage next to a content digest. Canonical: the array is
- * already ordered by `unionOrigins`, and the object keys are emitted in a fixed
- * order rather than whatever insertion produced, so equal sets serialize to
- * equal bytes across implementations.
+ * The set's canonical text (ORIGINS.md §3), which a row keeps and a receipt's
+ * digest is over. One set has one text, whatever order `origins` is in, and
+ * JSON.stringify writes a string as RFC 8785 has it.
  */
 export function serializeOrigins(origins: OriginSet): string {
-  return JSON.stringify(origins.map((o) => ({ uri: o.uri, vouchedBy: o.vouchedBy })));
-}
-
-/** Whether `value` is an entry as `serializeOrigins` writes one: its two texts and nothing else. */
-function isOriginEntry(value: unknown): value is OriginEntry {
-  if (typeof value !== "object" || value === null) return false;
-  const { uri, vouchedBy, ...rest } = value as Record<string, unknown>;
-  return typeof uri === "string" && typeof vouchedBy === "string" && Object.keys(rest).length === 0;
+  return JSON.stringify(unionOrigins(origins).map(({ uri, vouchedBy }) => ({ uri, vouchedBy })));
 }
 
 /**
- * Read a stored origin set back.
+ * Whether `value` gives an origin its two texts, each as ORIGINS.md §2 has it.
+ * Anything more it holds, `parseOrigins` refuses by the set's text.
+ */
+function isOriginEntry(value: unknown): value is OriginEntry {
+  const { uri, vouchedBy } = (value ?? {}) as Record<string, unknown>;
+  return typeof uri === "string" && uri !== "" && uri.isWellFormed()
+    && typeof vouchedBy === "string" && vouchedBy.isWellFormed()
+    && (uri !== UNNAMED_ORIGIN.uri || vouchedBy === UNNAMED_ORIGIN.vouchedBy);
+}
+
+/**
+ * Read a stored origin set back, from its canonical text and from no other
+ * (ORIGINS.md §5).
  *
  * Returns an EMPTY set for absent or malformed input, which then derives
  * origin-unknown rather than throwing. Deliberate: a row written before ADR-0065
@@ -307,8 +315,10 @@ function isOriginEntry(value: unknown): value is OriginEntry {
  * the one unacceptable reading.
  *
  * A set is read whole or not at all: an entry that cannot be read is a source
- * the rest would be read without, so a set that holds one is malformed
- * (ADR-0065, amended 2026-12-26).
+ * the rest would be read without, so a set that holds one is malformed. So is
+ * JSON that is not written as `serializeOrigins` writes the set it gives, such
+ * as one out of order or with a member twice, which one parser reads one way
+ * and another another (ADR-0065, amended twice 2026-12-26).
  */
 export function parseOrigins(raw: string | null | undefined): OriginSet {
   if (!raw) return [];
@@ -322,16 +332,19 @@ export function parseOrigins(raw: string | null | undefined): OriginSet {
     // "this row makes no provenance claim".
     return [];
   }
-  return Array.isArray(value) && value.every(isOriginEntry) ? unionOrigins(value) : [];
+  if (!Array.isArray(value) || !value.every(isOriginEntry)) return [];
+  return serializeOrigins(value) === raw ? value : [];
 }
 
 /**
- * SHA-256 over the canonical serialization of an origin set (ADR-0065 phase 2b).
+ * SHA-256 over an origin set's canonical text: a receipt's `origins_hash`
+ * (ORIGINS.md §4; ADR-0065 phase 2b).
  *
  * A receipt commits to this DIGEST, never to the set itself, and threat model
  * §21.3 is why: a receipt travels to the caller in a response header, so putting
  * source URIs there would publish what an agent read to everyone who sees the
- * response — on the surface where peer existence was already an oracle. Whoever
+ * response — on the surface where peer existence was already an oracle. The
+ * digest does not hide a set that can be guessed (ORIGINS.md §7). Whoever
  * is given the set checks it against the digest. The gateway keeps no copy of
  * the set it commits to: it writes the set from its declaration for each answer
  * (`ToolBackend.contentOrigin`).
