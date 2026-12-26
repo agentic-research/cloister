@@ -18,7 +18,7 @@ Top-level files cover cross-cutting surfaces:
 | `mcp-auth.test.ts` | End-to-end auth path: lease middleware + edge interaction. |
 | `bead-store.test.ts` | BeadStore DO as an MCP server: `tools/call` alone, each tool's arguments read by its schema, a bead it does not hold as the tool's failure (`isError`), search as text, the id it gives a bead (a version 4 UUID), and the column a table made before `content_hash` gains. |
 | `blob-store.test.ts` | BlobStore DO: `put` / `get` round-trip, digest stability, each write whole or not at all, and a blob over 32 MiB, which no one call to the object carries. |
-| `trust-store.test.ts` | TrustStore DO RPCs: lease-and-chain advance, attestation append, pending enqueue. |
+| `trust-store.test.ts` | TrustStore DO RPCs: lease-and-chain advance, and `applyAttestation`, which appends a write's row or keeps the write pending, with the caller's half of it (`attest`), which makes a call that failed once more. |
 | `vault-store.test.ts` | CredentialVault DO: storage, identity gating, KEK source dispatch. |
 | `helpers/` | Shared test fixtures — `signed-request.ts` builds a valid lease envelope for any test that hits `/mcp`; `disclosure-check.ts` checks a disclosure page's records as a holder of the page and the master key does (interlace-spec 0.2.0-draft `DISCLOSURE.md` §5); `refuse-rows.ts` makes a store's table refuse rows, for a test of what follows a write that fails, or takes it away, for one of what follows a read that fails. |
 

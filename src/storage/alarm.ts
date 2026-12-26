@@ -34,18 +34,19 @@ export async function bringAlarmForward(storage: AlarmStorage, at: number | null
 /**
  * One run of the alarm of the object `target` names. `work` is given the time,
  * does what is due, and answers when there is more, or null for none, which
- * the alarm is set for. Work that throws is logged, and the next run is
- * `RUN_AGAIN_MS` on, however many have failed.
+ * the alarm is set for. Work that awaits lets other calls run in between, so
+ * it reads when there is more last. Work that throws is logged, and the next
+ * run is `RUN_AGAIN_MS` on, however many have failed.
  */
 export async function runAlarm(
   storage: AlarmStorage,
   target: string,
-  work: (nowMs: number) => number | null,
+  work: (nowMs: number) => number | null | Promise<number | null>,
 ): Promise<void> {
   const now = Date.now();
   let next: number | null;
   try {
-    next = work(now);
+    next = await work(now);
   } catch (error) {
     logEvent("error", { target, op: "alarm", outcome: "run_failed", err: error });
     next = now + RUN_AGAIN_MS;

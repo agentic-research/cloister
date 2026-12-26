@@ -10,8 +10,10 @@ import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { vi } from "vitest";
 import type { TrustStore } from "../../src/trust-store.ts";
 import type { AttestationWrite } from "../../src/storage/peer-attestations.ts";
+import type { BeadStore } from "../../src/beads.ts";
 import { enqueuePending } from "../../src/storage/pending-attestations.ts";
 import type { Env } from "../../src/types.ts";
+import { refuseRows, takeRows } from "./refuse-rows.ts";
 
 let stores = 0;
 
@@ -34,19 +36,28 @@ export function withTrustStoreOfItsOwn<E extends Env>(base: E): E {
 // The store's alarm lands a pending attestation at its retry (ADR-0012,
 // amended 2026-12-24), and the pool runs an alarm when its time comes by the
 // machine's clock. So a test decides when a pending row lands, with these
-// two, and leaves no alarm about to run behind it.
+// three, and leaves no alarm about to run behind it.
 
 /**
  * Put a pending attestation in a store and leave its alarm where it is, for
- * a test of what reads a pending row. The store's own enqueue sets the alarm
- * for the row's retry (`TrustStore.enqueuePendingAttestation`), so a write
- * enqueued through it at a time long past lands at once, under the test.
+ * a test of what reads a pending row. The store sets its alarm for the retry
+ * of a write it keeps (`TrustStore.applyAttestation`), so one it keeps at a
+ * time long past lands at once, under the test.
  */
-export function holdPending(
-  stub: DurableObjectStub<TrustStore>,
-  write: AttestationWrite,
-): Promise<{ enqueued: boolean }> {
+export function holdPending(stub: DurableObjectStub<TrustStore>, write: AttestationWrite): Promise<void> {
   return runInDurableObject(stub, (_, state) => enqueuePending(state.storage.sql, write));
+}
+
+/**
+ * Hand a store a write its chain does not take, so the store keeps it pending
+ * as it does any, its alarm set for the row's retry. The chain takes rows
+ * again after it.
+ */
+export async function leavePending(stub: DurableObjectStub<TrustStore>, write: AttestationWrite): Promise<void> {
+  await refuseRows(stub, "peer_attestations");
+  const row = await stub.applyAttestation(write);
+  await takeRows(stub, "peer_attestations");
+  if (row !== null) throw new Error("leavePending: the chain took the write");
 }
 
 /**
@@ -56,7 +67,9 @@ export function holdPending(
  * time, so the pool does not run it under a later test. Answers whether an
  * alarm was set, as `runDurableObjectAlarm` does.
  */
-export async function runAlarmAfter(stub: DurableObjectStub<TrustStore>, ms: number): Promise<boolean> {
+export async function runAlarmAfter<T extends TrustStore | BeadStore>(
+  stub: DurableObjectStub<T>, ms: number,
+): Promise<boolean> {
   if (vi.isFakeTimers()) {
     throw new Error("runAlarmAfter: the test's clock is faked already; move it and call runDurableObjectAlarm");
   }

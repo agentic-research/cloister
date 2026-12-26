@@ -3,7 +3,7 @@
 // What sets an object's alarm (`src/storage/alarm.ts`; ADR-0012, amended
 // 2026-12-26), over storage that is one time or none. The stores' own tests
 // run their alarms where the stores are (`trust-store-alarm.test.ts`,
-// `blob-store-alarm.test.ts`).
+// `blob-store-alarm.test.ts`, `bead-store-alarm.test.ts`).
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RUN_AGAIN_MS, bringAlarmForward, runAlarm, type AlarmStorage } from "../../src/storage/alarm.ts";
@@ -54,6 +54,18 @@ describe("runAlarm", () => {
     expect([times, storage.sets]).toEqual([[NOW], [NOW + 5]]);
   });
 
+  it("waits for work that takes time, and reads when there is more once it has ended", async () => {
+    const storage = alarmSetFor(null);
+    const steps: string[] = [];
+    await runAlarm(storage, "a_store", async (nowMs) => {
+      steps.push("begun");
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      steps.push("ended", `alarm set ${storage.sets.length} times`);
+      return nowMs + 5;
+    });
+    expect([steps, storage.sets]).toEqual([["begun", "ended", "alarm set 0 times"], [NOW + 5]]);
+  });
+
   it("sets none when the work says there is no more", async () => {
     const storage = alarmSetFor(null);
     await runAlarm(storage, "a_store", () => null);
@@ -70,9 +82,12 @@ describe("runAlarm", () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const storage = alarmSetFor(null);
     await runAlarm(storage, "a_store", () => { throw new TypeError("no work today"); });
-    expect(storage.sets).toEqual([NOW + RUN_AGAIN_MS]);
+    storage.at = null;
+    await runAlarm(storage, "a_store", () => Promise.reject(new TypeError("nor later")));
+    expect(storage.sets).toEqual([NOW + RUN_AGAIN_MS, NOW + RUN_AGAIN_MS]);
     expect(error.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual([
       { target: "a_store", op: "alarm", outcome: "run_failed", err: { type: "TypeError", message: "no work today" } },
+      { target: "a_store", op: "alarm", outcome: "run_failed", err: { type: "TypeError", message: "nor later" } },
     ]);
   });
 

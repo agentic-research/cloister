@@ -25,9 +25,23 @@ import {
   valueResult,
   type CallToolResult,
 } from "./backends.ts";
-import type { Digest } from "./storage/types.ts";
+import { logEvent } from "./obs/log.ts";
+import { bringAlarmForward, runAlarm } from "./storage/alarm.ts";
+import type { AttestationWrite } from "./storage/peer-attestations.ts";
+import {
+  PENDING_BATCH,
+  SCHEMA_PENDING_ATTESTATIONS,
+  backoffNextRetry,
+  commitPending,
+  dueRetries,
+  earliestRetryAt,
+  enqueuePending,
+  recordFailedAttempt,
+  writeOf,
+} from "./storage/pending-attestations.ts";
 import { isServedTool, toolArguments } from "./tool-schemas/arguments.ts";
 import type { ArgsOf } from "./tool-schemas/index.ts";
+import { attest } from "./trust-store.ts";
 
 /** The most beads one `bead_list` result holds; a client reads the rest a page at a time (`BeadStore.page`). */
 const LIST_PAGE = 100;
@@ -37,12 +51,19 @@ const SEARCH_PAGE = 50;
 
 // BeadStore is BUNDLE-LAYER per ADR-0011's three-criterion test (per-repo,
 // idFromName(repo) — many instances per cluster, not singleton). It holds
-// only work-item state — beads + comments. Trust state (peer_attestations,
-// peer_lease_counters, future vault) lives in `TrustStore` (hypervisor-
-// layer, singleton per cluster) at `src/trust-store.ts`. The 2026-05-09
-// adversarial review identified that putting trust state here violated the
-// boundary criteria; the fix moved peer_lease_counters out and reserved
-// the same DO class (TrustStore) for future peer_attestations + vault.
+// work-item state — beads + comments. Trust state (peer_attestations,
+// peer_lease_counters) lives in `TrustStore` (hypervisor-layer, singleton
+// per cluster) at `src/trust-store.ts`: the 2026-05-09 adversarial review
+// found that putting it here violated the boundary criteria.
+//
+// ── A bead is staged, then shown (ADR-0012, amended 2026-12-26) ──────────
+//
+// A bead `writeBead` writes is owed an attestation, which is TrustStore's to
+// keep, and no transaction spans two stores. So the bead waits in
+// `staged_beads`, which no tool reads, and its write in this store's
+// `pending_attestations`, until TrustStore has the write. Then the bead moves
+// to `beads`, where the tools read it. What this store holds of the
+// attestation is the write on its way, never its place in a peer's chain.
 //
 // ── `content_hash` column (cloister-492c08, wrangler v5) ─────────────────
 //
@@ -59,8 +80,11 @@ const SEARCH_PAGE = 50;
 // hashed whole (ADR-0003, amended 2026-12-22). The JSON-RPC `bead_create`,
 // which a call reaches only when the lease gate is off, takes neither an id
 // nor a digest from its caller, and leaves the column unset.
-const SCHEMA = `
-CREATE TABLE IF NOT EXISTS beads (
+//
+// One definition makes both tables, so a row `beads` would refuse is refused
+// when it is staged, before anything attests it.
+const beadTable = (name: "beads" | "staged_beads"): string => `
+CREATE TABLE IF NOT EXISTS ${name} (
   id          TEXT PRIMARY KEY,
   title       TEXT NOT NULL,
   description TEXT NOT NULL DEFAULT '',
@@ -74,7 +98,10 @@ CREATE TABLE IF NOT EXISTS beads (
   notes       TEXT,
   content_hash TEXT
 );
+`;
 
+const SCHEMA = `
+${beadTable("beads")}
 CREATE TABLE IF NOT EXISTS comments (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   bead_id    TEXT NOT NULL REFERENCES beads(id),
@@ -82,7 +109,13 @@ CREATE TABLE IF NOT EXISTS comments (
   author     TEXT NOT NULL DEFAULT 'unknown',
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+${beadTable("staged_beads")}
+${SCHEMA_PENDING_ATTESTATIONS}
 `;
+
+/** The columns of a bead's row, as every statement that writes one names them. */
+const BEAD_COLUMNS =
+  "id, title, description, state, priority, labels, created_at, updated_at, created_by, repo, notes, content_hash";
 
 /**
  * The one column the `beads` table gained after stores held it:
@@ -114,6 +147,9 @@ export class BeadStore extends DurableObject<Env> {
     super(ctx, env);
     this.db = ctx.storage.sql;
     this.initSchema();
+    // No method runs before the alarm is set (blockConcurrencyWhile) for a
+    // bead a start finds staged.
+    ctx.blockConcurrencyWhile(() => bringAlarmForward(ctx.storage, earliestRetryAt(this.db)));
   }
 
   private initSchema(): void {
@@ -127,21 +163,102 @@ export class BeadStore extends DurableObject<Env> {
   }
 
   /**
-   * Write the bead the bead_create orchestrator hashed, with its digest: the
-   * per-repo write of ADR-0012's handoff. Every field of the row is the
-   * bead's, its timestamps included, so a reader that recomputes
-   * `digest(canonical(bead))` from the row gets `contentHash` (ADR-0003,
-   * amended 2026-12-22). An id the store already holds is refused by the
-   * table's key: a bead is written once. A write that fails throws the
-   * store's reason, and writes no row.
+   * Write the bead the bead_create orchestrator hashed, and the attestation it
+   * is owed: ADR-0012's handoff from this store on (amended 2026-12-26). Once
+   * this answers, the tools show the bead, and TrustStore has its
+   * attestation, in its peer's chain or pending.
+   *
+   * Every field of the row is the bead's, its timestamps included, so a
+   * reader that recomputes `digest(canonical(bead))` from the row gets
+   * `attestation.contentHash` (ADR-0003, amended 2026-12-22). A bead is
+   * written once: an id the store holds, shown or staged, is refused. A stage
+   * that fails throws the store's reason, and writes nothing.
+   *
+   * A handoff that ends after its stage, with the process or because
+   * TrustStore took nothing, leaves the bead staged, and the alarm takes it up
+   * again until it is shown. This throws then, and names the bead. The bead is
+   * not dropped: TrustStore may have its attestation though the answer was
+   * lost, and a chain gives no row back.
    */
-  writeBead(bead: Bead, contentHash: Digest): void {
-    this.query(
-      `INSERT INTO beads (id, title, description, state, priority, labels, created_at, updated_at, created_by, repo, notes, content_hash)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      bead.id, bead.title, bead.description, bead.state, bead.priority, JSON.stringify(bead.labels),
-      bead.created_at, bead.updated_at, bead.created_by ?? null, bead.repo, bead.notes ?? null, contentHash,
-    );
+  async writeBead(bead: Bead, attestation: Omit<AttestationWrite, "beadId">): Promise<void> {
+    const write: AttestationWrite = { ...attestation, beadId: bead.id };
+    // The alarm first: one set for no bead finds nothing to do, and a staged
+    // bead with no alarm waits for a call.
+    const now = Date.now();
+    await bringAlarmForward(this.ctx.storage, backoffNextRetry(0, now));
+    this.stage(bead, { ...write, nowMs: now });
+    try {
+      await this.handOver(write);
+    } catch (error) {
+      logEvent("warn", {
+        target: "bead_store", op: "write_bead", outcome: "left_staged",
+        bead_id: bead.id, content_hash: write.contentHash, err: error,
+      });
+      const reason = error instanceof Error ? error.message : String(error);
+      throw new Error(`bead ${bead.id} is staged, and not shown yet: ${reason}. The store tries again until it is`, { cause: error });
+    }
+  }
+
+  /** Hold a bead, and the write it is owed, where no tool reads them: one step. */
+  private stage(bead: Bead, write: AttestationWrite): void {
+    this.ctx.storage.transactionSync(() => {
+      if (this.query("SELECT 1 FROM beads WHERE id = ?", bead.id).toArray().length > 0) {
+        throw new Error(`the store holds a bead ${bead.id}`);
+      }
+      this.query(
+        `INSERT INTO staged_beads (${BEAD_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        bead.id, bead.title, bead.description, bead.state, bead.priority, JSON.stringify(bead.labels),
+        bead.created_at, bead.updated_at, bead.created_by ?? null, bead.repo, bead.notes ?? null, write.contentHash,
+      );
+      enqueuePending(this.db, write);
+    });
+  }
+
+  /**
+   * Hand a staged bead's write to TrustStore, then show the bead. Both are
+   * made once however often this runs, so a run of the alarm may overlap the
+   * call that staged the bead. Answers whether this run showed it.
+   */
+  private async handOver(write: AttestationWrite): Promise<boolean> {
+    await attest(this.env, write);
+    return this.show(write);
+  }
+
+  /** Move a staged bead to where the tools read it, and end its write's wait: one step. */
+  private show(write: AttestationWrite): boolean {
+    const id = write.beadId ?? null;
+    return this.ctx.storage.transactionSync(() => {
+      const shown = this.query(
+        `INSERT INTO beads (${BEAD_COLUMNS}) SELECT ${BEAD_COLUMNS} FROM staged_beads WHERE id = ? RETURNING id`, id,
+      ).toArray();
+      this.query("DELETE FROM staged_beads WHERE id = ?", id);
+      commitPending(this.db, write);
+      return shown.length > 0;
+    });
+  }
+
+  /**
+   * Take up each staged bead whose next try is due, up to a batch, and say
+   * when there is more, which the alarm is set for. A try that fails is
+   * logged and counted on the write, which sets its next, and the rest go on.
+   */
+  override alarm(): Promise<void> {
+    return runAlarm(this.ctx.storage, "bead_store", async (now) => {
+      for (const row of dueRetries(this.db, now, PENDING_BATCH)) {
+        const bead = { bead_id: row.bead_id, content_hash: row.content_hash };
+        try {
+          const shown = await this.handOver(writeOf(row, Date.now()));
+          if (shown) logEvent("info", { target: "bead_store", op: "alarm", outcome: "staged_bead_shown", ...bead });
+        } catch (error) {
+          logEvent("warn", {
+            target: "bead_store", op: "alarm", outcome: "attempt_failed", ...bead,
+            retries_failed: row.attempts + 1, err: error,
+          });
+          recordFailedAttempt(this.db, row.peer_fp, row.content_hash, Date.now());
+        }
+      }
+      return earliestRetryAt(this.db);
+    });
   }
 
   /**

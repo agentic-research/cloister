@@ -471,7 +471,7 @@ export class McpEdgeRoute implements EdgeRoute {
       return receiptedAnswer(accepted, env, identity, lease, "mcp_edge");
     }
 
-    const out = await this.dispatch(message.req, env, lease, nowMs, sessionless);
+    const out = await this.dispatch(message.req, env, lease, nowMs, sessionless, ctx);
 
     // ── 2026-07-28 result shape (cloister-c8e3bd) ─────────────────────────
     //
@@ -567,6 +567,7 @@ export class McpEdgeRoute implements EdgeRoute {
     lease:       VerifiedLease | undefined,
     nowMs:       number,
     sessionless: boolean,
+    ctx:         AfterAnswer,
   ): Promise<JsonRpcResponse> {
     const peerFp = lease?.peerFp ?? ANONYMOUS_PEER;
     const method = req.method;
@@ -660,7 +661,7 @@ export class McpEdgeRoute implements EdgeRoute {
         });
       }
       case "tools/call":
-        return this.callTool(req, env, lease, nowMs);
+        return this.callTool(req, env, lease, nowMs, ctx);
       case "ping":
         // REMOVED in 2026-07-28 (with logging/setLevel and roots notify) —
         // not deprecated, removed. Legacy clients keep it for the 2025-11-25
@@ -727,6 +728,7 @@ export class McpEdgeRoute implements EdgeRoute {
     env:   Env,
     lease: VerifiedLease | undefined,
     nowMs: number,
+    ctx:   AfterAnswer,
   ): Promise<JsonRpcResponse> {
     // The params a call uses, read before any backend is asked: on the
     // sessionless revision its definition held them before the gate
@@ -751,7 +753,8 @@ export class McpEdgeRoute implements EdgeRoute {
     //
     // `bead_create` is the §13.4 cross-DO state-boundary write. ADR-0012
     // requires the BlobStore → BeadStore → TrustStore handoff; the
-    // orchestrator runs that pipeline as a single tool call.
+    // orchestrator runs that pipeline as a single tool call, to its end
+    // though the caller leaves (`ctx`).
     //
     // Active only when the lease gate is ON (i.e. `lease` is defined).
     // With the gate off there is no cert/sig material to write an
@@ -772,6 +775,7 @@ export class McpEdgeRoute implements EdgeRoute {
             requestCanon: lease.requestCanon,
           },
           nowMs,
+          afterAnswer: ctx,
         });
         return okResponse(req.id, writtenToolResult(valueResult(result)));
       } catch (e) {

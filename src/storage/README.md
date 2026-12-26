@@ -70,16 +70,21 @@ flowchart LR
     BEAD["BeadStore.writeBead<br/>(per-repo DO)"]
     TRUST["TrustStore.applyAttestation<br/>(singleton DO)"]
     PEND["pending-attestations<br/>(retry queue)"]
+    SHOWN["the bead is shown"]
 
     BCO --> BLOB --> BEAD
-    BCO -.->|same digest| TRUST
-    TRUST -.->|on failure| PEND
+    BEAD -->|"the attestation it is owed,<br/>by the same digest"| TRUST
+    TRUST -.->|a row the chain does not take| PEND
+    TRUST -->|it has the attestation| SHOWN
 ```
 
-`bead-canonical.ts` produces the digest that flows through both arms.
+`bead-canonical.ts` produces the digest that flows through each store.
 The fact that the digest is **byte-stable across DOs** is what makes
 the handoff content-addressed — ADR-0003 + ADR-0012 + threat-model §6
-all depend on this property.
+all depend on this property. `pending-attestations.ts` is the queue of both
+stores: TrustStore's, of the writes its chain did not take, and BeadStore's,
+of the ones its staged beads are owed. Each store's alarm drains its own
+(`alarm.ts`; ADR-0012, amended twice 2026-12-26).
 
 ## Decisions
 

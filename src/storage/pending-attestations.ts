@@ -1,30 +1,36 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// pending_attestations — the attestation writes that did not land on their
-// first try, kept until they do (ADR-0012, amended 2026-12-24; threat model
-// §8). The table lives in TrustStore beside `peer_attestations`, the chain it
-// feeds, so a retry is one store's transaction, and the disclosure page tells
-// three states of a peer's chain apart:
+// pending_attestations — the queue of attestation writes still to be made,
+// each kept until it is (ADR-0012, amended 2026-12-24 and twice 2026-12-26;
+// threat model §8). Two stores have one:
 //
-//   COMPLETE  every state-boundary write has a peer_attestations row
-//   PENDING   a row here awaits its retry
-//   GAP       neither row exists
+//   TrustStore  beside `peer_attestations`, the chain it feeds: the writes
+//               the chain did not take when they were handed over. A retry is
+//               one store's transaction, and the disclosure page tells three
+//               states of a peer's chain apart: COMPLETE, every state-boundary
+//               write has a peer_attestations row; PENDING, a row here awaits
+//               its retry; GAP, neither row exists.
+//   BeadStore   beside the beads it has staged: the writes still to be handed
+//               to TrustStore, each its bead's.
 //
 // A row holds the whole write it stands for (`AttestationWrite`), and nothing
 // of where the write goes in its peer's chain. That depends on the order rows
 // land in, so a retry reads the chain's last row in the step that writes its
-// own (`landPending`), as a first attempt does (`appendAttestation`): a link
-// kept from the first attempt would name a row another write has since
-// followed. The lease counter computes its step the same way
-// (`computeNextLeaseStep`, peer-lease-counters.ts). Don't add a
-// `prev_self_ref` column here.
+// own (`landAttestation`), as a first attempt does: a link kept from the
+// first attempt would name a row another write has since followed. The lease
+// counter computes its step the same way (`computeNextLeaseStep`,
+// peer-lease-counters.ts). Don't add a `prev_self_ref` column here.
 //
-// TrustStore's alarm is the queue's pump (`TrustStore.alarm`). A retry that
-// fails is made again on the schedule below, whose last wait repeats, so a
-// row leaves the queue as its write lands and in no other way (ADR-0012,
-// amended 2026-12-26).
+// The store's alarm is its queue's pump. A retry that fails is made again on
+// the schedule below, whose last wait repeats, so a row leaves the queue as
+// its write is made and in no other way.
 
-import { appendAttestation, attestationOfRequest, type AttestationWrite } from "./peer-attestations.ts";
+import {
+  appendAttestation,
+  attestationOfRequest,
+  type AttestationWrite,
+  type PeerAttestation,
+} from "./peer-attestations.ts";
 import type { Digest } from "./types.ts";
 
 /**
@@ -70,6 +76,13 @@ DROP INDEX IF EXISTS pending_attestations_next_retry;
 CREATE INDEX IF NOT EXISTS pending_attestations_due
   ON pending_attestations(next_retry_at);
 `;
+
+/**
+ * The rows one run of a store's alarm takes up. A run that leaves more of
+ * them due sets the alarm for at once, so a backlog is worked off a batch a
+ * run, each a bounded piece of work.
+ */
+export const PENDING_BATCH = 32;
 
 /** The columns of a row, in the order every read and the insert name them. */
 const ROW_COLUMNS =
@@ -123,24 +136,23 @@ export function resumeSpentRows(sql: SqlExecutor, nowMs: number): void {
 }
 
 /**
- * Enqueue a write that failed, for retry: the object its caller wrote from.
- * Idempotent on (peer_fp, content_hash) — re-enqueueing the same logical
- * write doesn't reset the attempts counter (so a retry storm can't paper
- * over a failure).
+ * Keep a write in the queue: the object its caller has. One already there
+ * keeps its row as it is, the attempts it has counted among it, so a write
+ * kept again puts off no retry.
  *
- * `args.nowMs` is when the write failed, and the first retry counts from it.
+ * A peer's writes are told apart by their content, so where the row there is
+ * another request's of the same content, this throws, and its caller knows
+ * the queue does not hold the write. Two beads never have one content: a
+ * bead's bytes hold its id.
+ *
+ * `args.nowMs` is the time the first retry counts from.
  */
-export function enqueuePending(
-  sql: SqlExecutor,
-  args: AttestationWrite,
-): { enqueued: boolean } {
-  // ON CONFLICT DO NOTHING: a pending row for this (peer_fp, content_hash)
-  // keeps its state, the attempts it has counted among it.
+export function enqueuePending(sql: SqlExecutor, args: AttestationWrite): void {
   const rows = sql
     .exec(
       `INSERT INTO pending_attestations (${ROW_COLUMNS})
        VALUES (?, ?, ?, ?, ?, 0, ?, ?, NULL, ?, ?, ?, ?, ?)
-       ON CONFLICT (peer_fp, content_hash) DO NOTHING
+       ON CONFLICT (peer_fp, content_hash) DO UPDATE SET attempts = attempts WHERE sig = excluded.sig
        RETURNING peer_fp`,
       args.peerFingerprint,
       args.contentHash,
@@ -156,7 +168,9 @@ export function enqueuePending(
       args.prevPeerRef,
     )
     .toArray();
-  return { enqueued: rows.length === 1 };
+  if (rows.length === 0) {
+    throw new Error(`another request's attestation of ${args.contentHash} is pending for ${args.peerFingerprint}`);
+  }
 }
 
 /** The rows whose retry is due at `nowMs`, the one due longest first, up to `limit`. */
@@ -187,62 +201,56 @@ export function earliestRetryAt(sql: SqlExecutor): number | null {
   return (rows[0]?.["at"] as number | null | undefined) ?? null;
 }
 
-/**
- * Write the attestation a pending row stands for, and delete the row: one
- * step, which its caller runs in a transaction (`TrustStore.alarm`), so the
- * head it reads is the head its row follows and a failure writes nothing.
- *
- * It asks first whether the write has landed (`attestationOfRequest`): a
- * first attempt whose answer never reached its caller left its row in the
- * chain and a pending row here. That row is deleted and nothing more is
- * written, so one request makes one row.
- *
- * The row is dated `nowMs`, when it lands, and follows the rows that landed
- * while it waited.
- */
-export function landPending(
-  sql: SqlExecutor,
-  row: PendingAttestation,
-  nowMs: number,
-): "landed" | "already_landed" {
-  const alreadyLanded = attestationOfRequest(sql, row.peer_fp, row.content_hash, row.sig);
-  if (!alreadyLanded) {
-    appendAttestation(sql, {
-      peerFingerprint: row.peer_fp,
-      contentHash:     row.content_hash,
-      contentType:     row.content_type,
-      scope:           row.scope,
-      cert:            row.cert,
-      sig:             row.sig,
-      requestHash:     row.request_hash,
-      beadId:          row.bead_id,
-      origins:         row.origins,
-      prevPeerRef:     row.prev_peer_ref,
-      nowMs,
-    });
-  }
-  commitPending(sql, row.peer_fp, row.content_hash);
-  return alreadyLanded ? "already_landed" : "landed";
+/** The write a row stands for, made at `nowMs`: the row it lands as is dated so. */
+export function writeOf(row: PendingAttestation, nowMs: number): AttestationWrite {
+  return {
+    peerFingerprint: row.peer_fp,
+    contentHash:     row.content_hash,
+    contentType:     row.content_type,
+    scope:           row.scope,
+    cert:            row.cert,
+    sig:             row.sig,
+    requestHash:     row.request_hash,
+    beadId:          row.bead_id,
+    origins:         row.origins,
+    prevPeerRef:     row.prev_peer_ref,
+    nowMs,
+  };
 }
 
 /**
- * Delete a pending row whose attestation is in the chain.
+ * Give a write its row in its peer's chain, and delete the row that waited
+ * for it here, if one did: one step, a first try's as a retry's, which its
+ * caller runs in a transaction (`TrustStore.applyAttestation` and its alarm),
+ * so the head it reads is the head its row follows and a failure writes
+ * nothing.
+ *
+ * It asks first whether the write has landed (`attestationOfRequest`): a try
+ * whose answer never reached its caller left its row in the chain. Then it
+ * writes no other, so one request makes one row however often its write is
+ * made. Answers that row.
+ */
+export function landAttestation(sql: SqlExecutor, write: AttestationWrite): PeerAttestation {
+  const row = attestationOfRequest(sql, write.peerFingerprint, write.contentHash, write.sig)
+    ?? appendAttestation(sql, write);
+  commitPending(sql, write);
+  return row;
+}
+
+/**
+ * Delete the row of a write that has been made. Another request's row of the
+ * same content stays.
  */
 export function commitPending(
   sql: SqlExecutor,
-  peerFp: string,
-  contentHash: string,
-): { deleted: boolean } {
-  const rows = sql
-    .exec(
-      `DELETE FROM pending_attestations
-        WHERE peer_fp = ? AND content_hash = ?
-        RETURNING peer_fp`,
-      peerFp,
-      contentHash,
-    )
-    .toArray();
-  return { deleted: rows.length === 1 };
+  made: Pick<AttestationWrite, "peerFingerprint" | "contentHash" | "sig">,
+): void {
+  sql.exec(
+    "DELETE FROM pending_attestations WHERE peer_fp = ? AND content_hash = ? AND sig = ?",
+    made.peerFingerprint,
+    made.contentHash,
+    made.sig,
+  );
 }
 
 /**

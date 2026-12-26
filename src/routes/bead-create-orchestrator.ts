@@ -18,20 +18,21 @@
 //      attestation names as `request_hash`, so a disclosure page can carry
 //      what the row's signature covers (ADR-0007, amended 2026-12-24),
 //      then the bead's bytes.
-//   3. `BeadStore.writeBead(bead, digest)` — per-repo DO write, ACID: the
-//      row is the bead step 1 hashed, every field of it, so the digest
-//      recomputed from the row is the one the attestation names.
-//   4. `TrustStore.applyAttestation(write)` — singleton DO write, ACID. The
-//      write names its peer, the two digests, the lease's scope, cert and
-//      sig, its bead and its origins (`AttestationWrite`); the store links
-//      its row to the peer's last one in the step that writes it (ADR-0012,
-//      amended 2026-12-24).
-//   5. On failure of step 4: `TrustStore.enqueuePendingAttestation(write)`,
-//      the same write, which TrustStore's alarm lands.
+//   3. `BeadStore.writeBead(bead, attestation)` — the rest of the handoff,
+//      which the bead's store carries through. The attestation is the write
+//      the bead is owed: it names its peer, the two digests, the lease's
+//      scope, cert and sig, and its origins (`AttestationWrite`). The store
+//      stages both in one transaction, gives the write to
+//      `TrustStore.applyAttestation`, and then shows the bead: the bead step
+//      1 hashed, every field of it, so the digest recomputed from the row is
+//      the one the attestation names.
 //
-// The bead row in BeadStore stays committed even if step 4 falls into the
-// retry queue. From the caller's perspective `bead_create` returns SUCCESS;
-// the attestation lands at its first retry.
+// So a bead the store's tools show has its attestation, in its peer's chain
+// or pending, whenever this ends (ADR-0012, amended 2026-12-26).
+//
+// With `BEAD_STORAGE_BACKEND = "rsry"` step 3 is rosary's `rsry_bead_create`.
+// Rosary shows a bead as it writes it, and this module gives TrustStore the
+// attestation once rosary has answered (`attest`).
 //
 // ## Why this lives in `src/routes/` and not `src/manifest/backends/`
 //
@@ -64,17 +65,13 @@
 //     nothing is written.
 //   - BlobStore.put throws → orchestrator short-circuits; bubble
 //     JsonRpcInvocationError (-32603); no BeadStore/TrustStore writes.
-//   - BeadStore.writeBead throws → orchestrator short-circuits; bubble
-//     JsonRpcInvocationError (-32603); no TrustStore write.
-//     The BlobStore put already landed (idempotent CAS); a retry produces
-//     the same digest. Per §13.4 invariant: "BeadStore failure short-
-//     circuits before TrustStore is touched."
-//   - TrustStore.applyAttestation throws → orchestrator enqueues the write
-//     in `pending_attestations`, through a new stub, and returns SUCCESS to
-//     the caller. The bead row stays committed, and the store's alarm lands
-//     the attestation.
-//   - The enqueue throws too → bubble JsonRpcInvocationError (-32603), which
-//     names the bead whose row is written and whose attestation is not.
+//   - BeadStore.writeBead throws → bubble JsonRpcInvocationError (-32603)
+//     with the store's words. A bead it did not stage is written nowhere, and
+//     TrustStore was not asked. One it staged is named, and the store shows
+//     it once TrustStore has its attestation.
+//   - The chain does not take the attestation → TrustStore keeps the write
+//     and its alarm lands it: the call returns SUCCESS.
+//   - The caller leaves → the run goes on to its end (`afterAnswer`).
 
 import type { Env, Bead, BeadPriority, BeadState } from "../types.ts";
 import { addressed } from "../core-env.ts";
@@ -92,10 +89,10 @@ import type { Digest } from "../storage/types.ts";
 import type { AttestationWrite } from "../storage/peer-attestations.ts";
 import { blobStoreStub } from "../blob-store.ts";
 import { beadStoreStub, newBeadId } from "../beads.ts";
-import { trustStoreStub } from "../trust-store.ts";
+import { attest } from "../trust-store.ts";
+import type { AfterAnswer } from "../router.ts";
 import { toolArguments } from "../tool-schemas/arguments.ts";
 import type { ArgsOf } from "../tool-schemas/index.ts";
-import { logEvent } from "../obs/log.ts";
 import { declaredOrigin, serializeOrigins, unionOrigins } from "../wire/origin.ts";
 
 /**
@@ -115,9 +112,8 @@ import { declaredOrigin, serializeOrigins, unionOrigins } from "../wire/origin.t
 // MRTR (threat model §13.12 / cloister-db14c3): this orchestration must
 // never return `input_required` from inside itself. If cloister ever
 // interrupts a bead_create for client input, it interrupts BEFORE step 1 or
-// not at all — a mid-orchestration interrupt re-enters a partially-completed
-// four-step handoff on retry, and steps 3-4 (TrustStore attestation write,
-// pending enqueue) are not idempotent the way step 2's CAS put is.
+// not at all: each run makes a bead's id of its own, so the retry of a call
+// interrupted after step 1 writes another bead beside the first.
 // Interrupting before step 1 costs nothing: no state has been written.
 
 export interface BeadCreateContext {
@@ -234,23 +230,42 @@ export function buildContentOrigins(
   return unionOrigins((args.origins ?? []).map((uri) => declaredOrigin(uri, peerFp)));
 }
 
+/** What a bead_create is run with: the MCP tools/call argument bag and the verified lease. */
+export interface BeadCreateRun {
+  toolArgs:    unknown;
+  env:         Env;
+  context:     BeadCreateContext;
+  nowMs:       number;
+  /** Where the run is kept going from, once its caller has its answer or has left. */
+  afterAnswer: AfterAnswer;
+}
+
+/** The bead summary the JSON-RPC caller expects. */
+export interface BeadCreated {
+  id:           string;
+  title:        string;
+  state:        BeadState;
+  content_hash: Digest;
+}
+
 /**
- * Run the full ADR-0012 handoff for `bead_create`. Inputs come from the
- * MCP tools/call argument bag + the verified-lease context.
+ * Run the full ADR-0012 handoff for `bead_create`.
  *
- * Returns the bead summary the JSON-RPC caller expects (id + state +
- * content_hash). Throws `JsonRpcInvocationError` for arguments the schema
- * refuses (-32602), and on BlobStore / BeadStore failure (-32603; those
- * short-circuit the pipeline; the caller cannot proceed). A TrustStore
- * failure does not throw: the attestation is enqueued for retry, and the
- * bead row stays committed. If the enqueue fails too, it throws (-32603).
+ * Rejects with a `JsonRpcInvocationError` for arguments the schema refuses
+ * (-32602), and where a store fails (-32603; "Failure semantics" above).
+ *
+ * A handoff that has begun ends, though its caller has gone: the runtime
+ * cancels what a request started once its caller leaves, rosary's answer
+ * among it, unless the request is told to wait for it.
  */
-export async function runBeadCreateOrchestrator(args: {
-  toolArgs:   unknown;
-  env:        Env;
-  context:    BeadCreateContext;
-  nowMs:      number;
-}): Promise<{ id: string; title: string; state: BeadState; content_hash: Digest }> {
+export function runBeadCreateOrchestrator(args: BeadCreateRun): Promise<BeadCreated> {
+  const run = handOff(args);
+  // What fails the run is its caller's to read, from the promise returned.
+  args.afterAnswer.waitUntil(run.then(() => undefined, () => undefined));
+  return run;
+}
+
+async function handOff(args: BeadCreateRun): Promise<BeadCreated> {
   // ── Step 0: the call's arguments, as bead_create's schema reads them. One
   //           it refuses is refused here (-32602), before anything is
   //           written; `repo` is one of them, and names the bead's store.
@@ -278,24 +293,9 @@ export async function runBeadCreateOrchestrator(args: {
   const requestHash = await putBlob(blobStore, args.context.requestCanon);
   const digest = await putBlob(blobStore, beadCanonicalBytesV1(bead));
 
-  // ── Step 2: write the bead row. Branch on BEAD_STORAGE_BACKEND
-  //           (cloister-decf0d / ADR-0033 D5 amendment): default "do"
-  //           uses cloister's BeadStore DurableObject (legacy path); "rsry"
-  //           writes via rsry's MCP `rsry_bead_create` over ROSARY_BUNDLE,
-  //           landing the row in bd-managed Dolt. Either path: the
-  //           returned id flows into Step 3's bead_id-linked attestation,
-  //           preserving the §13.4 audit chain across the migration.
-  const backend = bedStorageBackend(args.env);
-  if (backend === "do") emitBeadStoreDoDeprecationWarningOnce();
-  const beadResult: { id: string; title: string; state: BeadState } =
-    backend === "rsry"
-      ? await createBeadViaRsry(args.env, { ...a, id: bead.id, content_hash: digest })
-      : await writeBeadToBeadStore(args.env, bead, digest);
-
-  // The write step 3 makes. A step 3 that fails enqueues this same object, so
-  // the row a retry writes is the row this call would have (ADR-0012, amended
-  // 2026-12-24).
-  const write: AttestationWrite = {
+  // The write the bead is owed, but for the bead's id, which is the store's
+  // that writes the bead.
+  const attestation: Omit<AttestationWrite, "beadId"> = {
     peerFingerprint: args.context.peerFp,
     contentHash:     digest,
     contentType:     "bead/v1",
@@ -304,60 +304,24 @@ export async function runBeadCreateOrchestrator(args: {
     sig:             args.context.sig,
     requestHash,
     origins:         serializeOrigins(origins),
-    // bead_id link per cloister-c8b907 sub-bead 1. The §13.4 audit
-    // chain reconstitutes via this column after BeadStore-DO is
-    // deprecated; the bead row in rsry/bd lacks content_hash but the
-    // join recovers it from the attestation row.
-    beadId:          beadResult.id,
     prevPeerRef:     null,
     nowMs:           args.nowMs,
   };
 
-  // ── Step 3: TrustStore.applyAttestation — singleton DO. The store reads
-  //           the peer's last row and writes this one after it, in one step.
-  try {
-    await trustStoreStub(args.env).applyAttestation(write);
-  } catch (error) {
-    logEvent("warn", {
-      target: "bead_create", op: "apply_attestation",
-      outcome: "threw_enqueuing_retry",
-      peer_fp: args.context.peerFp,
-      content_hash: digest,
-      err: error,
-    });
-    // ── Step 4: enqueue the write for retry. The caller's bead_create
-    //           remains successful, and TrustStore's alarm lands the
-    //           attestation at its first retry. A stub whose call failed may
-    //           be broken, as one is when its object was reset under the
-    //           call, and every later call on it fails the same way. So the
-    //           enqueue goes through a stub of its own.
-    try {
-      await trustStoreStub(args.env).enqueuePendingAttestation(write);
-    } catch (err) {
-      // Enqueue itself failed — this is the GAP case the §8 audit calls
-      // out. Surface as a 5xx. The bead row is written, and a caller that
-      // calls again writes another: each call makes its bead's own id
-      // (`newBeadId`).
-      //
-      // So the message names the bead: `TrustStore.attestationsForBead(id)`
-      // tells an operator whether its attestation landed, and which bead
-      // row was committed without audit when it did not. Per
-      // cloister-dea77c — the bead_id link makes the §13.4 chain audit
-      // queryable.
-      throw new JsonRpcInvocationError(
-        INTERNAL_ERROR,
-        `bead_create: TrustStore.applyAttestation failed AND pending enqueue failed for bead ${beadResult.id} ` +
-        `(content_hash=${digest}): ${err instanceof Error ? err.message : String(err)}`,
-      );
-    }
+  // ── Step 2: write the bead, and the attestation it is owed. Branch on
+  //           BEAD_STORAGE_BACKEND (cloister-decf0d / ADR-0033 D5
+  //           amendment): default "do" uses cloister's BeadStore
+  //           DurableObject (legacy path), which carries the handoff through;
+  //           "rsry" writes via rsry's MCP `rsry_bead_create` over
+  //           ROSARY_BUNDLE, landing the row in bd-managed Dolt.
+  if (bedStorageBackend(args.env) === "do") {
+    emitBeadStoreDoDeprecationWarningOnce();
+    await writeBeadToBeadStore(args.env, bead, attestation);
+    return { id: bead.id, title: bead.title, state: bead.state, content_hash: digest };
   }
-
-  return {
-    id:           beadResult.id,
-    title:        beadResult.title,
-    state:        beadResult.state,
-    content_hash: digest,
-  };
+  const row = await createBeadViaRsry(args.env, { ...a, id: bead.id, content_hash: digest });
+  await attestRsryBead(args.env, { ...attestation, beadId: row.id });
+  return { ...row, content_hash: digest };
 }
 
 // ── cloister-decf0d: BEAD_STORAGE_BACKEND dispatch (sub-bead 2 of c8b907) ─
@@ -414,27 +378,46 @@ export function __resetBeadStoreDoWarnedForTest(): void {
 }
 
 /**
- * Legacy Step 2 — BeadStore DurableObject write, per-repo, ACID. The store
- * writes the bead step 1 hashed, as it is, with the digest, so the row is
- * what the attestation names (`BeadStore.writeBead`). Throws
- * JsonRpcInvocationError when the write fails or the store cannot be
- * reached (§13.4 short-circuit invariant — no TrustStore write if BeadStore
- * failed).
+ * Legacy Step 2 — BeadStore DurableObject, per-repo. The store writes the
+ * bead step 1 hashed, as it is, so the row is what the attestation names, and
+ * shows it once TrustStore has the attestation (`BeadStore.writeBead`).
+ * Throws JsonRpcInvocationError, with the store's words, when it does not or
+ * the store cannot be reached.
  */
 async function writeBeadToBeadStore(
-  env:    Env,
-  bead:   Bead,
-  digest: Digest,
-): Promise<{ id: string; title: string; state: BeadState }> {
+  env:         Env,
+  bead:        Bead,
+  attestation: Omit<AttestationWrite, "beadId">,
+): Promise<void> {
   try {
-    await beadStoreStub(env, bead.repo).writeBead(bead, digest);
+    await beadStoreStub(env, bead.repo).writeBead(bead, attestation);
   } catch (err) {
     throw new JsonRpcInvocationError(
       INTERNAL_ERROR,
       `bead_create: BeadStore.writeBead failed: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
-  return { id: bead.id, title: bead.title, state: bead.state };
+}
+
+/**
+ * Attest the bead rosary wrote, which it shows already. The write names the
+ * bead by the id rosary answered: its row has no `content_hash`, and the
+ * §13.4 audit joins the two by that id (cloister-dea77c).
+ *
+ * A TrustStore that takes nothing refuses the call, and the message names the
+ * bead, so an operator can ask whether its attestation landed
+ * (`TrustStore.attestationsForBead`).
+ */
+async function attestRsryBead(env: Env, write: AttestationWrite): Promise<void> {
+  try {
+    await attest(env, write);
+  } catch (err) {
+    throw new JsonRpcInvocationError(
+      INTERNAL_ERROR,
+      `bead_create: rosary wrote bead ${write.beadId}, and TrustStore took no attestation of it ` +
+      `(content_hash=${write.contentHash}): ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
 }
 
 /**
@@ -451,7 +434,7 @@ async function writeBeadToBeadStore(
  * (`upstreamToolCall`): rsry's refusals are named as an upstream's, and its
  * result is held to MCP's schema (`upstreamToolResult`). Its `isError` stops
  * the handoff with rsry's own text, bounded, before an attestation is
- * written. The bead row is its `structuredContent`, else the
+ * made. The bead row is its `structuredContent`, else the
  * JSON of its one text block, re-shaped to `{id, title, state}` (ADR-0015,
  * amendment 2026-12-21).
  */

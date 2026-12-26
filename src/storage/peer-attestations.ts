@@ -10,13 +10,15 @@
 //
 //   1. bead_create writes canonical bytes to BlobStore (CAS; idempotent)
 //   2. BlobStore returns digest
-//   3. BeadStore writes bead row referencing digest         (per-repo, ACID)
+//   3. BeadStore stages the bead, which references the      (per-repo, ACID)
+//      digest, with the attestation it is owed
 //   4. TrustStore writes peer_attestations row referencing  (singleton, ACID)
 //      the same digest
+//   5. BeadStore shows the bead                             (per-repo, ACID)
 //
-// On step-4 failure the caller enqueues the write into pending_attestations
+// A write the chain does not take in step 4 waits in pending_attestations
 // (src/storage/pending-attestations.ts), and TrustStore's alarm tries it on
-// a backoff schedule until it lands (ADR-0012, amended 2026-12-24 and
+// a backoff schedule until it lands (ADR-0012, amended 2026-12-24 and twice
 // 2026-12-26). Three states for a peer's chain:
 //
 //   COMPLETE — every state-write has a peer_attestations row
@@ -196,10 +198,9 @@ export function attestationsForBead(
 
 /**
  * A state-boundary write, as its caller hands it to the chain: the same type
- * here, on the TrustStore's RPC methods (`TrustStore.applyAttestation` and
- * `enqueuePendingAttestation`), which pass it through, and in a pending row
- * (pending-attestations.ts), so a caller of the stub and the row it writes
- * cannot disagree.
+ * here, on the TrustStore's RPC method (`TrustStore.applyAttestation`), and in
+ * a pending row (pending-attestations.ts), so a caller of the stub and the
+ * row it writes cannot disagree.
  *
  * It says nothing of the row's place in its peer's chain. That depends on the
  * order rows land in, so the store reads it in the step that writes the row
@@ -273,8 +274,9 @@ export interface AttestationWrite {
  *
  * Two requests that attest the same content are two rows, at two seqs:
  * each state-boundary observation is its own row even if the underlying
- * content didn't change. The retry of ONE request asks first whether its
- * row is in the chain (`attestationOfRequest`), and this does not.
+ * content didn't change. ONE request makes one row: its caller asks first
+ * whether the chain has it (`landAttestation`, pending-attestations.ts), and
+ * this does not.
  */
 export function appendAttestation(sql: SqlExecutor, write: AttestationWrite): PeerAttestation {
   const head = lastAttestationForPeer(sql, write.peerFingerprint);
@@ -341,21 +343,22 @@ export function listAttestationsForPeer(
 }
 
 /**
- * Whether the chain holds the row one request wrote: its peer, its content
- * and its signature, which is over that request alone, its nonce and its
- * time among the bytes signed. A retry asks before it writes
- * (`landPending`, pending-attestations.ts), so a write whose answer was
- * lost is not written twice.
+ * The row one request made in its peer's chain, or null when the chain has
+ * none: the row of its peer, its content and its signature, which is over
+ * that request alone, its nonce and its time among the bytes signed. A write
+ * asks before it is made (`landAttestation`, pending-attestations.ts), so
+ * one whose answer was lost is not made twice.
  */
 export function attestationOfRequest(
   sql: SqlExecutor,
   peerFingerprint: string,
   contentHash: string,
   sig: Uint8Array,
-): boolean {
+): PeerAttestation | null {
   const rows = sql
     .exec(
-      `SELECT 1 FROM peer_attestations
+      `SELECT ${ROW_COLUMNS}
+         FROM peer_attestations
         WHERE peer_fingerprint = ? AND content_hash = ? AND sig = ?
         LIMIT 1`,
       peerFingerprint,
@@ -363,7 +366,7 @@ export function attestationOfRequest(
       sig,
     )
     .toArray();
-  return rows.length > 0;
+  return rows[0] ? rowToAttestation(rows[0]) : null;
 }
 
 // ── helpers ──────────────────────────────────────────────────────────────

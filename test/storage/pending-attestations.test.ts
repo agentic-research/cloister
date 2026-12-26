@@ -8,16 +8,18 @@ import {
   dueRetries,
   earliestRetryAt,
   enqueuePending,
-  landPending,
+  landAttestation,
   listPendingForPeer,
   recordFailedAttempt,
   resumeSpentRows,
+  writeOf,
   type SqlExecutor,
 } from "../../src/storage/pending-attestations.ts";
 import {
   appendAttestation,
   listAttestationsForPeer,
   type AttestationWrite,
+  type PeerAttestation,
 } from "../../src/storage/peer-attestations.ts";
 import { asDigest } from "../../src/storage/types.ts";
 import { declaredOrigin, serializeOrigins } from "../../src/wire/origin.ts";
@@ -36,6 +38,7 @@ const HASH_B = "b".repeat(64);
 const SCOPE = "tool:bead_create:/r/foo";
 const CERT = new Uint8Array([0xCA, 0xFE]);
 const SIG  = new Uint8Array([0xBA, 0xBE]);
+const OTHER_SIG = new Uint8Array([0xBA, 0xBF]);
 
 /**
  * A write to enqueue: PEER's write of HASH_A at 1000, with no bead, no
@@ -74,27 +77,43 @@ describe("backoffNextRetry", () => {
 // ── enqueuePending ───────────────────────────────────────────────────────
 
 describe("enqueuePending", () => {
-  it("first enqueue succeeds (returns enqueued: true)", async () => {
+  it("keeps a write, its first retry counted from when it was made", async () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_, state) => {
-      const r = enqueuePending(state.storage.sql, write());
-      expect(r.enqueued).toBe(true);
+      enqueuePending(state.storage.sql, write());
+      expect(listPendingForPeer(state.storage.sql, PEER).map((row) => [row.content_hash, row.created_at, row.attempts, row.next_retry_at]))
+        .toEqual([[HASH_A, 1000, 0, 1000 + RETRY_BACKOFF_MS[0]!]]);
     });
   });
 
-  it("re-enqueue with same (peer_fp, content_hash) is idempotent (returns enqueued: false)", async () => {
+  it("leaves the row of a write it holds as it is, whatever time it is kept again at", async () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_, state) => {
-      const a = enqueuePending(state.storage.sql, write());
-      const b = enqueuePending(state.storage.sql, write({ scope: "different", cert: new Uint8Array([0xFF]), sig: new Uint8Array([0xEE]), nowMs: 9000 }));
-      expect(a.enqueued).toBe(true);
-      expect(b.enqueued).toBe(false);
+      const sql = state.storage.sql;
+      enqueuePending(sql, write());
+      recordFailedAttempt(sql, PEER, HASH_A, 40_000);
+      const held = listPendingForPeer(sql, PEER);
+      expect(held.map((row) => row.attempts)).toEqual([1]);
 
-      // The original row's state is preserved (re-enqueue can't overwrite).
-      const list = listPendingForPeer(state.storage.sql, PEER);
-      expect(list.length).toBe(1);
-      expect(list[0]!.scope).toBe(SCOPE);
-      expect(list[0]!.attempts).toBe(0);
+      enqueuePending(sql, write({ nowMs: 900_000 }));
+      expect(listPendingForPeer(sql, PEER)).toEqual(held);
+    });
+  });
+
+  it("refuses another request's write of a content the queue holds, and leaves the row there", async () => {
+    const stub = freshStub();
+    await runInDurableObject(stub, async (_, state) => {
+      const sql = state.storage.sql;
+      enqueuePending(sql, write());
+      const held = listPendingForPeer(sql, PEER);
+
+      expect(() => enqueuePending(sql, write({ sig: OTHER_SIG, scope: "another", nowMs: 900_000 })))
+        .toThrow(new Error(`another request's attestation of ${HASH_A} is pending for ${PEER}`));
+      expect(listPendingForPeer(sql, PEER)).toEqual(held);
+
+      // Another peer's of the same content is its own.
+      enqueuePending(sql, write({ peerFingerprint: "sha256:other", sig: OTHER_SIG }));
+      expect(listPendingForPeer(sql, "sha256:other").length).toBe(1);
     });
   });
 
@@ -168,21 +187,25 @@ describe("dueRetries", () => {
 // ── commitPending ────────────────────────────────────────────────────────
 
 describe("commitPending", () => {
-  it("deletes the row on successful retry (returns deleted: true)", async () => {
+  it("deletes the row of the write it is given, and no other", async () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_, state) => {
-      enqueuePending(state.storage.sql, write());
-      const r = commitPending(state.storage.sql, PEER, HASH_A);
-      expect(r.deleted).toBe(true);
-      expect(listPendingForPeer(state.storage.sql, PEER)).toEqual([]);
-    });
-  });
+      const sql = state.storage.sql;
+      enqueuePending(sql, write());
+      enqueuePending(sql, write({ contentHash: HASH_B }));
+      enqueuePending(sql, write({ peerFingerprint: "sha256:other" }));
 
-  it("returns deleted: false when no row matches (idempotent)", async () => {
-    const stub = freshStub();
-    await runInDurableObject(stub, async (_, state) => {
-      const r = commitPending(state.storage.sql, PEER, HASH_A);
-      expect(r.deleted).toBe(false);
+      // Another request's write of a content the queue holds is no row's.
+      commitPending(sql, write({ sig: OTHER_SIG }));
+      expect(listPendingForPeer(sql, PEER).map((row) => row.content_hash)).toEqual([HASH_A, HASH_B]);
+
+      commitPending(sql, write());
+      expect(listPendingForPeer(sql, PEER).map((row) => row.content_hash)).toEqual([HASH_B]);
+      expect(listPendingForPeer(sql, "sha256:other").map((row) => row.content_hash)).toEqual([HASH_A]);
+
+      // A write the queue does not hold leaves it as it is.
+      commitPending(sql, write());
+      expect(listPendingForPeer(sql, PEER).map((row) => row.content_hash)).toEqual([HASH_B]);
     });
   });
 });
@@ -290,9 +313,8 @@ describe("request_hash column (ADR-0007, amended 2026-12-24)", () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_, state) => {
       const sql = state.storage.sql;
-      const first = enqueuePending(sql, write({ requestHash: REQUEST }));
-      const again = enqueuePending(sql, write({ requestHash: asDigest("2".repeat(64)), nowMs: 1500 }));
-      expect([first.enqueued, again.enqueued]).toEqual([true, false]);
+      enqueuePending(sql, write({ requestHash: REQUEST }));
+      enqueuePending(sql, write({ requestHash: asDigest("2".repeat(64)), nowMs: 1500 }));
       expect(listPendingForPeer(sql, PEER).map((row) => row.request_hash)).toEqual([REQUEST]);
     });
   });
@@ -325,6 +347,22 @@ describe("a pending row holds its write", () => {
         [row.content_type, row.bead_id, row.origins, row.prev_peer_ref];
       expect(listPendingForPeer(sql, PEER).map(held)).toEqual([["note/v1", "bead-1", ORIGINS, HASH_B]]);
       expect(dueRetries(sql, LATER, EVERY).map(held)).toEqual([["note/v1", "bead-1", ORIGINS, HASH_B]]);
+    });
+  });
+
+  it("is the write it was kept from, made at the time a retry gives it", async () => {
+    const stub = freshStub();
+    await runInDurableObject(stub, async (_, state) => {
+      const sql = state.storage.sql;
+      const kept = write({
+        contentType: "note/v1", beadId: "bead-1", origins: ORIGINS, prevPeerRef: HASH_B, requestHash: REQUEST,
+      });
+      enqueuePending(sql, kept);
+      const [row] = listPendingForPeer(sql, PEER);
+      const made = writeOf(row!, 90_000);
+      const bytes = (blob: Uint8Array) => Array.from(new Uint8Array(blob));
+      expect({ ...made, cert: bytes(made.cert), sig: bytes(made.sig) })
+        .toEqual({ ...kept, cert: bytes(kept.cert), sig: bytes(kept.sig), nowMs: 90_000 });
     });
   });
 
@@ -426,18 +464,35 @@ describe("the queue's index", () => {
   });
 });
 
-// ── landPending ──────────────────────────────────────────────────────────
+/** A row with its blobs as lists of bytes: SQLite gives a blob it reads as an ArrayBuffer, and a write's is a view. */
+function whole(row: PeerAttestation | null) {
+  return row === null ? null : {
+    ...row, cert: Array.from(new Uint8Array(row.cert)), sig: Array.from(new Uint8Array(row.sig)),
+  };
+}
 
-describe("landPending", () => {
+// ── landAttestation ──────────────────────────────────────────────────────
+
+describe("landAttestation", () => {
   const REQUEST = asDigest("1".repeat(64));
   const HASH_C = "c".repeat(64);
 
-  /** The one row due in a queue a test wrote one row to. */
-  function theDueRow(sql: SqlStorage) {
+  /** The write of the one row due in a queue a test wrote one row to, made at `nowMs`. */
+  function theDueWrite(sql: SqlStorage, nowMs: number): AttestationWrite {
     const due = dueRetries(sql, LATER, EVERY);
     expect(due.length).toBe(1);
-    return due[0]!;
+    return writeOf(due[0]!, nowMs);
   }
+
+  it("writes the row of a write no row waits for, and answers it", async () => {
+    const stub = freshStub();
+    await runInDurableObject(stub, async (_, state) => {
+      const sql = state.storage.sql;
+      const row = landAttestation(sql, write());
+      expect([row.seq, row.content_hash, row.created_at]).toEqual([1, HASH_A, 1000]);
+      expect(listAttestationsForPeer(sql, PEER).map(whole)).toEqual([whole(row)]);
+    });
+  });
 
   it("writes the row the write would have made, after the chain's head, and deletes the pending row", async () => {
     const stub = freshStub();
@@ -449,9 +504,10 @@ describe("landPending", () => {
       }));
       appendAttestation(sql, write({ contentHash: HASH_B, sig: new Uint8Array([7]), nowMs: 2000 }));
 
-      expect(landPending(sql, theDueRow(sql), 90_000)).toBe("landed");
+      const landed = landAttestation(sql, theDueWrite(sql, 90_000));
 
       const chain = listAttestationsForPeer(sql, PEER);
+      expect(whole(chain[1]!)).toEqual(whole(landed));
       expect(chain.map((row) => [row.seq, row.content_hash, row.prev_self_ref])).toEqual([
         [1, HASH_B, null],
         [2, HASH_A, HASH_B],
@@ -474,11 +530,13 @@ describe("landPending", () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_, state) => {
       const sql = state.storage.sql;
-      // The first attempt landed, and its caller, hearing nothing, enqueued it.
-      appendAttestation(sql, write({ nowMs: 1000 }));
+      // The first attempt landed, and its answer was lost.
+      const first = appendAttestation(sql, write({ nowMs: 1000 }));
       enqueuePending(sql, write());
 
-      expect(landPending(sql, theDueRow(sql), 90_000)).toBe("already_landed");
+      // The row the first attempt made is the answer, whoever asks.
+      expect(whole(landAttestation(sql, theDueWrite(sql, 90_000)))).toEqual(whole(first));
+      expect(whole(landAttestation(sql, write({ nowMs: 95_000 })))).toEqual(whole(first));
 
       expect(listAttestationsForPeer(sql, PEER).map((row) => [row.seq, row.content_hash, row.created_at]))
         .toEqual([[1, HASH_A, 1000]]);
@@ -490,13 +548,14 @@ describe("landPending", () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_, state) => {
       const sql = state.storage.sql;
-      appendAttestation(sql, write({ sig: new Uint8Array([7]), nowMs: 1000 }));
       enqueuePending(sql, write());
+      landAttestation(sql, write({ sig: OTHER_SIG, nowMs: 2000 }));
+      // The first request's still waits, and lands as its own row.
+      landAttestation(sql, theDueWrite(sql, 90_000));
 
-      expect(landPending(sql, theDueRow(sql), 90_000)).toBe("landed");
-
-      expect(listAttestationsForPeer(sql, PEER).map((row) => [row.seq, row.content_hash, row.prev_self_ref]))
-        .toEqual([[1, HASH_A, null], [2, HASH_A, HASH_A]]);
+      expect(listAttestationsForPeer(sql, PEER).map((row) => [row.seq, row.content_hash, row.prev_self_ref, row.created_at]))
+        .toEqual([[1, HASH_A, null, 2000], [2, HASH_A, HASH_A, 90_000]]);
+      expect(listPendingForPeer(sql, PEER)).toEqual([]);
     });
   });
 
@@ -508,7 +567,7 @@ describe("landPending", () => {
       appendAttestation(sql, write({ peerFingerprint: "sha256:other", nowMs: 1000 }));
       enqueuePending(sql, write());
 
-      expect(landPending(sql, theDueRow(sql), 90_000)).toBe("landed");
+      landAttestation(sql, theDueWrite(sql, 90_000));
 
       expect(listAttestationsForPeer(sql, PEER).map((row) => [row.seq, row.prev_self_ref])).toEqual([[1, null]]);
       expect(listAttestationsForPeer(sql, "sha256:other").length).toBe(1);
@@ -520,21 +579,19 @@ describe("landPending", () => {
     await runInDurableObject(stub, async (_, state) => {
       const sql = state.storage.sql;
       enqueuePending(sql, write());
-      const row = theDueRow(sql);
       // The step's last statement is refused, after the chain's row is written.
       sql.exec(
         "CREATE TRIGGER refuse_delete BEFORE DELETE ON pending_attestations " +
         "BEGIN SELECT RAISE(ABORT, 'refused by the test'); END",
       );
-      expect(() => state.storage.transactionSync(() => landPending(sql, row, 90_000)))
+      expect(() => state.storage.transactionSync(() => landAttestation(sql, theDueWrite(sql, 90_000))))
         .toThrow("refused by the test");
       expect(listAttestationsForPeer(sql, PEER)).toEqual([]);
       expect(listPendingForPeer(sql, PEER).map((pending) => pending.attempts)).toEqual([0]);
 
       sql.exec("DROP TRIGGER refuse_delete");
-      expect(state.storage.transactionSync(() => landPending(sql, row, 95_000))).toBe("landed");
-      expect(listAttestationsForPeer(sql, PEER).map((landedRow) => [landedRow.seq, landedRow.created_at]))
-        .toEqual([[1, 95_000]]);
+      state.storage.transactionSync(() => landAttestation(sql, theDueWrite(sql, 95_000)));
+      expect(listAttestationsForPeer(sql, PEER).map((row) => [row.seq, row.created_at])).toEqual([[1, 95_000]]);
       expect(listPendingForPeer(sql, PEER)).toEqual([]);
     });
   });

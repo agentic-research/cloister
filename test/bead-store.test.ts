@@ -19,16 +19,17 @@ import { describe, expect, it } from "vitest";
 import { INVALID_PARAMS } from "../src/backends.ts";
 import { BeadStore, beadStoreStub } from "../src/beads.ts";
 import { servedToolSchemas } from "../src/tool-schemas/arguments.ts";
-import { asDigest } from "../src/storage/types.ts";
 import type { Bead, Env } from "../src/types.ts";
 import {
-  UUID_V4, storeRequest, storeToolCall, storeToolValue, storedBead, storedBeads, type BeadPage, type StoreToolResult,
+  UUID_V4, attestationOf, storeRequest, storeToolCall, storeToolValue, storedBead, storedBeads,
+  type BeadPage, type StoreToolResult,
 } from "./helpers/bead-store.ts";
 
 const gatewayEnv = env as unknown as Env;
 
 let counter = 0;
 const repo = () => `/repos/bead-store-${counter++}-${crypto.randomUUID()}`;
+const PEER = `sha256:bead-store-${crypto.randomUUID()}`;
 
 /** The problems a refusal of `tool`'s arguments names, each by where it is. */
 function refusedAt(message: string, tool: string): string[] {
@@ -180,7 +181,7 @@ describe("bead_comment", () => {
       id: "0000c0de", title: "commented", description: "", state: "open", priority: 0, labels: [],
       created_at: "2020-09-13 12:26:40", updated_at: "2020-09-13 12:26:40", repo: repoPath,
     };
-    await beadStoreStub(gatewayEnv, repoPath).writeBead(bead, asDigest("a".repeat(64)));
+    await beadStoreStub(gatewayEnv, repoPath).writeBead(bead, await attestationOf(bead, PEER));
     expect(await storeToolValue(gatewayEnv, repoPath, "bead_comment", { repo: repoPath, id: bead.id, body: "looks good" }))
       .toEqual({ commented: true });
     expect((await storedBead(gatewayEnv, repoPath, bead.id))?.updated_at).not.toBe(bead.updated_at);
@@ -231,7 +232,7 @@ describe("bead_list and bead_search, a page at a time", () => {
   /** The store holding each bead as written, its timestamps included (`writeBead`). */
   async function holding(repoPath: string, beads: readonly Bead[]): Promise<void> {
     const store = beadStoreStub(gatewayEnv, repoPath);
-    for (const each of beads) await store.writeBead(each, asDigest("a".repeat(64)));
+    for (const each of beads) await store.writeBead(each, await attestationOf(each, PEER));
   }
 
   /** `count` beads with ids of no order, created four to a minute, the first earliest. */

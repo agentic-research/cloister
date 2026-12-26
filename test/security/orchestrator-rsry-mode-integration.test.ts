@@ -2,47 +2,49 @@
 //
 // Integration test: full bead-create orchestrator with BEAD_STORAGE_BACKEND="rsry".
 //
-// Closes the test-coverage gap left by sub-bead 2 (cloister-decf0d):
-// the unit tests in `test/routes/bead-create-orchestrator-backend.test.ts`
-// pin the rsry-wire and resolver in isolation, but the full orchestrator
-// pipeline (BlobStore.put → rsry → TrustStore.applyAttestation with
-// bead_id link) was untested end-to-end.
-//
-// This file pins the LOAD-BEARING property of the c8b907 migration:
-// the §13.4 audit chain reconstitutes through the rsry mode. Specifically:
+// The unit tests in `test/routes/bead-create-orchestrator-backend.test.ts`
+// pin the rsry wire and the resolver in isolation. This file runs the whole
+// pipeline, BlobStore.put → rsry → TrustStore.applyAttestation, over the real
+// stores and a stub of rosary, and holds the property the c8b907 migration
+// rests on: the §13.4 audit joins a bead rosary wrote to its attestation, by
+// the id rosary answered with.
 //
 //   1. Step 1 (BlobStore.put) runs against the real BlobStore DO.
 //   2. Step 2 (rsry-mode) calls rsry's MCP `rsry_bead_create` via a stub
 //      ROSARY_BUNDLE Fetcher; the stub returns a synthetic bead row.
-//   3. Step 3 (TrustStore.applyAttestation) lands an attestation row
-//      with bead_id = the synthetic id from rsry's response.
-//   4. Query the TrustStore via attestationsForBead(bead_id) and verify
-//      the row exists with the expected content_hash.
+//   3. Step 3 (TrustStore.applyAttestation) takes the attestation, which
+//      names that row's id: in the chain (`attestationsForBead`), or, where
+//      the chain does not take it, in the queue it lands from.
 //
-// Without this test, sub-bead 2 (decf0d) could silently regress at the
-// integration layer (e.g. orchestrator forgetting to thread beadId
-// through to applyAttestation in the rsry branch) without any signal.
+// Rosary shows a bead as it writes it, so step 3 comes after the bead can be
+// read. A call whose attestation TrustStore takes nowhere is refused, and
+// names the bead.
 
-import { env, runInDurableObject } from "cloudflare:test";
-import { afterEach, describe, expect, it } from "vitest";
+import { createExecutionContext, env, runInDurableObject } from "cloudflare:test";
+import { afterEach, assert, describe, expect, it, vi } from "vitest";
+import { INTERNAL_ERROR, JsonRpcInvocationError } from "../../src/backends.ts";
 import {
   runBeadCreateOrchestrator,
   __resetBeadStoreDoWarnedForTest,
   type BeadCreateContext,
 } from "../../src/routes/bead-create-orchestrator.ts";
 import { attestationsForBead } from "../../src/storage/peer-attestations.ts";
+import { RETRY_BACKOFF_MS } from "../../src/storage/pending-attestations.ts";
+import { trustStoreStub } from "../../src/trust-store.ts";
 import type { Env } from "../../src/types.ts";
+import { REFUSED, refuseRows, takeRows } from "../helpers/refuse-rows.ts";
+import { runAlarmAfter } from "../helpers/trust-store.ts";
 
 // ── Stub ROSARY_BUNDLE Fetcher (returns a fake rsry_bead_create result) ─
 
 function makeRsryStub(syntheticId: string): {
   fetcher: Fetcher;
-  callCount: () => number;
+  /** The arguments of each `rsry_bead_create` it has answered. */
+  created: Record<string, unknown>[];
 } {
-  let calls = 0;
+  const created: Record<string, unknown>[] = [];
   const fetcher: Fetcher = {
     async fetch(req: RequestInfo | URL): Promise<Response> {
-      calls++;
       // Sanity-check the inbound shape — should be MCP tools/call to
       // rsry_bead_create. Failing here surfaces an orchestrator regression
       // as a test failure rather than a silent wrong call.
@@ -57,6 +59,7 @@ function makeRsryStub(syntheticId: string): {
       if (body.params.name !== "rsry_bead_create") {
         return new Response(`expected rsry_bead_create, got ${body.params.name}`, { status: 400 });
       }
+      created.push(body.params.arguments);
       // Return synthetic MCP-shaped success.
       return new Response(
         JSON.stringify({
@@ -79,7 +82,7 @@ function makeRsryStub(syntheticId: string): {
       );
     },
   } as unknown as Fetcher;
-  return { fetcher, callCount: () => calls };
+  return { fetcher, created };
 }
 
 // ── Context fixture (a verified lease's shape) ──────────────────────────
@@ -102,16 +105,21 @@ function ctx(peerFp: string): BeadCreateContext {
 // ── Tests ────────────────────────────────────────────────────────────────
 
 describe("orchestrator rsry-mode integration (cloister-decf0d + dea77c)", () => {
+  const trust = trustStoreStub(env as unknown as Env);
+
   // The deprecation-warning one-shot flag is module-level; reset between
   // tests so the do-mode case observes a fresh fire.
-  afterEach(() => {
+  afterEach(async () => {
     __resetBeadStoreDoWarnedForTest();
+    vi.restoreAllMocks();
+    await takeRows(trust, "peer_attestations");
+    await takeRows(trust, "pending_attestations");
   });
 
   it("rsry-mode: full chain lands a TrustStore attestation with bead_id linking to rsry's synthetic id", async () => {
     const peerFp = `sha256:rsry-mode-${Math.random()}`;
     const syntheticBeadId = `cloister-rsry-${Math.random().toString(36).slice(2, 10)}`;
-    const { fetcher, callCount } = makeRsryStub(syntheticBeadId);
+    const { fetcher, created } = makeRsryStub(syntheticBeadId);
 
     // Custom env spread: real DOs + stub ROSARY_BUNDLE + flag set.
     const customEnv = {
@@ -125,10 +133,11 @@ describe("orchestrator rsry-mode integration (cloister-decf0d + dea77c)", () => 
       env: customEnv,
       context: ctx(peerFp),
       nowMs: 1_000_000,
+      afterAnswer: createExecutionContext(),
     });
 
     // rsry was called.
-    expect(callCount()).toBe(1);
+    expect(created.length).toBe(1);
     // The orchestrator returns rsry's synthetic id, not a fresh one.
     expect(result.id).toBe(syntheticBeadId);
 
@@ -142,6 +151,58 @@ describe("orchestrator rsry-mode integration (cloister-decf0d + dea77c)", () => 
       expect(rows[0]!.content_hash).toBe(result.content_hash);
       expect(rows[0]!.peer_fingerprint).toBe(peerFp);
     });
+  });
+
+  it("rsry-mode: an attestation the chain does not take waits in TrustStore, and lands naming the bead rosary wrote", async () => {
+    const peerFp = `sha256:rsry-waits-${Math.random()}`;
+    const beadId = `cloister-rsry-${Math.random().toString(36).slice(2, 10)}`;
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    await refuseRows(trust, "peer_attestations", `NEW.peer_fingerprint = '${peerFp}'`);
+
+    const result = await runBeadCreateOrchestrator({
+      toolArgs: { repo: "/tmp/rsry-waits", title: "its attestation waits" },
+      env: { ...env, BEAD_STORAGE_BACKEND: "rsry", ROSARY_BUNDLE: makeRsryStub(beadId).fetcher } as unknown as Env,
+      context: ctx(peerFp),
+      nowMs: Date.now(),
+      afterAnswer: createExecutionContext(),
+    });
+    expect(result.id).toBe(beadId);
+    const waiting = () => runInDurableObject(trust, (_, state) =>
+      state.storage.sql.exec("SELECT bead_id, content_hash FROM pending_attestations WHERE peer_fp = ?", peerFp).toArray());
+    expect(await waiting()).toEqual([{ bead_id: beadId, content_hash: result.content_hash }]);
+
+    await takeRows(trust, "peer_attestations");
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    expect(await runAlarmAfter(trust, RETRY_BACKOFF_MS[0]!)).toBe(true);
+    expect(await waiting()).toEqual([]);
+    const landed = await trust.attestationsForBead(beadId);
+    expect(landed.map(({ peer_fingerprint, content_hash }) => [peer_fingerprint, content_hash])).toEqual([[peerFp, result.content_hash]]);
+  });
+
+  it("rsry-mode: a call whose attestation TrustStore takes nowhere is refused, -32603, and names the bead rosary wrote", async () => {
+    const peerFp = `sha256:rsry-refused-${Math.random()}`;
+    const beadId = `cloister-rsry-${Math.random().toString(36).slice(2, 10)}`;
+    const { fetcher, created } = makeRsryStub(beadId);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    await refuseRows(trust, "peer_attestations", `NEW.peer_fingerprint = '${peerFp}'`);
+    await refuseRows(trust, "pending_attestations", `NEW.peer_fp = '${peerFp}'`);
+
+    const refused = await runBeadCreateOrchestrator({
+      toolArgs: { repo: "/tmp/rsry-refused", title: "attested nowhere" },
+      env: { ...env, BEAD_STORAGE_BACKEND: "rsry", ROSARY_BUNDLE: fetcher } as unknown as Env,
+      context: ctx(peerFp),
+      nowMs: Date.now(),
+      afterAnswer: createExecutionContext(),
+    }).then(() => null, (error: unknown) => error);
+
+    assert(refused instanceof JsonRpcInvocationError);
+    expect(refused.code).toBe(INTERNAL_ERROR);
+    expect(created.length).toBe(1);
+    expect(refused.message).toBe(
+      `bead_create: rosary wrote bead ${beadId}, and TrustStore took no attestation of it ` +
+      `(content_hash=${created[0]!["content_hash"]}): ${REFUSED}`,
+    );
+    expect(await trust.attestationsForBead(beadId)).toEqual([]);
   });
 
   it("do-mode (default): full chain ALSO lands a TrustStore attestation with bead_id (sub-bead 1 wired the legacy path too)", async () => {
@@ -159,6 +220,7 @@ describe("orchestrator rsry-mode integration (cloister-decf0d + dea77c)", () => 
       env: customEnv,
       context: ctx(peerFp),
       nowMs: 2_000_000,
+      afterAnswer: createExecutionContext(),
     });
 
     const trustStub = env.TRUST_STORE.get(env.TRUST_STORE.idFromName("cluster"));
@@ -198,6 +260,7 @@ describe("orchestrator rsry-mode integration (cloister-decf0d + dea77c)", () => 
         env: customEnv,
         context: ctx(peerFp),
         nowMs: 3_000_000,
+        afterAnswer: createExecutionContext(),
       }),
     ).rejects.toThrow(/rsry refused/);
 
@@ -230,6 +293,7 @@ describe("orchestrator rsry-mode integration (cloister-decf0d + dea77c)", () => 
           env: customEnv,
           context: ctx(`sha256:depwarn-${Math.random()}-${i}`),
           nowMs: 4_000_000 + i,
+          afterAnswer: createExecutionContext(),
         });
       }
     } finally {
@@ -278,6 +342,7 @@ describe("orchestrator rsry-mode integration (cloister-decf0d + dea77c)", () => 
         env: customEnv,
         context: ctx(peerFp),
         nowMs: 5_000_000,
+        afterAnswer: createExecutionContext(),
       });
     } finally {
       console.warn = orig;

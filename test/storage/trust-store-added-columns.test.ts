@@ -18,7 +18,13 @@
 import { describe, expect, it } from "vitest";
 import { env, runInDurableObject } from "cloudflare:test";
 import { appendAttestation, lastAttestationForPeer, listAttestationsForPeer } from "../../src/storage/peer-attestations.ts";
-import { dueRetries, enqueuePending, landPending, listPendingForPeer } from "../../src/storage/pending-attestations.ts";
+import {
+  dueRetries,
+  enqueuePending,
+  landAttestation,
+  listPendingForPeer,
+  writeOf,
+} from "../../src/storage/pending-attestations.ts";
 import { getMembership, recordMembership } from "../../src/storage/registry-membership.ts";
 import { pruneSeenNoncesBefore } from "../../src/storage/seen-nonces.ts";
 import { asDigest } from "../../src/storage/types.ts";
@@ -231,7 +237,7 @@ describe("the columns the trust store has added to its tables", () => {
       expect(listPendingForPeer(sql, PEER).map(kept)).toEqual([[HASH, null, "bead/v1", null, null, null], whole]);
 
       // Each lands as the row it stands for.
-      for (const row of dueRetries(sql, 32_000, 2)) expect(landPending(sql, row, 32_000)).toBe("landed");
+      for (const row of dueRetries(sql, 32_000, 2)) landAttestation(sql, writeOf(row, 32_000));
       expect(listAttestationsForPeer(sql, PEER).map((row) =>
         [row.content_hash, row.request_hash, row.content_type, row.bead_id, row.origins, row.prev_peer_ref]))
         .toEqual([[HASH, null, "bead/v1", null, null, null], whole]);

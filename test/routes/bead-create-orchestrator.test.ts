@@ -6,26 +6,31 @@
 // digest recomputed from the row is the one the attestation names (ADR-0003,
 // amended 2026-12-22). The attestation names the request the lease signed
 // too, which the store holds before any row is written (ADR-0007, amended
-// 2026-12-24). It is one step of the trust store's, and one that fails waits
-// there on the store's alarm (ADR-0012, amended 2026-12-24).
+// 2026-12-24). The bead's store shows the bead once the trust store has its
+// attestation, a row of the peer's chain or a write that waits on the trust
+// store's alarm, and what it could not hand over its own alarm takes up again
+// (ADR-0012, amended 2026-12-26). A run that has begun ends, whether its
+// caller waits or not.
 
-import { env, runInDurableObject } from "cloudflare:test";
+import { createExecutionContext, env } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { INTERNAL_ERROR, INVALID_PARAMS, JsonRpcInvocationError } from "../../src/backends.ts";
 import { beadStoreStub } from "../../src/beads.ts";
 import { blobStoreStub } from "../../src/blob-store.ts";
+import type { AfterAnswer } from "../../src/router.ts";
 import { runBeadCreateOrchestrator } from "../../src/routes/bead-create-orchestrator.ts";
 import { beadCanonicalBytesV1, beadCanonicalDigestV1 } from "../../src/storage/bead-canonical.ts";
 import { digestBytes } from "../../src/storage/canonical.ts";
-import type { AttestationWrite } from "../../src/storage/peer-attestations.ts";
 import { RETRY_BACKOFF_MS } from "../../src/storage/pending-attestations.ts";
 import { asDigest } from "../../src/storage/types.ts";
 import { MAX_LABELS } from "../../src/tool-schemas/beads.ts";
 import { trustStoreStub } from "../../src/trust-store.ts";
 import type { Bead, Env } from "../../src/types.ts";
 import { declaredOrigin, serializeOrigins } from "../../src/wire/origin.ts";
-import { storeToolCall, storeToolValue, storedBead as heldBead, storedBeads } from "../helpers/bead-store.ts";
+import {
+  attestationOf, stagedBeads, storeToolCall, storeToolValue, storedBead as heldBead, storedBeads,
+} from "../helpers/bead-store.ts";
 import { REFUSED, refuseRows, takeRows } from "../helpers/refuse-rows.ts";
 import { runAlarmAfter } from "../helpers/trust-store.ts";
 import { watchedStores } from "../helpers/watched-stores.ts";
@@ -45,6 +50,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
   await takeRows(blobStoreStub(gatewayEnv), "store_blobs");
   await takeRows(trustStoreStub(gatewayEnv), "peer_attestations");
+  await takeRows(trustStoreStub(gatewayEnv), "pending_attestations");
 });
 
 /**
@@ -59,12 +65,14 @@ function requestBytes(): Uint8Array {
 function create(
   toolArgs: unknown, peerFp: string, nowMs = Date.now(),
   requestCanon: Uint8Array = requestBytes(), callEnv: Env = gatewayEnv,
+  afterAnswer: AfterAnswer = createExecutionContext(),
 ) {
   return runBeadCreateOrchestrator({
     toolArgs,
     env:     callEnv,
     context: { peerFp, scope: "tool:bead_create:*", certDer: CERT, sig: SIG, requestCanon },
     nowMs,
+    afterAnswer,
   });
 }
 
@@ -89,11 +97,17 @@ async function attested(peerFp: string) {
   };
 }
 
-/** The lines the orchestrator logged, of what a spy on one console method caught. */
-function linesOf(spy: { mock: { calls: unknown[][] } }): Record<string, unknown>[] {
+/** The lines `target` logged, of what a spy on one console method caught. */
+function linesOf(spy: { mock: { calls: unknown[][] } }, target: string): Record<string, unknown>[] {
   return spy.mock.calls
     .map(([line]) => JSON.parse(String(line)) as Record<string, unknown>)
-    .filter((line) => line["target"] === "bead_create");
+    .filter((line) => line["target"] === target);
+}
+
+/** Have the cluster's trust store take no row of `peerFp`'s, in its chain or among the writes that wait. */
+async function takeNothingOf(peerFp: string): Promise<void> {
+  await refuseRows(trustStoreStub(gatewayEnv), "peer_attestations", `NEW.peer_fingerprint = '${peerFp}'`);
+  await refuseRows(trustStoreStub(gatewayEnv), "pending_attestations", `NEW.peer_fp = '${peerFp}'`);
 }
 
 /** The bead `id` the store holds; the test fails when it holds none. */
@@ -174,11 +188,15 @@ describe("bead_create's row is the bead it hashed", () => {
     const repoPath = repo();
     const result = await create({ repo: repoPath, title: "first" }, peer(), 1_600_000_000_000);
     const first = await storedBead(repoPath, result.id);
-    await expect(() => beadStoreStub(gatewayEnv, repoPath).writeBead(
-      { ...first, title: "second" },
-      asDigest(result.content_hash),
-    )).rejects.toThrow("UNIQUE constraint failed: beads.id: SQLITE_CONSTRAINT (extended: SQLITE_CONSTRAINT_PRIMARYKEY)");
+    const second = { ...first, title: "second" };
+    const peerFp = peer();
+    const attestation = await attestationOf(second, peerFp);
+    await expect(() => beadStoreStub(gatewayEnv, repoPath).writeBead(second, attestation))
+      .rejects.toThrow(`the store holds a bead ${result.id}`);
     expect(await storedBead(repoPath, result.id)).toEqual(first);
+    // Nothing of the second is held, and nothing attests it.
+    expect(await stagedBeads(gatewayEnv, repoPath)).toEqual([]);
+    expect(await attested(peerFp)).toEqual({ chain: [], pending: [] });
   });
 
   it("the store's own bead_create takes no id and no digest from its caller", async () => {
@@ -204,12 +222,12 @@ describe("bead_create's row is the bead it hashed", () => {
 });
 
 describe("bead_create's handoff, a store at a time", () => {
-  it("puts the request and the bead, then writes the bead's row, then its attestation", async () => {
+  it("puts the request and the bead, then gives the bead's store the bead with its attestation, which that store hands on", async () => {
+    const peerFp = peer();
     const { callEnv, calls } = watchedStores(gatewayEnv);
-    await create({ repo: repo(), title: "in order" }, peer(), undefined, undefined, callEnv);
-    expect(calls).toEqual([
-      "BLOB_STORE.put", "BLOB_STORE.put", "BEAD_STORE.writeBead", "TRUST_STORE.applyAttestation",
-    ]);
+    const created = await create({ repo: repo(), title: "in order" }, peerFp, undefined, undefined, callEnv);
+    expect(calls).toEqual(["BLOB_STORE.put", "BLOB_STORE.put", "BEAD_STORE.writeBead"]);
+    expect((await attested(peerFp)).chain.map((row) => row.bead_id)).toEqual([created.id]);
   });
 
   it("refuses the call, -32603, when the bead's store does not take the row: the store after it is not reached, and no row is written", async () => {
@@ -217,7 +235,7 @@ describe("bead_create's handoff, a store at a time", () => {
     const peerFp = peer();
     const request = requestBytes();
     const { callEnv, calls } = watchedStores(gatewayEnv);
-    await refuseRows(beadStoreStub(gatewayEnv, repoPath), "beads");
+    await refuseRows(beadStoreStub(gatewayEnv, repoPath), "staged_beads");
 
     const refused = await refusal({ repo: repoPath, title: "unwritten" }, peerFp, request, callEnv);
 
@@ -284,47 +302,7 @@ describe("bead_create's attestation names the request the lease signed", () => {
   });
 });
 
-describe("bead_create's attestation is one step of the trust store's", () => {
-  /**
-   * The gateway's env, whose trust store is reset as the first call arrives
-   * through each of the first `resets` stubs got of it: that call fails, and
-   * so does every later one on that stub. A stub got after those reaches the
-   * store as it starts again, on what it holds. `got` counts the stubs.
-   */
-  function resetUnder(resets: number): { callEnv: Env; got: () => number } {
-    const real = gatewayEnv.TRUST_STORE;
-    let stubs = 0;
-    const namespace = {
-      idFromName: (name: string) => real.idFromName(name),
-      get: (id: DurableObjectId) => {
-        const stub = real.get(id);
-        stubs += 1;
-        if (stubs > resets) return stub;
-        let arrived = false;
-        const reset = async (): Promise<void> => {
-          if (arrived) return;
-          arrived = true;
-          await expect(runInDurableObject(stub, (_, state) => { state.abort("reset by the test"); }))
-            .rejects.toThrow("reset by the test");
-        };
-        return {
-          applyAttestation: async (write: AttestationWrite) => {
-            await reset();
-            return await stub.applyAttestation(write);
-          },
-          enqueuePendingAttestation: async (write: AttestationWrite) => {
-            await reset();
-            return await stub.enqueuePendingAttestation(write);
-          },
-        };
-      },
-    };
-    return {
-      callEnv: Object.assign({}, gatewayEnv, { TRUST_STORE: namespace }) as unknown as Env,
-      got:     () => stubs,
-    };
-  }
-
+describe("bead_create's bead is shown once the trust store has its attestation", () => {
   it("the calls one peer has in flight together are each in its chain, one after another, and none waits", async () => {
     const repoPath = repo();
     const peerFp = peer();
@@ -350,8 +328,8 @@ describe("bead_create's attestation is one step of the trust store's", () => {
     await refuseRows(trustStoreStub(gatewayEnv), "peer_attestations", `NEW.peer_fingerprint = '${peerFp}'`);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const result = await create({ repo: repoPath, title: "late", origins: [source] }, peerFp, failedAt, request);
-    expect(linesOf(warn)).toEqual([{
-      target: "bead_create", op: "apply_attestation", outcome: "threw_enqueuing_retry",
+    expect(linesOf(warn, "trust_store")).toEqual([{
+      target: "trust_store", op: "apply_attestation", outcome: "not_landed",
       peer_fp: peerFp, content_hash: result.content_hash, err: { type: "Error", message: REFUSED },
     }]);
     await takeRows(trustStoreStub(gatewayEnv), "peer_attestations");
@@ -383,41 +361,64 @@ describe("bead_create's attestation is one step of the trust store's", () => {
     expect((await storedBead(repoPath, result.id)).content_hash).toBe(result.content_hash);
   });
 
-  it("a write whose store is reset under it waits too: the enqueue goes through a stub of its own", async () => {
+  it("refuses the call, -32603, when the trust store takes neither row, and names the bead: no tool shows it until the trust store has its attestation", async () => {
     const repoPath = repo();
     const peerFp = peer();
-    const { callEnv, got } = resetUnder(1);
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-
-    const result = await create({ repo: repoPath, title: "reset" }, peerFp, Date.now(), requestBytes(), callEnv);
-
-    expect(got()).toBe(2);
-    expect(linesOf(warn).map((line) => [line["outcome"], line["err"]]))
-      .toEqual([["threw_enqueuing_retry", { type: "Error", message: "reset by the test" }]]);
-    const { chain, pending } = await attested(peerFp);
-    expect(chain).toEqual([]);
-    expect(pending.map((row) => [row.content_hash, row.bead_id])).toEqual([[result.content_hash, result.id]]);
-  });
-
-  it("refuses the call, -32603, when the enqueue fails too, and names the bead it wrote", async () => {
-    const repoPath = repo();
-    const peerFp = peer();
-    const { callEnv, got } = resetUnder(2);
+    await takeNothingOf(peerFp);
     vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "log").mockImplementation(() => {});
 
-    const refused = await refusal({ repo: repoPath, title: "unattested" }, peerFp, requestBytes(), callEnv);
+    const refused = await refusal({ repo: repoPath, title: "held back" }, peerFp);
 
-    expect(got()).toBe(2);
-    const beads = await storedBeads(gatewayEnv, repoPath);
-    expect(beads.map((bead) => bead.title)).toEqual(["unattested"]);
-    const { id, content_hash } = beads[0]!;
+    const staged = await stagedBeads(gatewayEnv, repoPath);
+    expect(staged.map((bead) => bead.title)).toEqual(["held back"]);
+    const { id, content_hash } = staged[0]!;
     expect(refused.code).toBe(INTERNAL_ERROR);
     expect(refused.message).toBe(
-      "bead_create: TrustStore.applyAttestation failed AND pending enqueue failed for bead " +
-      `${id} (content_hash=${content_hash}): reset by the test`,
+      `bead_create: BeadStore.writeBead failed: bead ${id} is staged, and not shown yet: ${REFUSED}. ` +
+      "The store tries again until it is",
     );
-    // An operator asks by the bead the refusal names, and finds no attestation.
-    expect(await trustStoreStub(gatewayEnv).attestationsForBead(id)).toEqual([]);
+    expect(await storedBeads(gatewayEnv, repoPath)).toEqual([]);
     expect(await attested(peerFp)).toEqual({ chain: [], pending: [] });
+
+    await takeRows(trustStoreStub(gatewayEnv), "peer_attestations");
+    await takeRows(trustStoreStub(gatewayEnv), "pending_attestations");
+    expect(await runAlarmAfter(beadStoreStub(gatewayEnv, repoPath), RETRY_BACKOFF_MS[0]! + 1_000)).toBe(true);
+
+    expect((await storedBead(repoPath, id)).content_hash).toBe(content_hash);
+    expect(await stagedBeads(gatewayEnv, repoPath)).toEqual([]);
+    const { chain, pending } = await attested(peerFp);
+    expect(chain.map((row) => [row.bead_id, row.content_hash])).toEqual([[id, content_hash]]);
+    expect(pending).toEqual([]);
+  });
+});
+
+describe("bead_create's run ends, whether its caller waits or not", () => {
+  /** What a request's `waitUntil` was given: the work the runtime is to see to its end. */
+  function heldToTheEnd(): { afterAnswer: AfterAnswer; held: Promise<unknown>[] } {
+    const held: Promise<unknown>[] = [];
+    return { afterAnswer: { waitUntil: (promise) => { held.push(promise); } }, held };
+  }
+
+  it("gives the runtime the run to hold as it begins, and what it is given ends once the bead is shown", async () => {
+    const repoPath = repo();
+    const { afterAnswer, held } = heldToTheEnd();
+    const run = create({ repo: repoPath, title: "held" }, peer(), undefined, undefined, undefined, afterAnswer);
+    expect(held.length).toBe(1);
+
+    // The caller has gone: only what the runtime holds is waited for.
+    expect(await held[0]).toBeUndefined();
+    expect((await storedBeads(gatewayEnv, repoPath)).map((bead) => bead.title)).toEqual(["held"]);
+    await run;
+  });
+
+  it("what the runtime holds ends without a rejection when the call is refused", async () => {
+    const repoPath = repo();
+    await refuseRows(beadStoreStub(gatewayEnv, repoPath), "staged_beads");
+    const { afterAnswer, held } = heldToTheEnd();
+    const run = create({ repo: repoPath, title: "refused" }, peer(), undefined, undefined, undefined, afterAnswer);
+    await expect(run).rejects.toThrow(`bead_create: BeadStore.writeBead failed: ${REFUSED}`);
+    expect(held.length).toBe(1);
+    expect(await held[0]).toBeUndefined();
   });
 });

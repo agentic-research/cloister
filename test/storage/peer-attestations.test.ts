@@ -8,6 +8,7 @@ import {
   lastAttestationForPeer,
   listAttestationsForPeer,
   type AttestationWrite,
+  type PeerAttestation,
 } from "../../src/storage/peer-attestations.ts";
 import { asDigest } from "../../src/storage/types.ts";
 
@@ -118,6 +119,13 @@ describe("listAttestationsForPeer", () => {
 
 // ── attestationOfRequest ─────────────────────────────────────────────────
 
+/** A row with its blobs as lists of bytes: SQLite gives a blob it reads as an ArrayBuffer, and a write's is a view. */
+function whole(row: PeerAttestation | null) {
+  return row === null ? null : {
+    ...row, cert: Array.from(new Uint8Array(row.cert)), sig: Array.from(new Uint8Array(row.sig)),
+  };
+}
+
 describe("attestationOfRequest", () => {
   const OTHER_SIG = new Uint8Array([0xBA, 0xBF]);
 
@@ -125,10 +133,11 @@ describe("attestationOfRequest", () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_, state) => {
       const sql = state.storage.sql;
-      appendAttestation(sql, write({ contentHash: HASH_A }));
-      appendAttestation(sql, write({ contentHash: HASH_B, sig: OTHER_SIG }));
-      expect(attestationOfRequest(sql, PEER, HASH_A, SIG)).toBe(true);
-      expect(attestationOfRequest(sql, PEER, HASH_B, OTHER_SIG)).toBe(true);
+      const first = appendAttestation(sql, write({ contentHash: HASH_A }));
+      const second = appendAttestation(sql, write({ contentHash: HASH_B, sig: OTHER_SIG }));
+      expect([first.seq, second.seq]).toEqual([1, 2]);
+      expect(whole(attestationOfRequest(sql, PEER, HASH_A, SIG))).toEqual(whole(first));
+      expect(whole(attestationOfRequest(sql, PEER, HASH_B, OTHER_SIG))).toEqual(whole(second));
     });
   });
 
@@ -137,17 +146,17 @@ describe("attestationOfRequest", () => {
     await runInDurableObject(stub, async (_, state) => {
       const sql = state.storage.sql;
       appendAttestation(sql, write({ contentHash: HASH_A }));
-      expect(attestationOfRequest(sql, PEER, HASH_C, SIG)).toBe(false);
+      expect(attestationOfRequest(sql, PEER, HASH_C, SIG)).toBeNull();
       // The same content, attested by another request: its row is not this one's.
-      expect(attestationOfRequest(sql, PEER, HASH_A, OTHER_SIG)).toBe(false);
-      expect(attestationOfRequest(sql, PEER2, HASH_A, SIG)).toBe(false);
+      expect(attestationOfRequest(sql, PEER, HASH_A, OTHER_SIG)).toBeNull();
+      expect(attestationOfRequest(sql, PEER2, HASH_A, SIG)).toBeNull();
     });
   });
 
   it("finds none in a chain with no row", async () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_, state) => {
-      expect(attestationOfRequest(state.storage.sql, PEER, HASH_A, SIG)).toBe(false);
+      expect(attestationOfRequest(state.storage.sql, PEER, HASH_A, SIG)).toBeNull();
     });
   });
 });

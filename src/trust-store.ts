@@ -29,14 +29,18 @@
 //   1. bead_create writes the canonical bead bytes to BlobStore (CAS;
 //      idempotent — same bytes → same digest).
 //   2. BlobStore returns the digest.
-//   3. BeadStore writes a row referencing the digest (per-repo DO; ACID).
+//   3. BeadStore stages the bead, which references the digest, with the
+//      attestation it is owed (per-repo DO; ACID).
 //   4. TrustStore writes a peer_attestations row referencing the digest
 //      (singleton DO; ACID).
+//   5. BeadStore shows the bead (per-repo DO; ACID).
 //
-// A step 4 that fails leaves its write in pending_attestations, and this
-// object's alarm tries it until it lands (amended 2026-12-24 and 2026-12-26).
-// A bead with neither row is the §13.2 evidence the audit amendment was
-// designed to detect.
+// A write the chain does not take in step 4 waits in pending_attestations,
+// and this object's alarm tries it until it lands. A handoff that ends after
+// step 3 is taken up again by BeadStore's (amended 2026-12-24 and twice
+// 2026-12-26). So a bead BeadStore shows has one of the two rows here, and
+// one with neither is the §13.2 evidence the audit amendment was designed to
+// detect.
 
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "./types.ts";
@@ -56,19 +60,21 @@ import {
 } from "./storage/seen-nonces.ts";
 import { bringAlarmForward, runAlarm } from "./storage/alarm.ts";
 import {
+  PENDING_BATCH,
   SCHEMA_PENDING_ATTESTATIONS,
+  backoffNextRetry,
   dueRetries,
   earliestRetryAt,
-  enqueuePending as enqueuePendingHelper,
-  landPending,
+  enqueuePending,
+  landAttestation,
   listPendingForPeer as listPendingForPeerHelper,
   recordFailedAttempt,
   resumeSpentRows,
+  writeOf,
   type PendingAttestation,
 } from "./storage/pending-attestations.ts";
 import {
   SCHEMA_PEER_ATTESTATIONS,
-  appendAttestation,
   attestationsForBead as attestationsForBeadHelper,
   listAttestationsForPeer as listAttestationsForPeerHelper,
   type AttestationWrite,
@@ -180,13 +186,6 @@ const REPLAY_SENTINEL: unique symbol = Symbol("replay-sentinel");
 const ALARM_INTERVAL_MS = 60 * 60 * 1000;
 
 /**
- * The pending attestations one run of the alarm lands. A run that leaves
- * more of them due sets the alarm for at once, so a backlog is worked off a
- * batch a run, each a bounded piece of work.
- */
-export const PENDING_BATCH = 32;
-
-/**
  * The cluster's one TrustStore (ADR-0012), reached by the one name every
  * caller uses. Env types the namespace by this class, so the stub's methods
  * are the class's own: a caller cannot name a method it lacks or pass it the
@@ -194,6 +193,26 @@ export const PENDING_BATCH = 32;
  */
 export function trustStoreStub(env: Env): DurableObjectStub<TrustStore> {
   return env.TRUST_STORE.get(env.TRUST_STORE.idFromName("cluster"));
+}
+
+/**
+ * Hand an attestation to the cluster's TrustStore, and end once it has it
+ * (`TrustStore.applyAttestation`). A call that fails is made once more,
+ * through a stub got after the failure: one whose object was reset under a
+ * call fails every later call on it, and a new one reaches the object as it
+ * starts again. The store makes one row of one write however often it is
+ * handed over, so this may be called again whatever became of the last call.
+ */
+export async function attest(env: Env, write: AttestationWrite): Promise<void> {
+  try {
+    await trustStoreStub(env).applyAttestation(write);
+  } catch (error) {
+    logEvent("warn", {
+      target: "trust_store", op: "attest", outcome: "asked_again",
+      peer_fp: write.peerFingerprint, content_hash: write.contentHash, err: error,
+    });
+    await trustStoreStub(env).applyAttestation(write);
+  }
 }
 
 /**
@@ -264,7 +283,6 @@ export class TrustStore extends DurableObject<Env> {
         outcome: "trust_store_alarm_swept",
         seen_nonces_deleted: noncesDeleted,
         pending_landed: pending.landed,
-        pending_already_landed: pending.already_landed,
         pending_failed: pending.failed,
       });
       return this.nextAlarmAt(now);
@@ -273,15 +291,16 @@ export class TrustStore extends DurableObject<Env> {
 
   /**
    * Land each pending attestation that is due at `nowMs`, up to a batch,
-   * each in a transaction of its own (`landPending`): the chain gains the
+   * each in a transaction of its own (`landAttestation`): the chain gains the
    * row and the queue loses it, or neither. One that fails is logged and
    * counted on its row, which sets its next retry, and the rest go on.
    */
-  private landDuePending(nowMs: number): Record<"landed" | "already_landed" | "failed", number> {
-    const counts = { landed: 0, already_landed: 0, failed: 0 };
+  private landDuePending(nowMs: number): Record<"landed" | "failed", number> {
+    const counts = { landed: 0, failed: 0 };
     for (const row of dueRetries(this.db, nowMs, PENDING_BATCH)) {
       try {
-        counts[this.ctx.storage.transactionSync(() => landPending(this.db, row, nowMs))]++;
+        this.ctx.storage.transactionSync(() => landAttestation(this.db, writeOf(row, nowMs)));
+        counts.landed++;
       } catch (error) {
         logEvent("warn", {
           target: "trust_store", op: "land_pending",
@@ -493,21 +512,37 @@ export class TrustStore extends DurableObject<Env> {
   // ── peer_attestations RPC (cloister-bdcbe7) ─────────────────────────────
 
   /**
-   * Append one attestation row for a state-boundary write, and return it.
-   * The caller (the bead_create orchestrator) supplies the cert its lease
-   * was verified by, and the digests of the bytes BlobStore holds. Where the
-   * row goes in its peer's chain is read here, in the step that writes it
-   * (`appendAttestation`), so calls in flight together land one after
-   * another, each linked to the row before it (ADR-0012, amended
-   * 2026-12-24).
+   * Take the attestation of a state-boundary write. Once this answers, the
+   * store has it: as a row of its peer's chain, which it returns, or, where
+   * the chain did not take it, as a pending one, which the alarm lands, and
+   * null. The caller (`attest`) supplies the cert the request's lease was
+   * verified by, and the digests of the bytes BlobStore holds.
    *
-   * A write that fails throws, and no row is written. The method takes no
-   * `blockConcurrencyWhile`: it is synchronous, so no other call runs within
-   * it, and a throw inside one resets the object, where this leaves it
-   * serving the enqueue its caller makes next.
+   * Where the row goes in its peer's chain is read here, in the step that
+   * writes it, so calls in flight together land one after another, each
+   * linked to the row before it (ADR-0012, amended 2026-12-24). A write
+   * handed over again, as a caller does whose answer was lost, is the row it
+   * made or the pending one it left, and makes no second (amended
+   * 2026-12-26).
+   *
+   * It throws where the store takes neither row, and serves the next call:
+   * it takes no `blockConcurrencyWhile`, since a throw inside one resets the
+   * object, and each of its two steps awaits nothing.
    */
-  applyAttestation(write: AttestationWrite): PeerAttestation {
-    return appendAttestation(this.db, write);
+  async applyAttestation(write: AttestationWrite): Promise<PeerAttestation | null> {
+    try {
+      return this.ctx.storage.transactionSync(() => landAttestation(this.db, write));
+    } catch (error) {
+      logEvent("warn", {
+        target: "trust_store", op: "apply_attestation", outcome: "not_landed",
+        peer_fp: write.peerFingerprint, content_hash: write.contentHash, err: error,
+      });
+    }
+    // The alarm first: one set for no row finds nothing to do, and a row with
+    // no alarm waits for a call.
+    await bringAlarmForward(this.ctx.storage, backoffNextRetry(0, write.nowMs));
+    enqueuePending(this.db, write);
+    return null;
   }
 
   /** List a peer's attestation chain from `fromSeq` ascending. */
@@ -591,24 +626,10 @@ export class TrustStore extends DurableObject<Env> {
     return held.includes(true);
   }
 
-  // ── pending_attestations (ADR-0012, amended 2026-12-24) ─────────────────
-  //
-  // The queue has three entries: this enqueue, the listing the disclosure
-  // page reads, and the alarm, which lands the rows (`landDuePending`).
-
   /**
-   * Keep an attestation write that failed, for the alarm to land, and bring
-   * the alarm forward to its first retry. Idempotent on (peer,
-   * content_hash): `enqueued` is false for a write already pending, whose
-   * row is left as it is.
+   * List all pending rows for a peer (disclosure endpoint feed): the writes
+   * `applyAttestation` kept, which the alarm lands (`landDuePending`).
    */
-  async enqueuePendingAttestation(write: AttestationWrite): Promise<{ enqueued: boolean }> {
-    const result = enqueuePendingHelper(this.db, write);
-    await bringAlarmForward(this.ctx.storage, this.nextAlarmAt(Date.now()));
-    return result;
-  }
-
-  /** List all pending rows for a peer (disclosure endpoint feed). */
   listPendingForPeer(peerFp: string): PendingAttestation[] {
     return listPendingForPeerHelper(this.db, peerFp);
   }
