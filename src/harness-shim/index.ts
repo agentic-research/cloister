@@ -10,12 +10,15 @@
 // It forwards a request to those two surfaces alone (`forwarded`), and answers
 // any other itself, so the certificate it signs with reaches no other route,
 // and it follows no redirect, relaying a 3xx as the gateway wrote it
-// (ADR-0040, amended 2026-12-23). On `/mcp` it relays a 2xx answer only once
-// its receipt verifies against the key the gateway signs its receipts with,
-// which the shim is given, as a peer of the gateway does (RECEIPTS.md §2.2.1,
-// §2.6), and, when it is given a file to keep them in, once the receipt is
-// kept there with what it commits to (./receipt-log.ts; ADR-0040, amended
-// 2026-12-24). The harness holds a localhost URL only — not the LLM key (vaulted in
+// (ADR-0040, amended 2026-12-23). It relays each message as it is, less what
+// belongs to the connection it came on, and on the vault's surface either end's
+// leaving ends the other's exchange (ADR-0040, amended 2026-12-26). On `/mcp`
+// it carries each exchange to its end, and relays a 2xx answer only once its
+// receipt verifies against the key the gateway signs its receipts with, which
+// the shim is given, as a peer of the gateway does (RECEIPTS.md §2.2.1, §2.6),
+// and, when it is given a file to keep them in, once the receipt is kept there
+// with what it commits to (./receipt-log.ts; ADR-0040, amended 2026-12-24).
+// The harness holds a localhost URL only — not the LLM key (vaulted in
 // cloister) and not the signing key (held here). Per cloister-caab2d /
 // ADR-0040.
 //
@@ -35,9 +38,11 @@
 // step.
 
 import { createHash } from "node:crypto";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import * as http from "node:http";
+import * as https from "node:https";
 import { isAbsolute } from "node:path";
-import { Readable } from "node:stream";
+import { pipeline } from "node:stream";
+import { relayedFields } from "../../vault/src/relayed-fields.ts";
 import { base64Encode } from "../wire/base64.ts";
 import { canonicalDecimalValue, tcpPortValue } from "../wire/decimal.ts";
 import { ed25519PublicKeyBytes } from "../wire/public-key.ts";
@@ -114,7 +119,7 @@ export type Surface = "mcp" | "vault";
 export interface Forwarded {
   /**
    * The URL the shim signs the request over and sends it to: the gateway's
-   * origin, then the path and the query as Node's fetch writes them on the
+   * origin, then the path and the query as Node's client writes them on the
    * request line, so the gateway's lease check reads the URL that was signed.
    * A fragment, and a `?` with no query after it, are not sent, so neither is
    * signed.
@@ -146,68 +151,133 @@ export function forwarded(gateway: string, target: string): Forwarded | "not a p
 }
 
 /** Answer the harness with the shim's own JSON. */
-function shimAnswer(res: ServerResponse, status: number, body: object): void {
+function shimAnswer(res: http.ServerResponse, status: number, body: object): void {
   res.statusCode = status;
   res.setHeader("content-type", "application/json");
   res.end(JSON.stringify(body));
 }
 
-/** Hop-by-hop + identity headers the shim must not forward verbatim. */
-// Always stripped (hop-by-hop / recomputed). `authorization` is stripped too
-// in custody mode (harness sends none; cloister injects the vaulted key), but
-// PRESERVED in audit mode (`preserveAuth`) so a Max/OAuth harness's own
-// credential reaches cloister's passthrough proxy. Per ADR-0040 amendment.
-const STRIP_ALWAYS = new Set(["host", "connection", "content-length"]);
+/** The field that tells the gateway the harness's own `Authorization`, by lowercase name. */
+const HARNESS_AUTHORIZATION = "x-harness-authorization";
+
+/**
+ * How long the shim keeps an idle connection to the gateway, in milliseconds.
+ * workerd closes one that has been idle for 5 s and says nothing of it before,
+ * so a request sent on a connection that old may be lost.
+ */
+const IDLE_CONNECTION_MS = 4_000;
+
+/**
+ * Node's client for each scheme a gateway's origin has (`gatewayOrigin`), with
+ * connections kept so long and Node's settings for the rest, a proxy that
+ * `NODE_USE_ENV_PROXY` has Node read from the environment among them.
+ */
+const CLIENTS: Readonly<Record<string, { request: typeof http.request; agent: http.Agent }>> = {
+  "http:": {
+    request: http.request,
+    agent: new http.Agent({ ...http.globalAgent.options, timeout: IDLE_CONNECTION_MS }),
+  },
+  "https:": {
+    request: https.request,
+    agent: new https.Agent({ ...https.globalAgent.options, timeout: IDLE_CONNECTION_MS }),
+  },
+};
+
+/** The lines of a message's header section, in their order. */
+function fieldLines({ rawHeaders }: http.IncomingMessage): Array<[string, string]> {
+  const lines: Array<[string, string]> = [];
+  for (let at = 0; at < rawHeaders.length; at += 2) lines.push([rawHeaders[at], rawHeaders[at + 1]]);
+  return lines;
+}
+
+/** The content of a message, whole. It fails when the message breaks off. */
+async function contentOf(message: http.IncomingMessage): Promise<Uint8Array<ArrayBuffer>> {
+  const parts: Uint8Array[] = [];
+  for await (const part of message) parts.push(part);
+  return Buffer.concat(parts);
+}
+
+/**
+ * Ask the gateway, and give its answer once its head has arrived. The answer
+ * is the message as the gateway sent it: Node's client decodes no content,
+ * joins no lines, follows no redirect and sets the gateway no time to answer
+ * in. `signal` calls the request off, and its answer with it.
+ */
+function gatewayAnswer(
+  url: string,
+  method: string,
+  headers: Iterable<readonly [string, string]>,
+  content: Uint8Array,
+  signal: AbortSignal | undefined,
+): Promise<http.Answer> {
+  const { request, agent } = CLIENTS[new URL(url).protocol];
+  return new Promise((resolve, reject) => {
+    const asking = request(url, { method, agent, signal });
+    for (const [name, value] of headers) asking.appendHeader(name, value);
+    asking.on("response", resolve).on("error", reject).end(content);
+  });
+}
+
+/**
+ * The header lines of the request the shim makes for `req`: the harness's, less
+ * its connection's and each whose name the shim writes, then `own`, the lines
+ * the shim writes for this request. A name the shim writes is never the
+ * harness's, though this request carries no line of it: `Host`, which Node
+ * writes from the URL, the length of the content as it is sent on, and what the
+ * harness's `Authorization` was. The shim's lines come after the harness's
+ * connection is read, so naming one in `Connection` leaves none out.
+ */
+function askingLines(
+  req: http.IncomingMessage,
+  own: ReadonlyArray<readonly [string, string]>,
+): Array<readonly [string, string]> {
+  const written = new Set(["host", "content-length", HARNESS_AUTHORIZATION, ...own.map(([name]) => name)]);
+  return [...relayedFields(fieldLines(req)).filter(([name]) => !written.has(name)), ...own];
+}
 
 /**
  * Handle one inbound harness request on a surface: sign over the URL it goes
- * to (what the gateway verifies), and forward it. `pin` is what the answer's
- * receipt is held to, on `/mcp`: there the answer is read whole, and relayed
- * once a 2xx answer's receipt verifies and, when the shim keeps receipts, is
- * kept. On the vault proxy, which signs no
- * receipt yet (RECEIPTS.md §2.6), `pin` is null, and the answer is streamed
- * back untouched (SSE fidelity).
+ * to (what the gateway verifies), forward it, and relay the answer. `left` is
+ * aborted when the harness leaves.
+ *
+ * `pin` is what the answer's receipt is held to, on `/mcp`: there the answer
+ * is read whole, and relayed once a 2xx answer's receipt verifies and, when
+ * the shim keeps receipts, is kept. The receipt is the operator's record of
+ * what the gateway did, so the exchange is carried to its end though the
+ * harness has left. On the vault proxy, which signs no receipt yet
+ * (RECEIPTS.md §2.6), `pin` is null, and the answer is relayed as it arrives.
  */
 async function handleRequest(
   cfg: ShimConfig,
   identity: EphemeralIdentity,
   target: Forwarded,
   pin: ReceiptPin | null,
-  req: IncomingMessage,
-  res: ServerResponse,
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  left: AbortSignal,
 ): Promise<void> {
   const method = req.method ?? "GET";
-  const cloisterUrl = target.url;
 
   // The harness's body as it arrived: signed and sent on as these bytes, so
-  // a body that is not UTF-8 (a compressed one) reaches cloister unchanged.
-  const body = method === "GET" || method === "HEAD"
-    ? new Uint8Array(0)
-    : await readBody(req);
+  // a body that is not UTF-8 (a compressed one) reaches cloister unchanged. A
+  // GET's and a HEAD's is signed as empty (interlace-spec 0.1.0 §3.2), so none
+  // is sent on.
+  const body = method === "GET" || method === "HEAD" ? new Uint8Array(0) : await contentOf(req);
 
-  const { headers: signet, canonical } = await signLease({ method, url: cloisterUrl, body, identity });
+  const { headers: signet, canonical } = await signLease({ method, url: target.url, body, identity });
 
-  const outHeaders = new Headers();
-  for (const [k, v] of Object.entries(req.headers)) {
-    const lk = k.toLowerCase();
-    if (v === undefined || STRIP_ALWAYS.has(lk)) continue;
-    const val = Array.isArray(v) ? v.join(", ") : v;
-    if (lk === "authorization") {
-      // The lease occupies `Authorization: Signet` on this hop. In audit mode,
-      // side-channel the harness's own Authorization (e.g. Max OAuth) so
-      // cloister can restore it upstream; in custody mode, drop it (cloister
-      // injects the vaulted key). Per ADR-0040 amendment.
-      if (cfg.preserveAuth) outHeaders.set("x-harness-authorization", val);
-      continue;
-    }
-    outHeaders.set(k, val);
-  }
-  // Lease headers set LAST so `Authorization: Signet` wins on this hop.
-  for (const [k, v] of Object.entries(signet)) outHeaders.set(k, v);
+  const own: Array<[string, string]> = Object.entries(signet);
+  if (body.length > 0) own.push(["content-length", String(body.length)]);
+  // The lease holds the `Authorization` of this hop. In audit mode the
+  // harness's own (a subscription's OAuth token, say) goes beside it, and
+  // cloister restores it upstream; in custody mode it goes nowhere, and
+  // cloister injects the vaulted key. Per ADR-0040 amendment.
+  const { authorization } = req.headers;
+  if (cfg.preserveAuth && authorization !== undefined) own.push([HARNESS_AUTHORIZATION, authorization]);
   // A receipt commits to the answer as the gateway writes it, so the answer
   // whose receipt is checked is asked for in no other coding, whatever the
   // harness asked for (RECEIPTS.md §2.2.1, amended 2026-12-23).
-  if (pin !== null) outHeaders.set("accept-encoding", "identity");
+  if (pin !== null) own.push(["accept-encoding", "identity"]);
 
   // A 3xx is the gateway's answer, which the harness's client may follow
   // itself, as it would with no shim. A redirect followed here would send the
@@ -215,25 +285,26 @@ async function handleRequest(
   // credential to the address it names, which is neither surface (ADR-0040,
   // amended 2026-12-23). The vault relays an upstream's 3xx the same way
   // (`outboundRequest`, vault/src/inject.ts).
-  const upstream = await fetch(cloisterUrl, {
-    method,
-    headers: outHeaders,
-    body: body.length === 0 ? undefined : body,
-    redirect: "manual",
-  });
+  const upstream = await gatewayAnswer(
+    target.url, method, askingLines(req, own), body, pin === null ? left : undefined,
+  );
   // The shim's clock as the answer arrives, which a receipt's time is held to
   // (RECEIPTS.md §2.2.1, step 12).
   const arrivedMs = Date.now();
 
   if (pin !== null) {
-    const answer = new Uint8Array(await upstream.arrayBuffer());
-    if (upstream.status >= 200 && upstream.status <= 299) {
-      const verdict = await receiptVerdict(pin, canonical, upstream, answer, arrivedMs);
+    const status = upstream.statusCode;
+    const answer = await contentOf(upstream).catch((error) => {
+      throw new Error(brokeOff(upstream, error), { cause: error });
+    });
+    if (status >= 200 && status <= 299) {
+      const headers = new Headers(fieldLines(upstream));
+      const verdict = await receiptVerdict(pin, canonical, status, headers, answer, arrivedMs);
       if ("refusal" in verdict) {
         // As if the gateway had answered 5xx (§2.2.1): no byte of it is relayed.
         shimAnswer(res, 502, { error: "shim_receipt_refused", reason: verdict.refusal });
         // eslint-disable-next-line no-console -- operator-facing diagnostic
-        console.error(`harness-shim: the gateway's ${upstream.status} answer on ${MCP_PATH} is refused: ${verdict.refusal}`);
+        console.error(`harness-shim: the gateway's ${status} answer on ${MCP_PATH} is refused: ${verdict.refusal}`);
         return;
       }
       if (cfg.receiptLog !== null) {
@@ -245,8 +316,8 @@ async function handleRequest(
             version: KEPT_RECEIPT_VERSION,
             receipt: verdict.receipt,
             request: base64Encode(canonical),
-            status: upstream.status,
-            headers: committedHeaders(upstream.headers),
+            status,
+            headers: committedHeaders(headers),
             body: base64Encode(answer),
             key: base64Encode(pin.key),
             arrivedMs,
@@ -254,10 +325,9 @@ async function handleRequest(
         } catch (error) {
           // The shim's own failure, and no byte of the answer is relayed.
           shimAnswer(res, 500, { error: "shim_receipt_not_kept" });
-          const why = error instanceof Error ? error.message : String(error);
           // eslint-disable-next-line no-console -- operator-facing diagnostic
           console.error(
-            `harness-shim: the gateway's ${upstream.status} answer on ${MCP_PATH} is not relayed: its receipt is not kept: ${why}`,
+            `harness-shim: the gateway's ${status} answer on ${MCP_PATH} is not relayed: its receipt is not kept: ${why(error)}`,
           );
           return;
         }
@@ -270,44 +340,63 @@ async function handleRequest(
   }
 
   relayHead(res, upstream);
-  if (upstream.body) {
-    // Stream, do not buffer — preserves token-by-token SSE latency.
-    Readable.fromWeb(upstream.body as Parameters<typeof Readable.fromWeb>[0]).pipe(res);
-  } else {
-    res.end();
-  }
+  // The head goes out as it arrived, not with the first of the content, which
+  // a model may take minutes to write. (Node's `flushHeaders` would send its
+  // bytes that are not ASCII as others: it writes the lines as UTF-8.)
+  res.write(new Uint8Array(0));
+  upstream.on("error", (error) => {
+    // The harness that leaves ends the answer too, and that is no failure.
+    if (left.aborted) return;
+    // eslint-disable-next-line no-console -- operator-facing diagnostic
+    console.error(`harness-shim: ${brokeOff(upstream, error)}`);
+  });
+  // Each part goes on as it arrives, which keeps an event stream's latency.
+  // `pipeline` ends each side when the other breaks off, so the harness is not
+  // left with part of an answer it takes for one still under way, and what it
+  // reports was said above.
+  pipeline(upstream, res, () => {});
 }
 
-/** Write the gateway's status and headers to the harness. */
-function relayHead(res: ServerResponse, upstream: Response): void {
-  res.statusCode = upstream.status;
-  upstream.headers.forEach((value, key) => {
-    // fetch decodes the body, so a stale content-encoding/length would lie.
-    if (key === "content-encoding" || key === "content-length") return;
-    res.setHeader(key, value);
-  });
+/** Write the head of the gateway's answer to the harness: its status, and the lines a relay hands on. */
+function relayHead(res: http.ServerResponse, upstream: http.Answer): void {
+  res.writeHead(upstream.statusCode, relayedFields(fieldLines(upstream)).flat());
+}
+
+/** What the shim says of an answer the gateway began and did not end. */
+function brokeOff(upstream: http.Answer, error: unknown): string {
+  return `the gateway's ${upstream.statusCode} answer broke off: ${why(error)}`;
+}
+
+/**
+ * What an error says of itself: its message, or its code when it has none,
+ * which is all Node says when no address of a host takes a connection.
+ */
+function why(error: unknown): string {
+  if (!(error instanceof Error)) return String(error);
+  return error.message || String((error as { code?: unknown }).code);
 }
 
 /** What became of a 2xx answer's receipt: the receipt, which verified, or why it is refused. */
 type ReceiptVerdict = { receipt: string } | { refusal: string };
 
 /**
- * The receipt of `upstream`, the gateway's 2xx answer on `/mcp`, when it
- * verifies, as a peer verifies one (RECEIPTS.md §2.2.1, `verifyReceiptPLive`),
- * or why it is refused: against the request whose canonical bytes are
- * `requestCanon`, which the lease signed, and over the status and headers as
- * they arrived and `body`, the bytes of the answer, which the shim asked for
- * in the identity coding. An answer that carries no receipt is refused
- * (§2.6). `arrivedMs` is the shim's clock as the answer arrived (step 12).
+ * The receipt of the gateway's 2xx answer on `/mcp`, when it verifies, as a
+ * peer verifies one (RECEIPTS.md §2.2.1, `verifyReceiptPLive`), or why it is
+ * refused: against the request whose canonical bytes are `requestCanon`, which
+ * the lease signed, and over the answer's `status`, `headers` and `body` as
+ * they arrived, which the shim asked for in the identity coding. An answer
+ * that carries no receipt is refused (§2.6). `arrivedMs` is the shim's clock
+ * as the answer arrived (step 12).
  */
 async function receiptVerdict(
   pin: ReceiptPin,
   requestCanon: Uint8Array,
-  upstream: Response,
+  status: number,
+  headers: Headers,
   body: Uint8Array,
   arrivedMs: number,
 ): Promise<ReceiptVerdict> {
-  const headerValue = upstream.headers.get(INTERLACE_RECEIPT_HEADER);
+  const headerValue = headers.get(INTERLACE_RECEIPT_HEADER);
   if (headerValue === null) return { refusal: "the answer carries no receipt" };
   const verified = await verifyReceiptPLive({
     headerValue,
@@ -316,25 +405,16 @@ async function receiptVerdict(
     resolvePubkey: (epoch) => (epoch === pin.epoch ? pin.key : null),
     requestCanon,
     responseBody: body,
-    responseHeaders: upstream.headers,
-    responseStatus: upstream.status,
+    responseHeaders: headers,
+    responseStatus: status,
     nowMs: arrivedMs,
   });
   return verified.ok ? { receipt: headerValue } : { refusal: verified.reason };
 }
 
-function readBody(req: IncomingMessage): Promise<Uint8Array<ArrayBuffer>> {
-  return new Promise((resolve, reject) => {
-    const chunks: Uint8Array[] = [];
-    req.on("data", (c) => chunks.push(c));
-    req.on("end", () => resolve(Buffer.concat(chunks)));
-    req.on("error", reject);
-  });
-}
-
 /** Build (but don't listen on) the shim server — handy for tests. */
 export function createShimServer(cfg: ShimConfig, source: CertSource) {
-  return createServer((req, res) => {
+  return http.createServer((req, res) => {
     // A request for anything but a surface is answered here, before a
     // certificate is asked for: nothing is signed, and nothing sent.
     const target = forwarded(cfg.cloisterBaseUrl, req.url ?? "");
@@ -354,17 +434,27 @@ export function createShimServer(cfg: ShimConfig, source: CertSource) {
       shimAnswer(res, 503, { error: "shim_receipt_key_unset", setting: SHIM_SETTINGS.receiptKey });
       return;
     }
+    // The harness has left once its answer is closed before it is whole. It is
+    // closed once whole too, when nothing is left to call off.
+    const left = new AbortController();
+    res.on("close", () => left.abort());
     // `source()` is now INSIDE the promise chain. It used to be evaluated as an
     // argument, so a source that threw synchronously escaped this `.catch` and
     // took down the request with no 502 and no diagnostic. Every source asks
     // for its certificates when a request needs one (./certificate-source.ts),
     // so any call may fail.
-    (async () => handleRequest(cfg, await source(), target, pin, req, res))().catch((err) => {
-      // Shim-side failure (cert mint, signing, config, upstream dial): 502,
-      // never leak internals to the harness.
+    (async () => handleRequest(cfg, await source(), target, pin, req, res, left.signal))().catch((err) => {
+      // The harness left before its request was whole, or the shim called its
+      // own off since the harness left: nobody waits for an answer, and
+      // nothing failed.
+      if (err === req.errored || (err instanceof Error && err.name === "AbortError")) return;
+      // Shim-side failure (cert mint, signing, config, upstream dial, or an
+      // answer on `/mcp` that broke off): 502, never leak internals to the
+      // harness. Nothing has been written to it yet: what `handleRequest`
+      // relays, it does not wait for.
       shimAnswer(res, 502, { error: "shim_failure" });
       // eslint-disable-next-line no-console -- operator-facing diagnostic
-      console.error("harness-shim request failed:", err instanceof Error ? err.message : err);
+      console.error(`harness-shim request failed: ${why(err)}`);
     });
   });
 }

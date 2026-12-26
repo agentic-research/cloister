@@ -6,7 +6,8 @@
 // one the run's authority issued, and ends when the channel closes, as Node
 // closes it when the run ends, however it ends. It ends, too, when it cannot
 // listen at the port the run names it, so a run never reaches another server
-// there.
+// there. A proxy its Node is told to take from the environment, it asks the
+// gateway through.
 //
 // node:test, as the shim's other tests are: the shim is a Node program, and
 // the worker tests run in workerd.
@@ -56,16 +57,17 @@ function until(emitter, event, ready, what) {
 
 /**
  * The shim, started as a run starts it, at `port`, forwarding to
- * `cloisterBaseUrl`, and what it prints.
+ * `cloisterBaseUrl`, with `more` in its environment, and what it prints.
  *
  * @param {import("node:test").TestContext} t
  * @param {number} port
  * @param {string} cloisterBaseUrl
+ * @param {Record<string, string>} [more]
  */
-function spawnShim(t, port, cloisterBaseUrl) {
+function spawnShim(t, port, cloisterBaseUrl, more = {}) {
   const shim = spawn(process.execPath, [MAIN], {
     stdio: ["ignore", "pipe", "pipe", "ipc"],
-    env: { PATH: process.env.PATH, CLOISTER_BASE_URL: cloisterBaseUrl, HARNESS_SHIM_PORT: String(port) },
+    env: { PATH: process.env.PATH, CLOISTER_BASE_URL: cloisterBaseUrl, HARNESS_SHIM_PORT: String(port), ...more },
   });
   const output = { stdout: "", stderr: "" };
   shim.stdout.setEncoding("utf8").on("data", (text) => { output.stdout += text; });
@@ -81,13 +83,35 @@ function spawnShim(t, port, cloisterBaseUrl) {
  *
  * @param {import("node:test").TestContext} t
  * @param {string} cloisterBaseUrl
+ * @param {Record<string, string>} [more]
  */
-async function startedShim(t, cloisterBaseUrl) {
+async function startedShim(t, cloisterBaseUrl, more) {
   const port = await freePort();
-  const { shim, output } = spawnShim(t, port, cloisterBaseUrl);
+  const { shim, output } = spawnShim(t, port, cloisterBaseUrl, more);
   const listening = `harness-shim listening on http://127.0.0.1:${port} → ${cloisterBaseUrl}\n`;
   await until(shim.stdout, "data", () => output.stdout === listening, () => JSON.stringify(output));
   return { shim, port, output };
+}
+
+/**
+ * Answer each message of the shim's as a run does, with a certificate the
+ * run's authority issues: what the shim asked, and what it was issued.
+ *
+ * @param {import("node:child_process").ChildProcess} shim
+ */
+async function answeredByARun(shim) {
+  const authority = await devAuthority({ lifetimeSeconds: 300, confinementDigest: null });
+  /** @type {unknown[]} */
+  const asked = [];
+  /** @type {import("../../cli/lib/harness/dev-authority.mjs").RunCertificate[]} */
+  const issued = [];
+  shim.on("message", async (message) => {
+    asked.push(message);
+    const c = await authority.issue();
+    issued.push(c);
+    shim.send(certificateAnswer({ certB64: c.certDerB64Url, privSeedB64: c.ephemeralPrivSeedB64Url, pubKeyB64: c.ephemeralPubB64Url }));
+  });
+  return { asked, issued };
 }
 
 test("the shim asks the run for a certificate when a request needs one, and signs with the one it is given", async (t) => {
@@ -102,17 +126,7 @@ test("the shim asks the run for a certificate when a request needs one, and sign
   const cloisterBaseUrl = `http://127.0.0.1:${/** @type {import("node:net").AddressInfo} */ (cloister.address()).port}`;
 
   const { shim, port } = await startedShim(t, cloisterBaseUrl);
-  const authority = await devAuthority({ lifetimeSeconds: 300, confinementDigest: null });
-  /** @type {unknown[]} */
-  const asked = [];
-  /** @type {import("../../cli/lib/harness/dev-authority.mjs").RunCertificate[]} */
-  const issued = [];
-  shim.on("message", async (message) => {
-    asked.push(message);
-    const c = await authority.issue();
-    issued.push(c);
-    shim.send(certificateAnswer({ certB64: c.certDerB64Url, privSeedB64: c.ephemeralPrivSeedB64Url, pubKeyB64: c.ephemeralPubB64Url }));
-  });
+  const { asked, issued } = await answeredByARun(shim);
 
   for (const body of ["{}", "[]"]) {
     const res = await fetch(`http://127.0.0.1:${port}/vault/proxy/svc/v1/messages`, {
@@ -139,6 +153,34 @@ test("the shim asks the run for a certificate when a request needs one, and sign
     true,
     "the request is signed with the key the run's certificate names",
   );
+});
+
+// Node's client reads a proxy from the environment when `NODE_USE_ENV_PROXY`
+// says so, in the releases that know the flag of that name.
+const readsProxies = process.allowedNodeEnvironmentFlags.has("--use-env-proxy");
+
+test("a shim whose Node takes its proxy from the environment asks the gateway through it", { skip: !readsProxies }, async (t) => {
+  /** @type {string[]} */
+  const asked = [];
+  const proxy = createServer((req, res) => {
+    asked.push(`${req.method} ${req.url}`);
+    req.resume().on("end", () => res.end("through the proxy"));
+  });
+  await new Promise((listening) => proxy.listen(0, "127.0.0.1", () => listening(undefined)));
+  t.after(() => new Promise((closed) => proxy.close(() => closed(undefined))));
+  const { shim, port } = await startedShim(t, "http://gateway.test", {
+    NODE_USE_ENV_PROXY: "1",
+    HTTP_PROXY: `http://127.0.0.1:${/** @type {import("node:net").AddressInfo} */ (proxy.address()).port}`,
+  });
+  await answeredByARun(shim);
+  const res = await fetch(`http://127.0.0.1:${port}/vault/proxy/svc/v1/messages`, {
+    method: "POST",
+    body: "{}",
+    signal: AbortSignal.timeout(BOUND_MS),
+  });
+  assert.equal(await res.text(), "through the proxy");
+  // A proxy is asked for the whole URL.
+  assert.deepEqual(asked, ["POST http://gateway.test/vault/proxy/svc/v1/messages"]);
 });
 
 test("the shim ends when the channel to the run that started it closes", async (t) => {

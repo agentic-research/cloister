@@ -15,30 +15,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 
 import { createShimServer } from "../../src/harness-shim/index.ts";
-
-/**
- * An identity made for this run: a key pair generated here, and a
- * certificate that is not one. Nothing here verifies the chain, only the
- * request's signature.
- */
-async function runIdentity() {
-  const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
-  const jwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
-  return {
-    identity: { certB64: "Y2VydA", privSeedB64: jwk.d, pubKeyB64: jwk.x },
-    publicKey: pair.publicKey,
-  };
-}
-
-/** Listen on an ephemeral loopback port, and say which. */
-async function listening(server) {
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  return server.address().port;
-}
-
-function closed(server) {
-  return new Promise((resolve) => server.close(resolve));
-}
+import { closed, listening, runIdentity } from "./fixtures/harness-shim.mjs";
 
 test("the shim signs a body that is not UTF-8 as it is, and sends those bytes on", async () => {
   const { identity, publicKey } = await runIdentity();
