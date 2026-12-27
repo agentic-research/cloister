@@ -1,4 +1,4 @@
-# rsry-mcp
+# rosary-mcp
 
 The `rsry_*` tools surface [rosary](https://github.com/agentic-research/rosary)
 — the bead substrate's MCP server. rosary exposes bead orchestration
@@ -150,7 +150,7 @@ Today cloister has TWO bead substrates:
   BEAD_STORE`, `kind = durableObject`). DO SQLite tables; not
   Dolt-backed; not visible to bd or `git`-cloned consumers.
 - `rsry_*` tools → rosary, in the store it keeps for the repository
-  ([above](#rsry-mcp)).
+  ([above](#rosary-mcp)).
 
 A tool's name says which it writes: `bead_create` makes a bead in the first
 and nowhere else, and `rsry_bead_create` in the second, with rosary's own

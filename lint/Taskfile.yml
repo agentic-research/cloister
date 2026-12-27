@@ -176,7 +176,7 @@ tasks:
       - node lint/capability-scheme.mjs
 
   lint:tenant-docs:
-    desc: "Drift gate for docs/tenants/ (cloister-c9df61) — asserts every tenant cluster.toml's [[routes]] declare + every non-substrate service in cluster.compose.yaml has a matching docs/tenants/<name>.md page."
+    desc: "docs/tenants/ has a page for each tenant of the gateway's, and for nothing else (cloister-c9df61): each input that brings the gateway a backend, each backend cluster.toml declares on a /mcp route, and each kind of route that serves one. Its index says what each other kind of route serves, and a page's table of groups holds the backends its input brings."
     cmds:
       - node lint/tenant-docs.mjs
 
