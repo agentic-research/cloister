@@ -919,28 +919,21 @@ test("a description containing quotes and backslashes still emits a valid scalar
   assert.ok(parsed.includes("C:\\x"), "the backslash must survive into the value");
 });
 
-test("every socket volume is tmpfs with 1777 — bundles do not share a uid", () => {
+test("every socket directory's volume is tmpfs with mode 1777, for bundles that do not share a uid", () => {
   // cloister-047b06. A default local volume is root:root 0755, and the bundles
-  // that bind sockets in it run as 65532 (rosary, cloister-router), 1000 (notme,
-  // notme-proxy) and a named user (mache). No single owner to chown to, so the
-  // directory needs /tmp semantics: any uid may create, only the owner may
-  // remove.
-  //
-  // This is a rail rather than a comment because the previous state WAS a
-  // comment — the emitter said "tmpfs is fine, UDS sockets are ephemeral" while
-  // emitting a plain local volume, and rosary died on `Permission denied`
+  // that bind sockets in one run as 65532 (rosary, cloister-router), 1000
+  // (notme's images) and a named user (mache). No single owner to chown to, so
+  // the directory needs /tmp semantics: any uid may create, only the owner may
+  // remove. And it does not survive a restart, where a socket left behind
+  // refuses the next bind. The emitter once said "tmpfs is fine" while it
+  // wrote a plain local volume, and rosary died on `Permission denied` at
   // every `cluster:up`.
-  // lint-allow-rawparse: there is no YAML parser in this repo's dependency tree,
-  // so a declaration in a .yaml file cannot be read structurally. Adding `yaml`
-  // as a devDependency would be the principled fix and would also let the label
-  // test above stop hand-matching — worth doing, but not inside a P1 socket fix.
-  const body = readFileSync(resolve(ROOT, "cluster.compose.yaml"), "utf8");
-  const blocks = [...body.matchAll(/^  (uds-[^:\n]+):\n((?:    .*\n)*)/gm)];
-  assert.ok(blocks.length >= 2, "cluster.compose.yaml declares a volume per socket directory");
-  for (const [, name, block] of blocks) {
-    assert.match(block, /type: tmpfs/, `${name}: a socket dir must not survive a restart — a stale socket is a bind failure`);
-    assert.match(block, /mode=1777/, `${name}: without 1777 a non-root bundle cannot bind its socket`);
-  }
+  const { volumes } = readCompose(emitCompose(socketCluster(
+    { target: "/run/s/target/t.sock", caller: "", other: "/run/s/other/o.sock" },
+    [["caller", "target"]],
+  )));
+  const forgotten = { driver: "local", driver_opts: { type: "tmpfs", device: "tmpfs", o: "mode=1777" } };
+  assert.deepEqual(volumes, { "uds-run-s-target": forgotten, "uds-run-s-other": forgotten });
 });
 
 // ── emitCompose: a network per connection carried over HTTP (ADR-0075 §6) ──

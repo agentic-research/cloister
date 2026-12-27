@@ -471,26 +471,40 @@ export interface ServiceBindingBackend {
   tools:   readonly McpToolSpec[];
 }
 
-export interface UdsForwardBackend {
+/**
+ * How a backend that goes through a companion reaches it
+ * (`companionOf`, `src/manifest/backends/companion.ts`): one name for each
+ * deployment path, as an `mcpProxy` backend names its upstream (ADR-0005,
+ * amended 2026-12-27).
+ */
+export interface CompanionBindings {
+  /**
+   * The service binding workerd reaches it through: the env row the gateway's
+   * host binds to its connection to the companion (ADR-0075 §13).
+   */
+  companionBinding:    BindingName<"service", "workerd">;
+  /** The variable that holds its URL on Cloudflare. A text binding in a workerd config holds none (ADR-0075 §14). */
+  companionUrlBinding: BindingName<"text", "cloudflare">;
+}
+
+/**
+ * UDS-forwarding backend: the socket a request names, which the companion
+ * opens (ADR-0005, amended 2026-05-10).
+ */
+export interface UdsForwardBackend extends CompanionBindings {
   socketPath: string;
   tools:      readonly McpToolSpec[];
 }
 
 /**
- * leyline-net backend (ADR-0005). cloister sends signed-capnp wire frames
- * over loopback HTTP to cloister-companion at `companionUrlBinding`;
- * companion routes by `upstreamId` to the actual backend transport
- * (UDS/TCP/capnp-RPC). The wire schema lives at `wire/cloister.capnp`.
+ * leyline-net backend (ADR-0005). cloister sends a capnp `ToolCall` over HTTP
+ * to the companion the backend names; the companion routes by `upstreamId` to
+ * the actual backend transport (UDS/TCP/capnp-RPC). The wire schema lives at
+ * `wire/cloister.capnp`.
  */
-export interface LeylineNetBackend {
-  /**
-   * The URL var Cloudflare reaches the companion through. workerd reaches it
-   * through the `COMPANION` binding, the gateway's connection to it
-   * (src/manifest/backends/companion.ts), and binds no URL var.
-   */
-  companionUrlBinding: BindingName<"text", "cloudflare">;
-  upstreamId:          string;
-  tools:               readonly McpToolSpec[];
+export interface LeylineNetBackend extends CompanionBindings {
+  upstreamId: string;
+  tools:      readonly McpToolSpec[];
 }
 
 // ── Non-MCP route kinds ───────────────────────────────────────────────────

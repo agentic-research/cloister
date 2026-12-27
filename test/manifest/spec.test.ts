@@ -31,6 +31,9 @@ const TOOLS: McpToolSpec[] = [
   { name: "bead_list",   description: "list beads",  inputSchemaJson: '{"type":"object"}' },
 ];
 
+/** The companion a backend that goes through one names. */
+const COMPANION = { companionBinding: "COMPANION", companionUrlBinding: "COMPANION_URL" };
+
 describe("DeclaredTools", () => {
   it("lists the tools as tools/list advertises them, in the order declared", () => {
     expect(new DeclaredTools(TOOLS).list).toEqual([
@@ -60,8 +63,8 @@ describe("backendTools", () => {
     durableObject:  { durableObject:  { binding: "BEAD_STORE", keyArg: "repo", tools: TOOLS } as DoBackend },
     mcpProxy:       { mcpProxy:       { protocolMode: "current", urlBinding: "UPSTREAM_URL", tools: TOOLS } as HttpForwardBackend },
     serviceBinding: { serviceBinding: { binding: "BEADS", tools: TOOLS } as ServiceBindingBackend },
-    udsForward:     { udsForward:     { socketPath: "/run/cloister-uds/beads.sock", tools: TOOLS } as UdsForwardBackend },
-    leylineNet:     { leylineNet:     { companionUrlBinding: "COMPANION_URL", upstreamId: "beads", tools: TOOLS } as LeylineNetBackend },
+    udsForward:     { udsForward:     { ...COMPANION, socketPath: "/run/cloister-uds/beads.sock", tools: TOOLS } as UdsForwardBackend },
+    leylineNet:     { leylineNet:     { ...COMPANION, upstreamId: "beads", tools: TOOLS } as LeylineNetBackend },
   };
 
   it.each(Object.entries(kinds))("reads the tools a %s backend declares", (_name, kind) => {
@@ -80,8 +83,8 @@ describe("the four kinds that declare their tools answer by one rule", () => {
   const kinds: Record<string, (prefix: string) => ToolBackend> = {
     durableObject: () => new DurableObjectToolBackend({ binding: "BEAD_STORE", keyArg: "repo", tools: TOOLS } as DoBackend),
     serviceBinding: () => new ServiceBindingToolBackend({ binding: "BEADS", tools: TOOLS } as ServiceBindingBackend),
-    leylineNet: (prefix) => new LeylineNetToolBackend({ companionUrlBinding: "COMPANION_URL", upstreamId: "beads", tools: TOOLS } as LeylineNetBackend, prefix),
-    udsForward: (prefix) => new UdsForwardToolBackend({ socketPath: "/run/cloister-uds/beads.sock", tools: TOOLS } as UdsForwardBackend, prefix),
+    leylineNet: (prefix) => new LeylineNetToolBackend({ ...COMPANION, upstreamId: "beads", tools: TOOLS } as LeylineNetBackend, prefix),
+    udsForward: (prefix) => new UdsForwardToolBackend({ ...COMPANION, socketPath: "/run/cloister-uds/beads.sock", tools: TOOLS } as UdsForwardBackend, prefix),
   };
   const CALLS = ["bead_create", "bead_list", "bead_close", "bead", "lsp_hover", ""];
 

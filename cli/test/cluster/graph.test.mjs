@@ -28,21 +28,17 @@ const connection = (from, to, extra = {}) => ({ from, name: to, appProtocol: "ar
 
 test("this repository's own cluster: every edge is a connection, a socket in a directory of its own is held, and a held edge asks to be", async () => {
   const graph = clusterGraph(await cluster("cluster.toml"), "compose");
-  assert.ok(graph.edges.length >= 5, "the gateway's edges are edges of the graph");
+  assert.ok(graph.edges.length >= 3, "the gateway's edges are edges of the graph");
   assert.deepEqual([...new Set(graph.edges.map((e) => e.declaredAs))], ["connection"], "the gateway's wires are connections (ADR-0075 §9)");
   const strength = Object.fromEntries(graph.edges.map((e) => [`${e.from} → ${e.to}`, e.strength]));
   assert.deepEqual(strength, {
     "cloister-router → mache": "none",
     "cloister-router → rosary": "capability",
     "cloister-router → notme-identity": "none",
-    "cloister-router → notme-proxy": "capability",
-    // The companion opens rosary's socket for the gateway. That is an edge,
-    // so it is declared, and it is what puts the directory in its container.
-    "notme-proxy → rosary": "capability",
   });
   const by = Object.fromEntries(graph.edges.filter((e) => e.from === "cloister-router").map((e) => [e.to, e]));
   assert.match(by.rosary.carrier, /socket \/run\/cloister-uds\/rosary\/rosary\.sock/);
-  assert.match(by.rosary.why, /mounted only into "rosary" and its declared callers "cloister-router" and "notme-proxy"/);
+  assert.match(by.rosary.why, /mounted only into "rosary" and its declared caller "cloister-router"/);
   // The two HTTP targets are not held, each for the reason that is true of
   // it: mache runs inside the gateway's namespace, which its compose
   // placement declares (it listens only on loopback, ADR-0075 §16), and that
@@ -467,14 +463,12 @@ test("an edge's role is read from its two ends' tiers, for every pair of tiers c
   }
 });
 
-test("this repository's own edges: the gateway's to the cluster tier are wires, and its two inside the hypervisor tier are peers", async () => {
+test("this repository's own edges: the gateway's to the cluster tier are wires, and its one inside the hypervisor tier is a peer", async () => {
   const roles = (graph) => Object.fromEntries(graph.edges.map((e) => [`${e.from} → ${e.to} ${e.name}`, e.role]));
   assert.deepEqual(roles(clusterGraph(await cluster("cluster.toml"), "compose")), {
     "cloister-router → mache mache-bundle": "wire",
     "cloister-router → rosary rosary-bundle": "wire",
     "cloister-router → notme-identity notme": "peer",
-    "cloister-router → notme-proxy companion": "peer",
-    "notme-proxy → rosary rosary-socket": "wire",
   });
   // compose-hold's edges, its seven former wires among them, join
   // cluster-tier bundles (ADR-0075 §9), so each is a peer.

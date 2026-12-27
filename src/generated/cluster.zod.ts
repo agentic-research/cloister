@@ -722,24 +722,34 @@ export const UdsForwardBackendSchema: z.ZodType<UdsForwardBackend> = z.lazy(() =
   z.object({
     socketPath: z.string().default(""),
     tools: z.array(McpToolSchema).readonly().default([]),
+    /** The service binding workerd reaches the companion through: the env row the gateway's host binds to its connection to it. */
+    companionBinding: z.string().default(""),
+    /** The variable that holds the companion's HTTP URL on Cloudflare. */
+    companionUrlBinding: z.string().default(""),
   }).strict());
 
 export interface UdsForwardBackend {
   socketPath: string;
   tools: readonly McpTool[];
+  companionBinding: string;
+  companionUrlBinding: string;
 }
 
 export const LeylineNetBackendSchema: z.ZodType<LeylineNetBackend> = z.lazy(() =>
   z.object({
+    /** The variable that holds the companion's HTTP URL on Cloudflare. */
     companionUrlBinding: z.string().default(""),
     upstreamId: z.string().default(""),
     tools: z.array(McpToolSchema).readonly().default([]),
+    /** The service binding workerd reaches the companion through: the env row the gateway's host binds to its connection to it. */
+    companionBinding: z.string().default(""),
   }).strict());
 
 export interface LeylineNetBackend {
   companionUrlBinding: string;
   upstreamId: string;
   tools: readonly McpTool[];
+  companionBinding: string;
 }
 
 export const HttpForwardBackendSchema: z.ZodType<HttpForwardBackend> = z.lazy(() =>

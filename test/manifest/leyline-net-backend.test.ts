@@ -17,6 +17,7 @@ function envWith(url: string): Env {
 }
 
 const BASE_SPEC = {
+  companionBinding:    "COMPANION",
   companionUrlBinding: "COMPANION_URL",
   upstreamId:          "rosary",
   tools: [
@@ -55,23 +56,25 @@ describe("LeylineNetToolBackend — configuration", () => {
     await expect(b.invoke("rsry_status", {}, {} as Env)).rejects.toMatchObject({
       name: "JsonRpcInvocationError",
       code: -32603,
-      message: expect.stringContaining("neither the COMPANION binding nor COMPANION_URL is configured"),
+      message: 'manifest: neither service binding "COMPANION" nor URL var "COMPANION_URL" configured — cannot route rsry_* calls',
     });
   });
 
-  it("names the spec's companionUrlBinding, not COMPANION_URL, when the spec declares another", async () => {
-    const b = new LeylineNetToolBackend({ ...BASE_SPEC, companionUrlBinding: "EDGE_COMPANION_URL" }, "rsry_");
-    await expect(b.invoke("rsry_status", {}, {} as Env)).rejects.toMatchObject({
-      code: -32603,
-      message: expect.stringContaining("neither the COMPANION binding nor EDGE_COMPANION_URL is configured"),
-    });
+  it("asks the companion its declaration names, whatever else the gateway binds (ADR-0005, amended 2026-12-27)", async () => {
+    const okResult = encodeToolResult({ content: [{ kind: "text", text: "{}" }], isError: false });
+    const { fetcher, calls } = captureFetch(() => new Response(bin(okResult), { status: 200 }));
+    const unused = { fetch: async () => { throw new Error("asked the COMPANION binding, which the declaration does not name"); } };
+    const env = { COMPANION: unused, COMPANION_URL: "http://companion/mcp", EDGE_COMPANION_URL: "http://edge/mcp" } as unknown as Env;
+    const names = { companionBinding: "EDGE_COMPANION", companionUrlBinding: "EDGE_COMPANION_URL" };
+    await new LeylineNetToolBackend({ ...BASE_SPEC, ...names }, "rsry_", fetcher).invoke("rsry_status", {}, env);
+    expect(calls.map(({ url }) => url)).toEqual(["http://edge/mcp"]);
   });
 
-  // Under workerd the gateway's Worker reaches the companion through its
-  // COMPANION service binding: a fetch() of the URL from inside the Worker
-  // goes out through its `internet` service, which refuses loopback
-  // (ADR-0075 §13). The binding wins even when the URL is also set.
-  it("POSTs through the COMPANION service binding when the Worker has one, not the URL", async () => {
+  // Under workerd the gateway's Worker reaches the companion through a
+  // service binding: a fetch() of the URL from inside the Worker goes out
+  // through its `internet` service, which refuses loopback (ADR-0075 §13).
+  // The binding wins even when the URL is also set.
+  it("POSTs through the service binding its declaration names when the Worker has one, not the URL", async () => {
     const okResult = encodeToolResult({ content: [{ kind: "text", text: '{"phase":"ready"}' }], isError: false });
     const seen: Request[] = [];
     const env = {

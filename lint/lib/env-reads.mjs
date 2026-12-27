@@ -21,21 +21,22 @@
 // does not know.
 //
 // The names it reads are the declaration's: a field of the declaration's types
-// (src/manifest/types.ts) that holds one is typed `BindingName<K, P>`
-// (src/core-env.ts), `K` the kind the code reads it as and `P` the deployment
-// paths that bind it. To TypeScript that is `string`, so the checker does not
-// keep a name from coming from anywhere else, and this reads each place one
-// moves instead. A value given to a parameter of that type is a field of it,
-// or a parameter of it of a function, method or constructor, whose own
-// callers are read the same way, or a `readonly` field its class's
-// constructor sets once from such a parameter (a parameter property written
-// out, which Node does not strip); a name a configuration value gives
-// (`ConfiguredName`) is admitted where CONFIGURED_READS lists, and nowhere
-// else; and a field of it is never set in the code, so only the declaration
-// the gateway reads gives one. `declaredNames` then reads a declaration as the
-// gateway's type, `Gateway`, for the names those fields give. A field typed
-// `BindingName<K, P> | ""` may be left out: its reader takes no name as the
-// binding unset, as it takes an empty value.
+// (src/manifest/types.ts), or of an interface one of them extends, that holds
+// one is typed `BindingName<K, P>` (src/core-env.ts), `K` the kind the code
+// reads it as and `P` the deployment paths that bind it. To TypeScript that is
+// `string`, so the checker does not keep a name from coming from anywhere
+// else, and this reads each place one moves instead. A value given to a
+// parameter of that type is a field of it, or a parameter of it of a function,
+// method or constructor, whose own callers are read the same way, or a
+// `readonly` field its class's constructor sets once from such a parameter (a
+// parameter property written out, which Node does not strip); a name a
+// configuration value gives (`ConfiguredName`) is admitted where
+// CONFIGURED_READS lists, and nowhere else; and a field of it is never set in
+// the code, so only the declaration the gateway reads gives one.
+// `declaredNames` then reads a declaration as the gateway's type, `Gateway`,
+// for the names those fields give. A field typed `BindingName<K, P> | ""` may
+// be left out: its reader takes no name as the binding unset, as it takes an
+// empty value.
 //
 // A Durable Object namespace's type may write its class,
 // `DurableObjectNamespace<TrustStore>`, which types the stubs it makes by that
@@ -262,7 +263,11 @@ function readProgram(root) {
     return { which: "declared", kinds: valuesAt(0), paths: valuesAt(1), leftOut: all.some(isEmptyLiteral) };
   };
 
-  /** The object types the declaration's type is made of, by the node that declares each, as `Gateway` reaches them. */
+  /**
+   * The object types that write the declaration's fields, as `Gateway` reaches
+   * them, by the node that declares each. A field one of them inherits is
+   * written in the interface it extends.
+   */
   const declarationTypes = new Set();
   const reach = (type, seen) => {
     for (const t of type.isUnion() || type.isIntersection() ? type.types : [type]) {
@@ -273,8 +278,10 @@ function readProgram(root) {
         continue;
       }
       if (!(t.flags & ts.TypeFlags.Object)) continue;
-      for (const d of t.getSymbol()?.declarations ?? []) if (ts.isInterfaceDeclaration(d) || ts.isTypeLiteralNode(d)) declarationTypes.add(d);
-      for (const property of checker.getPropertiesOfType(t)) reach(checker.getTypeOfSymbol(property), seen);
+      for (const property of checker.getPropertiesOfType(t)) {
+        for (const d of property.declarations ?? []) if (ts.isPropertySignature(d)) declarationTypes.add(d.parent);
+        reach(checker.getTypeOfSymbol(property), seen);
+      }
     }
   };
   if (gatewayType !== undefined) reach(gatewayType, new Set());

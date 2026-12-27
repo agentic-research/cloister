@@ -20,7 +20,7 @@ fails if a tenant declared in either file lacks a matching page here.
 | [mache-mcp](mache-mcp.md) | cluster | `mcpProxy` (Service binding `MACHE_MCP`) | `mache_` | `mache_*` — derived from upstream (ADR-0006) |
 | [canonical-hours-mcp](canonical-hours-mcp.md) | *(runs in no bundle)* | `mcpProxy` (Service binding `CANONICAL_HOURS_MCP`) | *(none)* | `get_board`, `trigger_tick`, `resolve_addressed_review_threads`, `dismiss_stale_bot_reviews` |
 | [identity-bridge](identity-bridge.md) | hypervisor | `wellKnownIdentityBridge` | *(non-MCP)* | `/.well-known/openid-configuration`, `/.well-known/jwks.json`, `/.well-known/webfinger`, `/.well-known/nostr.json`, `/oauth/token` |
-| [notme-proxy](notme-proxy-mcp.md) | hypervisor | *(egress mediator, not a backend)* | *(non-MCP)* | Reached only by the `COMPANION` connection from cloister-router — no public path. Holds the bridge cert, for a call that leaves by it; the root cluster declares no backend that sends it one. |
+| [notme-proxy](notme-proxy-mcp.md) | hypervisor | *(egress mediator, not a backend)* | *(non-MCP)* | A companion (ADR-0005): no public path, reached only by the gateway's connection to it. For a cluster with a `udsForward` or `leylineNet` backend; this repository's has neither, so it declares none. |
 
 `lsp_*` tools (`lsp_hover`, `lsp_defs`, `lsp_refs`, `lsp_symbols`,
 `lsp_diagnostics`) plus the `reparse` / `enrich` / `status` lifecycle

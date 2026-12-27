@@ -175,8 +175,9 @@ test("a well-formed row is an mcpProxy backend on /mcp, with the fields the row 
 
 test("a row that leaves fields out takes the schema's defaults, so a lock written before a field existed still reads", async (t) => {
   // handlesPrefix is written because a row with neither a prefix nor claims
-  // is unroutable, which is refused on its own grounds (below).
-  const row = `\n[[generatedBackends]]\ninput = "llo"\nname = "probe"\nhandlesPrefix = "probe_"\n`;
+  // is unroutable, and serviceBinding because one that names no binding has no
+  // upstream. Each is refused on its own grounds (below).
+  const row = `\n[[generatedBackends]]\ninput = "llo"\nname = "probe"\nhandlesPrefix = "probe_"\nserviceBinding = "LSP_MCP"\n`;
   const { gateway } = await generated(locked([HEALTH, MCP], [row]), t);
   const proxy = backendNamed(gateway, "probe").kind.mcpProxy;
   // cluster.capnp defaults `dynamicTools` to true, not to its type's zero.
@@ -319,6 +320,21 @@ socketPath = "/run/local/mcp.sock"
   const text = await refusal(files, t);
   assert.ok(!text.includes("is not read"), text);
   assert.ok(text.includes('cluster.lock.toml generates backend "local" for input "local", whose connection is a unix socket (ADR-0051 §3), and the gateway cannot list that backend\'s tools'), text);
+});
+
+test("a row whose input gives no name its tools are reached by is refused by its input, and one that gives either is taken", async (t) => {
+  const row = (bindings) => generatedRow({ input: "tools", name: "a-group", handlesPrefix: "group_", claims: ["group_one"], ...bindings });
+  const text = await refusal(locked([HEALTH, MCP], [row({ urlBinding: "", serviceBinding: "" })]), t);
+  assert.ok(text.endsWith(
+    'cluster.toml: cluster.lock.toml generates backend "a-group" for input "tools", which does not say how its tools are ' +
+    "reached: it gives neither serviceBinding, the service binding workerd reaches them through, nor urlBinding, the " +
+    "variable that holds their URL on Cloudflare (ADR-0005, amended 2026-12-27)",
+  ), text);
+  for (const names of [{ urlBinding: "", serviceBinding: "TOOLS" }, { urlBinding: "TOOLS_URL", serviceBinding: "" }]) {
+    const { gateway } = await generated(locked([HEALTH, MCP], [row(names)]), t);
+    const { urlBinding, serviceBinding } = backendNamed(gateway, "a-group").kind.mcpProxy;
+    assert.deepEqual({ urlBinding, serviceBinding }, names);
+  }
 });
 
 test("one input generating a backend of one name twice is refused", async (t) => {

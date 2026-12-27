@@ -1,20 +1,15 @@
 #!/usr/bin/env bash
-# e2e-smoke.sh — exercise the full agent-attested LSP gateway chain
-#                in dev mode (no notme-proxy, no bridge cert).
+# e2e-smoke.sh — a tool call from curl to leyline, and one to mache, through
+#                the gateway in dev mode.
 #
 # Chain:
 #   curl ──MCP──▶ cloister :8787 ──HTTP──▶ leyline :8384
 #
-# In production the path is:
-#   curl ──▶ cloister ──UDS via notme-proxy with mTLS bridge cert──▶ leyline
-#
-# Dev mode skips notme-proxy because (a) it requires a real bridge cert pair
-# and (b) this script runs cloister under `wrangler dev`, which reaches each
-# peer at a URL (LLO_MCP_URL, MACHE_MCP_URL) over TCP. (workerd itself dials a
-# unix socket through an external service whose address is `unix:<path>`;
-# ADR-0075 §14.) The behavior under attestation is identical from cloister's
-# perspective — the transport just changes; this script verifies the dispatch
-# layer end-to-end.
+# cloister runs under `wrangler dev`, which reaches each peer at a URL
+# (LLO_MCP_URL, MACHE_MCP_URL) over TCP. A gateway that workerd serves dials
+# each through its binding instead (ADR-0075 §14). What is verified is
+# dispatch, not authorization: no authority is set, so the lease gate is off,
+# and leyline asks its caller for no token.
 #
 # Exit codes:
 #   0  all assertions passed
@@ -66,9 +61,8 @@ echo "→ starting leyline daemon on :$LLO_PORT"
 # a 32-byte token from the platform data dir and rejecting anything without
 # `x-leyline-token`. Cloister has no way to send it — workerd has no filesystem,
 # so it cannot read that token file, and per ADR-0010 a credential would have to
-# arrive as a vault slice rather than a var. In production cloister does not need
-# the token at all: it reaches the daemon through notme-proxy, which presents the
-# bridge cert (see this script's header).
+# arrive as a vault slice rather than a var. No deployment gives it one yet
+# (GETTING-STARTED.md §6c).
 #
 # So in this dev-mode harness the gate is relaxed on the DAEMON side rather than
 # a credential being smuggled into a Worker — which is the flag's documented

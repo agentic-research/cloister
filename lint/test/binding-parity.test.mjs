@@ -433,6 +433,39 @@ test("a recipe's declaration is held on the workerd path its config gives, and o
   });
 });
 
+test("a field a declaration's type inherits is the declaration's too: a reader takes the name it gives, and each path is held to it", async () => {
+  // Two kinds of backend that reach a peer one way share the fields that name
+  // it, in an interface each extends.
+  const types = [
+    'import type { BindingName } from "../core-env.js";',
+    'export interface Peer { binding: BindingName<"service">; url: BindingName<"text", "cloudflare"> }',
+    "export interface Direct extends Peer { tool: string }",
+    "export interface Socket extends Peer { path: string }",
+    "export interface Gateway { backends: (Direct | Socket)[] }",
+    "",
+  ].join("\n");
+  const code = [
+    'import type { Env } from "./types.js";',
+    'import { bindingNamed } from "./core-env.js";',
+    'import type { Peer, Socket } from "./manifest/types.js";',
+    "export const shared = (env: Env, peer: Peer) => bindingNamed(env, peer.binding);",
+    "export const own = (env: Env, socket: Socket) => bindingNamed(env, socket.binding);",
+    'export const made: Peer = { binding: "GHOST", url: "GHOST_URL" };',
+    "",
+  ].join("\n");
+  const value = { backends: [{ binding: "GHOST_SERVICE", url: "LLO_MCP_URL", tool: "t" }, { binding: "NOTME", url: "NOPE_URL", path: "/s" }] };
+  await inCheckout({ code, readerName: "BindingName | undefined", wrangler: BACKENDS_WRANGLER, declaration: { types, value } }, (dir) => {
+    const only = "only the declaration the gateway reads gives one, so the rail can hold it to each path that binds it";
+    assert.deepEqual(lines(findViolations(dir, {})), [
+      `src/x.ts:6: \`binding: "GHOST"\` sets Peer.binding, a binding's name: ${only}`,
+      `src/x.ts:6: \`url: "GHOST_URL"\` sets Peer.url, a binding's name: ${only}`,
+      `gateway/gateway.json at backends[0].binding: names GHOST_SERVICE as Peer.binding, which workerd reads as a service, and ${GATEWAY_CONFIG_FILE} declares no binding of that name`,
+      "gateway/gateway.json at backends[0].binding: names GHOST_SERVICE as Peer.binding, which cloudflare reads as a service, and wrangler.toml declares no binding of that name",
+      "gateway/gateway.json at backends[1].url: names NOPE_URL as Peer.url, which cloudflare reads as a text, and wrangler.toml declares no binding of that name",
+    ]);
+  });
+});
+
 test("a binding's name reaches a reader only from the declaration", async () => {
   // To TypeScript a BindingName is a string, so the checker keeps no name
   // from anywhere; lint/lib/env-reads.mjs reads where each one comes from.

@@ -1117,6 +1117,14 @@
           "items": {
             "$ref": "#/$defs/McpTool"
           }
+        },
+        "companionBinding": {
+          "type": "string",
+          "description": "The service binding workerd reaches the companion through: the env row the gateway's host binds to its connection to it."
+        },
+        "companionUrlBinding": {
+          "type": "string",
+          "description": "The variable that holds the companion's HTTP URL on Cloudflare."
         }
       }
     },
@@ -1125,7 +1133,8 @@
       "additionalProperties": false,
       "properties": {
         "companionUrlBinding": {
-          "type": "string"
+          "type": "string",
+          "description": "The variable that holds the companion's HTTP URL on Cloudflare."
         },
         "upstreamId": {
           "type": "string"
@@ -1135,6 +1144,10 @@
           "items": {
             "$ref": "#/$defs/McpTool"
           }
+        },
+        "companionBinding": {
+          "type": "string",
+          "description": "The service binding workerd reaches the companion through: the env row the gateway's host binds to its connection to it."
         }
       }
     },

@@ -96,8 +96,6 @@ const config :Workerd.Config = (
     ( name = "cloister.ROSARY_BUNDLE", external = ( address = "127.0.0.1:0", http = () ) ),
     # Generated from cluster.toml (ADR-0075 §14): bundle "cloister-router", connection "notme".
     ( name = "cloister.NOTME", external = ( address = "127.0.0.1:0", http = () ) ),
-    # Generated from cluster.toml (ADR-0075 §14): bundle "cloister-router", connection "companion".
-    ( name = "cloister.COMPANION", external = ( address = "127.0.0.1:0", http = () ) ),
     # Generated from cluster.toml (ADR-0075 §14): input "llo", serviceBinding "LSP_MCP".
     ( name = "cloister.LSP_MCP", external = ( address = "127.0.0.1:0", http = () ) ),
     # Generated from cluster.toml (ADR-0075 §14): input "canonical-hours", serviceBinding "CANONICAL_HOURS_MCP".
@@ -304,7 +302,7 @@ const cloisterWorker :Workerd.Worker = (
     # with and of the one the image's code was built with. The gateway reads
     # all three when it starts.
     ( name = "CLOISTER_GATEWAY", json = embed "gateway.json" ),
-    ( name = "CLOISTER_TEMPLATE_RENDERED", text = "sha256:ef5f7ffb73e29ef657635763f44ff34e64b10575edf37c8234fe042ddb0566c5" ),
+    ( name = "CLOISTER_TEMPLATE_RENDERED", text = "sha256:db7bf4f89b6bd85193323d0a8b49f71724d9107aefd34305d30348b16f56aaaa" ),
     ( name = "CLOISTER_TEMPLATE_BUILT", text = Code.templateDigest ),
     # The authority the host dials each binding at, which every placement
     # sets in the host's environment from the addresses it gives. The gateway
@@ -322,8 +320,6 @@ const cloisterWorker :Workerd.Worker = (
     ( name = "ROSARY_BUNDLE", service = "cloister.ROSARY_BUNDLE" ),
     # Generated from cluster.toml (ADR-0075 §14): connection "notme".
     ( name = "NOTME", service = "cloister.NOTME" ),
-    # Generated from cluster.toml (ADR-0075 §14): connection "companion".
-    ( name = "COMPANION", service = "cloister.COMPANION" ),
     # Generated from cluster.toml (ADR-0075 §14): input "llo", serviceBinding "LSP_MCP".
     ( name = "LSP_MCP", service = "cloister.LSP_MCP" ),
     # Generated from cluster.toml (ADR-0075 §14): input "canonical-hours", serviceBinding "CANONICAL_HOURS_MCP".
@@ -359,10 +355,6 @@ const cloisterWorker :Workerd.Worker = (
       text = "",
     ),
     ( name = "SIGNET_URL",
-      text = "",
-    ),
-    # cloister-companion (ADR-0005), reached here through COMPANION.
-    ( name = "COMPANION_URL",
       text = "",
     ),
   ],

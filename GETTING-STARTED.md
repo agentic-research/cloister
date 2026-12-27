@@ -135,10 +135,10 @@ after an edit to `config.capnp`, run both.
 address. `task serve:local` gives each external service the address its peer
 listens at on this host ([`dev/serve-local.mjs`](dev/serve-local.mjs)): mache
 `127.0.0.1:7532` and notme `8788`, read from the ports `cluster.toml` declares
-for them, and rosary `8383`, the companion `8385`, the LLO daemon `8384` and
-the key helper `8786`. A peer that is not running fails only
-the calls that reach it. To move one for a run, append its flag. A
-connection's service is named for the Worker and its binding:
+for them, and rosary `8383`, the LLO daemon `8384` and the key helper `8786`.
+A peer that is not running fails only the calls that reach it. To move one for a
+run, append its flag. A connection's service is named for the Worker and its
+binding:
 `task serve:local -- --external-addr=cloister.MACHE_MCP=127.0.0.1:9000`
 ([ADR-0075 §14, §15](docs/adr/0075-one-graph.md)). Each request through a
 binding is addressed to the host and port its peer is dialled at, or to
@@ -669,8 +669,12 @@ Start the daemon on the port `LLO_MCP_URL` names in `wrangler.toml` (Path A),
 or the one `dev/serve-local.mjs` gives `LSP_MCP` (Path B). Both are `8384`:
 
 ```sh
-leyline daemon --mcp-port 8384
+leyline daemon --mcp-port 8384 --mcp-no-auth
 ```
+
+The daemon listens on loopback. Without `--mcp-no-auth` it asks each caller
+for a token, which the gateway has no way to send
+([c](#c-what-no-deployment-does-yet)).
 
 Verify cloister can reach it, through the shim ([§5](#5-smoke-tests)):
 
@@ -703,31 +707,23 @@ If notme isn't running, wrangler answers `/identity/*` in its place, with a
 503 that says so. A gateway that workerd serves answers 502. The rest of
 cloister keeps working either way.
 
-### c) Production wiring — not yet constructible
+### c) What no deployment does yet
 
-> **This section described a topology that cannot currently be built.**
-> Corrected 2026-07-28 (`cloister-af3d5d`, `ley-line-open-6569de`). It
-> previously said to point `LLO_MCP_URL` at `notme-proxy` and "make sure
-> notme-proxy is forwarding to your daemon's UDS socket". There is no such
-> socket to forward to.
+> **This section sent the gateway to the daemon through `notme-proxy`.**
+> Corrected 2026-07-28 (`cloister-af3d5d`, `ley-line-open-6569de`) and
+> 2026-12-27 (`cloister-ca2582`). A companion carries capnp tool calls
+> ([ADR-0005](docs/adr/0005-internal-wire-leyline-net.md)), and the daemon
+> speaks MCP.
 
-The intent stands: cloister should reach `ley-line-open` **through**
-`notme-proxy`, which presents an attested bridge cert, so no Worker ever
-holds a credential. `notme-proxy` is declared as a bundle
-(`[[bundles]] name = "notme-proxy"`) and wired as `COMPANION` in
-`cluster.toml`.
-
-What blocks it: `notme-proxy`'s companion role dials `AF_UNIX`, and the
-`ley-line-open` daemon serves MCP over **TCP only** (`--mcp-port` /
-`--mcp-bind`). Its Unix socket carries LLO's line-delimited JSON **ops**
-protocol, not MCP — so there is nothing MCP-shaped for the companion to
-dial. Tracked as `ley-line-open-6569de`.
-
-Until that lands, cloister reaches the daemon over loopback TCP. Note what
-that costs: with the daemon's ADR-0022 token gate disabled there is no
-identity on the hop, and with no identity there is nothing for scope to
-bind to — so `task smoke` verifies **dispatch**, not authorization. Do not
-read a green smoke as evidence the trust surface works.
+- **No placement runs the daemon.** It runs in no bundle, so the gateway
+  reaches it when both run on this machine. Under compose its binding,
+  `LSP_MCP`, has no address, and its tools are not listed
+  ([ADR-0075 §17](docs/adr/0075-one-graph.md)).
+- **Nothing gives the gateway the daemon's token** (its own ADR-0022), so the
+  daemon is started without that gate. The hop then has no identity, and with
+  no identity there is nothing for scope to bind to: `task smoke` verifies
+  **dispatch**, not authorization. Do not read a green smoke as evidence the
+  trust surface works.
 
 See [ADR-0002](docs/adr/0002-edge-router-protocol-agnostic-backends.md#capability-boundary).
 
@@ -762,12 +758,11 @@ whenever you want a single-command "is the chain wired?" check.
 task smoke
 ```
 
-The script (`dev/e2e-smoke.sh`) is dev-mode — it talks to leyline
-directly rather than going through `notme-proxy`, since notme-proxy
-requires a real bridge cert pair. From cloister's perspective the
-behavior is identical; only the transport differs.
+The script (`dev/e2e-smoke.sh`) runs the gateway in dev mode with no
+authority, so the lease gate is off, and leyline with `--mcp-no-auth`.
 
-If you'd rather drive it manually with `leyline daemon --mcp-port 8384`,
+If you'd rather drive it manually with
+`leyline daemon --mcp-port 8384 --mcp-no-auth`,
 cloister running, and the shim in front of it ([§5](#5-smoke-tests)):
 
 ```sh
@@ -1334,7 +1329,8 @@ To add a service (`rsry_*`, `mache_*`, `crumb_*`, …):
      `cloister-companion`; companion handles the network hop with full
      leyline-net wire (signed Manifest + AEAD + handshake). Use when the
      upstream is on a different host or wants stateful authenticated
-     sessions. Requires a running cloister-companion. See ADR-0005.
+     sessions. Requires a running cloister-companion, which the backend
+     names ([how](docs/tenants/notme-proxy-mcp.md#declaration)). See ADR-0005.
 
    ```toml
    [[routes.mcp.backends]]

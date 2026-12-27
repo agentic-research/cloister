@@ -2,7 +2,7 @@
 # Regenerate via `cloister cluster generate` after editing cluster.toml.
 #
 # Cluster: art-default v0.1.0
-# 5 bundle(s), 5 connection(s) for env "compose"
+# 4 bundle(s), 3 connection(s) for env "compose"
 # 5 input(s); each runs in its tenancy host, in the bundle of its name, or outside the cluster (ADR-0089 §5)
 #
 # Runs the bundles placed "compose" for env "compose".
@@ -30,18 +30,16 @@ services:
       - "--external-addr=cloister.MACHE_MCP=127.0.0.1:7532"
       - "--external-addr=cloister.ROSARY_BUNDLE=unix:/run/cloister-uds/rosary/rosary.sock"
       - "--external-addr=cloister.NOTME=notme-identity:8788"
-      - "--external-addr=cloister.COMPANION=unix:/run/cloister-uds/companion.sock"
     networks:
       - edge-cloister-router-notme-identity
     ports:
       - "127.0.0.1:8787:8787"
     volumes:
-      - uds-run-cloister-uds:/run/cloister-uds
       - uds-run-cloister-uds-rosary:/run/cloister-uds/rosary
       - cloister-do:/data
       - "./gateway:/etc/cloister:ro"
     environment:
-      - "CLOISTER_AUTHORITIES={\"MACHE_MCP\":\"127.0.0.1:7532\",\"ROSARY_BUNDLE\":\"localhost\",\"NOTME\":\"notme-identity:8788\",\"COMPANION\":\"localhost\"}"
+      - "CLOISTER_AUTHORITIES={\"MACHE_MCP\":\"127.0.0.1:7532\",\"ROSARY_BUNDLE\":\"localhost\",\"NOTME\":\"notme-identity:8788\"}"
       - "CLOISTER_NAMES=cloister-router"
 
   notme-identity:
@@ -54,21 +52,6 @@ services:
     networks:
       - edge-cloister-router-notme-identity
     # not published: port "http" (8788) is exposed "cluster", so it is reached through the connections to this bundle only. expose = "edge" publishes it on 127.0.0.1
-
-  notme-proxy:
-    image: ghcr.io/agentic-research/notme-proxy@sha256:fdfa077c3eecfb568879393e10c8ee7e81f04b41c31e25fb8bc479f63cffac64
-    pull_policy: never
-    labels:
-      - "cloister.bundle=notme-proxy"
-      - "cloister.tier=hypervisor"
-      - "cloister.description=ghcr.io/agentic-research/notme-proxy@sha256:fdfa077c3eecfb568879393e10c8ee7e81f04b41c31e25fb8bc479f63cffac64 — cloister-companion — UDS bridge for workerd (X-Cloister-Transport: uds) and mTLS forward proxy holding the bridge cert"
-    networks:
-      - solo-notme-proxy
-    volumes:
-      - uds-run-cloister-uds:/run/cloister-uds
-      - uds-run-cloister-uds-rosary:/run/cloister-uds/rosary
-    environment:
-      - "ROSARY_SOCKET=/run/cloister-uds/rosary/rosary.sock"
 
   mache:
     image: ghcr.io/agentic-research/mache@sha256:8620a0dc2d4c2ae7f6cc1f0ee68d6823a8bc9af6a8cf01d332c08738d9203ac7
@@ -110,15 +93,8 @@ services:
       - uds-run-cloister-uds-rosary:/run/cloister-uds/rosary
 
 volumes:
-  uds-run-cloister-uds:
-    # /run/cloister-uds — held by notme-proxy, cloister-router
-    driver: local
-    driver_opts:
-      type: tmpfs
-      device: tmpfs
-      o: "mode=1777"
   uds-run-cloister-uds-rosary:
-    # /run/cloister-uds/rosary — held by rosary, cloister-router, notme-proxy
+    # /run/cloister-uds/rosary — held by rosary, cloister-router
     driver: local
     driver_opts:
       type: tmpfs
@@ -131,9 +107,6 @@ volumes:
 networks:
   edge-cloister-router-notme-identity:
     # cloister-router → notme-identity
-    driver: bridge
-  solo-notme-proxy:
-    # notme-proxy alone
     driver: bridge
   solo-rosary:
     # rosary alone

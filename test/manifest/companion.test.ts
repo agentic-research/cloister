@@ -6,7 +6,8 @@
 
 import { describe, it, expect } from "vitest";
 import { MAX_QUOTED_TEXT } from "../../src/backends.ts";
-import { callThroughCompanion, type CompanionCall, type CompanionSend } from "../../src/manifest/backends/companion.ts";
+import { callThroughCompanion, type CompanionCall } from "../../src/manifest/backends/companion.ts";
+import type { Send } from "../../src/manifest/backends/upstream.ts";
 import { LeylineNetToolBackend } from "../../src/manifest/backends/leyline-net.ts";
 import { UdsForwardToolBackend } from "../../src/manifest/backends/uds-forward.ts";
 import type { Env } from "../../src/types.ts";
@@ -18,7 +19,7 @@ const bin = (b: Uint8Array): BodyInit => b as unknown as BodyInit;
 const answer = (r: ToolResult): Response => new Response(bin(encodeToolResult(r)), { status: 200 });
 
 /** A companion that answers every request with `respond()`, and the requests it was sent. */
-function companion(respond: () => Response | Promise<Response>): { send: CompanionSend; sent: RequestInit[] } {
+function companion(respond: () => Response | Promise<Response>): { send: Send; sent: RequestInit[] } {
   const sent: RequestInit[] = [];
   return { send: async (init) => { sent.push(init); return await respond(); }, sent };
 }
@@ -142,14 +143,30 @@ async function outcome(call: () => Promise<unknown>): Promise<unknown> {
 describe("the two companion backends read every answer the same", () => {
   const TOOLS = [{ name: "tool_one", description: "", inputSchemaJson: '{"type":"object"}' }];
   const env = { COMPANION_URL: "http://companion/mcp" } as unknown as Env;
+  const NAMES = { companionBinding: "COMPANION", companionUrlBinding: "COMPANION_URL" };
+
+  // A declaration gives one name or both; what is missing is said in the
+  // names it gave.
+  it.each([
+    [NAMES, 'neither service binding "COMPANION" nor URL var "COMPANION_URL" configured'],
+    [{ ...NAMES, companionUrlBinding: "" }, 'no service binding "COMPANION" configured'],
+    [{ ...NAMES, companionBinding: "" }, 'no URL var "COMPANION_URL" configured'],
+  ])("a call by %o, where neither path binds what it names, is refused in those names", async (names, missing) => {
+    const asked: typeof fetch = async () => { throw new Error("asked a companion no binding names"); };
+    const refused = { name: "JsonRpcInvocationError", code: -32603 };
+    await expect(new LeylineNetToolBackend({ ...names, upstreamId: "tool", tools: TOOLS }, "tool_", asked).invoke("tool_one", {}, {} as Env))
+      .rejects.toMatchObject({ ...refused, message: `manifest: ${missing} — cannot route tool_* calls` });
+    await expect(new UdsForwardToolBackend({ ...names, socketPath: "/run/tool.sock", tools: TOOLS }, "tool_", asked).invoke("tool_one", {}, {} as Env))
+      .rejects.toMatchObject({ ...refused, message: `manifest: ${missing} — cannot route tool_* calls to UDS socket "/run/tool.sock"` });
+  });
 
   for (const { name, respond } of ANSWERS) {
     it(name, async () => {
       const through = (kind: "leylineNet" | "udsForward"): Promise<unknown> => {
         const fetcher: typeof fetch = async () => await respond();
         const backend = kind === "leylineNet"
-          ? new LeylineNetToolBackend({ companionUrlBinding: "COMPANION_URL", upstreamId: "tool", tools: TOOLS }, "tool_", fetcher)
-          : new UdsForwardToolBackend({ socketPath: "/run/cloister-uds/tool.sock", tools: TOOLS }, "tool_", fetcher);
+          ? new LeylineNetToolBackend({ ...NAMES, upstreamId: "tool", tools: TOOLS }, "tool_", fetcher)
+          : new UdsForwardToolBackend({ ...NAMES, socketPath: "/run/cloister-uds/tool.sock", tools: TOOLS }, "tool_", fetcher);
         return outcome(() => backend.invoke("tool_one", { a: 1 }, env));
       };
       const viaLeylineNet = await through("leylineNet");

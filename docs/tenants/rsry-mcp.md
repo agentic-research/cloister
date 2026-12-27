@@ -84,8 +84,8 @@ cross-tenant rosary consumption.
 [`cluster.compose.yaml`](../../cluster.compose.yaml) runs its image by digest
 (service `rosary`). The compose service binds the UDS socket inside
 `/run/cloister-uds/rosary/`, a volume mounted into the rosary container
-and the two bundles with a connection to it, cloister-router and
-notme-proxy, and into no other (ADR-0075 §5, §11).
+and cloister-router's, the one bundle with a connection to it, and into no
+other (ADR-0075 §5, §11).
 
 ## Upstream project
 

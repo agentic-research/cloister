@@ -30,12 +30,11 @@
 //   This run reads it from cluster.toml, so a port moved there moves here
 //   too, and it is the address mache's args name, which the dev launcher
 //   starts it with. Every other peer is in HAND_ADDRESSES, at the address
-//   the command named beside it listens on: rosary and the companion, which
-//   listen on unix sockets where a placement runs them; the LLO daemon and
-//   canonical-hours, which run in no bundle, though their services are
-//   written from their inputs the same way (`cloister.LSP_MCP`,
-//   `cloister.CANONICAL_HOURS_MCP`); and the key helper, which config.capnp
-//   declares (`KEK_HELPER`).
+//   the command named beside it listens on: rosary, which listens on a unix
+//   socket where a placement runs it; the LLO daemon and canonical-hours,
+//   which run in no bundle, though their services are written from their
+//   inputs the same way (`cloister.LSP_MCP`, `cloister.CANONICAL_HOURS_MCP`);
+//   and the key helper, which config.capnp declares (`KEK_HELPER`).
 // - Where the Durable Objects are kept. The config keeps them at /data, the
 //   state every placement gives the gateway (ADR-0078 §4). This run keeps
 //   them in a directory of this host's: CLOISTER_DO_PATH, else /data/do,
@@ -132,9 +131,6 @@ export const HAND_ADDRESSES = Object.freeze({
   // placement runs it on its unix socket, which a run on this host does not
   // make.
   "cloister.ROSARY_BUNDLE": "127.0.0.1:8383",
-  // `task companion:stub` (dev/stub-companion.mjs). A placement runs the
-  // companion on its unix socket too.
-  "cloister.COMPANION": "127.0.0.1:8385",
   // `leyline daemon --mcp-port 8384`, the LLO daemon (GETTING-STARTED.md §6a).
   "cloister.LSP_MCP": "127.0.0.1:8384",
   // `task dev` (eve dev) in canonical-hours, at its default port

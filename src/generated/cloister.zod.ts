@@ -257,11 +257,15 @@ export const UdsForwardBackendSchema: z.ZodType<UdsForwardBackend> = z.lazy(() =
   z.object({
     socketPath: z.string().default(""),
     tools: z.array(McpToolSchema).readonly().default([]),
+    companionBinding: z.string().default(""),
+    companionUrlBinding: z.string().default(""),
   }).strict());
 
 export interface UdsForwardBackend {
   socketPath: string;
   tools: readonly McpTool[];
+  companionBinding: string;
+  companionUrlBinding: string;
 }
 
 export const LeylineNetBackendSchema: z.ZodType<LeylineNetBackend> = z.lazy(() =>
@@ -269,12 +273,14 @@ export const LeylineNetBackendSchema: z.ZodType<LeylineNetBackend> = z.lazy(() =
     companionUrlBinding: z.string().default(""),
     upstreamId: z.string().default(""),
     tools: z.array(McpToolSchema).readonly().default([]),
+    companionBinding: z.string().default(""),
   }).strict());
 
 export interface LeylineNetBackend {
   companionUrlBinding: string;
   upstreamId: string;
   tools: readonly McpTool[];
+  companionBinding: string;
 }
 
 export const McpToolSchema: z.ZodType<McpTool> = z.lazy(() =>
