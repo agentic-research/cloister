@@ -423,7 +423,7 @@ test("a directory with no cluster.toml, or one that does not parse, is refused b
     writeFileSync(file, COMPOSE);
     assert.equal(
       await composeDrift({ root: dir, file, env: {} }),
-      `${dir} has no cluster.toml. \`up\` starts the cluster a cluster.toml declares, from the cluster.compose.yaml \`cloister cluster generate\` writes from it`,
+      `there is no cluster.toml in ${dir}. --dir names the cluster's directory`,
     );
     const refused = await upIn(dir);
     assert.equal(refused.code, 1);

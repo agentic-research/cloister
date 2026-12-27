@@ -43,7 +43,7 @@
 // run's files, and stops what it started (`composeUp`, ADR-0071).
 
 import { spawn as nodeSpawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 
@@ -53,10 +53,9 @@ import { signalStatus } from "../stop-signals.mjs";
 import { readYaml } from "../yaml-text.mjs";
 import { ComposeMap, composeText, literalText, quoted, withoutSecrets } from "./compose-file.mjs";
 import { generatedCompose } from "./emit-compose.mjs";
-import { clusterLock } from "./cluster-lock.mjs";
+import { readResolvedCluster } from "./cluster-lock.mjs";
 import { ociPins } from "../oci-artifact.mjs";
 import { stateName } from "./state.mjs";
-import { parseTomlToCluster } from "./toml-to-cluster.mjs";
 
 /** The labels a run records on each container. */
 export const IMAGE_LABELS = Object.freeze({
@@ -335,26 +334,17 @@ export function staleTags(resolved, previous) {
  * @returns {Promise<string | null>}
  */
 export async function composeDrift({ root, file, env = process.env }) {
-  const tomlPath = join(root, "cluster.toml");
-  const lockPath = join(root, "cluster.lock.toml");
-  if (!existsSync(tomlPath)) {
-    return `${root} has no cluster.toml. \`up\` starts the cluster a cluster.toml declares, from the ` +
-      "cluster.compose.yaml `cloister cluster generate` writes from it";
-  }
   let cluster;
-  try {
-    cluster = await parseTomlToCluster(readFileSync(tomlPath, "utf8"));
-  } catch (error) {
-    return `${tomlPath}: ${error.message}`;
-  }
+  let lock;
   let rendered;
   try {
-    rendered = generatedCompose(cluster, ociPins(clusterLock(cluster, lockPath) ?? {}), { env, warn: () => {} });
+    ({ cluster, lock } = await readResolvedCluster(root));
+    rendered = generatedCompose(cluster, ociPins(lock ?? {}), { env, warn: () => {} });
   } catch (error) {
     return error.message;
   }
   if (readFileSync(file, "utf8") === rendered) return null;
-  const sources = existsSync(lockPath) ? "cluster.toml and cluster.lock.toml render" : "cluster.toml renders";
+  const sources = lock === null ? "cluster.toml renders" : "cluster.toml and cluster.lock.toml render";
   const stateful = (cluster.bundles ?? []).some((bundle) => stateName(bundle) !== "");
   const machine = !stateful ? "" : env.CLOISTER_DO_BIND
     ? ", with this machine's CLOISTER_DO_BIND"

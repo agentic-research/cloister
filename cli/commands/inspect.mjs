@@ -9,8 +9,8 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 
-import { clusterLock } from "../lib/cluster/cluster-lock.mjs";
-import { parseTomlToCluster } from "../lib/cluster/toml-to-cluster.mjs";
+import { NoClusterError, clusterFiles } from "../lib/cluster/cluster-directory.mjs";
+import { readResolvedCluster } from "../lib/cluster/cluster-lock.mjs";
 import { checkoutRows, readWithCheckout } from "../lib/facts/checkout.mjs";
 import { DraftChoiceError, draftCluster } from "../lib/facts/draft.mjs";
 import { importFacts } from "../lib/facts/import.mjs";
@@ -213,14 +213,11 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     // The lock, from which with cluster.toml a bundle's image is decided as
     // every placement decides it (ADR-0083): it is compared as it runs.
     let lock = {};
-    const dir = resolve(opts.dir ?? ".");
-    const clusterPath = join(dir, "cluster.toml");
-    if (existsSync(clusterPath)) {
-      cluster = await parseTomlToCluster(readFileSync(clusterPath, "utf8"));
-      lock = clusterLock(cluster, join(dir, "cluster.lock.toml")) ?? {};
-    } else if (opts.dir) {
-      errLog(`cloister inspect: no cluster.toml in ${opts.dir}`);
-      return 2;
+    const { root: dir, toml } = clusterFiles(opts.dir ?? ".");
+    if (opts.dir !== undefined || existsSync(toml)) {
+      const read = await readResolvedCluster(dir);
+      cluster = read.cluster;
+      lock = read.lock ?? {};
     } else if (opts.failOn || opts.locked) {
       // Without a file there is nothing declared, so nothing could be
       // undeclared or contradicted: the check would pass having checked nothing.
@@ -259,8 +256,9 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     return 0;
   } catch (error) {
     errLog(`cloister inspect: ${error.message}`);
-    // A --container or --bundle these inputs cannot use was called wrongly;
-    // anything else means the inspection could not run.
-    return error instanceof DraftChoiceError ? 2 : 1;
+    // A --container or --bundle these inputs cannot use was called wrongly,
+    // and so was a --dir that holds no cluster.toml; anything else means the
+    // inspection could not run.
+    return error instanceof DraftChoiceError || error instanceof NoClusterError ? 2 : 1;
   }
 }

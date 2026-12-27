@@ -337,6 +337,7 @@ test("PROPERTY: every scaffold ships the Taskfile, and it delegates to the CLI",
   // is a textual fact about the commands it declares.
   assert.match(taskfile, /cluster up --dir \./, "up must delegate to the CLI verb");
   assert.match(taskfile, /cluster down --dir \./, "down must delegate too");
+  assert.match(taskfile, /artifacts pull --dir \./, "and so must pull");
   assert.doesNotMatch(
     taskfile, /nerdctl|podman|docker compose/,
     "runtime detection belongs in the CLI — a copy here is the drift this replaced",

@@ -678,11 +678,21 @@ says. Don't edit `CHANGELOG.md`; `task changelog:fold` writes it.
   and a regeneration reads the lock it replaces with `previousLock`
   (ADR-0083, amended 2026-12-22: the lock is read one way, and its rows are
   declared). Don't parse the lock anywhere else. A command that acts on
-  `cluster.toml` too reads it through `clusterLock`
+  `cluster.toml` too reads the two together, by `readResolvedCluster`
   (`cli/lib/cluster/cluster-lock.mjs`), which refuses a lock another
   `cluster.toml` resolves to: it compares what the resolver writes of the
   declaration, by the functions the resolver writes it with (ADR-0026, amended
   2026-12-27). So a test that pairs the two pairs what a resolve would leave.
+- **A command acts on the cluster directory it is asked of**, `--dir`'s or else
+  the current one (ADR-0026, amended twice 2026-12-27); `cloister run`, which
+  starts the checkout's gateway, reads the checkout's. It finds that
+  directory's two files through `cli/lib/cluster/cluster-directory.mjs`, whose
+  functions have no directory to fall back on, and declares `--dir` in
+  `cli/surface.mjs`. So a test that runs one in its own process names the
+  test's directory: with none named, it acts on this checkout.
+  `cli/test/cluster/cluster-directory.test.mjs` runs every such command, and
+  refuses a script of the CLI's that joins either file's name to a directory
+  itself.
 - **One call to a Durable Object carries at most 32 MiB**, so the registry's
   blobs cross to and from the blob store in parts of at most 8 MiB
   (`BLOB_PART_SIZE`), and what has arrived of an upload is held in the store

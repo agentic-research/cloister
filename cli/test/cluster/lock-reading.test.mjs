@@ -585,7 +585,7 @@ test("every command refuses a lock no writer writes, and one that is another clu
       ["cloister runtime plan", 2, (io) => runtimeMain(["plan", "orders", "--workspace", "/workspace", "--dir", dir], io)],
       ["cloister runtime import", 1, (io) => runtimeMain(["import", "--bundle", "orders", "--dir", dir, "--layout", "/layout"],
         { ...io, prepareCas: () => {}, importOci: io.ask("importOci"), runHostRuntime: io.ask("runHostRuntime") })],
-      ["pull-inputs", 2, (io) => pullMain([], { log: io.log, warn: io.errLog, error: io.errLog, env: { CLOISTER_CLUSTER_TOML: join(dir, "cluster.toml"), CLOISTER_LOCKFILE: lockPath } })],
+      ["cloister artifacts pull", 2, (io) => pullMain(["--dir", dir], { log: io.log, warn: io.errLog, error: io.errLog, env: {} })],
     ];
     for (const [text, expected] of refusals) {
       writeFileSync(lockPath, text);

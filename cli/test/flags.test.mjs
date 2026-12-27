@@ -150,7 +150,7 @@ test("each cluster subcommand cluster parses is declared", () => {
 });
 
 test("declared arguments are the positionals, in order; only the last repeats", () => {
-  assert.deepEqual(parseFlags("add", ["github://o/r@main"]), { ref: "github://o/r@main", name: undefined, version: undefined, provides: [], requires: [] });
+  assert.deepEqual(parseFlags("add", ["github://o/r@main"]), { ref: "github://o/r@main", dir: ".", name: undefined, version: undefined, provides: [], requires: [] });
   assert.deepEqual(parseFlags("artifacts pull", []).input, []);
   assert.deepEqual(parseFlags("artifacts pull", ["a", "--print", "b"]).input, ["a", "b"]);
   for (const [name, argv, message] of [

@@ -529,6 +529,9 @@ port = "mysql"
 cloister runtime plan orders --workspace /tmp/ws --env local --channel-dir /tmp/cloister-host-runtime/ch
 ```
 
+It plans from the `cluster.toml` and the lock in the current directory, or in
+the one `--dir` names.
+
 Each exposed port becomes a `bind` grant on `<channel-dir>/<bundle>.<port>.sock`
 with `guestPort` set to the port. Each connection becomes a connect grant on the
 target's socket, so the `dolt` plan binds the same path the `orders` plan

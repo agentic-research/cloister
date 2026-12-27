@@ -64,7 +64,11 @@ mache, rosary, notme and ley-line-open.
 | `cloister run --harness <name> --repo <abs>` | The harness rows in `cluster.toml` | Runs the agent confined to the repositories, reaching its provider through the gateway's vault |
 | `cloister receipts verify <log> --key <key>` | A log of receipts, as a run's shim keeps | Checks each receipt again, against the key you name or, with `--index`, a saved copy of the gateway's discovery index, and names each that does not verify. Asks no network |
 | `cloister init --recipe <name> --out <dir>` | [`recipes/`](recipes/) | A cluster directory to start from |
-| `cloister add <ref>` | An MCP `server.json` reference | An `[inputs.*]` row, resolved into `cluster.lock.toml` |
+| `cloister add <ref>` | An MCP `server.json` reference | An `[inputs.*]` row in `cluster.toml`, resolved into `cluster.lock.toml` |
+
+A command that reads `cluster.toml` reads the current directory's, or that of
+the directory `--dir` names. `cloister run` takes no `--dir`: it starts this
+checkout's gateway, and reads the checkout's.
 
 `inspect` and `cluster k8s` run no `terraform` and no `kubectl`, and no
 command applies a Kubernetes manifest. Two of these commands start processes:

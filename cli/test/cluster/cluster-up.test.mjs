@@ -507,13 +507,13 @@ test("runtime import --bundle refuses a bundle the lock does not pin, an undecla
     rmSync(join(dir, "cluster.lock.toml"));
     const unlocked = capture();
     assert.equal(await importMain(["--bundle", "dolt", "--dir", dir, "--layout", "/l"], { ...unlocked.deps, importOci: () => assert.fail("no import") }), 1);
-    assert.match(unlocked.out.err.join("\n"), /no cluster.lock.toml in .*; --bundle records into the cluster's lock/);
+    assert.deepEqual(unlocked.out.err, [`cloister runtime import: there is no ${join(dir, "cluster.lock.toml")}, and --bundle records into the cluster's lock`]);
     // A lock alone does not say which image the bundle runs.
     rmSync(join(dir, "cluster.toml"));
     writeFileSync(join(dir, "cluster.lock.toml"), lockText({ dolt: { digest: IMG("a") } }));
     const alone = capture();
-    assert.equal(await importMain(["--bundle", "dolt", "--dir", dir, "--layout", "/l"], { ...alone.deps, importOci: () => assert.fail("no import") }), 1);
-    assert.match(alone.out.err.join("\n"), /no cluster.toml in .*; it says which image bundle "dolt" runs/);
+    assert.equal(await importMain(["--bundle", "dolt", "--dir", dir, "--layout", "/l"], { ...alone.deps, importOci: () => assert.fail("no import") }), 2);
+    assert.deepEqual(alone.out.err, [`cloister runtime import: there is no cluster.toml in ${dir}. --dir names the cluster's directory`]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -783,6 +783,22 @@ test("cluster up refuses a missing rootfs before starting anything", async () =>
       /bundle "dolt" is a microvm bundle with no imported rootfs/,
     );
     assert.equal(spawned, 0);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("cluster up refuses a cluster with no lock before starting anything", async () => {
+  const root = mkdtempSync(join(tmpdir(), "cloister-up-test-"));
+  try {
+    writeFileSync(join(root, "cluster.toml"), DEMO_TOML);
+    await assert.rejects(
+      clusterUp({ root, env: "local", deps: {
+        log: () => {}, errLog: () => {}, rootfsInCas: () => assert.fail("no store is asked"), hostRuntime: { command: "/fake", env: {} },
+        spawn: () => assert.fail("nothing is started"),
+      } }),
+      new Error(`there is no ${join(root, "cluster.lock.toml")}, which pins the image each bundle runs (ADR-0083)`),
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

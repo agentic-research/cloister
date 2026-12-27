@@ -107,8 +107,8 @@ export function parseArgs(argv) {
  * find — which reads as a compose problem and sends people to the wrong docs.
  */
 export function clusterComposePath(dir) {
-  const root = isAbsolute(dir) ? dir : resolve(process.cwd(), dir);
-  const file = resolve(root, "cluster.compose.yaml");
+  const root = resolve(dir);
+  const file = join(root, "cluster.compose.yaml");
   if (!existsSync(file)) {
     throw new ClusterUsageError(
       `no cluster.compose.yaml in ${root}. Either this is not a cluster directory, or it ` +
@@ -120,15 +120,6 @@ export function clusterComposePath(dir) {
 }
 
 /**
- * `cloister cluster k8s`: read `<root>/cluster.toml`, validate it, lower its
- * kubernetes placements for `env`, and write them under `out`.
- *
- * `out` may already exist, but only holding files this run writes: a stale
- * file from an earlier run (a bundle since removed, a renamed manifest) would
- * otherwise be applied by `kubectl apply -f`, so it is refused by name rather
- * than deleted or silently kept.
- */
-/**
  * `cloister cluster lower`: for each bundle placed "kubernetes" or "knative" in `env`,
  * write the manifest its placement row names, from the bundle as cluster.toml
  * declares it (ADR-0074 §7).
@@ -137,16 +128,15 @@ export function clusterComposePath(dir) {
  * rendered, or a lowered one they have edited. Nothing is ever overwritten.
  */
 export async function lowerDir({ root, env }) {
-  const { parseTomlToCluster, checkableBundle } = await import("../lib/cluster/toml-to-cluster.mjs");
+  const { checkableBundle } = await import("../lib/cluster/toml-to-cluster.mjs");
   const { placementFor, requireManifest } = await import("../lib/cluster/connections.mjs");
   const { kubernetesWorkload, knativeWorkload, LOWERED_KINDS } = await import("../lib/cluster/emit-workload.mjs");
-  const { clusterLock } = await import("../lib/cluster/cluster-lock.mjs");
-  const cluster = await parseTomlToCluster(readFileSync(resolve(root, "cluster.toml"), "utf8"));
+  const { readResolvedCluster } = await import("../lib/cluster/cluster-lock.mjs");
+  // A workload's image is decided from cluster.toml and the lock, as every
+  // placement decides it, and run by digest (ADR-0083 §1).
+  const { cluster, lock } = await readResolvedCluster(root);
   const bundles = cluster.bundles.map(checkableBundle);
   const connections = cluster.connections ?? [];
-  // The lock, from which with cluster.toml a workload's image is decided, as
-  // every placement decides it, and run by digest (ADR-0083 §1).
-  const lock = clusterLock(cluster, resolve(root, "cluster.lock.toml")) ?? {};
   const written = [];
   const kept = [];
   const pending = [];
@@ -157,7 +147,7 @@ export async function lowerDir({ root, env }) {
     const manifest = requireManifest(checkable, env, "cloister cluster lower");
     const dest = resolve(root, manifest);
     if (existsSync(dest)) { kept.push(manifest); continue; }
-    pending.push({ manifest, dest, content: (kind === "knative" ? knativeWorkload : kubernetesWorkload)(bundle, { bundles, connections, env, lock, declared: cluster }) });
+    pending.push({ manifest, dest, content: (kind === "knative" ? knativeWorkload : kubernetesWorkload)(bundle, { bundles, connections, env, lock: lock ?? {}, declared: cluster }) });
   }
   // Every manifest is worked out before any is written: a bundle that cannot
   // be lowered stops the run with nothing half-done on disk.
@@ -177,9 +167,9 @@ export async function lowerDir({ root, env }) {
  * Reads cluster.toml; writes and starts nothing.
  */
 export async function graphDir({ root, env }) {
-  const { parseTomlToCluster } = await import("../lib/cluster/toml-to-cluster.mjs");
+  const { readCluster } = await import("../lib/cluster/cluster-directory.mjs");
   const { clusterGraph } = await import("../lib/cluster/graph.mjs");
-  return clusterGraph(await parseTomlToCluster(readFileSync(resolve(root, "cluster.toml"), "utf8")), env);
+  return clusterGraph(await readCluster(root), env);
 }
 
 /** `--locked` refused these (ADR-0083 §5); nothing was written or started. */
@@ -240,13 +230,23 @@ export function writeUnder(out, files) {
 }
 
 /**
+ * `cloister cluster k8s`: read the cluster directory `root`'s cluster.toml,
+ * validate it, lower its kubernetes placements for `env`, and write them
+ * under `out`.
+ *
+ * `out` may already exist, but only holding files this run writes: a stale
+ * file from an earlier run (a bundle since removed, a renamed manifest) would
+ * otherwise be applied by `kubectl apply -f`, so it is refused by name rather
+ * than deleted or silently kept.
+ *
  * @param {object} opts
  * @param {string[]} [opts.failOn] the kinds of address note to refuse (`ADDRESS_FAIL_ON`)
  */
 export async function emitK8sDir({ root, env, out, locked = false, failOn = [] }) {
-  const { parseTomlToCluster, checkableBundle } = await import("../lib/cluster/toml-to-cluster.mjs");
+  const { checkableBundle } = await import("../lib/cluster/toml-to-cluster.mjs");
+  const { clusterFiles, readCluster } = await import("../lib/cluster/cluster-directory.mjs");
   const { lowerK8s, bridgedEdges, addressNotes } = await import("../lib/cluster/emit-k8s.mjs");
-  const cluster = await parseTomlToCluster(readFileSync(resolve(root, "cluster.toml"), "utf8"));
+  const cluster = await readCluster(root);
   const lowering = {
     bundles: cluster.bundles.map(checkableBundle),
     connections: cluster.connections ?? [],
@@ -262,7 +262,7 @@ export async function emitK8sDir({ root, env, out, locked = false, failOn = [] }
     const { lockedManifestProblems } = await import("../lib/cluster/emit-k8s.mjs");
     const { decidedImage } = await import("../lib/oci-artifact.mjs");
     const { clusterLock } = await import("../lib/cluster/cluster-lock.mjs");
-    const lock = clusterLock(cluster, resolve(root, "cluster.lock.toml")) ?? {};
+    const lock = clusterLock(cluster, clusterFiles(root).lock) ?? {};
     // The image each bundle runs, as every placement decides it (ADR-0083 §1).
     const decided = new Map(manifests.map(({ bundle }) => [bundle, decidedImage(lock, bundle, cluster).source?.ref ?? ""]));
     const problems = lockedManifestProblems({ manifests, decided });
@@ -328,6 +328,12 @@ export async function emitK8sDir({ root, env, out, locked = false, failOn = [] }
 /** What `down` sets each variable the compose file requires to: compose reads it, and nothing uses it. */
 export const NOT_READ_BY_DOWN = "not read by cloister cluster down";
 
+/** What a refusal ends the command with: 2 when it was called wrongly, else 1. */
+async function refusalStatus(error) {
+  const { NoClusterError } = await import("../lib/cluster/cluster-directory.mjs");
+  return error instanceof ClusterUsageError || error instanceof NoClusterError ? 2 : 1;
+}
+
 export async function main(argv = process.argv.slice(2), deps = {}) {
   const log = deps.log ?? console.log;
   const errLog = deps.errLog ?? console.error;
@@ -352,7 +358,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     return 2;
   }
 
-  const selectedRoot = isAbsolute(args.dir) ? args.dir : resolve(process.cwd(), args.dir);
+  const selectedRoot = resolve(args.dir);
   if (args.sub === "generate") {
     try {
       const generate = deps.generateClusterArtifacts
@@ -393,13 +399,12 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
         fetchImpl: deps.fetchImpl ?? fetch,
         log,
         errLog,
-        env: deps.env ?? process.env,
       });
       log(`cloister cluster resolve: ${result.resolvedCount} input(s) pinned`);
       return 0;
     } catch (error) {
       errLog(`cloister cluster resolve: ${error.message}`);
-      return 1;
+      return refusalStatus(error);
     }
   }
 
@@ -413,7 +418,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
       return 0;
     } catch (error) {
       errLog(`cloister cluster lower: ${error.message}`);
-      return error instanceof ClusterUsageError ? 2 : 1;
+      return refusalStatus(error);
     }
   }
 
@@ -433,7 +438,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
       return 0;
     } catch (error) {
       errLog(`cloister cluster graph: ${error.message}`);
-      return 1;
+      return refusalStatus(error);
     }
   }
 
@@ -479,7 +484,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
         return EXIT_FINDINGS;
       }
       errLog(`cloister cluster k8s: ${error.message}`);
-      return error instanceof ClusterUsageError || error instanceof FailOnError ? 2 : 1;
+      return error instanceof FailOnError ? 2 : refusalStatus(error);
     }
   }
 
@@ -500,7 +505,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
       return await up({ root: selectedRoot, env: args.env, deps: { log, errLog, env: deps.env ?? process.env, nodePortReader } });
     } catch (error) {
       errLog(`cloister cluster up: ${error.message}`);
-      return 1;
+      return refusalStatus(error);
     }
   }
 

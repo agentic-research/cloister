@@ -2,20 +2,21 @@
 //
 // `cloister artifacts pull` — ADR-0026 Phase 1c (cloister-cf7a3b follow-up)
 //
-// The "install" half of the resolve → install → run flow. `cluster:resolve`
-// fetches each input's `server.json` and pins its self-declared `oci` image
-// (ADR-0038 `packages[].oci`) into `cluster.lock.toml`. This script reads
-// those pinned rows, from the lock of the cluster's own cluster.toml
-// (`clusterLock`), and pulls the image BYTES into the local container store
-// so `task cluster:up` — which emits `pull_policy: never` for reproducible,
-// no-surprise-fetch boots — has everything it needs offline. A producer that
-// publishes several images names each bundle's in `[[inputs.<input>.ociBundles]]`,
-// and compose runs those too, so each is pulled with its input's own `oci`.
+// The "install" half of the resolve → install → run flow. `cloister cluster
+// resolve` fetches each input's `server.json` and pins its self-declared `oci`
+// image (ADR-0038 `packages[].oci`) into `cluster.lock.toml`. This command
+// reads those pinned rows, from the lock of the cluster directory it is asked
+// of (--dir; `readResolvedCluster`), and pulls the image BYTES into the local
+// container store so `cloister cluster up` — whose compose file says
+// `pull_policy: never`, for reproducible, no-surprise-fetch boots — has
+// everything it needs offline. A producer that publishes several images names
+// each bundle's in `[[inputs.<input>.ociBundles]]`, and compose runs those
+// too, so each is pulled with its input's own `oci`.
 //
-// Analogy: `cluster:resolve` is `npm install` writing the lockfile;
-// `inputs:pull` is `npm ci` materializing exactly what the lockfile pins.
-// The runtime never pulls, because the fetch already happened here,
-// deliberately, against committed digests.
+// Analogy: `cluster resolve` is `npm install` writing the lockfile; this is
+// `npm ci` materializing exactly what the lockfile pins. The runtime never
+// pulls, because the fetch already happened here, deliberately, against
+// committed digests.
 //
 // Pull-ref precedence (mirrors emit-compose's resolveBundleImage, ADR-0038):
 //
@@ -46,21 +47,19 @@
 // Wire:
 //   Exit 0 — all images pulled (or --print).
 //   Exit 1 — one or more pulls failed (unpublished image / not authed).
-//   Exit 2 — toolchain error (no cluster.toml, or one the parser refuses; no
-//     lockfile, one not read, or one that is not its cluster.toml's; no runtime).
+//   Exit 2 — nothing was tried (no cluster.toml, or one the parser refuses; a
+//     lock that is missing, not read, or not its cluster.toml's; no runtime).
 //   Exit 128 plus the signal's number — stopped (141 when the reader of its
 //     output is gone, 1 when its output fails another way). After a stop
 //     signal, the CLI's root ends by that signal (`endWith`,
 //     ../lib/child-processes.mjs).
 
-import { readFileSync } from "node:fs";
-import { resolve as resolvePath, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
 import { spawn as nodeSpawn } from "node:child_process";
 
 import { imageName, ociBundleClaims, ociImageRef } from "../lib/oci-artifact.mjs";
-import { clusterLock } from "../lib/cluster/cluster-lock.mjs";
-import { parseTomlToCluster } from "../lib/cluster/toml-to-cluster.mjs";
+import { clusterFiles } from "../lib/cluster/cluster-directory.mjs";
+import { readResolvedCluster } from "../lib/cluster/cluster-lock.mjs";
+import { needsLock } from "../lib/cluster/resolve-inputs.mjs";
 import { engineFor } from "../lib/cluster/compose-up.mjs";
 import { ClusterUsageError, resolveComposeCmd } from "./cluster.mjs";
 import { createOutputContext } from "../lib/output.mjs";
@@ -71,23 +70,6 @@ import {
 import { listenForStop, runInGroup, stopHeard } from "../lib/child-processes.mjs";
 import { parseFlags } from "../lib/flags.mjs";
 import { helpFor } from "../help.mjs";
-
-const HERE = dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = resolvePath(HERE, "../..");
-
-/** The lockfile the pull reads: CLOISTER_LOCKFILE's, else the checkout's. */
-function lockfilePath(env) {
-  return env.CLOISTER_LOCKFILE
-    ? resolvePath(env.CLOISTER_LOCKFILE)
-    : resolvePath(REPO_ROOT, "cluster.lock.toml");
-}
-
-/** The cluster.toml that lock is of: CLOISTER_CLUSTER_TOML's, else the checkout's. */
-function clusterTomlPath(env) {
-  return env.CLOISTER_CLUSTER_TOML
-    ? resolvePath(env.CLOISTER_CLUSTER_TOML)
-    : resolvePath(REPO_ROOT, "cluster.toml");
-}
 
 /**
  * The images a parsed lock pins, as every command reads a lock (`heldLock`,
@@ -134,8 +116,8 @@ function imageRows(lockDoc) {
 /**
  * `cloister artifacts pull`'s arguments, parsed from its declaration in
  * cli/surface.mjs (cli/lib/flags.mjs, ADR-0077 Part 3): the inputs to pull,
- * `--print`, `--yes` (`-y`) and `--allow-unpinned`. Anything else is refused
- * by name.
+ * the cluster's directory, `--print`, `--yes` (`-y`) and `--allow-unpinned`.
+ * Anything else is refused by name.
  */
 export function parsePullArgs(argv) {
   const flags = parseFlags("artifacts pull", argv);
@@ -144,6 +126,7 @@ export function parsePullArgs(argv) {
     yes: flags.yes,
     allowUnpinned: flags.allowUnpinned,
     inputs: flags.input,
+    dir: flags.dir,
   };
 }
 
@@ -241,31 +224,24 @@ export async function main(argv = process.argv.slice(2), io = {}) {
   try {
     opts = parsePullArgs(argv);
   } catch (e) {
-    error(`pull-inputs: ${e.message}`);
+    error(`cloister artifacts pull: ${e.message}`);
     return 2;
   }
 
   const env = io.env ?? process.env;
-  const lockfile = lockfilePath(env);
-  let doc;
-  try {
-    doc = clusterLock(await parseTomlToCluster(readFileSync(clusterTomlPath(env), "utf8")), lockfile);
-  } catch (e) {
-    error(`pull-inputs: ${e.message}`);
-    return 2;
-  }
-  if (doc === null) {
-    error(
-      `pull-inputs: lockfile not found at ${lockfile} — run \`cloister cluster resolve\` first`,
-    );
-    return 2;
-  }
-
+  const { root, lock: lockfile } = clusterFiles(opts.dir);
   let rows;
   try {
-    rows = selectOciRefs(collectOciRefs(doc), opts.inputs);
+    const { cluster, lock } = await readResolvedCluster(opts.dir);
+    if (lock === null && needsLock(cluster)) {
+      throw new Error(
+        `there is no ${lockfile}, which pins each image by digest. ` +
+          `\`cloister cluster resolve --dir ${root}\` writes it`,
+      );
+    }
+    rows = selectOciRefs(collectOciRefs(lock ?? {}), opts.inputs);
   } catch (e) {
-    error(`pull-inputs: ${e.message}`);
+    error(`cloister artifacts pull: ${e.message}`);
     return 2;
   }
   const withImage = rows.filter((r) => r.ref);
@@ -273,32 +249,32 @@ export async function main(argv = process.argv.slice(2), io = {}) {
 
   for (const r of noImage) {
     warn(
-      `pull-inputs: input "${r.name}" has no oci image in the lockfile — skipping ` +
+      `cloister artifacts pull: input "${r.name}" has no oci image in the lockfile — skipping ` +
       `(add packages[].oci to its server.json, ADR-0038)`,
     );
   }
 
   if (withImage.length === 0) {
-    log("pull-inputs: no oci images pinned in the lockfile — nothing to pull");
+    log(`cloister artifacts pull: ${root} pins no image a registry holds — nothing to pull`);
     return 0;
   }
 
   printPlan(withImage, log, style);
   if (opts.printOnly) {
-    log("pull-inputs: --print — download skipped");
+    log("cloister artifacts pull: --print — download skipped");
     return 0;
   }
 
   try {
     validatePullSafety(withImage, opts);
   } catch (e) {
-    error(style.red(`pull-inputs: ${e.message}`));
+    error(style.red(`cloister artifacts pull: ${e.message}`));
     return 2;
   }
 
   if (opts.allowUnpinned && withImage.some((row) => !row.pinned)) {
     warn(style.yellow.bold(
-      "pull-inputs: WARNING — proceeding with mutable artifact references by explicit operator request",
+      "cloister artifacts pull: WARNING — proceeding with mutable artifact references by explicit operator request",
     ));
   }
 
@@ -307,11 +283,11 @@ export async function main(argv = process.argv.slice(2), io = {}) {
     try {
       approved = await askForConsent(withImage, input, output, style);
     } catch (e) {
-      error(`pull-inputs: ${e.message}`);
+      error(`cloister artifacts pull: ${e.message}`);
       return 2;
     }
     if (!approved) {
-      log("pull-inputs: cancelled; downloaded nothing");
+      log("cloister artifacts pull: cancelled; downloaded nothing");
       return 0;
     }
   }
@@ -319,7 +295,7 @@ export async function main(argv = process.argv.slice(2), io = {}) {
   const cmd = detectRuntime(env);
   if (!cmd) {
     error(
-      "pull-inputs: no container runtime found (need docker, nerdctl, or podman; " +
+      "cloister artifacts pull: no container runtime found (need docker, nerdctl, or podman; " +
       "set CONTAINER_CMD to override)",
     );
     return 2;
@@ -331,26 +307,26 @@ export async function main(argv = process.argv.slice(2), io = {}) {
   const listening = listenForStop({
     signals: io.signals ?? process,
     streams: io.streams ?? [output, process.stderr],
-    onStop: (stop) => error(`pull-inputs: ${stopHeard(stop)}: stopping the pull`),
+    onStop: (stop) => error(`cloister artifacts pull: ${stopHeard(stop)}: stopping the pull`),
     onSignalAgain: (signal, count) =>
-      error(`pull-inputs: ${count === 1 ? signal : `${signal} again`}: still stopping the pull`),
+      error(`cloister artifacts pull: ${count === 1 ? signal : `${signal} again`}: still stopping the pull`),
   });
   const stop = listening.signal;
   try {
     for (const r of withImage) {
       if (!r.pinned) {
         warn(
-          `pull-inputs: ${r.name} → ${r.ref} is tag-pinned (not content-addressed) — ` +
+          `cloister artifacts pull: ${r.name} → ${r.ref} is tag-pinned (not content-addressed) — ` +
           `ask the maintainer to add a "digest" to packages[].oci for a reproducible pin`,
         );
       }
-      log(`pull-inputs: ${cmd} pull ${r.ref}`);
+      log(`cloister artifacts pull: ${cmd} pull ${r.ref}`);
       let res;
       try {
         res = await runInGroup(cmd, ["pull", r.ref], { spawn, env, stdout: "inherit", stop });
       } catch (e) {
         if (stop.aborted) throw stop.reason;
-        error(`pull-inputs: could not start ${cmd}: ${e.message}`);
+        error(`cloister artifacts pull: could not start ${cmd}: ${e.message}`);
         failures.push(r);
         continue;
       }
@@ -361,7 +337,7 @@ export async function main(argv = process.argv.slice(2), io = {}) {
   } catch (e) {
     if (!stop.aborted) throw e;
     error(
-      `pull-inputs: stopped; pulled ${pulled} of ${withImage.length} image(s)` +
+      `cloister artifacts pull: stopped; pulled ${pulled} of ${withImage.length} image(s)` +
       (failures.length > 0 ? `, and ${failures.length} failed: ${failures.map((f) => f.ref).join(", ")}` : ""),
     );
     return /** @type {import("../lib/child-processes.mjs").StopRequested} */ (stop.reason).exitCode;
@@ -371,7 +347,7 @@ export async function main(argv = process.argv.slice(2), io = {}) {
 
   if (failures.length > 0) {
     error(
-      `\npull-inputs: ${failures.length} image(s) failed to pull: ` +
+      `\ncloister artifacts pull: ${failures.length} image(s) failed to pull: ` +
       `${failures.map((f) => f.ref).join(", ")}`,
     );
     error("  (is the image published to its registry, and are you authenticated?)");
@@ -379,7 +355,7 @@ export async function main(argv = process.argv.slice(2), io = {}) {
   }
 
   log(
-    `\npull-inputs: pulled ${withImage.length} image(s) — ` +
+    `\ncloister artifacts pull: pulled ${withImage.length} image(s) — ` +
     `\`cloister cluster up\` (pull_policy: never) can now boot offline.`,
   );
   return 0;

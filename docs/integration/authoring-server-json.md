@@ -221,7 +221,7 @@ A `server.json` with **no** `art.cloister/v1` block resolves: the lock records
 one backend for the input, which claims no name, and the resolver warns:
 
 ```
-resolve-inputs: input <name>: no _meta.art.cloister/v1 — using
+cloister: input <name>: no _meta.art.cloister/v1 — using
 single-backend fallback. For multi-group servers, ask the maintainer
 to add _meta.
 ```
@@ -271,9 +271,10 @@ An `io.github.org/<owner>/<repo>@<ref>` ref, another spelling of the
 registry name is `io.github.<owner>/<name>`, as a `server.json`'s `name`
 writes it, and the resolver does not ask a registry yet.
 
-`cloister add` resolves the new input with every other input
+`cloister add` acts on the cluster in the current directory, or in the one
+`--dir` names. It resolves the new input with every other input its
 `cluster.toml` declares (fetches each `server.json`, hashes it, parses
-`_meta.art.cloister/v1`), then appends an `[inputs.rosary]` block to
+`_meta.art.cloister/v1`), then adds an `[inputs.rosary]` block to
 `cluster.toml` and writes the pins + derived backends into
 `cluster.lock.toml`. It writes neither file unless every input resolves.
 Then run `task cluster:toml` (`cloister cluster

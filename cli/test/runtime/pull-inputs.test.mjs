@@ -137,6 +137,7 @@ test("parsePullArgs: safe defaults require interactive confirmation and immutabl
     yes: false,
     allowUnpinned: false,
     inputs: [],
+    dir: ".",
   });
 });
 
@@ -146,6 +147,7 @@ test("parsePullArgs: automation and explicit downgrade are separate flags", () =
     yes: true,
     allowUnpinned: true,
     inputs: ["mache"],
+    dir: ".",
   });
 });
 
@@ -159,6 +161,7 @@ test("parsePullArgs: -y is --yes, and inputs may sit among the flags", () => {
     yes: true,
     allowUnpinned: false,
     inputs: ["llo", "mache"],
+    dir: ".",
   });
 });
 
@@ -239,12 +242,10 @@ function withPullFixture({ name = "tool", pinned = true, lockText }, fn) {
 }
 
 function runPull(args, fixture) {
-  return spawnSync(process.execPath, [CLOISTER, "artifacts", "pull", ...args], {
+  return spawnSync(process.execPath, [CLOISTER, "artifacts", "pull", "--dir", fixture.dir, ...args], {
     encoding: "utf8",
     env: {
       ...process.env,
-      CLOISTER_CLUSTER_TOML: fixture.toml,
-      CLOISTER_LOCKFILE: fixture.lock,
       CONTAINER_CMD: fixture.runtime,
       PULL_LOG: fixture.log,
     },
@@ -315,7 +316,7 @@ test("a lock no command reads is refused, naming the file and each row, and noth
   withPullFixture({ lockText }, (fixture) => {
     const r = runPull(["--yes"], fixture);
     assert.equal(r.status, 2, r.stderr);
-    assert.ok(r.stderr.startsWith(`pull-inputs: ${fixture.lock} is not read: no writer of the lock writes these rows`), r.stderr);
+    assert.ok(r.stderr.startsWith(`cloister artifacts pull: ${fixture.lock} is not read: no writer of the lock writes these rows`), r.stderr);
     assert.match(r.stderr, /\n {2}- \[\[images\]\] row 1 \(ref "ghcr\.io\/art\/api:1"\): its digest "sha256:abc" is not a sha256 digest/);
     assert.match(r.stderr, /\n {2}- \[inputs\.tool\.oci\]: its identifier "ghcr\.io\/art\/tool:1\.2" writes a tag/);
     assert.equal(existsSync(fixture.log), false);
@@ -323,7 +324,7 @@ test("a lock no command reads is refused, naming the file and each row, and noth
   withPullFixture({ lockText: "schema = \"cloister/lockfile/v2\"\n[inputs.tool\n" }, (fixture) => {
     const r = runPull(["--yes"], fixture);
     assert.equal(r.status, 2, r.stderr);
-    assert.ok(r.stderr.startsWith(`pull-inputs: ${fixture.lock} is not read: it is not TOML: `), r.stderr);
+    assert.ok(r.stderr.startsWith(`cloister artifacts pull: ${fixture.lock} is not read: it is not TOML: `), r.stderr);
     assert.equal(existsSync(fixture.log), false);
   });
 });
@@ -353,7 +354,7 @@ test("a container runtime that cannot start fails each pull, and says why", () =
   withPullFixture({ pinned: true }, (fixture) => {
     const r = runPull(["--yes"], { ...fixture, runtime: resolve(fixture.dir, "no-such-runtime") });
     assert.equal(r.status, 1, r.stderr);
-    assert.match(r.stderr, /^pull-inputs: could not start \S*no-such-runtime: spawn \S*no-such-runtime ENOENT$/m);
+    assert.match(r.stderr, /^cloister artifacts pull: could not start \S*no-such-runtime: spawn \S*no-such-runtime ENOENT$/m);
     assert.ok(r.stderr.includes(`1 image(s) failed to pull: ghcr.io/art/tool@${D("a")}`), r.stderr);
   });
 });

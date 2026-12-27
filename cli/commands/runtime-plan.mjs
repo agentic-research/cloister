@@ -4,18 +4,19 @@
 // Lower one external bundle plus its lockfile-pinned OCI input into the
 // fail-closed cloister/host-runtime/v1 contract.
 //
-// cluster.toml goes through `parseTomlToCluster` — the same pipeline as
-// `cluster:toml`, with the strict ClusterSchema and every step-4 check — before
-// anything is lowered (cloister-991e65). There is no second, looser parse:
-// a typo'd key, a duplicate bundle, a string port or a misspelled table fails
-// here exactly as it fails the build.
+// The cluster directory's cluster.toml goes through `parseTomlToCluster`
+// (`readResolvedCluster`) — the same pipeline as `cluster:toml`, with the
+// strict ClusterSchema and every step-4 check — before anything is lowered
+// (cloister-991e65). There is no second, looser parse: a typo'd key, a
+// duplicate bundle, a string port or a misspelled table fails here exactly as
+// it fails the build.
 
 import { readFileSync, writeFileSync } from "node:fs";
-import { isAbsolute, resolve as resolvePath, dirname, relative as relativePath } from "node:path";
-import { fileURLToPath } from "node:url";
+import { isAbsolute, resolve as resolvePath } from "node:path";
 
 import { CANONICAL_PATH_RULE, isCanonicalAbsolutePath } from "../lib/canonical-path.mjs";
-import { clusterLock } from "../lib/cluster/cluster-lock.mjs";
+import { clusterFiles } from "../lib/cluster/cluster-directory.mjs";
+import { readResolvedCluster } from "../lib/cluster/cluster-lock.mjs";
 import {
   digestMissing,
   importCommand,
@@ -28,7 +29,6 @@ import {
 } from "../lib/runtime/rootfs-lock.mjs";
 import { lazyRootfsInCas } from "../lib/runtime/cas-root.mjs";
 import { lazyGuestPlatform, queryPlatformAdmits } from "../lib/runtime/guest-platform.mjs";
-import { parseTomlToCluster } from "../lib/cluster/toml-to-cluster.mjs";
 import { placedEnvRows } from "../lib/cluster/hosts.mjs";
 import { hostStart } from "../lib/cluster/worker-connections.mjs";
 import {
@@ -45,9 +45,6 @@ import {
 import { workspaceAccess } from "../lib/cluster/workspace.mjs";
 import { STATE_PATH, stateName } from "../lib/cluster/state.mjs";
 import { CPU_PERIOD_US, bundleLimits, cpuQuotaUs } from "../lib/cluster/limits.mjs";
-
-const HERE = dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = resolvePath(HERE, "../..");
 
 /**
  * Why a launch plan cannot give `bundle` its declared state, or null when it
@@ -76,7 +73,7 @@ function stateRefusalForPlan(bundle, mode) {
  * The options a launch plan is built with, checked: each path the plan
  * commits to is absolute and spelled one way. `runtime plan` gives what its
  * declaration parsed (cli/surface.mjs, parsed by cli/commands/runtime.mjs),
- * and `cluster up` gives its own. An absent --env, --channel-dir or
+ * and `cluster up` gives its own. An absent --env, --channel-dir, --dir or
  * --control-socket takes the default the declaration states.
  *
  * @param {{bundle: string, workspace: string, controlSocket?: string, env?: string, channelDir?: string, dir?: string, output?: string}} given
@@ -99,8 +96,7 @@ export function planOptions(given) {
   if (!isCanonicalAbsolutePath(channelDir)) {
     throw new Error(`--channel-dir must be a canonical absolute path: ${CANONICAL_PATH_RULE}`);
   }
-  const opts = { bundle, workspace, controlSocket, env: given.env ?? "local", channelDir };
-  if (given.dir !== undefined) opts.dir = given.dir;
+  const opts = { bundle, workspace, controlSocket, env: given.env ?? "local", channelDir, dir: given.dir ?? "." };
   if (given.output !== undefined) {
     if (!isAbsolute(given.output)) throw new Error("--output must be absolute");
     if (!isCanonicalAbsolutePath(given.output)) {
@@ -425,32 +421,20 @@ function microvmRootfs(lock, pin, options) {
 export async function emitPlan(opts, io = {}) {
   const log = io.log ?? console.log;
   const error = io.error ?? console.error;
-  // The environment the command is given, for which files it reads as for
-  // everything else it reads there.
   const env = io.env ?? process.env;
   try {
-    const root = opts.dir ? resolvePath(opts.dir) : REPO_ROOT;
-    const clusterPath = env.CLOISTER_CLUSTER_TOML
-      ? resolvePath(env.CLOISTER_CLUSTER_TOML)
-      : resolvePath(root, "cluster.toml");
-    const lockPath = env.CLOISTER_LOCKFILE
-      ? resolvePath(env.CLOISTER_LOCKFILE)
-      : resolvePath(root, "cluster.lock.toml");
-    const cluster = await parseTomlToCluster(readFileSync(clusterPath, "utf8"));
-    const lock = clusterLock(cluster, lockPath);
+    const { root, lock: lockPath } = clusterFiles(opts.dir);
+    const { cluster, lock } = await readResolvedCluster(opts.dir);
     if (lock === null) {
-      throw new Error(`no cluster.lock.toml at ${lockPath}, which pins the image each bundle runs (ADR-0083)`);
+      throw new Error(`there is no ${lockPath}, which pins the image each bundle runs (ADR-0083)`);
     }
     const plan = buildLaunchPlan(cluster, lock, {
       ...opts,
-      // Only used to spell the fix in a refusal: the directory `runtime
-      // import --dir` must be given to reach the same lock.
-      dir: opts.dir ?? (relativePath(process.cwd(), root) || "."),
       // Attaches the CAS volume (or refuses by name) on first use, before
       // the presence check — a detached volume is never read as "re-import".
       rootfsInCas: io.rootfsInCas ?? lazyRootfsInCas({ env, warn: error }),
       guestPlatform: io.guestPlatform ?? lazyGuestPlatform({ env }),
-      readManifest: io.readManifest ?? ((path) => readFileSync(resolvePath(dirname(clusterPath), path), "utf8")),
+      readManifest: io.readManifest ?? ((path) => readFileSync(resolvePath(root, path), "utf8")),
       // From the composition root (cli/index.mjs): the kubernetes driver's.
       nodePortReader: io.nodePortReader,
       platformAdmits:

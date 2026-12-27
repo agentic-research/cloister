@@ -41,17 +41,16 @@
 // runs in a process group of its own, which the first request ends
 // (`runInGroup`), and nothing is recorded.
 
-import { readFileSync, existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { readFileSync } from "node:fs";
 
 import { listenForStop, stopHeard } from "../lib/child-processes.mjs";
 import { runHostRuntime, waitForCompatibilityJson } from "../lib/runtime/compatibility-client.mjs";
 import { prepareCas } from "../lib/runtime/cas-root.mjs";
 import { writeGeneratedFile } from "../lib/atomic-write.mjs";
 import { imageName } from "../lib/oci-artifact.mjs";
-import { clusterLock } from "../lib/cluster/cluster-lock.mjs";
+import { NoClusterError, clusterFiles } from "../lib/cluster/cluster-directory.mjs";
+import { readResolvedCluster } from "../lib/cluster/cluster-lock.mjs";
 import { readLockText } from "../lib/cluster/lockfile.mjs";
-import { parseTomlToCluster } from "../lib/cluster/toml-to-cluster.mjs";
 import {
   DEFAULT_SYMLINKS,
   SYMLINK_MODES,
@@ -180,22 +179,11 @@ async function importBundle(args, deps) {
   const errLog = deps.errLog ?? console.error;
   const env = deps.env ?? process.env;
   try {
-    // The CAS the import lands in: the recorded one, re-attached if a reboot
-    // detached it; a disagreeing CLOISTER_CAS_ROOT is refused here, not after
-    // a download (cloister-727354).
-    (deps.prepareCas ?? prepareCas)({ env, warn: errLog });
     // Which image the bundle runs is cluster.toml's to say (ADR-0083 §1), so
     // the import reads it, and its lock, as `runtime plan` does.
-    const clusterPath = resolve(args.dir, "cluster.toml");
-    if (!existsSync(clusterPath)) {
-      throw new Error(`no cluster.toml in ${resolve(args.dir)}; it says which image bundle "${args.bundle}" runs`);
-    }
-    const cluster = await parseTomlToCluster(readFileSync(clusterPath, "utf8"));
-    const lockPath = resolve(args.dir, "cluster.lock.toml");
-    const lock = clusterLock(cluster, lockPath);
-    if (lock === null) {
-      throw new Error(`no cluster.lock.toml in ${resolve(args.dir)}; --bundle records into the cluster's lock`);
-    }
+    const { toml: clusterPath, lock: lockPath } = clusterFiles(args.dir);
+    const { cluster, lock } = await readResolvedCluster(args.dir);
+    if (lock === null) throw new Error(`there is no ${lockPath}, and --bundle records into the cluster's lock`);
     if (!cluster.bundles.some((b) => b.name === args.bundle)) {
       throw new Error(`bundle ${JSON.stringify(args.bundle)} is not declared in ${clusterPath}`);
     }
@@ -211,6 +199,10 @@ async function importBundle(args, deps) {
           `the rootfs recorded in the lock must come from the pinned image`,
       );
     }
+    // The CAS the import lands in: the recorded one, re-attached if a reboot
+    // detached it; a disagreeing CLOISTER_CAS_ROOT is refused here, not after
+    // a download (cloister-727354).
+    (deps.prepareCas ?? prepareCas)({ env, warn: errLog });
     const importOci = deps.importOci ?? (async (a) => (await waitForCompatibilityJson(a, { env, stop: deps.stop })).data);
     const source = args.layout
       ? ["--layout", args.layout, "--image", image]
@@ -257,6 +249,6 @@ async function importBundle(args, deps) {
     // A stop is the caller's to report.
     if (deps.stop?.aborted) throw error;
     errLog(`cloister runtime import: ${error.message}`);
-    return 1;
+    return error instanceof NoClusterError ? 2 : 1;
   }
 }
