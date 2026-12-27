@@ -25,6 +25,10 @@ tasks:
       written by the function `cloister cluster generate` uses (gen/recipes.mjs).
       Usage: task recipes:generate [-- <recipe-name>...]   (every recipe by default)
 
+      A recipe that declares an input ships its cluster.lock.toml too. After an
+      input changes, `node bin/cloister.mjs cluster resolve --dir
+      recipes/<recipe-name>` writes it, and this renders from it.
+
       The init CLI copies a recipe only when it ships gateway/gateway.json AND
       cluster.compose.yaml AND cluster.toml, and renders them anew in the
       scaffold.

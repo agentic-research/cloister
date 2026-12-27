@@ -52,7 +52,6 @@ tier = "hypervisor"
 executionMode = "process"
 executionModeRationale = "It holds the Signet master CA, the strongest case for isolation in the cluster. Its entryPoint is known: notme's image runs /usr/bin/workerd serve /app/config.capnp --experimental. It needs, to run as a guest: its listener (8788) as a declared port, reached across placements, with its key fetches and GitHub calls, through the broker (ley-line-open-e2c5ce); Durable Object storage that survives a run (ley-line-open#600); and a service run with no wall-clock ceiling (ley-line-open-e6b1bb). Tracked in cloister-5fe44f."
 httpPort = 8788
-image = "notme:0.1.0"
 
 [[bundles.ports]]
 appProtocol = "art.http"
@@ -67,10 +66,11 @@ name = "mache"
 tier = "cluster"
 
 [bundles.external]
-args = [ "serve", "--http", "${CLOISTER_ADDR_mcp}" ]
+args = [ "serve", "--http", "${CLOISTER_ADDR_mcp}", "--path", "/work" ]
+entryPoint = "/usr/local/bin/mache"
 executionMode = "microvm"
 httpPort = 7532
-image = "mache:0.8.0"
+workspace = "write"
 
 [[bundles.placements]]
 env = "compose"
@@ -94,7 +94,6 @@ args = [ "serve", "--transport", "http", "--port", "${CLOISTER_PORT_mcp}" ]
 executionMode = "process"
 executionModeRationale = "It starts each agent by running cloister run as a host process (rosary:src/cloister_provider.rs). It needs, to run as a guest: that spawn turned into a request to cloister over a declared channel, so cloister starts the agent's run; its git worktrees in the workspace it is given (ADR-0078) and its Keychain use as a vault slice (ADR-0010); its listener (8383) reached across placements, through the broker (ley-line-open-e2c5ce); and a service run with no wall-clock ceiling (ley-line-open-e6b1bb)."
 httpPort = 8383
-image = "rosary:0.2.0"
 workspace = "write"
 
 [[bundles.external.env]]
@@ -116,6 +115,22 @@ ref = "github://agentic-research/ley-line-open/server.json@c5a14f6039c1071912d8d
 version = "0.32.0"
 urlBinding = "LLO_MCP_URL"
 serviceBinding = "LSP_MCP"
+
+[inputs.notme]
+ref = "github://agentic-research/notme/server.json@4bae2defb4eaf61046eac99ed23894ff51bf8d9a"
+version = "0.2.0"
+
+[inputs.mache]
+ref = "github://agentic-research/mache/server.json@a585418c2eb11d32e2b166091716645c731bbcdc"
+version = "0.17.0"
+urlBinding = "MACHE_MCP_URL"
+serviceBinding = "MACHE_MCP"
+
+[inputs.rosary]
+ref = "github://agentic-research/rosary/server.json@7ca39874672104d8e75cece51f9f0d3d2d9b8503"
+version = "0.8.1"
+urlBinding = "ROSARY_MCP_URL"
+serviceBinding = "ROSARY_BUNDLE"
 
 [[routes]]
 kind = "health"
@@ -247,36 +262,6 @@ name = "bead_close"
 description = "Add a comment to a bead."
 inputSchemaJson = ""
 name = "bead_comment"
-
-[[routes.mcp.backends]]
-handlesPrefix = "mache_"
-kind = "mcpProxy"
-name = "mache"
-
-[routes.mcp.backends.mcpProxy]
-claims = []
-dynamicTools = true
-protocolMode = "current"
-requiresSession = true
-serviceBinding = "MACHE_MCP"
-stripPrefix = "mache_"
-tools = []
-urlBinding = "MACHE_MCP_URL"
-
-[[routes.mcp.backends]]
-handlesPrefix = "rsry_"
-kind = "mcpProxy"
-name = "rosary"
-
-[routes.mcp.backends.mcpProxy]
-claims = []
-dynamicTools = true
-protocolMode = "current"
-requiresSession = true
-serviceBinding = "ROSARY_BUNDLE"
-stripPrefix = ""
-tools = []
-urlBinding = "ROSARY_MCP_URL"
 
 [gateway.actor]
 pubkeyBinding = "INTERLACE_MASTER_PUBKEY"

@@ -1315,8 +1315,8 @@ To add a service (`rsry_*`, `mache_*`, `crumb_*`, …):
    hand, with a warning.
 2. Otherwise declare the backend by hand, in the `/mcp` route. Decide the
    *kind* ([backend-kinds.md](docs/reference/backend-kinds.md) has the
-   table). The example below is the shape `recipes/oss-launch-minimal`
-   declares for mache:
+   table). The example below declares one for `crumb`, an MCP server over
+   HTTP that publishes no `server.json`:
    - **`durableObject`** — local DO-backed, like `bead_*`
    - **`mcpProxy`** — an MCP server over HTTP, reached through a URL
      binding or a service binding. Two flavors via spec flags:
@@ -1339,14 +1339,14 @@ To add a service (`rsry_*`, `mache_*`, `crumb_*`, …):
 
    ```toml
    [[routes.mcp.backends]]
-   name          = "mache"
-   handlesPrefix = "mache_"
+   name          = "crumb"
+   handlesPrefix = "crumb_"
    kind          = "mcpProxy"
 
    [routes.mcp.backends.mcpProxy]
-   urlBinding      = "MACHE_MCP_URL"
+   urlBinding      = "CRUMB_MCP_URL"
    dynamicTools    = true
-   stripPrefix     = "mache_"
+   stripPrefix     = "crumb_"
    requiresSession = true
    ```
 

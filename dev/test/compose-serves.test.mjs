@@ -5,12 +5,14 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parse } from "yaml";
 
 import { WORK, declaredTools, heldEdges, withAuthority } from "../compose-serves.mjs";
+import { listRecipes } from "../../cli/commands/init.mjs";
 import { readCluster } from "../../cli/lib/cluster/cluster-directory.mjs";
 import { readCompose } from "../../cli/lib/cluster/compose-file.mjs";
 import { generateClusterArtifacts } from "../../cli/lib/cluster/generate.mjs";
@@ -49,6 +51,14 @@ test("each edge of this checkout's cluster is held, and is dialled where its tar
   const fixture = heldEdges(await readCluster(join(ROOT, "test/e2e/compose-hold"))).map(({ name, kind }) => [name, kind]);
   assert.ok(fixture.some(([name, kind]) => name === "caller → listener (listener-sock)" && kind === "socket"));
   assert.ok(!fixture.some(([name]) => name.startsWith("caller → shared-a ")));
+});
+
+test("CI starts this repository's cluster, and a scaffold of each recipe whose lock pins images", () => {
+  const { steps } = parse(readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8")).jobs["compose-serves"];
+  const started = steps.flatMap(({ run = "" }) => run.split("\n")).filter((line) => line.startsWith("task smoke:compose-serves"));
+  const pinned = listRecipes(join(ROOT, "recipes")).filter((name) => existsSync(join(ROOT, "recipes", name, "cluster.lock.toml")));
+  assert.ok(pinned.length > 0);
+  assert.deepEqual(started, ["task smoke:compose-serves", ...pinned.map((name) => `task smoke:compose-serves -- ${name}`)]);
 });
 
 test("the cluster with the script's authority in notme's place is one `cluster generate` takes, and its gateway is given the authority's key", async (t) => {
