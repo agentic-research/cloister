@@ -27,7 +27,7 @@
 
 import { describe, expect, it } from "vitest";
 import { shippedGateway as manifest } from "../helpers/shipped-gateway.ts";
-import { schemas as tsSchemas, TOOL_SCHEMAS_RECIPES_ONLY } from "../../src/tool-schemas/index.ts";
+import { schemas as tsSchemas } from "../../src/tool-schemas/index.ts";
 import { toolSchemas } from "../../src/generated/tool-schemas.ts";
 import { INVALID_PARAMS, JsonRpcInvocationError } from "../../src/backends.ts";
 import { servedToolSchemas, toolArguments } from "../../src/tool-schemas/arguments.ts";
@@ -63,11 +63,6 @@ describe("tool-schema parity (cloister-7ca96c)", () => {
     const manifestTools = manifestToolNames();
     const orphans: string[] = [];
     for (const name of Object.keys(tsSchemas)) {
-      // cloister-05334b: schemas that live on for per-recipe use
-      // (rosary-dev) but aren't in the root manifest are documented in
-      // TOOL_SCHEMAS_RECIPES_ONLY. The exemption is named so future
-      // readers see the why — not just a silent allow-list.
-      if (TOOL_SCHEMAS_RECIPES_ONLY.has(name)) continue;
       if (!manifestTools.has(name)) orphans.push(name);
     }
     expect(orphans, `TS schema(s) registered with no corresponding manifest entry: ${orphans.join(", ")}`).toEqual([]);
