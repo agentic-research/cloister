@@ -894,7 +894,7 @@ describe("verifyAndUpsertLease — replay defense", () => {
       req: retry,
       body: utf8(JSON.stringify({
         jsonrpc: "2.0", id: 1, method: "tools/call",
-        params: { ...SAMPLE_PARAMS, inputResponses: [{ requestId: "r1", value: "yes" }] },
+        params: { ...SAMPLE_PARAMS, inputResponses: { r1: { action: "accept" } } },
       })),
     });
 

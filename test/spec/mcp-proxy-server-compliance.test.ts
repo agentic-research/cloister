@@ -438,7 +438,7 @@ describe("MCP Proxy Server compliance (ADR-0015 Phase 1/2/3 contract)", () => {
       // tools/call now triggers the SSE mid-call roots/list emission.
       // The peerFp passed in is the anonymous sentinel because tests
       // don't run the lease pipeline.
-      const out = await backend.invoke("fixture_ping", {}, envFor(fixture.url), ANONYMOUS_PEER);
+      const out = await backend.invoke("fixture_ping", {}, envFor(fixture.url), { peerFp: ANONYMOUS_PEER });
       expect(out).toEqual({ content: [{ type: "text", text: JSON.stringify({ ok: true, tool: "ping" }) }] });
 
       expect(
@@ -453,6 +453,7 @@ describe("MCP Proxy Server compliance (ADR-0015 Phase 1/2/3 contract)", () => {
           { uri: "file:///workspace/project-b", name: "Project B" },
         ],
       });
+      expect(fixture.violations).toEqual([]);
     } finally {
       await fixture.stop();
     }
@@ -473,7 +474,7 @@ describe("MCP Proxy Server compliance (ADR-0015 Phase 1/2/3 contract)", () => {
     try {
       const backend = new McpProxyToolBackend(specFor(), "fixture_", fixture.fetcher);
       await backend.refreshTools(envFor(fixture.url));
-      const out = await backend.invoke("fixture_ping", {}, envFor(fixture.url), ANONYMOUS_PEER);
+      const out = await backend.invoke("fixture_ping", {}, envFor(fixture.url), { peerFp: ANONYMOUS_PEER });
       expect(out).toEqual({ content: [{ type: "text", text: JSON.stringify({ ok: true, tool: "ping" }) }] });
 
       expect(fixture.reverseRpcResponses.length).toBe(1);

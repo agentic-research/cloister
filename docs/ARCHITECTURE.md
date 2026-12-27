@@ -353,7 +353,11 @@ sessionless revision, and its name, description and input schema on
 2025-11-25 ([ADR-0006](adr/0006-derived-tool-schemas.md), amended
 2026-12-23). For `tools/call` it finds
 the backend whose `handles(name)` returns true and delegates
-`invoke(name, args, env)`.
+`invoke(name, args, env, context)`, whose context is who calls and what their
+client says of input. On the sessionless revision a tool of an `mcpProxy`
+backend may answer with a request for its client's input, and the client calls
+it again with the answer ([ADR-0015](adr/0015-mcp-spec-alignment.md), amended
+2026-12-26).
 
 At most one backend handles a name: the declaration's check refuses two
 backends of a route that can list one name, from what each declares,

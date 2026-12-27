@@ -41,17 +41,23 @@
  *                              inline `_meta` block. No `initialize`. No
  *                              `Mcp-Session-Id`. Capability introspection
  *                              uses `server/discover`.
- *                           - "auto":    try sessionless first; on a 400
- *                              `UnsupportedProtocolVersionError` from the
- *                              upstream, cache that fact and fall back to
- *                              legacy for the lifetime of the binding.
+ *                           - "auto":    "next" first, and "current" for the
+ *                              lifetime of the binding once the upstream
+ *                              refuses `server/discover` or a call, unless
+ *                              only a sessionless server gives the refusal
+ *                              (`invoke`; amended 2026-12-26).
  *
  * Forwards `tools/call` JSON-RPC verbatim to the upstream MCP HTTP endpoint
  * (after stripping `stripPrefix` from the name), and the upstream's result
- * back whole, once MCP's schema holds it (`upstreamToolResult`): every
+ * back whole, once MCP's schema holds it (`upstreamCallResult`): every
  * content block, `structuredContent`, and `isError`, which MCP has the model
  * read, so a tool's own failure reaches the caller as the tool wrote it. A
  * JSON-RPC error is the upstream's refusal of the call, and is passed on as one.
+ *
+ * On the sessionless revision a tool may ask its client for input before its
+ * call can end (`InputRequiredResult`). The proxy tells the upstream what the
+ * client of the call can be asked for, passes what the tool asks on, and the
+ * client's answers back (ADR-0015, amended 2026-12-26).
  *
  * Fetch-injection pattern: tests pass a stub fetcher; production uses the
  * global `fetch` wrapped to preserve `this` binding under workerd. The
@@ -69,15 +75,25 @@ import type { Env, JsonRpcResponse, McpTool } from "../../types.ts";
 import { addressed, bindingEndpoint, bindingText } from "../../core-env.ts";
 import {
   INTERNAL_ERROR,
+  INVALID_PARAMS,
   JsonRpcInvocationError,
+  META_CLIENT_CAPABILITIES_KEY,
+  META_PROTOCOL_VERSION_KEY,
+  answersInput,
   boundedQuote,
   definitionRefusal,
+  httpRefusal,
   isRecord,
+  missingCapabilityRefusal,
+  missingClientCapability,
+  upstreamBodyText,
+  upstreamCallResult,
   upstreamHttpRefusal,
   upstreamRpcRefusal,
-  upstreamToolResult,
-  type CallToolResult,
+  type CallContext,
+  type ClientInput,
   type ToolBackend,
+  type ToolResult,
 } from "../../backends.ts";
 import {
   REQUEST_ID,
@@ -204,15 +220,13 @@ const CLOISTER_INFO    = { name: "cloister", version: "0.1.0" } as const;
 /**
  * Client capabilities cloister-the-MCP-client declares to upstreams on the
  * legacy revision, in the `initialize` params. Phase 1 obligation (ADR-0015
- * + SEP §3 Obligation 5): the declaration must be non-empty. Cloister is a
- * proxy aggregating upstreams — it does not consume sampling / elicitation
- * primitives, so the positively-asserted bits are its proxy identity and
- * the roots it answers from the per-peer cache. The sessionless revision
- * declares none (`sessionlessMeta`).
- *
- * NOTE: this is intentionally a minimal proxy declaration. When cloister
- * grows the ability to surface upstream sampling / elicitation to the
- * external client, declare those capabilities here.
+ * + SEP §3 Obligation 5): the declaration must be non-empty. The
+ * positively-asserted bits are cloister's proxy identity and the roots it
+ * answers from the per-peer cache. One handshake serves every client's
+ * calls, so it declares no client's own: a server of this revision asks for
+ * an elicitation or a sampling inside a call it has not answered, and the
+ * proxy answers neither. On the sessionless revision each call declares what
+ * its own client can be asked for (`sessionlessMeta`).
  */
 const CLOISTER_CLIENT_CAPABILITIES = {
   // Marker bit so the upstream's empty-capabilities check sees a non-empty
@@ -231,14 +245,11 @@ const CLOISTER_CLIENT_CAPABILITIES = {
   roots: { listChanged: true },
 } as const;
 
-/**
- * The members of a request's `_meta` that MCP's RequestMetaObject names
- * (2026-07-28): the revision, which MUST match the `MCP-Protocol-Version`
- * header, the client's capabilities, both required, and who the client is.
- */
-const META_PROTOCOL_VERSION_KEY     = "io.modelcontextprotocol/protocolVersion";
-const META_CLIENT_CAPABILITIES_KEY = "io.modelcontextprotocol/clientCapabilities";
-const META_CLIENT_INFO_KEY          = "io.modelcontextprotocol/clientInfo";
+/** The member of a request's `_meta` that says who the client is (MCP's RequestMetaObject, 2026-07-28), which it need not carry. */
+const META_CLIENT_INFO_KEY = "io.modelcontextprotocol/clientInfo";
+
+/** The revision a request is written for: MCP 2025-11-25, or 2026-07-28. */
+type Revision = Exclude<ProtocolMode, "auto">;
 
 export class McpProxyToolBackend implements ToolBackend {
   private readonly spec: HttpForwardBackend;
@@ -280,17 +291,16 @@ export class McpProxyToolBackend implements ToolBackend {
   /**
    * The backend's mode, as its declaration states it. `"current"` keeps the
    * legacy lifecycle. `"next"` flips us into sessionless. `"auto"` tries
-   * sessionless first and caches a sticky fallback if the upstream returns
-   * `UnsupportedProtocolVersionError`.
+   * sessionless first and falls back for good (`sessionlessDowngraded`).
    */
   private readonly protocolMode: ProtocolMode;
 
   /**
-   * Sticky downgrade flag for `protocolMode === "auto"`. Once an upstream
-   * has rejected the sessionless protocol with
-   * `UnsupportedProtocolVersionError`, we remember the fact for the
-   * lifetime of the binding so we don't keep paying the failed-request
-   * cost on every refresh. Cleared only at process restart (cloister
+   * Sticky downgrade flag for `protocolMode === "auto"`: set once the
+   * upstream refuses `server/discover` (`doDiscover`) or a call, but for a
+   * refusal that only a sessionless server gives (`invoke`). We remember it
+   * for the lifetime of the binding so we don't keep paying the
+   * failed-request cost. Cleared only at process restart (cloister
    * lifecycle).
    */
   private sessionlessDowngraded = false;
@@ -429,10 +439,11 @@ export class McpProxyToolBackend implements ToolBackend {
 
   /**
    * Resolve which wire protocol to speak right now. `current` and `next`
-   * are static; `auto` flips to `current` after a sessionless probe is
-   * rejected with `UnsupportedProtocolVersionError`.
+   * are static; `auto` is `next` until it falls back
+   * (`sessionlessDowngraded`). A request is written for the one revision its
+   * caller read here, whatever another call finds out meanwhile.
    */
-  private effectiveMode(): "current" | "next" {
+  private effectiveMode(): Revision {
     switch (this.protocolMode) {
       case "current": return "current";
       case "next":    return "next";
@@ -448,15 +459,15 @@ export class McpProxyToolBackend implements ToolBackend {
   }
 
   /**
-   * Common per-request headers. In `next` mode every request carries
-   * `MCP-Protocol-Version` (SEP-2575) and never `Mcp-Session-Id`
-   * (SEP-2567). In `current` mode behavior matches the pre-Phase-2
-   * implementation: session header is sent when `requiresSession` is set
-   * and we have a session id.
+   * The headers of a request on the revision `mode` names. On `next` every
+   * request carries `MCP-Protocol-Version` (SEP-2575) and never
+   * `Mcp-Session-Id` (SEP-2567). On `current` behavior matches the
+   * pre-Phase-2 implementation: session header is sent when
+   * `requiresSession` is set and we have a session id.
    */
-  private requestHeaders(): Record<string, string> {
+  private requestHeaders(mode: Revision): Record<string, string> {
     const h = messageHeaders();
-    if (this.effectiveMode() === "next") {
+    if (mode === "next") {
       h["MCP-Protocol-Version"] = SESSIONLESS_PROTOCOL_VERSION;
       return h;
     }
@@ -470,25 +481,17 @@ export class McpProxyToolBackend implements ToolBackend {
    * The `_meta` every request on the sessionless path carries, as MCP's
    * RequestMetaObject has it; legacy `tools/list` and `tools/call` requests
    * are unchanged. On 2026-07-28 a server asks its client for input inside a
-   * result (InputRequiredResult), which the proxy does not answer yet, so it
-   * declares no optional capability: an empty object, which MCP reads as a
-   * client that supports none.
+   * result (InputRequiredResult), and the `capabilities` a call declares are
+   * the ones its own client says it takes such a request for. A request the
+   * proxy makes for itself, or for a client that has no such result, declares
+   * none: an empty object, which MCP reads as a client that supports none.
    */
-  private sessionlessMeta(): Record<string, unknown> {
+  private sessionlessMeta(capabilities: ClientInput["capabilities"] = {}): Record<string, unknown> {
     return {
       [META_PROTOCOL_VERSION_KEY]:    SESSIONLESS_PROTOCOL_VERSION,
-      [META_CLIENT_CAPABILITIES_KEY]: {},
+      [META_CLIENT_CAPABILITIES_KEY]: capabilities,
       [META_CLIENT_INFO_KEY]:         CLOISTER_INFO,
     };
-  }
-
-  /**
-   * Decorate a JSON-RPC params object with `_meta` when in sessionless
-   * mode. No-op in legacy mode. Pure helper — does not mutate `base`.
-   */
-  private withMeta<T extends Record<string, unknown> | undefined>(base: T): T | Record<string, unknown> {
-    if (this.effectiveMode() !== "next") return base;
-    return { ...(base ?? {}), _meta: this.sessionlessMeta() };
   }
 
   /**
@@ -514,15 +517,11 @@ export class McpProxyToolBackend implements ToolBackend {
         return this.fetchUpstreamTools(env);
       }
 
-      const innerReq = {
-        jsonrpc: "2.0" as const,
-        id:      REQUEST_ID,
-        method:  "tools/list",
-        params:  this.withMeta(undefined as undefined) as Record<string, unknown>,
-      };
-      const res = await this.postJson(up, innerReq);
+      const res = await this.postJson(up, "next", {
+        jsonrpc: "2.0", id: REQUEST_ID, method: "tools/list", params: { _meta: this.sessionlessMeta() },
+      });
       if (!res.ok) throw await upstreamHttpRefusal("upstream tools/list", res);
-      this.captureListing(await this.answer("upstream tools/list", res, up, ANONYMOUS_PEER));
+      this.captureListing(await this.answer("upstream tools/list", res, up, "next", ANONYMOUS_PEER));
       return;
     }
 
@@ -530,7 +529,7 @@ export class McpProxyToolBackend implements ToolBackend {
     // tools/list.
     const list = async (): Promise<Response> => {
       if (this.spec.requiresSession) await this.ensureSession(up);
-      return this.postJson(up, { jsonrpc: "2.0" as const, id: REQUEST_ID, method: "tools/list" });
+      return this.postJson(up, "current", { jsonrpc: "2.0", id: REQUEST_ID, method: "tools/list" });
     };
     let res = await list();
     // 400/404 with requiresSession ⇒ session expired. Reset and retry once.
@@ -540,7 +539,7 @@ export class McpProxyToolBackend implements ToolBackend {
       res = await list();
     }
     if (!res.ok) throw await upstreamHttpRefusal("upstream tools/list", res);
-    this.captureListing(await this.answer("upstream tools/list", res, up, ANONYMOUS_PEER));
+    this.captureListing(await this.answer("upstream tools/list", res, up, "current", ANONYMOUS_PEER));
   }
 
   /** Store the tools a `tools/list` answer lists, or throw the refusal it is. */
@@ -550,14 +549,14 @@ export class McpProxyToolBackend implements ToolBackend {
   }
 
   /**
-   * POST `message` to the upstream with the headers this backend's mode
-   * gives it (`requestHeaders`), written as every message of cloister's that
+   * POST `message` to the upstream with the headers of the revision `mode`
+   * names (`requestHeaders`), written as every message of cloister's that
    * names a method is (`messageInit`, src/mcp-client.ts), through the
    * upstream transport, so the service-binding and URL-var paths send one
    * shape.
    */
-  private postJson(up: Upstream, message: ClientMessage): Promise<Response> {
-    return up.fetch(messageInit(message, this.requestHeaders()));
+  private postJson(up: Upstream, mode: Revision, message: ClientMessage): Promise<Response> {
+    return up.fetch(messageInit(message, this.requestHeaders(mode)));
   }
 
   /**
@@ -648,13 +647,9 @@ export class McpProxyToolBackend implements ToolBackend {
    * of the protocol the upstream speaks.
    */
   private async doDiscover(up: Upstream): Promise<boolean> {
-    const innerReq = {
-      jsonrpc: "2.0" as const,
-      id:      REQUEST_ID,
-      method:  "server/discover",
-      params:  this.withMeta(undefined as undefined) as Record<string, unknown>,
-    };
-    const res = await this.postJson(up, innerReq);
+    const res = await this.postJson(up, "next", {
+      jsonrpc: "2.0", id: REQUEST_ID, method: "server/discover", params: { _meta: this.sessionlessMeta() },
+    });
     if (res.ok) {
       await res.body?.cancel();
       return true;
@@ -706,7 +701,7 @@ export class McpProxyToolBackend implements ToolBackend {
     //
     // As every answer is read (`answer`): a refusal is the upstream's, and a
     // result must name the protocol version the upstream chose.
-    const answer = await this.answer("upstream initialize", res, up, ANONYMOUS_PEER);
+    const answer = await this.answer("upstream initialize", res, up, "current", ANONYMOUS_PEER);
     if (answer.error !== undefined) throw upstreamRpcRefusal("upstream initialize", answer.error);
     const result = InitializeResultSchema.safeParse(answer.result);
     if (!result.success) {
@@ -764,63 +759,51 @@ export class McpProxyToolBackend implements ToolBackend {
     await notifyRes.body?.cancel();
   }
 
+  /** Carried where the upstream is spoken to on the sessionless revision, which defines the result that asks (`invoke`). */
+  readonly carriesInput = true;
+
   async invoke(
     toolName: string,
     args: Record<string, unknown>,
     env: Env,
-    peerFp?: string,
-  ): Promise<CallToolResult> {
+    { peerFp, input }: CallContext = { peerFp: ANONYMOUS_PEER },
+  ): Promise<ToolResult> {
     const up = this.resolveUpstream(env);
     if (!up) throw this.noUpstream(`route ${this.handlesPrefix}* calls`);
 
-    const wireName = this.names.upstreamName(toolName);
+    const call = { name: this.names.upstreamName(toolName), arguments: args };
 
-    const params: Record<string, unknown> = { name: wireName, arguments: args };
-    if (this.effectiveMode() === "next") {
-      params._meta = this.sessionlessMeta();
+    // The revision the last attempt was made on, which says what its answer
+    // means: another call may move the backend to the legacy one meanwhile.
+    let mode = this.effectiveMode();
+    if (mode === "current" && answersInput(input)) {
+      throw new JsonRpcInvocationError(
+        INVALID_PARAMS,
+        "upstream is spoken to on the legacy revision of MCP, where no call answers a request for input",
+      );
     }
-
-    const innerReq = {
-      jsonrpc: "2.0" as const,
-      id:      REQUEST_ID,
-      method:  "tools/call",
-      params,
-    };
-
-    const tryCall = async (): Promise<Response> => {
-      if (this.effectiveMode() === "current" && this.spec.requiresSession) {
-        await this.ensureSession(up);
-      }
-      return this.postJson(up, innerReq);
-    };
-
-    let res: Response;
-    try {
-      res = await tryCall();
-      // 400 in sessionless mode under "auto" is treated as the protocol-
-      // downgrade signal. We swap to current-spec and retry once with the
-      // legacy lifecycle. In "next" mode (no auto fallback configured)
-      // the error surfaces as an upstream HTTP failure.
-      if (
-        !res.ok && res.status >= 400
-        && this.effectiveMode() === "next"
-        && this.protocolMode === "auto"
-      ) {
-        await res.body?.cancel();
-        this.sessionlessDowngraded = true;
-        res = await tryCall();
-      }
-      if (!res.ok && res.status >= 400 && this.effectiveMode() === "current" && this.spec.requiresSession) {
-        // Let go of the refusal's body, reset the session, retry once.
-        // Catches mache restarts and upstream session-table evictions
-        // without surfacing the blip.
-        await res.body?.cancel();
-        this.sessionId = null;
-        res = await tryCall();
-      }
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      throw new JsonRpcInvocationError(INTERNAL_ERROR, `upstream unreachable: ${msg}`);
+    let res = await this.sendCall(up, mode, call, input);
+    if (mode === "next" && res.status >= 400) {
+      const text = await upstreamBodyText(res);
+      const missing = missingClientCapability(res.status, text);
+      if (missing !== undefined) throw missingCapabilityRefusal("upstream", missing, input);
+      // Under "auto" any other refusal is the protocol-downgrade signal: the
+      // call is made once more with the legacy lifecycle. In "next" mode (no
+      // auto fallback configured) it surfaces as an upstream HTTP failure, and
+      // so does one of a call that brings answers: the upstream asked for
+      // them, in a result only the sessionless revision has.
+      if (this.protocolMode !== "auto" || answersInput(input)) throw httpRefusal("upstream", res.status, text);
+      this.sessionlessDowngraded = true;
+      mode = "current";
+      res = await this.sendCall(up, mode, call, input);
+    }
+    if (res.status >= 400 && this.spec.requiresSession) {
+      // Only the legacy revision's refusal gets here. Let go of its body,
+      // reset the session, retry once. Catches mache restarts and upstream
+      // session-table evictions without surfacing the blip.
+      await res.body?.cancel();
+      this.sessionId = null;
+      res = await this.sendCall(up, mode, call, input);
     }
 
     if (!res.ok) throw await upstreamHttpRefusal("upstream", res);
@@ -828,10 +811,33 @@ export class McpProxyToolBackend implements ToolBackend {
     // The answer is read as every answer is (`answer`): one JSON object, or
     // an event stream in which the upstream's requests of cloister are
     // answered as they come, for the peer the call is made for.
-    const body = await this.answer("upstream", res, up, peerFp ?? ANONYMOUS_PEER);
+    const body = await this.answer("upstream", res, up, mode, peerFp);
     if (body.error !== undefined) throw upstreamRpcRefusal("upstream", body.error);
 
-    return upstreamToolResult("upstream", body.result);
+    return upstreamCallResult("upstream", body.result, mode === "next" ? input : undefined);
+  }
+
+  /**
+   * One attempt at `call`, on the revision `mode` names. On the sessionless
+   * one it says what the client can be asked for, and carries what the client
+   * answers; the legacy one has neither. A request that gets no answer throws
+   * what kept it from one.
+   */
+  private async sendCall(
+    up: Upstream,
+    mode: Revision,
+    call: { name: string; arguments: Record<string, unknown> },
+    input: ClientInput | undefined,
+  ): Promise<Response> {
+    const { capabilities, ...answers } = input ?? { capabilities: {} };
+    const params = mode === "next" ? { ...call, ...answers, _meta: this.sessionlessMeta(capabilities) } : call;
+    try {
+      if (mode === "current" && this.spec.requiresSession) await this.ensureSession(up);
+      return await this.postJson(up, mode, { jsonrpc: "2.0", id: REQUEST_ID, method: "tools/call", params });
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      throw new JsonRpcInvocationError(INTERNAL_ERROR, `upstream unreachable: ${msg}`);
+    }
   }
 
   /**
@@ -841,8 +847,8 @@ export class McpProxyToolBackend implements ToolBackend {
    * cloister in an event stream is answered as it comes, for `peerFp`
    * (`handleReverseRpc`).
    */
-  private answer(who: string, res: Response, up: Upstream, peerFp: string): Promise<JsonRpcResponse> {
-    return readAnswer(who, res, (request) => this.handleReverseRpc(request, up, peerFp), this.record());
+  private answer(who: string, res: Response, up: Upstream, mode: Revision, peerFp: string): Promise<JsonRpcResponse> {
+    return readAnswer(who, res, (request) => this.handleReverseRpc(request, up, mode, peerFp), this.record());
   }
 
   /** What names this backend's upstream in a record of the proxy's. */
@@ -862,15 +868,16 @@ export class McpProxyToolBackend implements ToolBackend {
    * so the upstream doesn't hang waiting for a response.
    *
    * The response is POSTed on its own to the same upstream, with the
-   * headers this backend's requests carry (the session's in legacy mode),
-   * as MCP's Streamable HTTP has a client send one (`sendResponse`,
-   * src/mcp-client.ts), which records an upstream that does not accept it.
+   * headers of the revision the upstream is answering on (the session's on
+   * the legacy one), as MCP's Streamable HTTP has a client send one
+   * (`sendResponse`, src/mcp-client.ts), which records an upstream that does
+   * not accept it.
    */
-  private async handleReverseRpc(request: ServerRequest, up: Upstream, peerFp: string): Promise<void> {
+  private async handleReverseRpc(request: ServerRequest, up: Upstream, mode: Revision, peerFp: string): Promise<void> {
     const response: JsonRpcResponse = request.method === "roots/list"
       ? { jsonrpc: "2.0", id: request.id, result: { roots: getRoots(peerFp)?.roots ?? [] } }
       : methodNotFound(request);
-    await sendResponse("upstream", request, response, (init) => up.fetch(init), this.requestHeaders(), this.record());
+    await sendResponse("upstream", request, response, (init) => up.fetch(init), this.requestHeaders(mode), this.record());
   }
 
   /**
@@ -884,9 +891,9 @@ export class McpProxyToolBackend implements ToolBackend {
    * a refusal) is recorded, since nothing else says it was not told.
    *
    * The sessionless revision defines no such notification (2026-07-28's
-   * ClientNotification is `notifications/cancelled` alone), and the proxy
-   * declares no roots on it, so an upstream it speaks that revision to is
-   * told nothing.
+   * ClientNotification is `notifications/cancelled` alone): a server on it
+   * asks for the roots in a call that needs them, so an upstream the proxy
+   * speaks that revision to is told nothing.
    */
   async notifyRootsChanged(env: Env): Promise<void> {
     if (this.effectiveMode() === "next") return;
@@ -898,7 +905,7 @@ export class McpProxyToolBackend implements ToolBackend {
       });
       return;
     }
-    if (this.effectiveMode() === "current" && this.spec.requiresSession) {
+    if (this.spec.requiresSession) {
       // The upstream's session-table check will reject the notification
       // if we haven't gone through `initialize` yet. Best-effort: try to
       // ensure a session, and when even that fails the upstream cannot be
@@ -913,7 +920,7 @@ export class McpProxyToolBackend implements ToolBackend {
       }
     }
     try {
-      const res = await this.postJson(up, { jsonrpc: "2.0", method: "notifications/roots/list_changed" });
+      const res = await this.postJson(up, "current", { jsonrpc: "2.0", method: "notifications/roots/list_changed" });
       if (res.ok) {
         await res.body?.cancel();
       } else {

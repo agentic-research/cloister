@@ -635,9 +635,10 @@ enum ProtocolMode {
   # `server/discover`, not `initialize`. No `Mcp-Session-Id`, and no
   # `notifications/initialized`.
   next @1;
-  # `next` first; once the upstream answers with a 400
-  # `UnsupportedProtocolVersionError`, `current`, for as long as the
-  # gateway runs.
+  # `next` first, and `current` once the upstream refuses `server/discover`
+  # or a call, for as long as the gateway runs. A refusal that only a server
+  # of `next`'s revision gives is no sign of an older one (ADR-0015, amended
+  # 2026-12-26).
   auto @2;
 }
 

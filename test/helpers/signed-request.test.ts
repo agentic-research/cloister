@@ -128,7 +128,7 @@ describe("signedMcpRequest helper", () => {
   // second proves only that something rejected something.
   describe("MRTR retry", () => {
     const ORIGINAL = { name: "bead_create", arguments: { repo: "/repos/foo" } };
-    const RETRY    = { ...ORIGINAL, inputResponses: [{ requestId: "r1", value: "yes" }] };
+    const RETRY    = { ...ORIGINAL, inputResponses: { r1: { action: "accept" } } };
     const verify = (r: { request: Request; body: Uint8Array }, _params: unknown) =>
       verifyAndUpsertLease({
         policy: GOLDEN_POLICY, req: r.request, body: r.body, need: NEED,

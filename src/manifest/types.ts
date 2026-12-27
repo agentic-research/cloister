@@ -400,10 +400,10 @@ export interface HttpForwardBackend {
    *     `clientInfo` / `clientCapabilities` / `protocolVersion`.
    *     Catalog introspection uses `server/discover`. No
    *     `Mcp-Session-Id`. No `notifications/initialized`.
-   *   - `"auto"`: try sessionless first; on a 400
-   *     `UnsupportedProtocolVersionError` response from the upstream,
-   *     cache that fact and fall back to current-spec for the lifetime
-   *     of the binding.
+   *   - `"auto"`: `"next"` first, and `"current"` for the lifetime of the
+   *     binding once the upstream refuses `server/discover` or a call,
+   *     unless only a sessionless server gives the refusal (amended
+   *     2026-12-26).
    *
    * Required, though the schema gives a declaration that leaves it out the
    * default, `current`: the declaration reader gives every backend its mode,
