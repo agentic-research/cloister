@@ -8,8 +8,8 @@ surface the cloister authors use day-to-day.
 ## Operator surface
 
 After scaffolding, edit `cluster.toml` — the operator-readable
-declaration of bundles, connections, storage, inputs (`[inputs.llo]`, for
-ley-line-open's tools), and routes. Three files are generated
+declaration of bundles, connections, storage, inputs (mache, rosary, notme and
+ley-line-open), and routes. Three files are generated
 from it and ship in the scaffold: the gateway's directory, `gateway/` (its
 declaration, `gateway.json`, and the workerd config its image serves,
 `config.capnp`), and `cluster.compose.yaml`. After each edit, run
@@ -17,9 +17,9 @@ declaration, `gateway.json`, and the workerd config its image serves,
 with the reader the gateway uses, and leaves the files alone if a check
 fails.
 
-The scaffold also has a lock, `cluster.lock.toml`: the digest of the
-`server.json` that `[inputs.llo]` names, and the backends that document
-declares. After you add, edit or remove an input, run
+The scaffold also has a lock, `cluster.lock.toml`: for each input, the digest of
+the `server.json` its ref names, the image that document publishes, and the
+backends it declares. After you add, edit or remove an input, run
 `cloister cluster resolve`, which reads each input's `server.json` and writes
 the lock again, and then `cloister cluster generate`, which refuses a lock
 that is not `cluster.toml`'s
@@ -32,6 +32,23 @@ read-only, at `/etc/cloister`, where the image's command serves
 `config.capnp` ([ADR-0090](../../docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)). `cloister cluster generate` renders the config
 from the template in the cloister checkout it runs from, and the gateway
 refuses to start on an image built from another template.
+
+## The images it runs
+
+mache, rosary and notme are inputs, so their bundles run the images those
+projects publish. `cluster.lock.toml` pins each by digest, and `task up` pulls
+the ones that are missing. `task pull` fetches them beforehand, and asks first.
+
+The gateway's own image is published nowhere. Build it in the cloister checkout
+with `task image:load`, which loads it as `cloister:0.1.0`, the name
+`cluster.toml` gives it ([Ship it as a container](../../GETTING-STARTED.md#9-ship-it-as-a-container)).
+`task up` refuses to start without it. The relay that presents mache's port to
+the gateway, `mache.mcp`, runs the same image
+([ADR-0091](../../docs/adr/0091-a-port-served-on-loopback-alone-is-presented-by-its-placement.md)).
+
+mache and rosary are given one directory of yours, at `/work`: the one
+`CLOISTER_WORKSPACE` names, or the scaffold itself when that is unset. Name the
+checkout they are to work on.
 
 ## Before it admits a call
 
@@ -91,10 +108,10 @@ MCP backends advertised on `/mcp`:
   daemon runs in no bundle, and the compose file gives the gateway no address
   for it ([ADR-0075](../../docs/adr/0075-one-graph.md) §17), so under compose
   none of them is listed, and a call of one fails
-- `mache_*` — mache's tools, through the gateway's connection to it
-  (`MACHE_MCP`, dynamic tools)
-- `rsry_*` — rosary's tools, through the gateway's connection to it
-  (`ROSARY_BUNDLE`, dynamic tools)
+- `mache_*` — mache's tools, as its `server.json` names them, through the
+  gateway's connection to it, `MACHE_MCP`
+- `rsry_*` — rosary's tools, as its `server.json` names them, through the
+  gateway's connection to it, `ROSARY_BUNDLE`
 
 Plus the non-MCP tenants:
 

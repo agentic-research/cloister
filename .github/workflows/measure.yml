@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   compose-serves:
-    name: compose-serves (start the default cluster from the images it pins, and call its tools)
+    name: compose-serves (start the default cluster and each recipe from the images they pin, and call their tools)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -57,5 +57,10 @@ jobs:
           docker compose version
       - name: Build the gateway's image from this checkout
         run: task image:load
-      - name: Start the default cluster, and have its gateway serve every tool it declares
-        run: status=0; KEEP_CLUSTER=1 node dev/compose-serves.mjs || status=$?; node dev/zz-relay.mjs || status=$?; exit $status
+      - name: Start the default cluster, have its gateway serve every tool it declares, and start each container again once it is killed
+        run: task smoke:compose-serves
+      - name: Scaffold each recipe that declares an input, and do the same with it
+        run: |
+          task smoke:compose-serves -- agent-cluster
+          task smoke:compose-serves -- oss-launch-minimal
+          task smoke:compose-serves -- rosary-dev

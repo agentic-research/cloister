@@ -256,6 +256,9 @@ test("a connection between two compose bundles is held by a network of its own, 
   // same address, and the graph says what presents it (ADR-0091).
   const relayed = clusterGraph({ bundles: [ext("api"), ext("db", [{ ...port, loopbackOnly: true }])], connections: [store("api")] }, "compose").edges[0];
   assert.deepEqual(relayed, { ...held, why: `${held.why}. "db" serves the port on loopback alone, and a relay in its network namespace presents it (ADR-0091)` });
+  // One to another port of the bundle is told nothing of that relay.
+  const beside = clusterGraph({ bundles: [ext("api"), ext("db", [port, { ...port, name: "admin", port: 5001, loopbackOnly: true }])], connections: [store("api")] }, "compose").edges[0];
+  assert.deepEqual(beside, held);
 
   // A minStrength the edge does not meet is marked, as for any connection.
   const elsewhere = { ...ext("db", [port]), placements: [{ env: "local", kind: "compose" }] };

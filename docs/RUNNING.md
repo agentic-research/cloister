@@ -433,7 +433,10 @@ task down        # volumes preserved — DO SQLite state lives there
 ```
 
 The scaffold ships a `Taskfile.yml` whose every task delegates to the CLI, so a
-cluster you own behaves exactly like the reference one.
+cluster you own behaves exactly like the reference one. `task up` pulls the
+images its lock pins by digest. The gateway's own is published nowhere, so build
+it in this checkout first, with `task image:load`
+([Ship it as a container](../GETTING-STARTED.md#9-ship-it-as-a-container)).
 
 `task up` runs compose in the foreground, in the terminal's process group:
 Ctrl-C stops the cluster as compose stops it, and `up` then stops anything

@@ -109,11 +109,13 @@ namespace, and one that had joined the old one stays there. The program is the
 one more likely to end: it does the work, and it is the bundle's. When it is
 started again it joins the relay's namespace, and its peers find it as they did.
 
-When the relay is the one that ends, compose starts it again and leaves the
+When the relay is the one that ends, `compose up` starts it again and leaves the
 bundle's container running in the namespace the relay had, where nothing reaches
-it. So `cloister cluster up` looks for a container left so, by what the engine
-says of when each was started, and stops it first, and compose then starts the
-two in order (`leftBehind`, `cli/lib/cluster/compose-up.mjs`).
+it: the gateway finds the relay, and the relay finds no program (watched in CI on
+2026-12-27, Docker 29.4.2 with Compose 5.1.3). So `cloister cluster up` looks for
+a container left so, by what the engine says of when each was started, and stops
+it first, and compose then starts the two in order (`leftBehind`,
+`cli/lib/cluster/compose-up.mjs`).
 
 ### 4. No bundle joins another's network namespace
 

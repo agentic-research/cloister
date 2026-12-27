@@ -405,13 +405,13 @@ test("the staged code serves this checkout's gateway/ by the image's command", {
 });
 
 /**
- * This checkout's cluster.toml, parsed, its gateway's host declaring one more
- * env row for each of `values`, by its name. The parser freezes what it
- * returns, so the rows are added to a copy, as a cluster.toml that declares
- * them would parse.
+ * The cluster.toml of a cluster directory (this checkout's own, unless `from`
+ * names another), parsed, its gateway's host declaring one more env row for
+ * each of `values`, by its name. The parser freezes what it returns, so the
+ * rows are added to a copy, as a cluster.toml that declares them would parse.
  */
-async function clusterDeclaring(values) {
-  const parsed = structuredClone(await parseTomlToCluster(readFileSync(join(REPO, "cluster.toml"), "utf8")));
+async function clusterDeclaring(values, from = REPO) {
+  const parsed = structuredClone(await parseTomlToCluster(readFileSync(join(from, "cluster.toml"), "utf8")));
   const host = parsed.bundles.find((b) => b.workerdServiceName === GATEWAY_WORKER && b.kind.external);
   for (const [name, value] of Object.entries(values)) {
     host.kind.external.env.push({ name, value, connection: "", path: "", secret: "", secretKey: "" });
@@ -816,26 +816,27 @@ const givingOut = (authority) => createServer((_, res) => {
 });
 
 /**
- * This checkout's cluster, in `dir`, with a gateway that admits a caller: its
- * host pins the root of an authority made here, and dials for notme-identity
- * a server that gives out that authority's CA bundle. It declares `values`
- * too, the gateway's other configuration, and sets each; its gateway's
- * declaration is `declaration`, this checkout's when none is given. `start`
- * serves it, its gateway dialling `addresses` too, and `certified` is a
- * certificate the authority mints for `scope`, as long as the gateway's policy
- * lets one be, naming the peer `peerFp` when one is given.
+ * A cluster directory (this checkout's own, unless `from` names another), in
+ * `dir`, with a gateway that admits a caller: its host pins the root of an
+ * authority made here, and dials for notme-identity a server that gives out
+ * that authority's CA bundle. It declares `values` too, the gateway's other
+ * configuration, and sets each; its gateway's declaration is `declaration`,
+ * this checkout's when none is given. `start` serves it, its gateway dialling
+ * `addresses` too, and `certified` is a certificate the authority mints for
+ * `scope`, as long as the gateway's policy lets one be, naming the peer
+ * `peerFp` when one is given.
  */
-async function admitting(t, dir, values = {}, declaration = DECLARATION) {
+async function admitting(t, dir, values = {}, declaration = DECLARATION, from = REPO) {
   const authority = await testAuthority();
   const NOTME = await listening(t, givingOut(authority), join(dir, "NOTME.sock"));
   const declared = { ...values, INTERLACE_ROOT_PUBKEY: authority.masterPubkeyB64Std };
-  const run = cluster(dir);
-  writeFileSync(run.config, renderGatewayConfig(TEMPLATE, await clusterDeclaring(declared), declaration));
+  const run = cluster(dir, from);
+  writeFileSync(run.config, renderGatewayConfig(TEMPLATE, await clusterDeclaring(declared, from), declaration));
   writeFileSync(join(run.mount, GATEWAY_FILES.declaration), JSON.stringify(declaration));
   return {
     run,
     start: (addresses = {}) => serve(run, { NOTME, ...addresses }, { ...process.env, ...declared }),
-    certified: (scope, peerFp) => authority.mint({ scope, peerFp }, windowAt(Date.now(), DECLARATION.policy.maxCertLifetimeSeconds ?? 300)),
+    certified: (scope, peerFp) => authority.mint({ scope, peerFp }, windowAt(Date.now(), declaration.policy?.maxCertLifetimeSeconds ?? 300)),
   };
 }
 
@@ -1360,11 +1361,19 @@ function mcpServer(names, called = async () => ({ content: [] })) {
   });
 }
 
-test("a caller a lease admits is listed every tool this checkout declares, from each MCP server its gateway's host dials, and one with no lease is refused (ADR-0015, ADR-0053, ADR-0075 §14)", { timeout: 180_000 }, async (t) => {
-  const dir = join(work, "listing");
+/**
+ * What the gateway of a cluster directory (this checkout's own, unless `from`
+ * names another) answers a caller that lists its tools: `listed`, to one a
+ * lease admits, and `unsigned`, to one with no lease. Each MCP server its host
+ * dials is a stand-in that lists the tools the directory's backends claim of
+ * it. `declared` is every tool the directory declares.
+ */
+async function listing(t, name, from = REPO) {
+  const dir = join(work, name);
   mkdirSync(dir);
-  const { run, start, certified } = await admitting(t, dir);
-  const kinds = DECLARATION.routes.flatMap(({ kind }) => kind.mcp?.backends ?? []).map(({ kind }) => kind);
+  const declaration = JSON.parse(readFileSync(join(from, GATEWAY_DIRECTORY, GATEWAY_FILES.declaration), "utf8"));
+  const { run, start, certified } = await admitting(t, dir, {}, declaration, from);
+  const kinds = declaration.routes.flatMap(({ kind }) => kind.mcp?.backends ?? []).map(({ kind }) => kind);
   // Each server lists the tools its backends claim of it.
   const servers = Map.groupBy(kinds.flatMap(({ mcpProxy }) => mcpProxy ?? []), ({ serviceBinding }) => serviceBinding);
   const addresses = {};
@@ -1381,13 +1390,33 @@ test("a caller a lease admits is listed every tool this checkout declares, from 
   try {
     const listed = await send(run.sockets[0], await signedRequest({ url, body, tsMs: Date.now(), certB64: await certified("*") }));
     assert.equal(listed.status, 200, listed.text);
-    assert.deepEqual(JSON.parse(listed.text).result.tools.map(({ name }) => name).sort(), declared.sort());
     const unsigned = await send(run.sockets[0], { body, request: new Request(url, { method: "POST", headers: { "content-type": "application/json" }, body }) });
-    assert.deepEqual([unsigned.status, JSON.parse(unsigned.text).error.code], [401, -32001]);
+    return {
+      listed: JSON.parse(listed.text).result.tools.map((tool) => tool.name).sort(),
+      declared: declared.sort(),
+      unsigned: [unsigned.status, JSON.parse(unsigned.text).error.code],
+    };
   } finally {
     await stopWorkerd(workerd);
   }
+}
+
+test("a caller a lease admits is listed every tool this checkout declares, from each MCP server its gateway's host dials, and one with no lease is refused (ADR-0015, ADR-0053, ADR-0075 §14)", { timeout: 180_000 }, async (t) => {
+  const { listed, declared, unsigned } = await listing(t, "listing");
+  assert.deepEqual(listed, declared);
+  assert.deepEqual(unsigned, [401, -32001]);
 });
+
+// The recipes that run an authority. A scaffold declares no authority's key, so
+// it admits no call until its operator gives it one, as the run here does.
+for (const recipe of ["agent-cluster", "rosary-dev"]) {
+  test(`the gateway ${recipe} declares, given its authority's key, lists every tool the recipe's inputs name to a caller a lease admits`, { timeout: 180_000 }, async (t) => {
+    const { listed, declared, unsigned } = await listing(t, recipe, join(REPO, "recipes", recipe));
+    assert.deepEqual(listed, declared);
+    assert.deepEqual(unsigned, [401, -32001]);
+    for (const tool of ["mache_get_overview", "rsry_bead_create"]) assert.ok(listed.includes(tool), tool);
+  });
+}
 
 test("a tool's request for input reaches the client that called it, and the client's answer the tool, over two runs of the gateway (ADR-0015, amended 2026-12-26)", { timeout: 180_000 }, async (t) => {
   const dir = join(work, "input");

@@ -485,9 +485,11 @@ the grant silently dropped.
 
 A bundle declares what it needs, not one tier's grants, and every placement
 gives it each need or refuses by name (ADR-0078). A listener is a
-`[[bundles.ports]]` entry. The operator's workspace is
-`workspace = "read"` or `"write"` under `[bundles.external]`, and the bundle
-is given it at `/work`, whatever runs it:
+`[[bundles.ports]]` entry. Where the program serves on loopback alone, whatever
+address it is told, the entry says `loopbackOnly = true`, and a microVM or
+compose presents the port to the bundle's peers (ADR-0091). The operator's
+workspace is `workspace = "read"` or `"write"` under `[bundles.external]`, and
+the bundle is given it at `/work`, whatever runs it:
 
 - compose bind-mounts `${CLOISTER_WORKSPACE:-.}` there, read-only for `"read"`;
 - a microvm plan carries it, and the host runtime refuses that plan by name
@@ -1313,8 +1315,8 @@ To add a service (`rsry_*`, `mache_*`, `crumb_*`, …):
    hand, with a warning.
 2. Otherwise declare the backend by hand, in the `/mcp` route. Decide the
    *kind* ([backend-kinds.md](docs/reference/backend-kinds.md) has the
-   table). The example below is the shape `recipes/oss-launch-minimal`
-   declares for mache:
+   table). The example below declares one for `crumb`, an MCP server over
+   HTTP that publishes no `server.json`:
    - **`durableObject`** — local DO-backed, like `bead_*`
    - **`mcpProxy`** — an MCP server over HTTP, reached through a URL
      binding or a service binding. Two flavors via spec flags:
@@ -1337,14 +1339,14 @@ To add a service (`rsry_*`, `mache_*`, `crumb_*`, …):
 
    ```toml
    [[routes.mcp.backends]]
-   name          = "mache"
-   handlesPrefix = "mache_"
+   name          = "crumb"
+   handlesPrefix = "crumb_"
    kind          = "mcpProxy"
 
    [routes.mcp.backends.mcpProxy]
-   urlBinding      = "MACHE_MCP_URL"
+   urlBinding      = "CRUMB_MCP_URL"
    dynamicTools    = true
-   stripPrefix     = "mache_"
+   stripPrefix     = "crumb_"
    requiresSession = true
    ```
 

@@ -319,6 +319,9 @@ sharesNetworkOf = "cloister-router"
 one's container joins. The two share loopback: the host reaches the bundle at
 `127.0.0.1`, and the bundle is on every network the host is on. `compose`
 only.
+*Retired by [ADR-0091](0091-a-port-served-on-loopback-alone-is-presented-by-its-placement.md) (2026-12-27): a value is
+refused. A port whose program serves on loopback alone says so, and compose
+presents it.*
 
 **Why it exists, which §6 got wrong.** §6 said moving mache onto a network
 of its own would hold this repository's two HTTP wires, and that only the
@@ -1154,6 +1157,12 @@ in its namespace, nothing else reaches it, but the listen address would have
 to be declared for the emitter to read it, and the edge to notme-identity
 would still not be held. *Since §19 the edge to rosary waits on the same.*
 
+*Done, by the second way ([ADR-0091](0091-a-port-served-on-loopback-alone-is-presented-by-its-placement.md),
+2026-12-27): mache's port says that mache serves it on loopback alone
+(`loopbackOnly`), and compose runs a relay that presents it, on a TCP port and
+not a socket. mache has a network namespace of its own, so the edges to mache, to
+rosary and to notme-identity are all `capability`.*
+
 ### 17. Amendment (2026-12-09): an input that runs in no bundle is bound by generation too
 
 **What was wrong.** §13 left two bindings to be written by hand in
@@ -1374,6 +1383,11 @@ what the gateway speaks there and not what rosary serves.
    one of its own in notme's place: notme's makes a new key when it starts
    ([the pod guide](../deployment/cluster-in-a-pod.md#ca-bundle-unavailable-503-from-mcp)).
 
+   *Amended 2026-12-27:* the job does the same with a scaffold of each recipe
+   that declares an input, since each runs the images its own lock pins. One
+   whose gateway reaches no notme admits no call, so that one is held to
+   starting and refusing.
+
 **What it does to strength.** The gateway's edge to rosary was `capability`
 under compose, held by the socket's directory (§5). It is a network now (§6).
 mache shares the gateway's network namespace (§16), so it is on that network
@@ -1381,6 +1395,8 @@ too, and the edge is `none`, as the edges to mache and to notme-identity are.
 Its `minStrength` goes with that. Taking mache out of the namespace, by either
 of §16's two ways, holds all three, and is the work that follows
 (`cloister-ca2582`).
+*Done the same day, by [ADR-0091](0091-a-port-served-on-loopback-alone-is-presented-by-its-placement.md): each of the three
+is `capability`, and asks for it.*
 
 **Why not the socket.** What rosary serves there lists no tools
 (`wire/cloister.capnp`), so their schemas would be written by hand again, which
@@ -1407,8 +1423,8 @@ owner's to write. It starts no recipe.
   and was not visible. Since §5 it is five: three sockets held, two HTTP
   targets not, for the reason in §6. Since §16 each held edge declares that
   it must be (`minStrength`), and the reason the other two are not is
-  mache's. Since §19 it is three, each over HTTP, and the reason none of them
-  is held is the same.
+  mache's. Since §19 it is three, each over HTTP, and since ADR-0091 each is
+  held.
 - A reader can no longer take "declared" for "enforced". The command says
   which is which.
 - No schema field is added. Until §5 nothing an operator runs changed. §5
@@ -1438,9 +1454,9 @@ owner's to write. It starts no recipe.
 | Strength and reason for a wire under compose | implemented, read from every committed compose file by a test |
 | Holding a wire to a socket under compose | implemented (§5), checked against running containers in CI |
 | Holding a wire to an HTTP target under compose | implemented (§6), checked against running containers in CI |
-| Holding this repository's own HTTP wires | not done: mache serves only on loopback and refuses any other address, so it runs inside the gateway's namespace, which its compose placement declares (§8, §16), and is on each network the gateway is on. §16 names the two ways to hold them, rosary's since §19 among them |
+| Holding this repository's own HTTP wires | implemented (ADR-0091): a relay presents mache's loopback port, so mache is in no namespace but its own, and each of the gateway's three edges is `capability`. Checked against running containers in CI, by the `compose-serves` job |
 | This repository's cluster, started from the images it pins | implemented (§19): the `compose-serves` job starts it, and holds what its gateway lists to the declaration |
-| Joining a network namespace, declared | implemented (§8); the rail against `config.capnp` is retired, since compose gives `127.0.0.1` only for a `namespace` edge (§14). No bundle joins one by its name, and a cluster the name rule applied to is refused when it is parsed (§16) |
+| Joining a network namespace, declared | retired (ADR-0091 §4): `sharesNetworkOf` (§8) is refused, and each bundle has a namespace of its own. No bundle joins one by its name, and a cluster the name rule applied to is refused when it is parsed (§16) |
 | How the gateway finds its other backends under compose | implemented (§14): compose gives each connection's address on workerd's command line. Run under compose in CI (§19) |
 | How a Worker's host finds the bundles outside it, in every placement | implemented (§15): compose, the Kubernetes and Knative lowering and the microVM plan each give a binding's address on workerd's command line, through one function, and `inspect --env` holds each flag. Not run in a cluster or a microVM in CI |
 | One name per gateway connection, bound | implemented (§13): Inv 16 holds every Worker, the hypervisor tier included |

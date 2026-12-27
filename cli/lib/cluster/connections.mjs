@@ -799,7 +799,7 @@ function endpointProblem(b, env) {
   return null;
 }
 
-/** Where a bundle is placed, in words: each kind, and the row or the execution mode that says so. */
+/** Where a bundle is placed: each kind, and in words the row or the execution mode that says so. */
 function placedAt(b) {
   const rows = b.placements ?? [];
   if (rows.length > 0) return rows.map(({ env, kind }) => ({ kind, at: `is placed "${kind}" for env "${env}"` }));
@@ -809,7 +809,7 @@ function placedAt(b) {
 
 /**
  * A port its program serves on loopback alone (ADR-0091) is a TCP port, and
- * one its peers reach is presented to them by its placement: a microVM's
+ * where its peers reach it, its placement presents it to them: a microVM's
  * runner (confinement/v1 §6), or compose's relay, which carries what workerd
  * does. Nothing presents one on a platform cloister lowers a bundle to.
  */

@@ -32,6 +32,9 @@
 //   8. each container, killed, is started again by `cloister cluster up`, and
 //      its bundle serves as it did
 //
+// A recipe whose gateway reaches no notme admits no call whatever key it is
+// given (ADR-0053), so it is checked as far as 4.
+//
 // Needs docker with the compose plugin, and the gateway's image, which no
 // registry holds: `task image:load` first. Run from the repository root:
 // `task smoke:compose-serves`. KEEP_CLUSTER=1 leaves the containers up.
@@ -235,7 +238,8 @@ async function main([recipe]) {
     }
   }
 
-  try {
+  /** Start the cluster as its files declare it, and give the gateway's declaration. */
+  async function asDeclared() {
     mkdirSync(workspace);
     // The bundles that work on it run as users of their images' own.
     chmodSync(workspace, 0o777);
@@ -263,7 +267,11 @@ async function main([recipe]) {
     check(refusal.error?.code === -32005, `with no authority pinned the gateway refuses a call (${unpinned.status} ${JSON.stringify(refusal.error)})`);
     allRun("with the cluster as it is declared");
     cloister("cluster", "down", "--dir", dir);
+    return declaration;
+  }
 
+  /** Start it with an authority of this script's in notme's place, and hold what it serves to its declaration. */
+  async function asCalled(declaration) {
     say("the same cluster, with an authority of this script's in notme's place");
     const authority = await testAuthority();
     const document = parseToml(readFileSync(join(dir, "cluster.toml"), "utf8"));
@@ -358,6 +366,14 @@ async function main([recipe]) {
       check(ok, `${service} was killed and started again: ${line}`);
     }
     allRun("once each was killed and started again");
+  }
+
+  let called = false;
+  try {
+    const declaration = await asDeclared();
+    called = envRowsOf(gatewayHost(await readCluster(dir))).some(({ name }) => name === "NOTME");
+    if (called) await asCalled(declaration);
+    else say("its gateway reaches no notme, so it admits no call (ADR-0053), and there is no more to ask of it");
   } catch (error) {
     check(false, error.stack);
   } finally {
@@ -375,7 +391,7 @@ async function main([recipe]) {
     console.error(`compose-serves: ${failures.length} of its checks failed:\n${failures.map((line) => `  - ${line.split("\n")[0]}`).join("\n")}`);
     return 1;
   }
-  say(`PASS: ${recipe ? `a scaffold of ${recipe}` : "this checkout's cluster"} runs from the images it pins, and its gateway serves every tool it declares of them`);
+  say(`PASS: ${recipe ? `a scaffold of ${recipe}` : "this checkout's cluster"} runs from the images it pins${called ? ", and its gateway serves every tool it declares of them" : ""}`);
   return 0;
 }
 

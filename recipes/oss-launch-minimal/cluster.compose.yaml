@@ -3,12 +3,12 @@
 #
 # Cluster: cloister-oss-minimal v0.1.0
 # 2 bundle(s), 1 connection(s) for env "compose"
+# 1 input(s); each runs in its tenancy host, in the bundle of its name, or outside the cluster (ADR-0089 §5)
 #
 # Runs the bundles placed "compose" for env "compose".
 #
 # Not pinned by digest, so each runs whatever its tag names when compose starts it (ADR-0083):
 #   - cloister:0.1.0 (cloister-router, mache.mcp)
-#   - mache:0.8.0 (mache)
 # `cloister cluster resolve` pins an image that names a registry. A bare name is a local build,
 # which a committed file cannot pin.
 
@@ -40,18 +40,27 @@ services:
       - "CLOISTER_NAMES=cloister-router"
 
   mache:
-    image: mache:0.8.0
+    image: ghcr.io/agentic-research/mache@sha256:8620a0dc2d4c2ae7f6cc1f0ee68d6823a8bc9af6a8cf01d332c08738d9203ac7
     pull_policy: never
     labels:
       - "cloister.bundle=mache"
       - "cloister.tier=cluster"
-      - "cloister.description=mache:0.8.0 — Code intelligence — symbol search, definitions, callgraph"
+      - "cloister.description=ghcr.io/agentic-research/mache@sha256:8620a0dc2d4c2ae7f6cc1f0ee68d6823a8bc9af6a8cf01d332c08738d9203ac7 — Code intelligence — symbol search, definitions, callgraph"
+      - "cloister.colocated-inputs=mache"
+    entrypoint:
+      - "/usr/local/bin/mache"
     command:
       - "serve"
       - "--http"
       - "127.0.0.1:7533"
+      - "--path"
+      - "/work"
     network_mode: "service:mache.mcp"
     # not published: port "mcp" (7532) is exposed "cluster", so it is reached through the connections to this bundle only. expose = "edge" publishes it on 127.0.0.1
+    volumes:
+      - type: bind
+        source: "${CLOISTER_WORKSPACE:-.}"
+        target: /work
 
   mache.mcp:
     image: cloister:0.1.0

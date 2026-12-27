@@ -291,9 +291,12 @@ test("loopbackOnly is refused on a port that nothing would present to the bundle
   const refusal = (more) => parsed(bundle("web", { ...ON_LOOPBACK, ...more }));
   const onLoopback = 'bundle "web" port "http" is served on loopback alone (loopbackOnly), and "web" is placed';
   for (const kind of ["kubernetes", "knative", "cloudRun"]) {
-    await assert.rejects(refusal({ rows: placed("prod", kind) }), new Error(
+    const nowhere = new Error(
       `${onLoopback} "${kind}" for env "prod", where nothing presents such a port, so a peer would find no listener. Compose and a microVM present one (ADR-0091)`,
-    ), kind);
+    );
+    await assert.rejects(refusal({ rows: placed("prod", kind) }), nowhere, kind);
+    // Whatever presents it in another env.
+    await assert.rejects(refusal({ rows: placed("compose", "compose") + placed("prod", kind) }), nowhere, `compose, then ${kind}`);
   }
   // The relay is workerd, which carries HTTP; a microVM's runner carries any TCP.
   const mysql = '\n[[bundles.ports]]\nname = "db"\nport = 3306\nappProtocol = "art.mysql"\nexpose = "cluster"\nloopbackOnly = true\n';
