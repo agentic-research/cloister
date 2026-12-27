@@ -973,18 +973,13 @@ test("deriveGeneratedBackends: missing urlBinding/serviceBinding leaves them as 
 
 // ── deriveGeneratedBackends — heuristic fallback (no _meta) ──────────────
 
-test("deriveGeneratedBackends: null _meta emits single-backend fallback with claim-all semantics", () => {
-  // README §"Heuristic fallback": when _meta is absent, the resolver
-  // MUST produce a single-backend default with claims=[], handlesPrefix="",
-  // dynamicTools=true (legacy "claim everything" shape).
-  const rows = deriveGeneratedBackends(specDefaults({ name: "legacyInput" }), null, HTTP_DOC);
+test("deriveGeneratedBackends: a server.json with no block is one backend, which lists what its server lists under the input's name", () => {
+  const rows = deriveGeneratedBackends(specDefaults({ name: "plain" }), null, HTTP_DOC);
   assert.equal(rows.length, 1);
-  assert.equal(rows[0].input, "legacyInput");
-  // Per resolver convention: fallback backend name == input name.
-  assert.equal(rows[0].name, "legacyInput");
-  assert.equal(rows[0].handlesPrefix, "");
-  assert.deepEqual(rows[0].claims, [], "fallback uses empty claims = legacy claim-all");
-  assert.equal(rows[0].dynamicTools, true);
+  const { input, name, handlesPrefix, stripPrefix, claims, dynamicTools } = rows[0];
+  assert.deepEqual({ input, name, handlesPrefix, stripPrefix, claims, dynamicTools }, {
+    input: "plain", name: "plain", handlesPrefix: "plain_", stripPrefix: "plain_", claims: [], dynamicTools: true,
+  });
 });
 
 // ── resolveInput end-to-end with _meta-bearing fixture ───────────────────

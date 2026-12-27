@@ -59,7 +59,7 @@ import { createRequire } from "node:module";
 import { connect, createServer as createSocketServer } from "node:net";
 import { dirname, join, posix } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { parse as parseToml } from "smol-toml";
 import { parse as parseYaml } from "yaml";
@@ -69,6 +69,7 @@ import { readCompose } from "../../cli/lib/cluster/compose-file.mjs";
 import { RELAY_CONFIG } from "../../cli/lib/cluster/compose-relay.mjs";
 import { GATEWAY_ARGS, GATEWAY_CONFIG, GATEWAY_DIRECTORY, GATEWAY_FILES, GATEWAY_IMPORT_PATH, GATEWAY_MOUNT, GATEWAY_WORKER } from "../../cli/lib/cluster/gateway-host.mjs";
 import { generateClusterArtifacts } from "../../cli/lib/cluster/generate.mjs";
+import { resolveClusterInputs } from "../../cli/lib/cluster/resolve-inputs.mjs";
 import { parseTomlToCluster } from "../../cli/lib/cluster/toml-to-cluster.mjs";
 import { authorityOf } from "../../cli/lib/cluster/worker-connections.mjs";
 import { auditReceipts, publishedActor } from "../../cli/lib/harness/receipt-audit.mjs";
@@ -1403,6 +1404,49 @@ for (const recipe of ["agent-cluster", "rosary-dev"]) {
     for (const tool of ["mache_get_overview", "rsry_bead_create"]) assert.ok(listed.includes(tool), tool);
   });
 }
+
+test("the tools of a server whose server.json names none are listed under its input's name, and a call of one reaches the server by its own (ADR-0026, amended 2026-12-27)", { timeout: 180_000 }, async (t) => {
+  const dir = join(work, "plain");
+  const declared = join(dir, "declared");
+  mkdirSync(declared, { recursive: true });
+  const plain = join(dir, "server.json");
+  writeFileSync(plain, JSON.stringify({ name: "io.github.acme/crumb", version: "1.0.0", remotes: [{ type: "streamable-http" }] }));
+  writeFileSync(join(declared, "cluster.toml"), editToml(readFileSync(join(REPO, "cluster.toml"), "utf8"), (doc) => {
+    // This checkout's gateway, with crumb its one input. The other inputs, and
+    // the tools it attests the calls of, are another cluster's.
+    doc.inputs = { crumb: { ref: pathToFileURL(plain).href, version: "1.0.0", serviceBinding: "CRUMB_MCP" } };
+    delete doc.routes.find(({ path }) => path === "/mcp").mcp.attests;
+  }));
+  const said = [];
+  t.mock.method(console, "warn", (line) => said.push(line));
+  await resolveClusterInputs({ root: declared, fetchImpl: () => assert.fail("a file is not fetched"), log: () => {}, errLog: () => {} });
+  assert.deepEqual(said.filter((line) => line.includes("input crumb")).length, 1);
+  await generateClusterArtifacts({ root: declared, env: {}, warn: () => {} });
+
+  const asked = [];
+  const declaration = JSON.parse(readFileSync(join(declared, GATEWAY_DIRECTORY, GATEWAY_FILES.declaration), "utf8"));
+  const { run, start, certified } = await admitting(t, dir, {}, declaration, declared);
+  const CRUMB_MCP = await listening(t, mcpServer(["get", "crumb_get"], async (params) => {
+    asked.push(params);
+    return { content: [{ type: "text", text: `${params.name} is answered` }] };
+  }), join(dir, "crumb.sock"));
+  const workerd = await start({ CRUMB_MCP });
+  try {
+    const certB64 = await certified("*");
+    const ask = async (method, params) => {
+      const { text } = await send(run.sockets[0], await signedMcpRequest({ url: "http://localhost/mcp", tsMs: Date.now(), nonce: randomBytes(16), certB64, method, params }));
+      return JSON.parse(text).result;
+    };
+    const { tools } = await ask("tools/list", {});
+    assert.deepEqual(tools.map(({ name }) => name).filter((name) => name.startsWith("crumb_")).sort(), ["crumb_crumb_get", "crumb_get"]);
+    for (const [name, own] of [["crumb_get", "get"], ["crumb_crumb_get", "crumb_get"]]) {
+      assert.deepEqual((await ask("tools/call", { name, arguments: {} })).content, [{ type: "text", text: `${own} is answered` }], name);
+    }
+    assert.deepEqual(asked.map(({ name }) => name), ["get", "crumb_get"]);
+  } finally {
+    await stopWorkerd(workerd);
+  }
+});
 
 test("a tool's request for input reaches the client that called it, and the client's answer the tool, over two runs of the gateway (ADR-0015, amended 2026-12-26)", { timeout: 180_000 }, async (t) => {
   const dir = join(work, "input");
