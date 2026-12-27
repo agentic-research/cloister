@@ -9,47 +9,6 @@ concurrency:
   group: measure
   cancel-in-progress: true
 jobs:
-  engines:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        engine:
-          - docker
-          - podman
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-      - name: Setup Node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: "22"
-      - name: Install pnpm (the version package.json pins)
-        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-        with:
-          install: false
-          node-version-file: false
-          cache: true
-          save-cache: false
-      - name: Install Task
-        uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-        with:
-          version: 3.55.0
-          repo-token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Install Node dependencies
-        run: task deps:node
-      - name: Show the container tooling
-        run: |
-          docker version
-          docker compose version
-      - if: matrix.engine == 'docker'
-        run: node dev/zz-runs.mjs docker
-      - if: matrix.engine == 'podman'
-        run: |
-          export XDG_RUNTIME_DIR=/run/user/$(id -u)
-          systemctl --user start podman.socket || (podman system service --time=0 & sleep 3)
-          podman compose version 2>&1 | tail -3 || true
-          node dev/zz-runs.mjs podman
   compose-serves:
     name: compose-serves (start the default cluster and each recipe from the images they pin, and call their tools)
     runs-on: ubuntu-latest
@@ -101,4 +60,7 @@ jobs:
       - name: Start the default cluster, have its gateway serve every tool it declares, and start each container again once it is killed
         run: task smoke:compose-serves
       - name: Scaffold each recipe that declares an input, and do the same with it
-        run: task smoke:compose-serves -- rosary-dev
+        run: |
+          task smoke:compose-serves -- agent-cluster
+          task smoke:compose-serves -- oss-launch-minimal
+          task smoke:compose-serves -- rosary-dev

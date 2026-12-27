@@ -205,8 +205,7 @@ Three guarantees hold within a scope:
   same way (ADR-0083 §5, amended 2026-12-09).
 - Guarantee 3 holds for every bundle but the gateway's host. That host runs
   the boundary that injects a credential (ADR-0082), and its configuration
-  holds the platform's own keys, among them the receipts' signing key and
-  the disclosure cursors' HMAC key
+  holds the platform's own keys, the receipts' signing key among them
   ([ADR-0090](0090-the-gateway-runs-what-its-cluster-directory-declares.md)
   §5). Cloudflare and `task serve:local` give them from the environment, and
   compose from a variable of the environment it runs in, which the compose

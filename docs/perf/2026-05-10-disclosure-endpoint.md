@@ -187,8 +187,8 @@ former for now.
 - Tracking bead: `cloister-e4daae`.
 - Threat model §9.2 + §9.4 (constant-time error responses):
   [`../security/threat-model.md`](../security/threat-model.md).
-- Source: [`src/routes/disclosure.ts`](../../src/routes/disclosure.ts),
-  [`src/storage/disclosure-cursor.ts`](../../src/storage/disclosure-cursor.ts).
+- Source: [`src/routes/disclosure.ts`](../../src/routes/disclosure.ts), and
+  `src/storage/disclosure-cursor.ts`, removed on 2026-12-27.
 - Bench script: [`test/perf/disclosure-endpoint.test.ts`](../../test/perf/disclosure-endpoint.test.ts).
 
 ## Update 2026-05-10 (post `cloister-1c42ae` fix)

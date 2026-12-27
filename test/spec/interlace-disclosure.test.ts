@@ -283,9 +283,7 @@ describe("checking a page's attestation record with a key the verifier holds (DI
 
 describe("the gateway's page is the vector's (src/routes/disclosure.ts)", () => {
   /** A gateway that serves the page, whose trust store holds nothing yet. */
-  const gateway = (): typeof env => withTrustStoreOfItsOwn(Object.assign({}, env, {
-    INTERLACE_DISCLOSURE_HMAC_KEY: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
-  }) as typeof env);
+  const gateway = (): typeof env => withTrustStoreOfItsOwn(env);
 
   /** What `own` answers for the vector's peer. */
   const page = (own: typeof env): Promise<Response> =>

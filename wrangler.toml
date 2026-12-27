@@ -173,7 +173,6 @@ INTERLACE_ROOT_PUBKEY            = ""
 # routes answer 503 (ADR-0007, amended 2026-12-24). In dev it is the master
 # key INTERLACE_ROOT_PUBKEY holds.
 INTERLACE_MASTER_PUBKEY          = ""
-INTERLACE_DISCLOSURE_HMAC_KEY    = ""    # HMAC for disclosure-endpoint cursor signing
 # Fallback for [gateway.actor].fingerprint — "sha256:<64 lowercase hex>" over
 # the actor's master public key, derived by `cloister dev bootstrap`. The
 # gateway's receipts name it too (ADR-0007, amended 2026-12-24). Without

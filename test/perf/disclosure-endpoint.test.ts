@@ -26,14 +26,16 @@ import { env, runInDurableObject } from "cloudflare:test";
 import { describe, it } from "vitest";
 
 import { DisclosureRoute } from "../../src/routes/disclosure.ts";
+import { sealedText } from "../../src/routes/sealed-text.ts";
 import { GOLDEN_GATEWAY } from "../helpers/signed-request.ts";
 
 const PER_REQUEST_N = 200;
 const SCAN_ROWS     = 1_000;
 const WARMUP        = 20;
 
-// Same HMAC key the disclosure tests use — 32 bytes base64-standard.
-const HMAC_KEY      = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
+// A seal by its form and no seal of the gateway's, so the store checks it as
+// it does a good one.
+const NO_SEAL       = "A".repeat(43);
 const MASTER_PUBKEY = "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=";
 const PEER_FP       = "sha256:bench-peer-disclosure";
 const NO_PEER_FP    = "sha256:bench-peer-does-not-exist";
@@ -70,12 +72,6 @@ async function clearTrustTables(): Promise<void> {
   });
 }
 
-function makeEnvUnGated(): typeof env {
-  return Object.assign({}, env, {
-    INTERLACE_DISCLOSURE_HMAC_KEY: HMAC_KEY,
-  }) as typeof env;
-}
-
 function makeReq(path: string): Request {
   return new Request(`http://x${path}`, { method: "GET" });
 }
@@ -108,7 +104,7 @@ describe("Disclosure endpoint bench (cloister-e4daae surface 3)", () => {
     }
 
     const route = new DisclosureRoute(GOLDEN_GATEWAY, () => MASTER_PUBKEY);
-    const ungatedEnv = makeEnvUnGated();
+    const ungatedEnv = env;
 
     // ── Section 1: Constant-time 404 (no peer) ───────────────────────
     for (let i = 0; i < WARMUP; i++) {
@@ -147,36 +143,35 @@ describe("Disclosure endpoint bench (cloister-e4daae surface 3)", () => {
 
     // ── Section 2: Constant-time bad-cursor (auth-fail-like) ─────────
     // A bad cursor should produce a byte-identical 404 to the no-peer
-    // case. Measure the distribution and compare.
-    for (let i = 0; i < WARMUP; i++) {
-      const res = await route.handle(
-        makeReq(`/interlace/peers/${PEER_FP}?since=garbage`),
-        ungatedEnv,
-      );
-      await res.text();
-      if (res.status !== 404) throw new Error(`bad-cursor expected 404 got ${res.status}`);
-    }
-    const badCursorSamples: number[] = [];
-    for (let i = 0; i < PER_REQUEST_N; i++) {
-      const t = performance.now();
-      const res = await route.handle(
-        makeReq(`/interlace/peers/${PEER_FP}?since=garbage-${i}`),
-        ungatedEnv,
-      );
-      await res.text();
-      badCursorSamples.push(performance.now() - t);
-    }
-    const bc = summarize(badCursorSamples);
-    lines.push("### Constant-time 404 path (tampered cursor)");
+    // case, and one that takes as long for a peer the store holds as for one
+    // it does not. The store checks a cursor whatever else is wrong with the
+    // request, so the two are compared with the same cursor.
+    const badCursor = async (peerFp: string): Promise<ReturnType<typeof summarize>> => {
+      for (let i = 0; i < WARMUP; i++) {
+        const res = await route.handle(makeReq(`/interlace/peers/${peerFp}?since=${NO_SEAL}.${i}`), ungatedEnv);
+        await res.text();
+        if (res.status !== 404) throw new Error(`bad-cursor expected 404 got ${res.status}`);
+      }
+      const samples: number[] = [];
+      for (let i = 0; i < PER_REQUEST_N; i++) {
+        const t = performance.now();
+        const res = await route.handle(makeReq(`/interlace/peers/${peerFp}?since=${NO_SEAL}.${i}`), ungatedEnv);
+        await res.text();
+        samples.push(performance.now() - t);
+      }
+      return summarize(samples);
+    };
+    const bc = await badCursor(PEER_FP);
+    const noPeerBc = await badCursor(NO_PEER_FP);
+    lines.push("### Constant-time 404 path (a cursor the gateway did not give)");
     lines.push("");
-    lines.push("| Metric | value (ms) |");
-    lines.push("|---|---:|");
-    lines.push(`| mean (per-call) | ${bc.mean.toFixed(3)} |`);
-    lines.push(`| p99             | ${bc.p99.toFixed(3)} |`);
-    lines.push(`| spread          | ${bc.spread.toFixed(3)} |`);
+    lines.push("| Metric | a peer with rows (ms) | unknown peer (ms) |");
+    lines.push("|---|---:|---:|");
+    lines.push(`| mean (per-call) | ${bc.mean.toFixed(3)} | ${noPeerBc.mean.toFixed(3)} |`);
+    lines.push(`| p99             | ${bc.p99.toFixed(3)} | ${noPeerBc.p99.toFixed(3)} |`);
+    lines.push(`| spread          | ${bc.spread.toFixed(3)} | ${noPeerBc.spread.toFixed(3)} |`);
     lines.push("");
-    lines.push(`**no-peer vs bad-cursor mean delta:** ${(nf.mean - bc.mean).toFixed(3)} ms ` +
-               `(both inside clock grain = empirically constant-time)`);
+    lines.push(`**mean delta between the two:** ${(noPeerBc.mean - bc.mean).toFixed(3)} ms`);
     lines.push("");
 
     // ── Section 3: Happy path (populated chain, default page size) ───
@@ -224,9 +219,7 @@ describe("Disclosure endpoint bench (cloister-e4daae surface 3)", () => {
     // ── Section 4: Happy path WITH a valid cursor (mid-chain page) ───
     // Page through the chain — request page 5 (rows 500-599). This
     // exercises the cursor-decode path + DB OFFSET.
-    const { signCursor, importHmacKey } = await import("../../src/storage/disclosure-cursor.ts");
-    const hmacKey = await importHmacKey(HMAC_KEY);
-    const cursor = await signCursor({ peerFp: PEER_FP, fromSeq: 501, ts: Date.now() }, hmacKey);
+    const cursor = await sealedText(ungatedEnv, "501", ["disclosure-cursor/v1", PEER_FP]);
     for (let i = 0; i < WARMUP; i++) {
       const res = await route.handle(
         makeReq(`/interlace/peers/${PEER_FP}?since=${encodeURIComponent(cursor)}`),
@@ -244,7 +237,7 @@ describe("Disclosure endpoint bench (cloister-e4daae surface 3)", () => {
       await res.text();
     }
     const cursorLoopMs = performance.now() - t0;
-    lines.push("### Happy path with signed cursor (page 6 / rows 501-600)");
+    lines.push("### Happy path with a cursor (page 6 / rows 501-600)");
     lines.push("");
     lines.push("| Metric | value (ms) |");
     lines.push("|---|---:|");

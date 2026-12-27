@@ -37,6 +37,7 @@ test("a tool is called of each upstream a bundle of this checkout's cluster runs
 test("each edge of this checkout's cluster is held, and is dialled where its target answers, from the namespaces the compose file gives its ends", async () => {
   const edges = heldEdges(await readCluster(ROOT));
   assert.deepEqual(edges, [
+    { name: `${HOST} → llo (llo-bundle)`, connection: "llo-bundle", kind: "network", to: "llo", callers: [HOST], holder: "llo", address: "llo:8384" },
     { name: `${HOST} → mache (mache-bundle)`, connection: "mache-bundle", kind: "network", to: "mache", callers: [HOST], holder: "mache.mcp", address: "mache:7532" },
     { name: `${HOST} → rosary (rosary-bundle)`, connection: "rosary-bundle", kind: "network", to: "rosary", callers: [HOST], holder: "rosary", address: "rosary:8383" },
     { name: `${HOST} → notme-identity (notme)`, connection: "notme", kind: "network", to: "notme-identity", callers: [HOST], holder: "notme-identity", address: "notme-identity:8788" },

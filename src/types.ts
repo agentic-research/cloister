@@ -194,12 +194,6 @@ export interface Env extends CoreEnv {
   // by the declaration (`serviceBinding`, `urlBinding`) and read by that name
   // (`bindingNamed`), so neither is declared here.
 
-  /// HMAC key (base64-standard or base64url, 32+ bytes) used to sign
-  /// disclosure-endpoint cursors (cloister-bdef0c / threat model §9.4).
-  /// Same key on every replica so cursors round-trip across instances.
-  /// Empty disables disclosure responses (dev only — production MUST
-  /// have it set).
-  INTERLACE_DISCLOSURE_HMAC_KEY?: string | null;
   /// ── Dev-mode overlays (ADR-0042; `CLOISTER_MODE` is in CoreEnv) ──────
   /// Dev authz overlay (JSON array of peerFp strings, or comma-separated).
   /// When `CLOISTER_MODE === "dev"`, the vault-proxy route overlays these onto

@@ -1,6 +1,6 @@
 # interlace-spec 0.2.0 amendment: URL canonicalization (closes §3.2 reverse-proxy gap)
 
-> **Status**: Draft, design proposal 2026-05-11.
+> **Status**: Draft, design proposal 2026-05-11, amended 2026-12-27 (§4.1).
 > **Target version**: interlace-spec 0.2.0 (breaking change from 0.1.0).
 > **Tracking bead**: `cloister-aecd26`.
 > **Pairs with**: [`RECEIPTS.md`](RECEIPTS.md) — receipts inherit the
@@ -281,7 +281,7 @@ guarantees end-to-end TLS.
 ### 3.5 Option 5 — Sign path-suffix after configurable prefix
 
 The canonical URL field is replaced by the **path-suffix relative to
-an operator-declared prefix.** A's deployment declares its prefix in
+an operator-declared prefix.** A's deployment publishes its prefix in
 `.well-known/interlace/index.json`; P fetches the declaration during
 trust setup and signs over the path-suffix only.
 
@@ -292,11 +292,12 @@ canonical = "<method>\n<path-suffix>\n<ts>\n<nonce-b64>\n<body>"
 ```
 
 where `<path-suffix>` is the path component of P's request URL after
-stripping the declared prefix, with a normalization rule (see §4).
+stripping the published prefix, with a normalization rule (see §4).
 
 A's verifier:
 
-1. Reads its own declared prefix from its deployment config.
+1. Reads the prefix its own requests carry from its deployment config
+   (§4.1).
 2. Reconstructs the path-suffix from `request.url`'s path.
 3. Recomputes canonical bytes with the path-suffix.
 
@@ -379,8 +380,8 @@ problem Option 5 solves on its own for the cases we have evidence of.
 <method>\n<path-suffix>\n<ts>\n<nonce-b64url-no-pad>\n<body>
 ```
 
-where `<path-suffix>` is derived from P's request URL by the
-normalization rules in §4.2.
+where `<path-suffix>` is derived from P's request URL by the rules of
+§3.3 (§5 below).
 
 Rationale:
 
@@ -391,19 +392,26 @@ Rationale:
    (host rewriting) and §2.6 (scheme rewriting) as failure modes.
 3. **Tractable normalization for query and percent-encoding** (§4.2).
 4. **Receipts inherit cleanly** — `request_hash = SHA-256(canonical
-   bytes including path-suffix)`. RECEIPTS.md §5's claim that
-   `request_hash` is over "the URL P signed (pre-rewrite)" remains
-   true; "the URL P signed" is now precisely the path-suffix.
-5. **Operator configuration is one field** — declare the prefix in
-   `.well-known/interlace/index.json`. Compare Option 3 (configure
-   header preservation on every proxy hop) or status quo (configure
-   every proxy to not rewrite URLs, which is fighting the proxy's
-   purpose).
+   bytes including path-suffix)` (§6).
+5. **Operator configuration is two paths** — the prefix A publishes in
+   `.well-known/interlace/index.json`, and the one its own requests carry
+   (§4.1). Compare Option 3 (configure header preservation on every proxy
+   hop) or status quo (configure every proxy to not rewrite URLs, which
+   is fighting the proxy's purpose).
 
-### 4.1 Prefix declaration
+### 4.1 A prefix for each side
 
-A's deployment publishes its public-facing routing prefix in
-`.well-known/interlace/index.json`:
+A proxy that takes a prefix off a request's path leaves A's copy of the
+request without it. So P's URL and A's requests carry different prefixes,
+and each side takes off its own:
+
+| What stands in front of A | P's URL carries | A's requests carry |
+|---|---|---|
+| nothing, or a proxy that passes the path on | `/v1/cluster` | `/v1/cluster` |
+| a proxy that strips the prefix (§2.1) | `/v1/cluster` | nothing |
+| a proxy that writes another in its place | `/v1/cluster` | `/apps/7` |
+
+P learns its prefix from A's `.well-known/interlace/index.json`:
 
 ```jsonc
 {
@@ -415,105 +423,48 @@ A's deployment publishes its public-facing routing prefix in
 }
 ```
 
-- `prefix` is the operator-declared path prefix that P's request URL
-  will carry but that A's verifier should ignore. Per §4.2.1.
-- `prefix` MUST start with `/`, MUST NOT end with `/`, and MUST NOT
-  contain percent-encoded bytes. Operators wanting a percent-encoded
-  prefix MUST emit the decoded form here. Implementations MUST reject
-  prefix values that contain `%` or any byte ≤ 0x20.
-- `prefix == ""` (the empty string) means no prefix; the path-suffix
-  is the full path. This is the default for direct deployments
-  (workerd local, raw Cloudflare Workers without CF Tunnel
-  prefix-mounting).
+The prefix A's own requests carry is A's **mount**. It is part of A's
+configuration, as the paths A serves are, and it is not published: P has no
+use for it. Both are empty by default, for a deployment whose public paths
+are its own (workerd local, raw Cloudflare Workers).
 
-A's verifier MUST cache the prefix declaration and re-fetch on the
-same cadence as the CA bundle (cloister: 4 minute interval,
-0.1.0 §1.2). A prefix change is treated as a route version bump —
-in-flight signatures under the old prefix MUST continue to verify
-under it for the duration of one cert TTL window (5 minutes).
+**Amended 2026-12-27.** Both sides took off the published prefix. Behind a
+proxy that strips it, the case §2.1 calls the most common, A's requests no
+longer carry it, so the rule had A refuse each of them. Two of the vectors
+of §7 are of that case and say that A accepts, and nothing ran them. A test
+does now (§8).
 
-### 4.2 Path-suffix derivation
+### 4.2 One normal form
 
-Given P's request URL `U_P` and the declared prefix `prefix`, the
-canonical path-suffix is computed as follows:
+The rewrites of §2.3, §2.4 and §2.5 change how a path or a query is written.
+§3.3.3 and §3.3.5 (§5 below) give each one normal form, which both sides
+derive from either writing. Four things in it matter:
 
-1. **Extract the path.** Parse `U_P` per [RFC 3986](https://www.rfc-editor.org/rfc/rfc3986)
-   and extract the `path` and `query` components. Discard scheme,
-   authority, and fragment.
-2. **Strip the prefix.** If `path` starts with `prefix + "/"` or
-   `path == prefix`, strip the prefix from the start. Otherwise the
-   request is **un-canonicalizable** and MUST be rejected by A as
-   `bad_request_sig`.
-3. **Normalize the remaining path.** Apply the rules in §4.3.
-4. **Normalize the query.** Apply the rules in §4.4.
-5. **Reassemble.** `<path-suffix> := <normalized-path> [ "?" <normalized-query> ]`,
-   where the `?` and query are omitted iff the normalized query is
-   empty.
+- **Triplets go before dot segments.** `%2E%2E` is `..`, and WHATWG's URL
+  parser resolves it as one.
+- **Dot segments go before runs of slashes.** RFC 3986 §5.2.4 and WHATWG's
+  parser make `/a//../b` into `/a/b`. Collapsing the run first makes it `/b`.
+- **The normal form comes before the prefix.** `/v1/cluster/../admin` is
+  `/v1/admin`, which is not beneath `/v1/cluster`.
+- **A `'` in a query is written `%27`.** It is the one character RFC 3986
+  admits in a path or a query that WHATWG's parser writes otherwise.
 
-### 4.3 Path normalization rules
+So one side may read the request target as it was sent, and the other as a
+URL parser wrote it.
 
-Both P and A apply these rules to the path between strip and
-canonical-bytes emission:
+### 4.3 What A acts on
 
-1. **Empty path → "/".** If after stripping the prefix the path is
-   empty, the canonical path is `/`. This handles `prefix = "/api"`
-   with `path = "/api"` (root-of-route case).
-2. **Trailing-slash normalization.** A path that ends with a single
-   trailing `/` other than the root `/` is normalized to omit the
-   slash. `/foo/` → `/foo`; `/` → `/`.
-3. **Repeated slash collapse.** Consecutive `/` runs are collapsed
-   to a single `/`. `/foo//bar` → `/foo/bar`.
-4. **Dot-segment removal.** `.` and `..` segments are removed per
-   RFC 3986 §5.2.4. `/foo/./bar` → `/foo/bar`; `/foo/../bar` →
-   `/bar`.
-5. **Percent-encoding case folding.** All hex digits in percent-encoded
-   triplets are normalized to uppercase. `%2f` → `%2F`. (RFC 3986
-   §6.2.2.1 says uppercase is canonical, though that section is
-   informative; this spec promotes it to normative.)
-6. **Unreserved character decoding.** Percent-encoded bytes that
-   represent RFC 3986 §2.3 unreserved characters (`ALPHA / DIGIT / "-"
-   / "." / "_" / "~"`) are decoded to their literal form. `%41` → `A`;
-   `%2D` → `-`. This handles the case where one HTTP client emits
-   `%41` and another emits `A`.
-7. **Reserved character encoding preserved.** Percent-encoded bytes
-   that represent RFC 3986 §2.2 reserved characters (`/`, `?`, `#`,
-   `[`, `]`, `@`, `!`, `$`, `&`, `'`, `(`, `)`, `*`, `+`, `,`, `;`,
-   `=`) are NOT decoded — their literal vs encoded form is
-   semantically significant in URLs and changing it would change the
-   request target.
+Many request targets have one path-suffix: `/mcp`, `/mcp/` and `/x/../mcp`
+do. The signature covers the path-suffix, and says nothing of which of them
+was sent. So A acts on the path-suffix it verified: it routes by it, and its
+application is given that path and that query.
 
-### 4.4 Query normalization rules
+### 4.4 A request with no path-suffix
 
-1. **Empty query.** If the query is missing or empty after the `?`,
-   the canonical form omits the `?` entirely (and the `<path-suffix>`
-   contains no `?`).
-2. **Key-value pair extraction.** Parse the query as `key=value` pairs
-   delimited by `&`. A pair with no `=` is treated as
-   `key=` (empty value).
-3. **Bytewise lex sort by key.** Sort pairs by the UTF-8 bytes of the
-   key, ascending. Ties (same key, multiple values) preserve original
-   order — duplicates ARE meaningful in many APIs (`?tag=a&tag=b`).
-4. **Percent-encoding normalization.** Apply rules §4.3.5 and §4.3.6
-   to keys and values. Reserved characters in values per §4.3.7 stay
-   encoded.
-5. **Empty-value pairs preserved.** `?foo=` is normalized to
-   `foo=`, not stripped.
-
-### 4.5 Un-canonicalizable requests
-
-A request is **un-canonicalizable** if any of the following hold:
-
-- `path` does not start with the declared `prefix + "/"` or equal
-  `prefix`. The proxy has done more than prefix-strip (e.g., it has
-  rewritten the path semantically, or P is hitting a different
-  deployment than A's prefix declares).
-- The URL is malformed per RFC 3986 (parser-rejected).
-- The query contains a non-UTF-8 byte sequence after percent-decoding.
-
-A's verifier MUST reject un-canonicalizable requests as
-`bad_request_sig` rather than attempting partial canonicalization.
-This matches the receipts spec's policy in RECEIPTS.md §5: rather
-than emit a receipt over bytes P cannot reproduce, fail closed.
+A request target that is not RFC 3986's path and query, or whose path is not
+beneath the side's prefix, has no path-suffix. P does not sign one. A refuses
+one with `bad_request_sig` before it checks a signature, and owes no receipt
+for it (RECEIPTS.md §5): it would commit to bytes P cannot reproduce.
 
 ## 5. Normative spec text (drop-in to 0.2.0)
 
@@ -547,18 +498,26 @@ RECEIPTS.md §5.
 >
 > ### 3.3 Path-suffix derivation (new in 0.2.0)
 >
-> Let `prefix` be the path prefix declared in A's
-> `.well-known/interlace/index.json` under `url_canonicalization.prefix`.
+> A `path-suffix` is the path and query of a request target, beneath the
+> prefix the target carries, in one normal form. P derives it from the
+> request target it sends and A from the one it receives, each by the steps
+> of §3.3.2 to §3.3.6 in their order. The output MUST be byte-equal across
+> conforming implementations.
 >
-> Given the request URL `U`, the canonical `path-suffix` is computed
-> as follows. Implementations MUST apply each step in order; the
-> output MUST be byte-equal across conforming implementations.
+> #### 3.3.1 The two prefixes
 >
-> #### 3.3.1 Prefix declaration
+> Each side has a prefix of its own:
 >
-> The `prefix` field MUST start with `/`, MUST NOT end with `/`,
-> MUST NOT contain `%`, and MUST NOT contain any byte with codepoint
-> ≤ 0x20. The empty string `""` is permitted and means "no prefix."
+> - P's is the one A publishes in its `.well-known/interlace/index.json`,
+>   as `url_canonicalization.prefix`: what the path of A's public URL starts
+>   with.
+> - A's is its *mount*: what the path of a request that reaches A starts
+>   with. It is empty behind a proxy that strips the published prefix, and
+>   it is the published prefix where the path arrives as P sent it. It is
+>   part of A's configuration, and A does not publish it.
+>
+> A prefix is the empty string, or a path other than `/` that §3.3.3 leaves
+> as it is.
 >
 > A's `.well-known/interlace/index.json` MUST include:
 >
@@ -575,62 +534,57 @@ RECEIPTS.md §5.
 > implementations MUST treat `prefix == ""` as the default. This
 > preserves backward compatibility for deployments behind no proxy.
 >
-> #### 3.3.2 Extraction
+> #### 3.3.2 The request target
 >
-> 1. Parse `U` per RFC 3986. Reject as `bad_request_sig` if parsing
->    fails.
-> 2. Extract `path` and `query` from the parsed URL. Discard scheme,
->    authority, fragment.
+> `path` and `query` are the request target's, as RFC 9112 §3.2.1's
+> `origin-form` and HTTP/2's `:path` write them: `path`, and `query` after
+> the first `?`. The scheme, the authority and the fragment of the request's
+> URL are no part of either.
 >
-> #### 3.3.3 Prefix-strip
+> A target has no path-suffix when `path` does not start with `/`, when
+> either holds a character that RFC 3986 does not admit there, or when two
+> hexadecimal digits do not follow a `%`.
 >
-> If `prefix` is empty, set `stripped_path := path` and proceed to
-> §3.3.4.
+> An implementation MAY read `path` and `query` from the request's URL as a
+> parser of RFC 3986's or WHATWG's URLs wrote it. For a target that RFC 3986
+> admits, the steps below derive the same `path-suffix` from either.
 >
-> Otherwise:
+> #### 3.3.3 Path normalization
 >
-> - If `path == prefix`, set `stripped_path := "/"` and proceed.
-> - If `path` starts with `prefix + "/"`, set `stripped_path :=
->   path[len(prefix):]` (i.e., remove the prefix bytes; the leading
->   `/` of the slash that followed the prefix is retained) and
->   proceed.
-> - Otherwise the request is un-canonicalizable. The verifier MUST
->   reject with `bad_request_sig`. No partial canonicalization is
->   permitted.
+> Apply in order to `path`:
 >
-> #### 3.3.4 Path normalization
->
-> Apply in order to `stripped_path`:
->
-> 1. If empty, set to `/`.
-> 2. Collapse consecutive `/` runs to a single `/`.
-> 3. Resolve `.` and `..` segments per RFC 3986 §5.2.4.
+> 1. Where the byte a percent-encoded triplet names is an RFC 3986 §2.3
+>    unreserved character (`ALPHA / DIGIT / - . _ ~`), replace the triplet
+>    with that character. Uppercase the digits of any other triplet
+>    (RFC 3986 §6.2.2.1), and leave its byte encoded.
+> 2. Resolve `.` and `..` segments per RFC 3986 §5.2.4.
+> 3. Collapse consecutive `/` runs to a single `/`.
 > 4. Strip a single trailing `/` unless the path is exactly `/`.
-> 5. For each percent-encoded triplet `%XY`:
->    - Uppercase `X` and `Y` (RFC 3986 §6.2.2.1).
->    - If the decoded byte is an RFC 3986 §2.3 unreserved character
->      (`ALPHA / DIGIT / - . _ ~`), replace the triplet with the
->      decoded byte.
->    - Otherwise leave the triplet encoded.
 >
-> The result is `canonical_path`.
+> The result is `normal_path`.
+>
+> #### 3.3.4 Prefix-strip
+>
+> With the side's own `prefix` (§3.3.1):
+>
+> - If `prefix` is empty, `canonical_path := normal_path`.
+> - If `normal_path == prefix`, `canonical_path := "/"`.
+> - If `normal_path` starts with `prefix + "/"`, `canonical_path :=
+>   normal_path[len(prefix):]`, which starts with that `/`.
+> - Otherwise the target has no path-suffix.
 >
 > #### 3.3.5 Query normalization
 >
-> If the query is missing or empty, `canonical_query := ""`.
+> If the query is missing, `canonical_query := ""`. Otherwise:
 >
-> Otherwise:
->
-> 1. Split on `&` into `pairs`.
-> 2. For each pair, split on the first `=` into `(key, value)`.
->    If no `=` is present, `(key, "")`.
-> 3. Apply §3.3.4 step 5's percent-decoding rule to both key and
->    value (with the unreserved-character set; reserved bytes stay
->    encoded; hex case uppercased).
-> 4. Sort `pairs` by the byte sequence of `key` in ascending
->    lexicographic order. Pairs with equal keys MUST preserve
->    their original relative order.
-> 5. Reassemble as `key1=value1&key2=value2&...`.
+> 1. Apply §3.3.3 step 1 to the query, and write each `'` as `%27`.
+> 2. Split the query on `&`, and drop each empty piece.
+> 3. Split each piece on its first `=` into `(name, value)`. A piece with no
+>    `=` is `(name, "")`.
+> 4. Sort the pairs by the byte sequence of `name` in ascending
+>    lexicographic order. Pairs with equal names MUST preserve their
+>    original relative order.
+> 5. Write the pairs as `name1=value1&name2=value2&...`.
 >
 > The result is `canonical_query`.
 >
@@ -641,54 +595,50 @@ RECEIPTS.md §5.
 >             := canonical_path + "?" + canonical_query            otherwise
 > ```
 >
-> #### 3.3.7 Verifier procedure
+> #### 3.3.7 Signer and verifier
 >
-> A's verifier, on receiving a request:
->
-> 1. Compute `observed_path_suffix` per §3.3.2 – §3.3.6 over the URL
->    A sees in `request.url`.
-> 2. Recompute canonical bytes per §3.2 with `observed_path_suffix`.
-> 3. Verify the signature per the existing §3.4 pipeline.
->
-> P's signer, before sending a request:
+> P, before sending a request:
 >
 > 1. Fetch (or use cached) `prefix` from A's `index.json`.
-> 2. Compute `signed_path_suffix` per §3.3.2 – §3.3.6 over the URL P
->    is about to send.
-> 3. Sign canonical bytes per §3.2 with `signed_path_suffix`.
-> 4. Emit the request. Proxies between P and A MAY rewrite host,
->    scheme, port, or prefix freely; the signature remains valid as
->    long as the path-suffix is preserved.
+> 2. Compute the `path-suffix` of the request target P is about to send, with
+>    that prefix. If it has none, P MUST NOT sign the request.
+> 3. Sign canonical bytes per §3.2 with it.
+> 4. Emit the request. Proxies between P and A MAY rewrite host, scheme and
+>    port freely, and MAY strip `prefix` or write another in its place. The
+>    signature holds where what they leave there is A's mount, and the
+>    path-suffix beneath it is P's.
+>
+> A, on receiving a request:
+>
+> 1. Compute the `path-suffix` of the request target A received, with its
+>    mount. If it has none, A MUST reject the request with
+>    `bad_request_sig` before it verifies a signature.
+> 2. Recompute canonical bytes per §3.2 with it.
+> 3. Verify the signature per the existing §3.4 pipeline.
+> 4. Act on the `path-suffix` verified: A MUST choose what serves the
+>    request by it, and MUST give that the path and the query it holds.
 >
 > #### 3.3.8 Prefix rotation
 >
-> When A changes its declared `prefix`, A MUST publish the new value
-> in `index.json` and continue to accept the old value for at least
-> 5 minutes (the maximum cert TTL window). Concretely: A's verifier
-> tries the current-prefix-strip first; if the resulting path-suffix
-> fails signature verification, A tries the immediately-previous
-> prefix and verifies again. This is analogous to the bundle's
-> active-key / previous-key rotation in §1.2.
+> When A changes its published `prefix`, P goes on signing under the one it
+> has read, and sending to the URL that carries it. So that URL MUST go on
+> reaching A for at least 5 minutes (the maximum cert TTL window) after
+> `index.json` publishes the new value.
 >
-> Implementations MUST limit this fallback to ONE previous prefix.
+> Where A's mount changes with it, A MUST admit a request under either for as
+> long. Concretely: A's verifier tries its mount first; if the target has no
+> path-suffix under it, or one the signature does not hold for, A tries the
+> immediately-previous mount. This is analogous to the bundle's active-key /
+> previous-key rotation in §1.2. Behind a proxy that strips the prefix, A's
+> mount stays empty, and A has nothing to try again.
+>
+> Implementations MUST limit this fallback to ONE previous mount.
 > Deeper rotation history is operator-discretionary and not part of
 > the spec.
 
 ## 6. Compatibility with receipts (`cloister-ae713f`)
 
-[`RECEIPTS.md`](RECEIPTS.md) §5 ("Interaction with URL canonicalization")
-states:
-
-> The `request_hash` field is computed by P over P's outgoing
-> `request_canon`. If reverse proxies rewrite the URL between P and A,
-> P's hash and A's hash diverge, breaking verification.
->
-> This spec mandates that `request_hash` is computed over the **URL P
-> signed** (pre-rewrite), and that proxies preserve a way for A to
-> reconstruct the original URL form ...
-
-This spec ratifies the canonical-bytes definition that satisfies that
-mandate. Concretely:
+[`RECEIPTS.md`](RECEIPTS.md) §5 takes `request_canon` from here:
 
 ```
 request_canon       := canonical bytes per §3.2 (this spec)
@@ -700,15 +650,6 @@ Both P and A compute `request_hash` over `path-suffix`, NOT over the
 full URL P emitted or the full URL A received. Because path-suffix is
 deterministic per §3.3 and is the SAME on P's and A's sides for
 canonicalizable requests, `request_hash` is byte-equal at both ends.
-
-The earlier RECEIPTS.md framing ("preserve a way for A to reconstruct
-the original URL form ... e.g., via `X-Forwarded-Uri` or equivalent")
-is **superseded** by this specification: there is no "original URL"
-to reconstruct, because hosts, schemes, and prefixes were never part
-of the signature in the first place. RECEIPTS.md §5 SHOULD be revised
-to reference this document as the authoritative definition of
-`request_canon`; that revision is tracked alongside the 0.2.0 spec
-freeze.
 
 **Cross-spec invariant.** If a future amendment changes either §3.2
 (canonical bytes) here or RECEIPTS.md §2.1 (`request_hash` definition),
@@ -726,8 +667,9 @@ The following vectors are required in
 Each implementation MUST reproduce them byte-equal.
 
 1. `prefix-strip.json` — primary canonicalizable case. `prefix =
-   "/v1/cluster"`; P signs `/v1/cluster/mcp`; A receives `/mcp`;
-   both compute path-suffix `/mcp` and the signature verifies.
+   "/v1/cluster"` and A's mount is empty; P signs `/v1/cluster/mcp`; A
+   receives `/mcp`; both compute path-suffix `/mcp` and the signature
+   verifies.
 2. `host-rewrite.json` — host differs end-to-end but path is
    preserved. Verifies that host is not in the canonical bytes.
 3. `trailing-slash.json` — P signs `/mcp/`, A receives `/mcp`; both
@@ -738,62 +680,62 @@ Each implementation MUST reproduce them byte-equal.
    receives `%2f`; both uppercase to `%2F` and verify.
 6. `unreserved-decoded.json` — P signs `%41` in a path segment, A
    receives `A`; both normalize to `A` and verify.
-7. `uncanonicalizable-reject.json` — A's prefix is `/v1/cluster`, A
+7. `uncanonicalizable-reject.json` — A's mount is `/v1/cluster`, and A
    receives a request whose path starts with `/v2/cluster`. Verifier
-   rejects as `bad_request_sig` (un-canonicalizable).
+   rejects as `bad_request_sig` (the target has no path-suffix).
 8. `empty-prefix.json` — `prefix = ""` (the default); path-suffix is
    the full path. Backward-compat path for direct deployments.
-9. `root-of-route.json` — `prefix = "/api"`, request path is exactly
-   `/api`; path-suffix is `/`.
+9. `root-of-route.json` — `prefix = "/api"`, the proxy passes the path on,
+   so A's mount is `/api` too, and the request path is exactly `/api`;
+   path-suffix is `/`.
 10. `dot-segments.json` — path contains `./` and `../` segments;
     both ends apply RFC 3986 §5.2.4 and reach the same normalized
     path.
-11. `prefix-rotation.json` — A's index.json declares prefix
-    `/v2/cluster`; A's cache still has previous prefix `/v1/cluster`;
-    a request signed under `/v1/cluster` verifies under fallback.
+11. `prefix-rotation.json` — A published the prefix `/v2/cluster` in place
+    of `/v1/cluster`, and its mount changed with it; a request signed and
+    sent under `/v1/cluster` verifies under the previous mount.
+12. `prefix-replace.json` — the proxy writes `/apps/7` in the prefix's
+    place, which is A's mount.
+13. `path-suffix.json` — what one side derives, a request target a row:
+    each rule of §3.3.1 to §3.3.6, and the targets that have no
+    path-suffix.
 
-The test vectors carry a fixed Ed25519 keypair (the same fixture
-shared with 0.1.0's `lease-envelope.json` — see
-[`../0.1.0/test-vectors/README.md`](../0.1.0/test-vectors/README.md))
-so that a conformant implementation that already passes 0.1.0's
-envelope vectors can extend its conformance suite without
-re-generating keys.
+The vectors hold the bytes a lease signs, and no key or signature: how the
+bytes are signed is 0.1.0's, and
+[`lease-envelope.json`](../0.1.0/test-vectors/lease-envelope.json) holds it.
 
 ## 8. Cloister-side reference implementation (informational)
 
-The cloister-side prototype lives as a helper function in
-[`../../src/routes/lease-middleware.ts`](../../src/routes/lease-middleware.ts)
-named `canonicalPathSuffix_0_2_0_prototype`. It is **NOT** wired into
-the live verifier path — the production verifier still uses the
-0.1.0 full-URL canonical bytes until 0.2.0 is ratified and a separate
-follow-up bead lands the runtime integration. The helper exists to
-demonstrate the algorithm for cross-implementation conformance and
-to anchor the test-vector expected values to a reference impl.
+cloister signs and verifies 0.1.0's bytes, over the full URL, and its gateway
+holds no code for this rule. The rule runs in a test helper,
+[`test/helpers/path-suffix.ts`](../../test/helpers/path-suffix.ts), and
+[`test/spec/interlace-url-canonicalization.test.ts`](../../test/spec/interlace-url-canonicalization.test.ts)
+holds it to every vector of §7, from both sides.
 
 The migration plan, when 0.2.0 ratifies:
 
 1. New bead "wire 0.2.0 URL canonicalization into the live verifier."
-2. The verifier reads `url_canonicalization.prefix` from
-   `index.json` (already cached alongside the CA bundle).
-3. `canonicalRequestBytes` is replaced by a new
-   `canonicalRequestBytesV2` that takes the prefix and applies §3.3.
-4. The old function is retained for the rotation window (one cert
+2. The gateway's declaration says its two prefixes: the one its `index.json`
+   publishes, and its mount.
+3. The verifier derives the path-suffix and gives it to
+   `canonicalRequestBytes` in the URL's place. The router routes by it.
+4. The full URL is still taken for the rotation window (one cert
    TTL = 5 minutes after the cluster bumps its spec-version
    declaration in `index.json`).
 5. After the rotation window expires, the 0.1.0 verifier path is
    deleted.
 
 Receipts (RECEIPTS.md) inherit the canonical bytes via
-`request_hash = SHA-256(canonicalRequestBytesV2(...))`. The receipts
+`request_hash = SHA-256(request_canon)`. The receipts
 implementation lands in the same 0.2.0 cutover.
 
 Cloister's own tenant dispatch is one of the proxies of §2. Its router
 sends a tenant the caller's path and query addressed to the authority it
 dials the tenant at, so the host and the scheme are rewritten (§2.2,
 §2.6), and in path-prefix mode it strips the row's `matchValue` first
-(§2.1). A tenant that verifies leases therefore declares as its `prefix`
+(§2.1). A tenant that verifies leases therefore publishes as its `prefix`
 whatever a proxy in front of the router strips, followed by that
-`matchValue`. See
+`matchValue`, and its mount is empty. See
 [cloister's threat model](../../docs/security/threat-model.md), §13.7.9.
 
 ## 9. Open questions
@@ -816,13 +758,10 @@ whatever a proxy in front of the router strips, followed by that
    logical Interlace deployments. Worth extending to an array of
    prefixes in v0.3.0? Math-friend review may push on this.
 
-3. **Backslash and Unicode path segments.** §3.3.4 doesn't say what
-   to do with backslashes (`\`) or Unicode characters in the raw
-   path bytes. RFC 3986 implicitly forbids them but real-world URLs
-   sometimes carry them. The pragmatic answer: percent-encode any
-   byte > 0x7F per RFC 3986 §3.3, and treat `\` as a literal byte
-   in the path (NOT path-separator). Test vector #?? should pin
-   this. Punted to round-2.
+3. **Backslash and Unicode path segments.** Closed 2026-12-27. RFC 3986
+   admits neither in a path, so a request target that holds one has no
+   path-suffix (§3.3.2). A client signs the target it sends, as its URL
+   library wrote it.
 
 4. **Query value normalization for `+` ↔ `%20`.** HTML form encoding
    sends spaces as `+`, RFC 3986 sends them as `%20`. v0.2.0 treats
@@ -872,6 +811,7 @@ whatever a proxy in front of the router strips, followed by that
 - [RFC 3986](https://www.rfc-editor.org/rfc/rfc3986) — URI Generic Syntax.
 - [RFC 3986 §5.2.4](https://www.rfc-editor.org/rfc/rfc3986#section-5.2.4) — Dot-segment removal.
 - [RFC 3986 §6.2.2.1](https://www.rfc-editor.org/rfc/rfc3986#section-6.2.2.1) — Percent-encoding case normalization.
+- [WHATWG URL](https://url.spec.whatwg.org/) — the parser browsers, Node and workerd read a URL by.
 - [RFC 7239](https://www.rfc-editor.org/rfc/rfc7239) — `Forwarded` header.
 - [RFC 9110 §7.7](https://www.rfc-editor.org/rfc/rfc9110#section-7.7) — `:authority` and host rewriting semantics in proxies.
 - [RFC 9112 §5](https://www.rfc-editor.org/rfc/rfc9112#section-5) — Header field parsing in HTTP/1.1.
