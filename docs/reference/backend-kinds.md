@@ -76,6 +76,9 @@ connection to the peer, or the `serviceBinding` of an input that runs in no
 bundle ([ADR-0075 §13, §17](../adr/0075-one-graph.md)). A backend that gives
 neither name is refused when its declaration is read
 ([ADR-0005](../adr/0005-internal-wire-leyline-net.md), amended 2026-12-27).
+Where the gateway runs in a bundle, `cloister cluster generate` refuses one whose
+service binding neither of those gives
+([ADR-0090](../adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md) §8).
 [notme-proxy's page](../tenants/notme-proxy-mcp.md#declaration) holds a whole
 declaration of a companion and a backend that goes through it.
 
