@@ -40,10 +40,11 @@ name = "mache"
 tier = "cluster"
 
 [bundles.external]
-args = [ "serve", "--http", "${CLOISTER_ADDR_mcp}" ]
+args = [ "serve", "--http", "${CLOISTER_ADDR_mcp}", "--path", "/work" ]
+entryPoint = "/usr/local/bin/mache"
 executionMode = "microvm"
 httpPort = 7532
-image = "mache:0.8.0"
+workspace = "write"
 
 [[bundles.placements]]
 env = "compose"
@@ -55,6 +56,12 @@ expose = "cluster"
 loopbackOnly = true
 name = "mcp"
 port = 7532
+
+[inputs.mache]
+ref = "github://agentic-research/mache/server.json@a585418c2eb11d32e2b166091716645c731bbcdc"
+version = "0.17.0"
+urlBinding = "MACHE_MCP_URL"
+serviceBinding = "MACHE_MCP"
 
 [[routes]]
 kind = "health"
@@ -114,21 +121,6 @@ name = "bead_close"
 description = "Add a comment to a bead."
 inputSchemaJson = ""
 name = "bead_comment"
-
-[[routes.mcp.backends]]
-handlesPrefix = "mache_"
-kind = "mcpProxy"
-name = "mache"
-
-[routes.mcp.backends.mcpProxy]
-claims = []
-dynamicTools = true
-protocolMode = "current"
-requiresSession = true
-serviceBinding = "MACHE_MCP"
-stripPrefix = "mache_"
-tools = []
-urlBinding = "MACHE_MCP_URL"
 
 [gateway.metadata]
 name = "cloister-oss-minimal"

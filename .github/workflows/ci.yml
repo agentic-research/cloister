@@ -521,8 +521,9 @@ jobs:
   # does not serve, or a file it is not given (ADR-0075 §19). It then dials
   # what each held edge reaches from every other bundle's network namespace,
   # and kills each container and starts it again with `cluster up` (ADR-0091).
+  # A scaffold of each recipe that declares an input is started the same way.
   compose-serves:
-    name: compose-serves (start the default cluster from the images it pins, and call its tools)
+    name: compose-serves (start the default cluster and each recipe from the images they pin, and call their tools)
     needs: [lint]
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -593,6 +594,12 @@ jobs:
 
       - name: Start the default cluster, have its gateway serve every tool it declares, and start each container again once it is killed
         run: task smoke:compose-serves
+
+      - name: Scaffold each recipe that declares an input, and do the same with it
+        run: |
+          task smoke:compose-serves -- agent-cluster
+          task smoke:compose-serves -- oss-launch-minimal
+          task smoke:compose-serves -- rosary-dev
 
   # The same, for the Knative lowering and for edges between the two
   # placements a cluster can hold. Separate from lowered-kind on purpose:

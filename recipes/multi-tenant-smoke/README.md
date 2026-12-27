@@ -81,7 +81,10 @@ cloister cluster generate   # rewrites gateway/ and cluster.compose.yaml from cl
 task up                     # runs cluster.compose.yaml (cloister cluster up --dir .)
 ```
 
-The gateway starts, and serves the scaffold's `gateway/config.capnp` (see
+The gateway's image is published nowhere: build it in the cloister checkout with
+`task image:load`, which loads it as `cloister:0.1.0`, the name `cluster.toml`
+gives it ([Ship it as a container](../../GETTING-STARTED.md#9-ship-it-as-a-container)).
+The gateway then starts, and serves the scaffold's `gateway/config.capnp` (see
 "Operator surface"). It defines an external service for each tenant,
 `cloister.T_ALICE` and `cloister.T_BOB`, and `cluster.compose.yaml` gives
 each its address, the socket the tenant's `http` port declares.

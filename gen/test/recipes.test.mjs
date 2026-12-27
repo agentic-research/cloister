@@ -10,8 +10,12 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { listRecipes } from "../../cli/commands/init.mjs";
+import { readCluster } from "../../cli/lib/cluster/cluster-directory.mjs";
+import { readResolvedCluster } from "../../cli/lib/cluster/cluster-lock.mjs";
+import { gatewayHost } from "../../cli/lib/cluster/gateway-host.mjs";
 import { generateClusterArtifacts } from "../../cli/lib/cluster/generate.mjs";
-import { RECIPES, generateRecipes } from "../recipes.mjs";
+import { decidedImage, parseImageRef } from "../../cli/lib/oci-artifact.mjs";
+import { RECIPES, generateRecipes, recipeNames } from "../recipes.mjs";
 
 const quiet = () => {};
 const SHIPPED = ["cluster.toml", "gateway/gateway.json", "cluster.compose.yaml"];
@@ -26,6 +30,59 @@ function copyRecipe(t, name = "oss-launch-minimal") {
 
 test("every recipe this repository ships is what its cluster.toml renders", async () => {
   assert.deepEqual(await generateRecipes({ check: true, warn: quiet }), []);
+});
+
+// An operator who runs a scaffold has this repository's gateway to build, and
+// nothing else: every other image is one its producer publishes, by the digest
+// the recipe's lock pins (ADR-0083). A recipe named three that nobody
+// publishes, so a scaffold of it could not start.
+test("each bundle of a recipe runs an image its lock pins by digest, but for the gateway's own, which is built here", async () => {
+  const root = await readCluster(join(RECIPES, ".."));
+  const built = gatewayHost(root).kind.external.image;
+  for (const recipe of recipeNames()) {
+    const { cluster, lock } = await readResolvedCluster(join(RECIPES, recipe));
+    const images = cluster.bundles.map(({ name }) => {
+      const { source, why } = decidedImage(lock ?? {}, name, cluster);
+      assert.ok(source, `${recipe}: ${why}`);
+      return source.ref;
+    });
+    assert.deepEqual([...new Set(images.filter((ref) => !parseImageRef(ref).digest))], [built], recipe);
+  }
+});
+
+test("each input a recipe declares is one this repository's own cluster declares, as it declares it", async () => {
+  const own = new Map((await readCluster(join(RECIPES, ".."))).inputs.map((input) => [input.name, input]));
+  const read = [];
+  for (const recipe of recipeNames()) {
+    for (const input of (await readCluster(join(RECIPES, recipe))).inputs) {
+      assert.deepEqual(input, own.get(input.name), `recipes/${recipe}: [inputs.${input.name}]`);
+      read.push(input.name);
+    }
+  }
+  assert.ok(new Set(read).size > 1, `the recipes declare ${read.join(", ")}`);
+});
+
+// CI calls the tools of this repository's own cluster (`compose-serves`), and
+// of a recipe's where its gateway admits a call. So what it shows of a bundle
+// holds for every recipe's of that name while the two are started alike. A
+// recipe says where its bundles are placed, and its gateway reads the
+// connections it has.
+test("each bundle a recipe shares with this repository's own cluster starts as it does there, and serves what it does", async () => {
+  const cluster = await readCluster(join(RECIPES, ".."));
+  const gateway = gatewayHost(cluster).name;
+  const started = ({ name, tier, kind: { external }, ports, ...rest }) => ({
+    tier, ports, worker: rest.workerdServiceName, external: name === gateway ? { ...external, env: [] } : external,
+  });
+  const own = new Map(cluster.bundles.map((bundle) => [bundle.name, started(bundle)]));
+  const read = new Set();
+  for (const recipe of recipeNames()) {
+    for (const bundle of (await readCluster(join(RECIPES, recipe))).bundles) {
+      if (!own.has(bundle.name)) continue;
+      assert.deepEqual(started(bundle), own.get(bundle.name), `recipes/${recipe}: bundle "${bundle.name}"`);
+      read.add(bundle.name);
+    }
+  }
+  assert.deepEqual([...read].sort(), [...own.keys()].sort());
 });
 
 test("a recipe file that is not its cluster.toml's render is named, --check writes nothing, and writing puts back what the recipe ships", async (t) => {
@@ -70,7 +127,9 @@ test("a new recipe is a directory with a cluster.toml: the gate names what it la
   const root = mkdtempSync(join(tmpdir(), "gen-recipes-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(join(root, "new"));
-  writeFileSync(join(root, "new", "cluster.toml"), readFileSync(join(RECIPES, "oss-launch-minimal", "cluster.toml"), "utf8"));
+  // It declares no input. One that does needs the lock `cloister cluster
+  // resolve` writes first, and is refused until it has it (ADR-0026).
+  writeFileSync(join(root, "new", "cluster.toml"), readFileSync(join(RECIPES, "multi-tenant-smoke", "cluster.toml"), "utf8"));
   assert.deepEqual(listRecipes(root), [], "init does not list a recipe that ships only its cluster.toml");
 
   const rendered = ["new/gateway/gateway.json", "new/gateway/config.capnp", "new/cluster.compose.yaml"];

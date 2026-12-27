@@ -1383,6 +1383,11 @@ what the gateway speaks there and not what rosary serves.
    one of its own in notme's place: notme's makes a new key when it starts
    ([the pod guide](../deployment/cluster-in-a-pod.md#ca-bundle-unavailable-503-from-mcp)).
 
+   *Amended 2026-12-27:* the job does the same with a scaffold of each recipe
+   that declares an input, since each runs the images its own lock pins. One
+   whose gateway reaches no notme admits no call, so that one is held to
+   starting and refusing.
+
 **What it does to strength.** The gateway's edge to rosary was `capability`
 under compose, held by the socket's directory (§5). It is a network now (§6).
 mache shares the gateway's network namespace (§16), so it is on that network

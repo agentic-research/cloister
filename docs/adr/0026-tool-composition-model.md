@@ -267,6 +267,8 @@ inputs (defense against accidentally shipping a path-coupled cluster).
 **Migration for jamestexas's own tools:**
 1. Drop `server.json` at root of rosary, mache, ley-line-open, notme
 2. Convert existing recipe `cluster.toml`s to use `[inputs.*]` blocks
+   (done 2026-12-27, `cloister-ca2582`: each recipe that runs one of them
+   declares it as this repository's own cluster does, and ships its lock)
 3. Generate initial `cluster.lock.toml`
 4. Existing inline `[[mcp_servers]]` entries continue to work as the
    escape hatch (no forced migration)
