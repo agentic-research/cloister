@@ -25,8 +25,6 @@ RUN apt-get update \
     curl \
     git \
     libcapnp-dev \
-    libdbus-1-dev \
-    pkg-config \
   && rm -rf /var/lib/apt/lists/*
 
 # Task publishes exact-version release archives and checksums. Pulling the
