@@ -20,6 +20,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
+import { splitFrontmatter } from "../lint/lib/markdown.mjs";
 
 // Ordered so the FIRST match wins when a status line names more than one state
 // (e.g. "Amended … was Proposed" → Amended; "Accepted (Phase 1)" → Accepted).
@@ -29,11 +30,11 @@ export const STATUS_ENUM = ["Superseded", "Amended", "Accepted", "Deferred", "Re
 export function parseAdrText(num, file, text) {
   let title = "", statusRaw = "";
 
-  const fm = text.match(/^---\n([\s\S]*?)\n---/);
-  if (fm) {
-    const t = fm[1].match(/^title:\s*["']?(.+?)["']?\s*$/m);
+  const { frontmatter } = splitFrontmatter(text);
+  if (frontmatter !== null) {
+    const t = frontmatter.match(/^title:\s*["']?(.+?)["']?\s*$/m);
     if (t) title = t[1];
-    const s = fm[1].match(/^status:\s*(.+?)\s*$/m);
+    const s = frontmatter.match(/^status:\s*(.+?)\s*$/m);
     if (s) statusRaw = s[1];
   }
   if (title) {

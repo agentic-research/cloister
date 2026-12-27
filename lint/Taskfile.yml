@@ -186,7 +186,7 @@ tasks:
       - node lint/doc-invocations.mjs
 
   lint:doc-links:
-    desc: "Drift gate for markdown cross-references — asserts every relative link in docs/**/*.md + the canonical top-level docs (README, CHANGELOG, CLAUDE, AGENTS, GETTING-STARTED) resolves to an existing file. Skips code-block content (fenced + inline) so example snippets aren't false-flagged. Catches the PR-#94 class of bug where deleting a doc leaves dangling [foo](foo.md) refs in sibling pages."
+    desc: "Every link a tracked Markdown file gives to something of this repository leads there: to a file or a directory git tracks, and a fragment to a heading by the id GitHub gives it. Links and headings are read with the Markdown parser. A recipe's README is read in the scaffold cloister init copies it into, too. A page that is removed or renamed leaves each link to it behind (PR #94)."
     cmds:
       - node lint/doc-links.mjs
 
