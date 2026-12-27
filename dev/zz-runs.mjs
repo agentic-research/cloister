@@ -130,6 +130,9 @@ try {
   rows = byService((await rowsNow()).filter((row) => row.Config.Labels["com.docker.compose.oneoff"] !== "True"));
   check(services.every(({ service }) => runs(rows[service])), "each runs again");
   compose("down", "--volumes");
+  // `down` leaves the operator's one-off container: it goes here.
+  for (const row of await rowsNow()) run("rm", "--force", row.Id);
+  check((await rowsNow()).length === 0, "the project has no container");
 
   // 5. A container that could not be started: its port is taken.
   const holder = createServer().listen(PORT, "127.0.0.1");

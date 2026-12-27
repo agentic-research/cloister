@@ -96,7 +96,7 @@ export function leftBehind(rows) {
     const name = `${labelsOf(joined)[SERVICE_LABEL]}, whose network namespace it joined,`;
     if (!joined.State.Running) return left(`${name} has ended`);
     const [first, then] = [startedAt(joined), startedAt(row)];
-    if (first === null || then === null) return left(`the engine does not say whether ${name} was started after it`);
+    if (first === null || then === null || first === then) return left(`the engine does not say whether ${name} was started after it`);
     return first < then ? [] : left(`${name} was started after it`);
   });
 }
@@ -151,11 +151,13 @@ export async function clearLastRun(rows, services, { exec, engine, project, log 
   // What was just stopped has ended since the rows were read.
   const now = left.length === 0 ? { rows } : await projectContainers({ exec, engine, project });
   if ("refusal" in now) return [now.refusal];
-  for (const { id, service, how, failed } of endedRuns(now.rows, services)) {
-    log(`cloister cluster up: ${service} does not run (${how}): removing its container, and what it wrote outside a declared state, for compose to make a new one (ADR-0078 §8)`);
+  const ended = endedRuns(now.rows, services);
+  if (ended.length > 0) log("cloister cluster up: removing each container that does not run, and what it wrote outside a declared state, for compose to make a new one (ADR-0078 §8):");
+  for (const { id, service, how, failed } of ended) {
+    log(`  ${service}: ${how}`);
     if (failed && !left.some((stopped) => stopped.id === id)) {
       const { stdout, stderr } = await exec(engine, ["logs", "--tail", String(LAST_LINES), id]);
-      for (const line of `${stdout}${stderr}`.split("\n").filter(Boolean)) log(`  | ${asciiText(line)}`);
+      for (const line of `${stdout}${stderr}`.split("\n").filter(Boolean)) log(`    | ${asciiText(line)}`);
     }
     const removed = await exec(engine, ["rm", "--volumes", id]);
     if (removed.status !== 0) return [`${service}'s container could not be removed${said(removed)}`];

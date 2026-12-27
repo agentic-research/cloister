@@ -31,7 +31,8 @@ test("an engine that does not say which containers a project has is refused, in 
   const no = (stderr) => ({ status: 1, stdout: "", stderr });
   for (const [answers, words] of [
     [[no("Cannot connect to the Docker daemon")], " (Cannot connect to the Docker daemon)"],
-    [[ok("c1\n"), no("Error: No such container: c1")], " (Error: No such container: c1)"],
+    // One went as they were asked of: the engine describes the other, and fails.
+    [[ok("c1\nc2\n"), { ...no("Error: No such container: c2"), stdout: '[{"Id": "c1"}]' }], " (Error: No such container: c2)"],
     [[ok("c1\n"), ok("not JSON")], ""],
     [[ok("c1\n"), ok("{}")], ""],
   ]) {
@@ -55,7 +56,7 @@ test("a container is left behind unless the one whose network namespace it joine
   }
   const [first, then] = ["2026-12-27T12:00:00Z", "2026-12-27T12:00:01Z"];
   assert.deepEqual(joined(at(first, ended(0)), at(then)), left("tool.http, whose network namespace it joined, has ended"));
-  for (const [relay, tool] of [[undefined, then], [first, undefined], [first, "yesterday"]]) {
+  for (const [relay, tool] of [[undefined, then], [first, undefined], [first, "yesterday"], [first, first]]) {
     assert.deepEqual(joined(at(relay), at(tool)), left("the engine does not say whether tool.http, whose network namespace it joined, was started after it"));
   }
   // One that has ended is started in the namespace the other has then.
@@ -94,7 +95,7 @@ async function cleared(containers, exec = (e) => e.exec) {
   const kept = await clearLastRun(containers, services, { exec: exec(e), engine: "docker", project: "shop", log: (line) => said.push(line) });
   return { kept, asked: e.calls, said, left: e.left() };
 }
-const removing = (service, how) => `cloister cluster up: ${service} does not run (${how}): removing its container, and what it wrote outside a declared state, for compose to make a new one (ADR-0078 §8)`;
+const REMOVING = "cloister cluster up: removing each container that does not run, and what it wrote outside a declared state, for compose to make a new one (ADR-0078 §8):";
 
 test("each container that has ended is removed with its anonymous volumes, and the end of a failed one's log is printed first; one that runs is left alone (ADR-0078 §8)", async () => {
   assert.deepEqual(await cleared([
@@ -104,7 +105,7 @@ test("each container that has ended is removed with its anonymous volumes, and t
   ]), {
     kept: [],
     asked: ["docker logs --tail 10 c-tool", "docker rm --volumes c-tool", "docker rm --volumes c-tool.http"],
-    said: [removing("tool", "exit 1"), "  | listening", "  | panic: \\u001b[31mno such file", "  | exit", removing("tool.http", "exit 0")],
+    said: [REMOVING, "  tool: exit 1", "    | listening", "    | panic: \\u001b[31mno such file", "    | exit", "  tool.http: exit 0"],
     left: ["c-router"],
   });
   assert.deepEqual(await cleared([container("router")]), { kept: [], asked: [], said: [], left: ["c-router"] });
@@ -116,15 +117,18 @@ test("a container left behind is stopped, and then removed as one that has ended
   assert.deepEqual(await cleared([tool, container("tool.http", { state: { StartedAt: "2026-12-27T12:00:01Z" } })]), {
     kept: [],
     asked: ["docker stop c-tool", LISTED, "docker container inspect c-tool c-tool.http", "docker rm --volumes c-tool"],
-    said: [`${stopping} was started after it (ADR-0091 §3)`, removing("tool", "exit 137")],
+    said: [`${stopping} was started after it (ADR-0091 §3)`, REMOVING, "  tool: exit 137"],
     left: ["c-tool.http"],
   });
   assert.deepEqual(await cleared([container("tool.http", { state: ended(1) }), tool]), {
     kept: [],
     asked: ["docker stop c-tool", LISTED, "docker container inspect c-tool.http c-tool", "docker rm --volumes c-tool", "docker logs --tail 10 c-tool.http", "docker rm --volumes c-tool.http"],
-    said: [`${stopping} has ended (ADR-0091 §3)`, removing("tool", "exit 137"), removing("tool.http", "exit 1")],
+    said: [`${stopping} has ended (ADR-0091 §3)`, REMOVING, "  tool: exit 137", "  tool.http: exit 1"],
     left: [],
   });
+  // Each of them is.
+  const { kept, left } = await cleared([container("tool", { joins: "c-gone" }), container("web", { joins: "c-gone" })]);
+  assert.deepEqual([kept, left], [[], []]);
 });
 
 test("what cannot be stopped, described again or removed is why nothing may start, and nothing after it is touched", async () => {
@@ -140,5 +144,5 @@ test("what cannot be stopped, described again or removed is why nothing may star
   assert.deepEqual([unlisted.kept, unlisted.asked, unlisted.left], [["the engine does not say which containers shop has (Error: no)"], ["docker stop c-tool"], ["c-tool", "c-web"]]);
 
   const unremoved = await cleared([container("api", { state: ended(0) }), over], failing("rm", no));
-  assert.deepEqual([unremoved.kept, unremoved.said, unremoved.left], [["api's container could not be removed (Error: no)"], [removing("api", "exit 0")], ["c-api", "c-web"]]);
+  assert.deepEqual([unremoved.kept, unremoved.said, unremoved.left], [["api's container could not be removed (Error: no)"], [REMOVING, "  api: exit 0"], ["c-api", "c-web"]]);
 });

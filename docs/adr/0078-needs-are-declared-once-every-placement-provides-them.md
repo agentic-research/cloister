@@ -498,13 +498,15 @@ Rejected:
   keeps about 1.9 GB there (measured in CI on 2026-12-27).
 - **`compose up --force-recreate`.** It makes every container anew, the ones
   that run too.
-- **Removing them when the run ends.** A machine that loses power, or a `up`
+- **Removing them when the run ends.** A machine that loses power, or an `up`
   killed outright, runs nothing at its end.
 
 Held by `cli/test/cluster/compose-containers.test.mjs`, which holds which
 containers go, in what order and what is said of each, and by CI's
 compose-serves job, which kills each container of the default cluster in turn
-and holds that its bundle then serves from another.
+and holds that its bundle then serves from another. The order is podman's: it
+does not remove a container whose network namespace another has joined, and
+docker does (tried on 2026-12-27, Docker 29.4.2 and podman 5.7.0).
 
 ## Consequences
 
