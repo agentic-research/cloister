@@ -57,6 +57,7 @@ services:
       - "/work"
     network_mode: "service:mache.mcp"
     # not published: port "mcp" (7532) is exposed "cluster", so it is reached through the connections to this bundle only. expose = "edge" publishes it on 127.0.0.1
+    user: "${CLOISTER_WORKSPACE_USER:-}"
     volumes:
       - type: bind
         source: "${CLOISTER_WORKSPACE:-.}"

@@ -250,6 +250,7 @@ export const LAYERS = Object.freeze({
   "cli/lib/cluster/compose-up.mjs": "driver/compose",
   "cli/lib/cluster/http-networks.mjs": "driver/compose",
   "cli/lib/cluster/socket-dirs.mjs": "driver/compose",
+  "cli/lib/cluster/workspace-user.mjs": "driver/compose",
   "cli/lib/cluster/up.mjs": "driver/microvm",
   "cli/lib/cluster/edge-relay.mjs": "driver/microvm",
   "cli/lib/runtime/": "driver/microvm",

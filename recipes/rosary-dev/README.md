@@ -48,8 +48,9 @@ the gateway, `mache.mcp`, runs the same image
 
 mache and rosary are given one directory of yours, at `/work`: the one
 `CLOISTER_WORKSPACE` names, or the scaffold itself when that is unset. Name the
-checkout they are to work on. Both images run as user 65532, so on Linux they
-write only where that user may.
+checkout they are to work on. `task up` runs both as that directory's owner, so
+what they write there is yours, and it says who that is
+([ADR-0078 §3](https://github.com/agentic-research/cloister/blob/main/docs/adr/0078-needs-are-declared-once-every-placement-provides-them.md)).
 
 ## Before it admits a call
 

@@ -7,10 +7,10 @@
 // `$$` is one `$` (compose-spec, "Interpolation"). A value cloister writes is
 // what the process is given, whatever environment runs compose, so every `$`
 // in one is written doubled. Compose fills in two kinds of value on purpose,
-// each written as it is: an `Interpolation`, the operator's workspace
-// (workspace.mjs, ADR-0078), and a `Required`, a secret the gateway's host
-// reads, which compose refuses to start without (emit-compose.mjs, ADR-0074
-// §4).
+// each written as it is: an `Interpolation`, the operator's workspace and who
+// a bundle given it runs as (workspace.mjs, ADR-0078 §3), and a `Required`, a
+// secret the gateway's host reads, which compose refuses to start without
+// (emit-compose.mjs, ADR-0074 §4).
 //
 // The file is a YAML document the `yaml` package serializes, not text put
 // together line by line, so no value can end a quoted scalar, start a line of
