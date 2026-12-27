@@ -1821,6 +1821,10 @@ test("routes: full repository fixture (health + fixed mounts + identity + mcp) r
                 },
               },
             ],
+            attests: [
+              { tool: "bead_close", beadId: "/id" },
+              { tool: "bead_compact", beadId: "" },
+            ],
           },
         },
       },
@@ -1833,6 +1837,33 @@ test("routes: full repository fixture (health + fixed mounts + identity + mcp) r
   assert.deepEqual(back.routes, cluster.routes, "round-trip must preserve all routes");
   const t2 = clusterToToml(back);
   assert.equal(t2, t1, "rich-routes canonical form must be byte-stable");
+});
+
+test("routes: an mcp route that attests no tool's calls says nothing of them in emitted TOML", async () => {
+  const cluster = {
+    metadata: { name: "attests-none", version: "0.0.1" },
+    bundles: [],
+    wires: [],
+    inputs: [],
+    routes: [
+      {
+        path: "/mcp",
+        kind: {
+          mcp: {
+            backends: [
+              { name: "bead", handlesPrefix: "bead_", kind: { durableObject: { binding: "BEAD_STORE", keyArg: "repo", tools: [] } } },
+            ],
+            attests: [],
+          },
+        },
+      },
+    ],
+    gateway: EMPTY_GATEWAY,
+    inspect: EMPTY_INSPECT,
+  };
+  const toml = clusterToToml(cluster);
+  assert.deepEqual(Object.keys(parseToml(toml).routes[0].mcp), ["backends"]);
+  assert.deepEqual((await parseTomlToCluster(toml)).routes, cluster.routes);
 });
 
 // ── cloister-c919d7 / ADR-0031 Phase 4a — [gateway] bidi round-trip ─────

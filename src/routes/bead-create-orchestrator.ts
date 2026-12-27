@@ -30,17 +30,17 @@
 // So a bead the store's tools show has its attestation, in its peer's chain
 // or pending, whenever this ends (ADR-0012, amended 2026-12-26).
 //
-// With `BEAD_STORAGE_BACKEND = "rsry"` step 3 is rosary's `rsry_bead_create`.
-// Rosary shows a bead as it writes it, and this module gives TrustStore the
-// attestation once rosary has answered (`attest`).
+// A bead another server writes, rosary's `rsry_bead_create` among them, is not
+// this module's: the gateway attests the call where its route says so
+// (./attested-call.ts).
 //
 // ## Why this lives in `src/routes/` and not `src/manifest/backends/`
 //
 // `bead_create` is the ONE bead tool that takes the cross-DO path. The
 // store's other tools stay inside it: `bead_search` and `bead_list` read,
 // and `bead_update`, `bead_close` and `bead_comment` write, each in one
-// transaction, per the §13.4 audit — they don't participate in the cross-DO
-// state-boundary contract. Rather
+// transaction, whose calls the gateway attests as it does another server's
+// tool's (./attested-call.ts). Rather
 // than thread the orchestrator through `DurableObjectToolBackend.invoke`
 // (which would require a per-method discriminator + complicate the generic
 // backend), the `McpEdgeRoute.callTool` happy path is intercepted ONLY for
@@ -74,22 +74,12 @@
 //   - The caller leaves → the run goes on to its end (`afterAnswer`).
 
 import type { Env, Bead, BeadPriority, BeadState } from "../types.ts";
-import { addressed } from "../core-env.ts";
-import {
-  INTERNAL_ERROR,
-  JsonRpcInvocationError,
-  boundedQuote,
-  isTextBlock,
-  textOf,
-  type CallToolResult,
-} from "../backends.ts";
-import { upstreamToolCall } from "../mcp-client.ts";
+import { INTERNAL_ERROR, JsonRpcInvocationError } from "../backends.ts";
 import { beadCanonicalBytesV1 } from "../storage/bead-canonical.ts";
 import type { Digest } from "../storage/types.ts";
 import type { AttestationWrite } from "../storage/peer-attestations.ts";
 import { blobStoreStub } from "../blob-store.ts";
 import { beadStoreStub, newBeadId } from "../beads.ts";
-import { attest } from "../trust-store.ts";
 import type { AfterAnswer } from "../router.ts";
 import { toolArguments } from "../tool-schemas/arguments.ts";
 import type { ArgsOf } from "../tool-schemas/index.ts";
@@ -255,8 +245,8 @@ export interface BeadCreated {
  * (-32602), and where a store fails (-32603; "Failure semantics" above).
  *
  * A handoff that has begun ends, though its caller has gone: the runtime
- * cancels what a request started once its caller leaves, rosary's answer
- * among it, unless the request is told to wait for it.
+ * cancels what a request started once its caller leaves, unless the request is
+ * told to wait for it.
  */
 export function runBeadCreateOrchestrator(args: BeadCreateRun): Promise<BeadCreated> {
   const run = handOff(args);
@@ -293,8 +283,7 @@ async function handOff(args: BeadCreateRun): Promise<BeadCreated> {
   const requestHash = await putBlob(blobStore, args.context.requestCanon);
   const digest = await putBlob(blobStore, beadCanonicalBytesV1(bead));
 
-  // The write the bead is owed, but for the bead's id, which is the store's
-  // that writes the bead.
+  // The write the bead is owed, but for the bead's id, which its store adds.
   const attestation: Omit<AttestationWrite, "beadId"> = {
     peerFingerprint: args.context.peerFp,
     contentHash:     digest,
@@ -308,45 +297,22 @@ async function handOff(args: BeadCreateRun): Promise<BeadCreated> {
     nowMs:           args.nowMs,
   };
 
-  // ── Step 2: write the bead, and the attestation it is owed. Branch on
-  //           BEAD_STORAGE_BACKEND (cloister-decf0d / ADR-0033 D5
-  //           amendment): default "do" uses cloister's BeadStore
-  //           DurableObject (legacy path), which carries the handoff through;
-  //           "rsry" writes via rsry's MCP `rsry_bead_create` over
-  //           ROSARY_BUNDLE, landing the row in bd-managed Dolt.
-  if (bedStorageBackend(args.env) === "do") {
-    emitBeadStoreDoDeprecationWarningOnce();
-    await writeBeadToBeadStore(args.env, bead, attestation);
-    return { id: bead.id, title: bead.title, state: bead.state, content_hash: digest };
-  }
-  const row = await createBeadViaRsry(args.env, { ...a, id: bead.id, content_hash: digest });
-  await attestRsryBead(args.env, { ...attestation, beadId: row.id });
-  return { ...row, content_hash: digest };
-}
-
-// ── cloister-decf0d: BEAD_STORAGE_BACKEND dispatch (sub-bead 2 of c8b907) ─
-
-/**
- * Resolve the bead-storage backend from env. Unknown / empty / undefined
- * values default to "do" — the legacy BeadStore DurableObject path. Per
- * ADR-0033 D5 amendment 2026-06-24, "rsry" routes step 2 through rsry's
- * MCP `rsry_bead_create` tool, landing the row in bd-managed Dolt.
- */
-export function bedStorageBackend(env: Env): "do" | "rsry" {
-  const raw = (env.BEAD_STORAGE_BACKEND ?? "").trim().toLowerCase();
-  return raw === "rsry" ? "rsry" : "do";
+  // ── Step 2: write the bead, and the attestation it is owed, which the
+  //           bead's store hands to TrustStore before it shows the bead.
+  emitBeadStoreDoDeprecationWarningOnce();
+  await writeBeadToBeadStore(args.env, bead, attestation);
+  return { id: bead.id, title: bead.title, state: bead.state, content_hash: digest };
 }
 
 /**
- * One-shot deprecation log for the legacy BeadStore-DO path. Per c8b907
- * sub-bead 3 prep: operators on the default ("do") backend get a clear
- * signal that they're on the path scheduled for deletion in `cloister-f34f7b`.
- * One emit per cold-start; not per-request.
+ * One-shot deprecation log for the gateway's own bead store, which goes once
+ * rosary keeps every bead (ADR-0033, `cloister-f34f7b`). It says what to do
+ * until then: create a bead with rosary's own tool, whose calls the gateway
+ * attests where its route says so (./attested-call.ts).
  *
  * Structured JSON so log aggregators can alert on the event without
- * needing string parsing. The `bead` field tracks the actual deletion
- * bead (sub-bead 3) so operators can subscribe to its closure to know
- * when the default flips.
+ * needing string parsing. The `deprecation` field names the bead the removal
+ * lands with, so operators can subscribe to its closure.
  *
  * Module-level state so the cold-start guard survives across requests in
  * the same isolate. Per-isolate scope is the right granularity — log once
@@ -361,10 +327,9 @@ function emitBeadStoreDoDeprecationWarningOnce(): void {
   console.warn(JSON.stringify({
     event:        "bead_create.legacy_backend",
     backend:      "do",
-    deprecation:  "cloister-f34f7b — BEAD_STORAGE_BACKEND default flips to 'rsry' in a future release",
-    actionable:   "set BEAD_STORAGE_BACKEND=\"rsry\" to opt into the new backend now",
-    parent_epic:  "cloister-c8b907",
-    related_adr:  "ADR-0033 D5 amendment (2026-06-24)",
+    deprecation:  "cloister-f34f7b: the gateway's own bead store goes, and rosary keeps the beads",
+    actionable:   "create beads with rosary's rsry_bead_create, and name it in the /mcp route's attests",
+    related_adr:  "ADR-0033, amended 2026-12-27",
   }));
 }
 
@@ -378,7 +343,7 @@ export function __resetBeadStoreDoWarnedForTest(): void {
 }
 
 /**
- * Legacy Step 2 — BeadStore DurableObject, per-repo. The store writes the
+ * Step 2 — BeadStore DurableObject, per-repo. The store writes the
  * bead step 1 hashed, as it is, so the row is what the attestation names, and
  * shows it once TrustStore has the attestation (`BeadStore.writeBead`).
  * Throws JsonRpcInvocationError, with the store's words, when it does not or
@@ -397,113 +362,4 @@ async function writeBeadToBeadStore(
       `bead_create: BeadStore.writeBead failed: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
-}
-
-/**
- * Attest the bead rosary wrote, which it shows already. The write names the
- * bead by the id rosary answered: its row has no `content_hash`, and the
- * §13.4 audit joins the two by that id (cloister-dea77c).
- *
- * A TrustStore that takes nothing refuses the call, and the message names the
- * bead, so an operator can ask whether its attestation landed
- * (`TrustStore.attestationsForBead`).
- */
-async function attestRsryBead(env: Env, write: AttestationWrite): Promise<void> {
-  try {
-    await attest(env, write);
-  } catch (err) {
-    throw new JsonRpcInvocationError(
-      INTERNAL_ERROR,
-      `bead_create: rosary wrote bead ${write.beadId}, and TrustStore took no attestation of it ` +
-      `(content_hash=${write.contentHash}): ${err instanceof Error ? err.message : String(err)}`,
-    );
-  }
-}
-
-/**
- * cloister-decf0d sub-bead 2 — write step 2 via rsry's `rsry_bead_create`
- * MCP tool. The wire is a single `tools/call` JSON-RPC over the rosary
- * bundle's service binding (preferred) OR the URL var fallback (dev).
- *
- * The rsry bead row does NOT carry `content_hash` (rosary's `issues`
- * table predates ADR-0003 content-addressing — verified 2026-06-24 via
- * `rs/rosary/src/dolt/migrate.rs`). The audit chain reconstitutes via
- * the bead_id column on `peer_attestations` (sub-bead 1, cloister-dea77c).
- *
- * The call is made, and its answer read, as every backend calls a tool
- * (`upstreamToolCall`): rsry's refusals are named as an upstream's, and its
- * result is held to MCP's schema (`upstreamToolResult`). Its `isError` stops
- * the handoff with rsry's own text, bounded, before an attestation is
- * made. The bead row is its `structuredContent`, else the
- * JSON of its one text block, re-shaped to `{id, title, state}` (ADR-0015,
- * amendment 2026-12-21).
- */
-export async function createBeadViaRsry(
-  env:    Env,
-  params: Record<string, unknown>,
-): Promise<{ id: string; title: string; state: BeadState }> {
-  // ROSARY_BUNDLE, the gateway's one name for its connection to rosary
-  // (ADR-0075 §13), is the service binding a production gateway calls,
-  // addressed to the authority its host dials rosary at (§18). A local dev
-  // run names rsry's MCP endpoint by URL instead (ROSARY_MCP_URL). A refusal
-  // or a failure to reach rsry throws, so no attestation is written (§13.4).
-  const binding = env.ROSARY_BUNDLE;
-  const url     = typeof env.ROSARY_MCP_URL === "string" ? env.ROSARY_MCP_URL : "";
-  let result: CallToolResult;
-  if (binding && typeof binding.fetch === "function") {
-    result = await upstreamToolCall("rsry", binding, addressed(env, "ROSARY_BUNDLE", "/mcp"), "rsry_bead_create", params);
-  } else if (url.length > 0) {
-    result = await upstreamToolCall("rsry", { fetch: (request) => fetch(request) }, url, "rsry_bead_create", params);
-  } else {
-    throw new JsonRpcInvocationError(
-      INTERNAL_ERROR,
-      "bead_create rsry-mode: neither ROSARY_BUNDLE service binding nor ROSARY_MCP_URL is wired",
-    );
-  }
-
-  // A result whose `isError` is set is the tool's own failure: no row was
-  // written, so the chain stops here, with rsry's words. Otherwise the row is
-  // the tool's structured result, or, from a tool that writes none, the JSON
-  // its one text block holds (MCP has a tool that writes both write the
-  // second as the first's serialization).
-  if (result.isError === true) {
-    throw new JsonRpcInvocationError(
-      INTERNAL_ERROR,
-      `bead_create: rsry_bead_create failed: ${boundedQuote(textOf(result)) || "it wrote no text"}`,
-    );
-  }
-  let parsed: { id?: string; title?: string; state?: BeadState };
-  if (result.structuredContent !== undefined) {
-    parsed = result.structuredContent as { id?: string; title?: string; state?: BeadState };
-  } else {
-    const texts = result.content.filter(isTextBlock);
-    if (texts.length !== 1 || result.content.length !== 1) {
-      throw new JsonRpcInvocationError(
-        INTERNAL_ERROR,
-        "bead_create rsry-mode: rsry's result holds no structured content and not one text block",
-      );
-    }
-    try {
-      parsed = JSON.parse(texts[0]!.text) as { id?: string; title?: string; state?: BeadState };
-    } catch (e) {
-      throw new JsonRpcInvocationError(
-        INTERNAL_ERROR,
-        `bead_create rsry-mode: rsry returned non-JSON tool result: ${e instanceof Error ? e.message : String(e)}`,
-      );
-    }
-  }
-  if (typeof parsed !== "object" || parsed === null) {
-    throw new JsonRpcInvocationError(INTERNAL_ERROR, "bead_create rsry-mode: rsry's result is not a bead row");
-  }
-  if (typeof parsed.id !== "string") {
-    throw new JsonRpcInvocationError(
-      INTERNAL_ERROR,
-      "bead_create rsry-mode: rsry response missing `id` field",
-    );
-  }
-  return {
-    id:    parsed.id,
-    title: typeof parsed.title === "string" ? parsed.title : String(params.title ?? ""),
-    state: parsed.state ?? ("open" as BeadState),
-  };
 }

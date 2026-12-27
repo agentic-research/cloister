@@ -10,9 +10,7 @@
   and names the bead, which the store shows later. A client that asks again
   makes a second one.
 - A handoff that has begun ends, though its caller has gone.
-- This is cloister's own bead store. With `BEAD_STORAGE_BACKEND = "rsry"` the
-  bead is rosary's to show
-  ([threat model](docs/security/threat-model.md) §11 row H.9).
+- This is cloister's own bead store. A bead rosary writes is rosary's to show.
 - The bead store's alarm logs `staged_bead_shown` for each bead it shows and
   `attempt_failed` for each it could not. The trust store's alarm counts a
   write that had landed with the ones it lands (`pending_landed`), and no

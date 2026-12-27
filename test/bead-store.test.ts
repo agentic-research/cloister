@@ -199,6 +199,23 @@ describe("a bead tool that names a bead the store does not hold", () => {
   });
 });
 
+describe("bead_update and bead_close", () => {
+  it("change the bead they name, and answer with its id", async () => {
+    const repoPath = repo();
+    const bead: Bead = {
+      id: "0000cafe", title: "open", description: "", state: "open", priority: 0, labels: [],
+      created_at: "2020-09-13 12:26:40", updated_at: "2020-09-13 12:26:40", repo: repoPath,
+    };
+    await beadStoreStub(gatewayEnv, repoPath).writeBead(bead, await attestationOf(bead, PEER));
+    const { id } = bead;
+    expect(await storeToolValue(gatewayEnv, repoPath, "bead_update", { repo: repoPath, id, title: "in hand" }))
+      .toEqual({ id, updated: true });
+    expect(await storedBead(gatewayEnv, repoPath, id)).toMatchObject({ title: "in hand", state: "open" });
+    expect(await storeToolValue(gatewayEnv, repoPath, "bead_close", { repo: repoPath, id })).toEqual({ id, closed: true });
+    expect(await storedBead(gatewayEnv, repoPath, id)).toMatchObject({ title: "in hand", state: "done" });
+  });
+});
+
 describe("bead_comment", () => {
   it("writes the comment and the bead's updated_at together", async () => {
     const repoPath = repo();
@@ -208,7 +225,7 @@ describe("bead_comment", () => {
     };
     await beadStoreStub(gatewayEnv, repoPath).writeBead(bead, await attestationOf(bead, PEER));
     expect(await storeToolValue(gatewayEnv, repoPath, "bead_comment", { repo: repoPath, id: bead.id, body: "looks good" }))
-      .toEqual({ commented: true });
+      .toEqual({ id: bead.id, commented: true });
     expect((await storedBead(gatewayEnv, repoPath, bead.id))?.updated_at).not.toBe(bead.updated_at);
     expect(await commentCount(repoPath)).toBe(1);
   });
@@ -314,7 +331,7 @@ describe("bead_list and bead_search, a page at a time", () => {
     // Written now, each is the newest by updated_at: one on the page read, one on the next.
     for (const id of [order[0]!, order[100]!]) {
       expect(await storeToolValue(gatewayEnv, repoPath, "bead_update", { repo: repoPath, id, title: "written between pages" }))
-        .toEqual({ updated: true });
+        .toEqual({ id, updated: true });
     }
     const second = await storeToolValue<BeadPage>(gatewayEnv, repoPath, "bead_list", { repo: repoPath, cursor: first.nextCursor });
     expect(second.beads.map((each) => [each.id, each.title])).toEqual([[order[100]!, "written between pages"]]);

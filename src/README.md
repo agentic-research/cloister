@@ -28,7 +28,8 @@ src/
 │   ├── lease-middleware.ts        # Interlace lease verification (ADR-0007); gates /mcp + disclosure
 │   ├── web-page.ts                # which web pages the operator names (ALLOWED_ORIGINS; ADR-0015)
 │   ├── gateway-names.ts           # which hosts the gateway answers to (ALLOWED_HOSTS; ADR-0002)
-│   ├── bead-create-orchestrator.ts# Cross-DO bead_create handoff (ADR-0012 / §13.4) — Step 2 routes by BEAD_STORAGE_BACKEND env var (cloister-c8b907)
+│   ├── bead-create-orchestrator.ts# Cross-DO bead_create handoff (ADR-0012 / §13.4)
+│   ├── attested-call.ts           # the record of a call the /mcp route attests (ADR-0012)
 │   ├── disclosure.ts              # GET /interlace/peers/{fp} (peer attestation chain)
 │   ├── ca-bundle.ts               # GET /interlace/ca-bundle/[epoch] (RECEIPTS.md §2.3)
 │   ├── receipt-emitter.ts         # Interlace-Receipt header construction (RECEIPTS.md)

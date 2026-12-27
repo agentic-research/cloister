@@ -609,10 +609,13 @@ export interface Connection {
 export const McpRouteSpecSchema: z.ZodType<McpRouteSpec> = z.lazy(() =>
   z.object({
     backends: z.array(BackendSchema).readonly().default([]),
+    /** The tools whose calls the gateway attests. It keeps each call's request and answer. */
+    attests: z.array(AttestedToolSchema).readonly().default([]),
   }).strict());
 
 export interface McpRouteSpec {
   backends: readonly Backend[];
+  attests: readonly AttestedTool[];
 }
 
 export const ServiceBindingProxySpecSchema: z.ZodType<ServiceBindingProxySpec> = z.lazy(() =>
@@ -675,6 +678,20 @@ export interface Backend {
   name: string;
   handlesPrefix: string;
   kind: { durableObject: DoBackend } | { serviceBinding: ServiceBindingBackend } | { udsForward: UdsForwardBackend } | { leylineNet: LeylineNetBackend } | { mcpProxy: HttpForwardBackend };
+}
+
+/** A tool the gateway attests each call of: what was asked, and what was answered. */
+export const AttestedToolSchema: z.ZodType<AttestedTool> = z.lazy(() =>
+  z.object({
+    /** The tool's name, as the route lists it. */
+    tool: z.string().default(""),
+    /** Where the tool's answer names the bead it wrote: a JSON Pointer such as '/id'. Empty when the answer names none. */
+    beadId: z.string().default(""),
+  }).strict());
+
+export interface AttestedTool {
+  tool: string;
+  beadId: string;
 }
 
 export const DoBackendSchema: z.ZodType<DoBackend> = z.lazy(() =>

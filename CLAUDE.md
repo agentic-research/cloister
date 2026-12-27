@@ -435,7 +435,8 @@ says. Don't edit `CHANGELOG.md`; `task changelog:fold` writes it.
   does, a run that fails too (`runAlarm`, `src/storage/alarm.ts`; ADR-0012,
   amended twice 2026-12-24 and twice 2026-12-26). `applyAttestation` takes a
   write whatever becomes of its row: one the chain does not take, it keeps
-  pending itself. A test of a
+  pending itself, known by its peer, its request and its content (amended
+  2026-12-27). A test of a
   pending row puts it in the store with `holdPending` or `leavePending`, or
   runs the alarm with `runAlarmAfter` (`test/helpers/trust-store.ts`): the
   pool runs an alarm by the machine's clock. A test that needs a store's write to fail has its
@@ -478,9 +479,8 @@ says. Don't edit `CHANGELOG.md`; `task changelog:fold` writes it.
 - **Cross-DO `bead_create` orchestration lives in
   `src/routes/bead-create-orchestrator.ts`** — runs the ADR-0012 handoff
   (BlobStore.put → BeadStore.writeBead → TrustStore.applyAttestation) for the
-  one state-boundary
-  write that participates in the §13.4 audit. `writeBead` carries the rest of
-  it through: it stages the bead and the attestation it is owed, where no tool
+  one tool that makes a bead in the gateway's own store. `writeBead` carries
+  the rest of it through: it stages the bead and the attestation it is owed, where no tool
   reads them, hands the attestation to TrustStore, and shows the bead once
   TrustStore has it. Its store's alarm takes up a bead left staged, and the
   runtime holds the run to its end though its caller leaves (ADR-0012, amended
@@ -500,6 +500,19 @@ says. Don't edit `CHANGELOG.md`; `task changelog:fold` writes it.
   2026-12-22 and 2026-12-23). The `beads.content_hash` column links bead rows to
   their canonical-bytes digest. Per cloister-492c08; threat model §8 +
   §11 row H.5.
+- **A call of any other tool that writes a bead is attested around the call:
+  `src/routes/attested-call.ts`** (ADR-0012, amended 2026-12-27). Rosary shows
+  a bead as it writes it, and the store's own `bead_update`, `bead_close` and
+  `bead_comment` change one in place, so what the gateway attests is the call:
+  a row of what was asked, before the backend is asked, and a row of what was
+  answered, before the client is, with the two digests the call's receipt
+  commits to. The `/mcp` route names the tools (`[[routes.mcp.attests]]`), and
+  `checkGateway` refuses one no backend of the route can list.
+  `test/manifest/attested-tools.test.ts` says of every tool of the gateway's
+  own store, and of every one rosary's `server.json` names, whether it writes a
+  bead for its caller, so a rosary upgrade that brings a tool fails until
+  someone has read what it does. Don't map `bead_create` onto rosary's tool:
+  the two take different arguments (ADR-0033, Amendment 3).
 - **Inputs wire by capability, not by hand** — an input declares
   `provides` / `requires` (studs / anti-studs) and the matchmaker
   (`cli/lib/cluster/capability-matchmaker.mjs`, ADR-0027) resolves them during
@@ -785,14 +798,6 @@ is tracked in the `mcp-spec-alignment` thread; draft SEP at
 
 ## Operator-facing knobs (2026-06-24 additions)
 
-- **`BEAD_STORAGE_BACKEND`** (env var, optional, default `"do"`) — per
-  ADR-0033 D5 amendment + cloister-c8b907 migration. Switches Step 2 of
-  the bead-create orchestrator between cloister's BeadStore DurableObject
-  (`"do"`) and rsry's `rsry_bead_create` MCP tool via ROSARY_BUNDLE
-  (`"rsry"`). Both paths preserve the §13.4 audit chain via the bead_id
-  link on `peer_attestations` (cloister-dea77c). When unset / unknown,
-  defaults to `"do"` with a one-shot deprecation warning per
-  cloister-f34f7b.
 - **`perTenant: Bool` on BundleSpec** (cluster.toml, default false) —
   per ADR-0034 + cloister-cedcf3. Operator declares a bundle as
   tenant-scoped, and the compose file runs it as one service per tenant

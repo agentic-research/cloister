@@ -1,6 +1,6 @@
 # interlace-spec 0.2.0 amendment: a disclosure page a verifier can check (amends 0.1.0 §4.2, §5.1 and §6)
 
-> **Status**: Draft, 2026-12-24.
+> **Status**: Draft, 2026-12-24; §2.1 and §5's step 6 added 2026-12-27.
 > **Target version**: interlace-spec 0.2.0. Each change here is one
 > [0.1.0](../0.1.0/README.md) §7 admits in v0.1.x: a record type added to
 > the stream, and fields added to a record, which a reader of 0.1.0 passes
@@ -26,9 +26,9 @@ the record did not carry them.
 0.1.0 §6 rests its claim on the lease counter chain and has the endpoint
 surface it. No record carried the counter.
 
-§2 adds the request to each attestation record, §3 the counter to each
-page, and §4 a bound on a page's size. §5 says how a verifier checks a
-record.
+§2 adds the request to each attestation record and says which rows a call
+makes that its actor attests, §3 adds the counter to each page, and §4 a
+bound on a page's size. §5 says how a verifier checks a record.
 
 ## 2. The request a row's signature covers
 
@@ -65,6 +65,36 @@ An attestation record carries two more fields, after `created_at`:
 A pending record (0.1.0 §4.3, §5.1) carries `request_hash` too, after
 `last_attempt_at`: the request the row its retry writes will name, or
 `null` for one enqueued before its actor kept requests.
+
+### 2.1 The rows of a call its actor attests
+
+A row names a state write by the digest of what was written. An actor may
+also carry out a call by asking another server, or by a tool of its own
+whose write it names by no digest. It can attest the call instead: what it
+was asked, and what it answered. That is two rows of the one request, told
+apart by their `content_type`:
+
+| `content_type` | `content_hash` is the SHA-256 of | The actor writes the row |
+|---|---|---|
+| `request/v1` | the request's canonical bytes, so it equals `request_hash` | before it asks anything to carry the call out |
+| `answer/v1` | the body of its answer | before it sends the answer |
+
+They are the two digests a receipt for the answer commits to
+([RECEIPTS.md](RECEIPTS.md) §2.1, `request_hash` and `body_hash`), so a
+peer that kept the receipt it was returned matches both rows to it.
+
+The answer is attested whatever it says, a refusal as well as a result. An
+actor that can record neither the first row nor its pending write (0.1.0
+§4.3) answers with an error and does not have the call carried out. One
+that can record neither of the second answers with an error that says the
+call was given out.
+
+So a `request/v1` record whose request has no `answer/v1` record says that
+the actor recorded no answer yet, and nothing of what became of the call.
+The call may be in progress, or its actor may have ended before the answer.
+A row that waited lands after rows written since, so the two may stand in
+either order, with other rows between them, and one of them may be a
+pending record.
 
 ## 3. The lease counter on each page
 
@@ -145,6 +175,8 @@ not `null`:
    ```
 
    The body is the call that made the write.
+6. When `R.content_type` is `request/v1`, refuse the record unless
+   `R.content_hash` equals `R.request_hash` (§2.1).
 
 A record whose `request_b64` is `null` cannot be checked from the page,
 whether its `request_hash` is `null` or names a request the actor's store
@@ -152,11 +184,14 @@ does not hold. Nor can a record with no `request_b64`, as a 0.1.0 actor
 writes it. A verifier reports each so and never as passing. A page step 1
 refuses has no record to report.
 
-Steps 2 to 5 hold the row to a request its peer signed. They do not derive
-`content_hash` from it: that is the digest of the state write the actor
-made for the call, whose bytes may hold values the actor chose (cloister's
-bead holds an id and a creation time the gateway writes). A verifier holds
-the content to the call through the store that keeps it.
+Steps 2 to 5 hold the row to a request its peer signed, and step 6 the
+content of a `request/v1` row to that request. No step derives the
+`content_hash` of any other row. It is the digest of the state write the
+actor made for the call, whose bytes may hold values the actor chose
+(cloister's bead holds an id and a creation time the gateway writes), and a
+verifier holds that content to the call through the store that keeps it. Or
+it is the digest of the answer the actor gave (`answer/v1`), which the
+receipt the peer was returned commits to.
 
 A page admitted under a lease carries its receipt (RECEIPTS.md §2.6),
 whose signature is over the page's bytes: the counter record and every
@@ -175,7 +210,9 @@ records where each value comes from (`sources`), the page's lines
 (`verification`). Three lists follow. Each entry holds the keys its
 verifier holds (`held_master_public_keys`), a header's `master_public_key`
 and a whole record: pages and records every step passes, at each end of
-step 5's bound and after a rotation (`accepted`); ones a verifier refuses,
-each with the step that refuses it (`rejections`); and records it cannot
-check (`not_checkable`). The records whose request is not the shared one
-are signed by the key the certificate binds.
+step 5's bound, after a rotation, and as the two rows of a call its actor
+attests (`accepted`); ones a verifier refuses, each with the step that
+refuses it (`rejections`); and records it cannot check (`not_checkable`).
+The records whose request is not the shared one are signed by the key the
+certificate binds. The `answer/v1` record's entry holds the answer its
+`content_hash` is the digest of (`answer_body`).

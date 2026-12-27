@@ -19,7 +19,7 @@ import { INTERNAL_ERROR, INVALID_PARAMS, JsonRpcInvocationError } from "../../sr
 import { beadStoreStub } from "../../src/beads.ts";
 import { blobStoreStub } from "../../src/blob-store.ts";
 import type { AfterAnswer } from "../../src/router.ts";
-import { runBeadCreateOrchestrator } from "../../src/routes/bead-create-orchestrator.ts";
+import { __resetBeadStoreDoWarnedForTest, runBeadCreateOrchestrator } from "../../src/routes/bead-create-orchestrator.ts";
 import { beadCanonicalBytesV1, beadCanonicalDigestV1 } from "../../src/storage/bead-canonical.ts";
 import { digestBytes } from "../../src/storage/canonical.ts";
 import { RETRY_BACKOFF_MS } from "../../src/storage/pending-attestations.ts";
@@ -146,6 +146,24 @@ describe("bead_create's arguments are its schema's", () => {
     expect(calls).toEqual([]);
     expect(await attested(peerFp)).toEqual({ chain: [], pending: [] });
     expect(await storedBeads(gatewayEnv, repoPath)).toEqual([]);
+  });
+});
+
+describe("the gateway's own bead store is one that goes (ADR-0033, amended 2026-12-27)", () => {
+  it("an isolate says so once, however many beads it creates, and names the tool that makes one in rosary", async () => {
+    __resetBeadStoreDoWarnedForTest();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    for (const title of ["one", "two", "three"]) await create({ repo: repo(), title }, peer());
+    const said = warn.mock.calls
+      .map(([line]) => JSON.parse(String(line)) as Record<string, unknown>)
+      .filter((line) => line["event"] === "bead_create.legacy_backend");
+    expect(said).toEqual([{
+      event:       "bead_create.legacy_backend",
+      backend:     "do",
+      deprecation: "cloister-f34f7b: the gateway's own bead store goes, and rosary keeps the beads",
+      actionable:  "create beads with rosary's rsry_bead_create, and name it in the /mcp route's attests",
+      related_adr: "ADR-0033, amended 2026-12-27",
+    }]);
   });
 });
 

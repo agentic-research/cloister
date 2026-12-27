@@ -14,8 +14,7 @@
  * The `mcpProxy` backend sends each of its messages so
  * (src/manifest/backends/mcp-proxy.ts), and `upstreamToolCall` makes a
  * `tools/call` with no session so for the `serviceBinding` and
- * `durableObject` backends and the bead-create orchestrator's call of rsry
- * (ADR-0015, amended 2026-12-23: one MCP client).
+ * `durableObject` backends (ADR-0015, amended 2026-12-23: one MCP client).
  */
 
 import { contentType, type ContentType } from "./wire/media-type.ts";
@@ -277,8 +276,8 @@ export function methodNotFound(request: ServerRequest): JsonRpcResponse {
  * - a JSON-RPC error is `upstreamRpcRefusal`'s;
  * - a result is `upstreamToolResult`'s: whole, once MCP's schema holds it.
  *
- * A service binding's backend, the bead store's and the bead-create
- * orchestrator's call of rsry each call a tool through it.
+ * A service binding's backend and the bead store's each call a tool through
+ * it.
  */
 export async function upstreamToolCall(
   who:    string,

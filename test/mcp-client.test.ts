@@ -21,7 +21,6 @@ import { messageHeaders, messageInit, readAnswer, upstreamToolCall } from "../sr
 import { DurableObjectToolBackend } from "../src/manifest/backends/durable-object.ts";
 import { ServiceBindingToolBackend } from "../src/manifest/backends/service-binding.ts";
 import type { DoBackend, ServiceBindingBackend } from "../src/manifest/types.ts";
-import { createBeadViaRsry } from "../src/routes/bead-create-orchestrator.ts";
 import type { Env } from "../src/types.ts";
 
 const ACCEPT = "application/json, text/event-stream";
@@ -318,13 +317,6 @@ describe("every caller of a tool reads its answer as the transport writes it", (
     const backend = new DurableObjectToolBackend({ binding: "STORE", keyArg: "repo", tools: TOOLS } as DoBackend);
     expect(await backend.invoke("x_one", { repo: "r" }, { STORE: namespace } as unknown as Env)).toEqual(RESULT);
     expect(keys).toEqual(["r"]);
-    expect(sent).toHaveLength(2);
-  });
-
-  it("the bead-create orchestrator's call of rsry", async () => {
-    const bead = { id: "cloister-abc123", title: "x", state: "open" };
-    const { target, sent } = answering(...streamedCall({ content: [{ type: "text", text: JSON.stringify(bead) }] }));
-    expect(await createBeadViaRsry({ ROSARY_BUNDLE: target } as unknown as Env, { repo: "/tmp", title: "x" })).toEqual(bead);
     expect(sent).toHaveLength(2);
   });
 });

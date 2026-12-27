@@ -924,24 +924,19 @@ Compose writes a literal value into the compose file, and takes a secret one
 from a variable of the environment it runs in, which the file names and does
 not hold.
 
-**Optional — opt into the rsry/bd bead substrate** (cloister-c8b907):
+**Optional: keep your beads in rosary.** Two sets of tools write beads. The
+`bead_*` ones write the gateway's own store, which is deprecated
+(`cloister-f34f7b`). The `rsry_*` ones are
+[rosary](docs/tenants/rsry-mcp.md)'s, and take rosary's own arguments:
+`rsry_bead_create` names its repository by a `scope` or a `repo_path`, where
+`bead_create` takes a `repo`. A client chooses by the tool it calls, and there
+is no setting. The gateway attests a call of either that writes a bead, since
+the `/mcp` route names the tool (`[[routes.mcp.attests]]` in `cluster.toml`;
+[ADR-0033](docs/adr/0033-bd-substrate-binding.md), Amendment 3).
 
-```sh
-# wrangler.toml [vars] or .env.local
-BEAD_STORAGE_BACKEND="rsry"
-```
-
-When unset / empty / unknown, defaults to `"do"` — the legacy
-BeadStore DurableObject path. Setting `"rsry"` routes Step 2 of the
-bead_create orchestrator through rsry's `rsry_bead_create` MCP tool
-via the ROSARY_BUNDLE service binding. Both paths preserve the §13.4
-audit chain via the bead_id link on `peer_attestations` (sub-bead 1).
-The structured log event `bead_create.legacy_backend` fires once per
-isolate cold-start when on the legacy path; grep for it in CF Workers
-Logs / wrangler tail to know which deployments are still on `"do"`.
-Default flip is tracked under `cloister-f34f7b`. See
-[ADR-0033](docs/adr/0033-bd-substrate-binding.md) D5 amendment for the
-full migration shape.
+An isolate logs `bead_create.legacy_backend` once, when it first makes a bead
+in the gateway's own store. Look for it in the gateway's log, or with
+`wrangler tail`, to see which deployments still do.
 
 **Other prod knobs:**
 - mount a persistent volume at `/data`, the gateway's declared state,
@@ -1218,23 +1213,21 @@ client POST /mcp ─→ McpEdgeRoute.handlePost
                         │               → canonical bytes
                         │           ↳ BlobStore.put(the request's bytes) → requestHash
                         │           ↳ BlobStore.put(the bead's bytes) → digest
-                        │           ↳ Step 2: bedStorageBackend(env) ─→
-                        │              "do"   → BeadStore.writeBead(bead, attestation)  (default; cloister-c8b907)
-                        │                       stages both, where no tool reads them
-                        │              "rsry" → rsry's rsry_bead_create via ROSARY_BUNDLE
+                        │           ↳ BeadStore.writeBead(bead, attestation)
+                        │               stages both, where no tool reads them
                         │           ↳ TrustStore.applyAttestation({
                         │               peerFingerprint, contentHash=digest,
                         │               contentType="bead/v1", scope, cert, sig,
                         │               requestHash, origins, prevPeerRef, nowMs,
-                        │               beadId  ← from Step 2's response (cloister-dea77c)
+                        │               beadId (cloister-dea77c)
                         │             })
                         │             ↳ the store links the row to the peer's
                         │                last one as it writes it
                         │             ↳ a row the chain does not take waits in
                         │                pending_attestations; TrustStore's
                         │                alarm retries
-                        │           ↳ "do": BeadStore shows the bead, and list
-                        │              and search find it from here on
+                        │           ↳ BeadStore shows the bead, and list and
+                        │              search find it from here on
                         │
                         └─ JSON-RPC result back to client
 ```
@@ -1247,10 +1240,12 @@ A few things to notice:
    cryptographic proof cloister admitted it off-record. See
    [ADR-0007](docs/adr/0007-interlace-substrate.md).
 
-2. **The attestation chain advances on every state-boundary write.**
-   The `bead_create` orchestrator is the production path that
-   actually writes attestation rows; pre-`cloister-492c08`,
-   attestation lived only in test scaffolding. See the smoke at
+2. **The attestation chain advances on every write of a bead.**
+   `bead_create` writes one row, of the bead. A call of another tool that
+   writes one, rosary's among them, writes two: what was asked, before the
+   tool is asked, and what was answered, before the client is
+   ([`src/routes/attested-call.ts`](src/routes/attested-call.ts)). See the
+   smoke at
    [`test/security/disclosure-attestation-smoke.test.ts`](test/security/disclosure-attestation-smoke.test.ts).
 
 3. **Verify it yourself.** After running the smoke `bead_create`,

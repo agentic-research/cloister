@@ -34,8 +34,8 @@ export interface SignedRequestFields {
   readonly body: Uint8Array;
 }
 
-/** A step of DISCLOSURE.md §5: step 1 is the page's, steps 2 to 5 a record's. */
-export type CheckStep = 1 | 2 | 3 | 4 | 5;
+/** A step of DISCLOSURE.md §5: step 1 is the page's, steps 2 to 6 a record's. */
+export type CheckStep = 1 | 2 | 3 | 4 | 5 | 6;
 
 /** What §5 says of one attestation record of a page. */
 export type RecordCheck =
@@ -108,6 +108,11 @@ export async function checkAttestationRecord(
   const { earliest, latest } = admittedTimestamps(claims);
   if (request.tsMs < earliest || request.tsMs > latest) {
     return refused(5, `the request's timestamp ${request.tsMs} is not one the certificate admits (${earliest} to ${latest})`);
+  }
+
+  // 6. A row whose content is the request names it by the one digest.
+  if (record["content_type"] === "request/v1" && record["content_hash"] !== digest) {
+    return refused(6, "content_hash does not name the request a request/v1 row's content is");
   }
   return { outcome: "passed", claims, request };
 }

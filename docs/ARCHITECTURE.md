@@ -396,6 +396,12 @@ BlobStore, creates the bead, and records an attestation in TrustStore against
 the certificate that authorized the call (ADR-0012). The store's other tools
 stay inside the one Durable Object.
 
+A call of one of those that writes, or of a tool of rosary's that writes a
+bead, is recorded around the call by `routes/attested-call.ts`: what was asked
+before the tool is, and what was answered before the client is (ADR-0012,
+amended 2026-12-27). The `/mcp` route names the tools, in
+`[[routes.mcp.attests]]`.
+
 ### lsp_hover — MCP proxy to ley-line-open
 
 ```mermaid
@@ -536,6 +542,7 @@ graph TD
         LG["routes/lease-gate.ts<br/>resolveLeaseGate<br/>(ADR-0053)"]
         LM["routes/lease-middleware.ts<br/>verifyAndUpsertLease<br/>(ADR-0007 pipeline)"]
         BC["routes/bead-create-orchestrator.ts<br/>ADR-0012 handoff<br/>(BlobStore → BeadStore → TrustStore)"]
+        AC["routes/attested-call.ts<br/>the record of a call<br/>the /mcp route attests"]
         DR["routes/disclosure.ts<br/>GET /interlace/peers/:fp<br/>(JSONL stream, constant-time 404)"]
     end
 
@@ -582,7 +589,9 @@ graph TD
     BC --> BLO
     BC --> BDO
     BDO -->|"the bead's attestation"| TDO
-    BC -.->|"a bead rosary wrote"| TDO
+    M --> AC
+    AC --> BLO
+    AC -->|"what was asked,<br/>what was answered"| TDO
     LM --> TDO
     DR --> TDO
     BL -.->|HTTP| LLO[(LLO_MCP_URL)]
@@ -747,7 +756,7 @@ what each is for, not every entry.
 | Trust anchors | `INTERLACE_ROOT_PUBKEY`, `INTERLACE_MASTER_PUBKEY`, `INTERLACE_ACTOR_FP`, `INTERLACE_DISCLOSURE_HMAC_KEY` | the authority's master key, whose CA bundle the lease gate takes; the actor's public key, which the identity routes publish; that key's fingerprint, which they publish and each receipt names; disclosure cursor signing |
 | Receipts | `RECEIPT_SIGNING_KEY`, `RECEIPT_EPOCH` | signed response receipts |
 | Vault | `VAULT_KEK_SOURCE`, `VAULT_KEK_TENANT_SCOPED`, `KEK_HELPER_TOKEN` | where the key-encryption key comes from (a URL spec, ADR-0014), and, under workerd, the caller token the vault sends the key helper (ADR-0019, amended 2026-12-23) |
-| Operator knobs | `CLOISTER_MODE`, `BEAD_STORAGE_BACKEND`, `ALLOWED_HOSTS`, `ALLOWED_ORIGINS` | dev mode, bead storage path (ADR-0033), the hosts the gateway answers to beyond the ones every gateway does (ADR-0002, amended 2026-12-26), the web pages it serves (ADR-0015, amended 2026-12-26) |
+| Operator knobs | `CLOISTER_MODE`, `ALLOWED_HOSTS`, `ALLOWED_ORIGINS` | dev mode, the hosts the gateway answers to beyond the ones every gateway does (ADR-0002, amended 2026-12-26), the web pages it serves (ADR-0015, amended 2026-12-26) |
 | The placement's (workerd only) | `CLOISTER_AUTHORITIES`, `CLOISTER_NAMES` | the authority of each address the placement gives a binding, which every request through that binding names, and the name the gateway's host has on its network, which the gateway answers to (ADR-0075 §18) |
 | Dev only | `DEV_CA_MASTER`, `DEV_CA_EPOCH`, `DEV_CA_ISSUED_AT_MS`, `DEV_RECEIPT_SIGNER`, `DEV_RECEIPT_SIGNER_TOKEN`, `DEV_VAULT_SEED`, `DEV_ALLOWED_SUBS`, `DEV_PASSTHROUGH_SERVICES` | read only when `CLOISTER_MODE=dev`; `lint:no-dev-mode` rejects committed dev material. A run writes each, one its mode does not use empty: its authority's master, its epoch and when the run made it, which its gateway publishes as its actor, and where its receipt signer listens and the token it answers, among them (ADR-0042, amended 2026-12-22, 2026-12-23 and 2026-12-24) |
 | The gateway's directory (workerd only) | `CLOISTER_GATEWAY`, `CLOISTER_TEMPLATE_RENDERED`, `CLOISTER_TEMPLATE_BUILT` | written by the render into `gateway/config.capnp`: the declaration, and the digests of the template the config was rendered from and the code was built from, compared at start (ADR-0090). On Cloudflare the entry imports the declaration |
@@ -759,13 +768,13 @@ new `[vars]` entries (ADR-0010).
 **Where a configuration value comes from under workerd.** The trust anchors,
 the receipt key and epoch, `INTERLACE_ACTOR_FP`, `VAULT_KEK_SOURCE`,
 `VAULT_KEK_TENANT_SCOPED` and `KEK_HELPER_TOKEN`, and the settings
-`BEAD_STORAGE_BACKEND`, `ALLOWED_HOSTS` and `ALLOWED_ORIGINS` are values of one
-deployment, so `config.capnp` takes each `fromEnvironment`. The
-render keeps that when the gateway's host (`cloister-router`) declares an env
-row of the binding's name in `cluster.toml`, bound to no connection, and the
-placement sets the row as a variable of the gateway's process. It binds one
-the host does not declare to the empty text, and one the host declares and
-the process lacks reads as `null`. The code reads either as unset
+`ALLOWED_HOSTS` and `ALLOWED_ORIGINS` are values of one deployment, so
+`config.capnp` takes each `fromEnvironment`. The render keeps that when the
+gateway's host (`cloister-router`) declares an env row of the binding's name in
+`cluster.toml`, bound to no connection, and the placement sets the row as a
+variable of the gateway's process. It binds one the host does not declare to
+the empty text, and one the host declares and the process lacks reads as
+`null`. The code reads either as unset
 ([ADR-0090](adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)
 §5). Compose writes a literal row into the compose file, and a secret row as
 `NAME=${VARIABLE:?…}`: compose takes the value from a variable of the

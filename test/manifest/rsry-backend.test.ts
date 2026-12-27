@@ -79,10 +79,10 @@ describe("ADR-0033 / cloister-c2bd47 — rsry_* mcpProxy backend pinned in manif
   });
 
   it("upstream-derived rosary and bead_* DurableObject backends coexist (ADR-0033 D5)", () => {
-    // Per ADR-0033 D5: the bead_* mcpProxy (cloister BeadStore DO) is
-    // not deprecated — it coexists with rsry_*. This pins the
-    // coexistence by asserting both backends remain in the route's
-    // backend list.
+    // Each writes beads of its own: `bead_*` in the gateway's store, which is
+    // deprecated (ADR-0033 D5, amended 2026-06-24), and `rsry_*` in rosary's.
+    // Both serve until the operator decides which keeps the cluster's beads
+    // (cloister-f34f7b).
     const beadDo = backends.find((b) => b.name === "bead");
     const rsry   = backends.find((b) => b.name === "rosary");
     expect(beadDo).toBeDefined();

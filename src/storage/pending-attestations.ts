@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // pending_attestations — the queue of attestation writes still to be made,
-// each kept until it is (ADR-0012, amended 2026-12-24 and twice 2026-12-26;
-// threat model §8). Two stores have one:
+// each kept until it is (ADR-0012, amended 2026-12-24, twice 2026-12-26 and
+// 2026-12-27; threat model §8). Two stores have one:
 //
 //   TrustStore  beside `peer_attestations`, the chain it feeds: the writes
 //               the chain did not take when they were handed over. A retry is
@@ -27,7 +27,7 @@
 
 import {
   appendAttestation,
-  attestationOfRequest,
+  attestationOfWrite,
   type AttestationWrite,
   type PeerAttestation,
 } from "./peer-attestations.ts";
@@ -45,13 +45,9 @@ export const RETRY_BACKOFF_MS: readonly number[] = [
   600_000,   // 10m, and so on
 ];
 
-/**
- * SQL DDL for the pending_attestations table. Idempotent. The index it drops
- * is one the table had while a row's retries could be spent, and left such a
- * row out.
- */
-export const SCHEMA_PENDING_ATTESTATIONS = `
-CREATE TABLE IF NOT EXISTS pending_attestations (
+/** The statement that makes the table, under `name`. */
+const tableNamed = (name: string): string => `
+CREATE TABLE IF NOT EXISTS ${name} (
   peer_fp        TEXT NOT NULL,
   content_hash   TEXT NOT NULL,
   scope          TEXT NOT NULL,
@@ -70,8 +66,17 @@ CREATE TABLE IF NOT EXISTS pending_attestations (
   bead_id        TEXT,
   origins        TEXT,
   prev_peer_ref  TEXT,
-  PRIMARY KEY (peer_fp, content_hash)
-);
+  -- A write is one request's, of one content: a request may make several, and
+  -- two requests may be answered with the same bytes (tellApartByRequest).
+  PRIMARY KEY (peer_fp, content_hash, sig)
+);`;
+
+/**
+ * SQL DDL for the pending_attestations table. Idempotent. The index it drops
+ * is one the table had while a row's retries could be spent, and left such a
+ * row out.
+ */
+export const SCHEMA_PENDING_ATTESTATIONS = `${tableNamed("pending_attestations")}
 DROP INDEX IF EXISTS pending_attestations_next_retry;
 CREATE INDEX IF NOT EXISTS pending_attestations_due
   ON pending_attestations(next_retry_at);
@@ -126,6 +131,23 @@ export function backoffNextRetry(attempts: number, nowMs: number): number {
 }
 
 /**
+ * Give a table its key, where it was made while a peer's writes were told
+ * apart by their content alone (ADR-0012, amended 2026-12-27). SQLite changes
+ * no table's key, so the rows move to a table that has it, in their order. The
+ * store calls this as it starts, in one transaction, once the table has every
+ * column, and then runs the schema, which makes the index again.
+ */
+export function tellApartByRequest(sql: SqlExecutor): void {
+  const key = sql.exec("PRAGMA table_info(pending_attestations)").toArray().filter((column) => column["pk"] !== 0);
+  if (key.length === 0 || key.some((column) => column["name"] === "sig")) return;
+  sql.exec(`${tableNamed("pending_attestations_keyed")}
+    INSERT INTO pending_attestations_keyed (${ROW_COLUMNS}) SELECT ${ROW_COLUMNS} FROM pending_attestations ORDER BY rowid;
+    DROP TABLE pending_attestations;
+    ALTER TABLE pending_attestations_keyed RENAME TO pending_attestations;
+  `);
+}
+
+/**
  * Make each row whose retries were spent due at `nowMs`. The queue once gave a
  * row five, and wrote the largest number JavaScript holds exactly as the next
  * retry of one whose fifth had failed, a time that never comes. The store
@@ -140,40 +162,33 @@ export function resumeSpentRows(sql: SqlExecutor, nowMs: number): void {
  * keeps its row as it is, the attempts it has counted among it, so a write
  * kept again puts off no retry.
  *
- * A peer's writes are told apart by their content, so where the row there is
- * another request's of the same content, this throws, and its caller knows
- * the queue does not hold the write. Two beads never have one content: a
- * bead's bytes hold its id.
- *
  * `args.nowMs` is the time the first retry counts from.
  */
 export function enqueuePending(sql: SqlExecutor, args: AttestationWrite): void {
-  const rows = sql
-    .exec(
-      `INSERT INTO pending_attestations (${ROW_COLUMNS})
-       VALUES (?, ?, ?, ?, ?, 0, ?, ?, NULL, ?, ?, ?, ?, ?)
-       ON CONFLICT (peer_fp, content_hash) DO UPDATE SET attempts = attempts WHERE sig = excluded.sig
-       RETURNING peer_fp`,
-      args.peerFingerprint,
-      args.contentHash,
-      args.scope,
-      args.cert,
-      args.sig,
-      backoffNextRetry(0, args.nowMs),
-      args.nowMs,
-      args.requestHash,
-      args.contentType,
-      args.beadId ?? null,
-      args.origins ?? null,
-      args.prevPeerRef,
-    )
-    .toArray();
-  if (rows.length === 0) {
-    throw new Error(`another request's attestation of ${args.contentHash} is pending for ${args.peerFingerprint}`);
-  }
+  sql.exec(
+    `INSERT INTO pending_attestations (${ROW_COLUMNS})
+     VALUES (?, ?, ?, ?, ?, 0, ?, ?, NULL, ?, ?, ?, ?, ?)
+     ON CONFLICT (peer_fp, content_hash, sig) DO NOTHING`,
+    args.peerFingerprint,
+    args.contentHash,
+    args.scope,
+    args.cert,
+    args.sig,
+    backoffNextRetry(0, args.nowMs),
+    args.nowMs,
+    args.requestHash,
+    args.contentType,
+    args.beadId ?? null,
+    args.origins ?? null,
+    args.prevPeerRef,
+  );
 }
 
-/** The rows whose retry is due at `nowMs`, the one due longest first, up to `limit`. */
+/**
+ * The rows whose retry is due at `nowMs`, the one due longest first, up to
+ * `limit`. Rows due at one time come in the order they were handed over, so
+ * what a call asked is tried before what it was answered.
+ */
 export function dueRetries(
   sql: SqlExecutor,
   nowMs: number,
@@ -184,7 +199,7 @@ export function dueRetries(
       `SELECT ${ROW_COLUMNS}
          FROM pending_attestations
         WHERE next_retry_at <= ?
-     ORDER BY next_retry_at ASC
+     ORDER BY next_retry_at ASC, rowid ASC
         LIMIT ?`,
       nowMs,
       limit,
@@ -225,13 +240,13 @@ export function writeOf(row: PendingAttestation, nowMs: number): AttestationWrit
  * so the head it reads is the head its row follows and a failure writes
  * nothing.
  *
- * It asks first whether the write has landed (`attestationOfRequest`): a try
+ * It asks first whether the write has landed (`attestationOfWrite`): a try
  * whose answer never reached its caller left its row in the chain. Then it
- * writes no other, so one request makes one row however often its write is
+ * writes no other, so a request's write makes one row however often it is
  * made. Answers that row.
  */
 export function landAttestation(sql: SqlExecutor, write: AttestationWrite): PeerAttestation {
-  const row = attestationOfRequest(sql, write.peerFingerprint, write.contentHash, write.sig)
+  const row = attestationOfWrite(sql, write.peerFingerprint, write.contentHash, write.sig)
     ?? appendAttestation(sql, write);
   commitPending(sql, write);
   return row;
@@ -254,45 +269,31 @@ export function commitPending(
 }
 
 /**
- * Count a retry that failed at `nowMs` on its row, and set the next one by
- * the backoff schedule.
+ * Count a retry of `row`'s that failed at `nowMs`, and set the next one by the
+ * backoff schedule. A row that has left the queue since it was read stays out
+ * of it.
  */
-export function recordFailedAttempt(
-  sql: SqlExecutor,
-  peerFp: string,
-  contentHash: string,
-  nowMs: number,
-): { newAttempts: number; nextRetryAt: number | null } {
-  const current = sql
-    .exec(
-      `SELECT attempts FROM pending_attestations WHERE peer_fp = ? AND content_hash = ?`,
-      peerFp,
-      contentHash,
-    )
-    .toArray();
-  if (current.length === 0) {
-    return { newAttempts: 0, nextRetryAt: null };
-  }
-  const newAttempts = (current[0]!["attempts"] as number) + 1;
-  const nextRetryAt = backoffNextRetry(newAttempts, nowMs);
+export function recordFailedAttempt(sql: SqlExecutor, row: PendingAttestation, nowMs: number): void {
+  const attempts = row.attempts + 1;
   sql.exec(
     `UPDATE pending_attestations
         SET attempts = ?,
             next_retry_at = ?,
             last_attempt_at = ?
-      WHERE peer_fp = ? AND content_hash = ?`,
-    newAttempts,
-    nextRetryAt,
+      WHERE peer_fp = ? AND content_hash = ? AND sig = ?`,
+    attempts,
+    backoffNextRetry(attempts, nowMs),
     nowMs,
-    peerFp,
-    contentHash,
+    row.peer_fp,
+    row.content_hash,
+    row.sig,
   );
-  return { newAttempts, nextRetryAt };
 }
 
 /**
  * List all pending rows for a single peer (used by the disclosure
- * endpoint to surface PENDING vs GAP vs COMPLETE state).
+ * endpoint to surface PENDING vs GAP vs COMPLETE state), in the order they
+ * were handed over: by time, and by row where one time is two writes'.
  */
 export function listPendingForPeer(
   sql: SqlExecutor,
@@ -303,7 +304,7 @@ export function listPendingForPeer(
       `SELECT ${ROW_COLUMNS}
          FROM pending_attestations
         WHERE peer_fp = ?
-     ORDER BY created_at ASC`,
+     ORDER BY created_at ASC, rowid ASC`,
       peerFp,
     )
     .toArray();

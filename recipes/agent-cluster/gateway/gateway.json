@@ -109,6 +109,59 @@
                 }
               }
             }
+          ],
+          "attests": [
+            {
+              "tool": "bead_update",
+              "beadId": "/id"
+            },
+            {
+              "tool": "bead_close",
+              "beadId": "/id"
+            },
+            {
+              "tool": "bead_comment",
+              "beadId": "/id"
+            },
+            {
+              "tool": "rsry_bead_create",
+              "beadId": "/id"
+            },
+            {
+              "tool": "rsry_bead_update",
+              "beadId": "/id"
+            },
+            {
+              "tool": "rsry_bead_close",
+              "beadId": "/id"
+            },
+            {
+              "tool": "rsry_bead_comment",
+              "beadId": "/id"
+            },
+            {
+              "tool": "rsry_bead_comment_update"
+            },
+            {
+              "tool": "rsry_bead_comment_delete"
+            },
+            {
+              "tool": "rsry_bead_link",
+              "beadId": "/id"
+            },
+            {
+              "tool": "rsry_bead_import"
+            },
+            {
+              "tool": "rsry_dispatch",
+              "beadId": "/bead_id"
+            },
+            {
+              "tool": "rsry_decompose"
+            },
+            {
+              "tool": "rsry_run_once"
+            }
           ]
         }
       }

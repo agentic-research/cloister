@@ -11,7 +11,7 @@ import { vi } from "vitest";
 import type { TrustStore } from "../../src/trust-store.ts";
 import type { AttestationWrite } from "../../src/storage/peer-attestations.ts";
 import type { BeadStore } from "../../src/beads.ts";
-import { enqueuePending } from "../../src/storage/pending-attestations.ts";
+import { enqueuePending, listPendingForPeer, recordFailedAttempt, type SqlExecutor } from "../../src/storage/pending-attestations.ts";
 import type { Env } from "../../src/types.ts";
 import { refuseRows, takeRows } from "./refuse-rows.ts";
 
@@ -58,6 +58,17 @@ export async function leavePending(stub: DurableObjectStub<TrustStore>, write: A
   const row = await stub.applyAttestation(write);
   await takeRows(stub, "peer_attestations");
   if (row !== null) throw new Error("leavePending: the chain took the write");
+}
+
+/**
+ * Count a retry that failed at `nowMs` of the write of `contentHash` a store
+ * holds pending for `peerFp`, as the store's alarm counts one of a row it has
+ * read.
+ */
+export function retryFailed(sql: SqlExecutor, peerFp: string, contentHash: string, nowMs: number): void {
+  const row = listPendingForPeer(sql, peerFp).find((held) => held.content_hash === contentHash);
+  if (row === undefined) throw new Error(`retryFailed: ${peerFp} has no write of ${contentHash} pending`);
+  recordFailedAttempt(sql, row, nowMs);
 }
 
 /**

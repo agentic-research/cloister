@@ -202,6 +202,62 @@ stripPrefix = "/identity"
 kind = "mcp"
 path = "/mcp"
 
+[[routes.mcp.attests]]
+beadId = "/id"
+tool = "bead_update"
+
+[[routes.mcp.attests]]
+beadId = "/id"
+tool = "bead_close"
+
+[[routes.mcp.attests]]
+beadId = "/id"
+tool = "bead_comment"
+
+[[routes.mcp.attests]]
+beadId = "/id"
+tool = "rsry_bead_create"
+
+[[routes.mcp.attests]]
+beadId = "/id"
+tool = "rsry_bead_update"
+
+[[routes.mcp.attests]]
+beadId = "/id"
+tool = "rsry_bead_close"
+
+[[routes.mcp.attests]]
+beadId = "/id"
+tool = "rsry_bead_comment"
+
+[[routes.mcp.attests]]
+beadId = ""
+tool = "rsry_bead_comment_update"
+
+[[routes.mcp.attests]]
+beadId = ""
+tool = "rsry_bead_comment_delete"
+
+[[routes.mcp.attests]]
+beadId = "/id"
+tool = "rsry_bead_link"
+
+[[routes.mcp.attests]]
+beadId = ""
+tool = "rsry_bead_import"
+
+[[routes.mcp.attests]]
+beadId = "/bead_id"
+tool = "rsry_dispatch"
+
+[[routes.mcp.attests]]
+beadId = ""
+tool = "rsry_decompose"
+
+[[routes.mcp.attests]]
+beadId = ""
+tool = "rsry_run_once"
+
 [[routes.mcp.backends]]
 handlesPrefix = "bead_"
 kind = "durableObject"

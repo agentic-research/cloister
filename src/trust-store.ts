@@ -12,7 +12,8 @@
 //     §13.2 "silence is evidence" holds even on read-only traffic.
 //
 //   - peer_attestations — per-(actor, peer) chain entries on state-boundary
-//     writes, and pending_attestations, the writes still to land.
+//     writes, what an attested call asked and was answered among them, and
+//     pending_attestations, the writes still to land.
 //
 //   - accepted_ca_bundles — the newest CA bundle the gateway has accepted
 //     from each root, so it takes none older (ADR-0007, amended 2026-12-23).
@@ -41,6 +42,10 @@
 // 2026-12-26). So a bead BeadStore shows has one of the two rows here, and
 // one with neither is the §13.2 evidence the audit amendment was designed to
 // detect.
+//
+// A call of a tool whose store is another server's is handed over in two
+// writes, one before the tool is asked and one before the client is answered
+// (src/routes/attested-call.ts; ADR-0012, amended 2026-12-27).
 
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "./types.ts";
@@ -70,6 +75,7 @@ import {
   listPendingForPeer as listPendingForPeerHelper,
   recordFailedAttempt,
   resumeSpentRows,
+  tellApartByRequest,
   writeOf,
   type PendingAttestation,
 } from "./storage/pending-attestations.ts";
@@ -313,7 +319,7 @@ export class TrustStore extends DurableObject<Env> {
           retries_failed: row.attempts + 1,
           err: error,
         });
-        recordFailedAttempt(this.db, row.peer_fp, row.content_hash, nowMs);
+        recordFailedAttempt(this.db, row, nowMs);
         counts.failed++;
       }
     }
@@ -354,6 +360,7 @@ export class TrustStore extends DurableObject<Env> {
     addColumnWhereMissing(this.db, "pending_attestations", "bead_id");
     addColumnWhereMissing(this.db, "pending_attestations", "origins");
     addColumnWhereMissing(this.db, "pending_attestations", "prev_peer_ref");
+    this.ctx.storage.transactionSync(() => tellApartByRequest(this.db));
     this.db.exec(SCHEMA);
     resumeSpentRows(this.db, Date.now());
     retireReceiptTable(this.db);
@@ -557,20 +564,13 @@ export class TrustStore extends DurableObject<Env> {
   }
 
   /**
-   * §13.4 audit query — find every attestation row whose `bead_id` matches
-   * the given id. Returns rows ordered by `created_at` ASC. Per
-   * `cloister-dea77c` (sub-bead 1 of c8b907 / ADR-0033 D5 amendment): the
-   * BeadStore-DO deprecation moves the bead row to rsry/bd's Dolt where
-   * `content_hash` doesn't exist as a column. The attestation row
-   * preserves the (bead, content_hash, scope, peer_fp) tuple; this RPC
-   * surfaces the join for operator-facing audit tooling without exposing
-   * direct DO storage access.
-   *
-   * Returns an empty array when:
-   *   - The bead has no attestation row (created via direct rsry bypass,
-   *     no orchestrator)
-   *   - The bead_id pre-dates the c8b907 sub-bead 1 migration (NULL rows
-   *     don't match)
+   * §13.4 audit query — every attestation row about the bead `beadId`, in the
+   * order they were made (`attestationsForBead`,
+   * storage/peer-attestations.ts), whichever store holds the bead: rosary's
+   * has no digest of its content to join on (`cloister-dea77c`, sub-bead 1 of
+   * c8b907 / ADR-0033 D5 amendment). This is how audit tooling asks, with no
+   * access to the store's tables. None where no attested write names the
+   * bead.
    *
    * Pairs with the SQL snippet documented in threat-model §13.8.3.
    */

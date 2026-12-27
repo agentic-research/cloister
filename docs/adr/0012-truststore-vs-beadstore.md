@@ -468,7 +468,8 @@ taken up again.
   it writes it. The orchestrator hands the attestation over once rosary has
   answered, so a gateway that ends, or loses rosary's answer, once rosary has
   written the bead leaves it without one. Threat model §11 row H.9 holds that
-  open.
+  open. (The amendment of 2026-12-27, below, withdraws the setting and closes
+  the row.)
 
 This is a transactional outbox, with one thing added: the record its message
 speaks of is held back until the message is taken.
@@ -508,8 +509,116 @@ Threat model §8, and §11 rows H.8 and H.9. Tests:
 `test/storage/pending-attestations.test.ts`,
 `test/storage/trust-store-alarm.test.ts`,
 `test/security/cross-do-recovery.test.ts`,
-`test/security/orchestrator-rsry-mode-integration.test.ts`,
-`test/mcp-auth.test.ts`, and on the built gateway
+`test/security/orchestrator-rsry-mode-integration.test.ts` (gone with the
+setting), `test/mcp-auth.test.ts`, and on the built gateway
+`gen/test/emit-workerd-code.test.mjs`.
+
+## Amendment 2026-12-27 — a call of a tool that writes in another's store is attested around the call (cloister-ca2582)
+
+**Context.** The amendment before this one keeps a bead out of sight until the
+trust store has its attestation. The gateway can do that in its own store
+alone. A bead rosary keeps is shown as rosary writes it, so there the record
+has to come before the call.
+
+`BEAD_STORAGE_BACKEND = "rsry"` had `bead_create` make its bead in rosary, and
+attested it once rosary had answered, by the digest of the bead the gateway
+had asked for. Rosary's tool takes arguments of its own, so no call the mode
+made of it could make a bead
+([ADR-0033](0033-bd-substrate-binding.md), Amendment 3).
+
+What the gateway can vouch for of a write another server makes is what that
+server was asked and what it answered.
+
+**Decision.**
+
+- The `/mcp` route names the tools whose calls the gateway attests
+  (`[[routes.mcp.attests]]`), whichever backend lists them. A declaration is
+  refused that names a tool no backend of the route can list, one tool twice,
+  or `bead_create`, whose attestation goes with its bead.
+- A call of one that a lease admitted has two rows in its peer's chain:
+
+  | `content_type` | Its content | Written before |
+  |---|---|---|
+  | `request/v1` | the request the lease signed | the tool's backend is asked |
+  | `answer/v1` | the body the client is sent | the client is answered |
+
+  BlobStore holds each content first. Their digests are the two that the
+  answer's receipt commits to (`request_hash` and `body_hash`), so what a peer
+  keeps of a call and what the gateway keeps of it name the same bytes.
+  interlace-spec 0.2.0-draft DISCLOSURE.md §2.1 specifies the rows.
+- The answer's row names the bead the answer names: the declaration says where
+  the tool's value holds its id (`beadId`, a JSON Pointer). Where the value
+  holds no text there the gateway logs it, and answers all the same, since the
+  tool has run.
+- The answer is attested whatever it says, a refusal as well as a result. Its
+  row keeps the answer's origin set, the one its receipt digests
+  ([ADR-0065](0065-receipts-carry-an-origin-set.md)).
+- The declarations this repository ships name each tool a client asks to write
+  a bead: the gateway's own `bead_update`, `bead_close` and `bead_comment`, and
+  each of rosary's that writes one for its caller, `rsry_dispatch`,
+  `rsry_decompose` and `rsry_run_once` among them. A test says of every other
+  tool of the two that it writes none for its caller, so an upgrade of rosary
+  that brings a tool fails until somebody has read what it does.
+- Where the trust store takes the first row neither into the chain nor among
+  the writes that wait, the tool is not asked and the call is refused
+  (-32603). Where it takes the second neither way, the call is refused with a
+  message that says the tool was asked, and names the bead.
+- A call that has begun ends, though its caller has gone (`waitUntil`). A
+  gateway that ends before the answer leaves the first row alone, which says
+  what is known: the peer asked, and the record holds no answer.
+- A write that waits is known by its request and its content. It was known by
+  its content alone, which tells a peer's writes apart while each content is a
+  bead's, whose bytes hold an id of their own. An answer's bytes may repeat.
+  So the queue's key is `(peer_fp, content_hash, sig)`, and a store whose table
+  has the key it was first made with moves its rows to one with this as it
+  starts, in one transaction (`tellApartByRequest`).
+
+This is a write-ahead record, with an answer to it: the intent is durable
+before the act, and what came of it is durable before anybody is told.
+
+**Consequences.**
+
+- An attested tool writes nothing without a row that names the call, whatever
+  ends when. Nothing is asked of the server behind it. Threat model §11 rows
+  H.9 and H.10 held the two halves of this open.
+- The rows say what was asked and what was answered. What that server then
+  keeps is its own to show.
+- `bead_update`, `bead_close` and `bead_comment` of cloister's own store are
+  attested the same way, and their answers now name the bead. Each changes the
+  bead's row in place ([ADR-0003](0003-content-addressed-bead-store.md),
+  amended 2026-12-22), and until now no row told of the change.
+- `attestationsForBead` answers a bead's creation and each attested change of
+  it, whichever store holds the bead.
+- BlobStore keeps the request and the answer of every attested call, so a
+  declaration names tools that write. A disclosure page gives each row's
+  request, and of an answer its digest alone.
+- An attested call costs two puts and two rows more than one that is not.
+- With the gate off there is no lease to attest by, so no row is written, as
+  `bead_create` writes none.
+
+Rejected:
+
+- `bead_create`'s arguments mapped onto `rsry_bead_create`'s: a copy of another
+  repository's schema, with no place for a bead's labels, its author or its
+  priority 4, and a digest that is still not of rosary's row.
+- One row, once the tool has answered: a gateway that ends before it leaves the
+  write with none.
+- The list read from the tools' own annotations. MCP has `readOnlyHint` be a
+  hint, not to be acted on unless the server is trusted, and a tool that
+  declares none counts as one that writes.
+- Every call attested: the gateway would keep the answer of every read.
+- A list on each backend: a route may reach one server through several, and a
+  tool's name is the route's, as it is in a lease's scope.
+
+Threat model §8, and §11 rows H.9 to H.13. Tests:
+`test/routes/attested-call.test.ts`, `test/wire/json-pointer.test.ts`,
+`test/manifest/runtime.test.ts`, `test/manifest/attested-tools.test.ts`,
+`test/security/disclosure-attestation-smoke.test.ts`,
+`test/bead-store.test.ts`,
+`test/trust-store.test.ts`, `test/storage/pending-attestations.test.ts`,
+`test/storage/trust-store-added-columns.test.ts`,
+`test/storage/bead-store-alarm.test.ts`,
+`test/spec/interlace-disclosure.test.ts`, and on the built gateway
 `gen/test/emit-workerd-code.test.mjs`.
 
 ## See also

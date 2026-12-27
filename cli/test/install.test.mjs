@@ -45,6 +45,9 @@ const PROJECT_FILES = [
   "tools/harness-sandbox/Cargo.toml",
   "tools/harness-sandbox/Taskfile.yml",
   "cluster.toml",
+  // The backends its inputs bring are the lock's, and its /mcp route attests
+  // calls of their tools, so it does not render without it.
+  "cluster.lock.toml",
   "gateway",
   // The template of the gateway's workerd config: install runs `cluster
   // generate`, which renders gateway/config.capnp from the checkout's

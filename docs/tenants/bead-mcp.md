@@ -8,14 +8,12 @@ isolation comes from `idFromName(args.repo)` — each repo string lands on
 its own DO instance.
 
 > ⚠️ **Deprecation in flight (cloister-c8b907 / ADR-0033 D5 amendment 2026-06-24).**
-> The BeadStore DurableObject is being deprecated in favor of `rsry/bd`.
-> Operators can opt in today via `BEAD_STORAGE_BACKEND=rsry`, routing
-> the `bead_create` orchestrator to rsry's `rsry_bead_create` MCP tool
-> (see [`rsry-mcp.md`](rsry-mcp.md)). Both paths preserve the §13.4
-> audit chain via the `bead_id` column on `peer_attestations`. The
-> default flip + `src/beads.ts` deletion are tracked under
-> `cloister-f34f7b` and gate on operator-rollout decisions. Until
-> then, this doc remains accurate for the legacy path.
+> The BeadStore DurableObject is being deprecated in favor of rosary. To
+> keep beads there today, call rosary's own tools, `rsry_bead_create` among
+> them, with rosary's arguments (see [`rsry-mcp.md`](rsry-mcp.md); ADR-0033,
+> Amendment 3). The gateway attests the calls of both sets that write a
+> bead. Deleting this store (`src/beads.ts`) is tracked under
+> `cloister-f34f7b`, which waits for the operator's decision.
 
 ## Wire
 
@@ -54,7 +52,7 @@ A cursor that names no bead the store holds is refused `-32602`.
 |---|---|---|---|
 | `BEAD_STORE` | `durableObjectNamespace = "BeadStore"` | [`config.capnp`](../../config.capnp) | DO namespace for per-repo bead storage |
 | `BLOB_STORE` | `durableObjectNamespace = "BlobStore"` | [`config.capnp`](../../config.capnp) | content-addressed substrate (ADR-0003); used by the cross-DO `bead_create` orchestrator |
-| `TRUST_STORE` | `durableObjectNamespace = "TrustStore"` | [`config.capnp`](../../config.capnp) | lease counters + attestation rows; written on every `bead_create` when the lease gate is on (ADR-0012) |
+| `TRUST_STORE` | `durableObjectNamespace = "TrustStore"` | [`config.capnp`](../../config.capnp) | lease counters + attestation rows; written on every call that writes a bead when the lease gate is on (ADR-0012) |
 
 No env-var URL — the DO is in-process. No vault slice — the tool is
 substrate-managed.
@@ -88,6 +86,14 @@ ADR-0012 §13.4 audit handoff. Per
 delegates to the orchestrator when the lease gate is on. The store's
 other tools stay intra-DO. See [CLAUDE.md](../../CLAUDE.md) §"Cross-DO
 `bead_create` orchestration."
+
+A call of `bead_update`, `bead_close` or `bead_comment` changes a bead in
+place, so the gateway attests the call: a row of what was asked, before the
+store is asked, and a row of what was answered, which names the bead, before
+the client is
+([`src/routes/attested-call.ts`](../../src/routes/attested-call.ts);
+[ADR-0012](../adr/0012-truststore-vs-beadstore.md), amended 2026-12-27). The
+`/mcp` route names the three in `[[routes.mcp.attests]]`.
 
 ## Auth
 

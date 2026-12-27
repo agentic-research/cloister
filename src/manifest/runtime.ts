@@ -73,7 +73,7 @@ function toEdgeRoute(route: Route, manifest: Gateway): EdgeRoute {
     // `supportedProtocolVersions` controls what cloister advertises in
     // `server/discover` and accepts on the `MCP-Protocol-Version`
     // header. Omitted ⇒ runtime default (legacy + sessionless).
-    return new McpEdgeRoute(backends, manifest, manifest.supportedProtocolVersions);
+    return new McpEdgeRoute(backends, manifest, manifest.supportedProtocolVersions, k.mcp.attests);
   }
   if ("serviceBindingProxy" in k) {
     // NotmeIdentityRoute serves "/identity/*" through the NOTME binding,

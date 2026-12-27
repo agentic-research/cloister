@@ -625,12 +625,15 @@ function withoutUpstreamHost(path, spec) {
 
 /**
  * Canonicalize an McpRouteSpec payload. Sorts keys + flattens the
- * Backend.kind discriminated union on each entry.
+ * Backend.kind discriminated union on each entry. A route that attests no
+ * tool's calls says nothing of them.
  */
 function canonicalizeMcpRouteSpec(spec) {
   if (!spec || typeof spec !== "object") return spec;
-  const backends = Array.isArray(spec.backends) ? spec.backends.map(canonicalizeBackend) : [];
-  return sortKeys({ ...spec, backends });
+  const { attests, ...rest } = spec;
+  const body = { ...rest, backends: Array.isArray(spec.backends) ? spec.backends.map(canonicalizeBackend) : [] };
+  if (Array.isArray(attests) && attests.length > 0) body.attests = attests.map(sortKeys);
+  return sortKeys(body);
 }
 
 /**

@@ -64,6 +64,18 @@ path = "/health"
 kind = "mcp"
 path = "/mcp"
 
+[[routes.mcp.attests]]
+beadId = "/id"
+tool = "bead_update"
+
+[[routes.mcp.attests]]
+beadId = "/id"
+tool = "bead_close"
+
+[[routes.mcp.attests]]
+beadId = "/id"
+tool = "bead_comment"
+
 [[routes.mcp.backends]]
 handlesPrefix = "bead_"
 kind = "durableObject"

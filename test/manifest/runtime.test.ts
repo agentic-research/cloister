@@ -1,7 +1,7 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { describe, it, expect } from "vitest";
 import { instantiate } from "../../src/manifest/runtime.ts";
-import type { Backend, Gateway, HttpForwardBackend } from "../../src/manifest/types.ts";
+import type { AttestedTool, Backend, Gateway, HttpForwardBackend } from "../../src/manifest/types.ts";
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
@@ -127,6 +127,67 @@ describe("manifest runtime: validation", () => {
       proxy("b", "x_", { tools: [mkTool("x_dup")] }),
     );
     expect(() => instantiate(m)).toThrow(new TypeError('manifest: backends "a" and "b" can both list the tool "x_dup"'));
+  });
+
+  // The tools a route attests the calls of (ADR-0012, amended 2026-12-27) are
+  // ones a call of the route reaches, over a backend of each way there is to
+  // list names: it declares them, claims them of its upstream, or lists
+  // whatever its upstream has.
+  describe("the tools a route attests", () => {
+    const attesting = (...attests: AttestedTool[]): Gateway => ({
+      ...IDENTITY,
+      routes: [{ path: "/mcp", kind: { mcp: { attests, backends: [
+        proxy("beads", "bead_", { tools: [mkTool("bead_create"), mkTool("bead_close")] }),
+        proxy("callgraph", "mache_", { dynamicTools: true, stripPrefix: "mache_", claims: ["find_callers"] }),
+        proxy("rosary", "rsry_", { dynamicTools: true }),
+      ] } } }],
+    });
+    const refusal = (...attests: AttestedTool[]): string => {
+      try {
+        instantiate(attesting(...attests));
+      } catch (error) {
+        if (error instanceof TypeError) return error.message;
+        throw error;
+      }
+      return "none";
+    };
+
+    it("are any a backend of the route can list, and a bead's id is named by any JSON Pointer, or by none", () => {
+      expect(refusal()).toBe("none");
+      expect(refusal(
+        { tool: "bead_close", beadId: "/id" },
+        { tool: "mache_find_callers", beadId: "" },
+        { tool: "rsry_bead_create", beadId: "/beads/0/id" },
+        { tool: "rsry_whatever_it_lists", beadId: "/a~1b" },
+      )).toBe("none");
+    });
+
+    it("are none a backend cannot list, which would attest nothing: a name misspelt, an upstream's own for one listed under a prefix", () => {
+      for (const tool of ["bead_closed", "bead_", "Bead_close", "find_callers", "mache_find_callees", "a_rsry_tool", "rsry", ""]) {
+        expect(refusal({ tool: "bead_close", beadId: "" }, { tool, beadId: "" }), tool)
+          .toBe(`manifest: the /mcp route's attests names the tool ${JSON.stringify(tool)}, which no backend of the route can list`);
+      }
+    });
+
+    it("are not bead_create, whose attestation the gateway writes with the bead", () => {
+      expect(refusal({ tool: "bead_create", beadId: "/id" }))
+        .toBe('manifest: the /mcp route\'s attests names "bead_create", which the gateway attests with the bead it writes (ADR-0012): leave it out');
+    });
+
+    it("are each named once, whatever each says of the bead", () => {
+      for (const beadId of ["/id", ""]) {
+        expect(refusal({ tool: "bead_close", beadId: "/id" }, { tool: "rsry_x", beadId: "" }, { tool: "bead_close", beadId }))
+          .toBe('manifest: the /mcp route\'s attests names the tool "bead_close" twice');
+      }
+    });
+
+    it("name a bead's id by a JSON Pointer and by nothing else", () => {
+      const said = (beadId: string) => refusal({ tool: "bead_close", beadId });
+      const refused = (beadId: string, problem: string) =>
+        `manifest: the /mcp route's attests gives "bead_close" the beadId ${JSON.stringify(beadId)}, which is no JSON Pointer (RFC 6901): ${problem}`;
+      expect(said("id")).toBe(refused("id", 'it does not begin with "/"'));
+      expect(said("/a~2")).toBe(refused("/a~2", 'a "~" in it is followed by neither "0" nor "1"'));
+    });
   });
 
   it("refuses a tool declared twice in one backend", () => {
