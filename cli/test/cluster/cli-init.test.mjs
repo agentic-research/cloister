@@ -287,6 +287,21 @@ for (const recipe of RECIPES) {
   });
 }
 
+// A scaffold's notme makes its key when it first runs, so its cluster.toml can
+// declare none yet (ADR-0053, amended 2026-12-27).
+test("a scaffold whose gateway can check no lease yet is said to be one, and a dispatcher's is not", () => {
+  for (const [recipe, says] of [["agent-cluster", true], ["multi-tenant-smoke", false]]) {
+    const tmp = makeTmp(`recipe-${recipe}-lease`);
+    try {
+      const r = runCli(["--recipe", recipe, "--out", tmp.dir]);
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(/^cloister init: the gateway refuses every request that needs a lease \(/m.test(r.stderr), says, r.stderr);
+    } finally {
+      tmp.cleanup();
+    }
+  }
+});
+
 // ── The recipe's lock (ADR-0026, amended 2026-12-27) ─────────────────────
 
 test("a recipe that declares an input ships its lock, and the scaffold has it as it is: nothing is resolved", async () => {

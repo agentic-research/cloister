@@ -354,6 +354,7 @@ export const LAYERS = Object.freeze({
   "cli/commands/cluster.mjs": "feature/cli",
   "cli/commands/runtime.mjs": "feature/cli",
   "cli/lib/cluster/generate.mjs": "feature/cli",
+  "cli/lib/cluster/lease-authority.mjs": "feature/cli",
   "cli/commands/add.mjs": "feature/cli",
   "cli/commands/artifacts-pull.mjs": "feature/cli",
   "cli/commands/init.mjs": "feature/cli",

@@ -12,6 +12,7 @@ import { generatedCompose } from "./emit-compose.mjs";
 import { ociPins } from "../oci-artifact.mjs";
 import { GATEWAY_CONFIG_FILE, renderGatewayConfig } from "./gateway-config.mjs";
 import { gatewayHost } from "./gateway-host.mjs";
+import { noLeaseAdmitted } from "./lease-authority.mjs";
 
 export class ClusterGenerationError extends Error {}
 
@@ -132,6 +133,9 @@ export async function generateClusterArtifacts({
   return {
     root: resolvedRoot,
     cluster,
+    // What the operator is told when the gateway these files start can check
+    // no lease, or null (ADR-0053, amended 2026-12-27). A caller says it.
+    noLease: noLeaseAdmitted(cluster, JSON.parse(gateway)),
     files: {
       toml: paths.toml,
       gateway: paths.gateway,
@@ -156,17 +160,21 @@ export async function generateClusterArtifacts({
  * cluster.compose.yaml is `composeDrift`'s (compose-up.mjs), and a
  * cluster.toml not in canonical form is no reason to refuse a run.
  *
+ * Beside them it gives what the operator is told of a gateway that can check
+ * no lease (`noLeaseAdmitted`), which is no reason to refuse a start: a new
+ * cluster's notme makes its key when it first runs.
+ *
  * Throws ClusterGenerationError for a cluster.toml the render refuses.
  *
  * @param {{root: string, env?: Record<string, string | undefined>, template?: URL | string}} run
- * @returns {Promise<string[]>} one sentence for each stale file
+ * @returns {Promise<{stale: string[], noLease: string | null}>} `stale` holds one sentence for each stale file
  */
 export async function gatewayDrift({ root, env = process.env, template = GATEWAY_TEMPLATE }) {
   const result = await generateClusterArtifacts({ root, check: true, env, warn: () => {}, template });
   const generate = `\`cloister cluster generate --dir ${root}\``;
   const declaration = resolve(result.root, GATEWAY_DECLARATION);
   const config = resolve(result.root, GATEWAY_CONFIG_FILE);
-  return result.changed.filter((file) => file === declaration || file === config).map((file) => {
+  const stale = result.changed.filter((file) => file === declaration || file === config).map((file) => {
     const name = file.slice(result.root.length + 1);
     if (result.removed.includes(file)) {
       return `${name} is not rendered by cluster.toml, which declares no bundle that runs the gateway. ${generate} removes it (ADR-0090)`;
@@ -176,4 +184,5 @@ export async function gatewayDrift({ root, env = process.env, template = GATEWAY
       : "cluster.toml and cluster.lock.toml render now";
     return `${name} is not what ${from}. ${generate} writes it (ADR-0090)`;
   });
+  return { stale, noLease: result.noLease };
 }

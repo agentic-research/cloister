@@ -10,6 +10,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import { chmodSync, copyFileSync, mkdtempSync, rmSync, existsSync, readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
@@ -23,6 +24,7 @@ import { main as cliMain } from "../../index.mjs";
 import { SHARED_FILES } from "../../commands/init.mjs";
 import { GATEWAY_DECLARATION } from "../../lib/cluster/emit-gateway.mjs";
 import { readLock } from "../../lib/cluster/lockfile.mjs";
+import { bundleIn, editToml } from "../fixtures/parsed.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 
@@ -49,6 +51,39 @@ function generatedBodies(root) {
     "cluster.compose.yaml",
   ].map((file) => [file, readFileSync(join(root, file), "utf8")]));
 }
+
+test("generate and up say when the gateway can check no lease, up before it starts anything; --check does not", async (t) => {
+  const root = generationDir(t);
+  const events = [];
+  const run = (...argv) => main([...argv, "--dir", root], {
+    log: () => {},
+    errLog: (line) => events.push(line),
+    env: {},
+    composeCmd: ["docker", "compose"],
+    exec: (...asked) => { events.push(["exec", ...asked]); return { status: 1, stdout: "", stderr: "no engine here" }; },
+    spawn: () => assert.fail("no engine answers, so nothing is started"),
+  });
+  const said = (command) => `cloister cluster ${command}: the gateway refuses every request that needs a lease (`;
+
+  assert.equal(await run("generate"), 0);
+  assert.equal(events.filter((line) => line.startsWith(said("generate"))).length, 1);
+  assert.equal(await run("generate", "--check"), 0);
+  assert.equal(events.filter((line) => line.includes("needs a lease")).length, 1, "--check says whether the files are current");
+
+  events.length = 0;
+  assert.equal(await run("up"), 1);
+  assert.ok(events[0].startsWith(said("up")), String(events[0]));
+
+  // Given the key, neither says it.
+  const toml = join(root, "cluster.toml");
+  writeFileSync(toml, editToml(readFileSync(toml, "utf8"), (doc) => {
+    bundleIn(doc, "cloister-router").external.env.push({ name: "INTERLACE_ROOT_PUBKEY", value: randomBytes(32).toString("base64") });
+  }));
+  events.length = 0;
+  assert.equal(await run("generate"), 0);
+  assert.equal(await run("up"), 1);
+  assert.deepEqual(events.filter((line) => String(line).includes("needs a lease")), []);
+});
 
 test("generate makes what a cluster directory runs from, from cluster.toml, and is byte-idempotent", async (t) => {
   const root = generationDir(t);

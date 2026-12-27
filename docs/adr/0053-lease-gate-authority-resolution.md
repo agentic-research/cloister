@@ -234,3 +234,33 @@ its names, which the Router asks before it looks for a route
 `test/routes/lease-gate.test.ts` holds the gate's rule, and
 `test/routes/web-page.test.ts` asks a route of every kind there is what a page
 gets of it.
+
+## Amendment 2026-12-27 — a command that starts such a gateway says so (cloister-ca2582)
+
+A gateway outside dev mode with no authority enforces, and refuses every
+request that needs a lease (rule 5). Its operator learned that from the first
+refusal: a 503 whose cause is in the gateway's log. A cluster of a recipe is
+in that state when it is made, and stays so until its operator has read the
+key its notme made and declared it.
+
+- **`cloister init`, `cluster generate` and `cluster up` say it**, on standard
+  error: where the gateway asks for a lease, what `cluster.toml` does not give
+  it (the key, `INTERLACE_ROOT_PUBKEY`; the service it asks for the CA bundle,
+  `NOTME`), and where the guide says how to. `up` says it before it starts
+  anything. `generate --check` does not, since it is asked whether the files
+  are current. One function reads the declaration for all of them
+  (`noLeaseAdmitted`, `cli/lib/cluster/lease-authority.mjs`).
+- **It is no refusal.** A cluster's own notme makes its key when it first runs,
+  so a first start is always without one, and `/health` and what is served with
+  no lease answer all the same.
+- **A key given as a secret counts as given**, unread. One written in
+  `cluster.toml` is read as the gate reads it, and one that is no Ed25519
+  public key gives none.
+- **Which requests need a lease is said once**, by the claim that takes them
+  (`leased`, `src/manifest/route-claims.ts`).
+  `test/routes/leased-claims.test.ts` asks a gateway with no authority for what
+  each claim of every kind of route takes, and holds the word to what the lease
+  check refuses.
+
+A gateway no bundle of the cluster runs, on Cloudflare for one, takes its
+settings from where it runs, and nothing is said of it.

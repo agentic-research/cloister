@@ -89,13 +89,13 @@ describe("FIXED_MOUNTS", () => {
     const READ = ["GET", "HEAD"];
     expect(FIXED_MOUNTS).toEqual({
       health: { path: "/health", claims: [{ methods: READ, pathname: "/health" }] },
-      mcp: { path: "/mcp", claims: [{ methods: "any", pathname: "/mcp" }] },
+      mcp: { path: "/mcp", claims: [{ methods: "any", pathname: "/mcp", leased: true }] },
       serviceBindingProxy: { path: "/identity", claims: [{ methods: "any", pathname: "/identity/*" }] },
       wellKnownInterlace: {
         path: "/.well-known/interlace/index.json",
         claims: [{ methods: READ, pathname: "/.well-known/interlace/index.json" }],
       },
-      disclosure: { path: "/interlace/peers", claims: [{ methods: ["GET"], pathname: "/interlace/peers/:fp" }] },
+      disclosure: { path: "/interlace/peers", claims: [{ methods: ["GET"], pathname: "/interlace/peers/:fp", leased: true }] },
       wellKnownIdentityBridge: {
         path: "/",
         claims: [
@@ -103,7 +103,7 @@ describe("FIXED_MOUNTS", () => {
           { methods: READ, pathname: "/.well-known/jwks.json" },
           { methods: READ, pathname: "/.well-known/webfinger" },
           { methods: READ, pathname: "/.well-known/nostr.json" },
-          { methods: ["POST"], pathname: "/oauth/token" },
+          { methods: ["POST"], pathname: "/oauth/token", leased: true },
         ],
       },
       ociRegistry: {
@@ -116,9 +116,9 @@ describe("FIXED_MOUNTS", () => {
           { methods: READ, pathname: "/v2/:name+/manifests/:reference" },
           { methods: READ, pathname: "/v2/:name+/blobs/:digest" },
           // A push's (OCI_PUSH_CLAIMS).
-          { methods: ["PUT"], pathname: "/v2/:name+/manifests/:reference" },
-          { methods: ["POST"], pathname: "/v2/:name+/blobs/uploads/" },
-          { methods: [...READ, "PATCH", "PUT", "DELETE"], pathname: "/v2/:name+/blobs/uploads/:uuid" },
+          { methods: ["PUT"], pathname: "/v2/:name+/manifests/:reference", leased: true },
+          { methods: ["POST"], pathname: "/v2/:name+/blobs/uploads/", leased: true },
+          { methods: [...READ, "PATCH", "PUT", "DELETE"], pathname: "/v2/:name+/blobs/uploads/:uuid", leased: true },
         ],
       },
       wellKnownMcpRegistry: {
@@ -135,7 +135,7 @@ describe("FIXED_MOUNTS", () => {
           { methods: READ, pathname: "/interlace/ca-bundle/:epoch" },
         ],
       },
-      vaultProxy: { path: "/vault/proxy", claims: [{ methods: "any", pathname: "/vault/proxy/*" }] },
+      vaultProxy: { path: "/vault/proxy", claims: [{ methods: "any", pathname: "/vault/proxy/*", leased: true }] },
     });
   });
 
