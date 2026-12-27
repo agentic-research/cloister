@@ -5,12 +5,15 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parse } from "yaml";
 
-import { WORK, declaredTools, withAuthority } from "../compose-serves.mjs";
+import { WORK, declaredTools, heldEdges, withAuthority } from "../compose-serves.mjs";
+import { listRecipes } from "../../cli/commands/init.mjs";
+import { readCluster } from "../../cli/lib/cluster/cluster-directory.mjs";
 import { readCompose } from "../../cli/lib/cluster/compose-file.mjs";
 import { generateClusterArtifacts } from "../../cli/lib/cluster/generate.mjs";
 import { editToml } from "../../cli/test/fixtures/parsed.mjs";
@@ -29,6 +32,41 @@ test("a tool is called of each upstream a bundle of this checkout's cluster runs
   for (const [binding, tools] of named) {
     for (const [name] of WORK[binding]) assert.ok(tools.includes(name), `${binding} declares ${name}`);
   }
+});
+
+test("each edge of this checkout's cluster is held, and is dialled where its target answers, from the namespaces the compose file gives its ends", async () => {
+  const edges = heldEdges(await readCluster(ROOT));
+  assert.deepEqual(edges, [
+    { name: `${HOST} → mache (mache-bundle)`, connection: "mache-bundle", kind: "network", to: "mache", callers: [HOST], holder: "mache.mcp", address: "mache:7532" },
+    { name: `${HOST} → rosary (rosary-bundle)`, connection: "rosary-bundle", kind: "network", to: "rosary", callers: [HOST], holder: "rosary", address: "rosary:8383" },
+    { name: `${HOST} → notme-identity (notme)`, connection: "notme", kind: "network", to: "notme-identity", callers: [HOST], holder: "notme-identity", address: "notme-identity:8788" },
+  ]);
+  const { services } = readCompose(readFileSync(join(ROOT, "cluster.compose.yaml"), "utf8"));
+  for (const { callers, holder } of edges) for (const service of [...callers, holder]) assert.equal(services[service].network_mode, undefined, `${service} holds a namespace of its own`);
+  // Every service is in one the script joins, its own or the one it names.
+  for (const [name, { network_mode: joins }] of Object.entries(services)) {
+    if (joins !== undefined) assert.equal(services[joins.slice("service:".length)].network_mode, undefined, `${name} joins ${joins}`);
+  }
+  // An edge the graph does not hold is no claim to try.
+  const hold = heldEdges(await readCluster(join(ROOT, "test/e2e/compose-hold")));
+  const fixture = hold.map(({ name, kind }) => [name, kind]);
+  assert.ok(fixture.some(([name, kind]) => name === "caller → listener (listener-sock)" && kind === "socket"));
+  assert.ok(!fixture.some(([name]) => name.startsWith("caller → shared-a ")));
+  // An end that runs once per tenant is its instances, each in a namespace of
+  // its own: the one the connection names, and every one that dials.
+  assert.deepEqual(hold.filter(({ name }) => /\bcell\b/.test(name)).map(({ name, callers, holder, address }) => [name, callers, holder, address]), [
+    ["caller → cell (c-carol)", ["caller"], "cell-carol", "cell-carol:18083"],
+    ["caller → cell (c-dave)", ["caller"], "cell-dave", "cell-dave:18083"],
+    ["cell → inner (inner-url)", ["cell-carol", "cell-dave"], "inner", "inner:18081"],
+  ]);
+});
+
+test("CI starts this repository's cluster, and a scaffold of each recipe whose lock pins images", () => {
+  const { steps } = parse(readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8")).jobs["compose-serves"];
+  const started = steps.flatMap(({ run = "" }) => run.split("\n")).filter((line) => line.startsWith("task smoke:compose-serves"));
+  const pinned = listRecipes(join(ROOT, "recipes")).filter((name) => existsSync(join(ROOT, "recipes", name, "cluster.lock.toml")));
+  assert.ok(pinned.length > 0);
+  assert.deepEqual(started, ["task smoke:compose-serves", ...pinned.map((name) => `task smoke:compose-serves -- ${name}`)]);
 });
 
 test("the cluster with the script's authority in notme's place is one `cluster generate` takes, and its gateway is given the authority's key", async (t) => {

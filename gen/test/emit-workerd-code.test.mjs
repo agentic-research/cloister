@@ -38,6 +38,10 @@
 // cannot: the tools it lists for a caller a lease admits, from each MCP
 // server its host dials.
 //
+// The image also carries what compose starts beside a program that serves on
+// loopback alone: a relay (ADR-0091), which is started here as compose starts
+// it.
+//
 // What it does not do: build the image. melange and apko are not part of the
 // gate, so the step's shell runs here, not in melange's.
 //
@@ -49,26 +53,29 @@ import { strict as assert } from "node:assert";
 import { execFile, spawnSync } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { cpSync, createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request } from "node:http";
 import { createRequire } from "node:module";
 import { connect, createServer as createSocketServer } from "node:net";
 import { dirname, join, posix } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { parse as parseToml } from "smol-toml";
 import { parse as parseYaml } from "yaml";
 
 import { CODE_IMPORT, GATEWAY_BINDINGS, WORKER_ENTRY, WORKER_MODULE, codeCapnp, renderGatewayConfig, templateCode, templateDigest } from "../../cli/lib/cluster/gateway-config.mjs";
 import { readCompose } from "../../cli/lib/cluster/compose-file.mjs";
+import { RELAY_CONFIG } from "../../cli/lib/cluster/compose-relay.mjs";
 import { GATEWAY_ARGS, GATEWAY_CONFIG, GATEWAY_DIRECTORY, GATEWAY_FILES, GATEWAY_IMPORT_PATH, GATEWAY_MOUNT, GATEWAY_WORKER } from "../../cli/lib/cluster/gateway-host.mjs";
 import { generateClusterArtifacts } from "../../cli/lib/cluster/generate.mjs";
+import { resolveClusterInputs } from "../../cli/lib/cluster/resolve-inputs.mjs";
 import { parseTomlToCluster } from "../../cli/lib/cluster/toml-to-cluster.mjs";
 import { authorityOf } from "../../cli/lib/cluster/worker-connections.mjs";
 import { auditReceipts, publishedActor } from "../../cli/lib/harness/receipt-audit.mjs";
 import { bundleIn, editToml } from "../../cli/test/fixtures/parsed.mjs";
 import { codeBlocks } from "../../lint/lib/markdown.mjs";
+import { BrokenAnswer, wholeAnswer } from "../../lint/lib/whole-answer.mjs";
 import { evalGatewayConfig } from "../../lint/lib/workerd-config.mjs";
 import { get, runToExit, sandbox, startWorkerd, stopWorkerd } from "../../lint/lib/workerd-run.mjs";
 import { closed, listening as listeningOnLoopback } from "../../lint/test/fixtures/harness-shim.mjs";
@@ -141,7 +148,8 @@ function stagedCode() {
   assert.ok(!script.includes("${{"), `the step "${step.name}" uses a melange variable other than ${DESTDIR}, so running it here would not be running it:\n${step.runs}`);
   // melange runs a step's `runs` with a shell that stops at the first
   // failure, from the workspace root: here, the directory the build wrote
-  // dist/cloister in.
+  // dist/cloister in, with the one file of the checkout the step reads.
+  copyFileSync(join(REPO, "relay.capnp"), join(work, "relay.capnp"));
   const ran = spawnSync("sh", ["-e", "-c", script], { cwd: work, encoding: "utf8" });
   assert.equal(ran.status, 0, `the step "${step.name}" failed:\n${ran.stdout}${ran.stderr}`);
   return (staged = { root, step });
@@ -310,11 +318,12 @@ test("the build runs the wrangler installed in the checkout, by its bin with thi
   assert.deepEqual(readdirSync(out).sort(), ["code.capnp", "fixture.wasm", WORKER_MODULE.file].sort());
 });
 
-test("melange.yaml's step stages what the build wrote where the image keeps its code, and no config", { timeout: 180_000 }, () => {
+test("melange.yaml's step stages what the build wrote where the image keeps its code, the relay's config, and no config of the gateway's", { timeout: 180_000 }, () => {
   const { dir } = builtCode();
   const { root, step } = stagedCode();
   const at = join(root, CODE_DIRECTORY);
-  const files = readdirSync(at).sort();
+  assert.equal(readFileSync(join(root, RELAY_CONFIG), "utf8"), readFileSync(join(REPO, "relay.capnp"), "utf8"));
+  const files = readdirSync(at).filter((file) => file !== posix.basename(RELAY_CONFIG)).sort();
   const wrote = readdirSync(dir);
   for (const file of files) {
     assert.ok(wrote.includes(file), `the step "${step.name}" staged ${file}, which the build did not write`);
@@ -323,6 +332,60 @@ test("melange.yaml's step stages what the build wrote where the image keeps its 
   const modules = ["code.capnp", WORKER_MODULE.file, ...wrote.filter((f) => f.endsWith(".wasm"))].sort();
   for (const file of modules) assert.ok(files.includes(file), `the step "${step.name}" did not stage ${file}`);
   assert.ok(!files.includes(GATEWAY_FILES.config), "the image carries a config; a placement gives it one at " + GATEWAY_MOUNT);
+});
+
+test("a relay, started as compose starts it, hands a program on loopback what reaches it, and hands its answer back as it arrives (ADR-0091)", { timeout: 60_000 }, async (t) => {
+  // The command compose gives mache's relay in this checkout's cluster, at
+  // the file the image's build stages. The numbers in it are a container's:
+  // here the relay listens on a socket of the test's own, and the program on a
+  // free port of this machine's loopback.
+  const { command } = readCompose(readFileSync(join(REPO, "cluster.compose.yaml"), "utf8")).services["mache.mcp"];
+  assert.deepEqual(command.slice(0, 2), ["serve", RELAY_CONFIG]);
+  const dir = join(work, "relay");
+  mkdirSync(dir);
+  const port = join(dir, "port.sock");
+  const arrived = [];
+  let answer;
+  const program = createServer((req, res) => {
+    arrived.push({ method: req.method, url: req.url, host: req.headersDistinct.host, session: req.headers["mcp-session-id"] });
+    if (req.url === "/up") return void res.end();
+    res.writeHead(202, { "content-type": "text/event-stream", "mcp-session-id": "s1" });
+    res.write("data: one\n\n");
+    answer = res;
+  });
+  const number = await listeningOnLoopback(program);
+  t.after(() => closed(program));
+  const given = { "--socket-addr=port=": `unix:${port}`, "--external-addr=program=": `127.0.0.1:${number}` };
+  const flags = command.slice(2).map((flag) => {
+    const name = flag.slice(0, flag.lastIndexOf("=") + 1);
+    assert.ok(Object.hasOwn(given, name), `compose gives the relay ${flag}, which this test gives no address`);
+    return `${name}${given[name]}`;
+  });
+  assert.equal(flags.length, 2);
+  const relay = await startWorkerd(["serve", join(stagedCode().root, RELAY_CONFIG), ...flags], [port], { path: "/up" });
+  t.after(() => stopWorkerd(relay));
+  arrived.length = 0;
+
+  const asked = request({ socketPath: port, method: "POST", path: "/mcp?a=b", headers: { host: "mache:7532", "mcp-session-id": "s0", "content-type": "application/json" } });
+  asked.end("{}");
+  const [res] = await once(asked, "response");
+  res.setEncoding("utf8");
+  // The answer's first part is here while the program still holds the rest.
+  const [first] = await once(res, "data");
+  assert.equal(first, "data: one\n\n");
+  answer.end("data: two\n\n");
+  let rest = "";
+  for await (const part of res) rest += part;
+  assert.equal(rest, "data: two\n\n");
+  assert.deepEqual([res.statusCode, res.headers["content-type"], res.headers["mcp-session-id"]], [202, "text/event-stream", "s1"]);
+  // It is named as a request made on its own loopback names it, whatever name
+  // the caller reached the port by.
+  assert.deepEqual(arrived, [{ method: "POST", url: "/mcp?a=b", host: ["localhost"], session: "s0" }]);
+
+  // With no program there, the caller is answered as a port with no listener
+  // answers: not at all.
+  await closed(program);
+  await assert.rejects(get(port, "/up"), { code: "ECONNRESET" });
 });
 
 test("the staged code serves this checkout's gateway/ by the image's command", { timeout: 180_000 }, async () => {
@@ -344,13 +407,13 @@ test("the staged code serves this checkout's gateway/ by the image's command", {
 });
 
 /**
- * This checkout's cluster.toml, parsed, its gateway's host declaring one more
- * env row for each of `values`, by its name. The parser freezes what it
- * returns, so the rows are added to a copy, as a cluster.toml that declares
- * them would parse.
+ * The cluster.toml of a cluster directory (this checkout's own, unless `from`
+ * names another), parsed, its gateway's host declaring one more env row for
+ * each of `values`, by its name. The parser freezes what it returns, so the
+ * rows are added to a copy, as a cluster.toml that declares them would parse.
  */
-async function clusterDeclaring(values) {
-  const parsed = structuredClone(await parseTomlToCluster(readFileSync(join(REPO, "cluster.toml"), "utf8")));
+async function clusterDeclaring(values, from = REPO) {
+  const parsed = structuredClone(await parseTomlToCluster(readFileSync(join(from, "cluster.toml"), "utf8")));
   const host = parsed.bundles.find((b) => b.workerdServiceName === GATEWAY_WORKER && b.kind.external);
   for (const [name, value] of Object.entries(values)) {
     host.kind.external.env.push({ name, value, connection: "", path: "", secret: "", secretKey: "" });
@@ -674,18 +737,7 @@ test("a value of the gateway's configuration is read from its host's environment
 });
 
 /** GET `path` from the server on the unix socket `socketPath`, as a client that names `host`. */
-function getAs(socketPath, path, host) {
-  return new Promise((done, fail) => {
-    const req = request({ socketPath, path, method: "GET", headers: { host } }, (res) => {
-      let body = "";
-      res.setEncoding("utf8");
-      res.on("data", (chunk) => (body += chunk));
-      res.on("end", () => done({ status: res.statusCode, body }));
-    });
-    req.on("error", fail);
-    req.end();
-  });
-}
+const getAs = (socketPath, path, host) => wholeAnswer(request({ socketPath, path, headers: { host } }).end());
 
 test("a request through a binding names the authority of the address its host dials, and the client's path and query (ADR-0075 §18)", { timeout: 180_000 }, async () => {
   // notme-identity, which the identity route reaches through NOTME: it
@@ -716,8 +768,8 @@ test("a request through a binding names the authority of the address its host di
     try {
       seen.length = 0;
       const got = await getAs(run.sockets[0], "/identity/x/y?z=1", "192.0.2.1");
-      assert.equal(got.status, 200, `${label}: ${got.body}`);
-      assert.equal(got.body, "notme", label);
+      assert.equal(got.status, 200, `${label}: ${got.text}`);
+      assert.equal(got.text, "notme", label);
       assert.deepEqual(seen, [{ host: authority, target: "/x/y?z=1" }], label);
     } finally {
       await stopWorkerd(workerd);
@@ -738,16 +790,7 @@ function asking(socketPath, { request: signed, body }, { to, prefix = "" } = {})
 }
 
 /** The answer to a request a lease signs, sent as `asking` sends it. */
-function send(socketPath, signed, at) {
-  return new Promise((done, fail) => {
-    asking(socketPath, signed, at).on("error", fail).on("response", (res) => {
-      let text = "";
-      res.setEncoding("utf8");
-      res.on("data", (chunk) => (text += chunk));
-      res.on("end", () => done({ status: res.statusCode, headers: res.headers, text }));
-    });
-  });
-}
+const send = (socketPath, signed, at) => wholeAnswer(asking(socketPath, signed, at));
 
 /** What stands in for notme-identity: a server that answers each request with `authority`'s CA bundle. */
 const givingOut = (authority) => createServer((_, res) => {
@@ -755,26 +798,27 @@ const givingOut = (authority) => createServer((_, res) => {
 });
 
 /**
- * This checkout's cluster, in `dir`, with a gateway that admits a caller: its
- * host pins the root of an authority made here, and dials for notme-identity
- * a server that gives out that authority's CA bundle. It declares `values`
- * too, the gateway's other configuration, and sets each; its gateway's
- * declaration is `declaration`, this checkout's when none is given. `start`
- * serves it, its gateway dialling `addresses` too, and `certified` is a
- * certificate the authority mints for `scope`, as long as the gateway's policy
- * lets one be, naming the peer `peerFp` when one is given.
+ * A cluster directory (this checkout's own, unless `from` names another), in
+ * `dir`, with a gateway that admits a caller: its host pins the root of an
+ * authority made here, and dials for notme-identity a server that gives out
+ * that authority's CA bundle. It declares `values` too, the gateway's other
+ * configuration, and sets each; its gateway's declaration is `declaration`,
+ * this checkout's when none is given. `start` serves it, its gateway dialling
+ * `addresses` too, and `certified` is a certificate the authority mints for
+ * `scope`, as long as the gateway's policy lets one be, naming the peer
+ * `peerFp` when one is given.
  */
-async function admitting(t, dir, values = {}, declaration = DECLARATION) {
+async function admitting(t, dir, values = {}, declaration = DECLARATION, from = REPO) {
   const authority = await testAuthority();
   const NOTME = await listening(t, givingOut(authority), join(dir, "NOTME.sock"));
   const declared = { ...values, INTERLACE_ROOT_PUBKEY: authority.masterPubkeyB64Std };
-  const run = cluster(dir);
-  writeFileSync(run.config, renderGatewayConfig(TEMPLATE, await clusterDeclaring(declared), declaration));
+  const run = cluster(dir, from);
+  writeFileSync(run.config, renderGatewayConfig(TEMPLATE, await clusterDeclaring(declared, from), declaration));
   writeFileSync(join(run.mount, GATEWAY_FILES.declaration), JSON.stringify(declaration));
   return {
     run,
     start: (addresses = {}) => serve(run, { NOTME, ...addresses }, { ...process.env, ...declared }),
-    certified: (scope, peerFp) => authority.mint({ scope, peerFp }, windowAt(Date.now(), DECLARATION.policy.maxCertLifetimeSeconds ?? 300)),
+    certified: (scope, peerFp) => authority.mint({ scope, peerFp }, windowAt(Date.now(), declaration.policy?.maxCertLifetimeSeconds ?? 300)),
   };
 }
 
@@ -1107,14 +1151,19 @@ test("a tenant's gateway killed while it writes, and started again, discloses ea
 
   // Four clients write to alice, each its next as soon as its last is
   // answered, so when the eighth answer arrives three wait for one of theirs.
-  // The kill comes then.
+  // The kill comes then. The gateway in front answers a call she never
+  // answered, and an answer it had begun to relay breaks off.
   const answered = [];
   let killed;
   const client = async (name) => {
     for (let i = 0; killed === undefined; i++) {
-      const wrote = await alice.write(`${name}-${i}`, certificates.alice);
-      if (wrote.status !== 200) return assert.equal(wrote.status, 502, wrote.text);
-      if (answered.push(digestOf(wrote)) === 8) killed = alice.kill();
+      const wrote = await alice.write(`${name}-${i}`, certificates.alice).catch((error) => error);
+      if (wrote.status === 200) {
+        if (answered.push(digestOf(wrote)) === 8) killed = alice.kill();
+      } else {
+        assert.ok(wrote.status === 502 || wrote instanceof BrokenAnswer, wrote.text ?? wrote);
+        assert.notEqual(killed, undefined, `alice was not killed yet: ${wrote.text ?? wrote}`);
+      }
     }
   };
   await Promise.all(["one", "two", "three", "four"].map(client));
@@ -1299,11 +1348,19 @@ function mcpServer(names, called = async () => ({ content: [] })) {
   });
 }
 
-test("a caller a lease admits is listed every tool this checkout declares, from each MCP server its gateway's host dials, and one with no lease is refused (ADR-0015, ADR-0053, ADR-0075 §14)", { timeout: 180_000 }, async (t) => {
-  const dir = join(work, "listing");
+/**
+ * What the gateway of a cluster directory (this checkout's own, unless `from`
+ * names another) answers a caller that lists its tools: `listed`, to one a
+ * lease admits, and `unsigned`, to one with no lease. Each MCP server its host
+ * dials is a stand-in that lists the tools the directory's backends claim of
+ * it. `declared` is every tool the directory declares.
+ */
+async function listing(t, name, from = REPO) {
+  const dir = join(work, name);
   mkdirSync(dir);
-  const { run, start, certified } = await admitting(t, dir);
-  const kinds = DECLARATION.routes.flatMap(({ kind }) => kind.mcp?.backends ?? []).map(({ kind }) => kind);
+  const declaration = JSON.parse(readFileSync(join(from, GATEWAY_DIRECTORY, GATEWAY_FILES.declaration), "utf8"));
+  const { run, start, certified } = await admitting(t, dir, {}, declaration, from);
+  const kinds = declaration.routes.flatMap(({ kind }) => kind.mcp?.backends ?? []).map(({ kind }) => kind);
   // Each server lists the tools its backends claim of it.
   const servers = Map.groupBy(kinds.flatMap(({ mcpProxy }) => mcpProxy ?? []), ({ serviceBinding }) => serviceBinding);
   const addresses = {};
@@ -1320,9 +1377,72 @@ test("a caller a lease admits is listed every tool this checkout declares, from 
   try {
     const listed = await send(run.sockets[0], await signedRequest({ url, body, tsMs: Date.now(), certB64: await certified("*") }));
     assert.equal(listed.status, 200, listed.text);
-    assert.deepEqual(JSON.parse(listed.text).result.tools.map(({ name }) => name).sort(), declared.sort());
     const unsigned = await send(run.sockets[0], { body, request: new Request(url, { method: "POST", headers: { "content-type": "application/json" }, body }) });
-    assert.deepEqual([unsigned.status, JSON.parse(unsigned.text).error.code], [401, -32001]);
+    return {
+      listed: JSON.parse(listed.text).result.tools.map((tool) => tool.name).sort(),
+      declared: declared.sort(),
+      unsigned: [unsigned.status, JSON.parse(unsigned.text).error.code],
+    };
+  } finally {
+    await stopWorkerd(workerd);
+  }
+}
+
+test("a caller a lease admits is listed every tool this checkout declares, from each MCP server its gateway's host dials, and one with no lease is refused (ADR-0015, ADR-0053, ADR-0075 §14)", { timeout: 180_000 }, async (t) => {
+  const { listed, declared, unsigned } = await listing(t, "listing");
+  assert.deepEqual(listed, declared);
+  assert.deepEqual(unsigned, [401, -32001]);
+});
+
+// The recipes that run an authority. A scaffold declares no authority's key, so
+// it admits no call until its operator gives it one, as the run here does.
+for (const recipe of ["agent-cluster", "rosary-dev"]) {
+  test(`the gateway ${recipe} declares, given its authority's key, lists every tool the recipe's inputs name to a caller a lease admits`, { timeout: 180_000 }, async (t) => {
+    const { listed, declared, unsigned } = await listing(t, recipe, join(REPO, "recipes", recipe));
+    assert.deepEqual(listed, declared);
+    assert.deepEqual(unsigned, [401, -32001]);
+    for (const tool of ["mache_get_overview", "rsry_bead_create"]) assert.ok(listed.includes(tool), tool);
+  });
+}
+
+test("the tools of a server whose server.json names none are listed under its input's name, and a call of one reaches the server by its own (ADR-0026, amended 2026-12-27)", { timeout: 180_000 }, async (t) => {
+  const dir = join(work, "plain");
+  const declared = join(dir, "declared");
+  mkdirSync(declared, { recursive: true });
+  const plain = join(dir, "server.json");
+  writeFileSync(plain, JSON.stringify({ name: "io.github.acme/crumb", version: "1.0.0", remotes: [{ type: "streamable-http" }] }));
+  writeFileSync(join(declared, "cluster.toml"), editToml(readFileSync(join(REPO, "cluster.toml"), "utf8"), (doc) => {
+    // This checkout's gateway, with crumb its one input. The other inputs, and
+    // the tools it attests the calls of, are another cluster's.
+    doc.inputs = { crumb: { ref: pathToFileURL(plain).href, version: "1.0.0", serviceBinding: "CRUMB_MCP" } };
+    delete doc.routes.find(({ path }) => path === "/mcp").mcp.attests;
+  }));
+  const said = [];
+  t.mock.method(console, "warn", (line) => said.push(line));
+  await resolveClusterInputs({ root: declared, fetchImpl: () => assert.fail("a file is not fetched"), log: () => {}, errLog: () => {} });
+  assert.deepEqual(said.filter((line) => line.includes("input crumb")).length, 1);
+  await generateClusterArtifacts({ root: declared, env: {}, warn: () => {} });
+
+  const asked = [];
+  const declaration = JSON.parse(readFileSync(join(declared, GATEWAY_DIRECTORY, GATEWAY_FILES.declaration), "utf8"));
+  const { run, start, certified } = await admitting(t, dir, {}, declaration, declared);
+  const CRUMB_MCP = await listening(t, mcpServer(["get", "crumb_get"], async (params) => {
+    asked.push(params);
+    return { content: [{ type: "text", text: `${params.name} is answered` }] };
+  }), join(dir, "crumb.sock"));
+  const workerd = await start({ CRUMB_MCP });
+  try {
+    const certB64 = await certified("*");
+    const ask = async (method, params) => {
+      const { text } = await send(run.sockets[0], await signedMcpRequest({ url: "http://localhost/mcp", tsMs: Date.now(), nonce: randomBytes(16), certB64, method, params }));
+      return JSON.parse(text).result;
+    };
+    const { tools } = await ask("tools/list", {});
+    assert.deepEqual(tools.map(({ name }) => name).filter((name) => name.startsWith("crumb_")).sort(), ["crumb_crumb_get", "crumb_get"]);
+    for (const [name, own] of [["crumb_get", "get"], ["crumb_crumb_get", "crumb_get"]]) {
+      assert.deepEqual((await ask("tools/call", { name, arguments: {} })).content, [{ type: "text", text: `${own} is answered` }], name);
+    }
+    assert.deepEqual(asked.map(({ name }) => name), ["get", "crumb_get"]);
   } finally {
     await stopWorkerd(workerd);
   }

@@ -3,8 +3,10 @@
 // Which compose container is on which network (ADR-0075 §6, §7).
 //
 // A connection between two compose bundles, to a port served on a number, is
-// carried to the target's service name. Under compose that name resolves, and
-// the port answers, for any container on a network the target is on. So the
+// carried to the target's service name: the bundle's, or, where the bundle
+// runs once per tenant, its instance for the tenant the connection names
+// (ADR-0075 §20). Under compose that name resolves, and the port answers, for
+// any container on a network the target is on. So the
 // network is the grant: `emit-compose` gives each pair of ends a network of
 // its own, attaches the two, and attaches nothing else. No container is left
 // on compose's `default` network, which every service otherwise shares. A
@@ -14,22 +16,22 @@
 // `graph.mjs` reads the same plan to say what holds each connection, so the
 // emitter and the graph cannot describe different files.
 //
-// What this does NOT settle, and the graph says so:
+// What this does NOT settle, and the graph says so: a network joins its two
+// ends BOTH ways, so the target can reach its caller's ports as well.
 //
-//   - A network joins its two ends BOTH ways. The target can reach its
-//     caller's ports as well.
-//   - A container that shares another's network namespace is on every
-//     network that one is on. It can reach what its host can.
-//   - A target inside its caller's namespace is reached at 127.0.0.1. Who
-//     else reaches it depends on the address it listens on, which compose
-//     does not constrain.
+// A bundle's container has a network namespace of its own, which no other
+// bundle's is in. Where its program serves a port on loopback alone, the
+// container that holds the namespace, and is on the networks, is a relay's,
+// which presents the port to them, and the bundle's joins it (ADR-0091). So
+// a program that ends and is started again keeps its networks.
 //
 // Published ports are the other half. A port published on every interface is
 // reachable from every container through the host's address, whatever
 // network it is on, so the emitter publishes on 127.0.0.1 only.
 
-import { COMPOSE_ENV, URL_SCHEMES, checkableBundle, isServiceTarget, normalizeConnections, portsFor } from "./connections.mjs";
-import { namespaceHosts } from "./compose-placement.mjs";
+import {
+  COMPOSE_ENV, URL_SCHEMES, checkableBundle, connectionTenant, dnsLabelProblem, isServiceTarget, normalizeConnections, portsFor, relayedPorts,
+} from "./connections.mjs";
 import { bundleServices, connectionDial } from "./socket-dirs.mjs";
 import { dialerOf } from "./hosts.mjs";
 
@@ -62,19 +64,19 @@ export function edgePortsOf(bundle, env) {
 
 /**
  * How a `[[connections]]` row is carried between two compose bundles
- * (ADR-0075 §7): a network of the two ends, to the target's service name and
- * the number of the port the connection names. A port served on a unix
+ * (ADR-0075 §7): a network of the two ends, to the name of the service that
+ * answers (`service`) and the number of the port the connection names. That is
+ * the target, or its instance for the one tenant the connection names (§12).
+ * `dialers` are the services that dial: the source, or each of its instances
+ * where it runs once per tenant. A port served on a unix
  * socket is reached through its directory instead, which the socket plan
  * mounts into the caller (ADR-0075 §11).
  *
  *   network      its own network, joining the two ends
- *   namespace    the target is inside its caller's network namespace, and is
- *                reached at 127.0.0.1 (ADR-0075 §8)
  *   socket       the port's socket path, in a directory the caller mounts
  *   unjoined     an end is not a compose service, so there is nothing to join
- *   unaddressed  the target has no name of its own on any network, or it runs
- *                one container per tenant and the connection reaches no one
- *                of them
+ *   unaddressed  the target runs one container per tenant, and the connection
+ *                names no one of them, or one whose name is no host's
  *
  * Null when the connection has no target in the compose env, or its target
  * there is a Service cloister does not place: it is another placement's to
@@ -85,16 +87,15 @@ export function edgePortsOf(bundle, env) {
  * carried for the process that dials it (`dialer`): that bundle, or its host
  * when it is a Worker inside one (`dialerOf`, ADR-0089 §4).
  */
-function connectionEdge(c, env, cluster, bundles, services, hosts) {
+function connectionEdge(c, env, cluster, bundles, services) {
   const target = c.targets.find((t) => t.env === env);
   if (!target || isServiceTarget(target)) return null;
   const dialer = dialerOf(c, bundles);
-  const base = { from: c.from, dialer, to: target.bundle, connection: c.name, appProtocol: c.appProtocol, minStrength: c.minStrength, portName: target.port };
+  const base = { from: c.from, dialer, dialers: services.get(dialer) ?? [], to: target.bundle, connection: c.name, appProtocol: c.appProtocol, minStrength: c.minStrength, portName: target.port };
   const missing = [dialer, target.bundle].find((name) => !services.has(name));
   if (missing) return { ...base, kind: "unjoined", missing, reason: `"${missing}" is not a compose service` };
-  // A socket is reached through the filesystem, so sharing a network
-  // namespace has no bearing on it. A per-tenant target is reached at the
-  // one tenant the connection names, or at no one.
+  // A socket is reached through the filesystem. A per-tenant target is
+  // reached at the one tenant the connection names, or at no one.
   const dial = connectionDial(c, env, cluster, bundles);
   if (dial) {
     const edge = { ...base, path: dial.path, address: dial.path, tenant: dial.tenant ?? "" };
@@ -102,17 +103,19 @@ function connectionEdge(c, env, cluster, bundles, services, hosts) {
   }
   const port = portsFor(checkableBundle(bundles.get(target.bundle)), env).find((p) => p.name === target.port)?.port;
   const scheme = URL_SCHEMES[c.appProtocol] ?? "";
-  if ((hosts.get(target.bundle) ?? "") === dialer) {
-    return { ...base, kind: "namespace", port, hostPort: `127.0.0.1:${port}`, address: scheme ? `${scheme}://127.0.0.1:${port}` : "" };
+  const addressed = connectionTenant(c, env, cluster, bundles);
+  if (addressed !== null && "unaddressed" in addressed) return { ...base, port, address: "", kind: "unaddressed", reason: addressed.unaddressed };
+  const service = addressed === null ? target.bundle : `${target.bundle}-${addressed.tenant}`;
+  // A bundle that is a target is named with a DNS label (`dnsLabelProblem`),
+  // and an instance dialled by its name is held to the same.
+  const problem = dnsLabelProblem(service);
+  if (problem !== null) {
+    return {
+      ...base, port, address: "", kind: "unaddressed",
+      reason: `tenant "${addressed.tenant}"'s instance is reached by its name, and "${service}" ${problem}, so it names no host`,
+    };
   }
-  const edge = { ...base, port, hostPort: `${target.bundle}:${port}`, address: scheme ? `${scheme}://${target.bundle}:${port}` : "" };
-  if (hosts.has(target.bundle)) {
-    return { ...edge, kind: "unaddressed", reason: `"${target.bundle}" runs inside "${hosts.get(target.bundle)}"'s network namespace and has no name of its own on any network` };
-  }
-  if (services.get(target.bundle).length !== 1 || services.get(target.bundle)[0] !== target.bundle) {
-    return { ...edge, kind: "unaddressed", reason: `"${target.bundle}" runs as one container per tenant, and none of them answers to the bundle's name` };
-  }
-  return { ...edge, kind: "network" };
+  return { ...base, service, port, hostPort: `${service}:${port}`, address: scheme ? `${scheme}://${service}:${port}` : "", kind: "network" };
 }
 
 /**
@@ -122,36 +125,40 @@ function connectionEdge(c, env, cluster, bundles, services, hosts) {
  * @returns {{
  *   networks: Array<{name: string, members: string[], for: string}>,
  *   edges: Array<object>,
- *   sharing: Map<string, string>,
+ *   relays: Map<string, Array<{service: string, name: string, port: number, program: number}>>,
  * }}
- *   `networks` is in name order. `sharing` maps a service to the service
- *   whose namespace it joins. A service that shares a namespace is a member
- *   of no network: it is on its host's.
+ *   `networks` is in name order, and `members` are the services attached to
+ *   each. `relays` maps a service to the relays that present its loopback-only
+ *   ports (`relayedPorts`), each a service of its own named for the bundle's
+ *   and the port, with a dot, which no bundle's name holds. The first holds
+ *   the network namespace the others and the bundle's own container join, so
+ *   it is the member of the bundle's networks (`attachedAs`).
  */
 export function networkPlan(cluster, env = COMPOSE_ENV) {
   const bundles = new Map((cluster.bundles ?? []).map((b) => [b.name, b]));
   const services = bundleServices(cluster, env);
-  // Which bundle's namespace each bundle joins: declared on its compose
-  // placement (ADR-0075 section 8). A name that is not a service here joins
-  // nothing: `assertNamespaces` refuses that cluster before it gets this far.
-  const hosts = new Map([...namespaceHosts(cluster, env)].filter(([name, host]) => services.has(name) && services.has(host)));
-  const sharing = new Map();
-  for (const [name, host] of hosts) {
-    for (const service of services.get(name)) sharing.set(service, host);
+  const relays = new Map();
+  for (const [name, own] of services) {
+    const ports = relayedPorts(checkableBundle(bundles.get(name)), env);
+    if (ports.length === 0) continue;
+    for (const service of own) relays.set(service, ports.map((p) => ({ service: `${service}.${p.name}`, ...p })));
   }
-  // The services whose namespace a bundle's containers are really in.
-  const attachPoints = (name) => [...new Set(services.get(name).map((service) => sharing.get(service) ?? service))];
+  const attached = (service) => attachedAs(service, { relays });
 
   const edges = [];
   const pairs = new Map();
+  const pairOf = (dialer, edge) => JSON.stringify([dialer, edge.service]);
   for (const c of normalizeConnections(cluster.connections ?? [])) {
-    const edge = connectionEdge(c, env, cluster, bundles, services, hosts);
+    const edge = connectionEdge(c, env, cluster, bundles, services);
     if (!edge) continue;
     edges.push(edge);
     if (edge.kind !== "network") continue;
-    // Two connections between one pair of processes share the one network.
-    const key = JSON.stringify([edge.dialer, edge.to]);
-    if (!pairs.has(key)) pairs.set(key, { from: edge.dialer, to: edge.to, members: [...new Set([...attachPoints(edge.dialer), edge.to])] });
+    // A pair is two processes, so each instance of a source that runs once
+    // per tenant has a network of its own with the target. Two connections
+    // between one pair share the one network.
+    for (const dialer of edge.dialers) {
+      if (!pairs.has(pairOf(dialer, edge))) pairs.set(pairOf(dialer, edge), { from: dialer, to: edge.service });
+    }
   }
 
   // Readable names, unique per pair: "a-b" + "c" and "a" + "b-c" would
@@ -164,23 +171,26 @@ export function networkPlan(cluster, env = COMPOSE_ENV) {
     const n = (taken.get(base) ?? 0) + 1;
     taken.set(base, n);
     pair.name = n === 1 ? base : `${base}-${n}`;
-    networks.push({ name: pair.name, members: pair.members, for: `${pair.from} → ${pair.to}` });
+    networks.push({ name: pair.name, members: [pair.from, pair.to].map(attached), for: `${pair.from} → ${pair.to}` });
   }
   for (const edge of edges) {
-    if (edge.kind === "network") edge.network = pairs.get(JSON.stringify([edge.dialer, edge.to])).name;
+    if (edge.kind === "network") edge.networks = edge.dialers.map((dialer) => pairs.get(pairOf(dialer, edge)).name);
   }
 
   // A service on no connection's network still needs one, or compose puts it
   // on `default` with every other such service.
-  const attached = new Set(networks.flatMap((n) => n.members));
-  for (const own of services.values()) {
-    for (const service of own) {
-      if (sharing.has(service) || attached.has(service)) continue;
-      networks.push({ name: `solo-${service}`, members: [service], for: `${service} alone` });
-    }
+  const members = new Set(networks.flatMap((n) => n.members));
+  for (const service of [...services.values()].flat()) {
+    if (members.has(attached(service))) continue;
+    networks.push({ name: `solo-${service}`, members: [attached(service)], for: `${service} alone` });
   }
   networks.sort((a, b) => (a.name < b.name ? -1 : 1));
-  return { env, networks, edges, sharing, hosts };
+  return { env, networks, edges, relays };
+}
+
+/** The service that holds a service's network namespace, and is on its networks: its first relay, or itself (ADR-0091). */
+export function attachedAs(service, plan) {
+  return plan.relays.get(service)?.[0].service ?? service;
 }
 
 /** The networks one service is attached to, in name order. */
@@ -195,15 +205,4 @@ export function networksFor(service, plan) {
  */
 export function connectionEdgeOf(from, name, plan) {
   return plan.edges.find((e) => e.from === from && e.connection === name) ?? null;
-}
-
-/**
- * Who is on a connection's network besides its two ends: every service that
- * shares the namespace of a member and is not itself an end.
- */
-export function networkExposure(edge, plan, services) {
-  const network = plan.networks.find((n) => n.name === edge.network);
-  const ends = new Set([...(services.get(edge.dialer) ?? []), ...(services.get(edge.to) ?? [])]);
-  const undeclared = [...plan.sharing].filter(([service, host]) => network.members.includes(host) && !ends.has(service)).map(([service]) => service);
-  return { network: network.name, members: network.members, undeclared };
 }

@@ -568,6 +568,22 @@ Worker whose first module is not the one the build writes). An
 it. The four bindings each bind one class on the root's two paths, and the
 two typed ones their class on each recipe's workerd path.
 
+**Amended 2026-12-27: the render holds each service the declaration names.**
+The rail holds the cluster directories this repository ships, and no operator's.
+A declaration that named a service its cluster gives the gateway no binding for
+was rendered, `cloister cluster generate` ended with 0, and no request for that
+peer reached one. So the render refuses it: a name misspelled, a connection or
+an env row left out, or a backend that gives a URL's name alone, which a workerd
+config does not hold (§5). The refusal names the route, the tenant or the
+backend, the input that brings it where one does, and what the cluster does
+give. A binding the template writes is not one a peer may be named by:
+`KEK_HELPER` is the vault's.
+
+`declaredServiceNames` (`cli/lib/cluster/gateway-config.mjs`) lists the names by
+the fields that hold them, since the CLI ships with no TypeScript checker.
+`cli/test/cluster/gateway-config.test.mjs` holds that list to the one the rail
+reads by type, over a declaration of every kind and each one shipped here.
+
 ## Not decided here
 
 - **A Worker that a host runs for another bundle** has no code in any image

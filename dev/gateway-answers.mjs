@@ -28,6 +28,7 @@ import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 
 import { GATEWAY_DIRECTORY, GATEWAY_FILES } from "../cli/lib/cluster/gateway-host.mjs";
+import { wholeAnswer } from "../lint/lib/whole-answer.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const declaration = JSON.parse(readFileSync(join(ROOT, GATEWAY_DIRECTORY, GATEWAY_FILES.declaration), "utf8"));
@@ -56,18 +57,10 @@ const QUESTIONS = [
 
 /** The status and the content that the server at `address`, an http URL, or `unix:` and a socket's path, answers a request with. */
 function ask(address, { method, path, message }) {
-  return new Promise((done, fail) => {
-    const [base, socketPath] = address.startsWith("unix:") ? ["http://localhost", address.slice("unix:".length)] : [address];
-    const headers = message ? { "content-type": "application/json" } : {};
-    const asked = request(new URL(path, base), { socketPath, method, headers, signal: AbortSignal.timeout(10_000) }, (answer) => {
-      const chunks = [];
-      answer.on("data", (chunk) => chunks.push(chunk));
-      answer.on("error", fail);
-      answer.on("end", () => done({ status: answer.statusCode, text: Buffer.concat(chunks).toString("utf8") }));
-    });
-    asked.on("error", fail);
-    asked.end(message && JSON.stringify(message));
-  });
+  const [base, socketPath] = address.startsWith("unix:") ? ["http://localhost", address.slice("unix:".length)] : [address];
+  const headers = message ? { "content-type": "application/json" } : {};
+  const asked = request(new URL(path, base), { socketPath, method, headers, signal: AbortSignal.timeout(10_000) });
+  return wholeAnswer(asked.end(message && JSON.stringify(message)));
 }
 
 /** Whether `text` says what `question` expects of it. Content `read` cannot read says something else. */

@@ -190,41 +190,6 @@ export const toolSchemas: Record<string, unknown> = {
       "id"
     ],
     "additionalProperties": false
-  },
-  "enrich": {
-    "type": "object",
-    "properties": {
-      "pass": {
-        "type": "string"
-      },
-      "files": {
-        "type": "array",
-        "items": {
-          "type": "string"
-        }
-      }
-    },
-    "required": [
-      "pass"
-    ],
-    "additionalProperties": false
-  },
-  "reparse": {
-    "type": "object",
-    "properties": {
-      "source": {
-        "type": "string"
-      },
-      "lang": {
-        "type": "string"
-      }
-    },
-    "additionalProperties": false
-  },
-  "status": {
-    "type": "object",
-    "properties": {},
-    "additionalProperties": false
   }
 } as const;
 

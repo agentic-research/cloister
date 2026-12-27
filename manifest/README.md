@@ -6,17 +6,18 @@ cluster declares its routes and backends in `cluster.toml`, and
 `cloister cluster generate` writes them to `gateway/gateway.json`, that
 value in capnp's JSON form
 ([ADR-0090](../docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)).
-The gateway imports the file and reads it when it starts, by the zod schema
-generated from this one.
+The gateway reads it when it starts, by the zod schema generated from this
+one.
 
 ## Files
 
-- `cloister.capnp` — the schema itself. Defines `Gateway`, `Route`,
-  `Backend`, the per-kind backend specs (`DoBackend`,
-  `HttpForwardBackend`, `ServiceBindingBackend`, `UdsForwardBackend`,
-  `LeylineNetBackend`), the non-MCP route specs
-  (`ServiceBindingProxySpec`, `HttpProxySpec`), and the
-  `McpTool`/`Actor`/`InterlacePolicy` records.
+| File | Holds |
+|---|---|
+| `cloister.capnp` | The gateway's declaration: `Gateway`, its `Route`s and each kind of them, and an MCP route's `Backend`s and each kind of those. |
+| `cluster.capnp` | The cluster's declaration, which `cluster.toml` writes: `Cluster`, its bundles, connections and inputs, and `ClusterLock`, the rows of `cluster.lock.toml`. |
+| `cli.capnp` | The JSON outputs of the `cloister` command ([ADR-0077](../docs/adr/0077-cli-is-declared-in-capnp.md)). |
+| `identity.capnp` | notme's identity types, vendored: the second schema the Go and JSON Schema generator is run on. |
+| `_traits.capnp` | The annotations a schema here is marked with, `$Traits.doc` for one, vendored from ley-line-open. |
 
 ## How it gets used
 

@@ -90,9 +90,21 @@ test("the page's bundle for each tenant: each runs rosary as this repository's c
   }
 });
 
-test("the page's one bundle with an instance for each tenant: each binds a socket of its own, and its connection reaches that one", async (t) => {
-  const { cluster, services } = await rendered(t, AN_INSTANCE_EACH);
-  assert.deepEqual(Object.keys(services), ["cloister-router", "notes-alice", "notes-bob"]);
+test("the page's one bundle with an instance for each tenant: each is reached at its own name, and one that serves a unix socket at a socket of its own", async (t) => {
+  const byName = await rendered(t, AN_INSTANCE_EACH);
+  assert.deepEqual(Object.keys(byName.services), ["cloister-router", "notes-alice", "notes-bob"]);
+  assert.deepEqual(dialled(byName.services["cloister-router"]), ["T_ALICE=notes-alice:8080", "T_BOB=notes-bob:8080"]);
+  assert.deepEqual(strengths(byName.cluster), [["notes-alice", "capability"], ["notes-bob", "capability"]]);
+
+  // What the page says to declare for a socket in place of the number.
+  const socket = "/run/cloister-uds/notes/notes.sock";
+  const { cluster, services } = await rendered(t, AN_INSTANCE_EACH, (document) => {
+    const { external, ports: [port] } = bundleIn(document, "notes");
+    delete external.httpPort;
+    external.ipcSocket = socket;
+    delete port.port;
+    port.socket = socket;
+  });
   assert.deepEqual(dialled(services["cloister-router"]), [
     "T_ALICE=unix:/run/cloister-uds/notes/alice/notes.sock",
     "T_BOB=unix:/run/cloister-uds/notes/bob/notes.sock",

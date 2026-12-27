@@ -44,37 +44,27 @@
 #   - Hand-rolled = zero deps, no bundling surprises in workerd, exact
 #     byte control, audit-friendly for security review.
 #
-# Format flags — cloister requires **canonical** Cap'n Proto encoding
-# per capnproto.org/encoding.html#canonicalization. Canonicalization
-# fixes the bytes for a given value; without it, capnp encoders are free
-# to vary padding, segmentation, and unused-pointer truncation.
-# Cloister's encoder rejects non-canonical shapes loudly:
+# What a message's bytes are:
 #
-#   - **Single segment** per message. encoding.html says "Ideally, every
-#     message would have only one segment" and canonical form requires it.
-#     Multi-segment input is rejected by the decoder
-#     (src/wire/codec.ts:readSegmentStart) — implementations MAY emit
-#     multi-segment for unbounded messages, which is why we narrow to a
-#     bounded schema and demand canonical form.
-#   - **Unpacked** binary encoding. Canonical form forbids the "packed"
-#     zero-elision. cloister-companion runs on loopback HTTP where the
-#     bandwidth savings of packing are not worth the layout variability.
-#   - **Composite-list size code 7** for List(struct). Required by
-#     canonical form (encoding.html#lists).
+#   - **One segment.** encoding.html says "Ideally, every message would have
+#     only one segment". An implementation may write several for a message
+#     with no bound, and this schema's are bounded, so the decoder refuses
+#     several by name (src/wire/codec.ts).
+#   - **Unpacked.** cloister-companion runs on loopback HTTP, where the
+#     bandwidth packing saves is not worth a second layout.
+#   - **A list of structs is a composite list** (size code 7), as
+#     encoding.html#lists has it.
 #   - **Stream framing** is OUR responsibility, not capnp's. The outer
 #     wire frame (manifest-length / manifest-bytes / nonce / ciphertext)
 #     lives above the capnp encoder; the encoder produces a single
 #     contiguous byte slice per message.
 #
-# Cross-side equivalence: cloister-companion (Rust, when 2B lands) uses
-# the official `capnp` crate. When both sides emit canonical form, the
-# byte sequence is determined by the value. The cross-check tests at
-# test/wire/cross-check.test.ts validate **structural equivalence**
-# (round-trip preserves the value) rather than byte equality, since
-# even canonical-form encoders may differ in implementation-defined
-# corners; the substrate-equivalence proof is value-deterministic, not
-# byte-deterministic. See encoding.html#canonicalization for the spec
-# we're holding ourselves to.
+# Two encoders may write one value two ways. Canonical form
+# (encoding.html#canonicalization) drops the words at the end of a struct
+# that hold nothing, and our encoder writes them, so its bytes are not
+# canonical where a struct's last fields hold their defaults. The decoder
+# takes both. So the cross-checks (test/wire/cross-check.test.ts,
+# dev/test/wire-roundtrip.test.mjs) compare values, never bytes.
 
 # ── Schema-evolution discipline ──────────────────────────────────────────
 #

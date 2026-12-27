@@ -3,14 +3,12 @@
 #
 # Cluster: cloister-agent-cluster v0.1.0
 # 4 bundle(s), 3 connection(s) for env "compose"
+# 3 input(s); each runs in its tenancy host, in the bundle of its name, or outside the cluster (ADR-0089 §5)
 #
 # Runs the bundles placed "compose" for env "compose".
 #
 # Not pinned by digest, so each runs whatever its tag names when compose starts it (ADR-0083):
-#   - cloister:0.1.0 (cloister-router)
-#   - notme:0.1.0 (notme-identity)
-#   - mache:0.8.0 (mache)
-#   - rosary:0.2.0 (rosary)
+#   - cloister:0.1.0 (cloister-router, mache.mcp)
 # `cloister cluster resolve` pins an image that names a registry. A bare name is a local build,
 # which a committed file cannot pin.
 
@@ -29,10 +27,11 @@ services:
       - "--experimental"
       - "-I/usr/share"
       - "/etc/cloister/config.capnp"
-      - "--external-addr=cloister.MACHE_MCP=127.0.0.1:7532"
+      - "--external-addr=cloister.MACHE_MCP=mache:7532"
       - "--external-addr=cloister.NOTME=notme-identity:8788"
       - "--external-addr=cloister.ROSARY_BUNDLE=rosary:8383"
     networks:
+      - edge-cloister-router-mache
       - edge-cloister-router-notme-identity
       - edge-cloister-router-rosary
     ports:
@@ -41,40 +40,68 @@ services:
       - cloister-do:/data
       - "./gateway:/etc/cloister:ro"
     environment:
-      - "CLOISTER_AUTHORITIES={\"MACHE_MCP\":\"127.0.0.1:7532\",\"NOTME\":\"notme-identity:8788\",\"ROSARY_BUNDLE\":\"rosary:8383\"}"
+      - "CLOISTER_AUTHORITIES={\"MACHE_MCP\":\"mache:7532\",\"NOTME\":\"notme-identity:8788\",\"ROSARY_BUNDLE\":\"rosary:8383\"}"
       - "CLOISTER_NAMES=cloister-router"
 
   notme-identity:
-    image: notme:0.1.0
+    image: ghcr.io/agentic-research/notme@sha256:56fd69dd51e5f4269f11cd541245e061ca54acd3f6f8ea52b12155b7f421b95b
     pull_policy: never
     labels:
       - "cloister.bundle=notme-identity"
       - "cloister.tier=hypervisor"
-      - "cloister.description=notme:0.1.0 — Identity authority — Signet master CA, lease cert mint"
+      - "cloister.description=ghcr.io/agentic-research/notme@sha256:56fd69dd51e5f4269f11cd541245e061ca54acd3f6f8ea52b12155b7f421b95b — Identity authority — Signet master CA, lease cert mint"
     networks:
       - edge-cloister-router-notme-identity
     # not published: port "http" (8788) is exposed "cluster", so it is reached through the connections to this bundle only. expose = "edge" publishes it on 127.0.0.1
 
   mache:
-    image: mache:0.8.0
+    image: ghcr.io/agentic-research/mache@sha256:8620a0dc2d4c2ae7f6cc1f0ee68d6823a8bc9af6a8cf01d332c08738d9203ac7
     pull_policy: never
     labels:
       - "cloister.bundle=mache"
       - "cloister.tier=cluster"
-      - "cloister.description=mache:0.8.0 — Code intelligence — symbol search, definitions, callgraph"
+      - "cloister.description=ghcr.io/agentic-research/mache@sha256:8620a0dc2d4c2ae7f6cc1f0ee68d6823a8bc9af6a8cf01d332c08738d9203ac7 — Code intelligence — symbol search, definitions, callgraph"
+      - "cloister.colocated-inputs=mache"
+    entrypoint:
+      - "/usr/local/bin/mache"
     command:
       - "serve"
       - "--http"
-      - "127.0.0.1:7532"
-    network_mode: "service:cloister-router"
+      - "127.0.0.1:7533"
+      - "--path"
+      - "/work"
+    network_mode: "service:mache.mcp"
+    # not published: port "mcp" (7532) is exposed "cluster", so it is reached through the connections to this bundle only. expose = "edge" publishes it on 127.0.0.1
+    volumes:
+      - type: bind
+        source: "${CLOISTER_WORKSPACE:-.}"
+        target: /work
+
+  mache.mcp:
+    image: cloister:0.1.0
+    pull_policy: never
+    labels:
+      - "cloister.bundle=mache"
+      - "cloister.relay=mcp"
+      - "cloister.description=cloister:0.1.0 — presents port \"mcp\" of \"mache\", which its program serves on loopback alone (ADR-0091)"
+    command:
+      - "serve"
+      - "/usr/share/cloister/relay.capnp"
+      - "--socket-addr=port=0.0.0.0:7532"
+      - "--external-addr=program=127.0.0.1:7533"
+    networks:
+      edge-cloister-router-mache:
+        aliases:
+          - mache
 
   rosary:
-    image: rosary:0.2.0
+    image: ghcr.io/agentic-research/rosary@sha256:38aadea5d94b5f96ea43d9decd3c6f46f97c71a765fc73afd5f44387c21800ad
     pull_policy: never
     labels:
       - "cloister.bundle=rosary"
       - "cloister.tier=cluster"
-      - "cloister.description=rosary:0.2.0 — Bead orchestrator — `rsry_bead_*` MCP tools, agent dispatch"
+      - "cloister.description=ghcr.io/agentic-research/rosary@sha256:38aadea5d94b5f96ea43d9decd3c6f46f97c71a765fc73afd5f44387c21800ad — Bead orchestrator — `rsry_bead_*` MCP tools, agent dispatch"
+      - "cloister.colocated-inputs=rosary"
     command:
       - "serve"
       - "--transport"
@@ -98,6 +125,9 @@ volumes:
     driver: local
 
 networks:
+  edge-cloister-router-mache:
+    # cloister-router → mache
+    driver: bridge
   edge-cloister-router-notme-identity:
     # cloister-router → notme-identity
     driver: bridge

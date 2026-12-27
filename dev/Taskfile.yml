@@ -287,7 +287,7 @@ tasks:
       - node dev/compose-up-images.mjs
 
   smoke:compose-serves:
-    desc: "Start a cluster this repository ships from the images it pins, in a directory of its own, and have its gateway serve what it declares (ADR-0075 §19): every service runs and goes on running, the gateway relays its own notme's CA bundle and refuses a call with no authority pinned, and with one pinned a leased caller is listed exactly the tools declared of each upstream a bundle runs, and a tool of each does its work on the workspace. This checkout's cluster, or the recipe named (task smoke:compose-serves -- agent-cluster). Run in CI by the compose-serves job. Needs docker with the compose plugin, and `task image:load` first."
+    desc: "Start a cluster this repository ships from the images it pins, in a directory of its own, and have its gateway serve what it declares (ADR-0075 §19): every service runs and goes on running, the gateway relays its own notme's CA bundle and refuses a call with no authority pinned, and with one pinned a leased caller is listed exactly the tools declared of each upstream a bundle runs, and a tool of each does its work on the workspace; each held edge's target answers its caller, and no other bundle's network namespace; and each container, killed, is started again by `cluster up` and serves as it did (ADR-0091). This checkout's cluster, or the recipe named (task smoke:compose-serves -- agent-cluster). Run in CI by the compose-serves job. Needs docker with the compose plugin, and `task image:load` first."
     cmds:
       - node dev/compose-serves.mjs {{.CLI_ARGS}}
 

@@ -277,9 +277,10 @@ The naming rule (a tenant row's name is the name of the bundle it
 reaches) is what Inv 7 holds. An input's own name is free:
 `[inputs.rsry-alice.tenancy] host = "alice"` runs it in alice's bundle.
 A bundle named for something else (`rsry-alice` serving tenant
-`alice`) fails Inv 7; one bundle that runs an instance per tenant is
-the per-bundle tenancy field below (`perTenant: Bool`,
-`cloister-cedcf3`).
+`alice`) fails Inv 7, unless it runs an instance for each tenant, the
+per-bundle tenancy field below (`perTenant: Bool`,
+`cloister-cedcf3`): alice's instance of `rsry` is `rsry-alice`, and what
+Inv 7 holds is that an input runs in `rsry`.
 
 Same chain for bob. Cross-tenant isolation = no naming collision +
 no shared storage + no shared workerd binding.
@@ -326,7 +327,7 @@ refuses a perTenant bundle placed there, and `runtime plan` refuses one
 | 2 piece 3 | Inv 9 (binding-correlation: a connection reaches the perTenant bundle) | ✓ shipped |
 | 2 piece 2 | emit-compose per-tenant container emission | ✓ first-cut shipped 2026-06-24, changed 2026-12-22 — service name `<bundle>-<tenant>` + per-tenant labels + `TENANT_ID`/`TENANT_MODE`/`TENANT_MATCH_VALUE` env. Compose names the container within the cluster's project (ADR-0078 §7). Before, it was named `cloister-<bundle>-<tenant>` on the whole engine, so two clusters with the same bundle and tenant could not both run. |
 | 3 piece 1 | per-tenant ipcSocket fanout (container `TENANT_SOCKET` env) | ✓ shipped 2026-06-24, path changed 2026-11-19 — each tenant's instance binds the bundle's socket file in a directory of the tenant's own (`<dir>/<tenant>/<file>`), handed to it as `TENANT_SOCKET`. That directory is a volume mounted into that instance and the bundles whose connection reaches that tenant, and into no other tenant's container (ADR-0075 §5, §12). Before, the tenant was a tag in the file name and every instance shared one directory, so one tenant's instance could open another's socket. |
-| 3 piece 3 | per-tenant env rewriting (caller side) | ✓ shipped 2026-06-24, changed 2026-12-03 — a connection to a perTenant bundle reaches the one tenant named by the one env row bound to it, which exactly one dispatch row names as its binding, and that env var holds the tenant's socket. Anything else is unaddressed, and emit-compose refuses the cluster (ADR-0075 §12). Before, a wire whose binding several dispatch rows shared was handed the bundle's declared `ipcSocket`, where no tenant's instance binds. |
+| 3 piece 3 | per-tenant env rewriting (caller side) | ✓ shipped 2026-06-24, changed 2026-12-03 — a connection to a perTenant bundle reaches the one tenant named by the one env row bound to it, which exactly one dispatch row names as its binding, and that env var holds the tenant's socket, or, since 2026-12-27, the instance's name and port (§20). Anything else is unaddressed, and emit-compose refuses the cluster (ADR-0075 §12). Before, a wire whose binding several dispatch rows shared was handed the bundle's declared `ipcSocket`, where no tenant's instance binds. |
 | 3 piece 2 | per-tenant state | ✓ shipped 2026-06-24, changed 2026-12-08 — a perTenant bundle that declares `state` keeps one per tenant, `<state>-<tenant>`, a named volume each tenant's container mounts at `/data` (ADR-0078 §4). Offboarding a tenant removes one volume. Before, every tenant's container was given `cloister-do-<bundle>-<tenant>` at the cluster's `[storage]` path whether the bundle kept anything or not; `state = "cloister-do-<bundle>"` keeps those volumes, and the parser names that line when it refuses `[storage]`. |
 
 ### Inv 9 binding-correlation chain
@@ -381,19 +382,22 @@ The parser refuses two `tenantDispatch` rows that name one tenant of
 the bundle: the tenant's container is one, and carries one row's `mode`
 and `matchValue` ("name each tenant once").
 
-Compose carries this for a port served on a unix socket. Over HTTP a
-perTenant target is unaddressed: each tenant's container answers to
-its own name, nothing hands that name to a caller yet, and
-`emit-compose` refuses the connection ("runs as one container per
-tenant, and none of them answers to the bundle's name"). Until one is
-(`cloister-ca2582`), a server that listens on a number, as rosary's MCP
-server does, is given a bundle for each tenant, as in
-[the example above](#what-a-multi-tenant-deployment-looks-like).
+An instance that serves a port on a number is reached at its own name:
+alice's `notes` is `notes-alice:8080`, on a network that it and its caller
+alone are on (ADR-0075 §20). The name is a host's, so the bundle's and the
+tenant's together are a DNS label: lower-case letters, digits and hyphens, 63
+at most. One that is not leaves the connection unaddressed, and `emit-compose`
+refuses it with the reason. An instance dials on networks of its own too, so no
+network joins two tenants' instances.
+
+An instance that serves a unix socket is reached at the socket, in the
+directory it alone binds in. A program that leaves its socket's file when it
+ends, and will not start over one, cannot be started again there: workerd is
+one. A port on a number has no such file.
 
 ### Operator opt-in shape (Phase 1 + 2 lint)
 
-`notes` here is a server that serves HTTP on the unix socket `TENANT_SOCKET`
-names:
+`notes` here is a server that serves HTTP on port 8080:
 
 ```toml
 [[bundles]]
@@ -417,11 +421,11 @@ perTenant = true                     # cedcf3 Phase 1
 
   [bundles.external]
   image = "registry.example/notes@sha256:<digest>"
-  ipcSocket = "/run/cloister-uds/notes/notes.sock"
+  httpPort = 8080
 
   [[bundles.ports]]
   name = "http"
-  socket = "/run/cloister-uds/notes/notes.sock"
+  port = 8080
   appProtocol = "art.http"
   expose = "cluster"
 
@@ -461,10 +465,13 @@ path = "/"
 ```
 
 `task lint` walks all three checks, and emit-compose emits
-`notes-alice` and `notes-bob`. Each binds
-`/run/cloister-uds/notes/<tenant>/notes.sock`, handed to it as
-`TENANT_SOCKET`, and the router's `T_ALICE` and `T_BOB` hold alice's
-and bob's paths.
+`notes-alice` and `notes-bob`. The router's `T_ALICE` and `T_BOB` are
+`notes-alice:8080` and `notes-bob:8080`.
+
+A server that serves a unix socket declares `ipcSocket`, and `socket` in place
+of `port` on its port row, both `/run/cloister-uds/notes/notes.sock` say. Each
+instance binds `/run/cloister-uds/notes/<tenant>/notes.sock`, handed to it as
+`TENANT_SOCKET`, and the router's bindings hold alice's and bob's paths.
 
 ## Cross-references
 

@@ -75,11 +75,11 @@ kind = "microvm"
 [[bundles.placements]]
 env = "compose"
 kind = "compose"
-sharesNetworkOf = "cloister-router"
 
 [[bundles.ports]]
 appProtocol = "art.http"
 expose = "cluster"
+loopbackOnly = true
 name = "mcp"
 port = 7532
 
@@ -336,6 +336,7 @@ upstreamBaseUrl = "https://api.openai.com"
 [[connections]]
 appProtocol = "art.http"
 from = "cloister-router"
+minStrength = "capability"
 name = "mache-bundle"
 
 [[connections.targets]]
@@ -346,6 +347,7 @@ port = "mcp"
 [[connections]]
 appProtocol = "art.http"
 from = "cloister-router"
+minStrength = "capability"
 name = "rosary-bundle"
 
 [[connections.targets]]
@@ -356,6 +358,7 @@ port = "mcp"
 [[connections]]
 appProtocol = "art.http"
 from = "cloister-router"
+minStrength = "capability"
 name = "notme"
 
 [[connections.targets]]

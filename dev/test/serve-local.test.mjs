@@ -70,6 +70,7 @@ import { TRUSTED_CERTIFICATES } from "../../cli/lib/cluster/trusted-certificates
 import { UNWIRED_ADDRESS } from "../../cli/lib/cluster/workerd-bindings.mjs";
 import { anotherAddress, freePort } from "../../cli/test/cluster/free-ports.mjs";
 import { bundleIn, editToml, named } from "../../cli/test/fixtures/parsed.mjs";
+import { wholeAnswer } from "../../lint/lib/whole-answer.mjs";
 import { evalGatewayConfig } from "../../lint/lib/workerd-config.mjs";
 import { compatibilityDate, get, sandbox, startWorkerd, stopWorkerd } from "../../lint/lib/workerd-run.mjs";
 
@@ -555,19 +556,11 @@ test("workerd, serving a rendered config as a run on this host does, reaches eac
 });
 
 /** The text a GET of `path` at `host`:`port` answers, or the code its connection fails with. */
-const askAt = (host, port, path = "/") =>
-  new Promise((said) => {
-    request({ host, port, path, agent: false, timeout: 5_000 }, (res) => {
-      let body = "";
-      res.setEncoding("utf8").on("data", (text) => (body += text));
-      res.on("end", () => said(body));
-    })
-      .on("timeout", function () {
-        this.destroy(Object.assign(new Error("no answer in 5s"), { code: "NO_ANSWER" }));
-      })
-      .on("error", (e) => said(e.code))
-      .end();
-  });
+const askAt = (host, port, path = "/") => {
+  const req = request({ host, port, path, agent: false, timeout: 5_000 });
+  req.on("timeout", () => req.destroy(Object.assign(new Error("no answer in 5s"), { code: "NO_ANSWER" })));
+  return wholeAnswer(req.end()).then(({ text }) => text, (e) => e.code ?? e.message);
+};
 
 /**
  * Start `task serve:local`'s program in `dir`, laid out as a checkout, with

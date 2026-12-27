@@ -21,13 +21,15 @@
 //     refused, and refused because the path does not exist in its container
 //   - where the graph says `none` and names who else can open the socket,
 //     that bundle really can
-//   - one tenant's instance of a `perTenant` bundle cannot open another's,
-//     and a connection reaches the one tenant its env row names (§12)
+//   - one tenant's instance of a `perTenant` bundle cannot open another's
+//     socket or reach its port, and a connection reaches the one tenant its
+//     env row names (§12, §20)
 //   - the env row bound to each connection holds an address that answers:
 //     a URL, or the path of a port served on a unix socket (ADR-0075 §11)
 //   - a target reached over HTTP answers its declared callers, and no one
 //     else has a route: by its name, at its addresses, or through the host
-//     at the published port (ADR-0075 §6)
+//     at the published port (ADR-0075 §6). What it dials itself reaches it,
+//     since a network joins its two ends both ways, as the graph says
 //   - each container is given the command, entrypoint, environment and
 //     labels the file says, as compose reads it (compose-file.mjs), with the
 //     fixture's `$` values among them: compose interpolates every value, and
@@ -50,7 +52,7 @@ import { emitCompose } from "../cli/lib/cluster/emit-compose.mjs";
 import { readCompose } from "../cli/lib/cluster/compose-file.mjs";
 import { clusterGraph, renderGraph } from "../cli/lib/cluster/graph.mjs";
 import { composeView } from "../cli/lib/cluster/compose-placement.mjs";
-import { PUBLISH_ADDRESS, connectionEdgeOf, edgePortsOf, networkExposure, networkPlan } from "../cli/lib/cluster/http-networks.mjs";
+import { PUBLISH_ADDRESS, connectionEdgeOf, edgePortsOf, networkPlan } from "../cli/lib/cluster/http-networks.mjs";
 import { bundleServices, connectionSocketExposure, socketPlan } from "../cli/lib/cluster/socket-dirs.mjs";
 import { normalizeConnections } from "../cli/lib/cluster/connections.mjs";
 import { placedEnvRows } from "../cli/lib/cluster/hosts.mjs";
@@ -130,6 +132,7 @@ let namedEntries = 0;
 let declaredOk = 0;
 let published = 0;
 let unpublished = 0;
+let bothWays = 0;
 try {
   compose("up", "--detach", "--wait");
   const services = compose("config", "--services").split("\n").filter(Boolean).sort();
@@ -218,20 +221,21 @@ try {
     }
   }
   // ── Over HTTP ────────────────────────────────────────────────────────────
-  // For each target a connection reaches over a network: its callers get a
-  // page. So does a container the graph names as sharing a caller's
-  // namespace. No one else has a route, tried three ways: by the target's
-  // name, by each address the target's container has, and through the host's
-  // address at the published port. The last must fail for EVERYONE, callers
-  // included: a port published on loopback is not reachable from a container
-  // at all.
+  // For each service a connection reaches over a network, a tenant's instance
+  // among them: its callers get a page, and so does what it dials, on the
+  // network the two share. No one else has a route, tried three ways: by the
+  // target's name, by each address the target's container has, and through the
+  // host's address at the published port. The last must fail for EVERYONE,
+  // callers included: a port published on loopback is not reachable from a
+  // container at all.
   const nets = networkPlan(cluster, view.env);
   const serviceMap = bundleServices(cluster, view.env);
-  for (const target of new Set(nets.edges.filter((e) => e.kind === "network").map((e) => e.to))) {
-    const edges = nets.edges.filter((e) => e.to === target && e.kind === "network");
+  const carried = nets.edges.filter((e) => e.kind === "network");
+  for (const target of new Set(carried.map((e) => e.service))) {
+    const edges = carried.filter((e) => e.service === target);
     const port = edges[0].port;
-    const allowed = new Set(edges.flatMap((e) => serviceMap.get(e.from)));
-    const named = new Set(edges.flatMap((e) => networkExposure(e, nets, serviceMap).undeclared));
+    const allowed = new Set(edges.flatMap((e) => e.dialers));
+    const dialled = new Set(carried.filter((e) => e.dialers.includes(target)).map((e) => e.service));
     const addresses = JSON.parse(execFileSync("docker", ["container", "inspect", "--format", "{{json .NetworkSettings.Networks}}", containerOf(target)], { encoding: "utf8" }));
     const ips = Object.values(addresses).map((n) => n.IPAddress).filter(Boolean);
     if (ips.length === 0) throw new Error(`"${target}" has no address to try`);
@@ -243,7 +247,7 @@ try {
     }
     // On the host only if the bundle declares the port `edge`, at its host
     // port.
-    const edge = edgePortsOf(cluster.bundles.find((b) => b.name === target), view.env).find((p) => p.port === port);
+    const edge = edgePortsOf(cluster.bundles.find((b) => b.name === edges[0].to), view.env).find((p) => p.port === port);
     const hostPort = edge?.hostPort ?? port;
     const fromHost = await fetch(`http://${PUBLISH_ADDRESS}:${hostPort}/`).then((r) => `http:${r.status}`, (e) => `refused:${e.cause?.code ?? e.name}`);
     if (edge) {
@@ -263,9 +267,9 @@ try {
       if (allowed.has(service)) {
         if (byName === "http:200") { declaredOk += 1; say(`ok    declared caller    ${line}`); }
         else fail(`a declared caller got no page: ${line}`);
-      } else if (named.has(service)) {
-        if (byName === "http:200") { namedEntries += 1; say(`ok    open, as stated    ${line}`); }
-        else fail(`the graph names "${service}" as on this network, and it got no page: ${line}`);
+      } else if (dialled.has(service)) {
+        if (byName === "http:200") { bothWays += 1; say(`ok    open, both ways    ${line}`); }
+        else fail(`the graph says a network joins "${target}" and "${service}" both ways, and "${service}" got no page: ${line}`);
       } else {
         const tries = [["by name", byName], ...ips.map((ip) => [`at ${ip}`, fetchFrom(service, `http://${ip}:${port}/`)])];
         for (const [how, got] of tries) {
@@ -288,30 +292,32 @@ try {
     // connection, since each row bound to one is a binding in its host's
     // workerd config (ADR-0075 §14).
     if (!b.kind.external) continue;
-    for (const row of placedEnvRows(b)) {
+    for (const [service, row] of serviceMap.get(b.name).flatMap((name) => placedEnvRows(b).map((r) => [name, r]))) {
       if (!row.connection) continue;
       bound += 1;
-      const run = spawnSync("docker", ["compose", "-f", file, "exec", "-T", b.name, "python3", "-c", `import os\nprint(os.environ.get(${JSON.stringify(row.name)}, ""))`], { encoding: "utf8" });
+      const run = spawnSync("docker", ["compose", "-f", file, "exec", "-T", service, "python3", "-c", `import os\nprint(os.environ.get(${JSON.stringify(row.name)}, ""))`], { encoding: "utf8" });
       const value = run.stdout.trim();
       const edge = connectionEdgeOf(b.name, row.connection, nets);
       const want = edge.address + (row.path ?? "");
-      if (value !== want) { fail(`${b.name}'s ${row.name} is "${value}", and the connection's address is "${want}"`); continue; }
+      if (value !== want) { fail(`${service}'s ${row.name} is "${value}", and the connection's address is "${want}"`); continue; }
       // A socket's address is its path: connect there. Any other is a URL.
-      const got = edge.kind === "socket" ? attempt(b.name, value) : fetchFrom(b.name, value);
-      if (got === (edge.kind === "socket" ? "connected:ok" : "http:200")) say(`ok    bound address      ${b.name} ${row.name} = ${value}: ${got}`);
-      else fail(`${b.name} tried its own ${row.name} (${value}) and got "${got}"`);
+      const got = edge.kind === "socket" ? attempt(service, value) : fetchFrom(service, value);
+      if (got === (edge.kind === "socket" ? "connected:ok" : "http:200")) say(`ok    bound address      ${service} ${row.name} = ${value}: ${got}`);
+      else fail(`${service} tried its own ${row.name} (${value}) and got "${got}"`);
     }
   }
   if (bound === 0) fail("the fixture has no env row bound to a connection, so an address was not tried");
   if (socketEdges.length === 0) fail("the fixture has no connection to a port served on a unix socket, so one was not tried");
-  if (nets.edges.filter((e) => e.kind === "network").length === 0) fail("the fixture has no connection carried over a network, so HTTP was not tried");
+  if (carried.length === 0) fail("the fixture has no connection carried over a network, so HTTP was not tried");
   if (published === 0) fail("the fixture has no HTTP target with an edge port, so publishing was not tried");
+  if (bothWays === 0) fail("no target the fixture reaches over a network dials another, so the way back was not tried");
   if (unpublished === 0) fail("the fixture has no HTTP target without an edge port, so NOT publishing was not tried");
 
   // The claim that matters most for tenants, stated on its own so that a
   // fixture without two tenants cannot pass it by having nothing to try.
   const tenantBinds = plan.binds.filter((b) => b.tenant !== "");
   if (tenantBinds.length < 2) fail("the fixture has fewer than two tenant instances, so tenants were not tried against each other");
+  if (carried.filter((e) => e.service !== e.to).length < 2) fail("the fixture reaches fewer than two tenant instances over HTTP, so they were not tried against each other there");
   for (const mine of tenantBinds) {
     for (const theirs of tenantBinds) {
       if (mine === theirs) continue;

@@ -3,12 +3,12 @@
 #
 # Cluster: cloister-oss-minimal v0.1.0
 # 2 bundle(s), 1 connection(s) for env "compose"
+# 1 input(s); each runs in its tenancy host, in the bundle of its name, or outside the cluster (ADR-0089 §5)
 #
 # Runs the bundles placed "compose" for env "compose".
 #
 # Not pinned by digest, so each runs whatever its tag names when compose starts it (ADR-0083):
-#   - cloister:0.1.0 (cloister-router)
-#   - mache:0.8.0 (mache)
+#   - cloister:0.1.0 (cloister-router, mache.mcp)
 # `cloister cluster resolve` pins an image that names a registry. A bare name is a local build,
 # which a committed file cannot pin.
 
@@ -27,30 +27,57 @@ services:
       - "--experimental"
       - "-I/usr/share"
       - "/etc/cloister/config.capnp"
-      - "--external-addr=cloister.MACHE_MCP=127.0.0.1:7532"
+      - "--external-addr=cloister.MACHE_MCP=mache:7532"
     networks:
-      - solo-cloister-router
+      - edge-cloister-router-mache
     ports:
       - "127.0.0.1:8787:8787"
     volumes:
       - cloister-do:/data
       - "./gateway:/etc/cloister:ro"
     environment:
-      - "CLOISTER_AUTHORITIES={\"MACHE_MCP\":\"127.0.0.1:7532\"}"
+      - "CLOISTER_AUTHORITIES={\"MACHE_MCP\":\"mache:7532\"}"
       - "CLOISTER_NAMES=cloister-router"
 
   mache:
-    image: mache:0.8.0
+    image: ghcr.io/agentic-research/mache@sha256:8620a0dc2d4c2ae7f6cc1f0ee68d6823a8bc9af6a8cf01d332c08738d9203ac7
     pull_policy: never
     labels:
       - "cloister.bundle=mache"
       - "cloister.tier=cluster"
-      - "cloister.description=mache:0.8.0 — Code intelligence — symbol search, definitions, callgraph"
+      - "cloister.description=ghcr.io/agentic-research/mache@sha256:8620a0dc2d4c2ae7f6cc1f0ee68d6823a8bc9af6a8cf01d332c08738d9203ac7 — Code intelligence — symbol search, definitions, callgraph"
+      - "cloister.colocated-inputs=mache"
+    entrypoint:
+      - "/usr/local/bin/mache"
     command:
       - "serve"
       - "--http"
-      - "127.0.0.1:7532"
-    network_mode: "service:cloister-router"
+      - "127.0.0.1:7533"
+      - "--path"
+      - "/work"
+    network_mode: "service:mache.mcp"
+    # not published: port "mcp" (7532) is exposed "cluster", so it is reached through the connections to this bundle only. expose = "edge" publishes it on 127.0.0.1
+    volumes:
+      - type: bind
+        source: "${CLOISTER_WORKSPACE:-.}"
+        target: /work
+
+  mache.mcp:
+    image: cloister:0.1.0
+    pull_policy: never
+    labels:
+      - "cloister.bundle=mache"
+      - "cloister.relay=mcp"
+      - "cloister.description=cloister:0.1.0 — presents port \"mcp\" of \"mache\", which its program serves on loopback alone (ADR-0091)"
+    command:
+      - "serve"
+      - "/usr/share/cloister/relay.capnp"
+      - "--socket-addr=port=0.0.0.0:7532"
+      - "--external-addr=program=127.0.0.1:7533"
+    networks:
+      edge-cloister-router-mache:
+        aliases:
+          - mache
 
 volumes:
   cloister-do:
@@ -58,6 +85,6 @@ volumes:
     driver: local
 
 networks:
-  solo-cloister-router:
-    # cloister-router alone
+  edge-cloister-router-mache:
+    # cloister-router → mache
     driver: bridge

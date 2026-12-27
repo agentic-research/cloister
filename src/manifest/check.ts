@@ -279,8 +279,6 @@ function checkProxyNames(name: string, prefix: string, spec: HttpForwardBackend)
   // (cloister-8ede3f): a non-empty `claims` set names the tools exactly, the
   // shape a lock's generated backend takes for a group with no
   // `advertisedPrefix` (LLO's `lifecycle` group: status / enrich / reparse).
-  // The resolver's single-backend fallback (a server.json with no
-  // _meta.art.cloister/v1.groups[]) emits exactly the refused shape.
   if (prefix === "" && claims.length === 0) {
     throw new TypeError(
       `manifest: backend "${name}" has dynamicTools=true but empty handlesPrefix AND empty claims; dynamic tools require either a non-empty prefix (ADR-0006) or a non-empty claims set (cloister-8ede3f)`,

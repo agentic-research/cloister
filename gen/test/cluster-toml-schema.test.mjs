@@ -215,6 +215,11 @@ const WITHHELD_CASES = {
     schemaErrors: ['$.routes[0].mcp.backends[0].mcpProxy: unexpected property "protocolModeRetired"'],
     refusal: /^backend "lsp" sets protocolModeRetired, which is retired: the backend's mode is protocolMode, one of "current", "next" and "auto" \(ADR-0015, amended 2026-12-23\)\. Remove protocolModeRetired$/,
   },
+  "PlacementSpec.sharesNetworkOf": {
+    toml: `${BASE}\n[[bundles]]\nname = "side"\nkind = "external"\ntier = "cluster"\n[[bundles.placements]]\nenv = "compose"\nkind = "compose"\nsharesNetworkOf = "mache"\n`,
+    schemaErrors: ['$.bundles[1].placements[0]: unexpected property "sharesNetworkOf"'],
+    refusal: /^bundle "side" placement env "compose" sets sharesNetworkOf, which is retired: a bundle in another's network namespace reaches all that the other does, and each has a namespace of its own now\. Where the bundle serves a port on loopback alone, write loopbackOnly = true on that \[\[bundles\.ports\]\] row, and \$\{CLOISTER_ADDR_<port>\} where its program is told to listen\. Remove sharesNetworkOf \(ADR-0091 §4\)$/,
+  },
   "WorkerdBundle.entryPoint": {
     toml: `${BASE}\n[[bundles]]\nname = "tool"\ntier = "cluster"\nkind = "workerd"\nworkerdServiceName = "tool"\n[bundles.workerd]\nhost = "edge"\nentryPoint = ""\n`,
     // BASE declares the first bundle.

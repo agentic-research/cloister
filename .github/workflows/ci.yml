@@ -83,7 +83,7 @@ jobs:
           # rate limits on shared runner IPs (setup-task otherwise flakes).
           repo-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Install capnp, libdbus dev headers, strace and ShellCheck
+      - name: Install capnp, strace and ShellCheck
         # `capnproto` — `task lint` compiles the schemas under manifest/ with
         # schema-bridge (`capnp compile`, in the zod and JSON Schema drift
         # checks) and evaluates config.capnp (`capnp eval`, in
@@ -98,22 +98,9 @@ jobs:
         # watch a child; the Lint step sets CLOISTER_STRACE_REQUIRED=1, so
         # here it fails instead.
         # `shellcheck` — lint:shell runs it over every tracked shell script.
-        # `libdbus-1-dev pkg-config` — required by `task rs:sign:host`
-        # (a dep of `task test` → `task lint`). On Linux, the
-        # `keyring` crate's `sync-secret-service` feature is activated
-        # by the `[target.'cfg(target_os = "linux")'.dependencies]`
-        # block in LLO's `rs/ll-open/sign/Cargo.toml` (pulled here via
-        # the git dep pinned in rs/crates/cas/Cargo.toml). That feature pulls in
-        # secret-service → zbus → libdbus-sys, whose build.rs invokes
-        # `pkg-config --cflags --libs dbus-1` and panics if libdbus-1.pc
-        # is missing. macOS dev boxes use the `apple-native` keyring
-        # backend instead (no dbus) which is why local builds pass.
-        # Per ADR-0014 the keystore backend is intentionally
-        # platform-native; the Linux build environment requirement is
-        # accepted cost.
         uses: ./.github/actions/ubuntu-packages
         with:
-          packages: capnproto libdbus-1-dev pkg-config strace shellcheck
+          packages: capnproto strace shellcheck
 
       - name: Install Rust toolchain (1.95.0 — pinned by rs/rust-toolchain.toml) + wasm32 target
         # Required by `task worker:wasm` and `task rs:sign:host`, both
@@ -299,10 +286,8 @@ jobs:
           # rate limits on shared runner IPs (setup-task otherwise flakes).
           repo-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Install capnp, libdbus dev headers, strace and ShellCheck
-        # See the lint job's matching step for the rationale. `task verify`
-        # additionally runs `rs:sign:host-extras` (cargo build with the
-        # nono closure), which also links against libdbus on Linux.
+      - name: Install capnp, strace and ShellCheck
+        # See the lint job's matching step for the rationale.
         #
         # `libcapnp-dev` is only needed here: `task verify` runs
         # `rs:host-runtime:llo`, whose `capnp-json` build script compiles a
@@ -310,7 +295,7 @@ jobs:
         # just the compiler; the standard includes ship in `libcapnp-dev`.
         uses: ./.github/actions/ubuntu-packages
         with:
-          packages: capnproto libcapnp-dev libdbus-1-dev pkg-config strace shellcheck
+          packages: capnproto libcapnp-dev strace shellcheck
 
       - name: Install Rust toolchain (1.95.0 — pinned by rs/rust-toolchain.toml) + wasm32 target
         # See the lint job's matching step for the rustup-race rationale.
@@ -518,9 +503,12 @@ jobs:
   # cluster.lock.toml pins, from the compose file cluster.toml renders. Every
   # other test puts a stand-in in an upstream's place or runs its binary by
   # hand, and neither sees a command the image does not take, a transport it
-  # does not serve, or a file it is not given (ADR-0075 §19).
+  # does not serve, or a file it is not given (ADR-0075 §19). It then dials
+  # what each held edge reaches from every other bundle's network namespace,
+  # and kills each container and starts it again with `cluster up` (ADR-0091).
+  # A scaffold of each recipe that declares an input is started the same way.
   compose-serves:
-    name: compose-serves (start the default cluster from the images it pins, and call its tools)
+    name: compose-serves (start the default cluster and each recipe from the images they pin, and call their tools)
     needs: [lint]
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -589,8 +577,14 @@ jobs:
       - name: Build the gateway's image from this checkout
         run: task image:load
 
-      - name: Start the default cluster, and have its gateway serve every tool it declares
+      - name: Start the default cluster, have its gateway serve every tool it declares, and start each container again once it is killed
         run: task smoke:compose-serves
+
+      - name: Scaffold each recipe that declares an input, and do the same with it
+        run: |
+          task smoke:compose-serves -- agent-cluster
+          task smoke:compose-serves -- oss-launch-minimal
+          task smoke:compose-serves -- rosary-dev
 
   # The same, for the Knative lowering and for edges between the two
   # placements a cluster can hold. Separate from lowered-kind on purpose:

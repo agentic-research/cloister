@@ -1,10 +1,11 @@
 # `src/manifest/backends/` — `ToolBackend` implementations
 
-One file per `kind` in the [`manifest/cloister.capnp`](../../../manifest/cloister.capnp)
-`Backend` union. Each implements the `ToolBackend` interface from
-`src/backends.ts` — `handles(toolName)` plus a JSON-RPC dispatch method
-— so the MCP edge can hand `tools/call` to whichever backend claimed
-the tool. Per [ADR-0002](../../../docs/adr/0002-edge-router-protocol-agnostic-backends.md),
+A file for each `kind` in the [`manifest/cloister.capnp`](../../../manifest/cloister.capnp)
+`Backend` union, and the files they share. A kind's file implements the
+`ToolBackend` interface from `src/backends.ts`: which tools the backend
+lists, whether it answers a name (`handles`), and its call (`invoke`). So
+the MCP edge hands a `tools/call` to the one backend that answers its tool.
+Per [ADR-0002](../../../docs/adr/0002-edge-router-protocol-agnostic-backends.md),
 the backend abstraction is the seam that lets cloister speak to
 heterogeneous upstream tools without baking transport choices into the
 edge.
@@ -23,6 +24,7 @@ see [`docs/reference/backend-kinds.md`](../../../docs/reference/backend-kinds.md
 | `uds-forward.ts` | `udsForward` | capnp over HTTP → companion → UDS | For the socket a request names: sends the capnp `ToolCall` to the companion its declaration names (`companion.ts`) with `X-Cloister-Transport: uds` + `X-Cloister-Socket-Path` and companion opens the UDS. Per ADR-0005 amendment 2026-04-30. A socket fixed in `cluster.toml` is a connection, which workerd dials itself (ADR-0075 §14). |
 | `leyline-net.ts` | `leylineNet` | capnp over loopback HTTP → companion | The cloister↔companion IPC seam: encode `ToolCall` via `src/wire/tool-call.ts`, POST it to the companion its declaration names (`companion.ts`), decode `ToolResult` via `src/wire/tool-result.ts`. AEAD / signing live at companion's egress face — see [ADR-0005](../../../docs/adr/0005-internal-wire-leyline-net.md). |
 | `companion.ts` | — | — | The one call the two kinds above make: which companion a backend goes through (`companionOf`), and the `ToolCall` it takes and the `ToolResult` it answers (`callThroughCompanion`). Per ADR-0005, amended 2026-12-27. |
+| `event-stream.ts` | — | — | An event stream (`text/event-stream`) read as HTML says to read one, for the answers an MCP upstream sends in one (`src/mcp-client.ts`). |
 | `upstream.ts` | — | — | How `mcpProxy` finds its upstream and the two kinds above their companion: the service binding the declaration names, where it is bound, else the URL its variable holds (`boundUpstream`). |
 
 ## How they fit
@@ -71,8 +73,7 @@ Adding a new backend kind is a three-file commit (per
 3. Add a file here, implementing `ToolBackend`, and register it in
    `src/manifest/runtime.ts`'s kind→factory map.
 
-The two capnp-wire backends (`udsForward` + `leylineNet`) share
-`src/wire/{tool-call,tool-result,manifest}.ts`. If you're adding a new
-network-bound backend that talks to companion, you almost certainly
-want to reuse that codec, not roll your own — see
-[`../../wire/README.md`](../../wire/README.md).
+The two backends that call through the companion (`udsForward` and
+`leylineNet`) share `companion.ts`, which writes and reads the capnp
+messages with the codec in [`src/wire/`](../../wire/README.md). A new kind
+that asks the companion calls it too.

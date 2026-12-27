@@ -319,6 +319,9 @@ sharesNetworkOf = "cloister-router"
 one's container joins. The two share loopback: the host reaches the bundle at
 `127.0.0.1`, and the bundle is on every network the host is on. `compose`
 only.
+*Retired by [ADR-0091](0091-a-port-served-on-loopback-alone-is-presented-by-its-placement.md) (2026-12-27): a value is
+refused. A port whose program serves on loopback alone says so, and compose
+presents it.*
 
 **Why it exists, which §6 got wrong.** §6 said moving mache onto a network
 of its own would hold this repository's two HTTP wires, and that only the
@@ -597,7 +600,8 @@ address answered nothing. Such a connection is refused instead.
 
 Compose lowers this for a socket port. Over HTTP a per-tenant target stays
 unaddressed, as it was for a wire: each tenant's container answers to its own
-name, `<bundle>-<tenant>`, and nothing hands that name to a source yet.
+name, `<bundle>-<tenant>`, and nothing hands that name to a source yet. *§20
+hands it over.*
 
 **The rails read connections.** Inv 4 and Inv 5 grant a Worker's service
 binding when the Worker's bundle has an env row of that name bound to a
@@ -1154,6 +1158,12 @@ in its namespace, nothing else reaches it, but the listen address would have
 to be declared for the emitter to read it, and the edge to notme-identity
 would still not be held. *Since §19 the edge to rosary waits on the same.*
 
+*Done, by the second way ([ADR-0091](0091-a-port-served-on-loopback-alone-is-presented-by-its-placement.md),
+2026-12-27): mache's port says that mache serves it on loopback alone
+(`loopbackOnly`), and compose runs a relay that presents it, on a TCP port and
+not a socket. mache has a network namespace of its own, so the edges to mache, to
+rosary and to notme-identity are all `capability`.*
+
 ### 17. Amendment (2026-12-09): an input that runs in no bundle is bound by generation too
 
 **What was wrong.** §13 left two bindings to be written by hand in
@@ -1374,6 +1384,11 @@ what the gateway speaks there and not what rosary serves.
    one of its own in notme's place: notme's makes a new key when it starts
    ([the pod guide](../deployment/cluster-in-a-pod.md#ca-bundle-unavailable-503-from-mcp)).
 
+   *Amended 2026-12-27:* the job does the same with a scaffold of each recipe
+   that declares an input, since each runs the images its own lock pins. One
+   whose gateway reaches no notme admits no call, so that one is held to
+   starting and refusing.
+
 **What it does to strength.** The gateway's edge to rosary was `capability`
 under compose, held by the socket's directory (§5). It is a network now (§6).
 mache shares the gateway's network namespace (§16), so it is on that network
@@ -1381,6 +1396,8 @@ too, and the edge is `none`, as the edges to mache and to notme-identity are.
 Its `minStrength` goes with that. Taking mache out of the namespace, by either
 of §16's two ways, holds all three, and is the work that follows
 (`cloister-ca2582`).
+*Done the same day, by [ADR-0091](0091-a-port-served-on-loopback-alone-is-presented-by-its-placement.md): each of the three
+is `capability`, and asks for it.*
 
 **Why not the socket.** What rosary serves there lists no tools
 (`wire/cloister.capnp`), so their schemas would be written by hand again, which
@@ -1400,6 +1417,53 @@ of Linear's. The job's workspace is open to every user, because the images of
 mache and rosary run as a user of their own, and an operator's directory is its
 owner's to write. It starts no recipe.
 
+### 20. Amendment (2026-12-27): a tenant's instance is reached at its own name
+
+§12 lets a connection name one tenant of a bundle that runs once per tenant.
+Compose carried that for a port served on a unix socket. Over HTTP the target
+stayed unaddressed: each instance answers to its own name, and nothing handed
+that name to a source. Since §14 compose gives a Worker each of its addresses
+on workerd's command line, and any other source has its own in an env row, so
+the name is handed over as every address is.
+
+**An instance's address is its service's name.** Tenant `alice`'s instance of
+`notes` is the service `notes-alice`, reached at `notes-alice:<port>` on a
+network that it and its source alone are on, so the edge is `capability` for
+§6's reason. Which tenant a connection names, and what makes it name none, is
+§12's rule as it was.
+
+**The name is a host's, and is held to one.** A tenant's name is what its
+`tenantDispatch` row says, any text. A bundle at an end of a connection is named with
+a DNS label ([ADR-0070](0070-placements-and-channel-strength.md)), and an
+instance is dialled by the two names together, so `<bundle>-<tenant>` is one
+too. One that is not leaves the connection unaddressed, with the reason, and
+`cloister cluster generate` refuses it. So is a cluster in which two bundles
+would run one name: a bundle called `notes-alice` beside `notes` and its tenant
+`alice`.
+
+**An instance dials on a network of its own.** A pair is two processes (§6),
+so each instance of a source that runs once per tenant has a network of its own
+with what the source reaches. No network has two instances on it, whichever end
+of an edge they are.
+
+**Inv 7 takes a bundle that runs once per tenant.** It held a tenant row to a
+bundle of the row's own name, which such a bundle never has. An instance is
+named for its row by construction (`tenantInstances`), and Inv 9 holds that the
+row reaches the bundle, so what is left for Inv 7 to hold is that an input runs
+there.
+
+**A program that is started again wants a number.** workerd leaves its unix
+socket's file when it ends, and one started over that file stops at once
+("Address already in use"; measured on the pinned workerd). An instance's
+directory outlives its container, so a tenant whose program is workerd serves a
+port on a number.
+
+**What holds it.** `cli/test/cluster/tenant-networks.test.mjs` holds the names,
+the networks and the refusals. `task smoke:compose-hold` runs a bundle for two
+tenants over HTTP in CI: the caller gets a page from each at the address its env
+row holds, and no other container does, the other tenant's among them, by name
+or by any address the instance has.
+
 ## Consequences
 
 - The system cloister runs as appears in its own graph. When this was
@@ -1407,8 +1471,8 @@ owner's to write. It starts no recipe.
   and was not visible. Since §5 it is five: three sockets held, two HTTP
   targets not, for the reason in §6. Since §16 each held edge declares that
   it must be (`minStrength`), and the reason the other two are not is
-  mache's. Since §19 it is three, each over HTTP, and the reason none of them
-  is held is the same.
+  mache's. Since §19 it is three, each over HTTP, and since ADR-0091 each is
+  held.
 - A reader can no longer take "declared" for "enforced". The command says
   which is which.
 - No schema field is added. Until §5 nothing an operator runs changed. §5
@@ -1438,9 +1502,9 @@ owner's to write. It starts no recipe.
 | Strength and reason for a wire under compose | implemented, read from every committed compose file by a test |
 | Holding a wire to a socket under compose | implemented (§5), checked against running containers in CI |
 | Holding a wire to an HTTP target under compose | implemented (§6), checked against running containers in CI |
-| Holding this repository's own HTTP wires | not done: mache serves only on loopback and refuses any other address, so it runs inside the gateway's namespace, which its compose placement declares (§8, §16), and is on each network the gateway is on. §16 names the two ways to hold them, rosary's since §19 among them |
+| Holding this repository's own HTTP wires | implemented (ADR-0091): a relay presents mache's loopback port, so mache is in no namespace but its own, and each of the gateway's three edges is `capability`. Checked against running containers in CI, by the `compose-serves` job |
 | This repository's cluster, started from the images it pins | implemented (§19): the `compose-serves` job starts it, and holds what its gateway lists to the declaration |
-| Joining a network namespace, declared | implemented (§8); the rail against `config.capnp` is retired, since compose gives `127.0.0.1` only for a `namespace` edge (§14). No bundle joins one by its name, and a cluster the name rule applied to is refused when it is parsed (§16) |
+| Joining a network namespace, declared | retired (ADR-0091 §4): `sharesNetworkOf` (§8) is refused, and each bundle has a namespace of its own. No bundle joins one by its name, and a cluster the name rule applied to is refused when it is parsed (§16) |
 | How the gateway finds its other backends under compose | implemented (§14): compose gives each connection's address on workerd's command line. Run under compose in CI (§19) |
 | How a Worker's host finds the bundles outside it, in every placement | implemented (§15): compose, the Kubernetes and Knative lowering and the microVM plan each give a binding's address on workerd's command line, through one function, and `inspect --env` holds each flag. Not run in a cluster or a microVM in CI |
 | One name per gateway connection, bound | implemented (§13): Inv 16 holds every Worker, the hypervisor tier included |
@@ -1450,7 +1514,7 @@ owner's to write. It starts no recipe.
 | Keeping tenant instances out of each other's sockets | implemented (§5), checked against running containers in CI |
 | A connection between two compose bundles | implemented (§7), checked against running containers in CI |
 | Every wire written as a connection | implemented (§12): the parser refuses a wire and prints the connection to write |
-| A connection to a per-tenant bundle names its tenant | implemented for a socket port under compose (§12), checked against running containers in CI; over HTTP a per-tenant target is unaddressed |
+| A connection to a per-tenant bundle names its tenant | implemented under compose, for a socket port (§12) and over HTTP (§20), checked against running containers in CI |
 | Every edge shown as a wire, a peer or upward, from its two ends' tiers | implemented (§9, §10) |
 | A port served on a unix socket | implemented under compose (§11), checked against running containers in CI; refused for every other placement |
 | A strength for workerd | not decided (§4.3); §14 builds the bindings it would rest on, not the check that would credit them |

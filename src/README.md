@@ -1,110 +1,79 @@
-# `src/` — cloister worker source
+# `src/`: the gateway's Worker
 
-This is the **cloister-router bundle** (per [ADR-0010](../docs/adr/0010-vault-and-bundle-clusters.md)
-terminology) — a workerd Worker that fronts the public face
-(MCP/JSON-RPC over HTTP/SSE), routes requests to backends declared in
-the typed manifest, and exposes Interlace identity surfaces.
+The Worker this repository's `cloister-router` runs. It serves MCP over
+Streamable HTTP at `/mcp`, gives each request to one of the routes its
+declaration names, and each tool call to one of the `/mcp` route's backends.
+The same code runs on workerd and on Cloudflare Workers
+([ADR-0090](../docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)).
 
-## Layout
+## What is here
 
-```
-src/
-├── index.ts             # composition root — instantiate(manifest) → router
-├── router.ts            # Router + EdgeRoute interface (outer-layer dispatch)
-├── backends.ts          # ToolBackend interface (MCP-layer dispatch)
-├── beads.ts             # BeadStore Durable Object (per-repo bead state) — DEPRECATED per cloister-c8b907; rsry/bd is forward direction
-├── blob-store.ts        # BlobStore Durable Object (content-addressed bytes, ADR-0003)
-├── trust-store.ts       # TrustStore Durable Object (lease counters + receipts + CA bundles, ADR-0012)
-├── vault-store.ts       # CredentialVault Durable Object (ADR-0013 + ADR-0014)
-├── types.ts             # Env shape (workerd bindings)
-│
-├── routes/              # EdgeRoute implementations
-│   ├── health.ts                  # GET /health
-│   ├── mcp.ts                     # GET|POST /mcp (SSE + JSON-RPC)
-│   ├── notme-identity.ts          # /identity/* → notme service binding
-│   ├── well-known.ts              # GET /.well-known/interlace/index.json
-│   ├── well-known-identity.ts     # GET /.well-known/cloister/identity
-│   ├── well-known-mcp-registry.ts # GET /.well-known/cloister/mcp-registry (ADR-0016)
-│   ├── lease-middleware.ts        # Interlace lease verification (ADR-0007); gates /mcp + disclosure
-│   ├── web-page.ts                # which web pages the operator names (ALLOWED_ORIGINS; ADR-0015)
-│   ├── gateway-names.ts           # which hosts the gateway answers to (ALLOWED_HOSTS; ADR-0002)
-│   ├── bead-create-orchestrator.ts# Cross-DO bead_create handoff (ADR-0012 / §13.4)
-│   ├── attested-call.ts           # the record of a call the /mcp route attests (ADR-0012)
-│   ├── disclosure.ts              # GET /interlace/peers/{fp} (peer attestation chain)
-│   ├── ca-bundle.ts               # GET /interlace/ca-bundle/[epoch] (RECEIPTS.md §2.3)
-│   ├── receipt-emitter.ts         # Interlace-Receipt header construction (RECEIPTS.md)
-│   ├── oci-registry.ts            # OCI Distribution Spec Phase 1+2 (cloister-3a3b0d)
-│   └── roots-state.ts             # MCP roots-state helpers
-│
-├── manifest/            # the gateway's declaration → runtime EdgeRoute table
-│   ├── declaration.ts       # readGatewayDeclaration: the one reader of gateway/gateway.json (ADR-0090)
-│   ├── check.ts             # checkGateway: the checks every declaration passes
-│   ├── types.ts             # hand-mirrored Cloister.Gateway TS types
-│   ├── cluster-types.ts     # hand-mirrored Cluster.* TS types
-│   ├── runtime.ts           # instantiate(manifest): EdgeRoute[]
-│   ├── spec.ts              # inputSchemaJson → parsed JSON Schema
-│   └── backends/            # ToolBackend factories per kind
-│       ├── durable-object.ts
-│       ├── mcp-proxy.ts         # formerly httpForward (ADR-0015 Phase 1 rename)
-│       ├── service-binding.ts
-│       ├── uds-forward.ts       # placeholder, not wired
-│       └── leyline-net.ts       # IPC to cloister-companion
-│
-├── wire/                # hand-rolled capnp codec (ADR-0005)
-│   ├── codec.ts             # WireBuilder / WireReader
-│   ├── manifest.ts          # encode/decode Manifest (kept for schema parity)
-│   ├── tool-call.ts         # encode/decode ToolCall (used by leyline-net.ts)
-│   ├── tool-result.ts       # encode/decode ToolResult
-│   └── receipts.ts          # Interlace 0.2.0 receipt envelope codec
-│
-├── storage/             # SQLite-backed helpers used by the DOs (peer-lease-counters,
-│                        # actor-ca-bundle, peer-attestations, bundle-canonical,
-│                        # disclosure-cursor, seen-nonces, registry-tags, pending-attestations,
-│                        # ca-bundle-cache, notme-bundle-fetcher, typed-cid, canonical, workerd)
-│
-└── generated/           # generated and committed; among them:
-    ├── cloister.zod.ts      # zod schemas from manifest/cloister.capnp (task cloister:zod)
-    └── tool-schemas.ts      # each tool's JSON Schema from src/tool-schemas/ (task tool-schemas)
-```
+| File | Holds |
+|---|---|
+| `index.ts` | The entry on workerd, which the image builds |
+| `cloudflare.ts` | The entry on Cloudflare Workers, which `wrangler.toml` names and the worker tests run |
+| `gateway.ts` | The handler both entries return (`gatewayHandler`), and how the workerd one reads its declaration (`renderedDeclaration`) |
+| `durable-objects.ts` | The Durable Object classes both entries export |
+| `router.ts` | The `Router` and the `EdgeRoute` interface: which route answers a request |
+| `backends.ts` | The `ToolBackend` interface, and MCP's results and errors as the gateway writes them |
+| `mcp-client.ts` | The one MCP client: what the gateway sends an upstream server, and how it reads the answer |
+| `mcp-error-codes.ts` | The error codes MCP's schema fixes, read from the schema |
+| `beads.ts` | `BeadStore`, the Durable Object that holds one repository's beads and answers the bead tools |
+| `blob-store.ts` | `BlobStore`, the Durable Object of content named by its digest ([ADR-0003](../docs/adr/0003-content-addressed-bead-store.md)) |
+| `trust-store.ts` | `TrustStore`, the one Durable Object of the cluster's trust state: lease counters, attestations, nonces, the registry's tags ([ADR-0012](../docs/adr/0012-truststore-vs-beadstore.md)) |
+| `vault-store.ts` | `CredentialVault`, the Durable Object that holds each credential and makes the requests it is for ([ADR-0013](../docs/adr/0013-slice-grant-enforcement.md), [ADR-0082](../docs/adr/0082-one-credential-injection-applied-by-the-vault-as-declared.md)) |
+| `core-env.ts` | What core reads from its environment, `CoreEnv` ([ADR-0081](../docs/adr/0081-cloister-is-a-core-drivers-and-features.md)) |
+| `types.ts` | `Env`, which adds the platform's bindings to `CoreEnv`, and the message types of JSON-RPC and MCP |
+| `node-util.d.ts`, `wasm.d.ts` | The types of two imports the platform or the build resolves |
+| `routes/` | What the gateway serves, a file for each surface, and the lease check ([README](routes/README.md)) |
+| `manifest/` | The declaration as code reads it: its reader, its checks, its routes and its backends ([README](manifest/README.md)) |
+| `storage/` | The tables of the Durable Objects, one file each ([README](storage/README.md)) |
+| `wire/` | The formats the gateway reads and writes: capnp messages, certificates, leases, receipts, header fields ([README](wire/README.md)) |
+| `tool-schemas/` | The input schema of each tool the gateway's own code serves, and the reading of a call's arguments by it |
+| `obs/` | The structured log every part of the gateway writes (`logEvent`) |
+| `memoize/` | `glob-closure/v1`, the rule a memoized step's inputs are listed by. Nothing in the gateway calls it yet |
+| `harness-shim/` | A program of its own, not a part of the Worker: it signs a lease for a client that signs none ([README](harness-shim/README.md)) |
+| `generated/` | What the schemas and `cluster.toml` render, committed and never edited by hand |
+| `Taskfile.yml` | The tasks that run the Worker and its tests |
 
-## Two-layer dispatch
+## How a request is answered
 
 ```mermaid
 flowchart TB
-    REQ["incoming Request"]
-    R["Router (router.ts)<br/>ordered EdgeRoute table"]
-    H["HealthRoute<br/>routes/health.ts"]
-    I["NotmeIdentityRoute<br/>routes/notme-identity.ts"]
-    M["McpEdgeRoute<br/>routes/mcp.ts"]
-    W["WellKnownInterlaceRoute<br/>routes/well-known.ts"]
-
-    B["DurableObjectToolBackend<br/>bead_*"]
-    L["McpProxyToolBackend<br/>lsp_*, mache_*, reparse|enrich|status"]
-    LN["LeylineNetToolBackend<br/>(via cloister-companion)"]
+    REQ["a request"]
+    R["Router (router.ts)<br/>the declaration's routes, in order"]
+    M["McpEdgeRoute<br/>/mcp"]
+    H["HealthRoute<br/>/health"]
+    I["NotmeIdentityRoute<br/>/identity/*"]
+    W["the other routes<br/>routes/"]
+    B["DurableObjectToolBackend<br/>the gateway's own bead tools"]
+    L["McpProxyToolBackend<br/>an MCP server the gateway reaches"]
+    O["the other backends<br/>manifest/backends/"]
 
     REQ --> R
-    R -->|first match wins| H
+    R -->|"the first whose claims match"| M
+    R --> H
     R --> I
-    R --> M
     R --> W
-    M -->|"handles(name)"| B
+    M -->|"the one that handles the tool"| B
     M --> L
-    M --> LN
+    M --> O
 ```
 
-The outer layer ([ADR-0002 EdgeRoute](../docs/adr/0002-edge-router-protocol-agnostic-backends.md))
-dispatches HTTP requests to `EdgeRoute`s. The MCP edge route, in turn,
-dispatches MCP tool calls to `ToolBackend`s.
+The Router knows no protocol
+([ADR-0002](../docs/adr/0002-edge-router-protocol-agnostic-backends.md)): it
+gives a request to the first route whose claims match, and the MCP edge, one
+route among them, gives a tool call to the backend that lists the tool.
 
 ## Where to make changes
 
 | Goal | File(s) |
 |---|---|
-| Add a new public path | `routes/<name>.ts` + manifest schema entry + `manifest/runtime.ts` branch |
-| Add a new MCP backend kind | `manifest/backends/<kind>.ts` + manifest schema field + `manifest/types.ts` mirror + `manifest/runtime.ts` branch |
-| Add a new MCP tool to an existing backend | declare it in `cluster.toml`, with its input schema registered in `src/tool-schemas/` when the gateway's code serves it, or as its `inputSchemaJson` when an upstream does; `task cluster:toml cluster:ts` writes `gateway/gateway.json` and `src/generated/cluster.ts` |
-| Touch the wire format | `src/wire/<file>.ts` + `wire/cloister.capnp` schema + regenerate fixtures via `task wire:fixtures` (`task lint` fails until you do) |
-| Add a Durable Object | new file alongside `beads.ts`, register in `wrangler.toml` + `config.capnp` (must travel together) |
+| Add a route | A kind in `manifest/cloister.capnp`, its mirror in `manifest/types.ts`, what it answers in `manifest/route-claims.ts`, its class in `routes/<name>.ts`, and its branch in `manifest/runtime.ts` |
+| Add a kind of MCP backend | A kind in `manifest/cloister.capnp`, its mirror in `manifest/types.ts`, its class in `manifest/backends/<kind>.ts`, and its branch in `manifest/runtime.ts` |
+| Add a tool to a backend | Declare it in `cluster.toml`, with its input schema registered in `src/tool-schemas/` when the gateway's code serves it, or as its `inputSchemaJson` when an upstream does. `task cluster:toml cluster:ts` writes `gateway/gateway.json` and `src/generated/cluster.ts` |
+| Change the capnp wire format | `wire/cloister.capnp`, its codec in `src/wire/`, and the fixtures, which `task wire:fixtures` writes (`task lint` fails until you do) |
+| Add a Durable Object | Its class in a file beside `beads.ts`, exported from `durable-objects.ts` and declared in both `wrangler.toml` and `config.capnp` |
 
 ## Worker entry
 

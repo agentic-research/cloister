@@ -485,9 +485,11 @@ the grant silently dropped.
 
 A bundle declares what it needs, not one tier's grants, and every placement
 gives it each need or refuses by name (ADR-0078). A listener is a
-`[[bundles.ports]]` entry. The operator's workspace is
-`workspace = "read"` or `"write"` under `[bundles.external]`, and the bundle
-is given it at `/work`, whatever runs it:
+`[[bundles.ports]]` entry. Where the program serves on loopback alone, whatever
+address it is told, the entry says `loopbackOnly = true`, and a microVM or
+compose presents the port to the bundle's peers (ADR-0091). The operator's
+workspace is `workspace = "read"` or `"write"` under `[bundles.external]`, and
+the bundle is given it at `/work`, whatever runs it:
 
 - compose bind-mounts `${CLOISTER_WORKSPACE:-.}` there, read-only for `"read"`;
 - a microvm plan carries it, and the host runtime refuses that plan by name
@@ -1307,14 +1309,16 @@ To add a service (`rsry_*`, `mache_*`, `crumb_*`, …):
 
    `task cluster:resolve` pins it in `cluster.lock.toml` and writes one
    `[[generatedBackends]]` row for each tool group its `server.json`
-   declares ([authoring-server-json.md](docs/integration/authoring-server-json.md)).
+   declares. One that declares none gets one row, and its tools are listed
+   under the input's name
+   ([authoring-server-json.md](docs/integration/authoring-server-json.md)).
    `task cluster:toml` adds each row to the `/mcp` route as an `mcpProxy`
    backend. A generated backend replaces one of the same name declared by
    hand, with a warning.
 2. Otherwise declare the backend by hand, in the `/mcp` route. Decide the
    *kind* ([backend-kinds.md](docs/reference/backend-kinds.md) has the
-   table). The example below is the shape `recipes/oss-launch-minimal`
-   declares for mache:
+   table). The example below declares one for `crumb`, an MCP server over
+   HTTP that publishes no `server.json`:
    - **`durableObject`** — local DO-backed, like `bead_*`
    - **`mcpProxy`** — an MCP server over HTTP, reached through a URL
      binding or a service binding. Two flavors via spec flags:
@@ -1337,14 +1341,15 @@ To add a service (`rsry_*`, `mache_*`, `crumb_*`, …):
 
    ```toml
    [[routes.mcp.backends]]
-   name          = "mache"
-   handlesPrefix = "mache_"
+   name          = "crumb"
+   handlesPrefix = "crumb_"
    kind          = "mcpProxy"
 
    [routes.mcp.backends.mcpProxy]
-   urlBinding      = "MACHE_MCP_URL"
+   serviceBinding  = "CRUMB_MCP"
+   urlBinding      = "CRUMB_MCP_URL"
    dynamicTools    = true
-   stripPrefix     = "mache_"
+   stripPrefix     = "crumb_"
    requiresSession = true
    ```
 
@@ -1372,6 +1377,11 @@ To add a service (`rsry_*`, `mache_*`, `crumb_*`, …):
        ([ADR-0075](docs/adr/0075-one-graph.md) §17). No placement knows
        where such a peer listens, so each leaves it unwired, at
        `127.0.0.1:0`; a run on this host gives it (`dev/serve-local.mjs`).
+
+     `task cluster:toml` refuses a backend whose `serviceBinding` neither
+     gives, and names what is missing
+     ([ADR-0090](docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)
+     §8).
 
      Inv 16 (`lint/bundle-isolation.mjs`) holds both: each input's
      `serviceBinding` is bound, a generated binding is declared nowhere by

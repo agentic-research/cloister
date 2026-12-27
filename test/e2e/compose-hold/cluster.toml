@@ -47,10 +47,16 @@
 #                             host at all (web's is, because web says `edge`,
 #                             at the host port its compose placement names,
 #                             not the 18080 it listens on)
-#   host      ──▶ web         declared, but `joiner` declares that it joins
-#                             host's network namespace (sharesNetworkOf): the
-#                             graph says `none` and names joiner, and joiner
-#                             really gets the page
+#   reader    ──▶ web         declared too, on a network of its own with web:
+#                             reader gets a page
+#   caller    ──▶ cell        one container per tenant (carol, dave), each on
+#                             a network of its own with caller, which reaches
+#                             both by name (ADR-0075 §20). Neither can reach
+#                             the other
+#   cell      ──▶ inner       each instance on a network of its own with inner,
+#                             so the one bundle both reach joins neither to
+#                             the other. A network joins its two ends both
+#                             ways, so inner can reach each
 #   api       ──▶ store       asks for `capability`. api's STORE_URL is set to
 #                             the address, api gets a page there, no one else
 #                             has a route, and the port is not on the host
@@ -116,6 +122,14 @@ connection = "web-url"
 [[bundles.external.env]]
 name = "INNER_URL"
 connection = "inner-url"
+
+[[bundles.external.env]]
+name = "C_CAROL"
+connection = "c-carol"
+
+[[bundles.external.env]]
+name = "C_DAVE"
+connection = "c-dave"
 
 [[bundles]]
 name = "bystander"
@@ -230,6 +244,27 @@ appProtocol = "art.http"
 expose = "cluster"
 
 [[bundles]]
+name = "cell"
+kind = "external"
+tier = "cluster"
+perTenant = true
+
+[bundles.external]
+image = "mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c"
+args = ["python3", "-m", "http.server", "18083"]
+httpPort = 18083
+
+[[bundles.external.env]]
+name = "INNER_URL"
+connection = "inner-url"
+
+[[bundles.ports]]
+name = "http"
+port = 18083
+appProtocol = "art.http"
+expose = "cluster"
+
+[[bundles]]
 name = "elsewhere"
 kind = "external"
 tier = "cluster"
@@ -290,7 +325,7 @@ appProtocol = "x-cloister-hold"
 expose = "cluster"
 
 [[bundles]]
-name = "host"
+name = "reader"
 kind = "external"
 tier = "cluster"
 
@@ -299,22 +334,8 @@ image = "mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2d
 args = ["python3", "-c", "import time\ntime.sleep(10**9)\n"]
 
 [[bundles.external.env]]
-name = "ROUTER_WEB_URL"
-connection = "router-web-url"
-
-[[bundles]]
-name = "joiner"
-kind = "external"
-tier = "cluster"
-
-[bundles.external]
-image = "mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c"
-args = ["python3", "-c", "import time\ntime.sleep(10**9)\n"]
-
-[[bundles.placements]]
-env = "compose"
-kind = "compose"
-sharesNetworkOf = "host"
+name = "WEB_URL"
+connection = "web-url"
 
 [[connections]]
 from = "caller"
@@ -367,8 +388,8 @@ bundle = "web"
 port = "http"
 
 [[connections]]
-from = "host"
-name = "router-web-url"
+from = "reader"
+name = "web-url"
 appProtocol = "art.http"
 
 [[connections.targets]]
@@ -378,6 +399,36 @@ port = "http"
 
 [[connections]]
 from = "caller"
+name = "inner-url"
+appProtocol = "art.http"
+
+[[connections.targets]]
+env = "compose"
+bundle = "inner"
+port = "http"
+
+[[connections]]
+from = "caller"
+name = "c-carol"
+appProtocol = "art.http"
+
+[[connections.targets]]
+env = "compose"
+bundle = "cell"
+port = "http"
+
+[[connections]]
+from = "caller"
+name = "c-dave"
+appProtocol = "art.http"
+
+[[connections.targets]]
+env = "compose"
+bundle = "cell"
+port = "http"
+
+[[connections]]
+from = "cell"
 name = "inner-url"
 appProtocol = "art.http"
 
@@ -401,6 +452,18 @@ binding = "T_BOB"
 matchValue = "/t/bob"
 mode = "path-prefix"
 name = "bob"
+
+[[routes.tenantDispatch.tenants]]
+binding = "C_CAROL"
+matchValue = "carol.example"
+mode = "sni"
+name = "carol"
+
+[[routes.tenantDispatch.tenants]]
+binding = "C_DAVE"
+matchValue = "/t/dave"
+mode = "path-prefix"
+name = "dave"
 
 [[connections]]
 from = "api"

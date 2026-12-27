@@ -126,7 +126,8 @@ The two jobs are separable, and only one of them needs a credential.
    retired. The gateway's image writes no address, and compose gives
    `127.0.0.1` only for a target that joins the gateway's network namespace.
    The gateway's `companion` connection targets the companion's socket port
-   (`/run/cloister-uds/companion.sock`), and compose gives that address.*
+   (`/run/cloister-uds/companion.sock`), and compose gives that address.
+   `sharesNetworkOf` is retired since 2026-12-27 (ADR-0091 §4).*
 
 That makes every socket backend reachable under compose with no credential in
 the cluster at all, which is also the simplest onboarding.

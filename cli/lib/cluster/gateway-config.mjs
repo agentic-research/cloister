@@ -311,11 +311,19 @@ function templateBindings(template, kind, bindings) {
 }
 
 /**
+ * The service bindings the cluster gives the gateway's Worker, each as the
+ * binding's name and the name of the service it designates: one for each
+ * connection of the Worker (ADR-0075 §14), then one for each input that runs
+ * in no bundle (§17).
+ */
+const clusterServices = (cluster, worker) =>
+  [...configConnections(cluster, [worker]).filter((r) => r.worker === worker), ...inputBindings(cluster, [worker])].map(({ name, service }) => ({ name, service }));
+
+/**
  * The service bindings of the gateway's Worker in the config the render
  * writes for `cluster` from `template`, each as the binding's name and the
  * name of the service it designates: the template's own (`KEK_HELPER`), then
- * one for each connection of the gateway's Worker (ADR-0075 §14), then one
- * for each input that runs in no bundle (§17). A run that gives a service an
+ * the ones the cluster gives it (`clusterServices`). A run that gives a service an
  * address names its authority in each request through the binding that
  * designates it (§18). dev/test/serve-local.test.mjs holds this to the
  * root's rendered config, evaluated.
@@ -339,13 +347,7 @@ export function gatewayServiceBindings(template, cluster) {
         `service an address knows the binding that reaches it (ADR-0075 §18)`,
     );
   }
-  return [
-    ...own.map((b) => ({ name: b.name, service: b.value })),
-    ...configConnections(cluster, [built.worker])
-      .filter((r) => r.worker === built.worker)
-      .map((r) => ({ name: r.name, service: r.service })),
-    ...inputBindings(cluster, [built.worker]).map((r) => ({ name: r.name, service: r.service })),
-  ];
+  return [...own.map((b) => ({ name: b.name, service: b.value })), ...clusterServices(cluster, built.worker)];
 }
 
 /**
@@ -374,6 +376,42 @@ function declaredTextNames(declaration) {
   const problem = typeof name === "string" ? bindingNameProblem(name) : `it is ${JSON.stringify(name)}, not a string`;
   if (problem) throw new Error(`gateway.json names ${JSON.stringify(name)} as actor.pubkeyBinding, and a binding is read as env.<name>, and ${problem} (ADR-0090 §8)`);
   return [{ field: "actor.pubkeyBinding", name }];
+}
+
+/** The field each kind of backend that asks a peer names its service in, and the one it names a URL var in, if it has one. */
+const BACKEND_PEER = {
+  mcpProxy: { service: "serviceBinding", url: "urlBinding" },
+  serviceBinding: { service: "binding" },
+  udsForward: { service: "companionBinding", url: "companionUrlBinding" },
+  leylineNet: { service: "companionBinding", url: "companionUrlBinding" },
+};
+
+/**
+ * Each service binding `declaration` names that the gateway's Worker asks
+ * under workerd: the name, empty where the field is left out, the field that
+ * gives it, what declares that, and the URL var named beside it (ADR-0090
+ * §8). They are the fields typed `BindingName<"service", P>` with "workerd"
+ * in `P` (src/core-env.ts), to which cli/test/cluster/gateway-config.test.mjs
+ * holds this list.
+ *
+ * @param {object} declaration gateway/gateway.json, parsed
+ * @returns {Array<{at: string, by: string, field: string, name: string, url: string}>}
+ */
+export function declaredServiceNames(declaration) {
+  return (declaration.routes ?? []).flatMap(({ path, kind = {} }, i) => {
+    const route = `the route "${path}"`;
+    const named = (at, by, field, spec, url = "") => ({ at: `routes[${i}].kind.${at}.${field}`, by, field, name: spec[field] ?? "", url: spec[url] ?? "" });
+    const { serviceBindingProxy, tenantDispatch, mcp } = kind;
+    return [
+      ...(serviceBindingProxy === undefined ? [] : [named("serviceBindingProxy", route, "binding", serviceBindingProxy)]),
+      ...(tenantDispatch?.tenants ?? []).map((tenant, j) => named(`tenantDispatch.tenants[${j}]`, `tenant "${tenant.name}" of ${route}`, "binding", tenant)),
+      ...(mcp?.backends ?? []).flatMap(({ name, kind: backend = {} }, j) =>
+        Object.entries(BACKEND_PEER)
+          .filter(([member]) => backend[member] !== undefined)
+          .map(([member, { service, url }]) => named(`mcp.backends[${j}].kind.${member}`, `backend "${name}" of ${route}`, service, backend[member], url)),
+      ),
+    ];
+  });
 }
 
 /**
@@ -496,7 +534,9 @@ function headerEnd(src, kind) {
  * helper declared as a literal, which would write it into cluster.toml, and
  * for a literal key source the helper reads with no token declared, which
  * the vault would refuse (ADR-0019, amended 2026-12-23); for an `httpProxy`
- * route, whose URL var a workerd config cannot hold (§5); for a port its
+ * route, whose URL var a workerd config cannot hold (§5); for a route, a
+ * tenant or a backend that names no service the cluster gives the gateway
+ * (§8, amended 2026-12-27), whose peer no request would reach; for a port its
  * socket cannot serve; and
  * for a connection the bindings cannot carry (emitConnectionBindings).
  *
@@ -571,6 +611,19 @@ export function renderGatewayConfig(template, cluster, declaration) {
       `gateway.json declares the route "${route.path}" as httpProxy, which reaches its upstream by the URL var ` +
         `${JSON.stringify(route.kind.httpProxy?.urlBinding ?? "")}, and a workerd config holds no URL, so under workerd the route ` +
         `would reach nothing (ADR-0090 §5). Declare it as serviceBindingProxy, whose binding a connection of "${host.name}" gives (ADR-0075 §14)`,
+    );
+  }
+  // Nor does one that names a service the cluster gives no binding for (§8).
+  const peers = clusterServices(cluster, built.worker).map(({ name }) => name);
+  for (const { by, field, name, url } of declaredServiceNames(declaration)) {
+    if (peers.includes(name)) continue;
+    const says = name !== "" ? `names ${JSON.stringify(name)} as its ${field}, and the cluster gives the gateway no service of that name`
+      : `gives no ${field}${url === "" ? "" : `, only the URL var ${JSON.stringify(url)}, and a workerd config holds no URL (ADR-0090 §5)`}`;
+    const input = (cluster.inputs ?? []).find((i) => (name !== "" ? i.serviceBinding === name : url !== "" && i.urlBinding === url));
+    throw new Error(
+      `gateway.json: ${by}${input === undefined ? "" : `, which input "${input.name}" brings,`} ${says}, so under workerd it would reach nothing. A service is bound by an env row of ` +
+        `"${host.name}" that names a connection (ADR-0075 §14), or by the serviceBinding of an input that runs in no bundle ` +
+        `(§17). ${peers.length === 0 ? "This cluster declares neither" : `This cluster's are ${peers.join(", ")}`} (ADR-0090 §8)`,
     );
   }
 

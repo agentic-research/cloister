@@ -10,9 +10,8 @@ canonical-hours' own `agent/lib/action-gate.ts` (canonical-hours-49ba33)
 
 Unlike mache/llo (which partition their catalog into several named
 `_meta.art.cloister/v1.groups[]`), canonical-hours declares **one**
-unprefixed group covering all four tools — the resolver-fallback shape
-this doc's own onboarding surfaced a real gap in (see "Resolver
-requirement" below), not a real partitioning need.
+group covering all four tools, with no prefix, so each is listed by its own
+name (see "Resolver requirement" below).
 
 ## Wire (see [`cluster.toml`](../../cluster.toml), and [`cluster.lock.toml`](../../cluster.lock.toml) `[[generatedBackends]]` + [`gateway/gateway.json`](../../gateway/gateway.json) for what it resolves to)
 
@@ -62,15 +61,14 @@ URL `urlBinding` names.
 ## Resolver requirement
 
 A server's `server.json` names its tools, in a group of
-`_meta.art.cloister/v1.groups[]`, a server with one group too. For a server
-that names none, `cloister cluster resolve` warns and writes one row with no
-prefix and no claims (`deriveGeneratedBackends`,
-`cli/lib/cluster/resolve-inputs.mjs`), and `cloister cluster generate` refuses
-it, by the check the gateway runs when it starts: a backend whose tools have
-no common prefix must say which it claims
-([ADR-0006](../adr/0006-derived-tool-schemas.md)). canonical-hours' tools have
-no common prefix, so its `server.json` declares its one group and the names in
-it.
+`_meta.art.cloister/v1.groups[]`, a server with one group too. The gateway must
+be able to tell a call to be a server's by its name, before it has asked the
+server for its tools, so a backend whose tools have no common prefix says which
+it claims ([ADR-0006](../adr/0006-derived-tool-schemas.md)). canonical-hours'
+tools have none, so its `server.json` declares its one group and the names in
+it. A server that names no tools is given a prefix, its input's name: this one's
+would be listed as `canonical-hours_<tool>`
+([ADR-0026](../adr/0026-tool-composition-model.md), amended 2026-12-27).
 
 ## Required bindings
 

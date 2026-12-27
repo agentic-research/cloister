@@ -10,8 +10,8 @@
 //
 // Cloister, as an MCP proxy, holds this state per peer (keyed by the
 // `peerFp` from the `VerifiedLease`) so that:
-//   - upstream-initiated reverse-RPC `roots/list` requests can be answered
-//     inline on the same SSE channel (see mcp-proxy.ts handleReverseRpc),
+//   - a `roots/list` request an upstream makes in the event stream of a call
+//     can be answered (`handleReverseRpc`, src/manifest/backends/mcp-proxy.ts),
 //   - `notifications/roots/list_changed` can invalidate the cache and
 //     fan-out to upstreams that opted in.
 //

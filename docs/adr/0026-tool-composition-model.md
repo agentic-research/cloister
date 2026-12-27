@@ -267,6 +267,8 @@ inputs (defense against accidentally shipping a path-coupled cluster).
 **Migration for jamestexas's own tools:**
 1. Drop `server.json` at root of rosary, mache, ley-line-open, notme
 2. Convert existing recipe `cluster.toml`s to use `[inputs.*]` blocks
+   (done 2026-12-27, `cloister-ca2582`: each recipe that runs one of them
+   declares it as this repository's own cluster does, and ships its lock)
 3. Generate initial `cluster.lock.toml`
 4. Existing inline `[[mcp_servers]]` entries continue to work as the
    escape hatch (no forced migration)
@@ -571,3 +573,57 @@ each names that file. None writes. The test takes the commands from their
 declaration, so a new one fails until it is asked too, and a command that says
 it reads a cluster's files takes the directory. It reads the CLI's scripts with
 TypeScript's parser: no other module joins either file's name to a directory.
+
+## Amendment 2026-12-27 — a server.json that names no tools is served under its input's name
+
+mcp-tool/v1 has a `server.json` with no `_meta.art.cloister/v1` block be one
+backend, with a warning and no error, and leaves the shape of that backend to
+the resolver (`leyline-schema-spec/mcp-tool/v1/README.md`, "Heuristic
+fallback").
+
+### What was there
+
+The resolver wrote a row with no prefix and no claims, which said that every
+call was the backend's. The gateway refuses a backend that does not say which
+calls are its own ([ADR-0006](0006-derived-tool-schemas.md)), so the lock was
+written and `cloister cluster generate` refused it. A server that publishes the
+`server.json` the MCP registry asks for, and nothing of cloister's, could not be
+an input.
+
+### Decision
+
+1. **The input's name is the backend's prefix.** The row gives `<input>_` as its
+   `handlesPrefix` and its `stripPrefix`, and no claims. The gateway lists the
+   server's `get` as `<input>_get`, and sends a call of that on as `get`. So a
+   call is known to be the server's by its name, before the server has listed
+   anything.
+2. **The names are the operator's.** An operator writes the input's name, and it
+   is unique in the cluster. A server that names no tools therefore takes no
+   name the cluster has for something else. Two such inputs whose tools could
+   share a name (`crumb` and `crumb_box`) are refused by the check that refuses
+   any two backends that could.
+3. **Every tool gets the prefix**, one that starts with it already too: `get`
+   and `crumb_get` of one server are listed as `crumb_get` and
+   `crumb_crumb_get`. Left as it is, the second would have the name of the
+   first.
+4. **The resolver still warns**, and says what the tools will be called. A server
+   that wants them called something else declares the block.
+
+A lock written before this holds the row the gateway refused. `cloister cluster
+resolve` writes it anew.
+
+### Alternatives considered
+
+- **Ask the server for its tools when it is resolved, and claim them.** A lock
+  is made from documents. It would need the server running, and would say what
+  one run of it listed.
+- **A key on the input for the prefix.** The input's own name says it: an
+  operator who wants another prefix names the input so.
+
+### What holds it
+
+`cli/test/cluster/resolve-inputs.test.mjs` holds the row.
+`gen/test/emit-workerd-code.test.mjs` resolves such an input, renders its
+cluster and serves it with the built code: the server's tools are listed under
+the input's name, and a call of each reaches the server by the server's own
+name for it.
