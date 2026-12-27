@@ -35,7 +35,8 @@ export const RUST_EXITS = Object.freeze({
   "rs/": "The workspace, its lock and its audit configuration. It goes with the last crate in it (ADR-0084).",
   "rs/crates/cas/":
     "The wasm32 bridge goes when cloister pins, by digest, an LLO release of leyline-cas-ffi built for wasm32 " +
-    "with the exports ley-line-open#605 adds (ADR-0084 §2).",
+    "with the exports ley-line-open#605 adds (ADR-0084 §2). The crate also names leyline-sign, so that this " +
+    "workspace builds LLO's key helper, and goes once an LLO release carries that program (ADR-0084 §8).",
   "rs/crates/host-runtime/":
     "Runs go through LLO's execution daemon (ADR-0079), and cloister builds a run's spec, grant and evidence " +
     "with LLO's authoring commands instead of its Rust builders, from a release that carries " +
