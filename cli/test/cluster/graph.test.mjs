@@ -62,7 +62,7 @@ test("each cluster shipped here asks for what it holds: a held edge declares tha
   let held = 0;
   for (const dir of RENDERED) {
     for (const edge of clusterGraph(await cluster(`${dir}cluster.toml`), "compose").edges) {
-      const where = `${dir}cluster.toml, connection "${edge.connection}"`;
+      const where = `${dir}cluster.toml, connection "${edge.name}"`;
       assert.equal(edge.meetsMinimum, true, where);
       assert.equal(edge.minStrength === "capability", edge.strength === "capability", where);
       if (edge.strength === "capability") held += 1;

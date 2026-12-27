@@ -367,29 +367,28 @@ as in the example below.
 
 Anything else names no one tenant, and the connection is unaddressed:
 no env row bound to it, more than one, a name no `tenantDispatch` row
-binds, or one that several rows bind. The parser accepts it, and so
-does `lint:bundle-isolation`; `emit-compose` refuses the cluster, with
-the reason. For the example below with both tenant rows' binding set
-to `T_ALICE`:
+binds, or one that several rows bind. `emit-compose` refuses a cluster with
+one such connection, with the reason, where the parser and
+`lint:bundle-isolation` accept it. The parser itself refuses two from one
+bundle to one port, as it does the example below with both tenant rows'
+binding set to `T_ALICE`:
 
 ```
-emit-compose: connection "notes-alice" (cloister-router → notes) for env "compose" cannot be addressed: "notes" runs as one instance per tenant, and connection "notes-alice" names no one tenant: its env row "T_ALICE" is the binding of 2 tenantDispatch rows (alice, bob). Give each tenant a binding of its own
+cluster.toml: connections "notes-alice" and "notes-bob" (from "cloister-router") both reach "notes.http" in env "compose", and neither names one tenant. "notes" runs as one instance per tenant, and connection "notes-bob" names no one tenant: no tenantDispatch row names its env row "T_BOB" as a binding
 ```
 
 The parser refuses two `tenantDispatch` rows that name one tenant of
 the bundle: the tenant's container is one, and carries one row's `mode`
-and `matchValue` ("name each tenant once"). Two connections from one
-bundle that name no tenant are refused for that, not as a duplicate
-edge.
+and `matchValue` ("name each tenant once").
 
 Compose carries this for a port served on a unix socket. Over HTTP a
 perTenant target is unaddressed: each tenant's container answers to
 its own name, nothing hands that name to a caller yet, and
 `emit-compose` refuses the connection ("runs as one container per
-tenant, and none of them answers to the bundle's name"). So a server that
-listens on a number alone, as rosary's MCP server does, is given a bundle for
-each tenant, [as above](#example-declaration), until it is
-(`cloister-ca2582`).
+tenant, and none of them answers to the bundle's name"). Until one is
+(`cloister-ca2582`), a server that listens on a number, as rosary's MCP
+server does, is given a bundle for each tenant, as in
+[the example above](#what-a-multi-tenant-deployment-looks-like).
 
 ### Operator opt-in shape (Phase 1 + 2 lint)
 

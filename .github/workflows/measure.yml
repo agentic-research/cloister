@@ -58,4 +58,4 @@ jobs:
       - name: Build the gateway's image from this checkout
         run: task image:load
       - name: Start the default cluster, and have its gateway serve every tool it declares
-        run: KEEP_CLUSTER=1 task smoke:compose-serves && node dev/zz-rosary-tools.mjs
+        run: node dev/zz-rosary-store.mjs
