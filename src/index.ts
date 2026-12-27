@@ -1,9 +1,6 @@
 /**
- * cloister — SSE/HTTP edge router for the ART constellation, as workerd runs
- * it.
- *
- * cloister is *not* an MCP gateway. It is an edge router that delivers bytes
- * over SSE/HTTP to a table of EdgeRoutes; MCP is one tenant of that pipe.
+ * The gateway's Worker, as workerd runs it: a router over a table of
+ * EdgeRoutes, of which the MCP edge is one (ADR-0002).
  *
  * Architecture: ADR-0001 (workerd choice), ADR-0002 (router + backends seam),
  *               ADR-0004 (Cap'n Proto manifest as the registration format),

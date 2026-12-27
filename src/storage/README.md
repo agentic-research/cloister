@@ -6,9 +6,8 @@ cross-DO contract. The files are deliberately small + composable so a
 single DO (BeadStore / TrustStore / BlobStore / CredentialVault) can
 import only what it needs and the test surface stays narrow.
 
-The helpers are **substrate-free** above the DO SQLite layer: they take
-a `SqlStorage`-shaped object so unit tests can pass an in-memory
-substitute. Per
+A helper that owns a table takes the object's SQL as an argument, and no
+more of the platform. Per
 [ADR-0003](../../docs/adr/0003-content-addressed-bead-store.md) the
 algebra is BlobStore (immutable monoid) + RefStore (linearizable
 single-writer cells); per
@@ -38,7 +37,9 @@ addressed handoff.
 | `seen-nonces.ts` | `seen_nonces` | Anti-replay ledger: each request admitted, by the key that signed it and its nonce (ADR-0007, amended 2026-12-26). `INSERT … ON CONFLICT DO NOTHING RETURNING` for race-free fresh-vs-duplicate detection. |
 | `ca-bundle-cache.ts` | per-instance cache | Periodic fetch + Ed25519-verify of notme's `CABundle` for cert epoch / pubkey verification. Fail-closed beyond TTL. |
 | `accepted-ca-bundles.ts` | `accepted_ca_bundles` | The newest `CABundle` accepted from each root, named by its key's SPKI digest. The cache serves none older (ADR-0007, amended 2026-12-23). |
+| `ca-bundle-source.ts` | (reader) | The one place a lease-gated route's CA bundle comes from: notme's, checked and cached, or, in dev mode, one made of a local master ([ADR-0042](../../docs/adr/0042-turnkey-harness-dev-run.md)). |
 | `notme-bundle-fetcher.ts` | service-binding | Thin transport wrapper that hands `getCABundle` a `BundleFetcher` callback talking to `env.NOTME`. |
+| `actor-ca-bundle.ts` | `actor_ca_bundle` | The key the gateway signs receipts with at each epoch, recorded before it signs one, and an epoch's compromise notice. The discovery index and `GET /interlace/ca-bundle` serve them ([ADR-0007](../../docs/adr/0007-interlace-substrate.md), amended 2026-12-24). |
 | `seal-key.ts` | `seal_key` | The key the gateway seals with what a client is to bring back, made by the store and used in it alone (`TrustStore.seal`, `sealHolds`). Per [ADR-0015](../../docs/adr/0015-mcp-spec-alignment.md), amended 2026-12-26. |
 | `disclosure-cursor.ts` | (signing helper) | HMAC-signed pagination cursors for the disclosure endpoint. Closes threat-model §9.4's oracle. |
 
@@ -97,6 +98,5 @@ of the ones its staged beads are owed. Each store's alarm drains its own
   [ADR-0003](../../docs/adr/0003-content-addressed-bead-store.md).
   Two ACID writes on two DOs can both reference the same immutable
   content without distributed transactions.
-- **Why so many small files** — each closes one finding from
-  [`docs/security/threat-model.md`](../../docs/security/threat-model.md)
-  §6. The bead trail in commit logs maps file ↔ finding 1:1.
+- **Why so many small files** — each is one table, or one rule every store
+  reads by, and is tested by itself in `test/storage/`.
