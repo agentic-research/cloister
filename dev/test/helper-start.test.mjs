@@ -114,17 +114,19 @@ function changed(text, from, to) {
 }
 
 /**
- * Two keys of the test's, each a file the helper's keystore reads, in a
- * directory removed when the test ends. The helper refuses a /resolve list
- * that names what reads as a signing key, `-sk` for one, so the directory is
- * not one of TMPDIR's, whose names are random after a dash.
+ * Two keys of the test's, each in a file the helper's keystore reads, in a
+ * directory removed when the test ends. The helper gives what a file holds
+ * without the CR and LF that end it (ADR-0014), so a key here is 32 bytes
+ * whose last is neither, and its file ends in a line end. The helper refuses
+ * a /resolve list that names what reads as a signing key, `-sk` for one, so
+ * the directory is not one of TMPDIR's, whose names are random after a dash.
  */
 function keys(t) {
   const dir = sandbox("key-helper.");
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const key = (name) => {
-    const bytes = randomBytes(32);
-    writeFileSync(join(dir, name), bytes, { mode: 0o600 });
+    const bytes = Buffer.concat([randomBytes(31), Buffer.of(0xff)]);
+    writeFileSync(join(dir, name), Buffer.concat([bytes, Buffer.from("\n")]), { mode: 0o600 });
     return { url: `file://${join(dir, name)}`, bytes };
   };
   return { dir, vaults: key("vaults"), another: key("another") };
@@ -184,7 +186,7 @@ test("the helper, run as helper:start runs it, gives the vault its key, signs wi
 
   const given = await resolve(at, vaults.url, token);
   assert.equal(given.status, 200);
-  assert.ok(given.bytes.equals(vaults.bytes), "the bytes /resolve answers are the key's");
+  assert.ok(given.bytes.equals(vaults.bytes), "the bytes /resolve answers are the key's, without its file's line end");
   assert.equal((await resolve(at, another.url, token)).status, 403);
 
   assert.equal(await sign(at, vaults.url, token), 403);
