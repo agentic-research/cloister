@@ -1391,12 +1391,14 @@ a socket (§11), so the guest rosary is to become
 the TCP port whichever way compose reaches it.
 
 **Not held by it.** The job asks for no tool of an input no bundle runs, since
-compose gives those no address (§17). It calls rosary's bead tools alone: the
-ones that read a store of rosary's own are listed, and the cluster configures no
-such store ([ADR-0076](0076-companion-bridge-credential.md)). Its workspace is
-open to every user, because the images of mache and rosary run as a user of
-their own, and an operator's directory is its owner's to write. It starts no
-recipe.
+compose gives those no address (§17). Of rosary's tools it calls the bead ones,
+which keep a bead in the repository they are given. Asked once for each of the
+41, with the image the lock pins (2026-12-27), 16 answered `backend store not
+configured`: they read a store of rosary's own, which rosary takes from a
+configuration file alone, and the cluster gives it none. One more asks for a key
+of Linear's. The job's workspace is open to every user, because the images of
+mache and rosary run as a user of their own, and an operator's directory is its
+owner's to write. It starts no recipe.
 
 ## Consequences
 

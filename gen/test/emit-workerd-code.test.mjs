@@ -38,6 +38,10 @@
 // cannot: the tools it lists for a caller a lease admits, from each MCP
 // server its host dials.
 //
+// The image also carries what compose starts beside a program that serves on
+// loopback alone: a relay (ADR-0091), which is started here as compose starts
+// it.
+//
 // What it does not do: build the image. melange and apko are not part of the
 // gate, so the step's shell runs here, not in melange's.
 //
@@ -49,7 +53,7 @@ import { strict as assert } from "node:assert";
 import { execFile, spawnSync } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { cpSync, createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request } from "node:http";
 import { createRequire } from "node:module";
 import { connect, createServer as createSocketServer } from "node:net";
@@ -62,6 +66,7 @@ import { parse as parseYaml } from "yaml";
 
 import { CODE_IMPORT, GATEWAY_BINDINGS, WORKER_ENTRY, WORKER_MODULE, codeCapnp, renderGatewayConfig, templateCode, templateDigest } from "../../cli/lib/cluster/gateway-config.mjs";
 import { readCompose } from "../../cli/lib/cluster/compose-file.mjs";
+import { RELAY_CONFIG } from "../../cli/lib/cluster/compose-relay.mjs";
 import { GATEWAY_ARGS, GATEWAY_CONFIG, GATEWAY_DIRECTORY, GATEWAY_FILES, GATEWAY_IMPORT_PATH, GATEWAY_MOUNT, GATEWAY_WORKER } from "../../cli/lib/cluster/gateway-host.mjs";
 import { generateClusterArtifacts } from "../../cli/lib/cluster/generate.mjs";
 import { parseTomlToCluster } from "../../cli/lib/cluster/toml-to-cluster.mjs";
@@ -141,7 +146,8 @@ function stagedCode() {
   assert.ok(!script.includes("${{"), `the step "${step.name}" uses a melange variable other than ${DESTDIR}, so running it here would not be running it:\n${step.runs}`);
   // melange runs a step's `runs` with a shell that stops at the first
   // failure, from the workspace root: here, the directory the build wrote
-  // dist/cloister in.
+  // dist/cloister in, with the one file of the checkout the step reads.
+  copyFileSync(join(REPO, "relay.capnp"), join(work, "relay.capnp"));
   const ran = spawnSync("sh", ["-e", "-c", script], { cwd: work, encoding: "utf8" });
   assert.equal(ran.status, 0, `the step "${step.name}" failed:\n${ran.stdout}${ran.stderr}`);
   return (staged = { root, step });
@@ -310,11 +316,12 @@ test("the build runs the wrangler installed in the checkout, by its bin with thi
   assert.deepEqual(readdirSync(out).sort(), ["code.capnp", "fixture.wasm", WORKER_MODULE.file].sort());
 });
 
-test("melange.yaml's step stages what the build wrote where the image keeps its code, and no config", { timeout: 180_000 }, () => {
+test("melange.yaml's step stages what the build wrote where the image keeps its code, the relay's config, and no config of the gateway's", { timeout: 180_000 }, () => {
   const { dir } = builtCode();
   const { root, step } = stagedCode();
   const at = join(root, CODE_DIRECTORY);
-  const files = readdirSync(at).sort();
+  assert.equal(readFileSync(join(root, RELAY_CONFIG), "utf8"), readFileSync(join(REPO, "relay.capnp"), "utf8"));
+  const files = readdirSync(at).filter((file) => file !== posix.basename(RELAY_CONFIG)).sort();
   const wrote = readdirSync(dir);
   for (const file of files) {
     assert.ok(wrote.includes(file), `the step "${step.name}" staged ${file}, which the build did not write`);
@@ -323,6 +330,60 @@ test("melange.yaml's step stages what the build wrote where the image keeps its 
   const modules = ["code.capnp", WORKER_MODULE.file, ...wrote.filter((f) => f.endsWith(".wasm"))].sort();
   for (const file of modules) assert.ok(files.includes(file), `the step "${step.name}" did not stage ${file}`);
   assert.ok(!files.includes(GATEWAY_FILES.config), "the image carries a config; a placement gives it one at " + GATEWAY_MOUNT);
+});
+
+test("a relay, started as compose starts it, hands a program on loopback what reaches it, and hands its answer back as it arrives (ADR-0091)", { timeout: 60_000 }, async (t) => {
+  // The command compose gives mache's relay in this checkout's cluster, at
+  // the file the image's build stages. The numbers in it are a container's:
+  // here the relay listens on a socket of the test's own, and the program on a
+  // free port of this machine's loopback.
+  const { command } = readCompose(readFileSync(join(REPO, "cluster.compose.yaml"), "utf8")).services["mache.mcp"];
+  assert.deepEqual(command.slice(0, 2), ["serve", RELAY_CONFIG]);
+  const dir = join(work, "relay");
+  mkdirSync(dir);
+  const port = join(dir, "port.sock");
+  const arrived = [];
+  let answer;
+  const program = createServer((req, res) => {
+    arrived.push({ method: req.method, url: req.url, host: req.headersDistinct.host, session: req.headers["mcp-session-id"] });
+    if (req.url === "/up") return void res.end();
+    res.writeHead(202, { "content-type": "text/event-stream", "mcp-session-id": "s1" });
+    res.write("data: one\n\n");
+    answer = res;
+  });
+  const number = await listeningOnLoopback(program);
+  t.after(() => closed(program));
+  const given = { "--socket-addr=port=": `unix:${port}`, "--external-addr=program=": `127.0.0.1:${number}` };
+  const flags = command.slice(2).map((flag) => {
+    const name = flag.slice(0, flag.lastIndexOf("=") + 1);
+    assert.ok(Object.hasOwn(given, name), `compose gives the relay ${flag}, which this test gives no address`);
+    return `${name}${given[name]}`;
+  });
+  assert.equal(flags.length, 2);
+  const relay = await startWorkerd(["serve", join(stagedCode().root, RELAY_CONFIG), ...flags], [port], { path: "/up" });
+  t.after(() => stopWorkerd(relay));
+  arrived.length = 0;
+
+  const asked = request({ socketPath: port, method: "POST", path: "/mcp?a=b", headers: { host: "mache:7532", "mcp-session-id": "s0", "content-type": "application/json" } });
+  asked.end("{}");
+  const [res] = await once(asked, "response");
+  res.setEncoding("utf8");
+  // The answer's first part is here while the program still holds the rest.
+  const [first] = await once(res, "data");
+  assert.equal(first, "data: one\n\n");
+  answer.end("data: two\n\n");
+  let rest = "";
+  for await (const part of res) rest += part;
+  assert.equal(rest, "data: two\n\n");
+  assert.deepEqual([res.statusCode, res.headers["content-type"], res.headers["mcp-session-id"]], [202, "text/event-stream", "s1"]);
+  // It is named as a request made on its own loopback names it, whatever name
+  // the caller reached the port by.
+  assert.deepEqual(arrived, [{ method: "POST", url: "/mcp?a=b", host: ["localhost"], session: "s0" }]);
+
+  // With no program there, the caller is answered as a port with no listener
+  // answers: not at all.
+  await closed(program);
+  await assert.rejects(get(port, "/up"), { code: "ECONNRESET" });
 });
 
 test("the staged code serves this checkout's gateway/ by the image's command", { timeout: 180_000 }, async () => {

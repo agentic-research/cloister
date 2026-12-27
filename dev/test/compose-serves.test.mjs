@@ -10,7 +10,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { WORK, declaredTools, withAuthority } from "../compose-serves.mjs";
+import { WORK, declaredTools, heldEdges, withAuthority } from "../compose-serves.mjs";
+import { readCluster } from "../../cli/lib/cluster/cluster-directory.mjs";
 import { readCompose } from "../../cli/lib/cluster/compose-file.mjs";
 import { generateClusterArtifacts } from "../../cli/lib/cluster/generate.mjs";
 import { editToml } from "../../cli/test/fixtures/parsed.mjs";
@@ -31,6 +32,21 @@ test("a tool is called of each upstream a bundle of this checkout's cluster runs
   }
 });
 
+test("each edge of this checkout's cluster is held, and is dialled where its target answers, from the namespaces the compose file gives its ends", async () => {
+  const edges = heldEdges(await readCluster(ROOT));
+  assert.deepEqual(edges, [
+    { name: `${HOST} → mache (mache-bundle)`, connection: "mache-bundle", kind: "network", to: "mache", caller: HOST, holder: "mache.mcp", address: "mache:7532" },
+    { name: `${HOST} → rosary (rosary-bundle)`, connection: "rosary-bundle", kind: "network", to: "rosary", caller: HOST, holder: "rosary", address: "rosary:8383" },
+    { name: `${HOST} → notme-identity (notme)`, connection: "notme", kind: "network", to: "notme-identity", caller: HOST, holder: "notme-identity", address: "notme-identity:8788" },
+  ]);
+  const { services } = readCompose(readFileSync(join(ROOT, "cluster.compose.yaml"), "utf8"));
+  for (const { caller, holder } of edges) for (const service of [caller, holder]) assert.equal(services[service].network_mode, undefined, `${service} holds a namespace of its own`);
+  // Every service is in one the script joins, its own or the one it names.
+  for (const [name, { network_mode: joins }] of Object.entries(services)) {
+    if (joins !== undefined) assert.equal(services[joins.slice("service:".length)].network_mode, undefined, `${name} joins ${joins}`);
+  }
+});
+
 test("the cluster with the script's authority in notme's place is one `cluster generate` takes, and its gateway is given the authority's key", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "compose-serves-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -42,5 +58,6 @@ test("the cluster with the script's authority in notme's place is one `cluster g
   const { services } = readCompose(readFileSync(join(dir, "cluster.compose.yaml"), "utf8"));
   assert.equal(environmentOf(services[HOST]).INTERLACE_ROOT_PUBKEY, key);
   assert.equal(environmentOf(services["notme-identity"]).CA_BUNDLE, bundle);
+  assert.match(services["notme-identity"].image, /\/python@sha256:[0-9a-f]{64}$/);
   assert.deepEqual(services["notme-identity"].command.slice(0, 2), ["python3", "-c"]);
 });

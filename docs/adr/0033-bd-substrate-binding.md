@@ -218,7 +218,7 @@ test put a stand-in in its place.
   repository a call names
   ([ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md)
   §3). It is given no configuration, so it has no store of its own for the tools
-  that read one ([ADR-0076](0076-companion-bridge-credential.md)).
+  that read one (ADR-0075 §19 counts them).
 
 A CI job starts the cluster from the images it pins, and holds what the gateway
 lists of rosary to what the declaration names (ADR-0075 §19).

@@ -50,7 +50,6 @@ import { assertLimits } from "./limits.mjs";
 import { assertHosts, inputHosts } from "./hosts.mjs";
 import { assertWorkerHosts } from "./worker-connections.mjs";
 import { assertEnvBindings, assertPortsAndConnections, checkableBundle,
-  assertNamespaces,
   assertNoNamespaceByName,
   assertTenantPlacements,
 } from "./connections.mjs";
@@ -232,10 +231,8 @@ async function checkCluster(validated) {
     validated.connections ?? [],
     validated,
   );
-  //    4c-1a. A bundle that joins another's network namespace names one that
-  //        can host it (ADR-0075 §8), and no bundle joins one by its name: a
-  //        cluster the retired name rule applied to is refused (§16).
-  assertNamespaces(validated.bundles.map(checkableBundle));
+  //    4c-1a. No bundle joins another's network namespace by its name: a
+  //        cluster the retired name rule applied to is refused (ADR-0075 §16).
   assertNoNamespaceByName(validated.bundles.map(checkableBundle));
   //    4c-1b. Env bindings and run mode (ADR-0074 §7): an env row's name is
   //        declared once on its bundle, it takes its value from exactly one

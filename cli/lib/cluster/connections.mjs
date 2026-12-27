@@ -379,60 +379,27 @@ export function manifestFiles(bundle, env, command) {
 }
 
 /**
- * Every `sharesNetworkOf` names something that can host a namespace: another
- * external bundle, placed `compose` in the same env, that does not itself
- * join one (a chain would leave "whose loopback is this" to be worked out),
- * and that is not one container per tenant (there would be no one container
- * to join). The bundle that joins cannot be per-tenant either.
- *
- * @param {Array} bundles checkable bundles, with `perTenant` (see `checkableBundle`)
- */
-export function assertNamespaces(bundles) {
-  const byName = new Map(bundles.map((b) => [b.name, b]));
-  for (const b of bundles) {
-    for (const p of b.placements ?? []) {
-      const host = p.sharesNetworkOf ?? "";
-      if (host === "") continue;
-      const where = `bundle "${b.name}" placement env "${p.env}": sharesNetworkOf "${host}"`;
-      if (host === b.name) throw new Error(`${where} names the bundle itself`);
-      const target = byName.get(host);
-      if (!target) throw new Error(`${where} names no declared bundle (declared: ${bundles.map((x) => x.name).join(", ")})`);
-      const kind = placementFor(target, p.env);
-      if (kind !== "compose") {
-        throw new Error(`${where}: "${host}" is ${kind === null ? "not placed" : `placed "${kind}"`} for env "${p.env}", and only a compose service has a network namespace to join`);
-      }
-      const hostRow = (target.placements ?? []).find((x) => x.env === p.env);
-      if ((hostRow?.sharesNetworkOf ?? "") !== "") {
-        throw new Error(`${where}: "${host}" itself joins "${hostRow.sharesNetworkOf}"'s namespace there. Name "${hostRow.sharesNetworkOf}" directly`);
-      }
-      if (target.perTenant) throw new Error(`${where}: "${host}" runs as one container per tenant, so there is no one namespace to join`);
-      if (b.perTenant) throw new Error(`${where}: "${b.name}" runs as one container per tenant, and every instance would bind the same ports in the one namespace`);
-    }
-  }
-}
-
-/**
  * No bundle joins a network namespace by its name (ADR-0075 §16). The
  * emitter used to put a bundle named `mache` in `cloister-router`'s, in a
  * cluster where no bundle declares a placement row (§8, Compatibility). That
- * cluster is refused, not run another way: the other way gives mache a
- * network of its own, where a mache that listens on loopback is reached by
- * nothing, and what a program's arguments listen on is not read here. The
- * condition is the one the rule applied under, so no other cluster is
- * refused.
+ * cluster is refused, not run another way: on a network of its own a mache that
+ * serves on loopback alone is reached by nothing, unless its port says that it
+ * does (ADR-0091), and what a program does is not read here. The condition is
+ * the one the rule applied under, so no other cluster is refused.
  *
  * @param {Array} bundles checkable bundles (see `checkableBundle`)
  */
 export function assertNoNamespaceByName(bundles) {
   if (bundles.some((b) => (b.placements ?? []).length > 0)) return;
-  const external = new Set(bundles.filter((b) => b.kind === "external").map((b) => b.name));
+  const external = new Map(bundles.filter((b) => b.kind === "external").map((b) => [b.name, b]));
   if (!external.has("mache") || !external.has("cloister-router")) return;
+  if ((external.get("mache").ports ?? []).some((p) => p.loopbackOnly === true)) return;
   throw new Error(
     `bundle "mache" ran inside "cloister-router"'s network namespace because of its name, in a cluster where no ` +
-      `bundle declares a placement row. No bundle joins a namespace by its name now (ADR-0075 §16), so say where it ` +
-      `runs: \`[[bundles.placements]] env = "compose", kind = "compose", sharesNetworkOf = "cloister-router"\` on ` +
-      `"mache" keeps it there, and the same row without sharesNetworkOf gives it a network of its own, with each ` +
-      `bundle that has a connection to it, where it must listen on an address that is not loopback`,
+      `bundle declares a placement row. Each bundle has a namespace of its own now (ADR-0075 §16, ADR-0091). Where mache ` +
+      `serves on loopback alone, say so: loopbackOnly = true on its [[bundles.ports]] row, and \${CLOISTER_ADDR_<port>} in ` +
+      `the args that tell it where to listen. Where it listens on every address, say where it runs: ` +
+      `\`[[bundles.placements]] env = "compose", kind = "compose"\``,
   );
 }
 
@@ -533,12 +500,6 @@ function assertPlacements(b) {
             "variable of the environment it runs in, which holds one value, with no key or version. Set `secret` to the variable's name",
         );
       }
-    }
-    // Joining another bundle's network namespace is something compose does
-    // (`network_mode: service:<host>`). Which bundle it names is checked
-    // against the whole cluster by `assertNamespaces`.
-    if ((p.sharesNetworkOf ?? "") !== "" && p.kind !== "compose") {
-      throw new Error(`${where}: sharesNetworkOf is for kind "compose"; a "${p.kind}" placement has no container whose network namespace cloister chooses`);
     }
     if (CONSTRUCTED_KINDS.includes(p.kind) && p.manifest !== "") {
       throw new Error(
@@ -679,6 +640,30 @@ export function portsFor(b, env) {
 }
 
 /**
+ * The ports of a bundle that compose presents with a relay (ADR-0091): each
+ * one its peers may reach that its program serves on loopback alone. The relay
+ * listens at the port's own number on the bundle's networks. Linux gives one
+ * of the two that number, so the program is told another: `program`, the next
+ * one up that no port of the bundle has. Empty where the bundle is not placed
+ * compose: a microVM's runner presents the guest's loopback itself.
+ *
+ * @param {object} b a checkable bundle
+ * @param {string} env
+ * @returns {Array<{name: string, port: number, program: number}>}
+ */
+export function relayedPorts(b, env) {
+  if (placementFor(b, env) !== "compose") return [];
+  const taken = new Set((b.ports ?? []).map((p) => p.port));
+  return (b.ports ?? []).filter((p) => p.loopbackOnly === true && isExposed(p)).map(({ name, port }) => {
+    let program = port;
+    do program = program < 65535 ? program + 1 : 1024;
+    while (taken.has(program));
+    taken.add(program);
+    return { name, port, program };
+  });
+}
+
+/**
  * Every port published on the host in `env`, at its host port (`portsFor`).
  * A host port publishes one bundle port, so two on one are refused by name:
  * compose would start the first and fail on the second, and `cluster up`
@@ -814,6 +799,34 @@ function endpointProblem(b, env) {
   return null;
 }
 
+/** Where a bundle is placed, in words: each kind, and the row or the execution mode that says so. */
+function placedAt(b) {
+  const rows = b.placements ?? [];
+  if (rows.length > 0) return rows.map(({ env, kind }) => ({ kind, at: `is placed "${kind}" for env "${env}"` }));
+  const kind = placementFor(b);
+  return [{ kind, at: `is placed "${kind}" (implicitly: it has executionMode ${JSON.stringify(b.executionMode)} and no placements)` }];
+}
+
+/**
+ * A port its program serves on loopback alone (ADR-0091) is a TCP port, and
+ * one its peers reach is presented to them by its placement: a microVM's
+ * runner (confinement/v1 §6), or compose's relay, which carries what workerd
+ * does. Nothing presents one on a platform cloister lowers a bundle to.
+ */
+function assertLoopbackOnly(b, p, where) {
+  if (isSocketPort(p)) throw new Error(`${where} sets loopbackOnly, which says a program serves a TCP port on loopback alone, and it is a unix socket, which is on no network (ADR-0091)`);
+  if (!isExposed(p)) return;
+  for (const { kind, at } of placedAt(b)) {
+    const says = `${where} is served on loopback alone (loopbackOnly), and "${b.name}" ${at}`;
+    if (FORWARDED_KINDS.includes(kind)) {
+      throw new Error(`${says}, where nothing presents such a port, so a peer would find no listener. Compose and a microVM present one (ADR-0091)`);
+    }
+    if (kind === "compose" && !BINDING_PROTOCOLS.includes(p.appProtocol)) {
+      throw new Error(`${says}, where a relay presents such a port. It carries ${BINDING_PROTOCOLS.join(" and ")}, not ${JSON.stringify(p.appProtocol)} (ADR-0091)`);
+    }
+  }
+}
+
 /**
  * Only compose carries a socket port (ADR-0075 §11): it mounts the socket's
  * directory into the bundle and into each bundle with a connection to the
@@ -821,13 +834,8 @@ function endpointProblem(b, env) {
  * wherever it runs.
  */
 function assertSocketCarried(b, p) {
-  const rows = b.placements ?? [];
-  const placed = rows.length === 0 ? [{ env: "", kind: placementFor(b) }] : rows;
-  for (const { env, kind } of placed) {
+  for (const { kind, at } of placedAt(b)) {
     if (kind === "compose") continue;
-    const at = env === ""
-      ? `is placed "${kind}" (implicitly: it has executionMode ${JSON.stringify(b.executionMode)} and no placements)`
-      : `is placed "${kind}" for env "${env}"`;
     const why = kind === "microvm"
       ? "confinement/v1 §6 presents a guest's TCP port (guestPort), and has no grant for a socket inside the guest"
       : FORWARDED_KINDS.includes(kind)
@@ -1205,6 +1213,7 @@ export function assertPortsAndConnections(bundles, connections, cluster) {
       }
       const protoProblem = validateAppProtocol(p.appProtocol);
       if (protoProblem) throw new Error(`${where}: appProtocol ${protoProblem}`);
+      if (p.loopbackOnly === true) assertLoopbackOnly(b, p, where);
       // expose = "none" is a declaration only — no channel — so it is allowed
       // on any bundle. An exposed port is a channel end, which every
       // placement kind lowers or checks. A hosted Worker's is reached through
@@ -1502,15 +1511,15 @@ export function addressTokens(arg) {
 
 /**
  * Where each of a bundle's TCP ports listens in `env` (ADR-0078 §5): at the
- * port's own number, which the process binds wherever it runs, and at
- * `127.0.0.1` where nothing outside the process's network namespace may
- * reach it. That is a port whose `expose` there is "none", and every port of a
- * microVM guest, whose runner presents it at the guest's loopback
- * (confinement/v1 §6), or of a compose bundle in another's namespace
- * (`sharesNetworkOf`, ADR-0075 §8), whose one peer reaches it there. A peer
- * reaches any other over its placement's network: compose's own, or the
- * platform's for kubernetes, knative and cloudRun. It listens there at every
- * address.
+ * port's own number, and at `127.0.0.1` where nothing outside the process's
+ * network namespace may reach it. That is a port whose `expose` there is
+ * "none", and every port of a microVM guest, whose runner presents it at the
+ * guest's loopback (confinement/v1 §6). A peer reaches any other over its
+ * placement's network: compose's own, or the platform's for kubernetes,
+ * knative and cloudRun. It listens there at every address. A port its program
+ * serves on loopback alone (`loopbackOnly`) listens at `127.0.0.1` wherever it
+ * is, and at another number where a relay of compose's has the port's own
+ * (`relayedPorts`, ADR-0091).
  *
  * `ports` is null where the bundle is not placed in `env`, and `where` names
  * the bundle and env for a refusal.
@@ -1524,12 +1533,13 @@ export function listenAddresses(bundle, env) {
   const where = `bundle "${checkable.name}" in env "${env}"`;
   const kind = placementFor(checkable, env);
   if (kind === null) return { where: `${where}, where it is not placed`, ports: null };
-  const row = checkable.placements.find((p) => p.env === env);
-  const network = kind === "compose" ? text(row?.sharesNetworkOf) === "" : FORWARDED_KINDS.includes(kind);
+  const network = kind === "compose" || FORWARDED_KINDS.includes(kind);
+  const relayed = new Map(relayedPorts(checkable, env).map((p) => [p.name, p.program]));
   const ports = new Map();
   for (const port of portsFor(checkable, env)) {
     if (isSocketPort(port)) continue;
-    ports.set(port.name, { host: network && isExposed(port) ? EVERY_ADDRESS : LOOPBACK, number: port.listen });
+    const open = network && isExposed(port) && port.loopbackOnly !== true;
+    ports.set(port.name, { host: open ? EVERY_ADDRESS : LOOPBACK, number: relayed.get(port.name) ?? port.listen });
   }
   return { where, ports };
 }
@@ -1780,6 +1790,7 @@ export function assertEnvBindings(bundles, connections) {
       if (text(arg).includes("\u0000")) throw nul(`bundle "${b.name}" args[${i}]`);
       assertAddressTokens(b, `bundle "${b.name}" args[${i}]`, text(arg));
     }
+    assertPresentedNumbers(b);
     const names = new Set();
     for (const [i, row] of envRowsOf(b).entries()) {
       const name = text(row?.name);
@@ -1832,6 +1843,26 @@ export function assertEnvBindings(bundles, connections) {
         }
       }
     }
+  }
+}
+
+/**
+ * Compose tells the program of a port it presents another number than the
+ * port's own (`relayedPorts`, ADR-0091), so the bundle's args or an env row's
+ * value takes the number the placement gives. A program that is told nothing
+ * would serve the relay's number, or one the relay does not dial.
+ */
+function assertPresentedNumbers(b) {
+  const env = (b.placements ?? []).find((p) => p.kind === "compose")?.env ?? COMPOSE_ENV;
+  const written = [...(b?.kind?.external?.args ?? []), ...envRowsOf(b).map((row) => row?.value)].map(text);
+  const taken = new Set(written.flatMap((w) => addressTokens(w).tokens).filter((t) => t.form !== "HOST").map((t) => t.port));
+  for (const { name, port, program } of relayedPorts(checkableBundle(b), env)) {
+    if (taken.has(name)) continue;
+    throw new Error(
+      `bundle "${b.name}" port "${name}" is served on loopback alone (loopbackOnly), so compose presents it on ${port} with ` +
+        `a relay and tells the program ${program}, and neither args nor an env row's value takes the number it is told. Name ` +
+        `\${CLOISTER_ADDR_${name}} or \${CLOISTER_PORT_${name}} where the program is told where to listen (ADR-0091)`,
+    );
   }
 }
 

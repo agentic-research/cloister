@@ -813,8 +813,9 @@ that gives none says so, `{}`
 
 `task image:check` parses `melange.yaml` + `apko.yaml` end-to-end without
 running a real build, and CI builds the image and starts this repository's
-cluster with it (`task smoke:compose-serves`). The output image is distroless: workerd
-+ the cloister bundle, runs as uid `65532`, no shell, no pkgmgr. See
+cluster with it (`task smoke:compose-serves`). The output image is
+distroless: workerd + the cloister bundle, runs as uid `65532`, no shell, no
+pkgmgr. See
 [docs/ARCHITECTURE.md#packaging-melange--apko](docs/ARCHITECTURE.md#packaging-melange--apko)
 for the layout.
 

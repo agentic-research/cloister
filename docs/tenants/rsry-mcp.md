@@ -100,11 +100,29 @@ A call names a repository there, and rosary keeps that repository's beads in its
 Rosary's image runs as user 65532, so on Linux a directory only its owner may
 write is one rosary can read and not write.
 
-The cluster gives rosary no configuration (`RSRY_CONFIG` names an empty file),
-so it knows no repository by name, and has no store of its own for the tools
-that read one. To give it one, keep the file in the workspace and name it in
-`cluster.toml`: `RSRY_CONFIG = "/work/rosary.toml"`, as rosary's own guide
-writes it.
+## What it is not given
+
+The cluster gives rosary no configuration: `RSRY_CONFIG` names an empty file.
+
+- It knows no repository by name. A call gives a path, and a tool that reads
+  every repository rosary knows, as `rsry_list_beads` and `rsry_status` do,
+  finds none.
+- It has no store of its own, where it keeps decades, threads, pipelines, agent
+  runs and registered repositories. A tool that reads or writes one of those
+  answers `backend store not configured`.
+
+To give it a store, keep a configuration in the workspace, say `rosary.toml`,
+and name it in `cluster.toml` in place of `/dev/null`: `/work/rosary.toml`.
+
+```toml
+[backend]
+provider = "sqlite"
+path = "/work/.rsry/backend.db"
+```
+
+The release `cluster.toml` pins opens a SQLite store that is there, an empty
+file included, and makes none that is not. So make the file first, where
+rosary's user can write it and the directory it is in.
 
 ## Upstream project
 

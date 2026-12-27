@@ -29,17 +29,18 @@
 
 import { existsSync } from "node:fs";
 import { linkedImages, parseImageRef, resolveBundleImage } from "../oci-artifact.mjs";
-import { PUBLISH_ADDRESS, connectionEdgeOf, edgePortsOf, networkExposure, publishedPort, networkPlan, networksFor } from "./http-networks.mjs";
+import { PUBLISH_ADDRESS, attachedAs, connectionEdgeOf, edgePortsOf, publishedPort, networkPlan, networksFor } from "./http-networks.mjs";
 import { composeView, secretVariableLines, secretVariables } from "./compose-placement.mjs";
 import { STRENGTHS, envSource, listenAddresses, rowValue, startOf, tenantInstances } from "./connections.mjs";
 import { hostNameOf, inputHosts, placedEnvRows } from "./hosts.mjs";
 import { hostStart } from "./worker-connections.mjs";
-import { bindPath, bundleServices, connectionSocketExposure, socketMountsFor, socketPlan } from "./socket-dirs.mjs";
+import { bindPath, connectionSocketExposure, socketMountsFor, socketPlan } from "./socket-dirs.mjs";
 import { WORKSPACE_PATH, WORKSPACE_VARIABLE, workspaceAccess } from "./workspace.mjs";
 import { ComposeMap, Interpolation, Required, composeText, joined, quoted } from "./compose-file.mjs";
 import { STATE_PATH } from "./state.mjs";
 import { GATEWAY_DIRECTORY, GATEWAY_MOUNT, gatewayHost } from "./gateway-host.mjs";
 import { composeStateMount } from "./compose-state.mjs";
+import { relayService } from "./compose-relay.mjs";
 import { CPU_PERIOD_US, bundleLimits, cpuQuotaUs } from "./limits.mjs";
 
 /**
@@ -47,7 +48,7 @@ import { CPU_PERIOD_US, bundleLimits, cpuQuotaUs } from "./limits.mjs";
  * lowers, or it says why not, by name. Nothing is left as an env row with no
  * network, or no mounted socket directory, behind it.
  */
-function assertConnectionsLowered(netPlan, udsPlan, view, services) {
+function assertConnectionsLowered(netPlan, udsPlan, view) {
   for (const edge of netPlan.edges) {
     const where = `emit-compose: connection "${edge.connection}" (${edge.from} → ${edge.to}) for env "${view.env}"`;
     if (edge.kind === "unjoined") {
@@ -82,19 +83,8 @@ function assertConnectionsLowered(netPlan, udsPlan, view, services) {
       }
       continue;
     }
-    if (edge.minStrength === "") continue;
-    // Inside its caller's namespace the target is reached at 127.0.0.1, and
-    // who else can reach it is the address it listens on, which compose does
-    // not constrain (ADR-0075 §8).
-    if (edge.kind === "namespace") {
-      if (STRENGTHS.indexOf("none") >= STRENGTHS.indexOf(edge.minStrength)) continue;
-      throw new Error(`${where}: minStrength "${edge.minStrength}" is not met. "${edge.to}" runs inside "${edge.from}"'s network namespace, and who else reaches it depends on the address it listens on, which compose does not constrain, so the edge's strength is "none"`);
-    }
-    const { undeclared, network } = networkExposure(edge, netPlan, services);
-    const strength = undeclared.length ? "none" : "capability";
-    if (STRENGTHS.indexOf(strength) < STRENGTHS.indexOf(edge.minStrength)) {
-      throw new Error(`${where}: minStrength "${edge.minStrength}" is not met. ${undeclared.map((s) => `"${s}"`).join(" and ")} shares the network namespace of an end and so is on network ${network} too, which makes the edge's strength "none"`);
-    }
+    // Any other edge is a network of its two ends and no one else, which holds
+    // it as strongly as an edge is held (ADR-0075 §6), so it is below no floor.
   }
 }
 
@@ -179,9 +169,23 @@ export function emitCompose(declared, ociByInput = new Map(), opts = {}) {
   // and no one else; no service is left on compose's shared `default`
   // (ADR-0075 §6, §7).
   const netPlan = networkPlan(cluster, view.env);
-  assertConnectionsLowered(netPlan, udsPlan, view, bundleServices(cluster, view.env));
+  assertConnectionsLowered(netPlan, udsPlan, view);
   // The variable that holds each secret a bundle reads, or a refusal by name.
   const secrets = composeSecrets(cluster, view.env);
+  // A relay runs the image the gateway's host runs, by the same reference
+  // (ADR-0091): it is where cloister's own programs are.
+  const relayImage = (b, relay) => {
+    const host = gatewayHost(declared);
+    if (host === null) {
+      throw new Error(
+        `emit-compose: bundle "${b.name}" serves port "${relay.name}" on loopback alone (loopbackOnly), and compose presents it with a relay ` +
+          `that runs the image of the bundle that runs the gateway's Worker. No bundle of this cluster does (ADR-0091)`,
+      );
+    }
+    const image = resolveBundleImage(host.kind.external.image, colocation.get(host.name) ?? [], ociByInput, host.name, ociByBundle, pins.images) ?? "";
+    if (image && !parseImageRef(image).digest) pins.unpinned.set(image, [...(pins.unpinned.get(image) ?? []), relay.service]);
+    return image;
+  };
 
   // The file is one document, built here and written by compose-file.mjs,
   // which escapes every value compose would otherwise interpolate.
@@ -225,10 +229,10 @@ export function emitCompose(declared, ociByInput = new Map(), opts = {}) {
     const tenants = b.perTenant === true ? tenantInstances(b.name, cluster, view.env) : [];
     if (tenants.length > 0) {
       for (const tenant of tenants) {
-        emitBundleContainer(services, b, cluster, colocation, tenant, stateVolumes, ociByInput, doBindPath, ociByBundle, warn, udsPlan, netPlan, pins, declared, exists, secrets);
+        emitBundleContainer(services, b, cluster, colocation, tenant, stateVolumes, ociByInput, doBindPath, ociByBundle, warn, udsPlan, netPlan, pins, declared, exists, secrets, relayImage);
       }
     } else {
-      emitBundleContainer(services, b, cluster, colocation, null, stateVolumes, ociByInput, doBindPath, ociByBundle, warn, udsPlan, netPlan, pins, declared, exists, secrets);
+      emitBundleContainer(services, b, cluster, colocation, null, stateVolumes, ociByInput, doBindPath, ociByBundle, warn, udsPlan, netPlan, pins, declared, exists, secrets, relayImage);
     }
   }
   header.push(...unpinnedHeader(pins.unpinned));
@@ -331,7 +335,7 @@ function resolveBundleImageOrWarn(ext, colocatedInputs, ociByInput, bundleName, 
  *
  * Per cloister-cedcf3 Phase 2 piece 2 + Phase 3 pieces 1, 2, 3.
  */
-function emitBundleContainer(services, b, cluster, colocation, tenant, stateVolumes, ociByInput = new Map(), doBindPath = "", ociByBundle = new Map(), warn = console.warn, udsPlan = socketPlan(cluster), netPlan = networkPlan(cluster), pins = { images: new Map(), unpinned: new Map() }, declared = cluster, exists = undefined, secrets = new Map()) {
+function emitBundleContainer(services, b, cluster, colocation, tenant, stateVolumes, ociByInput = new Map(), doBindPath = "", ociByBundle = new Map(), warn = console.warn, udsPlan = socketPlan(cluster), netPlan = networkPlan(cluster), pins = { images: new Map(), unpinned: new Map() }, declared = cluster, exists = undefined, secrets = new Map(), relayImage) {
   const ext = b.kind.external;
   const colocatedInputs = colocation.get(b.name) ?? [];
   const serviceName = tenant ? `${b.name}-${tenant.name}` : b.name;
@@ -374,31 +378,39 @@ function emitBundleContainer(services, b, cluster, colocation, tenant, stateVolu
   // name its networks give it (`hostStart`, §18); one to a Worker in the same
   // workerd needs neither. The address is the edge's from here: a socket's
   // path, or a host and port. The name is the service's, by which every
-  // container on a network of the host finds it, and one that joins another's
-  // namespace has none.
-  const nsHost = netPlan.hosts.get(b.name) ?? "";
+  // container on a network of the host finds it.
   const { flags, environment: hostEnvironment } = hostStart(declared, b, (r) => {
     const edge = connectionEdgeOf(r.bundle, r.connection, netPlan);
     if (!edge) throw new Error(`emit-compose: bundle "${r.bundle}" reads connection "${r.connection}" as "${r.name}", which has no target for env "${netPlan.env}"`);
     return edge.kind === "socket" ? `unix:${edge.path}` : edge.hostPort;
-  }, nsHost ? "" : serviceName);
+  }, serviceName);
   // What the bundle starts with, as every placement lowers it (`startOf`):
   // its entryPoint is compose's `entrypoint`, which also drops the image's
   // own command, and its args are compose's `command`. Each argument reaches
   // the process as declared: compose-file.mjs escapes what compose would
   // interpolate. An address token in args, or in an env row's value below,
   // becomes where compose gives the port: 0.0.0.0 on the container's own
-  // networks, 127.0.0.1 inside another's namespace or for a port nothing may
-  // reach (ADR-0078 §5).
+  // networks, 127.0.0.1 for a port nothing may reach or its program serves on
+  // loopback alone (ADR-0078 §5, ADR-0091).
   const addresses = listenAddresses(b, netPlan.env);
   const start = startOf(ext, addresses);
   if (start.command.length > 0) svc.set("entrypoint", start.command.map(quoted));
   if (start.args.length > 0) svc.set("command", [...start.args, ...flags].map(quoted));
 
-  // A container is on the networks of its own connections and no others.
-  // One that joins another's namespace is on that one's networks instead.
-  if (nsHost) svc.set("network_mode", quoted(`service:${nsHost}`));
-  else svc.set("networks", networksFor(serviceName, netPlan));
+  // A container is on the networks of its own connections and no others. The
+  // first relay of a bundle with a port its program serves on loopback alone
+  // holds the namespace the others and the bundle's own container join, and
+  // is on those networks under the bundle's name (ADR-0091).
+  const holder = attachedAs(serviceName, netPlan);
+  const relays = (netPlan.relays.get(serviceName) ?? []).map((relay) => [relay.service, relayService(relay, b.name, relayImage(b, relay))]);
+  for (const [name, service] of [[serviceName, svc], ...relays]) {
+    if (name !== holder) service.set("network_mode", quoted(`service:${holder}`));
+  }
+  const attached = relays[0]?.[1] ?? svc;
+  const networks = networksFor(holder, netPlan);
+  attached.set("networks", relays.length === 0
+    ? networks
+    : networks.reduce((map, name) => map.set(name, new ComposeMap().set("aliases", [serviceName])), new ComposeMap()));
 
   // A port reaches the host only if the bundle declares it with
   // `expose = "edge"` (ADR-0069 §2: the one value that means "also from
@@ -413,17 +425,14 @@ function emitBundleContainer(services, b, cluster, colocation, tenant, stateVolu
   // host port is the port's own number unless the bundle's placement row
   // names another (ADR-0069 §2, amendment 2026-12-09); the container's stays.
   const edge = edgePortsOf(b, netPlan.env);
-  if (edge.length > 0 && nsHost) {
-    throw new Error(`emit-compose: bundle "${b.name}" declares ${edge.map((p) => `port "${p.name}"`).join(", ")} with expose = "edge", but it runs inside "${nsHost}"'s network namespace and has no ports of its own to publish. Declare the port on "${nsHost}"`);
-  }
   if (edge.length > 0 && tenant) {
     // Every tenant's instance would ask for the same host port. Publishing
     // none of them, with a comment, would drop the need the declaration
     // states (ADR-0078).
     throw new Error(`emit-compose: bundle "${b.name}" is perTenant and declares ${edge.map((p) => `port "${p.name}"`).join(", ")} with expose = "edge", and one host port cannot serve every tenant's instance. Reach the tenants through the bundle that dispatches to them, or declare the port expose = "cluster" (ADR-0078)`);
   }
-  if (edge.length > 0) svc.set("ports", edge.map((p) => quoted(publishedPort(p.hostPort, p.port))));
-  if (ext.httpPort > 0 && !nsHost && !edge.some((p) => p.port === ext.httpPort)) {
+  if (edge.length > 0) attached.set("ports", edge.map((p) => quoted(publishedPort(p.hostPort, p.port))));
+  if (ext.httpPort > 0 && !edge.some((p) => p.port === ext.httpPort)) {
     // The bundle's own port row for this listener, when it declares one.
     const row = (b.ports ?? []).find((p) => (p.socket ?? "") === "" && p.port === ext.httpPort);
     svc.note(row
@@ -495,7 +504,7 @@ function emitBundleContainer(services, b, cluster, colocation, tenant, stateVolu
   }
   if (envVars.length > 0) svc.set("environment", envVars.map((entry) => (typeof entry === "string" ? quoted(entry) : entry)));
   composeLimits(svc, b);
-  services.set(serviceName, svc, { spaceBefore: services.size > 0 });
+  for (const [name, service] of [[serviceName, svc], ...relays]) services.set(name, service, { spaceBefore: services.size > 0 });
 }
 
 /**

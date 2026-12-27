@@ -50,7 +50,7 @@ import { emitCompose } from "../cli/lib/cluster/emit-compose.mjs";
 import { readCompose } from "../cli/lib/cluster/compose-file.mjs";
 import { clusterGraph, renderGraph } from "../cli/lib/cluster/graph.mjs";
 import { composeView } from "../cli/lib/cluster/compose-placement.mjs";
-import { PUBLISH_ADDRESS, connectionEdgeOf, edgePortsOf, networkExposure, networkPlan } from "../cli/lib/cluster/http-networks.mjs";
+import { PUBLISH_ADDRESS, connectionEdgeOf, edgePortsOf, networkPlan } from "../cli/lib/cluster/http-networks.mjs";
 import { bundleServices, connectionSocketExposure, socketPlan } from "../cli/lib/cluster/socket-dirs.mjs";
 import { normalizeConnections } from "../cli/lib/cluster/connections.mjs";
 import { placedEnvRows } from "../cli/lib/cluster/hosts.mjs";
@@ -219,19 +219,16 @@ try {
   }
   // ── Over HTTP ────────────────────────────────────────────────────────────
   // For each target a connection reaches over a network: its callers get a
-  // page. So does a container the graph names as sharing a caller's
-  // namespace. No one else has a route, tried three ways: by the target's
-  // name, by each address the target's container has, and through the host's
-  // address at the published port. The last must fail for EVERYONE, callers
-  // included: a port published on loopback is not reachable from a container
-  // at all.
+  // page. No one else has a route, tried three ways: by the target's name, by
+  // each address the target's container has, and through the host's address at
+  // the published port. The last must fail for EVERYONE, callers included: a
+  // port published on loopback is not reachable from a container at all.
   const nets = networkPlan(cluster, view.env);
   const serviceMap = bundleServices(cluster, view.env);
   for (const target of new Set(nets.edges.filter((e) => e.kind === "network").map((e) => e.to))) {
     const edges = nets.edges.filter((e) => e.to === target && e.kind === "network");
     const port = edges[0].port;
     const allowed = new Set(edges.flatMap((e) => serviceMap.get(e.from)));
-    const named = new Set(edges.flatMap((e) => networkExposure(e, nets, serviceMap).undeclared));
     const addresses = JSON.parse(execFileSync("docker", ["container", "inspect", "--format", "{{json .NetworkSettings.Networks}}", containerOf(target)], { encoding: "utf8" }));
     const ips = Object.values(addresses).map((n) => n.IPAddress).filter(Boolean);
     if (ips.length === 0) throw new Error(`"${target}" has no address to try`);
@@ -263,9 +260,6 @@ try {
       if (allowed.has(service)) {
         if (byName === "http:200") { declaredOk += 1; say(`ok    declared caller    ${line}`); }
         else fail(`a declared caller got no page: ${line}`);
-      } else if (named.has(service)) {
-        if (byName === "http:200") { namedEntries += 1; say(`ok    open, as stated    ${line}`); }
-        else fail(`the graph names "${service}" as on this network, and it got no page: ${line}`);
       } else {
         const tries = [["by name", byName], ...ips.map((ip) => [`at ${ip}`, fetchFrom(service, `http://${ip}:${port}/`)])];
         for (const [how, got] of tries) {
