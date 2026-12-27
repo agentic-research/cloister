@@ -168,10 +168,8 @@ rows `cloister-router` declares: `NOTME`, `MACHE_MCP` and `ROSARY_BUNDLE`.
 `cluster.compose.yaml`, on workerd's command line, and under workerd a
 backend reaches its peer through that binding. `MACHE_MCP_URL` and
 `ROSARY_MCP_URL`, which the routes also name, are the URLs the Cloudflare
-deployment reaches them by. A workerd config holds no URL:
-`gateway/config.capnp` binds `ROSARY_MCP_URL`, which the gateway's code reads
-by name, to empty text, and does not bind `MACHE_MCP_URL`, which the
-declaration names for Cloudflare alone.
+deployment reaches them by. A workerd config holds no URL, so
+`gateway/config.capnp` binds neither.
 
 `INTERLACE_MASTER_PUBKEY`, the master public key (notme's CA), is the text
 `[gateway.actor].pubkeyBinding` names. `cloister cluster generate` writes it

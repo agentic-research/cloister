@@ -27,8 +27,9 @@ async function answering(t, status) {
 }
 
 /**
- * A server as wrangler is one: a program that starts another. `ids` gives the
- * id of each that runs by now, the two of them once both do.
+ * A server as wrangler is one: a program that starts another, and takes a
+ * while to end once it is asked to. `ids` gives the id of each that runs by
+ * now, the two of them once both do.
  */
 function program(t) {
   const dir = mkdtempSync(join(tmpdir(), "bench-cold-start-"));
@@ -37,7 +38,10 @@ function program(t) {
 import { spawn } from "node:child_process";
 import { renameSync, writeFileSync } from "node:fs";
 const [, script, dir, name] = process.argv;
-if (name === "leader") spawn(process.execPath, [script, dir, "other"], { stdio: "ignore" });
+if (name === "leader") {
+  process.on("SIGTERM", () => setTimeout(() => process.exit(), 300));
+  spawn(process.execPath, [script, dir, "other"], { stdio: "ignore" });
+}
 writeFileSync(dir + "/" + name + ".part", String(process.pid));
 renameSync(dir + "/" + name + ".part", dir + "/" + name);
 setInterval(() => {}, 1_000);

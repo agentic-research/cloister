@@ -15,11 +15,12 @@ For the commands that start the cluster, see [`docs/deployment/cluster-in-a-pod.
 | `notme-identity` | hypervisor | `external` | `http`: TCP 8788, `art.http`, exposed `cluster` | Identity authority — Signet master CA, lease cert mint |
 | `mache` | cluster | `external` | `mcp`: TCP 7532, `art.http`, exposed `cluster`, served on loopback alone | Code intelligence — symbol search, definitions, callgraph |
 | `rosary` | cluster | `external` | `mcp`: TCP 8383, `art.http`, exposed `cluster` | Bead orchestrator — `rsry_bead_*` MCP tools, agent dispatch |
+| `llo` | cluster | `external` | `mcp`: TCP 8384, `art.http`, exposed `cluster` | Source as a tree: definitions, callers, a SQL view, and writes merged with what changed |
 
 A bundle's kind, as [`manifest/cluster.capnp`](../../manifest/cluster.capnp) declares it:
 
 - `workerd`: A bundle that runs as a Worker inside another bundle's workerd. No bundle here is one.
-- `external`: A bundle that runs its own image, as a process placed in each environment. Here: `cloister-router`, `notme-identity`, `mache`, `rosary`.
+- `external`: A bundle that runs its own image, as a process placed in each environment. Here: `cloister-router`, `notme-identity`, `mache`, `rosary`, `llo`.
 
 A bundle whose image runs workerd, as the gateway's does, is `external`, and names its own Worker in `workerdServiceName`. A `workerd` bundle is a Worker inside such a bundle's workerd, and names that bundle as its host. workerd is a program a placed process runs, not a place to run one ([ADR-0089](../adr/0089-workerd-is-a-runtime-inside-a-placed-bundle.md)).
 
@@ -42,6 +43,7 @@ One column for each environment `cluster.toml` names. A bundle with no placement
 | `notme-identity` | `compose` (no placement row) | `compose` (no placement row) |
 | `mache` | `compose` | `microvm` |
 | `rosary` | `compose` (no placement row) | `compose` (no placement row) |
+| `llo` | `compose` (no placement row) | `compose` (no placement row) |
 
 ## Connections
 
@@ -54,7 +56,12 @@ cloister cluster graph --env compose
 ```
 
 ```text
-3 edges for env "compose": 3 capability, 0 policy, 0 none
+4 edges for env "compose": 4 capability, 0 policy, 0 none
+
+cloister-router → llo   [capability]   connection "llo-bundle"
+  role:    wire, from the hypervisor tier to the cluster tier
+  carried: compose → compose, port "mcp", http://llo:8384
+  held by: only "cloister-router" and "llo" are on network edge-cloister-router-llo, and no container is on a shared one, so a bundle with no connection has no route to the port. The network joins them both ways: "llo" can reach "cloister-router"'s ports too
 
 cloister-router → mache   [capability]   connection "mache-bundle"
   role:    wire, from the hypervisor tier to the cluster tier

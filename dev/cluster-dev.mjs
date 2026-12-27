@@ -220,6 +220,7 @@ function devAddress(bundle, row) {
  * and notme's Worker. Each is run by the wrangler installed for its directory.
  */
 const BUNDLE_TO_BIN = {
+  "llo":             "leyline",         // as rosary's does
   "mache":           "mache",
   "rosary":          "rsry",            // binary name differs from bundle name
 };

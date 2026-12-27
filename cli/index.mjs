@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // Product-level Cloister CLI dispatcher. bin/cloister.mjs is the installed
@@ -22,7 +21,7 @@ function printHelp(log = console.log) {
   log(renderHelp());
 }
 
-export async function main(argv = process.argv.slice(2), context = {}) {
+export async function main(argv, context = {}) {
   const stdout = context.stdout ?? process.stdout;
   const stderr = context.stderr ?? process.stderr;
   const env = context.env ?? process.env;
@@ -88,7 +87,7 @@ export async function main(argv = process.argv.slice(2), context = {}) {
     const { main: devMain } = await import("./commands/dev.mjs");
     return devMain(rest, { log, errLog: error, env });
   }
-  if (command === "init") return initMain(["init", ...rest], { log, errLog: error });
+  if (command === "init") return initMain(rest, { log, errLog: error });
   if (command === "add") return addMain(rest, { log, errLog: error });
   if (command === "artifacts" && rest[0] === "pull") {
     return pullMain(rest.slice(1), {

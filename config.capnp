@@ -269,11 +269,10 @@ const cloisterWorker :Workerd.Worker = (
     ),
 
     # ── Service bindings (workerd-native) ──────────────────────────────────
-    # Each targets an external service declared above. The HttpForwardBackend
-    # runtime prefers these over the matching `*_URL` text var when both are
-    # set — config.capnp wins locally (workerd-native shape), wrangler.toml's
-    # URL vars win on CF prod (which can't declare external services). Per
-    # cloister-b65a20.
+    # Each targets an external service declared above. A backend is reached by
+    # its binding where one is bound, and else at its URL var, which only
+    # Cloudflare binds (wrangler.toml), since it can declare no external
+    # service. Per cloister-b65a20.
     #
     # A binding to a connection is not declared here (ADR-0075 §14). Each env
     # row of cloister-router bound to a connection in cluster.toml is written
@@ -303,21 +302,12 @@ const cloisterWorker :Workerd.Worker = (
       fromEnvironment = "KEK_HELPER_TOKEN",
     ),
 
-    # The Cloudflare path's URL vars the gateway's code reads by name
-    # (wrangler.toml's [vars]), declared here empty so each is declared on
-    # both paths (lint:binding-parity). Under workerd the code reaches each
-    # peer through its binding above, which wins when present, at the address
-    # the placement gives. A URL here would be the image's own address for the
-    # peer, and the Worker's own fetch() of it goes through `internet`, which
-    # refuses a private address. Inv 16 (e) refuses an http(s) URL in a text
-    # binding here (ADR-0075 §14). A backend's `urlBinding` is not one of
-    # them: the declaration names it, and only Cloudflare binds it.
-    ( name = "ROSARY_MCP_URL",
-      text = "",
-    ),
-    ( name = "SIGNET_URL",
-      text = "",
-    ),
+    # No URL of a peer is bound here. A backend's `urlBinding` names one for
+    # Cloudflare alone (wrangler.toml's [vars]), and under workerd the peer is
+    # reached through its binding, at the address the placement gives. A URL
+    # here would be the image's own address for the peer, and the Worker's own
+    # fetch() of it goes through `internet`, which refuses a private address:
+    # Inv 16 (e) refuses an http(s) URL in a text binding (ADR-0075 §14).
   ],
 
   durableObjectNamespaces = [

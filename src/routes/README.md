@@ -56,7 +56,7 @@ the declaration and wires the right concrete `EdgeRoute` class into the
 | `tenant-dispatch.ts` | a tenant's host, or a path beneath its prefix | Which tenant a request is for, by its host or by its path's prefix, where a prefix is looked for in every row whichever matches. The request is relayed to that tenant's gateway. Per [ADR-0030](../../docs/adr/0030-multi-workerd-tenant-isolation.md). |
 | `http-proxy.ts` | an `httpProxy` route's path and every path beneath it | Relays to the upstream whose URL its binding holds, with the client's path, less the route's `stripPrefix`, beneath that URL. Runs on Cloudflare alone. Per [ADR-0002](../../docs/adr/0002-edge-router-protocol-agnostic-backends.md), amended 2026-12-25. |
 | `relay.ts` | a request handed on whole | Sends the request of `tenant-dispatch.ts`, `notme-identity.ts` or `http-proxy.ts` to its peer alone, following no redirect, and gives the peer's answer, or a 502 when there is none, logged with the binding. Each goes on as it came but for the fields of its connection. Per [ADR-0002](../../docs/adr/0002-edge-router-protocol-agnostic-backends.md), amended 2026-12-25 and 2026-12-26. |
-| `health.ts` | `GET /health` | Liveness + configured-backends snapshot for external probes. |
+| `health.ts` | `GET /health` | The gateway is up: a liveness probe's, with no lease. |
 
 What the gateway answers a `GET` with here, it answers a `HEAD` with too,
 without the content, but for the disclosure

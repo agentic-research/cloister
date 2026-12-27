@@ -84,7 +84,7 @@ describe("Router", () => {
     const router = new Router([
       route({ handle: async (_r, env) => { seen = env; return new Response("ok"); } }),
     ]);
-    const stub = { ROSARY_MCP_URL: "x", SIGNET_URL: "y" } as Env;
+    const stub = { ALLOWED_ORIGINS: "x" } as Env;
     await router.handle(req("http://localhost/"), stub, createExecutionContext());
     expect(seen).toBe(stub);
   });
