@@ -7,8 +7,9 @@
 // column reads as NULL there: it names no bead, makes no provenance claim,
 // and kept no request (ADR-0007, amended 2026-12-24). A pending row written
 // before its content type was kept is a bead's, which is all the queue held
-// (ADR-0012, amended 2026-12-24), and the queue's index gives way to one that
-// leaves no row out (amended 2026-12-26). A registry's manifest recorded
+// (ADR-0012, amended 2026-12-24), the queue's index gives way to one that
+// leaves no row out (amended 2026-12-26), and its key comes to name the
+// request a write is of (amended 2026-12-27). A registry's manifest recorded
 // before its media type was kept has none in its row (ADR-0029, amended
 // 2026-12-24). A request the replay ledger recorded before it kept the key
 // that signed it is known by its certificate until the row is swept
@@ -100,6 +101,9 @@ const PENDING_COLUMNS = [
   "request_hash", "content_type", "bead_id", "origins", "prev_peer_ref",
 ];
 
+/** The columns that tell one row of a new `pending_attestations` from another. */
+const PENDING_KEY = ["peer_fp", "content_hash", "sig"];
+
 /** The columns a new `registry_blob_membership` has. */
 const MEMBERSHIP_COLUMNS = ["repo", "digest", "kind", "recorded_at", "recorded_by", "media_type"];
 
@@ -109,6 +113,13 @@ const LEDGER_COLUMNS = ["cert_fp", "nonce", "ts_ms", "ephemeral_pubkey"];
 /** A table's columns, in the table's order. */
 const columns = (sql: SqlStorage, table: string): string[] =>
   sql.exec<{ name: string }>(`PRAGMA table_info(${table})`).toArray().map((column) => column.name);
+
+/** The columns of a table's primary key, in the key's order. */
+const keyOf = (sql: SqlStorage, table: string): string[] =>
+  sql.exec<{ name: string; pk: number }>(`PRAGMA table_info(${table})`).toArray()
+    .filter((column) => column.pk > 0)
+    .sort((a, b) => a.pk - b.pk)
+    .map((column) => column.name);
 
 /** The names of a table's indexes that a statement made. */
 const indexes = (sql: SqlStorage, table: string): string[] =>
@@ -135,6 +146,7 @@ describe("the columns the trust store has added to its tables", () => {
         "content_type", "scope", "cert", "sig", "created_at", "bead_id", "origins", "request_hash",
       ]);
       expect(columns(sql, "pending_attestations")).toEqual(PENDING_COLUMNS);
+      expect(keyOf(sql, "pending_attestations")).toEqual(PENDING_KEY);
       expect(columns(sql, "registry_blob_membership")).toEqual(MEMBERSHIP_COLUMNS);
       expect(columns(sql, "seen_nonces")).toEqual(LEDGER_COLUMNS);
       expect(indexes(sql, "peer_attestations")).toEqual(["peer_attestations_bead_id", "peer_attestations_content"]);
@@ -242,6 +254,63 @@ describe("the columns the trust store has added to its tables", () => {
         [row.content_hash, row.request_hash, row.content_type, row.bead_id, row.origins, row.prev_peer_ref]))
         .toEqual([[HASH, null, "bead/v1", null, null, null], whole]);
       expect(listPendingForPeer(sql, PEER)).toEqual([]);
+    });
+  });
+
+  it("pending_attestations as first made gains the key that names a write's request, and takes a second request's write of one content", async () => {
+    const stub = trustStore("added-key-pending");
+    await runInDurableObject(stub, (instance, state) => {
+      const sql = state.storage.sql;
+      sql.exec("DROP TABLE pending_attestations");
+      sql.exec(FIRST_PENDING);
+      // Two writes of one time, the one written first the last by its hash.
+      const [first, next] = [HASH, "0".repeat(64)];
+      for (const hash of [first, next]) {
+        sql.exec(
+          "INSERT INTO pending_attestations VALUES (?, ?, ?, ?, ?, 2, 31000, 1000, 9000)",
+          PEER, hash, SCOPE, CERT, SIG,
+        );
+      }
+      expect(keyOf(sql, "pending_attestations")).toEqual(["peer_fp", "content_hash"]);
+
+      instance["initSchema"]();
+
+      expect(keyOf(sql, "pending_attestations")).toEqual(PENDING_KEY);
+      const [held] = listPendingForPeer(sql, PEER);
+      expect([held?.attempts, held?.next_retry_at, held?.created_at, held?.last_attempt_at]).toEqual([2, 31_000, 1_000, 9_000]);
+      expect([new Uint8Array(held!.cert), new Uint8Array(held!.sig)]).toEqual([CERT, SIG]);
+
+      const second = {
+        peerFingerprint: PEER, contentHash: HASH, contentType: "answer/v1", scope: SCOPE,
+        cert: CERT, sig: new Uint8Array([0xBA, 0xBF]), requestHash: REQUEST, prevPeerRef: null, nowMs: 2_000,
+      };
+      enqueuePending(sql, second);
+      expect(listPendingForPeer(sql, PEER).map((row) => [row.content_hash, row.content_type, row.attempts]))
+        .toEqual([[first, "bead/v1", 2], [next, "bead/v1", 2], [HASH, "answer/v1", 0]]);
+    });
+  });
+
+  it("a start that cannot move every row to the new key leaves the queue as it was", async () => {
+    const stub = trustStore("added-key-pending-refused");
+    await runInDurableObject(stub, (instance, state) => {
+      const sql = state.storage.sql;
+      // A table with every column, one of whose rows the new one does not take.
+      sql.exec("DROP TABLE pending_attestations");
+      sql.exec(FIRST_PENDING);
+      for (const column of ["request_hash", "content_type", "bead_id", "origins", "prev_peer_ref"]) {
+        sql.exec(`ALTER TABLE pending_attestations ADD COLUMN ${column} TEXT`);
+      }
+      sql.exec(
+        "INSERT INTO pending_attestations (peer_fp, content_hash, scope, cert, sig, next_retry_at, created_at) VALUES (?, ?, ?, ?, ?, 31000, 1000)",
+        PEER, HASH, SCOPE, CERT, SIG,
+      );
+      const tables = () => sql.exec("SELECT name, sql FROM sqlite_master WHERE type = 'table' ORDER BY name").toArray();
+      const [before, held] = [tables(), listPendingForPeer(sql, PEER)];
+
+      expect(() => instance["initSchema"]()).toThrow("NOT NULL constraint failed: pending_attestations_keyed.content_type");
+
+      expect(tables()).toEqual(before);
+      expect(listPendingForPeer(sql, PEER)).toEqual(held);
     });
   });
 

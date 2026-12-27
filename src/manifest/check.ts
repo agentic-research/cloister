@@ -13,9 +13,26 @@
 // It imports nothing that reaches a platform, so the CLI can run it under
 // Node: the route modules it uses are read for pure functions only.
 
-import type { Actor, Backend, Gateway, HttpForwardBackend, InterlacePolicy, McpToolSpec, Route } from "./types.ts";
-import { backendTools, listableNames, ProxyToolNames, type ListableNames } from "./spec.ts";
+import type {
+  Actor,
+  AttestedTool,
+  Backend,
+  Gateway,
+  HttpForwardBackend,
+  InterlacePolicy,
+  McpToolSpec,
+  Route,
+} from "./types.ts";
+import {
+  backendTools,
+  canList,
+  listableNames,
+  ORCHESTRATED_TOOL,
+  ProxyToolNames,
+  type ListableNames,
+} from "./spec.ts";
 import { buildServiceRegistry } from "./vault-proxy-services.ts";
+import { pointerProblem } from "../wire/json-pointer.ts";
 import { isActorFingerprint } from "../routes/actor-fingerprint.ts";
 import { compileDispatchTable } from "../routes/tenant-dispatch.ts";
 import {
@@ -62,6 +79,7 @@ export function checkGateway(g: Gateway): void {
     if ("mcp" in r.kind) {
       for (const b of r.kind.mcp.backends) checkBackend(b);
       checkNamesDisjoint(r.kind.mcp.backends);
+      checkAttested(r.kind.mcp.attests ?? [], r.kind.mcp.backends);
     }
   }
 
@@ -280,12 +298,46 @@ function checkNamesDisjoint(backends: readonly Backend[]): void {
   });
 }
 
+/**
+ * The tools a route attests the calls of (ADR-0012, amended 2026-12-27) are
+ * ones a call of the route can reach, so a name that is misspelt, or that a
+ * backend no longer lists, is refused where it would have attested nothing.
+ * Each is named once, with one place its answer names a bead, and that place
+ * is a JSON Pointer.
+ */
+function checkAttested(attests: readonly AttestedTool[], backends: readonly Backend[]): void {
+  const listable = backends.map(listableNames);
+  const named = new Set<string>();
+  for (const { tool, beadId } of attests) {
+    if (tool === ORCHESTRATED_TOOL) {
+      throw new TypeError(
+        `manifest: the /mcp route's attests names "${tool}", which the gateway attests with the bead it writes ` +
+        "(ADR-0012): leave it out",
+      );
+    }
+    if (!listable.some((names) => canList(names, tool))) {
+      throw new TypeError(
+        `manifest: the /mcp route's attests names the tool ${JSON.stringify(tool)}, which no backend of the route can list`,
+      );
+    }
+    if (named.has(tool)) {
+      throw new TypeError(`manifest: the /mcp route's attests names the tool "${tool}" twice`);
+    }
+    named.add(tool);
+    const problem = pointerProblem(beadId);
+    if (problem !== undefined) {
+      throw new TypeError(
+        `manifest: the /mcp route's attests gives "${tool}" the beadId ${JSON.stringify(beadId)}, ` +
+        `which is no JSON Pointer (RFC 6901): ${problem}`,
+      );
+    }
+  }
+}
+
 /** A name both can list, described, or `undefined` when they share none. */
 function sharedName(a: ListableNames, b: ListableNames): string | undefined {
-  const within = (n: string, names: ListableNames): boolean =>
-    names.names.has(n) || (names.under !== undefined && n.startsWith(names.under));
-  for (const n of a.names) if (within(n, b)) return `the tool "${n}"`;
-  for (const n of b.names) if (within(n, a)) return `the tool "${n}"`;
+  for (const n of a.names) if (canList(b, n)) return `the tool "${n}"`;
+  for (const n of b.names) if (canList(a, n)) return `the tool "${n}"`;
   if (a.under !== undefined && b.under !== undefined) {
     const longer = a.under.length >= b.under.length ? a.under : b.under;
     const shorter = longer === a.under ? b.under : a.under;

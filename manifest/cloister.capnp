@@ -448,6 +448,29 @@ struct VaultProxySpec {
 
 struct McpRouteSpec {
   backends @0 :List(Backend);
+
+  # The tools whose calls the gateway attests (ADR-0012, amended 2026-12-27).
+  # Before it asks a tool's backend, the gateway writes a row in its peer's
+  # chain that names the request, and before it answers the client, one that
+  # names the answer. It keeps the bytes of both.
+  attests  @1 :List(AttestedTool);
+}
+
+# A tool the gateway attests each call of. The gateway writes the record of
+# what a call asked for and of what its tool answered, so it holds for a tool
+# another server runs, whatever that server keeps. Name the tools that write.
+# `bead_create` is not one of them: the gateway writes that bead itself, and
+# its attestation with it.
+struct AttestedTool {
+  # The tool's name, as the route lists it. A declaration that names a tool no
+  # backend of the route can list, or names one twice, is refused.
+  tool   @0 :Text;
+
+  # Where the tool's answer names the bead it wrote, as a JSON Pointer
+  # (RFC 6901) into the tool's value: its `structuredContent`, or else the JSON
+  # of its one text. The answer's row carries that id (`bead_id`), which the
+  # audit finds a bead's rows by. Empty where the answer names none.
+  beadId @1 :Text;
 }
 
 struct Backend {

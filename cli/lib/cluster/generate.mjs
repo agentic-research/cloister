@@ -89,10 +89,12 @@ export async function generateClusterArtifacts({
   // which writes the committed file.
   let pins;
   let generatedBackends;
+  let unlocked;
   try {
     const lock = readLock(paths.lockfile) ?? {};
     pins = ociPins(lock);
     generatedBackends = await lockedGeneratedBackends(lock, paths.lockfile);
+    unlocked = cluster.inputs.map((input) => input.name).filter((name) => !Object.hasOwn(lock.inputs ?? {}, name));
   } catch (error) {
     throw new ClusterGenerationError(error.message);
   }
@@ -104,7 +106,13 @@ export async function generateClusterArtifacts({
   try {
     ({ gateway, gatewayConfig } = await renderGateway(cluster, generatedBackends, { template, warn }));
   } catch (error) {
-    throw new ClusterGenerationError(`${paths.toml}: ${error.message}`);
+    // The lock holds the backends an input brings beside the input's row, so a
+    // tool of an input with no row is no backend's in what was refused.
+    const missing = unlocked.length === 0 ? "" :
+      `\n${paths.lockfile} has no row for the input(s) ${unlocked.map((name) => JSON.stringify(name)).join(", ")}, ` +
+      "so the declaration has none of the backends they bring. " +
+      `\`cloister cluster resolve --dir ${resolvedRoot}\` writes the rows.`;
+    throw new ClusterGenerationError(`${paths.toml}: ${error.message}${missing}`);
   }
   // A null body is a file cluster.toml renders none of.
   const bodies = {

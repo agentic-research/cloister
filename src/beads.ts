@@ -37,6 +37,7 @@ import {
   earliestRetryAt,
   enqueuePending,
   recordFailedAttempt,
+  tellApartByRequest,
   writeOf,
 } from "./storage/pending-attestations.ts";
 import { isServedTool, toolArguments } from "./tool-schemas/arguments.ts";
@@ -153,6 +154,7 @@ export class BeadStore extends DurableObject<Env> {
   }
 
   private initSchema(): void {
+    this.ctx.storage.transactionSync(() => tellApartByRequest(this.db));
     this.db.exec(SCHEMA);
     const columns = this.db.exec<{ name: string }>("PRAGMA table_info(beads)").toArray().map((column) => column.name);
     if (!columns.includes("content_hash")) this.db.exec(ADD_CONTENT_HASH);
@@ -254,7 +256,7 @@ export class BeadStore extends DurableObject<Env> {
             target: "bead_store", op: "alarm", outcome: "attempt_failed", ...bead,
             retries_failed: row.attempts + 1, err: error,
           });
-          recordFailedAttempt(this.db, row.peer_fp, row.content_hash, Date.now());
+          recordFailedAttempt(this.db, row, Date.now());
         }
       }
       return earliestRetryAt(this.db);
@@ -354,7 +356,7 @@ export class BeadStore extends DurableObject<Env> {
     if (a.notes !== undefined)       { sets.push("notes = ?");       vals.push(a.notes); }
     const changed = this.query(`UPDATE beads SET ${sets.join(", ")} WHERE id = ? RETURNING id`, ...vals, a.id).toArray();
     if (changed.length === 0) return noBead("bead_update", a);
-    return valueResult({ updated: true });
+    return valueResult({ id: a.id, updated: true });
   }
 
   /**
@@ -429,7 +431,7 @@ export class BeadStore extends DurableObject<Env> {
   private close(a: ArgsOf<"bead_close">): CallToolResult {
     const changed = this.query(`UPDATE beads SET state = 'done', updated_at = datetime('now') WHERE id = ? RETURNING id`, a.id).toArray();
     if (changed.length === 0) return noBead("bead_close", a);
-    return valueResult({ closed: true });
+    return valueResult({ id: a.id, closed: true });
   }
 
   /** A comment on a bead the store holds: the comment and the bead's new `updated_at` are one write. */
@@ -438,7 +440,7 @@ export class BeadStore extends DurableObject<Env> {
       const touched = this.query(`UPDATE beads SET updated_at = datetime('now') WHERE id = ? RETURNING id`, a.id).toArray();
       if (touched.length === 0) return noBead("bead_comment", a);
       this.query(`INSERT INTO comments (bead_id, body, author) VALUES (?, ?, ?)`, a.id, a.body, a.author ?? "unknown");
-      return valueResult({ commented: true });
+      return valueResult({ id: a.id, commented: true });
     });
   }
 }
@@ -467,10 +469,10 @@ function isRequestId(value: unknown): value is JsonRpcId | undefined {
  * A new bead's id: a version 4 UUID (RFC 9562 §5.4), 122 random bits. A
  * store holds one repository's beads, but an attestation names its bead by id
  * alone, in TrustStore, the one store of every repository's attestations
- * (`attestationsForBead`), so an id names one bead in the cluster. Both makers
- * of a bead call this: the orchestrator, which hashes the bead with its id,
- * and the store, for a create with no lease. The table's primary key refuses
- * a second row with one id.
+ * (`attestationsForBead`), so an id made here is no other bead's in the
+ * cluster. Both makers of a bead of this store call this: the orchestrator,
+ * which hashes the bead with its id, and the store, for a create with no
+ * lease. The table's primary key refuses a second row with one id.
  */
 export function newBeadId(): string {
   return crypto.randomUUID();

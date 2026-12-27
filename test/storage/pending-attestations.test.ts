@@ -23,6 +23,7 @@ import {
 } from "../../src/storage/peer-attestations.ts";
 import { asDigest } from "../../src/storage/types.ts";
 import { declaredOrigin, serializeOrigins } from "../../src/wire/origin.ts";
+import { retryFailed } from "../helpers/trust-store.ts";
 
 let counter = 0;
 function freshStub() {
@@ -91,7 +92,7 @@ describe("enqueuePending", () => {
     await runInDurableObject(stub, async (_, state) => {
       const sql = state.storage.sql;
       enqueuePending(sql, write());
-      recordFailedAttempt(sql, PEER, HASH_A, 40_000);
+      retryFailed(sql, PEER, HASH_A, 40_000);
       const held = listPendingForPeer(sql, PEER);
       expect(held.map((row) => row.attempts)).toEqual([1]);
 
@@ -100,20 +101,22 @@ describe("enqueuePending", () => {
     });
   });
 
-  it("refuses another request's write of a content the queue holds, and leaves the row there", async () => {
+  it("keeps another request's write of a content it holds, and another peer's, each in a row of its own", async () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_, state) => {
       const sql = state.storage.sql;
       enqueuePending(sql, write());
-      const held = listPendingForPeer(sql, PEER);
+      const [held] = listPendingForPeer(sql, PEER);
 
-      expect(() => enqueuePending(sql, write({ sig: OTHER_SIG, scope: "another", nowMs: 900_000 })))
-        .toThrow(new Error(`another request's attestation of ${HASH_A} is pending for ${PEER}`));
-      expect(listPendingForPeer(sql, PEER)).toEqual(held);
+      enqueuePending(sql, write({ sig: OTHER_SIG, scope: "another", nowMs: 900_000 }));
+      const both = listPendingForPeer(sql, PEER);
+      expect(both[0]).toEqual(held);
+      expect(both.map((row) => [row.content_hash, row.scope, row.created_at]))
+        .toEqual([[HASH_A, SCOPE, 1000], [HASH_A, "another", 900_000]]);
 
-      // Another peer's of the same content is its own.
-      enqueuePending(sql, write({ peerFingerprint: "sha256:other", sig: OTHER_SIG }));
+      enqueuePending(sql, write({ peerFingerprint: "sha256:other" }));
       expect(listPendingForPeer(sql, "sha256:other").length).toBe(1);
+      expect(listPendingForPeer(sql, PEER)).toEqual(both);
     });
   });
 
@@ -154,7 +157,7 @@ describe("dueRetries", () => {
       enqueuePending(sql, write());
       const failures = RETRY_BACKOFF_MS.length + 20;
       const last = 1000 + failures * 1_000_000;
-      for (let i = 1; i <= failures; i++) recordFailedAttempt(sql, PEER, HASH_A, 1000 + i * 1_000_000);
+      for (let i = 1; i <= failures; i++) retryFailed(sql, PEER, HASH_A, 1000 + i * 1_000_000);
       expect(dueRetries(sql, last + LAST_WAIT - 1, EVERY)).toEqual([]);
       expect(dueRetries(sql, last + LAST_WAIT, EVERY).map((row) => [row.content_hash, row.attempts])).toEqual([[HASH_A, failures]]);
     });
@@ -182,6 +185,15 @@ describe("dueRetries", () => {
       expect(batch[1]!.content_hash).toBe(HASH_A);
     });
   });
+
+  it("returns rows due at one time in the order they were handed over", async () => {
+    await runInDurableObject(freshStub(), (_, state) => {
+      const sql = state.storage.sql;
+      for (const contentHash of [HASH_B, HASH_A]) enqueuePending(sql, write({ contentHash }));
+      expect(dueRetries(sql, LATER, EVERY).map((row) => row.content_hash)).toEqual([HASH_B, HASH_A]);
+      expect(dueRetries(sql, LATER, 1).map((row) => row.content_hash)).toEqual([HASH_B]);
+    });
+  });
 });
 
 // ── commitPending ────────────────────────────────────────────────────────
@@ -195,9 +207,10 @@ describe("commitPending", () => {
       enqueuePending(sql, write({ contentHash: HASH_B }));
       enqueuePending(sql, write({ peerFingerprint: "sha256:other" }));
 
-      // Another request's write of a content the queue holds is no row's.
+      // Another request's write of the same content has a row of its own.
+      enqueuePending(sql, write({ sig: OTHER_SIG, nowMs: 2000 }));
       commitPending(sql, write({ sig: OTHER_SIG }));
-      expect(listPendingForPeer(sql, PEER).map((row) => row.content_hash)).toEqual([HASH_A, HASH_B]);
+      expect(listPendingForPeer(sql, PEER).map((row) => [row.content_hash, row.created_at])).toEqual([[HASH_A, 1000], [HASH_B, 1000]]);
 
       commitPending(sql, write());
       expect(listPendingForPeer(sql, PEER).map((row) => row.content_hash)).toEqual([HASH_B]);
@@ -217,9 +230,7 @@ describe("recordFailedAttempt", () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_, state) => {
       enqueuePending(state.storage.sql, write());
-      const r = recordFailedAttempt(state.storage.sql, PEER, HASH_A, 60_000);
-      expect(r.newAttempts).toBe(1);
-      expect(r.nextRetryAt).toBe(60_000 + RETRY_BACKOFF_MS[1]!);
+      retryFailed(state.storage.sql, PEER, HASH_A, 60_000);
 
       const list = listPendingForPeer(state.storage.sql, PEER);
       expect(list[0]!.attempts).toBe(1);
@@ -236,19 +247,27 @@ describe("recordFailedAttempt", () => {
       for (let failed = 1; failed <= RETRY_BACKOFF_MS.length + 2; failed++) {
         const at = 60_000 + failed * 1000;
         const next = at + (RETRY_BACKOFF_MS[failed] ?? LAST_WAIT);
-        expect(recordFailedAttempt(sql, PEER, HASH_A, at)).toEqual({ newAttempts: failed, nextRetryAt: next });
+        retryFailed(sql, PEER, HASH_A, at);
         expect(listPendingForPeer(sql, PEER).map((row) => [row.attempts, row.last_attempt_at, row.next_retry_at]))
           .toEqual([[failed, at, next]]);
       }
     });
   });
 
-  it("returns newAttempts: 0 when no row matches (silent no-op)", async () => {
+  it("counts a failure of the row it is given, never of another request's of the same content, nor of one that has left", async () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_, state) => {
-      const r = recordFailedAttempt(state.storage.sql, PEER, HASH_A, 1000);
-      expect(r.newAttempts).toBe(0);
-      expect(r.nextRetryAt).toBeNull();
+      const sql = state.storage.sql;
+      enqueuePending(sql, write());
+      enqueuePending(sql, write({ sig: OTHER_SIG, nowMs: 2000 }));
+      const [first, second] = listPendingForPeer(sql, PEER);
+
+      recordFailedAttempt(sql, first!, 60_000);
+      expect(listPendingForPeer(sql, PEER).map((row) => [row.created_at, row.attempts])).toEqual([[1000, 1], [2000, 0]]);
+
+      commitPending(sql, write());
+      recordFailedAttempt(sql, first!, 70_000);
+      expect(listPendingForPeer(sql, PEER)).toEqual([second]);
     });
   });
 });
@@ -256,6 +275,15 @@ describe("recordFailedAttempt", () => {
 // ── listPendingForPeer ───────────────────────────────────────────────────
 
 describe("listPendingForPeer", () => {
+  it("lists writes handed over at one time in the order they were", async () => {
+    const stub = freshStub();
+    await runInDurableObject(stub, async (_, state) => {
+      const sql = state.storage.sql;
+      for (const contentHash of [HASH_B, HASH_A]) enqueuePending(sql, write({ contentHash }));
+      expect(listPendingForPeer(sql, PEER).map((row) => row.content_hash)).toEqual([HASH_B, HASH_A]);
+    });
+  });
+
   it("returns rows ordered by created_at ASC", async () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_, state) => {
@@ -324,7 +352,7 @@ describe("request_hash column (ADR-0007, amended 2026-12-24)", () => {
     await runInDurableObject(stub, async (_, state) => {
       const sql = state.storage.sql;
       enqueuePending(sql, write({ requestHash: REQUEST }));
-      recordFailedAttempt(sql, PEER, HASH_A, 40_000);
+      retryFailed(sql, PEER, HASH_A, 40_000);
       const rows = listPendingForPeer(sql, PEER);
       expect(rows.map((row) => [row.attempts, row.request_hash])).toEqual([[1, REQUEST]]);
     });
@@ -395,7 +423,7 @@ describe("earliestRetryAt", () => {
       enqueuePending(sql, write({ contentHash: HASH_B, nowMs: 4000 }));
       expect(earliestRetryAt(sql)).toBe(4000 + RETRY_BACKOFF_MS[0]!);
       // A failed attempt moves that row's retry past the other's.
-      recordFailedAttempt(sql, PEER, HASH_B, 50_000);
+      retryFailed(sql, PEER, HASH_B, 50_000);
       expect(earliestRetryAt(sql)).toBe(9000 + RETRY_BACKOFF_MS[0]!);
     });
   });
@@ -406,7 +434,7 @@ describe("earliestRetryAt", () => {
       const sql = state.storage.sql;
       enqueuePending(sql, write());
       const failures = RETRY_BACKOFF_MS.length + 1;
-      for (let i = 1; i <= failures; i++) recordFailedAttempt(sql, PEER, HASH_A, 60_000 + i);
+      for (let i = 1; i <= failures; i++) retryFailed(sql, PEER, HASH_A, 60_000 + i);
       expect(earliestRetryAt(sql)).toBe(60_000 + failures + LAST_WAIT);
     });
   });

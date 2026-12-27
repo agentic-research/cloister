@@ -159,6 +159,18 @@ export interface ListableNames {
   readonly under?: string;
 }
 
+/** Whether `name` is one of `names`. */
+export function canList(names: ListableNames, name: string): boolean {
+  return names.names.has(name) || (names.under !== undefined && name.startsWith(names.under));
+}
+
+/**
+ * The tool the edge runs itself for a call its lease gate admits, whichever
+ * backend declares it, and attests with the bead it writes
+ * (src/routes/bead-create-orchestrator.ts).
+ */
+export const ORCHESTRATED_TOOL = "bead_create";
+
 /** The names `backend` can list, whatever its kind. */
 export function listableNames(backend: Backend): ListableNames {
   if ("mcpProxy" in backend.kind) {

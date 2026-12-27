@@ -437,7 +437,6 @@ test("a binding the template takes from the environment stays so when the gatewa
   // test/storage/ca-bundle-source.test.ts,
   // test/routes/well-known-identity.test.ts, test/routes/disclosure.test.ts,
   // test/routes/actor-fingerprint.test.ts, test/spec/interlace-receipts.test.ts,
-  // test/routes/bead-create-orchestrator-backend.test.ts,
   // test/routes/web-page.test.ts, test/routes/gateway-names.test.ts).
   // A value added here gets one.
   assert.deepEqual(templateEnvironment(TEMPLATE), [
@@ -448,7 +447,6 @@ test("a binding the template takes from the environment stays so when the gatewa
     "INTERLACE_ACTOR_FP",
     "RECEIPT_SIGNING_KEY",
     "RECEIPT_EPOCH",
-    "BEAD_STORAGE_BACKEND",
     "ALLOWED_ORIGINS",
     "ALLOWED_HOSTS",
     "KEK_HELPER_TOKEN",

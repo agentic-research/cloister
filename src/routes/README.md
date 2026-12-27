@@ -24,7 +24,8 @@ the declaration and wires the right concrete `EdgeRoute` class into the
 | `lease-middleware.ts` | wraps `POST /mcp` | Always-on auth gate. Header parse → wasm32 cert chain verify → claims/epoch/window/scope → request-sig verify → atomic seen-nonces + lease-counter RPC. Per [ADR-0007](../../docs/adr/0007-interlace-substrate.md). |
 | `web-page.ts` | asked by `mcp.ts`, and by `lease-middleware.ts` when the gate is off | Whether a web page asked for a request whose origin `ALLOWED_ORIGINS` does not name. A page it names is served, and an empty setting names none. Per [ADR-0015](../../docs/adr/0015-mcp-spec-alignment.md) and [ADR-0053](../../docs/adr/0053-lease-gate-authority-resolution.md), amended 2026-12-26. |
 | `gateway-names.ts` | asked by the Router for each request but one for a tenant's host, before any route | Whether a request is for a host that is none of the gateway's names: an address, `localhost`, the name its placement gives it (`CLOISTER_NAMES`) and the hosts `ALLOWED_HOSTS` holds. The Router answers one that is with the 404. Per [ADR-0002](../../docs/adr/0002-edge-router-protocol-agnostic-backends.md), amended 2026-12-26. |
-| `bead-create-orchestrator.ts` | invoked from `mcp.ts` for `tools/call bead_create` | The one state-boundary write that takes the cross-DO handoff: BlobStore.put of the request's canonical bytes, then of the bead's → BeadStore.writeBead, which stages the bead, has TrustStore.applyAttestation take its attestation, whose row names both digests, and then shows the bead, after the call's arguments are read by `bead_create`'s schema (`src/tool-schemas/arguments.ts`). It gives the runtime its run to hold, so a caller that leaves ends none of it. Per [ADR-0012](../../docs/adr/0012-truststore-vs-beadstore.md). |
+| `bead-create-orchestrator.ts` | invoked from `mcp.ts` for `tools/call bead_create` | The one tool whose bead and attestation are written together, by the cross-DO handoff: BlobStore.put of the request's canonical bytes, then of the bead's → BeadStore.writeBead, which stages the bead, has TrustStore.applyAttestation take its attestation, whose row names both digests, and then shows the bead, after the call's arguments are read by `bead_create`'s schema (`src/tool-schemas/arguments.ts`). It gives the runtime its run to hold, so a caller that leaves ends none of it. Per [ADR-0012](../../docs/adr/0012-truststore-vs-beadstore.md). |
+| `attested-call.ts` | what `mcp.ts` runs a call through when the route names its tool in `attests` | The record of a call that writes in another's store, rosary's for one: the request's bytes and a row that names them before the backend is asked, then the answer's before the client has it. A write that neither the chain nor the pending queue takes refuses the call, and the message says whether the tool was asked. Per [ADR-0012](../../docs/adr/0012-truststore-vs-beadstore.md), amended 2026-12-27. |
 | `request-state.ts` | asked by `mcp.ts` for a tool that asks its client for input | The state such a tool gives, sealed for the peer it is given to and the tool that wrote it, and opened again when that peer's next call of the tool brings it back. Per [ADR-0015](../../docs/adr/0015-mcp-spec-alignment.md), amended 2026-12-26. |
 | `disclosure.ts` | `GET /interlace/peers/{fingerprint}` | Streams a peer's lease counter, attestation chain and pending state as JSONL with HMAC-signed cursors and constant-time 404s. Each attestation record carries the request its lease signed, so a holder of the page and the master key checks it (ADR-0007, amended 2026-12-24). Lease-gated whenever the gate enforces (`resolveLeaseGate`). Threat-model §9. |
 | `notme-identity.ts` | `/identity/*` | Service-binding proxy to the notme bot; strips the `/identity` prefix. |
@@ -56,6 +57,7 @@ flowchart LR
     LM["lease-middleware<br/>verifyAndUpsertLease"]
     MCP["mcp.ts<br/>(JSON-RPC dispatch)"]
     BCO["bead-create-orchestrator<br/>(cross-DO handoff)"]
+    ATC["attested-call.ts<br/>(a record around the call)"]
     DSC["disclosure.ts"]
     WK["well-known*.ts<br/>(discovery surfaces)"]
     OCI["oci-registry.ts"]
@@ -66,6 +68,7 @@ flowchart LR
     REQ --> R
     R --> LM --> MCP --> BE
     MCP -.->|bead_create only| BCO
+    MCP -.->|a tool the route attests| ATC
     R --> DSC
     R --> WK
     R --> OCI
@@ -86,9 +89,10 @@ is lease-gated whenever the gate enforces, `resolveLeaseGate`).
 - **Why path matching uses `URLPattern`** — Web Platform standard,
   workerd-native, no regex maintenance burden. See top-level
   [`CLAUDE.md`](../../CLAUDE.md).
-- **Why bead-create has its own orchestrator** — it's the ONE bead
-  tool that participates in the §13.4 audit; the store's other tools stay
-  intra-DO. See
+- **Why bead-create has its own orchestrator** — it makes a bead in the
+  gateway's own store, so the bead can wait, out of sight, for its
+  attestation. The store's other tools stay intra-DO, and a call of one that
+  writes is attested around the call. See
   [`docs/security/threat-model.md`](../../docs/security/threat-model.md)
   §13.4.
 - **Why the auth gate has no bypass** — ADR-0007 amendment 2026-05-08

@@ -16,6 +16,12 @@
 //      the same digest
 //   5. BeadStore shows the bead                             (per-repo, ACID)
 //
+// A call of a tool the `/mcp` route attests has two rows, whoever's the store
+// the tool writes to: what the call asked, written before the tool is asked,
+// and what it was answered, written before the client is
+// (src/routes/attested-call.ts; ADR-0012, amended 2026-12-27). BlobStore holds
+// the content of each first, as in step 1.
+//
 // A write the chain does not take in step 4 waits in pending_attestations
 // (src/storage/pending-attestations.ts), and TrustStore's alarm tries it on
 // a backoff schedule until it lands (ADR-0012, amended 2026-12-24 and twice
@@ -54,13 +60,13 @@ CREATE TABLE IF NOT EXISTS peer_attestations (
   cert             BLOB NOT NULL,
   sig              BLOB NOT NULL,
   created_at       INTEGER NOT NULL,
-  -- bead_id: cloister-c8b907 sub-bead 1 / ADR-0033 D5 amendment 2026-06-24.
-  -- After BeadStore-DO deprecation the §13.4 audit chain reconstitutes via
-  -- a JOIN through this column: each attestation row knows which bead row
-  -- it audits, even when the bead row lives in rsry/bd's Dolt (which
-  -- doesn't carry content_hash). NULL is valid for pre-migration rows AND
-  -- for attestations that aren't bead-create (e.g. future state-boundary
-  -- writes against other DO state).
+  -- bead_id: the bead the row is about (cloister-c8b907 sub-bead 1; ADR-0033
+  -- D5, amended 2026-06-24, and ADR-0012, amended 2026-12-27). A bead rosary
+  -- keeps has no digest there that a row here could name, so the audit of a
+  -- bead (threat model §13.4) reads the rows that name it by its id, whichever
+  -- store holds it. NULL for a row that names none: one written before the
+  -- column, the row of what a call asked, and the row of an answer that names
+  -- no bead.
   bead_id          TEXT,
   -- origins: ADR-0065 phase 1 (cloister-16f81c). Serialized origin set for
   -- the attested content — the sources it derives from, each naming the
@@ -135,11 +141,10 @@ export interface PeerAttestation {
   sig:              Uint8Array;
   created_at:       number;
   /**
-   * Cross-table link to the bead row this attestation audits. NULL means
-   * either (a) pre-migration row that predates `cloister-c8b907 sub-bead 1`,
-   * or (b) an attestation against state OTHER than a bead (future
-   * state-boundary writes — none today). cloister-c8b907 / ADR-0033 D5
-   * amendment 2026-06-24.
+   * The id of the bead the row is about. Null for a row that names none: one
+   * written before the column (`cloister-c8b907` sub-bead 1), the row of what
+   * a call asked, and the row of an answer that names no bead (ADR-0012,
+   * amended 2026-12-27).
    */
   bead_id:          string | null;
   /** Serialized origin set, or null for a row making no provenance claim. */
@@ -171,12 +176,13 @@ export function lastAttestationForPeer(
 }
 
 /**
- * Look up attestations by bead_id — the §13.4 audit query post-BeadStore-DO
- * deprecation (cloister-c8b907 / ADR-0033 D5 amendment). Returns all
- * attestation rows whose bead_id matches, ordered by created_at ASC. Empty
- * list means either the bead has no attestation (created via direct rsry
- * bypass, no orchestrator) or no rows match (the bead doesn't exist or
- * was created pre-migration).
+ * The rows about one bead, by its id: the §13.4 audit of the bead, whichever
+ * store holds it (cloister-c8b907 / ADR-0033 D5 amendment). They are the rows
+ * of the writes the gateway attested that name it, its creation and each
+ * change, by created_at ascending, and by seq where a time is shared, so one
+ * peer's come in the order its chain has them. None where no attested write
+ * names it: one made without the gateway, or by a tool its route does not
+ * attest, or before the column was.
  *
  * `peer_attestations_bead_id` partial index covers this query.
  */
@@ -189,7 +195,7 @@ export function attestationsForBead(
       `SELECT ${ROW_COLUMNS}
          FROM peer_attestations
         WHERE bead_id = ?
-     ORDER BY created_at ASC`,
+     ORDER BY created_at ASC, seq ASC`,
       beadId,
     )
     .toArray();
@@ -232,20 +238,18 @@ export interface AttestationWrite {
   /** Server-side timestamp (Unix ms). */
   nowMs:           number;
   /**
-   * Optional bead_id linking this attestation to a specific bead row
-   * (cloister-c8b907 sub-bead 1). The bead-create orchestrator
-   * (`src/routes/bead-create-orchestrator.ts`) passes the id step 2 returns
-   * for the row it wrote. After BeadStore-DO deprecation the §13.4 chain
-   * reconstitutes via this link: the bead row in rsry/bd lacks
-   * content_hash, and the join recovers it from the attestation row.
-   * Future state-boundary writes against non-bead state leave this null.
+   * The id of the bead the write is about (cloister-c8b907 sub-bead 1): the
+   * one the bead-create orchestrator made
+   * (`src/routes/bead-create-orchestrator.ts`), or the one an attested call's
+   * answer names (`src/routes/attested-call.ts`). Null or absent where the
+   * write names none.
    */
   beadId?:         string | null;
   /**
    * Serialized origin set for the attested content (ADR-0065 phase 1).
-   * Built by the bead-create orchestrator via `src/wire/origin.ts`;
-   * null/undefined for writes that make no provenance claim, which derive
-   * origin-unknown.
+   * Serialized by `src/wire/origin.ts`, for a bead and for an attested
+   * call's answer; null/undefined for writes that make no provenance claim,
+   * which derive origin-unknown.
    *
    * On the ATTESTATION, deliberately not in the bead's canonical bytes. Two
    * consequences, both wanted: `content_hash` is unchanged, so every bead
@@ -274,9 +278,9 @@ export interface AttestationWrite {
  *
  * Two requests that attest the same content are two rows, at two seqs:
  * each state-boundary observation is its own row even if the underlying
- * content didn't change. ONE request makes one row: its caller asks first
- * whether the chain has it (`landAttestation`, pending-attestations.ts), and
- * this does not.
+ * content didn't change. ONE write makes one row, of the writes a request
+ * makes: its caller asks first whether the chain has it (`landAttestation`,
+ * pending-attestations.ts), and this does not.
  */
 export function appendAttestation(sql: SqlExecutor, write: AttestationWrite): PeerAttestation {
   const head = lastAttestationForPeer(sql, write.peerFingerprint);
@@ -343,13 +347,13 @@ export function listAttestationsForPeer(
 }
 
 /**
- * The row one request made in its peer's chain, or null when the chain has
- * none: the row of its peer, its content and its signature, which is over
- * that request alone, its nonce and its time among the bytes signed. A write
- * asks before it is made (`landAttestation`, pending-attestations.ts), so
- * one whose answer was lost is not made twice.
+ * The row one write made in its peer's chain, or null when the chain has
+ * none: the row of its peer, its content and its request's signature, which
+ * is over that request alone, its nonce and its time among the bytes signed.
+ * A write asks before it is made (`landAttestation`,
+ * pending-attestations.ts), so one whose answer was lost is not made twice.
  */
-export function attestationOfRequest(
+export function attestationOfWrite(
   sql: SqlExecutor,
   peerFingerprint: string,
   contentHash: string,

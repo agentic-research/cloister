@@ -256,15 +256,11 @@ const cloisterWorker :Workerd.Worker = (
     ( name = "RECEIPT_EPOCH",
       fromEnvironment = "RECEIPT_EPOCH",
     ),
-    # Three settings: the bead store, "do" or "rsry" (ADR-0033 D5), "do" when
-    # empty or null; the origins of the web pages the gateway serves,
+    # Two settings: the origins of the web pages the gateway serves,
     # comma-separated, none when empty or null (ADR-0015, amended 2026-12-26);
     # and the hosts it is reached by beyond the ones it knows, comma-separated,
     # none when empty or null (ADR-0002, amended 2026-12-26). Not secrets, but
     # values of one deployment all the same.
-    ( name = "BEAD_STORAGE_BACKEND",
-      fromEnvironment = "BEAD_STORAGE_BACKEND",
-    ),
     ( name = "ALLOWED_ORIGINS",
       fromEnvironment = "ALLOWED_ORIGINS",
     ),

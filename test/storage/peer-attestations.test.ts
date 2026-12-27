@@ -3,7 +3,7 @@ import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import {
   appendAttestation,
-  attestationOfRequest,
+  attestationOfWrite,
   attestationsForBead,
   lastAttestationForPeer,
   listAttestationsForPeer,
@@ -117,7 +117,7 @@ describe("listAttestationsForPeer", () => {
   });
 });
 
-// ── attestationOfRequest ─────────────────────────────────────────────────
+// ── attestationOfWrite ─────────────────────────────────────────────────
 
 /** A row with its blobs as lists of bytes: SQLite gives a blob it reads as an ArrayBuffer, and a write's is a view. */
 function whole(row: PeerAttestation | null) {
@@ -126,7 +126,7 @@ function whole(row: PeerAttestation | null) {
   };
 }
 
-describe("attestationOfRequest", () => {
+describe("attestationOfWrite", () => {
   const OTHER_SIG = new Uint8Array([0xBA, 0xBF]);
 
   it("finds the row one request wrote, by its peer, its content and its signature", async () => {
@@ -136,8 +136,8 @@ describe("attestationOfRequest", () => {
       const first = appendAttestation(sql, write({ contentHash: HASH_A }));
       const second = appendAttestation(sql, write({ contentHash: HASH_B, sig: OTHER_SIG }));
       expect([first.seq, second.seq]).toEqual([1, 2]);
-      expect(whole(attestationOfRequest(sql, PEER, HASH_A, SIG))).toEqual(whole(first));
-      expect(whole(attestationOfRequest(sql, PEER, HASH_B, OTHER_SIG))).toEqual(whole(second));
+      expect(whole(attestationOfWrite(sql, PEER, HASH_A, SIG))).toEqual(whole(first));
+      expect(whole(attestationOfWrite(sql, PEER, HASH_B, OTHER_SIG))).toEqual(whole(second));
     });
   });
 
@@ -146,17 +146,17 @@ describe("attestationOfRequest", () => {
     await runInDurableObject(stub, async (_, state) => {
       const sql = state.storage.sql;
       appendAttestation(sql, write({ contentHash: HASH_A }));
-      expect(attestationOfRequest(sql, PEER, HASH_C, SIG)).toBeNull();
+      expect(attestationOfWrite(sql, PEER, HASH_C, SIG)).toBeNull();
       // The same content, attested by another request: its row is not this one's.
-      expect(attestationOfRequest(sql, PEER, HASH_A, OTHER_SIG)).toBeNull();
-      expect(attestationOfRequest(sql, PEER2, HASH_A, SIG)).toBeNull();
+      expect(attestationOfWrite(sql, PEER, HASH_A, OTHER_SIG)).toBeNull();
+      expect(attestationOfWrite(sql, PEER2, HASH_A, SIG)).toBeNull();
     });
   });
 
   it("finds none in a chain with no row", async () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_, state) => {
-      expect(attestationOfRequest(state.storage.sql, PEER, HASH_A, SIG)).toBeNull();
+      expect(attestationOfWrite(state.storage.sql, PEER, HASH_A, SIG)).toBeNull();
     });
   });
 });
@@ -379,6 +379,19 @@ describe("bead_id column (cloister-c8b907)", () => {
 
       const missing = attestationsForBead(state.storage.sql, "cloister-doesnotexist");
       expect(missing).toEqual([]);
+    });
+  });
+
+  it("attestationsForBead orders rows made at one time by their place in the chain, whichever was written first", async () => {
+    const stub = freshStub();
+    await runInDurableObject(stub, async (_, state) => {
+      const at = { beadId: "cloister-aaa", nowMs: 1_000 };
+      appendAttestation(state.storage.sql, write({ peerFingerprint: PEER, contentHash: HASH_A, nowMs: 1_000 }));
+      appendAttestation(state.storage.sql, write({ ...at, peerFingerprint: PEER, contentHash: HASH_B }));
+      appendAttestation(state.storage.sql, write({ ...at, peerFingerprint: PEER2, contentHash: HASH_C }));
+
+      expect(attestationsForBead(state.storage.sql, "cloister-aaa").map((row) => [row.seq, row.content_hash]))
+        .toEqual([[1, HASH_C], [2, HASH_B]]);
     });
   });
 

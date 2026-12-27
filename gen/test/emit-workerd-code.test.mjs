@@ -28,8 +28,10 @@
 //
 // And it runs two tenants, each a gateway of its own behind the one in front
 // (ADR-0030): what each discloses, whom each admits, and what is left of each
-// when one's process is killed while it writes. And it has a caller leave
-// while rosary holds its answer: what the gateway began it ends (ADR-0012).
+// when one's process is killed while it writes. And it has a caller leave,
+// and the gateway killed, while rosary holds its answer: the gateway puts on
+// record what it was asked before it asks rosary, and what it was answered
+// though its caller has gone (ADR-0012).
 //
 // And it asks this checkout's gateway what `task cluster:test` asks the one
 // it starts from the images (dev/gateway-answers.mjs), and what that run
@@ -52,7 +54,6 @@ import { createServer, request } from "node:http";
 import { createRequire } from "node:module";
 import { connect, createServer as createSocketServer } from "node:net";
 import { dirname, join, posix } from "node:path";
-import { json } from "node:stream/consumers";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -1142,53 +1143,94 @@ test("a tenant's gateway killed while it writes, and started again, discloses ea
   assert.equal(last.counter.last_chain_hash, createHash("sha256").update(folded).digest("hex"));
 });
 
-test("a bead rosary writes for a caller that has left is attested (ADR-0012, amended 2026-12-26)", { timeout: 180_000 }, async (t) => {
-  const dir = join(work, "a-caller-that-leaves");
+test("a call of rosary's rsry_bead_create is attested whether its caller waits or leaves, and a gateway killed while rosary works leaves what it was asked (ADR-0012, amended 2026-12-27)", { timeout: 180_000 }, async (t) => {
+  const dir = join(work, "an-attested-call");
   mkdirSync(dir);
-  const { run, start, certified } = await admitting(t, dir, {
-    INTERLACE_DISCLOSURE_HMAC_KEY: randomBytes(32).toString("base64"), BEAD_STORAGE_BACKEND: "rsry",
-  });
-  // Rosary has the call at `asked`, and answers it at `left`.
-  const asked = Promise.withResolvers();
-  const left = Promise.withResolvers();
-  const rosary = createServer(async (req, res) => {
-    const { id, params } = await json(req);
-    asked.resolve(params.arguments);
-    await left.promise;
-    const bead = { id: "rosary-1", title: params.arguments.title, state: "open" };
-    res.setHeader("content-type", "application/json");
-    res.end(JSON.stringify({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(bead) }] } }));
+  const { run, start, certified } = await admitting(t, dir, { INTERLACE_DISCLOSURE_HMAC_KEY: randomBytes(32).toString("base64") });
+
+  // Rosary, as its pinned release takes and answers the call
+  // (rosary:src/serve/handlers/mod.rs). It holds its answer to a call whose
+  // title the test names: `has` settles once it has the call, and `answer`
+  // lets it answer.
+  const held = new Map();
+  const holding = (title) => {
+    const [has, may] = [Promise.withResolvers(), Promise.withResolvers()];
+    held.set(title, { has, may });
+    return { has: has.promise, answer: may.resolve };
+  };
+  const created = (title) => ({ content: [{ type: "text", text: JSON.stringify({ id: `rosary-${title}`, title, priority: 2, owner: null }, null, 2) }] });
+  const refused = (text) => ({ content: [{ type: "text", text: `Error: ${text}` }], isError: true });
+  const rosary = mcpServer(["rsry_bead_create"], async ({ arguments: { scope, repo_path, title } }) => {
+    held.get(title)?.has.resolve();
+    await held.get(title)?.may.promise;
+    if (typeof scope !== "string" && typeof repo_path !== "string") return refused("scope or repo_path required");
+    return typeof title === "string" ? created(title) : refused("title required");
   });
   const ROSARY_BUNDLE = await listening(t, rosary, join(dir, "ROSARY_BUNDLE.sock"));
+
   const peer = `sha256:${"a1".repeat(32)}`;
-  const writer = await certified("tool:bead_create:/repos/left", peer);
+  const writer = await certified("tool:rsry_bead_create:*", peer);
   const reader = await certified(`disclosure:${encodeURIComponent(peer)}`, `sha256:${"a0".repeat(32)}`);
-  const page = async () => pageOf(await send(run.sockets[0], await signedRequest({
-    method: "GET", url: `http://localhost/interlace/peers/${peer}`, tsMs: Date.now(), certB64: reader,
-  })));
+  const calling = (title) => signedMcpRequest({
+    url: "http://localhost/mcp", tsMs: Date.now(), nonce: randomBytes(16), certB64: writer,
+    method: "tools/call", params: { name: "rsry_bead_create", arguments: { scope: "repo:cloister", title } },
+  });
+  const answerTo = (title) => JSON.stringify({ jsonrpc: "2.0", id: 1, result: created(title) });
 
-  const workerd = await start({ ROSARY_BUNDLE });
+  // What the peer's page says of its calls: each row's content type, the
+  // title its request gave, and which bytes its digest is of.
+  const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+  const told = async () => {
+    const { rows, pending } = pageOf(await send(run.sockets[0], await signedRequest({
+      method: "GET", url: `http://localhost/interlace/peers/${peer}`, tsMs: Date.now(), nonce: randomBytes(16), certB64: reader,
+    })));
+    assert.deepEqual(pending, []);
+    return rows.map((row) => {
+      const request = Buffer.from(row.request_b64, "base64");
+      const { title } = JSON.parse(request.toString().split("\n").slice(4).join("\n")).params.arguments;
+      const bytes = { [sha256(request)]: "what it asked", [sha256(answerTo(title))]: "what it was answered" };
+      return [row.content_type, title, bytes[row.content_hash]];
+    });
+  };
+  const asked = (title) => ["request/v1", title, "what it asked"];
+  const answered = (title) => ["answer/v1", title, "what it was answered"];
+  /** Send the call that gives `title`, and wait until rosary has it. */
+  const withRosary = async (title) => {
+    const call = holding(title);
+    const caller = asking(run.sockets[0], await calling(title));
+    caller.on("error", () => {}); // What it is told of an answer it leaves without, or that never comes.
+    await call.has;
+    return { caller, answer: call.answer };
+  };
+
+  let workerd = await start({ ROSARY_BUNDLE });
   try {
-    const caller = asking(run.sockets[0], await signedMcpRequest({
-      url: "http://localhost/mcp", tsMs: Date.now(), certB64: writer,
-      method: "tools/call", params: { name: "bead_create", arguments: { repo: "/repos/left", title: "its caller left" } },
-    }));
-    caller.on("error", () => {}); // What it is told of the answer it leaves without.
-    const { content_hash } = await asked.promise;
-    await new Promise((gone) => caller.on("close", gone).destroy());
-    // The gateway hears that its caller has gone before it answers the next one.
-    assert.deepEqual((await page()).rows, []);
-    left.resolve();
+    const { status, text } = await send(run.sockets[0], await calling("waits"));
+    assert.deepEqual([status, text], [200, answerTo("waits")]);
+    const waits = [asked("waits"), answered("waits")];
+    assert.deepEqual(await told(), waits);
 
+    // The caller leaves while rosary works. The gateway hears that it has gone
+    // before it answers the next request, and what was asked is on record.
+    const left = await withRosary("leaves");
+    await new Promise((gone) => left.caller.on("close", gone).destroy());
+    assert.deepEqual(await told(), [...waits, asked("leaves")]);
+    left.answer();
+    const leaves = [...waits, asked("leaves"), answered("leaves")];
     const until = Date.now() + 10_000;
-    let disclosed = await page();
-    while (disclosed.rows.length === 0 && Date.now() < until) {
-      await delay(100);
-      disclosed = await page();
-    }
-    assert.deepEqual(disclosed.rows.map((row) => row.content_hash), [content_hash]);
+    while ((await told()).length < leaves.length && Date.now() < until) await delay(100);
+    assert.deepEqual(await told(), leaves);
+
+    // The gateway is killed while rosary works, and started again.
+    const cut = await withRosary("is cut off");
+    workerd.signal("SIGKILL");
+    assert.deepEqual(await workerd.exited, { code: null, signal: "SIGKILL" });
+    cut.answer();
+    for (const socket of run.sockets) rmSync(socket, { force: true });
+    workerd = await start({ ROSARY_BUNDLE });
+    assert.deepEqual(await told(), [...leaves, asked("is cut off")]);
   } finally {
-    left.resolve();
+    for (const { may } of held.values()) may.resolve();
     await stopWorkerd(workerd);
   }
 });
@@ -1212,8 +1254,12 @@ test("this checkout's gateway answers a caller with no lease as `task cluster:te
   }
 });
 
-/** An MCP server with sessions, which speaks the version it is asked to and lists a tool for each of `names`. */
-function mcpServer(names) {
+/**
+ * An MCP server with sessions, which speaks the version it is asked to, lists
+ * a tool for each of `names`, and answers a call with the result `called`
+ * makes of its params.
+ */
+function mcpServer(names, called = async () => ({ content: [] })) {
   const session = randomUUID();
   return createServer((req, res) => {
     let message = "";
@@ -1234,6 +1280,8 @@ function mcpServer(names) {
         res.writeHead(400).end();
       } else if (method === "tools/list") {
         answer({ tools: names.map((name) => ({ name, inputSchema: { type: "object" } })) });
+      } else if (method === "tools/call") {
+        called(params).then(answer, (error) => res.destroy(error));
       } else {
         res.writeHead(202).end();
       }

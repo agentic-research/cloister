@@ -10,7 +10,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, rmSync, existsSync, readFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdtempSync, rmSync, existsSync, readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -32,10 +32,11 @@ function clusterDir(t) {
   return d;
 }
 
+/** This repository's cluster: its declaration, and the lock, which holds the backends its inputs bring. */
 function generationDir(t) {
   const d = mkdtempSync(join(tmpdir(), "cluster-generate-"));
   t.after(() => rmSync(d, { recursive: true, force: true }));
-  writeFileSync(join(d, "cluster.toml"), readFileSync(join(ROOT, "cluster.toml"), "utf8"));
+  for (const file of ["cluster.toml", "cluster.lock.toml"]) copyFileSync(join(ROOT, file), join(d, file));
   return d;
 }
 
@@ -94,6 +95,8 @@ test("generate --check reports drift without writing any projection", async (t) 
 
 test("the installed dispatcher keeps cluster output on its injected streams", async (t) => {
   const root = generationDir(t);
+  // A file only an older cloister read, which generate warns of (ADR-0090).
+  writeFileSync(join(root, "cloister.capnp"), "");
   let stdout = "";
   let stderr = "";
 
@@ -104,8 +107,8 @@ test("the installed dispatcher keeps cluster output on its injected streams", as
   });
 
   assert.equal(status, 0, stderr);
-  assert.match(stdout, /cloister cluster generate:/);
-  assert.match(stderr, /emit-compose: bundle/);
+  assert.match(stdout, /cloister cluster generate: generated gateway\/gateway\.json/);
+  assert.match(stderr, /cloister\.capnp is no longer read/);
 });
 
 test("resolve materializes lockfile pins from the selected cluster.toml", async (t) => {
@@ -131,6 +134,56 @@ test("resolve materializes lockfile pins from the selected cluster.toml", async 
   assert.equal(status, 0, errors.join("\n"));
   const lock = readLock(join(root, "cluster.lock.toml"));
   assert.match(lock.inputs.fixture.sha256, /^sha256:[0-9a-f]{64}$/);
+});
+
+test("generate names each input the lock has no row for when it refuses the declaration, and resolve writes the rows", async (t) => {
+  // An input's backends are the lock's, so until it is resolved a tool of it
+  // is no backend's, and a route that attests the tool's calls is refused.
+  const root = mkdtempSync(join(tmpdir(), "cluster-unlocked-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const toml = join(root, "cluster.toml");
+  const input = (name) => {
+    const server = join(root, `${name}.json`);
+    const groups = [{ name, advertisedPrefix: `${name}_`, upstreamNames: [`${name}_write`] }];
+    writeFileSync(server, JSON.stringify({ name, remotes: [{ type: "streamable-http" }], _meta: { "art.cloister/v1": { groups } } }));
+    return ["", `[inputs.${name}]`, `ref = ${JSON.stringify(pathToFileURL(server).href)}`, `urlBinding = "${name.toUpperCase()}_MCP_URL"`];
+  };
+  const declare = (tool, ...inputs) => writeFileSync(toml, [
+    "[metadata]", 'name = "fixture"', 'version = "0.1.0"', "",
+    "[[routes]]", 'kind = "mcp"', 'path = "/mcp"', "",
+    "[[routes.mcp.attests]]", `tool = "${tool}"`,
+    ...inputs.flatMap(input), "",
+  ].join("\n"));
+  const run = async (sub) => {
+    const errors = [];
+    return { status: await main([sub, "--dir", root], { log: () => {}, errLog: (line) => errors.push(line) }), errors };
+  };
+  const refused = (tool, ...names) => ({
+    status: 2,
+    errors: [
+      `cloister cluster generate: ${toml}: manifest: the /mcp route's attests names the tool "${tool}", which no backend of the route can list\n` +
+      `${join(root, "cluster.lock.toml")} has no row for the input(s) ${names.map((name) => `"${name}"`).join(", ")}, ` +
+      `so the declaration has none of the backends they bring. \`cloister cluster resolve --dir ${root}\` writes the rows.`,
+    ],
+  });
+
+  declare("alpha_write", "alpha", "beta");
+  assert.deepEqual(await run("generate"), refused("alpha_write", "alpha", "beta"));
+  assert.equal((await run("resolve")).status, 0);
+  assert.equal((await run("generate")).status, 0);
+
+  // One the lock has a row for is not named.
+  declare("gamma_write", "alpha", "beta", "gamma");
+  assert.deepEqual(await run("generate"), refused("gamma_write", "gamma"));
+  assert.equal((await run("resolve")).status, 0);
+  assert.deepEqual(await run("generate"), { status: 0, errors: [] });
+
+  // With every input's row, a refusal is of the declaration alone.
+  declare("delta_write", "alpha", "beta", "gamma");
+  assert.deepEqual(await run("generate"), {
+    status: 2,
+    errors: [`cloister cluster generate: ${toml}: manifest: the /mcp route's attests names the tool "delta_write", which no backend of the route can list`],
+  });
 });
 
 test("a directory with no compose file is refused BEFORE spawning anything", (t) => {

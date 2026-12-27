@@ -843,6 +843,23 @@ export interface TenantDispatchRow {
 /** Per-route config for the `mcp` Route.kind. */
 export interface McpRouteSpec {
   backends: readonly Backend[];
+  /**
+   * The tools whose calls the gateway attests (ADR-0012, amended
+   * 2026-12-27). It keeps each call's request and its answer, so name the
+   * tools that write.
+   */
+  attests:  readonly AttestedTool[];
+}
+
+/** A tool the gateway attests each call of: what was asked, and what was answered. */
+export interface AttestedTool {
+  /** The tool's name, as the route lists it. */
+  tool:   string;
+  /**
+   * Where the tool's answer names the bead it wrote: a JSON Pointer
+   * (RFC 6901), or the empty text where it names none.
+   */
+  beadId: string;
 }
 
 export interface Backend {

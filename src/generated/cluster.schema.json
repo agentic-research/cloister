@@ -370,9 +370,10 @@
     "McpRouteSpec": {
       "type": "object",
       "properties": {
-        "backends": { "type": "array", "items": { "$ref": "#/$defs/Backend" } }
+        "backends": { "type": "array", "items": { "$ref": "#/$defs/Backend" } },
+        "attests": { "type": "array", "items": { "$ref": "#/$defs/AttestedTool" }, "description": "The tools whose calls the gateway attests. It keeps each call's request and answer." }
       },
-      "required": ["backends"],
+      "required": ["backends", "attests"],
       "additionalProperties": false
     },
     "ServiceBindingProxySpec": {
@@ -426,6 +427,16 @@
         }
       },
       "required": ["name", "handlesPrefix", "kind"],
+      "additionalProperties": false
+    },
+    "AttestedTool": {
+      "type": "object",
+      "description": "A tool the gateway attests each call of: what was asked, and what was answered.",
+      "properties": {
+        "tool": { "type": "string", "description": "The tool's name, as the route lists it." },
+        "beadId": { "type": "string", "description": "Where the tool's answer names the bead it wrote: a JSON Pointer such as '/id'. Empty when the answer names none." }
+      },
+      "required": ["tool", "beadId"],
       "additionalProperties": false
     },
     "DoBackend": {

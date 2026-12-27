@@ -5,44 +5,56 @@ The `rsry_*` tools surface [rosary](https://github.com/agentic-research/rosary)
 (`rsry_bead_create`, `rsry_bead_search`, `rsry_bead_close`,
 `rsry_bead_comment`, …), agent dispatch (`rsry_dispatch`,
 `rsry_dispatch_record`), workspace lifecycle, decade + thread topology,
-and pipeline queries. Cloister advertises ~35 of these under the
-`rsry_` prefix; with `dynamicTools = true` the full upstream catalog
-flows through.
+and pipeline queries. Cloister advertises each under rosary's own name; with
+`dynamicTools = true` the full upstream catalog flows through.
 
 Per [ADR-0033](../adr/0033-bd-substrate-binding.md): rsry IS the MCP
 server; `bd` (the dolt-sql-server-backed bead tracker) is the storage
 layer rsry consumes underneath. Cloister talks to rsry; rsry talks to
 bd's Dolt. The MySQL wire stays inside rosary's bundle.
 
-## Wire (current as of 2026-06-24; see [`cluster.lock.toml`](../../cluster.lock.toml) `[[generatedBackends]]` + [`gateway/gateway.json`](../../gateway/gateway.json) for source of truth)
+## Wire
 
-```capnp
-( name          = "rsry",
-  handlesPrefix = "rsry_",
-  kind = (mcpProxy = (
-    urlBinding      = "ROSARY_MCP_URL",
-    serviceBinding  = "ROSARY_BUNDLE",
-    tools           = [],          # empty + dynamicTools=true → full rsry catalog
-    dynamicTools    = true,
-    stripPrefix     = "",          # rsry's own names are already rsry_*
-    requiresSession = false,
-    claims          = [ ... ~35 rsry_* tools ... ],
-  )),
-),
+`cloister cluster resolve` derives the backend from rosary's `server.json` at
+the version `cluster.toml` pins: the `rosary` row of `[[generatedBackends]]` in
+[`cluster.lock.toml`](../../cluster.lock.toml), which
+`cloister cluster generate` writes into
+[`gateway/gateway.json`](../../gateway/gateway.json). It is an `mcpProxy` that
+handles the prefix `rsry_`:
+
+- **Its tools** are the ones rosary lists. Cloister asks it for `tools/list`
+  and keeps the answer for a while (`dynamicTools`, ADR-0006). `claims` holds
+  the names rosary's `server.json` gives, and the gateway routes a call of each
+  to rosary.
+- **Its names** go through as they are, since rosary's own begin with `rsry_`.
+- **Its sessions**: cloister opens an MCP session with rosary before it calls a
+  tool (`requiresSession`).
+
+## What the gateway records of a call
+
+Rosary shows a bead as it writes it, and has no column for a digest of one. So
+the gateway attests the call. For each tool of rosary's that a client asks to
+write a bead, the `/mcp` route in [`cluster.toml`](../../cluster.toml) has a row:
+
+```toml
+[[routes.mcp.attests]]
+beadId = "/id"
+tool = "rsry_bead_create"
 ```
 
-`dynamicTools = true` means cloister fetches `tools/list` from rosary
-at request time and caches with TTL (default 60s). The static
-`claims` list is the operator-declared subset — used by ADR-0006
-Derived-schema verification + lint:bundle-isolation to guarantee
-those specific tools always surface even if `tools/list` fails.
+A call a lease admits then has two rows in its peer's chain: what was asked,
+written before rosary is asked, and what was answered, written before the
+client is. `beadId` says where rosary's answer holds the bead's id, as a JSON
+Pointer into the tool's value, and the answer's row names that bead. It is
+empty for a tool whose answer names no one bead: `rsry_decompose` creates
+several, and `rsry_run_once` may be asked for none. See
+[ADR-0012](../adr/0012-truststore-vs-beadstore.md), amended 2026-12-27, and
+the reference's [What a route attests](../reference/backend-kinds.md#what-a-route-attests).
 
-`stripPrefix = ""` because rosary's own tools are already named
-`rsry_*` — no rewrite needed at the proxy boundary.
-
-`requiresSession = false` — rosary's MCP server (currently the
-Rust-side `mcp` mode at `/run/cloister-uds/rosary/rosary.sock`) is
-stateless per request; no `Mcp-Session-Id` lifecycle.
+A lease for one of rosary's tools is `tool:<name>:*`: the scope's last part is
+the call's `repo` argument, and rosary's tools take a `scope` or a `repo_path`
+instead (interlace-spec 0.2.0-draft
+[SCOPES.md](../../interlace-spec/0.2.0-draft/SCOPES.md) §4.1).
 
 ## Required bindings
 
@@ -67,9 +79,9 @@ cross-tenant rosary consumption.
 
 ## Version pin
 
-`rosary:0.2.0` per
-[`cluster.compose.yaml`](../../cluster.compose.yaml) (service
-`rosary`). The compose service binds the UDS socket inside
+`[inputs.rosary]` in [`cluster.toml`](../../cluster.toml) names the release, and
+[`cluster.compose.yaml`](../../cluster.compose.yaml) runs its image by digest
+(service `rosary`). The compose service binds the UDS socket inside
 `/run/cloister-uds/rosary/`, a volume mounted into the rosary container
 and the two bundles with a connection to it, cloister-router and
 notme-proxy, and into no other (ADR-0075 §5, §11).
@@ -106,11 +118,13 @@ Today cloister has TWO bead substrates:
 - `rsry_*` tools → rosary bundle → bd's Dolt at `.beads/dolt/cloister/`
   (this page). Travels with the repo via `bd dolt push/pull`.
 
-Per [ADR-0033 D5](../adr/0033-bd-substrate-binding.md#d5--cloisters-own-beads-bead_store-do-vs-rsrybd-dolt--coexist-decide-later): coexist intentionally. Operators choose per repo
-which is canonical for new beads. Migration of BeadStore DO contents
-to bd-managed Dolt is a separate ADR (BeadStore RPC carries
-trust-mediation semantics per ADR-0012 that the bd backend doesn't
-model yet).
+A tool's name says which it writes: `bead_create` makes a bead in the first
+and nowhere else, and `rsry_bead_create` in the second, with rosary's own
+arguments ([ADR-0033](../adr/0033-bd-substrate-binding.md), Amendment 3). The
+gateway attests the calls of both that write a bead. Operators choose per repo
+which is canonical for new beads. The first is deprecated (ADR-0033 D5,
+amended 2026-06-24); deleting it, and moving what it holds, is
+`cloister-f34f7b`.
 
 ## Cross-references
 

@@ -1,6 +1,6 @@
 ---
 title: "ADR-0033: rsry-mediated bead substrate (with bd as the storage layer rsry reads)"
-status: Proposed (2026-06-23, **corrected 2026-06-24** — see Amendment 1; **reconciled with rosary's bd/Dolt decouple 2026-07-22** — see Amendment 2)
+status: Proposed (2026-06-23, **corrected 2026-06-24** — see Amendment 1; **reconciled with rosary's bd/Dolt decouple 2026-07-22** — see Amendment 2; **the storage flag withdrawn 2026-12-27** — see Amendment 3)
 date: 2026-06-23
 tags: [substrate, beads, mcp, bd, dolt, multi-substrate, rsry]
 threat_model: docs/security/threat-model.md
@@ -159,6 +159,40 @@ needed.
 
 This is distinct from `cloister-9d19e3` (R2Backend for the PERSONAL substrate
 sync in ADR-0012-personal-substrate) — that R2/age-blob path is unaffected.
+
+## Amendment 3 (2026-12-27) — a bead of rosary's is made by rosary's own tool (cloister-ca2582)
+
+D5's amendment had the gateway's `bead_create` make its bead in rosary when
+`BEAD_STORAGE_BACKEND` was `"rsry"`, by calling `rsry_bead_create` with
+`bead_create`'s arguments. The two are different tools. At the commit this
+repository pins (v0.8.1), rosary's names its repository by a `scope` or a
+`repo_path` and refuses a call that gives neither
+(`rosary:src/serve/scope_args.rs`). The gateway gave `repo`, as `bead_create`
+does, so no call it made could make a bead. The tests' stand-ins for rosary
+took what rosary refuses.
+
+**Decision.**
+
+- The setting is withdrawn, and the second path of Amendment 2's table with it.
+  `bead_create` makes a bead in cloister's own store and nowhere else.
+- A bead of rosary's is made by a call of `rsry_bead_create`, with rosary's
+  arguments, through the gateway's `rsry_*` backend (D1). The gateway maps
+  nothing onto rosary's schema, which is rosary's to change.
+- The gateway attests that call, and one of each other tool of rosary's that a
+  client asks to write a bead, `rsry_dispatch` and `rsry_decompose` among them,
+  because the `/mcp` route names them (`attests`;
+  [ADR-0012](0012-truststore-vs-beadstore.md), amended 2026-12-27).
+  `test/manifest/attested-tools.test.ts` holds the list to what rosary lists at
+  the pin. An attestation names the bead by the id rosary's answer gives, so
+  D5's audit by `bead_id` reads as it did. Its `content_hash` is the digest of
+  what rosary answered, and `request_hash` of what it was asked. D5's join gave
+  the digest of the bead the gateway had asked for as if rosary's row were that
+  bead, which nothing held it to.
+- Which store keeps the cluster's beads is still the operator's to decide
+  (`cloister-f34f7b`). Until then both serve. The gateway's own says so once,
+  when an isolate first makes a bead in it, and names the tool to call instead.
+
+D5's steps 2 to 4 are superseded by this. Step 1, the `bead_id` column, stands.
 
 ## Decision
 
@@ -373,7 +407,9 @@ The migration commits look like:
    over the mcpProxy backend. rsry returns the new bead row's
    `id`; orchestrator uses it to populate the TrustStore
    attestation's `bead_id`.
-3. **Feature flag** (`BEAD_STORAGE_BACKEND=do|rsry`, default `do`
+   (Superseded by Amendment 3: the client calls rosary's tool itself.)
+3. **Feature flag**, withdrawn by Amendment 3
+   (`BEAD_STORAGE_BACKEND=do|rsry`, default `do`
    for back-compat). When `rsry`, the orchestrator does the rsry
    route; when `do`, the existing BeadStore.bead_create path.
 4. **Per-route tests** verify both paths produce equivalent

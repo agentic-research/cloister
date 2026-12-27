@@ -309,6 +309,24 @@ export function isTextBlock(block: unknown): block is { type: "text"; text: stri
   return isRecord(block) && block.type === "text" && typeof block.text === "string";
 }
 
+/**
+ * The value a tool's result holds, as a program reads it: its
+ * `structuredContent`, or else the JSON of its one text, which is how
+ * `valueResult` writes a value, and how MCP has a tool that writes both write
+ * the text. Undefined where the result holds neither.
+ */
+export function toolValue(result: CallToolResult): unknown {
+  if (result.structuredContent !== undefined) return result.structuredContent;
+  const [block, ...rest] = result.content;
+  if (!isTextBlock(block) || rest.length > 0) return undefined;
+  try {
+    return JSON.parse(block.text);
+  } catch {
+    // lint-allow-silent: JSON.parse throws only a SyntaxError, for text that is not JSON, and such a text holds no value.
+    return undefined;
+  }
+}
+
 /** The text a result writes: its text blocks, one per line. */
 export function textOf(result: CallToolResult): string {
   return result.content.filter(isTextBlock).map((block) => block.text).join("\n");

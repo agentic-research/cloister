@@ -64,6 +64,7 @@ import {
 import { LEASE_ALONE, scopeOf, type LeaseNeed } from "./lease-scope.ts";
 import { receiptedAnswer, type ReceiptIdentity, type ReceiptingGateway } from "./receipt-emitter.ts";
 import { receiptKeyLedger } from "../trust-store.ts";
+import { attestedCall, writtenAnswer, type AttestedCall, type WrittenAnswer } from "./attested-call.ts";
 import { runBeadCreateOrchestrator } from "./bead-create-orchestrator.ts";
 import { methodNotAllowed } from "./method-not-allowed.ts";
 import { openedState, sealedState } from "./request-state.ts";
@@ -76,6 +77,8 @@ import {
   type Root,
 } from "./roots-state.ts";
 import { McpProxyToolBackend } from "../manifest/backends/mcp-proxy.ts";
+import { ORCHESTRATED_TOOL } from "../manifest/spec.ts";
+import type { AttestedTool } from "../manifest/types.ts";
 import { logEvent } from "../obs/log.ts";
 import { bodyText } from "../wire/body-text.ts";
 import { boundedBody } from "../wire/bounded-body.ts";
@@ -320,13 +323,18 @@ export class McpEdgeRoute implements EdgeRoute {
   /** What the gateway declares of the certificates its lease check accepts, and of the actor its receipts name. */
   private readonly gateway: ReceiptingGateway;
 
+  /** The tools whose calls the route attests, by name (ADR-0012, amended 2026-12-27). */
+  private readonly attests: ReadonlyMap<string, AttestedTool>;
+
   constructor(
     backends: readonly ToolBackend[],
     gateway: ReceiptingGateway,
     supportedVersions?: readonly string[],
+    attests: readonly AttestedTool[] = [],
   ) {
     this.backends = backends;
     this.gateway = gateway;
+    this.attests = new Map(attests.map((declared) => [declared.tool, declared]));
     assertNoDuplicateToolNames(backends);
     // Runtime default — manifest is authoritative when set, otherwise the
     // sessionless revision ALONE.
@@ -491,33 +499,53 @@ export class McpEdgeRoute implements EdgeRoute {
       return receiptedAnswer(accepted, env, identity, lease, "mcp_edge");
     }
 
-    const out = await this.dispatch(message.req, env, lease, nowMs, sessionless, ctx);
-
-    // ── 2026-07-28 result shape (cloister-c8e3bd) ─────────────────────────
-    //
-    // Every RESULT on the sessionless surface carries the required
-    // `resultType` ("complete", but where a tool asks for input, whose result
-    // says so itself: `asksForInput`) and the SHOULD-level `_meta` serverInfo.
-    // Done at this single choke point so beads.ts and every future backend
-    // inherit it.
-    // Deliberately sessionless-only: legacy 2025-11-25 responses stay
-    // byte-shaped as before — that revision has no resultType. Errors are
-    // untouched: resultType is a field of results, not error objects.
-    if (sessionless && out.result !== undefined && out.result !== null
-        && typeof out.result === "object" && !Array.isArray(out.result)) {
-      const result = out.result as Record<string, unknown>;
-      if (result.resultType === undefined) result.resultType = "complete";
-      const meta = (result._meta ?? {}) as Record<string, unknown>;
-      if (meta[META_SERVER_INFO_KEY] === undefined) meta[META_SERVER_INFO_KEY] = SERVER_INFO;
-      result._meta = meta;
-    }
+    // ── The answer, with the record of it where the route attests the call ─
+    const origins = this.originsForRequest(text, env);
+    const answered = async (): Promise<WrittenAnswer> =>
+      writtenAnswer(inRevision(await this.dispatch(message.req, env, lease, nowMs, sessionless, ctx), sessionless));
+    const tool = this.attested(message.req);
+    const answer = lease === undefined || tool === undefined
+      ? await answered()
+      : await this.attest(message.req.id, { env, lease, tool, nowMs, origins }, answered, ctx);
 
     // An answer to a request the edge dispatched is a 200, an error's too,
     // but for the one MCP gives a status: the capability a tool needs of its
     // client, which the upstream says and the client may declare.
-    const status = out.error?.code === MISSING_CLIENT_CAPABILITY ? 400 : 200;
-    const answer = Response.json(out, { status, headers: cors });
-    return receiptedAnswer(answer, env, identity, lease, "mcp_edge", this.originsForRequest(text, env));
+    const status = answer.out.error?.code === MISSING_CLIENT_CAPABILITY ? 400 : 200;
+    const response = new Response(answer.text, { status, headers: { "Content-Type": "application/json", ...cors } });
+    return receiptedAnswer(response, env, identity, lease, "mcp_edge", origins);
+  }
+
+  /** The declaration of the tool `req` calls, where the route attests its calls. */
+  private attested(req: JsonRpcRequest): AttestedTool | undefined {
+    if (req.method !== "tools/call" || !isRecord(req.params)) return undefined;
+    const { name } = req.params;
+    return typeof name === "string" ? this.attests.get(name) : undefined;
+  }
+
+  /**
+   * Make a call the route attests, whose record `attestedCall` keeps, and
+   * return its answer: a refusal where a store does not take the record.
+   *
+   * A call that has begun ends, though its caller has gone: the runtime
+   * cancels what a request started once its caller leaves, the tool's answer
+   * among it, unless the request is told to wait for it.
+   */
+  private async attest(
+    id:       JsonRpcId | undefined,
+    call:     AttestedCall,
+    answered: () => Promise<WrittenAnswer>,
+    ctx:      AfterAnswer,
+  ): Promise<WrittenAnswer> {
+    const run = attestedCall(call, answered);
+    // What fails the run is read below.
+    ctx.waitUntil(run.then(() => undefined, () => undefined));
+    try {
+      return await run;
+    } catch (e) {
+      if (e instanceof JsonRpcInvocationError) return writtenAnswer(errResponse(id, e.code, e.message));
+      throw e;
+    }
   }
 
   /**
@@ -782,7 +810,7 @@ export class McpEdgeRoute implements EdgeRoute {
     // had brought none. `bead_create`, where the gateway runs it itself, asks
     // for nothing (threat model §13.12).
     let input = sessionless ? clientInput(params) : undefined;
-    const orchestrated = name === "bead_create" && lease !== undefined;
+    const orchestrated = name === ORCHESTRATED_TOOL && lease !== undefined;
     if (answersInput(input) && (orchestrated || backend.carriesInput !== true)) {
       return errResponse(req.id, INVALID_PARAMS, `Invalid params: ${name} asks its client for no input, and the call answers a request for it`);
     }
@@ -933,6 +961,29 @@ function refusedPage(request: Request, page: UnnamedPage): Response {
   logEvent("warn", { target: "mcp_edge", op: "web_page", outcome: "refused", ...page });
   const sessionless = request.headers.has(PROTOCOL_VERSION_HEADER);
   return Response.json(errResponse(answerId(undefined, sessionless), REFUSED_UNREAD, UNNAMED_PAGE), { status: 403 });
+}
+
+/**
+ * `out` as the client's revision has it. Every result on the sessionless
+ * surface carries the required `resultType` ("complete", but where a tool asks
+ * for input, whose result says so itself: `asksForInput`) and the SHOULD-level
+ * `_meta` serverInfo (2026-07-28, cloister-c8e3bd). Written at this one place,
+ * so every backend's results have them. A result of 2025-11-25 stays as it is,
+ * since that revision has no `resultType`, and so does an error, which has no
+ * result.
+ */
+function inRevision(out: JsonRpcResponse, sessionless: boolean): JsonRpcResponse {
+  if (!sessionless || !isRecord(out.result)) return out;
+  const { result } = out;
+  const meta = isRecord(result._meta) ? result._meta : {};
+  return {
+    ...out,
+    result: {
+      ...result,
+      resultType: result.resultType ?? "complete",
+      _meta: { ...meta, [META_SERVER_INFO_KEY]: meta[META_SERVER_INFO_KEY] ?? SERVER_INFO },
+    },
+  };
 }
 
 /** The headers by which a browser lets the page that asked read an answer (Fetch's CORS protocol). */

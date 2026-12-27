@@ -156,14 +156,23 @@ describe("TrustStore.applyAttestation (RPC)", () => {
     expect((await landed(stub, refused)).seq).toBe(1);
   });
 
-  it("another request's write of a content that waits is refused, and the one that waits stays", async () => {
+  it("another request's write of a content that waits waits beside it, and each lands as a row of its own", async () => {
     const stub = freshStub();
-    await leavePending(stub, baseWrite({ nowMs: Date.now() }));
-    const waiting = await stub.listPendingForPeer(PEER);
-    await refuseRows(stub, "peer_attestations");
-    await expect(() => stub.applyAttestation(baseWrite({ sig: new Uint8Array([7]), nowMs: Date.now() })))
-      .rejects.toThrow(`another request's attestation of ${HASH_A} is pending for ${PEER}`);
-    expect(await stub.listPendingForPeer(PEER)).toEqual(waiting);
+    const nowMs = Date.now();
+    const first = baseWrite({ scope: "first", nowMs });
+    const second = baseWrite({ scope: "second", sig: new Uint8Array([7]), nowMs: nowMs + 1 });
+    await leavePending(stub, first);
+    await leavePending(stub, second);
+    const waiting = async () => (await stub.listPendingForPeer(PEER)).map((row) => row.scope);
+    expect(await waiting()).toEqual(["first", "second"]);
+
+    // Each, handed over again, is a row, and it alone waits no more.
+    expect((await landed(stub, second)).scope).toBe("second");
+    expect(await waiting()).toEqual(["first"]);
+    expect((await landed(stub, first)).scope).toBe("first");
+    expect(await waiting()).toEqual([]);
+    expect((await stub.listAttestationsForPeer(PEER)).map((row) => [row.seq, row.scope, row.content_hash]))
+      .toEqual([[1, "second", HASH_A], [2, "first", HASH_A]]);
   });
 });
 

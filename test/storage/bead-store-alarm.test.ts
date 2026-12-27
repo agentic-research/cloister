@@ -108,6 +108,15 @@ function waiting(name: string): Promise<[bead: string | null, failed: number, ne
       .map((row): [string | null, number, number] => [row.bead_id, row.attempts, row.next_retry_at]));
 }
 
+/** The columns that tell one row of the store's queue from another. */
+function queueKey(name: string): Promise<string[]> {
+  return runInDurableObject(beadStore(name), (_, state) =>
+    state.storage.sql.exec<{ name: string; pk: number }>("PRAGMA table_info(pending_attestations)").toArray()
+      .filter((column) => column.pk > 0)
+      .sort((a, b) => a.pk - b.pk)
+      .map((column) => column.name));
+}
+
 /** What TrustStore has of a peer: its chain, and the writes that wait there, each by its bead. */
 async function attested(whose = peer) {
   const trustStore = trustStoreStub(gatewayEnv);
@@ -197,6 +206,32 @@ describe("a bead is shown once TrustStore has its attestation", () => {
       expect(await storedBeads(gatewayEnv, bead.repo!)).toEqual([]);
     }
     expect(await attested()).toEqual(NOTHING_ATTESTED);
+  });
+
+  it("a queue that told a peer's writes apart by their content gains its key as the store starts, and the bead that waits is shown", async () => {
+    const name = "older-queue";
+    const bead = await leaveStaged(name, "waits through a new key");
+    const held = await waiting(name);
+    expect(held.map(([id]) => id)).toEqual([bead.id]);
+    // The queue as the store first made it, with the row that waits in it.
+    await runInDurableObject(beadStore(name), (_, state) => {
+      const sql = state.storage.sql;
+      const { sql: made } = sql.exec<{ sql: string }>("SELECT sql FROM sqlite_master WHERE name = 'pending_attestations'").one();
+      sql.exec("ALTER TABLE pending_attestations RENAME TO newer");
+      sql.exec(made.replace("PRIMARY KEY (peer_fp, content_hash, sig)", "PRIMARY KEY (peer_fp, content_hash)"));
+      sql.exec("INSERT INTO pending_attestations SELECT * FROM newer");
+      sql.exec("DROP TABLE newer");
+    });
+    expect(await queueKey(name)).toEqual(["peer_fp", "content_hash"]);
+
+    const again = await restarted(name);
+    expect(await queueKey(name)).toEqual(["peer_fp", "content_hash", "sig"]);
+    expect(await waiting(name)).toEqual(held);
+
+    later(FIRST_RETRY);
+    expect(await runDurableObjectAlarm(again)).toBe(true);
+    expect((await storedBeads(gatewayEnv, bead.repo!)).map((row) => row.title)).toEqual(["waits through a new key"]);
+    expect(await waiting(name)).toEqual([]);
   });
 
   it("shows a bead in one step: where one of its statements is refused, the bead stays staged with its write", async () => {

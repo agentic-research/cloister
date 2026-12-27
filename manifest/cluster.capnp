@@ -1175,6 +1175,18 @@ struct TenantDispatchRow {
 # ── McpRouteSpec: ToolBackend dispatch layer ──────────────────────────────
 struct McpRouteSpec {
   backends @0 :List(Backend);
+
+  # The tools whose calls the gateway attests (ADR-0012, amended 2026-12-27;
+  # `AttestedTool`, manifest/cloister.capnp, says what it writes of each).
+  attests  @1 :List(AttestedTool) $Traits.doc("The tools whose calls the gateway attests. It keeps each call's request and answer.");
+}
+
+struct AttestedTool $Traits.doc("A tool the gateway attests each call of: what was asked, and what was answered.") {
+  # The tool's name, as the route lists it.
+  tool   @0 :Text $Traits.doc("The tool's name, as the route lists it.");
+
+  # Where the tool's answer names the bead it wrote.
+  beadId @1 :Text $Traits.doc("Where the tool's answer names the bead it wrote: a JSON Pointer such as '/id'. Empty when the answer names none.");
 }
 
 struct Backend {

@@ -8,7 +8,7 @@ import envelopeVectors from "../../interlace-spec/0.1.0/test-vectors/lease-envel
 import vector from "../../interlace-spec/0.2.0-draft/test-vectors/disclosure.json";
 import { blobStoreStub } from "../../src/blob-store.ts";
 import { DisclosureRoute } from "../../src/routes/disclosure.ts";
-import { recordFailedAttempt, RETRY_BACKOFF_MS } from "../../src/storage/pending-attestations.ts";
+import { RETRY_BACKOFF_MS } from "../../src/storage/pending-attestations.ts";
 import { trustStoreStub } from "../../src/trust-store.ts";
 import { base64Decode, base64UrlDecode, base64UrlEncode } from "../../src/wire/base64.ts";
 import { hexEncode } from "../../src/wire/hex.ts";
@@ -16,7 +16,7 @@ import { MAX_CLOCK_SKEW_MS } from "../../src/wire/lease-envelope.ts";
 import { sha256 } from "../../src/wire/receipts.ts";
 import { ADMITTED_SKEW_MS, admittedTimestamps, checkAttestationRecord } from "../helpers/disclosure-check.ts";
 import { GOLDEN_GATEWAY } from "../helpers/signed-request.ts";
-import { holdPending, withTrustStoreOfItsOwn } from "../helpers/trust-store.ts";
+import { holdPending, retryFailed, withTrustStoreOfItsOwn } from "../helpers/trust-store.ts";
 
 // interlace-spec 0.2.0-draft DISCLOSURE.md §6: the vector of a page that a
 // verifier who holds its cluster's master key checks. Three things are held
@@ -39,6 +39,8 @@ interface Case {
   readonly record: Line;
   /** The request's timestamp, on a case that sits at step 5's bound. */
   readonly ts_ms?: number;
+  /** The answer an `answer/v1` record's `content_hash` is the digest of. */
+  readonly answer_body?: string;
 }
 interface Rejection extends Case { readonly failing_step: number }
 
@@ -204,8 +206,18 @@ describe("checking a page's attestation record with a key the verifier holds (DI
     expect(await checked(entry)).toEqual({ outcome: "not_checkable" });
   });
 
+  it("the rows of an attested call name the page's request and an answer to it (§2.1)", async () => {
+    const asked = named(ACCEPTED, "request_row_of_an_attested_call").record;
+    const answered = named(ACCEPTED, "answer_row_of_an_attested_call");
+    expect([asked["content_type"], asked["content_hash"]]).toEqual(["request/v1", READS.request_sha256_hex]);
+    expect([answered.record["content_type"], answered.record["content_hash"]])
+      .toEqual(["answer/v1", await sha256Hex(utf8(text(answered.answer_body)))]);
+    expect([asked["request_hash"], answered.record["request_hash"]]).toEqual([READS.request_sha256_hex, READS.request_sha256_hex]);
+    expect(JSON.parse(text(answered.answer_body))).toMatchObject({ jsonrpc: "2.0", id: 1 });
+  });
+
   it("the vector refuses at every step, and sits on each side of step 5's bound at both ends", () => {
-    expect([...new Set(REJECTIONS.map((entry) => entry.failing_step))].sort(byValue)).toEqual([1, 2, 3, 4, 5]);
+    expect([...new Set(REJECTIONS.map((entry) => entry.failing_step))].sort(byValue)).toEqual([1, 2, 3, 4, 5, 6]);
     const { earliest_ts_ms: earliest, latest_ts_ms: latest } = READS.timestamp_bound;
     expect(ACCEPTED.flatMap(timestampOf).sort(byValue)).toEqual([earliest, latest]);
     expect(REJECTIONS.flatMap(timestampOf).sort(byValue)).toEqual([earliest - 1, latest + 1]);
@@ -242,9 +254,12 @@ describe("checking a page's attestation record with a key the verifier holds (DI
       not_a_request:                    { holds: ["the page's"], header: "the page's", fields: ["request_b64", "request_hash", "sig_b64"] },
       timestamp_before_the_earliest:    { holds: ["the page's"], header: "the page's", fields: ["request_b64", "request_hash", "sig_b64"] },
       timestamp_after_the_latest:       { holds: ["the page's"], header: "the page's", fields: ["request_b64", "request_hash", "sig_b64"] },
+      request_row_of_another_content:   { holds: ["the page's"], header: "the page's", fields: ["content_type"] },
       timestamp_at_the_earliest:        { holds: ["the page's"], header: "the page's", fields: ["request_b64", "request_hash", "sig_b64"] },
       timestamp_at_the_latest:          { holds: ["the page's"], header: "the page's", fields: ["request_b64", "request_hash", "sig_b64"] },
       certificate_of_an_earlier_master: { holds: ["another", "the page's"], header: "another", fields: [] },
+      request_row_of_an_attested_call:  { holds: ["the page's"], header: "the page's", fields: ["content_hash", "content_type"] },
+      answer_row_of_an_attested_call:   { holds: ["the page's"], header: "the page's", fields: ["content_hash", "content_type"] },
       no_request:                       { holds: ["the page's"], header: "the page's", fields: ["request_b64", "request_hash"] },
       request_not_held:                 { holds: ["the page's"], header: "the page's", fields: ["request_b64"] },
       record_of_0_1_0:                  { holds: ["the page's"], header: "the page's", fields: ["request_b64", "request_hash"] },
@@ -339,7 +354,7 @@ describe("the gateway's page is the vector's (src/routes/disclosure.ts)", () => 
       nowMs:           Number(record["created_at"]),
     });
     await runInDurableObject(store, (_, state) => {
-      recordFailedAttempt(state.storage.sql, vector.inputs.peer_fingerprint, contentHash, retriedAt);
+      retryFailed(state.storage.sql, vector.inputs.peer_fingerprint, contentHash, retriedAt);
     });
 
     const lines = (await (await page(own)).text()).trimEnd().split("\n").map((line): Line => JSON.parse(line));

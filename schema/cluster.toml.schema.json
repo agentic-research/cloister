@@ -905,6 +905,13 @@
           "items": {
             "$ref": "#/$defs/Backend"
           }
+        },
+        "attests": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AttestedTool"
+          },
+          "description": "The tools whose calls the gateway attests. It keeps each call's request and answer."
         }
       }
     },
@@ -1049,6 +1056,21 @@
           }
         }
       ]
+    },
+    "AttestedTool": {
+      "type": "object",
+      "description": "A tool the gateway attests each call of: what was asked, and what was answered.",
+      "additionalProperties": false,
+      "properties": {
+        "tool": {
+          "type": "string",
+          "description": "The tool's name, as the route lists it."
+        },
+        "beadId": {
+          "type": "string",
+          "description": "Where the tool's answer names the bead it wrote: a JSON Pointer such as '/id'. Empty when the answer names none."
+        }
+      }
     },
     "DoBackend": {
       "type": "object",

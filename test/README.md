@@ -28,9 +28,8 @@ Top-level files cover cross-cutting surfaces:
 | File | What it asserts |
 |------|----------------|
 | `cross-do-recovery.test.ts` | End-to-end fault injection of the BlobStore → BeadStore → TrustStore handoff. Closes the test-coverage gap acknowledged in threat-model §13.4. Per `cloister-fff647`. And of a push to the registry, at each store it writes to (ADR-0029, amended 2026-12-25). |
-| `disclosure-attestation-smoke.test.ts` | Production cross-DO `bead_create` orchestrator + the disclosure endpoint, on the gateway as declared: signed envelope → orchestrator runs → a third party reads the peer's page under a lease of its own and checks the row with the authority's key: the page's receipt, the request the row's signature covers, the counter's head, and the bead its digest names. Per `cloister-492c08`. |
+| `disclosure-attestation-smoke.test.ts` | Production cross-DO `bead_create` orchestrator + the disclosure endpoint, on the gateway as declared: signed envelope → orchestrator runs → a third party reads the peer's page under a lease of its own and checks the row with the authority's key: the page's receipt, the request the row's signature covers, the counter's head, and the bead its digest names. Per `cloister-492c08`. And of an update, a comment and a close: the two rows of each call name the bytes its caller holds of it, and the bead's audit finds its creation and each change (ADR-0012, amended 2026-12-27). |
 | `prompt-injection.test.ts` | A fully-compromised bundle (attacker code in its own V8 isolate) cannot exfiltrate credentials outside its slice grant. Demonstrates the ADR-0013 enforcement claim. Per `cloister-74ce00`. |
-| `orchestrator-rsry-mode-integration.test.ts` | Full bead_create orchestrator with `BEAD_STORAGE_BACKEND="rsry"`: BlobStore.put → rsry stub → TrustStore.applyAttestation lands an attestation row with bead_id linking to rsry's synthetic id. Pins the §13.4 audit-chain reconstitution through the rsry mode + the do-mode bead_id symmetry + the rsry §13.4 short-circuit + the deprecation-warning one-shot semantics. Per `cloister-decf0d` + `cloister-f34f7b`. |
 
 ### `vault/`
 
@@ -58,9 +57,9 @@ per ADR-0030 §A2; full-walk constant-time scan + WeakMap match cache
 per `cloister-92e846` §13.7.6 b/c; unwired-binding throttle per
 `cloister-9339c0` §13.7.6(d)), `vault-do-credential-store.test.ts`
 (rsry/bd vault forward with bundleIdFp redaction per `cloister-938b32`),
-and `bead-create-orchestrator-backend.test.ts` (BEAD_STORAGE_BACKEND
-resolver + createBeadViaRsry MCP wire + deprecation-warning seam per
-`cloister-decf0d`).
+and `attested-call.test.ts` (a call of a tool the `/mcp` route attests: its
+two rows, each store it writes to failing in turn, and a caller that leaves;
+ADR-0012, amended 2026-12-27).
 
 ### `integration/` — pipeline-level e2e (added 2026-06-22 cycle)
 

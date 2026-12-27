@@ -64,6 +64,20 @@
                 }
               }
             }
+          ],
+          "attests": [
+            {
+              "tool": "bead_update",
+              "beadId": "/id"
+            },
+            {
+              "tool": "bead_close",
+              "beadId": "/id"
+            },
+            {
+              "tool": "bead_comment",
+              "beadId": "/id"
+            }
           ]
         }
       }

@@ -59,6 +59,37 @@ Adding a new kind is a three-file commit per the contract in
 [`manifest/README.md`](../../manifest/README.md). Bumping the
 canonical enum here is the fourth step.
 
+## What a route attests
+
+An `mcp` route names, beside its `backends`, the tools whose calls the gateway
+attests, whichever backend lists them:
+
+```toml
+[[routes.mcp.attests]]
+beadId = "/id"
+tool = "rsry_bead_create"
+```
+
+A call of one that a lease admits leaves two rows in its peer's chain: what
+was asked, before the backend is asked, and what was answered, before the
+client is. BlobStore keeps both contents, so name tools that write, and leave
+out the ones that read.
+
+- **`tool`** is the name `tools/list` gives. A name no backend of the route can
+  list is refused, as is one named twice. So is `bead_create`, whose
+  attestation the gateway writes with the bead. The backends an input brings
+  are in `cluster.lock.toml`, which `cloister cluster resolve` writes, so lock
+  the input before you name a tool of it.
+- **`beadId`** is a JSON Pointer (RFC 6901) into the tool's value, to the id of
+  the bead it wrote. The value is the result's `structuredContent`, or else the
+  JSON its one text block holds. Leave it empty for a tool whose answer names
+  no one bead.
+
+See [ADR-0012](../adr/0012-truststore-vs-beadstore.md), amended 2026-12-27, and
+interlace-spec 0.2.0-draft
+[DISCLOSURE.md](../../interlace-spec/0.2.0-draft/DISCLOSURE.md) §2.1 for what a
+peer reads of the rows.
+
 ## When this list changes
 
 If you add or remove a `Backend.kind` ordinal in

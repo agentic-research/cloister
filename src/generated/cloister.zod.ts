@@ -123,10 +123,12 @@ export interface Gateway {
 export const McpRouteSpecSchema: z.ZodType<McpRouteSpec> = z.lazy(() =>
   z.object({
     backends: z.array(BackendSchema).readonly().default([]),
+    attests: z.array(AttestedToolSchema).readonly().default([]),
   }).strict());
 
 export interface McpRouteSpec {
   backends: readonly Backend[];
+  attests: readonly AttestedTool[];
 }
 
 export const ServiceBindingProxySpecSchema: z.ZodType<ServiceBindingProxySpec> = z.lazy(() =>
@@ -189,6 +191,17 @@ export interface Backend {
   name: string;
   handlesPrefix: string;
   kind: { durableObject: DoBackend } | { httpForward: HttpForwardBackend } | { serviceBinding: ServiceBindingBackend } | { udsForward: UdsForwardBackend } | { leylineNet: LeylineNetBackend } | { mcpProxy: HttpForwardBackend };
+}
+
+export const AttestedToolSchema: z.ZodType<AttestedTool> = z.lazy(() =>
+  z.object({
+    tool: z.string().default(""),
+    beadId: z.string().default(""),
+  }).strict());
+
+export interface AttestedTool {
+  tool: string;
+  beadId: string;
 }
 
 export const DoBackendSchema: z.ZodType<DoBackend> = z.lazy(() =>

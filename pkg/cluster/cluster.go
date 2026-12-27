@@ -561,6 +561,8 @@ type Connection struct {
 
 type McpRouteSpec struct {
 	Backends []Backend `json:"backends"`
+	// The tools whose calls the gateway attests. It keeps each call's request and answer.
+	Attests []AttestedTool `json:"attests"`
 }
 
 type ServiceBindingProxySpec struct {
@@ -595,6 +597,14 @@ type Backend struct {
 	Name          string           `json:"name"`
 	HandlesPrefix string           `json:"handlesPrefix"`
 	Kind          BackendKindUnion `json:"kind"`
+}
+
+// A tool the gateway attests each call of: what was asked, and what was answered.
+type AttestedTool struct {
+	// The tool's name, as the route lists it.
+	Tool string `json:"tool"`
+	// Where the tool's answer names the bead it wrote: a JSON Pointer such as '/id'. Empty when the answer names none.
+	BeadId string `json:"beadId"`
 }
 
 type DoBackend struct {

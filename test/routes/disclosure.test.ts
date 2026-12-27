@@ -3,8 +3,8 @@ import { env, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_PAGE_SIZE, DisclosureRoute, MAX_PAGE_REQUEST_BYTES } from "../../src/routes/disclosure.ts";
 import type { AttestationWrite } from "../../src/storage/peer-attestations.ts";
-import { RETRY_BACKOFF_MS, recordFailedAttempt } from "../../src/storage/pending-attestations.ts";
-import { holdPending } from "../helpers/trust-store.ts";
+import { RETRY_BACKOFF_MS } from "../../src/storage/pending-attestations.ts";
+import { holdPending, retryFailed } from "../helpers/trust-store.ts";
 import { NOT_FOUND, wholeAnswer } from "../helpers/whole-answer.ts";
 
 // ── Helpers ──────────────────────────────────────────────────────────────
@@ -191,7 +191,7 @@ describe("DisclosureRoute.handle — happy path", () => {
       // A failed retry, as the store's alarm counts one.
       const at = 1_000 + failed * 1_000_000;
       await runInDurableObject(trustStub(), (_, state) => {
-        recordFailedAttempt(state.storage.sql, PEER, HASH_A, at);
+        retryFailed(state.storage.sql, PEER, HASH_A, at);
       });
       const res = await route.handle(makeReq(`/interlace/peers/${PEER}`), makeEnv());
       expect((await readJsonl(res))[1]).toMatchObject({

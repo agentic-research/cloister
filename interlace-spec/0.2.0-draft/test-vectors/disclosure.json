@@ -143,6 +143,51 @@
         "request_hash": "5e1c29ddf0ffb301f73d34c42103e04296c35caf8b37c9d634bc9b281729e932",
         "request_b64": "UE9TVApodHRwOi8veC9tY3AKMTcwMDAwMDEwMDAwMApvYUtqcEtXbXA2aXBxcXVzcmE2dnNBCnsianNvbnJwYyI6IjIuMCIsImlkIjoxLCJtZXRob2QiOiJ0b29scy9jYWxsIiwicGFyYW1zIjp7Im5hbWUiOiJiZWFkX2NyZWF0ZSIsImFyZ3VtZW50cyI6eyJyZXBvIjoiL3JlcG9zL2ZvbyJ9fX0="
       }
+    },
+    {
+      "name": "request_row_of_an_attested_call",
+      "description": "The row that names what the actor was asked (§2.1): its content is the request, so its content_hash is its request_hash. Every step passes.",
+      "held_master_public_keys": [
+        "ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ="
+      ],
+      "master_public_key": "ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ=",
+      "record": {
+        "type": "attestation",
+        "seq": 1,
+        "prev_self_ref": null,
+        "prev_peer_ref": null,
+        "content_hash": "5e1c29ddf0ffb301f73d34c42103e04296c35caf8b37c9d634bc9b281729e932",
+        "content_type": "request/v1",
+        "scope": "bead_create:/repos/foo",
+        "cert_b64": "MIIBEDCBw6ADAgECAgEBMAUGAytlcDAAMB4XDTIzMTExNDIyMTMyMFoXDTQ5MTIzMTIzNTk1OVowADAqMAUGAytlcAMhAM0Us3+VbpUxlP9/tzs9gdzFYdYadTgJS3w+GmQ+5fOqo2IwYDARBgorBgEEAYaNHwEEBAMCAQcwIwYKKwYBBAGGjR8BBQQVDBNzaGEyNTY6YWJjMTIzZGVmNDU2MCYGCisGAQQBho0fAQYEGAwWYmVhZF9jcmVhdGU6L3JlcG9zL2ZvbzAFBgMrZXADQQAke7lJkybGWHBxDUQujgF/qWaui0cUeUkmjfXFaJqnyjtRQX/WUfhKwhRXMIkAKDOMbic31bXNne6ijmdSppAD",
+        "sig_b64": "AhN2uSj4KIk2ZGXd06kHthcFw0/Cs6JPGtOedQn1l6TWH1UzIFrZaOHmPqXaFMAhPyRmUNI+QUbObx2vxD4PAA==",
+        "created_at": 1700000100000,
+        "request_hash": "5e1c29ddf0ffb301f73d34c42103e04296c35caf8b37c9d634bc9b281729e932",
+        "request_b64": "UE9TVApodHRwOi8veC9tY3AKMTcwMDAwMDEwMDAwMApvYUtqcEtXbXA2aXBxcXVzcmE2dnNBCnsianNvbnJwYyI6IjIuMCIsImlkIjoxLCJtZXRob2QiOiJ0b29scy9jYWxsIiwicGFyYW1zIjp7Im5hbWUiOiJiZWFkX2NyZWF0ZSIsImFyZ3VtZW50cyI6eyJyZXBvIjoiL3JlcG9zL2ZvbyJ9fX0="
+      }
+    },
+    {
+      "name": "answer_row_of_an_attested_call",
+      "description": "The row that names what the actor answered (§2.1), of the same request: its content_hash is the digest of answer_body, which no step derives. Every step passes.",
+      "held_master_public_keys": [
+        "ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ="
+      ],
+      "master_public_key": "ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ=",
+      "answer_body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"id\\\":\\\"bead-1\\\"}\"}]}}",
+      "record": {
+        "type": "attestation",
+        "seq": 1,
+        "prev_self_ref": null,
+        "prev_peer_ref": null,
+        "content_hash": "57fc1d4bee2f527cab2bfba1fa834f7f45f6f3a346d3dda126a786abdc06ce91",
+        "content_type": "answer/v1",
+        "scope": "bead_create:/repos/foo",
+        "cert_b64": "MIIBEDCBw6ADAgECAgEBMAUGAytlcDAAMB4XDTIzMTExNDIyMTMyMFoXDTQ5MTIzMTIzNTk1OVowADAqMAUGAytlcAMhAM0Us3+VbpUxlP9/tzs9gdzFYdYadTgJS3w+GmQ+5fOqo2IwYDARBgorBgEEAYaNHwEEBAMCAQcwIwYKKwYBBAGGjR8BBQQVDBNzaGEyNTY6YWJjMTIzZGVmNDU2MCYGCisGAQQBho0fAQYEGAwWYmVhZF9jcmVhdGU6L3JlcG9zL2ZvbzAFBgMrZXADQQAke7lJkybGWHBxDUQujgF/qWaui0cUeUkmjfXFaJqnyjtRQX/WUfhKwhRXMIkAKDOMbic31bXNne6ijmdSppAD",
+        "sig_b64": "AhN2uSj4KIk2ZGXd06kHthcFw0/Cs6JPGtOedQn1l6TWH1UzIFrZaOHmPqXaFMAhPyRmUNI+QUbObx2vxD4PAA==",
+        "created_at": 1700000100000,
+        "request_hash": "5e1c29ddf0ffb301f73d34c42103e04296c35caf8b37c9d634bc9b281729e932",
+        "request_b64": "UE9TVApodHRwOi8veC9tY3AKMTcwMDAwMDEwMDAwMApvYUtqcEtXbXA2aXBxcXVzcmE2dnNBCnsianNvbnJwYyI6IjIuMCIsImlkIjoxLCJtZXRob2QiOiJ0b29scy9jYWxsIiwicGFyYW1zIjp7Im5hbWUiOiJiZWFkX2NyZWF0ZSIsImFyZ3VtZW50cyI6eyJyZXBvIjoiL3JlcG9zL2ZvbyJ9fX0="
+      }
     }
   ],
   "rejections": [
@@ -422,6 +467,29 @@
         "created_at": 1700000100000,
         "request_hash": "6fd607d61b64767503525c528c989413360dc5be7c3668dea6907e9696e73d43",
         "request_b64": "UE9TVApodHRwOi8veC9tY3AKMjUyNDYwODA2MDAwMApvYUtqcEtXbXA2aXBxcXVzcmE2dnNBCnsianNvbnJwYyI6IjIuMCIsImlkIjoxLCJtZXRob2QiOiJ0b29scy9jYWxsIiwicGFyYW1zIjp7Im5hbWUiOiJiZWFkX2NyZWF0ZSIsImFyZ3VtZW50cyI6eyJyZXBvIjoiL3JlcG9zL2ZvbyJ9fX0="
+      }
+    },
+    {
+      "name": "request_row_of_another_content",
+      "description": "A row whose content_type says its content is the request, and whose content_hash names other bytes: step 6 refuses it.",
+      "failing_step": 6,
+      "held_master_public_keys": [
+        "ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ="
+      ],
+      "master_public_key": "ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ=",
+      "record": {
+        "type": "attestation",
+        "seq": 1,
+        "prev_self_ref": null,
+        "prev_peer_ref": null,
+        "content_hash": "1111111111111111111111111111111111111111111111111111111111111111",
+        "content_type": "request/v1",
+        "scope": "bead_create:/repos/foo",
+        "cert_b64": "MIIBEDCBw6ADAgECAgEBMAUGAytlcDAAMB4XDTIzMTExNDIyMTMyMFoXDTQ5MTIzMTIzNTk1OVowADAqMAUGAytlcAMhAM0Us3+VbpUxlP9/tzs9gdzFYdYadTgJS3w+GmQ+5fOqo2IwYDARBgorBgEEAYaNHwEEBAMCAQcwIwYKKwYBBAGGjR8BBQQVDBNzaGEyNTY6YWJjMTIzZGVmNDU2MCYGCisGAQQBho0fAQYEGAwWYmVhZF9jcmVhdGU6L3JlcG9zL2ZvbzAFBgMrZXADQQAke7lJkybGWHBxDUQujgF/qWaui0cUeUkmjfXFaJqnyjtRQX/WUfhKwhRXMIkAKDOMbic31bXNne6ijmdSppAD",
+        "sig_b64": "AhN2uSj4KIk2ZGXd06kHthcFw0/Cs6JPGtOedQn1l6TWH1UzIFrZaOHmPqXaFMAhPyRmUNI+QUbObx2vxD4PAA==",
+        "created_at": 1700000100000,
+        "request_hash": "5e1c29ddf0ffb301f73d34c42103e04296c35caf8b37c9d634bc9b281729e932",
+        "request_b64": "UE9TVApodHRwOi8veC9tY3AKMTcwMDAwMDEwMDAwMApvYUtqcEtXbXA2aXBxcXVzcmE2dnNBCnsianNvbnJwYyI6IjIuMCIsImlkIjoxLCJtZXRob2QiOiJ0b29scy9jYWxsIiwicGFyYW1zIjp7Im5hbWUiOiJiZWFkX2NyZWF0ZSIsImFyZ3VtZW50cyI6eyJyZXBvIjoiL3JlcG9zL2ZvbyJ9fX0="
       }
     }
   ],

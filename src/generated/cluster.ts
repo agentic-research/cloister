@@ -615,6 +615,64 @@ export const cluster: Cluster = {
                 }
               }
             }
+          ],
+          "attests": [
+            {
+              "tool": "bead_update",
+              "beadId": "/id"
+            },
+            {
+              "tool": "bead_close",
+              "beadId": "/id"
+            },
+            {
+              "tool": "bead_comment",
+              "beadId": "/id"
+            },
+            {
+              "tool": "rsry_bead_create",
+              "beadId": "/id"
+            },
+            {
+              "tool": "rsry_bead_update",
+              "beadId": "/id"
+            },
+            {
+              "tool": "rsry_bead_close",
+              "beadId": "/id"
+            },
+            {
+              "tool": "rsry_bead_comment",
+              "beadId": "/id"
+            },
+            {
+              "tool": "rsry_bead_comment_update",
+              "beadId": ""
+            },
+            {
+              "tool": "rsry_bead_comment_delete",
+              "beadId": ""
+            },
+            {
+              "tool": "rsry_bead_link",
+              "beadId": "/id"
+            },
+            {
+              "tool": "rsry_bead_import",
+              "beadId": ""
+            },
+            {
+              "tool": "rsry_dispatch",
+              "beadId": "/bead_id"
+            },
+            {
+              "tool": "rsry_decompose",
+              "beadId": ""
+            },
+            {
+              "tool": "rsry_run_once",
+              "beadId": ""
+            }
           ]
         }
       }

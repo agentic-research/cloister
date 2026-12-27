@@ -25,6 +25,9 @@
 //
 // A push to the registry writes to the blob store and the trust store, and
 // has each of its writes fail the same way (ADR-0029, amended 2026-12-25).
+// So does a call of a tool its route attests, around the tool's own answer:
+// each of its writes fails in test/routes/attested-call.test.ts, which asks
+// the edge for one (ADR-0012, amended 2026-12-27).
 //
 // Threat-model assertions checked here:
 //

@@ -208,24 +208,11 @@ export interface Env extends CoreEnv {
   /// same peers through the URL vars above. See DECLARED_ASYMMETRY in
   /// lint/binding-parity.mjs.
   ///
-  /// Rosary: read by the `rosary` backend (its `serviceBinding`) and by the
-  /// bead-create orchestrator's rsry mode.
+  /// Rosary: read by the `rosary` backend (its `serviceBinding`).
   ROSARY_BUNDLE?: Fetcher;
   /// The companion: read by the `udsForward` and `leylineNet` backends
   /// (src/manifest/backends/companion.ts).
   COMPANION?: Fetcher;
-  /// Bead storage backend (cloister-decf0d / ADR-0033 D5 amendment).
-  /// "do" (default) — Step 2 of the bead-create orchestrator writes to
-  ///                  cloister's BeadStore DurableObject. The legacy path.
-  /// "rsry" — Step 2 calls rsry's `rsry_bead_create` MCP tool via the
-  ///          ROSARY_BUNDLE service binding, landing the row in bd-managed
-  ///          Dolt. cloister-c8b907 migration toward BeadStore-DO deprecation.
-  /// Both paths preserve the §13.4 audit chain via the bead_id column on
-  /// TrustStore's peer_attestations (sub-bead 1, cloister-dea77c).
-  /// Empty / unset / unrecognized → defaults to "do" for back-compat.
-  /// Taken from the environment under workerd, like CoreEnv's configuration
-  /// (ADR-0090 §5), so it may be null, which reads as unset.
-  BEAD_STORAGE_BACKEND?: string | null;
   /// HMAC key (base64-standard or base64url, 32+ bytes) used to sign
   /// disclosure-endpoint cursors (cloister-bdef0c / threat model §9.4).
   /// Same key on every replica so cursors round-trip across instances.

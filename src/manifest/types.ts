@@ -315,6 +315,24 @@ export interface TenantDispatchRow {
 
 export interface McpRouteSpec {
   backends: readonly Backend[];
+  /**
+   * The tools whose calls the gateway attests, what each call asked for and
+   * what its tool answered (ADR-0012, amended 2026-12-27). A declaration read
+   * by its schema always has the list.
+   */
+  attests?: readonly AttestedTool[];
+}
+
+/** A tool the gateway attests each call of (`src/routes/attested-call.ts`). */
+export interface AttestedTool {
+  /** The tool's name, as the route lists it. */
+  tool:   string;
+  /**
+   * Where the tool's answer names the bead it wrote: a JSON Pointer
+   * (RFC 6901) into the tool's value (`toolValue`, src/backends.ts), or the
+   * empty text where it names none.
+   */
+  beadId: string;
 }
 
 export interface Backend {
