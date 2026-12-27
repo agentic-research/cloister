@@ -15,6 +15,17 @@ audit_log: _agent_log/theoretical-foundations-analyst_2026-05-09_agent_log.md (g
 > that it is open — is recorded in §11 *Test contract*. Do not skip §11; that
 > is where the tests-vs-claims accounting lives.
 
+## Status update 2026-12-27 — rosary is reached at a port on its network
+
+Rosary serves MCP over HTTP on a TCP port, and its unix socket carries none, so
+the gateway reaches it at the port (ADR-0075 §19; ADR-0033, Amendment 4). What
+holds that edge under compose is a network of its two ends, where it was the
+socket's directory. §13.8.1 says who is on it:
+
+| Row | Change | Test |
+|---|---|---|
+| §13.8.1 | **Added, open**: mache, which shares the gateway's network namespace, is on that network until it leaves the namespace (ADR-0075 §16) | **OPEN**: ADR-0075 §16 names the two ways to take it out |
+
 ## Status update 2026-12-27 — a call that writes in another's store is recorded around the call
 
 A server that keeps a store of its own shows what it writes as it writes it,
@@ -2575,15 +2586,15 @@ backend → ROSARY_BUNDLE service binding → rsry MCP server → bd's Dolt
 sql-server). Each subsection captures one attacker-facing seam the
 binding adds.
 
-### 13.8.1 Cloister-Worker → rsry: UDS perimeter, no wire auth in Phase 1
+### 13.8.1 Cloister-Worker → rsry: the network is the perimeter, no wire auth in Phase 1
 
 | Aspect | Detail |
 |---|---|
-| **Attack** | Same-user process on the cluster host (or co-tenant inside the workerd-process-shared substrate, ADR-0030 hybrid model) connects to `/run/cloister-uds/rosary/rosary.sock` and issues `rsry_bead_*` MCP calls without an attestation. |
-| **Mitigation (shipped Phase 1)** | UDS filesystem ACL is the perimeter — same posture as the existing `mache` + `lsp_*` backends (per `docs/tenants/rsry-mcp.md`). Inside the cluster trust boundary (post-V8-isolate per ADR-0013); no cross-tenant exposure in single-workerd deployments. |
+| **Attack** | A program that reaches rosary's MCP port (8383) issues `rsry_bead_*` calls no lease admitted and no attestation records. |
+| **Mitigation (shipped Phase 1)** | Who reaches the port is the perimeter, since rosary asks its caller for no credential. Under compose the port is on one network, made for the gateway's connection to rosary, and is published on no address of the host (ADR-0075 §6, §19). No cross-tenant exposure in single-workerd deployments. |
 | **Mitigation (Phase 2, deferred)** | Bearer-token auth mediated by vault per ADR-0024 cred-iso/v1. Token injected by Vault DO at dispatch time; opaque to cloister; rotatable at deploy boundary. Triggers when a deployment shape needs cross-tenant rsry consumption (e.g. ADR-0030 multi-workerd-per-tenant with shared rsry; or external-network-reachable rsry). |
-| **Residual risk** | Phase 1 is unauthenticated. A bundle in the same workerd that compromises the V8 sandbox can read rsry's MCP surface. The threat boundary mirrors mache + llo — accepted as a substrate-default, not specific to bd. Phase 2 closes the gap when threat surfaces. |
-| **Test ref** | Where a call goes: `test/manifest/rsry-backend.test.ts` (`ADR-0033 / cloister-c2bd47 — rsry_* mcpProxy backend pinned in manifest`) and `test/integration/rsry-backend-e2e.test.ts` (`rsry_* mcpProxy: tools/list passthrough (cloister-c2bd47)` and `rsry_* mcpProxy: handles() routing (claim-aware per cloister-8ede3f)`). Who may connect, under compose: the socket's directory is mounted into the containers of rosary and its declared callers alone (ADR-0075 §5), and the `compose-hold` CI job (`task smoke:compose-hold`) has every bundle of its fixture try every socket. **OPEN**: no test has a process of the host's try rosary's, and a call carries no credential that would tell it from the gateway's until Phase 2 (ADR-0024) |
+| **Residual risk** | Phase 1 is unauthenticated. A Worker in the gateway's workerd that leaves its V8 sandbox dials what that process dials. mache shares the gateway's network namespace under compose, so it is on that network too, and `cloister cluster graph` gives the edge strength `none`, naming it. On an operator's own machine (`task serve:local`) every program of that machine reaches rosary where the gateway does. Phase 2 tells the gateway's calls from any other's. |
+| **Test ref** | Where a call goes: `test/manifest/rsry-backend.test.ts` (`ADR-0033 / cloister-c2bd47 — rsry_* mcpProxy backend pinned in manifest`) and `test/integration/rsry-backend-e2e.test.ts` (`rsry_* mcpProxy: tools/list passthrough (cloister-c2bd47)` and `rsry_* mcpProxy: handles() routing (claim-aware per cloister-8ede3f)`). Who may connect, under compose: the `compose-hold` CI job (`task smoke:compose-hold`) has every bundle of its fixture try a port served on a number, which only its declared callers reach, and `cli/test/cluster/emit-compose.test.mjs` (`emitCompose: a connection over HTTP gets a network of its two ends, and everyone else a network alone`) holds the networks. **OPEN**: mache reaches rosary as the gateway does until it leaves the gateway's namespace (ADR-0075 §16, §19), and a call carries no credential that would tell it from the gateway's until Phase 2 (ADR-0024) |
 
 ### 13.8.2 rsry → bd Dolt: storage trust boundary
 
@@ -2624,7 +2635,7 @@ binding adds.
 
 | Property | Threat scope | Adversary boundary | Defense |
 |---|---|---|---|
-| §13.8.1 cloister↔rsry UDS | Same-host process / co-tenant in shared workerd | UDS filesystem ACL | Mirror mache/llo posture; Phase 2 bearer token deferred |
+| §13.8.1 cloister↔rsry | A program that reaches rosary's port | Under compose, one network made for the gateway's connection to rosary | Published on no address of the host; mache is on it while it shares the gateway's namespace (**OPEN**); Phase 2 bearer token deferred |
 | §13.8.2 rsry↔bd Dolt | Single-host operator-tier attacker | Operator-trust boundary (per ADR-0030 §A4) | Dolt merkle invariants for distributed audit; single-host outside scope |
 | §13.8.3 two MCP surfaces | Misconfigured operator | Doc + test invariant | **Migration in flight (cloister-c8b907)**: sub-bead 1 + 2 shipped; sub-bead 3 (default flip) deferred. Audit-chain reconstitutes via `bead_id` join (see §13.8.3 SQL snippet) |
 | §13.8.4 multi-tenant coexistence | Cross-tenant bead read/write | Single-tenant by deployment today | Phase 2 per-tenant rsry instances + bearer-token (deferred); **Inv 8 + Inv 9 lint** (shipped) gate operator-side perTenant declarations against the routing topology |

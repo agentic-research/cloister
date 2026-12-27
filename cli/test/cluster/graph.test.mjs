@@ -26,33 +26,26 @@ const cluster = async (path) => parseTomlToCluster(readFileSync(resolve(ROOT, pa
 const bundle = (name, kind) => ({ name, tier: "cluster", kind: { external: {} }, ports: [{ name: "http", port: 8080, appProtocol: "art.http", expose: "cluster" }], placements: [{ env: "local", kind, ...(["kubernetes", "knative"].includes(kind) ? { manifest: `${name}.yaml` } : {}) }] });
 const connection = (from, to, extra = {}) => ({ from, name: to, appProtocol: "art.http", targets: [{ env: "local", bundle: to, port: "http" }], ...extra });
 
-test("this repository's own cluster: every edge is a connection, a socket in a directory of its own is held, and a held edge asks to be", async () => {
+test("this repository's own cluster: every edge is a connection, none is held while mache shares the gateway's namespace, and the graph says why of each", async () => {
   const graph = clusterGraph(await cluster("cluster.toml"), "compose");
   assert.ok(graph.edges.length >= 3, "the gateway's edges are edges of the graph");
   assert.deepEqual([...new Set(graph.edges.map((e) => e.declaredAs))], ["connection"], "the gateway's wires are connections (ADR-0075 §9)");
   const strength = Object.fromEntries(graph.edges.map((e) => [`${e.from} → ${e.to}`, e.strength]));
   assert.deepEqual(strength, {
     "cloister-router → mache": "none",
-    "cloister-router → rosary": "capability",
+    "cloister-router → rosary": "none",
     "cloister-router → notme-identity": "none",
   });
   const by = Object.fromEntries(graph.edges.filter((e) => e.from === "cloister-router").map((e) => [e.to, e]));
-  assert.match(by.rosary.carrier, /socket \/run\/cloister-uds\/rosary\/rosary\.sock/);
-  assert.match(by.rosary.why, /mounted only into "rosary" and its declared caller "cloister-router"/);
-  // The two HTTP targets are not held, each for the reason that is true of
-  // it: mache runs inside the gateway's namespace, which its compose
-  // placement declares (it listens only on loopback, ADR-0075 §16), and that
-  // puts it on the network the gateway shares with notme-identity.
+  // Each for the reason that is true of it: mache runs inside the gateway's
+  // namespace, which its compose placement declares (it listens only on
+  // loopback, ADR-0075 §16), and that puts it on the network the gateway
+  // shares with each other peer, rosary's among them (§19).
+  assert.match(by.rosary.carrier, /^compose → compose, port "mcp", http:\/\/rosary:8383$/);
   assert.match(by["notme-identity"].carrier, /^compose → compose, port "http", http:\/\/notme-identity:8788$/);
-  assert.match(by["notme-identity"].why, /"mache" shares the network namespace of an end of this connection/);
+  for (const peer of ["rosary", "notme-identity"]) assert.match(by[peer].why, /"mache" shares the network namespace of an end of this connection/);
   assert.match(by.mache.carrier, /^compose → compose, port "mcp", http:\/\/127\.0\.0\.1:7532$/);
   assert.match(by.mache.why, /runs inside "cloister-router"'s network namespace/);
-  // A held edge declares that it must be, so `cluster generate` refuses a
-  // change that weakens it: the floor holds it, not this test. One that is
-  // not held declares none, and says why above.
-  const held = graph.edges.filter((e) => e.strength === "capability");
-  assert.deepEqual(held.filter((e) => e.minStrength !== "capability").map((e) => e.connection), []);
-  assert.deepEqual(graph.edges.filter((e) => !e.meetsMinimum).map((e) => e.connection), []);
 });
 
 // What the graph says about an edge is a claim about the compose file. This
@@ -62,6 +55,21 @@ test("this repository's own cluster: every edge is a connection, a socket in a d
 // that the graph does not follow fails here.
 const RENDERED = ["", ...readdirSync(resolve(ROOT, "recipes"), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => `recipes/${d.name}/`)]
   .filter((dir) => existsSync(resolve(ROOT, `${dir}cluster.compose.yaml`)) && existsSync(resolve(ROOT, `${dir}cluster.toml`)));
+
+test("each cluster shipped here asks for what it holds: a held edge declares that it must be, and none is below its floor (ADR-0075 §16)", async () => {
+  // `cluster generate` then refuses a change that weakens a held edge: the
+  // floor holds it, not this test. One that is not held declares none.
+  let held = 0;
+  for (const dir of RENDERED) {
+    for (const edge of clusterGraph(await cluster(`${dir}cluster.toml`), "compose").edges) {
+      const where = `${dir}cluster.toml, connection "${edge.name}"`;
+      assert.equal(edge.meetsMinimum, true, where);
+      assert.equal(edge.minStrength === "capability", edge.strength === "capability", where);
+      if (edge.strength === "capability") held += 1;
+    }
+  }
+  assert.ok(held > 0, "no edge is held, so the rule was asked of none");
+});
 
 /** Each connection with a target in the compose env, with the port it reaches there. */
 const composeTargets = (parsed) => (parsed.connections ?? []).flatMap((c) => {

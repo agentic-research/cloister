@@ -12,7 +12,10 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const SCRIPT = join(import.meta.dirname, "../../tools/dolt-grpc-demo/microvm/build-images.sh");
+import { taskGraph } from "../lib/taskfiles.mjs";
+
+const ROOT = join(import.meta.dirname, "../..");
+const SCRIPT = join(ROOT, "tools/dolt-grpc-demo/microvm/build-images.sh");
 
 function harness(t, { melange = "0.48.2", apko = "1.2.2" } = {}) {
   const root = mkdtempSync(join(tmpdir(), "build-images-"));
@@ -89,3 +92,17 @@ for (const [tool, opts] of [["melange", { melange: "0.49.0" }], ["apko", { apko:
     assert.equal(existsSync(out), false);
   });
 }
+
+test("`task image:tools` installs the melange and apko this script takes", (t) => {
+  // The gateway's image is built with the two as well, and the task that
+  // installs them writes their versions once more. The script refuses any but
+  // its own, so it says whether they are the same.
+  const versions = taskGraph(ROOT).get("image:tools").cmds.map((cmd) => {
+    const [, tool, version] = /^go install chainguard\.dev\/(melange|apko)@v(\S+)$/.exec(cmd);
+    return [tool, version];
+  });
+  assert.deepEqual(versions.map(([tool]) => tool), ["melange", "apko"]);
+  const h = harness(t, Object.fromEntries(versions));
+  const r = h.run(join(h.root, "out"));
+  assert.equal(r.status, 0, r.stderr);
+});

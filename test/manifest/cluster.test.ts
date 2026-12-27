@@ -208,11 +208,10 @@ describe("the generated cluster.ts (consumer manifest)", () => {
     return out;
   }
 
-  // workerd dials a unix socket as it does a TCP port, through an external
-  // service at the address compose gives it, so the gateway reaches each peer
-  // itself, rosary at `unix:<path>` (ADR-0075 §14), and no edge starts
-  // anywhere else. A cluster with a backend that goes through a companion
-  // declares the companion's edges too (docs/tenants/notme-proxy-mcp.md).
+  // workerd dials each peer itself, through an external service at the address
+  // compose gives it (ADR-0075 §14), so no edge starts anywhere else. A
+  // cluster with a backend that goes through a companion declares the
+  // companion's edges too (docs/tenants/notme-proxy-mcp.md).
   it("every connection originates at cloister-router", async () => {
     const { cluster: real } = await import("../../src/generated/cluster.ts");
     const edges = edgesOf(real).map(e => `${e.from} → ${e.to} as ${e.as}`).sort();

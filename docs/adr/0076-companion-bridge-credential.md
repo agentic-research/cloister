@@ -235,6 +235,8 @@ rosary's reply decoded by cloister's `decodeToolResult`.
 - **Most of rosary's tools need a backend store**, which compose does not
   configure: they return "backend store not configured". That is the next gap
   for onboarding, after Part A, and is rosary's configuration to settle.
+  *Counted 2026-12-27, with the image the lock pins: 16 of its 41
+  ([ADR-0075 §19](0075-one-graph.md)).*
 
 ## Not verified
 

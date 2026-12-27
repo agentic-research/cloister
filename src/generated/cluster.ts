@@ -261,29 +261,48 @@ export const cluster: Cluster = {
       "ports": [
         {
           "name": "mcp",
-          "port": 0,
+          "port": 8383,
           "appProtocol": "art.http",
           "expose": "cluster",
-          "socket": "/run/cloister-uds/rosary/rosary.sock"
+          "socket": ""
         }
       ],
       "placements": [],
       "kind": {
         "external": {
           "image": "",
-          "ipcSocket": "/run/cloister-uds/rosary/rosary.sock",
-          "httpPort": 0,
+          "ipcSocket": "",
+          "httpPort": 8383,
           "args": [
-            "mcp",
-            "--ipc-socket",
-            "/run/cloister-uds/rosary/rosary.sock"
+            "serve",
+            "--transport",
+            "http",
+            "--port",
+            "${CLOISTER_PORT_mcp}"
           ],
-          "env": [],
+          "env": [
+            {
+              "name": "RSRY_BIND",
+              "value": "${CLOISTER_HOST_mcp}",
+              "connection": "",
+              "path": "",
+              "secret": "",
+              "secretKey": ""
+            },
+            {
+              "name": "RSRY_CONFIG",
+              "value": "/dev/null",
+              "connection": "",
+              "path": "",
+              "secret": "",
+              "secretKey": ""
+            }
+          ],
           "entryPoint": "",
           "executionMode": "process",
-          "executionModeRationale": "It starts each agent by running cloister run as a host process (rosary:src/cloister_provider.rs). It needs, to run as a guest: that spawn turned into a request to cloister over a declared channel, so cloister starts the agent's run; its git worktrees as a workspace (ADR-0078) and its Keychain use as a vault slice (ADR-0010); its cluster transport (rsry mcp --ipc-socket), which listens only on a Unix socket, handed to it inside the guest (ley-line-open#601); and a service run with no wall-clock ceiling (ley-line-open-e6b1bb).",
+          "executionModeRationale": "It starts each agent by running cloister run as a host process (rosary:src/cloister_provider.rs). It needs, to run as a guest: that spawn turned into a request to cloister over a declared channel, so cloister starts the agent's run; its git worktrees in the workspace it is given (ADR-0078) and its Keychain use as a vault slice (ADR-0010); its listener (8383) reached across placements, through the broker (ley-line-open-e2c5ce); and a service run with no wall-clock ceiling (ley-line-open-e6b1bb).",
           "runs": "",
-          "workspace": "",
+          "workspace": "write",
           "limits": {
             "cpu": "",
             "memory": ""
@@ -734,7 +753,7 @@ export const cluster: Cluster = {
           }
         }
       ],
-      "minStrength": "capability"
+      "minStrength": ""
     },
     {
       "from": "cloister-router",
