@@ -219,12 +219,14 @@ function withEnv(env) {
 
 test("buildLaunchPlan emits declared environment in declaration order", () => {
   const plan = buildLaunchPlan(
-    withEnv([{ name: "ZED", value: "1" }, { name: "ALPHA", value: "two words" }]),
+    withEnv([{ name: "ZED", value: "1" }, { name: "LISTEN", value: "${CLOISTER_ADDR_mcp}" }, { name: "ALPHA", value: "two words" }]),
     lock,
     planOptions,
   );
+  // LISTEN names the port's address, as the args above do (ADR-0078 §5).
   assert.deepEqual(plan.environment, [
     { name: "ZED", value: "1" },
+    { name: "LISTEN", value: "127.0.0.1:7532" },
     { name: "ALPHA", value: "two words" },
   ]);
 });

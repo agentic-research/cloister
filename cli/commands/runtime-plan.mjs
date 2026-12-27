@@ -40,6 +40,7 @@ import {
   lowerBridgedConnections,
   lowerChannels,
   perTenantRefusal,
+  rowValue,
   startOf,
 } from "../lib/cluster/connections.mjs";
 import { workspaceAccess } from "../lib/cluster/workspace.mjs";
@@ -215,6 +216,7 @@ export function buildLaunchPlan(cluster, lock, options) {
   // addresses, which its requests name, and the name its network gives it,
   // which a guest has none of (ADR-0075 §18), and its configuration values,
   // which its config takes from its environment (ADR-0090 §5).
+  const addresses = listenAddresses(bundle, env);
   const { flags, environment: hostEnvironment } = hostStart(cluster, bundle, (r) => {
     const dial = dials.get(connectionKey(r.bundle, r.connection));
     if (!dial) {
@@ -224,7 +226,7 @@ export function buildLaunchPlan(cluster, lock, options) {
   }, "");
   const environment = [
     ...Object.entries(hostEnvironment).map(([name, value]) => ({ name, value })),
-    ...lowerEnvironment(bundle.name, placedEnvRows(bundle), dials),
+    ...lowerEnvironment(bundle.name, placedEnvRows(bundle), dials, addresses),
   ];
   const limits = planLimits(bundle);
 
@@ -238,7 +240,7 @@ export function buildLaunchPlan(cluster, lock, options) {
       entrypoint: external.entryPoint,
       // An address token in args is the guest's loopback, where the runner
       // presents each port it grants (ADR-0078 §5).
-      args: [...startOf(external, listenAddresses(bundle, env)).args, ...flags],
+      args: [...startOf(external, addresses).args, ...flags],
     },
     confinement,
     // Added only when a bridged edge exists, so every other plan is
@@ -303,13 +305,16 @@ export function planLimits(bundle) {
  * is the vault (confinement/v1 §5); nothing puts a secret's value in a
  * launch plan, and starting the workload without the variable would be the
  * silent version of that.
+ *
+ * `addresses` is where the guest's ports listen (`listenAddresses`), for a
+ * value that names one (`rowValue`).
  */
-export function lowerEnvironment(bundleName, env, dials = new Map()) {
+export function lowerEnvironment(bundleName, env, dials = new Map(), addresses = undefined) {
   if (env === undefined || env === null) return [];
   const bundleText = JSON.stringify(bundleName);
   return env.map((entry) => {
     const { name } = entry ?? {};
-    let { value } = entry ?? {};
+    let value;
     if (typeof entry?.secret === "string" && entry.secret !== "") {
       throw new Error(
         `bundle ${bundleText} environment variable ${JSON.stringify(name)} is bound to secret ${JSON.stringify(entry.secret)}; ` +
@@ -331,6 +336,8 @@ export function lowerEnvironment(bundleName, env, dials = new Map()) {
         );
       }
       value = `${scheme}://127.0.0.1:${dial.guestPort}${typeof entry.path === "string" ? entry.path : ""}`;
+    } else {
+      value = rowValue(entry, addresses);
     }
     return { name, value };
   });

@@ -822,7 +822,7 @@
         },
         "value": {
           "type": "string",
-          "description": "A literal value. Stored in clear. Leave empty when connection or secret is set."
+          "description": "The value, passed as written. Stored in clear. ${CLOISTER_ADDR_<port>}, ${CLOISTER_HOST_<port>} and ${CLOISTER_PORT_<port>} become where the placement has that port of the bundle's listen, as in args. Leave empty when connection or secret is set."
         },
         "connection": {
           "type": "string",
