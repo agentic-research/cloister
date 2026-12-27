@@ -9,55 +9,41 @@ concurrency:
   group: measure
   cancel-in-progress: true
 jobs:
-  audit:
-    name: audit (each Rust lock, with the tools verify pins)
+  build:
+    name: ${{ matrix.name }} with neither libdbus nor pkg-config
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      CARGO_AUDIT_VERSION: 0.23.0
-      CARGO_DENY_VERSION: 0.22.3
+    timeout-minutes: 25
+    container: rust:1.95-slim-bookworm
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: host
+            dir: rs
+            args: --workspace --tests --bins
+          - name: host-extras
+            dir: rs
+            args: --features leyline-sign/host-extras
+          - name: llo-execution
+            dir: rs
+            args: --workspace --tests --features cloister-host-runtime/llo-execution
+          - name: sandbox
+            dir: tools/harness-sandbox
+            args: --release --tests --bins
     steps:
+      - name: Install what the builds need, and neither of the two
+        run: |
+          apt-get update -q
+          apt-get install -qy --no-install-recommends build-essential capnproto libcapnp-dev ca-certificates git
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-      - name: Install Task
-        uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-        with:
-          version: 3.55.0
-          repo-token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8
-        with:
-          toolchain: 1.95.0
-          targets: wasm32-unknown-unknown
-      - name: Restore cargo-audit + cargo-deny
-        id: audit-tools
-        uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7
-        with:
-          path: |
-            ~/.cargo/bin/cargo-audit
-            ~/.cargo/bin/cargo-deny
-          key: ${{ runner.os }}-${{ runner.arch }}-cargo-audit-${{ env.CARGO_AUDIT_VERSION }}-cargo-deny-${{ env.CARGO_DENY_VERSION }}
-      - name: Install cargo-audit + cargo-deny
-        if: steps.audit-tools.outputs.cache-hit != 'true'
+      - name: Say what is absent
         run: |
-          cargo install --locked "cargo-audit@${CARGO_AUDIT_VERSION}"
-          cargo install --locked "cargo-deny@${CARGO_DENY_VERSION}"
-      - name: Control - what main holds
+          if command -v pkg-config; then echo "MEASURED pkg-config is here"; else echo "MEASURED no pkg-config"; fi
+          if dpkg -s libdbus-1-dev > /dev/null 2>&1; then echo "MEASURED libdbus-1-dev is here"; else echo "MEASURED no libdbus-1-dev"; fi
+          find / -name 'libdbus*' -not -path '/proc/*' 2>/dev/null | head -5 | sed 's/^/MEASURED found /'
+      - name: Build
+        working-directory: ${{ matrix.dir }}
         run: |
-          git fetch -q --depth=1 origin main
-          mkdir -p /tmp/before && git show FETCH_HEAD:tools/harness-sandbox/Cargo.lock > /tmp/before/Cargo.lock
-          status=0; (cd /tmp/before && cargo audit --deny warnings) || status=$?
-          echo "CONTROL sandbox lock of main, no exceptions: exit $status"
-          cp -r rs /tmp/rs-control
-          git show FETCH_HEAD:rs/deny.toml > /tmp/rs-control/deny.toml
-          status=0; (cd /tmp/rs-control && cargo deny check advisories) || status=$?
-          echo "CONTROL cargo deny with main's deny.toml: exit $status"
-          python3 - <<'PY'
-          p = "rs/deny.toml"
-          t = open(p).read()
-          assert t.count("ignore = [\n") == 1
-          open("/tmp/rs-control/deny.toml", "w").write(t.replace("ignore = [\n", 'ignore = [\n    { id = "RUSTSEC-2020-0071", reason = "nothing here needs it" },\n'))
-          PY
-          status=0; (cd /tmp/rs-control && cargo deny check advisories) || status=$?
-          echo "CONTROL cargo deny with an exception nothing needs: exit $status"
-      - name: The audit
-        run: task rs:audit
+          status=0; cargo build --locked ${{ matrix.args }} || status=$?
+          echo "MEASURED ${{ matrix.name }}: cargo build exit $status"
+          exit $status
