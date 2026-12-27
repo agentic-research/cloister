@@ -30,6 +30,7 @@ import {
 import { buildHeadersCommittedBytes, encodeCommitment, sha256, signCommitmentToHeader } from "../../../src/wire/receipts.ts";
 import { verifyReceiptPLive } from "../../../src/wire/receipt-verify.ts";
 import { bearerTokenProblem } from "../../../vault/src/kek-source.ts";
+import { wholeAnswer } from "../../../lint/lib/whole-answer.mjs";
 
 const TEXT = new TextEncoder();
 
@@ -76,26 +77,17 @@ async function answerOf(response) {
  * not at all: the request is never ended, so what comes back is what the
  * signer answered before the body was whole.
  */
-function answerBeforeBody(origin, { method = "POST", path, headers, body }) {
+async function answerBeforeBody(origin, { method = "POST", path, headers, body }) {
   const { hostname, port } = new URL(origin);
-  return new Promise((resolveAnswer, rejectAnswer) => {
-    const request = httpRequest({ host: hostname, port: Number(port), method, path, headers, agent: false });
-    request.on("error", rejectAnswer);
-    request.once("response", (response) => {
-      const chunks = [];
-      response.on("data", (chunk) => chunks.push(chunk));
-      response.once("end", () => {
-        request.destroy();
-        resolveAnswer({
-          status: response.statusCode,
-          headers: response.headers,
-          body: JSON.parse(Buffer.concat(chunks).toString("utf8")),
-        });
-      });
-    });
+  const request = httpRequest({ host: hostname, port: Number(port), method, path, headers, agent: false });
+  try {
     if (body === undefined) request.flushHeaders();
     else request.write(body);
-  });
+    const { text, ...answer } = await wholeAnswer(request);
+    return { ...answer, body: JSON.parse(text) };
+  } finally {
+    request.destroy();
+  }
 }
 
 /**

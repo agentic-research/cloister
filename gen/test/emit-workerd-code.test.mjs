@@ -74,6 +74,7 @@ import { authorityOf } from "../../cli/lib/cluster/worker-connections.mjs";
 import { auditReceipts, publishedActor } from "../../cli/lib/harness/receipt-audit.mjs";
 import { bundleIn, editToml } from "../../cli/test/fixtures/parsed.mjs";
 import { codeBlocks } from "../../lint/lib/markdown.mjs";
+import { BrokenAnswer, wholeAnswer } from "../../lint/lib/whole-answer.mjs";
 import { evalGatewayConfig } from "../../lint/lib/workerd-config.mjs";
 import { get, runToExit, sandbox, startWorkerd, stopWorkerd } from "../../lint/lib/workerd-run.mjs";
 import { closed, listening as listeningOnLoopback } from "../../lint/test/fixtures/harness-shim.mjs";
@@ -735,18 +736,7 @@ test("a value of the gateway's configuration is read from its host's environment
 });
 
 /** GET `path` from the server on the unix socket `socketPath`, as a client that names `host`. */
-function getAs(socketPath, path, host) {
-  return new Promise((done, fail) => {
-    const req = request({ socketPath, path, method: "GET", headers: { host } }, (res) => {
-      let body = "";
-      res.setEncoding("utf8");
-      res.on("data", (chunk) => (body += chunk));
-      res.on("end", () => done({ status: res.statusCode, body }));
-    });
-    req.on("error", fail);
-    req.end();
-  });
-}
+const getAs = (socketPath, path, host) => wholeAnswer(request({ socketPath, path, headers: { host } }).end());
 
 test("a request through a binding names the authority of the address its host dials, and the client's path and query (ADR-0075 §18)", { timeout: 180_000 }, async () => {
   // notme-identity, which the identity route reaches through NOTME: it
@@ -777,8 +767,8 @@ test("a request through a binding names the authority of the address its host di
     try {
       seen.length = 0;
       const got = await getAs(run.sockets[0], "/identity/x/y?z=1", "192.0.2.1");
-      assert.equal(got.status, 200, `${label}: ${got.body}`);
-      assert.equal(got.body, "notme", label);
+      assert.equal(got.status, 200, `${label}: ${got.text}`);
+      assert.equal(got.text, "notme", label);
       assert.deepEqual(seen, [{ host: authority, target: "/x/y?z=1" }], label);
     } finally {
       await stopWorkerd(workerd);
@@ -799,16 +789,7 @@ function asking(socketPath, { request: signed, body }, { to, prefix = "" } = {})
 }
 
 /** The answer to a request a lease signs, sent as `asking` sends it. */
-function send(socketPath, signed, at) {
-  return new Promise((done, fail) => {
-    asking(socketPath, signed, at).on("error", fail).on("response", (res) => {
-      let text = "";
-      res.setEncoding("utf8");
-      res.on("data", (chunk) => (text += chunk));
-      res.on("end", () => done({ status: res.statusCode, headers: res.headers, text }));
-    });
-  });
-}
+const send = (socketPath, signed, at) => wholeAnswer(asking(socketPath, signed, at));
 
 /** What stands in for notme-identity: a server that answers each request with `authority`'s CA bundle. */
 const givingOut = (authority) => createServer((_, res) => {
@@ -1169,14 +1150,19 @@ test("a tenant's gateway killed while it writes, and started again, discloses ea
 
   // Four clients write to alice, each its next as soon as its last is
   // answered, so when the eighth answer arrives three wait for one of theirs.
-  // The kill comes then.
+  // The kill comes then. The gateway in front answers a call she never
+  // answered, and an answer it had begun to relay breaks off.
   const answered = [];
   let killed;
   const client = async (name) => {
     for (let i = 0; killed === undefined; i++) {
-      const wrote = await alice.write(`${name}-${i}`, certificates.alice);
-      if (wrote.status !== 200) return assert.equal(wrote.status, 502, wrote.text);
-      if (answered.push(digestOf(wrote)) === 8) killed = alice.kill();
+      const wrote = await alice.write(`${name}-${i}`, certificates.alice).catch((error) => error);
+      if (wrote.status === 200) {
+        if (answered.push(digestOf(wrote)) === 8) killed = alice.kill();
+      } else {
+        assert.ok(wrote.status === 502 || wrote instanceof BrokenAnswer, wrote.text ?? wrote);
+        assert.notEqual(killed, undefined, `alice was not killed yet: ${wrote.text ?? wrote}`);
+      }
     }
   };
   await Promise.all(["one", "two", "three", "four"].map(client));

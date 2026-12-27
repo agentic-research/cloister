@@ -15,6 +15,7 @@ import assert from "node:assert/strict";
 import { request } from "node:http";
 
 import { callerRefusal, createShimServer } from "../../src/harness-shim/index.ts";
+import { wholeAnswer } from "../lib/whole-answer.mjs";
 import { closed, listening, runIdentity } from "./fixtures/harness-shim.mjs";
 import { pinOf, receiptKey, receiptingGateway } from "./fixtures/receipting-gateway.mjs";
 
@@ -78,16 +79,9 @@ async function shimBeforeGateway(t) {
 }
 
 /** Ask the server at `port`, naming it as `headers` does when they name a host. */
-function ask(port, method, path, headers, body) {
-  return new Promise((resolve, reject) => {
-    const req = request({ host: "127.0.0.1", port, method, path, headers, agent: false }, (res) => {
-      const chunks = [];
-      res.on("data", (chunk) => chunks.push(chunk));
-      res.on("end", () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString("utf8") }));
-    });
-    req.on("error", reject);
-    req.end(body);
-  });
+async function ask(port, method, path, headers, body) {
+  const { text, ...answer } = await wholeAnswer(request({ host: "127.0.0.1", port, method, path, headers, agent: false }).end(body));
+  return { ...answer, body: text };
 }
 
 /** Hold an answer to the shim's own refusal, which names no origin that may read it. */

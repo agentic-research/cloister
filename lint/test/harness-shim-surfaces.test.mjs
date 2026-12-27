@@ -27,6 +27,7 @@ import { createShimServer, forwarded, HARNESS_SURFACES, startShim } from "../../
 import { FIXED_MOUNTS } from "../../src/manifest/route-claims.ts";
 import { MCP_PATH, VAULT_PROXY_PREFIX } from "../../src/manifest/route-paths.ts";
 import { freePort } from "../../cli/test/cluster/free-ports.mjs";
+import { wholeAnswer } from "../lib/whole-answer.mjs";
 import { answerTo, askingShim, closed, listening, runIdentity, signedByItsLease } from "./fixtures/harness-shim.mjs";
 import { pinOf, receiptKey, receiptingGateway } from "./fixtures/receipting-gateway.mjs";
 
@@ -177,22 +178,12 @@ async function shimBeforeGateway(t) {
  * Send the shim a request whose target is written as given, which `fetch`
  * would rewrite: http.request writes its path on the request line as it is.
  */
-function sendAsWritten(port, method, path, body) {
-  return new Promise((resolve, reject) => {
-    const req = request({ host: "127.0.0.1", port, method, path, agent: false, timeout: 5_000 }, (res) => {
-      const chunks = [];
-      res.on("data", (chunk) => chunks.push(chunk));
-      res.on("end", () => resolve({
-        status: res.statusCode,
-        contentType: res.headers["content-type"],
-        body: Buffer.concat(chunks).toString("utf8"),
-      }));
-    });
-    // A deadline, so a shim that never answers fails here rather than hangs.
-    req.on("timeout", () => req.destroy(new Error(`the shim did not answer ${method} ${path} within 5 s`)));
-    req.on("error", reject);
-    req.end(body);
-  });
+async function sendAsWritten(port, method, path, body) {
+  const req = request({ host: "127.0.0.1", port, method, path, agent: false, timeout: 5_000 });
+  // A deadline, so a shim that never answers fails here rather than hangs.
+  req.on("timeout", () => req.destroy(new Error(`the shim did not answer ${method} ${path} within 5 s`)));
+  const { status, headers, text: content } = await wholeAnswer(req.end(body));
+  return { status, contentType: headers["content-type"], body: content };
 }
 
 test("a path on no surface, and a target that is no path, are answered by the shim: nothing is signed or sent", async (t) => {
