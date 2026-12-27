@@ -66,6 +66,7 @@ import { parse } from "yaml";
 
 import { GATEWAY_CONFIG_FILE } from "../../cli/lib/cluster/gateway-config.mjs";
 import { TRUSTED_CERTIFICATES } from "../../cli/lib/cluster/trusted-certificates.mjs";
+import { wholeAnswer } from "../lib/whole-answer.mjs";
 import { IMPLICIT_SERVICE, IMPLICIT_SERVICE_TEXT, IMPLICIT_TLS, evalGatewayConfig, evalWorkerdValue } from "../lib/workerd-config.mjs";
 import { FILE_CALLS, TARGET_BODY, compatibilityDate, getJson, sandbox, startWorkerd, stopWorkerd, target, watchGate } from "../lib/workerd-run.mjs";
 import { testAuthority } from "../lib/x509.mjs";
@@ -126,15 +127,7 @@ async function tlsServer(authority) {
     url: (path) => `https://localhost:${port}${path}`,
     connections: () => connections,
     requests: () => [...requests],
-    own: (path) =>
-      new Promise((done, fail) => {
-        httpsGet({ host: "127.0.0.1", port, path, servername: "localhost", ca: authority.certificate, agent: false }, (res) => {
-          let body = "";
-          res.setEncoding("utf8");
-          res.on("data", (chunk) => (body += chunk));
-          res.on("end", () => done(body));
-        }).on("error", fail);
-      }),
+    own: async (path) => (await wholeAnswer(httpsGet({ host: "127.0.0.1", port, path, servername: "localhost", ca: authority.certificate, agent: false }))).text,
     close: () => new Promise((done) => server.close(done)),
   };
 }

@@ -22,6 +22,7 @@ import { join } from "node:path";
 
 import { NO_NETWORK_BODY, NO_NETWORK_STATUS } from "../../cli/lib/cluster/workerd-no-network.mjs";
 import { commandOnPath } from "../../cli/lib/executable.mjs";
+import { wholeAnswer } from "./whole-answer.mjs";
 
 /**
  * The workerd binary for this platform, its version, and the compatibility
@@ -58,17 +59,9 @@ export const sandbox = (prefix) => realpathSync(mkdtempSync(`/tmp/${prefix}`));
  *
  * @returns {Promise<{status: number, body: string}>}
  */
-export function get(socketPath, path) {
-  return new Promise((done, fail) => {
-    const req = request({ socketPath, path, method: "GET" }, (res) => {
-      let body = "";
-      res.setEncoding("utf8");
-      res.on("data", (chunk) => (body += chunk));
-      res.on("end", () => done({ status: res.statusCode, body }));
-    });
-    req.on("error", fail);
-    req.end();
-  });
+export async function get(socketPath, path) {
+  const { status, text: body } = await wholeAnswer(request({ socketPath, path }).end());
+  return { status, body };
 }
 
 /** GET `path` from the server on the unix socket `socketPath`, its body read as JSON. */
@@ -352,14 +345,7 @@ export async function target() {
     // every connection made before it has been accepted.
     const id = randomUUID();
     drains.add(id);
-    await new Promise((done, fail) => {
-      const req = request({ host: "127.0.0.1", port, path: "/", agent: false, headers: { [DRAIN_HEADER]: id, connection: "close" } }, (res) => {
-        res.resume();
-        res.once("end", done);
-      });
-      req.once("error", fail);
-      req.end();
-    });
+    await wholeAnswer(request({ host: "127.0.0.1", port, agent: false, headers: { [DRAIN_HEADER]: id, connection: "close" } }).end());
     // Each closes once it has been read to its end: whoever made it has exited.
     await once(
       () => open.size === 0,

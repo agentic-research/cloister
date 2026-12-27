@@ -26,6 +26,7 @@ import { fileURLToPath } from "node:url";
 import { checkoutWranglerConfig } from "../cli/lib/dev/wrangler-config.mjs";
 import { ENV_FILE_SETTINGS, envFileArgs, localEnvFile } from "../cli/lib/dev/wrangler-env-files.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
+import { wholeAnswer } from "../lint/lib/whole-answer.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -42,22 +43,10 @@ function poll() {
       if (elapsed > POLL_TIMEOUT_MS) {
         return reject(new Error(`/health never returned 200 within ${POLL_TIMEOUT_MS}ms`));
       }
-      const req = request({
-        host: "127.0.0.1", port: PORT, path: "/health",
-        method: "GET", timeout: 200,
-      }, (res) => {
-        if (res.statusCode === 200) {
-          // Drain body so server can finalize
-          res.on("data", () => {});
-          res.on("end", () => resolve(elapsed));
-        } else {
-          res.resume();
-          setTimeout(tick, POLL_INTERVAL_MS);
-        }
-      });
-      req.on("error", () => setTimeout(tick, POLL_INTERVAL_MS));
-      req.on("timeout", () => { req.destroy(); setTimeout(tick, POLL_INTERVAL_MS); });
-      req.end();
+      const req = request({ host: "127.0.0.1", port: PORT, path: "/health", timeout: 200 });
+      req.on("timeout", () => req.destroy(new Error("no answer in 200 ms")));
+      const again = () => setTimeout(tick, POLL_INTERVAL_MS);
+      wholeAnswer(req.end()).then(({ status }) => (status === 200 ? resolve(elapsed) : again()), again);
     };
     // Small initial delay; wrangler usually takes a few hundred ms before listening
     setTimeout(tick, 50);

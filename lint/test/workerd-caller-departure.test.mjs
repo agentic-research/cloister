@@ -55,6 +55,7 @@ import { fileURLToPath } from "node:url";
 
 import { parse as parseToml } from "smol-toml";
 
+import { wholeAnswer } from "../lib/whole-answer.mjs";
 import { get, sandbox, startWorkerd, stopWorkerd } from "../lib/workerd-run.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
@@ -229,17 +230,9 @@ function callAndLeave(socketPath, path, ready) {
 }
 
 /** Ask the gateway for `path` and read the answer to its end. */
-function callAndRead(socketPath, path) {
-  return new Promise((done, fail) => {
-    const req = request({ socketPath, path, method: "GET", agent: false }, (res) => {
-      let body = "";
-      res.setEncoding("utf8");
-      res.on("data", (chunk) => (body += chunk));
-      res.on("end", () => done({ status: res.statusCode, length: res.headers["content-length"], body }));
-    });
-    req.on("error", fail);
-    req.end();
-  });
+async function callAndRead(socketPath, path) {
+  const { status, headers, text: body } = await wholeAnswer(request({ socketPath, path, agent: false }).end());
+  return { status, length: headers["content-length"], body };
 }
 
 /**
