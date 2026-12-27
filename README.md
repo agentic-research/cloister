@@ -485,7 +485,8 @@ What happens, in order:
    `ANTHROPIC_BASE_URL`) becomes `http://127.0.0.1:8799/vault/proxy/<service>`,
    and the key variables are removed from its environment.
 6. **Clean up.** When the agent exits, the run stops what it started and
-   removes the files it wrote for the run.
+   removes the files it wrote for the run. The receipts of the agent's tool
+   calls stay, and the run prints the command that checks them.
 
 `--repo` repeats, and the first is the agent's working directory. `--dry-run`
 prints what a run would be held to and the state of each declared skill, and

@@ -155,12 +155,12 @@ field to write
 | **its own process** | No `host`: it runs in the `[[bundles]]` entry of its own name, reached over a connection (UDS / loopback HTTP / CF tunnel), or, with no such bundle, outside the cluster. | Go-native or non-V8 servers like mache (per cloister-18f456 disposition); existing sidecar deployments. |
 | **per-tenant** | `perTenant = true` on the bundle it runs in ([ADR-0034](../adr/0034-multi-tenant-access-spec.md)): the compose file runs that bundle once per `tenantDispatch` row that reaches it. Strongest isolation under ADR-0030 §D1. | Multi-tenant production where peers MUST be process-isolated (vault, future hosted-multi-org). |
 
-### Example: notme as a tenant of the gateway
+### Example: an input that runs in the gateway's bundle
 
 ```toml
 [inputs.notme]
 ref     = "github://agentic-research/notme@<SHA>"
-version = "^0.1"
+version = "0.2.0"
 
   [inputs.notme.tenancy]
   host           = "cloister-router"
@@ -169,25 +169,26 @@ version = "^0.1"
 ```
 
 The emitted compose service gains
-`labels: - "cloister.colocated-inputs=notme"` on `cloister-router`.
-Hot-path lease verification stays zero-copy (no inter-process hop);
-notme's master keys live in the same workerd as the gateway but in a
-separate V8 isolate per ADR-0013.
+`labels: - "cloister.colocated-inputs=notme"` on `cloister-router`. The row
+says where the input's code runs, and puts none there: the host's image has to
+hold it. The gateway's holds cloister's Worker alone, so the root cluster runs
+notme in a bundle of its own.
 
 ### Example: mache in its own process (Go-native)
 
 ```toml
 [inputs.mache]
 ref     = "github://agentic-research/mache@<SHA>"
-version = "^0.8"
+version = "0.17.0"
 # no tenancy: it runs in the bundle named "mache", a [[bundles]] entry
 ```
 
 This matches the existing topology: a `[[bundles]] name="mache"`
-entry declares the OCI image + IPC socket; the input pins the
-upstream tool surface. Mache is world-3 (Go-native cgo through
-tree-sitter, per cloister-18f456); a workerd-bundle co-location is
-the WRONG direction regardless of ADR-0030.
+entry declares the process and the port it serves; the input pins the
+upstream's tools and the image the bundle runs. Mache is world-3
+(Go-native cgo through tree-sitter, per cloister-18f456); a
+workerd-bundle co-location is the WRONG direction regardless of
+ADR-0030.
 
 ### What the lint holds
 
@@ -521,12 +522,19 @@ the key notme signs with now, or notme does not answer. The gateway logs each
 refusal with its cause (`"target":"lease_gate"`), and names both keys when
 they differ.
 
-Declare notme's current public key
-([how to read it](../../GETTING-STARTED.md#10-hardening-for-prod)) as
-`INTERLACE_ROOT_PUBKEY`, an env row of cloister-router in `cluster.toml`,
-which the placement sets
+Declare notme's current public key as `INTERLACE_ROOT_PUBKEY`, an env row of
+cloister-router in `cluster.toml`, which the placement sets
 ([ADR-0090 §5](../adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)),
-and keep notme running. The gate is off only in dev mode with no authority
+and keep notme running. The cluster's own notme gives the key through the
+gateway:
+
+```sh
+curl -s http://localhost:8787/identity/internal/ca-bundle | jq -r '.keys[.keyId]'
+```
+
+It is a new key each time notme makes one
+([Bootstrap path](#bootstrap-path-cold-start)), and the gateway needs that one
+then. The gate is off only in dev mode with no authority
 ([ADR-0053](../adr/0053-lease-gate-authority-resolution.md)), which no
 configuration this repository ships turns on (`lint:no-dev-mode`), so without
 the key every call is refused. See
@@ -646,20 +654,6 @@ machine that reaches its port pushes with its certificate.
 | 413 `BLOB_TOO_LARGE` | A blob is at most 256 MiB, and a manifest 16 MiB | Build the image with smaller layers |
 | 502 `shim_receipt_refused` | The gateway's answer carries no receipt, or one that does not verify against what the shim is given | Give the gateway a receipt key, and the shim its public half, epoch and fingerprint ([what it checks](../../src/harness-shim/README.md#what-it-checks)) |
 | 503 `shim_receipt_key_unset` | The shim was given no receipt key | Set `HARNESS_SHIM_RECEIPT_KEY` |
-
-## Cross-repo dependencies
-
-Phase 1 of the deployment needs sibling repos to support capnp-over-UDS:
-
-| Repo | What's needed | Bead |
-|---|---|---|
-| `mache` | `--ipc-socket` mode (capnp ToolCall over UDS) | `mache-632107` |
-| `rosary` | `rsry mcp --ipc-socket` mode (same) | `rosary-6371e3` |
-| `notme` | `/internal/ca-bundle` endpoint (JSON, service-binding only) | `notme-049e5f` |
-
-Until those land, `cluster:up` will fail to wire those services — the
-schema + emitters are ready; the runtime needs the sockets to actually
-exist.
 
 ## See also
 

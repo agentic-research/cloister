@@ -21,8 +21,8 @@ per ADR-0026) runs in ([ADR-0089](../adr/0089-workerd-is-a-runtime-inside-a-plac
 
 ```toml
 [inputs.llo]
-ref = "github://agentic-research/ley-line-open@main"
-version = "0.4.5"
+ref = "github://agentic-research/ley-line-open@<SHA>"
+version = "0.32.0"
 urlBinding = "LLO_MCP_URL"
 serviceBinding = "LSP_MCP"
 
@@ -166,14 +166,9 @@ name = "alice"                # the tenant row's name (Inv 7)
 tier = "cluster"
 kind = "external"
 
-  [bundles.external]
-  image = "rosary:0.2.0"
+  [bundles.external]           # its image is the one its input's server.json names
   args = [ "mcp", "--ipc-socket", "/run/cloister-uds/alice/rosary.sock" ]
   ipcSocket = "/run/cloister-uds/alice/rosary.sock"
-
-  [[bundles.external.env]]
-  name = "BEADS_DIR"
-  value = "/data/alice/beads"
 
   [[bundles.ports]]
   name = "mcp"
@@ -186,14 +181,9 @@ name = "bob"                  # same convention; bob's rosary sidecar
 tier = "cluster"
 kind = "external"
 
-  [bundles.external]
-  image = "rosary:0.2.0"
+  [bundles.external]           # its image is the one its input's server.json names
   args = [ "mcp", "--ipc-socket", "/run/cloister-uds/bob/rosary.sock" ]
   ipcSocket = "/run/cloister-uds/bob/rosary.sock"
-
-  [[bundles.external.env]]
-  name = "BEADS_DIR"
-  value = "/data/bob/beads"
 
   [[bundles.ports]]
   name = "mcp"
@@ -222,16 +212,16 @@ appProtocol = "art.http"
   port = "mcp"
 
 [inputs.alice]
-ref = "github://agentic-research/rosary@main"
-version = "0.2.0"
+ref = "github://agentic-research/rosary@<SHA>"
+version = "0.8.1"
 serviceBinding = "T_ALICE"
   [inputs.alice.tenancy]
   host = "alice"              # MUST be a declared bundle (Inv 6)
   trustedTier = false
 
 [inputs.bob]
-ref = "github://agentic-research/rosary@main"
-version = "0.2.0"
+ref = "github://agentic-research/rosary@<SHA>"
+version = "0.8.1"
 serviceBinding = "T_BOB"
   [inputs.bob.tenancy]
   host = "bob"
@@ -399,7 +389,7 @@ kind = "external"
 perTenant = true                     # cedcf3 Phase 1
 
   [bundles.external]
-  image = "rosary:0.2.0"
+  image = "ghcr.io/agentic-research/rosary@sha256:<digest>"
   ipcSocket = "/run/cloister-uds/rosary/rosary.sock"
 
   [[bundles.ports]]
@@ -457,5 +447,5 @@ and bob's paths.
 - [`docs/security/threat-model.md`](../security/threat-model.md) §13.7 — per-tenant security properties enforced by this model
 - [`docs/reference/bundle-topology.md`](bundle-topology.md) — the bundle classification this composes with
 - [`recipes/multi-tenant-smoke/`](../../recipes/multi-tenant-smoke/) — minimal multi-tenant recipe demonstrating `tenantDispatch`
-- `lint/bundle-isolation.mjs` — the lint enforcing Inv 1-7
-- Tracking beads: `cloister-ce936e` (this doc + Inv 7) — closed, `cloister-cedcf3` (perTenant Phase 1 + Inv 8 + Inv 9 + Phase 2 piece 2 first-cut all shipped; per-tenant socket / DO-volume / wire-env-rewrite are Phase 3 follow-ups), `cloister-cbfd7f` (ADR-0034 tracker) — closed
+- `lint/bundle-isolation.mjs` — the lint that holds these invariants
+- Tracking beads: `cloister-ce936e` (this doc and Inv 7), `cloister-cedcf3` (`perTenant`, whose phases are listed [above](#status)), `cloister-cbfd7f` (ADR-0034)

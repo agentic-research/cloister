@@ -2,11 +2,16 @@
 
 **Not a tenant on the public face.** Every other page in this directory
 describes a surface a caller can reach. `notme-proxy` is the opposite: it is
-the bundle every *outbound* call leaves through, and nothing outside the
-cluster addresses it. It has a page here because `lint:tenant-docs` keys on
-services in [`cluster.compose.yaml`](../../cluster.compose.yaml), and a
-hypervisor-tier bundle that mediates all egress is worth a page regardless of
-which direction it faces.
+for calls on their way *out*, and nothing outside the cluster addresses it. It
+has a page here because `lint:tenant-docs` asks for one of each service in
+[`cluster.compose.yaml`](../../cluster.compose.yaml).
+
+The root cluster runs it, and no route or backend it declares sends it a
+request yet: a call of a backend whose kind is `udsForward` or `leylineNet`
+would go through it
+([backend kinds](../reference/backend-kinds.md)), and the root declares none.
+The gateway's other calls out leave from workerd itself: an MCP upstream's
+through its binding, and the vault's to a provider.
 
 It fills two roles, both stated in the bundle's `hypervisorRationale` in
 [`cluster.toml`](../../cluster.toml):
@@ -90,11 +95,11 @@ The three-criterion test (ADR-0011) is satisfied on all three counts, and the
 - **Singleton, deliberately.** Pool-based load balancing across companions is
   a separate primitive and is deferred to ADR-0008; Interlace itself is
   per-relationship, not pool-aware.
-- **No image is declared** for this bundle and none is derived: it is built
-  locally and no linked input publishes an OCI package for it. Inv 10
-  (ADR-0038) is warn-level precisely so a locally-built bundle is not forced
-  to invent a registry reference. Publishing it per ADR-0041 would let the
-  image become digest-pinned the way `mache` and `rosary` already are.
+- **Its image is notme's to name.** `cluster.toml` declares none: notme's
+  `server.json` says which of its images runs this bundle, and
+  [`cluster.lock.toml`](../../cluster.lock.toml) pins it by digest
+  ([ADR-0038](../adr/0038-derive-bundle-image-from-packages.md),
+  [ADR-0083](../adr/0083-every-placement-runs-images-by-digest-resolved-for-you.md)).
 - Tracked in beads `cloister-46fc1a` and `cloister-4cdba5`.
 
 ## What lives elsewhere

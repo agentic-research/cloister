@@ -10,10 +10,14 @@ upstreams.
 
 ## Current state
 
-| Tool | Cloister status | MCP surface | Notes |
+| Tool | Cloister status | MCP surface | How the gateway reaches it |
 |---|---|---|---|
-| `mache` | Default cluster-tier bundle | `mache_*` | Declared in `cluster.toml`; routed by `mcpProxy` through `MACHE_MCP` service binding or `MACHE_MCP_URL` fallback. |
-| `rosary` / `rsry` | Default cluster-tier bundle | `rsry_*` | Declared in `cluster.toml`; routed by `mcpProxy` through `ROSARY_BUNDLE` service binding or `ROSARY_MCP_URL` fallback. |
+| `mache` | Default cluster-tier bundle | `mache_*` | Through its connection to the bundle, `MACHE_MCP`; on Cloudflare, at the address `MACHE_MCP_URL` gives |
+| `rosary` / `rsry` | Default cluster-tier bundle | `rsry_*` | Through its connection to the bundle, `ROSARY_BUNDLE`; on Cloudflare, at the address `ROSARY_MCP_URL` gives |
+
+`cluster.toml` declares both bundles. The backends that route to them come from
+each one's `server.json`, as `cluster.lock.toml` records it
+([how it is written](../integration/authoring-server-json.md)).
 
 `mache` and `rosary` are therefore the current secure-ops scope. They
 are part of the default cloister cluster topology today, and they should
@@ -68,10 +72,10 @@ Expected:
 - At least one `mache_*` tool appears.
 - At least one `rsry_*` tool appears.
 
-If `mache_*` is missing, check the `mache` bundle, the `MACHE_MCP`
-service binding, and `MACHE_MCP_URL`. If `rsry_*` is missing, check the
-`rosary` bundle, the `ROSARY_BUNDLE` service binding, and
-`ROSARY_MCP_URL`.
+If either is missing, the gateway could not list that server's tools, and its
+log says why, naming the backend (`"target":"mcp_proxy"`,
+`"op":"list_tools"`). Check that the bundle runs where the table above says the
+gateway asks it.
 
 The safe smoke calls are read-oriented:
 
@@ -91,31 +95,14 @@ A client that signs its own requests sends them to the gateway with the
 Signet headers minted for the calling peer. A transport tunnel may carry
 those bytes, but it does not mint or validate them by itself.
 
-## Non-dev proof harness
+## What the gate proves
 
-For a local proof with the lease gate on, use the proof-only notme
-worker fixture. It implements the service-binding endpoint cloister
-expects, `GET /internal/ca-bundle`, and returns a signed JSON
-`CABundle` for the deterministic test root.
-
-```sh
-CLUSTER_DEV_DIR_NOTME_IDENTITY="$PWD/test/fixtures/notme-ca-bundle-proof" \
-CLUSTER_DEV_INTERLACE_ROOT_PUBKEY='ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ=' \
-node dev/cluster-dev.mjs
-```
-
-Then send signed requests with `test/helpers/signed-request.ts` using
-`CERT_ADMIN_B64`. Expected proof results:
-
-- Signed `tools/list` returns `200` and includes `mache_get_overview`
-  and `rsry_status`.
-- Signed `tools/call` for `mache_get_overview` returns `200`.
-- Signed `tools/call` for `rsry_status` returns `200`.
-- Unsigned `tools/list` returns `401` with `missing_required_header Authorization`.
-
-This proves cloister's production lease path is active. It does not
-prove the real notme minting UX; the full notme worker still needs to
-serve the same JSON CA-bundle contract on `/internal/ca-bundle`.
+`task lint` serves this repository's gateway by its image's command, with the
+lease gate on, an authority made for the test, and a stand-in for each MCP
+server ([`gen/test/emit-workerd-code.test.mjs`](../../gen/test/emit-workerd-code.test.mjs)).
+A caller that holds one of that authority's certificates is listed every tool
+the declaration names, `mache_*` and `rsry_*` among them, and a caller with no
+lease is refused.
 
 ## Deferred tools
 

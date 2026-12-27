@@ -646,13 +646,11 @@ curl -s -X POST http://127.0.0.1:8799/mcp \
   }' | jq
 ```
 
-You should see ~31 tools: 6 `bead_*`, 5 `lsp_*`, 3 lifecycle (`reparse`,
-`enrich`, `status`), plus the mache tool family (dynamic — count varies
-with the mache build, typically 17 `mache_*` tools). Mache requires
-its sibling binary to be reachable at the URL `MACHE_MCP_URL` names in
-`wrangler.toml` (Path A), or at the address `dev/serve-local.mjs` gives
-`MACHE_MCP` (Path B). Both are port `7532`. Without it the `mache_*`
-family is absent from the list and other tools still work.
+You should see the gateway's own six `bead_*` tools, and the tools of each
+upstream that answers. One that isn't running leaves its tools out of the
+list, and the others still work. The gateway asks mache at the URL
+`MACHE_MCP_URL` names in `wrangler.toml` (Path A), or at the address
+`dev/serve-local.mjs` gives `MACHE_MCP` (Path B): both are port `7532`.
 
 ## 6. Wire upstreams (only what you need)
 
@@ -674,9 +672,10 @@ curl -s -X POST http://127.0.0.1:8799/mcp \
        "params":{"name":"status","arguments":{}}}' | jq
 ```
 
-Expect `{"phase":"ready",...}`. If you see
-`-32603 "LLO unreachable"` the daemon isn't up; if you see
-`"LLO_MCP_URL not configured"` your env didn't pick up the binding.
+Expect `{"phase":"ready",...}`. An error `-32603` that says
+`upstream unreachable` means that the daemon isn't up. One that says
+`neither service binding "LSP_MCP" nor URL var "LLO_MCP_URL" configured` means
+that the gateway was given no address for it.
 
 ### b) `notme` — for `/identity/*`
 

@@ -37,9 +37,16 @@ MCP backends advertised on `/mcp`:
 
 ## What's NOT included
 
-- No `notme-identity` bundle, no `actor.fingerprint` — Interlace
-  discovery is off, lease verification is permissive. **Do not deploy
-  this recipe to the public internet without first wiring identity.**
+- No `notme-identity` bundle, so no authority whose leases the gateway
+  admits. It checks a lease on every call to `/mcp`, and no row of
+  `cluster.toml` turns that off
+  ([ADR-0053](../../docs/adr/0053-lease-gate-authority-resolution.md)), so
+  **a scaffold answers `/health` and refuses every call**: HTTP 503 with
+  JSON-RPC error `-32005`. To admit one, add the bundle and the gateway's
+  connection to it, `NOTME`, as [`agent-cluster`](../agent-cluster/README.md)
+  declares them, and give the gateway the authority's key
+  ([Before it admits a call](../agent-cluster/README.md#before-it-admits-a-call)).
+- No `actor.fingerprint`: Interlace discovery is off.
 - No `rosary` orchestrator — `rsry_*` tools are NOT advertised.
 - No `lsp_*` / `reparse` / `enrich` / `status` from leyline LLO.
 - No identity bridge (OIDC, WebFinger, NIP-05), no `/v2/*` OCI registry,
@@ -50,8 +57,7 @@ MCP backends advertised on `/mcp`:
 
 - You want to read the cloister codebase top-down and need a working
   cluster that fits in your head.
-- You're demoing cloister to someone who doesn't care about identity yet.
-- You're benchmarking the gateway → DO dispatch path in isolation.
+- You want the smallest declaration to start your own cluster from.
 
 For the full identity story (notme + the signing surface) with rosary, see
 [`agent-cluster`](../agent-cluster/README.md).

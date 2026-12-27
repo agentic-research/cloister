@@ -4,7 +4,7 @@ A **tenant** is one logical surface mounted on the cloister-router's
 public face. The MCP tenants share a single `/mcp` JSON-RPC endpoint
 and dispatch by tool name; non-MCP tenants live at their own paths.
 This grid answers the operator's first question — *"is X supported?"* —
-without making them read 17 ADRs.
+without making them read the ADRs.
 
 The source of truth is the `[[routes]]` in [`cluster.toml`](../../cluster.toml)
 and [`cluster.compose.yaml`](../../cluster.compose.yaml). The CI gate
@@ -18,8 +18,9 @@ fails if a tenant declared in either file lacks a matching page here.
 | [bead-mcp](bead-mcp.md) | hypervisor | `durableObject` (`BEAD_STORE`) | `bead_` | `bead_create`, `bead_update`, `bead_search`, `bead_list`, `bead_close`, `bead_comment` — **deprecation in flight (cloister-c8b907), see [rsry-mcp](rsry-mcp.md)** |
 | [rsry-mcp](rsry-mcp.md) | cluster | `mcpProxy` (Service binding `ROSARY_BUNDLE`) | `rsry_` | `rsry_*` tools — `rsry_bead_create`, `rsry_bead_search`, `rsry_status`, `rsry_dispatch`, … (the `rosary` row of `[[generatedBackends]]` in `cluster.lock.toml` claims each by name, from rosary's `server.json`) |
 | [mache-mcp](mache-mcp.md) | cluster | `mcpProxy` (Service binding `MACHE_MCP`) | `mache_` | `mache_*` — derived from upstream (ADR-0006) |
+| [canonical-hours-mcp](canonical-hours-mcp.md) | *(runs in no bundle)* | `mcpProxy` (Service binding `CANONICAL_HOURS_MCP`) | *(none)* | `get_board`, `trigger_tick`, `resolve_addressed_review_threads`, `dismiss_stale_bot_reviews` |
 | [identity-bridge](identity-bridge.md) | hypervisor | `wellKnownIdentityBridge` | *(non-MCP)* | `/.well-known/openid-configuration`, `/.well-known/jwks.json`, `/.well-known/webfinger`, `/.well-known/nostr.json`, `/oauth/token` |
-| [notme-proxy](notme-proxy-mcp.md) | hypervisor | *(egress mediator, not a backend)* | *(non-MCP)* | Reached only by the `COMPANION` connection from cloister-router — no public path. Holds the bridge cert; every outbound call and every UDS dial transits it. |
+| [notme-proxy](notme-proxy-mcp.md) | hypervisor | *(egress mediator, not a backend)* | *(non-MCP)* | Reached only by the `COMPANION` connection from cloister-router — no public path. Holds the bridge cert, for a call that leaves by it; the root cluster declares no backend that sends it one. |
 
 `lsp_*` tools (`lsp_hover`, `lsp_defs`, `lsp_refs`, `lsp_symbols`,
 `lsp_diagnostics`) plus the `reparse` / `enrich` / `status` lifecycle

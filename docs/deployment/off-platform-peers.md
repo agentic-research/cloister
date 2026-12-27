@@ -15,7 +15,7 @@ this doc is the operational shape.
   (client-shaped).** Both punch outbound to Cloudflare's edge — no inbound
   port required at the peer. The fabric *is* the rendezvous.
 - **Discovery layers on top.** Once a peer is reachable via a CF hostname,
-  Interlace `.well-known/interlace/index.json` (per ADR-0007) negotiates
+  Interlace `.well-known/interlace/index.json` (per ADR-0007) states its
   identity, capabilities, and policy. Same protocol as for on-platform
   peers; only the transport underneath differs.
 
@@ -116,13 +116,14 @@ The peer is now connected to CF's network via WireGuard (literally — WARP
 uses the WG protocol). Outbound `fetch()` to cloister works without
 any peer-side network configuration; CF handles routing.
 
-Identity is still required — the peer mints Signet ephemeral certs from
-notme and attaches them to MCP requests per ADR-0007. WARP just provides
-the underlying tunnel.
+Identity is still required: the peer signs each MCP request under an
+ephemeral certificate of the authority the gateway pins, per ADR-0007. WARP
+just provides the underlying tunnel.
 
 ## Setting up the cloister side
 
-Cloister's deploy takes one setting: a gateway answers to its own names alone
+To be reached by a public name, cloister's deploy takes one setting: a gateway
+answers to its own names alone
 ([ADR-0002](../adr/0002-edge-router-protocol-agnostic-backends.md), amended
 2026-12-26), so the public name its peers ask it by goes in `ALLOWED_HOSTS`
 ([GETTING-STARTED §10](../../GETTING-STARTED.md#10-hardening-for-prod)). The
@@ -186,12 +187,11 @@ name = "ALLOWED_HOSTS"
 value = "cloister.example.com"
 ```
 
-The `apko.yaml` recipe ships an optional commented-out cloudflared
-package entry under `# off-platform deployment` — opt in by uncommenting
-when building the image, or run `cloudflared` as a separate sidecar
-container as above. Either works; the sidecar form is the default
-recommendation because it lets you upgrade cloudflared and cloister
-independently.
+The `apko.yaml` recipe ships an optional commented-out `cloudflared`
+package entry. Opt in by uncommenting it when building the image, or run
+`cloudflared` as a separate sidecar container as above. Either works; the
+sidecar form is the default recommendation because it lets you upgrade
+cloudflared and cloister independently.
 
 ## Handshake flow
 
@@ -199,16 +199,16 @@ Once transport is up, the protocol is identical to on-platform peers:
 
 1. Peer fetches `https://cloister.example.com/.well-known/interlace/index.json`
    to discover capabilities, scopes, and `actor.fingerprint`.
-2. Peer requests an ephemeral Signet cert from its own notme
-   (`POST /identity/lease { scope, peer: <cloister fingerprint> }`).
+2. Peer gets an ephemeral Signet certificate, with the scopes it needs, from
+   the authority the gateway pins.
 3. Peer attaches `Authorization: Signet <cert-der-base64>` and
    `X-Signet-Sig: <sig-base64>` to its `POST /mcp` calls.
 4. Cloister verifies offline against its pinned master pubkey + the
    refreshed CA bundle (per ADR-0007 amendment 2026-05-08), checks scope
    ⊇ tool requirement, dispatches.
-5. State-boundary writes (bead_create / bead_update / bead_close /
-   bead_comment) produce attestation rows; lease-counter UPDATE happens
-   on every authenticated call.
+5. A call that writes a bead leaves a row in the peer's attestation chain
+   ([ADR-0012](../adr/0012-truststore-vs-beadstore.md)), and every admitted
+   call advances the peer's lease counter.
 
 Nothing about the protocol changes for off-platform peers. Only the
 transport underneath does.

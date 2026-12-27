@@ -21,24 +21,23 @@ from `issue_type` if `owner` is omitted.
 
 ## Active decade
 
-`interlace-substrate` is the current workstream. Run
-`rsry_thread_list --decade interlace-substrate` to see threads:
+`interlace-substrate` is the current workstream. Its threads are rosary's to
+list, with what is open in each: `rsry_thread_list --decade interlace-substrate`.
+What each is for:
 
 | Thread | Purpose |
 |---|---|
-| `adrs` | Decision documents (ADR-0007/0008/0009/0010/0011/0012) |
-| `identity-lease` | notme lease minter, WASM verifier, lease middleware, leyline-sign wasm32 emit. **Substrate shipped 2026-05-09** (cloister-bd7770 / -9d49eb). Wiring into `mcp.ts` is `cloister-b89fdb`. |
-| `discovery` | `.well-known/interlace/` + capabilities surface |
-| `attestation` | `peer_attestations` in **TrustStore** (per ADR-0012; was BeadStore-resident before the 2026-05-09 correction). Cross-DO writes use ADR-0003 content-addressed handoff. Gated on `cloister-960f68` (BlobStore Phase 1 hardening). |
-| `deployment` | CF Tunnel / WARP off-platform story; "cluster in a pod" via workerd v8 proc-iso (`cloister-be0607`, ADR-0009 implementation) |
-| `oss-prep` | CLAUDE.md / AGENTS.md / CI workflows / README+ARCH sync; ll-open 0.2.0 sync (`cloister-bd8c41`) |
-| `vault` | Lift `notme/vault/` → `cloister/vault/` (AGPL-3) + cross-repo notme cleanup |
-| `audit` | (now empty — audit findings folded into surface threads for parallelizability) |
+| `adrs` | Decision documents |
+| `identity-lease` | notme's lease minter, the wasm certificate verifier, the lease middleware |
+| `discovery` | `.well-known/interlace/` and the capabilities surface |
+| `attestation` | `peer_attestations` in **TrustStore** (ADR-0012), written across objects by ADR-0003's content-addressed handoff |
+| `deployment` | The off-platform story over CF Tunnel / WARP, and the cluster in a pod |
+| `oss-prep` | CLAUDE.md, AGENTS.md, the CI workflows, and the README and ARCHITECTURE kept to the code |
+| `vault` | The credential vault, `vault/` |
 
-## What changed 2026-05-09 — start your map here
+## Start your map here
 
-If you're a fresh agent, read these first; they are the corrections
-that supersede earlier in-flight assumptions:
+If you're a fresh agent, read these first:
 
 - **TrustStore is a separate DO** from BeadStore. Singleton per cluster
   at `idFromName("cluster")`; hypervisor-layer per ADR-0011's three-
@@ -60,14 +59,14 @@ that supersede earlier in-flight assumptions:
   `INTERLACE_ROOT_PUBKEY`), and with no authority in any other mode every
   call is refused (ADR-0053). The deployment's bindings decide it, NOT the
   request.
-- **CredentialVault is wired** as a hypervisor-tier singleton DO
-  (`env.VAULT_STORE`) per ADR-0013 (slice-grant enforcement via V8
-  isolate + service-binding-as-syscall). Envelope encryption + per-
-  credential `allowedSubs` glob enforcement; plaintext credential bytes
-  never cross the RPC boundary. Library lifted from notme/vault
-  (cloister-9ad9eb); DO wrapper at `src/vault-store.ts`. Open: in-
-  cluster bundle identity propagation (gated on the first workerd-
-  bundle Worker — see `cloister-ac30e7`).
+- **CredentialVault is wired** as a hypervisor-tier DO (`env.VAULT_STORE`), one
+  object for each vault a route names (ADR-0021), per ADR-0013 (slice-grant
+  enforcement via V8 isolate + service-binding-as-syscall). Envelope encryption
+  + per-credential `allowedSubs` glob enforcement; the object makes the request
+  to the upstream itself, so no caller is given a stored credential. Library
+  lifted from notme/vault (cloister-9ad9eb); DO wrapper at `src/vault-store.ts`.
+  Open: a bundle that proves who it is to the vault with a token of its own
+  (ADR-0047, `cloister-2b98c0`).
 - **`leyline-sign` lives upstream in LLO** at `rs/ll-open/sign/` as of
   2026-07-09 (bead ley-line-open-7226e3 / LLO PR #160; cloister-side
   deletion `cloister-8f4d3f`). Cloister builds the key helper from it,

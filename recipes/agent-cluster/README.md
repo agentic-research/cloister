@@ -21,6 +21,19 @@ read-only, at `/etc/cloister`, where the image's command serves
 from the template in the cloister checkout it runs from, and the gateway
 refuses to start on an image built from another template.
 
+## Before it admits a call
+
+The gateway checks a lease on every call to `/mcp`, and no row of
+`cluster.toml` turns that off
+([ADR-0053](../../docs/adr/0053-lease-gate-authority-resolution.md)). It admits
+one once it is given the public key of the authority that issues the leases, as
+an env row `INTERLACE_ROOT_PUBKEY` of `cloister-router`. The authority here is
+`notme-identity`, which makes its key when it starts, so this recipe can declare
+none, and a scaffold refuses every call: HTTP 503 with JSON-RPC error `-32005`.
+[CA bundle unavailable](../../docs/deployment/cluster-in-a-pod.md#ca-bundle-unavailable-503-from-mcp)
+says how to read the key and declare it, and what happens when notme makes
+another.
+
 ## Before the identity surface answers
 
 This recipe declares `wellKnownInterlace` and `wellKnownIdentityBridge`, which
@@ -82,10 +95,9 @@ Non-MCP tenants:
 
 ## What's NOT included
 
-- No `lsp_*` / `reparse` / `enrich` / `status` from leyline LLO.
-  Add a `mcpProxy` backend with `urlBinding = "LLO_MCP_URL"` if you
-  need editor language-server tooling. The
-  [`rosary-dev`](../rosary-dev/README.md) recipe shows the shape.
+- No `lsp_*` / `reparse` / `enrich` / `status` from ley-line-open's
+  daemon. The [`rosary-dev`](../rosary-dev/README.md) recipe declares
+  them.
 - No `/v2/*` OCI Distribution registry. Add `kind = (ociRegistry = void)`
   to enable.
 

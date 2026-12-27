@@ -1289,7 +1289,7 @@ function mcpServer(names, called = async () => ({ content: [] })) {
   });
 }
 
-test("a caller a lease admits is listed every tool this checkout declares, from each MCP server its gateway's host dials (ADR-0015, ADR-0075 §14)", { timeout: 180_000 }, async (t) => {
+test("a caller a lease admits is listed every tool this checkout declares, from each MCP server its gateway's host dials, and one with no lease is refused (ADR-0015, ADR-0053, ADR-0075 §14)", { timeout: 180_000 }, async (t) => {
   const dir = join(work, "listing");
   mkdirSync(dir);
   const { run, start, certified } = await admitting(t, dir);
@@ -1305,15 +1305,14 @@ test("a caller a lease admits is listed every tool this checkout declares, from 
     ...(mcpProxy?.claims ?? []).map((claim) => `${mcpProxy.stripPrefix ?? ""}${claim}`),
   ]);
   const workerd = await start(addresses);
+  const url = "http://localhost/mcp";
+  const body = Buffer.from(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }));
   try {
-    const listed = await send(run.sockets[0], await signedRequest({
-      url: "http://localhost/mcp",
-      body: Buffer.from(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" })),
-      tsMs: Date.now(),
-      certB64: await certified("*"),
-    }));
+    const listed = await send(run.sockets[0], await signedRequest({ url, body, tsMs: Date.now(), certB64: await certified("*") }));
     assert.equal(listed.status, 200, listed.text);
     assert.deepEqual(JSON.parse(listed.text).result.tools.map(({ name }) => name).sort(), declared.sort());
+    const unsigned = await send(run.sockets[0], { body, request: new Request(url, { method: "POST", headers: { "content-type": "application/json" }, body }) });
+    assert.deepEqual([unsigned.status, JSON.parse(unsigned.text).error.code], [401, -32001]);
   } finally {
     await stopWorkerd(workerd);
   }

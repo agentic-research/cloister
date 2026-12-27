@@ -3,9 +3,8 @@
 Tests run inside a real workerd instance via
 `@cloudflare/vitest-pool-workers`, so DOs, SQL, Web Crypto and the
 service-binding plumbing are exercised against the same runtime that
-ships in production. `task lint` runs the full suite (currently
-**766 passed | 8 skipped (774)**); `task test` is the same gate with
-verbose output.
+ships in production. `task lint` runs the full suite, and `task test` runs it
+alone.
 
 Top-level files cover cross-cutting surfaces:
 
@@ -42,7 +41,7 @@ Top-level files cover cross-cutting surfaces:
 | File | What it asserts |
 |------|----------------|
 | `fixture-mcp-server.ts` | A strict-assert MCP server fixture that surfaces spec violations as recorded assertion targets. Phase 0 of ADR-0015. |
-| `mcp-proxy-server-compliance.test.ts` | The Phase 1/2/3 acceptance contract for cloister-as-MCP-Proxy-Server. All tests are `.skip` intentionally — they encode obligations the current `McpProxyToolBackend` does not yet satisfy. Per `cloister-a2b76f`. |
+| `mcp-proxy-server-compliance.test.ts` | What cloister-as-MCP-Proxy-Server owes its upstreams, on the current revision and on the sessionless one (ADR-0015): the lifecycle, version negotiation, the session's id and a new session once it expires, no client's token passed on, and roots. Per `cloister-a2b76f`. |
 | `interlace-disclosure.test.ts` | interlace-spec 0.2.0-draft `DISCLOSURE.md`'s vector: it is built from 0.1.0's vectors, each of §5's steps passes and refuses what it lists (through `helpers/disclosure-check.ts`), and the gateway's route writes its page. |
 
 ### `routes/` — per-route handler tests

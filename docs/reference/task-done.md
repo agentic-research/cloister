@@ -36,14 +36,15 @@ testing or for repo-specific extensions).
 ## Output shape
 
 ```
-task done: 4 rule(s) loaded from /path/to/done-rules
+task done: 5 rule(s) loaded from /path/to/done-rules
   ✓ lint-passes — task lint exits 0 (the project's fast-gate of record)
-  ✓ branch-on-feature — current branch is feat/* | fix/* | chore/*
+  ✓ branch-on-feature — current branch is feat/* | fix/* | chore/* (not main / detached)
   ✓ bead-pinned — .rsry-bead-id exists and contains a non-empty bead id
   ⚠ no-uncommitted-noise — no untracked or modified files outside .beads/
-      [exit=1] ?? scripts/new-thing.mjs
+      [exit=1] ?? notes.txt
+  ✓ recipes — each recipe has what `lint:recipes` asks of it
 
-task done: 3 pass, 1 warn, 0 block
+task done: 4 pass, 1 warn, 0 block
 ```
 
 Exit codes:
@@ -100,6 +101,7 @@ so a `README.md` is fine.
 | `10-branch-on-feature.json` | block | Current branch matches `feat/*` / `fix/*` / `chore/*` / `docs/*` / `test/*` / `refactor/*` (not `main`, not detached) |
 | `20-bead-pinned.json` | block | `.rsry-bead-id` exists + matches `<repo>-<6hex>` so the commit-msg hook auto-prefixes (Golden Rule 11) |
 | `40-no-uncommitted-noise.json` | warn | `git status -s` clean outside `.beads/` runtime state |
+| `70-recipes.json` | block | `lint:recipes` passes: each recipe has its README, its `cluster.toml` and a `gateway/gateway.json` the gateway reads |
 
 More rules in the [cloister-0d5e0f follow-ups
 queue](#follow-ups) — each is its own bead so the V1 ships small.
@@ -123,8 +125,8 @@ Rules deferred from V1; each warrants its own design + tests:
   shape, low ceremony, no central registry. Adding a check is one
   file; no Taskfile edit, no runner edit.
 - **Shell as the universal escape hatch** — rules that need
-  non-trivial logic shell out to repo scripts (`scripts/check-X.sh`)
-  rather than embedding logic in JSON. Keeps the rule format simple.
+  non-trivial logic run a script of the repository's
+  (`node lint/recipes.mjs`) rather than embedding logic in JSON. Keeps the rule format simple.
 - **Fail-secure default** — an unannotated rule blocks. Surfacing a
   "warn" rule is an explicit decision the operator must make.
 - **Deterministic order** — rules run in sorted-filename order so PR
