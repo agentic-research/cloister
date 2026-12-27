@@ -61,8 +61,8 @@ serves its own routes (this is the substrate-as-shell pattern; ADR-0030
 - **What a tenant reads as its host**: in both modes the router addresses
   the request to the authority it dials the tenant at, so a tenant reads
   that as `Host`, not the name the client called
-  ([ADR-0075](https://github.com/agentic-research/cloister/blob/main/docs/adr/0075-one-graph.md) §18). Here each tenant is
-  served on a unix socket, so it reads `localhost`.
+  ([ADR-0075](https://github.com/agentic-research/cloister/blob/main/docs/adr/0075-one-graph.md) §18). Here that is the
+  tenant's service and port, `alice-tenant:8080`.
 - **A tenant that gives no answer** (ADR-0002, amended 2026-12-25): the
   router answers its requests 502, and logs the binding each went through.
 - **Unwired-binding throttle** (`cloister-9339c0` / §13.7.6(d)):
@@ -87,7 +87,7 @@ gives it ([Ship it as a container](https://github.com/agentic-research/cloister/
 The gateway then starts, and serves the scaffold's `gateway/config.capnp` (see
 "Operator surface"). It defines an external service for each tenant,
 `cloister.T_ALICE` and `cloister.T_BOB`, and `cluster.compose.yaml` gives
-each its address, the socket the tenant's `http` port declares.
+each its address: the tenant's service, and the number its `http` port declares.
 
 The tenants do not start. Their image is a placeholder: `alice-tenant` and
 `bob-tenant` name the gateway image, which carries no tenant code. It
