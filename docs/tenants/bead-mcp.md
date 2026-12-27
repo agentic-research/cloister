@@ -10,7 +10,7 @@ its own DO instance.
 > ⚠️ **Deprecation in flight (cloister-c8b907 / ADR-0033 D5 amendment 2026-06-24).**
 > The BeadStore DurableObject is being deprecated in favor of rosary. To
 > keep beads there today, call rosary's own tools, `rsry_bead_create` among
-> them, with rosary's arguments (see [`rsry-mcp.md`](rsry-mcp.md); ADR-0033,
+> them, with rosary's arguments (see [`rosary-mcp.md`](rosary-mcp.md); ADR-0033,
 > Amendment 3). The gateway attests the calls of both sets that write a
 > bead. Deleting this store (`src/beads.ts`) is tracked under
 > `cloister-f34f7b`, which waits for the operator's decision.

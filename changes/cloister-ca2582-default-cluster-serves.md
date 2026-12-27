@@ -8,7 +8,7 @@ cluster scaffolded from either takes rosary's new bundle and connection from the
 recipe's `cluster.toml`.
 
 rosary is given the workspace at `/work`, so its bead tools take
-`{"repo_path": "/work"}`. [Its page](docs/tenants/rsry-mcp.md) says how to give
+`{"repo_path": "/work"}`. [Its page](docs/tenants/rosary-mcp.md) says how to give
 it a configuration.
 
 A new CI job, `compose-serves`, starts this repository's cluster from the images

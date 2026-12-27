@@ -1,260 +1,173 @@
 #!/usr/bin/env node
 // lint/tenant-docs.mjs
 //
-// Drift gate for docs/tenants/ — asserts every tenant cluster.toml's
-// [[routes]] declare and every sibling service in `cluster.compose.yaml`
-// has a corresponding markdown page under `docs/tenants/`. Companion to
-// lint-bundle-isolation.mjs (substrate class). Per cloister-c9df61.
+// Each tenant of this repository's gateway has a page in docs/tenants/, and
+// each page there is a tenant's (cloister-c9df61).
 //
-// The routes are read from cluster.toml, through its parser: the routes the
-// root's cloister.capnp carried before ADR-0090 retired it. A backend
-// cluster.lock.toml generates (one per group an input's server.json
-// declares) is not read here, as it was not then.
+// A tenant is what the gateway serves that is not its own machinery:
 //
-// ── Rule (deterministic name-matching) ───────────────────────────────────
+//   - an MCP server: an input whose server.json gives the gateway backends
+//     (each a `[[generatedBackends]]` row of cluster.lock.toml that names its
+//     input), or a backend cluster.toml declares on a `/mcp` route. Its page
+//     is named for it, `<name>-mcp.md`, so an input that brings ten backends
+//     has one;
+//   - what a kind of route serves at paths of its own (`TENANT_ROUTES`).
 //
-// The rule has two halves:
+// Two tables are held beside them, each read with a Markdown parser:
 //
-//   1. MCP tenants — every backend cluster.toml's /mcp route declares
-//      (`[[routes.mcp.backends]]`) MUST resolve to a `docs/tenants/<doc>.md`
-//      file. The mapping from backend name to doc filename is:
+//   - the index's, headed `Kind`, has a row for each other kind of route the
+//     schema declares, the gateway's own, and for nothing else. So a new kind
+//     fails here until someone has said which it is;
+//   - a page's, headed `Group`, has a row for each backend its input brings,
+//     and for nothing else. So an upgrade that brings another fails here until
+//     the page says what it does.
 //
-//        backend `bead`              → `bead-mcp.md`
-//        backend `mache`             → `mache-mcp.md`
-//        backend `lsp`               → `lsp-mcp.md`
-//        backend `leyline-lifecycle` → `ley-line-mcp.md`
-//        any other name `<x>`        → `<x>-mcp.md`  (fallback)
+// A page of something this repository's cluster does not declare is listed in
+// `KEPT` with why, and is refused there once the page goes or the cluster
+// declares it. That the index has a row for each page is
+// lint/test/readme-files.test.mjs's to hold, and what a page says is for its
+// reviewer.
 //
-//      The first three are special-cased here so the lint message
-//      points at the right file. `leyline-lifecycle` → `ley-line-mcp`
-//      is the one rename that doesn't fall out of a naive transform —
-//      the backend name reflects the cap'n proto field, while the
-//      doc filename reflects the upstream project.
-//
-//   2. Non-MCP tenants — every `Route` whose `kind` is one of the
-//      tenant-bearing variants (`wellKnownIdentityBridge` today) MUST
-//      resolve to `docs/tenants/<slug>.md`. The mapping is:
-//
-//        kind `wellKnownIdentityBridge` → `identity-bridge.md`
-//
-//      Other route kinds are SUBSTRATE — explicitly excluded by the
-//      `SUBSTRATE_ROUTE_KINDS` set below. Adding a new MCP-shaped
-//      tenant means either (a) extending the explicit map here or
-//      (b) following the fallback transform (kind name → kebab-case
-//      slug). Adding a substrate route means extending the exclude
-//      list (and likely an ADR).
-//
-//   3. Compose services — every service in `cluster.compose.yaml`
-//      MUST EITHER (a) be on the hypervisor-substrate exclude list
-//      (`SUBSTRATE_COMPOSE_SERVICES`, declared below) OR (b) resolve
-//      to a tenant doc by the same name-mapping rules. A service that
-//      isn't on the exclude list and has no doc fails the lint.
-//      `rosary` is currently a SUBSTRATE exclude because it's not
-//      exposed through cloister yet (cloister-824849, blocked on
-//      ADR-0005 / cloister-companion). When rosary ships as a tenant,
-//      remove it from the exclude list and add `rosary-mcp.md`.
-//
-// ── Exit codes ───────────────────────────────────────────────────────────
-//
-//   0 — every declared tenant has a doc page
-//   1 — drift found; missing-doc list on stderr
-//   2 — toolchain error (cluster.toml unreadable, compose.yaml unreadable, …)
+// Exits 0 when all of it holds, 1 when it does not, and 2 when the cluster
+// directory cannot be read, a lock that is not its cluster.toml's included.
 
-import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { readFileSync } from "node:fs";
+import { dirname, join, posix, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
-import { parse as parseYaml } from "yaml";
-import { parseTomlToCluster } from "../cli/lib/cluster/toml-to-cluster.mjs";
+import { readResolvedCluster } from "../cli/lib/cluster/cluster-lock.mjs";
+import { capnpSchema, resolve as definition, taggedUnion } from "../cli/lib/cluster/toml-shape.mjs";
+import { startedAsScript } from "../cli/lib/started-as-script.mjs";
+import { readMarkdown, textOf } from "./lib/markdown.mjs";
+import { trackedFiles } from "./lib/tracked-files.mjs";
 
-const REPO = process.cwd();
-const TENANT_DIR = resolve(REPO, "docs/tenants");
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-// ── Mappings (explicit, name-matched) ────────────────────────────────────
+/** The pages, from the repository's root, and their index. */
+const PAGES = "docs/tenants";
+const INDEX = "README.md";
 
-// Backend name → doc filename (without `.md`). Anything not listed falls
-// back to `<name>-mcp.md`.
-const BACKEND_NAME_TO_DOC = {
-  "bead": "bead-mcp",
-  "mache": "mache-mcp",
-  "lsp": "lsp-mcp",
-  "leyline-lifecycle": "ley-line-mcp",
-};
+/** Each kind of route that serves a tenant at paths of its own, and that tenant's page. */
+const TENANT_ROUTES = Object.freeze({ wellKnownIdentityBridge: "identity-bridge.md" });
 
-// Route kind (the discriminated-union tag in `Route.kind`) → doc
-// filename. Only tenant-bearing kinds appear here.
-const ROUTE_KIND_TO_DOC = {
-  "wellKnownIdentityBridge": "identity-bridge",
-};
+/** Each page of a tenant this repository's cluster does not declare, and why it is kept. */
+const KEPT = Object.freeze({
+  "notme-proxy-mcp.md": "a cluster with a udsForward or leylineNet backend declares this companion as its page says (ADR-0005), and none this repository ships has one",
+});
 
-// Route kinds that are SUBSTRATE — not tenants. Adding a kind here is
-// an editorial call ratified by the surrounding code/ADRs; the lint
-// just enforces the bookkeeping.
-const SUBSTRATE_ROUTE_KINDS = new Set([
-  "health",
-  "wellKnownInterlace",
-  "disclosure",
-  "ociRegistry",
-  "wellKnownMcpRegistry",
-  "serviceBindingProxy",   // `/identity/*` proxy — substrate seam, not a tenant
-  "httpProxy",              // outer-layer HTTP forward; not currently used as a tenant
-  "mcp",                    // the /mcp route itself — its backends are the tenants
-  "caBundle",               // Interlace 0.2.0 archival CA bundle endpoint
-                            // (cloister-ae713f) — substrate-side identity
-                            // surface, not a tenant. RECEIPTS.md §2.3, §2.7.
-  "vaultProxy",             // credential-isolation/v1 route (ADR-0024 /
-                            // ADR-0040) — substrate credential/audit
-                            // plane; service declarations live in
-                            // gateway.vaultProxyServices, not tenant docs.
-]);
+/** The page of the MCP server cluster.toml calls `name`. */
+const pageOf = (name) => `${name}-mcp.md`;
 
-// Compose services that are SUBSTRATE bundles (hypervisor tier in
-// cluster.capnp) or otherwise excluded from the tenant grid. Each entry
-// is paired with a reason for the next reader.
-const SUBSTRATE_COMPOSE_SERVICES = new Map([
-  ["cloister-router", "hypervisor: the gateway itself"],
-  ["notme-identity",  "hypervisor: Signet master CA (mints what identity-bridge publishes)"],
-  ["rosary",          "cluster-tier but not yet exposed through cloister — blocked on ADR-0005 / cloister-824849"],
-]);
+/** Every kind of route the schema declares. */
+function routeKinds() {
+  const schema = capnpSchema();
+  return taggedUnion(definition(schema.$defs.Route.properties.kind, schema)).map(({ tag }) => tag);
+}
 
-// ── cluster.toml — the routes it declares ───────────────────────────────
+/**
+ * What does not hold of a cluster's tenant pages.
+ *
+ * @param {object} has
+ * @param {{ routes: { kind: object }[] }} has.cluster
+ * @param {{ generatedBackends: { input: string, name: string }[] } | null} has.lock
+ * @param {string[]} has.kinds every kind of route there is
+ * @param {Map<string, string>} has.pages each page's text by its name, the index's included
+ * @param {{ routes?: Record<string, string>, kept?: Record<string, string> }} [lists]
+ * @returns {string[]}
+ */
+export function tenantProblems({ cluster, lock, kinds, pages }, { routes = TENANT_ROUTES, kept = KEPT } = {}) {
+  const needed = new Map();
+  const groups = new Map();
+  for (const { input, name } of lock?.generatedBackends ?? []) {
+    needed.set(pageOf(input), `[inputs.${input}]`);
+    groups.set(pageOf(input), [...(groups.get(pageOf(input)) ?? []), name]);
+  }
+  for (const { kind } of cluster.routes) {
+    for (const { name } of kind.mcp?.backends ?? []) needed.set(pageOf(name), `the backend "${name}"`);
+    const [tag] = Object.keys(kind);
+    if (Object.hasOwn(routes, tag)) needed.set(routes[tag], `a route of kind ${tag}`);
+  }
 
-async function declaredRoutes() {
-  const path = resolve(REPO, "cluster.toml");
+  const found = [];
+  for (const [page, declaredBy] of needed) {
+    if (!pages.has(page)) found.push(`${declaredBy} has no page: ${PAGES}/${page}`);
+    if (Object.hasOwn(kept, page)) found.push(`KEPT names ${page}, which ${declaredBy} needs`);
+  }
+  for (const page of pages.keys()) {
+    if (page !== INDEX && !needed.has(page) && !Object.hasOwn(kept, page)) {
+      found.push(`${PAGES}/${page} is the page of nothing cluster.toml declares`);
+    }
+  }
+  for (const page of Object.keys(kept)) {
+    if (!pages.has(page)) found.push(`KEPT names ${page}, and there is no such page`);
+  }
+  for (const kind of Object.keys(routes)) {
+    if (!kinds.includes(kind)) found.push(`TENANT_ROUTES names ${kind}, which is no kind of route`);
+  }
+
+  // The `/mcp` route's tenants are its backends.
+  const own = kinds.filter((kind) => kind !== "mcp" && !Object.hasOwn(routes, kind));
+  found.push(...rowProblems(INDEX, tablesHeaded(pages.get(INDEX) ?? "", "Kind"), own, "a kind of route of the gateway's own"));
+  for (const [page, text] of pages) {
+    const tables = tablesHeaded(text, "Group");
+    if (tables.length > 0) found.push(...rowProblems(page, tables, groups.get(page) ?? [], "a group its input brings"));
+  }
+  return found;
+}
+
+/** A page's tables whose first column is headed `heading`. */
+function tablesHeaded(text, heading) {
+  return readMarkdown(text).tables.filter((table) => textOf(table.header[0].pieces) === heading);
+}
+
+/**
+ * How a page's tables fall short of one row for each of `names`, each of which
+ * is `what`. A row's first cell is its name.
+ */
+function rowProblems(page, tables, names, what) {
+  const found = [];
+  const lineOf = new Map();
+  for (const [cell] of tables.flatMap((table) => table.rows)) {
+    const name = textOf(cell.pieces);
+    const at = `${PAGES}/${page}:${cell.line}`;
+    if (!names.includes(name)) found.push(`${at}: ${name} is not ${what}`);
+    else if (lineOf.has(name)) found.push(`${at}: ${name} has a row on line ${lineOf.get(name)} too`);
+    else lineOf.set(name, cell.line);
+  }
+  for (const name of names) {
+    if (!lineOf.has(name)) found.push(`${PAGES}/${page} has no row for ${name}, ${what}`);
+  }
+  return found;
+}
+
+/** The pages `root` tracks, by name, each with its text. */
+function trackedPages(root) {
+  return new Map(trackedFiles(root, PAGES).map((path) => [posix.relative(PAGES, path), readFileSync(join(root, path), "utf8")]));
+}
+
+/**
+ * Say what does not hold of `root`'s tenant pages, and return the exit status.
+ *
+ * @param {string} root
+ * @returns {Promise<number>}
+ */
+export async function main(root) {
+  let resolved;
   try {
-    return (await parseTomlToCluster(readFileSync(path, "utf8"))).routes ?? [];
-  } catch (e) {
-    throw new Error(`${path}: ${e.message}`);
+    resolved = await readResolvedCluster(root);
+  } catch (error) {
+    console.error(`lint:tenant-docs: ${error.message}`);
+    return 2;
   }
+  const pages = trackedPages(root);
+  const found = tenantProblems({ ...resolved, kinds: routeKinds(), pages });
+  for (const problem of found) console.error(`  ✗ ${problem}`);
+  if (found.length > 0) {
+    console.error(`lint:tenant-docs: ${found.length} problem(s). ${PAGES}/${INDEX} says how a tenant is added.`);
+    return 1;
+  }
+  console.log(`lint:tenant-docs: OK — each tenant of the gateway's has its page, of the ${pages.size - 1} in ${PAGES}/`);
+  return 0;
 }
 
-// ── Compose YAML — the names of its services ─────────────────────────────
-//
-// Read with the yaml package's parser: each service's name, and the label
-// that says a service is a relay.
-function readComposeServices() {
-  const path = resolve(REPO, "cluster.compose.yaml");
-  if (!existsSync(path)) {
-    throw new Error(
-      `cluster.compose.yaml missing at ${path} — run \`task cluster:emit\` first`,
-    );
-  }
-  // A relay is a container of the bundle whose port it presents (ADR-0091),
-  // and that bundle's page is its own.
-  const relay = (service) => (service.labels ?? []).some((label) => label.startsWith("cloister.relay="));
-  return Object.entries(parseYaml(readFileSync(path, "utf8"))?.services ?? {}).filter(([, service]) => !relay(service)).map(([name]) => name);
-}
-
-// ── Name → expected doc path ─────────────────────────────────────────────
-
-function docFor(slug) {
-  return resolve(TENANT_DIR, `${slug}.md`);
-}
-
-function backendDocSlug(backendName) {
-  return BACKEND_NAME_TO_DOC[backendName] ?? `${backendName}-mcp`;
-}
-
-function routeDocSlug(kindTag) {
-  return ROUTE_KIND_TO_DOC[kindTag] ?? null;
-}
-
-// ── Walk the manifest + compose ──────────────────────────────────────────
-
-function collectExpectedDocs(routes, composeServices) {
-  // Map of slug → [origin string] — origin lets us tell the user
-  // *why* a doc is required when it's missing.
-  const expected = new Map();
-  const addExpected = (slug, origin) => {
-    if (!expected.has(slug)) expected.set(slug, []);
-    expected.get(slug).push(origin);
-  };
-
-  // (1) MCP tenants — backends inside `mcp` routes.
-  for (const route of routes) {
-    const kindObj = route.kind ?? {};
-    const kindTag = Object.keys(kindObj)[0];
-    if (kindTag === "mcp") {
-      for (const backend of kindObj.mcp.backends ?? []) {
-        const slug = backendDocSlug(backend.name);
-        addExpected(slug, `cluster.toml: mcp backend "${backend.name}"`);
-      }
-      continue;
-    }
-    // (2) Non-MCP tenant routes.
-    if (SUBSTRATE_ROUTE_KINDS.has(kindTag)) continue;
-    const slug = routeDocSlug(kindTag);
-    if (slug) {
-      addExpected(slug, `cluster.toml: route kind "${kindTag}"`);
-      continue;
-    }
-    // Unknown kind — fail loudly so a new variant requires an explicit
-    // decision (substrate vs tenant).
-    throw new Error(
-      `lint-tenant-docs: route kind "${kindTag}" at path "${route.path}" ` +
-      `is neither in SUBSTRATE_ROUTE_KINDS nor in ROUTE_KIND_TO_DOC. ` +
-      `Decide whether it's a tenant (add a docs/tenants/<slug>.md and a ` +
-      `mapping entry) or substrate (add to SUBSTRATE_ROUTE_KINDS).`,
-    );
-  }
-
-  // (3) Compose services.
-  for (const svc of composeServices) {
-    if (SUBSTRATE_COMPOSE_SERVICES.has(svc)) continue;
-    // Try the explicit map first (for renames like leyline-lifecycle),
-    // then the fallback `<name>-mcp` slug.
-    const slug = BACKEND_NAME_TO_DOC[svc] ?? `${svc}-mcp`;
-    addExpected(slug, `cluster.compose.yaml: service "${svc}"`);
-  }
-
-  return expected;
-}
-
-// ── Main ────────────────────────────────────────────────────────────────
-
-async function main() {
-  if (!existsSync(TENANT_DIR)) {
-    console.error(
-      `lint-tenant-docs: docs/tenants/ does not exist at ${TENANT_DIR}`,
-    );
-    process.exit(1);
-  }
-
-  let routes;
-  let composeServices;
-  try {
-    routes = await declaredRoutes();
-    composeServices = readComposeServices();
-  } catch (e) {
-    console.error(`lint-tenant-docs: toolchain error\n${e.message ?? e}`);
-    process.exit(2);
-  }
-
-  const expected = collectExpectedDocs(routes, composeServices);
-  const missing = [];
-  for (const [slug, origins] of expected) {
-    const path = docFor(slug);
-    if (!existsSync(path)) {
-      missing.push({ slug, origins, path });
-    }
-  }
-
-  if (missing.length > 0) {
-    console.error("lint-tenant-docs: drift detected — tenant docs missing:");
-    for (const m of missing) {
-      console.error(`  ✗ docs/tenants/${m.slug}.md  (required by ${m.origins.join(", ")})`);
-    }
-    console.error("");
-    console.error("Add the missing page(s) under docs/tenants/, OR update");
-    console.error("lint/tenant-docs.mjs to record the new mapping.");
-    console.error("See docs/tenants/README.md for the conventions.");
-    process.exit(1);
-  }
-
-  console.log(
-    `lint-tenant-docs: ok — ${expected.size} tenant doc(s) accounted for ` +
-    `(${composeServices.length} compose services, ` +
-    `${routes.length} routes).`,
-  );
-}
-
-await main();
+if (startedAsScript(import.meta)) process.exitCode = await main(REPO_ROOT);

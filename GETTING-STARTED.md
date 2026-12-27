@@ -667,8 +667,9 @@ list, and the others still work. The gateway asks mache at the URL
 
 ### a) `ley-line-open` — for `lsp_*` and `reparse` / `enrich` / `status`
 
-Start the daemon on the port `LLO_MCP_URL` names in `wrangler.toml` (Path A),
-or the one `dev/serve-local.mjs` gives `LSP_MCP` (Path B). Both are `8384`:
+[Its page](docs/tenants/llo-mcp.md) says what its tools do. Start the daemon on
+the port `LLO_MCP_URL` names in `wrangler.toml` (Path A), or the one
+`dev/serve-local.mjs` gives `LSP_MCP` (Path B). Both are `8384`:
 
 ```sh
 leyline daemon --mcp-port 8384 --mcp-no-auth
@@ -935,7 +936,7 @@ not hold.
 **Optional: keep your beads in rosary.** Two sets of tools write beads. The
 `bead_*` ones write the gateway's own store, which is deprecated
 (`cloister-f34f7b`). The `rsry_*` ones are
-[rosary](docs/tenants/rsry-mcp.md)'s, and take rosary's own arguments:
+[rosary](docs/tenants/rosary-mcp.md)'s, and take rosary's own arguments:
 `rsry_bead_create` names its repository by a `scope` or a `repo_path`, where
 `bead_create` takes a `repo`. A client chooses by the tool it calls, and there
 is no setting. The gateway attests a call of either that writes a bead, since

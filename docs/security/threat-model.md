@@ -2670,7 +2670,7 @@ binding adds.
 - ADR-0024 — cred-iso/v1 capability (Phase 2 auth hook)
 - ADR-0021 — per-bundle vault DOs (Phase 2 multi-tenant pattern)
 - ADR-0030 — multi-workerd substrate (the future this Phase 2 work composes with)
-- `docs/tenants/rsry-mcp.md` — operator-facing tenant doc
+- `docs/tenants/rosary-mcp.md` — operator-facing tenant doc
 - Beads: `cloister-9d19e3` (design), `cloister-c2bd47` (impl Phase 1 shipped; Phase 2 deferred)
 
 
