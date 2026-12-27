@@ -45,8 +45,9 @@ the gateway, `mache.mcp`, runs the same image
 
 mache is given one directory of yours, at `/work`: the one `CLOISTER_WORKSPACE`
 names, or the scaffold itself when that is unset. Name the checkout it is to
-work on. Its image runs as user 65532, so on Linux it writes only where that
-user may.
+work on. `task up` runs mache as that directory's owner, so what it writes there
+is yours, and it says who that is
+([ADR-0078 §3](https://github.com/agentic-research/cloister/blob/main/docs/adr/0078-needs-are-declared-once-every-placement-provides-them.md)).
 
 ## What's included
 

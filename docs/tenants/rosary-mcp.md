@@ -97,8 +97,9 @@ A call names a repository there, and rosary keeps that repository's beads in its
 { "repo_path": "/work", "title": "Say hello", "files": ["greet.go"] }
 ```
 
-Rosary's image runs as user 65532, so on Linux a directory only its owner may
-write is one rosary can read and not write.
+`cloister cluster up` runs rosary as that directory's owner, so what rosary
+writes there is theirs. Under a compose you run yourself it is its image's user,
+65532, unless `CLOISTER_WORKSPACE_USER` names another.
 
 ## What it is not given
 
@@ -121,8 +122,7 @@ path = "/work/.rsry/backend.db"
 ```
 
 The release `cluster.toml` pins opens a SQLite store that is there, an empty
-file included, and makes none that is not. So make the file first, where
-rosary's user can write it and the directory it is in.
+file included, and makes none that is not. So make the file first.
 
 ## Upstream project
 

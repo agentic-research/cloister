@@ -1413,9 +1413,13 @@ which keep a bead in the repository they are given. Asked once for each of the
 41, with the image the lock pins (2026-12-27), 16 answered `backend store not
 configured`: they read a store of rosary's own, which rosary takes from a
 configuration file alone, and the cluster gives it none. One more asks for a key
-of Linear's. The job's workspace is open to every user, because the images of
-mache and rosary run as a user of their own, and an operator's directory is its
-owner's to write. It starts no recipe.
+of Linear's.
+
+*Amended 2026-12-27:* the job's workspace was open to every user, because the
+images of mache and rosary run as a user of their own, and an operator's
+directory is its owner's to write. It is its owner's alone now, and each of the
+two runs as that owner ([ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md)
+§3).
 
 ### 20. Amendment (2026-12-27): a tenant's instance is reached at its own name
 
