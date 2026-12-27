@@ -13,10 +13,8 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { emitCompose } from "../../lib/cluster/emit-compose.mjs";
 import { readCompose } from "../../lib/cluster/compose-file.mjs";
-import { RELAY_CONFIG } from "../../lib/cluster/compose-relay.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 import { GATEWAY_ARGS, GATEWAY_BINDINGS } from "../../lib/cluster/gateway-host.mjs";
-import { bundleIn, editToml } from "../fixtures/parsed.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 
@@ -969,11 +967,10 @@ function httpCluster(bundles, edges) {
 }
 const serviceBlock = (yaml, service) => new RegExp(`^  ${service}:\\n((?:    .*\\n|\\n)*)`, "m").exec(yaml)?.[1] ?? "";
 const networksOf = (yaml, service) => /^    networks:\n((?:      - .*\n)*)/m.exec(serviceBlock(yaml, service))?.[1].trim().split("\n").map((l) => l.replace(/^\s*- /, "")) ?? [];
-/** `cluster` with bundle `name` serving `ports`, each [name, number, expose], on loopback alone, where its args tell it to (ADR-0091). */
-const onLoopback = (cluster, name, ports) => {
+/** `cluster` with bundle `name` declaring that it joins `host`'s network namespace under compose (ADR-0075 §8). */
+const joins = (cluster, name, host) => {
   const b = cluster.bundles.find((x) => x.name === name);
-  b.ports = ports.map(([port, number, expose = "cluster"]) => ({ name: port, port: number, appProtocol: "art.http", expose, loopbackOnly: true }));
-  b.kind.external.args = ports.map(([port]) => `--listen=\${CLOISTER_ADDR_${port}}`);
+  b.placements = [{ env: "compose", kind: "compose", manifest: "", ports: [], name: "", sharesNetworkOf: host }];
   return cluster;
 };
 
@@ -1011,6 +1008,11 @@ test("emitCompose: httpPort alone publishes nothing, and the file says so", () =
   }
 });
 
+test("emitCompose: an edge port on the bundle inside the gateway's namespace is refused, naming where to declare it", () => {
+  const cluster = withPorts(joins(httpCluster({ "cloister-router": 8787, mache: 7532 }, []), "mache", "cloister-router"), "mache", [["http", 7532, "edge"]]);
+  assert.throws(() => emitCompose(cluster), /bundle "mache" declares port "http" with expose = "edge", but it runs inside "cloister-router"'s network namespace[\s\S]*Declare the port on "cloister-router"/);
+});
+
 test("emitCompose: a tenant instance's edge port is refused by name: one host port cannot serve every tenant's instance", () => {
   const cluster = perTenantCluster([{ name: "alice", mode: "sni", matchValue: "alice.example", binding: "T_APP" }]);
   // Added beside the socket port the router's connection targets.
@@ -1029,6 +1031,14 @@ test("emitCompose: network names that would collide are told apart", () => {
   assert.deepEqual(networksOf(yaml, "a"), networksOf(yaml, "b-c"));
   assert.notDeepEqual(networksOf(yaml, "a-b"), networksOf(yaml, "a"));
   assert.equal(networksOf(yaml, "a-b").length, 1);
+});
+
+test("emitCompose: the bundle in the gateway's namespace has no networks of its own and is reached at loopback", () => {
+  const yaml = emitCompose(joins(httpCluster({ "cloister-router": 8787, mache: 7532 }, [["cloister-router", "mache"]]), "mache", "cloister-router"));
+  assert.match(serviceBlock(yaml, "mache"), /    network_mode: "service:cloister-router"\n/);
+  assert.doesNotMatch(serviceBlock(yaml, "mache"), /    networks:|    ports:/);
+  assert.match(serviceBlock(yaml, "cloister-router"), /"MACHE_URL=http:\/\/127\.0\.0\.1:7532"/);
+  assert.deepEqual(networksOf(yaml, "cloister-router"), ["solo-cloister-router"]);
 });
 
 // ── emitCompose: the gateway's connections are workerd's flags (ADR-0075 §14) ──
@@ -1057,71 +1067,15 @@ test("emitCompose: the gateway's connection to a socket is a unix: address", () 
   assert.deepEqual(mountsOf(yaml, "gw"), ["uds-run-s-gw:/run/s/gw", "uds-run-s-target:/run/s/target"]);
 });
 
-// ── emitCompose: a port a program serves on loopback alone (ADR-0091) ──
-
-test("emitCompose: a relay presents a port its program serves on loopback alone, and holds the bundle's network namespace", () => {
-  const cluster = asGateway(onLoopback(httpCluster({ gw: 8787, api: 0, tool: 7532 }, [["gw", "tool"], ["api", "tool"]]), "tool", [["http", 7532]]), "gw");
-  const { services } = readCompose(emitCompose(cluster));
-  // It runs the gateway's image, and is on the network of each connection to
-  // the bundle, under the bundle's name.
-  assert.deepEqual(services["tool.http"], {
-    image: "cloister:0.1",
-    pull_policy: "never",
-    labels: [
-      "cloister.bundle=tool",
-      "cloister.relay=http",
-      'cloister.description=cloister:0.1 — presents port "http" of "tool", which its program serves on loopback alone (ADR-0091)',
-    ],
-    command: ["serve", RELAY_CONFIG, "--socket-addr=port=0.0.0.0:7532", "--external-addr=program=127.0.0.1:7533"],
-    networks: { "edge-api-tool": { aliases: ["tool"] }, "edge-gw-tool": { aliases: ["tool"] } },
-  });
-  // The bundle's own container joins it, and is told the loopback address the relay dials.
-  const { network_mode, networks, ports, command } = services.tool;
-  assert.deepEqual({ network_mode, networks, ports, command }, { network_mode: "service:tool.http", networks: undefined, ports: undefined, command: ["--listen=127.0.0.1:7533"] });
-  // A peer reaches the port as any other: by the bundle's name, at the port's number.
-  assert.deepEqual(services.gw.command, [...GATEWAY_ARGS, "--external-addr=cloister.TOOL_URL=tool:7532"]);
-  assert.deepEqual(services.api.environment, ["TOOL_URL=http://tool:7532"]);
+test("emitCompose: a gateway inside another bundle's namespace is told no name of its own, since no network gives it one (ADR-0075 §18)", () => {
+  const yaml = emitCompose(asGateway(joins(httpCluster({ gw: 8787, web: 8080 }, [["gw", "web"]]), "gw", "web"), "gw"));
+  assert.match(serviceBlock(yaml, "gw"), /    network_mode: "service:web"\n/);
+  assert.deepEqual(readCompose(yaml).services.gw.environment.filter((row) => row.startsWith(GATEWAY_BINDINGS.names)), [`${GATEWAY_BINDINGS.names}=`]);
 });
 
-test("emitCompose: each port of a bundle served on loopback alone has a relay, in the network namespace the first one holds", () => {
-  const cluster = asGateway(onLoopback(httpCluster({ gw: 0, tool: 0 }, []), "tool", [["http", 8080], ["admin", 8081, "edge"], ["debug", 9000, "none"]]), "gw");
-  const { services } = readCompose(emitCompose(cluster));
-  // No peer reaches the port exposed to none, so it has no relay.
-  assert.deepEqual(Object.keys(services), ["gw", "tool", "tool.http", "tool.admin"]);
-  assert.deepEqual(["tool", "tool.http", "tool.admin"].map((name) => services[name].network_mode), ["service:tool.http", undefined, "service:tool.http"]);
-  // Each program's number is the next one up that no port of the bundle has,
-  // and a port with no relay keeps its own.
-  assert.deepEqual(services.tool.command, ["--listen=127.0.0.1:8082", "--listen=127.0.0.1:8083", "--listen=127.0.0.1:9000"]);
-  assert.deepEqual(["tool.http", "tool.admin"].map((name) => services[name].command.slice(2)), [
-    ["--socket-addr=port=0.0.0.0:8080", "--external-addr=program=127.0.0.1:8082"],
-    ["--socket-addr=port=0.0.0.0:8081", "--external-addr=program=127.0.0.1:8083"],
-  ]);
-  // What is a container's on a network is the namespace holder's: the
-  // networks, and the port the bundle declares `edge`, whichever relay serves it.
-  assert.deepEqual(["tool", "tool.http", "tool.admin"].map((name) => services[name].networks), [undefined, { "solo-tool": { aliases: ["tool"] } }, undefined]);
-  assert.deepEqual(["tool", "tool.http", "tool.admin"].map((name) => services[name].ports), [undefined, ["127.0.0.1:8081:8081"], undefined]);
-});
-
-test("emitCompose: each tenant's instance has a relay of its own", () => {
-  const cluster = perTenantCluster([
-    { name: "alice", mode: "sni", matchValue: "alice.example", binding: "T_ALICE" },
-    { name: "bob", mode: "sni", matchValue: "bob.example", binding: "T_BOB" },
-  ]);
-  const app = cluster.bundles.find((b) => b.name === "tenant-app");
-  app.ports.push({ name: "http", port: 8080, appProtocol: "art.http", expose: "cluster", loopbackOnly: true });
-  app.kind.external.args = ["--listen=${CLOISTER_ADDR_http}"];
-  const { services } = readCompose(emitCompose(cluster));
-  for (const instance of ["tenant-app-alice", "tenant-app-bob"]) {
-    assert.equal(services[instance].network_mode, `service:${instance}.http`);
-    assert.deepEqual(services[`${instance}.http`].networks, { [`solo-${instance}`]: { aliases: [instance] } });
-  }
-});
-
-test("emitCompose: a relay runs the image of the gateway's host, so a cluster with no gateway is refused one", () => {
-  assert.throws(
-    () => emitCompose(onLoopback(httpCluster({ tool: 7532 }, []), "tool", [["http", 7532]])),
-    new Error('emit-compose: bundle "tool" serves port "http" on loopback alone (loopbackOnly), and compose presents it with a relay that runs the image of the bundle that runs the gateway\'s Worker. No bundle of this cluster does (ADR-0091)'),
-  );
+test("emitCompose: a peer inside the gateway's namespace is given at loopback", () => {
+  const yaml = emitCompose(asGateway(joins(httpCluster({ "cloister-router": 8787, mache: 7532 }, [["cloister-router", "mache"]]), "mache", "cloister-router"), "cloister-router"));
+  assert.deepEqual(commandOf(yaml, "cloister-router"), [...GATEWAY_ARGS, "--external-addr=cloister.MACHE_URL=127.0.0.1:7532"]);
 });
 
 /** `cluster` with bundle `name` made a Worker inside `host`'s workerd (ADR-0089 §3): no image, and one port with no number. */
@@ -1280,11 +1234,32 @@ test("emitCompose: a connection with an end compose does not run is refused by n
   assert.throws(() => emitCompose(c), /connection "store" \(api → db\) for env "compose" has an end compose does not run: "db" is not a service here because it is placed "kubernetes" for env "compose"\. Add `\[\[bundles\.placements\]\] env = "compose", kind = "compose"` to "db", or remove the connection's target in env "compose": an edge across two placements needs a broker that nothing lowers yet$/);
 });
 
-test("emitCompose: a connection's network is its two ends' alone, which is as strong as minStrength asks", () => {
-  assert.deepEqual(networksOf(emitCompose(connectionCluster({ minStrength: "capability" })), "db"), ["edge-api-db"]);
+test("emitCompose: a connection to the bundle inside the gateway's namespace cannot be addressed", () => {
+  const c = joins(httpCluster({ api: 0, "cloister-router": 0, mache: 0 }, []), "mache", "cloister-router");
+  withPorts(c, "mache", [["http", 7532, "cluster"]]);
+  c.connections = [{ from: "api", name: "code", appProtocol: "art.http", minStrength: "", targets: [{ env: "compose", bundle: "mache", port: "http" }] }];
+  assert.throws(() => emitCompose(c), /connection "code" \(api → mache\) for env "compose" cannot be addressed: "mache" runs inside "cloister-router"'s network namespace/);
 });
 
-// ── emitCompose: each bundle has a network namespace of its own (ADR-0075 §16, ADR-0091) ──
+test("emitCompose: minStrength is held to what this edge delivers", () => {
+  assert.match(emitCompose(connectionCluster({ minStrength: "capability" })), /edge-api-db/);
+  // mache shares the gateway's namespace, so an edge from the gateway is not held.
+  const c = joins(httpCluster({ "cloister-router": 0, mache: 0, db: 0 }, []), "mache", "cloister-router");
+  withPorts(c, "db", [["main", 5000, "cluster"]]);
+  c.connections = [{ from: "cloister-router", name: "store", appProtocol: "art.http", minStrength: "capability", targets: [{ env: "compose", bundle: "db", port: "main" }] }];
+  assert.throws(() => emitCompose(c), /connection "store" \(cloister-router → db\) for env "compose": minStrength "capability" is not met\. "mache" shares the network namespace of an end/);
+  c.connections[0].minStrength = "";
+  assert.match(emitCompose(c), /edge-cloister-router-db/);
+});
+
+// ── emitCompose: joining another bundle's network namespace is declared (ADR-0075 §8) ──
+
+test("emitCompose: a bundle that declares sharesNetworkOf joins that bundle's namespace, whatever it is called", () => {
+  const yaml = emitCompose(joins(httpCluster({ gateway: 8787, sidecar: 9000 }, [["gateway", "sidecar"]]), "sidecar", "gateway"));
+  assert.match(serviceBlock(yaml, "sidecar"), /    network_mode: "service:gateway"\n/);
+  assert.doesNotMatch(serviceBlock(yaml, "sidecar"), /    networks:/);
+  assert.match(serviceBlock(yaml, "gateway"), /"SIDECAR_URL=http:\/\/127\.0\.0\.1:9000"/, "the host reaches it at loopback");
+});
 
 test("emitCompose: no bundle joins a namespace by its name, with placement rows or none (ADR-0075 §16)", () => {
   for (const rows of [false, true]) {
@@ -1341,32 +1316,22 @@ bundle = "mache"
 port = "mcp"
 `;
 
-test("a cluster the retired name rule applied to is refused when it is parsed, and saying where mache listens, or where it runs, ends that (ADR-0075 §16)", async () => {
+test("a cluster the retired name rule applied to is refused when it is parsed, and saying where mache runs ends that (ADR-0075 §16)", async () => {
   // No placement row anywhere, and bundles named mache and cloister-router:
   // the condition under which mache used to join the gateway by its name.
   await assert.rejects(
     parseTomlToCluster(namedClusterToml()),
-    new Error(
-      `bundle "mache" ran inside "cloister-router"'s network namespace because of its name, in a cluster where no bundle ` +
-        `declares a placement row. Each bundle has a namespace of its own now (ADR-0075 §16, ADR-0091). Where mache serves on ` +
-        `loopback alone, say so: loopbackOnly = true on its [[bundles.ports]] row, and \${CLOISTER_ADDR_<port>} in the args that ` +
-        `tell it where to listen. Where it listens on every address, say where it runs: \`[[bundles.placements]] env = "compose", ` +
-        `kind = "compose"\``,
-    ),
+    /bundle "mache" ran inside "cloister-router"'s network namespace because of its name, in a cluster where no bundle declares a placement row. No bundle joins a namespace by its name now \(ADR-0075 §16\), so say where it runs: `\[\[bundles\.placements\]\] env = "compose", kind = "compose", sharesNetworkOf = "cloister-router"` on "mache" keeps it there, and the same row without sharesNetworkOf gives it a network of its own, with each bundle that has a connection to it, where it must listen on an address that is not loopback$/,
   );
   // Either answer is accepted, and the emitter does what it says.
-  const said = editToml(namedClusterToml(), (doc) => {
-    bundleIn(doc, "mache").external.args = ["--http", "${CLOISTER_ADDR_mcp}"];
-    bundleIn(doc, "mache").ports[0].loopbackOnly = true;
-    bundleIn(doc, "cloister-router").workerdServiceName = "cloister";
-    Object.assign(bundleIn(doc, "cloister-router").external, { args: GATEWAY_ARGS, state: "gateway" });
-  });
-  const { services } = readCompose(emitCompose(await parseTomlToCluster(said)));
-  assert.deepEqual([services.mache.network_mode, services.mache.command], ["service:mache.mcp", ["--http", "127.0.0.1:7533"]]);
-  const placed = '\n[[bundles.placements]]\nenv = "compose"\nkind = "compose"\n';
-  assert.deepEqual(networksOf(emitCompose(await parseTomlToCluster(namedClusterToml(placed))), "mache"), ["edge-cloister-router-mache"]);
+  const row = (share) => `\n[[bundles.placements]]\nenv = "compose"\nkind = "compose"\n${share}\n`;
+  const joined = emitCompose(await parseTomlToCluster(namedClusterToml(row('sharesNetworkOf = "cloister-router"'))));
+  assert.match(serviceBlock(joined, "mache"), /    network_mode: "service:cloister-router"\n/);
+  const own = emitCompose(await parseTomlToCluster(namedClusterToml(row(""))));
+  assert.deepEqual(networksOf(own, "mache"), ["edge-cloister-router-mache"]);
   // The rule needed both names, so a cluster without one was never under it.
-  assert.deepEqual(networksOf(emitCompose(await parseTomlToCluster(namedClusterToml("", "gateway"))), "mache"), ["edge-gateway-mache"]);
+  const other = emitCompose(await parseTomlToCluster(namedClusterToml("", "gateway")));
+  assert.deepEqual(networksOf(other, "mache"), ["edge-gateway-mache"]);
 });
 
 // ── Values reach compose as written ──────────────────────────────────────

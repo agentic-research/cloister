@@ -39,10 +39,6 @@
 // The next `up` reads them back, prints each digest that moved, and removes
 // the tag the previous local build ran under.
 //
-// It reads there too which containers are left in a network namespace their
-// bundle no longer has, and stops each, so that compose starts it again in the
-// one it has now (`leftBehind`, ADR-0091 §3).
-//
 // `up` hears a request to stop from its first check until it has removed the
 // run's files, and stops what it started (`composeUp`, ADR-0071).
 
@@ -243,68 +239,30 @@ export async function resolveRunImages(services, { exec, engine }) {
 }
 
 /**
- * The project's containers, running or not, as the engine describes them.
- * Best effort: a run that cannot read them still starts, and has nothing to
- * compare against.
- *
- * @returns {Promise<object[]>}
- */
-export async function projectContainers({ exec, engine, project }) {
-  if (!project) return [];
-  const ps = await exec(engine, ["ps", "-a", "-q", "--filter", `label=${PROJECT_LABEL}=${project}`]);
-  if (ps.status !== 0) return [];
-  const ids = ps.stdout.split(/\s+/).filter(Boolean);
-  if (ids.length === 0) return [];
-  const inspected = await exec(engine, ["container", "inspect", ...ids]);
-  if (inspected.status !== 0) return [];
-  try {
-    const rows = JSON.parse(inspected.stdout);
-    return Array.isArray(rows) ? rows : [];
-  } catch {
-    // lint-allow-silent: an engine whose answer is no JSON describes no container, and compose says what is wrong with it.
-    return [];
-  }
-}
-
-const labelsOf = (row) => row?.Config?.Labels ?? {};
-
-/** When the engine started a container, in nanoseconds: it writes RFC 3339, with as much of the fraction as is not zero. */
-function startedAt({ State: { StartedAt } }) {
-  const [, seconds, fraction = "", zone] = /^([^.]+?)(?:\.(\d+))?(Z|[+-]\d\d:\d\d)$/.exec(StartedAt);
-  return BigInt(Date.parse(`${seconds}${zone}`)) * 1_000_000n + BigInt(fraction.padEnd(9, "0"));
-}
-
-/**
- * The running containers left in a network namespace that is no longer their
- * bundle's (ADR-0091 §3). A container that joins another's joins the one the
- * other has at that moment, and a container has a new one each time it is
- * started. So it is left behind when the one it joined has ended, or was
- * started after it. Compose leaves it there, since it runs as declared.
- *
- * @param {object[]} rows the project's containers (projectContainers)
- * @returns {Array<{id: string, service: string, joined: string}>}
- */
-export function leftBehind(rows) {
-  const byId = new Map(rows.map((row) => [row.Id, row]));
-  return rows.flatMap((row) => {
-    const joined = byId.get((row.HostConfig?.NetworkMode ?? "").replace(/^container:/, ""));
-    if (joined === undefined || !row.State.Running) return [];
-    if (joined.State.Running && startedAt(joined) < startedAt(row)) return [];
-    return [{ id: row.Id, service: labelsOf(row)[SERVICE_LABEL], joined: labelsOf(joined)[SERVICE_LABEL] }];
-  });
-}
-
-/**
  * What the previous run recorded on each service's container, from its
- * labels.
+ * labels. Best effort: a run that cannot read them still starts, and simply
+ * has nothing to compare against.
  *
- * @param {object[]} rows the project's containers (projectContainers)
- * @returns {Map<string, {image: string, digest: string, by: string}>}
+ * @returns {Promise<Map<string, {image: string, digest: string, by: string}>>}
  */
-export function previousRecords(rows) {
+export async function previousRecords({ exec, engine, project }) {
   const records = new Map();
-  for (const row of rows) {
-    const labels = labelsOf(row);
+  if (!project) return records;
+  const ps = await exec(engine, ["ps", "-a", "-q", "--filter", `label=${PROJECT_LABEL}=${project}`]);
+  if (ps.status !== 0) return records;
+  const ids = ps.stdout.split(/\s+/).filter(Boolean);
+  if (ids.length === 0) return records;
+  const inspected = await exec(engine, ["container", "inspect", ...ids]);
+  if (inspected.status !== 0) return records;
+  let rows;
+  try {
+    rows = JSON.parse(inspected.stdout);
+  } catch {
+    // lint-allow-silent: the previous record only informs what `up` prints; without it, nothing is compared.
+    return records;
+  }
+  for (const row of Array.isArray(rows) ? rows : []) {
+    const labels = row?.Config?.Labels ?? {};
     const service = labels[SERVICE_LABEL];
     const digest = labels[IMAGE_LABELS.digest];
     if (typeof service === "string" && isSha256Digest(digest)) {
@@ -660,14 +618,8 @@ export async function composeUp({ root, file, compose, detach, locked = false },
     const query = (/** @type {string} */ bin, /** @type {string[]} */ args) => exec(bin, args, { stop: engineStop.signal });
     let previous, resolved, failures;
     try {
-      const rows = await projectContainers({ exec: query, engine, project });
-      previous = previousRecords(rows);
+      previous = await previousRecords({ exec: query, engine, project });
       ({ resolved, failures } = await resolveRunImages(services, { exec: query, engine }));
-      for (const { id, service, joined } of failures.length > 0 ? [] : leftBehind(rows)) {
-        log(`cloister cluster up: stopping ${service}, for compose to start again: ${joined} was started, or ended, since ${service} joined its network namespace (ADR-0091 §3)`);
-        const r = await query(engine, ["stop", id]);
-        if (r.status !== 0) failures.push(`${service} could not be stopped${said(r)}`);
-      }
     } catch (error) {
       if (first) return first.exitCode;
       throw error;

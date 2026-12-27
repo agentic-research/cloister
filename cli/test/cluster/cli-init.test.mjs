@@ -328,14 +328,14 @@ test("--force over a lock of another cluster.toml, where the recipe ships none, 
   const tmp = makeTmp("recipe-lock-left");
   const lock = join(tmp.dir, "cluster.lock.toml");
   const build = `[[localBuilds]]\nref = "orders:dev"\ndigest = "sha256:${"b".repeat(64)}"\n`;
-  const args = ["--recipe", "multi-tenant-smoke", "--out", tmp.dir, "--force"];
+  const args = ["--recipe", "oss-launch-minimal", "--out", tmp.dir, "--force"];
   try {
     const other = `schema = "${LOCK_SCHEMA}"\n\n[inputs.gone]\nref = "github://acme/gone/server.json@v1"\n\n${build}`;
     writeFileSync(lock, other);
     const refused = runCli(args);
     assert.deepEqual({ status: refused.status, stderr: refused.stderr }, {
       status: 2,
-      stderr: `error: ${lock} is the lock of another cluster.toml than recipe multi-tenant-smoke's, which ships none:\n` +
+      stderr: `error: ${lock} is the lock of another cluster.toml than recipe oss-launch-minimal's, which ships none:\n` +
         '  - input "gone": the lock has it, and cluster.toml does not declare it\n' +
         "Move it away, or give another --out.\n",
     });

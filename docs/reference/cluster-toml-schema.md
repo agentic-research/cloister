@@ -53,9 +53,6 @@ schema cannot:
   bundle dials is `none` (ADR-0070 §3, amendment of 2026-12-08);
 - a port setting exactly one of `port` and `socket`, and a socket port being
   exposed only by a bundle placed compose (ADR-0075 §11);
-- a `loopbackOnly` port being a TCP port, and an exposed one being its bundle's
-  only where the bundle is placed compose or microvm, which present it to the
-  bundle's peers (ADR-0091 §5);
 - an `appProtocol` being a blessed `art.*` label or a vendor `x-` label;
 - a placement's `kind` being one cloister knows.
 

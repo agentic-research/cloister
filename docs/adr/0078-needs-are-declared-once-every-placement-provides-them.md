@@ -37,10 +37,6 @@ listens on that machine's loopback, the gateway included.
 Amended 2026-12-27 (§5): an env row's value names a port's address, as `args`
 do.
 
-Amended again 2026-12-27 (§5): a port its program serves on loopback alone says
-so, and each placement presents it
-([ADR-0091](0091-a-port-served-on-loopback-alone-is-presented-by-its-placement.md)).
-
 ## Context
 
 Cloister is a hypervisor, and a hypervisor of hypervisors. The gateway runs
@@ -249,8 +245,7 @@ compose on a network of its own or a pod, is one it cannot run in yet. There
 it now stops at start, naming the address, where the loopback address its
 `args` wrote would have started it where no peer reaches it. Running it
 there is the work ADR-0075 §16 leaves open: mache serves on a socket, or a
-relay in its namespace presents its port. *The second is done under compose
-(2026-12-27, below).*
+relay in its namespace presents its port.
 
 Two alternatives were rejected:
 
@@ -354,19 +349,6 @@ the check CI makes of a running container's environment
 Held by `cli/test/cluster/listen-addresses.test.mjs`, which takes one bundle
 through the compose file, both workloads and the launch plan, and by the tests
 of the other four.
-
-**Amended again 2026-12-27: a port its program serves on loopback alone says
-so.** Which address a process listens on is its placement's to say, but some
-programs take only one: mache serves on loopback and refuses any other. Its port
-declares that (`loopbackOnly`,
-[ADR-0091](0091-a-port-served-on-loopback-alone-is-presented-by-its-placement.md)),
-and each placement gives it `127.0.0.1` and presents the port to the bundle's
-peers. So the table above changes in one row and gains none: no bundle runs in
-another's network namespace, and compose runs a relay beside such a bundle, which
-listens at the port's number on every address and hands each request to the
-program on loopback. The relay has the port's number, so the program is given
-another, and `<number>` is the port's own in every placement but that one. A
-placement that presents no such port refuses it.
 
 ### 6. Amendment (2026-12-21): an instance per tenant is a need
 

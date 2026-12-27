@@ -212,9 +212,7 @@ test put a stand-in in its place.
   rosary and the gateway's host, and compose publishes the port on no address of
   the host. mache shares the gateway's network namespace, so it is on that
   network too, until the work [ADR-0075 §16](0075-one-graph.md) names takes it
-  out. *It is out since the same day
-  ([ADR-0091](0091-a-port-served-on-loopback-alone-is-presented-by-its-placement.md)).*
-  D4's Phase 2, a token on the wire, would tell the gateway's calls from
+  out. D4's Phase 2, a token on the wire, would tell the gateway's calls from
   any other's wherever the port is.
 - rosary is given the cluster's workspace, since its tools keep a bead in the
   repository a call names

@@ -202,12 +202,6 @@ export interface PortSpec {
    * socket's directory into the bundle and its declared callers (§11).
    */
   socket: string;
-  /**
-   * The program serves this port on loopback alone, whatever address it is
-   * told, so its placement presents the port to the bundle's peers
-   * (ADR-0091). A TCP port only.
-   */
-  loopbackOnly: boolean;
 }
 
 /**
@@ -494,7 +488,11 @@ export interface PlacementSpec {
    * not the bundle's name (ADR-0074 §4). Forwarded kinds only.
    */
   name: string;
-  /** Retired (ADR-0091): a value is refused. A port says `loopbackOnly`. */
+  /**
+   * The bundle whose network namespace this one's container joins in this
+   * placement, so the two share 127.0.0.1 (ADR-0075 §8). `compose` only.
+   * Empty: a container with a network of its own.
+   */
   sharesNetworkOf: string;
   /**
    * Which of the workload's containers is the bundle in this environment,

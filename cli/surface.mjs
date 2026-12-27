@@ -460,9 +460,7 @@ export const COMMANDS = [
       "engine's credentials. A bare name the engine does not hold " +
       "is refused by name and never pulled, and then nothing starts. Each container " +
       "records what it runs in its cloister.image labels, and `up` prints each " +
-      "digest that moved since the last run. A container whose relay has ended, or " +
-      "was started again, since the two last started together is stopped and started " +
-      "again with it (ADR-0091 §3). With --locked, `up` starts only a " +
+      "digest that moved since the last run. With --locked, `up` starts only a " +
       "digest cluster.toml writes or cluster.lock.toml pins, and refuses, before " +
       "anything starts, an image with no digest. It asks no registry what a tag " +
       "names today.\n\n" +

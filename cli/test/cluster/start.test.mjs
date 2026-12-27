@@ -176,10 +176,8 @@ test("every compose service this repository ships starts its bundle as the bundl
     const cluster = await parseTomlToCluster(readFileSync(resolve(ROOT, file), "utf8"));
     const services = parseYaml(emitCompose(cluster)).services;
     for (const service of Object.values(services)) {
-      const labels = service.labels ?? [];
-      const label = labels.find((l) => l.startsWith("cloister.bundle="));
-      // A relay runs no program of its bundle's (ADR-0091).
-      if (!label || labels.some((l) => l.startsWith("cloister.relay="))) continue;
+      const label = (service.labels ?? []).find((l) => l.startsWith("cloister.bundle="));
+      if (!label) continue;
       const bundle = cluster.bundles.find((b) => b.name === label.slice("cloister.bundle=".length));
       if (!bundle?.kind?.external) continue;
       const { command, args } = startOf(bundle.kind.external, listenAddresses(bundle, COMPOSE_ENV));
@@ -193,7 +191,7 @@ test("every compose service this repository ships starts its bundle as the bundl
   }
   // mache declares one, and its microVM plan starts it there too.
   assert.ok(entryPoints >= 1, `found ${entryPoints} entryPoints across ${files.join(", ")}`);
-  // mache names its listener's address, which compose gives it: the loopback
-  // address its relay dials (ADR-0078 §5, ADR-0091).
+  // mache names its listener's address, which compose gives it in the
+  // gateway's namespace (ADR-0078 §5).
   assert.ok(addressed >= 1, `found ${addressed} arguments naming an address across ${files.join(", ")}`);
 });

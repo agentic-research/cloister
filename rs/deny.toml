@@ -21,8 +21,12 @@ unmaintained = "workspace"
 # Don't ignore known advisories silently — surface them so we can
 # either patch, vendor, or document the residual. Each entry here mirrors a
 # documented residual in .cargo/audit.toml (the full rationale lives there);
-# delete both together.
-ignore = []
+# delete both together. An entry no crate here needs any more is refused, so
+# none outlives its cause.
+unused-ignored-advisory = "deny"
+ignore = [
+    { id = "RUSTSEC-2026-0724", reason = "zbus 4 in ley-line-open's key helper, through keyring 3, which takes no fixed release; ends with ley-line-open-275db8" },
+]
 
 [licenses]
 # AGPL-3.0-or-later host crate; AGPL-compatible deps OK. Most

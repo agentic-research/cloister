@@ -646,10 +646,6 @@
         "socket": {
           "type": "string",
           "description": "The absolute path of the unix socket the bundle listens on, in place of a TCP number. Unique per bundle. Only compose carries it."
-        },
-        "loopbackOnly": {
-          "type": "boolean",
-          "description": "The program serves this port on loopback alone, whatever address it is told. The placement presents the port to the bundle's peers. A TCP port only."
         }
       }
     },
@@ -680,6 +676,10 @@
         "name": {
           "type": "string",
           "description": "What this bundle is called in this environment's plan or manifest, when that is not the bundle's name. 'inspect --env' matches by it. Forwarded kinds only."
+        },
+        "sharesNetworkOf": {
+          "type": "string",
+          "description": "The bundle whose network namespace this one's container joins, so that the two share 127.0.0.1. 'compose' only. Leave empty for a container with a network of its own."
         },
         "container": {
           "type": "string",

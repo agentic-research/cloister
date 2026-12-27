@@ -331,12 +331,15 @@ struct PlacementSpec $Traits.doc("Where a bundle runs in one environment.") {
   # constructed placement is named by cloister, after the bundle. Within one
   # environment a name means one bundle.
   name @4 :Text $Traits.doc("What this bundle is called in this environment's plan or manifest, when that is not the bundle's name. 'inspect --env' matches by it. Forwarded kinds only.");
-  # RETIRED (ADR-0091). It named the bundle whose network namespace this one's
-  # container joined, and was how a gateway reached a program that serves on
-  # loopback alone. The program was then on every network the gateway was on.
-  # A port says `loopbackOnly` instead, and its placement presents it. The
-  # parser refuses a value. The field stays for its ordinal.
-  sharesNetworkOf @5 :Text $Traits.doc("Retired: a value is refused. Declare loopbackOnly on the port the bundle serves on loopback alone.");
+  # The bundle whose NETWORK NAMESPACE this one's container joins, in this
+  # placement (ADR-0075 §8). The two then share loopback: the host reaches
+  # this bundle at 127.0.0.1, and this bundle is on every network the host is
+  # on. It is how a gateway image that dials its backends at loopback is run
+  # under compose. `compose` only. It names an external bundle placed
+  # `compose` in the same env that does not itself join another's namespace.
+  # A connection that touches the host is not held: the bundle named here can
+  # reach what the host can. Append-only ordinal per ADR-0004.
+  sharesNetworkOf @5 :Text $Traits.doc("The bundle whose network namespace this one's container joins, so that the two share 127.0.0.1. 'compose' only. Leave empty for a container with a network of its own.");
   # Which of the workload's containers IS the bundle in this environment,
   # when what describes the placement runs more than one (ADR-0074 §4,
   # amendment of 2026-12-04). A bundle is one container. Where the plan or
@@ -432,14 +435,6 @@ struct PortSpec $Traits.doc("One named inbound port: a TCP port, or a unix socke
   # bundle with a connection to the port, and into nothing else (§5, §11).
   # Append-only ordinal per ADR-0004.
   socket @4 :Text $Traits.doc("The absolute path of the unix socket the bundle listens on, in place of a TCP number. Unique per bundle. Only compose carries it.");
-  # The program serves this port on loopback alone, whatever address it is told
-  # (ADR-0091). It is a fact about the program, so it is declared here and on
-  # no placement: the address each placement gives the port is then on
-  # loopback, and where the bundle's peers are on a network, the placement
-  # presents the port to them. A microVM's runner does (confinement/v1 §6),
-  # and compose does with a relay in the bundle's network namespace.
-  # Append-only ordinal per ADR-0004.
-  loopbackOnly @5 :Bool $Traits.doc("The program serves this port on loopback alone, whatever address it is told. The placement presents the port to the bundle's peers. A TCP port only.");
 }
 
 # ── ConnectionSpec (ADR-0069 §1 / cloister-991e65) ───────────────────────

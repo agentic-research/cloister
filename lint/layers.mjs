@@ -244,8 +244,6 @@ export const LAYERS = Object.freeze({
   // A compose file, written as compose reads it.
   "cli/lib/cluster/compose-file.mjs": "driver/compose",
   "cli/lib/cluster/compose-placement.mjs": "driver/compose",
-  "cli/lib/cluster/compose-relay.mjs": "driver/compose",
-  "relay.capnp": "driver/compose",
   "cli/lib/cluster/compose-up.mjs": "driver/compose",
   "cli/lib/cluster/http-networks.mjs": "driver/compose",
   "cli/lib/cluster/socket-dirs.mjs": "driver/compose",

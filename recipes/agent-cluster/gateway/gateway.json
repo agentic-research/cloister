@@ -85,7 +85,7 @@
               }
             },
             {
-              "name": "navigation",
+              "name": "mache",
               "handlesPrefix": "mache_",
               "kind": {
                 "mcpProxy": {
@@ -93,102 +93,7 @@
                   "dynamicTools": true,
                   "stripPrefix": "mache_",
                   "requiresSession": true,
-                  "serviceBinding": "MACHE_MCP",
-                  "claims": [
-                    "list_directory",
-                    "read_file",
-                    "get_overview",
-                    "get_architecture",
-                    "get_diagram",
-                    "get_communities"
-                  ]
-                }
-              }
-            },
-            {
-              "name": "callgraph",
-              "handlesPrefix": "mache_",
-              "kind": {
-                "mcpProxy": {
-                  "urlBinding": "MACHE_MCP_URL",
-                  "dynamicTools": true,
-                  "stripPrefix": "mache_",
-                  "requiresSession": true,
-                  "serviceBinding": "MACHE_MCP",
-                  "claims": [
-                    "find_callers",
-                    "find_callees",
-                    "find_definition",
-                    "get_impact",
-                    "search",
-                    "resolve_ref"
-                  ]
-                }
-              }
-            },
-            {
-              "name": "lsp",
-              "handlesPrefix": "mache_",
-              "kind": {
-                "mcpProxy": {
-                  "urlBinding": "MACHE_MCP_URL",
-                  "dynamicTools": true,
-                  "stripPrefix": "mache_",
-                  "requiresSession": true,
-                  "serviceBinding": "MACHE_MCP",
-                  "claims": [
-                    "get_type_info",
-                    "get_diagnostics",
-                    "semantic_search"
-                  ]
-                }
-              }
-            },
-            {
-              "name": "lifecycle",
-              "handlesPrefix": "mache_",
-              "kind": {
-                "mcpProxy": {
-                  "urlBinding": "MACHE_MCP_URL",
-                  "dynamicTools": true,
-                  "stripPrefix": "mache_",
-                  "requiresSession": true,
-                  "serviceBinding": "MACHE_MCP",
-                  "claims": [
-                    "get_sheaf_status"
-                  ]
-                }
-              }
-            },
-            {
-              "name": "linter",
-              "handlesPrefix": "mache_",
-              "kind": {
-                "mcpProxy": {
-                  "urlBinding": "MACHE_MCP_URL",
-                  "dynamicTools": true,
-                  "stripPrefix": "mache_",
-                  "requiresSession": true,
-                  "serviceBinding": "MACHE_MCP",
-                  "claims": [
-                    "find_smells"
-                  ]
-                }
-              }
-            },
-            {
-              "name": "mutate",
-              "handlesPrefix": "mache_",
-              "kind": {
-                "mcpProxy": {
-                  "urlBinding": "MACHE_MCP_URL",
-                  "dynamicTools": true,
-                  "stripPrefix": "mache_",
-                  "requiresSession": true,
-                  "serviceBinding": "MACHE_MCP",
-                  "claims": [
-                    "write_file"
-                  ]
+                  "serviceBinding": "MACHE_MCP"
                 }
               }
             },
@@ -200,50 +105,7 @@
                   "urlBinding": "ROSARY_MCP_URL",
                   "dynamicTools": true,
                   "requiresSession": true,
-                  "serviceBinding": "ROSARY_BUNDLE",
-                  "claims": [
-                    "rsry_bead_create",
-                    "rsry_bead_update",
-                    "rsry_bead_search",
-                    "rsry_bead_close",
-                    "rsry_bead_link",
-                    "rsry_bead_import",
-                    "rsry_bead_history",
-                    "rsry_bead_comment",
-                    "rsry_bead_comment_list",
-                    "rsry_bead_comment_update",
-                    "rsry_bead_comment_delete",
-                    "rsry_status",
-                    "rsry_list_beads",
-                    "rsry_scan",
-                    "rsry_active",
-                    "rsry_ticket_load",
-                    "rsry_review",
-                    "rsry_expand_ref",
-                    "rsry_dispatch",
-                    "rsry_run_once",
-                    "rsry_decompose",
-                    "rsry_pipeline_upsert",
-                    "rsry_pipeline_query",
-                    "rsry_dispatch_record",
-                    "rsry_dispatch_history",
-                    "rsry_agent_run_event_record",
-                    "rsry_agent_run_events",
-                    "rsry_agent_session_addresses",
-                    "rsry_agent_session_message_record",
-                    "rsry_workspace_create",
-                    "rsry_workspace_checkpoint",
-                    "rsry_workspace_cleanup",
-                    "rsry_workspace_merge",
-                    "rsry_decade_create",
-                    "rsry_decade_list",
-                    "rsry_thread_create",
-                    "rsry_thread_list",
-                    "rsry_thread_assign",
-                    "rsry_thread_reparent",
-                    "rsry_repo_register",
-                    "rsry_repo_list"
-                  ]
+                  "serviceBinding": "ROSARY_BUNDLE"
                 }
               }
             }

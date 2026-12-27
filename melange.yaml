@@ -106,7 +106,7 @@ pipeline:
       rm -rf dist/cloister
       node gen/emit-workerd-code.mjs dist/cloister
 
-  - name: Stage the gateway's code, and the relay's config
+  - name: Stage the gateway's code
     runs: |
       # The directory the build wrote, as the image carries it: code.capnp
       # embeds the modules beside it, and a rendered config imports it as
@@ -115,10 +115,6 @@ pipeline:
       # what the build writes and serves the result. Each install fails when
       # the build did not write its file. With no wasm module, the loop's
       # pattern stays as written, and its install fails too.
-      #
-      # relay.capnp is what compose starts this image's workerd with to present
-      # a port a program serves on loopback alone (ADR-0091). The same test
-      # starts it with the command compose writes.
       install -Dm644 dist/cloister/index.js \
         "${{targets.destdir}}/usr/share/cloister/index.js"
       install -Dm644 dist/cloister/code.capnp \
@@ -127,8 +123,6 @@ pipeline:
         install -Dm644 "$w" \
           "${{targets.destdir}}/usr/share/cloister/$(basename "$w")"
       done
-      install -Dm644 relay.capnp \
-        "${{targets.destdir}}/usr/share/cloister/relay.capnp"
 
   - name: Install the workerd pnpm resolved
     runs: |
@@ -146,7 +140,6 @@ test:
         /usr/bin/workerd --version
         test -f /usr/share/cloister/index.js
         test -f /usr/share/cloister/code.capnp
-        test -f /usr/share/cloister/relay.capnp
         # The certificates workerd trusts in the image are in the file
         # apko.yaml's SSL_CERT_FILE names. The runtime dependency
         # ca-certificates-bundle is what puts it there, and this says

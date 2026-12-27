@@ -295,8 +295,7 @@ makes compose a placement and the emitter follow it.
 
 Two cases are refused or stated, not guessed: an `edge` port on the one
 bundle that runs inside the gateway's network namespace is refused, naming
-the gateway as where to declare it (*no bundle runs there since 2026-12-27,
-ADR-0091 §4*); and an `edge` port on a `perTenant`
+the gateway as where to declare it; and an `edge` port on a `perTenant`
 bundle is not published, with a comment saying one host port cannot serve
 every tenant's instance.
 

@@ -315,7 +315,7 @@ test("a host and a Worker inside it parse, and the Worker runs where its host is
   const cluster = await parse(host({ mode: "microvm", placed: [["prod", "kubernetes", "edge.yaml"], ["local", "microvm"]] }), hosted());
   const [edge, tool] = cluster.bundles.map(checkableBundle);
   assert.deepEqual(cluster.bundles[1].kind, { workerd: { entryPoint: "", host: "edge", env: [] } });
-  assert.deepEqual(cluster.bundles[1].ports, [{ name: "fetch", port: 0, socket: "", appProtocol: "art.http", expose: "cluster", loopbackOnly: false }]);
+  assert.deepEqual(cluster.bundles[1].ports, [{ name: "fetch", port: 0, socket: "", appProtocol: "art.http", expose: "cluster" }]);
   // The Worker has no placement of its own in any environment.
   assert.deepEqual(["prod", "local", "elsewhere"].map((env) => placementFor(tool, env)), [null, null, null]);
   assert.deepEqual(["prod", "local", "elsewhere"].map((env) => placementFor(edge, env)), ["kubernetes", "microvm", null]);
@@ -528,12 +528,6 @@ const PORT_REFUSALS = [
     `${FETCH_PORT}\n[[bundles.ports]]\nname = "admin"\nappProtocol = "art.http"\nexpose = "cluster"\n`,
     'bundle "tool" port "fetch": "tool" is a Worker inside "edge"\'s workerd and has no listener. ' +
       "It has one default entrypoint, so it declares one port, and it declares 2 (ADR-0089 §3)",
-  ],
-  [
-    "a port served on loopback alone",
-    `${FETCH_PORT}loopbackOnly = true\n`,
-    'bundle "tool" port "fetch": "tool" is a Worker inside "edge"\'s workerd and has no listener, so it serves its port on no address, ' +
-      "and loopbackOnly says nothing of it (ADR-0089 §3)",
   ],
   [
     "a port exposed at the edge",

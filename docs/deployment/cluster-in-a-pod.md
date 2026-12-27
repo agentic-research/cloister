@@ -210,9 +210,8 @@ matrix table at the end:
    image` to build the OCI artifact, loads it into docker, then runs
    a per-image smoke:
    - `notme` — HTTP `GET /health` on the workerd listener.
-   - `mache` — `--version`. What it serves is asked for in the cluster, by
-     `task smoke:compose-serves`.
-   - `rosary` — `--version`, likewise.
+   - `mache` — `--version` (UDS-MCP can't be exercised without a peer).
+   - `rosary` — `--version` (UDS-MCP can't be exercised without a peer).
    - `ley-line-open` — POST `/mcp` `tools/list`.
    - `cloister` — verified by phase B.
 2. **Cluster boot.** Runs `task cluster:emit` then `task cluster:up`,
@@ -288,16 +287,13 @@ retired, and the parser refuses it, printing the connection to write
 
 1. Sets env var `BINDING` in A's container to the address of B's port:
    the socket's path for a port served on a unix socket; for a port on a
-   number, `http://<B>:<port>`.
+   number, `http://<B>:<port>`, or `http://127.0.0.1:<port>` when B joins
+   A's network namespace with `sharesNetworkOf` (ADR-0075 §8).
 2. Gives A its reach. A socket's directory is mounted into each bundle
    that binds a socket in it and each bundle with a connection to one,
    and into no other (ADR-0075 §5, §11). A port on a number is reached
    over a network that attaches A and B and nothing else,
-   `edge-<A>-<B>` (ADR-0075 §6, §7). Where B's program serves the port on
-   loopback alone, whatever address it is told, B's `[[bundles.ports]]` row
-   says `loopbackOnly = true`, and compose runs a relay beside B, named
-   `<B>.<port name>`, that presents the port on that network (ADR-0091).
-   `docker compose ps` shows it.
+   `edge-<A>-<B>` (ADR-0075 §6, §7).
 
 The parser refuses a connection whose ends or port are not declared.
 `emit-compose` refuses one whose address it cannot hand to A: a protocol

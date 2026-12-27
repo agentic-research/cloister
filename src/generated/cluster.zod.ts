@@ -390,8 +390,6 @@ export const PortSpecSchema: z.ZodType<PortSpec> = z.lazy(() =>
     expose: z.string().default(""),
     /** The absolute path of the unix socket the bundle listens on, in place of a TCP number. Unique per bundle. Only compose carries it. */
     socket: z.string().default(""),
-    /** The program serves this port on loopback alone, whatever address it is told. The placement presents the port to the bundle's peers. A TCP port only. */
-    loopbackOnly: z.boolean().default(false),
   }).strict());
 
 export interface PortSpec {
@@ -400,7 +398,6 @@ export interface PortSpec {
   appProtocol: string;
   expose: string;
   socket: string;
-  loopbackOnly: boolean;
 }
 
 /** Where a bundle runs in one environment. */
@@ -416,7 +413,7 @@ export const PlacementSpecSchema: z.ZodType<PlacementSpec> = z.lazy(() =>
     ports: z.array(PlacementPortSchema).readonly().default([]),
     /** What this bundle is called in this environment's plan or manifest, when that is not the bundle's name. 'inspect --env' matches by it. Forwarded kinds only. */
     name: z.string().default(""),
-    /** Retired: a value is refused. Declare loopbackOnly on the port the bundle serves on loopback alone. */
+    /** The bundle whose network namespace this one's container joins, so that the two share 127.0.0.1. 'compose' only. Leave empty for a container with a network of its own. */
     sharesNetworkOf: z.string().default(""),
     /** Which of the workload's containers is the bundle in this environment, when it runs more than one. 'inspect' compares what that container runs with the bundle. Forwarded kinds only. */
     container: z.string().default(""),

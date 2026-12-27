@@ -33,11 +33,10 @@ const token = (form, port) => "${CLOISTER_" + form + "_" + port + "}";
 
 /**
  * A bundle `name` started with `args`, with TCP ports `http` (`numbers[0]`,
- * exposed `expose`, with any more `fields` of its row) and `admin`
- * (`numbers[1]`, which nothing else reaches), more `ports` rows, `external`
- * fields, and placement `rows`.
+ * exposed `expose`) and `admin` (`numbers[1]`, which nothing else reaches),
+ * more `ports` rows, `external` fields, and placement `rows`.
  */
-function bundle(name, { args = [], expose = "cluster", fields = "", rows = "", external = "", ports = "", numbers = [8080, 9090] } = {}) {
+function bundle(name, { args = [], expose = "cluster", rows = "", external = "", ports = "", numbers = [8080, 9090] } = {}) {
   return `
 [[bundles]]
 name = "${name}"
@@ -54,7 +53,6 @@ name = "http"
 port = ${numbers[0]}
 appProtocol = "art.http"
 expose = "${expose}"
-${fields}
 
 [[bundles.ports]]
 name = "admin"
@@ -102,29 +100,18 @@ test("a port listens on loopback where nothing outside its process's network nam
   // loopback (confinement/v1 §6).
   const vm = await parsed(bundle("web", { external: MICROVM, rows: placed("local", "microvm") }));
   assert.deepEqual(addressesIn(vm, "web", "local"), { http: "127.0.0.1:8080", admin: "127.0.0.1:9090" });
+  // A compose bundle in another's namespace: its one peer reaches it there
+  // (ADR-0075 §8).
+  const shared = await parsed(
+    bundle("router", { rows: placed("compose", "compose") }),
+    bundle("web", { numbers: [8081, 9091], rows: placed("compose", "compose", 'sharesNetworkOf = "router"') }),
+  );
+  assert.deepEqual(addressesIn(shared, "web", "compose"), { http: "127.0.0.1:8081", admin: "127.0.0.1:9091" });
+  assert.deepEqual(addressesIn(shared, "router", "compose"), { http: "0.0.0.0:8080", admin: "127.0.0.1:9090" });
   // The dev launcher runs each bundle as a process on this host, where the
   // others reach it on loopback.
-  const { ports } = hostAddresses(named(await parsed(bundle("web", { rows: placed("compose", "compose") })), "web"));
+  const { ports } = hostAddresses(named(shared, "router"));
   assert.deepEqual(Object.fromEntries(ports), { http: { host: LOOPBACK, number: 8080 }, admin: { host: LOOPBACK, number: 9090 } });
-});
-
-/** The `http` row of a program that serves it on loopback alone, and the argument that tells it where (ADR-0091). */
-const ON_LOOPBACK = Object.freeze({ fields: "loopbackOnly = true", args: ["--listen", token("ADDR", "http")] });
-
-test("a port its program serves on loopback alone listens there wherever it runs, and under compose at another number, since a relay has the port's (ADR-0091)", async () => {
-  const c = await parsed(bundle("web", { ...ON_LOOPBACK, external: MICROVM, rows: placed("compose", "compose") + placed("local", "microvm") }));
-  assert.deepEqual(addressesIn(c, "web", "local"), { http: "127.0.0.1:8080", admin: "127.0.0.1:9090" });
-  assert.deepEqual(addressesIn(c, "web", "compose"), { http: "127.0.0.1:8081", admin: "127.0.0.1:9090" });
-  assert.deepEqual(hostAddresses(named(c, "web")).ports.get("http"), { host: LOOPBACK, number: 8080 });
-  // The next number up that no port of the bundle has, and past the last one
-  // the first above those only a privileged program may bind.
-  const compose = async (numbers) => addressesIn(await parsed(bundle("web", { ...ON_LOOPBACK, numbers })), "web", "compose").http;
-  assert.equal(await compose([9089, 9090]), "127.0.0.1:9091");
-  assert.equal(await compose([65535, 1024]), "127.0.0.1:1025");
-  // A port no peer reaches has no relay, so its number is its own, and the
-  // bundle need not be told it.
-  const unreached = await parsed(bundle("web", { fields: "loopbackOnly = true", expose: "none", rows: placed("compose", "compose") + placed("k8s", "kubernetes") }));
-  for (const env of ["compose", "k8s"]) assert.deepEqual(addressesIn(unreached, "web", env), { http: "127.0.0.1:8080", admin: "127.0.0.1:9090" }, env);
 });
 
 test("a port listens on its own number where a placement has peers dial another", async () => {
@@ -259,9 +246,16 @@ test("a program told where to listen by a variable is told, in every placement, 
   assert.throws(() => rowValue(web.kind.external.env[0], listenAddresses(web, "prod")), new Error('bundle "web" in env "prod", where it is not placed: env "LISTEN" names the address of port "http", which no placement gives here (ADR-0078 §5)'));
 });
 
-test("compose writes the address it gives", async () => {
-  const c = await parsed(bundle("web", { args: ["--listen", token("ADDR", "http"), "--admin", token("ADDR", "admin")], rows: placed("compose", "compose") }));
-  assert.deepEqual(parseYaml(emitCompose(c)).services.web.command, ["--listen", "0.0.0.0:8080", "--admin", "127.0.0.1:9090"]);
+test("compose writes the address it gives: every address on the service's own networks, loopback in another's namespace", async () => {
+  const args = ["serve", "--listen", token("ADDR", "http")];
+  const c = await parsed(
+    bundle("router", { args, rows: placed("compose", "compose") }),
+    bundle("web", { args, numbers: [8081, 9091], rows: placed("compose", "compose", 'sharesNetworkOf = "router"') }),
+  );
+  const { services } = parseYaml(emitCompose(c));
+  assert.deepEqual(services.router.command, ["serve", "--listen", "0.0.0.0:8080"]);
+  assert.deepEqual(services.web.command, ["serve", "--listen", "127.0.0.1:8081"]);
+  assert.equal(services.web.network_mode, "service:router");
 });
 
 // ── What cluster.toml refuses ───────────────────────────────────────────────
@@ -285,43 +279,6 @@ test("an argument, or an env row's value, that names what no placement can give 
       await assert.rejects(refusal({ external: external + variable("LISTEN", written) }), new Error(`bundle "web" env "LISTEN" value ${message}`), `${written}, ${kind}`);
     }
   }
-});
-
-test("loopbackOnly is refused on a port that nothing would present to the bundle's peers, and where the program is not told the number it is given (ADR-0091)", async () => {
-  const refusal = (more) => parsed(bundle("web", { ...ON_LOOPBACK, ...more }));
-  const onLoopback = 'bundle "web" port "http" is served on loopback alone (loopbackOnly), and "web" is placed';
-  for (const kind of ["kubernetes", "knative", "cloudRun"]) {
-    const nowhere = new Error(
-      `${onLoopback} "${kind}" for env "prod", where nothing presents such a port, so a peer would find no listener. Compose and a microVM present one (ADR-0091)`,
-    );
-    await assert.rejects(refusal({ rows: placed("prod", kind) }), nowhere, kind);
-    // Whatever presents it in another env.
-    await assert.rejects(refusal({ rows: placed("compose", "compose") + placed("prod", kind) }), nowhere, `compose, then ${kind}`);
-  }
-  // The relay is workerd, which carries HTTP; a microVM's runner carries any TCP.
-  const mysql = '\n[[bundles.ports]]\nname = "db"\nport = 3306\nappProtocol = "art.mysql"\nexpose = "cluster"\nloopbackOnly = true\n';
-  await assert.rejects(parsed(bundle("web", { ports: mysql })), new Error(
-    'bundle "web" port "db" is served on loopback alone (loopbackOnly), and "web" is placed "compose" (implicitly: it has executionMode "" and no placements), ' +
-      'where a relay presents such a port. It carries art.http and art.mcp-jsonrpc, not "art.mysql" (ADR-0091)',
-  ));
-  assert.equal(addressesIn(await parsed(bundle("web", { ports: mysql, external: MICROVM })), "web", "local").db, "127.0.0.1:3306");
-  await assert.rejects(parsed(bundle("web", { ports: `${SOCKET}loopbackOnly = true\n` })), new Error(
-    'bundle "web" port "ctl" sets loopbackOnly, which says a program serves a TCP port on loopback alone, and it is a unix socket, which is on no network (ADR-0091)',
-  ));
-
-  // Compose tells the program another number than the port's, so what it is
-  // started with takes one: in an argument or a value, whole or alone. Its
-  // host says nothing of a number.
-  const untold = new Error(
-    'bundle "web" port "http" is served on loopback alone (loopbackOnly), so compose presents it on 8080 with a relay and tells the program 8081, ' +
-      "and neither args nor an env row's value takes the number it is told. Name ${CLOISTER_ADDR_http} or ${CLOISTER_PORT_http} where the program is told where to listen (ADR-0091)",
-  );
-  for (const args of [[], ["--listen", "127.0.0.1:8080"], ["--host", token("HOST", "http")], ["--admin", token("ADDR", "admin")]]) await assert.rejects(refusal({ args }), untold, args.join(" "));
-  for (const told of [{ args: ["--port", token("PORT", "http")] }, { args: [], external: variable("LISTEN", token("ADDR", "http")) }]) {
-    assert.equal(addressesIn(await refusal(told), "web", "compose").http, "127.0.0.1:8081");
-  }
-  // No other placement gives another number, so none asks for the token.
-  assert.equal(addressesIn(await refusal({ args: [], external: MICROVM }), "web", "local").http, "127.0.0.1:8080");
 });
 
 test("${CLOISTER_ is read in args and an env row's value only, so it is refused in an entryPoint and in a row's name and path, where no placement would give it", async () => {

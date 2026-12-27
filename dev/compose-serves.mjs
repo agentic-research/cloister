@@ -26,34 +26,21 @@
 //      own
 //   6. a tool of each upstream does what it is for, on the workspace the
 //      cluster is given
-//   7. an address of each edge the graph says is held (`cloister cluster
-//      graph`) answers its caller, and answers in no other bundle's network
-//      namespace
-//   8. each container, killed, is started again by `cloister cluster up`, and
-//      its bundle serves as it did
-//
-// A recipe whose gateway reaches no notme admits no call whatever key it is
-// given (ADR-0053), so it is checked as far as 4.
 //
 // Needs docker with the compose plugin, and the gateway's image, which no
 // registry holds: `task image:load` first. Run from the repository root:
 // `task smoke:compose-serves`. KEEP_CLUSTER=1 leaves the containers up.
 
-import { execFile, execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 
 import { readCompose } from "../cli/lib/cluster/compose-file.mjs";
-import { composeView } from "../cli/lib/cluster/compose-placement.mjs";
 import { gatewayHost } from "../cli/lib/cluster/gateway-host.mjs";
-import { clusterGraph } from "../cli/lib/cluster/graph.mjs";
-import { envRowsOf } from "../cli/lib/cluster/hosts.mjs";
-import { attachedAs, connectionEdgeOf, networkPlan } from "../cli/lib/cluster/http-networks.mjs";
 import { readCluster } from "../cli/lib/cluster/cluster-directory.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 import { testAuthority, windowAt } from "../test/helpers/lease-cert.ts";
@@ -77,23 +64,6 @@ class Page(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(page)
 http.server.ThreadingHTTPServer(("0.0.0.0", 8788), Page).serve_forever()
-`;
-// Dials every address it is given at once, and says what came of each: the
-// name of the error, or that something listens there.
-const DIAL = `
-import json, socket, sys, threading
-said = {}
-def dial(address):
-    host, port = address.rsplit(":", 1)
-    try:
-        socket.create_connection((host, int(port)), timeout=3).close()
-        said[address] = "connected"
-    except OSError as error:
-        said[address] = type(error).__name__
-dials = [threading.Thread(target=dial, args=[address]) for address in sys.argv[1:]]
-for each in dials: each.start()
-for each in dials: each.join()
-print(json.dumps(said))
 `;
 
 /** The tools the declaration names of each upstream `placed` says a bundle runs, and of the gateway's own stores. */
@@ -138,20 +108,6 @@ export function withAuthority(document, hostName, { key, bundle }) {
   notme.external = { ...notme.external, image: PYTHON, args: ["python3", "-c", AUTHORITY], env: [{ name: "CA_BUNDLE", value: bundle }] };
   host.external.env.push({ name: "INTERLACE_ROOT_PUBKEY", value: key });
   return document;
-}
-
-/**
- * The edges of a declared cluster that the graph says are held under compose,
- * each with the services whose network namespaces its ends are in, and where
- * the target answers there.
- */
-export function heldEdges(declared) {
-  const { cluster, env } = composeView(declared);
-  const plan = networkPlan(cluster, env);
-  return clusterGraph(declared, env).edges.filter(({ strength }) => strength === "capability").map(({ from, name }) => {
-    const { kind, dialer, to, hostPort } = connectionEdgeOf(from, name, plan);
-    return { name: `${from} → ${to} (${name})`, connection: name, kind, to, caller: attachedAs(dialer, plan), holder: attachedAs(to, plan), address: hostPort };
-  });
 }
 
 /** Start the cluster, hold it to what it declares, and give the exit status. */
@@ -238,8 +194,7 @@ async function main([recipe]) {
     }
   }
 
-  /** Start the cluster as its files declare it, and give the gateway's declaration. */
-  async function asDeclared() {
+  try {
     mkdirSync(workspace);
     // The bundles that work on it run as users of their images' own.
     chmodSync(workspace, 0o777);
@@ -267,11 +222,7 @@ async function main([recipe]) {
     check(refusal.error?.code === -32005, `with no authority pinned the gateway refuses a call (${unpinned.status} ${JSON.stringify(refusal.error)})`);
     allRun("with the cluster as it is declared");
     cloister("cluster", "down", "--dir", dir);
-    return declaration;
-  }
 
-  /** Start it with an authority of this script's in notme's place, and hold what it serves to its declaration. */
-  async function asCalled(declaration) {
     say("the same cluster, with an authority of this script's in notme's place");
     const authority = await testAuthority();
     const document = parseToml(readFileSync(join(dir, "cluster.toml"), "utf8"));
@@ -291,8 +242,7 @@ async function main([recipe]) {
       const answer = await fetch(request, { signal: AbortSignal.timeout(60_000) });
       return JSON.parse(await answer.text());
     };
-    const { services } = compose();
-    const { environment } = services[hostName];
+    const { environment } = compose().services[hostName];
     const AUTHORITIES = "CLOISTER_AUTHORITIES=";
     const placed = Object.keys(JSON.parse(environment.find((row) => row.startsWith(AUTHORITIES)).slice(AUTHORITIES.length)));
     const named = declaredTools(declaration, placed);
@@ -308,72 +258,15 @@ async function main([recipe]) {
     const more = listed.filter((name) => !wanted.includes(name));
     check(more.length === 0, `the gateway lists no tool the declaration does not name${more.length > 0 ? `: ${more.join(", ")}` : ""}`);
 
-    /** Call one tool as its row of WORK says: whether it did its work, and what it said. */
-    const does = async ([name, args, done]) => {
-      const { result, error } = await ask("tools/call", { name, arguments: args });
-      const said = (result?.content ?? []).map(({ text }) => text ?? "").join("\n");
-      return { ok: error === undefined && result.isError !== true && done(said), line: `${name} ${JSON.stringify(args)} answers ${JSON.stringify(error ?? said).slice(0, 400)}` };
-    };
     for (const binding of named.keys()) {
       if (!(binding in WORK)) check(false, `${binding}: this script calls no tool of it`);
-      for (const row of WORK[binding] ?? []) {
-        const { ok, line } = await does(row);
-        check(ok, line);
-      }
-    }
-
-    // A probe joins each network namespace of the cluster and dials every
-    // held edge's target, by its name and at each address its container has.
-    const cluster = await readCluster(dir);
-    const edges = heldEdges(cluster);
-    for (const { name, kind } of edges) if (kind !== "network") check(false, `${name}: held by a ${kind}, which this script does not try`);
-    const dialled = edges.filter(({ kind }) => kind === "network");
-    const rows = containers();
-    const addressesOf = ({ holder, address }) => {
-      const port = address.slice(address.lastIndexOf(":"));
-      return [address, ...Object.values(rows.get(holder)[0].NetworkSettings.Networks).map(({ IPAddress }) => `${IPAddress}${port}`)];
-    };
-    const targets = [...new Set(dialled.flatMap(addressesOf))];
-    const namespaces = Object.keys(services).filter((service) => services[service].network_mode === undefined);
-    const heard = await Promise.all(namespaces.map(async (service) => {
-      const { stdout } = await promisify(execFile)("docker", ["run", "--rm", "--network", `container:${rows.get(service)[0].Id}`, PYTHON, "python3", "-c", DIAL, ...targets]);
-      return [service, JSON.parse(stdout)];
-    }));
-    for (const edge of dialled) {
-      for (const [service, said] of heard) {
-        if (service === edge.holder) continue;
-        const answers = addressesOf(edge).map((address) => `${address} ${said[address]}`).join(", ");
-        const connected = addressesOf(edge).map((address) => said[address] === "connected");
-        if (service === edge.caller) check(connected[0], `${edge.name}: its caller, ${service}, dials ${answers}`);
-        else check(!connected.includes(true), `${edge.name}: ${service} dials ${answers}`);
+      for (const [name, args, done] of WORK[binding] ?? []) {
+        const { result, error } = await ask("tools/call", { name, arguments: args });
+        const said = (result?.content ?? []).map(({ text }) => text ?? "").join("\n");
+        check(error === undefined && result.isError !== true && done(said), `${name} ${JSON.stringify(args)} answers ${JSON.stringify(error ?? said).slice(0, 400)}`);
       }
     }
     check(JSON.stringify(allRun("when the rest is done")) === JSON.stringify(started), "and each is the container that was started");
-
-    // Each container in turn. What a bundle serves is asked of it again once
-    // `cluster up` has started what was killed.
-    const bound = envRowsOf(cluster.bundles.find(({ name }) => name === hostName));
-    for (const [service, { labels }] of Object.entries(services)) {
-      docker("kill", rows.get(service)[0].Id);
-      await up();
-      const again = await until(30_000, () => ask("tools/list", {}), (answer) => JSON.stringify(names(answer)) === JSON.stringify(wanted));
-      check(names(again).length === wanted.length, `${service} was killed and started again, and the gateway lists ${names(again).length} of the ${wanted.length} tools`);
-      const bundle = labels.find((label) => label.startsWith("cloister.bundle=")).slice("cloister.bundle=".length);
-      const edge = edges.find(({ to }) => to === bundle);
-      const binding = bound.find(({ connection }) => edge !== undefined && connection === edge.connection)?.name;
-      if (!(binding in WORK)) continue;
-      const { ok, line } = await until(30_000, () => does(WORK[binding].at(-1)), (answer) => answer.ok);
-      check(ok, `${service} was killed and started again: ${line}`);
-    }
-    allRun("once each was killed and started again");
-  }
-
-  let called = false;
-  try {
-    const declaration = await asDeclared();
-    called = envRowsOf(gatewayHost(await readCluster(dir))).some(({ name }) => name === "NOTME");
-    if (called) await asCalled(declaration);
-    else say("its gateway reaches no notme, so it admits no call (ADR-0053), and there is no more to ask of it");
   } catch (error) {
     check(false, error.stack);
   } finally {
@@ -391,7 +284,7 @@ async function main([recipe]) {
     console.error(`compose-serves: ${failures.length} of its checks failed:\n${failures.map((line) => `  - ${line.split("\n")[0]}`).join("\n")}`);
     return 1;
   }
-  say(`PASS: ${recipe ? `a scaffold of ${recipe}` : "this checkout's cluster"} runs from the images it pins${called ? ", and its gateway serves every tool it declares of them" : ""}`);
+  say(`PASS: ${recipe ? `a scaffold of ${recipe}` : "this checkout's cluster"} runs from the images it pins, and its gateway serves every tool it declares of them`);
   return 0;
 }
 

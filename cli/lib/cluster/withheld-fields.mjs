@@ -93,21 +93,6 @@ export const WITHHELD = Object.freeze({
       `the backend's mode is protocolMode, one of "current", "next" and "auto" (ADR-0015, amended 2026-12-23). ` +
       `Remove protocolModeRetired`,
   },
-  // It put a bundle in another's network namespace, for a program that serves
-  // on loopback alone. The port says so now, and its placement presents it.
-  "PlacementSpec.sharesNetworkOf": {
-    decision: "ADR-0091 §4",
-    refusal: ({ row }, raw) => {
-      const bundle = (Array.isArray(raw.bundles) ? raw.bundles : []).find((b) => isTable(b) && Array.isArray(b.placements) && b.placements.includes(row));
-      return (
-        `bundle ${JSON.stringify(bundle?.name)} placement env ${JSON.stringify(isTable(row) ? row.env : undefined)} sets ` +
-        `sharesNetworkOf, which is retired: a bundle in another's network namespace reaches all that the other does, and ` +
-        `each has a namespace of its own now. Where the bundle serves a port on loopback alone, write loopbackOnly = true ` +
-        `on that [[bundles.ports]] row, and \${CLOISTER_ADDR_<port>} where its program is told to listen. Remove ` +
-        `sharesNetworkOf (ADR-0091 §4)`
-      );
-    },
-  },
   // A Worker's code is declared where workerd reads it, in its host's workerd
   // config. The parser refused only a path that was not empty.
   "WorkerdBundle.entryPoint": {

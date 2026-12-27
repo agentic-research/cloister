@@ -116,7 +116,7 @@ function plan(toml, bundle, extra = {}) {
 test("toml-to-cluster accepts the fixture and carries ports + connections", async () => {
   const cluster = await parseTomlToCluster(fixtureToml());
   assert.deepEqual(cluster.bundles.find((b) => b.name === "dolt").ports, [
-    { name: "mysql", port: 3306, appProtocol: "art.mysql", expose: "cluster", socket: "", loopbackOnly: false },
+    { name: "mysql", port: 3306, appProtocol: "art.mysql", expose: "cluster", socket: "" },
   ]);
   assert.deepEqual(cluster.connections, [
     {
@@ -564,13 +564,13 @@ test("N4: cluster-to-toml drops only empty scalars from port/connection rows, ne
     metadata: { name: "n4", version: "0.0.1" },
     bundles: [{
       name: "a", kind: { external: {} }, tier: "cluster",
-      ports: [{ name: "p", port: 1, appProtocol: "", expose: "", future: { nested: ["x"] }, flag: true, off: false }],
+      ports: [{ name: "p", port: 1, appProtocol: "", expose: "", future: { nested: ["x"] }, flag: false }],
     }],
     wires: [],
     connections: [{ from: "a", name: "c", appProtocol: "art.tcp", minStrength: "", targets: [{ env: "local", bundle: "b", port: "p", extra: { k: 1 } }] }],
   });
   const parsed = JSON.parse(JSON.stringify(parseToml(text))); // plain prototypes
-  assert.deepEqual(parsed.bundles[0].ports[0], { flag: true, future: { nested: ["x"] }, name: "p", port: 1 });
+  assert.deepEqual(parsed.bundles[0].ports[0], { flag: false, future: { nested: ["x"] }, name: "p", port: 1 });
   assert.deepEqual(parsed.connections[0], {
     appProtocol: "art.tcp", from: "a", name: "c",
     targets: [{ bundle: "b", env: "local", extra: { k: 1 }, port: "p" }],

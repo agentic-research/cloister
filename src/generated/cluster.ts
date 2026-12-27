@@ -52,8 +52,7 @@ export const cluster: Cluster = {
           "port": 8787,
           "appProtocol": "art.http",
           "expose": "edge",
-          "socket": "",
-          "loopbackOnly": false
+          "socket": ""
         }
       ],
       "placements": [],
@@ -134,8 +133,7 @@ export const cluster: Cluster = {
           "port": 8788,
           "appProtocol": "art.http",
           "expose": "cluster",
-          "socket": "",
-          "loopbackOnly": false
+          "socket": ""
         }
       ],
       "placements": [],
@@ -186,8 +184,7 @@ export const cluster: Cluster = {
           "port": 7532,
           "appProtocol": "art.http",
           "expose": "cluster",
-          "socket": "",
-          "loopbackOnly": true
+          "socket": ""
         }
       ],
       "placements": [
@@ -208,7 +205,7 @@ export const cluster: Cluster = {
           "manifest": "",
           "ports": [],
           "name": "",
-          "sharesNetworkOf": "",
+          "sharesNetworkOf": "cloister-router",
           "container": "",
           "secrets": [],
           "extraManifests": []
@@ -267,8 +264,7 @@ export const cluster: Cluster = {
           "port": 8383,
           "appProtocol": "art.http",
           "expose": "cluster",
-          "socket": "",
-          "loopbackOnly": false
+          "socket": ""
         }
       ],
       "placements": [],
@@ -739,7 +735,7 @@ export const cluster: Cluster = {
           }
         }
       ],
-      "minStrength": "capability"
+      "minStrength": ""
     },
     {
       "from": "cloister-router",
@@ -757,7 +753,7 @@ export const cluster: Cluster = {
           }
         }
       ],
-      "minStrength": "capability"
+      "minStrength": ""
     },
     {
       "from": "cloister-router",
@@ -775,7 +771,7 @@ export const cluster: Cluster = {
           }
         }
       ],
-      "minStrength": "capability"
+      "minStrength": ""
     }
   ],
   "inspect": {

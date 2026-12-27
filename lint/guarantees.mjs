@@ -162,12 +162,16 @@ export const GUARANTEES = Object.freeze([
         checks: [
           test(EMIT_COMPOSE, "emitCompose: a connection over HTTP gets a network of its two ends, and everyone else a network alone"),
           test(EMIT_COMPOSE, "emitCompose: only a port declared `edge` is published, and on the host's loopback"),
-          test(EMIT_COMPOSE, "emitCompose: a relay presents a port its program serves on loopback alone, and holds the bundle's network namespace"),
           ci("compose-hold", "smoke:compose-hold"),
-          ci("compose-serves", "smoke:compose-serves"),
         ],
         gaps: [
           gap("Compose's networks are bridge networks, which a container leaves for any address", EGRESS_EXIT),
+          gap(
+            "A bundle whose placement row names `sharesNetworkOf` is on every network of the bundle it joins, so it " +
+              "reaches what that one is granted, as mache does each peer of the gateway in this repository's cluster",
+            "ADR-0075 §16 names the two ways to take mache out of the gateway's namespace, which is what holds that " +
+              "cluster's edges",
+          ),
         ],
       },
       kubernetes: {

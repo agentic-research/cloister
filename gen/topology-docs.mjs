@@ -63,7 +63,6 @@ function portText(port, bundle) {
   const facts = [where];
   if (port.appProtocol) facts.push(code(port.appProtocol));
   facts.push(`exposed ${code(port.expose || "none")}`);
-  if (port.loopbackOnly) facts.push("served on loopback alone");
   return `${code(port.name)}: ${facts.join(", ")}`;
 }
 
@@ -81,6 +80,7 @@ export const PLACEMENT_FACTS = Object.freeze({
   env: () => [],
   kind: (row) => [code(row.kind)],
   name: (row) => (row.name ? [`named ${code(row.name)} there`] : []),
+  sharesNetworkOf: (row) => (row.sharesNetworkOf ? [`in ${code(row.sharesNetworkOf)}'s network namespace`] : []),
   manifest: (row) => (row.manifest ? [`manifest ${code(row.manifest)}`] : []),
   extraManifests: (row) => ((row.extraManifests ?? []).length ? [`extra manifests ${row.extraManifests.map(code).join(" and ")}`] : []),
   container: (row) => (row.container ? [`its container is ${code(row.container)}`] : []),

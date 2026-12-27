@@ -52,10 +52,10 @@ import {
   strengthsIn,
   toLabel,
 } from "./connections.mjs";
-import { connectionEdgeOf, networkPlan } from "./http-networks.mjs";
+import { connectionEdgeOf, networkExposure, networkPlan } from "./http-networks.mjs";
 import { composeView } from "./compose-placement.mjs";
 import { dialerOf, hostOf, insideHostHold, leavingHostHold } from "./hosts.mjs";
-import { connectionSocketExposure, socketPlan } from "./socket-dirs.mjs";
+import { bundleServices, connectionSocketExposure, socketPlan } from "./socket-dirs.mjs";
 
 const quoted = (names) => names.map((name) => `"${name}"`).join(" and ");
 
@@ -114,17 +114,18 @@ function socketHeld({ dir, bound, callers, undeclared }) {
 
 /**
  * A connection between two compose bundles: what the plans the emitter writes
- * from say holds it. Its network (ADR-0075 §6, §7), or, to a port served on a
- * unix socket, who mounts the socket's directory (§5, §11). Read from
- * `socket-dirs.mjs` and `http-networks.mjs`, the functions the emitter mounts
- * volumes and attaches networks from, so this cannot describe a compose file
- * other than the one written.
+ * from say holds it. Its network (ADR-0075 §6, §7), the caller's own
+ * namespace (§8), or, to a port served on a unix socket, who mounts the
+ * socket's directory (§5, §11). Read from `socket-dirs.mjs` and
+ * `http-networks.mjs`, the functions the emitter mounts volumes and attaches
+ * networks from, so this cannot describe a compose file other than the one
+ * written.
  *
  * The bundle-isolation rails (Inv 1, 4, 5) hold the WORKER's bindings to the
  * declared connections, which is a different thing: they bound what the
  * gateway's own code can name, not what a container beside it can dial.
  */
-function composeConnection(c, nets, plan) {
+function composeConnection(c, nets, plan, services) {
   const edge = connectionEdgeOf(c.from, c.name, nets);
   if (!edge) return { strength: "none", why: `the compose file is written for env "${nets.env}", and this connection has no target there` };
   if (edge.kind === "socket") {
@@ -135,15 +136,18 @@ function composeConnection(c, nets, plan) {
     return { over, ...socketHeld(reach) };
   }
   const over = edge.address || edge.hostPort || "";
+  if (edge.kind === "namespace") {
+    return { over, strength: "none", why: `"${edge.to}" runs inside "${edge.dialer}"'s network namespace. Who else reaches it depends on the address it listens on, and compose does not constrain that: on any address but loopback, every container on a network "${edge.dialer}" is on can` };
+  }
   if (edge.kind !== "network") return { over, strength: "none", why: `${edge.reason}, so compose cannot carry it` };
-  const relayed = (nets.relays.get(edge.to) ?? []).some((relay) => relay.name === edge.portName);
+  const { network, undeclared } = networkExposure(edge, nets, services);
+  if (undeclared.length) {
+    return { over, strength: "none", why: `${quoted(undeclared)} ${undeclared.length === 1 ? "shares" : "share"} the network namespace of an end of this connection, so ${undeclared.length === 1 ? "it is" : "they are"} on network ${network} too, with no connection to "${edge.to}"` };
+  }
   return {
     over,
     strength: "capability",
-    why:
-      `only "${edge.dialer}" and "${edge.to}" are on network ${edge.network}, and no container is on a shared one, so a bundle with no connection has no route to the port. ` +
-      `The network joins them both ways: "${edge.to}" can reach "${edge.dialer}"'s ports too` +
-      (relayed ? `. "${edge.to}" serves the port on loopback alone, and a relay in its network namespace presents it (ADR-0091)` : ""),
+    why: `only "${edge.dialer}" and "${edge.to}" are on network ${network}, and no container is on a shared one, so a bundle with no connection has no route to the port. The network joins them both ways: "${edge.to}" can reach "${edge.dialer}"'s ports too`,
   };
 }
 
@@ -194,6 +198,7 @@ export function clusterGraph(cluster, env) {
   const view = composeView(cluster);
   const plan = socketPlan(view.cluster, view.env);
   const nets = networkPlan(view.cluster, view.env);
+  const services = bundleServices(view.cluster, view.env);
   const edges = [];
   const elsewhere = [];
   const connections = normalizeConnections(cluster.connections ?? []);
@@ -264,7 +269,7 @@ export function clusterGraph(cluster, env) {
     const lowered = fromKind !== null && toKind !== null && (joinable(fromKind, toKind) || bridged) && unwritten.length === 0;
     // Between two compose bundles the strength is a fact about this edge,
     // read from the network plan the emitter attaches services from.
-    const composed = fromKind === "compose" && toKind === "compose" ? composeConnection(c, nets, plan) : null;
+    const composed = fromKind === "compose" && toKind === "compose" ? composeConnection(c, nets, plan, services) : null;
     const held = !composed && lowered ? strengthIn(fromKind, toKind, target.bundle) : null;
     const placed = composed ? composed.strength : held ? held.strength : "none";
     // The process that dials, when it is a host's workerd, dials for each of

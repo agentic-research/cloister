@@ -125,18 +125,17 @@ compose-managed), mache's bundle is what actually runs the container;
 it was kept when the hand-written `[[routes.mcp.backends]]` mache
 shell was retired in favor of the resolver-generated backends. mache
 serves only on loopback (`mache serve` refuses any other listen address),
-so its port says `loopbackOnly = true`, and under compose a relay presents
-the port to the gateway at `mache:7532`: a container beside it, `mache.mcp`,
-that runs the gateway's image with a config of its own
-([ADR-0091](../adr/0091-a-port-served-on-loopback-alone-is-presented-by-its-placement.md)).
+so its compose placement joins the gateway's network namespace
+(`sharesNetworkOf = "cloister-router"`), and compose gives the gateway's
+binding `127.0.0.1:7532` ([ADR-0075](../adr/0075-one-graph.md) §8, §14,
+§16).
 
 ## Upstream project
 
 - Repo: [github.com/agentic-research/mache](https://github.com/agentic-research/mache)
 - Process: `mache serve --http ${CLOISTER_ADDR_mcp} --path /work`, the
-  address being the one its placement gives port `mcp`: `127.0.0.1:7532` in a
-  microVM and on this host, and `127.0.0.1:7533` under compose, where the relay
-  has the port's own number
+  address being the one its placement gives port `mcp`: `127.0.0.1:7532`
+  under compose, in the gateway's namespace, and in a microVM
   ([ADR-0078](../adr/0078-needs-are-declared-once-every-placement-provides-them.md) §5)
 - Transport: MCP Streamable HTTP (mark3labs/mcp-go server)
 - `server.json`'s `_meta.art.cloister/v1.groups[]`: navigation,
@@ -146,9 +145,11 @@ that runs the gateway's image with a config of its own
 
 Same lease-gating posture as every MCP tenant — the gate is on
 cloister's `/mcp` endpoint, not mache's. mache itself trusts whoever
-can reach its port. Under compose that is the gateway, the one other bundle
-on its network, and in a microVM it is whoever its served grant admits;
-`cloister cluster graph` says which for each environment. Inside the gateway,
+can reach its port. It serves only on loopback, so under compose that is
+whatever runs in the gateway's network namespace, which mache joins, and
+in a microVM it is whoever its served grant admits; `cloister cluster
+graph` says which for each environment
+([ADR-0075](../adr/0075-one-graph.md) §16). Inside the gateway,
 ADR-0013's V8-isolate + Service-binding-as-syscall decides which Worker
 reaches it.
 
