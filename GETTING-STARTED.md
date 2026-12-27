@@ -1344,6 +1344,7 @@ To add a service (`rsry_*`, `mache_*`, `crumb_*`, …):
    kind          = "mcpProxy"
 
    [routes.mcp.backends.mcpProxy]
+   serviceBinding  = "CRUMB_MCP"
    urlBinding      = "CRUMB_MCP_URL"
    dynamicTools    = true
    stripPrefix     = "crumb_"
@@ -1374,6 +1375,11 @@ To add a service (`rsry_*`, `mache_*`, `crumb_*`, …):
        ([ADR-0075](docs/adr/0075-one-graph.md) §17). No placement knows
        where such a peer listens, so each leaves it unwired, at
        `127.0.0.1:0`; a run on this host gives it (`dev/serve-local.mjs`).
+
+     `task cluster:toml` refuses a backend whose `serviceBinding` neither
+     gives, and names what is missing
+     ([ADR-0090](docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)
+     §8).
 
      Inv 16 (`lint/bundle-isolation.mjs`) holds both: each input's
      `serviceBinding` is bound, a generated binding is declared nowhere by

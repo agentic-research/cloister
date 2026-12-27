@@ -36,6 +36,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 
+import { listRecipes } from "../../commands/init.mjs";
 import { generateClusterArtifacts, renderGateway } from "../../lib/cluster/generate.mjs";
 import {
   BUILT_MODULES_MARKER,
@@ -46,6 +47,7 @@ import {
   KEY_SOURCE_BINDING,
   WORKER_MODULE,
   codeCapnp,
+  declaredServiceNames,
   keySourceHelperScheme,
   keySourceVariable,
   renderGatewayConfig,
@@ -60,9 +62,11 @@ import { parseTomlToCluster, renderClusterTs } from "../../lib/cluster/toml-to-c
 import { hostStart } from "../../lib/cluster/worker-connections.mjs";
 import { BINDINGS_MARKER, SERVICES_MARKER } from "../../lib/cluster/workerd-bindings.mjs";
 import { NO_NETWORK_SERVICE, capnpString, noNetworkServiceValue } from "../../lib/cluster/workerd-no-network.mjs";
+import { envReads } from "../../../lint/lib/env-reads.mjs";
 import { IMPLICIT_SERVICE, IMPLICIT_SERVICE_TEXT, evalCheckoutConfig, evalConstant, evalGatewayConfig, evalWorkerdConfig, evalWorkerdValue } from "../../../lint/lib/workerd-config.mjs";
 import { HELD, OUTBOUND_PROBE, TARGET_BODY, WORKERD_VERSION, compatibilityDate, get, getJson, sandbox, startWorkerd, stopWorkerd, target } from "../../../lint/lib/workerd-run.mjs";
 import { HELPER_SCHEMES } from "../../../vault/src/kek-source.ts";
+import { bundleIn, editToml } from "../fixtures/parsed.mjs";
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const RAIL = join(REPO, "lint", "bundle-isolation.mjs");
@@ -725,6 +729,77 @@ test("an httpProxy route is refused: it reaches its upstream by a URL var, which
   // In its minimal form, a route whose fields are all empty is the kind alone.
   assert.throws(() => renderGatewayConfig(BASE, cluster, route({ httpProxy: {} })), /as httpProxy, which reaches its upstream by the URL var ""/);
   assert.doesNotThrow(() => renderGatewayConfig(BASE, cluster, route({ serviceBindingProxy: { binding: "PEER", stripPrefix: "/proxy" } })));
+});
+
+/** A declaration with each kind of route and backend that asks a peer, each peer's binding named by what asks it. */
+const EVERY_PEER = {
+  routes: [
+    { path: "/peer", kind: { serviceBindingProxy: { binding: "PROXIED", stripPrefix: "/peer" } } },
+    { path: "/", kind: { tenantDispatch: { tenants: [{ name: "alice", mode: "sni", matchValue: "alice.example", binding: "T_ALICE" }] } } },
+    {
+      path: "/mcp",
+      kind: {
+        mcp: {
+          backends: [
+            { name: "own", handlesPrefix: "own_", kind: { durableObject: { binding: "BEAD_STORE", keyArg: "repo" } } },
+            { name: "proxy", handlesPrefix: "proxy_", kind: { mcpProxy: { serviceBinding: "PROXY_MCP", urlBinding: "PROXY_URL", dynamicTools: true } } },
+            { name: "bound", handlesPrefix: "bound_", kind: { serviceBinding: { binding: "BOUND_MCP" } } },
+            { name: "uds", handlesPrefix: "uds_", kind: { udsForward: { companionBinding: "UDS_COMPANION", companionUrlBinding: "UDS_URL", socketPath: "/run/x.sock" } } },
+            { name: "net", handlesPrefix: "net_", kind: { leylineNet: { companionBinding: "NET_COMPANION", companionUrlBinding: "NET_URL", upstreamId: "y" } } },
+          ],
+        },
+      },
+    },
+  ],
+};
+
+test("the services the render holds a declaration to are the names the gateway's code reads as one under workerd, by the type of each field", () => {
+  const { declaredNames } = envReads(REPO);
+  const places = (rows) => rows.map(({ at, name }) => `${at} = ${name}`).sort();
+  const shipped = [".", ...listRecipes(join(REPO, "recipes")).map((name) => join("recipes", name))].map(declarationIn);
+  for (const declaration of [EVERY_PEER, ...shipped]) {
+    const read = declaredNames(declaration, "gateway.json").filter(({ kind, paths }) => kind === "service" && paths.includes("workerd"));
+    assert.ok(read.length > 0);
+    assert.deepEqual(places(declaredServiceNames(declaration)), places(read));
+  }
+});
+
+test("a declaration that names a service the cluster gives no binding for is refused, naming what names it and what gives one (§8, amended 2026-12-27)", async () => {
+  const cluster = await parseTomlToCluster(GATEWAY_CLUSTER);
+  const names = declaredServiceNames(EVERY_PEER);
+  assert.deepEqual(names.map(({ by, field, name, url }) => [by, field, name, url]), [
+    ['the route "/peer"', "binding", "PROXIED", ""],
+    ['tenant "alice" of the route "/"', "binding", "T_ALICE", ""],
+    ['backend "proxy" of the route "/mcp"', "serviceBinding", "PROXY_MCP", "PROXY_URL"],
+    ['backend "bound" of the route "/mcp"', "binding", "BOUND_MCP", ""],
+    ['backend "uds" of the route "/mcp"', "companionBinding", "UDS_COMPANION", "UDS_URL"],
+    ['backend "net" of the route "/mcp"', "companionBinding", "NET_COMPANION", "NET_URL"],
+  ]);
+  /** EVERY_PEER with each name in it that is not `left` written as the one the cluster's connection gives. */
+  const naming = (left) => JSON.parse(JSON.stringify(EVERY_PEER), (_, value) => (names.some(({ name }) => name === value && name !== left) ? "PEER" : value));
+  const what = (gives) => `, so under workerd it would reach nothing. A service is bound by an env row of "gateway" that names a connection (ADR-0075 §14), or by the serviceBinding of an input that runs in no bundle (§17). ${gives} (ADR-0090 §8)`;
+  const givesOne = what("This cluster's are PEER");
+  assert.doesNotThrow(() => renderGatewayConfig(BASE, cluster, naming(undefined)));
+  for (const { by, field, name } of names) {
+    assert.throws(() => renderGatewayConfig(BASE, cluster, naming(name)), new Error(`gateway.json: ${by} names "${name}" as its ${field}, and the cluster gives the gateway no service of that name${givesOne}`));
+  }
+  // One that gives a URL's name alone is reached where a deployment holds URLs.
+  const alone = naming(undefined);
+  const backends = alone.routes[2].kind.mcp.backends;
+  delete backends[1].kind.mcpProxy.serviceBinding;
+  assert.throws(() => renderGatewayConfig(BASE, cluster, alone), new Error(`gateway.json: backend "proxy" of the route "/mcp" gives no serviceBinding, only the URL var "PROXY_URL", and a workerd config holds no URL (ADR-0090 §5)${givesOne}`));
+  // A name an input brings is the operator's to change in that input's table, so the refusal names the input.
+  const crumb = (names) => ({ ...cluster, inputs: [{ name: "crumb", tenancy: { host: "peer" }, ...names }] });
+  assert.throws(() => renderGatewayConfig(BASE, crumb({ serviceBinding: "PROXY_MCP" }), naming("PROXY_MCP")), new Error(`gateway.json: backend "proxy" of the route "/mcp", which input "crumb" brings, names "PROXY_MCP" as its serviceBinding, and the cluster gives the gateway no service of that name${givesOne}`));
+  assert.throws(() => renderGatewayConfig(BASE, crumb({ urlBinding: "PROXY_URL" }), alone), new Error(`gateway.json: backend "proxy" of the route "/mcp", which input "crumb" brings, gives no serviceBinding, only the URL var "PROXY_URL", and a workerd config holds no URL (ADR-0090 §5)${givesOne}`));
+  delete backends[1].kind.mcpProxy.urlBinding;
+  assert.throws(() => renderGatewayConfig(BASE, crumb({ serviceBinding: "", urlBinding: "" }), alone), new Error(`gateway.json: backend "proxy" of the route "/mcp" gives no serviceBinding${givesOne}`));
+  // A cluster that gives the gateway no service at all says so.
+  const none = await parseTomlToCluster(editToml(GATEWAY_CLUSTER, (doc) => {
+    bundleIn(doc, "gateway").external.env = [];
+    doc.connections = [];
+  }));
+  assert.throws(() => renderGatewayConfig(BASE, none, naming(undefined)), new Error(`gateway.json: the route "/peer" names "PEER" as its binding, and the cluster gives the gateway no service of that name${what("This cluster declares neither")}`));
 });
 
 test("a connection the gateway's binding cannot carry is refused with the rule's message, by the parser and by the render", async () => {
