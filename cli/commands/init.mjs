@@ -30,9 +30,11 @@ import {
 } from "node:fs";
 import { resolve, join, dirname, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { lockDifferences } from "../lib/cluster/cluster-lock.mjs";
 import { clusterToToml } from "../lib/cluster/cluster-to-toml.mjs";
 import { COMPOSE_ENV, checkableBundle, publishedPorts } from "../lib/cluster/connections.mjs";
 import { ClusterGenerationError, generateClusterArtifacts } from "../lib/cluster/generate.mjs";
+import { readLock } from "../lib/cluster/lockfile.mjs";
 import { parseTomlToCluster } from "../lib/cluster/toml-to-cluster.mjs";
 import { FlagsError, parseFlags } from "../lib/flags.mjs";
 import { startedAsScript } from "../lib/started-as-script.mjs";
@@ -43,6 +45,8 @@ import { helpFor } from "../help.mjs";
 // Recipes live at <repo-root>/recipes/. findRecipesRoot deliberately walks up
 // from this product module so source and installed layouts share one path.
 const HERE = dirname(fileURLToPath(import.meta.url));
+
+const LOCKFILE = "cluster.lock.toml";
 
 /**
  * Walk up from `start` looking for a directory containing both
@@ -69,7 +73,9 @@ export function findRecipesRoot(start) {
 
 /**
  * Files copied from the recipe into a scaffold, as paths under the recipe's
- * directory: the declaration and its README (which a recipe may leave out).
+ * directory: the declaration, its lock, which a recipe whose cluster.toml
+ * declares an input ships (ADR-0026, amended 2026-12-27), and its README. A
+ * recipe may leave out all but the declaration.
  *
  * What the declaration renders (gateway/gateway.json, the gateway's
  * declaration, ADR-0090, and cluster.compose.yaml) is not copied. It is
@@ -77,7 +83,7 @@ export function findRecipesRoot(start) {
  * so it is what the scaffold's own cluster.toml renders there, and its lock
  * when it has one: what `cluster up` holds it to.
  */
-export const RECIPE_FILES = Object.freeze(["cluster.toml", "README.md"]);
+export const RECIPE_FILES = Object.freeze(["cluster.toml", LOCKFILE, "README.md"]);
 
 /**
  * Files copied into every scaffold from `recipes/_shared/`, regardless of
@@ -220,6 +226,7 @@ export async function runInit(opts, runOpts = {}) {
   // written: a refusal leaves no scaffold behind.
   const source = readFileSync(join(srcDir, "cluster.toml"), "utf8");
   const declaration = opts.port === null ? source : await withHostPort(source, opts.port, opts.recipe);
+  if (!existsSync(join(srcDir, LOCKFILE))) await holdLockLeft(outDir, declaration, opts.recipe);
 
   mkdirSync(outDir, { recursive: true });
   const written = [];
@@ -234,7 +241,7 @@ export async function runInit(opts, runOpts = {}) {
       write(filename, declaration);
       continue;
     }
-    // A recipe may leave out its README; listRecipes holds the rest.
+    // A recipe may leave out its lock and its README; listRecipes holds the rest.
     const src = join(srcDir, filename);
     if (existsSync(src)) write(filename, readFileSync(src, "utf8"));
   }
@@ -284,6 +291,35 @@ export async function runInit(opts, runOpts = {}) {
   log("  cloister cluster up --dir .");
 
   return written;
+}
+
+/**
+ * Refuse a cluster.lock.toml that --force leaves in `outDir`, where the recipe
+ * ships none to write over it, when it is not the lock of the declaration the
+ * scaffold gets: the render would refuse it once the scaffold was half written
+ * (ADR-0026, amended 2026-12-27). It is not removed: it may record what no
+ * resolve writes again, a local build's digest or an imported rootfs.
+ *
+ * @param {string} outDir
+ * @param {string} declaration the cluster.toml to be written there
+ * @param {string} recipe its name, for the refusal
+ */
+async function holdLockLeft(outDir, declaration, recipe) {
+  const path = join(outDir, LOCKFILE);
+  let differences;
+  try {
+    const lock = readLock(path);
+    if (lock === null) return;
+    differences = lockDifferences(await parseTomlToCluster(declaration), lock);
+  } catch (error) {
+    throw new UsageError(error.message);
+  }
+  if (differences.length === 0) return;
+  throw new UsageError(
+    `${path} is the lock of another cluster.toml than recipe ${recipe}'s, which ships none:\n` +
+      `${differences.map((said) => `  - ${said}`).join("\n")}\n` +
+      "Move it away, or give another --out.",
+  );
 }
 
 /**

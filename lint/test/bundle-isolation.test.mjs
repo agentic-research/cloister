@@ -23,7 +23,7 @@
 
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
-import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, realpathSync, writeFileSync, symlinkSync, rmSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { resolve, dirname, join as tmpResolve } from "node:path";
@@ -3999,6 +3999,29 @@ test("a config whose Workers two hosts claim is refused, each claim named (ADR-0
     `"cloister-router" claims "cloister" (bundle "cloister-router"); "edge" claims "cloister" (bundle "edge-tool")`,
     [GATEWAY],
   );
+});
+
+test("a cluster with no lock of its own renders no config, and the rail says so in the render's words (ADR-0026)", () => {
+  const cluster = { bundles: [GATEWAY], inputs: [{ name: "tools" }] };
+  const { workDir, clusterTsPath, cleanup } = makeScenario({
+    clusterTs: clusterTs(cluster),
+    configCapnp: configCapnp({ workers: [{ name: "cloister", bindings: [] }] }),
+  });
+  try {
+    rmSync(resolve(workDir, GATEWAY_CONFIG_FILE));
+    const r = runLint(workDir, clusterTsPath);
+    assert.equal(r.status, 1, r.stderr);
+    assert.ok(
+      r.stderr.includes(
+        "there is no gateway/config.capnp, the config it serves (ADR-0090 §2). cluster.toml renders none: " +
+        `there is no ${resolve(realpathSync(workDir), "cluster.lock.toml")}, and cluster.toml declares an input (tools)`,
+      ),
+      r.stderr,
+    );
+    assert.equal(r.stderr.match(VIOLATIONS)?.[1], "1", r.stderr);
+  } finally {
+    cleanup();
+  }
 });
 
 test("a Worker in another bundle's workerd is not joined to this config, and is reported", () => {

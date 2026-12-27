@@ -103,8 +103,8 @@ name = "mcp"
 socket = "/run/cloister-uds/rosary.sock"
 
 [inputs.llo]
-ref = "github://agentic-research/ley-line-open@main"
-version = "0.4.5"
+ref = "github://agentic-research/ley-line-open/server.json@c5a14f6039c1071912d8d21a9f311b90cd004761"
+version = "0.32.0"
 urlBinding = "LLO_MCP_URL"
 serviceBinding = "LSP_MCP"
 
@@ -238,50 +238,6 @@ name = "bead_close"
 description = "Add a comment to a bead."
 inputSchemaJson = ""
 name = "bead_comment"
-
-[[routes.mcp.backends]]
-handlesPrefix = "lsp_"
-kind = "mcpProxy"
-name = "lsp"
-
-[routes.mcp.backends.mcpProxy]
-claims = []
-dynamicTools = true
-protocolMode = "current"
-requiresSession = false
-serviceBinding = "LSP_MCP"
-stripPrefix = ""
-tools = []
-urlBinding = "LLO_MCP_URL"
-
-[[routes.mcp.backends]]
-handlesPrefix = ""
-kind = "mcpProxy"
-name = "leyline-lifecycle"
-
-[routes.mcp.backends.mcpProxy]
-claims = []
-dynamicTools = false
-protocolMode = "current"
-requiresSession = false
-serviceBinding = "LSP_MCP"
-stripPrefix = ""
-urlBinding = "LLO_MCP_URL"
-
-[[routes.mcp.backends.mcpProxy.tools]]
-description = "Re-run tree-sitter parsing over the source tree (or a single file via `source`)."
-inputSchemaJson = ""
-name = "reparse"
-
-[[routes.mcp.backends.mcpProxy.tools]]
-description = "Run an enrichment pass (e.g. `lsp`, `embed`) optionally scoped to specific files."
-inputSchemaJson = ""
-name = "enrich"
-
-[[routes.mcp.backends.mcpProxy.tools]]
-description = "Daemon lifecycle status: phase, head_sha, last_reparse_at_ms, per-pass enrichment."
-inputSchemaJson = ""
-name = "status"
 
 [[routes.mcp.backends]]
 handlesPrefix = "mache_"

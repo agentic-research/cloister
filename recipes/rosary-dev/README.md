@@ -1,21 +1,31 @@
 # Recipe: `rosary-dev`
 
 Full ART development cluster: a smaller form of the cluster the repository
-root declares in `cluster.toml` — bead + mache + lsp + lifecycle +
-identity. Pick this when you want the surface the cloister authors use
-day-to-day.
+root declares in `cluster.toml` — the bead store, mache, rosary,
+ley-line-open's tools and the identity routes. Pick this when you want the
+surface the cloister authors use day-to-day.
 
 ## Operator surface
 
 After scaffolding, edit `cluster.toml` — the operator-readable
-declaration of bundles, connections, storage, inputs (e.g. `[inputs.llo]` for
-the ley-line-open language server), and routes. Three files are generated
+declaration of bundles, connections, storage, inputs (`[inputs.llo]`, for
+ley-line-open's tools), and routes. Three files are generated
 from it and ship in the scaffold: the gateway's directory, `gateway/` (its
 declaration, `gateway.json`, and the workerd config its image serves,
 `config.capnp`), and `cluster.compose.yaml`. After each edit, run
 `cloister cluster generate` to rewrite them. It checks the declaration
 with the reader the gateway uses, and leaves the files alone if a check
-fails. `cloister cluster up` refuses a `cluster.compose.yaml` that
+fails.
+
+The scaffold also has a lock, `cluster.lock.toml`: the digest of the
+`server.json` that `[inputs.llo]` names, and the backends that document
+declares. After you add, edit or remove an input, run
+`cloister cluster resolve`, which reads each input's `server.json` and writes
+the lock again, and then `cloister cluster generate`, which refuses a lock
+that is not `cluster.toml`'s
+([ADR-0026](../../docs/adr/0026-tool-composition-model.md), amended 2026-12-27).
+
+`cloister cluster up` refuses a `cluster.compose.yaml` that
 `cluster.toml` no longer renders. The gateway runs what `gateway/`
 declares: `cluster.compose.yaml` gives the directory to `cloister-router`,
 read-only, at `/etc/cloister`, where the image's command serves
@@ -76,10 +86,11 @@ publishes no identity, and the routes 404 by design.
 MCP backends advertised on `/mcp`:
 
 - `bead_*` — DO-backed BeadStore (intra-cluster, no external upstream)
-- `lsp_*` + `reparse` / `enrich` / `status` — ley-line-open's daemon, which
-  runs in no bundle. The compose file gives the gateway no address for it
-  ([ADR-0075](../../docs/adr/0075-one-graph.md) §17), so under compose `lsp_*`
-  is not listed, and a call of the other three fails
+- `lsp_*`, `sheaf_*`, `hdc_*`, `query`, `status` and the other tools of
+  ley-line-open's daemon, as the `server.json` the lock pins names them. The
+  daemon runs in no bundle, and the compose file gives the gateway no address
+  for it ([ADR-0075](../../docs/adr/0075-one-graph.md) §17), so under compose
+  none of them is listed, and a call of one fails
 - `mache_*` — mache's tools, through the gateway's connection to it
   (`MACHE_MCP`, dynamic tools)
 - `rsry_*` — rosary's tools, through the gateway's connection to it

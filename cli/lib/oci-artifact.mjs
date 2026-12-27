@@ -569,8 +569,8 @@ export function decidedImage(lock, bundle, cluster) {
     ? `the inputs that run in it name ${linked.size} images (` +
       `${[...linked].map(([ref, names]) => `${names.join(", ")}: ${ref}`).join("; ")}), and a bundle runs one: ` +
       `declare its image (ADR-0038, ADR-0089 §5)`
-    : `no input that runs in it has an image pinned in cluster.lock.toml. Declare its image, or run ` +
-      `\`cloister cluster resolve\` (ADR-0083 §1)`;
+    : `cluster.lock.toml records no image of an input that runs in it. Declare its image, or run in it an ` +
+      `input whose server.json names one (ADR-0083 §1)`;
   return { source: null, why: `bundle "${bundle}" has no image to run: it declares no [bundles.external] image, and ${why}`, linked };
 }
 

@@ -4,10 +4,10 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { writeGeneratedFile } from "../atomic-write.mjs";
+import { clusterLock } from "./cluster-lock.mjs";
 import { clusterToToml } from "./cluster-to-toml.mjs";
 import { GATEWAY_DECLARATION, lockedGeneratedBackends, renderGatewayDeclaration } from "./emit-gateway.mjs";
 import { generatedCompose } from "./emit-compose.mjs";
-import { readLock } from "./lockfile.mjs";
 import { ociPins } from "../oci-artifact.mjs";
 import { GATEWAY_CONFIG_FILE, renderGatewayConfig } from "./gateway-config.mjs";
 import { gatewayHost } from "./gateway-host.mjs";
@@ -82,19 +82,19 @@ export async function generateClusterArtifacts({
     throw new ClusterGenerationError(`${paths.toml}: ${error.message}`);
   }
 
-  // The lock is read once, as every command reads it (`readLock`). Every pin
-  // it holds reaches the render as one object, so a pin added to `ociPins`
-  // cannot be dropped by a destructuring list here. One was: operator image
-  // pins (ADR-0083 §2) reached emit-compose's own main and not this path,
-  // which writes the committed file.
+  // The lock is read once, held to this cluster.toml (`clusterLock`): the
+  // backends an input brings are the lock's, so a lock of another cluster.toml
+  // would render what this one does not say. Every pin it holds reaches the
+  // render as one object, so a pin added to `ociPins` cannot be dropped by a
+  // destructuring list here. One was: operator image pins (ADR-0083 §2)
+  // reached emit-compose's own main and not this path, which writes the
+  // committed file.
   let pins;
   let generatedBackends;
-  let unlocked;
   try {
-    const lock = readLock(paths.lockfile) ?? {};
+    const lock = clusterLock(cluster, paths.lockfile) ?? {};
     pins = ociPins(lock);
     generatedBackends = await lockedGeneratedBackends(lock, paths.lockfile);
-    unlocked = cluster.inputs.map((input) => input.name).filter((name) => !Object.hasOwn(lock.inputs ?? {}, name));
   } catch (error) {
     throw new ClusterGenerationError(error.message);
   }
@@ -106,13 +106,7 @@ export async function generateClusterArtifacts({
   try {
     ({ gateway, gatewayConfig } = await renderGateway(cluster, generatedBackends, { template, warn }));
   } catch (error) {
-    // The lock holds the backends an input brings beside the input's row, so a
-    // tool of an input with no row is no backend's in what was refused.
-    const missing = unlocked.length === 0 ? "" :
-      `\n${paths.lockfile} has no row for the input(s) ${unlocked.map((name) => JSON.stringify(name)).join(", ")}, ` +
-      "so the declaration has none of the backends they bring. " +
-      `\`cloister cluster resolve --dir ${resolvedRoot}\` writes the rows.`;
-    throw new ClusterGenerationError(`${paths.toml}: ${error.message}${missing}`);
+    throw new ClusterGenerationError(`${paths.toml}: ${error.message}`);
   }
   // A null body is a file cluster.toml renders none of.
   const bodies = {

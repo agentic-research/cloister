@@ -26,10 +26,11 @@ ref      = "github://…/server.json@<sha>"
 requires = ["cloister/code-intelligence/v1"]
 ```
 
-Run `task cluster:toml`. If the lattice resolves, the build proceeds. If it
-doesn't, **the build fails** — the point is that an unsatisfiable declaration is
-rejected, never silently approximated. What `openclaw` reaches is still what you
-declare for it: the match is checked, and nothing is wired from it yet.
+Resolve the inputs (`task cluster:resolve`), then run `task cluster:toml`. If
+the lattice resolves, the build proceeds. If it doesn't, **the build fails** —
+the point is that an unsatisfiable declaration is rejected, never silently
+approximated. What `openclaw` reaches is still what you declare for it: the
+match is checked, and nothing is wired from it yet.
 
 A capability ref is `cloister/<name>/v<n>`: a name in lower case and hyphens, and
 a major version alone. `v1` stays indefinitely for back-compat. `task lint`
@@ -105,7 +106,7 @@ prevent, just moved from the model into the resolver.
 
 1. The input that implements it declares `provides`.
 2. Each input that consumes it declares `requires`.
-3. `task cluster:toml` resolves them.
+3. `task cluster:toml` matches them.
 
 One that cloister implements itself goes in `SUBSTRATE_CAPABILITIES` (above).
 ADR-0027 would have a capability register itself by a directory of its own, its

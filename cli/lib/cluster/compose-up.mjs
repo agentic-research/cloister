@@ -53,7 +53,7 @@ import { signalStatus } from "../stop-signals.mjs";
 import { readYaml } from "../yaml-text.mjs";
 import { ComposeMap, composeText, literalText, quoted, withoutSecrets } from "./compose-file.mjs";
 import { generatedCompose } from "./emit-compose.mjs";
-import { readLock } from "./lockfile.mjs";
+import { clusterLock } from "./cluster-lock.mjs";
 import { ociPins } from "../oci-artifact.mjs";
 import { stateName } from "./state.mjs";
 import { parseTomlToCluster } from "./toml-to-cluster.mjs";
@@ -349,7 +349,7 @@ export async function composeDrift({ root, file, env = process.env }) {
   }
   let rendered;
   try {
-    rendered = generatedCompose(cluster, ociPins(readLock(lockPath) ?? {}), { env, warn: () => {} });
+    rendered = generatedCompose(cluster, ociPins(clusterLock(cluster, lockPath) ?? {}), { env, warn: () => {} });
   } catch (error) {
     return error.message;
   }

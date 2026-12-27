@@ -202,7 +202,9 @@ test("`cluster k8s --locked` refuses a manifest lowered before its image was pin
 // lowering writes it, by the digest the lock pins, and --locked holds the
 // manifest to it as every placement decides it (ADR-0083 §1).
 const NAMED_BY_INPUT = LOWER.replace('image = "example.com/orders:1"\n', "").replace("[[bundles]]", '[inputs.orders]\nref = "file:///orders/server.json"\n\n[[bundles]]');
-const INPUT_LOCK = `schema = "cloister/lockfile/v2"\n\n[inputs.orders.oci]\nidentifier = "example.com/orders"\ndigest = "${A}"\n`;
+// The row of an input whose server.json names no image, and with the one it names.
+const INPUT_ROW = 'schema = "cloister/lockfile/v2"\n\n[inputs.orders]\nref = "file:///orders/server.json"\nfetchedFrom = "file:///orders/server.json"\n';
+const INPUT_LOCK = `${INPUT_ROW}\n[inputs.orders.oci]\nidentifier = "example.com/orders"\ndigest = "${A}"\n`;
 
 test("a bundle whose image its input names is lowered by the lock's digest, and --locked holds its manifest to it", async () => {
   await inDir({ "cluster.toml": NAMED_BY_INPUT, "cluster.lock.toml": INPUT_LOCK }, async (dir) => {
@@ -233,10 +235,10 @@ test("a bundle whose image its input names is lowered by the lock's digest, and 
 });
 
 test("lowering refuses a bundle nothing gives an image, and says what would", async () => {
-  await inDir({ "cluster.toml": NAMED_BY_INPUT }, async (dir) => {
+  await inDir({ "cluster.toml": NAMED_BY_INPUT, "cluster.lock.toml": INPUT_ROW }, async (dir) => {
     await assert.rejects(lowerDir({ root: dir, env: "local" }), {
-      message: 'bundle "orders" has no image to run: it declares no [bundles.external] image, and no input that runs in it has an image ' +
-        "pinned in cluster.lock.toml. Declare its image, or run `cloister cluster resolve` (ADR-0083 §1)",
+      message: 'bundle "orders" has no image to run: it declares no [bundles.external] image, and cluster.lock.toml records no image of ' +
+        "an input that runs in it. Declare its image, or run in it an input whose server.json names one (ADR-0083 §1)",
     });
     assert.equal(existsSync(join(dir, "orders.yaml")), false);
   });

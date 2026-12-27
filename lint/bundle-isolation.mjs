@@ -241,6 +241,7 @@ import { STATE_PATH, stateName } from "../cli/lib/cluster/state.mjs";
 import { GATEWAY_CONFIG_FILE, HELPER_TOKEN_BINDING, KEY_SOURCE_BINDING, keySourceVariable } from "../cli/lib/cluster/gateway-config.mjs";
 import { GATEWAY_WORKER, gatewayHost } from "../cli/lib/cluster/gateway-host.mjs";
 import { lockedGeneratedBackends } from "../cli/lib/cluster/emit-gateway.mjs";
+import { clusterLock } from "../cli/lib/cluster/cluster-lock.mjs";
 import { readLock } from "../cli/lib/cluster/lockfile.mjs";
 import { renderGateway } from "../cli/lib/cluster/generate.mjs";
 import { parseTomlToCluster } from "../cli/lib/cluster/toml-to-cluster.mjs";
@@ -2583,7 +2584,7 @@ async function checkDirectory(directory, shared) {
     let refusal = null;
     try {
       const lockfile = resolve(directory.root, "cluster.lock.toml");
-      const generatedBackends = await lockedGeneratedBackends(readLock(lockfile) ?? {}, lockfile);
+      const generatedBackends = await lockedGeneratedBackends(clusterLock(cluster, lockfile) ?? {}, lockfile);
       await renderGateway(cluster, generatedBackends, { template: resolve(REPO, "config.capnp"), warn: () => {} });
     } catch (e) {
       refusal = e.message;

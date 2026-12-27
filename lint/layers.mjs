@@ -96,6 +96,9 @@ export const LAYERS = Object.freeze({
   // placement applies (ADR-0088).
   "cli/lib/cluster/limits.mjs": "core/declaration",
   "cli/lib/cluster/lockfile.mjs": "core/declaration",
+  // A lock held to the cluster.toml it locks (ADR-0026): what a cluster runs
+  // is read from the two together, so whether they agree is the declaration's.
+  "cli/lib/cluster/cluster-lock.mjs": "core/declaration",
   // Pinning is core; its fetchers (GitHub, HTTPS, registries) are
   // feature-shaped, and the first split ADR-0081 names.
   "cli/lib/cluster/resolve-inputs.mjs": "core/declaration",

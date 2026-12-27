@@ -313,9 +313,10 @@ from = "file:///Users/you/remotes/art/rosary/server.json"
 ```
 
 > A `from` is a working-copy edit: `task lint` refuses one in a
-> `cluster.toml` git tracks (`lint:dev-escape`). While it is there, the
-> lockfile-drift check reports when the file no longer matches the digest
-> the lock records, and `cloister cluster resolve` pins the new bytes.
+> `cluster.toml` git tracks (`lint:dev-escape`). While it is there, every
+> command that reads `cluster.toml` and its lock refuses the lock once the
+> file is no longer the one it records, and `cloister cluster resolve` pins
+> the new bytes.
 
 ---
 

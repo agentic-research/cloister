@@ -242,6 +242,12 @@ path = "/"
   binding = "T_BOB"
 ```
 
+`cloister cluster resolve` reads each input's `server.json` and writes
+`cluster.lock.toml`, which holds the digest of the image each tenant's bundle
+runs. `cloister cluster generate` then renders the cluster from the two files,
+and refuses a `cluster.toml` whose inputs the lock was not written for
+([ADR-0026](../adr/0026-tool-composition-model.md), amended 2026-12-27).
+
 The substrate's invariant chain:
 
 - `TenantDispatchRow.name = "alice"` ⇔ the bundle its binding reaches is named `alice`, and `[inputs.alice]` runs there (`tenancy.host = "alice"`)

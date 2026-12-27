@@ -180,11 +180,6 @@ tasks:
     cmds:
       - node lint/tenant-docs.mjs
 
-  lint:lockfile-drift:
-    desc: "Drift gate for cluster.lock.toml — asserts every file:// input's committed sha256 still matches the bytes on disk. Catches the 2026-06-24 LLO-contract incident class where a vendored source advances but the lockfile stays pinned to the older digest, silently dropping advertised tools from the gateway's declaration (gateway/gateway.json, ADR-0090)."
-    cmds:
-      - node lint/lockfile-drift.mjs
-
   lint:doc-invocations:
     desc: "mache's doc-vs-CLI gate, for cloister: every `cloister …` / `node …/cloister.mjs …` and `task …` line in a shell fence of a tracked markdown file (ADRs, the CHANGELOG and docs/superpowers/ excepted, as dated records) names a command declared in cli/surface.mjs with flags it declares, and tasks Task itself lists, the scaffold's included. A recipe README once told users to run a command the CLI refused (cloister-449f82). Lines are read with a shell tokenizer (shell-quote), not split on spaces."
     cmds:

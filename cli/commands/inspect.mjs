@@ -9,7 +9,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 
-import { readLock } from "../lib/cluster/lockfile.mjs";
+import { clusterLock } from "../lib/cluster/cluster-lock.mjs";
 import { parseTomlToCluster } from "../lib/cluster/toml-to-cluster.mjs";
 import { checkoutRows, readWithCheckout } from "../lib/facts/checkout.mjs";
 import { DraftChoiceError, draftCluster } from "../lib/facts/draft.mjs";
@@ -217,7 +217,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     const clusterPath = join(dir, "cluster.toml");
     if (existsSync(clusterPath)) {
       cluster = await parseTomlToCluster(readFileSync(clusterPath, "utf8"));
-      lock = readLock(join(dir, "cluster.lock.toml")) ?? {};
+      lock = clusterLock(cluster, join(dir, "cluster.lock.toml")) ?? {};
     } else if (opts.dir) {
       errLog(`cloister inspect: no cluster.toml in ${opts.dir}`);
       return 2;

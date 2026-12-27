@@ -11,6 +11,10 @@
 // lock its own way read a row another refused, or trimmed it first, and a key
 // no writer writes was read as nothing (ADR-0083 §2, amended 2026-12-22).
 //
+// A command that acts on cluster.toml too reads the lock through
+// `clusterLock` (./cluster-lock.mjs), which holds what `readLock` returns to
+// that file (ADR-0026, amended 2026-12-27).
+//
 // Every writer that rebuilds the lock from scratch (`cluster resolve`,
 // `cloister add`, the demo's pin script) goes through `writeLockfile`, so none
 // can skip the rootfs carry-forward: a rootfs recorded by `runtime import

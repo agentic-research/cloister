@@ -401,3 +401,114 @@ registry name.
 `cli/test/cluster/resolve-inputs.test.mjs` holds each reading and each
 refusal, with its message, and that a ref it refuses fetches nothing;
 `lint/test/lockfile-drift.test.mjs` holds the rail to the resolver's reading.
+
+## Amendment 2026-12-27 — a lock is its cluster.toml's
+
+This ADR commits `cluster.lock.toml` and requires it "to match the current
+`cluster.toml`". Nothing held it to that.
+
+### What was there
+
+The lock restates a part of each input's declaration: its ref, its version,
+the URL its `server.json` was read from, and how its backends are reached. A
+render reads the two files together, and none compared them. With an input
+edited and the lock left as it was, `cloister cluster generate` exited 0 and
+said nothing:
+
+- An input that was no longer declared kept its backends in the gateway's
+  declaration, and the gateway's config had lost the binding that reaches them.
+- An input declared at another ref and version had the image and the tools of
+  the one before.
+- An input declared under another `serviceBinding` had backends that named the
+  old one, and a config that bound the new one alone.
+
+An input with no row in the lock was rendered as one that brings nothing. The
+`rosary-dev` recipe shipped such an input: its `[inputs.llo]` followed
+ley-line-open's `main`, no lock stood beside it, and the two backends its
+gateway declared for ley-line-open were written by hand. By this date it
+resolved to nothing at all, since the `server.json` on `main` named an image
+its registry did not have.
+
+`lint:lockfile-drift` compared one thing, the digest of an input read from a
+file (`from = "file://…"`). `lint:dev-escape` refuses a `from` in any
+`cluster.toml` git tracks, so it compared nothing.
+
+### Decision
+
+1. **A command that acts on a `cluster.toml` and its lock takes the lock that
+   is that `cluster.toml`'s, and refuses any other** (`clusterLock`,
+   `cli/lib/cluster/cluster-lock.mjs`). A `cluster.toml`'s lock is what
+   `cloister cluster resolve` writes for it, as far as that can be told without
+   asking a network. The refusal names each difference, and the command that
+   writes the lock. A `cluster.toml` that declares an input and has no lock is
+   refused the same way.
+2. **What is compared is what the resolver writes of the declaration, by the
+   functions it writes it with**, so the two cannot come apart:
+   - The inputs that have a row, or a `[[generatedBackends]]` row, are the
+     declared ones.
+   - An input's row holds its ref, its version, and the URL its `server.json`
+     is read from, which is its `from`'s when it has one (`declaredRow`).
+   - A digest the declaration writes is the row's (`declaredDigest`).
+   - Each image the row pins has a digest, or the declaration says why it has
+     none (`mutableTagReason`, ADR-0041).
+   - Its backends are of the kind, and name the bindings or the socket, that
+     the declaration gives (`declaredTransport`).
+
+   What the resolver writes of the `server.json` itself (its groups, its image,
+   whether it keeps a session) is known by that document's digest. A
+   `server.json` that is a file on this machine is read again and compared by
+   its digest. One that is not there is not, since a `from` may name another
+   machine's file.
+3. **What is not compared.** The lock's `cluster` and `version` name the
+   cluster it was written for, and nothing is resolved from them. An operator
+   image the lock has no row for is no difference: a render runs it by its tag
+   and names it in its header, and a `--locked` run refuses it (ADR-0083 §3,
+   §5).
+4. **`cloister cluster resolve` writes the lock of a `cluster.toml` that no
+   longer declares anything to resolve**, when a lock is there. It had left the
+   old one as it was.
+5. **A recipe whose `cluster.toml` declares an input ships its lock**, and
+   `cloister init` copies it, so a scaffold runs what the recipe was resolved
+   to. `--force` lets `init` write into a directory that holds files. Where the
+   recipe ships no lock and one of another `cluster.toml`'s is there, `init`
+   writes nothing and says so: that lock may hold what no resolve writes again,
+   a local build's digest or an imported root filesystem. `rosary-dev` reads the `server.json` of the ley-line-open release this
+   repository pins, and its gateway's backends for it are the ones that
+   document declares. `lint:upstream-pins` and `task llo:bump` read and move
+   that input in every `cluster.toml` git tracks.
+6. **`lint:lockfile-drift` is gone.** What it compared is a part of 2, and the
+   checks that render each cluster directory (`cluster:emit:check-drift`,
+   `recipes:check`) hold every committed lock to its `cluster.toml`.
+
+### Alternatives considered
+
+- **Resolve when the two differ.** A render would then ask a network, and a
+  ref that names a branch would move a pin nobody asked to move. Moving a pin
+  is the operator's act.
+- **Restate nothing.** A lock could keep only what it learns from each
+  `server.json`, and a render take the rest from `cluster.toml`. The ref would
+  still have to be compared, since the digest is that ref's document's, so the
+  comparison stays, and every reader of a `[[generatedBackends]]` row changes.
+
+Refusing is what a package manager does with a lock that lags its manifest.
+`npm ci` lists each difference and names `npm install` (npm 10.9.9,
+`lib/commands/ci.js`). `cargo --locked` answers "cannot update the lock file …
+because --locked was passed to prevent this" (cargo 1.97.0). pnpm's lock
+restates each dependency's `specifier`, as this one restates a ref, and
+`pnpm install --frozen-lockfile` lists the ones that differ and names the
+command that writes the lock (pnpm 12.26.0).
+
+### What holds it
+
+- `cli/test/cluster/cluster-lock.test.mjs` runs the resolver on a cluster of
+  its own. The lock it writes has no difference, and each difference has its
+  sentence. The test takes each key an input may have from the published schema,
+  changes it, resolves again, and holds that the change is noticed exactly when
+  the resolver writes another lock. It holds each lock git tracks to the
+  `cluster.toml` beside it.
+- `cli/test/cluster/lock-reading.test.mjs` runs every command that reads the
+  two on a lock that is another `cluster.toml`'s, and holds that each names the
+  difference before it writes or starts anything.
+- `cli/test/cluster/cli-init.test.mjs` holds what `init` does with a lock.
+- `cluster:emit:check-drift` and `recipes:check` render the root's cluster and
+  each recipe's from its own lock.

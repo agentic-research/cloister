@@ -28,7 +28,7 @@ import { parse as parseToml } from "smol-toml";
 import { readLock } from "../../lib/cluster/lockfile.mjs";
 import { parse as parseYaml } from "yaml";
 
-import { planFromToml } from "../../commands/runtime-plan.mjs";
+import { planFromToml } from "../fixtures/launch-plan.mjs";
 import { lockedPin, rootfsRows } from "../../lib/runtime/rootfs-lock.mjs";
 import { isSha256Digest } from "../../lib/oci-artifact.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";

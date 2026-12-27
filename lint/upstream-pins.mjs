@@ -6,11 +6,13 @@
 // cloister consumes ley-line-open through SIX independent channels, and each
 // used to carry its own version string:
 //
-//   1. [inputs.llo] in cluster.toml       server.json @ git SHA
+//   1. each input of a tracked            server.json @ git SHA + version
+//      cluster.toml that reads one of its server.json (the root's, a recipe's)
 //   2. Cargo git deps (rs/ + tools/)      every crate @ rev + version, and
 //      each workspace's Cargo.lock        the commit cargo resolved for them
 //   3. schema-bridge.lock.json            generator binaries @ release tag
-//   4. [inputs.llo.oci] in the lockfile   image, DERIVED from (1) — not checked here
+//   4. that input's row in the lockfile   image, DERIVED from (1), and held to it
+//      by whatever reads the lock (cli/lib/cluster/cluster-lock.mjs) — not checked here
 //   5. test/wire/fixtures/llo-net-vectors.json  leyline-net/v1 vectors @ release tag
 //   6. test/fixtures/llo-*-v1/VECTORS.sha256    spec fixtures @ release tag, one per spec
 //
@@ -62,7 +64,9 @@ import { join, relative, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import TOML from "smol-toml";
 
+import { githubRefToHttpsUrl, readRef } from "../cli/lib/cluster/resolve-inputs.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
+import { clusterTomls } from "./dev-escape.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const VECTORS_REL = "test/wire/fixtures/llo-net-vectors.json";
@@ -116,7 +120,7 @@ export function collectLloPins(roots = CARGO_ROOTS) {
     try {
       doc = TOML.parse(readFileSync(file, "utf8"));
     } catch (e) {
-      fail(`could not parse ${relative(ROOT, file)} as TOML: ${e.message}`);
+      throw new Error(`could not parse ${relative(ROOT, file)} as TOML: ${e.message}`);
     }
     for (const table of depTables(doc)) {
       for (const [name, spec] of Object.entries(table)) {
@@ -262,7 +266,7 @@ export function upstreamChannels() {
     out.push({ kind: "cargo", file: pin.file, detail: pin.name });
   }
   for (const ws of lloWorkspaces(pins)) out.push({ kind: "cargo-lock", file: ws.lock, detail: ws.crates.join(", ") });
-  for (const c of readInputVersion()) out.push({ kind: "input", file: "cluster.toml", detail: c.name });
+  for (const pin of collectInputPins()) out.push({ kind: "input", file: pin.file, detail: pin.name });
   for (const c of readGeneratorVersion()) out.push({ kind: "generator", file: "schema-bridge.lock.json", detail: c.name });
   for (const c of readVectorsVersion()) out.push({ kind: "vectors", file: VECTORS_REL, detail: c.name });
   for (const c of readSpecFixtureVersions()) out.push({ kind: "spec-fixture", file: c.file, detail: c.name });
@@ -274,9 +278,16 @@ function fail(msg) {
   process.exit(1);
 }
 
-function main() {
-  const pins = collectLloPins();
-
+/**
+ * Why the channels do not all state one release of ley-line-open, or null when
+ * they do: `pins`, each Cargo git dependency (`collectLloPins`); `inputs`, each
+ * cluster directory's input (`collectInputPins`); and `others`, the version
+ * every other channel states (`readGeneratorVersion`, `readVectorsVersion`,
+ * `readSpecFixtureVersions`).
+ *
+ * @returns {string | null}
+ */
+export function pinProblem({ pins, inputs, others }) {
   // Non-vacuity floor. If a refactor moves the pins somewhere this walk does
   // not reach, every set below collapses to size ≤ 1 and the rail passes while
   // checking nothing — the exact way a rail dies quietly. The shipped tree has
@@ -284,19 +295,19 @@ function main() {
   // that finds nothing is not.
   const MIN_EXPECTED_PINS = 3;
   if (pins.length < MIN_EXPECTED_PINS) {
-    fail(
+    return (
       `found only ${pins.length} ley-line-open git dependency(ies) under rs/ + tools/ ` +
       `— expected at least ${MIN_EXPECTED_PINS}. Either the pins moved somewhere ` +
       `this lint does not walk (making it vacuous), or the dependency genuinely ` +
-      `shrank and MIN_EXPECTED_PINS should be lowered deliberately.`,
+      `shrank and MIN_EXPECTED_PINS should be lowered deliberately.`
     );
   }
 
   const missing = pins.filter((p) => !p.rev || !p.version);
   if (missing.length) {
-    fail(
+    return (
       `every ley-line-open git dependency must pin BOTH rev and version:\n` +
-      missing.map((p) => `  ${p.file}: ${p.name} rev=${p.rev || "<none>"} version=${p.version || "<none>"}`).join("\n"),
+      missing.map((p) => `  ${p.file}: ${p.name} rev=${p.rev || "<none>"} version=${p.version || "<none>"}`).join("\n")
     );
   }
 
@@ -304,9 +315,9 @@ function main() {
   // exactly, and no tag or branch can move under it. `task llo:bump` writes it.
   const short = pins.filter((p) => !/^[0-9a-f]{40}$/.test(p.rev));
   if (short.length) {
-    fail(
+    return (
       `every ley-line-open git dependency must pin a full 40-hex commit as its rev:\n` +
-      short.map((p) => `  ${p.file}: ${p.name} rev=${p.rev}`).join("\n"),
+      short.map((p) => `  ${p.file}: ${p.name} rev=${p.rev}`).join("\n")
     );
   }
 
@@ -314,24 +325,33 @@ function main() {
   const versions = [...new Set(pins.map((p) => p.version))];
 
   if (revs.length > 1) {
-    fail(
+    return (
       `ley-line-open is pinned at ${revs.length} different revs. Cargo cannot ` +
       `unify git deps across revs, so it compiles the shared crates MORE THAN ` +
       `ONCE — two leyline-core copies means two BLAKE3 folds and two ` +
       `PARTITION_CONTEXT constants in one graph, and \`cargo check\` still ` +
       `exits 0.\n` +
       pins.map((p) => `  ${p.file}: ${p.name} @ ${p.rev.slice(0, 8)} (${p.version})`).join("\n") +
-      `\nBump every pin together.`,
+      `\nBump every pin together.`
     );
   }
 
   if (versions.length > 1) {
-    fail(
+    return (
       `ley-line-open pins share a rev but declare ${versions.length} different ` +
       `versions (${versions.join(", ")}). Cargo treats \`version\` as a floor, so ` +
       `this builds — and a reader diffing manifests sees a version that ` +
       `misdescribes the pinned code.\n` +
-      pins.map((p) => `  ${p.file}: ${p.name} ${p.version}`).join("\n"),
+      pins.map((p) => `  ${p.file}: ${p.name} ${p.version}`).join("\n")
+    );
+  }
+
+  const inputsApart = inputProblems(inputs, revs[0]);
+  if (inputsApart.length) {
+    return (
+      `an input reads another server.json of ley-line-open's than the release the crates are pinned to:\n` +
+      inputsApart.map((p) => `  ${p}`).join("\n") +
+      `\nMove every channel together: \`task llo:bump\` does.`
     );
   }
 
@@ -344,41 +364,57 @@ function main() {
   const cargoVersion = versions[0];
   const channels = [
     { name: "Cargo git deps (rs/**/Cargo.toml)", version: cargoVersion },
-    ...readInputVersion(),
-    ...readGeneratorVersion(),
-    ...readVectorsVersion(),
-    ...readSpecFixtureVersions(),
+    ...inputs.map((pin) => ({ name: pin.name, version: normalize(pin.version) })),
+    ...others,
   ];
 
-  // Non-vacuity: with only the Cargo channel readable, the comparison below is
-  // over a one-element set and proves nothing — the same silent-pass shape the
-  // MIN_EXPECTED_PINS floor guards against upstream of it.
-  const expected = 4 + LLO_SPECS.length;
-  if (channels.length < expected) {
-    fail(
-      `only ${channels.length} of the ${expected} hand-stated channels were readable ` +
+  // Non-vacuity: a channel whose file a reader does not find, or cannot read,
+  // is left out of the comparison below, so each is counted: the generator, the
+  // wire vectors and one per spec. The inputs are counted apart from them, for
+  // a cluster directory more would stand in for a channel nobody read.
+  const expected = 2 + LLO_SPECS.length;
+  if (inputs.length === 0 || others.length < expected) {
+    return (
+      `${inputs.length} input(s) and ${others.length} of the ${expected} other channels were readable ` +
       `(${channels.map((c) => c.name).join(", ")}). The cross-channel comparison ` +
-      `would pass over a set too small to disagree. Either a channel moved, or ` +
-      `this lint's readers need updating.`,
+      `would pass over a set that leaves one out. Either a channel moved, or ` +
+      `this lint's readers need updating.`
     );
   }
 
   const distinct = [...new Set(channels.map((c) => c.version))];
   if (distinct.length > 1) {
-    fail(
+    return (
       `ley-line-open is stated at ${distinct.length} different versions across ` +
       `channels. Each channel can be internally consistent and still disagree ` +
       `with the others — that is exactly how 0.11.3 / 0.12.0 / 0.12.1 shipped ` +
       `together, with nothing reporting it:\n` +
       channels.map((c) => `  ${c.version.padEnd(10)} ${c.name}`).join("\n") +
-      `\nBump every channel together, or derive the ones that can be derived.`,
+      `\nBump every channel together, or derive the ones that can be derived.`
     );
   }
+  return null;
+}
+
+function main() {
+  let pins;
+  let inputs;
+  let problem;
+  const others = [...readGeneratorVersion(), ...readVectorsVersion(), ...readSpecFixtureVersions()];
+  try {
+    pins = collectLloPins();
+    inputs = collectInputPins();
+    problem = pinProblem({ pins, inputs, others });
+  } catch (error) {
+    fail(error.message);
+  }
+  if (problem !== null) fail(problem);
+  const [{ rev, version }] = pins;
 
   // ── Lockfiles: what cargo resolved for the manifests above ──────────────
   let problems;
   try {
-    problems = lockProblems(pins, revs[0]);
+    problems = lockProblems(pins, rev);
   } catch (e) {
     fail(e.message);
   }
@@ -394,33 +430,56 @@ function main() {
   const locks = lloWorkspaces(pins);
 
   process.stdout.write(
-    `lint:upstream-pins: OK — ley-line-open at ${distinct[0]} across ` +
-    `${channels.length} channels; ${pins.length} cargo pin(s) in ` +
-    `${new Set(pins.map((p) => p.file)).size} manifest(s) @ ${revs[0].slice(0, 8)}, ` +
+    `lint:upstream-pins: OK — ley-line-open at ${version} across ` +
+    `${1 + inputs.length + others.length} channels; ${pins.length} cargo pin(s) in ` +
+    `${new Set(pins.map((p) => p.file)).size} manifest(s) @ ${rev.slice(0, 8)}, ` +
     `locked there in ${locks.map((w) => w.lock).join(" and ")}\n`,
   );
 }
 
+/** Where every file of the upstream's is read from, at any commit: what a ref to one of them names (`readRef`). */
+const UPSTREAM_FILES = new URL(
+  "..",
+  githubRefToHttpsUrl({ owner: "agentic-research", repo: "ley-line-open", path: "server.json", gitRef: "HEAD" }),
+).href;
+
 /**
- * Channel 1 — the operator's input declaration.
+ * Channel 1 — each input of a cluster.toml git tracks that reads a server.json
+ * of ley-line-open's: this checkout's cluster's, and a recipe's, which is a
+ * cluster directory of its own, with a lock of its own. An input is found by
+ * what its ref names, whatever it is called, so one under another name is not a
+ * pin that no bump moves. `gen/llo-bump.mjs` writes exactly these.
  *
- * Returns [] rather than throwing when unreadable, so a fixture tree without a
- * cluster.toml still exercises the Cargo half. The non-vacuity floor above is
- * what stops that leniency from becoming a silent pass on the real tree.
+ * @param {string} [root]
+ * @returns {{name: string, file: string, input: string, rev: string, version: string}[]}
  */
-export function readInputVersion() {
-  const p = process.env.CLOISTER_CLUSTER_TOML ?? resolve(ROOT, "cluster.toml");
-  if (!existsSync(p)) return [];
-  try {
-    const doc = TOML.parse(readFileSync(p, "utf8"));
-    const v = doc.inputs?.llo?.version;
-    return typeof v === "string" && v ? [{ name: "[inputs.llo] (cluster.toml)", version: normalize(v) }] : [];
-  } catch {
-    // lint-allow-silent: an unparseable cluster.toml is `test:cluster-toml`'s
-    // failure to report, not this rail's — and reporting it twice, in different
-    // words, sends a reader to the wrong file.
-    return [];
-  }
+export function collectInputPins(root = ROOT) {
+  return clusterTomls(root).flatMap((file) => {
+    try {
+      const { inputs = {} } = TOML.parse(readFileSync(resolve(root, file), "utf8"));
+      return Object.entries(inputs).flatMap(([input, { ref, version = "" }]) => {
+        const { url } = readRef(ref);
+        if (!url.startsWith(UPSTREAM_FILES)) return [];
+        const [rev] = url.slice(UPSTREAM_FILES.length).split("/");
+        return [{ name: `[inputs.${input}] (${file})`, file, input, rev, version }];
+      });
+    } catch (error) {
+      throw new Error(`${file}: ${error.message}`);
+    }
+  });
+}
+
+/**
+ * What is wrong with the inputs, given the one commit every crate is pinned to:
+ * each reads the server.json of that commit, named whole, so no branch or tag
+ * can move under it, and says which release that is. That the release is every
+ * other channel's is the comparison of the channels.
+ */
+export function inputProblems(inputs, rev) {
+  return inputs.flatMap((pin) => [
+    ...(pin.rev === rev ? [] : [`${pin.name} reads it at ${pin.rev}, and the crates are pinned to ${rev}`]),
+    ...(pin.version === "" ? [`${pin.name} states no version`] : []),
+  ]);
 }
 
 /** Channel 3 — the digest-pinned schema-bridge generator binaries. */
@@ -431,7 +490,7 @@ export function readGeneratorVersion() {
     const v = JSON.parse(readFileSync(p, "utf8")).version;
     return typeof v === "string" && v ? [{ name: "schema-bridge.lock.json", version: normalize(v) }] : [];
   } catch {
-    // lint-allow-silent: as above — fetch-schema-bridge owns that error.
+    // lint-allow-silent: a lock no parser reads is fetch-schema-bridge's error to report.
     return [];
   }
 }

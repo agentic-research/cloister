@@ -28,7 +28,7 @@ import { clusterGraph } from "../../lib/cluster/graph.mjs";
 import { emitK8sDir, main as clusterMain } from "../../commands/cluster.mjs";
 import { FAIL_ON_KINDS } from "../../commands/inspect.mjs";
 import { EXIT_FINDINGS } from "../../lib/fail-on.mjs";
-import { planFromToml } from "../../commands/runtime-plan.mjs";
+import { planFromToml } from "../fixtures/launch-plan.mjs";
 import { parseImageRef } from "../../lib/oci-artifact.mjs";
 import { tableAdmits } from "../fixtures/platform-admits-table.mjs";
 import { bundleIn, editToml, editYaml, named, objectIn } from "../fixtures/parsed.mjs";

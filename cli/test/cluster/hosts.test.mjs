@@ -23,7 +23,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { emitK8sDir, lowerDir } from "../../commands/cluster.mjs";
-import { planFromToml } from "../../commands/runtime-plan.mjs";
+import { planFromToml } from "../fixtures/launch-plan.mjs";
 import { PLACEMENT_KINDS, checkableBundle, lowerBridgedConnections, placementFor } from "../../lib/cluster/connections.mjs";
 import { emitCompose } from "../../lib/cluster/emit-compose.mjs";
 import { GATEWAY_ARGS, GATEWAY_BINDINGS, GATEWAY_PLACEMENTS, GATEWAY_WORKER } from "../../lib/cluster/gateway-host.mjs";

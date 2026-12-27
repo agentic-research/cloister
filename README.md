@@ -53,7 +53,7 @@ mache, rosary, notme and ley-line-open.
 
 | Command | Reads | Writes or does |
 |---|---|---|
-| `cloister cluster generate` | `cluster.toml`, `cluster.lock.toml` | `gateway/gateway.json`, `gateway/config.capnp` and `cluster.compose.yaml`. With `--check` it writes nothing and reports drift |
+| `cloister cluster generate` | `cluster.toml`, `cluster.lock.toml` | `gateway/gateway.json`, `gateway/config.capnp` and `cluster.compose.yaml`. Refuses a lock that is not that `cluster.toml`'s. With `--check` it writes nothing and reports drift |
 | `cloister cluster resolve` | `[inputs.*]` in `cluster.toml` | Records each input's content digest, and each image's registry digest, in `cluster.lock.toml` |
 | `cloister cluster graph --env <env>` | `cluster.toml` | Each connection, what carries it, and its strength (`none`, `policy` or `capability`) with the reason |
 | `cloister cluster up` | `cluster.compose.yaml` | Starts it with nerdctl, Podman or Docker, whichever is present. Refuses a compose file `cluster generate` would not write now. Each image runs by its digest, or by the ID of the copy the engine holds |

@@ -4763,7 +4763,7 @@ substrate-property lint invariants.
 
 - **Lockfile-drift lint** (commits `33c140b` + `baacdd7`) — the
   forward-guard against another LLO-contract incident.
-  [`scripts/lint-lockfile-drift.mjs`](lint/lockfile-drift.mjs)
+  `scripts/lint-lockfile-drift.mjs`
   parses `cluster.toml` + `cluster.lock.toml`, hashes each
   `file://`-resourced input on disk, and fails with a per-input fix
   hint (`run task cluster:resolve`) when the on-disk sha256 ≠ the

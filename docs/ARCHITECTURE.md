@@ -232,6 +232,7 @@ graph TB
     WORKER["the Worker<br/>src/index.ts on workerd,<br/>src/cloudflare.ts on Cloudflare"]
 
     INPUTS --> TOML
+    TOML -->|"cloister cluster resolve"| LOCK
     TOML --> GEN
     TOML --> GENTS
     LOCK --> GEN

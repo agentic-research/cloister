@@ -15,7 +15,7 @@ import { isAbsolute, resolve as resolvePath, dirname, relative as relativePath }
 import { fileURLToPath } from "node:url";
 
 import { CANONICAL_PATH_RULE, isCanonicalAbsolutePath } from "../lib/canonical-path.mjs";
-import { readLock } from "../lib/cluster/lockfile.mjs";
+import { clusterLock } from "../lib/cluster/cluster-lock.mjs";
 import {
   digestMissing,
   importCommand,
@@ -112,17 +112,8 @@ export function planOptions(given) {
 }
 
 /**
- * Validate `tomlString` with the full cluster pipeline, then lower one bundle.
- * The only entry point that starts from cluster.toml text.
- */
-export async function planFromToml(tomlString, lock, options) {
-  return buildLaunchPlan(await parseTomlToCluster(tomlString), lock, options);
-}
-
-/**
  * Lower one bundle of an ALREADY VALIDATED cluster (the `parseTomlToCluster`
- * shape: `kind` is `{ external: {...} }`, confinement normalized). Callers
- * holding cluster.toml text use `planFromToml`.
+ * shape: `kind` is `{ external: {...} }`, confinement normalized).
  */
 export function buildLaunchPlan(cluster, lock, options) {
   const bundle = (cluster?.bundles ?? []).find((candidate) => candidate.name === options.bundle);
@@ -445,11 +436,12 @@ export async function emitPlan(opts, io = {}) {
     const lockPath = env.CLOISTER_LOCKFILE
       ? resolvePath(env.CLOISTER_LOCKFILE)
       : resolvePath(root, "cluster.lock.toml");
-    const lock = readLock(lockPath);
+    const cluster = await parseTomlToCluster(readFileSync(clusterPath, "utf8"));
+    const lock = clusterLock(cluster, lockPath);
     if (lock === null) {
       throw new Error(`no cluster.lock.toml at ${lockPath}, which pins the image each bundle runs (ADR-0083)`);
     }
-    const plan = await planFromToml(readFileSync(clusterPath, "utf8"), lock, {
+    const plan = buildLaunchPlan(cluster, lock, {
       ...opts,
       // Only used to spell the fix in a refusal: the directory `runtime
       // import --dir` must be given to reach the same lock.
