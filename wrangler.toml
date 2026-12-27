@@ -124,23 +124,16 @@ binding = "NOTME_RECEIPTS"
 service = "notme-bot"
 entrypoint = "ReceiptSigner"
 
-# ── Non-workerd services (HTTP proxy, local dev only) ─────────────────────
-# signet         (Go)   — key exchange / identity layer, port TBD
-# ley-line-open  (Rust) — daemon serves MCP on `--mcp-port`, default 8384
-# rosary         (Rust) — orchestrator MCP server, stdio or port 8383
-# mache          (Go)   — code intelligence FUSE, port TBD
-# crumb          (Go)   — knowledge capture, port TBD
-#
-# These run as local processes and are proxied via *_URL vars in [vars].
-# In production, point them at notme-proxy's UDS-backed HTTP endpoint so
-# traffic carries an attested bridge cert.
-
+# ── The MCP servers behind the gateway ────────────────────────────────────
+# Each is a program of its own, reached at the URL var its backend names
+# (`urlBinding`, cluster.toml). These are their addresses on this host, for
+# `task dev`. A deployment on Cloudflare names the URL each is published at
+# (docs/deployment/off-platform-peers.md).
 [vars]
 ROSARY_MCP_URL  = "http://localhost:8383/mcp"
 LLO_MCP_URL     = "http://localhost:8384/mcp"   # `leyline daemon --mcp-port 8384`
 CANONICAL_HOURS_MCP_URL = "http://localhost:2000/mcp"   # `task dev` (eve dev) in canonical-hours, default port per its server.json — eve picks the next free port if 2000 is taken, adjust to match
-SIGNET_URL      = ""   # not yet deployed, TBD
-# mache (Go FUSE/MCP). Local dev: `mache serve --http :7532`.
+# mache. Local dev: `mache serve --http :7532`.
 # Used by the mache_* backend with dynamicTools=true (ADR-0006).
 MACHE_MCP_URL   = "http://localhost:7532/mcp"
 # CredentialVault KEK URL — picks where the vault DO resolves its KEK

@@ -67,8 +67,8 @@ instead (interlace-spec 0.2.0-draft
 When a backend has both, the binding wins over the URL var
 ([`mcp-proxy.ts`](../../src/manifest/backends/mcp-proxy.ts)). Under
 workerd the binding is generated from `cluster.toml` and `config.capnp`
-declares the URL var empty, since an address in the config is refused
-(Inv 16 (e), [ADR-0075 §14](../adr/0075-one-graph.md)). On Cloudflare
+declares no URL var, since it holds no address (Inv 16 (e),
+[ADR-0075 §14](../adr/0075-one-graph.md)). On Cloudflare
 there is no `external` service to bind, and the URL var in
 `wrangler.toml` is the path.
 
