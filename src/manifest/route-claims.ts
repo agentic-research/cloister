@@ -49,6 +49,7 @@ export interface HostClaim {
   /** As a request URL's hostname reads. */
   readonly host: string;
   readonly pathname: "/*";
+  readonly leased?: undefined;
 }
 
 /** Requests by some methods for some paths, at every host no claim names. */
@@ -62,6 +63,12 @@ export interface PathClaim {
    * segments, any of them empty).
    */
   readonly pathname: string;
+  /**
+   * Set where a lease admits a request the claim takes (`gateAndVerify`,
+   * src/routes/lease-middleware.ts): each one, or, of a claim that takes any
+   * method, those of one of them.
+   */
+  readonly leased?: true;
 }
 
 /** Where a kind is mounted, and what its route answers there. */
@@ -140,6 +147,7 @@ export const CA_BUNDLE_PATHS = {
  */
 const READ = ["GET", "HEAD"] as const;
 const claim = (methods: ClaimMethods, pathname: string): PathClaim => ({ methods, pathname });
+const leasedClaim = (methods: ClaimMethods, pathname: string): PathClaim => ({ methods, pathname, leased: true });
 
 /**
  * The requests of a push to the registry: the POST that begins an upload, each
@@ -150,9 +158,9 @@ const claim = (methods: ClaimMethods, pathname: string): PathClaim => ({ methods
  * 2026-12-26).
  */
 export const OCI_PUSH_CLAIMS = [
-  claim(["PUT"], OCI_REGISTRY_PATHS.manifest),
-  claim(["POST"], OCI_REGISTRY_PATHS.uploadBegin),
-  claim([...READ, "PATCH", "PUT", "DELETE"], OCI_REGISTRY_PATHS.uploadSession),
+  leasedClaim(["PUT"], OCI_REGISTRY_PATHS.manifest),
+  leasedClaim(["POST"], OCI_REGISTRY_PATHS.uploadBegin),
+  leasedClaim([...READ, "PATCH", "PUT", "DELETE"], OCI_REGISTRY_PATHS.uploadSession),
 ] as const;
 
 /** Where each fixed kind is mounted, and what its route answers there. */
@@ -161,7 +169,7 @@ export const FIXED_MOUNTS = {
   // The edge answers every method at its path: POST, a preflight, and the 405
   // for the rest under the headers a page the operator names reads it by,
   // which the Router's lacks.
-  mcp: { path: MCP_PATH, claims: [claim("any", MCP_PATH)] },
+  mcp: { path: MCP_PATH, claims: [leasedClaim("any", MCP_PATH)] },
   serviceBindingProxy: { path: "/identity", claims: [claim("any", IDENTITY_PROXY_PATH)] },
   wellKnownInterlace: {
     path: WELL_KNOWN_INTERLACE_PATH,
@@ -169,7 +177,7 @@ export const FIXED_MOUNTS = {
   },
   // No HEAD: a disclosure is content a receipt is signed over (RECEIPTS.md
   // §2.1), and a HEAD's answer has none.
-  disclosure: { path: "/interlace/peers", claims: [claim(["GET"], DISCLOSURE_PATH)] },
+  disclosure: { path: "/interlace/peers", claims: [leasedClaim(["GET"], DISCLOSURE_PATH)] },
   // Mounted at the root, which holds every path it serves.
   wellKnownIdentityBridge: {
     path: "/",
@@ -178,7 +186,7 @@ export const FIXED_MOUNTS = {
       claim(READ, IDENTITY_BRIDGE_PATHS.jwks),
       claim(READ, IDENTITY_BRIDGE_PATHS.webfinger),
       claim(READ, IDENTITY_BRIDGE_PATHS.nostr),
-      claim(["POST"], IDENTITY_BRIDGE_PATHS.oauthToken),
+      leasedClaim(["POST"], IDENTITY_BRIDGE_PATHS.oauthToken),
     ],
   },
   ociRegistry: {
@@ -201,7 +209,7 @@ export const FIXED_MOUNTS = {
     path: "/interlace/ca-bundle",
     claims: [claim(READ, CA_BUNDLE_PATHS.list), claim(READ, CA_BUNDLE_PATHS.epoch)],
   },
-  vaultProxy: { path: VAULT_PROXY_PATH, claims: [claim("any", `${VAULT_PROXY_PREFIX}*`)] },
+  vaultProxy: { path: VAULT_PROXY_PATH, claims: [leasedClaim("any", `${VAULT_PROXY_PREFIX}*`)] },
 } as const satisfies Record<FixedKind, Mount>;
 
 // ── A declared path ───────────────────────────────────────────────────────
