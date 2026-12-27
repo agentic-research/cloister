@@ -41,11 +41,18 @@ jobs:
           line = "writeFileSync(file, emitCompose(declared));\n"
           assert text.count(line) == 1
           change = {
-              "tenants-share-a-caller-network": 'planted.services["cell-dave"].networks.push("edge-caller-cell-carol");',
-              "tenants-share-a-target-network": 'planted.services["cell-dave"].networks.push("edge-cell-carol-inner");',
-              "wrong-address": 'planted.services.caller.environment = planted.services.caller.environment.map((row) => row.replace("cell-carol", () => "cell-dave"));',
+              "tenants-share-a-caller-network": ["\\n  cell-dave:\\n", "      - edge-caller-cell-dave\\n", "      - edge-caller-cell-dave\\n      - edge-caller-cell-carol\\n"],
+              "tenants-share-a-target-network": ["\\n  cell-dave:\\n", "      - edge-cell-dave-inner\\n", "      - edge-cell-dave-inner\\n      - edge-cell-carol-inner\\n"],
+              "wrong-address": ["\\n  caller:\\n", "http://cell-carol:18083", "http://cell-dave:18083"],
           }[os.environ["PLANT"]]
-          text = text.replace(line, 'const { parse, stringify } = await import("yaml");\nconst planted = parse(emitCompose(declared));\n' + change + '\nwriteFileSync(file, stringify(planted));\n')
+          after, old, new = ('"' + part + '"' for part in change)
+          text = text.replace(line, (
+              "const emitted = emitCompose(declared);\n"
+              f"const from = emitted.indexOf({after});\n"
+              f"const at = emitted.indexOf({old}, from);\n"
+              'if (from < 0 || at < 0) throw new Error("nothing is planted");\n'
+              f"writeFileSync(file, emitted.slice(0, at) + {new} + emitted.slice(at + {old}.length));\n"
+          ))
           open(path, "w").write(text)
           PY
           git diff
