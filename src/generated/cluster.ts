@@ -70,14 +70,6 @@ export const cluster: Cluster = {
           ],
           "env": [
             {
-              "name": "LSP_MCP",
-              "value": "",
-              "connection": "llo-bundle",
-              "path": "",
-              "secret": "",
-              "secretKey": ""
-            },
-            {
               "name": "MACHE_MCP",
               "value": "",
               "connection": "mache-bundle",
@@ -313,68 +305,6 @@ export const cluster: Cluster = {
           "entryPoint": "",
           "executionMode": "process",
           "executionModeRationale": "It starts each agent by running cloister run as a host process (rosary:src/cloister_provider.rs). It needs, to run as a guest: that spawn turned into a request to cloister over a declared channel, so cloister starts the agent's run; its git worktrees in the workspace it is given (ADR-0078) and its Keychain use as a vault slice (ADR-0010); its listener (8383) reached across placements, through the broker (ley-line-open-e2c5ce); and a service run with no wall-clock ceiling (ley-line-open-e6b1bb).",
-          "runs": "",
-          "workspace": "write",
-          "limits": {
-            "cpu": "",
-            "memory": ""
-          },
-          "state": ""
-        }
-      }
-    },
-    {
-      "name": "llo",
-      "description": "Source as a tree: definitions, callers, a SQL view, and writes merged with what changed",
-      "tier": "cluster",
-      "holdsCredential": [],
-      "workerdServiceName": "",
-      "hypervisorRationale": "",
-      "perTenant": false,
-      "confinement": {
-        "fs": {
-          "allow": []
-        },
-        "network": {
-          "allowHosts": []
-        },
-        "port": {
-          "bind": 0,
-          "address": ""
-        },
-        "credentialSource": ""
-      },
-      "ports": [
-        {
-          "name": "mcp",
-          "port": 8384,
-          "appProtocol": "art.http",
-          "expose": "cluster",
-          "socket": "",
-          "loopbackOnly": false
-        }
-      ],
-      "placements": [],
-      "kind": {
-        "external": {
-          "image": "",
-          "ipcSocket": "",
-          "httpPort": 8384,
-          "args": [
-            "daemon",
-            "--source",
-            "/work",
-            "--mcp-port",
-            "${CLOISTER_PORT_mcp}",
-            "--mcp-bind",
-            "${CLOISTER_HOST_mcp}",
-            "--mcp-allow-public",
-            "--mcp-no-auth"
-          ],
-          "env": [],
-          "entryPoint": "",
-          "executionMode": "process",
-          "executionModeRationale": "It parses the workspace and serves its tools over HTTP. It needs, to run as a guest: its listener (8384) reached across placements, through the broker (ley-line-open-e2c5ce); and a service run with no wall-clock ceiling (ley-line-open-e6b1bb).",
           "runs": "",
           "workspace": "write",
           "limits": {
@@ -793,24 +723,6 @@ export const cluster: Cluster = {
   },
   "edges": [],
   "connections": [
-    {
-      "from": "cloister-router",
-      "name": "llo-bundle",
-      "appProtocol": "art.http",
-      "targets": [
-        {
-          "env": "compose",
-          "bundle": "llo",
-          "port": "mcp",
-          "kubernetesService": {
-            "name": "",
-            "namespace": "",
-            "port": 0
-          }
-        }
-      ],
-      "minStrength": "capability"
-    },
     {
       "from": "cloister-router",
       "name": "mache-bundle",

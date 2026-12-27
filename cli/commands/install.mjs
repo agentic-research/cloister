@@ -207,7 +207,7 @@ async function verifyInstalledCommand(layout, root, env, spawn, args, label, sto
  * write). After a stop signal, the CLI's root ends by that signal (`endWith`,
  * ../lib/child-processes.mjs).
  */
-export async function main(argv, deps = {}) {
+export async function main(argv = process.argv.slice(2), deps = {}) {
   const log = deps.log ?? console.log;
   const errLog = deps.errLog ?? console.error;
   const env = deps.env ?? process.env;

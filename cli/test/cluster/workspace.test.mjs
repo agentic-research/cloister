@@ -50,12 +50,8 @@ test("compose gives a declared workspace at /work, read-only for read", async ()
   assert.deepEqual(read.volumes, [{ type: "bind", source: "${CLOISTER_WORKSPACE:-.}", target: WORKSPACE_PATH, read_only: true }]);
   const write = await composed(toml({ mode: "process", workspace: "write" }));
   assert.deepEqual(write.volumes, [{ type: "bind", source: "${CLOISTER_WORKSPACE:-.}", target: WORKSPACE_PATH }]);
-  // Each runs as the user the variable names, and as its image's own when it names none.
-  for (const service of [read, write]) assert.equal(service.user, "${CLOISTER_WORKSPACE_USER:-}");
-  // A bundle that declares none is mounted nothing, and its image says who it runs as.
-  const none = await composed(toml({ mode: "process" }));
-  assert.equal(none.volumes, undefined);
-  assert.equal(none.user, undefined);
+  // A bundle that declares none is mounted nothing.
+  assert.equal((await composed(toml({ mode: "process" }))).volumes, undefined);
 });
 
 test("a microvm plan carries the declared workspace for the host runtime, and only when declared", async () => {
@@ -118,12 +114,4 @@ test("this repository's mache is given its workspace by compose, where it was gi
     "mache's compose service mounts the workspace, writable, at /work",
   );
   assert.deepEqual(mache.command.slice(-2), ["--path", WORKSPACE_PATH]);
-  // What is given the workspace runs as its owner, and nothing else does: not
-  // the gateway, nor mache's relay.
-  const given = Object.entries(compose.services).filter(([, { user }]) => user !== undefined);
-  assert.deepEqual(given.map(([name]) => name), ["mache", "rosary"]);
-  for (const [name, { user, volumes }] of given) {
-    assert.equal(user, "${CLOISTER_WORKSPACE_USER:-}", name);
-    assert.ok(volumes.some((v) => v.target === WORKSPACE_PATH), name);
-  }
 });

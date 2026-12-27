@@ -180,10 +180,11 @@ export function leaseErrorResponse(
   code: LeaseErrorCode,
   message: string,
 ): Response {
-  // 403 for a scope, 503 where the gateway cannot check, 401 for the rest.
+  // 401 for cert-related, 403 for scope, 503 for ca_unavailable, etc.
   const httpStatus =
     code === ERR_SCOPE_DENIED                                  ? 403 :
     code === ERR_CA_UNAVAILABLE || code === ERR_EPOCH_MISMATCH ? 503 :
+    code === ERR_CLOCK_SKEW                                    ? 401 :
                                                                  401 ;
 
   return Response.json(errResponse(id, code, message), { status: httpStatus });

@@ -10,15 +10,14 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { release, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { parse as parseYaml } from "yaml";
 
 import {
-  IMAGE_LABELS, NO_SECRET, composeDrift, composeServices, composeUp, contentTag, engineFor, leftBehind, previousRecords, projectContainers, resolveRunImages, staleTags,
+  IMAGE_LABELS, composeDrift, composeServices, composeUp, contentTag, engineFor, leftBehind, previousRecords, projectContainers, resolveRunImages, staleTags,
 } from "../../lib/cluster/compose-up.mjs";
-import { readCompose } from "../../lib/cluster/compose-file.mjs";
 import { generateClusterArtifacts } from "../../lib/cluster/generate.mjs";
 import { LOCK_SCHEMA } from "../../lib/cluster/lockfile.mjs";
 import { main } from "../../commands/cluster.mjs";
@@ -301,7 +300,7 @@ async function upIn(root, env = {}) {
 function fakeCompose(status = 0) {
   const seen = {};
   const spawn = (bin, args, opts) => {
-    Object.assign(seen, { bin, args, cwd: opts.cwd, env: opts.env });
+    Object.assign(seen, { bin, args, cwd: opts.cwd });
     const override = args[args.indexOf("-f", args.indexOf("-f") + 1) + 1];
     seen.override = override;
     seen.overrideText = readFileSync(override, "utf8");
@@ -357,107 +356,6 @@ test("up refuses before compose starts when an image cannot be resolved", async 
     assert.match(errors.at(-1), /nothing was started/);
   } finally {
     rmSync(root, { recursive: true, force: true });
-  }
-});
-
-const ON_WORKSPACE = `workspace = "write"
-
-[[bundles]]
-name = "gw"
-kind = "external"
-tier = "hypervisor"
-hypervisorRationale = "runs the gateway"
-workerdServiceName = "cloister"
-
-[bundles.external]
-image = "cloister:0.1.0"
-state = "gw-data"
-
-[[bundles.external.env]]
-name = "RECEIPT_SIGNING_KEY"
-secret = "SHOP_RECEIPT_KEY"
-
-[[bundles.ports]]
-name = "mcp"
-port = 8787
-appProtocol = "art.http"
-`;
-
-/**
- * `up -d` in a cluster whose `router` is given the workspace, and whose
- * gateway reads a secret, run with `env`: what `compose config` and the
- * engine's `info` answer is `config`'s and `info`'s, and an answer that is no
- * text is a failure's words.
- */
-async function upOnWorkspace(env, { config = (text, given) => JSON.stringify(readCompose(text, { env: given })), info } = {}) {
-  const root = await clusterDir("cloister:0.1.0", { extra: ON_WORKSPACE });
-  try {
-    const e = engine({ images: { "cloister:0.1.0": { Id: ID_A, RepoDigests: [] } } });
-    const asked = [];
-    const answer = (said) => (typeof said === "string" ? { status: 0, stdout: said, stderr: "" } : { status: 1, stdout: "", stderr: said.failed });
-    const file = join(root, "cluster.compose.yaml");
-    const exec = (bin, args, options) => {
-      if (args.at(-1) === "config") {
-        // Its answer holds each value compose reads, so it is given no secret.
-        assert.equal(options.env.SHOP_RECEIPT_KEY, NO_SECRET);
-        asked.push({ line: [bin, ...args].join(" "), cwd: options.cwd });
-        return answer(config(readFileSync(file, "utf8"), options.env));
-      }
-      if (args[0] === "info") {
-        asked.push({ line: [bin, ...args].join(" ") });
-        return answer(info);
-      }
-      return e.exec(bin, args);
-    };
-    const { spawn, seen } = fakeCompose(0);
-    const lines = [];
-    const errors = [];
-    const code = await composeUp(
-      { root, file, compose: ["docker", "compose"], detach: true },
-      { exec, spawn, log: (l) => lines.push(l.replaceAll(root, "ROOT")), errLog: (l) => errors.push(l.replaceAll(root, "ROOT")), env },
-    );
-    return { code, seen, lines, errors, asked: asked.map((a) => JSON.parse(JSON.stringify(a).replaceAll(root, "ROOT"))), engineAsked: e.calls };
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-}
-const CONFIG = { line: "docker compose -f ROOT/cluster.compose.yaml config", cwd: "ROOT" };
-const INFO = { line: "docker info --format {{json .}}" };
-const rootless = JSON.stringify({ host: { kernel: release(), security: { rootless: true } } });
-
-test("a bundle given the workspace is started as its owner, whom the engine is asked for", async () => {
-  const env = { SHOP_RECEIPT_KEY: "a-key-that-is-not-a-secret" };
-  const { code, seen, lines, errors, asked } = await upOnWorkspace(env, { info: rootless });
-  assert.deepEqual({ code, errors, asked }, { code: 0, errors: [], asked: [CONFIG, INFO] });
-  assert.deepEqual(seen.env, { ...env, CLOISTER_WORKSPACE_USER: "0:0" });
-  assert.ok(lines.includes("cloister cluster up: workspace ROOT, given to router as 0:0, who is you to a rootless engine (ADR-0078 §3)"), lines.join("\n"));
-  assert.match(lines.at(-1), /^cloister cluster up: CLOISTER_WORKSPACE_USER=0:0 docker compose -f ROOT\/cluster\.compose\.yaml -f .* up -d$/);
-});
-
-test("an operator who has set the user has chosen, and the engine is not asked", async () => {
-  const { code, seen, lines, asked } = await upOnWorkspace({ CLOISTER_WORKSPACE_USER: "5:6", CLOISTER_WORKSPACE: "./src" }, { info: { failed: "not asked" } });
-  assert.deepEqual({ code, asked }, { code: 0, asked: [CONFIG] });
-  assert.deepEqual(seen.env, { CLOISTER_WORKSPACE_USER: "5:6", CLOISTER_WORKSPACE: "./src" });
-  assert.ok(lines.includes("cloister cluster up: workspace ROOT/src, given to router as 5:6, as CLOISTER_WORKSPACE_USER says (ADR-0078 §3)"), lines.join("\n"));
-  // Set beside the compose file, compose alone knows of it.
-  const beside = await upOnWorkspace({}, { config: (text, given) => JSON.stringify(readCompose(text, { env: { ...given, CLOISTER_WORKSPACE_USER: "7:8" } })) });
-  assert.deepEqual({ code: beside.code, asked: beside.asked, env: beside.seen.env }, { code: 0, asked: [CONFIG], env: {} });
-});
-
-test("where no user can be chosen for the workspace nothing starts, and no image is looked for", async () => {
-  for (const [answers, said] of [
-    [{ config: () => ({ failed: "yaml: line 4: no" }) }, "compose does not read the compose file (yaml: line 4: no)"],
-    [{ config: () => "services: {}" }, "compose reads no bundle given the workspace in the compose file, which gives one"],
-    [{ info: { failed: "Cannot connect to the Docker daemon" } }, "the engine does not say what its containers' users are to this machine (Cannot connect to the Docker daemon)"],
-    ...["{}", "not JSON"].map((info) => [
-      { info },
-      "workspace ROOT, given to router: the engine does not say what its containers' users are to this machine. Set CLOISTER_WORKSPACE_USER to the user to run as (ADR-0078 §3)",
-    ]),
-  ]) {
-    const { code, seen, errors, engineAsked } = await upOnWorkspace({}, answers);
-    assert.deepEqual({ code, seen, errors, engineAsked }, {
-      code: 1, seen: {}, errors: [`cloister cluster up: ${said}`, "cloister cluster up: nothing was started"], engineAsked: [],
-    });
   }
 });
 

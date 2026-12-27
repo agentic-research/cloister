@@ -188,7 +188,7 @@ const BACKENDS = ["native", "microVm"];
  * asked anything, so a command line is refused the same way whichever
  * provider would run it.
  */
-export async function main(argv, deps = {}) {
+export async function main(argv = process.argv.slice(2), deps = {}) {
   const log = deps.log ?? console.log;
   const errLog = deps.errLog ?? console.error;
   const env = deps.env ?? process.env;

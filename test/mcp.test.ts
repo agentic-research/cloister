@@ -34,10 +34,17 @@ function repo(label: string): string {
 // ── HTTP routing ───────────────────────────────────────────────────────────
 
 describe("routing", () => {
-  it("GET /health says that the gateway is up, and nothing of its peers", async () => {
+  it("GET /health returns ok", async () => {
     const res = await SELF.fetch("http://localhost/health");
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ status: "ok", service: "cloister" });
+    const body = await res.json<{ status: string; service: string }>();
+    expect(body.status).toBe("ok");
+    expect(body.service).toBe("cloister");
+  });
+
+  it("GET /health includes backend config", async () => {
+    const body = await (await SELF.fetch("http://localhost/health")).json<Record<string, unknown>>();
+    expect(body).toHaveProperty("backends");
   });
 
   it("unknown path returns 404", async () => {

@@ -45,7 +45,7 @@ All four are build failures, with the consumer and capability named:
 | code | when | example message |
 |---|---|---|
 | `unsatisfied` | nothing provides a required capability | `input "openclaw" requires "cloister/code-intelligence/v1" but no input provides it` |
-| `ambiguous` | two or more inputs provide it | ``input "openclaw" requires "cap/v1"; ambiguous between mache, llo — keep one, and leave "cap/v1" out of every other input's `provides` `` |
+| `ambiguous` | two or more inputs provide it | `input "openclaw" requires "cap/v1"; ambiguous between mache, llo — set an explicit binding override for "cap/v1" to break the tie` |
 | `self-provided` | an input requires what only it provides | `input "solo" requires "cap/v1" but only provides it to itself` |
 | `cycle` | the require-graph loops | `cycle in capability graph: a → b → a` |
 
@@ -88,10 +88,9 @@ should be derived from the filesystem instead of maintained by hand.
 ## Breaking ambiguity
 
 When more than one input provides a capability that another requires, the
-matchmaker will not guess. Keep one provider: leave the capability out of the
-others' `provides`. `cluster.toml` has no field that names a winner among
-providers that all keep it, which ADR-0027 leaves to the first cluster that
-needs one.
+matchmaker will not guess. It takes an override that names the winner, and
+`cluster.toml` has no field for one yet. So keep one provider: leave the
+capability out of the others' `provides`.
 
 ## Why the build fails instead of picking one
 

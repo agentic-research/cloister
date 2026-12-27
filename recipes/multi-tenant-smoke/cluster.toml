@@ -45,15 +45,15 @@ tier = "cluster"
 
 [bundles.external]
 executionMode = "process"
-executionModeRationale = "A placeholder for a tenant's own workerd, which keeps its Workers in V8 isolates and can run inside a microVM (ADR-0080). It needs, to run as a guest: the router's connection to it joined between their placements (ley-line-open-e2c5ce); and a service run with no wall-clock ceiling (ley-line-open-e6b1bb)."
-httpPort = 8080
+executionModeRationale = "A placeholder for a tenant's own workerd, which keeps its Workers in V8 isolates and can run inside a microVM (ADR-0080). It needs, to run as a guest: its port, a Unix socket, handed to it inside the guest (ley-line-open#601); the router's connection to it joined between their placements (ley-line-open-e2c5ce); and a service run with no wall-clock ceiling (ley-line-open-e6b1bb)."
 image = "cloister:0.1.0"
+ipcSocket = "/run/cloister-uds/alice/alice.sock"
 
 [[bundles.ports]]
 appProtocol = "art.http"
 expose = "cluster"
 name = "http"
-port = 8080
+socket = "/run/cloister-uds/alice/alice.sock"
 
 [[bundles]]
 description = "Tenant bob — echoes inbound request URLs as proof of routing"
@@ -63,15 +63,15 @@ tier = "cluster"
 
 [bundles.external]
 executionMode = "process"
-executionModeRationale = "A placeholder for a tenant's own workerd, which keeps its Workers in V8 isolates and can run inside a microVM (ADR-0080). It needs, to run as a guest: the router's connection to it joined between their placements (ley-line-open-e2c5ce); and a service run with no wall-clock ceiling (ley-line-open-e6b1bb)."
-httpPort = 8080
+executionModeRationale = "A placeholder for a tenant's own workerd, which keeps its Workers in V8 isolates and can run inside a microVM (ADR-0080). It needs, to run as a guest: its port, a Unix socket, handed to it inside the guest (ley-line-open#601); the router's connection to it joined between their placements (ley-line-open-e2c5ce); and a service run with no wall-clock ceiling (ley-line-open-e6b1bb)."
 image = "cloister:0.1.0"
+ipcSocket = "/run/cloister-uds/bob/bob.sock"
 
 [[bundles.ports]]
 appProtocol = "art.http"
 expose = "cluster"
 name = "http"
-port = 8080
+socket = "/run/cloister-uds/bob/bob.sock"
 
 [[routes]]
 kind = "health"

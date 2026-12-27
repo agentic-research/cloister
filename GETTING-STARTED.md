@@ -491,10 +491,7 @@ compose presents the port to the bundle's peers (ADR-0091). The operator's
 workspace is `workspace = "read"` or `"write"` under `[bundles.external]`, and
 the bundle is given it at `/work`, whatever runs it:
 
-- compose bind-mounts `${CLOISTER_WORKSPACE:-.}` there, read-only for `"read"`.
-  `cloister cluster up` runs the bundle as that directory's owner, so what it
-  writes there is yours, and says who that is. `CLOISTER_WORKSPACE_USER`
-  (`<uid>:<gid>`) names another user, or yours when you run compose yourself;
+- compose bind-mounts `${CLOISTER_WORKSPACE:-.}` there, read-only for `"read"`;
 - a microvm plan carries it, and the host runtime refuses that plan by name
   until it can give a guest a workspace (`cloister-dc4a53`);
 - any other placement is refused when `cluster.toml` is parsed.
@@ -607,7 +604,7 @@ semantic violations — garbage in, error out.
 With no upstream running, `/health` answers:
 
 ```sh
-# Liveness
+# Liveness + backend snapshot
 curl -s http://localhost:8787/health | jq
 ```
 

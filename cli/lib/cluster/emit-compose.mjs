@@ -35,7 +35,7 @@ import { STRENGTHS, envSource, listenAddresses, rowValue, startOf, tenantInstanc
 import { hostNameOf, inputHosts, placedEnvRows } from "./hosts.mjs";
 import { hostStart } from "./worker-connections.mjs";
 import { bindPath, connectionSocketExposure, socketMountsFor, socketPlan } from "./socket-dirs.mjs";
-import { WORKSPACE_PATH, WORKSPACE_USER_VARIABLE, WORKSPACE_VARIABLE, workspaceAccess } from "./workspace.mjs";
+import { WORKSPACE_PATH, WORKSPACE_VARIABLE, workspaceAccess } from "./workspace.mjs";
 import { ComposeMap, Interpolation, Required, composeText, joined, quoted } from "./compose-file.mjs";
 import { STATE_PATH } from "./state.mjs";
 import { GATEWAY_DIRECTORY, GATEWAY_MOUNT, gatewayHost } from "./gateway-host.mjs";
@@ -450,13 +450,10 @@ function emitBundleContainer(services, b, cluster, colocation, tenant, stateVolu
   // where the image's command reads its config (ADR-0090 §4). The path is
   // the compose file's own directory's, which compose resolves it against.
   if (gatewayHost(declared)?.name === b.name) mounts.push(`./${GATEWAY_DIRECTORY}:${GATEWAY_MOUNT}:ro`);
-  // A declared workspace is given here, at the path every placement uses, to
-  // a bundle that runs as the user its variable names (ADR-0078 §3).
+  // A declared workspace is given here, at the path every placement uses
+  // (ADR-0078).
   const workspace = workspaceAccess(b);
-  if (workspace !== "") {
-    svc.set("user", new Interpolation(WORKSPACE_USER_VARIABLE, ""));
-    mounts.push(workspaceMount(workspace));
-  }
+  if (workspace !== "") mounts.push(workspaceMount(workspace));
   if (mounts.length > 0) svc.set("volumes", mounts);
 
   const envVars = [];
@@ -514,7 +511,7 @@ function emitBundleContainer(services, b, cluster, colocation, tenant, stateVolu
  * The volume entry that gives a service its workspace (ADR-0078): the
  * directory WORKSPACE_VARIABLE names, else the compose file's own, bound at
  * WORKSPACE_PATH. Long syntax, so no reader splits the variable's `:-`
- * default on its colon.
+ * default on its colon. The one value in the file compose interpolates.
  */
 function workspaceMount(access) {
   const mount = new ComposeMap()

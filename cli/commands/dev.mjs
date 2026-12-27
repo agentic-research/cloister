@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { resolve } from "node:path";
@@ -80,7 +81,7 @@ export function waitForChild(child, { stop, stopGroup = defaultStopGroup, errLog
   });
 }
 
-export async function main(argv, deps = {}) {
+export async function main(argv = process.argv.slice(2), deps = {}) {
   const log = deps.log ?? console.log;
   const errLog = deps.errLog ?? console.error;
   // Help is the declaration's (cli/help.mjs), however main is reached.

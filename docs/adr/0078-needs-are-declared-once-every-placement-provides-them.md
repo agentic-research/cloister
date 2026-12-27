@@ -106,51 +106,12 @@ the same path, so a bundle's arguments do not change with its placement.
 
 | Placement | Provides the workspace by |
 |---|---|
-| compose | a bind mount at `/work`, from `${CLOISTER_WORKSPACE:-.}`, read-only for `"read"`. The default is the directory holding the compose file. The bundle runs as the workspace's owner (below). |
+| compose | a bind mount at `/work`, from `${CLOISTER_WORKSPACE:-.}`, read-only for `"read"`. The default is the directory holding the compose file. |
 | microvm | ley-line-open's workspace share, opened only for a run started with a RunSpec and RunGrant naming the tree's store root (ADR-0063). Cloister does not issue those yet (cloister-dc4a53), so the plan carries `workspaceAccess`, and the host runtime's `validate` and `run` refuse it by name until it does. |
 | kubernetes, knative, cloudRun | not lowered: a volume is a decision for the operator's manifest. Checked placements are not changed by this. |
 
 A write is a write in compose. In a microVM it is a proposal against the
 store, validated on commit (ADR-0050).
-
-**Amended 2026-12-27: under compose, a bundle given the workspace runs as the
-workspace's owner.** A bind mount keeps each file's owner and modes, and an
-image's own user owns none of the operator's. On Linux, mache's and rosary's
-could write only where every user may, and read nothing their operator keeps to
-themselves: compose presented the workspace and did not provide it (§2).
-
-- **The compose file leaves the user to a variable**, `user:
-  ${CLOISTER_WORKSPACE_USER:-}`, on each service it gives the workspace. The
-  file is the same on every machine, and who owns the workspace is not. Empty,
-  the image's own user runs, as it did.
-- **`cloister cluster up` gives the variable**, as whichever user of a
-  container is the workspace's owner. It asks compose where the workspace is
-  and whether the operator has named a user, who is then the one (`config`:
-  compose reads a `.env` file beside its own too). It asks the engine what its
-  containers' users are to this machine (`info`):
-
-  | The engine | A bundle given the workspace runs as |
-  |---|---|
-  | gives its containers this machine's users | the workspace's owner, by their number |
-  | is rootless, where a container's root is whoever runs the engine | `0:0`, where the workspace is theirs; refused where it is not |
-  | remaps its containers' users (`userns-remap`), so none of them is the owner | refused |
-  | runs on another kernel than this machine's, in a virtual machine | its image's user: the engine's file sharing says who may write |
-
-- **What `up` cannot choose it refuses by name**, before it looks for an image,
-  and it names the variable: an engine that does not say, a workspace that is
-  root's, and a bundle that also keeps state in a volume, which is its image's
-  user's.
-
-Each row was tried on a real engine on 2026-12-27 but the last, which no CI
-runner here has. Not whoever runs `up`: `sudo` would leave root's files in its
-operator's checkout, and the owner may write what they own. Not a group the
-image's user is put in: most checkouts let only their owner write.
-
-What this gives up: on an engine whose containers have this machine's users,
-such a bundle's process has its operator's own number, where it had one that
-owns nothing here. Its container alone keeps it from the rest of what they own.
-A rootless engine gives no container this machine's users, and an operator who
-wants another user names one and gives it the directory.
 
 ### 4. Amendment (2026-12-08): state kept across runs is a need, given at `/data`
 

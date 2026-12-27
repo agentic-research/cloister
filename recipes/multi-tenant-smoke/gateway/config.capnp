@@ -275,10 +275,11 @@ const cloisterWorker :Workerd.Worker = (
     ),
 
     # ── Service bindings (workerd-native) ──────────────────────────────────
-    # Each targets an external service declared above. A backend is reached by
-    # its binding where one is bound, and else at its URL var, which only
-    # Cloudflare binds (wrangler.toml), since it can declare no external
-    # service. Per cloister-b65a20.
+    # Each targets an external service declared above. The HttpForwardBackend
+    # runtime prefers these over the matching `*_URL` text var when both are
+    # set — config.capnp wins locally (workerd-native shape), wrangler.toml's
+    # URL vars win on CF prod (which can't declare external services). Per
+    # cloister-b65a20.
     #
     # A binding to a connection is not declared here (ADR-0075 §14). Each env
     # row of cloister-router bound to a connection in cluster.toml is written
@@ -294,7 +295,7 @@ const cloisterWorker :Workerd.Worker = (
     # with and of the one the image's code was built with. The gateway reads
     # all three when it starts.
     ( name = "CLOISTER_GATEWAY", json = embed "gateway.json" ),
-    ( name = "CLOISTER_TEMPLATE_RENDERED", text = "sha256:fea5fea3c250b2f8ef2991403ea16dbfd11bb8d9cde7be1618d49c6ee495f61a" ),
+    ( name = "CLOISTER_TEMPLATE_RENDERED", text = "sha256:db7bf4f89b6bd85193323d0a8b49f71724d9107aefd34305d30348b16f56aaaa" ),
     ( name = "CLOISTER_TEMPLATE_BUILT", text = Code.templateDigest ),
     # The authority the host dials each binding at, which every placement
     # sets in the host's environment from the addresses it gives. The gateway
@@ -325,12 +326,21 @@ const cloisterWorker :Workerd.Worker = (
       text = "",
     ),
 
-    # No URL of a peer is bound here. A backend's `urlBinding` names one for
-    # Cloudflare alone (wrangler.toml's [vars]), and under workerd the peer is
-    # reached through its binding, at the address the placement gives. A URL
-    # here would be the image's own address for the peer, and the Worker's own
-    # fetch() of it goes through `internet`, which refuses a private address:
-    # Inv 16 (e) refuses an http(s) URL in a text binding (ADR-0075 §14).
+    # The Cloudflare path's URL vars the gateway's code reads by name
+    # (wrangler.toml's [vars]), declared here empty so each is declared on
+    # both paths (lint:binding-parity). Under workerd the code reaches each
+    # peer through its binding above, which wins when present, at the address
+    # the placement gives. A URL here would be the image's own address for the
+    # peer, and the Worker's own fetch() of it goes through `internet`, which
+    # refuses a private address. Inv 16 (e) refuses an http(s) URL in a text
+    # binding here (ADR-0075 §14). A backend's `urlBinding` is not one of
+    # them: the declaration names it, and only Cloudflare binds it.
+    ( name = "ROSARY_MCP_URL",
+      text = "",
+    ),
+    ( name = "SIGNET_URL",
+      text = "",
+    ),
   ],
 
   durableObjectNamespaces = Code.durableObjectNamespaces,

@@ -202,11 +202,11 @@ async function askForConsent(rows, input, output, style) {
  * what starts a pull (`spawn`, node:child_process's) and what it hears a stop
  * on (`signals`, the process; `streams`, its output and standard error).
  *
- * @param {string[]} argv
+ * @param {string[]} [argv]
  * @param {object} [io]
  * @returns {Promise<number>} the command's status (the header's "Wire")
  */
-export async function main(argv, io = {}) {
+export async function main(argv = process.argv.slice(2), io = {}) {
   const log = io.log ?? ((line) => console.log(line));
   const warn = io.warn ?? ((line) => console.warn(line));
   const error = io.error ?? ((line) => console.error(line));

@@ -621,10 +621,9 @@ struct ExternalBundle $Traits.doc("A bundle that runs its own image, as a proces
   # The bundle is given it at /work, which is where ley-line-open serves a
   # workspace to a microVM guest, so its arguments name /work whatever runs
   # it. "read" or "write"; empty means none. Every placement provides it or
-  # refuses by name: compose bind-mounts ${CLOISTER_WORKSPACE:-.} there and
-  # runs the bundle as its owner, and a microvm plan carries it for the host
-  # runtime, which refuses it until it can serve a workspace (cloister-dc4a53).
-  # It is never dropped.
+  # refuses by name: compose bind-mounts ${CLOISTER_WORKSPACE:-.} there, and
+  # a microvm plan carries it for the host runtime, which refuses it until it
+  # can serve a workspace (cloister-dc4a53). It is never dropped.
   workspace @9 :Text $Traits.doc("The operator's workspace, given to the bundle at /work: 'read' or 'write'. Empty means none.");
 
   # The most CPU and memory the bundle may use, declared once (ADR-0088). A

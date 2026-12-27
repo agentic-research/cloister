@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // `cloister cluster up|down` — bring a declared cluster up, and take it down.
@@ -333,7 +334,7 @@ async function refusalStatus(error) {
   return error instanceof ClusterUsageError || error instanceof NoClusterError ? 2 : 1;
 }
 
-export async function main(argv, deps = {}) {
+export async function main(argv = process.argv.slice(2), deps = {}) {
   const log = deps.log ?? console.log;
   const errLog = deps.errLog ?? console.error;
   const spawnImpl = deps.spawn ?? spawn;
