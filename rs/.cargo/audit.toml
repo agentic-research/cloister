@@ -1,5 +1,7 @@
 # cargo-audit configuration for the rs/ workspace (read by `task rs:audit`,
-# which runs `cargo audit --deny warnings` from this directory).
+# which runs `cargo audit --deny warnings` from this directory). It is this
+# workspace's alone: the task audits every other Cargo.lock from its own
+# directory, where nothing is let through.
 #
 # Every entry here is a DOCUMENTED RESIDUAL, never a silencing: it names the
 # advisory, why cloister cannot fix it, and the bead that removes it. Delete the
@@ -8,12 +10,19 @@
 
 [advisories]
 ignore = [
-  # Unmaintained (informational, not a vulnerability): the zbus 4 stack —
-  # zvariant 4.2.0, zbus_names 3.0.0, zvariant_derive 4.2.0. Reached only on
-  # Linux, through ley-line-open's leyline-sign -> keyring 3 -> secret-service 4
-  # -> zbus 4. keyring 3 caps that semver, so no cloister-side `cargo update`
-  # can move it; the fix is LLO moving off keyring 3 / zbus 4, tracked as
-  # ley-line-open-275db8. Present on cloister main before the v0.21.1 adoption.
+  # The zbus 4 stack: zbus 4.4.0, zvariant 4.2.0, zbus_names 3.0.0,
+  # zvariant_derive 4.2.0. Reached only on Linux, through ley-line-open's
+  # leyline-sign -> keyring 3 -> secret-service 4 -> zbus 4: the key helper
+  # (`task helper:start`) reads a key from the Secret Service with it. keyring 3
+  # caps that semver, so no cloister-side `cargo update` can move it; the fix is
+  # LLO moving off keyring 3 / zbus 4, tracked as ley-line-open-275db8. Present
+  # on cloister main before the v0.21.1 adoption.
+  #
+  # A vulnerability, medium (5.5), fixed in zbus 6.9.0: a message with a header
+  # field zbus does not know ends the connection it arrives on. What that ends
+  # here is one read of a key (threat model §17, row 17.14).
+  "RUSTSEC-2026-0724",
+  # Unmaintained (informational, not a vulnerability).
   "RUSTSEC-2026-0370",
   "RUSTSEC-2026-0371",
   "RUSTSEC-2026-0372",

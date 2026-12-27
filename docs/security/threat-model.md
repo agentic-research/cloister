@@ -15,6 +15,18 @@ audit_log: _agent_log/theoretical-foundations-analyst_2026-05-09_agent_log.md (g
 > that it is open — is recorded in §11 *Test contract*. Do not skip §11; that
 > is where the tests-vs-claims accounting lives.
 
+## Status update 2026-12-27 — each Rust lock is audited by itself
+
+`task rs:audit` read every `Cargo.lock` under the exceptions written for the key
+helper's dependencies. It now reads each from its own directory, and those
+exceptions are the `rs/` workspace's alone. The harness sandbox linked a client
+for the platform's keyring and read no key with it, so it is built without one.
+In §17 a row is added:
+
+| Row | Change | Test, or where it is tracked |
+|---|---|---|
+| 17.14 | **Added, open**: on Linux, a message on the session bus can end the key helper's read of a key (RUSTSEC-2026-0724) | `ley-line-open-275db8`. `lint/test/rust-audit.test.mjs` holds each exception to the one lock it is for, and to the work that ends it |
+
 ## Status update 2026-12-27 — rosary is reached at a port on its network
 
 Rosary serves MCP over HTTP on a TCP port, and its unix socket carries none, so
@@ -3191,6 +3203,17 @@ regression, because the closure is present by construction there.
 | **Invariant** | What tells an operator to set the list says how much of a URL an entry names: all of it, down to the service and account, not the scheme alone. |
 | **Status** | **CLOSED (doc-only)**: `GETTING-STARTED.md` §"Vault KEK — never in committed config" writes each scheme with the URL that names one item, and §"The key helper" has the operator name the vault's item whole, since an entry is matched from the start of the URL and one that names a parent reaches every item beneath it. No supervisor template ships to say it (ADR-0019, amended 2026-12-26). |
 | **Tracking** | `cloister-2a0faa` (closed). |
+
+### Row 17.14 — A message on the session bus can end the helper's read of a key (OPEN)
+
+| | |
+|---|---|
+| **Adversary capability** | A program on the operator's D-Bus session bus sends the helper's connection a message whose header holds a field zbus 4 does not know. zbus 4 stops reading there, where the D-Bus specification has it ignore the field (RUSTSEC-2026-0724, fixed in zbus 6.9.0). |
+| **Invariant** | No dependency of the helper has a known vulnerability (`task rs:audit`). |
+| **Status** | **OPEN** on Linux, for a key in the Secret Service (`secret-tool://`, `keyring://`). ley-line-open's `host` feature reads one through `keyring` 3, which takes no fixed zbus. The helper opens a connection for each key it reads, so what ends is that read: the helper answers 404, as it does for a key it does not have, and the next read opens another. No key is given to anyone. A program on that bus is one the operator runs, and it can ask the Secret Service itself. A `file://` key, and any key on macOS, is read without D-Bus. |
+| **Detection** | The helper logs a read that fails, with the kind of error (`read_via_keyring`, `ley-line-open:rs/ll-open/sign/src/host/keystore.rs`). |
+| **Closing playbook** | ley-line-open reads the Secret Service through a release that takes zbus 6.9.0 or later (`secret-service` 6 does), and cloister's pin moves to it. `cargo deny` then refuses the exception, which `rs/.cargo/audit.toml` and `rs/deny.toml` both write, until it is removed. |
+| **Tracking** | `ley-line-open-275db8`. |
 
 ### Vectors checked and cleared (audit trail — 2026-05-13 nono swap cycle)
 
