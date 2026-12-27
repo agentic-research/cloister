@@ -22,8 +22,11 @@ const file = first.Config.Labels["com.docker.compose.project.config_files"].spli
 const env = { ...process.env, COMPOSE_CMD: "docker compose", CLOISTER_WORKSPACE: first.Mounts.find((m) => m.Destination === "/work").Source };
 const run = (title, bin, ...args) => { const r = spawnSync(bin, args, { encoding: "utf8", env }); console.log(`probe: $ ${title} → ${r.status}\n${`${r.stdout}${r.stderr}`.trim().replace(/^/gm, "probe:   ")}`); };
 state("as the check left it");
-run("compose restart mache.mcp", "docker", "compose", "-f", file, "restart", "mache.mcp"); await after(4000); state("after compose restart mache.mcp");
+run("compose up -d, by the file alone", "docker", "compose", "-f", file, "up", "-d"); await after(4000); state("after compose up, by the file alone");
 d("kill", rows().get("mache.mcp").Id); state("the relay killed");
-run("docker start mache.mcp", "docker", "start", rows().get("mache.mcp").Id); await after(2000); state("the relay started by the engine");
+run("compose up -d again", "docker", "compose", "-f", file, "up", "-d"); await after(4000); state("after compose up again");
+run("compose restart mache.mcp", "docker", "compose", "-f", file, "restart", "mache.mcp"); await after(4000); state("after compose restart mache.mcp");
+d("kill", rows().get("mache.mcp").Id); run("docker start mache.mcp", "docker", "start", rows().get("mache.mcp").Id); await after(2000); state("the relay killed, and started by the engine");
 run("cluster up", process.execPath, "bin/cloister.mjs", "cluster", "up", "--dir", file.slice(0, file.lastIndexOf("/")), "-d"); await after(4000); state("after cluster up");
-run("docker restart mache", "docker", "restart", rows().get("mache").Id); await after(4000); state("after docker restart mache");
+d("kill", rows().get("mache.mcp").Id); d("start", rows().get("mache.mcp").Id); await after(1000);
+run("cluster up again", process.execPath, "bin/cloister.mjs", "cluster", "up", "--dir", file.slice(0, file.lastIndexOf("/")), "-d"); await after(4000); state("the relay started by the engine, then cluster up again");

@@ -49,6 +49,7 @@ import { readCompose } from "../cli/lib/cluster/compose-file.mjs";
 import { composeView } from "../cli/lib/cluster/compose-placement.mjs";
 import { gatewayHost } from "../cli/lib/cluster/gateway-host.mjs";
 import { clusterGraph } from "../cli/lib/cluster/graph.mjs";
+import { envRowsOf } from "../cli/lib/cluster/hosts.mjs";
 import { attachedAs, connectionEdgeOf, networkPlan } from "../cli/lib/cluster/http-networks.mjs";
 import { readCluster } from "../cli/lib/cluster/cluster-directory.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
@@ -343,7 +344,7 @@ async function main([recipe]) {
 
     // Each container in turn. What a bundle serves is asked of it again once
     // `cluster up` has started what was killed.
-    const { env: bound } = cluster.bundles.find(({ name }) => name === hostName).external;
+    const bound = envRowsOf(cluster.bundles.find(({ name }) => name === hostName));
     for (const [service, { labels }] of Object.entries(services)) {
       docker("kill", rows.get(service)[0].Id);
       await up();

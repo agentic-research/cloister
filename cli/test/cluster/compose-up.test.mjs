@@ -16,7 +16,7 @@ import { test } from "node:test";
 import { parse as parseYaml } from "yaml";
 
 import {
-  IMAGE_LABELS, composeDrift, composeServices, composeUp, contentTag, engineFor, previousRecords, resolveRunImages, staleTags,
+  IMAGE_LABELS, composeDrift, composeServices, composeUp, contentTag, engineFor, leftBehind, previousRecords, projectContainers, resolveRunImages, staleTags,
 } from "../../lib/cluster/compose-up.mjs";
 import { generateClusterArtifacts } from "../../lib/cluster/generate.mjs";
 import { LOCK_SCHEMA } from "../../lib/cluster/lockfile.mjs";
@@ -58,6 +58,7 @@ function engine({ images = {}, pulls = {}, containers = [] } = {}) {
     if (args[0] === "image" && args[1] === "rm") return held.delete(args[2]) ? ok(`Untagged: ${args[2]}`) : no("No such image");
     if (args[0] === "ps") return ok(containers.map((c) => c.Id).join("\n"));
     if (args[0] === "container" && args[1] === "inspect") return ok(JSON.stringify(containers));
+    if (args[0] === "stop") return containers.some((c) => c.Id === args[1] && !c.unstoppable) ? ok(args[1]) : no(`Error response from daemon: cannot stop container: ${args[1]}`);
     return no(`unexpected: ${args.join(" ")}`);
   };
   return { exec, calls, held };
@@ -173,10 +174,70 @@ const recorded = (service, image, digest, by) => ({
 
 test("the previous run's record is read back from its containers' labels", async () => {
   const e = engine({ containers: [recorded("router", "cloister:0.1.0", ID_A, "id")] });
-  const records = await previousRecords({ exec: e.exec, engine: "docker", project: "shop" });
+  const records = previousRecords(await projectContainers({ exec: e.exec, engine: "docker", project: "shop" }));
   assert.deepEqual([...records], [["router", { image: "cloister:0.1.0", digest: ID_A, by: "id" }]]);
   assert.ok(e.calls.includes("docker ps -a -q --filter label=com.docker.compose.project=shop"));
-  assert.equal((await previousRecords({ exec: e.exec, engine: "docker", project: null })).size, 0);
+});
+
+test("containers the engine cannot be asked of, or answers of in no JSON, are none", async () => {
+  const answers = (...each) => async () => each.shift() ?? { status: 1, stdout: "", stderr: "" };
+  const of = (exec, project = "shop") => projectContainers({ exec, engine: "docker", project });
+  const said = (stdout) => ({ status: 0, stdout, stderr: "" });
+  for (const [what, exec] of [["no ps", answers()], ["no container", answers(said("\n"))], ["no inspect", answers(said("c1\n"))], ["no JSON", answers(said("c1\n"), said("Error"))], ["no list", answers(said("c1\n"), said("{}"))]]) {
+    assert.deepEqual(await of(exec), [], what);
+  }
+  assert.deepEqual(await of(() => assert.fail("a file that names no project asks nothing"), null), []);
+});
+
+/** A container of `service`, started at `at`, which joined the network namespace of the one with the id `joins`. */
+const container = (service, at, { joins, running = true, ...more } = {}) => ({
+  ...recorded(service, "cloister:0.1.0", ID_A, "id"),
+  State: { Running: running, StartedAt: at },
+  HostConfig: { NetworkMode: joins === undefined ? "shop_edge-router-tool" : `container:${joins}` },
+  ...more,
+});
+
+test("a container is left behind when the one whose network namespace it joined has ended, or was started after it (ADR-0091 §3)", () => {
+  const joined = (relay, tool, more) => leftBehind([container("tool", tool, { joins: "c-tool.http", ...more?.tool }), container("tool.http", relay, more?.relay)]);
+  const left = [{ id: "c-tool", service: "tool", joined: "tool.http" }];
+  // Times as the engine writes them, to the nanosecond, with no trailing zero.
+  for (const [relay, tool] of [["2026-12-27T12:00:00Z", "2026-12-27T12:00:01Z"], ["2026-12-27T12:00:00.1Z", "2026-12-27T12:00:00.100000001Z"], ["2026-12-27T13:00:00.5+01:00", "2026-12-27T12:00:00.6Z"]]) {
+    assert.deepEqual(joined(relay, tool), [], `${relay}, then ${tool}`);
+    assert.deepEqual(joined(tool, relay), left, `${tool}, after ${relay}`);
+  }
+  const [first, then] = ["2026-12-27T12:00:00Z", "2026-12-27T12:00:01Z"];
+  assert.deepEqual(joined(first, then, { relay: { running: false } }), left, "the relay has ended");
+  // Compose starts one that has ended, in the order the two are started in.
+  assert.deepEqual(joined(then, first, { tool: { running: false } }), []);
+  // One on networks of its own joined no container, and one whose holder is
+  // gone is made again by compose, since its declaration names another.
+  assert.deepEqual(leftBehind([container("router", first), container("tool", first, { joins: "c-gone" })]), []);
+});
+
+test("up stops a container left behind before it starts compose, and starts nothing when it cannot be stopped (ADR-0091 §3)", async (t) => {
+  const root = await clusterDir();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const run = async (more) => {
+    const e = engine({
+      images: { "cloister:0.1.0": { Id: ID_A, RepoDigests: [] } },
+      containers: [container("tool", "2026-12-27T12:00:00Z", { joins: "c-tool.http", ...more }), container("tool.http", "2026-12-27T12:00:01Z"), container("router", "2026-12-27T12:00:00Z")],
+    });
+    const said = [];
+    const spawn = (bin, args, opts) => {
+      e.calls.push("compose starts");
+      return fakeCompose(0).spawn(bin, args, opts);
+    };
+    const code = await composeUp({ root, file: join(root, "cluster.compose.yaml"), compose: ["docker", "compose"], detach: true }, { exec: e.exec, spawn, log: (l) => said.push(l), errLog: (l) => said.push(l), env: {} });
+    return { code, said, calls: e.calls.filter((call) => /^docker stop |^compose/.test(call)) };
+  };
+  const { code, said, calls } = await run();
+  assert.equal(code, 0);
+  assert.deepEqual(calls, ["docker stop c-tool", "compose starts"]);
+  assert.ok(said.includes("cloister cluster up: stopping tool, for compose to start again: tool.http was started, or ended, since tool joined its network namespace (ADR-0091 §3)"), said.join("\n"));
+  const refused = await run({ unstoppable: true });
+  assert.equal(refused.code, 1);
+  assert.deepEqual(refused.calls, ["docker stop c-tool"]);
+  assert.deepEqual(refused.said.slice(-2), ["cloister cluster up: tool could not be stopped (Error response from daemon: cannot stop container: c-tool)", "cloister cluster up: nothing was started"]);
 });
 
 test("only a moved local build's old tag is stale", () => {
