@@ -13,7 +13,7 @@ For the commands that start the cluster, see [`docs/deployment/cluster-in-a-pod.
 |---|---|---|---|---|
 | `cloister-router` | hypervisor | `external`, runs workerd; its own Worker is `cloister` | `mcp`: TCP 8787, `art.http`, exposed `edge` | Gateway: the MCP edge, and the Durable Objects that hold its state |
 | `notme-identity` | hypervisor | `external` | `http`: TCP 8788, `art.http`, exposed `cluster` | Identity authority — Signet master CA, lease cert mint |
-| `mache` | cluster | `external` | `mcp`: TCP 7532, `art.http`, exposed `cluster` | Code intelligence — symbol search, definitions, callgraph |
+| `mache` | cluster | `external` | `mcp`: TCP 7532, `art.http`, exposed `cluster`, served on loopback alone | Code intelligence — symbol search, definitions, callgraph |
 | `rosary` | cluster | `external` | `mcp`: TCP 8383, `art.http`, exposed `cluster` | Bead orchestrator — `rsry_bead_*` MCP tools, agent dispatch |
 
 A bundle's kind, as [`manifest/cluster.capnp`](../../manifest/cluster.capnp) declares it:
@@ -40,7 +40,7 @@ One column for each environment `cluster.toml` names. A bundle with no placement
 |---|---|---|
 | `cloister-router` | `compose` (no placement row) | `compose` (no placement row) |
 | `notme-identity` | `compose` (no placement row) | `compose` (no placement row) |
-| `mache` | `compose`, in `cloister-router`'s network namespace | `microvm` |
+| `mache` | `compose` | `microvm` |
 | `rosary` | `compose` (no placement row) | `compose` (no placement row) |
 
 ## Connections
@@ -54,22 +54,22 @@ cloister cluster graph --env compose
 ```
 
 ```text
-3 edges for env "compose": 0 capability, 0 policy, 3 none
+3 edges for env "compose": 3 capability, 0 policy, 0 none
 
-cloister-router → mache   [none]   connection "mache-bundle"
+cloister-router → mache   [capability]   connection "mache-bundle"
   role:    wire, from the hypervisor tier to the cluster tier
-  carried: compose → compose, port "mcp", http://127.0.0.1:7532
-  held by: "mache" runs inside "cloister-router"'s network namespace. Who else reaches it depends on the address it listens on, and compose does not constrain that: on any address but loopback, every container on a network "cloister-router" is on can
+  carried: compose → compose, port "mcp", http://mache:7532
+  held by: only "cloister-router" and "mache" are on network edge-cloister-router-mache, and no container is on a shared one, so a bundle with no connection has no route to the port. The network joins them both ways: "mache" can reach "cloister-router"'s ports too. "mache" serves the port on loopback alone, and a relay in its network namespace presents it (ADR-0091)
 
-cloister-router → rosary   [none]   connection "rosary-bundle"
+cloister-router → rosary   [capability]   connection "rosary-bundle"
   role:    wire, from the hypervisor tier to the cluster tier
   carried: compose → compose, port "mcp", http://rosary:8383
-  held by: "mache" shares the network namespace of an end of this connection, so it is on network edge-cloister-router-rosary too, with no connection to "rosary"
+  held by: only "cloister-router" and "rosary" are on network edge-cloister-router-rosary, and no container is on a shared one, so a bundle with no connection has no route to the port. The network joins them both ways: "rosary" can reach "cloister-router"'s ports too
 
-cloister-router → notme-identity   [none]   connection "notme"
+cloister-router → notme-identity   [capability]   connection "notme"
   role:    peer, both ends in one tier
   carried: compose → compose, port "http", http://notme-identity:8788
-  held by: "mache" shares the network namespace of an end of this connection, so it is on network edge-cloister-router-notme-identity too, with no connection to "notme-identity"
+  held by: only "cloister-router" and "notme-identity" are on network edge-cloister-router-notme-identity, and no container is on a shared one, so a bundle with no connection has no route to the port. The network joins them both ways: "notme-identity" can reach "cloister-router"'s ports too
 ```
 
 ## Not a bundle

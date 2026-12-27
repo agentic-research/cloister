@@ -485,9 +485,11 @@ the grant silently dropped.
 
 A bundle declares what it needs, not one tier's grants, and every placement
 gives it each need or refuses by name (ADR-0078). A listener is a
-`[[bundles.ports]]` entry. The operator's workspace is
-`workspace = "read"` or `"write"` under `[bundles.external]`, and the bundle
-is given it at `/work`, whatever runs it:
+`[[bundles.ports]]` entry. Where the program serves on loopback alone, whatever
+address it is told, the entry says `loopbackOnly = true`, and a microVM or
+compose presents the port to the bundle's peers (ADR-0091). The operator's
+workspace is `workspace = "read"` or `"write"` under `[bundles.external]`, and
+the bundle is given it at `/work`, whatever runs it:
 
 - compose bind-mounts `${CLOISTER_WORKSPACE:-.}` there, read-only for `"read"`;
 - a microvm plan carries it, and the host runtime refuses that plan by name

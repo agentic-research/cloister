@@ -327,7 +327,7 @@ test("lowerChannelGrants refuses to present a socket port as a guest's TCP port"
 });
 
 test("lowerChannelGrants refuses a connection to a socket port", () => {
-  const db = { ...vm("db", [socketPort]), executionMode: "", placements: [{ env: "local", kind: "kubernetes", manifest: "db.yaml", ports: [], name: "", sharesNetworkOf: "" }] };
+  const db = { ...vm("db", [socketPort]), executionMode: "", placements: [{ env: "local", kind: "kubernetes", manifest: "db.yaml", ports: [], name: "" }] };
   const conn = { from: "app", name: "db", appProtocol: PROTO, minStrength: "", targets: [{ env: "local", bundle: "db", port: "rpc" }] };
   assert.throws(
     () => lowerChannelGrants([vm("app"), db], [conn], { bundle: "app", env: "local", channelDir: "/tmp/ch" }),

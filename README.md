@@ -335,9 +335,9 @@ placement's files fails when the placement gives a connection less than its
 | Placement | What holds a connection | Strength |
 |---|---|---|
 | `microvm` | The guest holds only the sockets its connections grant | `capability` |
-| `compose`, over a port | A network that only the connection's two ends are on | `capability` |
+| `compose`, over a port | A network that only the connection's two ends are on. Where the target's program serves on loopback alone (`loopbackOnly`), a relay in its network namespace presents the port there | `capability` |
 | `compose`, over a unix socket | The socket's directory, mounted only into the bundle that binds it and its declared callers | `capability` |
-| `compose`, sharing a network namespace or a socket directory with another bundle | That bundle can reach the port too | `none` |
+| `compose`, sharing a socket directory with another bundle | That bundle can reach the socket too | `none` |
 | `kubernetes` | A `NetworkPolicy` on the target, which the cluster's network plugin must enforce | `policy` |
 | `knative` | Calls into it arrive through Knative's ingress, which no policy describes | `none` |
 | `cloudRun` | Read from a plan and compared by `inspect`. Nothing is enforced | `none` |

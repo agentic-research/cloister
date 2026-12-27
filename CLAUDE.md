@@ -242,7 +242,7 @@ tree satisfies it*, so the rail cannot pass vacuously.
 | `lint:spec-citation` | every `leyline-schema-spec/...` citation in a file git tracks as text resolves to a file or directory in LLO's spec (`rs/ll-core/schema-spec/`). A citation is written in normal form (`path.posix.normalize`), so none can step out of the spec and resolve to something else, and dots that end one are the sentence's. The form is checked everywhere, the existence where LLO is checked out, and the tests run it against a checkout of their own. The bead store is not read: bd writes it, and a bead names work, often a spec not written yet | `cloister-e83a33` / `cloister-ca2582` |
 | `llo-checked` (CI job) | every vendored LLO spec file is the pinned release's (`gen/vendor-llo-spec.mjs --check` against a fresh clone at the tag), and `lint:spec-citation` / `lint:sibling-bead-refs` run with `CLOISTER_LLO_REQUIRED=1`, so they fail rather than skip without a checkout | `cloister-ca2582` |
 | the confinement facet's fields (`lint/test/confinement-fields.test.mjs`) | the fields `struct Confinement` takes are the pinned confinement/v1 schema's. The test reads the property paths the published cluster.toml schema names beneath `bundles.confinement` and the ones the vendored schema names, each as ADR-0067's validator reads it (`propertyPaths`, `cli/lib/runtime/json-schema-subset.mjs`). A field the facet takes that the spec does not define is refused, and so is one the spec defines that the facet does not take, unless `NOT_CARRIED` says why. Inv 11 holds the values a bundle declares; this holds the fields, declared or not | `cloister-a34edc` / ADR-0067 |
-| `compose-serves` (CI job) | this repository's cluster starts from the images `cluster.lock.toml` pins, and its gateway lists every tool the declaration names of each upstream a bundle runs, and calls one of each (`task smoke:compose-serves`, on a recipe too). The one check that runs an upstream's image as its bundle declares it | ADR-0075 §19 |
+| `compose-serves` (CI job) | this repository's cluster starts from the images `cluster.lock.toml` pins, and its gateway lists every tool the declaration names of each upstream a bundle runs, and calls one of each (`task smoke:compose-serves`, on a recipe too). It dials each held edge's target from every other network namespace of the cluster, and kills each container in turn and starts it again with `cloister cluster up`. The one check that runs an upstream's image as its bundle declares it | ADR-0075 §19 / ADR-0091 |
 | `lint:sibling-bead-refs` | no sibling-repo ADR decides a cloister bead we still hold OPEN | `cloister-4c057a` |
 | `lint:harness-target-literals` | provider literals live only in the `[[gateway.harnessTargets]]` declaration: every script git tracks under the harness path is read with TypeScript's parser, and a literal is matched against its tokens, so a comment, which is none, is exempt | `cloister-742e19` |
 | `lint:conflict-markers` | no merge/rebase conflict marker line (`<<<<<<<`, `=======`, `>>>>>>>`, or a diff3 base marker) survives in a tracked file git merges as text: one with no NUL in its first 8000 bytes, the count git's merge reads a file by (`buffer_is_binary`) | `cloister-991e65` |
@@ -685,6 +685,14 @@ says. Don't edit `CHANGELOG.md`; `task changelog:fold` writes it.
   `cluster.toml` resolves to: it compares what the resolver writes of the
   declaration, by the functions the resolver writes it with (ADR-0026, amended
   2026-12-27). So a test that pairs the two pairs what a resolve would leave.
+- **Each bundle has a network namespace of its own** (ADR-0091). A program that
+  serves a port on loopback alone, whatever address it is told, says so on the
+  port (`loopbackOnly`), and the placement presents it: compose with a relay, a
+  container of the gateway's image that serves `relay.capnp`, and a microVM's
+  runner by itself. The relay has the port's number, so under compose the program
+  is told another (`relayedPorts`, `cli/lib/cluster/connections.mjs`). The relay
+  holds the namespace, and `cluster up` starts again a container left in one the
+  relay no longer has (`leftBehind`, `cli/lib/cluster/compose-up.mjs`).
 - **A command acts on the cluster directory it is asked of**, `--dir`'s or else
   the current one (ADR-0026, amended twice 2026-12-27); `cloister run`, which
   starts the checkout's gateway, reads the checkout's. It finds that
