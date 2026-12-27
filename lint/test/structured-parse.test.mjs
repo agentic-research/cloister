@@ -589,7 +589,8 @@ test("a file with one reader is parsed there alone, whoever reads it, and a pars
   assert.equal(
     found[0].reason,
     'TOML.parse parses a file whose name ends in "dir/CLUSTER.LOCK.TOML", read at line 3, which cli/lib/cluster/lockfile.mjs ' +
-      "parses alone, so every command reads it alike (ADR-0083, amended 2026-12-22): read it through readLock or readLockText, " +
+      "parses alone, so every command reads it alike (ADR-0083, amended 2026-12-22): read it through " +
+      "clusterLock (cli/lib/cluster/cluster-lock.mjs) where its cluster.toml is read too, else readLock or readLockText, " +
       "or previousLock to read a lock that is replaced as written",
   );
   // So is a command's own parse, by any parser.
@@ -629,7 +630,7 @@ test("the shipped tree parses every file with a parser it reads, or says why not
   const askers = new Set(flow.parses
     .filter((parse) => parse.sinkFile === lock.reader && parse.names.some((name) => name.toLowerCase().endsWith(lock.name)))
     .map((parse) => parse.readFile));
-  for (const asker of ["cli/commands/cluster.mjs", "cli/commands/inspect.mjs", "cli/lib/cluster/up.mjs", "lint/lockfile-drift.mjs"]) {
+  for (const asker of ["cli/commands/cluster.mjs", "cli/commands/inspect.mjs", "cli/lib/cluster/up.mjs", "lint/bundle-isolation.mjs"]) {
     assert.ok(askers.has(asker), `${asker} reads the lock through ${lock.reader}, and the rail does not follow it there`);
   }
 

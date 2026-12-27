@@ -798,23 +798,28 @@ test("cloister install, sent SIGTERM alone while pnpm installs the dependencies,
 const PULLED = [`ghcr.io/example/one@sha256:${"1".repeat(64)}`, `ghcr.io/example/two@sha256:${"2".repeat(64)}`];
 
 /**
- * A lockfile in the scratch directory that pins the two images.
+ * A cluster.toml in the scratch directory whose two inputs name the two
+ * images, and its lock, which pins them: the two settings that name them.
  *
  * @param {{dir: string}} space
  */
-function pullLock(space) {
-  const lock = join(space.dir, "cluster.lock.toml");
-  writeFileSync(lock, [
-    'schema = "cloister/lockfile/v2"',
-    "[inputs.one.oci]",
-    'identifier = "ghcr.io/example/one"',
-    `digest = "sha256:${"1".repeat(64)}"`,
-    "[inputs.two.oci]",
-    'identifier = "ghcr.io/example/two"',
-    `digest = "sha256:${"2".repeat(64)}"`,
+function pulledCluster(space) {
+  const env = { CLOISTER_CLUSTER_TOML: join(space.dir, "cluster.toml"), CLOISTER_LOCKFILE: join(space.dir, "cluster.lock.toml") };
+  const inputs = [["one", "1"], ["two", "2"]];
+  writeFileSync(env.CLOISTER_CLUSTER_TOML, [
+    "[metadata]", 'name = "pulled"', 'version = "0.0.0"',
+    ...inputs.flatMap(([name]) => [`[inputs.${name}]`, `ref = "file:///${name}/server.json"`]),
     "",
   ].join("\n"));
-  return lock;
+  writeFileSync(env.CLOISTER_LOCKFILE, [
+    'schema = "cloister/lockfile/v2"',
+    ...inputs.flatMap(([name, digit]) => [
+      `[inputs.${name}]`, `ref = "file:///${name}/server.json"`, `fetchedFrom = "file:///${name}/server.json"`,
+      `[inputs.${name}.oci]`, `identifier = "ghcr.io/example/${name}"`, `digest = "sha256:${digit.repeat(64)}"`,
+    ]),
+    "",
+  ].join("\n"));
+  return env;
 }
 
 test("artifacts pull, asked to stop between two pulls, starts no other and says how many it pulled", async (t) => {
@@ -824,7 +829,7 @@ test("artifacts pull, asked to stop between two pulls, starts no other and says 
   /** @type {string[]} */
   const said = [];
   const status = await within(pullMain(["--yes"], {
-    env: { CLOISTER_LOCKFILE: pullLock(space), CONTAINER_CMD: runtime.path, ...runtime.env },
+    env: { ...pulledCluster(space), CONTAINER_CMD: runtime.path, ...runtime.env },
     // The request arrives as the second pull is about to start.
     log: (/** @type {string} */ line) => { if (line === `pull-inputs: ${runtime.path} pull ${PULLED[1]}`) signals.emit("SIGHUP"); },
     warn: () => {},
@@ -846,7 +851,7 @@ test("cloister artifacts pull, sent SIGINT alone while it pulls, ends the pull's
   // It leads a process group of its own, as a terminal's job does, and the
   // signal is sent to it alone.
   const cloister = spawn(process.execPath, [CLOISTER, "artifacts", "pull", "--yes"], {
-    env: { ...process.env, CLOISTER_LOCKFILE: pullLock(space), CONTAINER_CMD: runtime.path, ...runtime.env },
+    env: { ...process.env, ...pulledCluster(space), CONTAINER_CMD: runtime.path, ...runtime.env },
     stdio: ["ignore", "pipe", "pipe"],
     detached: true,
   });
@@ -873,7 +878,7 @@ test("a script that runs cloister artifacts pull, given Ctrl-C, ends where the p
   // for cloister, and ends the script there only when a signal ended it: one
   // that handled Ctrl-C and exited 130 would let the script run on.
   const script = spawn("bash", ["-c", '"$@"; echo "the script ran on"', "bash", process.execPath, CLOISTER, "artifacts", "pull", "--yes"], {
-    env: { ...process.env, CLOISTER_LOCKFILE: pullLock(space), CONTAINER_CMD: runtime.path, ...runtime.env },
+    env: { ...process.env, ...pulledCluster(space), CONTAINER_CMD: runtime.path, ...runtime.env },
     stdio: ["ignore", "pipe", "pipe"],
     detached: true,
   });

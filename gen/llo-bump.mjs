@@ -54,9 +54,7 @@ import { join } from "node:path";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import TOML from "smol-toml";
-
-import { upstreamChannels, collectLloPins, lloWorkspaces } from "../lint/upstream-pins.mjs";
+import { collectInputPins, collectLloPins, lloWorkspaces, upstreamChannels } from "../lint/upstream-pins.mjs";
 import { LLO_SPECS, vendorLloSpecs } from "./vendor-llo-spec.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
@@ -195,10 +193,8 @@ function generatorDigests(assets, families) {
 // that WRITES is worse than one that reads: a near-miss corrupts the file
 // instead of miscounting.
 //
-// But a parse/serialise round-trip is equally wrong here — it drops comments,
-// and this tree has already had a typo'd `[inputs.*]` key silently ERASED from
-// cluster.toml by exactly that. cluster.toml carries ~90 lines of operator
-// rationale that must survive.
+// But a parse/serialise round-trip is equally wrong here: it drops comments,
+// which a manifest carries and a cluster.toml may.
 //
 // So: PARSE to learn the exact current values, then replace those literals
 // inside a structurally-located slice. There is no pattern to get wrong —
@@ -265,26 +261,23 @@ function writeLocks(workspaces, dry) {
   return workspaces.map((ws) => ws.lock);
 }
 
-/** cluster.toml `[inputs.llo]`: the ref's sha and the version, in-table only. */
-function writeInput(commit, version, dry) {
-  const abs = resolve(ROOT, "cluster.toml");
-  // lint-allow-rawparse: the write keeps cluster.toml's comments, which a parse and stringify drops, and replaces only the literals parsed below.
-  const raw = readFileSync(abs, "utf8");
-  // Parsed for the CURRENT values — this is what removes the need for a pattern.
-  const doc = TOML.parse(raw);
-  const cur = doc?.inputs?.llo;
-  if (!cur?.ref || !cur?.version) die("cluster.toml has no [inputs.llo] ref/version");
-  const oldSha = String(cur.ref).split("@").pop();
-  if (!/^[0-9a-f]{40}$/.test(oldSha)) die(`[inputs.llo].ref does not end in a commit sha: ${cur.ref}`);
-
-  const lines = raw.split("\n");
-  const span = tableSlice(lines, "[inputs.llo]");
-  if (!span) die("could not locate the [inputs.llo] table");
-  for (let i = span.start; i < span.end; i++) {
-    lines[i] = lines[i].split(oldSha).join(commit).split(`"${cur.version}"`).join(`"${version}"`);
+/**
+ * Each input the rail lists: its ref's commit and its version, in its own table
+ * only. The rail read them with a parser, so each literal replaced is one it
+ * found there, and a file's comments, which a parse and stringify drops, stay.
+ */
+export function writeInputs(pins, commit, version, { dry = false, root = ROOT } = {}) {
+  for (const { file, input, rev, version: from } of pins) {
+    const abs = resolve(root, file);
+    // lint-allow-rawparse: the write keeps the file's comments, and replaces only the literals the rail parsed.
+    const lines = readFileSync(abs, "utf8").split("\n");
+    const span = tableSlice(lines, `[inputs.${input}]`);
+    if (!span) die(`${file}: could not locate the [inputs.${input}] table`);
+    for (let i = span.start; i < span.end; i++) {
+      lines[i] = lines[i].split(rev).join(commit).split(`"${from}"`).join(`"${version}"`);
+    }
+    if (!dry) writeFileSync(abs, lines.join("\n"));
   }
-  if (!dry) writeFileSync(abs, lines.join("\n"));
-  return { oldSha, oldVersion: cur.version };
 }
 
 /** schema-bridge.lock.json: JSON, so a real round-trip is correct here. */
@@ -373,14 +366,22 @@ function main(argv) {
   process.stdout.write(`  release OK — ${release.count} pinned assets present\n`);
 
   // The channel list is the RAIL's, imported. See the header.
-  const channels = upstreamChannels();
-  const pins = collectLloPins();
+  let channels;
+  let pins;
+  let inputs;
+  try {
+    channels = upstreamChannels();
+    pins = collectLloPins();
+    inputs = collectInputPins();
+  } catch (error) {
+    die(error.message);
+  }
   process.stdout.write(`  ${channels.length} channel(s) from lint:upstream-pins\n`);
 
   const digests = generatorDigests(release.assets, families);
   const n = writeCargo(pins, commit, version, dry);
   const locks = writeLocks(lloWorkspaces(pins), dry);
-  writeInput(commit, version, dry);
+  writeInputs(inputs, commit, version, { dry });
   writeGeneratorLock(tag, digests, dry, wasmDigests(release.assets, wasmNames));
   // Needs only the checkout, so it is never skipped. It refuses unless the
   // checkout is at the tag being bumped to.
@@ -390,7 +391,7 @@ function main(argv) {
     `${dry ? "  DRY RUN — nothing written\n" : ""}` +
     `  cargo: ${n} manifest(s) @ ${commit.slice(0, 8)} / ${version}\n` +
     `  locks: ${dry ? "would re-resolve" : "re-resolved"} ${locks.join(", ")}\n` +
-    `  input: cluster.toml @ ${commit.slice(0, 8)} / ${version}\n` +
+    `  inputs: ${inputs.map((pin) => pin.name).join(", ")} @ ${commit.slice(0, 8)} / ${version}\n` +
     `  generator: schema-bridge.lock.json @ ${tag}, ${families.length} famil(ies) + ${wasmNames.length} wasm module(s) re-digested\n` +
     `  spec fixtures: ${LLO_SPECS.length} spec(s) + leyline-net/v1 vectors, ${vendored.written.length ? `re-vendored ${vendored.written.length} file(s)` : "unchanged"}\n`,
   );
@@ -406,8 +407,12 @@ function main(argv) {
   }
 
   if (!dry) {
+    // Each cluster.toml written has a lock that is no longer its own, which the
+    // renders below refuse until it is resolved again.
+    const resolves = [...new Set(inputs.map((pin) => dirname(pin.file)))].map((dir) => `node bin/cloister.mjs cluster resolve --dir ${dir}`);
     process.stdout.write(
-      "\n  Next: task cluster:resolve && task cluster:emit cluster:ts\n" +
+      `\n  Next: ${resolves.join("\n        ")}\n` +
+      "        task cluster:emit cluster:ts recipes:generate\n" +
       "        then task lint && task rs:test\n",
     );
   }

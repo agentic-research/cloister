@@ -16,7 +16,6 @@
 // Run with: node --test cli/test/cluster/lock-reading.test.mjs
 
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
@@ -26,6 +25,7 @@ import { fileURLToPath } from "node:url";
 import { ClusterLockSchema, GeneratedBackendKindSchema, GeneratedBackendSchema } from "../../../src/generated/cluster.zod.ts";
 import { CANONICAL_PATH_RULE } from "../../lib/canonical-path.mjs";
 import { GENERATED_KINDS, heldLock, imageRefProblem, lockProblems } from "../../lib/oci-artifact.mjs";
+import { clusterLock } from "../../lib/cluster/cluster-lock.mjs";
 import { LOCK_SCHEMA, lockText, previousLock, readLock, readLockText, V1_SCHEMA, writeLockfile } from "../../lib/cluster/lockfile.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 import { main as clusterMain } from "../../commands/cluster.mjs";
@@ -540,7 +540,7 @@ function capture() {
   return { out, io: { log: (line) => out.log.push(line), errLog: (line) => out.err.push(line), env: {}, ask } };
 }
 
-test("every command refuses a lock no writer writes, naming the file and the row, before it does anything", async () => {
+test("every command refuses a lock no writer writes, and one that is another cluster.toml's, naming the file and what is wrong, before it does anything", async () => {
   await inDir(async (dir) => {
     const lockPath = join(dir, "cluster.lock.toml");
     writeFileSync(join(dir, "cluster.toml"), DECLARATION);
@@ -561,9 +561,16 @@ test("every command refuses a lock no writer writes, naming the file and the row
     const made = files();
     assert.deepEqual(Object.keys(made), ["cluster.compose.yaml", "cluster.toml", "gateway/gateway.json", "orders.yaml", "wrangler.toml"]);
 
-    writeFileSync(lockPath, pinning("sha256:aa"));
-    const expected = refusalOf(() => readLock(lockPath));
-    assert.equal(expected, refusal(lockPath, [`[[images]] row 1 (ref "${ORDERS}"): its digest "sha256:aa" is not a sha256 digest, ${SHA256}`]));
+    const cluster = await parseTomlToCluster(DECLARATION);
+    const refusals = [
+      [pinning("sha256:aa"), refusal(lockPath, [`[[images]] row 1 (ref "${ORDERS}"): its digest "sha256:aa" is not a sha256 digest, ${SHA256}`])],
+      // The lock of a cluster.toml that declared an input (ADR-0026, amended 2026-12-27).
+      [
+        `${pinning(D("a"))}\n[inputs.gone]\nref = "github://acme/gone/server.json@v1"\n`,
+        `${lockPath} is not the lock of its cluster.toml:\n  - input "gone": the lock has it, and cluster.toml does not declare it\n` +
+          `\`cloister cluster resolve --dir ${dir}\` writes the lock of cluster.toml as it is now (ADR-0026).`,
+      ],
+    ];
 
     const out = join(dir, "out");
     const commands = [
@@ -578,24 +585,19 @@ test("every command refuses a lock no writer writes, naming the file and the row
       ["cloister runtime plan", 2, (io) => runtimeMain(["plan", "orders", "--workspace", "/workspace", "--dir", dir], io)],
       ["cloister runtime import", 1, (io) => runtimeMain(["import", "--bundle", "orders", "--dir", dir, "--layout", "/layout"],
         { ...io, prepareCas: () => {}, importOci: io.ask("importOci"), runHostRuntime: io.ask("runHostRuntime") })],
-      ["pull-inputs", 2, (io) => pullMain([], { log: io.log, warn: io.errLog, error: io.errLog, env: { CLOISTER_LOCKFILE: lockPath } })],
+      ["pull-inputs", 2, (io) => pullMain([], { log: io.log, warn: io.errLog, error: io.errLog, env: { CLOISTER_CLUSTER_TOML: join(dir, "cluster.toml"), CLOISTER_LOCKFILE: lockPath } })],
     ];
-    for (const [command, status, run] of commands) {
-      const { out: seen, io } = capture();
-      assert.equal(await run(io), status, `${command}: ${seen.err.join("\n")}`);
-      assert.equal(seen.err[0], `${command}: ${expected}`, command);
-      assert.deepEqual(seen.asked, [], command);
-      assert.deepEqual(files(), made, command);
-      assert.equal(existsSync(out), false, command);
+    for (const [text, expected] of refusals) {
+      writeFileSync(lockPath, text);
+      assert.equal(refusalOf(() => clusterLock(cluster, lockPath)), expected);
+      for (const [command, status, run] of commands) {
+        const { out: seen, io } = capture();
+        assert.equal(await run(io), status, `${command}: ${seen.err.join("\n")}`);
+        assert.equal(seen.err[0], `${command}: ${expected}`, command);
+        assert.deepEqual(seen.asked, [], command);
+        assert.deepEqual(files(), made, command);
+        assert.equal(existsSync(out), false, command);
+      }
     }
-
-    // The rail that holds the lock to cluster.toml's inputs reads it the same way.
-    const drift = spawnSync(process.execPath, [join(ROOT, "lint/lockfile-drift.mjs")], {
-      encoding: "utf8",
-      timeout: 60_000,
-      env: { PATH: process.env.PATH, LINT_LOCKFILE_CLUSTER_TOML: join(dir, "cluster.toml"), LINT_LOCKFILE_LOCKFILE_TOML: lockPath },
-    });
-    assert.equal(drift.status, 2, drift.stderr);
-    assert.equal(drift.stderr, `lint-lockfile-drift: ${expected}\n`);
   });
 });

@@ -19,6 +19,7 @@ import {
   IMAGE_LABELS, composeDrift, composeServices, composeUp, contentTag, engineFor, previousRecords, resolveRunImages, staleTags,
 } from "../../lib/cluster/compose-up.mjs";
 import { generateClusterArtifacts } from "../../lib/cluster/generate.mjs";
+import { LOCK_SCHEMA } from "../../lib/cluster/lockfile.mjs";
 import { main } from "../../commands/cluster.mjs";
 import { sendNoSignals } from "../fixtures/stand-ins.mjs";
 
@@ -397,6 +398,21 @@ test("a declared state is kept where this machine's CLOISTER_DO_BIND says, so th
     assert.equal(await composeDrift({ root: stateless, file: join(stateless, "cluster.compose.yaml"), env: { CLOISTER_DO_BIND: "/srv/cloister" } }), null);
   } finally {
     rmSync(stateless, { recursive: true, force: true });
+  }
+});
+
+test("a lock that is another cluster.toml's is refused, naming the difference, before the compose file is compared (ADR-0026)", async () => {
+  const root = await clusterDir();
+  try {
+    const lock = join(root, "cluster.lock.toml");
+    writeFileSync(lock, `schema = "${LOCK_SCHEMA}"\n\n[inputs.gone]\nref = "github://acme/gone/server.json@v1"\n`);
+    assert.equal(
+      await composeDrift({ root, file: join(root, "cluster.compose.yaml"), env: {} }),
+      `${lock} is not the lock of its cluster.toml:\n  - input "gone": the lock has it, and cluster.toml does not declare it\n` +
+        `\`cloister cluster resolve --dir ${root}\` writes the lock of cluster.toml as it is now (ADR-0026).`,
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });
 

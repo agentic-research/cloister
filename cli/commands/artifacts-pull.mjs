@@ -5,7 +5,8 @@
 // The "install" half of the resolve → install → run flow. `cluster:resolve`
 // fetches each input's `server.json` and pins its self-declared `oci` image
 // (ADR-0038 `packages[].oci`) into `cluster.lock.toml`. This script reads
-// those pinned rows and pulls the image BYTES into the local container store
+// those pinned rows, from the lock of the cluster's own cluster.toml
+// (`clusterLock`), and pulls the image BYTES into the local container store
 // so `task cluster:up` — which emits `pull_policy: never` for reproducible,
 // no-surprise-fetch boots — has everything it needs offline. A producer that
 // publishes several images names each bundle's in `[[inputs.<input>.ociBundles]]`,
@@ -45,18 +46,21 @@
 // Wire:
 //   Exit 0 — all images pulled (or --print).
 //   Exit 1 — one or more pulls failed (unpublished image / not authed).
-//   Exit 2 — toolchain error (no lockfile, or one not read, `readLock`; no runtime).
+//   Exit 2 — toolchain error (no cluster.toml, or one the parser refuses; no
+//     lockfile, one not read, or one that is not its cluster.toml's; no runtime).
 //   Exit 128 plus the signal's number — stopped (141 when the reader of its
 //     output is gone, 1 when its output fails another way). After a stop
 //     signal, the CLI's root ends by that signal (`endWith`,
 //     ../lib/child-processes.mjs).
 
+import { readFileSync } from "node:fs";
 import { resolve as resolvePath, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn as nodeSpawn } from "node:child_process";
 
 import { imageName, ociBundleClaims, ociImageRef } from "../lib/oci-artifact.mjs";
-import { readLock } from "../lib/cluster/lockfile.mjs";
+import { clusterLock } from "../lib/cluster/cluster-lock.mjs";
+import { parseTomlToCluster } from "../lib/cluster/toml-to-cluster.mjs";
 import { engineFor } from "../lib/cluster/compose-up.mjs";
 import { ClusterUsageError, resolveComposeCmd } from "./cluster.mjs";
 import { createOutputContext } from "../lib/output.mjs";
@@ -76,6 +80,13 @@ function lockfilePath(env) {
   return env.CLOISTER_LOCKFILE
     ? resolvePath(env.CLOISTER_LOCKFILE)
     : resolvePath(REPO_ROOT, "cluster.lock.toml");
+}
+
+/** The cluster.toml that lock is of: CLOISTER_CLUSTER_TOML's, else the checkout's. */
+function clusterTomlPath(env) {
+  return env.CLOISTER_CLUSTER_TOML
+    ? resolvePath(env.CLOISTER_CLUSTER_TOML)
+    : resolvePath(REPO_ROOT, "cluster.toml");
 }
 
 /**
@@ -238,7 +249,7 @@ export async function main(argv = process.argv.slice(2), io = {}) {
   const lockfile = lockfilePath(env);
   let doc;
   try {
-    doc = readLock(lockfile);
+    doc = clusterLock(await parseTomlToCluster(readFileSync(clusterTomlPath(env), "utf8")), lockfile);
   } catch (e) {
     error(`pull-inputs: ${e.message}`);
     return 2;

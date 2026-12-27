@@ -49,7 +49,8 @@ import { runHostRuntime, waitForCompatibilityJson } from "../lib/runtime/compati
 import { prepareCas } from "../lib/runtime/cas-root.mjs";
 import { writeGeneratedFile } from "../lib/atomic-write.mjs";
 import { imageName } from "../lib/oci-artifact.mjs";
-import { readLock, readLockText } from "../lib/cluster/lockfile.mjs";
+import { clusterLock } from "../lib/cluster/cluster-lock.mjs";
+import { readLockText } from "../lib/cluster/lockfile.mjs";
 import { parseTomlToCluster } from "../lib/cluster/toml-to-cluster.mjs";
 import {
   DEFAULT_SYMLINKS,
@@ -183,18 +184,18 @@ async function importBundle(args, deps) {
     // detached it; a disagreeing CLOISTER_CAS_ROOT is refused here, not after
     // a download (cloister-727354).
     (deps.prepareCas ?? prepareCas)({ env, warn: errLog });
-    const lockPath = resolve(args.dir, "cluster.lock.toml");
-    const lock = readLock(lockPath);
-    if (lock === null) {
-      throw new Error(`no cluster.lock.toml in ${resolve(args.dir)}; --bundle records into the cluster's lock`);
-    }
     // Which image the bundle runs is cluster.toml's to say (ADR-0083 §1), so
-    // the import reads it as `runtime plan` does.
+    // the import reads it, and its lock, as `runtime plan` does.
     const clusterPath = resolve(args.dir, "cluster.toml");
     if (!existsSync(clusterPath)) {
       throw new Error(`no cluster.toml in ${resolve(args.dir)}; it says which image bundle "${args.bundle}" runs`);
     }
     const cluster = await parseTomlToCluster(readFileSync(clusterPath, "utf8"));
+    const lockPath = resolve(args.dir, "cluster.lock.toml");
+    const lock = clusterLock(cluster, lockPath);
+    if (lock === null) {
+      throw new Error(`no cluster.lock.toml in ${resolve(args.dir)}; --bundle records into the cluster's lock`);
+    }
     if (!cluster.bundles.some((b) => b.name === args.bundle)) {
       throw new Error(`bundle ${JSON.stringify(args.bundle)} is not declared in ${clusterPath}`);
     }

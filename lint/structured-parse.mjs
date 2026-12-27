@@ -109,7 +109,9 @@ export const READERS = [
   {
     name: "cluster.lock.toml",
     reader: "cli/lib/cluster/lockfile.mjs",
-    through: "readLock or readLockText, or previousLock to read a lock that is replaced as written",
+    through:
+      "clusterLock (cli/lib/cluster/cluster-lock.mjs) where its cluster.toml is read too, else readLock or readLockText, " +
+      "or previousLock to read a lock that is replaced as written",
     decision: "ADR-0083, amended 2026-12-22",
   },
 ];

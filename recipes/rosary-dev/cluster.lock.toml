@@ -1,0 +1,132 @@
+# cluster.lock.toml: what cluster.toml resolves to, by digest (ADR-0026,
+# ADR-0083). `cloister cluster resolve` writes it, `cloister runtime import`
+# records each rootfs it imports, and a [[localBuilds]] row records a local
+# build's digest. struct ClusterLock (manifest/cluster.capnp) declares each
+# row. Commit it beside cluster.toml.
+
+schema = "cloister/lockfile/v2"
+cluster = "art-default"
+version = "0.1.0"
+
+[inputs.llo]
+ref = "github://agentic-research/ley-line-open/server.json@c5a14f6039c1071912d8d21a9f311b90cd004761"
+resolved = "0.32.0"
+sha256 = "sha256:f26a8424ebd10181b4557f17fd78aed2d7494f76fe47337a4b11557f5afb5b93"
+fetchedFrom = "https://raw.githubusercontent.com/agentic-research/ley-line-open/c5a14f6039c1071912d8d21a9f311b90cd004761/server.json"
+signer = ""
+bytes = 3247
+
+[inputs.llo.oci]
+identifier = "ghcr.io/agentic-research/ley-line-open"
+version = "v0.32.0"
+digest = "sha256:5f6d824c6bcd5cf257ab2c28dea7034d5fb0c09c452d48edd392ca03bb0eef09"
+
+[[generatedBackends]]
+input = "llo"
+name = "lsp"
+handlesPrefix = "lsp_"
+stripPrefix = ""
+claims = [ "lsp_hover", "lsp_defs", "lsp_refs", "lsp_symbols", "lsp_diagnostics" ]
+dynamicTools = true
+urlBinding = "LLO_MCP_URL"
+serviceBinding = "LSP_MCP"
+requiresSession = true
+
+[[generatedBackends]]
+input = "llo"
+name = "lifecycle"
+handlesPrefix = ""
+stripPrefix = ""
+claims = [ "status", "snapshot", "reparse", "enrich" ]
+dynamicTools = true
+urlBinding = "LLO_MCP_URL"
+serviceBinding = "LSP_MCP"
+requiresSession = true
+
+[[generatedBackends]]
+input = "llo"
+name = "write"
+handlesPrefix = ""
+stripPrefix = ""
+claims = [ "propose" ]
+dynamicTools = true
+urlBinding = "LLO_MCP_URL"
+serviceBinding = "LSP_MCP"
+requiresSession = true
+
+[[generatedBackends]]
+input = "llo"
+name = "sheaf"
+handlesPrefix = "sheaf_"
+stripPrefix = ""
+claims = [ "sheaf_set_topology", "sheaf_invalidate", "sheaf_defect", "sheaf_status", "sheaf_learned_weights" ]
+dynamicTools = true
+urlBinding = "LLO_MCP_URL"
+serviceBinding = "LSP_MCP"
+requiresSession = true
+
+[[generatedBackends]]
+input = "llo"
+name = "sql"
+handlesPrefix = ""
+stripPrefix = ""
+claims = [ "query" ]
+dynamicTools = true
+urlBinding = "LLO_MCP_URL"
+serviceBinding = "LSP_MCP"
+requiresSession = true
+
+[[generatedBackends]]
+input = "llo"
+name = "query"
+handlesPrefix = ""
+stripPrefix = ""
+claims = [ "list_children", "read_content", "read_source", "find_callers", "find_defs", "find_callees", "get_db_path", "get_node", "inspect_symbol", "at_position", "inspect_neighborhood", "search_symbols", "agreement" ]
+dynamicTools = true
+urlBinding = "LLO_MCP_URL"
+serviceBinding = "LSP_MCP"
+requiresSession = true
+
+[[generatedBackends]]
+input = "llo"
+name = "wire"
+handlesPrefix = ""
+stripPrefix = ""
+claims = [ "leyline_version" ]
+dynamicTools = true
+urlBinding = "LLO_MCP_URL"
+serviceBinding = "LSP_MCP"
+requiresSession = true
+
+[[generatedBackends]]
+input = "llo"
+name = "validate"
+handlesPrefix = ""
+stripPrefix = ""
+claims = [ "validate" ]
+dynamicTools = true
+urlBinding = "LLO_MCP_URL"
+serviceBinding = "LSP_MCP"
+requiresSession = true
+
+[[generatedBackends]]
+input = "llo"
+name = "hdc"
+handlesPrefix = "hdc_"
+stripPrefix = ""
+claims = [ "hdc_search", "hdc_calibrate", "hdc_density" ]
+dynamicTools = true
+urlBinding = "LLO_MCP_URL"
+serviceBinding = "LSP_MCP"
+requiresSession = true
+
+[[generatedBackends]]
+input = "llo"
+name = "execution"
+handlesPrefix = "llo_execution_"
+stripPrefix = ""
+claims = [ "llo_execution_capabilities", "llo_execution_status", "llo_execution_provision", "llo_execution_start", "llo_execution_inspect", "llo_execution_cancel", "llo_execution_collect", "llo_execution_cleanup" ]
+dynamicTools = true
+urlBinding = "LLO_MCP_URL"
+serviceBinding = "LSP_MCP"
+requiresSession = true

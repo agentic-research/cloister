@@ -28,7 +28,7 @@ import {
 import { registryReference } from "../../commands/runtime-import.mjs";
 import { heldLock, imageRefProblem } from "../../lib/oci-artifact.mjs";
 import { main as runtimeMain, parseImportArgs } from "../../commands/runtime.mjs";
-import { planFromToml } from "../../commands/runtime-plan.mjs";
+import { planFromToml } from "../fixtures/launch-plan.mjs";
 import { nodePortReader } from "../../lib/cluster/emit-k8s.mjs";
 import { carryRootfsFromPreviousLock } from "../../lib/cluster/resolve-inputs.mjs";
 import { carryDerived, LOCK_SCHEMA, readLock, readLockText, ROOTFS_KEY, V1_SCHEMA } from "../../lib/cluster/lockfile.mjs";
@@ -72,9 +72,10 @@ function built(lock, bundle) {
 // The demo with dolt's image named by an input that runs in it instead
 // (ADR-0038): dolt declares no image, so the lock pins it as [inputs.dolt.oci],
 // by the image's name in a registry.
+const INPUT_REF = "file:///dolt/server.json";
 const INPUT_TOML = editToml(DEMO_TOML, (doc) => {
   delete bundleIn(doc, "dolt").external.image;
-  (doc.inputs ??= {}).dolt = { ref: "file:///dolt/server.json" };
+  (doc.inputs ??= {}).dolt = { ref: INPUT_REF };
 });
 const INPUT_CLUSTER = await parseTomlToCluster(INPUT_TOML);
 const INPUT_ID = "ghcr.io/example/dolt";
@@ -503,19 +504,16 @@ test("runtime import --bundle refuses a bundle the lock does not pin, an undecla
     const undeclared = capture();
     assert.equal(await importMain(["--bundle", "web", "--dir", dir, "--layout", "/l"], { ...undeclared.deps, importOci: () => assert.fail("no import") }), 1);
     assert.match(undeclared.out.err.join("\n"), /bundle "web" is not declared in .*cluster\.toml/);
-    const empty = mkdtempSync(join(tmpdir(), "cloister-nolock-"));
-    try {
-      const second = capture();
-      assert.equal(await importMain(["--bundle", "dolt", "--dir", empty, "--layout", "/l"], second.deps), 1);
-      assert.match(second.out.err.join("\n"), /no cluster.lock.toml in .*; --bundle records into the cluster's lock/);
-      // A lock alone does not say which image the bundle runs.
-      writeFileSync(join(empty, "cluster.lock.toml"), lockText({ dolt: { digest: IMG("a") } }));
-      const third = capture();
-      assert.equal(await importMain(["--bundle", "dolt", "--dir", empty, "--layout", "/l"], { ...third.deps, importOci: () => assert.fail("no import") }), 1);
-      assert.match(third.out.err.join("\n"), /no cluster.toml in .*; it says which image bundle "dolt" runs/);
-    } finally {
-      rmSync(empty, { recursive: true, force: true });
-    }
+    rmSync(join(dir, "cluster.lock.toml"));
+    const unlocked = capture();
+    assert.equal(await importMain(["--bundle", "dolt", "--dir", dir, "--layout", "/l"], { ...unlocked.deps, importOci: () => assert.fail("no import") }), 1);
+    assert.match(unlocked.out.err.join("\n"), /no cluster.lock.toml in .*; --bundle records into the cluster's lock/);
+    // A lock alone does not say which image the bundle runs.
+    rmSync(join(dir, "cluster.toml"));
+    writeFileSync(join(dir, "cluster.lock.toml"), lockText({ dolt: { digest: IMG("a") } }));
+    const alone = capture();
+    assert.equal(await importMain(["--bundle", "dolt", "--dir", dir, "--layout", "/l"], { ...alone.deps, importOci: () => assert.fail("no import") }), 1);
+    assert.match(alone.out.err.join("\n"), /no cluster.toml in .*; it says which image bundle "dolt" runs/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -858,6 +856,8 @@ function producerLock({ dolt, orders } = {}) {
     version: "0.0.1",
     inputs: {
       producer: {
+        ref: "file:///producer/server.json",
+        fetchedFrom: "file:///producer/server.json",
         oci: { identifier: "ghcr.io/example/producer", digest: IMG("9") },
         ociBundles: [entry("orders", "c", orders), entry("dolt", "a", dolt)],
       },
@@ -1028,7 +1028,7 @@ test("runtime import --bundle with no --layout pulls an input's pinned identifie
   const dir = mkdtempSync(join(tmpdir(), "cloister-import-"));
   try {
     writeFileSync(join(dir, "cluster.toml"), INPUT_TOML);
-    writeFileSync(join(dir, "cluster.lock.toml"), stringifyToml({ schema: LOCK_SCHEMA, inputs: { dolt: { oci: { identifier: INPUT_ID, digest: IMG("a") } } } }));
+    writeFileSync(join(dir, "cluster.lock.toml"), stringifyToml({ schema: LOCK_SCHEMA, inputs: { dolt: { ref: INPUT_REF, fetchedFrom: INPUT_REF, oci: { identifier: INPUT_ID, digest: IMG("a") } } } }));
     const calls = [];
     const { out, deps } = capture();
     const code = await importMain(["--bundle", "dolt", "--dir", dir, "--symlinks", "resolve"], {
@@ -1423,13 +1423,6 @@ test("lockedPin: an operator's image that names a registry is pinned by its [[im
   const none = lockedPin({}, "dolt", cluster);
   assert.equal(none.oci, null);
   assert.equal(none.why, `bundle "dolt" runs image ${REF}, which cluster.lock.toml does not pin (no [[images]] row for it). Run \`cloister cluster resolve\` (ADR-0083 §2)`);
-  // Before the amendment a lock could hold the image at [inputs.<bundle>.oci]; the refusal says where it moves.
-  const old = lockedPin({ inputs: { dolt: { oci: { identifier: "ghcr.io/example/dolt", digest: IMG("a") } } } }, "dolt", cluster);
-  assert.equal(old.oci, null);
-  assert.equal(old.why, `bundle "dolt" runs image ${REF}, which cluster.lock.toml does not pin (no [[images]] row for it). ` +
-    "cluster.lock.toml holds it at [inputs.dolt.oci], where the microVM placement read a bundle's image before ADR-0083's " +
-    `2026-12-09 amendment: move that row's digest and rootfs rows to an [[images]] row with ref = "${REF}", then run ` +
-    "`cloister cluster resolve`, which keeps the rootfs rows while the digest holds (ADR-0083 §2)");
 });
 
 test("lockedPin: a local build is pinned by its [[localBuilds]] row, and is never pulled", () => {
@@ -1439,10 +1432,11 @@ test("lockedPin: a local build is pinned by its [[localBuilds]] row, and is neve
     table: '[[localBuilds]] (ref "dolt-grpc-demo/dolt")', rows: '[[localBuilds.rootfs]] (ref "dolt-grpc-demo/dolt")', digest: IMG("a"),
   });
   assert.equal(pullable(pin), false);
-  // Before the amendment the demo's lock held each build at [inputs.<bundle>.oci]; the refusal says where it moves.
-  const old = lockedPin({ inputs: { dolt: { oci: { identifier: "dolt-grpc-demo/dolt", digest: IMG("a") } } } }, "dolt", DEMO_CLUSTER);
-  assert.equal(old.oci, null);
-  assert.match(old.why, /records no build of it\. Record the build to run as a \[\[localBuilds\]\] row with ref = "dolt-grpc-demo\/dolt" and digest = its OCI layout's manifest digest \(a lock written by hand starts schema = "cloister\/lockfile\/v2"\)\. cluster\.lock\.toml holds it at \[inputs\.dolt\.oci\], where the microVM placement read a bundle's image before ADR-0083's 2026-12-09 amendment; move that row's digest and rootfs rows to the \[\[localBuilds\]\] row$/);
+  const none = lockedPin({}, "dolt", DEMO_CLUSTER);
+  assert.equal(none.oci, null);
+  assert.equal(none.why, 'bundle "dolt" runs image dolt-grpc-demo/dolt, a local build: it names no registry and writes no digest, so no registry ' +
+    "is asked for it (ADR-0083 §2), and cluster.lock.toml records no build of it. Record the build to run as a [[localBuilds]] row with " +
+    'ref = "dolt-grpc-demo/dolt" and digest = its OCI layout\'s manifest digest (a lock written by hand starts schema = "cloister/lockfile/v2")');
 });
 
 test("lockedPin: the digest a declaration writes is what runs, and a row recording another is refused", async () => {
@@ -1505,7 +1499,7 @@ test("lockedPin: the inputs that run in a bundle name one image, recorded on the
   assert.match(refused.why, /^bundle "dolt" has no image to run: it declares no \[bundles\.external\] image, and the inputs that run in it name 2 images \(.+\), and a bundle runs one: declare its image \(ADR-0038, ADR-0089 §5\)$/);
   const bare = await parseTomlToCluster(editToml(DEMO_TOML, (doc) => { delete bundleIn(doc, "dolt").external.image; }));
   assert.equal(lockedPin({}, "dolt", bare).why,
-    'bundle "dolt" has no image to run: it declares no [bundles.external] image, and no input that runs in it has an image pinned in cluster.lock.toml. Declare its image, or run `cloister cluster resolve` (ADR-0083 §1)');
+    'bundle "dolt" has no image to run: it declares no [bundles.external] image, and cluster.lock.toml records no image of an input that runs in it. Declare its image, or run in it an input whose server.json names one (ADR-0083 §1)');
 });
 
 test("lockedPin is given the cluster: which image a bundle runs is the declaration's to say", () => {

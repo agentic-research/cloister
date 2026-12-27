@@ -91,40 +91,6 @@
               }
             },
             {
-              "name": "lsp",
-              "handlesPrefix": "lsp_",
-              "kind": {
-                "mcpProxy": {
-                  "urlBinding": "LLO_MCP_URL",
-                  "dynamicTools": true,
-                  "serviceBinding": "LSP_MCP"
-                }
-              }
-            },
-            {
-              "name": "leyline-lifecycle",
-              "kind": {
-                "mcpProxy": {
-                  "urlBinding": "LLO_MCP_URL",
-                  "tools": [
-                    {
-                      "name": "reparse",
-                      "description": "Re-run tree-sitter parsing over the source tree (or a single file via `source`)."
-                    },
-                    {
-                      "name": "enrich",
-                      "description": "Run an enrichment pass (e.g. `lsp`, `embed`) optionally scoped to specific files."
-                    },
-                    {
-                      "name": "status",
-                      "description": "Daemon lifecycle status: phase, head_sha, last_reparse_at_ms, per-pass enrichment."
-                    }
-                  ],
-                  "serviceBinding": "LSP_MCP"
-                }
-              }
-            },
-            {
               "name": "mache",
               "handlesPrefix": "mache_",
               "kind": {
@@ -146,6 +112,182 @@
                   "dynamicTools": true,
                   "requiresSession": true,
                   "serviceBinding": "ROSARY_BUNDLE"
+                }
+              }
+            },
+            {
+              "name": "lsp",
+              "handlesPrefix": "lsp_",
+              "kind": {
+                "mcpProxy": {
+                  "urlBinding": "LLO_MCP_URL",
+                  "dynamicTools": true,
+                  "requiresSession": true,
+                  "serviceBinding": "LSP_MCP",
+                  "claims": [
+                    "lsp_hover",
+                    "lsp_defs",
+                    "lsp_refs",
+                    "lsp_symbols",
+                    "lsp_diagnostics"
+                  ]
+                }
+              }
+            },
+            {
+              "name": "lifecycle",
+              "kind": {
+                "mcpProxy": {
+                  "urlBinding": "LLO_MCP_URL",
+                  "dynamicTools": true,
+                  "requiresSession": true,
+                  "serviceBinding": "LSP_MCP",
+                  "claims": [
+                    "status",
+                    "snapshot",
+                    "reparse",
+                    "enrich"
+                  ]
+                }
+              }
+            },
+            {
+              "name": "write",
+              "kind": {
+                "mcpProxy": {
+                  "urlBinding": "LLO_MCP_URL",
+                  "dynamicTools": true,
+                  "requiresSession": true,
+                  "serviceBinding": "LSP_MCP",
+                  "claims": [
+                    "propose"
+                  ]
+                }
+              }
+            },
+            {
+              "name": "sheaf",
+              "handlesPrefix": "sheaf_",
+              "kind": {
+                "mcpProxy": {
+                  "urlBinding": "LLO_MCP_URL",
+                  "dynamicTools": true,
+                  "requiresSession": true,
+                  "serviceBinding": "LSP_MCP",
+                  "claims": [
+                    "sheaf_set_topology",
+                    "sheaf_invalidate",
+                    "sheaf_defect",
+                    "sheaf_status",
+                    "sheaf_learned_weights"
+                  ]
+                }
+              }
+            },
+            {
+              "name": "sql",
+              "kind": {
+                "mcpProxy": {
+                  "urlBinding": "LLO_MCP_URL",
+                  "dynamicTools": true,
+                  "requiresSession": true,
+                  "serviceBinding": "LSP_MCP",
+                  "claims": [
+                    "query"
+                  ]
+                }
+              }
+            },
+            {
+              "name": "query",
+              "kind": {
+                "mcpProxy": {
+                  "urlBinding": "LLO_MCP_URL",
+                  "dynamicTools": true,
+                  "requiresSession": true,
+                  "serviceBinding": "LSP_MCP",
+                  "claims": [
+                    "list_children",
+                    "read_content",
+                    "read_source",
+                    "find_callers",
+                    "find_defs",
+                    "find_callees",
+                    "get_db_path",
+                    "get_node",
+                    "inspect_symbol",
+                    "at_position",
+                    "inspect_neighborhood",
+                    "search_symbols",
+                    "agreement"
+                  ]
+                }
+              }
+            },
+            {
+              "name": "wire",
+              "kind": {
+                "mcpProxy": {
+                  "urlBinding": "LLO_MCP_URL",
+                  "dynamicTools": true,
+                  "requiresSession": true,
+                  "serviceBinding": "LSP_MCP",
+                  "claims": [
+                    "leyline_version"
+                  ]
+                }
+              }
+            },
+            {
+              "name": "validate",
+              "kind": {
+                "mcpProxy": {
+                  "urlBinding": "LLO_MCP_URL",
+                  "dynamicTools": true,
+                  "requiresSession": true,
+                  "serviceBinding": "LSP_MCP",
+                  "claims": [
+                    "validate"
+                  ]
+                }
+              }
+            },
+            {
+              "name": "hdc",
+              "handlesPrefix": "hdc_",
+              "kind": {
+                "mcpProxy": {
+                  "urlBinding": "LLO_MCP_URL",
+                  "dynamicTools": true,
+                  "requiresSession": true,
+                  "serviceBinding": "LSP_MCP",
+                  "claims": [
+                    "hdc_search",
+                    "hdc_calibrate",
+                    "hdc_density"
+                  ]
+                }
+              }
+            },
+            {
+              "name": "execution",
+              "handlesPrefix": "llo_execution_",
+              "kind": {
+                "mcpProxy": {
+                  "urlBinding": "LLO_MCP_URL",
+                  "dynamicTools": true,
+                  "requiresSession": true,
+                  "serviceBinding": "LSP_MCP",
+                  "claims": [
+                    "llo_execution_capabilities",
+                    "llo_execution_status",
+                    "llo_execution_provision",
+                    "llo_execution_start",
+                    "llo_execution_inspect",
+                    "llo_execution_cancel",
+                    "llo_execution_collect",
+                    "llo_execution_cleanup"
+                  ]
                 }
               }
             }

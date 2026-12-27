@@ -1753,7 +1753,9 @@ enum GeneratedBackendKind {
 # it, and an operator writes a local build's row. Every command reads it
 # through `readLock` (cli/lib/cluster/lockfile.mjs), by these structs: a key
 # one does not define, or a value of another type, is refused at its path
-# (ADR-0083, amended 2026-12-22).
+# (ADR-0083, amended 2026-12-22). One that acts on cluster.toml too holds the
+# lock to it (`clusterLock`, cli/lib/cluster/cluster-lock.mjs), and refuses
+# one another cluster.toml resolves to (ADR-0026, amended 2026-12-27).
 #
 # Like GeneratedBackend, no struct here is reachable from Cluster. A field's
 # name is its key in the file. capnp names a field in camelCase, so v1's

@@ -575,6 +575,12 @@ and `cluster.compose.yaml`. `task cluster:ts` then regenerates
 `task lint` fails while either is stale, and names the task that regenerates
 it. Commit what they change.
 
+After you add, edit or remove an `[inputs.*]` row, run `task cluster:resolve`
+first. It writes `cluster.lock.toml`, what each input's `server.json` says, and
+`task cluster:toml` refuses a lock that is not that `cluster.toml`'s, naming
+each difference ([ADR-0026](docs/adr/0026-tool-composition-model.md), amended
+2026-12-27).
+
 One more task checks without writing:
 
 ```sh

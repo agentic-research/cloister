@@ -56,9 +56,11 @@ something a deployer can swap out:
 
 ## Adding a new tenant
 
-1. Declare it in [`cluster.toml`](../../cluster.toml) (`[[routes.mcp.backends]]`
-   for an MCP tenant; a new `Route.kind` variant for a non-MCP one), and
-   run `task cluster:toml cluster:ts` to write `gateway/gateway.json` and
+1. Declare it in [`cluster.toml`](../../cluster.toml) (an `[inputs.<name>]` row
+   for an MCP server that publishes a `server.json`, resolved by
+   `task cluster:resolve`; `[[routes.mcp.backends]]` for any other MCP tenant; a
+   new `Route.kind` variant for a non-MCP one), and run
+   `task cluster:toml cluster:ts` to write `gateway/gateway.json` and
    `src/generated/cluster.ts`. Name each of its tools whose calls the gateway
    should attest in `[[routes.mcp.attests]]`
    ([What a route attests](../reference/backend-kinds.md#what-a-route-attests)).

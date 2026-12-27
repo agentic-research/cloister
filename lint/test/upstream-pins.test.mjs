@@ -20,7 +20,11 @@ import { join } from "node:path";
 import { resolve, dirname, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseToml } from "smol-toml";
-import { collectLloPins, lloWorkspaces, lockProblems } from "../upstream-pins.mjs";
+import {
+  collectInputPins, collectLloPins, inputProblems, lloWorkspaces, lockProblems, pinProblem, upstreamChannels,
+} from "../upstream-pins.mjs";
+import { LLO_SPECS } from "../../gen/vendor-llo-spec.mjs";
+import { repository } from "./fixtures/repository.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -88,9 +92,18 @@ test("the shipped tree states ONE ley-line-open version across every hand-stated
   const cargo = [...new Set(collectLloPins().map((p) => p.version))];
   assert.equal(cargo.length, 1, `cargo states ${cargo.length} versions: ${cargo}`);
 
-  const toml = parseToml(readFileSync(resolve(ROOT, "cluster.toml"), "utf8"));
-  const input = toml.inputs?.llo?.version;
-  assert.ok(input, "[inputs.llo] must declare a version");
+  // Every cluster directory's input: a recipe is one, with a declaration and a
+  // lock of its own, and rosary-dev's followed ley-line-open's main while the
+  // rail read the root's alone.
+  const inputs = execFileSync("git", ["-C", ROOT, "ls-files", "*cluster.toml"], { encoding: "utf8" })
+    .split("\n")
+    .filter(Boolean)
+    .flatMap((file) => Object.values(parseToml(readFileSync(resolve(ROOT, file), "utf8")).inputs ?? {}).map((input) => ({ file, ...input })))
+    .filter((input) => input.ref.includes("agentic-research/ley-line-open"));
+  assert.deepEqual(inputs.map((input) => input.file), ["cluster.toml", "recipes/rosary-dev/cluster.toml"]);
+  assert.deepEqual(collectInputPins().map((pin) => pin.file), inputs.map((input) => input.file), "the rail reads each");
+  assert.deepEqual(upstreamChannels().filter((channel) => channel.kind === "input").map((channel) => channel.file), inputs.map((input) => input.file), "and the bump writes each");
+  assert.deepEqual(inputProblems(collectInputPins(), collectLloPins()[0].rev), []);
 
   const gen = JSON.parse(readFileSync(resolve(ROOT, "schema-bridge.lock.json"), "utf8")).version;
   assert.ok(gen, "schema-bridge.lock.json must declare a version");
@@ -110,9 +123,9 @@ test("the shipped tree states ONE ley-line-open version across every hand-stated
   // Cargo semver field and a release tag legitimately differ by it.
   const strip = (v) => String(v).replace(/^v/, "");
   assert.deepEqual(
-    [...new Set([strip(cargo[0]), strip(input), strip(gen), strip(vectors), ...fixtures.map(strip)])].length,
+    [...new Set([strip(cargo[0]), ...inputs.map((input) => strip(input.version)), strip(gen), strip(vectors), ...fixtures.map(strip)])].length,
     1,
-    `channels disagree — cargo=${cargo[0]} input=${input} generator=${gen} vectors=${vectors} fixtures=${fixtures}`,
+    `channels disagree — cargo=${cargo[0]} inputs=${inputs.map((input) => input.version)} generator=${gen} vectors=${vectors} fixtures=${fixtures}`,
   );
 });
 
@@ -185,6 +198,75 @@ test("an inline-table pin and a [dependencies.x] table pin are both seen", (t) =
 
   const names = collectLloPins(dir).map((p) => p.name).sort();
   assert.deepEqual(names, ["leyline-core", "leyline-fs", "leyline-sign"]);
+});
+
+// ── Inputs ─────────────────────────────────────────────────────────────────
+//
+// An input's server.json is the release's own list of its tools and its image,
+// so one read at another commit is another release's (ADR-0026). A recipe's
+// was: it followed ley-line-open's main, whose server.json named an image its
+// registry did not have, so the recipe could not be resolved.
+
+test("an input is found in every tracked cluster.toml by what its ref names, whatever it is called", (t) => {
+  const commit = "a".repeat(40);
+  const root = repository(t, {
+    "cluster.toml": [
+      "[inputs.llo]", `ref = "github://agentic-research/ley-line-open/server.json@${commit}"`, 'version = "0.32.0"', "",
+      "[inputs.mache]", `ref = "github://agentic-research/mache/server.json@${commit}"`, 'version = "0.17.0"', "",
+      "[inputs.near]", `ref = "github://agentic-research/ley-line-open-tools/server.json@${commit}"`, "",
+    ].join("\n"),
+    "recipes/one/cluster.toml": ["[inputs.code]", 'ref = "github://agentic-research/ley-line-open@main"', ""].join("\n"),
+    "recipes/two/cluster.toml": [
+      "[inputs.raw]", `ref = "https://raw.githubusercontent.com/agentic-research/ley-line-open/${commit}/server.json"`, 'version = "v0.32.0"', "",
+    ].join("\n"),
+    "recipes/none/cluster.toml": '[metadata]\nname = "none"\n',
+    "mine/cluster.toml": '[inputs.llo]\nref = "github://agentic-research/ley-line-open@mine"\n',
+  }, { untracked: ["mine/cluster.toml"] });
+  const pins = collectInputPins(root);
+  assert.deepEqual(pins.map((pin) => [pin.name, pin.rev, pin.version]), [
+    ["[inputs.llo] (cluster.toml)", commit, "0.32.0"],
+    ["[inputs.code] (recipes/one/cluster.toml)", "main", ""],
+    ["[inputs.raw] (recipes/two/cluster.toml)", commit, "v0.32.0"],
+  ]);
+  assert.deepEqual(inputProblems(pins, commit), [
+    `[inputs.code] (recipes/one/cluster.toml) reads it at main, and the crates are pinned to ${commit}`,
+    "[inputs.code] (recipes/one/cluster.toml) states no version",
+  ]);
+});
+
+test("the channels are held to one release: each kind that states another, or that is not read, is refused by name", () => {
+  const [commit, moved] = ["a".repeat(40), "b".repeat(40)];
+  const pins = ["leyline-core", "leyline-fs", "leyline-sign"].map((name) => ({ file: "rs/Cargo.toml", name, rev: commit, version: "0.32.0" }));
+  const inputs = ["cluster.toml", "recipes/one/cluster.toml"].map((file) => ({ name: `[inputs.llo] (${file})`, file, input: "llo", rev: commit, version: "0.32.0" }));
+  const others = [...Array(2 + LLO_SPECS.length).keys()].map((n) => ({ name: `channel ${n}`, version: "0.32.0" }));
+  const whole = { pins, inputs, others };
+  const last = (rows, change) => [...rows.slice(0, -1), { ...rows.at(-1), ...change }];
+  assert.equal(pinProblem(whole), null);
+
+  for (const [change, said] of [
+    [{ pins: pins.slice(1) }, /^found only 2 ley-line-open git dependency/],
+    [{ pins: last(pins, { version: "" }) }, /^every ley-line-open git dependency must pin BOTH rev and version:\n {2}rs\/Cargo\.toml: leyline-sign /],
+    [{ pins: last(pins, { rev: "v0.32.0" }) }, /^every ley-line-open git dependency must pin a full 40-hex commit as its rev:\n {2}rs\/Cargo\.toml: leyline-sign rev=v0\.32\.0$/],
+    [{ pins: last(pins, { rev: moved }) }, /^ley-line-open is pinned at 2 different revs\./],
+    [{ pins: last(pins, { version: "0.33.0" }) }, /^ley-line-open pins share a rev but declare 2 different versions/],
+    [{ inputs: last(inputs, { rev: moved }) }, /^an input reads another server\.json .*\n {2}\[inputs\.llo\] \(recipes\/one\/cluster\.toml\) reads it at b{40}, and the crates are pinned to a{40}\n/],
+    [{ inputs: last(inputs, { version: "v0.33.0" }) }, /^ley-line-open is stated at 2 different versions across channels\.[^]*\n {2}0\.33\.0 +\[inputs\.llo\] \(recipes\/one\/cluster\.toml\)/],
+    [{ inputs: [] }, /^0 input\(s\) and \d+ of the \d+ other channels were readable/],
+    [{ others: last(others, { version: "0.33.0" }) }, /^ley-line-open is stated at 2 different versions across channels\./],
+    [{ others: others.slice(1) }, new RegExp(`^2 input\\(s\\) and ${others.length - 1} of the ${others.length} other channels were readable`)],
+  ]) {
+    assert.match(pinProblem({ ...whole, ...change }) ?? "taken", said);
+  }
+});
+
+test("a tracked cluster.toml the rail cannot read is named, not left out", (t) => {
+  const root = repository(t, {
+    "a/cluster.toml": "[inputs.llo\n",
+    "b/cluster.toml": '[inputs.llo]\nref = "agentic-research/ley-line-open"\n',
+  });
+  assert.throws(() => collectInputPins(root), /^Error: a\/cluster\.toml: /);
+  const other = repository(t, { "b/cluster.toml": '[inputs.llo]\nref = "agentic-research/ley-line-open"\n' });
+  assert.throws(() => collectInputPins(other), /^Error: b\/cluster\.toml: it is not a URL/);
 });
 
 // ── Lockfiles ─────────────────────────────────────────────────────────────

@@ -83,6 +83,61 @@ class ResolveError extends Error {
   }
 }
 
+// ── What a lock says of a declaration ───────────────────────────────────────
+//
+// What the resolver writes into the lock from cluster.toml, rather than from
+// the server.json it fetches, each by a function of the input alone. The
+// lock's readers hold it to them (`lockDifferences`, ./cluster-lock.mjs), so
+// what is written of a declaration and what is compared with it cannot differ
+// (ADR-0026, amended 2026-12-27).
+
+/**
+ * Where an input's server.json is read from: its `from`, the dev-loop
+ * override, which wins over its `ref` (ADR-0026, "Why filesystem from = ... is
+ * the dev-loop escape only"), read by its grammar (`readRef`, which throws why
+ * it refuses one).
+ */
+export function inputSource(spec) {
+  return readRef(spec.from || spec.ref);
+}
+
+/**
+ * What an input's row, `[inputs.<name>]`, says of its declaration: the ref and
+ * the version as cluster.toml writes them, and the URL its server.json is read
+ * from (`inputSource`).
+ */
+export function declaredRow(spec) {
+  return { ref: spec.ref, resolved: spec.version || "", fetchedFrom: inputSource(spec).url };
+}
+
+/**
+ * The digest cluster.toml says an input's server.json has, written as the lock
+ * writes one, or "" when it says none.
+ */
+export function declaredDigest(spec) {
+  const digest = spec.digest ?? "";
+  return digest === "" || digest.startsWith("sha256:") ? digest : `sha256:${digest}`;
+}
+
+/** The sha256 digest of a server.json's bytes, as the lock writes one. */
+export function serverJsonDigest(bytes) {
+  return `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+}
+
+/**
+ * How each backend of an input is reached, which its declaration says and its
+ * server.json does not: the socket its connection names (ADR-0051 §3), on a
+ * `udsForward` row, or the bindings that hold its upstream, on an `mcpProxy`
+ * row, which names no kind. The socket is read by the rule the parser holds
+ * every input to (input-connection.mjs, ADR-0051 §5).
+ */
+export function declaredTransport(spec) {
+  const uds = udsSocketPath(spec);
+  if (uds !== null) return { kind: "udsForward", socketPath: uds };
+  const binding = (name) => (typeof name === "string" ? name : "");
+  return { urlBinding: binding(spec.urlBinding), serviceBinding: binding(spec.serviceBinding) };
+}
+
 // ── Resolvers ───────────────────────────────────────────────────────────
 
 /**
@@ -103,22 +158,22 @@ class ResolveError extends Error {
  */
 export async function resolveInput(spec, deps = {}) {
   const fetchImpl = deps.fetchImpl ?? fetch;
-  // `from` (dev-loop override) wins over `ref` per ADR-0026
-  // §"Why filesystem from = ... is the dev-loop escape only".
-  const ref = (spec.from && spec.from.length > 0) ? spec.from : spec.ref;
-  if (!ref || ref.length === 0) {
+  const ref = spec.from || spec.ref;
+  if (!ref) {
     throw new ResolveError(spec.name, "neither `ref` nor `from` provided");
   }
 
   // The ref is read by its grammar before anything is fetched (`readRef`),
   // so what is read is what the lock records as `fetchedFrom`.
   let read;
+  let declared;
   try {
-    read = readRef(ref);
+    read = inputSource(spec);
+    declared = declaredRow(spec);
   } catch (error) {
     throw new ResolveError(spec.name, error.message);
   }
-  const fetchedFrom = read.url;
+  const { fetchedFrom } = declared;
   const named = fetchedFrom === ref ? ref : `${fetchedFrom} (resolved from ${ref})`;
   let bytes;
   if (read.scheme === "file") {
@@ -134,19 +189,14 @@ export async function resolveInput(spec, deps = {}) {
     bytes = Buffer.from(await r.arrayBuffer());
   }
 
-  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  const sha256 = serverJsonDigest(bytes);
 
   // Digest pin check (defense-in-depth): if the operator pre-committed
   // a digest, verify the fetched bytes match. A pinned-but-mismatched
   // input is a hard fail — the registry or the network tampered.
-  if (spec.digest && spec.digest.length > 0) {
-    const expected = spec.digest.startsWith("sha256:") ? spec.digest.slice(7) : spec.digest;
-    if (expected !== sha256) {
-      throw new ResolveError(
-        spec.name,
-        `digest mismatch — pinned ${spec.digest}, got sha256:${sha256}`,
-      );
-    }
+  const pinned = declaredDigest(spec);
+  if (pinned !== "" && pinned !== sha256) {
+    throw new ResolveError(spec.name, `digest mismatch — pinned ${spec.digest}, got ${sha256}`);
   }
 
   // The bytes are the input's server.json, read once: bytes that are not a
@@ -266,10 +316,8 @@ export async function resolveInput(spec, deps = {}) {
 
   return {
     name:              spec.name,
-    ref:               spec.ref,
-    resolved:          spec.version || "",
-    sha256:            `sha256:${sha256}`,
-    fetchedFrom,
+    ...declared,
+    sha256,
     signer:            "", // Interlace receipts will populate (future ADR-0026 phase)
     bytes:             bytes.length,
     generatedBackends,
@@ -353,8 +401,8 @@ const RETIRED_FORM = "io.github.org/";
 
 /**
  * An input's ref, read by its grammar before anything is fetched. Every
- * reader of a ref reads it here: the resolver, a `from` too, and the drift
- * rail (`lint/lockfile-drift.mjs`).
+ * reader of a ref reads it here: the resolver, a `from` too, `cloister add`,
+ * and what holds a lock to its cluster.toml (./cluster-lock.mjs).
  *
  *   file://<absolute path>                     → { scheme: "file", url, path }
  *   https://<url>                              → { scheme: "https", url }
@@ -396,8 +444,6 @@ const RETIRED_FORM = "io.github.org/";
  * refused, naming the github ref it stood for.
  *
  * Throws an Error that says why; the caller names the input.
- *
- * Exported for unit tests and the drift rail.
  *
  * @param {string} ref
  */
@@ -1554,8 +1600,6 @@ export function declaredTransportTypes(doc) {
  * Exported for unit tests.
  */
 export function deriveGeneratedBackends(spec, meta, doc) {
-  const urlBinding     = typeof spec.urlBinding     === "string" ? spec.urlBinding     : "";
-  const serviceBinding = typeof spec.serviceBinding === "string" ? spec.serviceBinding : "";
   // ADR-0051 §3: a UDS input emits `udsForward` rows carrying socketPath;
   // everything else keeps emitting `mcpProxy` exactly as before. The companion
   // dial and capnp ToolCall/ToolResult codec downstream are reused unchanged —
@@ -1564,9 +1608,9 @@ export function deriveGeneratedBackends(spec, meta, doc) {
   // requiresSession is deliberately NOT threaded onto a udsForward row: the MCP
   // session lifecycle is a Streamable-HTTP concern, and a capnp-over-UDS call
   // has no HTTP request to carry `Mcp-Session-Id` on. Emitting it would be a
-  // field the transport cannot honour. The socket is read by the rule the
-  // parser holds every input to (input-connection.mjs, ADR-0051 §5).
-  const uds = udsSocketPath(spec);
+  // field the transport cannot honour.
+  const transport = declaredTransport(spec);
+  const uds = transport.kind === "udsForward";
 
   // requiresSession is DERIVED from the transport the server declares, and there
   // is no fallback (cloister-553c39).
@@ -1603,7 +1647,7 @@ export function deriveGeneratedBackends(spec, meta, doc) {
   let requiresSession = false;
   // An artifact publisher is exempt: it declares no protocol, so "does it need a
   // session" is not an unanswered question, it is an inapplicable one.
-  if (uds === null && !isArtifactOnly(doc)) {
+  if (!uds && !isArtifactOnly(doc)) {
     const derived = deriveRequiresSession(doc);
     if (derived === null) {
       // Plain Error, not ResolveError: deriveGeneratedBackends' caller already
@@ -1622,9 +1666,7 @@ export function deriveGeneratedBackends(spec, meta, doc) {
     requiresSession = derived;
   }
 
-  const transportFields = uds !== null
-    ? { kind: "udsForward", socketPath: uds }
-    : { urlBinding, serviceBinding, ...(requiresSession ? { requiresSession: true } : {}) };
+  const transportFields = { ...transport, ...(requiresSession ? { requiresSession: true } : {}) };
 
   if (meta === null) {
     // Heuristic fallback: one backend, claims=[] (legacy claim-all),
@@ -1876,7 +1918,10 @@ export async function resolveClusterInputs({
 
   const imageRefs = operatorImagesToPin(cluster);
   const written = operatorImagesWritten(cluster);
-  if (cluster.inputs.length === 0 && imageRefs.size === 0 && written.length === 0) {
+  // With nothing to resolve no lock is needed, and one that is there is written
+  // again: the rows of an input cluster.toml no longer declares are not its
+  // lock's (`clusterLock`, ./cluster-lock.mjs).
+  if (cluster.inputs.length === 0 && imageRefs.size === 0 && written.length === 0 && !existsSync(lockfilePath)) {
     log(`resolve-inputs: no [inputs.*] declared in ${clusterTomlPath} — nothing to resolve`);
     return { lockfilePath, resolvedCount: 0 };
   }

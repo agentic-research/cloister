@@ -35,6 +35,7 @@ import { parseArgs, withHostPort } from "../../commands/init.mjs";
 import { COMPOSE_ENV, checkableBundle, publishedPorts } from "../../lib/cluster/connections.mjs";
 import { GATEWAY_DECLARATION, loadGatewayCode } from "../../lib/cluster/emit-gateway.mjs";
 import { generateClusterArtifacts } from "../../lib/cluster/generate.mjs";
+import { LOCK_SCHEMA } from "../../lib/cluster/lockfile.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -285,6 +286,80 @@ for (const recipe of RECIPES) {
     }
   });
 }
+
+// ── The recipe's lock (ADR-0026, amended 2026-12-27) ─────────────────────
+
+test("a recipe that declares an input ships its lock, and the scaffold has it as it is: nothing is resolved", async () => {
+  const locks = [];
+  for (const recipe of RECIPES) {
+    const { inputs } = await parseTomlToCluster(readFileSync(join(RECIPES_DIR, recipe, "cluster.toml"), "utf8"));
+    const lock = join(RECIPES_DIR, recipe, "cluster.lock.toml");
+    if (inputs.length > 0) assert.ok(existsSync(lock), `${recipe} declares ${inputs.length} input(s), and ships no lock`);
+    if (existsSync(lock)) locks.push([recipe, lock]);
+  }
+  assert.ok(locks.length > 0, "a recipe ships a lock, or this tries none");
+  for (const [recipe, lock] of locks) {
+    const tmp = makeTmp(`recipe-${recipe}-lock`);
+    try {
+      const r = runCli(["--recipe", recipe, "--out", tmp.dir]);
+      assert.equal(r.status, 0, r.stderr);
+      assert.match(r.stdout, /^ {2}- cluster\.lock\.toml$/m);
+      assert.ok(readFileSync(join(tmp.dir, "cluster.lock.toml")).equals(readFileSync(lock)));
+    } finally {
+      tmp.cleanup();
+    }
+  }
+});
+
+test("--force writes a recipe's own lock over whatever lock is there", () => {
+  const tmp = makeTmp("recipe-lock-over");
+  const lock = join(tmp.dir, "cluster.lock.toml");
+  try {
+    writeFileSync(lock, `schema = "${LOCK_SCHEMA}"\n\n[inputs.gone]\nref = "github://acme/gone/server.json@v1"\n`);
+    const r = runCli(["--recipe", "rosary-dev", "--out", tmp.dir, "--force"]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(readFileSync(lock).equals(readFileSync(join(RECIPES_DIR, "rosary-dev", "cluster.lock.toml"))));
+  } finally {
+    tmp.cleanup();
+  }
+});
+
+test("--force over a lock of another cluster.toml, where the recipe ships none, writes nothing; one that is the scaffold's is kept", () => {
+  const tmp = makeTmp("recipe-lock-left");
+  const lock = join(tmp.dir, "cluster.lock.toml");
+  const build = `[[localBuilds]]\nref = "orders:dev"\ndigest = "sha256:${"b".repeat(64)}"\n`;
+  const args = ["--recipe", "oss-launch-minimal", "--out", tmp.dir, "--force"];
+  try {
+    const other = `schema = "${LOCK_SCHEMA}"\n\n[inputs.gone]\nref = "github://acme/gone/server.json@v1"\n\n${build}`;
+    writeFileSync(lock, other);
+    const refused = runCli(args);
+    assert.deepEqual({ status: refused.status, stderr: refused.stderr }, {
+      status: 2,
+      stderr: `error: ${lock} is the lock of another cluster.toml than recipe oss-launch-minimal's, which ships none:\n` +
+        '  - input "gone": the lock has it, and cluster.toml does not declare it\n' +
+        "Move it away, or give another --out.\n",
+    });
+    assert.deepEqual(readdirSync(tmp.dir), ["cluster.lock.toml"], "nothing is written");
+    assert.equal(readFileSync(lock, "utf8"), other);
+
+    // One no command reads is refused in the reader's words.
+    writeFileSync(lock, "not a lock\n");
+    const unread = runCli(args);
+    assert.equal(unread.status, 2);
+    assert.ok(unread.stderr.startsWith(`error: ${lock} is not read: it is not TOML: `), unread.stderr);
+    assert.deepEqual(readdirSync(tmp.dir), ["cluster.lock.toml"], "nothing is written");
+
+    // A local build's digest is no other cluster.toml's row, and nothing but the lock records it.
+    const own = `schema = "${LOCK_SCHEMA}"\n\n${build}`;
+    writeFileSync(lock, own);
+    const kept = runCli(args);
+    assert.equal(kept.status, 0, kept.stderr);
+    assert.equal(readFileSync(lock, "utf8"), own);
+    assert.doesNotMatch(kept.stdout, /cluster\.lock\.toml/);
+  } finally {
+    tmp.cleanup();
+  }
+});
 
 // ── --port, declared (withHostPort) ──────────────────────────────────────
 

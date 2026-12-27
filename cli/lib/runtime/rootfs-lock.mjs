@@ -159,29 +159,17 @@ function operatorPin(lock, bundle, ref) {
   const row = (lock[table] ?? []).find((candidate) => candidate.ref === ref) ?? null;
   const runs = `bundle "${bundle}" runs image ${ref}`;
   if (row === null) {
-    // Where the microVM placement read a bundle's image before ADR-0083's
-    // 2026-12-09 amendment: an input named after the bundle, which a lock
-    // could hold with no such input declared. Matched by the image's name.
-    const old = lock.inputs?.[bundle]?.oci;
-    const held = old !== undefined && old.identifier === imageName(ref)
-      ? `cluster.lock.toml holds it at [inputs.${bundle}.oci], where the microVM placement read a bundle's image ` +
-        `before ADR-0083's 2026-12-09 amendment`
-      : null;
     if (table === "images") {
       return absent(
         `${runs}, which cluster.lock.toml does not pin (no [[images]] row for it). ` +
-          (held
-            ? `${held}: move that row's digest and rootfs rows to an [[images]] row with ref = ${JSON.stringify(ref)}, ` +
-              `then run \`cloister cluster resolve\`, which keeps the rootfs rows while the digest holds (ADR-0083 §2)`
-            : "Run `cloister cluster resolve` (ADR-0083 §2)"),
+          "Run `cloister cluster resolve` (ADR-0083 §2)",
       );
     }
     return absent(
       `${runs}, a local build: it names no registry and writes no digest, so no registry is asked for it ` +
         `(ADR-0083 §2), and cluster.lock.toml records no build of it. Record the build to run as a [[localBuilds]] ` +
         `row with ref = ${JSON.stringify(ref)} and digest = its OCI layout's manifest digest (a lock written by ` +
-        `hand starts schema = ${JSON.stringify(LOCK_SCHEMA)})` +
-        (held ? `. ${held}; move that row's digest and rootfs rows to the [[localBuilds]] row` : ""),
+        `hand starts schema = ${JSON.stringify(LOCK_SCHEMA)})`,
     );
   }
   return {

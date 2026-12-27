@@ -12,8 +12,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFileSync, existsSync } from "node:fs";
-import { resolve, dirname } from "node:path";
+import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { collectInputPins } from "../../lint/upstream-pins.mjs";
+import { repository } from "../../lint/test/fixtures/repository.mjs";
+import { writeInputs } from "../llo-bump.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -37,6 +41,30 @@ test("the bump re-resolves the lockfiles the rail checks, by the rail's list", (
   assert.match(src, /import \{[^}]*\blloWorkspaces\b[^}]*\} from "\.\.\/lint\/upstream-pins\.mjs"/);
   assert.match(src, /writeLocks\(lloWorkspaces\(pins\), dry\)/, "llo-bump must re-resolve each workspace the rail lists");
   assert.ok(!src.includes('"tools/harness-sandbox/Cargo.lock"') && !src.includes('"rs/Cargo.lock"'), "llo-bump must not restate the rail's lockfiles");
+});
+
+test("the bump moves the input of each cluster directory the rail lists, and nothing else of its file", (t) => {
+  const from = "a".repeat(40);
+  const to = "b".repeat(40);
+  const declared = (commit, version) => [
+    "# Why this cluster reads it: 0.32.0 is the first with its groups.",
+    "[metadata]", 'version = "0.32.0"', "",
+    "[inputs.mache]", `ref = "github://agentic-research/mache/server.json@${from}"`, 'version = "0.32.0"', "",
+    "[inputs.llo]", "# Moved by the bump.", `ref = "github://agentic-research/ley-line-open/server.json@${commit}"`, `version = "${version}"`,
+    'serviceBinding = "LSP_MCP"', "",
+    "[inputs.rosary]", `ref = "github://agentic-research/rosary/server.json@${from}"`, 'version = "0.32.0"', "",
+  ].join("\n");
+  const root = repository(t, { "cluster.toml": declared(from, "0.32.0"), "recipes/one/cluster.toml": declared(from, "0.32.0") });
+  const pins = collectInputPins(root);
+
+  writeInputs(pins, to, "0.33.0", { dry: true, root });
+  assert.equal(readFileSync(join(root, "cluster.toml"), "utf8"), declared(from, "0.32.0"), "a dry run writes nothing");
+
+  writeInputs(pins, to, "0.33.0", { root });
+  for (const file of ["cluster.toml", "recipes/one/cluster.toml"]) {
+    assert.equal(readFileSync(join(root, file), "utf8"), declared(to, "0.33.0"), file);
+  }
+  assert.deepEqual(collectInputPins(root).map((pin) => [pin.rev, pin.version]), [[to, "0.33.0"], [to, "0.33.0"]]);
 });
 
 // The tag check needs a ley-line-open checkout to reach — without one the

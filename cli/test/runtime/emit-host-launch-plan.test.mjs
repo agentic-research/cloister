@@ -5,10 +5,8 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import { parse as parseToml } from "smol-toml";
 
-import {
-  buildLaunchPlan,
-  planFromToml,
-} from "../../commands/runtime-plan.mjs";
+import { buildLaunchPlan } from "../../commands/runtime-plan.mjs";
+import { planFromToml } from "../fixtures/launch-plan.mjs";
 import { parsePlanArgs } from "../../commands/runtime.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 // The kubernetes driver's reader, handed over as the root hands it to `runtime plan`.

@@ -211,19 +211,28 @@ test("selectOciRefs keeps every image of a selected input", () => {
   assert.throws(() => selectOciRefs(rows, ["notme", "nope"]), /unknown input selection: nope$/);
 });
 
-function withPullFixture({ pinned = true, lockText }, fn) {
+/** What the lock records of the input `name`, whose server.json is a file of another machine's. */
+const inputRow = (name) => `[inputs.${name}]\nref = "file:///${name}/server.json"\nfetchedFrom = "file:///${name}/server.json"`;
+
+/** A cluster.toml that declares the input `name`, its lock, and a stand-in for the container runtime. */
+function withPullFixture({ name = "tool", pinned = true, lockText }, fn) {
   const dir = mkdtempSync(resolve(tmpdir(), "cloister-pull-"));
+  const toml = resolve(dir, "cluster.toml");
   const lock = resolve(dir, "cluster.lock.toml");
   const runtime = resolve(dir, "fake-runtime");
   const log = resolve(dir, "pull.log");
   const oci = pinned
     ? `identifier = "ghcr.io/art/tool"\ndigest = "${D("a")}"`
     : 'identifier = "ghcr.io/art/tool"\nversion = "1.2.3"\nunresolved = "unauthorized"';
-  writeFileSync(lock, lockText ?? `schema = "cloister/lockfile/v2"\n[inputs.tool.oci]\n${oci}\n`);
+  writeFileSync(toml, [
+    "[metadata]", 'name = "pull"', 'version = "0.0.0"', "", `[inputs.${name}]`, `ref = "file:///${name}/server.json"`,
+    ...(pinned ? [] : ['mutableTagReason = "its registry gave no digest"']), "",
+  ].join("\n"));
+  writeFileSync(lock, lockText ?? `schema = "cloister/lockfile/v2"\n${inputRow(name)}\n[inputs.${name}.oci]\n${oci}\n`);
   writeFileSync(runtime, '#!/bin/sh\nprintf "%s\\n" "$*" >> "$PULL_LOG"\n');
   chmodSync(runtime, 0o755);
   try {
-    fn({ dir, lock, runtime, log });
+    fn({ dir, toml, lock, runtime, log });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -234,6 +243,7 @@ function runPull(args, fixture) {
     encoding: "utf8",
     env: {
       ...process.env,
+      CLOISTER_CLUSTER_TOML: fixture.toml,
       CLOISTER_LOCKFILE: fixture.lock,
       CONTAINER_CMD: fixture.runtime,
       PULL_LOG: fixture.log,
@@ -264,6 +274,7 @@ test("--yes materializes the exact digest-pinned reference", () => {
 test("--yes pulls every image a multi-image producer pins, naming each bundle's", () => {
   const lockText = [
     'schema = "cloister/lockfile/v2"',
+    inputRow("notme"),
     "[inputs.notme.oci]",
     'identifier = "ghcr.io/art/notme"',
     `digest = "${D("a")}"`,
@@ -277,7 +288,7 @@ test("--yes pulls every image a multi-image producer pins, naming each bundle's"
     `digest = "${D("b")}"`,
     "",
   ].join("\n");
-  withPullFixture({ lockText }, (fixture) => {
+  withPullFixture({ name: "notme", lockText }, (fixture) => {
     const r = runPull(["--yes", "notme"], fixture);
     assert.equal(r.status, 0, r.stderr);
     assert.ok(r.stdout.includes(`notme (bundle notme-proxy) → ghcr.io/art/notme-proxy@${D("b")}`), r.stdout);

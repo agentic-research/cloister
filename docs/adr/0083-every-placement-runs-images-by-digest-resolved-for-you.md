@@ -382,6 +382,12 @@ go to the `[[localBuilds]]` or `[[images]]` row whose `ref` is the image the
 bundle declares. Both dolt-grpc-demo locks are moved, and the rootfs digests
 they record are unchanged.
 
+(Amended 2026-12-27: such a lock has a row for an input its `cluster.toml` does
+not declare, and every command refuses it for that before it asks which row
+pins an image ([ADR-0026](0026-tool-composition-model.md), amended 2026-12-27).
+`cluster resolve` leaves the row out, and the refusal of a local build with no
+row says how its digest is recorded.)
+
 ### What holds it
 
 - `cli/test/cluster/cluster-up.test.mjs` covers:
@@ -518,7 +524,10 @@ references too, and each command read it its own way.
    file. The lock is held (`heldLock`, `cli/lib/oci-artifact.mjs`) before it
    is returned. `readLockText` reads a lock's text from elsewhere the same
    way, named by where it came from. Every command and rail above reads the
-   lock through one of the two.
+   lock through one of the two. (Amended 2026-12-27: a command that acts on
+   `cluster.toml` too reads it through `clusterLock`, which holds what
+   `readLock` returns to that file, and `lint:lockfile-drift` is gone:
+   ADR-0026.)
 2. **The rows the writers write, and no others.** `lockImageProblems` says
    why each image row is not as a writer writes one, naming its table and
    row:

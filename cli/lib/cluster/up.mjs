@@ -35,7 +35,7 @@ import { spawn as nodeSpawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { parseTomlToCluster } from "./toml-to-cluster.mjs";
-import { readLock } from "./lockfile.mjs";
+import { clusterLock } from "./cluster-lock.mjs";
 import { checkableBundle, isExposed, placementFor } from "./connections.mjs";
 import { dialerOf, hostNameOf, isHosted, placedConnections } from "./hosts.mjs";
 import { buildLaunchPlan, planOptions } from "../../commands/runtime-plan.mjs";
@@ -192,7 +192,7 @@ export async function clusterUp({ root, env, deps = {} }) {
   // Everything that can be refused is refused before any side effect.
   const absRoot = realpathSync(resolve(root));
   const cluster = await parseTomlToCluster(readFileSync(join(absRoot, "cluster.toml"), "utf8"));
-  const lock = readLock(join(absRoot, "cluster.lock.toml"));
+  const lock = clusterLock(cluster, join(absRoot, "cluster.lock.toml"));
   if (lock === null) throw new Error(`no cluster.lock.toml in ${absRoot}`);
   const { order, skipped } = startOrder(cluster, env);
   for (const sk of skipped) log(`cloister cluster up: skipping "${sk.name}": ${sk.reason}`);

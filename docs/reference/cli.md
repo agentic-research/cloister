@@ -258,7 +258,7 @@ See also: [`docs/adr/0061-skills-declared-and-verified.md`](../adr/0061-skills-d
 cloister cluster generate [--dir <path>] [--check]
 ```
 
-Reads cluster.toml once, validates it, then produces canonical cluster.toml, gateway/gateway.json, gateway/config.capnp and cluster.compose.yaml, reading the pins of the cluster.lock.toml beside it. gateway/config.capnp is the workerd config of the bundle that runs the gateway, rendered from the config.capnp of the checkout this command runs from: the image built from that checkout serves it, and refuses one rendered from another (ADR-0090). A cluster no bundle of which runs the gateway has none, and one there is removed. If validation or rendering fails, the existing generated files are left alone.
+Reads cluster.toml once, validates it, then produces canonical cluster.toml, gateway/gateway.json, gateway/config.capnp and cluster.compose.yaml, reading the pins of the cluster.lock.toml beside it, and refuses a lock that is not that cluster.toml's, naming each difference: `cloister cluster resolve` writes the one that is (ADR-0026). gateway/config.capnp is the workerd config of the bundle that runs the gateway, rendered from the config.capnp of the checkout this command runs from: the image built from that checkout serves it, and refuses one rendered from another (ADR-0090). A cluster no bundle of which runs the gateway has none, and one there is removed. If validation or rendering fails, the existing generated files are left alone.
 
 | Flag | | |
 |---|---|---|
@@ -271,7 +271,7 @@ Reads cluster.toml once, validates it, then produces canonical cluster.toml, gat
 cloister cluster resolve [--dir <path>]
 ```
 
-Reads [inputs.*] from cluster.toml, fetches or reads each declared ref, and records its content digest in cluster.lock.toml. Every image the lock records is pinned by its registry digest: each one an input's server.json names, in either form the MCP server.json format writes, and each operator image that names a registry. An image the registry does not resolve is refused, unless its input states a mutableTagReason, and an input's image that names no registry and writes no digest is refused (ADR-0041, ADR-0083 §2).
+Reads [inputs.*] from cluster.toml, fetches or reads each declared ref, and records its content digest in cluster.lock.toml. Run it after an input is added, edited or removed: every command that acts on cluster.toml and its lock refuses a lock another cluster.toml resolves to (ADR-0026). Every image the lock records is pinned by its registry digest: each one an input's server.json names, in either form the MCP server.json format writes, and each operator image that names a registry. An image the registry does not resolve is refused, unless its input states a mutableTagReason, and an input's image that names no registry and writes no digest is refused (ADR-0041, ADR-0083 §2).
 
 | Flag | | |
 |---|---|---|

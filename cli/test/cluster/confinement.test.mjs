@@ -13,7 +13,7 @@ import { strict as assert } from "node:assert";
 import { DIMENSIONS, declaredDimensions } from "../../lib/cluster/confinement.mjs";
 import { loadClusterSchema } from "../../lib/cluster/cluster-schema.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
-import { planFromToml } from "../../commands/runtime-plan.mjs";
+import { planFromToml } from "../fixtures/launch-plan.mjs";
 
 const toml = ({ mode = "microvm", placement = "", confinement = "" } = {}) => `
 [metadata]

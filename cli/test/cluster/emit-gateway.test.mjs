@@ -19,6 +19,8 @@ import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { parse as parseToml } from "smol-toml";
+
 import {
   GATEWAY_DECLARATION,
   loadGatewayCode,
@@ -99,6 +101,25 @@ bundleIdName = ""
 const clusterToml = (...parts) => `[metadata]\nname = "gateway-test"\nversion = "0.0.0"\n${parts.join("")}`;
 const lockToml = (...rows) => `schema = "${LOCK_SCHEMA}"\n${rows.join("")}`;
 
+/**
+ * The cluster.toml of `parts` and its lock, whose generated backends are
+ * `rows`: each input the rows name is declared, reached as its row says, and
+ * has a row of its own, as the resolver writes them (ADR-0026).
+ */
+function locked(parts, rows) {
+  const inputs = new Map(parseToml(rows.join("")).generatedBackends.map((row) => [row.input, row]));
+  const source = (name) => `file:///${name}/server.json`;
+  const declared = [...inputs].map(([name, { urlBinding = "", serviceBinding = "", socketPath = "" }]) => [
+    `\n[inputs.${name}]`, `ref = "${source(name)}"`,
+    ...(urlBinding === "" ? [] : [`urlBinding = "${urlBinding}"`]),
+    ...(serviceBinding === "" ? [] : [`serviceBinding = "${serviceBinding}"`]),
+    ...(socketPath === "" ? [] : [`[inputs.${name}.connection]`, 'transport = "uds"', `socketPath = "${socketPath}"`]),
+    "",
+  ].join("\n"));
+  const recorded = [...inputs.keys()].map((name) => `\n[inputs.${name}]\nref = "${source(name)}"\nfetchedFrom = "${source(name)}"\n`);
+  return { "cluster.toml": clusterToml(...parts, ...declared), "cluster.lock.toml": lockToml(...recorded, ...rows) };
+}
+
 const VALID_ROW = `
 [[generatedBackends]]
 input = "llo"
@@ -137,7 +158,7 @@ const backendNamed = (gateway, name) => mcpBackends(gateway).find((b) => b.name 
 // reads the lock (`heldLock`), so `cluster generate` refuses it as each does.
 
 test("a well-formed row is an mcpProxy backend on /mcp, with the fields the row writes", async (t) => {
-  const { gateway } = await generated({ "cluster.toml": clusterToml(HEALTH, MCP), "cluster.lock.toml": lockToml(VALID_ROW) }, t);
+  const { gateway } = await generated(locked([HEALTH, MCP], [VALID_ROW]), t);
   const backend = backendNamed(gateway, "probe");
   assert.equal(backend.handlesPrefix, "probe_");
   assert.deepEqual(Object.keys(backend.kind), ["mcpProxy"]);
@@ -156,7 +177,7 @@ test("a row that leaves fields out takes the schema's defaults, so a lock writte
   // handlesPrefix is written because a row with neither a prefix nor claims
   // is unroutable, which is refused on its own grounds (below).
   const row = `\n[[generatedBackends]]\ninput = "llo"\nname = "probe"\nhandlesPrefix = "probe_"\n`;
-  const { gateway } = await generated({ "cluster.toml": clusterToml(HEALTH, MCP), "cluster.lock.toml": lockToml(row) }, t);
+  const { gateway } = await generated(locked([HEALTH, MCP], [row]), t);
   const proxy = backendNamed(gateway, "probe").kind.mcpProxy;
   // cluster.capnp defaults `dynamicTools` to true, not to its type's zero.
   assert.equal(proxy.dynamicTools, true);
@@ -211,13 +232,10 @@ test("no lock reads as no rows", async (t) => {
 // ── The lock's backends on the /mcp route (cloister-05334b) ──────────────
 
 test("an /mcp route with no backends gets one per row, each with the row's bindings and claims", async (t) => {
-  const { gateway, warnings } = await generated({
-    "cluster.toml": clusterToml(HEALTH, MCP),
-    "cluster.lock.toml": lockToml(
-      generatedRow({ input: "llo", name: "lsp", handlesPrefix: "lsp_", claims: ["lsp_hover", "lsp_defs"] }),
-      generatedRow({ input: "llo", name: "lifecycle", handlesPrefix: "", claims: ["status", "enrich", "reparse"] }),
-    ),
-  }, t);
+  const { gateway, warnings } = await generated(locked([HEALTH, MCP], [
+    generatedRow({ input: "llo", name: "lsp", handlesPrefix: "lsp_", claims: ["lsp_hover", "lsp_defs"] }),
+    generatedRow({ input: "llo", name: "lifecycle", handlesPrefix: "", claims: ["status", "enrich", "reparse"] }),
+  ]), t);
   assert.deepEqual(warnings, []);
   assert.deepEqual(mcpBackends(gateway).map((b) => b.name), ["lsp", "lifecycle"]);
   const lsp = backendNamed(gateway, "lsp");
@@ -233,10 +251,9 @@ test("an /mcp route with no backends gets one per row, each with the row's bindi
 test("a row with no prefix and no claims is refused where it is generated, not when the gateway starts (cloister-3b8cd6)", async (t) => {
   // The shape `cloister cluster resolve` writes for a server.json with no
   // _meta.art.cloister/v1 groups.
-  const text = await refusal({
-    "cluster.toml": clusterToml(HEALTH, MCP),
-    "cluster.lock.toml": lockToml(generatedRow({ input: "canonical-hours", name: "canonical-hours", handlesPrefix: "", claims: [], serviceBinding: "" })),
-  }, t);
+  const text = await refusal(locked([HEALTH, MCP], [
+    generatedRow({ input: "canonical-hours", name: "canonical-hours", handlesPrefix: "", claims: [], serviceBinding: "" }),
+  ]), t);
   assert.match(text, /backend "canonical-hours" has dynamicTools=true but empty handlesPrefix AND empty claims/);
 });
 
@@ -251,10 +268,9 @@ name = "lsp"
 urlBinding = "HAND_BINDING"
 dynamicTools = false
 `;
-  const { gateway, written, warnings } = await generated({
-    "cluster.toml": clusterToml(HEALTH, MCP, declared),
-    "cluster.lock.toml": lockToml(generatedRow({ input: "llo", name: "lsp", handlesPrefix: "lsp_", claims: ["lsp_hover", "lsp_defs"] })),
-  }, t);
+  const { gateway, written, warnings } = await generated(locked([HEALTH, MCP, declared], [
+    generatedRow({ input: "llo", name: "lsp", handlesPrefix: "lsp_", claims: ["lsp_hover", "lsp_defs"] }),
+  ]), t);
   assert.deepEqual(mcpBackends(gateway).map((b) => b.name), ["lsp"]);
   const proxy = backendNamed(gateway, "lsp").kind.mcpProxy;
   assert.equal(proxy.urlBinding, "LLO_MCP_URL");
@@ -268,13 +284,10 @@ test("two inputs generating a backend of one name both keep it: the later input'
   // meta-groups.md makes a group's name unique only within one server.json.
   // Keyed by name alone, mache's "lsp" replaced llo's, and llo's tools left
   // the gateway with no build failure.
-  const { gateway, warnings } = await generated({
-    "cluster.toml": clusterToml(HEALTH, MCP),
-    "cluster.lock.toml": lockToml(
-      generatedRow({ input: "llo", name: "lsp", handlesPrefix: "lsp_", claims: ["lsp_hover", "lsp_defs"] }),
-      generatedRow({ input: "mache", name: "lsp", handlesPrefix: "mache_", stripPrefix: "mache_", claims: ["get_type_info", "get_diagnostics"], urlBinding: "MACHE_MCP_URL", serviceBinding: "MACHE_MCP" }),
-    ),
-  }, t);
+  const { gateway, warnings } = await generated(locked([HEALTH, MCP], [
+    generatedRow({ input: "llo", name: "lsp", handlesPrefix: "lsp_", claims: ["lsp_hover", "lsp_defs"] }),
+    generatedRow({ input: "mache", name: "lsp", handlesPrefix: "mache_", stripPrefix: "mache_", claims: ["get_type_info", "get_diagnostics"], urlBinding: "MACHE_MCP_URL", serviceBinding: "MACHE_MCP" }),
+  ]), t);
   assert.deepEqual(mcpBackends(gateway).map((b) => b.name), ["lsp", "mache/lsp"]);
   assert.deepEqual(backendNamed(gateway, "lsp").kind.mcpProxy.claims, ["lsp_hover", "lsp_defs"]);
   assert.deepEqual(backendNamed(gateway, "mache/lsp").kind.mcpProxy.claims, ["get_type_info", "get_diagnostics"]);
@@ -296,7 +309,7 @@ dynamicTools = true
 kind = "udsForward"
 socketPath = "/run/local/mcp.sock"
 `;
-  const files = { "cluster.toml": clusterToml(HEALTH, MCP), "cluster.lock.toml": lockToml(row) };
+  const files = locked([HEALTH, MCP], [row]);
   const dir = clusterDir(files, t);
   const path = join(dir, "cluster.lock.toml");
   assert.deepEqual(
@@ -310,7 +323,7 @@ socketPath = "/run/local/mcp.sock"
 
 test("one input generating a backend of one name twice is refused", async (t) => {
   const row = generatedRow({ input: "llo", name: "lsp", handlesPrefix: "lsp_", claims: ["lsp_hover"] });
-  const text = await refusal({ "cluster.toml": clusterToml(HEALTH, MCP), "cluster.lock.toml": lockToml(row, row) }, t);
+  const text = await refusal(locked([HEALTH, MCP], [row, row]), t);
   assert.match(text, /cluster\.lock\.toml generates backend "lsp" twice for input "llo"/);
 });
 
@@ -321,7 +334,7 @@ test("with no lock, the /mcp route has the backends cluster.toml declares, here 
 });
 
 test("rows with no /mcp route to go on are left out, with a warning", async (t) => {
-  const { gateway, warnings } = await generated({ "cluster.toml": clusterToml(HEALTH), "cluster.lock.toml": lockToml(VALID_ROW) }, t);
+  const { gateway, warnings } = await generated(locked([HEALTH], [VALID_ROW]), t);
   assert.deepEqual(gateway.routes.map((r) => r.path), ["/health"]);
   assert.equal(warnings.length, 1, warnings.join("\n"));
   assert.match(warnings[0], /generates 1 backend\(s\), and the gateway has no \/mcp route to add them to: they are left out/);
@@ -615,7 +628,7 @@ test("a tool no code registers and that declares no schema is refused", async (t
 // ── The file ──────────────────────────────────────────────────────────────
 
 test("generating twice writes the same bytes, and a check of the directory then finds nothing to change", async (t) => {
-  const files = { "cluster.toml": clusterToml(HEALTH, MCP, VAULT_ROUTE, VAULT_SERVICES), "cluster.lock.toml": lockToml(VALID_ROW) };
+  const files = locked([HEALTH, MCP, VAULT_ROUTE, VAULT_SERVICES], [VALID_ROW]);
   const first = await generated(files, t);
   const again = await generateClusterArtifacts({ root: first.dir, env: {}, warn: () => {} });
   assert.deepEqual(again.changed, []);
@@ -625,7 +638,7 @@ test("generating twice writes the same bytes, and a check of the directory then 
 });
 
 test("the file leaves out each field whose value is its default", async (t) => {
-  const { written: json } = await generated({ "cluster.toml": clusterToml(HEALTH, MCP), "cluster.lock.toml": lockToml(VALID_ROW) }, t);
+  const { written: json } = await generated(locked([HEALTH, MCP], [VALID_ROW]), t);
   // The row's empty stripPrefix and serviceBinding, false requiresSession,
   // empty tools list and protocol mode, current, the enum's default, are all
   // left out; its true dynamicTools is not.
