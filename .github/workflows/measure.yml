@@ -1,12 +1,69 @@
 name: measure
 on:
   push:
-    branches: [claude/measure-default-cluster]
+    branches:
+      - claude/measure-default-cluster
 permissions:
   contents: read
-env:
-  IMAGE: mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c
+concurrency:
+  group: measure
+  cancel-in-progress: true
 jobs:
+  compose-serves:
+    name: compose-serves (start the default cluster and each recipe from the images they pin, and call their tools)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+      - name: Install pnpm (the version package.json pins)
+        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+        with:
+          install: false
+          node-version-file: false
+          cache: true
+          save-cache: false
+      - name: Install Task
+        uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+        with:
+          version: 3.55.0
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install Rust toolchain (1.95.0 — pinned by rs/rust-toolchain.toml) + wasm32 target
+        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8
+        with:
+          toolchain: 1.95.0
+          targets: wasm32-unknown-unknown
+      - name: Cache the cargo registry and the Rust build
+        uses: Swatinem/rust-cache@98c8021b550208e191a6a3145459bfc9fb29c4c0
+        with:
+          workspaces: rs
+      - name: Setup Go, for the image's two build tools
+        uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c
+        with:
+          go-version: stable
+          cache: false
+      - name: Install melange and apko
+        run: task image:tools
+      - name: Parse the image's two recipes
+        run: task image:check
+      - name: Install Node dependencies
+        run: task deps:node
+      - name: Show the container tooling
+        run: |
+          docker version
+          docker compose version
+      - name: Build the gateway's image from this checkout
+        run: task image:load
+      - name: Start the default cluster, have its gateway serve every tool it declares, and start each container again once it is killed
+        run: task smoke:compose-serves
+      - name: Scaffold each recipe that declares an input, and do the same with it
+        run: |
+          task smoke:compose-serves -- agent-cluster
+          task smoke:compose-serves -- oss-launch-minimal
+          task smoke:compose-serves -- rosary-dev
   engine:
     name: engine (${{ matrix.mode }})
     runs-on: ubuntu-latest
@@ -14,89 +71,108 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [rootful, userns-remap, rootless, podman]
+        mode:
+          - rootful
+          - userns-remap
+          - podman
+    env:
+      IMAGE: mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c
     steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+      - name: Install pnpm (the version package.json pins)
+        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+        with:
+          install: false
+          node-version-file: false
+          cache: true
+          save-cache: false
+      - name: Install Task
+        uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+        with:
+          version: 3.55.0
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install Node dependencies
+        run: task deps:node
       - name: Write the probe
         run: |
-          mkdir -p probe/ws && chmod 0755 probe/ws && echo mine > probe/ws/kept && chmod 0600 probe/ws/kept
-          cat > probe/compose.yaml <<YAML
-          services:
-            probe:
-              image: ${IMAGE}
-              user: "\${CLOISTER_WORKSPACE_USER:-}"
-              command: ["python3", "/probe.py"]
-              volumes:
-                - {type: bind, source: ./ws, target: /work}
-                - {type: bind, source: ./probe.py, target: /probe.py, read_only: true}
-          YAML
-          cat > probe/probe.py <<'PY'
-          import os
-          s = os.stat("/work")
+          cat > ../engine.sh <<'ENGINE'
+          # Asks `cloister cluster up` of an engine for a bundle given a workspace only
+          # its owner may enter: engine.sh <mode> <docker|podman>
+          set -u
+          mode=$1; engine=$2
+          cli=$PWD/bin/cloister.mjs
+          work=$(mktemp -d); mkdir "$work/ws" "$work/c"; chmod 0700 "$work/ws"; echo mine > "$work/ws/kept"; chmod 0600 "$work/ws/kept"
+          cat > "$work/tool.py" <<'PY'
+          import os, time
           def tried(what):
               try:
                   return what()
               except OSError as error:
                   return type(error).__name__
           def write():
-              with open(f"/work/made-by-{os.getuid()}", "w") as f:
+              os.makedirs("/work/made", exist_ok=True)
+              with open("/work/made/by-the-tool", "w") as f:
                   f.write("x")
               return "wrote"
-          print(f"runs as {os.getuid()}:{os.getgid()}, /work is {s.st_uid}:{s.st_gid} {oct(s.st_mode & 0o777)}, "
-                f"read a private file: {tried(lambda: open('/work/kept').read().strip())}, write: {tried(write)}")
+          print(f"runs as {os.getuid()}:{os.getgid()}, reads a private file: {tried(lambda: open('/work/kept').read().strip())}, writes: {tried(write)}", flush=True)
+          time.sleep(600)
           PY
-          cat > probe/run.sh <<'SH'
-          set -u
-          cd probe
-          echo "operator $(id -u):$(id -g), workspace $(stat -c '%u:%g %a' ws)"
-          for user in unset "" "65532:65532" "$(id -u):$(id -g)" "0:0"; do
-            if [ "$user" = unset ]; then unset CLOISTER_WORKSPACE_USER; else export CLOISTER_WORKSPACE_USER="$user"; fi
-            printf '%s\n' "user [$user]: $("$@" run --rm probe 2>&1 | grep -v '^ ' | tail -1)"
-          done
-          stat -c '%n is %u:%g on the host' ws/*
-          SH
+          printf 'FROM %s\nCOPY tool.py /tool.py\nUSER 65532\nCMD ["python3", "/tool.py"]\n' "$IMAGE" > "$work/Dockerfile"
+          $engine build -q -t workspace-tool:1 "$work"
+          cat > "$work/c/cluster.toml" <<TOML
+          [metadata]
+          name = "workspace-owner"
+          version = "0.1.0"
+
+          [[bundles]]
+          name = "tool"
+          kind = "external"
+          tier = "cluster"
+
+          [bundles.external]
+          image = "workspace-tool:1"
+          workspace = "write"
+          TOML
+          node "$cli" cluster generate --dir "$work/c"
+          export CLOISTER_WORKSPACE=$work/ws COMPOSE_CMD="$engine compose"
+          echo "operator $(id -u):$(id -g), workspace $(stat -c '%u:%g %a' "$work/ws")"
+          up() {
+            echo "--- $1"; shift
+            env "$@" node "$cli" cluster up --dir "$work/c" -d; echo "up exited $?"
+            sleep 3
+            for id in $($engine ps -a -q --filter label=com.docker.compose.project=workspace-owner); do echo "tool: $($engine logs "$id" 2>&1 | tail -1)"; done
+            sudo find "$CLOISTER_WORKSPACE" -printf '%P is %U:%G on the host\n' | sort
+            $engine compose -f "$work/c/cluster.compose.yaml" down 2>/dev/null
+            sudo rm -rf "$CLOISTER_WORKSPACE/made"
+          }
+          up "nobody named" A=b
+          up "the image's own named" CLOISTER_WORKSPACE_USER=65532:65532
+          up "a container's root named" CLOISTER_WORKSPACE_USER=0:0
+          echo "CLOISTER_WORKSPACE_USER=0:0" > "$work/c/.env"
+          up "root named in a file beside the compose file" A=b
+          rm "$work/c/.env"
+          sudo mkdir "$work/roots"; sudo chmod 0755 "$work/roots"
+          up "a workspace that is root's" CLOISTER_WORKSPACE="$work/roots"
+          up "a workspace that is not there" CLOISTER_WORKSPACE="$work/nowhere"
+          echo "mode $mode done"
+          ENGINE
       - name: Rootful
         if: matrix.mode == 'rootful'
-        run: |
-          docker version --format 'client {{.Client.Version}} server {{.Server.Version}}'; docker compose version
-          docker info --format 'security {{json .SecurityOptions}} os {{json .OperatingSystem}} type {{json .OSType}} name {{json .Name}}'
-          docker pull -q "$IMAGE"
-          docker image inspect --format 'image user [{{.Config.User}}]' "$IMAGE"
-          bash probe/run.sh docker compose
-          printf 'FROM %s\nUSER 65532\n' "$IMAGE" > Dockerfile.user && docker build -q -t local/nonroot -f Dockerfile.user . 
-          sed -i "s#image: .*#image: local/nonroot#" probe/compose.yaml
-          echo "an image whose user is 65532:"; bash probe/run.sh docker compose
-          docker info --format '{{json .}}' | python3 -c 'import json,sys; d=json.load(sys.stdin); print(sorted(d))'
-      - name: Rootful with a remapped user namespace
+        run: bash ../engine.sh rootful docker
+      - name: Remapped users
         if: matrix.mode == 'userns-remap'
         run: |
           echo '{"userns-remap": "default"}' | sudo tee /etc/docker/daemon.json
           sudo systemctl restart docker
-          docker info --format 'security {{json .SecurityOptions}} os {{json .OperatingSystem}}'
-          docker pull -q "$IMAGE"
-          bash probe/run.sh docker compose
-      - name: Rootless docker
-        if: matrix.mode == 'rootless'
-        run: |
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
-          sudo apt-get update -q > /dev/null || true
-          sudo apt-get install -y -q uidmap dbus-user-session docker-ce-rootless-extras > apt.log 2>&1 || tail -5 apt.log
-          command -v dockerd-rootless-setuptool.sh dockerd-rootless.sh || true
-          sudo loginctl enable-linger "$(whoami)" || true
-          export XDG_RUNTIME_DIR=/run/user/$(id -u)
-          dockerd-rootless-setuptool.sh install --force > setup.log 2>&1 || tail -20 setup.log
-          export DOCKER_HOST=unix://$XDG_RUNTIME_DIR/docker.sock
-          docker info --format 'security {{json .SecurityOptions}} os {{json .OperatingSystem}} name {{json .Name}}'
-          docker pull -q "$IMAGE"
-          bash probe/run.sh docker compose
+          bash ../engine.sh userns-remap docker
       - name: Rootless podman
         if: matrix.mode == 'podman'
         run: |
-          podman --version
-          podman info --format '{{json .Host.Security}} {{json .Host.IDMappings}}'
           export XDG_RUNTIME_DIR=/run/user/$(id -u)
           systemctl --user start podman.socket || (podman system service --time=0 & sleep 3)
-          export DOCKER_HOST=unix://$XDG_RUNTIME_DIR/podman/podman.sock
-          docker info --format 'as docker sees it: security {{json .SecurityOptions}} os {{json .OperatingSystem}} name {{json .Name}}' || true
-          podman pull -q "$IMAGE"
-          bash probe/run.sh docker compose
           podman compose version 2>&1 | tail -3 || true
+          bash ../engine.sh podman podman

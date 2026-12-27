@@ -21,7 +21,7 @@ Everything under `docs/` is one of these kinds:
 | [`reference/`](reference/) | One page for each thing you look up: the `cloister` command (`cli.md`), the `cluster.toml` schema and where configuration comes from (`cluster-toml-schema.md`, `config-sources.md`), backend kinds, the bundle topology, tenancy (who may reach a tenant), confinement (what a confined harness, tool or pod may *touch*), the capability lattice, and `task-done.md` (the pre-PR feature-readiness gate). |
 | [`mcp-seps/`](mcp-seps/) | Internal SEP drafts about the upstream MCP spec. **Not** submissions in flight — design notes for cloister's own framing. |
 | [`research/`](research/) | Design notes + surveys that inform decisions but aren't themselves decisions. |
-| [`tenants/`](tenants/) | Per-tenant docs (one page per backend: `bead-mcp.md`, `mache-mcp.md`, etc.). Drift-gated by `lint/tenant-docs.mjs`. |
+| [`tenants/`](tenants/) | A page for each MCP server whose tools the gateway lists, and for each surface it serves at paths of its own. `lint:tenant-docs` holds them to the declaration. |
 | [`glossary.md`](glossary.md) | Canonical definitions for terms that get conflated across cloister + sibling repos (e.g. `leyline` vs `leyline-sign`). Add an entry when a name has shown up in more than one place with a different meaning. |
 | [`plans/`](plans/), [`proposals/`](proposals/), [`superpowers/`](superpowers/) | Working documents: plans, proposals, design specs and notes, each with a date or a status of its own. What was decided is in an ADR. |
 | [`cross-repo-audit.md`](cross-repo-audit.md) | A dated record of the surfaces cloister shares with its sibling repositories. Nothing keeps it current. |

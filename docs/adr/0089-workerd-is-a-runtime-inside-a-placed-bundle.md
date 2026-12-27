@@ -479,6 +479,7 @@ Decided:
   `trustedTier = true` on an input that runs in no bundle: the tier is
   its host's.
 - Inv 7 aligns a tenant row when the bundle it reaches has the row's name
+  (*or runs an instance for each tenant, since 2026-12-27, ADR-0075 §20*)
   and an input runs there. Its message says which of the two failed.
 - A bundle with no image of its own derives one from the inputs that run
   in it only when they name one image (`linkedImages`,

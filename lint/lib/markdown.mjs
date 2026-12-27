@@ -2,7 +2,8 @@
 //
 // A Markdown document as GitHub reads one (CommonMark, with GitHub's tables),
 // read with marked: each passage of its prose, with the line it is on and the
-// headings it is under, and each table.
+// headings it is under, and each table; and what it links to, with what a link
+// to it may name.
 //
 // A rail that holds what a document says reads it here. What is a code span, a
 // table's cell or a heading is the parser's to say: a scan of the text's lines
@@ -120,6 +121,76 @@ export function readMarkdown(text) {
   if (tokens.map((token) => token.raw).join("") !== text) throw new Error("marked's tokens do not hold the whole document, so its lines cannot be counted");
   walk(tokens, 1, false);
   return { passages, tables };
+}
+
+/**
+ * A document's YAML frontmatter, the lines between a first line `---` and the
+ * next one, or null when it opens with none, and the document after it.
+ *
+ * GitHub reads a document so, and shows the values as a table. Markdown knows
+ * no frontmatter: the same lines are a rule and a heading to it.
+ *
+ * @param {string} text
+ * @returns {{ frontmatter: string | null, body: string }}
+ */
+export function splitFrontmatter(text) {
+  const found = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(text);
+  return found === null ? { frontmatter: null, body: text } : { frontmatter: found[1], body: text.slice(found[0].length) };
+}
+
+/**
+ * A heading's text as its id is made of it, what a reader sees with no mark-up,
+ * or null when it holds what this reader does not read as GitHub does: a tag of
+ * HTML, an image or an entity.
+ */
+function headingText(tokens) {
+  const parts = tokens.map((token) => {
+    if (token.type === "codespan") return token.text;
+    if (token.type === "html" || token.type === "image") return null;
+    if (token.tokens !== undefined) return headingText(token.tokens);
+    return /&[a-z0-9#]+;/i.test(token.raw) ? null : token.text;
+  });
+  return parts.includes(null) ? null : parts.join("");
+}
+
+/**
+ * What a document links to, and what a link to it may name: the URL of each
+ * link and image, as it is written, and the id GitHub gives each heading.
+ *
+ * An id is the heading's text in lower case, with every character taken out but
+ * letters, marks, numbers, connectors (`_`), hyphens and spaces, and each space
+ * a hyphen. The second heading of one id gets `-1` after it, the third `-2`.
+ * GitHub's own rendering of every Markdown file of this repository, on
+ * 2026-12-27, gives the same ids.
+ *
+ * `unread` is what the document says that this reader does not read, as it is
+ * written: a link, an anchor or a heading that is a tag of HTML, and a heading
+ * that holds a tag, an image or an entity, whose id is not known here. A caller
+ * that holds every link refuses a document that has one.
+ *
+ * @param {string} text
+ * @returns {{ links: string[], ids: Set<string>, unread: string[] }}
+ */
+export function linksAndIds(text) {
+  const links = [];
+  const ids = new Set();
+  const unread = [];
+  const given = new Map();
+  walkTokens(lexer(splitFrontmatter(text).body), (token) => {
+    if (token.type === "link" || token.type === "image") links.push(token.href);
+    if (token.type === "html" && /<(?:a|img|h[1-6])[\s>]/i.test(token.raw)) unread.push(token.raw.trim());
+    if (token.type !== "heading") return;
+    const heading = headingText(token.tokens);
+    if (heading === null) {
+      unread.push(token.raw.trim());
+      return;
+    }
+    const id = heading.trim().toLowerCase().replace(/[^\p{L}\p{M}\p{N}\p{Pc}\- ]/gu, "").replaceAll(" ", "-");
+    const before = given.get(id) ?? 0;
+    given.set(id, before + 1);
+    ids.add(before === 0 ? id : `${id}-${before}`);
+  });
+  return { links, ids, unread };
 }
 
 /** What each of a document's code blocks fenced as `lang` holds, in order. */

@@ -20,6 +20,7 @@ import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 
 import { namedExits } from "./lib/citations.mjs";
+import { splitFrontmatter } from "./lib/markdown.mjs";
 import { trackedFiles } from "./lib/tracked-files.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
@@ -34,7 +35,8 @@ export const RUST_EXITS = Object.freeze({
   "rs/": "The workspace, its lock and its audit configuration. It goes with the last crate in it (ADR-0084).",
   "rs/crates/cas/":
     "The wasm32 bridge goes when cloister pins, by digest, an LLO release of leyline-cas-ffi built for wasm32 " +
-    "with the exports ley-line-open#605 adds (ADR-0084 §2).",
+    "with the exports ley-line-open#605 adds (ADR-0084 §2). The crate also names leyline-sign, so that this " +
+    "workspace builds LLO's key helper, and goes once an LLO release carries that program (ADR-0084 §8).",
   "rs/crates/host-runtime/":
     "Runs go through LLO's execution daemon (ADR-0079), and cloister builds a run's spec, grant and evidence " +
     "with LLO's authoring commands instead of its Rust builders, from a release that carries " +
@@ -68,8 +70,8 @@ export function treeOf(path, exits = RUST_EXITS) {
 /** Cloister's Rust ceiling in lines: `rust-budget` in ADR-0084's frontmatter. */
 export function rustBudget(root = ROOT) {
   const text = readFileSync(resolve(root, BUDGET_ADR), "utf8");
-  const block = /^---\n([\s\S]*?)\n---/.exec(text)?.[1];
-  const budget = block === undefined ? undefined : parseYaml(block)?.["rust-budget"];
+  const { frontmatter } = splitFrontmatter(text);
+  const budget = frontmatter === null ? undefined : parseYaml(frontmatter)?.["rust-budget"];
   if (!Number.isInteger(budget)) throw new Error(`${BUDGET_ADR} states no integer rust-budget in its frontmatter`);
   return budget;
 }

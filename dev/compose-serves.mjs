@@ -25,7 +25,8 @@
 //      names of each upstream a bundle of the cluster runs, and the gateway's
 //      own
 //   6. a tool of each upstream does what it is for, on the workspace the
-//      cluster is given
+//      cluster is given, which its owner alone may enter, and what is written
+//      there is its owner's (ADR-0078 §3)
 //   7. an address of each edge the graph says is held (`cloister cluster
 //      graph`) answers its caller, and answers in no other bundle's network
 //      namespace
@@ -41,7 +42,7 @@
 
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -149,8 +150,8 @@ export function heldEdges(declared) {
   const { cluster, env } = composeView(declared);
   const plan = networkPlan(cluster, env);
   return clusterGraph(declared, env).edges.filter(({ strength }) => strength === "capability").map(({ from, name }) => {
-    const { kind, dialer, to, hostPort } = connectionEdgeOf(from, name, plan);
-    return { name: `${from} → ${to} (${name})`, connection: name, kind, to, caller: attachedAs(dialer, plan), holder: attachedAs(to, plan), address: hostPort };
+    const { kind, dialers, to, service = to, hostPort } = connectionEdgeOf(from, name, plan);
+    return { name: `${from} → ${to} (${name})`, connection: name, kind, to, callers: dialers.map((dialer) => attachedAs(dialer, plan)), holder: attachedAs(service, plan), address: hostPort };
   });
 }
 
@@ -240,9 +241,7 @@ async function main([recipe]) {
 
   /** Start the cluster as its files declare it, and give the gateway's declaration. */
   async function asDeclared() {
-    mkdirSync(workspace);
-    // The bundles that work on it run as users of their images' own.
-    chmodSync(workspace, 0o777);
+    mkdirSync(workspace, { mode: 0o700 });
     writeFileSync(join(workspace, "greet.go"), 'package greet\n\n// Greet says hello.\nfunc Greet() string { return "hello" }\n');
     if (recipe) {
       execFileSync(process.execPath, [CLI, "init", "--recipe", recipe, "--out", dir], { stdio: "inherit" });
@@ -321,6 +320,9 @@ async function main([recipe]) {
         check(ok, line);
       }
     }
+    const written = readdirSync(workspace, { recursive: true }).filter((path) => path !== "greet.go");
+    const others = written.filter((path) => lstatSync(join(workspace, path)).uid !== process.getuid());
+    check(written.length > 0 && others.length === 0, `the ${written.length} files and directories written into the workspace are its owner's${others.length > 0 ? `; not ${others.join(", ")}` : ""}`);
 
     // A probe joins each network namespace of the cluster and dials every
     // held edge's target, by its name and at each address its container has.
@@ -344,7 +346,7 @@ async function main([recipe]) {
         if (service === edge.holder) continue;
         const answers = addressesOf(edge).map((address) => `${address} ${said[address]}`).join(", ");
         const connected = addressesOf(edge).map((address) => said[address] === "connected");
-        if (service === edge.caller) check(connected[0], `${edge.name}: its caller, ${service}, dials ${answers}`);
+        if (edge.callers.includes(service)) check(connected[0], `${edge.name}: its caller, ${service}, dials ${answers}`);
         else check(!connected.includes(true), `${edge.name}: ${service} dials ${answers}`);
       }
     }
@@ -382,8 +384,6 @@ async function main([recipe]) {
       say(`left running: docker compose -f ${composeFile} down --volumes`);
     } else {
       spawnSync("docker", ["compose", "-f", composeFile, "down", "--volumes", "--remove-orphans"], { stdio: "ignore", env });
-      // What a bundle wrote into the workspace is its user's.
-      spawnSync("docker", ["run", "--rm", "--volume", `${work}:/left`, PYTHON, "python3", "-c", "import shutil; shutil.rmtree('/left', ignore_errors=True)"], { stdio: "ignore" });
       rmSync(work, { recursive: true, force: true });
     }
   }

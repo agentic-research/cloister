@@ -48,7 +48,9 @@ on demand; we can't observe the FIRST boot from inside it. We measure
 the `task dev` UX, not the embedded miniflare boot.
 
 Reproduce: `task bench:cold-start`. Source in
-[`dev/bench-cold-start.mjs`](../../dev/bench-cold-start.mjs).
+[`dev/bench-cold-start.mjs`](../../dev/bench-cold-start.mjs). Since 2026-12-27
+it runs wrangler with Node, as `task dev` does, and stops every process of a
+run before the next. The figures here are from before that.
 
 ## Results
 

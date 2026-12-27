@@ -525,7 +525,8 @@ The lease gate answers `-32005` when it has no CA bundle to check a lease
 against: cloister-router has no `INTERLACE_ROOT_PUBKEY`, or one that is not
 the key notme signs with now, or notme does not answer. The gateway logs each
 refusal with its cause (`"target":"lease_gate"`), and names both keys when
-they differ.
+they differ. While `cluster.toml` gives it no such key, `cloister init`,
+`cloister cluster generate` and `cloister cluster up` each say so.
 
 Declare notme's current public key as `INTERLACE_ROOT_PUBKEY`, an env row of
 cloister-router in `cluster.toml`, which the placement sets

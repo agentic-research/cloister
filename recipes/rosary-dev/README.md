@@ -23,13 +23,13 @@ backends it declares. After you add, edit or remove an input, run
 `cloister cluster resolve`, which reads each input's `server.json` and writes
 the lock again, and then `cloister cluster generate`, which refuses a lock
 that is not `cluster.toml`'s
-([ADR-0026](../../docs/adr/0026-tool-composition-model.md), amended 2026-12-27).
+([ADR-0026](https://github.com/agentic-research/cloister/blob/main/docs/adr/0026-tool-composition-model.md), amended 2026-12-27).
 
 `cloister cluster up` refuses a `cluster.compose.yaml` that
 `cluster.toml` no longer renders. The gateway runs what `gateway/`
 declares: `cluster.compose.yaml` gives the directory to `cloister-router`,
 read-only, at `/etc/cloister`, where the image's command serves
-`config.capnp` ([ADR-0090](../../docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)). `cloister cluster generate` renders the config
+`config.capnp` ([ADR-0090](https://github.com/agentic-research/cloister/blob/main/docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)). `cloister cluster generate` renders the config
 from the template in the cloister checkout it runs from, and the gateway
 refuses to start on an image built from another template.
 
@@ -41,26 +41,27 @@ the ones that are missing. `task pull` fetches them beforehand, and asks first.
 
 The gateway's own image is published nowhere. Build it in the cloister checkout
 with `task image:load`, which loads it as `cloister:0.1.0`, the name
-`cluster.toml` gives it ([Ship it as a container](../../GETTING-STARTED.md#9-ship-it-as-a-container)).
+`cluster.toml` gives it ([Ship it as a container](https://github.com/agentic-research/cloister/blob/main/GETTING-STARTED.md#9-ship-it-as-a-container)).
 `task up` refuses to start without it. The relay that presents mache's port to
 the gateway, `mache.mcp`, runs the same image
-([ADR-0091](../../docs/adr/0091-a-port-served-on-loopback-alone-is-presented-by-its-placement.md)).
+([ADR-0091](https://github.com/agentic-research/cloister/blob/main/docs/adr/0091-a-port-served-on-loopback-alone-is-presented-by-its-placement.md)).
 
 mache and rosary are given one directory of yours, at `/work`: the one
 `CLOISTER_WORKSPACE` names, or the scaffold itself when that is unset. Name the
-checkout they are to work on. Both images run as user 65532, so on Linux they
-write only where that user may.
+checkout they are to work on. `task up` runs both as that directory's owner, so
+what they write there is yours, and it says who that is
+([ADR-0078 §3](https://github.com/agentic-research/cloister/blob/main/docs/adr/0078-needs-are-declared-once-every-placement-provides-them.md)).
 
 ## Before it admits a call
 
 The gateway checks a lease on every call to `/mcp`, and no row of
 `cluster.toml` turns that off
-([ADR-0053](../../docs/adr/0053-lease-gate-authority-resolution.md)). It admits
+([ADR-0053](https://github.com/agentic-research/cloister/blob/main/docs/adr/0053-lease-gate-authority-resolution.md)). It admits
 one once it is given the public key of the authority that issues the leases, as
 an env row `INTERLACE_ROOT_PUBKEY` of `cloister-router`. The authority here is
 `notme-identity`, which makes its key when it starts, so this recipe can declare
 none, and a scaffold refuses every call: HTTP 503 with JSON-RPC error `-32005`.
-[CA bundle unavailable](../../docs/deployment/cluster-in-a-pod.md#ca-bundle-unavailable-503-from-mcp)
+[CA bundle unavailable](https://github.com/agentic-research/cloister/blob/main/docs/deployment/cluster-in-a-pod.md#ca-bundle-unavailable-503-from-mcp)
 says how to read the key and declare it, and what happens when notme makes
 another.
 
@@ -107,7 +108,7 @@ MCP backends advertised on `/mcp`:
 - `lsp_*`, `sheaf_*`, `hdc_*`, `query`, `status` and the other tools of
   ley-line-open's daemon, as the `server.json` the lock pins names them. The
   daemon runs in no bundle, and the compose file gives the gateway no address
-  for it ([ADR-0075](../../docs/adr/0075-one-graph.md) §17), so under compose
+  for it ([ADR-0075](https://github.com/agentic-research/cloister/blob/main/docs/adr/0075-one-graph.md) §17), so under compose
   none of them is listed, and a call of one fails
 - `mache_*` — mache's tools, as its `server.json` names them, through the
   gateway's connection to it, `MACHE_MCP`
@@ -138,15 +139,15 @@ Plus the non-MCP tenants:
 - You want mache structural search wired into your editor.
 
 For the smallest cluster, see
-[`oss-launch-minimal`](../oss-launch-minimal/README.md).
+[`oss-launch-minimal`](https://github.com/agentic-research/cloister/blob/main/recipes/oss-launch-minimal/README.md).
 
 For the same identity surface and rosary without the LLO tools or the OCI
-registry, see [`agent-cluster`](../agent-cluster/README.md).
+registry, see [`agent-cluster`](https://github.com/agentic-research/cloister/blob/main/recipes/agent-cluster/README.md).
 
 ## See also
 
-- [`docs/reference/bundle-topology.md`](../../docs/reference/bundle-topology.md) — canonical per-bundle reference (tier + transport + purpose)
-- [`docs/reference/backend-kinds.md`](../../docs/reference/backend-kinds.md) — canonical `Backend.kind` enum reference
+- [`docs/reference/bundle-topology.md`](https://github.com/agentic-research/cloister/blob/main/docs/reference/bundle-topology.md) — canonical per-bundle reference (tier + transport + purpose)
+- [`docs/reference/backend-kinds.md`](https://github.com/agentic-research/cloister/blob/main/docs/reference/backend-kinds.md) — canonical `Backend.kind` enum reference
 
 ## Next steps after `cloister init --recipe rosary-dev`
 

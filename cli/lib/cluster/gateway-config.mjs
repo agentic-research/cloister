@@ -316,7 +316,7 @@ function templateBindings(template, kind, bindings) {
  * connection of the Worker (ADR-0075 §14), then one for each input that runs
  * in no bundle (§17).
  */
-const clusterServices = (cluster, worker) =>
+export const clusterServices = (cluster, worker) =>
   [...configConnections(cluster, [worker]).filter((r) => r.worker === worker), ...inputBindings(cluster, [worker])].map(({ name, service }) => ({ name, service }));
 
 /**

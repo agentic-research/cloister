@@ -46,6 +46,7 @@ import ts from "typescript";
 import { parse as parseYaml } from "yaml";
 
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
+import { splitFrontmatter } from "./lib/markdown.mjs";
 import { SCRIPT_PATHSPECS, isScript } from "./lib/scripts.mjs";
 import { isTestFile, trackedFiles } from "./lib/tracked-files.mjs";
 
@@ -353,6 +354,7 @@ export const LAYERS = Object.freeze({
   "cli/commands/cluster.mjs": "feature/cli",
   "cli/commands/runtime.mjs": "feature/cli",
   "cli/lib/cluster/generate.mjs": "feature/cli",
+  "cli/lib/cluster/lease-authority.mjs": "feature/cli",
   "cli/commands/add.mjs": "feature/cli",
   "cli/commands/artifacts-pull.mjs": "feature/cli",
   "cli/commands/init.mjs": "feature/cli",
@@ -687,8 +689,8 @@ export function directionProblems(root = ROOT, layers = LAYERS, outward = OUTWAR
 /** Core's ceiling in lines: `core-budget` in ADR-0081's frontmatter, a coarse tripwire (§4). */
 export function coreBudget(root = ROOT) {
   const text = readFileSync(resolve(root, BUDGET_ADR), "utf8");
-  const block = /^---\n([\s\S]*?)\n---/.exec(text)?.[1];
-  const budget = block === undefined ? undefined : parseYaml(block)?.["core-budget"];
+  const { frontmatter } = splitFrontmatter(text);
+  const budget = frontmatter === null ? undefined : parseYaml(frontmatter)?.["core-budget"];
   if (!Number.isInteger(budget)) throw new Error(`${BUDGET_ADR} states no integer core-budget in its frontmatter`);
   return budget;
 }

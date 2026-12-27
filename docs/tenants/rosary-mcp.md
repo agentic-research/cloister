@@ -1,4 +1,4 @@
-# rsry-mcp
+# rosary-mcp
 
 The `rsry_*` tools surface [rosary](https://github.com/agentic-research/rosary)
 — the bead substrate's MCP server. rosary exposes bead orchestration
@@ -97,8 +97,9 @@ A call names a repository there, and rosary keeps that repository's beads in its
 { "repo_path": "/work", "title": "Say hello", "files": ["greet.go"] }
 ```
 
-Rosary's image runs as user 65532, so on Linux a directory only its owner may
-write is one rosary can read and not write.
+`cloister cluster up` runs rosary as that directory's owner, so what rosary
+writes there is theirs. Under a compose you run yourself it is its image's user,
+65532, unless `CLOISTER_WORKSPACE_USER` names another.
 
 ## What it is not given
 
@@ -121,8 +122,7 @@ path = "/work/.rsry/backend.db"
 ```
 
 The release `cluster.toml` pins opens a SQLite store that is there, an empty
-file included, and makes none that is not. So make the file first, where
-rosary's user can write it and the directory it is in.
+file included, and makes none that is not. So make the file first.
 
 ## Upstream project
 
@@ -150,7 +150,7 @@ Today cloister has TWO bead substrates:
   BEAD_STORE`, `kind = durableObject`). DO SQLite tables; not
   Dolt-backed; not visible to bd or `git`-cloned consumers.
 - `rsry_*` tools → rosary, in the store it keeps for the repository
-  ([above](#rsry-mcp)).
+  ([above](#rosary-mcp)).
 
 A tool's name says which it writes: `bead_create` makes a bead in the first
 and nowhere else, and `rsry_bead_create` in the second, with rosary's own

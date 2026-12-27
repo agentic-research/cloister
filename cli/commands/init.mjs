@@ -262,13 +262,10 @@ export async function runInit(opts, runOpts = {}) {
   }
 
   // What the declaration renders, rendered here.
+  const warn = runOpts.warn ?? ((s) => console.warn(s));
   let generated;
   try {
-    generated = await generateClusterArtifacts({
-      root: outDir,
-      env: runOpts.env ?? process.env,
-      warn: runOpts.warn ?? ((s) => console.warn(s)),
-    });
+    generated = await generateClusterArtifacts({ root: outDir, env: runOpts.env ?? process.env, warn });
   } catch (error) {
     if (error instanceof ClusterGenerationError) throw new UsageError(error.message);
     throw error;
@@ -288,6 +285,7 @@ export async function runInit(opts, runOpts = {}) {
   log("");
   log("  # …or without go-task:");
   log("  cloister cluster up --dir .");
+  if (generated.noLease !== null) warn(`cloister init: ${generated.noLease}`);
 
   return written;
 }

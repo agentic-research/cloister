@@ -221,6 +221,23 @@ reached without Rust.
 The budget does not change: no crate left. Cloister's Rust came down from
 6,684 lines to 6,504.
 
+### 8. Amendment (2026-12-27): the cas crate stays for the key helper too
+
+§7 left the cas crate one part, §2's wasm32 bridge. It has a second:
+`rs/crates/cas/Cargo.toml` names LLO's `leyline-sign`, on a native target with
+its `host` feature, and that row is how this workspace builds LLO's key helper,
+`leyline-sign-helper`, for `task helper:start` (ADR-0019). No LLO release
+carries the helper: `tools/release-assets.txt` lists none, and
+`tools/feature-ledger.txt` lists the `host` feature as one LLO does not ship.
+
+- **The bridge's exit is §2's**, and the crate outlives it.
+- **The crate goes once an LLO release carries the helper** for the platforms
+  it releases `leyline` for. `task helper:start` then runs that program, pinned
+  by digest, and nothing here compiles it. The ask is LLO's to answer: cloister
+  keeps no Rust, so host signing on cloister's side is a program it runs.
+- **The Rust audit's exceptions go with it** (`rs/.cargo/audit.toml`,
+  `rs/deny.toml`): each is for a crate the helper brings.
+
 ## Consequences
 
 - ADR-0035's "bridge crates stay in cloister" ends with the cas crate's exit.

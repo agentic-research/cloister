@@ -192,10 +192,9 @@ checks a file of kept receipts at any later time.
 | Tools | From | What they do |
 |---|---|---|
 | `bead_*` | The gateway's own store | Beads (work items), kept by repository: create, update, search, list, close and comment on one ([bead-mcp](../tenants/bead-mcp.md)) |
-| `lsp_*` | ley-line-open's daemon | Language-server queries by position: hover, definitions, references, document symbols, diagnostics |
 | `mache_*` | mache | Structural code search: overview, call graphs, definitions, diagrams ([mache-mcp](../tenants/mache-mcp.md)) |
-| `rsry_*` | rosary | Beads in rosary's own store, dispatch, workspaces, threads, decades and pipelines ([rsry-mcp](../tenants/rsry-mcp.md)) |
-| `status`, `enrich`, `reparse` and more | ley-line-open's daemon | Its state, and its parse and enrichment passes |
+| `rsry_*` | rosary | Beads in rosary's own store, dispatch, workspaces, threads, decades and pipelines ([rosary-mcp](../tenants/rosary-mcp.md)) |
+| `lsp_*`, `status`, `query`, `propose` and more | ley-line-open's daemon | A parsed source tree, language-server queries by position, and writes of files ([llo-mcp](../tenants/llo-mcp.md)) |
 | `get_board` and more | canonical-hours | Its board, and its ticks ([canonical-hours-mcp](../tenants/canonical-hours-mcp.md)) |
 
 The root `cluster.toml` declares these. The gateway's own tools are always
