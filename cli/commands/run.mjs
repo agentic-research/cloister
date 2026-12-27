@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // `cloister run` — execute a harness confined to the repos you name, and
@@ -284,7 +283,7 @@ export function dryRunLines(described, repos) {
   return lines;
 }
 
-export async function main(argv = process.argv.slice(2), deps = {}) {
+export async function main(argv, deps = {}) {
   const log = deps.log ?? console.log;
   const errLog = deps.errLog ?? console.error;
 

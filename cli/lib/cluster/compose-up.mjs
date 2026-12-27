@@ -39,27 +39,34 @@
 // The next `up` reads them back, prints each digest that moved, and removes
 // the tag the previous local build ran under.
 //
-// It reads there too which containers are left in a network namespace their
-// bundle no longer has, and stops each, so that compose starts it again in the
-// one it has now (`leftBehind`, ADR-0091 §3).
+// Before it starts compose, it clears what the last run left: a container that
+// does not run is removed, and compose makes a new one (`clearLastRun`,
+// ADR-0078 §8).
+//
+// A bundle given the operator's workspace runs as the workspace's owner, whom
+// `up` gives compose by CLOISTER_WORKSPACE_USER where the operator has not
+// (`workspaceRun`, ADR-0078 §3).
 //
 // `up` hears a request to stop from its first check until it has removed the
 // run's files, and stops what it started (`composeUp`, ADR-0071).
 
 import { spawn as nodeSpawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { release, tmpdir } from "node:os";
+import { basename, join, resolve } from "node:path";
 
 import { StopRequested, listenForStop, runInGroup, stopHeard } from "../child-processes.mjs";
 import { isSha256Digest, parseImageRef } from "../oci-artifact.mjs";
 import { signalStatus } from "../stop-signals.mjs";
 import { readYaml } from "../yaml-text.mjs";
-import { ComposeMap, composeText, literalText, quoted, withoutSecrets } from "./compose-file.mjs";
+import { SERVICE_LABEL, clearLastRun, jsonOf, labelsOf, projectContainers, said } from "./compose-containers.mjs";
+import { ComposeMap, composeText, literalText, quoted, readCompose, withoutSecrets } from "./compose-file.mjs";
 import { generatedCompose } from "./emit-compose.mjs";
 import { readResolvedCluster } from "./cluster-lock.mjs";
 import { ociPins } from "../oci-artifact.mjs";
 import { stateName } from "./state.mjs";
+import { WORKSPACE_USER_VARIABLE } from "./workspace.mjs";
+import { chosenUser, workspaceServices, workspaceUser } from "./workspace-user.mjs";
 
 /** The labels a run records on each container. */
 export const IMAGE_LABELS = Object.freeze({
@@ -67,10 +74,6 @@ export const IMAGE_LABELS = Object.freeze({
   digest: "cloister.image.digest",
   by: "cloister.image.by",
 });
-
-/** Compose's own label naming a container's project; every implementation here writes it. */
-const PROJECT_LABEL = "com.docker.compose.project";
-const SERVICE_LABEL = "com.docker.compose.service";
 
 /**
  * The container engine whose image store compose starts from. `CONTAINER_CMD`
@@ -100,12 +103,6 @@ function imageId(raw) {
   return isSha256Digest(id) ? id : null;
 }
 
-/** The engine's last words, for a refusal: its stderr, trimmed to a line or two. */
-function said(result) {
-  const text = String(result.stderr || result.error?.message || "").trim().split("\n").slice(-2).join(" ");
-  return text === "" ? "" : ` (${text})`;
-}
-
 /**
  * Run an engine command to its end, in a process group of its own, and
  * collect what it writes. It runs without blocking, so `up` hears a stop
@@ -114,13 +111,13 @@ function said(result) {
  *
  * @param {string} bin
  * @param {string[]} args
- * @param {{stop?: AbortSignal}} [options]
+ * @param {{stop?: AbortSignal, cwd?: string, env?: Record<string, string | undefined>}} [options]
  * @returns {Promise<{status: number | null, stdout: string, stderr: string, error: Error | null}>}
  * @throws the stop's reason when `stop` is aborted, once the command has ended
  */
-export async function engineExec(bin, args, { stop } = {}) {
+export async function engineExec(bin, args, { stop, cwd, env } = {}) {
   try {
-    const r = await runInGroup(bin, args, { spawn: nodeSpawn, stdout: "capture", stderr: "capture", stop });
+    const r = await runInGroup(bin, args, { spawn: nodeSpawn, cwd, env, stdout: "capture", stderr: "capture", stop });
     return { status: r.status, stdout: r.stdout, stderr: r.stderr, error: r.signal ? new Error(`ended by ${r.signal}`) : null };
   } catch (error) {
     stop?.throwIfAborted();
@@ -240,58 +237,6 @@ export async function resolveRunImages(services, { exec, engine }) {
     resolved.push({ service, image, run: tag, digest: held.id, by: "id" });
   }
   return failures.length > 0 ? { resolved: [], failures } : { resolved, failures };
-}
-
-/**
- * The project's containers, running or not, as the engine describes them.
- * Best effort: a run that cannot read them still starts, and has nothing to
- * compare against.
- *
- * @returns {Promise<object[]>}
- */
-export async function projectContainers({ exec, engine, project }) {
-  if (!project) return [];
-  const ps = await exec(engine, ["ps", "-a", "-q", "--filter", `label=${PROJECT_LABEL}=${project}`]);
-  if (ps.status !== 0) return [];
-  const ids = ps.stdout.split(/\s+/).filter(Boolean);
-  if (ids.length === 0) return [];
-  const inspected = await exec(engine, ["container", "inspect", ...ids]);
-  if (inspected.status !== 0) return [];
-  try {
-    const rows = JSON.parse(inspected.stdout);
-    return Array.isArray(rows) ? rows : [];
-  } catch {
-    // lint-allow-silent: an engine whose answer is no JSON describes no container, and compose says what is wrong with it.
-    return [];
-  }
-}
-
-const labelsOf = (row) => row?.Config?.Labels ?? {};
-
-/** When the engine started a container, in nanoseconds: it writes RFC 3339, with as much of the fraction as is not zero. */
-function startedAt({ State: { StartedAt } }) {
-  const [, seconds, fraction = "", zone] = /^([^.]+?)(?:\.(\d+))?(Z|[+-]\d\d:\d\d)$/.exec(StartedAt);
-  return BigInt(Date.parse(`${seconds}${zone}`)) * 1_000_000n + BigInt(fraction.padEnd(9, "0"));
-}
-
-/**
- * The running containers left in a network namespace that is no longer their
- * bundle's (ADR-0091 §3). A container that joins another's joins the one the
- * other has at that moment, and a container has a new one each time it is
- * started. So it is left behind when the one it joined has ended, or was
- * started after it. Compose leaves it there, since it runs as declared.
- *
- * @param {object[]} rows the project's containers (projectContainers)
- * @returns {Array<{id: string, service: string, joined: string}>}
- */
-export function leftBehind(rows) {
-  const byId = new Map(rows.map((row) => [row.Id, row]));
-  return rows.flatMap((row) => {
-    const joined = byId.get((row.HostConfig?.NetworkMode ?? "").replace(/^container:/, ""));
-    if (joined === undefined || !row.State.Running) return [];
-    if (joined.State.Running && startedAt(joined) < startedAt(row)) return [];
-    return [{ id: row.Id, service: labelsOf(row)[SERVICE_LABEL], joined: labelsOf(joined)[SERVICE_LABEL] }];
-  });
 }
 
 /**
@@ -417,10 +362,39 @@ export function lockedProblems(services) {
 }
 
 /**
- * What a compose command that only stops the cluster (`stop`, `kill`) is
+ * What a compose command that starts nothing (`config`, `stop`, `kill`) is
  * given for each variable the compose file requires (`withoutSecrets`).
  */
-export const NOT_READ_TO_STOP = "not read by cloister cluster up to stop the cluster";
+export const NO_SECRET = "given by cloister cluster up in the secret's place";
+
+/**
+ * Who the bundles given the workspace are to run as, or why nothing starts
+ * (workspace-user.mjs); null when the file gives no bundle one.
+ *
+ * Compose is asked where the workspace is and whether the operator has chosen,
+ * since it reads both from a `.env` file beside the compose file too. Then the
+ * engine is asked what its containers' users are to this machine.
+ *
+ * @param {string} text  the compose file
+ * @param {{root: string, config: () => any, info: () => any}} asked  what each command answers, as `engineExec` gives it
+ * @returns {Promise<{ user?: string, says: string } | { refusal: string } | null>}
+ */
+async function workspaceRun(text, { root, config, info }) {
+  if (workspaceServices(readYaml(text)?.services).length === 0) return null;
+  const read = await config();
+  if (read.status !== 0) return { refusal: `compose does not read the compose file${said(read)}` };
+  let services;
+  try {
+    services = workspaceServices(readCompose(read.stdout).services).map((given) => ({ ...given, source: resolve(root, given.source) }));
+  } catch (error) {
+    return { refusal: `what compose reads in the compose file is not one: ${error.message}` };
+  }
+  if (services.length === 0) return { refusal: "compose reads no bundle given the workspace in the compose file, which gives one" };
+  if (services[0].user !== "") return { says: chosenUser(services) };
+  const about = await info();
+  if (about.status !== 0) return { refusal: `the engine does not say what its containers' users are to this machine${said(about)}` };
+  return workspaceUser({ services, info: jsonOf(about.stdout), kernel: release(), uid: process.getuid(), stat: statSync });
+}
 
 /**
  * `cloister cluster up` without --env: check, resolve, record and start, and
@@ -454,14 +428,16 @@ export const NOT_READ_TO_STOP = "not read by cloister cluster up to stop the clu
  *
  * @param {{root: string, file: string, compose: string[], detach: boolean, locked?: boolean}} run
  * @param {{log?: (line: string) => void, errLog?: (line: string) => void,
- *          exec?: (bin: string, args: string[], options?: {stop?: AbortSignal}) => any,
+ *          exec?: (bin: string, args: string[], options?: {stop?: AbortSignal, cwd?: string, env?: Record<string, string | undefined>}) => any,
  *          spawn?: Function, env?: Record<string, string | undefined>, tmpdir?: string,
  *          signals?: {on: Function, off: Function},
  *          stdout?: {on: Function, off: Function, write: (text: string) => unknown},
  *          stderr?: {on: Function, off: Function, write: (text: string) => unknown}}} [deps]
  * @returns {Promise<number>} 1 when the compose file is not what cluster.toml
- *   renders, a locked image has no digest, an image cannot be resolved, or the
- *   cluster could not be stopped, was killed, or was no longer waited for;
+ *   renders, a locked image has no digest, an image cannot be resolved, no
+ *   user can be chosen for a bundle given the workspace, what the last run left
+ *   cannot be cleared, or the cluster could not be stopped, was killed, or was
+ *   no longer waited for;
  *   after a stop, the stop's status (128 plus the signal's number, 141 for
  *   output nobody reads, 1 for an error stream that cannot be written);
  *   otherwise compose's status, or 128 plus the number of the signal that
@@ -553,7 +529,7 @@ export async function composeUp({ root, file, compose, detach, locked = false },
     if (stopping) return;
     errLog(`cloister cluster up: ${why}: stopping the cluster: ${shown("stop")}`);
     if (quiet.required.length > 0) {
-      errLog(`  (compose is given no secret to stop it: ${quiet.required.join(", ")} set to ${JSON.stringify(NOT_READ_TO_STOP)})`);
+      errLog(`  (compose is given no secret to stop it: ${quiet.required.join(", ")} set to ${JSON.stringify(NO_SECRET)})`);
     }
     stopping = composeRun("stop", ownStop.signal).then((done) => { stopDone = true; return done; });
   };
@@ -649,7 +625,7 @@ export async function composeUp({ root, file, compose, detach, locked = false },
     }
     // How the cluster is stopped is known before anything starts.
     try {
-      quiet = withoutSecrets(text, env, NOT_READ_TO_STOP);
+      quiet = withoutSecrets(text, env, NO_SECRET);
     } catch (error) {
       errLog(`cloister cluster up: ${error instanceof Error ? error.message : String(error)}`);
       errLog("cloister cluster up: nothing was started");
@@ -657,16 +633,27 @@ export async function composeUp({ root, file, compose, detach, locked = false },
     }
 
     const exec = deps.exec ?? engineExec;
-    const query = (/** @type {string} */ bin, /** @type {string[]} */ args) => exec(bin, args, { stop: engineStop.signal });
-    let previous, resolved, failures;
+    const query = (/** @type {string} */ bin, /** @type {string[]} */ args, more = {}) => exec(bin, args, { stop: engineStop.signal, ...more });
+    let previous, resolved, failures, workspace;
     try {
-      const rows = await projectContainers({ exec: query, engine, project });
-      previous = previousRecords(rows);
-      ({ resolved, failures } = await resolveRunImages(services, { exec: query, engine }));
-      for (const { id, service, joined } of failures.length > 0 ? [] : leftBehind(rows)) {
-        log(`cloister cluster up: stopping ${service}, for compose to start again: ${joined} was started, or ended, since ${service} joined its network namespace (ADR-0091 §3)`);
-        const r = await query(engine, ["stop", id]);
-        if (r.status !== 0) failures.push(`${service} could not be stopped${said(r)}`);
+      workspace = await workspaceRun(text, {
+        root,
+        // It is given no secret, since its answer holds each value it reads.
+        config: () => query(compose[0], [...compose.slice(1), "-f", file, "config"], { cwd: root, env: quiet.env }),
+        info: () => query(engine, ["info", "--format", "{{json .}}"]),
+      });
+      failures = workspace !== null && "refusal" in workspace ? [workspace.refusal] : [];
+      if (failures.length === 0) {
+        ({ resolved, failures } = await resolveRunImages(services, { exec: query, engine }));
+      }
+      if (failures.length === 0) {
+        const last = await projectContainers({ exec: query, engine, project });
+        if ("refusal" in last) {
+          failures = [last.refusal];
+        } else {
+          previous = previousRecords(last.rows);
+          failures = await clearLastRun(last.rows, services, { exec: query, engine, project, log });
+        }
       }
     } catch (error) {
       if (first) return first.exitCode;
@@ -687,7 +674,9 @@ export async function composeUp({ root, file, compose, detach, locked = false },
       const composeArgs = ["-f", file, "-f", override, "up", ...(detach ? ["-d"] : [])];
       log("cloister cluster up: images, resolved now (ADR-0083 §4):");
       for (const line of describeRun(resolved, previous)) log(line);
-      log(`cloister cluster up: ${compose.join(" ")} ${composeArgs.join(" ")}`);
+      if (workspace) log(`cloister cluster up: ${workspace.says} (ADR-0078 §3)`);
+      const as = workspace?.user === undefined ? {} : { [WORKSPACE_USER_VARIABLE]: workspace.user };
+      log(`cloister cluster up: ${[...Object.entries(as).map(([name, value]) => `${name}=${value}`), ...compose, ...composeArgs].join(" ")}`);
 
       // Started, and the phase moved on, with no wait between: a stop is
       // heard on either side of the start, never in between.
@@ -698,7 +687,7 @@ export async function composeUp({ root, file, compose, detach, locked = false },
           done(how);
         };
         try {
-          child = spawnImpl(compose[0], [...compose.slice(1), ...composeArgs], { cwd: root, stdio: "inherit" });
+          child = spawnImpl(compose[0], [...compose.slice(1), ...composeArgs], { cwd: root, stdio: "inherit", env: { ...env, ...as } });
         } catch (error) {
           end({ status: null, signal: null, error: error instanceof Error ? error : new Error(String(error)) });
           return;

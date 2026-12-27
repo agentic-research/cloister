@@ -51,7 +51,7 @@ test("unsatisfied requires is REJECTED and names what is missing", () => {
   );
 });
 
-test("ambiguous requires is REJECTED and lists the candidates", () => {
+test("ambiguous requires is REJECTED, lists the candidates, and says what to change", () => {
   const inputs = [
     input("mache", ["cap/v1"]),
     input("llo", ["cap/v1"]),
@@ -62,31 +62,9 @@ test("ambiguous requires is REJECTED and lists the candidates", () => {
     (e) => {
       assert.equal(e.code, "ambiguous");
       assert.deepEqual(e.detail.candidates, ["mache", "llo"]);
+      assert.equal(e.message, 'input "worker" requires "cap/v1"; ambiguous between mache, llo — keep one, and leave "cap/v1" out of every other input\'s `provides`');
       return true;
     },
-  );
-});
-
-test("an explicit override breaks ambiguity", () => {
-  const inputs = [
-    input("mache", ["cap/v1"]),
-    input("llo", ["cap/v1"]),
-    input("worker", [], ["cap/v1"]),
-  ];
-  const { bindings } = matchCapabilities(inputs, { overrides: { "cap/v1": "llo" } });
-  assert.deepEqual(bindings, [{ consumer: "worker", capability: "cap/v1", provider: "llo" }]);
-});
-
-test("an override naming a NON-provider is rejected, not silently honoured", () => {
-  // Otherwise a typo reintroduces the ambiguity it was meant to resolve.
-  const inputs = [
-    input("mache", ["cap/v1"]),
-    input("llo", ["cap/v1"]),
-    input("worker", [], ["cap/v1"]),
-  ];
-  assert.throws(
-    () => matchCapabilities(inputs, { overrides: { "cap/v1": "typo" } }),
-    (e) => e.code === "bad-override",
   );
 });
 

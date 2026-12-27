@@ -114,8 +114,9 @@ bundle's container running in the namespace the relay had, where nothing reaches
 it: the gateway finds the relay, and the relay finds no program (watched in CI on
 2026-12-27, Docker 29.4.2 with Compose 5.1.3). So `cloister cluster up` looks for
 a container left so, by what the engine says of when each was started, and stops
-it first, and compose then starts the two in order (`leftBehind`,
-`cli/lib/cluster/compose-up.mjs`).
+it first (`leftBehind`, `cli/lib/cluster/compose-containers.mjs`). Then neither
+runs, and compose makes the two anew, in order
+([ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md) §8).
 
 ### 4. No bundle joins another's network namespace
 
@@ -203,4 +204,6 @@ that runs it. The gateway's edges to mache, to rosary and to notme-identity are
 - All of it on running containers: the `compose-serves` CI job starts this
   repository's cluster from the images it pins, dials each edge's target from
   every other network namespace of the cluster, and kills each container in turn
-  and starts it again with `cloister cluster up`.
+  and starts it again with `cloister cluster up`. A tool of what was killed is
+  called after each, and the gateway comes last, since it keeps what an upstream
+  lists for a while and a listing may be from before the kill.

@@ -40,7 +40,7 @@ import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "../../..");
-const CLI_SCRIPT = resolve(REPO_ROOT, "cli/commands/init.mjs");
+const CLI = resolve(REPO_ROOT, "bin/cloister.mjs");
 const RECIPES_DIR = resolve(REPO_ROOT, "recipes");
 
 // ── Recipe discovery ──────────────────────────────────────────────────────
@@ -59,8 +59,9 @@ const RECIPES = discoverRecipes();
 
 // ── Harness ───────────────────────────────────────────────────────────────
 
+/** `cloister init` with `args`. */
 function runCli(args, opts = {}) {
-  return spawnSync("node", [CLI_SCRIPT, ...args], {
+  return spawnSync(process.execPath, [CLI, "init", ...args], {
     cwd: opts.cwd ?? REPO_ROOT,
     env: { ...process.env, ...(opts.env ?? {}) },
     encoding: "utf8",
@@ -101,17 +102,6 @@ test("--help prints the declared usage and exits 0", () => {
   assert.equal(r.status, 0, `expected exit 0, got ${r.status}: ${r.stderr}`);
   assert.match(r.stdout, /Usage: cloister init/);
   assert.match(r.stdout, /-r, --recipe <name>[\s\S]*-o, --out <dir>[\s\S]*-p, --port <N>[\s\S]*--force/);
-});
-
-test("`init` subcommand form is accepted (for `cloister init ...` via bin)", () => {
-  const tmp = makeTmp("recipe-subcommand");
-  try {
-    const r = runCli(["init", "--recipe", RECIPES[0], "--out", tmp.dir, "--force"]);
-    assert.equal(r.status, 0, `stderr: ${r.stderr}\nstdout: ${r.stdout}`);
-    assert.ok(existsSync(resolve(tmp.dir, GATEWAY_DECLARATION)));
-  } finally {
-    tmp.cleanup();
-  }
 });
 
 test("missing --recipe exits 2, and names the recipes there are", () => {

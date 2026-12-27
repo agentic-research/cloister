@@ -46,8 +46,9 @@ the gateway, `mache.mcp`, runs the same image
 
 mache and rosary are given one directory of yours, at `/work`: the one
 `CLOISTER_WORKSPACE` names, or the scaffold itself when that is unset. Name the
-checkout they are to work on. Both images run as user 65532, so on Linux they
-write only where that user may.
+checkout they are to work on. `task up` runs both as that directory's owner, so
+what they write there is yours, and it says who that is
+([ADR-0078 §3](https://github.com/agentic-research/cloister/blob/main/docs/adr/0078-needs-are-declared-once-every-placement-provides-them.md)).
 
 ## Before it admits a call
 
@@ -167,10 +168,8 @@ rows `cloister-router` declares: `NOTME`, `MACHE_MCP` and `ROSARY_BUNDLE`.
 `cluster.compose.yaml`, on workerd's command line, and under workerd a
 backend reaches its peer through that binding. `MACHE_MCP_URL` and
 `ROSARY_MCP_URL`, which the routes also name, are the URLs the Cloudflare
-deployment reaches them by. A workerd config holds no URL:
-`gateway/config.capnp` binds `ROSARY_MCP_URL`, which the gateway's code reads
-by name, to empty text, and does not bind `MACHE_MCP_URL`, which the
-declaration names for Cloudflare alone.
+deployment reaches them by. A workerd config holds no URL, so
+`gateway/config.capnp` binds neither.
 
 `INTERLACE_MASTER_PUBKEY`, the master public key (notme's CA), is the text
 `[gateway.actor].pubkeyBinding` names. `cloister cluster generate` writes it

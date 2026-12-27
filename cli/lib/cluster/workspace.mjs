@@ -8,7 +8,9 @@
 // it, and nothing drops the declaration:
 //
 //   - compose bind-mounts ${CLOISTER_WORKSPACE:-.} at WORKSPACE_PATH
-//     (`workspaceMount` in emit-compose.mjs);
+//     (`workspaceMount` in emit-compose.mjs), and runs the bundle as
+//     ${CLOISTER_WORKSPACE_USER:-}, which `cloister cluster up` makes the
+//     workspace's owner (workspace-user.mjs);
 //   - a microvm plan carries `workspaceAccess`, and the host runtime refuses it
 //     until it can give a guest a workspace (cloister-dc4a53);
 //   - every other placement is refused when cluster.toml is parsed
@@ -25,6 +27,9 @@ export const WORKSPACE_PLACEMENTS = Object.freeze(["compose", "microvm"]);
 
 /** The compose variable that chooses the workspace. Unset, it is the compose file's own directory. */
 export const WORKSPACE_VARIABLE = "CLOISTER_WORKSPACE";
+
+/** The compose variable that chooses who a bundle given the workspace runs as. Empty, it is the image's own user. */
+export const WORKSPACE_USER_VARIABLE = "CLOISTER_WORKSPACE_USER";
 
 /** A bundle's declared workspace access: "read", "write", or "" for none. */
 export function workspaceAccess(bundle) {

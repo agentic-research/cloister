@@ -106,12 +106,51 @@ the same path, so a bundle's arguments do not change with its placement.
 
 | Placement | Provides the workspace by |
 |---|---|
-| compose | a bind mount at `/work`, from `${CLOISTER_WORKSPACE:-.}`, read-only for `"read"`. The default is the directory holding the compose file. |
+| compose | a bind mount at `/work`, from `${CLOISTER_WORKSPACE:-.}`, read-only for `"read"`. The default is the directory holding the compose file. The bundle runs as the workspace's owner (below). |
 | microvm | ley-line-open's workspace share, opened only for a run started with a RunSpec and RunGrant naming the tree's store root (ADR-0063). Cloister does not issue those yet (cloister-dc4a53), so the plan carries `workspaceAccess`, and the host runtime's `validate` and `run` refuse it by name until it does. |
 | kubernetes, knative, cloudRun | not lowered: a volume is a decision for the operator's manifest. Checked placements are not changed by this. |
 
 A write is a write in compose. In a microVM it is a proposal against the
 store, validated on commit (ADR-0050).
+
+**Amended 2026-12-27: under compose, a bundle given the workspace runs as the
+workspace's owner.** A bind mount keeps each file's owner and modes, and an
+image's own user owns none of the operator's. On Linux, mache's and rosary's
+could write only where every user may, and read nothing their operator keeps to
+themselves: compose presented the workspace and did not provide it (§2).
+
+- **The compose file leaves the user to a variable**, `user:
+  ${CLOISTER_WORKSPACE_USER:-}`, on each service it gives the workspace. The
+  file is the same on every machine, and who owns the workspace is not. Empty,
+  the image's own user runs, as it did.
+- **`cloister cluster up` gives the variable**, as whichever user of a
+  container is the workspace's owner. It asks compose where the workspace is
+  and whether the operator has named a user, who is then the one (`config`:
+  compose reads a `.env` file beside its own too). It asks the engine what its
+  containers' users are to this machine (`info`):
+
+  | The engine | A bundle given the workspace runs as |
+  |---|---|
+  | gives its containers this machine's users | the workspace's owner, by their number |
+  | is rootless, where a container's root is whoever runs the engine | `0:0`, where the workspace is theirs; refused where it is not |
+  | remaps its containers' users (`userns-remap`), so none of them is the owner | refused |
+  | runs on another kernel than this machine's, in a virtual machine | its image's user: the engine's file sharing says who may write |
+
+- **What `up` cannot choose it refuses by name**, before it looks for an image,
+  and it names the variable: an engine that does not say, a workspace that is
+  root's, and a bundle that also keeps state in a volume, which is its image's
+  user's.
+
+Each row was tried on a real engine on 2026-12-27 but the last, which no CI
+runner here has. Not whoever runs `up`: `sudo` would leave root's files in its
+operator's checkout, and the owner may write what they own. Not a group the
+image's user is put in: most checkouts let only their owner write.
+
+What this gives up: on an engine whose containers have this machine's users,
+such a bundle's process has its operator's own number, where it had one that
+owns nothing here. Its container alone keeps it from the rest of what they own.
+A rootless engine gives no container this machine's users, and an operator who
+wants another user names one and gives it the directory.
 
 ### 4. Amendment (2026-12-08): state kept across runs is a need, given at `/data`
 
@@ -416,6 +455,56 @@ Held by `cli/test/cluster/emit-compose.test.mjs`, which holds that the file
 names no container, and by CI's compose-hold job, which starts a second
 cluster, whose bundle is named as a running cluster's is, beside it
 (`dev/compose-up-images.mjs`).
+
+### 8. Amendment (2026-12-27): a run starts from its image and its declared state
+
+§4 gives a bundle the state it declares, and one that declares none is given
+none: what a bundle writes anywhere else ends with its run, as the schema says
+of the field. One placement did not hold it. Compose starts a container that
+has ended again as it was left, with all that its program wrote there.
+
+So under compose alone a program met what its last run had left. Ley-line-open's
+daemon keeps a file under `/tmp` that names the process its arena belongs to. In
+a container that is process 1 each time, so a daemon that was killed and started
+again in the same container read that its arena belonged to a process that runs,
+itself, and ended (watched in CI on 2026-12-27, ley-line-open v0.32.0). mache
+makes a database under `/tmp` at each start and removes none.
+
+`cloister cluster up` removes each of the cluster's containers that does not run
+before it starts compose, and compose makes a new one from the image. A declared
+state is in a volume, or a directory of the host's, and is kept. A container
+that runs is left as it is.
+
+| Placement | What a bundle's next run starts from |
+|---|---|
+| compose | a new container for each that has ended, by `cloister cluster up` |
+| microvm | a root and a `/tmp` made for the run (§4) |
+| kubernetes, knative, cloudRun | a new container in the place of one that ended |
+| process | the host's own filesystem, where what a run writes stays |
+
+**What this gives up.** The engine's record of an ended container goes with it,
+its log too. So `up` says how each ended, and prints the last lines of the log
+of one that failed. And it is `up`'s rule, not compose's: `docker compose up`
+run by hand starts an ended container again as it was left, and `docker compose
+down` before it removes each and keeps the declared states.
+
+An engine that does not say which containers the last run left is refused, and
+nothing starts: whether a program would meet its last run's files is not known.
+
+Rejected:
+
+- **A `/tmp` in memory, as a microVM guest has.** It ends what is under `/tmp`
+  alone, and holds it in memory: for this repository's own source the daemon
+  keeps about 1.9 GB there (measured in CI on 2026-12-27).
+- **`compose up --force-recreate`.** It makes every container anew, the ones
+  that run too.
+- **Removing them when the run ends.** A machine that loses power, or a `up`
+  killed outright, runs nothing at its end.
+
+Held by `cli/test/cluster/compose-containers.test.mjs`, which holds which
+containers go, in what order and what is said of each, and by CI's
+compose-serves job, which kills each container of the default cluster in turn
+and holds that its bundle then serves from another.
 
 ## Consequences
 

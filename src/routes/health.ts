@@ -1,32 +1,20 @@
 /**
- * GET /health — service liveness + backend configuration snapshot.
+ * GET /health: the gateway is up.
  *
- * Returns a stable shape so external probes can assert connectivity. The
- * `backends` field reports configured (not necessarily reachable) targets.
+ * It is a liveness probe's, asked with no lease, and says nothing of what the
+ * gateway serves or reaches. The registry listing says the first
+ * (well-known-mcp-registry.ts), and whether a peer answers is known by the
+ * call that asks it.
  */
 
 import { claimMatcher, type EdgeRoute } from "../router.ts";
-import type { Env } from "../types.ts";
 import { FIXED_MOUNTS } from "../manifest/route-claims.ts";
 
 export class HealthRoute implements EdgeRoute {
   readonly claims = FIXED_MOUNTS.health.claims;
   readonly match = claimMatcher(this.claims);
 
-  async handle(_request: Request, env: Env): Promise<Response> {
-    return Response.json({
-      status: "ok",
-      service: "cloister",
-      backends: {
-        notme:  "service-binding",
-        // The gateway's connection to rosary, ROSARY_BUNDLE, wins over the
-        // URL var when it is bound (ADR-0075 §13, §14), as in the
-        // orchestrator and mcpProxy.
-        rosary: typeof env.ROSARY_BUNDLE?.fetch === "function"
-          ? "service-binding"
-          : env.ROSARY_MCP_URL || "not configured",
-        signet: env.SIGNET_URL     || "not configured",
-      },
-    });
+  async handle(): Promise<Response> {
+    return Response.json({ status: "ok", service: "cloister" });
   }
 }

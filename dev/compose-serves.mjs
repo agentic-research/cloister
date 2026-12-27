@@ -25,12 +25,14 @@
 //      names of each upstream a bundle of the cluster runs, and the gateway's
 //      own
 //   6. a tool of each upstream does what it is for, on the workspace the
-//      cluster is given
+//      cluster is given, which its owner alone may enter, and what is written
+//      there is its owner's (ADR-0078 §3)
 //   7. an address of each edge the graph says is held (`cloister cluster
 //      graph`) answers its caller, and answers in no other bundle's network
 //      namespace
-//   8. each container, killed, is started again by `cloister cluster up`, and
-//      its bundle serves as it did
+//   8. each container, killed, is made anew by `cloister cluster up`, and its
+//      bundle serves as it did. The gateway is killed last, so what it lists
+//      at the end it has asked of every upstream as that now runs
 //
 // A recipe whose gateway reaches no notme admits no call whatever key it is
 // given (ADR-0053), so it is checked as far as 4.
@@ -41,7 +43,7 @@
 
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -116,6 +118,10 @@ export const WORK = {
   BEAD_STORE: [
     ["bead_create", { repo: "greet", title: TITLE }, (said) => said.includes(TITLE)],
     ["bead_search", { repo: "greet", query: TITLE }, (said) => said.includes(TITLE)],
+  ],
+  LSP_MCP: [
+    ["find_defs", { token: "Greet" }, (said) => said.includes("greet.go")],
+    ["propose", { writes: [{ kind: "create", path: "hello.txt", base: "absent", content: "hello\n" }] }, (said) => said.includes("hello.txt")],
   ],
   MACHE_MCP: [["mache_find_definition", { symbol: "Greet" }, (said) => said.includes("greet.go")]],
   ROSARY_BUNDLE: [
@@ -240,9 +246,7 @@ async function main([recipe]) {
 
   /** Start the cluster as its files declare it, and give the gateway's declaration. */
   async function asDeclared() {
-    mkdirSync(workspace);
-    // The bundles that work on it run as users of their images' own.
-    chmodSync(workspace, 0o777);
+    mkdirSync(workspace, { mode: 0o700 });
     writeFileSync(join(workspace, "greet.go"), 'package greet\n\n// Greet says hello.\nfunc Greet() string { return "hello" }\n');
     if (recipe) {
       execFileSync(process.execPath, [CLI, "init", "--recipe", recipe, "--out", dir], { stdio: "inherit" });
@@ -321,6 +325,9 @@ async function main([recipe]) {
         check(ok, line);
       }
     }
+    const written = readdirSync(workspace, { recursive: true }).filter((path) => path !== "greet.go");
+    const others = written.filter((path) => lstatSync(join(workspace, path)).uid !== process.getuid());
+    check(written.length > 0 && others.length === 0, `the ${written.length} files and directories written into the workspace are its owner's${others.length > 0 ? `; not ${others.join(", ")}` : ""}`);
 
     // A probe joins each network namespace of the cluster and dials every
     // held edge's target, by its name and at each address its container has.
@@ -350,21 +357,27 @@ async function main([recipe]) {
     }
     check(JSON.stringify(allRun("when the rest is done")) === JSON.stringify(started), "and each is the container that was started");
 
-    // Each container in turn. What a bundle serves is asked of it again once
-    // `cluster up` has started what was killed.
+    // Each container in turn, and one of its bundle's tools once `cluster up`
+    // has started what was killed. The gateway keeps what an upstream lists
+    // for a minute, and its notme's page for longer, so a listing may be from
+    // before the kill, and a call is not. It is killed last: started again, it
+    // has nothing kept, and asks every peer for both.
     const bound = envRowsOf(cluster.bundles.find(({ name }) => name === hostName));
-    for (const [service, { labels }] of Object.entries(services)) {
-      docker("kill", rows.get(service)[0].Id);
+    for (const service of [...Object.keys(services).filter((name) => name !== hostName), hostName]) {
+      const [{ Id: killed }] = containers().get(service);
+      docker("kill", killed);
       await up();
-      const again = await until(30_000, () => ask("tools/list", {}), (answer) => JSON.stringify(names(answer)) === JSON.stringify(wanted));
-      check(names(again).length === wanted.length, `${service} was killed and started again, and the gateway lists ${names(again).length} of the ${wanted.length} tools`);
-      const bundle = labels.find((label) => label.startsWith("cloister.bundle=")).slice("cloister.bundle=".length);
+      check(containers().get(service).every(({ Id }) => Id !== killed), `${service} was killed, and \`cloister cluster up\` made it a new container`);
+      const bundle = services[service].labels.find((label) => label.startsWith("cloister.bundle=")).slice("cloister.bundle=".length);
       const edge = edges.find(({ to }) => to === bundle);
       const binding = bound.find(({ connection }) => edge !== undefined && connection === edge.connection)?.name;
       if (!(binding in WORK)) continue;
       const { ok, line } = await until(30_000, () => does(WORK[binding].at(-1)), (answer) => answer.ok);
       check(ok, `${service} was killed and started again: ${line}`);
     }
+    const lists = (answer) => JSON.stringify(names(answer)) === JSON.stringify(wanted);
+    const again = await until(60_000, () => ask("tools/list", {}), lists);
+    check(lists(again), `each was killed and started again, the gateway last, and it lists ${names(again).length} of the ${wanted.length} tools`);
     allRun("once each was killed and started again");
   }
 
@@ -382,8 +395,6 @@ async function main([recipe]) {
       say(`left running: docker compose -f ${composeFile} down --volumes`);
     } else {
       spawnSync("docker", ["compose", "-f", composeFile, "down", "--volumes", "--remove-orphans"], { stdio: "ignore", env });
-      // What a bundle wrote into the workspace is its user's.
-      spawnSync("docker", ["run", "--rm", "--volume", `${work}:/left`, PYTHON, "python3", "-c", "import shutil; shutil.rmtree('/left', ignore_errors=True)"], { stdio: "ignore" });
       rmSync(work, { recursive: true, force: true });
     }
   }

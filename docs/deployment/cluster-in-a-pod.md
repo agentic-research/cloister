@@ -388,6 +388,13 @@ A bundle that declares no state is given none. A `perTenant` bundle that
 declares one keeps one per tenant, `<state>-<tenant>`, so offboarding a
 tenant removes one volume.
 
+What a bundle writes anywhere else ends with its run. Compose would start a
+container that has ended again with all of it, so `cluster up` removes each
+that has, and compose makes a new one
+([ADR-0078 §8](../adr/0078-needs-are-declared-once-every-placement-provides-them.md)).
+Its log goes with it: `up` says how each ended, and prints the last lines of
+the log of one that failed.
+
 ### Why `/data`
 
 `/data` is where every placement gives a bundle its declared state: compose

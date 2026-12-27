@@ -15,6 +15,7 @@ import { parse as parseYaml } from "yaml";
 import { main as clusterMain } from "../../commands/cluster.mjs";
 import { loadClusterSchema } from "../../lib/cluster/cluster-schema.mjs";
 import { URL_SCHEMES, toLabel } from "../../lib/cluster/connections.mjs";
+import { emitCompose } from "../../lib/cluster/emit-compose.mjs";
 import { clusterGraph, renderGraph } from "../../lib/cluster/graph.mjs";
 import { GATEWAY_WORKER, hostStartProblem } from "../../lib/cluster/hosts.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
@@ -76,13 +77,16 @@ const composeTargets = (parsed) => (parsed.connections ?? []).flatMap((c) => {
   return [{ c, to: target.bundle, port, socket: port?.socket ? posix.normalize(port.socket) : "" }];
 });
 
+// The cluster CI's compose-hold job starts is read too, as the job writes it
+// (dev/compose-hold.mjs): each cluster shipped here serves its ports on
+// numbers, and that one has sockets of both kinds, in a directory of the two
+// ends' own and in one a stranger is given.
 test("a connection to a socket is `capability` exactly when the rendered compose file mounts its directory into no one else", async () => {
-  let held = 0;
-  let open = 0;
+  const seen = { shipped: { held: 0, open: 0 }, "compose-hold's": { held: 0, open: 0 } };
   assert.ok(RENDERED.length >= 4, "the repository's cluster and its recipes are all read");
-  for (const dir of RENDERED) {
+  for (const [whose, dir] of [...RENDERED.map((dir) => ["shipped", dir]), ["compose-hold's", "test/e2e/compose-hold/"]]) {
     const parsed = await cluster(`${dir}cluster.toml`);
-    const compose = parseYaml(readFileSync(resolve(ROOT, `${dir}cluster.compose.yaml`), "utf8"));
+    const compose = parseYaml(whose === "shipped" ? readFileSync(resolve(ROOT, `${dir}cluster.compose.yaml`), "utf8") : emitCompose(parsed));
     const bundleOf = (service) => (service.labels ?? []).map((l) => /^cloister\.bundle=(.+)$/.exec(l)?.[1]).find(Boolean);
     const mounting = (path) => Object.values(compose.services)
       .filter((s) => (s.volumes ?? []).some((v) => String(v).split(":")[1] === path))
@@ -90,7 +94,9 @@ test("a connection to a socket is `capability` exactly when the rendered compose
     const graph = clusterGraph(parsed, "compose");
     const targets = composeTargets(parsed);
     for (const { c, to, socket } of targets) {
-      if (!socket) continue;
+      // A bundle that runs once per tenant has a directory for each, which
+      // emit-compose.test.mjs reads.
+      if (!socket || parsed.bundles.find((b) => b.name === to).perTenant) continue;
       const callers = targets.filter((x) => x.socket === socket).map((x) => x.c.from);
       const others = mounting(posix.dirname(socket)).filter((name) => name !== to && !callers.includes(name));
       const edge = graph.edges.find((e) => e.from === c.from && e.name === c.name);
@@ -99,19 +105,16 @@ test("a connection to a socket is `capability` exactly when the rendered compose
       assert.ok(mounting(posix.dirname(socket)).includes(c.from), `${where}: the declared caller mounts the directory`);
       if (others.length === 0) {
         assert.equal(edge.strength, "capability", where);
-        held += 1;
+        seen[whose].held += 1;
       } else {
         assert.equal(edge.strength, "none", where);
         for (const name of others) assert.match(edge.why, new RegExp(`"${name}"`), `${where}: the bundle that can open it is named`);
-        open += 1;
+        seen[whose].open += 1;
       }
     }
   }
-  assert.ok(held > 0, "at least one rendered connection to a socket is held, so the capability branch ran");
-  // Nothing rendered in this repository shares a socket directory with a
-  // stranger any more. The `none` branch above still guards a file that does,
-  // and the next test drives it with clusters built for the purpose.
-  assert.equal(open, 0, "a rendered socket is open to a bundle with no connection to it: give its target a directory of its own");
+  assert.equal(seen.shipped.open, 0, "a shipped cluster's socket is open to a bundle with no connection to it: give its target a directory of its own");
+  assert.deepEqual(seen["compose-hold's"], { held: 2, open: 1 }, "both kinds were read");
 });
 
 // The same for a connection carried over TCP, again from the RENDERED file
@@ -213,7 +216,7 @@ test("a host's container runs the command it declares and then one address per c
       }
     }
   }
-  assert.ok(addresses >= 10, "the rendered clusters' hosts read connections over sockets and TCP, so this ran");
+  assert.ok(addresses >= 10, "the rendered clusters' hosts read connections, so this ran");
 });
 
 // The emitter's refusal of the same connection, naming the end and compose's
