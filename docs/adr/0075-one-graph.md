@@ -1152,7 +1152,7 @@ the edge to notme-identity. Crediting the namespace edge as it stands is a
 third, narrower route: with mache listening on loopback and only the gateway
 in its namespace, nothing else reaches it, but the listen address would have
 to be declared for the emitter to read it, and the edge to notme-identity
-would still not be held.
+would still not be held. *Since §19 the edge to rosary waits on the same.*
 
 ### 17. Amendment (2026-12-09): an input that runs in no bundle is bound by generation too
 
@@ -1330,6 +1330,76 @@ and the gateway's declaration reader each refuse a value, and the canonical
   no name for the gateway that it can trust. What the gateway vouches for to
   a peer about its caller is the ingress side of ADR-0082's boundary.
 
+### 19. Amendment (2026-12-27): the default cluster runs from the images it pins, and CI runs it
+
+**What was wrong.** Nothing started this repository's cluster from the images
+`cluster.lock.toml` pins. The tests of the gateway's tools put a stand-in in
+each upstream's place, and `smoke-e2e` runs two upstreams' released binaries by
+hand, so neither sees a command an image does not take, or a transport it does
+not serve. Started in CI as an operator starts it, the cluster listed none of
+rosary's 41 tools. `cluster.toml` gave rosary the command `rsry mcp
+--ipc-socket`, which reads one capnp `ToolCall` from a connection and writes one
+`ToolResult` (`rosary:src/serve/ipc.rs` at the commit `[inputs.rosary]` pins),
+and the gateway sent it HTTP: rosary's log named a message of 1414745937
+segments, which is `POST` read as a number. The port's label, `art.http`, said
+what the gateway speaks there and not what rosary serves.
+
+**What changes.**
+
+1. rosary runs the command its `server.json` names for its MCP server, `rsry
+   serve --transport http`, which serves Streamable HTTP on a TCP port.
+   `cluster.toml` declares the port, 8383. It gives rosary the address its
+   placement gives that port, in `RSRY_BIND`
+   ([ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md)
+   §5), and the workspace its bead tools read and write (ADR-0078 §3).
+   `RSRY_CONFIG` names an empty file, since that command ends when it finds no
+   configuration, and rosary's image holds none.
+2. The gateway reaches rosary at one number in every placement. A run on this
+   host (`task serve:local`) dialled 8383 by an entry of its own, and reads it
+   from `cluster.toml` now.
+3. The `compose-serves` CI job (`task smoke:compose-serves`) starts this
+   repository's cluster in a directory of its own, as an operator does: the
+   gateway's image is built from the checkout, `cloister artifacts pull` fetches
+   every other by the digest the lock pins, and `cloister cluster up` starts
+   them. It holds that:
+   - every service the compose file writes runs, and is the container that was
+     started once the rest is done;
+   - the gateway relays the CA bundle of the cluster's own notme, and refuses a
+     call while no authority is pinned;
+   - a caller its lease admits is listed exactly the tools the declaration names
+     of each upstream a bundle runs, and the gateway's own;
+   - a tool of each does its work, on the workspace the cluster is given.
+
+   The last two need an authority whose key the gateway pins, and the job puts
+   one of its own in notme's place: notme's makes a new key when it starts
+   ([the pod guide](../deployment/cluster-in-a-pod.md#ca-bundle-unavailable-503-from-mcp)).
+
+**What it does to strength.** The gateway's edge to rosary was `capability`
+under compose, held by the socket's directory (§5). It is a network now (§6).
+mache shares the gateway's network namespace (§16), so it is on that network
+too, and the edge is `none`, as the edges to mache and to notme-identity are.
+Its `minStrength` goes with that. Taking mache out of the namespace, by either
+of §16's two ways, holds all three, and is the work that follows
+(`cloister-ca2582`).
+
+**Why not the socket.** What rosary serves there lists no tools
+(`wire/cloister.capnp`), so their schemas would be written by hand again, which
+[ADR-0006](0006-derived-tool-schemas.md) and
+[ADR-0026](0026-tool-composition-model.md) ended. Only compose carries a port on
+a socket (§11), so the guest rosary is to become
+([ADR-0080](0080-the-host-runs-the-platform-every-bundle-is-a-guest.md)) needs
+the TCP port whichever way compose reaches it.
+
+**Not held by it.** The job asks for no tool of an input no bundle runs, since
+compose gives those no address (§17). Of rosary's tools it calls the bead ones,
+which keep a bead in the repository they are given. Asked once for each of the
+41, with the image the lock pins (2026-12-27), 16 answered `backend store not
+configured`: they read a store of rosary's own, which rosary takes from a
+configuration file alone, and the cluster gives it none. One more asks for a key
+of Linear's. The job's workspace is open to every user, because the images of
+mache and rosary run as a user of their own, and an operator's directory is its
+owner's to write. It starts no recipe.
+
 ## Consequences
 
 - The system cloister runs as appears in its own graph. When this was
@@ -1337,7 +1407,8 @@ and the gateway's declaration reader each refuse a value, and the canonical
   and was not visible. Since §5 it is five: three sockets held, two HTTP
   targets not, for the reason in §6. Since §16 each held edge declares that
   it must be (`minStrength`), and the reason the other two are not is
-  mache's.
+  mache's. Since §19 it is three, each over HTTP, and the reason none of them
+  is held is the same.
 - A reader can no longer take "declared" for "enforced". The command says
   which is which.
 - No schema field is added. Until §5 nothing an operator runs changed. §5
@@ -1367,14 +1438,15 @@ and the gateway's declaration reader each refuse a value, and the canonical
 | Strength and reason for a wire under compose | implemented, read from every committed compose file by a test |
 | Holding a wire to a socket under compose | implemented (§5), checked against running containers in CI |
 | Holding a wire to an HTTP target under compose | implemented (§6), checked against running containers in CI |
-| Holding this repository's own two HTTP wires | not done: mache serves only on loopback and refuses any other address, so it runs inside the gateway's namespace, which its compose placement declares (§8, §16). §16 names the two ways to hold them |
+| Holding this repository's own HTTP wires | not done: mache serves only on loopback and refuses any other address, so it runs inside the gateway's namespace, which its compose placement declares (§8, §16), and is on each network the gateway is on. §16 names the two ways to hold them, rosary's since §19 among them |
+| This repository's cluster, started from the images it pins | implemented (§19): the `compose-serves` job starts it, and holds what its gateway lists to the declaration |
 | Joining a network namespace, declared | implemented (§8); the rail against `config.capnp` is retired, since compose gives `127.0.0.1` only for a `namespace` edge (§14). No bundle joins one by its name, and a cluster the name rule applied to is refused when it is parsed (§16) |
-| How the gateway finds its other backends under compose | implemented (§14): compose gives each connection's address on workerd's command line. Not run under compose in CI |
+| How the gateway finds its other backends under compose | implemented (§14): compose gives each connection's address on workerd's command line. Run under compose in CI (§19) |
 | How a Worker's host finds the bundles outside it, in every placement | implemented (§15): compose, the Kubernetes and Knative lowering and the microVM plan each give a binding's address on workerd's command line, through one function, and `inspect --env` holds each flag. Not run in a cluster or a microVM in CI |
 | One name per gateway connection, bound | implemented (§13): Inv 16 holds every Worker, the hypervisor tier included |
 | The gateway's bindings lowered from its connections | implemented (§14): generated from `cluster.toml` into the gateway's config, `gateway/config.capnp` (ADR-0090), with no address in it; Inv 16 reads that config. `task cluster:dev` does not use it yet |
 | The binding of an input that runs in no bundle | implemented (§17): generated onto the host's own Worker the same way, and refused when declared by hand. Only a host run (`task serve:local`) gives its address |
-| The `Host` a request through a connection carries | implemented (§18): compose and `task serve:local` give the authority with the address, the only placements that start the gateway's host, and the workerd entry refuses to start without it. Run under workerd by the gateway's own tests and `task serve:local`'s; not run under compose in CI |
+| The `Host` a request through a connection carries | implemented (§18): compose and `task serve:local` give the authority with the address, the only placements that start the gateway's host, and the workerd entry refuses to start without it. Run under workerd by the gateway's own tests and `task serve:local`'s, and under compose in CI (§19) |
 | Keeping tenant instances out of each other's sockets | implemented (§5), checked against running containers in CI |
 | A connection between two compose bundles | implemented (§7), checked against running containers in CI |
 | Every wire written as a connection | implemented (§12): the parser refuses a wire and prints the connection to write |

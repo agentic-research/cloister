@@ -31,17 +31,17 @@ services:
       - "/etc/cloister/config.capnp"
       - "--external-addr=cloister.MACHE_MCP=127.0.0.1:7532"
       - "--external-addr=cloister.NOTME=notme-identity:8788"
-      - "--external-addr=cloister.ROSARY_BUNDLE=unix:/run/cloister-uds/rosary.sock"
+      - "--external-addr=cloister.ROSARY_BUNDLE=rosary:8383"
     networks:
       - edge-cloister-router-notme-identity
+      - edge-cloister-router-rosary
     ports:
       - "127.0.0.1:8787:8787"
     volumes:
-      - uds-run-cloister-uds:/run/cloister-uds
       - cloister-do:/data
       - "./gateway:/etc/cloister:ro"
     environment:
-      - "CLOISTER_AUTHORITIES={\"MACHE_MCP\":\"127.0.0.1:7532\",\"NOTME\":\"notme-identity:8788\",\"ROSARY_BUNDLE\":\"localhost\"}"
+      - "CLOISTER_AUTHORITIES={\"MACHE_MCP\":\"127.0.0.1:7532\",\"NOTME\":\"notme-identity:8788\",\"ROSARY_BUNDLE\":\"rosary:8383\"}"
       - "CLOISTER_NAMES=cloister-router"
 
   notme-identity:
@@ -76,22 +76,23 @@ services:
       - "cloister.tier=cluster"
       - "cloister.description=rosary:0.2.0 — Bead orchestrator — `rsry_bead_*` MCP tools, agent dispatch"
     command:
-      - "mcp"
-      - "--ipc-socket"
-      - "/run/cloister-uds/rosary.sock"
+      - "serve"
+      - "--transport"
+      - "http"
+      - "--port"
+      - "8383"
     networks:
-      - solo-rosary
+      - edge-cloister-router-rosary
+    # not published: port "mcp" (8383) is exposed "cluster", so it is reached through the connections to this bundle only. expose = "edge" publishes it on 127.0.0.1
     volumes:
-      - uds-run-cloister-uds:/run/cloister-uds
+      - type: bind
+        source: "${CLOISTER_WORKSPACE:-.}"
+        target: /work
+    environment:
+      - "RSRY_BIND=0.0.0.0"
+      - "RSRY_CONFIG=/dev/null"
 
 volumes:
-  uds-run-cloister-uds:
-    # /run/cloister-uds — held by rosary, cloister-router
-    driver: local
-    driver_opts:
-      type: tmpfs
-      device: tmpfs
-      o: "mode=1777"
   cloister-do:
     # the state cloister-router keeps across runs, at /data
     driver: local
@@ -100,6 +101,6 @@ networks:
   edge-cloister-router-notme-identity:
     # cloister-router → notme-identity
     driver: bridge
-  solo-rosary:
-    # rosary alone
+  edge-cloister-router-rosary:
+    # cloister-router → rosary
     driver: bridge

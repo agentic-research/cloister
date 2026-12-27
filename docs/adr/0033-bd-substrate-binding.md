@@ -1,6 +1,6 @@
 ---
 title: "ADR-0033: rsry-mediated bead substrate (with bd as the storage layer rsry reads)"
-status: Proposed (2026-06-23, **corrected 2026-06-24** — see Amendment 1; **reconciled with rosary's bd/Dolt decouple 2026-07-22** — see Amendment 2; **the storage flag withdrawn 2026-12-27** — see Amendment 3)
+status: Proposed (2026-06-23, **corrected 2026-06-24** — see Amendment 1; **reconciled with rosary's bd/Dolt decouple 2026-07-22** — see Amendment 2; **the storage flag withdrawn 2026-12-27** — see Amendment 3; **rosary's MCP on a TCP port 2026-12-27** — see Amendment 4)
 date: 2026-06-23
 tags: [substrate, beads, mcp, bd, dolt, multi-substrate, rsry]
 threat_model: docs/security/threat-model.md
@@ -194,6 +194,35 @@ took what rosary refuses.
 
 D5's steps 2 to 4 are superseded by this. Step 1, the `bead_id` column, stands.
 
+## Amendment 4 (2026-12-27) — rosary's MCP is served on a TCP port (cloister-ca2582)
+
+D3 has the gateway speak MCP over HTTP to rosary on a unix socket, and D2 names
+the command that serves it, `rsry mcp --ipc-socket`. That command serves no MCP:
+it reads one capnp `ToolCall` from a connection and writes one `ToolResult`
+(`rosary:src/serve/ipc.rs` at the commit this repository pins). So rosary could
+answer no request of the gateway's, and none of its tools were listed. Every
+test put a stand-in in its place.
+
+**Decision.**
+
+- rosary runs `rsry serve --transport http`, the command its `server.json` names
+  for its MCP server, on TCP port 8383. D3 stands in what it decides: the wire
+  is MCP over HTTP, not MySQL.
+- D4's perimeter was the socket's directory. It is now the network compose gives
+  rosary and the gateway's host, and compose publishes the port on no address of
+  the host. mache shares the gateway's network namespace, so it is on that
+  network too, until the work [ADR-0075 §16](0075-one-graph.md) names takes it
+  out. D4's Phase 2, a token on the wire, would tell the gateway's calls from
+  any other's wherever the port is.
+- rosary is given the cluster's workspace, since its tools keep a bead in the
+  repository a call names
+  ([ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md)
+  §3). It is given no configuration, so it has no store of its own for the tools
+  that read one (ADR-0075 §19 counts them).
+
+A CI job starts the cluster from the images it pins, and holds what the gateway
+lists of rosary to what the declaration names (ADR-0075 §19).
+
 ## Decision
 
 ### D1 — rsry is the cloister-Worker-facing MCP backend; bd sits underneath as storage
@@ -249,7 +278,8 @@ sql-server is invisible to cloister.
 *Corrected 2026-12-04 ([ADR-0075 §14](0075-one-graph.md)): the gateway's connection to rosary is the service binding
 `ROSARY_BUNDLE`, to an external service at rosary's socket
 (`unix:<path>`, which the placement gives). It does not pass through
-`notme-proxy`.*
+`notme-proxy`. Corrected again 2026-12-27: `mcp --ipc-socket` serves no MCP, and
+the external service is at rosary's TCP port (Amendment 4).*
 
 **Why not a separate bd bundle**: bd is a CLI + sql-server, not an
 MCP server. Wrapping it standalone would require either (a) a
@@ -265,6 +295,9 @@ the same on-disk store. The migration is a rsry config flip, not a
 cloister concern.
 
 ### D3 — Wire: HTTP MCP over UDS, NOT MySQL
+
+*Amended 2026-12-27: over a TCP port, since rosary's socket carries no HTTP
+(Amendment 4).*
 
 Cloister-Worker speaks **HTTP MCP** to rsry via the existing
 mcpProxy mechanism + ROSARY_BUNDLE service binding. workerd does
@@ -291,6 +324,9 @@ surfaces, a sibling ADR adds a `sqlServer` backend kind; the rsry
 binding here is independent.
 
 ### D4 — Auth: shared-secret token (LLO ADR-0022 precedent), applied at the rsry boundary
+
+*Amended 2026-12-27: the perimeter is rosary's network, not a socket's directory
+(Amendment 4).*
 
 The rsry MCP UDS runs inside the cluster trust boundary, so the
 threat model matches LLO's `ley-line-open daemon` precedent:

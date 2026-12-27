@@ -14,7 +14,7 @@ For the commands that start the cluster, see [`docs/deployment/cluster-in-a-pod.
 | `cloister-router` | hypervisor | `external`, runs workerd; its own Worker is `cloister` | `mcp`: TCP 8787, `art.http`, exposed `edge` | Gateway: the MCP edge, and the Durable Objects that hold its state |
 | `notme-identity` | hypervisor | `external` | `http`: TCP 8788, `art.http`, exposed `cluster` | Identity authority — Signet master CA, lease cert mint |
 | `mache` | cluster | `external` | `mcp`: TCP 7532, `art.http`, exposed `cluster` | Code intelligence — symbol search, definitions, callgraph |
-| `rosary` | cluster | `external` | `mcp`: socket `/run/cloister-uds/rosary/rosary.sock`, `art.http`, exposed `cluster` | Bead orchestrator — `rsry_bead_*` MCP tools, agent dispatch |
+| `rosary` | cluster | `external` | `mcp`: TCP 8383, `art.http`, exposed `cluster` | Bead orchestrator — `rsry_bead_*` MCP tools, agent dispatch |
 
 A bundle's kind, as [`manifest/cluster.capnp`](../../manifest/cluster.capnp) declares it:
 
@@ -54,17 +54,17 @@ cloister cluster graph --env compose
 ```
 
 ```text
-3 edges for env "compose": 1 capability, 0 policy, 2 none
+3 edges for env "compose": 0 capability, 0 policy, 3 none
 
 cloister-router → mache   [none]   connection "mache-bundle"
   role:    wire, from the hypervisor tier to the cluster tier
   carried: compose → compose, port "mcp", http://127.0.0.1:7532
   held by: "mache" runs inside "cloister-router"'s network namespace. Who else reaches it depends on the address it listens on, and compose does not constrain that: on any address but loopback, every container on a network "cloister-router" is on can
 
-cloister-router → rosary   [capability]   connection "rosary-bundle"
+cloister-router → rosary   [none]   connection "rosary-bundle"
   role:    wire, from the hypervisor tier to the cluster tier
-  carried: compose → compose, port "mcp", socket /run/cloister-uds/rosary/rosary.sock
-  held by: /run/cloister-uds/rosary is mounted only into "rosary" and its declared caller "cloister-router": a bundle with no connection to the socket has no path to it. A caller that relays requests extends this to whoever can reach it, which is that caller's own edge
+  carried: compose → compose, port "mcp", http://rosary:8383
+  held by: "mache" shares the network namespace of an end of this connection, so it is on network edge-cloister-router-rosary too, with no connection to "rosary"
 
 cloister-router → notme-identity   [none]   connection "notme"
   role:    peer, both ends in one tier

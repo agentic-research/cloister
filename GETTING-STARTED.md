@@ -134,11 +134,11 @@ after an edit to `config.capnp`, run both.
 **Where Path B reaches each peer:** the rendered config writes no
 address. `task serve:local` gives each external service the address its peer
 listens at on this host ([`dev/serve-local.mjs`](dev/serve-local.mjs)): mache
-`127.0.0.1:7532` and notme `8788`, read from the ports `cluster.toml` declares
-for them, and rosary `8383`, the LLO daemon `8384` and the key helper `8786`.
-A peer that is not running fails only the calls that reach it. To move one for a
-run, append its flag. A connection's service is named for the Worker and its
-binding:
+`127.0.0.1:7532`, notme `8788` and rosary `8383`, read from the ports
+`cluster.toml` declares for them, and the LLO daemon `8384` and the key helper
+`8786`. A peer that is not running fails only the calls that reach it. To move
+one for a run, append its flag. A connection's service is named for the Worker
+and its binding:
 `task serve:local -- --external-addr=cloister.MACHE_MCP=127.0.0.1:9000`
 ([ADR-0075 §14, §15](docs/adr/0075-one-graph.md)). Each request through a
 binding is addressed to the host and port its peer is dialled at, or to
@@ -788,6 +788,7 @@ If the second call returns `fn main()` info, the chain
 ## 9. Ship it as a container
 
 ```sh
+task image:tools  # one-time — melange and apko, installed with Go
 task apk:keygen   # one-time — generate the melange signing key
 task image:load   # melange build → apko compose → docker load, as cloister:0.1.0
 docker run --rm -p 127.0.0.1:8787:8787 -v cloister-do:/data \
@@ -811,8 +812,10 @@ that gives none says so, `{}`
 `ALLOWED_HOSTS` holds that name ([§10](#10-hardening-for-prod)).
 
 `task image:check` parses `melange.yaml` + `apko.yaml` end-to-end without
-running a real build — handy in CI. The output image is distroless: workerd
-+ the cloister bundle, runs as uid `65532`, no shell, no pkgmgr. See
+running a real build, and CI builds the image and starts this repository's
+cluster with it (`task smoke:compose-serves`). The output image is
+distroless: workerd + the cloister bundle, runs as uid `65532`, no shell, no
+pkgmgr. See
 [docs/ARCHITECTURE.md#packaging-melange--apko](docs/ARCHITECTURE.md#packaging-melange--apko)
 for the layout.
 

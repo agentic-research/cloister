@@ -1,0 +1,291 @@
+#!/usr/bin/env node
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// dev/compose-serves.mjs [recipe] — start a cluster this repository ships from
+// the images it pins, and have its gateway serve what it declares (ADR-0075
+// §19).
+//
+// Every other test of a gateway's tools puts a stand-in in each upstream's
+// place, and a stand-in serves what its author took the upstream to serve.
+// This one runs what an operator runs, in a directory of its own:
+//
+//   1. the checkout's cluster.toml and its lock, or the scaffold `cloister
+//      init` makes of the recipe named
+//   2. `cloister artifacts pull` fetches the images it pins, and `cloister
+//      cluster up` starts them
+//   3. every service the compose file writes is running once the gateway
+//      answers, and the same containers still run when the rest is done
+//   4. the gateway relays the CA bundle of the cluster's own notme, and
+//      refuses a call, since no authority is pinned
+//
+// and then with an authority of this script's in notme's place, its key pinned
+// as an operator pins one (docs/deployment/cluster-in-a-pod.md):
+//
+//   5. a caller its lease admits is listed exactly the tools the declaration
+//      names of each upstream a bundle of the cluster runs, and the gateway's
+//      own
+//   6. a tool of each upstream does what it is for, on the workspace the
+//      cluster is given
+//
+// Needs docker with the compose plugin, and the gateway's image, which no
+// registry holds: `task image:load` first. Run from the repository root:
+// `task smoke:compose-serves`. KEEP_CLUSTER=1 leaves the containers up.
+
+import { execFileSync, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
+
+import { readCompose } from "../cli/lib/cluster/compose-file.mjs";
+import { gatewayHost } from "../cli/lib/cluster/gateway-host.mjs";
+import { readCluster } from "../cli/lib/cluster/cluster-directory.mjs";
+import { startedAsScript } from "../cli/lib/started-as-script.mjs";
+import { testAuthority, windowAt } from "../test/helpers/lease-cert.ts";
+import { signedMcpRequest } from "../test/helpers/signed-request.ts";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const CLI = join(ROOT, "bin/cloister.mjs");
+const GATEWAY = "http://localhost:8787";
+// Runs the authority's page: the image compose-hold runs, by its digest.
+const PYTHON = "mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c";
+// Serves the CA bundle its environment holds at the path a gateway asks its
+// notme for it (NOTME_BUNDLE_PATH, src/storage/notme-bundle-fetcher.ts).
+const AUTHORITY = `
+import http.server, os
+class Page(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        page = os.environ["CA_BUNDLE"].encode() if self.path == "/internal/ca-bundle" else b""
+        self.send_response(200 if page else 404)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(page)))
+        self.end_headers()
+        self.wfile.write(page)
+http.server.ThreadingHTTPServer(("0.0.0.0", 8788), Page).serve_forever()
+`;
+
+/** The tools the declaration names of each upstream `placed` says a bundle runs, and of the gateway's own stores. */
+export function declaredTools({ routes }, placed) {
+  const named = new Map();
+  for (const { kind } of routes.flatMap(({ kind: route }) => route.mcp?.backends ?? [])) {
+    const { durableObject: own, mcpProxy: proxy } = kind;
+    if (own) named.set(own.binding, [...(named.get(own.binding) ?? []), ...own.tools.map(({ name }) => name)]);
+    if (proxy && placed.includes(proxy.serviceBinding)) {
+      named.set(proxy.serviceBinding, [...(named.get(proxy.serviceBinding) ?? []), ...(proxy.claims ?? []).map((claim) => `${proxy.stripPrefix ?? ""}${claim}`)]);
+    }
+  }
+  return named;
+}
+
+// What a tool of each upstream answers once it has done its work, in the
+// order the tools are called. The workspace is at /work (ADR-0078 §3).
+const TITLE = "compose-serves writes a bead";
+export const WORK = {
+  BEAD_STORE: [
+    ["bead_create", { repo: "greet", title: TITLE }, (said) => said.includes(TITLE)],
+    ["bead_search", { repo: "greet", query: TITLE }, (said) => said.includes(TITLE)],
+  ],
+  MACHE_MCP: [["mache_find_definition", { symbol: "Greet" }, (said) => said.includes("greet.go")]],
+  ROSARY_BUNDLE: [
+    ["rsry_bead_create", { repo_path: "/work", title: TITLE, files: ["greet.go"] }, (said) => said.includes(TITLE)],
+    ["rsry_bead_search", { repo_path: "/work", query: TITLE }, (said) => said.includes(TITLE)],
+  ],
+};
+
+/**
+ * The declaration with an authority of this script's in its notme's place: the
+ * bundle the gateway's host reaches under NOTME serves `bundle`, a CA bundle's
+ * text, and the host is given the authority's public key, `key`, as an
+ * operator gives it one.
+ */
+export function withAuthority(document, hostName, { key, bundle }) {
+  const host = document.bundles.find(({ name }) => name === hostName);
+  const { connection } = host.external.env.find(({ name }) => name === "NOTME");
+  const { targets } = document.connections.find(({ from, name }) => from === hostName && name === connection);
+  const notme = document.bundles.find(({ name }) => name === targets.find(({ env }) => env === "compose").bundle);
+  notme.external = { ...notme.external, image: PYTHON, args: ["python3", "-c", AUTHORITY], env: [{ name: "CA_BUNDLE", value: bundle }] };
+  host.external.env.push({ name: "INTERLACE_ROOT_PUBKEY", value: key });
+  return document;
+}
+
+/** Start the cluster, hold it to what it declares, and give the exit status. */
+async function main([recipe]) {
+  const say = (line) => console.log(`compose-serves: ${line}`);
+  const failures = [];
+  const check = (ok, line) => {
+    if (ok) return say(`ok    ${line}`);
+    console.error(`compose-serves: FAIL: ${line}`);
+    failures.push(line);
+  };
+  const docker = (...args) => execFileSync("docker", args, { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], maxBuffer: 64 * 1024 * 1024 }).trim();
+  const after = (ms) => new Promise((done) => setTimeout(done, ms));
+
+  /** What `ask` answers once `enough` holds of it, or its last answer when `ms` have passed. */
+  async function until(ms, ask, enough) {
+    for (const deadline = Date.now() + ms; ; await after(1000)) {
+      const answer = await ask();
+      if (enough(answer) || Date.now() > deadline) return answer;
+    }
+  }
+
+  const work = mkdtempSync(join(tmpdir(), "cloister-serves-"));
+  const dir = join(work, "cluster");
+  const workspace = join(work, "workspace");
+  const env = { ...process.env, COMPOSE_CMD: "docker compose", CLOISTER_WORKSPACE: workspace };
+
+  /** Run the CLI on the cluster's directory, show what it says, and stop here if it fails. */
+  function cloister(...args) {
+    const run = spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8", env, cwd: dir });
+    const said = `${run.stdout}${run.stderr}`.trim();
+    if (said) console.log(said.replace(/^/gm, "    | "));
+    if (run.status !== 0) throw new Error(`cloister ${args.slice(0, 2).join(" ")} ended with ${run.status}`);
+  }
+
+  const composeFile = join(dir, "cluster.compose.yaml");
+  const compose = () => readCompose(readFileSync(composeFile, "utf8"), { env });
+
+  /** Each service's containers, as the engine has them, by service. */
+  function containers() {
+    const { name } = compose();
+    const ids = docker("ps", "--all", "--quiet", "--no-trunc", "--filter", `label=com.docker.compose.project=${name}`).split("\n").filter(Boolean);
+    const rows = ids.length === 0 ? [] : JSON.parse(docker("container", "inspect", ...ids));
+    return Map.groupBy(rows, (row) => row.Config.Labels["com.docker.compose.service"]);
+  }
+
+  /** Hold every service the file writes to one container that runs, and give the containers' IDs. */
+  function allRun(when) {
+    const found = containers();
+    const ids = {};
+    for (const service of Object.keys(compose().services)) {
+      const [row, ...more] = found.get(service) ?? [];
+      const state = row === undefined ? "has no container" : row.State.Running ? `runs, started ${row.State.StartedAt}` : `ended with ${row.State.ExitCode}`;
+      check(row?.State.Running === true && row.RestartCount === 0 && more.length === 0, `${service} ${state} (${when})`);
+      ids[service] = row && `${row.Id} ${row.State.StartedAt}`;
+    }
+    return ids;
+  }
+
+  /** GET a page of the gateway's: its status and its text, or why there is none. */
+  async function page(path) {
+    try {
+      const answer = await fetch(`${GATEWAY}${path}`, { signal: AbortSignal.timeout(10_000) });
+      return { status: answer.status, text: await answer.text() };
+    } catch (error) {
+      return { status: 0, text: String(error.cause ?? error) };
+    }
+  }
+
+  /** Start the cluster as its files are, and wait for its gateway. */
+  async function up() {
+    cloister("cluster", "up", "--dir", dir, "-d");
+    const health = await until(60_000, () => page("/health"), ({ status }) => status === 200);
+    check(health.status === 200, `the gateway answers /health with ${health.status} ${health.text.slice(0, 200)}`);
+  }
+
+  /** What the services said, for a failure to show. */
+  function logs() {
+    for (const [service, rows] of containers()) {
+      for (const { Id } of rows) {
+        const { stdout, stderr } = spawnSync("docker", ["logs", "--tail", "60", Id], { encoding: "utf8" });
+        console.error(`--- ${service}\n${`${stdout}${stderr}`.trim().replace(/^/gm, "    | ")}`);
+      }
+    }
+  }
+
+  try {
+    mkdirSync(workspace);
+    // The bundles that work on it run as users of their images' own.
+    chmodSync(workspace, 0o777);
+    writeFileSync(join(workspace, "greet.go"), 'package greet\n\n// Greet says hello.\nfunc Greet() string { return "hello" }\n');
+    if (recipe) {
+      execFileSync(process.execPath, [CLI, "init", "--recipe", recipe, "--out", dir], { stdio: "inherit" });
+    } else {
+      mkdirSync(dir);
+      for (const file of ["cluster.toml", "cluster.lock.toml"]) copyFileSync(join(ROOT, file), join(dir, file));
+      cloister("cluster", "generate", "--dir", dir);
+    }
+    cloister("artifacts", "pull", "--dir", dir, "--yes");
+    docker("pull", "--quiet", PYTHON);
+
+    say(`${recipe ? `recipe ${recipe}` : "this checkout's cluster"}, as it is declared`);
+    await up();
+    const declaration = JSON.parse(readFileSync(join(dir, "gateway/gateway.json"), "utf8"));
+    const relay = declaration.routes.find(({ kind }) => kind.serviceBindingProxy?.binding === "NOTME");
+    if (relay) {
+      const bundle = await until(30_000, () => page(`${relay.path}/internal/ca-bundle`), ({ status }) => status === 200);
+      check(bundle.status === 200 && Object.keys(JSON.parse(bundle.text).keys ?? {}).length > 0, `the gateway relays the CA bundle of the cluster's own notme (${bundle.status} ${bundle.text.slice(0, 120)})`);
+    }
+    const unpinned = await fetch(`${GATEWAY}/mcp`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
+    const refusal = JSON.parse(await unpinned.text());
+    check(refusal.error?.code === -32005, `with no authority pinned the gateway refuses a call (${unpinned.status} ${JSON.stringify(refusal.error)})`);
+    allRun("with the cluster as it is declared");
+    cloister("cluster", "down", "--dir", dir);
+
+    say("the same cluster, with an authority of this script's in notme's place");
+    const authority = await testAuthority();
+    const document = parseToml(readFileSync(join(dir, "cluster.toml"), "utf8"));
+    const { name: hostName } = gatewayHost(await readCluster(dir));
+    const pinned = { key: authority.masterPubkeyB64Std, bundle: JSON.stringify(await authority.caBundle()) };
+    writeFileSync(join(dir, "cluster.toml"), stringifyToml(withAuthority(document, hostName, pinned)));
+    cloister("cluster", "generate", "--dir", dir);
+    await up();
+    const started = allRun("once the gateway answers");
+
+    /** One request of a caller the authority's lease admits, and the message that answers it. */
+    const ask = async (method, params) => {
+      const { request } = await signedMcpRequest({
+        url: `${GATEWAY}/mcp`, method, params, tsMs: Date.now(), nonce: randomBytes(16),
+        certB64: await authority.mint({ scope: "*" }, windowAt(Date.now(), 300)),
+      });
+      const answer = await fetch(request, { signal: AbortSignal.timeout(60_000) });
+      return JSON.parse(await answer.text());
+    };
+    const { environment } = compose().services[hostName];
+    const AUTHORITIES = "CLOISTER_AUTHORITIES=";
+    const placed = Object.keys(JSON.parse(environment.find((row) => row.startsWith(AUTHORITIES)).slice(AUTHORITIES.length)));
+    const named = declaredTools(declaration, placed);
+    const wanted = [...named.values()].flat().sort();
+    const names = ({ result }) => (result?.tools ?? []).map(({ name }) => name).sort();
+    const listing = await until(60_000, () => ask("tools/list", {}), (answer) => JSON.stringify(names(answer)) === JSON.stringify(wanted));
+    const listed = names(listing);
+    if (listing.error) check(false, `the gateway lists its tools (${JSON.stringify(listing.error)})`);
+    for (const [binding, tools] of named) {
+      const missing = tools.filter((name) => !listed.includes(name));
+      check(missing.length === 0, `${binding}: ${tools.length - missing.length} of the ${tools.length} tools declared are listed${missing.length > 0 ? `; not ${missing.join(", ")}` : ""}`);
+    }
+    const more = listed.filter((name) => !wanted.includes(name));
+    check(more.length === 0, `the gateway lists no tool the declaration does not name${more.length > 0 ? `: ${more.join(", ")}` : ""}`);
+
+    for (const binding of named.keys()) {
+      if (!(binding in WORK)) check(false, `${binding}: this script calls no tool of it`);
+      for (const [name, args, done] of WORK[binding] ?? []) {
+        const { result, error } = await ask("tools/call", { name, arguments: args });
+        const said = (result?.content ?? []).map(({ text }) => text ?? "").join("\n");
+        check(error === undefined && result.isError !== true && done(said), `${name} ${JSON.stringify(args)} answers ${JSON.stringify(error ?? said).slice(0, 400)}`);
+      }
+    }
+    check(JSON.stringify(allRun("when the rest is done")) === JSON.stringify(started), "and each is the container that was started");
+  } catch (error) {
+    check(false, error.stack);
+  } finally {
+    if (failures.length > 0) logs();
+    if (process.env.KEEP_CLUSTER === "1") {
+      say(`left running: docker compose -f ${composeFile} down --volumes`);
+    } else {
+      spawnSync("docker", ["compose", "-f", composeFile, "down", "--volumes", "--remove-orphans"], { stdio: "ignore", env });
+      // What a bundle wrote into the workspace is its user's.
+      spawnSync("docker", ["run", "--rm", "--volume", `${work}:/left`, PYTHON, "python3", "-c", "import shutil; shutil.rmtree('/left', ignore_errors=True)"], { stdio: "ignore" });
+      rmSync(work, { recursive: true, force: true });
+    }
+  }
+  if (failures.length > 0) {
+    console.error(`compose-serves: ${failures.length} of its checks failed:\n${failures.map((line) => `  - ${line.split("\n")[0]}`).join("\n")}`);
+    return 1;
+  }
+  say(`PASS: ${recipe ? `a scaffold of ${recipe}` : "this checkout's cluster"} runs from the images it pins, and its gateway serves every tool it declares of them`);
+  return 0;
+}
+
+if (startedAsScript(import.meta)) process.exitCode = await main(process.argv.slice(2));

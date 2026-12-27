@@ -61,8 +61,8 @@ instead (interlace-spec 0.2.0-draft
 
 | Binding | Kind | Where | Purpose |
 |---|---|---|---|
-| `ROSARY_BUNDLE` | service binding | Generated from [`cluster.toml`](../../cluster.toml), where it is the gateway's env row bound to connection `rosary-bundle`, into the config the gateway's host serves (`gateway/config.capnp`, [ADR-0090 §2](../adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)): a binding to the external service `cloister.ROSARY_BUNDLE`. Every placement gives its address on workerd's command line: compose `unix:/run/cloister-uds/rosary/rosary.sock`, `task serve:local` `127.0.0.1:8383` ([ADR-0075 §14, §15](../adr/0075-one-graph.md)) | The workerd path |
-| `ROSARY_MCP_URL` | `text = "http://localhost:8383/mcp"` | [`wrangler.toml`](../../wrangler.toml) | Local-dev fallback for `wrangler dev` (no compose, no UDS forwarder) |
+| `ROSARY_BUNDLE` | service binding | Generated from [`cluster.toml`](../../cluster.toml), where it is the gateway's env row bound to connection `rosary-bundle`, into the config the gateway's host serves (`gateway/config.capnp`, [ADR-0090 §2](../adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)): a binding to the external service `cloister.ROSARY_BUNDLE`. Every placement gives its address on workerd's command line, from the port `cluster.toml` declares for rosary: compose `rosary:8383`, `task serve:local` `127.0.0.1:8383` ([ADR-0075 §14, §15](../adr/0075-one-graph.md)) | The workerd path |
+| `ROSARY_MCP_URL` | `text = "http://localhost:8383/mcp"` | [`wrangler.toml`](../../wrangler.toml) | Where a gateway under `wrangler dev` reaches rosary on this host |
 
 When a backend has both, the binding wins over the URL var
 ([`mcp-proxy.ts`](../../src/manifest/backends/mcp-proxy.ts)). Under
@@ -72,37 +72,76 @@ declares the URL var empty, since an address in the config is refused
 there is no `external` service to bind, and the URL var in
 `wrangler.toml` is the path.
 
-No vault slice today. Phase 1 of ADR-0033 ships unauthenticated on
-the wire — rosary's UDS is filesystem-ACL'd inside the cluster, same
-posture as mache + llo. Phase 2 (deferred) adds bearer-token auth via
-vault per ADR-0024 cred-iso/v1 when a deployment shape needs
-cross-tenant rosary consumption.
+No vault slice today. Phase 1 of ADR-0033 puts no credential on the wire, so
+who reaches rosary's port decides who calls it ([Auth](#auth)). Phase 2
+(deferred) adds bearer-token auth via vault per ADR-0024 cred-iso/v1 when a
+deployment shape needs cross-tenant rosary consumption.
 
 ## Version pin
 
 `[inputs.rosary]` in [`cluster.toml`](../../cluster.toml) names the release, and
 [`cluster.compose.yaml`](../../cluster.compose.yaml) runs its image by digest
-(service `rosary`). The compose service binds the UDS socket inside
-`/run/cloister-uds/rosary/`, a volume mounted into the rosary container
-and cloister-router's, the one bundle with a connection to it, and into no
-other (ADR-0075 §5, §11).
+(service `rosary`). The gateway reaches it on the network compose makes for
+connection `rosary-bundle`, and its port is published on no address of the host
+([ADR-0075 §6, §19](../adr/0075-one-graph.md)).
+
+## What it works on
+
+The cluster gives rosary its workspace at `/work`: the directory
+`CLOISTER_WORKSPACE` names, or the one compose is run in
+([ADR-0078 §3](../adr/0078-needs-are-declared-once-every-placement-provides-them.md)).
+A call names a repository there, and rosary keeps that repository's beads in its
+`.beads/`:
+
+```json
+{ "repo_path": "/work", "title": "Say hello", "files": ["greet.go"] }
+```
+
+Rosary's image runs as user 65532, so on Linux a directory only its owner may
+write is one rosary can read and not write.
+
+## What it is not given
+
+The cluster gives rosary no configuration: `RSRY_CONFIG` names an empty file.
+
+- It knows no repository by name. A call gives a path, and a tool that reads
+  every repository rosary knows, as `rsry_list_beads` and `rsry_status` do,
+  finds none.
+- It has no store of its own, where it keeps decades, threads, pipelines, agent
+  runs and registered repositories. A tool that reads or writes one of those
+  answers `backend store not configured`.
+
+To give it a store, keep a configuration in the workspace, say `rosary.toml`,
+and name it in `cluster.toml` in place of `/dev/null`: `/work/rosary.toml`.
+
+```toml
+[backend]
+provider = "sqlite"
+path = "/work/.rsry/backend.db"
+```
+
+The release `cluster.toml` pins opens a SQLite store that is there, an empty
+file included, and makes none that is not. So make the file first, where
+rosary's user can write it and the directory it is in.
 
 ## Upstream project
 
 - Repo: [github.com/agentic-research/rosary](https://github.com/agentic-research/rosary)
-- Process: `rsry mcp --ipc-socket /run/cloister-uds/rosary/rosary.sock`
-- Transport: MCP Streamable HTTP over Unix domain socket
+- Process: `rsry serve --transport http --port 8383`, the command rosary's
+  `server.json` names for its MCP server
+- Transport: MCP Streamable HTTP, at `/mcp`
 
 ## Auth
 
 The gateway checks each call's lease and its scope at `/mcp`
 ([ADR-0007](../adr/0007-interlace-substrate.md)) before it asks rosary.
-Rosary's own server takes no credential, so whoever can open its socket can
-call it: the compose file mounts the socket's directory into rosary and the
-two bundles with a connection to it, and into no other. A deployment where
-others can open it needs a credential on that wire, which would come from the
-vault ([ADR-0024](../adr/0024-credential-isolation-capability.md)). None is
-declared today.
+Rosary's own server takes no credential, so whoever reaches its port can call
+it. Under compose that is the gateway, and mache, which shares the gateway's
+network namespace and so its networks (`cloister cluster graph` says so of the
+edge; [ADR-0075 §16, §19](../adr/0075-one-graph.md)). A deployment where others
+reach it needs a credential on that wire, which would come from the vault
+([ADR-0024](../adr/0024-credential-isolation-capability.md)). None is declared
+today.
 
 ## Coexistence with `bead_*` (cloister's BeadStore DO)
 

@@ -107,8 +107,8 @@ Plus the non-MCP tenants:
 
 ## What's NOT included
 
-- No companion/leylineNet backends — the router reaches rosary on a unix
-  socket, and mache and notme-identity over HTTP, each by a connection.
+- No companion/leylineNet backends — the router reaches rosary, mache and
+  notme-identity over HTTP, each by a connection.
 - No vault route, and no credential: the recipe declares no service for the
   vault to hold one for.
 - No off-platform peering / CF-Tunnel wiring.

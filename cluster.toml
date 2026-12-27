@@ -90,16 +90,25 @@ name = "rosary"
 tier = "cluster"
 
 [bundles.external]
-args = [ "mcp", "--ipc-socket", "/run/cloister-uds/rosary/rosary.sock" ]
+args = [ "serve", "--transport", "http", "--port", "${CLOISTER_PORT_mcp}" ]
 executionMode = "process"
-executionModeRationale = "It starts each agent by running cloister run as a host process (rosary:src/cloister_provider.rs). It needs, to run as a guest: that spawn turned into a request to cloister over a declared channel, so cloister starts the agent's run; its git worktrees as a workspace (ADR-0078) and its Keychain use as a vault slice (ADR-0010); its cluster transport (rsry mcp --ipc-socket), which listens only on a Unix socket, handed to it inside the guest (ley-line-open#601); and a service run with no wall-clock ceiling (ley-line-open-e6b1bb)."
-ipcSocket = "/run/cloister-uds/rosary/rosary.sock"
+executionModeRationale = "It starts each agent by running cloister run as a host process (rosary:src/cloister_provider.rs). It needs, to run as a guest: that spawn turned into a request to cloister over a declared channel, so cloister starts the agent's run; its git worktrees in the workspace it is given (ADR-0078) and its Keychain use as a vault slice (ADR-0010); its listener (8383) reached across placements, through the broker (ley-line-open-e2c5ce); and a service run with no wall-clock ceiling (ley-line-open-e6b1bb)."
+httpPort = 8383
+workspace = "write"
+
+[[bundles.external.env]]
+name = "RSRY_BIND"
+value = "${CLOISTER_HOST_mcp}"
+
+[[bundles.external.env]]
+name = "RSRY_CONFIG"
+value = "/dev/null"
 
 [[bundles.ports]]
 appProtocol = "art.http"
 expose = "cluster"
 name = "mcp"
-socket = "/run/cloister-uds/rosary/rosary.sock"
+port = 8383
 
 [inputs.llo]
 ref = "github://agentic-research/ley-line-open/server.json@c5a14f6039c1071912d8d21a9f311b90cd004761"
@@ -337,7 +346,6 @@ port = "mcp"
 [[connections]]
 appProtocol = "art.http"
 from = "cloister-router"
-minStrength = "capability"
 name = "rosary-bundle"
 
 [[connections.targets]]

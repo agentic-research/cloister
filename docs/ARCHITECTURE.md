@@ -870,8 +870,11 @@ Keeping them out of cloister's image is what lets cloister's stay this
 small: a backend that needs a shell, subprocesses or a writable volume has
 them in its image, not this one.
 
-`task image:check` parses `melange.yaml` + `apko.yaml` end-to-end without
-running a real build — useful in CI before bumping versions.
+`task image:tools` installs melange and apko, and `task image:check` parses
+`melange.yaml` + `apko.yaml` end-to-end without running a real build. CI's
+`compose-serves` job does both, builds the image, and starts this repository's
+cluster with it, each other bundle by the image `cluster.lock.toml` pins
+([ADR-0075 §19](adr/0075-one-graph.md)).
 
 ## Lease verification (ADR-0007 / ADR-0053)
 
