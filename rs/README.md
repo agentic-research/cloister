@@ -12,7 +12,7 @@ each crate, and `task lint:rust-exits` refuses a new one.
 | `crates/cas/` | `cloister-cas`: ley-line-open's BLAKE3 (`leyline-cas-ffi`) built for wasm32, with the exports cloister adds until ley-line-open's own build has them. Its `Cargo.toml` also names ley-line-open's `leyline-sign`, so this workspace can build the key helper |
 | `crates/host-runtime/` | `cloister-host-runtime`: the native confinement and microVM boundary for tools ([ADR-0049](../docs/adr/0049-cloister-host-runtime.md)) |
 | `Cargo.lock` | Every version the workspace builds with. `task rs:audit` checks each against the advisory database |
-| `.cargo/audit.toml`, `deny.toml` | What that audit lets through, each with its reason |
+| `.cargo/audit.toml`, `deny.toml` | What that audit lets through of this workspace, each with its reason. It lets nothing through of another `Cargo.lock` |
 | `rust-toolchain.toml` | The one toolchain release |
 | `target/` | What cargo builds, and `llo-wasm/`, what cloister fetches. Gitignored |
 
