@@ -482,6 +482,11 @@ that runs is left as it is.
 | kubernetes, knative, cloudRun | a new container in the place of one that ended |
 | process | the host's own filesystem, where what a run writes stays |
 
+Kubernetes does it by itself: on kind, a container that ended and was started
+again in its pod found nothing its last run had written but in a volume (tried
+on 2026-12-27). What a Cloud Run instance writes ends with the instance
+([the container contract](https://docs.cloud.google.com/run/docs/container-contract)).
+
 **What this gives up.** The engine's record of an ended container goes with it,
 its log too. So `up` says how each ended, and prints the last lines of the log
 of one that failed. And it is `up`'s rule, not compose's: `docker compose up`

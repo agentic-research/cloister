@@ -134,11 +134,12 @@ after an edit to `config.capnp`, run both.
 **Where Path B reaches each peer:** the rendered config writes no
 address. `task serve:local` gives each external service the address its peer
 listens at on this host ([`dev/serve-local.mjs`](dev/serve-local.mjs)): mache
-`127.0.0.1:7532`, notme `8788` and rosary `8383`, read from the ports
-`cluster.toml` declares for them, and the LLO daemon `8384` and the key helper
-`8786`. A peer that is not running fails only the calls that reach it. To move
-one for a run, append its flag. A connection's service is named for the Worker
-and its binding:
+`127.0.0.1:7532`, ley-line-open's daemon `8384`, notme `8788` and rosary
+`8383`, read from the ports `cluster.toml` declares for them, and
+canonical-hours `2000` and the key helper `8786`, which run in no bundle. A
+peer that is not running fails only the calls that reach it. To move one for a
+run, append its flag. A connection's service is named for the Worker and its
+binding:
 `task serve:local -- --external-addr=cloister.MACHE_MCP=127.0.0.1:9000`
 ([ADR-0075 §14, §15](docs/adr/0075-one-graph.md)). Each request through a
 binding is addressed to the host and port its peer is dialled at, or to
@@ -250,11 +251,14 @@ faster.
 ### Path C — `task cluster:dev` (full cluster topology, mac-native)
 
 Per [cluster.toml](cluster.toml), spawns cloister-router **plus**
-sibling bundles (notme-identity, mache, rosary) as native processes
+sibling bundles (notme-identity, mache, rosary, llo) as native processes
 with UDS sockets in `/tmp/cloister-dev/run/`. cloister-router and
-notme-identity run under the wrangler each one's checkout installs, and mache
-and rosary are binaries on your `PATH`. One that is missing is skipped with a
-hint — you can dev cloister-router alone if mache/rosary aren't built. See
+notme-identity run under the wrangler each one's checkout installs, and the
+others are binaries on your `PATH`: `mache`, rosary's `rsry` and
+ley-line-open's `leyline`. One that is missing is skipped with a hint — you can
+dev cloister-router alone if none of them is built. `leyline` keeps what it
+parsed in `~/.mache/default.arena`, and refuses to start on one that another tree
+was parsed into: its message names both trees and says how to start afresh. See
 [docs/deployment/cluster-in-a-pod.md](docs/deployment/cluster-in-a-pod.md).
 
 ```sh
@@ -670,9 +674,10 @@ list, and the others still work. The gateway asks mache at the URL
 
 ### a) `ley-line-open` — for `lsp_*` and `reparse` / `enrich` / `status`
 
-[Its page](docs/tenants/llo-mcp.md) says what its tools do. Start the daemon on
-the port `LLO_MCP_URL` names in `wrangler.toml` (Path A), or the one
-`dev/serve-local.mjs` gives `LSP_MCP` (Path B). Both are `8384`:
+[Its page](docs/tenants/llo-mcp.md) says what its tools do. The cluster runs it
+as its bundle `llo`, under compose and with `task cluster:dev` (Path C). For
+Path A or B, start it on the port `LLO_MCP_URL` names in `wrangler.toml` (A) or
+the one `cluster.toml` declares for the bundle (B). Both are `8384`:
 
 ```sh
 leyline daemon --mcp-port 8384 --mcp-no-auth
@@ -721,15 +726,12 @@ cloister keeps working either way.
 > ([ADR-0005](docs/adr/0005-internal-wire-leyline-net.md)), and the daemon
 > speaks MCP.
 
-- **No placement runs the daemon.** It runs in no bundle, so the gateway
-  reaches it when both run on this machine. Under compose its binding,
-  `LSP_MCP`, has no address, and its tools are not listed
-  ([ADR-0075 §17](docs/adr/0075-one-graph.md)).
-- **Nothing gives the gateway the daemon's token** (its own ADR-0022), so the
-  daemon is started without that gate. The hop then has no identity, and with
-  no identity there is nothing for scope to bind to: `task smoke` verifies
-  **dispatch**, not authorization. Do not read a green smoke as evidence the
-  trust surface works.
+**Nothing gives the gateway the daemon's token** (its own ADR-0022), so the
+daemon is started without that gate. The hop then has no identity, and with no
+identity there is nothing for scope to bind to: `task smoke` verifies
+**dispatch**, not authorization. Do not read a green smoke as evidence the trust
+surface works. Under compose, who may call the daemon is who is on its network,
+the gateway's host alone ([ADR-0075 §21](docs/adr/0075-one-graph.md)).
 
 See [ADR-0002](docs/adr/0002-edge-router-protocol-agnostic-backends.md#capability-boundary).
 
@@ -1374,12 +1376,12 @@ To add a service (`rsry_*`, `mache_*`, `crumb_*`, …):
        §2), so `config.capnp`, its template, declares it nowhere.
      - When the peer is not a bundle, declare its input with no bundle to
        run in (no `tenancy.host`, and no bundle of its name), as
-       [`cluster.toml`](cluster.toml) declares `llo`, the LLO daemon. The
+       [`cluster.toml`](cluster.toml) declares `canonical-hours`. The
        input's `serviceBinding` names the binding, and `task cluster:toml`
        writes it and an external service named for the Worker and the
-       binding (`cloister.LSP_MCP`), so `config.capnp` declares neither
-       ([ADR-0075](docs/adr/0075-one-graph.md) §17). No placement knows
-       where such a peer listens, so each leaves it unwired, at
+       binding (`cloister.CANONICAL_HOURS_MCP`), so `config.capnp` declares
+       neither ([ADR-0075](docs/adr/0075-one-graph.md) §17). No placement
+       knows where such a peer listens, so each leaves it unwired, at
        `127.0.0.1:0`; a run on this host gives it (`dev/serve-local.mjs`).
 
      `task cluster:toml` refuses a backend whose `serviceBinding` neither

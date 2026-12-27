@@ -15,7 +15,7 @@ For the commands that start the cluster, see [`docs/deployment/cluster-in-a-pod.
 | `notme-identity` | hypervisor | `external` | `http`: TCP 8788, `art.http`, exposed `cluster` | Identity authority — Signet master CA, lease cert mint |
 | `mache` | cluster | `external` | `mcp`: TCP 7532, `art.http`, exposed `cluster`, served on loopback alone | Code intelligence — symbol search, definitions, callgraph |
 | `rosary` | cluster | `external` | `mcp`: TCP 8383, `art.http`, exposed `cluster` | Bead orchestrator — `rsry_bead_*` MCP tools, agent dispatch |
-| `llo` | cluster | `external` | `mcp`: TCP 8384, `art.http`, exposed `cluster` | Source as a tree: definitions, callers, a SQL view, and writes merged with what changed |
+| `llo` | cluster | `external` | `mcp`: TCP 8384, `art.http`, exposed `cluster` | ley-line-open's daemon: the workspace parsed into a database, and writes of its files |
 
 A bundle's kind, as [`manifest/cluster.capnp`](../../manifest/cluster.capnp) declares it:
 

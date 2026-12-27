@@ -1215,6 +1215,10 @@ Knative lowering and the microVM plan leave `cloister.LSP_MCP` at
 cluster whose gateway runs that image lists it in `holdsCredential`, and the
 recipes do not yet. Holding them to it is ADR-0090 §8's.
 
+*Amended 2026-12-27:* the LLO daemon runs in a bundle (§21), so `LSP_MCP` is
+its connection's binding. What this section decides holds for an input that
+runs in none, as canonical-hours does (`CANONICAL_HOURS_MCP`).
+
 ### 18. Amendment (2026-12-10): a request through a connection is addressed to what its host dials
 
 **What was wrong.** A Worker reaches a binding with a request, and workerd
@@ -1467,6 +1471,50 @@ the networks and the refusals. `task smoke:compose-hold` runs a bundle for two
 tenants over HTTP in CI: the caller gets a page from each at the address its env
 row holds, and no other container does, the other tenant's among them, by name
 or by any address the instance has.
+
+### 21. Amendment (2026-12-27): ley-line-open's daemon runs in a bundle
+
+**What was wrong.** This repository's cluster and the `rosary-dev` recipe
+declare ley-line-open as an input, so their gateways declare its daemon's 42
+tools, and no placement ran the daemon (§17). Under compose the gateway asked
+for them at an address nothing listens at, on every listing, and listed none.
+
+**What changes.** Both clusters declare a bundle, `llo`, whose image is the one
+the daemon's `server.json` names, and a connection to it, `llo-bundle`, bound to
+the env row `LSP_MCP` of the gateway's host. The bundle bears the input's name,
+so the input runs in it (ADR-0089 §5), and its binding is the connection's.
+
+- **It is given the workspace to write** ([ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md) §3). That is the
+  tree it parses, and the tree its `propose` writes.
+- **Its port is held as rosary's is (§19)**, by a network of its two ends. By
+  default the daemon asks its caller for a token. Nothing gives the gateway one,
+  so it is started with that check off, and whoever is on its network may call
+  it. §13.13 of the [threat model](../security/threat-model.md) says what that
+  leaves open.
+- **It declares no state.** It keeps what it parsed in a file, and beside it one
+  that names the process the first belongs to, and it refuses to start while
+  that process runs. In a container it is process 1 each time, so a daemon that
+  was killed, and started again in its container, took itself for the old one
+  and stopped. A run starts from its image now ([ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md) §8), where
+  neither file is. Declared as state, both would be kept.
+- **It parses the whole workspace at each start.** [Its
+  page](../tenants/llo-mcp.md#run-it) says what that took for this repository.
+  The bundle declares no limit, since an engine ends a container that reaches
+  its memory limit, and a larger workspace needs more.
+
+**Rejected.**
+
+- *To take its tools out of the two declarations.* An input brings the tools
+  its `server.json` names, and a gateway run on its operator's machine serves
+  these.
+- *To reach it at its unix socket.* It makes the socket for its own user (mode
+  0600), and the gateway's container runs as another.
+
+**What holds it.** `task smoke:compose-serves` starts both clusters in CI from
+the images they pin. Their gateways list every tool of the daemon's, find a
+definition with one and write a file with another. The port is dialled from
+every network namespace of the cluster, and the daemon is killed and serves
+again.
 
 ## Consequences
 

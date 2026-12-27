@@ -114,8 +114,9 @@ bundle's container running in the namespace the relay had, where nothing reaches
 it: the gateway finds the relay, and the relay finds no program (watched in CI on
 2026-12-27, Docker 29.4.2 with Compose 5.1.3). So `cloister cluster up` looks for
 a container left so, by what the engine says of when each was started, and stops
-it first (`leftBehind`, `cli/lib/cluster/compose-containers.mjs`). Then neither
-runs, and compose makes the two anew, in order
+it first (`leftBehind`, `cli/lib/cluster/compose-containers.mjs`). It stops one
+of which the engine does not say too, which costs that one a restart. Then
+neither runs, and compose makes the two anew, in order
 ([ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md) §8).
 
 ### 4. No bundle joins another's network namespace

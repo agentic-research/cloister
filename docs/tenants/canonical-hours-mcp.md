@@ -53,10 +53,9 @@ canonical-hours runs on Node via eve, in no bundle of this cluster, so no
 placement runs it. Under workerd the gateway reaches it through
 `CANONICAL_HOURS_MCP`: `task cluster:toml` writes that binding and an
 external service, `cloister.CANONICAL_HOURS_MCP`, into
-`gateway/config.capnp` from the input's `serviceBinding`, as it writes
-`LSP_MCP` for llo ([ADR-0075](../adr/0075-one-graph.md) §17). On
-Cloudflare, which has no external services, it reaches it over HTTP at the
-URL `urlBinding` names.
+`gateway/config.capnp` from the input's `serviceBinding`
+([ADR-0075](../adr/0075-one-graph.md) §17). On Cloudflare, which has no
+external services, it reaches it over HTTP at the URL `urlBinding` names.
 
 ## Resolver requirement
 

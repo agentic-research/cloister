@@ -20,7 +20,7 @@ const dir = mkdtempSync("/tmp/zz-runs-");
 const file = join(dir, "compose.yaml");
 // `tool` will not start over a file its last run left, as ley-line-open's daemon
 // will not, and it keeps a named volume and an anonymous one.
-const TOOL = "import os, time; kept = os.listdir('/data'); open('/data/' + str(len(kept)), 'x'); print('kept', kept, flush=True); open('/tmp/mine', 'x').write('x'); open('/scratch/mine', 'x').write('x'); time.sleep(3600)";
+const TOOL = "import os, time; kept = sorted(os.listdir('/data')); open('/data/' + str(len(kept)), 'x'); print('kept', kept, flush=True); open('/tmp/mine', 'x').write('x'); open('/scratch/mine', 'x').write('x'); time.sleep(3600)";
 const SLEEP = "import time; time.sleep(3600)";
 const PORT = 18977;
 writeFileSync(file, `name: ${PROJECT}

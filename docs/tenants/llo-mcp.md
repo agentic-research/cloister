@@ -29,22 +29,38 @@ daemon's.
 
 ## Run it
 
-It runs in no bundle, so no placement starts it, and a cluster under compose
-lists none of its tools ([ADR-0075](../adr/0075-one-graph.md) §17). A gateway
-you run on your own machine (`task dev`, or `task serve:local`) asks for it at
-port 8384, where
+This repository's cluster runs it as the bundle `llo`, from the image its
+`server.json` names, and so does the
+[`rosary-dev`](../../recipes/rosary-dev/README.md) recipe
+([ADR-0075](../adr/0075-one-graph.md) §21). A gateway you run on your own
+machine (`task dev`, or `task serve:local`) asks for it at port 8384, where
 [GETTING-STARTED.md §6](../../GETTING-STARTED.md#a-ley-line-open--for-lsp_-and-reparse--enrich--status)
 starts it.
 
+The bundle is given the workspace at `/work`
+([ADR-0078 §3](../adr/0078-needs-are-declared-once-every-placement-provides-them.md)),
+which it parses each time it starts, before it opens its port. Measured on a CI
+runner on 2026-12-27, v0.32.0 took 0.2 seconds over an empty workspace. Over
+this repository, 26 MB of tracked files, it took 31 seconds, 1.75 GiB of memory
+and 1.9 GB of its container's disk. To run without it, take out the bundle
+`llo`, the connection `llo-bundle` and the env row `LSP_MCP`, and run
+`cloister cluster generate`. The gateway then lists none of the daemon's tools.
+
+- It serves the files as it parsed them. To see what changed it asks git, and
+  its image has none, so in the bundle it reads a file another program writes
+  only when `reparse` is called.
+- Its image has no language server either, so in the bundle the `lsp_*` tools
+  find nothing. A daemon you start yourself runs the ones on its `PATH`.
 - It is started with `--mcp-no-auth`, which turns its own check off: by
   default it asks each request for a token, and the gateway has none to send.
-  So every program on the machine that reaches the port can call every tool,
-  `propose` included. `--mcp-groups lsp,query` serves those groups alone.
-- `--source <directory>` parses a source tree as it starts.
+  So every program that reaches the port can call every tool, `propose`
+  included. Under compose that is the gateway's host alone, and on your own
+  machine it is every program there. `--mcp-groups lsp,query` serves those
+  groups alone.
 
-While it is not running, the gateway leaves its tools out of the list and
-serves the others, and a call of one is answered `-32603`,
-`upstream unreachable`.
+While it is not running, or has not yet parsed the workspace, the gateway leaves
+its tools out of the list and serves the others, and a call of one is answered
+`-32603`, `upstream unreachable`.
 
 ## How the gateway reaches it
 

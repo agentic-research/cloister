@@ -129,7 +129,7 @@ services:
     labels:
       - "cloister.bundle=llo"
       - "cloister.tier=cluster"
-      - "cloister.description=ghcr.io/agentic-research/ley-line-open@sha256:5f6d824c6bcd5cf257ab2c28dea7034d5fb0c09c452d48edd392ca03bb0eef09 — Source as a tree: definitions, callers, a SQL view, and writes merged with what changed"
+      - "cloister.description=ghcr.io/agentic-research/ley-line-open@sha256:5f6d824c6bcd5cf257ab2c28dea7034d5fb0c09c452d48edd392ca03bb0eef09 — ley-line-open's daemon: the workspace parsed into a database, and writes of its files"
       - "cloister.colocated-inputs=llo"
     command:
       - "daemon"

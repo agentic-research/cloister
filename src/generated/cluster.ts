@@ -325,7 +325,7 @@ export const cluster: Cluster = {
     },
     {
       "name": "llo",
-      "description": "Source as a tree: definitions, callers, a SQL view, and writes merged with what changed",
+      "description": "ley-line-open's daemon: the workspace parsed into a database, and writes of its files",
       "tier": "cluster",
       "holdsCredential": [],
       "workerdServiceName": "",
@@ -374,7 +374,7 @@ export const cluster: Cluster = {
           "env": [],
           "entryPoint": "",
           "executionMode": "process",
-          "executionModeRationale": "It parses the workspace and serves its tools over HTTP. It needs, to run as a guest: its listener (8384) reached across placements, through the broker (ley-line-open-e2c5ce); and a service run with no wall-clock ceiling (ley-line-open-e6b1bb).",
+          "executionModeRationale": "It parses the workspace into a database many times the size of the source. It needs, to run as a guest: a disk to keep that on, since a guest's /tmp is its memory (ley-line-open#600); its listener (8384) reached across placements, through the broker (ley-line-open-e2c5ce); and a service run with no wall-clock ceiling (ley-line-open-e6b1bb).",
           "runs": "",
           "workspace": "write",
           "limits": {

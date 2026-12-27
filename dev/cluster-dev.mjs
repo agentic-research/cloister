@@ -34,8 +34,8 @@
  *   `cloister run` starts one (cli/lib/dev/wrangler-bin.mjs): the version its
  *   checkout pins, whatever wrangler the shell has on PATH. Each listens on
  *   this host's loopback, whatever that config says
- *   (cli/lib/dev/wrangler-listen.mjs). The mache and rosary bundles are spawned
- *   as their native binaries with the cluster.toml-declared args.
+ *   (cli/lib/dev/wrangler-listen.mjs). The mache, rosary and llo bundles are
+ *   spawned as their native binaries with the cluster.toml-declared args.
  * - **A missing program is surfaced, not fatal** — if `mache` isn't on
  *   PATH, or no wrangler is installed for a Worker's directory, that bundle
  *   is skipped, and the plan says what to install. The router still boots;
@@ -207,6 +207,7 @@ function devAddress(bundle, row) {
 //   - rosary:          native `rsry` binary (binary name differs from
 //                       bundle name; the convention is bundle-name →
 //                       known-binary mapping below)
+//   - llo:             native `leyline` binary, ley-line-open's daemon
 //
 // The bundle-name → binary mapping is intentionally explicit (not
 // "look up bundle name on PATH") because some bundles' names don't
@@ -220,9 +221,9 @@ function devAddress(bundle, row) {
  * and notme's Worker. Each is run by the wrangler installed for its directory.
  */
 const BUNDLE_TO_BIN = {
-  "llo":             "leyline",         // as rosary's does
   "mache":           "mache",
   "rosary":          "rsry",            // binary name differs from bundle name
+  "llo":             "leyline",         // the bundle is named for its input
 };
 
 /** A planned subprocess to spawn. */
