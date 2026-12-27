@@ -89,7 +89,7 @@ export const WORK = {
   ],
   MACHE_MCP: [["mache_find_definition", { symbol: "Greet" }, (said) => said.includes("greet.go")]],
   ROSARY_BUNDLE: [
-    ["rsry_bead_create", { repo_path: "/work", title: TITLE }, (said) => said.includes(TITLE)],
+    ["rsry_bead_create", { repo_path: "/work", title: TITLE, files: ["greet.go"] }, (said) => said.includes(TITLE)],
     ["rsry_bead_search", { repo_path: "/work", query: TITLE }, (said) => said.includes(TITLE)],
   ],
 };
