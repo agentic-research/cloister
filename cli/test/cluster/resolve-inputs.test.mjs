@@ -96,6 +96,24 @@ test("resolveInput: file:// — happy path returns resolved row with sha256", as
   }
 });
 
+test("resolveInput: a declared version is the one the server.json states, and the lock records that one whether one is declared or not (ADR-0026, amended 2026-12-27)", async () => {
+  const ref = "https://example.com/server.json";
+  const resolving = (version, stated) => resolveInput(specDefaults({ name: "tools", ref, version }), {
+    fetchImpl: async () => new Response(JSON.stringify({ name: "tools", ...stated, remotes: [{ type: "streamable-http" }] })),
+  });
+  for (const version of ["0.1.0", ""]) assert.equal((await resolving(version, { version: "0.1.0" })).resolved, "0.1.0", version);
+  assert.equal((await resolving("", {})).resolved, "");
+
+  // A range is a version no server.json states, and a number is no version: it is text.
+  for (const [version, stated, says] of [["0.2.0", { version: "0.1.0" }, '"0.1.0"'], ["^0.1", { version: "0.1.0" }, '"0.1.0"'], ["0.1.0", {}, "none"], ["1", { version: 1 }, "none"]]) {
+    await assert.rejects(resolving(version, stated), {
+      inputName: "tools",
+      detail: `cluster.toml declares version "${version}", and ${ref} states ${says}. The ref chooses the server.json: ` +
+        `declare the version it states, as it writes it, or a ref whose server.json states "${version}"`,
+    });
+  }
+});
+
 test("resolveInput: file:// — missing file errors with the path", async () => {
   await assert.rejects(
     () => resolveInput(specDefaults({ name: "missing", ref: "file:///does/not/exist" })),
@@ -136,12 +154,12 @@ test("resolveInput: https:// — happy path fetches + hashes", async () => {
     const row = await resolveInput(specDefaults({
       name: "remote",
       ref: "https://example.com/server.json",
-      version: "1.2.3",
+      version: "0.1.0",
     }));
 
     assert.equal(row.name, "remote");
     assert.equal(row.ref, "https://example.com/server.json");
-    assert.equal(row.resolved, "1.2.3");
+    assert.equal(row.resolved, "0.1.0");
     assert.equal(row.fetchedFrom, "https://example.com/server.json");
     assert.equal(row.bytes, payload.length);
     assert.equal(row.sha256, `sha256:${sha256hex(payload)}`);
@@ -242,7 +260,7 @@ test("buildLockfile: produces canonical document with schema marker + per-input 
       sha256: "sha256:abc", fetchedFrom: "file:///foo", signer: "", bytes: 42,
     },
     {
-      name: "beta", ref: "https://x/y", resolved: "^1.0",
+      name: "beta", ref: "https://x/y", resolved: "1.0.0",
       sha256: "sha256:def", fetchedFrom: "https://x/y", signer: "", bytes: 100,
     },
   ];

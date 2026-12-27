@@ -140,7 +140,7 @@ type InputSpec struct {
 	Name string `json:"name"`
 	// Where the input's server.json is read from: a file, https or github URL.
 	Ref string `json:"ref"`
-	// The version, or a semver range. Empty picks the latest, which is not recommended.
+	// The version its server.json states. The resolver refuses a server.json that states another. Empty checks none.
 	Version string `json:"version"`
 	// The expected digest, as 'sha256:<hex>'. The fetched bytes must match it. Empty means the resolver pins one in cluster.lock.toml.
 	Digest string `json:"digest"`
@@ -868,7 +868,7 @@ type ClusterLock struct {
 type LockedInput struct {
 	// The input's ref, as cluster.toml declares it.
 	Ref string `json:"ref"`
-	// The version cluster.toml declares for it.
+	// The version its server.json states.
 	Resolved string `json:"resolved"`
 	// The sha256 digest of the server.json fetched.
 	Sha256 string `json:"sha256"`

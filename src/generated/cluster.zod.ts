@@ -122,7 +122,7 @@ export const InputSpecSchema: z.ZodType<InputSpec> = z.lazy(() =>
     name: z.string().default(""),
     /** Where the input's server.json is read from: a file, https or github URL. */
     ref: z.string().default(""),
-    /** The version, or a semver range. Empty picks the latest, which is not recommended. */
+    /** The version its server.json states. The resolver refuses a server.json that states another. Empty checks none. */
     version: z.string().default(""),
     /** The expected digest, as 'sha256:<hex>'. The fetched bytes must match it. Empty means the resolver pins one in cluster.lock.toml. */
     digest: z.string().default(""),
@@ -1091,7 +1091,7 @@ export const LockedInputSchema: z.ZodType<LockedInput> = z.lazy(() =>
   z.object({
     /** The input's ref, as cluster.toml declares it. */
     ref: z.string().default(""),
-    /** The version cluster.toml declares for it. */
+    /** The version its server.json states. */
     resolved: z.string().default(""),
     /** The sha256 digest of the server.json fetched. */
     sha256: z.string().default(""),

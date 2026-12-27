@@ -83,12 +83,20 @@ export function inputSource(spec) {
 }
 
 /**
- * What an input's row, `[inputs.<name>]`, says of its declaration: the ref and
- * the version as cluster.toml writes them, and the URL its server.json is read
- * from (`inputSource`).
+ * What an input's row, `[inputs.<name>]`, says of its declaration: the ref as
+ * cluster.toml writes it, and the URL its server.json is read from
+ * (`inputSource`).
  */
 export function declaredRow(spec) {
-  return { ref: spec.ref, resolved: spec.version || "", fetchedFrom: inputSource(spec).url };
+  return { ref: spec.ref, fetchedFrom: inputSource(spec).url };
+}
+
+/**
+ * The version cluster.toml says an input's server.json states, or "" when it
+ * says none.
+ */
+export function declaredVersion(spec) {
+  return spec.version ?? "";
 }
 
 /**
@@ -127,7 +135,7 @@ export function declaredTransport(spec) {
  *   {
  *     name:         "<from spec>",
  *     ref:          "<from spec>",
- *     resolved:     "<scheme-specific identifier>",
+ *     resolved:     "<the version the server.json states>",
  *     sha256:       "<hex>",
  *     fetchedFrom:  "<absolute URL or path>",
  *     signer:       "" (Phase 3 will populate),
@@ -192,6 +200,20 @@ export async function resolveInput(spec, deps = {}) {
     doc = readServerJson(bytes);
   } catch (error) {
     throw new ResolveError(spec.name, `${named} is not a server.json: ${error.message}`);
+  }
+
+  // The ref chose the document, so a declared version is a check on it, as
+  // cargo checks a git dependency's against the version its Cargo.toml states:
+  // a ref moved alone, or a version moved alone, is refused.
+  const resolved = typeof doc.version === "string" ? doc.version : "";
+  const version = declaredVersion(spec);
+  if (version !== "" && version !== resolved) {
+    throw new ResolveError(
+      spec.name,
+      `cluster.toml declares version ${JSON.stringify(version)}, and ${named} states ` +
+      `${resolved === "" ? "none" : JSON.stringify(resolved)}. The ref chooses the server.json: declare the ` +
+      `version it states, as it writes it, or a ref whose server.json states ${JSON.stringify(version)}`,
+    );
   }
 
   let meta = null;
@@ -297,6 +319,7 @@ export async function resolveInput(spec, deps = {}) {
   return {
     name:              spec.name,
     ...declared,
+    resolved,
     sha256,
     signer:            "", // Interlace receipts will populate (future ADR-0026 phase)
     bytes:             bytes.length,

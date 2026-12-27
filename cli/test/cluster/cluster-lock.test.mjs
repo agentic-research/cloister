@@ -158,7 +158,8 @@ test("a change to any key an input takes is seen exactly when the resolver write
     ],
     version: [
       [(inputs) => { inputs.tools.version = "2.0.0"; }, ['input "tools": its version is "2.0.0", and the lock\'s is "1.0.0"']],
-      [(inputs) => { delete inputs.tools.version; }, ['input "tools": its version is "", and the lock\'s is "1.0.0"']],
+      // One that is not declared is not checked, and the lock records what the document states.
+      [(inputs) => { delete inputs.tools.version; }, []],
     ],
     digest: [
       [(inputs) => { inputs.tools.digest = digest; }, []],
