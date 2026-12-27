@@ -20,6 +20,7 @@ import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 
 import { namedExits } from "./lib/citations.mjs";
+import { splitFrontmatter } from "./lib/markdown.mjs";
 import { trackedFiles } from "./lib/tracked-files.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
@@ -68,8 +69,8 @@ export function treeOf(path, exits = RUST_EXITS) {
 /** Cloister's Rust ceiling in lines: `rust-budget` in ADR-0084's frontmatter. */
 export function rustBudget(root = ROOT) {
   const text = readFileSync(resolve(root, BUDGET_ADR), "utf8");
-  const block = /^---\n([\s\S]*?)\n---/.exec(text)?.[1];
-  const budget = block === undefined ? undefined : parseYaml(block)?.["rust-budget"];
+  const { frontmatter } = splitFrontmatter(text);
+  const budget = frontmatter === null ? undefined : parseYaml(frontmatter)?.["rust-budget"];
   if (!Number.isInteger(budget)) throw new Error(`${BUDGET_ADR} states no integer rust-budget in its frontmatter`);
   return budget;
 }
