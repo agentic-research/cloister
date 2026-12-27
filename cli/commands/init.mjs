@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 // `cloister init` scaffold subcommand (cloister-ca1dab). Its command line is
 // declared in cli/surface.mjs and parsed from there (cli/lib/flags.mjs,
 // ADR-0077 Part 3).
@@ -38,7 +37,6 @@ import { ClusterGenerationError, generateClusterArtifacts } from "../lib/cluster
 import { readLock } from "../lib/cluster/lockfile.mjs";
 import { parseTomlToCluster } from "../lib/cluster/toml-to-cluster.mjs";
 import { FlagsError, parseFlags } from "../lib/flags.mjs";
-import { startedAsScript } from "../lib/started-as-script.mjs";
 import { helpFor } from "../help.mjs";
 
 // ── Recipe discovery ──────────────────────────────────────────────────────
@@ -373,22 +371,15 @@ export async function withHostPort(source, port, recipe) {
 // ── Entrypoint ────────────────────────────────────────────────────────────
 
 /**
- * Accepts either:
- *   - `init --recipe X --out Y ...` (proper subcommand form), or
- *   - `--recipe X --out Y ...`      (legacy bare form, for `node cli/commands/init.mjs`).
- *
- * @param {readonly string[]} argv
+ * @param {readonly string[]} argv what follows `cloister init`
  * @param {{log?: (s: string) => void, errLog?: (s: string) => void}} [deps]
  * @returns {Promise<number>}
  */
 export async function main(argv, deps = {}) {
   const log = deps.log ?? ((s) => console.log(s));
   const errLog = deps.errLog ?? ((s) => console.error(s));
-  // Strip an `init` subcommand if present; flag-only invocations still
-  // route to runInit.
-  const rest = argv[0] === "init" ? argv.slice(1) : argv;
   // Help is the declaration's (cli/help.mjs), however main is reached.
-  const help = helpFor(["init", ...rest]);
+  const help = helpFor(["init", ...argv]);
   if (help !== undefined) {
     log(help);
     return 0;
@@ -407,7 +398,7 @@ export async function main(argv, deps = {}) {
 
   let opts;
   try {
-    opts = parseArgs(rest);
+    opts = parseArgs(argv);
   } catch (e) {
     if (e instanceof UsageError) return refuse(e);
     throw e;
@@ -420,12 +411,4 @@ export async function main(argv, deps = {}) {
     if (e instanceof UsageError) return refuse(e);
     throw e;
   }
-}
-
-// Run when invoked directly (handles both `node cli-init.mjs` and import).
-const invokedDirectly = startedAsScript(import.meta);
-
-if (invokedDirectly) {
-  // Drop `node` + script path; pass the rest to main.
-  process.exitCode = await main(process.argv.slice(2));
 }

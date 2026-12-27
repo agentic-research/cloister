@@ -141,7 +141,7 @@ export function isGitTracked(file, spawn = spawnSync, env = process.env) {
   return result.status === 0;
 }
 
-export async function main(argv = process.argv.slice(2), deps = {}) {
+export async function main(argv, deps = {}) {
   const log = deps.log ?? console.log;
   const errLog = deps.errLog ?? console.error;
   // Help is the declaration's (cli/help.mjs), however main is reached.
