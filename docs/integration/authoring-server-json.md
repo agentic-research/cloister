@@ -8,14 +8,14 @@ MCP server so cloister can consume it as an input and route its tools.
 A `server.json` is the standard [MCP registry](https://github.com/modelcontextprotocol/registry)
 document that describes an MCP server: its name, version, and how to
 reach it. cloister reads that document when you `cloister add` the server
-as an input. Those fields do not say which tools are the server's, so a
-small cloister-specific block under `_meta` names them.
+as an input. Those fields do not say which tools are the server's. A small
+cloister-specific block under `_meta` names them, and what each is listed under.
 
 **TL;DR:**
 - Add `_meta."art.cloister/v1".groups[]` to name your tools. Each group
   becomes **one** backend.
-- A `server.json` without it resolves with a warning, and the gateway
-  refuses the backend it gives (§5).
+- A `server.json` without it works too: its tools are listed under the name the
+  operator gives the input (§5).
 - Publish more than one image? Add `bundles[]` to say which bundle runs
   which (§4).
 - The wire schema (exhaustive field rules) lives in
@@ -51,10 +51,10 @@ root of the [rosary](https://github.com/agentic-research/rosary) repo:
 }
 ```
 
-That is enough for cloister to know the server and the image it runs as. What
-it is **not** enough for is *routing*: cloister sends a call to the backend
-that claims the tool's name, and none of these fields names one. The block of
-§2 does. rosary's has one group, with every `rsry_*` tool in it.
+That is enough for cloister to know the server and the image it runs as, and to
+serve its tools. None of these fields names a tool, so each would be listed
+under the input's name (§5). The block of §2 names them. rosary's has one group,
+with every `rsry_*` tool in it, so they keep the names rosary gives them.
 
 > **Vendor `_meta` is yours to use.** rosary also ships
 > `_meta."io.github.agentic-research.rosary/transports"` and
@@ -217,19 +217,20 @@ mcp-tool/v1 defines it.
 
 ## 5. What happens without the block
 
-A `server.json` with **no** `art.cloister/v1` block resolves: the lock records
-one backend for the input, which claims no name, and the resolver warns:
+A `server.json` with **no** `art.cloister/v1` block names no tools, so the lock
+records one backend for the input, with the input's name for a prefix, and the
+resolver says so:
 
 ```
-cloister: input <name>: no _meta.art.cloister/v1 — using
-single-backend fallback. For multi-group servers, ask the maintainer
-to add _meta.
+cloister: input crumb: its server.json has no _meta."art.cloister/v1", so it names no tools. The gateway lists each one the server lists, as crumb_<tool>. …
 ```
 
-`task cluster:toml` then refuses that backend: it has neither a prefix nor a
-claim, so no call could be told to be its. Add the block from §2, with one
-group if you want one backend. Serving a plain `server.json` as it is waits on
-`cloister-ca2582`.
+The gateway asks the server for its tools, lists `get` as `crumb_get`, and hands
+a call of `crumb_get` on as `get`. The names are the operator's then, since the
+input's name is: one that renames the input renames its tools. A server whose
+own tools start with that name already is listed with it twice
+(`crumb_crumb_get`). Add the block from §2 to name the tools yourself, with one
+group if you want one backend.
 
 ---
 

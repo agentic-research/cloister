@@ -18,10 +18,9 @@
 // declaration per group and records them in a `[[generatedBackends]]`
 // section in the lockfile. Operators commit that, the downstream
 // manifest emitter consumes it. When it carries no `_meta` block, the
-// resolver falls back to a single backend with `claims=[]`,
-// `handlesPrefix=""`, `dynamicTools=true` (legacy claim-all shape) and
-// logs a warning so the operator can ask the upstream MCP server author
-// to add a `_meta` block for finer-grained group composition.
+// input is one backend, whose tools are listed under the input's name, and
+// the resolver logs a warning, so the operator can ask the server's author
+// for a block that names them (ADR-0026, amended again 2026-12-27).
 //
 // Resolver schemes today, each read by its grammar before anything is
 // fetched (`readRef`, ADR-0026, amended 2026-12-23):
@@ -229,13 +228,12 @@ export async function resolveInput(spec, deps = {}) {
     }
   } else {
     generatedBackends = deriveGeneratedBackends(spec, null, doc);
-    // Warn so the operator knows they're getting a single backend
-    // rather than a partitioned set. README §"Heuristic fallback":
-    // the fallback exists + emits a warning + does NOT fail the build.
+    // mcp-tool/v1 §"Heuristic fallback": a server.json without the block is
+    // no error, is one backend, and is warned of.
     console.warn(
-      `cloister: input ${spec.name}: no _meta.art.cloister/v1 — ` +
-      `using single-backend fallback. For multi-group servers, ask the ` +
-      `maintainer to add _meta.`,
+      `cloister: input ${spec.name}: its server.json has no _meta."art.cloister/v1", so it names no tools. ` +
+      `The gateway lists each one the server lists, as ${spec.name}_<tool>. To name them, or to group them, ` +
+      `ask the maintainer to add the block (docs/integration/authoring-server-json.md §2).`,
     );
   }
 
@@ -575,11 +573,12 @@ export function readServerJson(bytes) {
 //   group.upstreamNames    → backend.claims (P1 schema slot)
 //   (always)               → backend.dynamicTools = true
 //
-// When _meta is absent, the resolver falls back to a single backend with
-// `claims=[]`, `handlesPrefix=""`, `dynamicTools=true` (legacy
-// claim-everything shape) and warns the operator, as mcp-tool/v1 has it for
-// a server.json whose block is absent. Bytes that are no server.json are
-// refused before anything reads them (`readServerJson`).
+// When _meta is absent, the input is one backend, which lists what its server
+// lists under the input's name (`handlesPrefix` and `stripPrefix`
+// `<input>_`, no claims, `dynamicTools=true`), and the resolver warns the
+// operator, as mcp-tool/v1 has it for a server.json whose block is absent.
+// Bytes that are no server.json are refused before anything reads them
+// (`readServerJson`).
 
 /**
  * Parse the `_meta.art.cloister/v1` block out of an MCP `server.json`, as
@@ -1571,8 +1570,7 @@ export function declaredTransportTypes(doc) {
  * Derive `[[generatedBackends]]` rows from a resolved input spec, its
  * (already-validated) `_meta.art.cloister/v1` block and its server.json, as
  * `readServerJson` reads it. When `meta` is `null` (the server.json carries
- * no block), emits the heuristic-fallback single-backend row with
- * `claims=[]`, `handlesPrefix=""`, `dynamicTools=true`.
+ * no block), emits one row, whose prefix is the input's name, with no claims.
  *
  * Each row carries `input` so operators can trace back to the source
  * [inputs.<name>] block, plus `urlBinding`/`serviceBinding` inherited
@@ -1651,14 +1649,17 @@ export function deriveGeneratedBackends(spec, meta, doc) {
   const transportFields = { ...transport, ...(requiresSession ? { requiresSession: true } : {}) };
 
   if (meta === null) {
-    // Heuristic fallback: one backend, claims=[] (legacy claim-all),
-    // handlesPrefix="", dynamicTools=true. Per the README §"Heuristic
-    // fallback": the resolver falls back to a documented single-backend
-    // default + warning when _meta.art.cloister/v1 is absent.
+    // No group says which tools are the server's, or what they are listed
+    // under. A call is told to be an upstream's by the name it was listed
+    // under (ADR-0006), so the input's own name is that: unique in the
+    // cluster, and the operator's. mcp-tool/v1 leaves the shape to the
+    // resolver (§"Heuristic fallback"; ADR-0026, amended again 2026-12-27).
+    const prefix = `${spec.name}_`;
     return [{
       input:          spec.name,
       name:           spec.name,
-      handlesPrefix:  "",
+      handlesPrefix:  prefix,
+      stripPrefix:    prefix,
       claims:         [],
       dynamicTools:   true,
       ...transportFields,

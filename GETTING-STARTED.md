@@ -1309,7 +1309,9 @@ To add a service (`rsry_*`, `mache_*`, `crumb_*`, …):
 
    `task cluster:resolve` pins it in `cluster.lock.toml` and writes one
    `[[generatedBackends]]` row for each tool group its `server.json`
-   declares ([authoring-server-json.md](docs/integration/authoring-server-json.md)).
+   declares. One that declares none gets one row, and its tools are listed
+   under the input's name
+   ([authoring-server-json.md](docs/integration/authoring-server-json.md)).
    `task cluster:toml` adds each row to the `/mcp` route as an `mcpProxy`
    backend. A generated backend replaces one of the same name declared by
    hand, with a warning.
