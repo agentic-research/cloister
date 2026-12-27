@@ -61,7 +61,7 @@ function fixture() {
         ports: [{ name: "http", port: 7000, appProtocol: "art.http", expose: "cluster", socket: "" }],
         placements: [
           { env: "dev", kind: "microvm" },
-          { env: "compose", kind: "compose", sharesNetworkOf: "gateway" },
+          { env: "compose", kind: "compose" },
           {
             env: "prod",
             kind: "kubernetes",
@@ -87,6 +87,20 @@ test("a bundle's row states its tier, its kind, its ports and its description, a
   assert.ok(page.includes("| A tool \\| with a pipe |"));
   assert.ok(page.includes("- **`gateway`**: Mediates every call.\n  One per cluster."), "a rationale's lines stay in its item");
   assert.ok(!page.includes("- **`tool`**"), "a cluster-tier bundle states no hypervisor rationale");
+});
+
+test("every field of the schema's PortSpec changes what a bundle's row says of a port that sets it", () => {
+  const port = { name: "http", port: 8080, appProtocol: "art.http", expose: "edge", socket: "", loopbackOnly: true };
+  const withPort = (fields) => {
+    const cluster = fixture();
+    cluster.connections = [];
+    cluster.bundles[0].ports = [{ ...port, ...fields }];
+    return render(cluster);
+  };
+  assert.ok(withPort({}).includes("| `http`: TCP 8080, `art.http`, exposed `edge`, served on loopback alone |"));
+  const other = { name: "web", port: 9000, appProtocol: "art.http2", expose: "cluster", socket: "/run/s/web.sock", loopbackOnly: false };
+  assert.deepEqual(Object.keys(tomlSchema().$defs.PortSpec.properties).sort(), Object.keys(other).sort(), "this test sets every field the schema declares, and no other");
+  for (const [field, value] of Object.entries(other)) assert.notEqual(withPort({ [field]: value }), withPort({}), `a port's "${field}" is on the page`);
 });
 
 test("a Worker inside another bundle's workerd says whose, and runs where that bundle does (ADR-0089)", () => {
@@ -146,7 +160,7 @@ test("each environment cluster.toml names is a column, and every placement row i
   const page = render(fixture());
   assert.ok(page.includes("| Bundle | `compose` | `dev` | `prod` |"));
   assert.ok(page.includes(
-    "| `tool` | `compose`, in `gateway`'s network namespace | `microvm` " +
+    "| `tool` | `compose` | `microvm` " +
     "| `kubernetes`, named `tool-prod` there, manifest `k8s/tool.yaml`, port `http` dialled on 80 and exposed `edge` |",
   ));
   assert.ok(
@@ -163,7 +177,6 @@ const FULL_ROW = Object.freeze({
   manifest: "k8s/tool.yaml",
   extraManifests: ["k8s/tool-config.yaml", "k8s/tool-secret.yaml"],
   name: "tool-prod",
-  sharesNetworkOf: "gateway",
   container: "serve",
   ports: [{ name: "http", port: 80, expose: "edge" }, { name: "admin", port: 0, expose: "cluster" }],
   secrets: [
@@ -182,7 +195,7 @@ function withRow(row) {
 test("a placement row's cell states every field the row sets", () => {
   // The fixture's connection targets env "compose", where this bundle has no row.
   assert.ok(withRow(FULL_ROW).includes(
-    "| `tool` | not placed | `kubernetes`, named `tool-prod` there, in `gateway`'s network namespace, manifest `k8s/tool.yaml`, " +
+    "| `tool` | not placed | `kubernetes`, named `tool-prod` there, manifest `k8s/tool.yaml`, " +
     "extra manifests `k8s/tool-config.yaml` and `k8s/tool-secret.yaml`, its container is `serve`, " +
     "port `http` dialled on 80 and exposed `edge`, port `admin` exposed `cluster`, " +
     "`TOKEN` reads secret `tool-token-prod`, `KEY` reads key `3`, `BOTH` reads secret `both-prod`, key `latest` |",
@@ -194,7 +207,7 @@ test("every field of the schema's PlacementSpec changes the cell of a row that s
   assert.deepEqual([...fields].sort(), Object.keys(FULL_ROW).sort(), "FULL_ROW sets every field the schema declares, and no other");
   assert.deepEqual(Object.keys(PLACEMENT_FACTS).sort(), [...fields].sort(), "PLACEMENT_FACTS words every field the schema declares, and no other");
   // `env` is the column, and `kind` is what a cell with no other fact still says.
-  const unset = { manifest: "", extraManifests: [], name: "", sharesNetworkOf: "", container: "", ports: [], secrets: [] };
+  const unset = { manifest: "", extraManifests: [], name: "", container: "", ports: [], secrets: [] };
   for (const field of fields.filter((f) => f !== "env" && f !== "kind")) {
     assert.ok(Object.hasOwn(unset, field), `this test knows what an unset "${field}" is`);
     assert.notEqual(withRow({ ...FULL_ROW, [field]: unset[field] }), withRow(FULL_ROW), `a row's "${field}" is on the page`);

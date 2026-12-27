@@ -65,28 +65,6 @@ export function composeView(cluster, env = COMPOSE_ENV) {
 }
 
 /**
- * Which bundle's network namespace each bundle joins under compose: the one
- * its compose placement names in `sharesNetworkOf` (ADR-0075 §8). No bundle
- * joins one by its name. The rule that put `mache` in `cloister-router`'s
- * namespace, in a cluster with no placement row, is retired, and a cluster it
- * applied to is refused when it is parsed (`assertNoNamespaceByName`,
- * ADR-0075 §16).
- *
- * @param {object} cluster a parsed cluster (or the view's)
- * @param {string} [env] the compose env
- * @returns {Map<string, string>} bundle name → the bundle it joins. A bundle
- *   with a network of its own is absent.
- */
-export function namespaceHosts(cluster, env = COMPOSE_ENV) {
-  const hosts = new Map();
-  for (const b of (cluster.bundles ?? []).filter(isExternal)) {
-    const host = (b.placements ?? []).find((p) => p.env === env)?.sharesNetworkOf ?? "";
-    if (host !== "") hosts.set(b.name, host);
-  }
-  return hosts;
-}
-
-/**
  * The variable that holds each secret `bundles` read in the compose env
  * (ADR-0074 §4, amendments of 2026-12-09 and 2026-12-19). Compose takes a
  * secret from a variable of the environment it runs in, and a run of the

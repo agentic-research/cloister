@@ -18,7 +18,7 @@ applied to a different place:
 | inside another bundle's workerd (two Workers of one host) | the edge does not leave the process. It is a service binding, written into the host's config from the declared connection. The rail that shows the config gives the target Worker no other way in is not built | `none` |
 | the compose cluster (`cluster up`), a socket in a directory of its own | the directory is a volume mounted only into the bundle that binds there and the bundles wired to it. Holding the mount is the grant | `capability` |
 | the compose cluster, an HTTP port | the wire is a network of its two ends alone, no container is on a shared one, and ports are published on the host's loopback | `capability` |
-| the compose cluster, a shared socket directory or a shared network namespace | each bundle is handed the address of what it is wired to, and so can whoever else is in that directory or namespace | `none` |
+| the compose cluster, a shared socket directory | each bundle is handed the address of what it is wired to, and whoever else is in that directory can reach it too | `none` |
 
 Strength says whether a bundle that is not the declared caller holds anything
 to dial. It does not say what that rests on. A microVM has its own kernel; the
@@ -75,17 +75,17 @@ Workers in production.
 Stated here because a reader would otherwise find them one at a time
 ([ADR-0075](adr/0075-one-graph.md) §4):
 
-- **An edge under compose is held unless something is shared.** A socket in
-  a directory another bundle binds in is not held. Neither is an HTTP
-  connection with an end whose network namespace another container shares,
-  which is true of both HTTP connections in this repository's own cluster:
-  mache declares that it joins the gateway's namespace, because it serves
-  only on loopback ([ADR-0075](adr/0075-one-graph.md) §16). Each connection
-  that is held declares `minStrength = "capability"`, so
-  `cluster generate` refuses a change that weakens it.
+- **An edge under compose is held unless a socket directory is shared.** A
+  socket in a directory another bundle binds in is not held. An edge over a
+  port is, by a network of its two ends, this repository's own three among
+  them; one that leaves a workerd is the next item's. Each that is held
+  declares `minStrength = "capability"`, so `cluster generate` refuses a change
+  that weakens it. A program that serves on loopback alone, as mache does, says so
+  on its port, and compose presents the port with a relay
+  ([ADR-0091](adr/0091-a-port-served-on-loopback-alone-is-presented-by-its-placement.md)).
   A caller that relays (the companion) extends its reach to whoever can
-  reach it. `cluster graph` says which, and
-  `task smoke:compose-hold` tries it against running containers.
+  reach it. `cluster graph` says which, and `task smoke:compose-hold` and
+  `task smoke:compose-serves` try it against running containers.
 - **An edge inside one workerd is held by its binding, in the config
   `cloister cluster generate` renders.** A connection between two bundles of
   one host is lowered to a service binding. To a Worker the gateway's host
@@ -826,11 +826,13 @@ graph TB
         WD["/usr/bin/workerd"]
         JS["/usr/share/cloister/index.js<br/>(the Worker bundle, with its wasm modules beside it)"]
         CODE["/usr/share/cloister/code.capnp<br/>(the Worker's code, as constants)"]
+        RELAY["/usr/share/cloister/relay.capnp<br/>(what compose's relays serve)"]
         CFG["/etc/cloister/config.capnp<br/>(the cluster directory's gateway/, given read-only)"]
         DATA["/data<br/>(the gateway's declared state, a volume: Durable Object SQLite)"]
         CODE --- JS
         CFG -->|"imports /cloister/code.capnp"| CODE
         WD --- CFG
+        WD --- RELAY
         WD -.->|"reads / writes"| DATA
     end
 
@@ -847,7 +849,10 @@ What `task image` produces:
   `code.capnp`, which `gen/emit-workerd-code.mjs` writes. The binary is the
   one `pnpm-lock.yaml` resolves, which is the one the tests run
   (`lint/test/image-workerd.test.mjs`)
-- no config. Every placement gives the bundle that runs the gateway its
+- `relay.capnp`, the config of a relay: a second container of this image, which
+  compose runs beside a bundle whose program serves a port on loopback alone
+  ([ADR-0091](adr/0091-a-port-served-on-loopback-alone-is-presented-by-its-placement.md))
+- no config of the gateway's. Every placement gives the bundle that runs the gateway its
   cluster directory's `gateway/` at `/etc/cloister`, read-only (ADR-0090 §4);
   compose mounts it, and the `cluster.toml` parser refuses to place the
   gateway where nothing gives it (`assertGatewayHost`,

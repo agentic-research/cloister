@@ -518,7 +518,9 @@ jobs:
   # cluster.lock.toml pins, from the compose file cluster.toml renders. Every
   # other test puts a stand-in in an upstream's place or runs its binary by
   # hand, and neither sees a command the image does not take, a transport it
-  # does not serve, or a file it is not given (ADR-0075 §19).
+  # does not serve, or a file it is not given (ADR-0075 §19). It then dials
+  # what each held edge reaches from every other bundle's network namespace,
+  # and kills each container and starts it again with `cluster up` (ADR-0091).
   compose-serves:
     name: compose-serves (start the default cluster from the images it pins, and call its tools)
     needs: [lint]
@@ -589,7 +591,7 @@ jobs:
       - name: Build the gateway's image from this checkout
         run: task image:load
 
-      - name: Start the default cluster, and have its gateway serve every tool it declares
+      - name: Start the default cluster, have its gateway serve every tool it declares, and start each container again once it is killed
         run: task smoke:compose-serves
 
   # The same, for the Knative lowering and for edges between the two

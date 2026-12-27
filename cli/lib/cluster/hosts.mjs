@@ -354,6 +354,7 @@ export function hostedPortProblem(b, p) {
     return `${inside}, so its port takes no number and no socket: it is the Worker's default entrypoint, reached through a service binding (ADR-0089 §3)`;
   }
   if ((b.ports ?? []).length > 1) return `${inside}. It has one default entrypoint, so it declares one port, and it declares ${b.ports.length} (ADR-0089 §3)`;
+  if (p.loopbackOnly === true) return `${inside}, so it serves its port on no address, and loopbackOnly says nothing of it (ADR-0089 §3)`;
   if (p.expose === "edge") return `${inside}, so nothing publishes its port on the host's loopback. Expose it "cluster", and reach it from a Worker of the same host (ADR-0089 §3)`;
   if (!BINDING_PROTOCOLS.includes(p.appProtocol)) {
     return `${inside}, so its port is reached through a service binding, which carries ${BINDING_PROTOCOLS.join(" and ")}, not ${JSON.stringify(p.appProtocol)} (ADR-0089 §3)`;

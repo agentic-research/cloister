@@ -8,7 +8,7 @@
 # Runs the bundles placed "compose" for env "compose".
 #
 # Not pinned by digest, so each runs whatever its tag names when compose starts it (ADR-0083):
-#   - cloister:0.1.0 (cloister-router)
+#   - cloister:0.1.0 (cloister-router, mache.mcp)
 #   - notme:0.1.0 (notme-identity)
 #   - mache:0.8.0 (mache)
 #   - rosary:0.2.0 (rosary)
@@ -30,10 +30,11 @@ services:
       - "--experimental"
       - "-I/usr/share"
       - "/etc/cloister/config.capnp"
-      - "--external-addr=cloister.MACHE_MCP=127.0.0.1:7532"
+      - "--external-addr=cloister.MACHE_MCP=mache:7532"
       - "--external-addr=cloister.ROSARY_BUNDLE=rosary:8383"
       - "--external-addr=cloister.NOTME=notme-identity:8788"
     networks:
+      - edge-cloister-router-mache
       - edge-cloister-router-notme-identity
       - edge-cloister-router-rosary
     ports:
@@ -42,7 +43,7 @@ services:
       - cloister-do:/data
       - "./gateway:/etc/cloister:ro"
     environment:
-      - "CLOISTER_AUTHORITIES={\"MACHE_MCP\":\"127.0.0.1:7532\",\"ROSARY_BUNDLE\":\"rosary:8383\",\"NOTME\":\"notme-identity:8788\"}"
+      - "CLOISTER_AUTHORITIES={\"MACHE_MCP\":\"mache:7532\",\"ROSARY_BUNDLE\":\"rosary:8383\",\"NOTME\":\"notme-identity:8788\"}"
       - "CLOISTER_NAMES=cloister-router"
 
   notme-identity:
@@ -66,8 +67,26 @@ services:
     command:
       - "serve"
       - "--http"
-      - "127.0.0.1:7532"
-    network_mode: "service:cloister-router"
+      - "127.0.0.1:7533"
+    network_mode: "service:mache.mcp"
+    # not published: port "mcp" (7532) is exposed "cluster", so it is reached through the connections to this bundle only. expose = "edge" publishes it on 127.0.0.1
+
+  mache.mcp:
+    image: cloister:0.1.0
+    pull_policy: never
+    labels:
+      - "cloister.bundle=mache"
+      - "cloister.relay=mcp"
+      - "cloister.description=cloister:0.1.0 — presents port \"mcp\" of \"mache\", which its program serves on loopback alone (ADR-0091)"
+    command:
+      - "serve"
+      - "/usr/share/cloister/relay.capnp"
+      - "--socket-addr=port=0.0.0.0:7532"
+      - "--external-addr=program=127.0.0.1:7533"
+    networks:
+      edge-cloister-router-mache:
+        aliases:
+          - mache
 
   rosary:
     image: rosary:0.2.0
@@ -99,6 +118,9 @@ volumes:
     driver: local
 
 networks:
+  edge-cloister-router-mache:
+    # cloister-router → mache
+    driver: bridge
   edge-cloister-router-notme-identity:
     # cloister-router → notme-identity
     driver: bridge

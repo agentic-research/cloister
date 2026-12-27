@@ -129,8 +129,8 @@ async function declaredRoutes() {
 
 // ── Compose YAML — the names of its services ─────────────────────────────
 //
-// Read with the yaml package's parser. Service names are the only thing this
-// lint needs. Volumes / environment / labels are not inspected here.
+// Read with the yaml package's parser: each service's name, and the label
+// that says a service is a relay.
 function readComposeServices() {
   const path = resolve(REPO, "cluster.compose.yaml");
   if (!existsSync(path)) {
@@ -138,7 +138,10 @@ function readComposeServices() {
       `cluster.compose.yaml missing at ${path} — run \`task cluster:emit\` first`,
     );
   }
-  return Object.keys(parseYaml(readFileSync(path, "utf8"))?.services ?? {});
+  // A relay is a container of the bundle whose port it presents (ADR-0091),
+  // and that bundle's page is its own.
+  const relay = (service) => (service.labels ?? []).some((label) => label.startsWith("cloister.relay="));
+  return Object.entries(parseYaml(readFileSync(path, "utf8"))?.services ?? {}).filter(([, service]) => !relay(service)).map(([name]) => name);
 }
 
 // ── Name → expected doc path ─────────────────────────────────────────────

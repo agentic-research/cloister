@@ -136,10 +136,9 @@ rosary's user can write it and the directory it is in.
 The gateway checks each call's lease and its scope at `/mcp`
 ([ADR-0007](../adr/0007-interlace-substrate.md)) before it asks rosary.
 Rosary's own server takes no credential, so whoever reaches its port can call
-it. Under compose that is the gateway, and mache, which shares the gateway's
-network namespace and so its networks (`cloister cluster graph` says so of the
-edge; [ADR-0075 §16, §19](../adr/0075-one-graph.md)). A deployment where others
-reach it needs a credential on that wire, which would come from the vault
+it. Under compose that is the gateway alone, the one other bundle on its network
+(`cloister cluster graph` says so of the edge). A deployment where others reach
+it needs a credential on that wire, which would come from the vault
 ([ADR-0024](../adr/0024-credential-isolation-capability.md)). None is declared
 today.
 
