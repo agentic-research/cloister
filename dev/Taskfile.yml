@@ -286,6 +286,11 @@ tasks:
     cmds:
       - node dev/compose-up-images.mjs
 
+  smoke:compose-serves:
+    desc: "Start a cluster this repository ships from the images it pins, in a directory of its own, and have its gateway serve what it declares (ADR-0075 §19): every service runs and goes on running, the gateway relays its own notme's CA bundle and refuses a call with no authority pinned, and with one pinned a leased caller is listed exactly the tools declared of each upstream a bundle runs, and a tool of each does its work on the workspace. This checkout's cluster, or the recipe named (task smoke:compose-serves -- agent-cluster). Run in CI by the compose-serves job. Needs docker with the compose plugin, and `task image:load` first."
+    cmds:
+      - node dev/compose-serves.mjs {{.CLI_ARGS}}
+
   smoke:lowered-drafted:
     desc: "One system in GCP and on kind, held to one declaration: `inspect --draft` writes cluster.toml from the rendered Terraform plan in test/e2e/drafted-kind, the plan is checked against it and holds nothing undeclared or contradicted (each edge evidenced by an address and an invoker grant, and each workload running what its bundle declares), it is lowered unedited and applied to a kind cluster, and the same graph is observed there (declared caller connects, declared Job completes, undeclared pod is refused), with the server given the CPU and memory the plan gives it in GCP (ADR-0088). GCP calls its workloads other names than their bundles: `--bundle` drafts each as its bundle and the check joins by GCP's names. A job that runs two containers runs the one `--container` names. Needs kind, kubectl, docker. Runs in the lowered-kind CI job."
     cmds:
@@ -301,6 +306,12 @@ tasks:
   # `task apk:keygen` once, then `task image` whenever you want to rebuild.
   # Output: cloister.tar — an OCI image you can `docker load` or push.
 
+  image:tools:
+    desc: "Install melange and apko, which build the image, at the versions its recipes were built with. Go's checksum database holds each module to what everyone else was given."
+    cmds:
+      - go install chainguard.dev/melange@v0.48.2
+      - go install chainguard.dev/apko@v1.2.2
+
   apk:keygen:
     desc: "Generate the melange signing key, once. `melange keygen` writes a new key over one that is there, and every package is signed with it, so the command makes none while melange.rsa and melange.rsa.pub are both there. The guard is the command's, not a `status:`, so no run of Task replaces the key, `--force` included: remove both files to make a new one."
     cmds:
@@ -312,9 +323,14 @@ tasks:
     # Worker imports from where worker:wasm puts them.
     deps: [apk:keygen, worker:wasm]
     cmds:
+      # --runner docker: melange runs its steps in a container, whatever the
+      # host. Its own choice on Linux is bubblewrap, which needs a user
+      # namespace the host may refuse, and docker is what the image is loaded
+      # into next.
       - mkdir -p ./packages
       - |
         melange build melange.yaml \
+          --runner docker \
           --signing-key melange.rsa \
           --arch "$(uname -m | sed 's/aarch64/aarch64/;s/x86_64/x86_64/')" \
           --out-dir ./packages
