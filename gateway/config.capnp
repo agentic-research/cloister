@@ -96,8 +96,6 @@ const config :Workerd.Config = (
     ( name = "cloister.ROSARY_BUNDLE", external = ( address = "127.0.0.1:0", http = () ) ),
     # Generated from cluster.toml (ADR-0075 §14): bundle "cloister-router", connection "notme".
     ( name = "cloister.NOTME", external = ( address = "127.0.0.1:0", http = () ) ),
-    # Generated from cluster.toml (ADR-0075 §14): bundle "cloister-router", connection "companion".
-    ( name = "cloister.COMPANION", external = ( address = "127.0.0.1:0", http = () ) ),
     # Generated from cluster.toml (ADR-0075 §14): input "llo", serviceBinding "LSP_MCP".
     ( name = "cloister.LSP_MCP", external = ( address = "127.0.0.1:0", http = () ) ),
     # Generated from cluster.toml (ADR-0075 §14): input "canonical-hours", serviceBinding "CANONICAL_HOURS_MCP".
@@ -322,8 +320,6 @@ const cloisterWorker :Workerd.Worker = (
     ( name = "ROSARY_BUNDLE", service = "cloister.ROSARY_BUNDLE" ),
     # Generated from cluster.toml (ADR-0075 §14): connection "notme".
     ( name = "NOTME", service = "cloister.NOTME" ),
-    # Generated from cluster.toml (ADR-0075 §14): connection "companion".
-    ( name = "COMPANION", service = "cloister.COMPANION" ),
     # Generated from cluster.toml (ADR-0075 §14): input "llo", serviceBinding "LSP_MCP".
     ( name = "LSP_MCP", service = "cloister.LSP_MCP" ),
     # Generated from cluster.toml (ADR-0075 §14): input "canonical-hours", serviceBinding "CANONICAL_HOURS_MCP".

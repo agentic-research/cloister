@@ -13,14 +13,13 @@ For the commands that start the cluster, see [`docs/deployment/cluster-in-a-pod.
 |---|---|---|---|---|
 | `cloister-router` | hypervisor | `external`, runs workerd; its own Worker is `cloister` | `mcp`: TCP 8787, `art.http`, exposed `edge` | Gateway: the MCP edge, and the Durable Objects that hold its state |
 | `notme-identity` | hypervisor | `external` | `http`: TCP 8788, `art.http`, exposed `cluster` | Identity authority — Signet master CA, lease cert mint |
-| `notme-proxy` | hypervisor | `external` | `ipc`: socket `/run/cloister-uds/companion.sock`, `art.http`, exposed `cluster` | cloister-companion — UDS bridge for workerd (X-Cloister-Transport: uds) and mTLS forward proxy holding the bridge cert |
 | `mache` | cluster | `external` | `mcp`: TCP 7532, `art.http`, exposed `cluster` | Code intelligence — symbol search, definitions, callgraph |
-| `rosary` | cluster | `external` | `mcp`: socket `/run/cloister-uds/rosary/rosary.sock`, `art.http`, exposed `cluster` | Bead orchestrator — `rsry_bead_*` MCP tools, agent dispatch |
+| `rosary` | cluster | `external` | `mcp`: TCP 8383, `art.http`, exposed `cluster` | Bead orchestrator — `rsry_bead_*` MCP tools, agent dispatch |
 
 A bundle's kind, as [`manifest/cluster.capnp`](../../manifest/cluster.capnp) declares it:
 
 - `workerd`: A bundle that runs as a Worker inside another bundle's workerd. No bundle here is one.
-- `external`: A bundle that runs its own image, as a process placed in each environment. Here: `cloister-router`, `notme-identity`, `notme-proxy`, `mache`, `rosary`.
+- `external`: A bundle that runs its own image, as a process placed in each environment. Here: `cloister-router`, `notme-identity`, `mache`, `rosary`.
 
 A bundle whose image runs workerd, as the gateway's does, is `external`, and names its own Worker in `workerdServiceName`. A `workerd` bundle is a Worker inside such a bundle's workerd, and names that bundle as its host. workerd is a program a placed process runs, not a place to run one ([ADR-0089](../adr/0089-workerd-is-a-runtime-inside-a-placed-bundle.md)).
 
@@ -32,7 +31,6 @@ Each says so in its `hypervisorRationale`:
 
 - **`cloister-router`**: Mediates trust (lease verification, attestation rows, cross-DO handoff per ADR-0012). Compromise blast radius is multi-bundle (holds VAULT_STORE + every DO namespace). Singleton: the only TCP listener for external traffic (/mcp, /interlace/peers/{fp}). Three-criterion test per ADR-0011.
 - **`notme-identity`**: Identity authority: mints lease certs against the master CA. Mediates trust (every authenticated request transits a lease this bundle minted). Compromise blast radius is cluster-wide (forge any peer's identity). Singleton per cluster (one master CA). Three-criterion test per ADR-0011, expanded in ADR-0018.
-- **`notme-proxy`**: Holds the bridge cert + private key in process memory and presents them on outbound TLS, so no Worker ever holds a credential (notme/proxy README, two-plane model). Every attested egress and every UDS dial from workerd transits this bundle, so it mediates trust and its compromise blast radius is every upstream the cluster reaches. Singleton per host: one socket, one cert. Three-criterion test per ADR-0011; companion role per ADR-0005 (cloister-46fc1a, cloister-4cdba5).
 
 ## Where each bundle runs
 
@@ -42,7 +40,6 @@ One column for each environment `cluster.toml` names. A bundle with no placement
 |---|---|---|
 | `cloister-router` | `compose` (no placement row) | `compose` (no placement row) |
 | `notme-identity` | `compose` (no placement row) | `compose` (no placement row) |
-| `notme-proxy` | `compose` (no placement row) | `compose` (no placement row) |
 | `mache` | `compose`, in `cloister-router`'s network namespace | `microvm` |
 | `rosary` | `compose` (no placement row) | `compose` (no placement row) |
 
@@ -57,32 +54,22 @@ cloister cluster graph --env compose
 ```
 
 ```text
-5 edges for env "compose": 3 capability, 0 policy, 2 none
+3 edges for env "compose": 0 capability, 0 policy, 3 none
 
 cloister-router → mache   [none]   connection "mache-bundle"
   role:    wire, from the hypervisor tier to the cluster tier
   carried: compose → compose, port "mcp", http://127.0.0.1:7532
   held by: "mache" runs inside "cloister-router"'s network namespace. Who else reaches it depends on the address it listens on, and compose does not constrain that: on any address but loopback, every container on a network "cloister-router" is on can
 
-cloister-router → rosary   [capability]   connection "rosary-bundle"
+cloister-router → rosary   [none]   connection "rosary-bundle"
   role:    wire, from the hypervisor tier to the cluster tier
-  carried: compose → compose, port "mcp", socket /run/cloister-uds/rosary/rosary.sock
-  held by: /run/cloister-uds/rosary is mounted only into "rosary" and its declared callers "cloister-router" and "notme-proxy": a bundle with no connection to the socket has no path to it. A caller that relays requests extends this to whoever can reach it, which is that caller's own edge
+  carried: compose → compose, port "mcp", http://rosary:8383
+  held by: "mache" shares the network namespace of an end of this connection, so it is on network edge-cloister-router-rosary too, with no connection to "rosary"
 
 cloister-router → notme-identity   [none]   connection "notme"
   role:    peer, both ends in one tier
   carried: compose → compose, port "http", http://notme-identity:8788
   held by: "mache" shares the network namespace of an end of this connection, so it is on network edge-cloister-router-notme-identity too, with no connection to "notme-identity"
-
-cloister-router → notme-proxy   [capability]   connection "companion"
-  role:    peer, both ends in one tier
-  carried: compose → compose, port "ipc", socket /run/cloister-uds/companion.sock
-  held by: /run/cloister-uds is mounted only into "notme-proxy" and its declared caller "cloister-router": a bundle with no connection to the socket has no path to it. A caller that relays requests extends this to whoever can reach it, which is that caller's own edge
-
-notme-proxy → rosary   [capability]   connection "rosary-socket"
-  role:    wire, from the hypervisor tier to the cluster tier
-  carried: compose → compose, port "mcp", socket /run/cloister-uds/rosary/rosary.sock
-  held by: /run/cloister-uds/rosary is mounted only into "rosary" and its declared callers "cloister-router" and "notme-proxy": a bundle with no connection to the socket has no path to it. A caller that relays requests extends this to whoever can reach it, which is that caller's own edge
 ```
 
 ## Not a bundle

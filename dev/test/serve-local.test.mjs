@@ -380,6 +380,7 @@ test("workerd's environment is what a placement writes for the gateway's host: e
   const cluster = await withValues(
     [
       ["LEVEL", 'value = "debug"'],
+      ["ORIGIN", 'value = "http://localhost:${CLOISTER_PORT_http}"'],
       ["EMPTY", 'value = ""'],
       ["KEY", 'secret = "GATEWAY_KEY"'],
       ["PLACED", 'secret = "placed-key"'],
@@ -410,14 +411,14 @@ test("workerd's environment is what a placement writes for the gateway's host: e
   // writes it. A secret is the value of the variable the compose env calls it
   // by: the secret's name, or the one its compose placement gives, and never
   // the row's name. Two rows that read one secret read one variable.
-  const declared = { LEVEL: "debug", EMPTY: "", KEY: "k$1", PLACED: "the placed variable", AGAIN: "k$1" };
+  const declared = { LEVEL: "debug", ORIGIN: "http://localhost:8787", EMPTY: "", KEY: "k$1", PLACED: "the placed variable", AGAIN: "k$1" };
   assert.deepEqual(serveEnvironment(cluster, shell), { ...declared, ...unnamed, [GATEWAY_BINDINGS.authorities]: "{}" });
   assert.deepEqual(shell, before, "the shell's environment was changed");
   // Compose, run in the same shell, gives the gateway's host the same values.
   assert.deepEqual(composeValues(cluster, shell), declared);
   // The authorities are the run's, as a placement sets them (ADR-0075 §18).
   const only = { GATEWAY_KEY: "k", PLACED_VARIABLE: "p" };
-  assert.deepEqual(serveEnvironment(cluster, only, { TCP: "127.0.0.1:9000" }), { LEVEL: "debug", EMPTY: "", KEY: "k", PLACED: "p", AGAIN: "k", ...unnamed, [GATEWAY_BINDINGS.authorities]: '{"TCP":"127.0.0.1:9000"}' });
+  assert.deepEqual(serveEnvironment(cluster, only, { TCP: "127.0.0.1:9000" }), { LEVEL: "debug", ORIGIN: "http://localhost:8787", EMPTY: "", KEY: "k", PLACED: "p", AGAIN: "k", ...unnamed, [GATEWAY_BINDINGS.authorities]: '{"TCP":"127.0.0.1:9000"}' });
   // A cluster with no gateway's host declares no value.
   assert.deepEqual(serveEnvironment({ bundles: [] }, shell), { ...unnamed, [GATEWAY_BINDINGS.authorities]: "{}" });
 });

@@ -31,7 +31,7 @@ import { existsSync } from "node:fs";
 import { linkedImages, parseImageRef, resolveBundleImage } from "../oci-artifact.mjs";
 import { PUBLISH_ADDRESS, connectionEdgeOf, edgePortsOf, networkExposure, publishedPort, networkPlan, networksFor } from "./http-networks.mjs";
 import { composeView, secretVariableLines, secretVariables } from "./compose-placement.mjs";
-import { STRENGTHS, envSource, listenAddresses, startOf, tenantInstances } from "./connections.mjs";
+import { STRENGTHS, envSource, listenAddresses, rowValue, startOf, tenantInstances } from "./connections.mjs";
 import { hostNameOf, inputHosts, placedEnvRows } from "./hosts.mjs";
 import { hostStart } from "./worker-connections.mjs";
 import { bindPath, bundleServices, connectionSocketExposure, socketMountsFor, socketPlan } from "./socket-dirs.mjs";
@@ -386,10 +386,12 @@ function emitBundleContainer(services, b, cluster, colocation, tenant, stateVolu
   // its entryPoint is compose's `entrypoint`, which also drops the image's
   // own command, and its args are compose's `command`. Each argument reaches
   // the process as declared: compose-file.mjs escapes what compose would
-  // interpolate. An address token in args becomes where compose gives the
-  // port: 0.0.0.0 on the container's own networks, 127.0.0.1 inside another's
-  // namespace or for a port nothing may reach (ADR-0078 §5).
-  const start = startOf(ext, listenAddresses(b, netPlan.env));
+  // interpolate. An address token in args, or in an env row's value below,
+  // becomes where compose gives the port: 0.0.0.0 on the container's own
+  // networks, 127.0.0.1 inside another's namespace or for a port nothing may
+  // reach (ADR-0078 §5).
+  const addresses = listenAddresses(b, netPlan.env);
+  const start = startOf(ext, addresses);
   if (start.command.length > 0) svc.set("entrypoint", start.command.map(quoted));
   if (start.args.length > 0) svc.set("command", [...start.args, ...flags].map(quoted));
 
@@ -487,9 +489,9 @@ function emitBundleContainer(services, b, cluster, colocation, tenant, stateVolu
       envVars.push(`${e.name}=${edge.address}${e.path ?? ""}`);
       continue;
     }
-    // A literal value reaches the process as written: compose-file.mjs
+    // Its own value reaches the process as declared: compose-file.mjs
     // escapes each `$`, which compose would read as a variable.
-    envVars.push(`${e.name}=${e.value}`);
+    envVars.push(`${e.name}=${rowValue(e, addresses)}`);
   }
   if (envVars.length > 0) svc.set("environment", envVars.map((entry) => (typeof entry === "string" ? quoted(entry) : entry)));
   composeLimits(svc, b);

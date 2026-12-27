@@ -48,7 +48,7 @@
 
 import { yamlStreamText } from "../yaml-text.mjs";
 import { kubeletLiteral } from "./kubelet-values.mjs";
-import { URL_SCHEMES as SCHEMES, bridgedConnections, envSource, isExposed, isServiceTarget, joinable, listenAddresses, placementFor, portsFor, secretIn, serviceHost, serviceNameProblem, startOf } from "./connections.mjs";
+import { URL_SCHEMES as SCHEMES, bridgedConnections, envSource, isExposed, isServiceTarget, joinable, listenAddresses, placementFor, portsFor, rowValue, secretIn, serviceHost, serviceNameProblem, startOf } from "./connections.mjs";
 import { KNATIVE_CLUSTER_LOCAL, KNATIVE_VISIBILITY_LABEL, KNATIVE_WIRES } from "./emit-k8s.mjs";
 import { decidedImage, parseImageRef } from "../oci-artifact.mjs";
 import { bundleLimits } from "./limits.mjs";
@@ -145,6 +145,7 @@ function urlOf(c, where, host, port) {
 function podEnv(bundle, { byName, connections, env, kind, declared }) {
   const name = bundle.name;
   const where = `bundle "${name}"`;
+  const addresses = listenAddresses(bundle, env);
   const rows = [];
   const literal = [];
   const bound = [];
@@ -201,7 +202,7 @@ function podEnv(bundle, { byName, connections, env, kind, declared }) {
             : ""),
       );
     } else {
-      rows.push({ name: row.name, value: kubeletLiteral(row.value) });
+      rows.push({ name: row.name, value: kubeletLiteral(rowValue(row, addresses)) });
       literal.push(`env ${row.name}`);
     }
   }

@@ -132,7 +132,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { secretVariables } from "../cli/lib/cluster/compose-placement.mjs";
-import { URL_SCHEMES, envSource, hostAddresses, hostTarget, isSocketPort, startOf } from "../cli/lib/cluster/connections.mjs";
+import { URL_SCHEMES, envSource, hostAddresses, hostTarget, isSocketPort, rowValue, startOf } from "../cli/lib/cluster/connections.mjs";
 import { placedEnvRows, runsGateway } from "../cli/lib/cluster/hosts.mjs";
 import { WORKSPACE_PATH } from "../cli/lib/cluster/workspace.mjs";
 import { endWith, isRunning as childIsRunning, listenForStop, signalGroup as signalChildGroup } from "../cli/lib/child-processes.mjs";
@@ -370,7 +370,7 @@ for (const b of cluster.bundles) {
     const source = envSource(e);
     if (source === "secret") continue;
     try {
-      env[e.name] = source === "connection" ? devAddress(b, e) : e.value;
+      env[e.name] = source === "connection" ? devAddress(b, e) : rowValue(e, hostAddresses(b));
     } catch (error) {
       console.error(error.message);
       process.exit(1);
@@ -653,7 +653,7 @@ console.log(`cluster-dev: ${runnable.length} bundle(s) running. Ctrl-C to stop.`
  * reads a secret from `.env.local`, which the operator writes.
  */
 function gatewayVarArgs(b) {
-  return placedEnvRows(b).flatMap((row) => (typeof row.value === "string" && row.value !== "" ? ["--var", `${row.name}:${row.value}`] : []));
+  return placedEnvRows(b).flatMap((row) => (typeof row.value === "string" && row.value !== "" ? ["--var", `${row.name}:${rowValue(row, hostAddresses(b))}`] : []));
 }
 
 function interlaceWranglerVarArgs(b) {

@@ -92,7 +92,13 @@ tier = "cluster"
 [bundles.external]
 args = ${JSON.stringify(toolArgs)}
 image = "tool:test"
-${env(toolRows)}${others.map((name) => `
+${env(toolRows)}
+[[bundles.ports]]
+name = "ctl"
+port = 9000
+appProtocol = "art.http"
+expose = "none"
+${others.map((name) => `
 [[bundles]]
 description = "${name}"
 kind = "external"
@@ -292,6 +298,7 @@ const printedBy = (stdout, bundle) => stdout.split("\n").filter((line) => line.s
 const SECRET_ROWS = {
   rows: [
     ["LEVEL", 'value = "debug"'],
+    ["ORIGIN", 'value = "http://localhost:${CLOISTER_PORT_http}"'],
     ["KEY", 'secret = "GATEWAY_KEY"'],
     ["PLACED", 'secret = "placed-key"'],
   ],
@@ -299,6 +306,7 @@ const SECRET_ROWS = {
   toolRows: [
     ["DECLARED", 'value = "declared"'],
     ["OVER", 'value = "declared"'],
+    ["LISTEN", 'value = "${CLOISTER_ADDR_ctl}"'],
   ],
 };
 
@@ -319,10 +327,10 @@ test("the plan names each secret row of the gateway's host with the variable com
   // whatever it is named, with each literal as a var.
   // It binds the checkout's .env.local alone, and none of its own variables.
   assert.ok(plan.includes(
-    `  ✓ front              ${standIn} dev --config ${join(dir, "wrangler.toml")} --local --ip 127.0.0.1 --port 8787 --inspector-port 9229 --env-file ${join(dir, ".env.local")} --var LEVEL:debug`,
+    `  ✓ front              ${standIn} dev --config ${join(dir, "wrangler.toml")} --local --ip 127.0.0.1 --port 8787 --inspector-port 9229 --env-file ${join(dir, ".env.local")} --var LEVEL:debug --var ORIGIN:http://localhost:8787`,
   ), r.stdout);
   assert.ok(plan.includes(
-    `    env: LEVEL=debug CLOISTER_DO_STORAGE_DIR=${join(dir, "do")} ` +
+    `    env: LEVEL=debug ORIGIN=http://localhost:8787 CLOISTER_DO_STORAGE_DIR=${join(dir, "do")} ` +
     "CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=true CLOUDFLARE_INCLUDE_PROCESS_ENV=false DOTENV_KEY=",
   ), r.stdout);
   assert.deepEqual(plan.filter((line) => line.startsWith("    secret: ")), [
@@ -330,7 +338,7 @@ test("the plan names each secret row of the gateway's host with the variable com
     "    secret: PLACED is not given here. wrangler dev reads it from .env.local; compose and `task serve:local` read it from the variable PLACED_VARIABLE",
   ]);
   assert.ok(plan.includes(`  ✓ tool               ${standIn} --flag`), r.stdout);
-  assert.ok(plan.includes("    env: DECLARED=declared OVER=declared"), r.stdout);
+  assert.ok(plan.includes("    env: DECLARED=declared OVER=declared LISTEN=127.0.0.1:9000"), r.stdout);
   // The checkout has an .env.local, so nothing is said of one missing.
   assert.equal(plan.some((line) => line.startsWith("    .env.local")), false, r.stdout);
   // No row is written with no value, and no secret's value is written.
@@ -345,7 +353,7 @@ test("the plan names each secret row of the gateway's host with the variable com
 });
 
 test("a process is given its bundle's declared rows over this shell's environment, and no secret (ADR-0074 §4)", async (t) => {
-  const names = ["LEVEL", "KEY", "PLACED", "GATEWAY_KEY", "CLOISTER_DO_STORAGE_DIR", "DECLARED", "OVER", "SHELL_ONLY"];
+  const names = ["LEVEL", "ORIGIN", "KEY", "PLACED", "GATEWAY_KEY", "CLOISTER_DO_STORAGE_DIR", "DECLARED", "OVER", "LISTEN", "SHELL_ONLY"];
   const { dir, standIn } = await checkout(t, clusterToml(SECRET_ROWS), names);
   // The gateway's host is hypervisor-tier, so its end stops the run, and a
   // process the run stops prints no more. It ends once the other bundle's
@@ -362,14 +370,16 @@ test("a process is given its bundle's declared rows over this shell's environmen
   // name or as a var: the shell's variable compose reads it from is the
   // shell's, and stays where it was.
   assert.deepEqual(printedBy(r.stdout, "front"), [
-    `argv dev --config ${join(dir, "wrangler.toml")} --local --ip 127.0.0.1 --port 8787 --inspector-port 9229 --env-file ${join(dir, ".env.local")} --var LEVEL:debug`,
+    `argv dev --config ${join(dir, "wrangler.toml")} --local --ip 127.0.0.1 --port 8787 --inspector-port 9229 --env-file ${join(dir, ".env.local")} --var LEVEL:debug --var ORIGIN:http://localhost:8787`,
     "LEVEL=debug",
+    "ORIGIN=http://localhost:8787",
     "KEY=<unset>",
     "PLACED=<unset>",
     `GATEWAY_KEY=${SHELL.GATEWAY_KEY}`,
     `CLOISTER_DO_STORAGE_DIR=${join(dir, "do")}`,
     "DECLARED=<unset>",
     "OVER=from the shell",
+    "LISTEN=<unset>",
     "SHELL_ONLY=from the shell",
   ]);
   // Any other bundle: its rows, the declared value over the shell's, and the
@@ -377,12 +387,14 @@ test("a process is given its bundle's declared rows over this shell's environmen
   assert.deepEqual(printedBy(r.stdout, "tool"), [
     "argv --flag",
     "LEVEL=<unset>",
+    "ORIGIN=<unset>",
     "KEY=<unset>",
     "PLACED=<unset>",
     `GATEWAY_KEY=${SHELL.GATEWAY_KEY}`,
     "CLOISTER_DO_STORAGE_DIR=<unset>",
     "DECLARED=declared",
     "OVER=declared",
+    "LISTEN=127.0.0.1:9000",
     "SHELL_ONLY=from the shell",
   ]);
 });

@@ -19,9 +19,13 @@ import { strict as assert } from "node:assert";
 
 import { parse as parseYaml } from "yaml";
 
-import { EVERY_ADDRESS, LOOPBACK, addressTokens, hostAddresses, hostTarget, listenAddresses, startOf } from "../../lib/cluster/connections.mjs";
+import { lowerEnvironment } from "../../commands/runtime-plan.mjs";
+import { readCompose } from "../../lib/cluster/compose-file.mjs";
+import { EVERY_ADDRESS, LOOPBACK, addressTokens, checkableBundle, hostAddresses, hostTarget, listenAddresses, rowValue, startOf } from "../../lib/cluster/connections.mjs";
 import { emitCompose } from "../../lib/cluster/emit-compose.mjs";
+import { knativeWorkload, kubernetesWorkload } from "../../lib/cluster/emit-workload.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
+import { objectsIn } from "../fixtures/parsed.mjs";
 
 const IMAGE = `example.test/web@sha256:${"0".repeat(64)}`;
 /** An address token naming `port`, as an argument writes it. */
@@ -65,6 +69,8 @@ kind = "${kind}"
 ${kind === "kubernetes" || kind === "knative" ? `manifest = "web-${env}.yaml"` : ""}
 ${more}`;
 const MICROVM = 'executionMode = "microvm"';
+/** An env row that sets `name` to `value`. */
+const variable = (name, value) => `\n[[bundles.external.env]]\nname = ${JSON.stringify(name)}\nvalue = ${JSON.stringify(value)}\n`;
 const SOCKET = '\n[[bundles.ports]]\nname = "ctl"\nsocket = "/run/t/web/s.sock"\nappProtocol = "art.http"\nexpose = "cluster"\n';
 const parsed = (...bundles) => parseTomlToCluster(`[metadata]\nname = "shop"\nversion = "0.1.0"\n${bundles.join("")}`);
 const named = (c, name) => c.bundles.find((b) => b.name === name);
@@ -212,6 +218,34 @@ test("a start writes each token as the placement gives its port, and every other
   assert.deepEqual(startOf({ args: ["serve", "$HOME"] }).args, ["serve", "$HOME"]);
 });
 
+test("a program told where to listen by a variable is told, in every placement, what its arguments would tell it (ADR-0078 §5, amended 2026-12-27)", async () => {
+  const c = await parsed(bundle("web", {
+    args: ["--listen", token("ADDR", "http")],
+    external: MICROVM + variable("LISTEN", token("ADDR", "http")) + variable("ADMIN", `${token("HOST", "admin")}:${token("PORT", "admin")}`) + variable("NOTE", "$HOME ${PATH} $(LISTEN)"),
+    rows: placed("compose", "compose") + placed("kind", "kubernetes") + placed("run", "knative", '\n[[bundles.placements.ports]]\nname = "http"\nport = 80\n') + placed("local", "microvm"),
+  }));
+  const web = named(c, "web");
+  const lowered = (workload, env) => {
+    const text = workload(web, { bundles: c.bundles.map(checkableBundle), connections: [], env, declared: c });
+    const [container] = objectsIn(text).map(({ spec }) => spec.template?.spec.containers).find(Boolean);
+    return [container.args[1], ...container.env.map(({ value }) => value)];
+  };
+  const service = readCompose(emitCompose(c)).services.web;
+  assert.deepEqual([service.command[1], ...service.environment], ["0.0.0.0:8080", "LISTEN=0.0.0.0:8080", "ADMIN=127.0.0.1:9090", "NOTE=$HOME ${PATH} $(LISTEN)"]);
+  // kubelet reads each $$ as one $ (kubelet-values.mjs).
+  for (const [workload, env] of [[kubernetesWorkload, "kind"], [knativeWorkload, "run"]]) {
+    assert.deepEqual(lowered(workload, env), ["0.0.0.0:8080", "0.0.0.0:8080", "127.0.0.1:9090", "$$HOME $${PATH} $$(LISTEN)"], env);
+  }
+  const guest = listenAddresses(web, "local");
+  assert.deepEqual(startOf(web.kind.external, guest).args[1], "127.0.0.1:8080");
+  assert.deepEqual(lowerEnvironment("web", web.kind.external.env, new Map(), guest), [
+    { name: "LISTEN", value: "127.0.0.1:8080" }, { name: "ADMIN", value: "127.0.0.1:9090" }, { name: "NOTE", value: "$HOME ${PATH} $(LISTEN)" },
+  ]);
+  // A reader that gives no placement's addresses is refused by the row's name.
+  assert.throws(() => rowValue(web.kind.external.env[0]), new Error('env "LISTEN" names the address of port "http", which its placement gives, and no placement\'s addresses were given (ADR-0078 §5)'));
+  assert.throws(() => rowValue(web.kind.external.env[0], listenAddresses(web, "prod")), new Error('bundle "web" in env "prod", where it is not placed: env "LISTEN" names the address of port "http", which no placement gives here (ADR-0078 §5)'));
+});
+
 test("compose writes the address it gives: every address on the service's own networks, loopback in another's namespace", async () => {
   const args = ["serve", "--listen", token("ADDR", "http")];
   const c = await parsed(
@@ -226,37 +260,34 @@ test("compose writes the address it gives: every address on the service's own ne
 
 // ── What cluster.toml refuses ───────────────────────────────────────────────
 
-test("an argument that names what no placement can give is refused when cluster.toml is parsed, for every placement", async () => {
+test("an argument, or an env row's value, that names what no placement can give is refused when cluster.toml is parsed, for every placement", async () => {
   const cases = [
-    ["a ${CLOISTER_ that begins no token", { args: ["serve", "--listen=${CLOISTER_ADDRESS_http}"] },
-      /^bundle "web" args\[1\] holds "\$\{CLOISTER_" at character 9 where no address token begins\. In args it begins \$\{CLOISTER_ADDR_<port>\}, \$\{CLOISTER_HOST_<port>\} or \$\{CLOISTER_PORT_<port>\}/],
-    ["a port the bundle does not declare", { args: [token("ADDR", "grpc")] },
-      /^bundle "web" args\[0\] names \$\{CLOISTER_ADDR_grpc\}, but bundle "web" declares no port "grpc" \(its TCP ports: http, admin\)\. Declare it in \[\[bundles\.ports\]\] \(ADR-0078 §5\)$/],
-    ["a port served on a unix socket", { args: [token("HOST", "ctl")], ports: SOCKET },
-      /^bundle "web" args\[0\] names \$\{CLOISTER_HOST_ctl\}, but port "ctl" is the unix socket "\/run\/t\/web\/s\.sock", which has no host or number: name its path \(ADR-0078 §5\)$/],
+    ["--listen=${CLOISTER_ADDRESS_http}", "",
+      'holds "${CLOISTER_" at character 9 where no address token begins. It begins ${CLOISTER_ADDR_<port>}, ${CLOISTER_HOST_<port>} or ${CLOISTER_PORT_<port>}, <port> being the name of one of the bundle\'s TCP ports, and nothing else (ADR-0078 §5)'],
+    [token("ADDR", "grpc"), "",
+      'names ${CLOISTER_ADDR_grpc}, but bundle "web" declares no port "grpc" (its TCP ports: http, admin). Declare it in [[bundles.ports]] (ADR-0078 §5)'],
+    [token("HOST", "ctl"), SOCKET,
+      'names ${CLOISTER_HOST_ctl}, but port "ctl" is the unix socket "/run/t/web/s.sock", which has no host or number: name its path (ADR-0078 §5)'],
   ];
-  for (const [label, fields, pattern] of cases) {
+  for (const [written, ports, message] of cases) {
     for (const kind of ["compose", "microvm", "kubernetes", "knative", "cloudRun"]) {
       // A socket is compose's alone (ADR-0075 §11), so it is refused there first.
-      if (fields.ports && kind !== "compose") continue;
-      await assert.rejects(parsed(bundle("web", { ...fields, external: kind === "microvm" ? MICROVM : "", rows: placed("env", kind) })), (err) => {
-        assert.match(err.message, pattern, `${label}, ${kind}`);
-        return true;
-      }, `${label}, ${kind}`);
+      if (ports && kind !== "compose") continue;
+      const external = kind === "microvm" ? MICROVM : "";
+      const refusal = (fields) => parsed(bundle("web", { ports, rows: placed("env", kind), ...fields }));
+      await assert.rejects(refusal({ args: ["serve", written], external }), new Error(`bundle "web" args[1] ${message}`), `${written}, ${kind}`);
+      await assert.rejects(refusal({ external: external + variable("LISTEN", written) }), new Error(`bundle "web" env "LISTEN" value ${message}`), `${written}, ${kind}`);
     }
   }
 });
 
-test("${CLOISTER_ is read in args only, so it is refused in an entryPoint and in an env row, where no placement would give it", async () => {
-  const cases = [
-    ['entryPoint = "/usr/bin/${CLOISTER_ADDR_http}"', /^bundle "web" entryPoint holds "\$\{CLOISTER_", which is read only in args, where it names the address a placement gives one of the bundle's ports \(ADR-0078 §5\)$/],
-    ['\n[[bundles.external.env]]\nname = "LISTEN"\nvalue = "${CLOISTER_ADDR_http}"', /^bundle "web" env "LISTEN" value holds "\$\{CLOISTER_", which is read only in args/],
-    ['\n[[bundles.external.env]]\nname = "${CLOISTER_ADDR_http}"\nvalue = "x"', /^bundle "web" env "\$\{CLOISTER_ADDR_http\}" name holds "\$\{CLOISTER_", which is read only in args/],
-  ];
-  for (const [external, pattern] of cases) {
-    await assert.rejects(parsed(bundle("web", { external, rows: placed("compose", "compose") })), (err) => {
-      assert.match(err.message, pattern, external);
-      return true;
-    }, external);
+test("${CLOISTER_ is read in args and an env row's value only, so it is refused in an entryPoint and in a row's name and path, where no placement would give it", async () => {
+  const read = "which is read only in args and in an env row's value, where it names the address a placement gives one of the bundle's ports (ADR-0078 §5)";
+  for (const [external, what] of [
+    ['entryPoint = "/usr/bin/${CLOISTER_ADDR_http}"', "entryPoint"],
+    [variable("${CLOISTER_ADDR_http}", "x"), 'env "${CLOISTER_ADDR_http}" name'],
+    ['\n[[bundles.external.env]]\nname = "PEER"\nconnection = "peer"\npath = "/${CLOISTER_PORT_http}"\n', 'env "PEER" path'],
+  ]) {
+    await assert.rejects(parsed(bundle("web", { external, rows: placed("compose", "compose") })), new Error(`bundle "web" ${what} holds "\${CLOISTER_", ${read}`), what);
   }
 });

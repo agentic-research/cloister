@@ -111,7 +111,7 @@ import { isAbsolute, join } from "node:path";
 
 import { endWith, listenForStop, stopSignalHeard } from "../cli/lib/child-processes.mjs";
 import { secretVariableLines, secretVariables } from "../cli/lib/cluster/compose-placement.mjs";
-import { envSource, hostAddresses, hostTarget } from "../cli/lib/cluster/connections.mjs";
+import { envSource, hostAddresses, hostTarget, rowValue } from "../cli/lib/cluster/connections.mjs";
 import { GATEWAY_BINDINGS, GATEWAY_CONFIG_FILE, gatewayServiceBindings } from "../cli/lib/cluster/gateway-config.mjs";
 import { gatewayHost } from "../cli/lib/cluster/gateway-host.mjs";
 import { GATEWAY_TEMPLATE } from "../cli/lib/cluster/generate.mjs";
@@ -291,7 +291,7 @@ export function serveEnvironment(cluster, env = process.env, authorities = {}) {
   const lacking = new Set();
   for (const row of host === null ? [] : gatewayValueRows(host)) {
     if (envSource(row) !== "secret") {
-      out[row.name] = row.value;
+      out[row.name] = rowValue(row, hostAddresses(host));
       continue;
     }
     const secret = byRow.get(row.name);

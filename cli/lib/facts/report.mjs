@@ -43,6 +43,7 @@ import {
   serviceLabel,
   serviceOf,
   listenAddresses,
+  rowValue,
   startOf,
   toLabel,
 } from "../cluster/connections.mjs";
@@ -1721,7 +1722,7 @@ function compareEnv(b, shown, join, cluster, env, say) {
       continue;
     }
     if (source === "value") {
-      if (variable.text === row.value) one("evidenced", { matched: "the same text" });
+      if (variable.text === rowValue(row, listenAddresses(b, env))) one("evidenced", { matched: "the same text" });
       else one("contradicted", { reason: "its text differs" });
       continue;
     }

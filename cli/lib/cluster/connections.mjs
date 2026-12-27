@@ -1468,7 +1468,7 @@ export const LOOPBACK = "127.0.0.1";
 /** Where a port listens when peers reach it over its placement's network: every IPv4 address. */
 export const EVERY_ADDRESS = "0.0.0.0";
 
-/** What begins an address token in `args`, and nothing else there (ADR-0078 §5). */
+/** What begins an address token in `args` or an env row's value, and nothing else there (ADR-0078 §5). */
 export const ADDRESS_TOKEN_PREFIX = "${CLOISTER_";
 
 /** The forms of an address token, and what each gives of a port's address. */
@@ -1479,7 +1479,7 @@ const ADDRESS_FORMS = Object.freeze({
 });
 
 /**
- * The address tokens in one argument, in order: each `{at, end, form, port}`,
+ * The address tokens in one argument or value, in order: each `{at, end, form, port}`,
  * `form` being ADDR, HOST or PORT and `port` the name of the port it gives.
  * `problem` is the index of the first `${CLOISTER_` that begins no token, or
  * null. Port names are IANA service names (`portNameProblem`), so a token's
@@ -1580,17 +1580,18 @@ export function hostTarget(cluster, from, name) {
 }
 
 /**
- * One argument with each address token replaced by what `addresses` gives its
- * port. The parser refuses a token it cannot give (`assertEnvBindings`), so a
- * refusal here is a reader that passed no placement's addresses, or a bundle
- * where it is not placed.
+ * `written`, an argument or an env row's value, with each address token
+ * replaced by what `addresses` gives its port. The parser refuses a token it
+ * cannot give (`assertEnvBindings`), so a refusal here is a reader that passed
+ * no placement's addresses, or a bundle where it is not placed. `what` names
+ * the argument or the row.
  */
-function withAddresses(arg, i, addresses) {
-  const { tokens, problem } = addressTokens(arg);
+function withAddresses(written, what, addresses) {
+  const { tokens, problem } = addressTokens(written);
   if (problem !== null) {
-    throw new Error(`args[${i}] holds ${JSON.stringify(ADDRESS_TOKEN_PREFIX)} where no address token begins, which the parser refuses (ADR-0078 §5)`);
+    throw new Error(`${what} holds ${JSON.stringify(ADDRESS_TOKEN_PREFIX)} where no address token begins, which the parser refuses (ADR-0078 §5)`);
   }
-  if (tokens.length === 0) return arg;
+  if (tokens.length === 0) return written;
   let out = "";
   let last = 0;
   for (const token of tokens) {
@@ -1598,14 +1599,14 @@ function withAddresses(arg, i, addresses) {
     if (address === undefined) {
       throw new Error(
         addresses === undefined
-          ? `args[${i}] names the address of port "${token.port}", which its placement gives, and no placement's addresses were given (ADR-0078 §5)`
-          : `${addresses.where}: args[${i}] names the address of port "${token.port}", which ${addresses.ports === null ? "no placement gives here" : "is not one of its TCP ports"} (ADR-0078 §5)`,
+          ? `${what} names the address of port "${token.port}", which its placement gives, and no placement's addresses were given (ADR-0078 §5)`
+          : `${addresses.where}: ${what} names the address of port "${token.port}", which ${addresses.ports === null ? "no placement gives here" : "is not one of its TCP ports"} (ADR-0078 §5)`,
       );
     }
-    out += arg.slice(last, token.at) + ADDRESS_FORMS[token.form](address);
+    out += written.slice(last, token.at) + ADDRESS_FORMS[token.form](address);
     last = token.end;
   }
-  return out + arg.slice(last);
+  return out + written.slice(last);
 }
 
 /**
@@ -1627,8 +1628,20 @@ function withAddresses(arg, i, addresses) {
 export function startOf(external, addresses) {
   return {
     command: text(external?.entryPoint) !== "" ? [external.entryPoint] : [],
-    args: (external?.args ?? []).map((arg, i) => withAddresses(text(arg), i, addresses)),
+    args: (external?.args ?? []).map((arg, i) => withAddresses(text(arg), `args[${i}]`, addresses)),
   };
+}
+
+/**
+ * The value an env row writes, as every placement gives it: each address
+ * token in it becomes what `addresses` gives its port, as in an argument
+ * (`startOf`; ADR-0078 §5, amended 2026-12-27), and the rest is as written.
+ *
+ * @param {{name: string, value: string}} row a row whose value is its own (`envSource`)
+ * @param {ReturnType<typeof listenAddresses>} [addresses]
+ */
+export function rowValue(row, addresses) {
+  return withAddresses(text(row.value), `env ${JSON.stringify(row.name)}`, addresses);
 }
 
 /** Where an env row's value comes from: "value", "connection" or "secret". */
@@ -1758,9 +1771,9 @@ export function assertEnvBindings(bundles, connections) {
       }
     }
     const nul = (what) => new Error(`${what} holds a NUL character, which no placement can give: a process takes each argument and variable as a C string, which a NUL ends`);
-    // An address token is read in args only (ADR-0078 §5), so its prefix
-    // anywhere else is a value no placement would give.
-    const unread = (what) => new Error(`${what} holds ${JSON.stringify(ADDRESS_TOKEN_PREFIX)}, which is read only in args, where it names the address a placement gives one of the bundle's ports (ADR-0078 §5)`);
+    // An address token is read in args and in an env row's value (ADR-0078
+    // §5), so its prefix anywhere else is text no placement would replace.
+    const unread = (what) => new Error(`${what} holds ${JSON.stringify(ADDRESS_TOKEN_PREFIX)}, which is read only in args and in an env row's value, where it names the address a placement gives one of the bundle's ports (ADR-0078 §5)`);
     if (text(external?.entryPoint).includes("\u0000")) throw nul(`bundle "${b.name}" entryPoint`);
     if (text(external?.entryPoint).includes(ADDRESS_TOKEN_PREFIX)) throw unread(`bundle "${b.name}" entryPoint`);
     for (const [i, arg] of (external?.args ?? []).entries()) {
@@ -1775,8 +1788,9 @@ export function assertEnvBindings(bundles, connections) {
       if (name.includes("=")) throw new Error(`${where}: a name cannot hold "=", since a process takes a variable as NAME=VALUE`);
       for (const field of ["name", "value", "path"]) {
         if (text(row?.[field]).includes("\u0000")) throw nul(`${where} ${field}`);
-        if (text(row?.[field]).includes(ADDRESS_TOKEN_PREFIX)) throw unread(`${where} ${field}`);
+        if (field !== "value" && text(row?.[field]).includes(ADDRESS_TOKEN_PREFIX)) throw unread(`${where} ${field}`);
       }
+      assertAddressTokens(b, `${where} value`, text(row?.value));
       // A variable has one value. Two rows of one name would each be emitted,
       // and which one the bundle reads would be up to the placement.
       if (names.has(name)) {
@@ -1822,21 +1836,22 @@ export function assertEnvBindings(bundles, connections) {
 }
 
 /**
- * Refuse an argument that holds `${CLOISTER_` where no address token begins,
- * or a token naming a port the bundle does not declare or one served on a
- * unix socket, which has no host or number to give (ADR-0078 §5).
+ * Refuse an argument, or an env row's value, that holds `${CLOISTER_` where no
+ * address token begins, or a token naming a port the bundle does not declare
+ * or one served on a unix socket, which has no host or number to give
+ * (ADR-0078 §5).
  */
-function assertAddressTokens(b, where, arg) {
-  const { tokens, problem } = addressTokens(arg);
+function assertAddressTokens(b, where, written) {
+  const { tokens, problem } = addressTokens(written);
   if (problem !== null) {
     throw new Error(
-      `${where} holds ${JSON.stringify(ADDRESS_TOKEN_PREFIX)} at character ${problem} where no address token begins. In args ` +
-        `it begins \${CLOISTER_ADDR_<port>}, \${CLOISTER_HOST_<port>} or \${CLOISTER_PORT_<port>}, <port> being the name of one of ` +
+      `${where} holds ${JSON.stringify(ADDRESS_TOKEN_PREFIX)} at character ${problem} where no address token begins. ` +
+        `It begins \${CLOISTER_ADDR_<port>}, \${CLOISTER_HOST_<port>} or \${CLOISTER_PORT_<port>}, <port> being the name of one of ` +
         `the bundle's TCP ports, and nothing else (ADR-0078 §5)`,
     );
   }
   for (const token of tokens) {
-    const named = arg.slice(token.at, token.end);
+    const named = written.slice(token.at, token.end);
     const port = (b.ports ?? []).find((p) => p.name === token.port);
     if (!port) {
       const own = (b.ports ?? []).filter((p) => !isSocketPort(p)).map((p) => p.name);
