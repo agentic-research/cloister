@@ -25,8 +25,7 @@
 //
 // Steps 1, 2 and 4 of the ADR-0027 algorithm — the pure resolution core:
 //   1. collect every `provides` into a provider index
-//   2. resolve every `requires` (unsatisfied → error; ambiguous → error unless
-//      an explicit binding override breaks the tie)
+//   2. resolve every `requires` (unsatisfied → error; ambiguous → error)
 //   4. reject cycles in the resulting require-graph
 // Steps 3 (capability-typed route binding) and 5 (emit the wired manifest) touch
 // the capnp emitters and are deliberately a later increment; they compose on top
@@ -81,15 +80,14 @@ export function collectProviders(inputs, substrateProvides = []) {
 /**
  * Step 2 — bind every `requires` to exactly one provider.
  *
- * `overrides` is the ambiguity-break the ADR calls for: `{ "<cap>": "<input>" }`
- * selects a provider when more than one exists. An override naming an input that
- * does not actually provide the capability is itself an error — otherwise a typo
- * would silently reintroduce the ambiguity it was meant to resolve.
+ * Two providers of one capability are refused, and an operator keeps one. The
+ * ADR leaves a declared choice between them to the first cluster that needs
+ * both.
  *
  * Returns { bindings: Array<{ consumer, capability, provider }> }.
  * Throws MatchError on the first unsatisfiable requirement.
  */
-export function resolveRequires(inputs, providers, overrides = {}) {
+export function resolveRequires(inputs, providers) {
   const bindings = [];
   for (const input of inputs) {
     for (const cap of input.requires ?? []) {
@@ -117,25 +115,12 @@ export function resolveRequires(inputs, providers, overrides = {}) {
       }
 
       if (external.length > 1) {
-        const chosen = overrides[cap];
-        if (chosen === undefined) {
-          throw new MatchError(
-            "ambiguous",
-            `input "${input.name}" requires "${cap}"; ambiguous between ${external.join(", ")}` +
-              ` — set an explicit binding override for "${cap}" to break the tie`,
-            { consumer: input.name, capability: cap, candidates: external },
-          );
-        }
-        if (!external.includes(chosen)) {
-          throw new MatchError(
-            "bad-override",
-            `binding override for "${cap}" names "${chosen}", which does not provide it` +
-              ` (providers: ${external.join(", ")})`,
-            { capability: cap, chosen, candidates: external },
-          );
-        }
-        bindings.push({ consumer: input.name, capability: cap, provider: chosen });
-        continue;
+        throw new MatchError(
+          "ambiguous",
+          `input "${input.name}" requires "${cap}"; ambiguous between ${external.join(", ")}` +
+            ` — keep one, and leave "${cap}" out of every other input's \`provides\``,
+          { consumer: input.name, capability: cap, candidates: external },
+        );
       }
 
       bindings.push({ consumer: input.name, capability: cap, provider: external[0] });
@@ -202,7 +187,7 @@ export function detectCycle(bindings) {
  * partial or best-effort result — on any unsatisfiable input. Fail-closed is the
  * point: a request the lattice cannot satisfy must be REJECTED, not approximated.
  */
-export function matchCapabilities(inputs, { overrides = {}, substrateProvides = [] } = {}) {
+export function matchCapabilities(inputs, { substrateProvides = [] } = {}) {
   if (!Array.isArray(inputs)) {
     throw new MatchError("bad-input", "matchCapabilities expects an array of inputs");
   }
@@ -218,7 +203,7 @@ export function matchCapabilities(inputs, { overrides = {}, substrateProvides = 
   }
 
   const providers = collectProviders(inputs, substrateProvides);
-  const { bindings } = resolveRequires(inputs, providers, overrides);
+  const { bindings } = resolveRequires(inputs, providers);
 
   const cycle = detectCycle(bindings);
   if (cycle !== null) {

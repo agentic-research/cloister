@@ -93,8 +93,7 @@
 import { claimMatcher, type EdgeRoute } from "../router.ts";
 import { FIXED_MOUNTS, IDENTITY_BRIDGE_PATHS } from "../manifest/route-claims.ts";
 import type { Env } from "../types.ts";
-import type { Backend, Gateway, Route } from "../manifest/types.ts";
-import { backendTools } from "../manifest/spec.ts";
+import type { Gateway } from "../manifest/types.ts";
 import { notFound } from "./not-found.ts";
 import { declaredActor, unpublished, type PublishedActor } from "./published-actor.ts";
 import { publishedPage } from "./published-page.ts";
@@ -121,19 +120,6 @@ export type TokenGate = typeof gateAndVerify;
  * the lease is checked, since the lease signs it.
  */
 export const MAX_TOKEN_REQUEST_BYTES = 100 * 1024;
-
-/**
- * RETIRED. notme replaced `POST /internal/sign-jwt` with a 404 whose body
- * names the replacement, for the reason it had already given when declining
- * `/internal/sign-receipt`: an `/internal/` prefix is publicly routable and is
- * therefore not an access control (notme ADR-015 / PR #62). Signing is now the
- * `NOTME_JWT` RPC entrypoint, on a DELEGATED key rather than the CA master.
- *
- * Kept as a name so the retired path stays greppable — this was the second
- * `/internal/` signing path notme refused, and the one cloister had not
- * migrated. Nothing may fetch it.
- */
-export const RETIRED_NOTME_SIGN_JWT_PATH = "/internal/sign-jwt";
 
 // ── Route ────────────────────────────────────────────────────────────────
 
@@ -501,27 +487,6 @@ export class WellKnownIdentityBridgeRoute implements EdgeRoute {
     // hash, so it holds no token. A refusal above carries none.
     return receiptedAnswer(answer, env, { actor: this.manifest.actor, keys: receiptKeyLedger(env) }, lease, "oauth_token");
   }
-}
-
-// ── Capability synthesis (currently unused publicly but kept for parity) ──
-
-/**
- * Aggregate capability names across the manifest's mcp routes. Mirrors
- * the projection in `src/routes/well-known.ts:synthesize` so the
- * identity bridge can expose the same set if/when an OIDC `scope_values`
- * field needs to be advertised; not surfaced today.
- */
-export function capabilityNames(manifest: Gateway): readonly string[] {
-  return manifest.routes.flatMap(routeCapabilityNames);
-}
-
-function routeCapabilityNames(route: Route): readonly string[] {
-  if (!("mcp" in route.kind)) return [];
-  return route.kind.mcp.backends.flatMap(backendCapabilityNames);
-}
-
-function backendCapabilityNames(backend: Backend): readonly string[] {
-  return backendTools(backend).map((t) => t.name);
 }
 
 // ── Notme delegation ─────────────────────────────────────────────────────

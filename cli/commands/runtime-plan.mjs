@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // Lower one external bundle plus its lockfile-pinned OCI input into the

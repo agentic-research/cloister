@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // `cloister skills list|pin` — make ADR-0061's declarations usable.
@@ -65,7 +64,6 @@ import { FlagsError, parseFlags } from "../lib/flags.mjs";
 import { readSkillDigest, readSkills, skillRefusal, skillsDirOf } from "../lib/harness/skills.mjs";
 import { harnessStateDir, targetNamed, UsageError } from "../lib/harness/targets.mjs";
 import { createOutputContext } from "../lib/output.mjs";
-import { startedAsScript } from "../lib/started-as-script.mjs";
 
 export class SkillsUsageError extends Error {}
 
@@ -271,7 +269,7 @@ export function parseArgs(argv) {
   };
 }
 
-export async function main(argv = process.argv.slice(2), deps = {}) {
+export async function main(argv, deps = {}) {
   const defaultOutput = createOutputContext({ env: deps.env ?? process.env });
   const output = deps.output ?? {
     ...defaultOutput,
@@ -425,8 +423,4 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     `${adds.length} on new row(s), ${sets.length} on existing row(s)`,
   );
   return 0;
-}
-
-if (startedAsScript(import.meta)) {
-  main().then((c) => process.exit(c));
 }

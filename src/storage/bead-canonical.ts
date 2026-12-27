@@ -33,7 +33,7 @@
 // semantically a set — order of insertion shouldn't change the digest.
 
 import type { Bead } from "../types.ts";
-import { type Digest, asDigest } from "./types.ts";
+import type { Digest } from "./types.ts";
 import { canonical, digestBytes } from "./canonical.ts";
 
 /** Canonical-bytes encoding tag for the bead/v1 shape. */
@@ -73,5 +73,3 @@ export function beadCanonicalBytesV1(bead: Bead): Uint8Array {
 export async function beadCanonicalDigestV1(bead: Bead): Promise<Digest> {
   return digestBytes(beadCanonicalBytesV1(bead));
 }
-
-void asDigest;  // re-export-only; keeps the import alive for IDEs
