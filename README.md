@@ -516,8 +516,8 @@ You need:
 - [Task](https://taskfile.dev) 3.55 or newer;
 - on macOS, Cap'n Proto (`brew install capnp`), and for a microVM, an arm64
   Mac and libkrunfw (`brew install libkrunfw`);
-- on Debian or Ubuntu, `build-essential capnproto libcapnp-dev libdbus-1-dev
-  pkg-config`, the packages the install test's image adds
+- on Debian or Ubuntu, `build-essential capnproto libcapnp-dev`, which the
+  install test's image adds
   ([test/install-image/Dockerfile](test/install-image/Dockerfile));
 - for the gate, `task lint`, also [ShellCheck](https://www.shellcheck.net).
 
