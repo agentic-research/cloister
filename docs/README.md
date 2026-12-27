@@ -12,15 +12,19 @@ Everything under `docs/` is one of these kinds:
 |---|---|
 | [`adr/`](adr/) | Numbered architectural decisions — the *why* behind every substrate choice. Range + per-ADR *design* status are canonical in the generated [`adr/INDEX.md`](adr/INDEX.md) (from each ADR's frontmatter; don't restate counts here — they rot); *implementation* status lives in each ADR's tracking bead + git. Start with ADR-0001 → ADR-0002 → ADR-0007 (Interlace) → ADR-0011 (hypervisor/bundle boundary) for the core mental model. |
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | The substrate description — *what* runs and how it composes. Read after the README + ADR-0011. |
-| [`security/`](security/) | Threat model + adversarial-cycle reports. `threat-model.md` is the contract (17 sections); `adversarial-cycles/` records red-team findings. |
+| [`RUNNING.md`](RUNNING.md) | Running a harness confined: what it may reach, what you need first, and what to do when it fails. |
+| [`plan-checker.md`](plan-checker.md) | Checking a Terraform plan against a `cluster.toml`, with one file and Node. |
+| [`security/`](security/) | `threat-model.md`, the contract: each claim, and what holds it. `load-bearing-claims.md`, the short version. `adversarial-cycles/` records red-team findings. |
 | [`perf/`](perf/) | Benchmark reports for the load-bearing perf claims (lease pipeline, dispatch, TrustStore contention, disclosure endpoint, cold start). |
-| [`deployment/`](deployment/) | Operator runbooks: cluster-in-a-pod, off-platform peers, secure ART tool operation. |
+| [`deployment/`](deployment/) | Operator runbooks: cluster-in-a-pod, off-platform peers, secure ART tool operation, and a harness's credential in the vault. |
 | [`integration/`](integration/) | Wiring at both ends: `mcp-client.md` (how external MCP clients connect to cloister) and `authoring-server-json.md` (how MCP server authors describe a server so cloister can consume it). |
-| [`reference/`](reference/) | Reference tables + models: `backend-kinds.md`, `bundle-topology.md`, `tenancy-model.md` (who may reach a tenant), `confinement-model.md` (what a confined harness/tool/pod may *touch*), and `task-done.md` (the shipped `task done` lifecycle checklist). |
+| [`reference/`](reference/) | One page for each thing you look up: the `cloister` command (`cli.md`), the `cluster.toml` schema and where configuration comes from (`cluster-toml-schema.md`, `config-sources.md`), backend kinds, the bundle topology, tenancy (who may reach a tenant), confinement (what a confined harness, tool or pod may *touch*), the capability lattice, and `task-done.md` (the pre-PR feature-readiness gate). |
 | [`mcp-seps/`](mcp-seps/) | Internal SEP drafts about the upstream MCP spec. **Not** submissions in flight — design notes for cloister's own framing. |
 | [`research/`](research/) | Design notes + surveys that inform decisions but aren't themselves decisions. |
 | [`tenants/`](tenants/) | Per-tenant docs (one page per backend: `bead-mcp.md`, `mache-mcp.md`, etc.). Drift-gated by `lint/tenant-docs.mjs`. |
-| [`glossary.md`](glossary.md) | Canonical definitions for terms that get conflated across cloister + sibling repos (e.g. `leyline` vs `leyline-sign` vs `signet-sign`). Add an entry when a name has shown up in more than one place with a different meaning. |
+| [`glossary.md`](glossary.md) | Canonical definitions for terms that get conflated across cloister + sibling repos (e.g. `leyline` vs `leyline-sign`). Add an entry when a name has shown up in more than one place with a different meaning. |
+| [`plans/`](plans/), [`proposals/`](proposals/), [`superpowers/`](superpowers/) | Working documents: plans, proposals, design specs and notes, each with a date or a status of its own. What was decided is in an ADR. |
+| [`cross-repo-audit.md`](cross-repo-audit.md) | A dated record of the surfaces cloister shares with its sibling repositories. Nothing keeps it current. |
 | [`archive/`](archive/) | Frozen, dated, one-off docs kept for provenance — **not** current truth (old launch checklists, reality-check audits, resume prompts, speculative drafts). See [`archive/README.md`](archive/README.md). |
 
 ## If you're trying to...
@@ -31,7 +35,7 @@ Everything under `docs/` is one of these kinds:
 | Understand the substrate model | [`ARCHITECTURE.md`](ARCHITECTURE.md), then [`adr/0011-hypervisor-bundle-boundary.md`](adr/0011-hypervisor-bundle-boundary.md) |
 | Verify a security claim | [`security/threat-model.md`](security/threat-model.md) → trace to the test + bead it cites |
 | See what red-team review found | [`security/adversarial-cycles/`](security/adversarial-cycles/) |
-| Add a new MCP tool family | [`adr/0006-derived-tool-schemas.md`](adr/0006-derived-tool-schemas.md) + the existing `LspToolBackend` template |
+| Add a new MCP tool family | [`reference/backend-kinds.md`](reference/backend-kinds.md), then declare its backend in `cluster.toml` |
 | Add a new ADR | next-free number + per-ADR status are canonical in the generated [`adr/INDEX.md`](adr/INDEX.md) — check there for the number; copy any `00*.md` for the shape. |
 | Wire a client to `/mcp` | [`integration/mcp-client.md`](integration/mcp-client.md) |
 | Make your MCP server consumable by cloister | [`integration/authoring-server-json.md`](integration/authoring-server-json.md) |
@@ -39,6 +43,7 @@ Everything under `docs/` is one of these kinds:
 | Run ART tools securely through cloister | [`deployment/secure-art-tools.md`](deployment/secure-art-tools.md) |
 | Run your harness (Claude Code / Codex) kernel-confined | [`RUNNING.md`](RUNNING.md) → `cloister run --harness claude-code --repo <abs>` |
 | Understand what a confined harness / tool / pod may touch | [`reference/confinement-model.md`](reference/confinement-model.md) |
+| Check a Terraform plan | [`plan-checker.md`](plan-checker.md) |
 
 ## Conventions
 

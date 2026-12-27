@@ -8,10 +8,11 @@ The `rsry_*` tools surface [rosary](https://github.com/agentic-research/rosary)
 and pipeline queries. Cloister advertises each under rosary's own name; with
 `dynamicTools = true` the full upstream catalog flows through.
 
-Per [ADR-0033](../adr/0033-bd-substrate-binding.md): rsry IS the MCP
-server; `bd` (the dolt-sql-server-backed bead tracker) is the storage
-layer rsry consumes underneath. Cloister talks to rsry; rsry talks to
-bd's Dolt. The MySQL wire stays inside rosary's bundle.
+Cloister reaches rosary by MCP alone
+([ADR-0033](../adr/0033-bd-substrate-binding.md), D3 and Amendment 2), so what
+rosary keeps its beads in is its own. The release `cluster.toml` pins keeps a
+repository's beads through a [Dolt](https://www.dolthub.com/) server where the
+repository has `.beads/dolt/`, and in a SQLite `beads.db` where it does not.
 
 ## Wire
 
@@ -91,22 +92,17 @@ notme-proxy, and into no other (ADR-0075 §5, §11).
 - Repo: [github.com/agentic-research/rosary](https://github.com/agentic-research/rosary)
 - Process: `rsry mcp --ipc-socket /run/cloister-uds/rosary/rosary.sock`
 - Transport: MCP Streamable HTTP over Unix domain socket
-- Storage substrate: bd-managed Dolt at `.beads/dolt/cloister/`
-  (per ADR-0033). rosary reads via MySQL when bd's dolt sql-server
-  is up; falls back to embedded Dolt otherwise.
 
 ## Auth
 
-Phase 1 (today): no auth on the rsry wire. Same posture as mache +
-llo — UDS filesystem ACL is the perimeter, cluster-internal trust is
-sufficient. The gate stays on cloister's `/mcp` endpoint where lease
-verification + scope checks run per ADR-0007.
-
-Phase 2 (deferred): bearer-token auth mediated by vault per ADR-0024.
-Token in `Authorization: Bearer <token>` header, injected by Vault DO,
-opaque to cloister, rotatable at deploy boundary. Required for any
-deployment shape where rosary's UDS becomes cross-tenant or
-externally-reachable.
+The gateway checks each call's lease and its scope at `/mcp`
+([ADR-0007](../adr/0007-interlace-substrate.md)) before it asks rosary.
+Rosary's own server takes no credential, so whoever can open its socket can
+call it: the compose file mounts the socket's directory into rosary and the
+two bundles with a connection to it, and into no other. A deployment where
+others can open it needs a credential on that wire, which would come from the
+vault ([ADR-0024](../adr/0024-credential-isolation-capability.md)). None is
+declared today.
 
 ## Coexistence with `bead_*` (cloister's BeadStore DO)
 
@@ -115,8 +111,8 @@ Today cloister has TWO bead substrates:
 - `bead_*` tools → cloister's own BeadStore DurableObject (`binding =
   BEAD_STORE`, `kind = durableObject`). DO SQLite tables; not
   Dolt-backed; not visible to bd or `git`-cloned consumers.
-- `rsry_*` tools → rosary bundle → bd's Dolt at `.beads/dolt/cloister/`
-  (this page). Travels with the repo via `bd dolt push/pull`.
+- `rsry_*` tools → rosary, in the store it keeps for the repository
+  ([above](#rsry-mcp)).
 
 A tool's name says which it writes: `bead_create` makes a bead in the first
 and nowhere else, and `rsry_bead_create` in the second, with rosary's own

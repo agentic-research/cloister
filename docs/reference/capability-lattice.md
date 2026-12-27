@@ -26,13 +26,16 @@ ref      = "github://…/server.json@<sha>"
 requires = ["cloister/code-intelligence/v1"]
 ```
 
-Run `task cluster:toml`. If the lattice resolves, `openclaw` is bound to
-`mache` and the build proceeds. If it doesn't, **the build fails** — the point
-is that an unsatisfiable declaration is rejected, never silently approximated.
+Run `task cluster:toml`. If the lattice resolves, the build proceeds. If it
+doesn't, **the build fails** — the point is that an unsatisfiable declaration is
+rejected, never silently approximated. What `openclaw` reaches is still what you
+declare for it: the match is checked, and nothing is wired from it yet.
 
-Capability refs are reverse-DNS + major version: `cloister/<name>/v1` for
-first-party, your own DNS root for third-party (`io.github.org/<org>/<name>/v1`).
-Versioning is major-only; `v1` stays indefinitely for back-compat.
+A capability ref is `cloister/<name>/v<n>`: a name in lower case and hyphens, and
+a major version alone. `v1` stays indefinitely for back-compat. `task lint`
+refuses any other shape in `provides` or `requires` (`lint:capability-scheme`,
+[ADR-0028](../adr/0028-capability-scheme.md)), so the third-party names under a
+DNS root of their own that ADR-0027 describes are not taken yet.
 
 ## What gets rejected, and why
 
@@ -41,7 +44,7 @@ All four are build failures, with the consumer and capability named:
 | code | when | example message |
 |---|---|---|
 | `unsatisfied` | nothing provides a required capability | `input "openclaw" requires "cloister/code-intelligence/v1" but no input provides it` |
-| `ambiguous` | two or more inputs provide it | `input "openclaw" requires "cap/v1"; ambiguous between mache, llo — set an explicit binding override` |
+| `ambiguous` | two or more inputs provide it | `input "openclaw" requires "cap/v1"; ambiguous between mache, llo — set an explicit binding override for "cap/v1" to break the tie` |
 | `self-provided` | an input requires what only it provides | `input "solo" requires "cap/v1" but only provides it to itself` |
 | `cycle` | the require-graph loops | `cycle in capability graph: a → b → a` |
 
@@ -83,16 +86,10 @@ should be derived from the filesystem instead of maintained by hand.
 
 ## Breaking ambiguity
 
-When more than one input provides a capability, the matchmaker will not guess.
-Name the winner explicitly:
-
-```js
-matchCapabilities(inputs, { overrides: { "cloister/code-intelligence/v1": "mache" } });
-```
-
-An override naming an input that does **not** provide the capability is itself
-rejected (`bad-override`) — otherwise a typo would silently reinstate the
-ambiguity it was meant to resolve.
+When more than one input provides a capability that another requires, the
+matchmaker will not guess. It takes an override that names the winner, and
+`cluster.toml` has no field for one yet. So keep one provider: leave the
+capability out of the others' `provides`.
 
 ## Why the build fails instead of picking one
 
@@ -106,13 +103,14 @@ prevent, just moved from the model into the resolver.
 
 ## Adding a new capability
 
-Per ADR-0027, a new capability is drop-in — no core edits:
+1. The input that implements it declares `provides`.
+2. Each input that consumes it declares `requires`.
+3. `task cluster:toml` resolves them.
 
-1. Add `cloister-spec/cloister/<name>/v1/` (README + wire docs, optional vectors).
-2. Add `src/capabilities/<name>/v1/handler.ts` exporting `{ register, dispatch, verify }`.
-3. Operators declare `provides` on the input that implements it.
-4. Operators declare `requires` on inputs that consume it.
-5. `task cluster:toml` wires them.
+One that cloister implements itself goes in `SUBSTRATE_CAPABILITIES` (above).
+ADR-0027 would have a capability register itself by a directory of its own, its
+spec (`cloister-spec/cloister/<name>/v1/`) and its handler
+(`src/capabilities/<name>/v1/`). Neither exists yet.
 
 ## Known limitation
 

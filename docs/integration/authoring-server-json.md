@@ -8,15 +8,14 @@ MCP server so cloister can consume it as an input and route its tools.
 A `server.json` is the standard [MCP registry](https://github.com/modelcontextprotocol/registry)
 document that describes an MCP server: its name, version, and how to
 reach it. cloister reads that document when you `cloister add` the server
-as an input. If you want cloister to split your tool catalog into
-several backends (one per tool group), you opt in with a small
-cloister-specific block under `_meta`.
+as an input. Those fields do not say which tools are the server's, so a
+small cloister-specific block under `_meta` names them.
 
 **TL;DR:**
-- A plain `server.json` works — cloister resolves it to **one** backend
-  and warns you it did so.
-- Add `_meta."art.cloister/v1".groups[]` to partition your tools into
-  **N** backends, one per group.
+- Add `_meta."art.cloister/v1".groups[]` to name your tools. Each group
+  becomes **one** backend.
+- A `server.json` without it resolves with a warning, and the gateway
+  refuses the backend it gives (§5).
 - Publish more than one image? Add `bundles[]` to say which bundle runs
   which (§4).
 - The wire schema (exhaustive field rules) lives in
@@ -36,9 +35,12 @@ root of the [rosary](https://github.com/agentic-research/rosary) repo:
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.agentic-research/rosary",
   "title": "rosary",
-  "description": "Agent orchestration and bead work-tracking, exposed as MCP over stdio and Streamable HTTP.",
-  "version": "0.3.0",
+  "description": "Agent orchestration and bead work-tracking: …",
+  "version": "0.8.1",
   "repository": { "url": "https://github.com/agentic-research/rosary", "source": "github" },
+  "packages": [
+    { "registryType": "oci", "identifier": "ghcr.io/agentic-research/rosary", "version": "0.8.1" }
+  ],
   "remotes": [
     {
       "type": "streamable-http",
@@ -49,9 +51,10 @@ root of the [rosary](https://github.com/agentic-research/rosary) repo:
 }
 ```
 
-That is enough for cloister to consume the server. What it is **not**
-enough for is *fine-grained routing*: with no cloister block, all of the
-server's tools land in a single coarse backend (see §5).
+That is enough for cloister to know the server and the image it runs as. What
+it is **not** enough for is *routing*: cloister sends a call to the backend
+that claims the tool's name, and none of these fields names one. The block of
+§2 does. rosary's has one group, with every `rsry_*` tool in it.
 
 > **Vendor `_meta` is yours to use.** rosary also ships
 > `_meta."io.github.agentic-research.rosary/transports"` and
@@ -63,8 +66,9 @@ server's tools land in a single coarse backend (see §5).
 
 ## 2. Opt into tool-group composition
 
-To tell cloister how to partition your tools, add **one** block under
-`_meta`, keyed `art.cloister/v1`:
+To tell cloister which tools are yours and how to partition them, add **one**
+block under `_meta`, keyed `art.cloister/v1`. An example, over a few of
+rosary's tools:
 
 ```json
 {
@@ -102,9 +106,8 @@ Three rules worth internalizing:
    no prefix scanning, no description parsing. A tool is in a group
    only if you name it in that group's `upstreamNames`. Tools you don't
    list are not bound to any backend by this block.
-2. **Empty `upstreamNames` is invalid** (a no-op group). If you want to
-   opt in but declare no groups, ship `groups: []` — but prefer just
-   omitting the block (§5).
+2. **Empty `upstreamNames` is invalid** (a no-op group). An empty
+   `groups: []` names no tools, as leaving the block out does (§5).
 3. **Don't double-prefix.** If every `upstreamNames` entry already
    starts with `advertisedPrefix`, cloister advertises them verbatim
    rather than re-prefixing. So `advertisedPrefix: "rsry_bead_"` over
@@ -212,11 +215,10 @@ mcp-tool/v1 defines it.
 
 ---
 
-## 5. What happens without the block (the fallback)
+## 5. What happens without the block
 
-A `server.json` with **no** `art.cloister/v1` block is **not** an error.
-The resolver falls back to a single coarse backend and emits a build
-warning so you know you're getting one backend, not N:
+A `server.json` with **no** `art.cloister/v1` block resolves: the lock records
+one backend for the input, which claims no name, and the resolver warns:
 
 ```
 resolve-inputs: input <name>: no _meta.art.cloister/v1 — using
@@ -224,11 +226,10 @@ single-backend fallback. For multi-group servers, ask the maintainer
 to add _meta.
 ```
 
-This is exactly where **rosary sits today**: its `server.json` has the
-standard fields + its own vendor `_meta`, but not yet an
-`art.cloister/v1` block — so adding it with `cloister add` yields one backend
-and logs the warning above. Adding the block from §2 is how you upgrade
-rosary from one coarse backend to per-group backends.
+`task cluster:toml` then refuses that backend: it has neither a prefix nor a
+claim, so no call could be told to be its. Add the block from §2, with one
+group if you want one backend. Serving a plain `server.json` as it is waits on
+`cloister-ca2582`.
 
 ---
 
@@ -293,8 +294,8 @@ declare, as the root `cluster.toml` does for rosary:
 
 ```toml
 [inputs.rosary]
-ref            = "github://agentic-research/rosary@main"
-version        = "0.3.0"
+ref            = "github://agentic-research/rosary@<commit>"
+version        = "0.8.1"
 urlBinding     = "ROSARY_MCP_URL"    # env-var the backend reads for its upstream URL
 serviceBinding = "ROSARY_BUNDLE"     # service binding the backend proxies through
 ```

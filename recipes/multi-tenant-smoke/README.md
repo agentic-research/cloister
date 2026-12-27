@@ -93,16 +93,15 @@ placement gives one to the gateway's host alone (ADR-0090 §1, §4), so each
 tenant stops at start, and a request the gateway routes to one fails at
 its dial. Swap in real tenant images to see a request dispatched.
 
-## Related: `perTenant = true` (cloister-cedcf3 Phase 1)
+## Related: `perTenant = true`
 
 This recipe demonstrates the **routing primitive** — explicit per-tenant
 bundles (`alice-tenant`, `bob-tenant`) hand-declared by the operator
 with the `tenantDispatch` route fanning external traffic out to them.
 
-The **next-step abstraction** (`perTenant: Bool` on a single bundle,
-shipped 2026-06-24) lets one bundle declare itself tenant-scoped and
-emit-compose Phase 2 (deferred) will spawn the per-tenant containers
-automatically. See [`docs/reference/tenancy-model.md`](../../docs/reference/tenancy-model.md)
+One bundle can stand for every tenant instead. With `perTenant = true` the
+compose file runs it as one service for each tenant a `tenantDispatch` route
+sends to it. See [`docs/reference/tenancy-model.md`](../../docs/reference/tenancy-model.md)
 for the operator model + worked example. Lint Invariants 8 + 9
 (`lint/bundle-isolation.mjs`) enforce the chain at
 `task lint` time:

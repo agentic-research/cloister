@@ -59,32 +59,18 @@ external service, `cloister.CANONICAL_HOURS_MCP`, into
 Cloudflare, which has no external services, it reaches it over HTTP at the
 URL `urlBinding` names.
 
-## Resolver requirement (the actual gap this onboarding found)
+## Resolver requirement
 
-canonical-hours' `server.json` originally declared only
-`_meta.art.cloister/v1.tenancy` (external/untrusted, no
-`shares_workerd_with`) — no `groups[]`. `cli/lib/cluster/resolve-inputs.mjs`
-accepts that (the documented "single-backend fallback," a warning not
-an error) and emits a `[[generatedBackends]]` row with empty
-`handlesPrefix` **and** empty `claims`. That row is what the resolver
-produces — but `wrangler dev` genuinely refused to boot on it:
-
-```
-Uncaught TypeError: manifest: backend "canonical-hours" has
-dynamicTools=true but empty handlesPrefix AND empty claims; dynamic
-tools require either a non-empty prefix (ADR-0006) or a non-empty
-claims set (cloister-8ede3f)
-```
-
-Confirmed live (not inferred from reading code) by actually booting
-`task cluster:dev` against the fallback-shaped lockfile. The fallback
-path is fine for a server whose tools already share a real prefix
-(none exists here — `get_board`/`trigger_tick`/… share no prefix); for
-a server like canonical-hours, the fallback is structurally
-unsatisfiable, and the fix is on the **upstream** side: canonical-hours'
-`server.json` now declares one explicit `groups[]` entry with real
-`upstreamNames`, same requirement any single-group server has, not
-a canonical-hours-specific carve-out.
+A server's `server.json` names its tools, in a group of
+`_meta.art.cloister/v1.groups[]`, a server with one group too. For a server
+that names none, `cloister cluster resolve` warns and writes one row with no
+prefix and no claims (`deriveGeneratedBackends`,
+`cli/lib/cluster/resolve-inputs.mjs`), and `cloister cluster generate` refuses
+it, by the check the gateway runs when it starts: a backend whose tools have
+no common prefix must say which it claims
+([ADR-0006](../adr/0006-derived-tool-schemas.md)). canonical-hours' tools have
+no common prefix, so its `server.json` declares its one group and the names in
+it.
 
 ## Required bindings
 
@@ -106,49 +92,26 @@ credential into that gate; a caller reaching canonical-hours' mutating
 tools *through* cloister today needs `MCP_ACTION_TOKEN` unset-and-thus-
 denied, or wired directly (not via cloister) with the header set.
 
-## Verification (canonical-hours-f17ca7)
+## Verification
 
-Proven live, both directions, via `task cluster:dev` +
-`eve dev` (canonical-hours) running simultaneously:
+`task lint` runs the built gateway before a stand-in for each MCP server this
+checkout declares, and a caller a lease admits is listed every tool,
+canonical-hours' four among them (`gen/test/emit-workerd-code.test.mjs`).
+
+To call the real one, start it (`task dev` in its checkout), start the gateway
+on this machine, and call `get_board` through the harness shim, which signs
+the call ([Auth](../integration/mcp-client.md#auth-every-call-carries-a-lease)):
 
 ```sh
-# tools/list through cloister lists all four canonical-hours tools
-curl -s -X POST http://localhost:8787/mcp -d '{"jsonrpc":"2.0","method":"tools/list","id":1}'
-
-# get_board round-trips to the real running canonical-hours instance
-curl -s -X POST http://localhost:8787/mcp -d '{"jsonrpc":"2.0","method":"tools/call","id":1,"params":{"name":"get_board","arguments":{}}}'
-# → real board JSON (degraded, since the local instance had no real
-#   GITHUB_TOKEN/LECTIO_URL — the degradation itself is proof this is
-#   canonical-hours' real logic responding, not a stub)
-
-# trigger_tick round-trips too
-curl -s -X POST http://localhost:8787/mcp -d '{"jsonrpc":"2.0","method":"tools/call","id":1,"params":{"name":"trigger_tick","arguments":{}}}'
-# → {"result":{"content":[{"type":"text","text":"\"tick result: all_clear\""}]}}
+curl -s -X POST http://127.0.0.1:8799/mcp \
+  -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_board","arguments":{}}}' | jq
 ```
-
-Both calls were made with the Interlace lease gate temporarily
-overridden inactive for the test (`CLUSTER_DEV_INTERLACE_ROOT_PUBKEY=""`,
-the supported `cluster-dev.mjs` override — never edited `.env.local`
-itself). An empty key turns the gate off only in dev mode with no other
-authority ([ADR-0053](../adr/0053-lease-gate-authority-resolution.md)); in any other
-mode the gate refuses every call (`-32005`), so to repeat these calls, send
-them with a lease
-([the proof harness](../deployment/secure-art-tools.md#non-dev-proof-harness)). With the gate genuinely active (a real
-`INTERLACE_ROOT_PUBKEY` configured), the same local environment hit a
-**separate, real** failure — `notmeBundleFetcher`'s `env.NOTME` service
-binding fetch of `/internal/ca-bundle` returns `CaUnavailableError`
-even though the same path answers correctly over plain HTTP to
-notme-identity's dev port directly. That's a genuine gap in the
-service-binding path (or this environment's wrangler/service-binding
-wiring), not anything canonical-hours-specific — filed separately
-rather than folded into this bead, since it's an auth-pipeline issue
-that would reproduce for any tenant once the gate is active, not
-something about canonical-hours' wiring.
 
 ## Cross-references
 
 - [ADR-0002](../adr/0002-edge-router-protocol-agnostic-backends.md) — protocol-agnostic backend dispatch
 - [ADR-0006](../adr/0006-derived-tool-schemas.md) — dynamic tools + the prefix-or-claims requirement this doc's gap exercises
-- [ADR-0007](../adr/0007-interlace-substrate.md) / [docs/security/threat-model.md](../security/threat-model.md) — the Interlace lease gate this verification ran with (temporarily) disabled
+- [ADR-0007](../adr/0007-interlace-substrate.md) / [docs/security/threat-model.md](../security/threat-model.md) — the lease every call carries
 - `leyline-schema-spec/mcp-tool/v1/wire/meta-groups.md` — the `_meta.art.cloister/v1.groups[]` wire spec canonical-hours' `server.json` now opts into
 - Tracking bead `canonical-hours-f17ca7` — this onboarding + the resolver-requirement discovery

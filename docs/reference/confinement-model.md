@@ -32,13 +32,10 @@ the disk."
 
 **But default-deny is not automatic on every axis.** The kernel sandbox's
 filesystem is allow-list by construction (no grant → no access), but its
-*network* default is *allow-all*. So confinement is enforced **fail-closed**:
-cloister refuses to run a confined thing unless its policy *explicitly* declares
-a deny-by-default network mode (`blocked` or `proxy`). A missing or loose
-network stanza is a hard error, not a silent wide-open sandbox.
-
-If you take one thing from this doc: **a confinement policy that doesn't say
-`network.mode = blocked` will be rejected, on purpose.**
+*network* default is *allow-all*. So the sandbox blocks the network itself, and
+opens only the one loopback port its policy names (`network.connectLocal`). A
+policy that names none reaches nothing, and one that asks for what the sandbox
+cannot hold, a hostname or a second port, is refused before the harness starts.
 
 ---
 
@@ -110,10 +107,10 @@ invariant tests.
 ### A note on credentials and the Keychain
 
 The nono base profile denies the macOS Keychain Mach services (`securityd`,
-`keychaind`) by default — so a confined harness *cannot* read an OAuth token that
-lives in your login Keychain. This is correct, not a bug: cloister resolves the
-credential **before** the sandbox seals (via `nono::keystore`) and hands it to
-the vault, so the confined process is credential-less.
+`keychaind`) by default, so a confined harness *cannot* read an OAuth token that
+lives in your login Keychain. Export the provider's API key instead: the run
+puts it in the vault, which injects it at the proxy, and the harness is never
+given it ([`RUNNING.md`](../RUNNING.md#prerequisites)).
 
 ---
 
@@ -141,14 +138,18 @@ and `task lint` fails the build if a bundle's declared reach violates an
 invariant. See [`tenancy-model.md`](tenancy-model.md) and
 [`backend-kinds.md`](backend-kinds.md).
 
+- **A guest of its own** (ADR-0070) — a bundle placed `microvm` runs with its
+  own kernel, and holds only the sockets its declared connections grant, so it
+  has nothing else to dial. `cloister cluster up --env <env>` starts it, on macOS
+  on arm64 alone today. What of the host a bundle may touch besides is its
+  `[bundles.confinement]`, in confinement/v1's terms. `lint` Inv 11.
+
 ### What's forthcoming
 
-Per-service **kernel** confinement — running each backend the way `cloister-harness`
-runs the harness, and ultimately inside a libkrun microVM whose *only* filesystem
-is host-mediated — is the compute-substrate work (ADR-0044) + mediated-fs delivery
-(ADR-0043). Until then, service isolation is the V8-isolate boundary + the
-declarative slice-grants above + container separation, **not** a per-service OS
-sandbox. This doc will grow a "confine a pod" runbook when that ships.
+Every bundle as a guest ([ADR-0080](../adr/0080-the-host-runs-the-platform-every-bundle-is-a-guest.md)),
+with a filesystem the host mediates (ADR-0043, ADR-0044). Until then a bundle
+that runs as a process or a container is held by the V8-isolate boundary, the
+declarative slice-grants and its container, **not** by an OS sandbox of its own.
 
 ---
 

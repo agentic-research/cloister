@@ -33,9 +33,9 @@ This doc covers:
 Start cloister with `task dev` (Path A in [GETTING-STARTED.md §4](../../GETTING-STARTED.md#4-run-cloister-locally)),
 start the harness shim in front of it with a program that prints a
 certificate under its trust root ([Auth](#auth-every-call-carries-a-lease)),
-restart your client, and
-`bead_*`, `lsp_*`, `mache_*`, `reparse`, `enrich`, `status` should appear in
-its tool list.
+and restart your client. Its tool list holds `bead_*`, which the gateway serves
+itself, and the tools of each upstream that runs where the gateway asks it
+([What tools are exposed](#what-tools-are-exposed)).
 
 For the ART tool runbook (`mache` and `rosary` / `rsry`), see
 [`docs/deployment/secure-art-tools.md`](../deployment/secure-art-tools.md).
@@ -46,7 +46,7 @@ For the ART tool runbook (`mache` and `rosary` / `rsry`), see
 |---|---|
 | `task dev` (wrangler dev, single worker, local) | `http://localhost:8787/mcp` |
 | `task serve:local` (workerd on this machine, serving the cluster directory's `gateway/`) | `http://localhost:8787/mcp` |
-| `task cluster:up` (full topology — cloister + notme + ley-line-open + mache + rosary) | `http://localhost:8787/mcp` (cloister-router is the public face) |
+| `task cluster:up` (every bundle `cluster.toml` places, in containers) | `http://localhost:8787/mcp` (cloister-router is the public face) |
 | `pnpm exec wrangler deploy --config wrangler.toml` (Cloudflare Workers production) | `https://<your-subdomain>.<account>.workers.dev/mcp`, once `ALLOWED_HOSTS` in `wrangler.toml` holds that host ([GETTING-STARTED.md §10](../../GETTING-STARTED.md#10-hardening-for-prod)) |
 | `task image:run` (self-hosted OCI image, serving the cluster directory's `gateway/`) | `http://localhost:8787/mcp`, and from another machine a tunnel's own URL: see [`docs/deployment/off-platform-peers.md`](../deployment/off-platform-peers.md) for the CF Tunnel / WARP shape |
 
@@ -105,8 +105,8 @@ curl -s -X POST http://127.0.0.1:8799/mcp \
 Sent straight to `:8787`, the same request carries no lease, and the gateway
 answers HTTP 401 with JSON-RPC error `-32001`. Through the shim you should see
 `bead_create`, `bead_search`, `lsp_hover`, `mache_get_overview`,
-`rsry_status`, … If the list is empty, the upstream backends are unwired (see
-[GETTING-STARTED.md §6](../../GETTING-STARTED.md#6-wire-upstreams-only-what-you-need)).
+`rsry_status`, … An upstream that gives the gateway no tool list is left out of
+it (see [GETTING-STARTED.md §6](../../GETTING-STARTED.md#6-wire-upstreams-only-what-you-need)).
 
 ## Auth: every call carries a lease
 
@@ -174,7 +174,7 @@ checks a file of kept receipts at any later time.
 | Symptom | Likely cause | Fix |
 |---|---|---|
 | `connection refused` on `/mcp` | Nothing serves at that port: cloister, or the harness shim the request goes through, isn't running | `task dev` serves cloister at 8787 or ends saying why it cannot, and `task cluster:up` starts the cluster; for the shim, [its README](../../src/harness-shim/README.md#run-it) |
-| `tools/list` returns empty | Upstream backends (notme, llo, mache, rosary) aren't wired | [GETTING-STARTED.md §6](../../GETTING-STARTED.md#6-wire-upstreams-only-what-you-need) — set `*_MCP_URL` env vars |
+| `tools/list` leaves out an upstream's tools (`lsp_*`, `mache_*`, `rsry_*`) | The upstream gave no tool list when the gateway asked it for one. The gateway's log says why (`"target":"mcp_proxy","op":"list_tools"`) | Start it where the gateway asks it ([GETTING-STARTED.md §6](../../GETTING-STARTED.md#6-wire-upstreams-only-what-you-need)): under `task dev` that is the URL `wrangler.toml` gives its backend's `urlBinding`, and on workerd the address the placement gives its `serviceBinding` |
 | HTTP 404 at every path, with 256 zeros | The client asks by a host that is none of the gateway's names: it answers to `localhost`, an IP address, the name its placement gives it and the hosts its operator names | Name the host the gateway's log gives (`"target":"router","op":"name"`) in `ALLOWED_HOSTS` ([GETTING-STARTED.md §10](../../GETTING-STARTED.md#10-hardening-for-prod)) |
 | HTTP 401 with JSON-RPC error `-32001` | The request carries no lease: the client sent it straight to the gateway | Send it through the harness shim, or sign it ([Auth](#auth-every-call-carries-a-lease)) |
 | HTTP 403 with JSON-RPC error `-32000`, "a web page asked, and ALLOWED_ORIGINS does not name its origin" | The client runs in a web page, or in an application whose window is one, and its browser wrote the page's origin on the request | Name the origin the gateway's log gives in `ALLOWED_ORIGINS` ([GETTING-STARTED.md §10](../../GETTING-STARTED.md#10-hardening-for-prod)). The page needs a lease as every client does |
@@ -185,21 +185,24 @@ checks a file of kept receipts at any later time.
 | HTTP 500 `shim_receipt_not_kept` from the shim | The shim could not write a receipt to the file `HARNESS_SHIM_RECEIPT_LOG` names (its stderr names the system's error, such as `ENOSPC`), and answers every later one so until it is restarted | Free the disk or mend the file, then restart the shim ([What it keeps](../../src/harness-shim/README.md#what-it-keeps)) |
 | HTTP 503 `shim_receipt_key_unset` from the shim | The shim was given no receipt key | Set `HARNESS_SHIM_RECEIPT_KEY` ([Run it](../../src/harness-shim/README.md#run-it)) |
 | HTTP 502 `bad gateway` on `/identity/*`, or a 503 from `wrangler dev` | notme isn't listening where the gateway reaches it | `cd ../notme/worker && wrangler dev --port 8788` (GETTING-STARTED.md §6b), the address `task serve:local` gives `cloister.NOTME`; run standalone, only `/identity/*` fails |
-| Tool calls hang | Backend (mache, ley-line-open) is unreachable | Check the specific `*_MCP_URL` env — `curl $URL` should return a response |
+| JSON-RPC error `-32603`, `upstream unreachable: …` | Nothing answers where the gateway asks the tool's upstream | As the row on `tools/list` says |
 
 ## What tools are exposed
 
-| Prefix | Backend | What it does |
+| Tools | From | What they do |
 |---|---|---|
-| `bead_*` | BEAD_STORE DO (per-repo SQLite) | Issue tracking — create/search/list/comment/close beads. Same store rsry talks to directly. |
-| `lsp_*` | ley-line-open daemon via LLO_MCP_URL | Position-based LSP — hover, definitions, references, document symbols, diagnostics. |
-| `mache_*` | mache MCP server via MACHE_MCP_URL | Structural code intelligence — overview, communities, call graphs, semantic search, diagrams. Dynamic tool list (per ADR-0006). |
-| `rsry_*` | rosary MCP server via ROSARY_BUNDLE / ROSARY_MCP_URL | Rosary orchestration — beads, dispatch, workspace, thread, decade, and pipeline tools. |
-| `reparse` / `enrich` / `status` | ley-line-open lifecycle | Re-run parse / enrichment passes; report daemon state. |
+| `bead_*` | The gateway's own store | Beads (work items), kept by repository: create, update, search, list, close and comment on one ([bead-mcp](../tenants/bead-mcp.md)) |
+| `lsp_*` | ley-line-open's daemon | Language-server queries by position: hover, definitions, references, document symbols, diagnostics |
+| `mache_*` | mache | Structural code search: overview, call graphs, definitions, diagrams ([mache-mcp](../tenants/mache-mcp.md)) |
+| `rsry_*` | rosary | Beads in rosary's own store, dispatch, workspaces, threads, decades and pipelines ([rsry-mcp](../tenants/rsry-mcp.md)) |
+| `status`, `enrich`, `reparse` and more | ley-line-open's daemon | Its state, and its parse and enrichment passes |
+| `get_board` and more | canonical-hours | Its board, and its ticks ([canonical-hours-mcp](../tenants/canonical-hours-mcp.md)) |
 
-Tool input schemas are codegen'd from `src/tool-schemas/*.ts` and surfaced
-via `tools/list`. The schema is the contract — clients should consume it
-rather than hardcoding shapes.
+The root `cluster.toml` declares these. The gateway's own tools are always
+listed, and an upstream's once it answers. `tools/list` gives each tool's input
+schema: the gateway's own from `src/tool-schemas/`, and an upstream's as the
+upstream gives it. The schema is the contract, so a client reads it rather than
+write a tool's arguments down.
 
 ## Registry discovery — enumerate cloister's upstream surface
 
@@ -222,8 +225,8 @@ Response shape (per the OpenAPI spec):
     {
       "server": {
         "$schema": "https://modelcontextprotocol.io/schemas/draft/2025-12-01/server.schema.json",
-        "name": "art.agentic-research/cloister/mache",
-        "description": "mache (mache_* tools) — proxied through cloister, dynamic tools",
+        "name": "art.agentic-research/cloister/rosary",
+        "description": "rosary (rsry_* tools) — proxied through cloister, dynamic tools",
         "version": "0.0.0",
         "remotes": [
           { "type": "streamable-http", "url": "http://localhost:8787/mcp" }
@@ -231,23 +234,32 @@ Response shape (per the OpenAPI spec):
       },
       "_meta": {
         "io.modelcontextprotocol.registry/official": {
-          "id": "cloister:art.agentic-research/cloister/mache",
+          "id": "cloister:art.agentic-research/cloister/rosary",
           "publishedAt": "1970-01-01T00:00:00Z",
           "updatedAt":   "1970-01-01T00:00:00Z",
           "isLatest":    true,
           "status":      "active"
+        },
+        "art.cloister/v1": {
+          "capabilities": ["cloister/credential-isolation/v1"]
         }
       }
     }
+    // … one for each backend that reaches an MCP server
   ],
-  "metadata": { "count": 1, "nextCursor": null }
+  "metadata": { "count": …, "nextCursor": null }
 }
 ```
+
+A server's name is its backend's, beneath `art.agentic-research/cloister/`. An
+upstream whose tools are declared in groups has a backend for each group, so
+mache is several servers here (`…/navigation`, `…/callgraph`, `…/mache/lsp`,
+and the rest).
 
 ### Fetch one server
 
 ```sh
-curl -s "http://localhost:8787/.well-known/mcp-registry/v0.1/servers/art.agentic-research/cloister/mache" | jq
+curl -s "http://localhost:8787/.well-known/mcp-registry/v0.1/servers/art.agentic-research/cloister/rosary" | jq
 ```
 
 Returns the same envelope object for the named server, or 404 if unknown.
@@ -260,12 +272,11 @@ The Registry endpoint tells you *what* tenants cloister proxies; the
 `/mcp` endpoint is where you actually call them. Typical flow:
 
 1. `GET /.well-known/mcp-registry/v0.1/servers` to enumerate the
-   upstream catalog at startup. Names are stable across deployments.
+   upstream catalog at startup.
 2. Configure your MCP client to point at `/mcp` (per "Pick the right
    URL" above).
-3. The tool list you get via `tools/list` on `/mcp` is the union of
-   the catalog's surfaces, namespaced per the manifest's `handlesPrefix`
-   (e.g. `mache_*`, `lsp_*`).
+3. Ask `tools/list` on `/mcp`: one list of every backend's tools, each by the
+   name the gateway takes a call of it under (`mache_*`, `lsp_*`, `reparse`).
 
 ### What's exposed and what isn't
 
@@ -273,8 +284,8 @@ Only externally-shaped backends appear in the Registry surface:
 
 - **`mcpProxy`** (mache, ley-line-open, …) — yes
 - **`leylineNet`** (companion-mediated upstreams) — yes
-- **`durableObject`** (BeadStore) — no, intra-cluster
-- **`serviceBinding`** (notme) — no, workerd Fetcher binding
+- **`durableObject`** (the gateway's own store) — no, intra-cluster
+- **`serviceBinding`** (a Worker bound to the gateway) — no, workerd Fetcher binding
 - **`udsForward`** (a same-host Unix socket) — no
 
 This matches the spec's intent: a Registry entry should be something a

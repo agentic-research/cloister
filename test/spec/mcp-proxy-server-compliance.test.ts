@@ -1,26 +1,12 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
-// mcp-proxy-server-compliance.test.ts — the Phase 1/2/3 acceptance contract
-// for cloister-as-MCP-Proxy-Server (ADR-0015; bead cloister-a2b76f).
+// mcp-proxy-server-compliance.test.ts — what cloister-as-MCP-Proxy-Server owes
+// its upstreams (ADR-0015; bead cloister-a2b76f).
 //
-// ── Why every test in this file is `.skip` ─────────────────────────────────
-//
-// These tests intentionally exercise spec obligations that the CURRENT
-// implementation of McpProxyToolBackend does NOT satisfy. They are the
-// contract Phase 1 (current-spec compliance) and Phase 2 (sessionless
-// protocol per SEP-2575/2567) must satisfy when those phases land.
-//
-// They are skipped today because:
-//   1. The lint gate (`task lint`) must stay green at 743 tests for the
-//      foundation work to land without churning the inner loop.
-//   2. Each failure here is BY DESIGN — it encodes the bug the phase work
-//      will fix. Running them today would just confirm what we already
-//      know: the implementation skips `notifications/initialized`, does
-//      no version negotiation, declares an empty capabilities block, etc.
-//
-// Phase 1 lands: flip `.skip` → unskipped on tests 1, 2, 3, 4, 5, 8.
-// Phase 2 lands: flip `.skip` → unskipped on tests 6, 7. Re-run the
-//                "current" tests in `mode: "next"` configuration.
+// Each test drives McpProxyToolBackend against a server that writes down every
+// request it is sent and every way one departs from MCP. A title's phase is
+// ADR-0015's: 1 is the current revision, 2 the sessionless one (SEP-2575 and
+// SEP-2567).
 //
 // ── How the fixture is wired ───────────────────────────────────────────────
 //
@@ -58,6 +44,13 @@ const FIXTURE_BINDING = "FIXTURE_URL";
 const recorded = (spy: MockInstance<typeof console.warn>) =>
   spy.mock.calls.map((args) => JSON.parse(String(args[0]))).filter((e) => e.target === "mcp_proxy");
 
+/** The methods the fixture was asked, in order. */
+const methodsOf = (fixture: FixtureMcpServer) =>
+  fixture.requests.map((r) => (r.body as { method?: string } | null)?.method);
+
+/** What one listing of a session-mode upstream's tools asks of it. */
+const LISTED = ["initialize", "notifications/initialized", "tools/list"];
+
 function envFor(fixtureUrl: string, extra: Record<string, string> = {}): Env {
   return { [FIXTURE_BINDING]: fixtureUrl, ...extra } as unknown as Env;
 }
@@ -86,10 +79,7 @@ describe("MCP Proxy Server compliance (ADR-0015 Phase 1/2/3 contract)", () => {
   //
   // MCP Lifecycle §3.1 step 3: after the initialize response, the client
   // MUST send `notifications/initialized` before any other RPC.
-  //
-  // Current cloister implementation (mcp-proxy.ts:doInitialize) does
-  // NOT send this notification. The test fails today; Phase 1 work fixes it.
-  it("[Phase 1] sends notifications/initialized after initialize (currently FAILS)", async () => {
+  it("[Phase 1] sends notifications/initialized after initialize", async () => {
     const fixture = new FixtureMcpServer({
       mode:  "current",
       tools: [{ name: "ping", description: "ping", inputSchema: { type: "object" } }],
@@ -113,10 +103,6 @@ describe("MCP Proxy Server compliance (ADR-0015 Phase 1/2/3 contract)", () => {
   // SEP §3 Obligation 2: if an upstream returns an incompatible
   // protocolVersion, the proxy MUST mark that upstream as unreachable
   // rather than silently fall back.
-  //
-  // Current implementation does no version check at all — it accepts
-  // whatever the upstream returns and proceeds. Phase 1 work adds the
-  // negotiation.
   it("[Phase 1] marks upstream unreachable on incompatible protocolVersion", async () => {
     const fixture = new FixtureMcpServer({
       mode:                 "current",
@@ -146,11 +132,7 @@ describe("MCP Proxy Server compliance (ADR-0015 Phase 1/2/3 contract)", () => {
   // ── 3. Capability declaration on the client side ────────────────────────
   //
   // MCP Lifecycle §3.1 + §4: the client MUST declare its capabilities in
-  // the initialize request. Current implementation sends `capabilities: {}`
-  // — an empty object that declares nothing.
-  //
-  // Phase 1 work surfaces what cloister-as-client supports (at minimum, a
-  // non-empty marker for "I am a proxy aggregating upstreams").
+  // the initialize request. An empty object declares nothing.
   it("[Phase 1] initialize request declares non-empty client capabilities", async () => {
     const fixture = new FixtureMcpServer({ mode: "current", tools: [] });
     await fixture.start();
@@ -164,50 +146,41 @@ describe("MCP Proxy Server compliance (ADR-0015 Phase 1/2/3 contract)", () => {
     }
   });
 
-  // ── 4. Session ID lifecycle: echo + re-init on expiry ───────────────────
+  // ── 4. Session ID lifecycle: echo, and a new session once one expires ───
   //
-  // Two sub-obligations.
-  //
-  // (a) After initialize, every subsequent request MUST carry the
-  //     `Mcp-Session-Id` header echoed back by the upstream. Current code
-  //     does echo (requestHeaders() in mcp-proxy.ts). This assertion is
-  //     here to lock that property under the new fixture.
-  //
-  // (b) If the upstream returns a 4xx "session expired" response, the
-  //     proxy MUST re-initialize (full lifecycle, including
-  //     notifications/initialized) — not just retry the call with the
-  //     old session ID. Current code resets sessionId and retries but
-  //     skips notifications/initialized on the re-init. Phase 1 fix.
-  it("[Phase 1] echoes Mcp-Session-Id on every call AND re-inits on session expiry", async () => {
+  // After initialize, every request carries the `Mcp-Session-Id` the upstream
+  // gave. When the upstream says that session has expired, the proxy begins
+  // another, its whole lifecycle again, and asks once more under the new id.
+  it("[Phase 1] echoes Mcp-Session-Id on every call after initialize", async () => {
+    const fixture = new FixtureMcpServer({ mode: "current", tools: [{ name: "ping" }] });
+    await fixture.start();
+    try {
+      const backend = new McpProxyToolBackend(specFor(), "fixture_", fixture.fetcher);
+      await backend.refreshTools(envFor(fixture.url));
+      expect(methodsOf(fixture)).toEqual(LISTED);
+      expect(fixture.violations).toEqual([]);
+    } finally {
+      await fixture.stop();
+    }
+  });
+
+  it("[Phase 1] begins another session, its whole lifecycle again, when the upstream's has expired", async () => {
     const fixture = new FixtureMcpServer({
       mode:                    "current",
       tools:                   [{ name: "ping" }],
-      expireSessionOnNextCall: false,
+      expireSessionOnNextCall: true,
     });
     await fixture.start();
     try {
       const backend = new McpProxyToolBackend(specFor(), "fixture_", fixture.fetcher);
       await backend.refreshTools(envFor(fixture.url));
-
-      // First refresh completed; now force the next call to see
-      // "session expired" and require re-initialize.
-      // (Setter is internal to the fixture; tests of the real Phase 1
-      // impl will reach into the fixture to flip it. For Phase 0 we
-      // document the obligation; the assertion below is what Phase 1
-      // satisfies.)
-
-      // After ANY non-initialize request, fixture should not have
-      // recorded a missingMcpSessionId violation.
-      const missingSid = fixture.violations.filter(v => v.kind === "missingMcpSessionId");
-      expect(missingSid, "Mcp-Session-Id must be echoed on every post-init call").toEqual([]);
-
-      // The fixture-violation table should also be clear of missing-init
-      // entries — every initialize cycle (the first AND any re-init)
-      // completed lifecycle including notifications/initialized.
-      const missingInit = fixture.violations.filter(
-        v => v.kind === "missingInitialize" || v.kind === "missingNotificationsInitialized",
-      );
-      expect(missingInit, "every initialize must be followed by notifications/initialized").toEqual([]);
+      expect(methodsOf(fixture)).toEqual([...LISTED, ...LISTED]);
+      const [, , expired, , , listed] = fixture.requests.map((r) => r.headers["mcp-session-id"]);
+      expect(expired).toBeTruthy();
+      expect(listed).toBeTruthy();
+      expect(listed).not.toBe(expired);
+      expect(fixture.violations).toEqual([]);
+      expect(backend.tools().map((t) => t.name)).toEqual(["fixture_ping"]);
     } finally {
       await fixture.stop();
     }
@@ -219,10 +192,6 @@ describe("MCP Proxy Server compliance (ADR-0015 Phase 1/2/3 contract)", () => {
   // prohibition: the proxy MUST NOT forward client-issued credentials to
   // upstreams. The proxy is its own audience; it obtains its own
   // credentials for each upstream.
-  //
-  // Today cloister doesn't forward Authorization (the McpEdgeRoute call
-  // path strips it), but there is no test asserting this property at the
-  // upstream boundary. Phase 1 work adds the explicit check + assertion.
   it("[Phase 1] does not forward client-issued Authorization tokens to upstream", async () => {
     const marker = "CLIENT-TOKEN-MUST-NEVER-LEAK-9e3a";
     const fixture = new FixtureMcpServer({
@@ -250,9 +219,6 @@ describe("MCP Proxy Server compliance (ADR-0015 Phase 1/2/3 contract)", () => {
   // SEP-2575 (Accepted) removed `initialize` and replaced it with a
   // per-request `MCP-Protocol-Version` header plus `_meta` clientInfo /
   // clientCapabilities / protocolVersion inline.
-  //
-  // Phase 2 implements the sessionless path for upstreams advertising
-  // SEP-2575 support. Current implementation knows nothing about this.
   it("[Phase 2] sessionless mode: every request carries MCP-Protocol-Version header", async () => {
     const fixture = new FixtureMcpServer({
       mode:  "next",
@@ -331,9 +297,7 @@ describe("MCP Proxy Server compliance (ADR-0015 Phase 1/2/3 contract)", () => {
   // ── 7. Sessionless protocol: `server/discover` ──────────────────────────
   //
   // SEP-2575 introduces `server/discover` as the introspection RPC that
-  // replaces capability negotiation via `initialize`. A Phase 2-compliant
-  // proxy uses it to populate the upstream's serverInfo + capabilities for
-  // `proxy/upstreams`.
+  // replaces capability negotiation via `initialize`.
   it("[Phase 2] sessionless mode: calls server/discover instead of initialize", async () => {
     const fixture = new FixtureMcpServer({
       mode:  "next",
@@ -364,9 +328,7 @@ describe("MCP Proxy Server compliance (ADR-0015 Phase 1/2/3 contract)", () => {
   //
   // Per SEP §1 (`namespacing: "prefix"`) and §5 (tools/list aggregation),
   // a proxy aggregating N upstream tools advertises them with prefix
-  // applied. Cloister already does this (handlesPrefix); the test locks
-  // the behavior under the new fixture so the Phase 1 rename doesn't
-  // regress it.
+  // applied.
   it("[Phase 1] aggregates upstream tools/list under the configured prefix", async () => {
     const fixture = new FixtureMcpServer({
       mode:  "current",

@@ -1,9 +1,10 @@
 # mache-mcp
 
-The `mache_*` tools surface [mache](https://github.com/agentic-research/mache)
-— a structural code-intelligence FUSE filesystem that exposes ~17 MCP
-tools (`get_overview`, `find_callers`, `search`, `get_communities`, …)
-over Streamable HTTP.
+The `mache_*` tools surface [mache](https://github.com/agentic-research/mache),
+which reads a repository's structure and serves it as MCP tools over
+Streamable HTTP: an overview, who calls what, search, communities of code
+that belong together (`get_overview`, `find_callers`, `search`,
+`get_communities`, …).
 
 As of cloister-2d987e, mache is wired through the ADR-0026 **resolver
 pipeline** (the same one `llo`/ley-line-open uses) instead of a single
@@ -20,34 +21,34 @@ resolver wiring: one `[inputs.*]` entry fanning out into several named
 backends, each claiming a disjoint slice of the upstream's tool
 catalog, rather than one backend claiming everything.
 
-## Wire (current as of cloister-2d987e; see [`cluster.lock.toml`](../../cluster.lock.toml) `[[generatedBackends]]` + [`gateway/gateway.json`](../../gateway/gateway.json) for source of truth)
+## Wire (see [`cluster.toml`](../../cluster.toml), and [`cluster.lock.toml`](../../cluster.lock.toml) `[[generatedBackends]]` + [`gateway/gateway.json`](../../gateway/gateway.json) for what it resolves to)
 
 ```toml
 # cluster.toml
 [inputs.mache]
-ref            = "github://agentic-research/mache@main"
-version        = "0.13.0"
-from           = "file:///path/to/mache/server.json"  # dev escape hatch
+ref            = "github://agentic-research/mache/server.json@<sha>"
+version        = "<the release at that commit>"
 urlBinding     = "MACHE_MCP_URL"
 serviceBinding = "MACHE_MCP"
 ```
 
 `task cluster:resolve` reads mache's `server.json` `_meta.art.cloister/v1.groups[]`
-and derives one backend per group, e.g.:
+and writes one row per group into the lock, which `task cluster:toml` renders
+as one `mcpProxy` backend each:
 
-```capnp
-( name          = "navigation",
-  handlesPrefix = "mache_",
-  kind = (mcpProxy = (
-    urlBinding      = "MACHE_MCP_URL",
-    serviceBinding  = "MACHE_MCP",
-    tools           = [],          # fully Derived (ADR-0006)
-    dynamicTools    = true,
-    claims          = [ "list_directory", "read_file", "get_overview",
-                         "get_architecture", "get_diagram", "get_communities" ],
-  )),
-),
-# ...5 more: callgraph, lsp, lifecycle, linter, mutate
+```toml
+# cluster.lock.toml
+[[generatedBackends]]
+input = "mache"
+name = "navigation"
+handlesPrefix = "mache_"
+stripPrefix = "mache_"
+claims = [ "list_directory", "read_file", "get_overview", "get_architecture", "get_diagram", "get_communities" ]
+dynamicTools = true
+urlBinding = "MACHE_MCP_URL"
+serviceBinding = "MACHE_MCP"
+requiresSession = true
+# ...and a row each for callgraph, lsp, lifecycle, linter and mutate
 ```
 
 All 6 backends share `handlesPrefix = "mache_"` (mache's server.json
@@ -98,15 +99,14 @@ operator/log/disclosure-endpoint-facing); it doesn't affect routing.
 | Binding | Kind | Where | Purpose |
 |---|---|---|---|
 | `MACHE_MCP` | service binding | Generated from [`cluster.toml`](../../cluster.toml), where it is the gateway's env row bound to connection `mache-bundle`, into the config the gateway's host serves (`gateway/config.capnp`, [ADR-0090 §2](../adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)): a binding to the external service `cloister.MACHE_MCP`, whose address every placement gives on workerd's command line ([ADR-0075 §14, §15](../adr/0075-one-graph.md)). It bypasses the `internet` ACL | The workerd path |
-| `MACHE_MCP_URL` | `[vars]` URL (`http://localhost:7532/mcp` for `task dev`) | [`wrangler.toml`](../../wrangler.toml); declared empty in [`config.capnp`](../../config.capnp) | The Cloudflare path (Cloudflare Workers can't declare `external` services) |
+| `MACHE_MCP_URL` | `[vars]` URL (`http://localhost:7532/mcp` for `task dev`) | [`wrangler.toml`](../../wrangler.toml) | The Cloudflare path (Cloudflare Workers can't declare `external` services) |
 
 When a backend has both, the binding wins over the URL var
 ([`mcp-proxy.ts`](../../src/manifest/backends/mcp-proxy.ts)). Under
-workerd the binding is generated from `cluster.toml` and `config.capnp`
-declares the URL var empty, since an address in the config is refused
-(Inv 16 (e), [ADR-0075 §14](../adr/0075-one-graph.md)). On Cloudflare
-there is no `external` service to bind, and the URL var in
-`wrangler.toml` is the path.
+workerd the binding is generated from `cluster.toml`, and the config binds no
+URL var, since it holds no address (Inv 16 (e),
+[ADR-0075 §14](../adr/0075-one-graph.md)). On Cloudflare there is no
+`external` service to bind, and the URL var in `wrangler.toml` is the path.
 
 No vault slice today. ADR-0010 reframes URL bindings as vault slices;
 when that lands, `MACHE_MCP_URL` becomes a `vaultSlice` declaration on

@@ -295,7 +295,7 @@ graph TB
     IL["/interlace/*<br/>peer disclosure · CA bundle"]
     OCI["/v2<br/>OCI registry"]
     VP["/vault/proxy<br/>credential injection"]
-    ID["/identity/*<br/>service binding to notme"]
+    ID["/identity/*<br/>relayed to notme"]
     M["McpEdgeRoute<br/>POST /mcp"]
 
     DO["DurableObjectToolBackend<br/>bead_* → BEAD_STORE"]
@@ -471,24 +471,28 @@ sequenceDiagram
     Note over CC,LLO: subsequent lsp_* calls now see fresh data
 ```
 
-### /identity/* — service binding to notme
+### /identity/* — relayed to notme
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant ME as NotmeIdentityRoute
-    participant NM as notme worker (vault)
+    participant NM as notme
 
-    C->>ME: GET /identity/token
-    Note over ME,NM: env.NOTME is a workerd Fetcher —<br/>unforgeable intra-process ref
-    ME->>NM: fetch (no network hop)
-    NM-->>ME: JWT
-    ME-->>C: JWT
+    C->>ME: GET /identity/health
+    Note over ME: env.NOTME is a declared connection.<br/>The placement says what it reaches.
+    ME->>NM: GET /health
+    NM-->>ME: 200
+    ME-->>C: 200
 ```
 
-The notme vault has *no network*. It is reachable only through this service
-binding, which is an unforgeable reference. cloister is the only thing on
-the network in front of it. See ADR-0002 §"Capability boundary".
+The route hands each request beneath `/identity/` to notme whole, with the
+prefix taken off, and gives back what notme answers. No request can change
+which peer it reaches: the gateway's code names the binding, `NOTME`, and the
+placement says what is behind it. On workerd that is the bundle
+`notme-identity`, at the address the placement gives the gateway's connection
+to it ([ADR-0075](adr/0075-one-graph.md) §14). On Cloudflare it is the notme
+Worker, by a service binding. See ADR-0002 §"Capability boundary".
 
 ## Transports
 
@@ -594,7 +598,7 @@ graph TD
     AC -->|"what was asked,<br/>what was answered"| TDO
     LM --> TDO
     DR --> TDO
-    BL -.->|HTTP| LLO[(LLO_MCP_URL)]
+    BL -.->|HTTP| LLO[("LSP_MCP, or<br/>LLO_MCP_URL")]
     BLN -.->|"loopback HTTP<br/>capnp ToolCall/Result"| CO[(COMPANION_URL)]
     BU -.->|"loopback HTTP<br/>X-Cloister-Transport: uds"| CO
     VDO -.->|"KEK_HELPER fetch<br/>Bearer KEK_HELPER_TOKEN<br/>(URL spec → bytes)"| HLP
@@ -1120,9 +1124,9 @@ what stops it. The last column says where the decision and its history are.
 | Harness shim (`src/harness-shim/`) | A request its harness did not make is signed with a run's certificate | It listens on `127.0.0.1`, takes a request that names it by a loopback name and that no web page asked for, and forwards one to the surfaces of the gateway it is given alone, `/mcp` and `/vault/proxy/` for a run, following no redirect. On the registry, where its operator gives it that, it signs the requests of a push and no other. Which program on the machine sent a request it does not know (threat model §11 R.22, open) | ADR-0040, threat model §11 R.13, R.14, R.21, R.23 |
 | BeadStore SQL | Injection | Parameterized queries throughout | |
 | TrustStore SQL | Injection; a replayed request; a forked history | Parameterized queries, one object so writes are atomic. A seen-nonce table rejects a replayed request. The attestation chain rejects a fork | `cloister-c5c846` (replay), `cloister-bdcbe7` (chain integrity) |
-| Upstream calls (notme, LLO, rosary) | A request makes cloister call an address the attacker chose | The upstream is never taken from a request. `NOTME` is a service binding; `LLO_MCP_URL` and `ROSARY_MCP_URL` are deployment config | |
+| Upstream calls (notme, LLO, rosary) | A request makes cloister call an address the attacker chose | The upstream is never taken from a request. Each is a service binding whose address the placement gives, or, on Cloudflare, a URL `wrangler.toml` gives | |
 | A web page's request | A page a person visits asks their gateway for something, through their browser | A browser writes whose page asked in `Origin`. `/mcp` answers 403 to a page whose origin `ALLOWED_ORIGINS` does not name, before it reads what is asked, and a lease gate that is off refuses such a page as a caller with no lease. One function reads the setting (`unnamedPage`, `src/routes/web-page.ts`), and an empty one names no page. The browser also writes the name the page asked by in `Host`, and the gateway answers to its own names alone, before it looks for a route (`unnamedHost`, `src/routes/gateway-names.ts`) | ADR-0002, ADR-0015 and ADR-0053, amended 2026-12-26, threat model §6.7 |
-| notme vault | Reaching it from the network | It has no network. It is reachable only through the service binding | ADR-0002 |
+| notme | Reaching it from outside the cluster | The compose file publishes none of its ports. Inside the cluster it is on the network of the gateway's connection to it, and [`bundle-topology.md`](reference/bundle-topology.md) says who else is | ADR-0075 |
 | Container | A shell, a package manager, or root inside the image | Distroless image: no shell, no package manager, runs as uid 65532 | |
 
 ## Adversarial review rotation (ADR-0020)

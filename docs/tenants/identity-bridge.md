@@ -69,9 +69,10 @@ manifest-declared (`actor.pubkeyBinding`), not vault-managed.
 ## Version pin
 
 Not applicable — the bridge is in-process inside cloister-router and
-ships with the cloister image (currently `cloister:0.1.0` per
-[`cluster.compose.yaml`](../../cluster.compose.yaml)). The
-`notme-identity` upstream is pinned at `notme:0.1.0`.
+ships with the gateway's image. The `notme-identity` bundle runs the image
+notme's `server.json` names, pinned by digest in
+[`cluster.lock.toml`](../../cluster.lock.toml)
+([ADR-0083](../adr/0083-every-placement-runs-images-by-digest-resolved-for-you.md)).
 
 ## Upstream project
 
@@ -97,6 +98,6 @@ Identity material originates in `notme-bot` (cluster bundle
 
 - [ADR-0007](../adr/0007-interlace-substrate.md) — Interlace identity + attestation + discovery; the bridge is the OIDC/WebFinger/Nostr face on this
 - [ADR-0011](../adr/0011-hypervisor-bundle-boundary.md) — the bridge is hypervisor-tier (singleton, mediates trust)
-- [ADR-0013](../adr/0013-slice-grant-enforcement.md) — `notme-bot` co-location is safe because of V8-isolate + Service-binding-as-syscall
+- [ADR-0013](../adr/0013-slice-grant-enforcement.md) — a Worker reaches a peer by a binding alone, as the gateway reaches notme by `NOTME`
 - Tracking bead `cloister-c9922f` — implementation
 - Companion: `/.well-known/interlace/index.json` (substrate, not a tenant) publishes the gateway's `actor` + `policy` + aggregated MCP capabilities; see [`src/routes/well-known.ts`](../../src/routes/well-known.ts)

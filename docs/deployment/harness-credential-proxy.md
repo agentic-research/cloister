@@ -25,12 +25,12 @@ operational shape.
   | Claude Code | `ANTHROPIC_BASE_URL` | `/vault/proxy/anthropic` | `x-api-key: <key>` |
   | Codex | `OPENAI_BASE_URL` | `/vault/proxy/openai` | `Authorization: Bearer <key>` |
 
-- **Tooling** — the harness's MCP tools (`rsry_*`, `bead_*`, mache
+- **Tooling** — the harness's MCP tools (`bead_*`, `rsry_*`, `mache_*`,
   `lsp_*`, …) arrive over the same cloister host at `/mcp`, from the
-  rosary / mache / llo backends already declared in `cluster.toml`. One
+  gateway's own store and the MCP servers it declares. One
   endpoint, credentials + tools together.
 - **Adding a provider is a manifest entry, not code.** The five injection
-  strategies in `src/routes/vault-proxy.ts` are exhaustiveness-checked;
+  strategies in `vault/src/inject.ts` are exhaustiveness-checked;
   Gemini or a Bedrock/Vertex edge is another `[[gateway.vaultProxyServices]]`
   row.
 
@@ -55,10 +55,10 @@ The host is one the gateway answers to: `localhost`, an IP address, or a name
 The API key itself is **not** an env var on the harness — it is stored in
 the vault (`cloister/credential-isolation/v1`, keyed by the service name).
 On each call cloister decrypts inside the DO, injects it into the upstream
-request per the table above, streams the response back (SSE, un-buffered —
-`content-type: text/event-stream` passes the response allowlist and
-`new Response(upstream.body)` does not buffer), and writes a receipt
-(model, token counts, timestamp, caller lease).
+request per the table above, and streams the response back as it arrives, an
+event stream included. It then writes a receipt: the service, the path asked
+and the upstream's status, how many bytes went each way, when, and the peer
+whose lease it was.
 
 ## The lease adapter (why a bare base-URL isn't enough — and what closes it)
 
@@ -106,7 +106,7 @@ claude
 - **Do NOT set `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`** — either one
   *leaves* the Max subscription and shifts billing off it. Base-URL-only keeps
   the subscription.
-- cloister's `anthropic` service runs as `injection = passthrough`: it forwards
+- In an audit run cloister passes the `anthropic` service through: it forwards
   Claude Code's **own** OAuth-authenticated request and emits a receipt,
   injecting nothing. The lease headers (`Authorization: Signet`, `x-signet-*`)
   are stripped so they never reach Anthropic; the harness's own auth is
@@ -118,8 +118,8 @@ claude
 
 Per ADR-0040 "Scope of the credential claim":
 
-- **API-key / enterprise-gateway shapes:** the key is vaulted; the harness
-  holds only a cloister token. Custody claim holds.
+- **API-key / enterprise-gateway shapes:** the key is vaulted, and the lease's
+  signing key is the shim's; the harness holds neither. Custody claim holds.
 - **Max / Pro OAuth subscription:** the OAuth token lives in the client's
   keychain by design — cloister cannot hold what the client mints. That
   shape gets **audit** (receipts), not **custody**.

@@ -23,6 +23,19 @@ read-only, at `/etc/cloister`, where the image's command serves
 from the template in the cloister checkout it runs from, and the gateway
 refuses to start on an image built from another template.
 
+## Before it admits a call
+
+The gateway checks a lease on every call to `/mcp`, and no row of
+`cluster.toml` turns that off
+([ADR-0053](../../docs/adr/0053-lease-gate-authority-resolution.md)). It admits
+one once it is given the public key of the authority that issues the leases, as
+an env row `INTERLACE_ROOT_PUBKEY` of `cloister-router`. The authority here is
+`notme-identity`, which makes its key when it starts, so this recipe can declare
+none, and a scaffold refuses every call: HTTP 503 with JSON-RPC error `-32005`.
+[CA bundle unavailable](../../docs/deployment/cluster-in-a-pod.md#ca-bundle-unavailable-503-from-mcp)
+says how to read the key and declare it, and what happens when notme makes
+another.
+
 ## Before the identity surface answers
 
 This recipe declares `wellKnownInterlace` and `wellKnownIdentityBridge`, which
@@ -63,8 +76,12 @@ publishes no identity, and the routes 404 by design.
 MCP backends advertised on `/mcp`:
 
 - `bead_*` — DO-backed BeadStore (intra-cluster, no external upstream)
-- `lsp_*` + `reparse` / `enrich` / `status` — leyline LLO daemon (`LLO_MCP_URL`)
-- `mache_*` — mache code intelligence (`MACHE_MCP_URL`, dynamic tools)
+- `lsp_*` + `reparse` / `enrich` / `status` — ley-line-open's daemon, which
+  runs in no bundle. The compose file gives the gateway no address for it
+  ([ADR-0075](../../docs/adr/0075-one-graph.md) §17), so under compose `lsp_*`
+  is not listed, and a call of the other three fails
+- `mache_*` — mache's tools, through the gateway's connection to it
+  (`MACHE_MCP`, dynamic tools)
 - `rsry_*` — rosary's tools, through the gateway's connection to it
   (`ROSARY_BUNDLE`, dynamic tools)
 
@@ -81,18 +98,18 @@ Plus the non-MCP tenants:
 
 - No companion/leylineNet backends — the router reaches rosary on a unix
   socket, and mache and notme-identity over HTTP, each by a connection.
-- No vault-slice bindings — credentials still flow through env vars
-  (ADR-0010 enforcement work in flight).
+- No vault route, and no credential: the recipe declares no service for the
+  vault to hold one for.
 - No off-platform peering / CF-Tunnel wiring.
 
 ## When to pick it
 
 - You're hacking on cloister itself.
-- You want a working `rsry_bead_*` MCP surface against a real Dolt-backed store.
+- You want rosary's `rsry_*` tools behind the gateway.
 - You want mache structural search wired into your editor.
 
-For "the smallest cluster that does something useful" pick
-[`oss-launch-minimal`](../oss-launch-minimal/README.md) instead.
+For the smallest cluster, see
+[`oss-launch-minimal`](../oss-launch-minimal/README.md).
 
 For the same identity surface and rosary without the LLO tools or the OCI
 registry, see [`agent-cluster`](../agent-cluster/README.md).

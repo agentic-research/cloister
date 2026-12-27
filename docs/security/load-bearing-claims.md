@@ -247,8 +247,10 @@ and ADR-0019's amendment of 2026-12-26 closed the sixth:
 
 §15.4 (what checks the helper's binary before it starts) is open. NEW-1
 from the cycle-2 verification (supervisor templates were dropping
-operators into `AuthConfig::Disabled`) closed via `--require-auth`
-fail-stop flag + EnvironmentFile wiring.
+operators into `AuthConfig::Disabled`) is closed by the flag
+`--require-auth`, with which the helper refuses to start when it is given no
+caller token. `task helper:start` passes it. Neither repository ships a
+supervisor template now.
 
 Adversarial-test surface: LLO `rs/ll-open/sign/tests/host_adversarial.rs`
 (owned upstream since 2026-07-09 / bead `cloister-8f4d3f`). Those tests
@@ -263,13 +265,13 @@ and that build of the helper, as `task helper:start` runs it, row V.6.
 
 1. **Read the threat model:** [`threat-model.md`](threat-model.md). Every
    load-bearing claim has a row with status, test pointer, and bead.
-2. **Run the tests:** `task lint` exercises the full unit + integration
-   surface (953 tests). `task verify` adds substrate-equivalence + smoke.
+2. **Run the tests:** `task lint` runs the worker tests, the rails and their
+   tests. `task verify` adds the companion smoke and the Rust audit.
 3. **Read the adversarial cycle reports:** [`adversarial-cycles/`](adversarial-cycles/).
    Per-cycle findings + verification verdicts from the 7-role rotation
    (ADR-0020).
-4. **Run the helper end-to-end:** see [`docs/launch/PRE-LAUNCH-VERIFICATION.md`](../archive/launch/PRE-LAUNCH-VERIFICATION.md)
-   for the curl-demonstrable invariants on the trust-anchor-helper.
+4. **Run the helper end-to-end:** [GETTING-STARTED](../../GETTING-STARTED.md#the-key-helper)
+   starts it, and asks it with `curl` for a key as the vault does.
 5. **Cross-implementation byte-equality:** the Python reference impl
-   in `interlace-spec/0.1.0/ref-impl-py/` shares 27 test vectors with
+   in `interlace-spec/0.1.0/ref-impl-py/` runs the same test vectors as
    cloister's TypeScript runtime. Both must pass; drift is a CI failure.
