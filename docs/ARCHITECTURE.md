@@ -426,7 +426,9 @@ sequenceDiagram
 > the current manifest reaches the `rsry_*` tools another way: an `mcpProxy`
 > backend over the `ROSARY_BUNDLE` service binding (`cloister-c2bd47`). The
 > `leylineNet` kind is kept for a tool that must be reached across hosts
-> over an encrypted, signed wire.
+> over an encrypted, signed wire. No backend of this repository's cluster goes
+> through a companion, so the cluster declares none
+> ([how one is declared](tenants/notme-proxy-mcp.md)).
 
 ```mermaid
 sequenceDiagram
@@ -439,7 +441,7 @@ sequenceDiagram
     C->>ME: POST /mcp tools/call rsry_status {}
     ME->>LN: handles("rsry_status") → true (prefix "rsry_")
     Note over LN: encode capnp ToolCall { upstreamId, toolName, argumentsJson }
-    LN->>CO: POST env.COMPANION_URL — body = capnp bytes (loopback HTTP, no AEAD)
+    LN->>CO: POST to the companion the backend names — body = capnp bytes (loopback HTTP, no AEAD)
     Note over CO,BE: full leyline-net wire (signed Manifest + AEAD + handshake)
     CO->>BE: forward via UDS / TCP / capnp-RPC per upstream
     BE-->>CO: response
@@ -600,7 +602,7 @@ graph TD
     LM --> TDO
     DR --> TDO
     BL -.->|HTTP| LLO[("LSP_MCP, or<br/>LLO_MCP_URL")]
-    BLN -.->|"loopback HTTP<br/>capnp ToolCall/Result"| CO[(COMPANION_URL)]
+    BLN -.->|"loopback HTTP<br/>capnp ToolCall/Result"| CO[("the companion<br/>its backend names")]
     BU -.->|"loopback HTTP<br/>X-Cloister-Transport: uds"| CO
     VDO -.->|"KEK_HELPER fetch<br/>Bearer KEK_HELPER_TOKEN<br/>(URL spec → bytes)"| HLP
     IDX --> REM
@@ -757,7 +759,7 @@ what each is for, not every entry.
 | --- | --- | --- |
 | Durable Objects | `BEAD_STORE`, `TRUST_STORE`, `BLOB_STORE`, `VAULT_STORE` | beads, lease counters and attestations, content-addressed blobs, per-bundle credentials |
 | Service bindings | `NOTME`, `NOTME_JWT`, `NOTME_RECEIPTS`, `LSP_MCP`, `MACHE_MCP`, `KEK_HELPER` | identity, token verification, receipt signing, tool upstreams, key-encryption-key resolution. A service binding is an unforgeable in-process reference, not a URL |
-| Upstream URLs | `ROSARY_MCP_URL`, `COMPANION_URL`, `SIGNET_URL`, which the code reads by name, and each backend's `urlBinding` (`LLO_MCP_URL`, `MACHE_MCP_URL`, `CANONICAL_HOURS_MCP_URL`), which only `wrangler.toml` declares | where a peer is reached on Cloudflare, which has no service binding to it. Under workerd its binding reaches it, and the config holds no URL (ADR-0075 §14) |
+| Upstream URLs | `ROSARY_MCP_URL`, `SIGNET_URL`, which the code reads by name, and the variable each backend names, its `urlBinding` or its companion's `companionUrlBinding` (`LLO_MCP_URL`, `MACHE_MCP_URL`, `CANONICAL_HOURS_MCP_URL`), which only `wrangler.toml` declares | where a peer is reached on Cloudflare, which has no service binding to it. Under workerd its binding reaches it, and the config holds no URL (ADR-0075 §14) |
 | Trust anchors | `INTERLACE_ROOT_PUBKEY`, `INTERLACE_MASTER_PUBKEY`, `INTERLACE_ACTOR_FP`, `INTERLACE_DISCLOSURE_HMAC_KEY` | the authority's master key, whose CA bundle the lease gate takes; the actor's public key, which the identity routes publish; that key's fingerprint, which they publish and each receipt names; disclosure cursor signing |
 | Receipts | `RECEIPT_SIGNING_KEY`, `RECEIPT_EPOCH` | signed response receipts |
 | Vault | `VAULT_KEK_SOURCE`, `VAULT_KEK_TENANT_SCOPED`, `KEK_HELPER_TOKEN` | where the key-encryption key comes from (a URL spec, ADR-0014), and, under workerd, the caller token the vault sends the key helper (ADR-0019, amended 2026-12-23) |

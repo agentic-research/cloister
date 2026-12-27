@@ -300,7 +300,7 @@ const cloisterWorker :Workerd.Worker = (
     # with and of the one the image's code was built with. The gateway reads
     # all three when it starts.
     ( name = "CLOISTER_GATEWAY", json = embed "gateway.json" ),
-    ( name = "CLOISTER_TEMPLATE_RENDERED", text = "sha256:ef5f7ffb73e29ef657635763f44ff34e64b10575edf37c8234fe042ddb0566c5" ),
+    ( name = "CLOISTER_TEMPLATE_RENDERED", text = "sha256:db7bf4f89b6bd85193323d0a8b49f71724d9107aefd34305d30348b16f56aaaa" ),
     ( name = "CLOISTER_TEMPLATE_BUILT", text = Code.templateDigest ),
     # The authority the host dials each binding at, which every placement
     # sets in the host's environment from the addresses it gives. The gateway
@@ -351,10 +351,6 @@ const cloisterWorker :Workerd.Worker = (
       text = "",
     ),
     ( name = "SIGNET_URL",
-      text = "",
-    ),
-    # cloister-companion (ADR-0005), reached here through COMPANION.
-    ( name = "COMPANION_URL",
       text = "",
     ),
   ],

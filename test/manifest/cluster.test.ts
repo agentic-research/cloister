@@ -181,14 +181,13 @@ describe("the generated cluster.ts (consumer manifest)", () => {
     expect(() => validateCluster(real)).not.toThrow();
   });
 
-  it("declares the five expected bundles", async () => {
+  it("declares the four expected bundles", async () => {
     const { cluster: real } = await import("../../src/generated/cluster.ts");
     const names = real.bundles.map(b => b.name).sort();
     expect(names).toEqual([
       "cloister-router",
       "mache",
       "notme-identity",
-      "notme-proxy",
       "rosary",
     ]);
   });
@@ -209,41 +208,18 @@ describe("the generated cluster.ts (consumer manifest)", () => {
     return out;
   }
 
-  // notme-proxy is the cloister-companion (ADR-0005; cloister-46fc1a,
-  // cloister-4cdba5) — the UDS bridge workerd dials through and the holder of
-  // the bridge cert. It was reachable only by hand-editing COMPANION_URL away
-  // from the stub until it was declared here (cloister-af3d5d), so assert both
-  // the bundle and the connection to it rather than a bare count.
-  it("declares notme-proxy as a hypervisor-tier companion, reached as COMPANION", async () => {
-    const { cluster: real } = await import("../../src/generated/cluster.ts");
-    const proxy = real.bundles.find(b => b.name === "notme-proxy");
-    expect(proxy?.tier).toBe("hypervisor");
-    expect(proxy?.hypervisorRationale ?? "").not.toBe("");
-
-    const edge = edgesOf(real).find(e => e.as === "COMPANION");
-    expect(edge?.to).toBe("notme-proxy");
-    // Intra-cluster, the companion is reached on its unix socket, never over a
-    // network: the port the connection targets is a socket.
-    const port = proxy?.ports.find(p => p.name === edge?.port);
-    expect(port?.socket).toBe("/run/cloister-uds/companion.sock");
-  });
-
-  // The companion dials rosary's unix socket. That dial is an edge, so it is a
-  // connection, and the connection is what mounts rosary's socket directory
-  // into the companion's container (ADR-0075 §5, §11). Every other edge
-  // originates at the gateway. (workerd dials a unix socket as well, through
-  // an external service whose address is `unix:<path>`: the gateway reaches
-  // rosary and the companion that way, at the addresses compose gives it,
-  // ADR-0075 §14.)
-  it("every connection originates at cloister-router, except the companion's dial of rosary", async () => {
+  // workerd dials a unix socket as it does a TCP port, through an external
+  // service at the address compose gives it, so the gateway reaches each peer
+  // itself, rosary at `unix:<path>` (ADR-0075 §14), and no edge starts
+  // anywhere else. A cluster with a backend that goes through a companion
+  // declares the companion's edges too (docs/tenants/notme-proxy-mcp.md).
+  it("every connection originates at cloister-router", async () => {
     const { cluster: real } = await import("../../src/generated/cluster.ts");
     const edges = edgesOf(real).map(e => `${e.from} → ${e.to} as ${e.as}`).sort();
     expect(edges).toEqual([
       "cloister-router → mache as MACHE_MCP",
       "cloister-router → notme-identity as NOTME",
-      "cloister-router → notme-proxy as COMPANION",
       "cloister-router → rosary as ROSARY_BUNDLE",
-      "notme-proxy → rosary as ROSARY_SOCKET",
     ]);
   });
 

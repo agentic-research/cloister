@@ -13,17 +13,14 @@
  * `companion.ts`): the arguments as canonical JSON in a `ToolCall`, and the
  * value of the `ToolResult` the companion answers with surfaced to the MCP
  * edge. What this kind hands it is the `upstreamId` the backend declares,
- * which names the upstream the companion forwards to, and the companion URL
- * a Cloudflare deployment names, `env[companionUrlBinding]`; under workerd
- * the `COMPANION` binding is used first (ADR-0075 §13).
+ * which names the upstream the companion forwards to.
  */
 
 import type { Env, McpTool } from "../../types.ts";
-import { INTERNAL_ERROR, JsonRpcInvocationError, type CallToolResult, type ToolBackend } from "../../backends.ts";
+import type { CallToolResult, ToolBackend } from "../../backends.ts";
 import type { LeylineNetBackend } from "../types.ts";
 import { DeclaredTools } from "../spec.ts";
-import { callThroughCompanion, companionSender, companionUnconfigured } from "./companion.ts";
-import { bindingText } from "../../core-env.ts";
+import { callThroughCompanion, companionOf } from "./companion.ts";
 
 type FetchFn = typeof fetch;
 
@@ -53,13 +50,7 @@ export class LeylineNetToolBackend implements ToolBackend {
     args: Record<string, unknown>,
     env: Env,
   ): Promise<CallToolResult> {
-    const send = companionSender(env, bindingText(env, this.spec.companionUrlBinding), this.fetchImpl);
-    if (!send) {
-      throw new JsonRpcInvocationError(
-        INTERNAL_ERROR,
-        `manifest: ${companionUnconfigured(this.spec.companionUrlBinding)} — cannot route ${this.handlesPrefix || toolName}* calls`,
-      );
-    }
+    const send = companionOf(env, this.spec, this.fetchImpl, `route ${this.handlesPrefix || toolName}* calls`);
     return callThroughCompanion(send, { upstreamId: this.spec.upstreamId, toolName, args });
   }
 }

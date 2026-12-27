@@ -37,6 +37,11 @@
  *   task companion:stub                 # listens on 127.0.0.1:8385
  *   PORT=9999 task companion:stub       # custom port
  *
+ * A backend reaches it under `task dev` through the variable its declaration
+ * names (`companionUrlBinding`, docs/reference/backend-kinds.md), set in
+ * wrangler.toml's [vars] to http://localhost:8385/mcp. This repository's
+ * cluster.toml declares no backend that goes through a companion.
+ *
  * Validates: cloister's wire produces bytes a real listener parses
  * correctly. Counterpart to `dev/test/wire-roundtrip.test.mjs`, which does
  * the same thing against the capnp CLI.

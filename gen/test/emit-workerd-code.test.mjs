@@ -57,13 +57,18 @@ import { dirname, join, posix } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { parse as parseToml } from "smol-toml";
 import { parse as parseYaml } from "yaml";
 
 import { CODE_IMPORT, GATEWAY_BINDINGS, WORKER_ENTRY, WORKER_MODULE, codeCapnp, renderGatewayConfig, templateCode, templateDigest } from "../../cli/lib/cluster/gateway-config.mjs";
+import { readCompose } from "../../cli/lib/cluster/compose-file.mjs";
 import { GATEWAY_ARGS, GATEWAY_CONFIG, GATEWAY_DIRECTORY, GATEWAY_FILES, GATEWAY_IMPORT_PATH, GATEWAY_MOUNT, GATEWAY_WORKER } from "../../cli/lib/cluster/gateway-host.mjs";
+import { generateClusterArtifacts } from "../../cli/lib/cluster/generate.mjs";
 import { parseTomlToCluster } from "../../cli/lib/cluster/toml-to-cluster.mjs";
 import { authorityOf } from "../../cli/lib/cluster/worker-connections.mjs";
 import { auditReceipts, publishedActor } from "../../cli/lib/harness/receipt-audit.mjs";
+import { bundleIn, editToml } from "../../cli/test/fixtures/parsed.mjs";
+import { codeBlocks } from "../../lint/lib/markdown.mjs";
 import { evalGatewayConfig } from "../../lint/lib/workerd-config.mjs";
 import { get, runToExit, sandbox, startWorkerd, stopWorkerd } from "../../lint/lib/workerd-run.mjs";
 import { closed, listening as listeningOnLoopback } from "../../lint/test/fixtures/harness-shim.mjs";
@@ -71,6 +76,8 @@ import { pinOf, receiptKey } from "../../lint/test/fixtures/receipting-gateway.m
 import { createShimServer } from "../../src/harness-shim/index.ts";
 import { openReceiptLog } from "../../src/harness-shim/receipt-log.ts";
 import { fingerprintOf } from "../../src/routes/actor-fingerprint.ts";
+import { decodeToolCall } from "../../src/wire/tool-call.ts";
+import { encodeToolResult } from "../../src/wire/tool-result.ts";
 import { testAuthority, windowAt } from "../../test/helpers/lease-cert.ts";
 import { signedMcpRequest, signedRequest } from "../../test/helpers/signed-request.ts";
 import { EPHEMERAL_PRIV_SEED_B64, EPHEMERAL_PUBKEY_B64 } from "../../test/wire/fixtures/cert-chain.ts";
@@ -742,6 +749,11 @@ function send(socketPath, signed, at) {
   });
 }
 
+/** What stands in for notme-identity: a server that answers each request with `authority`'s CA bundle. */
+const givingOut = (authority) => createServer((_, res) => {
+  authority.caBundle().then((bundle) => res.end(JSON.stringify(bundle)), (error) => res.destroy(error));
+});
+
 /**
  * This checkout's cluster, in `dir`, with a gateway that admits a caller: its
  * host pins the root of an authority made here, and dials for notme-identity
@@ -754,9 +766,7 @@ function send(socketPath, signed, at) {
  */
 async function admitting(t, dir, values = {}, declaration = DECLARATION) {
   const authority = await testAuthority();
-  const NOTME = await listening(t, createServer((_, res) => {
-    authority.caBundle().then((bundle) => res.end(JSON.stringify(bundle)), (error) => res.destroy(error));
-  }), join(dir, "NOTME.sock"));
+  const NOTME = await listening(t, givingOut(authority), join(dir, "NOTME.sock"));
   const declared = { ...values, INTERLACE_ROOT_PUBKEY: authority.masterPubkeyB64Std };
   const run = cluster(dir);
   writeFileSync(run.config, renderGatewayConfig(TEMPLATE, await clusterDeclaring(declared), declaration));
@@ -1399,6 +1409,53 @@ test("a tool's request for input reaches the client that called it, and the clie
   }
   const none = { inputResponses: undefined, requestState: undefined };
   assert.deepEqual(asked, [none, none, { inputResponses: ROOTS, requestState: STATE }].map((brought) => ({ method: "tools/call", tool: claim, ...brought })));
+});
+
+test("a call of a tool behind a companion reaches the companion its backend names, in a cluster that declares what the companion's page shows (ADR-0005, amended 2026-12-27)", { timeout: 180_000 }, async (t) => {
+  // The page's three blocks: the bundles and their connections, the env row
+  // of the gateway's host, and the backend. Each is added to this checkout's
+  // cluster.toml, and the CLI renders the directory.
+  const [added, row, route] = codeBlocks(readFileSync(join(REPO, "docs/tenants/notme-proxy-mcp.md"), "utf8"), "toml").map((block) => parseToml(block));
+  const [companion] = row.bundles.external.env;
+  const [{ udsForward }] = route.routes.mcp.backends;
+  const dir = join(work, "companion");
+  const declared = join(dir, "declared");
+  mkdirSync(declared, { recursive: true });
+  const authority = await testAuthority();
+  const root = { name: "INTERLACE_ROOT_PUBKEY", value: authority.masterPubkeyB64Std };
+  writeFileSync(join(declared, "cluster.toml"), editToml(readFileSync(join(REPO, "cluster.toml"), "utf8"), (doc) => {
+    bundleIn(doc, "cloister-router").external.env.push(companion, root);
+    doc.bundles.push(...added.bundles);
+    doc.connections.push(...added.connections);
+    doc.routes.find(({ path }) => path === "/mcp").mcp.backends.push(...route.routes.mcp.backends);
+  }));
+  cpSync(join(REPO, "cluster.lock.toml"), join(declared, "cluster.lock.toml"));
+  await generateClusterArtifacts({ root: declared, warn: () => {} });
+  // The socket the backend names is in a directory the companion is given.
+  const { services } = readCompose(readFileSync(join(declared, "cluster.compose.yaml"), "utf8"));
+  assert.ok(services[added.bundles[0].name].volumes.some((volume) => volume.endsWith(`:${dirname(udsForward.socketPath)}`)), JSON.stringify(services[added.bundles[0].name].volumes));
+
+  const asked = [];
+  const NOTME = await listening(t, givingOut(authority), join(dir, "NOTME.sock"));
+  const address = await listening(t, createServer(async (req, res) => {
+    const call = decodeToolCall(new Uint8Array(Buffer.concat(await Array.fromAsync(req))));
+    asked.push({ ...call, argumentsJson: new TextDecoder().decode(call.argumentsJson), transport: req.headers["x-cloister-transport"], socket: req.headers["x-cloister-socket-path"] });
+    res.end(encodeToolResult({ content: [{ kind: "text", text: "a crumb" }], isError: false }));
+  }), join(dir, "companion.sock"));
+
+  const [{ name: tool }] = udsForward.tools;
+  const run = cluster(dir, declared);
+  const workerd = await serve(run, { NOTME, [companion.name]: address }, { ...process.env, [root.name]: root.value });
+  try {
+    const { text } = await send(run.sockets[0], await signedMcpRequest({
+      url: "http://localhost/mcp", tsMs: Date.now(), certB64: await authority.mint({ scope: `tool:${tool}:*` }, windowAt(Date.now(), 300)),
+      method: "tools/call", params: { name: tool, arguments: { id: "7" } },
+    }));
+    assert.deepEqual(JSON.parse(text), { jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: "a crumb" }] } });
+    assert.deepEqual(asked, [{ upstreamId: "crumb", toolName: tool, argumentsJson: '{"id":"7"}', transport: "uds", socket: udsForward.socketPath }]);
+  } finally {
+    await stopWorkerd(workerd);
+  }
 });
 
 test("the gateway stops at start when its host is not given the authorities, or is given what no placement writes (§18)", { timeout: 180_000 }, async () => {

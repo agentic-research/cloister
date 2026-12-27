@@ -468,6 +468,8 @@ Why this matches ADR-0005's design and not a workaround:
    already carried the address. The well-known `COMPANION_URL` binding
    (used by `leylineNet`) is reused for `udsForward` — singleton
    companion per cluster.
+   *Corrected 2026-12-27 (the amendment below): each backend names the
+   companion its calls go through, by two fields of its own.*
 
 The local-dev stub at `scripts/stub-companion.mjs` was extended to
 honor the headers: when `X-Cloister-Transport: uds` is present, it
@@ -494,3 +496,62 @@ The `COMPANION_URL` binding must point at a running cloister-companion
 instance speaking the contract documented at the top of
 `src/manifest/backends/leyline-net.ts`. Without companion, the backend
 returns `-32603 "companion unreachable"` for every tools/call.
+*Since 2026-12-27 such a backend also gives `companionBinding`, the name
+workerd reaches the companion by (the amendment below).*
+
+## Amendment 2026-12-27 — a backend names its companion (cloister-ca2582)
+
+**What was wrong.** The gateway's code knew its companion by name. Under
+workerd both kinds dialled the binding `COMPANION`
+([ADR-0075 §13](0075-one-graph.md)), and on Cloudflare `udsForward` read the
+variable `COMPANION_URL`. Only `leylineNet`'s declaration named anything, and
+that was the variable alone. A name the code reads is one a deployment has to
+bind (`lint:binding-parity`), so this repository's cluster had to run a
+companion, though no backend of its own goes through one. That companion ends
+as soon as it starts ([ADR-0076](0076-companion-bridge-credential.md), amended
+2026-12-27).
+
+**The rule.** A backend that goes through a companion names it, as an
+`mcpProxy` backend names its upstream: by one name for each deployment path.
+
+| Field | What it names | Read on |
+|---|---|---|
+| `companionBinding` | the service binding: the env row the gateway's host binds to its connection to the companion | workerd |
+| `companionUrlBinding` | the variable that holds the companion's URL | Cloudflare |
+
+`udsForward` and `leylineNet` take both. Each new field is appended to its
+struct ([ADR-0004](0004-capnp-manifest.md)). The gateway takes the binding
+where it is bound, and the URL otherwise, by the function that finds an
+`mcpProxy` backend's upstream (`boundUpstream`,
+`src/manifest/backends/upstream.ts`). So two backends may name one companion or
+two, and a cluster with no backend of these kinds declares none. A pool behind
+one name stays [ADR-0008](0008-companion-pool.md)'s.
+
+**A backend that gives neither name is refused** when its declaration is read
+(`checkGateway`, `src/manifest/check.ts`): by `cloister cluster generate`, and
+by a gateway when it starts. The refusal names both fields. An `mcpProxy`
+backend is held to the same rule. What each older declaration needs:
+
+- A `udsForward` backend named no companion, so it is refused until it does.
+  `companionBinding = "COMPANION"` is what the code took for granted, where the
+  env row of the gateway's host has that name.
+- A `leylineNet` backend that gives `companionUrlBinding` alone is still read,
+  and reached on Cloudflare. Under workerd it needs `companionBinding`: a
+  rendered config holds no URL (ADR-0075 §14), so without it each call of the
+  backend is refused, naming the variable that is not there.
+- An input that brings tools gives its backends' `serviceBinding` and
+  `urlBinding` ([ADR-0026](0026-tool-composition-model.md)), and `cloister add`
+  writes neither. `cloister cluster generate` names the input that gives none.
+
+**Rejected: an exemption in the rail**, so that no deployment need bind the
+name the code reads. The default cluster could then leave its companion out.
+But what a cluster declares would still be half of what its gateway reads, and
+an operator whose env row has another name would learn of it from a call that
+fails.
+
+**What holds it.** A test renders the declaration
+[notme-proxy's page](../tenants/notme-proxy-mcp.md) gives, with
+`cloister cluster generate`'s own function, serves it with the built gateway
+in the pinned workerd, and makes one leased call, which reaches a stand-in for
+the companion with the tool's name, its arguments and its socket. Tests of each
+kind give the gateway another companion too, which is not asked.

@@ -15,8 +15,9 @@ import { decodeToolCall } from "../../src/wire/tool-call.ts";
  * of its default leyline-net path.
  *
  * These tests inject a fake fetcher and assert:
- *   - the request goes to the COMPANION service binding when the Worker has
- *     one (ADR-0075 §13), and to env.COMPANION_URL otherwise,
+ *   - the request goes to the companion the declaration names: through its
+ *     service binding when the Worker has one (ADR-0075 §13), and to the URL
+ *     its variable holds otherwise,
  *   - the headers signal `uds` transport + the socket path verbatim,
  *   - the body is a parseable capnp ToolCall,
  *   - successful capnp ToolResult round-trips back to the caller,
@@ -36,6 +37,8 @@ function envWith(url: string): Env {
 }
 
 const BASE_SPEC = {
+  companionBinding:    "COMPANION",
+  companionUrlBinding: "COMPANION_URL",
   socketPath: "/run/cloister-uds/mache.sock",
   tools: [
     { name: "mache_overview", description: "code overview", inputSchemaJson: '{"type":"object"}' },
@@ -73,16 +76,16 @@ describe("UdsForwardToolBackend — configuration", () => {
     await expect(b.invoke("mache_overview", {}, {} as Env)).rejects.toMatchObject({
       name: "JsonRpcInvocationError",
       code: -32603,
-      message: expect.stringContaining("neither the COMPANION binding nor COMPANION_URL is configured"),
+      message: 'manifest: neither service binding "COMPANION" nor URL var "COMPANION_URL" configured — cannot route mache_* calls to UDS socket "/run/cloister-uds/mache.sock"',
     });
   });
 
-  // Under workerd the gateway's Worker reaches the companion through its
-  // COMPANION service binding: a fetch() of the URL from inside the Worker
-  // goes out through its `internet` service, which refuses loopback
-  // (ADR-0075 §13). The binding wins even when the URL is also set, and the
-  // request names the authority its host dials the binding at (§18).
-  it("POSTs through the COMPANION service binding when the Worker has one, not COMPANION_URL", async () => {
+  // Under workerd the gateway's Worker reaches the companion through a
+  // service binding: a fetch() of the URL from inside the Worker goes out
+  // through its `internet` service, which refuses loopback (ADR-0075 §13).
+  // The binding wins even when the URL is also set, and the request names the
+  // authority its host dials the binding at (§18).
+  it("POSTs through the service binding its declaration names when the Worker has one, not the URL", async () => {
     const okResult = encodeToolResult({ content: [{ kind: "text", text: "{}" }], isError: false });
     const seen: Request[] = [];
     const env = {
@@ -103,6 +106,29 @@ describe("UdsForwardToolBackend — configuration", () => {
     expect(tc.upstreamId).toBe("mache");
     expect(tc.toolName).toBe("mache_search");
     expect(new TextDecoder().decode(tc.argumentsJson)).toBe('{"query":"foo"}');
+  });
+
+  it("asks the companion its declaration names, whatever else the gateway binds (ADR-0005, amended 2026-12-27)", async () => {
+    const asked: string[] = [];
+    const answering = (who: string) => ({
+      fetch: async () => {
+        asked.push(who);
+        return new Response(bin(encodeToolResult({ content: [{ kind: "text", text: "{}" }], isError: false })), { status: 200 });
+      },
+    });
+    const env = { COMPANION: answering("COMPANION"), SOCKETS: answering("SOCKETS"), COMPANION_URL: "http://companion/mcp" } as unknown as Env;
+    const unused: typeof fetch = async (input) => { throw new Error(`fetched ${String(input)}, which the declaration does not name`); };
+    const names = { companionBinding: "SOCKETS", companionUrlBinding: "SOCKETS_URL" };
+    const b = new UdsForwardToolBackend({ ...BASE_SPEC, ...names }, "mache_", unused);
+    await b.invoke("mache_overview", {}, env);
+    expect(asked).toEqual(["SOCKETS"]);
+
+    // The one it names being unbound, no other is asked in its place.
+    const { SOCKETS: _unbound, ...others } = env as unknown as Record<string, unknown>;
+    await expect(b.invoke("mache_overview", {}, others as unknown as Env)).rejects.toMatchObject({
+      message: expect.stringContaining('neither service binding "SOCKETS" nor URL var "SOCKETS_URL" configured'),
+    });
+    expect(asked).toEqual(["SOCKETS"]);
   });
 
   it("advertises tools and matches handlesPrefix", () => {
@@ -153,6 +179,7 @@ describe("UdsForwardToolBackend — configuration", () => {
 
   it("empty handlesPrefix: uses toolName as upstreamId tag", async () => {
     const exactSpec = {
+      ...BASE_SPEC,
       socketPath: "/run/cloister-uds/rosary.sock",
       tools: [{ name: "status", description: "", inputSchemaJson: '{"type":"object"}' }],
     } as const;

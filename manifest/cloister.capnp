@@ -675,8 +675,8 @@ struct ServiceBindingBackend {
 struct UdsForwardBackend {
   # Path to the UDS socket the upstream listens on (e.g.
   # "/run/cloister-uds/mache.sock"). workerd can't dial AF_UNIX from JS,
-  # so the runtime POSTs a capnp ToolCall to cloister-companion (the
-  # COMPANION_URL endpoint) with two HTTP headers:
+  # so the runtime POSTs a capnp ToolCall to cloister-companion (the one
+  # the two bindings below name) with two HTTP headers:
   #   X-Cloister-Transport: uds
   #   X-Cloister-Socket-Path: <socketPath>
   # Companion then dials the socket and proxies the bytes. See
@@ -684,15 +684,28 @@ struct UdsForwardBackend {
   socketPath @0 :Text;
 
   tools      @1 :List(McpTool);
+
+  # The companion the calls go through, by one name for each deployment path,
+  # as an mcpProxy backend names its upstream (ADR-0005, amended 2026-12-27).
+  # A backend gives at least one.
+  #
+  # Name of the Fetcher Service binding workerd reaches it through: the env
+  # row the gateway's host binds to its connection to the companion
+  # (ADR-0075 §13).
+  companionBinding    @2 :Text;
+
+  # Name of the text-var binding holding its HTTP URL on Cloudflare, which has
+  # no `external` services.
+  companionUrlBinding @3 :Text;
 }
 
-# leyline-net backend (ADR-0005). cloister-companion endpoint named by
-# `companionUrlBinding`; the companion routes by `upstreamId` to the
-# actual backend (rsry/mache/notme/llo). Wire schema lives at
-# wire/cloister.capnp; runtime is Phase 2D-codec / 2D-wire (cloister-5183bc).
+# leyline-net backend (ADR-0005). The companion is the one the two bindings
+# below name; it routes by `upstreamId` to the actual backend
+# (rsry/mache/notme/llo). Wire schema lives at wire/cloister.capnp; runtime is
+# Phase 2D-codec / 2D-wire (cloister-5183bc).
 struct LeylineNetBackend {
-  # Name of the text-var binding holding cloister-companion's HTTP URL
-  # (e.g. "COMPANION_URL", typically loopback like "http://127.0.0.1:9091").
+  # Name of the text-var binding holding cloister-companion's HTTP URL on
+  # Cloudflare (UdsForwardBackend.companionUrlBinding).
   companionUrlBinding @0 :Text;
 
   # Logical id the companion uses to route to the actual upstream.
@@ -700,6 +713,10 @@ struct LeylineNetBackend {
   upstreamId          @1 :Text;
 
   tools               @2 :List(McpTool);
+
+  # Name of the Fetcher Service binding workerd reaches the companion through
+  # (UdsForwardBackend.companionBinding).
+  companionBinding    @3 :Text;
 }
 
 # ── Non-MCP routes ────────────────────────────────────────────────────────

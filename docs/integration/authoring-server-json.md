@@ -277,10 +277,6 @@ writes it, and the resolver does not ask a registry yet.
 `_meta.art.cloister/v1`), then adds an `[inputs.rosary]` block to
 `cluster.toml` and writes the pins + derived backends into
 `cluster.lock.toml`. It writes neither file unless every input resolves.
-Then run `task cluster:toml` (`cloister cluster
-generate`) to write them into the gateway's declaration,
-`gateway/gateway.json`
-([ADR-0090](../adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)).
 
 ### The `[inputs.<name>]` block it writes
 
@@ -297,9 +293,16 @@ declare, as the root `cluster.toml` does for rosary:
 [inputs.rosary]
 ref            = "github://agentic-research/rosary@<commit>"
 version        = "0.8.1"
-urlBinding     = "ROSARY_MCP_URL"    # env-var the backend reads for its upstream URL
-serviceBinding = "ROSARY_BUNDLE"     # service binding the backend proxies through
+serviceBinding = "ROSARY_BUNDLE"     # under workerd: the service binding it is reached through
+urlBinding     = "ROSARY_MCP_URL"    # on Cloudflare: the variable that holds its URL
 ```
+
+Then `task cluster:resolve` writes those names into the lock's backends, and
+`task cluster:toml` (`cloister cluster generate`) writes the backends into the
+gateway's declaration, `gateway/gateway.json`
+([ADR-0090](../adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)).
+`cloister cluster generate` refuses an input that brings tools and gives
+neither name.
 
 ### Dev-loop override: `from`
 

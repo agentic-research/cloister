@@ -230,13 +230,35 @@ describe("manifest runtime: validation", () => {
     ["durableObject", { durableObject: { binding: "BEAD_STORE", keyArg: "repo", tools: [] } }],
     ["mcpProxy", { mcpProxy: { protocolMode: "current", urlBinding: "U", tools: [] } }],
     ["serviceBinding", { serviceBinding: { binding: "NOTME", tools: [] } }],
-    ["udsForward", { udsForward: { socketPath: "/tmp/ignored.sock", tools: [] } }],
-    ["leylineNet", { leylineNet: { companionUrlBinding: "COMPANION_URL", upstreamId: "rosary", tools: [] } }],
+    ["udsForward", { udsForward: { companionBinding: "COMPANION", companionUrlBinding: "COMPANION_URL", socketPath: "/tmp/ignored.sock", tools: [] } }],
+    ["leylineNet", { leylineNet: { companionBinding: "COMPANION", companionUrlBinding: "COMPANION_URL", upstreamId: "rosary", tools: [] } }],
   ])("refuses a %s backend that can list no tool", (_name, kind) => {
     const m = mcpRoute({ name: "a", handlesPrefix: "a_", kind });
     expect(() => instantiate(m)).toThrow(new TypeError(
       'manifest: backend "a" can list no tool: it declares none, and serves only the tools it declares',
     ));
+  });
+
+  // A backend that reaches its peer by a name its declaration gives has one
+  // for each deployment path (`boundUpstream`), and with neither each call of
+  // its tools would be refused as it is made (ADR-0005, amended 2026-12-27).
+  it.each<[string, string, [string, string], (names: Record<string, string>) => Backend["kind"]]>([
+    ["mcpProxy", "upstream", ["serviceBinding", "urlBinding"],
+      (names) => ({ mcpProxy: { protocolMode: "current", urlBinding: "", tools: [mkTool("a_one")], ...names } })],
+    ["udsForward", "companion", ["companionBinding", "companionUrlBinding"],
+      (names) => ({ udsForward: { socketPath: "/run/a.sock", tools: [mkTool("a_one")], companionBinding: "", companionUrlBinding: "", ...names } })],
+    ["leylineNet", "companion", ["companionBinding", "companionUrlBinding"],
+      (names) => ({ leylineNet: { upstreamId: "a", tools: [mkTool("a_one")], companionBinding: "", companionUrlBinding: "", ...names } })],
+  ])("refuses a %s backend that gives no name its %s is reached by, and takes one that gives either", (_name, peer, fields, kind) => {
+    const declaring = (names: Record<string, string>) => () => instantiate(mcpRoute({ name: "a", handlesPrefix: "a_", kind: kind(names) }));
+    const [onWorkerd, onCloudflare] = fields;
+    for (const none of [{}, { [onWorkerd]: "" }]) {
+      expect(declaring(none)).toThrow(new TypeError(
+        `manifest: backend "a" does not say how its ${peer} is reached: it gives neither ${onWorkerd}, ` +
+        `the service binding workerd reaches it through, nor ${onCloudflare}, the variable that holds its URL on Cloudflare`,
+      ));
+    }
+    for (const field of fields) expect(declaring({ [field]: "PEER" }), field).not.toThrow();
   });
 
   it("rejects tool name not matching backend prefix (when prefix is non-empty)", () => {
@@ -367,6 +389,7 @@ describe("manifest runtime: instantiation", () => {
             binding: "NOTME", tools: [mkTool("svc_one")],
           }}},
           { name: "uds", handlesPrefix: "uds_", kind: { udsForward: {
+            companionBinding: "COMPANION", companionUrlBinding: "COMPANION_URL",
             socketPath: "/tmp/ignored.sock", tools: [mkTool("uds_one")],
           }}},
         ]}}},
@@ -400,14 +423,14 @@ describe("manifest runtime: httpProxy route kind", () => {
 //
 // Deep behavioral coverage (round-trip wire, success/error paths) lives in
 // test/manifest/uds-forward-backend.test.ts. These tests verify slot-in to
-// the manifest runtime and that invocation without COMPANION_URL fails
+// the manifest runtime and that invocation with no companion bound fails
 // with the expected diagnostic (mirrors LeylineNet's pattern).
 
 describe("UdsForwardToolBackend (manifest integration)", () => {
   it("advertises tools and matches handlesPrefix", async () => {
     const { UdsForwardToolBackend } = await import("../../src/manifest/backends/uds-forward.ts");
     const b = new UdsForwardToolBackend(
-      { socketPath: "/tmp/x.sock", tools: [{ name: "x_one", description: "", inputSchemaJson: '{"type":"object"}' }] },
+      { companionBinding: "COMPANION", companionUrlBinding: "COMPANION_URL", socketPath: "/tmp/x.sock", tools: [{ name: "x_one", description: "", inputSchemaJson: '{"type":"object"}' }] },
       "x_",
     );
     expect(b.tools().map(t => t.name)).toEqual(["x_one"]);
@@ -418,7 +441,7 @@ describe("UdsForwardToolBackend (manifest integration)", () => {
   it("throws JsonRpcInvocationError(-32603) when COMPANION_URL is unset", async () => {
     const { UdsForwardToolBackend } = await import("../../src/manifest/backends/uds-forward.ts");
     const b = new UdsForwardToolBackend(
-      { socketPath: "/tmp/x.sock", tools: [{ name: "x_one", description: "", inputSchemaJson: '{"type":"object"}' }] },
+      { companionBinding: "COMPANION", companionUrlBinding: "COMPANION_URL", socketPath: "/tmp/x.sock", tools: [{ name: "x_one", description: "", inputSchemaJson: '{"type":"object"}' }] },
       "x_",
     );
     await expect(b.invoke("x_one", {}, {} as never)).rejects.toMatchObject({
@@ -441,6 +464,7 @@ describe("LeylineNetToolBackend (manifest integration)", () => {
     const { LeylineNetToolBackend } = await import("../../src/manifest/backends/leyline-net.ts");
     const b = new LeylineNetToolBackend(
       {
+        companionBinding:    "COMPANION",
         companionUrlBinding: "COMPANION_URL",
         upstreamId:          "rosary",
         tools: [{ name: "rsry_status", description: "rosary status", inputSchemaJson: '{"type":"object"}' }],
@@ -456,6 +480,7 @@ describe("LeylineNetToolBackend (manifest integration)", () => {
     const { LeylineNetToolBackend } = await import("../../src/manifest/backends/leyline-net.ts");
     const b = new LeylineNetToolBackend(
       {
+        companionBinding:    "COMPANION",
         companionUrlBinding: "COMPANION_URL",
         upstreamId:          "rosary",
         tools: [{ name: "rsry_status", description: "", inputSchemaJson: '{"type":"object"}' }],
@@ -475,6 +500,7 @@ describe("LeylineNetToolBackend (manifest integration)", () => {
       routes: [
         { path: "/mcp", kind: { mcp: { backends: [
           { name: "rosary", handlesPrefix: "rsry_", kind: { leylineNet: {
+            companionBinding:    "COMPANION",
             companionUrlBinding: "COMPANION_URL",
             upstreamId:          "rosary",
             tools: [mkTool("rsry_status")],

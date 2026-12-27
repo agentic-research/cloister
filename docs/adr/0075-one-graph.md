@@ -157,7 +157,8 @@ address is `unix:<path>`, and since §14 the gateway dials the sockets its
 connections name that way. The companion opens whichever socket a request
 names, and that is still an edge.* It is now
 declared as one in this repository's `cluster.toml` (`notme-proxy → rosary`),
-which is what puts the directory in the companion's container. An edge the
+which is what puts the directory in the companion's container *(until
+2026-12-27, when the companion left that file: §13)*. An edge the
 graph did not show was the reason one volume had to be everywhere.
 
 **What this does not claim.**
@@ -672,6 +673,13 @@ So each name moved to the one its reader uses. The mache env row is
 Cloudflare path, which declares no external service. `Env` declares
 `ROSARY_BUNDLE` and `COMPANION` as `Fetcher`s; the orchestrator read
 `ROSARY_BUNDLE` untyped.
+
+*Amended 2026-12-27 ([ADR-0005](0005-internal-wire-leyline-net.md)): the
+companion's binding has the name that the backend which goes through it gives
+(`companionBinding`), and the gateway's code knows no companion by name. This
+repository's cluster declares no such backend, so it no longer declares the
+companion, nor the two connections that joined it: the gateway's to it, and
+its own to rosary.*
 
 **The rail.** Inv 16 (`lint/bundle-isolation.mjs`) holds the rule for every
 Worker, the hypervisor tier included:

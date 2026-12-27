@@ -320,9 +320,9 @@ compose writes
 workerd dials the socket itself
 ([ADR-0075 §14, §15](../adr/0075-one-graph.md)).
 
-A socket a request names is reached through **cloister-companion**
-(`notme-proxy`; ADR-0005). `UdsForwardToolBackend` POSTs the capnp
-ToolCall to it with two transport-indicator headers:
+A socket a request names is reached through a **companion** (ADR-0005):
+the bundle a `udsForward` backend names. `UdsForwardToolBackend` POSTs the
+capnp ToolCall to it with two transport-indicator headers:
 
 ```
 X-Cloister-Transport: uds
@@ -335,8 +335,10 @@ of every bundle whose socket it dials. Under compose that follows from a
 connection: `emit-compose` mounts a socket directory into the bundles that
 bind a socket there and the bundles with a connection to one, and into no
 other, so the companion's dial is declared as a connection from the
-companion to that bundle (ADR-0075 §5, §11). In `cluster.toml` that is `notme-proxy`'s
-connection `rosary-socket`, read under its env row `ROSARY_SOCKET`.
+companion to that bundle (ADR-0075 §5, §11). This repository's cluster has no
+such backend, so it declares no companion;
+[notme-proxy's page](../tenants/notme-proxy-mcp.md#declaration) holds the
+declaration of one.
 
 ## Bootstrap path (cold-start)
 

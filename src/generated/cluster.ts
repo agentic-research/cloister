@@ -91,14 +91,6 @@ export const cluster: Cluster = {
               "path": "",
               "secret": "",
               "secretKey": ""
-            },
-            {
-              "name": "COMPANION",
-              "value": "",
-              "connection": "companion",
-              "path": "",
-              "secret": "",
-              "secretKey": ""
             }
           ],
           "entryPoint": "",
@@ -155,66 +147,6 @@ export const cluster: Cluster = {
           "entryPoint": "",
           "executionMode": "process",
           "executionModeRationale": "It holds the Signet master CA, the strongest case for isolation in the cluster. Its entryPoint is known: notme's image runs /usr/bin/workerd serve /app/config.capnp --experimental. It needs, to run as a guest: its listener (8788) as a declared port, reached across placements, with its key fetches and GitHub calls, through the broker (ley-line-open-e2c5ce); Durable Object storage that survives a run (ley-line-open#600); and a service run with no wall-clock ceiling (ley-line-open-e6b1bb). Tracked in cloister-5fe44f.",
-          "runs": "",
-          "workspace": "",
-          "limits": {
-            "cpu": "",
-            "memory": ""
-          },
-          "state": ""
-        }
-      }
-    },
-    {
-      "name": "notme-proxy",
-      "description": "cloister-companion — UDS bridge for workerd (X-Cloister-Transport: uds) and mTLS forward proxy holding the bridge cert",
-      "tier": "hypervisor",
-      "holdsCredential": [],
-      "workerdServiceName": "",
-      "hypervisorRationale": "Holds the bridge cert + private key in process memory and presents them on outbound TLS, so no Worker ever holds a credential (notme/proxy README, two-plane model). Every attested egress and every UDS dial from workerd transits this bundle, so it mediates trust and its compromise blast radius is every upstream the cluster reaches. Singleton per host: one socket, one cert. Three-criterion test per ADR-0011; companion role per ADR-0005 (cloister-46fc1a, cloister-4cdba5).",
-      "perTenant": false,
-      "confinement": {
-        "fs": {
-          "allow": []
-        },
-        "network": {
-          "allowHosts": []
-        },
-        "port": {
-          "bind": 0,
-          "address": ""
-        },
-        "credentialSource": ""
-      },
-      "ports": [
-        {
-          "name": "ipc",
-          "port": 0,
-          "appProtocol": "art.http",
-          "expose": "cluster",
-          "socket": "/run/cloister-uds/companion.sock"
-        }
-      ],
-      "placements": [],
-      "kind": {
-        "external": {
-          "image": "",
-          "ipcSocket": "/run/cloister-uds/companion.sock",
-          "httpPort": 0,
-          "args": [],
-          "env": [
-            {
-              "name": "ROSARY_SOCKET",
-              "value": "",
-              "connection": "rosary-socket",
-              "path": "",
-              "secret": "",
-              "secretKey": ""
-            }
-          ],
-          "entryPoint": "",
-          "executionMode": "process",
-          "executionModeRationale": "It holds the bridge credential and mediates every attested egress. It already listens on TCP (--listen), which is how a guest is handed a channel (confinement/v1 §6). It needs, to run as a guest: its outbound mTLS through the broker (ley-line-open-e2c5ce); a path for the bridge credential into a guest (ADR-0076, Part B); its dial to rosary joined across placements until rosary is a guest too; a service run with no wall-clock ceiling (ley-line-open-e6b1bb); and its entryPoint declared (cloister-701b33).",
           "runs": "",
           "workspace": "",
           "limits": {
@@ -821,42 +753,6 @@ export const cluster: Cluster = {
         }
       ],
       "minStrength": ""
-    },
-    {
-      "from": "cloister-router",
-      "name": "companion",
-      "appProtocol": "art.http",
-      "targets": [
-        {
-          "env": "compose",
-          "bundle": "notme-proxy",
-          "port": "ipc",
-          "kubernetesService": {
-            "name": "",
-            "namespace": "",
-            "port": 0
-          }
-        }
-      ],
-      "minStrength": "capability"
-    },
-    {
-      "from": "notme-proxy",
-      "name": "rosary-socket",
-      "appProtocol": "art.http",
-      "targets": [
-        {
-          "env": "compose",
-          "bundle": "rosary",
-          "port": "mcp",
-          "kubernetesService": {
-            "name": "",
-            "namespace": "",
-            "port": 0
-          }
-        }
-      ],
-      "minStrength": "capability"
     }
   ],
   "inspect": {

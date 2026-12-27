@@ -919,15 +919,19 @@ export interface ServiceBindingBackend {
   tools:   readonly McpToolSpec[];
 }
 
+/** Its companion is named by one binding for each deployment path, as an `mcpProxy` backend's upstream is (ADR-0005, amended 2026-12-27). */
 export interface UdsForwardBackend {
-  socketPath: string;
-  tools:      readonly McpToolSpec[];
+  socketPath:          string;
+  tools:               readonly McpToolSpec[];
+  companionBinding:    string;
+  companionUrlBinding: string;
 }
 
 export interface LeylineNetBackend {
   companionUrlBinding: string;
   upstreamId:          string;
   tools:               readonly McpToolSpec[];
+  companionBinding:    string;
 }
 
 export interface ServiceBindingProxySpec {

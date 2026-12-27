@@ -318,10 +318,6 @@ const cloisterWorker :Workerd.Worker = (
     ( name = "SIGNET_URL",
       text = "",
     ),
-    # cloister-companion (ADR-0005), reached here through COMPANION.
-    ( name = "COMPANION_URL",
-      text = "",
-    ),
   ],
 
   durableObjectNamespaces = [

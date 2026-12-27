@@ -197,10 +197,6 @@ export interface Env extends CoreEnv {
   // it (`urlBinding`), and lint:binding-parity holds it on Cloudflare.
   ROSARY_MCP_URL: string;  // rosary MCP HTTP endpoint
   SIGNET_URL:     string;  // signet key exchange (empty until deployed)
-  /// cloister-companion endpoint (ADR-0005), used when COMPANION is not
-  /// bound. Empty, with no binding, disables LeylineNet backends;
-  /// `task companion:stub` provides a local-dev listener.
-  COMPANION_URL?: string;
   /// The gateway's connections, each by the one name cluster.toml's env row
   /// on cloister-router gives it (ADR-0075 §13). Service bindings under
   /// workerd, generated from cluster.toml into the config the gateway's host
@@ -210,9 +206,6 @@ export interface Env extends CoreEnv {
   ///
   /// Rosary: read by the `rosary` backend (its `serviceBinding`).
   ROSARY_BUNDLE?: Fetcher;
-  /// The companion: read by the `udsForward` and `leylineNet` backends
-  /// (src/manifest/backends/companion.ts).
-  COMPANION?: Fetcher;
   /// HMAC key (base64-standard or base64url, 32+ bytes) used to sign
   /// disclosure-endpoint cursors (cloister-bdef0c / threat model §9.4).
   /// Same key on every replica so cursors round-trip across instances.

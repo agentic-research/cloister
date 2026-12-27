@@ -20,6 +20,9 @@ Proposed. Nothing is implemented. Part A asks notme for one small change and
 then needs a few lines of `cluster.toml`. Part B records what cloister needs
 from a decision notme has not made yet, and does not make it for them.
 
+Amended 2026-12-27: this repository's cluster runs no companion until a backend
+of its own goes through one (Part A).
+
 Paths below are in the `notme`, `rosary` and `signet` repositories unless they
 start with a cloister directory.
 
@@ -134,6 +137,24 @@ puts a fake credential in the place a real one goes, and the proxy cannot
 tell them apart. The first time someone relies on its mTLS half, it presents
 a certificate nothing trusts.
 
+**Amendment (2026-12-27): this repository's cluster runs no companion until a
+backend of its own goes through one.** Started in CI from the image it pins,
+the default cluster's `notme-proxy` ended with the panic above (`open cert
+file`, `No such file or directory`), and nothing in the cluster missed it. Its
+backends are `mcpProxy` ones, and the gateway dials rosary's socket itself
+([ADR-0075 §14](0075-one-graph.md)). So `cluster.toml` no longer declares the
+companion. What it declared is kept whole in
+[notme-proxy's page](../tenants/notme-proxy-mcp.md), for a cluster with a
+`udsForward` or `leylineNet` backend to take
+([ADR-0005](0005-internal-wire-leyline-net.md), amended 2026-12-27).
+
+Such a cluster needs what item 1 asks of notme, so it stays asked. Two more
+facts bear on it, read in `proxy/src/main.rs` at the commit this repository
+pins, not run. With no `--listen` the proxy listens at `127.0.0.1:1080`, so a
+declaration that gives it a socket says so in its `args`. And it makes that
+socket mode 0600 for its own user (1000), where the gateway's image runs as
+65532, so the gateway could not open it.
+
 ### Part B: the bridge credential is notme's to settle
 
 Cloister needs the companion to hold a real credential for the mTLS half, and
@@ -192,7 +213,8 @@ above. Nothing is built before phase 3 ships.
 - The mTLS half stays off under compose until Part B. That is the state today
   in effect, and it is now said, not hidden behind a crash.
 - No change in cloister lands before notme's change in Part A, because without
-  it the companion still exits.
+  it the companion still exits. *Amended 2026-12-27: one does. The companion
+  leaves `cluster.toml` until a backend needs it (Part A).*
 
 ## What a full run showed
 

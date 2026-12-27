@@ -246,8 +246,8 @@ export function emitCompose(declared, ociByInput = new Map(), opts = {}) {
   //
   // A default local volume is created root:root 0755. The bundles that must
   // bind sockets in it do not run as root, and they do not agree on a uid
-  // either — rosary and cloister-router are 65532, notme and notme-proxy are
-  // 1000, mache uses a named user. So there is no single owner to chown to.
+  // either — rosary and cloister-router are 65532, notme's images are 1000,
+  // mache uses a named user. So there is no single owner to chown to.
   //
   // 1777 is the answer Unix already has for exactly this: a shared directory
   // where any uid may create an entry and only the entry's owner may remove it

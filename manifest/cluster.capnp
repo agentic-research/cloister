@@ -1303,16 +1303,26 @@ struct UdsForwardBackend {
   socketPath @0 :Text;
 
   tools      @1 :List(McpTool);
+
+  # The companion its calls go through, by one name for each deployment path,
+  # as an mcpProxy backend names its upstream: `serviceBinding` there is
+  # `companionBinding` here, and `urlBinding` is `companionUrlBinding`. A
+  # backend gives at least one (ADR-0005, amended 2026-12-27).
+  companionBinding    @2 :Text $Traits.doc("The service binding workerd reaches the companion through: the env row the gateway's host binds to its connection to it.");
+  companionUrlBinding @3 :Text $Traits.doc("The variable that holds the companion's HTTP URL on Cloudflare.");
 }
 
 struct LeylineNetBackend {
   # Name of the text-var binding holding cloister-companion's HTTP URL.
-  companionUrlBinding @0 :Text;
+  companionUrlBinding @0 :Text $Traits.doc("The variable that holds the companion's HTTP URL on Cloudflare.");
 
   # Logical id the companion uses to route to the actual upstream.
   upstreamId          @1 :Text;
 
   tools               @2 :List(McpTool);
+
+  # As UdsForwardBackend's.
+  companionBinding    @3 :Text $Traits.doc("The service binding workerd reaches the companion through: the env row the gateway's host binds to its connection to it.");
 }
 
 # ── Non-MCP routes ────────────────────────────────────────────────────────

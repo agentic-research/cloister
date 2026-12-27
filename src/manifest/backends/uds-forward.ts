@@ -14,8 +14,8 @@
  * proxies the bytes, and returns the capnp ToolResult.
  *
  * The call is the one `LeylineNetToolBackend` makes (`callThroughCompanion`,
- * `companion.ts`), through the `COMPANION` binding under workerd and
- * `env.COMPANION_URL` on Cloudflare. What this kind hands it:
+ * `companion.ts`), through the companion the backend's declaration names. What
+ * this kind hands it:
  *
  *   - an `upstreamId` that is the backend's tool-name prefix (or the tool's
  *     name when the prefix is empty); companion uses it as an opaque routing
@@ -34,21 +34,13 @@
  * ceremony, not security. The full leyline-net wire (signed manifests +
  * AEAD) lives at companion↔off-platform-backend, where bytes actually
  * traverse a network.
- *
- * Why we don't need a `companionUrlBinding` field on the schema: the
- * cluster's companion endpoint is a singleton — one companion per
- * cloister-router. Reusing the well-known `COMPANION_URL` env binding
- * keeps the manifest's `UdsForwardBackend` shape unchanged (no schema
- * evolution needed) and matches how operators configure the leyline-net
- * path.
  */
 
 import type { Env, McpTool } from "../../types.ts";
-import { INTERNAL_ERROR, JsonRpcInvocationError, type CallToolResult, type ToolBackend } from "../../backends.ts";
+import type { CallToolResult, ToolBackend } from "../../backends.ts";
 import type { UdsForwardBackend } from "../types.ts";
 import { DeclaredTools } from "../spec.ts";
-import { callThroughCompanion, companionSender, companionUnconfigured } from "./companion.ts";
-import { boundText } from "../../core-env.ts";
+import { callThroughCompanion, companionOf } from "./companion.ts";
 
 type FetchFn = typeof fetch;
 
@@ -81,16 +73,10 @@ export class UdsForwardToolBackend implements ToolBackend {
     args: Record<string, unknown>,
     env: Env,
   ): Promise<CallToolResult> {
-    // COMPANION_URL: the companion's URL, the Cloudflare path's way to it, one
-    // per cluster (see the file header). Under workerd the `COMPANION` binding
-    // is used first (`companion.ts`, ADR-0075 §13).
-    const send = companionSender(env, boundText(env.COMPANION_URL), this.fetchImpl);
-    if (!send) {
-      throw new JsonRpcInvocationError(
-        INTERNAL_ERROR,
-        `manifest: ${companionUnconfigured("COMPANION_URL")} — cannot route ${this.handlesPrefix || toolName}* calls to UDS socket "${this.spec.socketPath}"`,
-      );
-    }
+    const send = companionOf(
+      env, this.spec, this.fetchImpl,
+      `route ${this.handlesPrefix || toolName}* calls to UDS socket "${this.spec.socketPath}"`,
+    );
 
     // upstreamId is an opaque routing tag for companion logs. Using the
     // handlesPrefix (or toolName for empty-prefix backends) keeps each
