@@ -34,6 +34,10 @@ image = "example.com/server:1"
 entryPoint = "/server"
 args = ["--listen=\${CLOISTER_ADDR_http}", "--admin", "\${CLOISTER_ADDR_admin}"]
 
+[[bundles.external.env]]
+name = "LISTEN"
+value = "\${CLOISTER_ADDR_http}"
+
 [[bundles.ports]]
 name = "http"
 port = 8080
@@ -118,7 +122,10 @@ test("a bundle's process is its entry point, its args, and each env row whose va
   // An address token is the address its placement gives the port there
   // (ADR-0078 §5): a pod listens on every address for a port peers reach,
   // and on its loopback for one nobody may.
-  assert.deepEqual(declaredProcess(cluster, "server", "local").argv, ["/server", "--listen=0.0.0.0:8080", "--admin", "127.0.0.1:9090"]);
+  assert.deepEqual(declaredProcess(cluster, "server", "local"), {
+    argv: ["/server", "--listen=0.0.0.0:8080", "--admin", "127.0.0.1:9090"],
+    env: [["LISTEN", "0.0.0.0:8080"]],
+  });
   assert.throws(() => declaredProcess(cluster, "server", "prod"), /^Error: bundle "server" in env "prod", where it is not placed: args\[0\] names the address of port "http", which no placement gives here \(ADR-0078 §5\)$/);
 });
 

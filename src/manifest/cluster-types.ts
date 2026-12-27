@@ -669,7 +669,9 @@ export interface BundleLimits {
  * one of the bundle's connections (`connection`, plus an optional `path`), or
  * a reference to a named secret (`secret`, `secretKey`): exactly one. Only a
  * literal is the same in every placement, which is why the other two are
- * bindings and not text (ADR-0074 §7). `secret` with `connection` is still
+ * bindings and not text (ADR-0074 §7). Where one of the bundle's own ports
+ * listens is not, and a literal names it by a token, as an argument does
+ * (ADR-0078 §5). `secret` with `connection` is still
  * one source: the secret holds that connection's address, which cloister
  * never reads, so the edge is declared and not observed.
  */

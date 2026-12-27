@@ -34,6 +34,9 @@ where each tenant is given an instance of its own.
 Amended 2026-12-26 (§5): what this repository runs on its operator's machine
 listens on that machine's loopback, the gateway included.
 
+Amended 2026-12-27 (§5): an env row's value names a port's address, as `args`
+do.
+
 ## Context
 
 Cloister is a hypervisor, and a hypervisor of hypervisors. The gateway runs
@@ -221,8 +224,8 @@ takes them (`startOf`): the compose file, the kubernetes and knative
 workloads, a microVM's launch plan, the dev launcher, and `inspect`, which
 holds what a workload is started with to them.
 
-The tokens are read in `args` only. There `${CLOISTER_` begins one of them
-and nothing else: the parser refuses an argument where it begins any other
+The tokens are read in `args` only (since 2026-12-27 in an env row's value
+too, below). There `${CLOISTER_` begins one of them and nothing else: the parser refuses an argument where it begins any other
 text, and a token that names no port of the bundle, or a port served on a
 unix socket, which has no host or number. It refuses `${CLOISTER_` in
 `entryPoint`, and in an env row's name, value and path, where nothing reads
@@ -315,6 +318,37 @@ One function writes the flags (`listenArgs`, `cli/lib/dev/wrangler-listen.mjs`).
 that names another address of this host, told nothing and then told where, and
 asks at both addresses. `cli/test/harness/run-ends.test.mjs` and
 `dev/test/cluster-dev.test.mjs` hold what each launcher gives.
+
+**Amended 2026-12-27: an env row's value names it too.** Some programs are
+told where to listen by a variable. rosary takes its HTTP port from `--port`,
+and the address from `RSRY_BIND`, which is `127.0.0.1` when nothing sets it
+(rosary:src/serve/mod.rs). Its `args` could name the number, and nothing in
+its declaration could name the address but the address itself, which is right
+in some placements and wrong in the others, as it was in `args`.
+
+So a row's value takes the three tokens an argument takes, and each placement
+gives them what it gives an argument: `rowValue` stands beside `startOf`, and
+both are given the one `listenAddresses`. The parser holds a value to an
+argument's rules, and refuses the same three things in it: `${CLOISTER_` where
+no token begins, a port the bundle does not declare, and one served on a unix
+socket. It still refuses `${CLOISTER_` in `entryPoint` and in a row's name and
+path, which nothing reads. No declaration changes meaning, since the parser
+refused the prefix in a value until now.
+
+This is not the variable rejected above. There the placement would have set
+one of cloister's choosing, for `args` to read by whatever expansion the
+placement has. Here the declaration says which variable its program reads, and
+cloister writes the address into it where it writes the placement's start.
+
+Whatever gives a row's value, or holds a workload's variable to one, takes it
+from that function: the compose file, the kubernetes and knative workloads, a
+microVM's launch plan, `inspect`, `task cluster:dev`, `task serve:local`, and
+the check CI makes of a running container's environment
+(`dev/process-values.mjs`).
+
+Held by `cli/test/cluster/listen-addresses.test.mjs`, which takes one bundle
+through the compose file, both workloads and the launch plan, and by the tests
+of the other four.
 
 ### 6. Amendment (2026-12-21): an instance per tenant is a need
 

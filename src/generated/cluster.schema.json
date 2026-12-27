@@ -318,7 +318,7 @@
       "description": "One environment variable. Its value is a literal, the address of a connection, or a secret reference. A secret may also name the connection whose address it holds.",
       "properties": {
         "name": { "type": "string", "description": "The variable's name. Not empty, and without '=' or NUL." },
-        "value": { "type": "string", "description": "A literal value. Stored in clear. Leave empty when connection or secret is set." },
+        "value": { "type": "string", "description": "The value, passed as written. Stored in clear. ${CLOISTER_ADDR_<port>}, ${CLOISTER_HOST_<port>} and ${CLOISTER_PORT_<port>} become where the placement has that port of the bundle's listen, as in args. Leave empty when connection or secret is set." },
         "connection": { "type": "string", "description": "The name of one of this bundle's connections. Alone: the variable is set to that connection's address in the placement being lowered. With secret: the secret holds that address, and nothing is written." },
         "path": { "type": "string", "description": "Text appended to the connection's address, for example '/api'. Only with connection." },
         "secret": { "type": "string", "description": "The name of a secret the value is read from. The value itself is never stored here." },

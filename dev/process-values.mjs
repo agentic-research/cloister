@@ -23,7 +23,7 @@
 
 import { readFileSync } from "node:fs";
 
-import { envSource, listenAddresses, startOf } from "../cli/lib/cluster/connections.mjs";
+import { envSource, listenAddresses, rowValue, startOf } from "../cli/lib/cluster/connections.mjs";
 import { parseTomlToCluster } from "../cli/lib/cluster/toml-to-cluster.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
@@ -43,14 +43,15 @@ export function declaredProcess(cluster, name, env) {
   if (!bundle) throw new Error(`cluster.toml declares no bundle "${name}"`);
   const external = bundle.kind?.external;
   if (!external) throw new Error(`bundle "${name}" is not an external bundle: nothing declares what its process is started with`);
-  const { command, args } = startOf(external, listenAddresses(bundle, env));
+  const addresses = listenAddresses(bundle, env);
+  const { command, args } = startOf(external, addresses);
   // With no entry point, the image's own comes first, and cluster.toml does not state it.
   if (command.length === 0) {
     throw new Error(`bundle "${name}" declares no entryPoint: its command line starts with the image's own, which cluster.toml does not state`);
   }
   return {
     argv: [...command, ...args],
-    env: (external.env ?? []).filter((row) => envSource(row) === "value").map((row) => [row.name, row.value]),
+    env: (external.env ?? []).filter((row) => envSource(row) === "value").map((row) => [row.name, rowValue(row, addresses)]),
   };
 }
 

@@ -449,6 +449,20 @@ test("a literal is compared as text, and a variable the bundle does not declare 
   assert.deepEqual(one(check(plan(), await logLevel(null)), "caller", "env", "LOG_LEVEL"), ["undeclared", "the workload sets it, and the bundle declares no such variable"]);
 });
 
+test("a literal that names a port's address is compared as the workload's placement gives the port", async () => {
+  // As an argument is, above: Cloud Run gives the server's port http1 every
+  // address, at the port's own number (ADR-0078 §5).
+  for (const [theirs, kind] of [["0.0.0.0:8080", "evidenced"], ["127.0.0.1:8080", "contradicted"], ["${CLOISTER_ADDR_http1}", "contradicted"]]) {
+    const doc = plan();
+    const { planned: has, sensitive, unknown, written: wrote } = container(doc, SERVER);
+    has.env = [...(has.env ?? []), { name: "LISTEN", value: theirs, value_source: [] }];
+    for (const marks of [sensitive, unknown]) marks.env = [...(Array.isArray(marks.env) ? marks.env : []), { value_source: [] }];
+    wrote.env = has.env;
+    const declared = await clusterOf(plan(), (file) => addEnv(file, "server", { name: "LISTEN", value: "${CLOISTER_ADDR_http1}" }));
+    assert.equal(one(check(doc, declared), "server", "env", "LISTEN")[0], kind, theirs);
+  }
+});
+
 test("a variable the bundle sets is contradicted only where the workload's whole env is read and is the only place one is set", async () => {
   const cluster = await clusterOf(plan(), (file) => {
     addEnv(file, "caller", { name: "EXTRA", value: "1" }, { name: "PORT", value: "8080" }, { name: "K_SERVICE", value: "caller" });

@@ -486,7 +486,7 @@ type PlacementSecret struct {
 type EnvVar struct {
 	// The variable's name. Not empty, and without '=' or NUL.
 	Name string `json:"name"`
-	// A literal value. Stored in clear. Leave empty when connection or secret is set.
+	// The value, passed as written. Stored in clear. ${CLOISTER_ADDR_<port>}, ${CLOISTER_HOST_<port>} and ${CLOISTER_PORT_<port>} become where the placement has that port of the bundle's listen, as in args. Leave empty when connection or secret is set.
 	Value string `json:"value"`
 	// The name of one of this bundle's connections. Alone: the variable is set to that connection's address in the placement being lowered. With secret: the secret holds that address, and nothing is written.
 	Connection string `json:"connection"`

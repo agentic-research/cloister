@@ -527,7 +527,7 @@ export const EnvVarSchema: z.ZodType<EnvVar> = z.lazy(() =>
   z.object({
     /** The variable's name. Not empty, and without '=' or NUL. */
     name: z.string().default(""),
-    /** A literal value. Stored in clear. Leave empty when connection or secret is set. */
+    /** The value, passed as written. Stored in clear. ${CLOISTER_ADDR_<port>}, ${CLOISTER_HOST_<port>} and ${CLOISTER_PORT_<port>} become where the placement has that port of the bundle's listen, as in args. Leave empty when connection or secret is set. */
     value: z.string().default(""),
     /** The name of one of this bundle's connections. Alone: the variable is set to that connection's address in the placement being lowered. With secret: the secret holds that address, and nothing is written. */
     connection: z.string().default(""),
