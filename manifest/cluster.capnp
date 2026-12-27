@@ -663,7 +663,9 @@ struct BundleLimits $Traits.doc("The most CPU and memory the bundle may use. Eac
 # places (ADR-0074 §7). This is what lets one bundle be lowered to any
 # placement: only a literal is the same everywhere.
 #
-#   value       a literal. The same in every placement.
+#   value       a literal. The same in every placement, but for the address of
+#               one of the bundle's own ports, which it names as an argument
+#               does (`args`, ADR-0078 §5).
 #   connection  the address of one of this bundle's connections. Different in
 #               every placement (a cluster DNS name, a route, a socket), so
 #               the bundle holds the BINDING and each emitter writes the
@@ -1301,16 +1303,26 @@ struct UdsForwardBackend {
   socketPath @0 :Text;
 
   tools      @1 :List(McpTool);
+
+  # The companion its calls go through, by one name for each deployment path,
+  # as an mcpProxy backend names its upstream: `serviceBinding` there is
+  # `companionBinding` here, and `urlBinding` is `companionUrlBinding`. A
+  # backend gives at least one (ADR-0005, amended 2026-12-27).
+  companionBinding    @2 :Text $Traits.doc("The service binding workerd reaches the companion through: the env row the gateway's host binds to its connection to it.");
+  companionUrlBinding @3 :Text $Traits.doc("The variable that holds the companion's HTTP URL on Cloudflare.");
 }
 
 struct LeylineNetBackend {
   # Name of the text-var binding holding cloister-companion's HTTP URL.
-  companionUrlBinding @0 :Text;
+  companionUrlBinding @0 :Text $Traits.doc("The variable that holds the companion's HTTP URL on Cloudflare.");
 
   # Logical id the companion uses to route to the actual upstream.
   upstreamId          @1 :Text;
 
   tools               @2 :List(McpTool);
+
+  # As UdsForwardBackend's.
+  companionBinding    @3 :Text $Traits.doc("The service binding workerd reaches the companion through: the env row the gateway's host binds to its connection to it.");
 }
 
 # ── Non-MCP routes ────────────────────────────────────────────────────────

@@ -237,6 +237,10 @@ function gatewayMembers(g) {
  * socket through the companion, whose wire carries a tool call and its result
  * alone (wire/cloister.capnp), so the backend would list no tool. It is not
  * rendered as one that lists none (ADR-0051, amended 2026-12-22).
+ *
+ * So is a row whose input gives no name its tools are reached by, as `cloister
+ * add` leaves one. `checkGateway` would refuse the backend by its own name,
+ * which is a group's in a server.json, not one in the operator's file.
  */
 function withGeneratedBackends(value, rows, warn) {
   if (rows.length === 0) return value;
@@ -262,6 +266,13 @@ function withGeneratedBackends(value, rows, warn) {
         "asking its upstream, and the companion it reaches a socket through carries a tool call and its result alone " +
         "(wire/cloister.capnp). The row is refused rather than rendered as a backend that lists no tool " +
         "(ADR-0051, amended 2026-12-22).",
+      );
+    }
+    if (row.serviceBinding === "" && row.urlBinding === "") {
+      throw new TypeError(
+        `cluster.lock.toml generates backend "${row.name}" for input "${row.input}", which does not say how its tools ` +
+        "are reached: it gives neither serviceBinding, the service binding workerd reaches them through, nor " +
+        "urlBinding, the variable that holds their URL on Cloudflare (ADR-0005, amended 2026-12-27)",
       );
     }
     let name = row.name;

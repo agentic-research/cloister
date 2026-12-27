@@ -221,7 +221,7 @@ test("a start writes each token as the placement gives its port, and every other
 test("a program told where to listen by a variable is told, in every placement, what its arguments would tell it (ADR-0078 §5, amended 2026-12-27)", async () => {
   const c = await parsed(bundle("web", {
     args: ["--listen", token("ADDR", "http")],
-    external: MICROVM + variable("LISTEN", token("ADDR", "http")) + variable("ADMIN", `${token("HOST", "admin")}:${token("PORT", "admin")}`) + variable("NOTE", "$HOME ${PATH} $(LISTEN)"),
+    external: MICROVM + variable("LISTEN", token("ADDR", "http")) + variable("ADMIN", `http://${token("HOST", "admin")}:${token("PORT", "admin")}/metrics`) + variable("NOTE", "$HOME ${PATH} $(LISTEN)"),
     rows: placed("compose", "compose") + placed("kind", "kubernetes") + placed("run", "knative", '\n[[bundles.placements.ports]]\nname = "http"\nport = 80\n') + placed("local", "microvm"),
   }));
   const web = named(c, "web");
@@ -231,15 +231,15 @@ test("a program told where to listen by a variable is told, in every placement, 
     return [container.args[1], ...container.env.map(({ value }) => value)];
   };
   const service = readCompose(emitCompose(c)).services.web;
-  assert.deepEqual([service.command[1], ...service.environment], ["0.0.0.0:8080", "LISTEN=0.0.0.0:8080", "ADMIN=127.0.0.1:9090", "NOTE=$HOME ${PATH} $(LISTEN)"]);
+  assert.deepEqual([service.command[1], ...service.environment], ["0.0.0.0:8080", "LISTEN=0.0.0.0:8080", "ADMIN=http://127.0.0.1:9090/metrics", "NOTE=$HOME ${PATH} $(LISTEN)"]);
   // kubelet reads each $$ as one $ (kubelet-values.mjs).
   for (const [workload, env] of [[kubernetesWorkload, "kind"], [knativeWorkload, "run"]]) {
-    assert.deepEqual(lowered(workload, env), ["0.0.0.0:8080", "0.0.0.0:8080", "127.0.0.1:9090", "$$HOME $${PATH} $$(LISTEN)"], env);
+    assert.deepEqual(lowered(workload, env), ["0.0.0.0:8080", "0.0.0.0:8080", "http://127.0.0.1:9090/metrics", "$$HOME $${PATH} $$(LISTEN)"], env);
   }
   const guest = listenAddresses(web, "local");
   assert.deepEqual(startOf(web.kind.external, guest).args[1], "127.0.0.1:8080");
   assert.deepEqual(lowerEnvironment("web", web.kind.external.env, new Map(), guest), [
-    { name: "LISTEN", value: "127.0.0.1:8080" }, { name: "ADMIN", value: "127.0.0.1:9090" }, { name: "NOTE", value: "$HOME ${PATH} $(LISTEN)" },
+    { name: "LISTEN", value: "127.0.0.1:8080" }, { name: "ADMIN", value: "http://127.0.0.1:9090/metrics" }, { name: "NOTE", value: "$HOME ${PATH} $(LISTEN)" },
   ]);
   // A reader that gives no placement's addresses is refused by the row's name.
   assert.throws(() => rowValue(web.kind.external.env[0]), new Error('env "LISTEN" names the address of port "http", which its placement gives, and no placement\'s addresses were given (ADR-0078 §5)'));

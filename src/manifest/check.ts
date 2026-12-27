@@ -17,6 +17,7 @@ import type {
   Actor,
   AttestedTool,
   Backend,
+  BackendKind,
   Gateway,
   HttpForwardBackend,
   InterlacePolicy,
@@ -221,7 +222,38 @@ function checkBackend(b: Backend): void {
       `manifest: backend "${b.name}" can list no tool: it declares none, and serves only the tools it declares`,
     );
   }
+
+  const peer = peerNames(b.kind);
+  if (peer !== undefined && peer.names.every(([, name]) => name === undefined || name === "")) {
+    const [[onWorkerd], [onCloudflare]] = peer.names;
+    throw new TypeError(
+      `manifest: backend "${b.name}" does not say how its ${peer.what} is reached: it gives neither ${onWorkerd}, ` +
+      `the service binding workerd reaches it through, nor ${onCloudflare}, the variable that holds its URL on Cloudflare`,
+    );
+  }
 }
+
+/**
+ * The two names a backend finds its peer by (`boundUpstream`,
+ * ./backends/upstream.ts), workerd's and then Cloudflare's, each by the field
+ * that gives it, or undefined for a kind that reaches its peer another way. A
+ * backend gives at least one, since with neither each call of its tools would
+ * be refused as it is made (ADR-0005, amended 2026-12-27). Which of the two a
+ * deployment needs is its path's to say: lint:binding-parity holds each where
+ * it is bound.
+ */
+function peerNames(k: BackendKind): { what: string; names: readonly [PeerName, PeerName] } | undefined {
+  if ("mcpProxy" in k) {
+    const { serviceBinding, urlBinding } = k.mcpProxy;
+    return { what: "upstream", names: [["serviceBinding", serviceBinding], ["urlBinding", urlBinding]] };
+  }
+  const through = "udsForward" in k ? k.udsForward : "leylineNet" in k ? k.leylineNet : undefined;
+  if (through === undefined) return undefined;
+  const { companionBinding, companionUrlBinding } = through;
+  return { what: "companion", names: [["companionBinding", companionBinding], ["companionUrlBinding", companionUrlBinding]] };
+}
+
+type PeerName = readonly [field: string, name: string | undefined];
 
 /**
  * What an `mcpProxy` backend's naming needs (`ProxyToolNames`, ./spec.ts;

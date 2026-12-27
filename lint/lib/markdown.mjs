@@ -8,7 +8,7 @@
 // table's cell or a heading is the parser's to say: a scan of the text's lines
 // takes a fenced example for prose, and a `|` in a code span for a cell's end.
 
-import { lexer } from "marked";
+import { lexer, walkTokens } from "marked";
 
 /**
  * A run of a passage's text: a code span's, its backticks taken off; text, with
@@ -120,4 +120,13 @@ export function readMarkdown(text) {
   if (tokens.map((token) => token.raw).join("") !== text) throw new Error("marked's tokens do not hold the whole document, so its lines cannot be counted");
   walk(tokens, 1, false);
   return { passages, tables };
+}
+
+/** What each of a document's code blocks fenced as `lang` holds, in order. */
+export function codeBlocks(text, lang) {
+  const held = [];
+  walkTokens(lexer(text), (token) => {
+    if (token.type === "code" && token.lang === lang) held.push(token.text);
+  });
+  return held;
 }

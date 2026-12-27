@@ -308,21 +308,20 @@ its two ends run. Inside the pod it is plain, with no AEAD, per the
 [ADR-0005](../adr/0005-internal-wire-leyline-net.md) amendment of
 2026-04-30.
 
-**How cloister-router reaches a unix socket.** A Worker's JavaScript
-cannot dial `AF_UNIX`, and for a socket `cluster.toml` fixes it does not
-need to. The connection's binding (`ROSARY_BUNDLE`, for `rosary-bundle`)
-is generated into the config the gateway's host serves (`gateway/config.capnp`,
-which `cloister cluster generate` renders, ADR-0090 §2), bound to an external service
-named for the Worker and the binding, `cloister.ROSARY_BUNDLE`. Every
-placement gives that service its address on workerd's command line, and
-compose writes
-`--external-addr=cloister.ROSARY_BUNDLE=unix:/run/cloister-uds/rosary/rosary.sock`.
-workerd dials the socket itself
+**How cloister-router reaches a peer.** Its connection's binding
+(`ROSARY_BUNDLE`, for `rosary-bundle`) is generated into the config the
+gateway's host serves (`gateway/config.capnp`, which `cloister cluster generate`
+renders, ADR-0090 §2), bound to an external service named for the Worker and the
+binding, `cloister.ROSARY_BUNDLE`. Every placement gives that service its
+address on workerd's command line. Compose writes
+`--external-addr=cloister.ROSARY_BUNDLE=rosary:8383`, and for a port served on a
+unix socket the socket's path, `unix:/run/…`. A Worker's JavaScript cannot dial
+`AF_UNIX`, and does not need to: workerd dials the address itself
 ([ADR-0075 §14, §15](../adr/0075-one-graph.md)).
 
-A socket a request names is reached through **cloister-companion**
-(`notme-proxy`; ADR-0005). `UdsForwardToolBackend` POSTs the capnp
-ToolCall to it with two transport-indicator headers:
+A socket a request names is reached through a **companion** (ADR-0005):
+the bundle a `udsForward` backend names. `UdsForwardToolBackend` POSTs the
+capnp ToolCall to it with two transport-indicator headers:
 
 ```
 X-Cloister-Transport: uds
@@ -335,8 +334,10 @@ of every bundle whose socket it dials. Under compose that follows from a
 connection: `emit-compose` mounts a socket directory into the bundles that
 bind a socket there and the bundles with a connection to one, and into no
 other, so the companion's dial is declared as a connection from the
-companion to that bundle (ADR-0075 §5, §11). In `cluster.toml` that is `notme-proxy`'s
-connection `rosary-socket`, read under its env row `ROSARY_SOCKET`.
+companion to that bundle (ADR-0075 §5, §11). This repository's cluster has no
+such backend, so it declares no companion;
+[notme-proxy's page](../tenants/notme-proxy-mcp.md#declaration) holds the
+declaration of one.
 
 ## Bootstrap path (cold-start)
 

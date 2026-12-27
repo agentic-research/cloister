@@ -621,12 +621,19 @@ type ServiceBindingBackend struct {
 type UdsForwardBackend struct {
 	SocketPath string    `json:"socketPath"`
 	Tools      []McpTool `json:"tools"`
+	// The service binding workerd reaches the companion through: the env row the gateway's host binds to its connection to it.
+	CompanionBinding string `json:"companionBinding"`
+	// The variable that holds the companion's HTTP URL on Cloudflare.
+	CompanionUrlBinding string `json:"companionUrlBinding"`
 }
 
 type LeylineNetBackend struct {
+	// The variable that holds the companion's HTTP URL on Cloudflare.
 	CompanionUrlBinding string    `json:"companionUrlBinding"`
 	UpstreamId          string    `json:"upstreamId"`
 	Tools               []McpTool `json:"tools"`
+	// The service binding workerd reaches the companion through: the env row the gateway's host binds to its connection to it.
+	CompanionBinding string `json:"companionBinding"`
 }
 
 type HttpForwardBackend struct {

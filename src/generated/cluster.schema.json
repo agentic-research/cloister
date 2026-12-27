@@ -462,19 +462,22 @@
       "type": "object",
       "properties": {
         "socketPath": { "type": "string" },
-        "tools": { "type": "array", "items": { "$ref": "#/$defs/McpTool" } }
+        "tools": { "type": "array", "items": { "$ref": "#/$defs/McpTool" } },
+        "companionBinding": { "type": "string", "description": "The service binding workerd reaches the companion through: the env row the gateway's host binds to its connection to it." },
+        "companionUrlBinding": { "type": "string", "description": "The variable that holds the companion's HTTP URL on Cloudflare." }
       },
-      "required": ["socketPath", "tools"],
+      "required": ["socketPath", "tools", "companionBinding", "companionUrlBinding"],
       "additionalProperties": false
     },
     "LeylineNetBackend": {
       "type": "object",
       "properties": {
-        "companionUrlBinding": { "type": "string" },
+        "companionUrlBinding": { "type": "string", "description": "The variable that holds the companion's HTTP URL on Cloudflare." },
         "upstreamId": { "type": "string" },
-        "tools": { "type": "array", "items": { "$ref": "#/$defs/McpTool" } }
+        "tools": { "type": "array", "items": { "$ref": "#/$defs/McpTool" } },
+        "companionBinding": { "type": "string", "description": "The service binding workerd reaches the companion through: the env row the gateway's host binds to its connection to it." }
       },
-      "required": ["companionUrlBinding", "upstreamId", "tools"],
+      "required": ["companionUrlBinding", "upstreamId", "tools", "companionBinding"],
       "additionalProperties": false
     },
     "HttpForwardBackend": {

@@ -47,6 +47,8 @@ jobs:
           cache: false
       - name: Install melange and apko
         run: task image:tools
+      - name: Parse the image's two recipes
+        run: task image:check
       - name: Install Node dependencies
         run: task deps:node
       - name: Show the container tooling
@@ -56,4 +58,4 @@ jobs:
       - name: Build the gateway's image from this checkout
         run: task image:load
       - name: Start the default cluster, and have its gateway serve every tool it declares
-        run: task smoke:compose-serves
+        run: KEEP_CLUSTER=1 task smoke:compose-serves && node dev/zz-rosary-tools.mjs

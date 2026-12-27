@@ -40,6 +40,7 @@ function postMcp(route: McpEdgeRoute, body: unknown, env: Env): Promise<Response
 }
 
 const BASE_SPEC = {
+  companionBinding:    "COMPANION",
   companionUrlBinding: "COMPANION_URL",
   upstreamId:          "rosary",
   tools: [

@@ -575,6 +575,9 @@ jobs:
       - name: Install melange and apko
         run: task image:tools
 
+      - name: Parse the image's two recipes
+        run: task image:check
+
       - name: Install Node dependencies
         run: task deps:node
 

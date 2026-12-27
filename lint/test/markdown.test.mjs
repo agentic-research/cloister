@@ -11,7 +11,7 @@ import { dirname, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { readMarkdown, textOf } from "../lib/markdown.mjs";
+import { codeBlocks, readMarkdown, textOf } from "../lib/markdown.mjs";
 import { trackedTextFiles } from "../lib/tracked-files.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -24,6 +24,16 @@ const piecesOf = (text) => {
   assert.equal(passages.length, 1, text);
   return passages[0].pieces.map(({ kind, text: held, strong }) => (strong ? [kind, held, "strong"] : [kind, held]));
 };
+
+test("a document's code blocks of one language are read in order, one in a list among them, and no other's", () => {
+  const text = [
+    "# T", "", "```toml", "a = 1", "", "b = '`c`'", "```", "", "```sh", "task lint", "```", "",
+    "- item", "", "  ```toml", "  d = 2", "  ```", "", "    e = 3", "", "~~~toml", "f = 4", "~~~", "",
+  ].join("\n");
+  assert.deepEqual(codeBlocks(text, "toml"), ["a = 1\n\nb = '`c`'", "d = 2", "f = 4"]);
+  assert.deepEqual(codeBlocks(text, "sh"), ["task lint"]);
+  assert.deepEqual(codeBlocks(text, "yaml"), []);
+});
 
 test("a passage's code spans, text and HTML are told apart, and what is strong is said", () => {
   assert.deepEqual(piecesOf("a `b` c"), [["text", "a "], ["code", "b"], ["text", " c"]]);

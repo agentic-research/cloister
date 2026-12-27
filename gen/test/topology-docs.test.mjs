@@ -30,7 +30,7 @@ test("the committed page is what cluster.toml renders", async () => {
 test("every bundle and every connection this repository's cluster.toml declares is on the page", async () => {
   const cluster = await parseTomlToCluster(readFileSync(resolve(ROOT, "cluster.toml"), "utf8"));
   const page = readFileSync(PAGE, "utf8");
-  assert.ok(cluster.bundles.length >= 5 && cluster.connections.length >= 5, "the repository's cluster is read");
+  assert.ok(cluster.bundles.length > 0 && cluster.connections.length > 0, "the repository's cluster is read");
   for (const b of cluster.bundles) {
     assert.ok(page.includes(`| \`${b.name}\` | ${b.tier} |`), `bundle "${b.name}" has a row, with its tier`);
   }

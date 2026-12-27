@@ -648,7 +648,7 @@ appended fields; nothing existing changes meaning.
 
 | Field | Meaning | Same in every placement? |
 |---|---|---|
-| `value` | A literal. | Yes. |
+| `value` | A literal. | Yes, but for the address of a port of the bundle's own that it names (ADR-0078 §5, amended 2026-12-27). |
 | `connection` (and `path`) | The address of one of this bundle's connections, with optional text appended. | No. A cluster DNS name on Kubernetes, a route on Knative, a socket in a microVM. The bundle holds the binding and each emitter writes the address. |
 | `secret` (and `secretKey`) | A reference to a named secret. | The reference, yes. The value is never in the file. |
 

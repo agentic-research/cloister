@@ -8,9 +8,9 @@ this doc is the operational shape.
 ## TL;DR
 
 - **Cloister never runs a userspace WireGuard daemon.** workerd is V8 (no
-  kernel access); `cloister-companion` runs distroless apko as uid 65532
-  without `NET_ADMIN`. CF anycast handles inbound; CF Tunnel + WARP handle
-  the off-platform edge.
+  kernel access); `cloister-companion` runs distroless apko as an
+  unprivileged user without `NET_ADMIN`. CF anycast handles inbound; CF
+  Tunnel + WARP handle the off-platform edge.
 - **Off-platform peers run `cloudflared` (server-shaped) or `WARP`
   (client-shaped).** Both punch outbound to Cloudflare's edge — no inbound
   port required at the peer. The fabric *is* the rendezvous.
@@ -29,7 +29,7 @@ reasons cloister itself stays out of the WG userland:
 
 1. **workerd has no kernel access.** No syscalls beyond `fetch`. WG would
    live in companion or in a sidecar.
-2. **Companion runs unprivileged.** apko image, uid 65532, no
+2. **Companion runs unprivileged.** apko image, a user that is not root, no
    `NET_ADMIN`. Adding WG would require capabilities the distroless
    posture explicitly excludes.
 3. **CF Tunnel achieves the same goal cheaper.** Encrypted pipe through

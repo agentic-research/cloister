@@ -443,8 +443,10 @@ describe("WellKnownMcpRegistryRoute — detail endpoint", () => {
                   handlesPrefix: "",
                   kind: {
                     udsForward: {
-                      socketPath: "/tmp/x.sock",
-                      tools:      [],
+                      companionBinding:    "COMPANION",
+                      companionUrlBinding: "COMPANION_URL",
+                      socketPath:          "/tmp/x.sock",
+                      tools:               [],
                     },
                   },
                 },

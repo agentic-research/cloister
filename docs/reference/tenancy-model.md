@@ -167,12 +167,20 @@ tier = "cluster"
 kind = "external"
 
   [bundles.external]           # its image is the one its input's server.json names
-  args = [ "mcp", "--ipc-socket", "/run/cloister-uds/alice/rosary.sock" ]
-  ipcSocket = "/run/cloister-uds/alice/rosary.sock"
+  args = [ "serve", "--transport", "http", "--port", "${CLOISTER_PORT_mcp}" ]
+  httpPort = 8383
+
+  [[bundles.external.env]]
+  name = "RSRY_BIND"
+  value = "${CLOISTER_HOST_mcp}"
+
+  [[bundles.external.env]]
+  name = "RSRY_CONFIG"
+  value = "/dev/null"
 
   [[bundles.ports]]
   name = "mcp"
-  socket = "/run/cloister-uds/alice/rosary.sock"
+  port = 8383
   appProtocol = "art.http"
   expose = "cluster"
 
@@ -182,12 +190,20 @@ tier = "cluster"
 kind = "external"
 
   [bundles.external]           # its image is the one its input's server.json names
-  args = [ "mcp", "--ipc-socket", "/run/cloister-uds/bob/rosary.sock" ]
-  ipcSocket = "/run/cloister-uds/bob/rosary.sock"
+  args = [ "serve", "--transport", "http", "--port", "${CLOISTER_PORT_mcp}" ]
+  httpPort = 8383
+
+  [[bundles.external.env]]
+  name = "RSRY_BIND"
+  value = "${CLOISTER_HOST_mcp}"
+
+  [[bundles.external.env]]
+  name = "RSRY_CONFIG"
+  value = "/dev/null"
 
   [[bundles.ports]]
   name = "mcp"
-  socket = "/run/cloister-uds/bob/rosary.sock"
+  port = 8383
   appProtocol = "art.http"
   expose = "cluster"
 
@@ -357,7 +373,7 @@ the reason. For the example below with both tenant rows' binding set
 to `T_ALICE`:
 
 ```
-emit-compose: connection "rosary-alice" (cloister-router → rosary) for env "compose" cannot be addressed: "rosary" runs as one instance per tenant, and connection "rosary-alice" names no one tenant: its env row "T_ALICE" is the binding of 2 tenantDispatch rows (alice, bob). Give each tenant a binding of its own
+emit-compose: connection "notes-alice" (cloister-router → notes) for env "compose" cannot be addressed: "notes" runs as one instance per tenant, and connection "notes-alice" names no one tenant: its env row "T_ALICE" is the binding of 2 tenantDispatch rows (alice, bob). Give each tenant a binding of its own
 ```
 
 The parser refuses two `tenantDispatch` rows that name one tenant of
@@ -370,9 +386,15 @@ Compose carries this for a port served on a unix socket. Over HTTP a
 perTenant target is unaddressed: each tenant's container answers to
 its own name, nothing hands that name to a caller yet, and
 `emit-compose` refuses the connection ("runs as one container per
-tenant, and none of them answers to the bundle's name").
+tenant, and none of them answers to the bundle's name"). So a server that
+listens on a number alone, as rosary's MCP server does, is given a bundle for
+each tenant, [as above](#example-declaration), until it is
+(`cloister-ca2582`).
 
 ### Operator opt-in shape (Phase 1 + 2 lint)
+
+`notes` here is a server that serves HTTP on the unix socket `TENANT_SOCKET`
+names:
 
 ```toml
 [[bundles]]
@@ -381,48 +403,48 @@ name = "cloister-router"
 
   [[bundles.external.env]]
   name = "T_ALICE"
-  connection = "rosary-alice"
+  connection = "notes-alice"
 
   [[bundles.external.env]]
   name = "T_BOB"
-  connection = "rosary-bob"
+  connection = "notes-bob"
 
 [[bundles]]
-name = "rosary"
-description = "Per-tenant bead orchestrator (perTenant=true)"
+name = "notes"
+description = "Per-tenant notes (perTenant=true)"
 tier = "cluster"
 kind = "external"
 perTenant = true                     # cedcf3 Phase 1
 
   [bundles.external]
-  image = "ghcr.io/agentic-research/rosary@sha256:<digest>"
-  ipcSocket = "/run/cloister-uds/rosary/rosary.sock"
+  image = "registry.example/notes@sha256:<digest>"
+  ipcSocket = "/run/cloister-uds/notes/notes.sock"
 
   [[bundles.ports]]
-  name = "mcp"
-  socket = "/run/cloister-uds/rosary/rosary.sock"
+  name = "http"
+  socket = "/run/cloister-uds/notes/notes.sock"
   appProtocol = "art.http"
   expose = "cluster"
 
 [[connections]]                      # one connection per tenant (ADR-0075 §12)
 from = "cloister-router"
-name = "rosary-alice"
+name = "notes-alice"
 appProtocol = "art.http"
 
   [[connections.targets]]
   env = "compose"
-  bundle = "rosary"
-  port = "mcp"
+  bundle = "notes"
+  port = "http"
 
 [[connections]]
 from = "cloister-router"
-name = "rosary-bob"
+name = "notes-bob"
 appProtocol = "art.http"
 
   [[connections.targets]]
   env = "compose"
-  bundle = "rosary"
-  port = "mcp"
+  bundle = "notes"
+  port = "http"
 
 [[routes]]
 kind = "tenantDispatch"
@@ -440,8 +462,8 @@ path = "/"
 ```
 
 `task lint` walks all three checks, and emit-compose emits
-`rosary-alice` and `rosary-bob`. Each binds
-`/run/cloister-uds/rosary/<tenant>/rosary.sock`, handed to it as
+`notes-alice` and `notes-bob`. Each binds
+`/run/cloister-uds/notes/<tenant>/notes.sock`, handed to it as
 `TENANT_SOCKET`, and the router's `T_ALICE` and `T_BOB` hold alice's
 and bob's paths.
 

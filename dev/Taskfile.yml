@@ -62,7 +62,7 @@ tasks:
         if command -v jq >/dev/null 2>&1; then printf '%s\n' "$resp" | jq .; else printf '%s\n' "$resp"; fi
 
   companion:stub:
-    desc: Run a local stub of cloister-companion (ADR-0005). HTTP listener on 127.0.0.1:8385 that decodes capnp ToolCall and returns canned ToolResult — lets `task dev` exercise leylineNet backends without a real Rust companion.
+    desc: Run a local stub of cloister-companion (ADR-0005). HTTP listener on 127.0.0.1:8385 that decodes capnp ToolCall and returns canned ToolResult — lets `task dev` exercise a backend that goes through a companion (udsForward, leylineNet) without a real one.
     cmds:
       - 'echo "[task] stub-companion starting on 127.0.0.1:8385 (PORT=N to override, STUB_COMPANION_VERBOSE=1 for per-request logs)"'
       - node dev/stub-companion.mjs

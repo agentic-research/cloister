@@ -366,18 +366,6 @@ test("PROPERTY: the root cluster.toml can answer the identity routes it declares
 // defect as an orphaned check, committed inside the rail written to end it.
 // A cited gate is now verified to exist and to invoke the task.
 const OPT_IN_CHECKS = {
-  "image:check": {
-    reason:
-      "needs the melange AND apko binaries, which `task lint` must not require — a " +
-      "developer without them still has to be able to run the gate. It also is NOT " +
-      "read-only: its dep `apk:keygen` runs `melange keygen`, writing melange.rsa into " +
-      "the tree. I gated it in cc1c1c0 calling it \"offline syntax validation, cheap\" " +
-      "and it passed locally because I had the toolchain installed; CI failed with exit " +
-      "127. Both halves of that justification were wrong, which is why this entry states " +
-      "the toolchain AND the side effect rather than just 'opt-in'. Gating it for real " +
-      "means installing melange + apko in a workflow — tracked separately.",
-    gatedBy: null,
-  },
   "runtime:doctor": {
     reason:
       "host-dependent (krunvm/Buildah availability). NOT in `task lint` by design — a " +
@@ -389,7 +377,8 @@ const OPT_IN_CHECKS = {
     reason:
       "rebuilds the microVM demo images from a clean export of HEAD with melange and apko " +
       "(and a container runtime on macOS) and requires the lock's pins, so `task lint` " +
-      "must not require it, as with image:check. It runs nowhere: when this property read " +
+      "must not require it: a developer without the two still has to be able to run the " +
+      "gate. It runs nowhere: when this property read " +
       "the Taskfiles as text it saw only the flat ones, and the demo's tasks are a " +
       "namespaced include, so nothing said so until it read Task's own graph.",
     gatedBy: null,

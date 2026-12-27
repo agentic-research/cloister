@@ -128,7 +128,6 @@ export const isDevModeName = (name) => name === MODE || isDevInput(name);
  */
 export const DECLARED_ASYMMETRY = {
   ROSARY_BUNDLE: "workerd service binding, generated from the gateway's connection (ADR-0075 §14); the CF path reaches rosary via ROSARY_MCP_URL over HTTP",
-  COMPANION:     "workerd service binding, generated from the gateway's connection (ADR-0075 §14); the CF path reaches the companion via COMPANION_URL (or a leylineNet backend's companionUrlBinding) over HTTP",
   KEK_HELPER:    "workerd-only: the local sign-only KEK helper (ADR-0014 / ADR-0019) has no CF analogue; CF uses vault slices",
   KEK_HELPER_TOKEN: "workerd-only: the caller token the vault sends KEK_HELPER (ADR-0019, amended 2026-12-23), bound where the helper is; the CF path binds no helper, so no token",
   // The five the render writes onto the gateway's Worker (ADR-0090 §2, §6,

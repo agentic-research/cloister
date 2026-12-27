@@ -82,8 +82,8 @@ MCP backends advertised on `/mcp`:
 - `mache_*` — `mcpProxy` dynamic tools
 - `rsry_*` — `mcpProxy` dynamic tools: each tool rosary lists under
   `rsry_`, reached through the gateway's connection to it,
-  `ROSARY_BUNDLE`. rosary listens on a unix socket, which the compose
-  file mounts into rosary and the gateway alone.
+  `ROSARY_BUNDLE`. rosary serves MCP over HTTP on port 8383, which the
+  compose file publishes on no address of your machine.
 
 Non-MCP tenants:
 

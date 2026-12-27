@@ -72,7 +72,7 @@ import { z } from "zod";
 import { upstreamOrigins } from "../../wire/origin.ts";
 import type { OriginSet } from "../../wire/origin.ts";
 import type { Env, JsonRpcResponse, McpTool } from "../../types.ts";
-import { addressed, bindingEndpoint, bindingText } from "../../core-env.ts";
+import { bindingEndpoint, bindingText } from "../../core-env.ts";
 import {
   INTERNAL_ERROR,
   INVALID_PARAMS,
@@ -110,6 +110,7 @@ import { logEvent } from "../../obs/log.ts";
 import type { HttpForwardBackend, ProtocolMode } from "../types.ts";
 import { ProxyToolNames, toolsFromSpecs } from "../spec.ts";
 import { ANONYMOUS_PEER, getRoots } from "../../routes/roots-state.ts";
+import { boundUpstream, unboundUpstream } from "./upstream.ts";
 
 type FetchFn = typeof fetch;
 
@@ -186,20 +187,10 @@ function entryName(entry: unknown): string | undefined {
 
 /**
  * Per-request upstream transport. The runtime resolves one of these from
- * `env` at the start of each refresh/invoke; downstream code calls
- * `up.fetch(init)` and gets a Response regardless of whether bytes flow
- * through a workerd Service binding (`env[serviceBinding].fetch`) or the
- * global `fetch()` keyed by a URL var.
- *
- * URL-var path: `fetch(init)` calls `this.fetchImpl(env[urlBinding], init)`
- * — same call shape as before this refactor, so existing test stubs that
- * read `init?.method` / `init?.body` keep working without changes.
- *
- * Service-binding path: `fetch(init)` constructs a `Request` for `/mcp`
- * at the binding (`addressed`) and dispatches via
- * `env[serviceBinding].fetch(req)`. The binding decides where the request
- * goes, and workerd sends the URL's authority as its `Host`, so the URL
- * names the authority the gateway's host dials the binding at (ADR-0075 §18).
+ * `env` at the start of each refresh/invoke (`boundUpstream`, `upstream.ts`);
+ * downstream code calls `up.fetch(init)` and gets a Response, whether the
+ * bytes go through a workerd Service binding (`env[serviceBinding].fetch`) or
+ * the global `fetch()` of the URL a variable holds.
  */
 interface Upstream {
   fetch: (init: RequestInit) => Promise<Response>;
@@ -319,31 +310,10 @@ export class McpProxyToolBackend implements ToolBackend {
     this.names         = new ProxyToolNames(handlesPrefix, spec);
   }
 
-  /**
-   * Resolve the upstream transport for this request. When the manifest
-   * declares a non-empty `serviceBinding` AND the env binding is a
-   * workerd `Fetcher` (duck-typed by the presence of `.fetch`), return
-   * the Service-binding transport: the URL of `/mcp` at the binding
-   * (`addressed`) plus a fetcher that delegates to `binding.fetch(req)`. Otherwise fall back
-   * to the URL-var path — `env[urlBinding]` resolves to a real upstream
-   * URL and bytes flow through `this.fetchImpl`. Returns null when
-   * neither route is configured (binding empty AND URL var empty).
-   */
+  /** The upstream, by the names the declaration gives (`boundUpstream`), or null when neither is bound. */
   private resolveUpstream(env: Env): Upstream | null {
-    const endpoint = bindingEndpoint(env, this.spec.serviceBinding);
-    if (endpoint !== undefined && this.spec.serviceBinding !== undefined) {
-      const url = addressed(env, this.spec.serviceBinding, "/mcp");
-      return {
-        fetch: (init) => endpoint.fetch(new Request(url, init)),
-      };
-    }
-    const url = bindingText(env, this.spec.urlBinding);
-    if (url === undefined) return null;
-    return {
-      // URL-var path — same call shape as the pre-cloister-b65a20
-      // implementation so existing fetch-injection tests are unchanged.
-      fetch: (init) => this.fetchImpl(url, init),
-    };
+    const send = boundUpstream(env, this.spec.serviceBinding, this.spec.urlBinding, this.fetchImpl);
+    return send === null ? null : { fetch: send };
   }
 
   /**
@@ -430,11 +400,8 @@ export class McpProxyToolBackend implements ToolBackend {
    * one wasn't wired; `cannot` says what could not be done.
    */
   private noUpstream(cannot: string): JsonRpcInvocationError {
-    const bindingName = this.spec.serviceBinding ?? "";
-    const missing = bindingName !== ""
-      ? `neither service binding "${bindingName}" nor URL var "${this.spec.urlBinding}"`
-      : `no URL var "${this.spec.urlBinding}"`;
-    return new JsonRpcInvocationError(INTERNAL_ERROR, `manifest: ${missing} configured — cannot ${cannot}`);
+    const missing = unboundUpstream(this.spec.serviceBinding, this.spec.urlBinding);
+    return new JsonRpcInvocationError(INTERNAL_ERROR, `manifest: ${missing} — cannot ${cannot}`);
   }
 
   /**
