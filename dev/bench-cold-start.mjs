@@ -3,10 +3,15 @@
 //
 // Cold-start cluster boot bench (cloister-e4daae surface 4).
 //
-// Spawns `pnpm exec wrangler dev` as a child process and polls
-// http://localhost:8787/health every 10ms until the first 200. Records
-// wall-clock time from spawn to first 200. Repeats N=5+ times for a
-// distribution.
+// Starts the checkout's gateway, `wrangler dev` run as every launch here runs
+// it (ADR-0042), and asks http://127.0.0.1:8787/health every 10 ms until the
+// first 200. The time from the start to that answer is one sample, and the
+// bench takes five.
+//
+// A sample is of the server its run started. That server is a tree of
+// processes (wrangler, workerd, esbuild), so a run starts it in a process
+// group of its own and stops the group before the next run starts. No run
+// starts while something holds the port, whose answers would be timed instead.
 //
 // External probe — workerd cannot measure its own boot from inside.
 // This script lives outside vitest because:
@@ -17,14 +22,18 @@
 //
 // Caveats reported in docs/perf/2026-05-10-cold-start.md.
 
-import { spawn } from "node:child_process";
+import { spawn as nodeSpawn } from "node:child_process";
 import { request } from "node:http";
 import { dirname, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
+import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
+import { endWith, listenForStop, runInGroup } from "../cli/lib/child-processes.mjs";
+import { wranglerBin } from "../cli/lib/dev/wrangler-bin.mjs";
 import { checkoutWranglerConfig } from "../cli/lib/dev/wrangler-config.mjs";
 import { ENV_FILE_SETTINGS, envFileArgs, localEnvFile } from "../cli/lib/dev/wrangler-env-files.mjs";
+import { addressInUse } from "../cli/lib/ports.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 import { wholeAnswer } from "../lint/lib/whole-answer.mjs";
 
@@ -34,65 +43,72 @@ const N_RUNS         = 5;
 const POLL_INTERVAL_MS = 10;
 const POLL_TIMEOUT_MS  = 30_000;
 const PORT             = 8787;
+// How long a stopped server may go on holding its port: its processes are
+// asked to end together, and the one waited for is the first.
+const LET_GO_MS        = 5_000;
 
-function poll() {
-  return new Promise((resolve, reject) => {
-    const start = performance.now();
-    const tick = () => {
-      const elapsed = performance.now() - start;
-      if (elapsed > POLL_TIMEOUT_MS) {
-        return reject(new Error(`/health never returned 200 within ${POLL_TIMEOUT_MS}ms`));
-      }
-      const req = request({ host: "127.0.0.1", port: PORT, path: "/health", timeout: 200 });
-      req.on("timeout", () => req.destroy(new Error("no answer in 200 ms")));
-      const again = () => setTimeout(tick, POLL_INTERVAL_MS);
-      wholeAnswer(req.end()).then(({ status }) => (status === 200 ? resolve(elapsed) : again()), again);
-    };
-    // Small initial delay; wrangler usually takes a few hundred ms before listening
-    setTimeout(tick, 50);
-  });
+/** The milliseconds until a request to `/health` at `port` that got a 200, or a rejection once `signal` aborts. */
+async function firstAnswer(port, signal) {
+  const start = performance.now();
+  // Small initial delay; wrangler usually takes a few hundred ms before listening
+  await pause(50);
+  for (;;) {
+    signal.throwIfAborted();
+    const elapsed = performance.now() - start;
+    if (elapsed > POLL_TIMEOUT_MS) throw new Error(`/health never returned 200 within ${POLL_TIMEOUT_MS}ms`);
+    const req = request({ host: "127.0.0.1", port, path: "/health", timeout: 200, agent: false });
+    req.on("timeout", () => req.destroy(new Error("no answer in 200 ms")));
+    if (await wholeAnswer(req.end()).then(({ status }) => status === 200, () => false)) return elapsed;
+    await pause(POLL_INTERVAL_MS);
+  }
 }
 
-async function killChild(child) {
-  return new Promise((resolve) => {
-    if (child.killed || child.exitCode !== null) return resolve(undefined);
-    const onExit = () => resolve(undefined);
-    child.once("exit", onExit);
-    try { child.kill("SIGTERM"); } catch {}
-    setTimeout(() => {
-      try { child.kill("SIGKILL"); } catch {}
-      resolve(undefined);
-    }, 2000);
-  });
+/** Resolves once nothing holds `port`, or rejects when something still does after `ms`. */
+async function letGo(port, ms, signal) {
+  const deadline = performance.now() + ms;
+  for (;;) {
+    signal.throwIfAborted();
+    const held = await addressInUse(port);
+    if (held === null) return;
+    if (performance.now() > deadline) throw new Error(`something holds ${held}, and its answers would be timed: stop it first`);
+    await pause(50);
+  }
 }
 
 /**
- * What the bench runs with pnpm: wrangler dev, named the checkout's
- * wrangler.toml and bound to its .env.local as `task dev` names them
- * (cli/lib/dev/router.mjs), on PORT. What it measures needs no .env.local, so
- * where the checkout holds none wrangler is named an empty file.
+ * What the bench gives wrangler: dev, named the checkout's wrangler.toml and
+ * bound to its .env.local as `task dev` names them (cli/lib/dev/router.mjs),
+ * on `port`. What it measures needs no .env.local, so where the checkout holds
+ * none wrangler is named an empty file.
  */
-export function benchWranglerArgs(checkout = ROOT) {
-  return ["exec", "wrangler", "dev", "--config", checkoutWranglerConfig(checkout), "--port", String(PORT), ...envFileArgs([localEnvFile(checkout)])];
+export function benchWranglerArgs(checkout = ROOT, port = PORT) {
+  return ["dev", "--config", checkoutWranglerConfig(checkout), "--port", String(port), ...envFileArgs([localEnvFile(checkout)])];
 }
 
-async function oneRun() {
-  // Suppress its stdout/stderr so the bench output is clean.
+/**
+ * Start a server and time it to the first 200 it gives at `port`. It is
+ * stopped, with every process it started, when this settles, and when `stop`
+ * aborts.
+ *
+ * @param {string} command
+ * @param {string[]} args
+ * @param {{ env: Record<string, string | undefined>, port: number, stop: AbortSignal, spawn?: Function }} run
+ */
+export async function timeStart(command, args, { env, port, stop, spawn = nodeSpawn }) {
+  const timed = new AbortController();
+  const signal = AbortSignal.any([timed.signal, stop]);
   const start = performance.now();
-  const child = spawn("pnpm", benchWranglerArgs(), {
-    cwd: ROOT,
-    stdio: ["ignore", "ignore", "ignore"],
-    detached: false,
-    env: { ...process.env, ...ENV_FILE_SETTINGS, NO_COLOR: "1" },
+  // Its output is dropped, so the bench's own is clean.
+  const server = runInGroup(command, args, { spawn, cwd: ROOT, env, stderr: "ignore", stop: signal });
+  const ended = server.then((end) => {
+    throw new Error(`the server ended before it answered, by ${end.signal ?? `status ${end.status}`}`);
   });
   try {
-    const firstHealthyMs = await poll();
-    const totalMs = performance.now() - start;
-    return { totalMs, firstHealthyMs };
+    const firstHealthyMs = await Promise.race([firstAnswer(port, signal), ended]);
+    return { totalMs: performance.now() - start, firstHealthyMs };
   } finally {
-    await killChild(child);
-    // brief settle so the port is freed before the next run
-    await new Promise(r => setTimeout(r, 500));
+    timed.abort();
+    await server.catch(() => {});
   }
 }
 
@@ -107,29 +123,33 @@ function summarize(samples) {
   };
 }
 
-async function main() {
+/** Take the samples and print them, until `stop` aborts. */
+export async function bench({ stop, port = PORT, spawn }) {
+  const wrangler = wranglerBin(ROOT);
+  if (wrangler === null) throw new Error(`wrangler is not installed in ${ROOT}: run task install`);
+  const env = { ...process.env, ...ENV_FILE_SETTINGS, NO_COLOR: "1" };
+
   console.log("");
   console.log("BENCH RESULTS - cold-start cluster boot (cloister-e4daae surface 4)");
-  console.log(`N_RUNS=${N_RUNS}, POLL_INTERVAL_MS=${POLL_INTERVAL_MS}, PORT=${PORT}`);
-  console.log("External probe — `pnpm exec wrangler dev`, poll http://localhost:8787/health");
+  console.log(`N_RUNS=${N_RUNS}, POLL_INTERVAL_MS=${POLL_INTERVAL_MS}, PORT=${port}`);
+  console.log(`External probe — \`wrangler dev\`, poll http://127.0.0.1:${port}/health`);
   console.log("");
 
   const results = [];
   for (let i = 0; i < N_RUNS; i++) {
+    await letGo(port, i === 0 ? 0 : LET_GO_MS, stop);
     process.stdout.write(`run ${i + 1}/${N_RUNS} ... `);
     try {
-      const r = await oneRun();
+      const r = await timeStart(process.execPath, [wrangler.bin, ...benchWranglerArgs(ROOT, port)], { env, port, stop, spawn });
       results.push(r);
       process.stdout.write(`first 200 at ${r.firstHealthyMs.toFixed(0)}ms (total ${r.totalMs.toFixed(0)}ms)\n`);
     } catch (e) {
       process.stdout.write(`FAILED: ${e.message}\n`);
+      stop.throwIfAborted();
     }
   }
 
-  if (results.length === 0) {
-    console.error("\nno successful runs — bench failed");
-    process.exit(1);
-  }
+  if (results.length === 0) throw new Error("no run succeeded");
 
   const firstHealthy = summarize(results.map(r => r.firstHealthyMs));
   const totals       = summarize(results.map(r => r.totalMs));
@@ -149,8 +169,9 @@ async function main() {
 }
 
 if (startedAsScript(import.meta)) {
-  main().catch((e) => {
-    console.error("cold-start bench failed:", e);
-    process.exit(1);
-  });
+  const { signal } = listenForStop();
+  endWith(await bench({ stop: signal }).then(() => 0, (error) => {
+    if (!signal.aborted) console.error(`cold-start bench failed: ${error.message}`);
+    return 1;
+  }));
 }
