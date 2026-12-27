@@ -111,7 +111,7 @@ for the operator model + worked example. Lint Invariants 8 + 9
 
 | Inv | What it catches |
 |---|---|
-| 7 | tenantDispatch row.binding reaches a bundle of the row's name that an input runs in (`tenancy.host`) |
+| 7 | tenantDispatch row.binding reaches a bundle that an input runs in (`tenancy.host`): the one of the row's name, or one that is `perTenant` |
 | 8 | `perTenant = true` bundle MUST have a `tenantDispatch` route declared |
 | 9 | perTenant bundle MUST be wired by at least one tenantDispatch row's binding |
 

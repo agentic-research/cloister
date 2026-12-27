@@ -37,20 +37,28 @@ test("a tool is called of each upstream a bundle of this checkout's cluster runs
 test("each edge of this checkout's cluster is held, and is dialled where its target answers, from the namespaces the compose file gives its ends", async () => {
   const edges = heldEdges(await readCluster(ROOT));
   assert.deepEqual(edges, [
-    { name: `${HOST} → mache (mache-bundle)`, connection: "mache-bundle", kind: "network", to: "mache", caller: HOST, holder: "mache.mcp", address: "mache:7532" },
-    { name: `${HOST} → rosary (rosary-bundle)`, connection: "rosary-bundle", kind: "network", to: "rosary", caller: HOST, holder: "rosary", address: "rosary:8383" },
-    { name: `${HOST} → notme-identity (notme)`, connection: "notme", kind: "network", to: "notme-identity", caller: HOST, holder: "notme-identity", address: "notme-identity:8788" },
+    { name: `${HOST} → mache (mache-bundle)`, connection: "mache-bundle", kind: "network", to: "mache", callers: [HOST], holder: "mache.mcp", address: "mache:7532" },
+    { name: `${HOST} → rosary (rosary-bundle)`, connection: "rosary-bundle", kind: "network", to: "rosary", callers: [HOST], holder: "rosary", address: "rosary:8383" },
+    { name: `${HOST} → notme-identity (notme)`, connection: "notme", kind: "network", to: "notme-identity", callers: [HOST], holder: "notme-identity", address: "notme-identity:8788" },
   ]);
   const { services } = readCompose(readFileSync(join(ROOT, "cluster.compose.yaml"), "utf8"));
-  for (const { caller, holder } of edges) for (const service of [caller, holder]) assert.equal(services[service].network_mode, undefined, `${service} holds a namespace of its own`);
+  for (const { callers, holder } of edges) for (const service of [...callers, holder]) assert.equal(services[service].network_mode, undefined, `${service} holds a namespace of its own`);
   // Every service is in one the script joins, its own or the one it names.
   for (const [name, { network_mode: joins }] of Object.entries(services)) {
     if (joins !== undefined) assert.equal(services[joins.slice("service:".length)].network_mode, undefined, `${name} joins ${joins}`);
   }
   // An edge the graph does not hold is no claim to try.
-  const fixture = heldEdges(await readCluster(join(ROOT, "test/e2e/compose-hold"))).map(({ name, kind }) => [name, kind]);
+  const hold = heldEdges(await readCluster(join(ROOT, "test/e2e/compose-hold")));
+  const fixture = hold.map(({ name, kind }) => [name, kind]);
   assert.ok(fixture.some(([name, kind]) => name === "caller → listener (listener-sock)" && kind === "socket"));
   assert.ok(!fixture.some(([name]) => name.startsWith("caller → shared-a ")));
+  // An end that runs once per tenant is its instances, each in a namespace of
+  // its own: the one the connection names, and every one that dials.
+  assert.deepEqual(hold.filter(({ name }) => /\bcell\b/.test(name)).map(({ name, callers, holder, address }) => [name, callers, holder, address]), [
+    ["caller → cell (c-carol)", ["caller"], "cell-carol", "cell-carol:18083"],
+    ["caller → cell (c-dave)", ["caller"], "cell-dave", "cell-dave:18083"],
+    ["cell → inner (inner-url)", ["cell-carol", "cell-dave"], "inner", "inner:18081"],
+  ]);
 });
 
 test("CI starts this repository's cluster, and a scaffold of each recipe whose lock pins images", () => {

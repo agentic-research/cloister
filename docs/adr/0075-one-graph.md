@@ -600,7 +600,8 @@ address answered nothing. Such a connection is refused instead.
 
 Compose lowers this for a socket port. Over HTTP a per-tenant target stays
 unaddressed, as it was for a wire: each tenant's container answers to its own
-name, `<bundle>-<tenant>`, and nothing hands that name to a source yet.
+name, `<bundle>-<tenant>`, and nothing hands that name to a source yet. *§20
+hands it over.*
 
 **The rails read connections.** Inv 4 and Inv 5 grant a Worker's service
 binding when the Worker's bundle has an env row of that name bound to a
@@ -1416,6 +1417,53 @@ of Linear's. The job's workspace is open to every user, because the images of
 mache and rosary run as a user of their own, and an operator's directory is its
 owner's to write. It starts no recipe.
 
+### 20. Amendment (2026-12-27): a tenant's instance is reached at its own name
+
+§12 lets a connection name one tenant of a bundle that runs once per tenant.
+Compose carried that for a port served on a unix socket. Over HTTP the target
+stayed unaddressed: each instance answers to its own name, and nothing handed
+that name to a source. Since §14 compose gives a Worker each of its addresses
+on workerd's command line, and any other source has its own in an env row, so
+the name is handed over as every address is.
+
+**An instance's address is its service's name.** Tenant `alice`'s instance of
+`notes` is the service `notes-alice`, reached at `notes-alice:<port>` on a
+network that it and its source alone are on, so the edge is `capability` for
+§6's reason. Which tenant a connection names, and what makes it name none, is
+§12's rule as it was.
+
+**The name is a host's, and is held to one.** A tenant's name is what its
+`tenantDispatch` row says, any text. A bundle at an end of a connection is named with
+a DNS label ([ADR-0070](0070-placements-and-channel-strength.md)), and an
+instance is dialled by the two names together, so `<bundle>-<tenant>` is one
+too. One that is not leaves the connection unaddressed, with the reason, and
+`cloister cluster generate` refuses it. So is a cluster in which two bundles
+would run one name: a bundle called `notes-alice` beside `notes` and its tenant
+`alice`.
+
+**An instance dials on a network of its own.** A pair is two processes (§6),
+so each instance of a source that runs once per tenant has a network of its own
+with what the source reaches. No network has two instances on it, whichever end
+of an edge they are.
+
+**Inv 7 takes a bundle that runs once per tenant.** It held a tenant row to a
+bundle of the row's own name, which such a bundle never has. An instance is
+named for its row by construction (`tenantInstances`), and Inv 9 holds that the
+row reaches the bundle, so what is left for Inv 7 to hold is that an input runs
+there.
+
+**A program that is started again wants a number.** workerd leaves its unix
+socket's file when it ends, and one started over that file stops at once
+("Address already in use"; measured on the pinned workerd). An instance's
+directory outlives its container, so a tenant whose program is workerd serves a
+port on a number.
+
+**What holds it.** `cli/test/cluster/tenant-networks.test.mjs` holds the names,
+the networks and the refusals. `task smoke:compose-hold` runs a bundle for two
+tenants over HTTP in CI: the caller gets a page from each at the address its env
+row holds, and no other container does, the other tenant's among them, by name
+or by any address the instance has.
+
 ## Consequences
 
 - The system cloister runs as appears in its own graph. When this was
@@ -1466,7 +1514,7 @@ owner's to write. It starts no recipe.
 | Keeping tenant instances out of each other's sockets | implemented (§5), checked against running containers in CI |
 | A connection between two compose bundles | implemented (§7), checked against running containers in CI |
 | Every wire written as a connection | implemented (§12): the parser refuses a wire and prints the connection to write |
-| A connection to a per-tenant bundle names its tenant | implemented for a socket port under compose (§12), checked against running containers in CI; over HTTP a per-tenant target is unaddressed |
+| A connection to a per-tenant bundle names its tenant | implemented under compose, for a socket port (§12) and over HTTP (§20), checked against running containers in CI |
 | Every edge shown as a wire, a peer or upward, from its two ends' tiers | implemented (§9, §10) |
 | A port served on a unix socket | implemented under compose (§11), checked against running containers in CI; refused for every other placement |
 | A strength for workerd | not decided (§4.3); §14 builds the bindings it would rest on, not the check that would credit them |

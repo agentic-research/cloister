@@ -1314,7 +1314,8 @@ function bindingRemedy(cluster, bundleName, binding, target) {
  * in a `tenantDispatch` route MUST resolve, through an env row of its
  * `binding`'s name bound to a connection, to the bundles the connection
  * targets, and each such bundle must be the host of an input, under the
- * row's `name` (tenant name == bundle name == host). This is the
+ * row's `name` (tenant name == bundle name == host), or run an instance for
+ * each tenant (`perTenant`), named for its row by construction. This is the
  * tenant-dispatch ↔ host alignment invariant — without it, an operator can
  * declare routing to a tenant that has no bundle running its input.
  *
@@ -1322,7 +1323,8 @@ function bindingRemedy(cluster, bundleName, binding, target) {
  * primitives (`InputSpec.tenancy` per-input + `TenantDispatchRow`
  * per-route) compose via this invariant: the row's `binding` resolves
  * a connection to a bundle; inputs run in that bundle (`inputHosts`, ADR-0089
- * §5); and the bundle's name MUST be the row's `name`.
+ * §5); and the bundle's name MUST be the row's `name`, unless it runs once
+ * per tenant (ADR-0075 §20).
  *
  * A wire's binding was unique across the cluster; an env row's name is
  * unique only within its bundle. So a binding may resolve to more than one
@@ -1347,6 +1349,7 @@ function checkInvariant7(cluster, bindings, violations) {
     for (const to of x.to) set.add(to);
     bindingToBundles.set(x.binding, set);
   }
+  const perTenant = new Set(bundles.filter((b) => b.perTenant === true).map((b) => b.name));
   // The bundles inputs run in, read as the parser reads them (`inputHosts`,
   // ADR-0089 §5). Inv 6 reports what that reading refuses.
   const { byHost } = inputHosts(inputs, bundles);
@@ -1371,18 +1374,19 @@ function checkInvariant7(cluster, bindings, violations) {
       // primitive without requiring a full inputs declaration.
       if (inputs.length === 0) continue;
       for (const targetBundle of targetBundles) {
-        // The row aligns when the bundle it reaches is named for it and an
-        // input runs there. Phase 1: one such input is enough; every input
-        // of the bundle agreeing waits for per-bundle tenancy (cloister-cedcf3).
-        if (targetBundle === row.name && byHost.has(targetBundle)) continue;
+        // The row aligns when the bundle it reaches is the row's, named for
+        // it or running an instance for each row, and an input runs there.
+        const own = targetBundle === row.name || perTenant.has(targetBundle);
+        if (own && byHost.has(targetBundle)) continue;
         const via = `tenantDispatch row "${row.name}" routes to bundle "${targetBundle}" (via binding ${JSON.stringify(row.binding)})`;
         violations.push(
-          targetBundle !== row.name
+          !own
             ? `lint-bundle-isolation: ${via}, and a tenant row is named for the bundle it reaches ` +
               `(inputs in "${targetBundle}": ${(byHost.get(targetBundle) ?? []).join(", ") || "none"}). ` +
-              `Rename the row "${targetBundle}", or bind it to a connection to a bundle named "${row.name}" — Inv 7, ADR-0034.`
+              `Rename the row "${targetBundle}", bind it to a connection to a bundle named "${row.name}", or have ` +
+              `"${targetBundle}" run an instance for each tenant (perTenant = true, ADR-0075 §20) — Inv 7, ADR-0034.`
             : `lint-bundle-isolation: ${via}, and no input runs there. A tenant's input runs in its ` +
-              `bundle: set tenancy.host = "${row.name}" on it, or name the input "${row.name}" (ADR-0089 §5) — Inv 7, ADR-0034.`,
+              `bundle: set tenancy.host = "${targetBundle}" on it, or name the input "${targetBundle}" (ADR-0089 §5) — Inv 7, ADR-0034.`,
         );
       }
     }
