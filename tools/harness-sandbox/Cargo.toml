@@ -4,8 +4,8 @@
 # from a DECLARED policy, then execs the harness — replacing the hand-assembled
 # `nono run …` CLI flags that used to live in dev/harness-dev.mjs.
 #
-# Standalone native crate (like tools/mediator), OUTSIDE the rs/ wasm
-# workspace: nono pulls in OS sandbox + keyring, which do not build for wasm32.
+# Standalone native crate, OUTSIDE the rs/ wasm workspace: nono applies the
+# OS's own sandbox, which does not build for wasm32.
 # Built with `cargo build --release` in this dir; never published.
 [package]
 name = "harness-sandbox"
@@ -20,11 +20,11 @@ name = "cloister-harness"
 path = "src/main.rs"
 
 [dependencies]
-# The SAME nono the CLI (`nono run`) uses and that LLO's leyline-sign pins —
-# but consumed as a library: nono::Sandbox::apply(&CapabilitySet) applies the
-# confinement in-process, and nono::keystore resolves credential URIs. Default
-# features include `system-keyring` for keychain:// resolution on macOS.
-nono = "0.70"
+# The library `nono run` is built on: nono::Sandbox::apply_auto applies a
+# CapabilitySet to this process. Its one default feature, `system-keyring`, is
+# off, as ley-line-open has it: this binary reads no credential, and the feature
+# links a client for the platform's keyring, over D-Bus on Linux.
+nono = { version = "0.70", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 anyhow = "1"
