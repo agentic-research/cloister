@@ -40,13 +40,12 @@ export interface Cluster {
   storage:  StoragePolicy;
   /**
    * Composable external inputs (ADR-0026 / cloister-cf7a3b). Each
-   * entry names a tool / skill / agent-def / bundle by `ref` +
-   * `version` (optionally `digest` for content-addressed pin or
-   * `from` for dev-loop filesystem override). The optional
-   * `provides`/`requires` lists carry the lego-blocks capability
-   * declarations the matchmaker uses to wire inputs together at
-   * compose time. Empty array = no external inputs (back-compat
-   * with pre-Phase-1a cluster.toml). Resolver lands in Phase 1b.
+   * entry names a tool / skill / agent-def / bundle by `ref`, with the
+   * `version` its server.json states (optionally `digest` for a
+   * content-addressed pin or `from` for a dev-loop filesystem override).
+   * The optional `provides`/`requires` lists carry the lego-blocks
+   * capability declarations the matchmaker uses to wire inputs together
+   * at compose time. Empty array = no external inputs.
    */
   inputs:   readonly InputSpec[];
   /**
@@ -225,7 +224,7 @@ export interface InputSpec {
   name:     string;
   /** Addressable ref — `file://`, `https://`, or registry id. */
   ref:      string;
-  /** Semver range or exact version. Empty = no constraint. */
+  /** The version its server.json states: the resolver refuses another. Empty = none is checked. */
   version:  string;
   /** Optional content-addressed pin (`sha256:<hex>`). Empty = no pin. */
   digest:   string;

@@ -149,8 +149,8 @@ export function heldEdges(declared) {
   const { cluster, env } = composeView(declared);
   const plan = networkPlan(cluster, env);
   return clusterGraph(declared, env).edges.filter(({ strength }) => strength === "capability").map(({ from, name }) => {
-    const { kind, dialers, to, service = to, hostPort } = connectionEdgeOf(from, name, plan);
-    return { name: `${from} → ${to} (${name})`, connection: name, kind, to, callers: dialers.map((dialer) => attachedAs(dialer, plan)), holder: attachedAs(service, plan), address: hostPort };
+    const { kind, dialer, to, hostPort } = connectionEdgeOf(from, name, plan);
+    return { name: `${from} → ${to} (${name})`, connection: name, kind, to, caller: attachedAs(dialer, plan), holder: attachedAs(to, plan), address: hostPort };
   });
 }
 
@@ -344,7 +344,7 @@ async function main([recipe]) {
         if (service === edge.holder) continue;
         const answers = addressesOf(edge).map((address) => `${address} ${said[address]}`).join(", ");
         const connected = addressesOf(edge).map((address) => said[address] === "connected");
-        if (edge.callers.includes(service)) check(connected[0], `${edge.name}: its caller, ${service}, dials ${answers}`);
+        if (service === edge.caller) check(connected[0], `${edge.name}: its caller, ${service}, dials ${answers}`);
         else check(!connected.includes(true), `${edge.name}: ${service} dials ${answers}`);
       }
     }

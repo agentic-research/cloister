@@ -2349,54 +2349,9 @@ test("Inv 7 — a tenant row named for another bundle than the one it reaches is
     const r = runLint(scenario.workDir, scenario.clusterTsPath);
     assert.equal(r.status, 1, "a row named for another bundle should fail");
     assert.match(r.stderr, /Inv 7/);
-    assert.match(r.stderr, /tenantDispatch row "alice" routes to bundle "bob" \(via binding "T_ALICE"\), and a tenant row is named for the bundle it reaches \(inputs in "bob": bob\)\. Rename the row "bob", bind it to a connection to a bundle named "alice", or have "bob" run an instance for each tenant \(perTenant = true, ADR-0075 §20\) — Inv 7/);
+    assert.match(r.stderr, /tenantDispatch row "alice" routes to bundle "bob" \(via binding "T_ALICE"\), and a tenant row is named for the bundle it reaches \(inputs in "bob": bob\)\. Rename the row "bob", or bind it to a connection to a bundle named "alice"/);
   } finally {
     scenario.cleanup();
-  }
-});
-
-test("Inv 7 — a tenant row whose bundle runs an instance for each tenant is accepted when an input runs there, and rejected when none does (ADR-0075 §20)", () => {
-  for (const [host, status] of [["store", 0], ["other", 1]]) {
-    const scenario = makeScenario({
-      clusterTs: clusterTs({
-        bundles: [
-          { name: "cloister-router", tier: "hypervisor", workerdServiceName: "cloister" },
-          { name: "store",           tier: "cluster", perTenant: true },
-          { name: "other",           tier: "cluster" },
-        ],
-        connections: [
-          { from: "cloister-router", to: "store", binding: "T_ALICE" },
-        ],
-        inputs: [
-          { name: "tool", host, trustedTier: false },
-        ],
-        routes: [
-          {
-            path: "/",
-            kind: {
-              tenantDispatch: {
-                tenants: [
-                  { name: "alice", mode: "sni", matchValue: "alice.example", binding: "T_ALICE" },
-                ],
-              },
-            },
-          },
-        ],
-      }),
-      configCapnp: configCapnp({
-        workers: [
-          { name: "cloister", bindings: [] },
-        ],
-      }),
-    });
-    try {
-      const r = runLint(scenario.workDir, scenario.clusterTsPath);
-      assert.equal(r.status, status, r.stderr);
-      if (status === 0) continue;
-      assert.match(r.stderr, /tenantDispatch row "alice" routes to bundle "store" \(via binding "T_ALICE"\), and no input runs there\. A tenant's input runs in its bundle: set tenancy\.host = "store" on it, or name the input "store" \(ADR-0089 §5\) — Inv 7/);
-    } finally {
-      scenario.cleanup();
-    }
   }
 });
 

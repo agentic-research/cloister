@@ -4,67 +4,99 @@ on:
     branches: [claude/measure-default-cluster]
 permissions:
   contents: read
+env:
+  IMAGE: mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c
 jobs:
-  hold:
-    name: hold (${{ matrix.plant }})
+  engine:
+    name: engine (${{ matrix.mode }})
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix:
-        plant: [none, tenants-share-a-caller-network, tenants-share-a-target-network, wrong-address]
+        mode: [rootful, userns-remap, rootless, podman]
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: '22'
-      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
-        with:
-          install: false
-          node-version-file: false
-          cache: true
-          save-cache: false
-      - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611 # v2
-        with:
-          version: 3.55.0
-          repo-token: ${{ secrets.GITHUB_TOKEN }}
-      - run: task deps:node
-      - name: Plant a fault in the compose file the check starts
-        if: matrix.plant != 'none'
-        env:
-          PLANT: ${{ matrix.plant }}
+      - name: Write the probe
         run: |
-          python3 - <<'PY'
+          mkdir -p probe/ws && chmod 0755 probe/ws && echo mine > probe/ws/kept && chmod 0600 probe/ws/kept
+          cat > probe/compose.yaml <<YAML
+          services:
+            probe:
+              image: ${IMAGE}
+              user: "\${CLOISTER_WORKSPACE_USER:-}"
+              command: ["python3", "/probe.py"]
+              volumes:
+                - {type: bind, source: ./ws, target: /work}
+                - {type: bind, source: ./probe.py, target: /probe.py, read_only: true}
+          YAML
+          cat > probe/probe.py <<'PY'
           import os
-          path = "dev/compose-hold.mjs"
-          text = open(path).read()
-          line = "writeFileSync(file, emitCompose(declared));\n"
-          assert text.count(line) == 1
-          change = {
-              "tenants-share-a-caller-network": ["\\n  cell-dave:\\n", "      - edge-caller-cell-dave\\n", "      - edge-caller-cell-dave\\n      - edge-caller-cell-carol\\n"],
-              "tenants-share-a-target-network": ["\\n  cell-dave:\\n", "      - edge-cell-dave-inner\\n", "      - edge-cell-dave-inner\\n      - edge-cell-carol-inner\\n"],
-              "wrong-address": ["\\n  caller:\\n", "http://cell-carol:18083", "http://cell-dave:18083"],
-          }[os.environ["PLANT"]]
-          after, old, new = ('"' + part + '"' for part in change)
-          text = text.replace(line, (
-              "const emitted = emitCompose(declared);\n"
-              f"const from = emitted.indexOf({after});\n"
-              f"const at = emitted.indexOf({old}, from);\n"
-              'if (from < 0 || at < 0) throw new Error("nothing is planted");\n'
-              f"writeFileSync(file, emitted.slice(0, at) + {new} + emitted.slice(at + {old}.length));\n"
-          ))
-          open(path, "w").write(text)
+          s = os.stat("/work")
+          def tried(what):
+              try:
+                  return what()
+              except OSError as error:
+                  return type(error).__name__
+          def write():
+              with open(f"/work/made-by-{os.getuid()}", "w") as f:
+                  f.write("x")
+              return "wrote"
+          print(f"runs as {os.getuid()}:{os.getgid()}, /work is {s.st_uid}:{s.st_gid} {oct(s.st_mode & 0o777)}, "
+                f"read a private file: {tried(lambda: open('/work/kept').read().strip())}, write: {tried(write)}")
           PY
-          git diff
-      - name: The check passes
-        if: matrix.plant == 'none'
-        run: task smoke:compose-hold
-      - name: The check catches it
-        if: matrix.plant != 'none'
+          cat > probe/run.sh <<'SH'
+          set -u
+          cd probe
+          echo "operator $(id -u):$(id -g), workspace $(stat -c '%u:%g %a' ws)"
+          for user in unset "" "65532:65532" "$(id -u):$(id -g)" "0:0"; do
+            if [ "$user" = unset ]; then unset CLOISTER_WORKSPACE_USER; else export CLOISTER_WORKSPACE_USER="$user"; fi
+            printf '%s\n' "user [$user]: $("$@" run --rm probe 2>&1 | grep -v '^ ' | tail -1)"
+          done
+          stat -c '%n is %u:%g on the host' ws/*
+          SH
+      - name: Rootful
+        if: matrix.mode == 'rootful'
         run: |
-          status=0
-          task smoke:compose-hold > hold.log 2>&1 || status=$?
-          cat hold.log
-          echo "exit $status"
-          grep "FAIL" hold.log
-          test "$status" -ne 0
+          docker version --format 'client {{.Client.Version}} server {{.Server.Version}}'; docker compose version
+          docker info --format 'security {{json .SecurityOptions}} os {{json .OperatingSystem}} type {{json .OSType}} name {{json .Name}}'
+          docker pull -q "$IMAGE"
+          docker image inspect --format 'image user [{{.Config.User}}]' "$IMAGE"
+          bash probe/run.sh docker compose
+          printf 'FROM %s\nUSER 65532\n' "$IMAGE" > Dockerfile.user && docker build -q -t local/nonroot -f Dockerfile.user . 
+          sed -i "s#image: .*#image: local/nonroot#" probe/compose.yaml
+          echo "an image whose user is 65532:"; bash probe/run.sh docker compose
+          docker info --format '{{json .}}' | python3 -c 'import json,sys; d=json.load(sys.stdin); print(sorted(d))'
+      - name: Rootful with a remapped user namespace
+        if: matrix.mode == 'userns-remap'
+        run: |
+          echo '{"userns-remap": "default"}' | sudo tee /etc/docker/daemon.json
+          sudo systemctl restart docker
+          docker info --format 'security {{json .SecurityOptions}} os {{json .OperatingSystem}}'
+          docker pull -q "$IMAGE"
+          bash probe/run.sh docker compose
+      - name: Rootless docker
+        if: matrix.mode == 'rootless'
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          sudo apt-get update -q > /dev/null || true
+          sudo apt-get install -y -q uidmap dbus-user-session docker-ce-rootless-extras > apt.log 2>&1 || tail -5 apt.log
+          command -v dockerd-rootless-setuptool.sh dockerd-rootless.sh || true
+          sudo loginctl enable-linger "$(whoami)" || true
+          export XDG_RUNTIME_DIR=/run/user/$(id -u)
+          dockerd-rootless-setuptool.sh install --force > setup.log 2>&1 || tail -20 setup.log
+          export DOCKER_HOST=unix://$XDG_RUNTIME_DIR/docker.sock
+          docker info --format 'security {{json .SecurityOptions}} os {{json .OperatingSystem}} name {{json .Name}}'
+          docker pull -q "$IMAGE"
+          bash probe/run.sh docker compose
+      - name: Rootless podman
+        if: matrix.mode == 'podman'
+        run: |
+          podman --version
+          podman info --format '{{json .Host.Security}} {{json .Host.IDMappings}}'
+          export XDG_RUNTIME_DIR=/run/user/$(id -u)
+          systemctl --user start podman.socket || (podman system service --time=0 & sleep 3)
+          export DOCKER_HOST=unix://$XDG_RUNTIME_DIR/podman/podman.sock
+          docker info --format 'as docker sees it: security {{json .SecurityOptions}} os {{json .OperatingSystem}} name {{json .Name}}' || true
+          podman pull -q "$IMAGE"
+          bash probe/run.sh docker compose
+          podman compose version 2>&1 | tail -3 || true

@@ -627,3 +627,47 @@ resolve` writes it anew.
 cluster and serves it with the built code: the server's tools are listed under
 the input's name, and a call of each reaches the server by the server's own
 name for it.
+
+## Amendment 2026-12-27 — an input's version is the one its server.json states
+
+An input names its `server.json` by `ref`, and may give a `version` beside it.
+This ADR's examples wrote that as a range (`^0.1`), and the schema said that an
+empty one "picks the latest".
+
+### What was there
+
+The ref alone picks the document, and nothing compared the version with it. The
+resolver copied the declared text into the lock as `resolved`, so a ref moved to
+another commit kept its old version in both files, and the lock said it had been
+resolved.
+
+### Decision
+
+1. **A declared version is the one the `server.json` states, as it writes it.**
+   The resolver refuses a document that states another, or none, and names both
+   versions and the URL it read. `cloister add --version` is held to the same.
+   There is no range: a ref names one document, so there is nothing to choose
+   from.
+2. **An input that declares none is not checked.** Its ref still pins it, and
+   the lock the bytes.
+3. **The lock's `resolved` is the version the document states**, whether the
+   input declares one or not. A lock is its `cluster.toml`'s when a version the
+   input declares is that one.
+
+Cargo reads a git dependency so: it is refused when the `Cargo.toml` at its
+`rev` states another version than its `version` admits. This repository's
+ley-line-open crates are pinned by such a pair.
+
+### Alternatives considered
+
+- **Drop the field.** The ref is enough to resolve an input. The version is what
+  a person reads, `lint:upstream-pins` holds each ley-line-open input to one, and
+  the pair catches a ref that was moved to the wrong commit.
+- **Read it as a range.** Choosing the newest version a range admits needs a
+  registry to ask, which the resolver does not do yet (Phase 2).
+
+### What holds it
+
+`cli/test/cluster/resolve-inputs.test.mjs` holds the refusal and what the lock
+records. `cli/test/cluster/cluster-lock.test.mjs` holds a changed version to be a
+difference exactly when the resolver would not write the same lock.

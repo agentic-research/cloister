@@ -154,7 +154,7 @@ The `lint` is the inner-loop gate. Run it before every commit. It needs Task
 | 4 | Cluster-tier service bindings resolve to an env row bound to a connection OR an `external` service | ADR-0013 / ADR-0075 §12 |
 | 5 | Hypervisor-to-hypervisor service bindings are env rows bound to connections | ADR-0018 gap 5 / ADR-0075 §12 |
 | 6 | An input's host is read by one function (`inputHosts`): `tenancy.host` is a declared bundle, `sharesHostWith` names inputs with that host, a retired key has no value, and `trustedTier` agrees with the host's tier (an input that runs in no bundle declares none) | ADR-0030 §A5 / ADR-0089 §5 |
-| 7 | A tenantDispatch row's binding reaches a bundle that an input runs in: the one of the row's name, or one that runs an instance for each tenant (`perTenant`) | ADR-0034 / cloister-ce936e / ADR-0089 §5 / ADR-0075 §20 |
+| 7 | A tenantDispatch row's binding reaches a bundle of the row's name that an input runs in | ADR-0034 / cloister-ce936e / ADR-0089 §5 |
 | 8 | perTenant=true bundle has a tenantDispatch route declared | ADR-0034 / cloister-cedcf3 |
 | 9 | perTenant bundle wired by at least one tenantDispatch binding | ADR-0034 / cloister-cedcf3 |
 | 10 | External bundle image derivable (operator `ext.image` OR the one `packages[].oci` the inputs that run in it name; two images derive neither); WARN-level | ADR-0038 / ADR-0089 §5 |

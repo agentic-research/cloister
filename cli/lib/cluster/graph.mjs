@@ -136,15 +136,14 @@ function composeConnection(c, nets, plan) {
   }
   const over = edge.address || edge.hostPort || "";
   if (edge.kind !== "network") return { over, strength: "none", why: `${edge.reason}, so compose cannot carry it` };
-  const alone = edge.dialers.map((dialer, i) => `only "${dialer}" and "${edge.service}" are on network ${edge.networks[i]}`).join(", ");
-  const relayed = (nets.relays.get(edge.service) ?? []).some((relay) => relay.name === edge.portName);
+  const relayed = (nets.relays.get(edge.to) ?? []).some((relay) => relay.name === edge.portName);
   return {
     over,
     strength: "capability",
     why:
-      `${alone}, and no container is on a shared one, so a bundle with no connection has no route to the port. ` +
-      `${edge.dialers.length === 1 ? "The network joins them" : "Each network joins its two"} both ways: "${edge.service}" can reach ${edge.dialers.map((dialer) => `"${dialer}"'s`).join(" and ")} ports too` +
-      (relayed ? `. "${edge.service}" serves the port on loopback alone, and a relay in its network namespace presents it (ADR-0091)` : ""),
+      `only "${edge.dialer}" and "${edge.to}" are on network ${edge.network}, and no container is on a shared one, so a bundle with no connection has no route to the port. ` +
+      `The network joins them both ways: "${edge.to}" can reach "${edge.dialer}"'s ports too` +
+      (relayed ? `. "${edge.to}" serves the port on loopback alone, and a relay in its network namespace presents it (ADR-0091)` : ""),
   };
 }
 

@@ -145,9 +145,7 @@ export function connectionDial(c, env, cluster, bundles = new Map((cluster.bundl
 /**
  * The compose services each bundle with a container runs as: one under its
  * own name, or, for a `perTenant` bundle with tenants, one per tenant named
- * `<bundle>-<tenant>`. A bundle with no container of its own is absent. A
- * service's name is the host its peers dial (ADR-0075 §20), so two bundles
- * that would run one name are refused.
+ * `<bundle>-<tenant>`. A bundle with no container of its own is absent.
  */
 export function bundleServices(cluster, env = COMPOSE_ENV) {
   const services = new Map();
@@ -155,18 +153,6 @@ export function bundleServices(cluster, env = COMPOSE_ENV) {
     if (!external(b)) continue;
     const tenants = b.perTenant === true ? tenantInstances(b.name, cluster, env) : [];
     services.set(b.name, tenants.length ? tenants.map((t) => `${b.name}-${t.name}`) : [b.name]);
-  }
-  const runs = new Map();
-  for (const [bundle, names] of services) {
-    for (const name of names) {
-      if (runs.has(name)) {
-        throw new Error(
-          `bundles "${runs.get(name)}" and "${bundle}" would both run the compose service "${name}": a perTenant ` +
-            `bundle runs one called <bundle>-<tenant> for each tenant. Rename a bundle or the tenant (ADR-0075 §20)`,
-        );
-      }
-      runs.set(name, bundle);
-    }
   }
   return services;
 }
