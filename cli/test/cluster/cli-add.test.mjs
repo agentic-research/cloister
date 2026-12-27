@@ -9,8 +9,8 @@
 // Tests three surfaces:
 //   - parseArgs(): flag handling, name auto-derivation, error shapes
 //   - addInputToClusterToml(): mutation of TOML body, duplicate detection
-//   - main(): integration through cluster.toml + cluster.lock.toml
-//     mutation, using a tmpdir + CLOISTER_CLUSTER_TOML override.
+//   - main(): the cluster.toml and cluster.lock.toml of a cluster
+//     directory of its own, changed by `cloister add --dir`.
 //
 // No regex assertions per operator request — substring checks +
 // structural deep-equals only.
@@ -223,11 +223,10 @@ requires = [ ]
   );
 });
 
-test("addInputToClusterToml: malformed cluster.toml → AddError with parse failure", async () => {
-  await assert.rejects(
-    addInputToClusterToml("not [ valid toml [", "x", { ref: "file:///a", version: "", provides: [], requires: [] }),
-    (err) => err.message.includes("failed to parse"),
-  );
+test("addInputToClusterToml: malformed cluster.toml → AddError with parse failure, by the file's path", async () => {
+  const spec = { ref: "file:///a", version: "", provides: [], requires: [] };
+  await assert.rejects(addInputToClusterToml("not [ valid toml [", "x", spec), (err) => err.message.startsWith("cluster.toml: TOML parse error: "));
+  await assert.rejects(addInputToClusterToml("not [ valid toml [", "x", spec, "/shop/cluster.toml"), (err) => err.message.startsWith("/shop/cluster.toml: TOML parse error: "));
 });
 
 // add reads cluster.toml as every other command does: through the parser.
@@ -236,7 +235,7 @@ test("addInputToClusterToml: a file the parser refuses is refused before an inpu
     addInputToClusterToml(`${MINIMAL_CLUSTER_TOML}[inputs.old]\nref = "file:///a"\ntypo = 1\n`, "x", {
       ref: "file:///b", version: "", provides: [], requires: [],
     }),
-    (err) => /^failed to parse cluster\.toml: cluster\.toml declares "inputs\.old\.typo"/.test(err.message),
+    (err) => /^cluster\.toml: cluster\.toml declares "inputs\.old\.typo"/.test(err.message),
   );
 });
 
@@ -251,35 +250,34 @@ test("addInputToClusterToml: an input the parser would refuse is not added", asy
   );
 });
 
-// ── main: integration via CLOISTER_CLUSTER_TOML override ────────────────
+// ── main: a cluster directory of its own ────────────────────────────────
 
+/**
+ * A cluster directory of its own, whose cluster.toml is `initialBody`, and
+ * `add`, which asks `cloister add` of it. Each call names the directory: one
+ * that named none would write to the directory the tests run in, the
+ * checkout's.
+ */
 async function withClusterTomlFixture(initialBody, fn) {
   const dir = mkdtempSync(resolve(tmpdir(), "cli-add-"));
   const clusterPath = resolve(dir, "cluster.toml");
   const lockPath = resolve(dir, "cluster.lock.toml");
   writeFileSync(clusterPath, initialBody);
-  const savedCluster = process.env.CLOISTER_CLUSTER_TOML;
-  const savedLock = process.env.CLOISTER_LOCKFILE;
-  process.env.CLOISTER_CLUSTER_TOML = clusterPath;
-  process.env.CLOISTER_LOCKFILE = lockPath;
+  const add = (args, deps) => main([...args, "--dir", dir], deps);
   try {
-    return await fn({ dir, clusterPath, lockPath });
+    return await fn({ dir, clusterPath, lockPath, add });
   } finally {
-    if (savedCluster !== undefined) process.env.CLOISTER_CLUSTER_TOML = savedCluster;
-    else delete process.env.CLOISTER_CLUSTER_TOML;
-    if (savedLock !== undefined) process.env.CLOISTER_LOCKFILE = savedLock;
-    else delete process.env.CLOISTER_LOCKFILE;
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
 test("main: happy path with file:// — mutates cluster.toml + writes lockfile", async () => {
   // Use a real file:// resolve so we don't need to mock fetch.
-  await withClusterTomlFixture(MINIMAL_CLUSTER_TOML, async ({ dir, clusterPath, lockPath }) => {
+  await withClusterTomlFixture(MINIMAL_CLUSTER_TOML, async ({ dir, clusterPath, lockPath, add }) => {
     const payloadPath = resolve(dir, "test-tool.server.json");
     writeFileSync(payloadPath, SERVER_JSON);
 
-    const code = await main([`file://${payloadPath}`, "--name", "test-tool"]);
+    const code = await add([`file://${payloadPath}`, "--name", "test-tool"]);
     assert.equal(code, 0);
 
     const mutated = parseToml(readFileSync(clusterPath, "utf8"));
@@ -303,9 +301,9 @@ from = ""
 provides = [ ]
 requires = [ ]
 `;
-  await withClusterTomlFixture(initial, async ({ clusterPath }) => {
+  await withClusterTomlFixture(initial, async ({ clusterPath, add }) => {
     const before = readFileSync(clusterPath, "utf8");
-    const code = await main(["file:///b", "--name", "exists"]);
+    const code = await add(["file:///b", "--name", "exists"]);
     assert.equal(code, 1, "duplicate must exit 1");
     const after = readFileSync(clusterPath, "utf8");
     assert.equal(before, after, "cluster.toml must NOT be mutated on failure");
@@ -313,9 +311,9 @@ requires = [ ]
 });
 
 test("main: an input the parser would refuse → exit 1, cluster.toml unchanged", async () => {
-  await withClusterTomlFixture(MINIMAL_CLUSTER_TOML, async ({ clusterPath, lockPath }) => {
+  await withClusterTomlFixture(MINIMAL_CLUSTER_TOML, async ({ clusterPath, lockPath, add }) => {
     const errors = [];
-    const code = await main(["file:///b", "--name", "needy", "--requires", "cloister/absent/v1"], {
+    const code = await add(["file:///b", "--name", "needy", "--requires", "cloister/absent/v1"], {
       log: () => {},
       errLog: (line) => errors.push(line),
     });
@@ -329,7 +327,7 @@ test("main: an input the parser would refuse → exit 1, cluster.toml unchanged"
 // add resolved inputs by a list of its own, which left out `connection`: a uds
 // input's backend was derived as another transport's.
 test("main: add writes each input's rows as cluster resolve does: with no operator image to pin, the same lock", async () => {
-  await withClusterTomlFixture(MINIMAL_CLUSTER_TOML, async ({ dir, clusterPath, lockPath }) => {
+  await withClusterTomlFixture(MINIMAL_CLUSTER_TOML, async ({ dir, clusterPath, lockPath, add }) => {
     const serverJson = resolve(dir, "server.json");
     writeFileSync(serverJson, JSON.stringify({ name: "io.example/local", remotes: [{ type: "streamable-http" }] }));
     writeFileSync(clusterPath, `${MINIMAL_CLUSTER_TOML}[inputs.local]
@@ -342,43 +340,41 @@ socketPath = "/run/local/mcp.sock"
     const payloadPath = resolve(dir, "test-tool.server.json");
     writeFileSync(payloadPath, SERVER_JSON);
     const quiet = { log: () => {}, errLog: () => {} };
-    assert.equal(await main([`file://${payloadPath}`, "--name", "test-tool"], quiet), 0);
+    assert.equal(await add([`file://${payloadPath}`, "--name", "test-tool"], quiet), 0);
 
     const added = readLock(lockPath);
     assert.deepEqual(
       added.generatedBackends.filter((row) => row.input === "local").map((row) => ({ kind: row.kind, socketPath: row.socketPath })),
       [{ kind: "udsForward", socketPath: "/run/local/mcp.sock" }],
     );
-    const resolvedPath = resolve(dir, "resolved.lock.toml");
-    await resolveClusterInputs({ env: { CLOISTER_CLUSTER_TOML: clusterPath, CLOISTER_LOCKFILE: resolvedPath }, ...quiet });
-    assert.equal(readFileSync(lockPath, "utf8"), readFileSync(resolvedPath, "utf8"));
+    const byAdd = readFileSync(lockPath, "utf8");
+    rmSync(lockPath);
+    await resolveClusterInputs({ root: dir, ...quiet });
+    assert.equal(byAdd, readFileSync(lockPath, "utf8"));
   });
 });
 
 test("main: missing ref → exit 2 with usage error", async () => {
-  await withClusterTomlFixture(MINIMAL_CLUSTER_TOML, async () => {
-    const code = await main([]);
+  await withClusterTomlFixture(MINIMAL_CLUSTER_TOML, async ({ add }) => {
+    const code = await add([]);
     assert.equal(code, 2);
   });
 });
 
-test("main: missing cluster.toml → exit 2", async () => {
-  const savedCluster = process.env.CLOISTER_CLUSTER_TOML;
-  process.env.CLOISTER_CLUSTER_TOML = "/does/not/exist/cluster.toml";
-  try {
+test("main: missing cluster.toml → exit 2, and none is made", async () => {
+  await withClusterTomlFixture(MINIMAL_CLUSTER_TOML, async ({ dir, clusterPath, lockPath, add }) => {
+    rmSync(clusterPath);
     const errors = [];
-    const code = await main(["file:///a", "--name", "a"], { log: () => {}, errLog: (line) => errors.push(line) });
+    const code = await add(["file:///a", "--name", "a"], { log: () => {}, errLog: (line) => errors.push(line) });
     assert.equal(code, 2);
-    assert.deepEqual(errors, ["error: cluster.toml not found at /does/not/exist/cluster.toml"]);
-  } finally {
-    if (savedCluster !== undefined) process.env.CLOISTER_CLUSTER_TOML = savedCluster;
-    else delete process.env.CLOISTER_CLUSTER_TOML;
-  }
+    assert.deepEqual(errors, [`cloister add: there is no cluster.toml in ${dir}. --dir names the cluster's directory`]);
+    assert.deepEqual([existsSync(clusterPath), existsSync(lockPath)], [false, false]);
+  });
 });
 
 test("main: --help → exit 0", async () => {
-  await withClusterTomlFixture(MINIMAL_CLUSTER_TOML, async () => {
-    const code = await main(["--help"]);
+  await withClusterTomlFixture(MINIMAL_CLUSTER_TOML, async ({ add }) => {
+    const code = await add(["--help"]);
     assert.equal(code, 0);
   });
 });
@@ -386,11 +382,11 @@ test("main: --help → exit 0", async () => {
 // add wrote cluster.toml before it resolved, so an input that did not resolve
 // was left declared, and the lock did not record it.
 test("main: an input that does not resolve leaves cluster.toml and the lock as they were, and exits 1", async () => {
-  await withClusterTomlFixture(MINIMAL_CLUSTER_TOML, async ({ clusterPath, lockPath }) => {
+  await withClusterTomlFixture(MINIMAL_CLUSTER_TOML, async ({ clusterPath, lockPath, add }) => {
     const lock = `schema = "${LOCK_SCHEMA}"\n`;
     writeFileSync(lockPath, lock);
     const errors = [];
-    const code = await main(["file:///does/not/exist/server.json", "--name", "ghost"], { log: () => {}, errLog: (line) => errors.push(line) });
+    const code = await add(["file:///does/not/exist/server.json", "--name", "ghost"], { log: () => {}, errLog: (line) => errors.push(line) });
     assert.equal(code, 1, "resolve failure must exit 1");
     assert.deepEqual(errors, [
       "  ✗ ghost: file not found: /does/not/exist/server.json",
@@ -402,11 +398,11 @@ test("main: an input that does not resolve leaves cluster.toml and the lock as t
 });
 
 test("main: a ref its grammar refuses is refused before anything is fetched or written", async () => {
-  await withClusterTomlFixture(MINIMAL_CLUSTER_TOML, async ({ clusterPath, lockPath }) => {
+  await withClusterTomlFixture(MINIMAL_CLUSTER_TOML, async ({ clusterPath, lockPath, add }) => {
     const ref = "https://example.com/server.json#part";
     let fetched = 0;
     const errors = [];
-    const code = await main([ref, "--name", "x"], {
+    const code = await add([ref, "--name", "x"], {
       fetchImpl: () => {
         fetched += 1;
         throw new Error("nothing is fetched");
@@ -424,7 +420,7 @@ test("main: a ref its grammar refuses is refused before anything is fetched or w
 
 test("main: a lock no command could read leaves cluster.toml and the lock as they were, and exits 1", async () => {
   const declared = `${MINIMAL_CLUSTER_TOML}[[bundles]]\nname = "app"\nkind = "external"\n\n[bundles.external]\nimage = "example-local/app"\n`;
-  await withClusterTomlFixture(declared, async ({ dir, clusterPath, lockPath }) => {
+  await withClusterTomlFixture(declared, async ({ dir, clusterPath, lockPath, add }) => {
     // add re-derives no image, so the local build's row is carried as the lock
     // records it, and its digest is no sha256 digest.
     const row = { ref: "example-local/app", digest: "sha256:aa" };
@@ -433,7 +429,7 @@ test("main: a lock no command could read leaves cluster.toml and the lock as the
     const payloadPath = resolve(dir, "test-tool.server.json");
     writeFileSync(payloadPath, SERVER_JSON);
     const errors = [];
-    const code = await main([`file://${payloadPath}`, "--name", "test-tool"], { log: () => {}, errLog: (line) => errors.push(line) });
+    const code = await add([`file://${payloadPath}`, "--name", "test-tool"], { log: () => {}, errLog: (line) => errors.push(line) });
     assert.equal(code, 1);
     const refused = messageOf(() => readLockText(lockText({ schema: LOCK_SCHEMA, localBuilds: [row] }), `the lock that would replace ${lockPath}`));
     assert.deepEqual(errors, [`cloister add: ${refused}\n${lockPath} is left as it was.`, `${clusterPath} is left as it was.`]);
@@ -443,11 +439,11 @@ test("main: a lock no command could read leaves cluster.toml and the lock as the
 });
 
 test("main: a ref whose bytes are no server.json is refused, naming the input and the file", async () => {
-  await withClusterTomlFixture(MINIMAL_CLUSTER_TOML, async ({ dir, clusterPath, lockPath }) => {
+  await withClusterTomlFixture(MINIMAL_CLUSTER_TOML, async ({ dir, clusterPath, lockPath, add }) => {
     const payloadPath = resolve(dir, "skill.md");
     writeFileSync(payloadPath, "# A skill\n\nbody");
     const errors = [];
-    const code = await main([`file://${payloadPath}`, "--name", "skill"], { log: () => {}, errLog: (line) => errors.push(line) });
+    const code = await add([`file://${payloadPath}`, "--name", "skill"], { log: () => {}, errLog: (line) => errors.push(line) });
     assert.equal(code, 1);
     assert.deepEqual(errors, [
       `  ✗ skill: file://${payloadPath} is not a server.json: its text is not JSON (RFC 8259)`,
@@ -465,7 +461,7 @@ test("main: adding an input keeps every recorded rootfs row for an unchanged ima
   const digest = `sha256:${"a".repeat(64)}`;
   const rootfs = `blake3-256:${"b".repeat(64)}`;
   const amd = `blake3-256:${"c".repeat(64)}`;
-  await withClusterTomlFixture(MINIMAL_CLUSTER_TOML, async ({ dir, clusterPath, lockPath }) => {
+  await withClusterTomlFixture(MINIMAL_CLUSTER_TOML, async ({ dir, clusterPath, lockPath, add }) => {
     const serverJson = resolve(dir, "server.json");
     writeFileSync(serverJson, JSON.stringify({
       name: "io.example/dolt",
@@ -494,7 +490,7 @@ image = "${digest}"
 `);
     const payloadPath = resolve(dir, "test-tool.server.json");
     writeFileSync(payloadPath, SERVER_JSON);
-    const code = await main([`file://${payloadPath}`, "--name", "test-tool"]);
+    const code = await add([`file://${payloadPath}`, "--name", "test-tool"]);
     assert.equal(code, 0);
     const lock = readLock(lockPath);
     assert.ok(lock.inputs["test-tool"], "the new input is locked");
@@ -511,7 +507,7 @@ test("main: adding an input keeps the row of each image cluster.toml declares, a
   const rootfs = (hex) => ({ platform: "linux/arm64", digest: `blake3-256:${hex.repeat(64)}`, image: digest });
   const bundle = (name, image) => `[[bundles]]\nname = "${name}"\nkind = "external"\n\n[bundles.external]\nimage = "${image}"\n\n`;
   const declared = MINIMAL_CLUSTER_TOML + bundle("api", "ghcr.io/example/api:1") + bundle("app", "example-local/app");
-  await withClusterTomlFixture(declared, async ({ dir, lockPath }) => {
+  await withClusterTomlFixture(declared, async ({ dir, lockPath, add }) => {
     writeFileSync(lockPath, `schema = "${LOCK_SCHEMA}"
 
 [[images]]
@@ -538,7 +534,7 @@ image = "${digest}"
 `);
     const payloadPath = resolve(dir, "test-tool.server.json");
     writeFileSync(payloadPath, SERVER_JSON);
-    assert.equal(await main([`file://${payloadPath}`, "--name", "test-tool"]), 0);
+    assert.equal(await add([`file://${payloadPath}`, "--name", "test-tool"]), 0);
     const lock = JSON.parse(JSON.stringify(readLock(lockPath)));
     assert.ok(lock.inputs["test-tool"], "the new input is locked");
     // `add` resolves inputs only and re-derives no image, so each declared

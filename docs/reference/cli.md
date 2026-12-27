@@ -190,10 +190,10 @@ Scaffold a cluster recipe
 ## cloister add
 
 ```
-cloister add <ref> [--name <name>] [--version <ver>] [--provides <cap>]... [--requires <cap>]...
+cloister add <ref> [--dir <path>] [--name <name>] [--version <ver>] [--provides <cap>]... [--requires <cap>]...
 ```
 
-Adds the input to cluster.toml, written as `cloister cluster generate` writes it, and resolves every input the file then declares as `cloister cluster resolve` does: records each content digest in cluster.lock.toml, and derives the backend declarations from each tool's own server.json. Each operator image keeps the pin the lock records. Writes cluster.toml and the lock only when every input resolves. A ref its grammar refuses, and a file the cluster.toml parser refuses, are refused before anything is fetched. Refuses rather than guesses when an input declares no transport.
+Adds the input to the cluster directory's cluster.toml, written as `cloister cluster generate` writes it, and resolves every input the file then declares as `cloister cluster resolve` does: records each content digest in cluster.lock.toml, and derives the backend declarations from each tool's own server.json. Each operator image keeps the pin the lock records. Writes cluster.toml and the lock only when every input resolves. A ref its grammar refuses, and a file the cluster.toml parser refuses, are refused before anything is fetched. Refuses rather than guesses when an input declares no transport.
 
 | Argument | | |
 |---|---|---|
@@ -201,6 +201,7 @@ Adds the input to cluster.toml, written as `cloister cluster generate` writes it
 
 | Flag | | |
 |---|---|---|
+| `--dir <path>` |  | cluster directory whose cluster.toml the input is added to (default: `.`) |
 | `--name <name>` |  | input name (default, for a github ref to a repository's root server.json: the repository's name; otherwise required) |
 | `--version <ver>` |  | the version to record for the input, as a semver range or an exact version; it is recorded, not checked |
 | `--provides <cap>` | repeatable | a capability this input provides, in the lane-3 shape cloister/<name>/v<n> (ADR-0028) |
@@ -215,14 +216,14 @@ cloister add file:///abs/path/to/server.json --name local-tool
 ## cloister skills list
 
 ```
-cloister skills list [--dir <cluster>] [--harness <name> | --state-dir <path>]
+cloister skills list [--dir <path>] [--harness <name> | --state-dir <path>]
 ```
 
 Surveys a harness's skills directory against a cluster's `[[gateway.skills]]` declarations: the directory a run of that harness reads, `skills` in the state directory its `[[gateway.harnessTargets]]` row declares. Exits non-zero when a run would refuse to start on a declared skill: a PINNED skill's bytes no longer match (CHANGED), something in it cannot be read, so it has no digest to verify (UNREADABLE), or it is ABSENT from the directory. Those are the states worth acting on, and an exit code makes them usable from a script. Results are grouped by what needs attention: CHANGED, UNREADABLE, ABSENT, unpinned, undeclared, then pinned. An undeclared skill that cannot be read says so on its row, and changes no exit code: a run verifies declared skills. The text labels remain when color is off.
 
 | Flag | | |
 |---|---|---|
-| `--dir <cluster>` |  | cluster directory holding cluster.toml (default: the current directory) |
+| `--dir <path>` |  | cluster directory holding cluster.toml (default: `.`) |
 | `--harness <name>` |  | the declared harness whose skills directory is read (default: the one a run launches by default) |
 | `--state-dir <path>` |  | a harness state directory to read instead of a declared harness's; skills are read from <path>/skills |
 
@@ -231,7 +232,7 @@ See also: [`docs/adr/0061-skills-declared-and-verified.md`](../adr/0061-skills-d
 ## cloister skills pin
 
 ```
-cloister skills pin [<name>...] [--dir <cluster>] [--harness <name> | --state-dir <path>] [--write] [--force]
+cloister skills pin [<name>...] [--dir <path>] [--harness <name> | --state-dir <path>] [--write] [--force]
 ```
 
 Prints the declarations to paste into cluster.toml. Pinning is an act of TRUST — it says you have looked at these bytes — so it does NOT edit your manifest by default: a command that rewrote it silently would turn vouching into a keystroke, and the reflex after a failed verification is to re-run it.
@@ -244,7 +245,7 @@ Name one or more skills to pin only those skills; with no names, every discovere
 
 | Flag | | |
 |---|---|---|
-| `--dir <cluster>` |  | cluster directory holding cluster.toml (default: the current directory) |
+| `--dir <path>` |  | cluster directory holding cluster.toml (default: `.`) |
 | `--harness <name>` |  | the declared harness whose skills directory is read (default: the one a run launches by default) |
 | `--state-dir <path>` |  | a harness state directory to read instead of a declared harness's; skills are read from <path>/skills |
 | `--write` |  | write the pins into cluster.toml instead of printing them |
@@ -294,7 +295,7 @@ A scaffolded cluster includes a small Taskfile, and its `task up` command delega
 
 | Flag | | |
 |---|---|---|
-| `--dir <path>` |  | cluster directory. Present from the start because the next shape is many cloisters, and a cwd-only verb would foreclose it (default: `.`) |
+| `--dir <path>` |  | cluster directory (default: `.`) |
 | `-d, --detach` |  | run in the background (compose -d); not with --env |
 | `--env <name>` |  | start the microVM-placed bundles of this env instead of compose |
 | `--locked` |  | start only images pinned by digest, in cluster.toml or cluster.lock.toml (ADR-0083 §5). The microVM placement always runs this way |
@@ -392,10 +393,10 @@ See also: [`docs/adr/0074-the-graph-is-derived-cluster-toml-holds-intent.md`](..
 ## cloister artifacts pull
 
 ```
-cloister artifacts pull [<input>...] [--print] [--yes] [--allow-unpinned]
+cloister artifacts pull [<input>...] [--dir <path>] [--print] [--yes] [--allow-unpinned]
 ```
 
-Pulls every image cluster.lock.toml pins into the local container store, so `cloister cluster up`, which emits pull_policy: never, can boot offline. The store is the one `cluster up` starts from: $CONTAINER_CMD, else the engine its compose runtime drives. That includes each image a multi-image producer names for a bundle in [[inputs.<input>.ociBundles]], and each operator image the lock pins in [[images]], pulled by its digest. Naming inputs pulls only theirs. It shows the plan and asks before downloading; without a terminal to ask on, it refuses unless --yes is given. A tag-pinned or bare reference is refused unless --allow-unpinned is given too: consent to download is not consent to weaker provenance. Each pull runs in a process group of its own, with no terminal to read: SIGINT (Ctrl-C), SIGTERM, SIGHUP and SIGQUIT stop the pull that runs, start no other, say how many images were pulled, and end the command by the signal, which a shell reports as 128 plus its number (130 for Ctrl-C, 143 for SIGTERM; SIGQUIT, whose default action writes a core, exits with 131).
+Pulls every image the cluster directory's cluster.lock.toml pins into the local container store, so `cloister cluster up`, which emits pull_policy: never, can boot offline. The store is the one `cluster up` starts from: $CONTAINER_CMD, else the engine its compose runtime drives. That includes each image a multi-image producer names for a bundle in [[inputs.<input>.ociBundles]], and each operator image the lock pins in [[images]], pulled by its digest. Naming inputs pulls only theirs. It shows the plan and asks before downloading; without a terminal to ask on, it refuses unless --yes is given. A tag-pinned or bare reference is refused unless --allow-unpinned is given too: consent to download is not consent to weaker provenance. Each pull runs in a process group of its own, with no terminal to read: SIGINT (Ctrl-C), SIGTERM, SIGHUP and SIGQUIT stop the pull that runs, start no other, say how many images were pulled, and end the command by the signal, which a shell reports as 128 plus its number (130 for Ctrl-C, 143 for SIGTERM; SIGQUIT, whose default action writes a core, exits with 131).
 
 | Argument | | |
 |---|---|---|
@@ -403,6 +404,7 @@ Pulls every image cluster.lock.toml pins into the local container store, so `clo
 
 | Flag | | |
 |---|---|---|
+| `--dir <path>` |  | cluster directory holding cluster.toml and cluster.lock.toml (default: `.`) |
 | `--print` |  | show the plan and download nothing |
 | `-y, --yes` |  | approve the plan shown (required without a terminal) |
 | `--allow-unpinned` |  | permit tag-pinned or bare references, which are not content-addressed |
@@ -425,7 +427,7 @@ Emit a fail-closed host launch plan
 | `--control-socket <path>` |  | host-runtime control socket (default: /tmp/cloister-host-runtime/<bundle>.sock) |
 | `--env <name>` |  | environment whose connection targets are lowered (default: `local`) |
 | `--channel-dir <abs>` |  | directory of declared-channel sockets (default: `/tmp/cloister-host-runtime/ch`) |
-| `--dir <path>` |  | cluster directory holding cluster.toml + cluster.lock.toml (default: this checkout) |
+| `--dir <path>` |  | cluster directory holding cluster.toml and cluster.lock.toml (default: `.`) |
 | `--output <path>` |  | write the JSON plan here |
 
 ## cloister runtime install

@@ -4,14 +4,14 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { writeGeneratedFile } from "../atomic-write.mjs";
-import { clusterLock } from "./cluster-lock.mjs";
+import { clusterFiles } from "./cluster-directory.mjs";
+import { readResolvedCluster } from "./cluster-lock.mjs";
 import { clusterToToml } from "./cluster-to-toml.mjs";
 import { GATEWAY_DECLARATION, lockedGeneratedBackends, renderGatewayDeclaration } from "./emit-gateway.mjs";
 import { generatedCompose } from "./emit-compose.mjs";
 import { ociPins } from "../oci-artifact.mjs";
 import { GATEWAY_CONFIG_FILE, renderGatewayConfig } from "./gateway-config.mjs";
 import { gatewayHost } from "./gateway-host.mjs";
-import { parseTomlToCluster } from "./toml-to-cluster.mjs";
 
 export class ClusterGenerationError extends Error {}
 
@@ -58,29 +58,14 @@ export async function generateClusterArtifacts({
   env = process.env,
   warn = console.warn,
   template = GATEWAY_TEMPLATE,
-} = {}) {
-  const resolvedRoot = resolve(root ?? process.cwd());
+}) {
+  const { root: resolvedRoot, toml, lock: lockfile } = clusterFiles(root);
   const paths = {
-    toml: resolve(resolvedRoot, "cluster.toml"),
+    toml,
     gateway: resolve(resolvedRoot, GATEWAY_DECLARATION),
     gatewayConfig: resolve(resolvedRoot, GATEWAY_CONFIG_FILE),
     compose: resolve(resolvedRoot, "cluster.compose.yaml"),
-    lockfile: resolve(resolvedRoot, "cluster.lock.toml"),
   };
-
-  let source;
-  try {
-    source = readFileSync(paths.toml, "utf8");
-  } catch (error) {
-    throw new ClusterGenerationError(`cannot read ${paths.toml}: ${error.message}`);
-  }
-
-  let cluster;
-  try {
-    cluster = await parseTomlToCluster(source);
-  } catch (error) {
-    throw new ClusterGenerationError(`${paths.toml}: ${error.message}`);
-  }
 
   // The lock is read once, held to this cluster.toml (`clusterLock`): the
   // backends an input brings are the lock's, so a lock of another cluster.toml
@@ -89,12 +74,14 @@ export async function generateClusterArtifacts({
   // destructuring list here. One was: operator image pins (ADR-0083 §2)
   // reached emit-compose's own main and not this path, which writes the
   // committed file.
+  let cluster;
   let pins;
   let generatedBackends;
   try {
-    const lock = clusterLock(cluster, paths.lockfile) ?? {};
-    pins = ociPins(lock);
-    generatedBackends = await lockedGeneratedBackends(lock, paths.lockfile);
+    const read = await readResolvedCluster(root);
+    cluster = read.cluster;
+    pins = ociPins(read.lock ?? {});
+    generatedBackends = await lockedGeneratedBackends(read.lock ?? {}, lockfile);
   } catch (error) {
     throw new ClusterGenerationError(error.message);
   }

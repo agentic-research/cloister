@@ -799,19 +799,18 @@ const PULLED = [`ghcr.io/example/one@sha256:${"1".repeat(64)}`, `ghcr.io/example
 
 /**
  * A cluster.toml in the scratch directory whose two inputs name the two
- * images, and its lock, which pins them: the two settings that name them.
+ * images, and its lock, which pins them: the `--dir` that names the directory.
  *
  * @param {{dir: string}} space
  */
 function pulledCluster(space) {
-  const env = { CLOISTER_CLUSTER_TOML: join(space.dir, "cluster.toml"), CLOISTER_LOCKFILE: join(space.dir, "cluster.lock.toml") };
   const inputs = [["one", "1"], ["two", "2"]];
-  writeFileSync(env.CLOISTER_CLUSTER_TOML, [
+  writeFileSync(join(space.dir, "cluster.toml"), [
     "[metadata]", 'name = "pulled"', 'version = "0.0.0"',
     ...inputs.flatMap(([name]) => [`[inputs.${name}]`, `ref = "file:///${name}/server.json"`]),
     "",
   ].join("\n"));
-  writeFileSync(env.CLOISTER_LOCKFILE, [
+  writeFileSync(join(space.dir, "cluster.lock.toml"), [
     'schema = "cloister/lockfile/v2"',
     ...inputs.flatMap(([name, digit]) => [
       `[inputs.${name}]`, `ref = "file:///${name}/server.json"`, `fetchedFrom = "file:///${name}/server.json"`,
@@ -819,7 +818,7 @@ function pulledCluster(space) {
     ]),
     "",
   ].join("\n"));
-  return env;
+  return ["--dir", space.dir];
 }
 
 test("artifacts pull, asked to stop between two pulls, starts no other and says how many it pulled", async (t) => {
@@ -828,10 +827,10 @@ test("artifacts pull, asked to stop between two pulls, starts no other and says 
   const signals = new EventEmitter();
   /** @type {string[]} */
   const said = [];
-  const status = await within(pullMain(["--yes"], {
-    env: { ...pulledCluster(space), CONTAINER_CMD: runtime.path, ...runtime.env },
+  const status = await within(pullMain(["--yes", ...pulledCluster(space)], {
+    env: { CONTAINER_CMD: runtime.path, ...runtime.env },
     // The request arrives as the second pull is about to start.
-    log: (/** @type {string} */ line) => { if (line === `pull-inputs: ${runtime.path} pull ${PULLED[1]}`) signals.emit("SIGHUP"); },
+    log: (/** @type {string} */ line) => { if (line === `cloister artifacts pull: ${runtime.path} pull ${PULLED[1]}`) signals.emit("SIGHUP"); },
     warn: () => {},
     error: (/** @type {string} */ line) => said.push(line),
     signals,
@@ -840,8 +839,8 @@ test("artifacts pull, asked to stop between two pulls, starts no other and says 
   assert.equal(status, signalStatus("SIGHUP"));
   assert.deepEqual(runtime.runs(), [["pull", PULLED[0]]]);
   assert.deepEqual(said, [
-    "pull-inputs: SIGHUP: stopping the pull",
-    "pull-inputs: stopped; pulled 1 of 2 image(s)",
+    "cloister artifacts pull: SIGHUP: stopping the pull",
+    "cloister artifacts pull: stopped; pulled 1 of 2 image(s)",
   ]);
 });
 
@@ -850,8 +849,8 @@ test("cloister artifacts pull, sent SIGINT alone while it pulls, ends the pull's
   const runtime = fakeTool(space, "container-runtime", "hold", "");
   // It leads a process group of its own, as a terminal's job does, and the
   // signal is sent to it alone.
-  const cloister = spawn(process.execPath, [CLOISTER, "artifacts", "pull", "--yes"], {
-    env: { ...process.env, ...pulledCluster(space), CONTAINER_CMD: runtime.path, ...runtime.env },
+  const cloister = spawn(process.execPath, [CLOISTER, "artifacts", "pull", "--yes", ...pulledCluster(space)], {
+    env: { ...process.env, CONTAINER_CMD: runtime.path, ...runtime.env },
     stdio: ["ignore", "pipe", "pipe"],
     detached: true,
   });
@@ -866,8 +865,8 @@ test("cloister artifacts pull, sent SIGINT alone while it pulls, ends the pull's
   assert.deepEqual(await within(exit, () => `cloister did not end\n${stderr}`), { code: null, signal: "SIGINT" }, stderr);
   await bothEnded(ids);
   assert.deepEqual(runtime.runs(), [["pull", PULLED[0]]]);
-  assert.match(stderr, /^pull-inputs: SIGINT: stopping the pull$/m);
-  assert.match(stderr, /^pull-inputs: stopped; pulled 0 of 2 image\(s\)$/m);
+  assert.match(stderr, /^cloister artifacts pull: SIGINT: stopping the pull$/m);
+  assert.match(stderr, /^cloister artifacts pull: stopped; pulled 0 of 2 image\(s\)$/m);
 });
 
 test("a script that runs cloister artifacts pull, given Ctrl-C, ends where the pull did and runs nothing after it", async (t) => {
@@ -877,8 +876,8 @@ test("a script that runs cloister artifacts pull, given Ctrl-C, ends where the p
   // sends Ctrl-C to, so the signal reaches bash and cloister both. bash waits
   // for cloister, and ends the script there only when a signal ended it: one
   // that handled Ctrl-C and exited 130 would let the script run on.
-  const script = spawn("bash", ["-c", '"$@"; echo "the script ran on"', "bash", process.execPath, CLOISTER, "artifacts", "pull", "--yes"], {
-    env: { ...process.env, ...pulledCluster(space), CONTAINER_CMD: runtime.path, ...runtime.env },
+  const script = spawn("bash", ["-c", '"$@"; echo "the script ran on"', "bash", process.execPath, CLOISTER, "artifacts", "pull", "--yes", ...pulledCluster(space)], {
+    env: { ...process.env, CONTAINER_CMD: runtime.path, ...runtime.env },
     stdio: ["ignore", "pipe", "pipe"],
     detached: true,
   });
@@ -894,5 +893,5 @@ test("a script that runs cloister artifacts pull, given Ctrl-C, ends where the p
   assert.deepEqual(await within(exit, () => `the script did not end\n${stderr}`), { code: null, signal: "SIGINT" }, stderr);
   assert.doesNotMatch(stdout, /the script ran on/);
   await bothEnded(ids);
-  assert.match(stderr, /^pull-inputs: SIGINT: stopping the pull$/m);
+  assert.match(stderr, /^cloister artifacts pull: SIGINT: stopping the pull$/m);
 });

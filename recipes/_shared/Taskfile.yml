@@ -26,4 +26,4 @@ tasks:
   pull:
     desc: "Acquire the lockfile-pinned OCI artifacts this cluster declares."
     cmds:
-      - '{{.CLOISTER}} artifacts pull {{.CLI_ARGS}}'
+      - '{{.CLOISTER}} artifacts pull --dir . {{.CLI_ARGS}}'

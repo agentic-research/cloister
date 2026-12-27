@@ -30,6 +30,7 @@ import {
 } from "node:fs";
 import { resolve, join, dirname, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { clusterFiles, clusterText } from "../lib/cluster/cluster-directory.mjs";
 import { lockDifferences } from "../lib/cluster/cluster-lock.mjs";
 import { clusterToToml } from "../lib/cluster/cluster-to-toml.mjs";
 import { COMPOSE_ENV, checkableBundle, publishedPorts } from "../lib/cluster/connections.mjs";
@@ -45,8 +46,6 @@ import { helpFor } from "../help.mjs";
 // Recipes live at <repo-root>/recipes/. findRecipesRoot deliberately walks up
 // from this product module so source and installed layouts share one path.
 const HERE = dirname(fileURLToPath(import.meta.url));
-
-const LOCKFILE = "cluster.lock.toml";
 
 /**
  * Walk up from `start` looking for a directory containing both
@@ -83,7 +82,7 @@ export function findRecipesRoot(start) {
  * so it is what the scaffold's own cluster.toml renders there, and its lock
  * when it has one: what `cluster up` holds it to.
  */
-export const RECIPE_FILES = Object.freeze(["cluster.toml", LOCKFILE, "README.md"]);
+export const RECIPE_FILES = Object.freeze(["cluster.toml", "cluster.lock.toml", "README.md"]);
 
 /**
  * Files copied into every scaffold from `recipes/_shared/`, regardless of
@@ -117,7 +116,7 @@ export function listRecipes(recipesRoot) {
       // it can be read where it lives, and is listed once it does
       // (gen/recipes.mjs).
       return (
-        existsSync(join(full, "cluster.toml")) &&
+        existsSync(clusterFiles(full).toml) &&
         existsSync(join(full, "gateway", "gateway.json")) &&
         existsSync(join(full, "cluster.compose.yaml"))
       );
@@ -224,9 +223,9 @@ export async function runInit(opts, runOpts = {}) {
 
   // The declaration, with the host port --port names, before anything is
   // written: a refusal leaves no scaffold behind.
-  const source = readFileSync(join(srcDir, "cluster.toml"), "utf8");
+  const source = clusterText(srcDir);
   const declaration = opts.port === null ? source : await withHostPort(source, opts.port, opts.recipe);
-  if (!existsSync(join(srcDir, LOCKFILE))) await holdLockLeft(outDir, declaration, opts.recipe);
+  if (!existsSync(clusterFiles(srcDir).lock)) await holdLockLeft(outDir, declaration, opts.recipe);
 
   mkdirSync(outDir, { recursive: true });
   const written = [];
@@ -305,7 +304,7 @@ export async function runInit(opts, runOpts = {}) {
  * @param {string} recipe its name, for the refusal
  */
 async function holdLockLeft(outDir, declaration, recipe) {
-  const path = join(outDir, LOCKFILE);
+  const path = clusterFiles(outDir).lock;
   let differences;
   try {
     const lock = readLock(path);

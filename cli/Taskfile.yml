@@ -50,7 +50,7 @@ tasks:
   inputs:pull:
     desc: "ADR-0026 Phase 1c — preview and explicitly acquire the OCI images pinned by cluster.lock.toml. Interactive runs ask confirmation; automation passes --yes. Mutable refs are rejected unless --allow-unpinned is separately acknowledged. `task inputs:pull -- --print` previews without pulling."
     cmds:
-      - node bin/cloister.mjs artifacts pull {{.CLI_ARGS}}
+      - node bin/cloister.mjs artifacts pull --dir . {{.CLI_ARGS}}
 
   cluster:up:
     desc: "Run the cluster locally via nerdctl/podman/docker compose. Generates first (`cluster:emit`), then delegates to `cloister cluster up` — the SAME verb a scaffolded cluster uses, so this repo's cluster and one you own behave identically, and up refuses a compose file cluster.toml no longer renders. Runtime detection and COMPOSE_CMD live in the CLI, not here."

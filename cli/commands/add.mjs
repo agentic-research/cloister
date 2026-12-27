@@ -1,11 +1,11 @@
-#!/usr/bin/env node
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // `cloister add <ref>` subcommand
 // (cloister-66b6a6 / ADR-0026 Phase 2 subpiece 2).
 //
-// Adds a new [inputs.<name>] block to cluster.toml and resolves it, so
-// cluster.lock.toml records it. Nothing is written until both files are
+// Adds a new [inputs.<name>] block to the cluster.toml of the cluster
+// directory it is asked of (--dir), and resolves it, so the
+// cluster.lock.toml there records it. Nothing is written until both files are
 // known: (a) read cluster.toml through the parser (`parseTomlToCluster`),
 // add the input, and read the result again, refusing a file the parser
 // refuses; (b) resolve every input it would declare as `cloister cluster
@@ -17,20 +17,8 @@
 // resolve` leaves the lock. `add` resolves inputs only: each operator image
 // keeps the row the lock records (ADR-0083 §5).
 //
-// Usage:
-//   cloister add <ref> [--name <name>] [--version <ver>]
-//                       [--provides <cap>...] [--requires <cap>...]
-//
-// Examples:
-//   cloister add github://agentic-research/rosary@main
-//     → named "rosary", its repository's name; the repository's root server.json pinned.
-//   cloister add github://agentic-research/mache/server.json@main \
-//                --name mache --provides cloister/code-intelligence/v1
-//     → the server.json the path names + explicit interface declaration.
-//   cloister add file:///abs/path/to/server.json --name local-tool
-//     → a server.json on the local filesystem.
-//
-// Every ref names the input's server.json. It is read by its grammar
+// Its arguments, with examples, are declared in cli/surface.mjs. Every ref
+// names the input's server.json. It is read by its grammar
 // (`readRef`) before anything is read or fetched, and bytes that are not a
 // server.json are refused (ADR-0026, amended 2026-12-23).
 //
@@ -38,43 +26,22 @@
 //   0 — added + resolved cleanly.
 //   1 — duplicate input name, an input the parser refuses, a failed resolve,
 //       or a lock no command could read; nothing is written.
-//   2 — usage error (a missing or refused ref, no name, malformed args,
-//       cluster.toml absent).
+//   2 — usage error (a missing or refused ref, no name, malformed args, a
+//       directory that holds no cluster.toml).
 //
 // Per cloister-66b6a6.
-
-import { existsSync, readFileSync } from "node:fs";
-import { resolve as resolvePath, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 
 import { buildLockfile, readRef, resolveDeclaredInputs } from "../lib/cluster/resolve-inputs.mjs";
 import { regeneratedLockText } from "../lib/cluster/lockfile.mjs";
 import { writeGeneratedFile } from "../lib/atomic-write.mjs";
+import { NoClusterError, clusterFiles, clusterText } from "../lib/cluster/cluster-directory.mjs";
 import { parseTomlToCluster } from "../lib/cluster/toml-to-cluster.mjs";
 import { clusterToToml } from "../lib/cluster/cluster-to-toml.mjs";
-import { startedAsScript } from "../lib/started-as-script.mjs";
 import { FlagsError, parseFlags } from "../lib/flags.mjs";
 import { helpFor } from "../help.mjs";
 import { renderCommandHelp } from "../surface.mjs";
-
-const HERE = dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = resolvePath(HERE, "../..");
-
-// Read env at function-call time (not module-load time) so tests can
-// override CLOISTER_CLUSTER_TOML / CLOISTER_LOCKFILE after importing.
-function clusterTomlPath() {
-  return process.env.CLOISTER_CLUSTER_TOML
-    ? resolvePath(process.env.CLOISTER_CLUSTER_TOML)
-    : resolvePath(REPO_ROOT, "cluster.toml");
-}
-
-function lockfilePath() {
-  return process.env.CLOISTER_LOCKFILE
-    ? resolvePath(process.env.CLOISTER_LOCKFILE)
-    : resolvePath(REPO_ROOT, "cluster.lock.toml");
-}
 
 class UsageError extends Error {}
 class AddError extends Error {}
@@ -121,6 +88,7 @@ export function parseArgs(argv) {
     version:  flags.version ?? "",
     provides: flags.provides,
     requires: flags.requires,
+    dir:      flags.dir,
   };
 }
 
@@ -153,14 +121,16 @@ export function deriveName(read) {
  * when the named input already exists.
  *
  * Exported for unit tests.
+ *
+ * @param {string} where the file's path, for the refusal of one the parser refuses
  */
-export async function addInputToClusterToml(tomlString, name, spec) {
+export async function addInputToClusterToml(tomlString, name, spec, where = "cluster.toml") {
   let raw;
   try {
     await parseTomlToCluster(tomlString);
     raw = parseToml(tomlString);
   } catch (e) {
-    throw new AddError(`failed to parse cluster.toml: ${e.message}`);
+    throw new AddError(`${where}: ${e.message}`);
   }
 
   if (raw.inputs?.[name] !== undefined) {
@@ -212,26 +182,20 @@ export async function main(argv, deps = {}) {
     throw e;
   }
 
-  const clusterPath = clusterTomlPath();
-  const lockPath = lockfilePath();
-
-  if (!existsSync(clusterPath)) {
-    errLog(`error: cluster.toml not found at ${clusterPath}`);
-    return 2;
-  }
+  const { toml: clusterPath, lock: lockPath } = clusterFiles(opts.dir);
 
   let added;
   try {
-    added = await addInputToClusterToml(readFileSync(clusterPath, "utf8"), opts.name, {
+    added = await addInputToClusterToml(clusterText(opts.dir), opts.name, {
       ref:      opts.ref,
       version:  opts.version,
       provides: opts.provides,
       requires: opts.requires,
-    });
+    }, clusterPath);
   } catch (e) {
-    if (e instanceof AddError) {
+    if (e instanceof AddError || e instanceof NoClusterError) {
       errLog(`cloister add: ${e.message}`);
-      return 1;
+      return e instanceof NoClusterError ? 2 : 1;
     }
     throw e;
   }
@@ -260,16 +224,4 @@ export async function main(argv, deps = {}) {
   log(`cloister add: added [inputs.${opts.name}] to ${clusterPath}`);
   log(`cloister add: ${opts.name} resolved; wrote ${lockPath}`);
   return 0;
-}
-
-// Run when invoked as a script (not when imported by tests).
-const invokedAsScript = startedAsScript(import.meta);
-if (invokedAsScript) {
-  main(process.argv.slice(2)).then(
-    (code) => process.exit(code),
-    (e) => {
-      console.error(`cloister add: unexpected error: ${e.message}`);
-      process.exit(2);
-    },
-  );
 }

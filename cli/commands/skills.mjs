@@ -55,13 +55,12 @@
 // declared yet. It refuses a file in another form, which it would rewrite
 // beyond its skills.
 
-import { existsSync, readFileSync } from "node:fs";
-import { resolve, join, isAbsolute } from "node:path";
+import { resolve, join } from "node:path";
 import { stringify as stringifyToml } from "smol-toml";
 import { helpFor } from "../help.mjs";
 import { writeGeneratedFile } from "../lib/atomic-write.mjs";
+import { clusterFiles, clusterText, readCluster } from "../lib/cluster/cluster-directory.mjs";
 import { clusterToToml } from "../lib/cluster/cluster-to-toml.mjs";
-import { parseTomlToCluster } from "../lib/cluster/toml-to-cluster.mjs";
 import { FlagsError, parseFlags } from "../lib/flags.mjs";
 import { readSkillDigest, readSkills, skillRefusal, skillsDirOf } from "../lib/harness/skills.mjs";
 import { harnessStateDir, targetNamed, UsageError } from "../lib/harness/targets.mjs";
@@ -262,7 +261,7 @@ export function parseArgs(argv) {
   }
   return {
     sub,
-    dir: flags.dir ?? ".",
+    dir: flags.dir,
     harness: flags.harness ?? null,
     stateDir: flags.stateDir ?? null,
     write: flags.write === true,
@@ -301,18 +300,12 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     return 2;
   }
 
-  const root = isAbsolute(args.dir) ? args.dir : resolve(process.cwd(), args.dir);
-  const tomlPath = resolve(root, "cluster.toml");
-  if (!existsSync(tomlPath)) {
-    errLog(`cloister skills: no cluster.toml in ${root} — is this a cluster directory?`);
-    return 2;
-  }
-  const toml = readFileSync(tomlPath, "utf8");
+  const { toml: tomlPath } = clusterFiles(args.dir);
   let cluster;
   try {
-    cluster = await parseTomlToCluster(toml);
+    cluster = await readCluster(args.dir);
   } catch (error) {
-    errLog(`cloister skills: ${tomlPath}: ${error.message}`);
+    errLog(`cloister skills: ${error.message}`);
     return 2;
   }
   // The directory a run reads: the declared harness's, unless one is named.
@@ -413,7 +406,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
 
   // Written as `cloister cluster generate` writes it, so the file must be in
   // that form already: otherwise writing it would change more than its pins.
-  if (clusterToToml(cluster) !== toml) {
+  if (clusterToToml(cluster) !== clusterText(args.dir)) {
     errLog(
       `cloister skills: ${tomlPath} is not in the form \`cloister cluster generate\` writes, ` +
       `so --write would rewrite more of it than its skills. Run \`cloister cluster generate\` ` +

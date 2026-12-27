@@ -101,16 +101,15 @@ serviceBinding = "LOCAL"
   const path = join(dir, "cluster.lock.toml");
   /** The lock the resolver writes for `declaration`, or null when it refuses to write one. */
   const written = async (declaration) => {
-    const at = { root: dir, fetchImpl: web, env: { CLOISTER_CLUSTER_TOML: join(dir, "asked.toml"), CLOISTER_LOCKFILE: join(dir, "asked.lock.toml") } };
-    writeFileSync(at.env.CLOISTER_CLUSTER_TOML, declaration);
-    rmSync(at.env.CLOISTER_LOCKFILE, { force: true });
+    const root = mkdtempSync(join(dir, "asked-"));
+    writeFileSync(join(root, "cluster.toml"), declaration);
     try {
-      await resolveClusterInputs({ ...at, log: () => {}, errLog: () => {} });
+      await resolveClusterInputs({ root, fetchImpl: web, log: () => {}, errLog: () => {} });
     } catch (error) {
       if (error instanceof ResolutionFailedError) return null;
       throw error;
     }
-    return readFileSync(at.env.CLOISTER_LOCKFILE, "utf8");
+    return readFileSync(join(root, "cluster.lock.toml"), "utf8");
   };
   writeFileSync(join(dir, "cluster.toml"), text);
   writeFileSync(path, await written(text));
@@ -305,7 +304,7 @@ test("a cluster.toml that declares an input has a lock; one that declares none n
 test("the lock of a cluster.toml with nothing left to resolve is written again, and one that never had a lock gets none", async (t) => {
   const { dir, path, text } = await resolvedCluster(t);
   const said = [];
-  const resolved = () => resolveClusterInputs({ root: dir, fetchImpl: web, env: {}, log: (line) => said.push(line), errLog: (line) => said.push(line) });
+  const resolved = () => resolveClusterInputs({ root: dir, fetchImpl: web, log: (line) => said.push(line), errLog: (line) => said.push(line) });
   // The digest an operator records for a local build is one no resolve finds.
   const built = `sha256:${"b".repeat(64)}`;
   writeFileSync(path, lockText({ ...readLock(path), localBuilds: [{ ref: "api:dev", digest: built }] }));
@@ -322,5 +321,5 @@ test("the lock of a cluster.toml with nothing left to resolve is written again, 
   said.length = 0;
   assert.deepEqual(await resolved(), { lockfilePath: path, resolvedCount: 0 });
   assert.equal(readLock(path), null, "no lock is written");
-  assert.deepEqual(said, [`resolve-inputs: no [inputs.*] declared in ${join(dir, "cluster.toml")} — nothing to resolve`]);
+  assert.deepEqual(said, [`cloister cluster resolve: no [inputs.*] declared in ${join(dir, "cluster.toml")} — nothing to resolve`]);
 });

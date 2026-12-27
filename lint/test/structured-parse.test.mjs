@@ -624,13 +624,15 @@ test("the shipped tree parses every file with a parser it reads, or says why not
   const flow = readFlow(files);
   assert.deepEqual(refusals(files, flow, { whole: true }).map((p) => `${p.file}:${p.line}: ${p.reason}`), []);
 
-  // The lock's reader parses it for the commands that read it: the rail
-  // follows a read into the module that parses it.
+  // The lock's reader parses it for the scripts that name it: the rail
+  // follows a read from where the file is named into the module that parses
+  // it. A command that acts on a cluster names its directory, and
+  // `readResolvedCluster` (cli/lib/cluster/cluster-lock.mjs) names the file.
   const lock = READERS.find((row) => row.name === "cluster.lock.toml");
   const askers = new Set(flow.parses
     .filter((parse) => parse.sinkFile === lock.reader && parse.names.some((name) => name.toLowerCase().endsWith(lock.name)))
     .map((parse) => parse.readFile));
-  for (const asker of ["cli/commands/cluster.mjs", "cli/commands/inspect.mjs", "cli/lib/cluster/up.mjs", "lint/bundle-isolation.mjs"]) {
+  for (const asker of ["cli/commands/cluster.mjs", "cli/commands/init.mjs", "cli/lib/cluster/cluster-lock.mjs", "lint/bundle-isolation.mjs"]) {
     assert.ok(askers.has(asker), `${asker} reads the lock through ${lock.reader}, and the rail does not follow it there`);
   }
 

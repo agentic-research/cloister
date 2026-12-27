@@ -472,10 +472,11 @@ file (`from = "file://…"`). `lint:dev-escape` refuses a `from` in any
    to. `--force` lets `init` write into a directory that holds files. Where the
    recipe ships no lock and one of another `cluster.toml`'s is there, `init`
    writes nothing and says so: that lock may hold what no resolve writes again,
-   a local build's digest or an imported root filesystem. `rosary-dev` reads the `server.json` of the ley-line-open release this
-   repository pins, and its gateway's backends for it are the ones that
-   document declares. `lint:upstream-pins` and `task llo:bump` read and move
-   that input in every `cluster.toml` git tracks.
+   a local build's digest or an imported root filesystem. `rosary-dev` reads the
+   `server.json` of the ley-line-open release this repository pins, and its
+   gateway's backends for it are the ones that document declares.
+   `lint:upstream-pins` and `task llo:bump` read and move that input in every
+   `cluster.toml` git tracks.
 6. **`lint:lockfile-drift` is gone.** What it compared is a part of 2, and the
    checks that render each cluster directory (`cluster:emit:check-drift`,
    `recipes:check`) hold every committed lock to its `cluster.toml`.
@@ -512,3 +513,61 @@ command that writes the lock (pnpm 12.26.0).
 - `cli/test/cluster/cli-init.test.mjs` holds what `init` does with a lock.
 - `cluster:emit:check-drift` and `recipes:check` render the root's cluster and
   each recipe's from its own lock.
+
+## Amendment 2026-12-27 — a command acts on the cluster it is asked of
+
+A `cluster.toml` and its lock are one cluster directory's, and an operator has
+more than one: `cloister init` makes one for each cluster, beside this
+repository's own.
+
+### What was there
+
+Each command found the directory for itself, and three of them did not ask:
+
+- `cloister add` and `cloister artifacts pull` acted on the checkout the CLI
+  runs from, and took no `--dir`. So a scaffold's `task pull`, run in the
+  scaffold, listed the images of the checkout's lock, and an `add` run there
+  added its input to the checkout's `cluster.toml`.
+- `cloister runtime plan` took `--dir`, and read the checkout's cluster when it
+  was not given.
+
+Two environment variables that no document named, `CLOISTER_CLUSTER_TOML` and
+`CLOISTER_LOCKFILE`, moved those three and `cluster resolve` to other files, and
+won over a `--dir` that was given.
+
+### Decision
+
+1. **A command that acts on a cluster acts on the directory it is asked of**:
+   the one `--dir` names, or else the one it is run in. Every command that takes
+   one declares it, and the two variables are read no more. `cloister run` takes
+   none: it starts the checkout's own gateway, so the checkout's cluster is the
+   one it reads.
+2. **One module finds the two files**
+   (`cli/lib/cluster/cluster-directory.mjs`). Its functions take the directory,
+   and have none of their own to fall back on, so code that gives them none
+   fails instead of acting on another cluster.
+3. **A directory that holds no `cluster.toml` was named wrongly**, so the
+   command ends with 2 and names the directory. `cloister inspect` is the one
+   command that goes on without a `cluster.toml`: it reports on a plan alone,
+   when it is given no `--dir` and no flag that compares.
+4. **A cluster with nothing to pin needs no lock.** `artifacts pull` in a
+   cluster whose bundles all run local builds says that there is nothing to
+   pull, where it had named a resolve that writes no lock.
+
+### Alternatives considered
+
+- **Look for a `cluster.toml` in the directories above**, as git and cargo find
+  a repository and a package. An operator in the wrong directory would act on
+  the cluster above it and not be told, which is the fault this ends. `--dir`
+  says it in one word.
+
+### What holds it
+
+`cli/test/cluster/cluster-directory.test.mjs` runs every command that takes a
+cluster directory as a process, once in the directory and once elsewhere with
+`--dir`. Asked of a directory with nothing in it, and of one that is not there,
+each refuses it by name. Asked of one whose `cluster.toml` the parser refuses,
+each names that file. None writes. The test takes the commands from their
+declaration, so a new one fails until it is asked too, and a command that says
+it reads a cluster's files takes the directory. It reads the CLI's scripts with
+TypeScript's parser: no other module joins either file's name to a directory.

@@ -27,7 +27,20 @@ import { dirname } from "node:path";
 
 import { ociImageRef } from "../oci-artifact.mjs";
 import { readLock } from "./lockfile.mjs";
+import { clusterFiles, readCluster } from "./cluster-directory.mjs";
 import { declaredDigest, declaredRow, declaredTransport, inputSource, readRef, serverJsonDigest } from "./resolve-inputs.mjs";
+
+/**
+ * What a command that acts on a cluster directory reads there: the cluster
+ * its cluster.toml declares, and that cluster's lock (`clusterLock`).
+ *
+ * @param {string} dir
+ * @returns {Promise<{cluster: object, lock: object|null}>}
+ */
+export async function readResolvedCluster(dir) {
+  const cluster = await readCluster(dir);
+  return { cluster, lock: clusterLock(cluster, clusterFiles(dir).lock) };
+}
 
 /**
  * The cluster.lock.toml at `path`, read as every command reads a lock

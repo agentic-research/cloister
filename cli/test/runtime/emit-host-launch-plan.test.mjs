@@ -153,6 +153,7 @@ test("parsePlanArgs requires explicit bundle and absolute workspace", () => {
       output: "/tmp/plan.json",
       env: "local",
       channelDir: "/tmp/cloister-host-runtime/ch",
+      dir: ".",
     },
   );
   assert.throws(() => parsePlanArgs(["mache", "--workspace", "relative"]), /absolute/);

@@ -298,11 +298,11 @@ export const COMMANDS = [
   },
   {
     name: "add",
-    usage: "cloister add <ref> [--name <name>] [--version <ver>] [--provides <cap>]... [--requires <cap>]...",
+    usage: "cloister add <ref> [--dir <path>] [--name <name>] [--version <ver>] [--provides <cap>]... [--requires <cap>]...",
     summary: "Add and resolve a tool input",
     detail:
-      "Adds the input to cluster.toml, written as `cloister cluster generate` writes it, " +
-      "and resolves every input the file then declares as `cloister cluster resolve` does: " +
+      "Adds the input to the cluster directory's cluster.toml, written as `cloister cluster generate` " +
+      "writes it, and resolves every input the file then declares as `cloister cluster resolve` does: " +
       "records each content digest in cluster.lock.toml, and derives the backend " +
       "declarations from each tool's own server.json. Each operator image keeps the pin the " +
       "lock records. Writes cluster.toml and the lock only when every input resolves. A ref " +
@@ -312,6 +312,7 @@ export const COMMANDS = [
       { name: "<ref>", required: true, summary: "the input's server.json: file://<abs-path>, https://<url> or github://owner/repo[/path]@<ref> (with no path, the repository's root server.json), written as a URL parser writes it; a GitHub ref must pin a git ref" },
     ],
     flags: [
+      { flag: "--dir", value: "<path>", default: ".", summary: "cluster directory whose cluster.toml the input is added to" },
       { flag: "--name", value: "<name>", summary: "input name (default, for a github ref to a repository's root server.json: the repository's name; otherwise required)" },
       { flag: "--version", value: "<ver>", summary: "the version to record for the input, as a semver range or an exact version; it is recorded, not checked" },
       { flag: "--provides", value: "<cap>", repeatable: true, summary: "a capability this input provides, in the lane-3 shape cloister/<name>/v<n> (ADR-0028)" },
@@ -325,7 +326,7 @@ export const COMMANDS = [
   },
   {
     name: "skills list",
-    usage: "cloister skills list [--dir <cluster>] [--harness <name> | --state-dir <path>]",
+    usage: "cloister skills list [--dir <path>] [--harness <name> | --state-dir <path>]",
     summary: "Show which skills are pinned, unpinned, undeclared, CHANGED, UNREADABLE, or ABSENT",
     detail:
       "Surveys a harness's skills directory against a cluster's " +
@@ -341,7 +342,7 @@ export const COMMANDS = [
       "cannot be read says so on its row, and changes no exit code: a run " +
       "verifies declared skills. The text labels remain when color is off.",
     flags: [
-      { flag: "--dir", value: "<cluster>", summary: "cluster directory holding cluster.toml (default: the current directory)" },
+      { flag: "--dir", value: "<path>", default: ".", summary: "cluster directory holding cluster.toml" },
       { flag: "--harness", value: "<name>", summary: "the declared harness whose skills directory is read (default: the one a run launches by default)" },
       { flag: "--state-dir", value: "<path>", summary: "a harness state directory to read instead of a declared harness's; skills are read from <path>/skills" },
     ],
@@ -349,7 +350,7 @@ export const COMMANDS = [
   },
   {
     name: "skills pin",
-    usage: "cloister skills pin [<name>...] [--dir <cluster>] [--harness <name> | --state-dir <path>] [--write] [--force]",
+    usage: "cloister skills pin [<name>...] [--dir <path>] [--harness <name> | --state-dir <path>] [--write] [--force]",
     summary: "Emit [[gateway.skills]] declarations with current digests",
     detail:
       "Prints the declarations to paste into cluster.toml. Pinning is an act of " +
@@ -373,7 +374,7 @@ export const COMMANDS = [
       { name: "<name>", repeatable: true, summary: "a discovered skill to pin; with none, every discovered skill is selected" },
     ],
     flags: [
-      { flag: "--dir", value: "<cluster>", summary: "cluster directory holding cluster.toml (default: the current directory)" },
+      { flag: "--dir", value: "<path>", default: ".", summary: "cluster directory holding cluster.toml" },
       { flag: "--harness", value: "<name>", summary: "the declared harness whose skills directory is read (default: the one a run launches by default)" },
       { flag: "--state-dir", value: "<path>", summary: "a harness state directory to read instead of a declared harness's; skills are read from <path>/skills" },
       { flag: "--write", summary: "write the pins into cluster.toml instead of printing them" },
@@ -483,7 +484,7 @@ export const COMMANDS = [
       "delegates to this CLI command. Both paths therefore use one implementation " +
       "of starting a cluster.",
     flags: [
-      { flag: "--dir", value: "<path>", default: ".", summary: "cluster directory. Present from the start because the next shape is many cloisters, and a cwd-only verb would foreclose it" },
+      { flag: "--dir", value: "<path>", default: ".", summary: "cluster directory" },
       { flag: "--detach", short: "-d", summary: "run in the background (compose -d); not with --env" },
       { flag: "--env", value: "<name>", summary: "start the microVM-placed bundles of this env instead of compose" },
       { flag: "--locked", summary: "start only images pinned by digest, in cluster.toml or cluster.lock.toml (ADR-0083 §5). The microVM placement always runs this way" },
@@ -723,10 +724,10 @@ export const COMMANDS = [
   },
   {
     name: "artifacts pull",
-    usage: "cloister artifacts pull [<input>...] [--print] [--yes] [--allow-unpinned]",
+    usage: "cloister artifacts pull [<input>...] [--dir <path>] [--print] [--yes] [--allow-unpinned]",
     summary: "Acquire lockfile-pinned OCI artifacts",
     detail:
-      "Pulls every image cluster.lock.toml pins into the local container store, so " +
+      "Pulls every image the cluster directory's cluster.lock.toml pins into the local container store, so " +
       "`cloister cluster up`, which emits pull_policy: never, can boot offline. The store " +
       "is the one `cluster up` starts from: $CONTAINER_CMD, else the engine its compose " +
       "runtime drives. That includes each image a multi-image producer names for a bundle " +
@@ -742,6 +743,7 @@ export const COMMANDS = [
       { name: "<input>", repeatable: true, summary: "an input whose images to pull (default: every input). Naming inputs does not weaken the check on the others' references" },
     ],
     flags: [
+      { flag: "--dir", value: "<path>", default: ".", summary: "cluster directory holding cluster.toml and cluster.lock.toml" },
       { flag: "--print", summary: "show the plan and download nothing" },
       { flag: "--yes", short: "-y", summary: "approve the plan shown (required without a terminal)" },
       { flag: "--allow-unpinned", summary: "permit tag-pinned or bare references, which are not content-addressed" },
@@ -755,7 +757,7 @@ export const COMMANDS = [
       { flag: "--control-socket", value: "<path>", summary: "host-runtime control socket (default: /tmp/cloister-host-runtime/<bundle>.sock)" },
       { flag: "--env", value: "<name>", default: "local", summary: "environment whose connection targets are lowered" },
       { flag: "--channel-dir", value: "<abs>", default: "/tmp/cloister-host-runtime/ch", summary: "directory of declared-channel sockets" },
-      { flag: "--dir", value: "<path>", summary: "cluster directory holding cluster.toml + cluster.lock.toml (default: this checkout)" },
+      { flag: "--dir", value: "<path>", default: ".", summary: "cluster directory holding cluster.toml and cluster.lock.toml" },
       { flag: "--output", value: "<path>", summary: "write the JSON plan here" },
     ] },
   {

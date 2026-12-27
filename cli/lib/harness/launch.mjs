@@ -65,6 +65,7 @@ import {
   listenForStop,
   stopGroup,
 } from "../child-processes.mjs";
+import { clusterFiles } from "../cluster/cluster-directory.mjs";
 import { assertConfigSourcesSafe, ConfigSourceError } from "../dev/config-sources.mjs";
 import { ROUTER_PORT, startLocalRouter } from "../dev/router.mjs";
 import { CAS_WASM, ensureWorkerArtifacts } from "../dev/worker-artifacts.mjs";
@@ -479,7 +480,7 @@ export async function resolvePlan(request, deps = {}) {
 async function readDeclared(request, deps) {
   const readHarnessConfig = deps.loadHarnessConfig ?? loadHarnessConfig;
   try {
-    const cfg = await readHarnessConfig(resolve(request.root, "cluster.toml"));
+    const cfg = await readHarnessConfig(clusterFiles(request.root).toml);
     const target = targetNamed(cfg.targets, request.targetName, deps.env ?? process.env);
     return {
       target,

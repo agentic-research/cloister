@@ -34,8 +34,8 @@
 import { spawn as nodeSpawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
-import { parseTomlToCluster } from "./toml-to-cluster.mjs";
-import { clusterLock } from "./cluster-lock.mjs";
+import { clusterFiles } from "./cluster-directory.mjs";
+import { readResolvedCluster } from "./cluster-lock.mjs";
 import { checkableBundle, isExposed, placementFor } from "./connections.mjs";
 import { dialerOf, hostNameOf, isHosted, placedConnections } from "./hosts.mjs";
 import { buildLaunchPlan, planOptions } from "../../commands/runtime-plan.mjs";
@@ -190,10 +190,9 @@ export async function clusterUp({ root, env, deps = {} }) {
   const errLog = (m) => { if (!stderrBroken) (deps.errLog ?? console.error)(m); };
 
   // Everything that can be refused is refused before any side effect.
+  const { cluster, lock } = await readResolvedCluster(root);
+  if (lock === null) throw new Error(`there is no ${clusterFiles(root).lock}, which pins the image each bundle runs (ADR-0083)`);
   const absRoot = realpathSync(resolve(root));
-  const cluster = await parseTomlToCluster(readFileSync(join(absRoot, "cluster.toml"), "utf8"));
-  const lock = clusterLock(cluster, join(absRoot, "cluster.lock.toml"));
-  if (lock === null) throw new Error(`no cluster.lock.toml in ${absRoot}`);
   const { order, skipped } = startOrder(cluster, env);
   for (const sk of skipped) log(`cloister cluster up: skipping "${sk.name}": ${sk.reason}`);
   if (order.length === 0) throw new Error(`no bundle is placed "microvm" for env "${env}"`);

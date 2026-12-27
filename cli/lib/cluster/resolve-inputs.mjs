@@ -5,9 +5,9 @@
 // input resolver + cluster.lock.toml writer + `_meta.art.cloister/v1`
 // → generated-backends emitter.
 //
-// Reads `cluster.toml` through the parser (`parseTomlToCluster`), resolves
+// Reads a cluster directory's `cluster.toml` (`readCluster`), resolves
 // each input it declares via its ref scheme, computes a content-addressed
-// digest, writes the resolved metadata to `cluster.lock.toml`. Operators
+// digest, writes the resolved metadata to its `cluster.lock.toml`. Operators
 // commit the lockfile alongside cluster.toml so deploys are reproducible.
 //
 // Phase 3 layer (cloister-cb7263): the bytes a ref names are the input's MCP
@@ -45,36 +45,18 @@
 // Phase 3 adds signature verification via Interlace receipts. The
 // capability matchmaker (ADR-0027) walks provides/requires as the parser
 // reads the file, so a file it refuses is refused before anything is fetched.
-//
-// Wire:
-//
-//   Exit 0 — all inputs resolved successfully; lockfile written.
-//   Exit 1 — one or more inputs failed to resolve.
-//   Exit 2 — toolchain error (cluster.toml missing, or refused by the parser).
-//
-// Env:
-//
-//   CLOISTER_CLUSTER_TOML — override path to cluster.toml (defaults
-//                           to <repo-root>/cluster.toml).
-//   CLOISTER_LOCKFILE     — override path to cluster.lock.toml.
 
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { resolve as resolvePath, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { LOCK_SCHEMA, writeLockfile } from "./lockfile.mjs";
 import { imageName, imageRefProblem, isSha256Digest, operatorImages, parseImageRef, registryApi } from "../oci-artifact.mjs";
 import { rejectionDetail } from "../rejection-detail.mjs";
-import { startedAsScript } from "../started-as-script.mjs";
+import { clusterFiles, readCluster } from "./cluster-directory.mjs";
 import { udsSocketPath } from "./input-connection.mjs";
-import { parseTomlToCluster } from "./toml-to-cluster.mjs";
 import { capnpSchema, resolve as resolveDefinition, taggedUnion } from "./toml-shape.mjs";
 
-const HERE = dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = resolvePath(HERE, "../../..");
-
-export class ToolchainError extends Error {}
 class ResolveError extends Error {
   constructor(inputName, detail) {
     super(`input "${inputName}": ${detail}`);
@@ -251,7 +233,7 @@ export async function resolveInput(spec, deps = {}) {
     // rather than a partitioned set. README §"Heuristic fallback":
     // the fallback exists + emits a warning + does NOT fail the build.
     console.warn(
-      `resolve-inputs: input ${spec.name}: no _meta.art.cloister/v1 — ` +
+      `cloister: input ${spec.name}: no _meta.art.cloister/v1 — ` +
       `using single-backend fallback. For multi-group servers, ask the ` +
       `maintainer to add _meta.`,
     );
@@ -1032,7 +1014,7 @@ async function pinArtifact(spec, artifact, fetchImpl) {
     // is a real supply-chain downgrade, and the acknowledgement records WHO
     // accepted it, not that it stopped being one.
     process.stderr.write(
-      `resolve-inputs: ${spec.name}: pinning by MUTABLE TAG ${ref} (${probe.state}` +
+      `cloister: input ${spec.name}: pinning by MUTABLE TAG ${ref} (${probe.state}` +
       `${probe.detail ? `: ${probe.detail}` : ""}) — reason: ${spec.mutableTagReason}. ` +
       `An upstream re-push can flow through until that condition lifts.\n`,
     );
@@ -1888,45 +1870,44 @@ export async function resolveDeclaredInputs(cluster, { fetchImpl = fetch, log = 
   return { resolved, failures };
 }
 
-export async function resolveClusterInputs({
-  root = REPO_ROOT,
-  fetchImpl = fetch,
-  log = console.log,
-  errLog = console.error,
-  env = process.env,
-} = {}) {
-  const clusterTomlPath = env.CLOISTER_CLUSTER_TOML
-    ? resolvePath(env.CLOISTER_CLUSTER_TOML)
-    : resolvePath(root, "cluster.toml");
-  const lockfilePath = env.CLOISTER_LOCKFILE
-    ? resolvePath(env.CLOISTER_LOCKFILE)
-    : resolvePath(root, "cluster.lock.toml");
+/**
+ * Whether a resolve of `cluster` has anything to record: an input, or an
+ * operator's image a registry holds. A cluster of local builds alone has no
+ * lock until one of them is pinned by hand or imported.
+ *
+ * @param {object} cluster the parsed cluster.toml (`parseTomlToCluster`)
+ * @returns {boolean}
+ */
+export function needsLock(cluster) {
+  return cluster.inputs.length > 0 || operatorImagesToPin(cluster).size > 0 || operatorImagesWritten(cluster).length > 0;
+}
 
-  if (!existsSync(clusterTomlPath)) {
-    throw new ToolchainError(`cluster.toml not found at ${clusterTomlPath}`);
-  }
+/**
+ * `cloister cluster resolve`: resolve what the cluster directory `root`
+ * declares, and write its lock.
+ *
+ * @param {{root: string, fetchImpl?: typeof fetch, log?: (line: string) => void, errLog?: (line: string) => void}} run
+ * @returns {Promise<{lockfilePath: string, resolvedCount: number}>}
+ */
+export async function resolveClusterInputs({ root, fetchImpl = fetch, log = console.log, errLog = console.error }) {
+  const { toml: clusterTomlPath, lock: lockfilePath } = clusterFiles(root);
   // The one reading of cluster.toml (toml-to-cluster.mjs): every key held to
   // the published schema, each input read with every field the schema
   // declares, and what the file declares checked. So a file `cluster
   // generate` refuses is refused here, before anything is fetched.
-  let cluster;
-  try {
-    cluster = await parseTomlToCluster(readFileSync(clusterTomlPath, "utf8"));
-  } catch (e) {
-    throw new ToolchainError(`failed to parse ${clusterTomlPath}: ${e.message}`);
-  }
+  const cluster = await readCluster(root);
 
   const imageRefs = operatorImagesToPin(cluster);
   const written = operatorImagesWritten(cluster);
   // With nothing to resolve no lock is needed, and one that is there is written
   // again: the rows of an input cluster.toml no longer declares are not its
   // lock's (`clusterLock`, ./cluster-lock.mjs).
-  if (cluster.inputs.length === 0 && imageRefs.size === 0 && written.length === 0 && !existsSync(lockfilePath)) {
-    log(`resolve-inputs: no [inputs.*] declared in ${clusterTomlPath} — nothing to resolve`);
+  if (!needsLock(cluster) && !existsSync(lockfilePath)) {
+    log(`cloister cluster resolve: no [inputs.*] declared in ${clusterTomlPath} — nothing to resolve`);
     return { lockfilePath, resolvedCount: 0 };
   }
 
-  log(`resolve-inputs: resolving ${cluster.inputs.length} input(s) from ${clusterTomlPath}`);
+  log(`cloister cluster resolve: resolving ${cluster.inputs.length} input(s) from ${clusterTomlPath}`);
   const { resolved, failures } = await resolveDeclaredInputs(cluster, { fetchImpl, log, errLog });
 
   // ADR-0083 §2: pin each operator image that names a registry by tag; one
@@ -1950,36 +1931,6 @@ export async function resolveClusterInputs({
   // row of each local build the declaration still names (no registry can
   // re-derive one), and writes atomically.
   writeLockfile(lockfilePath, doc, cluster);
-  log(`\nresolve-inputs: wrote ${lockfilePath}`);
+  log(`\ncloister cluster resolve: wrote ${lockfilePath}`);
   return { lockfilePath, resolvedCount: resolved.length };
-}
-
-export async function main(_argv = process.argv.slice(2), deps = {}) {
-  try {
-    await resolveClusterInputs({
-      root: deps.root ?? REPO_ROOT,
-      fetchImpl: deps.fetchImpl ?? fetch,
-      log: deps.log ?? console.log,
-      errLog: deps.errLog ?? console.error,
-      env: deps.env ?? process.env,
-    });
-    return 0;
-  } catch (e) {
-    const errLog = deps.errLog ?? console.error;
-    if (e instanceof ResolutionFailedError) {
-      errLog(`\nresolve-inputs: ${e.message}`);
-      return 1;
-    }
-    if (e instanceof ToolchainError) {
-      errLog(`resolve-inputs: ${e.message}`);
-      return 2;
-    }
-    throw e;
-  }
-}
-
-// Run when invoked as a script (not when imported by tests).
-const invokedAsScript = startedAsScript(import.meta);
-if (invokedAsScript) {
-  process.exitCode = await main();
 }
