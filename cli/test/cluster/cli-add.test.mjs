@@ -67,8 +67,8 @@ test("parseArgs: --provides and --requires are repeatable", () => {
 });
 
 test("parseArgs: --version sets version field", () => {
-  const out = parseArgs(["github://x/y@main", "--version", "^1.0.0"]);
-  assert.equal(out.version, "^1.0.0");
+  const out = parseArgs(["github://x/y@main", "--version", "1.0.0"]);
+  assert.equal(out.version, "1.0.0");
 });
 
 // ── parseArgs: errors ───────────────────────────────────────────────────
@@ -394,6 +394,23 @@ test("main: an input that does not resolve leaves cluster.toml and the lock as t
     ]);
     assert.equal(readFileSync(clusterPath, "utf8"), MINIMAL_CLUSTER_TOML);
     assert.equal(readFileSync(lockPath, "utf8"), lock);
+  });
+});
+
+test("main: a version the ref's server.json does not state is refused, and nothing is written (ADR-0026, amended 2026-12-27)", async () => {
+  await withClusterTomlFixture(MINIMAL_CLUSTER_TOML, async ({ dir, clusterPath, lockPath, add }) => {
+    const payloadPath = resolve(dir, "test-tool.server.json");
+    writeFileSync(payloadPath, SERVER_JSON);
+    const errors = [];
+    const asked = (version) => add([`file://${payloadPath}`, "--name", "test-tool", "--version", version], { log: () => {}, errLog: (line) => errors.push(line) });
+    assert.equal(await asked("0.2.0"), 1);
+    assert.equal(errors.length, 2);
+    assert.match(errors[0], /test-tool: .*declares version "0\.2\.0", and .*test-tool\.server\.json states "0\.1\.0"/);
+    assert.equal(readFileSync(clusterPath, "utf8"), MINIMAL_CLUSTER_TOML);
+    assert.equal(existsSync(lockPath), false);
+    assert.equal(await asked("0.1.0"), 0);
+    assert.equal(parseToml(readFileSync(clusterPath, "utf8")).inputs["test-tool"].version, "0.1.0");
+    assert.equal(readLock(lockPath).inputs["test-tool"].resolved, "0.1.0");
   });
 });
 

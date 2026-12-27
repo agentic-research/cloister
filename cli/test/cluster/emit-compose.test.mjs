@@ -68,7 +68,7 @@ function inputWithTenancy(name, tenancy = {}) {
   return {
     name,
     ref: `github://test/${name}@main`,
-    version: "^0.1",
+    version: "0.1.0",
     digest: "",
     from: "",
     provides: [],

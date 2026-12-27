@@ -997,26 +997,26 @@ kind                = "external"
 
 [inputs.rosary]
 ref      = "io.github.jamestexas/rosary"
-version  = "^0.1"
+version  = "0.1.0"
 provides = ["cloister/mcp-tool/v1"]
 requires = ["cloister/credential-isolation/v1"]
 
 [inputs.python-tools]
 ref      = "skills.sh/python"
-version  = "^1.0"
+version  = "1.0.0"
 digest   = "sha256:deadbeef"
 provides = ["cloister/skill/v1", "cloister/python-runtime/v1"]
 
 [inputs.local-dev]
 ref     = "io.github.jamestexas/mache"
-version = "^0.3"
+version = "0.3.0"
 from    = "file:///abs/path/to/mache"
 `;
   const parsed = await parseTomlToCluster(tomlIn);
   assert.equal(parsed.inputs.length, 3, "expected 3 inputs after unflatten");
   const byName = Object.fromEntries(parsed.inputs.map((i) => [i.name, i]));
   assert.equal(byName.rosary.ref, "io.github.jamestexas/rosary");
-  assert.equal(byName.rosary.version, "^0.1");
+  assert.equal(byName.rosary.version, "0.1.0");
   assert.deepEqual(byName.rosary.provides, ["cloister/mcp-tool/v1"]);
   assert.deepEqual(byName.rosary.requires, ["cloister/credential-isolation/v1"]);
   assert.equal(byName["python-tools"].digest, "sha256:deadbeef");
@@ -1265,7 +1265,7 @@ kind                = "external"
 
 [inputs.notme]
 ref     = "github://agentic-research/notme"
-version = "^0.1"
+version = "0.1.0"
   [inputs.notme.tenancy]
   host           = "router"
   trustedTier    = true
@@ -1273,14 +1273,14 @@ version = "^0.1"
 
 [inputs.signet]
 ref     = "github://agentic-research/signet"
-version = "^0.1"
+version = "0.1.0"
   [inputs.signet.tenancy]
   host        = "router"
   trustedTier = true
 
 [inputs.mache]
 ref     = "github://agentic-research/mache"
-version = "^0.8"
+version = "0.8.0"
 `;
   const parsed = await parseTomlToCluster(tomlIn);
   // notme tenancy: every field a file may write
@@ -1331,7 +1331,7 @@ kind = "external"
 
 [inputs.legacy]
 ref = "x"
-version = "^0.1"
+version = "0.1.0"
 `;
   const parsed = await parseTomlToCluster(tomlIn);
   const legacy = parsed.inputs.find((i) => i.name === "legacy");

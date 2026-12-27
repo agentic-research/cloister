@@ -13,7 +13,7 @@
 // command that writes it.
 //
 // What is compared is what the resolver writes of the declaration, by the
-// functions it writes it with (`declaredRow`, `declaredDigest`,
+// functions it writes it with (`declaredRow`, `declaredVersion`, `declaredDigest`,
 // `declaredTransport`, ./resolve-inputs.mjs). What it writes of a server.json
 // is known by that document's digest, and no network is asked for one. The
 // one read again is an input's own local file, which is there to compare.
@@ -28,7 +28,9 @@ import { dirname } from "node:path";
 import { ociImageRef } from "../oci-artifact.mjs";
 import { readLock } from "./lockfile.mjs";
 import { clusterFiles, readCluster } from "./cluster-directory.mjs";
-import { declaredDigest, declaredRow, declaredTransport, inputSource, readRef, serverJsonDigest } from "./resolve-inputs.mjs";
+import {
+  declaredDigest, declaredRow, declaredTransport, declaredVersion, inputSource, readRef, serverJsonDigest,
+} from "./resolve-inputs.mjs";
 
 /**
  * What a command that acts on a cluster directory reads there: the cluster
@@ -124,8 +126,9 @@ function inputDifferences(input, row, backends) {
   } else if (fetchedFrom !== now.fetchedFrom) {
     said.push(`its server.json is read from ${shown(now.fetchedFrom)}, and the lock's was read from ${shown(fetchedFrom)}`);
   }
-  if (resolved !== now.resolved) {
-    said.push(`its version is ${JSON.stringify(now.resolved)}, and the lock's is ${JSON.stringify(resolved)}`);
+  const version = declaredVersion(input);
+  if (version !== "" && version !== resolved) {
+    said.push(`its version is ${JSON.stringify(version)}, and the lock's is ${JSON.stringify(resolved)}`);
   }
   const digest = declaredDigest(input);
   if (digest !== "" && digest !== sha256) {

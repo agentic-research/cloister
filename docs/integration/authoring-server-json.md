@@ -287,8 +287,10 @@ ref = "github://agentic-research/rosary@main"
 ```
 
 with `version`, `provides` and `requires` when you pass `--version`,
-`--provides` and `--requires`. How the gateway reaches the tool is yours to
-declare, as the root `cluster.toml` does for rosary:
+`--provides` and `--requires`. A `version` is the one the `server.json` states,
+as it writes it, and an input whose `server.json` states another is refused. How
+the gateway reaches the tool is yours to declare, as the root `cluster.toml` does
+for rosary:
 
 ```toml
 [inputs.rosary]

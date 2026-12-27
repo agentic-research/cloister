@@ -799,14 +799,9 @@ struct StoragePolicy $Traits.doc("Retired: a value is refused. Declare state on 
 # ── InputSpec: composable tool / skill / agent-def inputs ────────────────
 #
 # ADR-0026 + cloister-cf7a3b. Operator declares external inputs by
-# logical name (`name`) + addressable reference (`ref`) + accepted
-# version range (`version`). Cloister's resolver (Phase 1b — landing
-# in a follow-up sub-bead) fetches + verifies + composes.
-#
-# Phase 1a (this schema add): operators CAN declare inputs in
-# cluster.toml without erroring; the resolver is a no-op until Phase 1b
-# wires it. This lets operators stage their declarations alongside the
-# substrate work that consumes them.
+# logical name (`name`) + addressable reference (`ref`) + the version its
+# server.json states (`version`). `cloister cluster resolve` fetches each,
+# checks it and pins it in cluster.lock.toml.
 #
 # Phase 2 adds registry resolution; Phase 3 adds signature verification.
 # See `docs/adr/0026-tool-composition-model.md`.
@@ -828,9 +823,12 @@ struct InputSpec $Traits.doc("An external tool, skill or bundle the cluster comp
   # the resolver does not do yet.
   ref @1 :Text $Traits.doc("Where the input's server.json is read from: a file, https or github URL.");
 
-  # Semver range OR exact version (no range = exact match).
-  # Empty string = no constraint (resolver picks latest, NOT recommended).
-  version @2 :Text $Traits.doc("The version, or a semver range. Empty picks the latest, which is not recommended.");
+  # The version the input's server.json states, as it writes it. The ref
+  # chooses the document, so this chooses nothing: it is a check on the
+  # document, which the resolver refuses when it states another (ADR-0026,
+  # amended 2026-12-27). Empty string = no check. The lock records the version
+  # the document states either way.
+  version @2 :Text $Traits.doc("The version its server.json states. The resolver refuses a server.json that states another. Empty checks none.");
 
   # Optional: pre-resolved digest. When present, the resolver MUST
   # verify the fetched bytes match this digest (defense against
@@ -1804,7 +1802,7 @@ struct LockedInputEntry {
 
 struct LockedInput $Traits.doc("An input, resolved: [inputs.<name>].") {
   ref         @0 :Text $Traits.doc("The input's ref, as cluster.toml declares it.");
-  resolved    @1 :Text $Traits.doc("The version cluster.toml declares for it.");
+  resolved    @1 :Text $Traits.doc("The version its server.json states.");
   sha256      @2 :Text $Traits.doc("The sha256 digest of the server.json fetched.");
   fetchedFrom @3 :Text $Traits.doc("The URL or path the server.json was fetched from.");
   signer      @4 :Text $Traits.doc("Who signed the server.json; empty until inputs are signed (ADR-0026).");

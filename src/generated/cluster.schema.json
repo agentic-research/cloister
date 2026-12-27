@@ -74,7 +74,7 @@
       "properties": {
         "name": { "type": "string", "description": "The input's name. Unique in the cluster. In cluster.toml it is the key of the [inputs.<name>] table." },
         "ref": { "type": "string", "description": "Where the input's server.json is read from: a file, https or github URL." },
-        "version": { "type": "string", "description": "The version, or a semver range. Empty picks the latest, which is not recommended." },
+        "version": { "type": "string", "description": "The version its server.json states. The resolver refuses a server.json that states another. Empty checks none." },
         "digest": { "type": "string", "description": "The expected digest, as 'sha256:<hex>'. The fetched bytes must match it. Empty means the resolver pins one in cluster.lock.toml." },
         "from": { "type": "string", "description": "A local checkout to use while developing, as a file URL. It overrides ref, so it must not be committed." },
         "provides": { "type": "array", "items": { "type": "string" }, "description": "Capabilities this input offers, for example 'cloister/mcp-tool/v1'." },
@@ -714,7 +714,7 @@
       "description": "An input, resolved: [inputs.<name>].",
       "properties": {
         "ref": { "type": "string", "description": "The input's ref, as cluster.toml declares it." },
-        "resolved": { "type": "string", "description": "The version cluster.toml declares for it." },
+        "resolved": { "type": "string", "description": "The version its server.json states." },
         "sha256": { "type": "string", "description": "The sha256 digest of the server.json fetched." },
         "fetchedFrom": { "type": "string", "description": "The URL or path the server.json was fetched from." },
         "signer": { "type": "string", "description": "Who signed the server.json; empty until inputs are signed (ADR-0026)." },
