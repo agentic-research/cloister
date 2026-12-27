@@ -14,10 +14,9 @@ it.
 
 Tests for these files are in [`dev/test/`](test/).
 
-## Where the rest went
+## Where the rest is
 
-`scripts/` used to hold everything that was not the worker. It is split by
-what a file is for:
+A script lives in the directory named for what it is for:
 
 | Directory | Holds |
 |---|---|
@@ -28,7 +27,3 @@ what a file is for:
 
 Nothing in `lint/`, `gen/` or `dev/` forwards to `cli/`. A file that only
 re-exports product code is refused by `lint/test/gate-integrity.test.mjs`.
-
-After pulling this change, run `task install-hooks` once: the pre-push hook
-moved from `scripts/git-hooks/` to `dev/git-hooks/`, and an existing clone's
-hook is a symlink to the old path.

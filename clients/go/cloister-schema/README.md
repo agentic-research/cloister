@@ -1,9 +1,8 @@
 # cloister-schema (Go)
 
 Go bindings for cloister's public Cap'n Proto wire schema. This module
-ships the generated `*.capnp.go` files so downstream Go consumers
-(mache first, others later) can `import` the bindings instead of
-forking `wire/cloister.capnp` and hand-rolling their own codegen.
+ships the generated `*.capnp.go` files, so a Go program can `import` the
+bindings instead of forking `wire/cloister.capnp` and generating its own.
 
 Module path:
 
@@ -108,15 +107,16 @@ CI (`.github/workflows/cloister-schema-go.yml`) gates this:
 2. `git diff --exit-code clients/go/cloister-schema/` — fails if the
    committed Go file doesn't match what regen would produce. So
    *generated files are tracked*; do not gitignore them.
-3. `go test ./...`.
+3. `go vet ./...` and `go test ./...`, which build the module. It has no
+   test of its own.
 
 ## Toolchain
 
 Required for regen (not for consumers):
 
 - `go` ≥ 1.21
-- `capnp` ≥ 1.3.0 (`brew install capnp` on macOS; `apt-get install
-  capnproto` on Debian/Ubuntu)
+- `capnp` (`brew install capnp` on macOS; `apt-get install capnproto` on
+  Debian/Ubuntu, which is the one CI runs)
 - `capnpc-go` from `capnproto.org/go/capnp/v3@v3.1.0-alpha.2`:
 
   ```sh

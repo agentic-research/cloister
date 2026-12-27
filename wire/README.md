@@ -6,15 +6,11 @@ equivalence test fixtures.
 
 ## Files
 
-- `cloister.capnp` — production wire schema. Defines `Manifest`,
-  `ToolCall`, `ToolResult`, `Content`, `BinaryContent`. Schema is
-  shared with the leyline-net definition that cloister-companion
-  emits on its backend face.
-- `cross-check-fixtures.capnp` — the fixtures, one list of named values
-  (canonical and edge cases), used to prove byte-level interop between our
-  hand-rolled codec and the official capnp CLI. capnp reads the list to
-  the generator and to the roundtrip test, so a fixture is added there and
-  nowhere else.
+| File | Holds |
+|---|---|
+| `cloister.capnp` | The messages: `ToolCall`, `ToolResult`, `Content` and `BinaryContent`, and `Manifest`, leyline-net's header, which a companion writes on its backend side. |
+| `cross-check-fixtures.capnp` | One list of named values, which our codec and capnp each write and the other reads. capnp reads the list to the generator and to the roundtrip test, so a fixture is added there and nowhere else. |
+| `go.capnp` | capnp's annotations for Go, vendored, which `cloister.capnp` names its Go package with. |
 
 ## What's actually used at runtime
 
@@ -22,7 +18,7 @@ Per [ADR-0005's 2026-04-30 amendment](../docs/adr/0005-internal-wire-leyline-net
 
 - **cloister↔companion (IPC, loopback HTTP):** plain `ToolCall` +
   `ToolResult` only. No `Manifest` envelope, no AEAD.
-  `src/manifest/backends/leyline-net.ts` POSTs `encodeToolCall(...)`
+  `src/manifest/backends/companion.ts` POSTs `encodeToolCall(...)`
   with `Content-Type: application/x-capnp; type=ToolCall`.
 - **companion↔backend (real network wire):** the full leyline-net
   framing — signed `Manifest` + AEAD-wrapped capnp payload.
@@ -62,11 +58,12 @@ flowchart LR
 
 ## Encoding profile
 
-cloister requires **canonical** Cap'n Proto encoding per
-[encoding.html § Canonicalization](https://capnproto.org/encoding.html#canonicalization):
-single segment, unpacked, composite-list size code 7 for List(struct),
-trailing-zero truncation. The decoder rejects multi-segment input
-loudly. Read the schema file's header comment for the full rationale.
+A message is one segment, unpacked, and a list of structs is a composite
+list. The decoder refuses a message of several segments by name. The
+encoder writes every word a struct declares, where Cap'n Proto's canonical
+form drops the ones at its end that hold nothing, and the decoder takes
+both. So one value has more than one encoding, and the checks compare
+values, not bytes. The schema file's header comment says why.
 
 ## Why a hand-rolled codec
 

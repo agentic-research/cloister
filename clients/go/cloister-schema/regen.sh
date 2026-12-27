@@ -10,8 +10,8 @@
 #
 # So: re-run this whenever wire/cloister.capnp changes, then commit the diff.
 #
-# Tooling required (versions known to work):
-#   - capnp (Cap'n Proto) >= 1.3.0
+# Tooling required:
+#   - capnp (Cap'n Proto). CI runs the Ubuntu archive's.
 #   - capnpc-go from capnproto.org/go/capnp/v3@v3.1.0-alpha.2
 #       go install capnproto.org/go/capnp/v3/capnpc-go@v3.1.0-alpha.2
 #   - capnpc-go must be on $PATH (capnp shells out to it for `-ogo`).
