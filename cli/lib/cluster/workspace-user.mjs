@@ -12,8 +12,8 @@
 //
 //   - one that gives its containers this machine's users has the owner by its
 //     own number;
-//   - a rootless one has whoever runs it as a container's root, and no other
-//     user of this machine;
+//   - a rootless one has whoever runs it, who is taken to be whoever asks, as
+//     a container's root, and no other user of this machine;
 //   - one that remaps its containers' users has none of this machine's;
 //   - one on another kernel, a virtual machine's, is given the directory by a
 //     file sharing of its own, which says who may write it.
@@ -75,10 +75,11 @@ export const chosenUser = (services) => `${given(services)} as ${services[0].use
  * @param {ReturnType<typeof workspaceServices>} asked.services as `compose config` has them, one at least
  * @param {any} asked.info what the engine says of itself, parsed
  * @param {string} asked.kernel this machine's
+ * @param {number} asked.uid whoever asks (`process.getuid()`)
  * @param {(path: string) => {uid: number, gid: number, isDirectory: () => boolean}} asked.stat
  * @returns {{ user?: string, says: string } | { refusal: string }}
  */
-export function workspaceUser({ services, info, kernel, stat }) {
+export function workspaceUser({ services, info, kernel, uid, stat }) {
   const refused = (why, way = "") => ({ refusal: `${given(services)}: ${why}. Set ${WORKSPACE_USER_VARIABLE} to the user to run as${way} (ADR-0078 §3)` });
   const users = containerUsers(info, kernel);
   if (users === null) return refused("the engine does not say what its containers' users are to this machine");
@@ -93,9 +94,11 @@ export function workspaceUser({ services, info, kernel, stat }) {
     return { refusal: `${given(services)}: ${error.message}` };
   }
   if (!owner.isDirectory()) return { refusal: `${given(services)}: it is not a directory` };
-  if (users === "rootless") return { user: "0:0", says: `${given(services)} as 0:0, who is you to a rootless engine` };
-
   const user = `${owner.uid}:${owner.gid}`;
+  if (users === "rootless") {
+    if (owner.uid !== uid) return refused(`the engine is rootless, so no user of a container is one of this machine's but you, and its owner is ${user}`, `, "0:0" for you`);
+    return { user: "0:0", says: `${given(services)} as 0:0, who is you to a rootless engine` };
+  }
   if (users === "remapped") return refused(`the engine remaps its containers' users (userns-remap), and none of them is its owner, ${user}`);
   if (owner.uid === 0) return refused("its owner is root", `, "0:0" for root`);
   const keeps = services.filter(({ keepsVolume }) => keepsVolume).map(({ name }) => name);

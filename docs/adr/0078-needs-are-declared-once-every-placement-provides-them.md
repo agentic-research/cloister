@@ -132,7 +132,7 @@ themselves: compose presented the workspace and did not provide it (§2).
   | The engine | A bundle given the workspace runs as |
   |---|---|
   | gives its containers this machine's users | the workspace's owner, by their number |
-  | is rootless, where a container's root is whoever runs the engine | `0:0` |
+  | is rootless, where a container's root is whoever runs the engine | `0:0`, where the workspace is theirs; refused where it is not |
   | remaps its containers' users (`userns-remap`), so none of them is the owner | refused |
   | runs on another kernel than this machine's, in a virtual machine | its image's user: the engine's file sharing says who may write |
 

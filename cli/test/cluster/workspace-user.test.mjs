@@ -64,7 +64,7 @@ const owned = (uid, gid) => () => ({ uid, gid, isDirectory: () => true });
 const WAY = "Set CLOISTER_WORKSPACE_USER to the user to run as";
 
 test("a bundle given the workspace runs as its owner, by the number the engine gives that user", () => {
-  const user = (info, stat) => workspaceUser({ services: TWO, info, kernel: KERNEL, stat });
+  const user = (info, stat) => workspaceUser({ services: TWO, info, kernel: KERNEL, uid: 1001, stat });
   assert.deepEqual(user(DOCKER, owned(1001, 118)), { user: "1001:118", says: "workspace /w, given to mache, rosary as 1001:118, its owner" });
   assert.deepEqual(user(PODMAN, owned(1001, 118)), { user: "0:0", says: "workspace /w, given to mache, rosary as 0:0, who is you to a rootless engine" });
   // Its image's own, where the engine is another machine: no user is named.
@@ -75,7 +75,7 @@ test("a bundle given the workspace runs as its owner, by the number the engine g
 });
 
 test("where no user can be chosen it is refused, with the way to choose one", () => {
-  const refusal = (info, stat, services = TWO) => workspaceUser({ services, info, kernel: KERNEL, stat });
+  const refusal = (info, stat, services = TWO) => workspaceUser({ services, info, kernel: KERNEL, uid: 1001, stat });
   const given = "workspace /w, given to mache, rosary: ";
   assert.deepEqual(refusal(REMAPPED, owned(1001, 118)), {
     refusal: `${given}the engine remaps its containers' users (userns-remap), and none of them is its owner, 1001:118. ${WAY} (ADR-0078 §3)`,
@@ -87,8 +87,13 @@ test("where no user can be chosen it is refused, with the way to choose one", ()
   assert.deepEqual(refusal(DOCKER, owned(1001, 118), keeper), {
     refusal: `${given}its owner, 1001:118, may not write the volume rosary keeps state in, which is the image's user's. ${WAY} (ADR-0078 §3)`,
   });
-  // To a rootless engine its container's root may.
+  // To a rootless engine its container's root may, who is whoever asks and no one else.
   assert.equal(refusal(PODMAN, owned(1001, 118), keeper).user, "0:0");
+  for (const [uid, gid] of [[0, 0], [1002, 118]]) {
+    assert.deepEqual(refusal(PODMAN, owned(uid, gid)), {
+      refusal: `${given}the engine is rootless, so no user of a container is one of this machine's but you, and its owner is ${uid}:${gid}. ${WAY}, "0:0" for you (ADR-0078 §3)`,
+    });
+  }
   for (const info of [DOCKER, PODMAN]) {
     assert.deepEqual(refusal(info, () => { throw new Error("ENOENT: no such file or directory, stat '/w'"); }), { refusal: `${given}ENOENT: no such file or directory, stat '/w'` });
     assert.deepEqual(refusal(info, () => ({ uid: 1001, gid: 118, isDirectory: () => false })), { refusal: `${given}it is not a directory` });

@@ -463,7 +463,7 @@ async function workspaceRun(text, { root, config, info }) {
   if (services[0].user !== "") return { says: chosenUser(services) };
   const about = await info();
   if (about.status !== 0) return { refusal: `the engine does not say what its containers' users are to this machine${said(about)}` };
-  return workspaceUser({ services, info: jsonOf(about.stdout), kernel: release(), stat: statSync });
+  return workspaceUser({ services, info: jsonOf(about.stdout), kernel: release(), uid: process.getuid(), stat: statSync });
 }
 
 /**
