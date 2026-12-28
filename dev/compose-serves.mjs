@@ -31,7 +31,8 @@
 //      graph`) answers its caller, and answers in no other bundle's network
 //      namespace
 //   8. each container, killed, is started again by `cloister cluster up`, and
-//      its bundle serves as it did
+//      its bundle serves as it did. The gateway is killed last, so what it
+//      lists at the end it has asked of every upstream as that now runs
 //
 // A recipe whose gateway reaches no notme admits no call whatever key it is
 // given (ADR-0053), so it is checked as far as 4.
@@ -352,21 +353,25 @@ async function main([recipe]) {
     }
     check(JSON.stringify(allRun("when the rest is done")) === JSON.stringify(started), "and each is the container that was started");
 
-    // Each container in turn. What a bundle serves is asked of it again once
-    // `cluster up` has started what was killed.
+    // Each container in turn, and one of its bundle's tools once `cluster up`
+    // has started what was killed. The gateway keeps what an upstream lists
+    // for a minute, and its notme's page for longer, so a listing may be from
+    // before the kill, and a call is not. It is killed last: started again, it
+    // has nothing kept, and asks every peer for both.
     const bound = envRowsOf(cluster.bundles.find(({ name }) => name === hostName));
-    for (const [service, { labels }] of Object.entries(services)) {
-      docker("kill", rows.get(service)[0].Id);
+    for (const service of [...Object.keys(services).filter((name) => name !== hostName), hostName]) {
+      docker("kill", containers().get(service)[0].Id);
       await up();
-      const again = await until(30_000, () => ask("tools/list", {}), (answer) => JSON.stringify(names(answer)) === JSON.stringify(wanted));
-      check(names(again).length === wanted.length, `${service} was killed and started again, and the gateway lists ${names(again).length} of the ${wanted.length} tools`);
-      const bundle = labels.find((label) => label.startsWith("cloister.bundle=")).slice("cloister.bundle=".length);
+      const bundle = services[service].labels.find((label) => label.startsWith("cloister.bundle=")).slice("cloister.bundle=".length);
       const edge = edges.find(({ to }) => to === bundle);
       const binding = bound.find(({ connection }) => edge !== undefined && connection === edge.connection)?.name;
       if (!(binding in WORK)) continue;
       const { ok, line } = await until(30_000, () => does(WORK[binding].at(-1)), (answer) => answer.ok);
       check(ok, `${service} was killed and started again: ${line}`);
     }
+    const lists = (answer) => JSON.stringify(names(answer)) === JSON.stringify(wanted);
+    const again = await until(60_000, () => ask("tools/list", {}), lists);
+    check(lists(again), `each was killed and started again, the gateway last, and it lists ${names(again).length} of the ${wanted.length} tools`);
     allRun("once each was killed and started again");
   }
 
