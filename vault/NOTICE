@@ -9,10 +9,10 @@ governs cloister as a whole, per cloister ADR-0010.
 
 Per Apache License 2.0 §4(c), this NOTICE preserves attribution of
 the work's origin. The Apache 2.0 license permitted this lift; the
-original copy in notme remains under Apache 2.0 and is unaffected.
-The two copies may diverge over time; see cloister bead
-`cloister-9ad9eb` and notme bead `notme-9af5dd` for the divergence
-plan.
+original remains under Apache 2.0, in notme's history. notme has since
+deleted its copy (its docs/design/012-vault-retirement.md, 2026-06-25),
+so this directory is the library's one home; see cloister bead
+`cloister-9ad9eb` and notme bead `notme-9af5dd`.
 
 Original source files (Apache 2.0, copyright (c) the same author):
   notme/vault/src/vault.ts

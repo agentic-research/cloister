@@ -20,6 +20,7 @@ import {
   type Injection,
 } from "../../vault/src/inject.ts";
 import { buildDenialAuditEntry } from "../../vault/src/handler.ts";
+import { serviceNameRefusal } from "../../vault/src/vault.ts";
 import { findForbiddenReceiptField } from "./receipt-guard.ts";
 import { describeError, logEvent } from "../obs/log.ts";
 import { hexEncode } from "../wire/hex.ts";
@@ -425,7 +426,12 @@ export async function passthroughToUpstream(
 
 /**
  * Parse `/vault/proxy/<service>/<rest...>` into a service + upstream
- * path. Returns null if the path doesn't match the proxy shape.
+ * path. Returns null if the path doesn't match the proxy shape: one outside
+ * the prefix, and one that names its service as none may be named
+ * (`serviceNameRefusal`, vault/src/vault.ts). Which of the two is not said.
+ * Every rejection on this surface collapses into one constant-time 404, so the
+ * proxy cannot be used to enumerate which services exist, and a reject kind
+ * would be a channel that has to be kept closed rather than a feature.
  *
  * The route wrapper uses this before lease verification so audit logs
  * can include the service name when parsing succeeds.
@@ -446,32 +452,12 @@ export function parseVaultProxyPath(
     // `/vault/proxy/svc/` the base and a slash: one URL for a base that is an
     // origin, which a URL parser writes with its `/`, and two for a base with
     // a path. The receipt records which was asked.
-    return isValidServiceName(tail) ? { service: tail, upstreamPath: "" } : null;
+    return serviceNameRefusal(tail) === null ? { service: tail, upstreamPath: "" } : null;
   }
   const service = tail.slice(0, firstSlash);
   const upstreamPath = tail.slice(firstSlash); // includes leading slash
-  if (!isValidServiceName(service)) return null;
+  if (serviceNameRefusal(service) !== null) return null;
   return { service, upstreamPath };
-}
-
-/**
- * `[a-z0-9][a-z0-9._-]{0,62}` — the service-name grammar from
- * credential-isolation/v1's path-parsing vectors.
- *
- * Case-sensitive by requirement, not by accident. The vector's rationale:
- * "case-sensitivity in service names would create lookup hazards (manifest
- * entries are lowercase by convention; accepting OpenAI would either silently
- * miss the openai entry or silently equate them, both bad)." Rejecting is the
- * only option that is neither silent miss nor silent equate.
- *
- * Rejection is uniform `null` at the call sites, indistinguishable from a
- * malformed prefix. That is deliberate: every rejection on this surface
- * collapses into one constant-time 404 so the proxy cannot be used to
- * enumerate which services exist, so a discriminated reject kind would be a
- * channel that has to be kept closed rather than a feature.
- */
-function isValidServiceName(name: string): boolean {
-  return /^[a-z0-9][a-z0-9._-]{0,62}$/.test(name);
 }
 
 /**

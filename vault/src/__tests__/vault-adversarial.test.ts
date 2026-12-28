@@ -89,7 +89,7 @@ describe("ATTACK: scope escalation via glob injection", () => {
 
 describe("ATTACK: service name injection", () => {
   it("rejects path traversal attempts", async () => {
-    const { validateServiceName } = await getVault();
+    const { serviceNameRefusal } = await getVault();
 
     const attacks = [
       "../admin",
@@ -105,25 +105,25 @@ describe("ATTACK: service name injection", () => {
     ];
 
     for (const attack of attacks) {
-      expect(validateServiceName(attack)).toBe(false);
+      expect(serviceNameRefusal(attack)).not.toBeNull();
     }
   });
 
   it("rejects URL-encoded attacks", async () => {
-    const { validateServiceName } = await getVault();
+    const { serviceNameRefusal } = await getVault();
 
-    expect(validateServiceName("nvd%00admin")).toBe(false);  // null byte
-    expect(validateServiceName("nvd\nadmin")).toBe(false);    // newline
-    expect(validateServiceName("nvd\tadmin")).toBe(false);    // tab
-    expect(validateServiceName("nvd admin")).toBe(false);     // space
+    expect(serviceNameRefusal("nvd%00admin")).not.toBeNull();  // null byte
+    expect(serviceNameRefusal("nvd\nadmin")).not.toBeNull();    // newline
+    expect(serviceNameRefusal("nvd\tadmin")).not.toBeNull();    // tab
+    expect(serviceNameRefusal("nvd admin")).not.toBeNull();     // space
   });
 
   it("rejects control characters", async () => {
-    const { validateServiceName } = await getVault();
+    const { serviceNameRefusal } = await getVault();
 
     for (let i = 0; i < 32; i++) {
       const name = "nvd" + String.fromCharCode(i) + "admin";
-      expect(validateServiceName(name)).toBe(false);
+      expect(serviceNameRefusal(name)).not.toBeNull();
     }
   });
 });
@@ -415,24 +415,6 @@ describe("ATTACK: cross-service credential isolation", () => {
     expect(out.headers).toContainEqual(["x-api-key-a", "secret-A"]);
     // A header the caller sent is the caller's, not another service's vault entry.
     expect(out.headers.filter(([, v]) => v === "secret-B")).toEqual([["x-api-key-b", "secret-B"]]);
-  });
-});
-
-// ═══════════════════════════════════════════════════════════════════════════
-// ATTACK 8: Error message credential leak
-// Attacker's goal: trigger an error that includes the API key in the message
-// ═══════════════════════════════════════════════════════════════════════════
-
-describe("ATTACK: error message credential extraction", () => {
-  it("forbidden error does not reveal allowed patterns", async () => {
-    const { buildErrorResponse } = await getVault();
-
-    const err = buildErrorResponse("forbidden", "attacker:evil", "nvd", NVD_CRED);
-    const json = JSON.stringify(err);
-
-    expect(json).not.toContain(SECRET_KEY);
-    expect(json).not.toContain("repo:org/venturi");  // don't reveal scope patterns
-    expect(json).not.toContain(NVD_CRED.upstream);   // don't reveal upstream URL
   });
 });
 

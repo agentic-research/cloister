@@ -1579,7 +1579,12 @@ struct HarnessTarget {
 
 struct VaultProxyService {
   # Logical service name — matches `/vault/proxy/<name>/<rest>`.
-  name @0 :Text;
+  #
+  # A request names the service by it, so what it may be is one rule
+  # (`serviceNameRefusal`, vault/src/vault.ts), the one the route reads a
+  # request's path by. `cloister cluster generate` refuses any other, and so
+  # does the gateway when it starts (ADR-0082, amended 2026-12-28).
+  name @0 :Text $Traits.doc("The service's name, as the path of a request for it gives it: 1 to 63 lower-case letters, digits, dots, underscores and hyphens, the first a letter or a digit.");
 
   # Upstream base URL; the route appends `<rest>` from the inbound path.
   #

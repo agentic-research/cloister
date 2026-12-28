@@ -23,10 +23,9 @@
 //      blanket-denying everything).
 //
 //   2. Out-of-slice read: compromised bundle attempts to read ANOTHER
-//      slice's credential → denied at the vault gate. The credential
-//      bytes never appear in the caller's response, even at debug log
-//      level (vault's buildErrorResponse deliberately omits the cred
-//      param's value).
+//      slice's credential → denied at the vault gate. The answer holds
+//      the kind of refusal and the service's name, and nothing of the
+//      credential.
 //
 //   3. Glob injection: compromised bundle attempts to escape its slice
 //      by smuggling glob metacharacters in its identity string →
@@ -41,16 +40,15 @@
 // References:
 //   - ADR-0013 (slice-grant enforcement) — the architectural model
 //   - ADR-0010 (vault + bundle clusters) — the framing this demo loads
-//   - vault/src/vault.ts — checkAccess + buildErrorResponse (the gate)
+//   - vault/src/vault.ts — checkAccess (the gate)
+//   - src/vault-store.ts — the vault that asks it, and answers
 //   - vault/src/crypto.ts — envelope encryption (the at-rest property)
 //   - notme/docs/design/009-identity-gated-runtime.md — substrate model
 
+import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import {
-  checkAccess,
-  buildErrorResponse,
-  type StoredCredential,
-} from "../../vault/src/vault.ts";
+import { checkAccess, type StoredCredential } from "../../vault/src/vault.ts";
+import { heldLifeline, refusal } from "../helpers/vault-outcome.ts";
 import {
   deriveKEK,
   encrypt,
@@ -150,28 +148,27 @@ describe("prompt-injection demo — scenario 2: out-of-slice read", () => {
       "out-of-slice access must be denied — this is the load-bearing claim").toBe(false);
   });
 
-  it("the denial response does not contain the credential bytes", () => {
-    // buildErrorResponse takes the credential as an argument but
-    // deliberately ignores it (see vault.ts:120-124). This test pins
-    // that contract: even if a future refactor accidentally surfaces
-    // _cred, the assertion will fail loudly.
-    const response = buildErrorResponse(
-      "forbidden",
-      "bundle:test-app:malicious-payload",
+  it("the denial response does not contain the credential bytes", async () => {
+    // The vault that holds the credential, asked for it by the compromised
+    // bundle under the fingerprint it was stored for.
+    const peer = "c".repeat(64);
+    const vault = env.VAULT_STORE!.get(env.VAULT_STORE!.idFromName("prompt-injection"));
+    await vault.putCredential(peer, "github-pat", githubPatCred);
+
+    const response = refusal(await vault.proxyRequest(
+      peer,
       "github-pat",
-      githubPatCred,
-    );
+      "bundle:test-app:malicious-payload",
+      new Request("https://gateway.test/", { method: "GET" }),
+      { injection: { kind: "authorizationBearer" }, upstreamBaseUrl: githubPatCred.upstream, upstreamPath: "", rateLimitPerMinute: 0 },
+      heldLifeline(),
+    ));
 
-    const serialized = JSON.stringify(response);
-    expect(serialized).not.toContain(githubPatCred.credential);
-    // Nor the header the vault would inject it in (authorizationBearer).
-    expect(serialized).not.toContain("Authorization");
-    expect(serialized).not.toContain("Bearer");
-    expect(serialized).not.toContain("api.github.com");
-
-    // The response should be the minimum useful for the caller —
-    // error type + service name. Nothing else.
-    expect(response).toEqual({ error: "forbidden", service: "github-pat" });
+    // The minimum useful for the caller: the kind of refusal and the service's
+    // name. Not the secret, nor the header it would be injected in, nor the
+    // upstream it is for, nor whom it admits.
+    expect(response.status).toBe(404);
+    expect(await response.text()).toBe('{"error":"not_found","service":"github-pat"}');
   });
 });
 

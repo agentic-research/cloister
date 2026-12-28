@@ -21,13 +21,13 @@
 //
 // What this file wraps:
 //
-//   The pure library code in `vault/src/{vault,crypto,handler}.ts` (lifted
-//   from notme/vault/ per cloister-9ad9eb, AGPL-3.0). Those files are
-//   storage-and-runtime-agnostic — they take an injected `VaultStorage`
-//   interface. This DO supplies the SQLite-backed storage, derives the
-//   KEK via `vault/src/kek-source.ts` (URL-driven; supports env:// and,
-//   through the helper, keychain:// and http(s)://), and exposes the methods callers
-//   need. See ADR-0014 for the KEK-source design.
+//   The library in `vault/src/` (lifted from notme/vault/ per
+//   cloister-9ad9eb, AGPL-3.0): what a service may be named, what a credential
+//   may be, which callers it admits, how it is sealed and how it is injected.
+//   Those files keep nothing. This DO keeps the rows in its SQLite, derives
+//   the KEK via `vault/src/kek-source.ts` (URL-driven; supports env:// and,
+//   through the helper, keychain:// and http(s)://), and exposes the methods
+//   callers need. See ADR-0014 for the KEK-source design.
 //
 // What this file does NOT wrap (deliberate):
 //
@@ -129,9 +129,9 @@ import {
   buildErrorResponse,
   checkAccess,
   secretRefusal,
+  serviceNameRefusal,
   validateCredentialPayload,
   type StoredCredential,
-  type VaultStorage,
 } from "../vault/src/vault.ts";
 import { buildDenialAuditEntry } from "../vault/src/handler.ts";
 import {
@@ -503,22 +503,6 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
     else this.inflightBySubject.set(subjectFp, next);
   }
 
-  /**
-   * Build the storage adapter the pure `vault/` library expects, bound
-   * to a specific verified subject fingerprint. Every (subjectFp,
-   * service) tuple is its own row; the adapter scopes all CRUD to that
-   * subject so the library never sees cross-subject data.
-   */
-  #storageFor(subjectFp: string): VaultStorage {
-    return {
-      get: (service: string) => this.#readRow(subjectFp, service),
-      put: (service: string, cred: StoredCredential) =>
-        this.#writeRow(subjectFp, service, cred),
-      delete: (service: string) => this.#deleteRow(subjectFp, service),
-      list: () => this.#listRows(subjectFp),
-    };
-  }
-
   async putCredential(
     subjectFp: string,
     service: string,
@@ -534,7 +518,10 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
     // write while queueing every co-resident call.
     const v = validateCredentialPayload(cred);
     if (!v.ok) throw new Error(`vault: rejected credential — ${v.reason}`);
-    await this.#storageFor(subjectFp).put(service, cred);
+    // Under a name no request can give, it would never be asked for.
+    const named = serviceNameRefusal(service);
+    if (named !== null) throw new Error(`vault: rejected credential — service ${JSON.stringify(service)} ${named}`);
+    await this.#writeRow(subjectFp, service, cred);
   }
 
   async getCredentialMetadata(
@@ -665,7 +652,7 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
         kind:     "refused",
         response: errorResponse(
           429,
-          JSON.stringify(buildErrorResponse("rate_limited", callerSub, service, null)),
+          JSON.stringify(buildErrorResponse("rate_limited", service)),
           { "retry-after": "1" },
         ),
       };
@@ -686,7 +673,7 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
         kind:     "refused",
         response: errorResponse(
           429,
-          JSON.stringify(buildErrorResponse("rate_limited", callerSub, service, null)),
+          JSON.stringify(buildErrorResponse("rate_limited", service)),
           { "retry-after": String(budget.retryAfterSec) },
         ),
       };
@@ -709,7 +696,7 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
         kind:     "refused",
         response: errorResponse(
           429,
-          JSON.stringify(buildErrorResponse("rate_limited", callerSub, service, null)),
+          JSON.stringify(buildErrorResponse("rate_limited", service)),
           { "retry-after": String(rate.retryAfterSec) },
         ),
       };
@@ -773,7 +760,7 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
         kind:     "refused",
         response: errorResponse(
           404,
-          JSON.stringify(buildErrorResponse("not_found", callerSub, service, null)),
+          JSON.stringify(buildErrorResponse("not_found", service)),
         ),
       };
     }
@@ -783,10 +770,9 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
     const allowedSubs = JSON.parse(row[0].allowed_subs_json) as string[];
 
     if (!checkAccess(allowedSubs, callerSub)) {
-      // Byte-identical to the no-row branch above. `buildErrorResponse`
-      // omits `_cred` by construction (pinned by
-      // test/security/prompt-injection.test.ts scenario 2), so this
-      // path cannot leak upstream / headers / allowedSubs into the wire.
+      // Byte-identical to the no-row branch above: what a refusal says is
+      // written from its kind and the service's name alone, so this path
+      // puts nothing of the row on the wire.
       console.log(JSON.stringify(buildDenialAuditEntry({
         event: "credential_denied",
         subjectFp,
@@ -797,7 +783,7 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
         kind:     "refused",
         response: errorResponse(
           404,
-          JSON.stringify(buildErrorResponse("not_found", callerSub, service, null)),
+          JSON.stringify(buildErrorResponse("not_found", service)),
         ),
       };
     }
@@ -816,7 +802,7 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
         kind:     "refused",
         response: errorResponse(
           404,
-          JSON.stringify(buildErrorResponse("not_found", callerSub, service, null)),
+          JSON.stringify(buildErrorResponse("not_found", service)),
         ),
       };
     }
@@ -1270,7 +1256,7 @@ function assertSubjectFp(subjectFp: string): void {
     throw new Error("vault: subjectFp is required and must be non-empty");
   }
   // Reject control characters — same family of injection concerns as
-  // checkAccess (vault/src/vault.ts:137). subject_fp goes straight into
+  // checkAccess (vault/src/vault.ts). subject_fp goes straight into
   // a SQL parameter, so the SQL driver handles quoting, but a control
   // char in here is a sign of upstream mishandling.
   if (/[\x00-\x1f]/.test(subjectFp)) {
