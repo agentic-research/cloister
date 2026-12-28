@@ -380,7 +380,7 @@ test("a lock rewrite keeps the row of each image cluster.toml declares, carrying
     }));
     const bundles = [["db", DB], ["orders", ORDERS], ["web", "ghcr.io/example/web:2"]];
     const text = `[metadata]\nname = "carry"\nversion = "0.1.0"\n${bundles.map(([name, image]) =>
-      `\n[[bundles]]\nname = "${name}"\nkind = "external"\n\n[bundles.external]\nimage = "${image}"\n`).join("")}`;
+      `\n[[bundles]]\nname = "${name}"\nkind = "external"\ntier = "cluster"\n\n[bundles.external]\nimage = "${image}"\n`).join("")}`;
     const toml = await parseTomlToCluster(text);
     // A writer that resolves no image (`cloister add`) keeps every declared image's row as it was.
     const kept = carryRootfsFromPreviousLock(path, { schema: LOCK_SCHEMA }, toml);

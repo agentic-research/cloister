@@ -374,6 +374,47 @@ Hard contract 1 stands, and is still tested through the file: the roundtrip
 test renders a `cluster.ts`, imports it, and writes the Cluster it exports back
 as TOML.
 
+## Amendment (2026-12-28): what `cluster.toml` alone decides is the parser's to hold
+
+Hard contract 2 puts semantic checks on top of the schema. capnp has no
+required field and holds no field to another, so what `cluster.capnp` asks of a
+cluster beyond its shape is such a check, and each was written where it was
+first needed: in the parser, in a function of `src/manifest/cluster-types.ts`
+(`validateCluster`), or in `lint:bundle-isolation`.
+
+The lint reads the clusters of this repository. An operator's `cluster.toml` is
+in a directory of its own, and what reads it is `cloister`, whose every command
+reads it through the parser (`parseTomlToCluster`). So a rule that the file
+alone decides is the parser's, and what breaks it is refused by name in every
+cluster:
+
+| What a cluster is held to | Held by |
+|---|---|
+| A bundle has a name | the parser's required fields (check 4z) |
+| A hypervisor-tier bundle, as one that names no tier is, says why it is one (ADR-0011) | `assertIsolation`, `cli/lib/cluster/isolation.mjs` |
+| A cluster-tier bundle lists no credential binding (ADR-0013) | `assertIsolation` |
+| An `executionMode` is one the host runtime implements, and `process` says why (ADR-0048, ADR-0062) | `assertIsolation` |
+| An input's `trustedTier` is its host's tier (ADR-0030 §A5, ADR-0089 §5) | `inputHosts`, `cli/lib/cluster/hosts.mjs` |
+| A tenant reaches a bundle that runs once per tenant (ADR-0034, ADR-0078 §6) | `assertTenants`, `cli/lib/cluster/connections.mjs` |
+
+`validateCluster` is gone, and so are the lint's invariants 3, 6, 8 and 9, whose
+numbers are not used again.
+
+A bundle may leave `executionMode` out. One that a compose file or a pod runs is
+not started by the host runtime and needs none, and `cloister runtime plan`
+refuses to write a launch plan for one without it.
+
+**What stays the lint's** is what the file alone does not decide, which is what
+the rendered config, the lock and this repository's files say of it, and what
+this repository asks of its own clusters: each bundle declares a mode, a
+`process` bundle's reason names its exit (ADR-0080), and a tenant row reaches a
+bundle that an input runs in, the one of the row's name or one that runs once
+per tenant (Inv 7). It also holds a confinement facet to LLO's schema (Inv 11),
+which the CLI does not carry.
+
+Held by `cli/test/cluster/isolation.test.mjs`, `hosts.test.mjs` and
+`per-tenant-placements.test.mjs`.
+
 ## Tracking
 
 - Bead: `cloister-ae06f3` (this ADR + impl).

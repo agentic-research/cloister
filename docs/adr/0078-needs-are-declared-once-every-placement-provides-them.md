@@ -41,6 +41,9 @@ Amended again 2026-12-27 (§5): a port its program serves on loopback alone says
 so, and each placement presents it
 ([ADR-0091](0091-a-port-served-on-loopback-alone-is-presented-by-its-placement.md)).
 
+Amended 2026-12-28 (§6): a bundle that runs once per tenant has a tenant that
+reaches it, or it is refused.
+
 ## Context
 
 Cloister is a hypervisor, and a hypervisor of hypervisors. The gateway runs
@@ -427,6 +430,16 @@ Every placement gives each tenant an instance of its own, or refuses by name
 
 A launch plan starts one instance, whatever places the bundle, so
 `runtime plan` refuses a `perTenant` bundle too.
+
+**Amended 2026-12-28: a bundle that runs once per tenant has a tenant.** Compose
+named an instance for each tenant that reaches the bundle, and wrote one that no
+tenant reaches as a single service of the bundle's own name, as it writes a
+bundle that runs once. Such a bundle is refused when cluster.toml is parsed. A
+tenant reaches it as ADR-0075 §12 has it: the binding of its `tenantDispatch`
+row names an env row bound to a connection to the bundle. The refusal says which
+of the two there are. One function answers which tenants reach a bundle, for the
+check and for the compose file (`placedTenants`,
+`cli/lib/cluster/connections.mjs`), so what passes has an instance to run.
 
 Held by `cli/test/cluster/per-tenant-placements.test.mjs`.
 

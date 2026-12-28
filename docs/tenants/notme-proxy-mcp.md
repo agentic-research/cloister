@@ -156,8 +156,8 @@ gateway sends that capnp in an HTTP body (ADR-0075 §12).
 ## Why hypervisor tier
 
 The three-criterion test (ADR-0011) is satisfied on all three counts, and the
-`hypervisorRationale` field records it because Inv 3 of
-`lint:bundle-isolation` refuses a hypervisor bundle that does not:
+`hypervisorRationale` field records it because the parser refuses a
+hypervisor-tier bundle that does not:
 
 | Criterion | Why it holds |
 |---|---|

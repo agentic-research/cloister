@@ -622,7 +622,9 @@ grant its service bindings only as external services, and say so.
 `cluster.capnp`, which never renumbers (ADR-0004), and are always empty: the
 parser refuses a `[[wires]]` row or key, `cluster-to-toml` refuses a cluster
 that carries one, and so does `validateCluster`. The published cluster.toml
-schema no longer defines `wires`.
+schema no longer defines `wires`. *(Since 2026-12-28 Inv 9's rule is the
+parser's, and `validateCluster` is gone: [ADR-0025](0025-bidi-toml-pipeline.md),
+amended.)*
 
 ### 13. Amendment (2026-12-04): one name per connection, bound
 

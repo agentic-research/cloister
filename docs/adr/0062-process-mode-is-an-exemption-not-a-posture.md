@@ -192,3 +192,15 @@ From ADR-0080 on:
   reference" alternative deferred above, now that every exemption has a
   rationale;
 - the STRUCTURAL, CONTINGENT and UNDECIDED labels are retired.
+
+## Amendment (2026-12-28): every cluster is asked for the reason
+
+Decision 2's rail read this repository's clusters. The parser holds its rule
+now, and Inv 13's list of modes, for every cluster `cloister` reads
+([ADR-0025](0025-bidi-toml-pipeline.md), amended 2026-12-28): an
+`executionMode` that the host runtime does not implement is refused by name, and
+so is `process` with no `executionModeRationale`. As in decision 2, what is
+checked is that a reason is there.
+
+Inv 13 keeps the rest, for this repository's clusters: each bundle declares a
+mode, and the reason a `process` bundle gives names its exit (ADR-0080).

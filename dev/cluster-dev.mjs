@@ -159,7 +159,7 @@ const RESERVED_INSPECTOR_PORTS = new Set(
     .map(([, v]) => parsePositiveInt(v, INSPECTOR_PORT_BASE)),
 );
 
-// ── Load + validate the cluster manifest ──────────────────────────────────
+// ── Load the cluster, as the parser reads cluster.toml ────────────────────
 
 const INPUT_PATH = resolve(REPO, "src/generated/cluster.ts");
 if (!existsSync(INPUT_PATH)) {
@@ -170,8 +170,6 @@ if (!existsSync(INPUT_PATH)) {
 
 const mod = await import(pathToFileURL(INPUT_PATH).href);
 const cluster = mod.cluster;
-const { validateCluster } = await import(pathToFileURL(resolve(REPO, "src/manifest/cluster-types.ts")).href);
-validateCluster(cluster);
 
 /**
  * The address an env row bound to a connection holds when the bundles run on

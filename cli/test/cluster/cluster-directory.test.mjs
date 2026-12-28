@@ -212,7 +212,7 @@ test("a scaffold's artifacts pull lists the images its own lock pins, whichever 
 /** The cluster.toml of a cluster with one bundle, `api`, which runs `image`. */
 const running = (image) => [
   "[metadata]", 'name = "shop"', 'version = "0.1.0"', "",
-  "[[bundles]]", 'name = "api"', 'kind = "external"', "",
+  "[[bundles]]", 'name = "api"', 'kind = "external"', 'tier = "cluster"', "",
   "[bundles.external]", `image = "${image}"`, "",
 ].join("\n");
 

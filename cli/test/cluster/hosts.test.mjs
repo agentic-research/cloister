@@ -1285,7 +1285,7 @@ test("an edge out of a host whose command line is not read is none: --debug-port
 //
 // An input runs in the bundle its `tenancy.host` names, or else in the
 // bundle of its own name; with neither, outside the cluster. One function
-// reads it (`inputHosts`), for the parser, compose and lint Inv 6, 7 and 10.
+// reads it (`inputHosts`), for the parser, compose and lint Inv 7 and 10.
 
 /** An `[inputs.<name>]` table, with `tenancy` keys when given. */
 function input(name, tenancy = "") {
@@ -1365,6 +1365,26 @@ const INPUT_REFUSALS = [
     () => parse(host(), input("a", 'sharesHostWith = ["b"]'), input("b", 'host = "edge"')),
     '[inputs.a.tenancy] sharesHostWith names "b", but "a" runs in no bundle of the cluster and "b" runs in "edge". Inputs that share a host run in one bundle: give both the same host (ADR-0089 §5)',
   ],
+  [
+    "a trusted tier when it runs in no bundle",
+    () => parse(host(), input("a", "trustedTier = true")),
+    '[inputs.a.tenancy] trustedTier = true, and "a" runs in no bundle of the cluster. An input\'s tier is its host\'s: name the hypervisor-tier bundle it runs in as its host, or remove trustedTier (ADR-0030 §A5)',
+  ],
+  [
+    "a trusted tier when its host is of the cluster tier",
+    () => parse(host(), input("a", 'host = "edge"\ntrustedTier = true')),
+    '[inputs.a.tenancy] trustedTier = true, and "a" runs in "edge", which is of the cluster tier. An input\'s tier is its host\'s: name the hypervisor-tier bundle it runs in as its host, or remove trustedTier (ADR-0030 §A5)',
+  ],
+  [
+    "no trusted tier when its host is of the hypervisor tier",
+    () => parse(host({ tier: "hypervisor", extra: RATIONALE }), input("a", 'host = "edge"')),
+    '"a" runs in "edge", which is of the hypervisor tier, and [inputs.a.tenancy] does not say so. An input\'s tier is its host\'s: write trustedTier = true, or run the input in a cluster-tier bundle (ADR-0030 §A5)',
+  ],
+  [
+    "no tenancy when the bundle of its name is of the hypervisor tier",
+    () => parse(host({ tier: "hypervisor", extra: RATIONALE }), input("edge")),
+    '"edge" runs in "edge", which is of the hypervisor tier, and [inputs.edge.tenancy] does not say so. An input\'s tier is its host\'s: write trustedTier = true, or run the input in a cluster-tier bundle (ADR-0030 §A5)',
+  ],
 ];
 
 for (const [what, run, message] of INPUT_REFUSALS) {
@@ -1372,6 +1392,26 @@ for (const [what, run, message] of INPUT_REFUSALS) {
     await assert.rejects(run(), literal(message));
   });
 }
+
+test("an input that runs in a hypervisor-tier bundle says so, and one whose host is refused is named for that alone", async () => {
+  const trusted = await parse(host({ tier: "hypervisor", extra: RATIONALE }), input("a", 'host = "edge"\ntrustedTier = true'));
+  assert.deepEqual(inputHosts(trusted.inputs, trusted.bundles).problems, []);
+  const { problems } = inputHosts([{ name: "a", tenancy: { host: "edg", trustedTier: true } }], trusted.bundles);
+  assert.deepEqual(problems.map((p) => p.slice(0, 32)), ['[inputs.a.tenancy] host = "edg",'], problems.join("\n"));
+});
+
+test("sharesHostWith places no input, so none is carried into a hypervisor-tier bundle by naming one that runs there (cloister-93132f)", async () => {
+  // Until ADR-0089 §5's amendment (2026-12-08) an input that named no host was
+  // placed where the one it named ran, past the check of its tier.
+  await assert.rejects(
+    parse(host({ tier: "hypervisor", extra: RATIONALE }), input("notme", 'host = "edge"\ntrustedTier = true'), input("tool", 'sharesHostWith = ["notme"]')),
+    (error) => {
+      assert.ok(error.message.includes('[inputs.tool.tenancy] sharesHostWith names "notme", but "tool" runs in no bundle of the cluster and "notme" runs in "edge"'), error.message);
+      assert.ok(!error.message.includes('"tool" runs in "edge"'), error.message);
+      return true;
+    },
+  );
+});
 
 test("a tenancy key the schema does not define is refused, not dropped", async () => {
   await assert.rejects(parse(host(), input("a", 'hots = "edge"')), /cluster\.toml declares .*hots.*which the cluster\.toml schema does not define/);

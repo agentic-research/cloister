@@ -84,10 +84,14 @@
 //           sends the key helper, KEK_HELPER_TOKEN, when the host declares
 //           it (ADR-0019, amended 2026-12-23).
 //
-//   Inv 3 — Every bundle in cluster.toml MUST declare a tier AND, if
-//           tier=hypervisor, a non-empty hypervisorRationale per math-
-//           friend gap 1. The capnp schema enforces tier presence; the
-//           rationale gate makes tier promotion a code-review event.
+//   Inv 3, 6, 8 and 9 — The parser's, for every cluster it reads, since
+//           cluster.toml alone decides them (ADR-0025, amended
+//           2026-12-28): what a bundle's tier asks of it
+//           (cli/lib/cluster/isolation.mjs), the bundle an input runs in
+//           and the tier it says it has (`inputHosts`, hosts.mjs), and
+//           that a tenant reaches a bundle that runs once per tenant
+//           (`assertTenants`, connections.mjs). The rail reads clusters
+//           the parser has read, and the numbers are not used again.
 //
 //   Inv 4 — Cluster-tier bundles' service bindings MUST resolve to one
 //           of two legitimate targets:
@@ -115,9 +119,9 @@
 //           a service binding to another hypervisor without ever
 //           appearing in the declared graph. Inv 5 closes that.
 //
-// The four checks that read edges (Inv 4, 5, 7, 9) read connections and
-// the env rows bound to them. Those were `[[wires]]` rows until ADR-0075
-// §9 wrote every wire as a connection: a wire's `binding` is the env row.
+// The three checks that read edges (Inv 4, 5, 7) read connections and the
+// env rows bound to them. Those were `[[wires]]` rows until ADR-0075 §9
+// wrote every wire as a connection: a wire's `binding` is the env row.
 //
 // Hypervisor-tier bundles get a pass on Inv 1, 2, 4 and 17 because they
 // are the bundles ADR-0011's three-criterion test puts in charge of
@@ -135,7 +139,7 @@
 // such name is declared by hand, each binding to an `external` or `network`
 // service is named in cluster.toml, no external service is bound under two
 // names, and the config carries no address of its own, as an external
-// service's or as a URL. Inv 6-18 are described where they are checked.
+// service's or as a URL. Inv 7 and 10-18 are described where they are checked.
 //
 // A Worker is joined to a bundle by host and name (ADR-0089 §2): the config
 // is one bundle's workerd, and holds that bundle's own Worker and the Workers
@@ -1154,112 +1158,6 @@ function checkInvariant2Token(host, violations) {
   return declared;
 }
 
-function checkInvariant3(cluster, violations) {
-  for (const b of cluster.bundles ?? []) {
-    if (!b.tier) {
-      violations.push(
-        `lint-bundle-isolation: bundle "${b.name}" in cluster.toml missing ` +
-        `tier classification — Inv 3, ADR-0011.`,
-      );
-      continue;
-    }
-    if (b.tier !== "hypervisor" && b.tier !== "cluster") {
-      violations.push(
-        `lint-bundle-isolation: bundle "${b.name}" has unknown tier ` +
-        `"${b.tier}" — must be "hypervisor" or "cluster" (Inv 3, ADR-0011).`,
-      );
-      continue;
-    }
-    // Per math-friend gap 1: tier=hypervisor inherits Inv 1 / Inv 2 /
-    // Inv 4 exemptions, so promotion to hypervisor needs an explicit
-    // justification visible in code review.
-    if (b.tier === "hypervisor") {
-      const rationale = b.hypervisorRationale ?? "";
-      if (rationale.trim().length === 0) {
-        violations.push(
-          `lint-bundle-isolation: bundle "${b.name}" is tier=hypervisor ` +
-          `but hypervisorRationale is empty — Inv 3, ADR-0011 three-` +
-          `criterion test. Promotion to hypervisor inherits the Inv 1/2/4 ` +
-          `exemptions and must be explicitly justified in the manifest. ` +
-          `Add a non-empty hypervisorRationale = "..." field explaining ` +
-          `(a) the trust-mediation role, (b) the multi-bundle blast ` +
-          `radius, and (c) the singleton property.`,
-        );
-      }
-    }
-  }
-}
-
-/**
- * Invariant 6 (ADR-0030 §A5, ADR-0089 §5): every input's host is read by
- * the parser's own function, `inputHosts`: the bundle its `tenancy.host`
- * names, or else the bundle of its own name. An input with neither runs
- * outside the cluster, and nothing places it on the gateway (§5, amended
- * 2026-12-08). This rail reads the cluster as given, so what that function
- * refuses (a retired key with a value, a host that is no bundle, inputs that
- * say they share a host and do not run in one) is a violation here too.
- *
- * An input's trusted tier is its host's:
- *
- *   - tenancy.trustedTier = true   → the input runs in a hypervisor-tier
- *                                    bundle (trusted-tier bundles carry
- *                                    hypervisor-layer bindings per
- *                                    ADR-0013). An input that runs in no
- *                                    bundle of the cluster has no tier to be
- *                                    trusted with.
- *   - tenancy.trustedTier = false  → the input does not run in a
- *                                    hypervisor-tier bundle (tool-bundle
- *                                    workers are sandboxed per the
- *                                    slice-grant model).
- *
- * Every input is held to it however its host was read: declared, by name,
- * or shared with another input. None is exempt.
- *
- * Skipped (no-op) when the cluster has no inputs declared.
- */
-function checkInvariant6(cluster, violations) {
-  const bundles = cluster.bundles ?? [];
-  const bundleByName = new Map(bundles.map((b) => [b.name, b]));
-  const { hosts, problems } = inputHosts(cluster.inputs ?? [], bundles);
-  for (const p of problems) violations.push(`lint-bundle-isolation: ${p}. Inv 6, ADR-0030 §A5.`);
-
-  for (const input of cluster.inputs ?? []) {
-    const trustedTier = input.tenancy?.trustedTier === true;
-    const host = hosts.get(input.name);
-    if (host === undefined) {
-      if (trustedTier) {
-        violations.push(
-          `lint-bundle-isolation: input "${input.name}" declares ` +
-          `tenancy.trustedTier=true but runs in no bundle of the cluster ` +
-          `(no tenancy.host, and no bundle named "${input.name}"). The tier ` +
-          `is its host's: name a hypervisor-tier host, or remove trustedTier. ` +
-          `Inv 6, ADR-0030 §A5.`,
-        );
-      }
-      continue;
-    }
-    const tier = bundleByName.get(host)?.tier;
-    if (trustedTier && tier !== "hypervisor") {
-      violations.push(
-        `lint-bundle-isolation: input "${input.name}" declares ` +
-        `tenancy.trustedTier=true but runs in "${host}", whose tier is ` +
-        `"${tier}". Trusted-tier inputs MUST run in a hypervisor-tier ` +
-        `bundle per ADR-0013 / threat-model §13.7.4. Inv 6, ADR-0030 §A5.`,
-      );
-    }
-    if (!trustedTier && tier === "hypervisor") {
-      violations.push(
-        `lint-bundle-isolation: input "${input.name}" runs in "${host}" ` +
-        `(a hypervisor-tier bundle) but tenancy.trustedTier is not true. ` +
-        `Either flip trustedTier to acknowledge the trust grant, or move ` +
-        `the input to a cluster-tier bundle. Its host is ${
-          (input.tenancy?.host ?? "") !== "" ? "declared (tenancy.host)" : "the bundle of its name"
-        }. Inv 6, ADR-0030 §A5.`,
-      );
-    }
-  }
-}
-
 /**
  * The names bundles read through connections (ADR-0075 §9): every env row
  * bound to a connection, with the connection. What a `[[wires]]` row's
@@ -1351,7 +1249,7 @@ function checkInvariant7(cluster, bindings, violations) {
   }
   const perTenant = new Set(bundles.filter((b) => b.perTenant === true).map((b) => b.name));
   // The bundles inputs run in, read as the parser reads them (`inputHosts`,
-  // ADR-0089 §5). Inv 6 reports what that reading refuses.
+  // ADR-0089 §5), which refuses what that reading does.
   const { byHost } = inputHosts(inputs, bundles);
 
   for (const route of tenantDispatchRoutes) {
@@ -1393,108 +1291,9 @@ function checkInvariant7(cluster, bindings, violations) {
   }
 }
 
-/**
- * Invariant 8 (ADR-0034 / cloister-cedcf3 Phase 2): a bundle declaring
- * `perTenant = true` MUST have a `tenantDispatch` route declared in
- * `cluster.routes`. Otherwise the per-tenant declaration is a no-op —
- * the operator asked for tenant-scoped instances but provided no way to
- * route external traffic to them.
- *
- * Stricter sub-check: if a `tenantDispatch` route exists, at least ONE
- * of its tenants' `binding` values SHOULD reach the perTenant bundle.
- * This invariant implements only the existence check; Inv 9 walks the
- * binding → connection → bundle chain.
- *
- * Per `docs/reference/tenancy-model.md`. The substrate's `perTenant`
- * field (cluster.capnp Bundle.perTenant @8) signals to emit-compose
- * Phase 2 that one container per tenant should be emitted; this lint
- * catches the typo / forgotten-route case at the manifest layer instead
- * of surfacing as silent absence at boot.
- *
- * Skipped (no-op) when no perTenant bundles exist (pre-cedcf3
- * deployments are back-compat by construction).
- */
-function checkInvariant8(cluster, violations) {
-  const bundles = cluster.bundles ?? [];
-  const perTenantBundles = bundles.filter((b) => b.perTenant === true);
-  if (perTenantBundles.length === 0) return; // no-op for non-multi-tenant
-
-  const routes = cluster.routes ?? [];
-  const hasTenantDispatch = routes.some((r) => r.kind?.tenantDispatch);
-  if (!hasTenantDispatch) {
-    for (const b of perTenantBundles) {
-      violations.push(
-        `lint-bundle-isolation: bundle "${b.name}" declares perTenant = true but ` +
-        `cluster.routes has NO tenantDispatch route — Inv 8, ADR-0034 / cloister-cedcf3. ` +
-        `Add a [[routes]] entry with kind = "tenantDispatch" OR remove the ` +
-        `perTenant flag from this bundle.`,
-      );
-    }
-  }
-}
-
-/**
- * Invariant 9 (ADR-0034 / cloister-cedcf3 Phase 2 piece 3): each
- * perTenant=true bundle must be the target of at least one connection
- * bound to an env row whose name appears as a `tenantDispatch` row's
- * `binding`. Otherwise the perTenant declaration is reachable only via
- * direct in-cluster bindings — external traffic can't dispatch to a
- * per-tenant instance of the bundle.
- *
- * The chain Inv 9 enforces:
- *
- *   tenantDispatch row.binding ──► an env row of that name, bound to a connection
- *                                   └─► a target of that connection == this perTenant bundle
- *
- * Without this chain, an operator might declare `perTenant=true` and a
- * tenantDispatch route, but point their tenantDispatch rows at a
- * DIFFERENT bundle. Inv 8 catches the no-route case; Inv 9 catches the
- * wrong-route case.
- *
- * Skipped (no-op) when there are no perTenant bundles OR no
- * tenantDispatch routes (Inv 8 covers those edges).
- */
-function checkInvariant9(cluster, bindings, violations) {
-  const bundles    = cluster.bundles ?? [];
-  const routes     = cluster.routes ?? [];
-  const perTenantBundles = bundles.filter((b) => b.perTenant === true);
-  const tenantDispatchRoutes = routes.filter((r) => r.kind?.tenantDispatch);
-
-  // Both sides empty → Inv 8 handles edges; here just no-op.
-  if (perTenantBundles.length === 0) return;
-  if (tenantDispatchRoutes.length === 0) return; // Inv 8 already flagged
-
-  // Build the set of bindings referenced by any tenantDispatch row.
-  const dispatchedBindings = new Set();
-  for (const route of tenantDispatchRoutes) {
-    const tenants = route.kind.tenantDispatch.tenants ?? [];
-    for (const row of tenants) {
-      if (row.binding) dispatchedBindings.add(row.binding);
-    }
-  }
-
-  // For each perTenant bundle, find at least one connection that targets
-  // it AND is bound to an env row named in dispatchedBindings.
-  for (const b of perTenantBundles) {
-    const incoming = bindings.filter((x) => x.to.includes(b.name));
-    const matching = incoming.find((x) => dispatchedBindings.has(x.binding));
-    if (!matching) {
-      const tenantBindingsList = Array.from(dispatchedBindings).sort().join(", ");
-      const incomingBindingsList = incoming.map((x) => x.binding).sort().join(", ") || "(none)";
-      violations.push(
-        `lint-bundle-isolation: perTenant=true bundle "${b.name}" is the target of no connection ` +
-        `bound to an env row named by a tenantDispatch row's binding — Inv 9, ADR-0034 / cloister-cedcf3. ` +
-        `tenantDispatch bindings: [${tenantBindingsList}]; env rows bound to connections to this bundle: [${incomingBindingsList}]. ` +
-        `Either point a tenantDispatch row's binding at one of those env rows, or add a connection ` +
-        `to this bundle and an env row bound to it named as a tenantDispatch row's binding (ADR-0075 §9).`,
-      );
-    }
-  }
-}
-
 function checkInvariant4(workerSvc, tier, bundleName, cluster, services, bindings, violations) {
   if (tier !== "cluster") return;
-  if (!bundleName) return; // already flagged by tier defaulting + Inv 3
+  if (!bundleName) return; // a Worker no bundle names, which the walk warns of
   const connected = connectionBindingNames(bindings, bundleName);
   // External-server-backed bindings (cloister-b65a20). A service binding
   // whose target is a config.capnp service with `external = (...)` lands
@@ -1970,8 +1769,7 @@ function loadOci(lockfile, warnings) {
  */
 function checkInvariant10(cluster, ociByInput, warnings, ociByBundle = new Map()) {
   // bundle name → the inputs that run in it, read as the parser reads them
-  // (`inputHosts`, ADR-0089 §5). Inv 6 reports what that reading refuses;
-  // Inv 10 stays warn-level and uses the hosts it could read.
+  // (`inputHosts`, ADR-0089 §5), which refuses what that reading does.
   const { byHost: inputsByBundle } = inputHosts(cluster.inputs ?? [], cluster.bundles ?? []);
   for (const b of cluster.bundles ?? []) {
     if (!("external" in b.kind)) continue;
@@ -2200,7 +1998,7 @@ function checkInvariant11(cluster, violations, schema) {
  * Object — but until this rail, nothing checked that a binding naming a DO
  * class actually had that class declared anywhere. Grep for `durableObject`
  * in this file used to return nothing; the chain `tenantDispatch
- * row.binding → connection → bundle ← input.tenancy.host` (Inv 6-9) was enforced,
+ * row.binding → connection → bundle ← input.tenancy.host` was enforced,
  * but the parallel chain `bundle DO binding → durableObjectNamespaces
  * entry` was not. A binding whose class isn't declared resolves at
  * config-eval time (capnp doesn't cross-check this) but fails — or
@@ -2229,7 +2027,11 @@ function checkInvariant11(cluster, violations, schema) {
  */
 /**
  * Inv 13 (ADR-0048, cloister-54b834) — every external bundle declares an
- * `executionMode`, and it is one the host runtime implements.
+ * `executionMode`, and one that runs as a process names its exit. The parser
+ * holds every cluster to a mode the host runtime implements, and a process to
+ * a reason (`assertIsolation`, cli/lib/cluster/isolation.mjs). A cluster that
+ * the host runtime does not run may leave the mode out; this repository's say
+ * what each bundle is.
  *
  * The sandbox is one of ADR-0048's four tool facets, and the ADR's whole point
  * is that a facet must be declared INSIDE the boundary rather than left
@@ -2249,61 +2051,34 @@ function checkInvariant11(cluster, violations, schema) {
  * answer being kept out of the manifest.
  */
 function checkInvariant13(cluster, violations, warnings) {
-  // Kept in step with emit-host-launch-plan.mjs, which is the consumer that
-  // actually enforces these two values at launch. A third mode added there
-  // must be added here, or this rail starts rejecting a mode the runtime
-  // accepts.
-  const MODES = ["microvm", "process"];
   const exempt = [];
   for (const b of cluster.bundles ?? []) {
     if (!("external" in b.kind)) continue;
     const mode = b.kind.external.executionMode;
     if (mode === "process") {
       exempt.push(b.name);
-      // ADR-0062: "process" is an EXEMPTION from the microvm posture, not a
-      // peer of it, so it must carry a reason.
-      //
-      // Inv 13 already forced every bundle to DECLARE a mode, and that worked
-      // — before it, four of five left the facet ambient. What they declared
-      // is what this catches: the rail accepted "process" exactly as readily
-      // as "microvm", so a rail meant to surface the answer instead ratified
-      // the wrong one. Two bundles holding the cluster's highest-value secrets
-      // (the Signet master CA; the bridge cert) were unisolated with no reason
-      // recorded, and nobody had decided that — writing the field is what
-      // revealed it.
-      //
-      // Presence, not prose: a rail cannot judge whether an argument is good,
-      // only that someone was made to write one. That is enough here.
-      const rationale = b.kind.external.executionModeRationale?.trim() ?? "";
-      if (!rationale) {
+      // ADR-0062, ADR-0080: "process" is an exemption from the microvm
+      // posture, and an exemption is something to finish, so its rationale
+      // names the work that finishes it. "Structural" and "permanent" claimed
+      // that no such work existed, and both claims turned out wrong. A rail
+      // cannot judge whether an argument is good, only that its exit is named.
+      const rationale = (b.kind.external.executionModeRationale ?? "").trim();
+      if (namedExits(rationale).length === 0) {
         violations.push(
-          `bundle "${b.name}" (external) declares executionMode "process" with no ` +
-          `executionModeRationale. "process" means NO ISOLATION: per ADR-0080 it is a ` +
-          `bundle that is not yet a guest, so it must say what it needs that no guest ` +
-          `placement gives it yet, and name the work that ends the exemption. Same shape ` +
-          `as hypervisorRationale (ADR-0011).`,
+          `bundle "${b.name}" (external) runs as "process" and its executionModeRationale ` +
+          `names no exit. Per ADR-0080 a process bundle is not yet a guest, and its ` +
+          `rationale names the work that makes it one: a bead (cloister-xxxxxx), an issue ` +
+          `in a named repository (repo#N) or an ADR (ADR-NNNN) (Inv 13).`,
         );
-      } else {
-        // ADR-0080: an exemption is something to finish, so its rationale names
-        // the work that finishes it. "Structural" and "permanent" claimed that
-        // no such work existed, and both claims turned out wrong.
-        if (namedExits(rationale).length === 0) {
-          violations.push(
-            `bundle "${b.name}" (external) runs as "process" and its executionModeRationale ` +
-            `names no exit. Per ADR-0080 a process bundle is not yet a guest, and its ` +
-            `rationale names the work that makes it one: a bead (cloister-xxxxxx), an issue ` +
-            `in a named repository (repo#N) or an ADR (ADR-NNNN) (Inv 13).`,
-          );
-        }
-        const label = retiredLabel(rationale);
-        if (label) {
-          violations.push(
-            `bundle "${b.name}" (external) executionModeRationale opens with ${JSON.stringify(label)}, ` +
-            `a label ADR-0080 retires with STRUCTURAL, PERMANENT, CONTINGENT and UNDECIDED. ` +
-            `Say what the bundle needs that no guest placement gives it yet, and name the ` +
-            `exit (Inv 13).`,
-          );
-        }
+      }
+      const label = retiredLabel(rationale);
+      if (label) {
+        violations.push(
+          `bundle "${b.name}" (external) executionModeRationale opens with ${JSON.stringify(label)}, ` +
+          `a label ADR-0080 retires with STRUCTURAL, PERMANENT, CONTINGENT and UNDECIDED. ` +
+          `Say what the bundle needs that no guest placement gives it yet, and name the ` +
+          `exit (Inv 13).`,
+        );
       }
     }
     if (!mode) {
@@ -2313,12 +2088,6 @@ function checkInvariant13(cluster, violations, warnings) {
         `emit-host-launch-plan refuses to launch without it, so leaving it unset ` +
         `defers the failure to \`task runtime:plan\` instead of reporting it here ` +
         `(Inv 13, cloister-54b834).`,
-      );
-    } else if (!MODES.includes(mode)) {
-      violations.push(
-        `bundle "${b.name}" (external) declares executionMode "${mode}", which the host ` +
-        `runtime does not implement — it selects exactly and never substitutes a weaker ` +
-        `backend. Expected one of: ${MODES.join(", ")} (Inv 13).`,
       );
     }
   }
@@ -2544,12 +2313,8 @@ async function checkDirectory(directory, shared) {
     return result();
   }
 
-  checkInvariant3(cluster, violations);
-  checkInvariant6(cluster, violations);
   const bindings = connectionBindings(cluster, violations);
   checkInvariant7(cluster, bindings, violations);
-  checkInvariant8(cluster, violations);
-  checkInvariant9(cluster, bindings, violations);
   const oci = loadOci(directory.lockfile, warnings);
   checkInvariant10(cluster, oci.byInput, warnings, oci.byBundle);
   const confinement = checkInvariant11(cluster, violations, shared.confinementSchema);
@@ -2559,9 +2324,8 @@ async function checkDirectory(directory, shared) {
 
   const bundles = cluster.bundles ?? [];
   held.push(`${bundles.length} bundle(s) in ${directory.source}`);
-  held.push(`${(cluster.inputs ?? []).length} input(s) whose host was read (inputHosts), for Inv 6, 7 and 10`);
+  held.push(`${(cluster.inputs ?? []).length} input(s) whose host was read (inputHosts), for Inv 7 and 10`);
   held.push(`${(cluster.routes ?? []).filter((r) => r.kind?.tenantDispatch).length} tenantDispatch route(s) walked for Inv 7`);
-  held.push(`${bundles.filter((b) => b.perTenant === true).length} perTenant bundle(s) walked for Inv 8 + Inv 9`);
   const imageless = bundles.filter((b) => "external" in b.kind && !b.kind.external.image).length;
   held.push(`${imageless} image-less external bundle(s) checked for Inv 10 (ADR-0038 oci derivation)`);
   held.push(`${confinement.facets} confinement facet(s), each the confinement/v1 document it means accepted by the pinned schema, ${confinement.declaring} of them declaring a grant, for Inv 11`);
@@ -2778,7 +2542,7 @@ async function main() {
     const indent = directory.label === "" ? "  " : "    ";
     for (const line of held) console.log(`${indent}${line}`);
   }
-  console.log(`  violation-level invariants 1–9, 11–13 and 15–22 hold in each of ${results.length} cluster director${results.length === 1 ? "y" : "ies"} (ADR-0013 sandbox + ADR-0030 §A5 tenancy + ADR-0034 dispatch alignment + perTenant routing/wiring + each confinement facet a document the pinned confinement/v1 schema accepts + DO-namespace resolution + ADR-0048 executionMode declared + citations resolve + one name per connection, generated and bound + no address in the config + a cluster-tier Worker's bindings of a kind that is read + each claimed Worker declared + a hosted Worker named only as its service, every socket its host's own, and every listener it declares served + what the workerd writes kept in its host's declared state + no field of its Config beside services and sockets + a hypervisor-tier Worker's way out the service workerd defines itself, declared as its schema writes it)`);
+  console.log(`  violation-level invariants 1, 2, 4, 5, 7, 11–13 and 15–22 hold in each of ${results.length} cluster director${results.length === 1 ? "y" : "ies"} (ADR-0013 sandbox + ADR-0034 dispatch alignment + each confinement facet a document the pinned confinement/v1 schema accepts + DO-namespace resolution + ADR-0048 executionMode declared + citations resolve + one name per connection, generated and bound + no address in the config + a cluster-tier Worker's bindings of a kind that is read + each claimed Worker declared + a hosted Worker named only as its service, every socket its host's own, and every listener it declares served + what the workerd writes kept in its host's declared state + no field of its Config beside services and sockets + a hypervisor-tier Worker's way out the service workerd defines itself, declared as its schema writes it)`);
 }
 
 await main();

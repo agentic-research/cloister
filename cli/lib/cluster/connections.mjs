@@ -1058,20 +1058,22 @@ export function assertTenantPlacements(bundles) {
   }
 }
 
+/** The names of the env rows bound to a connection that reaches the bundle in `env`, as declared. */
+function rowsReaching(bundleName, cluster, env) {
+  const bundles = new Map((cluster.bundles ?? []).map((b) => [b.name, b]));
+  const reaching = normalizeConnections(cluster.connections ?? []).filter((c) => c.targets.find((t) => t.env === env)?.bundle === bundleName);
+  return new Set(reaching.flatMap((c) => boundRowNames(c, bundles)));
+}
+
 /**
  * The tenant instances a `perTenant` bundle fans out to: every
  * `tenantDispatch` row whose binding is the name of an env row bound to a
  * connection that reaches the bundle in `env`, in dispatch-table order. Empty
- * when no row matches, in which case the bundle runs as one container (lint
- * Inv 8 and Inv 9 refuse that cluster).
+ * when no row matches, which a bundle placed in `env` is refused for
+ * (`placedTenants`).
  */
 export function tenantInstances(bundleName, cluster, env = COMPOSE_ENV) {
-  const bundles = new Map((cluster.bundles ?? []).map((b) => [b.name, b]));
-  const incoming = new Set();
-  for (const c of normalizeConnections(cluster.connections ?? [])) {
-    if (c.targets.find((t) => t.env === env)?.bundle !== bundleName) continue;
-    for (const name of boundRowNames(c, bundles)) incoming.add(name);
-  }
+  const incoming = rowsReaching(bundleName, cluster, env);
   if (incoming.size === 0) return [];
   // One instance per tenant, named for it, carrying its row's mode and
   // matchValue. Two rows that name one tenant would be two containers of one
@@ -1096,6 +1098,40 @@ export function tenantInstances(bundleName, cluster, env = COMPOSE_ENV) {
     }
   }
   return rows;
+}
+
+/**
+ * The tenants a `perTenant` bundle runs an instance for where it is placed,
+ * in `env`: one at least (ADR-0078 §6, amended 2026-12-28). A bundle no
+ * tenant reaches would run once, under its own name, and whatever does reach
+ * it would share that instance: the boundary the bundle declares would be
+ * dropped, as it would by a placement that runs it once.
+ */
+export function placedTenants(bundleName, cluster, env = COMPOSE_ENV) {
+  const tenants = tenantInstances(bundleName, cluster, env);
+  if (tenants.length > 0) return tenants;
+  const reaching = [...rowsReaching(bundleName, cluster, env)];
+  const dispatched = (cluster.routes ?? []).flatMap((r) => r.kind?.tenantDispatch?.tenants ?? []).map((row) => row.binding);
+  throw new Error(
+    `bundle ${JSON.stringify(bundleName)} is perTenant, and no tenant reaches it in env "${env}", so it would run as one ` +
+      `instance. A tenant reaches it when its tenantDispatch row's binding names an env row bound to a connection to the ` +
+      `bundle: ${reaching.length === 0 ? "no such env row is declared" : `such env rows are ${reaching.join(", ")}`}, and ` +
+      `${dispatched.length === 0 ? "there is no tenantDispatch row" : `the tenantDispatch rows name ${[...new Set(dispatched)].join(", ")}`}. ` +
+      `Give the bundle a tenant, or remove perTenant (ADR-0078 §6)`,
+  );
+}
+
+/**
+ * Every bundle that runs once per tenant has a tenant where it runs: in the
+ * compose env, once `assertTenantPlacements` has refused each placement that
+ * runs it once.
+ *
+ * @param {object} cluster the validated cluster (the zod shape)
+ */
+export function assertTenants(cluster) {
+  for (const b of cluster.bundles) {
+    if (b.perTenant && placementFor(checkableBundle(b), COMPOSE_ENV) !== null) placedTenants(b.name, cluster);
+  }
 }
 
 /**

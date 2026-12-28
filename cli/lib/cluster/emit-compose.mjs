@@ -31,7 +31,7 @@ import { existsSync } from "node:fs";
 import { linkedImages, parseImageRef, resolveBundleImage } from "../oci-artifact.mjs";
 import { PUBLISH_ADDRESS, attachedAs, connectionEdgeOf, edgePortsOf, publishedPort, networkPlan, networksFor } from "./http-networks.mjs";
 import { composeView, secretVariableLines, secretVariables } from "./compose-placement.mjs";
-import { STRENGTHS, envSource, listenAddresses, rowValue, startOf, tenantInstances } from "./connections.mjs";
+import { STRENGTHS, envSource, listenAddresses, placedTenants, rowValue, startOf } from "./connections.mjs";
 import { hostNameOf, inputHosts, placedEnvRows } from "./hosts.mjs";
 import { hostStart } from "./worker-connections.mjs";
 import { bindPath, connectionSocketExposure, socketMountsFor, socketPlan } from "./socket-dirs.mjs";
@@ -222,17 +222,10 @@ export function emitCompose(declared, ociByInput = new Map(), opts = {}) {
       // its host's container (ADR-0089 §3).
       continue;
     }
-    // perTenant=true bundles fan out to one container per matching
-    // tenantDispatch row (cedcf3 Phase 2 piece 2). If the chain
-    // resolves to zero rows (shouldn't — lint Inv 8 + Inv 9 catch
-    // that), fall back to single-emission.
-    const tenants = b.perTenant === true ? tenantInstances(b.name, cluster, view.env) : [];
-    if (tenants.length > 0) {
-      for (const tenant of tenants) {
-        emitBundleContainer(services, b, cluster, colocation, tenant, stateVolumes, ociByInput, doBindPath, ociByBundle, warn, udsPlan, netPlan, pins, declared, exists, secrets, relayImage);
-      }
-    } else {
-      emitBundleContainer(services, b, cluster, colocation, null, stateVolumes, ociByInput, doBindPath, ociByBundle, warn, udsPlan, netPlan, pins, declared, exists, secrets, relayImage);
+    // A perTenant bundle runs one container per tenant, and has one at least.
+    const tenants = b.perTenant === true ? placedTenants(b.name, cluster, view.env) : [null];
+    for (const tenant of tenants) {
+      emitBundleContainer(services, b, cluster, colocation, tenant, stateVolumes, ociByInput, doBindPath, ociByBundle, warn, udsPlan, netPlan, pins, declared, exists, secrets, relayImage);
     }
   }
   header.push(...unpinnedHeader(pins.unpinned));

@@ -183,6 +183,10 @@ struct Bundle $Traits.doc("One unit of deployment in the cluster.") {
   #
   # The emitters treat both tiers identically at the runtime layer — the
   # classification is documentation + audit, not a runtime gate.
+  #
+  # A bundle that declares none is of the hypervisor tier, the enum's first
+  # member and so its default, and is refused until it says why
+  # (`hypervisorRationale`) or names the other.
   tier @4 :Tier $Traits.doc("'hypervisor' for a bundle that mediates between other bundles or to the outside, 'cluster' for a tool bundle. Documentation and audit, not a runtime gate.");
 
   # Credential bindings this bundle is allowed to hold. Each entry is a
@@ -201,8 +205,9 @@ struct Bundle $Traits.doc("One unit of deployment in the cluster.") {
   # decision moment to "manifest review" instead of "lint review."
   #
   # Empty list (the common case) means this bundle holds no credentials.
-  # Hypervisor-tier bundles that DO hold credentials list them here;
-  # cluster-tier bundles MUST leave it empty (the lint enforces both).
+  # Hypervisor-tier bundles that DO hold credentials list them here, which
+  # the lint holds for this repository's clusters; cluster-tier bundles MUST
+  # leave it empty, which the parser holds for every cluster.
   holdsCredential @5 :List(Text) $Traits.doc("The credential bindings this bundle may hold, by binding name. Empty means it holds none. A cluster-tier bundle must leave it empty.");
 
   # The name of this bundle's Worker in its host's workerd config: the
@@ -221,7 +226,8 @@ struct Bundle $Traits.doc("One unit of deployment in the cluster.") {
   # Free-form text rationale that explains WHY this bundle is hypervisor-
   # tier (per ADR-0011's three-criterion test: mediates trust, multi-
   # bundle blast, singleton). MUST be non-empty when `tier == "hypervisor"`
-  # — the lint refuses unjustified tier promotion.
+  # — the parser refuses unjustified tier promotion in every cluster it reads
+  # (ADR-0025, amended 2026-12-28).
   #
   # Per math-friend review of ADR-0018 (gap 1): without this gate,
   # tier=hypervisor inherits all the lint's carve-outs (Inv 1 / Inv 2 /
@@ -243,8 +249,9 @@ struct Bundle $Traits.doc("One unit of deployment in the cluster.") {
   # parser refuses a perTenant bundle placed there, and a launch plan
   # refuses one (ADR-0078 §6).
   #
-  # Default: false. Lint Inv 8 and Inv 9 refuse a perTenant bundle that
-  # no `tenantDispatch` route reaches.
+  # Default: false. The parser refuses a perTenant bundle that no tenant
+  # reaches, which compose would run once too (ADR-0078 §6, amended
+  # 2026-12-28).
   #
   # Append-only ordinal per ADR-0004.
   perTenant @8 :Bool $Traits.doc("When true, one instance of the bundle is produced per tenant. Requires a tenantDispatch route.");
@@ -585,7 +592,8 @@ struct ExternalBundle $Traits.doc("A bundle that runs its own image, as a proces
 
   # Enforcement backend requested by the operator. Current values are
   # "microvm" and "process"; the host runtime selects exactly and never
-  # substitutes a weaker backend.
+  # substitutes a weaker backend. The parser refuses any other value, and a
+  # bundle the host runtime does not run may leave it out.
   #
   # "microvm" is the POSTURE; "process" is a bundle not yet a guest
   # (ADR-0062, ADR-0080). They are not peers: one isolates, the other does
@@ -601,11 +609,12 @@ struct ExternalBundle $Traits.doc("A bundle that runs its own image, as a proces
   # exemption is structural or permanent, because each is an engineering
   # effort to finish.
   #
-  # The rail checks PRESENCE, not prose: that an exit is named, not that it
-  # is the right one. That is enough. When this field was introduced, two
-  # bundles holding the cluster's highest-value secrets had no reason at all,
-  # and writing one down is what revealed that nobody had decided rather than
-  # that anybody had.
+  # The parser checks PRESENCE, not prose: that a reason is given, in every
+  # cluster it reads. The lint checks that it names an exit, for this
+  # repository's, and not that it is the right one. That is enough. When this
+  # field was introduced, two bundles holding the cluster's highest-value
+  # secrets had no reason at all, and writing one down is what revealed that
+  # nobody had decided rather than that anybody had.
   #
   # Same shape and precedent as `hypervisorRationale` on Bundle (ADR-0011).
   executionModeRationale @7 :Text $Traits.doc("What this bundle needs that no guest placement gives it yet, and the work that ends that: a bead, an issue or an ADR. Required when executionMode is 'process'.");
@@ -1036,8 +1045,9 @@ struct TenancySpec $Traits.doc("Where an input runs in the cluster, and with whi
   # Trusted-tier hint. True = input may carry hypervisor-layer
   # bindings (e.g. notme, TrustStore), and runs in a hypervisor-tier
   # host. False = tool-bundle Worker subject to ADR-0013
-  # substrate-property lint (cloister-ac30e7). The tier is its host's,
-  # so lint Inv 6 refuses true on an input that runs in no bundle.
+  # substrate-property lint (cloister-ac30e7). The tier is its host's, so
+  # the parser refuses an input that says another, and true on one that runs
+  # in no bundle.
   #
   # Empty cluster.toml override OR explicit false = NOT trusted tier.
   # The substrate fails closed: only explicit true grants the tier.
@@ -1105,7 +1115,7 @@ struct Route {
   path @0 :Text;
 
   kind :union {
-    # GET <path> → liveness + backend snapshot.
+    # GET <path> → liveness: that the gateway is up, and nothing of its peers.
     health              @1 :Void;
 
     # GET|POST <path> → MCP edge (JSON-RPC + SSE), aggregating ToolBackends.

@@ -138,6 +138,16 @@ test("buildLaunchPlan refuses missing operator entrypoint instead of guessing", 
   );
 });
 
+// The parser takes a bundle that declares no mode, since one that a compose
+// file or a pod runs needs none (ADR-0025, amended 2026-12-28).
+test("a bundle that declares no executionMode is given no launch plan", async () => {
+  const declared = CLUSTER_TOML.replace('executionMode = "microvm"\n', "");
+  assert.equal((await parseTomlToCluster(declared)).bundles[0].kind.external.executionMode, "");
+  await assert.rejects(planFromToml(declared, lock, planOptions), {
+    message: 'bundle "mache" requires executionMode = "microvm" or "process"',
+  });
+});
+
 test("parsePlanArgs requires explicit bundle and absolute workspace", () => {
   assert.deepEqual(
     parsePlanArgs([

@@ -28,6 +28,9 @@ const ADMITS = tableAdmits({
 
 const CH = "/tmp/cloister-host-runtime/ch";
 
+/** The `executionMode` row, with the reason one that runs as a process gives. */
+const runs = (mode) => `executionMode = "${mode}"${mode === "process" ? '\nexecutionModeRationale = "a fixture"' : ""}`;
+
 function fixtureToml({ extraOrdersPorts = "", connections, doltMode = "microvm", ordersMode = "microvm" } = {}) {
   const conn = connections ?? `
 [[connections]]
@@ -53,7 +56,7 @@ tier = "cluster"
 [bundles.external]
 image = "ghcr.io/example/dolt:1"
 entryPoint = "/usr/local/bin/dolt"
-executionMode = "${doltMode}"
+${runs(doltMode)}
 
 # Not cloister's defaults (two vCPUs, 1 GiB), so the plan shows they are read.
 [bundles.external.limits]
@@ -74,7 +77,7 @@ tier = "cluster"
 [bundles.external]
 image = "ghcr.io/example/orders:1"
 entryPoint = "/usr/local/bin/orders"
-executionMode = "${ordersMode}"
+${runs(ordersMode)}
 
 [[bundles.ports]]
 name = "grpc"
