@@ -3,7 +3,7 @@ import { env, runInDurableObject } from "cloudflare:test";
 import { afterEach, describe, expect, it } from "vitest";
 import { asDigest, type Digest } from "../src/storage/types.ts";
 import { digestBytes } from "../src/storage/canonical.ts";
-import { beadCanonicalBytesV1, beadCanonicalDigestV1 } from "../src/storage/bead-canonical.ts";
+import { beadCanonicalBytesV1 } from "../src/storage/bead-canonical.ts";
 import type { Bead } from "../src/types.ts";
 import { blobStoreStub } from "../src/blob-store.ts";
 import type { UploadWrite } from "../src/storage/blob-uploads.ts";
@@ -262,19 +262,13 @@ describe("BlobStore DO + bead canonical bytes (ADR-0012 handoff invariant)", () 
     };
   }
 
-  it("BlobStore digest of canonical bytes matches beadCanonicalDigestV1 (the cross-DO contract)", async () => {
-    // The whole point of ADR-0012's content-addressed handoff: BeadStore
-    // (per-repo) and TrustStore (singleton) must be able to compute the
-    // SAME digest for the SAME Bead struct. BlobStore is the substrate;
-    // bead-canonical.ts is the encoder. They must agree.
-    const stub = blobStoreStub(env);
-    const bead = fixtureBead();
-
-    const expectedDigest = await beadCanonicalDigestV1(bead);
-    const canonicalBytes = beadCanonicalBytesV1(bead);
-    const blobDigest = await stub.put(canonicalBytes);
-
-    expect(blobDigest).toBe(expectedDigest);
+  it("BlobStore names a bead's canonical bytes by their SHA-256 (the cross-DO contract)", async () => {
+    // The whole point of ADR-0012's content-addressed handoff: the bead's row
+    // and the attestation's name one content, and whoever holds its bytes can
+    // compute the name. BlobStore is the substrate; bead-canonical.ts is the
+    // encoder.
+    const canonicalBytes = beadCanonicalBytesV1(fixtureBead());
+    expect(await blobStoreStub(env).put(canonicalBytes)).toBe(await digestBytes(canonicalBytes));
   });
 
   it("the same Bead struct produces a stable digest across runs (no random salts)", async () => {

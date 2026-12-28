@@ -274,12 +274,6 @@ export function program(root = ROOT) {
   return files;
 }
 
-/** Every refusal across the tracked tree: [{file, line, column, text, reason}]. */
-export function problems(root = ROOT) {
-  const files = program(root);
-  return refusals(files, readFlow(files), { whole: true });
-}
-
 if (startedAsScript(import.meta)) {
   const files = program();
   const found = refusals(files, readFlow(files), { whole: true });

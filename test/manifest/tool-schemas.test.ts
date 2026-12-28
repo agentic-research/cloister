@@ -30,7 +30,8 @@ import { shippedGateway as manifest } from "../helpers/shipped-gateway.ts";
 import { schemas as tsSchemas } from "../../src/tool-schemas/index.ts";
 import { toolSchemas } from "../../src/generated/tool-schemas.ts";
 import { INVALID_PARAMS, JsonRpcInvocationError } from "../../src/backends.ts";
-import { servedToolSchemas, toolArguments } from "../../src/tool-schemas/arguments.ts";
+import { toolArguments } from "../../src/tool-schemas/arguments.ts";
+import { schemas as servedSchemas } from "../../src/tool-schemas/beads.ts";
 import { backendTools } from "../../src/manifest/spec.ts";
 
 /** Tool names declared anywhere in the manifest's mcp routes. */
@@ -101,7 +102,7 @@ describe("the arguments of a tool the gateway serves itself", () => {
       if (schema["type"] === "array" && typeof schema["maxItems"] !== "number") unbounded.push(at);
       for (const [key, value] of Object.entries(schema)) walk(value, `${at}/${key}`);
     };
-    const served = Object.keys(servedToolSchemas);
+    const served = Object.keys(servedSchemas);
     expect(served.length).toBeGreaterThan(0);
     for (const name of served) {
       expect(toolSchemas[name], name).toBeTypeOf("object");

@@ -1,26 +1,12 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { describe, expect, it } from "vitest";
-import {
-  BLAKE3_DIGEST_LEN,
-  CasWasmError,
-  blake3Hash,
-  blake3Hex,
-  blake3HexOfParts,
-} from "../../src/wire/cas-hash.ts";
+import { blake3HexOfParts } from "../../src/wire/cas-hash.ts";
+import { CasWasmError } from "../../src/wire/cas-wasm.ts";
+import { blake3Hex } from "../helpers/blake3.ts";
 
 describe("cas-hash — synchronous BLAKE3 via wasm32", () => {
-  it("blake3Hash returns Uint8Array, not Promise", () => {
-    const result = blake3Hash(new Uint8Array([1, 2, 3]));
-    expect(result).toBeInstanceOf(Uint8Array);
-    expect(result).not.toBeInstanceOf(Promise);
-    expect(result.length).toBe(BLAKE3_DIGEST_LEN);
-  });
-
-  it("blake3Hex returns string, not Promise", () => {
-    const result = blake3Hex(new Uint8Array([1, 2, 3]));
-    expect(typeof result).toBe("string");
-    expect(result).not.toBeInstanceOf(Promise);
-    expect(result.length).toBe(64);
+  it("answers with the digest's 64 characters, not with a promise of them", () => {
+    expect(blake3HexOfParts(3, [new Uint8Array([1, 2, 3])])).toMatch(/^[0-9a-f]{64}$/);
   });
 
   it("empty input hashes without error", () => {

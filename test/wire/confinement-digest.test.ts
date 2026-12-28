@@ -23,7 +23,7 @@
 
 import { describe, expect, it } from "vitest";
 import { canonicalJson } from "../../cli/lib/harness/confinement-canonical.mjs";
-import { blake3Hex } from "../../src/wire/cas-hash.ts";
+import { blake3Hex } from "../helpers/blake3.ts";
 import canonicalVector from "../fixtures/llo-confinement-v1/test-vectors/manifest-canonical.json";
 import guestPort from "../fixtures/llo-confinement-v1/test-vectors/manifest-guest-port.json";
 import portList from "../fixtures/llo-confinement-v1/test-vectors/manifest-port-list.json";

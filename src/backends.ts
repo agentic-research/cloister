@@ -327,11 +327,6 @@ export function toolValue(result: CallToolResult): unknown {
   }
 }
 
-/** The text a result writes: its text blocks, one per line. */
-export function textOf(result: CallToolResult): string {
-  return result.content.filter(isTextBlock).map((block) => block.text).join("\n");
-}
-
 /**
  * The most of a text the gateway did not write that one of its answers
  * quotes, in code points: an upstream's own words, or what a refusal says of

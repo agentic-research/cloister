@@ -27,7 +27,6 @@ import {
   MISSING_CLIENT_CAPABILITY,
   missingCapabilityRefusal,
   missingClientCapability,
-  textOf,
   upstreamBodyText,
   upstreamCallResult,
   upstreamHttpRefusal,
@@ -319,13 +318,6 @@ describe("writtenToolResult", () => {
     );
     // A client on the legacy revision says nothing of itself on a call.
     expect(() => writtenToolResult(asking)).toThrowError(refused("the client's revision of MCP does not have"));
-  });
-});
-
-describe("textOf", () => {
-  it("joins a result's text blocks, one per line, and skips every other block", () => {
-    expect(textOf({ content: [{ type: "text", text: "a" }, { type: "image", data: "AA==", mimeType: "image/png" }, { type: "text", text: "b" }] }))
-      .toBe("a\nb");
   });
 });
 

@@ -49,14 +49,6 @@ CREATE TABLE IF NOT EXISTS registry_tags (
 );
 `;
 
-/** One tag row. */
-export interface RegistryTag {
-  repo:            string;
-  tag:             string;
-  manifest_digest: string;
-  created_at:      number;
-}
-
 /**
  * Minimal SQL executor shape — matches workerd's `SqlStorage.exec` API.
  *

@@ -20,7 +20,7 @@ import { parseAllDocuments } from "yaml";
 
 import { parseTomlToCluster, checkableBundle } from "../../lib/cluster/toml-to-cluster.mjs";
 import { clusterToToml } from "../../lib/cluster/cluster-to-toml.mjs";
-import { ADDRESS_FAIL_ON, ADDRESS_FAIL_ON_RETIRED, addressNotes, bridgedEdges, emitK8s, inspectManifest, KNATIVE_WIRES, lowerK8s, nodePortReader, parseManifest, publishedHostPort } from "../../lib/cluster/emit-k8s.mjs";
+import { ADDRESS_FAIL_ON, ADDRESS_FAIL_ON_RETIRED, addressNotes, bridgedEdges, inspectManifest, KNATIVE_WIRES, lowerK8s, nodePortReader, parseManifest, publishedHostPort } from "../../lib/cluster/emit-k8s.mjs";
 import { addressesIn, clusterService, containerStrings, nodeNetworking, WORKLOADS } from "../../lib/cluster/manifest-addresses.mjs";
 import { BLESSED_LABELS } from "../../lib/app-protocol.mjs";
 import { assertPortsAndConnections, meetStrength, strengthOf, strengthsIn } from "../../lib/cluster/connections.mjs";
@@ -47,7 +47,7 @@ const MANIFESTS = {
 
 async function emit(toml = DEMO_TOML, manifests = MANIFESTS, env = "local") {
   const cluster = await parseTomlToCluster(toml);
-  return emitK8s({
+  return lowerK8s({
     bundles: cluster.bundles.map(checkableBundle),
     connections: cluster.connections,
     env,
@@ -55,7 +55,7 @@ async function emit(toml = DEMO_TOML, manifests = MANIFESTS, env = "local") {
       if (!(p in manifests)) throw new Error(`fixture has no ${p}`);
       return manifests[p];
     },
-  });
+  }).files;
 }
 
 function docs(text) {
@@ -358,7 +358,7 @@ test("cluster k8s keeps its unlowered-kind refusal as defense in depth", () => {
   ];
   const connections = [{ from: "orders", name: "orders-db", appProtocol: "art.mysql", minStrength: "", targets: [{ env: "local", bundle: "dolt", port: "mysql" }] }];
   assert.throws(
-    () => emitK8s({ bundles, connections, env: "local", readManifest: () => "" }),
+    () => lowerK8s({ bundles, connections, env: "local", readManifest: () => "" }),
     /"dolt" is placed "cloudRun", which is not lowered yet/,
   );
 });
@@ -925,7 +925,7 @@ test("a knative placement without a manifest parses, and `cluster k8s` names wha
   const cluster = await parseTomlToCluster(text);
   assert.equal(cluster.bundles.find((b) => b.name === "reconciler").placements[0].manifest ?? "", "");
   assert.throws(
-    () => emitK8s({ bundles: cluster.bundles.map(checkableBundle), connections: cluster.connections ?? [], env: "local", readManifest: () => "" }),
+    () => lowerK8s({ bundles: cluster.bundles.map(checkableBundle), connections: cluster.connections ?? [], env: "local", readManifest: () => "" }),
     /bundle "reconciler" is placed "knative" for env "local" and names no manifest\. `cloister cluster k8s` works from a manifest: add `manifest = "reconciler\.yaml"`/,
   );
 });

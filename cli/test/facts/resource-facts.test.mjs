@@ -14,7 +14,7 @@ import { parse as parseToml } from "smol-toml";
 
 import { main as inspectMain, isGitTracked } from "../../commands/inspect.mjs";
 import { repositoryVariables, withoutRepositoryVariables } from "../../lib/git-env.mjs";
-import { CLOUDFLARE_MAPPING, CLOUDFLARE_SPEC, CLOUDFLARE_TYPES, GOOGLE_MAPPING, GOOGLE_SPEC, KUBERNETES_MAPPING, KUBERNETES_SPEC, importResource, reasonOf, withheldSpots } from "../../lib/facts/cloudflare.mjs";
+import { CLOUDFLARE_MAPPING, CLOUDFLARE_SPEC, GOOGLE_MAPPING, GOOGLE_SPEC, KUBERNETES_MAPPING, KUBERNETES_SPEC, importResource, reasonOf, withheldSpots } from "../../lib/facts/cloudflare.mjs";
 import { validateMapping, validateWranglerKeys } from "../../lib/facts/validate.mjs";
 import { WRANGLER_MAPPING, importWrangler } from "../../lib/facts/wrangler.mjs";
 import { projectSpec } from "../../../gen/facts-spec.mjs";
@@ -191,12 +191,12 @@ test("a plan document is read from planned_values", () => {
 });
 
 test("the mapping reads only scalars it names: a fact holds no nested value it was not built to hold", () => {
-  for (const type of Object.keys(CLOUDFLARE_TYPES)) {
+  for (const [type, entry] of Object.entries(CLOUDFLARE_MAPPING.types)) {
     const fact = importResource({
       address: `x.${type}`, type, name: "x",
       values: { unexpected_secret: "FIXTURE-UNLISTED", nested: { deep: "FIXTURE-UNLISTED" } },
       markers: {},
-    }, CLOUDFLARE_TYPES[type]);
+    }, entry);
     assert.ok(!stringsIn(fact).some((s) => s.includes("FIXTURE-UNLISTED")), type);
   }
 });

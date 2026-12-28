@@ -12,7 +12,7 @@ import { BlobUploads, UPLOAD_KEPT_MS, type UploadWrite } from "../../src/storage
 import { digestBytes } from "../../src/storage/canonical.ts";
 import { asDigest, type Digest } from "../../src/storage/types.ts";
 import { BLOB_CHUNK_SIZE, WorkerdBlobStore, joined } from "../../src/storage/workerd.ts";
-import { blake3Hex } from "../../src/wire/cas-hash.ts";
+import { blake3Hex } from "../helpers/blake3.ts";
 import { randomBytes } from "../helpers/random-bytes.ts";
 
 const C = BLOB_CHUNK_SIZE;

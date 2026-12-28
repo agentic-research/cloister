@@ -16,9 +16,6 @@ import { schemas } from "./beads.ts";
 /** A tool the gateway serves itself, and whose arguments it reads. */
 export type ServedTool = keyof typeof schemas;
 
-/** The tools the gateway serves itself, each with the schema it reads a call's arguments by. */
-export const servedToolSchemas: { readonly [T in ServedTool]: (typeof schemas)[T] } = schemas;
-
 /** Whether `name` is a tool the gateway serves itself. */
 export function isServedTool(name: string): name is ServedTool {
   return Object.hasOwn(schemas, name);

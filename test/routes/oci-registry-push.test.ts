@@ -1244,7 +1244,7 @@ describe("OciRegistryRoute — auth gate (no authority outside dev mode)", () =>
 // reuses the `sha256:` prefix but the bytes inside are BLAKE3. So a push is
 // verified under SHA-256, and then under BLAKE3.
 
-import { blake3Hex } from "../../src/wire/cas-hash.ts";
+import { blake3Hex } from "../helpers/blake3.ts";
 import { GOLDEN_GATEWAY, signedRequest } from "../helpers/signed-request.ts";
 
 describe("OciRegistryRoute — build-cache/v1 push", () => {

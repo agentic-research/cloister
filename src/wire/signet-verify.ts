@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// signet-verify.ts — TypeScript wrapper over LLO's leyline-sign wasm32
-// build: verifies CMS/PKCS#7 signatures, and the Interlace certificates
-// cloister's lease middleware is sent.
+// signet-verify.ts — whether the authority signed a certificate, and what the
+// certificate says. The lease middleware asks it of each certificate it is
+// sent. Web Crypto checks the signature, and LLO's leyline-sign reads the
+// certificate, in its wasm32 build.
 //
-// The name "signet" is historical — the CMS code originated in the Go
+// The name "signet" is historical — leyline-sign originated in the Go
 // signet repo (agentic-research/signet, 2026-03-23) and was lifted
 // through ley-line into cloister as `rs/crates/sign/`. On 2026-07-09
 // the crate was consolidated back upstream into LLO
@@ -14,9 +15,6 @@
 // calls LLO's `leyline-sign` wasm, a release asset that
 // schema-bridge.lock.json pins by digest (`cloister dev wasm`).
 //
-// Phase 2 of cloister-bd5241. Phase 1 (rs/crates/sign/ with wasm32 build
-// pipeline + lsign_alloc/lsign_free exports) shipped at f587254.
-//
 // ## Architecture
 //
 // The wasm module is bundled into the Worker via the
@@ -25,17 +23,17 @@
 // this for CompiledWasm imports). A call into the wasm never yields
 // between its first allocation and its last free, the same principle as
 // cas-hash.ts: `verifyCertChain` waits on Web Crypto before its call.
-// Linear memory is shared across requests — verifiers must alloc + free
-// per call to avoid leaking. The wrapper functions handle this for the
-// caller via try/finally.
+// Linear memory is shared across requests, so a leak would last as long as
+// the isolate: `pathClaims`, the one function that calls the wasm, frees all
+// it allocates, via try/finally.
 //
 // ## Threat model boundary
 //
 // Verification is offline (no network). The Worker must hold the master
 // public key from somewhere before this layer runs — typically a pinned
 // env binding or a fetched-and-cached CA bundle (per cloister-e195ea).
-// This wrapper ONLY verifies the cryptographic signature and returns the
-// embedded cert; epoch checks, scope checks, and TTL checks are the
+// This wrapper ONLY says whether the key signed the certificate and what the
+// certificate claims; epoch checks, scope checks, and TTL checks are the
 // caller's responsibility (the lease middleware in cloister-bd7770).
 //
 // ## Calling convention with wasm
@@ -54,7 +52,7 @@ import { verifyEd25519 } from "./receipts.ts";
 
 // ── wasm exports — must match rs/ll-open/sign/src/ffi.rs (LLO) ────────
 
-interface SignetWasmExports {
+export interface SignetWasmExports {
   /** WebAssembly linear memory the wasm operates on. */
   memory: WebAssembly.Memory;
 
@@ -64,9 +62,10 @@ interface SignetWasmExports {
   /** Free a buffer previously returned by lsign_alloc. Must pair every alloc. */
   lsign_free: (ptr: number, size: number) => void;
 
-  // `leyline_sign_data` is DELIBERATELY NOT DECLARED (cloister-d51165).
+  // The module's CMS/PKCS#7 functions, `leyline_sign_data` and
+  // `leyline_verify`, are DELIBERATELY NOT DECLARED (cloister-d51165).
   //
-  // The wasm module exports it — LLO owns the CMS/PKCS#7 + Ed25519 primitive
+  // The wasm module exports them — LLO owns the CMS/PKCS#7 + Ed25519 primitive
   // (rs/ll-open/sign/src/cms.rs) — but cloister does not reach it from
   // TypeScript, for two reasons:
   //
@@ -77,39 +76,28 @@ interface SignetWasmExports {
   //      consolidate onto, not as the envelope. Cloister already signs receipts
   //      with non-extractable Web Crypto Ed25519 (src/wire/receipts.ts), which
   //      is the primitive APAS asks for.
-  //   2. Its signature takes `private_key_ptr` — raw key bytes in wasm linear
+  //   2. Signing takes `private_key_ptr` — raw key bytes in wasm linear
   //      memory inside the isolate. Declaring it invites a caller, and the one
   //      caller it would attract is a signing path with a private key in the
   //      V8 heap. Web Crypto's non-extractable CryptoKey is strictly better.
   //
-  // It previously WAS declared, commented "not used by the verifier path; kept
-  // here for symmetry with FFI", with exactly one other reference in the tree:
-  // a test asserting `typeof … === "function"`. That assertion proves the
-  // symbol is exported, not that calling it works — a wrong signature, broken
-  // pointer contract, or panicking body passes it identically. So cloister
-  // advertised a signing capability nobody had executed. Removing the
-  // declaration removes the invitation; the primitive remains available to
-  // whoever legitimately needs it (notme mints, LLO signs).
+  // Each WAS declared once, and only tests called it, so cloister advertised
+  // what it did not do. Leaving them out removes the invitation; the primitive
+  // remains available to whoever legitimately needs it (notme mints, LLO
+  // signs).
   //
   // If a CMS envelope is ever required here, prove the primitive from
   // TypeScript FIRST — sign real bytes and verify them — before anything
   // depends on it.
 
   /**
-   * Verify a CMS/PKCS#7 signature against the original data. On success,
-   * writes the embedded certificate DER into `cert_out_buf` and returns
-   * its byte length. Returns -1 on any verification failure.
-   */
-  leyline_verify: (
-    cms_sig_ptr: number, cms_sig_len: number,
-    data_ptr: number, data_len: number,
-    cert_out_buf: number, cert_out_len: number,
-  ) => number;
-
-  /**
-   * Verify cert-chain (Ed25519 cert signed by master_pubkey) and write
-   * parsed claims as compact JSON into `claims_out_buf`. Returns claims
-   * byte length on success, -1 on any failure.
+   * Verify a leaf through zero or more concatenated DER intermediates up to
+   * the Ed25519 anchor, and require the path's certificate profile
+   * (LLO v0.21, rs/ll-open/sign/src/ffi.rs). With `intermediates_len == 0`
+   * the pointer is not read and the anchor's own signature over the leaf is
+   * the path. On success it writes the parsed claims as compact JSON into
+   * `claims_out_buf` and returns their byte length; -1 on any failure, a
+   * buffer too small for them included.
    *
    * JSON shape (see rs/ll-open/sign/src/cert_chain.rs (LLO)::claims_to_json):
    *   {"epk":"<base64url>","nb":<i64>,"na":<i64>,"ep":<u32>,"pf":"...",
@@ -118,19 +106,6 @@ interface SignetWasmExports {
    * Interlace extension). `cd` is the confinementDigest (32-byte BLAKE3-256
    * of the §7-canonical ConfinementManifest) from OID 1.3.6.1.4.1.99999.1.7,
    * added in LLO v0.7.6 (ley-line-open-c79ea8).
-   */
-  leyline_verify_cert_chain: (
-    cert_der_ptr: number, cert_der_len: number,
-    master_pubkey_ptr: number, master_pubkey_len: number,
-    claims_out_buf: number, claims_out_len: number,
-  ) => number;
-
-  /**
-   * Verify a leaf through zero or more concatenated DER intermediates up to
-   * the Ed25519 anchor, and require the path's certificate profile
-   * (LLO v0.21, rs/ll-open/sign/src/ffi.rs). With `intermediates_len == 0`
-   * the pointer is not read and this is `leyline_verify_cert_chain` plus the
-   * profile binding. Same claims JSON, same -1 on failure.
    *
    * `expected_profile`: 0 either, 1 Interlace, 2 Signet; any other value fails.
    */
@@ -158,135 +133,61 @@ const EXPECTED_PROFILE_INTERLACE = 1;
 
 let _instance: WebAssembly.Instance | null = null;
 
-function instance(): WebAssembly.Instance {
-  if (!_instance) {
-    _instance = new WebAssembly.Instance(wasmModule);
-  }
-  return _instance;
+function signetExports(): SignetWasmExports {
+  _instance ??= new WebAssembly.Instance(wasmModule);
+  return _instance.exports as unknown as SignetWasmExports;
 }
 
-/** Test-only — drop the cached instance so a re-instantiation happens. */
-export function _resetInstance(): void {
-  _instance = null;
-}
-
-// ── Buffer marshaling helpers ─────────────────────────────────────────
+// ── The call into the wasm ────────────────────────────────────────────
 
 /**
  * Allocate `bytes.length` bytes in wasm memory and copy `bytes` in.
  * Returns the pointer (caller must free via `lsign_free(ptr, length)`).
+ * Rust's allocator traps when it has no memory left, so a pointer returned
+ * is one to that many bytes.
  */
-function copyIn(exports: SignetWasmExports, bytes: Uint8Array): number {
-  const ptr = exports.lsign_alloc(bytes.length);
-  if (ptr === 0) throw new SignetWasmError("alloc returned null");
+function copyIn(wasm: SignetWasmExports, bytes: Uint8Array): number {
+  const ptr = wasm.lsign_alloc(bytes.length);
   // Important: take the view AFTER alloc, since growth could move the
   // backing ArrayBuffer. (For small allocations within Worker memory
   // this is rare, but the pattern is the safe default.)
-  new Uint8Array(exports.memory.buffer, ptr, bytes.length).set(bytes);
+  new Uint8Array(wasm.memory.buffer, ptr, bytes.length).set(bytes);
   return ptr;
 }
 
 /**
- * Read `length` bytes from wasm memory at `ptr` and return a copy that
- * outlives the wasm instance's memory lifecycle.
+ * The bytes the claims JSON is given. A certificate whose claims need more is
+ * refused. A scope may be as long as the other claims leave room for: about
+ * 790 bytes beside a peer's whole fingerprint and a confinement digest.
  */
-function copyOut(exports: SignetWasmExports, ptr: number, length: number): Uint8Array {
-  // .slice() copies — without it, the returned view aliases wasm memory
-  // and becomes invalid after the next alloc/grow.
-  return new Uint8Array(exports.memory.buffer, ptr, length).slice();
-}
-
-// ── Public API ────────────────────────────────────────────────────────
-
-export class SignetWasmError extends Error {
-  override readonly name = "SignetWasmError";
-}
-
-/** Result of `verifyCmsSignature`. */
-export type VerifyResult =
-  | { ok: true; certDer: Uint8Array }
-  | { ok: false; reason: string };
-
-/** Default output buffer size for the embedded cert. ~4KB is generous
- * for an Ed25519 cert with our extension set; oversized to avoid -1
- * errors on non-pathological certs. */
-const DEFAULT_CERT_OUT_LEN = 4096;
+const CLAIMS_OUT_LEN = 1024;
 
 /**
- * Verify a detached CMS/PKCS#7 signature against the original data.
- *
- * Returns the embedded certificate DER on success (so the caller can
- * walk into scope/epoch/TTL checks). Returns `{ ok: false, reason }` on
- * any verification failure — same return shape; callers branch on `ok`.
- *
- * **Does not** check epoch, scope, or TTL. Those are caller-side concerns
- * (cloister-e195ea for epoch, cloister-bd7770 for scope + TTL +
- * caller-binding).
+ * The claims of the certificate `leaf`, as the wasm writes them in JSON, or
+ * undefined when it refuses the certificate: for its signature, which is to
+ * be the key `anchor`'s own, its DER, an extension, its profile, which is to
+ * be `profile` (`expected_profile`), or claims longer than there is room for.
+ * It doesn't say which. `wasm` is the exports of the instance that is asked.
  */
-export function verifyCmsSignature(
-  cmsSig: Uint8Array,
-  data: Uint8Array,
-  options: { certOutLen?: number } = {},
-): VerifyResult {
-  const inst = instance();
-  const exports = inst.exports as unknown as SignetWasmExports;
-  const certOutLen = options.certOutLen ?? DEFAULT_CERT_OUT_LEN;
-
-  const sigPtr = copyIn(exports, cmsSig);
-  const dataPtr = copyIn(exports, data);
-  const certOutPtr = exports.lsign_alloc(certOutLen);
-
+export function pathClaims(wasm: SignetWasmExports, leaf: Uint8Array, anchor: Uint8Array, profile: number): string | undefined {
+  const leafPtr = copyIn(wasm, leaf);
+  const anchorPtr = copyIn(wasm, anchor);
+  const claimsPtr = wasm.lsign_alloc(CLAIMS_OUT_LEN);
   try {
-    const result = exports.leyline_verify(
-      sigPtr, cmsSig.length,
-      dataPtr, data.length,
-      certOutPtr, certOutLen,
+    // No intermediates: pointer 0, length 0.
+    const length = wasm.leyline_verify_cert_path(
+      leafPtr, leaf.length,
+      0, 0,
+      anchorPtr, anchor.length,
+      profile,
+      claimsPtr, CLAIMS_OUT_LEN,
     );
-
-    if (result < 0) {
-      // -1 from leyline_verify covers: signature mismatch, malformed CMS,
-      // cert/key mismatch, or output buffer too small. We don't get
-      // structured error info from the FFI; surface a generic reason.
-      return { ok: false, reason: "verify failed (signature, parse, or output-buffer-overflow)" };
-    }
-
-    const certDer = copyOut(exports, certOutPtr, result);
-    return { ok: true, certDer };
+    return length < 0 ? undefined : new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, claimsPtr, length));
   } finally {
-    // Always free; pair every alloc with exactly one free, even on
-    // throw — wasm leaks are persistent across requests in a Worker.
-    exports.lsign_free(sigPtr, cmsSig.length);
-    exports.lsign_free(dataPtr, data.length);
-    exports.lsign_free(certOutPtr, certOutLen);
+    wasm.lsign_free(leafPtr, leaf.length);
+    wasm.lsign_free(anchorPtr, anchor.length);
+    wasm.lsign_free(claimsPtr, CLAIMS_OUT_LEN);
   }
-}
-
-/**
- * Allocate a buffer in wasm memory, copy bytes in, return the pointer
- * for direct use against the wasm exports. Useful for tests and for
- * future verifier paths that don't fit the high-level API above.
- *
- * The caller MUST pair this with `freeWasmBuffer(ptr, length)` — a
- * leaked alloc persists for the isolate's lifetime.
- */
-export function allocWasmBuffer(bytes: Uint8Array): {
-  ptr: number;
-  length: number;
-  exports: SignetWasmExports;
-} {
-  const inst = instance();
-  const exports = inst.exports as unknown as SignetWasmExports;
-  const ptr = copyIn(exports, bytes);
-  return { ptr, length: bytes.length, exports };
-}
-
-/** Counterpart to `allocWasmBuffer`. */
-export function freeWasmBuffer(
-  exports: SignetWasmExports,
-  ptr: number,
-  length: number,
-): void {
-  exports.lsign_free(ptr, length);
 }
 
 // ── Cert-chain verification + claims parsing ────────────────────────────
@@ -322,17 +223,13 @@ export type CertChainResult =
   | { ok: true;  claims: CertClaims }
   | { ok: false; reason: string };
 
-/** Output buffer size for the JSON claims blob; ~512B is generous. */
-const DEFAULT_CLAIMS_OUT_LEN = 1024;
-
 /**
  * Verify an ephemeral Signet cert is signed by the master public key,
  * and extract its claims (ephemeral pubkey, validity window, optional
  * Interlace extensions).
  *
  * On success: returns `{ ok: true, claims }` with parsed values.
- * On any failure: `{ ok: false, reason }` — same shape as
- * `verifyCmsSignature`. Callers branch on `ok`.
+ * On any failure: `{ ok: false, reason }`. Callers branch on `ok`.
  *
  * The master's signature is checked first, over the part of `certDer` it
  * covers as it stands there, and `certDer` holds nothing else (ADR-0007,
@@ -345,11 +242,7 @@ const DEFAULT_CLAIMS_OUT_LEN = 1024;
  * into the typed `CertClaims` shape. Callers shouldn't need to touch
  * the JSON form directly.
  */
-export async function verifyCertChain(
-  certDer: Uint8Array,
-  masterPubkey: Uint8Array,
-  options: { claimsOutLen?: number } = {},
-): Promise<CertChainResult> {
+export async function verifyCertChain(certDer: Uint8Array, masterPubkey: Uint8Array): Promise<CertChainResult> {
   if (masterPubkey.length !== 32) {
     return { ok: false, reason: "master pubkey must be 32 bytes (Ed25519)" };
   }
@@ -361,44 +254,9 @@ export async function verifyCertChain(
     return { ok: false, reason: "the master key did not sign it" };
   }
 
-  const inst = instance();
-  const exports = inst.exports as unknown as SignetWasmExports;
-  const claimsOutLen = options.claimsOutLen ?? DEFAULT_CLAIMS_OUT_LEN;
-
-  const certPtr = copyIn(exports, certDer);
-  const masterPtr = copyIn(exports, masterPubkey);
-  const claimsOutPtr = exports.lsign_alloc(claimsOutLen);
-
-  try {
-    // No intermediates (pointer 0, length 0: not read): the lease cert is
-    // signed directly by the anchor, as with `leyline_verify_cert_chain`, and
-    // the path call adds the Interlace profile binding.
-    const result = exports.leyline_verify_cert_path(
-      certPtr, certDer.length,
-      0, 0,
-      masterPtr, masterPubkey.length,
-      EXPECTED_PROFILE_INTERLACE,
-      claimsOutPtr, claimsOutLen,
-    );
-
-    if (result < 0) {
-      // -1 covers: bad DER, wrong sig algorithm, signature mismatch,
-      // bad SPKI, malformed Interlace extension, a non-Interlace
-      // (Signet-profile) certificate, or output buffer too small. The wasm
-      // doesn't return structured error info; surface a generic reason.
-      // Callers that want to log details can match on the verdict at the
-      // Rust side via tests.
-      return { ok: false, reason: "parse, sig, profile, or buffer" };
-    }
-
-    const jsonBytes = new Uint8Array(exports.memory.buffer, claimsOutPtr, result).slice();
-    const json = new TextDecoder().decode(jsonBytes);
-    return _parseClaimsJson(json);
-  } finally {
-    exports.lsign_free(certPtr, certDer.length);
-    exports.lsign_free(masterPtr, masterPubkey.length);
-    exports.lsign_free(claimsOutPtr, claimsOutLen);
-  }
+  // The lease cert is signed directly by the anchor, and is an Interlace one.
+  const json = pathClaims(signetExports(), certDer, masterPubkey, EXPECTED_PROFILE_INTERLACE);
+  return json === undefined ? { ok: false, reason: "parse, sig, profile, or buffer" } : _parseClaimsJson(json);
 }
 
 /**
@@ -406,8 +264,8 @@ export async function verifyCertChain(
  * Defensive — bad JSON or missing required fields return
  * `{ ok: false, reason }`.
  *
- * Underscore-prefixed (like `_resetInstance`) to mark it a test hook, not
- * public API: the wasm is the only production caller (via `verifyCertChain`).
+ * Underscore-prefixed to mark it a test hook, not public API: the wasm is the
+ * only production caller (via `verifyCertChain`).
  * Exposed so the optional-claim parsing (notably the `cd` confinementDigest
  * length check, cloister-c80953) can be unit-tested without minting a cert.
  */

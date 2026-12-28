@@ -20,7 +20,7 @@ import { beadStoreStub } from "../../src/beads.ts";
 import { blobStoreStub } from "../../src/blob-store.ts";
 import type { AfterAnswer } from "../../src/router.ts";
 import { __resetBeadStoreDoWarnedForTest, runBeadCreateOrchestrator } from "../../src/routes/bead-create-orchestrator.ts";
-import { beadCanonicalBytesV1, beadCanonicalDigestV1 } from "../../src/storage/bead-canonical.ts";
+import { beadCanonicalBytesV1 } from "../../src/storage/bead-canonical.ts";
 import { digestBytes } from "../../src/storage/canonical.ts";
 import { RETRY_BACKOFF_MS } from "../../src/storage/pending-attestations.ts";
 import { asDigest } from "../../src/storage/types.ts";
@@ -29,7 +29,7 @@ import { trustStoreStub } from "../../src/trust-store.ts";
 import type { Bead, Env } from "../../src/types.ts";
 import { declaredOrigin, serializeOrigins } from "../../src/wire/origin.ts";
 import {
-  attestationOf, stagedBeads, storeToolCall, storeToolValue, storedBead as heldBead, storedBeads,
+  attestationOf, beadDigest, stagedBeads, storeToolCall, storeToolValue, storedBead as heldBead, storedBeads,
 } from "../helpers/bead-store.ts";
 import { REFUSED, refuseRows, takeRows } from "../helpers/refuse-rows.ts";
 import { runAlarmAfter } from "../helpers/trust-store.ts";
@@ -186,7 +186,7 @@ describe("bead_create's row is the bead it hashed", () => {
       id: result.id, title: "hashed", description: "as written", state: "open", priority: 3,
       labels: ["b", "a"], created_by: "a peer", repo: repoPath, content_hash: result.content_hash,
     });
-    expect(await beadCanonicalDigestV1(row)).toBe(result.content_hash);
+    expect(await beadDigest(row)).toBe(result.content_hash);
     const blob = await blobStoreStub(gatewayEnv).get(asDigest(result.content_hash));
     expect(blob).toEqual(beadCanonicalBytesV1(row));
     const { chain, pending } = await attested(peerFp);
@@ -204,7 +204,7 @@ describe("bead_create's row is the bead it hashed", () => {
       const result = await create({ repo: repoPath, title: text, description: text, labels: [text], created_by: text }, peer());
       const row = await storedBead(repoPath, result.id);
       expect(row, label).toMatchObject({ title: text, description: text, labels: [text], created_by: text });
-      expect(await beadCanonicalDigestV1(row), label).toBe(result.content_hash);
+      expect(await beadDigest(row), label).toBe(result.content_hash);
     }
   });
 
@@ -214,7 +214,7 @@ describe("bead_create's row is the bead it hashed", () => {
     const row = await storedBead(repoPath, result.id);
     expect(row).toMatchObject({ description: "", priority: 0, labels: [], state: "open" });
     expect(row.created_by).toBeUndefined();
-    expect(await beadCanonicalDigestV1(row)).toBe(result.content_hash);
+    expect(await beadDigest(row)).toBe(result.content_hash);
   });
 
   it("writes a bead once: an id the store holds is refused, and the row it holds stays", async () => {

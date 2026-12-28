@@ -73,14 +73,14 @@ function stateRefusalForPlan(bundle, mode) {
 /**
  * The options a launch plan is built with, checked: each path the plan
  * commits to is absolute and spelled one way. `runtime plan` gives what its
- * declaration parsed (cli/surface.mjs, parsed by cli/commands/runtime.mjs),
- * and `cluster up` gives its own. An absent --env, --channel-dir, --dir or
- * --control-socket takes the default the declaration states.
+ * command line parsed to, with the defaults its declaration states
+ * (cli/surface.mjs), and `cluster up` gives its own. A control socket not
+ * given is the bundle's.
  *
- * @param {{bundle: string, workspace: string, controlSocket?: string, env?: string, channelDir?: string, dir?: string, output?: string}} given
+ * @param {{bundle: string, workspace: string, env: string, channelDir: string, controlSocket?: string, dir?: string, output?: string}} given
  */
 export function planOptions(given) {
-  const { bundle, workspace } = given;
+  const { bundle, workspace, env, channelDir, dir } = given;
   if (!isAbsolute(workspace)) throw new Error("--workspace must be absolute");
   if (!isCanonicalAbsolutePath(workspace)) {
     throw new Error(`--workspace must be a canonical absolute path: ${CANONICAL_PATH_RULE}`);
@@ -90,14 +90,13 @@ export function planOptions(given) {
   if (!isCanonicalAbsolutePath(controlSocket)) {
     throw new Error(`--control-socket must be a canonical absolute path: ${CANONICAL_PATH_RULE}`);
   }
-  const channelDir = given.channelDir ?? DEFAULT_CHANNEL_DIR;
   if (!isAbsolute(channelDir)) throw new Error("--channel-dir must be absolute");
   // The confinement digest commits to each grant's path string, so the
   // directory each socket is named in is spelled one way only.
   if (!isCanonicalAbsolutePath(channelDir)) {
     throw new Error(`--channel-dir must be a canonical absolute path: ${CANONICAL_PATH_RULE}`);
   }
-  const opts = { bundle, workspace, controlSocket, env: given.env ?? "local", channelDir, dir: given.dir ?? "." };
+  const opts = { bundle, workspace, controlSocket, env, channelDir, dir };
   if (given.output !== undefined) {
     if (!isAbsolute(given.output)) throw new Error("--output must be absolute");
     if (!isCanonicalAbsolutePath(given.output)) {
@@ -174,7 +173,7 @@ export function buildLaunchPlan(cluster, lock, options) {
 
   // ADR-0069 / ADR-0070 §4 (cloister-991e65): declared ports + connections
   // lower to confinement/v1 §6 grants. The declarations were checked by
-  // parseTomlToCluster; lowerChannelGrants keeps its own refusals as defense
+  // parseTomlToCluster; lowerChannels keeps its own refusals as defense
   // in depth.
   const bundles = cluster.bundles.map(checkableBundle);
   const env = options.env ?? "local";

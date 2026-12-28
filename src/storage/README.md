@@ -22,7 +22,7 @@ addressed handoff.
 
 | File | Responsibility |
 |------|----------------|
-| `bead-canonical.ts` | `bead/v1` canonical-bytes encoder. Byte-stable digest both BeadStore and TrustStore compute independently so attestation rows reference the same hash. |
+| `bead-canonical.ts` | `bead/v1` canonical-bytes encoder. A bead's `content_hash` is the digest of these bytes, so its row and its attestation's name one content. |
 | `bundle-canonical.ts` | CBOR canonical encoding for notme's `CABundle`, byte-equal to signet's `pkg/revocation/checker.go`, and the check that a bundle is the pinned root's: its active key is that root, which signed it (`bundleRootProblem`; ADR-0007, amended 2026-12-24). |
 | `canonical.ts` | Lower-level canonical-bytes primitive: sorted-key JSON, UTF-8, no whitespace, SHA-256 digest. Used by every other canonicalizer. `algorithmOf` says which of the store's two digest algorithms names content, read by its parts. |
 | `typed-cid.ts` | Falsifiability stub for the ley-line substrate hypothesis (codec + typeFingerprint + contentHash). Parallel to `Digest` in `types.ts`; promoted-or-deleted per `cloister-df79a5`. |
@@ -79,8 +79,8 @@ flowchart LR
     TRUST -->|it has the attestation| SHOWN
 ```
 
-`bead-canonical.ts` produces the digest that flows through each store.
-The fact that the digest is **byte-stable across DOs** is what makes
+`bead-canonical.ts` writes the bytes whose digest flows through each store.
+The fact that they are **the same wherever they are written** is what makes
 the handoff content-addressed — ADR-0003 + ADR-0012 + threat-model §6
 all depend on this property. `pending-attestations.ts` is the queue of both
 stores: TrustStore's, of the writes its chain did not take, and BeadStore's,

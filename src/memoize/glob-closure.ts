@@ -49,9 +49,6 @@ export const GLOB_CLOSURE_DOMAIN_TAG = 3;
 /** Canon version for this scheme's wire encoding. */
 export const GLOB_CLOSURE_CANON_VERSION = 1;
 
-/** One resolved member of the closure. */
-export type GlobClosureEntry = { path: string; digestHex: string };
-
 /**
  * Lexicographic comparison over raw bytes (unsigned), matching how a Rust or
  * Go verifier would sort `&[u8]`. NOT the same order as `Array.prototype.sort()`

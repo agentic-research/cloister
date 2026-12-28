@@ -277,19 +277,6 @@ function environmentBindings(template, kind, bindings) {
 }
 
 /**
- * The names of the bindings the template takes from its host's environment
- * (§5), in its order: the configuration values the gateway's host may give
- * as env rows bound to no connection.
- *
- * @param {string} template config.capnp's text
- * @returns {string[]}
- */
-export function templateEnvironment(template) {
-  const kind = lex(template);
-  return environmentBindings(template, kind, builtWorker(template, kind).fields.bindings).map((b) => b.name);
-}
-
-/**
  * The bindings of the built Worker the template writes, each as its name (null
  * for one that is not a plain string), the member of workerd's
  * `Worker.Binding` it sets ("nothing" for none), that member's value when it
