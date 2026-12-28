@@ -53,7 +53,6 @@ import {
   renderGatewayConfig,
   templateCode,
   templateDigest,
-  templateEnvironment,
 } from "../../lib/cluster/gateway-config.mjs";
 import { GATEWAY_ARGS, GATEWAY_CONFIG, GATEWAY_FILES, GATEWAY_IMPORT_PATH, GATEWAY_MOUNT, GATEWAY_WORKER } from "../../lib/cluster/gateway-host.mjs";
 import { clusterGraph } from "../../lib/cluster/graph.mjs";
@@ -417,7 +416,6 @@ const withRows = (...rows) => GATEWAY_CLUSTER.replace(
 );
 
 test("a binding the template takes from the environment stays so when the gateway's host gives the value, and is the empty text when it does not (§5)", async () => {
-  assert.deepEqual(templateEnvironment(ENVIRONMENT_BASE), ["LEVEL", "KEY"]);
   const cluster = await parseTomlToCluster(withRows(["LEVEL", 'value = "debug"']));
   const dir = sandbox("gateway-environment-");
   try {
@@ -434,7 +432,8 @@ test("a binding the template takes from the environment stays so when the gatewa
   assert.match(secret, /\( name = "KEY",\n\s*# a comment between the fields\n\s*fromEnvironment = "KEY",/);
   assert.match(secret, /\( name = "LEVEL", text = "" \)/);
   // The template this checkout builds takes the gateway's configuration
-  // values from its host's environment, and nothing else. workerd binds null
+  // values from its host's environment, and nothing else: a row it does not
+  // take is refused with the names of the ones it does. workerd binds null
   // to one the host declares and its process lacks, and the code reads null
   // as unset: each has a test of that beside its empty case
   // (test/vault-store.test.ts, test/routes/lease-gate.test.ts,
@@ -443,7 +442,7 @@ test("a binding the template takes from the environment stays so when the gatewa
   // test/routes/actor-fingerprint.test.ts, test/spec/interlace-receipts.test.ts,
   // test/routes/web-page.test.ts, test/routes/gateway-names.test.ts).
   // A value added here gets one.
-  assert.deepEqual(templateEnvironment(TEMPLATE), [
+  const takes = [
     "VAULT_KEK_SOURCE",
     "VAULT_KEK_TENANT_SCOPED",
     "INTERLACE_ROOT_PUBKEY",
@@ -453,7 +452,12 @@ test("a binding the template takes from the environment stays so when the gatewa
     "ALLOWED_ORIGINS",
     "ALLOWED_HOSTS",
     "KEK_HELPER_TOKEN",
-  ]);
+  ];
+  const unread = await parseTomlToCluster(withRows(["NOTHING_READS_IT", 'value = "x"']));
+  assert.throws(
+    () => renderGatewayConfig(TEMPLATE, unread, NO_NAMES),
+    new RegExp(`: they take ${takes.map((name) => `"${name}"`).join(", ")}\\. A Worker reads`),
+  );
 });
 
 test("a value the render cannot hold to the host's declaration is refused, naming why (§5)", async () => {
@@ -565,8 +569,6 @@ const KEY_ROWS = Object.freeze([
 const hostOf = async (toml) => (await parseTomlToCluster(toml)).bundles.find((b) => b.name === "gateway");
 
 test("the variable a literal env:// key source names is bound from the host's environment, as the secret it declares (§5, amended 2026-12-20)", async () => {
-  // config.capnp takes the key source from the environment, as the test's template does.
-  assert.ok(templateEnvironment(TEMPLATE).includes(KEY_SOURCE_BINDING));
   const dir = sandbox("gateway-key-");
   try {
     writeCode(join(dir, "code"), KEY_BASE);
@@ -653,8 +655,6 @@ const refusalOf = (render) => {
 };
 
 test("the caller token the vault sends the key helper is bound from the host's environment, as the secret it declares, and is the empty text when it declares none (ADR-0019, amended 2026-12-23)", async () => {
-  // config.capnp takes the token from the environment, as the test's template does.
-  assert.ok(templateEnvironment(TEMPLATE).includes(HELPER_TOKEN_BINDING));
   const dir = sandbox("gateway-helper-token-");
   try {
     writeCode(join(dir, "code"), KEY_BASE);

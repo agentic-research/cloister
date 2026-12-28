@@ -10,7 +10,7 @@ import { connect, createServer } from "node:net";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 
-import { EDGE_HOST, describeEdge, edgePorts, isEdge, openEdgeListeners } from "../../lib/cluster/edge-relay.mjs";
+import { EDGE_HOST, describeEdge, edgePorts, openEdgeListeners } from "../../lib/cluster/edge-relay.mjs";
 import { makeChannelDir } from "../../lib/cluster/up.mjs";
 import { freePort } from "./free-ports.mjs";
 
@@ -21,8 +21,6 @@ const cluster = (ports) => ({ bundles: [guest("dolt", ports), guest("orders", []
 const port = (name, number, expose) => ({ name, port: number, appProtocol: "art.mysql", expose });
 
 test("only expose = \"edge\" is published on the host: cluster and none are not", () => {
-  assert.equal(isEdge({ expose: "edge" }), true);
-  for (const expose of ["cluster", "none", ""]) assert.equal(isEdge({ expose }), false, expose);
   const edges = edgePorts(
     cluster([port("mysql", 3306, "edge"), port("admin", 3307, "cluster"), port("metrics", 9090, "none"), port("x", 9091, "")]),
     ["dolt", "orders"],

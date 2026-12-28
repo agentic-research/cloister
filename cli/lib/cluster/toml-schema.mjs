@@ -98,15 +98,3 @@ export function undeclared(value, root = tomlSchema()) {
   };
   return walk(value, root, "", ROOT, value);
 }
-
-/**
- * Dotted paths of every key in `value` that the schema does not define.
- * Paths, never values.
- *
- * @param {unknown} value a parsed cluster.toml, or part of one
- * @param {object} [root] defaults to the published schema
- * @returns {string[]} e.g. `["bundles[0].confinement.fs.alow"]`
- */
-export function undeclaredKeys(value, root = tomlSchema()) {
-  return undeclared(value, root).map((u) => u.at);
-}

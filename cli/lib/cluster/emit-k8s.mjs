@@ -1294,11 +1294,6 @@ export function lockedManifestProblems({ manifests, decided }) {
   return problems;
 }
 
-/** The files `lowerK8s` writes, for callers that want only those. */
-export function emitK8s(opts) {
-  return lowerK8s(opts).files;
-}
-
 /**
  * Where the host reaches a kubernetes-placed bundle's port: the node port its
  * Service publishes, read from the placement's manifest (cloister-55424e).
@@ -1322,7 +1317,7 @@ export function nodePortReader({ bundles, env, readManifest }) {
 }
 
 /**
- * The bridged edges `emitK8s` lowered (`bridgedConnections`), each with the
+ * The bridged edges `lowerK8s` lowered (`bridgedConnections`), each with the
  * host port read from the target's Service (cloister-55424e).
  *
  * @returns {Array<{connection: string, from: string, to: string, port: string, hostPort: number}>}

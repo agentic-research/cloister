@@ -39,10 +39,6 @@ function operation(suffix) {
   return name;
 }
 
-export function lloExecutionTools() {
-  return GENERATED_TOOLS.map((tool) => structuredClone(tool));
-}
-
 function request(name, fields = {}) {
   if (!TOOL_BY_NAME.has(name)) {
     throw new Error(`unsupported generated LLO execution operation: ${name}`);

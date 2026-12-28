@@ -7,7 +7,7 @@
 //   - toml-to-cluster runs `assertPortsAndConnections` as a build-time check,
 //     so an unresolvable declaration fails `task cluster:toml` by name;
 //   - `cloister runtime plan` validates cluster.toml through that same
-//     pipeline (`parseTomlToCluster`), then `lowerChannelGrants` turns the
+//     pipeline (`parseTomlToCluster`), then `lowerChannels` turns the
 //     declarations into confinement/v1 §6 `unixSocket.allow` grants with
 //     `guestPort`. Its own refusals stay as defense in depth.
 //
@@ -2024,26 +2024,6 @@ export function channelSocketPath(channelDir, bundle, portName) {
 }
 
 /**
- * Lower bundle `options.bundle`'s declared ports and outbound connections to
- * confinement/v1 §6 grants for the microvm placement (ADR-0070 §4).
- *
- * Order is deterministic: the bundle's exposed ports (bind grants) in
- * declaration order, then its connections (connect grants) in declaration
- * order. `mode` is omitted on connect grants: the host-runtime plan parser
- * defaults it to "" (connect), which is the narrow grant.
- *
- * Assumes `assertPortsAndConnections` has passed for the same inputs.
- *
- * @param {Array<{name, ports, executionMode}>} bundles normalized bundles
- * @param {Array} connections normalized connections
- * @param {{bundle: string, env: string, channelDir: string}} options
- * @returns {Array<{path: string, mode?: string, guestPort: number}>}
- */
-export function lowerChannelGrants(bundles, connections, options) {
-  return lowerChannels(bundles, connections, options).grants;
-}
-
-/**
  * How an app_protocol label is dialled as a URL. A label not listed has no
  * URL form: a variable that needs one is set with a literal value. One table,
  * so every placement writes an address for the same protocols.
@@ -2051,8 +2031,14 @@ export function lowerChannelGrants(bundles, connections, options) {
 export const URL_SCHEMES = Object.freeze({ "art.http": "http", "art.http2": "http", "art.grpc": "http", "art.mcp-jsonrpc": "http" });
 
 /**
- * The grants of `lowerChannelGrants`, and with them what each outbound
- * connection is dialled at from inside the guest.
+ * Lower bundle `options.bundle`'s declared ports and outbound connections to
+ * confinement/v1 §6 grants for the microvm placement (ADR-0070 §4), and with
+ * them what each outbound connection is dialled at from inside the guest.
+ *
+ * Order is deterministic: the bundle's exposed ports (bind grants) in
+ * declaration order, then its connections (connect grants) in declaration
+ * order. `mode` is omitted on connect grants: the host-runtime plan parser
+ * defaults it to "" (connect), which is the narrow grant.
  *
  * `dials` maps a connection (`connectionKey`) to the guest port its grant
  * presents (confinement/v1 §6: the workload connects to 127.0.0.1:<guestPort>)
@@ -2064,6 +2050,13 @@ export const URL_SCHEMES = Object.freeze({ "art.http": "http", "art.http2": "htt
  * and those of each Worker inside its workerd that leave it (`dialerOf`,
  * ADR-0089 §4). One process dials a port once, so when a host and a Worker
  * inside it both reach one, one grant presents it to both.
+ *
+ * Assumes `assertPortsAndConnections` has passed for the same inputs.
+ *
+ * @param {Array<{name, ports, executionMode}>} bundles normalized bundles
+ * @param {Array} connections normalized connections
+ * @param {{bundle: string, env: string, channelDir: string}} options
+ * @returns {{grants: Array<{path: string, mode?: string, guestPort: number}>, dials: Map<string, {port: number, appProtocol: string}>}}
  */
 export function lowerChannels(bundles, connections, options) {
   const dials = new Map();

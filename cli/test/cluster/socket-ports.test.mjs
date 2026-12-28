@@ -14,7 +14,7 @@ import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 import { clusterToToml } from "../../lib/cluster/cluster-to-toml.mjs";
 import { emitCompose } from "../../lib/cluster/emit-compose.mjs";
 import { clusterGraph } from "../../lib/cluster/graph.mjs";
-import { lowerChannelGrants } from "../../lib/cluster/connections.mjs";
+import { lowerChannels } from "../../lib/cluster/connections.mjs";
 import { socketPlan } from "../../lib/cluster/socket-dirs.mjs";
 
 const IMAGE = `example.test/hold@sha256:${"0".repeat(64)}`;
@@ -319,18 +319,18 @@ test("the graph holds a connection to a socket port by who mounts its directory"
 const vm = (name, ports = [], placements = []) => ({ name, kind: "external", executionMode: "microvm", ports, placements, perTenant: false });
 const socketPort = { name: "rpc", port: 0, socket: SOCK, appProtocol: PROTO, expose: "cluster" };
 
-test("lowerChannelGrants refuses to present a socket port as a guest's TCP port", () => {
+test("lowerChannels refuses to present a socket port as a guest's TCP port", () => {
   assert.throws(
-    () => lowerChannelGrants([vm("vm", [socketPort])], [], { bundle: "vm", env: "local", channelDir: "/tmp/ch" }),
+    () => lowerChannels([vm("vm", [socketPort])], [], { bundle: "vm", env: "local", channelDir: "/tmp/ch" }),
     /bundle "vm" port "rpc" is a unix socket: confinement\/v1 §6 presents a guest's TCP port, and has no grant for a socket inside the guest/,
   );
 });
 
-test("lowerChannelGrants refuses a connection to a socket port", () => {
+test("lowerChannels refuses a connection to a socket port", () => {
   const db = { ...vm("db", [socketPort]), executionMode: "", placements: [{ env: "local", kind: "kubernetes", manifest: "db.yaml", ports: [], name: "" }] };
   const conn = { from: "app", name: "db", appProtocol: PROTO, minStrength: "", targets: [{ env: "local", bundle: "db", port: "rpc" }] };
   assert.throws(
-    () => lowerChannelGrants([vm("app"), db], [conn], { bundle: "app", env: "local", channelDir: "/tmp/ch" }),
+    () => lowerChannels([vm("app"), db], [conn], { bundle: "app", env: "local", channelDir: "/tmp/ch" }),
     /connection "db" \(from "app"\) reaches "db\.rpc", a unix socket, which only compose carries/,
   );
 });

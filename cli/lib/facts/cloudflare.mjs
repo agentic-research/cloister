@@ -561,9 +561,6 @@ export function importResource(resource, entry, references, expressions) {
   }, { entry });
 }
 
-/** Resource type → mapping entry. A type not listed here produces no fact. */
-export const CLOUDFLARE_TYPES = CLOUDFLARE_MAPPING.types;
-
 /** The value a fact exposes for a mapped join attribute, or undefined. */
 function joinValue(fact, attr) {
   const entry = entryOf(fact);

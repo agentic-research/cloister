@@ -25,9 +25,10 @@ import {
   pullable,
   recordRootfs,
 } from "../../lib/runtime/rootfs-lock.mjs";
-import { registryReference } from "../../commands/runtime-import.mjs";
+import { importOptions, registryReference } from "../../commands/runtime-import.mjs";
+import { parseFlags } from "../../lib/flags.mjs";
 import { heldLock, imageRefProblem } from "../../lib/oci-artifact.mjs";
-import { main as runtimeMain, parseImportArgs } from "../../commands/runtime.mjs";
+import { main as runtimeMain } from "../../commands/runtime.mjs";
 import { planFromToml } from "../fixtures/launch-plan.mjs";
 import { nodePortReader } from "../../lib/cluster/emit-k8s.mjs";
 import { carryRootfsFromPreviousLock } from "../../lib/cluster/resolve-inputs.mjs";
@@ -520,21 +521,22 @@ test("runtime import --bundle refuses a bundle the lock does not pin, an undecla
 });
 
 test("runtime import argument refusals", () => {
+  const importArguments = (argv) => importOptions(parseFlags("runtime import", argv));
   // Without --bundle the image is named outright: a layout and its image, or
   // a registry reference, and never both.
-  assert.throws(() => parseImportArgs(["--layout", "/l"]), /without --bundle, give --layout with --image, or --from-registry/);
-  assert.throws(() => parseImportArgs([]), /without --bundle, give --layout with --image, or --from-registry/);
+  assert.throws(() => importArguments(["--layout", "/l"]), /without --bundle, give --layout with --image, or --from-registry/);
+  assert.throws(() => importArguments([]), /without --bundle, give --layout with --image, or --from-registry/);
   assert.throws(
-    () => parseImportArgs(["--layout", "/l", "--image", "sha256:abc", "--from-registry", "ghcr.io/o/i:1"]),
+    () => importArguments(["--layout", "/l", "--image", "sha256:abc", "--from-registry", "ghcr.io/o/i:1"]),
     /without --bundle, give --layout with --image, or --from-registry/,
   );
-  assert.throws(() => parseImportArgs(["--dir", "c", "--from-registry", "ghcr.io/o/i:1"]), /--dir .* only with --bundle/);
+  assert.throws(() => importArguments(["--dir", "c", "--from-registry", "ghcr.io/o/i:1"]), /--dir .* only with --bundle/);
   // A bundle's image is the one its lock pins, so no registry reference is given for it.
-  assert.throws(() => parseImportArgs(["--bundle", "d", "--from-registry", "ghcr.io/o/i:1"]), /--from-registry is for an image no bundle names/);
+  assert.throws(() => importArguments(["--bundle", "d", "--from-registry", "ghcr.io/o/i:1"]), /--from-registry is for an image no bundle names/);
   // --layout is optional: without it the pinned image is pulled from its registry.
-  assert.equal(parseImportArgs(["--bundle", "d"]).layout, null);
-  assert.throws(() => parseImportArgs(["--bundle", "d", "--layout", "/l", "--symlinks", "x"]), /--symlinks must be one of preserve, refuse, resolve/);
-  assert.throws(() => parseImportArgs(["--bundle", "d", "--wat", "x"]), /unknown option "--wat" for `cloister runtime import`/);
+  assert.equal(importArguments(["--bundle", "d"]).layout, null);
+  assert.throws(() => importArguments(["--bundle", "d", "--layout", "/l", "--symlinks", "x"]), /--symlinks must be one of preserve, refuse, resolve/);
+  assert.throws(() => importArguments(["--bundle", "d", "--wat", "x"]), /unknown option "--wat" for `cloister runtime import`/);
 });
 
 test("runtime import's raw forms reach the host runtime as given, the default symlink mode written out", async () => {

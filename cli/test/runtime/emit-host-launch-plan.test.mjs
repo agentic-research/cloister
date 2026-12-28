@@ -6,8 +6,7 @@ import { readFileSync } from "node:fs";
 import { parse as parseToml } from "smol-toml";
 
 import { buildLaunchPlan } from "../../commands/runtime-plan.mjs";
-import { planFromToml } from "../fixtures/launch-plan.mjs";
-import { parsePlanArgs } from "../../commands/runtime.mjs";
+import { planArguments, planFromToml } from "../fixtures/launch-plan.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 // The kubernetes driver's reader, handed over as the root hands it to `runtime plan`.
 import { nodePortReader } from "../../lib/cluster/emit-k8s.mjs";
@@ -148,9 +147,9 @@ test("a bundle that declares no executionMode is given no launch plan", async ()
   });
 });
 
-test("parsePlanArgs requires explicit bundle and absolute workspace", () => {
+test("runtime plan requires explicit bundle and absolute workspace", () => {
   assert.deepEqual(
-    parsePlanArgs([
+    planArguments([
       "mache",
       "--workspace", "/repo",
       "--control-socket", "/tmp/mache.sock",
@@ -166,10 +165,10 @@ test("parsePlanArgs requires explicit bundle and absolute workspace", () => {
       dir: ".",
     },
   );
-  assert.throws(() => parsePlanArgs(["mache", "--workspace", "relative"]), /absolute/);
+  assert.throws(() => planArguments(["mache", "--workspace", "relative"]), /--workspace must be absolute$/);
   assert.throws(
-    () => parsePlanArgs(["mache", "--workspace", "/repo/../secret"]),
-    /canonical/,
+    () => planArguments(["mache", "--workspace", "/repo/../secret"]),
+    /--workspace must be a canonical absolute path: /,
   );
 });
 

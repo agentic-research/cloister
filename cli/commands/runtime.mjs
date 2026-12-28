@@ -159,26 +159,6 @@ function reportRuntimeError(error, errLog) {
   return error instanceof RuntimeProviderError ? 2 : 1;
 }
 
-/**
- * The options a `runtime plan` command line gives: its flags, parsed from the
- * command's declaration (cli/surface.mjs), then checked (planOptions).
- *
- * @param {string[]} argv what follows `cloister runtime plan`
- */
-export function parsePlanArgs(argv) {
-  return planOptions(parseFlags("runtime plan", argv));
-}
-
-/**
- * The options a `runtime import` command line gives: its flags, parsed from
- * the command's declaration, then checked (importOptions).
- *
- * @param {string[]} argv what follows `cloister runtime import`
- */
-export function parseImportArgs(argv) {
-  return importOptions(parseFlags("runtime import", argv));
-}
-
 /** The storage backends LLO provisions (`runtime storage init --backend`). */
 const BACKENDS = ["native", "microVm"];
 

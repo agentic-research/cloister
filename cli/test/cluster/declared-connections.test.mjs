@@ -17,9 +17,8 @@ import { parse as parseToml } from "smol-toml";
 
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 import { clusterToToml } from "../../lib/cluster/cluster-to-toml.mjs";
-import { lowerBridgedConnections, lowerChannelGrants } from "../../lib/cluster/connections.mjs";
-import { planFromToml } from "../fixtures/launch-plan.mjs";
-import { parsePlanArgs } from "../../commands/runtime.mjs";
+import { lowerBridgedConnections, lowerChannels } from "../../lib/cluster/connections.mjs";
+import { planArguments, planFromToml } from "../fixtures/launch-plan.mjs";
 import { tableAdmits } from "../fixtures/platform-admits-table.mjs";
 
 const ADMITS = tableAdmits({
@@ -475,7 +474,7 @@ expose = "none"
 test("the emitter keeps its process refusal as defense in depth", () => {
   const bundles = [{ name: "orders", kind: "external", executionMode: "process", ports: [{ name: "grpc", port: 50051, appProtocol: "art.grpc", expose: "cluster" }] }];
   assert.throws(
-    () => lowerChannelGrants(bundles, [], { bundle: "orders", env: "local", channelDir: CH }),
+    () => lowerChannels(bundles, [], { bundle: "orders", env: "local", channelDir: CH }),
     /bundle "orders" is placed "compose" for env "local"; it is a service in the compose file/,
   );
 });
@@ -541,21 +540,21 @@ port = "mysql"
   );
 });
 
-test("parsePlanArgs: --env and --channel-dir default, and --channel-dir must be canonical", () => {
+test("runtime plan's --env and --channel-dir default, and --channel-dir must be canonical", () => {
   const base = ["orders", "--workspace", "/repo"];
-  const opts = parsePlanArgs(base);
+  const opts = planArguments(base);
   assert.equal(opts.env, "local");
   assert.equal(opts.channelDir, CH);
-  const set = parsePlanArgs([...base, "--env", "gcp", "--channel-dir", "/tmp/ch"]);
+  const set = planArguments([...base, "--env", "gcp", "--channel-dir", "/tmp/ch"]);
   assert.equal(set.env, "gcp");
   assert.equal(set.channelDir, "/tmp/ch");
-  assert.throws(() => parsePlanArgs([...base, "--channel-dir", "rel/ch"]), /--channel-dir must be absolute/);
-  assert.throws(() => parsePlanArgs([...base, "--channel-dir", "/tmp/../ch"]), /--channel-dir must be a canonical/);
+  assert.throws(() => planArguments([...base, "--channel-dir", "rel/ch"]), /--channel-dir must be absolute/);
+  assert.throws(() => planArguments([...base, "--channel-dir", "/tmp/../ch"]), /--channel-dir must be a canonical/);
 });
 
 test("N3: --channel-dir with a trailing slash is refused (the digest commits to the path string)", () => {
   assert.throws(
-    () => parsePlanArgs(["orders", "--workspace", "/repo", "--channel-dir", "/tmp/ch/"]),
+    () => planArguments(["orders", "--workspace", "/repo", "--channel-dir", "/tmp/ch/"]),
     /--channel-dir must be a canonical absolute path: from \/, with no empty, \. or \.\. segment, no trailing slash and no NUL$/,
   );
 });
@@ -713,27 +712,27 @@ for (const [label, run, re] of bridgedRefusals) {
   test(`lowerBridgedConnections refuses ${label}`, () => assert.throws(run, re));
 }
 
-test("lowerChannelGrants: a kubernetes target yields a connect grant with the declared guestPort", () => {
+test("lowerChannels: a kubernetes target yields a connect grant with the declared guestPort", () => {
   assert.deepEqual(
-    lowerChannelGrants(bridgeBundles(), [bridgeConn()], { bundle: "app", env: "local", channelDir: CH }),
+    lowerChannels(bridgeBundles(), [bridgeConn()], { bundle: "app", env: "local", channelDir: CH }).grants,
     [{ path: `${CH}/db.sql.sock`, guestPort: 3306 }],
   );
 });
 
-test("lowerChannelGrants still refuses kubernetes → microvm and a cloudRun target", () => {
+test("lowerChannels still refuses kubernetes → microvm and a cloudRun target", () => {
   const reverse = [
     { name: "app", kind: "external", executionMode: "", ports: [], placements: kPlace("kubernetes") },
     { name: "db", kind: "external", executionMode: "microvm", placements: [],
       ports: [{ name: "sql", port: 3306, appProtocol: "art.http", expose: "cluster" }] },
   ];
   assert.throws(
-    () => lowerChannelGrants(reverse, [bridgeConn()], { bundle: "app", env: "local", channelDir: CH }),
+    () => lowerChannels(reverse, [bridgeConn()], { bundle: "app", env: "local", channelDir: CH }),
     /bundle "app" is placed "kubernetes"/,
   );
   const cloud = bridgeBundles();
   cloud[1].placements = kPlace("cloudRun");
   assert.throws(
-    () => lowerChannelGrants(cloud, [bridgeConn()], { bundle: "app", env: "local", channelDir: CH }),
+    () => lowerChannels(cloud, [bridgeConn()], { bundle: "app", env: "local", channelDir: CH }),
     /"db" is placed "cloudRun", which is not lowered yet/,
   );
 });

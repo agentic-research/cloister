@@ -21,7 +21,7 @@ import { validate } from "../../cli/lib/runtime/json-schema-subset.mjs";
 import { parseTomlToCluster } from "../../cli/lib/cluster/toml-to-cluster.mjs";
 import { WITHHELD } from "../../cli/lib/cluster/withheld-fields.mjs";
 import { clusterToToml } from "../../cli/lib/cluster/cluster-to-toml.mjs";
-import { undeclaredKeys } from "../../cli/lib/cluster/toml-schema.mjs";
+import { undeclared } from "../../cli/lib/cluster/toml-schema.mjs";
 import { TOML_DERIVED } from "../../cli/lib/cluster/toml-shape.mjs";
 import { readImports } from "../../lint/lib/script-imports.mjs";
 
@@ -118,15 +118,24 @@ for (const [label, edit, named] of shapeMistakes) {
   });
 }
 
-test("undeclaredKeys reports paths, never values, and follows the branch a value is written as", () => {
+test("the parser's refusal of a key the schema does not define names it by its path, and leaves its value out", async () => {
+  await assert.rejects(parseTomlToCluster(`${BASE}\n[gateway.policy]\nrequireInterlok = "s3cret-value"\n`), (err) => {
+    assert.match(err.message, /"gateway\.policy\.requireInterlok"/);
+    assert.doesNotMatch(err.message, /s3cret-value/);
+    return true;
+  });
+});
+
+test("a key the schema does not define is found by its path, along the branch its value is written as", () => {
+  const paths = (value) => undeclared(value).map((key) => key.at);
   const raw = parseToml(`${BASE}\n[gateway.policy]\nrequireInterlok = "s3cret-value"\n`);
-  assert.deepEqual(undeclaredKeys(raw), ["gateway.policy.requireInterlok"]);
-  assert.deepEqual(undeclaredKeys(parseToml(BASE)), []);
+  assert.deepEqual(paths(raw), ["gateway.policy.requireInterlok"]);
+  assert.deepEqual(paths(parseToml(BASE)), []);
   // [inputs.<name>] is keyed by name: the name itself is never an unknown key.
-  assert.deepEqual(undeclaredKeys(parseToml(`${BASE}\n[inputs.anything-at-all]\nref = "ghcr.io/x/y"\n`)), []);
-  assert.deepEqual(undeclaredKeys(parseToml(`${BASE}\n[inputs.rosary]\nreff = "ghcr.io/x/y"\n`)), ["inputs.rosary.reff"]);
+  assert.deepEqual(paths(parseToml(`${BASE}\n[inputs.anything-at-all]\nref = "ghcr.io/x/y"\n`)), []);
+  assert.deepEqual(paths(parseToml(`${BASE}\n[inputs.rosary]\nreff = "ghcr.io/x/y"\n`)), ["inputs.rosary.reff"]);
   // A bundle whose kind is no variant fits no branch: left to the validation that names it.
-  assert.deepEqual(undeclaredKeys(parseToml(BASE.replace('kind = "external"', 'kind = "container"'))), []);
+  assert.deepEqual(paths(parseToml(BASE.replace('kind = "external"', 'kind = "container"'))), []);
 });
 
 const def = (name) => schema.$defs[name];

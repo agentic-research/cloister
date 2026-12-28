@@ -20,10 +20,10 @@ import {
 import {
   LLO_EXECUTION_OPERATIONS,
   lloExecutionRequest,
-  lloExecutionTools,
   validateLloExecutionResponse,
 } from "../../lib/runtime/llo-execution-contract.mjs";
 import { propertyPaths } from "../../lib/runtime/json-schema-subset.mjs";
+import LLO_TOOLS from "../../../src/generated/llo-execution-tools.json" with { type: "json" };
 
 test("the checked-in LLO execution artifact matches its content pin", () => {
   const lock = JSON.parse(readFileSync(
@@ -40,11 +40,7 @@ test("the checked-in LLO execution artifact matches its content pin", () => {
 });
 
 test("Cloister derives LLO operation names from the generated artifact", () => {
-  const tools = lloExecutionTools();
-  assert.deepEqual(
-    LLO_EXECUTION_OPERATIONS,
-    tools.map((tool) => tool.name),
-  );
+  assert.deepEqual(LLO_EXECUTION_OPERATIONS, LLO_TOOLS.map((tool) => tool.name));
   assert.deepEqual(lloExecutionRequest.capabilities(), {
     op: "llo_execution_capabilities",
   });
@@ -464,7 +460,7 @@ test("every schema the artifact holds uses only keywords the validator implement
   // is checked. Each definition is read as well as each tool's input, since a
   // reply's schema is a definition no input reaches.
   let read = 0;
-  for (const tool of lloExecutionTools()) {
+  for (const tool of LLO_TOOLS) {
     propertyPaths(tool.inputSchema);
     read += 1;
     for (const definition of Object.values(tool.inputSchema.$defs ?? {})) {
