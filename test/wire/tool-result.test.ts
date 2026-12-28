@@ -6,6 +6,7 @@ import {
   type ToolResult,
   type Content,
 } from "../../src/wire/tool-result.ts";
+import { WORD, WireBuilder } from "../../src/wire/codec.ts";
 import { ROSARY_ACTIVE_OK, ROSARY_UNKNOWN_TOOL } from "./fixtures/rosary-tool-result.ts";
 
 const enc = (s: string) => new TextEncoder().encode(s);
@@ -184,6 +185,80 @@ describe("ToolResult — decode robustness", () => {
     dv.setUint32(24, 1, true);              // kind=list, offset=0
     dv.setUint32(28, 2 | (0 << 3), true);   // elemSize=2, count=0
     expect(() => decodeToolResult(bytes)).toThrow(/expected composite/);
+  });
+
+  // One piece of content, whose pointer is at byte 48 (header 8, root 8, data
+  // 8, list pointer 8, tag 8, the element's data 8). A binary's names a struct
+  // of two pointers, at 56 and 64. Each list pointer's size and count are its
+  // upper 32 bits: the size of an element in the low three, the count above.
+  const BYTES = 2;
+  const TWO_BYTES = 3;
+  const image = binary(new Uint8Array([1, 2]), "image/png");
+
+  it.each([
+    ["Content.text",           text("hi"),         48],
+    ["Content.resource",       resource(enc("r")), 48],
+    ["BinaryContent.data",     image,              56],
+    ["BinaryContent.mimeType", image,              64],
+  ] as const)("refuses a %s that is no list of bytes, by its name", (field, content, pointer) => {
+    const bytes = encodeToolResult({ content: [content], isError: false });
+    const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    dv.setUint32(pointer + 4, TWO_BYTES | (1 << 3), true);
+    expect(() => decodeToolResult(bytes)).toThrow(new Error(`${field}: elementSize=3, expected 2`));
+  });
+
+  // capnp's own writer leaves a field nothing sets as a null pointer, and a
+  // canonical one leaves out a struct's last words when they are zero.
+  const none = new Uint8Array(0);
+  it.each([
+    ["Content.text",           text("hi"),         48, text("")],
+    ["Content.resource",       resource(enc("r")), 48, resource(none)],
+    ["Content.binary",         image,              48, binary(none, "")],
+    ["BinaryContent.data",     image,              56, binary(none, "image/png")],
+    ["BinaryContent.mimeType", image,              64, binary(new Uint8Array([1, 2]), "")],
+  ] as const)("reads a %s whose pointer is null as its default", (_field, content, pointer, read) => {
+    const bytes = encodeToolResult({ content: [content], isError: false });
+    new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).setBigUint64(pointer, 0n, true);
+    expect(decodeToolResult(bytes)).toEqual({ content: [read], isError: false });
+  });
+
+  it.each([
+    [1, binary(new Uint8Array([1, 2]), "")],
+    [0, binary(none, "")],
+  ])("reads a binary's struct of %i pointers, each it leaves out as its default", (pointers, read) => {
+    const bytes = encodeToolResult({ content: [image], isError: false });
+    // A struct pointer's last 16 bits are how many pointers the struct holds.
+    new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).setUint16(48 + 6, pointers, true);
+    expect(decodeToolResult(bytes)).toEqual({ content: [read], isError: false });
+  });
+
+  it("reads elements that hold no pointer as their variants' defaults", () => {
+    const COMPOSITE = 7;
+    const [TEXT, BINARY, RESOURCE] = [0, 1, 2] as const;
+    const variants = [BINARY, RESOURCE, TEXT, BINARY];
+    const b = new WireBuilder();
+    const root = b.reserveWords(1);
+    const data = b.reserveWords(1);
+    const list = b.reserveWords(1);
+    b.writeStructPointer(root, data, 1, 1);
+    // Each element is one data word, the number of its variant.
+    const tag = b.reserveCompositeList(variants.length, 1, 0);
+    b.writeListPointer(list, tag, COMPOSITE, variants.length);
+    variants.forEach((variant, i) => b.writeU16(tag + (1 + i) * WORD, variant));
+    expect(decodeToolResult(b.finalize())).toEqual({
+      content: [binary(none, ""), resource(none), text(""), binary(none, "")],
+      isError: false,
+    });
+  });
+
+  it.each([
+    ["Content.text",           text("hi"), 48],
+    ["BinaryContent.mimeType", image,      64],
+  ] as const)("refuses a %s that is an empty list, which holds no NUL", (field, content, pointer) => {
+    const bytes = encodeToolResult({ content: [content], isError: false });
+    const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    dv.setUint32(pointer + 4, BYTES, true);
+    expect(() => decodeToolResult(bytes)).toThrow(new Error(`${field}: a Text ends with a NUL terminator, and this has none`));
   });
 });
 

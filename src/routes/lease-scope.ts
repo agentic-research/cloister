@@ -15,6 +15,8 @@
 // components is "*" or the need's component at that place; no prefix of a
 // scope's text is ever compared.
 
+import { utf8Text } from "../wire/utf8.ts";
+
 /** Each kind of scope, and the number of components it has (SCOPES.md §2). */
 const KINDS = { tool: 2, disclosure: 1, oci: 2, vault: 2 } as const;
 
@@ -63,7 +65,6 @@ export type LeaseNeed = typeof LEASE_ALONE | Scope;
 export const LEASE_ALONE = "lease" as const;
 
 const HEX = "0123456789ABCDEF";
-const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false });
 const UTF8_ENCODER = new TextEncoder();
 
 /** Read `text` as a scope. Every scope a certificate or a token carries is read here. */
@@ -176,9 +177,8 @@ function valueProblem(component: string): { readonly rule: ScopeRule; readonly w
     }
   }
   try {
-    UTF8.decode(new Uint8Array(octets));
+    utf8Text(new Uint8Array(octets));
   } catch (err) {
-    // A fatal decoder throws a TypeError for octets that are not UTF-8 (Encoding Standard §4.2).
     if (err instanceof TypeError) return { rule: "utf8", words: "encodes octets that are not well-formed UTF-8" };
     throw err;
   }

@@ -26,7 +26,6 @@ import {
   JsonRpcInvocationError,
   asksForInput,
   boundedQuote,
-  isRecord,
   toolValue,
   type ToolResult,
 } from "../backends.ts";
@@ -36,6 +35,7 @@ import { logEvent } from "../obs/log.ts";
 import type { AttestationWrite } from "../storage/peer-attestations.ts";
 import { attest } from "../trust-store.ts";
 import type { Env, JsonRpcResponse } from "../types.ts";
+import { isRecord } from "../wire/json-object.ts";
 import { atPointer } from "../wire/json-pointer.ts";
 import { serializeOrigins, type OriginSet } from "../wire/origin.ts";
 import type { VerifiedLease } from "./lease-middleware.ts";

@@ -45,6 +45,7 @@
 //     holds, so a verifier has what the signature covers (ADR-0007,
 //     amended 2026-12-24)
 
+import type { SqlExecutor } from "./sql.ts";
 import type { Digest } from "./types.ts";
 
 /** SQL DDL — idempotent via CREATE IF NOT EXISTS. */
@@ -121,13 +122,6 @@ END;
 const ROW_COLUMNS =
   "peer_fingerprint, seq, prev_self_ref, prev_peer_ref, content_hash, " +
   "content_type, scope, cert, sig, created_at, bead_id, origins, request_hash";
-
-/** Minimal SQL executor surface. */
-export interface SqlExecutor {
-  exec(query: string, ...bindings: unknown[]): {
-    toArray(): Record<string, unknown>[];
-  };
-}
 
 export interface PeerAttestation {
   peer_fingerprint: string;

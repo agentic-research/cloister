@@ -65,6 +65,7 @@ import type {
   LeylineNetBackend,
 } from "../manifest/types.ts";
 import { MCP_PATH } from "../manifest/route-paths.ts";
+import { ownOrigin } from "./gateway-names.ts";
 import { publishedPage } from "./published-page.ts";
 
 // ── URLPatterns ───────────────────────────────────────────────────────────
@@ -236,7 +237,7 @@ export class WellKnownMcpRegistryRoute implements EdgeRoute {
 
   async handle(request: Request, _env: Env): Promise<Response> {
     const url = request.url;
-    const base = baseUrl(request);
+    const base = ownOrigin(request);
 
     // ── /.well-known/mcp-registry/v0.1/servers ─────────────────────────────
     if (PATTERN_LIST.test(url)) {
@@ -432,15 +433,6 @@ function findByName(
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────
-
-function baseUrl(request: Request): string {
-  // Compute the issuer URL from the inbound Request. Same convention as
-  // well-known-identity.ts — workerd / Cloudflare Workers populate
-  // request.url with the public origin, so this is the canonical
-  // hostname for the deployment.
-  const url = new URL(request.url);
-  return `${url.protocol}//${url.host}`;
-}
 
 /**
  * Constant-shape 404 for unknown server names. Body is fixed-length

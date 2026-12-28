@@ -29,10 +29,7 @@
  *     resource @2 → discriminant 2
  */
 
-import { ELEM_BYTE, WORD, WireBuilder, WireReader } from "./codec.ts";
-
-const TEXT_ENCODER = new TextEncoder();
-const TEXT_DECODER = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false });
+import { WORD, WireBuilder, WireReader } from "./codec.ts";
 
 const ELEM_COMPOSITE = 7;
 
@@ -106,9 +103,7 @@ function encodeContentElement(
   switch (c.kind) {
     case "text": {
       b.writeU16(elemDataOff, DISCRIM_TEXT);
-      const textBytes = encodeTextWithNul(c.text);
-      const at = b.appendBytesPadded(textBytes);
-      b.writeListPointer(elemPtrOff, at, ELEM_BYTE, textBytes.length);
+      b.writeText(elemPtrOff, c.text);
       return;
     }
     case "binary": {
@@ -120,30 +115,16 @@ function encodeContentElement(
       const bcSection = b.reserveWords(2); // 2 pointer words
       b.writeStructPointer(elemPtrOff, bcSection, /*data*/ 0, /*ptr*/ 2);
 
-      // BinaryContent.data (pointer 0): plain Data list
-      const dataAt = b.appendBytesPadded(c.binary.data);
-      b.writeListPointer(bcSection + 0 * WORD, dataAt, ELEM_BYTE, c.binary.data.length);
-
-      // BinaryContent.mimeType (pointer 1): NUL-terminated Text
-      const mtBytes = encodeTextWithNul(c.binary.mimeType);
-      const mtAt = b.appendBytesPadded(mtBytes);
-      b.writeListPointer(bcSection + 1 * WORD, mtAt, ELEM_BYTE, mtBytes.length);
+      b.writeData(bcSection + 0 * WORD, c.binary.data);
+      b.writeText(bcSection + 1 * WORD, c.binary.mimeType);
       return;
     }
     case "resource": {
       b.writeU16(elemDataOff, DISCRIM_RESOURCE);
-      const at = b.appendBytesPadded(c.resource);
-      b.writeListPointer(elemPtrOff, at, ELEM_BYTE, c.resource.length);
+      b.writeData(elemPtrOff, c.resource);
       return;
     }
   }
-}
-
-function encodeTextWithNul(s: string): Uint8Array {
-  const utf8 = TEXT_ENCODER.encode(s);
-  const out = new Uint8Array(utf8.length + 1);
-  out.set(utf8);
-  return out; // last byte is 0 (NUL)
 }
 
 // ── Decode ────────────────────────────────────────────────────────────────
@@ -213,51 +194,27 @@ function decodeContentElement(
   // on the binary case (kind=0).
   switch (discriminant) {
     case DISCRIM_TEXT: {
-      if (nullPtr) return { kind: "text", text: "" };
-      const ptr = r.readListPointer(elemPtrOff);
-      if (ptr.elementSize !== ELEM_BYTE) {
-        throw new Error(`Content.text expects byte list; got elementSize=${ptr.elementSize}`);
-      }
-      return { kind: "text", text: decodeTextWithNul(r.readBytes(ptr.target, ptr.count)) };
+      return { kind: "text", text: nullPtr ? "" : r.readText("Content.text", elemPtrOff) };
     }
     case DISCRIM_RESOURCE: {
-      if (nullPtr) return { kind: "resource", resource: new Uint8Array(0) };
-      const ptr = r.readListPointer(elemPtrOff);
-      if (ptr.elementSize !== ELEM_BYTE) {
-        throw new Error(`Content.resource expects byte list; got elementSize=${ptr.elementSize}`);
-      }
-      return { kind: "resource", resource: r.readBytes(ptr.target, ptr.count) };
+      return { kind: "resource", resource: nullPtr ? new Uint8Array(0) : r.readData("Content.resource", elemPtrOff) };
     }
     case DISCRIM_BINARY: {
       if (nullPtr) return { kind: "binary", binary: { data: new Uint8Array(0), mimeType: "" } };
       const bc = r.readStructPointer(elemPtrOff);
       const bcPtrSection = bc.target + bc.dataWords * WORD;
       // Each field may be absent (a smaller struct) or null: its default.
-      const field = (n: number): Uint8Array => {
-        if (bc.ptrWords <= n || r.isNullPointer(bcPtrSection + n * WORD)) return new Uint8Array(0);
-        const p = r.readListPointer(bcPtrSection + n * WORD);
-        if (p.elementSize !== ELEM_BYTE) {
-          throw new Error(`BinaryContent.${n === 0 ? "data" : "mimeType"} elementSize=${p.elementSize}`);
-        }
-        return r.readBytes(p.target, p.count);
-      };
-      const mimeType = field(1);
+      const at = (n: number) => bcPtrSection + n * WORD;
+      const isNull = (n: number) => bc.ptrWords <= n || r.isNullPointer(at(n));
       return {
         kind: "binary",
-        binary: { data: field(0), mimeType: mimeType.length === 0 ? "" : decodeTextWithNul(mimeType) },
+        binary: {
+          data:     isNull(0) ? new Uint8Array(0) : r.readData("BinaryContent.data", at(0)),
+          mimeType: isNull(1) ? "" : r.readText("BinaryContent.mimeType", at(1)),
+        },
       };
     }
     default:
       throw new Error(`Content: unknown discriminant ${discriminant}`);
   }
-}
-
-function decodeTextWithNul(bytes: Uint8Array): string {
-  if (bytes.length === 0) {
-    throw new Error("Text payload empty (must contain at least the NUL terminator)");
-  }
-  if (bytes[bytes.length - 1] !== 0) {
-    throw new Error("Text payload missing NUL terminator");
-  }
-  return TEXT_DECODER.decode(bytes.subarray(0, bytes.length - 1));
 }

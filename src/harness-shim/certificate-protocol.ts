@@ -9,6 +9,7 @@
 // message is a JSON value, as Node's IPC channel carries one, and each end
 // writes and reads the messages through this module alone.
 
+import { isRecord } from "../wire/json-object.ts";
 import type { EphemeralIdentity } from "./lease-signer.ts";
 
 /** What the shim sends the run to ask for a certificate. */
@@ -46,10 +47,6 @@ export function readAnswer(message: unknown): unknown {
     throw new Error(`harness-shim: the run issued no certificate: ${message.refused}`);
   }
   throw new Error("harness-shim: the run answered with neither a certificate nor a refusal");
-}
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /** Whether `value`'s own keys are `keys`, in any order, and no others. */

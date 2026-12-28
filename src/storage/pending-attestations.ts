@@ -31,6 +31,7 @@ import {
   type AttestationWrite,
   type PeerAttestation,
 } from "./peer-attestations.ts";
+import type { SqlExecutor } from "./sql.ts";
 import type { Digest } from "./types.ts";
 
 /**
@@ -93,13 +94,6 @@ export const PENDING_BATCH = 32;
 const ROW_COLUMNS =
   "peer_fp, content_hash, scope, cert, sig, attempts, next_retry_at, " +
   "created_at, last_attempt_at, request_hash, content_type, bead_id, origins, prev_peer_ref";
-
-/** Minimal SQL executor surface — same shape as the other storage helpers. */
-export interface SqlExecutor {
-  exec(query: string, ...bindings: unknown[]): {
-    toArray(): Record<string, unknown>[];
-  };
-}
 
 export interface PendingAttestation {
   peer_fp:         string;

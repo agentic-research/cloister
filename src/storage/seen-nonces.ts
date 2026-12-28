@@ -42,6 +42,8 @@
 //   the envelope, the one a replay reaches, and the TrustStore's, which
 //   deletes), which nothing here bounds.
 
+import type { SqlExecutor } from "./sql.ts";
+
 /**
  * How long the ledger keeps a nonce after a gateway admitted it, in ms: an
  * hour, at least twice MAX_CLOCK_SKEW_MS (see above, `lint:timing`).
@@ -65,17 +67,6 @@ CREATE TABLE IF NOT EXISTS seen_nonces (
 CREATE UNIQUE INDEX IF NOT EXISTS seen_nonces_request
   ON seen_nonces (ephemeral_pubkey, nonce);
 `;
-
-/**
- * Minimal SQL executor shape — same contract as peer-lease-counters.ts.
- * Pure-function helpers accept anything matching this surface so unit
- * tests can inject an in-memory fake.
- */
-export interface SqlExecutor {
-  exec(query: string, ...bindings: unknown[]): {
-    toArray(): Record<string, unknown>[];
-  };
-}
 
 /** One request the gateway admits, as the ledger holds it. */
 export interface SeenRequest {

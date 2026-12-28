@@ -68,14 +68,9 @@ export function encodeManifest(m: Manifest): Uint8Array {
   b.writeStructPointer(rootPtr, dataOff, /*data*/ 1, /*ptr*/ 3);
   b.writeU64(dataOff, m.sequence);
 
-  const pkOff = b.appendBytesPadded(m.publicKey);
-  b.writeListPointer(p0Off, pkOff, ELEM_BYTE, MANIFEST_PUBKEY_BYTES);
-
-  const sigOff = b.appendBytesPadded(m.signature);
-  b.writeListPointer(p1Off, sigOff, ELEM_BYTE, MANIFEST_SIG_BYTES);
-
-  const chOff = b.appendBytesPadded(m.contentHash);
-  b.writeListPointer(p2Off, chOff, ELEM_BYTE, MANIFEST_HASH_BYTES);
+  b.writeData(p0Off, m.publicKey);
+  b.writeData(p1Off, m.signature);
+  b.writeData(p2Off, m.contentHash);
 
   return b.finalize();
 }

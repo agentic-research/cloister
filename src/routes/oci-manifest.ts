@@ -13,10 +13,11 @@
 // the same repository for each content it names, so the registry takes a
 // manifest only once the repository holds them.
 
-import { isRecord } from "../backends.ts";
 import type { HeldAs, MembershipKind, NamedContent } from "../storage/registry-membership.ts";
 import { type Digest, isDigest } from "../storage/types.ts";
+import { isRecord } from "../wire/json-object.ts";
 import { type ContentType, contentType, mediaType } from "../wire/media-type.ts";
+import { utf8Text } from "../wire/utf8.ts";
 
 /** A manifest as its push says it is, with what it names, or why the push is refused. */
 export type PushedManifest =
@@ -52,8 +53,6 @@ const NAMINGS: ReadonlyMap<string, Naming> = new Map([
   ["application/vnd.oci.image.index.v1+json", INDEX],
   ["application/vnd.docker.distribution.manifest.list.v2+json", INDEX],
 ]);
-
-const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 /**
  * What a push says `manifest` is: the media type its Content-Type names, or
@@ -155,7 +154,7 @@ function isJsonType(essence: string): boolean {
 /** The JSON object `bytes` write, or null when they write none: JSON is UTF-8, with no byte order mark (RFC 8259 §8.1). */
 function jsonObject(bytes: Uint8Array): Record<string, unknown> | null {
   try {
-    const value: unknown = JSON.parse(UTF8.decode(bytes));
+    const value: unknown = JSON.parse(utf8Text(bytes));
     return isRecord(value) ? value : null;
   } catch {
     // lint-allow-silent: null is the answer for bytes that write no JSON, and the caller says what that means.

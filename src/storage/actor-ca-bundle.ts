@@ -17,6 +17,7 @@
 // Per ADR-0012 this table lives in TrustStore (singleton).
 
 import { base64UrlEncode } from "../wire/base64.ts";
+import type { SqlExecutor } from "./sql.ts";
 
 export const SCHEMA_ACTOR_CA_BUNDLE = `
 CREATE TABLE IF NOT EXISTS actor_ca_bundle (
@@ -32,12 +33,6 @@ CREATE TABLE IF NOT EXISTS actor_ca_bundle (
 CREATE INDEX IF NOT EXISTS actor_ca_bundle_status
   ON actor_ca_bundle(status, epoch);
 `;
-
-export interface SqlExecutor {
-  exec(query: string, ...bindings: unknown[]): {
-    toArray(): Record<string, unknown>[];
-  };
-}
 
 export interface ActorCaBundleEntry {
   epoch:                    number;

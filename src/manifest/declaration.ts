@@ -36,6 +36,7 @@ import type {
   Route,
   ServiceBindingProxySpec,
 } from "./types.ts";
+import { isRecord } from "../wire/json-object.ts";
 
 /**
  * Read a gateway's declaration: check it against the schema's generated zod,
@@ -192,8 +193,6 @@ function withToolSchema(t: McpToolSpec, toolSchemas: Readonly<Record<string, unk
 /** JSON text with each object's keys in sorted order, at every depth. Arrays keep their order. */
 function sortedJson(value: unknown): string {
   return JSON.stringify(value, (_key, v: unknown) => {
-    if (v === null || typeof v !== "object" || Array.isArray(v)) return v;
-    const object = v as Record<string, unknown>;
-    return Object.fromEntries(Object.keys(object).sort().map((key) => [key, object[key]]));
+    return isRecord(v) ? Object.fromEntries(Object.keys(v).sort().map((key) => [key, v[key]])) : v;
   });
 }

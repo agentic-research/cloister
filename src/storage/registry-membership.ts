@@ -31,6 +31,8 @@
 // Mirrors src/storage/registry-tags.ts: pure-function helpers over
 // an injected SQL executor; DO surface in src/trust-store.ts.
 
+import type { SqlExecutor } from "./sql.ts";
+
 /** SQL DDL for the table. Included in TrustStore's schema migration. */
 export const SCHEMA_REGISTRY_BLOB_MEMBERSHIP = `
 CREATE TABLE IF NOT EXISTS registry_blob_membership (
@@ -61,16 +63,6 @@ export interface Membership {
    * its own, and on a manifest recorded before the table had the column.
    */
   readonly mediaType: string | null;
-}
-
-/**
- * SQL executor shape — matches workerd's `SqlStorage` API. Same shape
- * as src/storage/registry-tags.ts's SqlExecutor.
- */
-export interface SqlExecutor {
-  exec(query: string, ...bindings: unknown[]): {
-    toArray(): Record<string, unknown>[];
-  };
 }
 
 /**
