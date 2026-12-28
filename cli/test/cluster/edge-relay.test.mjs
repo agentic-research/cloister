@@ -82,8 +82,7 @@ test("a busy host port is refused by name, and nothing stays bound", async (t) =
   await new Promise((r) => holder.listen({ host: EDGE_HOST, port: 0 }, r));
   t.after(() => holder.close());
   const busy = holder.address().port;
-  // Taken while the holder holds `busy`, so the two differ.
-  const free = await freePort(EDGE_HOST);
+  const free = await freePort();
   const edges = [
     { bundle: "orders", name: "grpc", port: free, appProtocol: "art.grpc", socketPath: "/nowhere" },
     { bundle: "dolt", name: "mysql", port: busy, appProtocol: "art.mysql", socketPath: "/nowhere" },
@@ -117,7 +116,7 @@ for (const [label, host] of [
     }
     t.after(() => holder.close());
     const held = holder.address().port;
-    const free = await freePort(EDGE_HOST);
+    const free = await freePort();
     const edges = [
       { bundle: "orders", name: "grpc", port: free, appProtocol: "art.grpc", socketPath: "/nowhere" },
       { bundle: "dolt", name: "mysql", port: held, appProtocol: "art.mysql", socketPath: "/nowhere" },
@@ -150,7 +149,7 @@ const refusing = (refuses) => (onConnection) => {
 };
 
 test("a port held at a wildcard address alone, as macOS lets one be, is refused by name before the loopback bind that would take it", async () => {
-  const port = await freePort(EDGE_HOST);
+  const port = await freePort();
   for (const [host, at] of [["0.0.0.0", `0.0.0.0:${port}`], ["::", `[::]:${port}`]]) {
     const { message } = await refusedWith(
       [{ bundle: "dolt", name: "mysql", port, appProtocol: "art.mysql", socketPath: "/nowhere" }],
@@ -161,7 +160,7 @@ test("a port held at a wildcard address alone, as macOS lets one be, is refused 
 });
 
 test("an edge port whose bind is refused for another reason is refused by name, with why, and nothing stays bound", async () => {
-  const free = await freePort(EDGE_HOST);
+  const free = await freePort();
   const { message } = await refusedWith([
     { bundle: "orders", name: "grpc", port: free, appProtocol: "art.grpc", socketPath: "/nowhere" },
     { bundle: "web", name: "http", port: 80, appProtocol: "art.http", socketPath: "/nowhere" },
@@ -181,7 +180,7 @@ test("listeners bind loopback only, relay bytes after activation, and free the p
   const echo = createServer((c) => c.pipe(c));
   await new Promise((r) => echo.listen({ path: socketPath }, r));
   t.after(() => echo.close());
-  const p = await freePort(EDGE_HOST);
+  const p = await freePort();
   const [l] = await openEdgeListeners([{ bundle: "dolt", name: "mysql", port: p, appProtocol: "art.mysql", socketPath }], { errLog: () => {} });
   try {
     assert.equal(l.address().address, "127.0.0.1", "never 0.0.0.0");
@@ -199,7 +198,7 @@ test("listeners bind loopback only, relay bytes after activation, and free the p
 });
 
 test("a relay whose bind socket is gone closes the client, and says why", async () => {
-  const p = await freePort(EDGE_HOST);
+  const p = await freePort();
   const errors = [];
   const [l] = await openEdgeListeners([{ bundle: "dolt", name: "mysql", port: p, appProtocol: "art.mysql", socketPath: "/nonexistent/dolt.mysql.sock" }], { errLog: (m) => errors.push(m) });
   try {

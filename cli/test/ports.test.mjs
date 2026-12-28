@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // Whether a port is held (cli/lib/ports.mjs), against listeners of the test's
-// own, at ports the system gives it, and against a stand-in for what one
-// machine's kernel answers and another's does not.
+// own, at ports of its own, which no other test's server holds at another
+// address, and against a stand-in for what one machine's kernel answers and
+// another's does not.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -12,8 +13,8 @@ import { connect, createServer } from "node:net";
 import { addressInUse } from "../lib/ports.mjs";
 import { freePort } from "./cluster/free-ports.mjs";
 
-/** Listens at `host`, at `port` or one the system gives, or answers with the error. */
-const listening = (server, host, port = 0) => new Promise((resolve) => {
+/** Listens at `host`'s `port`, or answers with the error. */
+const listening = (server, host, port) => new Promise((resolve) => {
   server.once("error", resolve);
   server.listen({ host, port }, () => resolve(null));
 });
@@ -47,24 +48,25 @@ for (const [host, at] of [
   ["::", ["127.0.0.1", "0.0.0.0", "[::1]", "[::]"]],
 ]) {
   test(`a port a server listens on at ${host} is held, and the server keeps it`, async (t) => {
+    const port = await freePort();
     const holder = createServer((client) => client.end("held"));
-    const refused = await listening(holder, host);
+    const refused = await listening(holder, host, port);
     if (refused !== null) {
       t.skip(`this machine cannot bind ${host}: ${refused.code}`);
       return;
     }
     t.after(() => holder.close());
-    const { port } = holder.address();
-    assert.ok(at.map((address) => `${address}:${port}`).includes(await addressInUse(port)), `held at one of ${at.join(", ")}`);
+    const said = await addressInUse(port);
+    assert.ok(at.map((address) => `${address}:${port}`).includes(said), `held at ${said}, not at one of ${at.join(", ")}`);
     const reach = { "0.0.0.0": "127.0.0.1", "::": "::1" }[host] ?? host;
     assert.equal(await read(reach, port), "held");
   });
 }
 
 test("a connection that outlives its listener holds no port", async (t) => {
+  const port = await freePort();
   const server = createServer();
-  assert.equal(await listening(server, "127.0.0.1"), null);
-  const { port } = server.address();
+  assert.equal(await listening(server, "127.0.0.1", port), null);
   const accepted = new Promise((resolve) => server.once("connection", resolve));
   const client = connect({ host: "127.0.0.1", port });
   const connection = await accepted;
