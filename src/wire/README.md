@@ -34,7 +34,7 @@ says what the lease check takes for granted of this code.
 | File | Format | Holds |
 |------|--------|-------|
 | `certificate.ts` | X.509, in DER | A certificate signed with Ed25519, as bytes: the part its authority signs, and the signature. |
-| `signet-verify.ts` | an Interlace certificate, CMS | `verifyCertChain`: the authority's signature over the certificate as it was sent, then ley-line-open's checks of it and its claims, in the wasm ley-line-open releases. It verifies and never signs. |
+| `signet-verify.ts` | an Interlace certificate | `verifyCertChain`: the authority's signature over the certificate as it was sent, then ley-line-open's checks of it and its claims, in the wasm ley-line-open releases. It verifies and never signs. |
 | `lease-envelope.ts` | interlace-spec 0.1.0 §3 | The bytes a lease signs, how a request's time and nonce are read, and how far that time may be from the gateway's. |
 | `public-key.ts` | an Ed25519 public key as text | The one reader of a key a setting, a document or a flag gives. |
 

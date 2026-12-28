@@ -511,11 +511,6 @@ function overlaps(a: readonly Segment[], b: readonly Segment[]): boolean {
   return false;
 }
 
-/** Whether every pathname `pathname` takes, one of `earlier` takes too. */
-export function covers(earlier: readonly string[], pathname: string): boolean {
-  return covered(claimSegments(pathname), earlier.map(claimSegments));
-}
-
 /** Something that answers requests, named as a refusal names it. */
 export interface Answerer {
   readonly name: string;

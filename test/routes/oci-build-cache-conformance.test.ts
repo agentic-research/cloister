@@ -16,8 +16,8 @@
 
 import { env, runInDurableObject } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
-import { blake3Hex as blake3HexCas } from "../../src/wire/cas-hash.ts";
 import { OciRegistryRoute } from "../../src/routes/oci-registry.ts";
+import { blake3Hex } from "../helpers/blake3.ts";
 import { GOLDEN_GATEWAY } from "../helpers/signed-request.ts";
 
 // ── Vectors ──────────────────────────────────────────────────────────────
@@ -52,10 +52,6 @@ function decodeB64(s: string): Uint8Array {
   const out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
   return out;
-}
-
-function blake3Hex(bytes: Uint8Array): string {
-  return blake3HexCas(bytes);
 }
 
 beforeEach(async () => {

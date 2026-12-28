@@ -1,8 +1,8 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { describe, it, expect } from "vitest";
-import { algorithmOf, canonical, digestBytes, digestValue, type Content } from "../../src/storage/canonical.ts";
+import { algorithmOf, canonical, digestBytes, type Content } from "../../src/storage/canonical.ts";
 import { isDigest } from "../../src/storage/types.ts";
-import { blake3Hex } from "../../src/wire/cas-hash.ts";
+import { blake3Hex } from "../helpers/blake3.ts";
 
 const decode = (b: Uint8Array) => new TextDecoder().decode(b);
 
@@ -59,7 +59,7 @@ describe("canonical bytes", () => {
   });
 });
 
-// ── digestBytes / digestValue ──────────────────────────────────────────────
+// ── digestBytes ────────────────────────────────────────────────────────────
 
 describe("digest", () => {
   it("returns a 64-char lowercase hex Digest", async () => {
@@ -72,18 +72,6 @@ describe("digest", () => {
   it("matches the published SHA-256 of 'hello'", async () => {
     const d = await digestBytes(new TextEncoder().encode("hello"));
     expect(d).toBe("2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824");
-  });
-
-  it("is deterministic", async () => {
-    const a = await digestValue({ a: 1, b: [2, 3] });
-    const b = await digestValue({ b: [2, 3], a: 1 });
-    expect(a).toBe(b);
-  });
-
-  it("changes when content changes", async () => {
-    const a = await digestValue({ x: 1 });
-    const b = await digestValue({ x: 2 });
-    expect(a).not.toBe(b);
   });
 });
 

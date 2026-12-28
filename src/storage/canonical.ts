@@ -42,11 +42,6 @@ export async function digestBytes(bytes: Uint8Array): Promise<Digest> {
   return asDigest(hexEncode(new Uint8Array(hashBuf)));
 }
 
-/** Convenience: canonicalize then hash. */
-export async function digestValue(value: CanonicalValue): Promise<Digest> {
-  return digestBytes(canonical(value));
-}
-
 /** Content in parts: how many bytes it has, and its parts in order, the same each time they are asked for. */
 export interface Content {
   readonly length: number;

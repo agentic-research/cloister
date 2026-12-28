@@ -15,6 +15,19 @@ audit_log: _agent_log/theoretical-foundations-analyst_2026-05-09_agent_log.md (g
 > that it is open — is recorded in §11 *Test contract*. Do not skip §11; that
 > is where the tests-vs-claims accounting lives.
 
+## Status update 2026-12-28 — the certificate wrapper holds what the lease check calls
+
+Section S named three tests of a CMS signature's check, which no route made, and
+of a buffer copied into the wasm and read back. The gateway makes one call into
+that wasm, a certificate's check, and each row names a test of it now.
+
+| Row | Change | Test |
+|---|---|---|
+| S.1, S.2 | **Changed**: held by the certificates the gateway's check reads | `test/wire/signet-verify.test.ts` |
+| S.3 | **Changed**: a call leaves the wasm's memory no larger than it found it. The test before allowed more growth than its 25 calls could leave behind | `test/wire/signet-verify.test.ts` |
+| S.4 | **Changed**: a certificate another key signed is refused, which row 6.1.2 cites it for. It was about a CMS signature | `test/wire/signet-verify.test.ts` |
+| S.6 | **Changed**: held by a certificate whose claims are one byte longer than the gateway gives the wasm room for | `test/wire/signet-verify.test.ts` |
+
 ## Status update 2026-12-28 — the headers kept for the vault's proxy are its alone
 
 credential-isolation/v1 keeps `Server` and `Interlace-Receipt` for the proxy to
@@ -1816,12 +1829,12 @@ that it is the right test.
 
 | ID | Invariant | Test |
 |---|---|---|
-| S.1 | wasm exports load | `test/wire/signet-verify.test.ts` (`loads the wasm module and exposes lsign_alloc / lsign_free / leyline_verify`) |
-| S.2 | alloc/copy round-trip exact | `test/wire/signet-verify.test.ts` (`alloc + copy-in + read-back round-trips bytes exactly`) |
-| S.3 | No memory leak across 25-50 calls | `test/wire/signet-verify.test.ts` (`multiple verify calls in sequence don't leak (allocs paired with frees)`, `multiple cert-chain verifies in sequence don't leak (allocs paired with frees)`) |
-| S.4 | Garbage CMS rejected | `test/wire/signet-verify.test.ts` (`verifyCmsSignature rejects garbage input`) |
+| S.1 | The wasm module the gateway imports loads, and reads a certificate | `test/wire/signet-verify.test.ts` (`happy path: minimal cert (no Interlace extensions) returns claims with undefined optionals`) |
+| S.2 | What is copied into the wasm's memory and out of it is exact: LLO's check of the signature passes over the certificate's bytes, and each claim is the one it was minted with | `test/wire/signet-verify.test.ts` (`happy path: full cert with all Interlace extensions returns expected claims`) |
+| S.3 | A call leaves the wasm's memory no larger than it found it, however many there are | `test/wire/signet-verify.test.ts` (`a call leaves the wasm's memory no larger than it found it, whether the certificate is taken or refused`) |
+| S.4 | A certificate another key signed is refused | `test/wire/signet-verify.test.ts` (`rejects cert when master pubkey doesn't match the issuer`, `rejects cert minted by a different master against the canonical master`) |
 | S.5 | Master pubkey wrong length rejected (TS-side guard) | `test/wire/signet-verify.test.ts` (`rejects master pubkey of wrong length (TS-side guard, never reaches wasm)`) |
-| S.6 | Output-buffer-too-small rejected | `test/wire/signet-verify.test.ts` (`rejects when claims output buffer is too small`) |
+| S.6 | A certificate whose claims are longer than the wasm is given room for is refused | `test/wire/signet-verify.test.ts` (`refuses a certificate whose claims are longer than the wasm is given room for, and takes the longest that fits`) |
 | S.7 | Tampered cert (single byte flipped in sig region) rejected | `test/wire/signet-verify.test.ts` (`rejects tampered cert (single byte flipped in signature region)`) |
 | S.8 | Garbage / truncated / empty cert DER rejected | `test/wire/signet-verify.test.ts` (`rejects garbage cert bytes`, `rejects truncated cert (valid DER prefix, payload cut off)`, `rejects empty cert`) |
 

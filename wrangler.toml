@@ -11,8 +11,8 @@ send_metrics = false
 
 # ── WebAssembly modules ───────────────────────────────────────────────────
 # Bundles `.wasm` files imported via TS into the Worker as
-# `WebAssembly.Module` objects. leyline_sign.wasm (CMS/PKCS#7 + Ed25519
-# verifier, loaded by src/wire/signet-verify.ts) is LLO's published release
+# `WebAssembly.Module` objects. leyline_sign.wasm (it reads a lease's
+# certificate for src/wire/signet-verify.ts) is LLO's published release
 # asset, digest-pinned in schema-bridge.lock.json. `cloister dev wasm` fetches
 # it (cloister-dbe9c3) and builds cloister_cas.wasm.
 [[rules]]

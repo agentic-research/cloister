@@ -28,7 +28,7 @@
 //     added by rs/crates/cas/src/lib.rs for this bead).
 
 import wasmModule from "../../rs/target/wasm32-unknown-unknown/release/cloister_cas.wasm";
-import { CasWasmError } from "./cas-hash.ts";
+import { CasWasmError } from "./cas-wasm.ts";
 
 // ── wasm exports — must match rs/crates/cas/src/lib.rs ───────────────────
 
@@ -70,11 +70,6 @@ function instance(): WebAssembly.Instance {
   return _instance;
 }
 
-/** Test-only — drop the cached instance so a re-instantiation happens. */
-export function _resetInstance(): void {
-  _instance = null;
-}
-
 // ── Buffer marshaling helpers ─────────────────────────────────────────
 
 /**
@@ -105,7 +100,7 @@ function copyOut(exports: PartitionWasmExports, ptr: number, length: number): Ui
 
 // ── Public API ────────────────────────────────────────────────────────
 //
-// `CasWasmError` is re-exported from `cas-hash.ts` rather than redeclared
+// `CasWasmError` is re-exported from `cas-wasm.ts` rather than redeclared
 // here — both wrappers call into the same `cloister_cas.wasm` artifact, and
 // a second class with the same `name` would be indistinguishable in logs
 // while failing `instanceof` checks across module boundaries.

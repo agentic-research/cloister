@@ -19,7 +19,7 @@ import { describe, expect, it } from "vitest";
 import { INVALID_PARAMS } from "../src/backends.ts";
 import { BeadStore, beadStoreStub } from "../src/beads.ts";
 import { toolSchemas } from "../src/generated/tool-schemas.ts";
-import { servedToolSchemas } from "../src/tool-schemas/arguments.ts";
+import { schemas as servedSchemas } from "../src/tool-schemas/beads.ts";
 import type { Bead, Env } from "../src/types.ts";
 import {
   UUID_V4, attestationOf, storeRequest, storeToolCall, storeToolValue, storedBead, storedBeads,
@@ -96,7 +96,7 @@ describe("the bead store's requests", () => {
   });
 
   it("serves the bead tools, and no other", () => {
-    expect(Object.keys(servedToolSchemas).sort()).toEqual(
+    expect(Object.keys(servedSchemas).sort()).toEqual(
       ["bead_close", "bead_comment", "bead_create", "bead_list", "bead_search", "bead_update"],
     );
   });
@@ -109,7 +109,7 @@ describe("a bead tool's arguments", () => {
   it("are text the store keeps as it was sent: each tool refuses one that no UTF-8 encodes, whichever argument it is", async () => {
     const repoPath = repo();
     const asked = new Set<string>();
-    for (const tool of Object.keys(servedToolSchemas)) {
+    for (const tool of Object.keys(servedSchemas)) {
       const { properties, required } = toolSchemas[tool] as unknown as { properties: Record<string, ArgumentSchema>; required: string[] };
       const whole = Object.fromEntries(required.map((name) => [name, name === "repo" ? repoPath : "x"]));
       for (const [name, schema] of Object.entries(properties)) {
@@ -123,7 +123,7 @@ describe("a bead tool's arguments", () => {
         asked.add(tool);
       }
     }
-    expect([...asked].sort()).toEqual(Object.keys(servedToolSchemas).sort());
+    expect([...asked].sort()).toEqual(Object.keys(servedSchemas).sort());
     expect(await storedBeads(gatewayEnv, repoPath)).toEqual([]);
   });
 

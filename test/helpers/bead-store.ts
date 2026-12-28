@@ -7,8 +7,10 @@
 
 import { runInDurableObject } from "cloudflare:test";
 import { beadStoreStub } from "../../src/beads.ts";
-import { beadCanonicalDigestV1 } from "../../src/storage/bead-canonical.ts";
+import { beadCanonicalBytesV1 } from "../../src/storage/bead-canonical.ts";
+import { digestBytes } from "../../src/storage/canonical.ts";
 import type { AttestationWrite } from "../../src/storage/peer-attestations.ts";
+import type { Digest } from "../../src/storage/types.ts";
 import type { Bead, Env, JsonRpcResponse } from "../../src/types.ts";
 
 /**
@@ -24,6 +26,11 @@ export interface StoreToolResult {
   isError?: boolean;
 }
 
+/** The digest that names `bead`: SHA-256 over its canonical bytes, as the blob store names them (ADR-0012). */
+export async function beadDigest(bead: Bead): Promise<Digest> {
+  return digestBytes(beadCanonicalBytesV1(bead));
+}
+
 /**
  * The attestation `bead` is owed, as the orchestrator hands it to the bead's
  * store: `peerFp`'s, made at `nowMs`, over the bead's own digest. The bytes a
@@ -31,7 +38,7 @@ export interface StoreToolResult {
  */
 export async function attestationOf(bead: Bead, peerFp: string, nowMs = Date.now()): Promise<Omit<AttestationWrite, "beadId">> {
   return {
-    peerFingerprint: peerFp, contentHash: await beadCanonicalDigestV1(bead), contentType: "bead/v1",
+    peerFingerprint: peerFp, contentHash: await beadDigest(bead), contentType: "bead/v1",
     scope: "tool:bead_create:*", cert: new Uint8Array([1, 2]), sig: new Uint8Array([3, 4]),
     requestHash: null, prevPeerRef: null, nowMs,
   };
