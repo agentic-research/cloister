@@ -1,0 +1,56 @@
+{
+  "$comment": "What one side derives (URL-CANONICALIZATION.md §3.3): the path-suffix of `target`, a request target as a message carries it, for a side whose requests carry `prefix`, or null where it has none. Each holds whether the side reads the target as it was sent or as WHATWG's URL parser wrote it, but for a target RFC 3986 does not admit, which that parser may mend.",
+  "name": "path-suffix",
+  "prefixes": {
+    "admitted": ["", "/v1/cluster", "/caf%C3%A9"],
+    "refused": ["/", "v1", "/v1/", "/v1//cluster", "/v1/../cluster", "/%7Euser", "/caf%c3%a9", "/v1?x=1", "/a b"]
+  },
+  "cases": [
+    { "target": "/", "prefix": "", "path_suffix": "/", "why": "The root is itself." },
+    { "target": "/mcp/", "prefix": "", "path_suffix": "/mcp", "why": "A slash at the end goes." },
+    { "target": "/foo//bar", "prefix": "", "path_suffix": "/foo/bar", "why": "A run of slashes is one." },
+    { "target": "//", "prefix": "", "path_suffix": "/", "why": "A run of slashes alone is the root." },
+    { "target": "/a/./b/../c", "prefix": "", "path_suffix": "/a/c", "why": "Dot segments are resolved as RFC 3986 §5.2.4 has it." },
+    { "target": "/../a", "prefix": "", "path_suffix": "/a", "why": "No segment is above the root." },
+    { "target": "/a//../b", "prefix": "", "path_suffix": "/a/b", "why": "Dot segments go before runs of slashes: this `..` takes the empty segment before it." },
+    { "target": "/a/%2E%2e/b", "prefix": "", "path_suffix": "/b", "why": "An encoded dot is a dot, so triplets go before dot segments." },
+    { "target": "/%7Euser", "prefix": "", "path_suffix": "/~user", "why": "A triplet that names an unreserved character is that character." },
+    { "target": "/a%2fb", "prefix": "", "path_suffix": "/a%2Fb", "why": "An encoded slash parts no segment, and a triplet's digits are upper-case." },
+    { "target": "/a%2Fb/c;d=1", "prefix": "", "path_suffix": "/a%2Fb/c;d=1", "why": "A reserved character stays as it is, written out or encoded." },
+    { "target": "/caf%c3%a9", "prefix": "", "path_suffix": "/caf%C3%A9", "why": "A triplet that names no ASCII character stays one." },
+    { "target": "/%ff", "prefix": "", "path_suffix": "/%FF", "why": "The bytes triplets name need not be UTF-8." },
+
+    { "target": "/v1/cluster/mcp", "prefix": "/v1/cluster", "path_suffix": "/mcp", "why": "The side's own prefix goes." },
+    { "target": "/v1/cluster", "prefix": "/v1/cluster", "path_suffix": "/", "why": "The prefix alone is the root." },
+    { "target": "/v1/cluster/", "prefix": "/v1/cluster", "path_suffix": "/", "why": "So it is with a slash at the end." },
+    { "target": "/v1//cluster/%6Dcp", "prefix": "/v1/cluster", "path_suffix": "/mcp", "why": "The prefix comes off the normal form." },
+    { "target": "/mcp", "prefix": "/v1/cluster", "path_suffix": null, "why": "The path does not carry the prefix." },
+    { "target": "/v1/clusters/mcp", "prefix": "/v1/cluster", "path_suffix": null, "why": "A prefix ends where a segment does." },
+    { "target": "/V1/cluster/mcp", "prefix": "/v1/cluster", "path_suffix": null, "why": "A path's letters have case." },
+    { "target": "/v1/cluster/../admin", "prefix": "/v1/cluster", "path_suffix": null, "why": "This is `/v1/admin`, which is not beneath the prefix." },
+
+    { "target": "/foo?b=2&a=1", "prefix": "", "path_suffix": "/foo?a=1&b=2", "why": "Pairs are in their names' order." },
+    { "target": "/foo?tag=b&tag=a", "prefix": "", "path_suffix": "/foo?tag=b&tag=a", "why": "Pairs of one name keep the order they came in." },
+    { "target": "/foo?a-b=1&a=2", "prefix": "", "path_suffix": "/foo?a=2&a-b=1", "why": "The order is the names', not the pairs' text." },
+    { "target": "/foo?aa=1&a=2&B=3", "prefix": "", "path_suffix": "/foo?B=3&a=2&aa=1", "why": "Names are ordered by their bytes." },
+    { "target": "/foo?a", "prefix": "", "path_suffix": "/foo?a=", "why": "A name alone has the empty value." },
+    { "target": "/foo?a=2=1&a=1", "prefix": "", "path_suffix": "/foo?a=2=1&a=1", "why": "A name ends at the first `=`: these are two pairs of one name." },
+    { "target": "/foo?=", "prefix": "", "path_suffix": "/foo?=", "why": "An empty name with an empty value is a pair." },
+    { "target": "/foo?&a=1&&", "prefix": "", "path_suffix": "/foo?a=1", "why": "Nothing between two `&` is no pair." },
+    { "target": "/foo?", "prefix": "", "path_suffix": "/foo", "why": "An empty query is none." },
+    { "target": "/foo?q=it's", "prefix": "", "path_suffix": "/foo?q=it%27s", "why": "WHATWG's URL parser writes a query's `'` so." },
+    { "target": "/foo?a=1+2", "prefix": "", "path_suffix": "/foo?a=1+2", "why": "A `+` is itself." },
+    { "target": "/foo?a=1%2b2&%62=%20", "prefix": "", "path_suffix": "/foo?a=1%2B2&b=%20", "why": "An encoded `+` is another text than `+`, and a space stays encoded." },
+    { "target": "/foo?path=/a/../b?c", "prefix": "", "path_suffix": "/foo?path=/a/../b?c", "why": "A query has no segments." },
+
+    { "target": "/a b", "prefix": "", "path_suffix": null, "why": "RFC 3986 admits no space in a path." },
+    { "target": "/a\\b", "prefix": "", "path_suffix": null, "why": "Nor a backslash, which some parsers read as a slash." },
+    { "target": "/café", "prefix": "", "path_suffix": null, "why": "Nor a character that is not ASCII, unless it is encoded." },
+    { "target": "/foo?x={y}", "prefix": "", "path_suffix": null, "why": "Nor a brace in a query." },
+    { "target": "/a%2", "prefix": "", "path_suffix": null, "why": "Two hexadecimal digits follow a `%`." },
+    { "target": "/foo?a=%zz", "prefix": "", "path_suffix": null, "why": "So it is in a query." },
+    { "target": "/a#b", "prefix": "", "path_suffix": null, "why": "A request target has no fragment." },
+    { "target": "*", "prefix": "", "path_suffix": null, "why": "This target names no path (RFC 9112 §3.2.4)." },
+    { "target": "", "prefix": "", "path_suffix": null, "why": "A request for a URL with no path sends `/` (RFC 9112 §3.2.1)." }
+  ]
+}

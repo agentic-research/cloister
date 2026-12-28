@@ -1,8 +1,9 @@
 {
-  "$comment": "Empty-prefix backward-compat case (URL-CANONICALIZATION.md §3.3.1). Deployments behind no proxy declare prefix = \"\"; the path-suffix is the full path of the request URL. When url_canonicalization is absent from .well-known/interlace/index.json, conforming implementations MUST default to prefix = \"\".",
+  "$comment": "Empty-prefix backward-compat case (URL-CANONICALIZATION.md §3.3.1). Deployments behind no proxy publish prefix = \"\", and their mount is empty; the path-suffix is the full path of the request URL. When url_canonicalization is absent from .well-known/interlace/index.json, conforming implementations MUST default to prefix = \"\".",
   "name": "empty-prefix",
   "scenario": "Direct deployment (workerd local, Cloudflare Workers without CF Tunnel prefix-mount)",
   "prefix": "",
+  "mount": "",
   "p_signed_url": "https://api.example.com/mcp",
   "a_received_url": "https://api.example.com/mcp",
   "expected_path_suffix": "/mcp",
