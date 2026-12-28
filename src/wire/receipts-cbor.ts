@@ -30,6 +30,8 @@
 // single-byte-header + ASCII. We still sort by the full canonical key
 // bytes (header + body) per spec, not just the body.
 
+import { utf8Text } from "./utf8.ts";
+
 /**
  * A canonical-CBOR-encodable receipt value:
  *
@@ -55,6 +57,11 @@ export type ReceiptCborValue =
 
 /** Text-keyed flat map of canonical values. */
 export type ReceiptCborMap = { readonly [key: string]: ReceiptCborValue };
+
+/** Whether `value` is a map: no array, and no byte string, each of which `typeof` calls an object too. */
+export function isCborMap(value: ReceiptCborValue | undefined): value is ReceiptCborMap {
+  return typeof value === "object" && value !== null && !(value instanceof Uint8Array) && !Array.isArray(value);
+}
 
 /** Custom error class for canonical-CBOR encoding failures. */
 export class CanonicalCborError extends Error {
@@ -239,7 +246,10 @@ function compareBytes(a: Uint8Array, b: Uint8Array): number {
 // Receipts arrive as bytes; verifiers parse them to extract the
 // commitment + signature. The decoder is strict: it REQUIRES canonical
 // form. Any indefinite-length byte/text/list/map, integer key, tag, or
-// non-shortest-form integer is rejected.
+// non-shortest-form integer is rejected. And it reads all of what it takes:
+// every key of a map, and each text whole. So the bytes it takes are the ones
+// `canonicalCbor` writes for the value it gives, and a reader that has checked
+// the value has checked every byte.
 
 interface DecodeCursor {
   bytes: Uint8Array;
@@ -292,6 +302,16 @@ function readArgument(initial: number, c: DecodeCursor): bigint {
   throw new CanonicalCborError(`CBOR decode: forbidden additional-info ${info} (indefinite or reserved)`);
 }
 
+/** The text a text string's bytes are. A text is UTF-8 (RFC 8949 §3.1). */
+function textOf(bytes: Uint8Array): string {
+  try {
+    return utf8Text(bytes);
+  } catch (error) {
+    if (error instanceof TypeError) throw new CanonicalCborError("CBOR decode: text is not UTF-8", { cause: error });
+    throw error;
+  }
+}
+
 /** Decode any canonical-CBOR value. Strict — rejects non-canonical forms. */
 export function decodeCanonicalCbor(bytes: Uint8Array): ReceiptCborValue {
   const c: DecodeCursor = { bytes, pos: 0 };
@@ -318,7 +338,7 @@ function decodeValue(c: DecodeCursor): ReceiptCborValue {
     }
     case 3: { // text
       const len = readArgument(initial, c);
-      return new TextDecoder().decode(readBytes(c, Number(len)));
+      return textOf(readBytes(c, Number(len)));
     }
     case 4: { // array
       const n = Number(readArgument(initial, c));
@@ -328,7 +348,9 @@ function decodeValue(c: DecodeCursor): ReceiptCborValue {
     }
     case 5: { // map
       const n = Number(readArgument(initial, c));
-      const out: Record<string, ReceiptCborValue> = {};
+      // An object with no prototype, whose names are the map's keys alone. On
+      // one that has a prototype, `__proto__` names that and is no key.
+      const out: Record<string, ReceiptCborValue> = Object.create(null);
       let prevKeyBytes: Uint8Array | null = null;
       for (let i = 0; i < n; i++) {
         // Capture the key's encoded bytes so we can enforce sort order.

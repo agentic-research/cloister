@@ -1,15 +1,16 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { describe, expect, it } from "vitest";
 import {
+  compromiseNoticeCborMap,
   decodeCompromiseNotice,
   encodeCompromiseNotice,
-  encodeCompromiseNoticeEnvelope,
   pubkeyFingerprint,
   signCompromiseNotice,
   verifyCompromiseNotice,
   type CompromiseNoticeCommitment,
 } from "../../src/wire/compromise-notice.ts";
 import { makeReceiptSignerFromKeypair } from "../../src/wire/receipts.ts";
+import { canonicalCbor } from "../../src/wire/receipts-cbor.ts";
 
 // Two distinct keypairs — sk_N (compromised) and sk_N+1 (signs the notice).
 const SEED_N = new Uint8Array([
@@ -134,6 +135,27 @@ describe("compromise notice", () => {
       expect(decoded.value.commitment.noticeAtMs).toBe(1234567899);
       expect(Array.from(decoded.value.commitment.prevPubkeyFp)).toEqual(Array.from(prevFp));
     }
+  });
+
+  // A key in brackets is one, where `__proto__: …` would set the prototype.
+  it.each([
+    ["one the spec does not name",        { other: 1 }],
+    ["__proto__, which every object has", { ["__proto__"]: 1 }],
+  ] as const)("a key beside a notice's own is refused, whichever it is: %s", (_which, more) => {
+    const [key] = Object.keys(more);
+    const commitment = compromiseNoticeCborMap({
+      compromisedEpoch: 5,
+      compromisedAtMs:  1700000000000,
+      prevPubkeyFp:     new Uint8Array(32).fill(0xcc),
+      rotationActorFp:  new Uint8Array(32).fill(0xbb),
+      noticeAtMs:       1700001000000,
+    });
+    const signature = new Uint8Array(64);
+    expect(decodeCompromiseNotice(canonicalCbor({ commitment, signature })).ok).toBe(true);
+    expect(decodeCompromiseNotice(canonicalCbor({ commitment: { ...commitment, ...more }, signature })))
+      .toEqual({ ok: false, reason: `commitment unexpected ["${key}"]` });
+    expect(decodeCompromiseNotice(canonicalCbor({ commitment, signature, ...more })))
+      .toEqual({ ok: false, reason: `unexpected keys: ${JSON.stringify(["commitment", "signature", key].sort())}` });
   });
 });
 

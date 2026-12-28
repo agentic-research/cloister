@@ -11,7 +11,7 @@
 // The notice envelope is canonical CBOR + Ed25519 signature, same
 // pattern as receipts.
 
-import { canonicalCbor, decodeCanonicalCbor, type ReceiptCborMap, type ReceiptCborValue } from "./receipts-cbor.ts";
+import { canonicalCbor, decodeCanonicalCbor, isCborMap, type ReceiptCborMap, type ReceiptCborValue } from "./receipts-cbor.ts";
 import { sha256, verifyEd25519 } from "./receipts.ts";
 import { base64UrlEncode } from "./base64.ts";
 import type { DecodeResult, ReceiptSigner } from "./receipts.ts";
@@ -72,23 +72,17 @@ export function decodeCompromiseNotice(bytes: Uint8Array): DecodeResult<Compromi
   let outer: ReceiptCborValue;
   try { outer = decodeCanonicalCbor(bytes); }
   catch (err) { return { ok: false, reason: `cbor decode: ${(err as Error).message}` }; }
-  if (typeof outer !== "object" || outer === null || outer instanceof Uint8Array || Array.isArray(outer)) {
-    return { ok: false, reason: "envelope not a map" };
-  }
-  const m = outer as ReceiptCborMap;
-  const keys = Object.keys(m).sort();
+  if (!isCborMap(outer)) return { ok: false, reason: "envelope not a map" };
+  const keys = Object.keys(outer).sort();
   if (keys.length !== 2 || keys[0] !== "commitment" || keys[1] !== "signature") {
     return { ok: false, reason: `unexpected keys: ${JSON.stringify(keys)}` };
   }
-  const cMap = m["commitment"];
-  const sig = m["signature"];
-  if (typeof cMap !== "object" || cMap === null || cMap instanceof Uint8Array || Array.isArray(cMap)) {
-    return { ok: false, reason: "commitment not a map" };
-  }
+  const cm = outer["commitment"];
+  const sig = outer["signature"];
+  if (!isCborMap(cm)) return { ok: false, reason: "commitment not a map" };
   if (!(sig instanceof Uint8Array) || sig.length !== 64) return { ok: false, reason: "signature" };
 
   const required = ["compromised_at_ms", "compromised_epoch", "notice_at_ms", "prev_pubkey_fp", "rotation_actor_fp"];
-  const cm = cMap as ReceiptCborMap;
   for (const r of required) if (!(r in cm)) return { ok: false, reason: `commitment missing ${r}` };
   const extras = Object.keys(cm).filter((k) => !required.includes(k));
   if (extras.length > 0) return { ok: false, reason: `commitment unexpected ${JSON.stringify(extras)}` };

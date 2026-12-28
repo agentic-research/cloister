@@ -41,7 +41,7 @@
 // Verification (always cloister-local) uses the master pubkey from the
 // CA bundle's epoch index. See §2.2 of RECEIPTS.md.
 
-import { canonicalCbor, decodeCanonicalCbor, type ReceiptCborMap, type ReceiptCborValue } from "./receipts-cbor.ts";
+import { canonicalCbor, decodeCanonicalCbor, isCborMap, type ReceiptCborMap, type ReceiptCborValue } from "./receipts-cbor.ts";
 import { base64UrlDecode, base64UrlEncode } from "./base64.ts";
 import { utf8Text } from "./utf8.ts";
 
@@ -219,7 +219,7 @@ export function decodeReceiptBytes(bytes: Uint8Array): DecodeResult<ReceiptEnvel
   } catch (err) {
     return { ok: false, reason: `canonical CBOR decode failed: ${(err as Error).message}` };
   }
-  if (!isPlainMap(outer)) return { ok: false, reason: "receipt envelope is not a map" };
+  if (!isCborMap(outer)) return { ok: false, reason: "receipt envelope is not a map" };
 
   const keys = Object.keys(outer).sort();
   if (keys.length !== 2 || keys[0] !== "commitment" || keys[1] !== "signature") {
@@ -228,7 +228,7 @@ export function decodeReceiptBytes(bytes: Uint8Array): DecodeResult<ReceiptEnvel
 
   const commitment = outer["commitment"];
   const signature  = outer["signature"];
-  if (!isPlainMap(commitment)) return { ok: false, reason: "commitment is not a map" };
+  if (!isCborMap(commitment)) return { ok: false, reason: "commitment is not a map" };
   if (!(signature instanceof Uint8Array)) return { ok: false, reason: "signature is not bytes" };
   if (signature.length !== 64)            return { ok: false, reason: `signature wrong length (${signature.length})` };
 
@@ -253,7 +253,7 @@ export function decodeCommitment(bytes: Uint8Array): DecodeResult<ReceiptCommitm
   } catch (err) {
     return { ok: false, reason: `canonical CBOR decode failed: ${(err as Error).message}` };
   }
-  if (!isPlainMap(value)) return { ok: false, reason: "commitment is not a map" };
+  if (!isCborMap(value)) return { ok: false, reason: "commitment is not a map" };
   return parseCommitmentMap(value);
 }
 
@@ -330,10 +330,6 @@ function isUtf8(bytes: Uint8Array): boolean {
     if (error instanceof TypeError) return false;
     throw error;
   }
-}
-
-function isPlainMap(v: unknown): v is ReceiptCborMap {
-  return typeof v === "object" && v !== null && !(v instanceof Uint8Array) && !Array.isArray(v);
 }
 
 // ── Signing primitives ────────────────────────────────────────────────────
