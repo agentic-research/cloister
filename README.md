@@ -409,7 +409,8 @@ named header, a query parameter or a JSON body field. The vault seals each key
 with AES-GCM under a key it derives from `VAULT_KEK_SOURCE`, sends a key only
 to the upstream it was stored for, and follows no redirect. It returns the
 upstream's answer as the upstream wrote it, except the cookies set for the
-vault's key. Its own refusals take one of two fixed shapes
+vault's key and the two headers the capability keeps for the proxy, `Server`
+and `Interlace-Receipt`. Its own refusals take one of two fixed shapes
 ([ADR-0082](docs/adr/0082-one-credential-injection-applied-by-the-vault-as-declared.md)).
 This repository declares two services, `anthropic` and `openai`.
 
