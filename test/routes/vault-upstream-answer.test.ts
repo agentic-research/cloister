@@ -9,14 +9,15 @@
 // carries the caller's own. The tests' network answers `answer.test` with the
 // status its path names and the headers an upstream sends, and lists those
 // headers in its body (vitest.config.ts), so each test compares what the
-// caller receives with what the upstream answered: every header but the
-// proxy's own `Server`, and, when the vault's credential made the request,
-// the cookies the upstream set for it, which stay in the vault. The vault's
-// own refusals keep the canonical shapes of `error-responses.md`, and the
-// upstream's 502 and 503 are written as Shape U. A receipt records each call
-// that sent a request, with the status the upstream answered, and nothing of
-// the credential, the caller's body or its query. An answer the upstream
-// streams reaches the caller as it comes (`stream.test`, vitest.config.ts).
+// caller receives with what the upstream answered: every header but the two
+// the proxy alone writes, its `Server` and an `Interlace-Receipt`, and, when
+// the vault's credential made the request, the cookies the upstream set for
+// it, which stay in the vault. The vault's own refusals keep the canonical
+// shapes of `error-responses.md`, and the upstream's 502 and 503 are written
+// as Shape U. A receipt records each call that sent a request, with the status
+// the upstream answered, and nothing of the credential, the caller's body or
+// its query. An answer the upstream streams reaches the caller as it comes
+// (`stream.test`, vitest.config.ts).
 
 import { env } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
@@ -122,8 +123,9 @@ async function throughPassthrough(
 
 /**
  * Hold the caller's response to the upstream's answer: each header the
- * upstream sent is the caller's, but `Server`, which is the proxy's, and the
- * cookies, unless `cookies` says they return.
+ * upstream sent is the caller's, but `Server`, which is the proxy's, a
+ * receipt, which only the proxy may write and does not yet, and the cookies,
+ * unless `cookies` says they return.
  */
 function expectAnswerHeaders(res: Response, answered: Answered, cookies: "returned" | "kept"): void {
   const names = new Set(answered.headers.map(([name]) => name));
@@ -131,17 +133,19 @@ function expectAnswerHeaders(res: Response, answered: Answered, cookies: "return
     const sent = answered.headers.filter(([n]) => n === name).map(([, value]) => value).join(", ");
     if (name === "server") {
       expect(res.headers.get(name), name).toBe(PROXY_SERVER_HEADER_VALUE);
+    } else if (name === "interlace-receipt") {
+      expect(res.headers.get(name), name).toBeNull();
     } else if (name === "set-cookie") {
       expect(res.headers.get(name), name).toBe(cookies === "returned" ? sent : null);
     } else {
       expect(res.headers.get(name), name).toBe(sent);
     }
   }
-  expect(names.has("set-cookie")).toBe(true);
+  for (const name of ["server", "interlace-receipt", "set-cookie"]) expect(names.has(name), name).toBe(true);
 }
 
 describe("the vault's Durable Object returns the upstream's answer", () => {
-  it("unchanged but for its cookies, which stay in the vault, and its Server, which is the proxy's", async () => {
+  it("unchanged but for its cookies, which stay in the vault, and its Server and receipt, which are the proxy's to write", async () => {
     const { res, receipts } = await throughVault(200);
     expect(res.status).toBe(200);
     const answered = JSON.parse(await res.text()) as Answered;
@@ -266,7 +270,7 @@ describe("the vault's Durable Object returns the upstream's answer", () => {
 });
 
 describe("an audit passthrough returns the upstream's answer", () => {
-  it("unchanged, its cookies included, since the credential was the caller's own", async () => {
+  it("unchanged but for its Server and receipt, its cookies included, since the credential was the caller's own", async () => {
     const { res, receipts } = await throughPassthrough(200);
     expect(res.status).toBe(200);
     const answered = JSON.parse(await res.text()) as Answered;

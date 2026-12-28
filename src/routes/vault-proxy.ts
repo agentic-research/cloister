@@ -24,6 +24,7 @@ import { serviceNameRefusal } from "../../vault/src/vault.ts";
 import { findForbiddenReceiptField } from "./receipt-guard.ts";
 import { describeError, logEvent } from "../obs/log.ts";
 import { hexEncode } from "../wire/hex.ts";
+import { INTERLACE_RECEIPT_HEADER } from "../wire/receipts.ts";
 import { VAULT_PROXY_PREFIX } from "../manifest/route-paths.ts";
 
 /**
@@ -484,18 +485,13 @@ export const SHAPE_U_ERROR_BODY = JSON.stringify({
 });
 
 /**
- * Response headers the proxy CONTROLS on every response it emits — never
- * copied from upstream. Per credential-isolation/v1
- * `wire/proxy-envelope.md` §"Response" and its reserved-response-headers
- * vector. Compared case-insensitively on the wire (HTTP §3.2).
- *
- * `Interlace-Receipt` is listed because the contract reserves it, NOT because
- * cloister emits it yet (`wireResponse` says why).
+ * The response headers the proxy alone writes (credential-isolation/v1
+ * `wire/proxy-envelope.md`, "Response"): neither returns as an upstream wrote
+ * it (`stampReservedHeaders`). `Interlace-Receipt` is one because the contract
+ * reserves it, though no answer of the vault's carries one yet
+ * (`wireResponse` says why).
  */
-export const RESERVED_RESPONSE_HEADERS: readonly string[] = Object.freeze([
-  "Interlace-Receipt",
-  "Server",
-]);
+const RESERVED_RESPONSE_HEADERS: readonly string[] = [INTERLACE_RECEIPT_HEADER, "Server"];
 
 /**
  * The fixed `Server` value. Overwrites whatever the upstream sent, so a
@@ -525,7 +521,7 @@ export const PROXY_SERVER_HEADER_VALUE = "cloister/credential-isolation/v1";
  * - `unreached`, `stopped` and `unknown`: Shape U's 502.
  *
  * A collapsed response keeps its status, and Shape R its `Retry-After`
- * (`collapsed`). Every response carries the reserved headers
+ * (`collapsed`). On every response the reserved headers are the proxy's own
  * (`stampReservedHeaders`).
  *
  * None carries an `Interlace-Receipt` yet, though the route verifies a
@@ -587,10 +583,10 @@ async function collapsed(res: Response): Promise<Response> {
 }
 
 /**
- * Set the proxy-controlled response headers, overwriting anything upstream
- * sent under the same names. Every other header the caller receives passes
- * through untouched: what it receives of the upstream's is
- * `returnedResponse`'s to say (vault/src/inject.ts).
+ * `res` with the reserved headers as the proxy writes them, whatever an
+ * upstream sent under the same names: its `Server`, and no receipt yet. Every
+ * other header the caller receives passes through untouched: what it receives
+ * of the upstream's is `returnedResponse`'s to say (vault/src/inject.ts).
  *
  * Applied to error responses too. The vector's cases are success-shaped, but
  * `Server` identifies the proxy on every response it emits; a FIXED value
@@ -599,6 +595,7 @@ async function collapsed(res: Response): Promise<Response> {
  */
 function stampReservedHeaders(res: Response): Response {
   const headers = new Headers(res.headers);
+  for (const name of RESERVED_RESPONSE_HEADERS) headers.delete(name);
   headers.set("Server", PROXY_SERVER_HEADER_VALUE);
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
 }

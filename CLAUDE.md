@@ -647,7 +647,8 @@ says. Don't edit `CHANGELOG.md`; `task changelog:fold` writes it.
   upstream sets for the vault's credential), and `wireResponse`
   (`src/routes/vault-proxy.ts`) writes what happened to a call
   (`VaultOutcome`): a refusal in the constant shape of its class, the
-  upstream's answer as it was written.
+  upstream's answer as it was written, but for the two headers the capability
+  keeps for the proxy (`RESERVED_RESPONSE_HEADERS`).
 - **What cloister sends LLO's execution provider is checked in one place:
   `callLloJson` (`cli/lib/runtime/llo-client.mjs`)** (ADR-0063 §1). Before it
   connects, it checks the line it writes, read back, against the pinned

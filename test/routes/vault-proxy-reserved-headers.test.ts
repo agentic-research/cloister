@@ -34,9 +34,10 @@
 // credential-isolation/v1 does not say yet that its "all other headers" are
 // what HTTP lets a relay hand on.
 //
-// ── Scope: `Server` here, `Interlace-Receipt` NOT here ───────────────────────
+// ── Scope: the route writes a `Server`, and no `Interlace-Receipt` yet ───────
 //
-// The vector names two reserved headers. Only one is implementable today.
+// The vector names two reserved headers. Neither returns as an upstream wrote
+// it, and the route can write only one of its own today.
 //
 // Every other lease-gated route signs its 2xx answers with an
 // `Interlace-Receipt` (`receiptedAnswer`, src/routes/receipt-emitter.ts;
@@ -66,7 +67,6 @@ import reservedVectors from "../fixtures/llo-credential-isolation-v1/test-vector
 import {
   errorResponse,
   PROXY_SERVER_HEADER_VALUE,
-  RESERVED_RESPONSE_HEADERS,
   wireResponse,
   type VaultOutcome,
 } from "../../src/routes/vault-proxy.ts";
@@ -88,11 +88,18 @@ describe("LLO reserved-response-headers vectors", () => {
     expect(reservedVectors.version).toBe("cloister/credential-isolation/v1");
   });
 
-  it(`${reservedSet.name}: the reserved set matches, case-insensitively`, () => {
-    // The vector lists them lower-cased as "the canonical comparison form",
-    // so the constant is compared in that form rather than by wire spelling.
-    expect([...RESERVED_RESPONSE_HEADERS].map((h) => h.toLowerCase()).sort())
-      .toEqual([...(reservedSet.expected_reserved_response_headers_lowercase ?? [])].sort());
+  it(`${reservedSet.name}: neither header returns as an upstream wrote it, whoever's credential the request carried`, async () => {
+    const reserved = reservedSet.expected_reserved_response_headers_lowercase ?? [];
+    for (const credential of ["vault", "caller"] as const) {
+      // An answer returned as it was written, an error the upstream wrote
+      // itself, and one written as Shape U.
+      for (const status of [200, 404, 502]) {
+        const upstream = new Response("{}", { status, headers: reserved.map((name): [string, string] => [name, "the upstream's own"]) });
+        const out = await answered(upstream, credential);
+        expect(Object.fromEntries(reserved.map((name) => [name, out.headers.get(name)])), `${credential}, ${status}`)
+          .toEqual({ "interlace-receipt": null, server: reservedSet.expected_server_header_value });
+      }
+    }
   });
 
   it(`${reservedSet.name}: the Server value matches`, () => {

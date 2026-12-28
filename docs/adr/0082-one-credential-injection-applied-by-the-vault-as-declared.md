@@ -330,7 +330,11 @@ unchanged, and does not say whose session a cookie opens. Since 2026-12-26 the
 fields of the upstream's own connection stay on it, whoever's the credential
 ([ADR-0002](0002-edge-router-protocol-agnostic-backends.md), amended that day).
 The spec lists one of those too, `Transfer-Encoding`. It frames a message on
-one connection, and workerd writes it for each message it sends.
+one connection, and workerd writes it for each message it sends. Since
+2026-12-28 neither header the spec reserves for the proxy, `Server` and
+`Interlace-Receipt`, returns as an upstream wrote it (`stampReservedHeaders`,
+`src/routes/vault-proxy.ts`). The proxy writes a `Server` of its own, and no
+receipt yet ([ADR-0007](0007-interlace-substrate.md), amended 2026-12-23).
 
 **The vault's own failures are never the caller's 400.** `InjectionRefused`
 means a request the injection cannot serve as the caller wrote it, such as a
