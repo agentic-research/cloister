@@ -110,7 +110,6 @@ export const LAYERS = Object.freeze({
   "cli/lib/oci-artifact.mjs": "core/declaration",
 
   // ── core: authority (identity, leases, grants) ────────────────────────
-  "manifest/identity.capnp": "core/authority",
   "src/trust-store.ts": "core/authority",
   "src/routes/lease-middleware.ts": "core/authority",
   "src/wire/lease-envelope.ts": "core/authority",
@@ -399,7 +398,6 @@ export const LAYERS = Object.freeze({
 
   // ── generated: each has its source's layer ─────────────────────────────
   "src/generated/cluster.zod.ts": "core/declaration",
-  "src/generated/identity.zod.ts": "core/authority",
   "src/generated/cloister.zod.ts": "feature/mcp-gateway",
   "src/generated/tool-schemas.ts": "feature/mcp-gateway",
   "src/generated/cli.zod.ts": "feature/cli",

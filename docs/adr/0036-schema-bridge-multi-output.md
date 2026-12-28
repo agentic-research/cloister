@@ -89,6 +89,12 @@ Three corrections to the original framing surfaced while shipping the sub-beads:
 
 3. **Two schema-bridge IR/parser gaps closed during E (cloister-77172d).** Adding `manifest/identity.capnp` as the second-schema proof required (a) skipping top-level annotation DECLARATION nodes (`import "/go.capnp"` pulls them in as metadata-not-data) and (b) emitting anonymous-inline unions (`struct Foo { union { … } }`). The latter promotes the README aspirational stub `anonymous_inline_union_emits_flat` to active. IR change: `Union.discriminant_name` becomes `Option<String>` (None = anonymous-inline = flat shape).
 
+## Amendment 2026-12-28 (cloister-ca2582): the second schema goes
+
+Piece E vendored notme's `schema/identity.capnp` as `manifest/identity.capnp`, to run the generator on a second schema while the generator was cloister's. Phase 2 is done. The generator is ley-line-open's, and so is the test of the union that schema brought (`anonymous_inline_union_emits_flat`, `ley-line-open:rs/ll-open/schema-bridge/tests/integration.rs`). Cloister runs it on three schemas of its own: `cluster.capnp`, `cloister.capnp` and `cli.capnp`.
+
+No code read what was generated from the copy, and nothing held the copy to notme's. So it goes, with `src/generated/identity.zod.ts`, `pkg/identity/` and the four `identity:*` tasks that wrote and checked them. notme's schema is the one definition of those types.
+
 ## References
 
 - ADR-0022 — schema-bridge substrate positioning (the original ratification)
