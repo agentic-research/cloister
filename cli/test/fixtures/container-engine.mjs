@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// A stand-in container engine for the tests of `cloister cluster up` under
+// compose: it answers the commands `up` gives docker, podman or nerdctl, from
+// the images and containers a test names, and stops and removes a container as
+// they do. dev/compose-up-images.mjs and dev/compose-serves.mjs run `up`
+// against a real one.
+
+/**
+ * An engine that holds `images` (ref → inspect row), can pull `pulls`
+ * (ref → the row it then holds), and has `containers` (inspect rows; see
+ * `container`). It records every command it is asked to run in `calls`, and
+ * `left()` says which containers it has.
+ */
+export function engine({ images = {}, pulls = {}, containers = [] } = {}) {
+  const held = new Map(Object.entries(images));
+  const rows = structuredClone(containers);
+  const calls = [];
+  const ok = (stdout = "", stderr = "") => ({ status: 0, stdout, stderr });
+  const no = (stderr) => ({ status: 1, stdout: "", stderr });
+  const exec = (bin, args) => {
+    calls.push([bin, ...args].join(" "));
+    if (args[0] === "image" && args[1] === "inspect") {
+      const row = held.get(args[2]);
+      return row ? ok(JSON.stringify([row])) : no(`Error: No such image: ${args[2]}`);
+    }
+    if (args[0] === "pull") {
+      const ref = args.at(-1);
+      if (!pulls[ref]) return no(`Error response from daemon: pull access denied for ${ref}`);
+      held.set(ref, pulls[ref]);
+      return ok();
+    }
+    if (args[0] === "tag") {
+      const id = args[1];
+      held.set(args[2], { Id: id, RepoDigests: [] });
+      return ok();
+    }
+    if (args[0] === "image" && args[1] === "rm") return held.delete(args[2]) ? ok(`Untagged: ${args[2]}`) : no("No such image");
+    if (args[0] === "ps") return ok(rows.map((row) => row.Id).join("\n"));
+    if (args[0] === "container" && args[1] === "inspect") return ok(JSON.stringify(args.slice(2).map((id) => rows.find((row) => row.Id === id))));
+    const id = args.at(-1);
+    const row = rows.find((one) => one.Id === id);
+    if (args[0] === "stop") {
+      if (row === undefined || row.unstoppable) return no(`Error response from daemon: cannot stop container: ${id}`);
+      Object.assign(row.State, { Status: "exited", Running: false, ExitCode: 137 });
+      return ok(id);
+    }
+    if (args[0] === "logs" && args[1] === "--tail") return ok(...(row?.said ?? []));
+    if (args[0] === "rm" && args[1] === "--volumes") {
+      // None removes a container that runs, and podman none another has joined.
+      if (row === undefined || row.State.Running || rows.some((one) => one.HostConfig.NetworkMode === `container:${id}`)) {
+        return no(`Error response from daemon: cannot remove container ${id}`);
+      }
+      rows.splice(rows.indexOf(row), 1);
+      return ok(id);
+    }
+    return no(`unexpected: ${args.join(" ")}`);
+  };
+  return { exec, calls, held, left: () => rows.map((row) => row.Id) };
+}
+
+/**
+ * A container as an engine describes one: `service`'s, of the project shop,
+ * which runs. `joins` is the id of the one whose network namespace it joined,
+ * and `state` what is otherwise so of its State. `said` is what it wrote,
+ * to its stdout and to its stderr.
+ */
+export const container = (service, { labels = {}, joins, state = {}, ...more } = {}) => ({
+  Id: `c-${service}`,
+  Config: { Labels: { "com.docker.compose.project": "shop", "com.docker.compose.service": service, ...labels } },
+  State: { Status: "running", Running: true, OOMKilled: false, ExitCode: 0, Error: "", StartedAt: "2026-12-27T12:00:00Z", ...state },
+  HostConfig: { NetworkMode: joins === undefined ? "shop_edge-router-tool" : `container:${joins}` },
+  ...more,
+});
+
+/** The State of a container that has ended with `ExitCode`. */
+export const ended = (ExitCode, more = {}) => ({ Status: "exited", Running: false, ExitCode, ...more });

@@ -248,6 +248,7 @@ export const LAYERS = Object.freeze({
   "cli/lib/cluster/compose-relay.mjs": "driver/compose",
   "relay.capnp": "driver/compose",
   "cli/lib/cluster/compose-up.mjs": "driver/compose",
+  "cli/lib/cluster/compose-containers.mjs": "driver/compose",
   "cli/lib/cluster/http-networks.mjs": "driver/compose",
   "cli/lib/cluster/socket-dirs.mjs": "driver/compose",
   "cli/lib/cluster/workspace-user.mjs": "driver/compose",
