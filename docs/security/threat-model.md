@@ -15,6 +15,17 @@ audit_log: _agent_log/theoretical-foundations-analyst_2026-05-09_agent_log.md (g
 > that it is open — is recorded in §11 *Test contract*. Do not skip §11; that
 > is where the tests-vs-claims accounting lives.
 
+## Status update 2026-12-27 — the servers that read and write the workspace have a row
+
+ley-line-open's daemon runs in the default cluster (ADR-0075 §21). It reads and
+writes the workspace, as mache does, and is reached as mache is: at a port, by
+callers it does not tell apart. §13.8.1 says that of rosary, and no section said
+it of these two. §13.13 does:
+
+| Row | Change | Test, or where it is tracked |
+|---|---|---|
+| §13.13 | **Added, open**: a call of mache's tools or of the daemon's carries no credential that tells the gateway's from another's | ADR-0024. The `compose-serves` CI job (`task smoke:compose-serves`) dials both ports from each network namespace of the running cluster |
+
 ## Status update 2026-12-27 — each bundle has a network namespace of its own
 
 mache serves on loopback alone, so under compose it ran inside the gateway's
@@ -2328,6 +2339,18 @@ result, but the retry of an interrupted call is another run, with an id of its
 own, so it would write a second bead beside the first. Interrupting before
 step 1 costs nothing: no state has been written, and the retry is an ordinary
 first attempt.
+
+## 13.13 The servers that read and write the workspace: mache and ley-line-open's daemon (ADR-0075 §21)
+
+Both are given the workspace and serve MCP at a port. The gateway checks the
+lease of each call it hands on. This section is of the hop after that check.
+
+| Aspect | Detail |
+|---|---|
+| **Attack** | A program that reaches mache's port (7532) or the daemon's (8384) calls their tools with no lease. They read the workspace, and `write_file` and `propose` write it. |
+| **Mitigation** | Who reaches the port is the perimeter, as for rosary's (§13.8.1). mache asks its caller for no credential. The daemon asks for a token by default, and is started with that check off, since nothing gives the gateway one. Under compose each port is on one network, made for the gateway's connection to it, and is published on no address of the host (ADR-0075 §6, §21; ADR-0091). Each server is given the workspace and nothing else of the host's, and runs as its owner, so what it may write there is what that user may (ADR-0078 §3). |
+| **Residual risk** | A Worker in the gateway's workerd that leaves its V8 sandbox dials what that process dials. On an operator's own machine (`task serve:local`, `task cluster:dev`) every program of that machine reaches both ports. |
+| **Test ref** | The `compose-serves` CI job (`task smoke:compose-serves`) dials each port from every network namespace of this repository's own cluster, and the gateway's alone reaches it. `cli/test/cluster/emit-compose.test.mjs` (`emitCompose: a connection over HTTP gets a network of its two ends, and everyone else a network alone`) holds the networks. **OPEN**: a call carries no credential that would tell the gateway's from any other's (ADR-0024) |
 
 ## 14. Cross-references
 

@@ -356,9 +356,11 @@ When a fresh container comes up:
 3. **cloister-router** fetches the CA bundle from notme-identity through
    `env.NOTME`, the binding of its connection `notme`, and caches it for
    4 min.
-4. **mache** and **rosary** open the ports their connections reach (see
-   the [topology](../reference/bundle-topology.md)) and serve MCP to
-   cloister-router.
+4. **mache**, **rosary** and **llo**, ley-line-open's daemon, open the ports
+   their connections reach (see the
+   [topology](../reference/bundle-topology.md)) and serve MCP to
+   cloister-router. The daemon parses the workspace before it opens its own
+   ([what that takes](../tenants/llo-mcp.md#run-it)).
 5. cloister-router opens HTTP on its `httpPort` (default 8787) for
    external clients.
 

@@ -33,11 +33,13 @@ test("this repository's own cluster: every edge is a connection held by a networ
   assert.deepEqual([...new Set(graph.edges.map((e) => e.declaredAs))], ["connection"], "the gateway's wires are connections (ADR-0075 §9)");
   const strength = Object.fromEntries(graph.edges.map((e) => [`${e.from} → ${e.to}`, e.strength]));
   assert.deepEqual(strength, {
+    "cloister-router → llo": "capability",
     "cloister-router → mache": "capability",
     "cloister-router → rosary": "capability",
     "cloister-router → notme-identity": "capability",
   });
   const by = Object.fromEntries(graph.edges.filter((e) => e.from === "cloister-router").map((e) => [e.to, e]));
+  assert.match(by.llo.carrier, /^compose → compose, port "mcp", http:\/\/llo:8384$/);
   assert.match(by.rosary.carrier, /^compose → compose, port "mcp", http:\/\/rosary:8383$/);
   assert.match(by["notme-identity"].carrier, /^compose → compose, port "http", http:\/\/notme-identity:8788$/);
   assert.match(by.mache.carrier, /^compose → compose, port "mcp", http:\/\/mache:7532$/);
@@ -465,6 +467,7 @@ test("an edge's role is read from its two ends' tiers, for every pair of tiers c
 test("this repository's own edges: the gateway's to the cluster tier are wires, and its one inside the hypervisor tier is a peer", async () => {
   const roles = (graph) => Object.fromEntries(graph.edges.map((e) => [`${e.from} → ${e.to} ${e.name}`, e.role]));
   assert.deepEqual(roles(clusterGraph(await cluster("cluster.toml"), "compose")), {
+    "cloister-router → llo llo-bundle": "wire",
     "cloister-router → mache mache-bundle": "wire",
     "cloister-router → rosary rosary-bundle": "wire",
     "cloister-router → notme-identity notme": "peer",

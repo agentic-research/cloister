@@ -181,11 +181,12 @@ describe("the generated cluster.ts (consumer manifest)", () => {
     expect(() => validateCluster(real)).not.toThrow();
   });
 
-  it("declares the four expected bundles", async () => {
+  it("declares the bundles this cluster runs", async () => {
     const { cluster: real } = await import("../../src/generated/cluster.ts");
     const names = real.bundles.map(b => b.name).sort();
     expect(names).toEqual([
       "cloister-router",
+      "llo",
       "mache",
       "notme-identity",
       "rosary",
@@ -216,6 +217,7 @@ describe("the generated cluster.ts (consumer manifest)", () => {
     const { cluster: real } = await import("../../src/generated/cluster.ts");
     const edges = edgesOf(real).map(e => `${e.from} → ${e.to} as ${e.as}`).sort();
     expect(edges).toEqual([
+      "cloister-router → llo as LSP_MCP",
       "cloister-router → mache as MACHE_MCP",
       "cloister-router → notme-identity as NOTME",
       "cloister-router → rosary as ROSARY_BUNDLE",

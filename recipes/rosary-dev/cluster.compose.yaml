@@ -2,7 +2,7 @@
 # Regenerate via `cloister cluster generate` after editing cluster.toml.
 #
 # Cluster: art-default v0.1.0
-# 4 bundle(s), 3 connection(s) for env "compose"
+# 5 bundle(s), 4 connection(s) for env "compose"
 # 4 input(s); each runs in its tenancy host, in the bundle of its name, or outside the cluster (ADR-0089 §5)
 #
 # Runs the bundles placed "compose" for env "compose".
@@ -27,10 +27,12 @@ services:
       - "--experimental"
       - "-I/usr/share"
       - "/etc/cloister/config.capnp"
+      - "--external-addr=cloister.LSP_MCP=llo:8384"
       - "--external-addr=cloister.MACHE_MCP=mache:7532"
       - "--external-addr=cloister.ROSARY_BUNDLE=rosary:8383"
       - "--external-addr=cloister.NOTME=notme-identity:8788"
     networks:
+      - edge-cloister-router-llo
       - edge-cloister-router-mache
       - edge-cloister-router-notme-identity
       - edge-cloister-router-rosary
@@ -40,7 +42,7 @@ services:
       - cloister-do:/data
       - "./gateway:/etc/cloister:ro"
     environment:
-      - "CLOISTER_AUTHORITIES={\"MACHE_MCP\":\"mache:7532\",\"ROSARY_BUNDLE\":\"rosary:8383\",\"NOTME\":\"notme-identity:8788\"}"
+      - "CLOISTER_AUTHORITIES={\"LSP_MCP\":\"llo:8384\",\"MACHE_MCP\":\"mache:7532\",\"ROSARY_BUNDLE\":\"rosary:8383\",\"NOTME\":\"notme-identity:8788\"}"
       - "CLOISTER_NAMES=cloister-router"
 
   notme-identity:
@@ -121,12 +123,42 @@ services:
       - "RSRY_BIND=0.0.0.0"
       - "RSRY_CONFIG=/dev/null"
 
+  llo:
+    image: ghcr.io/agentic-research/ley-line-open@sha256:5f6d824c6bcd5cf257ab2c28dea7034d5fb0c09c452d48edd392ca03bb0eef09
+    pull_policy: never
+    labels:
+      - "cloister.bundle=llo"
+      - "cloister.tier=cluster"
+      - "cloister.description=ghcr.io/agentic-research/ley-line-open@sha256:5f6d824c6bcd5cf257ab2c28dea7034d5fb0c09c452d48edd392ca03bb0eef09 — ley-line-open's daemon: the workspace parsed into a database, and writes of its files"
+      - "cloister.colocated-inputs=llo"
+    command:
+      - "daemon"
+      - "--source"
+      - "/work"
+      - "--mcp-port"
+      - "8384"
+      - "--mcp-bind"
+      - "0.0.0.0"
+      - "--mcp-allow-public"
+      - "--mcp-no-auth"
+    networks:
+      - edge-cloister-router-llo
+    # not published: port "mcp" (8384) is exposed "cluster", so it is reached through the connections to this bundle only. expose = "edge" publishes it on 127.0.0.1
+    user: "${CLOISTER_WORKSPACE_USER:-}"
+    volumes:
+      - type: bind
+        source: "${CLOISTER_WORKSPACE:-.}"
+        target: /work
+
 volumes:
   cloister-do:
     # the state cloister-router keeps across runs, at /data
     driver: local
 
 networks:
+  edge-cloister-router-llo:
+    # cloister-router → llo
+    driver: bridge
   edge-cloister-router-mache:
     # cloister-router → mache
     driver: bridge

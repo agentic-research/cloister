@@ -119,6 +119,10 @@ export const WORK = {
     ["bead_create", { repo: "greet", title: TITLE }, (said) => said.includes(TITLE)],
     ["bead_search", { repo: "greet", query: TITLE }, (said) => said.includes(TITLE)],
   ],
+  LSP_MCP: [
+    ["find_defs", { token: "Greet" }, (said) => said.includes("greet.go")],
+    ["propose", { writes: [{ kind: "create", path: "hello.txt", base: "absent", content: "hello\n" }] }, (said) => said.includes("hello.txt")],
+  ],
   MACHE_MCP: [["mache_find_definition", { symbol: "Greet" }, (said) => said.includes("greet.go")]],
   ROSARY_BUNDLE: [
     ["rsry_bead_create", { repo_path: "/work", title: TITLE, files: ["greet.go"] }, (said) => said.includes(TITLE)],

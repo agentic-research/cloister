@@ -11,7 +11,7 @@ a tenant too: [tenancy-model.md](../reference/tenancy-model.md).)
 | [`bead-mcp.md`](bead-mcp.md) | The gateway's own bead store. It is to give way to rosary (`cloister-c8b907`) | `bead_*` |
 | [`rosary-mcp.md`](rosary-mcp.md) | rosary: beads in a store of its own, agent dispatch, workspaces, threads, decades and pipelines | `rsry_*` |
 | [`mache-mcp.md`](mache-mcp.md) | mache: structural search of a source tree | `mache_*` |
-| [`llo-mcp.md`](llo-mcp.md) | ley-line-open's daemon: a parsed source tree, language-server queries, and writes of files. No placement starts it | `lsp_*`, `sheaf_*`, `hdc_*`, `llo_execution_*`, and names with no prefix (`status`, `query`, `propose`, …) |
+| [`llo-mcp.md`](llo-mcp.md) | ley-line-open's daemon: a parsed source tree, language-server queries, and writes of files | `lsp_*`, `sheaf_*`, `hdc_*`, `llo_execution_*`, and names with no prefix (`status`, `query`, `propose`, …) |
 | [`canonical-hours-mcp.md`](canonical-hours-mcp.md) | canonical-hours: a board of pull requests and Linear issues. No placement starts it | `get_board`, `trigger_tick`, `resolve_addressed_review_threads`, `dismiss_stale_bot_reviews` |
 | [`identity-bridge.md`](identity-bridge.md) | The gateway's identity, as OIDC, WebFinger and Nostr clients read one, and a token endpoint | `/.well-known/openid-configuration`, `/.well-known/jwks.json`, `/.well-known/webfinger`, `/.well-known/nostr.json`, `/oauth/token` |
 | [`notme-proxy-mcp.md`](notme-proxy-mcp.md) | The companion a `udsForward` or `leylineNet` backend calls through. This repository's cluster has no such backend, so it declares none | None of its own |
