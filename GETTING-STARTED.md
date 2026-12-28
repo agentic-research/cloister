@@ -607,7 +607,7 @@ semantic violations — garbage in, error out.
 With no upstream running, `/health` answers:
 
 ```sh
-# Liveness + backend snapshot
+# Liveness
 curl -s http://localhost:8787/health | jq
 ```
 

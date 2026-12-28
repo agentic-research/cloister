@@ -190,22 +190,10 @@ export interface Env extends CoreEnv {
     >;
   };
 
-  // URL vars the code reads by name: the Cloudflare path's address for a
-  // peer (wrangler.toml's [vars], host addresses under `task dev`). Declared
-  // empty under workerd, where a binding below reaches the peer (ADR-0075
-  // §14, Inv 16 (e)). A backend's URL var is not one: the declaration names
-  // it (`urlBinding`), and lint:binding-parity holds it on Cloudflare.
-  ROSARY_MCP_URL: string;  // rosary MCP HTTP endpoint
-  SIGNET_URL:     string;  // signet key exchange (empty until deployed)
-  /// The gateway's connections, each by the one name cluster.toml's env row
-  /// on cloister-router gives it (ADR-0075 §13). Service bindings under
-  /// workerd, generated from cluster.toml into the config the gateway's host
-  /// serves (ADR-0075 §14, ADR-0090 §2); absent on the Cloudflare path, which reaches the
-  /// same peers through the URL vars above. See DECLARED_ASYMMETRY in
-  /// lint/binding-parity.mjs.
-  ///
-  /// Rosary: read by the `rosary` backend (its `serviceBinding`).
-  ROSARY_BUNDLE?: Fetcher;
+  // A backend's binding, and the URL var Cloudflare reaches it by, are named
+  // by the declaration (`serviceBinding`, `urlBinding`) and read by that name
+  // (`bindingNamed`), so neither is declared here.
+
   /// HMAC key (base64-standard or base64url, 32+ bytes) used to sign
   /// disclosure-endpoint cursors (cloister-bdef0c / threat model §9.4).
   /// Same key on every replica so cursors round-trip across instances.
