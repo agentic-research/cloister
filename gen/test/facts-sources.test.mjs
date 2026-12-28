@@ -95,10 +95,15 @@ test("a fetch is tried again only when trying again could help", async (t) => {
   assert.equal(r.calls.length, 3);
   assert.equal(readFileSync(file, "utf8"), "body");
 
-  // Three times, then the last failure is what is reported.
-  r = responses(status(429, "Too Many Requests"), status(502, "Bad Gateway"), new Error("ECONNRESET"), ok("never"));
-  await assert.rejects(download("https://x/doc", file, { fetchImpl: r.fetchImpl, wait: noWait }), /could not fetch https:\/\/x\/doc: ECONNRESET/);
-  assert.equal(r.calls.length, 3);
+  // Once after each wait, each twice the last, for about a minute. Then the
+  // last failure is what is reported.
+  const busy = status(503, "Backend.max_conn reached");
+  r = responses(status(429, "Too Many Requests"), status(502, "Bad Gateway"), busy, busy, busy, new Error("ECONNRESET"), ok("never"));
+  const waited = [];
+  const wait = async (ms) => { waited.push([r.calls.length, ms]); };
+  await assert.rejects(download("https://x/doc", file, { fetchImpl: r.fetchImpl, wait }), /could not fetch https:\/\/x\/doc: ECONNRESET/);
+  assert.equal(r.calls.length, 6);
+  assert.deepEqual(waited, [[1, 2000], [2, 4000], [3, 8000], [4, 16000], [5, 32000]]);
 });
 
 test("object sources are written where the tests read them, and named by the variables they read", async (t) => {

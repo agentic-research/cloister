@@ -35,6 +35,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { rejectionDetail } from "../cli/lib/rejection-detail.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -115,13 +116,25 @@ export function providersConfig(providers) {
 }
 
 /**
+ * The waits before each further request for a source whose fetch failed: two
+ * seconds, then twice the last, about a minute in all. CI asks for every
+ * source on each pull request, and a public server that says it is overloaded
+ * may say so for longer than a few seconds.
+ */
+const RETRY_WAITS_MS = [2_000, 4_000, 8_000, 16_000, 32_000];
+
+/**
  * Fetch `url` into `file`. A dropped connection, a server error or a rate
- * limit is tried again, twice; any other refusal is final.
+ * limit is said, and tried again after each of `RETRY_WAITS_MS`; any other
+ * refusal is final.
  */
 export async function download(url, file, { fetchImpl = fetch, wait = (ms) => new Promise((done) => setTimeout(done, ms)) } = {}) {
   let failure;
-  for (let attempt = 0; attempt < 3; attempt++) {
-    if (attempt) await wait(2000 * attempt);
+  for (const ms of [0, ...RETRY_WAITS_MS]) {
+    if (ms > 0) {
+      console.error(`facts-sources: ${failure}, asking again in ${ms / 1000} s`);
+      await wait(ms);
+    }
     let bytes;
     try {
       const res = await fetchImpl(url);
@@ -132,7 +145,7 @@ export async function download(url, file, { fetchImpl = fetch, wait = (ms) => ne
       }
       bytes = Buffer.from(await res.arrayBuffer());
     } catch (error) {
-      failure = error.message;
+      failure = rejectionDetail(error);
       continue;
     }
     writeFileSync(file, bytes);
