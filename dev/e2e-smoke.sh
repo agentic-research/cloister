@@ -11,6 +11,10 @@
 # dispatch, not authorization: no authority is set, so the lease gate is off,
 # and leyline asks its caller for no token.
 #
+# The gateway is the one of the checkout this script is in. leyline is the
+# program LEYLINE names, or else the debug build of a ley-line-open checkout
+# beside this one. mache is the one MACHE names, or else the one on PATH.
+#
 # Exit codes:
 #   0  all assertions passed
 #   1  any assertion failed; logs left at /tmp/cloister-e2e/*.log
@@ -21,9 +25,9 @@ LLO_PORT="${LLO_PORT:-18384}"
 CLST_PORT="${CLST_PORT:-18787}"
 MACHE_PORT="${MACHE_PORT:-17532}"
 WORK="${WORK:-/tmp/cloister-e2e}"
-LEYLINE="${LEYLINE:-${HOME}/remotes/art/ley-line-open/rs/target/debug/leyline}"
+CLOISTER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+LEYLINE="${LEYLINE:-$CLOISTER_DIR/../ley-line-open/rs/target/debug/leyline}"
 MACHE="${MACHE:-$(command -v mache 2>/dev/null || echo "${HOME}/.local/bin/mache")}"
-CLOISTER_DIR="${CLOISTER_DIR:-${HOME}/remotes/art/cloister}"
 
 # ── Setup ─────────────────────────────────────────────────────────────────
 
@@ -39,18 +43,13 @@ mkdir -p "$WORK"
 
 if [[ ! -x "$LEYLINE" ]]; then
   echo "FAIL: leyline binary not found at $LEYLINE" >&2
-  echo "  build with: cd ~/remotes/art/ley-line-open && task build" >&2
+  echo "  build it (task build) in a ley-line-open checkout beside this one, or name one: LEYLINE=/path/to/leyline" >&2
   exit 1
 fi
 
 if [[ ! -x "$MACHE" ]]; then
   echo "FAIL: mache binary not found at $MACHE" >&2
-  echo "  install with: cd ~/remotes/art/mache && go install ./cmd" >&2
-  exit 1
-fi
-
-if [[ ! -d "$CLOISTER_DIR" ]]; then
-  echo "FAIL: cloister repo not found at $CLOISTER_DIR" >&2
+  echo "  install it (task build && task install) from a mache checkout, or name one: MACHE=/path/to/mache" >&2
   exit 1
 fi
 

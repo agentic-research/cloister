@@ -18,6 +18,7 @@ import { matchesGlob, resolve } from "node:path";
 import ts from "typescript";
 import { parse as parseYaml } from "yaml";
 
+import { isRecord } from "../../src/wire/json-object.ts";
 import { discoverNodeTests } from "../../cli/lib/dev/test-runner.mjs";
 import { namedExits } from "./citations.mjs";
 import { parseScript } from "./scripts.mjs";
@@ -99,12 +100,12 @@ export function ciWorkflow(root) {
 export function triggerProblem(workflow) {
   const on = workflow?.on;
   if (on === "pull_request" || (Array.isArray(on) && on.includes("pull_request"))) return null;
-  if (on === null || typeof on !== "object" || Array.isArray(on) || !Object.hasOwn(on, "pull_request")) {
+  if (!isRecord(on) || !Object.hasOwn(on, "pull_request")) {
     return `${CI_WORKFLOW} does not run on pull_request, so a change is not checked before it merges`;
   }
   const pr = on.pull_request;
   if (pr === null) return null;
-  if (typeof pr !== "object" || Array.isArray(pr)) return `${CI_WORKFLOW}'s pull_request trigger is not a mapping this reader reads`;
+  if (!isRecord(pr)) return `${CI_WORKFLOW}'s pull_request trigger is not a mapping this reader reads`;
   const filters = Object.keys(pr).filter((key) => key !== "branches");
   if (filters.length > 0) {
     return `${CI_WORKFLOW} runs on a pull request only as its ${filters.join(", ")} filter allows, so not on every change`;

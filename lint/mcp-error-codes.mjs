@@ -36,7 +36,7 @@ import ts from "typescript";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 import { fixedCodes } from "../src/mcp-error-codes.ts";
 import { gatewayCode } from "./lib/gateway-program.mjs";
-import { isScript } from "./lib/scripts.mjs";
+import { isScript, startOf } from "./lib/scripts.mjs";
 import { trackedFiles } from "./lib/tracked-files.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -85,8 +85,7 @@ export function writtenCodes(rel, sourceFile, codes) {
   const visit = (node) => {
     const value = negatedLiteral(node);
     if (value !== null && codes.has(value)) {
-      const { line, character } = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
-      out.push({ rel, line: line + 1, column: character + 1, code: value, names: codes.get(value) });
+      out.push({ rel, ...startOf(node), code: value, names: codes.get(value) });
       return;
     }
     ts.forEachChild(node, visit);

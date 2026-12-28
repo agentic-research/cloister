@@ -39,6 +39,7 @@ import { runsGateway } from "../../cli/lib/cluster/hosts.mjs";
 import { parseTomlToCluster, renderClusterTs } from "../../cli/lib/cluster/toml-to-cluster.mjs";
 import { wranglerBin } from "../../cli/lib/dev/wrangler-bin.mjs";
 import { STOP_SIGNALS } from "../../cli/lib/stop-signals.mjs";
+import { eventually, stillRuns } from "../../cli/test/fixtures/stand-ins.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const LAUNCHER = join(ROOT, "dev/cluster-dev.mjs");
@@ -270,24 +271,6 @@ function stateOf(id) {
   const r = spawnSync("ps", ["-o", "stat=", "-p", String(id)], { encoding: "utf8" });
   assert.equal(r.error, undefined, `ps did not run: ${r.error}`);
   return r.stdout.trim();
-}
-
-/**
- * Whether process `id` still runs. A zombie has ended, and is listed until
- * its parent reaps it.
- */
-function stillRuns(id) {
-  const state = stateOf(id);
-  return state !== "" && !state.startsWith("Z");
-}
-
-/** Wait until `probe` holds. A kill is delivered after the call that sends it returns. */
-async function until(probe, what) {
-  const deadline = Date.now() + 10_000;
-  while (!probe()) {
-    assert.ok(Date.now() < deadline, what);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
 }
 
 /** What a started process printed, by the launcher's prefix for its bundle. */
@@ -788,7 +771,7 @@ test("a process that does not stop is killed with its group when the grace perio
   // then the process's group is the launcher's to stop, with what it left in
   // it (`signalGroup`). So the run is stopped once the launcher has reaped
   // it: a reaped process is no longer listed, and a zombie is.
-  await until(() => stateOf(exited) === "", "the launcher did not reap the process that exited");
+  await eventually(() => stateOf(exited) === "", () => "the launcher did not reap the process that exited");
   const asked = Date.now();
   run.child.kill("SIGTERM");
   const r = await run.over;
@@ -800,7 +783,8 @@ test("a process that does not stop is killed with its group when the grace perio
   // A stop that had to kill a process, or left one running, fails the run.
   assert.deepEqual({ status: r.status, signal: r.signal }, { status: 1, signal: null }, r.stderr);
   assert.equal(existsSync(join(dir, "run")), false, "RUN_DIR was left");
-  await until(() => !stillRuns(leader) && !stillRuns(started), "the process that did not stop, or what it started, still runs");
+  // A kill is delivered after the call that sends it returns.
+  await eventually(() => !stillRuns(leader) && !stillRuns(started), () => "the process that did not stop, or what it started, still runs");
   // What the exited process left is not this launcher's to signal.
   assert.equal(stillRuns(left), true);
   // What it wrote after its last newline is relayed when the run is over.

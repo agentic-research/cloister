@@ -16,20 +16,38 @@
 // satisfied. A checkout whose history reaches the commit and holds no file at
 // a recorded path is drift: the repository moved or removed the file the
 // record names.
+//
+// Where a checkout is, is one rule (`locateCheckout`). The rails that read
+// ley-line-open's as it is, spec-citation.mjs and sibling-bead-refs.mjs, find
+// it by `locateLlo`.
 
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 
 import { withoutRepositoryVariables } from "../../cli/lib/git-env.mjs";
 
 /** A git run that had to succeed and did not: the toolchain failed, not the record. */
 export class CheckoutReadError extends Error {}
 
+/** This checkout. */
+const REPO_ROOT = resolve(import.meta.dirname, "../..");
+
+/**
+ * Where a checkout of `name` may be: beside the checkout at `repoRoot`, and,
+ * where that is a worktree, beside its repository's main one, whose `.git` the
+ * worktrees share. A worktree may be anywhere.
+ */
+function besideThis(name, { env, repoRoot }) {
+  const shared = gitAt(repoRoot, env, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  const main = shared.error === undefined && shared.status === 0 ? [dirname(shared.stdout.trimEnd())] : [];
+  return [...new Set([repoRoot, ...main].map((root) => resolve(root, "..", name)))];
+}
+
 /**
  * The checkout to read: the one `variable` names in `env`, else `name` beside
- * `repoRoot`. `root` is null when there is none to read, and `why` says what
- * was found instead. Whether what is there reaches a record is
+ * `repoRoot` (`besideThis`). `root` is null when there is none to read, and
+ * `why` says what was found instead. Whether what is there reaches a record is
  * `filesAtRecordedCommit`'s to say.
  *
  * @param {{ name: string, variable: string, env: Record<string, string | undefined>, repoRoot: string }} options
@@ -40,10 +58,25 @@ export function locateCheckout({ name, variable, env, repoRoot }) {
   if (explicit) {
     return existsSync(explicit) ? { root: explicit, why: null } : { root: null, why: `${variable}=${explicit} names nothing` };
   }
-  const sibling = resolve(repoRoot, "..", name);
-  return existsSync(sibling)
-    ? { root: sibling, why: null }
-    : { root: null, why: `no ${variable} set and no ${name} checkout at ${sibling}` };
+  const siblings = besideThis(name, { env, repoRoot });
+  const root = siblings.find((at) => existsSync(at));
+  return root === undefined
+    ? { root: null, why: `no ${variable} set and no ${name} checkout at ${siblings.join(" or ")}` }
+    : { root, why: null };
+}
+
+/** The ley-line-open checkout to read (`locateCheckout`): CLOISTER_LLO_ROOT's, else the one beside this checkout. */
+export function locateLlo({ env = process.env, repoRoot = REPO_ROOT } = {}) {
+  return locateCheckout({ name: "ley-line-open", variable: "CLOISTER_LLO_ROOT", env, repoRoot });
+}
+
+/**
+ * Whether a rail that finds no ley-line-open checkout fails rather than skips
+ * what needs one. CI's llo-checked job clones it at the pinned tag for these
+ * rails, so a missing one there is a broken job.
+ */
+export function lloRequired(env = process.env) {
+  return env.CLOISTER_LLO_REQUIRED === "1";
 }
 
 /**

@@ -49,6 +49,7 @@ import { resolve, join, dirname } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parse as parseToml } from "smol-toml";
 
+import { isRecord } from "../../../src/wire/json-object.ts";
 import {
   certificateAnswer,
   isCertificateRequest,
@@ -1221,7 +1222,7 @@ export function resolveCompanionWorkers(wranglerToml, env = process.env) {
     // Narrowed by inspection rather than asserted: wrangler.toml is operator
     // input, and a `[[services]]` entry missing either key is a config error to
     // skip, not a crash inside a launch that has already minted an identity.
-    if (!sv || typeof sv !== "object" || Array.isArray(sv)) continue;
+    if (!isRecord(sv)) continue;
     const row = /** @type {Record<string, unknown>} */ (sv);
     if (typeof row.service === "string" && typeof row.binding === "string") {
       services.push({ service: row.service, binding: row.binding });

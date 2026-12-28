@@ -15,7 +15,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
-import { parseScript, trackedScripts } from "../../lint/lib/scripts.mjs";
+import { lineOf, memberName, parseScript, trackedScripts } from "../../lint/lib/scripts.mjs";
 import { commandOnPath, isExecutableFile } from "../lib/executable.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -172,10 +172,7 @@ test("a file this process may run is a regular file it may execute, reached by a
 
 /** The name a property access, an element access by a literal or an identifier gives, or null. */
 const nameOf = (/** @type {ts.Node} */ node) =>
-  ts.isIdentifier(node) ? node.text
-    : ts.isPropertyAccessExpression(node) ? node.name.text
-      : ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression) ? node.argumentExpression.text
-        : null;
+  ts.isIdentifier(node) ? node.text : memberName(node);
 
 /** Whether `node`, or an expression it is made of, names PATH. */
 function namesPath(/** @type {ts.Node} */ node) {
@@ -197,7 +194,7 @@ function lookups(path, text) {
   const found = [];
   const visit = (/** @type {ts.Node} */ node) => {
     const at = (/** @type {string} */ what) =>
-      found.push(`${source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1}: ${what}`);
+      found.push(`${lineOf(node)}: ${what}`);
     if (ts.isCallExpression(node)) {
       const [first] = node.arguments;
       if (first !== undefined && ts.isStringLiteralLike(first) && first.text === "which") at("asks `which`");

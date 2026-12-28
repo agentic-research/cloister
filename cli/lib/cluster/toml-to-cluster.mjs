@@ -541,7 +541,7 @@ function refuseExternalShapes(bundles) {
         );
       }
       external.env.forEach((row, index) => {
-        if (row === null || typeof row !== "object" || Array.isArray(row)) {
+        if (!isTable(row)) {
           throw new Error(
             `bundle "${bundle.name}" [bundles.external] env entry ${index} is not a { name, value } row; ${rows}`,
           );
@@ -570,7 +570,7 @@ function refuseExternalShapes(bundles) {
     // bare number, so `cpu = 2` is likely; it is refused with the fix rather
     // than as a type error.
     if (external.limits !== undefined) {
-      if (external.limits === null || typeof external.limits !== "object" || Array.isArray(external.limits)) {
+      if (!isTable(external.limits)) {
         throw new Error(
           `bundle "${bundle.name}" [bundles.external] limits must be a table: [bundles.external.limits] with cpu = "..." and memory = "..."`,
         );

@@ -53,6 +53,7 @@ import { basename } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { parseAllDocuments } from "yaml";
 
+import { isRecord } from "../../../src/wire/json-object.ts";
 import { yamlStreamText } from "../yaml-text.mjs";
 
 import { addressesIn, clusterService, configSources, containerImages, containerStrings, isObject, nodeNetworking } from "./manifest-addresses.mjs";
@@ -139,7 +140,7 @@ const LIST = Object.freeze({ group: "", kind: "List" });
 
 /** Add `obj` to `objects`, or the objects it wraps when it is a core `v1` List. */
 function collect(obj, objects, label) {
-  if (typeof obj !== "object" || obj === null || Array.isArray(obj) || typeof obj.kind !== "string" || typeof obj.apiVersion !== "string") {
+  if (!isRecord(obj) || typeof obj.kind !== "string" || typeof obj.apiVersion !== "string") {
     throw new Error(`${label}: every document must be a Kubernetes object with an apiVersion and a kind`);
   }
   if (!isObject(obj, LIST)) {
@@ -216,7 +217,7 @@ function copyNames(files) {
 }
 
 function isLabelMap(v) {
-  return v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).length > 0
+  return isRecord(v) && Object.keys(v).length > 0
     && Object.values(v).every((x) => typeof x === "string");
 }
 

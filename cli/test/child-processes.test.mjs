@@ -9,7 +9,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { constants, tmpdir } from "node:os";
@@ -20,31 +20,9 @@ import {
   StopRequested, endWith, endedWithin, listenForStop, runInGroup, stopGroup, stopSignalHeard,
 } from "../lib/child-processes.mjs";
 import { CORE_DUMP_SIGNALS, STOP_SIGNALS, signalStatus } from "../lib/stop-signals.mjs";
+import { eventually, stillRuns } from "./fixtures/stand-ins.mjs";
 
 const MODULE = pathToFileURL(join(import.meta.dirname, "../lib/child-processes.mjs")).href;
-
-/**
- * Whether a process is running. One that has ended and has not been reaped
- * still has an id, so its state is read: `Z` is a process that has ended. An
- * orphan stays one where the first process of the machine reaps nothing, as in
- * some containers.
- */
-function isRunning(pid) {
-  const ps = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8", timeout: 10_000 });
-  assert.equal(ps.error, undefined, `ps did not run: ${ps.error}`);
-  const state = ps.stdout.trim();
-  return state !== "" && !state.startsWith("Z");
-}
-
-/** `found()`, once it is true, or the failure `otherwise` words when `ms` have passed. */
-async function eventually(found, ms, otherwise) {
-  const deadline = Date.now() + ms;
-  for (;;) {
-    if (found()) return;
-    if (Date.now() > deadline) assert.fail(otherwise());
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-}
 
 /** A directory of the test's own, removed when it ends. */
 function scratch(t) {
@@ -74,7 +52,7 @@ function groupWithGrandchild(t, seen, { ignoreTerm = false } = {}) {
     if (child.exitCode === null && child.signalCode === null) process.kill(-child.pid, "SIGKILL");
     if (existsSync(seen)) {
       const { grandchild } = JSON.parse(readFileSync(seen, "utf8"));
-      if (isRunning(grandchild)) process.kill(grandchild, "SIGKILL");
+      if (stillRuns(grandchild)) process.kill(grandchild, "SIGKILL");
     }
   });
   return child;
@@ -96,24 +74,24 @@ test("signalStatus is the status a shell gives a process the signal ended", () =
 test("stopGroup ends a process group, the processes its leader started with it", async (t) => {
   const seen = join(scratch(t), "seen.json");
   const child = groupWithGrandchild(t, seen);
-  await eventually(() => existsSync(seen), 30_000, () => "the group did not start");
+  await eventually(() => existsSync(seen), () => "the group did not start", 30_000);
   const { grandchild } = JSON.parse(readFileSync(seen, "utf8"));
-  assert.equal(isRunning(grandchild), true);
+  assert.equal(stillRuns(grandchild), true);
 
   assert.equal(await stopGroup(child, { graceMs: 10_000 }), "ended");
   assert.equal(child.signalCode, "SIGTERM");
-  await eventually(() => !isRunning(grandchild), 10_000, () => `process ${grandchild} of the group is still running`);
+  await eventually(() => !stillRuns(grandchild), () => `process ${grandchild} of the group is still running`);
 });
 
 test("stopGroup kills a group that does not end within the grace", async (t) => {
   const seen = join(scratch(t), "seen.json");
   const child = groupWithGrandchild(t, seen, { ignoreTerm: true });
-  await eventually(() => existsSync(seen), 30_000, () => "the group did not start");
+  await eventually(() => existsSync(seen), () => "the group did not start", 30_000);
   const { grandchild } = JSON.parse(readFileSync(seen, "utf8"));
 
   assert.equal(await stopGroup(child, { graceMs: 500 }), "killed");
   assert.equal(child.signalCode, "SIGKILL");
-  await eventually(() => !isRunning(grandchild), 10_000, () => `process ${grandchild} of the group is still running`);
+  await eventually(() => !stillRuns(grandchild), () => `process ${grandchild} of the group is still running`);
 });
 
 test("stopGroup signals a leader's group, no group once its leader has been reaped, and asks a stand-in itself", async (t) => {
@@ -221,11 +199,11 @@ test("a stop ends runInGroup's program, with every process of its group, and run
     }
     if (existsSync(seen)) {
       const { grandchild } = JSON.parse(readFileSync(seen, "utf8"));
-      if (isRunning(grandchild)) process.kill(grandchild, "SIGKILL");
+      if (stillRuns(grandchild)) process.kill(grandchild, "SIGKILL");
     }
   });
   const ran = runInGroup(process.execPath, ["-e", program], { spawn: spawnRecorded, stop: stop.signal, graceMs: 10_000 });
-  await eventually(() => existsSync(seen), 30_000, () => "the program did not start");
+  await eventually(() => existsSync(seen), () => "the program did not start", 30_000);
   const { leader, grandchild } = JSON.parse(readFileSync(seen, "utf8"));
   assert.equal(started[0].pid, leader);
 
@@ -233,7 +211,7 @@ test("a stop ends runInGroup's program, with every process of its group, and run
   stop.abort(reason);
   await assert.rejects(ran, (error) => error === reason);
   assert.equal(started[0].signalCode, "SIGTERM");
-  await eventually(() => !isRunning(grandchild), 10_000, () => `process ${grandchild} of the group is still running`);
+  await eventually(() => !stillRuns(grandchild), () => `process ${grandchild} of the group is still running`);
 });
 
 test("runInGroup starts nothing once the stop has been asked for", async () => {
@@ -482,7 +460,7 @@ for (const [signal, ending] of /** @type {const} */ ([
       child.once("error", reject);
       child.once("close", (status, by) => resolve({ status, signal: by }));
     });
-    await eventually(() => read() === "listening\n", 30_000, () => `it did not listen: ${read()} ${stderr}`);
+    await eventually(() => read() === "listening\n", () => `it did not listen: ${read()} ${stderr}`, 30_000);
     // Nobody reads what it writes after the stop for a while: more than a pipe
     // holds waits to be written as it would exit.
     child.stdout.pause();

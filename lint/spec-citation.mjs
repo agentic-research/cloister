@@ -47,12 +47,12 @@
 // Exit 0 clean, 1 on violations.
 
 import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { trackedTextFiles } from "./lib/tracked-files.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
+import { lloRequired, locateLlo } from "./lib/recorded-checkout.mjs";
+import { trackedTextFiles } from "./lib/tracked-files.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -84,13 +84,6 @@ export const BEAD_STORE = ".beads/";
 
 /** The alias and the path characters after it, wherever it is written. */
 const CITATION = new RegExp(`${SPEC_ALIAS}[A-Za-z0-9._/-]*`, "g");
-
-/** Where ley-line-open is checked out, if it is. */
-export function lloRoot(env = process.env) {
-  const explicit = env.CLOISTER_LLO_ROOT;
-  if (explicit) return explicit;
-  return join(homedir(), "remotes/art/ley-line-open");
-}
 
 /**
  * The citations in one file's text, each with its line, its path, and whether
@@ -154,19 +147,16 @@ export function resolveCitation(citation, lloRootPath) {
 /**
  * What the rail finds wrong with `citations`: each one not in normal form,
  * and, with an LLO checkout at `llo`, each one the marker does not allow that
- * resolves to nothing there. With no checkout the existence check is
- * `skipped`, or, when it is `required`, `missing`.
+ * resolves to nothing there. With no checkout, or one that holds no spec, the
+ * existence check is `skipped`, or, when it is `required`, `missing`.
  *
  * @param {{ file: string, line: number, path: string, allowed: boolean }[]} citations
- * @param {{ llo?: string, required?: boolean }} [options]
+ * @param {{ llo: string | null, required: boolean }} options
  * @returns {{ problems: string[], existence: "checked" | "skipped" | "missing", allowed: number }}
  *   `allowed` is how many citations resolve to nothing and the marker let
  *   through.
  */
-export function citationProblems(
-  citations,
-  { llo = lloRoot(), required = process.env.CLOISTER_LLO_REQUIRED === "1" } = {},
-) {
+export function citationProblems(citations, { llo, required }) {
   const problems = [];
   const normal = [];
   for (const c of citations) {
@@ -174,9 +164,7 @@ export function citationProblems(
     if (form) problems.push(`${c.file}:${c.line}: ${c.path} ${form}`);
     else normal.push(c);
   }
-  if (!existsSync(join(llo, SPEC_REAL_SUBPATH))) {
-    // CI's llo-checked job clones LLO for exactly this check; a missing
-    // checkout there is a broken job, not a reason to skip.
+  if (llo === null || !existsSync(join(llo, SPEC_REAL_SUBPATH))) {
     return { problems, existence: required ? "missing" : "skipped", allowed: 0 };
   }
   let allowed = 0;
@@ -191,11 +179,10 @@ export function citationProblems(
 
 function main() {
   const citations = findCitations();
-  const llo = lloRoot();
-  const { problems, existence, allowed } = citationProblems(citations, { llo });
-  if (existence === "missing") {
-    console.error(`lint-spec-citation: CLOISTER_LLO_REQUIRED=1 and no ley-line-open checkout at ${llo}`);
-  }
+  const { root: llo, why } = locateLlo();
+  const { problems, existence, allowed } = citationProblems(citations, { llo, required: lloRequired() });
+  const none = why ?? `${llo} holds no ${SPEC_REAL_SUBPATH}`;
+  if (existence === "missing") console.error(`lint-spec-citation: CLOISTER_LLO_REQUIRED=1, and ${none}`);
   if (problems.length > 0) {
     console.error(`lint-spec-citation: ${problems.length} citation(s) to fix\n`);
     for (const problem of problems) console.error(`  ${problem}`);
@@ -210,8 +197,7 @@ function main() {
     console.log(`  ${citations.length - allowed} resolve under ${join(llo, SPEC_REAL_SUBPATH)}`);
     if (allowed > 0) console.log(`  ${allowed} forward reference(s) do not, which ${ALLOW_MARKER} allows`);
   } else {
-    console.log(`  existence check SKIPPED — no ley-line-open checkout at ${llo}`);
-    console.log(`  (set CLOISTER_LLO_ROOT to enable it)`);
+    console.log(`  existence check SKIPPED — ${none}`);
   }
   return 0;
 }

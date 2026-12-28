@@ -55,6 +55,7 @@ import { fileURLToPath } from "node:url";
 
 import { parse as parseToml } from "smol-toml";
 
+import { eventually } from "../../cli/test/fixtures/stand-ins.mjs";
 import { wholeAnswer } from "../lib/whole-answer.mjs";
 import { get, sandbox, startWorkerd, stopWorkerd } from "../lib/workerd-run.mjs";
 
@@ -65,11 +66,6 @@ const GATEWAY = (() => {
   const config = parseToml(readFileSync(join(ROOT, "wrangler.toml"), "utf8"));
   return { date: String(config.compatibility_date), flags: (config.compatibility_flags ?? []).map(String) };
 })();
-
-// How long a test waits for what it expects. Each waits for an event, which
-// comes at once where workerd does what the test holds it to; the bound only
-// ends a test that would otherwise wait for ever.
-const BOUND_MS = 10_000;
 
 // The gateway's part. `answer` is the vault's request: made with a signal
 // the object aborts when the call's lifeline breaks, which it reads as the
@@ -159,17 +155,6 @@ const config :Workerd.Config = (
 `;
 }
 
-/** Wait for `ready` to return a value other than undefined, within the bound. */
-async function eventually(what, ready) {
-  const deadline = Date.now() + BOUND_MS;
-  for (;;) {
-    const value = await ready();
-    if (value !== undefined) return value;
-    if (Date.now() > deadline) throw new Error(`${what} did not happen within ${BOUND_MS}ms`);
-    await new Promise((done) => setTimeout(done, 20));
-  }
-}
-
 /**
  * A listener on loopback. A request to `/whole/<id>` gets five bytes with
  * their length; one to `/body/<id>` its head and a first line, and no more;
@@ -198,7 +183,7 @@ async function upstreamListener() {
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
   return {
     port: server.address().port,
-    until: (id, event) => eventually(`the upstream's "${id} ${event}"`, () => (seen.has(`${id} ${event}`) ? true : undefined)),
+    until: (id, event) => eventually(() => seen.has(`${id} ${event}`), () => `the upstream has not seen "${id} ${event}"`),
     has: (id, event) => seen.has(`${id} ${event}`),
     release(id) {
       kept.get(id).end("released");
@@ -253,10 +238,10 @@ async function withGateway(body) {
     workerd = await startWorkerd(["serve", join(dir, "config.capnp")], [socket], { path: "/ready" });
     const query = `?port=${upstream.port}`;
     const lifeline = (id) =>
-      eventually(`the lifeline of "${id}" breaking`, async () => {
+      eventually(async () => {
         const seen = JSON.parse((await get(socket, `/lifeline/${id}${query}`)).body);
         return seen.broke ? seen : undefined;
-      });
+      }, () => `the lifeline of "${id}" has not broken`);
     await body({ socket, upstream, query, lifeline });
     assert.deepEqual(JSON.parse((await get(socket, "/unhandled")).body), [], "the gateway's isolate left a rejection unhandled");
   } finally {

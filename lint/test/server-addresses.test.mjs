@@ -48,9 +48,8 @@ import { parse as parseToml } from "smol-toml";
 import ts from "typescript";
 
 import { LOOPBACK } from "../../cli/lib/cluster/connections.mjs";
-import { parseScript, trackedScripts } from "../lib/scripts.mjs";
+import { lineOf, memberName, parseScript, trackedScripts } from "../lib/scripts.mjs";
 import { isTestFile, trackedFiles } from "../lib/tracked-files.mjs";
-import { lineOf } from "../lib/trust-surface.mjs";
 import { repository } from "./fixtures/repository.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -66,8 +65,7 @@ function callsListen(node) {
   if (!ts.isCallExpression(node)) return false;
   let callee = node.expression;
   while (ts.isParenthesizedExpression(callee) || ts.isNonNullExpression(callee)) callee = callee.expression;
-  if (ts.isPropertyAccessExpression(callee)) return callee.name.text === "listen";
-  return ts.isElementAccessExpression(callee) && ts.isStringLiteralLike(callee.argumentExpression) && callee.argumentExpression.text === "listen";
+  return memberName(callee) === "listen";
 }
 
 /** Every call of a member named `listen` in `source`. */

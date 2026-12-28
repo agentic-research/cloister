@@ -52,6 +52,7 @@ import { relative, resolve, sep } from "node:path";
 import ts from "typescript";
 
 import { gatewayProgram, isGatewayPath } from "./gateway-program.mjs";
+import { lineOf, quotedText } from "./scripts.mjs";
 
 /** The interfaces the environment is, by file and name. */
 export const ENV_INTERFACES = Object.freeze([
@@ -178,7 +179,7 @@ function readProgram(root) {
     const sourceFile = declaration.getSourceFile();
     const file = relative(root, resolve(sourceFile.fileName)).split(sep).join("/");
     const start = declaration.getStart(sourceFile);
-    return { name: symbol.getName(), at: `${file}:${sourceFile.getLineAndCharacterOfPosition(start).line + 1}`, id: `${file}@${start}` };
+    return { name: symbol.getName(), at: `${file}:${lineOf(declaration)}`, id: `${file}@${start}` };
   };
 
   /**
@@ -258,7 +259,7 @@ function readProgram(root) {
     if (alias === undefined) return undefined;
     if (alias.which === "configured") return { which: "configured" };
     const parameters = alias.node.typeParameters ?? [];
-    const where = `${relative(root, resolve(ref.getSourceFile().fileName))}:${ref.getSourceFile().getLineAndCharacterOfPosition(ref.getStart()).line + 1}`;
+    const where = `${relative(root, resolve(ref.getSourceFile().fileName))}:${lineOf(ref)}`;
     const valuesAt = (i) => literals(checker.getTypeFromTypeNode(ref.typeArguments?.[i] ?? parameters[i].default), where);
     return { which: "declared", kinds: valuesAt(0), paths: valuesAt(1), leftOut: all.some(isEmptyLiteral) };
   };
@@ -412,7 +413,7 @@ function readProgram(root) {
     for (const node of sourceFile.statements) if (isEnvInterface(node)) declared.add(`${file}\0${node.name.text}`);
     const rel = relative(root, file);
     if (!isGatewayPath(rel.split(sep).join("/")) || sourceFile.isDeclarationFile) continue;
-    const at = (node) => `${rel}:${sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1}`;
+    const at = (node) => `${rel}:${lineOf(node)}`;
     const read = (symbol, node) => {
       const declaration = envDeclaration(symbol);
       if (declaration === undefined) return;
@@ -436,7 +437,6 @@ function readProgram(root) {
       return false;
     };
     const seen = new Set();
-    const text = (node) => node.getText(sourceFile).replace(/\s+/g, " ").slice(0, 120);
 
     /** Records each value `node`, a call, gives a parameter of type `BindingName`, that no declaration gives. */
     const nameArguments = (node) => {
@@ -448,7 +448,7 @@ function readProgram(root) {
         if (type?.which !== "declared" || parameter.dotDotDotToken || argument === undefined) return;
         const problem = custody(argument, type.kinds, rel);
         if (problem === "configured") configured.push(at(argument));
-        else if (problem !== undefined) names.push({ at: at(argument), text: text(argument), problem: `\`${text(argument)}\`, given to \`${parameter.name.getText()}\`, ${problem}` });
+        else if (problem !== undefined) names.push({ at: at(argument), text: quotedText(argument), problem: `\`${quotedText(argument)}\`, given to \`${parameter.name.getText()}\`, ${problem}` });
       });
     };
 
@@ -466,8 +466,8 @@ function readProgram(root) {
       if (fields.length > 0) {
         names.push({
           at: at(node),
-          text: text(node),
-          problem: `\`${text(node)}\` sets ${fields[0].declaration.parent.name?.text}.${fields[0].declaration.name.getText()}, a binding's name: ` +
+          text: quotedText(node),
+          problem: `\`${quotedText(node)}\` sets ${fields[0].declaration.parent.name?.text}.${fields[0].declaration.name.getText()}, a binding's name: ` +
             `only the declaration the gateway reads gives one, so the rail can hold it to each path that binds it`,
         });
       }
@@ -496,7 +496,7 @@ function readProgram(root) {
       seen.add(where);
       erasures.push({
         at: where,
-        text: text(parent),
+        text: quotedText(parent),
         to: checker.typeToString(to, undefined, ts.TypeFormatFlags.UseFullyQualifiedType),
         allowed: inReader(node),
       });

@@ -32,8 +32,6 @@ export const EXPOSE_VALUES = Object.freeze(["none", "cluster", "edge"]);
  */
 export const MAX_UNIX_SOCKET_PATH = 103;
 
-export const DEFAULT_CHANNEL_DIR = "/tmp/cloister-host-runtime/ch";
-
 function text(v) {
   return typeof v === "string" ? v : "";
 }

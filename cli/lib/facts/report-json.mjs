@@ -12,6 +12,8 @@
 // the generated schema before it is printed, so a field this file forgets,
 // or adds, fails there rather than reaching a consumer.
 
+import { isRecord } from "../../../src/wire/json-object.ts";
+
 /**
  * A target's Service as the declaration has it (ServiceRef): the one a
  * connection names that cloister does not place, and every field empty when
@@ -76,7 +78,7 @@ function attributesOf(attrs, prefix = "") {
   const out = [];
   for (const [key, value] of Object.entries(attrs ?? {})) {
     const path = prefix ? `${prefix}.${key}` : key;
-    if (value !== null && typeof value === "object" && !Array.isArray(value)) out.push(...attributesOf(value, path));
+    if (isRecord(value)) out.push(...attributesOf(value, path));
     else out.push({ key: path, value: Array.isArray(value) ? value.join(", ") : String(value) });
   }
   return out;

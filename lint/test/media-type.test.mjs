@@ -53,12 +53,14 @@ const root = gatewayCheckout(after, {
       'export const all = (headers: Headers) => headers.getAll("content-type");',
       'export const union = (headers: Headers, which: "content-type" | "accept") => headers.get(which);',
       'export const fromRequest = (request: { headers: Headers }) => request.headers.get("content-type");',
+      'export const generic = <K extends "content-type">(headers: Headers, which: K) => headers.get(which);',
     ),
     "src/routes/as-value.ts": lines(
       "export const bound = (headers: Headers) => headers.get.bind(headers);",
       "export const destructured = (headers: Headers) => { const { get } = headers; return get; };",
       'export const keyed = (headers: Headers, key: "get" | "has") => headers[key];',
       "export const anyKey = (headers: Headers, key: string) => headers[key as keyof Headers];",
+      'export const genericKey = <K extends "get" | "has">(headers: Headers, key: K) => headers[key];',
     ),
     "src/routes/not-refused.ts": lines(
       'export const other = (headers: Headers) => headers.get("accept");',
@@ -68,6 +70,7 @@ const root = gatewayCheckout(after, {
       "export const every = (headers: Headers) => [...headers.entries()];",
       "export const byName = (headers: Headers, name: string) => headers.get(name);",
       "export const iterated = (headers: Headers) => headers[Symbol.iterator]();",
+      'export const genericOther = <K extends "has" | "keys">(headers: Headers, key: K) => headers[key];',
       'export const notHeaders = (map: Map<string, string>) => map.get("content-type");',
       'export const typedAny = (headers: Headers) => (headers as any).get("content-type");',
     ),
@@ -83,8 +86,8 @@ test("every member the platform's Headers declares is classified, and the fixtur
   assert.deepEqual(found.problems, []);
 });
 
-test("refuses a read of the Content-Type by its name, in any case, through a constant, an optional call, an element, getAll and a union", () => {
-  assert.deepEqual(readsIn("src/routes/reads.ts"), [1, 2, 4, 5, 6, 7, 8, 9]);
+test("refuses a read of the Content-Type by its name, in any case, through a constant, an optional call, an element, getAll, a union and a generic name", () => {
+  assert.deepEqual(readsIn("src/routes/reads.ts"), [1, 2, 4, 5, 6, 7, 8, 9, 10]);
   assert.equal(
     found.reads.find((r) => r.rel === "src/routes/reads.ts").why,
     "reads the Content-Type with `Headers.get`: read it with `contentType` (src/wire/media-type.ts), which reads the MIME type it names",
@@ -92,10 +95,10 @@ test("refuses a read of the Content-Type by its name, in any case, through a con
 });
 
 test("refuses a member that reads a header by its name read other than called, and an element read by a key that may name one", () => {
-  assert.deepEqual(readsIn("src/routes/as-value.ts"), [1, 2, 3, 4]);
+  assert.deepEqual(readsIn("src/routes/as-value.ts"), [1, 2, 3, 4, 5]);
 });
 
-test("another header, a longer name, presence, a write, every header, a name of no literal type, a symbol key, another type and `any` are not refused", () => {
+test("another header, a longer name, presence, a write, every header, a name of no literal type, a symbol key, a generic key of other members, another type and `any` are not refused", () => {
   assert.deepEqual(readsIn("src/routes/not-refused.ts"), []);
 });
 

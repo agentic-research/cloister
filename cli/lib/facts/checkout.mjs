@@ -21,6 +21,7 @@
 // for a kind a checkout replaced is checked against the replacement, and a
 // path the replacement lacks refuses the run.
 
+import { isRecord } from "../../../src/wire/json-object.ts";
 import { environmentsOf } from "../cluster/connections.mjs";
 import {
   CLOUDFLARE_MAPPING,
@@ -45,7 +46,6 @@ const DEPLOYMENT = HOLDING.types["kubernetes_manifest apps/v1 Deployment"];
 /** cloister's projections of the kinds objects may be, as they ship. */
 const SHIPPED_SPECS = [KUBERNETES_API_SPEC, KNATIVE_SERVING_SPEC];
 
-const isTable = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 const KIND = /^\S+ \S+$/;
 const shippedLabel = (spec) => `cloister's ${spec.api} ${spec.version} projection`;
 
@@ -240,13 +240,13 @@ function readEntries(file, text) {
   } catch (error) {
     throw new Error(`${file} is not JSON: ${error.message}`);
   }
-  if (!isTable(mapping)) throw new Error(`${file} must hold an object with "types"`);
+  if (!isRecord(mapping)) throw new Error(`${file} must hold an object with "types"`);
   for (const key of Object.keys(mapping)) {
     if (key !== "types") {
       throw new Error(`${file} declares "${key}": a checkout mapping holds entries only ("types"). Which resources hold objects, and the provider, are cloister's`);
     }
   }
-  if (!isTable(mapping.types) || Object.keys(mapping.types).length === 0) throw new Error(`${file} holds no entries under "types"`);
+  if (!isRecord(mapping.types) || Object.keys(mapping.types).length === 0) throw new Error(`${file} holds no entries under "types"`);
   for (const type of Object.keys(mapping.types)) {
     if (!objectKind(HOLDING, type)?.object) {
       throw new Error(`${file} describes ${JSON.stringify(type)}: a checkout entry reads an object a resource holds whole, named "<resource type> <apiVersion> <kind>" (for example "kubernetes_manifest example.com/v1 Widget")`);

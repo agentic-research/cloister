@@ -4,6 +4,7 @@
 // (ADR-0073 §3). The attribute set is data; the spec is what keeps that data
 // honest: a typo'd attribute, a secret, or a non-scalar cannot be mapped.
 
+import { isRecord, ownMember } from "../../../src/wire/json-object.ts";
 import { validateAppProtocol } from "../app-protocol.mjs";
 import { FORWARDED_KINDS } from "../cluster/connections.mjs";
 import { objectKind } from "./mapping.mjs";
@@ -73,10 +74,10 @@ export function validateMapping(mapping, spec, objectSpecs = []) {
   const specs = Array.isArray(objectSpecs) ? objectSpecs : [objectSpecs];
   const resources = spec?.resources ?? {};
   const objects = mapping.objects ?? {};
-  if (!isTable(objects)) throw new Error("mapping: \"objects\" must be a table");
+  if (!isRecord(objects)) throw new Error("mapping: \"objects\" must be a table");
   for (const [type, object] of Object.entries(objects)) {
     const where = `objects.${type}`;
-    if (!isTable(object)) throw new Error(`mapping: ${where} must be a table`);
+    if (!isRecord(object)) throw new Error(`mapping: ${where} must be a table`);
     onlyKeys(object, ["attr", "by"], where);
     if (!isText(object.attr) || object.attr.includes(".")) throw new Error(`mapping: ${where} needs an "attr": the attribute that holds the object`);
     if (!Array.isArray(object.by) || object.by.length === 0 || !object.by.every((f) => isText(f) && !/[\s.]/.test(f)) || new Set(object.by).size !== object.by.length) {
@@ -108,7 +109,7 @@ export function validateMapping(mapping, spec, objectSpecs = []) {
   // `lists` would otherwise read nothing, and say nothing.
   onlyKeys(mapping, ["provider", "types", "objects", "bindingRelations"], "the mapping");
   for (const [type, entry] of Object.entries(mapping.types ?? {})) {
-    if (!isTable(entry)) throw new Error(`mapping: ${type} must be a table`);
+    if (!isRecord(entry)) throw new Error(`mapping: ${type} must be a table`);
     onlyKeys(entry, ENTRY_KEYS, type);
     const attributes = attrsOf(type, "not in the provider spec");
     const held = objectKind(mapping, type);
@@ -135,7 +136,7 @@ export function validateMapping(mapping, spec, objectSpecs = []) {
     // provider does not mark sensitive, so a constant copied from it is one
     // the provider itself treats as public.
     for (const list of entry.configLists ?? []) {
-      if (!isTable(list) || !isText(list.path) || !Array.isArray(list.fields) || list.fields.length === 0) {
+      if (!isRecord(list) || !isText(list.path) || !Array.isArray(list.fields) || list.fields.length === 0) {
         throw new Error(`mapping: ${here}configLists needs a "path" and a non-empty "fields" list`);
       }
       onlyKeys(list, ["path", "fields"], `${here}configLists`);
@@ -233,8 +234,6 @@ function checkScope(rel, attributes, targetAttributes, from) {
   }
 }
 
-const isTable = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
-
 /** Every key a mapping entry may have, once `like` is resolved. */
 const ENTRY_KEYS = ["name", "read", "ids", "strings", "present", "referenceAttrs", "maps", "lists", "configLists", "relations", "report", "access"];
 
@@ -250,7 +249,7 @@ const RESERVED_ATTRS = new Set(["ids", "maps", "present", "references", "referen
 function checkListKeys(type, entry) {
   const keys = new Map();
   for (const list of entry.lists ?? []) {
-    if (!isTable(list) || !isText(list.path)) throw new Error(`mapping: ${type} lists needs a "path" on every list`);
+    if (!isRecord(list) || !isText(list.path)) throw new Error(`mapping: ${type} lists needs a "path" on every list`);
     onlyKeys(list, ["path", "read", "strings", "maps"], `${type} lists`);
     const key = list.path.split(".").pop();
     if (keys.has(key)) throw new Error(`mapping: ${type} lists "${keys.get(key)}" and "${list.path}" would both be kept as "${key}"`);
@@ -278,7 +277,7 @@ function checkReport(type, entry, types = {}, attributes = {}) {
   const read = entry.read ?? [];
   if (entry.report !== undefined) {
     const { report } = entry;
-    if (!isTable(report) || !isText(report.section) || !Array.isArray(report.show)) {
+    if (!isRecord(report) || !isText(report.section) || !Array.isArray(report.show)) {
       throw new Error(`mapping: ${type}.report needs a "section" title and a "show" list`);
     }
     onlyKeys(report, ["section", "show", "address", "hosts", "standsFor", "dials", "references", "bundle", "unchecked"], `${type}.report`);
@@ -289,7 +288,7 @@ function checkReport(type, entry, types = {}, attributes = {}) {
     if (report.unchecked !== undefined) {
       const { unchecked } = report;
       const where = `${type}.report unchecked`;
-      if (!isTable(unchecked)) throw new Error(`mapping: ${where} must be a table`);
+      if (!isRecord(unchecked)) throw new Error(`mapping: ${where} must be a table`);
       onlyKeys(unchecked, ["attr", "label"], where);
       if (!read.includes(unchecked.attr) || lookup(attributes, unchecked.attr, `${type}.`).type !== "bool") {
         throw new Error(`mapping: ${where} needs an "attr" that is a bool in the entry's "read" list`);
@@ -318,14 +317,14 @@ function checkReport(type, entry, types = {}, attributes = {}) {
     if (report.standsFor !== undefined) {
       const rule = report.standsFor;
       const where = `${type}.report standsFor`;
-      if (!isTable(rule)) throw new Error(`mapping: ${where} must be a table`);
+      if (!isRecord(rule)) throw new Error(`mapping: ${where} must be a table`);
       onlyKeys(rule, ["selector", "labels", "toTypes", "scope"], where);
       if (!isText(rule.selector) || !(entry.maps ?? []).includes(rule.selector)) throw new Error(`mapping: ${where} selector must be one of the entry's "maps"`);
       if (!Array.isArray(rule.toTypes) || rule.toTypes.length === 0) throw new Error(`mapping: ${where} needs a non-empty "toTypes" list`);
       if (!Array.isArray(rule.scope) || !rule.scope.every(isText)) throw new Error(`mapping: ${where} "scope" must be a list of attributes`);
       for (const attr of rule.scope) if (!read.includes(attr)) throw new Error(`mapping: ${where} scope "${attr}" is not in its "read" list`);
       for (const toType of rule.toTypes) {
-        const target = typeof toType === "string" && Object.hasOwn(types, toType) ? types[toType] : undefined;
+        const target = ownMember(types, toType);
         if (!target) throw new Error(`mapping: ${where} names "${toType}", which this mapping does not describe`);
         if (!isText(rule.labels) || !(target.maps ?? []).includes(rule.labels)) throw new Error(`mapping: ${where} labels "${rule.labels}" is not one of ${toType}'s "maps"`);
         for (const attr of rule.scope) if (!(target.read ?? []).includes(attr)) throw new Error(`mapping: ${where} scope "${attr}" is not read by ${toType}`);
@@ -346,7 +345,7 @@ function checkReport(type, entry, types = {}, attributes = {}) {
     // address. Each names one of the entry's lists and a field that list reads.
     const lists = new Map((entry.lists ?? []).map((list) => [list.path.split(".").pop(), list]));
     for (const dial of report.dials ?? []) {
-      if (!isTable(dial) || !isText(dial.prefix) || !lists.has(dial.list)) {
+      if (!isRecord(dial) || !isText(dial.prefix) || !lists.has(dial.list)) {
         throw new Error(`mapping: ${type}.report dials needs a "prefix" and a "list" the entry reads`);
       }
       onlyKeys(dial, ["list", "value", "label", "strings", "prefix"], `${type}.report dials`);
@@ -375,7 +374,7 @@ function checkReport(type, entry, types = {}, attributes = {}) {
     if (report.bundle !== undefined) {
       const { bundle } = report;
       const where = `${type}.report bundle`;
-      if (!isTable(bundle) || !FORWARDED_KINDS.includes(bundle.placement)) {
+      if (!isRecord(bundle) || !FORWARDED_KINDS.includes(bundle.placement)) {
         throw new Error(`mapping: ${where} needs a "placement" that is one of ${FORWARDED_KINDS.join(", ")}`);
       }
       onlyKeys(bundle, ["placement", "runs", "container", "image", "args", "command", "env", "ports", "wires", "exposure", "identity", "limits"], where);
@@ -392,7 +391,7 @@ function checkReport(type, entry, types = {}, attributes = {}) {
       }
       if (bundle.container !== undefined) {
         const { container } = bundle;
-        if (!isTable(container) || !lists.has(container.list)) throw new Error(`mapping: ${where} container needs a "list" the entry reads`);
+        if (!isRecord(container) || !lists.has(container.list)) throw new Error(`mapping: ${where} container needs a "list" the entry reads`);
         onlyKeys(container, ["list", "serving"], `${where} container`);
         if (container.serving !== undefined && !nested(container.serving)) {
           throw new Error(`mapping: ${where} container serving "${container.serving}" must be a list the entry reads within each container`);
@@ -408,7 +407,7 @@ function checkReport(type, entry, types = {}, attributes = {}) {
         // provider's resources block).
         if (bundle.limits !== undefined) {
           const { limits } = bundle;
-          if (!isTable(limits)) throw new Error(`mapping: ${where} limits must be a table`);
+          if (!isRecord(limits)) throw new Error(`mapping: ${where} limits must be a table`);
           onlyKeys(limits, ["list", "map"], `${where} limits`);
           if (limits.list !== container.list && !nested(limits.list)) {
             throw new Error(`mapping: ${where} limits must be read from the container list "${container.list}" or a list within each container`);
@@ -430,7 +429,7 @@ function checkReport(type, entry, types = {}, attributes = {}) {
       // template holds exactly one `{}`, where the attribute's value goes.
       if (bundle.identity !== undefined) {
         const { identity } = bundle;
-        if (!isTable(identity)) throw new Error(`mapping: ${where} identity must be a table`);
+        if (!isRecord(identity)) throw new Error(`mapping: ${where} identity must be a table`);
         onlyKeys(identity, ["attr", "principal"], `${where} identity`);
         if (!read.includes(identity.attr)) throw new Error(`mapping: ${where} identity attr "${identity.attr}" is not in its "read" list`);
         if (!isText(identity.principal) || identity.principal.split("{}").length !== 2) {
@@ -446,7 +445,7 @@ function checkReport(type, entry, types = {}, attributes = {}) {
       // it says it is public.
       if (bundle.exposure !== undefined) {
         const { exposure } = bundle;
-        if (!isTable(exposure)) throw new Error(`mapping: ${where} exposure must be a table`);
+        if (!isRecord(exposure)) throw new Error(`mapping: ${where} exposure must be a table`);
         onlyKeys(exposure, ["attr", "key", "cluster", "edge", "unsorted"], `${where} exposure`);
         if (exposure.key === undefined ? !read.includes(exposure.attr) : !isText(exposure.key) || !(entry.maps ?? []).includes(exposure.attr)) {
           throw new Error(exposure.key === undefined
@@ -467,7 +466,7 @@ function checkReport(type, entry, types = {}, attributes = {}) {
         // `unsorted`: a value left unsorted on purpose, and why. What the
         // value does not say is said, rather than sorted one way.
         if (exposure.unsorted !== undefined) {
-          if (!isTable(exposure.unsorted)) throw new Error(`mapping: ${where} exposure "unsorted" must be a table of value → why`);
+          if (!isRecord(exposure.unsorted)) throw new Error(`mapping: ${where} exposure "unsorted" must be a table of value → why`);
           for (const [value, why] of Object.entries(exposure.unsorted)) {
             if (!isText(why)) throw new Error(`mapping: ${where} exposure unsorted "${value}" needs a reason`);
             if (values.includes(value)) throw new Error(`mapping: ${where} exposure lists "${value}" as sorted and unsorted`);
@@ -481,7 +480,7 @@ function checkReport(type, entry, types = {}, attributes = {}) {
       for (const key of ["args", "command"]) {
         if (bundle[key] === undefined) continue;
         onlyKeys(bundle[key], ["list", "strings"], `${where} ${key}`);
-        if (!isTable(bundle[key]) || !lists.has(bundle[key].list) || !(lists.get(bundle[key].list).strings ?? []).includes(bundle[key].strings)) {
+        if (!isRecord(bundle[key]) || !lists.has(bundle[key].list) || !(lists.get(bundle[key].list).strings ?? []).includes(bundle[key].strings)) {
           throw new Error(`mapping: ${where} ${key} needs a "list" the entry reads and a "strings" attribute it reads from it`);
         }
       }
@@ -491,7 +490,7 @@ function checkReport(type, entry, types = {}, attributes = {}) {
       // an object held whole is one expression.
       if (bundle.env !== undefined) {
         const { env } = bundle;
-        if (!isTable(env)) throw new Error(`mapping: ${where} env must be a table`);
+        if (!isRecord(env)) throw new Error(`mapping: ${where} env must be a table`);
         onlyKeys(env, ["configured", "list", "name", "value", "secret", "secretVersion", "only", "platform"], `${where} env`);
         // `only`: the env list is the only part of a container's spec that
         // sets a variable (ADR-0074 §4, amendment of 2026-12-04). A variable
@@ -530,7 +529,7 @@ function checkReport(type, entry, types = {}, attributes = {}) {
         }
       }
       const readFrom = (ref, keys, what) => {
-        if (!isTable(ref) || !lists.has(ref.list)) throw new Error(`mapping: ${where} ${what} needs a "list" the entry reads`);
+        if (!isRecord(ref) || !lists.has(ref.list)) throw new Error(`mapping: ${where} ${what} needs a "list" the entry reads`);
         for (const key of keys) {
           if (!(lists.get(ref.list).read ?? []).includes(ref[key])) {
             throw new Error(`mapping: ${where} ${what} ${key} "${ref[key]}" is not read from list "${ref.list}"`);
@@ -544,7 +543,7 @@ function checkReport(type, entry, types = {}, attributes = {}) {
       // A wire is the provider's name for how a port is served; its value is
       // the app_protocol label a drafted port carries.
       const wires = bundle.wires ?? {};
-      if (!isTable(wires)) throw new Error(`mapping: ${where} wires must be a table`);
+      if (!isRecord(wires)) throw new Error(`mapping: ${where} wires must be a table`);
       for (const [wire, label] of Object.entries(wires)) {
         const problem = validateAppProtocol(label);
         if (problem) throw new Error(`mapping: ${where} wires "${wire}": appProtocol ${problem}`);
@@ -577,7 +576,7 @@ function checkReport(type, entry, types = {}, attributes = {}) {
   }
   if (entry.access !== undefined) {
     const { access } = entry;
-    if (!isTable(access) || !isTable(access.roles) || Object.keys(access.roles).length === 0) {
+    if (!isRecord(access) || !isRecord(access.roles) || Object.keys(access.roles).length === 0) {
       throw new Error(`mapping: ${type}.access needs "role", "principal" and a non-empty "roles" table`);
     }
     onlyKeys(access, ["role", "principal", "principals", "condition", "roles", "publicPrincipals"], `${type}.access`);

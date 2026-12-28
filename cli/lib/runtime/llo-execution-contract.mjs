@@ -4,6 +4,7 @@
 // Node client derives operation identity from it instead of maintaining a
 // second list of names/descriptions in Cloister. Imported rather than read
 // from beside this file, so a one-file build carries it.
+import { isRecord } from "../../../src/wire/json-object.ts";
 import GENERATED_TOOLS from "../../../src/generated/llo-execution-tools.json" with { type: "json" };
 
 import { validate } from "./json-schema-subset.mjs";
@@ -49,7 +50,7 @@ function request(name, fields = {}) {
 }
 
 function requireObject(value, label) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
+  if (!isRecord(value)) {
     throw new TypeError(`${label} must be an object`);
   }
   return value;
@@ -91,7 +92,7 @@ export function validateLloExecutionResponse(operationName, value) {
  * was checked.
  */
 export function validateLloExecutionRequest(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
+  if (!isRecord(value)) {
     throw new TypeError("LLO execution request must be an object");
   }
   const tool = TOOL_BY_NAME.get(value.op);

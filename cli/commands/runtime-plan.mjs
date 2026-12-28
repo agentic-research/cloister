@@ -31,7 +31,6 @@ import { lazyGuestPlatform, queryPlatformAdmits } from "../lib/runtime/guest-pla
 import { placedEnvRows } from "../lib/cluster/hosts.mjs";
 import { hostStart } from "../lib/cluster/worker-connections.mjs";
 import {
-  DEFAULT_CHANNEL_DIR,
   checkableBundle,
   URL_SCHEMES,
   connectionKey,
@@ -109,7 +108,8 @@ export function planOptions(given) {
 
 /**
  * Lower one bundle of an ALREADY VALIDATED cluster (the `parseTomlToCluster`
- * shape: `kind` is `{ external: {...} }`, confinement normalized).
+ * shape: `kind` is `{ external: {...} }`, confinement normalized), with the
+ * options `planOptions` checked and what the plan asks of the host.
  */
 export function buildLaunchPlan(cluster, lock, options) {
   const bundle = (cluster?.bundles ?? []).find((candidate) => candidate.name === options.bundle);
@@ -176,8 +176,7 @@ export function buildLaunchPlan(cluster, lock, options) {
   // parseTomlToCluster; lowerChannels keeps its own refusals as defense
   // in depth.
   const bundles = cluster.bundles.map(checkableBundle);
-  const env = options.env ?? "local";
-  const channelDir = options.channelDir ?? DEFAULT_CHANNEL_DIR;
+  const { env, channelDir } = options;
   const { grants, dials } = lowerChannels(bundles, cluster.connections ?? [], { bundle: bundle.name, env, channelDir });
   // A microvm → kubernetes edge also lowers to a connections/v1 entry for
   // LLO's broker (cloister-55424e); the §6 connect grant above names the same

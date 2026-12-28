@@ -52,7 +52,6 @@ import { NoClusterError, clusterFiles } from "../lib/cluster/cluster-directory.m
 import { readResolvedCluster } from "../lib/cluster/cluster-lock.mjs";
 import { readLockText } from "../lib/cluster/lockfile.mjs";
 import {
-  DEFAULT_SYMLINKS,
   SYMLINK_MODES,
   digestMissing,
   lockedOci,
@@ -69,10 +68,10 @@ import { formatPlatform } from "../lib/runtime/platform.mjs";
  * it; without, exactly one source is: a layout and the digest to import from
  * it, or a registry reference.
  *
- * @param {{bundle?: string, dir?: string, layout?: string, image?: string, fromRegistry?: string, symlinks?: string}} given
+ * @param {{bundle?: string, dir?: string, layout?: string, image?: string, fromRegistry?: string, symlinks: string}} given
  */
 export function importOptions(given) {
-  const symlinks = given.symlinks ?? DEFAULT_SYMLINKS;
+  const { symlinks } = given;
   if (!SYMLINK_MODES.includes(symlinks)) {
     throw new Error(`--symlinks must be one of ${SYMLINK_MODES.join(", ")}`);
   }

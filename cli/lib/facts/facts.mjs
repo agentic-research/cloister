@@ -12,6 +12,8 @@
 // connection or a grant. `makeFact` refuses any other key by name, so an
 // importer cannot smuggle authority into the graph even by accident.
 
+import { isRecord, ownMember } from "../../../src/wire/json-object.ts";
+
 /** Every key a fact may have. There is no grant, connection or edge key. */
 export const FACT_KEYS = Object.freeze(["source", "address", "type", "name", "attrs"]);
 
@@ -20,14 +22,6 @@ const AUTHORITY_KEYS = new Set([
   "grant", "grants", "connection", "connections", "edge", "edges", "wire", "wires", "allow", "allows",
 ]);
 
-/**
- * Build one frozen fact.
- *
- * `attrs` is a flat or shallow-nested record of allowlisted, non-secret
- * values. `relations` inside attrs are OBSERVATIONS ("this script's config
- * names that script"); the report shows them beside declarations and nothing
- * consumes them as authority.
- */
 /**
  * The mapping entry that read a fact, held on the fact itself. A symbol, and
  * not enumerable, so it is no field of the fact: JSON, the report and every
@@ -73,6 +67,14 @@ export function atRow(row, at, paired = false) {
 /** True when `inner` (a row's place) is within the row at `outer`. */
 export const within = (inner, outer) => typeof inner === "string" && typeof outer === "string" && inner.startsWith(`${outer}.`);
 
+/**
+ * Build one frozen fact.
+ *
+ * `attrs` is a flat or shallow-nested record of allowlisted, non-secret
+ * values. `relations` inside attrs are OBSERVATIONS ("this script's config
+ * names that script"); the report shows them beside declarations and nothing
+ * consumes them as authority.
+ */
 export function makeFact(fields, { entry } = {}) {
   for (const key of Object.keys(fields)) {
     if (AUTHORITY_KEYS.has(key)) {
@@ -141,7 +143,7 @@ export function pickPublic(values, sensitive, keys) {
   const out = {};
   if (!values || typeof values !== "object") return out;
   // A row's marker must be an object (or absent). Anything else is malformed: read nothing.
-  if (sensitive !== undefined && (sensitive === null || typeof sensitive !== "object" || Array.isArray(sensitive))) return out;
+  if (sensitive !== undefined && !isRecord(sensitive)) return out;
   for (const key of keys) {
     if (!Object.hasOwn(values, key)) continue;
     const value = values[key];
@@ -200,9 +202,6 @@ export function whyMarked(marker) {
   return leaves.every((leaf) => leaf === UNKNOWN) ? AFTER_APPLY : SENSITIVE;
 }
 
-const isRecord = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
-const ownAt = (table, key) => (Object.hasOwn(table, key) ? table[key] : undefined);
-
 /**
  * One marker tree from a resource's sensitivity markers and a plan's
  * `after_unknown` for it, which marks each value the plan knows only after
@@ -226,7 +225,7 @@ export function mergeMarkers(sensitive, unknown) {
   if (isRecord(unknown)) {
     if (!none && !isRecord(sensitive)) return true;
     const keys = new Set([...(none ? [] : Object.keys(sensitive)), ...Object.keys(unknown)]);
-    return Object.fromEntries([...keys].map((key) => [key, mergeMarkers(none ? undefined : ownAt(sensitive, key), ownAt(unknown, key))]));
+    return Object.fromEntries([...keys].map((key) => [key, mergeMarkers(none ? undefined : ownMember(sensitive, key), ownMember(unknown, key))]));
   }
   return true;
 }

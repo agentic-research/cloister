@@ -76,6 +76,8 @@ test("buildLaunchPlan lowers the declared port to a §6 grant, and the locked ar
     bundle: "mache",
     workspace: "/Users/operator/src",
     controlSocket: "/tmp/cloister/mache.sock",
+    env: "local",
+    channelDir: "/tmp/cloister-host-runtime/ch",
     rootfsInCas: inCas, guestPlatform: () => "linux/arm64", platformAdmits: ADMITS,
   });
 
@@ -261,6 +263,7 @@ test("planFromToml refuses an env that is not { name, value } rows, never droppi
     ["a KEY = value table", withTail(`[bundles.external.env]\nGREETING = "${secret}"\n`), /env must be a list of \{ name, value \} rows/],
     ["a string", withExternal(`env = "GREETING=${secret}"`), /env must be a list of \{ name, value \} rows/],
     ["a list of strings", withExternal(`env = ["GREETING=${secret}"]`), /env entry 0 is not a \{ name, value \} row/],
+    ["a list of dates", withExternal("env = [1979-05-27]"), /env entry 0 is not a \{ name, value \} row/],
     ["a numeric value", withTail(`[[bundles.external.env]]\nname = "PORT"\nvalue = 8080\n`), /env "PORT": value must be a string/],
     ["a non-string name", withTail(`[[bundles.external.env]]\nname = 7\nvalue = "${secret}"\n`), /env entry 0: name must be a string/],
   ];

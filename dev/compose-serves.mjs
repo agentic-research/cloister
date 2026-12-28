@@ -63,12 +63,13 @@ import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 import { testAuthority, windowAt } from "../test/helpers/lease-cert.ts";
 import { signedMcpRequest } from "../test/helpers/signed-request.ts";
 import { answersWithNoLease } from "./gateway-answers.mjs";
+import { pythonImage } from "./python-image.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CLI = join(ROOT, "bin/cloister.mjs");
 const GATEWAY = "http://localhost:8787";
-// Runs the authority's page: the image compose-hold runs, by its digest.
-const PYTHON = "mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c";
+// Runs the authority's page.
+const PYTHON = await pythonImage();
 // Serves the CA bundle its environment holds at the path a gateway asks its
 // notme for it (NOTME_BUNDLE_PATH, src/storage/notme-bundle-fetcher.ts).
 const AUTHORITY = `

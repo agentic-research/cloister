@@ -40,6 +40,7 @@
 import { readFileSync } from "node:fs";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 
+import { isTable } from "./toml-shape.mjs";
 import { writeGeneratedFile } from "../atomic-write.mjs";
 import { heldLock, isLocalBuild, operatorImages } from "../oci-artifact.mjs";
 
@@ -177,11 +178,6 @@ function v2Names(table, names) {
 /** `table` with each key `names` renames under its new name, in its place. */
 function renamed(table, names) {
   return Object.fromEntries(Object.entries(table).map(([key, value]) => [names.get(key) ?? key, value]));
-}
-
-/** A TOML table as the parser gives one: an object that is not a list. */
-function isTable(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 /**

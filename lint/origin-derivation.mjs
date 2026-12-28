@@ -44,8 +44,9 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
-import { gatewayCode } from "./lib/gateway-program.mjs";
-import { markersIn } from "./lib/markers.mjs";
+import { gatewayCode, propertyNames } from "./lib/gateway-program.mjs";
+import { exemptionsIn } from "./lib/markers.mjs";
+import { lineOf } from "./lib/scripts.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -77,7 +78,8 @@ export const VOUCHER = "vouchedBy";
  * Same escape-hatch shape as `lint:silent-swallow`'s `lint-allow-silent:` —
  * explicit, reasoned, greppable, per-line rather than a directory carve-out.
  * Write it in a comment on the offending line or the one above; the marker's
- * words in a string are no marker (`markersIn`, lint/lib/markers.mjs).
+ * words in a string are no marker, and one that gives no reason exempts
+ * nothing (`exemptionsIn`, lint/lib/markers.mjs).
  */
 export const ALLOW_MARKER = "lint-allow-confidence-literal:";
 
@@ -92,19 +94,13 @@ export const ALLOW_MARKER = "lint-allow-confidence-literal:";
  */
 export function findViolations(root = ROOT) {
   const { checker, files, unread } = gatewayCode(root);
-  /** The text a member is named, a computed name by its type when that is one text. */
-  const memberName = (name) => {
-    if (!ts.isComputedPropertyName(name)) return name.text;
-    const type = checker.getTypeAtLocation(name.expression);
-    return type.isStringLiteral() ? type.value : undefined;
-  };
   const declared = [];
   const entries = [];
   for (const { rel, sourceFile } of files) {
     if (rel === OWNER) continue;
-    const exempt = new Set(markersIn(sourceFile, ALLOW_MARKER).flatMap(({ line }) => [line, line + 1]));
+    const exempt = new Set(exemptionsIn(sourceFile, ALLOW_MARKER).flatMap(({ line }) => [line, line + 1]));
     const found = (node) => {
-      const line = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1;
+      const line = lineOf(node);
       return { file: rel, line, text: lineText(sourceFile, line) };
     };
     const visit = (node) => {
@@ -112,7 +108,7 @@ export function findViolations(root = ROOT) {
         const literal = found(node);
         if (!exempt.has(literal.line)) declared.push(literal);
       } else if ((ts.isObjectLiteralElementLike(node) || ts.isClassElement(node)) && node.name !== undefined
-          && memberName(node.name) === VOUCHER) {
+          && propertyNames(node.name, checker)?.includes(VOUCHER)) {
         entries.push(found(node));
       }
       ts.forEachChild(node, visit);

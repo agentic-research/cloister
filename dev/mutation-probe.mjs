@@ -239,8 +239,8 @@ export const MUTANTS = [
   },
   {
     id: "rail/vault-id-source:generic-key-names-nothing",
-    file: "lint/vault-id-source.mjs",
-    anchor: "return constraint === undefined ? null : keyNames(constraint);",
+    file: "lint/lib/gateway-program.mjs",
+    anchor: "return constraint === undefined ? null : keyNames(constraint, checker);",
     replace: "return [];",
     suite: node("lint/test/vault-id-source.test.mjs"),
     why: "a generic key may be each name its constraint admits",

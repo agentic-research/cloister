@@ -3,6 +3,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, resolve } from "node:path";
+import { isRecord } from "../../../src/wire/json-object.ts";
 
 export const PROVIDER_SCHEMA = "cloister/runtime-provider/v1";
 const RECORD_DIR = Symbol("cloister.runtimeProviderDir");
@@ -39,7 +40,7 @@ function validateArtifact(record, kind) {
 
 /** @param {any} record */
 function validateRecord(record) {
-  if (!record || typeof record !== "object" || Array.isArray(record)) {
+  if (!isRecord(record)) {
     throw new RuntimeProviderError("runtime provider record must be a JSON object");
   }
   if (record.schema !== PROVIDER_SCHEMA) {
@@ -90,12 +91,12 @@ function validateRecord(record) {
  * @param {any} microvm
  */
 function validateMicrovm(microvm) {
-  if (!microvm || typeof microvm !== "object" || Array.isArray(microvm)) {
+  if (!isRecord(microvm)) {
     throw new RuntimeProviderError("runtime provider microvm must be an object");
   }
   validateArtifact({ artifacts: { krunWorker: microvm.krunWorker } }, "krunWorker");
   const fw = microvm.libkrunfw;
-  if (!fw || typeof fw.path !== "string" || !isAbsolute(fw.path)) {
+  if (!isRecord(fw) || typeof fw.path !== "string" || !isAbsolute(fw.path)) {
     throw new RuntimeProviderError("runtime provider microvm.libkrunfw.path must be an absolute path");
   }
   if (typeof fw.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(fw.sha256)) {

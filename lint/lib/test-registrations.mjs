@@ -27,7 +27,7 @@
 import { posix } from "node:path";
 import ts from "typescript";
 
-import { parseScript } from "./scripts.mjs";
+import { lineOf, parseScript } from "./scripts.mjs";
 
 const RUNNERS = new Set(["node:test", "vitest"]);
 const REGISTERS = new Set(["test", "it", "describe", "suite"]);
@@ -55,10 +55,6 @@ const SKIPS = new Set(["skip", "todo"]);
 // What runs the registration it holds each time it runs itself. A `for…of` runs
 // one as often as its list has a case, and any other code may not reach one.
 const REACHES = new Set([ts.SyntaxKind.ExpressionStatement, ts.SyntaxKind.Block, ts.SyntaxKind.AwaitExpression]);
-
-function lineOf(node) {
-  return node.getSourceFile().getLineAndCharacterOfPosition(node.getStart()).line + 1;
-}
 
 const isFunction = (node) => ts.isArrowFunction(node) || ts.isFunctionExpression(node);
 

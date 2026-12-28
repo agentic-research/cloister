@@ -12,20 +12,18 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 
+import { locateLlo } from "../lib/recorded-checkout.mjs";
 import {
   adrDirs,
   beadStatus,
   collectRefs,
-  lloRoot,
   main,
   acknowledges,
 } from "../sibling-bead-refs.mjs";
 
-const ROOT = lloRoot();
-const HAVE_SIBLING = existsSync(ROOT) && adrDirs(ROOT).length > 0;
-const skip = HAVE_SIBLING ? false : "no ley-line-open checkout";
+const { root: ROOT, why } = locateLlo();
+const skip = ROOT === null ? why : adrDirs(ROOT).length > 0 ? false : `${ROOT} holds no docs/adr`;
 
 function capture() {
   const out = [];

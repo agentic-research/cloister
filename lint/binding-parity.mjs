@@ -87,7 +87,7 @@
 // Exit 0 clean, 1 on violations, 2 when a path or the code cannot be read.
 
 import { readFileSync, existsSync } from "node:fs";
-import { resolve, dirname } from "node:path";
+import { dirname, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { parse as parseToml } from "smol-toml";
@@ -95,7 +95,7 @@ import { parse as parseToml } from "smol-toml";
 import { GATEWAY_BINDINGS, GATEWAY_CONFIG_FILE, WORKER_ENTRY, WORKER_MODULE, keySourceVariable } from "../cli/lib/cluster/gateway-config.mjs";
 import { GATEWAY_DIRECTORY, GATEWAY_FILES, GATEWAY_WORKER, gatewayHost } from "../cli/lib/cluster/gateway-host.mjs";
 import { parseTomlToCluster } from "../cli/lib/cluster/toml-to-cluster.mjs";
-import { recipeNames } from "../gen/recipes.mjs";
+import { clusterDirectories } from "./lib/clusters.mjs";
 import { COMPUTED_READER, CONFIGURED_READS, NAME_TYPES, envReads } from "./lib/env-reads.mjs";
 import { evalGatewayConfig } from "./lib/workerd-config.mjs";
 import { isDevInput, MODE } from "./no-dev-mode.mjs";
@@ -159,9 +159,6 @@ export const PATH_FILES = Object.freeze({ workerd: GATEWAY_CONFIG_FILE, cloudfla
 /** The declaration in a cluster directory, gateway/gateway.json, the gateway reads (ADR-0090 §2). */
 const DECLARATION_FILE = `${GATEWAY_DIRECTORY}/${GATEWAY_FILES.declaration}`;
 
-/** `file` in the cluster directory `directory`, relative to the checkout. */
-const inDirectory = (directory, file) => (directory === "." ? file : `${directory}/${file}`);
-
 /**
  * Every binding on the workerd path, with its kind: the bindings of the
  * gateway's Worker in the config the gateway's host serves,
@@ -211,7 +208,7 @@ export function bindingsOnWorkerd(root = ROOT, directory = ".") {
  * @returns {{ bindings: Map<string, string>, classes: Map<string, NamedClass[]> }}
  */
 function workerdPath(root, directory) {
-  const name = inDirectory(directory, GATEWAY_CONFIG_FILE);
+  const name = posix.join(directory, GATEWAY_CONFIG_FILE);
   const file = resolve(root, name);
   if (!existsSync(file)) {
     throw new Error(
@@ -318,14 +315,14 @@ function wranglerPath(root) {
 /**
  * The cluster directories of the checkout at `root`, each with the deployment
  * paths it has (PATH_FILES): this checkout's, on workerd (the config its
- * cluster.toml renders) and on Cloudflare (wrangler.toml), and each recipe's
- * (`recipeNames`), on workerd where its cluster.toml renders a config, as it
- * does for a cluster whose gateway runs in a bundle. A recipe ships no
- * wrangler.toml, so no Cloudflare path.
+ * cluster.toml renders) and on Cloudflare (wrangler.toml), and each recipe's,
+ * on workerd where its cluster.toml renders a config, as it does for a
+ * cluster whose gateway runs in a bundle. A recipe ships no wrangler.toml, so
+ * no Cloudflare path.
  *
  * @returns {{ directory: string, paths: { path: string, file: string, bindings: Map<string, string>, classes: Map<string, NamedClass[]> }[] }[]}
  */
-export function clusterDirectories(root = ROOT) {
+export function directoryPaths(root = ROOT) {
   const own = {
     directory: ".",
     paths: [
@@ -333,16 +330,11 @@ export function clusterDirectories(root = ROOT) {
       { path: "cloudflare", file: PATH_FILES.cloudflare, ...wranglerPath(root) },
     ],
   };
-  const recipes = resolve(root, "recipes");
-  if (!existsSync(recipes)) return [own];
-  return [
-    own,
-    ...recipeNames(recipes).map((name) => {
-      const directory = `recipes/${name}`;
-      const file = inDirectory(directory, PATH_FILES.workerd);
-      return { directory, paths: existsSync(resolve(root, file)) ? [{ path: "workerd", file, ...workerdPath(root, directory) }] : [] };
-    }),
-  ];
+  return clusterDirectories(root).map((directory) => {
+    if (directory === ".") return own;
+    const file = posix.join(directory, PATH_FILES.workerd);
+    return { directory, paths: existsSync(resolve(root, file)) ? [{ path: "workerd", file, ...workerdPath(root, directory) }] : [] };
+  });
 }
 
 /**
@@ -351,7 +343,7 @@ export function clusterDirectories(root = ROOT) {
  * no declaration and no path. Throws for one with a path and no declaration.
  */
 function namesGiven(root, directory, paths, declaredNames) {
-  const file = inDirectory(directory, DECLARATION_FILE);
+  const file = posix.join(directory, DECLARATION_FILE);
   if (!existsSync(resolve(root, file))) {
     if (paths.length === 0) return null;
     throw new Error(`lint-binding-parity: ${file} not found. It is the declaration the gateway reads (ADR-0090 §2), which names the bindings ${paths.map((p) => p.file).join(" and ")} must declare`);
@@ -365,7 +357,7 @@ function namesGiven(root, directory, paths, declaredNames) {
  * given at several places is reported once, at the first.
  *
  * @param {string} root
- * @param {ReturnType<typeof clusterDirectories>} directories
+ * @param {ReturnType<typeof directoryPaths>} directories
  * @param {(value: unknown, file: string) => import("./lib/env-reads.mjs").DeclaredName[]} declaredNames
  * @returns {{ violations: { name: string, problem: string }[], held: number }} `held` counts each
  *   name once on each path's file that declares it as its kind
@@ -418,14 +410,14 @@ export function declaredNameViolations(root, directories, declaredNames) {
  * amended 2026-12-20). A directory whose host names none is left out.
  *
  * @param {string} root
- * @param {ReturnType<typeof clusterDirectories>} directories
+ * @param {ReturnType<typeof directoryPaths>} directories
  * @returns {Promise<Map<string, string>>}
  */
 export async function keyVariables(root, directories) {
   const out = new Map();
   for (const { directory, paths } of directories) {
     if (!paths.some((p) => p.path === "workerd")) continue;
-    const cluster = await parseTomlToCluster(readFileSync(resolve(root, inDirectory(directory, "cluster.toml")), "utf8"));
+    const cluster = await parseTomlToCluster(readFileSync(resolve(root, posix.join(directory, "cluster.toml")), "utf8"));
     const name = keySourceVariable(gatewayHost(cluster));
     if (name !== null) out.set(directory, name);
   }
@@ -441,7 +433,7 @@ export async function keyVariables(root, directories) {
  * var bound under workerd is refused there.
  *
  * @param {string} root
- * @param {ReturnType<typeof clusterDirectories>} directories
+ * @param {ReturnType<typeof directoryPaths>} directories
  * @param {ReadonlyMap<string, unknown>} reads the names the code reads by name (`envReads`)
  * @param {(value: unknown, file: string) => import("./lib/env-reads.mjs").DeclaredName[]} declaredNames
  * @param {ReadonlyMap<string, string>} [keys] the vault's key variable of each directory (`keyVariables`)
@@ -515,7 +507,7 @@ function followClass(named, exportedClass) {
  * of a directory declares binds one class on all of them. A class the rail
  * compares and cannot follow is refused.
  *
- * @param {ReturnType<typeof clusterDirectories>} directories
+ * @param {ReturnType<typeof directoryPaths>} directories
  * @param {ReturnType<typeof envReads>["reads"]} reads
  * @param {ReturnType<typeof envReads>["exportedClass"]} exportedClass
  * @returns {{ violations: { name: string, problem: string }[], held: number }} `held` counts each
@@ -576,7 +568,7 @@ export function namespaceClassViolations(directories, reads, exportedClass) {
  */
 export function findViolations(root = ROOT, asymmetry = DECLARED_ASYMMETRY) {
   const { reads, erasures, names, declaredNames, exportedClass } = envReads(root);
-  const directories = clusterDirectories(root);
+  const directories = directoryPaths(root);
   const own = directories.find((d) => d.directory === ".");
   const paths = [...own.paths].reverse();
   const out = [];
@@ -631,7 +623,7 @@ async function main() {
   let keys;
   try {
     const { reads, declaredNames } = envReads(ROOT);
-    const directories = clusterDirectories(ROOT);
+    const directories = directoryPaths(ROOT);
     keys = await keyVariables(ROOT, directories);
     violations = [...findViolations(), ...unreadBindingViolations(ROOT, directories, reads, declaredNames, keys).violations];
   } catch (e) {
@@ -643,7 +635,7 @@ async function main() {
   if (violations.length === 0) {
     const { reads, erasures, configured, declaredNames, exportedClass } = envReads(ROOT);
     const devMode = [...reads.keys()].filter(isDevModeName);
-    const directories = clusterDirectories(ROOT);
+    const directories = directoryPaths(ROOT);
     const { held } = declaredNameViolations(ROOT, directories, declaredNames);
     const unread = unreadBindingViolations(ROOT, directories, reads, declaredNames, keys);
     const classes = namespaceClassViolations(directories, reads, exportedClass);

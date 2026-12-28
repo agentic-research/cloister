@@ -17,10 +17,10 @@
 // gateway/gateway.json is read for the names it gives (`declaredNames`).
 
 import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { posix, resolve } from "node:path";
 
 import { GATEWAY_DIRECTORY, GATEWAY_FILES } from "../../cli/lib/cluster/gateway-host.mjs";
-import { recipeNames } from "../../gen/recipes.mjs";
+import { clusterDirectories } from "./clusters.mjs";
 import { envReads } from "./env-reads.mjs";
 
 /**
@@ -78,9 +78,7 @@ function fileOf(site) {
 
 /** The declaration of each cluster directory in the checkout that has one: its own, and each recipe's. */
 function declarationFiles(root) {
-  const recipes = resolve(root, "recipes");
-  const directories = [".", ...(existsSync(recipes) ? recipeNames(recipes).map((name) => `recipes/${name}`) : [])];
-  return directories
-    .map((directory) => (directory === "." ? "" : `${directory}/`) + `${GATEWAY_DIRECTORY}/${GATEWAY_FILES.declaration}`)
+  return clusterDirectories(root)
+    .map((directory) => posix.join(directory, GATEWAY_DIRECTORY, GATEWAY_FILES.declaration))
     .filter((file) => existsSync(resolve(root, file)));
 }
