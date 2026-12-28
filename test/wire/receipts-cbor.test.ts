@@ -1,9 +1,10 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
-import { describe, expect, it } from "vitest";
+import { assert, describe, expect, it } from "vitest";
 import {
   CanonicalCborError,
   canonicalCbor,
   decodeCanonicalCbor,
+  isCborMap,
 } from "../../src/wire/receipts-cbor.ts";
 
 function hex(bytes: Uint8Array): string {
@@ -153,6 +154,32 @@ describe("canonical-CBOR encoder (interlace 0.2.0 receipts)", () => {
       0x61, 0x61, 0x01, // "a" -> 1
     ]);
     expect(() => decodeCanonicalCbor(bad)).toThrow(CanonicalCborError);
+  });
+
+  it("decoder reads a text whole: a byte order mark that starts one is part of it", () => {
+    const marked = new Uint8Array([0x64, 0xef, 0xbb, 0xbf, 0x61]);
+    expect(decodeCanonicalCbor(marked)).toBe("\uFEFFa");
+  });
+
+  it("decoder rejects a text that is not UTF-8", () => {
+    const read = () => decodeCanonicalCbor(new Uint8Array([0x61, 0xff]));
+    expect(read).toThrow(CanonicalCborError);
+    expect(read).toThrow("CBOR decode: text is not UTF-8");
+  });
+
+  it("decoder gives a map its own keys, every one of them and no other", () => {
+    // A key in brackets is one, where `__proto__: …` would set the prototype.
+    const written = canonicalCbor({ a: 1, ["__proto__"]: { epoch: 1 } });
+    const read = decodeCanonicalCbor(written);
+    assert(isCborMap(read));
+    expect(Object.keys(read).sort()).toEqual(["__proto__", "a"]);
+    for (const name of ["epoch", "toString", "constructor"]) expect(name in read, name).toBe(false);
+    expect(hex(canonicalCbor(read))).toBe(hex(written));
+  });
+
+  it("a map is told from the other values", () => {
+    expect(isCborMap({})).toBe(true);
+    for (const other of [undefined, 1, 1n, "a", [], [{}], new Uint8Array(1)]) expect(isCborMap(other)).toBe(false);
   });
 
   it("decoder rejects trailing bytes", () => {

@@ -16,7 +16,7 @@ import {
   type ReceiptCommitment,
 } from "../../src/wire/receipts.ts";
 import { hexEncode } from "../../src/wire/hex.ts";
-import { canonicalCbor, type ReceiptCborValue } from "../../src/wire/receipts-cbor.ts";
+import { canonicalCbor, type ReceiptCborMap, type ReceiptCborValue } from "../../src/wire/receipts-cbor.ts";
 
 // ── Test fixtures ─────────────────────────────────────────────────────────
 //
@@ -195,6 +195,39 @@ describe("a commitment is read whole", () => {
     // Any value of a byte of the five hashes or of the nonce is a
     // commitment's, and so are some of a time's, a status' and an epoch's.
     expect(read).toBeGreaterThan(256 * (5 * 32 + 16));
+  });
+
+  // A key in brackets is one, where `__proto__: …` would set the prototype.
+  it.each([
+    ["one the spec does not name",             { other: 1 }],
+    ["__proto__, which every object has",      { ["__proto__"]: 1 }],
+    ["__proto__, naming a map",                { ["__proto__"]: { epoch: 2 } }],
+    ["epoch, with a byte order mark before it", { "\uFEFFepoch": 1 }],
+  ] as const)("a key beside a commitment's own is refused, whichever it is: %s", (_which, more) => {
+    const commitment = { ...commitmentCborMap(makeCommitment()), ...more };
+    const refusal = { ok: false, reason: `commitment has unexpected keys: ${JSON.stringify(Object.keys(more))}` };
+    expect(decodeCommitment(canonicalCbor(commitment))).toEqual(refusal);
+    expect(decodeReceiptBytes(canonicalCbor({ commitment, signature: new Uint8Array(64) }))).toEqual(refusal);
+  });
+
+  it("a key a commitment requires is there as the spec writes it, or is missing", () => {
+    const { epoch, ...others } = commitmentCborMap(makeCommitment());
+    assert(epoch !== undefined);
+    expect(decodeCommitment(canonicalCbor({ ...others, "\uFEFFepoch": epoch })))
+      .toEqual({ ok: false, reason: "commitment missing required key 'epoch'" });
+    expect(decodeCommitment(canonicalCbor({ ["__proto__"]: { ...others, epoch } })))
+      .toEqual({ ok: false, reason: "commitment missing required key 'actor_fp'" });
+  });
+
+  it("a receipt holds its two keys, and any other is refused, whichever it is", () => {
+    const receipt = { commitment: commitmentCborMap(makeCommitment()), signature: new Uint8Array(64) };
+    expect(decodeReceiptBytes(canonicalCbor(receipt)).ok).toBe(true);
+    const others: ReceiptCborMap[] = [{ other: 1 }, { ["__proto__"]: 1 }, { ["__proto__"]: { other: 1 } }];
+    for (const more of others) {
+      const keys = JSON.stringify([...Object.keys(receipt), ...Object.keys(more)].sort());
+      expect(decodeReceiptBytes(canonicalCbor({ ...receipt, ...more })))
+        .toEqual({ ok: false, reason: `receipt envelope has unexpected keys: ${keys}` });
+    }
   });
 });
 

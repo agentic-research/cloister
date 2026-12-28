@@ -191,6 +191,8 @@ test("it signs nothing the gateway's reader does not read as a commitment of its
     ["a map without a key §2.1 requires", canonicalCbor(withoutNonce)],
     ["a status written in more bytes than it takes", longStatus],
     ["a time past 2^53 - 1 ms", canonicalCbor({ ...map, timestamp_ms: 2n ** 53n })],
+    // In brackets it is a key, where `__proto__: 1` would set the prototype.
+    ["a key every object has", canonicalCbor({ ...map, ["__proto__"]: 1 })],
   ]) {
     const read = decodeCommitment(bytes);
     assert.equal(read.ok, false, what);
