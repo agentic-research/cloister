@@ -57,7 +57,8 @@ import { fileURLToPath } from "node:url";
 
 import ts from "typescript";
 
-import { gatewayCode } from "./lib/gateway-program.mjs";
+import { constraintOf, gatewayCode, keyNames, propertyNames } from "./lib/gateway-program.mjs";
+import { lineOf, quotedText } from "./lib/scripts.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -130,11 +131,6 @@ export function collectVaultIdSources(root = REPO_ROOT) {
   /** Whether a read by one of `names` may give one of them; `null` is a read by a name that may be any. */
   const readsNameless = (names) => names === null || names.some((name) => nameless.has(name));
 
-  /** What a generic type admits: its constraint, or `undefined` for one that admits anything. */
-  const constraintOf = (type) => {
-    const constraint = checker.getBaseConstraintOfType(type);
-    return constraint === undefined || constraint === type ? undefined : constraint;
-  };
   const [vaultClass] = checker.getTypeArguments(vaultNamespace);
   /**
    * Whether a namespace whose class is `type` may be the vault's: its class
@@ -146,7 +142,7 @@ export function collectVaultIdSources(root = REPO_ROOT) {
   const classMayBeVault = (type) => {
     if (type.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Any | ts.TypeFlags.Unknown)) return true;
     if (type.flags & ts.TypeFlags.Instantiable) {
-      const constraint = constraintOf(type);
+      const constraint = constraintOf(type, checker);
       return constraint === undefined || classMayBeVault(constraint);
     }
     if (type.isUnion()) return type.types.some(classMayBeVault);
@@ -158,7 +154,7 @@ export function collectVaultIdSources(root = REPO_ROOT) {
     // A value the checker cannot type is outside what this reads, and `never` is no value.
     if (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Never)) return false;
     if (type.flags & ts.TypeFlags.Instantiable) {
-      const constraint = constraintOf(type);
+      const constraint = constraintOf(type, checker);
       return constraint === undefined || mayBeVault(constraint);
     }
     if (type.isUnion()) return type.types.some(mayBeVault);
@@ -169,28 +165,6 @@ export function collectVaultIdSources(root = REPO_ROOT) {
     // the vault's namespace and more.
     return checker.isTypeAssignableTo(vaultNamespace, type) || checker.isTypeAssignableTo(type, vaultNamespace);
   };
-  /**
-   * The names a key of `type` may be: a string or number literal's value, each
-   * member's of a union, and a generic key's constraint's. A symbol or a number
-   * names no member a name does. `null` is any name: a key of any other type
-   * (`string`, a template literal) may be.
-   */
-  const keyNames = (type) => {
-    if (type.isUnion()) {
-      const each = type.types.map(keyNames);
-      return each.includes(null) ? null : each.flat();
-    }
-    if (type.isStringLiteral() || type.isNumberLiteral()) return [String(type.value)];
-    if (type.flags & (ts.TypeFlags.ESSymbolLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BigIntLike | ts.TypeFlags.Never)) return [];
-    if (type.flags & ts.TypeFlags.Instantiable) {
-      const constraint = constraintOf(type);
-      return constraint === undefined ? null : keyNames(constraint);
-    }
-    return null;
-  };
-  /** The names a property name gives: the one written, or a computed one's key names. */
-  const namesOf = (name) => (ts.isComputedPropertyName(name) ? keyNames(checker.getTypeAtLocation(name.expression)) : [name.text]);
-
   /** Whether the object literal `node` is a destructuring assignment's target, or lies in one. */
   const assignedTo = (node) => {
     const parent = node.parent;
@@ -204,10 +178,7 @@ export function collectVaultIdSources(root = REPO_ROOT) {
 
   const violations = [];
   for (const { rel, sourceFile } of files) {
-    const report = (node) => {
-      const line = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1;
-      violations.push({ at: `${rel}:${line}`, text: node.getText(sourceFile).replace(/\s+/g, " ").slice(0, 120) });
-    };
+    const report = (node) => violations.push({ at: `${rel}:${lineOf(node)}`, text: quotedText(node) });
     /** Reports `node` when it reads, by one of `names`, a member that makes a nameless id from a value of `type` that may be the vault's namespace. */
     const read = (node, type, names) => {
       if (readsNameless(names) && mayBeVault(checker.getNonNullableType(type))) report(node);
@@ -216,11 +187,11 @@ export function collectVaultIdSources(root = REPO_ROOT) {
       if (ts.isPropertyAccessExpression(node)) {
         read(node, checker.getTypeAtLocation(node.expression), [node.name.text]);
       } else if (ts.isElementAccessExpression(node)) {
-        read(node, checker.getTypeAtLocation(node.expression), keyNames(checker.getTypeAtLocation(node.argumentExpression)));
+        read(node, checker.getTypeAtLocation(node.expression), keyNames(checker.getTypeAtLocation(node.argumentExpression), checker));
       } else if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent) && !node.dotDotDotToken) {
-        read(node, checker.getTypeAtLocation(node.parent), namesOf(node.propertyName ?? node.name));
+        read(node, checker.getTypeAtLocation(node.parent), propertyNames(node.propertyName ?? node.name, checker));
       } else if ((ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) && assignedTo(node.parent)) {
-        read(node, checker.getTypeOfAssignmentPattern(node.parent), namesOf(node.name));
+        read(node, checker.getTypeOfAssignmentPattern(node.parent), propertyNames(node.name, checker));
       }
       ts.forEachChild(node, visit);
     };

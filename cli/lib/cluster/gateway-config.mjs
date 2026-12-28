@@ -37,6 +37,7 @@
 
 import { createHash } from "node:crypto";
 
+import { isRecord } from "../../../src/wire/json-object.ts";
 import { CODE, COMMENT, STRING, enclosingStruct, lex, lineOf, lineStart, listStructs, markerLines, plainString, structFields } from "./capnp-text.mjs";
 import { GATEWAY_BINDINGS, GATEWAY_DIRECTORY, GATEWAY_FILES, GATEWAY_IMPORT_PATH, GATEWAY_MOUNT, GATEWAY_WORKER, gatewayHost } from "./gateway-host.mjs";
 import { envSource } from "./connections.mjs";
@@ -352,7 +353,7 @@ export function gatewayServiceBindings(template, cluster) {
  * @returns {Array<{field: string, name: string}>}
  */
 function declaredTextNames(declaration) {
-  if (declaration === null || typeof declaration !== "object" || Array.isArray(declaration)) {
+  if (!isRecord(declaration)) {
     throw new TypeError(
       `the render takes the declaration its config embeds, gateway/gateway.json, as an object, and binds the names it gives; ` +
         `it was given ${declaration === null ? "null" : Array.isArray(declaration) ? "an array" : typeof declaration} (ADR-0090 §8)`,

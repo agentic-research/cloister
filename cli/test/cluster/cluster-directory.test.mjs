@@ -37,9 +37,8 @@ import { generateClusterArtifacts } from "../../lib/cluster/generate.mjs";
 import { readLock } from "../../lib/cluster/lockfile.mjs";
 import { resolveClusterInputs } from "../../lib/cluster/resolve-inputs.mjs";
 import { COMMANDS } from "../../surface.mjs";
-import { parseScript, trackedScripts } from "../../../lint/lib/scripts.mjs";
+import { lineOf, parseScript, trackedScripts } from "../../../lint/lib/scripts.mjs";
 import { isTestFile } from "../../../lint/lib/tracked-files.mjs";
-import { lineOf } from "../../../lint/lib/trust-surface.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const CLOISTER = join(ROOT, "bin/cloister.mjs");

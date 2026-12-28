@@ -24,6 +24,7 @@
 // The mappings and specs are imported, not read from disk next to this file,
 // so that a bundler carries them: `cloister inspect` ships as one file
 // (gen/bundle.mjs), and there is no directory beside it to read from.
+import { isRecord, ownMember } from "../../../src/wire/json-object.ts";
 import cloudflareMapping from "./mappings/cloudflare.json" with { type: "json" };
 import googleMapping from "./mappings/google.json" with { type: "json" };
 import kubernetesMapping from "./mappings/kubernetes.json" with { type: "json" };
@@ -78,12 +79,9 @@ const registerSources = (mapping) => {
 const WORKER_TYPE = "cloudflare_workers_script";
 const BINDING_RELATIONS = CLOUDFLARE_MAPPING.bindingRelations;
 
-/**
- * Own-property lookups only. A resource or binding type comes from the
- * document, and `toString` or `constructor` must not find Object.prototype.
- */
-const own = (table, key) => (typeof key === "string" && Object.hasOwn(table, key) ? table[key] : undefined);
-const relationsFor = (binding) => own(BINDING_RELATIONS, binding?.type) ?? [];
+// A resource or binding type comes from the document, and `toString` or
+// `constructor` must not find Object.prototype: a table is read by `ownMember`.
+const relationsFor = (binding) => ownMember(BINDING_RELATIONS, binding?.type) ?? [];
 /**
  * The mappings one run reads with, validated before they are put here.
  * Cloister's own (SHIPPED) are the default. A checkout's entries make another
@@ -95,7 +93,7 @@ export function makeRegistry(mappings) {
   for (const mapping of list) registerSources(mapping);
   const mappedType = (type) => {
     for (const mapping of list) {
-      const entry = own(mapping.types, type);
+      const entry = ownMember(mapping.types, type);
       if (entry) return entry;
     }
     return undefined;
@@ -135,21 +133,21 @@ function entryIn(mappings, mappedTypeIn, resource) {
   for (const mapping of mappings) {
     const object = heldObject(mapping, resource.type);
     if (!object) continue;
-    const value = own(resource.values, object.attr);
+    const value = ownMember(resource.values, object.attr);
     // A resource marked whole (malformed markers are read as that) marks its object whole.
-    const marker = isRecord(resource.markers) ? own(resource.markers, object.attr) : resource.markers;
+    const marker = isRecord(resource.markers) ? ownMember(resource.markers, object.attr) : resource.markers;
     const unread = { skipped: `${resource.type} (kind not stated)` };
-    if (!value || typeof value !== "object" || Array.isArray(value)) return unread;
+    if (!isRecord(value)) return unread;
     // The whole object marked sensitive, or a marker of any other shape: nothing in it is read.
-    if (marker !== undefined && marker !== false && (marker === null || typeof marker !== "object" || Array.isArray(marker))) return unread;
+    if (marker !== undefined && marker !== false && !isRecord(marker)) return unread;
     const values = [];
     for (const field of object.by) {
-      const at = own(value, field);
+      const at = ownMember(value, field);
       if (typeof at !== "string" || !/^\S+$/.test(at) || isMarked(marker?.[field])) return unread;
       values.push(at);
     }
     const type = objectType(resource.type, values);
-    const entry = own(mapping.types, type);
+    const entry = ownMember(mapping.types, type);
     if (!entry) return { skipped: type };
     return {
       entry,
@@ -172,11 +170,9 @@ const NAME_IS_SCRIPT_NAME = new Set(["wrangler_worker", "cloudflare_worker"]);
  * A scalar path reads through it. A list of none, or of several, has no one
  * value for a scalar path, so it reads as absent.
  */
-const single = (o) => (Array.isArray(o) ? (o.length === 1 ? o[0] : undefined) : o);
-const getPath = (obj, path) => path.split(".").reduce((o, k) => {
-  const at = single(o);
-  return at && typeof at === "object" ? at[k] : undefined;
-}, obj);
+export const single = (o) => (Array.isArray(o) ? (o.length === 1 ? o[0] : undefined) : o);
+/** The value at `path` in `values`, or undefined. */
+export const getPath = (values, path) => path.split(".").reduce((value, name) => ownMember(single(value), name), values);
 
 /**
  * The marker for the value at `path`, walked beside the value.
@@ -209,7 +205,6 @@ function unwrapMarker(marker) {
   return isRecord(marker) ? marker : leafOf(marker);
 }
 
-const isRecord = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 /** A marker that marks its whole value: UNKNOWN says why, and any other is read as `true`. */
 const leafOf = (marker) => (marker === UNKNOWN ? UNKNOWN : true);
 const isLeaf = (marker) => marker === true || marker === UNKNOWN;
@@ -239,7 +234,7 @@ function unset(written, path) {
   const key = parts.pop();
   let block = written;
   for (const part of parts) {
-    const inner = isRecord(block) && Object.hasOwn(block, part) ? block[part] : undefined;
+    const inner = ownMember(block, part);
     if (!Array.isArray(inner) || inner.length !== 1) return false;
     block = inner[0];
   }
@@ -266,7 +261,7 @@ function readPath(values, markers, path, written) {
   const m = parts.length ? unwrapMarker(markerAt(markers, parts.join("."))) : markers;
   const value = pickPublic(v, m, [key])[key];
   if (value !== undefined) return { value };
-  const why = scalarReason(isRecord(m) ? (Object.hasOwn(m, key) ? m[key] : undefined) : m);
+  const why = scalarReason(isRecord(m) ? ownMember(m, key) : m);
   if (why === undefined || (why === AFTER_APPLY && unset(written, path))) return {};
   return { withheld: why };
 }
@@ -317,7 +312,7 @@ function rowsAt(values, markers, segments, modes = [], expressions = undefined) 
     for (const { value, marker, at, under, written } of level) {
       // A row marked whole: the list under it is not read at all.
       if (isLeaf(marker)) { hold(at, marker, true); continue; }
-      if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+      if (!isRecord(value)) continue;
       const inner = value[segment];
       const innerMarker = marker?.[segment];
       // A list marked whole. One the plan knows only after apply has no value here at all.
@@ -331,7 +326,7 @@ function rowsAt(values, markers, segments, modes = [], expressions = undefined) 
         continue;
       }
       if (isRecord(innerMarker)) { hold(at, true, true); continue; }
-      const writtenInner = isRecord(written) && Object.hasOwn(written, segment) ? written[segment] : undefined;
+      const writtenInner = ownMember(written, segment);
       const paired = Array.isArray(writtenInner) && writtenInner.length === inner.length && (inner.length <= 1 || modes[depth] === "list");
       inner.forEach((item, index) => {
         if (Array.isArray(innerMarker) && index >= innerMarker.length) { hold(at, true, false); return; }
@@ -387,10 +382,7 @@ export const reasonOf = (reasons) => {
 };
 
 /** Why a fact's attribute at `path` (a read, strings or maps path, or its name) was not read, or undefined. */
-export const pathWithheld = (fact, path) => {
-  const paths = fact.attrs.withheld?.paths;
-  return paths && Object.hasOwn(paths, path) ? paths[path] : undefined;
-};
+export const pathWithheld = (fact, path) => ownMember(fact.attrs.withheld?.paths, path);
 
 /** The ONE generic importer: a resource of a mapped type in, a fact out. */
 export function importResource(resource, entry, references, expressions) {
@@ -477,7 +469,7 @@ export function importResource(resource, entry, references, expressions) {
         const keyMarkers = mapMarker ?? {};
         const kept = {};
         for (const key of new Set([...Object.keys(values), ...Object.keys(keyMarkers)])) {
-          const keyWhy = scalarReason(Object.hasOwn(keyMarkers, key) ? keyMarkers[key] : undefined);
+          const keyWhy = scalarReason(ownMember(keyMarkers, key));
           if (keyWhy !== undefined) hidden[`${path}.${key}`] = keyWhy;
           else if (Object.hasOwn(values, key) && values[key] !== null) kept[key] = values[key];
         }
@@ -501,14 +493,14 @@ export function importResource(resource, entry, references, expressions) {
       continue;
     }
     const map = getPath(values, path);
-    if (!map || typeof map !== "object" || Array.isArray(map)) continue;
+    if (!isRecord(map)) continue;
     const pairs = Object.entries(map).filter(([, v]) => typeof v === "string");
     if (pairs.length) (attrs.maps ??= {})[path] = Object.fromEntries(pairs);
   }
   // Configuration references (plan documents), for the attributes the mapping names only.
   const kept = {};
   for (const attr of entry.referenceAttrs ?? []) {
-    const addresses = references && Object.hasOwn(references, attr) ? references[attr] : undefined;
+    const addresses = ownMember(references, attr);
     if (Array.isArray(addresses) && addresses.length) kept[attr] = addresses;
   }
   if (Object.keys(kept).length) attrs.references = kept;

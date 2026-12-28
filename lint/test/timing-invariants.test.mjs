@@ -14,7 +14,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { withoutRepositoryVariables } from "../../cli/lib/git-env.mjs";
-import { CLOISTER, RECORDED, locateNotme, notmeResult, timingProblems } from "../timing-invariants.mjs";
+import { CLOISTER, RECORDED, notmeResult, timingProblems } from "../timing-invariants.mjs";
 import { gitEnv, gitIn, repository } from "./fixtures/repository.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -192,25 +192,4 @@ test("the working tree is not read: a change no commit holds is not notme's", (t
   const { root, record } = notmeCheckout(t);
   writeFileSync(resolve(root, RECORDED.path), notmeFile("1"));
   assert.deepEqual(notmeResult(root, { record, env: gitEnv() }), { verdict: "satisfied", at: record.commit, problems: [] });
-});
-
-test("the checkout is the one NOTME_REPO names, else the directory beside this repository", (t) => {
-  const dir = mkdtempSync(resolve(tmpdir(), "timing-lint-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const repoRoot = resolve(dir, "cloister");
-  mkdirSync(repoRoot);
-  const sibling = resolve(dir, "notme");
-  assert.deepEqual(locateNotme({ env: {}, repoRoot }), {
-    root: null,
-    why: `no NOTME_REPO set and no notme checkout at ${sibling}`,
-  });
-  mkdirSync(sibling);
-  assert.deepEqual(locateNotme({ env: {}, repoRoot }), { root: sibling, why: null });
-  const named = resolve(dir, "elsewhere");
-  assert.deepEqual(locateNotme({ env: { NOTME_REPO: named }, repoRoot }), {
-    root: null,
-    why: `NOTME_REPO=${named} names nothing`,
-  });
-  mkdirSync(named);
-  assert.deepEqual(locateNotme({ env: { NOTME_REPO: named }, repoRoot }), { root: named, why: null });
 });

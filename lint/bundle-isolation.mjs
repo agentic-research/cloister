@@ -232,8 +232,9 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { resolve, dirname, relative } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
+import { isRecord } from "../src/wire/json-object.ts";
 import { isCanonicalAbsolutePath, isCanonicalPrefix } from "../cli/lib/canonical-path.mjs";
 import { declaredDimensions } from "../cli/lib/cluster/confinement.mjs";
 import { CONFINEMENT_VERSION } from "../cli/lib/harness/confinement-lattice.mjs";
@@ -251,7 +252,7 @@ import { renderGateway } from "../cli/lib/cluster/generate.mjs";
 import { parseTomlToCluster } from "../cli/lib/cluster/toml-to-cluster.mjs";
 import { UNWIRED_ADDRESS, configConnections, configHost, inputBindings } from "../cli/lib/cluster/workerd-bindings.mjs";
 import { NO_NETWORK_SERVICE, noNetworkServiceValue } from "../cli/lib/cluster/workerd-no-network.mjs";
-import { recipeNames } from "../gen/recipes.mjs";
+import { clusterDirectories, loadCluster } from "./lib/clusters.mjs";
 import { namedExits, retiredLabel, staleCitations } from "./lib/citations.mjs";
 import { trackedFiles } from "./lib/tracked-files.mjs";
 import { dateProblems, flagsAt } from "./lib/workerd-flags.mjs";
@@ -282,36 +283,6 @@ const CONFINEMENT_SCHEMA = resolve(SOURCE_REPO, "test/fixtures/llo-confinement-v
 // union it sets ("worker", "network", "external", "disk"), or "unspecified".
 function serviceKind(serviceEntry) {
   return Object.keys(serviceEntry ?? {}).find((key) => key !== "name") ?? "unspecified";
-}
-
-// Load the cluster object from `src/generated/cluster.ts` via dynamic
-// import. cluster.ts is the canonical derived artifact (ADR-0025); the
-// drift gate `task cluster:ts:check-drift` ensures it matches the
-// authoritative cluster.toml.
-//
-// Node strips the file's types as it imports it.
-//
-// CLUSTER_TS env-var overrides the default path — used by the test
-// harness to point at a synthesized fixture.
-async function loadCluster() {
-  const clusterTsPath = process.env.CLUSTER_TS ?? resolve(REPO, "src/generated/cluster.ts");
-  if (!existsSync(clusterTsPath)) {
-    throw new Error(
-      `cluster source not found at ${clusterTsPath} — run \`task cluster:ts\` ` +
-        `(or set CLUSTER_TS to point at a generated cluster.ts)`,
-    );
-  }
-  try {
-    const mod = await import(pathToFileURL(clusterTsPath).href);
-    if (!mod.cluster) {
-      throw new Error(`${clusterTsPath} does not export 'cluster'`);
-    }
-    return mod.cluster;
-  } catch (e) {
-    throw new Error(
-      `failed to load cluster source from ${clusterTsPath}: ${e.message}`,
-    );
-  }
 }
 
 /** A failure of the toolchain the rail runs on, not of what it reads: exit 2. */
@@ -719,7 +690,6 @@ function checkInvariant21(config, unset, violations) {
  * @returns {string[]}
  */
 function differingPaths(a, b, at = "") {
-  const isRecord = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
   if (!isRecord(a) || !isRecord(b)) return isDeepStrictEqual(a, b) ? [] : [at];
   return [...new Set([...Object.keys(a), ...Object.keys(b)])]
     .sort()
@@ -1880,7 +1850,6 @@ function checkInvariant10(cluster, ociByInput, warnings, ociByBundle = new Map()
  */
 function confinementDocument(facet) {
   const unread = [];
-  const isTable = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
   const others = (table, prefix, read) => {
     for (const key of Object.keys(table)) if (!read.includes(key)) unread.push(`${prefix}${key}`);
   };
@@ -1892,7 +1861,7 @@ function confinementDocument(facet) {
   const table = (name, read) => {
     const value = facet[name];
     if (value === undefined) return null;
-    if (!isTable(value)) {
+    if (!isRecord(value)) {
       document[name] = value;
       return null;
     }
@@ -1904,7 +1873,7 @@ function confinementDocument(facet) {
   if (fs) {
     document.fs = {
       allow: !Array.isArray(fs.allow) ? fs.allow : fs.allow.map((entry, i) => {
-        if (!isTable(entry)) return entry;
+        if (!isRecord(entry)) return entry;
         others(entry, `fs.allow[${i}].`, ["path", "mode"]);
         const { path, mode = "" } = entry;
         return mode === "" ? path : { path, mode };
@@ -1959,7 +1928,7 @@ function checkInvariant11(cluster, violations, schema) {
     const facet = b.confinement;
     if (facet === undefined || facet === null) continue;
     const where = `bundle "${b.name}" confinement`;
-    if (typeof facet !== "object" || Array.isArray(facet)) {
+    if (!isRecord(facet)) {
       violations.push(`${where} is ${JSON.stringify(facet)}, not a table of the dimensions confinement/v1 names (Inv 11).`);
       continue;
     }
@@ -2246,34 +2215,29 @@ function checkInvariant15(cluster, violations) {
  * The cluster directories this checkout ships, each checked on its own, as
  * each runs on its own (ADR-0090 §8): this checkout's, whose cluster the rail
  * reads from src/generated/cluster.ts (CLUSTER_TS points a test at its own),
- * and each recipe's (`recipeNames`), which `cloister init` copies into a
- * scaffold. Each brings its cluster, the lock beside it (a recipe ships none,
- * so it pins nothing), and the workerd config its cluster.toml renders,
- * gateway/config.capnp.
+ * and each recipe's. Each brings its cluster, the lock beside it (a cluster
+ * that declares no input has none, and pins nothing), and the workerd config
+ * its cluster.toml renders, gateway/config.capnp.
  */
-function clusterDirectories() {
+function shippedClusters() {
   const own = {
     label: "",
     root: REPO,
     source: "src/generated/cluster.ts",
-    load: loadCluster,
+    load: () => loadCluster(REPO),
     lockfile: process.env.CLOISTER_LOCKFILE ?? resolve(REPO, "cluster.lock.toml"),
   };
-  const recipes = resolve(REPO, "recipes");
-  if (!existsSync(recipes)) return [own];
-  return [
-    own,
-    ...recipeNames(recipes).map((name) => {
-      const root = resolve(recipes, name);
-      return {
-        label: `recipes/${name}`,
-        root,
-        source: "cluster.toml",
-        load: () => parseTomlToCluster(readFileSync(resolve(root, "cluster.toml"), "utf8")),
-        lockfile: resolve(root, "cluster.lock.toml"),
-      };
-    }),
-  ];
+  return clusterDirectories(REPO).map((directory) => {
+    if (directory === ".") return own;
+    const root = resolve(REPO, directory);
+    return {
+      label: directory,
+      root,
+      source: "cluster.toml",
+      load: () => parseTomlToCluster(readFileSync(resolve(root, "cluster.toml"), "utf8")),
+      lockfile: resolve(root, "cluster.lock.toml"),
+    };
+  });
 }
 
 /**
@@ -2507,7 +2471,7 @@ async function main() {
 
   const results = [];
   try {
-    for (const directory of clusterDirectories()) results.push({ directory, ...(await checkDirectory(directory, shared)) });
+    for (const directory of shippedClusters()) results.push({ directory, ...(await checkDirectory(directory, shared)) });
   } catch (e) {
     if (!(e instanceof ToolchainError)) throw e;
     console.error(`lint-bundle-isolation: ${e.message}`);

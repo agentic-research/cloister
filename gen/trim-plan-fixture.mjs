@@ -32,33 +32,22 @@
 
 import { readFileSync, writeFileSync } from "node:fs";
 
+import { getPath, single } from "../cli/lib/facts/cloudflare.mjs";
 import { expandMapping } from "../cli/lib/facts/mapping.mjs";
+import { sortKeys } from "../cli/lib/facts/object-spec.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
+import { isRecord, ownMember } from "../src/wire/json-object.ts";
 
 const FACTS = new URL("../cli/lib/facts/mappings/", import.meta.url);
 // The Kubernetes mapping is not here: its plans render single nested blocks as
 // lists of one, which this trimmer's path walk does not follow. Its fixture
 // is kept whole (`--whole`).
 const MAPPINGS = ["cloudflare.json", "google.json"].map((f) => expandMapping(JSON.parse(readFileSync(new URL(f, FACTS), "utf8"))));
-const own = (table, key) => (Object.hasOwn(table, key) ? table[key] : undefined);
-const entryOf = (type) => MAPPINGS.map((m) => own(m.types, type)).find(Boolean);
-
-function sortKeys(value) {
-  if (Array.isArray(value)) return value.map(sortKeys);
-  if (value && typeof value === "object") {
-    return Object.fromEntries(Object.keys(value).sort().map((k) => [k, sortKeys(value[k])]));
-  }
-  return value;
-}
+const entryOf = (type) => MAPPINGS.map((m) => ownMember(m.types, type)).find(Boolean);
 
 // A single nested block is rendered as a list of one. A scalar path reads
-// through it, and is written back in the same shape, so the trimmed document
-// is still what the tool renders.
-const single = (o) => (Array.isArray(o) ? (o.length === 1 ? o[0] : undefined) : o);
-const getPath = (obj, path) => path.split(".").reduce((o, k) => {
-  const at = single(o);
-  return at && typeof at === "object" ? at[k] : undefined;
-}, obj);
+// through it (`getPath`), and is written back in the same shape, so the
+// trimmed document is still what the tool renders.
 function setPath(obj, path, value, source) {
   const parts = path.split(".");
   const last = parts.pop();
@@ -76,7 +65,7 @@ function setPath(obj, path, value, source) {
   level[last] = value;
 }
 const pick = (row, keys) =>
-  row && typeof row === "object" && !Array.isArray(row)
+  isRecord(row)
     ? Object.fromEntries(keys.filter((k) => Object.hasOwn(row, k)).map((k) => [k, row[k]]))
     : row;
 
@@ -197,8 +186,7 @@ function merge(a, b) {
   if (a === undefined) return b;
   if (b === undefined) return a;
   if (Array.isArray(a) && Array.isArray(b)) return Array.from({ length: Math.max(a.length, b.length) }, (_, i) => merge(a[i], b[i]));
-  const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
-  if (isObject(a) && isObject(b)) {
+  if (isRecord(a) && isRecord(b)) {
     const out = { ...a };
     for (const [key, value] of Object.entries(b)) out[key] = merge(a[key], value);
     return out;
@@ -227,8 +215,7 @@ function changesOf(plan, kept, reduceUnknown) {
     .filter((c) => c?.mode === "managed" && kept.has(c.address) && !Object.hasOwn(c, "deposed"))
     .map((c) => {
       const unknown = c.change?.after_unknown;
-      const isObject = unknown !== null && typeof unknown === "object" && !Array.isArray(unknown);
-      return { address: c.address, mode: c.mode, type: c.type, name: c.name, change: { after_unknown: isObject ? reduceUnknown(unknown, c.type) : unknown } };
+      return { address: c.address, mode: c.mode, type: c.type, name: c.name, change: { after_unknown: isRecord(unknown) ? reduceUnknown(unknown, c.type) : unknown } };
     });
 }
 

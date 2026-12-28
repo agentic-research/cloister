@@ -12,7 +12,7 @@
 import { isBuiltin } from "node:module";
 import ts from "typescript";
 
-import { parseScript } from "./scripts.mjs";
+import { lineOf, parseScript } from "./scripts.mjs";
 
 /**
  * `process`'s functions that load code by a name or a path given at run time,
@@ -39,7 +39,7 @@ export function readImports(file, text) {
   const source = parseScript(file, text);
   const specifiers = [];
   const loaders = [];
-  const at = (node) => `${file}:${source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1}`;
+  const at = (node) => `${file}:${lineOf(node)}`;
   const visit = (node) => {
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
       if (!node.importClause?.isTypeOnly) specifiers.push(node.moduleSpecifier.text);

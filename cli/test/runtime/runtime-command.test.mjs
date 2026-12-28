@@ -9,7 +9,6 @@ import { test } from "node:test";
 
 import { main as runtimeMain } from "../../commands/runtime.mjs";
 import { COMMANDS } from "../../surface.mjs";
-import { DEFAULT_CHANNEL_DIR } from "../../lib/cluster/connections.mjs";
 import { DEFAULT_SYMLINKS } from "../../lib/runtime/rootfs-lock.mjs";
 
 const LLO = { CLOISTER_LLO_CONTROL_SOCKET: "/run/llo.sock" };
@@ -48,10 +47,9 @@ async function runtime(argv, deps = {}) {
   return { code, out: out.join("\n"), err: err.join("\n"), reached };
 }
 
-test("a default the declaration states is the one the code applies when called without it", () => {
-  const flag = (command, name) => COMMANDS.find((c) => c.name === command).flags.find((f) => f.flag === name);
-  assert.equal(flag("runtime plan", "--channel-dir").default, DEFAULT_CHANNEL_DIR);
-  assert.equal(flag("runtime import", "--symlinks").default, DEFAULT_SYMLINKS);
+test("an import told nothing of links keeps them as a lock row that says nothing of links means", () => {
+  const { flags } = COMMANDS.find((c) => c.name === "runtime import");
+  assert.equal(flags.find((f) => f.flag === "--symlinks").default, DEFAULT_SYMLINKS);
 });
 
 test("a command line is refused before any provider is asked, whichever provider is set", async () => {

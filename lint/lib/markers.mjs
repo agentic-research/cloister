@@ -42,3 +42,8 @@ export function markersIn(source, marker) {
   }
   return list;
 }
+
+/** The markers in a script that exempt what they stand by: each gives its reason, and one that gives none exempts nothing. */
+export function exemptionsIn(source, marker) {
+  return markersIn(source, marker).filter(({ reason }) => reason !== "");
+}

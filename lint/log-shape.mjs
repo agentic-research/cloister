@@ -38,8 +38,9 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
 import { namesGlobal } from "./lib/gateway-program.mjs";
-import { markersIn } from "./lib/markers.mjs";
-import { isJsonStringify, isWrapper, lineOf, trustSurface, unwrapped } from "./lib/trust-surface.mjs";
+import { exemptionsIn } from "./lib/markers.mjs";
+import { lineOf } from "./lib/scripts.mjs";
+import { isJsonStringify, isWrapper, trustSurface, unwrapped } from "./lib/trust-surface.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -102,7 +103,7 @@ function isStructured(call, checker) {
  * @returns {{ rel: string, line: number }[]}
  */
 export function unstructuredLogs(rel, sourceFile, checker) {
-  const markers = markersIn(sourceFile, ALLOW_MARKER).filter((marker) => marker.reason !== "");
+  const markers = exemptionsIn(sourceFile, ALLOW_MARKER);
   const out = [];
   const visit = (node) => {
     if (ts.isIdentifier(node) && !inTypeQuery(node) && namesGlobal(node, "console", checker)) {

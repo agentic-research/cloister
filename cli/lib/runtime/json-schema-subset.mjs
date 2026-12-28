@@ -28,6 +28,8 @@
 // The same rule applies to `$ref`: only local `#/$defs/<name>` is resolvable,
 // and anything else throws rather than resolving to undefined and passing.
 
+import { isRecord, ownMember } from "../../../src/wire/json-object.ts";
+
 /** Keywords with no validation effect. Present, allowed, ignored deliberately. */
 const ANNOTATIONS = new Set(["$schema", "$id", "title", "description", "$comment", "default", "examples"]);
 
@@ -101,15 +103,12 @@ function admitsType(value, branch, root) {
   return branch.type === undefined || matchesType(value, branch.type);
 }
 
-/** Whether `value` is a schema written as an object, not as a boolean. */
-const isSchemaObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
-
 /**
  * Refuses a schema written as neither an object nor a boolean, and one that
  * uses a keyword this file does not implement.
  */
 function refuseUnimplemented(schema, path) {
-  if (!isSchemaObject(schema)) {
+  if (!isRecord(schema)) {
     throw new UnsupportedSchemaError(`schema at ${path} is ${JSON.stringify(schema)}, neither an object nor a boolean`);
   }
   for (const key of Object.keys(schema)) {
@@ -129,14 +128,6 @@ function refuseUnimplemented(schema, path) {
   }
 }
 
-/**
- * `object[name]` when `object` has it as its own property, else undefined. A
- * document's names and a ref's are read here, so a name an object inherits
- * (`constructor`, `toString`) is no property and no definition.
- */
-const own = (object, name) =>
-  (object !== undefined && object !== null && Object.hasOwn(object, name) ? object[name] : undefined);
-
 function resolveRef(ref, root) {
   const m = /^#\/\$defs\/([A-Za-z0-9_-]+)$/.exec(ref);
   if (!m) {
@@ -144,7 +135,7 @@ function resolveRef(ref, root) {
       `only local "#/$defs/<name>" refs are resolvable, got ${JSON.stringify(ref)}`,
     );
   }
-  const target = own(root.$defs, m[1]);
+  const target = ownMember(root.$defs, m[1]);
   if (target === undefined) {
     throw new UnsupportedSchemaError(`$ref ${JSON.stringify(ref)} resolves to nothing`);
   }
@@ -225,7 +216,7 @@ export function validate(value, schema, { root = schema, path = "$" } = {}) {
       if (!Object.hasOwn(value, req)) errors.push(`${path}: missing required property ${JSON.stringify(req)}`);
     }
     for (const [k, v] of Object.entries(value)) {
-      const sub = own(schema.properties, k);
+      const sub = ownMember(schema.properties, k);
       if (sub !== undefined) {
         errors.push(...validate(v, sub, { root, path: `${path}.${k}` }));
       } else if (schema.additionalProperties === false) {
@@ -234,7 +225,7 @@ export function validate(value, schema, { root = schema, path = "$" } = {}) {
         // A schema here applies to every property `properties` does not name.
         // It used to be read as "anything goes", which is the ignored
         // constraint this file exists to refuse: a map's values went unchecked.
-        if (!isSchemaObject(schema.additionalProperties)) {
+        if (!isRecord(schema.additionalProperties)) {
           throw new UnsupportedSchemaError(`schema at ${path} has an additionalProperties that is neither a boolean nor a schema`);
         }
         errors.push(...validate(v, schema.additionalProperties, { root, path: `${path}.${k}` }));
@@ -315,7 +306,7 @@ export function propertyPaths(schema, { root = schema } = {}) {
       }
       const extra = node.additionalProperties;
       if (extra !== undefined && typeof extra !== "boolean") {
-        if (!isSchemaObject(extra)) {
+        if (!isRecord(extra)) {
           throw new UnsupportedSchemaError(`schema at ${where(at)} has an additionalProperties that is neither a boolean nor a schema`);
         }
         paths.add(under(at, "*"));

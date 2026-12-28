@@ -38,6 +38,7 @@ const root = gatewayCheckout(after, {
       "",
       `export const c = "${ASSERTED}";`,
       `export const d = "${ASSERTED}", note = "${ALLOW_MARKER} in a string is no marker";`,
+      `export const e = "${ASSERTED}"; // ${ALLOW_MARKER}`,
       "",
     ].join("\n"),
     "src/after-url.ts": `export const u = "https://example.invalid"; export const c = "${UNKNOWN}";\n`,
@@ -105,11 +106,12 @@ test("an entry's field may be read, and named in a type, a text or a comment", (
   assert.deepEqual([...new Set(checkout().entries.map((v) => v.file))], ["src/minted.ts"]);
 });
 
-test("the allow-marker exempts its own line and the one below, written in a comment", () => {
+test("the allow-marker exempts its own line and the one below, written in a comment that gives a reason", () => {
   // Line 1 carries it and line 3 has it above. Line 6 has it two lines above,
-  // and line 7 has the marker's words in a string, so both are caught: the
-  // exemption is what is doing the work, not some other property of the file.
-  assert.deepEqual(linesIn("src/marked.ts"), [6, 7]);
+  // line 7 has the marker's words in a string, and line 8's gives no reason,
+  // so each is caught: the exemption is what is doing the work, not some
+  // other property of the file.
+  assert.deepEqual(linesIn("src/marked.ts"), [6, 7, 8]);
 });
 
 test("a literal after a `//` in a string is read: a line is not cut there", () => {

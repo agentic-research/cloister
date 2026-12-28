@@ -9,6 +9,8 @@
 // from the lattice because the lattice is algebra the launch path does not
 // run, and this is the form the launch path writes.
 
+import { isRecord } from "../../../src/wire/json-object.ts";
+
 /**
  * §7 canonical JSON: every rule of confinement/v1 §7, as ley-line-open builds
  * the canonical form (`ConfinementManifest::canonical_value`). Keys sorted in
@@ -78,14 +80,6 @@ function listClause(value, order) {
   if (value.length === 0) return undefined;
   if (value.length === 1) return value[0];
   return [...value].sort(order);
-}
-
-/**
- * @param {unknown} value
- * @returns {value is Record<string, unknown>}
- */
-function isRecord(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 /**

@@ -6,6 +6,7 @@
 //
 // The raw `.tfstate` file is a different, undocumented format and is refused.
 
+import { isRecord } from "../../../src/wire/json-object.ts";
 import { atRow, mergeMarkers } from "./facts.mjs";
 
 /** The only document major version this reader understands. */
@@ -24,7 +25,7 @@ export const SUPPORTED_FORMAT_MAJOR = 1;
  * its `resource_changes` mark (ADR-0073, amendment of 2026-12-04).
  */
 export function readShowJson(document) {
-  if (!document || typeof document !== "object" || Array.isArray(document)) {
+  if (!isRecord(document)) {
     throw new Error("the Terraform document is not a JSON object");
   }
   if (typeof document.format_version !== "string") {
@@ -81,7 +82,7 @@ const CONSTANTS = new Set(["string", "number", "boolean"]);
  *                                 anything else it names (a variable, a local)
  */
 function configuredField(expression) {
-  if (!expression || typeof expression !== "object" || Array.isArray(expression)) return undefined;
+  if (!isRecord(expression)) return undefined;
   if (Object.hasOwn(expression, "constant_value")) {
     return CONSTANTS.has(typeof expression.constant_value) ? { constant: expression.constant_value } : undefined;
   }
@@ -112,7 +113,7 @@ function sourcesOf(named) {
  * has no expression for it, so nothing is known.
  */
 export function expressionSources(expression) {
-  if (!expression || typeof expression !== "object" || Array.isArray(expression)) return undefined;
+  if (!isRecord(expression)) return undefined;
   return sourcesOf(expression.references);
 }
 
@@ -127,7 +128,7 @@ export function configuredRows(expressions, path, fields) {
   let level = [{ node: expressions, at: [] }];
   for (const segment of path.split(".")) {
     level = level.flatMap(({ node, at }) => {
-      const inner = node && typeof node === "object" && !Array.isArray(node) ? node[segment] : undefined;
+      const inner = isRecord(node) ? node[segment] : undefined;
       return Array.isArray(inner) ? inner.map((item, index) => ({ node: item, at: [...at, index] })) : [];
     });
   }
@@ -139,7 +140,7 @@ export function configuredRows(expressions, path, fields) {
       let at = node;
       const segments = field.split(".");
       for (const segment of segments.slice(0, -1)) {
-        const inner = at && typeof at === "object" && !Array.isArray(at) ? at[segment] : undefined;
+        const inner = isRecord(at) ? at[segment] : undefined;
         at = Array.isArray(inner) ? inner[0] : undefined;
       }
       const value = configuredField(at && typeof at === "object" ? at[segments.at(-1)] : undefined);
@@ -231,10 +232,8 @@ function deepReferences(expression, key, out = [], list = key) {
 /** A resource's sensitivity markers: an object, or `true` when they are malformed (fail closed). */
 function markersOf(markers) {
   if (markers === undefined) return {};
-  return markers !== null && typeof markers === "object" && !Array.isArray(markers) ? markers : true;
+  return isRecord(markers) ? markers : true;
 }
-
-const isRecord = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
 /**
  * Mark, in each planned resource, what the plan knows only after apply.

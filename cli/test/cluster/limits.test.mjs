@@ -148,8 +148,10 @@ test("cluster.toml is refused for a limit that is not exact, naming the bundle a
     parseTomlToCluster(toml({ limits: 'cpus = "2"' })),
     /cluster\.toml declares "bundles\[\d+\]\.external\.limits\.cpus", which the cluster\.toml schema does not define/,
   );
-  const notATable = toml().replace('executionMode = "process"', 'executionMode = "process"\nlimits = "2"');
-  await assert.rejects(parseTomlToCluster(notATable), /\[bundles\.external\] limits must be a table/);
+  for (const written of ['"2"', "1979-05-27"]) {
+    const notATable = toml().replace('executionMode = "process"', () => `executionMode = "process"\nlimits = ${written}`);
+    await assert.rejects(parseTomlToCluster(notATable), /\[bundles\.external\] limits must be a table/, written);
+  }
 });
 
 test("the round trip keeps limits as written, and writes nothing for none", async () => {

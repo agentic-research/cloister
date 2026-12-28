@@ -13,11 +13,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { locateLlo } from "../lib/recorded-checkout.mjs";
 import { repository } from "./fixtures/repository.mjs";
 import {
   ALLOW_MARKER,
@@ -28,7 +29,6 @@ import {
   citationProblems,
   citationsIn,
   findCitations,
-  lloRoot,
   resolveCitation,
 } from "../spec-citation.mjs";
 
@@ -216,18 +216,12 @@ test("each citation the marker does not allow resolves to a file or directory in
   ]);
 });
 
-test("with no checkout the existence check is skipped, or missing when it is required", (t) => {
+test("with no checkout, or one that holds no spec, the existence check is skipped, or missing when it is required", (t) => {
   const citations = [cited("b/v1/")];
-  assert.deepEqual(citationProblems(citations, { llo: nowhere(t), required: false }), {
-    problems: [],
-    existence: "skipped",
-    allowed: 0,
-  });
-  assert.deepEqual(citationProblems(citations, { llo: nowhere(t), required: true }), {
-    problems: [],
-    existence: "missing",
-    allowed: 0,
-  });
+  for (const llo of [null, nowhere(t)]) {
+    assert.deepEqual(citationProblems(citations, { llo, required: false }), { problems: [], existence: "skipped", allowed: 0 });
+    assert.deepEqual(citationProblems(citations, { llo, required: true }), { problems: [], existence: "missing", allowed: 0 });
+  }
 });
 
 test("the rail fails on what it finds, and on a checkout CI requires and does not have", (t) => {
@@ -244,7 +238,7 @@ test("the rail fails on what it finds, and on a checkout CI requires and does no
 
   const missing = run({ CLOISTER_LLO_ROOT: nowhere(t), CLOISTER_LLO_REQUIRED: "1" });
   assert.equal(missing.status, 1);
-  assert.match(missing.stderr, /CLOISTER_LLO_REQUIRED=1 and no ley-line-open checkout at /);
+  assert.match(missing.stderr, /CLOISTER_LLO_REQUIRED=1, and CLOISTER_LLO_ROOT=\S+ names nothing/);
 
   // A checkout whose spec holds nothing: every citation but the root resolves
   // to nothing there.
@@ -255,9 +249,9 @@ test("the rail fails on what it finds, and on a checkout CI requires and does no
 });
 
 test("every citation the marker does not allow resolves in the real checkout", (t) => {
-  const llo = lloRoot();
-  if (!existsSync(join(llo, SPEC_REAL_SUBPATH))) {
-    t.skip(`no ley-line-open checkout at ${llo} (CI's llo-checked job runs the rail against one)`);
+  const { root: llo, why } = locateLlo();
+  if (llo === null) {
+    t.skip(`${why} (CI's llo-checked job runs the rail against one)`);
     return;
   }
   const report = citationProblems(findCitations(ROOT), { llo, required: true });
@@ -270,9 +264,4 @@ test("every citation the marker does not allow resolves in the real checkout", (
 test("citations resolve under LLO's real subpath, not a guessed one", () => {
   const abs = resolveCitation(`${SPEC_ALIAS}build-cache/v1/README.md`, "/x");
   assert.equal(abs, join("/x", SPEC_REAL_SUBPATH, "build-cache/v1/README.md"));
-});
-
-test("CLOISTER_LLO_ROOT overrides the default checkout location", () => {
-  assert.equal(lloRoot({ CLOISTER_LLO_ROOT: "/somewhere/else" }), "/somewhere/else");
-  assert.ok(lloRoot({}).startsWith(homedir()));
 });

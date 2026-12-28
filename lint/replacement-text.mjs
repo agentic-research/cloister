@@ -35,7 +35,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
-import { parseScript, trackedScripts } from "./lib/scripts.mjs";
+import { memberName, parseScript, quotedText, startOf, trackedScripts } from "./lib/scripts.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -43,13 +43,6 @@ const NAMES = new Set(["replace", "replaceAll"]);
 const PASSED_ON = new Set(["call", "apply", "bind"]);
 
 export const FIX = "pass it as a function, () => value, since replace reads `$&`, `$1`, `$$` and the like in replacement text";
-
-/** The member a property or element access names, or null. */
-function memberName(node) {
-  if (ts.isPropertyAccessExpression(node)) return node.name.text;
-  if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)) return node.argumentExpression.text;
-  return null;
-}
 
 /** Whether a replacement is written at the call: a function, literal text, or a choice between them. */
 export function writtenAtCall(node) {
@@ -68,10 +61,7 @@ export function writtenAtCall(node) {
 export function refusedIn(path, text) {
   const source = parseScript(path, text);
   const out = [];
-  const refuse = (node, reason) => {
-    const { line, character } = source.getLineAndCharacterOfPosition(node.getStart(source));
-    out.push({ line: line + 1, column: character + 1, text: node.getText(source).replace(/\s+/g, " ").slice(0, 100), reason });
-  };
+  const refuse = (node, reason) => out.push({ ...startOf(node), text: quotedText(node), reason });
   const visit = (node) => {
     const name = memberName(node);
     if (name !== null && PASSED_ON.has(name) && NAMES.has(memberName(node.expression))) {

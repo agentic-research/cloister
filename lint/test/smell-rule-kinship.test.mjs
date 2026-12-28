@@ -28,7 +28,7 @@ import { tmpdir } from "node:os";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { RECORDED, locateMache, macheResult } from "../smell-rule-kinship.mjs";
+import { RECORDED, macheResult } from "../smell-rule-kinship.mjs";
 import { gitEnv, gitIn, repository } from "./fixtures/repository.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -139,27 +139,6 @@ test("the real tree passes — RECORDED describes the checked-in sources", () =>
   const r = spawnSync("node", [LINT_SCRIPT], { cwd: REPO_ROOT, encoding: "utf8", timeout: 60_000 });
   assert.equal(r.status, 0, `expected pass; stderr:\n${r.stderr}`);
   assert.match(r.stdout, /cloister.*verified/);
-});
-
-test("the checkout is the one MACHE_REPO names, else the directory beside this repository", (t) => {
-  const dir = mkdtempSync(resolve(tmpdir(), "kinship-lint-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const repoRoot = resolve(dir, "cloister");
-  mkdirSync(repoRoot);
-  const sibling = resolve(dir, "mache");
-  assert.deepEqual(locateMache({ env: {}, repoRoot }), {
-    root: null,
-    why: `no MACHE_REPO set and no mache checkout at ${sibling}`,
-  });
-  mkdirSync(sibling);
-  assert.deepEqual(locateMache({ env: {}, repoRoot }), { root: sibling, why: null });
-  const named = resolve(dir, "elsewhere");
-  assert.deepEqual(locateMache({ env: { MACHE_REPO: named }, repoRoot }), {
-    root: null,
-    why: `MACHE_REPO=${named} names nothing`,
-  });
-  mkdirSync(named);
-  assert.deepEqual(locateMache({ env: { MACHE_REPO: named }, repoRoot }), { root: named, why: null });
 });
 
 // ── Drift on the cloister half ───────────────────────────────────────────

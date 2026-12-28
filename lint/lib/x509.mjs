@@ -21,6 +21,8 @@
 
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { isIPv4 } from "node:net";
+
+import { oid, time } from "../../cli/lib/harness/lease-certificate.mjs";
 import { der } from "../../src/wire/certificate.ts";
 
 const sequence = (...items) => der(0x30, ...items);
@@ -30,25 +32,6 @@ const octetString = (bytes) => der(0x04, bytes);
 const bitString = (bytes) => der(0x03, Buffer.from([0]), bytes);
 const utf8String = (text) => der(0x0c, Buffer.from(text, "utf8"));
 const TRUE = der(0x01, Buffer.from([0xff]));
-
-/** An OBJECT IDENTIFIER from its dotted form (X.690 §8.19). */
-function oid(dotted) {
-  const [first, second, ...rest] = dotted.split(".").map(Number);
-  const bytes = [40 * first + second];
-  for (const arc of rest) {
-    const group = [arc & 0x7f];
-    for (let left = arc >>> 7; left > 0; left >>>= 7) group.unshift((left & 0x7f) | 0x80);
-    bytes.push(...group);
-  }
-  return der(0x06, Buffer.from(bytes));
-}
-
-// RFC 5280 §4.1.2.5: a date through 2049 is a UTCTime, with two digits of
-// the year, and a later one a GeneralizedTime, with four.
-function time(date) {
-  const digits = date.toISOString().replaceAll(/[-:T]/g, "").slice(0, 14);
-  return date.getUTCFullYear() < 2050 ? der(0x17, Buffer.from(`${digits.slice(2)}Z`)) : der(0x18, Buffer.from(`${digits}Z`));
-}
 
 /** A Name of one attribute, the common name. */
 const name = (commonName) => sequence(set(sequence(oid("2.5.4.3"), utf8String(commonName))));
@@ -92,13 +75,13 @@ const pem = (bytes) => `-----BEGIN CERTIFICATE-----\n${Buffer.from(bytes).toStri
 
 /** A certificate for `subject`'s key, signed with `issuerKey`, valid from an hour ago for a day. */
 function certificate({ subject, issuer, key, issuerKey, extensions }) {
-  const now = Date.now();
+  const now = Math.floor(Date.now() / 1000);
   const tbs = sequence(
     der(0xa0, der(0x02, Buffer.from([2]))), // version 3, the one with extensions
     der(0x02, Buffer.from([0x01]), randomBytes(8)), // a positive serial number
     ECDSA_SHA256,
     name(issuer),
-    sequence(time(new Date(now - 3_600_000)), time(new Date(now + 86_400_000))),
+    sequence(time(now - 3_600), time(now + 86_400)),
     name(subject),
     key.export({ type: "spki", format: "der" }),
     der(0xa3, sequence(...extensions)),

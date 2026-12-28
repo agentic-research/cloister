@@ -48,10 +48,12 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 
+import { pythonImage } from "./python-image.mjs";
+
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CLI = join(ROOT, "bin/cloister.mjs");
-// The image compose-hold runs, by the digest it pins; the tag is §1's readable half.
-const BASE = "mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c";
+// By its digest; the tag PINNED adds is §1's readable half.
+const BASE = await pythonImage();
 const PINNED = BASE.replace("@", ":3@");
 // Sleeps until stopped, and stops at once on SIGTERM, so a recreate takes no grace period.
 const SLEEP = "import signal, sys, time; signal.signal(signal.SIGTERM, lambda *_: sys.exit(0)); time.sleep(10**9)";

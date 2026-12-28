@@ -24,6 +24,7 @@ import { gatewayHost } from "../../cli/lib/cluster/gateway-host.mjs";
 import { parseTomlToCluster } from "../../cli/lib/cluster/toml-to-cluster.mjs";
 import { evalWorkerdConfig } from "../lib/workerd-config.mjs";
 import { clusterProblems, noDevModeProblems, workerdProblems, wranglerProblems } from "../no-dev-mode.mjs";
+import { repository } from "./fixtures/repository.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -159,17 +160,33 @@ vars = "CLOISTER_MODE=dev"
   ]);
 });
 
-test('cluster.toml: an env row sets CLOISTER_MODE only to the literal "prod", and no env row sets a DEV_ key', async () => {
-  const bundle = (name, env) =>
+/** A cluster.toml with a bundle for each of `bundles`, its name and its one env row. */
+const clusterOf = (...bundles) =>
+  `[metadata]\nname = "t"\nversion = "0.1.0"\n\n` +
+  bundles.map(([name, env]) =>
     `[[bundles]]\nname = "${name}"\nkind = "external"\ntier = "cluster"\n[bundles.external]\nimage = "a:1"\n` +
-    `[[bundles.external.env]]\n${env}\n`;
-  const cluster = await parseTomlToCluster(
-    `[metadata]\nname = "t"\nversion = "0.1.0"\n\n` +
-      bundle("dev", `name = "CLOISTER_MODE"\nvalue = "dev"`) +
-      bundle("prod", `name = "CLOISTER_MODE"\nvalue = "prod"`) +
-      bundle("secret", `name = "CLOISTER_MODE"\nsecret = "mode"`) +
-      bundle("seed", `name = "DEV_PASSTHROUGH_SERVICES"\nvalue = "svc"`),
-  );
+    `[[bundles.external.env]]\n${env}\n`).join("");
+
+test("a recipe is read once it has a cluster.toml, whatever else it does not ship yet", async (t) => {
+  const root = repository(t, {
+    "cluster.toml": clusterOf(["prod", `name = "CLOISTER_MODE"\nvalue = "prod"`]),
+    "recipes/new/cluster.toml": clusterOf(["dev", `name = "CLOISTER_MODE"\nvalue = "dev"`]),
+    "wrangler.toml": `name = "t"\n`,
+  });
+  const { problems, read } = await noDevModeProblems(root);
+  assert.deepEqual(read.map((r) => r.file), ["cluster.toml", "recipes/new/cluster.toml", "wrangler.toml"]);
+  assert.deepEqual(problems, [
+    'recipes/new/cluster.toml: bundle "dev" sets CLOISTER_MODE to something other than "prod"; a deployment leaves it unset or sets the literal "prod"',
+  ]);
+});
+
+test('cluster.toml: an env row sets CLOISTER_MODE only to the literal "prod", and no env row sets a DEV_ key', async () => {
+  const cluster = await parseTomlToCluster(clusterOf(
+    ["dev", `name = "CLOISTER_MODE"\nvalue = "dev"`],
+    ["prod", `name = "CLOISTER_MODE"\nvalue = "prod"`],
+    ["secret", `name = "CLOISTER_MODE"\nsecret = "mode"`],
+    ["seed", `name = "DEV_PASSTHROUGH_SERVICES"\nvalue = "svc"`],
+  ));
   assert.deepEqual(clusterProblems(cluster, "c.toml"), [
     'c.toml: bundle "dev" sets CLOISTER_MODE to something other than "prod"; a deployment leaves it unset or sets the literal "prod"',
     'c.toml: bundle "secret" sets CLOISTER_MODE from a secret; a deployment leaves it unset or sets the literal "prod"',

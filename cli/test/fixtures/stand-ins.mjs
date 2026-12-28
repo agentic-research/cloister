@@ -7,8 +7,9 @@
 // that code to them (`sendNoSignals`). A test that runs the command itself
 // gives it a real program in place of one it starts by its path
 // (`nodeProgram`), and reads whether that program still runs (`stillRuns`).
-// A test waits on the code it tests for a time it states (`within`): the run
-// gives a test no limit of its own, and code that is wrong may never end.
+// A test waits on the code it tests for a time it states, on a promise
+// (`within`) or on what it can only look at (`eventually`): the run gives a
+// test no limit of its own, and code that is wrong may never end.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -129,5 +130,27 @@ export async function within(promise, what, ms = 15_000) {
     return await Promise.race([promise, late]);
   } finally {
     clearTimeout(timer);
+  }
+}
+
+/**
+ * What `found()` answers, once it answers something. It is asked again until
+ * then, for what tells a test nothing when it happens: a file is written, a
+ * line printed, a process ended. A rejection says what `what` says once `ms`
+ * have passed without.
+ *
+ * @template T
+ * @param {() => T | Promise<T>} found
+ * @param {() => string} what
+ * @param {number} [ms]
+ * @returns {Promise<T>}
+ */
+export async function eventually(found, what, ms = 10_000) {
+  const deadline = Date.now() + ms;
+  for (;;) {
+    const answer = await found();
+    if (answer) return answer;
+    if (Date.now() > deadline) throw new Error(`after ${ms} ms: ${what()}`);
+    await new Promise((resolve) => setTimeout(resolve, 20));
   }
 }

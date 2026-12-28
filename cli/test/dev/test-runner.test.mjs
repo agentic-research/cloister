@@ -23,6 +23,7 @@ import {
   NODE_COMPILE_CACHE_NAME, REMOVAL_TRIES, SUN_PATH_BYTES, failedTests, runNodeTests, toolCacheNames,
 } from "../../lib/dev/test-runner.mjs";
 import { STOP_SIGNALS } from "../../lib/stop-signals.mjs";
+import { eventually, stillRuns } from "../fixtures/stand-ins.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 
@@ -548,29 +549,6 @@ function slowCheckout(t) {
   return { root, temp, seen: join(dir, "seen.json") };
 }
 
-/**
- * Whether a process is running. One that has ended and has not been reaped
- * still has an id, and a signal can still be sent to it, so its state is
- * read: `Z` is a process that has ended. An orphan stays one where the first
- * process of the machine reaps nothing, as in some containers.
- */
-function isRunning(pid) {
-  const ps = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" });
-  assert.equal(ps.error, undefined, `ps did not run: ${ps.error}`);
-  const state = ps.stdout.trim();
-  return state !== "" && !state.startsWith("Z");
-}
-
-/** `found()`, once it is true, or the failure `otherwise` words when `ms` have passed. */
-async function eventually(found, ms, otherwise) {
-  const deadline = Date.now() + ms;
-  for (;;) {
-    if (found()) return;
-    if (Date.now() > deadline) assert.fail(otherwise());
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-}
-
 // What a terminal sends, and what a supervisor does. Each is sent to the run's
 // own process alone, which is all a supervisor signals: Task passes on none of
 // the signals it is sent.
@@ -593,10 +571,10 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
       cli.once("close", (status, by) => resolveOver({ status, signal: by }));
     });
 
-    await eventually(() => existsSync(seen) || cli.exitCode !== null, 120_000, () => `the run's test did not start:\n${stderr}`);
+    await eventually(() => existsSync(seen) || cli.exitCode !== null, () => `the run's test did not start:\n${stderr}`, 120_000);
     assert.equal(cli.exitCode, null, `the run ended before its test had started:\n${stderr}`);
     const { runner, file, started, made } = JSON.parse(readFileSync(seen, "utf8"));
-    for (const pid of [runner, file, started]) assert.equal(isRunning(pid), true, `process ${pid} is running before the signal`);
+    for (const pid of [runner, file, started]) assert.equal(stillRuns(pid), true, `process ${pid} is running before the signal`);
     assert.equal(existsSync(made), true);
 
     // The run ends because its tests were killed, not because they ended: it
@@ -612,9 +590,8 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
     // started: each was killed before the run ended, and a killed process is
     // given ten seconds to be seen to have ended.
     await eventually(
-      () => ![runner, file, started].some(isRunning),
-      10_000,
-      () => `still running after the run ended: ${[runner, file, started].filter(isRunning).join(", ")}`,
+      () => ![runner, file, started].some(stillRuns),
+      () => `still running after the run ended: ${[runner, file, started].filter(stillRuns).join(", ")}`,
     );
     // The shell's temp directory holds the toolchain's caches, and nothing of the run's.
     assert.deepEqual(readdirSync(temp).filter((entry) => !toolCacheNames().includes(entry)), []);

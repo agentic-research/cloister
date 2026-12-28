@@ -28,7 +28,7 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
 import { gatewayCode } from "../lib/gateway-program.mjs";
-import { lineOf } from "../lib/trust-surface.mjs";
+import { lineOf } from "../lib/scripts.mjs";
 import { gatewayCheckout, lines } from "./fixtures/gateway-checkout.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");

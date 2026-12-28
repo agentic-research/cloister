@@ -12,6 +12,8 @@
 
 import ts from "typescript";
 
+import { lineOf } from "./scripts.mjs";
+
 /** A file that declares no number this reader can read under the name asked for. */
 export class ConstantReadError extends Error {}
 
@@ -24,8 +26,7 @@ const OPERATORS = new Map([
 
 /** `file:line` of `node` in `source`. */
 function where(source, node) {
-  const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
-  return `${source.fileName}:${line + 1}`;
+  return `${source.fileName}:${lineOf(node)}`;
 }
 
 /** The value of `node`, which must be arithmetic on numerals. */

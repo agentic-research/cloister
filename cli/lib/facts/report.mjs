@@ -27,6 +27,7 @@
 // Every join here is exact equality on a mapped attribute. Nothing is matched
 // by guessing at a resource's name.
 
+import { ownMember } from "../../../src/wire/json-object.ts";
 import {
   FORWARDED_KINDS,
   checkableBundle,
@@ -318,11 +319,8 @@ function readContainer(fact, rule, rows) {
 }
 
 /** The fields of a list row that were not read, each with why (cloudflare.mjs WITHHELD_FIELDS). */
-const hiddenIn = (row) => (row && Object.hasOwn(row, WITHHELD_FIELDS) ? row[WITHHELD_FIELDS] : {});
-const hiddenField = (row, field) => {
-  const hidden = hiddenIn(row);
-  return Object.hasOwn(hidden, field) ? hidden[field] : undefined;
-};
+const hiddenIn = (row) => ownMember(row, WITHHELD_FIELDS) ?? {};
+const hiddenField = (row, field) => ownMember(hiddenIn(row), field);
 
 /**
  * The bundle a workload would be drafted as: its placement kind, image and

@@ -767,7 +767,10 @@ task smoke
 ```
 
 The script (`dev/e2e-smoke.sh`) runs the gateway in dev mode with no
-authority, so the lease gate is off, and leyline with `--mcp-no-auth`.
+authority, so the lease gate is off, and leyline with `--mcp-no-auth`. It
+takes `leyline` from `LEYLINE`, or else from the debug build of a
+ley-line-open checkout beside this one, and `mache` from `MACHE`, or else from
+your `PATH`.
 
 If you'd rather drive it manually with
 `leyline daemon --mcp-port 8384 --mcp-no-auth`,

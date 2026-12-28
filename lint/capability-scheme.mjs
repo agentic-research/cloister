@@ -26,15 +26,14 @@
 //
 // Per cloister-308ea4.
 
-import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
+import { kebabProblem } from "../cli/lib/app-protocol.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
+import { loadCluster } from "./lib/clusters.mjs";
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
-const REPO = resolve(__dirname, "..");
+const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 // ── Lane-3 shape validators (substring-based, NO regex) ──────────────────
 
@@ -98,7 +97,7 @@ export function validateLane3Shape(value) {
   if (name.includes("/")) {
     return `name segment "${name}" contains a slash — nested paths not allowed`;
   }
-  const nameProblem = checkKebabCase(name);
+  const nameProblem = kebabProblem(name);
   if (nameProblem) return `name segment "${name}": ${nameProblem}`;
 
   if (version.length === 0) return "empty version segment";
@@ -109,43 +108,6 @@ export function validateLane3Shape(value) {
   }
 
   return null;
-}
-
-/**
- * Returns null if `s` is kebab-case (lowercase ASCII letters + digits
- * + hyphens, no leading/trailing hyphen, no doubled hyphens),
- * otherwise returns a short reason. Substring-only; no regex.
- */
-function checkKebabCase(s) {
-  for (const ch of s) {
-    const isLower = ch >= "a" && ch <= "z";
-    const isDigit = ch >= "0" && ch <= "9";
-    const isHyphen = ch === "-";
-    if (!(isLower || isDigit || isHyphen)) {
-      return `non-kebab character "${ch}" (allowed: a-z, 0-9, hyphen)`;
-    }
-  }
-  if (s.startsWith("-")) return "leading hyphen";
-  if (s.endsWith("-")) return "trailing hyphen";
-  if (s.includes("--")) return "doubled hyphen";
-  return null;
-}
-
-// ── Cluster loader (mirrors lint-bundle-isolation pattern) ───────────────
-
-async function loadCluster() {
-  const clusterTsPath = process.env.CLUSTER_TS ?? resolve(REPO, "src/generated/cluster.ts");
-  if (!existsSync(clusterTsPath)) {
-    throw new Error(
-      `cluster source not found at ${clusterTsPath} — run \`task cluster:ts\` ` +
-        `(or set CLUSTER_TS to point at a generated cluster.ts)`,
-    );
-  }
-  const mod = await import(pathToFileURL(clusterTsPath).href);
-  if (!mod.cluster) {
-    throw new Error(`${clusterTsPath} does not export 'cluster'`);
-  }
-  return mod.cluster;
 }
 
 // ── Walker ────────────────────────────────────────────────────────────────
@@ -182,7 +144,7 @@ export function collectViolations(cluster) {
 async function runLint() {
   let cluster;
   try {
-    cluster = await loadCluster();
+    cluster = await loadCluster(REPO);
   } catch (e) {
     console.error(`lint-capability-scheme: ${e.message}`);
     process.exit(2);

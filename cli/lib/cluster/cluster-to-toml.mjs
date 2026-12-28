@@ -29,6 +29,7 @@
  */
 
 import { stringify as stringifyToml } from "smol-toml";
+import { isRecord } from "../../../src/wire/json-object.ts";
 import { ActorSchema, GatewayMetadataSchema, InterlacePolicySchema } from "../../../src/generated/cluster.zod.ts";
 import { declaredDimensions } from "./confinement.mjs";
 
@@ -164,7 +165,7 @@ function pruneEmptyScalars(row) {
   for (const k of Object.keys(row ?? {}).sort()) {
     const v = row[k];
     if (v === "" || v === 0 || v === false || v === undefined || v === null) continue;
-    body[k] = v && typeof v === "object" && !Array.isArray(v) ? sortKeys(v) : v;
+    body[k] = isRecord(v) ? sortKeys(v) : v;
   }
   return body;
 }
@@ -192,7 +193,7 @@ function canonicalizeConnection(conn) {
 function canonicalizeTarget(target) {
   const row = pruneEmptyScalars(target);
   for (const [key, value] of Object.entries(row)) {
-    if (value === null || typeof value !== "object" || Array.isArray(value)) continue;
+    if (!isRecord(value)) continue;
     const table = pruneEmptyScalars(value);
     if (Object.keys(table).length === 0) delete row[key];
     else row[key] = table;
@@ -328,7 +329,7 @@ function canonicalizeVaultProxyService(svc) {
     body.rateLimitPerMinute = svc.rateLimitPerMinute;
   }
 
-  const injection = svc.injection && typeof svc.injection === "object" && !Array.isArray(svc.injection)
+  const injection = isRecord(svc.injection)
     ? svc.injection
     : {};
   const tag = pickUnionTag(injection, `gateway.vaultProxyServices[${svc.name ?? "?"}].injection`);
@@ -389,7 +390,7 @@ function canonicalizeInputs(arr) {
     // sub-table when any tenancy field is populated. Drop all-empty
     // tenancy values so the emitted TOML stays minimal — operators
     // only see fields they actually declared.
-    if (inp.tenancy && typeof inp.tenancy === "object" && !Array.isArray(inp.tenancy)) {
+    if (isRecord(inp.tenancy)) {
       const tBody = {};
       if (typeof inp.tenancy.mode      === "string" && inp.tenancy.mode      !== "") tBody.mode      = inp.tenancy.mode;
       if (typeof inp.tenancy.host === "string" && inp.tenancy.host !== "") tBody.host = inp.tenancy.host;
@@ -413,7 +414,7 @@ function canonicalizeBundle(b) {
   const { kind, ...scalars } = b;
   const flat = pruneBundleScalarDefaults(scalars);
 
-  if (kind && typeof kind === "object" && !Array.isArray(kind)) {
+  if (isRecord(kind)) {
     const tag = pickUnionTag(kind, "Bundle.kind");
     const payload = kind[tag];
     flat.kind = tag;
@@ -504,7 +505,7 @@ function pruneConfinementDefaults(confinement, declared) {
 
 function canonicalizeBundleKindPayload(payload) {
   const sorted = canonicalizeKindPayload(payload);
-  if (!sorted || typeof sorted !== "object" || Array.isArray(sorted)) {
+  if (!isRecord(sorted)) {
     return sorted;
   }
 
@@ -517,7 +518,7 @@ function canonicalizeBundleKindPayload(payload) {
   const atDefault = (value) => value === "" || value === 0 || (Array.isArray(value) && value.length === 0);
   const pruned = { ...sorted };
   for (const [key, value] of Object.entries(pruned)) {
-    if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+    if (isRecord(value)) {
       const table = Object.fromEntries(Object.entries(value).filter(([, v]) => !atDefault(v)));
       if (Object.keys(table).length === 0) delete pruned[key];
       else pruned[key] = table;
@@ -581,7 +582,7 @@ function canonicalizeRoute(r) {
       ? canonicalizeMcpRouteSpec(payload)
       : canonicalizeKindPayload(tag === "serviceBindingProxy" ? withoutUpstreamHost(r.path, payload) : payload);
 
-  if (kind && typeof kind === "object" && !Array.isArray(kind)) {
+  if (isRecord(kind)) {
     const tag = pickUnionTag(kind, "Route.kind");
     flat.kind = tag;
     const payload = kind[tag];
@@ -644,7 +645,7 @@ function canonicalizeMcpRouteSpec(spec) {
 function canonicalizeBackend(b) {
   const { kind, ...scalars } = b;
   const flat = { ...scalars };
-  if (kind && typeof kind === "object" && !Array.isArray(kind)) {
+  if (isRecord(kind)) {
     const tag = pickUnionTag(kind, "Backend.kind");
     const payload = kind[tag];
     flat.kind = tag;
@@ -708,11 +709,11 @@ function pickUnionTag(union, label) {
  * load-bearing (changes cluster semantics) and must be preserved.
  */
 function sortKeys(obj) {
-  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return obj;
+  if (!isRecord(obj)) return obj;
   const sorted = {};
   for (const k of Object.keys(obj).sort()) {
     const v = obj[k];
-    sorted[k] = v && typeof v === "object" && !Array.isArray(v) ? sortKeys(v) : v;
+    sorted[k] = isRecord(v) ? sortKeys(v) : v;
   }
   return sorted;
 }

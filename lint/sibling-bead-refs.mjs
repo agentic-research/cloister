@@ -45,22 +45,18 @@
 // visible to the author. The direction that failed is the one where the other
 // repo moves and we do not look. Rails go where the failure was.
 //
-// Skips cleanly with exit 0 when no sibling checkout exists, matching
-// lint:spec-citation — CI has no LLO checkout and this must not fail there.
+// Skips with exit 0 where there is no ley-line-open checkout, as
+// lint:spec-citation does, unless CLOISTER_LLO_REQUIRED=1: CI's llo-checked job
+// clones one for the two and sets it (`locateLlo`, lib/recorded-checkout.mjs).
 //
 // Exit 0 clean, 1 when a sibling ADR names an open cloister bead.
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { homedir } from "node:os";
 import { join } from "node:path";
 
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
-
-/** Where ley-line-open is checked out, if it is. Mirrors lint-spec-citation. */
-export function lloRoot(env = process.env) {
-  return env.CLOISTER_LLO_ROOT || join(homedir(), "remotes/art/ley-line-open");
-}
+import { lloRequired, locateLlo } from "./lib/recorded-checkout.mjs";
 
 const BEAD_RE = /cloister-[0-9a-f]{6}/g;
 
@@ -167,16 +163,13 @@ export function main({
   run = defaultRun,
   runComments = defaultRunComments,
 } = {}) {
-  const root = lloRoot(env);
-  if (!existsSync(root) && env.CLOISTER_LLO_REQUIRED === "1") {
-    // CI's llo-checked job clones LLO for exactly this check; a missing
-    // checkout there is a broken job, not a reason to skip.
-    err(`lint-sibling-bead-refs: CLOISTER_LLO_REQUIRED=1 and no sibling checkout at ${root}`);
+  const { root, why } = locateLlo({ env });
+  if (root === null && lloRequired(env)) {
+    err(`lint-sibling-bead-refs: CLOISTER_LLO_REQUIRED=1, and ${why}`);
     return 1;
   }
-  if (!existsSync(root)) {
-    log(`lint-sibling-bead-refs: SKIPPED — no sibling checkout at ${root}`);
-    log("  (set CLOISTER_LLO_ROOT to enable it)");
+  if (root === null) {
+    log(`lint-sibling-bead-refs: SKIPPED — ${why}`);
     return 0;
   }
 

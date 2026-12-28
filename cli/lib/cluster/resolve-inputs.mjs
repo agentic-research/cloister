@@ -49,6 +49,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
+import { isRecord } from "../../../src/wire/json-object.ts";
 import { LOCK_SCHEMA, writeLockfile } from "./lockfile.mjs";
 import { imageName, imageRefProblem, isSha256Digest, operatorImages, parseImageRef, registryApi } from "../oci-artifact.mjs";
 import { rejectionDetail } from "../rejection-detail.mjs";
@@ -575,7 +576,7 @@ export function readServerJson(bytes) {
   } catch {
     throw new Error("its text is not JSON (RFC 8259)");
   }
-  if (doc === null || typeof doc !== "object" || Array.isArray(doc)) {
+  if (!isRecord(doc)) {
     const value = doc === null ? "null" : Array.isArray(doc) ? "an array" : `a ${typeof doc}`;
     throw new Error(`its JSON value is ${value}, and a server.json is an object`);
   }
@@ -807,7 +808,7 @@ export function parseBundleDeclarations(doc) {
   if (!Array.isArray(bundles)) throw new Error(`${BUNDLES} must be an array; got ${said(bundles)}`);
   for (const [i, row] of bundles.entries()) {
     const at = `${BUNDLES}[${i}]`;
-    if (row === null || typeof row !== "object" || Array.isArray(row)) {
+    if (!isRecord(row)) {
       throw new Error(`${at} is not an object; got ${said(row)}`);
     }
     if (typeof row.name !== "string" || row.name === "") {

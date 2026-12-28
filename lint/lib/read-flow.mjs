@@ -80,7 +80,7 @@ import { posix } from "node:path";
 import ts from "typescript";
 
 import { captureEndings, globEndings, pathspecEndings, regexEndings } from "./name-patterns.mjs";
-import { parseScript } from "./scripts.mjs";
+import { lineOf, memberName, parseScript, quotedText, startOf } from "./scripts.mjs";
 
 /** The functions that read a file, as `node:fs` and `node:fs/promises` name them. */
 const READS = new Set(["readFileSync", "readFile"]);
@@ -196,11 +196,8 @@ function unwrap(node) {
 
 /** A call's member, `receiver.name(…)` or `receiver["name"](…)`, or null. */
 function memberOf(callee) {
-  if (ts.isPropertyAccessExpression(callee)) return { receiver: callee.expression, name: callee.name.text };
-  if (ts.isElementAccessExpression(callee) && ts.isStringLiteralLike(callee.argumentExpression)) {
-    return { receiver: callee.expression, name: callee.argumentExpression.text };
-  }
-  return null;
+  const name = memberName(callee);
+  return name === null ? null : { receiver: callee.expression, name };
 }
 
 function hasBody(node) {
@@ -365,8 +362,6 @@ export function readFlow(files) {
     sources.set(path, source);
   }
   const moduleOf = (node) => moduleOfSource.get(node.getSourceFile());
-  const position = (node) => node.getSourceFile().getLineAndCharacterOfPosition(node.getStart(node.getSourceFile()));
-  const lineOf = (node) => position(node).line + 1;
 
   const ids = new Map();
   const uid = (node) => {
@@ -2201,12 +2196,12 @@ export function readFlow(files) {
       match.open ||= facts.open;
       return;
     }
-    const at = position(sink.call);
+    const at = startOf(sink.call);
     into.set(key, {
       sinkFile: moduleOf(sink.call).path,
-      sinkLine: at.line + 1,
-      sinkColumn: at.character + 1,
-      sinkText: sink.call.getText().replace(/\s+/g, " ").slice(0, 100),
+      sinkLine: at.line,
+      sinkColumn: at.column,
+      sinkText: quotedText(sink.call),
       op: sink.op,
       readFile: moduleOf(node).path,
       readLine: lineOf(node),

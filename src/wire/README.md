@@ -68,7 +68,7 @@ says what the lease check takes for granted of this code.
 | `hex.ts` | base16, RFC 4648 §8 | Bytes to text and back. |
 | `utf8.ts` | UTF-8 | The text bytes are, whole, or that they are none. |
 | `decimal.ts` | an integer in decimal | The number a text's digits are, or that it is none. |
-| `json-object.ts` | JSON | Whether a value read from it is an object. |
+| `json-object.ts` | JSON | Whether a value read from it is an object, and what one holds by a name. |
 | `json-pointer.ts` | RFC 6901 | The value a pointer names in a JSON document. |
 | `cas-hash.ts` | BLAKE3-256 | The digest of bytes, by ley-line-open's code built for wasm (`rs/crates/cas`). |
 | `cas-wasm.ts` | that wasm's exports | The calls `cas-hash.ts` makes of it. |

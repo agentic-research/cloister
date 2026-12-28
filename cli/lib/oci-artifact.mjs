@@ -8,7 +8,7 @@ import { ClusterLockSchema } from "../../src/generated/cluster.zod.ts";
 import { CANONICAL_PATH_RULE, isCanonicalAbsolutePath } from "./canonical-path.mjs";
 import { issueLines } from "./cluster/cluster-schema.mjs";
 import { inputHosts } from "./cluster/hosts.mjs";
-import { capnpShape } from "./cluster/toml-shape.mjs";
+import { capnpShape, isTable } from "./cluster/toml-shape.mjs";
 
 /** A sha256 digest as go-digest and LLO's importer verify one: 64 lowercase hex characters. */
 const SHA256 = /^sha256:[0-9a-f]{64}$/;
@@ -314,11 +314,6 @@ function generatedRowProblems(row) {
     }
   }
   return problems;
-}
-
-/** A TOML table as the parser gives one: an object that is not a list. */
-function isTable(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 /**

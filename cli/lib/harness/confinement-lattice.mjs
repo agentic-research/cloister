@@ -45,6 +45,7 @@
 // that a check agreeing with a document nobody emits proves nothing. The
 // tests order the emitted documents too.
 
+import { isRecord } from "../../../src/wire/json-object.ts";
 import { canonicalJson } from "./confinement-canonical.mjs";
 
 /**
@@ -120,7 +121,7 @@ function heldEqual(document) {
    * @param {string[]} path
    */
   const visit = (value, path) => {
-    if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+    if (isRecord(value)) {
       for (const [key, inner] of Object.entries(value)) {
         if (!isListClause([...path, key])) visit(inner, [...path, key]);
       }

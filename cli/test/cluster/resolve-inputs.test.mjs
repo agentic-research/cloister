@@ -44,6 +44,7 @@ import {
 } from "../../lib/cluster/resolve-inputs.mjs";
 import { LOCK_SCHEMA } from "../../lib/cluster/lockfile.mjs";
 import { ImageReferenceError, lockProblems } from "../../lib/oci-artifact.mjs";
+import { locateCheckout } from "../../../lint/lib/recorded-checkout.mjs";
 
 function sha256hex(bytes) {
   return createHash("sha256").update(bytes).digest("hex");
@@ -1441,11 +1442,10 @@ test("the real server.json of every pinned input derives a session", async (t) =
   // a committed fixture; a fixture of a document we do not control proves only
   // that we copied it correctly once.
   const { readFileSync, existsSync } = await import("node:fs");
-  const { homedir } = await import("node:os");
-  const paths = ["mache", "rosary", "canonical-hours"].map(
-    (repo) => [repo, `${homedir()}/remotes/art/${repo}/server.json`],
-  );
-  const present = paths.filter(([, path]) => existsSync(path));
+  const present = ["mache", "rosary", "canonical-hours"]
+    .map((name) => [name, locateCheckout({ name, variable: `${name.toUpperCase().replace("-", "_")}_REPO`, env: process.env, repoRoot: resolve(import.meta.dirname, "../../..") }).root])
+    .filter(([, root]) => root !== null && existsSync(`${root}/server.json`))
+    .map(([name, root]) => [name, `${root}/server.json`]);
   if (present.length === 0) {
     t.skip("sibling repo checkouts not present (expected on CI)");
     return;

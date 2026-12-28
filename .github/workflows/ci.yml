@@ -739,12 +739,11 @@ jobs:
           chmod +x "$RUNNER_TEMP/bin/leyline" "$RUNNER_TEMP/bin/mache"
 
       - name: Run the full-stack smoke
-        # LEYLINE / MACHE / CLOISTER_DIR override the script's laptop defaults
-        # (~/remotes/art/...), which do not exist on a runner.
+        # The two programs the step above downloaded.
         env:
           LEYLINE: ${{ runner.temp }}/bin/leyline
           MACHE: ${{ runner.temp }}/bin/mache
-        run: CLOISTER_DIR="$GITHUB_WORKSPACE" task smoke
+        run: task smoke
 
   # The one check to require. It needs every job in this file and passes only
   # if each one succeeded, or was skipped on purpose (`verify` on a docs-only

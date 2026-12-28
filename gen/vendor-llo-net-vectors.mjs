@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // gen/vendor-llo-net-vectors.mjs — copy ley-line-open's leyline-net/v1 test
@@ -18,26 +17,22 @@
 //
 // Reads the files from git at the release commit, not from the working tree,
 // so the LLO checkout can be on any branch (llo-bump reads it the same way).
-// Refuses any file that does not match LLO's own VECTORS.sha256. `task
-// llo:bump` calls this with the commit it has just resolved.
-//
-// Usage: node gen/vendor-llo-net-vectors.mjs <ley-line-open checkout>
+// Refuses any file that does not match LLO's own VECTORS.sha256.
+// gen/vendor-llo-spec.mjs runs it, with the release's commit, beside every
+// other spec cloister vendors.
 
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { writeGeneratedFile } from "../cli/lib/atomic-write.mjs";
-import { startedAsScript } from "../cli/lib/started-as-script.mjs";
+import { sha256 } from "../cli/lib/runtime/llo-release.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const VECTORS_FIXTURE = resolve(ROOT, "test/wire/fixtures/llo-net-vectors.json");
 const SPEC_DIR = "rs/ll-core/schema-spec/leyline-net/v1/test-vectors";
 const FORMS = ["reference", "canonical"];
-
-const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 /**
  * @param {string} lloRoot a ley-line-open checkout
@@ -83,16 +78,4 @@ export function vendorNetVectors(lloRoot, { tag, commit, dry = false }) {
   try { previous = readFileSync(VECTORS_FIXTURE, "utf8"); } catch { /* lint-allow-silent: absent on first vendor */ }
   if (!dry && previous !== body) writeGeneratedFile(VECTORS_FIXTURE, body);
   return { count: names.length, unchanged: previous === body };
-}
-
-if (startedAsScript(import.meta)) {
-  const lloRoot = process.argv[2];
-  if (!lloRoot) {
-    console.error("usage: node gen/vendor-llo-net-vectors.mjs <ley-line-open checkout>");
-    process.exit(2);
-  }
-  const tag = JSON.parse(readFileSync(resolve(ROOT, "schema-bridge.lock.json"), "utf8")).version;
-  const commit = execFileSync("git", ["-C", lloRoot, "rev-parse", `${tag}^{commit}`], { encoding: "utf8" }).trim();
-  const { count, unchanged } = vendorNetVectors(lloRoot, { tag, commit });
-  console.log(`vendor-llo-net-vectors: ${count} vectors × ${FORMS.length} forms from ${tag} (${commit.slice(0, 12)}), ${unchanged ? "unchanged" : "written"}`);
 }

@@ -47,15 +47,16 @@
 // Usage: node gen/llo-bump.mjs <tag> [--dry-run]
 
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync, existsSync, mkdtempSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { locateCheckout } from "../lint/lib/recorded-checkout.mjs";
 import { collectInputPins, collectLloPins, lloWorkspaces, upstreamChannels } from "../lint/upstream-pins.mjs";
 import { LLO_SPECS, vendorLloSpecs } from "./vendor-llo-spec.mjs";
+import { sha256 } from "../cli/lib/runtime/llo-release.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -163,7 +164,7 @@ function assetDigest(assets, name) {
   const bytes = execFileSync("gh", [
     "api", "-H", "Accept: application/octet-stream", `repos/${REPO}/releases/assets/${asset.id}`,
   ], { maxBuffer: 256 * 1024 * 1024 });
-  const hex = createHash("sha256").update(bytes).digest("hex");
+  const hex = sha256(bytes);
   if (asset.digest && asset.digest !== `sha256:${hex}`) {
     die(`${name}: the downloaded bytes hash to sha256:${hex}, but the release lists ${asset.digest}.`);
   }
@@ -325,11 +326,11 @@ function revendorArtifact(tag, commit, lloRoot, dry) {
   const generated = join(out, "execution.tools.json");
   if (!existsSync(generated)) die("capnp produced no execution.tools.json — check the plugin");
   const bytes = readFileSync(generated);
-  const sha = createHash("sha256").update(bytes).digest("hex");
+  const sha = sha256(bytes);
 
   const artifactPath = resolve(ROOT, "src/generated/llo-execution-tools.json");
   const unchanged = existsSync(artifactPath)
-    && createHash("sha256").update(readFileSync(artifactPath)).digest("hex") === sha;
+    && sha256(readFileSync(artifactPath)) === sha;
 
   if (!dry) {
     writeFileSync(artifactPath, bytes);
@@ -350,10 +351,8 @@ function main(argv) {
   const tag = argv.find((a) => !a.startsWith("--"));
   if (!tag) die("usage: node gen/llo-bump.mjs <tag> [--dry-run]");
 
-  const lloRoot = process.env.LLO_ROOT ?? resolve(ROOT, "../ley-line-open");
-  if (!existsSync(lloRoot)) {
-    die(`no ley-line-open checkout at ${lloRoot}. Set LLO_ROOT.`);
-  }
+  const { root: lloRoot, why } = locateCheckout({ name: "ley-line-open", variable: "LLO_ROOT", env: process.env, repoRoot: ROOT });
+  if (lloRoot === null) die(`${why}. The bump reads the release's files from one.`);
 
   const lock = JSON.parse(readFileSync(resolve(ROOT, "schema-bridge.lock.json"), "utf8"));
   const families = lockedFamilies(lock);

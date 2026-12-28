@@ -60,6 +60,30 @@ export function parseScript(path, text) {
   return ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, scriptKind(path));
 }
 
+/** Where `node` starts in its script: its line and its column, each from 1. */
+export function startOf(node) {
+  const source = node.getSourceFile();
+  const { line, character } = source.getLineAndCharacterOfPosition(node.getStart(source));
+  return { line: line + 1, column: character + 1 };
+}
+
+/** The line `node` starts on, from 1. */
+export function lineOf(node) {
+  return startOf(node).line;
+}
+
+/** What `node` says, as a refusal quotes it: its text on one line, up to its first 100 characters. */
+export function quotedText(node) {
+  return node.getText().replace(/\s+/g, " ").slice(0, 100);
+}
+
+/** The member a property or element access names as text, `a.name` or `a["name"]`, or null. */
+export function memberName(node) {
+  if (ts.isPropertyAccessExpression(node)) return node.name.text;
+  if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)) return node.argumentExpression.text;
+  return null;
+}
+
 /**
  * The text of the script `file`, each character that is no part of a token
  * blanked; a line ends where it ended, so line numbers hold.

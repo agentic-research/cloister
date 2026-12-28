@@ -94,6 +94,41 @@ export function namesGlobal(node, name, checker) {
   return symbol === value;
 }
 
+/** What a generic type admits: its constraint, or `undefined` for one that admits anything. */
+export function constraintOf(type, checker) {
+  const constraint = checker.getBaseConstraintOfType(type);
+  return constraint === undefined || constraint === type ? undefined : constraint;
+}
+
+/**
+ * The names a key of `type` may be: a string or number literal's value, each
+ * member's of a union, and a generic key's constraint's. A symbol or a number
+ * names no member a name does. `null` is any name: a key of any other type
+ * (`string`, a template literal) may be.
+ *
+ * @param {import("typescript").Type} type
+ * @param {import("typescript").TypeChecker} checker
+ * @returns {string[] | null}
+ */
+export function keyNames(type, checker) {
+  if (type.isUnion()) {
+    const each = type.types.map((member) => keyNames(member, checker));
+    return each.includes(null) ? null : each.flat();
+  }
+  if (type.isStringLiteral() || type.isNumberLiteral()) return [String(type.value)];
+  if (type.flags & (ts.TypeFlags.ESSymbolLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BigIntLike | ts.TypeFlags.Never)) return [];
+  if (type.flags & ts.TypeFlags.Instantiable) {
+    const constraint = constraintOf(type, checker);
+    return constraint === undefined ? null : keyNames(constraint, checker);
+  }
+  return null;
+}
+
+/** The names a property name gives: the one written, or a computed one's key names. */
+export function propertyNames(name, checker) {
+  return ts.isComputedPropertyName(name) ? keyNames(checker.getTypeAtLocation(name.expression), checker) : [name.text];
+}
+
 /** `file` relative to the checkout at `root`, written with `/`. */
 export function relativePath(root, file) {
   return relative(resolve(root), resolve(file)).split(sep).join("/");
