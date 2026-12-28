@@ -286,7 +286,6 @@ export const workerConfig = {
       CLOISTER_MODE: "dev",
       INTERLACE_ROOT_PUBKEY: "",
       INTERLACE_MASTER_PUBKEY: "",
-      INTERLACE_DISCLOSURE_HMAC_KEY: "",
     },
     outboundService: testOutbound,
   },

@@ -6,7 +6,7 @@
 // An answer may give a client a text that its next request brings back, and
 // the gateway keeps nothing of it between the two. A MAC over the text, made
 // under this key, says that the gateway gave it, and to whom
-// (src/routes/request-state.ts).
+// (src/routes/sealed-text.ts).
 //
 // The key is TrustStore's own. The store makes it from the platform's random
 // bytes the first time a seal is asked for, and keeps it here, so a seal

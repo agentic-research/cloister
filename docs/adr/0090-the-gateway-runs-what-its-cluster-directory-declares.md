@@ -235,12 +235,12 @@ and reaches no service.
 
 ### 5. A configuration value is the host's environment
 
-A text binding the code reads (`INTERLACE_ROOT_PUBKEY`,
-`INTERLACE_DISCLOSURE_HMAC_KEY`, `RECEIPT_SIGNING_KEY` and the others
-`config.capnp` declares as `text = ""`) is bound `fromEnvironment` of the
-same name when the host declares an env row of that name, and to the empty
-text when it declares none. workerd binds an unset variable to `null`, and
-the slice that builds this makes the code read `null` as it reads `""`:
+A text binding the code reads (`INTERLACE_ROOT_PUBKEY`, `RECEIPT_SIGNING_KEY`
+and the others `config.capnp` declares as `text = ""`) is bound
+`fromEnvironment` of the same name when the host declares an env row of that
+name, and to the empty text when it declares none. workerd binds an unset
+variable to `null`, and the slice that builds this makes the code read `null`
+as it reads `""`:
 absent, with a test for each such binding. Every placement already gives a
 bundle's env rows to its process, and a secret's name per environment
 ([ADR-0074](0074-the-graph-is-derived-cluster-toml-holds-intent.md) §4), so

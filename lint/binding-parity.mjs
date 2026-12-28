@@ -11,8 +11,8 @@
 // config.capnp — including INTERLACE_ROOT_PUBKEY, the lease-gate authority.
 //
 // The consequence was not an auth bypass (ADR-0053 fails closed on absent
-// authority) but a testability hole: the lease gate, disclosure HMAC and
-// receipt signing could not be exercised under workerd at all, so
+// authority) but a testability hole: the lease gate and receipt signing
+// could not be exercised under workerd at all, so
 // `task serve:local` and `task smoke` structurally could not cover the
 // surface the threat model treats as the contract.
 //

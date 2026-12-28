@@ -18,7 +18,7 @@ import { gatewayHandler } from "../../src/gateway.ts";
 import type { Env } from "../../src/types.ts";
 import { _resetPreAuthBuckets } from "../../src/routes/pre-auth-budget.ts";
 import { _resetCache } from "../../src/storage/ca-bundle-cache.ts";
-import { base64Encode, base64UrlDecode } from "../../src/wire/base64.ts";
+import { base64UrlDecode } from "../../src/wire/base64.ts";
 import { hexDecode } from "../../src/wire/hex.ts";
 import { canonicalRequestBytes } from "../../src/wire/lease-envelope.ts";
 import { verifyReceiptPLive } from "../../src/wire/receipt-verify.ts";
@@ -131,7 +131,6 @@ describe("a peer verifies a route's receipt with the actor, epoch and key the ga
     const bindings = withTrustStoreOfItsOwn(Object.assign({}, env, {
       CLOISTER_MODE: "prod",
       INTERLACE_ACTOR_FP: named.bound,
-      INTERLACE_DISCLOSURE_HMAC_KEY: base64Encode(crypto.getRandomValues(new Uint8Array(32))),
       INTERLACE_ROOT_PUBKEY: authority.masterPubkeyB64Std,
       NOTME: { fetch: async () => Response.json(bundle) } as unknown as Env["NOTME"],
       NOTME_JWT: signingTokens,

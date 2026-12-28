@@ -1634,6 +1634,57 @@ Threat model §11 rows C.11 and M.5. Tests: `test/spec/interlace-replay.test.ts`
 `test/storage/trust-store-added-columns.test.ts`,
 `test/routes/lease-middleware.test.ts`.
 
+## Amendment 2026-12-27 — a page's cursor is sealed by the trust store (cloister-ca2582)
+
+**Context.** A disclosure page that does not hold a peer's whole chain gives a
+cursor, and the peer's next request brings it back. interlace-spec 0.1.0 §5.2
+says how one is made: an HMAC-SHA-256 over the peer's fingerprint, the next
+`seq` and a time, under a secret every replica of the actor shares. The gateway
+took that secret from a setting, `INTERLACE_DISCLOSURE_HMAC_KEY`, and answered
+404 to every request for a page while it was unset. No cluster directory here
+declares it, so a gateway whose declaration has the route served no page until
+its operator found the setting. Since 2026-12-26 TrustStore makes a key of its
+own, and seals under it the state a tool gives a client to bring back
+([ADR-0015](0015-mcp-spec-alignment.md)). A cursor is such a text.
+
+**Decision.**
+
+- A cursor is the `seq` the next page starts at, under TrustStore's seal
+  (`sealedText`, `src/routes/sealed-text.ts`). What is sealed says first what
+  the text is, and then whose page gave it. So a cursor given for another peer
+  is no cursor here, nor is a tool's state, and a cursor is no tool's state.
+- The store checks a cursor a request brings beside the existence probe,
+  whatever else is wrong with the request. So the time a refusal takes says
+  nothing of the lease or the peer (threat model §9.4.b).
+- A request whose `since` is empty is refused, as one with any other text the
+  gateway did not give. It got the first page before.
+- `INTERLACE_DISCLOSURE_HMAC_KEY` goes.
+- A cursor's form is its actor's own, and a peer returns the text as it got it
+  (interlace-spec 0.2.0-draft
+  [DISCLOSURE.md](../../interlace-spec/0.2.0-draft/DISCLOSURE.md) §4.1). Its
+  time goes, which nothing read.
+
+**Consequences.**
+
+- A gateway whose declaration has the route, and that can check a lease, serves
+  its pages. No setting of their own is left.
+- `cloister cluster generate` refuses an env row of the setting's name, as it
+  does any value the gateway does not read
+  ([ADR-0090](0090-the-gateway-runs-what-its-cluster-directory-declares.md)
+  §5). On Cloudflare, one left over does nothing.
+- A cursor an earlier gateway gave is refused, and its holder asks for the
+  first page again. So is one given before a trust store was lost, whose rows
+  went with its key.
+- A cursor does not expire. It names a place in a chain whose rows do not
+  change, so an old one gives a peer what a new one would.
+
+Rejected: a key derived from another setting, since one key would then have two
+uses and a cluster may set none; a key each isolate makes, since a peer's next
+request may reach another one; and a bare `seq`, which 0.1.0 §5.2 rules out.
+
+Threat model §11 row D.5. Tests: `test/routes/disclosure.test.ts`,
+`test/routes/sealed-text.test.ts`.
+
 ## See also
 
 - [ADR-0001](0001-workerd-mcp-gateway.md) — workerd choice; closes the

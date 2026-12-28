@@ -584,7 +584,7 @@ says. Don't edit `CHANGELOG.md`; `task changelog:fold` writes it.
   resolved against it, and a prefix comes off a path by `pathBeneath`.
 - **Disclosure endpoint lives in `src/routes/disclosure.ts`** —
   `GET /interlace/peers/{fp}` streams a peer's lease counter, attestation
-  chain + pending state as JSONL, with HMAC-signed cursors and constant-time
+  chain + pending state as JSONL, with sealed cursors and constant-time
   404 error responses (threat model §9). Each attestation record carries the
   request its lease signed (`request_hash`, `request_b64`), read from
   BlobStore in one call that bounds a page's bytes (`getWithin`), so a
@@ -605,8 +605,10 @@ says. Don't edit `CHANGELOG.md`; `task changelog:fold` writes it.
   checks each seal under it (`seal`, `sealHolds`; `src/storage/seal-key.ts`),
   so no setting holds one. On MCP 2026-07-28 a tool may answer a call with a
   request for its client's input: the state it gives with it reaches the client
-  sealed for that peer and that tool (`src/routes/request-state.ts`), and a
-  call that brings any other is refused before a backend is asked. An
+  sealed for that peer and that tool (`src/routes/sealed-text.ts`), and a
+  call that brings any other is refused before a backend is asked. A
+  disclosure page's cursor is sealed there too, for the page's peer
+  (ADR-0007, amended 2026-12-27). An
   `mcpProxy` backend tells its upstream only which of MCP's kinds of request the
   client of the call declares that it takes (`inputCapabilities`,
   `src/backends.ts`), and the edge holds every backend's result to them

@@ -224,9 +224,9 @@ const cloisterWorker :Workerd.Worker = (
     # host declares and the process lacks reads as null.
     #
     # They were present in wrangler.toml and absent here, which meant the
-    # lease gate, disclosure HMAC and receipt signing could not be exercised
-    # under `serve:local` or `task smoke` at all — a testability gap on
-    # exactly the surface the threat model treats as the contract.
+    # lease gate and receipt signing could not be exercised under
+    # `serve:local` or `task smoke` at all — a testability gap on exactly the
+    # surface the threat model treats as the contract.
     #
     # Empty or null is NOT a posture change: resolveLeaseGate tests
     # `!!env.INTERLACE_ROOT_PUBKEY`, so either reads as absent (ADR-0053 — no
@@ -236,9 +236,6 @@ const cloisterWorker :Workerd.Worker = (
     # declaration's (`[gateway.actor].pubkeyBinding`), and `cloister cluster
     # generate` writes it as it writes these (ADR-0090 §8).
     ( name = "INTERLACE_ROOT_PUBKEY",
-      text = "",
-    ),
-    ( name = "INTERLACE_DISCLOSURE_HMAC_KEY",
       text = "",
     ),
     # Fallback for `[gateway.actor].fingerprint` when the manifest leaves it
@@ -294,7 +291,7 @@ const cloisterWorker :Workerd.Worker = (
     # with and of the one the image's code was built with. The gateway reads
     # all three when it starts.
     ( name = "CLOISTER_GATEWAY", json = embed "gateway.json" ),
-    ( name = "CLOISTER_TEMPLATE_RENDERED", text = "sha256:73601b770dd16111f20c3d0931dd88cd1b50fa7bbc0eb761c8df2648cdb79730" ),
+    ( name = "CLOISTER_TEMPLATE_RENDERED", text = "sha256:27d94376ca71b475a36d1748325ba7b56aec577ad7f72868878c61a7ebdd7de4" ),
     ( name = "CLOISTER_TEMPLATE_BUILT", text = Code.templateDigest ),
     # The authority the host dials each binding at, which every placement
     # sets in the host's environment from the addresses it gives. The gateway

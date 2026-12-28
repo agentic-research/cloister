@@ -67,7 +67,7 @@ import { receiptKeyLedger } from "../trust-store.ts";
 import { attestedCall, writtenAnswer, type AttestedCall, type WrittenAnswer } from "./attested-call.ts";
 import { runBeadCreateOrchestrator } from "./bead-create-orchestrator.ts";
 import { methodNotAllowed } from "./method-not-allowed.ts";
-import { openedState, sealedState } from "./request-state.ts";
+import { openedText, sealedText, type GivenAs } from "./sealed-text.ts";
 import { UNNAMED_PAGE, unnamedPage, type UnnamedPage } from "./web-page.ts";
 import {
   ANONYMOUS_PEER,
@@ -856,11 +856,11 @@ export class McpEdgeRoute implements EdgeRoute {
     const peerFp = lease?.peerFp ?? ANONYMOUS_PEER;
     try {
       // The state a tool gave with its request comes back sealed for the peer
-      // it was given to and the tool that wrote it (request-state.ts), and
+      // it was given to and the tool that wrote it (sealed-text.ts), and
       // the tool gets its own text.
-      const holder = { peerFp, tool: name };
+      const state: GivenAs = ["request-state/v1", peerFp, name];
       if (input?.requestState !== undefined) {
-        const requestState = await openedState(env, input.requestState, holder);
+        const requestState = await openedText(env, input.requestState, state);
         if (requestState === undefined) {
           logEvent("warn", { target: "mcp_edge", op: "request_state", outcome: "refused", peer_fp: peerFp, tool: name });
           return errResponse(req.id, INVALID_PARAMS, "Invalid params: params.requestState is not one the gateway gave this client for this tool");
@@ -876,7 +876,7 @@ export class McpEdgeRoute implements EdgeRoute {
       // for input.
       const result = writtenToolResult(await backend.invoke(name, args, env, { peerFp, input }), input);
       return okResponse(req.id, asksForInput(result) && result.requestState !== undefined
-        ? { ...result, requestState: await sealedState(env, result.requestState, holder) }
+        ? { ...result, requestState: await sealedText(env, result.requestState, state) }
         : result);
     } catch (e) {
       if (e instanceof JsonRpcInvocationError) return errResponse(req.id, e.code, e.message, e.data);
