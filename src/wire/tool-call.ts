@@ -10,8 +10,7 @@
  *
  * Capnp `Text` is a NUL-terminated UTF-8 byte list — its on-wire count is
  * `utf8_byte_length + 1`. `Data` is plain List(UInt8) with no terminator.
- * This encoder writes them per spec; the decoder strips the NUL and
- * UTF-8-decodes (with `fatal: true` so invalid UTF-8 throws cleanly).
+ * The codec writes and reads both (`./codec.ts`).
  *
  * Encoded length is variable (depends on string lengths). Layout:
  *
@@ -23,12 +22,7 @@
  *     bytes 40..    : payloads, each padded to 8-byte boundary
  */
 
-import { ELEM_BYTE, WORD, WireBuilder, WireReader } from "./codec.ts";
-
-// Lazy globals — TextEncoder/TextDecoder allocations are cheap but keep them
-// hoisted so we don't recreate per call.
-const TEXT_ENCODER = new TextEncoder();
-const TEXT_DECODER = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false });
+import { WORD, WireBuilder, WireReader } from "./codec.ts";
 
 export interface ToolCall {
   /** Logical upstream id the companion routes by (e.g. "rosary"). */
@@ -54,35 +48,18 @@ export function encodeToolCall(tc: ToolCall): Uint8Array {
   // section (p0Off). Offset from end-of-pointer (byte 8) to p0Off (byte 8) = 0.
   b.writeStructPointer(rootPtr, p0Off, /*data*/ 0, /*ptr*/ 3);
 
-  // Text fields: UTF-8 bytes + 1 trailing NUL byte. Empty string → 1-byte payload.
-  const idBytes   = encodeTextWithNul(tc.upstreamId);
-  const nameBytes = encodeTextWithNul(tc.toolName);
-
-  const idAt = b.appendBytesPadded(idBytes);
-  b.writeListPointer(p0Off, idAt, ELEM_BYTE, idBytes.length);
-
-  const nameAt = b.appendBytesPadded(nameBytes);
-  b.writeListPointer(p1Off, nameAt, ELEM_BYTE, nameBytes.length);
+  // An empty Text is a payload of one byte, its NUL.
+  b.writeText(p0Off, tc.upstreamId);
+  b.writeText(p1Off, tc.toolName);
 
   // Data field: no NUL terminator. Empty Data is a NULL pointer, as capnp's
   // own encoder writes it, not a zero-length list: leyline-net/v1
   // `reference/tool-call-empty.bin` is the reference bytes, and a
   // zero-length list is a third encoding the spec does not pin. The pointer
   // word is already zero (reserveWords zero-fills).
-  if (tc.argumentsJson.length > 0) {
-    const argsAt = b.appendBytesPadded(tc.argumentsJson);
-    b.writeListPointer(p2Off, argsAt, ELEM_BYTE, tc.argumentsJson.length);
-  }
+  if (tc.argumentsJson.length > 0) b.writeData(p2Off, tc.argumentsJson);
 
   return b.finalize();
-}
-
-function encodeTextWithNul(s: string): Uint8Array {
-  const utf8 = TEXT_ENCODER.encode(s);
-  const out = new Uint8Array(utf8.length + 1);
-  out.set(utf8);
-  // Last byte is already 0 (zero-initialized) — that's the NUL terminator.
-  return out;
 }
 
 // ── Decode ────────────────────────────────────────────────────────────────
@@ -108,35 +85,8 @@ export function decodeToolCall(bytes: Uint8Array): ToolCall {
   const at = (i: number) => ptrSection + i * WORD;
 
   return {
-    upstreamId:    isNull(0) ? "" : readText("upstreamId", r, at(0)),
-    toolName:      isNull(1) ? "" : readText("toolName",   r, at(1)),
-    argumentsJson: isNull(2) ? new Uint8Array(0) : readData("argumentsJson", r, at(2)),
+    upstreamId:    isNull(0) ? "" : r.readText("ToolCall.upstreamId", at(0)),
+    toolName:      isNull(1) ? "" : r.readText("ToolCall.toolName", at(1)),
+    argumentsJson: isNull(2) ? new Uint8Array(0) : r.readData("ToolCall.argumentsJson", at(2)),
   };
-}
-
-function readText(field: string, r: WireReader, at: number): string {
-  const ptr = r.readListPointer(at);
-  if (ptr.elementSize !== ELEM_BYTE) {
-    throw new Error(`ToolCall.${field}: elementSize=${ptr.elementSize}, expected ${ELEM_BYTE}`);
-  }
-  return decodeTextWithNul(field, r.readBytes(ptr.target, ptr.count));
-}
-
-function readData(field: string, r: WireReader, at: number): Uint8Array {
-  const ptr = r.readListPointer(at);
-  if (ptr.elementSize !== ELEM_BYTE) {
-    throw new Error(`ToolCall.${field}: elementSize=${ptr.elementSize}, expected ${ELEM_BYTE}`);
-  }
-  return r.readBytes(ptr.target, ptr.count);
-}
-
-function decodeTextWithNul(field: string, bytes: Uint8Array): string {
-  if (bytes.length === 0) {
-    throw new Error(`ToolCall.${field}: Text payload empty (must contain at least the NUL terminator)`);
-  }
-  if (bytes[bytes.length - 1] !== 0) {
-    throw new Error(`ToolCall.${field}: Text payload missing NUL terminator`);
-  }
-  // Strip trailing NUL, then UTF-8 decode (fatal mode: invalid UTF-8 throws).
-  return TEXT_DECODER.decode(bytes.subarray(0, bytes.length - 1));
 }

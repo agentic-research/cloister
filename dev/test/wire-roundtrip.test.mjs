@@ -26,6 +26,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { fixtureBytes, listFixtures } from "../../gen/wire-fixtures.mjs";
+import { WORD, WireBuilder } from "../../src/wire/codec.ts";
 import { decodeManifest, encodeManifest } from "../../src/wire/manifest.ts";
 import { decodeToolCall, encodeToolCall } from "../../src/wire/tool-call.ts";
 import { decodeToolResult, encodeToolResult } from "../../src/wire/tool-result.ts";
@@ -89,6 +90,29 @@ for (const fixture of listFixtures()) {
     roundtrip(fixture, codecFor(fixture));
   });
 }
+
+/** A ToolCall whose `upstreamId` is the list of `bytes`, whether they are a Text or not. */
+function callOf(bytes) {
+  const message = new WireBuilder();
+  const root = message.reserveWords(1);
+  const pointers = message.reserveWords(3);
+  message.writeStructPointer(root, pointers, 0, 3);
+  message.writeData(pointers, bytes);
+  message.writeText(pointers + WORD, "rsry_status");
+  return message.finalize();
+}
+
+test("a list of bytes that is no Text is refused by capnp, and by our decoder", () => {
+  for (const [what, bytes] of [["with no NUL at its end", Buffer.from("abc")], ["with nothing in it", new Uint8Array(0)]]) {
+    const message = callOf(bytes);
+    assert.throws(() => capnp("decode", "ToolCall", message, "utf8"), /text that is not NUL-terminated/, `capnp reads a list ${what}`);
+    assert.throws(() => decodeToolCall(message), { message: "ToolCall.upstreamId: a Text ends with a NUL terminator, and this has none" }, `our decoder reads a list ${what}`);
+  }
+  // The same message with a Text there is one both read.
+  const message = callOf(Buffer.from("abc\0"));
+  assert.match(capnp("decode", "ToolCall", message, "utf8"), /upstreamId = "abc"/);
+  assert.equal(decodeToolCall(message).upstreamId, "abc");
+});
 
 test("a fixture of a wire type with no codec listed is refused, by name", () => {
   const [fixture] = listFixtures();

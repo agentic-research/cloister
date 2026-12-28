@@ -34,6 +34,7 @@ import type { OriginSet } from "../wire/origin.ts";
 import type { Env, JsonRpcId, JsonRpcNotification, JsonRpcRequest, JsonRpcResponse, McpTool } from "../types.ts";
 import { okResponse, errResponse } from "../types.ts";
 import {
+  CLOISTER_INFO,
   HEADER_MISMATCH,
   INTERNAL_ERROR,
   INVALID_PARAMS,
@@ -44,13 +45,13 @@ import {
   METHOD_NOT_FOUND,
   MISSING_CLIENT_CAPABILITY,
   PARSE_ERROR,
+  SESSIONLESS_PROTOCOL_VERSION,
   UNSUPPORTED_PROTOCOL_VERSION,
   answersInput,
   asksForInput,
   clientMessageDefinition,
   definitionRefusal,
   inputCapabilities,
-  isRecord,
   valueResult,
   writtenToolResult,
   type ClientInput,
@@ -82,6 +83,7 @@ import type { AttestedTool } from "../manifest/types.ts";
 import { logEvent } from "../obs/log.ts";
 import { bodyText } from "../wire/body-text.ts";
 import { boundedBody } from "../wire/bounded-body.ts";
+import { isRecord } from "../wire/json-object.ts";
 import { FIXED_MOUNTS } from "../manifest/route-claims.ts";
 
 /**
@@ -102,23 +104,6 @@ const REFUSED_UNREAD = -32000;
 
 /** What a body over the bound is answered with: the SDK's message, 413 and its code. */
 const PAYLOAD_TOO_LARGE = `Payload Too Large: Request body must not exceed ${MAX_REQUEST_BODY_BYTES} bytes`;
-
-
-/**
- * Sessionless MCP protocol version — SEP-2575 + SEP-2567 path. Returned in
- * `server/discover` responses.
- *
- * This was provisional while SEP-2575 was in flight, alongside a
- * `2026-XX-XX` placeholder that in-flight peers had negotiated before the
- * spec shipped. The revision has now shipped, and LLO v0.13.0 derives all 21
- * method constants from the verified 2026-07-28 bytes (failing compilation on
- * a digest mismatch), so the placeholder no longer names anything real —
- * accepting it would only widen the inbound surface. Removed with its
- * transition test, per the removal condition recorded here.
- */
-const SESSIONLESS_PROTOCOL_VERSION = "2026-07-28";
-
-const SERVER_INFO = { name: "cloister", version: "0.1.0" } as const;
 
 /**
  * HTTP header for per-request protocol-version negotiation (SEP-2575 +
@@ -667,7 +652,7 @@ export class McpEdgeRoute implements EdgeRoute {
           return okResponse(req.id, {
             protocolVersion: requested ?? SESSIONLESS_PROTOCOL_VERSION,
             capabilities:    SERVER_CAPABILITIES,
-            serverInfo:      SERVER_INFO,
+            serverInfo:      CLOISTER_INFO,
           });
         }
 
@@ -981,7 +966,7 @@ function inRevision(out: JsonRpcResponse, sessionless: boolean): JsonRpcResponse
     result: {
       ...result,
       resultType: result.resultType ?? "complete",
-      _meta: { ...meta, [META_SERVER_INFO_KEY]: meta[META_SERVER_INFO_KEY] ?? SERVER_INFO },
+      _meta: { ...meta, [META_SERVER_INFO_KEY]: meta[META_SERVER_INFO_KEY] ?? CLOISTER_INFO },
     },
   };
 }

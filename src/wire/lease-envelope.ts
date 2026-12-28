@@ -12,6 +12,7 @@
 
 import { base64UrlEncode, canonicalBase64UrlBytes } from "./base64.ts";
 import { canonicalDecimalValue } from "./decimal.ts";
+import { utf8Text } from "./utf8.ts";
 
 /** The fewest raw bytes a nonce holds (§3.1). */
 export const MIN_NONCE_BYTES = 16;
@@ -116,9 +117,6 @@ export interface CanonicalRequest {
 }
 
 const LF = 0x0a;
-// Fatal, so a head that is not UTF-8 is refused, and with its byte order mark
-// kept, so each field is the text the writer encoded.
-const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 /**
  * The fields of the request `bytes` are the canonical bytes of (§3.2): what
@@ -138,9 +136,8 @@ export function readCanonicalRequest(bytes: Uint8Array): CanonicalRequest | null
   if (fourth === undefined) return null;
   let head: string;
   try {
-    head = UTF8.decode(bytes.subarray(0, fourth));
+    head = utf8Text(bytes.subarray(0, fourth));
   } catch (error) {
-    // A fatal decoder throws a TypeError for bytes that are not UTF-8 (the Encoding Standard's TextDecoder).
     if (error instanceof TypeError) return null;
     throw error;
   }

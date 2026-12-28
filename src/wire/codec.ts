@@ -28,11 +28,15 @@
  * Endianness: little-endian everywhere.
  */
 
+import { utf8Text } from "./utf8.ts";
+
 export const WORD = 8;
 const LE = true;
 const KIND_STRUCT = 0;
 const KIND_LIST   = 1;
 export const ELEM_BYTE = 2;
+
+const TEXT_ENCODER = new TextEncoder();
 
 // ── Builder ────────────────────────────────────────────────────────────────
 
@@ -59,11 +63,8 @@ export class WireBuilder {
     return off;
   }
 
-  /**
-   * Append `bytes` padded up to the next 8-byte boundary; return start offset.
-   * Used for Data and Text payloads (Text is "Data terminated with NUL").
-   */
-  appendBytesPadded(bytes: Uint8Array): number {
+  /** Append `bytes` padded up to the next 8-byte boundary; return start offset. */
+  private appendBytesPadded(bytes: Uint8Array): number {
     const padded = (bytes.length + WORD - 1) & ~(WORD - 1);
     this.grow(padded);
     const off = this.len;
@@ -131,6 +132,19 @@ export class WireBuilder {
     // High 32 bits: elementSize (3) | count (29)
     const hi = (elementSize & 7) | ((count & 0x1FFFFFFF) << 3);
     this.writeU32(at + 4, hi);
+  }
+
+  /** Append `bytes` as a Data, which the pointer at `at` then names. */
+  writeData(at: number, bytes: Uint8Array): void {
+    this.writeListPointer(at, this.appendBytesPadded(bytes), ELEM_BYTE, bytes.length);
+  }
+
+  /** Append `text` as a Text, which the pointer at `at` then names: its UTF-8, and a NUL, which the count includes. */
+  writeText(at: number, text: string): void {
+    const utf8 = TEXT_ENCODER.encode(text);
+    const terminated = new Uint8Array(utf8.length + 1); // zeros, so the last byte is the NUL
+    terminated.set(utf8);
+    this.writeData(at, terminated);
   }
 
   /**
@@ -269,6 +283,29 @@ export class WireReader {
       elementSize: hi & 7,
       count:       (hi >>> 3) & 0x1FFFFFFF,
     };
+  }
+
+  /** The Data the pointer at `at` names. A refusal names it as `field`. */
+  readData(field: string, at: number): Uint8Array {
+    const list = this.readListPointer(at);
+    if (list.elementSize !== ELEM_BYTE) {
+      throw new Error(`${field}: elementSize=${list.elementSize}, expected ${ELEM_BYTE}`);
+    }
+    return this.readBytes(list.target, list.count);
+  }
+
+  /**
+   * The Text the pointer at `at` names: UTF-8, whole, ended by a NUL, which is
+   * no part of it. One with no NUL is refused, an empty list included, as
+   * capnp's own reader refuses it. An empty text is a null pointer, which the
+   * caller reads as its field's default, or a NUL alone.
+   */
+  readText(field: string, at: number): string {
+    const bytes = this.readData(field, at);
+    if (bytes.length === 0 || bytes[bytes.length - 1] !== 0) {
+      throw new Error(`${field}: a Text ends with a NUL terminator, and this has none`);
+    }
+    return utf8Text(bytes.subarray(0, bytes.length - 1));
   }
 
   /** Read `length` bytes starting at byte offset `start` (no padding handling). */

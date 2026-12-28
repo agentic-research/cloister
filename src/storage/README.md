@@ -53,6 +53,7 @@ addressed handoff.
 
 | File | Responsibility |
 |------|----------------|
+| `sql.ts` | What a helper that owns a table takes of its object's SQL: `exec`, typed by the one call the helpers make of it. |
 | `alarm.ts` | An object's one alarm, for the stores that have periodic work: set for when there is more, brought forward by a call that adds some, and set again by a run that fails, so no work is left to the platform's count of retries ([ADR-0012](../../docs/adr/0012-truststore-vs-beadstore.md), amended 2026-12-26). |
 | `workerd.ts` | DO-SQLite-backed `BlobStore` + `RefStore` implementations. Single-threaded DO = consensus boundary; no locks, no Raft. Prefix-namespaced so multiple stores can coexist. A blob over 1 MiB is held as its chunks, written in one transaction, so the blob store takes the object's `storage`, not its `sql` alone. One call to the object carries at most 32 MiB, so a blob is read in parts of at most 8 MiB, from any byte of it to any other ([ADR-0003](../../docs/adr/0003-content-addressed-bead-store.md), amended 2026-12-25). |
 | `blob-uploads.ts` | The registry's uploads: what has arrived of each, held apart from the blobs until its commit makes it one, in one step, its client ends it, or a day passes after its last write (ADR-0003 and ADR-0029, amended 2026-12-25). |

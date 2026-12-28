@@ -43,6 +43,7 @@
 
 import type { CommitmentSigner } from "./receipts.ts";
 import { canonicalBase64UrlBytes } from "./base64.ts";
+import { isRecord } from "./json-object.ts";
 import { hasMediaType } from "./media-type.ts";
 
 /**
@@ -260,10 +261,8 @@ async function answerObject(answer: Response, status: number): Promise<Record<st
   } catch (error) {
     throw new ReceiptSignerAnswerError("the receipt signer's answer is not JSON", { cause: error });
   }
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new ReceiptSignerAnswerError("the receipt signer's answer is not a JSON object");
-  }
-  return value as Record<string, unknown>;
+  if (!isRecord(value)) throw new ReceiptSignerAnswerError("the receipt signer's answer is not a JSON object");
+  return value;
 }
 
 /** The `length` bytes `body[name]` writes as base64url, unpadded and as written. */

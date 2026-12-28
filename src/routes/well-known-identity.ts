@@ -94,6 +94,7 @@ import { claimMatcher, type EdgeRoute } from "../router.ts";
 import { FIXED_MOUNTS, IDENTITY_BRIDGE_PATHS } from "../manifest/route-claims.ts";
 import type { Env } from "../types.ts";
 import type { Gateway } from "../manifest/types.ts";
+import { ownOrigin } from "./gateway-names.ts";
 import { notFound } from "./not-found.ts";
 import { declaredActor, unpublished, type PublishedActor } from "./published-actor.ts";
 import { publishedPage } from "./published-page.ts";
@@ -169,7 +170,7 @@ export class WellKnownIdentityBridgeRoute implements EdgeRoute {
   // ── /.well-known/openid-configuration ───────────────────────────────────
 
   private handleOidcDiscovery(request: Request, _env: Env): Promise<Response> {
-    const base = baseUrl(request);
+    const base = ownOrigin(request);
     const doc = {
       issuer:                                base,
       jwks_uri:                              `${base}${IDENTITY_BRIDGE_PATHS.jwks}`,
@@ -204,7 +205,7 @@ export class WellKnownIdentityBridgeRoute implements EdgeRoute {
     // says "not operational", which is true.
     const signer = env.NOTME_JWT;
     if (signer && typeof signer.issuerPublicKey === "function") {
-      const issuer = baseUrl(request);
+      const issuer = ownOrigin(request);
       let delegated;
       try {
         delegated = await signer.issuerPublicKey(issuer);
@@ -265,7 +266,7 @@ export class WellKnownIdentityBridgeRoute implements EdgeRoute {
       // RFC 7033 §4.4 — 404 for an unknown account.
       return new Response("webfinger: unknown account", { status: 404 });
     }
-    const base = baseUrl(request);
+    const base = ownOrigin(request);
     const jrd = {
       subject: expected,
       links: [
@@ -396,7 +397,7 @@ export class WellKnownIdentityBridgeRoute implements EdgeRoute {
     const lease = verdict.lease;
 
     // `audience` is an OIDC core extension; default to the issuer if unset.
-    const base = baseUrl(request);
+    const base = ownOrigin(request);
     const audience = form.get("audience") ?? base;
 
     // Build JWT header + payload. JWS compact (RFC 7515 §3.1) is
@@ -556,14 +557,6 @@ export async function fetchJwtSignature(
 }
 
 // ── helpers ──────────────────────────────────────────────────────────────
-
-function baseUrl(request: Request): string {
-  // Compute the issuer URL from the inbound Request — workerd /
-  // Cloudflare Workers populate request.url with the public-facing
-  // origin, so this is the canonical issuer for the deployment.
-  const url = new URL(request.url);
-  return `${url.protocol}//${url.host}`;
-}
 
 function oauthError(
   code:        string,

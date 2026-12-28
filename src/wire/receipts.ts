@@ -43,6 +43,7 @@
 
 import { canonicalCbor, decodeCanonicalCbor, type ReceiptCborMap, type ReceiptCborValue } from "./receipts-cbor.ts";
 import { base64UrlDecode, base64UrlEncode } from "./base64.ts";
+import { utf8Text } from "./utf8.ts";
 
 // ── Spec constants ────────────────────────────────────────────────────────
 
@@ -320,13 +321,10 @@ function parseCommitmentMap(m: ReceiptCborMap): DecodeResult<ReceiptCommitment> 
   };
 }
 
-/** UTF-8 as the Encoding Standard reads it, refusing bytes that are none. */
-const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-
 /** Whether `bytes` are UTF-8 text (§2.1's `delegation` is). */
 function isUtf8(bytes: Uint8Array): boolean {
   try {
-    UTF8.decode(bytes);
+    utf8Text(bytes);
     return true;
   } catch (error) {
     if (error instanceof TypeError) return false;

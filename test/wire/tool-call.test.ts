@@ -123,7 +123,21 @@ describe("ToolCall wire codec — decode robustness", () => {
     // Corrupt byte 43 (the NUL).
     const corrupted = new Uint8Array(bytes);
     corrupted[43] = 0xFF;
-    expect(() => decodeToolCall(corrupted)).toThrow(/NUL terminator/);
+    expect(() => decodeToolCall(corrupted)).toThrow(new Error("ToolCall.upstreamId: a Text ends with a NUL terminator, and this has none"));
+  });
+
+  // Each pointer's size and count are its upper 32 bits: the size of an
+  // element in the low three, and the count above them.
+  it.each([
+    ["upstreamId",    16],
+    ["toolName",      24],
+    ["argumentsJson", 32],
+  ])("refuses a %s that is no list of bytes, by its name", (field, pointer) => {
+    const bytes = encodeToolCall(fixture());
+    const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const TWO_BYTES = 3;
+    dv.setUint32(pointer + 4, TWO_BYTES | (1 << 3), true);
+    expect(() => decodeToolCall(bytes)).toThrow(new Error(`ToolCall.${field}: elementSize=3, expected 2`));
   });
 
   it("rejects invalid UTF-8 in Text fields (fatal decode)", () => {

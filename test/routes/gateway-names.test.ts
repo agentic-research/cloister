@@ -11,7 +11,7 @@
 // gen/test/emit-workerd-code.test.mjs.
 
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
-import { unnamedHost } from "../../src/routes/gateway-names.ts";
+import { ownOrigin, unnamedHost } from "../../src/routes/gateway-names.ts";
 import type { Env } from "../../src/types.ts";
 import { CLAIMED, gatewayReaching } from "../helpers/every-kind.ts";
 import { NOT_FOUND, wholeAnswer } from "../helpers/whole-answer.ts";
@@ -19,6 +19,16 @@ import { NOT_FOUND, wholeAnswer } from "../helpers/whole-answer.ts";
 /** What is said of a request a client sends to `https://<host>/a` by a gateway with these settings. */
 const said = (host: string, settings: Partial<Env> = {}) =>
   unnamedHost(new URL(new Request(`https://${host}/a`).url).hostname, settings as Env);
+
+describe("the origin a gateway names itself by", () => {
+  it.each([
+    ["http://localhost:8787/.well-known/mcp-registry", "http://localhost:8787"],
+    ["https://gateway.example/oauth/token?x=1",         "https://gateway.example"],
+    ["http://[::1]:8787/",                             "http://[::1]:8787"],
+  ])("is the one %s was asked at, its port with it", (url, origin) => {
+    expect(ownOrigin(new Request(url))).toBe(origin);
+  });
+});
 
 describe("the names a gateway answers to", () => {
   it.each([

@@ -17,6 +17,7 @@
  * `durableObject` backends (ADR-0015, amended 2026-12-23: one MCP client).
  */
 
+import { isRecord } from "./wire/json-object.ts";
 import { contentType, type ContentType } from "./wire/media-type.ts";
 import type { JsonRpcResponse } from "./types.ts";
 import {
@@ -25,7 +26,6 @@ import {
   METHOD_NOT_FOUND,
   boundedQuote,
   definitionRefusal,
-  isRecord,
   upstreamHttpRefusal,
   upstreamRpcRefusal,
   upstreamToolResult,

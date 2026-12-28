@@ -16,7 +16,7 @@
 // refuses what it sealed before.
 
 import { base64UrlEncode, canonicalBase64UrlBytes } from "../wire/base64.ts";
-import type { SqlExecutor } from "./peer-lease-counters.ts";
+import type { SqlExecutor } from "./sql.ts";
 import type { Digest } from "./types.ts";
 
 const HMAC = { name: "HMAC", hash: "SHA-256" } as const;

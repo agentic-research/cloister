@@ -95,6 +95,14 @@ const decodes: Record<keyof typeof fixtures, () => void> = {
     expect(new TextDecoder().decode(tc.argumentsJson)).toBe('{"col":5,"file":"/x/foo.rs","line":10}');
   },
 
+  // the mark is a character of the text
+  toolCallByteOrderMark() {
+    const tc = decodeToolCall(fixtures.toolCallByteOrderMark);
+    expect(tc.upstreamId).toBe("\uFEFFrosary");
+    expect(tc.toolName).toBe("rsry_status");
+    expect(eq(tc.argumentsJson, enc("{}"))).toBe(true);
+  },
+
   // ── ToolResult ──────────────────────────────────────────────────────────
 
   // no content, no error
