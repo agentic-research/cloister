@@ -20,6 +20,10 @@ image = "cloister:0.1.0"
 state = "cloister-do"
 
 [[bundles.external.env]]
+connection = "llo-bundle"
+name = "LSP_MCP"
+
+[[bundles.external.env]]
 connection = "mache-bundle"
 name = "MACHE_MCP"
 
@@ -109,6 +113,25 @@ appProtocol = "art.http"
 expose = "cluster"
 name = "mcp"
 port = 8383
+
+[[bundles]]
+description = "ley-line-open's daemon: the workspace parsed into a database, and writes of its files"
+kind = "external"
+name = "llo"
+tier = "cluster"
+
+[bundles.external]
+args = [ "daemon", "--source", "/work", "--mcp-port", "${CLOISTER_PORT_mcp}", "--mcp-bind", "${CLOISTER_HOST_mcp}", "--mcp-allow-public", "--mcp-no-auth" ]
+executionMode = "process"
+executionModeRationale = "It parses the workspace into a database many times the size of the source. It needs, to run as a guest: a disk to keep that on, since a guest's /tmp is its memory (ley-line-open#600); its listener (8384) reached across placements, through the broker (ley-line-open-e2c5ce); and a service run with no wall-clock ceiling (ley-line-open-e6b1bb)."
+httpPort = 8384
+workspace = "write"
+
+[[bundles.ports]]
+appProtocol = "art.http"
+expose = "cluster"
+name = "mcp"
+port = 8384
 
 [inputs.llo]
 ref = "github://agentic-research/ley-line-open/server.json@c5a14f6039c1071912d8d21a9f311b90cd004761"
@@ -269,6 +292,17 @@ pubkeyBinding = "INTERLACE_MASTER_PUBKEY"
 [gateway.metadata]
 name = "cloister-art"
 version = "0.1.0"
+
+[[connections]]
+appProtocol = "art.http"
+from = "cloister-router"
+minStrength = "capability"
+name = "llo-bundle"
+
+[[connections.targets]]
+bundle = "llo"
+env = "compose"
+port = "mcp"
 
 [[connections]]
 appProtocol = "art.http"

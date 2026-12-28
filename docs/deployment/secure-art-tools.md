@@ -14,14 +14,15 @@ upstreams.
 |---|---|---|---|
 | `mache` | Default cluster-tier bundle | `mache_*` | Through its connection to the bundle, `MACHE_MCP`; on Cloudflare, at the address `MACHE_MCP_URL` gives |
 | `rosary` / `rsry` | Default cluster-tier bundle | `rsry_*` | Through its connection to the bundle, `ROSARY_BUNDLE`; on Cloudflare, at the address `ROSARY_MCP_URL` gives |
+| `leyline`, ley-line-open's daemon | Default cluster-tier bundle (`llo`) | `lsp_*`, `query`, `propose` and [the rest](../tenants/llo-mcp.md#its-tools) | Through its connection to the bundle, `LSP_MCP`; on Cloudflare, at the address `LLO_MCP_URL` gives |
 
-`cluster.toml` declares both bundles. The backends that route to them come from
-each one's `server.json`, as `cluster.lock.toml` records it
+`cluster.toml` declares the three bundles. The backends that route to them come
+from each one's `server.json`, as `cluster.lock.toml` records it
 ([how it is written](../integration/authoring-server-json.md)).
 
-`mache` and `rosary` are therefore the current secure-ops scope. They
-are part of the default cloister cluster topology today, and they should
-work through the same external `/mcp` face a client or tunnel uses.
+The three are therefore the current secure-ops scope. They are part of the
+default cloister cluster topology today, and they should work through the same
+external `/mcp` face a client or tunnel uses.
 
 ## Security boundary
 
@@ -46,7 +47,7 @@ and neither `DEV_CA_MASTER` nor `INTERLACE_ROOT_PUBKEY`;
 `INTERLACE_ROOT_PUBKEY` unset in any other mode does not turn it off: the
 gate refuses every call (`-32005`, CA bundle unavailable).
 
-## Verify mache and rosary
+## Verify the tools
 
 Start the cluster topology using the path appropriate for your host,
 then inspect the unified tool list. Each call carries a lease, so these go
@@ -64,15 +65,16 @@ curl -s -X POST http://127.0.0.1:8799/mcp \
   -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' \
   | jq -r '.result.tools[].name' \
-  | rg '^(mache_|rsry_)'
+  | rg '^(mache_|rsry_|lsp_)'
 ```
 
 Expected:
 
 - At least one `mache_*` tool appears.
 - At least one `rsry_*` tool appears.
+- At least one `lsp_*` tool, ley-line-open's, appears.
 
-If either is missing, the gateway could not list that server's tools, and its
+If one is missing, the gateway could not list that server's tools, and its
 log says why, naming the backend (`"target":"mcp_proxy"`,
 `"op":"list_tools"`). Check that the bundle runs where the table above says the
 gateway asks it.

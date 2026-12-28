@@ -19,7 +19,7 @@
 // (ADR-0090 §8).
 //
 // A peer that is not a bundle is written there too: an input that runs in no
-// bundle (the LLO daemon, a host process) and declares the `serviceBinding`
+// bundle (canonical-hours, a host process) and declares the `serviceBinding`
 // its backend reads (`inputBindings`). It gets an external service named the
 // same way, on the host's own Worker, which serves the gateway's routes. So
 // config.capnp declares no binding that a cluster.toml declares: what every
@@ -155,9 +155,9 @@ export function configConnections(cluster, names) {
  * (`inputHosts`, ADR-0089 §5) is reached through a connection to that bundle,
  * and the connection's env row of that name is the binding: nothing is
  * written for it here, and Inv 16 refuses its name when no connection binds
- * it. An input that runs in no bundle is a peer that is not one, such as the
- * LLO daemon, a host process (ADR-0002). Its binding is to an external service
- * named for the Worker and the binding (`externalServiceName`), at the
+ * it. An input that runs in no bundle is a peer that is not one, such as
+ * canonical-hours, a host process (ADR-0002). Its binding is to an external
+ * service named for the Worker and the binding (`externalServiceName`), at the
  * unwired address. No placement knows where such a peer listens, so none
  * writes its address; `task serve:local` gives the host's.
  *

@@ -25,16 +25,15 @@
 //   the service named for the Worker and the binding (`cloister.MACHE_MCP`).
 //   This run gives each the address its peer listens at on this host
 //   (`hostRunAddresses`). A peer that is a bundle reached at a TCP port,
-//   mache, rosary and notme-identity, listens where a run on this host gives
-//   that port: loopback, at the port's own number (`hostTarget`, ADR-0078 §5).
-//   This run reads it from cluster.toml, so a port moved there moves here
-//   too, and it is the address the bundle's args and env rows name, which the
-//   dev launcher starts it with. Every other peer is in HAND_ADDRESSES, at the
-//   address the command named beside it listens on: the LLO daemon and
-//   canonical-hours, which run in no bundle, though their services are written
-//   from their inputs the same way (`cloister.LSP_MCP`,
-//   `cloister.CANONICAL_HOURS_MCP`); and the key helper, which config.capnp
-//   declares (`KEK_HELPER`).
+//   mache, rosary, ley-line-open's daemon and notme-identity, listens where a
+//   run on this host gives that port: loopback, at the port's own number
+//   (`hostTarget`, ADR-0078 §5). This run reads it from cluster.toml, so a
+//   port moved there moves here too, and it is the address the bundle's args
+//   and env rows name, which the dev launcher starts it with. Every other peer
+//   is in HAND_ADDRESSES, at the address the command named beside it listens
+//   on: canonical-hours, which runs in no bundle, though its service is
+//   written from its input the same way (`cloister.CANONICAL_HOURS_MCP`); and
+//   the key helper, which config.capnp declares (`KEK_HELPER`).
 // - Where the Durable Objects are kept. The config keeps them at /data, the
 //   state every placement gives the gateway (ADR-0078 §4). This run keeps
 //   them in a directory of this host's: CLOISTER_DO_PATH, else /data/do,
@@ -127,8 +126,6 @@ import { signalStatus } from "../cli/lib/stop-signals.mjs";
  * service that reaches it.
  */
 export const HAND_ADDRESSES = Object.freeze({
-  // `leyline daemon --mcp-port 8384`, the LLO daemon (GETTING-STARTED.md §6a).
-  "cloister.LSP_MCP": "127.0.0.1:8384",
   // `task dev` (eve dev) in canonical-hours, at its default port
   // (docs/tenants/canonical-hours-mcp.md).
   "cloister.CANONICAL_HOURS_MCP": "127.0.0.1:2000",

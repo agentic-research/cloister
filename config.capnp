@@ -85,8 +85,9 @@ const config :Workerd.Config = (
     # cluster directory's gateway/config.capnp. A connection to a
     # bundle that is a Worker here binds that Worker, and has no service of
     # its own. So is each input that runs in no bundle and declares a
-    # `serviceBinding` (the llo input's LLO daemon, a host process, as
-    # `cloister.LSP_MCP`). Do not declare one here: Inv 16 (a) refuses it.
+    # `serviceBinding` (canonical-hours, a host process, as
+    # `cloister.CANONICAL_HOURS_MCP`). Do not declare one here: Inv 16 (a)
+    # refuses it.
     #
     # One more service is written at the marker, into every config: the
     # no-network Worker, named "no-network" (ADR-0013,
@@ -280,9 +281,10 @@ const cloisterWorker :Workerd.Worker = (
     # row's name: to the external service named for the Worker and the row
     # (`cloister.<row>`), or to the target's Worker when the target runs in
     # this workerd. A binding to a peer that is not a bundle is written there
-    # too, with the name its input's `serviceBinding` declares (the LLO
-    # daemon: LSP_MCP, to `cloister.LSP_MCP`). Inv 16
-    # (lint/bundle-isolation.mjs) holds both.
+    # too, with the name its input's `serviceBinding` declares
+    # (canonical-hours: CANONICAL_HOURS_MCP, to
+    # `cloister.CANONICAL_HOURS_MCP`). Inv 16 (lint/bundle-isolation.mjs)
+    # holds both.
     # @cloister:connection-bindings cloister
     # Vault DO → leyline-sign-helper for keystore-backed KEK resolution
     # (ADR-0019 / threat-model §13.9.3, ADR-0039 Phase 1). Local-only;

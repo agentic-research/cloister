@@ -121,7 +121,7 @@ test("this repository's mache is given its workspace by compose, where it was gi
   // What is given the workspace runs as its owner, and nothing else does: not
   // the gateway, nor mache's relay.
   const given = Object.entries(compose.services).filter(([, { user }]) => user !== undefined);
-  assert.deepEqual(given.map(([name]) => name), ["mache", "rosary"]);
+  assert.deepEqual(given.map(([name]) => name), ["mache", "rosary", "llo"]);
   for (const [name, { user, volumes }] of given) {
     assert.equal(user, "${CLOISTER_WORKSPACE_USER:-}", name);
     assert.ok(volumes.some((v) => v.target === WORKSPACE_PATH), name);

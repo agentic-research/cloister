@@ -61,7 +61,7 @@ top-level docs describe *what*.
   `gateway/config.capnp`, which imports the code: a connection's binding
   (`NOTME`, `MACHE_MCP`, …), whose address the placement gives on workerd's
   command line (ADR-0075 §14), the binding of an input that runs in no bundle
-  (`LSP_MCP`, the LLO daemon's, §17), the no-network Worker (ADR-0013), a
+  (`CANONICAL_HOURS_MCP`, §17), the no-network Worker (ADR-0013), a
   socket for each port the gateway's host declares (it refuses one written in
   the template), the text the declaration names for the actor's public key
   (`[gateway.actor].pubkeyBinding`, ADR-0090 §8), and the declaration. So

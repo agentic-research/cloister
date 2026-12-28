@@ -35,9 +35,10 @@ refuses to start on an image built from another template.
 
 ## The images it runs
 
-mache, rosary and notme are inputs, so their bundles run the images those
-projects publish. `cluster.lock.toml` pins each by digest, and `task up` pulls
-the ones that are missing. `task pull` fetches them beforehand, and asks first.
+mache, rosary, notme and ley-line-open are inputs, so their bundles run the
+images those projects publish. `cluster.lock.toml` pins each by digest, and
+`task up` pulls the ones that are missing. `task pull` fetches them beforehand,
+and asks first.
 
 The gateway's own image is published nowhere. Build it in the cloister checkout
 with `task image:load`, which loads it as `cloister:0.1.0`, the name
@@ -46,11 +47,13 @@ with `task image:load`, which loads it as `cloister:0.1.0`, the name
 the gateway, `mache.mcp`, runs the same image
 ([ADR-0091](https://github.com/agentic-research/cloister/blob/main/docs/adr/0091-a-port-served-on-loopback-alone-is-presented-by-its-placement.md)).
 
-mache and rosary are given one directory of yours, at `/work`: the one
-`CLOISTER_WORKSPACE` names, or the scaffold itself when that is unset. Name the
-checkout they are to work on. `task up` runs both as that directory's owner, so
-what they write there is yours, and it says who that is
+mache, rosary and ley-line-open's daemon are given one directory of yours, at
+`/work`: the one `CLOISTER_WORKSPACE` names, or the scaffold itself when that is
+unset. Name the checkout they are to work on. `task up` runs each as that
+directory's owner, so what they write there is yours, and it says who that is
 ([ADR-0078 §3](https://github.com/agentic-research/cloister/blob/main/docs/adr/0078-needs-are-declared-once-every-placement-provides-them.md)).
+The daemon parses all of it each time it starts, which takes a while for a large
+checkout ([what it took for cloister's](https://github.com/agentic-research/cloister/blob/main/docs/tenants/llo-mcp.md#run-it)).
 
 ## Before it admits a call
 
@@ -101,15 +104,14 @@ publishes no identity, and the routes 404 by design.
 | `notme-identity` | hypervisor  | Signet master CA, lease cert mint                            |
 | `mache`          | cluster     | Code intelligence (`mache_*` MCP tools)                      |
 | `rosary`         | cluster     | Bead orchestrator (`rsry_bead_*` MCP tools, agent dispatch)  |
+| `llo`            | cluster     | ley-line-open's daemon: the workspace, parsed (`query`, `find_defs`, `propose`) |
 
 MCP backends advertised on `/mcp`:
 
 - `bead_*` — DO-backed BeadStore (intra-cluster, no external upstream)
 - `lsp_*`, `sheaf_*`, `hdc_*`, `query`, `status` and the other tools of
-  ley-line-open's daemon, as the `server.json` the lock pins names them. The
-  daemon runs in no bundle, and the compose file gives the gateway no address
-  for it ([ADR-0075](https://github.com/agentic-research/cloister/blob/main/docs/adr/0075-one-graph.md) §17), so under compose
-  none of them is listed, and a call of one fails
+  ley-line-open's daemon, as its `server.json` names them, through the
+  gateway's connection to it, `LSP_MCP`
 - `mache_*` — mache's tools, as its `server.json` names them, through the
   gateway's connection to it, `MACHE_MCP`
 - `rsry_*` — rosary's tools, as its `server.json` names them, through the
@@ -126,8 +128,8 @@ Plus the non-MCP tenants:
 
 ## What's NOT included
 
-- No companion/leylineNet backends — the router reaches rosary, mache and
-  notme-identity over HTTP, each by a connection.
+- No companion/leylineNet backends — the router reaches rosary, mache,
+  ley-line-open's daemon and notme-identity over HTTP, each by a connection.
 - No vault route, and no credential: the recipe declares no service for the
   vault to hold one for.
 - No off-platform peering / CF-Tunnel wiring.
