@@ -189,7 +189,8 @@ neither a bound nor an answer for a body over one, so a bound here would give
 the capability an answer it does not have. It waits on the capability
 (threat model §11 row W.12, `cloister-ca2582`). *Amended 2026-12-28:* the
 route's body is read once the gate admits the certificate, as every route's
-is now (below). The bound still waits.
+is now, and no rate bucket stands before the gate (below). The bound still
+waits.
 
 ## Amendment 2026-12-25 — a manifest has a bound of its own
 
@@ -342,3 +343,44 @@ bodies are left unread:
 sent, and `test/wire/bounded-body.test.ts` how a body is read and read past.
 `gen/test/emit-workerd-code.test.mjs` sends the built gateway 64 MiB a request,
 and holds its memory, and what its client reads.
+
+## Amendment 2026-12-28 — no limit by address stands before the gate (cloister-ca2582)
+
+The vault's route asked a limit of its own before it asked the gate
+(`cloister-1d2e89`): 300 requests at once from one source address, and ten a
+second after them. It was to bound what checking leases costs. No other
+lease-gated route asked one.
+
+**Decision.** No route asks one, and the module that kept it is gone.
+
+What comes before a certificate is admitted costs little. This is the CPU the
+built gateway took for one request of each kind, on the pinned workerd: the
+least and the most of two runs of 2,500 requests a kind.
+
+| A request | Answer | CPU |
+|---|---|---|
+| for `/health` | 200 | 54 to 55 µs |
+| for a path no route takes | 404 | 185 to 195 µs |
+| to `/mcp`, with no lease | 401 | 196 to 221 µs |
+| to `/mcp`, its certificate signed by another authority | 401 | 298 to 319 µs |
+| to `/mcp`, its signature made with another key than its certificate's | 401 | 617 to 624 µs |
+| to `/mcp`, its lease's scope not covering the call | 403 | 676 to 713 µs |
+| to `/mcp`, a `ping` it admits | 200 | 1,114 to 1,119 µs |
+
+So a caller with no certificate of the authority's has the gateway spend less
+than twice what a request for a path it does not serve does, and no limit held
+those.
+
+An address says little of who calls, either. The callers behind one proxy, one
+tunnel or one machine share it, and they shared its limit. A caller is known by
+its lease, so what holds one to a rate is kept by the peer the lease names: the
+vault's budget for each peer, its cap on a peer's calls in flight, and the
+service's declared rate ([ADR-0082](0082-one-credential-injection-applied-by-the-vault-as-declared.md),
+amended 2026-12-23). credential-isolation/v1 writes its 429 for a peer's budget
+and for calls in flight, and for nothing before the lease.
+
+**What is left.** How many requests arrive is for what stands in front of the
+gateway, for the vault's route as for the others. An operator puts a rate limit
+there where others can reach the gateway
+([GETTING-STARTED §10](../../GETTING-STARTED.md#10-hardening-for-prod), threat
+model §13.7.6).

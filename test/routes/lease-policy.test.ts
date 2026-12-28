@@ -16,7 +16,6 @@ import declaration from "../../gateway/gateway.json";
 import { gatewayHandler } from "../../src/gateway.ts";
 import type { Env } from "../../src/types.ts";
 import { ERR_UNAUTHENTICATED } from "../../src/routes/lease-middleware.ts";
-import { _resetPreAuthBuckets } from "../../src/routes/pre-auth-budget.ts";
 import { _resetCache } from "../../src/storage/ca-bundle-cache.ts";
 import { testAuthority, windowAt } from "../helpers/lease-cert.ts";
 import { signedMcpRequest, signedRequest } from "../helpers/signed-request.ts";
@@ -92,7 +91,6 @@ describe("every lease-gated route applies the declared maximum certificate lifet
 
   beforeEach(() => {
     _resetCache();
-    _resetPreAuthBuckets();
     warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   });
   afterEach(() => { warn.mockRestore(); });

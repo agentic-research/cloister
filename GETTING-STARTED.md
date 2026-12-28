@@ -858,6 +858,13 @@ which origin asked
 ([ADR-0015](docs/adr/0015-mcp-spec-alignment.md), amended 2026-12-26). A page
 it names needs a lease as every other client does.
 
+**Put a rate limit in front of a gateway others can reach**: a rate limiting
+rule on Cloudflare, or a limit in the proxy it stands behind. The gateway counts
+no request before it has checked its lease. After that the vault holds each peer
+to a budget of its own, and no other route does
+([ADR-0053](docs/adr/0053-lease-gate-authority-resolution.md), amended
+2026-12-28).
+
 **Give the Interlace lease gate its authority** (ADR-0007). The gate
 always enforces, and with no authority it fails closed (`-32005 CA bundle
 unavailable`). It is off only under `CLOISTER_MODE=dev` with no authority set

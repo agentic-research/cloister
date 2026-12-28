@@ -98,7 +98,9 @@ method and no scope.
 - **Volume.** Each refused request is one event, so a flood of refused
   requests is a flood of events. The pre-auth budget bounds the expensive
   verify path, and the platform's log pipeline samples volume. The threat model
-  records this as residual.
+  records this as residual. *Amended 2026-12-28:* the budget is gone, and how
+  many requests arrive is for what stands in front of the gateway
+  ([ADR-0053](0053-lease-gate-authority-resolution.md), amended 2026-12-28).
 - **Scope.** Refusals outside the lease gate are not covered here. The
   vault's `credential_upstream_mismatch` is already audited (ADR-0082). The
   tenant router's unknown-tenant 404 is a throttled warning

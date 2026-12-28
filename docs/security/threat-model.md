@@ -20,13 +20,16 @@ audit_log: _agent_log/theoretical-foundations-analyst_2026-05-09_agent_log.md (g
 The lease signs a request's body, so each route read its body before its lease
 was checked. The certificate is judged by the request's head alone. The gate
 checks that first now, reads the body itself, and checks the signature over it
-before anything reads what the body says (ADR-0053, amended 2026-12-28).
+before anything reads what the body says (ADR-0053, amended 2026-12-28). What
+comes before that costs the gateway little, so no limit by address stands in
+front of it (amended again 2026-12-28).
 
 | Row | Change | Test |
 |---|---|---|
 | L.18 | **Changed**: a body is held for a caller whose certificate the gate admits, up to its route's bound, and what a refused caller still sends is read past, so that it reads why | `test/routes/lease-middleware.test.ts`, `test/routes/lease-gate.test.ts`, `test/wire/bounded-body.test.ts`, `gen/test/emit-workerd-code.test.mjs`, and each route's tests (the row names them) |
 | L.42 | **Added**: what a message holds is read for the caller whose lease signs it, and changes nothing of what another is told | `test/routes/lease-middleware.test.ts`, `test/mcp-auth.test.ts`, `test/contracts.test.ts`, `test/routes/well-known-identity.test.ts` |
 | W.12 | **Changed**, still open: the vault's route reads a call's body for a caller whose certificate the gate admits, and still reads no bound | `cloister-ca2582` |
+| 6.5.4 | **Changed**, still residual: the vault's route asks no limit by address before the gate. Refusing a certificate costs less than twice the gateway's 404, and callers that share an address shared its limit | How many requests arrive is for what stands in front of the gateway (§13.7.6) |
 
 ## Status update 2026-12-28 — a receipt is read key by key, as its bytes write it
 
@@ -1388,7 +1391,7 @@ and no scope (amended 2026-12-28).
 | 6.5.1 | Probe the gate unseen (expired certs, scope misses, replays) | Every refusal is one recorded event; the operator sees each | Shipped; `test/routes/lease-gate.test.ts` |
 | 6.5.2 | Read authority material out of the record | The event carries no certificate, signature, nonce, timestamp header, body or credential; the reasons name what was checked, not the bytes | Shipped; the same test sends header bytes and finds none in the event |
 | 6.5.3 | Learn more from the response because refusals are recorded | The verdict, and so the constant-shape response, is unchanged | By construction: the record is a side effect of the reject |
-| 6.5.4 | Flood the log with refused requests | One event per refusal; the pre-auth budget bounds the verify path, and the platform's log pipeline samples volume | **Residual** |
+| 6.5.4 | Flood the log with refused requests | One event per refusal. How many requests arrive is for what stands in front of the gateway (§13.7.6), and the platform's log pipeline samples volume | **Residual** |
 
 ### 6.6 A token is minted only for a lease holder (ADR-0086)
 
@@ -2613,7 +2616,7 @@ admits a request is the lease check of the gateway that receives it
 > body held, up to the bound, and the vault route's waits on
 > credential-isolation/v1 (§11 row W.12). How many requests arrive is not
 > bounded, so (e) below stands: operators front the router with a rate
-> limiter.
+> limiter, as they do any other gateway that others can reach.
 
 **Added 2026-06-22 from adversarial cycle** (cloister-92e846,
 cloister-9339c0). The router is a PRE-AUTH dispatcher: it forwards

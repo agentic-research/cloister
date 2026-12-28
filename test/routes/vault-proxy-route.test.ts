@@ -17,7 +17,7 @@
 // its service.
 
 import { env as workerEnv } from "cloudflare:test";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   VaultProxyRoute,
   gatedLeaseVerifier,
@@ -34,11 +34,6 @@ import {
   type VaultOutcome,
   type VaultProxyService,
 } from "../../src/routes/vault-proxy.ts";
-import {
-  _resetPreAuthBuckets,
-  PRE_AUTH_LIMITS,
-  preAuthBurstLimit,
-} from "../../src/routes/pre-auth-budget.ts";
 import { GOLDEN_POLICY } from "../helpers/signed-request.ts";
 import { admitsAs, admitsNone } from "../helpers/vault-caller.ts";
 
@@ -429,12 +424,10 @@ describe("VaultProxyRoute.handle — auto-select VaultDoCredentialStore when env
 
 describe("VaultProxyRoute.handle — the route's own refusals, as credential-isolation/v1 writes them", () => {
   // Each gate the route runs before the vault refuses in the body of its
-  // class (error-responses.md): Shape R for 401/403/404/429, a 429 keeping
-  // its Retry-After, and Shape U for 502/503, which keeps its status alone.
-  // `wireResponse` writes them as it writes the vault's outcomes, so each
-  // carries the proxy's `Server` too (ADR-0082, amended 2026-12-21).
-  afterEach(() => _resetPreAuthBuckets());
-
+  // class (error-responses.md): Shape R for 401 and 404, and Shape U for 503,
+  // which keeps its status alone. `wireResponse` writes them as it writes the
+  // vault's outcomes, so each carries the proxy's `Server` too (ADR-0082,
+  // amended 2026-12-21). No limit is the route's: a 429 is the vault's.
   const openai = (allowed: string[]): (() => VaultProxyService) => () => ({
     name: "openai",
     upstreamBaseUrl: "https://api.openai.test",
@@ -443,41 +436,21 @@ describe("VaultProxyRoute.handle — the route's own refusals, as credential-iso
     rateLimitPerMinute: 60,
   });
 
-  async function expectRefusal(res: Response, status: number, body: string, retryAfter: string | null): Promise<void> {
+  async function expectRefusal(res: Response, status: number, body: string): Promise<void> {
     expect(res.status).toBe(status);
     expect(await res.text()).toBe(body);
     for (const [name, value] of Object.entries(REQUIRED_ERROR_HEADERS)) {
       expect(res.headers.get(name)).toBe(value);
     }
     expect(res.headers.get("server")).toBe(PROXY_SERVER_HEADER_VALUE);
-    expect(res.headers.get("retry-after")).toBe(retryAfter);
+    expect(res.headers.get("retry-after")).toBeNull();
   }
-
-  it("a source over the pre-auth budget: 429 in Shape R, with its Retry-After", async () => {
-    const from = (): Request => new Request("http://x/vault/proxy/openai/v1/chat", {
-      headers: { "cf-connecting-ip": "203.0.113.77" },
-    });
-    // Spend the source's budget at a time after the call's, so the call
-    // finds it spent however long it takes to run: a bucket refills only
-    // from the time it was last written. The probe that finds it spent
-    // reads the Retry-After the route will send.
-    const later = Date.now() + 60_000;
-    for (let i = 0; i < PRE_AUTH_LIMITS.CAPACITY; i++) preAuthBurstLimit(from(), { nowMs: later });
-    const probe = preAuthBurstLimit(from(), { nowMs: later });
-    if (probe.ok) throw new Error("the budget was not spent");
-
-    const route = new VaultProxyRoute({
-      leaseVerifier: admitsAs(TEST_PEER_FP),
-      services:      openai([TEST_PEER_FP]),
-    });
-    await expectRefusal(await route.handle(from(), {} as Env), 429, CONSTANT_TIME_ERROR_BODY, String(probe.retryAfterSec));
-  });
 
   it("a lease the verifier refuses: 401 in Shape R", async () => {
     const route = new VaultProxyRoute({ leaseVerifier: admitsNone, services: openai([TEST_PEER_FP]) });
     await expectRefusal(
       await route.handle(new Request("http://x/vault/proxy/openai/v1/chat"), {} as Env),
-      401, CONSTANT_TIME_ERROR_BODY, null,
+      401, CONSTANT_TIME_ERROR_BODY,
     );
   });
 
@@ -488,7 +461,7 @@ describe("VaultProxyRoute.handle — the route's own refusals, as credential-iso
     });
     await expectRefusal(
       await route.handle(new Request("http://x/vault/proxy/openai/v1/chat"), {} as Env),
-      503, SHAPE_U_ERROR_BODY, null,
+      503, SHAPE_U_ERROR_BODY,
     );
   });
 
@@ -496,7 +469,7 @@ describe("VaultProxyRoute.handle — the route's own refusals, as credential-iso
     const route = new VaultProxyRoute({ leaseVerifier: admitsAs(TEST_PEER_FP), services: () => null });
     await expectRefusal(
       await route.handle(new Request("http://x/vault/proxy/unknown/v1"), {} as Env),
-      404, CONSTANT_TIME_ERROR_BODY, null,
+      404, CONSTANT_TIME_ERROR_BODY,
     );
   });
 
@@ -507,7 +480,7 @@ describe("VaultProxyRoute.handle — the route's own refusals, as credential-iso
     });
     await expectRefusal(
       await route.handle(new Request("http://x/vault/proxy/openai/v1/chat"), {} as Env),
-      404, CONSTANT_TIME_ERROR_BODY, null,
+      404, CONSTANT_TIME_ERROR_BODY,
     );
   });
 
@@ -518,7 +491,7 @@ describe("VaultProxyRoute.handle — the route's own refusals, as credential-iso
     });
     await expectRefusal(
       await route.handle(new Request("http://x/vault/proxy/openai/v1/chat"), { VAULT_STORE: undefined } as unknown as Env),
-      503, SHAPE_U_ERROR_BODY, null,
+      503, SHAPE_U_ERROR_BODY,
     );
   });
 });

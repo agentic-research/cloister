@@ -3,17 +3,17 @@
 //
 //   match(): path starts with `/vault/proxy/`
 //   handle(), each gate refusing in the shape of its class (`refused`):
-//     1. The pre-auth burst limit, per source address.
-//     2. The lease (`LeaseVerifier`), which every call needs, and the body
+//     1. The lease (`LeaseVerifier`), which every call needs, and the body
 //        it signs, which the lease gate reads.
-//     3. The service the path names (`parseVaultProxyPath`), as the
+//     2. The service the path names (`parseVaultProxyPath`), as the
 //        declaration has it (`ServiceResolver`), and the declaration's
 //        `defaultAllowedSubs`.
-//     4. An audit passthrough goes to its upstream with the caller's own
+//     3. An audit passthrough goes to its upstream with the caller's own
 //        credential. Every other call goes to the vault's Durable Object
 //        (`CredentialStore.forward`), which holds the credential, applies
-//        the service's declared rate and makes the request: the one path a
-//        credential takes (ADR-0082, amended 2026-12-23).
+//        the caller's budget and the service's declared rate, and makes the
+//        request: the one path a credential takes (ADR-0082, amended
+//        2026-12-23).
 //
 // The route is composition-root-driven: dependencies are passed in
 // (CredentialStore, ServiceResolver, the passthrough's UpstreamFetcher,
@@ -25,7 +25,6 @@ import { checkAccess } from "../../vault/src/vault.ts";
 import { buildDenialAuditEntry } from "../../vault/src/handler.ts";
 import { gateAndVerify, ERR_CA_UNAVAILABLE, type LeasePolicy, type VerifiedLease } from "./lease-middleware.ts";
 import { scopeOf, type Scope } from "./lease-scope.ts";
-import { preAuthBurstLimit } from "./pre-auth-budget.ts";
 import { claimMatcher, type EdgeRoute } from "../router.ts";
 import type { Env } from "../types.ts";
 import { logEvent } from "../obs/log.ts";
@@ -200,29 +199,6 @@ export class VaultProxyRoute implements EdgeRoute {
     const url = new URL(request.url);
     const parsed = parseVaultProxyPath(url.pathname);
 
-    // ── pre-auth budget (cloister-1d2e89 / notme-693d63) ────────
-    //
-    // Cheap per-IP burst limit runs BEFORE lease verification. The
-    // verify path is expensive (wasm32 cert chain + Ed25519 sig +
-    // TrustStore DO RPC for seen-nonces); a flood of well-formed
-    // requests with valid signatures would otherwise saturate the
-    // gateway before the per-tenant rate-bucket in vault DO could
-    // gate them. The pre-auth bucket lives in-memory in the worker
-    // isolate — coarse but cheap, and the per-tenant bucket is the
-    // durable second line of defense.
-    const preAuth = preAuthBurstLimit(request);
-    if (!preAuth.ok) {
-      console.log(JSON.stringify(buildDenialAuditEntry({
-        event: "rate_limited_burst",
-        service: parsed?.service,
-        reason: "pre-auth IP burst limit (lease-verify protection)",
-        retryAfterSec: preAuth.retryAfterSec,
-      })));
-      return refused(429, CONSTANT_TIME_ERROR_BODY, {
-        "retry-after": String(preAuth.retryAfterSec),
-      });
-    }
-
     // ── lease verification ──────────────────────────────────────
     //
     // The verifier returns ok→VerifiedLease or fail→401/503. We
@@ -371,12 +347,8 @@ function carrying(request: Request, body: Uint8Array): Request {
  * was made. It is written as the wire writes the vault's (`wireResponse`), so
  * it has the canonical shape of its class and the reserved headers.
  */
-function refused(
-  status: number,
-  body: string,
-  extraHeaders: Record<string, string> = {},
-): Promise<Response> {
-  return wireResponse({ kind: "refused", response: errorResponse(status, body, extraHeaders) });
+function refused(status: number, body: string): Promise<Response> {
+  return wireResponse({ kind: "refused", response: errorResponse(status, body) });
 }
 
 /**

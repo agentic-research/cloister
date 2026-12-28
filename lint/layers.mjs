@@ -117,7 +117,6 @@ export const LAYERS = Object.freeze({
   "src/routes/lease-scope.ts": "core/authority",
   "src/routes/web-page.ts": "core/authority",
   "src/routes/actor-fingerprint.ts": "core/authority",
-  "src/routes/pre-auth-budget.ts": "core/authority",
   "src/routes/bundle-auth.ts": "core/authority",
   "src/routes/bundle-token-verify.ts": "core/authority",
   "src/storage/actor-ca-bundle.ts": "core/authority",
