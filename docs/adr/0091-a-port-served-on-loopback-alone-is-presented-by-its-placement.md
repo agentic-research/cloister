@@ -203,4 +203,6 @@ that runs it. The gateway's edges to mache, to rosary and to notme-identity are
 - All of it on running containers: the `compose-serves` CI job starts this
   repository's cluster from the images it pins, dials each edge's target from
   every other network namespace of the cluster, and kills each container in turn
-  and starts it again with `cloister cluster up`.
+  and starts it again with `cloister cluster up`. A tool of what was killed is
+  called after each, and the gateway comes last, since it keeps what an upstream
+  lists for a while and a listing may be from before the kill.
