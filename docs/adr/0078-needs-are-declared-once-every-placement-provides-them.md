@@ -315,9 +315,10 @@ the operator's machine listened on every address of it:
   gateway's host the address the dev launcher gives a bundle's
   (`hostAddresses`), on workerd's command line, `--socket-addr`, as it gives
   each peer's.
-- `task image:run`, `dev/integration-test.sh` and the guide's `docker run`
-  published a container's port with no address, which is every address of the
-  host. Each names 127.0.0.1, as the compose file does (`PUBLISH_ADDRESS`).
+- `task image:run`, `dev/integration-test.sh` (gone since 2026-12-27) and the
+  guide's `docker run` published a container's port with no address, which is
+  every address of the host. Each names 127.0.0.1, as the compose file does
+  (`PUBLISH_ADDRESS`).
 - `dev/stub-companion.mjs` listened with no host, which Node reads as every
   address.
 

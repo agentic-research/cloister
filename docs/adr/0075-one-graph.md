@@ -1393,6 +1393,12 @@ what the gateway speaks there and not what rosary serves.
    whose gateway reaches no notme admits no call, so that one is held to
    starting and refusing.
 
+   *Amended 2026-12-27 again:* before an authority is pinned, the job asks for
+   what else a caller with no lease is answered: the gateway's health, the MCP
+   servers its registry lists, and notme's health. Until then only
+   `task cluster:test` asked a running cluster for those, when someone ran it.
+   It is gone.
+
 **What it does to strength.** The gateway's edge to rosary was `capability`
 under compose, held by the socket's directory (§5). It is a network now (§6).
 mache shares the gateway's network namespace (§16), so it is on that network

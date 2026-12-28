@@ -201,54 +201,39 @@ config.
 
 ## Verifying your deployment
 
-`task cluster:test` (Tier 1 integration matrix, cloister-1b1124) is
-the end-to-end verification harness. It runs two phases and prints a
-matrix table at the end:
+`task smoke:compose-serves` starts this repository's cluster as an operator
+does, in a directory of its own: `cloister artifacts pull` fetches each image
+the lock pins, by its digest, and `cloister cluster up` starts the cluster. It
+holds what runs to what `cluster.toml` declares:
 
-1. **Image-in-isolation smokes.** For each sibling repo (cloister,
-   notme, mache, rosary, ley-line-open) it runs that repo's `task
-   image` to build the OCI artifact, loads it into docker, then runs
-   a per-image smoke:
-   - `notme` — HTTP `GET /health` on the workerd listener.
-   - `mache` — `--version`. What it serves is asked for in the cluster, by
-     `task smoke:compose-serves`.
-   - `rosary` — `--version`, likewise.
-   - `ley-line-open` — POST `/mcp` `tools/list`.
-   - `cloister` — verified by phase B.
-2. **Cluster boot.** Runs `task cluster:emit` then `task cluster:up`,
-   waits ≤60s for every service the compose file runs to be `Up` and
-   times how long `:8787/health` takes to answer, then asks the gateway
-   what it answers a caller with no lease: its health, the MCP servers
-   its registry lists, notme's health at `/identity/health`, and the
-   refusal at `/mcp`
-   ([`dev/gateway-answers.mjs`](../../dev/gateway-answers.mjs)). Always
-   runs `task cluster:down` via an `EXIT` trap.
+- Every service the compose file writes runs, and goes on running.
+- With no authority pinned, the gateway answers a caller with no lease as it
+  should: its health, the MCP servers its registry lists, notme's health at
+  `/identity/health`, and the refusal at `/mcp`
+  ([`dev/gateway-answers.mjs`](../../dev/gateway-answers.mjs)).
+- With one pinned, a caller its lease admits is listed exactly the tools the
+  declaration names of each upstream a bundle runs, and a tool of each does its
+  work on the workspace.
+- The target of each edge `cloister cluster graph` calls held answers its caller,
+  and no other bundle.
+- Each container, killed, is made anew by `cloister cluster up`, and serves as it
+  did.
 
-Run it before cutting a release or after touching any of:
-
-- `cluster.toml` / `cli/lib/cluster/emit-compose.mjs`
-- A sibling repo's apko / Dockerfile
-- A `[[connections]]` row, or an env row bound to one, in `cluster.toml`
+It needs Docker with the compose plugin, and the gateway's image, which no
+registry holds:
 
 ```sh
-task cluster:test                  # full run (cold ≈ 5–10 min)
-SKIP_BUILDS=1 task cluster:test    # reuse already-loaded images (≈ 90 s)
-SKIP_PHASE_A=1 task cluster:test   # cluster boot only
-SKIP_PHASE_B=1 task cluster:test   # image smokes only
+task image:tools                             # one-time: melange and apko, installed with Go
+task image:load                              # build the gateway's image and load it into Docker
+task smoke:compose-serves                    # this repository's cluster
+task smoke:compose-serves -- agent-cluster   # a scaffold of a recipe
 ```
 
-`task cluster:test` is **not** wired into `task lint`. The inner-loop
-gate (`task lint`) boots no cluster; integration is opt-in. Logs land
-under `/tmp/cloister-integration/`.
-
-It sends no call a lease admits: this cluster's gateway pins no
-authority, so it admits none
-([ADR-0053](../adr/0053-lease-gate-authority-resolution.md)). The gate
-does, to the gateway the image's build makes: it asks that one the same
-questions, and a caller a lease admits is listed the tools of every MCP
-server the gateway's host dials, each a stand-in there
-(`gen/test/emit-workerd-code.test.mjs`). `task smoke` lists and calls
-ley-line-open's and mache's own, through a gateway in dev mode.
+CI runs it on every pull request, for this repository's cluster and for a
+scaffold of each recipe that declares an input. The gate (`task lint`) starts no
+container. It runs the code the image's build makes, beside a stand-in for each
+server the gateway's host dials, and asks that gateway what it answers with a
+lease and with none (`gen/test/emit-workerd-code.test.mjs`).
 
 ## Schema anatomy
 

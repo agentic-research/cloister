@@ -30,10 +30,9 @@
 // What is not read here: a member named `listen` that is read and not called
 // (a port's number has that name too), a program a script writes as text for
 // another process to run, and a server that is another program. What
-// `task serve:local` gives workerd, the ports `task image:run` and the
-// integration matrix publish of a container, and what each launcher tells
-// `wrangler dev` are held by tests of each (dev/test/,
-// cli/test/harness/run-ends.test.mjs).
+// `task serve:local` gives workerd, the port `task image:run` publishes of a
+// container, and what each launcher tells `wrangler dev` are held by tests of
+// each (dev/test/, cli/test/harness/run-ends.test.mjs).
 //
 // Run with:
 //   node --test lint/test/server-addresses.test.mjs
