@@ -31,7 +31,7 @@ the review.
 | 3 | `vault/` | Two copies | **Closed.** notme's is deleted | `notme-9af5dd` |
 | 4 | `interlace-spec/` and its consumers | No pin, and no list of consumers | **Open**, as found | no bead |
 | 5 | The schema-bridge tool | cloister's tool, and a copy lifted into notme | **Open in notme.** cloister's tool moved to ley-line-open. notme keeps its copy | `notme-ea5c65` |
-| 6 | `manifest/identity.capnp` | Not looked at | **Open.** cloister's copy of notme's schema is kept equal to it by hand | no bead |
+| 6 | `manifest/identity.capnp` | Not looked at | **Open.** cloister's copy of notme's schema is kept equal to it by hand | [ADR-0036](adr/0036-schema-bridge-multi-output.md), amended 2026-12-28 |
 
 Each section below gives the audit's text as it was filed, then what the
 review read.
@@ -343,7 +343,8 @@ from ley-line-open is compared with the pinned release in CI
 has no such check. notme's design note 018 lists the same gap from its
 side: "no drift today; sync gate is manual".
 
-No bead tracks it.
+No bead tracked it. [ADR-0036](adr/0036-schema-bridge-multi-output.md),
+amended 2026-12-28, says how it ended: the copy is gone.
 
 ---
 
