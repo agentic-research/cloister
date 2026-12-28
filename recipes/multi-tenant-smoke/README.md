@@ -105,15 +105,12 @@ with the `tenantDispatch` route fanning external traffic out to them.
 One bundle can stand for every tenant instead. With `perTenant = true` the
 compose file runs it as one service for each tenant a `tenantDispatch` route
 sends to it. See [`docs/reference/tenancy-model.md`](https://github.com/agentic-research/cloister/blob/main/docs/reference/tenancy-model.md)
-for the operator model + worked example. Lint Invariants 8 + 9
-(`lint/bundle-isolation.mjs`) enforce the chain at
-`task lint` time:
+for the operator model + worked example. `cloister cluster generate` holds the
+chain, and refuses by name:
 
-| Inv | What it catches |
-|---|---|
-| 7 | tenantDispatch row.binding reaches a bundle that an input runs in (`tenancy.host`): the one of the row's name, or one that is `perTenant` |
-| 8 | `perTenant = true` bundle MUST have a `tenantDispatch` route declared |
-| 9 | perTenant bundle MUST be wired by at least one tenantDispatch row's binding |
+- a `perTenant` bundle that no tenant reaches: a `tenantDispatch` row's
+  `binding` names an env row bound to a connection to it;
+- a tenant row whose `binding` names nothing the cluster gives the gateway.
 
 ## Cross-references
 
@@ -121,8 +118,8 @@ for the operator model + worked example. Lint Invariants 8 + 9
 - [ADR-0031](https://github.com/agentic-research/cloister/blob/main/docs/adr/0031-cloister-capnp-as-build-artifact.md) — `cloister.capnp` as build artifact
 - [ADR-0034](https://github.com/agentic-research/cloister/blob/main/docs/adr/0034-multi-tenant-access-spec.md) — true multi-tenant access spec
 - [ADR-0090](https://github.com/agentic-research/cloister/blob/main/docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md) — the gateway runs what its cluster directory declares
-- [`docs/reference/tenancy-model.md`](https://github.com/agentic-research/cloister/blob/main/docs/reference/tenancy-model.md) — operator model for `perTenant` + Inv 7/8/9
+- [`docs/reference/tenancy-model.md`](https://github.com/agentic-research/cloister/blob/main/docs/reference/tenancy-model.md) — operator model for `perTenant`
 - [`docs/security/threat-model.md`](https://github.com/agentic-research/cloister/blob/main/docs/security/threat-model.md) §13.7 + §13.8 — per-tenant security properties
 - [`docs/reference/backend-kinds.md`](https://github.com/agentic-research/cloister/blob/main/docs/reference/backend-kinds.md) — wire formats per backend
 - [`docs/reference/bundle-topology.md`](https://github.com/agentic-research/cloister/blob/main/docs/reference/bundle-topology.md) — hypervisor vs cluster tier
-- Tracking beads: `cloister-0f144c` (router-table tests), `cloister-92e846` (cycle parent — adversarial 2026-06-22), `cloister-9339c0` (unwired-binding warn redaction), `cloister-cedcf3` (perTenant + Inv 8 + Inv 9)
+- Tracking beads: `cloister-0f144c` (router-table tests), `cloister-92e846` (cycle parent — adversarial 2026-06-22), `cloister-9339c0` (unwired-binding warn redaction), `cloister-cedcf3` (perTenant)

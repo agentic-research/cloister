@@ -44,6 +44,7 @@ import {
 } from "../lib/cluster/connections.mjs";
 import { workspaceAccess } from "../lib/cluster/workspace.mjs";
 import { STATE_PATH, stateName } from "../lib/cluster/state.mjs";
+import { EXECUTION_MODES } from "../lib/cluster/isolation.mjs";
 import { CPU_PERIOD_US, bundleLimits, cpuQuotaUs } from "../lib/cluster/limits.mjs";
 
 /**
@@ -119,9 +120,9 @@ export function buildLaunchPlan(cluster, lock, options) {
     throw new Error(`bundle ${JSON.stringify(options.bundle)} is not an external bundle`);
   }
 
-  if (!["microvm", "process"].includes(external.executionMode)) {
+  if (!EXECUTION_MODES.includes(external.executionMode)) {
     throw new Error(
-      `bundle ${JSON.stringify(options.bundle)} requires executionMode = "microvm" or "process"`,
+      `bundle ${JSON.stringify(options.bundle)} requires executionMode = ${EXECUTION_MODES.map((mode) => JSON.stringify(mode)).join(" or ")}`,
     );
   }
   // A declared state is given by every placement or refused by name

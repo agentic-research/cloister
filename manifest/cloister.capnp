@@ -259,7 +259,8 @@ struct Route {
   path @0 :Text;
 
   kind :union {
-    # GET <path> → liveness + backend snapshot (cf. src/routes/health.ts).
+    # GET <path> → liveness: that the gateway is up, and nothing of its
+    # peers (cf. src/routes/health.ts).
     health              @1 :Void;
 
     # GET|POST <path> → MCP edge (JSON-RPC + SSE), aggregating ToolBackends.

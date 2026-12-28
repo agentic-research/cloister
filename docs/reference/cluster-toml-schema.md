@@ -57,9 +57,17 @@ schema cannot:
   only where the bundle is placed compose or microvm, which present it to the
   bundle's peers (ADR-0091 §5);
 - an `appProtocol` being a blessed `art.*` label or a vendor `x-` label;
-- a placement's `kind` being one cloister knows.
+- a placement's `kind` being one cloister knows, and an `executionMode` one
+  the host runtime implements;
+- a hypervisor-tier bundle, which one that names no `tier` is, saying why
+  (`hypervisorRationale`), and a `process` bundle saying what it needs
+  (`executionModeRationale`);
+- a cluster-tier bundle listing nothing in `holdsCredential`;
+- a `perTenant` bundle having a tenant that reaches it (ADR-0078 §6);
+- an input's `trustedTier` being the tier of the bundle it runs in
+  (ADR-0089 §5).
 
-Those fields are plain strings in the schema.
+Those fields are plain strings, lists and booleans in the schema.
 
 ## How it is produced
 

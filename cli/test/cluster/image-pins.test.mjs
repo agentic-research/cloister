@@ -50,6 +50,7 @@ version = "0.1.0"
 [[bundles]]
 name = "api"
 kind = "external"
+tier = "cluster"
 
 [bundles.external]
 image = "ghcr.io/acme/api:1.4"
@@ -57,6 +58,7 @@ image = "ghcr.io/acme/api:1.4"
 [[bundles]]
 name = "local"
 kind = "external"
+tier = "cluster"
 
 [bundles.external]
 image = "cloister:0.1.0"
@@ -64,6 +66,7 @@ image = "cloister:0.1.0"
 [[bundles]]
 name = "implied-hub"
 kind = "external"
+tier = "cluster"
 
 [bundles.external]
 image = "bitnami/redis:7"
@@ -71,6 +74,7 @@ image = "bitnami/redis:7"
 [[bundles]]
 name = "written"
 kind = "external"
+tier = "cluster"
 
 [bundles.external]
 image = "ghcr.io/acme/db@${DIGEST}"
@@ -78,6 +82,7 @@ image = "ghcr.io/acme/db@${DIGEST}"
 [[bundles]]
 name = "hub-written"
 kind = "external"
+tier = "cluster"
 
 [bundles.external]
 image = "bitnami/redis:7@${DIGEST}"
@@ -85,6 +90,7 @@ image = "bitnami/redis:7@${DIGEST}"
 [[bundles]]
 name = "cache"
 kind = "external"
+tier = "cluster"
 
 [bundles.external]
 image = "docker.io/redis:7"
@@ -92,6 +98,7 @@ image = "docker.io/redis:7"
 [[bundles]]
 name = "edge"
 kind = "external"
+tier = "cluster"
 
 [bundles.external]
 image = "ghcr.io/acme/edge"

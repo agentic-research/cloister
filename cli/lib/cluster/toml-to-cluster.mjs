@@ -48,10 +48,12 @@ import { assertStates } from "./state.mjs";
 import { assertGatewayHost } from "./gateway-host.mjs";
 import { assertLimits } from "./limits.mjs";
 import { assertHosts, inputHosts } from "./hosts.mjs";
+import { assertIsolation } from "./isolation.mjs";
 import { assertWorkerHosts } from "./worker-connections.mjs";
 import { assertEnvBindings, assertPortsAndConnections, checkableBundle,
   assertNoNamespaceByName,
   assertTenantPlacements,
+  assertTenants,
 } from "./connections.mjs";
 import { WITHHELD } from "./withheld-fields.mjs";
 import { connectionProblem } from "./input-connection.mjs";
@@ -163,6 +165,7 @@ async function checkCluster(validated) {
   for (const [path, value] of [
     ["metadata.name", validated.metadata?.name],
     ["metadata.version", validated.metadata?.version],
+    ...validated.bundles.map((b, i) => [`bundles[${i}].name`, b.name]),
   ]) {
     if (typeof value !== "string" || value === "") {
       throw new Error(
@@ -190,6 +193,12 @@ async function checkCluster(validated) {
     );
   }
 
+  //    4a-0. What a bundle declares of its isolation is what the schema asks
+  //        of it (ADR-0025, amended 2026-12-28): a hypervisor-tier bundle and
+  //        one that runs as a process each say why, a cluster-tier bundle
+  //        holds no credential, and a mode is one the host runtime runs.
+  assertIsolation(validated.bundles);
+
   //    4a-1. An operator's image is a reference cloister reads (ADR-0083 §2,
   //        amended 2026-12-22): Docker's rules decide what it means, and one
   //        Docker refuses, or whose digest is not sha256, is refused here,
@@ -209,8 +218,9 @@ async function checkCluster(validated) {
 
   //    4b-2. Where each input runs (ADR-0089 §5): the bundle its
   //        `tenancy.host` names, or the bundle of its own name. A retired
-  //        key with a value, a host that is no bundle, and inputs that say
-  //        they share a host and do not run in one are refused, by input.
+  //        key with a value, a host that is no bundle, inputs that say they
+  //        share a host and do not run in one, and an input whose trusted
+  //        tier is not its host's (ADR-0030 §A5) are refused, by input.
   const inputHostProblems = inputHosts(validated.inputs ?? [], validated.bundles).problems;
   if (inputHostProblems.length > 0) throw new Error(inputHostProblems.join("\n"));
 
@@ -268,8 +278,10 @@ async function checkCluster(validated) {
   assertStates(validated.bundles);
   //    4c-1d-ii. A bundle that runs once per tenant is placed only where each
   //        tenant is given an instance of its own (ADR-0078 §6): any other
-  //        placement starts one, which every tenant would reach.
+  //        placement starts one, which every tenant would reach. Where it
+  //        is placed a tenant reaches it, or it would run as one there too.
   assertTenantPlacements(validated.bundles.map(checkableBundle));
+  assertTenants(validated);
   //    4c-1d-iii. The bundle that runs the gateway's Worker starts the image's
   //        workerd on the config a placement gives it, keeps its state, and is
   //        placed where it is given its gateway/ directory (ADR-0090 §4).

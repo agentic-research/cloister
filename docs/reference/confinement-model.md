@@ -10,8 +10,10 @@ fail-closed policy drives two enforcement planes at once.**
 
 - **The cloister plane** — the V8-isolate boundary, per-bundle vault slices,
   service-binding-as-syscall (ADR-0013), and the lease gate. This is what a
-  *bundle* declares in the manifest, and what `lint:bundle-isolation` enforces
-  (the invariants in [CLAUDE.md](../../CLAUDE.md)).
+  *bundle* declares in the manifest. The parser holds each cluster's
+  declaration to its rules, and `lint:bundle-isolation` holds this repository's
+  clusters and the configs they render (the invariants in
+  [CLAUDE.md](../../CLAUDE.md)).
 - **The kernel plane** — an OS sandbox (Seatbelt on macOS, Landlock on Linux)
   applied to a *host process* so its filesystem and network reach are cut to an
   allow-list. This is what `cloister-harness` applies today, and what the
@@ -123,19 +125,24 @@ plane** as the compute-substrate lands.
 ### What's enforced now
 
 - **Tier boundary** (ADR-0011) — every bundle is `hypervisor` or `cluster` tier;
-  a hypervisor-layer bundle must carry a non-empty rationale. `lint` Inv 3.
+  a hypervisor-layer bundle must carry a non-empty rationale, and a cluster-tier
+  one lists no credential binding. The parser refuses a cluster that breaks
+  either (ADR-0025, amended 2026-12-28).
 - **Slice-grant** (ADR-0013) — a bundle reaches a credential or a peer bundle
   *only* through a declared service binding; cluster-tier bundles can't hold vault
-  bindings they didn't declare. `lint` Inv 1, 2, 4, 5.
+  bindings. `lint` Inv 1, 2, 4, 5.
 - **Multi-tenant chain** (ADR-0034) — `tenantDispatch row.binding → env row →
-  connection → bundle ← input.tenancy.host` for per-tenant deployments. `lint` Inv 6–9.
+  connection → bundle ← input.tenancy.host` for per-tenant deployments. The
+  parser refuses a `perTenant` bundle no tenant reaches and an input whose tier
+  is not its host's; `lint` Inv 7 holds a row to the bundle its input runs in.
 - **Process/container separation** — `deployment/cluster-in-a-pod.md` runs each
   service as its own container with its own bindings; peers reach each other only
   over declared connections.
 
-These are **declarative and CI-gated**: the isolation is what the manifest says,
-and `task lint` fails the build if a bundle's declared reach violates an
-invariant. See [`tenancy-model.md`](tenancy-model.md) and
+These are **declarative**: the isolation is what the manifest says. `cloister`
+refuses a cluster that breaks a rule the parser holds, and in this repository
+`task lint` fails the build if a bundle's declared reach violates an invariant.
+See [`tenancy-model.md`](tenancy-model.md) and
 [`backend-kinds.md`](backend-kinds.md).
 
 - **A guest of its own** (ADR-0070) — a bundle placed `microvm` runs with its

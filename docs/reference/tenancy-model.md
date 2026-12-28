@@ -4,8 +4,10 @@ How the cloister substrate declares + enforces tenant boundaries.
 
 **This page is the source of truth** for what a "tenant" means in
 this substrate. ADR-0030 + ADR-0034 reference here; recipes link
-here; the lint script (`lint:bundle-isolation`) enforces what this
-page describes.
+here. The parser holds every cluster to what this page says of a
+bundle and of an input
+([ADR-0025](../adr/0025-bidi-toml-pipeline.md), amended 2026-12-28), and
+`lint:bundle-isolation` holds this repository's to the rest.
 
 ## Two existing tenancy primitives (in `manifest/cluster.capnp`)
 
@@ -49,7 +51,7 @@ value in either and names the key to write.
 
 `sharesHostWith` places no input. It says that each input it names runs
 in the same bundle as this one, and the parser refuses it when one does
-not. `trustedTier` is its host's tier: lint Inv 6 refuses `true` on an
+not. `trustedTier` is its host's tier: the parser refuses `true` on an
 input whose host is not hypervisor-tier or that runs in no bundle, and
 refuses an input in a hypervisor-tier bundle that does not declare it.
 
@@ -132,7 +134,12 @@ those connections target to the row, rather than guess which env row
 the dispatcher reads. A cluster that declares no inputs is checked only
 for the first half: that the binding resolves.
 
-(Invariants 1-6 are documented in `lint/bundle-isolation.mjs`;
+The lint reads this repository's clusters. In any other,
+`cloister cluster generate` holds the first half: it refuses a row whose
+binding names no service the cluster gives the gateway
+([ADR-0090 §8](../adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)).
+
+(The other invariants are documented in `lint/bundle-isolation.mjs`;
 Inv 7 extends the existing tenancy-resolution machinery without
 introducing a new concept.)
 
@@ -234,7 +241,7 @@ ref = "github://agentic-research/rosary@<SHA>"
 version = "0.8.1"
 serviceBinding = "T_ALICE"
   [inputs.alice.tenancy]
-  host = "alice"              # MUST be a declared bundle (Inv 6)
+  host = "alice"              # MUST be a declared bundle
   trustedTier = false
 
 [inputs.bob]
@@ -270,10 +277,9 @@ The substrate's invariant chain:
 
 - `TenantDispatchRow.name = "alice"` ⇔ the bundle its binding reaches is named `alice`, and `[inputs.alice]` runs there (`tenancy.host = "alice"`)
 - The binding `T_ALICE` ↔ the router's env row `T_ALICE` ↔ its connection `t-alice` ↔ that connection's target, the bundle named `alice`
-- Inv 6 verifies `host = "alice"` names a declared bundle, and that the input's `trustedTier` agrees with that bundle's tier
+- The parser verifies that `host = "alice"` names a declared bundle, and that the input's `trustedTier` agrees with that bundle's tier
 - Inv 7 verifies the dispatch row aligns: T_ALICE reaches the bundle named `alice`, and an input runs there
-- Inv 8 verifies that any bundle with `perTenant = true` has a `tenantDispatch` route declared (existence check)
-- Inv 9 verifies that a perTenant bundle is the target of a connection bound to an env row that a tenantDispatch row names as its binding (binding-correlation check)
+- The parser verifies that a bundle with `perTenant = true` has a tenant: it is the target of a connection bound to an env row that a tenantDispatch row names as its binding
 
 The naming rule (a tenant row's name is the name of the bundle it
 reaches) is what Inv 7 holds. An input's own name is free:
@@ -325,14 +331,14 @@ refuses a perTenant bundle placed there, and `runtime plan` refuses one
 | Phase | Piece | Status |
 |---|---|---|
 | 1 | `perTenant: Bool` field on BundleSpec | ✓ shipped |
-| 2 piece 1 | Inv 8 (perTenant requires tenantDispatch route) | ✓ shipped |
-| 2 piece 3 | Inv 9 (binding-correlation: a connection reaches the perTenant bundle) | ✓ shipped |
+| 2 piece 1 | perTenant requires a tenantDispatch route | ✓ shipped as lint Inv 8; the parser holds it for every cluster since 2026-12-28 |
+| 2 piece 3 | Binding correlation: a connection reaches the perTenant bundle | ✓ shipped as lint Inv 9; the parser holds it for every cluster since 2026-12-28 |
 | 2 piece 2 | emit-compose per-tenant container emission | ✓ first-cut shipped 2026-06-24, changed 2026-12-22 — service name `<bundle>-<tenant>` + per-tenant labels + `TENANT_ID`/`TENANT_MODE`/`TENANT_MATCH_VALUE` env. Compose names the container within the cluster's project (ADR-0078 §7). Before, it was named `cloister-<bundle>-<tenant>` on the whole engine, so two clusters with the same bundle and tenant could not both run. |
 | 3 piece 1 | per-tenant ipcSocket fanout (container `TENANT_SOCKET` env) | ✓ shipped 2026-06-24, path changed 2026-11-19 — each tenant's instance binds the bundle's socket file in a directory of the tenant's own (`<dir>/<tenant>/<file>`), handed to it as `TENANT_SOCKET`. That directory is a volume mounted into that instance and the bundles whose connection reaches that tenant, and into no other tenant's container (ADR-0075 §5, §12). Before, the tenant was a tag in the file name and every instance shared one directory, so one tenant's instance could open another's socket. |
 | 3 piece 3 | per-tenant env rewriting (caller side) | ✓ shipped 2026-06-24, changed 2026-12-03 — a connection to a perTenant bundle reaches the one tenant named by the one env row bound to it, which exactly one dispatch row names as its binding, and that env var holds the tenant's socket, or, since 2026-12-27, the instance's name and port (§20). Anything else is unaddressed, and emit-compose refuses the cluster (ADR-0075 §12). Before, a wire whose binding several dispatch rows shared was handed the bundle's declared `ipcSocket`, where no tenant's instance binds. |
 | 3 piece 2 | per-tenant state | ✓ shipped 2026-06-24, changed 2026-12-08 — a perTenant bundle that declares `state` keeps one per tenant, `<state>-<tenant>`, a named volume each tenant's container mounts at `/data` (ADR-0078 §4). Offboarding a tenant removes one volume. Before, every tenant's container was given `cloister-do-<bundle>-<tenant>` at the cluster's `[storage]` path whether the bundle kept anything or not; `state = "cloister-do-<bundle>"` keeps those volumes, and the parser names that line when it refuses `[storage]`. |
 
-### Inv 9 binding-correlation chain
+### How a tenant reaches the bundle
 
 ```
 [[routes.tenantDispatch.tenants]] row.binding
@@ -350,13 +356,20 @@ refuses a perTenant bundle placed there, and `runtime plan` refuses one
 [[bundles]] (perTenant = true)
 ```
 
-Without every link, Inv 8 OR Inv 9 fails at lint time:
+A bundle that no tenant reaches by every link has no instance to run. The
+parser refuses it, and says which links it has
+([ADR-0078 §6](../adr/0078-needs-are-declared-once-every-placement-provides-them.md),
+amended 2026-12-28):
 
-| Failure | Lint catches |
+| What is missing | What the refusal says |
 |---|---|
-| No `tenantDispatch` route exists | Inv 8 — "NO tenantDispatch route" |
-| Route exists, but its bindings don't reach the perTenant bundle | Inv 9 — "is the target of no connection bound to an env row named by a tenantDispatch row's binding" |
-| Route + connection exist, but no input runs in the bundle reached, or it is neither named for the row nor `perTenant` | Inv 7 (separate chain, for the per-input tenancy primitive) |
+| A `tenantDispatch` row | "there is no tenantDispatch row" |
+| An env row bound to a connection to the bundle | "no such env row is declared" |
+| A row that names such an env row as its binding | the env rows and the bindings: "such env rows are T_ALICE, and the tenantDispatch rows name T_BOB" |
+
+That an input runs in the bundle a row reaches, and that the bundle is named
+for the row or is `perTenant`, is lint Inv 7's: a separate chain, for the
+per-input tenancy primitive.
 
 ### Reaching one tenant (ADR-0075 §12)
 
@@ -371,9 +384,8 @@ as in the example below.
 Anything else names no one tenant, and the connection is unaddressed:
 no env row bound to it, more than one, a name no `tenantDispatch` row
 binds, or one that several rows bind. `emit-compose` refuses a cluster with
-one such connection, with the reason, where the parser and
-`lint:bundle-isolation` accept it. The parser itself refuses two from one
-bundle to one port, as it does the example below with both tenant rows'
+one such connection, with the reason. The parser refuses two from one bundle to
+one port before that, as it does the example below with both tenant rows'
 binding set to `T_ALICE`:
 
 ```
@@ -397,7 +409,7 @@ directory it alone binds in. A program that leaves its socket's file when it
 ends, and will not start over one, cannot be started again there: workerd is
 one. A port on a number has no such file.
 
-### Operator opt-in shape (Phase 1 + 2 lint)
+### Operator opt-in shape
 
 `notes` here is a server that serves HTTP on port 8080:
 
@@ -458,7 +470,7 @@ path = "/"
   name = "alice"
   mode = "sni"
   matchValue = "alice.cluster.example"
-  binding = "T_ALICE"                 # binding-correlation chain — Inv 9
+  binding = "T_ALICE"                 # the env row bound to alice's connection
   [[routes.tenantDispatch.tenants]]
   name = "bob"
   mode = "path-prefix"
@@ -466,7 +478,7 @@ path = "/"
   binding = "T_BOB"
 ```
 
-`task lint` walks all three checks, and emit-compose emits
+The parser finds each tenant's way to `notes`, and emit-compose emits
 `notes-alice` and `notes-bob`. The router's `T_ALICE` and `T_BOB` are
 `notes-alice:8080` and `notes-bob:8080`.
 
@@ -483,5 +495,6 @@ instance binds `/run/cloister-uds/notes/<tenant>/notes.sock`, handed to it as
 - [`docs/security/threat-model.md`](../security/threat-model.md) §13.7 — per-tenant security properties enforced by this model
 - [`docs/reference/bundle-topology.md`](bundle-topology.md) — the bundle classification this composes with
 - [`recipes/multi-tenant-smoke/`](../../recipes/multi-tenant-smoke/) — minimal multi-tenant recipe demonstrating `tenantDispatch`
-- `lint/bundle-isolation.mjs` — the lint that holds these invariants
+- `cli/lib/cluster/toml-to-cluster.mjs` — the parser, which holds every cluster to the rules above that `cluster.toml` alone decides
+- `lint/bundle-isolation.mjs` — the lint that holds Inv 7, for this repository's clusters
 - Tracking beads: `cloister-ce936e` (this doc and Inv 7), `cloister-cedcf3` (`perTenant`, whose phases are listed [above](#status)), `cloister-cbfd7f` (ADR-0034)

@@ -436,7 +436,7 @@ test("main: a ref its grammar refuses is refused before anything is fetched or w
 });
 
 test("main: a lock no command could read leaves cluster.toml and the lock as they were, and exits 1", async () => {
-  const declared = `${MINIMAL_CLUSTER_TOML}[[bundles]]\nname = "app"\nkind = "external"\n\n[bundles.external]\nimage = "example-local/app"\n`;
+  const declared = `${MINIMAL_CLUSTER_TOML}[[bundles]]\nname = "app"\nkind = "external"\ntier = "cluster"\n\n[bundles.external]\nimage = "example-local/app"\n`;
   await withClusterTomlFixture(declared, async ({ dir, clusterPath, lockPath, add }) => {
     // add re-derives no image, so the local build's row is carried as the lock
     // records it, and its digest is no sha256 digest.
@@ -522,7 +522,7 @@ image = "${digest}"
 test("main: adding an input keeps the row of each image cluster.toml declares, and drops one it does not", async () => {
   const digest = `sha256:${"a".repeat(64)}`;
   const rootfs = (hex) => ({ platform: "linux/arm64", digest: `blake3-256:${hex.repeat(64)}`, image: digest });
-  const bundle = (name, image) => `[[bundles]]\nname = "${name}"\nkind = "external"\n\n[bundles.external]\nimage = "${image}"\n\n`;
+  const bundle = (name, image) => `[[bundles]]\nname = "${name}"\nkind = "external"\ntier = "cluster"\n\n[bundles.external]\nimage = "${image}"\n\n`;
   const declared = MINIMAL_CLUSTER_TOML + bundle("api", "ghcr.io/example/api:1") + bundle("app", "example-local/app");
   await withClusterTomlFixture(declared, async ({ dir, lockPath, add }) => {
     writeFileSync(lockPath, `schema = "${LOCK_SCHEMA}"

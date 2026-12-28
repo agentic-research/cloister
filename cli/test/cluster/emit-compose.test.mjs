@@ -87,6 +87,9 @@ function inputWithTenancy(name, tenancy = {}) {
   };
 }
 
+/** The tenancy of an input that runs in baseCluster's router, which is of the hypervisor tier (ADR-0030 §A5). */
+const IN_ROUTER = { host: "cloister-router", trustedTier: true };
+
 // ── Declared state at /data: named volume vs host bind (ADR-0078 §4) ──────
 
 /** baseCluster, with the router declaring the state it keeps. */
@@ -368,7 +371,7 @@ test("emitCompose: no inputs → no cloister.colocated-inputs label", () => {
 
 test("emitCompose: single co-located input → emits one-name label", () => {
   const cluster = baseCluster({
-    inputs: [inputWithTenancy("notme", { mode: "co-located", host: "cloister-router" })],
+    inputs: [inputWithTenancy("notme", IN_ROUTER)],
   });
   const yaml = emitCompose(cluster);
   assert.ok(yaml.includes('"cloister.colocated-inputs=notme"'));
@@ -377,8 +380,8 @@ test("emitCompose: single co-located input → emits one-name label", () => {
 test("emitCompose: multiple co-located inputs → comma-joined label", () => {
   const cluster = baseCluster({
     inputs: [
-      inputWithTenancy("notme", { mode: "co-located", host: "cloister-router" }),
-      inputWithTenancy("identity-bridge", { mode: "co-located", host: "cloister-router" }),
+      inputWithTenancy("notme", IN_ROUTER),
+      inputWithTenancy("identity-bridge", IN_ROUTER),
     ],
   });
   const yaml = emitCompose(cluster);
@@ -400,7 +403,7 @@ test("emitCompose: co-located inputs only appear in the bundle they're declared 
         kind: { external: { image: "mache:0.8", ipcSocket: "", httpPort: 0, args: [], env: [] } },
       },
     ],
-    inputs: [inputWithTenancy("notme", { mode: "co-located", host: "cloister-router" })],
+    inputs: [inputWithTenancy("notme", IN_ROUTER)],
   });
   const yaml = emitCompose(cluster);
   // Find the mache block + assert no cloister.colocated-inputs in it.
@@ -419,7 +422,7 @@ test("emitCompose: header omits input-count line when no inputs", () => {
 
 test("emitCompose: header includes input-count line when inputs declared", () => {
   const cluster = baseCluster({
-    inputs: [inputWithTenancy("notme", { host: "cloister-router" })],
+    inputs: [inputWithTenancy("notme", IN_ROUTER)],
   });
   const yaml = emitCompose(cluster);
   assert.ok(yaml.includes("1 input(s); each runs in its tenancy host, in the bundle of its name, or outside the cluster (ADR-0089 §5)"));
@@ -436,54 +439,6 @@ test("regression: cluster with no inputs at all emits a valid compose body", () 
   assert.ok(yaml.endsWith("\n"));
 });
 
-// ── cedcf3 Phase 2 prep: perTenant=true emits a label for operator visibility ──
-
-test("emitCompose: bundle with perTenant=true emits cloister.per-tenant=true label", () => {
-  // The label gives operators `docker inspect` visibility into which
-  // bundles are flagged tenant-scoped — appears on both the single-
-  // container fallback case (this test) and the fanned-out per-tenant
-  // case (the perTenantCluster suite below). Lint Inv 8 + Inv 9
-  // guarantee a matching tenantDispatch route + binding chain when
-  // this label appears.
-  const cluster = baseCluster({
-    bundles: [
-      ...baseCluster().bundles,
-      {
-        name: "rosary",
-        description: "Per-tenant bead orchestrator",
-        tier: "cluster",
-        holdsCredential: [],
-        workerdServiceName: "",
-        hypervisorRationale: "",
-        perTenant: true,
-        kind: {
-          external: {
-            image: "rosary:0.2.0",
-            ipcSocket: "/run/cloister-uds/rosary.sock",
-            httpPort: 0,
-            args: [],
-            env: [],
-          },
-        },
-      },
-    ],
-  });
-  const yaml = emitCompose(cluster);
-  assert.ok(yaml.includes('"cloister.per-tenant=true"'),
-    "perTenant=true bundle must emit cloister.per-tenant=true label");
-  // The label appears under the rosary service block, NOT the
-  // cloister-router block (which has no perTenant flag).
-  const rosaryIdx  = yaml.indexOf("  rosary:");
-  const routerIdx  = yaml.indexOf("  cloister-router:");
-  const labelIdx   = yaml.indexOf("cloister.per-tenant=true");
-  assert.ok(rosaryIdx >= 0);
-  assert.ok(labelIdx > rosaryIdx, "label must appear AFTER the rosary service line");
-  // And the router block (which precedes rosary) doesn't have it.
-  const routerBlock = yaml.slice(routerIdx, rosaryIdx);
-  assert.ok(!routerBlock.includes("cloister.per-tenant=true"),
-    "cloister-router block (no perTenant flag) must NOT emit the label");
-});
-
 test("emitCompose: bundle without perTenant (or false) emits NO per-tenant label (back-compat)", () => {
   // Pre-cedcf3 cluster.toml: bundles have no perTenant field. Emitted
   // compose YAML stays unchanged — no spurious label.
@@ -495,9 +450,7 @@ test("emitCompose: bundle without perTenant (or false) emits NO per-tenant label
 
 test("emitCompose: deterministic — two emits produce byte-identical output", () => {
   const cluster = baseCluster({
-    inputs: [
-      inputWithTenancy("notme", { mode: "co-located", host: "cloister-router" }),
-    ],
+    inputs: [inputWithTenancy("notme", IN_ROUTER)],
   });
   const a = emitCompose(cluster);
   const b = emitCompose(cluster);
@@ -585,16 +538,18 @@ test("emitCompose: names no container, so compose names each one within the clus
 });
 
 test("emitCompose: perTenant labels + env", () => {
-  const yaml = emitCompose(perTenantCluster([
+  const { services } = readCompose(emitCompose(perTenantCluster([
     { name: "alice", mode: "sni", matchValue: "alice.example", binding: "T_APP" },
-  ]));
-  assert.ok(yaml.includes('"cloister.tenant=alice"'));
-  assert.ok(yaml.includes('"cloister.dispatch-mode=sni"'));
-  assert.ok(yaml.includes('"cloister.dispatch-match=alice.example"'));
-  assert.ok(yaml.includes('"cloister.per-tenant=true"'));
-  assert.ok(yaml.includes('"TENANT_ID=alice"'));
-  assert.ok(yaml.includes('"TENANT_MODE=sni"'));
-  assert.ok(yaml.includes('"TENANT_MATCH_VALUE=alice.example"'));
+  ])));
+  const tenantOf = (service) => services[service].labels.filter((l) => /^cloister\.(tenant|dispatch-|per-tenant)/.test(l));
+  assert.deepEqual(tenantOf("tenant-app-alice").sort(), [
+    "cloister.dispatch-match=alice.example", "cloister.dispatch-mode=sni", "cloister.per-tenant=true", "cloister.tenant=alice",
+  ]);
+  for (const row of ["TENANT_ID=alice", "TENANT_MODE=sni", "TENANT_MATCH_VALUE=alice.example"]) {
+    assert.ok(services["tenant-app-alice"].environment.includes(row), row);
+  }
+  // The bundle that dispatches to her instance runs once, and is no tenant's.
+  assert.deepEqual(tenantOf("cloister-router"), []);
 });
 
 test("emitCompose: perTenant containers do NOT bind host ports (avoid collision)", () => {
@@ -614,41 +569,20 @@ test("emitCompose: perTenant containers do NOT bind host ports (avoid collision)
   assert.ok(!aliceBlock.includes("ports:"), `tenant-app-alice block should not have ports: \n${aliceBlock}`);
 });
 
-test("emitCompose: perTenant=true with no dispatch chain → falls back to single-emission", () => {
-  // Lint Inv 8 + Inv 9 catch this case; the emitter falls back rather
-  // than fail-late, so a perTenant=true bundle without matching tenant
-  // rows still emits ONE container (the chain didn't resolve any
-  // tenants to fan out over).
-  const cluster = baseCluster({
-    bundles: [
-      {
-        name: "cloister-router",
-        description: "Router",
-        tier: "hypervisor",
-        holdsCredential: [],
-        workerdServiceName: "cloister",
-        hypervisorRationale: "test",
-        perTenant: false,
-        kind: { external: { image: "cloister:0.1", ipcSocket: "/run/cloister-uds/router.sock", httpPort: 8787, args: [], env: [] } },
-      },
-      {
-        name: "orphan",
-        description: "perTenant without dispatch",
-        tier: "cluster",
-        holdsCredential: [],
-        workerdServiceName: "",
-        hypervisorRationale: "",
-        perTenant: true,
-        kind: { external: { image: "cloister:0.1", ipcSocket: "/run/cloister-uds/orphan.sock", httpPort: 0, args: [], env: [] } },
-      },
-    ],
-    wires: [],
-    routes: [],
+test("emitCompose: a perTenant bundle no tenant reaches is refused, not run as one container", () => {
+  // The parser refuses it in every cluster it reads (per-tenant-placements.test.mjs).
+  // The emitter asks by the same function, so no caller is given one container
+  // for a bundle that declares one per tenant.
+  const cluster = perTenantCluster([{ name: "alice", mode: "sni", matchValue: "alice.example", binding: "T_APP" }]);
+  cluster.bundles[0].kind.external.env = [];
+  cluster.connections = [];
+  cluster.routes = [];
+  assert.throws(() => emitCompose(cluster), {
+    message:
+      'bundle "tenant-app" is perTenant, and no tenant reaches it in env "compose", so it would run as one instance. ' +
+      "A tenant reaches it when its tenantDispatch row's binding names an env row bound to a connection to the bundle: " +
+      "no such env row is declared, and there is no tenantDispatch row. Give the bundle a tenant, or remove perTenant (ADR-0078 §6)",
   });
-  const yaml = emitCompose(cluster);
-  assert.match(yaml, /^ {2}orphan:$/m);
-  assert.ok(yaml.includes('"cloister.per-tenant=true"'));
-  assert.ok(!yaml.includes("cloister.tenant="));
 });
 
 test("emitCompose: a binding several tenants share names no one tenant, and its connection is refused (ADR-0075 §12)", () => {

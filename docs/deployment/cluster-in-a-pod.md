@@ -190,11 +190,11 @@ upstream's tools and the image the bundle runs. Mache is world-3
 workerd-bundle co-location is the WRONG direction regardless of
 ADR-0030.
 
-### What the lint holds
+### What an input is held to
 
-`lint:bundle-isolation` Inv 6 holds each input's host to a declared
-bundle and its `trustedTier` to that bundle's tier, and refuses
-`trustedTier = true` on an input that runs in no bundle. Inv 7 holds a
+The parser holds each input's host to a declared bundle and its
+`trustedTier` to that bundle's tier, and refuses `trustedTier = true` on
+an input that runs in no bundle. `lint:bundle-isolation` Inv 7 holds a
 tenant row to the bundle it reaches. An input is held to its host, not to
 a Worker inside it: nothing joins an input to a Worker in a workerd
 config.

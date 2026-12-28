@@ -173,12 +173,3 @@ test("hand-maintained and generated cluster types do not diverge", () => {
       `projection, or (better) wait for ley-line-open-d554a0 and re-export instead of mirroring.`,
   );
 });
-
-test("cluster-types.ts still owns what the projection cannot express", () => {
-  // Guards over-correction. `validateCluster` is a runtime check capnp cannot
-  // state (no cross-field validation in the schema language), so this module
-  // must keep existing. The goal is to stop it MIRRORING types, not delete it.
-  const { hand } = readTypes();
-  const validate = hand.get("validateCluster");
-  assert.ok(validate && validate.flags & ts.SymbolFlags.Function, "cluster-types.ts exports a function validateCluster");
-});

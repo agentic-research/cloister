@@ -326,7 +326,6 @@ test("a bundle placed kubernetes or knative is named with a DNS label: the direc
     ["x'y", `contains "'"`],
     ["a$(id)", 'contains "$"'],
     ["-lead", "starts or ends with a hyphen"],
-    ["", "is empty"],
     ["x".repeat(64), "is 64 characters (at most 63)"],
   ];
   for (const kind of ["kubernetes", "knative"]) {

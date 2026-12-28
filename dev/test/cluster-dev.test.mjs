@@ -28,7 +28,7 @@
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { devNull, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -123,10 +123,8 @@ async function checkout(t, toml, names = []) {
   const dir = mkdtempSync(join(tmpdir(), "cluster-dev-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(join(dir, "src/generated"), { recursive: true });
-  mkdirSync(join(dir, "src/manifest"), { recursive: true });
   mkdirSync(join(dir, "no-binaries"));
   writeFileSync(join(dir, "src/generated/cluster.ts"), renderClusterTs(await parseTomlToCluster(toml)));
-  cpSync(join(ROOT, "src/manifest/cluster-types.ts"), join(dir, "src/manifest/cluster-types.ts"));
   writeFileSync(join(dir, ".env.local"), `KEY=${IN_ENV_LOCAL}\n`);
   const standIn = join(dir, "stand-in");
   writeFileSync(standIn, `#!/bin/sh\nprintf 'argv %s\\n' "$*"\n${names.map((name) => `printf '${name}=%s\\n' "\${${name}-<unset>}"\n`).join("")}`);

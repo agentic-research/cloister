@@ -144,23 +144,19 @@ The `lint` is the inner-loop gate. Run it before every commit. It needs Task
 
 ### Substrate-property lint invariants (lint:bundle-isolation)
 
-`lint/bundle-isolation.mjs` runs twenty-two invariants per `task lint`:
+`lint/bundle-isolation.mjs` runs eighteen invariants per `task lint`:
 
 | Inv | What | ADR |
 |---|---|---|
 | 1 | A cluster-tier Worker's `globalOutbound` is the no-network Worker, which the emitter writes into every config (an unset one is workerd's `internet`), and it sets no field of workerd's `Worker` beyond its code, compatibility date, bindings and `globalOutbound`: no compatibility flag, no `cacheApiOutbound`, `tails`, `moduleFallback`, `containerEngine` or `inherit`, no Durable Objects, and no field a later workerd adds. Its modules are of the kinds the rail reads, code and data (an ES or CommonJS module, text, data, Wasm, JSON): no Python module or requirement, and no kind a later workerd adds. Its date is admitted when every flag the pinned workerd turns on at it has been read: the rail asks workerd, and `lint/lib/workerd-flags.mjs` holds the flags, which `lint/test/workerd-flags.test.mjs` holds to the binary at the date the workerd package names. A workerd bump fails there until each flag its new date turns on is read and written | ADR-0013, amended 2026-12-05, twice 2026-12-06 and 2026-12-09 |
 | 2 | Vault / credential bindings only on declared holdsCredential bundles, and the variable the gateway host's key source names, which the render binds as the vault's key, is one the host lists, as is `KEK_HELPER_TOKEN`, the caller token the vault sends the key helper, when the host declares it | ADR-0013 / ADR-0090 §5, amended 2026-12-20 / ADR-0019, amended 2026-12-23 |
-| 3 | Every bundle has a tier + non-empty hypervisorRationale if hypervisor | ADR-0011 |
 | 4 | Cluster-tier service bindings resolve to an env row bound to a connection OR an `external` service | ADR-0013 / ADR-0075 §12 |
 | 5 | Hypervisor-to-hypervisor service bindings are env rows bound to connections | ADR-0018 gap 5 / ADR-0075 §12 |
-| 6 | An input's host is read by one function (`inputHosts`): `tenancy.host` is a declared bundle, `sharesHostWith` names inputs with that host, a retired key has no value, and `trustedTier` agrees with the host's tier (an input that runs in no bundle declares none) | ADR-0030 §A5 / ADR-0089 §5 |
 | 7 | A tenantDispatch row's binding reaches a bundle that an input runs in: the one of the row's name, or one that runs an instance for each tenant (`perTenant`) | ADR-0034 / cloister-ce936e / ADR-0089 §5 / ADR-0075 §20 |
-| 8 | perTenant=true bundle has a tenantDispatch route declared | ADR-0034 / cloister-cedcf3 |
-| 9 | perTenant bundle wired by at least one tenantDispatch binding | ADR-0034 / cloister-cedcf3 |
 | 10 | External bundle image derivable (operator `ext.image` OR the one `packages[].oci` the inputs that run in it name; two images derive neither); WARN-level | ADR-0038 / ADR-0089 §5 |
 | 11 | A bundle's confinement facet means a confinement/v1 document a conforming runner accepts: the rail writes the document it means, each dimension the facet does not declare left out as the spec writes deny, and validates it with ADR-0067's validator against the pinned schema (`test/fixtures/llo-confinement-v1`), so each refusal is the schema's: §2's paths and mode, §3's hosts, §4's port, §5's keystore schemes. Each path is canonical too, the one §2 rule the schema does not state, and a facet field the document would leave out is refused | cloister-a34edc / ADR-0067 |
 | 12 | Every `durableObjectNamespace` binding on a bundle's Worker resolves to a declared `durableObjectNamespaces` entry (same-Worker or named cross-worker `serviceName`) | cloister-f9d473 |
-| 13 | Every external bundle declares an `executionMode` the host runtime implements (`microvm` \| `process`), and `process` — a bundle not yet a guest — names its exit (a bead, an issue or an ADR), with no STRUCTURAL / PERMANENT / CONTINGENT / UNDECIDED label | ADR-0048 / ADR-0062 / ADR-0080 / cloister-54b834 |
+| 13 | Every external bundle declares an `executionMode`, and the reason a `process` bundle gives — one not yet a guest — names its exit (a bead, an issue or an ADR), with no STRUCTURAL / PERMANENT / CONTINGENT / UNDECIDED label | ADR-0048 / ADR-0062 / ADR-0080 / cloister-54b834 |
 | 14 | Bundle tier / kind / httpPort / ipcSocket agrees with what the producing input declares; WARN-level, operator stays authoritative | cloister-d8e8fb |
 | 15 | A bundle description or rationale that cites a file in this repository names one that exists, at a line it has; another repository's file is cited `<repo>:<path>` | cloister-ca2582 |
 | 16 | One name per connection, generated and bound: an env row bound to a connection is a service binding of that name on its bundle's Worker, and so is the `serviceBinding` of an input that runs in no bundle, on its host's own Worker; each is written from cluster.toml into the config the gateway's host serves (`gateway/config.capnp`) and declared by hand nowhere, and neither is the no-network Worker's service; every other binding to an `external` or `network` service is listed in its bundle's `holdsCredential`; an external service is bound under one name and its address is `127.0.0.1:0`, the placement giving the real one, and no text binding in the config is an http(s) URL; every input's `serviceBinding` is bound | ADR-0075 §13, §14, §17 |
@@ -170,6 +166,16 @@ The `lint` is the inner-loop gate. Run it before every commit. It needs Task
 | 20 | What the config's workerd writes to disk is kept across runs: every writable `disk` service lies at or beneath `/data`, where every placement gives a bundle the state it declares, and the bundle whose workerd it is declares `state`. `lint/test/image-state.test.mjs` holds the Durable Object store to `/data` itself and the image's `/data` to its user | ADR-0078 §4 |
 | 21 | What workerd applies to every Worker in its process is read: the config sets `services` and `sockets`, which the other invariants read, and leaves every other field of workerd's `Config` as the schema has it unset (`v8Flags`, `extensions`, `autogates`, the logging fields, and any field a later workerd adds), whatever the tier of the Workers it runs. `lint/test/workerd-start.test.mjs` watches an autogate the config names turn on for every Worker, and WORKERD_ALL_AUTOGATES turn every gate on by being in workerd's environment, which the render refuses as a value no binding reads (ADR-0090 §5) | ADR-0013, amended 2026-12-09 |
 | 22 | What a hypervisor-tier Worker requests with no binding goes to one service, which is read: its `globalOutbound` is `internet`, named with no entrypoint and no props, or the no-network Worker, and the config declares `internet` once, as workerd's schema writes the service it defines itself (public addresses, and `tlsOptions = (trustBrowserCas = true)`). The two are compared whole, evaluated, so the service sets nothing else, with no list of its fields. A network service that sets no `tlsOptions` has no TLS, and `trustBrowserCas` trusts the certificates of the place workerd runs in: one file and one directory built into it, each replaced by the one `SSL_CERT_FILE` or `SSL_CERT_DIR` names. `lint/test/workerd-outbound-tls.test.mjs` runs each and watches the files workerd asks for; the image names its file by the first (`apko.yaml`), and `task serve:local` hands on both from the shell | ADR-0013, amended 2026-12-20 |
+
+Inv 3, 6, 8 and 9 are the parser's, and their numbers are not used again. A
+rule that `cluster.toml` alone decides is held where every cluster is read,
+`parseTomlToCluster`, since an operator runs `cloister` and no lint (ADR-0025,
+amended 2026-12-28): what a bundle declares of its isolation
+(`assertIsolation`, `cli/lib/cluster/isolation.mjs`), that a tenant reaches a
+`perTenant` bundle (`assertTenants`), and that an input's `trustedTier` is its
+host's tier (`inputHosts`). So a new rule of every cluster goes there, and the
+lint holds what the rendered config, the lock or this repository's files say of
+one.
 
 The rail runs over this repository's cluster and each recipe's, and reads
 the config each one's `cluster.toml` renders, `gateway/config.capnp`, evaluated
@@ -197,7 +203,7 @@ hold to no way out. Both read only what the rails read: the config
 Worker, the edge is `none` (ADR-0089 §4, "only a rendered config holds an
 edge").
 
-Together Inv 6-9 enforce the chain `tenantDispatch row.binding → env row → connection → bundle ← input.tenancy.host` for multi-tenant deployments (see [`docs/reference/tenancy-model.md`](docs/reference/tenancy-model.md)); Inv 12 enforces the parallel chain `bundle DO binding → durableObjectNamespaces entry` — config.capnp's `durableObjectNamespaces` list (line ~235) is a hardcoded host-side declaration on behalf of every bundle that binds a Durable Object, and until Inv 12 nothing checked that a binding's named class was actually declared there.
+The parser and Inv 7 hold the chain `tenantDispatch row.binding → env row → connection → bundle ← input.tenancy.host` for multi-tenant deployments (see [`docs/reference/tenancy-model.md`](docs/reference/tenancy-model.md)); Inv 12 enforces the parallel chain `bundle DO binding → durableObjectNamespaces entry` — config.capnp's `durableObjectNamespaces` list (line ~235) is a hardcoded host-side declaration on behalf of every bundle that binds a Durable Object, and until Inv 12 nothing checked that a binding's named class was actually declared there.
 
 ### Trust-surface rails
 
@@ -846,10 +852,9 @@ is tracked in the `mcp-spec-alignment` thread; draft SEP at
   per ADR-0034 + cloister-cedcf3. Operator declares a bundle as
   tenant-scoped, and the compose file runs it as one service per tenant
   (`tenantInstances`); every other placement runs a bundle once, so the
-  parser refuses a perTenant bundle placed there (ADR-0078 §6). Lint Inv 8 +
-  Inv 9 enforce that perTenant=true requires a matching `tenantDispatch`
-  route + binding chain. An input that runs once per tenant runs in such a
-  bundle: `tenancy.mode` is withheld (ADR-0030 §A5). See
+  parser refuses a perTenant bundle placed there, and one that no tenant
+  reaches (ADR-0078 §6, amended 2026-12-28). An input that runs once per
+  tenant runs in such a bundle: `tenancy.mode` is withheld (ADR-0030 §A5). See
   [`docs/reference/tenancy-model.md`](docs/reference/tenancy-model.md).
 
 ## When to write an ADR

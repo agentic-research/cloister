@@ -29,6 +29,7 @@ import {
 } from "../../lib/cluster/toml-to-cluster.mjs";
 import { clusterToToml } from "../../lib/cluster/cluster-to-toml.mjs";
 import { imageRefProblem } from "../../lib/oci-artifact.mjs";
+import { TENANT_PORT, withTenant } from "../fixtures/tenants.mjs";
 import { ClusterSchema, ProtocolModeSchema } from "../../../src/generated/cluster.zod.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -418,7 +419,7 @@ test("cluster-to-toml: a cluster that carries a storage path is refused, naming 
 test("toml-to-cluster: a [storage] table is refused, naming the state that keeps each store it gave", async () => {
   const head = `[metadata]\nname = "s"\nversion = "0.0.1"\n\n`;
   const router = `[[bundles]]\nname = "cloister-router"\nkind = "external"\ntier = "cluster"\n\n[bundles.external]\nimage = "cloister:0.1.0"\n\n`;
-  const tenant = `[[bundles]]\nname = "store"\nkind = "external"\ntier = "cluster"\nperTenant = true\n\n[bundles.external]\nimage = "store:1"\n\n`;
+  const tenant = `[[bundles]]\nname = "store"\nkind = "external"\ntier = "cluster"\nperTenant = true\n\n[bundles.external]\nimage = "store:1"\n${TENANT_PORT}${withTenant("store")}`;
   await assert.rejects(
     parseTomlToCluster(`${head}[storage]\ndoStoragePath = "/data/do"\n\n${router}${tenant}`),
     (e) => {
@@ -436,7 +437,7 @@ test("toml-to-cluster: a [storage] table is refused, naming the state that keeps
   await assert.rejects(parseTomlToCluster(`${head}[storage]\n\n${declared}`), /it gave no bundle here a store that the bundle does not now declare\./);
   // Without the table, the same file parses, and a bundle keeps only what it declares.
   const parsed = await parseTomlToCluster(`${head}${declared}${tenant}`);
-  assert.deepEqual(parsed.bundles.map((b) => b.kind.external.state), ["cloister-do", ""]);
+  assert.deepEqual(parsed.bundles.map((b) => b.kind.external.state), ["cloister-do", "", ""]);
   assert.equal(parsed.storage.doStoragePath, "");
 });
 
@@ -2190,8 +2191,7 @@ kind = "external"
   httpPort = 0
   args = []
   env = []
-
-`;
+${TENANT_PORT}${withTenant("rosary")}`;
   const parsed = await parseTomlToCluster(tomlIn);
   assert.equal(parsed.bundles[0].perTenant, true, "perTenant=true preserved through parse");
 
