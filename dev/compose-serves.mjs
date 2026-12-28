@@ -16,7 +16,9 @@
 //   3. every service the compose file writes is running once the gateway
 //      answers, and the same containers still run when the rest is done
 //   4. the gateway relays the CA bundle of the cluster's own notme, and
-//      refuses a call, since no authority is pinned
+//      answers a caller with no lease as it should: its health, the servers its
+//      registry lists, notme's health, and a refusal of a call, since no
+//      authority is pinned (dev/gateway-answers.mjs)
 //
 // and then with an authority of this script's in notme's place, its key pinned
 // as an operator pins one (docs/deployment/cluster-in-a-pod.md):
@@ -60,6 +62,7 @@ import { readCluster } from "../cli/lib/cluster/cluster-directory.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 import { testAuthority, windowAt } from "../test/helpers/lease-cert.ts";
 import { signedMcpRequest } from "../test/helpers/signed-request.ts";
+import { answersWithNoLease } from "./gateway-answers.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CLI = join(ROOT, "bin/cloister.mjs");
@@ -266,9 +269,7 @@ async function main([recipe]) {
       const bundle = await until(30_000, () => page(`${relay.path}/internal/ca-bundle`), ({ status }) => status === 200);
       check(bundle.status === 200 && Object.keys(JSON.parse(bundle.text).keys ?? {}).length > 0, `the gateway relays the CA bundle of the cluster's own notme (${bundle.status} ${bundle.text.slice(0, 120)})`);
     }
-    const unpinned = await fetch(`${GATEWAY}/mcp`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
-    const refusal = JSON.parse(await unpinned.text());
-    check(refusal.error?.code === -32005, `with no authority pinned the gateway refuses a call (${unpinned.status} ${JSON.stringify(refusal.error)})`);
+    for (const { ok, line } of await answersWithNoLease(GATEWAY, declaration)) check(ok, line);
     allRun("with the cluster as it is declared");
     cloister("cluster", "down", "--dir", dir);
     return declaration;

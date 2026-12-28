@@ -33,10 +33,10 @@
 // record what it was asked before it asks rosary, and what it was answered
 // though its caller has gone (ADR-0012).
 //
-// And it asks this checkout's gateway what `task cluster:test` asks the one
-// it starts from the images (dev/gateway-answers.mjs), and what that run
-// cannot: the tools it lists for a caller a lease admits, from each MCP
-// server its host dials.
+// And it asks this checkout's gateway what `task smoke:compose-serves` asks
+// the one it starts from the images: what it answers a caller with no lease
+// (dev/gateway-answers.mjs), and the tools it lists for one a lease admits,
+// here from a stand-in for each MCP server its host dials.
 //
 // The image also carries what compose starts beside a program that serves on
 // loopback alone: a relay (ADR-0091), which is started here as compose starts
@@ -50,7 +50,7 @@
 
 import { after, test } from "node:test";
 import { strict as assert } from "node:assert";
-import { execFile, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { copyFileSync, cpSync, createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -60,7 +60,6 @@ import { connect, createServer as createSocketServer } from "node:net";
 import { dirname, join, posix } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { promisify } from "node:util";
 import { parse as parseToml } from "smol-toml";
 import { parse as parseYaml } from "yaml";
 
@@ -74,6 +73,7 @@ import { parseTomlToCluster } from "../../cli/lib/cluster/toml-to-cluster.mjs";
 import { authorityOf } from "../../cli/lib/cluster/worker-connections.mjs";
 import { auditReceipts, publishedActor } from "../../cli/lib/harness/receipt-audit.mjs";
 import { bundleIn, editToml } from "../../cli/test/fixtures/parsed.mjs";
+import { answersWithNoLease } from "../../dev/gateway-answers.mjs";
 import { codeBlocks } from "../../lint/lib/markdown.mjs";
 import { BrokenAnswer, wholeAnswer } from "../../lint/lib/whole-answer.mjs";
 import { evalGatewayConfig } from "../../lint/lib/workerd-config.mjs";
@@ -1294,7 +1294,7 @@ test("a call of rosary's rsry_bead_create is attested whether its caller waits o
   }
 });
 
-test("this checkout's gateway answers a caller with no lease as `task cluster:test` expects it to, notme's health among the answers", { timeout: 180_000 }, async (t) => {
+test("this checkout's gateway answers a caller with no lease as it should, notme's health among the answers", { timeout: 180_000 }, async (t) => {
   const dir = join(work, "no-lease");
   mkdirSync(dir);
   const notme = createServer((req, res) => (req.url === "/health" ? res.end("ok") : res.writeHead(404).end()));
@@ -1302,12 +1302,17 @@ test("this checkout's gateway answers a caller with no lease as `task cluster:te
   const run = cluster(dir);
   const workerd = await serve(run, { NOTME });
   try {
-    const asked = () => promisify(execFile)(process.execPath, [join(REPO, "dev", "gateway-answers.mjs"), `unix:${run.sockets[0]}`], { timeout: 60_000 });
-    const lines = (health) => ["ok    GET /health", "ok    GET /.well-known/mcp-registry/v0.1/servers", health, "ok    POST /mcp", ""].join("\n");
-    assert.deepEqual(await asked(), { stdout: lines("ok    GET /identity/health"), stderr: "" });
+    const asked = () => answersWithNoLease(`unix:${run.sockets[0]}`, DECLARATION);
+    const all = (identity) => [
+      { ok: true, line: "with no lease, GET /health is answered 200" },
+      { ok: true, line: "with no lease, GET /.well-known/mcp-registry/v0.1/servers is answered 200" },
+      identity,
+      { ok: true, line: "with no lease, POST /mcp is answered 503" },
+    ];
+    assert.deepEqual(await asked(), all({ ok: true, line: "with no lease, GET /identity/health is answered 200" }));
     // The health it read is notme's: with notme gone, the gateway has none to relay.
     await new Promise((closed) => notme.close(closed));
-    await assert.rejects(asked(), { code: 1, stdout: lines('FAIL  GET /identity/health is answered 502 "bad gateway", not 200 saying "ok"'), stderr: "" });
+    assert.deepEqual(await asked(), all({ ok: false, line: 'with no lease, GET /identity/health is answered 502 "bad gateway", not 200 saying "ok"' }));
   } finally {
     await stopWorkerd(workerd);
   }

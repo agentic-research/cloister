@@ -526,6 +526,8 @@ bundle owning its own credential, its own wire, or its own auth.
 9. `task cluster:test`: add bd to the Phase A image-in-isolation
    smoke matrix (build bd image, `bd mcp --listen-uds <test-sock>`,
    `tools/list` returns the expected `bd_*` surface).
+   *Gone 2026-12-27: `task smoke:compose-serves` starts each bundle the
+   cluster declares from its image, and asks it for the tools declared of it.*
 
 ### Threat model
 

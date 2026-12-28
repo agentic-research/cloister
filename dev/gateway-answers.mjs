@@ -1,61 +1,55 @@
-#!/usr/bin/env node
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Ask the gateway of this repository's cluster what it answers a caller with
-// no lease, and say which answers are not the ones it should give.
+// What a gateway answers a caller with no lease, held to its declaration.
 //
-//   node dev/gateway-answers.mjs http://localhost:8787
-//   node dev/gateway-answers.mjs unix:/tmp/gateway.sock
+// `task smoke:compose-serves` asks it of each cluster it starts from the
+// images its lock pins. The gate asks it of the code the image's build writes,
+// serving this repository's cluster directory beside a stand-in for notme
+// (gen/test/emit-workerd-code.test.mjs). So a change to one of these answers
+// fails on the change that makes it, and not only where every image is run.
 //
-// `task cluster:test` asks this of the cluster it started. The gate asks it
-// of the code the image's build writes, serving the same cluster directory
-// beside a stand-in for notme (gen/test/emit-workerd-code.test.mjs). So a
-// change to one of these answers fails on the change that makes it, not in a
-// later run that needs every image.
-//
-// It asks nothing with a lease: this cluster's gateway pins no authority, so
-// it admits no call (ADR-0053). What a gateway lists for a caller it admits
-// is held in that same test file, from stand-in servers, and by `task smoke`,
-// from ley-line-open's and mache's own.
-//
-// Exits 0 when every answer is the expected one, 1 when one is not, and 2
-// when it is given no address.
+// It asks nothing with a lease: a cluster as this repository ships it pins no
+// authority, so its gateway admits no call (ADR-0053). What a gateway lists
+// for a caller it admits is held in the same two places.
 
-import { readFileSync } from "node:fs";
 import { request } from "node:http";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 
-import { GATEWAY_DIRECTORY, GATEWAY_FILES } from "../cli/lib/cluster/gateway-host.mjs";
 import { wholeAnswer } from "../lint/lib/whole-answer.mjs";
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const declaration = JSON.parse(readFileSync(join(ROOT, GATEWAY_DIRECTORY, GATEWAY_FILES.declaration), "utf8"));
-
-/** The names the registry lists: one for each backend that reaches an MCP server (src/routes/well-known-mcp-registry.ts). */
-const servers = declaration.routes
-  .flatMap(({ kind }) => kind.mcp?.backends ?? [])
-  .filter(({ kind }) => kind.mcpProxy ?? kind.leylineNet)
-  .map(({ name }) => `art.agentic-research/cloister/${name}`);
-
-/** Each request, the status it is answered with, and what the content says (`read`). */
-const QUESTIONS = [
-  { method: "GET", path: "/health", status: 200, says: "ok", read: (text) => JSON.parse(text).status },
-  {
-    method: "GET", path: "/.well-known/mcp-registry/v0.1/servers", status: 200, says: servers,
+/**
+ * What a route of each kind is asked: the request, the status it is answered
+ * with, and what the content says, as `read` reads it. A route of a kind that
+ * is not here is asked nothing.
+ */
+const QUESTIONS = {
+  health: ({ path }) => ({ method: "GET", path, status: 200, says: "ok", read: (text) => JSON.parse(text).status }),
+  // It lists a server for each backend that reaches one (src/routes/well-known-mcp-registry.ts).
+  wellKnownMcpRegistry: ({ path }, routes) => ({
+    method: "GET",
+    path: `${path}/v0.1/servers`,
+    status: 200,
+    says: routes
+      .flatMap(({ kind }) => kind.mcp?.backends ?? [])
+      .filter(({ kind }) => kind.mcpProxy ?? kind.leylineNet)
+      .map(({ name }) => `art.agentic-research/cloister/${name}`),
     read: (text) => JSON.parse(text).servers.map(({ server }) => server.name),
-  },
+  }),
   // notme's own health: the gateway reaches another bundle through its binding.
-  { method: "GET", path: "/identity/health", status: 200, says: "ok", read: (text) => text },
+  serviceBindingProxy: ({ path, kind }) =>
+    kind.serviceBindingProxy.binding === "NOTME" ? { method: "GET", path: `${path}/health`, status: 200, says: "ok", read: (text) => text } : [],
   // Refused: the gateway has no authority's CA bundle to check a lease against.
-  {
-    method: "POST", path: "/mcp", message: { jsonrpc: "2.0", id: 1, method: "tools/list" }, status: 503, says: "CA bundle unavailable",
-    read: (text) => JSON.parse(text).error.message,
-  },
-];
+  mcp: ({ path }) => ({
+    method: "POST",
+    path,
+    message: { jsonrpc: "2.0", id: 1, method: "tools/list" },
+    status: 503,
+    says: { code: -32005, message: "CA bundle unavailable" },
+    read: (text) => JSON.parse(text).error,
+  }),
+};
 
-/** The status and the content that the server at `address`, an http URL, or `unix:` and a socket's path, answers a request with. */
+/** The answer of the gateway at `address` to a question's request. */
 function ask(address, { method, path, message }) {
   const [base, socketPath] = address.startsWith("unix:") ? ["http://localhost", address.slice("unix:".length)] : [address];
   const headers = message ? { "content-type": "application/json" } : {};
@@ -72,22 +66,27 @@ function expected({ says, read }, text) {
   }
 }
 
-const [address] = process.argv.slice(2);
-if (address === undefined) {
-  console.error("usage: node dev/gateway-answers.mjs http://localhost:8787 | unix:<socket path>");
-  process.exit(2);
-}
-for (const question of QUESTIONS) {
-  const asked = `${question.method} ${question.path}`;
-  try {
-    const { status, text } = await ask(address, question);
-    if (status === question.status && expected(question, text)) {
-      console.log(`ok    ${asked}`);
-      continue;
+/**
+ * Ask the gateway at `address`, an http URL, or `unix:` and a socket's path,
+ * what it answers with no lease at each route its declaration gives it, and
+ * say of each answer whether it is the one it should give.
+ *
+ * @param {string} address
+ * @param {{ routes: { path: string, kind: Record<string, any> }[] }} declaration
+ * @returns {Promise<{ ok: boolean, line: string }[]>}
+ */
+export async function answersWithNoLease(address, { routes }) {
+  const answers = [];
+  for (const question of routes.flatMap((route) => QUESTIONS[Object.keys(route.kind)[0]]?.(route, routes) ?? [])) {
+    const asked = `with no lease, ${question.method} ${question.path} is`;
+    try {
+      const { status, text } = await ask(address, question);
+      const ok = status === question.status && expected(question, text);
+      const said = ok ? "" : ` ${JSON.stringify(text.slice(0, 200))}, not ${question.status} saying ${JSON.stringify(question.says)}`;
+      answers.push({ ok, line: `${asked} answered ${status}${said}` });
+    } catch (error) {
+      answers.push({ ok: false, line: `${asked} not answered: ${error.cause?.message ?? error.code}` });
     }
-    console.log(`FAIL  ${asked} is answered ${status} ${JSON.stringify(text.slice(0, 200))}, not ${question.status} saying ${JSON.stringify(question.says)}`);
-  } catch (error) {
-    console.log(`FAIL  ${asked} is not answered: ${error.cause?.message ?? error.code}`);
   }
-  process.exitCode = 1;
+  return answers;
 }
