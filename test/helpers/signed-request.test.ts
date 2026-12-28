@@ -1,10 +1,10 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { env, runInDurableObject } from "cloudflare:test";
-import { afterEach, assert, beforeEach, describe, expect, it } from "vitest";
-import { verifyAndUpsertLease } from "../../src/routes/lease-middleware.ts";
+import { assert, beforeEach, describe, expect, it } from "vitest";
 import { scopeOf } from "../../src/routes/lease-scope.ts";
 import { MASTER_PUBKEY_B64_STD } from "../wire/fixtures/cert-chain.ts";
 import { testAuthority } from "./lease-cert.ts";
+import { leaseCheck } from "./lease-check.ts";
 import { DEFAULT_NOW_MS, signedMcpRequest, GOLDEN_POLICY } from "./signed-request.ts";
 
 // Smoke test for the signing helper itself: a request minted by
@@ -39,7 +39,7 @@ describe("signedMcpRequest helper", () => {
       params: { name: "bead_create", arguments: { repo: "/repos/foo" } },
     });
 
-    const result = await verifyAndUpsertLease({
+    const result = await leaseCheck({
       policy: GOLDEN_POLICY, req: request,
       body,
       need: NEED,
@@ -70,8 +70,8 @@ describe("signedMcpRequest helper", () => {
       env, bundle: BUNDLE, nowMs: DEFAULT_NOW_MS, policy: GOLDEN_POLICY,
     });
 
-    const v1 = await verifyAndUpsertLease(args(r1));
-    const v2 = await verifyAndUpsertLease(args(r2));
+    const v1 = await leaseCheck(args(r1));
+    const v2 = await leaseCheck(args(r2));
     if ("code" in v1) throw new Error(`first failed: ${v1.message}`);
     if ("code" in v2) throw new Error(`second failed: ${v2.message}`);
   });
@@ -85,7 +85,7 @@ describe("signedMcpRequest helper", () => {
     });
     expect(request.headers.get("x-signet-ts")).toBe(String(customTs));
 
-    const result = await verifyAndUpsertLease({
+    const result = await leaseCheck({
       policy: GOLDEN_POLICY, req: request, body,
       need: NEED,
       env, bundle: BUNDLE,
@@ -102,7 +102,7 @@ describe("signedMcpRequest helper", () => {
       certB64: await authority.mint({ scope: NEED.text }),
     });
 
-    const result = await verifyAndUpsertLease({
+    const result = await leaseCheck({
       policy: GOLDEN_POLICY, req: request,
       body,
       need: NEED,
@@ -130,7 +130,7 @@ describe("signedMcpRequest helper", () => {
     const ORIGINAL = { name: "bead_create", arguments: { repo: "/repos/foo" } };
     const RETRY    = { ...ORIGINAL, inputResponses: { r1: { action: "accept" } } };
     const verify = (r: { request: Request; body: Uint8Array }, _params: unknown) =>
-      verifyAndUpsertLease({
+      leaseCheck({
         policy: GOLDEN_POLICY, req: r.request, body: r.body, need: NEED,
         env, bundle: BUNDLE, nowMs: DEFAULT_NOW_MS,
       });

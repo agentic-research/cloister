@@ -53,7 +53,7 @@ says what the lease check takes for granted of this code.
 
 | File | Format | Holds |
 |------|--------|-------|
-| `bounded-body.ts` | a request's body | Its bytes, read up to a bound. |
+| `bounded-body.ts` | a request's body | Its bytes, read up to a bound, or read past and not held. |
 | `body-text.ts` | a request's body | Its text, read from the bytes the lease was checked against. |
 | `media-type.ts` | `Content-Type` | The media type a message says it holds, by the WHATWG's grammar. |
 | `byte-range.ts` | `Range`, `If-Range` | Which bytes of a content a GET asks for. |

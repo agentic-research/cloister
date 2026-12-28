@@ -114,7 +114,6 @@ import type { NamedContent } from "../storage/registry-membership.ts";
 import { gateAndVerify } from "./lease-middleware.ts";
 import { receiptedAnswer, type ReceiptingGateway } from "./receipt-emitter.ts";
 import { scopeOf } from "./lease-scope.ts";
-import { boundedBody } from "../wire/bounded-body.ts";
 import { askedBytes, type ByteSpan } from "../wire/byte-range.ts";
 import { digestTag, namesTag } from "../wire/entity-tag.ts";
 import { digestNamed, pushedManifest, unrecordedManifestType } from "./oci-manifest.ts";
@@ -182,9 +181,9 @@ const TAG_RE = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/;
  *
  * Adversarial review of cloister-667ea6 (dos-resilience-auditor)
  * flagged the unbounded `arrayBuffer()` calls on every push verb as
- * a cross-tenant memory-exhaustion vector — the cap closes that. A
- * push's body is read once, before the gate, and no more of it than the
- * cap (`boundedBody`, ADR-0053, amended 2026-12-22).
+ * a cross-tenant memory-exhaustion vector — the cap closes that. The lease
+ * gate reads a push's body, once it admits the push's certificate, and no more
+ * of it than the cap (ADR-0053, amended 2026-12-28).
  */
 export const DEFAULT_MAX_BLOB_BYTES = 256 * 1024 * 1024;
 
@@ -229,20 +228,6 @@ export class OciRegistryRoute implements EdgeRoute {
   }
 
   /**
-   * The body of a push, read once and before the gate: the lease verifies
-   * its bytes as they arrived (interlace-spec 0.1.0 §3.2), and the handler
-   * stores those same bytes. No more of it than the cap is read: a
-   * Content-Length that declares more is refused before a byte is read, and
-   * a body that sends more is refused once it has (`boundedBody`), so the
-   * isolate never holds a body over the cap. Returns the bytes, or a 413.
-   */
-  private async readPush(request: Request, maxBytes: number): Promise<Uint8Array | Response> {
-    const read = await boundedBody(request, maxBytes);
-    if (read.kind === "read") return read.bytes;
-    return ociError(413, "BLOB_TOO_LARGE", `body exceeds ${maxBytes} bytes`);
-  }
-
-  /**
    * What the store is told of a request's writing of an upload: whose it is,
    * which request, how much it brings, and where it says that goes (`begins`,
    * null where it does not say).
@@ -271,9 +256,9 @@ export class OciRegistryRoute implements EdgeRoute {
     // ── Phase 2 push dispatch ────────────────────────────────────────────
     //
     // Handled before the read-path matrix so the GET handlers below stay
-    // method-untouched. Each push handler reads its body, bounded
-    // (`readPush`), and runs behind the lease gate (`gatedPush`), which
-    // verifies the lease over those bytes and signs the push's answer.
+    // method-untouched. Each push handler runs behind the lease gate
+    // (`gatedPush`), which reads its body, bounded, verifies the lease over
+    // those bytes and signs the push's answer.
     if (method === "POST" && PATTERN_UPLOAD_BEGIN.test(url)) {
       return this.handleUploadBegin(request, env);
     }
@@ -407,9 +392,7 @@ export class OciRegistryRoute implements EdgeRoute {
       return ociError(400, "NAME_INVALID", `invalid repository name: ${name}`);
     }
 
-    const body = await this.readPush(request, this.maxBlobBytes);
-    if (body instanceof Response) return body;
-    return this.gatedPush(request, env, name, body, async () => {
+    return this.gatedPush(request, env, name, this.maxBlobBytes, async (body) => {
       const claimedDigest = new URL(request.url).searchParams.get("digest");
       const digest = claimedDigest === null ? null : digestNamed(claimedDigest);
       if (claimedDigest !== null && digest === null) {
@@ -461,9 +444,7 @@ export class OciRegistryRoute implements EdgeRoute {
 
     // Only a PATCH and a PUT bring content.
     const writes = request.method === "PATCH" || request.method === "PUT";
-    const body = await this.readPush(request, writes ? this.maxBlobBytes : 0);
-    if (body instanceof Response) return body;
-    return this.gatedPush(request, env, name, body, async () => {
+    return this.gatedPush(request, env, name, writes ? this.maxBlobBytes : 0, async (body) => {
       if (request.method === "DELETE") {
         return await blobStoreStub(env).dropUpload(uuid, name) ? uploadEndedResponse() : uploadUnknownResponse(uuid);
       }
@@ -550,9 +531,7 @@ export class OciRegistryRoute implements EdgeRoute {
       return ociError(400, "NAME_INVALID", `invalid repository name: ${name}`);
     }
 
-    const body = await this.readPush(request, Math.min(this.maxBlobBytes, MAX_MANIFEST_BYTES));
-    if (body instanceof Response) return body;
-    return this.gatedPush(request, env, name, body, async () => {
+    return this.gatedPush(request, env, name, Math.min(this.maxBlobBytes, MAX_MANIFEST_BYTES), async (body) => {
       const pushed = pushedManifest(request.headers, body);
       if (pushed.kind === "refused") return ociError(400, "MANIFEST_INVALID", pushed.reason);
 
@@ -623,25 +602,22 @@ export class OciRegistryRoute implements EdgeRoute {
    * `oci:write:*` covers every repository's, for the cluster-wide push role.
    */
   private async gatedPush(
-    request: Request,
-    env:     Env,
-    name:    string,
-    body:    Uint8Array,
-    run:     () => Promise<Response>,
+    request:  Request,
+    env:      Env,
+    name:     string,
+    maxBytes: number,
+    run:      (body: Uint8Array) => Promise<Response>,
   ): Promise<Response> {
-    // ADR-0053 (cloister-220c9d): one flow owns gate → verify → verdict. The
-    // gate verifies the bytes the handler read before it (`readPush`): the
-    // signature covers the body as it arrived (interlace-spec 0.1.0 §3.2),
-    // and the handler stores those same bytes.
+    // ADR-0053 (cloister-220c9d): one flow owns gate → verify → verdict, and
+    // reads the body: the signature covers it as it arrived (interlace-spec
+    // 0.1.0 §3.2), and the handler stores those same bytes.
     const nowMs = Date.now();
     const verdict = await gateAndVerify(env, nowMs, {
-      req:    request,
-      body,
-      method: "oci-write",
-      need:   scopeOf("oci", ["write", name]),
-      policy: this.gateway.policy,
+      req: request, maxBytes, policy: this.gateway.policy,
+      asks: { method: "oci-write", need: scopeOf("oci", ["write", name]) },
     });
-    if (verdict.kind === "reject") {
+    if (verdict.kind === "tooLarge") return ociError(413, "BLOB_TOO_LARGE", `body exceeds ${maxBytes} bytes`);
+    if (verdict.kind !== "pass" && verdict.kind !== "off") {
       // Collapse every failure (auth failure OR CA-unavailable) to a generic
       // 401 DENIED. The OCI spec doesn't distinguish auth failure modes; a
       // detailed message (cert expired, scope denied, etc.) would give an
@@ -652,7 +628,7 @@ export class OciRegistryRoute implements EdgeRoute {
     // lease, so its answer carries no receipt.
     const lease = verdict.kind === "pass" ? verdict.lease : undefined;
     const identity = { actor: this.gateway.actor, keys: receiptKeyLedger(env) };
-    return receiptedAnswer(await run(), env, identity, lease, "oci_registry");
+    return receiptedAnswer(await run(verdict.body), env, identity, lease, "oci_registry");
   }
 }
 

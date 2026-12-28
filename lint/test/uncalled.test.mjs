@@ -40,10 +40,6 @@ const WAITS = {
     names: ["authenticateBundleRequest"],
     why: "the vault is to admit a bundle's token by it (cloister-2b98c0)",
   },
-  "src/routes/pre-auth-budget.ts": {
-    names: ["_preAuthBucketCount", "_resetPreAuthBuckets"],
-    why: "a test of a budget an isolate keeps begins anew by them (cloister-ca2582)",
-  },
   "src/routes/roots-state.ts": {
     names: ["resetRootsStateForTests"],
     why: "a test of the roots an isolate keeps begins anew by it (cloister-ca2582)",

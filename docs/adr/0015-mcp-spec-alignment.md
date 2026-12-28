@@ -641,7 +641,10 @@ lease gate (`readSessionlessMessage`, `readLegacyMessage`,
   gateway serves it or not, and a message its definition holds reaches the
   gate, as one whose method MCP does not define does. So an answer before
   the gate says nothing of which methods the gateway serves, as the gate's
-  own refusal says nothing (threat model §13.5).
+  own refusal says nothing (threat model §13.5). *Amended 2026-12-28:* a
+  message is read once its sender's signature verifies
+  ([ADR-0053](0053-lease-gate-authority-resolution.md)), so a client the gate
+  refuses is told nothing of its message.
 - **A refusal names one problem** (`definitionRefusal`): the first, by its
   path in the message, and how many more there are. A path holds the
   message's keys, and a problem's line can be many times longer than what

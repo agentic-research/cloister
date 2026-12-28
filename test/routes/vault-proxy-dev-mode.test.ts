@@ -201,7 +201,8 @@ describe("vault proxy — the body's bytes", () => {
     });
 
     it(`${path[0]}: counts the bytes of a body sent with no Content-Length`, async () => {
-      const stream = () => new ReadableStream<Uint8Array>({
+      const stream = () => new ReadableStream({
+        type: "bytes",
         start(controller) {
           controller.enqueue(BYTES.slice(0, 5));
           controller.enqueue(BYTES.slice(5));

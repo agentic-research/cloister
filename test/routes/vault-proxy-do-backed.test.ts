@@ -28,13 +28,12 @@
 
 import { env } from "cloudflare:test";
 import { describe, expect, it, beforeEach } from "vitest";
-import { VaultProxyRoute, type LeaseVerifier } from "../../src/routes/vault-proxy-route.ts";
+import { VaultProxyRoute } from "../../src/routes/vault-proxy-route.ts";
 import type { Env } from "../../src/types.ts";
 import type {
   VaultProxyService,
 } from "../../src/routes/vault-proxy.ts";
-import type { VerifiedLease } from "../../src/routes/lease-middleware.ts";
-import { NOT_AFTER } from "../wire/fixtures/cert-chain.ts";
+import { admitsAs } from "../helpers/vault-caller.ts";
 
 // 64-hex (32-byte sha256) — matches what VerifiedLease.peerFp looks like.
 const PEER_A = "1111111111111111111111111111111111111111111111111111111111111111";
@@ -44,24 +43,6 @@ const ROUTER_BUNDLE = "router";
 
 function vaultStub(idName: string) {
   return env.VAULT_STORE!.get(env.VAULT_STORE!.idFromName(idName));
-}
-
-function fakeLeaseFor(peerFp: string): VerifiedLease {
-  return {
-    peerFp,
-    scope:    "vault-proxy:test",
-    epoch:    1,
-    notAfter: NOT_AFTER,
-    certFp:   "test-cert-fp",
-    nonce:    new Uint8Array(16),
-    requestCanon: new Uint8Array(),
-    certDer:  new Uint8Array(0),
-    sig:      new Uint8Array(64),
-  };
-}
-
-function fakeVerifier(lease: VerifiedLease): LeaseVerifier {
-  return async () => ({ ok: true, lease });
 }
 
 function serviceConfigFor(name: string, upstreamBaseUrl = "https://api.test.example"): VaultProxyService {
@@ -90,7 +71,7 @@ beforeEach(async () => {
 describe("VaultProxyRoute end-to-end (real vault DO via env.VAULT_STORE)", () => {
   it("returns vault DO's 404 shape when no credential is stored (proves route hit the DO)", async () => {
     const route = new VaultProxyRoute({
-      leaseVerifier: fakeVerifier(fakeLeaseFor(PEER_A)),
+      leaseVerifier: admitsAs(PEER_A),
       services:      (name) => name === "openai" ? serviceConfigFor("openai") : null,
       // deps.credentials NOT set → auto-selects VaultDoCredentialStore
     });
@@ -115,7 +96,7 @@ describe("VaultProxyRoute end-to-end (real vault DO via env.VAULT_STORE)", () =>
 
   it("route's own 404 (unknown service) wins BEFORE vault DO is consulted", async () => {
     const route = new VaultProxyRoute({
-      leaseVerifier: fakeVerifier(fakeLeaseFor(PEER_A)),
+      leaseVerifier: admitsAs(PEER_A),
       services:      () => null, // empty service registry
     });
 
@@ -147,7 +128,7 @@ describe("VaultProxyRoute per-bundle isolation (idFromName-keyed storage)", () =
 
     // Route uses the default "router" bundleIdName.
     const route = new VaultProxyRoute({
-      leaseVerifier: fakeVerifier(fakeLeaseFor(PEER_A)),
+      leaseVerifier: admitsAs(PEER_A),
       services:      (name) => name === "openai" ? serviceConfigFor("openai") : null,
     });
 
@@ -178,7 +159,7 @@ describe("VaultProxyRoute per-peer credential scoping (composite-PK seam)", () =
 
     // Verifier hands the route PEER_B's lease.
     const route = new VaultProxyRoute({
-      leaseVerifier: fakeVerifier(fakeLeaseFor(PEER_B)),
+      leaseVerifier: admitsAs(PEER_B),
       services:      (name) => name === "openai" ? serviceConfigFor("openai") : null,
     });
 
@@ -213,7 +194,7 @@ describe("VaultProxyRoute per-peer credential scoping (composite-PK seam)", () =
     });
 
     const route = new VaultProxyRoute({
-      leaseVerifier: fakeVerifier(fakeLeaseFor(PEER_A)),
+      leaseVerifier: admitsAs(PEER_A),
       services:      (name) => name === "openai" ? serviceConfigFor("openai") : null,
     });
 
@@ -238,7 +219,7 @@ describe("VaultProxyRoute per-peer credential scoping (composite-PK seam)", () =
       allowedSubs: [PEER_A],
     });
     const route = new VaultProxyRoute({
-      leaseVerifier: fakeVerifier(fakeLeaseFor(PEER_A)),
+      leaseVerifier: admitsAs(PEER_A),
       services:      (name) => name === "openai" ? serviceConfigFor("openai", "https://api.openai.com") : null,
     });
 
@@ -267,7 +248,7 @@ describe("VaultProxyRoute per-peer credential scoping (composite-PK seam)", () =
       allowedSubs: [PEER_A],
     });
     const route = new VaultProxyRoute({
-      leaseVerifier: fakeVerifier(fakeLeaseFor(PEER_A)),
+      leaseVerifier: admitsAs(PEER_A),
       // The declaration names another base, as a changed or forged manifest would.
       services:      (name) => name === "openai" ? serviceConfigFor("openai", "https://api.anthropic.com") : null,
     });
@@ -292,7 +273,7 @@ describe("VaultProxyRoute test-env prerequisites", () => {
     // block is the positive proof of vault-DO delegation; this remains
     // as a smoke of the route returning the canonical 404 wire shape.
     const route = new VaultProxyRoute({
-      leaseVerifier: fakeVerifier(fakeLeaseFor(PEER_A)),
+      leaseVerifier: admitsAs(PEER_A),
       services:      (name) => name === "openai" ? serviceConfigFor("openai") : null,
     });
     const res = await route.handle(

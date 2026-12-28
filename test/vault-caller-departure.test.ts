@@ -25,13 +25,12 @@ import { describe, expect, it, vi } from "vitest";
 import type { DeclaredService } from "../vault/src/inject.ts";
 import { RATE_LIMITS } from "../vault/src/rate-bucket.ts";
 import { Router } from "../src/router.ts";
-import type { VerifiedLease } from "../src/routes/lease-middleware.ts";
 import type { VaultOutcome, VaultProxyService } from "../src/routes/vault-proxy.ts";
-import { VaultProxyRoute, type LeaseVerifier } from "../src/routes/vault-proxy-route.ts";
+import { VaultProxyRoute } from "../src/routes/vault-proxy-route.ts";
 import type { Env } from "../src/types.ts";
 import { lifelineSignal } from "../src/vault-store.ts";
 import { answer, refusal } from "./helpers/vault-outcome.ts";
-import { NOT_AFTER } from "./wire/fixtures/cert-chain.ts";
+import { admitsAs } from "./helpers/vault-caller.ts";
 
 const STREAM_BASE = "https://stream.test";
 const SECRET = "sk-vaulted-departure-secret";
@@ -205,22 +204,6 @@ describe("CredentialVault DO — a call's lifeline", () => {
 });
 
 describe("the vault's route — the request keeps nothing under waitUntil", () => {
-  /** A verifier that passes every call as `peerFp`'s. */
-  function verifierFor(peerFp: string): LeaseVerifier {
-    const lease: VerifiedLease = {
-      peerFp,
-      scope:    "vault-proxy:test",
-      epoch:    1,
-      notAfter: NOT_AFTER,
-      certFp:   "test-cert-fp",
-      nonce:    new Uint8Array(16),
-      requestCanon: new Uint8Array(),
-      certDer:  new Uint8Array(0),
-      sig:      new Uint8Array(64),
-    };
-    return async () => ({ ok: true, lease });
-  }
-
   // Work a request keeps under `waitUntil` holds its lifeline until it ends,
   // whenever the caller went, so the vault's request would run on that long.
   it("keeps nothing under the request's waitUntil for a call the vault answers", async () => {
@@ -235,7 +218,7 @@ describe("the vault's route — the request keeps nothing under waitUntil", () =
       rateLimitPerMinute: 0,
     };
     const router = new Router([new VaultProxyRoute({
-      leaseVerifier: verifierFor(peer),
+      leaseVerifier: admitsAs(peer),
       services:      (name) => (name === service ? declared : null),
       bundleIdName:  VAULT_NAME,
     })]);

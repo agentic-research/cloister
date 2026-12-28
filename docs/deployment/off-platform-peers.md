@@ -126,10 +126,10 @@ To be reached by a public name, cloister's deploy takes one setting: a gateway
 answers to its own names alone
 ([ADR-0002](../adr/0002-edge-router-protocol-agnostic-backends.md), amended
 2026-12-26), so the public name its peers ask it by goes in `ALLOWED_HOSTS`
-([GETTING-STARTED §10](../../GETTING-STARTED.md#10-hardening-for-prod)). The
-`apko` image (`task image`) ships the default workerd runtime; production
-exposes `cloister.example.com` through the regular CF Worker hostname or a
-custom-domain Worker route.
+([GETTING-STARTED §10](../../GETTING-STARTED.md#10-hardening-for-prod), which
+also asks for a rate limit in front of it). The `apko` image (`task image`)
+ships the default workerd runtime; production exposes `cloister.example.com`
+through the regular CF Worker hostname or a custom-domain Worker route.
 
 If your cloister is *self-hosted* (running the apko image on your own
 infrastructure rather than as a CF Worker), and you want CF Tunnel to

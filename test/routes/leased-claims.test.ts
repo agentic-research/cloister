@@ -7,7 +7,6 @@
 // route takes, and holds the word to the lease check (ADR-0053 rule 5).
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { MCP_PATH } from "../../src/manifest/route-paths.ts";
 import { IDENTITY_BRIDGE_PATHS, routeAnswerers, routeKind } from "../../src/manifest/route-claims.ts";
 import { ERR_CA_UNAVAILABLE } from "../../src/routes/lease-middleware.ts";
 import { ACTOR_FINGERPRINT, ACTOR_KEY_B64 } from "../helpers/actor.ts";
@@ -18,12 +17,10 @@ const CLAIMS = EVERY_KIND.routes.flatMap((route) =>
   routeAnswerers(route).flatMap(({ claims }) => claims).map((claim) => ({ kind: routeKind(route), claim, pathname: claim.pathname })),
 );
 
-/** What a client POSTs at each path whose route reads the body before it asks for a lease: a call it would take. */
-const POSTED: Readonly<Record<string, RequestInit>> = {
-  [MCP_PATH]: { body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }), headers: { "content-type": "application/json" } },
-  [IDENTITY_BRIDGE_PATHS.oauthToken]: { body: new URLSearchParams({ grant_type: "client_credentials", scope: "tool:bead_list:*" }) },
+/** What a client sends to reach the lease check: nothing of its body is read before that, but its head may be. */
+const HEADERS: Readonly<Record<string, HeadersInit>> = {
+  [IDENTITY_BRIDGE_PATHS.oauthToken]: { "content-type": "application/x-www-form-urlencoded" },
 };
-const sent = (pathname: string, method: string): RequestInit => ({ method, ...(method === "POST" ? POSTED[pathname] : {}) });
 
 describe("a claim marked leased", () => {
   afterEach(() => { vi.restoreAllMocks(); });
@@ -35,7 +32,7 @@ describe("a claim marked leased", () => {
     const refusedForWantOfAnAuthority: boolean[] = [];
     for (const method of claim.methods === "any" ? ["GET", "POST"] : claim.methods) {
       const log = vi.spyOn(console, "warn").mockImplementation(() => {});
-      const answer = await ask(new Request(`https://${claim.host ?? "gateway.example"}${claimedPath(claim.pathname)}`, sent(claim.pathname, method)));
+      const answer = await ask(new Request(`https://${claim.host ?? "gateway.example"}${claimedPath(claim.pathname)}`, { method, headers: HEADERS[claim.pathname] }));
       await answer.arrayBuffer();
       const events: Array<{ target: string; code?: number }> = log.mock.calls.map(([line]) => JSON.parse(String(line)));
       refusedForWantOfAnAuthority.push(events.some(({ target, code }) => target === "lease_gate" && code === ERR_CA_UNAVAILABLE));

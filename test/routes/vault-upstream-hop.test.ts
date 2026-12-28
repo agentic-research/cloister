@@ -14,11 +14,10 @@
 
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { VaultProxyRoute, type LeaseVerifier } from "../../src/routes/vault-proxy-route.ts";
+import { VaultProxyRoute } from "../../src/routes/vault-proxy-route.ts";
 import type { InjectionStrategy, VaultProxyService } from "../../src/routes/vault-proxy.ts";
-import type { VerifiedLease } from "../../src/routes/lease-middleware.ts";
 import type { Env } from "../../src/types.ts";
-import { NOT_AFTER } from "../wire/fixtures/cert-chain.ts";
+import { admitsAs } from "../helpers/vault-caller.ts";
 
 // Each test calls as a peer of its own, so no test spends another's share of
 // the vault's rate budget, which is kept per peer.
@@ -41,22 +40,6 @@ interface Echoed {
   body: string;
 }
 
-/** A verifier that passes every call as `peerFp`'s. */
-function verifierFor(peerFp: string): LeaseVerifier {
-  const lease: VerifiedLease = {
-    peerFp,
-    scope:    "vault-proxy:test",
-    epoch:    1,
-    notAfter: NOT_AFTER,
-    certFp:   "test-cert-fp",
-    nonce:    new Uint8Array(16),
-    requestCanon: new Uint8Array(),
-    certDer:  new Uint8Array(0),
-    sig:      new Uint8Array(64),
-  };
-  return async () => ({ ok: true, lease });
-}
-
 function service(name: string, upstreamBaseUrl: string, injection: InjectionStrategy): VaultProxyService {
   return { name, upstreamBaseUrl, injection, defaultAllowedSubs: ["*"], rateLimitPerMinute: 0 };
 }
@@ -64,7 +47,7 @@ function service(name: string, upstreamBaseUrl: string, injection: InjectionStra
 /** A route whose one service is `svc`; the vault's Durable Object holds its credential. */
 function route(peer: string, svc: VaultProxyService): VaultProxyRoute {
   return new VaultProxyRoute({
-    leaseVerifier: verifierFor(peer),
+    leaseVerifier: admitsAs(peer),
     services: (name) => (name === svc.name ? svc : null),
   });
 }

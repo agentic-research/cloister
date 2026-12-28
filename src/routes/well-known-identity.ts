@@ -98,44 +98,75 @@ import { ownOrigin } from "./gateway-names.ts";
 import { notFound } from "./not-found.ts";
 import { declaredActor, unpublished, type PublishedActor } from "./published-actor.ts";
 import { publishedPage } from "./published-page.ts";
-import { ERR_CA_UNAVAILABLE, gateAndVerify } from "./lease-middleware.ts";
+import { ERR_CA_UNAVAILABLE, gateAndVerify, type Asked } from "./lease-middleware.ts";
 import { receiptedAnswer } from "./receipt-emitter.ts";
 import { receiptKeyLedger } from "../trust-store.ts";
-import { readScope } from "./lease-scope.ts";
+import { readScope, type Scope } from "./lease-scope.ts";
 import { logEvent } from "../obs/log.ts";
 import { base64UrlEncode } from "../wire/base64.ts";
 import { bodyText } from "../wire/body-text.ts";
-import { boundedBody } from "../wire/bounded-body.ts";
 import { hexEncode } from "../wire/hex.ts";
 import { hasMediaType } from "../wire/media-type.ts";
 import { ed25519PublicKeyBytes } from "../wire/public-key.ts";
-
-/** The lease gate, injectable for tests. Production uses `gateAndVerify`. */
-export type TokenGate = typeof gateAndVerify;
 
 /**
  * The most bytes of a token request's form the endpoint reads: the bound the
  * MCP TypeScript SDK's token endpoint holds a form to. It parses the form with
  * `express.urlencoded`, which, given no limit, takes body-parser's default of
- * 100 KiB (102400 bytes, `lib/utils.js`). The endpoint reads the form before
- * the lease is checked, since the lease signs it.
+ * 100 KiB (102400 bytes, `lib/utils.js`). The lease signs the form, so the
+ * gate holds the whole of one to check it.
  */
 export const MAX_TOKEN_REQUEST_BYTES = 100 * 1024;
+
+/** What a token request asks: one scope, which the token will carry (ADR-0086), and the form that asks it. */
+interface AskedToken extends Asked {
+  readonly need: Scope;
+  readonly form: URLSearchParams;
+}
+
+/**
+ * What the form of a token request asks, or the refusal of one the endpoint
+ * does not take. The form is the body's text, as `request.text()` reads it
+ * (`bodyText`), and reading a string as a form never fails: the URL Standard's
+ * application/x-www-form-urlencoded parser decodes what it cannot read as
+ * U+FFFD.
+ */
+function askedToken(body: Uint8Array): AskedToken | Response {
+  const form = new URLSearchParams(bodyText(body));
+  const grantType = form.get("grant_type");
+  if (grantType !== "client_credentials") {
+    // RFC 6749 §5.2 — `unsupported_grant_type` is the canonical code.
+    return oauthError("unsupported_grant_type", `grant_type "${grantType ?? ""}" not supported`, 400);
+  }
+  // ONE scope per token (ADR-0086). RFC 6749 §3.3 lets a server refuse a
+  // request without one, and one scope is what the lease gate can check:
+  // the token may only carry authority the caller's lease already covers.
+  // The parameter is read as it is written, by the lease scope grammar
+  // (interlace-spec 0.2.0-draft SCOPES.md §2), whose scopes are each an
+  // RFC 6749 scope-token: no space, so no list, is one.
+  const scopeParameter = form.get("scope") ?? "";
+  if (scopeParameter === "") {
+    return oauthError("invalid_scope", "request exactly one scope: the request names none", 400);
+  }
+  const asked = readScope(scopeParameter);
+  if (!asked.ok) {
+    return oauthError("invalid_scope", `request exactly one scope: ${asked.refusal}`, 400);
+  }
+  return { method: "oauth-token", need: asked.scope, form };
+}
 
 // ── Route ────────────────────────────────────────────────────────────────
 
 export class WellKnownIdentityBridgeRoute implements EdgeRoute {
   private readonly manifest: Gateway;
-  private readonly gate:     TokenGate;
   // /oauth/token is POST (RFC 6749 §4.4) and the four discovery endpoints
   // are read, so the Router answers another method 405, naming the ones that
   // are taken.
   readonly claims = FIXED_MOUNTS.wellKnownIdentityBridge.claims;
   readonly match = claimMatcher(this.claims);
 
-  constructor(manifest: Gateway, gate: TokenGate = gateAndVerify) {
+  constructor(manifest: Gateway) {
     this.manifest = manifest;
-    this.gate     = gate;
   }
 
   async handle(request: Request, env: Env): Promise<Response> {
@@ -336,45 +367,6 @@ export class WellKnownIdentityBridgeRoute implements EdgeRoute {
     if (!hasMediaType(request.headers, "application/x-www-form-urlencoded")) {
       return oauthError("invalid_request", "content-type must be application/x-www-form-urlencoded", 400);
     }
-    // Kept as read: the lease gate verifies the caller's signature over these
-    // bytes as they arrived (interlace-spec 0.1.0 §3.2), and the form is
-    // their text, as `request.text()` reads it (`bodyText`). They are read
-    // before the gate, and no more of them than MAX_TOKEN_REQUEST_BYTES.
-    const read = await boundedBody(request, MAX_TOKEN_REQUEST_BYTES);
-    if (read.kind === "tooLarge") {
-      // RFC 9110 §15.5.14: the content is larger than the server will process.
-      return oauthError(
-        "invalid_request",
-        `request body must not exceed ${MAX_TOKEN_REQUEST_BYTES} bytes`,
-        413,
-      );
-    }
-    const requestBody = read.bytes;
-    // Reading a string as a form never fails: the URL Standard's
-    // application/x-www-form-urlencoded parser decodes what it cannot read
-    // as U+FFFD.
-    const form = new URLSearchParams(bodyText(requestBody));
-    const grantType = form.get("grant_type");
-    if (grantType !== "client_credentials") {
-      // RFC 6749 §5.2 — `unsupported_grant_type` is the canonical code.
-      return oauthError("unsupported_grant_type", `grant_type "${grantType ?? ""}" not supported`, 400);
-    }
-    // ONE scope per token (ADR-0086). RFC 6749 §3.3 lets a server refuse a
-    // request without one, and one scope is what the lease gate can check:
-    // the token may only carry authority the caller's lease already covers.
-    // The parameter is read as it is written, by the lease scope grammar
-    // (interlace-spec 0.2.0-draft SCOPES.md §2), whose scopes are each an
-    // RFC 6749 scope-token: no space, so no list, is one.
-    const scopeParameter = form.get("scope") ?? "";
-    if (scopeParameter === "") {
-      return oauthError("invalid_scope", "request exactly one scope: the request names none", 400);
-    }
-    const asked = readScope(scopeParameter);
-    if (!asked.ok) {
-      return oauthError("invalid_scope", `request exactly one scope: ${asked.refusal}`, 400);
-    }
-    const requestedScope = asked.scope.text;
-
     // Client authentication is the caller's lease (ADR-0086): a notme-issued
     // certificate and a signature over this request, checked by the same gate
     // as every lease-gated route (ADR-0053), for the scope asked for. RFC 6749
@@ -384,9 +376,18 @@ export class WellKnownIdentityBridgeRoute implements EdgeRoute {
     // One clock reading for the check and the token, so the token's life
     // starts at the time its lease was checked at.
     const nowMs = Date.now();
-    const verdict = await this.gate(env, nowMs, {
-      req: request, body: requestBody, method: "oauth-token", need: asked.scope, policy: this.manifest.policy,
+    const verdict = await gateAndVerify(env, nowMs, {
+      req: request, maxBytes: MAX_TOKEN_REQUEST_BYTES, policy: this.manifest.policy, read: askedToken,
     }, { denyWhenOff: true });
+    if (verdict.kind === "tooLarge") {
+      // RFC 9110 §15.5.14: the content is larger than the server will process.
+      return oauthError(
+        "invalid_request",
+        `request body must not exceed ${MAX_TOKEN_REQUEST_BYTES} bytes`,
+        413,
+      );
+    }
+    if (verdict.kind === "answered") return verdict.response;
     if (verdict.kind === "reject" && verdict.code === ERR_CA_UNAVAILABLE) {
       return tokenIssuanceUnavailable();
     }
@@ -394,7 +395,7 @@ export class WellKnownIdentityBridgeRoute implements EdgeRoute {
       // RFC 6749 §5.2: invalid_client is 401, with the scheme the client used.
       return oauthError("invalid_client", "client authentication failed", 401, { "www-authenticate": "Signet" });
     }
-    const lease = verdict.lease;
+    const { lease, asked: { form, need: { text: requestedScope } } } = verdict;
 
     // `audience` is an OIDC core extension; default to the issuer if unset.
     const base = ownOrigin(request);

@@ -117,7 +117,6 @@ export const LAYERS = Object.freeze({
   "src/routes/lease-scope.ts": "core/authority",
   "src/routes/web-page.ts": "core/authority",
   "src/routes/actor-fingerprint.ts": "core/authority",
-  "src/routes/pre-auth-budget.ts": "core/authority",
   "src/routes/bundle-auth.ts": "core/authority",
   "src/routes/bundle-token-verify.ts": "core/authority",
   "src/storage/actor-ca-bundle.ts": "core/authority",
@@ -167,16 +166,18 @@ export const LAYERS = Object.freeze({
   // ── core: support ──────────────────────────────────────────────────────
   // What core needs and that carries no policy of its own: the structured
   // log the trust surface writes (lint:log-shape), a store's alarm, kept set,
-  // what a table's helper takes of its object's SQL, base64, hex, UTF-8,
-  // decimal, whether a JSON value is an object, the text of a public key,
-  // media types and URLs, atomic file writes, canonical paths, the file a
-  // command's name runs, telling a script from an import, and the environment
-  // core reads, which every placement provides.
+  // what a table's helper takes of its object's SQL, a request's body read up
+  // to a bound, base64, hex, UTF-8, decimal, whether a JSON value is an
+  // object, the text of a public key, media types and URLs, atomic file
+  // writes, canonical paths, the file a command's name runs, telling a script
+  // from an import, and the environment core reads, which every placement
+  // provides.
   "src/core-env.ts": "core/support",
   "src/obs/": "core/support",
   "src/storage/alarm.ts": "core/support",
   "src/storage/sql.ts": "core/support",
   "src/wire/base64.ts": "core/support",
+  "src/wire/bounded-body.ts": "core/support",
   "src/wire/decimal.ts": "core/support",
   "src/wire/hex.ts": "core/support",
   "src/wire/json-object.ts": "core/support",
@@ -329,7 +330,6 @@ export const LAYERS = Object.freeze({
   "src/wire/tool-call.ts": "feature/mcp-gateway",
   "src/wire/tool-result.ts": "feature/mcp-gateway",
   "src/wire/body-text.ts": "feature/mcp-gateway",
-  "src/wire/bounded-body.ts": "feature/mcp-gateway",
   "src/tool-schemas/": "feature/mcp-gateway",
   "src/manifest/spec.ts": "feature/mcp-gateway",
   "src/router.ts": "feature/mcp-gateway",

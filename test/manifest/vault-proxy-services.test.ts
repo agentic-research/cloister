@@ -18,7 +18,7 @@ import { buildServiceRegistry } from "../../src/manifest/vault-proxy-services.ts
 import type { Gateway, VaultProxyServiceConfig } from "../../src/manifest/types.ts";
 import { instantiate } from "../../src/manifest/runtime.ts";
 import { clusterGateways } from "../helpers/shipped-gateway.ts";
-import { NOT_AFTER } from "../wire/fixtures/cert-chain.ts";
+import { admitsAs } from "../helpers/vault-caller.ts";
 
 const ACTOR_STUB = {
   fingerprint: "", algorithm: "ed25519", pubkeyBinding: "",
@@ -386,18 +386,6 @@ describe("instantiate(manifest) wires vaultProxyServices into VaultProxyRoute", 
   it("Copilot #14 — manifest-declared service config reaches the vault intact", async () => {
     const { VaultProxyRoute } = await import("../../src/routes/vault-proxy-route.ts");
 
-    const verifiedLease = {
-      peerFp:   "sha256:integration-peer",
-      scope:    "vault-proxy:test",
-      epoch:    1,
-      notAfter: NOT_AFTER,
-      certFp:   "test-cert-fp",
-      nonce:    new Uint8Array(16),
-      requestCanon: new Uint8Array(),
-      certDer:  new Uint8Array(0),
-      sig:      new Uint8Array(64),
-    };
-
     const manifestServices = [
       {
         name: "test-svc",
@@ -420,7 +408,7 @@ describe("instantiate(manifest) wires vaultProxyServices into VaultProxyRoute", 
     const handed: unknown[] = [];
     const route = new VaultProxyRoute({
       services:      (n) => registry.get(n) ?? null,
-      leaseVerifier: async () => ({ ok: true, lease: verifiedLease }),
+      leaseVerifier: admitsAs("sha256:integration-peer"),
       credentials:   {
         forward: async (peerFp, service, _callerSub, _request, declared) => {
           handed.push({ peerFp, service, declared });

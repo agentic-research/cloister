@@ -461,10 +461,16 @@ says. Don't edit `CHANGELOG.md`; `task changelog:fold` writes it.
   certificate as sent, then LLO's wasm) → claims required → epoch +
   validity-window check → the declared maximum lifetime
   (`[gateway.policy]`, which every lease-gated route is built with) →
-  Web Crypto Ed25519 request-sig verify → need check → replay check and
-  counter upsert, in one TrustStore RPC. A request is known by the key that
-  signed it and its nonce, whatever certificate it comes with (ADR-0007,
-  amended 2026-12-26; interlace-spec 0.2.0-draft REPLAY.md).
+  the body, up to the route's bound → Web Crypto Ed25519 request-sig verify →
+  need check → replay check and counter upsert, in one TrustStore RPC. A
+  request is known by the key that signed it and its nonce, whatever
+  certificate it comes with (ADR-0007, amended 2026-12-26; interlace-spec
+  0.2.0-draft REPLAY.md). A route reads no body itself: it gives the gate its
+  bound, and what a request asks, as a value where its path says it (`asks`)
+  or as a function of the signed bytes where its body does (`read`), and acts
+  on the body the verdict hands it. What a refused request still sends is read
+  past (`readPast`, `src/wire/bounded-body.ts`), so that its sender reads why
+  (ADR-0053, amended 2026-12-28).
   Every scope, a certificate's or a token's, is read by one grammar
   (`readScope`, `src/routes/lease-scope.ts`; interlace-spec 0.2.0-draft
   SCOPES.md), and each route states what a request needs of a lease

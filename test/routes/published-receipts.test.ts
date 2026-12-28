@@ -16,7 +16,6 @@ import { beforeEach, describe, expect, it } from "vitest";
 import declaration from "../../gateway/gateway.json";
 import { gatewayHandler } from "../../src/gateway.ts";
 import type { Env } from "../../src/types.ts";
-import { _resetPreAuthBuckets } from "../../src/routes/pre-auth-budget.ts";
 import { _resetCache } from "../../src/storage/ca-bundle-cache.ts";
 import { base64UrlDecode } from "../../src/wire/base64.ts";
 import { hexDecode } from "../../src/wire/hex.ts";
@@ -110,7 +109,6 @@ function requestCanonOf({ request, body }: SignedRequestResult): Uint8Array {
 describe("a peer verifies a route's receipt with the actor, epoch and key the gateway publishes", () => {
   beforeEach(() => {
     _resetCache();
-    _resetPreAuthBuckets();
   });
 
   it("the shipped declaration serves each of these routes", () => {

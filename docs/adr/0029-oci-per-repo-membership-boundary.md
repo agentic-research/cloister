@@ -352,6 +352,10 @@ whose scope covers `oci:write:<name>`, and a 2xx carries its receipt. What has
 arrived of an upload is nothing the repository holds yet, and the anonymous
 reads are of what it holds. A request that asks after an upload, or ends it,
 brings no content, and one that does is refused with 413 before the gate.
+*Amended 2026-12-28:* a `DELETE` that does is refused with 413 once the gate
+admits its certificate. A `GET` or a `HEAD` signs no content, and what one
+brings is not read
+([ADR-0053](0053-lease-gate-authority-resolution.md)).
 
 A push still cannot take a blob from another repository (`?mount=`): the
 registry opens an ordinary upload, and the client sends the bytes. The docker
