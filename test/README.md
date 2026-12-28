@@ -26,7 +26,7 @@ Top-level files cover cross-cutting surfaces:
 | `obs-log.test.ts` | The structured log: its fields, a value it keeps out, and an error with its causes (`src/obs/log.ts`). |
 | `env.d.ts` | The type of the `env` a test takes from `cloudflare:test`: the gateway's `Env`. |
 | `tsconfig.json` | The type check of the tests (`task type-check`). |
-| `helpers/` | Shared test fixtures — `signed-request.ts` builds a valid lease envelope for any test that hits `/mcp`; `disclosure-check.ts` checks a disclosure page's records as a holder of the page and the master key does (interlace-spec 0.2.0-draft `DISCLOSURE.md` §5); `refuse-rows.ts` makes a store's table refuse rows, for a test of what follows a write that fails, or takes it away, for one of what follows a read that fails. |
+| `helpers/` | Shared test fixtures — `signed-request.ts` builds a valid lease envelope for any test that hits `/mcp`; `disclosure-check.ts` checks a disclosure page's records as a holder of the page and the master key does (interlace-spec 0.2.0-draft `DISCLOSURE.md` §5); `path-suffix.ts` derives what a lease signs in the URL's place (`URL-CANONICALIZATION.md` §5), which the gateway does not; `refuse-rows.ts` makes a store's table refuse rows, for a test of what follows a write that fails, or takes it away, for one of what follows a read that fails. |
 
 ## Subdirectories
 
@@ -55,6 +55,7 @@ Top-level files cover cross-cutting surfaces:
 | `spec/interlace-origins.test.ts` | interlace-spec 0.2.0-draft `ORIGINS.md`'s vectors: each set's canonical text and digest, and what a reader derives from it. |
 | `spec/interlace-receipts.test.ts` | interlace-spec 0.2.0-draft `RECEIPTS.md` on the gateway's own answers: which carry a receipt, what it commits to, and both checks of it. |
 | `spec/interlace-replay.test.ts` | interlace-spec 0.2.0-draft `REPLAY.md`'s vectors: which certificates are taken, and which requests are new. |
+| `spec/interlace-url-canonicalization.test.ts` | interlace-spec 0.2.0-draft `URL-CANONICALIZATION.md`'s vectors: the path-suffix each side of a request derives (through `helpers/path-suffix.ts`), and the bytes a lease signs over it. |
 
 ### `routes/` — per-route handler tests
 

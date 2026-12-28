@@ -3,6 +3,7 @@
   "name": "host-rewrite",
   "scenario": "AWS ALB / GCP load balancer / service-mesh host rewriting",
   "prefix": "",
+  "mount": "",
   "p_signed_url": "https://api.example.com/mcp",
   "a_received_url": "https://internal-svc.svc.cluster.local/mcp",
   "expected_path_suffix": "/mcp",

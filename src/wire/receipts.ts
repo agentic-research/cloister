@@ -90,7 +90,7 @@ export const HEADER_ALLOWLIST: readonly string[] = Object.freeze([
 export interface ReceiptCommitment {
   /** Request nonce from P's lease envelope; ≥16 bytes. */
   nonce:        Uint8Array;
-  /** SHA-256(request_canon) per URL-CANONICALIZATION.md §3.2. */
+  /** SHA-256 of the bytes the request's lease signed (interlace-spec 0.1.0 §3.2). */
   requestHash:  Uint8Array;
   /** HTTP status code, 200..299. */
   status:       number;

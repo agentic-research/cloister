@@ -1,8 +1,9 @@
 {
-  "$comment": "Primary canonicalizable case. Operator routes /v1/cluster/mcp to a backend at /mcp by stripping /v1/cluster. Affects Kong, Envoy, AWS API Gateway, NGINX ingress, Caddy, Traefik. P signs over path-suffix /mcp; A computes path-suffix /mcp; signature verifies.",
+  "$comment": "Primary canonicalizable case. Operator routes /v1/cluster/mcp to a backend at /mcp by stripping /v1/cluster, so A's mount is empty. Affects Kong, Envoy, AWS API Gateway, NGINX ingress, Caddy, Traefik. P signs over path-suffix /mcp; A computes path-suffix /mcp; signature verifies.",
   "name": "prefix-strip",
   "scenario": "Kong/Envoy/NGINX-style prefix stripping",
   "prefix": "/v1/cluster",
+  "mount": "",
   "p_signed_url": "https://api.example.com/v1/cluster/mcp",
   "a_received_url": "https://internal/mcp",
   "expected_path_suffix": "/mcp",

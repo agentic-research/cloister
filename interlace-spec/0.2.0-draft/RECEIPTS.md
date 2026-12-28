@@ -807,16 +807,16 @@ The earlier draft of this section referenced "the URL P signed
 side. That framing is **superseded** by Option 5 in
 URL-CANONICALIZATION.md: host, scheme, and the operator-declared
 prefix are never part of the signature in the first place, so there
-is no "original URL" to reconstruct. The path-suffix is signed; both
-P and A derive it deterministically per URL-CANONICALIZATION.md §3.3.
+is no "original URL" to reconstruct. The path-suffix is signed; P
+derives it from the request target it sends and A from the one it
+receives, each beneath its own prefix (URL-CANONICALIZATION.md §3.3).
 
-**Un-canonicalizable-reject contract.** When A cannot apply the
-operator-declared prefix to an incoming request (path does not start
-with `prefix + "/"` or equal `prefix`, URL fails RFC 3986 parsing,
-etc. — see URL-CANONICALIZATION.md §3.3.3 and §4.5), A **MUST**
-reject at the lease layer with `bad_request_sig`. **No receipt is
-emitted** — admission did not occur, so there is nothing to commit
-to. Per §2.6 (receipts are owed only on 2xx authenticated responses)
+**Un-canonicalizable-reject contract.** When an incoming request has
+no path-suffix (its path is not beneath A's mount, or its request target
+is not one RFC 3986 admits — see URL-CANONICALIZATION.md §3.3.2 and
+§3.3.4), A **MUST** reject at the lease layer with `bad_request_sig`.
+**No receipt is emitted** — admission did not occur, so there is nothing
+to commit to. Per §2.6 (receipts are owed only on 2xx authenticated responses)
 and §13.2 (chain entries are owed only on admitted requests), P
 holding no receipt for an un-canonicalizable request has no §13.2
 grievance against A.
