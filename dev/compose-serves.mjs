@@ -30,9 +30,9 @@
 //   7. an address of each edge the graph says is held (`cloister cluster
 //      graph`) answers its caller, and answers in no other bundle's network
 //      namespace
-//   8. each container, killed, is started again by `cloister cluster up`, and
-//      its bundle serves as it did. The gateway is killed last, so what it
-//      lists at the end it has asked of every upstream as that now runs
+//   8. each container, killed, is made anew by `cloister cluster up`, and its
+//      bundle serves as it did. The gateway is killed last, so what it lists
+//      at the end it has asked of every upstream as that now runs
 //
 // A recipe whose gateway reaches no notme admits no call whatever key it is
 // given (ADR-0053), so it is checked as far as 4.
@@ -360,8 +360,10 @@ async function main([recipe]) {
     // has nothing kept, and asks every peer for both.
     const bound = envRowsOf(cluster.bundles.find(({ name }) => name === hostName));
     for (const service of [...Object.keys(services).filter((name) => name !== hostName), hostName]) {
-      docker("kill", containers().get(service)[0].Id);
+      const [{ Id: killed }] = containers().get(service);
+      docker("kill", killed);
       await up();
+      check(containers().get(service).every(({ Id }) => Id !== killed), `${service} was killed, and \`cloister cluster up\` made it a new container`);
       const bundle = services[service].labels.find((label) => label.startsWith("cloister.bundle=")).slice("cloister.bundle=".length);
       const edge = edges.find(({ to }) => to === bundle);
       const binding = bound.find(({ connection }) => edge !== undefined && connection === edge.connection)?.name;

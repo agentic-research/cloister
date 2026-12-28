@@ -456,6 +456,63 @@ names no container, and by CI's compose-hold job, which starts a second
 cluster, whose bundle is named as a running cluster's is, beside it
 (`dev/compose-up-images.mjs`).
 
+### 8. Amendment (2026-12-27): a run starts from its image and its declared state
+
+§4 gives a bundle the state it declares, and one that declares none is given
+none: what a bundle writes anywhere else ends with its run, as the schema says
+of the field. One placement did not hold it. Compose starts a container that
+has ended again as it was left, with all that its program wrote there.
+
+So under compose alone a program met what its last run had left. Ley-line-open's
+daemon keeps a file under `/tmp` that names the process its arena belongs to. In
+a container that is process 1 each time, so a daemon that was killed and started
+again in the same container read that its arena belonged to a process that runs,
+itself, and ended (watched in CI on 2026-12-27, ley-line-open v0.32.0). mache
+makes a database under `/tmp` at each start and removes none.
+
+`cloister cluster up` removes each of the cluster's containers that does not run
+before it starts compose, and compose makes a new one from the image. A declared
+state is in a volume, or a directory of the host's, and is kept. A container
+that runs is left as it is.
+
+| Placement | What a bundle's next run starts from |
+|---|---|
+| compose | a new container for each that has ended, by `cloister cluster up` |
+| microvm | a root and a `/tmp` made for the run (§4) |
+| kubernetes, knative, cloudRun | a new container in the place of one that ended |
+| process | the host's own filesystem, where what a run writes stays |
+
+Kubernetes does it by itself: on kind, a container that ended and was started
+again in its pod found nothing its last run had written but in a volume (tried
+on 2026-12-27). What a Cloud Run instance writes ends with the instance
+([the container contract](https://docs.cloud.google.com/run/docs/container-contract)).
+
+**What this gives up.** The engine's record of an ended container goes with it,
+its log too. So `up` says how each ended, and prints the last lines of the log
+of one that failed. And it is `up`'s rule, not compose's: `docker compose up`
+run by hand starts an ended container again as it was left, and `docker compose
+down` before it removes each and keeps the declared states.
+
+An engine that does not say which containers the last run left is refused, and
+nothing starts: whether a program would meet its last run's files is not known.
+
+Rejected:
+
+- **A `/tmp` in memory, as a microVM guest has.** It ends what is under `/tmp`
+  alone, and holds it in memory: for this repository's own source the daemon
+  keeps about 1.9 GB there (measured in CI on 2026-12-27).
+- **`compose up --force-recreate`.** It makes every container anew, the ones
+  that run too.
+- **Removing them when the run ends.** A machine that loses power, or an `up`
+  killed outright, runs nothing at its end.
+
+Held by `cli/test/cluster/compose-containers.test.mjs`, which holds which
+containers go, in what order and what is said of each, and by CI's
+compose-serves job, which kills each container of the default cluster in turn
+and holds that its bundle then serves from another. The order is podman's: it
+does not remove a container whose network namespace another has joined, and
+docker does (tried on 2026-12-27, Docker 29.4.2 and podman 5.7.0).
+
 ## Consequences
 
 - mache declares `workspace = "write"` and `--path /work`, and its listener
