@@ -340,7 +340,8 @@ the deltas stated rather than discovered.
 
 2. **`Mcp-Method` / `Mcp-Name` are advisory.** Trust decisions derive from
    the signed body; present-and-disagreeing headers reject with
-   `HeaderMismatchError` (-32020) before the gate. Threat model §13.11.
+   `HeaderMismatchError` (-32020) once the body's signature verifies, before
+   the lease's scope is checked. Threat model §13.11.
 
 ## Open Questions
 

@@ -45,28 +45,11 @@ import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { VaultProxyRoute, type LeaseVerifier } from "../../src/routes/vault-proxy-route.ts";
 import { CONSTANT_TIME_ERROR_BODY, parseVaultProxyPath, type VaultProxyService } from "../../src/routes/vault-proxy.ts";
-import type { VerifiedLease } from "../../src/routes/lease-middleware.ts";
 import type { Env } from "../../src/types.ts";
-import { NOT_AFTER } from "../wire/fixtures/cert-chain.ts";
+import { admitsAs } from "../helpers/vault-caller.ts";
 
 const PEER = `sha256:${"d9".repeat(32)}`;
 const BASE = "https://openai.example";
-
-/** A verifier that passes every call as PEER's. */
-const verified: LeaseVerifier = async () => {
-  const lease: VerifiedLease = {
-    peerFp:       PEER,
-    scope:        "vault-proxy:openai",
-    epoch:        1,
-    notAfter:     NOT_AFTER,
-    certFp:       "c",
-    nonce:        new Uint8Array(16),
-    requestCanon: new Uint8Array(),
-    certDer:      new Uint8Array(0),
-    sig:          new Uint8Array(64),
-  };
-  return { ok: true, lease };
-};
 
 function openai(over: Partial<VaultProxyService> = {}): VaultProxyService {
   return {
@@ -98,7 +81,7 @@ async function refusal(
   }
   const service = opts.service === undefined ? openai() : opts.service;
   const route = new VaultProxyRoute({
-    leaseVerifier: opts.verifier ?? verified,
+    leaseVerifier: opts.verifier ?? admitsAs(PEER),
     services:      (name) => (name === "openai" ? service : null),
     bundleIdName,
   });

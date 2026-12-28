@@ -32,43 +32,44 @@ interface GatedRoute {
   readonly kind: string;
   /** The path the request names, which the refusal log records. */
   readonly path: string;
-  /** What the refusal log names the request by. */
-  readonly method: string;
-  /** What the request needs of a lease, as the refusal log writes it (SCOPES.md §2): null for a valid lease alone. */
-  readonly scope: string | null;
+  /**
+   * What the refusal log names the request by, and what the request needs of
+   * a lease, as the log writes it (SCOPES.md §2), where the request's path
+   * says both. A certificate is refused before the body is read.
+   */
+  readonly asked: { readonly method: string; readonly scope: string } | Record<string, never>;
   request(certB64: string, tsMs: number): Promise<Request>;
 }
 
 const ROUTES: readonly GatedRoute[] = [
   {
-    kind: "mcp", path: "/mcp", method: "ping", scope: null,
+    kind: "mcp", path: "/mcp", asked: {},
     request: async (certB64, tsMs) =>
       (await signedMcpRequest({ method: "ping", url: `${BASE}/mcp`, tsMs, certB64 })).request,
   },
   {
-    kind: "disclosure", path: `/interlace/peers/${PEER_FP}`, method: "disclosure",
-    scope: `disclosure:sha256%3A${"ab".repeat(32)}`,
+    kind: "disclosure", path: `/interlace/peers/${PEER_FP}`,
+    asked: { method: "disclosure", scope: `disclosure:sha256%3A${"ab".repeat(32)}` },
     request: async (certB64, tsMs) => (await signedRequest({
       method: "GET", url: `${BASE}/interlace/peers/${PEER_FP}`, body: new Uint8Array(0), tsMs, certB64,
     })).request,
   },
   {
-    kind: "ociRegistry", path: "/v2/lease-policy/probe/blobs/uploads/", method: "oci-write",
-    scope: "oci:write:lease-policy/probe",
+    kind: "ociRegistry", path: "/v2/lease-policy/probe/blobs/uploads/",
+    asked: { method: "oci-write", scope: "oci:write:lease-policy/probe" },
     request: async (certB64, tsMs) => (await signedRequest({
       url: `${BASE}/v2/lease-policy/probe/blobs/uploads/`, body: new Uint8Array(0), tsMs, certB64,
     })).request,
   },
   {
-    kind: "vaultProxy", path: "/vault/proxy/anthropic/v1/messages", method: "vaultProxy",
-    scope: "vault:proxy:anthropic",
+    kind: "vaultProxy", path: "/vault/proxy/anthropic/v1/messages",
+    asked: { method: "vaultProxy", scope: "vault:proxy:anthropic" },
     request: async (certB64, tsMs) => (await signedRequest({
       url: `${BASE}/vault/proxy/anthropic/v1/messages`, body: utf8("{}"), tsMs, certB64,
     })).request,
   },
   {
-    kind: "wellKnownIdentityBridge", path: "/oauth/token", method: "oauth-token",
-    scope: "tool:bead_create:*",
+    kind: "wellKnownIdentityBridge", path: "/oauth/token", asked: {},
     request: async (certB64, tsMs) => (await signedRequest({
       url: `${BASE}/oauth/token`,
       body: utf8("grant_type=client_credentials&scope=tool%3Abead_create%3A%2A"),
@@ -131,8 +132,7 @@ describe("every lease-gated route applies the declared maximum certificate lifet
         code:    ERR_UNAUTHENTICATED,
         reason:  `cert lifetime ${MAX + 1}s exceeds the gateway's maximum (${MAX}s)`,
         route:   route.path,
-        method:  route.method,
-        scope:   route.scope,
+        ...route.asked,
       }]);
     },
   );

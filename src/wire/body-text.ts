@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// body-text — the gateway's reading of a request body as text. A lease-gated
-// route reads its body once, as bytes, because the lease verifies the bytes
-// as they arrived (interlace-spec 0.1.0 §3.2), and reads the text from them
+// body-text — the gateway's reading of a request body as text. The lease gate
+// reads a body once, as bytes, because the lease verifies the bytes as they
+// arrived (interlace-spec 0.1.0 §3.2), and a route reads the text from them
 // here.
 
 /**

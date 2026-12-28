@@ -886,6 +886,104 @@ test("a blob larger than one call to its store carries is pushed over two runs o
 });
 
 /**
+ * The answer to a request that brings `size` bytes of content, sent as the
+ * gateway takes them, with the length `headers` declare or with none.
+ * `beforeLast` runs once all but the last of them have been sent.
+ */
+async function bringing(socketPath, [method, path, headers], size, beforeLast) {
+  const req = request({ socketPath, method, path, headers: { host: "localhost", ...headers } });
+  const piece = Buffer.alloc(1 << 20, "a");
+  const sent = async () => {
+    for (let left = size - 1; left > 0; left -= piece.length) {
+      if (!req.write(piece.subarray(0, left))) await once(req, "drain");
+    }
+    beforeLast();
+    req.end("a");
+  };
+  const [answer] = await Promise.all([wholeAnswer(req), sent()]);
+  return answer;
+}
+
+test("a request's body is held once the gate admits its certificate, up to its route's bound, and a caller refused before that reads why, however much it sends (ADR-0053, amended 2026-12-28)", { timeout: 180_000 }, async (t) => {
+  const dir = join(work, "bodies");
+  mkdirSync(dir);
+  const { run, start, certified } = await admitting(t, dir);
+  const size = 64 << 20;
+  const declared = { "content-type": "application/json", "content-length": size };
+  const chunked = { "content-type": "application/json" };
+  const { request: signed } = await signedRequest({
+    method: "POST", url: "http://localhost/mcp", body: Buffer.alloc(0), tsMs: Date.now(), certB64: await certified("*"),
+  });
+  const leased = Object.fromEntries(signed.headers);
+  const workerd = await start();
+  /** The memory the gateway's process has, in bytes. */
+  const memory = () => {
+    const { status, stdout } = spawnSync("ps", ["-o", "rss=", "-p", String(workerd.child.pid)], { encoding: "utf8", timeout: 10_000 });
+    assert.equal(status, 0);
+    return Number(stdout) * 1024;
+  };
+  try {
+    const before = memory();
+    for (const [refused, ...asked] of [
+      [401, "POST", "/mcp", declared],
+      [401, "POST", "/mcp", chunked],
+      [401, "PUT", "/v2/wire/app/manifests/v1", declared],
+      [401, "PATCH", "/v2/wire/app/blobs/uploads/none", chunked],
+      [401, "POST", "/vault/proxy/openai/v1/responses", declared],
+      [413, "POST", "/mcp", { ...leased, ...declared }],
+      [413, "POST", "/mcp", { ...leased, ...chunked }],
+    ]) {
+      const label = `${asked[0]} ${asked[1]}, ${refused}`;
+      let held;
+      const { status, text } = await bringing(run.sockets[0], asked, size, () => { held = memory() - before; });
+      assert.equal(status, refused, `${label}: ${text}`);
+      assert.ok(held < size / 2, `${label}: the gateway's memory grew by ${held} bytes over the ${size} it was sent`);
+    }
+
+    // One that waits to hear before it sends is told, and sends nothing.
+    const waiting = request({
+      socketPath: run.sockets[0], method: "POST", path: "/mcp", signal: AbortSignal.timeout(20_000),
+      headers: { host: "localhost", ...declared, expect: "100-continue" },
+    });
+    waiting.flushHeaders();
+    assert.equal((await wholeAnswer(waiting)).status, 401);
+    waiting.destroy();
+  } finally {
+    await stopWorkerd(workerd);
+  }
+});
+
+test("a GET or a HEAD that brings content is answered as one that brings none, which is what its lease signs (interlace-spec 0.1.0 §3.2)", { timeout: 180_000 }, async (t) => {
+  const dir = join(work, "get-content");
+  mkdirSync(dir);
+  const { run, start, certified } = await admitting(t, dir);
+  const pushing = await certified("oci:write:wire/app");
+  const calling = await certified("vault:proxy:*");
+  const asked = async (certB64, method, path, content = "") => send(run.sockets[0], {
+    ...await signedRequest({ method, url: `http://localhost${path}`, body: Buffer.alloc(0), tsMs: Date.now(), nonce: randomBytes(16), certB64 }),
+    body: Buffer.from(content),
+  });
+  const workerd = await start();
+  try {
+    const { status, headers: { location }, text } = await asked(pushing, "POST", "/v2/wire/app/blobs/uploads/");
+    assert.equal(status, 202, text);
+    // A push asks after its upload, and a call names a service no one declared:
+    // each is answered so to a caller its lease admits, and 401 to any other.
+    for (const [admitted, ...request] of [
+      [204, pushing, "GET", location],
+      [404, calling, "GET", "/vault/proxy/undeclared/v1"],
+      [404, calling, "HEAD", "/vault/proxy/undeclared/v1"],
+    ]) {
+      const none = await asked(...request);
+      assert.equal(none.status, admitted, `${request[1]} ${request[2]}: ${none.text}`);
+      assert.deepEqual(await asked(...request, "content"), none);
+    }
+  } finally {
+    await stopWorkerd(workerd);
+  }
+});
+
+/**
  * A harness shim of the test's own before the gateway `run` serves, which
  * serves a registry's client, signs by the certificate `certB64`, and holds
  * receipts to what `config` says. Both are named by their origins.

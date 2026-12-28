@@ -916,23 +916,28 @@ the JSON-RPC dispatch. The pipeline:
 4. **Epoch currency** — `isCertEpochCurrent` accepts the current bundle
    epoch and, while the bundle names a previous master, `bundle.epoch - 1`.
 5. **Validity window** — server clock ∈ `[not_before, not_after]`.
-6. **Request signature** — `crypto.subtle.verify("Ed25519", …)` over
+6. **Body** — read once, up to the route's bound (`boundedBody`,
+   `src/wire/bounded-body.ts`). The steps above read the request's head alone,
+   so a body is held only for a caller whose certificate they admit. What a
+   refused request still sends is read past and not held, so that its sender
+   reads the refusal (`readPast`; ADR-0053, amended 2026-12-28).
+7. **Request signature** — `crypto.subtle.verify("Ed25519", …)` over
    `canonicalRequestBytes(method, url, ts, nonce, body)`, with `ts` the
    `X-Signet-Ts` text as sent and `body` the bytes the request carried,
-   which the route reads once and acts on: the MCP edge dispatches their
+   which the route acts on: the MCP edge dispatches their
    text, the vault forwards and counts them (interlace-spec 0.1.0 §3.2;
    ADR-0007, second amendment of 2026-12-22). Web Crypto's raw-key import
    path; no extra wasm hop.
-7. **Need** — `meets(cert scope, need)`. The route states what the request
+8. **Need** — `meets(cert scope, need)`. The route states what the request
    needs (the MCP edge's `requestNeed`): a valid lease alone, or a scope,
    which the cert's covers when it is `*`, or of the need's kind with each
    component `*` or the need's (SCOPES.md §3, §4). No prefix of a scope's
    text is compared. A scope that does not cover the need is -32002 / HTTP
    403.
-8. **Replay ledger + lease counter** —
+9. **Replay ledger + lease counter** —
    `TrustStore.verifyLeaseAndAdvanceChain(...)` via workerd RPC, the
-   counter's one writer. One transaction records the `(cert, nonce)` pair
-   and advances the peer's counter chain, so an envelope sent twice is
+   counter's one writer. One transaction records the signing key with the
+   nonce and advances the peer's counter chain, so an envelope sent twice is
    refused (-32004) and advances nothing. The chain folds the request's
    nonce and the `X-Signet-Ts` the caller signed, so the caller can
    reconstruct it; the row's `updated_at` and the ledger take the

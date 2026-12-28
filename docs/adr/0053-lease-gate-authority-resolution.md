@@ -187,7 +187,9 @@ credential-isolation/v1 says what the proxy answers for each of its own
 refusals (Shape R: 401, 403, 404, 429; Shape U: 502, 503), and defines
 neither a bound nor an answer for a body over one, so a bound here would give
 the capability an answer it does not have. It waits on the capability
-(threat model §11 row W.12, `cloister-ca2582`).
+(threat model §11 row W.12, `cloister-ca2582`). *Amended 2026-12-28:* the
+route's body is read once the gate admits the certificate, as every route's
+is now (below). The bound still waits.
 
 ## Amendment 2026-12-25 — a manifest has a bound of its own
 
@@ -264,3 +266,79 @@ key its notme made and declared it.
 
 A gateway no bundle of the cluster runs, on Cloudflare for one, takes its
 settings from where it runs, and nothing is said of it.
+
+## Amendment 2026-12-28 — a body is read once the gate admits its certificate (cloister-ca2582)
+
+The lease signs a request's body, so each route read its body before it asked
+the gate (amended 2026-12-22). Of what the gate checks, though, only the
+signature is over the body. The certificate the signature is made under is
+judged by the request's head alone.
+
+**Decision.** The gate reads the body, between the two
+(`verifyAndUpsertLease`, `src/routes/lease-middleware.ts`):
+
+1. from the head: the lease's headers and their time, the certificate, what it
+   claims, its epoch and its window;
+2. the body, up to the route's bound;
+3. the request's signature, over the bytes read;
+4. what the request asks, and whether the certificate's scope covers it;
+5. the replay ledger and the peer's counter, in one step.
+
+So the gateway holds a body for a caller whose certificate its authority
+signed, and for no other. A route gives the gate its bound and is handed the
+bytes the signature verified, so none reads a body first. Where a request's
+path says what it asks, the route says so when it asks the gate. Where the
+body does, at `/mcp` and at the token endpoint, the gate has the route read it
+in step 4 (`GatedRequest`). Each bound stands as it was, and so does what a
+route answers a body over its own. A gate that is off asks for no certificate,
+and reads a body up to the same bound.
+
+**A message is read once its sender's signature verifies.** Nothing is parsed
+that its sender did not sign, and a caller the gate refuses is told the same
+whatever its message holds. A caller whose message was none MCP defines, or
+disagreed with its routing headers, was told that first. A request that its
+route answers in step 4, and one whose need the scope does not cover, spend no
+nonce and move no counter.
+
+**A GET or HEAD signs no content** (interlace-spec 0.1.0 §3.2), so the gate
+does not read what one brings, and nothing acts on it.
+
+**A refused caller reads why.** An answer written while its client is still
+sending may never reach it. workerd closes the connection with the rest
+unread, and the client meets the reset before the answer. A Worker of the
+pinned workerd answered 401 over loopback to a body with its length declared,
+20 times for each cell:
+
+| Body | Node 22.23 read the answer | Go 1.24 did | Each, once the rest was read past |
+|---|---|---|---|
+| 100 KiB | 20 of 20 | 20 of 20 | 20 of 20 |
+| 1 MiB | 20 of 20 | 10 of 20 | 20 of 20 |
+| 4 MiB | 0 of 20 | 17 of 20 | 20 of 20 |
+| 64 MiB | 8 of 20 | 10 of 20 | 20 of 20 |
+
+So the gate reads past what a request it refuses still sends, 64 KiB at a
+time, and holds none of it (`readPast`, `src/wire/bounded-body.ts`). The
+refusal is recorded first, and the client can use its connection again. Two
+bodies are left unread:
+
+- one whose sender waits to hear before it sends (`Expect`, RFC 9110 §10.1.1),
+  since the refusal is what it hears;
+- one of more than 256 MiB, the registry's default bound on a blob. It is left
+  at once where its `Content-Length` says so, as Go's server leaves a body
+  over a bound of its own (`maxPostHandlerReadBytes`, `net/http`).
+
+**What is left.**
+
+- A certificate is no secret: it goes with each request its holder makes. So
+  whoever has seen one can have a body held, up to the route's bound, for as
+  long as it is valid, 300 s unless the declaration says otherwise. The
+  signature is what admits a request.
+- The vault's route has no bound (above).
+- How many requests arrive is for what stands in front of the gateway
+  (threat model §13.7.6).
+
+`test/routes/lease-middleware.test.ts` holds the order,
+`test/routes/lease-gate.test.ts` that each refusal reads past what is still
+sent, and `test/wire/bounded-body.test.ts` how a body is read and read past.
+`gen/test/emit-workerd-code.test.mjs` sends the built gateway 64 MiB a request,
+and holds its memory, and what its client reads.

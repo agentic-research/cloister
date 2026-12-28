@@ -4,12 +4,12 @@
 //   match(): path starts with `/vault/proxy/`
 //   handle(), each gate refusing in the shape of its class (`refused`):
 //     1. The pre-auth burst limit, per source address.
-//     2. The body, read once (`receivedBody`).
-//     3. The lease (`LeaseVerifier`), which every call needs.
-//     4. The service the path names (`parseVaultProxyPath`), as the
+//     2. The lease (`LeaseVerifier`), which every call needs, and the body
+//        it signs, which the lease gate reads.
+//     3. The service the path names (`parseVaultProxyPath`), as the
 //        declaration has it (`ServiceResolver`), and the declaration's
 //        `defaultAllowedSubs`.
-//     5. An audit passthrough goes to its upstream with the caller's own
+//     4. An audit passthrough goes to its upstream with the caller's own
 //        credential. Every other call goes to the vault's Durable Object
 //        (`CredentialStore.forward`), which holds the credential, applies
 //        the service's declared rate and makes the request: the one path a
@@ -57,19 +57,26 @@ import { FIXED_MOUNTS } from "../manifest/route-claims.ts";
 export type ServiceResolver = (serviceName: string) => VaultProxyService | null;
 
 /**
- * Verify the lease on an incoming request. The gateway checks it with the
- * lease gate, for the policy it declares (`gatedLeaseVerifier`); tests pass a
- * stub that synthesizes a `VerifiedLease` without standing up a
- * real CA bundle + TrustStore. Every call needs a lease: the verifier
- * refuses one it cannot verify with 401, and answers 503 when it cannot
- * verify at all (no CA bundle).
+ * Verify the lease on an incoming request, and read its body, which the lease
+ * signs. The gateway checks it with the lease gate, for the policy it declares
+ * (`gatedLeaseVerifier`); tests pass a stub that synthesizes a `VerifiedLease`
+ * without standing up a real CA bundle + TrustStore. Every call needs a lease:
+ * the verifier refuses one it cannot verify with 401, and answers 503 when it
+ * cannot verify at all (no CA bundle).
  */
 export type LeaseVerifier = (
   request: Request,
-  body: Uint8Array,
   env: Env,
   parsed: { service: string; upstreamPath: string } | null,
-) => Promise<{ ok: true; lease: VerifiedLease } | { ok: false; status: 401 | 503 }>;
+) => Promise<{ ok: true; lease: VerifiedLease; body: Uint8Array } | { ok: false; status: 401 | 503 }>;
+
+/**
+ * The most bytes of a call's body the route reads: all of them.
+ * credential-isolation/v1 says what the proxy answers for each of its own
+ * refusals, and defines none for a body over a bound, so a bound waits on it
+ * (threat model §11 row W.12).
+ */
+const MAX_CALL_BYTES = Number.POSITIVE_INFINITY;
 
 /**
  * Default `bundleIdName` for vault-DO auto-selection. Per ADR-0021 each
@@ -216,20 +223,13 @@ export class VaultProxyRoute implements EdgeRoute {
       });
     }
 
-    // ── the body ────────────────────────────────────────────────
-    //
-    // Read once. The lease verifies these bytes, the vault forwards the
-    // request that carries them, and the receipt counts them, so the three
-    // are one body (`receivedBody`).
-    const received = await receivedBody(request);
-
     // ── lease verification ──────────────────────────────────────
     //
     // The verifier returns ok→VerifiedLease or fail→401/503. We
     // collapse 401 to the constant-shape body to preserve the
     // §9.4.b enumeration-oracle invariant (probing client can't
     // distinguish lease-bad from service-missing).
-    const verdict = await this.leaseVerifier(received.request, received.body, env, parsed);
+    const verdict = await this.leaseVerifier(request, env, parsed);
     if (!verdict.ok) {
       // denial-audit emit (cloister-fb1ea2): wire body collapses to
       // constant-shape; the structured log records the distinguishable
@@ -242,7 +242,8 @@ export class VaultProxyRoute implements EdgeRoute {
       })));
       return refused(verdict.status, CONSTANT_TIME_ERROR_BODY);
     }
-    const verifiedLease = verdict.lease;
+    const { lease: verifiedLease, body } = verdict;
+    const received = carrying(request, body);
 
     // ── the service, as the declaration has it ──────────────────
     //
@@ -293,11 +294,11 @@ export class VaultProxyRoute implements EdgeRoute {
         peerFp:           verifiedLease.peerFp,
         cfg:              serviceConfig,
         upstreamPath,
-        requestSizeBytes: received.body.byteLength,
+        requestSizeBytes: body.byteLength,
         request: () => passthroughToUpstream(
           serviceConfig,
           upstreamPath,
-          received.request,
+          received,
           this.upstream,
           verifiedLease.peerFp,
         ),
@@ -340,12 +341,12 @@ export class VaultProxyRoute implements EdgeRoute {
       peerFp:           verifiedLease.peerFp,
       cfg:              serviceConfig,
       upstreamPath,
-      requestSizeBytes: received.body.byteLength,
+      requestSizeBytes: body.byteLength,
       request: () => credentialStore.forward(
         verifiedLease.peerFp,
         service,
         verifiedLease.peerFp,
-        received.request,
+        received,
         declared,
       ),
     });
@@ -353,20 +354,16 @@ export class VaultProxyRoute implements EdgeRoute {
 }
 
 /**
- * The body of a request to the vault, read once, and the request that carries
- * it on. The lease verifies these bytes as they arrived (interlace-spec 0.1.0
- * §3.2), the receipt counts them (credential-isolation/v1 `requestSizeBytes`),
- * and the request the vault forwards carries them and no others: it is made
- * from them, so what reaches the upstream is what the caller signed. A GET or
- * HEAD carries none: §3.2 signs its body as empty, and the vault sends an
- * upstream none for either (`outboundRequest`, `vault/src/inject.ts`).
+ * `request`, carrying `body`, the bytes the gate read of it. The lease signed
+ * these bytes as they arrived (interlace-spec 0.1.0 §3.2), the receipt counts
+ * them (credential-isolation/v1 `requestSizeBytes`), and the request the vault
+ * forwards carries them and no others: it is made from them, so what reaches
+ * the upstream is what the caller signed. A GET or HEAD carries none: §3.2
+ * signs its body as empty, and the vault sends an upstream none for either
+ * (`outboundRequest`, `vault/src/inject.ts`).
  */
-async function receivedBody(request: Request): Promise<{ request: Request; body: Uint8Array }> {
-  if (request.method === "GET" || request.method === "HEAD") {
-    return { request, body: new Uint8Array(0) };
-  }
-  const body = new Uint8Array(await request.arrayBuffer());
-  return { request: new Request(request, { body }), body };
+function carrying(request: Request, body: Uint8Array): Request {
+  return request.method === "GET" || request.method === "HEAD" ? request : new Request(request, { body });
 }
 
 /**
@@ -441,14 +438,15 @@ export function vaultProxyNeed(parsed: { readonly service: string } | null): Sco
  * pipeline, through `gateAndVerify`, for the policy the gateway declares.
  */
 export function gatedLeaseVerifier(policy: LeasePolicy): LeaseVerifier {
-  return async (request, body, env, parsed) => {
+  return async (request, env, parsed) => {
     // ADR-0053 (cloister-220c9d): one flow owns gate → verify → verdict.
     // `denyWhenOff` — the vault requires auth, so an explicit CLOISTER_MODE=dev
     // opt-out (gate off) still denies (401) rather than passing through. A prod
     // deploy with an empty anchor fails closed (CA-unavailable → 503).
     const nowMs = Date.now();
     const verdict = await gateAndVerify(env, nowMs, {
-      req: request, body, method: "vaultProxy", need: vaultProxyNeed(parsed), policy,
+      req: request, maxBytes: MAX_CALL_BYTES, policy,
+      asks: { method: "vaultProxy", need: vaultProxyNeed(parsed) },
     }, { denyWhenOff: true });
     if (verdict.kind !== "pass") {
       // reject (auth failure / CA-unavailable) — or, with denyWhenOff, a dev-off
@@ -456,6 +454,6 @@ export function gatedLeaseVerifier(policy: LeasePolicy): LeaseVerifier {
       const status = verdict.kind === "reject" && verdict.code === ERR_CA_UNAVAILABLE ? 503 : 401;
       return { ok: false, status };
     }
-    return { ok: true, lease: verdict.lease };
+    return { ok: true, lease: verdict.lease, body: verdict.body };
   };
 }

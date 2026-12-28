@@ -3,7 +3,6 @@ import { env, runInDurableObject, createExecutionContext } from "cloudflare:test
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { MAX_REQUEST_BODY_BYTES, McpEdgeRoute } from "../src/routes/mcp.ts";
 import type { Env } from "../src/types.ts";
-import { NOT_BEFORE } from "./wire/fixtures/cert-chain.ts";
 import { signedMcpRequest, signedRequest, DEFAULT_NOW_MS, GOLDEN_GATEWAY } from "./helpers/signed-request.ts";
 import { shippedGateway, shippedMcpRoute } from "./helpers/shipped-gateway.ts";
 import { testAuthority, windowAt, type TestAuthority } from "./helpers/lease-cert.ts";
@@ -335,7 +334,7 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
     // The lease verifies the bytes, and dispatch reads their text as
     // `request.text()` reads it, which keeps a leading byte order mark. JSON
     // admits none (RFC 8259 §8.1 lets a parser refuse one), so the call is
-    // refused before the lease is read, as it was when the edge read `text()`.
+    // refused, as it was when the edge read `text()`.
     it("reads the text of a body that starts with a byte order mark as request.text() reads it, which is not JSON", async () => {
       const { request } = await leased(new Uint8Array([0xEF, 0xBB, 0xBF, ...callWithId(utf8("1"))]));
       const res = await handled(request);
@@ -345,23 +344,17 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
       expect(body.id).toBeNull();
     });
 
-    // The edge reads a body before its lease is checked, so it reads no more
-    // than a bound, the MCP TypeScript SDK's, and answers a body over it as
-    // the SDK's transport does.
+    // The gate reads a body once it admits its certificate, and no more of it
+    // than a bound, the MCP TypeScript SDK's. The edge answers a body over it
+    // as the SDK's transport does.
     const pingOf = (length: number) => {
       const bytes = new Uint8Array(length).fill(0x20);
       bytes.set(utf8('{"jsonrpc":"2.0","id":1,"method":"ping"}'));
       return bytes;
     };
-    const posted = (body: Uint8Array, headers: Record<string, string> = {}) =>
-      new Request("http://x/mcp", {
-        method: "POST",
-        headers: { "content-type": "application/json", ...headers },
-        body,
-      });
 
-    it("refuses a body one byte past the bound as the MCP TypeScript SDK does, before its lease is read", async () => {
-      const res = await handled(posted(pingOf(MAX_REQUEST_BODY_BYTES + 1)));
+    it("refuses a body one byte past the bound as the MCP TypeScript SDK does, and reads one of the bound", async () => {
+      const res = await handled((await leased(pingOf(MAX_REQUEST_BODY_BYTES + 1))).request);
       expect(res.status).toBe(413);
       expect(await res.json()).toEqual({
         jsonrpc: "2.0",
@@ -371,20 +364,44 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
           message: `Payload Too Large: Request body must not exceed ${MAX_REQUEST_BODY_BYTES} bytes`,
         },
       });
-    });
 
-    it("reads a body of the bound and checks its lease", async () => {
-      const res = await handled(posted(pingOf(MAX_REQUEST_BODY_BYTES)));
-      expect(res.status).toBe(401);
-      const body = await res.json() as { error?: { code: number } };
-      expect(body.error?.code).toBe(-32001);  // ERR_UNAUTHENTICATED
+      const whole = await handled((await leased(pingOf(MAX_REQUEST_BODY_BYTES))).request);
+      expect(whole.status).toBe(200);
+      expect(await whole.json()).toEqual({ jsonrpc: "2.0", id: 1, result: {} });
     });
+  });
 
-    it("refuses a Content-Length over the bound before reading the body", async () => {
-      const request = posted(pingOf(64), { "content-length": String(MAX_REQUEST_BODY_BYTES + 1) });
-      const res = await handled(request);
-      expect(res.status).toBe(413);
-      expect(request.bodyUsed).toBe(false);
+  // The gate reads a message for a caller whose lease signs it, and writes
+  // last. So what the message holds changes nothing of what another caller is
+  // answered, and one the edge does not take is counted as no call.
+  describe("a message, and the lease that signs it", () => {
+    const MESSAGES = [
+      ["not JSON",                             "{",                                                                     {}, 400, -32700],
+      ["no request JSON-RPC defines",          '{"jsonrpc":"2.0","id":1}',                                              {}, 400, -32600],
+      ["routing headers that lie of its body", '{"jsonrpc":"2.0","id":1,"method":"tools/list"}', { "Mcp-Method": "tools/call" }, 400, -32020],
+    ] as const;
+
+    it.each(MESSAGES)("%s: refused by what it is to its sender, which is counted as no call, and as any other to a caller with no lease", async (_what, text, headers, status, code) => {
+      const authority = await testAuthority();
+      const bundle = await authority.caBundle();
+      const tsMs = Date.now();
+      const { request } = await signedRequest({ body: new TextEncoder().encode(text), tsMs, certB64: await shippedCert(authority, tsMs), headers });
+      const asked = async (req: Request) => {
+        const res = await shippedMcpRoute().handle(req, envWith(
+          { INTERLACE_ROOT_PUBKEY: authority.masterPubkeyB64Std }, async () => Response.json(bundle),
+        ), createExecutionContext());
+        return { status: res.status, body: await res.json() as { error?: { code: number } } };
+      };
+
+      const signed = await asked(request);
+      expect({ status: signed.status, code: signed.body.error?.code }).toEqual({ status, code });
+      expect(await env.TRUST_STORE.get(env.TRUST_STORE.idFromName("cluster")).getLeaseCounter("sha256:abc123def456")).toBeNull();
+
+      const bare = await asked(new Request(request.url, { method: "POST", body: text, headers: { "content-type": "application/json", ...headers } }));
+      expect(bare).toEqual({
+        status: 401,
+        body: { jsonrpc: "2.0", id: null, error: { code: -32001, message: "lease auth header malformed: missing_required_header Authorization" } },
+      });
     });
   });
 });

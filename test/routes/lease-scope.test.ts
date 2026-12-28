@@ -137,10 +137,10 @@ describe("what the edge admits (SCOPES.md §4)", () => {
   }
 
   /** The lease refusal an answer is, or null for one the gate let through. */
-  async function refusalOf(answer: Response): Promise<{ status: number; code: unknown; message: unknown } | null> {
+  async function refusalOf(answer: Response): Promise<{ status: number; id: unknown; code: unknown; message: unknown } | null> {
     if (answer.status !== 401 && answer.status !== 403 && answer.status !== 503) return null;
-    const body = await answer.json() as { error?: { code?: unknown; message?: unknown } };
-    return { status: answer.status, code: body.error?.code, message: body.error?.message };
+    const body = await answer.json() as { id?: unknown; error?: { code?: unknown; message?: unknown } };
+    return { status: answer.status, id: body.id, code: body.error?.code, message: body.error?.message };
   }
 
   it.each(rows(NEEDS, needTitle))("%s", async (_title, vector) => {
@@ -148,8 +148,9 @@ describe("what the edge admits (SCOPES.md §4)", () => {
     // tool is admitted only where the need is a valid lease alone.
     expect(await refusalOf(await send(vector.message, vector.need ?? NO_TOOL))).toBeNull();
     if (vector.need !== null) {
+      // The need is its message's, so the refusal answers that message.
       expect(await refusalOf(await send(vector.message, NO_TOOL)))
-        .toMatchObject({ status: 403, code: ERR_SCOPE_DENIED });
+        .toMatchObject({ status: 403, id: vector.message.id, code: ERR_SCOPE_DENIED });
     }
   });
 
@@ -157,6 +158,7 @@ describe("what the edge admits (SCOPES.md §4)", () => {
     const answer = await send({ jsonrpc: "2.0", id: 1, method: "tools/list" }, "bead_create:/repos/foo");
     expect(await refusalOf(answer)).toEqual({
       status:  401,
+      id:      null,
       code:    -32001,
       message: "cert scope is not a scope: its kind is none of tool, disclosure, oci, vault",
     });

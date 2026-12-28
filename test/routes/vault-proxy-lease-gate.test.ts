@@ -2,8 +2,8 @@
 //
 // Gap-2 proof (cloister-caab2d / ADR-0040 named risk).
 //
-// Everything else in the vault-proxy suite stubs the lease verifier
-// (`fakeVerifier`). This file drives the REAL `verifyAndUpsertLease` pipeline
+// Most of the vault-proxy suite stubs the lease verifier (`admitsAs`,
+// `helpers/vault-caller.ts`). This file drives the REAL `verifyAndUpsertLease` pipeline
 // through `VaultProxyRoute` — real cert-chain verify, real Web Crypto Ed25519
 // signature check, real scope + replay, real workerd TRUST_STORE DO. Only the
 // CA-bundle *fetch* is replaced with an injected test bundle (bundle fetching
@@ -89,13 +89,15 @@ function realVerifier(): LeaseVerifier {
     issuedAt:  1_700_000_050,
     signature: "",
   };
-  return async (request, body, verifierEnv, parsed) => {
+  return async (request, verifierEnv, parsed) => {
     const verdict = await verifyAndUpsertLease({
-      policy: GOLDEN_POLICY, req: request, body, need: vaultProxyNeed(parsed),
+      policy: GOLDEN_POLICY, req: request, maxBytes: Number.POSITIVE_INFINITY,
+      asks: { method: "vaultProxy", need: vaultProxyNeed(parsed) },
       env: verifierEnv, bundle, nowMs: HAPPY_NOW_MS,
     });
-    if ("code" in verdict) return { ok: false, status: 401 };
-    return { ok: true, lease: verdict };
+    return verdict.kind === "pass"
+      ? { ok: true, lease: verdict.lease, body: verdict.body }
+      : { ok: false, status: 401 };
   };
 }
 
