@@ -41,7 +41,6 @@ addressed handoff.
 | `notme-bundle-fetcher.ts` | service-binding | Thin transport wrapper that hands `getCABundle` a `BundleFetcher` callback talking to `env.NOTME`. |
 | `actor-ca-bundle.ts` | `actor_ca_bundle` | The key the gateway signs receipts with at each epoch, recorded before it signs one, and an epoch's compromise notice. The discovery index and `GET /interlace/ca-bundle` serve them ([ADR-0007](../../docs/adr/0007-interlace-substrate.md), amended 2026-12-24). |
 | `seal-key.ts` | `seal_key` | The key the gateway seals with what a client is to bring back, made by the store and used in it alone (`TrustStore.seal`, `sealHolds`). Per [ADR-0015](../../docs/adr/0015-mcp-spec-alignment.md), amended 2026-12-26. |
-| `disclosure-cursor.ts` | (signing helper) | HMAC-signed pagination cursors for the disclosure endpoint. Closes threat-model §9.4's oracle. |
 
 ### OCI registry (TrustStore)
 

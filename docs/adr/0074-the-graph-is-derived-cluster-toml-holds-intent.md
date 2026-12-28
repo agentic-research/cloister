@@ -405,7 +405,8 @@ what the secret is called in that environment.
 
 **Amendment (2026-12-09): compose gives the gateway's host a secret.** The
 gateway's configuration holds the platform's own keys. Two are secrets,
-`RECEIPT_SIGNING_KEY` and `INTERLACE_DISCLOSURE_HMAC_KEY`, and its config takes
+`RECEIPT_SIGNING_KEY` and `INTERLACE_DISCLOSURE_HMAC_KEY` (gone since
+2026-12-27: [ADR-0007](0007-interlace-substrate.md)), and its config takes
 each from its host's environment
 ([ADR-0090](0090-the-gateway-runs-what-its-cluster-directory-declares.md)
 §5). Compose refused every secret row, so under compose such a key was a

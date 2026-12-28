@@ -26,6 +26,17 @@ it of these two. §13.13 does:
 |---|---|---|
 | §13.13 | **Added, open**: a call of mache's tools or of the daemon's carries no credential that tells the gateway's from another's | ADR-0024. The `compose-serves` CI job (`task smoke:compose-serves`) dials both ports from each network namespace of the running cluster |
 
+## Status update 2026-12-27 — a disclosure page's cursor is sealed by the trust store
+
+The cursor was signed under a key an operator set, and a gateway with none
+served no page. TrustStore seals it now as it seals a tool's request state
+(§13.12), under the key it makes, for the peer whose page gave it (ADR-0007,
+amended 2026-12-27). What is sealed says which of the two a text is.
+
+| Row | Change | Test |
+|---|---|---|
+| 9.4, D.5 | **Changed**: a page starts where a cursor the gateway gave with the same peer's page says, and a request that brings any other is refused | `test/routes/disclosure.test.ts`, `test/routes/sealed-text.test.ts` |
+
 ## Status update 2026-12-27 — each bundle has a network namespace of its own
 
 mache serves on loopback alone, so under compose it ran inside the gateway's
@@ -1646,7 +1657,7 @@ The threat surface this opens:
 | 9.1 | Read another peer's chain by enumerating fingerprints | The endpoint MUST scope strictly by fp; ADR-0007 amendment 3 specifically renames `prev_self_hash → prev_self_ref` to make per-peer scoping safe. | Held: §11 row D.2 |
 | 9.2 | Selective oracle — request multiple fingerprints, learn the existence of a third-party relationship | Return shapes must be identical for "absent" and "present-but-rejected" responses (constant-time error path) | Held: §11 row D.3 |
 | 9.3 | Divergence-detection bypass — peer claims a different chain head; cloister can lie | The disclosure response is signed; a third-party auditor with both peers' versions plus the cluster master pubkey can independently verify which is canonical | Held: each page carries its receipt (§11 row L.21), the peer's counter row (D.1) and each row's signed request (D.6) |
-| 9.4 | Paginated-tail oracle — attacker requests `?from_seq=N` and learns whether the chain has reached N | Cursor is a signed token over `(fp, from_seq, ts)`; cloister rejects unsigned cursors | Held: §11 row D.5 |
+| 9.4 | Paginated-tail oracle — attacker requests `?from_seq=N` and learns whether the chain has reached N | A cursor is the `seq` a page starts at, sealed for the peer whose page gave it; cloister refuses any other | Held: §11 row D.5 |
 | 9.4.b | **Cross-peer timing oracle** — attacker times multiple 404 responses (auth-fail / bad-cursor / unknown-peer) and distinguishes them by the wall-clock cost of the DO read. Originally the no-peer path early-returned (~0.03 ms), the peer-exists-but-rejected path returned only after fetching the full chain (~0.53 ms) — a 17× signal. | **CLOSED 2026-05-10** — `cloister-1c42ae`. Every 404 path runs the same constant-cost existence probe (`TrustStore.peerHasChain`, `SELECT 1 ... LIMIT 1` on both `peer_attestations` and `pending_attestations`), and rows themselves are fetched ONLY on the happy path. Post-fix bench (`docs/perf/2026-05-10-disclosure-endpoint.md`): no-peer-404 = 0.345 ms, bad-cursor-404 = 0.285 ms, delta = 0.060 ms (~17% of mean, well inside workerd's 1ms `performance.now()` quantization floor). The pre-fix path (`listAttestationsForPeer` returning row-count-proportional bytes) is the row-count-marshaling oracle this fix retires; using the existence probe makes the DO RPC return a single boolean of constant marshaling cost regardless of chain length. | **CLOSED** — `cloister-1c42ae`; held by `test/trust-store.test.ts` (`returns the same boolean shape regardless of chain length (constant-cost contract)`), and measured by a bench no gate runs, `bench:disclosure` (`dev/Taskfile.yml`; `docs/perf/2026-05-10-disclosure-endpoint.md`). |
 
 **Honest disposition.** The endpoint is the load-bearing seam for §13.2's
@@ -1814,7 +1825,7 @@ that it is the right test.
 | D.2 | **CLOSED** — Per-fp scoping (cannot read another peer's chain) | `cloister-bdef0c` (closed). URLPattern `/interlace/peers/:fp` extracts the param; `test/routes/disclosure.test.ts` (`scopes strictly: PEER's data is not leaked through PEER2's URL`) |
 | D.3 | **CLOSED** — Constant-time error path for "absent" vs "rejected" | `cloister-c7a184` (closed). Every error class is answered by `notFound`, which takes no reason: one status, one set of headers and one fixed-length body, interlace-spec 0.1.0 §5.3's, held to its vector by `test/routes/not-found.test.ts` (`is the answer interlace-spec 0.1.0 §5.3 writes, by its vector`). `test/routes/disclosure.test.ts` (`indistinguishability: gate-on auth-fail body == gate-off not-found body`) |
 | D.4 | **CLOSED** — Response includes cluster master pubkey for offline verification | `cloister-bdef0c` (closed). JSONL header record carries `master_public_key` (base64-std). `test/routes/disclosure.test.ts` (`returns header + attestation rows for a known peer (JSONL)`, `the page's header names the pinned root outside dev mode, in base64 however the setting writes it (interlace-spec 0.1.0 §5.1)`). A verifier compares it with the master key it holds and takes no key from the page (interlace-spec 0.2.0-draft `DISCLOSURE.md` §5, 2026-12-24) |
-| D.5 | **CLOSED** — Cursor is signed; unsigned cursors rejected | `cloister-bdef0c` + `cloister-c7a184` (closed). HMAC-SHA256 over canonical JSON `{peerFp, fromSeq, ts}`. `test/routes/disclosure.test.ts` (`` rejects an unsigned cursor (`since=raw_seq`) — paginated-tail oracle defense ``, `rejects a cursor signed for a different peer (cross-peer cursor reuse)`, `rejects a cursor signed by a DIFFERENT HMAC key`) |
+| D.5 | **CLOSED** — A cursor is the gateway's own: one it did not give with a page of the same peer's is refused | `cloister-bdef0c` + `cloister-c7a184` (closed); sealed by TrustStore since 2026-12-27 (§13.12). An HMAC-SHA-256 over what the text is, the peer's fingerprint and the `seq` the next page starts at. `test/routes/disclosure.test.ts` (`the second page picks up where the first left off (no overlap, no gap)`, `refuses a cursor the gateway did not give with a page of this peer's`), `test/routes/sealed-text.test.ts` (`opens for no other client, as no other kind, and with nothing changed`, `opens at no other gateway: the key is its own trust store's`). `cloister-ca2582` |
 | D.6 | **CLOSED** — A row's signature can be checked from the response | Closed 2026-12-24. Each row carries the request its `sig_b64` signs: the canonical request bytes the lease check verified (`request_b64`) and their SHA-256 (`request_hash`), which BlobStore holds; a row written before carries `null` for both. A verifier checks a record with a master key it holds and takes none from the page (interlace-spec 0.2.0-draft `DISCLOSURE.md` §5). `test/routes/disclosure.test.ts` (`DisclosureRoute — the request each row's signature covers`), `test/security/disclosure-attestation-smoke.test.ts` (`a third party checks the row bead_create wrote from the peer's page: the page is the gateway's, the row's request is the call the peer signed, and content_hash links BlobStore ↔ BeadStore ↔ disclosure`), and the vector, `test/spec/interlace-disclosure.test.ts` (`checking a page's attestation record with a key the verifier holds (DISCLOSURE.md §5)`). `cloister-ca2582` |
 | D.7 | A request that reaches no route and no tenant is answered as a disclosure that is refused is, whole: a host or a path no tenant's row matches, a tenant whose binding is not wired, and a path a gateway serves nothing at. A host a tenant's row names is that tenant's at every path, one the gateway in front serves by its own names included, so none of that gateway's answers says which hosts are declared (§13.7.1; ADR-0002, amended 2026-12-25 and 2026-12-26) | `test/routes/not-found.test.ts` (`a request the gateway has nothing for`): by the gateway of every cluster directory here, and each way a tenant's request comes to nothing. `test/integration/multi-tenant-dispatch.test.ts` (`answers alike every request it does not dispatch: for a tenant whose binding is not wired, and for one that is not there (§13.7.1)`), `gen/test/emit-workerd-code.test.mjs` (`a request the gateway has nothing for is answered alike, byte for byte: where no tenant is, and by a tenant's own gateway (ADR-0002, amended 2026-12-25)`, `a tenant's host is its tenant's at every path, the ones the gateway in front serves by its own names among them (ADR-0002, amended 2026-12-26)`), `test/routes/gateway-names.test.ts` (`a request for the host of a tenant's row`). `cloister-ca2582` |
 | D.8 | A peer's disclosure path, asked by any method but GET, is answered 405 by the Router, from the declaration alone: it hands the request to no route and reaches no store, so the answer is the same for every peer (§9.2; ADR-0002, amended 2026-12-25) | `test/routes/method-not-allowed.test.ts` (`at %s, is told it is served by %s`), `test/router.test.ts` (`hands no route a request it refuses, and a route each one it takes`). `cloister-ca2582` |
@@ -2299,7 +2310,7 @@ state and answers of its own, and goes on with the other's call.
 
 **Disposition: the gateway seals what it hides.** The state a client gets is
 the upstream's behind a MAC over it, the peer it is given to and the tool that
-wrote it (`src/routes/request-state.ts`). A call that brings a state is refused
+wrote it (`src/routes/sealed-text.ts`). A call that brings a state is refused
 before any backend is asked unless its seal is that of the peer the lease names
 and the tool called. The refusal is one for every state the gateway cannot take
 back, so it does not say whether a state was ever good. TrustStore makes the key
@@ -3023,9 +3034,11 @@ every 404-emitting branch flows through:
     `notFound` since 2026-12-25)
 
 Held by `test/routes/disclosure.test.ts` (`returns the SAME constant-time body for not_found vs bad_cursor (no oracle)`
-and `indistinguishability: gate-on auth-fail body == gate-off not-found body`),
-`test/storage/disclosure-cursor.test.ts` (`signCursor + verifyCursor`) and
-`test/trust-store.test.ts` (`returns the same boolean shape regardless of chain length (constant-cost contract)`).
+and `indistinguishability: gate-on auth-fail body == gate-off not-found body`)
+and `test/trust-store.test.ts` (`returns the same boolean shape regardless of chain length (constant-cost contract)`).
+Since 2026-12-27 the trust store checks a cursor a request brings beside the
+probe, whatever else refuses the request: `test/routes/disclosure.test.ts`
+(`asks the trust store the same whatever refuses a request, of the cursor it brings too (threat model §9.4.b)`).
 Empirical bench at `docs/perf/2026-05-10-disclosure-endpoint.md`
 records delta = 0.060 ms inside workerd's 1ms quantization floor.
 

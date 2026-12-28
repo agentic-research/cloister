@@ -68,8 +68,6 @@ const scopeOf = (tool: string): string => `tool:${tool}:${REPO}`;
 const AUDITOR_FP = "sha256:fedcba654321";
 const auditorScope = (peerFp: string): string => `disclosure:${encodeURIComponent(peerFp)}`;
 
-const HMAC_KEY_B64 = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
-
 type Line = Readonly<Record<string, unknown>>;
 
 const utf8 = (text: string): Uint8Array => new TextEncoder().encode(text);
@@ -100,9 +98,8 @@ async function cluster() {
   const receipts = await receiptKey();
   const bundle = await authority.caBundle();
   const gateway = Object.assign({}, env, {
-    INTERLACE_ROOT_PUBKEY:         authority.masterPubkeyB64Std,
-    INTERLACE_DISCLOSURE_HMAC_KEY: HMAC_KEY_B64,
-    RECEIPT_SIGNING_KEY:           receipts.setting,
+    INTERLACE_ROOT_PUBKEY: authority.masterPubkeyB64Std,
+    RECEIPT_SIGNING_KEY:   receipts.setting,
     NOTME: { fetch: async () => Response.json(bundle) } as unknown as Env["NOTME"],
   }) as Env;
   // A certificate the shipped gateway accepts at the clock: valid from now for

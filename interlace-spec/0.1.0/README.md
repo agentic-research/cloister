@@ -752,7 +752,9 @@ cloister (this repository) is the reference implementation:
 - Lease counter chain: `src/storage/peer-lease-counters.ts`
 - Attestation chain: `src/storage/peer-attestations.ts`
 - Disclosure endpoint: `src/routes/disclosure.ts`
-- Disclosure cursor + constant-time error: `src/storage/disclosure-cursor.ts`
+- Disclosure cursor: `src/routes/sealed-text.ts` (0.2.0-draft
+  [`DISCLOSURE.md`](../0.2.0-draft/DISCLOSURE.md) §4.1)
+- Constant-time error: `src/routes/not-found.ts`
 
 A second implementation passing all `test-vectors/` digests is, by
 definition, byte-compatible at every signed surface.

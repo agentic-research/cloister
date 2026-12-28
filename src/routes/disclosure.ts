@@ -58,17 +58,16 @@
 import { claimMatcher, type EdgeRoute } from "../router.ts";
 import { DISCLOSURE_PATH, FIXED_MOUNTS } from "../manifest/route-claims.ts";
 import type { Env } from "../types.ts";
-import { boundText } from "../core-env.ts";
 import { blobStoreStub } from "../blob-store.ts";
 import { logEvent } from "../obs/log.ts";
 import { certificateAuthorityKey } from "../storage/ca-bundle-source.ts";
 import type { PeerAttestation } from "../storage/peer-attestations.ts";
 import { receiptKeyLedger, trustStoreStub } from "../trust-store.ts";
-import { importHmacKey, signCursor, verifyCursor } from "../storage/disclosure-cursor.ts";
 import { gateAndVerify } from "./lease-middleware.ts";
 import { scopeOf } from "./lease-scope.ts";
 import { notFound } from "./not-found.ts";
 import { receiptedAnswer, type ReceiptingGateway } from "./receipt-emitter.ts";
+import { openedText, sealedText, type GivenAs } from "./sealed-text.ts";
 import { base64Encode } from "../wire/base64.ts";
 
 /** The most attestation records one page carries. */
@@ -167,8 +166,6 @@ export class DisclosureRoute implements EdgeRoute {
    *                  the dev master in dev mode and the pinned root
    *                  otherwise. A test passes its own, to read the header
    *                  without turning the gate on.
-   *                  The cursor key is `INTERLACE_DISCLOSURE_HMAC_KEY`
-   *                  (b64-std/url, 32+ bytes), read by name.
    */
   constructor(gateway: ReceiptingGateway, masterKey: (env: Env) => string | undefined = certificateAuthorityKey) {
     this.gateway = gateway;
@@ -182,8 +179,8 @@ export class DisclosureRoute implements EdgeRoute {
     // missing-peer failures and only paid the TrustStore round-trip on
     // the "peer truly doesn't exist" path. That made the 404 cases
     // distinguishable by timing (~17×) for an in-DC attacker. Fix:
-    // funnel every reject into one `refused` flag and run the
-    // same DO RPC pair regardless before returning. The DO calls use
+    // funnel every reject into one `refused` flag and ask the
+    // TrustStore the same regardless before returning. The DO calls use
     // the request's ACTUAL `peerFp` (which may be the empty string if
     // the URL match returned nothing — DO returns 0 rows for that,
     // same as for any other unknown peer). No placeholder values; the
@@ -195,8 +192,6 @@ export class DisclosureRoute implements EdgeRoute {
     // direct call (test/test) bypassed match — fail closed identically.
     const peerFp = m?.pathname.groups.fp ?? "";
     if (!peerFp) refused = true;
-
-    const url = new URL(request.url);
 
     // Lease gate (cloister-bdef0c). Same deployment-binding contract as
     // /mcp: whenever the gate enforces, every request MUST carry a valid
@@ -220,32 +215,12 @@ export class DisclosureRoute implements EdgeRoute {
     if (gateVerdict.kind === "reject") refused = true;
     const lease = gateVerdict.kind === "pass" ? gateVerdict.lease : undefined;
 
-    // Cursor — if present, MUST validate. Reject unsigned / tampered
-    // cursors with a constant-time 404 (threat model §9.4).
-    const hmacKeyB64 = boundText(env.INTERLACE_DISCLOSURE_HMAC_KEY);
-    if (!hmacKeyB64) refused = true;
-
-    // Import the key once if available; both cursor-verify (incoming)
-    // and cursor-sign (outgoing, for the next-page header) use it.
-    // Hoisted out of the cursor-check block so the happy-path emit
-    // below can reach it. If the binding is missing, `refused` was
-    // already set above and the response will 404; hmacKey staying
-    // null on that path is fine because next_cursor signing happens
-    // only on the happy path (which requires hmacKey by definition).
-    const hmacKey: CryptoKey | null = hmacKeyB64
-      ? await importHmacKey(hmacKeyB64)
-      : null;
-
-    const cursorParam = url.searchParams.get("since");
-    let fromSeq = 0;
-    if (cursorParam && hmacKey) {
-      const decoded = await verifyCursor(cursorParam, hmacKey);
-      if (!decoded || decoded.peerFp !== peerFp) {
-        refused = true;
-      } else {
-        fromSeq = decoded.fromSeq;
-      }
-    }
+    // Where the page starts is the gateway's to say (threat model §9.4). A
+    // request that names a place brings a cursor the gateway gave with a page
+    // of this peer's, whose text is the seq the next one starts at
+    // (./sealed-text.ts), and one that brings any other is refused.
+    const since = new URL(request.url).searchParams.get("since");
+    const cursor: GivenAs = ["disclosure-cursor/v1", peerFp];
 
     // ── Existence probe: ALWAYS performed (constant-cost) ─────────────
     //
@@ -259,14 +234,21 @@ export class DisclosureRoute implements EdgeRoute {
     // closes the cross-peer enumeration oracle that `list*ForPeer`
     // would create (row-count-proportional marshaling).
     //
+    // The store checks a cursor the request brings beside the probe,
+    // whatever was found above, so what that costs says nothing of it.
+    //
     // The rows themselves are fetched ONLY on the happy path below.
     const trust = trustStoreStub(env);
-    const hasChain = await trust.peerHasChain(peerFp);
+    const [hasChain, start] = await Promise.all([
+      trust.peerHasChain(peerFp),
+      since === null ? "0" : openedText(env, since, cursor),
+    ]);
 
-    // If any reject condition was set above, return now — `hasChain`
-    // is discarded. The wall-clock cost matches every other 404 path
-    // because the same constant-cost existence probe ran.
-    if (refused) {
+    // If any reject condition was set above, or the gateway gave no such
+    // cursor, return now — `hasChain` is discarded. The wall-clock cost
+    // matches every other 404 path because the same constant-cost
+    // existence probe ran.
+    if (refused || start === undefined) {
       return notFound();
     }
 
@@ -289,7 +271,7 @@ export class DisclosureRoute implements EdgeRoute {
     // page asked for under the peer's own lease counts the request that
     // asked for it (DISCLOSURE.md §3).
     const [attestations, pending, counter] = await Promise.all([
-      trust.listAttestationsForPeer(peerFp, { fromSeq, limit: DEFAULT_PAGE_SIZE + 1 }),
+      trust.listAttestationsForPeer(peerFp, { fromSeq: Number(start), limit: DEFAULT_PAGE_SIZE + 1 }),
       trust.listPendingForPeer(peerFp),
       trust.getLeaseCounter(peerFp),
     ]);
@@ -313,20 +295,7 @@ export class DisclosureRoute implements EdgeRoute {
       peer_fingerprint:    peerFp,
       master_public_key:   masterKeyB64,
     };
-    if (next !== null) {
-      // Invariant: reaching the happy path means `refused` stayed
-      // false, which means hmacKeyB64 was present (a missing one sets
-      // it). Hence hmacKey is non-null. Assert defensively in case the
-      // flow ever changes — better a loud failure here than an
-      // unsigned cursor leaking.
-      if (hmacKey === null) {
-        throw new Error("disclosure: invariant — hmacKey null on happy path");
-      }
-      header.next_cursor = await signCursor(
-        { peerFp, fromSeq: next, ts: Date.now() },
-        hmacKey,
-      );
-    }
+    if (next !== null) header.next_cursor = await sealedText(env, String(next), cursor);
 
     const lines: string[] = [JSON.stringify(header)];
     if (counter !== null) {

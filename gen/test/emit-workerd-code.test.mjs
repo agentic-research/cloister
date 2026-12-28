@@ -1001,7 +1001,7 @@ async function tenants(t, name) {
   const tenant = async (who, at) => {
     const own = join(dir, who);
     mkdirSync(own);
-    const { run, start, certified } = await admitting(t, own, { INTERLACE_DISCLOSURE_HMAC_KEY: randomBytes(32).toString("base64") });
+    const { run, start, certified } = await admitting(t, own);
     const observed = `http://${authorityOf(`unix:${run.sockets[0]}`)}`;
     /** The answer of the front to a request for this tenant. */
     const ask = (asked) => send(front.sockets[0], asked, at);
@@ -1205,7 +1205,7 @@ test("a tenant's gateway killed while it writes, and started again, discloses ea
 test("a call of rosary's rsry_bead_create is attested whether its caller waits or leaves, and a gateway killed while rosary works leaves what it was asked (ADR-0012, amended 2026-12-27)", { timeout: 180_000 }, async (t) => {
   const dir = join(work, "an-attested-call");
   mkdirSync(dir);
-  const { run, start, certified } = await admitting(t, dir, { INTERLACE_DISCLOSURE_HMAC_KEY: randomBytes(32).toString("base64") });
+  const { run, start, certified } = await admitting(t, dir);
 
   // Rosary, as its pinned release takes and answers the call
   // (rosary:src/serve/handlers/mod.rs). It holds its answer to a call whose

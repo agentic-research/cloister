@@ -1067,7 +1067,7 @@ the client, and the upstream of an `mcpProxy` backend.
 - *The gateway seals the state.* An upstream sees one client, the gateway, so it
   cannot tell whose state it is given back. The gateway can, and it says so in
   the state: the text a client gets is the upstream's own after a MAC over it,
-  the calling peer and the tool's name (`src/routes/request-state.ts`). A call
+  the calling peer and the tool's name (`src/routes/sealed-text.ts`). A call
   whose `requestState` carries no such seal, or another peer's, or another
   tool's, is refused with `-32602` before any backend is asked, and the upstream
   gets its own text back. The arguments are not in the seal, nor is a time: what

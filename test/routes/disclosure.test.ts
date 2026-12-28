@@ -4,7 +4,9 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { DEFAULT_PAGE_SIZE, DisclosureRoute, MAX_PAGE_REQUEST_BYTES } from "../../src/routes/disclosure.ts";
 import type { AttestationWrite } from "../../src/storage/peer-attestations.ts";
 import { RETRY_BACKOFF_MS } from "../../src/storage/pending-attestations.ts";
-import { holdPending, retryFailed } from "../helpers/trust-store.ts";
+import { sealedText } from "../../src/routes/sealed-text.ts";
+import { holdPending, retryFailed, withTrustStoreOfItsOwn } from "../helpers/trust-store.ts";
+import { watchedStores } from "../helpers/watched-stores.ts";
 import { NOT_FOUND, wholeAnswer } from "../helpers/whole-answer.ts";
 
 // ── Helpers ──────────────────────────────────────────────────────────────
@@ -15,20 +17,15 @@ const HASH_A = "a".repeat(64);
 const HASH_B = "b".repeat(64);
 const HASH_C = "c".repeat(64);
 
-const HMAC_KEY = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";  // 32 bytes
 const MASTER_PUBKEY = "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=";
 
 function makeEnv(over: Partial<typeof env> = {}): typeof env {
   // Default: gate OFF — the worker tests run in dev mode with no authority
   // (vitest.config.ts; ADR-0053 rule 3) — so the disclosure-logic tests
-  // (JSONL shape, cursor signing, constant-time errors) exercise the
-  // post-auth code path. Tests that exercise the auth gate opt in through
-  // the override: an INTERLACE_ROOT_PUBKEY, or a mode other than dev.
-  return Object.assign({}, env, {
-    INTERLACE_DISCLOSURE_HMAC_KEY: HMAC_KEY,
-    // INTERLACE_ROOT_PUBKEY intentionally absent here; set by gate-on tests
-    ...over,
-  }) as typeof env;
+  // (JSONL shape, cursors, constant-time errors) exercise the post-auth
+  // code path. Tests that exercise the auth gate opt in through the
+  // override: an INTERLACE_ROOT_PUBKEY, or a mode other than dev.
+  return Object.assign({}, env, over) as typeof env;
 }
 
 const baseAttestation = (over: Partial<AttestationWrite> = {}): AttestationWrite => ({
@@ -202,7 +199,10 @@ describe("DisclosureRoute.handle — happy path", () => {
   });
 });
 
-// ── Pagination via signed cursor ─────────────────────────────────────────
+// ── Pagination: the cursor a page gives ──────────────────────────────────
+//
+// It is the seq the next page starts at, sealed for the peer whose page gave
+// it (interlace-spec 0.2.0-draft DISCLOSURE.md §4.1; threat model §9.4).
 
 describe("DisclosureRoute.handle — pagination", () => {
   it("emits next_cursor when chain exceeds the page size, omits it otherwise", async () => {
@@ -250,43 +250,27 @@ describe("DisclosureRoute.handle — pagination", () => {
     expect((page2[0] as { next_cursor?: string }).next_cursor).toBeUndefined();
   });
 
-  it("rejects an unsigned cursor (`since=raw_seq`) — paginated-tail oracle defense", async () => {
-    await trustStub().applyAttestation(baseAttestation({ contentHash: HASH_A }));
-    const route = new DisclosureRoute(GOLDEN_GATEWAY);
-    const res = await route.handle(
-      makeReq(`/interlace/peers/${PEER}?since=42`),
-      makeEnv(),
-    );
-    expect(await wholeAnswer(res)).toEqual(NOT_FOUND);
-  });
+  it("refuses a cursor the gateway did not give with a page of this peer's", async () => {
+    for (const contentHash of [HASH_A, HASH_B]) await trustStub().applyAttestation(baseAttestation({ contentHash }));
+    // A page with no attestation is still a page when the peer has another row.
+    await holdPending(trustStub(), pendingWrite());
+    const own = makeEnv();
+    const pageFrom = (since: string): Promise<Response> =>
+      new DisclosureRoute(GOLDEN_GATEWAY).handle(makeReq(`/interlace/peers/${PEER}?since=${encodeURIComponent(since)}`), own);
+    const given = await sealedText(own, "2", ["disclosure-cursor/v1", PEER]);
+    expect((await readJsonl(await pageFrom(given))).slice(1)).toMatchObject([{ type: "attestation", seq: 2 }, { type: "pending" }]);
 
-  it("rejects a cursor signed for a different peer (cross-peer cursor reuse)", async () => {
-    // Sign a cursor for PEER2 manually, then submit it on PEER's URL.
-    await trustStub().applyAttestation(baseAttestation({ peerFingerprint: PEER, contentHash: HASH_A }));
-    const { signCursor, importHmacKey } = await import("../../src/storage/disclosure-cursor.ts");
-    const key = await importHmacKey(HMAC_KEY);
-    const wrongCursor = await signCursor({ peerFp: PEER2, fromSeq: 1, ts: Date.now() }, key);
-
-    const route = new DisclosureRoute(GOLDEN_GATEWAY);
-    const res = await route.handle(
-      makeReq(`/interlace/peers/${PEER}?since=${encodeURIComponent(wrongCursor)}`),
-      makeEnv(),
-    );
-    expect(res.status).toBe(404);
-  });
-
-  it("rejects a cursor signed by a DIFFERENT HMAC key", async () => {
-    await trustStub().applyAttestation(baseAttestation({ contentHash: HASH_A }));
-    const { signCursor, importHmacKey } = await import("../../src/storage/disclosure-cursor.ts");
-    const otherKey = await importHmacKey("ZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmY=");
-    const cursor = await signCursor({ peerFp: PEER, fromSeq: 1, ts: Date.now() }, otherKey);
-
-    const route = new DisclosureRoute(GOLDEN_GATEWAY);
-    const res = await route.handle(
-      makeReq(`/interlace/peers/${PEER}?since=${encodeURIComponent(cursor)}`),
-      makeEnv(),
-    );
-    expect(res.status).toBe(404);
+    const refused: Record<string, string> = {
+      "an empty text":                      "",
+      "a place, and no seal":               "2",
+      "another place under its seal":       `${given.slice(0, -1)}1`,
+      "one given with another peer's page": await sealedText(own, "2", ["disclosure-cursor/v1", PEER2]),
+      "a state a tool gave this peer":      await sealedText(own, "2", ["request-state/v1", PEER, "a_tool"]),
+      "one another gateway gave":           await sealedText(withTrustStoreOfItsOwn(own), "2", ["disclosure-cursor/v1", PEER]),
+    };
+    for (const [what, since] of Object.entries(refused)) {
+      expect(await wholeAnswer(await pageFrom(since)), what).toEqual(NOT_FOUND);
+    }
   });
 });
 
@@ -322,19 +306,29 @@ describe("DisclosureRoute.handle — error paths (threat model §9.2)", () => {
     expect(await wholeAnswer(badCursor)).toEqual(NOT_FOUND);
   });
 
-  it("returns 404 when HMAC key is unset (denied via constant-time)", async () => {
-    await trustStub().applyAttestation(baseAttestation({ contentHash: HASH_A }));
-    const route = new DisclosureRoute(GOLDEN_GATEWAY);
-    const envNoKey = makeEnv({ INTERLACE_DISCLOSURE_HMAC_KEY: "" });
-    const res = await route.handle(makeReq(`/interlace/peers/${PEER}`), envNoKey);
-    expect(await wholeAnswer(res)).toEqual(NOT_FOUND);
-  });
+  it("asks the trust store the same whatever refuses a request, of the cursor it brings too (threat model §9.4.b)", async () => {
+    _resetCache();
+    const root = await makeRootKey();
+    const bundle = await signedBundle(root);
+    const open = makeEnv();
+    const enforcing = envWithGate(root.publicKeyB64, async () => Response.json(bundle));
+    await trustStub().applyAttestation(baseAttestation());
+    const cursor = await sealedText(open, "1", ["disclosure-cursor/v1", PEER]);
+    // The first request of any has the gateway ask its authority for its page,
+    // and the store to admit it. So one goes before the ones compared.
+    await new DisclosureRoute(GOLDEN_GATEWAY).handle(makeReq(`/interlace/peers/${PEER}`), enforcing);
+    const refusals: ReadonlyArray<readonly [what: string, on: typeof env, peer: string]> = [
+      ["a request with no lease", enforcing, PEER],
+      ["a peer the store has nothing of", open, "sha256:unknown"],
+      ["a cursor given with another peer's page", open, PEER2],
+    ];
 
-  it("returns 404 when the HMAC key is null, which workerd binds when the gateway's host declares it and its process lacks the variable (ADR-0090 §5)", async () => {
-    await trustStub().applyAttestation(baseAttestation({ contentHash: HASH_A }));
-    const route = new DisclosureRoute(GOLDEN_GATEWAY);
-    const res = await route.handle(makeReq(`/interlace/peers/${PEER}`), makeEnv({ INTERLACE_DISCLOSURE_HMAC_KEY: null }));
-    expect(await wholeAnswer(res)).toEqual(NOT_FOUND);
+    for (const [what, on, peer] of refusals) {
+      const { callEnv, calls } = watchedStores(on);
+      const res = await new DisclosureRoute(GOLDEN_GATEWAY).handle(makeReq(`/interlace/peers/${peer}?since=${cursor}`), callEnv as typeof env);
+      expect(await wholeAnswer(res), what).toEqual(NOT_FOUND);
+      expect(calls, what).toEqual(["TRUST_STORE.peerHasChain", "TRUST_STORE.sealHolds"]);
+    }
   });
 
   it("returns 404 for an empty fingerprint segment", async () => {
@@ -373,7 +367,6 @@ function envWithGate(
   notmeResponder: (req: Request) => Promise<Response>,
 ): typeof env {
   return Object.assign({}, env, {
-    INTERLACE_DISCLOSURE_HMAC_KEY: HMAC_KEY,
     INTERLACE_ROOT_PUBKEY: rootPubkey,
     NOTME: { fetch: notmeResponder } as unknown as typeof env.NOTME,
   }) as typeof env;
@@ -627,7 +620,6 @@ import { blobStoreStub } from "../../src/blob-store.ts";
 import { asDigest, type Digest } from "../../src/storage/types.ts";
 import { trustStoreStub } from "../../src/trust-store.ts";
 import { hexEncode } from "../../src/wire/hex.ts";
-import { withTrustStoreOfItsOwn } from "../helpers/trust-store.ts";
 
 type Line = Record<string, unknown>;
 

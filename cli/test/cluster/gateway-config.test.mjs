@@ -439,7 +439,7 @@ test("a binding the template takes from the environment stays so when the gatewa
   // as unset: each has a test of that beside its empty case
   // (test/vault-store.test.ts, test/routes/lease-gate.test.ts,
   // test/storage/ca-bundle-source.test.ts,
-  // test/routes/well-known-identity.test.ts, test/routes/disclosure.test.ts,
+  // test/routes/well-known-identity.test.ts,
   // test/routes/actor-fingerprint.test.ts, test/spec/interlace-receipts.test.ts,
   // test/routes/web-page.test.ts, test/routes/gateway-names.test.ts).
   // A value added here gets one.
@@ -447,7 +447,6 @@ test("a binding the template takes from the environment stays so when the gatewa
     "VAULT_KEK_SOURCE",
     "VAULT_KEK_TENANT_SCOPED",
     "INTERLACE_ROOT_PUBKEY",
-    "INTERLACE_DISCLOSURE_HMAC_KEY",
     "INTERLACE_ACTOR_FP",
     "RECEIPT_SIGNING_KEY",
     "RECEIPT_EPOCH",

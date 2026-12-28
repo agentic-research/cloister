@@ -1,14 +1,17 @@
-# interlace-spec 0.2.0 amendment: a disclosure page a verifier can check (amends 0.1.0 §4.2, §5.1 and §6)
+# interlace-spec 0.2.0 amendment: a disclosure page a verifier can check (amends 0.1.0 §4.2, §5.1, §5.2 and §6)
 
-> **Status**: Draft, 2026-12-24; §2.1 and §5's step 6 added 2026-12-27.
-> **Target version**: interlace-spec 0.2.0. Each change here is one
-> [0.1.0](../0.1.0/README.md) §7 admits in v0.1.x: a record type added to
-> the stream, and fields added to a record, which a reader of 0.1.0 passes
-> over. The header's `version` stays `"v1"`.
+> **Status**: Draft, 2026-12-24; §2.1, §4.1 and §5's step 6 added
+> 2026-12-27.
+> **Target version**: interlace-spec 0.2.0. Each change here but §4.1's is
+> one [0.1.0](../0.1.0/README.md) §7 admits in v0.1.x: a record type added
+> to the stream, and fields added to a record, which a reader of 0.1.0
+> passes over. §4.1 changes the bytes of a cursor, which its actor alone
+> reads, so a peer of 0.1.0 returns one as it did. The header's `version`
+> stays `"v1"`.
 > **Tracking bead**: `cloister-ca2582`.
 > **Amends**: 0.1.0 §4.2 (the attestation row), §5.1 and
 > [`wire/disclosure-jsonl.md`](../0.1.0/wire/disclosure-jsonl.md) (the
-> records), and §6 (what the endpoint surfaces).
+> records), §5.2 (the cursor's form), and §6 (what the endpoint surfaces).
 > **Vectors**: [`test-vectors/disclosure.json`](test-vectors/disclosure.json) (§6).
 
 ## 1. Background
@@ -28,7 +31,8 @@ surface it. No record carried the counter.
 
 §2 adds the request to each attestation record and says which rows a call
 makes that its actor attests, §3 adds the counter to each page, and §4 a
-bound on a page's size. §5 says how a verifier checks a record.
+bound on a page's size. §4.1 leaves a cursor's form to its actor. §5 says how a
+verifier checks a record.
 
 ## 2. The request a row's signature covers
 
@@ -135,6 +139,23 @@ advances. The first record that does not join starts the next page, and
 
 An implementation may bound a page by its count of attestation records as
 well. cloister's page holds at most 100.
+
+### 4.1 A cursor's form is its actor's
+
+0.1.0 §5.2 fixes how a cursor is made: its parts, what its MAC is over, and a
+key every replica of the actor shares. An actor alone makes a cursor and checks
+it, so this section asks for less:
+
+- A peer takes `next_cursor` as a text. It returns the text whole, in the
+  `since` of a request for the same peer's page, and reads nothing from it.
+- An actor refuses, with the constant-time error response (0.1.0 §5.3), a
+  cursor it did not give, one it gave with another peer's page, and one that is
+  changed in any part.
+
+0.1.0 §5.2's form is one that does this. cloister's is `<seal>.<seq>`: the
+`seq` the next page starts at, behind an HMAC-SHA-256 over what the text is,
+the peer's fingerprint and that `seq`. The key is one its store makes and gives
+no one.
 
 ## 5. Checking an attestation record
 

@@ -14,10 +14,10 @@
 // checker finds, whatever the value is called (lint/lib/env-locality.mjs).
 //
 // This is the defense-in-depth companion to the runtime fixes (the gate fails
-// closed via ADR-0053; resolveCABundle / the vault KEK / the disclosure HMAC all
-// fail closed on empty). Those make emptiness SAFE at each resolver; this rail
-// keeps every trust-secret read INSIDE a resolver so a new one can't reintroduce
-// the scatter. INTERLACE_ROOT_PUBKEY is owned by lint:lease-gate-source; this
+// closed via ADR-0053; resolveCABundle and the vault KEK fail closed on empty).
+// Those make emptiness SAFE at each resolver; this rail keeps every trust-secret
+// read INSIDE a resolver so a new one can't reintroduce the scatter.
+// INTERLACE_ROOT_PUBKEY is owned by lint:lease-gate-source; this
 // covers the rest. Extend OWNED when a new trust-secret binding lands, or a
 // setting a trust decision rests on, as ALLOWED_ORIGINS is: which web pages the
 // gateway serves.
@@ -48,7 +48,6 @@ export const OWNED = [
   { name: "DEV_ALLOWED_SUBS",         allow: ["src/routes/vault-proxy-route.ts"] },
   { name: "DEV_PASSTHROUGH_SERVICES", allow: ["src/routes/vault-proxy-route.ts"] },
   { name: "INTERLACE_ACTOR_FP",       allow: ["src/routes/actor-fingerprint.ts"] },
-  { name: "INTERLACE_DISCLOSURE_HMAC_KEY", allow: ["src/routes/disclosure.ts"] },
   { name: "ALLOWED_ORIGINS",          allow: ["src/routes/web-page.ts"] },
   { name: "ALLOWED_HOSTS",            allow: ["src/routes/gateway-names.ts"] },
   { name: "CLOISTER_NAMES",           allow: ["src/routes/gateway-names.ts"] },
