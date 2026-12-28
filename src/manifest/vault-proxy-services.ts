@@ -13,6 +13,7 @@
 import type { VaultProxyServiceConfig, VaultProxyInjection } from "./types.ts";
 import type { VaultProxyService as RouteVaultProxyService } from "../routes/vault-proxy.ts";
 import { bodyFieldPathRefusal, upstreamBaseRefusal } from "../../vault/src/inject.ts";
+import { serviceNameRefusal } from "../../vault/src/vault.ts";
 
 /**
  * Build a Map-backed service registry from the manifest's
@@ -45,8 +46,8 @@ export function buildServiceRegistry(
  *     `cfg.defaultAllowedSubs` arrives as `undefined` when the
  *     operator omits the field. Treat undefined as []; the empty
  *     list is still meaningful (deny-all, safe-closed).
- *   - `name` MUST be non-empty (empty makes the service unreachable
- *     since the URL parser keys on the path segment).
+ *   - `name` MUST be a service's name, as `serviceNameRefusal` says: no
+ *     request reaches a service by any other.
  *   - `upstreamBaseUrl` MUST be an upstream base: an `https://` URL, as
  *     `upstreamBaseRefusal` says (missing or invalid would crash later at
  *     `.replace()` or `new Request()`, and `http://` would send a
@@ -59,19 +60,16 @@ export function buildServiceRegistry(
 function toRouteVaultProxyService(
   cfg: VaultProxyServiceConfig,
 ): RouteVaultProxyService {
-  // ── name: non-empty + single URL path segment ────────────────────
-  // (Copilot #6 #9). `parseVaultProxyPath` splits the first path
-  // segment as the service name, so a manifest entry like "foo/bar"
-  // can never be resolved by `/vault/proxy/<service>/...`. Reject
-  // at build time so a misconfig fails closed.
+  // ── name: what a service may be named ─────────────────────────────
+  // One rule says it (`serviceNameRefusal`, vault/src/vault.ts), and the
+  // route reads the service in a request's path by it (`parseVaultProxyPath`,
+  // src/routes/vault-proxy.ts). So a name it does not admit is one no request
+  // can give, and is refused where it is declared (ADR-0082, amended
+  // 2026-12-28). Until then this admitted `OpenAI`, which every call missed.
   const name = typeof cfg.name === "string" ? cfg.name : "";
-  if (name === "") {
-    throw new TypeError("manifest: vaultProxyService.name must be a non-empty string");
-  }
-  if (name.includes("/") || name.includes("%2F") || name.includes("%2f")) {
-    throw new TypeError(
-      `manifest: vaultProxyService.name "${name}" must be a single URL path segment (no '/' or encoded slash) — parseVaultProxyPath splits on '/'`,
-    );
+  const unnamed = serviceNameRefusal(name);
+  if (unnamed !== null) {
+    throw new TypeError(`manifest: vaultProxyService.name ${JSON.stringify(name)} ${unnamed}`);
   }
 
   // ── upstreamBaseUrl: what a credential may be sent to ─────────────

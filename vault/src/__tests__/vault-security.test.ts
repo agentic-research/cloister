@@ -116,35 +116,32 @@ describe("glob edge cases", () => {
   });
 });
 
-// ── Service name validation ────────────────────────────────────────────────
+// ── What a service may be named ────────────────────────────────────────────
+//
+// One rule, `serviceNameRefusal` (vault/src/vault.ts), says it. The route reads
+// the service in a request's path by it, where LLO's vectors ask it
+// (test/routes/vault-proxy-path-vectors.test.ts). The declaration's reader
+// holds a declared service to it (test/manifest/vault-proxy-services.test.ts)
+// and the vault one a credential is stored for (test/vault-store.test.ts).
 
-describe("service name validation", () => {
-  it("rejects service names with path traversal", async () => {
-    const { validateServiceName } = await getVault();
-    expect(validateServiceName("../etc/passwd")).toBe(false);
-    expect(validateServiceName("..")).toBe(false);
-    expect(validateServiceName("./nvd")).toBe(false);
-    expect(validateServiceName("nvd/../other")).toBe(false);
+describe("a service's name", () => {
+  const REFUSED =
+    'must be 1 to 63 of a-z, 0-9, ".", "_" and "-", the first a letter or a digit: a request\'s path names the service by it (credential-isolation/v1)';
+
+  it("is one segment of a request's path, in lower case", async () => {
+    const { serviceNameRefusal } = await getVault();
+    for (const name of ["nvd", "github", "my-api-v2", "api_key_store", "svc.1", "0penai", "a", "a".repeat(63)]) {
+      expect(serviceNameRefusal(name), name).toBeNull();
+    }
   });
 
-  it("rejects service names with slashes", async () => {
-    const { validateServiceName } = await getVault();
-    expect(validateServiceName("a/b")).toBe(false);
-    expect(validateServiceName("/nvd")).toBe(false);
-    expect(validateServiceName("nvd/")).toBe(false);
-  });
-
-  it("rejects empty service name", async () => {
-    const { validateServiceName } = await getVault();
-    expect(validateServiceName("")).toBe(false);
-  });
-
-  it("accepts valid service names", async () => {
-    const { validateServiceName } = await getVault();
-    expect(validateServiceName("nvd")).toBe(true);
-    expect(validateServiceName("github")).toBe(true);
-    expect(validateServiceName("my-api-v2")).toBe(true);
-    expect(validateServiceName("api_key_store")).toBe(true);
+  it("is no other text, and the refusal says the rule", async () => {
+    const { serviceNameRefusal } = await getVault();
+    const refused = [
+      "", "/nvd", "nvd/", "a/b", "../etc/passwd", "..", "./nvd", "nvd/../other",
+      "OpenAI", "nvD", "-nvd", "_nvd", ".nvd", "nvd admin", "nvd\n", "nvd%2fadmin", "nvd+", "nvé", "a".repeat(64),
+    ];
+    for (const name of refused) expect(serviceNameRefusal(name), JSON.stringify(name)).toBe(REFUSED);
   });
 });
 
@@ -378,31 +375,6 @@ describe("the upstream's response, as the caller receives it", () => {
         new InterimResponse(`the server's first response is an interim one, ${status}`),
       );
       expect(letGo, String(status)).toBe(true);
-    }
-  });
-});
-
-describe("credential secrecy", () => {
-  it("error messages never contain credential values", async () => {
-    const { buildErrorResponse } = await getVault();
-
-    const cred = {
-      upstream: "https://api.example.com",
-      credential: "super-secret-key-12345",
-      allowedSubs: ["repo:org/specific:*"],
-    };
-
-    // Simulate various error scenarios
-    const errors = [
-      buildErrorResponse("forbidden", "user:alice", "nvd", cred),
-      buildErrorResponse("not_found", "user:alice", "unknown", null),
-      buildErrorResponse("upstream_error", "user:alice", "nvd", cred),
-    ];
-
-    for (const err of errors) {
-      const text = JSON.stringify(err);
-      expect(text).not.toContain("super-secret-key-12345");
-      expect(text).not.toContain(cred.credential);
     }
   });
 });

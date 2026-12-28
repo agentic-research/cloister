@@ -420,6 +420,9 @@ test("a vault proxy service of each injection reaches the gateway as declared", 
 for (const [what, from, to, message] of [
   ["a service name declared twice", 'name = "internal-basic"', 'name = "openai"', /"openai" is declared more than once/],
   ["an upstreamBaseUrl that is not a URL", '"https://internal.test"', '"definitely-not-a-url"', /internal-basic[\s\S]*is not a valid URL|is not a valid URL[\s\S]*internal-basic/],
+  // What a service may be named is the vault's rule (`serviceNameRefusal`,
+  // vault/src/vault.ts): a request's path names it by no other.
+  ["a service name no request can give", 'name = "internal-basic"', 'name = "Internal-Basic"', /"Internal-Basic" must be 1 to 63 of a-z/],
   // What an upstream base is, is the vault's rule (`upstreamBaseRefusal`,
   // vault/src/inject.ts), and the declaration is held to it where it is
   // written: a credential is not sent in clear text, and a base is written

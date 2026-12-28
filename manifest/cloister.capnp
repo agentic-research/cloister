@@ -80,6 +80,11 @@ struct VaultProxyService {
   # `/vault/proxy/<name>/<rest>`. Must be unique within the gateway's
   # vaultProxyServices list (the runtime asserts this at instantiate
   # time; duplicates are a TypeError).
+  #
+  # The reader holds it to the rule the route reads that segment by
+  # (`serviceNameRefusal`, vault/src/vault.ts): 1 to 63 of a-z, 0-9, ".",
+  # "_" and "-", the first a letter or a digit (ADR-0082, amended
+  # 2026-12-28).
   name @0 :Text;
 
   # Upstream base URL — credential is injected into requests against

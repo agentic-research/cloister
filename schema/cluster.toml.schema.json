@@ -1281,7 +1281,8 @@
       "additionalProperties": false,
       "properties": {
         "name": {
-          "type": "string"
+          "type": "string",
+          "description": "The service's name, as the path of a request for it gives it: 1 to 63 lower-case letters, digits, dots, underscores and hyphens, the first a letter or a digit."
         },
         "upstreamBaseUrl": {
           "type": "string",

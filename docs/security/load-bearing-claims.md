@@ -180,11 +180,11 @@ RPC boundary.
 ### Pinned by
 
 - [`test/security/prompt-injection.test.ts`](../../test/security/prompt-injection.test.ts) —
-  19 cases including glob-boundary edge cases, sealed-at-rest
-  verification, cross-slice denial without leak.
+  glob-boundary edge cases, sealed-at-rest verification, and a
+  cross-slice call the vault refuses, whose whole answer is held.
 - [`vault/src/__tests__/vault-adversarial.test.ts`](../../vault/src/__tests__/vault-adversarial.test.ts) —
-  9 attack scenarios including header-extraction probes, error-
-  message leaks, credential-payload DoS (§15.6).
+  attack scenarios, header injection, hostile service names and
+  credential-payload DoS (§15.6) among them.
 - Bundle-isolation lint at
   [`lint/bundle-isolation.mjs`](../../lint/bundle-isolation.mjs) —
   5 substrate-property invariants on `cluster.capnp` + `config.capnp`.

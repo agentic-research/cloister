@@ -2,11 +2,10 @@
 //
 // CredentialVault DO integration test — exercises the actual DO binding
 // (env.VAULT_STORE) under workerd, with real SQLite + real Web Crypto
-// envelope encryption. Complements the pure-function tests in
-// vault/src/__tests__/ which exercise the same gate logic with injected
-// in-memory storage.
+// envelope encryption. Complements the tests of the library's functions in
+// vault/src/__tests__/, which keep nothing.
 //
-// What this test proves that the in-memory tests don't:
+// What this test proves that those don't:
 //
 //   1. The DO actually constructs against the production wrangler.toml
 //      binding (so a misconfigured binding fails the gate, not in prod).
@@ -38,8 +37,8 @@ import type { DeclaredService } from "../vault/src/inject.ts";
 import { kekHelperToken, kekSourceSpec, kekTenantScoped, vaultKekSource } from "../src/vault-store.ts";
 import { SHAPE_U_ERROR_BODY, type VaultOutcome } from "../src/routes/vault-proxy.ts";
 import { deriveKEK, encrypt } from "../vault/src/crypto.ts";
-import { secretRefusal } from "../vault/src/vault.ts";
-import { heldLifeline, refusal } from "./helpers/vault-outcome.ts";
+import { secretRefusal, serviceNameRefusal } from "../vault/src/vault.ts";
+import { answer, heldLifeline, refusal } from "./helpers/vault-outcome.ts";
 
 /** The declaration a call carries (ADR-0082 §2). These tests pin denials that come before it is read. */
 const ANY_DECLARED: DeclaredService = {
@@ -143,6 +142,31 @@ describe("CredentialVault DO — wiring + smoke", () => {
     expect(await stub.deleteCredential(SUBJECT_FP_A, "test-api-3")).toBe(false);
   });
 
+  it("putCredential for a service that has one replaces it whole: the next call carries the new secret, to the new upstream", async () => {
+    const stub = vaultStub();
+    // A peer of this test's own, whose budget of calls no other test spends.
+    const peer = "1".repeat(64);
+    const put = (upstream: string, credential: string, allowedSubs: string[]) =>
+      stub.putCredential(peer, "test-api-again", { upstream, credential, allowedSubs });
+    await put("https://api.stripe.com", "the-first-not-a-secret", ["bundle:first:*"]);
+    await put("https://api.openai.com", "the-second-not-a-secret", ["bundle:second:*"]);
+
+    expect(await stub.getCredentialMetadata(peer, "test-api-again"))
+      .toEqual({ upstream: "https://api.openai.com", allowedSubs: ["bundle:second:*"] });
+    expect(await stub.listServices(peer)).toEqual(["test-api-again"]);
+
+    const sent = await answer(await stub.proxyRequest(
+      peer,
+      "test-api-again",
+      "bundle:second:caller",
+      new Request("https://gateway.test/", { method: "GET" }),
+      { injection: { kind: "headerNamed", name: "x-api-key" }, upstreamBaseUrl: "https://api.openai.com", upstreamPath: "/v1/models", rateLimitPerMinute: 0 },
+      heldLifeline(),
+    )).json<{ url: string; headers: Array<[string, string]> }>();
+    expect(sent.url).toBe("https://api.openai.com/v1/models");
+    expect(sent.headers).toContainEqual(["x-api-key", "the-second-not-a-secret"]);
+  });
+
   // What an upstream may be is one rule (`upstreamBaseRefusal`,
   // vault/src/inject.ts), which the declaration's reader holds a declared
   // base to as well. A credential is not stored for an upstream no
@@ -177,6 +201,24 @@ describe("CredentialVault DO — wiring + smoke", () => {
       expect(thrown, upstream).toBe(why);
       expect(await stub.getCredentialMetadata(SUBJECT_FP_A, "test-api-refused"), upstream).toBeNull();
     }
+  });
+
+  // What a service may be named is one rule too (`serviceNameRefusal`,
+  // vault/src/vault.ts), which the route reads a request's path by. Under any
+  // other name no request would ask for the credential (ADR-0082, amended
+  // 2026-12-28).
+  it("putCredential refuses a service no request can name, and stores nothing", async () => {
+    const stub = vaultStub();
+    type Putting = { putCredential: ReturnType<typeof vaultStub>["putCredential"] };
+    // A peer of this test's own, which the vault holds nothing for.
+    const peer = "2".repeat(64);
+    for (const service of ["OpenAI", "nvd/../admin", ""]) {
+      const thrown = await runInDurableObject(stub, (inst) => settled((inst as unknown as Putting).putCredential(peer, service, {
+        upstream: "https://api.test.example", credential: "PROBE-SECRET-NOT-LOGGED", allowedSubs: ["*"],
+      })));
+      expect(thrown, service).toBe(`vault: rejected credential — service ${JSON.stringify(service)} ${serviceNameRefusal(service)}`);
+    }
+    expect(await stub.listServices(peer)).toEqual([]);
   });
 });
 

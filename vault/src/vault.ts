@@ -2,11 +2,10 @@
 // Copyright (c) 2026 cloister contributors
 // Origin: agentic-research/notme (Apache-2.0); see ../NOTICE.
 
-// Credential vault — stores third-party API keys, proxies requests
-// with identity-based scope checks. No secrets in pipelines.
-//
-// Identity: verified via notme shared SDK (bridge certs or DPoP tokens).
-// Storage: injected interface (DO SQLite in prod, in-memory in tests).
+// What the credential vault holds to, as functions of what they are given: what
+// a service may be named, what a credential it stores may be, which callers a
+// credential admits, and what a refusal says. The vault's Durable Object
+// (src/vault-store.ts) keeps the rows, seals the secrets and makes the requests.
 
 import { upstreamBaseRefusal } from "./inject.ts";
 
@@ -26,50 +25,25 @@ export interface StoredCredential {
   allowedSubs: string[];
 }
 
-/** Minimal storage interface — matches DO SQLite patterns. */
-export interface VaultStorage {
-  get(service: string): Promise<StoredCredential | null>;
-  put(service: string, cred: StoredCredential): Promise<void>;
-  delete(service: string): Promise<boolean>;
-  list(): Promise<string[]>;
-}
+// ── A service's name ────────────────────────────────────────────────────────
 
-// ── CRUD ────────────────────────────────────────────────────────────────────
-
-export async function storeCredential(
-  storage: VaultStorage,
-  service: string,
-  cred: StoredCredential,
-): Promise<void> {
-  await storage.put(service, cred);
-}
-
-export async function getCredential(
-  storage: VaultStorage,
-  service: string,
-): Promise<StoredCredential | null> {
-  return storage.get(service);
-}
-
-export async function deleteCredential(
-  storage: VaultStorage,
-  service: string,
-): Promise<boolean> {
-  return storage.delete(service);
-}
-
-export async function listServices(
-  storage: VaultStorage,
-): Promise<string[]> {
-  return storage.list();
-}
-
-// ── Validation ──────────────────────────────────────────────────────────────
-
-/** Validate a service name — alphanumeric + hyphens + underscores only. No paths. */
-export function validateServiceName(name: string): boolean {
-  if (!name) return false;
-  return /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(name);
+/**
+ * Why `name` names no service, or null when it may name one: the rule, for a
+ * message that starts with what was named.
+ *
+ * It is the grammar credential-isolation/v1 reads a service in a request's path
+ * by (`path-parsing.json`), so a request asks for a service by such a name or
+ * for none. The route reads the path by it, a declared service is held to it,
+ * and so is the service a credential is stored for: under another name neither
+ * would ever be asked for (ADR-0082, amended 2026-12-28). It is lower case
+ * alone, by the vector's own reason: "case-sensitivity in service names would
+ * create lookup hazards", since a path that writes `OpenAI` would either miss
+ * the `openai` a declaration names or be taken for it.
+ */
+export function serviceNameRefusal(name: string): string | null {
+  return /^[a-z0-9][a-z0-9._-]{0,62}$/.test(name)
+    ? null
+    : 'must be 1 to 63 of a-z, 0-9, ".", "_" and "-", the first a letter or a digit: a request\'s path names the service by it (credential-isolation/v1)';
 }
 
 // ── Credential-payload size caps (cloister-21b5eb / dos-friend F4) ──────────
@@ -164,15 +138,12 @@ export function secretRefusal(secret: { credential?: unknown; username?: unknown
 
 // ── Error responses — never leak credentials ────────────────────────────────
 
-export function buildErrorResponse(
-  type: string,
-  sub: string,
-  service: string,
-  _cred: StoredCredential | null,
-): { error: string; service: string } {
-  // Deliberately ignores _cred to prevent accidental credential leakage.
-  // The credential parameter exists so callers don't build their own error
-  // messages that might include credential values.
+/**
+ * What a refusal of the vault's says: the kind of refusal, and the service as
+ * the caller named it. It is given nothing of the credential, nor of the
+ * caller, so its text can hold nothing of either.
+ */
+export function buildErrorResponse(type: string, service: string): { error: string; service: string } {
   return { error: type, service };
 }
 
