@@ -256,20 +256,14 @@ struct Bundle $Traits.doc("One unit of deployment in the cluster.") {
   # Append-only ordinal per ADR-0004.
   perTenant @8 :Bool $Traits.doc("When true, one instance of the bundle is produced per tenant. Requires a tenantDispatch route.");
 
-  # ── confinement (cloister-a34edc / cloister/confinement/v1) ─────────────
+  # ── confinement (ADR-0078 §9) ───────────────────────────────────────────
   #
-  # This bundle's kernel-confinement declaration, conformant to LLO's
-  # cloister/confinement/v1 §1 ConfinementManifest at the release cluster.toml
-  # pins (`struct Confinement` below says which of its fields it takes). All
-  # four dimensions cloister mirrors are fail-closed default-DENY — enforced at
-  # build time by lint:bundle-isolation Inv 11. The BLAKE3-256 of
-  # the §7-canonical form is the `confinementDigest` committed to the bundle's
-  # Interlace identity (lane-2) as cert extension OID 1.3.6.1.4.1.99999.1.7
-  # (LLO v0.7.6). cloister parses + length-checks that claim at lease-verify
-  # time (cloister-c80953); enforce-time drift-rejection against the enforced
-  # manifest is the compute-substrate runner's job (ADR-0044). This facet
-  # declares + attests. Omitted = no confinement declared.
-  confinement @9 :Confinement $Traits.doc("What the bundle may touch: filesystem paths, egress hosts, one listener port, a credential source. Anything not allowed is denied.");
+  # Retired by ADR-0078 §9: it held grants of LLO's cloister/confinement/v1,
+  # and no placement applied one. A bundle declares what it needs. The parser
+  # refuses `[bundles.confinement]`, whatever it holds (WITHHELD,
+  # cli/lib/cluster/withheld-fields.mjs), so the field holds its default,
+  # which grants nothing.
+  confinement @9 :Confinement $Traits.doc("Retired: a value is refused. Declare what the bundle needs: its ports, connections, workspace and state.");
 
   # ── ports (ADR-0069 §1, inbound; cloister-991e65) ───────────────────────
   #
@@ -515,8 +509,8 @@ enum Tier {
 #
 # A hosted Worker is a V8 isolate in another bundle's process. What only a
 # process has, it does not declare: a placement row, a port with a number
-# or a socket, `perTenant`, a confinement facet, limits. It runs where its
-# host is placed, inside its host's isolation boundary.
+# or a socket, `perTenant`, limits. It runs where its host is placed, inside
+# its host's isolation boundary.
 #
 # Its service entry in the host's workerd config is written by hand there,
 # and the bundle claims it by name (`workerdServiceName`). No committed
@@ -705,49 +699,29 @@ struct EnvVar $Traits.doc("One environment variable. Its value is a literal, the
   secretKey @5 :Text $Traits.doc("The key or version inside the secret. Only with secret. Empty reads 'latest'.");
 }
 
-# ── Confinement: cloister/confinement/v1 §1 ConfinementManifest ────────────
+# ── Confinement: retired (ADR-0078 §9) ──────────────────────────────────────
 #
-# The vendor-neutral kernel-confinement contract (LLO leyline-schema-spec
-# confinement/v1), at the release cluster.toml pins, whose schema is vendored in
-# test/fixtures/llo-confinement-v1. Every dimension is fail-closed default-DENY:
-# anything not explicitly allowed is denied at the kernel boundary; there is no
-# "unrestricted" mode. Cloister writes the §7-canonical JSON with
-# cli/lib/harness/confinement-canonical.mjs, and its BLAKE3-256
-# `confinementDigest` is the substrate hash of those bytes; the conformance gate
-# is test/wire/confinement-digest.test.ts, against the vectors vendored in
-# test/fixtures/llo-confinement-v1.
+# Four of the grants of LLO's cloister/confinement/v1 manifest, its §2 to §5,
+# which a bundle could declare and no placement applied. The structs keep their
+# ordinals (ADR-0004).
 #
-# THE SPEC'S FIELDS, LESS THREE. This struct takes §2 `fs`, §3
-# `network.allowHosts`, §4 `port` and §5 `credentialSource`. It leaves out the
-# document's `version`, which the document writer adds; §6 `unixSocket`, whose
-# grants `cloister runtime plan` derives from the bundle's ports and
-# connections (ADR-0070 §4), and which the parser refuses written by hand; and
-# §3 `connectLocal`, a loopback dial no placement lowers an edge to, so a
-# document grants no loopback port, which §3 denies. The spec lets §4 `port` be
-# a list (ley-line-open-e2c33f); the single grant this struct takes keeps its
-# meaning and its digest (§7 rule 5).
-#
-# The fields are compared, not a version number:
-# lint/test/confinement-fields.test.mjs reads the fields the published
-# cluster.toml schema takes beneath bundles.confinement and the ones the pinned
-# schema defines. It fails on a field the facet takes that the spec does not
-# define, and on one the spec defines that the facet does not take, unless its
-# NOT_CARRIED says why. A version written here once sat at v0.7.3 through nine
-# minor releases, during which the spec gained §6 and renumbered §6→§7→§8→§9
-# underneath ~20 citations.
-struct Confinement $Traits.doc("What a bundle may touch. Every dimension denies by default.") {
+# Their default denies every one, and a launch plan's confinement begins with it
+# (`NO_GRANT`, cli/lib/cluster/isolation.mjs). `cloister runtime plan` adds the
+# §6 socket grants it derives from the bundle's ports and connections
+# (ADR-0070 §4), and nothing of §2 to §5.
+struct Confinement $Traits.doc("Retired: a bundle declares what it needs, not what it may touch (ADR-0078 §9).") {
   fs               @0 :ConfinementFs $Traits.doc("Filesystem access.");
   network          @1 :ConfinementNetwork $Traits.doc("Outbound network access.");
   port             @2 :ConfinementPort $Traits.doc("The one port the bundle may listen on.");
-  # §5 credentialSource: the vault backend URL (e.g. "keychain://…") validated
-  # before nono::keystore::load_secret_by_ref. "" = no credential vending.
+  # §5 credentialSource: a keystore URL (e.g. "keychain://…"). "" = no
+  # credential vending.
   credentialSource @3 :Text $Traits.doc("The vault backend the bundle's credentials come from, for example 'keychain://...'. Empty means none.");
 }
 
 # §2 fs.allow — path prefixes at directory boundaries. mode "" = read-only,
 # "rw" = read-write. Empty/omitted list = deny all filesystem access.
 struct ConfinementFs $Traits.doc("Filesystem paths the bundle may use.") {
-  allow @0 :List(FsAllowEntry) $Traits.doc("Path prefixes the bundle may use. In cluster.toml an entry is a bare path (read-only) or a table with path and mode. Empty denies all filesystem access.");
+  allow @0 :List(FsAllowEntry) $Traits.doc("Path prefixes the bundle may use. Empty denies all filesystem access.");
 }
 struct FsAllowEntry $Traits.doc("One allowed path.") {
   path @0 :Text $Traits.doc("The path prefix.");

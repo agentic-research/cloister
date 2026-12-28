@@ -437,21 +437,16 @@ export interface Bundle {
    */
   perTenant: boolean;
 
-  /**
-   * cloister-a34edc: the §1 confinement facet (cloister/confinement/v1). Four fail-closed default-DENY dimensions (of the spec's five —
-   * §6 unixSocket is not declared here: it is derived from `ports` + `Cluster.connections`); BLAKE3-256 of its §7-canonical form is
-   * the `confinementDigest` committed to the bundle's Interlace identity.
-   * (Hand-mirrors `src/generated/cluster.zod.ts`; the dedup is bead cloister-204ac9.)
-   */
+  /** Retired (ADR-0078 §9): always its default, which grants nothing. A bundle declares what it needs. */
   confinement: Confinement;
 
   /**
    * Named inbound ports (ADR-0069 §1 / cloister-991e65). On microvm, each
    * exposed port lowers to a §6 bind grant with `guestPort` — §6 grants are
-   * derived from these and `Cluster.connections` by `cloister runtime plan`,
-   * never declared on `confinement` directly. Required (not optional like
-   * `Cluster.connections`) because bundle-drift-guard.ts holds Bundle structurally
-   * equal to the generated type; toml-to-cluster defaults it to `[]`.
+   * derived from these and `Cluster.connections` by `cloister runtime plan`.
+   * Required (not optional like `Cluster.connections`) because
+   * bundle-drift-guard.ts holds Bundle structurally equal to the generated
+   * type; toml-to-cluster defaults it to `[]`.
    */
   ports: readonly PortSpec[];
 
@@ -552,7 +547,7 @@ export interface PlacementPort {
   hostPort: number;
 }
 
-/** cloister/confinement/v1 §1 ConfinementManifest — see manifest/cluster.capnp. */
+/** Retired (ADR-0078 §9): the grants a bundle could declare, each denied by default. */
 export interface Confinement {
   fs: { allow: ReadonlyArray<{ path: string; mode: string }> };
   network: { allowHosts: readonly string[] };

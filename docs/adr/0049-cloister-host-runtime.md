@@ -147,6 +147,10 @@ This is "**one declaration, both planes**" — the declaration cannot drift from
 enforcement because both read the same nono policy. (Verify nono's TS surface
 before relying on it — see Open questions.)
 
+*Amended 2026-12-28:* a bundle declares no `confinement` facet. It declares
+what it needs, and a guest's grants are derived from that
+([ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md) §9).
+
 ### The four integration seams
 
 The runtime is "integrated," not standalone, precisely by these four seams:

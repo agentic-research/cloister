@@ -409,8 +409,11 @@ the rendered config, the lock and this repository's files say of it, and what
 this repository asks of its own clusters: each bundle declares a mode, a
 `process` bundle's reason names its exit (ADR-0080), and a tenant row reaches a
 bundle that an input runs in, the one of the row's name or one that runs once
-per tenant (Inv 7). It also holds a confinement facet to LLO's schema (Inv 11),
-which the CLI does not carry.
+per tenant (Inv 7). It also held a bundle's confinement facet to LLO's schema
+(Inv 11), which the CLI does not carry. *Amended again 2026-12-28:* no
+`cluster.toml` writes one
+([ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md) §9), so Inv 11
+is gone, and its number is not used again.
 
 Held by `cli/test/cluster/isolation.test.mjs`, `hosts.test.mjs` and
 `per-tenant-placements.test.mjs`.

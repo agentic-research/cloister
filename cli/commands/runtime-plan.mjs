@@ -43,7 +43,7 @@ import {
 } from "../lib/cluster/connections.mjs";
 import { workspaceAccess } from "../lib/cluster/workspace.mjs";
 import { STATE_PATH, stateName } from "../lib/cluster/state.mjs";
-import { EXECUTION_MODES } from "../lib/cluster/isolation.mjs";
+import { EXECUTION_MODES, NO_GRANT } from "../lib/cluster/isolation.mjs";
 import { CPU_PERIOD_US, bundleLimits, cpuQuotaUs } from "../lib/cluster/limits.mjs";
 
 /**
@@ -108,7 +108,7 @@ export function planOptions(given) {
 
 /**
  * Lower one bundle of an ALREADY VALIDATED cluster (the `parseTomlToCluster`
- * shape: `kind` is `{ external: {...} }`, confinement normalized), with the
+ * shape: `kind` is `{ external: {...} }`), with the
  * options `planOptions` checked and what the plan asks of the host.
  */
 export function buildLaunchPlan(cluster, lock, options) {
@@ -162,15 +162,6 @@ export function buildLaunchPlan(cluster, lock, options) {
     ? microvmRootfs(lock, pin, options)
     : oci.digest;
 
-  // Defense in depth: parseTomlToCluster already refuses this. §6 grants come
-  // only from declared ports and connections, never from the plan's input.
-  if (bundle.confinement?.unixSocket !== undefined) {
-    throw new Error(
-      `bundle ${JSON.stringify(options.bundle)} carries confinement.unixSocket; §6 grants ` +
-        `are derived from ports and connections, never written by hand`,
-    );
-  }
-
   // ADR-0069 / ADR-0070 §4 (cloister-991e65): declared ports + connections
   // lower to confinement/v1 §6 grants. The declarations were checked by
   // parseTomlToCluster; lowerChannels keeps its own refusals as defense
@@ -197,12 +188,10 @@ export function buildLaunchPlan(cluster, lock, options) {
       return options.nodePortReader({ bundles, env, readManifest: options.readManifest })(targetName, portName);
     },
   });
-  const baseConfinement = bundle.confinement;
-  // The key is added only when there is a grant, so a plan for a bundle with
-  // no declarations is byte-identical to one emitted before this lowering.
-  const confinement = grants.length > 0
-    ? { ...baseConfinement, unixSocket: { allow: grants } }
-    : baseConfinement;
+  // The plan grants what it derives and nothing else (ADR-0078 §9). The key is
+  // added only when there is a grant, so a plan for a bundle with no
+  // declarations is byte-identical to one emitted before this lowering.
+  const confinement = grants.length > 0 ? { ...NO_GRANT, unixSocket: { allow: grants } } : NO_GRANT;
 
   // A bundle that names a Worker has no variable for a connection: each row
   // bound to one is a service binding in its host's workerd config. One

@@ -375,12 +375,6 @@ const LINK_REFUSALS = [
       'Its host is what runs once per tenant, and "edge" is the process: declare it there (ADR-0089 §3)',
   ],
   [
-    "a confinement facet",
-    () => parse(host(), hosted({ after: '\n[bundles.confinement.network]\nallowHosts = ["example.com"]\n' })),
-    'bundle "tool" has kind "workerd", a Worker inside another bundle\'s workerd, and declares confinement.network. ' +
-      'A confinement facet confines a process, and "edge" is the process: declare it there (ADR-0089 §3)',
-  ],
-  [
     "a Worker name another bundle of the same host has",
     () => parse(host(), hosted(), hosted({ name: "tool-two", worker: "tool" })),
     'bundles "tool" and "tool-two" both name the Worker "tool" in the workerd of "edge". ' +

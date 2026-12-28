@@ -56,7 +56,7 @@ export const BundleSchema: z.ZodType<Bundle> = z.lazy(() =>
     hypervisorRationale: z.string().default(""),
     /** When true, one instance of the bundle is produced per tenant. Requires a tenantDispatch route. */
     perTenant: z.boolean().default(false),
-    /** What the bundle may touch: filesystem paths, egress hosts, one listener port, a credential source. Anything not allowed is denied. */
+    /** Retired: a value is refused. Declare what the bundle needs: its ports, connections, workspace and state. */
     confinement: ConfinementSchema,
     /** The bundle's named inbound ports. A connection refers to a port by name. */
     ports: z.array(PortSpecSchema).readonly().default([]),
@@ -357,7 +357,7 @@ export interface ExternalBundle {
   state: string;
 }
 
-/** What a bundle may touch. Every dimension denies by default. */
+/** Retired: a bundle declares what it needs, not what it may touch (ADR-0078 §9). */
 export const ConfinementSchema: z.ZodType<Confinement> = z.lazy(() =>
   z.object({
     /** Filesystem access. */
@@ -441,7 +441,7 @@ export interface PlacementSpec {
 /** Filesystem paths the bundle may use. */
 export const ConfinementFsSchema: z.ZodType<ConfinementFs> = z.lazy(() =>
   z.object({
-    /** Path prefixes the bundle may use. In cluster.toml an entry is a bare path (read-only) or a table with path and mode. Empty denies all filesystem access. */
+    /** Path prefixes the bundle may use. Empty denies all filesystem access. */
     allow: z.array(FsAllowEntrySchema).readonly().default([]),
   }).strict());
 

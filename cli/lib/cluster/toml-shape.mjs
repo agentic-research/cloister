@@ -116,12 +116,6 @@ export const TOML_SUGAR = Object.freeze({
     isTable(written)
       ? Object.entries(written).map(([name, row]) => ({ value: isTable(row) ? { ...row, name } : row, at: `${at}.${name}` }))
       : null,
-  // An fs.allow entry may be a bare path, which grants reading: "/srv/data"
-  // is `{ path = "/srv/data" }`.
-  "ConfinementFs.allow": (written, at) =>
-    Array.isArray(written)
-      ? written.map((entry, i) => ({ value: typeof entry === "string" ? { path: entry } : entry, at: `${at}[${i}]` }))
-      : null,
 });
 
 const isStruct = (schema) => schema?.type === "object" && isTable(schema.properties);

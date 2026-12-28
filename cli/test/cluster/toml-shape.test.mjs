@@ -51,12 +51,6 @@ const WRONG_TYPES = [
   ["a bundle's holdsCredential", file(bundle({ fields: 'holdsCredential = "KEY"' })), "bundles.0.holdsCredential"],
   ["a bundle's workerdServiceName", file(bundle({ fields: "workerdServiceName = 7" })), "bundles.0.workerdServiceName"],
   ["a bundle's hypervisorRationale", file(bundle({ fields: "hypervisorRationale = true" })), "bundles.0.hypervisorRationale"],
-  ["a bundle's confinement", file(bundle({ fields: 'confinement = "none"' })), "bundles.0.confinement"],
-  ["a confinement's fs.allow", file(bundle({ after: '[bundles.confinement.fs]\nallow = "/srv"' })), "bundles.0.confinement.fs.allow"],
-  ["an fs.allow entry's path", file(bundle({ after: "[bundles.confinement.fs]\nallow = [{ path = 1 }]" })), "bundles.0.confinement.fs.allow.0.path"],
-  ["a confinement's allowHosts", file(bundle({ after: '[bundles.confinement.network]\nallowHosts = "example.com"' })), "bundles.0.confinement.network.allowHosts"],
-  ["a confinement's port", file(bundle({ after: '[bundles.confinement.port]\nbind = "8080"' })), "bundles.0.confinement.port.bind"],
-  ["a confinement's credentialSource", file(bundle({ after: "[bundles.confinement]\ncredentialSource = 1" })), "bundles.0.confinement.credentialSource"],
   ["the inputs", file("", 'inputs = "probe"'), "inputs"],
   ["an input's ref", file("[inputs.probe]\nref = 1"), "inputs.0.ref"],
   ["an input's provides", file('[inputs.probe]\nref = "x"\nprovides = "cloister/mcp-tool/v1"'), "inputs.0.provides"],
@@ -171,13 +165,9 @@ test("a struct the file leaves out is an empty one, whose unions of words are th
   assert.deepEqual(tool.confinement, { fs: {}, network: {}, port: {} });
 });
 
-test("every other value is carried as written, and a bare fs.allow path is the row it stands for", () => {
-  const [tool] = capnpShape(parseToml(file(bundle({
-    fields: 'perTenant = "yes"',
-    after: '[bundles.confinement.fs]\nallow = ["/srv", { path = "/workspace", mode = "RW" }]',
-  })))).bundles;
+test("every other value is carried as written", () => {
+  const [tool] = capnpShape(parseToml(file(bundle({ fields: 'perTenant = "yes"' })))).bundles;
   assert.equal(tool.perTenant, "yes", "the schema refuses it, by its field");
-  assert.deepEqual(tool.confinement.fs.allow, [{ path: "/srv" }, { path: "/workspace", mode: "RW" }]);
 });
 
 test("a document of another definition is read in its shape, and each value of a map as the definition the map holds", () => {

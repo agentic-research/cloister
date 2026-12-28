@@ -109,7 +109,6 @@ test("a refused oneOf reports the branch of the value's type, and counts otherwi
   // Every branch's complaints together bury the useful one, and a bare count
   // says nothing of which field is wrong. A value of one branch's type is
   // written as that branch, so that branch's complaints are the ones reported.
-  // Inv 11 says each refusal of a confinement facet in these words.
   const schema = JSON.parse(read(ARTIFACTS[0].schema));
   const base = ARTIFACTS[0].produce();
   assert.deepEqual(validate({ ...base, port: { bind: 80 } }, schema), ["$.port.bind: 80 below minimum 1024"]);

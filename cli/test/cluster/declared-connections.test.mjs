@@ -497,13 +497,13 @@ for (const [label, edit, pattern] of typos) {
 
 // ── Hand-written §6 grants are refused (S2b) ─────────────────────────────
 
-test("confinement.unixSocket written by hand is refused by cluster:toml and by runtime plan", async () => {
+test("a §6 grant written by hand is refused by cluster:toml and by runtime plan", async () => {
   const toml = fixtureToml().replace(
     '[bundles.external]\nimage = "ghcr.io/example/orders:1"',
     '[bundles.confinement.unixSocket]\nallow = [{ path = "/tmp/x.sock", mode = "bind", guestPort = 1 }]\n\n[bundles.external]\nimage = "ghcr.io/example/orders:1"',
   );
   assert.notEqual(toml, fixtureToml(), "the fixture lost the text this test rewrites");
-  const pattern = /bundle "orders" declares confinement.unixSocket by hand\. §6 grants are derived from \[\[bundles\.ports\]\] and \[\[connections\]\]/;
+  const pattern = /bundle "orders" declares \[bundles\.confinement\], which is retired: .* In place of unixSocket, write the \[\[bundles\.ports\]\] and \[\[connections\]\] rows/;
   await assert.rejects(parseTomlToCluster(toml), pattern);
   await assert.rejects(plan(toml, "orders"), pattern);
 });

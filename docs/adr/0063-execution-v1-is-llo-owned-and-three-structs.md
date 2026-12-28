@@ -159,7 +159,11 @@ bypass ADR-0007 removed.
 - `RunGrant.confinementDigest` is *"the confinement/v1 digest that enforcement
   must match"* — the execution seam and cloister's existing confinement facet
   (`lint:bundle-isolation` Inv 11) are the same policy, digested. Reconciling
-  them is follow-up work, not a new decision.
+  them is follow-up work, not a new decision. *Amended 2026-12-28:* a bundle
+  declares no facet
+  ([ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md) §9), so its
+  launch plan holds the one statement of its confinement there is: the §6
+  sockets derived from its ports and connections, and nothing else.
 
 ## Alternatives considered
 
