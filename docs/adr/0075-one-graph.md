@@ -1223,6 +1223,13 @@ recipes do not yet. Holding them to it is ADR-0090 §8's.
 its connection's binding. What this section decides holds for an input that
 runs in none, as canonical-hours does (`CANONICAL_HOURS_MCP`).
 
+*Amended 2026-12-29:* `cloister init`, `cluster generate` and `cluster up` say
+which inputs run in no bundle, on standard error (`unplacedInputs`, beside
+`inputBindings`). A cluster that declared one started with every bundle up,
+served none of that input's tools, and said nothing of it. It is no refusal,
+since a run on this host gives such an input its address
+(`task serve:local`).
+
 ### 18. Amendment (2026-12-10): a request through a connection is addressed to what its host dials
 
 **What was wrong.** A Worker reaches a binding with a request, and workerd

@@ -283,7 +283,7 @@ export async function runInit(opts, runOpts = {}) {
   log("");
   log("  # …or without go-task:");
   log("  cloister cluster up --dir .");
-  if (generated.noLease !== null) warn(`cloister init: ${generated.noLease}`);
+  for (const note of generated.notes) warn(`cloister init: ${note}`);
 
   return written;
 }

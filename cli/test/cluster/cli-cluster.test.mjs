@@ -52,7 +52,7 @@ function generatedBodies(root) {
   ].map((file) => [file, readFileSync(join(root, file), "utf8")]));
 }
 
-test("generate and up say when the gateway can check no lease, up before it starts anything; --check does not", async (t) => {
+test("generate and up say what the cluster lacks, up before it starts anything; --check does not", async (t) => {
   const root = generationDir(t);
   const events = [];
   const run = (...argv) => main([...argv, "--dir", root], {
@@ -63,26 +63,34 @@ test("generate and up say when the gateway can check no lease, up before it star
     exec: (...asked) => { events.push(["exec", ...asked]); return { status: 1, stdout: "", stderr: "no engine here" }; },
     spawn: () => assert.fail("no engine answers, so nothing is started"),
   });
-  const said = (command) => `cloister cluster ${command}: the gateway refuses every request that needs a lease (`;
+  const LEASE = "the gateway refuses every request that needs a lease (";
+  // This repository's cluster declares one input that runs in no bundle.
+  const UNPLACED = 'input "canonical-hours" runs in no bundle: ';
+  /** Which of the two `command` said in `lines`, in order. */
+  const said = (command, lines = events) => lines.flatMap((line) => [LEASE, UNPLACED].filter((start) => String(line).startsWith(`cloister cluster ${command}: ${start}`)));
 
   assert.equal(await run("generate"), 0);
-  assert.equal(events.filter((line) => line.startsWith(said("generate"))).length, 1);
+  assert.deepEqual(said("generate"), [LEASE, UNPLACED]);
+  events.length = 0;
   assert.equal(await run("generate", "--check"), 0);
-  assert.equal(events.filter((line) => line.includes("needs a lease")).length, 1, "--check says whether the files are current");
+  assert.deepEqual(said("generate"), [], "--check says whether the files are current");
 
   events.length = 0;
   assert.equal(await run("up"), 1);
-  assert.ok(events[0].startsWith(said("up")), String(events[0]));
+  assert.deepEqual(said("up"), [LEASE, UNPLACED]);
+  assert.deepEqual(said("up", events.slice(0, 2)), [LEASE, UNPLACED], "before the engine is asked for anything");
 
-  // Given the key, neither says it.
+  // Given the key, neither says that it lacks one.
   const toml = join(root, "cluster.toml");
   writeFileSync(toml, editToml(readFileSync(toml, "utf8"), (doc) => {
     bundleIn(doc, "cloister-router").external.env.push({ name: "INTERLACE_ROOT_PUBKEY", value: randomBytes(32).toString("base64") });
   }));
   events.length = 0;
   assert.equal(await run("generate"), 0);
+  assert.deepEqual(said("generate"), [UNPLACED]);
+  events.length = 0;
   assert.equal(await run("up"), 1);
-  assert.deepEqual(events.filter((line) => String(line).includes("needs a lease")), []);
+  assert.deepEqual(said("up"), [UNPLACED]);
 });
 
 test("generate makes what a cluster directory runs from, from cluster.toml, and is byte-idempotent", async (t) => {

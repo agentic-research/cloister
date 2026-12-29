@@ -37,7 +37,8 @@ into the lock: the group's names as its `claims`, no prefix, and the
 input's two bindings.
 
 canonical-hours runs on Node via eve, in no bundle of this cluster, so no
-placement runs it. Under workerd the gateway reaches it through
+placement runs it, and `cloister cluster generate` and `cluster up` say so.
+Under workerd the gateway reaches it through
 `CANONICAL_HOURS_MCP`: `task cluster:toml` writes that binding and an
 external service, `cloister.CANONICAL_HOURS_MCP`, into
 `gateway/config.capnp` from the input's `serviceBinding`
