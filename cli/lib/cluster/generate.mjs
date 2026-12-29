@@ -13,6 +13,7 @@ import { ociPins } from "../oci-artifact.mjs";
 import { GATEWAY_CONFIG_FILE, renderGatewayConfig } from "./gateway-config.mjs";
 import { gatewayHost } from "./gateway-host.mjs";
 import { noLeaseAdmitted } from "./lease-authority.mjs";
+import { unplacedInputs } from "./workerd-bindings.mjs";
 
 export class ClusterGenerationError extends Error {}
 
@@ -133,9 +134,11 @@ export async function generateClusterArtifacts({
   return {
     root: resolvedRoot,
     cluster,
-    // What the operator is told when the gateway these files start can check
-    // no lease, or null (ADR-0053, amended 2026-12-27). A caller says it.
-    noLease: noLeaseAdmitted(cluster, JSON.parse(gateway)),
+    // What the operator is told that the cluster these files start lacks, a
+    // sentence each: what its gateway checks a lease with (ADR-0053, amended
+    // 2026-12-27), and each input nothing starts (ADR-0075 §17). None of it is
+    // a reason to refuse them. A caller says it.
+    notes: [noLeaseAdmitted(cluster, JSON.parse(gateway)), ...unplacedInputs(cluster)].filter((note) => note !== null),
     files: {
       toml: paths.toml,
       gateway: paths.gateway,
@@ -160,14 +163,14 @@ export async function generateClusterArtifacts({
  * cluster.compose.yaml is `composeDrift`'s (compose-up.mjs), and a
  * cluster.toml not in canonical form is no reason to refuse a run.
  *
- * Beside them it gives what the operator is told of a gateway that can check
- * no lease (`noLeaseAdmitted`), which is no reason to refuse a start: a new
- * cluster's notme makes its key when it first runs.
+ * Beside them it gives what the operator is told that the cluster lacks,
+ * which is no reason to refuse a start: a new cluster's notme, for one, makes
+ * the key a lease is checked under when it first runs.
  *
  * Throws ClusterGenerationError for a cluster.toml the render refuses.
  *
  * @param {{root: string, env?: Record<string, string | undefined>, template?: URL | string}} run
- * @returns {Promise<{stale: string[], noLease: string | null}>} `stale` holds one sentence for each stale file
+ * @returns {Promise<{stale: string[], notes: string[]}>} `stale` holds one sentence for each stale file
  */
 export async function gatewayDrift({ root, env = process.env, template = GATEWAY_TEMPLATE }) {
   const result = await generateClusterArtifacts({ root, check: true, env, warn: () => {}, template });
@@ -184,5 +187,5 @@ export async function gatewayDrift({ root, env = process.env, template = GATEWAY
       : "cluster.toml and cluster.lock.toml render now";
     return `${name} is not what ${from}. ${generate} writes it (ADR-0090)`;
   });
-  return { stale, noLease: result.noLease };
+  return { stale, notes: result.notes };
 }

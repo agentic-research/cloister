@@ -46,7 +46,7 @@
 // names costs about 1.5 MB of memory and no measurable start time.
 
 import { lex, lineOf, lineStart, markerLines } from "./capnp-text.mjs";
-import { hostNameIn, inputHosts } from "./hosts.mjs";
+import { GATEWAY_WORKER, hostNameIn, inputHosts } from "./hosts.mjs";
 import { bindingNameProblem, externalServiceName, workerConnections } from "./worker-connections.mjs";
 import { noNetworkServiceLines } from "./workerd-no-network.mjs";
 
@@ -202,6 +202,26 @@ export function inputBindings(cluster, names) {
     rows.set(name, { inputs: [input.name], worker, host, name, service });
   }
   return [...rows.values()];
+}
+
+/**
+ * What the operator of `cluster` is told of each input that runs in no bundle
+ * (`inputBindings`), a sentence each: no placement starts it, and none gives
+ * the gateway its address. That is no fault in the declaration, since a run on
+ * this host gives the address (`task serve:local`), so a command that renders
+ * a cluster or starts one says it, and refuses nothing (ADR-0075 §17, amended
+ * 2026-12-29).
+ *
+ * Empty where every input runs in a bundle, and where no bundle runs the
+ * gateway, whose peers' addresses are then given where it runs.
+ *
+ * @param {object} cluster the parsed cluster.toml
+ * @returns {string[]}
+ */
+export function unplacedInputs(cluster) {
+  return inputBindings(cluster, [GATEWAY_WORKER]).flatMap(({ inputs }) => inputs).map((name) =>
+    `input "${name}" runs in no bundle: no placement starts it or gives the gateway its address, so its tools are not served. ` +
+    `To serve them, declare a bundle that runs it and a connection to that bundle (ADR-0075 §17)`);
 }
 
 /**
