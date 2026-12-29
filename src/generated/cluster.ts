@@ -61,7 +61,7 @@ export const cluster: Cluster = {
         "external": {
           "image": "cloister:0.1.0",
           "ipcSocket": "",
-          "httpPort": 8787,
+          "httpPort": 0,
           "args": [
             "serve",
             "--experimental",
@@ -151,7 +151,7 @@ export const cluster: Cluster = {
         "external": {
           "image": "",
           "ipcSocket": "",
-          "httpPort": 8788,
+          "httpPort": 0,
           "args": [],
           "env": [],
           "entryPoint": "",
@@ -226,7 +226,7 @@ export const cluster: Cluster = {
         "external": {
           "image": "",
           "ipcSocket": "",
-          "httpPort": 7532,
+          "httpPort": 0,
           "args": [
             "serve",
             "--http",
@@ -284,7 +284,7 @@ export const cluster: Cluster = {
         "external": {
           "image": "",
           "ipcSocket": "",
-          "httpPort": 8383,
+          "httpPort": 0,
           "args": [
             "serve",
             "--transport",
@@ -359,7 +359,7 @@ export const cluster: Cluster = {
         "external": {
           "image": "",
           "ipcSocket": "",
-          "httpPort": 8384,
+          "httpPort": 0,
           "args": [
             "daemon",
             "--source",

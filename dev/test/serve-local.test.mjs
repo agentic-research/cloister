@@ -593,9 +593,7 @@ test("task serve:local serves this checkout's gateway on this host's loopback al
     const port = await freePort();
     const { name: gatewayName } = gatewayHost(await rootCluster());
     const toml = editToml(readFileSync(join(ROOT, "cluster.toml"), "utf8"), (doc) => {
-      const host = bundleIn(doc, gatewayName);
-      host.external.httpPort = port;
-      named(host.ports, "mcp", "ports").port = port;
+      named(bundleIn(doc, gatewayName).ports, "mcp", "ports").port = port;
     });
     const { worker: gateway } = evalGatewayConfig(join(ROOT, GATEWAY_CONFIG_FILE), ROOT).services.find((s) => s.name === GATEWAY_WORKER);
     const worker = [WORKER, ...gateway.durableObjectNamespaces.map((n) => `export class ${n.className} extends Store {}`)].join("\n");

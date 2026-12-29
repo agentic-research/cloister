@@ -240,7 +240,7 @@ import { isRecord } from "../src/wire/json-object.ts";
 import { isCanonicalAbsolutePath } from "../cli/lib/canonical-path.mjs";
 import { linkedImages, ociPins } from "../cli/lib/oci-artifact.mjs";
 import { assertHosts, envRowsOf, gatewayValueRows, hostNameIn, inputHosts, insideHost, isHosted } from "../cli/lib/cluster/hosts.mjs";
-import { isServiceTarget } from "../cli/lib/cluster/connections.mjs";
+import { isServiceTarget, isSocketPort } from "../cli/lib/cluster/connections.mjs";
 import { STATE_PATH, stateName } from "../cli/lib/cluster/state.mjs";
 import { GATEWAY_CONFIG_FILE, HELPER_TOKEN_BINDING, KEY_SOURCE_BINDING, keySourceVariable } from "../cli/lib/cluster/gateway-config.mjs";
 import { GATEWAY_WORKER, gatewayHost } from "../cli/lib/cluster/gateway-host.mjs";
@@ -421,13 +421,12 @@ function checkInvariant18(cluster, host, template, config, violations) {
 //   (c) an edge inside a host whose config this rail does not read is
 //       refused. The graph reads it `none`, since nothing renders the config
 //       its binding would be in, so it is declared and carried by nothing;
-//   (d) every listener the host declares is a socket the config serves: each
-//       `[[bundles.ports]]` row, its `ipcSocket` and its `httpPort`. A caller
+//   (d) every port the host declares is a socket the config serves. A caller
 //       sent to one the config does not serve reaches nothing, and a
-//       placement gives it what the process never uses: compose mounts an
-//       `ipcSocket`'s directory into the container. (b) holds the config to
-//       the declaration, and (d) the declaration to the config, so the two
-//       name the same listeners.
+//       placement gives it what the process never uses: compose mounts a
+//       socket's directory into the container. (b) holds the config to the
+//       declaration, and (d) the declaration to the config, so the two name
+//       the same listeners.
 //
 // What the process opens beside its config (workerd's `--debug-port`, for
 // one) is on its command line, which cluster.toml declares and the graph
@@ -540,9 +539,8 @@ function checkInvariant19(cluster, host, template, config, violations) {
   const regenerate = `The file is not what cluster.toml renders: run \`cloister cluster generate\`.`;
   const own = byName.get(host);
   const ports = own.ports ?? [];
-  const declaredPorts = ports.length === 0
-    ? "no port"
-    : ports.map((p) => `"${p.name}" (${(p.socket ?? "") !== "" ? `socket ${p.socket}` : p.port})`).join(", ");
+  const portNamed = (p) => `"${p.name}" (${isSocketPort(p) ? `socket ${p.socket}` : p.port})`;
+  const declaredPorts = ports.length === 0 ? "no port" : ports.map(portNamed).join(", ");
   sockets.forEach((socket, i) => {
     const what = `lint-bundle-isolation: socket ${JSON.stringify(socket.name ?? "")} (sockets[${i}]) in ${GATEWAY_CONFIG_FILE}`;
     const serves = typeof socket.service === "string" ? socket.service : socket.service?.name;
@@ -555,8 +553,8 @@ function checkInvariant19(cluster, host, template, config, violations) {
     }
     const address = socketAddress(socket.address);
     const held = "path" in address
-      ? ports.some((p) => (p.socket ?? "") !== "" && p.socket === address.path)
-      : "port" in address && ports.some((p) => (p.socket ?? "") === "" && p.port === address.port);
+      ? ports.some((p) => isSocketPort(p) && p.socket === address.path)
+      : "port" in address && ports.some((p) => !isSocketPort(p) && p.port === address.port);
     if (held) return;
     violations.push(
       `${what} ` +
@@ -568,30 +566,21 @@ function checkInvariant19(cluster, host, template, config, violations) {
     );
   });
 
-  // (d) every listener the host declares is a socket the config serves. A
-  // listener is a path or a port number, compared as written, as in (b).
-  const ext = own.kind?.external ?? {};
-  const listeners = new Map();
-  const listen = (key, field) => listeners.set(key, [...(listeners.get(key) ?? []), field]);
-  for (const p of ports) {
-    if ((p.socket ?? "") !== "") listen(`unix:${p.socket}`, `port "${p.name}" (socket ${p.socket})`);
-    else listen(`tcp:${p.port}`, `port "${p.name}" (${p.port})`);
-  }
-  if ((ext.ipcSocket ?? "") !== "") listen(`unix:${ext.ipcSocket}`, `ipcSocket ${JSON.stringify(ext.ipcSocket)}`);
-  if ((ext.httpPort ?? 0) > 0) listen(`tcp:${ext.httpPort}`, `httpPort ${ext.httpPort}`);
+  // (d) every port the host declares is a socket the config serves, compared
+  // as written, as in (b).
   const served = new Set(sockets.flatMap((socket) => {
     const address = socketAddress(socket.address);
     return "path" in address ? [`unix:${address.path}`] : "port" in address ? [`tcp:${address.port}`] : [];
   }));
-  for (const [key, fields] of listeners) {
-    if (served.has(key)) continue;
+  for (const p of ports) {
+    if (served.has(isSocketPort(p) ? `unix:${p.socket}` : `tcp:${p.port}`)) continue;
     violations.push(
-      `lint-bundle-isolation: "${host}" declares ${fields.join(" and ")}, and no socket in ${GATEWAY_CONFIG_FILE} listens there ${cite}. ` +
-      `A caller sent there reaches nothing. What "${host}" declares it listens on is what its config serves: the render ` +
-      `writes a socket for each [[bundles.ports]] row, and refuses an ipcSocket or httpPort that is none of them. ${regenerate}`,
+      `lint-bundle-isolation: "${host}" declares port ${portNamed(p)}, and no socket in ` +
+      `${GATEWAY_CONFIG_FILE} listens there ${cite}. A caller sent there reaches nothing. The render writes a socket for each ` +
+      `[[bundles.ports]] row. ${regenerate}`,
     );
   }
-  return { edges, hosted: hostedBundles.length, sockets: sockets.length, listeners: listeners.size };
+  return { edges, hosted: hostedBundles.length, sockets: sockets.length, listeners: ports.length };
 }
 
 /**
@@ -1989,11 +1978,12 @@ function checkInvariant12(workerSvc, bundleName, config, violations) {
 }
 
 /**
- * Inv 14 (cloister-d8e8fb) — a bundle's tier, kind, httpPort and ipcSocket must
- * AGREE with what the producing input declares about it.
+ * Inv 14 (cloister-d8e8fb) — a bundle's tier, kind and ports must AGREE with
+ * what the producing input declares about it: its `httpPort` is the number of
+ * one of the bundle's ports, and its `ipcSocket` the socket of one.
  *
- * cluster.toml restates these by hand for notme's two bundles, and until now
- * nothing checked them. That is the exact shape cloister-cb735c measured for
+ * cluster.toml restates these by hand for a bundle whose producer states them
+ * too, as notme does. That is the exact shape cloister-cb735c measured for
  * images: two statements of one fact, only one of which tracks the upstream.
  * Inv 10 rails the image half; this rails the rest.
  *
@@ -2012,23 +2002,22 @@ function checkInvariant14(cluster, ociByBundle, warnings) {
   for (const b of cluster.bundles ?? []) {
     const declared = ociByBundle.get(b.name);
     if (!declared) continue;
-    const ext = "external" in b.kind ? b.kind.external : null;
-
-    const rows = [
-      ["tier", b.tier, declared.declaredTier],
-      ["kind", "external" in b.kind ? "external" : Object.keys(b.kind)[0], declared.declaredKind],
-      ["httpPort", ext?.httpPort ?? null, declared.declaredHttpPort ?? null],
-      ["ipcSocket", ext?.ipcSocket || null, declared.declaredIpcSocket || null],
-    ];
-    for (const [field, ours, theirs] of rows) {
+    const ports = b.ports ?? [];
+    const quoted = (values) => values.map((value) => JSON.stringify(value)).join(", ");
+    for (const [field, says, ours, theirs] of [
+      ["tier", "tier", [b.tier], declared.declaredTier],
+      ["kind", "kind", ["external" in b.kind ? "external" : Object.keys(b.kind)[0]], declared.declaredKind],
+      ["httpPort", "port", ports.filter((p) => !isSocketPort(p) && p.port > 0).map((p) => p.port), declared.declaredHttpPort],
+      ["ipcSocket", "socket", ports.filter(isSocketPort).map((p) => p.socket), declared.declaredIpcSocket],
+    ]) {
       // Absent on either side is "not stated", not "disagrees" — a producer may
       // legitimately declare fewer facts than the operator configures.
-      if (theirs === null || theirs === undefined || theirs === "") continue;
-      if (ours === null || ours === undefined || ours === "") continue;
-      if (String(ours) === String(theirs)) continue;
+      const stated = ours.filter((value) => value !== null && value !== undefined && value !== "");
+      if (theirs === null || theirs === undefined || theirs === "" || stated.length === 0) continue;
+      if (stated.includes(theirs)) continue;
       warnings.push(
-        `bundle "${b.name}" declares ${field}=${JSON.stringify(ours)} but its producing ` +
-        `input declares ${JSON.stringify(theirs)}. Two statements of one fact, and only ` +
+        `bundle "${b.name}" declares ${says} ${quoted(stated)}, and its producing ` +
+        `input declares ${field}=${JSON.stringify(theirs)}. Two statements of one fact, and only ` +
         `the producer's tracks the upstream. If the operator's value is deliberate, it ` +
         `stays — this is a warning, not a refusal — but it should be deliberate ` +
         `(Inv 14, cloister-d8e8fb).`,

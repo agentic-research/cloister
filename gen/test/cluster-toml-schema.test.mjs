@@ -209,6 +209,16 @@ const WITHHELD_CASES = {
     refusal: /^bundle "mache" declares \[bundles\.confinement\], which is retired: no placement applied it\. A bundle declares what it needs, and each placement gives it that or refuses it \(ADR-0078 §9\)\. In place of fs, [^.]* in \[bundles\.external\]\. Remove \[bundles\.confinement\]$/,
     unreached: "Confinement",
   },
+  "ExternalBundle.ipcSocket": {
+    toml: `${BASE}\n[[bundles]]\nname = "side"\nkind = "external"\ntier = "cluster"\n[bundles.external]\nipcSocket = ""\n`,
+    schemaErrors: ['$.bundles[1].external: unexpected property "ipcSocket"'],
+    refusal: /^cluster\.toml sets ipcSocket, which is retired: a \[\[bundles\.ports\]\] row says where a bundle listens \(ADR-0075 §22\)\.\n {2}bundle "side": remove ipcSocket = ""$/,
+  },
+  "ExternalBundle.httpPort": {
+    toml: `${BASE}\n[[bundles]]\nname = "side"\nkind = "external"\ntier = "cluster"\n[bundles.external]\nhttpPort = 0\n`,
+    schemaErrors: ['$.bundles[1].external: unexpected property "httpPort"'],
+    refusal: /^cluster\.toml sets httpPort, which is retired: a \[\[bundles\.ports\]\] row says where a bundle listens \(ADR-0075 §22\)\.\n {2}bundle "side": remove httpPort = 0$/,
+  },
   "InputSpec.requiresSessionRetired": {
     toml: `${BASE}\n[inputs.probe]\nref = "x"\nrequiresSessionRetired = true\n`,
     schemaErrors: ['$.inputs.probe: unexpected property "requiresSessionRetired"'],

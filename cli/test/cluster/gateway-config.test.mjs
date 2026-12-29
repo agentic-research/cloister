@@ -395,8 +395,6 @@ test("a cluster whose gateway host its config cannot serve is refused, naming th
     ["no port", withHost((b) => ({ ...b, ports: [] })), /bundle "gateway" runs the gateway and declares no port, so its config would serve nothing/],
     ["a port no workerd socket speaks", withHost((b) => ({ ...b, ports: [{ ...b.ports[0], appProtocol: "art.grpc" }] })), /its port "http" speaks "art\.grpc"\. Its config serves each port with a workerd socket, which speaks HTTP\/1\.1/],
     ["a port with neither a number nor a socket", withHost((b) => ({ ...b, ports: [{ ...b.ports[0], port: 0 }] })), /its port "http" has no number and no socket/],
-    ["an httpPort that is no port", withHost((b) => ({ ...b, kind: { external: { ...b.kind.external, httpPort: 9999 } } })), /its httpPort 9999 is none of its ports/],
-    ["an ipcSocket that is no port", withHost((b) => ({ ...b, kind: { external: { ...b.kind.external, ipcSocket: "/run/x.sock" } } })), /its ipcSocket "\/run\/x\.sock" is none of its ports/],
   ];
   for (const [label, cluster, message] of cases) assert.throws(() => renderGatewayConfig(BASE, cluster, NO_NAMES), message, label);
 });

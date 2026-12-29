@@ -132,8 +132,11 @@ test("a connection to a socket port mounts its directory into the two ends and n
   assert.deepEqual(listOf(yaml, "store", "networks"), ["solo-store"]);
 });
 
+/** A port of a bundle's own, on a socket in the directory store's is in, that no connection reaches. */
+const BESIDE = portRow({ name: "own", socket: "/run/t/store/o.sock", expose: "none" });
+
 test("minStrength capability is refused when another bundle mounts the socket's directory, and names it", async () => {
-  const other = { external: { ipcSocket: "/run/t/store/o.sock" } };
+  const other = { after: BESIDE };
   await assert.rejects(
     (async () => emitCompose(await parseTomlToCluster(fixture({ other, connections: connectionRows({ minStrength: "capability" }) }))))(),
     /connection "store" \(api → store\) for env "compose": minStrength "capability" is not met\. "other" also mounts \/run\/t\/store, with no connection to \/run\/t\/store\/s\.sock, which makes the edge's strength "none"/,
@@ -142,11 +145,10 @@ test("minStrength capability is refused when another bundle mounts the socket's 
   assert.deepEqual(listOf(emitCompose(await parseTomlToCluster(fixture({ other }))), "other", "volumes"), ["uds-run-t-store:/run/t/store"]);
 });
 
-test("a socket port at the ipcSocket path is that listener: one bind, one directory, reached by every connection to it alike", async () => {
+test("a socket port is one bind in one directory, reached by every connection to it alike", async () => {
   // Two sources reach store.rpc, each by a connection of its own, read
   // through an env row bound to it (ADR-0075 §9).
   const c = await parseTomlToCluster(fixture({
-    store: { external: { ipcSocket: SOCK }, after: portRow({ name: "rpc", socket: SOCK }) },
     other: { env: envRow({ name: "OTHER_SOCK", connection: "store" }) },
     tail: connectionRows({ from: "other" }),
   }));
@@ -159,8 +161,8 @@ test("a socket port at the ipcSocket path is that listener: one bind, one direct
   assert.deepEqual(listOf(yaml, "other", "volumes"), ["uds-run-t-store:/run/t/store"]);
 });
 
-test("one socket is bound by one bundle, whichever field declares it", async () => {
-  const c = await parseTomlToCluster(fixture({ other: { external: { ipcSocket: SOCK } } }));
+test("one socket is bound by one bundle", async () => {
+  const c = await parseTomlToCluster(fixture({ other: { after: portRow({ name: "own", socket: SOCK, expose: "none" }) } }));
   assert.throws(() => socketPlan(c), /bundles "store" and "other" both bind \/run\/t\/store\/s\.sock\. A socket is bound by one bundle/);
   assert.throws(() => emitCompose(c), /both bind/);
 });
@@ -172,14 +174,14 @@ test("one socket is bound by one bundle, whichever field declares it", async () 
  * binding. Each part can be replaced.
  */
 function perTenant({
-  storeExternal = {},
+  storePorts = portRow({ name: "rpc", socket: SOCK }),
   apiEnv = envRow({ name: "T_ALICE", connection: "t-alice" }) + envRow({ name: "T_BOB", connection: "t-bob" }),
   connections = connectionRows({ name: "t-alice" }) + connectionRows({ name: "t-bob" }),
   tenants = [["alice", "T_ALICE"], ["bob", "T_BOB"]],
 } = {}) {
   const tail = rows("routes", { kind: "tenantDispatch", path: "/" }) +
     tenants.map(([name, binding]) => rows("routes.tenantDispatch.tenants", { binding, matchValue: `${name}.example`, mode: "sni", name })).join("");
-  return { store: { top: { perTenant: true }, external: storeExternal, after: portRow({ name: "rpc", socket: SOCK }) }, api: { env: apiEnv }, connections, tail };
+  return { store: { top: { perTenant: true }, after: storePorts }, api: { env: apiEnv }, connections, tail };
 }
 
 const ALICE = "/run/t/store/alice/s.sock";
@@ -290,8 +292,8 @@ test("two connections from one bundle to one perTenant port that name no tenant 
 });
 
 test("a perTenant bundle binds one socket: each tenant's container is handed one path", async () => {
-  const c = await parseTomlToCluster(fixture(perTenant({ storeExternal: { ipcSocket: "/run/t/store/a.sock" } })));
-  assert.throws(() => socketPlan(c), /bundle "store" runs one container per tenant and binds 2 sockets \(ipcSocket, port "rpc" socket\)\. Each tenant's container is handed one path to bind, TENANT_SOCKET/);
+  const c = await parseTomlToCluster(fixture(perTenant({ storePorts: portRow({ name: "rpc", socket: SOCK }) + BESIDE })));
+  assert.throws(() => socketPlan(c), /bundle "store" runs one container per tenant and binds 2 sockets \(port "rpc" socket, port "own" socket\)\. Each tenant's container is handed one path to bind, TENANT_SOCKET/);
 });
 
 test("the emitter refuses a path on a socket's env row even when handed a cluster no parser checked", async () => {
@@ -309,7 +311,7 @@ test("the graph holds a connection to a socket port by who mounts its directory"
   assert.match(held.carrier, /port "rpc", socket \/run\/t\/store\/s\.sock$/);
   assert.match(held.why, /\/run\/t\/store is mounted only into "store" and its declared caller "api"/);
 
-  const shared = edgeOf(clusterGraph(await parseTomlToCluster(fixture({ other: { external: { ipcSocket: "/run/t/store/o.sock" } } })), "compose"));
+  const shared = edgeOf(clusterGraph(await parseTomlToCluster(fixture({ other: { after: BESIDE } })), "compose"));
   assert.equal(shared.strength, "none");
   assert.match(shared.why, /"other" also mounts \/run\/t\/store .* with no connection to this socket, and can open it/);
 });

@@ -61,8 +61,12 @@ export function headerOf(text) {
   return first?.commentBefore == null ? [] : commentLines(first.commentBefore);
 }
 
-/** A comment the YAML parser keeps, as the lines it was written as, without the space a writer puts after each `#`. */
-const commentLines = (comment) => comment.split("\n").map((line) => (line.startsWith(" ") ? line.slice(1) : line));
+/**
+ * A comment the YAML parser keeps, as the lines it was written as, without the
+ * space a writer puts after each `#`. The parser keeps a blank line after a
+ * comment as an empty line of it, and a `#` with nothing after it as a space.
+ */
+const commentLines = (comment) => comment.split("\n").filter((line) => line !== "").map((line) => (line.startsWith(" ") ? line.slice(1) : line));
 
 /** Each comment a node of a parsed YAML document holds, at any depth, in the order the stream holds them. */
 function commentsOf(node) {

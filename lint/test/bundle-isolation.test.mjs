@@ -204,10 +204,6 @@ function runLint(workDir, clusterTsPath, lockfilePath) {
 //                         a host's sockets against them). The bundle that runs
 //                         the gateway serves at least one, so its default is
 //                         "http", at 8787; any other bundle's is none.
-//   ipcSocket, httpPort — optional, "" and 0 by default. An external bundle's
-//                         listeners beside its port rows: Inv 19 (d) holds a
-//                         host's to the sockets its config serves, so a
-//                         fixture declares one only when its config serves it.
 //   env                 — optional. Env rows of the bundle's own, after the
 //                         one each connection from it adds. On the bundle
 //                         that runs the gateway, a row bound to no connection
@@ -263,8 +259,6 @@ function clusterTs({ bundles, connections = [], inputs = [], routes = [] }) {
       executionModeRationale = "test exemption rationale (cloister-000000)",
       host,
       ports,
-      ipcSocket = "",
-      httpPort = 0,
       // ADR-0078 §4: the state the bundle keeps across runs, or "" for none.
       state = "",
       env = [],
@@ -294,8 +288,6 @@ function clusterTs({ bundles, connections = [], inputs = [], routes = [] }) {
             image,
             executionMode,
             executionModeRationale,
-            ipcSocket,
-            httpPort,
             args: [],
             env: [...envRows(connections, name), ...env],
             state,
@@ -2556,10 +2548,11 @@ test("Inv 12 — cross-worker serviceName naming a nonexistent worker is rejecte
 
 // ── Inv 14: the producer's per-bundle facts vs what cluster.toml restates ──
 //
-// cloister-d8e8fb. cluster.toml hand-restates tier, kind and the wire fact
-// (httpPort / ipcSocket) for notme's two bundles. Nothing checked them, which is
-// the same shape cloister-cb735c measured for images — two statements of one
-// fact, only one of which tracks the upstream. Inv 10 rails the image half.
+// cloister-d8e8fb. cluster.toml states by hand the tier, the kind and the ports
+// of a bundle whose producer states them too, as notme does. Nothing compared
+// the two, which is the same shape cloister-cb735c measured for images — two
+// statements of one fact, only one of which tracks the upstream. Inv 10 rails
+// the image half.
 
 test("Inv 14 holds on the SHIPPED tree — not just on fixtures", async () => {
   // Non-vacuity of the useful kind: the invariant is asserted against the real
@@ -2592,12 +2585,51 @@ test("Inv 14 FIRES when the operator's value disagrees with the producer's", asy
       cwd: REPO_ROOT, encoding: "utf8", env: { ...process.env, CLOISTER_LOCKFILE: lockPath },
     });
     const out = `${r.stdout}${r.stderr}`;
-    assert.match(out, /Inv 14/, "a disagreeing fact must be reported");
-    assert.match(out, /httpPort/, "…naming the field that disagrees");
-    assert.match(out, /9999/, "…and both values, so the operator can decide which is right");
+    // The field that disagrees, and both values, so the operator can decide
+    // which is right.
+    assert.match(out, /bundle "notme-identity" declares port 8788, and its producing input declares httpPort=9999\. [^\n]*\(Inv 14, cloister-d8e8fb\)/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("Inv 14 holds a listener the producer declares to the bundle's ports of its kind: one of them is that listener, and a bundle with none states nothing", () => {
+  const TOOL = { name: "tool", tier: "cluster" };
+  const HTTP = { name: "http", port: 8080 };
+  const ADMIN = { name: "admin", port: 9090 };
+  const RPC = { name: "rpc", socket: "/run/tool/rpc.sock" };
+  const CONTROL = { name: "control", socket: "/run/tool/control.sock" };
+  /** What the rail warns of when `tool` serves `ports` and its producer declares `field` of it. */
+  const warned = (ports, field, tool = TOOL, config = { workers: [{ name: "cloister", bindings: [] }] }) => {
+    const scenario = makeScenario({
+      clusterTs: clusterTs({ bundles: [GATEWAY, { ...tool, ports }], inputs: [{ name: "tool" }] }),
+      configCapnp: configCapnp(config),
+    });
+    try {
+      const lockfile = resolve(scenario.workDir, "cluster.lock.toml");
+      writeFileSync(lockfile,
+        'schema = "cloister/lockfile/v2"\ncluster = "test"\nversion = "0.0.1"\n' +
+        `[[inputs.tool.ociBundles]]\nbundle = "tool"\nidentifier = "ghcr.io/x/tool"\ndigest = "sha256:${"a".repeat(64)}"\n${field}\n`,
+      );
+      const r = runLint(scenario.workDir, scenario.clusterTsPath, lockfile);
+      assert.equal(r.status, 0, r.stderr);
+      return r.stderr.split("\n").filter((line) => line.includes("Inv 14")).map((line) => /declares .*?(?=\. Two statements)/.exec(line)?.[0]);
+    } finally {
+      scenario.cleanup();
+    }
+  };
+  const says = (ours, theirs) => [`declares ${ours}, and its producing input declares ${theirs}`];
+  assert.deepEqual(warned([HTTP, ADMIN, RPC], "declaredHttpPort = 9090"), []);
+  assert.deepEqual(warned([HTTP, ADMIN, RPC], "declaredHttpPort = 7000"), says("port 8080, 9090", "httpPort=7000"));
+  assert.deepEqual(warned([HTTP, RPC, CONTROL], 'declaredIpcSocket = "/run/tool/control.sock"'), []);
+  assert.deepEqual(warned([HTTP, RPC, CONTROL], 'declaredIpcSocket = "/run/tool/other.sock"'), says('socket "/run/tool/rpc.sock", "/run/tool/control.sock"', 'ipcSocket="/run/tool/other.sock"'));
+  assert.deepEqual(warned([RPC], "declaredHttpPort = 8080"), []);
+  assert.deepEqual(warned([HTTP], 'declaredIpcSocket = "/run/tool/rpc.sock"'), []);
+  // A Worker inside another bundle's workerd is reached at no number.
+  assert.deepEqual(warned([{ name: "fetch" }], "declaredHttpPort = 8080", HOSTED_TOOL, hostingConfig()), []);
+  // The bundle's tier and its kind are held as they were.
+  assert.deepEqual(warned([HTTP], 'declaredTier = "hypervisor"'), says('tier "cluster"', 'tier="hypervisor"'));
+  assert.deepEqual(warned([HTTP], 'declaredKind = "workerd"'), says('kind "external"', 'kind="workerd"'));
 });
 
 test("Inv 14 treats an ABSENT fact as not-stated, never as disagreement", async () => {
@@ -3522,63 +3554,38 @@ test("Inv 19 (b) — a socket listens at a port the host declares, read from the
   }
 });
 
-test("Inv 19 (d) — every listener the host declares is a socket the config serves", () => {
+test("Inv 19 (d) — every port the host declares is a socket the config serves", () => {
   // As the render writes it, or, given `sockets`, a file rendered for
   // LISTENING with those sockets written by hand: the render writes a socket
-  // for each port, and refuses an ipcSocket or httpPort that is none.
-  const withListeners = (gateway, sockets) => lintScenario({
-    cluster: { bundles: [{ ...LISTENING, ...gateway }, HOSTED_TOOL] },
+  // for each port.
+  const serving = (ports, sockets) => lintScenario({
+    cluster: { bundles: [{ ...LISTENING, ports }, HOSTED_TOOL] },
     config: hostingConfig(),
     ...(sockets === undefined ? {} : { renderedFrom: { bundles: [LISTENING, HOSTED_TOOL] }, renderedEdit: renderedSockets(sockets) }),
   });
-  const socket = (name, address) => ({ name, address, service: "cloister" });
-  const ROUTER_SOCK = "/run/cloister-uds/router.sock";
-  const unserved = (what) => `"cloister-router" declares ${what}, and no socket in gateway/config.capnp listens there ${INV19}`;
+  const METRICS = { name: "metrics", port: 9090 };
+  const IPC = { name: "ipc", socket: "/run/cloister-uds/router.sock" };
+  const unserved = (what) => `"cloister-router" declares port ${what}, and no socket in gateway/config.capnp listens there ${INV19}. A caller sent there reaches nothing. ` +
+    `The render writes a socket for each [[bundles.ports]] row. ${REGENERATE}`;
 
-  // A port row, an ipcSocket and an httpPort, each one the config serves.
-  // Fields that name one listener count once.
-  const served = withListeners({ ipcSocket: ROUTER_SOCK, httpPort: 8787, ports: [...LISTENING.ports, { name: "ipc", socket: ROUTER_SOCK }] });
+  // A port on a number and one on a socket, each one the config serves.
+  const served = serving([...LISTENING.ports, IPC]);
   assert.equal(served.status, 0, served.stderr);
   assert.match(served.stdout, /2 socket\(s\), each serving its own Worker at a port it declares, and 2 listener\(s\) it declares, each a socket gateway\/config\.capnp serves, for Inv 19/);
-  // (d) holds an ipcSocket, and (b) holds a socket to port rows only: a
-  // connection's target is a port (ADR-0075 §9). So a host that serves its
-  // ipcSocket declares a port row for it too, and (b) says so.
-  const noRow = withListeners({ ipcSocket: ROUTER_SOCK }, [HTTP_SOCKET, socket("ipc", `unix:${ROUTER_SOCK}`)]);
-  assert.equal(noRow.status, 1, noRow.stdout);
-  assert.ok(noRow.stderr.includes(`socket "ipc" (sockets[1]) in gateway/config.capnp listens at "unix:${ROUTER_SOCK}", and "cloister-router" declares no port there`), noRow.stderr);
-  assert.equal(noRow.stderr.match(VIOLATIONS)?.[1], "1", noRow.stderr);
 
-  // Each kind of listener the config does not serve, refused by its field.
-  const port = withListeners({ ports: [...LISTENING.ports, { name: "metrics", port: 9090 }] }, [HTTP_SOCKET]);
-  assert.equal(port.status, 1, port.stdout);
-  assert.ok(port.stderr.includes(unserved(`port "metrics" (9090)`)), port.stderr);
-  assert.equal(port.stderr.match(VIOLATIONS)?.[1], "1", port.stderr);
-  const ipc = withListeners({ ipcSocket: ROUTER_SOCK }, [HTTP_SOCKET]);
-  assert.equal(ipc.status, 1, ipc.stdout);
-  assert.ok(ipc.stderr.includes(unserved(`ipcSocket "${ROUTER_SOCK}"`)), ipc.stderr);
-  assert.ok(ipc.stderr.includes(`the render writes a socket for each [[bundles.ports]] row, and refuses an ipcSocket or httpPort that is none of them. ${REGENERATE}`), ipc.stderr);
-  assert.equal(ipc.stderr.match(VIOLATIONS)?.[1], "1", ipc.stderr);
-  const http = withListeners({ httpPort: 9000 }, [HTTP_SOCKET]);
-  assert.equal(http.status, 1, http.stdout);
-  assert.ok(http.stderr.includes(unserved("httpPort 9000")), http.stderr);
-  assert.equal(http.stderr.match(VIOLATIONS)?.[1], "1", http.stderr);
+  // Each kind of port the config does not serve, refused by its name.
+  for (const [port, said] of [[METRICS, '"metrics" (9090)'], [IPC, '"ipc" (socket /run/cloister-uds/router.sock)']]) {
+    const r = serving([...LISTENING.ports, port], [HTTP_SOCKET]);
+    assert.equal(r.status, 1, r.stdout);
+    assert.ok(r.stderr.includes(unserved(said)), r.stderr);
+    assert.equal(r.stderr.match(VIOLATIONS)?.[1], "1", r.stderr);
+  }
 
-  // Two fields that name one listener are one listener, said once.
-  const one = withListeners({ httpPort: 8787 }, []);
-  assert.ok(one.stderr.includes(unserved(`port "mcp" (8787) and httpPort 8787`)), one.stderr);
-  assert.equal(one.stderr.match(VIOLATIONS)?.[1], "1", one.stderr);
-  const sameSocket = withListeners({ ipcSocket: ROUTER_SOCK, ports: [...LISTENING.ports, { name: "ipc", socket: ROUTER_SOCK }] }, [HTTP_SOCKET]);
-  assert.ok(sameSocket.stderr.includes(unserved(`port "ipc" (socket ${ROUTER_SOCK}) and ipcSocket "${ROUTER_SOCK}"`)), sameSocket.stderr);
-  assert.equal(sameSocket.stderr.match(VIOLATIONS)?.[1], "1", sameSocket.stderr);
-
-  // A path is not a number's, nor the other way, and a socket whose address
-  // names nothing this rail reads serves no listener: (b) says why, and (d)
-  // names the listener left unserved.
-  const crossed = withListeners({ ports: [{ name: "ipc", socket: ROUTER_SOCK }] }, [HTTP_SOCKET]);
-  assert.ok(crossed.stderr.includes(unserved(`port "ipc" (socket ${ROUTER_SOCK})`)), crossed.stderr);
-  const unread = withListeners({}, [socket("http", null)]);
+  // A socket whose address names nothing this rail reads serves no port: (b)
+  // says why, and (d) names the port left unserved.
+  const unread = serving(LISTENING.ports, [{ ...HTTP_SOCKET, address: null }]);
   assert.ok(unread.stderr.includes("has no address, so workerd takes one from its command line"), unread.stderr);
-  assert.ok(unread.stderr.includes(unserved(`port "mcp" (8787)`)), unread.stderr);
+  assert.ok(unread.stderr.includes(unserved('"mcp" (8787)')), unread.stderr);
   assert.equal(unread.stderr.match(VIOLATIONS)?.[1], "2", unread.stderr);
 });
 

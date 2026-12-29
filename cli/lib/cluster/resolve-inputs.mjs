@@ -759,11 +759,11 @@ export function isArtifactOnly(doc) {
 
 const BUNDLES = "_meta.art.cloister/v1.bundles";
 
-// What a row states of its bundle is a value of the Bundle field it states, as
+// What a row states of its bundle is a value cluster.toml has a field for, as
 // the capnp schema has it: `tier` a Tier, `kind` the name of a member of
-// Bundle's kind union, `ipcSocket` ExternalBundle's text, "" for none, and
-// `httpPort` its UInt16, 0 for none. The generated schema states a port's
-// minimum and not its maximum, so the UInt16 bound is written here.
+// Bundle's kind union, and `ipcSocket` and `httpPort` a port's `socket` and
+// `port`, a text and a UInt16, "" and 0 for none. The generated schema states
+// a port's minimum and not its maximum, so the UInt16 bound is written here.
 const CLUSTER_SCHEMA = capnpSchema();
 const TIERS = resolveDefinition(CLUSTER_SCHEMA.$defs.Bundle.properties.tier, CLUSTER_SCHEMA).enum;
 const KINDS = taggedUnion(CLUSTER_SCHEMA.$defs.Bundle.properties.kind).map((member) => member.tag);
@@ -780,9 +780,10 @@ const oneOf = (values) => `one of ${values.map((v) => JSON.stringify(v)).join(",
  * The producer's per-bundle declaration, by bundle name: the image the bundle
  * runs (`package`, an artifact's identifier as the document writes it, which
  * `resolveInput` matches as written) and the facts cluster.toml restates by
- * hand (tier, kind, httpPort, ipcSocket). The lock carries them, so Inv 14 can
- * compare the two statements (cloister-d8e8fb); the lock is generated, so a
- * copy there cannot rot the way a hand-written one does.
+ * hand: its tier, its kind, and the ports it serves (httpPort, ipcSocket). The
+ * lock carries them, so Inv 14 can compare the two statements
+ * (cloister-d8e8fb); the lock is generated, so a copy there cannot rot the way
+ * a hand-written one does.
  *
  * Each row is read as written or refused by name, as `parseServerJsonMeta`
  * refuses a group: the producer opted in, so it opts in correctly. A list that

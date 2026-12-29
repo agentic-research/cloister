@@ -276,6 +276,8 @@ should be reachable from outside. It now follows the rule above:
   which is where a wire reaches the bundle and says nothing about the host.
   The compose file carries a comment on each such service naming the port and
   the row that would publish it, so the absence is stated where it is read.
+  *(Since 2026-12-29 `httpPort` is retired, [ADR-0075](0075-one-graph.md) §22,
+  and the comment names each TCP port the file does not publish.)*
 
 For that to be expressible, a port may be declared on a bundle placed
 `compose`. It was refused on a `process` bundle with no placement, on the
@@ -441,7 +443,7 @@ own data (the Go service and its database). So:
 
 | Field | Derived from |
 |---|---|
-| `httpPort` | `ports[]` (deprecated; still parses) |
+| `httpPort` | `ports[]` (deprecated; still parses. *Refused since 2026-12-29, [ADR-0075](0075-one-graph.md) §22.*) |
 | confinement port grants | `ports[]` — never hand-written alongside them |
 | `network.allowHosts` | `[]` for any bundle with connections: the endpoints are its only egress (loopback endpoints need `ley-line-open-0e73e8`) |
 | `Wire.binding` env | a `connection` env source |

@@ -430,7 +430,9 @@ struct PortSpec $Traits.doc("One named inbound port: a TCP port, or a unix socke
   expose @3 :Text $Traits.doc("Who may reach the port. 'none': nobody, and it cannot be a connection target. 'cluster': only through declared connections. 'edge': also from outside. Empty means 'none'.");
   # The listener is a unix socket at this path, not a TCP number (ADR-0075
   # §9). Compose mounts the socket's directory into the bundle and into each
-  # bundle with a connection to the port, and into nothing else (§5, §11).
+  # bundle with a connection to the port, and into nothing else (§5, §11), so
+  # a directory of the bundle's own is what holds the socket:
+  # /run/cloister-uds/<bundle>/ by convention.
   # Append-only ordinal per ADR-0004.
   socket @4 :Text $Traits.doc("The absolute path of the unix socket the bundle listens on, in place of a TCP number. Unique per bundle. Only compose carries it.");
   # The program serves this port on loopback alone, whatever address it is told
@@ -545,24 +547,15 @@ struct ExternalBundle $Traits.doc("A bundle that runs its own image, as a proces
   # image pull; not validated at compile time.
   image @0 :Text $Traits.doc("The OCI image reference.");
 
-  # UDS socket path the bundle listens on for capnp ToolCall traffic.
-  # A connection reaches it through the port row the bundle declares at this
-  # path (ADR-0075 §9, §11). Convention: /run/cloister-uds/<bundle>/.
-  # Under compose the directory is the grant: it is mounted only into this
-  # bundle and the bundles with a connection to it, so a directory of the
-  # bundle's own is what holds the socket (ADR-0075 §5).
-  ipcSocket @1 :Text $Traits.doc("The unix socket path the bundle listens on for tool calls.");      # e.g. "/run/cloister-uds/mache/mache.sock"
+  # Retired by ADR-0075 §22, both of them: a port row says where a bundle
+  # listens, what is spoken there and who may reach it, and these said the
+  # first alone. The parser refuses a value; each keeps its ordinal (ADR-0004).
+  ipcSocket @1 :Text $Traits.doc("Retired: a value is refused. Declare the socket as a port.");
+  httpPort @2 :UInt16 $Traits.doc("Retired: a value is refused. Declare the port.");
 
-  # Optional TCP port — for bundles that ALSO want to be reachable over
-  # HTTP (e.g. cloister-router itself exposes /mcp on a TCP port for
-  # external clients). Bundles that are UDS-only set this to "" / 0.
-  httpPort @2 :UInt16 $Traits.doc("A TCP port the bundle also serves HTTP on. 0 means none.");     # 0 = no TCP listener
-
-  # Container-startup command-line args. Most bundles need at minimum the
-  # `--ipc-socket <path>` flag; declaring it here keeps the manifest
-  # self-describing. With entryPoint they follow it; without one they replace
-  # the image's own arguments, and the image's entrypoint runs them. Every
-  # placement lowers the two the same way (`startOf`,
+  # Command-line arguments. With entryPoint they follow it; without one they
+  # replace the image's own arguments, and the image's entrypoint runs them.
+  # Every placement lowers the two the same way (`startOf`,
   # cli/lib/cluster/connections.mjs).
   #
   # Where a port listens is its placement's to say, not the bundle's: the
@@ -748,7 +741,7 @@ struct ConfinementPort $Traits.doc("The listener the bundle may bind.") {
 # edge are two places for it to drift, so a wire is written as a connection:
 #
 #   - BINDING is an env row on A, `{ name = BINDING, connection = <name> }`;
-#   - B is the port B declares at its ipcSocket path or its httpPort number;
+#   - B is the port B declares for the listener the wire reached;
 #   - the transport is derived from where A and B run, never declared.
 #
 # The parser refuses a `[[wires]]` row and prints the connection to write.

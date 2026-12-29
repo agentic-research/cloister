@@ -109,8 +109,7 @@ mache's `server.json` at a commit, and the `[[bundles]]` entry named
 `mache`. mache serves only on loopback (`mache serve` refuses any other
 listen address), so its port says `loopbackOnly = true`, and under compose
 a relay presents the port to the gateway at `mache:7532`: a container
-beside it, `mache.mcp`, that runs the gateway's image with a config of its
-own
+beside it, `mache.mcp`, that runs the gateway's image with a config of its own
 ([ADR-0091](../adr/0091-a-port-served-on-loopback-alone-is-presented-by-its-placement.md)).
 
 ## Upstream project

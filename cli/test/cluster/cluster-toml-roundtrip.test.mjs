@@ -96,8 +96,6 @@ function minimalCluster() {
         kind: {
           external: {
             image: "alpha:0.1",
-            ipcSocket: "/run/alpha.sock",
-            httpPort: 0,
             args: [],
             env: [],
             entryPoint: "",
@@ -133,9 +131,7 @@ function richCluster() {
         kind: {
           external: {
             image: "router:0.1",
-            ipcSocket: "/run/router.sock",
-            httpPort: 8787,
-            args: ["--ipc-socket", "/run/router.sock"],
+            args: ["serve", "/run/router.capnp"],
             // It names a Worker, so each row is a binding (ADR-0075 §14).
             env: [{ name: "STORE_URL", connection: "store" }, { name: "TOOL", connection: "tool" }],
             entryPoint: "",
@@ -170,8 +166,6 @@ function richCluster() {
         kind: {
           external: {
             image: "store:0.1",
-            ipcSocket: "",
-            httpPort: 0,
             args: [],
             env: [{ name: "DEBUG", value: "1" }],
             entryPoint: "",
@@ -217,9 +211,7 @@ workerdServiceName = ""
 [bundles.external]
 args = []
 env = []
-httpPort = 0
 image = "alpha:0.1"
-ipcSocket = "/run/alpha.sock"
 
 `;
   const parsed = await parseTomlToCluster(toml);
@@ -251,7 +243,6 @@ tier = "cluster"
 
 [bundles.external]
 image = "alpha:0.1"
-ipcSocket = "/run/alpha.sock"
 
 `;
 
@@ -491,7 +482,7 @@ test("cluster-to-toml: omits bundle schema defaults while preserving semantic ro
     kind: {
       external: {
         image: "alpha:0.1",
-        ipcSocket: "/run/alpha.sock",
+        ipcSocket: "",
         httpPort: 0,
         args: [],
         env: [],
@@ -508,7 +499,6 @@ test("cluster-to-toml: omits bundle schema defaults while preserving semantic ro
   assert.match(t, /tier = "cluster"/, "bundle tier must remain explicit");
   assert.match(t, /kind = "external"/, "bundle kind must remain explicit");
   assert.match(t, /image = "alpha:0\.1"/, "external image must remain explicit");
-  assert.match(t, /ipcSocket = "\/run\/alpha\.sock"/, "external ipcSocket must remain explicit");
 
   assert.ok(!t.includes("description"), "empty description must not emit boilerplate");
   assert.ok(!t.includes("holdsCredential"), "empty holdsCredential[] must not emit boilerplate");
@@ -517,7 +507,9 @@ test("cluster-to-toml: omits bundle schema defaults while preserving semantic ro
   assert.ok(!t.includes("perTenant"), "perTenant=false must not emit boilerplate");
   assert.ok(!t.includes("args"), "empty external args[] must not emit boilerplate");
   assert.ok(!t.includes("env"), "empty external env[] must not emit boilerplate");
-  assert.ok(!t.includes("httpPort"), "external httpPort=0 must not emit boilerplate");
+  // The parser refuses these two whatever they hold (ADR-0075 §22).
+  assert.ok(!t.includes("httpPort"), "a retired field at its default is not written");
+  assert.ok(!t.includes("ipcSocket"), "a retired field at its default is not written");
   assert.ok(!t.includes('image = ""'), "empty external image must not emit boilerplate");
 
   const reparsed = await parseTomlToCluster(t);
@@ -588,8 +580,6 @@ hypervisorRationale = ""
 kind = "external"
 [bundles.external]
 image = "twin:0.1"
-ipcSocket = "/twin1.sock"
-httpPort = 0
 args = []
 env = []
 
@@ -603,8 +593,6 @@ hypervisorRationale = ""
 kind = "external"
 [bundles.external]
 image = "twin:0.2"
-ipcSocket = "/twin2.sock"
-httpPort = 0
 args = []
 env = []
 
@@ -632,8 +620,6 @@ hypervisorRationale = ""
 kind = "external"
 [bundles.external]
 image = ${JSON.stringify(image)}
-ipcSocket = "/${name}.sock"
-httpPort = 0
 args = []
 env = []
 `;
@@ -838,9 +824,13 @@ workerdServiceName = ""
   [bundles.external]
   args = []
   env = []
-  httpPort = 9999
   image = "probe:0.1"
-  ipcSocket = "/run/probe.sock"
+
+  [[bundles.ports]]
+  name = "http"
+  port = 9_999
+  appProtocol = "art.http"
+  expose = "cluster"
 
 `;
 
@@ -885,7 +875,7 @@ test("cloister-fe891f: chained workflow canonicalizes non-canonical operator-edi
 
     // 2. The integer survives canonicalization with its VALUE intact.
     //
-    // This used to assert `httpPort = 9_999` — the thousand-separator
+    // This used to assert `9_999` — the thousand-separator
     // smol-toml happened to render. That pinned a LIBRARY ARTIFACT as if it
     // were the contract, and its own comment gave the library as the reason
     // ("per smol-toml thousand-separator behavior"), which is a
@@ -901,7 +891,7 @@ test("cloister-fe891f: chained workflow canonicalizes non-canonical operator-edi
     // pins the stronger, format-independent half (canonical is a fixed point),
     // which is what makes the old assertion redundant as well as brittle.
     assert.equal(
-      parseToml(afterChain).bundles[0].external.httpPort,
+      parseToml(afterChain).bundles[0].ports[0].port,
       9999,
       "the port's VALUE must survive canonicalization, however it is rendered",
     );
@@ -983,8 +973,6 @@ hypervisorRationale = ""
 kind                = "external"
   [bundles.external]
   image     = "router:0.1"
-  ipcSocket = "/run/r.sock"
-  httpPort  = 0
   args      = []
   env       = []
 
@@ -1068,8 +1056,6 @@ hypervisorRationale = ""
 kind                = "external"
   [bundles.external]
   image     = "alpha:0.1"
-  ipcSocket = "/run/a.sock"
-  httpPort  = 0
   args      = []
   env       = []
 
@@ -1086,7 +1072,7 @@ test("inputs: empty inputs array omits the [inputs] section from emitted TOML (b
       {
         name: "alpha", description: "", tier: "cluster",
         holdsCredential: [], workerdServiceName: "", hypervisorRationale: "",
-        kind: { external: { image: "a:0.1", ipcSocket: "/run/a", httpPort: 0, args: [], env: [] } },
+        kind: { external: { image: "a:0.1", args: [], env: [] } },
       },
     ],
     wires: [],
@@ -1127,8 +1113,6 @@ hypervisorRationale = ""
 kind                = "external"
   [bundles.external]
   image     = "alpha:0.1"
-  ipcSocket = "/run/a.sock"
-  httpPort  = 0
   args      = []
   env       = []
 
@@ -1170,8 +1154,6 @@ hypervisorRationale = ""
 kind                = "external"
   [bundles.external]
   image     = "alpha:0.1"
-  ipcSocket = "/run/a.sock"
-  httpPort  = 0
   args      = []
   env       = []
 
@@ -1250,8 +1232,6 @@ hypervisorRationale = "fixture: a host that inputs run in"
 kind                = "external"
   [bundles.external]
   image     = "router:0.1"
-  ipcSocket = "/run/r.sock"
-  httpPort  = 0
   args      = []
   env       = []
 
@@ -1316,8 +1296,6 @@ hypervisorRationale = ""
 kind = "external"
   [bundles.external]
   image = "x:0.1"
-  ipcSocket = "/x.sock"
-  httpPort = 0
   args = []
   env = []
 
@@ -1377,8 +1355,6 @@ hypervisorRationale = ""
 kind                = "external"
   [bundles.external]
   image     = "a:0.1"
-  ipcSocket = "/run/a.sock"
-  httpPort  = 0
   args      = []
   env       = []
 
@@ -1418,8 +1394,6 @@ hypervisorRationale = ""
 kind                = "external"
   [bundles.external]
   image     = "a:0.1"
-  ipcSocket = "/run/a.sock"
-  httpPort  = 0
   args      = []
   env       = []
 
@@ -1474,8 +1448,6 @@ hypervisorRationale = ""
 kind                = "external"
   [bundles.external]
   image     = "a:0.1"
-  ipcSocket = "/run/a.sock"
-  httpPort  = 0
   args      = []
   env       = []
 
@@ -1578,8 +1550,6 @@ hypervisorRationale = ""
 kind                = "external"
   [bundles.external]
   image     = "alice:0.1"
-  ipcSocket = "/run/alice.sock"
-  httpPort  = 0
   args      = []
   env       = []
 
@@ -1593,8 +1563,6 @@ hypervisorRationale = ""
 kind                = "external"
   [bundles.external]
   image     = "bob:0.1"
-  ipcSocket = "/run/bob.sock"
-  httpPort  = 0
   args      = []
   env       = []
 
@@ -1647,8 +1615,6 @@ hypervisorRationale = ""
 kind                = "external"
   [bundles.external]
   image     = "a:0.1"
-  ipcSocket = "/run/a.sock"
-  httpPort  = 0
   args      = []
   env       = []
 
@@ -1697,8 +1663,6 @@ hypervisorRationale = ""
 kind                = "external"
   [bundles.external]
   image     = "a:0.1"
-  ipcSocket = "/run/a.sock"
-  httpPort  = 0
   args      = []
   env       = []
 
@@ -1760,8 +1724,6 @@ hypervisorRationale = ""
 kind                = "external"
   [bundles.external]
   image     = "a:0.1"
-  ipcSocket = "/run/a.sock"
-  httpPort  = 0
   args      = []
   env       = []
 
@@ -1881,8 +1843,6 @@ hypervisorRationale = ""
 kind                = "external"
   [bundles.external]
   image     = "a:0.1"
-  ipcSocket = "/run/a.sock"
-  httpPort  = 0
   args      = []
   env       = []
 
@@ -1950,8 +1910,6 @@ hypervisorRationale = ""
 kind                = "external"
   [bundles.external]
   image     = "a:0.1"
-  ipcSocket = "/run/a.sock"
-  httpPort  = 0
   args      = []
   env       = []
 
@@ -2019,8 +1977,6 @@ hypervisorRationale = ""
 kind                = "external"
   [bundles.external]
   image     = "a:0.1"
-  ipcSocket = "/run/a.sock"
-  httpPort  = 0
   args      = []
   env       = []
 
@@ -2148,8 +2104,6 @@ hypervisorRationale = ""
 kind = "external"
   [bundles.external]
   image = "alpha:0.1"
-  ipcSocket = "/run/alpha.sock"
-  httpPort = 0
   args = []
   env = []
 
@@ -2178,8 +2132,6 @@ perTenant = true
 kind = "external"
   [bundles.external]
   image = "rosary:0.2.0"
-  ipcSocket = "/run/rosary.sock"
-  httpPort = 0
   args = []
   env = []
 ${TENANT_PORT}${withTenant("rosary")}`;

@@ -378,7 +378,8 @@ recipes.
 
 A socket is still held to a port row only, since a connection's target is a
 port (ADR-0075 §9). So a host that serves its `ipcSocket` declares a port row
-for it too, and the rail says so.
+for it too, and the rail says so. *Since ADR-0075 §22 a listener is a port row
+and nothing else, so the rail reads the rows alone.*
 
 The rail reads the repository's own `cluster.toml` and `config.capnp`. A
 recipe runs the gateway image built from the repository's declaration, so it

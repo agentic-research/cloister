@@ -202,8 +202,7 @@ export function codeCapnp(template, wasm) {
  * The sockets the gateway's host serves: one for each port it declares,
  * named for the port, serving the host's own Worker. A workerd socket's
  * `http = ()` speaks HTTP/1.1, what a service binding carries
- * (BINDING_PROTOCOLS). The host's `httpPort` and `ipcSocket` are listeners
- * too (lint:bundle-isolation Inv 19 (d)), so each is one of its ports.
+ * (BINDING_PROTOCOLS).
  */
 function socketsOf(host, worker) {
   const where = `bundle "${host.name}" runs the gateway`;
@@ -225,13 +224,6 @@ function socketsOf(host, worker) {
     }
     return { name: p.name, address: socket !== "" ? `unix:${socket}` : `*:${port}`, socket, port };
   });
-  const ext = host.kind?.external ?? {};
-  if ((ext.httpPort ?? 0) > 0 && !sockets.some((s) => s.socket === "" && s.port === ext.httpPort)) {
-    throw new Error(`${where}, and its httpPort ${ext.httpPort} is none of its ports, so its config would not serve it. Declare it in [[bundles.ports]] (ADR-0090 §2)`);
-  }
-  if ((ext.ipcSocket ?? "") !== "" && !sockets.some((s) => s.socket === ext.ipcSocket)) {
-    throw new Error(`${where}, and its ipcSocket ${JSON.stringify(ext.ipcSocket)} is none of its ports, so its config would not serve it. Declare it in [[bundles.ports]] (ADR-0090 §2)`);
-  }
   return sockets.map((s) => ({ ...s, worker }));
 }
 

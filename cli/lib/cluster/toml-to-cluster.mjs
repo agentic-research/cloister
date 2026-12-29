@@ -109,19 +109,23 @@ export async function readClusterShape(tomlString) {
   //     cluster.capnp keeps and no file may write (WITHHELD) is refused with
   //     what to write instead; any other is named by its path in the file.
   //     Read before anything else reads the file, so a typo is named as a
-  //     typo.
-  const unknown = undeclared(raw);
-  for (const key of unknown) {
+  //     typo, and all of them are said at once, so a file written before
+  //     several fields were retired is mended in one reading.
+  const refusals = new Set();
+  const unknown = [];
+  for (const key of undeclared(raw)) {
     const path = `${key.definition}.${key.key}`;
-    if (Object.hasOwn(WITHHELD, path)) throw new Error(WITHHELD[path].refusal(key, raw));
+    if (Object.hasOwn(WITHHELD, path)) refusals.add(WITHHELD[path].refusal(key, raw));
+    else unknown.push(JSON.stringify(key.at));
   }
   if (unknown.length > 0) {
-    throw new Error(
-      `cluster.toml declares ${unknown.map((k) => JSON.stringify(k.at)).join(", ")}, which the cluster.toml ` +
+    refusals.add(
+      `cluster.toml declares ${unknown.join(", ")}, which the cluster.toml ` +
         `schema does not define (schema/cluster.toml.schema.json); refusing rather than dropping ` +
         `${unknown.length === 1 ? "it" : "them"}`,
     );
   }
+  if (refusals.size > 0) throw new Error([...refusals].join("\n"));
 
   // 2. Read the file in the capnp shape (toml-shape.mjs): each union's word,
   //    `kind = "external"`, and its member's table, `[bundles.external]`,

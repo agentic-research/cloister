@@ -349,15 +349,18 @@ and a `bundles` that was not a list was read as none.
    | `package` | yes | The image the bundle runs: an artifact's `identifier`, as the document writes it (§4) |
    | `tier` | no | A `Tier`: `hypervisor` or `cluster` ([ADR-0011](0011-hypervisor-bundle-boundary.md)) |
    | `kind` | no | The name of a member of `Bundle`'s `kind` union: `workerd` or `external` |
-   | `httpPort` | no | `ExternalBundle.httpPort`, a UInt16: an integer from 0 to 65535, 0 for none |
-   | `ipcSocket` | no | `ExternalBundle.ipcSocket`: a string, `""` for none |
+   | `httpPort` | no | A port's `port`, a UInt16: an integer from 0 to 65535, 0 for none |
+   | `ipcSocket` | no | A port's `socket`: a string, `""` for none |
    | `rationale` | no | Prose for a reader, which cloister does not read |
 
    The resolver reads the values `tier` and `kind` may take from the capnp
    schema (`src/generated/cluster.schema.json`). A field the list does not
    define is not read, as mcp-tool/v1 has it for a group's: a later version
    may give it a meaning. An absent or `null` `bundles` is no list, as for
-   `groups`.
+   `groups`. *(Until 2026-12-29 `httpPort` and `ipcSocket` were read as
+   `ExternalBundle`'s fields of those names, which
+   [ADR-0075](0075-one-graph.md) §22 retired: `cluster.toml` states a listener
+   as a `[[bundles.ports]]` row. The list's own two are as they were.)*
 2. **A row the resolver cannot read is refused**, naming the input, the row
    and the field, before any registry is asked: a `bundles` that is not a
    list, a row that is not an object, one with no `name` or no `package`, one

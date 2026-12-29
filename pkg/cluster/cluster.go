@@ -360,9 +360,9 @@ type WorkerdBundle struct {
 type ExternalBundle struct {
 	// The OCI image reference.
 	Image string `json:"image"`
-	// The unix socket path the bundle listens on for tool calls.
+	// Retired: a value is refused. Declare the socket as a port.
 	IpcSocket string `json:"ipcSocket"`
-	// A TCP port the bundle also serves HTTP on. 0 means none.
+	// Retired: a value is refused. Declare the port.
 	HttpPort uint16 `json:"httpPort"`
 	// Command-line arguments, passed as written: after entryPoint, or, with none, to the image's entrypoint in place of its own arguments. ${CLOISTER_ADDR_<port>}, ${CLOISTER_HOST_<port>} and ${CLOISTER_PORT_<port>} become where the placement has that port listen.
 	Args []string `json:"args"`
