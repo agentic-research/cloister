@@ -64,6 +64,7 @@ import { NO_NETWORK_SERVICE, capnpString, noNetworkServiceValue } from "../../li
 import { envReads } from "../../../lint/lib/env-reads.mjs";
 import { IMPLICIT_SERVICE, IMPLICIT_SERVICE_TEXT, evalCheckoutConfig, evalConstant, evalGatewayConfig, evalWorkerdConfig, evalWorkerdValue } from "../../../lint/lib/workerd-config.mjs";
 import { HELD, OUTBOUND_PROBE, TARGET_BODY, WORKERD_VERSION, compatibilityDate, get, getJson, sandbox, startWorkerd, stopWorkerd, target } from "../../../lint/lib/workerd-run.mjs";
+import { SECRET_BINDINGS } from "../../../src/core-env.ts";
 import { HELPER_SCHEMES } from "../../../vault/src/kek-source.ts";
 import { bundleIn, editToml } from "../fixtures/parsed.mjs";
 
@@ -691,14 +692,26 @@ test("keySourceHelperScheme reads a literal key source of the host's as the vaul
   assert.equal(keySourceHelperScheme(null), null);
 });
 
-test("a caller token the render cannot hold to the host's declaration is refused, naming why (ADR-0019, amended 2026-12-23)", async () => {
-  const literal = await parseTomlToCluster(withRows([KEY_SOURCE_BINDING, 'value = "keychain://cloister/kek"'], [HELPER_TOKEN_BINDING, 'value = "not-a-token"']));
-  assert.equal(
-    refusalOf(() => renderGatewayConfig(KEY_BASE, literal, NO_NAMES)),
-    'bundle "gateway" declares KEK_HELPER_TOKEN, the caller token the vault sends the key helper, as a literal, so the token ' +
-      "would be written in cluster.toml and in what is rendered from it. Declare the row as a secret, which the placement sets " +
-      "from its store (ADR-0019, amended 2026-12-23; ADR-0074 §4)",
-  );
+test("a secret the code reads by name is refused as a literal, and taken as a secret (§5, amended 2026-12-29)", async () => {
+  assert.ok(SECRET_BINDINGS.includes("RECEIPT_SIGNING_KEY") && SECRET_BINDINGS.includes(HELPER_TOKEN_BINDING), SECRET_BINDINGS.join(", "));
+  for (const name of SECRET_BINDINGS) {
+    const taken = renderGatewayConfig(TEMPLATE, await parseTomlToCluster(withRows([name, 'secret = "held-by-the-placement"'])), NO_NAMES);
+    assert.ok(taken.includes(`( name = "${name}",\n      fromEnvironment = "${name}",`), name);
+    // The refusal names the row, and never what it holds.
+    for (const written of ["not-a-secret", ""]) {
+      const literal = await parseTomlToCluster(withRows([name, `value = "${written}"`]));
+      assert.equal(
+        refusalOf(() => renderGatewayConfig(TEMPLATE, literal, NO_NAMES)),
+        `bundle "gateway" declares ${name} as a literal, and it is a secret, so it would be written in cluster.toml and in what is ` +
+          `rendered from it. Declare the row as a secret, \`name = "${name}"\` with \`secret\` naming the secret that holds it, ` +
+          "which the placement sets from its store (ADR-0074 §4, ADR-0090 §5)",
+        `${name} = ${JSON.stringify(written)}`,
+      );
+    }
+  }
+});
+
+test("a key source the helper reads is refused where the host declares no caller token (ADR-0019, amended 2026-12-23)", async () => {
   // A literal key source the helper reads, of each scheme the vault sends it, with no token.
   for (const scheme of HELPER_SCHEMES) {
     const cluster = await parseTomlToCluster(withRows([KEY_SOURCE_BINDING, `value = "${scheme}cloister/kek"`]));

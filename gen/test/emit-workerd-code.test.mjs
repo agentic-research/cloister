@@ -80,6 +80,7 @@ import { evalGatewayConfig } from "../../lint/lib/workerd-config.mjs";
 import { get, runToExit, sandbox, startWorkerd, stopWorkerd } from "../../lint/lib/workerd-run.mjs";
 import { closed, listening as listeningOnLoopback } from "../../lint/test/fixtures/harness-shim.mjs";
 import { pinOf, receiptKey } from "../../lint/test/fixtures/receipting-gateway.mjs";
+import { SECRET_BINDINGS } from "../../src/core-env.ts";
 import { createShimServer } from "../../src/harness-shim/index.ts";
 import { openReceiptLog } from "../../src/harness-shim/receipt-log.ts";
 import { fingerprintOf } from "../../src/routes/actor-fingerprint.ts";
@@ -409,14 +410,17 @@ test("the staged code serves this checkout's gateway/ by the image's command", {
 /**
  * The cluster.toml of a cluster directory (this checkout's own, unless `from`
  * names another), parsed, its gateway's host declaring one more env row for
- * each of `values`, by its name. The parser freezes what it returns, so the
- * rows are added to a copy, as a cluster.toml that declares them would parse.
+ * each of `values`, by its name: a literal, or a secret of the row's name
+ * where the value is one (SECRET_BINDINGS), which the caller gives workerd in
+ * its environment. The parser freezes what it returns, so the rows are added
+ * to a copy, as a cluster.toml that declares them would parse.
  */
 async function clusterDeclaring(values, from = REPO) {
   const parsed = structuredClone(await parseTomlToCluster(readFileSync(join(from, "cluster.toml"), "utf8")));
   const host = parsed.bundles.find((b) => b.workerdServiceName === GATEWAY_WORKER && b.kind.external);
   for (const [name, value] of Object.entries(values)) {
-    host.kind.external.env.push({ name, value, connection: "", path: "", secret: "", secretKey: "" });
+    const source = SECRET_BINDINGS.includes(name) ? { value: "", secret: name } : { value, secret: "" };
+    host.kind.external.env.push({ name, connection: "", path: "", secretKey: "", ...source });
   }
   return parsed;
 }

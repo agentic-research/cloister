@@ -352,6 +352,23 @@ bundled from this checkout: the key the shell holds reaches the vault, and
 the render reads each of a list of key sources as the vault does. The
 helper's schemes still reach no helper under compose or the image.
 
+**Amended 2026-12-29: a secret is given as one.** Two of the values the code
+reads by name are secrets: the key the gateway signs receipts with, and the
+caller token the vault sends the key helper. `SECRET_BINDINGS`
+(`src/core-env.ts`) names them, and each path takes them from its store of
+secrets alone.
+
+- On Cloudflare, `wrangler.toml` declared `RECEIPT_SIGNING_KEY` empty in
+  `[vars]`, as it declares each setting, and a deploy replaces a remote secret
+  with the var of its name. So a key given with `wrangler secret put` was
+  replaced by the empty text at the next deploy. A secret has no entry there
+  now, and `lint:binding-parity` refuses one. The guides told a deployment to
+  give every value with `wrangler secret put`. They tell the two apart: a
+  setting is written in `[vars]`, or given as `wrangler deploy --var`.
+- Under workerd, the render refused the caller token written as a literal in
+  `cluster.toml`, and took the signing key as one. It refuses both, since what
+  a literal says is in `cluster.toml` and in each file rendered from it.
+
 ### 6. A config rendered for other code is refused at start
 
 The config takes the code's Durable Object namespaces from the image, and

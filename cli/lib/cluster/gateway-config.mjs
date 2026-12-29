@@ -37,6 +37,7 @@
 
 import { createHash } from "node:crypto";
 
+import { SECRET_BINDINGS } from "../../../src/core-env.ts";
 import { isRecord } from "../../../src/wire/json-object.ts";
 import { CODE, COMMENT, STRING, enclosingStruct, lex, lineOf, lineStart, listStructs, markerLines, plainString, structFields } from "./capnp-text.mjs";
 import { GATEWAY_BINDINGS, GATEWAY_DIRECTORY, GATEWAY_FILES, GATEWAY_IMPORT_PATH, GATEWAY_MOUNT, GATEWAY_WORKER, gatewayHost } from "./gateway-host.mjs";
@@ -668,19 +669,19 @@ export function renderGatewayConfig(template, cluster, declaration) {
     }
   }
 
-  // ADR-0019, amended 2026-12-23: the vault asks the key helper with the
-  // caller token KEK_HELPER_TOKEN binds, a secret of the host's, and asks it
-  // nothing without one.
-  const tokenRow = rows.find((r) => r.name === HELPER_TOKEN_BINDING);
-  if (tokenRow !== undefined && envSource(tokenRow) !== "secret") {
+  // §5, amended 2026-12-29: so is each secret the code reads by its own name.
+  for (const { name } of rows.filter((r) => SECRET_BINDINGS.includes(r.name) && envSource(r) !== "secret")) {
     throw new Error(
-      `bundle "${host.name}" declares ${HELPER_TOKEN_BINDING}, the caller token the vault sends the key helper, as a literal, ` +
-        `so the token would be written in cluster.toml and in what is rendered from it. Declare the row as a secret, which ` +
-        `the placement sets from its store (ADR-0019, amended 2026-12-23; ADR-0074 §4)`,
+      `bundle "${host.name}" declares ${name} as a literal, and it is a secret, so it would be written in cluster.toml and in ` +
+        `what is rendered from it. Declare the row as a secret, \`name = "${name}"\` with \`secret\` naming the secret that ` +
+        `holds it, which the placement sets from its store (ADR-0074 §4, ADR-0090 §5)`,
     );
   }
+
+  // ADR-0019, amended 2026-12-23: the vault asks the key helper with the
+  // caller token KEK_HELPER_TOKEN binds, and asks it nothing without one.
   const keyScheme = keySourceHelperScheme(host);
-  if (keyScheme !== null && tokenRow === undefined) {
+  if (keyScheme !== null && !rows.some((r) => r.name === HELPER_TOKEN_BINDING)) {
     throw new Error(
       `bundle "${host.name}" declares ${KEY_SOURCE_BINDING} as a key the helper resolves (${keyScheme}), and declares no env ` +
         `row ${HELPER_TOKEN_BINDING}, so the vault would refuse it: it asks the helper nothing without a caller token. Declare ` +

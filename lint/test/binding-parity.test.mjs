@@ -32,6 +32,7 @@ import { GATEWAY_BINDINGS, GATEWAY_CONFIG_FILE, KEY_SOURCE_BINDING, WORKER_ENTRY
 import { GATEWAY_DIRECTORY, GATEWAY_FILES, GATEWAY_WORKER } from "../../cli/lib/cluster/gateway-host.mjs";
 import { parseTomlToCluster } from "../../cli/lib/cluster/toml-to-cluster.mjs";
 import { bundleIn, editToml } from "../../cli/test/fixtures/parsed.mjs";
+import { SECRET_BINDINGS } from "../../src/core-env.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -255,6 +256,40 @@ test("a binding read and declared on neither path is a violation, unless it is o
       "GHOST_BINDING: read at src/x.ts:2, and declared on neither path, so no deployment can set it",
     ]);
   });
+});
+
+test("a secret is a text of the workerd path's, and no entry of wrangler.toml's: a deploy replaces the secret with the entry of its name", async () => {
+  const env = { GHOST_BINDING: "string" };
+  const secrets = ["GHOST_BINDING"];
+  await inCheckout({ env, template: declareGhost }, (dir) => {
+    assert.deepEqual(lines(findViolations(dir, {}, secrets)), []);
+    assert.deepEqual(lines(findViolations(dir, { GHOST_BINDING: "a reason that is long enough to read" }, secrets)), [
+      "GHOST_BINDING: carries a declared asymmetry, and is a secret, which is held as one: delete the entry",
+    ]);
+  });
+  // At the top, and in an environment of the deployment's.
+  for (const wrangler of [vars("GHOST_BINDING"), '[env.production.vars]\nGHOST_BINDING = ""\n']) {
+    await inCheckout({ env, wrangler, template: declareGhost }, (dir) => {
+      assert.deepEqual(lines(findViolations(dir, {}, secrets)), [
+        "GHOST_BINDING: read at src/x.ts:2, is a secret, and declared in wrangler.toml: a deploy replaces the secret of that name " +
+          "with the entry, an empty one too. Remove the entry, and give the secret with `wrangler secret put`",
+      ]);
+    });
+  }
+  await inCheckout({ env }, (dir) => {
+    assert.deepEqual(lines(findViolations(dir, {}, secrets)), [`GHOST_BINDING: read at src/x.ts:2, is a secret, and missing from ${GATEWAY_CONFIG_FILE}`]);
+  });
+  await inCheckout({ env, template: (text) => replaceOnce(declareGhost(text), '"GHOST_BINDING",\n      text = ""', '"GHOST_BINDING",\n      json = "{}"') }, (dir) => {
+    assert.deepEqual(lines(findViolations(dir, {}, secrets)), [
+      `GHOST_BINDING: read at src/x.ts:2, is a secret, and declared as json in ${GATEWAY_CONFIG_FILE}, where a secret is a text`,
+    ]);
+  });
+});
+
+test("each secret of the shipped code is read, as a text", () => {
+  const { reads } = envReads(ROOT);
+  assert.ok(SECRET_BINDINGS.length >= 2, SECRET_BINDINGS.join(", "));
+  for (const name of SECRET_BINDINGS) assert.equal(reads.get(name)?.kind, "text", name);
 });
 
 test("a binding declared as another kind than the code reads it as is a violation, on each path", async () => {
