@@ -178,8 +178,8 @@ helper as `task helper:start` starts it (`V.6`).
 ### Open
 
 - Nothing that starts the helper checks its binary (`15.4`).
-- On Linux the helper reads the Secret Service through a client with a known
-  advisory, which is ley-line-open's to move (`17.14`).
+- On Linux the helper reads the Secret Service through a client with known
+  advisories, which is ley-line-open's to move (`17.14`).
 
 ---
 
