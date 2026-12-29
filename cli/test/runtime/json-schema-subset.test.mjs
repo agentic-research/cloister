@@ -40,7 +40,7 @@ test("a contentEncoding other than base64 is refused", () => {
   const schema = { type: "object", properties: { blob: { type: "string", contentEncoding: "base32" } } };
   assert.throws(
     () => validate({ blob: "MZXW6===" }, schema),
-    (error) => error instanceof UnsupportedSchemaError && /contentEncoding "base32"; only "base64" is implemented/.test(error.message),
+    (error) => error instanceof UnsupportedSchemaError && /^UnsupportedSchemaError: .*contentEncoding "base32"; only "base64" is implemented/.test(String(error)),
   );
 });
 

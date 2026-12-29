@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// lint/test-contract.mjs: the shipped threat model holds, and each rule of the
-// document is broken once in a world the test states. What a citation must be to
-// count is lint/lib/evidence.mjs's, whose tests break it.
+// lint/test-contract.mjs: the shipped threat model and its short version hold,
+// and each rule of either is broken once in a world the test states. What a
+// citation must be to count is lint/lib/evidence.mjs's, whose tests break it.
 //
 // Run with: node --test lint/test/test-contract.test.mjs
 
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { DOCUMENT, contractProblems } from "../test-contract.mjs";
+import { DOCUMENT, SHORT_VERSION, contractProblems, shortVersionProblems } from "../test-contract.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -24,23 +24,37 @@ test("the shipped threat model holds: each row of its contract cites checks that
   assert.ok(rows > 0 && tests > 0 && tasks > 0 && jobs > 0 && open > 0, JSON.stringify({ rows, tests, tasks, jobs, open }));
 });
 
-test("the rail runs as `task lint` runs it, and says what it read", () => {
-  const out = execFileSync(process.execPath, [join(ROOT, "lint/test-contract.mjs")], { cwd: ROOT, encoding: "utf8" });
-  assert.match(out, new RegExp(`^lint:test-contract: OK — \\d+ rows of ${DOCUMENT}: \\d+ test and group citation\\(s\\) that run, \\d+ rail\\(s\\), \\d+ CI job citation\\(s\\) that ci-ok fails on, and \\d+ open, each naming its exit\\n$`));
+test("the shipped short version holds: each row it names is one of the threat model's, an open one under a heading Open and no other there", () => {
+  const { problems, named } = shortVersionProblems(ROOT);
+  assert.deepEqual(problems, []);
+  assert.ok(named > 0);
 });
 
-test("the rail fails on a document that breaks a rule, naming the line", (t) => {
+test("the rail runs as `task lint` runs it, and says what it read", () => {
+  const out = execFileSync(process.execPath, [join(ROOT, "lint/test-contract.mjs")], { cwd: ROOT, encoding: "utf8" });
+  assert.match(out, new RegExp(`^lint:test-contract: OK — \\d+ rows of ${DOCUMENT}: \\d+ test and group citation\\(s\\) that run, \\d+ rail\\(s\\), \\d+ CI job citation\\(s\\) that ci-ok fails on, and \\d+ open, each naming its exit; ${SHORT_VERSION} names a row \\d+ times, each as it is\\n$`));
+});
+
+test("the rail fails on a document that breaks a rule, or that the short version says otherwise of, naming the line", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "cloister-contract-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const path = join(dir, "draft.md");
-  writeFileSync(path, "| ID | Test |\n|---|---|\n| X.1 | a test |\n");
+  const shipped = readFileSync(join(ROOT, DOCUMENT), "utf8");
+  // The short version names W.1, as a row that holds.
+  const named = readFileSync(join(ROOT, SHORT_VERSION), "utf8").split("`W.1`").length - 1;
+  assert.ok(named > 0);
+  writeFileSync(path, `${shipped}\n| ID | Test |\n|---|---|\n| X.1 | a test |\n| W.1 | **OPEN**: the rest (ADR-0001) |\n`);
   const { status, stdout, stderr } = spawnSync(process.execPath, [join(ROOT, "lint/test-contract.mjs"), path], { cwd: ROOT, encoding: "utf8", timeout: 60_000 });
   assert.deepEqual({ status, stdout }, { status: 1, stdout: "" });
-  assert.equal(stderr, [
-    `lint:test-contract: ${path} line 3: X.1 cites nothing that runs, and does not say OPEN`,
-    "lint:test-contract: 1 problem(s). A row cites a test by its path and title, a rail, a CI job, or says OPEN (lint/test-contract.mjs)",
+  const said = stderr.split("\n");
+  const added = shipped.split("\n").length + 3;
+  assert.equal(said[0], `lint:test-contract: ${path} line ${added}: X.1 cites nothing that runs, and does not say OPEN`);
+  assert.deepEqual(said.slice(1).map((line) => line.replace(/ line \d+/g, " line N")), [
+    `lint:test-contract: ${path} line N: W.1 is the ID of the row at line N too`,
+    ...Array(named).fill(`lint:test-contract: ${SHORT_VERSION} line N names W.1, which is OPEN, under no heading Open`),
+    `lint:test-contract: ${2 + named} problem(s). A row cites a test by its path and title, a rail, a CI job, or says OPEN (lint/test-contract.mjs)`,
     "",
-  ].join("\n"));
+  ]);
 });
 
 // ── The rules, each broken once in a world the test states ──────────────────
@@ -202,4 +216,63 @@ test("elsewhere a test file is named by its path in a code span, one the gate ru
   assert.deepEqual(problemsOf(`\`task lint:x\`, as ${FILE} says`), [`line 5 names ${FILE} outside a code span`]);
   // What a fenced example holds names nothing.
   assert.deepEqual(check("```\nnew.test.ts\n```\n").problems, []);
+});
+
+// ── The short version, held to a document the test states ───────────────────
+
+/** X.1 holds and X.2 is open in part; 1.1 holds and 1.2 is open, each a section of its own. */
+const MODEL = `${row(`\`${FILE}\` (\`a\`)`)}| X.2 | what holds | \`${FILE}\` (\`a\`). **OPEN**: the rest (ADR-0001) |
+
+### Row 1.1 — One thing
+
+| | |
+|---|---|
+| **Invariant** | what holds |
+| **Status** | **CLOSED**. When it was filed: "**OPEN** — a gap" |
+
+### Row 1.2 — Another
+
+| | |
+|---|---|
+| **Status** | **OPEN** until ADR-0001 is built |
+`;
+const short = (shortVersion) => shortVersionProblems("/no/such/root", { document: MODEL, shortVersion });
+
+test("the short version names an open row under a heading Open, whole or in part open, and any other row elsewhere", () => {
+  assert.deepEqual(short("# Claims\n\n## One\n\nHeld by `X.1`.\n\n| By |\n|---|\n| `1.1` |\n\n### Open\n\n- `X.2` waits, and `1.2`.\n"), { problems: [], named: 4 });
+  for (const open of ["X.2", "1.2"]) {
+    for (const under of ["", "## Opened\n", "## Open\n\n### After\n"]) {
+      const text = `${under}\nHeld by \`${open}\`.\n`;
+      const line = text.split("\n").length - 1;
+      assert.deepEqual(short(text).problems, [`line ${line} names ${open}, which is OPEN, under no heading Open`], text);
+    }
+  }
+  for (const held of ["X.1", "1.1"]) {
+    assert.deepEqual(short(`## Open\n\n- a part, \`${held}\`\n`).problems, [`line 3 names ${held}, which is not OPEN, under a heading Open`]);
+  }
+});
+
+test("a row the short version names is one of the document's, by its ID in a code span", () => {
+  assert.deepEqual(short("`X.3`, `2.1`\n\n## Open\n\n`X.3`\n").problems, [
+    "line 1 names X.3, which is no row of the contract",
+    "line 1 names 2.1, which is no row of the contract",
+    "line 5 names X.3, which is no row of the contract",
+  ]);
+  assert.deepEqual(short("Held by X.1, and **X.2**.\n").problems, ["line 1 names X.1 outside a code span", "line 1 names X.2 outside a code span"]);
+  // What only looks like one names nothing: a version, a section, a figure.
+  assert.deepEqual(short("`0.2.0`, §1.2, 1.2 ms, `X.1 and more` and `task lint:x`\n"), { problems: [], named: 0 });
+  // An ID of a version's form is one where a row has it.
+  const document = `${MODEL}\n${row("**OPEN**: ADR-0001").replace("X.1", "1.2.3")}`;
+  assert.deepEqual(shortVersionProblems("/no/such/root", { document, shortVersion: "`1.2.3` and `1.2.4`\n" }), {
+    problems: ["line 1 names 1.2.3, which is OPEN, under no heading Open"],
+    named: 1,
+  });
+});
+
+test("a section that says what held on its date has no row the short version may name", () => {
+  const document = `## Status update 2026-01-01\n\n${MODEL.replace("## Contract", "### Contract")}`;
+  assert.deepEqual(shortVersionProblems("/no/such/root", { document, shortVersion: "`X.1` and `1.1`\n" }).problems, [
+    "line 1 names X.1, which is no row of the contract",
+    "line 1 names 1.1, which is no row of the contract",
+  ]);
 });

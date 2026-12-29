@@ -1103,12 +1103,11 @@ test("inputs: empty inputs array omits the [inputs] section from emitted TOML (b
 
 // ── cloister-05334b (P1 of LLO arc): urlBinding + serviceBinding on InputSpec ──
 //
-// The transport-binding hints thread through to [[generatedBackends]] rows in
-// cluster.lock.toml when the resolved input carries _meta.art.cloister/v1
-// (or when the heuristic fallback fires). `cloister cluster generate` then
-// adds the generated mcpProxy backend, with those bindings, to the gateway's
-// declaration (cli/lib/cluster/emit-gateway.mjs). Schema add: append-only ordinals @7 / @8 on
-// InputSpec per ADR-0004 schema-evolution rules.
+// The transport-binding hints reach each [[generatedBackends]] row the input
+// gives cluster.lock.toml. `cloister cluster generate` then adds the generated
+// mcpProxy backend, with those bindings, to the gateway's declaration
+// (cli/lib/cluster/emit-gateway.mjs). Schema add: append-only ordinals @7 / @8
+// on InputSpec per ADR-0004 schema-evolution rules.
 
 test("inputs: urlBinding + serviceBinding round-trip through cluster.toml (populated)", async () => {
   const { parseTomlToCluster } = await import("../../lib/cluster/toml-to-cluster.mjs");

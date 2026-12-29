@@ -83,8 +83,8 @@ const MAX_CALL_BYTES = Number.POSITIVE_INFINITY;
  * instance. The literal `"router"` is the back-compat default for
  * single-bundle deploys that shipped before X-3 (cloister-6f06cc).
  *
- * Operators override per-route via the manifest's `VaultProxySpec.bundleIdName`
- * (runtime.ts:187 reads + threads through to `VaultProxyRouteDeps.bundleIdName`).
+ * An operator names another in the route's `VaultProxySpec.bundleIdName`, which
+ * `src/manifest/runtime.ts` hands on as `VaultProxyRouteDeps.bundleIdName`.
  */
 export const DEFAULT_BUNDLE_ID_NAME = "router";
 

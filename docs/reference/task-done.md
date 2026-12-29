@@ -38,7 +38,7 @@ testing or for repo-specific extensions).
 ```
 task done: 5 rule(s) loaded from /path/to/done-rules
   ✓ lint-passes — task lint exits 0 (the project's fast-gate of record)
-  ✓ branch-on-feature — current branch is feat/* | fix/* | chore/* (not main / detached)
+  ✓ branch-on-feature — current branch is feat/*, fix/*, chore/*, docs/*, test/* or refactor/*
   ✓ bead-pinned — .rsry-bead-id exists and contains a non-empty bead id
   ⚠ no-uncommitted-noise — no untracked or modified files outside .beads/
       [exit=1] ?? notes.txt

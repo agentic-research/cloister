@@ -3,7 +3,7 @@ name = "cloister-cas"
 version = "0.1.0"
 edition = "2024"
 license = "AGPL-3.0-or-later"
-description = "Wasm32 bridge crate exposing LLO's leyline-cas-ffi (BLAKE3 substrate) + workspace anchor for leyline-sign (CMS/Ed25519 verify) so cloister's wasm build graph resolves both LLO crates by SHA (beads cloister-713b4e + cloister-8f4d3f)."
+description = "Wasm32 bridge crate exposing LLO's leyline-cas-ffi (BLAKE3 substrate) and leyline-core's partition addresses, and the workspace's anchor for leyline-sign, whose key helper is built from it (beads cloister-713b4e + cloister-8f4d3f + cloister-bc5640)."
 
 [lib]
 # Same triple as LLO's leyline-sign — cdylib emits the .wasm artifact
@@ -13,11 +13,10 @@ description = "Wasm32 bridge crate exposing LLO's leyline-cas-ffi (BLAKE3 substr
 crate-type = ["cdylib", "staticlib", "rlib"]
 
 [dependencies]
-# Pinned to the SHA that landed leyline-cas-ffi in LLO + the license
-# field addition (ley-line-open-f2239c, SHA 593ee61). Updating this
-# rev is a deliberate, reviewable act — the substrate (BLAKE3 lock,
-# Σ §3.4) is the load-bearing thing; a rev bump means the algorithm
-# changed and the cross-runtime fixture suite must re-verify.
+# Pinned by rev and by version, which moves with every other LLO crate
+# (`lint:upstream-pins`). Updating them is a deliberate, reviewable act — the
+# substrate (BLAKE3 lock, Σ §3.4) is the load-bearing thing, and this crate's
+# tests hold the re-exported hash to the blake3 crate's.
 # allow-git for this URL is set in rs/deny.toml. The `version` field
 # alongside the git+rev is required for cargo-deny's wildcards rule
 # (per cloister-eefd45 — git-only deps are treated as wildcards).
@@ -29,14 +28,8 @@ leyline-cas-ffi = { git = "https://github.com/agentic-research/ley-line-open", r
 # than merely wrong. Pin the rev deliberately: PARTITION_CONTEXT is
 # protocol-visible, so a rev that changes it invalidates every address.
 #
-# This is a THIRD pinned version of leyline-core in the dep graph
-# (leyline-cas-ffi transitively pulls 0.4.5, leyline-schema-bridge pulls
-# 0.8.0) — cargo-deny's multiple-versions check is "warn", not "deny", and
-# the alternative (bumping leyline-cas-ffi's rev to unify on 0.10.4) would
-# change the BLAKE3 substrate crate itself, which per the comment above
-# means the algorithm changed and the cross-runtime fixture suite must
-# re-verify — a separate, reviewable act, not a side effect of adding a
-# partition-fold dependency (cloister-bc5640). Kept in the plain
+# It is the leyline-core that leyline-cas-ffi resolves too, since every LLO
+# crate here is at one rev (`lint:upstream-pins`). Kept in the plain
 # [dependencies] table (not the wasm32-excluded host-only target section
 # below) so the wasm32 build graph resolves it too.
 leyline-core = { git = "https://github.com/agentic-research/ley-line-open", rev = "c5a14f6039c1071912d8d21a9f311b90cd004761", version = "0.32.0", package = "leyline-core" }

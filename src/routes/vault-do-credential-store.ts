@@ -17,11 +17,10 @@
 // request to the upstream when the caller goes away (ADR-0082, amended again
 // 2026-12-23).
 //
-// Per-bundle keying: the constructor takes `bundleIdName: string`. That
-// string is what `env.VAULT_STORE.idFromName(...)` is called with —
-// per ADR-0021, each bundle's composition root passes its own bundle
-// name. Today the only caller is cloister-router (`bundleIdName: "router"`);
-// notme-as-bundle (cloister-db99cd) will pass `"notme"` when that lands.
+// Per-bundle keying: `env.VAULT_STORE.idFromName(...)` is called with the
+// constructor's `bundleIdName`, so each name is a vault of its own
+// (ADR-0021). The gateway's `vaultProxy` route declares the name, and it is
+// "router" where the route declares none.
 
 import type { Env } from "../types.ts";
 import type { DeclaredService } from "../../vault/src/inject.ts";
@@ -32,11 +31,10 @@ export interface VaultDoCredentialStoreDeps {
   /** Cloister env, must include `VAULT_STORE` binding for production use. */
   env: Env;
   /**
-   * The string passed to `env.VAULT_STORE.idFromName(...)`. Per
-   * ADR-0021, this is the bundle's logical name — `"router"` for
-   * cloister-router, `"notme"` for notme-as-bundle, etc. Distinct
-   * names produce distinct DO instances with independent storage,
-   * which is the per-bundle isolation seam.
+   * The string passed to `env.VAULT_STORE.idFromName(...)`: a bundle's
+   * logical name (ADR-0021). Distinct names produce distinct DO
+   * instances with independent storage, which is the per-bundle
+   * isolation seam.
    */
   bundleIdName: string;
 }

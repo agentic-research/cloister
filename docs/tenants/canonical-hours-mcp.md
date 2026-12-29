@@ -32,22 +32,9 @@ never reads the `ref`: `gateway/gateway.json` is written from the backend
 
 `task cluster:resolve` reads canonical-hours' `server.json`
 `_meta.art.cloister/v1.groups[]` (one group, name `canonical-hours`,
-empty `advertisedPrefix`) and derives a single `[[generatedBackends]]`
-row, which takes the input's two bindings:
-
-```toml
-# cluster.lock.toml
-[[generatedBackends]]
-input = "canonical-hours"
-name = "canonical-hours"
-handlesPrefix = ""
-stripPrefix = ""
-claims = [ "get_board", "trigger_tick", "resolve_addressed_review_threads", "dismiss_stale_bot_reviews" ]
-dynamicTools = true
-urlBinding = "CANONICAL_HOURS_MCP_URL"
-serviceBinding = "CANONICAL_HOURS_MCP"
-requiresSession = true
-```
+empty `advertisedPrefix`) and writes one `[[generatedBackends]]` row
+into the lock: the group's names as its `claims`, no prefix, and the
+input's two bindings.
 
 canonical-hours runs on Node via eve, in no bundle of this cluster, so no
 placement runs it. Under workerd the gateway reaches it through

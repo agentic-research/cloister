@@ -56,7 +56,7 @@ The core argument holds: model LLM invocations as processes, host the ACP server
 - **Before:** "three modules: providers.rs, session.rs, sweep.rs"; "Rosary migrates its `DispatchHandle::Acp` variant"; "ADR-0002 lists 4 implementation phases."
 - **After:** "five files: `mod.rs`, `prompt.rs`, `providers.rs`, `session.rs`, `sweep.rs`" with each file's contents named; correction that ADR-0002 §4 proposed a `DispatchHandle::Cli | DispatchHandle::Acp` enum but the implementation landed as `Box<dyn AgentSession>` behind a single `AgentHandle` struct — so the migration path is "swap `AcpNativeProvider`'s transport from local subprocess to cloister-hosted ACP server"; ADR-0002 has six phases (not four); explicit per-phase landed/partial/not-yet status verified against `rosary/src/` HEAD.
 - **Why:** The original draft's claim of `DispatchHandle::Acp` would have misled readers into thinking the rosary-side migration touches an enum variant; the actual seam is the `AgentSession` trait + the provider's transport choice. The phase-count mismatch is a smaller error but still wrong.
-- **Citation:** `~/remotes/art/rosary/src/dispatch/mod.rs` (defines `AgentHandle` struct); `~/remotes/art/rosary/src/dispatch/providers.rs` (defines `AcpNativeProvider` and the trait); `~/remotes/art/rosary/src/acp.rs` (the `AcpSession` !Send-boundary thread); `~/remotes/art/rosary/Cargo.toml` (`agent-client-protocol = "0.10.2"`); `~/remotes/art/rosary/docs/adr/0002-acp-integration.md` (six-phase list).
+- **Citation:** `rosary:src/dispatch/mod.rs` (defines `AgentHandle` struct); `rosary:src/dispatch/providers.rs` (defines `AcpNativeProvider` and the trait); `rosary:src/acp.rs` (the `AcpSession` !Send-boundary thread); `rosary:Cargo.toml` (`agent-client-protocol = "0.10.2"`); `rosary:docs/adr/0002-acp-integration.md` (six-phase list).
 
 ### Change 7: Seam-map row corrections + cancellation row honesty
 
@@ -155,14 +155,14 @@ Retrieval date for all entries: 2026-05-17.
 18. [Kubernetes Architecture](https://kubernetes.io/docs/concepts/architecture/) — control-plane / data-plane split, kubelet's role.
 19. [Kubernetes Container Runtime Interface](https://kubernetes.io/docs/concepts/architecture/cri/) — CRI as kubelet ↔ runtime interface (the analog of ACP for cloister).
 20. **Rosary source files** (local):
-    - `/Users/jamesgardner/remotes/art/rosary/src/dispatch/mod.rs`
-    - `/Users/jamesgardner/remotes/art/rosary/src/dispatch/providers.rs`
-    - `/Users/jamesgardner/remotes/art/rosary/src/dispatch/session.rs`
-    - `/Users/jamesgardner/remotes/art/rosary/src/acp.rs`
-    - `/Users/jamesgardner/remotes/art/rosary/Cargo.toml`
-    - `/Users/jamesgardner/remotes/art/rosary/docs/adr/0002-acp-integration.md`
-    - `/Users/jamesgardner/remotes/art/rosary/docs/adr/0008-agent-hierarchy-dispatch-model.md`
+    - `rosary:src/dispatch/mod.rs`
+    - `rosary:src/dispatch/providers.rs`
+    - `rosary:src/dispatch/session.rs`
+    - `rosary:src/acp.rs`
+    - `rosary:Cargo.toml`
+    - `rosary:docs/adr/0002-acp-integration.md`
+    - `rosary:docs/adr/0008-agent-hierarchy-dispatch-model.md`
 21. **Cloister ADR cross-refs** (local):
-    - `/Users/jamesgardner/remotes/art/cloister/docs/adr/0007-interlace-substrate.md`
-    - `/Users/jamesgardner/remotes/art/cloister/docs/adr/0013-slice-grant-enforcement.md`
-    - `/Users/jamesgardner/remotes/art/cloister/docs/adr/0024-credential-isolation-capability.md`
+    - `docs/adr/0007-interlace-substrate.md`
+    - `docs/adr/0013-slice-grant-enforcement.md`
+    - `docs/adr/0024-credential-isolation-capability.md`

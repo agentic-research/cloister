@@ -66,9 +66,7 @@ import { UNNAMED_PAGE, unnamedPage, type UnnamedPage } from "./web-page.ts";
 // implementation-defined — every code below lives there, grandfathered.
 // -32020..-32099 is RESERVED for the MCP specification (e.g.
 // HeaderMismatchError -32020, emitted by validateMcpHeaders in routes/mcp.ts)
-// — never allocate cloister codes in that range. This comment previously
-// claimed the codes sat "outside the reserved -32700..-32099 range" while
-// defining them inside it; the new policy replaces that framing.
+// — never allocate cloister codes in that range.
 //
 // Known cross-revision ambiguity, deliberate: ERR_SCOPE_DENIED is -32002,
 // which pre-2026-07-28 MCP used for resource-not-found (since moved to

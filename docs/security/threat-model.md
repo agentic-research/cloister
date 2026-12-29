@@ -1207,6 +1207,12 @@ of the in-process crypto primitives.
 
 ## 4. Seam: cert mint (notme `SigningAuthority`)
 
+> **Status 2026-12-29.** Rows 4.6 and 4.7 are closed. A request is admitted
+> once per signing key, whatever certificate it comes with, so a captured one
+> is not admitted again (§11 rows M.1–M.5). A certificate with a critical
+> extension the verifier does not know is refused (row C.6). The rows and the
+> disposition below are as first written.
+
 | # | Adversary capability | Defensive invariant | Status |
 |---|---|---|---|
 | 4.1 | Master key theft from the SigningAuthority DO | Key is "born and dies in CF" — unwrappable; private half never leaves the DO | Out of scope (notme repo) |
@@ -1752,7 +1758,7 @@ run in any host. What changes per substrate:
 
 | Property | workerd | Firecracker | Native (WASI) |
 |---|---|---|---|
-| Master pubkey storage | env binding (TS literal at compile) | guest-kernel ENV | host-injected env or vault read |
+| Master pubkey storage | env binding | guest-kernel ENV | host-injected env or vault read |
 | CA bundle fetcher | service binding to notme (unforgeable) | HTTP (must verify bundle signature) | HTTP or shared FS |
 | Web Crypto Ed25519 (request sig step) | provided | needs ring/dalek shim | needs ring/dalek shim |
 | DO-style ACID for counter | provided | needs SQLite or equivalent | needs SQLite or equivalent |
@@ -1764,10 +1770,12 @@ is true for the verifier kernel. But the *trust assumptions* around it
 (unforgeable service binding to notme; one-DO-per-cluster; tamper-resistant
 env bindings) are workerd-specific. A naive port to Firecracker that
 HTTP-fetches the bundle and runs N replicas of the counter store would
-break the model in ways the math wouldn't catch. The bundle-signature
-gap (§5.2) is the smoking-gun example: today it doesn't matter because
-service binding is unforgeable; on a Firecracker port over HTTP it
-matters immediately.
+break the model in ways the math wouldn't catch. The bundle's signature was
+the example: while the gateway did not check it (§5.2), a port that fetched the
+bundle over HTTP would have trusted whoever answered. The gateway checks it now,
+with the bundle's age and its order (§11 rows C.5, C.12 and C.13), so a port
+keeps that much. No check stands in for the one store: each of N replicas would
+keep a replay ledger of its own, and a request would be admitted once by each.
 
 This is the least-tested axis of the design and should be revisited
 before any non-workerd substrate ships.
@@ -2006,105 +2014,82 @@ that it is the right test.
 
 For the careful reviewer who scans the ADRs and the code and walks
 away with confidence, the following statements appear true at first
-read but require qualification:
+read but require qualification. Each was read against the code again on
+2026-12-29. A seventh, that BlobStore waited for a hardening pass, went with
+the pass (`cloister-960f68`).
 
-1. **"Replay defense via nonce window."** The lease-middleware module
-   header states this. **The implementation does not enforce nonce
-   uniqueness.** The nonce is a deterministic input to the counter chain
-   hash, but a captured envelope (cert + sig + same nonce + same ts)
-   replays cleanly until cert expiry. Filed: `cloister-rt-replay`.
+1. **"Replay defense via nonce window."** The ledger knows a request by the
+   key that signed it and its nonce, so a request is admitted once per key,
+   whatever certificate it comes with (§11 rows M.1, M.2 and M.5). It forgets
+   a nonce in time (row M.3). By then the request's timestamp is past the skew
+   bound, and that refuses it (row T.1). **So the defence is the ledger and the
+   skew bound together**, and `lint:timing` holds how long a nonce is kept to
+   twice the bound or more (row M.4).
 
 2. **"Attestation rows written inside the same SQL transaction as the
-   underlying state change."** ADR-0007:154 (bolded). **Literally false
-   post-ADR-0012-split.** ADR-0012 substitutes a content-addressed
-   handoff. The substitute invariant is recoverable, not atomic — these
-   are different cryptographic claims. ADR-0012 acknowledges this; the
-   threat model preserves the qualification.
+   underlying state change."** ADR-0007's first text. **Not since ADR-0012
+   split the stores:** a bead and its attestation are in two Durable Objects,
+   and no transaction spans them. What holds is an order. A bead is kept where
+   no tool reads it until the trust store has its attestation (§11 row H.8),
+   and a tool of another server's is asked once the request for it is recorded
+   (row H.9). So a reader finds no bead that has no record, and a record may
+   name a bead that no tool shows yet.
 
 3. **"Silence is evidence" (§13.2).** The amendment text reads as if this
-   is a global property of the trust state. **It holds CLEANLY for the
-   counter chain.** It was **WEAKENED for the per-attestation chain**
-   because a missing `peer_attestations` row could be indistinguishable
-   from a network-blip mid-handoff. **2026-05-10 (`cloister-492c08`):
-   the four-step ADR-0012 pipeline is now load-bearing in production for
-   `bead_create`** — see §8 status update + §11 row H.5. Attestation-
-   silence is no longer ambiguous: a bead its store shows has a
-   `peer_attestations` row or a pending one (visible at the disclosure
-   endpoint as PENDING), and the store shows it only then (§11 row H.8).
-   A truly missing row for an authenticated `bead_create` IS now §13.2
-   evidence rather than a benign network-blip. A bead rosary writes has
-   the record of the call that asked for it, written before rosary was
-   asked (§11 row H.9). The retry policy (`cloister-c6d378`) +
-   disclosure endpoint (`cloister-bdef0c`) supply the durability +
-   visibility halves; the orchestrator supplies the production write
-   path that connects them.
-   The trust store's alarm tries a pending row until it lands
-   (ADR-0012, amended 2026-12-26).
+   is a global property of the trust state. **It holds of the counter chain**,
+   which every request the gate admits advances before it is dispatched. **Of
+   the attestation chain it holds for the calls the gateway attests:**
+   `bead_create`, and the tools the `/mcp` route names (§11 rows H.8, H.9 and
+   H.13). A call of any other tool shows in the counter alone. An attestation
+   that has not landed yet is not silence: the peer's page shows it as pending
+   (row H.4), and the trust store's alarm tries it until it lands (row H.6).
 
 4. **"notme is on the cool path, not the hot path."** True for cert
-   *signature* verification (offline, pure crypto). **For revocation,
-   notme is on a 4-minute hot path.** A revoked cert is accepted for
-   up to 4 minutes after revocation. The amendment is explicit; readers
-   skipping the amendment get a wrong picture from the original prose.
+   *signature* verification (offline, pure crypto). **For revocation, the
+   gateway asks notme again after 4 minutes**, and refuses a bundle issued more
+   than 5 minutes ago (§11 rows C.1 and C.12). So a revoked cert is accepted
+   for up to 5 minutes after the authority issued the last bundle that named it
+   current. The amendment is explicit; readers skipping the amendment get a
+   wrong picture from the original prose.
 
 5. **"The same crypto artifact ports across substrates" (ADR-0009).**
    True for the verifier kernel. **The trust assumptions around it are
    workerd-specific.** Service-binding-as-capability, DO singleton,
-   env-binding integrity all change off-platform. The bundle-signature
-   gap (§5.2) is currently masked by the unforgeable service binding;
-   on a non-workerd substrate it becomes a P0 immediately.
+   env-binding integrity all change off-platform (§10). The CA bundle rests on
+   none of them any more: its signature, its age and its order are checked,
+   whatever brought it (§11 rows C.5, C.12 and C.13).
 
 6. **"BeadStore is bundle-layer; TrustStore is hypervisor-layer."**
-   Correct per ADR-0011's three-criterion test. **The cross-DO write
-   pattern is therefore a hypervisor-to-bundle write** (TrustStore
-   writes do NOT depend on BeadStore success today; only the planned
-   attestation flow does). A reader inferring "bundle-layer code can
-   write to hypervisor state" from ADR-0012's diagram would be wrong —
-   the lease middleware (hypervisor) is the only writer to TrustStore;
-   the bundle invokes `bead_create` and a (planned) hypervisor-layer
-   post-dispatch hook does the attestation write.
-
-7. **"Phase 1 is in place" (ADR-0012 — re BlobStore).** ADR-0012
-   *promotes* Phase 1 from "landed" to "load-bearing for ADR-0007"
-   and notes a hardening pass may be needed. **The hardening pass
-   (cloister-960f68) is open and gates cloister-bdcbe7.** A reader
-   inferring "BlobStore is ready" from ADR-0012's diagram should
-   instead read it as "BlobStore is the planned mechanism; ship blocked
-   on 960f68."
+   Correct per ADR-0011's three-criterion test. **It does not say that nothing
+   BeadStore does reaches TrustStore.** The bead's store hands the attestation
+   over itself (`writeBead`; ADR-0012, amended 2026-12-26), as the orchestrator
+   gave it after the lease check. Both are Durable Objects of the gateway's own
+   Worker, and TrustStore's methods are reached through its binding alone (§11
+   row T.2), which no other bundle holds.
 
 ## 13. What this model does NOT yet defend
 
-Updated 2026-05-10. The original list (drafted 2026-05-09) ranked 9
-items; 8 of them have since shipped. See the [status-update callout at
-the top of this doc](#status-update-2026-05-10--most-gaps-closed) for
-the closed→bead mapping, and [§11](#11-test-contract) for per-row
-detail.
+The first list, drafted 2026-05-09, ranked 9 items. The [status update of
+2026-05-10](#status-update-2026-05-10--most-gaps-closed) maps those that had
+closed to their beads, and [§11](#11-test-contract) has the detail, row by row.
 
 ### Still not defended (current list)
 
-In descending priority:
+Each row of §11, §13 and §20–§22 that says **OPEN** names an invariant that
+nothing holds yet, or not all of it, and the work that closes it.
+`task lint:test-contract` counts them. A row of §15 or §17 says so in its
+**Status**.
 
-1. **Prompt-injection vs vault-slice failure mode (NOT YET DEMONSTRATED).**
-   ADR-0010 claims a compromised bundle can only exfil what its slice
-   token grants. The substrate exists at the design level; no working
-   demo proves the claim. Filed as `cloister-74ce00` (P2; blocked on
-   ADR-0010 implementation).
-
-2. **Second Interlace implementor (NO ALTERNATIVE EXISTS).** §13.2's
-   "silence is evidence" claim is a cryptographic invariant. Today
-   cloister is the only implementation; a second implementation would
-   either reach the same chain at the same hash (claim confirmed) or
-   diverge (claim falsified). Without it, the invariant is a unilateral
-   assertion. Spec extraction tracked as `cloister-765132`
-   (not yet filed; see beads).
-
-3. **Performance characterization.** The model says nothing about
-   latency/throughput; threat surface considered, but operational
-   cost not measured. Filed as `cloister-747d98` (P3).
+One thing has no row, as of 2026-12-29: there is no second gateway. §13.2's
+"silence is evidence" claim is about chains whose hashes any implementation can
+compute. The interlace-spec says how, and a Python implementation of it agrees
+with version 0.1.0's vectors in CI. It keeps no chains, so nothing yet compares
+two gateways' over the same requests.
 
 ### Closed since the original list (for the audit trail)
 
-For posterity, the original §13 items 1-8 — all closed by 2026-05-10:
+The original §13 items 1-8, all closed by 2026-05-10, and what has closed
+since:
 
 | Original item | Bead | §11 rows |
 |---|---|---|
@@ -2119,6 +2104,8 @@ For posterity, the original §13 items 1-8 — all closed by 2026-05-10:
 | 9. seen_nonces / lease_counter atomicity gap (§6.2.8) | `cloister-ee51b8` | (composed inside `TrustStore.verifyLeaseAndAdvanceChain`; parity tested against `interlace-spec/0.1.0/test-vectors/lease-counter.json`) |
 | The encoding a certificate is admitted in (§6.1.5), closed 2026-12-26 | `cloister-ca2582` | C.11, M.5 |
 | 10. Disclosure 404 cross-peer timing oracle (§9.4.b) | `cloister-1c42ae` | `TrustStore.peerHasChain` (constant-cost SELECT 1...LIMIT 1 across both attestation tables); pre-fix 17× delta → post-fix delta ≤ workerd `performance.now()` quantization. Test: `test/trust-store.test.ts` (`returns the same boolean shape regardless of chain length (constant-cost contract)`). The timing is measured by `bench:disclosure` (`dev/Taskfile.yml`), which no gate runs. |
+| Prompt-injection demo | `cloister-74ce00` | `test/security/prompt-injection.test.ts`, with the gateway as the vault's caller. A bundle that asks the vault itself is §20's |
+| Performance characterization | `cloister-747d98` | None: [`docs/perf/`](../perf/README.md) has the measurements |
 | 11. Tool name with embedded colon (§6.3.4, 2026-12-23) | `cloister-ca2582` | L.15 (interlace-spec 0.2.0-draft SCOPES.md: a value's `:` is written `%3A`, and no prefix of a scope's text is compared) |
 
 ### 13.4 Cross-DO atomicity audit (2026-05-10)
@@ -2974,7 +2961,7 @@ The tests they name are ley-line-open's: cloister's gate builds the crate
 |---|---|
 | **Adversary capability** | None directly exploitable today. The defense being eroded is a defense-in-depth claim, not a load-bearing invariant. |
 | **Invariant** (ADR-0019 §"Implementation pins") | `ed25519-dalek` pinned at `2.1.x` for the constant-time guarantees + algorithmic-substitution defense documented in the math-friend dual review. |
-| **Status** | **CLOSED** (`cloister-7cd202`) by the decision's amendment (ADR-0019, amended 2026-12-26), one of this row's two playbooks. The crate is ley-line-open's since ADR-0045, so its manifest names the library (`ed25519-dalek = "3"`, `ley-line-open:rs/ll-open/sign/Cargo.toml`), and `rs/Cargo.lock` here records the version cloister builds the helper with, and its checksum. The amendment says what holds each thing the pin stood for, and states no version to drift from. The build's identity at `/healthz` is row 15.4's. Original status (preserved for audit trail): "**OPEN** — `rs/crates/sign/Cargo.toml:15` declares `version = "2.1"` (caret-pin = `^2.1` = `>= 2.1.0, < 3.0.0`). `rs/Cargo.lock:142` resolves to `2.2.0`. Documented promise diverges from shipping artifact." |
+| **Status** | **CLOSED** (`cloister-7cd202`) by the decision's amendment (ADR-0019, amended 2026-12-26), one of this row's two playbooks. The crate is ley-line-open's since ADR-0045, so its manifest names the library (`ed25519-dalek = "3"`, `ley-line-open:rs/ll-open/sign/Cargo.toml`), and `rs/Cargo.lock` here records the version cloister builds the helper with, and its checksum. The amendment says what holds each thing the pin stood for, and states no version to drift from. `task rs:audit`, a part of `task verify`, holds the lock to the published advisories. The build's identity at `/healthz` is row 15.4's. Original status (preserved for audit trail): "**OPEN** — `rs/crates/sign/Cargo.toml:15` declares `version = "2.1"` (caret-pin = `^2.1` = `>= 2.1.0, < 3.0.0`). `rs/Cargo.lock:142` resolves to `2.2.0`. Documented promise diverges from shipping artifact." |
 | **Detection** | Manual `cargo audit` / `cargo tree`. No CI gate today. |
 | **Recovery** | Bump to `2.2.x` and amend the ADR with a math-friend re-review, OR tighten the pin to `~2.1` / `=2.1.x` and let CI block 2.2 entries. |
 | **Closing playbook** | Two-line `Cargo.toml` fix (pin tightening) OR an ADR amendment. Pair with a CI check that asserts Cargo.lock's `ed25519-dalek` entry matches the ADR's documented version. Also wire `LEYLINE_SIGN_BUILD_SHA` (currently `option_env!` → `"unknown"` at `host/health.rs:35-38`) so `/healthz` exposes the binary identity for operator audit. |

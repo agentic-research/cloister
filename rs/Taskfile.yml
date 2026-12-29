@@ -112,7 +112,7 @@ tasks:
       - |
         locks=$(git -C .. ls-files '*Cargo.lock' ':!rs/Cargo.lock')
         if [ -z "$locks" ]; then
-          echo "rs:audit: found no Cargo.lock outside rs/ — expected tools/harness-sandbox; lockfile discovery is broken" >&2
+          echo "rs:audit: found no Cargo.lock outside rs/, where tools/ has some; lockfile discovery is broken" >&2
           exit 1
         fi
         for lock in $locks; do
