@@ -199,7 +199,9 @@ export interface PortSpec {
   /**
    * The absolute path of the unix socket the bundle listens on, in place of
    * a TCP number (ADR-0075 §9). Only compose carries it: it mounts the
-   * socket's directory into the bundle and its declared callers (§11).
+   * socket's directory into the bundle and its declared callers (§11), so a
+   * directory of the bundle's own is what holds the socket:
+   * `/run/cloister-uds/<bundle>/` by convention.
    */
   socket: string;
   /**
@@ -579,19 +581,9 @@ export interface WorkerdBundle {
 export interface ExternalBundle {
   /** OCI image ref, e.g. "cloister:0.1.0". */
   image:     string;
-  /**
-   * UDS socket path the bundle listens on for capnp ToolCall traffic. A
-   * connection reaches it through the port row declared at this path
-   * (ADR-0075 §9, §11). Convention: `/run/cloister-uds/<bundle>/<bundle>.sock`.
-   * Under compose the directory is the grant: it is mounted only into this
-   * bundle and the bundles with a connection to it, so a directory of its own
-   * is what holds the socket (ADR-0075 §5).
-   */
+  /** Retired (ADR-0075 §22): always empty. A listener is one of the bundle's `ports`. */
   ipcSocket: string;
-  /**
-   * Optional TCP port — for bundles that ALSO want HTTP reach (e.g.
-   * cloister-router exposes /mcp on TCP). 0 = no TCP listener.
-   */
+  /** Retired (ADR-0075 §22): always 0. A listener is one of the bundle's `ports`. */
   httpPort:  number;
   /**
    * Arguments, as written: after `entryPoint`, or, with none, to the image's

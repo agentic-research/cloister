@@ -52,8 +52,7 @@ export function publishedPort(hostPort, containerPort) {
  * declares with `expose = "edge"`, the one value that means "also from
  * outside" (ADR-0069 §2), where its placement there publishes on the host.
  * `port` is the number the bundle listens on, and `hostPort` the one it is
- * published on (`portsFor`). `httpPort` alone publishes nothing: it says where
- * the bundle listens, and nothing about the host.
+ * published on (`portsFor`).
  *
  * @param {object} bundle a bundle as the parser returns it
  * @param {string} env

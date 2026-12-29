@@ -177,7 +177,6 @@ kind = "external"
 
   [bundles.external]           # its image is the one its input's server.json names
   args = [ "serve", "--transport", "http", "--port", "${CLOISTER_PORT_mcp}" ]
-  httpPort = 8383
 
   [[bundles.external.env]]
   name = "RSRY_BIND"
@@ -200,7 +199,6 @@ kind = "external"
 
   [bundles.external]           # its image is the one its input's server.json names
   args = [ "serve", "--transport", "http", "--port", "${CLOISTER_PORT_mcp}" ]
-  httpPort = 8383
 
   [[bundles.external.env]]
   name = "RSRY_BIND"
@@ -334,8 +332,8 @@ refuses a perTenant bundle placed there, and `runtime plan` refuses one
 | 2 piece 1 | perTenant requires a tenantDispatch route | ✓ shipped as lint Inv 8; the parser holds it for every cluster since 2026-12-28 |
 | 2 piece 3 | Binding correlation: a connection reaches the perTenant bundle | ✓ shipped as lint Inv 9; the parser holds it for every cluster since 2026-12-28 |
 | 2 piece 2 | emit-compose per-tenant container emission | ✓ first-cut shipped 2026-06-24, changed 2026-12-22 — service name `<bundle>-<tenant>` + per-tenant labels + `TENANT_ID`/`TENANT_MODE`/`TENANT_MATCH_VALUE` env. Compose names the container within the cluster's project (ADR-0078 §7). Before, it was named `cloister-<bundle>-<tenant>` on the whole engine, so two clusters with the same bundle and tenant could not both run. |
-| 3 piece 1 | per-tenant ipcSocket fanout (container `TENANT_SOCKET` env) | ✓ shipped 2026-06-24, path changed 2026-11-19 — each tenant's instance binds the bundle's socket file in a directory of the tenant's own (`<dir>/<tenant>/<file>`), handed to it as `TENANT_SOCKET`. That directory is a volume mounted into that instance and the bundles whose connection reaches that tenant, and into no other tenant's container (ADR-0075 §5, §12). Before, the tenant was a tag in the file name and every instance shared one directory, so one tenant's instance could open another's socket. |
-| 3 piece 3 | per-tenant env rewriting (caller side) | ✓ shipped 2026-06-24, changed 2026-12-03 — a connection to a perTenant bundle reaches the one tenant named by the one env row bound to it, which exactly one dispatch row names as its binding, and that env var holds the tenant's socket, or, since 2026-12-27, the instance's name and port (§20). Anything else is unaddressed, and emit-compose refuses the cluster (ADR-0075 §12). Before, a wire whose binding several dispatch rows shared was handed the bundle's declared `ipcSocket`, where no tenant's instance binds. |
+| 3 piece 1 | per-tenant socket fanout (container `TENANT_SOCKET` env) | ✓ shipped 2026-06-24, path changed 2026-11-19 — each tenant's instance binds the bundle's socket file in a directory of the tenant's own (`<dir>/<tenant>/<file>`), handed to it as `TENANT_SOCKET`. That directory is a volume mounted into that instance and the bundles whose connection reaches that tenant, and into no other tenant's container (ADR-0075 §5, §12). Before, the tenant was a tag in the file name and every instance shared one directory, so one tenant's instance could open another's socket. |
+| 3 piece 3 | per-tenant env rewriting (caller side) | ✓ shipped 2026-06-24, changed 2026-12-03 — a connection to a perTenant bundle reaches the one tenant named by the one env row bound to it, which exactly one dispatch row names as its binding, and that env var holds the tenant's socket, or, since 2026-12-27, the instance's name and port (§20). Anything else is unaddressed, and emit-compose refuses the cluster (ADR-0075 §12). Before, a wire whose binding several dispatch rows shared was handed the bundle's declared socket, where no tenant's instance binds. |
 | 3 piece 2 | per-tenant state | ✓ shipped 2026-06-24, changed 2026-12-08 — a perTenant bundle that declares `state` keeps one per tenant, `<state>-<tenant>`, a named volume each tenant's container mounts at `/data` (ADR-0078 §4). Offboarding a tenant removes one volume. Before, every tenant's container was given `cloister-do-<bundle>-<tenant>` at the cluster's `[storage]` path whether the bundle kept anything or not; `state = "cloister-do-<bundle>"` keeps those volumes, and the parser names that line when it refuses `[storage]`. |
 
 ### How a tenant reaches the bundle
@@ -435,7 +433,6 @@ perTenant = true                     # cedcf3 Phase 1
 
   [bundles.external]
   image = "registry.example/notes@sha256:<digest>"
-  httpPort = 8080
 
   [[bundles.ports]]
   name = "http"
@@ -482,10 +479,10 @@ The parser finds each tenant's way to `notes`, and emit-compose emits
 `notes-alice` and `notes-bob`. The router's `T_ALICE` and `T_BOB` are
 `notes-alice:8080` and `notes-bob:8080`.
 
-A server that serves a unix socket declares `ipcSocket`, and `socket` in place
-of `port` on its port row, both `/run/cloister-uds/notes/notes.sock` say. Each
-instance binds `/run/cloister-uds/notes/<tenant>/notes.sock`, handed to it as
-`TENANT_SOCKET`, and the router's bindings hold alice's and bob's paths.
+A server that serves a unix socket declares `socket` in place of `port` on its
+port row, `/run/cloister-uds/notes/notes.sock` say. Each instance binds
+`/run/cloister-uds/notes/<tenant>/notes.sock`, handed to it as `TENANT_SOCKET`,
+and the router's bindings hold alice's and bob's paths.
 
 ## Cross-references
 

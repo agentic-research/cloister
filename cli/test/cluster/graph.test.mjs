@@ -225,7 +225,7 @@ test("a host's container runs the command it declares and then one address per c
 // reason for not running it, is emit-compose.test.mjs's ("a connection with
 // an end compose does not run is refused by name").
 test("a connection with an end compose does not run is carried nowhere, and says which end and why", () => {
-  const ext = (name, extra = {}, more = {}) => ({ name, tier: "cluster", kind: { external: { ipcSocket: "", httpPort: 0, ...extra } }, ...more });
+  const ext = (name, external = {}, more = {}) => ({ name, tier: "cluster", kind: { external }, ...more });
   const http = [{ name: "http", port: 80, appProtocol: "art.http", expose: "cluster" }];
   const vm = (env) => ext("vm", { executionMode: "microvm" }, { ports: http, placements: [{ env, kind: "microvm" }] });
   const graphOf = (placedFor) => clusterGraph({
@@ -248,7 +248,7 @@ test("a connection with an end compose does not run is carried nowhere, and says
 });
 
 test("a connection between two compose bundles is held by a network of its own, and says so", () => {
-  const ext = (name, ports = []) => ({ name, tier: "cluster", kind: { external: { ipcSocket: "", httpPort: 0 } }, ports });
+  const ext = (name, ports = []) => ({ name, tier: "cluster", kind: { external: {} }, ports });
   const port = { name: "main", port: 5000, appProtocol: "art.http", expose: "cluster" };
   const store = (from) => ({ from, name: "store", appProtocol: "art.http", minStrength: "", targets: [{ env: "compose", bundle: "db", port: "main" }] });
 
@@ -275,16 +275,16 @@ test("a connection over HTTP is held on a network of its own, and so is one out 
   // Each source reads the connection through an env row bound to it, and
   // each target serves `http` on a TCP port (ADR-0075 §9).
   const envName = (to) => `${to.toUpperCase().replace(/-/g, "_")}_URL`;
-  const ext = (name, { httpPort = 0, to = [] } = {}) => ({
+  const ext = (name, { port = 0, to = [] } = {}) => ({
     name,
     tier: "cluster",
-    kind: { external: { ipcSocket: "", httpPort, env: to.map((t) => ({ name: envName(t), connection: t })) } },
-    ports: httpPort ? [{ name: "http", port: httpPort, appProtocol: "art.http", expose: "cluster" }] : [],
+    kind: { external: { env: to.map((t) => ({ name: envName(t), connection: t })) } },
+    ports: port ? [{ name: "http", port, appProtocol: "art.http", expose: "cluster" }] : [],
   });
   const connection = (from, to) => ({ from, name: to, appProtocol: "art.http", minStrength: "", targets: [{ env: "compose", bundle: to, port: "http" }] });
   const edge = (c, from, to) => clusterGraph(c, "compose").edges.find((e) => e.from === from && e.to === to);
 
-  const alone = { bundles: [ext("a", { to: ["web"] }), ext("web", { httpPort: 80 }), ext("b")], connections: [connection("a", "web")] };
+  const alone = { bundles: [ext("a", { to: ["web"] }), ext("web", { port: 80 }), ext("b")], connections: [connection("a", "web")] };
   assert.equal(edge(alone, "a", "web").strength, "capability");
   assert.match(edge(alone, "a", "web").why, /only "a" and "web" are on network edge-a-web/);
   assert.match(edge(alone, "a", "web").why, /both ways/);
@@ -293,14 +293,14 @@ test("a connection over HTTP is held on a network of its own, and so is one out 
   // connection out of the host is the host's edge, on the host's network
   // (ADR-0089 §4), and is still named by the Worker. `h` is the gateway's
   // host, whose config the rails read (ADR-0090 §8).
-  const host = { ...ext("h"), workerdServiceName: GATEWAY_WORKER, kind: { external: { ipcSocket: "", httpPort: 0, env: [], args: ["serve", "/config.capnp"] } } };
+  const host = { ...ext("h"), workerdServiceName: GATEWAY_WORKER, kind: { external: { env: [], args: ["serve", "/config.capnp"] } } };
   const worker = { name: "w", tier: "cluster", workerdServiceName: "w", kind: { workerd: { host: "h", env: [{ name: "WEB_URL", connection: "web" }] } }, ports: [] };
-  const inside = { bundles: [host, worker, ext("web", { httpPort: 80 })], connections: [connection("w", "web")] };
+  const inside = { bundles: [host, worker, ext("web", { port: 80 })], connections: [connection("w", "web")] };
   assert.equal(edge(inside, "w", "web").strength, "capability");
   assert.equal(edge(inside, "w", "web").carrier, `compose (through "h") → compose, port "http", http://web:80`);
   // The same edge declared on the host is held the same way, and the
   // Worker's says what holds the address to it inside the host's process.
-  const own = { bundles: [{ ...host, kind: { external: { ...host.kind.external, env: [{ name: "WEB_URL", connection: "web" }] } } }, ext("web", { httpPort: 80 })], connections: [connection("h", "web")] };
+  const own = { bundles: [{ ...host, kind: { external: { ...host.kind.external, env: [{ name: "WEB_URL", connection: "web" }] } } }, ext("web", { port: 80 })], connections: [connection("h", "web")] };
   assert.match(edge(own, "h", "web").why, /^only "h" and "web" are on network edge-h-web,/);
   assert.equal(
     edge(inside, "w", "web").why,
@@ -316,13 +316,13 @@ test("a connection over HTTP is held on a network of its own, and so is one out 
 });
 
 test("a connection to a socket is not held when someone else is in the directory, when tenants share its binding, or when the source has no container", () => {
-  // A target serves `rpc` on a socket port at its ipcSocket; a source reads
-  // each connection through the env row bound to it (ADR-0075 §9).
-  const ext = (name, ipcSocket, { env = [], ...extra } = {}) => ({
+  // A target serves `rpc` on the socket it is given; a source reads each
+  // connection through the env row bound to it (ADR-0075 §9).
+  const ext = (name, socket, { env = [], ...extra } = {}) => ({
     name,
     tier: "cluster",
-    kind: { external: { ipcSocket, httpPort: 0, env: env.map(([row, connection]) => ({ name: row, connection })) } },
-    ports: ipcSocket ? [{ name: "rpc", port: 0, socket: ipcSocket, appProtocol: "x-rpc", expose: "cluster" }] : [],
+    kind: { external: { env: env.map(([row, connection]) => ({ name: row, connection })) } },
+    ports: socket ? [{ name: "rpc", port: 0, socket, appProtocol: "x-rpc", expose: "cluster" }] : [],
     ...extra,
   });
   const connection = (from, to, name = to) => ({ from, name, appProtocol: "x-rpc", minStrength: "", targets: [{ env: "compose", bundle: to, port: "rpc" }] });
@@ -371,7 +371,7 @@ test("a connection to a socket is not held when someone else is in the directory
   // directory is mounted into the host's container (see the HTTP test above).
   // A binding carries HTTP, so the socket serves it.
   const http = { ...ext("a", "/run/s/a/a.sock"), ports: [{ name: "rpc", port: 0, socket: "/run/s/a/a.sock", appProtocol: "art.http", expose: "cluster" }] };
-  const host = { ...ext("h", ""), workerdServiceName: GATEWAY_WORKER, kind: { external: { ipcSocket: "", httpPort: 0, env: [], args: ["serve", "/config.capnp"] } } };
+  const host = { ...ext("h", ""), workerdServiceName: GATEWAY_WORKER, kind: { external: { env: [], args: ["serve", "/config.capnp"] } } };
   const worker = { name: "w", tier: "cluster", workerdServiceName: "w", kind: { workerd: { host: "h", env: [{ name: "A", connection: "a" }] } }, ports: [] };
   const inside = { bundles: [http, host, worker], connections: [{ ...connection("w", "a"), appProtocol: "art.http" }] };
   assert.equal(edge(inside, "w", "a").strength, "capability");

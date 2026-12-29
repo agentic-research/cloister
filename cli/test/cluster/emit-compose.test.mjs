@@ -40,11 +40,10 @@ function baseCluster(overrides = {}) {
         holdsCredential: [],
         workerdServiceName: "cloister",
         hypervisorRationale: "test",
+        ports: [{ name: "rpc", port: 0, socket: "/run/cloister-uds/router.sock", appProtocol: "art.http", expose: "none" }],
         kind: {
           external: {
             image: "cloister:0.1",
-            ipcSocket: "/run/cloister-uds/router.sock",
-            httpPort: 8787,
             args: [],
             env: [],
           },
@@ -289,25 +288,24 @@ test("emitCompose: emits volumes block + a volume for the socket directory + the
 // ── emitCompose: a socket directory goes only to who binds or dials (ADR-0075 §4.1) ──
 
 /**
- * Each [from, to] pair is a connection to a port `to` serves on its ipcSocket,
- * and the env row on `from` bound to it (ADR-0075 §9).
+ * Each bundle serves one port on the socket it is given, or none for "". Each
+ * [from, to] pair is a connection to the port of `to`, and the env row on
+ * `from` bound to it (ADR-0075 §9). A socket no connection reaches is exposed
+ * to none.
  */
 function socketCluster(sockets, edges) {
   const c = baseCluster();
   const router = c.bundles[0];
-  c.bundles = Object.entries(sockets).map(([name, ipcSocket]) => ({
+  const dialled = new Set(edges.map(([, to]) => to));
+  c.bundles = Object.entries(sockets).map(([name, socket]) => ({
     ...router,
     name,
     workerdServiceName: "",
-    ports: [],
-    kind: { external: { ...router.kind.external, ipcSocket, httpPort: 0, env: [] } },
+    ports: socket === "" ? [] : [{ name: "rpc", port: 0, socket, appProtocol: "art.http", expose: dialled.has(name) ? "cluster" : "none" }],
+    kind: { external: { ...router.kind.external, env: [] } },
   }));
   const byName = new Map(c.bundles.map((b) => [b.name, b]));
   c.connections = edges.map(([from, to]) => {
-    const target = byName.get(to);
-    if (!target.ports.some((p) => p.name === "rpc")) {
-      target.ports.push({ name: "rpc", port: 0, socket: target.kind.external.ipcSocket, appProtocol: "art.http", expose: "cluster" });
-    }
     const binding = `${to.toUpperCase()}_SOCK`;
     const name = binding.toLowerCase().replaceAll("_", "-");
     byName.get(from).kind.external.env.push({ name: binding, value: "", connection: name, path: "", secret: "", secretKey: "" });
@@ -400,7 +398,7 @@ test("emitCompose: co-located inputs only appear in the bundle they're declared 
         holdsCredential: [],
         workerdServiceName: "",
         hypervisorRationale: "",
-        kind: { external: { image: "mache:0.8", ipcSocket: "", httpPort: 0, args: [], env: [] } },
+        kind: { external: { image: "mache:0.8", args: [], env: [] } },
       },
     ],
     inputs: [inputWithTenancy("notme", IN_ROUTER)],
@@ -478,9 +476,10 @@ function perTenantCluster(tenants) {
         workerdServiceName: "cloister",
         hypervisorRationale: "test",
         perTenant: false,
+        ports: [{ name: "rpc", port: 0, socket: "/run/cloister-uds/router.sock", appProtocol: "art.http", expose: "none" }],
         kind: {
           external: {
-            image: "cloister:0.1", ipcSocket: "/run/cloister-uds/router.sock", httpPort: 8787, args: GATEWAY_ARGS,
+            image: "cloister:0.1", args: GATEWAY_ARGS,
             env: bindings.map((binding) => ({ name: binding, value: "", connection: connectionOf(binding), path: "", secret: "", secretKey: "" })),
           },
         },
@@ -494,7 +493,7 @@ function perTenantCluster(tenants) {
         hypervisorRationale: "",
         perTenant: true,
         ports: [{ name: "rpc", port: 0, socket: "/run/cloister-uds/tenant.sock", appProtocol: "art.http", expose: "cluster" }],
-        kind: { external: { image: "cloister:0.1", ipcSocket: "/run/cloister-uds/tenant.sock", httpPort: 0, args: [], env: [] } },
+        kind: { external: { image: "cloister:0.1", args: [], env: [] } },
       },
     ],
     connections: bindings.map((binding) => ({
@@ -559,7 +558,7 @@ test("emitCompose: perTenant containers do NOT bind host ports (avoid collision)
   const withPort = perTenantCluster([
     { name: "alice", mode: "sni", matchValue: "alice.example", binding: "T_APP" },
   ]);
-  withPort.bundles.find((b) => b.name === "tenant-app").kind.external.httpPort = 9000;
+  withPort.bundles.find((b) => b.name === "tenant-app").ports.push({ name: "http", port: 9000, appProtocol: "art.http", expose: "cluster" });
   const yaml = emitCompose(withPort);
   const aliceIdx = yaml.indexOf("tenant-app-alice:");
   // Without the service there is no block, and the check below holds of nothing.
@@ -702,10 +701,8 @@ test("emitCompose: a tenant's socket keeps the bundle's file name, whatever that
   const cluster = perTenantCluster([
     { name: "alice", mode: "sni", matchValue: "alice.example", binding: "T_APP_ALICE" },
   ]);
-  // The listener the connection targets: its socket port, at its ipcSocket.
-  const app = cluster.bundles.find((b) => b.name === "tenant-app");
-  app.kind.external.ipcSocket = "/run/cloister-uds/bare";
-  app.ports[0].socket = "/run/cloister-uds/bare";
+  // The port the connection targets.
+  cluster.bundles.find((b) => b.name === "tenant-app").ports[0].socket = "/run/cloister-uds/bare";
   const yaml = emitCompose(cluster);
   assert.ok(yaml.includes('"--external-addr=cloister.T_APP_ALICE=unix:/run/cloister-uds/alice/bare"'), yaml);
   assert.ok(yaml.includes('"TENANT_SOCKET=/run/cloister-uds/alice/bare"'), "TENANT_SOCKET is the path the gateway's flag names");
@@ -739,7 +736,7 @@ function ociCluster(image, inputName = "mache") {
     bundles: [{
       name: "mache", description: "mache code intel", tier: "cluster",
       holdsCredential: [], workerdServiceName: "", hypervisorRationale: "",
-      kind: { external: { image, ipcSocket: "", httpPort: 7532, args: [], env: [] } },
+      kind: { external: { image, args: [], env: [] } },
     }],
     // no host → the bundle of the input's own name (inputHosts, ADR-0089 §5)
     inputs: [inputWithTenancy(inputName, {})],
@@ -822,25 +819,23 @@ test("every socket directory's volume is tmpfs with mode 1777, for bundles that 
 // ── emitCompose: a network per connection carried over HTTP (ADR-0075 §6) ──
 
 /**
- * Each [from, to] pair is a connection to a port `to` serves at its httpPort,
- * and the env row on `from` bound to it (ADR-0075 §9).
+ * Each [from, to] pair is a connection to the port `to` serves at the number
+ * it is given, and the env row on `from` bound to it (ADR-0075 §9). A bundle
+ * no connection reaches declares no port.
  */
 function httpCluster(bundles, edges) {
   const c = baseCluster();
   const router = c.bundles[0];
-  c.bundles = Object.entries(bundles).map(([name, httpPort]) => ({
+  const dialled = new Set(edges.map(([, to]) => to));
+  c.bundles = Object.entries(bundles).map(([name, port]) => ({
     ...router,
     name,
     workerdServiceName: "",
-    kind: { external: { ...router.kind.external, ipcSocket: "", httpPort, env: [] } },
+    ports: dialled.has(name) ? [{ name: "http", port, appProtocol: "art.http", expose: "cluster" }] : [],
+    kind: { external: { ...router.kind.external, env: [] } },
   }));
   const byName = new Map(c.bundles.map((b) => [b.name, b]));
   c.connections = edges.map(([from, to]) => {
-    const target = byName.get(to);
-    target.ports ??= [];
-    if (!target.ports.some((p) => p.name === "http")) {
-      target.ports.push({ name: "http", port: target.kind.external.httpPort, appProtocol: "art.http", expose: "cluster" });
-    }
     const binding = `${to.toUpperCase().replace(/-/g, "_")}_URL`;
     const name = binding.toLowerCase().replaceAll("_", "-");
     byName.get(from).kind.external.env.push({ name: binding, value: "", connection: name, path: "", secret: "", secretKey: "" });
@@ -875,21 +870,17 @@ const withPorts = (cluster, name, ports) => {
 
 test("emitCompose: only a port declared `edge` is published, and on the host's loopback", () => {
   const yaml = emitCompose(withPorts(httpCluster({ web: 8080 }, []), "web", [["http", 8080, "edge"], ["admin", 9090, "cluster"], ["metrics", 9100, "edge"]]));
-  assert.match(serviceBlock(yaml, "web"), /    ports:\n      - "127\.0\.0\.1:8080:8080"\n      - "127\.0\.0\.1:9100:9100"\n/);
-  assert.doesNotMatch(serviceBlock(yaml, "web"), /9090/, "a `cluster` port is not published");
-  assert.doesNotMatch(serviceBlock(yaml, "web"), /not published/, "httpPort is declared edge, so there is nothing to say");
+  assert.deepEqual(readCompose(yaml).services.web.ports, ["127.0.0.1:8080:8080", "127.0.0.1:9100:9100"]);
 });
 
-test("emitCompose: httpPort alone publishes nothing, and the file says so", () => {
-  // With no port row for the listener, the file names the row that would
-  // publish it. With one, it names that row and how it is exposed.
-  const unrowed = /    # not published: httpPort 8080 is reached through the connections to this bundle only\. A \[\[bundles\.ports\]\] row for it with expose = "edge" publishes it on 127\.0\.0\.1\n/;
-  const rowed = /    # not published: port "http" \(8080\) is exposed "cluster", so it is reached through the connections to this bundle only\. expose = "edge" publishes it on 127\.0\.0\.1\n/;
-  for (const [ports, says] of [[[], unrowed], [[["http", 8080, "cluster"]], rowed], [[["other", 9000, "edge"]], unrowed]]) {
-    const block = serviceBlock(emitCompose(withPorts(httpCluster({ web: 8080 }, []), "web", ports)), "web");
-    assert.doesNotMatch(block, /:8080:8080/);
-    assert.match(block, says);
-  }
+test("emitCompose: the file says of each TCP port it does not publish how it is exposed, and nothing of one it does, or of a socket", () => {
+  const cluster = withPorts(httpCluster({ web: 8080 }, []), "web", [["http", 8080, "cluster"], ["debug", 9000, "none"], ["admin", 9090, ""], ["open", 9100, "edge"]]);
+  cluster.bundles[0].ports.push({ name: "rpc", port: 0, socket: "/run/web/web.sock", appProtocol: "art.http", expose: "cluster" });
+  assert.deepEqual(serviceBlock(emitCompose(cluster), "web").split("\n").filter((line) => line.includes("published")), [
+    '    # not published: port "http" (8080) is exposed "cluster", so it is reached through the connections to this bundle only. expose = "edge" publishes it on 127.0.0.1',
+    '    # not published: port "debug" (9000) is exposed "none", so no connection reaches it. expose = "edge" publishes it on 127.0.0.1',
+    '    # not published: port "admin" (9090) is exposed "none", so no connection reaches it. expose = "edge" publishes it on 127.0.0.1',
+  ]);
 });
 
 test("emitCompose: a tenant instance's edge port is refused by name: one host port cannot serve every tenant's instance", () => {
@@ -1203,7 +1194,6 @@ tier = "cluster"
 
 [bundles.external]
 image = "x/mache"
-httpPort = 7532
 ${rows}
 [[bundles.ports]]
 name = "mcp"
@@ -1274,8 +1264,6 @@ test("emitCompose: a bundle's description, entryPoint, args and literal env valu
     kind: {
       external: {
         image: "app:1",
-        ipcSocket: "",
-        httpPort: 0,
         entryPoint: "/bin/sh $0",
         args: AS_WRITTEN,
         env: AS_WRITTEN.map((value, i) => ({ name: `V${i}`, value, connection: "", path: "", secret: "", secretKey: "" })),

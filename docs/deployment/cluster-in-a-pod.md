@@ -346,7 +346,7 @@ When a fresh container comes up:
    [topology](../reference/bundle-topology.md)) and serve MCP to
    cloister-router. The daemon parses the workspace before it opens its own
    ([what that takes](../tenants/llo-mcp.md#run-it)).
-5. cloister-router opens HTTP on its `httpPort` (default 8787) for
+5. cloister-router opens HTTP on its port `mcp` (8787 as declared) for
    external clients.
 
 notme makes its own master key, and nothing imports one. The gateway is

@@ -318,9 +318,9 @@ export const ExternalBundleSchema: z.ZodType<ExternalBundle> = z.lazy(() =>
   z.object({
     /** The OCI image reference. */
     image: z.string().default(""),
-    /** The unix socket path the bundle listens on for tool calls. */
+    /** Retired: a value is refused. Declare the socket as a port. */
     ipcSocket: z.string().default(""),
-    /** A TCP port the bundle also serves HTTP on. 0 means none. */
+    /** Retired: a value is refused. Declare the port. */
     httpPort: z.number().int().nonnegative().default(0),
     /** Command-line arguments, passed as written: after entryPoint, or, with none, to the image's entrypoint in place of its own arguments. ${CLOISTER_ADDR_<port>}, ${CLOISTER_HOST_<port>} and ${CLOISTER_PORT_<port>} become where the placement has that port listen. */
     args: z.array(z.string()).readonly().default([]),

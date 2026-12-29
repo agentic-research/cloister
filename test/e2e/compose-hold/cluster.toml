@@ -81,7 +81,6 @@ tier = "cluster"
 [bundles.external]
 image = "mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c"
 args = ["python3", "-c", "import os,socket,sys\ns=socket.socket(socket.AF_UNIX)\ns.bind(os.environ.get(\"TENANT_SOCKET\") or sys.argv[1])\ns.listen()\nwhile True:\n    c,_=s.accept()\n    c.sendall(b\"ok\")\n    c.close()\n", "/run/hold/listener/l.sock"]
-ipcSocket = "/run/hold/listener/l.sock"
 
 [[bundles.ports]]
 name = "rpc"
@@ -97,7 +96,6 @@ tier = "cluster"
 [bundles.external]
 image = "mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c"
 args = ["python3", "-c", "import os,socket,sys\ns=socket.socket(socket.AF_UNIX)\ns.bind(os.environ.get(\"TENANT_SOCKET\") or sys.argv[1])\ns.listen()\nwhile True:\n    c,_=s.accept()\n    c.sendall(b\"ok\")\n    c.close()\n", "/run/hold/caller.sock"]
-ipcSocket = "/run/hold/caller.sock"
 
 [[bundles.external.env]]
 name = "LISTENER_SOCK"
@@ -131,6 +129,12 @@ connection = "c-carol"
 name = "C_DAVE"
 connection = "c-dave"
 
+[[bundles.ports]]
+name = "rpc"
+socket = "/run/hold/caller.sock"
+appProtocol = "x-cloister-hold"
+expose = "none"
+
 [[bundles]]
 name = "bystander"
 kind = "external"
@@ -139,7 +143,12 @@ tier = "cluster"
 [bundles.external]
 image = "mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c"
 args = ["python3", "-c", "import os,socket,sys\ns=socket.socket(socket.AF_UNIX)\ns.bind(os.environ.get(\"TENANT_SOCKET\") or sys.argv[1])\ns.listen()\nwhile True:\n    c,_=s.accept()\n    c.sendall(b\"ok\")\n    c.close()\n", "/run/hold/bystander/b.sock"]
-ipcSocket = "/run/hold/bystander/b.sock"
+
+[[bundles.ports]]
+name = "rpc"
+socket = "/run/hold/bystander/b.sock"
+appProtocol = "x-cloister-hold"
+expose = "none"
 
 [[bundles]]
 name = "idle"
@@ -169,7 +178,6 @@ tier = "cluster"
 [bundles.external]
 image = "mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c"
 args = ["python3", "-c", "import os,socket,sys\ns=socket.socket(socket.AF_UNIX)\ns.bind(os.environ.get(\"TENANT_SOCKET\") or sys.argv[1])\ns.listen()\nwhile True:\n    c,_=s.accept()\n    c.sendall(b\"ok\")\n    c.close()\n", "/run/hold/shared/a.sock"]
-ipcSocket = "/run/hold/shared/a.sock"
 
 [[bundles.ports]]
 name = "rpc"
@@ -185,7 +193,12 @@ tier = "cluster"
 [bundles.external]
 image = "mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c"
 args = ["python3", "-c", "import os,socket,sys\ns=socket.socket(socket.AF_UNIX)\ns.bind(os.environ.get(\"TENANT_SOCKET\") or sys.argv[1])\ns.listen()\nwhile True:\n    c,_=s.accept()\n    c.sendall(b\"ok\")\n    c.close()\n", "/run/hold/shared/b.sock"]
-ipcSocket = "/run/hold/shared/b.sock"
+
+[[bundles.ports]]
+name = "rpc"
+socket = "/run/hold/shared/b.sock"
+appProtocol = "x-cloister-hold"
+expose = "none"
 
 [[bundles]]
 name = "tenant"
@@ -196,7 +209,6 @@ perTenant = true
 [bundles.external]
 image = "mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c"
 args = ["python3", "-c", "import os,socket,sys\ns=socket.socket(socket.AF_UNIX)\ns.bind(os.environ.get(\"TENANT_SOCKET\") or sys.argv[1])\ns.listen()\nwhile True:\n    c,_=s.accept()\n    c.sendall(b\"ok\")\n    c.close()\n", "/run/hold/tenant/t.sock"]
-ipcSocket = "/run/hold/tenant/t.sock"
 
 [[bundles.ports]]
 name = "rpc"
@@ -211,7 +223,6 @@ tier = "cluster"
 [bundles.external]
 image = "mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c"
 args = ["python3", "-m", "http.server", "18080"]
-httpPort = 18080
 
 [[bundles.ports]]
 name = "http"
@@ -235,7 +246,6 @@ tier = "cluster"
 [bundles.external]
 image = "mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c"
 args = ["python3", "-m", "http.server", "18081"]
-httpPort = 18081
 
 [[bundles.ports]]
 name = "http"
@@ -252,7 +262,6 @@ perTenant = true
 [bundles.external]
 image = "mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c"
 args = ["python3", "-m", "http.server", "18083"]
-httpPort = 18083
 
 [[bundles.external.env]]
 name = "INNER_URL"

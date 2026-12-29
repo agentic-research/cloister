@@ -189,7 +189,7 @@ function composeCluster(image) {
       holdsCredential: [],
       workerdServiceName: "cloister",
       hypervisorRationale: "test",
-      kind: { external: { image, ipcSocket: "/run/cloister-uds/router.sock", httpPort: 8787, args: [], env: [] } },
+      kind: { external: { image, args: [], env: [] } },
     }],
     wires: [],
     inputs: [],

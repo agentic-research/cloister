@@ -83,7 +83,7 @@ test("the page's bundle for each tenant: each runs rosary as this repository's c
   // How it starts is rosary's, so it is what the root declares: a command its
   // image does not take would leave a reader's tenants with no tools.
   const rosary = bundleIn(parseToml(read("cluster.toml")), "rosary");
-  const started = ({ external: { args, httpPort, env }, ports }) => ({ args, httpPort, env, ports });
+  const started = ({ external: { args, env }, ports }) => ({ args, env, ports });
   for (const tenant of ["alice", "bob"]) {
     assert.deepEqual(started(bundleIn(document, tenant)), started(rosary), tenant);
     assert.equal(services[tenant].image, `ghcr.io/agentic-research/rosary@${IMAGE}`);
@@ -99,9 +99,7 @@ test("the page's one bundle with an instance for each tenant: each is reached at
   // What the page says to declare for a socket in place of the number.
   const socket = "/run/cloister-uds/notes/notes.sock";
   const { cluster, services } = await rendered(t, AN_INSTANCE_EACH, (document) => {
-    const { external, ports: [port] } = bundleIn(document, "notes");
-    delete external.httpPort;
-    external.ipcSocket = socket;
+    const { ports: [port] } = bundleIn(document, "notes");
     delete port.port;
     port.socket = socket;
   });

@@ -2,11 +2,10 @@
 //
 // Which compose container holds which socket directory (ADR-0075 §4.1).
 //
-// A bundle binds a socket at its `ipcSocket` path, and at each port it serves
-// on a unix socket (ADR-0075 §9). Under compose the socket is reachable by any
-// container that mounts the directory it is in, and by no other. So the
-// directory is the grant: `emit-compose` gives each socket directory its own
-// volume and mounts it into
+// A bundle binds a socket at each port it serves on one (ADR-0075 §9). Under
+// compose the socket is reachable by any container that mounts the directory it
+// is in, and by no other. So the directory is the grant: `emit-compose` gives
+// each socket directory its own volume and mounts it into
 //
 //   - every bundle that binds a socket in it, and
 //   - every bundle with a connection to a port served on a socket in it
@@ -38,31 +37,15 @@ import { dialerOf } from "./hosts.mjs";
 
 const external = (bundle) => (bundle?.kind && "external" in bundle.kind ? bundle.kind.external : null);
 
-/** The socket a bundle's `ipcSocket` names, or "" when it names none. */
-export function socketOf(bundle) {
-  return external(bundle)?.ipcSocket || "";
-}
-
 /**
- * Every socket a bundle binds, each once: its `ipcSocket`, then each port it
- * serves on a unix socket (ADR-0075 §9). A port row that names the
- * `ipcSocket` path is that listener, not a second one.
+ * Every socket a bundle binds: each port it serves on one (ADR-0075 §9). The
+ * parser refuses two ports of one bundle at one path.
  *
  * @returns {Array<{path: string, field: string}>} `field` says where the
  *   socket is declared, for an error to name.
  */
 export function socketsOf(bundle) {
-  if (!external(bundle)) return [];
-  const declared = [
-    { path: socketOf(bundle), field: "ipcSocket" },
-    ...(bundle.ports ?? []).filter(isSocketPort).map((p) => ({ path: p.socket, field: `port "${p.name}" socket` })),
-  ];
-  const seen = new Set();
-  return declared.filter(({ path }) => {
-    if (path === "" || seen.has(posix.normalize(path))) return false;
-    seen.add(posix.normalize(path));
-    return true;
-  });
+  return (bundle.ports ?? []).filter(isSocketPort).map((p) => ({ path: p.socket, field: `port "${p.name}" socket` }));
 }
 
 /**
@@ -70,7 +53,7 @@ export function socketsOf(bundle) {
  * states: refused, naming the bundle and the field, when it names no
  * directory compose can mount.
  */
-export function socketDir(socketPath, bundleName, field = "ipcSocket") {
+export function socketDir(socketPath, bundleName, field) {
   const problem = socketPathProblem(socketPath);
   if (problem) throw new Error(`bundle "${bundleName}": ${field} "${socketPath}" ${problem}`);
   return posix.dirname(posix.normalize(socketPath));
@@ -111,7 +94,7 @@ function volumeNames(dirs) {
  * because under compose the directory is what is mounted: tenants that share
  * one can open each other's sockets.
  */
-export function tenantSocketPath(baseSocket, tenantName, bundleName, field = "ipcSocket") {
+export function tenantSocketPath(baseSocket, tenantName, bundleName, field) {
   const dir = socketDir(baseSocket, bundleName, field);
   if (!/^[A-Za-z0-9._-]+$/.test(tenantName) || tenantName === "." || tenantName === "..") {
     throw new Error(`bundle "${bundleName}": tenant "${tenantName}" cannot name a socket directory. Use letters, digits, ".", "_" and "-"`);

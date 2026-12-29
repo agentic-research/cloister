@@ -577,7 +577,7 @@ task cluster:toml cluster:ts               # the cluster's generated files, then
 operator runs in their own cluster directory. It parses your edit, validates
 it against `ClusterSchema`, rewrites `cluster.toml` in canonical form
 (alphabetical key order within tables, integer normalization like
-`httpPort = 9_999`, bundle-group placement), and regenerates the gateway's
+`port = 9_999`, bundle-group placement), and regenerates the gateway's
 directory, `gateway/` (its declaration, `gateway.json`, and the workerd config
 its image serves, `config.capnp`,
 [ADR-0090](docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)),
