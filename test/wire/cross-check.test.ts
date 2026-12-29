@@ -48,7 +48,7 @@ const hex = (s: string) => {
  * What each fixture decodes to, by the fixture's name in the capnp file. The
  * first test below holds the names to the file's: a fixture it lists and
  * this says nothing of fails there, and so does a name it does not list.
- * (The type says the same to an editor. `tsc` in the gate reads `src/` only.)
+ * (The type says the same to `tsc`, which the gate runs over the tests too.)
  */
 const decodes: Record<keyof typeof fixtures, () => void> = {
   // ── Manifest ────────────────────────────────────────────────────────────

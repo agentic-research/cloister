@@ -16,10 +16,6 @@
 //   2. **Happy path** — populated `peer_attestations` (1k rows for one
 //      peer), full DB scan + JSONL stream. Measures total wall time
 //      and rows/sec.
-//
-// The lease-gated variant is exercised in a third section that turns
-// on `INTERLACE_ROOT_PUBKEY` and uses `signedMcpRequest`-style auth
-// for GET disclosure (no body — sig is over canonical bytes of GET).
 
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { env, runInDurableObject } from "cloudflare:test";

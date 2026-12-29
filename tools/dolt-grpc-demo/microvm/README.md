@@ -200,4 +200,3 @@ The host runtime itself exits 1. Its message carries the guest's exit status,
   `| `, and `up` shows it under the bundle's `[name]` prefix. It is the
   workload's own text: never interpreted, and it never changes an exit status.
   Exit codes propagate as before.
-- The workload args avoid `"` (LLO d4b07f mangles it).

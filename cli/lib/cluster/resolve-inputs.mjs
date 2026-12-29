@@ -233,10 +233,9 @@ export async function resolveInput(spec, deps = {}) {
   let generatedBackends;
   if (isArtifactOnly(doc)) {
     // An artifact publisher declares image identity and NOTHING else. It gets
-    // no backends, no routes, no session state — cloister-02dd65's acceptance
-    // says so explicitly, and the heuristic fallback below would otherwise
-    // manufacture a single claim-all backend for a producer that serves no MCP
-    // at all. That backend would then be wired to a urlBinding nothing answers.
+    // no backends, no routes, no session state (cloister-02dd65). The branch
+    // below for a server.json with no block would give it a backend, and the
+    // gateway would ask for the tools of a producer that serves no MCP at all.
     generatedBackends = [];
   } else if (meta) {
     try {
@@ -1718,8 +1717,8 @@ export function deriveGeneratedBackends(spec, meta, doc) {
  *
  * Phase 3 (cloister-cb7263): when at least one resolved input carries
  * a `generatedBackends` array (one backend declaration per
- * `_meta.art.cloister/v1.groups[]` entry, or one heuristic-fallback
- * backend when _meta is absent), the lockfile gains a
+ * `_meta.art.cloister/v1.groups[]` entry, or one named for the input
+ * when its server.json has no such block), the lockfile gains a
  * `[[generatedBackends]]` array-of-tables section. Operators commit
  * this; `cloister cluster generate` reads it and adds the rows to the
  * gateway's declaration (gateway/gateway.json, ADR-0090) as backends.

@@ -184,7 +184,7 @@ gotchas*.
 - It's not a conduct guide (cloister has no contributors yet beyond
   the author + agents).
 - It's not a list of skills or capabilities — those are global,
-  configured per-agent in `~/github/jamestexas/agents/` and
-  `~/remotes/art/rosary/agents/rules/`.
+  configured per agent in the author's own `agents` repository and in
+  rosary's (`rosary:agents/rules/`).
 - It's not a roadmap. The bead store is the roadmap. `rsry_status` +
   `rsry_decade_list` + `rsry_thread_list` are the queries.

@@ -439,9 +439,9 @@ struct TenantDispatchRow {
 #
 # Empty `bundleIdName` defaults to `"router"` (back-compat with
 # single-bundle deploys that shipped before X-3 / cloister-6f06cc).
-# A future schema-bridge / lint rule (lint:vault-proxy-bundle-id-name)
-# asserts no two `vaultProxy` routes resolve to the same effective
-# `bundleIdName` — would defeat the per-bundle isolation invariant.
+# A gateway has one `vaultProxy` route, and so one name: each claims
+# `/vault/proxy`, and a declaration with a second is refused
+# (`checkGateway`, src/manifest/check.ts).
 
 struct VaultProxySpec {
   # Logical bundle name passed to `env.VAULT_STORE.idFromName(...)`.

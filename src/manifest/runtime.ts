@@ -158,12 +158,8 @@ function toEdgeRoute(route: Route, manifest: Gateway): EdgeRoute {
     // Every rejection shares the body bytes so a probing client
     // cannot distinguish failure classes — preserves the §9.4.b
     // enumeration-oracle invariant from cloister-aa9376.
-    // Production composition wires console-shaped receipts + metrics
-    // emitters by default — closes X-1 from the 2026-05-18 adversarial
-    // cycle (the route was previously instantiated with both undefined,
-    // so master claim #3 audit-by-receipt was FALSE in production).
-    // Operators can override via deps at composition time for Logpush
-    // / structured-telemetry sinks. Per cloister-6e888b.
+    // Each call is recorded and counted, in the gateway's log. A route given
+    // no emitter writes neither (threat model row 18.1; cloister-6e888b).
     const registry = buildServiceRegistry(manifest.vaultProxyServices ?? []);
     // X-3 / cloister-6f06cc: read `bundleIdName` from the route's
     // VaultProxySpec and thread it to the route. Empty / unset defaults

@@ -71,7 +71,7 @@ function instanceKey(value) {
 }
 
 export class UnsupportedSchemaError extends Error {
-  override_name = "UnsupportedSchemaError";
+  name = "UnsupportedSchemaError";
 }
 
 function typeOf(value) {

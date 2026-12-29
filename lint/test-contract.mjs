@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // lint:test-contract — each row of the threat model's test contract cites what
-// checks it, by name, and what it cites runs.
+// checks it, by name, and what it cites runs; and the contract's short version
+// says of a row what the contract does.
 //
 // docs/security/threat-model.md lists what the trust surface must hold, one row
 // each, and the `Test` column of each list says what checks the row. A row that
@@ -32,8 +33,15 @@
 // lint/lib/evidence.mjs checks the citations. It checks that each names a
 // check that runs, not that the check is right.
 //
-// Run with no argument, it reads that document; with one, the document at that
-// path, a draft of it say. Exit 0 clean, 1 on problems.
+// docs/security/load-bearing-claims.md is the short version, for a reader. It
+// names a row by its ID, alone in a code span: `L.21` in the contract, or `15.4`
+// where the row is a section headed `Row 15.4 — …`, whose table has its Status. A
+// row that is OPEN, whole or in part, is named there under a heading `Open`, and
+// no other row is. What it says of a row in words is for a reviewer.
+//
+// Run with no argument, it reads the threat model; with one, the document at that
+// path, a draft of it say. The short version is held to the one it reads. Exit 0
+// clean, 1 on problems.
 
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -46,8 +54,11 @@ import { taskGraph, tasksRun } from "./lib/taskfiles.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const DOCUMENT = "docs/security/threat-model.md";
+export const SHORT_VERSION = "docs/security/load-bearing-claims.md";
 
 const TEST_FILE = /[^\s`'"()[\],;]*\.test\.(?:ts|mjs)\b/;
+/** A row's ID, as the short version names one: a letter or a section's number, and the row's own. */
+const ROW_ID = /^(?:[A-Z]|\d+)\.\d+$/;
 const isDated = (under) => under.some((heading) => heading.startsWith("Status update"));
 /** How a row says that nothing checks it, or not all of it: the one word, in bold. */
 const saysOpen = ({ kind, strong, text }) => kind === "text" && strong && text === "OPEN";
@@ -180,17 +191,67 @@ export function contractProblems(root = ROOT, {
   return { problems, ...counts };
 }
 
+/**
+ * Whether each row of the document is open, whole or in part, by its ID: the
+ * contract's rows, and each that is a section of its own, by its Status, which
+ * says what holds now before what it said when the row was filed.
+ */
+function openById(tables) {
+  const open = new Map(contractRows(tables).map(({ id, pieces }) => [id, pieces.some(saysOpen)]));
+  for (const { rows, under } of tables) {
+    if (isDated(under)) continue;
+    const id = /^Row (\d+\.\d+) — /.exec(under.at(-1) ?? "")?.[1];
+    const status = rows.find((cells) => textOf(cells[0].pieces) === "Status");
+    if (id !== undefined && status !== undefined) open.set(id, saysOpen(status[1].pieces[0]));
+  }
+  return open;
+}
+
+/**
+ * Every row the short version names other than as the document has it, one
+ * sentence each, and how many times it names one.
+ *
+ * @returns {{ problems: string[], named: number }}
+ */
+export function shortVersionProblems(root = ROOT, {
+  document = readFileSync(resolve(root, DOCUMENT), "utf8"),
+  shortVersion = readFileSync(resolve(root, SHORT_VERSION), "utf8"),
+} = {}) {
+  const rows = openById(readMarkdown(document).tables);
+  const problems = [];
+  let named = 0;
+  for (const { line, under, pieces } of readMarkdown(shortVersion).passages) {
+    const underOpen = under.at(-1) === "Open";
+    for (const { kind, text } of pieces) {
+      if (kind !== "code") {
+        for (const [id] of text.matchAll(/\b[A-Z]\.\d+\b/g)) problems.push(`line ${line} names ${id} outside a code span`);
+      } else if (rows.has(text) || ROW_ID.test(text)) {
+        named += 1;
+        const open = rows.get(text);
+        if (open === undefined) problems.push(`line ${line} names ${text}, which is no row of the contract`);
+        else if (open && !underOpen) problems.push(`line ${line} names ${text}, which is OPEN, under no heading Open`);
+        else if (!open && underOpen) problems.push(`line ${line} names ${text}, which is not OPEN, under a heading Open`);
+      }
+    }
+  }
+  return { problems, named };
+}
+
 function main() {
   const [path = DOCUMENT] = process.argv.slice(2);
-  const { problems, rows, tests, tasks, jobs, open } = contractProblems(ROOT, { document: readFileSync(resolve(ROOT, path), "utf8") });
-  if (problems.length > 0) {
-    for (const p of problems) console.error(`lint:test-contract: ${path} ${p}`);
-    console.error(`lint:test-contract: ${problems.length} problem(s). A row cites a test by its path and title, a rail, a CI job, or says OPEN (lint/test-contract.mjs)`);
+  const document = readFileSync(resolve(ROOT, path), "utf8");
+  const { problems, rows, tests, tasks, jobs, open } = contractProblems(ROOT, { document });
+  const short = shortVersionProblems(ROOT, { document });
+  const found = [...problems.map((p) => `${path} ${p}`), ...short.problems.map((p) => `${SHORT_VERSION} ${p}`)];
+  if (found.length > 0) {
+    for (const p of found) console.error(`lint:test-contract: ${p}`);
+    console.error(`lint:test-contract: ${found.length} problem(s). A row cites a test by its path and title, a rail, a CI job, or says OPEN (lint/test-contract.mjs)`);
     process.exit(1);
   }
   console.log(
     `lint:test-contract: OK — ${rows} rows of ${path}: ${tests} test and group citation(s) that run, ${tasks} rail(s), ` +
-      `${jobs} CI job citation(s) that ${GATE_JOB} fails on, and ${open} open, each naming its exit`,
+      `${jobs} CI job citation(s) that ${GATE_JOB} fails on, and ${open} open, each naming its exit; ` +
+      `${SHORT_VERSION} names a row ${short.named} times, each as it is`,
   );
 }
 

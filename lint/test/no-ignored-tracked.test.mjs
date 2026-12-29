@@ -4,18 +4,11 @@
 //
 // ── Why this rail exists ───────────────────────────────────────────────────
 //
-// `.harness-skills.json` is a per-run receipt. It is named in .gitignore — and
-// it was committed anyway, in #247, into a PUBLIC repository. .gitignore has no
-// effect on files git is already tracking, so the ignore was added after the
-// commit and silently did nothing.
-//
-// What it carried was not neutral:
-//
-//     "skillsDir": "/Users/jamesgardner/.claude/skills",
-//     "undeclared": ["agents-sdk", "art-lifecycle", "beads", "break-glass",
-//                    "clerk-backend-api", ... 56 entries ]
-//
-// — an absolute home path plus the maintainer's private skill inventory.
+// `.harness-skills.json` is a per-run receipt. It is named in .gitignore, and
+// it was committed anyway, in #247. .gitignore has no effect on files git is
+// already tracking, so the ignore was added after the commit and silently did
+// nothing. What it carried was one machine's: an absolute home path, and the
+// names of what is installed there.
 //
 // This is the repo's signature defect in its most literal form: the invariant
 // was STATED (a .gitignore line) and nothing INVOKED it. An invariant with no

@@ -34,22 +34,8 @@ serviceBinding = "MACHE_MCP"
 
 `task cluster:resolve` reads mache's `server.json` `_meta.art.cloister/v1.groups[]`
 and writes one row per group into the lock, which `task cluster:toml` renders
-as one `mcpProxy` backend each:
-
-```toml
-# cluster.lock.toml
-[[generatedBackends]]
-input = "mache"
-name = "navigation"
-handlesPrefix = "mache_"
-stripPrefix = "mache_"
-claims = [ "list_directory", "read_file", "get_overview", "get_architecture", "get_diagram", "get_communities" ]
-dynamicTools = true
-urlBinding = "MACHE_MCP_URL"
-serviceBinding = "MACHE_MCP"
-requiresSession = true
-# ...and a row each for callgraph, lsp, lifecycle, linter and mutate
-```
+as one `mcpProxy` backend each: navigation, callgraph, lsp, lifecycle, linter
+and mutate.
 
 All 6 backends share `handlesPrefix = "mache_"` (mache's server.json
 gives every group the same `advertisedPrefix`) but have disjoint,
@@ -120,14 +106,11 @@ mache's `server.json` at a commit, and the `[[bundles]]` entry named
 [`cluster.lock.toml`](../../cluster.lock.toml)
 ([ADR-0083](../adr/0083-every-placement-runs-images-by-digest-resolved-for-you.md));
 [`cluster.compose.yaml`](../../cluster.compose.yaml) runs it as service
-`mache`. Unlike `llo` (which has no `[[bundles]]` entry — it's not
-compose-managed), mache's bundle is what actually runs the container;
-it was kept when the hand-written `[[routes.mcp.backends]]` mache
-shell was retired in favor of the resolver-generated backends. mache
-serves only on loopback (`mache serve` refuses any other listen address),
-so its port says `loopbackOnly = true`, and under compose a relay presents
-the port to the gateway at `mache:7532`: a container beside it, `mache.mcp`,
-that runs the gateway's image with a config of its own
+`mache`. mache serves only on loopback (`mache serve` refuses any other
+listen address), so its port says `loopbackOnly = true`, and under compose
+a relay presents the port to the gateway at `mache:7532`: a container
+beside it, `mache.mcp`, that runs the gateway's image with a config of its
+own
 ([ADR-0091](../adr/0091-a-port-served-on-loopback-alone-is-presented-by-its-placement.md)).
 
 ## Upstream project

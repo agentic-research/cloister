@@ -15,7 +15,7 @@
 //     keeps the TS-side adapters from accidentally crossing wires if
 //     the load model ever changes).
 //
-// Same convention as `crates/sign/src/ffi.rs`: pointers become 32-bit
+// Same convention as LLO's `rs/ll-open/sign/src/ffi.rs`: pointers become 32-bit
 // indices into wasm linear memory; outputs are written into a caller-
 // allocated buffer; the return value is bytes-written or -1 on error.
 //

@@ -1191,7 +1191,7 @@ export function buildPolicy(plan, commitment) {
  * service, and its absence is a NAMED warning rather than a silent
  * `[not connected]`.
  *
- *     CLOISTER_WORKER_DIR_NOTME_BOT=~/remotes/art/notme/worker
+ *     CLOISTER_WORKER_DIR_NOTME_BOT=~/src/notme/worker
  *
  * ── Why each companion gets an explicit port ───────────────────────────────
  *
