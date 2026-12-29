@@ -1,5 +1,5 @@
 {
-  "description": "Paths, and whether each is a canonical absolute path and a canonical confinement/v1 §2 prefix. The CLI's rules (cli/lib/canonical-path.mjs) and the host runtime's (rs/crates/host-runtime) are held to this one table.",
+  "description": "Paths, and whether each is a canonical absolute path and a canonical confinement/v1 §2 prefix. This one table holds the CLI (cli/lib/canonical-path.mjs) and the host runtime (rs/crates/host-runtime) to the first, and the host runtime, which alone reads a prefix, to the second.",
   "cases": [
     { "path": "/", "absolute": true, "prefix": true },
     { "path": "/run", "absolute": true, "prefix": true },

@@ -146,10 +146,14 @@ See [`tenancy-model.md`](tenancy-model.md) and
 [`backend-kinds.md`](backend-kinds.md).
 
 - **A guest of its own** (ADR-0070) — a bundle placed `microvm` runs with its
-  own kernel, and holds only the sockets its declared connections grant, so it
-  has nothing else to dial. `cloister cluster up --env <env>` starts it, on macOS
-  on arm64 alone today. What of the host a bundle may touch besides is its
-  `[bundles.confinement]`, in confinement/v1's terms. `lint` Inv 11.
+  own kernel, and holds only the sockets its declared ports and connections
+  grant, so it has nothing else to dial. `cloister cluster up --env <env>`
+  starts it, on macOS on arm64 alone today.
+- **Needs, not grants** (ADR-0078) — a bundle declares what it needs: its ports,
+  its connections, the workspace, the state it keeps. Each placement gives it
+  that or refuses the bundle by name, and `cluster.toml` takes no list of what a
+  bundle may touch beside it (§9). No field says yet which hosts outside the
+  cluster a bundle may reach (`cloister-1569a0`).
 
 ### What's forthcoming
 

@@ -144,7 +144,7 @@ The `lint` is the inner-loop gate. Run it before every commit. It needs Task
 
 ### Substrate-property lint invariants (lint:bundle-isolation)
 
-`lint/bundle-isolation.mjs` runs eighteen invariants per `task lint`:
+`lint/bundle-isolation.mjs` runs seventeen invariants per `task lint`:
 
 | Inv | What | ADR |
 |---|---|---|
@@ -154,7 +154,6 @@ The `lint` is the inner-loop gate. Run it before every commit. It needs Task
 | 5 | Hypervisor-to-hypervisor service bindings are env rows bound to connections | ADR-0018 gap 5 / ADR-0075 §12 |
 | 7 | A tenantDispatch row's binding reaches a bundle that an input runs in: the one of the row's name, or one that runs an instance for each tenant (`perTenant`) | ADR-0034 / cloister-ce936e / ADR-0089 §5 / ADR-0075 §20 |
 | 10 | External bundle image derivable (operator `ext.image` OR the one `packages[].oci` the inputs that run in it name; two images derive neither); WARN-level | ADR-0038 / ADR-0089 §5 |
-| 11 | A bundle's confinement facet means a confinement/v1 document a conforming runner accepts: the rail writes the document it means, each dimension the facet does not declare left out as the spec writes deny, and validates it with ADR-0067's validator against the pinned schema (`test/fixtures/llo-confinement-v1`), so each refusal is the schema's: §2's paths and mode, §3's hosts, §4's port, §5's keystore schemes. Each path is canonical too, the one §2 rule the schema does not state, and a facet field the document would leave out is refused | cloister-a34edc / ADR-0067 |
 | 12 | Every `durableObjectNamespace` binding on a bundle's Worker resolves to a declared `durableObjectNamespaces` entry (same-Worker or named cross-worker `serviceName`) | cloister-f9d473 |
 | 13 | Every external bundle declares an `executionMode`, and the reason a `process` bundle gives — one not yet a guest — names its exit (a bead, an issue or an ADR), with no STRUCTURAL / PERMANENT / CONTINGENT / UNDECIDED label | ADR-0048 / ADR-0062 / ADR-0080 / cloister-54b834 |
 | 14 | Bundle tier / kind / httpPort / ipcSocket agrees with what the producing input declares; WARN-level, operator stays authoritative | cloister-d8e8fb |
@@ -175,7 +174,9 @@ amended 2026-12-28): what a bundle declares of its isolation
 `perTenant` bundle (`assertTenants`), and that an input's `trustedTier` is its
 host's tier (`inputHosts`). So a new rule of every cluster goes there, and the
 lint holds what the rendered config, the lock or this repository's files say of
-one.
+one. Inv 11 is gone too, and its number with it: it read the confinement grants
+a bundle declared, and a `cluster.toml` writes none. A bundle declares what it
+needs, never what it may touch (ADR-0078 §9).
 
 The rail runs over this repository's cluster and each recipe's, and reads
 the config each one's `cluster.toml` renders, `gateway/config.capnp`, evaluated
@@ -248,7 +249,6 @@ tree satisfies it*, so the rail cannot pass vacuously.
 | `type-duplication` | `cluster-types.ts` never diverges from generated `cluster.zod.ts` (both mirror `cluster.capnp`): the rail compares the field names each file's `Cluster` holds, at every depth, read with TypeScript's checker, which pairs types by where a `Cluster` holds them, so it compares the ones the two files name differently too; and `src/manifest/bundle-drift-guard.ts` compares their types, which the gate's tsc evaluates: a `Bundle` is the same type in both, and every `Cluster` the schema parses is one the hand types describe | `cloister-204ac9` |
 | `lint:spec-citation` | every `leyline-schema-spec/...` citation in a file git tracks as text resolves to a file or directory in LLO's spec (`rs/ll-core/schema-spec/`). A citation is written in normal form (`path.posix.normalize`), so none can step out of the spec and resolve to something else, and dots that end one are the sentence's. The form is checked everywhere, the existence where LLO is checked out, and the tests run it against a checkout of their own. The bead store is not read: bd writes it, and a bead names work, often a spec not written yet | `cloister-e83a33` / `cloister-ca2582` |
 | `llo-checked` (CI job) | every vendored LLO spec file is the pinned release's (`gen/vendor-llo-spec.mjs --check` against a fresh clone at the tag), and `lint:spec-citation` / `lint:sibling-bead-refs` run with `CLOISTER_LLO_REQUIRED=1`, so they fail rather than skip without a checkout | `cloister-ca2582` |
-| the confinement facet's fields (`lint/test/confinement-fields.test.mjs`) | the fields `struct Confinement` takes are the pinned confinement/v1 schema's. The test reads the property paths the published cluster.toml schema names beneath `bundles.confinement` and the ones the vendored schema names, each as ADR-0067's validator reads it (`propertyPaths`, `cli/lib/runtime/json-schema-subset.mjs`). A field the facet takes that the spec does not define is refused, and so is one the spec defines that the facet does not take, unless `NOT_CARRIED` says why. Inv 11 holds the values a bundle declares; this holds the fields, declared or not | `cloister-a34edc` / ADR-0067 |
 | `compose-serves` (CI job) | this repository's cluster, and a scaffold of each recipe that declares an input, starts from the images its `cluster.lock.toml` pins, and its gateway lists every tool the declaration names of each upstream a bundle runs, and calls one of each (`task smoke:compose-serves`, with a recipe's name for its scaffold). It dials each held edge's target from every other network namespace of the cluster, and kills each container in turn and starts it again with `cloister cluster up`. The one check that runs an upstream's image as its bundle declares it | ADR-0075 §19 / ADR-0091 |
 | `lint:sibling-bead-refs` | no sibling-repo ADR decides a cloister bead we still hold OPEN | `cloister-4c057a` |
 | `lint:harness-target-literals` | provider literals live only in the `[[gateway.harnessTargets]]` declaration: every script git tracks under the harness path is read with TypeScript's parser, and a literal is matched against its tokens, so a comment, which is none, is exempt | `cloister-742e19` |

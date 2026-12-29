@@ -28,10 +28,11 @@
  * docs/plans/archive/2026-05-17-bidi-toml-pipeline-shipped.md.
  */
 
+import { isDeepStrictEqual } from "node:util";
 import { stringify as stringifyToml } from "smol-toml";
 import { isRecord } from "../../../src/wire/json-object.ts";
 import { ActorSchema, GatewayMetadataSchema, InterlacePolicySchema } from "../../../src/generated/cluster.zod.ts";
-import { declaredDimensions } from "./confinement.mjs";
+import { NO_GRANT } from "./isolation.mjs";
 
 // ── Public API ────────────────────────────────────────────────────────────
 
@@ -472,35 +473,17 @@ function pruneBundleScalarDefaults(scalars) {
       ),
     );
   }
-  // cloister-a34edc: the §1 confinement facet is omitted from TOML when it's
-  // the empty deny-all default (no bundle has opted in) — symmetric with the
-  // parser, which reads a confinement left out as the capnp default, every
-  // dimension empty (capnpShape, toml-shape.mjs). Which dimensions are
-  // declared is read from the one definition both share.
-  const declared = declaredDimensions(flat.confinement);
-  if (declared.length === 0) {
-    delete flat.confinement;
-  } else {
-    flat.confinement = pruneConfinementDefaults(flat.confinement, declared);
+  // `[bundles.confinement]` is retired (ADR-0078 §9): the parser gives each
+  // bundle its default, which grants nothing, and it is not written. A bundle
+  // that carries a grant is refused rather than written without it.
+  if (flat.confinement !== undefined && !isDeepStrictEqual(flat.confinement, NO_GRANT)) {
+    throw new Error(
+      `clusterToToml: bundle ${JSON.stringify(flat.name)} carries confinement, which is retired: declare what ` +
+        `the bundle needs (ADR-0078 §9)`,
+    );
   }
+  delete flat.confinement;
   return flat;
-}
-
-function pruneConfinementDefaults(confinement, declared) {
-  const pruned = {};
-  if (declared.includes("fs")) pruned.fs = confinement.fs;
-  if (declared.includes("network")) pruned.network = confinement.network;
-  if (declared.includes("port")) {
-    pruned.port = {};
-    if ((confinement.port.bind ?? 0) !== 0) pruned.port.bind = confinement.port.bind;
-    if ((confinement.port.address ?? "") !== "") {
-      pruned.port.address = confinement.port.address;
-    }
-  }
-  if (declared.includes("credentialSource")) {
-    pruned.credentialSource = confinement.credentialSource;
-  }
-  return pruned;
 }
 
 function canonicalizeBundleKindPayload(payload) {

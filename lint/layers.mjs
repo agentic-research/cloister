@@ -95,7 +95,6 @@ export const LAYERS = Object.freeze({
   "cli/lib/cluster/workspace.mjs": "core/declaration",
   // What a declared CPU or memory limit is, as one exact number every
   // placement applies (ADR-0088).
-  "cli/lib/cluster/isolation.mjs": "core/declaration",
   "cli/lib/cluster/limits.mjs": "core/declaration",
   "cli/lib/cluster/lockfile.mjs": "core/declaration",
   // Where a command finds the declaration and its lock (ADR-0026).
@@ -150,11 +149,11 @@ export const LAYERS = Object.freeze({
   "src/wire/origin.ts": "core/audit",
 
   // ── core: confinement policy, content addressing ───────────────────────
-  // Confinement policy as core applies it: which grants a bundle's facet
-  // declares, and the refusal of one its placement cannot apply. The digest a
-  // run is held to is computed and checked where the run is: the microVM
+  // Confinement policy as core applies it: what a bundle declares of its
+  // isolation, and that it is granted nothing beside what it needs. The digest
+  // a run is held to is computed and checked where the run is: the microVM
   // driver's grant, the harness runner, and LLO.
-  "cli/lib/cluster/confinement.mjs": "core/confinement",
+  "cli/lib/cluster/isolation.mjs": "core/confinement",
   "src/wire/cas-hash.ts": "core/content-addressing",
   "src/wire/cas-wasm.ts": "core/content-addressing",
   "src/wire/partition.ts": "core/content-addressing",

@@ -55,6 +55,11 @@ dimensions:
 | `egress` | reach these hosts beyond declared peers | confinement `network.allowHosts` | confinement/v1 §3 |
 | `credential` | hold this vault slice | `holdsCredential` / `vaultSlice` | credential-isolation/v1 |
 
+*Amended 2026-12-28:* a bundle writes no confinement grant
+([ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md) §9). An `fs`
+grant comes from the workspace and the state it declares, and an `egress` grant
+has no source in the graph yet (`cloister-1569a0`).
+
 A grant set names peers by **bundle and port name**, never by address. Each
 realizer allocates addresses: a socket path, a Service DNS name, a host port.
 That is ADR-0069 §2's rule ("endpoint addresses are allocated, not typed")

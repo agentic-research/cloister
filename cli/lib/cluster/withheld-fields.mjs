@@ -26,8 +26,8 @@ import { retiredStorageRefusal } from "./state.mjs";
 import { isTable } from "./toml-shape.mjs";
 
 /**
- * @typedef {object} KnownKey
- * @property {string} [decision] the decision that withholds it (WITHHELD only)
+ * @typedef {object} WithheldField
+ * @property {string} decision the decision that withholds it
  * @property {(key: import("./toml-schema.mjs").UndeclaredKey, raw: object) => string} refusal
  *   why the key is refused, and what to write instead
  */
@@ -39,7 +39,7 @@ import { isTable } from "./toml-shape.mjs";
  * parser's key check finds each one where a file writes it, and refuses it
  * with this refusal, whatever its value.
  *
- * @type {Readonly<Record<string, KnownKey>>}
+ * @type {Readonly<Record<string, WithheldField>>}
  */
 export const WITHHELD = Object.freeze({
   // ── Retired: nothing reads it, and capnp keeps it for its ordinal ─────────
@@ -58,6 +58,12 @@ export const WITHHELD = Object.freeze({
   // State kept across runs is a need the bundle that keeps it declares, as
   // `state` in its [bundles.external].
   "Cluster.storage": { decision: "ADR-0078 §4", refusal: (_key, raw) => retiredStorageRefusal(raw) },
+  // A grant is one tier's word for what a bundle needs. A launch plan derives
+  // the ones it gives from the ports and connections the bundle declares.
+  "Bundle.confinement": {
+    decision: "ADR-0078 §9",
+    refusal: ({ row, value }) => retiredConfinementRefusal(isTable(row) ? row.name : undefined, value),
+  },
   // Whether a server needs the MCP session handshake is derived from the
   // transport its server.json declares, and written on the generated backend
   // rows. The parser once overwrote a value with false without a word.
@@ -134,6 +140,34 @@ export const WITHHELD = Object.freeze({
       `and a uds connection needs none (ADR-0051 §5). Remove vaultSlice`,
   },
 });
+
+// What a bundle declares in place of each grant of a confinement/v1 document,
+// by the document's key.
+const IN_PLACE_OF_A_GRANT = Object.freeze({
+  fs: "set workspace, which is given at /work, or state, which is given at /data, in [bundles.external]",
+  network:
+    "write a [[connections]] row for each port it dials; no field says yet which hosts outside the cluster it may " +
+    "reach (cloister-1569a0)",
+  port: "write a [[bundles.ports]] row for each port it listens on",
+  credentialSource: "write an env row that names a secret",
+  unixSocket:
+    "write the [[bundles.ports]] and [[connections]] rows its sockets are for, which `cloister runtime plan` " +
+    "derives each grant from",
+});
+
+/**
+ * Why a bundle's `[bundles.confinement]` is refused, and what to write in
+ * place of each grant it holds (ADR-0078 §9).
+ */
+function retiredConfinementRefusal(bundle, written) {
+  const grants = Object.keys(IN_PLACE_OF_A_GRANT).filter((grant) => Object.hasOwn(written, grant));
+  return (
+    `bundle ${JSON.stringify(bundle)} declares [bundles.confinement], which is retired: no placement applied it. A ` +
+    `bundle declares what it needs, and each placement gives it that or refuses it (ADR-0078 §9). ` +
+    grants.map((grant) => `In place of ${grant}, ${IN_PLACE_OF_A_GRANT[grant]}. `).join("") +
+    `Remove [bundles.confinement]`
+  );
+}
 
 /**
  * Why `[[wires]]` is refused, naming the connection to write for each row

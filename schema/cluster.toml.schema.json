@@ -133,10 +133,6 @@
           "type": "boolean",
           "description": "When true, one instance of the bundle is produced per tenant. Requires a tenantDispatch route."
         },
-        "confinement": {
-          "$ref": "#/$defs/Confinement",
-          "description": "What the bundle may touch: filesystem paths, egress hosts, one listener port, a credential source. Anything not allowed is denied."
-        },
         "ports": {
           "type": "array",
           "items": {
@@ -598,29 +594,6 @@
         }
       }
     },
-    "Confinement": {
-      "type": "object",
-      "description": "What a bundle may touch. Every dimension denies by default.",
-      "additionalProperties": false,
-      "properties": {
-        "fs": {
-          "$ref": "#/$defs/ConfinementFs",
-          "description": "Filesystem access."
-        },
-        "network": {
-          "$ref": "#/$defs/ConfinementNetwork",
-          "description": "Outbound network access."
-        },
-        "port": {
-          "$ref": "#/$defs/ConfinementPort",
-          "description": "The one port the bundle may listen on."
-        },
-        "credentialSource": {
-          "type": "string",
-          "description": "The vault backend the bundle's credentials come from, for example 'keychain://...'. Empty means none."
-        }
-      }
-    },
     "PortSpec": {
       "type": "object",
       "description": "One named inbound port: a TCP port, or a unix socket.",
@@ -698,72 +671,6 @@
             "type": "string"
           },
           "description": "More rendered manifest files that are part of this placement, each a path relative to the cluster directory: objects kept in files of their own, such as a ConfigMap or a Secret the workload reads. They are read, checked and copied with 'manifest', which the row must also name."
-        }
-      }
-    },
-    "ConfinementFs": {
-      "type": "object",
-      "description": "Filesystem paths the bundle may use.",
-      "additionalProperties": false,
-      "properties": {
-        "allow": {
-          "type": "array",
-          "items": {
-            "oneOf": [
-              {
-                "type": "string"
-              },
-              {
-                "$ref": "#/$defs/FsAllowEntry"
-              }
-            ]
-          },
-          "description": "Path prefixes the bundle may use. In cluster.toml an entry is a bare path (read-only) or a table with path and mode. Empty denies all filesystem access."
-        }
-      }
-    },
-    "ConfinementNetwork": {
-      "type": "object",
-      "description": "Hosts the bundle may connect to.",
-      "additionalProperties": false,
-      "properties": {
-        "allowHosts": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "Hostnames the bundle may reach. A leading '*.' matches subdomains. Empty denies all egress."
-        }
-      }
-    },
-    "ConfinementPort": {
-      "type": "object",
-      "description": "The listener the bundle may bind.",
-      "additionalProperties": false,
-      "properties": {
-        "bind": {
-          "type": "integer",
-          "minimum": 0,
-          "description": "The port, 1024 to 65535. 0 means no listener."
-        },
-        "address": {
-          "type": "string",
-          "description": "The address to bind. Empty means 127.0.0.1."
-        }
-      }
-    },
-    "FsAllowEntry": {
-      "type": "object",
-      "description": "One allowed path.",
-      "additionalProperties": false,
-      "properties": {
-        "path": {
-          "type": "string",
-          "description": "The path prefix."
-        },
-        "mode": {
-          "type": "string",
-          "description": "Empty for read-only, 'rw' for read and write."
         }
       }
     },

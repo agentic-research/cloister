@@ -1,93 +1,129 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// A bundle placed "microvm" declares no confinement grant the microVM tier
-// cannot apply (cli/lib/cluster/confinement.mjs, cloister-ca2582). Such a grant
-// used to pass every gate, reach the launch plan, and be refused by the host
-// runtime at launch: the shipped mache bundle counted as isolated and could not
-// run. These hold the rule, and hold its one definition of "declared" to the
-// generated schema.
+// A cluster.toml writes no confinement grant (ADR-0078 §9): a bundle declares
+// what it needs. `[bundles.confinement]` is refused wherever the bundle runs,
+// and the refusal says what to write in place of each grant it holds
+// (cli/lib/cluster/withheld-fields.mjs). What a launch plan grants is held by
+// cli/test/runtime/emit-host-launch-plan.test.mjs.
 
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
 
-import { DIMENSIONS, declaredDimensions } from "../../lib/cluster/confinement.mjs";
-import { loadClusterSchema } from "../../lib/cluster/cluster-schema.mjs";
+import { clusterToToml } from "../../lib/cluster/cluster-to-toml.mjs";
+import { NO_GRANT } from "../../lib/cluster/isolation.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 import { planFromToml } from "../fixtures/launch-plan.mjs";
 
-const toml = ({ mode = "microvm", placement = "", confinement = "" } = {}) => `
-[metadata]
-name = "confinement-fixture"
-version = "0.0.1"
-
+const HEAD = '[metadata]\nname = "confinement-fixture"\nversion = "0.0.1"\n';
+const tool = (lines) => `${HEAD}
 [[bundles]]
 name = "tool"
 kind = "external"
 tier = "cluster"
 
 [bundles.external]
+image = "ghcr.io/example/tool:1"
 entryPoint = "/usr/bin/tool"
-executionMode = "${mode}"
-${mode === "process" ? 'executionModeRationale = "a fixture"' : ""}
-${confinement}
-${placement}
+${lines}
 `;
 
-// One grant per dimension, with the remedy its refusal must name.
-const GRANTS = {
-  fs: ['[[bundles.confinement.fs.allow]]\npath = "/workspace"\nmode = "rw"', /the one workspace LLO serves it as \/work/],
-  network: ['[bundles.confinement.network]\nallowHosts = ["api.example.com"]', /LLO's broker \(ley-line-open-e2c5ce\)/],
-  port: ["[bundles.confinement.port]\nbind = 7532", /declare the listener as a \[\[bundles\.ports\]\] entry/],
-  credentialSource: ['[bundles.confinement]\ncredentialSource = "keychain://cloister/x"', /through a vault slice/],
+/** The bundle, placed each way one can be. */
+const PLACED = {
+  "in a microVM": tool('executionMode = "microvm"'),
+  "as a process": tool('executionMode = "process"\nexecutionModeRationale = "a fixture"'),
+  ...Object.fromEntries(["compose", "kubernetes", "knative", "cloudRun"].map((kind) => [
+    `by ${kind}`,
+    tool(`\n[[bundles.placements]]\nenv = "one"\nkind = "${kind}"`),
+  ])),
+  "inside another's workerd": `${HEAD}
+[[bundles]]
+name = "edge"
+kind = "external"
+tier = "cluster"
+workerdServiceName = "edge"
+
+[bundles.external]
+image = "ghcr.io/example/edge:1"
+
+[[bundles]]
+name = "tool"
+kind = "workerd"
+tier = "cluster"
+workerdServiceName = "tool"
+
+[bundles.workerd]
+host = "edge"
+`,
 };
 
-test("the dimensions read here are exactly the generated schema's", async () => {
-  const { ConfinementSchema } = await loadClusterSchema();
-  const shape = ConfinementSchema?._def?.getter?.()?.shape ?? ConfinementSchema?.def?.getter?.()?.shape;
-  assert.ok(shape, "the generated ConfinementSchema exposes its shape");
-  // A dimension the schema gains must be added to DIMENSIONS (and given a
-  // remedy), or this fails: a new grant is never silently "not declared".
-  assert.deepEqual(DIMENSIONS.map(([key]) => key).sort(), Object.keys(shape).sort());
-  assert.deepEqual(Object.keys(GRANTS).sort(), Object.keys(shape).sort(), "every dimension has a case below");
-});
+/** Each grant as a file would write it, and what is written in its place. */
+const GRANTS = {
+  fs: ['[[bundles.confinement.fs.allow]]\npath = "/private/tree"\nmode = "rw"', /In place of fs, set workspace, .* or state, .* in \[bundles\.external\]\./],
+  network: ['[bundles.confinement.network]\nallowHosts = ["api.private.example"]', /In place of network, write a \[\[connections\]\] row for each port it dials; no field says yet .* \(cloister-1569a0\)\./],
+  port: ["[bundles.confinement.port]\nbind = 7532", /In place of port, write a \[\[bundles\.ports\]\] row for each port it listens on\./],
+  credentialSource: ['[bundles.confinement]\ncredentialSource = "keychain://private/item"', /In place of credentialSource, write an env row that names a secret\./],
+  unixSocket: ['[[bundles.confinement.unixSocket.allow]]\npath = "/tmp/x.sock"\nmode = "bind"', /In place of unixSocket, write the \[\[bundles\.ports\]\] and \[\[connections\]\] rows its sockets are for, which `cloister runtime plan` derives each grant from\./],
+};
 
-test("the deny-all default declares nothing, and each grant alone is declared", async () => {
-  const none = (await parseTomlToCluster(toml())).bundles[0].confinement;
-  assert.deepEqual(declaredDimensions(none), []);
-  for (const [dimension, [snippet]] of Object.entries(GRANTS)) {
-    const process = (await parseTomlToCluster(toml({ mode: "process", confinement: snippet }))).bundles[0];
-    assert.deepEqual(declaredDimensions(process.confinement), [dimension], dimension);
+const refusalOf = async (toml) => {
+  try {
+    await parseTomlToCluster(toml);
+  } catch (error) {
+    return error.message;
   }
-});
+  return assert.fail(`taken: ${toml}`);
+};
 
-for (const [dimension, [snippet, remedy]] of Object.entries(GRANTS)) {
-  test(`a microvm bundle declaring confinement.${dimension} is refused by cluster:toml and by runtime plan`, async () => {
-    const implicit = toml({ confinement: snippet });
-    const pattern = new RegExp(
-      `bundle "tool" is placed "microvm" \\(executionMode = "microvm" with no placement rows, so in every env\\) and declares confinement\\.${dimension}\\.`,
-    );
-    await assert.rejects(parseTomlToCluster(implicit), pattern);
-    await assert.rejects(parseTomlToCluster(implicit), remedy);
-    await assert.rejects(parseTomlToCluster(implicit), /its only channels are the confinement\/v1 §6 grants/);
-    await assert.rejects(planFromToml(implicit, {}, { bundle: "tool", workspace: "/w" }), pattern);
-
-    // A placement row says "microvm" for one env: still refused, naming it.
-    const placed = toml({ confinement: snippet, placement: '[[bundles.placements]]\nenv = "local"\nkind = "microvm"' });
-    await assert.rejects(parseTomlToCluster(placed), /placed "microvm" \(env "local"\) and declares/);
+for (const [where, toml] of Object.entries(PLACED)) {
+  test(`a bundle that runs ${where} is refused each grant, and told what to write in its place`, async () => {
+    await parseTomlToCluster(toml);
+    for (const [grant, [table, instead]] of Object.entries(GRANTS)) {
+      const said = await refusalOf(`${toml}\n${table}\n`);
+      assert.match(said, /^bundle "tool" declares \[bundles\.confinement\], which is retired: no placement applied it\. A bundle declares what it needs, and each placement gives it that or refuses it \(ADR-0078 §9\)\. /);
+      assert.match(said, instead);
+      assert.match(said, /\. Remove \[bundles\.confinement\]$/);
+      assert.equal(said.split("In place of ").length, 2, `${grant} alone is spoken of: ${said}`);
+    }
   });
 }
 
-test("every grant a microvm bundle declares is named, with its remedy", async () => {
-  const both = toml({ confinement: `${GRANTS.port[0]}\n\n${GRANTS.fs[0]}` });
-  await assert.rejects(parseTomlToCluster(both), /declares confinement\.fs and confinement\.port\./);
-  await assert.rejects(parseTomlToCluster(both), GRANTS.fs[1]);
-  await assert.rejects(parseTomlToCluster(both), GRANTS.port[1]);
+test("a table that writes several is told of each, once and in one refusal", async () => {
+  const said = await refusalOf(`${PLACED["by compose"]}\n${GRANTS.port[0]}\n\n${GRANTS.fs[0]}\n`);
+  assert.deepEqual([...said.matchAll(/In place of (\w+)/g)].map(([, grant]) => grant), ["fs", "port"]);
 });
 
-test("the rule is the microVM tier's: a process bundle, or an explicitly empty grant, is accepted", async () => {
-  for (const [snippet] of Object.values(GRANTS)) {
-    await parseTomlToCluster(toml({ mode: "process", confinement: snippet }));
+test("a table that writes no grant is refused all the same", async () => {
+  for (const table of ["[bundles.confinement]", "[bundles.confinement]\nanything = 1"]) {
+    const said = await refusalOf(`${PLACED["by compose"]}\n${table}\n`);
+    assert.match(said, /which is retired: no placement applied it\./, table);
+    assert.doesNotMatch(said, /In place of /, table);
   }
-  // An empty list declares nothing, as the round trip already reads it.
-  await parseTomlToCluster(toml({ confinement: "[bundles.confinement.network]\nallowHosts = []" }));
+  const text = tool('executionMode = "microvm"').replace('tier = "cluster"', 'tier = "cluster"\nconfinement = "none"');
+  assert.match(await refusalOf(text), /^bundle "tool" declares \[bundles\.confinement\], which is retired/);
+});
+
+test("a refusal repeats nothing a grant holds", async () => {
+  for (const [grant, [table]] of Object.entries(GRANTS)) {
+    assert.doesNotMatch(await refusalOf(`${PLACED["by compose"]}\n${table}\n`), /private|x\.sock/, grant);
+  }
+});
+
+test("`cloister runtime plan` refuses the table as the build does", async () => {
+  const toml = `${PLACED["in a microVM"]}\n${GRANTS.port[0]}\n`;
+  await assert.rejects(planFromToml(toml, {}, { bundle: "tool", workspace: "/w" }), { message: await refusalOf(toml) });
+});
+
+test("each bundle has the confinement that grants nothing, which is not written back", async () => {
+  assert.deepEqual(NO_GRANT, { fs: { allow: [] }, network: { allowHosts: [] }, port: { bind: 0, address: "" }, credentialSource: "" });
+  for (const [where, toml] of Object.entries(PLACED)) {
+    const cluster = await parseTomlToCluster(toml);
+    for (const bundle of cluster.bundles) assert.deepEqual(bundle.confinement, NO_GRANT, where);
+    assert.doesNotMatch(clusterToToml(cluster), /\[+bundles\.confinement|credentialSource/, where);
+  }
+});
+
+test("an input that requires cloister/confinement/v1 is refused: cloister gives it wherever a bundle runs, or not at all", async () => {
+  const requiring = (capability) => `${HEAD}\n[inputs.probe]\nref = "github://example/probe/server.json@v1"\nrequires = ["${capability}"]\n`;
+  await parseTomlToCluster(requiring("cloister/credential-isolation/v1"));
+  assert.match(await refusalOf(requiring("cloister/confinement/v1")), /^capability lattice does not resolve \(unsatisfied\): .*cloister\/confinement\/v1/);
 });

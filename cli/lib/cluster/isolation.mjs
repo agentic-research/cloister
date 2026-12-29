@@ -6,6 +6,17 @@
 // others, and capnp holds none of it: it has no required field, and checks no
 // field by another. The parser does, for every cluster it reads
 // (toml-to-cluster.mjs; ADR-0025, amended 2026-12-28).
+//
+// It declares no confinement grant: a bundle declares what it needs, and its
+// placement gives it that or refuses it (ADR-0078 §9).
+
+import { ConfinementSchema } from "../../../src/generated/cluster.zod.ts";
+
+/**
+ * The confinement that grants nothing, cluster.capnp's default. Every bundle the
+ * parser reads has it, and a launch plan's begins with it.
+ */
+export const NO_GRANT = Object.freeze(ConfinementSchema.parse({ fs: {}, network: {}, port: {} }));
 
 /**
  * The modes the host runtime implements. It runs a bundle in the mode the

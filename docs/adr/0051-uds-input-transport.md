@@ -190,6 +190,11 @@ canonical vector gives a directory (`/var/lib/bundle-X/`). Inv 11 reads each
 there too. The host runtime holds the same two rules, and one table holds
 both implementations to them (`test/fixtures/canonical-paths.json`).
 
+*Amended 2026-12-28:* a `cluster.toml` writes no `fs.allow`
+([ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md) §9), so only the
+host runtime reads a prefix. The table holds both to the rule for a canonical
+absolute path.
+
 **7. Amendment (2026-12-22): a generated `udsForward` row is declared, and
 generation refuses it.**
 

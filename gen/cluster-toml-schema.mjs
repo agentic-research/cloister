@@ -25,7 +25,7 @@
 //      a `oneOf` forbids the tables of the variants not chosen. A union whose
 //      variants carry nothing is just a word, and is only the `enum`.
 //   2. Sugar (SUGAR): `[inputs.<name>]`, where capnp has a list of inputs that
-//      each carry a `name`, and an fs.allow entry written as a bare path.
+//      each carry a `name`.
 //   3. Required fields. capnp has none: every field has a value on the wire,
 //      which is why LLO marks them all required. A hand-written file omits
 //      most of them. Only what such a file must state is required here, and
@@ -77,9 +77,6 @@ const REQUIRED = Object.freeze({
  * fields.
  */
 const SUGAR = Object.freeze({
-  // An fs.allow entry may be a bare path (read-only) or the typed
-  // `{ path, mode }` row.
-  "ConfinementFs.allow": (field) => ({ ...field, items: { oneOf: [{ type: "string" }, field.items] } }),
   // `[inputs.<name>]` is keyed by name, and the row then has no `name` of its
   // own. The list form with an explicit `name` still parses.
   "Cluster.inputs": (field) => ({

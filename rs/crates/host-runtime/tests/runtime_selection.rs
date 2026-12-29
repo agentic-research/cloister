@@ -93,10 +93,10 @@ fn launch_plan_rejects_non_canonical_paths_instead_of_normalizing_policy() {
     assert!(err.to_string().contains("canonical"), "{err}");
 }
 
-/// The table the CLI's path rules are held to (`cli/lib/canonical-path.mjs`),
-/// so the plan the CLI writes and the plan this runtime reads are read by one
-/// rule: a workspace is a canonical absolute path, and an fs grant a
-/// canonical prefix.
+/// The table the CLI's path rule is held to (`cli/lib/canonical-path.mjs`), so
+/// the plan the CLI writes and the plan this runtime reads are read by one
+/// rule: a workspace is a canonical absolute path. An fs grant, which no plan
+/// of the CLI's holds, is a canonical prefix.
 #[test]
 fn launch_plan_reads_each_path_by_the_table_the_cli_reads_it_by() {
     let table: serde_json::Value = serde_json::from_str(

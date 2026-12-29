@@ -447,6 +447,10 @@ own data (the Go service and its database). So:
 | `Wire.binding` env | a `connection` env source |
 | `[[edges]].appProtocol` | `ports[]` + `connections` |
 
+*Amended 2026-12-28:* no bundle writes a confinement grant
+([ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md) §9), so a port's
+has only `ports[]` to come from, and `allowHosts` is `[]` for every bundle.
+
 #### Amendment (2026-12-26): `[[edges]]` is retired
 
 The row above derives an edge's label from the ports and connections declared

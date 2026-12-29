@@ -42,7 +42,6 @@
 
 import { parse as parseToml } from "smol-toml";
 import { issueLines, loadClusterSchema } from "./cluster-schema.mjs";
-import { assertMicrovmConfinement } from "./confinement.mjs";
 import { assertWorkspaces } from "./workspace.mjs";
 import { assertStates } from "./state.mjs";
 import { assertGatewayHost } from "./gateway-host.mjs";
@@ -74,9 +73,7 @@ import { isActorFingerprint } from "../../../src/routes/actor-fingerprint.ts";
  *   - a union's word that is left out, or names none of its members
  *   - zod schema violations (a value of the wrong type, a missing field)
  *   - semantic violations (a connection names a port no bundle declares)
- *   - a key a file may not write (WITHHELD: retired, or read by nothing
- *     yet), or one cloister derives (DERIVED_KEYS), each with what to write
- *     instead
+ *   - a key a file may not write (WITHHELD), with what to write instead
  *
  * @param {string} tomlString
  * @returns {Promise<object>} validated Cluster
@@ -108,16 +105,15 @@ export async function readClusterShape(tomlString) {
     throw new Error(`TOML parse error: ${e.message}`);
   }
   // 1b. Every key the operator wrote is one the published schema defines
-  //     (schema/cluster.toml.schema.json), or the file is refused. A key
-  //     cloister knows, because it is withheld (WITHHELD: retired, or read
-  //     by nothing yet) or derived (DERIVED_KEYS), is refused with what to
-  //     write instead; any other is named by its path in the file. Read
-  //     before anything else reads the file, so a typo is named as a typo.
+  //     (schema/cluster.toml.schema.json), or the file is refused. One
+  //     cluster.capnp keeps and no file may write (WITHHELD) is refused with
+  //     what to write instead; any other is named by its path in the file.
+  //     Read before anything else reads the file, so a typo is named as a
+  //     typo.
   const unknown = undeclared(raw);
   for (const key of unknown) {
     const path = `${key.definition}.${key.key}`;
-    const known = Object.hasOwn(WITHHELD, path) ? WITHHELD[path] : Object.hasOwn(DERIVED_KEYS, path) ? DERIVED_KEYS[path] : null;
-    if (known) throw new Error(known.refusal(key, raw));
+    if (Object.hasOwn(WITHHELD, path)) throw new Error(WITHHELD[path].refusal(key, raw));
   }
   if (unknown.length > 0) {
     throw new Error(
@@ -262,14 +258,7 @@ async function checkCluster(validated) {
   //        command its image starts workerd with, which every placement
   //        appends the binding's address to.
   assertWorkerHosts(validated);
-  //    4c-1c. A bundle placed "microvm" declares no confinement grant the
-  //        microVM tier cannot apply (a path, egress, a raw listener, a
-  //        credential source). Such a grant used to pass here, reach the
-  //        launch plan, and be refused by the host runtime at launch, so the
-  //        bundle counted as isolated and could not run. The shipped mache
-  //        bundle did exactly that.
-  assertMicrovmConfinement(validated.bundles);
-  //    4c-1d. A declared workspace is one every placement of the bundle gives
+  //    4c-1c. A declared workspace is one every placement of the bundle gives
   //        it, or the file is refused (ADR-0078): no placement starts a
   //        bundle without a need it declared.
   assertWorkspaces(validated.bundles);
@@ -371,15 +360,14 @@ async function checkCluster(validated) {
   //        arriving after someone has already shipped a broken graph.
   //        Capabilities cloister implements ITSELF (not delegated to an input)
   //        count as providers — otherwise a correct `requires` on a substrate
-  //        capability reads as unsatisfiable. ADR-0024 (credential-isolation,
-  //        the vault proxy) and confinement/v1 are the live ones. When
-  //        ADR-0027's `cloister-spec/cloister/<name>/v<n>/` directory
-  //        convention lands, derive this list from the filesystem instead of
-  //        maintaining it here.
-  const SUBSTRATE_CAPABILITIES = [
-    "cloister/credential-isolation/v1",
-    "cloister/confinement/v1",
-  ];
+  //        capability reads as unsatisfiable. One is here when cloister gives
+  //        it wherever an input's bundle runs, as the vault proxy does
+  //        ADR-0024's; only a microVM confines a bundle to a confinement/v1
+  //        document (ADR-0078 §9). When ADR-0027's
+  //        `cloister-spec/cloister/<name>/v<n>/` directory convention lands,
+  //        derive this list from the filesystem instead of maintaining it
+  //        here.
+  const SUBSTRATE_CAPABILITIES = ["cloister/credential-isolation/v1"];
   const { matchCapabilities, MatchError } = await import("./capability-matchmaker.mjs");
   try {
     matchCapabilities(validated.inputs ?? [], { substrateProvides: SUBSTRATE_CAPABILITIES });
@@ -500,23 +488,6 @@ export const cluster: Cluster = ${body} as const;
 }
 
 // ── Internal helpers ──────────────────────────────────────────────────────
-
-/**
- * Keys cloister derives, which a person may reach for, as `<struct>.<field>`.
- * The schema does not define them; the refusal says what to declare instead.
- *
- * @type {Readonly<Record<string, import("./withheld-fields.mjs").KnownKey>>}
- */
-const DERIVED_KEYS = Object.freeze({
-  // A §6 grant is derived from the bundle's ports and connections by
-  // `cloister runtime plan` (ADR-0070 §4).
-  "Confinement.unixSocket": {
-    refusal: ({ row }) =>
-      `bundle ${JSON.stringify(isTable(row) ? row.name : undefined)} declares confinement.unixSocket by hand. §6 grants are ` +
-      `derived from [[bundles.ports]] and [[connections]] by \`cloister runtime plan\` ` +
-      `(ADR-0070 §4), never written directly — declare the port or connection instead`,
-  },
-});
 
 /**
  * Refuse an external bundle's `env` or `limits` written in a shape a person

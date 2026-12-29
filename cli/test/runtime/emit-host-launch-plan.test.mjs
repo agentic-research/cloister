@@ -20,14 +20,10 @@ const ADMITS = tableAdmits({
 // parses cluster.toml through parseTomlToCluster first), so the fixture is
 // TOML run through that pipeline rather than a hand-built object.
 //
-// The listener is a declared port, not `[bundles.confinement.port]`: a
-// microvm bundle's only channels are §6 grants derived from its ports and
-// connections, and cluster.toml refuses a hand-declared grant on one
-// (cloister-ca2582). This fixture once declared the port and a /workspace
-// path under confinement, and its first test asserted they reached the plan
-// unchanged: a plan the host runtime then refused at launch. Its args name the
-// port's address, which the plan writes as the guest's loopback, where the
-// runner presents the port (ADR-0078 §5).
+// The listener is a declared port: a microvm bundle's only channels are §6
+// grants derived from its ports and connections. Its args name the port's
+// address, which the plan writes as the guest's loopback, where the runner
+// presents the port (ADR-0078 §5).
 const CLUSTER_TOML = `
 [metadata]
 name = "plan-fixture"
@@ -92,11 +88,14 @@ test("buildLaunchPlan lowers the declared port to a §6 grant, and the locked ar
       entrypoint: "/usr/bin/mache",
       args: ["serve", "--http", "127.0.0.1:7532", "/workspace"],
     },
-    // The deny-all facet, plus the one channel the port declares: the
-    // workload listens on the guest's 127.0.0.1:7532, and only this socket
+    // Nothing is granted but the one channel the port declares (ADR-0078 §9):
+    // the workload listens on the guest's 127.0.0.1:7532, and only this socket
     // reaches it.
     confinement: {
-      ...cluster.bundles[0].confinement,
+      fs: { allow: [] },
+      network: { allowHosts: [] },
+      port: { bind: 0, address: "" },
+      credentialSource: "",
       unixSocket: { allow: [{ path: "/tmp/cloister-host-runtime/ch/mache.mcp.sock", mode: "bind", guestPort: 7532 }] },
     },
     workspace: "/Users/operator/src",

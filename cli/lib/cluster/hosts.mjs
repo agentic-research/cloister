@@ -13,8 +13,6 @@
 // names the bundle the input runs in, and `inputHosts` is the one function
 // that reads it.
 
-import { declaredDimensions } from "./confinement.mjs";
-
 const text = (v) => (typeof v === "string" ? v : "");
 
 /**
@@ -406,10 +404,8 @@ export function assertHosts(bundles) {
         : null;
       if (why) throw new Error(`${who} and its host "${name}" ${why} (ADR-0089 §3)`);
       // What only a process has.
-      const facet = declaredDimensions(b.confinement).map((d) => `confinement.${d}`);
       const only = (b.placements ?? []).length > 0 ? "a placement row. It runs wherever its host is placed"
         : b.perTenant === true ? "perTenant. Its host is what runs once per tenant"
-        : facet.length > 0 ? `${facet.join(" and ")}. A confinement facet confines a process`
         : null;
       if (only) throw new Error(`${who} and declares ${only}, and "${name}" is the process: declare it there (ADR-0089 §3)`);
     }

@@ -72,8 +72,8 @@ const EMPTY_GATEWAY = {
 const EMPTY_INSPECT = { mappings: [], crds: [] };
 
 /** A minimal cluster shape that passes ClusterSchema. */
-// cloister-a34edc: the empty deny-all confinement — the schema default every
-// bundle carries unless it opts in (fail-closed baseline, Inv 10).
+// The confinement every bundle has: the schema's default, which grants nothing
+// (ADR-0078 §9).
 const EMPTY_CONFINEMENT = {
   fs: { allow: [] },
   network: { allowHosts: [] },
@@ -528,29 +528,21 @@ test("cluster-to-toml: omits bundle schema defaults while preserving semantic ro
   );
 });
 
-test("cluster-to-toml: omits empty confinement leaves inside a non-empty policy", async () => {
-  const c = minimalCluster();
-  c.bundles[0].perTenant = false;
-  c.bundles[0].confinement = {
-    fs: { allow: [{ path: "/workspace", mode: "rw" }] },
-    network: { allowHosts: [] },
-    port: { bind: 7532, address: "" },
-    credentialSource: "",
-  };
-
-  const t = clusterToToml(c);
-  assert.match(t, /path = "\/workspace"/);
-  // Value, not rendering — this test is about which confinement LEAVES survive
-  // canonicalization, not how the serializer renders an integer. Asserting
-  // `bind = 7_532` coupled it to smol-toml's thousand-separator, so a library
-  // swap failed a test that has nothing to do with libraries.
-  assert.equal(parseToml(t).bundles[0].confinement.port.bind, 7532);
-  assert.ok(!t.includes("credentialSource"), "empty credentialSource must stay implicit");
-  assert.ok(!t.includes("allowHosts"), "empty network allow-list must stay implicit");
-  assert.ok(!t.includes('address = ""'), "empty bind address must stay implicit");
-
-  const reparsed = await parseTomlToCluster(t);
-  assert.deepEqual(ClusterSchema.parse(reparsed), ClusterSchema.parse(c));
+test("cluster-to-toml: a bundle that carries a confinement grant is refused, not written without it", () => {
+  for (const grant of [
+    { fs: { allow: [{ path: "/workspace", mode: "rw" }] } },
+    { network: { allowHosts: ["api.example.com"] } },
+    { port: { bind: 7532, address: "" } },
+    { credentialSource: "keychain://cloister/x" },
+    { unixSocket: { allow: [] } },
+  ]) {
+    const c = minimalCluster();
+    c.bundles[0].confinement = { ...EMPTY_CONFINEMENT, ...grant };
+    assert.throws(() => clusterToToml(c), {
+      message: `clusterToToml: bundle ${JSON.stringify(c.bundles[0].name)} carries confinement, which is retired: ` +
+        "declare what the bundle needs (ADR-0078 §9)",
+    }, JSON.stringify(grant));
+  }
 });
 
 // ── Contract 7: TOML → cluster.ts → TOML is byte-equal ────────────────────

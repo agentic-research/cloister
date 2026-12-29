@@ -177,10 +177,10 @@ test("the real cluster.toml inputs resolve (currently no declared lattice)", asy
 // ── substrate-provided capabilities ───────────────────────────────────────
 test("a capability the SUBSTRATE provides satisfies a requires", () => {
   // Regression: cloister implements some capabilities in its own src/ rather
-  // than delegating to an input (ADR-0024 credential-isolation via the vault
-  // proxy; confinement/v1). Modelling only inputs as providers made a CORRECT
-  // declaration look unsatisfiable — wiring the build gate surfaced it via a
-  // real fixture that declares requires = ["cloister/credential-isolation/v1"].
+  // than delegating to an input (ADR-0024's credential-isolation, by the vault
+  // proxy). Modelling only inputs as providers made a CORRECT declaration look
+  // unsatisfiable — wiring the build gate surfaced it via a real fixture that
+  // declares requires = ["cloister/credential-isolation/v1"].
   const inputs = [input("rosary", [], ["cloister/credential-isolation/v1"])];
   const { bindings } = matchCapabilities(inputs, {
     substrateProvides: ["cloister/credential-isolation/v1"],

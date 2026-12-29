@@ -24,10 +24,6 @@ const WAITS = {
     names: ["leq", "ratchet"],
     why: "ADR-0068 defines the lattice's order and a ratchet by them",
   },
-  "cli/lib/runtime/json-schema-subset.mjs": {
-    names: ["propertyPaths"],
-    why: "ADR-0067's validator says which fields a schema has, for the rail that holds the confinement facet's to the spec's",
-  },
   "src/memoize/glob-closure.ts": {
     names: ["GLOB_CLOSURE_CANON_VERSION", "GLOB_CLOSURE_DOMAIN_TAG", "GLOB_CLOSURE_SCHEME", "encodeGlobClosureParams"],
     why: "the event plane is to name a step's inputs by it (cloister-bc5640)",
