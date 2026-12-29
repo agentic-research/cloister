@@ -268,16 +268,15 @@ describe("vault SQL row layer — subject_fp filter inside a shared DO", () => {
 // subject_fp they pass (e.g. they somehow learn bundle B's
 // fingerprint). Even then the credential bytes never leak through
 // the proxy denial response — that's preserved by the existing
-// allowedSubs gate + the buildErrorResponse contract (the cred param
-// is deliberately ignored).
+// allowedSubs gate, and by what a refusal is written from: its kind and the
+// service's name alone (`buildErrorResponse`, vault/src/vault.ts).
 //
 // This composite scenario isn't fully defended at the SQL row layer —
 // if the attacker truly has bundle B's fingerprint, the row lookup
-// succeeds. The remaining gates are: vault's allowedSubs glob match
-// (does the caller's identity satisfy the credential's grant?), and
-// the buildErrorResponse contract (no plaintext in error bodies).
-// Both are exercised in test/security/prompt-injection.test.ts and
-// vault/src/__tests__/vault-adversarial.test.ts.
+// succeeds. The remaining gate is vault's allowedSubs glob match (does the
+// caller's identity satisfy the credential's grant?), and no refusal says
+// anything of the row. Both are exercised in
+// test/security/prompt-injection.test.ts too.
 
 describe("vault composite — subject_fp forge + manifest mistake", () => {
   it("if the attacker also forges subject_fp but fails allowedSubs glob, no plaintext leaks", async () => {

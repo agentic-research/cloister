@@ -18,7 +18,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { generateClusterArtifacts } from "../../lib/cluster/generate.mjs";
-import { nodeProgram } from "../fixtures/stand-ins.mjs";
+import { eventually, nodeProgram } from "../fixtures/stand-ins.mjs";
 
 const HERE = import.meta.dirname;
 const CLOISTER = join(HERE, "../../../bin/cloister.mjs");
@@ -82,15 +82,8 @@ async function startUp({ env = {}, args = [] } = {}) {
   const composeEvents = () => readFileSync(composeLog, "utf8");
   const engineEvents = () => readFileSync(engineLog, "utf8");
   /** Resolves once `read()` matches `pattern`; fails, saying what was seen, after ten seconds. */
-  const waitFor = async (read, pattern) => {
-    const deadline = Date.now() + 10_000;
-    while (!pattern.test(read())) {
-      if (Date.now() > deadline) {
-        throw new Error(`timed out waiting for ${pattern}\n${read()}\n--- up said:\n${out.stdout}${out.stderr}`);
-      }
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-  };
+  const waitFor = (read, pattern) =>
+    eventually(() => pattern.test(read()), () => `nothing matches ${pattern}:\n${read()}\n--- up said:\n${out.stdout}${out.stderr}`);
   const file = join(root, "cluster.compose.yaml");
   return {
     child, out, exited, waitFor, composeEvents, engineEvents, state,

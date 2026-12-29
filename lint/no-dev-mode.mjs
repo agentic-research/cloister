@@ -53,15 +53,16 @@
 // Exit 0 clean, 1 on problems, 2 when a configuration cannot be read.
 
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { parse as parseToml } from "smol-toml";
 
-import { listRecipes } from "../cli/commands/init.mjs";
+import { isTable } from "../cli/lib/cluster/toml-shape.mjs";
 import { GATEWAY_CONFIG_FILE } from "../cli/lib/cluster/gateway-config.mjs";
 import { envRowsOf } from "../cli/lib/cluster/hosts.mjs";
 import { parseTomlToCluster } from "../cli/lib/cluster/toml-to-cluster.mjs";
+import { clusterDirectories } from "./lib/clusters.mjs";
 import { evalGatewayConfig } from "./lib/workerd-config.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
@@ -73,8 +74,6 @@ export const PROD = "prod";
 
 /** Whether `name` is a dev seam's input. */
 export const isDevInput = (name) => typeof name === "string" && name.startsWith("DEV_");
-
-const isTable = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 
 /** What kind of workerd binding `binding` is: its members other than its name. */
 const kindOf = (binding) => Object.keys(binding).filter((key) => key !== "name").join(", ") || "nothing";
@@ -180,10 +179,9 @@ export async function noDevModeProblems(root = ROOT) {
   const problems = [];
   const read = [];
 
-  const directories = [".", ...listRecipes(join(root, "recipes")).map((recipe) => `recipes/${recipe}`)];
-  const at = (directory, file) => (directory === "." ? file : `${directory}/${file}`);
+  const directories = clusterDirectories(root);
   for (const directory of directories) {
-    const file = at(directory, "cluster.toml");
+    const file = posix.join(directory, "cluster.toml");
     const cluster = await parseTomlToCluster(readFileSync(join(root, file), "utf8"));
     problems.push(...clusterProblems(cluster, file));
     read.push({ file, entries: (cluster.bundles ?? []).reduce((n, b) => n + envRowsOf(b).length, 0), of: "env row(s)" });
@@ -192,7 +190,7 @@ export async function noDevModeProblems(root = ROOT) {
   // The config each directory's gateway host serves, where its cluster.toml
   // renders one: a directory whose cluster runs no gateway has none.
   for (const directory of directories) {
-    const file = at(directory, GATEWAY_CONFIG_FILE);
+    const file = posix.join(directory, GATEWAY_CONFIG_FILE);
     if (!existsSync(join(root, file))) continue;
     const config = evalGatewayConfig(join(root, file), root);
     problems.push(...workerdProblems(config, file));

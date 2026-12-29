@@ -15,6 +15,79 @@ audit_log: _agent_log/theoretical-foundations-analyst_2026-05-09_agent_log.md (g
 > that it is open — is recorded in §11 *Test contract*. Do not skip §11; that
 > is where the tests-vs-claims accounting lives.
 
+## Status update 2026-12-28 — a body is read once the gate admits its certificate
+
+The lease signs a request's body, so each route read its body before its lease
+was checked. The certificate is judged by the request's head alone. The gate
+checks that first now, reads the body itself, and checks the signature over it
+before anything reads what the body says (ADR-0053, amended 2026-12-28). What
+comes before that costs the gateway little, so no limit by address stands in
+front of it (amended again 2026-12-28).
+
+| Row | Change | Test |
+|---|---|---|
+| L.18 | **Changed**: a body is held for a caller whose certificate the gate admits, up to its route's bound, and what a refused caller still sends is read past, so that it reads why | `test/routes/lease-middleware.test.ts`, `test/routes/lease-gate.test.ts`, `test/wire/bounded-body.test.ts`, `gen/test/emit-workerd-code.test.mjs`, and each route's tests (the row names them) |
+| L.42 | **Added**: what a message holds is read for the caller whose lease signs it, and changes nothing of what another is told | `test/routes/lease-middleware.test.ts`, `test/mcp-auth.test.ts`, `test/contracts.test.ts`, `test/routes/well-known-identity.test.ts` |
+| W.12 | **Changed**, still open: the vault's route reads a call's body for a caller whose certificate the gate admits, and still reads no bound | `cloister-ca2582` |
+| 6.5.4 | **Changed**, still residual: the vault's route asks no limit by address before the gate. Refusing a certificate costs less than twice the gateway's 404, and callers that share an address shared its limit | How many requests arrive is for what stands in front of the gateway (§13.7.6) |
+
+## Status update 2026-12-28 — a receipt is read key by key, as its bytes write it
+
+A commitment holds the keys RECEIPTS.md §2.1 names, and no other. The reader
+gives a map each key its bytes hold, and each text whole, so `__proto__`, which
+an object of JavaScript's has by itself, and a key that starts with a byte
+order mark are keys the spec does not name, as any other is.
+
+| Row | Change | Test |
+|---|---|---|
+| R.9 | **Changed**: held by keys beside a commitment's own too, which changing one byte does not write | `test/wire/receipts.test.ts`, `cli/test/harness/dev-authority.test.mjs` |
+
+## Status update 2026-12-28 — the certificate wrapper holds what the lease check calls
+
+Section S named three tests of a CMS signature's check, which no route made, and
+of a buffer copied into the wasm and read back. The gateway makes one call into
+that wasm, a certificate's check, and each row names a test of it now.
+
+| Row | Change | Test |
+|---|---|---|
+| S.1, S.2 | **Changed**: held by the certificates the gateway's check reads | `test/wire/signet-verify.test.ts` |
+| S.3 | **Changed**: a call leaves the wasm's memory no larger than it found it. The test before allowed more growth than its 25 calls could leave behind | `test/wire/signet-verify.test.ts` |
+| S.4 | **Changed**: a certificate another key signed is refused, which row 6.1.2 cites it for. It was about a CMS signature | `test/wire/signet-verify.test.ts` |
+| S.6 | **Changed**: held by a certificate whose claims are one byte longer than the gateway gives the wasm room for | `test/wire/signet-verify.test.ts` |
+
+## Status update 2026-12-28 — the headers kept for the vault's proxy are its alone
+
+credential-isolation/v1 keeps `Server` and `Interlace-Receipt` for the proxy to
+write (`proxy-envelope.md`, "Response"). An answer that comes through the vault
+carries either only as the gateway writes it (ADR-0082, as amended 2026-12-21).
+
+| Row | Change | Test |
+|---|---|---|
+| W.9 | **Changed**: an upstream's own `Interlace-Receipt` does not return, as its `Server` does not | `test/routes/vault-proxy-reserved-headers.test.ts`, `test/routes/vault-upstream-answer.test.ts` |
+
+## Status update 2026-12-28 — a vault's service is named by one rule
+
+The route, the declaration's reader and the vault each said what a service may
+be named, and they said three things. One rule says it now, the grammar
+credential-isolation/v1 reads a request's path by (ADR-0082, amended
+2026-12-28).
+
+| Row | Change | Test |
+|---|---|---|
+| W.16 | **Added**: a service is declared, and a credential stored for it, under a name a request can give | `test/manifest/vault-proxy-services.test.ts`, `test/vault-store.test.ts` |
+| V.1 | **Changed**: a refusal is written from its kind and the service's name, and is given nothing of the row | `test/security/prompt-injection.test.ts` |
+
+## Status update 2026-12-28 — a cluster's own rules are held where it is read
+
+What `cluster.toml` alone decides of a cluster is the parser's to hold, for
+every cluster a command reads (ADR-0025, amended 2026-12-28). The lint held it,
+for the clusters of this repository.
+
+| Row | Change | Test |
+|---|---|---|
+| §13.7.7 | **Changed**: the parser refuses an input whose `trustedTier` is not its host's tier | `cli/test/cluster/hosts.test.mjs` |
+| §13.8.4 | **Changed**: the parser refuses a `perTenant` bundle that no tenant reaches | `cli/test/cluster/per-tenant-placements.test.mjs` |
+
 ## Status update 2026-12-27 — the servers that read and write the workspace have a row
 
 ley-line-open's daemon runs in the default cluster (ADR-0075 §21). It reads and
@@ -1113,9 +1186,10 @@ client → POST /mcp                     ← cert + sig + ts + nonce in headers
   │   4.   isCertEpochCurrent           (CA bundle freshness)
   │   5.   server clock ∈ [not_before, not_after]
   │   5b.  not_after − not_before ≤ policy.maxCertLifetimeSeconds
-  │   6.   verifyRequestSignature       (Web Crypto Ed25519 over canonical bytes)
-  │   7.   meets                        (cert.scope covers the request's need)
-  │   8+9. trustStore.verifyLeaseAndAdvanceChain
+  │   6.   boundedBody                  (the body, up to the route's bound)
+  │   7.   verifyRequestSignature       (Web Crypto Ed25519 over canonical bytes)
+  │   8.   meets                        (cert.scope covers the request's need)
+  │   9.   trustStore.verifyLeaseAndAdvanceChain
   │                                     (seen_nonces ledger + counter chain, one transaction)
   │
   ├─[ DISPATCH ]   McpEdgeRoute → backend.invoke(...)
@@ -1124,13 +1198,20 @@ client → POST /mcp                     ← cert + sig + ts + nonce in headers
                    BlobStore.put → BeadStore.writeBead → TrustStore.applyAttestation (§8)
 ```
 
-The pipeline as a whole has the property that **steps 1-7 are pure-CPU
-and offline**; only steps 8 + 9, one call, reach a cluster-singleton DO
+The pipeline as a whole has the property that **steps 1-8 ask nothing of
+another object**: step 6 waits on the caller, for its body, and the rest is
+the isolate's own CPU. Only step 9 reaches a cluster-singleton DO
 over the cloudflare fabric. Any compromise of the inbound pipeline must
 break either the pinned master key, the bundle-freshness guarantee, or one
 of the in-process crypto primitives.
 
 ## 4. Seam: cert mint (notme `SigningAuthority`)
+
+> **Status 2026-12-29.** Rows 4.6 and 4.7 are closed. A request is admitted
+> once per signing key, whatever certificate it comes with, so a captured one
+> is not admitted again (§11 rows M.1–M.5). A certificate with a critical
+> extension the verifier does not know is refused (row C.6). The rows and the
+> disposition below are as first written.
 
 | # | Adversary capability | Defensive invariant | Status |
 |---|---|---|---|
@@ -1217,7 +1298,7 @@ testable.
 | 6.1.5 | Cert TBS re-encoding round-trip mismatch | The verifier re-encodes `tbs_certificate` to derive what the master signed; if the parser is non-canonical, signature verification fails (closed) | §11 row C.11 (proposed) |
 | 6.1.6 | Cert with a critical unknown extension | Ignored (silent accept) | **§11 row C.6 (proposed) — known gap** |
 
-### 6.2 Replay defense (steps 6 + 8)
+### 6.2 Replay defense (steps 7 + 9)
 
 > **Status 2026-12-26.** The ledger names a request by the key that signed
 > it and its nonce, whatever certificate it comes with (§11 row M.5;
@@ -1264,10 +1345,10 @@ Until `cloister-rt-replay` lands, an attacker who captures any
 authenticated envelope can replay it for the remaining cert TTL (~5 min
 worst case) against the same scope.
 
-### 6.3 Scope enforcement (step 7)
+### 6.3 Scope enforcement (step 8)
 
 > **Status 2026-12-23.** Every scope is read by one grammar
-> (interlace-spec 0.2.0-draft SCOPES.md), and step 7 is `meets`: a request
+> (interlace-spec 0.2.0-draft SCOPES.md), and step 8 is `meets`: a request
 > needs a valid lease alone, or a scope, which the certificate's covers when
 > it is `*`, or of the need's kind with each component `*` or the need's. No
 > prefix of a scope's text is compared, and a value's `:` is written `%3A`,
@@ -1307,14 +1388,16 @@ records each refusal once, as a structured `lease_gate` event. The event
 carries the code, the reason, the route's path, the method and the scope
 asked for. A refusal for want of a CA bundle also carries the error that made
 the bundle unavailable, as `err`, and one of a web page the page's origin
-(ADR-0085, amended 2026-12-21 and 2026-12-26).
+(ADR-0085, amended 2026-12-21 and 2026-12-26). Where the body says what a
+request asks, a refusal before the body's signature verifies carries no method
+and no scope (amended 2026-12-28).
 
 | # | Adversary capability | Defensive invariant | Status |
 |---|---|---|---|
 | 6.5.1 | Probe the gate unseen (expired certs, scope misses, replays) | Every refusal is one recorded event; the operator sees each | Shipped; `test/routes/lease-gate.test.ts` |
 | 6.5.2 | Read authority material out of the record | The event carries no certificate, signature, nonce, timestamp header, body or credential; the reasons name what was checked, not the bytes | Shipped; the same test sends header bytes and finds none in the event |
 | 6.5.3 | Learn more from the response because refusals are recorded | The verdict, and so the constant-shape response, is unchanged | By construction: the record is a side effect of the reject |
-| 6.5.4 | Flood the log with refused requests | One event per refusal; the pre-auth budget bounds the verify path, and the platform's log pipeline samples volume | **Residual** |
+| 6.5.4 | Flood the log with refused requests | One event per refusal. How many requests arrive is for what stands in front of the gateway (§13.7.6), and the platform's log pipeline samples volume | **Residual** |
 
 ### 6.6 A token is minted only for a lease holder (ADR-0086)
 
@@ -1675,7 +1758,7 @@ run in any host. What changes per substrate:
 
 | Property | workerd | Firecracker | Native (WASI) |
 |---|---|---|---|
-| Master pubkey storage | env binding (TS literal at compile) | guest-kernel ENV | host-injected env or vault read |
+| Master pubkey storage | env binding | guest-kernel ENV | host-injected env or vault read |
 | CA bundle fetcher | service binding to notme (unforgeable) | HTTP (must verify bundle signature) | HTTP or shared FS |
 | Web Crypto Ed25519 (request sig step) | provided | needs ring/dalek shim | needs ring/dalek shim |
 | DO-style ACID for counter | provided | needs SQLite or equivalent | needs SQLite or equivalent |
@@ -1687,10 +1770,12 @@ is true for the verifier kernel. But the *trust assumptions* around it
 (unforgeable service binding to notme; one-DO-per-cluster; tamper-resistant
 env bindings) are workerd-specific. A naive port to Firecracker that
 HTTP-fetches the bundle and runs N replicas of the counter store would
-break the model in ways the math wouldn't catch. The bundle-signature
-gap (§5.2) is the smoking-gun example: today it doesn't matter because
-service binding is unforgeable; on a Firecracker port over HTTP it
-matters immediately.
+break the model in ways the math wouldn't catch. The bundle's signature was
+the example: while the gateway did not check it (§5.2), a port that fetched the
+bundle over HTTP would have trusted whoever answered. The gateway checks it now,
+with the bundle's age and its order (§11 rows C.5, C.12 and C.13), so a port
+keeps that much. No check stands in for the one store: each of N replicas would
+keep a replay ledger of its own, and a request would be admitted once by each.
 
 This is the least-tested axis of the design and should be revisited
 before any non-workerd substrate ships.
@@ -1733,7 +1818,7 @@ that it is the right test.
 | L.15 | A name that holds `:` is one component: its `:` is written `%3A` | `test/routes/lease-scope.test.ts` (`the scope grammar's vectors (SCOPES.md §7)`): `tool:a:*` does not cover `tool:a%3Ab:x`, and `a:b` is spelled `a%3Ab` |
 | L.16 | Counter row written on happy path | `test/routes/lease-middleware.test.ts` (`happy path writes a lease counter row to TrustStore`) |
 | L.17 | Body verified as the bytes sent | `test/routes/lease-middleware.test.ts` (`verifies a body that is not UTF-8 over its bytes as they arrived`, `refuses the byte 0xFF under a signature over EF BF BD, the bytes its decoded text writes`, `refuses a body that starts with a byte order mark under a signature over the body without it`) |
-| L.18 | A body is read up to a bound before its lease is checked: the MCP edge 4 MiB, the token endpoint 100 KiB, the registry its `maxBlobBytes`, 16 MiB for a manifest, and nothing for a request that asks after an upload or ends it (ADR-0053, amended 2026-12-22 and 2026-12-25; ADR-0029, amended 2026-12-25) | `test/wire/bounded-body.test.ts` (`refuses a Content-Length that declares more than the bound before reading a byte`, `counts the bytes that arrive, whatever a Content-Length declares`, `stops reading a body that never ends once more than the bound has arrived, and cancels it`), `test/mcp-auth.test.ts` (`refuses a body one byte past the bound as the MCP TypeScript SDK does, before its lease is read`, `reads a body of the bound and checks its lease`, `refuses a Content-Length over the bound before reading the body`), `test/routes/well-known-identity.test.ts` (`refuses a form one byte past the bound as invalid_request, before the gate is asked`), `test/routes/oci-registry-push.test.ts` (`refuses a push over the cap before the gate, on every push verb`, `a manifest holds at most 16 MiB, whatever a blob may`, `a DELETE of an upload brings no content: one that does is refused before the gate`) |
+| L.18 | A body is held once the gate admits its certificate, and no more of it than its route's bound: the MCP edge's 4 MiB, the token endpoint's 100 KiB, the registry's `maxBlobBytes`, 16 MiB for a manifest, and nothing of a request that ends an upload. What a refused caller still sends is read past and not held, so that it reads why (ADR-0053, amended 2026-12-22, 2026-12-25 and 2026-12-28; ADR-0029, amended 2026-12-25) | `test/routes/lease-middleware.test.ts` (`refuses a certificate before it reads any of the body`, `refuses a body one byte past the route's bound, and hands on one of the bound`), `test/routes/lease-gate.test.ts` (`gateAndVerify reads past what a refused request still sends`), `test/wire/bounded-body.test.ts` (`refuses a Content-Length that declares more than the bound before reading a byte`, `counts the bytes that arrive, whatever a Content-Length declares`, `stops reading a body that never ends once more than the bound has arrived, and leaves the rest unread`, `reads what a bound left of one`), `test/mcp-auth.test.ts` (`refuses a body one byte past the bound as the MCP TypeScript SDK does, and reads one of the bound`), `test/routes/well-known-identity.test.ts` (`refuses a form one byte past the bound as invalid_request, and reads one of the bound`), `test/routes/oci-registry-push.test.ts` (`refuses a push over the cap from a caller whose certificate it admits, on every push verb`, `a manifest holds at most 16 MiB, whatever a blob may`), `gen/test/emit-workerd-code.test.mjs` (`a request's body is held once the gate admits its certificate, up to its route's bound, and a caller refused before that reads why, however much it sends (ADR-0053, amended 2026-12-28)`) |
 | L.19 | A certificate whose scope the grammar does not read is refused as unauthenticated, naming the rule it breaks, whatever the request needs | `test/routes/lease-middleware.test.ts` (`refuses a cert whose scope the grammar does not read as ERR_UNAUTHENTICATED, naming the rule it breaks`), `test/routes/lease-scope.test.ts` (`refuses a certificate whose scope the grammar does not read as unauthenticated, naming the rule it breaks`) |
 | L.20 | A call through the vault needs `vault:proxy:<service>`: a lease for another service is refused, and the upstream is not called | `test/routes/vault-proxy-lease-gate.test.ts` (`a lease for another service is refused 401, and the upstream is not called`) |
 | L.21 | A 2xx answer a lease admitted carries its receipt, over its status, its bytes and the request the lease signed (RECEIPTS.md §2.1, §2.6), on `/mcp`, the disclosure endpoint, each request of a push to the registry and the token endpoint; a refusal, a 404, and an answer the gate let through with no lease carry none (`receiptedAnswer`, ADR-0007, amended 2026-12-23) | `test/routes/receipt-emitter.test.ts` (`receiptedAnswer — the receipt a lease-gated answer carries`), `test/routes/disclosure.test.ts` (`DisclosureRoute — receipts (RECEIPTS.md §2.6)`), `test/routes/oci-registry-push.test.ts` (`OciRegistryRoute — a lease-gated write's answer carries its receipt`), `test/routes/well-known-identity.test.ts` (`WellKnownIdentityBridgeRoute — a token answer carries its receipt (RECEIPTS.md §2.6)`), `test/spec/interlace-receipts.test.ts` (`integration: receipt emission on POST /mcp`) |
@@ -1757,6 +1842,7 @@ that it is the right test.
 | L.39 | `/mcp` serves a web page whose origin `ALLOWED_ORIGINS` names, and no other. A request that carries another `Origin` is answered 403 before its body is read, whatever its method and whether the lease gate is off or on, under no header by which a browser lets the page read the answer, and the log names the origin. An entry names the one origin it is, written as a browser writes one, or with `*` for its port each port of its scheme and host. `*` alone names every page, and an empty setting none. An entry that is none of these names nothing, and the refusal's log line lists it. A named page's answers are a program's with the headers its browser reads, which the receipt covers, and its preflight is answered (ADR-0015, amended 2026-12-26) | `test/routes/web-page.test.ts` (`$setting names the pages of its origins and no other`, `%j names none`, `%s is no origin as a browser writes one, so it names none, and the refusal says so`, `is refused by %s when the operator does not name the page, whether the lease gate is off or on`, `is refused before its message is read, whatever it holds`, `is refused with the entries of the setting that are no origin in the log`, `is answered as a program's is when the operator names the page, and its browser is told the page may read it: $what`, `carries a receipt over what its browser is told, which the page may read, when the operator names the page`, `which it may, with each header it asks to send, when the operator names the page`) |
 | L.40 | A lease gate that is off, which it is in dev mode with no authority alone, admits a program, and a web page the operator names. Another page's request is refused as one with no lease, and the refusal's event names the page, so of a route of any kind the page gets what is served with no lease and nothing a lease is asked for. A gate that enforces reads no `Origin`: the lease decides (ADR-0053, amended 2026-12-26) | `test/routes/lease-gate.test.ts` (`dev opt-out (no authority): a web page passes where the operator names its origin, and is refused as a caller with no lease where not`, `an enforcing gate asks for a lease alone, whatever page asked`, `a refusal of a web page names the page`), `test/routes/web-page.test.ts` (`gets what is served with no lease, and nothing a lease is asked for, whatever the kind of route`, `gets what a program does when the operator names the page`) |
 | L.41 | The gateway answers to its names: an IP address, `localhost`, the name its host has on its placement's network (`CLOISTER_NAMES`) and each host its operator names (`ALLOWED_HOSTS`). A request for another host, but for a tenant's (row D.7), or one whose URL cannot be read, gets the gateway's one 404, at every path and by every method, whatever the lease gate's posture, before a route sees it or its body is read. The log names the host. An entry of either setting is one host, written as a URL parser writes it, with no port. An entry that is no such host names nothing, and the refusal's log line lists it. `*` alone in `ALLOWED_HOSTS` names every host. Each placement gives the gateway the name by which a connection declared into it is dialled, and no `wrangler.toml` here gives `wrangler dev` another host to write into a request (ADR-0002, amended 2026-12-26) | `test/routes/gateway-names.test.ts` (`the names a gateway answers to`, `a request for a host that is none of the gateway's names`), `gen/test/emit-workerd-code.test.mjs` (`the gateway answers to its names alone, in every form of Host workerd hands on, and logs each it refuses (ADR-0002, amended 2026-12-26)`), `cli/test/cluster/hosts.test.mjs` (`each placement that starts the gateway's host gives it the name a connection declared into it is dialled by (ADR-0075 §18)`), `lint/test/server-addresses.test.mjs` (`no tracked wrangler.toml gives wrangler dev a host to write into a request, so a Worker under it reads the host each request names (ADR-0002, amended 2026-12-26)`). `cloister-ca2582` |
+| L.42 | What a request's body says is read once its sender's signature over it verifies. So a caller the gate refuses is told the same whatever its message holds, and a message its route does not take, or whose need the lease does not cover, spends no nonce and is counted as no call (ADR-0053, amended 2026-12-28) | `test/routes/lease-middleware.test.ts` (`asks the route what a body says once the caller's signature over it verifies`, `a request its route answers, or whose need its scope does not cover, spends no nonce and moves no counter`), `test/mcp-auth.test.ts` (`%s: refused by what it is to its sender, which is counted as no call, and as any other to a caller with no lease`), `test/contracts.test.ts` (`answers a method it does not serve as one it serves, and a client the gate refuses the same whatever it asks`), `test/routes/well-known-identity.test.ts` (`answers what a form asks only to a caller whose lease signs it`, `a request must name exactly one scope, and one that does not is counted as no call`) |
 
 ### C. The certificate chain
 
@@ -1783,12 +1869,12 @@ that it is the right test.
 
 | ID | Invariant | Test |
 |---|---|---|
-| S.1 | wasm exports load | `test/wire/signet-verify.test.ts` (`loads the wasm module and exposes lsign_alloc / lsign_free / leyline_verify`) |
-| S.2 | alloc/copy round-trip exact | `test/wire/signet-verify.test.ts` (`alloc + copy-in + read-back round-trips bytes exactly`) |
-| S.3 | No memory leak across 25-50 calls | `test/wire/signet-verify.test.ts` (`multiple verify calls in sequence don't leak (allocs paired with frees)`, `multiple cert-chain verifies in sequence don't leak (allocs paired with frees)`) |
-| S.4 | Garbage CMS rejected | `test/wire/signet-verify.test.ts` (`verifyCmsSignature rejects garbage input`) |
+| S.1 | The wasm module the gateway imports loads, and reads a certificate | `test/wire/signet-verify.test.ts` (`happy path: minimal cert (no Interlace extensions) returns claims with undefined optionals`) |
+| S.2 | What is copied into the wasm's memory and out of it is exact: LLO's check of the signature passes over the certificate's bytes, and each claim is the one it was minted with | `test/wire/signet-verify.test.ts` (`happy path: full cert with all Interlace extensions returns expected claims`) |
+| S.3 | A call leaves the wasm's memory no larger than it found it, however many there are | `test/wire/signet-verify.test.ts` (`a call leaves the wasm's memory no larger than it found it, whether the certificate is taken or refused`) |
+| S.4 | A certificate another key signed is refused | `test/wire/signet-verify.test.ts` (`rejects cert when master pubkey doesn't match the issuer`, `rejects cert minted by a different master against the canonical master`) |
 | S.5 | Master pubkey wrong length rejected (TS-side guard) | `test/wire/signet-verify.test.ts` (`rejects master pubkey of wrong length (TS-side guard, never reaches wasm)`) |
-| S.6 | Output-buffer-too-small rejected | `test/wire/signet-verify.test.ts` (`rejects when claims output buffer is too small`) |
+| S.6 | A certificate whose claims are longer than the wasm is given room for is refused | `test/wire/signet-verify.test.ts` (`refuses a certificate whose claims are longer than the wasm is given room for, and takes the longest that fits`) |
 | S.7 | Tampered cert (single byte flipped in sig region) rejected | `test/wire/signet-verify.test.ts` (`rejects tampered cert (single byte flipped in signature region)`) |
 | S.8 | Garbage / truncated / empty cert DER rejected | `test/wire/signet-verify.test.ts` (`rejects garbage cert bytes`, `rejects truncated cert (valid DER prefix, payload cut off)`, `rejects empty cert`) |
 
@@ -1855,7 +1941,7 @@ that it is the right test.
 
 | ID | Invariant | Class | Mitigation | Test |
 |---|---|---|---|---|
-| V.1 | Intra-DO write-collision in a shared vault binding cannot let bundle A clobber bundle B's credential row | low-likelihood, high-impact (requires a manifest mistake to put two bundles on one vault DO; consequence is silent credential-grant overwrite) | **Layered**: (a) binding-layer — cluster.capnp grants each bundle a distinct `env.VAULT_STORE` namespace via `idFromName()` (ADR-0013 primary gate); (b) SQL-layer — composite PK `(subject_fp, service)` on the `credentials` table inside the DO, where `subject_fp = VerifiedLease.peerFp` is threaded from post-verify lease state and never accepted from caller input (cloister-26546a defense-in-depth). | Both layers, and a forged `subject_fp` held by the `allowedSubs` and `buildErrorResponse` gates downstream of the row lookup: `test/vault/multi-tenant-isolation.test.ts` (`vault binding layer — distinct DO IDs per bundle`, `vault SQL row layer — subject_fp filter inside a shared DO`, `vault composite — subject_fp forge + manifest mistake`). The `subject_fp` filter directly: `test/vault-store.test.ts` (`CredentialVault DO — (subject_fp, service) isolation`) |
+| V.1 | Intra-DO write-collision in a shared vault binding cannot let bundle A clobber bundle B's credential row | low-likelihood, high-impact (requires a manifest mistake to put two bundles on one vault DO; consequence is silent credential-grant overwrite) | **Layered**: (a) binding-layer — cluster.capnp grants each bundle a distinct `env.VAULT_STORE` namespace via `idFromName()` (ADR-0013 primary gate); (b) SQL-layer — composite PK `(subject_fp, service)` on the `credentials` table inside the DO, where `subject_fp = VerifiedLease.peerFp` is threaded from post-verify lease state and never accepted from caller input (cloister-26546a defense-in-depth). | Both layers, and a forged `subject_fp` held downstream of the row lookup, by the `allowedSubs` gate and by a refusal that is given nothing of the row: `test/vault/multi-tenant-isolation.test.ts` (`vault binding layer — distinct DO IDs per bundle`, `vault SQL row layer — subject_fp filter inside a shared DO`, `vault composite — subject_fp forge + manifest mistake`). The `subject_fp` filter directly: `test/vault-store.test.ts` (`CredentialVault DO — (subject_fp, service) isolation`) |
 | V.2 | The vault's key is the bytes its source gives, as given | integrity: a key other than the one the source holds (before ADR-0014's amendment of 2026-12-23, the vault read the helper's answer as UTF-8 text, which writes U+FFFD for each sequence UTF-8 does not read, and trimmed its line ends, so keys that differ only there could derive one key) | `KekSource.resolve` returns bytes (`vault/src/kek-source.ts`): an `env://` text's UTF-8, and the helper's answer as it was sent, decoded and trimmed nowhere. `deriveKEK` takes them as they are (`vault/src/crypto.ts`), so a key that is UTF-8 derives the key it did. | `vault/src/__tests__/kek-source.test.ts` (`gives the bytes the helper sends, a trailing line end included`, `gives bytes that are not UTF-8 as the helper sends them, whatever its Content-Type`); `vault/src/__tests__/encryption.test.ts` (`a key given as text derives the key the vault derived when it took text`), which opens a credential Node sealed, and `vault/src/__tests__/encryption.test.ts` (`bytes that are not UTF-8 derive a key of their own, which their text's bytes do not`) |
 | V.3 | The vault takes a key only when it unseals every credential the vault holds | integrity and availability: the pin is the spec's (`cloister-fbc6eb`), so a key changed under the same spec sealed new credentials beside the ones sealed under the key before, and the vault failed calls to those one at a time with the wire's 502 | Each derivation unwraps each stored data key under the derived key (`#heldKey`, `src/vault-store.ts`; `unseals`, `vault/src/crypto.ts`): AES-GCM's tag is the check, as a LUKS header's key digest is. A key that unseals fewer than all is refused, with a log of the counts (`derive_kek`, `key_does_not_unseal`): it seals and opens nothing, the refusal names neither spec nor key, and it is not kept. A vault that holds no credential takes the key its source gives. | `test/vault-store.test.ts` (`CredentialVault DO — a key that does not unseal what it holds (ADR-0014, amended 2026-12-23)`): a write and a call refused, nothing sealed, the counts logged; no refusal kept; a key that unseals every credential taken. `vault/src/__tests__/encryption.test.ts` (`unseals`) |
 | V.4 | The vault pins the source of a key it takes, and of no other | integrity and availability: the vault pinned the spec it first derived a key from before it read the spec or the key, so a first call with no spec, a mistyped one or a source it could not read pinned that spec and locked out the spec set right, and a pin cleared to change the source was written by the next source given, whether or not the vault took its key | `#holdKeySource` (`src/vault-store.ts`) refuses a source other than the pinned one before its key is read, and pins the source once the vault takes its key, after V.3's check. The spec and `VAULT_KEK_TENANT_SCOPED` are each pinned under their own key, so a part whose pin was cleared is pinned again and the other kept. | `test/vault-store.test.ts` (`pins no source it reads no key from (%s), and pins the one it next takes a key from`), for no spec and for a spec whose variable is unset among them, and `test/vault-store.test.ts` (`pins no source whose key it refuses: a pin cleared and another source given leaves the pin cleared (threat model §13.9.2)`, `pins a part of its source whose pin was cleared again when it takes its key, and keeps the other`) |
@@ -1874,13 +1960,14 @@ that it is the right test.
 | W.6 | A caller chooses a request's path and query beneath the declared base, never its host | request forgery: a path or query that names another host would carry the credential, or the caller's own in the audit passthrough, to it, and a path that climbs out of the base's own path would carry it to another part of the upstream | One function writes an upstream's URL (`upstreamUrl`, `vault/src/inject.ts`), for the injection and for the audit passthrough: the base, then a path that is empty or begins with `/`, then a query that is empty or begins with `?`. It then asks a URL parser where that URL is, and refuses one that is not at the base or beneath it, so a `..` segment is read by the parser that will make the request and no spelling of one is listed. Anything refused is answered 400 and nothing is requested. | `vault/src/__tests__/vault-adversarial.test.ts` (`a caller's path and query never change the host a request goes to, nor take it out of the declared base`, `` a path that climbs out of the declared base is refused, however its `..` is spelled ``), through the function and through the injection; `test/routes/vault-proxy-dev-mode.test.ts` (`vault proxy — audit passthrough (ADR-0040 amendment)`), the passthrough: the path and query as sent, at the declared origin |
 | W.7 | Under workerd, a request to an upstream reaches a public address or nothing | request forgery to an internal address: a declared host that is, or resolves to, loopback, a private range or a cloud's metadata address | Held where the request is made, on the address, after any lookup: what the gateway requests with no binding goes to workerd's `internet`, which allows public addresses and no other, and Inv 22 holds every rendered config to that. No check reads a host's spelling, which does not say what a name resolves to (ADR-0082, amended 2026-12-20). **Not held here: Cloudflare**, where the request is made on Cloudflare's network by its rules, and no test in this repository asks it. | `lint/test/workerd-outbound-addresses.test.mjs` (`sent the gateway's way out, a Worker reaches no address that is not public, however it is written: a Worker allowed local addresses reaches the listener at one of them`, `sent the gateway's way out, a Worker reaches no name that resolves to a local address: a Worker allowed local addresses reaches the listener by it`). The file's other two watch workerd under strace, which writes down no address it dials for any of them. They skip on a machine where strace cannot watch, and the `lint` CI job (`task lint`) fails there instead (`CLOISTER_STRACE_REQUIRED`) |
 | W.8 | A request to an upstream follows no redirect | exfiltration: a redirect the upstream answers with would have the request made again at the address it names, with the vault's credential in its headers, and after a 307 or a 308 in its body, or with the caller's own in the audit passthrough | One function makes every request to an upstream (`outboundRequest`, `vault/src/inject.ts`), the passthrough's included, and sets `redirect: "manual"`: the caller receives the 3xx as the upstream answered it (ADR-0082, amended 2026-12-21). | An upstream that answers with a 307, through the Durable Object with each strategy and method, and through the passthrough: `test/routes/vault-upstream-hop.test.ts` (`a request to an upstream follows no redirect`). The request each credential makes: `vault/src/__tests__/vault.test.ts` (`follows no redirect, with the vault's credential or the caller's own`) |
-| W.9 | The upstream's answer reaches the caller as the upstream wrote it, but for the fields of its connection and the session it opens for the vault's credential | integrity, and a credential's reach beyond the vault: before ADR-0082's second amendment of 2026-12-21 the vault's Durable Object returned an answer through a list of eleven headers, so a redirect's `Location`, an upstream's `WWW-Authenticate` and `Link`, its request id, and each rate-limit header the list did not name did not reach the caller; and a session an upstream opens for the vault's credential is the vault's, which a caller holding its cookie would use outside the vault's gates and its audit | One function says what of an answer returns (`returnedResponse`, `vault/src/inject.ts`): every header but the upstream's connection's own (D.11) and, with the vault's credential, `Set-Cookie` and `Set-Cookie2`, which return in an audit passthrough, with the caller's own. `wireResponse` (`src/routes/vault-proxy.ts`) writes the answer with its status and body, and writes the proxy's own `Server`. An interim response is no answer: the caller gets Shape U's 502. | Each status an upstream answers with, against a test upstream that sets cookies and headers: `test/routes/vault-upstream-answer.test.ts` (`the vault's Durable Object returns the upstream's answer`, `an audit passthrough returns the upstream's answer`). `vault/src/__tests__/vault-security.test.ts` (`the upstream's response, as the caller receives it`). LLO's reserved-header vector, for each credential: `test/routes/vault-proxy-reserved-headers.test.ts` (`LLO reserved-response-headers vectors`). An interim response: `test/routes/vault-proxy.test.ts` (`requestUpstream — a request that gets no answer`) |
+| W.9 | The upstream's answer reaches the caller as the upstream wrote it, but for the fields of its connection, the session it opens for the vault's credential, and the headers the proxy alone writes | integrity, and a credential's reach beyond the vault: before ADR-0082's second amendment of 2026-12-21 the vault's Durable Object returned an answer through a list of eleven headers, so a redirect's `Location`, an upstream's `WWW-Authenticate` and `Link`, its request id, and each rate-limit header the list did not name did not reach the caller; and a session an upstream opens for the vault's credential is the vault's, which a caller holding its cookie would use outside the vault's gates and its audit; and a receipt says what the gateway answered, so one an upstream wrote says nothing of this answer | One function says what of an answer returns (`returnedResponse`, `vault/src/inject.ts`): every header but the upstream's connection's own (D.11) and, with the vault's credential, `Set-Cookie` and `Set-Cookie2`, which return in an audit passthrough, with the caller's own. `wireResponse` (`src/routes/vault-proxy.ts`) writes the answer with its status and body, leaves out what the upstream wrote under the two names credential-isolation/v1 keeps for the proxy (`Server`, `Interlace-Receipt`), and writes the proxy's own `Server`. An interim response is no answer: the caller gets Shape U's 502. | Each status an upstream answers with, against a test upstream that sets cookies and headers: `test/routes/vault-upstream-answer.test.ts` (`the vault's Durable Object returns the upstream's answer`, `an audit passthrough returns the upstream's answer`). `vault/src/__tests__/vault-security.test.ts` (`the upstream's response, as the caller receives it`). LLO's reserved-header vector, for each credential: `test/routes/vault-proxy-reserved-headers.test.ts` (`LLO reserved-response-headers vectors`). An interim response: `test/routes/vault-proxy.test.ts` (`requestUpstream — a request that gets no answer`) |
 | W.10 | What the vault refused is told apart from what the upstream answered, on the wire and in the audit | an existence oracle, and an audit that records what did not happen: before the same amendment the route wrote an upstream's own 401, 403, 404 and 429 in the constant shape of the vault's refusals, and recorded a receipt for the vault's own 404 and 429, which credential-isolation/v1 records none for; and a secret the vault could not use was refused as the caller's 400 | One type says what happened to a call (`VaultOutcome`, `src/routes/vault-proxy.ts`): refused (nothing was sent), answered, unreached, or unknown (the vault failed). `wireResponse` writes each: a refusal in the constant shape of its class (Shape R for 401, 403, 404 and 429, a 429 keeping its `Retry-After`; Shape U for 502 and 503, its status alone), an answer as written but for an upstream's 502 and 503, which take Shape U, and an unreached or unknown call as a 502 in Shape U. A receipt records each call that reached for the upstream, and a refusal records none (receipt-commitment.md, "Emission ordering"). The route's own gates refuse through the same function. A `bodyField` path the injection would refuse is refused where it is declared (`bodyFieldPathRefusal`, `vault/src/inject.ts`). | Each outcome, status, receipt and metric: `test/routes/vault-proxy.test.ts` (`wireResponse — the wire's response for what a call came to`, `proxiedResponse — the wire's response, and a receipt for each call that sent a request`). `test/routes/vault-proxy-route.test.ts` (`VaultProxyRoute.handle — the route's own refusals, as credential-isolation/v1 writes them`), `test/routes/vault-upstream-answer.test.ts` (`refuses a call for which it holds no credential in Shape R, asks no upstream, and records no receipt`), `test/manifest/vault-proxy-services.test.ts` (`rejects bodyField.path %j, which reaches an object's prototype`) |
-| W.11 | The request the vault forwards carries the body the lease verified, and the receipt counts that body | integrity, and an audit that records another call: before ADR-0007's second amendment of 2026-12-22 the lease verified a decoded copy of the body while the vault forwarded the bytes it received, and a receipt's `requestSizeBytes` was the request's `Content-Length`, 0 for a body sent without one | The route reads the body once (`receivedBody`, `src/routes/vault-proxy-route.ts`): the lease verifies those bytes, the request the vault forwards is made from them on every path, and the receipt counts them, credential-isolation/v1's "body's serialized size". | `test/routes/vault-proxy-dev-mode.test.ts` (`vault proxy — the body's bytes`): a body that is not UTF-8, and one sent with no `Content-Length`, through the vault's Durable Object and the audit passthrough, compared at the upstream byte for byte |
-| W.12 | The vault route reads a body up to a bound before its lease is checked | availability: the route reads a call's body before the lease is checked, as every lease-gated route does since the lease signs its bytes, and reads it whole, however long | The pre-auth rate bucket bounds how many such reads one address makes, not what each holds. credential-isolation/v1 says what the proxy answers for each of its own refusals and defines neither a bound nor an answer for a body over one, so the bound waits on the capability (ADR-0053, amended 2026-12-22; `cloister-ca2582`). The edge, the token endpoint and the registry hold theirs (L.18). | **OPEN**: the bound, and the test of it, wait on what credential-isolation/v1 says the proxy answers for a body over one (`cloister-ca2582`) |
+| W.11 | The request the vault forwards carries the body the lease verified, and the receipt counts that body | integrity, and an audit that records another call: before ADR-0007's second amendment of 2026-12-22 the lease verified a decoded copy of the body while the vault forwarded the bytes it received, and a receipt's `requestSizeBytes` was the request's `Content-Length`, 0 for a body sent without one | The gate reads the body once and verifies the lease over its bytes, the request the vault forwards is made from them on every path (`carrying`, `src/routes/vault-proxy-route.ts`), and the receipt counts them, credential-isolation/v1's "body's serialized size". | `test/routes/vault-proxy-dev-mode.test.ts` (`vault proxy — the body's bytes`): a body that is not UTF-8, and one sent with no `Content-Length`, through the vault's Durable Object and the audit passthrough, compared at the upstream byte for byte |
+| W.12 | The vault route reads a body up to a bound | availability: a call's body is held whole, however long, before the request the vault forwards is made from it | The body is read once the gate admits the caller's certificate, as every lease-gated route's is (L.18), so what is held is held for a caller the authority certified. credential-isolation/v1 says what the proxy answers for each of its own refusals and defines neither a bound nor an answer for a body over one, so the bound waits on the capability (ADR-0053, amended 2026-12-22; `cloister-ca2582`). The edge, the token endpoint and the registry hold theirs (L.18). | **OPEN**: the bound, and the test of it, wait on what credential-isolation/v1 says the proxy answers for a body over one (`cloister-ca2582`) |
 | W.13 | A caller of a service is held to the rate the service declares, by the vault | availability, and a declaration the gateway ignored: before ADR-0082's amendment of 2026-12-23 a service's `rateLimitPerMinute` was applied only on a path no deployment ran, so a call through the vault's Durable Object was held to the caller's own budget alone | The route hands the vault the declared rate with the rest of the declaration, and the vault's Durable Object holds each caller of each service to it as a token bucket kept in its storage (`declaredRate`, `vault/src/rate-bucket.ts`), spent before the credential is looked up, so a refusal says nothing of what is stored. A call over it is the vault's 429, written in Shape R with its `Retry-After`, with no receipt and a `service_rate_limited` denial entry. A rate of 0 keeps no bucket. | `test/vault-store.test.ts` (`CredentialVault DO — a service's declared rate, for each caller`), `test/routes/vault-proxy-route.test.ts` (`VaultProxyRoute.handle — the service's declared rate, applied by the vault`), `vault/src/__tests__/rate-bucket.test.ts` (`declaredRate — a service's declared rate, as a bucket`) |
 | W.14 | A call whose caller went away stops the vault's request to the upstream | availability: before ADR-0082's second amendment of 2026-12-23 the vault's request ran on when its caller went away, until the upstream answered and, once the answer was on its way back, until the upstream next sent a byte of its body, and until the upstream answered it held one of the caller's in-flight slots in the vault | The driver hands the vault's Durable Object a lifeline with each call, a stream it never writes, which workerd breaks when the gateway's request ends (`VaultDoCredentialStore`, `src/routes/vault-do-credential-store.ts`), and the object aborts its request to the upstream when the lifeline breaks (`lifelineSignal`, `src/vault-store.ts`). A call stopped before the upstream answers is `stopped`: the vault logs it and frees the caller's slot at once. One stopped while its answer is read stops the body. The vault's route keeps nothing under `waitUntil`, which would hold the lifeline until that work ended. credential-isolation/v1 says nothing of a receipt for such a call, so the vault's log is its record (ADR-0082, open). | On the pinned workerd: `lint/test/workerd-caller-departure.test.mjs` (`a lifeline passed over RPC breaks at the Durable Object when its caller goes away before the upstream answers, and the request the object stops then is stopped at the upstream`, `a lifeline passed over RPC breaks at the Durable Object when its caller goes away while the answer it returned is read, and the request the object stops then is stopped at the upstream`, `a lifeline passed over RPC holds while the request that passed it keeps work under waitUntil, though its caller has gone, and breaks once that work ends`). The vault's own part: `test/vault-caller-departure.test.ts` (`CredentialVault DO — a call's lifeline`, `the vault's route — the request keeps nothing under waitUntil`), `test/routes/vault-do-credential-store.test.ts` (`VaultDoCredentialStore.forward — the call's lifeline`) |
 | W.15 | A 2xx answer the vault route gives a call a lease admitted carries its receipt | audit: every other route that admits a request by a lease signs its 2xx answers (L.21), and the vault's carry no `Interlace-Receipt`, so a peer that holds the gateway to RECEIPTS.md §2.6 treats each as failed | The route streams the upstream's answer back as it arrives (credential-isolation/v1, `proxy-envelope.md`), and a receipt over the body (RECEIPTS.md §2.1) can be written only once the whole body is read; credential-isolation/v1 names the same header as the audit receipt of its own committed fields (`receipt-commitment.md`) and leaves its encoding and signature unspecified. The vault's audit sink records each call (`ProxyCallReceipt`). Which receipt the header carries waits on the capability (ADR-0007, amended 2026-12-23; `cloister-ca2582`). | **OPEN**: which receipt the header carries waits on credential-isolation/v1 (`cloister-ca2582`). `test/routes/vault-proxy-reserved-headers.test.ts` (`known gap — Interlace-Receipt`) holds that none is sent yet |
+| W.16 | A service is declared, and a credential stored for it, under a name a request can give | a second spelling of one service, which would miss the service meant or be taken for it (credential-isolation/v1, `path-parsing.json`), and a declared service that no request reaches: the declaration's reader took `OpenAI`, and the route answers a path that names it with the one 404 | One rule says what a service may be named (`serviceNameRefusal`, `vault/src/vault.ts`): the spec's grammar, lower case alone. The route reads the service in a request's path by it. The declaration's reader holds a declared service to it, where the declaration is written and when the gateway starts, and the vault stores a credential for no other (ADR-0082, amended 2026-12-28). | `vault/src/__tests__/vault-security.test.ts` (`a service's name`), `vault/src/__tests__/vault-adversarial.test.ts` (`ATTACK: service name injection`), `test/routes/vault-proxy-path-vectors.test.ts` (`LLO path-parsing vectors`, `service-name grammar [a-z0-9][a-z0-9._-]{0,62}`), `test/manifest/vault-proxy-services.test.ts` (`holds a declared name to what a request's path may name a service by`), refused by `cloister cluster generate`, `cli/test/cluster/emit-gateway.test.mjs` (`${what} is refused`), `test/vault-store.test.ts` (`putCredential refuses a service no request can name, and stores nothing`) |
 
 ### R. A run's certificates (ADR-0042, amended 2026-12-23)
 
@@ -1894,7 +1981,7 @@ that it is the right test.
 | R.6 | The shim refuses an identity that is not three texts of their forms, a certificate that is not X.509 or names another key, and a seed that is not that key's, and its refusal repeats nothing it was given | `lint/test/harness-shim-cert-source.test.mjs` (`an identity that is not three texts is refused, by what an identity is`, `a text that is not canonical base64url of what it holds is refused, naming the field and never the seed`, `a certificate that is not X.509 is refused`, `a certificate that names another key, or a seed that is not the key's, is refused`) |
 | R.7 | A shim a run started asks that run alone, over its channel, refuses a certificate program as well, and ends when the channel closes | `lint/test/harness-shim-lifeline.test.mjs` (`the shim asks the run for a certificate when a request needs one, and signs with the one it is given`, `the shim ends when the channel to the run that started it closes`), `lint/test/harness-shim-cert-source.test.mjs` (`a shim has one certificate source: the run that started it, or the program named by its absolute path`) |
 | R.8 | A declared maximum of `MAX_CLOCK_SKEW_MS` or less refuses a run, and its dry run, before anything is made | `cli/test/harness/describe-run.test.mjs` (`a declared certificate lifetime no longer than a signed request may take to arrive is refused, by a run and its dry run alike`) |
-| R.9 | A run's authority signs with its master only bytes the gateway's reader reads as a commitment (`decodeCommitment`), which reads none but the ones `encodeCommitment` writes for what it read, and makes notme's signer's checks in notme's order, each refusal named by its code: a 2xx status, a time within `MAX_CLOCK_SKEW_MS` of the run's clock, its own actor fingerprint and epoch, and no delegation. No commitment is a certificate's bytes: one is a CBOR map, the other a DER `SEQUENCE` | `cli/test/harness/dev-authority.test.mjs` (`the authority signs a commitment that names it under its master, and names itself by the SHA-256 of its master's public key`, `it signs nothing the gateway's reader does not read as a commitment of its own, and says why with notme's codes`, `it makes notme's checks in notme's order: a commitment with two faults is refused by the one checked first`), `test/wire/receipts.test.ts` (`what is read of any bytes is written back as those bytes, whichever byte of a commitment is changed (RECEIPTS.md §2.1)`) |
+| R.9 | A run's authority signs with its master only bytes the gateway's reader reads as a commitment (`decodeCommitment`), which reads none but the ones `encodeCommitment` writes for what it read, and makes notme's signer's checks in notme's order, each refusal named by its code: a 2xx status, a time within `MAX_CLOCK_SKEW_MS` of the run's clock, its own actor fingerprint and epoch, and no delegation. No commitment is a certificate's bytes: one is a CBOR map, the other a DER `SEQUENCE` | `cli/test/harness/dev-authority.test.mjs` (`the authority signs a commitment that names it under its master, and names itself by the SHA-256 of its master's public key`, `it signs nothing the gateway's reader does not read as a commitment of its own, and says why with notme's codes`, `it makes notme's checks in notme's order: a commitment with two faults is refused by the one checked first`), `test/wire/receipts.test.ts` (`what is read of any bytes is written back as those bytes, whichever byte of a commitment is changed (RECEIPTS.md §2.1)`, `a key beside a commitment's own is refused, whichever it is: %s`) |
 | R.10 | The run's signer listens on `127.0.0.1` and answers a request only when it carries the run's token as a bearer credential, compared in constant time, refusing one without it with 401 before it reads anything else of it. It answers its two requests, refuses any other target, method or media type and a body of more than 64 KiB, ends a request not received whole 5 s after it starts and a connection that sends none for 5 s, and closes every answer's connection. A receipt signed through it verifies under the run's master with the verifier a peer runs | `cli/test/harness/receipt-signer.test.mjs` (`it listens on the host's loopback address at a port the system gives it, and its token is 32 random bytes in hex, a bearer token the gateway reads`, `it answers only a request that carries the run's token, and refuses one without it with 401 before it reads anything else`, `the gateway's signer, asking it, writes a receipt the verifier a peer runs accepts against the run's master`, `each path answers its one method, and no other target is a path: 405 and 404, each closing the connection`, `a commitment's media type is CBOR's, read by its essence: another type is 415`, `a body of more than 64 KiB is refused with 413: by its declared length before a byte of it is sent, or as it arrives`, `a request not received whole within 5 s of its start, or a connection that sends none, is answered 408 and closed within a check of its bound`) |
 | R.11 | With `CLOISTER_MODE=dev` and `DEV_RECEIPT_SIGNER` set, the gateway signs each receipt through the run's signer alone, reading its origin as one on `127.0.0.1` as the URL parser writes an origin and its token as a `b64token`, and refusing either by the variable's name. When the signer refuses a commitment or does not answer, the answer carries no receipt, and no other key signs it. Outside dev mode neither name is read | `test/routes/receipt-emitter.test.ts` (`in a run, the run's authority signs a 2xx answer, and the operator's key does not`, `a commitment the run's authority refuses leaves the answer whole and unsigned, the refusal logged under the route's name`, `a run's signer that cannot be reached leaves the answer unsigned: no other signer stands in, the operator's key included`, `outside dev mode the run's signer is not asked, and the operator's key signs`, `a run's signer written with %s is refused by name, and the answer goes unsigned`, `a run's signer given %s is refused by name, never repeating the token, and the answer goes unsigned`), `test/wire/receipt-delegated-signer.test.ts` (`httpReceiptSigner — a run's signer, asked over HTTP`) |
 | R.12 | A run serves its signer once its authority is made, for that authority, gives the gateway its origin and token in the run's own file, and stops it once, however the run ends; a stop while the authority is made starts none, and a Worker `wrangler dev` serves with a run's environment reaches it | `cli/test/harness/run-variables.test.mjs` (`setup serves the authority's own receipt signer on the host's loopback address, and writes where, and its token, for the gateway`); its one stop, by a run's end, a stop, a failed start and `--setup-only`, `cli/test/harness/run-ends.test.mjs` (`a confined run's authority issues for the gateway's declared lifetime, committing to the manifest's digest`, `a run ends once: every caller of shutdown awaits the one teardown`, `a stop during the start ends the start, which throws the stop, with what it started stopped`, `a stop while the run's authority is made ends the run before it writes anything`, `--setup-only makes the run's authority, which issues a certificate, writes the gateway's variables, then removes them and stops listening`); and the Worker that reaches it, `cli/test/harness/run-wrangler.test.mjs` (`a run's wrangler dev serves its Worker with the environment the run states, keeps its files in the run's directories, and holds nothing else of the operator's`) |
@@ -1927,105 +2014,82 @@ that it is the right test.
 
 For the careful reviewer who scans the ADRs and the code and walks
 away with confidence, the following statements appear true at first
-read but require qualification:
+read but require qualification. Each was read against the code again on
+2026-12-29. A seventh, that BlobStore waited for a hardening pass, went with
+the pass (`cloister-960f68`).
 
-1. **"Replay defense via nonce window."** The lease-middleware module
-   header states this. **The implementation does not enforce nonce
-   uniqueness.** The nonce is a deterministic input to the counter chain
-   hash, but a captured envelope (cert + sig + same nonce + same ts)
-   replays cleanly until cert expiry. Filed: `cloister-rt-replay`.
+1. **"Replay defense via nonce window."** The ledger knows a request by the
+   key that signed it and its nonce, so a request is admitted once per key,
+   whatever certificate it comes with (§11 rows M.1, M.2 and M.5). It forgets
+   a nonce in time (row M.3). By then the request's timestamp is past the skew
+   bound, and that refuses it (row T.1). **So the defence is the ledger and the
+   skew bound together**, and `lint:timing` holds how long a nonce is kept to
+   twice the bound or more (row M.4).
 
 2. **"Attestation rows written inside the same SQL transaction as the
-   underlying state change."** ADR-0007:154 (bolded). **Literally false
-   post-ADR-0012-split.** ADR-0012 substitutes a content-addressed
-   handoff. The substitute invariant is recoverable, not atomic — these
-   are different cryptographic claims. ADR-0012 acknowledges this; the
-   threat model preserves the qualification.
+   underlying state change."** ADR-0007's first text. **Not since ADR-0012
+   split the stores:** a bead and its attestation are in two Durable Objects,
+   and no transaction spans them. What holds is an order. A bead is kept where
+   no tool reads it until the trust store has its attestation (§11 row H.8),
+   and a tool of another server's is asked once the request for it is recorded
+   (row H.9). So a reader finds no bead that has no record, and a record may
+   name a bead that no tool shows yet.
 
 3. **"Silence is evidence" (§13.2).** The amendment text reads as if this
-   is a global property of the trust state. **It holds CLEANLY for the
-   counter chain.** It was **WEAKENED for the per-attestation chain**
-   because a missing `peer_attestations` row could be indistinguishable
-   from a network-blip mid-handoff. **2026-05-10 (`cloister-492c08`):
-   the four-step ADR-0012 pipeline is now load-bearing in production for
-   `bead_create`** — see §8 status update + §11 row H.5. Attestation-
-   silence is no longer ambiguous: a bead its store shows has a
-   `peer_attestations` row or a pending one (visible at the disclosure
-   endpoint as PENDING), and the store shows it only then (§11 row H.8).
-   A truly missing row for an authenticated `bead_create` IS now §13.2
-   evidence rather than a benign network-blip. A bead rosary writes has
-   the record of the call that asked for it, written before rosary was
-   asked (§11 row H.9). The retry policy (`cloister-c6d378`) +
-   disclosure endpoint (`cloister-bdef0c`) supply the durability +
-   visibility halves; the orchestrator supplies the production write
-   path that connects them.
-   The trust store's alarm tries a pending row until it lands
-   (ADR-0012, amended 2026-12-26).
+   is a global property of the trust state. **It holds of the counter chain**,
+   which every request the gate admits advances before it is dispatched. **Of
+   the attestation chain it holds for the calls the gateway attests:**
+   `bead_create`, and the tools the `/mcp` route names (§11 rows H.8, H.9 and
+   H.13). A call of any other tool shows in the counter alone. An attestation
+   that has not landed yet is not silence: the peer's page shows it as pending
+   (row H.4), and the trust store's alarm tries it until it lands (row H.6).
 
 4. **"notme is on the cool path, not the hot path."** True for cert
-   *signature* verification (offline, pure crypto). **For revocation,
-   notme is on a 4-minute hot path.** A revoked cert is accepted for
-   up to 4 minutes after revocation. The amendment is explicit; readers
-   skipping the amendment get a wrong picture from the original prose.
+   *signature* verification (offline, pure crypto). **For revocation, the
+   gateway asks notme again after 4 minutes**, and refuses a bundle issued more
+   than 5 minutes ago (§11 rows C.1 and C.12). So a revoked cert is accepted
+   for up to 5 minutes after the authority issued the last bundle that named it
+   current. The amendment is explicit; readers skipping the amendment get a
+   wrong picture from the original prose.
 
 5. **"The same crypto artifact ports across substrates" (ADR-0009).**
    True for the verifier kernel. **The trust assumptions around it are
    workerd-specific.** Service-binding-as-capability, DO singleton,
-   env-binding integrity all change off-platform. The bundle-signature
-   gap (§5.2) is currently masked by the unforgeable service binding;
-   on a non-workerd substrate it becomes a P0 immediately.
+   env-binding integrity all change off-platform (§10). The CA bundle rests on
+   none of them any more: its signature, its age and its order are checked,
+   whatever brought it (§11 rows C.5, C.12 and C.13).
 
 6. **"BeadStore is bundle-layer; TrustStore is hypervisor-layer."**
-   Correct per ADR-0011's three-criterion test. **The cross-DO write
-   pattern is therefore a hypervisor-to-bundle write** (TrustStore
-   writes do NOT depend on BeadStore success today; only the planned
-   attestation flow does). A reader inferring "bundle-layer code can
-   write to hypervisor state" from ADR-0012's diagram would be wrong —
-   the lease middleware (hypervisor) is the only writer to TrustStore;
-   the bundle invokes `bead_create` and a (planned) hypervisor-layer
-   post-dispatch hook does the attestation write.
-
-7. **"Phase 1 is in place" (ADR-0012 — re BlobStore).** ADR-0012
-   *promotes* Phase 1 from "landed" to "load-bearing for ADR-0007"
-   and notes a hardening pass may be needed. **The hardening pass
-   (cloister-960f68) is open and gates cloister-bdcbe7.** A reader
-   inferring "BlobStore is ready" from ADR-0012's diagram should
-   instead read it as "BlobStore is the planned mechanism; ship blocked
-   on 960f68."
+   Correct per ADR-0011's three-criterion test. **It does not say that nothing
+   BeadStore does reaches TrustStore.** The bead's store hands the attestation
+   over itself (`writeBead`; ADR-0012, amended 2026-12-26), as the orchestrator
+   gave it after the lease check. Both are Durable Objects of the gateway's own
+   Worker, and TrustStore's methods are reached through its binding alone (§11
+   row T.2), which no other bundle holds.
 
 ## 13. What this model does NOT yet defend
 
-Updated 2026-05-10. The original list (drafted 2026-05-09) ranked 9
-items; 8 of them have since shipped. See the [status-update callout at
-the top of this doc](#status-update-2026-05-10--most-gaps-closed) for
-the closed→bead mapping, and [§11](#11-test-contract) for per-row
-detail.
+The first list, drafted 2026-05-09, ranked 9 items. The [status update of
+2026-05-10](#status-update-2026-05-10--most-gaps-closed) maps those that had
+closed to their beads, and [§11](#11-test-contract) has the detail, row by row.
 
 ### Still not defended (current list)
 
-In descending priority:
+Each row of §11, §13 and §20–§22 that says **OPEN** names an invariant that
+nothing holds yet, or not all of it, and the work that closes it.
+`task lint:test-contract` counts them. A row of §15 or §17 says so in its
+**Status**.
 
-1. **Prompt-injection vs vault-slice failure mode (NOT YET DEMONSTRATED).**
-   ADR-0010 claims a compromised bundle can only exfil what its slice
-   token grants. The substrate exists at the design level; no working
-   demo proves the claim. Filed as `cloister-74ce00` (P2; blocked on
-   ADR-0010 implementation).
-
-2. **Second Interlace implementor (NO ALTERNATIVE EXISTS).** §13.2's
-   "silence is evidence" claim is a cryptographic invariant. Today
-   cloister is the only implementation; a second implementation would
-   either reach the same chain at the same hash (claim confirmed) or
-   diverge (claim falsified). Without it, the invariant is a unilateral
-   assertion. Spec extraction tracked as `cloister-765132`
-   (not yet filed; see beads).
-
-3. **Performance characterization.** The model says nothing about
-   latency/throughput; threat surface considered, but operational
-   cost not measured. Filed as `cloister-747d98` (P3).
+One thing has no row, as of 2026-12-29: there is no second gateway. §13.2's
+"silence is evidence" claim is about chains whose hashes any implementation can
+compute. The interlace-spec says how, and a Python implementation of it agrees
+with version 0.1.0's vectors in CI. It keeps no chains, so nothing yet compares
+two gateways' over the same requests.
 
 ### Closed since the original list (for the audit trail)
 
-For posterity, the original §13 items 1-8 — all closed by 2026-05-10:
+The original §13 items 1-8, all closed by 2026-05-10, and what has closed
+since:
 
 | Original item | Bead | §11 rows |
 |---|---|---|
@@ -2040,6 +2104,8 @@ For posterity, the original §13 items 1-8 — all closed by 2026-05-10:
 | 9. seen_nonces / lease_counter atomicity gap (§6.2.8) | `cloister-ee51b8` | (composed inside `TrustStore.verifyLeaseAndAdvanceChain`; parity tested against `interlace-spec/0.1.0/test-vectors/lease-counter.json`) |
 | The encoding a certificate is admitted in (§6.1.5), closed 2026-12-26 | `cloister-ca2582` | C.11, M.5 |
 | 10. Disclosure 404 cross-peer timing oracle (§9.4.b) | `cloister-1c42ae` | `TrustStore.peerHasChain` (constant-cost SELECT 1...LIMIT 1 across both attestation tables); pre-fix 17× delta → post-fix delta ≤ workerd `performance.now()` quantization. Test: `test/trust-store.test.ts` (`returns the same boolean shape regardless of chain length (constant-cost contract)`). The timing is measured by `bench:disclosure` (`dev/Taskfile.yml`), which no gate runs. |
+| Prompt-injection demo | `cloister-74ce00` | `test/security/prompt-injection.test.ts`, with the gateway as the vault's caller. A bundle that asks the vault itself is §20's |
+| Performance characterization | `cloister-747d98` | None: [`docs/perf/`](../perf/README.md) has the measurements |
 | 11. Tool name with embedded colon (§6.3.4, 2026-12-23) | `cloister-ca2582` | L.15 (interlace-spec 0.2.0-draft SCOPES.md: a value's `:` is written `%3A`, and no prefix of a scope's text is compared) |
 
 ### 13.4 Cross-DO atomicity audit (2026-05-10)
@@ -2158,26 +2224,29 @@ paths.
   `MCP-Protocol-Version` header's is refused with `HeaderMismatchError` and
   HTTP 400 (SEP-2243). This is a wire-format check, not an auth check.
 
-### What the edge reads before the gate
+### When a message is read
 
-Every message is read before the lease gate, as its client's revision
-defines it (ADR-0015, amended 2026-12-23): a sessionless one by MCP's
-2026-07-28 schema, its envelope and then the message MCP defines for its
-method; a legacy one by JSON-RPC 2.0. A message that is none is refused
-there, with no gate work, as a request whose routing headers disagree with
-its body is (§13.11).
+The gate reads a request's body once it admits the certificate, and checks the
+signature over it, and the edge reads the message then (ADR-0053, amended
+2026-12-28), before the scope is checked. So a client the gate has not admitted
+is told what every other such client is told, whatever its message holds: the
+edge reads nothing of it before the gate, beyond whose page asked (§6.7).
 
-So a client the gate has not admitted is answered before the gate for a
-message the schema refuses. What it is answered is a function of the message
-and the vendored schema, both of which it holds: every method MCP defines is
-read by its definition whether the gateway serves it or not, and a message
-its definition holds reaches the gate, as one whose method MCP does not
-define does. An answer before the gate says nothing of which methods the
-gateway serves (`answers a method it does not serve as one it serves, before
-the gate`, `test/contracts.test.ts`). A refusal names one problem of the
-message, its first, bounded (`definitionRefusal`, `src/backends.ts`), so
-what the edge writes for a refused message is bounded however many problems
-the message holds.
+A message is read as its client's revision defines it (ADR-0015, amended
+2026-12-23): a sessionless one by MCP's 2026-07-28 schema, its envelope and
+then the message MCP defines for its method; a legacy one by JSON-RPC 2.0. A
+message that is none is refused there, as a request whose routing headers
+disagree with its body is (§13.11), and is counted as no call (§11 row L.42).
+
+What its sender is answered is a function of the message and the vendored
+schema, both of which it holds: every method MCP defines is read by its
+definition whether the gateway serves it or not. So the refusal says nothing
+of which methods the gateway serves to a client whose lease would not list
+them (`answers a method it does not serve as one it serves, and a client the
+gate refuses the same whatever it asks`, `test/contracts.test.ts`). A refusal
+names one problem of the message, its first, bounded (`definitionRefusal`,
+`src/backends.ts`), so what the edge writes for a refused message is bounded
+however many problems the message holds.
 
 A notification, a message with no `id` member (JSON-RPC 2.0 §4.1), is gated
 as a request is and is never dispatched (ADR-0015, amended 2026-12-23). One
@@ -2228,14 +2297,14 @@ body, one request is ROUTED as one method and SCOPE-CHECKED as another.
    headers never feed `requestNeed`, the gate, counters, or
    receipts.
 2. If a routing header is present and disagrees with the body, the edge
-   rejects with the spec's `HeaderMismatchError` (-32020) BEFORE the
-   lease gate does any work — no need derived, no counter write, no
+   rejects with the spec's `HeaderMismatchError` (-32020) once the body's
+   signature verifies — no need derived, no counter write, no
    TrustStore RPC for a request that lies about itself
-   (`validateMcpHeaders`, src/routes/mcp.ts; ordering pinned by test —
-   an enforcing-gate request with a mismatched header yields -32020, not
-   -32001). The headers are held to a message the edge has read: one that
-   is no request MCP defines is refused first (§13.5, "What the edge reads
-   before the gate").
+   (`validateMcpHeaders`, src/routes/mcp.ts; pinned by test: its sender
+   reads -32020 and no call is counted, and a caller with no lease reads
+   -32001, §11 row L.42). The headers are held to a message the edge has
+   read: one that is no request MCP defines is refused first (§13.5, "When a
+   message is read").
 3. Absence is tolerated. The headers are a client obligation; rejecting
    their absence buys no trust because the body is signed either way,
    and would break legacy clients for nothing.
@@ -2520,18 +2589,21 @@ admits a request is the lease check of the gateway that receives it
 
 ### 13.7.6 Pre-auth pipeline surface (router DoS + timing)
 
-> **Status 2026-12-22.** A lease-gated route reads a request's body before
-> its lease is checked, because the lease signs the body's bytes as they
-> arrived (interlace-spec 0.1.0 §3.2), and each now reads it up to a bound
-> (ADR-0053, amended 2026-12-22 and 2026-12-25): the MCP edge 4 MiB and the
-> token endpoint 100 KiB, the bounds the MCP TypeScript SDK holds the same
-> reads to, and the registry its `maxBlobBytes`, or 16 MiB for a manifest. A
-> `Content-Length` over the bound is refused before a byte is read, and a
-> body is read no further than the chunk that passes it (§11 row L.18). So
-> what one request the router forwards makes a tenant's gateway hold is
-> bounded, but at the vault route, whose bound waits on
-> credential-isolation/v1 (§11 row W.12). How many requests arrive is not, so
-> (e) below stands: operators front the router with a rate limiter.
+> **Status 2026-12-28.** The lease signs a request's body as it arrived
+> (interlace-spec 0.1.0 §3.2), so checking the signature takes the whole of
+> it. The gate checks the certificate first, which the request's head holds
+> whole, and reads the body only once that is admitted, up to its route's
+> bound (ADR-0053, amended 2026-12-22, 2026-12-25 and 2026-12-28): the MCP
+> edge's 4 MiB and the token endpoint's 100 KiB, the bounds the MCP TypeScript
+> SDK holds the same reads to, and the registry's `maxBlobBytes`, or 16 MiB
+> for a manifest. A `Content-Length` over the bound is refused before a byte is
+> read, and a body is held no further than the bound (§11 row L.18). What
+> a refused caller still sends is read past, 64 KiB at a time, and none of it
+> is held. A certificate is no secret, so whoever has seen a live one can have a
+> body held, up to the bound, and the vault route's waits on
+> credential-isolation/v1 (§11 row W.12). How many requests arrive is not
+> bounded, so (e) below stands: operators front the router with a rate
+> limiter, as they do any other gateway that others can reach.
 
 **Added 2026-06-22 from adversarial cycle** (cloister-92e846,
 cloister-9339c0). The router is a PRE-AUTH dispatcher: it forwards
@@ -2568,12 +2640,17 @@ refuses it when they differ. The rung-3 exemption went with the rung.
 Inv 6 runs the tier check on every input that runs in a bundle, and
 refuses `trustedTier = true` on an input that runs in none.
 
+**Amended 2026-12-28
+([ADR-0025](../adr/0025-bidi-toml-pipeline.md), amended).** The tier check is
+the parser's, in the function that reads the host, so it runs on every cluster
+a command reads, and Inv 6 is gone.
+
 | Aspect | Detail |
 |---|---|
 | **Attack** | Operator declares `sharesWorkerdWith=["notme"]` (notme resolves to hypervisor) without explicit `workerdId` + without `trustedTier=true`. Pre-fix: Inv 6 passed because the explicit-workerdId branch was skipped. Cluster-tier tool code lands inside the trusted hypervisor workerd via the back-compat rung. |
 | **Mitigation (shipped)** | Inv 6 now runs the trustedTier-alignment check against the RESOLVED `workerd_id` from the three-rung resolver (explicit / same-name / sharesWorkerdWith-transitive). The narrow back-compat exemption is preserved ONLY for pure rung-3 gateway-fallback (empty workerdId + no same-name bundle + no sharesWorkerdWith) — that's the path pre-ADR-0030 cluster.toml used legitimately. Error message names the resolution rung so operators see WHICH lookup path led to the trust grant. Closed in `1d03ed9`. **Superseded 2026-12-08:** one reading of an input's host (`inputHosts`), with no rung through a co-tenant or the gateway and no exemption; the message says whether the host was declared or is the bundle of the input's name. |
-| **Residual risk** | Pre-ADR-0030 deployments with empty `inputs[]` get no Inv 6 protection — acceptable, no cross-workerd dispatch is present in that shape, so there's no resolution-rung to bypass in the first place. **Made explicit per cloister-93d674 / C7-c:** the lint is a NO-OP on `cluster.inputs == []`, which is the correct behavior (nothing to check), but operators migrating an existing zero-input cluster.toml to ADR-0030 multi-workerd MUST re-run Inv 6 after adding the first `[inputs.*]` row. CI tracks this implicitly via `task lint` running on every PR; there is no manual reminder. |
-| **Test ref** | `lint/test/bundle-isolation.test.mjs` (`Inv 6 (cloister-93132f / C2) — sharesHostWith places nothing, so it cannot carry a cluster-tier input into a hypervisor host`) |
+| **Residual risk** | None known. A cluster that declares no input has none to check, and the first command that reads a file with one checks it (cloister-93d674 / C7-c). |
+| **Test ref** | `cli/test/cluster/hosts.test.mjs` (`sharesHostWith places no input, so none is carried into a hypervisor-tier bundle by naming one that runs there (cloister-93132f)`) |
 
 ### 13.7.8 Boot-time operator-config error channel (SNI dup-name + similar)
 
@@ -2623,8 +2700,8 @@ tell apart.
 | §13.7.3 cluster-master = all-cluster-tier | All cluster-tier tenants | Operator-master compromise | Service-tier separation (operator-declared, **design-only — no consumer shipped, cross-tier reject is structural-not-empirical**) |
 | §13.7.4 supervisor = catastrophic | All tenants on that supervisor | Supervisor compromise | Explicit non-defense; operator opsec |
 | §13.7.5 app_protocol ≠ auth | Cross-tenant access control | Operator misconfiguration | The lease check of the gateway that receives a request (ADR-0007) |
-| §13.7.6 pre-auth pipeline | Tenant enumeration + body-bytes DoS | Pre-lease-verify dispatch surface | Byte-equivalent 404 + full-walk path-prefix scan + match/handle WeakMap dedup (cloister-92e846) + unwired-binding warn throttle/redact (cloister-9339c0) + a body read up to a bound before its lease is checked (§11 L.18; the vault route's is W.12, open); the rate of requests is the explicit residual |
-| §13.7.7 hybrid-tier alignment | Cluster-tier-on-hypervisor escalation | Lint resolution-rung bypass | Inv 6 runs on every input's host, read by one function with no inference (cloister-93132f, ADR-0089 §5); no-op on empty `inputs[]` by design |
+| §13.7.6 pre-auth pipeline | Tenant enumeration + body-bytes DoS | Pre-lease-verify dispatch surface | Byte-equivalent 404 + full-walk path-prefix scan + match/handle WeakMap dedup (cloister-92e846) + unwired-binding warn throttle/redact (cloister-9339c0) + a body held once its certificate is admitted, up to a bound (§11 L.18; the vault route's is W.12, open); the rate of requests is the explicit residual |
+| §13.7.7 hybrid-tier alignment | Cluster-tier-on-hypervisor escalation | Lint resolution-rung bypass | The parser holds an input's `trustedTier` to its host's tier, and reads the host by one function with no inference (cloister-93132f, ADR-0089 §5) |
 | §13.7.8 boot-time config errors | Tenant-name leak via supervisor stderr | Log-aggregator-tier observer reading boot logs | Explicit non-mitigation; operator scrubs at log-supervisor layer |
 | §13.7.9 a signed request and its tenant | A lease used at a second tenant | A tenant's workerd sending on what it received | Per-tenant lease scope (ADR-0034), **designed, not built**; no tenant is a gateway in a cluster cloister renders today |
 
@@ -2697,7 +2774,7 @@ binding adds.
 | §13.8.1 cloister↔rsry | A program that reaches rosary's port | Under compose, one network made for the gateway's connection to rosary | Published on no address of the host, and only those two bundles are on it; Phase 2 bearer token deferred |
 | §13.8.2 rsry↔bd Dolt | Single-host operator-tier attacker | Operator-trust boundary (per ADR-0030 §A4) | Dolt merkle invariants for distributed audit; single-host outside scope |
 | §13.8.3 two MCP surfaces | Misconfigured operator | Doc + test invariant | **Migration in flight (cloister-c8b907)**: sub-bead 1 + 2 shipped; sub-bead 3 (default flip) deferred. Audit-chain reconstitutes via `bead_id` join (see §13.8.3 SQL snippet) |
-| §13.8.4 multi-tenant coexistence | Cross-tenant bead read/write | Single-tenant by deployment today | Phase 2 per-tenant rsry instances + bearer-token (deferred); **Inv 8 + Inv 9 lint** (shipped) gate operator-side perTenant declarations against the routing topology |
+| §13.8.4 multi-tenant coexistence | Cross-tenant bead read/write | Single-tenant by deployment today | Phase 2 per-tenant rsry instances + bearer-token (deferred); the parser (shipped) refuses a `perTenant` bundle that no tenant reaches (ADR-0078 §6) |
 
 **Related:**
 - ADR-0033 — bd substrate binding decision (rsry IS the MCP server; bd is storage)
@@ -2884,7 +2961,7 @@ The tests they name are ley-line-open's: cloister's gate builds the crate
 |---|---|
 | **Adversary capability** | None directly exploitable today. The defense being eroded is a defense-in-depth claim, not a load-bearing invariant. |
 | **Invariant** (ADR-0019 §"Implementation pins") | `ed25519-dalek` pinned at `2.1.x` for the constant-time guarantees + algorithmic-substitution defense documented in the math-friend dual review. |
-| **Status** | **CLOSED** (`cloister-7cd202`) by the decision's amendment (ADR-0019, amended 2026-12-26), one of this row's two playbooks. The crate is ley-line-open's since ADR-0045, so its manifest names the library (`ed25519-dalek = "3"`, `ley-line-open:rs/ll-open/sign/Cargo.toml`), and `rs/Cargo.lock` here records the version cloister builds the helper with, and its checksum. The amendment says what holds each thing the pin stood for, and states no version to drift from. The build's identity at `/healthz` is row 15.4's. Original status (preserved for audit trail): "**OPEN** — `rs/crates/sign/Cargo.toml:15` declares `version = "2.1"` (caret-pin = `^2.1` = `>= 2.1.0, < 3.0.0`). `rs/Cargo.lock:142` resolves to `2.2.0`. Documented promise diverges from shipping artifact." |
+| **Status** | **CLOSED** (`cloister-7cd202`) by the decision's amendment (ADR-0019, amended 2026-12-26), one of this row's two playbooks. The crate is ley-line-open's since ADR-0045, so its manifest names the library (`ed25519-dalek = "3"`, `ley-line-open:rs/ll-open/sign/Cargo.toml`), and `rs/Cargo.lock` here records the version cloister builds the helper with, and its checksum. The amendment says what holds each thing the pin stood for, and states no version to drift from. `task rs:audit`, a part of `task verify`, holds the lock to the published advisories. The build's identity at `/healthz` is row 15.4's. Original status (preserved for audit trail): "**OPEN** — `rs/crates/sign/Cargo.toml:15` declares `version = "2.1"` (caret-pin = `^2.1` = `>= 2.1.0, < 3.0.0`). `rs/Cargo.lock:142` resolves to `2.2.0`. Documented promise diverges from shipping artifact." |
 | **Detection** | Manual `cargo audit` / `cargo tree`. No CI gate today. |
 | **Recovery** | Bump to `2.2.x` and amend the ADR with a math-friend re-review, OR tighten the pin to `~2.1` / `=2.1.x` and let CI block 2.2 entries. |
 | **Closing playbook** | Two-line `Cargo.toml` fix (pin tightening) OR an ADR amendment. Pair with a CI check that asserts Cargo.lock's `ed25519-dalek` entry matches the ADR's documented version. Also wire `LEYLINE_SIGN_BUILD_SHA` (currently `option_env!` → `"unknown"` at `host/health.rs:35-38`) so `/healthz` exposes the binary identity for operator audit. |
@@ -3065,7 +3142,8 @@ For the next cycle's reviewer:
 - **`peerHasChain` row-count proportionality.** Two `SELECT 1 ... LIMIT 1`
   queries; SQLite short-circuits. Constant RPC marshaling cost. Cleared.
 - **Vault response body credential leak across 403 path** (a 404 since 16.1
-  closed). `buildErrorResponse` suppresses `_cred`:
+  closed). `buildErrorResponse` is given a refusal's kind and the service's
+  name, and since 2026-12-28 nothing of the credential:
   `test/vault-store.test.ts` (`returns 404 (not 403) when callerSub is not in allowedSubs`)
   and `test/security/prompt-injection.test.ts` (`the denial response does not contain the credential bytes`).
   Cleared.

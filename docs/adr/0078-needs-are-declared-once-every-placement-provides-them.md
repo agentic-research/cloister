@@ -2,7 +2,7 @@
 title: "ADR-0078: A bundle's needs are declared once, and every placement provides each one or refuses"
 status: Accepted (2026-11-21)
 date: 2026-11-21
-tags: [placement, microvm, compose, workspace, state, listener, tenancy, isolation, no-exemptions, fail-closed]
+tags: [placement, microvm, compose, workspace, state, listener, tenancy, isolation, confinement, no-exemptions, fail-closed]
 tracking-bead: cloister-ca2582
 relates_to:
   - 0034-multi-tenant-access-spec.md
@@ -40,6 +40,12 @@ do.
 Amended again 2026-12-27 (§5): a port its program serves on loopback alone says
 so, and each placement presents it
 ([ADR-0091](0091-a-port-served-on-loopback-alone-is-presented-by-its-placement.md)).
+
+Amended 2026-12-28 (§6): a bundle that runs once per tenant has a tenant that
+reaches it, or it is refused.
+
+Amended again 2026-12-28 (§1, §9): a `cluster.toml` writes no confinement
+grant, wherever its bundle runs.
 
 ## Context
 
@@ -83,8 +89,8 @@ A bundle states what it needs, whatever runs it:
 | configuration | `[[bundles.external.env]]` |
 
 `confinement` grants are not needs. They are one tier's enforcement
-vocabulary (confinement/v1 §2–§5), and a microVM bundle may not declare them
-(`cli/lib/cluster/confinement.mjs`).
+vocabulary (confinement/v1 §2–§5), and no bundle declares one (§9; until
+2026-12-28 this held of a microVM bundle alone).
 
 ### 2. Every placement provides each declared need, or refuses by name
 
@@ -428,6 +434,16 @@ Every placement gives each tenant an instance of its own, or refuses by name
 A launch plan starts one instance, whatever places the bundle, so
 `runtime plan` refuses a `perTenant` bundle too.
 
+**Amended 2026-12-28: a bundle that runs once per tenant has a tenant.** Compose
+named an instance for each tenant that reaches the bundle, and wrote one that no
+tenant reaches as a single service of the bundle's own name, as it writes a
+bundle that runs once. Such a bundle is refused when cluster.toml is parsed. A
+tenant reaches it as ADR-0075 §12 has it: the binding of its `tenantDispatch`
+row names an env row bound to a connection to the bundle. The refusal says which
+of the two there are. One function answers which tenants reach a bundle, for the
+check and for the compose file (`placedTenants`,
+`cli/lib/cluster/connections.mjs`), so what passes has an instance to run.
+
 Held by `cli/test/cluster/per-tenant-placements.test.mjs`.
 
 ### 7. Amendment (2026-12-22): a compose file names nothing outside its project
@@ -513,6 +529,62 @@ compose-serves job, which kills each container of the default cluster in turn
 and holds that its bundle then serves from another. The order is podman's: it
 does not remove a container whose network namespace another has joined, and
 docker does (tried on 2026-12-27, Docker 29.4.2 and podman 5.7.0).
+
+### 9. Amendment (2026-12-28): a cluster.toml writes no confinement grant
+
+A confinement grant is no need (§1). A bundle placed in a microVM could not
+declare one, nor could a Worker inside another bundle's workerd (ADR-0089 §3).
+Every other bundle still could, in `[bundles.confinement]`: the paths, the
+hosts, the one listener and the credential source of a confinement/v1 document.
+The lint held what the table said to LLO's schema (Inv 11), and no placement
+applied it. Compose, Kubernetes, Knative and Cloud Run read nothing of it, and
+a launch plan carried it to a host runtime that runs no bundle as a process. So
+a table there passed every check and changed nothing. (Tried on 2026-12-28 with
+one on each bundle of four clusters, two under compose, one on Kubernetes and
+one on Knative: every file rendered was the one rendered without it.)
+
+All but one of its grants say again what a bundle declares as a need:
+
+| `[bundles.confinement]` said | The bundle declares |
+|---|---|
+| `fs.allow` | the workspace (§3), or the state it keeps (§4) |
+| `port` | a `[[bundles.ports]]` row |
+| `network.allowHosts`, for another bundle | a `[[connections]]` row |
+| `network.allowHosts`, for a host outside the cluster | nothing yet (below) |
+| `credentialSource` | an env row that names a secret (ADR-0074 §7) |
+
+`cluster.toml` no longer takes the table. The parser refuses one, whatever it
+holds and wherever its bundle runs, and says what to write in place of each
+grant. The field is retired, as `[[edges]]` is (ADR-0069 §4): capnp keeps it for
+its ordinal (ADR-0004), and for its default, which grants nothing. A launch
+plan's confinement begins with that default, and `cloister runtime plan` adds
+the §6 grants it derives from the bundle's ports and connections. So every plan
+is what it was.
+
+**A host outside the cluster** is the one thing no field declares now. Which
+ones a bundle may reach is to be declared as a capability (`cloister-1569a0`),
+and held by the boundary ADR-0082 names, hooked per placement. The declaration
+comes with what holds it.
+
+The capability `cloister/confinement/v1` was the same statement made of an
+input: one that required it was told that cloister provides it (ADR-0027),
+wherever its bundle ran. Cloister provides what every placement gives, and only
+a microVM confines a bundle to such a document. So an input that requires it is
+refused, as one that requires anything nothing provides is.
+
+Rejected:
+
+- **Refuse the table where nothing applies it, and keep it for a bundle that
+  runs as a process.** Nothing runs one, and ADR-0080 ends that placement.
+- **Say in the field's description that nothing applies it.** The file would
+  still say what its cluster does not do.
+- **Apply it under compose.** A container is given the directories its needs
+  name and no other, so `fs` would add nothing there, and a compose network
+  does not read which host a request is for. What reads that is ADR-0082's
+  boundary.
+
+Held by `cli/test/cluster/confinement.test.mjs`: each grant is refused in every
+placement, saying what to write, and a launch plan grants only what it derives.
 
 ## Consequences
 

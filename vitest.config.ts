@@ -48,9 +48,10 @@ const REDIRECT_TARGET = "https://api.openai.com/v1/redirected";
 
 // An upstream that answers with the status its path names (`/status/<code>`)
 // and the headers an upstream sends: its cookies, a rate limit, its server, a
-// link to its next page and a request id, and `Retry-After` with a 429. Its
-// body lists the headers it sent, so a test compares what the caller receives
-// with what the upstream answered (ADR-0082, amended 2026-12-21).
+// link to its next page and a request id, `Retry-After` with a 429, and a
+// receipt of its own, a header only the proxy may write. Its body lists the
+// headers it sent, so a test compares what the caller receives with what the
+// upstream answered (ADR-0082, amended 2026-12-21).
 const ANSWER_HOST = "answer.test";
 const ANSWER_HEADERS: Array<[string, string]> = [
   ["content-type", "application/json"],
@@ -60,6 +61,7 @@ const ANSWER_HEADERS: Array<[string, string]> = [
   ["server", "envoy"],
   ["link", `<https://${ANSWER_HOST}/status/200?page=2>; rel="next"`],
   ["x-request-id", "answer-request-1"],
+  ["interlace-receipt", "a-receipt-of-the-upstreams"],
 ];
 
 // An upstream that answers with an event stream, as a model's API streams its

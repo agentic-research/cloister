@@ -11,8 +11,9 @@
 // projection's, and `src/manifest/bundle-drift-guard.ts` their types.
 //
 // `src/generated/cluster.ts`, which `gen/cluster-ts.mjs` renders from
-// cluster.toml, is typed by `Cluster` here, and `validateCluster` checks what
-// the schema cannot state.
+// cluster.toml, is typed by `Cluster` here. What the schema cannot state of
+// a cluster, the parser holds (`parseTomlToCluster`,
+// cli/lib/cluster/toml-to-cluster.mjs).
 
 import type { ProtocolMode } from "../generated/cluster.zod.ts";
 
@@ -198,7 +199,9 @@ export interface PortSpec {
   /**
    * The absolute path of the unix socket the bundle listens on, in place of
    * a TCP number (ADR-0075 §9). Only compose carries it: it mounts the
-   * socket's directory into the bundle and its declared callers (§11).
+   * socket's directory into the bundle and its declared callers (§11), so a
+   * directory of the bundle's own is what holds the socket:
+   * `/run/cloister-uds/<bundle>/` by convention.
    */
   socket: string;
   /**
@@ -410,8 +413,8 @@ export interface Bundle {
    * Workerd binding NAMES this bundle is allowed to hold as credential
    * material (e.g. `["VAULT_KEK_SOURCE", "VAULT_STORE"]`). The bundle-
    * isolation lint reads its allow-list from this field. Cluster-tier
-   * bundles MUST leave this empty (the lint enforces). Per math-friend
-   * review of ADR-0018, gap 2.
+   * bundles MUST leave this empty (the parser refuses one that does not).
+   * Per math-friend review of ADR-0018, gap 2.
    */
   holdsCredential: readonly string[];
   /**
@@ -424,34 +427,28 @@ export interface Bundle {
   /**
    * Free-form rationale for tier=hypervisor classification (ADR-0011
    * three-criterion test). MUST be non-empty when `tier === "hypervisor"`;
-   * lint refuses unjustified tier promotion. Per math-friend gap 1.
+   * the parser refuses unjustified tier promotion. Per math-friend gap 1.
    */
   hypervisorRationale: string;
   /**
    * When true, the bundle runs once per tenant: compose writes an instance
    * per tenant a `tenantDispatch` row reaches it for, and every other
-   * placement, which runs a bundle once, is refused (ADR-0078 §6). Lint
-   * Invariants 8 + 9 (`lint/bundle-isolation.mjs`) enforce that
-   * `perTenant=true` is paired with a `tenantDispatch` route + binding
-   * chain to the bundle. Default false. Per ADR-0034 / cloister-cedcf3.
+   * placement, which runs a bundle once, is refused, as is a bundle that no
+   * tenant reaches (ADR-0078 §6). Default false. Per ADR-0034 /
+   * cloister-cedcf3.
    */
   perTenant: boolean;
 
-  /**
-   * cloister-a34edc: the §1 confinement facet (cloister/confinement/v1). Four fail-closed default-DENY dimensions (of the spec's five —
-   * §6 unixSocket is not declared here: it is derived from `ports` + `Cluster.connections`); BLAKE3-256 of its §7-canonical form is
-   * the `confinementDigest` committed to the bundle's Interlace identity.
-   * (Hand-mirrors `src/generated/cluster.zod.ts`; the dedup is bead cloister-204ac9.)
-   */
+  /** Retired (ADR-0078 §9): always its default, which grants nothing. A bundle declares what it needs. */
   confinement: Confinement;
 
   /**
    * Named inbound ports (ADR-0069 §1 / cloister-991e65). On microvm, each
    * exposed port lowers to a §6 bind grant with `guestPort` — §6 grants are
-   * derived from these and `Cluster.connections` by `cloister runtime plan`,
-   * never declared on `confinement` directly. Required (not optional like
-   * `Cluster.connections`) because bundle-drift-guard.ts holds Bundle structurally
-   * equal to the generated type; toml-to-cluster defaults it to `[]`.
+   * derived from these and `Cluster.connections` by `cloister runtime plan`.
+   * Required (not optional like `Cluster.connections`) because
+   * bundle-drift-guard.ts holds Bundle structurally equal to the generated
+   * type; toml-to-cluster defaults it to `[]`.
    */
   ports: readonly PortSpec[];
 
@@ -552,7 +549,7 @@ export interface PlacementPort {
   hostPort: number;
 }
 
-/** cloister/confinement/v1 §1 ConfinementManifest — see manifest/cluster.capnp. */
+/** Retired (ADR-0078 §9): the grants a bundle could declare, each denied by default. */
 export interface Confinement {
   fs: { allow: ReadonlyArray<{ path: string; mode: string }> };
   network: { allowHosts: readonly string[] };
@@ -584,19 +581,9 @@ export interface WorkerdBundle {
 export interface ExternalBundle {
   /** OCI image ref, e.g. "cloister:0.1.0". */
   image:     string;
-  /**
-   * UDS socket path the bundle listens on for capnp ToolCall traffic. A
-   * connection reaches it through the port row declared at this path
-   * (ADR-0075 §9, §11). Convention: `/run/cloister-uds/<bundle>/<bundle>.sock`.
-   * Under compose the directory is the grant: it is mounted only into this
-   * bundle and the bundles with a connection to it, so a directory of its own
-   * is what holds the socket (ADR-0075 §5).
-   */
+  /** Retired (ADR-0075 §22): always empty. A listener is one of the bundle's `ports`. */
   ipcSocket: string;
-  /**
-   * Optional TCP port — for bundles that ALSO want HTTP reach (e.g.
-   * cloister-router exposes /mcp on TCP). 0 = no TCP listener.
-   */
+  /** Retired (ADR-0075 §22): always 0. A listener is one of the bundle's `ports`. */
   httpPort:  number;
   /**
    * Arguments, as written: after `entryPoint`, or, with none, to the image's
@@ -612,7 +599,10 @@ export interface ExternalBundle {
    * microvm bundle.
    */
   entryPoint: string;
-  /** Exact host-runtime backend: "microvm" or "process". */
+  /**
+   * Exact host-runtime backend: "microvm" or "process", or empty for a bundle
+   * the host runtime does not run. The parser refuses any other value.
+   */
   executionMode: string;
   /**
    * What this bundle needs that no guest placement gives it yet, and the
@@ -717,65 +707,6 @@ export type WireTransport =
 export interface StoragePolicy {
   /** Retired: always empty. */
   doStoragePath: string;
-}
-
-// ── Validation helpers (consumed by toml-to-cluster.mjs + tests) ─────────
-
-/**
- * Validate a `Cluster` value's referential integrity. Throws
- * `TypeError` with a precise message on any structural error:
- *
- *   - duplicate bundle names
- *   - a wire, retired by ADR-0075 §9, or an edge, retired by ADR-0069 §4
- *   - empty bundle name
- *   - bundle with unknown tier
- *
- * Called by `cli/lib/cluster/toml-to-cluster.mjs` BEFORE writing the TS output;
- * also called by the emitters defensively.
- */
-export function validateCluster(c: Cluster): void {
-  if (!c.metadata.name) throw new TypeError("cluster: metadata.name is required");
-  if (!c.metadata.version) throw new TypeError("cluster: metadata.version is required");
-
-  const names = new Set<string>();
-  for (const b of c.bundles) {
-    if (!b.name) throw new TypeError("cluster.bundles[]: name is required");
-    if (names.has(b.name)) {
-      throw new TypeError(`cluster.bundles[]: duplicate name "${b.name}"`);
-    }
-    names.add(b.name);
-    if (b.tier !== "hypervisor" && b.tier !== "cluster") {
-      throw new TypeError(`cluster.bundles["${b.name}"]: unknown tier "${b.tier}"`);
-    }
-    // Per math-friend ADR-0018 review gap 1: tier=hypervisor requires
-    // explicit rationale. validateCluster runs both at build time
-    // (toml-to-cluster.mjs) and at runtime in the emitters, so this gate
-    // is independent of the lint script.
-    if (b.tier === "hypervisor" && !b.hypervisorRationale) {
-      throw new TypeError(
-        `cluster.bundles["${b.name}"]: tier=hypervisor requires non-empty ` +
-        `hypervisorRationale (ADR-0011 three-criterion test)`,
-      );
-    }
-  }
-
-  // A wire is a connection (ADR-0075 §9). The field keeps its capnp ordinal
-  // and is always empty: the parser refuses a `[[wires]]` row and names the
-  // connection to write.
-  if (c.wires.length > 0) {
-    throw new TypeError(
-      `cluster.wires[]: ${c.wires.length} wire(s), which are retired: write each as a ` +
-      `[[connections]] row and an env row on its source bound to it (ADR-0075 §9)`,
-    );
-  }
-  // An edge is a connection too (ADR-0069 §4), and the field is as empty.
-  const edges = c.edges?.length ?? 0;
-  if (edges > 0) {
-    throw new TypeError(
-      `cluster.edges[]: ${edges} edge(s), which are retired: write each as a ` +
-      `[[connections]] row to a port its target declares (ADR-0069 §4)`,
-    );
-  }
 }
 
 // ── Routes (Phase 2 of "cloister.capnp as build artifact" arc) ────────────

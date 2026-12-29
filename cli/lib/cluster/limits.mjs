@@ -90,11 +90,6 @@ export function readQuantity(text) {
     : { value: { num: scaled, den: 10n ** -power } };
 }
 
-/** Whether two exact values are the same number. */
-export function sameQuantity(a, b) {
-  return a.num * b.den === b.num * a.den;
-}
-
 /**
  * A declared limit's value, in the unit every placement applies it in:
  * millicores for `cpu`, bytes for `memory`. `{ amount }` (a BigInt), or
@@ -136,11 +131,6 @@ export function bundleLimits(bundle) {
     out[field] = { text, [limitUnit(field)]: value.amount };
   }
   return out;
-}
-
-/** Whether a bundle declares any limit. */
-export function declaresLimits(bundle) {
-  return Object.values(declaredText(bundle)).some((text) => text !== "");
 }
 
 /** The CFS quota, in microseconds per CPU_PERIOD_US, that a number of millicores is. */

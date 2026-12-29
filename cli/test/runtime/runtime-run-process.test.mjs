@@ -17,30 +17,15 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { STOP_SIGNALS, signalStatus } from "../../lib/stop-signals.mjs";
-import { nodeProgram } from "../fixtures/stand-ins.mjs";
+import { eventually, nodeProgram, stillRuns } from "../fixtures/stand-ins.mjs";
 
 const HERE = import.meta.dirname;
 const CLOISTER = join(HERE, "../../../bin/cloister.mjs");
 const FAKE = join(HERE, "../fixtures/fake-host-runtime.mjs");
 
-/** @param {number} pid */
-function alive(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 /** Resolves once `read()` matches `pattern`; fails, saying what was seen, after ten seconds. */
-async function waitFor(/** @type {() => string} */ read, /** @type {RegExp} */ pattern, /** @type {() => string} */ said) {
-  const deadline = Date.now() + 10_000;
-  while (!pattern.test(read())) {
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${pattern}\n${said()}`);
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-}
+const waitFor = (/** @type {() => string} */ read, /** @type {RegExp} */ pattern, /** @type {() => string} */ said) =>
+  eventually(() => pattern.test(read()), () => `nothing matches ${pattern}:\n${said()}`);
 
 /**
  * Start `cloister runtime run` on a plan of its own, with `env` for the fake
@@ -98,7 +83,7 @@ function startRun({ env = {}, args = [], stdin = "ignore", hostRuntime } = {}) {
   // was killed is reaped by whatever adopts it, so it is read by what it said.
   const hostGone = () => {
     const seen = events();
-    return seen.length === 0 || seen.some(([, what]) => what === "exit" || what === "eof") || !alive(seen[0][0]);
+    return seen.length === 0 || seen.some(([, what]) => what === "exit" || what === "eof") || !stillRuns(seen[0][0]);
   };
   return {
     child, out, said, events, exited,
@@ -133,7 +118,7 @@ for (const signal of STOP_SIGNALS) {
       // The host runtime heard the signal and ended before cloister did.
       assert.deepEqual(run.events().map(([, what]) => what), ["start", "bound", signal, "exit"], run.said());
       assert.match(run.out.stderr, new RegExp(`cloister runtime run: ${signal}: stopping the run`));
-      assert.equal(alive(/** @type {number} */ (run.hostPid())), false);
+      assert.equal(stillRuns(/** @type {number} */ (run.hostPid())), false);
     } finally {
       await run.cleanup();
     }
@@ -157,7 +142,7 @@ test("a second request says the run is still stopping, and a third kills a host 
     assert.equal(code, 1, run.said());
     assert.match(run.out.stderr, new RegExp(`SIGINT: killed the host runtime \\(pid ${pid}\\)\\. .*LLO 0\\.31 or later exits with its host runtime.*runtime install`, "s"));
     // cloister reaped it before it ended.
-    assert.equal(alive(pid), false);
+    assert.equal(stillRuns(pid), false);
     // The first request reached it; the later ones were cloister's.
     assert.deepEqual(run.events().map(([, what]) => what), ["start", "bound", "SIGINT"], run.said());
   } finally {

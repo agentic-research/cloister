@@ -21,12 +21,12 @@
 // checks every expanded entry against the provider's schema, so a type that
 // is `like` another is still held to its own schema.
 
-const isTable = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+import { isRecord, ownMember } from "../../../src/wire/json-object.ts";
 
 function overlay(base, over) {
   const out = structuredClone(base);
   for (const [key, value] of Object.entries(over)) {
-    out[key] = isTable(value) && isTable(out[key]) ? overlay(out[key], value) : structuredClone(value);
+    out[key] = isRecord(value) && isRecord(out[key]) ? overlay(out[key], value) : structuredClone(value);
   }
   return out;
 }
@@ -39,7 +39,7 @@ export function expandMapping(mapping) {
   const types = mapping?.types ?? {};
   const out = {};
   for (const [type, entry] of Object.entries(types)) {
-    if (!isTable(entry) || entry.like === undefined) { out[type] = entry; continue; }
+    if (!isRecord(entry) || entry.like === undefined) { out[type] = entry; continue; }
     const { like, ...differences } = entry;
     if (typeof like !== "string" || !Object.hasOwn(types, like)) {
       throw new Error(`mapping: ${type} is like ${JSON.stringify(like)}, which this mapping does not describe`);
@@ -68,8 +68,7 @@ export function expandMapping(mapping) {
 
 /** The `objects` declaration for a resource type, or undefined. */
 export function heldObject(mapping, resourceType) {
-  const objects = mapping?.objects ?? {};
-  return typeof resourceType === "string" && Object.hasOwn(objects, resourceType) ? objects[resourceType] : undefined;
+  return ownMember(mapping?.objects, resourceType);
 }
 
 /** The type that reads an object of the kind `values` name, held by a resource of `resourceType`. */
@@ -113,7 +112,7 @@ const reroot = (path, at) => `${at}${path.slice(TEMPLATE.length)}`;
 export function expandPodTemplates(types, deployment) {
   const out = {};
   for (const [type, entry] of Object.entries(types ?? {})) {
-    if (!isTable(entry) || entry.podTemplate === undefined) { out[type] = entry; continue; }
+    if (!isRecord(entry) || entry.podTemplate === undefined) { out[type] = entry; continue; }
     const { podTemplate: at, ...rest } = entry;
     if (typeof at !== "string" || !/^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$/.test(at)) {
       throw new Error(`mapping: ${type} podTemplate must be the dotted path of the pod template in the object, for example "spec.template"`);

@@ -11,7 +11,8 @@ import { vi } from "vitest";
 import type { TrustStore } from "../../src/trust-store.ts";
 import type { AttestationWrite } from "../../src/storage/peer-attestations.ts";
 import type { BeadStore } from "../../src/beads.ts";
-import { enqueuePending, listPendingForPeer, recordFailedAttempt, type SqlExecutor } from "../../src/storage/pending-attestations.ts";
+import { enqueuePending, listPendingForPeer, recordFailedAttempt } from "../../src/storage/pending-attestations.ts";
+import type { SqlExecutor } from "../../src/storage/sql.ts";
 import type { Env } from "../../src/types.ts";
 import { refuseRows, takeRows } from "./refuse-rows.ts";
 

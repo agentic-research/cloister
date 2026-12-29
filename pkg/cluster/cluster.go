@@ -79,7 +79,7 @@ type Bundle struct {
 	HypervisorRationale string `json:"hypervisorRationale"`
 	// When true, one instance of the bundle is produced per tenant. Requires a tenantDispatch route.
 	PerTenant bool `json:"perTenant"`
-	// What the bundle may touch: filesystem paths, egress hosts, one listener port, a credential source. Anything not allowed is denied.
+	// Retired: a value is refused. Declare what the bundle needs: its ports, connections, workspace and state.
 	Confinement Confinement `json:"confinement"`
 	// The bundle's named inbound ports. A connection refers to a port by name.
 	Ports []PortSpec `json:"ports"`
@@ -360,9 +360,9 @@ type WorkerdBundle struct {
 type ExternalBundle struct {
 	// The OCI image reference.
 	Image string `json:"image"`
-	// The unix socket path the bundle listens on for tool calls.
+	// Retired: a value is refused. Declare the socket as a port.
 	IpcSocket string `json:"ipcSocket"`
-	// A TCP port the bundle also serves HTTP on. 0 means none.
+	// Retired: a value is refused. Declare the port.
 	HttpPort uint16 `json:"httpPort"`
 	// Command-line arguments, passed as written: after entryPoint, or, with none, to the image's entrypoint in place of its own arguments. ${CLOISTER_ADDR_<port>}, ${CLOISTER_HOST_<port>} and ${CLOISTER_PORT_<port>} become where the placement has that port listen.
 	Args []string `json:"args"`
@@ -384,7 +384,7 @@ type ExternalBundle struct {
 	State string `json:"state"`
 }
 
-// What a bundle may touch. Every dimension denies by default.
+// Retired: a bundle declares what it needs, not what it may touch (ADR-0078 §9).
 type Confinement struct {
 	// Filesystem access.
 	Fs ConfinementFs `json:"fs"`
@@ -436,7 +436,7 @@ type PlacementSpec struct {
 
 // Filesystem paths the bundle may use.
 type ConfinementFs struct {
-	// Path prefixes the bundle may use. In cluster.toml an entry is a bare path (read-only) or a table with path and mode. Empty denies all filesystem access.
+	// Path prefixes the bundle may use. Empty denies all filesystem access.
 	Allow []FsAllowEntry `json:"allow"`
 }
 
@@ -745,6 +745,7 @@ func (u *VaultProxyServiceInjectionUnion) UnmarshalJSON(data []byte) error {
 }
 
 type VaultProxyService struct {
+	// The service's name, as the path of a request for it gives it: 1 to 63 lower-case letters, digits, dots, underscores and hyphens, the first a letter or a digit.
 	Name string `json:"name"`
 	// The upstream's base URL, to which the request's path is appended: an https:// URL with no username, password, query or fragment, in the form a URL parser writes it.
 	UpstreamBaseUrl    string                          `json:"upstreamBaseUrl"`

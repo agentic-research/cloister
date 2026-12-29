@@ -21,7 +21,7 @@
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
 
-import { BINDINGS_MARKER, SERVICES_MARKER, UNWIRED_ADDRESS, configHost, emitConnectionBindings, inputBindings } from "../../lib/cluster/workerd-bindings.mjs";
+import { BINDINGS_MARKER, SERVICES_MARKER, UNWIRED_ADDRESS, configHost, emitConnectionBindings, inputBindings, unplacedInputs } from "../../lib/cluster/workerd-bindings.mjs";
 import { noNetworkServiceLines } from "../../lib/cluster/workerd-no-network.mjs";
 
 function bundle(name, { worker = "", env = [] } = {}) {
@@ -208,6 +208,23 @@ test("inputs that declare one binding share it, and a name a binding cannot have
   const refusal = /input "llo" declares serviceBinding "LSP-MCP", which runs in no bundle and so is written onto Worker "cloister" in "cloister-router"'s workerd: a binding is read as env\.<name>, and character "-" at 3 is not a letter, digit or underscore/;
   assert.throws(() => inputBindings(bad, ["cloister"]), refusal);
   assert.throws(() => emitConnectionBindings(TEMPLATE, bad), refusal);
+});
+
+test("the operator is told of each input that runs in no bundle, and of no other", () => {
+  const inputs = [
+    { name: "mache", serviceBinding: "MACHE_MCP" },
+    { name: "llo", serviceBinding: "LSP_MCP" },
+    { name: "llo-2", serviceBinding: "LSP_MCP" },
+    { name: "tool", serviceBinding: "TOOL", tenancy: { host: "mache" } },
+    { name: "hours", serviceBinding: "HOURS_MCP" },
+  ];
+  const says = (name) =>
+    `input "${name}" runs in no bundle: no placement starts it or gives the gateway its address, so its tools are not served. ` +
+    "To serve them, declare a bundle that runs it and a connection to that bundle (ADR-0075 §17)";
+  assert.deepEqual(unplacedInputs(withInputs(inputs)), [says("llo"), says("llo-2"), says("hours")]);
+  // No bundle runs the gateway, so where it runs gives it each peer's address.
+  assert.deepEqual(unplacedInputs(withInputs(inputs, { bundles: [bundle("mache")], connections: [] })), []);
+  assert.deepEqual(unplacedInputs(CLUSTER), []);
 });
 
 test("an input's external service may not take the name of a Worker in the same workerd", () => {

@@ -62,6 +62,12 @@ Adopt the **unified tool primitive**. A cloister *tool* — of any kind — is f
 | **Sandbox** | where it runs — V8 isolate (cluster-tier) or microVM (untrusted / native) | ADR-0044 |
 | **Invocation** | how it is called — mediated `/mcp`, service-binding-as-syscall, vault-proxy; every call emits a receipt | ADR-0046, ADR-0043 receipts |
 
+*Amended 2026-12-28:* a bundle declares no `confinement`
+([ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md) §9). What a
+tool may touch on disk is the workspace and the state its bundle declares, and
+no field says yet which hosts outside the cluster it may reach
+(`cloister-1569a0`).
+
 **Generic by construction.** The same four facets describe every kind:
 
 - **GitHub / Linear / Slack** — an `mcpProxy` tool with a scoped credential facet.

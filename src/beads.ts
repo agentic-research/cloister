@@ -43,6 +43,7 @@ import {
 import { isServedTool, toolArguments } from "./tool-schemas/arguments.ts";
 import type { ArgsOf } from "./tool-schemas/index.ts";
 import { attest } from "./trust-store.ts";
+import { isRecord } from "./wire/json-object.ts";
 
 /** The most beads one `bead_list` result holds; a client reads the rest a page at a time (`BeadStore.page`). */
 const LIST_PAGE = 100;
@@ -452,10 +453,6 @@ export class BeadStore extends DurableObject<Env> {
  */
 function noBead(tool: string, a: { repo: string; id: string }): CallToolResult {
   return toolErrorResult(`${tool}: ${a.repo} holds no bead ${a.id}`);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /** Whether `value` is an id a request may carry, or no id: a string, a number or null. */

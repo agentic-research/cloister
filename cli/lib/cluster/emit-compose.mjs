@@ -31,7 +31,7 @@ import { existsSync } from "node:fs";
 import { linkedImages, parseImageRef, resolveBundleImage } from "../oci-artifact.mjs";
 import { PUBLISH_ADDRESS, attachedAs, connectionEdgeOf, edgePortsOf, publishedPort, networkPlan, networksFor } from "./http-networks.mjs";
 import { composeView, secretVariableLines, secretVariables } from "./compose-placement.mjs";
-import { STRENGTHS, envSource, listenAddresses, rowValue, startOf, tenantInstances } from "./connections.mjs";
+import { STRENGTHS, envSource, isExposed, isSocketPort, listenAddresses, placedTenants, rowValue, startOf } from "./connections.mjs";
 import { hostNameOf, inputHosts, placedEnvRows } from "./hosts.mjs";
 import { hostStart } from "./worker-connections.mjs";
 import { bindPath, connectionSocketExposure, socketMountsFor, socketPlan } from "./socket-dirs.mjs";
@@ -222,17 +222,10 @@ export function emitCompose(declared, ociByInput = new Map(), opts = {}) {
       // its host's container (ADR-0089 §3).
       continue;
     }
-    // perTenant=true bundles fan out to one container per matching
-    // tenantDispatch row (cedcf3 Phase 2 piece 2). If the chain
-    // resolves to zero rows (shouldn't — lint Inv 8 + Inv 9 catch
-    // that), fall back to single-emission.
-    const tenants = b.perTenant === true ? tenantInstances(b.name, cluster, view.env) : [];
-    if (tenants.length > 0) {
-      for (const tenant of tenants) {
-        emitBundleContainer(services, b, cluster, colocation, tenant, stateVolumes, ociByInput, doBindPath, ociByBundle, warn, udsPlan, netPlan, pins, declared, exists, secrets, relayImage);
-      }
-    } else {
-      emitBundleContainer(services, b, cluster, colocation, null, stateVolumes, ociByInput, doBindPath, ociByBundle, warn, udsPlan, netPlan, pins, declared, exists, secrets, relayImage);
+    // A perTenant bundle runs one container per tenant, and has one at least.
+    const tenants = b.perTenant === true ? placedTenants(b.name, cluster, view.env) : [null];
+    for (const tenant of tenants) {
+      emitBundleContainer(services, b, cluster, colocation, tenant, stateVolumes, ociByInput, doBindPath, ociByBundle, warn, udsPlan, netPlan, pins, declared, exists, secrets, relayImage);
     }
   }
   header.push(...unpinnedHeader(pins.unpinned));
@@ -414,8 +407,7 @@ function emitBundleContainer(services, b, cluster, colocation, tenant, stateVolu
 
   // A port reaches the host only if the bundle declares it with
   // `expose = "edge"` (ADR-0069 §2: the one value that means "also from
-  // outside"). `httpPort` alone says where the bundle listens and nothing
-  // about the host, so it is not published, and the file says so.
+  // outside"), and the file says of each other TCP port that it does not.
   //
   // Published on the host's loopback only, as `cluster up` does for an
   // `edge` port. A port published on every interface is reachable from
@@ -432,12 +424,12 @@ function emitBundleContainer(services, b, cluster, colocation, tenant, stateVolu
     throw new Error(`emit-compose: bundle "${b.name}" is perTenant and declares ${edge.map((p) => `port "${p.name}"`).join(", ")} with expose = "edge", and one host port cannot serve every tenant's instance. Reach the tenants through the bundle that dispatches to them, or declare the port expose = "cluster" (ADR-0078)`);
   }
   if (edge.length > 0) attached.set("ports", edge.map((p) => quoted(publishedPort(p.hostPort, p.port))));
-  if (ext.httpPort > 0 && !edge.some((p) => p.port === ext.httpPort)) {
-    // The bundle's own port row for this listener, when it declares one.
-    const row = (b.ports ?? []).find((p) => (p.socket ?? "") === "" && p.port === ext.httpPort);
-    svc.note(row
-      ? `not published: port "${row.name}" (${ext.httpPort}) is exposed "${row.expose || "none"}", so it is reached through the connections to this bundle only. expose = "edge" publishes it on ${PUBLISH_ADDRESS}`
-      : `not published: httpPort ${ext.httpPort} is reached through the connections to this bundle only. A [[bundles.ports]] row for it with expose = "edge" publishes it on ${PUBLISH_ADDRESS}`);
+  for (const p of (b.ports ?? []).filter((port) => !isSocketPort(port) && port.expose !== "edge")) {
+    svc.note(
+      `not published: port "${p.name}" (${p.port}) is exposed ` +
+        (isExposed(p) ? `"${p.expose}", so it is reached through the connections to this bundle only` : `"none", so no connection reaches it`) +
+        `. expose = "edge" publishes it on ${PUBLISH_ADDRESS}`,
+    );
   }
 
   const mounts = socketMountsFor(serviceName, udsPlan).map((d) => `${d.volume}:${d.dir}`);

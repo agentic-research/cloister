@@ -43,11 +43,6 @@ import { checkableBundle, publishedPorts } from "./connections.mjs";
 /** Host address of every edge listener. Loopback only, never all interfaces. */
 export const EDGE_HOST = "127.0.0.1";
 
-/** True when the port is published on the host by `up`. */
-export function isEdge(port) {
-  return port?.expose === "edge";
-}
-
 /**
  * The edge ports of the bundles `up` starts in `env`, with the bind socket
  * each relays to. `port` is the host port it is published on: the one

@@ -428,7 +428,8 @@ It may instead name the unix socket the bundle listens on: exactly one of
 `port` and `socket`. An external bundle's `ipcSocket` and `httpPort` state the same facts,
 a socket listener and a TCP one. To keep one source per listener, each is read
 as a port row, unless the bundle already declares a row for the same listener
-(the same number, or the same socket), which is then that listener. A
+(the same number, or the same socket), which is then that listener. *(§12 has
+each file declare its rows instead, and §22 retires both fields.)* A
 connection's `appProtocol` must equal its target port's (ADR-0069 §2), so the
 migration declares what each socket speaks; ADR-0030 §A4's `x-<vendor>-*` form
 covers a protocol that is not blessed.
@@ -567,7 +568,8 @@ network is named `edge-<from>-<to>` where it was `wire-<from>-<to>`.
 would each be read as a port row. They are not: a port row has a name and an
 `appProtocol`, and neither field states either, so reading one would mean
 guessing both. A connection targets a declared row. A declared row at the
-`ipcSocket` path, or the `httpPort` number, is that listener: one bind. The
+`ipcSocket` path, or the `httpPort` number, is that listener: one bind (*§22
+retires both fields*). The
 parser's refusal of a wire prints the rows to write, with the socket or number
 filled in, and says when the target needs a port row and what it must state.
 
@@ -622,7 +624,9 @@ grant its service bindings only as external services, and say so.
 `cluster.capnp`, which never renumbers (ADR-0004), and are always empty: the
 parser refuses a `[[wires]]` row or key, `cluster-to-toml` refuses a cluster
 that carries one, and so does `validateCluster`. The published cluster.toml
-schema no longer defines `wires`.
+schema no longer defines `wires`. *(Since 2026-12-28 Inv 9's rule is the
+parser's, and `validateCluster` is gone: [ADR-0025](0025-bidi-toml-pipeline.md),
+amended.)*
 
 ### 13. Amendment (2026-12-04): one name per connection, bound
 
@@ -1219,6 +1223,13 @@ recipes do not yet. Holding them to it is ADR-0090 §8's.
 its connection's binding. What this section decides holds for an input that
 runs in none, as canonical-hours does (`CANONICAL_HOURS_MCP`).
 
+*Amended 2026-12-29:* `cloister init`, `cluster generate` and `cluster up` say
+which inputs run in no bundle, on standard error (`unplacedInputs`, beside
+`inputBindings`). A cluster that declared one started with every bundle up,
+served none of that input's tools, and said nothing of it. It is no refusal,
+since a run on this host gives such an input its address
+(`task serve:local`).
+
 ### 18. Amendment (2026-12-10): a request through a connection is addressed to what its host dials
 
 **What was wrong.** A Worker reaches a binding with a request, and workerd
@@ -1522,6 +1533,50 @@ definition with one and write a file with another. The port is dialled from
 every network namespace of the cluster, and the daemon is killed and serves
 again.
 
+### 22. Amendment (2026-12-29): a port row alone says where a bundle listens
+
+**What was wrong.** A bundle could say where it listens twice: in a
+`[[bundles.ports]]` row, and in `httpPort` or `ipcSocket` of its
+`[bundles.external]`. §9 meant to read each field as a row. §12 found that it
+can't be: a row has a name, says what is spoken there and who may reach it, and
+neither field states any of these. So a connection is to a row, and the fields
+stayed beside it.
+
+Every `httpPort` a shipped cluster wrote was the number of one of its bundle's
+rows, and no placement opened a port for it. Its readers held it to the row (the
+render of the gateway's config, and Inv 19), compared it with what the bundle's
+producer declares (Inv 14), wrote a note in the compose file, or ran a Worker
+there (`task cluster:dev`). `ipcSocket` alone did one thing: compose mounted the
+socket's directory into the bundle that binds it, as it does for a row.
+
+**What changes.** Both fields are retired. The parser refuses a file that writes
+one, and says for each bundle which row states the listener already, or that one
+is to be declared. `cluster.capnp` keeps them for their ordinals (ADR-0004).
+
+- A bundle that binds a socket no other dials declares a row for it, with
+  `expose = "none"`. Its directory is mounted into that bundle alone.
+- The compose file has a note for each TCP port it does not publish, where it
+  had one for `httpPort`'s.
+- Inv 14 holds what a producer's `server.json` says of its bundle, its
+  `httpPort` and `ipcSocket` ([ADR-0041](0041-image-publish-contract.md)), to
+  the bundle's rows. Those two are the producer's words about its image, and
+  stay.
+- One error says everything a file writes that it may not. The parser stopped at
+  the first retired field, and a file old enough to hold a wire holds these two
+  as well, which say what listener the wire reached.
+
+**Rejected.**
+
+- *To take a field that agrees with a row.* It changes nothing when it is right,
+  so it is one more line for each file to keep right.
+- *To write the row for the operator.* It would guess what is spoken there and
+  who may reach it, as §12 says.
+
+**What holds it.** `cli/test/cluster/listeners.test.mjs` holds the refusal, for a
+listener a row states, one no row does and a field that names none, and beside a
+wire and a misspelt key. `gen/test/cluster-toml-schema.test.mjs` holds that the
+published schema offers neither field.
+
 ## Consequences
 
 - The system cloister runs as appears in its own graph. When this was
@@ -1572,6 +1627,7 @@ again.
 | Keeping tenant instances out of each other's sockets | implemented (§5), checked against running containers in CI |
 | A connection between two compose bundles | implemented (§7), checked against running containers in CI |
 | Every wire written as a connection | implemented (§12): the parser refuses a wire and prints the connection to write |
+| Every listener written as a port row | implemented (§22): the parser refuses `httpPort` and `ipcSocket`, and says which row states each, or that one is to be declared |
 | A connection to a per-tenant bundle names its tenant | implemented under compose, for a socket port (§12) and over HTTP (§20), checked against running containers in CI |
 | Every edge shown as a wire, a peer or upward, from its two ends' tiers | implemented (§9, §10) |
 | A port served on a unix socket | implemented under compose (§11), checked against running containers in CI; refused for every other placement |

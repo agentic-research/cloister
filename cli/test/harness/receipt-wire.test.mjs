@@ -23,7 +23,6 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, generateKeyPairSync, randomBytes } from "node:crypto";
 import { createReadStream, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -39,21 +38,10 @@ import { openReceiptLog } from "../../../src/harness-shim/receipt-log.ts";
 import { base64Encode, base64UrlEncode } from "../../../src/wire/base64.ts";
 import { canonicalRequestBytes } from "../../../src/wire/lease-envelope.ts";
 import { verifyReceiptPLive } from "../../../src/wire/receipt-verify.ts";
+import { freePorts } from "../cluster/free-ports.mjs";
 
 /** This checkout, whose emitter the Worker answers through. */
 const REPO = fileURLToPath(new URL("../../..", import.meta.url));
-
-/** A loopback port no process holds now. */
-function freePort() {
-  return new Promise((done, fail) => {
-    const server = createServer();
-    server.once("error", fail);
-    server.listen(0, "127.0.0.1", () => {
-      const { port } = /** @type {import("node:net").AddressInfo} */ (server.address());
-      server.close(() => done(port));
-    });
-  });
-}
 
 /** The Worker: each answer it gives goes through the gateway's emitter, signed by the key it is given. */
 function workerSource() {
@@ -111,8 +99,7 @@ test("a receipt the gateway makes verifies over the answer a peer of a run's wra
     JSON.stringify({ latest: installed.version, lastUpdate: Date.now() }));
   const env = { ...wranglerEnvironment({ HOME: home, PATH: process.env.PATH ?? "" }, dirs), ...ENV_FILE_SETTINGS };
 
-  const port = await freePort();
-  const inspectorPort = await freePort();
+  const [port, inspectorPort] = await freePorts(2);
   const child = spawn(process.execPath, [
     installed.bin, "dev", "--config", join(worker, "wrangler.toml"), ...envFileArgs([variables]),
     "--ip", "127.0.0.1", "--port", String(port), "--inspector-port", String(inspectorPort),

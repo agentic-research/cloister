@@ -13,7 +13,7 @@ import { checkableBundle, parseTomlToCluster } from "../../lib/cluster/toml-to-c
 import { clusterToToml } from "../../lib/cluster/cluster-to-toml.mjs";
 import { emitCompose } from "../../lib/cluster/emit-compose.mjs";
 import { knativeWorkload, kubernetesWorkload } from "../../lib/cluster/emit-workload.mjs";
-import { CPU_PERIOD_US, LIMIT_FIELDS, limitUnit, limitValue, readQuantity, sameQuantity } from "../../lib/cluster/limits.mjs";
+import { CPU_PERIOD_US, LIMIT_FIELDS, limitUnit, limitValue, readQuantity } from "../../lib/cluster/limits.mjs";
 import { loadClusterSchema } from "../../lib/cluster/cluster-schema.mjs";
 import { buildLaunchPlan, planLimits } from "../../commands/runtime-plan.mjs";
 import { tableAdmits } from "../fixtures/platform-admits-table.mjs";
@@ -55,6 +55,8 @@ const exact = (text) => {
 };
 
 // ── One exact number ─────────────────────────────────────────────────────
+
+const sameQuantity = (a, b) => a.num * b.den === b.num * a.den;
 
 test("two texts that name the same number are the same value", () => {
   for (const [a, b] of [
@@ -146,8 +148,10 @@ test("cluster.toml is refused for a limit that is not exact, naming the bundle a
     parseTomlToCluster(toml({ limits: 'cpus = "2"' })),
     /cluster\.toml declares "bundles\[\d+\]\.external\.limits\.cpus", which the cluster\.toml schema does not define/,
   );
-  const notATable = toml().replace('executionMode = "process"', 'executionMode = "process"\nlimits = "2"');
-  await assert.rejects(parseTomlToCluster(notATable), /\[bundles\.external\] limits must be a table/);
+  for (const written of ['"2"', "1979-05-27"]) {
+    const notATable = toml().replace('executionMode = "process"', () => `executionMode = "process"\nlimits = ${written}`);
+    await assert.rejects(parseTomlToCluster(notATable), /\[bundles\.external\] limits must be a table/, written);
+  }
 });
 
 test("the round trip keeps limits as written, and writes nothing for none", async () => {

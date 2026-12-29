@@ -18,10 +18,12 @@ ignore = [
   # LLO moving off keyring 3 / zbus 4, tracked as ley-line-open-275db8. Present
   # on cloister main before the v0.21.1 adoption.
   #
-  # A vulnerability, medium (5.5), fixed in zbus 6.9.0: a message with a header
-  # field zbus does not know ends the connection it arrives on. What that ends
-  # here is one read of a key (threat model §17, row 17.14).
+  # Vulnerabilities, each medium (5.5): what a message on the session bus can do
+  # to a program that reads one with zbus 4 (0724, 0740) and zvariant 4 (0741).
+  # What that touches here is a read of a key (threat model §17, row 17.14).
   "RUSTSEC-2026-0724",
+  "RUSTSEC-2026-0740",
+  "RUSTSEC-2026-0741",
   # Unmaintained (informational, not a vulnerability).
   "RUSTSEC-2026-0370",
   "RUSTSEC-2026-0371",

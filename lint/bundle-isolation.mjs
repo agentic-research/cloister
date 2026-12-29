@@ -84,10 +84,16 @@
 //           sends the key helper, KEK_HELPER_TOKEN, when the host declares
 //           it (ADR-0019, amended 2026-12-23).
 //
-//   Inv 3 — Every bundle in cluster.toml MUST declare a tier AND, if
-//           tier=hypervisor, a non-empty hypervisorRationale per math-
-//           friend gap 1. The capnp schema enforces tier presence; the
-//           rationale gate makes tier promotion a code-review event.
+//   Inv 3, 6, 8 and 9 — The parser's, for every cluster it reads, since
+//           cluster.toml alone decides them (ADR-0025, amended
+//           2026-12-28): what a bundle's tier asks of it
+//           (cli/lib/cluster/isolation.mjs), the bundle an input runs in
+//           and the tier it says it has (`inputHosts`, hosts.mjs), and
+//           that a tenant reaches a bundle that runs once per tenant
+//           (`assertTenants`, connections.mjs). The rail reads clusters
+//           the parser has read, and the numbers are not used again. Nor is
+//           11: it held the confinement grants a bundle declared to LLO's
+//           schema, and no cluster.toml writes one (ADR-0078 §9).
 //
 //   Inv 4 — Cluster-tier bundles' service bindings MUST resolve to one
 //           of two legitimate targets:
@@ -115,9 +121,9 @@
 //           a service binding to another hypervisor without ever
 //           appearing in the declared graph. Inv 5 closes that.
 //
-// The four checks that read edges (Inv 4, 5, 7, 9) read connections and
-// the env rows bound to them. Those were `[[wires]]` rows until ADR-0075
-// §9 wrote every wire as a connection: a wire's `binding` is the env row.
+// The three checks that read edges (Inv 4, 5, 7) read connections and the
+// env rows bound to them. Those were `[[wires]]` rows until ADR-0075 §9
+// wrote every wire as a connection: a wire's `binding` is the env row.
 //
 // Hypervisor-tier bundles get a pass on Inv 1, 2, 4 and 17 because they
 // are the bundles ADR-0011's three-criterion test puts in charge of
@@ -135,7 +141,7 @@
 // such name is declared by hand, each binding to an `external` or `network`
 // service is named in cluster.toml, no external service is bound under two
 // names, and the config carries no address of its own, as an external
-// service's or as a URL. Inv 6-18 are described where they are checked.
+// service's or as a URL. Inv 7, 10 and 12-18 are described where they are checked.
 //
 // A Worker is joined to a bundle by host and name (ADR-0089 §2): the config
 // is one bundle's workerd, and holds that bundle's own Worker and the Workers
@@ -228,15 +234,13 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { resolve, dirname, relative } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
-import { isCanonicalAbsolutePath, isCanonicalPrefix } from "../cli/lib/canonical-path.mjs";
-import { declaredDimensions } from "../cli/lib/cluster/confinement.mjs";
-import { CONFINEMENT_VERSION } from "../cli/lib/harness/confinement-lattice.mjs";
-import { UnsupportedSchemaError, validate as validateJsonSchema } from "../cli/lib/runtime/json-schema-subset.mjs";
+import { isRecord } from "../src/wire/json-object.ts";
+import { isCanonicalAbsolutePath } from "../cli/lib/canonical-path.mjs";
 import { linkedImages, ociPins } from "../cli/lib/oci-artifact.mjs";
 import { assertHosts, envRowsOf, gatewayValueRows, hostNameIn, inputHosts, insideHost, isHosted } from "../cli/lib/cluster/hosts.mjs";
-import { isServiceTarget } from "../cli/lib/cluster/connections.mjs";
+import { isServiceTarget, isSocketPort } from "../cli/lib/cluster/connections.mjs";
 import { STATE_PATH, stateName } from "../cli/lib/cluster/state.mjs";
 import { GATEWAY_CONFIG_FILE, HELPER_TOKEN_BINDING, KEY_SOURCE_BINDING, keySourceVariable } from "../cli/lib/cluster/gateway-config.mjs";
 import { GATEWAY_WORKER, gatewayHost } from "../cli/lib/cluster/gateway-host.mjs";
@@ -247,7 +251,7 @@ import { renderGateway } from "../cli/lib/cluster/generate.mjs";
 import { parseTomlToCluster } from "../cli/lib/cluster/toml-to-cluster.mjs";
 import { UNWIRED_ADDRESS, configConnections, configHost, inputBindings } from "../cli/lib/cluster/workerd-bindings.mjs";
 import { NO_NETWORK_SERVICE, noNetworkServiceValue } from "../cli/lib/cluster/workerd-no-network.mjs";
-import { recipeNames } from "../gen/recipes.mjs";
+import { clusterDirectories, loadCluster } from "./lib/clusters.mjs";
 import { namedExits, retiredLabel, staleCitations } from "./lib/citations.mjs";
 import { trackedFiles } from "./lib/tracked-files.mjs";
 import { dateProblems, flagsAt } from "./lib/workerd-flags.mjs";
@@ -269,45 +273,11 @@ const REPO = process.cwd();
 // against it rather than against the working directory, which a test sets to
 // a scratch tree (Inv 15).
 const SOURCE_REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-// The schema of the confinement/v1 release cloister pins, which every facet's
-// document is held to (Inv 11). gen/vendor-llo-spec.mjs vendors it, and CI's
-// llo-checked job holds it to LLO at the tag.
-const CONFINEMENT_SCHEMA = resolve(SOURCE_REPO, "test/fixtures/llo-confinement-v1/confinement.schema.json");
 
 // What a service of the evaluated config is: the member of workerd's Service
 // union it sets ("worker", "network", "external", "disk"), or "unspecified".
 function serviceKind(serviceEntry) {
   return Object.keys(serviceEntry ?? {}).find((key) => key !== "name") ?? "unspecified";
-}
-
-// Load the cluster object from `src/generated/cluster.ts` via dynamic
-// import. cluster.ts is the canonical derived artifact (ADR-0025); the
-// drift gate `task cluster:ts:check-drift` ensures it matches the
-// authoritative cluster.toml.
-//
-// Node strips the file's types as it imports it.
-//
-// CLUSTER_TS env-var overrides the default path — used by the test
-// harness to point at a synthesized fixture.
-async function loadCluster() {
-  const clusterTsPath = process.env.CLUSTER_TS ?? resolve(REPO, "src/generated/cluster.ts");
-  if (!existsSync(clusterTsPath)) {
-    throw new Error(
-      `cluster source not found at ${clusterTsPath} — run \`task cluster:ts\` ` +
-        `(or set CLUSTER_TS to point at a generated cluster.ts)`,
-    );
-  }
-  try {
-    const mod = await import(pathToFileURL(clusterTsPath).href);
-    if (!mod.cluster) {
-      throw new Error(`${clusterTsPath} does not export 'cluster'`);
-    }
-    return mod.cluster;
-  } catch (e) {
-    throw new Error(
-      `failed to load cluster source from ${clusterTsPath}: ${e.message}`,
-    );
-  }
 }
 
 /** A failure of the toolchain the rail runs on, not of what it reads: exit 2. */
@@ -451,13 +421,12 @@ function checkInvariant18(cluster, host, template, config, violations) {
 //   (c) an edge inside a host whose config this rail does not read is
 //       refused. The graph reads it `none`, since nothing renders the config
 //       its binding would be in, so it is declared and carried by nothing;
-//   (d) every listener the host declares is a socket the config serves: each
-//       `[[bundles.ports]]` row, its `ipcSocket` and its `httpPort`. A caller
+//   (d) every port the host declares is a socket the config serves. A caller
 //       sent to one the config does not serve reaches nothing, and a
-//       placement gives it what the process never uses: compose mounts an
-//       `ipcSocket`'s directory into the container. (b) holds the config to
-//       the declaration, and (d) the declaration to the config, so the two
-//       name the same listeners.
+//       placement gives it what the process never uses: compose mounts a
+//       socket's directory into the container. (b) holds the config to the
+//       declaration, and (d) the declaration to the config, so the two name
+//       the same listeners.
 //
 // What the process opens beside its config (workerd's `--debug-port`, for
 // one) is on its command line, which cluster.toml declares and the graph
@@ -570,9 +539,8 @@ function checkInvariant19(cluster, host, template, config, violations) {
   const regenerate = `The file is not what cluster.toml renders: run \`cloister cluster generate\`.`;
   const own = byName.get(host);
   const ports = own.ports ?? [];
-  const declaredPorts = ports.length === 0
-    ? "no port"
-    : ports.map((p) => `"${p.name}" (${(p.socket ?? "") !== "" ? `socket ${p.socket}` : p.port})`).join(", ");
+  const portNamed = (p) => `"${p.name}" (${isSocketPort(p) ? `socket ${p.socket}` : p.port})`;
+  const declaredPorts = ports.length === 0 ? "no port" : ports.map(portNamed).join(", ");
   sockets.forEach((socket, i) => {
     const what = `lint-bundle-isolation: socket ${JSON.stringify(socket.name ?? "")} (sockets[${i}]) in ${GATEWAY_CONFIG_FILE}`;
     const serves = typeof socket.service === "string" ? socket.service : socket.service?.name;
@@ -585,8 +553,8 @@ function checkInvariant19(cluster, host, template, config, violations) {
     }
     const address = socketAddress(socket.address);
     const held = "path" in address
-      ? ports.some((p) => (p.socket ?? "") !== "" && p.socket === address.path)
-      : "port" in address && ports.some((p) => (p.socket ?? "") === "" && p.port === address.port);
+      ? ports.some((p) => isSocketPort(p) && p.socket === address.path)
+      : "port" in address && ports.some((p) => !isSocketPort(p) && p.port === address.port);
     if (held) return;
     violations.push(
       `${what} ` +
@@ -598,30 +566,21 @@ function checkInvariant19(cluster, host, template, config, violations) {
     );
   });
 
-  // (d) every listener the host declares is a socket the config serves. A
-  // listener is a path or a port number, compared as written, as in (b).
-  const ext = own.kind?.external ?? {};
-  const listeners = new Map();
-  const listen = (key, field) => listeners.set(key, [...(listeners.get(key) ?? []), field]);
-  for (const p of ports) {
-    if ((p.socket ?? "") !== "") listen(`unix:${p.socket}`, `port "${p.name}" (socket ${p.socket})`);
-    else listen(`tcp:${p.port}`, `port "${p.name}" (${p.port})`);
-  }
-  if ((ext.ipcSocket ?? "") !== "") listen(`unix:${ext.ipcSocket}`, `ipcSocket ${JSON.stringify(ext.ipcSocket)}`);
-  if ((ext.httpPort ?? 0) > 0) listen(`tcp:${ext.httpPort}`, `httpPort ${ext.httpPort}`);
+  // (d) every port the host declares is a socket the config serves, compared
+  // as written, as in (b).
   const served = new Set(sockets.flatMap((socket) => {
     const address = socketAddress(socket.address);
     return "path" in address ? [`unix:${address.path}`] : "port" in address ? [`tcp:${address.port}`] : [];
   }));
-  for (const [key, fields] of listeners) {
-    if (served.has(key)) continue;
+  for (const p of ports) {
+    if (served.has(isSocketPort(p) ? `unix:${p.socket}` : `tcp:${p.port}`)) continue;
     violations.push(
-      `lint-bundle-isolation: "${host}" declares ${fields.join(" and ")}, and no socket in ${GATEWAY_CONFIG_FILE} listens there ${cite}. ` +
-      `A caller sent there reaches nothing. What "${host}" declares it listens on is what its config serves: the render ` +
-      `writes a socket for each [[bundles.ports]] row, and refuses an ipcSocket or httpPort that is none of them. ${regenerate}`,
+      `lint-bundle-isolation: "${host}" declares port ${portNamed(p)}, and no socket in ` +
+      `${GATEWAY_CONFIG_FILE} listens there ${cite}. A caller sent there reaches nothing. The render writes a socket for each ` +
+      `[[bundles.ports]] row. ${regenerate}`,
     );
   }
-  return { edges, hosted: hostedBundles.length, sockets: sockets.length, listeners: listeners.size };
+  return { edges, hosted: hostedBundles.length, sockets: sockets.length, listeners: ports.length };
 }
 
 /**
@@ -715,7 +674,6 @@ function checkInvariant21(config, unset, violations) {
  * @returns {string[]}
  */
 function differingPaths(a, b, at = "") {
-  const isRecord = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
   if (!isRecord(a) || !isRecord(b)) return isDeepStrictEqual(a, b) ? [] : [at];
   return [...new Set([...Object.keys(a), ...Object.keys(b)])]
     .sort()
@@ -1154,112 +1112,6 @@ function checkInvariant2Token(host, violations) {
   return declared;
 }
 
-function checkInvariant3(cluster, violations) {
-  for (const b of cluster.bundles ?? []) {
-    if (!b.tier) {
-      violations.push(
-        `lint-bundle-isolation: bundle "${b.name}" in cluster.toml missing ` +
-        `tier classification — Inv 3, ADR-0011.`,
-      );
-      continue;
-    }
-    if (b.tier !== "hypervisor" && b.tier !== "cluster") {
-      violations.push(
-        `lint-bundle-isolation: bundle "${b.name}" has unknown tier ` +
-        `"${b.tier}" — must be "hypervisor" or "cluster" (Inv 3, ADR-0011).`,
-      );
-      continue;
-    }
-    // Per math-friend gap 1: tier=hypervisor inherits Inv 1 / Inv 2 /
-    // Inv 4 exemptions, so promotion to hypervisor needs an explicit
-    // justification visible in code review.
-    if (b.tier === "hypervisor") {
-      const rationale = b.hypervisorRationale ?? "";
-      if (rationale.trim().length === 0) {
-        violations.push(
-          `lint-bundle-isolation: bundle "${b.name}" is tier=hypervisor ` +
-          `but hypervisorRationale is empty — Inv 3, ADR-0011 three-` +
-          `criterion test. Promotion to hypervisor inherits the Inv 1/2/4 ` +
-          `exemptions and must be explicitly justified in the manifest. ` +
-          `Add a non-empty hypervisorRationale = "..." field explaining ` +
-          `(a) the trust-mediation role, (b) the multi-bundle blast ` +
-          `radius, and (c) the singleton property.`,
-        );
-      }
-    }
-  }
-}
-
-/**
- * Invariant 6 (ADR-0030 §A5, ADR-0089 §5): every input's host is read by
- * the parser's own function, `inputHosts`: the bundle its `tenancy.host`
- * names, or else the bundle of its own name. An input with neither runs
- * outside the cluster, and nothing places it on the gateway (§5, amended
- * 2026-12-08). This rail reads the cluster as given, so what that function
- * refuses (a retired key with a value, a host that is no bundle, inputs that
- * say they share a host and do not run in one) is a violation here too.
- *
- * An input's trusted tier is its host's:
- *
- *   - tenancy.trustedTier = true   → the input runs in a hypervisor-tier
- *                                    bundle (trusted-tier bundles carry
- *                                    hypervisor-layer bindings per
- *                                    ADR-0013). An input that runs in no
- *                                    bundle of the cluster has no tier to be
- *                                    trusted with.
- *   - tenancy.trustedTier = false  → the input does not run in a
- *                                    hypervisor-tier bundle (tool-bundle
- *                                    workers are sandboxed per the
- *                                    slice-grant model).
- *
- * Every input is held to it however its host was read: declared, by name,
- * or shared with another input. None is exempt.
- *
- * Skipped (no-op) when the cluster has no inputs declared.
- */
-function checkInvariant6(cluster, violations) {
-  const bundles = cluster.bundles ?? [];
-  const bundleByName = new Map(bundles.map((b) => [b.name, b]));
-  const { hosts, problems } = inputHosts(cluster.inputs ?? [], bundles);
-  for (const p of problems) violations.push(`lint-bundle-isolation: ${p}. Inv 6, ADR-0030 §A5.`);
-
-  for (const input of cluster.inputs ?? []) {
-    const trustedTier = input.tenancy?.trustedTier === true;
-    const host = hosts.get(input.name);
-    if (host === undefined) {
-      if (trustedTier) {
-        violations.push(
-          `lint-bundle-isolation: input "${input.name}" declares ` +
-          `tenancy.trustedTier=true but runs in no bundle of the cluster ` +
-          `(no tenancy.host, and no bundle named "${input.name}"). The tier ` +
-          `is its host's: name a hypervisor-tier host, or remove trustedTier. ` +
-          `Inv 6, ADR-0030 §A5.`,
-        );
-      }
-      continue;
-    }
-    const tier = bundleByName.get(host)?.tier;
-    if (trustedTier && tier !== "hypervisor") {
-      violations.push(
-        `lint-bundle-isolation: input "${input.name}" declares ` +
-        `tenancy.trustedTier=true but runs in "${host}", whose tier is ` +
-        `"${tier}". Trusted-tier inputs MUST run in a hypervisor-tier ` +
-        `bundle per ADR-0013 / threat-model §13.7.4. Inv 6, ADR-0030 §A5.`,
-      );
-    }
-    if (!trustedTier && tier === "hypervisor") {
-      violations.push(
-        `lint-bundle-isolation: input "${input.name}" runs in "${host}" ` +
-        `(a hypervisor-tier bundle) but tenancy.trustedTier is not true. ` +
-        `Either flip trustedTier to acknowledge the trust grant, or move ` +
-        `the input to a cluster-tier bundle. Its host is ${
-          (input.tenancy?.host ?? "") !== "" ? "declared (tenancy.host)" : "the bundle of its name"
-        }. Inv 6, ADR-0030 §A5.`,
-      );
-    }
-  }
-}
-
 /**
  * The names bundles read through connections (ADR-0075 §9): every env row
  * bound to a connection, with the connection. What a `[[wires]]` row's
@@ -1351,7 +1203,7 @@ function checkInvariant7(cluster, bindings, violations) {
   }
   const perTenant = new Set(bundles.filter((b) => b.perTenant === true).map((b) => b.name));
   // The bundles inputs run in, read as the parser reads them (`inputHosts`,
-  // ADR-0089 §5). Inv 6 reports what that reading refuses.
+  // ADR-0089 §5), which refuses what that reading does.
   const { byHost } = inputHosts(inputs, bundles);
 
   for (const route of tenantDispatchRoutes) {
@@ -1393,108 +1245,9 @@ function checkInvariant7(cluster, bindings, violations) {
   }
 }
 
-/**
- * Invariant 8 (ADR-0034 / cloister-cedcf3 Phase 2): a bundle declaring
- * `perTenant = true` MUST have a `tenantDispatch` route declared in
- * `cluster.routes`. Otherwise the per-tenant declaration is a no-op —
- * the operator asked for tenant-scoped instances but provided no way to
- * route external traffic to them.
- *
- * Stricter sub-check: if a `tenantDispatch` route exists, at least ONE
- * of its tenants' `binding` values SHOULD reach the perTenant bundle.
- * This invariant implements only the existence check; Inv 9 walks the
- * binding → connection → bundle chain.
- *
- * Per `docs/reference/tenancy-model.md`. The substrate's `perTenant`
- * field (cluster.capnp Bundle.perTenant @8) signals to emit-compose
- * Phase 2 that one container per tenant should be emitted; this lint
- * catches the typo / forgotten-route case at the manifest layer instead
- * of surfacing as silent absence at boot.
- *
- * Skipped (no-op) when no perTenant bundles exist (pre-cedcf3
- * deployments are back-compat by construction).
- */
-function checkInvariant8(cluster, violations) {
-  const bundles = cluster.bundles ?? [];
-  const perTenantBundles = bundles.filter((b) => b.perTenant === true);
-  if (perTenantBundles.length === 0) return; // no-op for non-multi-tenant
-
-  const routes = cluster.routes ?? [];
-  const hasTenantDispatch = routes.some((r) => r.kind?.tenantDispatch);
-  if (!hasTenantDispatch) {
-    for (const b of perTenantBundles) {
-      violations.push(
-        `lint-bundle-isolation: bundle "${b.name}" declares perTenant = true but ` +
-        `cluster.routes has NO tenantDispatch route — Inv 8, ADR-0034 / cloister-cedcf3. ` +
-        `Add a [[routes]] entry with kind = "tenantDispatch" OR remove the ` +
-        `perTenant flag from this bundle.`,
-      );
-    }
-  }
-}
-
-/**
- * Invariant 9 (ADR-0034 / cloister-cedcf3 Phase 2 piece 3): each
- * perTenant=true bundle must be the target of at least one connection
- * bound to an env row whose name appears as a `tenantDispatch` row's
- * `binding`. Otherwise the perTenant declaration is reachable only via
- * direct in-cluster bindings — external traffic can't dispatch to a
- * per-tenant instance of the bundle.
- *
- * The chain Inv 9 enforces:
- *
- *   tenantDispatch row.binding ──► an env row of that name, bound to a connection
- *                                   └─► a target of that connection == this perTenant bundle
- *
- * Without this chain, an operator might declare `perTenant=true` and a
- * tenantDispatch route, but point their tenantDispatch rows at a
- * DIFFERENT bundle. Inv 8 catches the no-route case; Inv 9 catches the
- * wrong-route case.
- *
- * Skipped (no-op) when there are no perTenant bundles OR no
- * tenantDispatch routes (Inv 8 covers those edges).
- */
-function checkInvariant9(cluster, bindings, violations) {
-  const bundles    = cluster.bundles ?? [];
-  const routes     = cluster.routes ?? [];
-  const perTenantBundles = bundles.filter((b) => b.perTenant === true);
-  const tenantDispatchRoutes = routes.filter((r) => r.kind?.tenantDispatch);
-
-  // Both sides empty → Inv 8 handles edges; here just no-op.
-  if (perTenantBundles.length === 0) return;
-  if (tenantDispatchRoutes.length === 0) return; // Inv 8 already flagged
-
-  // Build the set of bindings referenced by any tenantDispatch row.
-  const dispatchedBindings = new Set();
-  for (const route of tenantDispatchRoutes) {
-    const tenants = route.kind.tenantDispatch.tenants ?? [];
-    for (const row of tenants) {
-      if (row.binding) dispatchedBindings.add(row.binding);
-    }
-  }
-
-  // For each perTenant bundle, find at least one connection that targets
-  // it AND is bound to an env row named in dispatchedBindings.
-  for (const b of perTenantBundles) {
-    const incoming = bindings.filter((x) => x.to.includes(b.name));
-    const matching = incoming.find((x) => dispatchedBindings.has(x.binding));
-    if (!matching) {
-      const tenantBindingsList = Array.from(dispatchedBindings).sort().join(", ");
-      const incomingBindingsList = incoming.map((x) => x.binding).sort().join(", ") || "(none)";
-      violations.push(
-        `lint-bundle-isolation: perTenant=true bundle "${b.name}" is the target of no connection ` +
-        `bound to an env row named by a tenantDispatch row's binding — Inv 9, ADR-0034 / cloister-cedcf3. ` +
-        `tenantDispatch bindings: [${tenantBindingsList}]; env rows bound to connections to this bundle: [${incomingBindingsList}]. ` +
-        `Either point a tenantDispatch row's binding at one of those env rows, or add a connection ` +
-        `to this bundle and an env row bound to it named as a tenantDispatch row's binding (ADR-0075 §9).`,
-      );
-    }
-  }
-}
-
 function checkInvariant4(workerSvc, tier, bundleName, cluster, services, bindings, violations) {
   if (tier !== "cluster") return;
-  if (!bundleName) return; // already flagged by tier defaulting + Inv 3
+  if (!bundleName) return; // a Worker no bundle names, which the walk warns of
   const connected = connectionBindingNames(bindings, bundleName);
   // External-server-backed bindings (cloister-b65a20). A service binding
   // whose target is a config.capnp service with `external = (...)` lands
@@ -1970,8 +1723,7 @@ function loadOci(lockfile, warnings) {
  */
 function checkInvariant10(cluster, ociByInput, warnings, ociByBundle = new Map()) {
   // bundle name → the inputs that run in it, read as the parser reads them
-  // (`inputHosts`, ADR-0089 §5). Inv 6 reports what that reading refuses;
-  // Inv 10 stays warn-level and uses the hosts it could read.
+  // (`inputHosts`, ADR-0089 §5), which refuses what that reading does.
   const { byHost: inputsByBundle } = inputHosts(cluster.inputs ?? [], cluster.bundles ?? []);
   for (const b of cluster.bundles ?? []) {
     if (!("external" in b.kind)) continue;
@@ -2066,133 +1818,6 @@ function checkInvariant10(cluster, ociByInput, warnings, ociByBundle = new Map()
 }
 
 /**
- * The confinement/v1 document a bundle's confinement facet means, and the
- * facet's fields it leaves out, which no check of the document covers.
- *
- * The facet mirrors the document field for field (manifest/cluster.capnp) and
- * differs in how it writes absence. capnp has no optional field, so the facet
- * writes "none" as a default: `bind = 0` is no listener, `address = ""` is
- * 127.0.0.1, `mode = ""` is read-only, `credentialSource = ""` is no keystore,
- * and an empty list allows nothing. The document writes each by leaving it
- * out: §2's bare-string entry, §4's omitted `port`, §5's omitted field. So a
- * dimension the facet does not declare (`declaredDimensions`, the reading the
- * round trip omits one by) is left out, and every other value is carried as
- * written, for the schema to judge: a port that names an address and no bind
- * is a grant to bind port 0, which §4 refuses.
- */
-function confinementDocument(facet) {
-  const unread = [];
-  const isTable = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
-  const others = (table, prefix, read) => {
-    for (const key of Object.keys(table)) if (!read.includes(key)) unread.push(`${prefix}${key}`);
-  };
-  const declared = new Set(declaredDimensions(facet));
-  const document = { version: CONFINEMENT_VERSION };
-  others(facet, "", ["fs", "network", "port", "credentialSource"]);
-  // A dimension written as anything but a table is carried as written, for
-  // the schema to refuse: `declaredDimensions` cannot read it.
-  const table = (name, read) => {
-    const value = facet[name];
-    if (value === undefined) return null;
-    if (!isTable(value)) {
-      document[name] = value;
-      return null;
-    }
-    others(value, `${name}.`, read);
-    return declared.has(name) ? value : null;
-  };
-
-  const fs = table("fs", ["allow"]);
-  if (fs) {
-    document.fs = {
-      allow: !Array.isArray(fs.allow) ? fs.allow : fs.allow.map((entry, i) => {
-        if (!isTable(entry)) return entry;
-        others(entry, `fs.allow[${i}].`, ["path", "mode"]);
-        const { path, mode = "" } = entry;
-        return mode === "" ? path : { path, mode };
-      }),
-    };
-  }
-  const network = table("network", ["allowHosts"]);
-  if (network) document.network = { allowHosts: network.allowHosts };
-  const port = table("port", ["bind", "address"]);
-  if (port) {
-    const { bind = 0, address = "" } = port;
-    document.port = address === "" ? { bind } : { bind, address };
-  }
-  if (declared.has("credentialSource")) document.credentialSource = facet.credentialSource;
-  return { document, unread };
-}
-
-/**
- * Inv 11 (cloister-a34edc, cloister/confinement/v1) — each bundle's
- * confinement facet means a confinement/v1 document a conforming runner
- * accepts. The rail writes the document the facet means
- * (`confinementDocument`) and validates it with ADR-0067's validator against
- * the schema of the release cloister pins (CONFINEMENT_SCHEMA), so each
- * refusal is the schema's, said as the schema says it, and none is restated
- * here: §2's absolute paths and one mode, §3's host patterns, §4's port range,
- * §5's keystore schemes. The deny-all default means `{version}`, which is
- * valid.
- *
- * The rail held §2-§5 by hand until cloister-ca2582: a copy of §5's six
- * schemes, §3's wildcard rule, §2's modes and §4's range, each free to drift
- * from the schema. Two were looser than it: a credentialSource whose remainder
- * held a newline passed, and so did a host that is no pattern at all
- * ("host:443", "a..b", "*.*.example.com").
- *
- * One rule is the prose's alone. §2 says a runner rejects a prefix that is not
- * canonical, with `.` and `..` collapsed, and the schema's AbsolutePath refuses
- * `..` and a relative path but not a `.` or empty segment. So the rail also
- * holds each path to `isCanonicalPrefix`, cloister's one reading of a
- * canonical prefix (`cli/lib/canonical-path.mjs`), which admits the trailing
- * slash the spec's canonical vector writes a directory with.
- *
- * A field `confinementDocument` does not read would be checked by nothing, so
- * it is refused. §6 unixSocket.allow is not in the facet: its grants are
- * derived from the bundle's ports and connections (ADR-0070 §4), and the
- * parser refuses one written by hand. Which of the spec's fields the facet
- * takes, declared or not, is held by lint/test/confinement-fields.test.mjs.
- */
-function checkInvariant11(cluster, violations, schema) {
-  let facets = 0;
-  let declaring = 0;
-  for (const b of cluster.bundles ?? []) {
-    const facet = b.confinement;
-    if (facet === undefined || facet === null) continue;
-    const where = `bundle "${b.name}" confinement`;
-    if (typeof facet !== "object" || Array.isArray(facet)) {
-      violations.push(`${where} is ${JSON.stringify(facet)}, not a table of the dimensions confinement/v1 names (Inv 11).`);
-      continue;
-    }
-    facets += 1;
-    if (declaredDimensions(facet).length > 0) declaring += 1;
-    const { document, unread } = confinementDocument(facet);
-    for (const field of unread) {
-      violations.push(`${where}: confinement.${field} is a field Inv 11 does not read, so no check of the document it means covers it (Inv 11).`);
-    }
-    let errors;
-    try {
-      errors = validateJsonSchema(document, schema);
-    } catch (e) {
-      if (e instanceof UnsupportedSchemaError) throw new ToolchainError(`Inv 11 cannot read the pinned confinement/v1 schema: ${e.message}`);
-      throw e;
-    }
-    for (const error of errors) {
-      violations.push(`${where} means a confinement/v1 document the pinned schema refuses: ${error} (Inv 11).`);
-    }
-    const allow = document.fs?.allow;
-    for (const entry of Array.isArray(allow) ? allow : []) {
-      const path = entry !== null && typeof entry === "object" ? entry.path : entry;
-      if (typeof path === "string" && !isCanonicalPrefix(path)) {
-        violations.push(`${where}: fs.allow ${JSON.stringify(path)} is not an absolute canonical prefix (Inv 11, confinement/v1 §2).`);
-      }
-    }
-  }
-  return { facets, declaring };
-}
-
-/**
  * Invariant 12 (cloister-f9d473) — every Durable Object binding declared
  * on a bundle's Worker MUST resolve to a declared `durableObjectNamespaces`
  * entry. `durableObjectNamespaces` is a hardcoded list the HOST (cloister)
@@ -2200,7 +1825,7 @@ function checkInvariant11(cluster, violations, schema) {
  * Object — but until this rail, nothing checked that a binding naming a DO
  * class actually had that class declared anywhere. Grep for `durableObject`
  * in this file used to return nothing; the chain `tenantDispatch
- * row.binding → connection → bundle ← input.tenancy.host` (Inv 6-9) was enforced,
+ * row.binding → connection → bundle ← input.tenancy.host` was enforced,
  * but the parallel chain `bundle DO binding → durableObjectNamespaces
  * entry` was not. A binding whose class isn't declared resolves at
  * config-eval time (capnp doesn't cross-check this) but fails — or
@@ -2229,7 +1854,11 @@ function checkInvariant11(cluster, violations, schema) {
  */
 /**
  * Inv 13 (ADR-0048, cloister-54b834) — every external bundle declares an
- * `executionMode`, and it is one the host runtime implements.
+ * `executionMode`, and one that runs as a process names its exit. The parser
+ * holds every cluster to a mode the host runtime implements, and a process to
+ * a reason (`assertIsolation`, cli/lib/cluster/isolation.mjs). A cluster that
+ * the host runtime does not run may leave the mode out; this repository's say
+ * what each bundle is.
  *
  * The sandbox is one of ADR-0048's four tool facets, and the ADR's whole point
  * is that a facet must be declared INSIDE the boundary rather than left
@@ -2249,61 +1878,34 @@ function checkInvariant11(cluster, violations, schema) {
  * answer being kept out of the manifest.
  */
 function checkInvariant13(cluster, violations, warnings) {
-  // Kept in step with emit-host-launch-plan.mjs, which is the consumer that
-  // actually enforces these two values at launch. A third mode added there
-  // must be added here, or this rail starts rejecting a mode the runtime
-  // accepts.
-  const MODES = ["microvm", "process"];
   const exempt = [];
   for (const b of cluster.bundles ?? []) {
     if (!("external" in b.kind)) continue;
     const mode = b.kind.external.executionMode;
     if (mode === "process") {
       exempt.push(b.name);
-      // ADR-0062: "process" is an EXEMPTION from the microvm posture, not a
-      // peer of it, so it must carry a reason.
-      //
-      // Inv 13 already forced every bundle to DECLARE a mode, and that worked
-      // — before it, four of five left the facet ambient. What they declared
-      // is what this catches: the rail accepted "process" exactly as readily
-      // as "microvm", so a rail meant to surface the answer instead ratified
-      // the wrong one. Two bundles holding the cluster's highest-value secrets
-      // (the Signet master CA; the bridge cert) were unisolated with no reason
-      // recorded, and nobody had decided that — writing the field is what
-      // revealed it.
-      //
-      // Presence, not prose: a rail cannot judge whether an argument is good,
-      // only that someone was made to write one. That is enough here.
-      const rationale = b.kind.external.executionModeRationale?.trim() ?? "";
-      if (!rationale) {
+      // ADR-0062, ADR-0080: "process" is an exemption from the microvm
+      // posture, and an exemption is something to finish, so its rationale
+      // names the work that finishes it. "Structural" and "permanent" claimed
+      // that no such work existed, and both claims turned out wrong. A rail
+      // cannot judge whether an argument is good, only that its exit is named.
+      const rationale = (b.kind.external.executionModeRationale ?? "").trim();
+      if (namedExits(rationale).length === 0) {
         violations.push(
-          `bundle "${b.name}" (external) declares executionMode "process" with no ` +
-          `executionModeRationale. "process" means NO ISOLATION: per ADR-0080 it is a ` +
-          `bundle that is not yet a guest, so it must say what it needs that no guest ` +
-          `placement gives it yet, and name the work that ends the exemption. Same shape ` +
-          `as hypervisorRationale (ADR-0011).`,
+          `bundle "${b.name}" (external) runs as "process" and its executionModeRationale ` +
+          `names no exit. Per ADR-0080 a process bundle is not yet a guest, and its ` +
+          `rationale names the work that makes it one: a bead (cloister-xxxxxx), an issue ` +
+          `in a named repository (repo#N) or an ADR (ADR-NNNN) (Inv 13).`,
         );
-      } else {
-        // ADR-0080: an exemption is something to finish, so its rationale names
-        // the work that finishes it. "Structural" and "permanent" claimed that
-        // no such work existed, and both claims turned out wrong.
-        if (namedExits(rationale).length === 0) {
-          violations.push(
-            `bundle "${b.name}" (external) runs as "process" and its executionModeRationale ` +
-            `names no exit. Per ADR-0080 a process bundle is not yet a guest, and its ` +
-            `rationale names the work that makes it one: a bead (cloister-xxxxxx), an issue ` +
-            `in a named repository (repo#N) or an ADR (ADR-NNNN) (Inv 13).`,
-          );
-        }
-        const label = retiredLabel(rationale);
-        if (label) {
-          violations.push(
-            `bundle "${b.name}" (external) executionModeRationale opens with ${JSON.stringify(label)}, ` +
-            `a label ADR-0080 retires with STRUCTURAL, PERMANENT, CONTINGENT and UNDECIDED. ` +
-            `Say what the bundle needs that no guest placement gives it yet, and name the ` +
-            `exit (Inv 13).`,
-          );
-        }
+      }
+      const label = retiredLabel(rationale);
+      if (label) {
+        violations.push(
+          `bundle "${b.name}" (external) executionModeRationale opens with ${JSON.stringify(label)}, ` +
+          `a label ADR-0080 retires with STRUCTURAL, PERMANENT, CONTINGENT and UNDECIDED. ` +
+          `Say what the bundle needs that no guest placement gives it yet, and name the ` +
+          `exit (Inv 13).`,
+        );
       }
     }
     if (!mode) {
@@ -2313,12 +1915,6 @@ function checkInvariant13(cluster, violations, warnings) {
         `emit-host-launch-plan refuses to launch without it, so leaving it unset ` +
         `defers the failure to \`task runtime:plan\` instead of reporting it here ` +
         `(Inv 13, cloister-54b834).`,
-      );
-    } else if (!MODES.includes(mode)) {
-      violations.push(
-        `bundle "${b.name}" (external) declares executionMode "${mode}", which the host ` +
-        `runtime does not implement — it selects exactly and never substitutes a weaker ` +
-        `backend. Expected one of: ${MODES.join(", ")} (Inv 13).`,
       );
     }
   }
@@ -2382,11 +1978,12 @@ function checkInvariant12(workerSvc, bundleName, config, violations) {
 }
 
 /**
- * Inv 14 (cloister-d8e8fb) — a bundle's tier, kind, httpPort and ipcSocket must
- * AGREE with what the producing input declares about it.
+ * Inv 14 (cloister-d8e8fb) — a bundle's tier, kind and ports must AGREE with
+ * what the producing input declares about it: its `httpPort` is the number of
+ * one of the bundle's ports, and its `ipcSocket` the socket of one.
  *
- * cluster.toml restates these by hand for notme's two bundles, and until now
- * nothing checked them. That is the exact shape cloister-cb735c measured for
+ * cluster.toml restates these by hand for a bundle whose producer states them
+ * too, as notme does. That is the exact shape cloister-cb735c measured for
  * images: two statements of one fact, only one of which tracks the upstream.
  * Inv 10 rails the image half; this rails the rest.
  *
@@ -2405,23 +2002,22 @@ function checkInvariant14(cluster, ociByBundle, warnings) {
   for (const b of cluster.bundles ?? []) {
     const declared = ociByBundle.get(b.name);
     if (!declared) continue;
-    const ext = "external" in b.kind ? b.kind.external : null;
-
-    const rows = [
-      ["tier", b.tier, declared.declaredTier],
-      ["kind", "external" in b.kind ? "external" : Object.keys(b.kind)[0], declared.declaredKind],
-      ["httpPort", ext?.httpPort ?? null, declared.declaredHttpPort ?? null],
-      ["ipcSocket", ext?.ipcSocket || null, declared.declaredIpcSocket || null],
-    ];
-    for (const [field, ours, theirs] of rows) {
+    const ports = b.ports ?? [];
+    const quoted = (values) => values.map((value) => JSON.stringify(value)).join(", ");
+    for (const [field, says, ours, theirs] of [
+      ["tier", "tier", [b.tier], declared.declaredTier],
+      ["kind", "kind", ["external" in b.kind ? "external" : Object.keys(b.kind)[0]], declared.declaredKind],
+      ["httpPort", "port", ports.filter((p) => !isSocketPort(p) && p.port > 0).map((p) => p.port), declared.declaredHttpPort],
+      ["ipcSocket", "socket", ports.filter(isSocketPort).map((p) => p.socket), declared.declaredIpcSocket],
+    ]) {
       // Absent on either side is "not stated", not "disagrees" — a producer may
       // legitimately declare fewer facts than the operator configures.
-      if (theirs === null || theirs === undefined || theirs === "") continue;
-      if (ours === null || ours === undefined || ours === "") continue;
-      if (String(ours) === String(theirs)) continue;
+      const stated = ours.filter((value) => value !== null && value !== undefined && value !== "");
+      if (theirs === null || theirs === undefined || theirs === "" || stated.length === 0) continue;
+      if (stated.includes(theirs)) continue;
       warnings.push(
-        `bundle "${b.name}" declares ${field}=${JSON.stringify(ours)} but its producing ` +
-        `input declares ${JSON.stringify(theirs)}. Two statements of one fact, and only ` +
+        `bundle "${b.name}" declares ${says} ${quoted(stated)}, and its producing ` +
+        `input declares ${field}=${JSON.stringify(theirs)}. Two statements of one fact, and only ` +
         `the producer's tracks the upstream. If the operator's value is deliberate, it ` +
         `stays — this is a warning, not a refusal — but it should be deliberate ` +
         `(Inv 14, cloister-d8e8fb).`,
@@ -2477,34 +2073,29 @@ function checkInvariant15(cluster, violations) {
  * The cluster directories this checkout ships, each checked on its own, as
  * each runs on its own (ADR-0090 §8): this checkout's, whose cluster the rail
  * reads from src/generated/cluster.ts (CLUSTER_TS points a test at its own),
- * and each recipe's (`recipeNames`), which `cloister init` copies into a
- * scaffold. Each brings its cluster, the lock beside it (a recipe ships none,
- * so it pins nothing), and the workerd config its cluster.toml renders,
- * gateway/config.capnp.
+ * and each recipe's. Each brings its cluster, the lock beside it (a cluster
+ * that declares no input has none, and pins nothing), and the workerd config
+ * its cluster.toml renders, gateway/config.capnp.
  */
-function clusterDirectories() {
+function shippedClusters() {
   const own = {
     label: "",
     root: REPO,
     source: "src/generated/cluster.ts",
-    load: loadCluster,
+    load: () => loadCluster(REPO),
     lockfile: process.env.CLOISTER_LOCKFILE ?? resolve(REPO, "cluster.lock.toml"),
   };
-  const recipes = resolve(REPO, "recipes");
-  if (!existsSync(recipes)) return [own];
-  return [
-    own,
-    ...recipeNames(recipes).map((name) => {
-      const root = resolve(recipes, name);
-      return {
-        label: `recipes/${name}`,
-        root,
-        source: "cluster.toml",
-        load: () => parseTomlToCluster(readFileSync(resolve(root, "cluster.toml"), "utf8")),
-        lockfile: resolve(root, "cluster.lock.toml"),
-      };
-    }),
-  ];
+  return clusterDirectories(REPO).map((directory) => {
+    if (directory === ".") return own;
+    const root = resolve(REPO, directory);
+    return {
+      label: directory,
+      root,
+      source: "cluster.toml",
+      load: () => parseTomlToCluster(readFileSync(resolve(root, "cluster.toml"), "utf8")),
+      lockfile: resolve(root, "cluster.lock.toml"),
+    };
+  });
 }
 
 /**
@@ -2544,27 +2135,20 @@ async function checkDirectory(directory, shared) {
     return result();
   }
 
-  checkInvariant3(cluster, violations);
-  checkInvariant6(cluster, violations);
   const bindings = connectionBindings(cluster, violations);
   checkInvariant7(cluster, bindings, violations);
-  checkInvariant8(cluster, violations);
-  checkInvariant9(cluster, bindings, violations);
   const oci = loadOci(directory.lockfile, warnings);
   checkInvariant10(cluster, oci.byInput, warnings, oci.byBundle);
-  const confinement = checkInvariant11(cluster, violations, shared.confinementSchema);
   checkInvariant14(cluster, oci.byBundle, warnings);
   checkInvariant13(cluster, violations, warnings);
   checkInvariant15(cluster, violations);
 
   const bundles = cluster.bundles ?? [];
   held.push(`${bundles.length} bundle(s) in ${directory.source}`);
-  held.push(`${(cluster.inputs ?? []).length} input(s) whose host was read (inputHosts), for Inv 6, 7 and 10`);
+  held.push(`${(cluster.inputs ?? []).length} input(s) whose host was read (inputHosts), for Inv 7 and 10`);
   held.push(`${(cluster.routes ?? []).filter((r) => r.kind?.tenantDispatch).length} tenantDispatch route(s) walked for Inv 7`);
-  held.push(`${bundles.filter((b) => b.perTenant === true).length} perTenant bundle(s) walked for Inv 8 + Inv 9`);
   const imageless = bundles.filter((b) => "external" in b.kind && !b.kind.external.image).length;
   held.push(`${imageless} image-less external bundle(s) checked for Inv 10 (ADR-0038 oci derivation)`);
-  held.push(`${confinement.facets} confinement facet(s), each the confinement/v1 document it means accepted by the pinned schema, ${confinement.declaring} of them declaring a grant, for Inv 11`);
 
   // No bundle runs the gateway: cluster.toml renders no workerd config, and
   // no Worker runs to be read. An edge inside a host is then inside one whose
@@ -2707,8 +2291,8 @@ async function main() {
   // schema says what a Worker that sets nothing is, and where one's global
   // fetch() goes; the emitter's no-network Worker and the service workerd
   // defines itself, as capnp prints them; the template every directory's
-  // config is rendered from; the pinned confinement/v1 schema; and what the
-  // pinned workerd turns on at each date it is asked about.
+  // config is rendered from; and what the pinned workerd turns on at each date
+  // it is asked about.
   let shared;
   try {
     let template;
@@ -2723,7 +2307,6 @@ async function main() {
       unset: unsetValue(REPO, "Worker"),
       unsetModule: unsetValue(REPO, "Worker.Module"),
       unsetConfig: unsetValue(REPO, "Config"),
-      confinementSchema: JSON.parse(readFileSync(CONFINEMENT_SCHEMA, "utf8")),
       template: () => (template ??= evalConfig()),
       async flagsAt(date) {
         if (!dates.has(date)) {
@@ -2743,7 +2326,7 @@ async function main() {
 
   const results = [];
   try {
-    for (const directory of clusterDirectories()) results.push({ directory, ...(await checkDirectory(directory, shared)) });
+    for (const directory of shippedClusters()) results.push({ directory, ...(await checkDirectory(directory, shared)) });
   } catch (e) {
     if (!(e instanceof ToolchainError)) throw e;
     console.error(`lint-bundle-isolation: ${e.message}`);
@@ -2778,7 +2361,7 @@ async function main() {
     const indent = directory.label === "" ? "  " : "    ";
     for (const line of held) console.log(`${indent}${line}`);
   }
-  console.log(`  violation-level invariants 1–9, 11–13 and 15–22 hold in each of ${results.length} cluster director${results.length === 1 ? "y" : "ies"} (ADR-0013 sandbox + ADR-0030 §A5 tenancy + ADR-0034 dispatch alignment + perTenant routing/wiring + each confinement facet a document the pinned confinement/v1 schema accepts + DO-namespace resolution + ADR-0048 executionMode declared + citations resolve + one name per connection, generated and bound + no address in the config + a cluster-tier Worker's bindings of a kind that is read + each claimed Worker declared + a hosted Worker named only as its service, every socket its host's own, and every listener it declares served + what the workerd writes kept in its host's declared state + no field of its Config beside services and sockets + a hypervisor-tier Worker's way out the service workerd defines itself, declared as its schema writes it)`);
+  console.log(`  violation-level invariants 1, 2, 4, 5, 7, 12, 13 and 15–22 hold in each of ${results.length} cluster director${results.length === 1 ? "y" : "ies"} (ADR-0013 sandbox + ADR-0034 dispatch alignment + DO-namespace resolution + ADR-0048 executionMode declared + citations resolve + one name per connection, generated and bound + no address in the config + a cluster-tier Worker's bindings of a kind that is read + each claimed Worker declared + a hosted Worker named only as its service, every socket its host's own, and every listener it declares served + what the workerd writes kept in its host's declared state + no field of its Config beside services and sockets + a hypervisor-tier Worker's way out the service workerd defines itself, declared as its schema writes it)`);
 }
 
 await main();

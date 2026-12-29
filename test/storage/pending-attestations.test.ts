@@ -13,7 +13,6 @@ import {
   recordFailedAttempt,
   resumeSpentRows,
   writeOf,
-  type SqlExecutor,
 } from "../../src/storage/pending-attestations.ts";
 import {
   appendAttestation,
@@ -21,6 +20,7 @@ import {
   type AttestationWrite,
   type PeerAttestation,
 } from "../../src/storage/peer-attestations.ts";
+import type { SqlExecutor } from "../../src/storage/sql.ts";
 import { asDigest } from "../../src/storage/types.ts";
 import { declaredOrigin, serializeOrigins } from "../../src/wire/origin.ts";
 import { retryFailed } from "../helpers/trust-store.ts";

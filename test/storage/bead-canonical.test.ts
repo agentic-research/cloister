@@ -1,10 +1,6 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { describe, expect, it } from "vitest";
-import {
-  BEAD_CANONICAL_VERSION,
-  beadCanonicalBytesV1,
-  beadCanonicalDigestV1,
-} from "../../src/storage/bead-canonical.ts";
+import { BEAD_CANONICAL_VERSION, beadCanonicalBytesV1 } from "../../src/storage/bead-canonical.ts";
 import type { Bead } from "../../src/types.ts";
 
 // ── Fixture ──────────────────────────────────────────────────────────────
@@ -109,29 +105,5 @@ describe("beadCanonicalBytesV1", () => {
     const t1 = beadCanonicalBytesV1(fixtureBead({ updated_at: "2026-05-09T20:00:00Z" }));
     const t2 = beadCanonicalBytesV1(fixtureBead({ updated_at: "2026-05-09T20:00:01Z" }));
     expect(Array.from(t1)).not.toEqual(Array.from(t2));
-  });
-});
-
-describe("beadCanonicalDigestV1", () => {
-  it("returns a 64-char lowercase hex digest", async () => {
-    const d = await beadCanonicalDigestV1(fixtureBead());
-    expect(d).toMatch(/^[0-9a-f]{64}$/);
-  });
-
-  it("is deterministic: same struct -> same digest, every run", async () => {
-    const a = await beadCanonicalDigestV1(fixtureBead());
-    const b = await beadCanonicalDigestV1(fixtureBead());
-    expect(a).toBe(b);
-  });
-
-  it("digest of canonical bytes matches direct sha256 (the contract)", async () => {
-    const bytes = beadCanonicalBytesV1(fixtureBead());
-    const digest = await beadCanonicalDigestV1(fixtureBead());
-
-    const hashBuf = await crypto.subtle.digest("SHA-256", bytes as BufferSource);
-    const hex = Array.from(new Uint8Array(hashBuf))
-      .map(b => b.toString(16).padStart(2, "0"))
-      .join("");
-    expect(digest).toBe(hex);
   });
 });

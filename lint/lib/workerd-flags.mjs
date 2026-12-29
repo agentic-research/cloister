@@ -44,6 +44,7 @@
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { isRecord } from "../../src/wire/json-object.ts";
 import { capnpString } from "../../cli/lib/cluster/workerd-no-network.mjs";
 import { WORKERD_VERSION, getJson, sandbox, startWorkerd, stopWorkerd } from "./workerd-run.mjs";
 
@@ -224,7 +225,7 @@ const PROBE_MODULE = "export default { fetch() { return Response.json(globalThis
 
 /** A report must be what `Cloudflare.compatibilityFlags` is on the pinned workerd: an object of booleans. */
 function assertReport(report, what) {
-  const ok = typeof report === "object" && report !== null && !Array.isArray(report) && Object.values(report).every((value) => typeof value === "boolean");
+  const ok = isRecord(report) && Object.values(report).every((value) => typeof value === "boolean");
   if (!ok) throw new Error(`workerd-flags: workerd ${WORKERD_VERSION} did not report ${what} as an object of booleans: ${JSON.stringify(report)}`);
 }
 

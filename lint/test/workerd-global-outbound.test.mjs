@@ -63,6 +63,7 @@ import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { NO_NETWORK_SERVICE, noNetworkServiceLines } from "../../cli/lib/cluster/workerd-no-network.mjs";
+import { eventually } from "../../cli/test/fixtures/stand-ins.mjs";
 import { IMPLICIT_SERVICE } from "../lib/workerd-config.mjs";
 import {
   EARLY_DATE,
@@ -188,14 +189,12 @@ ${socket("report", `( name = "recorder", entrypoint = "report" )`)}
 }
 
 /** What the recorder has kept, once it has `line`. Fails when it has not within 5 seconds. */
-async function reportWith(socket, line) {
-  const deadline = Date.now() + 5_000;
-  for (;;) {
-    const seen = await getJson(socket, "/");
-    if (seen.includes(line)) return seen;
-    if (Date.now() > deadline) throw new Error(`the recorder did not see "${line}" within 5s. It saw ${JSON.stringify(seen)}`);
-    await new Promise((done) => setTimeout(done, 20));
-  }
+function reportWith(socket, line) {
+  let seen;
+  return eventually(async () => {
+    seen = await getJson(socket, "/");
+    return seen.includes(line) ? seen : undefined;
+  }, () => `the recorder has not seen "${line}". It saw ${JSON.stringify(seen)}`, 5_000);
 }
 
 /**

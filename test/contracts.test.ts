@@ -468,14 +468,14 @@ describe("McpEdgeRoute sessionless protocol (Phase 2)", () => {
 // derive from the signed body (`canonicalRequestBytes` covers method+url+ts+
 // nonce+body — the headers are NOT signed), so the headers are ADVISORY here:
 // if present they MUST agree with the body, and disagreement is rejected with
-// HeaderMismatchError (-32020) BEFORE the lease gate does any work. A request
-// routed as one method and scope-checked as another is the seam this closes.
+// HeaderMismatchError (-32020) BEFORE the lease gate reads what the request
+// needs. A request routed as one method and scope-checked as another is the
+// seam this closes.
 describe("Mcp-Method / Mcp-Name header agreement", () => {
   function postWithHeaders(
     route: McpEdgeRoute,
     body: unknown,
     extra: Record<string, string>,
-    env: Env = fakeEnv(),
   ): Promise<Response> {
     return route.handle(
       new Request("http://x/mcp", {
@@ -483,7 +483,7 @@ describe("Mcp-Method / Mcp-Name header agreement", () => {
         headers: { "Content-Type": "application/json", ...extra },
         body: JSON.stringify(body),
       }),
-      env, createExecutionContext(),
+      fakeEnv(), createExecutionContext(),
     );
   }
 
@@ -527,18 +527,6 @@ describe("Mcp-Method / Mcp-Name header agreement", () => {
     const route = new McpEdgeRoute([], GOLDEN_GATEWAY);
     const res = await postWithHeaders(route, rpc("tools/list"), {});
     expect(res.status).toBe(200);
-  });
-
-  it("mismatch is rejected BEFORE the lease gate runs", async () => {
-    // Enforcing env (authority present), no lease headers at all: if the gate
-    // ran first this would be ERR_UNAUTHENTICATED (-32001). Getting -32020
-    // proves the header check precedes any gate work.
-    const enforcing = { INTERLACE_ROOT_PUBKEY: PINNED_ROOT } as unknown as Env;
-    const route = new McpEdgeRoute([], GOLDEN_GATEWAY);
-    const res = await postWithHeaders(route, rpc("tools/list"), { "Mcp-Method": "tools/call" }, enforcing);
-    expect(res.status).toBe(400);
-    const body = (await res.json()) as JsonRpcResponse;
-    expect(body.error?.code).toBe(-32020);
   });
 });
 
@@ -867,21 +855,20 @@ describe("every sessionless answer is MCP's", () => {
     expect(JSON.stringify(res.body).length).toBeLessThan(MAX_QUOTED_TEXT + 200);
   });
 
-  // What the edge answers before the gate is a function of the message and
-  // MCP's schema alone, so a client the gate has not admitted learns nothing
-  // of which methods the gateway serves: a message MCP defines is refused by
-  // its definition whether the gateway serves its method or not, and one its
-  // definition holds reaches the gate, as one MCP does not define does.
-  it("answers a method it does not serve as one it serves, before the gate", async () => {
+  // A message is read for a caller whose lease signs it, so a client the gate
+  // refuses is told nothing of its message. A message MCP defines is refused
+  // by its definition whether the gateway serves its method or not, so the
+  // refusal says nothing of which methods the gateway serves.
+  it("answers a method it does not serve as one it serves, and a client the gate refuses the same whatever it asks", async () => {
     const enforcing = { INTERLACE_ROOT_PUBKEY: PINNED_ROOT } as unknown as Env;
-    const post = async (method: string, params: Record<string, unknown>) => {
+    const post = async (method: string, params: Record<string, unknown>, gate: Env = fakeEnv()) => {
       const res = await new McpEdgeRoute([new FakeBackend("a_", [tool("a_x")])], GOLDEN_GATEWAY).handle(
         new Request("http://x/mcp", {
           method: "POST",
           headers: { "Content-Type": "application/json", "MCP-Protocol-Version": VERSION },
           body: message(method, params, { id: 7 }),
         }),
-        enforcing, createExecutionContext(),
+        gate, createExecutionContext(),
       );
       return { status: res.status, body: (await res.json()) as JsonRpcResponse };
     };
@@ -897,12 +884,11 @@ describe("every sessionless answer is MCP's", () => {
 
     // The gate refuses each with -32005: authority is set with no CA bundle
     // behind it (ADR-0053).
-    const admitted = await Promise.all([post("tools/list", {}), post("prompts/list", {}), post("x/unknown", {})]);
-    for (const { status, body } of admitted) {
-      expect(body.error?.code).toBe(-32005);
-      expect(status).toBe(admitted[0]?.status);
-      expect(body.error?.message).toBe(admitted[0]?.body.error?.message);
-    }
+    const refused = await Promise.all((
+      [["tools/list", {}], ["tools/list", { cursor: 5 }], ["prompts/list", {}], ["x/unknown", {}]] as const
+    ).map(([method, params]) => post(method, params, enforcing)));
+    expect(refused[0]).toMatchObject({ status: 503, body: { error: { code: -32005 } } });
+    for (const answer of refused) expect(answer).toEqual(refused[0]);
   });
 
   // Each flag MCP's capabilities declare (`listChanged`, `subscribe`) promises

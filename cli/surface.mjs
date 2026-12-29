@@ -397,8 +397,10 @@ export const COMMANDS = [
       "rendered from another (ADR-0090). A cluster no bundle of which runs the " +
       "gateway has none, and one there is removed. When the gateway asks for a " +
       "lease and is given nothing to check one with, the command says so on " +
-      "standard error, and what it lacks (ADR-0053); --check does not. If " +
-      "validation or rendering fails, the existing generated files are left alone.",
+      "standard error, and what it lacks (ADR-0053). So it does of each input that " +
+      "runs in no bundle, which no placement starts (ADR-0075 §17). --check says " +
+      "neither. If validation or rendering fails, the existing generated files are " +
+      "left alone.",
     flags: [
       { flag: "--dir", value: "<path>", default: ".", summary: "cluster directory" },
       { flag: "--check", summary: "report drift without writing any file" },
@@ -455,8 +457,9 @@ export const COMMANDS = [
       "cluster.lock.toml and this machine's CLOISTER_DO_BIND; one written before " +
       "an edit to them, or edited by hand, is refused before anything starts, and " +
       "`up` does not rewrite it (ADR-0087). `up` says first when the gateway asks " +
-      "for a lease and is given nothing to check one with, as `cloister cluster " +
-      "generate` does (ADR-0053). Each image is resolved when it starts " +
+      "for a lease and is given nothing to check one with (ADR-0053), and which " +
+      "inputs it does not start (ADR-0075 §17), as `cloister cluster generate` " +
+      "does. Each image is resolved when it starts " +
       "(ADR-0083 §4), through the engine compose drives (or CONTAINER_CMD). An " +
       "image written by digest runs as written, pulled by that digest if missing. " +
       "Any other image the engine holds runs by its image ID, under a tag made from " +

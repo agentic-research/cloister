@@ -601,7 +601,7 @@ Expected: FAIL — the route ignores `authMode` and always runs the lease path.
 
 - [ ] **Step 3: Implement the branch**
 
-In `VaultProxyRoute.handle`, after `parseVaultProxyPath` + the pre-auth burst limit (keep that — it protects both modes), branch on the declared mode BEFORE the lease verifier:
+In `VaultProxyRoute.handle`, after `parseVaultProxyPath`, branch on the declared mode BEFORE the lease verifier:
 
 ```typescript
     if (this.authMode === "token") {

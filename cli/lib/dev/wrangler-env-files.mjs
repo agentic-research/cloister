@@ -57,6 +57,7 @@ import { closeSync, existsSync as nodeExistsSync, mkdtempSync, openSync, rmSync,
 import { devNull, tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 
+import { isRecord } from "../../../src/wire/json-object.ts";
 import { runInGroup } from "../child-processes.mjs";
 
 /**
@@ -234,8 +235,7 @@ export async function wranglerReads({ checkout, text, spawn, stop, existsSync = 
     // Not the parser's message: it quotes what it was given, which holds values.
     read = null;
   }
-  if (read === null || typeof read !== "object" || Array.isArray(read) ||
-      Object.values(read).some((value) => typeof value !== "string")) {
+  if (!isRecord(read) || Object.values(read).some((value) => typeof value !== "string")) {
     throw new EnvFileError(`the wrangler of ${checkout} wrote no reading of the file`);
   }
   return new Map(Object.entries(/** @type {Record<string, string>} */ (read)));

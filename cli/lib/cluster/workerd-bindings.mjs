@@ -45,7 +45,8 @@
 // the rails could read differently. On the pinned workerd a Worker nothing
 // names costs about 1.5 MB of memory and no measurable start time.
 
-import { hostNameIn, inputHosts } from "./hosts.mjs";
+import { lex, lineOf, lineStart, markerLines } from "./capnp-text.mjs";
+import { GATEWAY_WORKER, hostNameIn, inputHosts } from "./hosts.mjs";
 import { bindingNameProblem, externalServiceName, workerConnections } from "./worker-connections.mjs";
 import { noNetworkServiceLines } from "./workerd-no-network.mjs";
 
@@ -57,15 +58,13 @@ export const BINDINGS_MARKER = "# @cloister:connection-bindings";
 
 const CITE = "ADR-0075 §14";
 
-/** The marker lines of `template`, as `{index, indent, rest}`. */
-function markerLines(lines, marker) {
-  const out = [];
-  lines.forEach((line, index) => {
-    const trimmed = line.trim();
-    if (trimmed !== marker && !trimmed.startsWith(`${marker} `)) return;
-    out.push({ index, indent: line.slice(0, line.length - line.trimStart().length), rest: trimmed.slice(marker.length).trim() });
-  });
-  return out;
+/** The marker lines of `template`: the place of each among its lines, its indent, and the words after the marker. */
+function marksIn(template, marker) {
+  return markerLines(template, lex(template), marker).map(({ at, rest }) => ({
+    index: lineOf(template, at) - 1,
+    indent: template.slice(lineStart(template, at), at),
+    rest,
+  }));
 }
 
 function serviceLines(row, indent) {
@@ -206,13 +205,33 @@ export function inputBindings(cluster, names) {
 }
 
 /**
+ * What the operator of `cluster` is told of each input that runs in no bundle
+ * (`inputBindings`), a sentence each: no placement starts it, and none gives
+ * the gateway its address. That is no fault in the declaration, since a run on
+ * this host gives the address (`task serve:local`), so a command that renders
+ * a cluster or starts one says it, and refuses nothing (ADR-0075 §17, amended
+ * 2026-12-29).
+ *
+ * Empty where every input runs in a bundle, and where no bundle runs the
+ * gateway, whose peers' addresses are then given where it runs.
+ *
+ * @param {object} cluster the parsed cluster.toml
+ * @returns {string[]}
+ */
+export function unplacedInputs(cluster) {
+  return inputBindings(cluster, [GATEWAY_WORKER]).flatMap(({ inputs }) => inputs).map((name) =>
+    `input "${name}" runs in no bundle: no placement starts it or gives the gateway its address, so its tools are not served. ` +
+    `To serve them, declare a bundle that runs it and a connection to that bundle (ADR-0075 §17)`);
+}
+
+/**
  * The Workers a config's text marks bindings for, as `name → marker line`.
  * The text is not parsed (the image is built with no capnp compiler), so the
  * markers are the one place it names its Workers.
  */
-function markedWorkers(lines) {
+function markedWorkers(template) {
   const byWorker = new Map();
-  for (const m of markerLines(lines, BINDINGS_MARKER)) {
+  for (const m of marksIn(template, BINDINGS_MARKER)) {
     if (m.rest === "") throw new Error(`config.capnp line ${m.index + 1}: "${BINDINGS_MARKER}" names no Worker; write the Worker's service name after it (${CITE})`);
     if (byWorker.has(m.rest)) throw new Error(`config.capnp marks the bindings of Worker "${m.rest}" twice, at lines ${byWorker.get(m.rest).index + 1} and ${m.index + 1} (${CITE})`);
     byWorker.set(m.rest, m);
@@ -240,12 +259,11 @@ function markedWorkers(lines) {
  * @returns {string}
  */
 export function emitConnectionBindings(template, cluster) {
-  const lines = template.split("\n");
-  const services = markerLines(lines, SERVICES_MARKER);
+  const services = marksIn(template, SERVICES_MARKER);
   if (services.length !== 1) {
     throw new Error(`config.capnp has ${services.length} "${SERVICES_MARKER}" line(s), and needs one, in its services list: the connections' external services go there (${CITE})`);
   }
-  const byWorker = markedWorkers(lines);
+  const byWorker = markedWorkers(template);
   const workers = new Set((cluster.bundles ?? []).map((b) => b.workerdServiceName ?? "").filter((w) => w !== ""));
   for (const worker of byWorker.keys()) {
     if (!workers.has(worker)) {
@@ -284,5 +302,5 @@ export function emitConnectionBindings(template, cluster) {
       ...inputs.filter((r) => r.worker === worker).flatMap((r) => inputBindingLines(r, m.indent)),
     ]);
   }
-  return lines.flatMap((line, index) => replacement.get(index) ?? [line]).join("\n");
+  return template.split("\n").flatMap((line, index) => replacement.get(index) ?? [line]).join("\n");
 }

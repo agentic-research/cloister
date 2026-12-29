@@ -28,6 +28,8 @@
 // The same rule applies to `$ref`: only local `#/$defs/<name>` is resolvable,
 // and anything else throws rather than resolving to undefined and passing.
 
+import { isRecord, ownMember } from "../../../src/wire/json-object.ts";
+
 /** Keywords with no validation effect. Present, allowed, ignored deliberately. */
 const ANNOTATIONS = new Set(["$schema", "$id", "title", "description", "$comment", "default", "examples"]);
 
@@ -69,7 +71,7 @@ function instanceKey(value) {
 }
 
 export class UnsupportedSchemaError extends Error {
-  override_name = "UnsupportedSchemaError";
+  name = "UnsupportedSchemaError";
 }
 
 function typeOf(value) {
@@ -101,15 +103,12 @@ function admitsType(value, branch, root) {
   return branch.type === undefined || matchesType(value, branch.type);
 }
 
-/** Whether `value` is a schema written as an object, not as a boolean. */
-const isSchemaObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
-
 /**
  * Refuses a schema written as neither an object nor a boolean, and one that
  * uses a keyword this file does not implement.
  */
 function refuseUnimplemented(schema, path) {
-  if (!isSchemaObject(schema)) {
+  if (!isRecord(schema)) {
     throw new UnsupportedSchemaError(`schema at ${path} is ${JSON.stringify(schema)}, neither an object nor a boolean`);
   }
   for (const key of Object.keys(schema)) {
@@ -129,14 +128,6 @@ function refuseUnimplemented(schema, path) {
   }
 }
 
-/**
- * `object[name]` when `object` has it as its own property, else undefined. A
- * document's names and a ref's are read here, so a name an object inherits
- * (`constructor`, `toString`) is no property and no definition.
- */
-const own = (object, name) =>
-  (object !== undefined && object !== null && Object.hasOwn(object, name) ? object[name] : undefined);
-
 function resolveRef(ref, root) {
   const m = /^#\/\$defs\/([A-Za-z0-9_-]+)$/.exec(ref);
   if (!m) {
@@ -144,7 +135,7 @@ function resolveRef(ref, root) {
       `only local "#/$defs/<name>" refs are resolvable, got ${JSON.stringify(ref)}`,
     );
   }
-  const target = own(root.$defs, m[1]);
+  const target = ownMember(root.$defs, m[1]);
   if (target === undefined) {
     throw new UnsupportedSchemaError(`$ref ${JSON.stringify(ref)} resolves to nothing`);
   }
@@ -225,7 +216,7 @@ export function validate(value, schema, { root = schema, path = "$" } = {}) {
       if (!Object.hasOwn(value, req)) errors.push(`${path}: missing required property ${JSON.stringify(req)}`);
     }
     for (const [k, v] of Object.entries(value)) {
-      const sub = own(schema.properties, k);
+      const sub = ownMember(schema.properties, k);
       if (sub !== undefined) {
         errors.push(...validate(v, sub, { root, path: `${path}.${k}` }));
       } else if (schema.additionalProperties === false) {
@@ -234,7 +225,7 @@ export function validate(value, schema, { root = schema, path = "$" } = {}) {
         // A schema here applies to every property `properties` does not name.
         // It used to be read as "anything goes", which is the ignored
         // constraint this file exists to refuse: a map's values went unchecked.
-        if (!isSchemaObject(schema.additionalProperties)) {
+        if (!isRecord(schema.additionalProperties)) {
           throw new UnsupportedSchemaError(`schema at ${path} has an additionalProperties that is neither a boolean nor a schema`);
         }
         errors.push(...validate(v, schema.additionalProperties, { root, path: `${path}.${k}` }));
@@ -265,66 +256,4 @@ export function validate(value, schema, { root = schema, path = "$" } = {}) {
   }
 
   return errors;
-}
-
-/**
- * The property paths `schema` names, as `validate` reads it: each a dotted
- * path of names from the root (`fs.allow.path`), sorted. `properties` names a
- * segment; a `$ref`, each `oneOf` branch and an array's `items` name none of
- * their own. A schema `additionalProperties` gives every name `properties`
- * does not list is read beneath `*`.
- *
- * What `validate` never reads names nothing: a name `properties` forbids
- * (`false`), what is beside a `$ref`, `properties` and `additionalProperties`
- * beside a `type` other than `object`, and `items` beside one other than
- * `array`. An object that admits a name it does not list (`additionalProperties`
- * absent or `true`) names no path for it.
- *
- * Throws `UnsupportedSchemaError` where `validate` would, so a path list is
- * never a schema read in part: a keyword it does not implement, a `$ref` it
- * cannot resolve, an `additionalProperties` that is no schema. It also throws
- * on a `$ref` that reaches itself, whose paths have no end, and on a name a
- * dotted path cannot write (one holding `.`, or `*`).
- */
-export function propertyPaths(schema, { root = schema } = {}) {
-  const paths = new Set();
-  const where = (at) => (at === "" ? "the root" : at);
-  const under = (at, name) => (at === "" ? name : `${at}.${name}`);
-  const visit = (node, at, refs) => {
-    if (typeof node === "boolean") return;
-    refuseUnimplemented(node, where(at));
-    if (node.$ref !== undefined) {
-      if (refs.includes(node.$ref)) {
-        throw new UnsupportedSchemaError(
-          `$ref ${JSON.stringify(node.$ref)} at ${where(at)} reaches itself, so the paths it names have no end`,
-        );
-      }
-      visit(resolveRef(node.$ref, root), at, [...refs, node.$ref]);
-      return;
-    }
-    if (node.type === undefined || node.type === "object") {
-      for (const [name, sub] of Object.entries(node.properties ?? {})) {
-        if (name.includes(".") || name === "*") {
-          throw new UnsupportedSchemaError(
-            `property ${JSON.stringify(name)} at ${where(at)} cannot be written as a segment of a dotted path`,
-          );
-        }
-        if (sub === false) continue;
-        paths.add(under(at, name));
-        visit(sub, under(at, name), refs);
-      }
-      const extra = node.additionalProperties;
-      if (extra !== undefined && typeof extra !== "boolean") {
-        if (!isSchemaObject(extra)) {
-          throw new UnsupportedSchemaError(`schema at ${where(at)} has an additionalProperties that is neither a boolean nor a schema`);
-        }
-        paths.add(under(at, "*"));
-        visit(extra, under(at, "*"), refs);
-      }
-    }
-    for (const branch of node.oneOf ?? []) visit(branch, at, refs);
-    if (node.items !== undefined && (node.type === undefined || node.type === "array")) visit(node.items, at, refs);
-  };
-  visit(schema, "", []);
-  return [...paths].sort();
 }

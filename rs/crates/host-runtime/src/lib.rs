@@ -74,8 +74,8 @@ impl Confinement {
     /// would be a grant the run silently did not have.
     ///
     /// `validate` applies this to every microvm plan, so `validate` and `run`
-    /// agree, and cluster.toml refuses the same grants on a microvm bundle
-    /// before a plan is emitted (`cli/lib/cluster/confinement.mjs`).
+    /// agree. A plan `cloister runtime plan` writes grants nothing else: no
+    /// cluster.toml declares a grant (ADR-0078 §9).
     pub fn check_microvm_grants(&self) -> Result<(), RuntimeError> {
         let mut uncarried = Vec::new();
         if !self.fs.allow.is_empty() {

@@ -33,10 +33,10 @@
 // Indexes (implicit via PK ORDER BY): the listing queries hit
 // (repo, tag) ascending, which the primary key already serves.
 //
-// This module is a pure-function helper over an injected SQL executor,
-// mirroring the pattern in src/storage/peer-lease-counters.ts. The DO
-// surface lives in src/trust-store.ts; tests inject an in-memory SQL
-// shim for unit coverage of the helpers.
+// This module is a pure-function helper over the SQL it is given
+// (`SqlExecutor`, ./sql.ts). The DO surface lives in src/trust-store.ts.
+
+import type { SqlExecutor } from "./sql.ts";
 
 /** SQL DDL for the table. Included in TrustStore's schema migration. */
 export const SCHEMA_REGISTRY_TAGS = `
@@ -48,28 +48,6 @@ CREATE TABLE IF NOT EXISTS registry_tags (
   PRIMARY KEY (repo, tag)
 );
 `;
-
-/** One tag row. */
-export interface RegistryTag {
-  repo:            string;
-  tag:             string;
-  manifest_digest: string;
-  created_at:      number;
-}
-
-/**
- * Minimal SQL executor shape — matches workerd's `SqlStorage.exec` API.
- *
- * Workerd's `SqlStorage.exec` is non-generic and returns rows typed as
- * `Record<string, SqlStorageValue>`; callers cast at the read site.
- * Same shape as `src/storage/peer-lease-counters.ts` (intentional —
- * the storage helpers should be testable against a single fake).
- */
-export interface SqlExecutor {
-  exec(query: string, ...bindings: unknown[]): {
-    toArray(): Record<string, unknown>[];
-  };
-}
 
 /**
  * UPSERT a tag → manifest digest mapping. Idempotent on (repo, tag):

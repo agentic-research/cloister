@@ -205,14 +205,14 @@ export class DisclosureRoute implements EdgeRoute {
     // ADR-0053 (cloister-220c9d): one flow owns gate → verify → verdict.
     // Constant-time §9.4: NEVER early-return — a reject just sets `refused`
     // (collapses into the same constant-time 404). `off` (dev opt-out) yields no
-    // reject; `pass` authorizes; `reject` (auth failure OR prod fail-closed on
-    // an empty anchor) denies. The DO RPCs below still run regardless.
+    // reject; `pass` authorizes; anything else (auth failure OR prod fail-closed
+    // on an empty anchor) denies. The DO RPCs below still run regardless.
     const nowMs = Date.now();
     const gateVerdict = await gateAndVerify(env, nowMs, {
-      req: request, body: new Uint8Array(0), method: "disclosure",
-      need: scopeOf("disclosure", [peerFp]), policy: this.gateway.policy,
+      req: request, maxBytes: 0, policy: this.gateway.policy,
+      asks: { method: "disclosure", need: scopeOf("disclosure", [peerFp]) },
     });
-    if (gateVerdict.kind === "reject") refused = true;
+    if (gateVerdict.kind !== "pass" && gateVerdict.kind !== "off") refused = true;
     const lease = gateVerdict.kind === "pass" ? gateVerdict.lease : undefined;
 
     // Where the page starts is the gateway's to say (threat model §9.4). A

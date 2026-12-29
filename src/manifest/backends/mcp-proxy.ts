@@ -69,21 +69,23 @@
 
 import { z } from "zod";
 
+import { isRecord } from "../../wire/json-object.ts";
 import { upstreamOrigins } from "../../wire/origin.ts";
 import type { OriginSet } from "../../wire/origin.ts";
 import type { Env, JsonRpcResponse, McpTool } from "../../types.ts";
 import { bindingEndpoint, bindingText } from "../../core-env.ts";
 import {
+  CLOISTER_INFO,
   INTERNAL_ERROR,
   INVALID_PARAMS,
   JsonRpcInvocationError,
   META_CLIENT_CAPABILITIES_KEY,
   META_PROTOCOL_VERSION_KEY,
+  SESSIONLESS_PROTOCOL_VERSION,
   answersInput,
   boundedQuote,
   definitionRefusal,
   httpRefusal,
-  isRecord,
   missingCapabilityRefusal,
   missingClientCapability,
   upstreamBodyText,
@@ -205,9 +207,6 @@ const DERIVED_TTL_MS = 60_000;
 
 /** Legacy MCP-spec wire version (`initialize` lifecycle). */
 const LEGACY_PROTOCOL_VERSION = "2024-11-05";
-/** Sessionless wire version (SEP-2575). Provisional — see mcp.ts. */
-const SESSIONLESS_PROTOCOL_VERSION = "2026-07-28";
-const CLOISTER_INFO    = { name: "cloister", version: "0.1.0" } as const;
 /**
  * Client capabilities cloister-the-MCP-client declares to upstreams on the
  * legacy revision, in the `initialize` params. Phase 1 obligation (ADR-0015

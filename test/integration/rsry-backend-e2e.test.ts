@@ -13,12 +13,12 @@
 //
 // 1. rsry's upstream tool names arrive ALREADY-PREFIXED (`rsry_status`,
 //    `rsry_decompose`, etc.). With handlesPrefix="rsry_" + stripPrefix="",
-//    a naive re-prefix would produce `rsry_rsry_status`. The
-//    cloister-8ede3f fix in mcp-proxy.ts:290-295 prevents that. This
-//    test pins the property.
-// 2. The `claims` list (35 rsry_* tools per cluster.toml) wires into
-//    the `handles()` routing decision: a claimed tool name owns the
-//    backend, regardless of prefix matching.
+//    a naive re-prefix would produce `rsry_rsry_status`. A tool is
+//    listed under the backend's `stripPrefix` alone (`ProxyToolNames`,
+//    src/manifest/spec.ts; cloister-8ede3f). This test pins the property.
+// 2. The `claims` list (rosary's own, which cluster.lock.toml records)
+//    wires into the `handles()` routing decision: a claimed tool name
+//    owns the backend, regardless of prefix matching.
 // 3. Coexistence with the `bead_*` durableObject backend at the route
 //    level — instantiating both, asserting they route to different
 //    backends without collision.

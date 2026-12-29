@@ -54,11 +54,10 @@ export const SUBSTRATE_PROVIDER = "<substrate>";
 export function collectProviders(inputs, substrateProvides = []) {
   const providers = new Map();
   // The substrate is itself a provider. cloister implements some capabilities
-  // in its own src/ rather than delegating to an input — ADR-0024's
-  // `cloister/credential-isolation/v1` (the vault proxy) and
-  // `cloister/confinement/v1` are the live examples. Modelling only inputs as
-  // providers made a correct declaration (`requires` on a substrate capability)
-  // look unsatisfiable; wiring the gate surfaced exactly that.
+  // in its own src/ rather than delegating to an input, as it does ADR-0024's
+  // `cloister/credential-isolation/v1` (the vault proxy). Modelling only inputs
+  // as providers made a correct declaration (`requires` on a substrate
+  // capability) look unsatisfiable; wiring the gate surfaced exactly that.
   for (const cap of substrateProvides) {
     if (!providers.has(cap)) providers.set(cap, []);
     if (!providers.get(cap).includes(SUBSTRATE_PROVIDER)) {

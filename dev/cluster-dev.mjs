@@ -159,7 +159,7 @@ const RESERVED_INSPECTOR_PORTS = new Set(
     .map(([, v]) => parsePositiveInt(v, INSPECTOR_PORT_BASE)),
 );
 
-// ── Load + validate the cluster manifest ──────────────────────────────────
+// ── Load the cluster, as the parser reads cluster.toml ────────────────────
 
 const INPUT_PATH = resolve(REPO, "src/generated/cluster.ts");
 if (!existsSync(INPUT_PATH)) {
@@ -170,8 +170,6 @@ if (!existsSync(INPUT_PATH)) {
 
 const mod = await import(pathToFileURL(INPUT_PATH).href);
 const cluster = mod.cluster;
-const { validateCluster } = await import(pathToFileURL(resolve(REPO, "src/manifest/cluster-types.ts")).href);
-validateCluster(cluster);
 
 /**
  * The address an env row bound to a connection holds when the bundles run on
@@ -198,12 +196,11 @@ function devAddress(bundle, row) {
 //
 // Each external bundle is one of:
 //   - the gateway's host (cloister-router): workerd via `wrangler dev`, on
-//                       this checkout's wrangler.toml (HTTP on httpPort,
-//                       DO storage in DO_DIR)
+//                       this checkout's wrangler.toml (HTTP on its port, DO
+//                       storage in DO_DIR)
 //   - notme-identity:  workerd via wrangler too, on the config its worker
 //                       directory holds
-//   - mache:           native `mache` binary, args from cluster.toml,
-//                       UDS socket path injected into the args
+//   - mache:           native `mache` binary, args from cluster.toml
 //   - rosary:          native `rsry` binary (binary name differs from
 //                       bundle name; the convention is bundle-name →
 //                       known-binary mapping below)
@@ -330,17 +327,16 @@ for (const b of cluster.bundles) {
     }
   }
 
-  // Build the UDS path: cluster.toml declares /run/cloister-uds/X.sock
-  // but on mac we relocate to /tmp/cloister-dev/run/X.sock. Rewrite both
-  // the bundle's own ipcSocket AND the env rows of its callers that hold it.
-  const localSocket = ext.ipcSocket ? relocateSocket(ext.ipcSocket) : "";
-
-  // Translate bundle-declared args by substituting the relocated UDS path,
-  // and the workspace's path (/work, ADR-0078) with the workspace on this
-  // host: a native process is given the directory itself, as compose mounts
-  // it. CLOISTER_WORKSPACE chooses it, as it does for compose. An address
-  // token is this host's loopback, where the other processes dial the port
-  // (`hostAddresses`, ADR-0078 §5).
+  // Translate bundle-declared args by substituting each socket the bundle
+  // serves with where it is here (cluster.toml declares
+  // /run/cloister-uds/X.sock, relocated to /tmp/cloister-dev/run/X.sock, and
+  // its callers' env rows hold the same: `devAddress`), and the workspace's
+  // path (/work, ADR-0078) with the workspace on this host: a native process
+  // is given the directory itself, as compose mounts it. CLOISTER_WORKSPACE
+  // chooses it, as it does for compose. An address token is this host's
+  // loopback, where the other processes dial the port (`hostAddresses`,
+  // ADR-0078 §5).
+  const sockets = (b.ports ?? []).filter(isSocketPort).map((p) => p.socket);
   const workspaceDir = resolve(ENV.CLOISTER_WORKSPACE ?? REPO);
   const declaresWorkspace = typeof ext.workspace === "string" && ext.workspace !== "";
   let started;
@@ -351,7 +347,7 @@ for (const b of cluster.bundles) {
     process.exit(1);
   }
   const declaredArgs = started.map((a) => {
-    if (a === ext.ipcSocket) return localSocket;
+    if (sockets.includes(a)) return relocateSocket(a);
     if (!declaresWorkspace) return a;
     if (a === WORKSPACE_PATH) return workspaceDir;
     if (a.startsWith(`${WORKSPACE_PATH}/`)) return `${workspaceDir}${a.slice(WORKSPACE_PATH.length)}`;
@@ -390,8 +386,9 @@ for (const b of cluster.bundles) {
     Object.assign(env, ENV_FILE_SETTINGS);
   }
 
-  // `wrangler dev` listens at the port the bundle declares, on this host's
-  // loopback as every bundle here does (ADR-0078 §5), whatever its config says.
+  // `wrangler dev` listens at the one TCP port the bundle declares, on this
+  // host's loopback as every bundle here does (ADR-0078 §5), whatever its
+  // config says.
   // The gateway's binds the checkout's .env.local, and the values its host
   // declares over it.
   let note = null;
@@ -409,6 +406,11 @@ for (const b of cluster.bundles) {
     }
     bound = [...envFileArgs([localEnv]), ...gatewayVarArgs(b), ...interlaceWranglerVarArgs(b)];
   }
+  const numbers = (b.ports ?? []).filter((p) => !isSocketPort(p)).map((p) => p.port);
+  if (worker !== null && numbers.length !== 1) {
+    console.error(`cluster-dev: bundle "${b.name}" declares ${numbers.length === 0 ? "no TCP port" : `TCP ports ${numbers.join(", ")}`}, and wrangler dev serves a Worker at one`);
+    process.exit(1);
+  }
   const args = worker === null ? declaredArgs : [
     "dev",
     "--config",
@@ -416,7 +418,7 @@ for (const b of cluster.bundles) {
     "--local",
     ...listenArgs(wranglerVersion),
     "--port",
-    String(ext.httpPort || (gateway ? 8787 : 8788)),
+    String(numbers[0]),
     "--inspector-port",
     String(inspectorPortFor(b.name)),
     ...bound,

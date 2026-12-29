@@ -65,6 +65,7 @@ import type {
   LeylineNetBackend,
 } from "../manifest/types.ts";
 import { MCP_PATH } from "../manifest/route-paths.ts";
+import { ownOrigin } from "./gateway-names.ts";
 import { publishedPage } from "./published-page.ts";
 
 // ── URLPatterns ───────────────────────────────────────────────────────────
@@ -236,7 +237,7 @@ export class WellKnownMcpRegistryRoute implements EdgeRoute {
 
   async handle(request: Request, _env: Env): Promise<Response> {
     const url = request.url;
-    const base = baseUrl(request);
+    const base = ownOrigin(request);
 
     // ── /.well-known/mcp-registry/v0.1/servers ─────────────────────────────
     if (PATTERN_LIST.test(url)) {
@@ -296,8 +297,9 @@ export class WellKnownMcpRegistryRoute implements EdgeRoute {
  *     server in the spec's sense. The DO doesn't speak MCP on a URL;
  *     callers reach it through cloister's `/mcp` aggregation. Surfacing
  *     it as a Registry entry would mislead consumers.
- *   - `serviceBinding` (notme) — same reasoning. Workerd Fetcher
- *     binding, not an addressable MCP server.
+ *   - `serviceBinding` and `udsForward` — same reasoning. A binding of
+ *     the gateway's, or a socket on its host, is no address a consumer
+ *     can call.
  *
  * Included: `mcpProxy` and `leylineNet` — both project to a real
  * upstream that consumers could call directly given the right network
@@ -370,8 +372,7 @@ function buildDetailFromLeylineNet(
 }
 
 function describeBackend(backend: Backend, toolCount: number, dynamic: boolean): string {
-  // Spec caps description at 100 chars. Cloister-side names are short
-  // (mache, lsp, leyline-lifecycle) so the synthesized text fits.
+  // Spec caps description at 100 chars, so a longer one is cut.
   const prefix = backend.handlesPrefix
     ? `${backend.name} (${backend.handlesPrefix}* tools)`
     : backend.name;
@@ -432,15 +433,6 @@ function findByName(
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────
-
-function baseUrl(request: Request): string {
-  // Compute the issuer URL from the inbound Request. Same convention as
-  // well-known-identity.ts — workerd / Cloudflare Workers populate
-  // request.url with the public origin, so this is the canonical
-  // hostname for the deployment.
-  const url = new URL(request.url);
-  return `${url.protocol}//${url.host}`;
-}
 
 /**
  * Constant-shape 404 for unknown server names. Body is fixed-length

@@ -38,9 +38,9 @@ import { readFileSync } from "node:fs";
 
 import {
   lloExecutionRequest,
-  lloExecutionTools,
   validateLloExecutionRequest,
 } from "../../lib/runtime/llo-execution-contract.mjs";
+import LLO_TOOLS from "../../../src/generated/llo-execution-tools.json" with { type: "json" };
 
 const VECTOR_URL = new URL(
   "../../../test/fixtures/llo-execution-v1/test-vectors/canonical-run.json",
@@ -84,7 +84,7 @@ const vector = JSON.parse(vectorBytes.toString("utf8"));
  * copy rather than sharing one. That matters here — see the agreement test.
  */
 function toolsWithDefs() {
-  const tools = lloExecutionTools().filter((tool) => tool.inputSchema?.$defs);
+  const tools = LLO_TOOLS.filter((tool) => tool.inputSchema?.$defs);
   if (tools.length === 0) throw new Error("generated LLO artifact carries no $defs bag");
   return tools;
 }
@@ -115,7 +115,7 @@ function deref(ref, defs) {
  * Binding through the operation that actually carries the document fixes both.
  */
 function structForVectorKey(key) {
-  for (const tool of lloExecutionTools()) {
+  for (const tool of LLO_TOOLS) {
     const ref = tool.inputSchema?.properties?.[key]?.$ref;
     if (ref) return deref(ref, tool.inputSchema.$defs);
   }
@@ -217,7 +217,7 @@ test("an out-of-vocabulary enum value in the canonical grant is rejected", () =>
   // up first: LLO adds a variant, cloister's copy has not moved, and the value
   // is silently unroutable. Locate the enum from the schema, then pick a value
   // that is definitionally not in it.
-  const startDefs = lloExecutionTools()
+  const startDefs = LLO_TOOLS
     .find((tool) => tool.inputSchema?.properties?.grant?.$ref)
     .inputSchema.$defs;
   const grantSchema = structForVectorKey("grant");
@@ -278,7 +278,7 @@ function withCapnpDefaults(value, schema, defs) {
 }
 
 function completedOciDocuments() {
-  const start = lloExecutionTools().find((tool) => tool.inputSchema?.properties?.grant?.$ref);
+  const start = LLO_TOOLS.find((tool) => tool.inputSchema?.properties?.grant?.$ref);
   const defs = start.inputSchema.$defs;
   return {
     spec: withCapnpDefaults(OCI_VECTOR.spec, start.inputSchema.properties.spec, defs),

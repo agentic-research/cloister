@@ -6,8 +6,7 @@ import { readFileSync } from "node:fs";
 import { parse as parseToml } from "smol-toml";
 
 import { buildLaunchPlan } from "../../commands/runtime-plan.mjs";
-import { planFromToml } from "../fixtures/launch-plan.mjs";
-import { parsePlanArgs } from "../../commands/runtime.mjs";
+import { planArguments, planFromToml } from "../fixtures/launch-plan.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 // The kubernetes driver's reader, handed over as the root hands it to `runtime plan`.
 import { nodePortReader } from "../../lib/cluster/emit-k8s.mjs";
@@ -21,14 +20,10 @@ const ADMITS = tableAdmits({
 // parses cluster.toml through parseTomlToCluster first), so the fixture is
 // TOML run through that pipeline rather than a hand-built object.
 //
-// The listener is a declared port, not `[bundles.confinement.port]`: a
-// microvm bundle's only channels are §6 grants derived from its ports and
-// connections, and cluster.toml refuses a hand-declared grant on one
-// (cloister-ca2582). This fixture once declared the port and a /workspace
-// path under confinement, and its first test asserted they reached the plan
-// unchanged: a plan the host runtime then refused at launch. Its args name the
-// port's address, which the plan writes as the guest's loopback, where the
-// runner presents the port (ADR-0078 §5).
+// The listener is a declared port: a microvm bundle's only channels are §6
+// grants derived from its ports and connections. Its args name the port's
+// address, which the plan writes as the guest's loopback, where the runner
+// presents the port (ADR-0078 §5).
 const CLUSTER_TOML = `
 [metadata]
 name = "plan-fixture"
@@ -77,6 +72,8 @@ test("buildLaunchPlan lowers the declared port to a §6 grant, and the locked ar
     bundle: "mache",
     workspace: "/Users/operator/src",
     controlSocket: "/tmp/cloister/mache.sock",
+    env: "local",
+    channelDir: "/tmp/cloister-host-runtime/ch",
     rootfsInCas: inCas, guestPlatform: () => "linux/arm64", platformAdmits: ADMITS,
   });
 
@@ -91,11 +88,14 @@ test("buildLaunchPlan lowers the declared port to a §6 grant, and the locked ar
       entrypoint: "/usr/bin/mache",
       args: ["serve", "--http", "127.0.0.1:7532", "/workspace"],
     },
-    // The deny-all facet, plus the one channel the port declares: the
-    // workload listens on the guest's 127.0.0.1:7532, and only this socket
+    // Nothing is granted but the one channel the port declares (ADR-0078 §9):
+    // the workload listens on the guest's 127.0.0.1:7532, and only this socket
     // reaches it.
     confinement: {
-      ...cluster.bundles[0].confinement,
+      fs: { allow: [] },
+      network: { allowHosts: [] },
+      port: { bind: 0, address: "" },
+      credentialSource: "",
       unixSocket: { allow: [{ path: "/tmp/cloister-host-runtime/ch/mache.mcp.sock", mode: "bind", guestPort: 7532 }] },
     },
     workspace: "/Users/operator/src",
@@ -138,9 +138,19 @@ test("buildLaunchPlan refuses missing operator entrypoint instead of guessing", 
   );
 });
 
-test("parsePlanArgs requires explicit bundle and absolute workspace", () => {
+// The parser takes a bundle that declares no mode, since one that a compose
+// file or a pod runs needs none (ADR-0025, amended 2026-12-28).
+test("a bundle that declares no executionMode is given no launch plan", async () => {
+  const declared = CLUSTER_TOML.replace('executionMode = "microvm"\n', "");
+  assert.equal((await parseTomlToCluster(declared)).bundles[0].kind.external.executionMode, "");
+  await assert.rejects(planFromToml(declared, lock, planOptions), {
+    message: 'bundle "mache" requires executionMode = "microvm" or "process"',
+  });
+});
+
+test("runtime plan requires explicit bundle and absolute workspace", () => {
   assert.deepEqual(
-    parsePlanArgs([
+    planArguments([
       "mache",
       "--workspace", "/repo",
       "--control-socket", "/tmp/mache.sock",
@@ -156,10 +166,10 @@ test("parsePlanArgs requires explicit bundle and absolute workspace", () => {
       dir: ".",
     },
   );
-  assert.throws(() => parsePlanArgs(["mache", "--workspace", "relative"]), /absolute/);
+  assert.throws(() => planArguments(["mache", "--workspace", "relative"]), /--workspace must be absolute$/);
   assert.throws(
-    () => parsePlanArgs(["mache", "--workspace", "/repo/../secret"]),
-    /canonical/,
+    () => planArguments(["mache", "--workspace", "/repo/../secret"]),
+    /--workspace must be a canonical absolute path: /,
   );
 });
 
@@ -252,6 +262,7 @@ test("planFromToml refuses an env that is not { name, value } rows, never droppi
     ["a KEY = value table", withTail(`[bundles.external.env]\nGREETING = "${secret}"\n`), /env must be a list of \{ name, value \} rows/],
     ["a string", withExternal(`env = "GREETING=${secret}"`), /env must be a list of \{ name, value \} rows/],
     ["a list of strings", withExternal(`env = ["GREETING=${secret}"]`), /env entry 0 is not a \{ name, value \} row/],
+    ["a list of dates", withExternal("env = [1979-05-27]"), /env entry 0 is not a \{ name, value \} row/],
     ["a numeric value", withTail(`[[bundles.external.env]]\nname = "PORT"\nvalue = 8080\n`), /env "PORT": value must be a string/],
     ["a non-string name", withTail(`[[bundles.external.env]]\nname = 7\nvalue = "${secret}"\n`), /env entry 0: name must be a string/],
   ];

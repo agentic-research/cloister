@@ -28,7 +28,7 @@
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { devNull, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -39,6 +39,7 @@ import { runsGateway } from "../../cli/lib/cluster/hosts.mjs";
 import { parseTomlToCluster, renderClusterTs } from "../../cli/lib/cluster/toml-to-cluster.mjs";
 import { wranglerBin } from "../../cli/lib/dev/wrangler-bin.mjs";
 import { STOP_SIGNALS } from "../../cli/lib/stop-signals.mjs";
+import { eventually, stillRuns } from "../../cli/test/fixtures/stand-ins.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const LAUNCHER = join(ROOT, "dev/cluster-dev.mjs");
@@ -52,8 +53,10 @@ const binVariable = (bundle) => `CLUSTER_DEV_BIN_${bundle.toUpperCase().replace(
  * A cluster whose gateway's host is not named as this repository's is, with
  * `rows` as its env rows and `placed` as what its compose placement calls a
  * secret, by the row that reads it, and one bundle that names no Worker,
- * with `toolRows` and `toolArgs`. `others` names further bundles like it.
- * The gateway's host is hypervisor-tier, and the rest are cluster-tier.
+ * with `toolRows` and `toolArgs`. Each of `others` is a further bundle like
+ * it: its name, or its name with its `args` and its `ports`, each a number or
+ * a socket's path. The gateway's host is hypervisor-tier, and the rest are
+ * cluster-tier.
  */
 function clusterToml({ rows = [], placed = [], toolRows = [], toolArgs = ["--flag"], others = [] } = {}) {
   const env = (list) => list.map(([name, value]) => `\n[[bundles.external.env]]\nname = "${name}"\n${value}\n`).join("");
@@ -98,7 +101,7 @@ name = "ctl"
 port = 9000
 appProtocol = "art.http"
 expose = "none"
-${others.map((name) => `
+${others.map((other) => (typeof other === "string" ? { name: other } : other)).map(({ name, args = [], ports = [] }) => `
 [[bundles]]
 description = "${name}"
 kind = "external"
@@ -106,10 +109,19 @@ name = "${name}"
 tier = "cluster"
 
 [bundles.external]
-args = []
+args = ${JSON.stringify(args)}
 image = "${name}:test"
-`).join("")}`;
+${ports.map((port, i) => `
+[[bundles.ports]]
+name = "p${i}"
+${typeof port === "number" ? "port" : "socket"} = ${JSON.stringify(port)}
+appProtocol = "art.http"
+expose = "cluster"
+`).join("")}`).join("")}`;
 }
+
+/** notme's bundle, whose Worker `wrangler dev` runs. A port served on a socket is no number of its. */
+const NOTME = { name: "notme-identity", ports: ["/run/cloister-uds/notme.sock", 8788] };
 
 /** The one value in a checkout's .env.local, which is wrangler's to read. */
 const IN_ENV_LOCAL = "value-in-env-local";
@@ -123,10 +135,8 @@ async function checkout(t, toml, names = []) {
   const dir = mkdtempSync(join(tmpdir(), "cluster-dev-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(join(dir, "src/generated"), { recursive: true });
-  mkdirSync(join(dir, "src/manifest"), { recursive: true });
   mkdirSync(join(dir, "no-binaries"));
   writeFileSync(join(dir, "src/generated/cluster.ts"), renderClusterTs(await parseTomlToCluster(toml)));
-  cpSync(join(ROOT, "src/manifest/cluster-types.ts"), join(dir, "src/manifest/cluster-types.ts"));
   writeFileSync(join(dir, ".env.local"), `KEY=${IN_ENV_LOCAL}\n`);
   const standIn = join(dir, "stand-in");
   writeFileSync(standIn, `#!/bin/sh\nprintf 'argv %s\\n' "$*"\n${names.map((name) => `printf '${name}=%s\\n' "\${${name}-<unset>}"\n`).join("")}`);
@@ -272,24 +282,6 @@ function stateOf(id) {
   const r = spawnSync("ps", ["-o", "stat=", "-p", String(id)], { encoding: "utf8" });
   assert.equal(r.error, undefined, `ps did not run: ${r.error}`);
   return r.stdout.trim();
-}
-
-/**
- * Whether process `id` still runs. A zombie has ended, and is listed until
- * its parent reaps it.
- */
-function stillRuns(id) {
-  const state = stateOf(id);
-  return state !== "" && !state.startsWith("Z");
-}
-
-/** Wait until `probe` holds. A kill is delivered after the call that sends it returns. */
-async function until(probe, what) {
-  const deadline = Date.now() + 10_000;
-  while (!probe()) {
-    assert.ok(Date.now() < deadline, what);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
 }
 
 /** What a started process printed, by the launcher's prefix for its bundle. */
@@ -563,7 +555,7 @@ function planOf(r) {
 }
 
 test("a Worker is run by the wrangler installed for its directory, with the Node that runs the launcher, whatever wrangler PATH holds (ADR-0042)", async (t) => {
-  const { dir } = await checkout(t, clusterToml({ others: ["notme-identity"] }));
+  const { dir } = await checkout(t, clusterToml({ others: [NOTME] }));
   const notmeDir = join(dir, "notme", "worker");
   mkdirSync(notmeDir, { recursive: true });
   writeFileSync(join(notmeDir, "wrangler.toml"), "");
@@ -593,7 +585,7 @@ test("a Worker is run by the wrangler installed for its directory, with the Node
 });
 
 test("each Worker is told to listen on this host's loopback, whatever its config says, and its debugger too where its wrangler takes the flag (ADR-0078 §5)", async (t) => {
-  const { dir, standIn } = await checkout(t, clusterToml({ others: ["notme-identity"] }));
+  const { dir, standIn } = await checkout(t, clusterToml({ others: [NOTME] }));
   const notmeDir = join(dir, "notme", "worker");
   mkdirSync(notmeDir, { recursive: true });
   writeFileSync(join(notmeDir, "wrangler.toml"), "");
@@ -609,7 +601,7 @@ test("each Worker is told to listen on this host's loopback, whatever its config
 });
 
 test("a Worker whose directory has no wrangler installed is skipped, and so is one whose wrangler names no command: the plan says what to install, and which variable names another program", async (t) => {
-  const { dir, standIn } = await checkout(t, clusterToml({ others: ["notme-identity"] }));
+  const { dir, standIn } = await checkout(t, clusterToml({ others: [NOTME] }));
   const notmeDir = join(dir, "notme-worker");
   const manifest = join(notmeDir, "node_modules", "wrangler", "package.json");
   mkdirSync(dirname(manifest), { recursive: true });
@@ -632,6 +624,42 @@ test("a Worker whose directory has no wrangler installed is skipped, and so is o
     `  ✓ tool               ${standIn} --flag`,
     `  ✓ notme-identity     ${standIn} dev --config ${join(notmeDir, "wrangler.toml")} --local --ip 127.0.0.1 --port 8788 --inspector-port 9230`,
   ]);
+});
+
+test("a bundle whose Worker `wrangler dev` runs declares one TCP port: with none, or with several, the run stops and names the bundle", async (t) => {
+  for (const [ports, said] of [[["/run/cloister-uds/notme.sock"], "no TCP port"], [[8788, 8789], "TCP ports 8788, 8789"]]) {
+    const { dir, standIn } = await checkout(t, clusterToml({ others: [{ ...NOTME, ports }] }));
+    const notmeDir = join(dir, "notme-worker");
+    mkdirSync(notmeDir);
+    writeFileSync(join(notmeDir, "wrangler.toml"), "");
+    const r = launch(dir, { CLUSTER_DEV_DIR_NOTME_IDENTITY: notmeDir, ...Object.fromEntries(["front", "tool", NOTME.name].map((name) => [binVariable(name), standIn])) });
+    assert.equal(r.status, 1, r.stdout);
+    assert.equal(r.stderr, `cluster-dev: bundle "notme-identity" declares ${said}, and wrangler dev serves a Worker at one\n`);
+    assert.doesNotMatch(r.stdout, /argv/, "nothing was started");
+  }
+});
+
+test("a socket a bundle serves is one of the run's own, in the bundle's arguments and in the env row of the bundle that dials it", async (t) => {
+  const socket = "/run/cloister-uds/store/store.sock";
+  const { dir, standIn } = await checkout(t, `${clusterToml({
+    toolRows: [["STORE_SOCK", 'connection = "store"']],
+    others: [{ name: "store", args: ["--listen", socket, `${socket}.log`], ports: [9100, socket] }],
+  })}
+[[connections]]
+from = "tool"
+name = "store"
+appProtocol = "art.http"
+
+[[connections.targets]]
+env = "compose"
+bundle = "store"
+port = "p1"
+`, ["STORE_SOCK"]);
+  const r = launch(dir, Object.fromEntries(["front", "tool", "store"].map((name) => [binVariable(name), standIn])));
+  assert.equal(r.status, 0, r.stderr);
+  const here = join(dir, "run", "store.sock");
+  assert.deepEqual(printedBy(r.stdout, "store"), [`argv --listen ${here} ${socket}.log`, "STORE_SOCK=<unset>"]);
+  assert.deepEqual(printedBy(r.stdout, "tool"), ["argv --flag", `STORE_SOCK=${here}`]);
 });
 
 test("any other bundle is run by its binary on PATH, rosary's being rsry and llo's leyline, and one PATH holds none for is skipped: the plan names the binary, and the variable that names another program", async (t) => {
@@ -790,7 +818,7 @@ test("a process that does not stop is killed with its group when the grace perio
   // then the process's group is the launcher's to stop, with what it left in
   // it (`signalGroup`). So the run is stopped once the launcher has reaped
   // it: a reaped process is no longer listed, and a zombie is.
-  await until(() => stateOf(exited) === "", "the launcher did not reap the process that exited");
+  await eventually(() => stateOf(exited) === "", () => "the launcher did not reap the process that exited");
   const asked = Date.now();
   run.child.kill("SIGTERM");
   const r = await run.over;
@@ -802,7 +830,8 @@ test("a process that does not stop is killed with its group when the grace perio
   // A stop that had to kill a process, or left one running, fails the run.
   assert.deepEqual({ status: r.status, signal: r.signal }, { status: 1, signal: null }, r.stderr);
   assert.equal(existsSync(join(dir, "run")), false, "RUN_DIR was left");
-  await until(() => !stillRuns(leader) && !stillRuns(started), "the process that did not stop, or what it started, still runs");
+  // A kill is delivered after the call that sends it returns.
+  await eventually(() => !stillRuns(leader) && !stillRuns(started), () => "the process that did not stop, or what it started, still runs");
   // What the exited process left is not this launcher's to signal.
   assert.equal(stillRuns(left), true);
   // What it wrote after its last newline is relayed when the run is over.

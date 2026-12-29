@@ -55,11 +55,10 @@ offending path rather than just asserting one exists, so you can see what to cut
 
 ## The substrate is a provider too
 
-Not every capability comes from an input. cloister implements some **itself** —
+Not every capability comes from an input. cloister implements some **itself**:
 [ADR-0024](../adr/0024-credential-isolation-capability.md)'s
-`cloister/credential-isolation/v1` (the vault proxy) and `cloister/confinement/v1`
-are the live examples. An input may `require` those without any input providing
-them:
+`cloister/credential-isolation/v1`, the vault proxy, is the one today. An input
+may `require` it without any input providing it:
 
 ```toml
 [inputs.rosary]
@@ -75,9 +74,14 @@ knowing:
   silently shadowed. Two implementations of one capability is a decision an
   operator must make explicitly.
 
-The list lives in `cli/lib/cluster/toml-to-cluster.mjs` (`SUBSTRATE_CAPABILITIES`). When
-ADR-0027's `cloister-spec/cloister/<name>/v<n>/` directory convention lands, it
-should be derived from the filesystem instead of maintained by hand.
+The list lives in `cli/lib/cluster/toml-to-cluster.mjs` (`SUBSTRATE_CAPABILITIES`).
+It names a capability cloister gives an input wherever the input's bundle runs.
+`cloister/confinement/v1` is not one: only a microVM confines a bundle to such a
+document, so an input that requires it is refused as `unsatisfied`
+([ADR-0078](../adr/0078-needs-are-declared-once-every-placement-provides-them.md)
+§9). When ADR-0027's `cloister-spec/cloister/<name>/v<n>/` directory convention
+lands, the list should be derived from the filesystem instead of maintained by
+hand.
 
 > This gap was found by *wiring* the matchmaker rather than reasoning about it:
 > the build gate immediately rejected a real fixture declaring

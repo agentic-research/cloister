@@ -15,27 +15,13 @@ import {
   recordMembership,
   listReposWithMembership,
   type MembershipKind,
-  type SqlExecutor,
 } from "../../src/storage/registry-membership.ts";
+import type { SqlExecutor } from "../../src/storage/sql.ts";
 
 let counter = 0;
 function freshStub() {
   const id = env.BEAD_STORE.idFromName(`membership-test-${counter++}-${Math.random()}`);
   return env.BEAD_STORE.get(id);
-}
-
-/**
- * Adapt workerd's `SqlStorage` to our pure-function helper's `SqlExecutor`
- * shape. The helper module is workerd-agnostic; the test gives it the real
- * thing via this thin adapter.
- */
-function adapt(sql: SqlStorage): SqlExecutor {
-  return {
-    exec(query: string, ...bindings: unknown[]) {
-      const cursor = sql.exec(query, ...(bindings as SqlStorageValue[]));
-      return { toArray: () => cursor.toArray() as Record<string, unknown>[] };
-    },
-  };
 }
 
 async function withFreshSubstrate<T>(
@@ -48,7 +34,7 @@ async function withFreshSubstrate<T>(
       const trimmed = stmt.trim();
       if (trimmed) state.storage.sql.exec(trimmed);
     }
-    return fn(adapt(state.storage.sql));
+    return fn(state.storage.sql);
   });
 }
 

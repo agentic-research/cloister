@@ -26,8 +26,8 @@ import { retiredStorageRefusal } from "./state.mjs";
 import { isTable } from "./toml-shape.mjs";
 
 /**
- * @typedef {object} KnownKey
- * @property {string} [decision] the decision that withholds it (WITHHELD only)
+ * @typedef {object} WithheldField
+ * @property {string} decision the decision that withholds it
  * @property {(key: import("./toml-schema.mjs").UndeclaredKey, raw: object) => string} refusal
  *   why the key is refused, and what to write instead
  */
@@ -39,7 +39,7 @@ import { isTable } from "./toml-shape.mjs";
  * parser's key check finds each one where a file writes it, and refuses it
  * with this refusal, whatever its value.
  *
- * @type {Readonly<Record<string, KnownKey>>}
+ * @type {Readonly<Record<string, WithheldField>>}
  */
 export const WITHHELD = Object.freeze({
   // ── Retired: nothing reads it, and capnp keeps it for its ordinal ─────────
@@ -58,6 +58,16 @@ export const WITHHELD = Object.freeze({
   // State kept across runs is a need the bundle that keeps it declares, as
   // `state` in its [bundles.external].
   "Cluster.storage": { decision: "ADR-0078 §4", refusal: (_key, raw) => retiredStorageRefusal(raw) },
+  // A grant is one tier's word for what a bundle needs. A launch plan derives
+  // the ones it gives from the ports and connections the bundle declares.
+  "Bundle.confinement": {
+    decision: "ADR-0078 §9",
+    refusal: ({ row, value }) => retiredConfinementRefusal(isTable(row) ? row.name : undefined, value),
+  },
+  // Each said where a bundle listens, which its port row says with what is
+  // spoken there and who may reach it.
+  "ExternalBundle.ipcSocket": { decision: "ADR-0075 §22", refusal: (_key, raw) => listenersRefusal(raw) },
+  "ExternalBundle.httpPort": { decision: "ADR-0075 §22", refusal: (_key, raw) => listenersRefusal(raw) },
   // Whether a server needs the MCP session handshake is derived from the
   // transport its server.json declares, and written on the generated backend
   // rows. The parser once overwrote a value with false without a word.
@@ -135,6 +145,90 @@ export const WITHHELD = Object.freeze({
   },
 });
 
+// What a bundle declares in place of each grant of a confinement/v1 document,
+// by the document's key.
+const IN_PLACE_OF_A_GRANT = Object.freeze({
+  fs: "set workspace, which is given at /work, or state, which is given at /data, in [bundles.external]",
+  network:
+    "write a [[connections]] row for each port it dials; no field says yet which hosts outside the cluster it may " +
+    "reach (cloister-1569a0)",
+  port: "write a [[bundles.ports]] row for each port it listens on",
+  credentialSource: "write an env row that names a secret",
+  unixSocket:
+    "write the [[bundles.ports]] and [[connections]] rows its sockets are for, which `cloister runtime plan` " +
+    "derives each grant from",
+});
+
+/**
+ * Why a bundle's `[bundles.confinement]` is refused, and what to write in
+ * place of each grant it holds (ADR-0078 §9).
+ */
+function retiredConfinementRefusal(bundle, written) {
+  const grants = Object.keys(IN_PLACE_OF_A_GRANT).filter((grant) => Object.hasOwn(written, grant));
+  return (
+    `bundle ${JSON.stringify(bundle)} declares [bundles.confinement], which is retired: no placement applied it. A ` +
+    `bundle declares what it needs, and each placement gives it that or refuses it (ADR-0078 §9). ` +
+    grants.map((grant) => `In place of ${grant}, ${IN_PLACE_OF_A_GRANT[grant]}. `).join("") +
+    `Remove [bundles.confinement]`
+  );
+}
+
+const text = (value) => (typeof value === "string" ? value : "");
+
+/** A bundle's `[[bundles.ports]]` rows, as the file writes them. */
+const portRows = (bundle) => (Array.isArray(bundle.ports) ? bundle.ports.filter(isTable) : []);
+
+/**
+ * Each of `ipcSocket` and `httpPort` a bundle writes, in that order: the
+ * field as `written`, the `key` that states the same listener on a port row,
+ * `""` where the field names none, and the `port` row that states it already,
+ * if one does.
+ */
+function retiredListeners(bundle) {
+  const external = isTable(bundle.external) ? bundle.external : {};
+  const ports = portRows(bundle);
+  const path = text(external.ipcSocket);
+  const number = Number.isInteger(external.httpPort) ? external.httpPort : 0;
+  return [
+    {
+      field: "ipcSocket",
+      key: path === "" ? "" : `socket = ${JSON.stringify(path)}`,
+      port: ports.find((p) => text(p.socket) !== "" && posix.normalize(p.socket) === posix.normalize(path)),
+    },
+    {
+      field: "httpPort",
+      key: number === 0 ? "" : `port = ${number}`,
+      port: ports.find((p) => p.port === number),
+    },
+  ]
+    .filter(({ field }) => Object.hasOwn(external, field))
+    .map((listener) => ({ ...listener, written: `${listener.field} = ${JSON.stringify(external[listener.field])}` }));
+}
+
+/**
+ * Why `ipcSocket` and `httpPort` are refused, and for each bundle that writes
+ * one, what to do about it (ADR-0075 §22): the port row that states its
+ * listener already, or the row to declare. A row also says what is spoken at
+ * the listener and who may reach it, which the operator states.
+ */
+function listenersRefusal(raw) {
+  const bundles = Array.isArray(raw.bundles) ? raw.bundles.filter(isTable) : [];
+  const listeners = bundles.flatMap((bundle) => retiredListeners(bundle).map((listener) => ({ bundle: bundle.name, ...listener })));
+  const fields = [...new Set(listeners.map(({ field }) => field))];
+  return [
+    `cluster.toml sets ${fields.join(" and ")}, which ${fields.length === 1 ? "is" : "are"} retired: a [[bundles.ports]] ` +
+      `row says where a bundle listens (ADR-0075 §22).`,
+    ...listeners.map(({ bundle, key, port, written }) =>
+      `  bundle ${JSON.stringify(bundle)}: ` +
+        (key === ""
+          ? `remove ${written}`
+          : port
+            ? `remove ${written}, which its port ${JSON.stringify(port.name)} states`
+            : `declare a [[bundles.ports]] row with ${key}, a name, the appProtocol spoken there and who may reach it ` +
+              `(expose), and remove ${written}`)),
+  ].join("\n");
+}
+
 /**
  * Why `[[wires]]` is refused, naming the connection to write for each row
  * (ADR-0075 §9). A wire and a connection are one statement, and two
@@ -146,10 +240,12 @@ export const WITHHELD = Object.freeze({
  *   - its `transport` has no row: a connection's carrier is derived from
  *     where its two ends run;
  *   - its target is a port: the `[[bundles.ports]]` row the target declares
- *     for its `ipcSocket` path or its `httpPort` number. A connection's
- *     appProtocol is its port's, so where the target declares no such row
- *     the refusal says to declare one. What the listener speaks is the
- *     operator's to state, not this parser's to guess.
+ *     for the socket its `ipcSocket` names, or, with none, the number its
+ *     `httpPort` does; where it writes neither, being retired (ADR-0075
+ *     §22), its one port. A connection's appProtocol is its port's, so where
+ *     the target declares no such row the refusal says to declare one. What
+ *     the listener speaks is the operator's to state, not this parser's to
+ *     guess.
  *
  * The connection is named after the binding, in lowercase with "-" for "_":
  * a binding was unique per source, and so is that name. Its one target is in
@@ -158,7 +254,6 @@ export const WITHHELD = Object.freeze({
 function wiresRefusal(raw) {
   const wires = Array.isArray(raw.wires) ? raw.wires : [];
   const bundles = Array.isArray(raw.bundles) ? raw.bundles : [];
-  const text = (v) => (typeof v === "string" ? v : "");
   const rows = wires.map((w, i) => {
     const binding = text(w?.binding);
     const from = text(w?.from);
@@ -167,19 +262,14 @@ function wiresRefusal(raw) {
     const head = `  [[wires]] row ${i} (${binding || "no binding"}: ${from || "?"} → ${to || "?"})`;
     const target = bundles.find((b) => b?.name === to);
     if (!target) return `${head} names "${to}", which is not a declared bundle. Remove it, or declare the bundle and write the connection below for it`;
-    const ipcSocket = text(target.external?.ipcSocket);
-    const httpPort = Number.isInteger(target.external?.httpPort) ? target.external.httpPort : 0;
-    const ports = Array.isArray(target.ports) ? target.ports : [];
-    const normal = (path) => posix.normalize(path);
-    const port = ipcSocket !== ""
-      ? ports.find((p) => text(p?.socket) !== "" && normal(p.socket) === normal(ipcSocket))
-      : httpPort > 0 ? ports.find((p) => text(p?.socket) === "" && p?.port === httpPort) : undefined;
-    const listener = ipcSocket !== "" ? `its ipcSocket ${JSON.stringify(ipcSocket)}` : httpPort > 0 ? `its httpPort ${httpPort}` : "";
+    const ports = portRows(target);
+    const listener = retiredListeners(target).find(({ key }) => key !== "");
+    const port = listener ? listener.port : ports.length === 1 ? ports[0] : undefined;
     const missing = port
       ? ""
-      : listener === ""
-        ? `\n      "${to}" declares neither an ipcSocket nor an httpPort, so the wire named no listener: declare the [[bundles.ports]] row "${to}" serves`
-        : `\n      "${to}" declares no [[bundles.ports]] row for ${listener}: declare one, with ${ipcSocket !== "" ? `socket = ${JSON.stringify(ipcSocket)}` : `port = ${httpPort}`}, expose = "cluster" and the appProtocol it speaks`;
+      : listener
+        ? `\n      "${to}" declares no [[bundles.ports]] row for its ${listener.written}: declare one, with ${listener.key}, expose = "cluster" and the appProtocol it speaks`
+        : `\n      "${to}" ${ports.length === 0 ? "declares no [[bundles.ports]] row: declare the one it serves" : "declares several ports: name the one the wire reached"}`;
     return [
       `${head} is written as:${missing}`,
       `      [[connections]]`,

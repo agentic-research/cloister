@@ -1244,7 +1244,7 @@ describe("OciRegistryRoute — auth gate (no authority outside dev mode)", () =>
 // reuses the `sha256:` prefix but the bytes inside are BLAKE3. So a push is
 // verified under SHA-256, and then under BLAKE3.
 
-import { blake3Hex } from "../../src/wire/cas-hash.ts";
+import { blake3Hex } from "../helpers/blake3.ts";
 import { GOLDEN_GATEWAY, signedRequest } from "../helpers/signed-request.ts";
 
 describe("OciRegistryRoute — build-cache/v1 push", () => {
@@ -1376,10 +1376,10 @@ describe("OciRegistryRoute — body-size cap (push paths)", () => {
     expect(body.errors[0].message).toContain(String(CAP));
   });
 
-  it("monolithic POST with Content-Length header > cap returns 413 (without buffering)", async () => {
+  it("monolithic POST with Content-Length header > cap returns 413, however little it brings", async () => {
     const route = new OciRegistryRoute({ gateway: GOLDEN_GATEWAY, maxBlobBytes: CAP });
     // Small actual body but Content-Length claims big — the cheap check
-    // rejects on the header alone, and the body is never read.
+    // rejects on the header alone.
     const tiny = new Uint8Array(10);
     const digest = await sha256Hex(tiny);
     const request = new Request(`http://x/v2/notme/blobs/uploads/?digest=sha256:${digest}`, {
@@ -1393,38 +1393,42 @@ describe("OciRegistryRoute — body-size cap (push paths)", () => {
     expect(res.status).toBe(413);
     const body = await res.json() as { errors: { code: string; message: string }[] };
     expect(body.errors[0].code).toBe("BLOB_TOO_LARGE");
-    expect(request.bodyUsed).toBe(false);
   });
 
-  // A push's body is read once, up to the cap, before the gate: the lease
-  // signs the body, so the gate verifies the bytes the handler read, and a
-  // body over the cap is refused before the gate is asked about it.
-  it("refuses a push over the cap before the gate, on every push verb", async () => {
+  // A push's body is read once the gate admits its certificate, and no more
+  // of it than the cap, whatever signed it.
+  it("refuses a push over the cap from a caller whose certificate it admits, on every push verb", async () => {
+    _resetCache();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const authority = await testAuthority();
+    const bundle = await authority.caBundle();
+    const nowMs = Date.now();
+    const certB64 = await authority.mint({ scope: "oci:write:notme" }, windowAt(nowMs, 300));
+    const gated = Object.assign(envWithGate(async () => Response.json(bundle)), { INTERLACE_ROOT_PUBKEY: authority.masterPubkeyB64Std });
     const route = new OciRegistryRoute({ gateway: GOLDEN_GATEWAY, maxBlobBytes: CAP });
-    const e = envWithGate(async () => new Response("no bundle", { status: 503 }));
     const over = new Uint8Array(CAP + 1).fill(0x61);
     const digest = `sha256:${"0".repeat(64)}`;
     const session = "/v2/notme/blobs/uploads/00000000-0000-4000-8000-000000000000";
+    // A request that ends an upload brings no content.
     const pushes = [
-      [`/v2/notme/blobs/uploads/?digest=${digest}`, "POST"],
-      [session, "PATCH"],
-      [`${session}?digest=${digest}`, "PUT"],
-      ["/v2/notme/manifests/v0", "PUT"],
+      [`/v2/notme/blobs/uploads/?digest=${digest}`, "POST", over, CAP],
+      [session, "PATCH", over, CAP],
+      [`${session}?digest=${digest}`, "PUT", over, CAP],
+      ["/v2/notme/manifests/v0", "PUT", over, CAP],
+      [session, "DELETE", new Uint8Array(1), 0],
     ] as const;
-    for (const [path, method] of pushes) {
-      const res = await route.handle(mkReq(path, method, { body: over }), e);
+    for (const [path, method, body, bound] of pushes) {
+      const { request } = await signedRequest({ method, url: `http://x${path}`, body, tsMs: nowMs, certB64 });
+      const res = await route.handle(request, gated);
       expect(res.status, `${method} ${path}`).toBe(413);
-      const body = await res.json() as { errors: { code: string }[] };
-      expect(body.errors[0]!.code, `${method} ${path}`).toBe("BLOB_TOO_LARGE");
-    }
-  });
+      expect(await res.json(), `${method} ${path}`)
+        .toEqual({ errors: [{ code: "BLOB_TOO_LARGE", message: `body exceeds ${bound} bytes` }] });
 
-  it("a DELETE of an upload brings no content: one that does is refused before the gate", async () => {
-    const e = envWithGate(async () => new Response("no bundle", { status: 503 }));
-    const res = await new OciRegistryRoute({ gateway: GOLDEN_GATEWAY }).handle(
-      mkReq("/v2/notme/blobs/uploads/00000000-0000-4000-8000-000000000000", "DELETE", { body: new Uint8Array(1) }), e);
-    expect(res.status).toBe(413);
-    expect(await res.json()).toEqual({ errors: [{ code: "BLOB_TOO_LARGE", message: "body exceeds 0 bytes" }] });
+      const unleased = await route.handle(mkReq(path, method, { body }), gated);
+      expect(unleased.status, `${method} ${path}, with no lease`).toBe(401);
+    }
+    warn.mockRestore();
+    _resetCache();
   });
 
   it("chunked upload PATCH accumulating > cap returns 413", async () => {

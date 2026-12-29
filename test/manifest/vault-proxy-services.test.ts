@@ -18,7 +18,7 @@ import { buildServiceRegistry } from "../../src/manifest/vault-proxy-services.ts
 import type { Gateway, VaultProxyServiceConfig } from "../../src/manifest/types.ts";
 import { instantiate } from "../../src/manifest/runtime.ts";
 import { clusterGateways } from "../helpers/shipped-gateway.ts";
-import { NOT_AFTER } from "../wire/fixtures/cert-chain.ts";
+import { admitsAs } from "../helpers/vault-caller.ts";
 
 const ACTOR_STUB = {
   fingerprint: "", algorithm: "ed25519", pubkeyBinding: "",
@@ -124,12 +124,27 @@ describe("buildServiceRegistry — pure-module conversion (cloister-8f57f0)", ()
 
   // ── Copilot #6 + #7 — required-string validation ─────────────────────
 
-  it("rejects empty name", () => {
-    expect(() => buildServiceRegistry([
-      { name: "", upstreamBaseUrl: "https://x.test",
-        defaultAllowedSubs: [], rateLimitPerMinute: 60,
-        injection: { authorizationBearer: null } },
-    ])).toThrow(/vaultProxyService\.name must be a non-empty string/);
+  // The rule is the vault's own, `serviceNameRefusal` (vault/src/vault.ts),
+  // which vault/src/__tests__/vault-security.test.ts tests case by case. The
+  // route reads a request's path by it, so a name it does not admit is one no
+  // request reaches (ADR-0082, amended 2026-12-28).
+  it("holds a declared name to what a request's path may name a service by", () => {
+    for (const name of ["", "OpenAI", "foo/bar", "foo%2Fbar", "two words"]) {
+      expect(() => buildServiceRegistry([
+        { name, upstreamBaseUrl: "https://x.test",
+          defaultAllowedSubs: [], rateLimitPerMinute: 60,
+          injection: { authorizationBearer: null } },
+      ]), name).toThrow(new TypeError(
+        `manifest: vaultProxyService.name ${JSON.stringify(name)} must be 1 to 63 of a-z, 0-9, ".", "_" and "-", ` +
+        "the first a letter or a digit: a request's path names the service by it (credential-isolation/v1)",
+      ));
+    }
+  });
+
+  it("reads an absent name, which capnp's JSON leaves out when it is empty, as the empty one", () => {
+    const bad = { upstreamBaseUrl: "https://x.test", defaultAllowedSubs: [], rateLimitPerMinute: 60,
+      injection: { authorizationBearer: null } } as unknown as VaultProxyServiceConfig;
+    expect(() => buildServiceRegistry([bad])).toThrow(/^manifest: vaultProxyService\.name "" must be 1 to 63 of /);
   });
 
   it("rejects missing upstreamBaseUrl", () => {
@@ -151,7 +166,7 @@ describe("buildServiceRegistry — pure-module conversion (cloister-8f57f0)", ()
     const cases = [-1, 1.5, NaN, Infinity];
     for (const rate of cases) {
       expect(() => buildServiceRegistry([
-        { name: `r-${rate}`, upstreamBaseUrl: "https://x.test",
+        { name: "svc", upstreamBaseUrl: "https://x.test",
           defaultAllowedSubs: [], rateLimitPerMinute: rate,
           injection: { authorizationBearer: null } },
       ])).toThrow(/rateLimitPerMinute must be a non-negative integer/);
@@ -166,7 +181,7 @@ describe("buildServiceRegistry — pure-module conversion (cloister-8f57f0)", ()
     ];
     for (const v of variants) {
       expect(() => buildServiceRegistry([
-        { name: `svc-${v.kind}`, upstreamBaseUrl: "https://x.test",
+        { name: "svc", upstreamBaseUrl: "https://x.test",
           defaultAllowedSubs: [], rateLimitPerMinute: 60,
           injection: v.payload as VaultProxyServiceConfig["injection"] },
       ])).toThrow(v.msg);
@@ -174,22 +189,6 @@ describe("buildServiceRegistry — pure-module conversion (cloister-8f57f0)", ()
   });
 
   // ── Second-pass Copilot findings (PR #36 fixup) ──────────────────────
-
-  it("Copilot #9 — rejects service name containing '/' (URL path segment violation)", () => {
-    expect(() => buildServiceRegistry([
-      { name: "foo/bar", upstreamBaseUrl: "https://x.test",
-        defaultAllowedSubs: [], rateLimitPerMinute: 60,
-        injection: { authorizationBearer: null } },
-    ])).toThrow(/must be a single URL path segment/);
-  });
-
-  it("Copilot #9 — rejects URL-encoded slash in name", () => {
-    expect(() => buildServiceRegistry([
-      { name: "foo%2Fbar", upstreamBaseUrl: "https://x.test",
-        defaultAllowedSubs: [], rateLimitPerMinute: 60,
-        injection: { authorizationBearer: null } },
-    ])).toThrow(/must be a single URL path segment/);
-  });
 
   // An upstream base is an https:// URL (ADR-0082, amended 2026-12-20). This
   // reader admitted http:// until then, and a credential declared for one
@@ -269,11 +268,11 @@ describe("buildServiceRegistry — pure-module conversion (cloister-8f57f0)", ()
     const good = ["x-api-key", "X-Custom-Header", "x.api_key", "X-API-Key", "Authorization"];
     for (const n of good) {
       const r = buildServiceRegistry([
-        { name: `svc-${n}`, upstreamBaseUrl: "https://x.test",
+        { name: "svc", upstreamBaseUrl: "https://x.test",
           defaultAllowedSubs: [], rateLimitPerMinute: 60,
           injection: { headerNamed: { name: n } } },
       ]);
-      expect(r.get(`svc-${n}`)!.injection).toEqual({ kind: "headerNamed", name: n });
+      expect(r.get("svc")!.injection, n).toEqual({ kind: "headerNamed", name: n });
     }
   });
 
@@ -376,7 +375,7 @@ describe("instantiate(manifest) wires vaultProxyServices into VaultProxyRoute", 
       { name: "", upstreamBaseUrl: "https://x.test",
         defaultAllowedSubs: [], rateLimitPerMinute: 60,
         injection: { authorizationBearer: null } },
-    ]))).toThrow(/vaultProxyService\.name must be a non-empty string/);
+    ]))).toThrow(/^manifest: vaultProxyService\.name "" must be 1 to 63 of /);
   });
 
   // Copilot #14 — drive a real request through the manifest-instantiated
@@ -386,18 +385,6 @@ describe("instantiate(manifest) wires vaultProxyServices into VaultProxyRoute", 
   // pass `toHaveLength(1)` but break real traffic.
   it("Copilot #14 — manifest-declared service config reaches the vault intact", async () => {
     const { VaultProxyRoute } = await import("../../src/routes/vault-proxy-route.ts");
-
-    const verifiedLease = {
-      peerFp:   "sha256:integration-peer",
-      scope:    "vault-proxy:test",
-      epoch:    1,
-      notAfter: NOT_AFTER,
-      certFp:   "test-cert-fp",
-      nonce:    new Uint8Array(16),
-      requestCanon: new Uint8Array(),
-      certDer:  new Uint8Array(0),
-      sig:      new Uint8Array(64),
-    };
 
     const manifestServices = [
       {
@@ -421,7 +408,7 @@ describe("instantiate(manifest) wires vaultProxyServices into VaultProxyRoute", 
     const handed: unknown[] = [];
     const route = new VaultProxyRoute({
       services:      (n) => registry.get(n) ?? null,
-      leaseVerifier: async () => ({ ok: true, lease: verifiedLease }),
+      leaseVerifier: admitsAs("sha256:integration-peer"),
       credentials:   {
         forward: async (peerFp, service, _callerSub, _request, declared) => {
           handed.push({ peerFp, service, declared });

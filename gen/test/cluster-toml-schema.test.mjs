@@ -21,7 +21,7 @@ import { validate } from "../../cli/lib/runtime/json-schema-subset.mjs";
 import { parseTomlToCluster } from "../../cli/lib/cluster/toml-to-cluster.mjs";
 import { WITHHELD } from "../../cli/lib/cluster/withheld-fields.mjs";
 import { clusterToToml } from "../../cli/lib/cluster/cluster-to-toml.mjs";
-import { undeclaredKeys } from "../../cli/lib/cluster/toml-schema.mjs";
+import { undeclared } from "../../cli/lib/cluster/toml-schema.mjs";
 import { TOML_DERIVED } from "../../cli/lib/cluster/toml-shape.mjs";
 import { readImports } from "../../lint/lib/script-imports.mjs";
 
@@ -47,8 +47,7 @@ test("every cluster.toml in the tree validates, and so does what the writer emit
   }
 });
 
-// A small file that uses each TOML-only shape: a union with a table, a union
-// that is just a word, the name-keyed inputs table, and a bare fs.allow path.
+// A small file, which each case below changes in one place.
 const BASE = `
 [metadata]
 name = "schema-fixture"
@@ -62,8 +61,12 @@ tier = "cluster"
 [bundles.external]
 image = "example.com/mache:1"
 
-[bundles.confinement.fs]
-allow = ["/etc/hosts", { path = "/workspace", mode = "rw" }]
+[bundles.external.limits]
+memory = "512Mi"
+
+[[bundles.external.env]]
+name = "MODE"
+value = "read"
 
 [[bundles.ports]]
 name = "http"
@@ -90,7 +93,7 @@ const shapeMistakes = [
   ["an unknown key on a bundle", (t) => t.replace('tier = "cluster"', 'tier = "cluster"\ntire = "cluster"')],
   ["an unknown key in [bundles.external]", (t) => t.replace("image =", "imgae =")],
   ["a bundle kind that is no variant", (t) => t.replace('kind = "external"', 'kind = "container"')],
-  ["a table for a variant the bundle is not", (t) => t.replace("[bundles.confinement.fs]", '[bundles.workerd]\nhost = "cloister-router"\n\n[bundles.confinement.fs]')],
+  ["a table for a variant the bundle is not", (t) => t.replace("[bundles.external.limits]", '[bundles.workerd]\nhost = "cloister-router"\n\n[bundles.external.limits]')],
   ["a bundle with no kind", (t) => t.replace('kind = "external"\n', "")],
   ["a port number written as a string", (t) => t.replace("port = 7532", 'port = "7532"')],
   ["a tier that is no tier", (t) => t.replace('tier = "cluster"', 'tier = "edge"')],
@@ -99,8 +102,8 @@ const shapeMistakes = [
   ["an unknown key in an [inputs.<name>] table", (t) => `${t}\n[inputs.rosary]\nref = "ghcr.io/x/rosary"\nurlBindingg = "TYPO"\n`],
   // The rest sit in tables the parser rebuilds field by field. Before the
   // schema was the guard, each of these parsed clean and the key was dropped.
-  ["an unknown key in a confinement table", (t) => t.replace("[bundles.confinement.fs]", "[bundles.confinement.fs]\nalow = []"), /"bundles\[0\]\.confinement\.fs\.alow"/],
-  ["an unknown key in an fs.allow row", (t) => t.replace('mode = "rw" }', 'mode = "rw", recursive = true }'), /"bundles\[0\]\.confinement\.fs\.allow\[1\]\.recursive"/],
+  ["an unknown key in a table of a bundle's table", (t) => t.replace('memory = "512Mi"', 'memroy = "512Mi"'), /"bundles\[0\]\.external\.limits\.memroy"/],
+  ["an unknown key in a row of a bundle's table", (t) => t.replace('value = "read"', 'vlaue = "read"'), /"bundles\[0\]\.external\.env\[0\]\.vlaue"/],
   ["an unknown key in [gateway.policy]", (t) => `${t}\n[gateway.policy]\nrequireInterlok = true\n`, /"gateway\.policy\.requireInterlok"/],
   ["an unknown table under [gateway]", (t) => `${t}\n[gateway.metdata]\nname = "x"\n`, /"gateway\.metdata"/],
   ["an unknown key on a vault proxy service", (t) => `${t}\n[[gateway.vaultProxyServices]]\nname = "api"\ninjection = "authorizationBearer"\nupstreamBaseURL = "https://api.example.com"\n`, /"gateway\.vaultProxyServices\[0\]\.upstreamBaseURL"/],
@@ -118,15 +121,24 @@ for (const [label, edit, named] of shapeMistakes) {
   });
 }
 
-test("undeclaredKeys reports paths, never values, and follows the branch a value is written as", () => {
+test("the parser's refusal of a key the schema does not define names it by its path, and leaves its value out", async () => {
+  await assert.rejects(parseTomlToCluster(`${BASE}\n[gateway.policy]\nrequireInterlok = "s3cret-value"\n`), (err) => {
+    assert.match(err.message, /"gateway\.policy\.requireInterlok"/);
+    assert.doesNotMatch(err.message, /s3cret-value/);
+    return true;
+  });
+});
+
+test("a key the schema does not define is found by its path, along the branch its value is written as", () => {
+  const paths = (value) => undeclared(value).map((key) => key.at);
   const raw = parseToml(`${BASE}\n[gateway.policy]\nrequireInterlok = "s3cret-value"\n`);
-  assert.deepEqual(undeclaredKeys(raw), ["gateway.policy.requireInterlok"]);
-  assert.deepEqual(undeclaredKeys(parseToml(BASE)), []);
+  assert.deepEqual(paths(raw), ["gateway.policy.requireInterlok"]);
+  assert.deepEqual(paths(parseToml(BASE)), []);
   // [inputs.<name>] is keyed by name: the name itself is never an unknown key.
-  assert.deepEqual(undeclaredKeys(parseToml(`${BASE}\n[inputs.anything-at-all]\nref = "ghcr.io/x/y"\n`)), []);
-  assert.deepEqual(undeclaredKeys(parseToml(`${BASE}\n[inputs.rosary]\nreff = "ghcr.io/x/y"\n`)), ["inputs.rosary.reff"]);
+  assert.deepEqual(paths(parseToml(`${BASE}\n[inputs.anything-at-all]\nref = "ghcr.io/x/y"\n`)), []);
+  assert.deepEqual(paths(parseToml(`${BASE}\n[inputs.rosary]\nreff = "ghcr.io/x/y"\n`)), ["inputs.rosary.reff"]);
   // A bundle whose kind is no variant fits no branch: left to the validation that names it.
-  assert.deepEqual(undeclaredKeys(parseToml(BASE.replace('kind = "external"', 'kind = "container"'))), []);
+  assert.deepEqual(paths(parseToml(BASE.replace('kind = "external"', 'kind = "container"'))), []);
 });
 
 const def = (name) => schema.$defs[name];
@@ -189,6 +201,23 @@ const WITHHELD_CASES = {
     schemaErrors: ['$: unexpected property "storage"'],
     refusal: /\[storage\] is retired \(ADR-0078 §4\)/,
     unreached: "StoragePolicy",
+  },
+  "Bundle.confinement": {
+    // BASE's last table is a row of the bundle it declares.
+    toml: `${BASE}\n[[bundles.confinement.fs.allow]]\npath = "/srv"\n`,
+    schemaErrors: ['$.bundles[0]: unexpected property "confinement"'],
+    refusal: /^bundle "mache" declares \[bundles\.confinement\], which is retired: no placement applied it\. A bundle declares what it needs, and each placement gives it that or refuses it \(ADR-0078 §9\)\. In place of fs, [^.]* in \[bundles\.external\]\. Remove \[bundles\.confinement\]$/,
+    unreached: "Confinement",
+  },
+  "ExternalBundle.ipcSocket": {
+    toml: `${BASE}\n[[bundles]]\nname = "side"\nkind = "external"\ntier = "cluster"\n[bundles.external]\nipcSocket = ""\n`,
+    schemaErrors: ['$.bundles[1].external: unexpected property "ipcSocket"'],
+    refusal: /^cluster\.toml sets ipcSocket, which is retired: a \[\[bundles\.ports\]\] row says where a bundle listens \(ADR-0075 §22\)\.\n {2}bundle "side": remove ipcSocket = ""$/,
+  },
+  "ExternalBundle.httpPort": {
+    toml: `${BASE}\n[[bundles]]\nname = "side"\nkind = "external"\ntier = "cluster"\n[bundles.external]\nhttpPort = 0\n`,
+    schemaErrors: ['$.bundles[1].external: unexpected property "httpPort"'],
+    refusal: /^cluster\.toml sets httpPort, which is retired: a \[\[bundles\.ports\]\] row says where a bundle listens \(ADR-0075 §22\)\.\n {2}bundle "side": remove httpPort = 0$/,
   },
   "InputSpec.requiresSessionRetired": {
     toml: `${BASE}\n[inputs.probe]\nref = "x"\nrequiresSessionRetired = true\n`,
@@ -327,7 +356,7 @@ test("a typo'd key inside a bundle is named, not lost in a oneOf", () => {
   const errors = errorsFor(BASE.replace('tier = "cluster"', 'tier = "cluster"\ntire = "cluster"'));
   assert.deepEqual(errors, ['$.bundles[0]: unexpected property "tire"']);
   // The wrong variant's table is refused, at the bundle.
-  const wrong = errorsFor(BASE.replace("[bundles.confinement.fs]", '[bundles.workerd]\nhost = "cloister-router"\n\n[bundles.confinement.fs]'));
+  const wrong = errorsFor(BASE.replace("[bundles.external.limits]", '[bundles.workerd]\nhost = "cloister-router"\n\n[bundles.external.limits]'));
   assert.ok(wrong.length >= 1 && wrong.every((e) => e.startsWith("$.bundles[0]")), wrong.join("; "));
 });
 
@@ -335,7 +364,7 @@ test("the schema comes from LLO's generator, and holds only what a cluster.toml 
   const source = JSON.parse(readFileSync(SOURCE_PATH, "utf8"));
   assert.match(source.$comment, /Generated by schema-bridge/);
   // Every struct cluster.capnp declares that a cluster holds is here by name.
-  for (const name of ["Bundle", "ExternalBundle", "Confinement", "PortSpec", "PlacementSpec", "ConnectionSpec", "Gateway"]) {
+  for (const name of ["Bundle", "ExternalBundle", "BundleLimits", "PortSpec", "PlacementSpec", "ConnectionSpec", "Gateway"]) {
     assert.ok(Object.hasOwn(source.$defs, name) && Object.hasOwn(schema.$defs, name), name);
   }
   // A type cluster.capnp declares for another file is not part of this one.
@@ -356,11 +385,10 @@ test("the schema carries the descriptions written on cluster.capnp", () => {
   assert.match(def("PlacementSpec").description, /^Where a bundle runs/);
   assert.match(def("Bundle").description, /^One unit of deployment/);
   assert.match(schema.properties.connections.description, /^Declared outbound connections/);
-  // The TOML-only rewrites keep them.
-  assert.match(def("ConfinementFs").properties.allow.description, /bare path/);
+  // A definition the TOML schema derives keeps its own.
   assert.match(def("InputSpecByName").description, /^An external tool/);
   // Every field an operator writes for a bundle, a port, a placement or a connection has one.
-  for (const name of ["Bundle", "ExternalBundle", "PortSpec", "PlacementSpec", "ConnectionSpec", "ConnectionTarget", "Confinement", "EnvVar"]) {
+  for (const name of ["Bundle", "ExternalBundle", "PortSpec", "PlacementSpec", "ConnectionSpec", "ConnectionTarget", "BundleLimits", "EnvVar"]) {
     for (const [field, sub] of Object.entries(def(name).properties)) {
       if (sub.$ref || sub.items?.$ref || def(name).oneOf?.some((b) => Object.hasOwn(b.properties, field))) continue;
       assert.ok(typeof sub.description === "string" && sub.description.length > 10, `${name}.${field} has no description`);

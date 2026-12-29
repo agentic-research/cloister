@@ -17,6 +17,7 @@
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
 import {
+  cpSync,
   mkdtempSync,
   writeFileSync,
   rmSync,
@@ -31,7 +32,7 @@ import { fileURLToPath } from "node:url";
 
 import { parse as parseYaml } from "yaml";
 
-import { parseArgs, withHostPort } from "../../commands/init.mjs";
+import { parseArgs, runInit, withHostPort } from "../../commands/init.mjs";
 import { COMPOSE_ENV, checkableBundle, publishedPorts } from "../../lib/cluster/connections.mjs";
 import { GATEWAY_DECLARATION, loadGatewayCode } from "../../lib/cluster/emit-gateway.mjs";
 import { generateClusterArtifacts } from "../../lib/cluster/generate.mjs";
@@ -286,9 +287,32 @@ test("a scaffold whose gateway can check no lease yet is said to be one, and a d
       const r = runCli(["--recipe", recipe, "--out", tmp.dir]);
       assert.equal(r.status, 0, r.stderr);
       assert.equal(/^cloister init: the gateway refuses every request that needs a lease \(/m.test(r.stderr), says, r.stderr);
+      assert.doesNotMatch(r.stderr, /runs in no bundle/, "each input of a recipe runs in a bundle");
     } finally {
       tmp.cleanup();
     }
+  }
+});
+
+// This repository's cluster lacks two things: an authority's key, and a bundle
+// for canonical-hours (ADR-0075 §17, amended 2026-12-29).
+test("a scaffold is told each thing its cluster lacks, a line each", async () => {
+  const tmp = makeTmp("recipe-own");
+  try {
+    const recipesRoot = join(tmp.dir, "recipes");
+    cpSync(join(RECIPES_DIR, "_shared"), join(recipesRoot, "_shared"), { recursive: true });
+    for (const file of ["cluster.toml", "cluster.lock.toml", "cluster.compose.yaml", "gateway/gateway.json", "README.md"]) {
+      cpSync(join(REPO_ROOT, file), join(recipesRoot, "own", file));
+    }
+    const said = [];
+    const asked = parseArgs(["--recipe", "own", "--out", join(tmp.dir, "scaffold")]);
+    await runInit(asked, { recipesRoot, log: () => {}, warn: (line) => said.push(line), env: {} });
+    const lacks = said.filter((line) => line.startsWith("cloister init: "));
+    assert.equal(lacks.length, 2, said.join("\n"));
+    assert.match(lacks[0], /^cloister init: the gateway refuses every request that needs a lease \(/);
+    assert.match(lacks[1], /^cloister init: input "canonical-hours" runs in no bundle: /);
+  } finally {
+    tmp.cleanup();
   }
 });
 

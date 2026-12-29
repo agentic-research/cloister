@@ -190,11 +190,11 @@ upstream's tools and the image the bundle runs. Mache is world-3
 workerd-bundle co-location is the WRONG direction regardless of
 ADR-0030.
 
-### What the lint holds
+### What an input is held to
 
-`lint:bundle-isolation` Inv 6 holds each input's host to a declared
-bundle and its `trustedTier` to that bundle's tier, and refuses
-`trustedTier = true` on an input that runs in no bundle. Inv 7 holds a
+The parser holds each input's host to a declared bundle and its
+`trustedTier` to that bundle's tier, and refuses `trustedTier = true` on
+an input that runs in no bundle. `lint:bundle-isolation` Inv 7 holds a
 tenant row to the bundle it reaches. An input is held to its host, not to
 a Worker inside it: nothing joins an input to a Worker in a workerd
 config.
@@ -346,7 +346,7 @@ When a fresh container comes up:
    [topology](../reference/bundle-topology.md)) and serve MCP to
    cloister-router. The daemon parses the workspace before it opens its own
    ([what that takes](../tenants/llo-mcp.md#run-it)).
-5. cloister-router opens HTTP on its `httpPort` (default 8787) for
+5. cloister-router opens HTTP on its port `mcp` (8787 as declared) for
    external clients.
 
 notme makes its own master key, and nothing imports one. The gateway is

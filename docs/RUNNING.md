@@ -158,7 +158,7 @@ That reads as a broken binding; it means nothing local is running that Worker.
 Point cloister at the checkout and the run starts it for you:
 
 ```sh
-export CLOISTER_WORKER_DIR_NOTME_BOT=~/remotes/art/notme/worker
+export CLOISTER_WORKER_DIR_NOTME_BOT=~/src/notme/worker
 ```
 
 The env-var name derives from the service name

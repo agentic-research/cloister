@@ -34,7 +34,9 @@ it was written, and what the vault refused is told apart from what the
 upstream answered. Amended 2026-12-23, below: the vault's Durable Object is
 the one path a call that needs a credential takes, and it applies each
 service's declared rate. Amended again 2026-12-23, below: a caller that goes
-away stops the vault's request to the upstream.
+away stops the vault's request to the upstream. Amended 2026-12-28, below:
+what a service may be named is one rule, and the vault's library holds what
+the gateway calls.
 
 ## Amendment 2026-12-20 — what an upstream base is, is one rule, and one function writes an upstream's URL
 
@@ -184,7 +186,7 @@ reaches either caller.
   `getCredential`, `deleteCredential`, `listServices`,
   `validateServiceName`): the Durable Object and the route do each
   themselves. Whether they stay is the divergence plan's
-  (`cloister-9ad9eb`).
+  (`cloister-9ad9eb`). *Decided 2026-12-28, below.*
 
 ## Amendment 2026-12-21 — a request to an upstream follows no redirect, and one function says which headers it carries
 
@@ -328,7 +330,11 @@ unchanged, and does not say whose session a cookie opens. Since 2026-12-26 the
 fields of the upstream's own connection stay on it, whoever's the credential
 ([ADR-0002](0002-edge-router-protocol-agnostic-backends.md), amended that day).
 The spec lists one of those too, `Transfer-Encoding`. It frames a message on
-one connection, and workerd writes it for each message it sends.
+one connection, and workerd writes it for each message it sends. Since
+2026-12-28 neither header the spec reserves for the proxy, `Server` and
+`Interlace-Receipt`, returns as an upstream wrote it (`stampReservedHeaders`,
+`src/routes/vault-proxy.ts`). The proxy writes a `Server` of its own, and no
+receipt yet ([ADR-0007](0007-interlace-substrate.md), amended 2026-12-23).
 
 **The vault's own failures are never the caller's 400.** `InjectionRefused`
 means a request the injection cannot serve as the caller wrote it, such as a
@@ -576,6 +582,67 @@ declared rate was applied on that path alone.**
 - **Cloudflare.** The tests run the workerd this repository pins. Workers on
   Cloudflare run the same runtime, so the lifeline is expected to break there
   as it does here, but no test runs there.
+
+## Amendment 2026-12-28 — what a service may be named is one rule, and the vault's library holds what the gateway calls
+
+**Three places said what a service may be named, and they said three things.**
+
+- The route reads the service in a request's path by credential-isolation/v1's
+  grammar (`path-parsing.json`): 1 to 63 of a-z, 0-9, ".", "_" and "-", the
+  first a letter or a digit. A path that names its service otherwise gets the
+  one 404.
+- The declaration's reader took any text but the empty one and one that held a
+  "/", written or encoded. So `cloister cluster generate` took a service
+  declared as `OpenAI`, and so did the gateway when it started, and no request
+  reached it.
+- `validateServiceName` (`vault/src/vault.ts`) took upper case and refused a
+  dot, and nothing but its own tests called it. The vault stored a credential
+  under whatever name it was given.
+
+**The library also kept what it came with and nothing here called:** a storage
+interface (`VaultStorage`), and four functions over it (`storeCredential`,
+`getCredential`, `deleteCredential`, `listServices`). The vault's Durable
+Object keeps its rows itself. It built an object of that interface in one
+place, to call one of its own methods through it. `buildErrorResponse` was
+given the credential and the caller, and left both out of what it wrote.
+
+### Decision
+
+- **One rule.** `serviceNameRefusal` (`vault/src/vault.ts`) says what a service
+  may be named, as `upstreamBaseRefusal` says what an upstream base is, and it
+  is the spec's grammar. The route reads a request's path by it. The
+  declaration's reader holds a declared service to it, so a name no request can
+  give is refused by `cloister cluster generate`, and by the gateway when it
+  starts, with the rule. The vault refuses to store a credential under one, as
+  it refuses an upstream no declaration can name. A row stored under such a
+  name before is still listed, and can be deleted.
+- **The library holds what the gateway calls.** The interface and the four
+  functions are gone. The lift was a copy, so that the two could diverge for a
+  time (`cloister-9ad9eb`), and notme has since deleted its own
+  (`notme:docs/design/012-vault-retirement.md`, 2026-06-25). This is the
+  library's one home, so what it holds is this gateway's to say.
+- **A refusal is written from its kind and the service's name.**
+  `buildErrorResponse` is given nothing else, so what it writes can hold
+  nothing else.
+
+### What holds it
+
+- `vault/src/__tests__/vault-security.test.ts` ("a service's name") holds the
+  rule case by case, and `vault-adversarial.test.ts` ("ATTACK: service name
+  injection") has it refuse names that carry a path, a separator or a control
+  character.
+- `test/routes/vault-proxy-path-vectors.test.ts` runs the spec's vectors
+  through the route's reading of a path.
+- `test/manifest/vault-proxy-services.test.ts` holds the reader to the rule's
+  words, and `cli/test/cluster/emit-gateway.test.mjs` has `cloister cluster
+  generate` refuse a declaration that breaks it.
+- `test/vault-store.test.ts` has the vault refuse a credential for a service no
+  request can name, and store nothing. It also stores one twice for one
+  service: the second replaces the first whole, and the next call carries the
+  new secret to the new upstream.
+- `test/security/prompt-injection.test.ts` asks the vault that holds a
+  credential for it, as a bundle the credential does not admit, and holds the
+  whole of what it is answered.
 
 ## Context
 

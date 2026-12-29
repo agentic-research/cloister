@@ -44,8 +44,8 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
-import { gatewayCode } from "./lib/gateway-program.mjs";
-import { isScript } from "./lib/scripts.mjs";
+import { gatewayCode, keyNames, propertyNames } from "./lib/gateway-program.mjs";
+import { isScript, startOf } from "./lib/scripts.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -127,27 +127,11 @@ export function collectContentTypeReads(root = ROOT) {
 
   /** Whether a value of `type` may be a `Headers`: one, or a union that holds one. */
   const mayBeHeaders = (type) => (type.isUnion() ? type.types : [type]).some((member) => member.getSymbol() === headers);
-  /** The texts a value of `type` may be; `null` when it may be any. */
-  const texts = (type) => {
-    const parts = type.isUnion() ? type.types : [type];
-    return parts.every((part) => part.isStringLiteral()) ? parts.map((part) => part.value) : null;
-  };
-  /** The member names a key of `type` reads: its texts, none for a symbol, or `null` for any. */
-  const keyNames = (type) => {
-    const parts = type.isUnion() ? type.types : [type];
-    if (parts.every((part) => (part.getFlags() & ts.TypeFlags.ESSymbolLike) !== 0)) return [];
-    return texts(type);
-  };
-  /** The member names a property name in a pattern reads. */
-  const namesOf = (name) => (ts.isComputedPropertyName(name) ? keyNames(checker.getTypeAtLocation(name.expression)) : [name.text]);
 
   const reads = [];
   for (const { rel, sourceFile } of files) {
     if (rel === READER.file || !isScript(rel)) continue;
-    const refuse = (node, why) => {
-      const { line, character } = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
-      reads.push({ rel, line: line + 1, column: character + 1, why });
-    };
+    const refuse = (node, why) => reads.push({ rel, ...startOf(node), why });
     /** A read of the members `names` (`null`: any) from a value of `type`, at `node`. */
     const read = (node, type, names) => {
       if (!mayBeHeaders(type)) return;
@@ -163,16 +147,16 @@ export function collectContentTypeReads(root = ROOT) {
         return;
       }
       const [name] = call.arguments;
-      const given = name === undefined ? null : texts(checker.getTypeAtLocation(name));
+      const given = name === undefined ? null : keyNames(checker.getTypeAtLocation(name), checker);
       if (given?.some((text) => text.toLowerCase() === HEADER)) refuse(node, `reads the Content-Type with \`Headers.${reader}\`: ${FIX}`);
     };
     const visit = (node) => {
       if (ts.isPropertyAccessExpression(node)) {
         read(node, checker.getTypeAtLocation(node.expression), [node.name.text]);
       } else if (ts.isElementAccessExpression(node)) {
-        read(node, checker.getTypeAtLocation(node.expression), keyNames(checker.getTypeAtLocation(node.argumentExpression)));
+        read(node, checker.getTypeAtLocation(node.expression), keyNames(checker.getTypeAtLocation(node.argumentExpression), checker));
       } else if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent) && !node.dotDotDotToken) {
-        read(node, checker.getTypeAtLocation(node.parent), namesOf(node.propertyName ?? node.name));
+        read(node, checker.getTypeAtLocation(node.parent), propertyNames(node.propertyName ?? node.name, checker));
       }
       ts.forEachChild(node, visit);
     };

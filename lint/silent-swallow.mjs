@@ -36,8 +36,9 @@ import { fileURLToPath } from "node:url";
 
 import ts from "typescript";
 
-import { markersIn } from "./lib/markers.mjs";
-import { isWrapper, lineOf, trustSurface } from "./lib/trust-surface.mjs";
+import { exemptionsIn } from "./lib/markers.mjs";
+import { lineOf } from "./lib/scripts.mjs";
+import { isWrapper, trustSurface } from "./lib/trust-surface.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -132,7 +133,7 @@ function usesError(clause, checker) {
  * @returns {{ rel: string, line: number }[]}
  */
 export function silentSwallows(rel, sourceFile, checker) {
-  const markers = markersIn(sourceFile, ALLOW_MARKER).filter((marker) => marker.reason !== "");
+  const markers = exemptionsIn(sourceFile, ALLOW_MARKER);
   const out = [];
   const visit = (node) => {
     if (ts.isCatchClause(node) && !usesError(node, checker)) {

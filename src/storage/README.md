@@ -22,7 +22,7 @@ addressed handoff.
 
 | File | Responsibility |
 |------|----------------|
-| `bead-canonical.ts` | `bead/v1` canonical-bytes encoder. Byte-stable digest both BeadStore and TrustStore compute independently so attestation rows reference the same hash. |
+| `bead-canonical.ts` | `bead/v1` canonical-bytes encoder. A bead's `content_hash` is the digest of these bytes, so its row and its attestation's name one content. |
 | `bundle-canonical.ts` | CBOR canonical encoding for notme's `CABundle`, byte-equal to signet's `pkg/revocation/checker.go`, and the check that a bundle is the pinned root's: its active key is that root, which signed it (`bundleRootProblem`; ADR-0007, amended 2026-12-24). |
 | `canonical.ts` | Lower-level canonical-bytes primitive: sorted-key JSON, UTF-8, no whitespace, SHA-256 digest. Used by every other canonicalizer. `algorithmOf` says which of the store's two digest algorithms names content, read by its parts. |
 | `typed-cid.ts` | Falsifiability stub for the ley-line substrate hypothesis (codec + typeFingerprint + contentHash). Parallel to `Digest` in `types.ts`; promoted-or-deleted per `cloister-df79a5`. |
@@ -53,6 +53,7 @@ addressed handoff.
 
 | File | Responsibility |
 |------|----------------|
+| `sql.ts` | What a helper that owns a table takes of its object's SQL: `exec`, typed by the one call the helpers make of it. |
 | `alarm.ts` | An object's one alarm, for the stores that have periodic work: set for when there is more, brought forward by a call that adds some, and set again by a run that fails, so no work is left to the platform's count of retries ([ADR-0012](../../docs/adr/0012-truststore-vs-beadstore.md), amended 2026-12-26). |
 | `workerd.ts` | DO-SQLite-backed `BlobStore` + `RefStore` implementations. Single-threaded DO = consensus boundary; no locks, no Raft. Prefix-namespaced so multiple stores can coexist. A blob over 1 MiB is held as its chunks, written in one transaction, so the blob store takes the object's `storage`, not its `sql` alone. One call to the object carries at most 32 MiB, so a blob is read in parts of at most 8 MiB, from any byte of it to any other ([ADR-0003](../../docs/adr/0003-content-addressed-bead-store.md), amended 2026-12-25). |
 | `blob-uploads.ts` | The registry's uploads: what has arrived of each, held apart from the blobs until its commit makes it one, in one step, its client ends it, or a day passes after its last write (ADR-0003 and ADR-0029, amended 2026-12-25). |
@@ -79,8 +80,8 @@ flowchart LR
     TRUST -->|it has the attestation| SHOWN
 ```
 
-`bead-canonical.ts` produces the digest that flows through each store.
-The fact that the digest is **byte-stable across DOs** is what makes
+`bead-canonical.ts` writes the bytes whose digest flows through each store.
+The fact that they are **the same wherever they are written** is what makes
 the handoff content-addressed — ADR-0003 + ADR-0012 + threat-model §6
 all depend on this property. `pending-attestations.ts` is the queue of both
 stores: TrustStore's, of the writes its chain did not take, and BeadStore's,

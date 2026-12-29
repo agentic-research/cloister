@@ -116,7 +116,7 @@ export function leaseCertificate(tbs, signature) {
  *
  * @param {number} seconds  Unix seconds
  */
-function time(seconds) {
+export function time(seconds) {
   if (!Number.isSafeInteger(seconds) || seconds < 0 || seconds > LAST_SECOND) {
     throw new RangeError(`a certificate's time is a whole Unix second from 0 to ${LAST_SECOND}, not ${seconds}`);
   }
@@ -157,7 +157,7 @@ function integer(n) {
  *
  * @param {string} text
  */
-function oid(text) {
+export function oid(text) {
   const [first = 0, second = 0, ...rest] = text.split(".").map(Number);
   /** @type {number[]} */
   const octets = [];

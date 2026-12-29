@@ -2,7 +2,8 @@
 //
 // Lease middleware (cloister-bd7770).
 //
-// Wraps `POST /mcp` so every authenticated call passes through:
+// Every lease-gated route asks `gateAndVerify` of a request. While the gate
+// enforces, it takes these steps, in this order:
 //
 //   1. Header parsing      — Authorization: Signet <cert>, X-Signet-Sig,
 //                            X-Signet-Ts, X-Signet-Nonce.
@@ -21,20 +22,23 @@
 //                            the cert's lifetime, not_after − not_before,
 //                            no longer than the gateway's declared maximum
 //                            (`LeasePolicy`).
-//   6. Request signature   — Ed25519(claims.ephemeral_pubkey, sig,
+//   6. The body            — read, up to the route's bound. No byte a
+//                            request sends after its head is held before the
+//                            steps above admit its certificate (ADR-0053,
+//                            amended 2026-12-28).
+//   7. Request signature   — Ed25519(claims.ephemeral_pubkey, sig,
 //                            canonical-bytes(method,url,ts,nonce,body)).
-//   7. Need                — what the route says the request needs: a
-//                            valid lease alone, or a scope the cert's scope
-//                            covers (`meets`; interlace-spec 0.2.0-draft
-//                            SCOPES.md).
-//   8. Replay + chain      — TrustStore.verifyLeaseAndAdvanceChain
+//   8. Need                — what the route says the request needs, of its
+//                            path or of the body the caller signed: a valid
+//                            lease alone, or a scope the cert's scope covers
+//                            (`meets`; interlace-spec 0.2.0-draft SCOPES.md).
+//   9. Replay + chain      — TrustStore.verifyLeaseAndAdvanceChain
 //                            (cloister-ee51b8): single RPC, atomic
 //                            seen_nonces INSERT-OR-FAIL, by the key that
 //                            signed the request and its nonce, + lease
 //                            counter UPSERT inside one transactionSync.
 //                            Replaces the legacy two-RPC pair (e1d54e +
 //                            c5c846).
-//   9. Dispatch            — caller passes through to McpEdgeRoute.
 //
 // Per ADR-0007: NO INTERLACE_DEV_BYPASS escape hatch. Always-on auth.
 
@@ -47,10 +51,11 @@ import { leaseEnforced } from "./lease-gate.ts";
 import { logEvent } from "../obs/log.ts";
 import { verifyCertChain, type CertClaims } from "../wire/signet-verify.ts";
 import { base64Decode, base64UrlEncode, canonicalBase64UrlBytes } from "../wire/base64.ts";
+import { boundedBody, readPast, type BoundedBody } from "../wire/bounded-body.ts";
 import { MAX_CLOCK_SKEW_MS, canonicalRequestBytes, leaseNonce, leaseTs } from "../wire/lease-envelope.ts";
 import { hexEncode } from "../wire/hex.ts";
 import { caBundleLedger, trustStoreStub } from "../trust-store.ts";
-import { meets, needText, readScope, type LeaseNeed } from "./lease-scope.ts";
+import { meets, needText, readScope, type LeaseNeed, type Scope } from "./lease-scope.ts";
 import { UNNAMED_PAGE, unnamedPage, type UnnamedPage } from "./web-page.ts";
 
 // ── Error codes ──────────────────────────────────────────────────────────
@@ -61,9 +66,7 @@ import { UNNAMED_PAGE, unnamedPage, type UnnamedPage } from "./web-page.ts";
 // implementation-defined — every code below lives there, grandfathered.
 // -32020..-32099 is RESERVED for the MCP specification (e.g.
 // HeaderMismatchError -32020, emitted by validateMcpHeaders in routes/mcp.ts)
-// — never allocate cloister codes in that range. This comment previously
-// claimed the codes sat "outside the reserved -32700..-32099 range" while
-// defining them inside it; the new policy replaces that framing.
+// — never allocate cloister codes in that range.
 //
 // Known cross-revision ambiguity, deliberate: ERR_SCOPE_DENIED is -32002,
 // which pre-2026-07-28 MCP used for resource-not-found (since moved to
@@ -319,35 +322,98 @@ async function verifyRequestSignature(
   }
 }
 
+// ── A request at the gate ────────────────────────────────────────────────
+
+/** What a request asks of the gateway, as its route says it. */
+export interface Asked {
+  /** What the refusal log names the request by: a JSON-RPC method, or the route's operation. */
+  readonly method: string;
+  /**
+   * What the request needs of a lease (interlace-spec 0.2.0-draft SCOPES.md
+   * §4): a valid lease alone, or a scope the cert's scope must cover. The gate
+   * reads nothing of a message: what a route acts on is the route's to say.
+   */
+  readonly need: LeaseNeed;
+}
+
 /**
- * Run the full lease verification pipeline. Returns a `VerifiedLease` on
- * success or a typed `VerifyError` on any failure. Always fails closed.
+ * A request at the gate, and what its route says of it. The gate reads its
+ * body, so a route never reads one no lease admits. Where the request's path
+ * says what it asks, the route says that (`asks`). Where its body does, the
+ * route reads that body's bytes (`read`), which it is given once the caller's
+ * signature over them verifies, and it may answer a request it does not take.
+ */
+export type GatedRequest<A extends Asked = Asked> = {
+  readonly req: Request;
+  /** The most bytes of a body the route takes. */
+  readonly maxBytes: number;
+  /** What the gateway declares of the certificates it accepts. */
+  readonly policy: LeasePolicy;
+} & (
+  | { readonly asks: A }
+  | { readonly read: (body: Uint8Array) => A | Response }
+);
+
+/** What `gated` asks, where its path says it. */
+function askedByPath<A extends Asked>(gated: GatedRequest<A>): A | undefined {
+  return "asks" in gated ? gated.asks : undefined;
+}
+
+/** What `gated`, whose body is `body`, asks, or its route's answer to it. */
+function askedOf<A extends Asked>(gated: GatedRequest<A>, body: Uint8Array): A | Response {
+  return "asks" in gated ? gated.asks : gated.read(body);
+}
+
+/**
+ * The body a lease signs, which its route acts on: the request's bytes as they
+ * arrived (interlace-spec 0.1.0 §3.2), up to the route's bound. A GET or a
+ * HEAD signs an empty one, so what either brings is not read.
+ */
+async function signedBody(gated: GatedRequest): Promise<BoundedBody> {
+  const { method } = gated.req;
+  if (method === "GET" || method === "HEAD") return { kind: "read", bytes: new Uint8Array(0) };
+  return boundedBody(gated.req, gated.maxBytes);
+}
+
+/** What the check of a request's lease came to. */
+export type LeaseVerdict<A extends Asked = Asked> =
+  | { readonly kind: "pass"; readonly lease: VerifiedLease; readonly body: Uint8Array; readonly asked: A }
+  | LeaseRefusal<A>
+  /** The body holds more than the route takes. */
+  | { readonly kind: "tooLarge" }
+  /** The route answered what the body says. */
+  | { readonly kind: "answered"; readonly response: Response };
+
+/** A refused lease, and what its request asks, where the gate had read that. */
+interface LeaseRefusal<A extends Asked> extends VerifyError {
+  readonly kind: "reject";
+  readonly asked: A | undefined;
+}
+
+/** A certificate the gate admits: the headers it came in, and what it says. */
+interface AdmittedCertificate {
+  readonly headers: ParsedAuthHeaders;
+  readonly claims:  CertClaims & { readonly epoch: number; readonly peerFp: string; readonly scope: string };
+  /** `claims.scope`, read by the scope grammar. */
+  readonly scope:   Scope;
+}
+
+/**
+ * Whether the gateway admits the certificate `req` brings (steps 1 to 5),
+ * which its head alone says: nothing here reads the body. Always fails closed.
  *
- * Inputs the caller must provide:
- *   - `req` — the inbound Request
- *   - `body` — the request body's bytes as they arrived, which the
- *     signature covers (already read; rebuilding from req would consume
- *     it again)
- *   - `need` — what the request needs of a lease, which the route says
- *     (interlace-spec 0.2.0-draft SCOPES.md §4): a valid lease alone, or a
- *     scope the cert's scope must cover. The verifier reads nothing of the
- *     message: what a route acts on is the route's to say
- *   - `env` — for TrustStore access
  *   - `bundle` — current CA bundle (caller fetches via the cache module
  *     so the cache lifecycle is centralized; we're given the bundle
  *     ready-to-use). Master pubkey is `bundle.keys[bundle.keyId]`.
  *   - `nowMs` — server clock at verify time, for validity-window check.
  *   - `policy` — what the gateway declares of the certificates it accepts.
  */
-export async function verifyAndUpsertLease(args: {
-  req:    Request;
-  body:   Uint8Array;
-  need:   LeaseNeed;
-  env:    Env;
-  bundle: CABundle;
-  nowMs:  number;
-  policy: LeasePolicy;
-}): Promise<VerifiedLease | VerifyError> {
+async function admittedCertificate(args: {
+  readonly req:    Request;
+  readonly bundle: CABundle;
+  readonly nowMs:  number;
+  readonly policy: LeasePolicy;
+}): Promise<AdmittedCertificate | VerifyError> {
   // 1. Header parse.
   const headers = parseAuthHeaders(args.req);
   if ("kind" in headers) {
@@ -439,7 +505,40 @@ export async function verifyAndUpsertLease(args: {
     };
   }
 
-  // 6. Request signature. Caller signed the canonical bytes with the
+  return {
+    headers,
+    claims: { ...claims, epoch: claims.epoch, peerFp: claims.peerFp, scope: claims.scope },
+    scope: certScope.scope,
+  };
+}
+
+/**
+ * Run the full lease verification pipeline on a request, against `bundle`.
+ * Always fails closed.
+ *
+ * The order is what a caller can make the gateway do. The head's checks come
+ * first, so a body is held for a caller with a certificate the cluster's
+ * master signed; the signature comes next, so a route reads no message its
+ * sender did not sign; and the ledger is last, so a request the route does
+ * not take, or one its scope does not cover, spends no nonce and moves no
+ * counter.
+ */
+export async function verifyAndUpsertLease<A extends Asked>(
+  args: GatedRequest<A> & { readonly env: Env; readonly bundle: CABundle; readonly nowMs: number },
+): Promise<LeaseVerdict<A>> {
+  const byPath = askedByPath(args);
+
+  // 1 to 5. The certificate.
+  const certificate = await admittedCertificate(args);
+  if ("code" in certificate) return { kind: "reject", ...certificate, asked: byPath };
+  const { headers, claims } = certificate;
+
+  // 6. The body, once.
+  const read = await signedBody(args);
+  if (read.kind === "tooLarge") return read;
+  const body = read.bytes;
+
+  // 7. Request signature. Caller signed the canonical bytes with the
   // cert's ephemeral private key; verify against the SPKI we just
   // extracted from the cert.
   const canonical = canonicalRequestBytes(
@@ -447,27 +546,33 @@ export async function verifyAndUpsertLease(args: {
     args.req.url,
     headers.tsText,
     headers.nonce,
-    args.body,
+    body,
   );
   const sigCheck = await verifyRequestSignature(claims.ephemeralPubkey, headers.sig, canonical);
   if (!sigCheck.ok) {
     return {
+      kind: "reject",
       code: ERR_BAD_REQUEST_SIG,
       message: sigCheck.reason ? `request signature invalid: ${sigCheck.reason}` : "request signature invalid",
+      asked: byPath,
     };
   }
 
-  // 7. Need. The cert says what its holder may do; the route says what the
+  // 8. Need. The cert says what its holder may do; the route says what the
   // request needs: a valid lease alone, or a scope the cert's must cover
   // (SCOPES.md §3, §4).
-  if (!meets(certScope.scope, args.need)) {
+  const asked = askedOf(args, body);
+  if (asked instanceof Response) return { kind: "answered", response: asked };
+  if (!meets(certificate.scope, asked.need)) {
     return {
+      kind: "reject",
       code: ERR_SCOPE_DENIED,
-      message: `cert scope '${claims.scope}' does not cover '${needText(args.need)}'`,
+      message: `cert scope '${claims.scope}' does not cover '${needText(asked.need)}'`,
+      asked,
     };
   }
 
-  // 8 + 9. Replay defense + lease counter, in ONE cross-DO RPC
+  // 9. Replay defense + lease counter, in ONE cross-DO RPC
   // (cloister-ee51b8): `verifyLeaseAndAdvanceChain`, the counter's one
   // writer. They were once two sequential RPCs, the ledger's and the
   // counter's:
@@ -484,7 +589,7 @@ export async function verifyAndUpsertLease(args: {
   // Semantics preserved: a duplicate short-circuits to ERR_REPLAY BEFORE
   // the counter advances (the chain never records replay attempts as
   // legitimate calls). A request is known by the key it verified under in
-  // step 6 and its nonce, whatever certificate it comes with (ADR-0007,
+  // step 7 and its nonce, whatever certificate it comes with (ADR-0007,
   // amended 2026-12-26). Per cloister-c5c846 / threat-model §6.2.3 +
   // §6.2.8.
   const certFp = await certFingerprint(headers.certDer);
@@ -504,12 +609,14 @@ export async function verifyAndUpsertLease(args: {
   });
   if (result.replayed) {
     return {
+      kind: "reject",
       code: ERR_REPLAY,
       message: "request envelope replayed: its key has signed a request with this nonce before",
+      asked,
     };
   }
 
-  return {
+  const lease: VerifiedLease = {
     peerFp:   claims.peerFp,
     scope:    claims.scope,
     epoch:    claims.epoch,
@@ -521,6 +628,7 @@ export async function verifyAndUpsertLease(args: {
     sig:      headers.sig,
     confinementDigest: claims.confinementDigest,
   };
+  return { kind: "pass", lease, body, asked };
 }
 
 // ── Gate + verify flow (ADR-0053 / cloister-220c9d) ──────────────────────
@@ -529,11 +637,12 @@ export async function verifyAndUpsertLease(args: {
  * A lease-gate verdict — the typed result of `gateAndVerify`. Routes map it to
  * their own response shape (JSON-RPC error, OCI DENIED, 401/503, or the
  * disclosure constant-time 404), but never re-implement the flow producing it.
+ * A route serves a request on `off` and `pass` alone, which carry the body the
+ * gate read of it and what it asks.
  */
-export type GateVerdict =
-  | { kind: "off" }                        // gate off — pass-through routes proceed with no lease
-  | { kind: "pass"; lease: VerifiedLease } // enforced + verified
-  | { kind: "reject"; code: LeaseErrorCode; message: string };
+export type GateVerdict<A extends Asked = Asked> =
+  | { readonly kind: "off"; readonly body: Uint8Array; readonly asked: A } // gate off — pass-through routes proceed with no lease
+  | LeaseVerdict<A>;                                                       // enforced
 
 /**
  * The single gate → verify flow for every lease-gated route (ADR-0053). Owns
@@ -556,30 +665,35 @@ export type GateVerdict =
  * lease-gated route uses, so no refusal goes unrecorded and none is recorded
  * twice. The verdict, and so the caller's constant-shape response, is
  * unchanged.
+ *
+ * What a request refused before its body was read still sends is read past,
+ * and none of it held, so that its sender reads the refusal (`readPast`).
  */
-export async function gateAndVerify(
+export async function gateAndVerify<A extends Asked>(
   env:   Env,
   nowMs: number,
-  verify: {
-    req:    Request;
-    body:   Uint8Array;
-    /** What the refusal log names the request by: a JSON-RPC method, or the route's operation. */
-    method: string;
-    need:   LeaseNeed;
-    /** What the gateway declares of the certificates it accepts. */
-    policy: LeasePolicy;
-  },
+  gated: GatedRequest<A>,
   opts: { denyWhenOff?: boolean } = {},
-): Promise<GateVerdict> {
-  const refuse = (code: LeaseErrorCode, message: string, more?: RefusalDetail): GateVerdict => {
-    recordRefusal(verify, code, message, more);
-    return { kind: "reject", code, message };
+): Promise<GateVerdict<A>> {
+  const reject = async (refusal: LeaseRefusal<A>, more?: RefusalDetail): Promise<LeaseRefusal<A>> => {
+    recordRefusal(gated.req, refusal, more);
+    await readPast(gated.req);
+    return refusal;
   };
+  const refuse = (code: LeaseErrorCode, message: string, more?: RefusalDetail) =>
+    reject({ kind: "reject", code, message, asked: askedByPath(gated) }, more);
 
   if (!leaseEnforced(env)) {
     if (opts.denyWhenOff) return refuse(ERR_UNAUTHENTICATED, "authentication required");
-    const page = unnamedPage(verify.req, env);
-    return page === undefined ? { kind: "off" } : refuse(ERR_UNAUTHENTICATED, UNNAMED_PAGE, page);
+    const page = unnamedPage(gated.req, env);
+    if (page !== undefined) return refuse(ERR_UNAUTHENTICATED, UNNAMED_PAGE, page);
+    const read = await signedBody(gated);
+    if (read.kind === "tooLarge") {
+      await readPast(gated.req);
+      return read;
+    }
+    const asked = askedOf(gated, read.bytes);
+    return asked instanceof Response ? { kind: "answered", response: asked } : { kind: "off", body: read.bytes, asked };
   }
 
   let bundle: CABundle;
@@ -590,11 +704,10 @@ export async function gateAndVerify(
     throw err;
   }
 
-  const verdict = await verifyAndUpsertLease({
-    req: verify.req, body: verify.body, need: verify.need, env, bundle, nowMs, policy: verify.policy,
-  });
-  if ("code" in verdict) return refuse(verdict.code, verdict.message);
-  return { kind: "pass", lease: verdict };
+  const verdict = await verifyAndUpsertLease({ ...gated, env, bundle, nowMs });
+  if (verdict.kind === "reject") return reject(verdict);
+  if (verdict.kind === "tooLarge") await readPast(gated.req);
+  return verdict;
 }
 
 /** What a refusal's record says beside its reason: the error caught, or the web page that asked. */
@@ -604,7 +717,9 @@ type RefusalDetail = { readonly err: unknown } | UnnamedPage;
  * One structured event per lease refusal (ADR-0085), for the operator: the
  * route, the method, the scope the request needs (null when it needs a valid
  * lease alone, SCOPES.md §4), the JSON-RPC code, and the reason
- * the verifier gave. The reasons name what was checked (the header's shape,
+ * the verifier gave. The method and the scope are left out where the request's
+ * body says them and the gate refused it before its signature over that body
+ * verified. The reasons name what was checked (the header's shape,
  * clock skew, the certificate's epoch, validity window and scope, the request
  * signature, a replay); none carries the certificate, signature, nonce,
  * timestamp header or body, and none is a credential. A refusal for want of a
@@ -613,21 +728,16 @@ type RefusalDetail = { readonly err: unknown } | UnnamedPage;
  * why notme's bundle was refused, with what a fetch threw as its cause. One
  * for a web page carries the page's origin.
  */
-function recordRefusal(
-  verify: { req: Request; method: string; need: LeaseNeed },
-  code: LeaseErrorCode,
-  reason: string,
-  more?: RefusalDetail,
-): void {
+function recordRefusal(req: Request, refusal: LeaseRefusal<Asked>, more?: RefusalDetail): void {
+  const { code, message, asked } = refusal;
   logEvent("warn", {
     target:  "lease_gate",
     op:      "verify",
     outcome: "refused",
     code,
-    reason,
-    route:   new URL(verify.req.url).pathname,
-    method:  verify.method,
-    scope:   needText(verify.need),
+    reason:  message,
+    route:   new URL(req.url).pathname,
+    ...(asked === undefined ? {} : { method: asked.method, scope: needText(asked.need) }),
     ...more,
   });
 }

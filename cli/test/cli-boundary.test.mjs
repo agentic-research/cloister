@@ -15,7 +15,7 @@
 // as an import of gen/.
 
 import { moduleName, readImports } from "../../lint/lib/script-imports.mjs";
-import { codeText, parseScript, trackedScripts } from "../../lint/lib/scripts.mjs";
+import { codeText, lineOf, parseScript, trackedScripts } from "../../lint/lib/scripts.mjs";
 import { taskGraph } from "../../lint/lib/taskfiles.mjs";
 import { repository } from "../../lint/test/fixtures/repository.mjs";
 import assert from "node:assert/strict";
@@ -78,7 +78,7 @@ function startsTask(name, text) {
       const callee = ts.isPropertyAccessExpression(node.expression) ? node.expression.name : node.expression;
       const [program] = node.arguments;
       if (ts.isIdentifier(callee) && STARTS_BY_NAME.has(callee.text) && program && ts.isStringLiteralLike(program) && program.text === "task") {
-        calls.push(`${name}:${source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1}: spawns task`);
+        calls.push(`${name}:${lineOf(node)}: spawns task`);
       }
     }
     ts.forEachChild(node, visit);

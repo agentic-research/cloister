@@ -647,13 +647,17 @@ lease verifies those bytes (`canonicalRequestBytes`,
 `src/wire/lease-envelope.ts`). What the route does with the body, it
 does with them: the MCP edge dispatches their text, the token endpoint
 reads its form from their text, the OCI registry stores them, and the
-vault forwards a request made from them and counts them (`receivedBody`,
+vault forwards a request made from them and counts them (`carrying`,
 `src/routes/vault-proxy-route.ts`). A route reads their text as
 `request.text()` read it (`bodyText`, `src/wire/body-text.ts`, held to
 workerd's `text()`, which keeps a leading byte order mark), so what the
 MCP edge dispatches and the form the token endpoint reads are as they
 were. The harness shim signs the bytes the harness sent, and sends them
 on. A `GET` or `HEAD` body is empty.
+
+*Amended 2026-12-28:* the gate reads the body, once it admits the
+certificate, and hands the route the bytes it verified
+([ADR-0053](0053-lease-gate-authority-resolution.md)).
 
 **Consequences.**
 

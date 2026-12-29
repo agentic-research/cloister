@@ -177,8 +177,9 @@ The parser holds the link, and refuses each of these by name:
   Worker, or is a bundle that does not name a Worker of its own;
 - two bundles of one host with the same Worker name;
 - what only a process has, declared on a hosted Worker: a placement row, a
-  port with a number or a socket, `perTenant`, a confinement facet, an env
-  row that is not bound to a connection.
+  port with a number or a socket, `perTenant`, an env row that is not bound to
+  a connection. (A confinement facet was one too, until no bundle declared any:
+  [ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md) §9.)
 
 A hosted Worker holds connections the way its host's Worker does
 (ADR-0075 §14). Each row under `[[bundles.workerd.env]]` bound to a
@@ -377,7 +378,8 @@ recipes.
 
 A socket is still held to a port row only, since a connection's target is a
 port (ADR-0075 §9). So a host that serves its `ipcSocket` declares a port row
-for it too, and the rail says so.
+for it too, and the rail says so. *Since ADR-0075 §22 a listener is a port row
+and nothing else, so the rail reads the rows alone.*
 
 The rail reads the repository's own `cluster.toml` and `config.capnp`. A
 recipe runs the gateway image built from the repository's declaration, so it

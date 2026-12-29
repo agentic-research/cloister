@@ -11,6 +11,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import fc from "fast-check";
 
+import { isRecord } from "../../../src/wire/json-object.ts";
 import {
   CLOUDFLARE_MAPPING,
   CLOUDFLARE_SPEC,
@@ -60,14 +61,13 @@ const rowMarker = fc.oneof(
 const listMarker = fc.oneof(leafMarker, fc.constant({}), fc.array(rowMarker, { maxLength: 3 }));
 
 const isAbsent = (m) => m === undefined || m === false;
-const isRow = (m) => m !== null && typeof m === "object" && !Array.isArray(m);
 /** True when a field's value may be read: nothing above it, or on it, says otherwise. */
 function readable(list, index, field, kind) {
   if (!(isAbsent(list) || Array.isArray(list))) return false;
   if (Array.isArray(list) && index >= list.length) return false;
   const row = Array.isArray(list) ? list[index] : undefined;
-  if (!(isAbsent(row) || isRow(row))) return false;
-  const m = isRow(row) ? row[field] : undefined;
+  if (!(isAbsent(row) || isRecord(row))) return false;
+  const m = isRecord(row) ? row[field] : undefined;
   if (kind === "strings") return isAbsent(m) || (Array.isArray(m) && m.every(isAbsent));
   return isAbsent(m);
 }

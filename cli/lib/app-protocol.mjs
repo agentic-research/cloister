@@ -86,7 +86,7 @@ export function validateAppProtocol(value) {
         `expected \`x-${vendor}-<protocol>\``
       );
     }
-    const restProblem = checkKebabPath(rest);
+    const restProblem = kebabProblem(rest);
     if (restProblem) return `"${value}": protocol segment "${rest}": ${restProblem}`;
     return null;
   }
@@ -117,11 +117,12 @@ function checkKebabSegment(s) {
 }
 
 /**
- * Returns null if `s` is a kebab-shaped path (lowercase + digits +
- * hyphens; no leading/trailing/doubled hyphens). Used for the rest of
- * an `x-<vendor>-<rest>` label.
+ * Why `s` is not kebab-case, or null when it is: lowercase ASCII letters,
+ * digits and hyphens, with no leading, trailing or doubled hyphen. The rest
+ * of an `x-<vendor>-<rest>` label is, and so is a capability's name
+ * (lint/capability-scheme.mjs).
  */
-function checkKebabPath(s) {
+export function kebabProblem(s) {
   for (const ch of s) {
     const isLower = ch >= "a" && ch <= "z";
     const isDigit = ch >= "0" && ch <= "9";

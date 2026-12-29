@@ -81,9 +81,3 @@ export function unwrapped(expression) {
   while (isWrapper(inner)) inner = inner.expression;
   return inner;
 }
-
-/** The 1-based line `node` starts on. */
-export function lineOf(node) {
-  const sourceFile = node.getSourceFile();
-  return sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1;
-}

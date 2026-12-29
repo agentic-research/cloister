@@ -35,8 +35,9 @@
 import { spawn } from "node:child_process";
 import { X509Certificate } from "node:crypto";
 import { canonicalBase64UrlBytes } from "../wire/base64.ts";
+import { isRecord } from "../wire/json-object.ts";
 import { MAX_CLOCK_SKEW_MS } from "../wire/lease-envelope.ts";
-import { CERTIFICATE_REQUEST, hasKeys, isRecord, readAnswer } from "./certificate-protocol.ts";
+import { CERTIFICATE_REQUEST, hasKeys, readAnswer } from "./certificate-protocol.ts";
 import { signingKey, type EphemeralIdentity } from "./lease-signer.ts";
 
 /**

@@ -20,10 +20,10 @@ import {
 import {
   LLO_EXECUTION_OPERATIONS,
   lloExecutionRequest,
-  lloExecutionTools,
   validateLloExecutionResponse,
 } from "../../lib/runtime/llo-execution-contract.mjs";
-import { propertyPaths } from "../../lib/runtime/json-schema-subset.mjs";
+import { validate } from "../../lib/runtime/json-schema-subset.mjs";
+import LLO_TOOLS from "../../../src/generated/llo-execution-tools.json" with { type: "json" };
 
 test("the checked-in LLO execution artifact matches its content pin", () => {
   const lock = JSON.parse(readFileSync(
@@ -40,11 +40,7 @@ test("the checked-in LLO execution artifact matches its content pin", () => {
 });
 
 test("Cloister derives LLO operation names from the generated artifact", () => {
-  const tools = lloExecutionTools();
-  assert.deepEqual(
-    LLO_EXECUTION_OPERATIONS,
-    tools.map((tool) => tool.name),
-  );
+  assert.deepEqual(LLO_EXECUTION_OPERATIONS, LLO_TOOLS.map((tool) => tool.name));
   assert.deepEqual(lloExecutionRequest.capabilities(), {
     op: "llo_execution_capabilities",
   });
@@ -458,17 +454,23 @@ test("a reply the artifact does not admit is refused, naming the field", async (
   );
 });
 
+/** `schema` and each schema it holds, by every keyword the validator reads one from. */
+function* schemasIn(schema) {
+  if (typeof schema === "boolean") return; // a whole schema, with no keyword
+  yield schema;
+  const { $defs = {}, properties = {}, oneOf = [], items = true, additionalProperties = true } = schema;
+  for (const held of [...Object.values($defs), ...Object.values(properties), ...oneOf, items, additionalProperties]) yield* schemasIn(held);
+}
+
 test("every schema the artifact holds uses only keywords the validator implements", () => {
-  // propertyPaths reads every schema it reaches and throws on a keyword the
-  // validator does not implement, so none is ignored when a request or reply
-  // is checked. Each definition is read as well as each tool's input, since a
-  // reply's schema is a definition no input reaches.
+  // The validator refuses a schema for a keyword it does not implement before
+  // it looks at the value, so each is read with any value, and none is ignored
+  // when a request or a reply is checked. A reply's schema is a definition no
+  // input reaches, so the definitions are read too.
   let read = 0;
-  for (const tool of lloExecutionTools()) {
-    propertyPaths(tool.inputSchema);
-    read += 1;
-    for (const definition of Object.values(tool.inputSchema.$defs ?? {})) {
-      propertyPaths(definition, { root: tool.inputSchema });
+  for (const tool of LLO_TOOLS) {
+    for (const schema of schemasIn(tool.inputSchema)) {
+      validate(null, schema, { root: tool.inputSchema });
       read += 1;
     }
   }

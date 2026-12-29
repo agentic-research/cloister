@@ -37,6 +37,7 @@
 
 import { createHash } from "node:crypto";
 
+import { isRecord } from "../../../src/wire/json-object.ts";
 import { CODE, COMMENT, STRING, enclosingStruct, lex, lineOf, lineStart, listStructs, markerLines, plainString, structFields } from "./capnp-text.mjs";
 import { GATEWAY_BINDINGS, GATEWAY_DIRECTORY, GATEWAY_FILES, GATEWAY_IMPORT_PATH, GATEWAY_MOUNT, GATEWAY_WORKER, gatewayHost } from "./gateway-host.mjs";
 import { envSource } from "./connections.mjs";
@@ -201,8 +202,7 @@ export function codeCapnp(template, wasm) {
  * The sockets the gateway's host serves: one for each port it declares,
  * named for the port, serving the host's own Worker. A workerd socket's
  * `http = ()` speaks HTTP/1.1, what a service binding carries
- * (BINDING_PROTOCOLS). The host's `httpPort` and `ipcSocket` are listeners
- * too (lint:bundle-isolation Inv 19 (d)), so each is one of its ports.
+ * (BINDING_PROTOCOLS).
  */
 function socketsOf(host, worker) {
   const where = `bundle "${host.name}" runs the gateway`;
@@ -224,13 +224,6 @@ function socketsOf(host, worker) {
     }
     return { name: p.name, address: socket !== "" ? `unix:${socket}` : `*:${port}`, socket, port };
   });
-  const ext = host.kind?.external ?? {};
-  if ((ext.httpPort ?? 0) > 0 && !sockets.some((s) => s.socket === "" && s.port === ext.httpPort)) {
-    throw new Error(`${where}, and its httpPort ${ext.httpPort} is none of its ports, so its config would not serve it. Declare it in [[bundles.ports]] (ADR-0090 §2)`);
-  }
-  if ((ext.ipcSocket ?? "") !== "" && !sockets.some((s) => s.socket === ext.ipcSocket)) {
-    throw new Error(`${where}, and its ipcSocket ${JSON.stringify(ext.ipcSocket)} is none of its ports, so its config would not serve it. Declare it in [[bundles.ports]] (ADR-0090 §2)`);
-  }
   return sockets.map((s) => ({ ...s, worker }));
 }
 
@@ -274,19 +267,6 @@ function environmentBindings(template, kind, bindings) {
     );
   }
   return out;
-}
-
-/**
- * The names of the bindings the template takes from its host's environment
- * (§5), in its order: the configuration values the gateway's host may give
- * as env rows bound to no connection.
- *
- * @param {string} template config.capnp's text
- * @returns {string[]}
- */
-export function templateEnvironment(template) {
-  const kind = lex(template);
-  return environmentBindings(template, kind, builtWorker(template, kind).fields.bindings).map((b) => b.name);
 }
 
 /**
@@ -365,7 +345,7 @@ export function gatewayServiceBindings(template, cluster) {
  * @returns {Array<{field: string, name: string}>}
  */
 function declaredTextNames(declaration) {
-  if (declaration === null || typeof declaration !== "object" || Array.isArray(declaration)) {
+  if (!isRecord(declaration)) {
     throw new TypeError(
       `the render takes the declaration its config embeds, gateway/gateway.json, as an object, and binds the names it gives; ` +
         `it was given ${declaration === null ? "null" : Array.isArray(declaration) ? "an array" : typeof declaration} (ADR-0090 §8)`,

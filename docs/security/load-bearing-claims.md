@@ -1,277 +1,201 @@
 # Load-bearing claims (and how they're defended)
 
-The security properties cloister publishes are defended by running
-code + tests + cross-implementation byte-equality, not just stated
-in ADRs. README's "Load-bearing claims" table summarizes these as
-one-line claims; this file holds the long-form versions with the
-status, scope, and test pointers.
+The security properties cloister publishes are defended by running code and
+tests, not by the ADRs that state them. This page is the short version: each
+claim, what holds it, and what is still open.
 
-The gate at [`threat-model.md`](threat-model.md) §11 is where
-test-vs-claim accounting lives. Anything in `threat-model.md` is
-under-test; anything not in `threat-model.md` is not defended.
-
----
-
-## §13.2 — "Silence is evidence" (chain-completeness)
-
-**Claim.** Every authenticated request advances a hash-chained counter
-in TrustStore; every state-boundary write advances a per-peer
-attestation chain. A third party with the master pubkey can verify the
-chain offline; a missing row indicates the actor admitted the request
-off-record.
-
-### Status today
-
-The property holds **in two halves with different load-bearing posture:**
-
-- **Request side** — non-repudiable as of `interlace-spec 0.1.0`.
-  Peer P signs the canonical request bytes under its lease cert; the
-  TrustStore stores the signature alongside the counter. A third-party
-  auditor reading the chain can verify each row's sig against the
-  pinned master pubkey offline.
-
-- **Response side** — load-bearing **only at Phase 2 cutover** of
-  `interlace-spec 0.2.0`. TLS provides no post-session non-repudiation
-  on application records, so without receipts a peer cannot
-  mathematically prove to a third-party auditor that the actor
-  returned 2xx. The 0.2.0 amendment closes this with mandatory signed
-  receipts.
-
-### `interlace-spec 0.2.0` receipts (Phase 1 shipped)
-
-**Phase 1 shipped 2026-05-12** (bead `cloister-ae713f`, commit `a0d3fd3`).
-Full TypeScript implementation. The gateway emits a receipt on each
-authenticated 2xx; of its peers, the harness shim refuses a 2xx answer
-on `/mcp` without a valid receipt (RECEIPTS.md §8.3; ADR-0040, amended
-2026-12-23), checked against the key, epoch and fingerprint it is
-given, keeps each valid one, in the file it is named, with what an
-auditor checks it against (§2.2.2; amended 2026-12-24), and relays the
-vault proxy's answers, which carry none yet, as they arrive.
-`cloister receipts verify` is that check, by a key its auditor names
-(amended 2026-12-26). With neither notme's receipt signer
-(`NOTME_RECEIPTS`) answering nor `RECEIPT_SIGNING_KEY` set, the default,
-nothing is emitted; tests and dev set the key, and a run's gateway signs
-through the run's authority.
-
-Commitment shape: `(nonce, request_hash, status, body_hash,
-headers_hash, timestamp_ms, actor_fp, epoch)`, with `origins_hash` when
-the answer carries a content origin (ADR-0065); `headers_hash` covers
-the allowlisted headers. The edge answers each request with one body,
-which its receipt covers whole: it writes no stream, so it signs none
-with RECEIPTS.md §2.4's paired commitments (ADR-0015, amended
-2026-12-23). The gateway records the key it signs with at the
-receipt's epoch before it signs, one key to an epoch (ADR-0007,
-amended 2026-12-24), and the `/interlace/ca-bundle` endpoint serves
-each recorded epoch, so V-archival verifiers replay receipts after key
-rotation. Compromise-notice mechanism (§2.7)
-flags receipts signed after a master key is known-compromised.
-
-Spec: [`interlace-spec/0.2.0-draft/RECEIPTS.md`](../../interlace-spec/0.2.0-draft/RECEIPTS.md)
-(revised three times per math-friend review). Code:
-[`src/wire/receipts.ts`](../../src/wire/receipts.ts) (encode/decode/sign),
-[`src/routes/receipt-emitter.ts`](../../src/routes/receipt-emitter.ts) (emit on every authenticated 2xx),
-[`src/wire/receipt-verify.ts`](../../src/wire/receipt-verify.ts) (a peer's live check, which the harness shim runs on `/mcp`, [`src/harness-shim/index.ts`](../../src/harness-shim/index.ts)),
-[`src/harness-shim/receipt-log.ts`](../../src/harness-shim/receipt-log.ts) (the receipts the harness shim keeps, with what each commits to),
-[`cli/lib/harness/receipt-audit.mjs`](../../cli/lib/harness/receipt-audit.mjs) (the audit of what it kept),
-[`src/routes/ca-bundle.ts`](../../src/routes/ca-bundle.ts) (archival surface).
-
-### Tests defending §13.2
-
-- End-to-end smoke at
-  [`test/security/disclosure-attestation-smoke.test.ts`](../../test/security/disclosure-attestation-smoke.test.ts)
-  proves `BlobStore.digest == BeadStore.content_hash == peer_attestations.content_hash`
-  (cross-DO content-addressed handoff per ADR-0012).
-- Receipt tests across `test/wire/`, `test/storage/`, `test/routes/`
-  and `test/spec/interlace-receipts.test.ts`; the harness shim's check
-  in `lint/test/harness-shim-receipts.test.mjs`, what it keeps in
-  `lint/test/harness-shim-receipt-log.test.mjs`, and both, before
-  `wrangler dev`, in `cli/test/harness/receipt-wire.test.mjs`; the
-  audit of what it kept in `cli/test/harness/receipt-audit.test.mjs`.
-- Lease counter chain pinned by
-  [`test/storage/peer-lease-counters.test.ts`](../../test/storage/peer-lease-counters.test.ts);
-  seen_nonces replay defense at
-  [`test/storage/seen-nonces.test.ts`](../../test/storage/seen-nonces.test.ts).
-
-### Cross-implementation cross-check
-
-The Python reference impl in
-[`interlace-spec/0.1.0/ref-impl-py/`](../../interlace-spec/0.1.0/ref-impl-py/)
-passes the same 27 conformance vectors as cloister's TypeScript runtime.
-0.2.0 conformance vectors are future work.
-
-### Honest caveats
-
-- **The chain-completeness claim is load-bearing only for answers a
-  peer refuses without a valid receipt** (Phase 2, RECEIPTS.md §8.3):
-  the gateway signs (`RECEIPT_SIGNING_KEY`, notme's signer or a run's
-  authority), and the peer fails closed. The harness shim does on
-  `/mcp` (ADR-0040, amended 2026-12-23). An answer no peer checks, the
-  vault proxy's among them, which carries no receipt yet, is in Phase 1,
-  where a selective drop goes undetected.
-- ADR-0021 per-bundle vault DO instances (Proposed not Implemented)
-  means cross-bundle vault isolation is paper claim until ADR-0018's
-  internal-bundle portion lands. Today only `cloister-router` reaches
-  vault, so the single-caller invariant holds.
+The contract is [`threat-model.md`](threat-model.md), which has a row for each
+invariant. A row cites the test, the rail or the CI job that holds it, or says
+**OPEN** and names the work that closes it. This page names a row by its ID,
+such as `L.21`, and an open one under a heading *Open* and nowhere else.
+`task lint:test-contract` holds each row to the tree, and this page to the rows.
 
 ---
 
-## §9.4.b — Constant-time 404 (disclosure endpoint not a peer-existence oracle)
+## Silence is evidence (§13.2)
 
-**Claim.** `GET /interlace/peers/{fp}` cannot be used to enumerate
-peers. Auth-fail, bad-cursor, and unknown-peer all return byte-
-identical 404s in within-clock-grain time.
+**Claim.** Each request the lease gate admits advances its peer's counter, a
+hash chain the trust store keeps. Each call that writes a bead leaves its rows
+in the peer's attestation chain. Anyone who has the authority's public key can
+check those rows for themselves, so a call that was answered and has no row is
+one the gateway kept off the record.
 
-### Mechanism
+| A peer can show | By | Rows |
+|---|---|---|
+| that each of its requests was counted | The counter folds in each request's certificate, nonce and time, so a peer computes it from what it sent. It holds no signature, and says nothing of what a request asked. | `T.3`, `T.4`, `T.10`, `D.1` |
+| what it asked, of a call that wrote a bead | The attestation row holds the lease's certificate and the request's signature, and the peer's disclosure page carries the request beside them. | `H.5`, `H.8`, `H.9`, `H.11`, `D.6` |
+| what it was answered | The gateway's receipt is signed over the request and over the answer's status, headers and body. | `L.21`, `L.28`, `L.31` |
 
-`src/routes/disclosure.ts` routes every 404-emitting branch through:
+[`test/security/disclosure-attestation-smoke.test.ts`](../../test/security/disclosure-attestation-smoke.test.ts)
+runs it end to end: from the peer's page alone, a third party checks the row
+`bead_create` wrote, and the rows of each change of the bead.
 
-1. `TrustStore.peerHasChain` — a `SELECT 1 ... LIMIT 1` query that
-   short-circuits regardless of the chain's row count. Constant
-   marshaling cost (boolean) regardless of payload.
-2. `notFound` (`src/routes/not-found.ts`) — one answer, which takes no
-   reason: a fixed 256-byte response body and a three-header set
-   (`content-type`, `cache-control`, `content-length`), as interlace-spec
-   0.1.0 §5.3 writes them. The Router answers a request for a path no route
-   takes with it too, so a disclosure asked where no tenant is reads as a
-   refused one.
+**Receipts.** Once a TLS session ends, nothing shows a third party what was
+said in it, which is what a receipt is for
+([RECEIPTS.md](../../interlace-spec/0.2.0-draft/RECEIPTS.md)). The gateway
+signs each 2xx answer a lease admitted on `/mcp`, on the disclosure endpoint,
+to a push to the registry and on the token endpoint. In a run, the run's
+authority signs. Elsewhere notme's signer does, or the gateway's own
+`RECEIPT_SIGNING_KEY`. With none of them, the default, nothing is signed. A
+receipt names the epoch of its key. The gateway records a key of its own at
+that epoch before it signs with it, and serves it at `/interlace/ca-bundle`,
+so a receipt can still be checked once the key has changed (`L.29`).
 
-A request for the path by another method is no disclosure: the Router answers
-it 405, from the declaration alone, the same for every peer (`§11` row D.8).
+One peer takes no answer without a valid receipt: the harness shim, for a 2xx
+on `/mcp` or to a push (`R.15`). A run's shim keeps each receipt it has checked
+(`R.17`), and `cloister receipts verify` checks the kept ones by a key its
+auditor names ([ADR-0040](../adr/0040-harness-in-cloister.md), amended
+2026-12-26).
 
-### Pinned by
+### Open
 
-- [`test/routes/not-found.test.ts`](../../test/routes/not-found.test.ts) —
-  the answer is the spec's, by its vector, for every way a request reaches
-  nothing.
-- [`test/routes/disclosure.test.ts`](../../test/routes/disclosure.test.ts) —
-  an unknown peer, a refused caller and a bad cursor each get it, whole.
-- [`test/trust-store.test.ts:425-480`](../../test/trust-store.test.ts) —
-  `peerHasChain` constant-shape contract.
-- [`docs/perf/2026-05-10-disclosure-endpoint.md`](../perf/2026-05-10-disclosure-endpoint.md) —
-  empirical bench. Pre-fix delta was **17× across paths**; post-fix is
-  **0.060 ms**, inside workerd's `performance.now()` quantization floor.
-
-**§9.4.b status: CLOSED** (verified again 2026-05-12 by oracle-friend
-adversarial cycle; see threat-model §16).
-
----
-
-## ADR-0013 — Slice-grant via V8 isolate + service-binding-as-syscall
-
-**Claim.** A compromised tool bundle cannot exfiltrate credentials
-outside its `allowedSubs`. Plaintext credential bytes never cross the
-RPC boundary.
-
-### Mechanism
-
-- **V8 isolate** sandbox: each bundle runs in its own isolate; no
-  shared memory, no syscall access except via declared service
-  bindings.
-- **Service-binding-as-syscall**: the only way a bundle reaches state
-  or upstream is via a binding declared in `cluster.capnp` /
-  `config.capnp`. The manifest is the access-control list.
-- **`CredentialVault` DO** holds credentials envelope-encrypted
-  (HKDF + AES-256-GCM). The DO's `proxyRequest` RPC decrypts inside
-  the DO, performs the upstream fetch, returns the response. The
-  decrypted bytes never leave the DO; the bundle never sees them.
-- Per-credential `allowedSubs` glob list filters against the caller's
-  identity; mismatched callers get rejected before the decrypt.
-
-### Pinned by
-
-- [`test/security/prompt-injection.test.ts`](../../test/security/prompt-injection.test.ts) —
-  19 cases including glob-boundary edge cases, sealed-at-rest
-  verification, cross-slice denial without leak.
-- [`vault/src/__tests__/vault-adversarial.test.ts`](../../vault/src/__tests__/vault-adversarial.test.ts) —
-  9 attack scenarios including header-extraction probes, error-
-  message leaks, credential-payload DoS (§15.6).
-- Bundle-isolation lint at
-  [`lint/bundle-isolation.mjs`](../../lint/bundle-isolation.mjs) —
-  5 substrate-property invariants on `cluster.capnp` + `config.capnp`.
-
-### Honest caveats
-
-- **Vault is currently singleton-per-cluster** (`idFromName("cluster")`).
-  ADR-0013's per-bundle-DO design is documented but not implemented;
-  ADR-0021 ratifies that implementation. Today the single-caller
-  invariant (only cloister-router reaches vault) is what makes the
-  enforcement load-bearing.
-- **Vault 403/404 enumeration oracle** (DORMANT today, P1 when bundles
-  ship): threat-model §16.1, bead `cloister-aa9376`. Closing playbook =
-  collapse 403→404 mirroring §9.4.b's disclosure playbook.
+- The vault route's answers carry no receipt (`W.15`), so the shim relays them
+  unchecked (`R.16`).
+- Where notme signs, an answer whose content has origins carries none, since
+  notme's signer does not take `origins_hash` yet (`L.24`).
+- A receipt that is left out shows only to a peer that asks for one. That every
+  peer does is Phase 2 of RECEIPTS.md §8.3.
+- An actor whose key has leaked says so by a compromise notice (RECEIPTS.md
+  §2.7). The code that makes and checks one is tested, and the gateway serves
+  one with the epoch it is about. No command or route makes one yet (ADR-0007).
 
 ---
 
-## Substrate overhead bounded + measured
+## One 404 for every refused disclosure (§9.4)
 
-**Claim.** The lease pipeline is <1 ms p50 / 1 ms p99 / 3 ms p99
-(post-batching). 85% of cost is DO RPCs; crypto is cheap.
+**Claim.** `GET /interlace/peers/{fp}` does not tell its caller which peers
+exist. A caller the gate refuses, a cursor the gateway did not give with a page
+of that peer's, and a peer with no row get the same bytes, after work that does
+not depend on which it was.
 
-### Bench-pinned
+- `notFound` ([`src/routes/not-found.ts`](../../src/routes/not-found.ts)) writes
+  the answer and takes no reason: 256 bytes and three headers, as interlace-spec
+  0.1.0 §5.3 writes them (`D.3`). The Router gives it to a request for a host or
+  a path the gateway has nothing for too, so a disclosure asked where no tenant
+  is reads as a refused one (`D.7`).
+- Each of the three asks `TrustStore.peerHasChain`, which looks for one row in
+  each table and answers yes or no, so its work does not grow with a peer's
+  rows. A cursor the request brings is checked beside it, whatever the gate
+  said (`D.5`).
+- Asked by another method, the path is answered 405 from the declaration alone,
+  the same for every peer (`D.8`).
 
-- [`docs/perf/2026-05-10-lease-pipeline.md`](../perf/2026-05-10-lease-pipeline.md) —
-  lease pipeline microbench.
-- Reproducible via [`test/perf/lease-pipeline.test.ts`](../../test/perf/lease-pipeline.test.ts)
-  (opt-in: `task bench:lease`).
-- Five surface benches total: lease, dispatch, TrustStore contention,
-  disclosure endpoint, cold start. See
-  [`docs/perf/README.md`](../perf/README.md).
-
-### Honest caveats
-
-- Benches run on local workerd; CF prod has different RTT
-  characteristics. The 1ms p99 figure is the substrate's processing
-  cost, NOT the wire-to-response budget for a real client.
-- DO RPC cost dominates; ADR-0007 §13 batches counter+sig writes to
-  amortize.
+How long the answer takes is measured by `task bench:disclosure`, which no gate
+runs. On 2026-05-10 a peer with no row took 0.345 ms and a refused cursor
+0.285 ms, within one tick of workerd's clock. Before the probe the first took 17
+times as long as the second
+([the writeup](../perf/2026-05-10-disclosure-endpoint.md)).
 
 ---
 
-## Trust-anchor-helper attack surface (threat-model §15 + §15.A)
+## A bundle holds no credential (ADR-0013, ADR-0082)
 
-The `leyline-sign-helper` Rust binary (ADR-0019, merged 2026-05-12)
-holds the substrate's master signing key. Threat-model §15 documents
-the attack surface in 7 rows. trust-root-friend's two adversarial
-cycles on 2026-05-12 closed 5 of the 7 code-side, the first five here,
-and ADR-0019's amendment of 2026-12-26 closed the sixth:
+**Claim.** Taking over a tool's server gives nobody a credential. The vault
+keeps each one sealed and makes the upstream request itself, and it decides who
+may use one before it opens it.
 
-- §15.1 `/resolve` allow-list gate
-- §15.2 bearer-token auth (`LEYLINE_SIGN_CALLER_TOKENS`). The vault
-  sends its own token, `KEK_HELPER_TOKEN`, and asks the helper nothing
-  without it (ADR-0019, amended 2026-12-23; row V.5)
-- §15.3 per-caller rate-limit (independent buckets per token)
-- §15.5 strict Content-Type rejection (closes CSRF simple-POST)
-- §15.6 `RequestBodyLimitLayer` (closes no-Content-Length bypass)
-- §15.7 the signing library's version, which ley-line-open's manifest
-  names and `rs/Cargo.lock` records
+- The vault's Durable Object keeps each credential encrypted (AES-256-GCM,
+  under a key HKDF derives). It opens one inside the object, writes it into the
+  upstream request as the service's declaration says (`W.1`), and hands back
+  what the upstream answered (`W.9`). No method of it gives out a credential.
+- A caller the credential's `allowedSubs` does not name is refused before the
+  credential is opened, with the answer a credential that is not there gets
+  (`W.10`). Two bundles that share a vault by mistake still have rows of their
+  own (`V.1`).
+- A credential goes to the upstream it was stored for, over TLS, and the
+  request follows no redirect (`W.2`, `W.5`, `W.8`).
+- A Worker of a tool's that runs inside the gateway's workerd has an isolate of
+  its own, and no way out but the service bindings its cluster declares.
+  `lint:bundle-isolation` holds every rendered config to that (Inv 1, 4 and
+  17). A tool's server that runs as a process has the network and the files its
+  placement gives it: [`lint/guarantees.mjs`](../../lint/guarantees.mjs) names,
+  for each placement, what holds that and what does not yet.
 
-§15.4 (what checks the helper's binary before it starts) is open. NEW-1
-from the cycle-2 verification (supervisor templates were dropping
-operators into `AuthConfig::Disabled`) is closed by the flag
-`--require-auth`, with which the helper refuses to start when it is given no
-caller token. `task helper:start` passes it. Neither repository ships a
-supervisor template now.
+[`test/security/prompt-injection.test.ts`](../../test/security/prompt-injection.test.ts)
+tries a bundle that has been taken over: the edges of its grant, a call for
+another's credential, an identity that holds a glob, and what the store keeps.
+[`vault/src/__tests__/vault-adversarial.test.ts`](../../vault/src/__tests__/vault-adversarial.test.ts)
+tries hostile service names, paths, upstreams and credentials.
 
-Adversarial-test surface: LLO `rs/ll-open/sign/tests/host_adversarial.rs`
-(owned upstream since 2026-07-09 / bead `cloister-8f4d3f`). Those tests
-are ley-line-open's: cloister's gate builds the crate at the pinned
-revision (`rs:sign:host`, through `rs:test`) and runs none of them. What
-cloister's gate runs of this surface is the vault's side of it, row V.5,
-and that build of the helper, as `task helper:start` runs it, row V.6.
+### Open
+
+The gateway is the vault's one caller today. Its route admits a caller by its
+lease, and names the vault it asks (`bundleIdName`,
+[ADR-0021](../adr/0021-per-bundle-vault-instances.md)). A bundle that asks the
+vault itself is to bring a token of its own
+([ADR-0047](../adr/0047-vault-bundle-identity.md)). The check of one is built
+and tested, and nothing calls it yet: the vault has no entry point for a bundle,
+and nothing fetches notme's keys or asks whether one is revoked (`20.6`, `20.7`,
+`20.8`; `cloister-2b98c0`).
+
+---
+
+## The lease check costs about a millisecond
+
+**Claim.** Checking a request's lease adds about a millisecond.
+
+Measured on 2026-05-10, on local workerd, the whole check took 520 µs on
+average and 1 ms at the 99th percentile, which is one tick of workerd's clock.
+Most of that is the one call to the trust store. While the replay ledger and the
+counter took a call each, it was 925 µs and 3 ms
+([the writeup](../perf/2026-05-10-lease-pipeline.md)). What refusing a request
+costs was measured on 2026-12-28
+([ADR-0053](../adr/0053-lease-gate-authority-resolution.md), amended that day).
+
+`task bench:lease` measures the check again, and [`docs/perf/`](../perf/README.md)
+has the other surfaces. No gate runs them. They say what the work costs on one
+machine, not how long a client waits, and Cloudflare's network is another one.
+
+---
+
+## The key helper gives the vault its key and signs nothing (§15, §17)
+
+`leyline-sign-helper` ([ADR-0019](../adr/0019-sign-only-helper-protocol.md)) is
+ley-line-open's crate, built here from the commit cloister pins. It runs on the
+operator's machine and reads keys from the keystore there. The vault asks it for
+the key it seals credentials with. As `task helper:start` runs it, it signs
+nothing (`V.6`).
+
+§15 has seven rows. Six are closed:
+
+- `15.1`: `/resolve` gives only the keys an allow-list names.
+- `15.2`: each request brings a caller's token (`LEYLINE_SIGN_CALLER_TOKENS`).
+  The vault sends its own, `KEK_HELPER_TOKEN`, and asks the helper nothing
+  without one (`V.5`). `--require-auth`, which `task helper:start` passes, makes
+  the helper refuse to start when it is given none.
+- `15.3`: each caller has a rate limit of its own.
+- `15.5`: `/sign` takes `application/json` alone, which a web page's form cannot
+  send.
+- `15.6`: a body is held to 64 KiB, whether or not it declares its length.
+- `15.7`: the signing library's version is the one ley-line-open's manifest
+  names and `rs/Cargo.lock` records.
+
+ley-line-open tests the helper against an adversary
+(`rs/ll-open/sign/tests/host_adversarial.rs`). Cloister's gate builds the crate
+and runs none of those. It runs the vault's side (`V.5`), and that build of the
+helper as `task helper:start` starts it (`V.6`).
+
+### Open
+
+- Nothing that starts the helper checks its binary (`15.4`).
+- On Linux the helper reads the Secret Service through a client with a known
+  advisory, which is ley-line-open's to move (`17.14`).
 
 ---
 
 ## How to verify these claims yourself
 
-1. **Read the threat model:** [`threat-model.md`](threat-model.md). Every
-   load-bearing claim has a row with status, test pointer, and bead.
+1. **Read the contract:** [`threat-model.md`](threat-model.md) §11. Each row
+   names what holds it, or says that nothing does yet.
 2. **Run the tests:** `task lint` runs the worker tests, the rails and their
-   tests. `task verify` adds the companion smoke and the Rust audit.
-3. **Read the adversarial cycle reports:** [`adversarial-cycles/`](adversarial-cycles/).
-   Per-cycle findings + verification verdicts from the 7-role rotation
-   (ADR-0020).
-4. **Run the helper end-to-end:** [GETTING-STARTED](../../GETTING-STARTED.md#the-key-helper)
+   tests. `task verify` adds the companion's smoke test, and the Rust trees'
+   tests and audit.
+3. **Read the review reports:** [`adversarial-cycles/`](adversarial-cycles/)
+   has what each adversarial review found, and what became of it (ADR-0020).
+4. **Run the helper end to end:** [GETTING-STARTED](../../GETTING-STARTED.md#the-key-helper)
    starts it, and asks it with `curl` for a key as the vault does.
-5. **Cross-implementation byte-equality:** the Python reference impl
-   in `interlace-spec/0.1.0/ref-impl-py/` runs the same test vectors as
-   cloister's TypeScript runtime. Both must pass; drift is a CI failure.
+5. **Check the wire against another implementation:**
+   `interlace-spec/0.1.0/ref-impl-py/` runs that version's vectors in Python,
+   and cloister's tests run them in TypeScript. CI runs the Python on each pull
+   request that changes the spec. The 0.2.0 draft's vectors run in cloister's
+   tests alone.

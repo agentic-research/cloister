@@ -368,7 +368,7 @@ Run:
 ```sh
 task runtime:build
 node scripts/cloister-cli.mjs runtime plan mache \
-  --workspace /Users/jamesgardner/remotes/art/cloister \
+  --workspace "$PWD" \
   --output /tmp/cloister-mache-plan.json
 node scripts/cloister-cli.mjs runtime doctor
 ```

@@ -39,7 +39,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
-import { parseScript, trackedScripts } from "./lib/scripts.mjs";
+import { memberName, parseScript, quotedText, startOf, trackedScripts } from "./lib/scripts.mjs";
 import { isTestFile } from "./lib/tracked-files.mjs";
 import { STOP_SIGNALS } from "../cli/lib/stop-signals.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
@@ -52,13 +52,6 @@ const EVENTS_HELPERS = new Set(["on", "once"]);
 const PROCESS_MODULES = new Set(["node:process", "process"]);
 
 export const FIX = "hear a stop signal through listenForStop (cli/lib/child-processes.mjs), which records it, so the command ends by it (endWith)";
-
-/** The member a property or element access names, or null. */
-function memberName(node) {
-  if (ts.isPropertyAccessExpression(node)) return node.name.text;
-  if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)) return node.argumentExpression.text;
-  return null;
-}
 
 /** The expression a value is written as, without the parentheses and type syntax around it. */
 function bare(node) {
@@ -93,10 +86,7 @@ export function refusedIn(path, text) {
   const source = parseScript(path, text);
   const names = processNames(source);
   const out = [];
-  const refuse = (node, reason) => {
-    const { line, character } = source.getLineAndCharacterOfPosition(node.getStart(source));
-    out.push({ line: line + 1, column: character + 1, text: node.getText(source).replace(/\s+/g, " ").slice(0, 100), reason });
-  };
+  const refuse = (node, reason) => out.push({ ...startOf(node), text: quotedText(node), reason });
   const isProcess = (node) => {
     node = bare(node);
     if (ts.isIdentifier(node)) return names.has(node.text);

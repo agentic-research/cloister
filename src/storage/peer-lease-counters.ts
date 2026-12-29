@@ -39,6 +39,7 @@
 // independently testable.
 
 import { hexEncode } from "../wire/hex.ts";
+import type { SqlExecutor } from "./sql.ts";
 
 /** Genesis hash (256 zero bits, hex). Used when no prior counter exists. */
 export const ZERO_HASH = "0".repeat(64);
@@ -60,22 +61,6 @@ export interface PeerLeaseCounter {
   last_chain_hash: string;
   last_cert_fp: string;
   updated_at: number;
-}
-
-/**
- * Minimal SQL executor shape — matches workerd's `SqlStorage.exec` API.
- * Pure-function helpers here accept any executor satisfying this shape,
- * so unit tests can inject an in-memory fake.
- *
- * Workerd's `SqlStorage.exec` is non-generic and returns rows typed as
- * `Record<string, SqlStorageValue>`; callers cast at the read site.
- * (An earlier version of this interface used `<T>` on `exec`, but
- * TypeScript variance rejects assigning a real `SqlStorage` to it.)
- */
-export interface SqlExecutor {
-  exec(query: string, ...bindings: unknown[]): {
-    toArray(): Record<string, unknown>[];
-  };
 }
 
 /**

@@ -49,6 +49,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
+import { isRecord } from "../../../src/wire/json-object.ts";
 import { LOCK_SCHEMA, writeLockfile } from "./lockfile.mjs";
 import { imageName, imageRefProblem, isSha256Digest, operatorImages, parseImageRef, registryApi } from "../oci-artifact.mjs";
 import { rejectionDetail } from "../rejection-detail.mjs";
@@ -232,10 +233,9 @@ export async function resolveInput(spec, deps = {}) {
   let generatedBackends;
   if (isArtifactOnly(doc)) {
     // An artifact publisher declares image identity and NOTHING else. It gets
-    // no backends, no routes, no session state — cloister-02dd65's acceptance
-    // says so explicitly, and the heuristic fallback below would otherwise
-    // manufacture a single claim-all backend for a producer that serves no MCP
-    // at all. That backend would then be wired to a urlBinding nothing answers.
+    // no backends, no routes, no session state (cloister-02dd65). The branch
+    // below for a server.json with no block would give it a backend, and the
+    // gateway would ask for the tools of a producer that serves no MCP at all.
     generatedBackends = [];
   } else if (meta) {
     try {
@@ -575,7 +575,7 @@ export function readServerJson(bytes) {
   } catch {
     throw new Error("its text is not JSON (RFC 8259)");
   }
-  if (doc === null || typeof doc !== "object" || Array.isArray(doc)) {
+  if (!isRecord(doc)) {
     const value = doc === null ? "null" : Array.isArray(doc) ? "an array" : `a ${typeof doc}`;
     throw new Error(`its JSON value is ${value}, and a server.json is an object`);
   }
@@ -759,11 +759,11 @@ export function isArtifactOnly(doc) {
 
 const BUNDLES = "_meta.art.cloister/v1.bundles";
 
-// What a row states of its bundle is a value of the Bundle field it states, as
+// What a row states of its bundle is a value cluster.toml has a field for, as
 // the capnp schema has it: `tier` a Tier, `kind` the name of a member of
-// Bundle's kind union, `ipcSocket` ExternalBundle's text, "" for none, and
-// `httpPort` its UInt16, 0 for none. The generated schema states a port's
-// minimum and not its maximum, so the UInt16 bound is written here.
+// Bundle's kind union, and `ipcSocket` and `httpPort` a port's `socket` and
+// `port`, a text and a UInt16, "" and 0 for none. The generated schema states
+// a port's minimum and not its maximum, so the UInt16 bound is written here.
 const CLUSTER_SCHEMA = capnpSchema();
 const TIERS = resolveDefinition(CLUSTER_SCHEMA.$defs.Bundle.properties.tier, CLUSTER_SCHEMA).enum;
 const KINDS = taggedUnion(CLUSTER_SCHEMA.$defs.Bundle.properties.kind).map((member) => member.tag);
@@ -780,9 +780,10 @@ const oneOf = (values) => `one of ${values.map((v) => JSON.stringify(v)).join(",
  * The producer's per-bundle declaration, by bundle name: the image the bundle
  * runs (`package`, an artifact's identifier as the document writes it, which
  * `resolveInput` matches as written) and the facts cluster.toml restates by
- * hand (tier, kind, httpPort, ipcSocket). The lock carries them, so Inv 14 can
- * compare the two statements (cloister-d8e8fb); the lock is generated, so a
- * copy there cannot rot the way a hand-written one does.
+ * hand: its tier, its kind, and the ports it serves (httpPort, ipcSocket). The
+ * lock carries them, so Inv 14 can compare the two statements
+ * (cloister-d8e8fb); the lock is generated, so a copy there cannot rot the way
+ * a hand-written one does.
  *
  * Each row is read as written or refused by name, as `parseServerJsonMeta`
  * refuses a group: the producer opted in, so it opts in correctly. A list that
@@ -807,7 +808,7 @@ export function parseBundleDeclarations(doc) {
   if (!Array.isArray(bundles)) throw new Error(`${BUNDLES} must be an array; got ${said(bundles)}`);
   for (const [i, row] of bundles.entries()) {
     const at = `${BUNDLES}[${i}]`;
-    if (row === null || typeof row !== "object" || Array.isArray(row)) {
+    if (!isRecord(row)) {
       throw new Error(`${at} is not an object; got ${said(row)}`);
     }
     if (typeof row.name !== "string" || row.name === "") {
@@ -1717,8 +1718,8 @@ export function deriveGeneratedBackends(spec, meta, doc) {
  *
  * Phase 3 (cloister-cb7263): when at least one resolved input carries
  * a `generatedBackends` array (one backend declaration per
- * `_meta.art.cloister/v1.groups[]` entry, or one heuristic-fallback
- * backend when _meta is absent), the lockfile gains a
+ * `_meta.art.cloister/v1.groups[]` entry, or one named for the input
+ * when its server.json has no such block), the lockfile gains a
  * `[[generatedBackends]]` array-of-tables section. Operators commit
  * this; `cloister cluster generate` reads it and adds the rows to the
  * gateway's declaration (gateway/gateway.json, ADR-0090) as backends.

@@ -183,6 +183,10 @@ struct Bundle $Traits.doc("One unit of deployment in the cluster.") {
   #
   # The emitters treat both tiers identically at the runtime layer — the
   # classification is documentation + audit, not a runtime gate.
+  #
+  # A bundle that declares none is of the hypervisor tier, the enum's first
+  # member and so its default, and is refused until it says why
+  # (`hypervisorRationale`) or names the other.
   tier @4 :Tier $Traits.doc("'hypervisor' for a bundle that mediates between other bundles or to the outside, 'cluster' for a tool bundle. Documentation and audit, not a runtime gate.");
 
   # Credential bindings this bundle is allowed to hold. Each entry is a
@@ -201,8 +205,9 @@ struct Bundle $Traits.doc("One unit of deployment in the cluster.") {
   # decision moment to "manifest review" instead of "lint review."
   #
   # Empty list (the common case) means this bundle holds no credentials.
-  # Hypervisor-tier bundles that DO hold credentials list them here;
-  # cluster-tier bundles MUST leave it empty (the lint enforces both).
+  # Hypervisor-tier bundles that DO hold credentials list them here, which
+  # the lint holds for this repository's clusters; cluster-tier bundles MUST
+  # leave it empty, which the parser holds for every cluster.
   holdsCredential @5 :List(Text) $Traits.doc("The credential bindings this bundle may hold, by binding name. Empty means it holds none. A cluster-tier bundle must leave it empty.");
 
   # The name of this bundle's Worker in its host's workerd config: the
@@ -221,7 +226,8 @@ struct Bundle $Traits.doc("One unit of deployment in the cluster.") {
   # Free-form text rationale that explains WHY this bundle is hypervisor-
   # tier (per ADR-0011's three-criterion test: mediates trust, multi-
   # bundle blast, singleton). MUST be non-empty when `tier == "hypervisor"`
-  # — the lint refuses unjustified tier promotion.
+  # — the parser refuses unjustified tier promotion in every cluster it reads
+  # (ADR-0025, amended 2026-12-28).
   #
   # Per math-friend review of ADR-0018 (gap 1): without this gate,
   # tier=hypervisor inherits all the lint's carve-outs (Inv 1 / Inv 2 /
@@ -243,26 +249,21 @@ struct Bundle $Traits.doc("One unit of deployment in the cluster.") {
   # parser refuses a perTenant bundle placed there, and a launch plan
   # refuses one (ADR-0078 §6).
   #
-  # Default: false. Lint Inv 8 and Inv 9 refuse a perTenant bundle that
-  # no `tenantDispatch` route reaches.
+  # Default: false. The parser refuses a perTenant bundle that no tenant
+  # reaches, which compose would run once too (ADR-0078 §6, amended
+  # 2026-12-28).
   #
   # Append-only ordinal per ADR-0004.
   perTenant @8 :Bool $Traits.doc("When true, one instance of the bundle is produced per tenant. Requires a tenantDispatch route.");
 
-  # ── confinement (cloister-a34edc / cloister/confinement/v1) ─────────────
+  # ── confinement (ADR-0078 §9) ───────────────────────────────────────────
   #
-  # This bundle's kernel-confinement declaration, conformant to LLO's
-  # cloister/confinement/v1 §1 ConfinementManifest at the release cluster.toml
-  # pins (`struct Confinement` below says which of its fields it takes). All
-  # four dimensions cloister mirrors are fail-closed default-DENY — enforced at
-  # build time by lint:bundle-isolation Inv 11. The BLAKE3-256 of
-  # the §7-canonical form is the `confinementDigest` committed to the bundle's
-  # Interlace identity (lane-2) as cert extension OID 1.3.6.1.4.1.99999.1.7
-  # (LLO v0.7.6). cloister parses + length-checks that claim at lease-verify
-  # time (cloister-c80953); enforce-time drift-rejection against the enforced
-  # manifest is the compute-substrate runner's job (ADR-0044). This facet
-  # declares + attests. Omitted = no confinement declared.
-  confinement @9 :Confinement $Traits.doc("What the bundle may touch: filesystem paths, egress hosts, one listener port, a credential source. Anything not allowed is denied.");
+  # Retired by ADR-0078 §9: it held grants of LLO's cloister/confinement/v1,
+  # and no placement applied one. A bundle declares what it needs. The parser
+  # refuses `[bundles.confinement]`, whatever it holds (WITHHELD,
+  # cli/lib/cluster/withheld-fields.mjs), so the field holds its default,
+  # which grants nothing.
+  confinement @9 :Confinement $Traits.doc("Retired: a value is refused. Declare what the bundle needs: its ports, connections, workspace and state.");
 
   # ── ports (ADR-0069 §1, inbound; cloister-991e65) ───────────────────────
   #
@@ -429,7 +430,9 @@ struct PortSpec $Traits.doc("One named inbound port: a TCP port, or a unix socke
   expose @3 :Text $Traits.doc("Who may reach the port. 'none': nobody, and it cannot be a connection target. 'cluster': only through declared connections. 'edge': also from outside. Empty means 'none'.");
   # The listener is a unix socket at this path, not a TCP number (ADR-0075
   # §9). Compose mounts the socket's directory into the bundle and into each
-  # bundle with a connection to the port, and into nothing else (§5, §11).
+  # bundle with a connection to the port, and into nothing else (§5, §11), so
+  # a directory of the bundle's own is what holds the socket:
+  # /run/cloister-uds/<bundle>/ by convention.
   # Append-only ordinal per ADR-0004.
   socket @4 :Text $Traits.doc("The absolute path of the unix socket the bundle listens on, in place of a TCP number. Unique per bundle. Only compose carries it.");
   # The program serves this port on loopback alone, whatever address it is told
@@ -508,8 +511,8 @@ enum Tier {
 #
 # A hosted Worker is a V8 isolate in another bundle's process. What only a
 # process has, it does not declare: a placement row, a port with a number
-# or a socket, `perTenant`, a confinement facet, limits. It runs where its
-# host is placed, inside its host's isolation boundary.
+# or a socket, `perTenant`, limits. It runs where its host is placed, inside
+# its host's isolation boundary.
 #
 # Its service entry in the host's workerd config is written by hand there,
 # and the bundle claims it by name (`workerdServiceName`). No committed
@@ -544,24 +547,15 @@ struct ExternalBundle $Traits.doc("A bundle that runs its own image, as a proces
   # image pull; not validated at compile time.
   image @0 :Text $Traits.doc("The OCI image reference.");
 
-  # UDS socket path the bundle listens on for capnp ToolCall traffic.
-  # A connection reaches it through the port row the bundle declares at this
-  # path (ADR-0075 §9, §11). Convention: /run/cloister-uds/<bundle>/.
-  # Under compose the directory is the grant: it is mounted only into this
-  # bundle and the bundles with a connection to it, so a directory of the
-  # bundle's own is what holds the socket (ADR-0075 §5).
-  ipcSocket @1 :Text $Traits.doc("The unix socket path the bundle listens on for tool calls.");      # e.g. "/run/cloister-uds/mache/mache.sock"
+  # Retired by ADR-0075 §22, both of them: a port row says where a bundle
+  # listens, what is spoken there and who may reach it, and these said the
+  # first alone. The parser refuses a value; each keeps its ordinal (ADR-0004).
+  ipcSocket @1 :Text $Traits.doc("Retired: a value is refused. Declare the socket as a port.");
+  httpPort @2 :UInt16 $Traits.doc("Retired: a value is refused. Declare the port.");
 
-  # Optional TCP port — for bundles that ALSO want to be reachable over
-  # HTTP (e.g. cloister-router itself exposes /mcp on a TCP port for
-  # external clients). Bundles that are UDS-only set this to "" / 0.
-  httpPort @2 :UInt16 $Traits.doc("A TCP port the bundle also serves HTTP on. 0 means none.");     # 0 = no TCP listener
-
-  # Container-startup command-line args. Most bundles need at minimum the
-  # `--ipc-socket <path>` flag; declaring it here keeps the manifest
-  # self-describing. With entryPoint they follow it; without one they replace
-  # the image's own arguments, and the image's entrypoint runs them. Every
-  # placement lowers the two the same way (`startOf`,
+  # Command-line arguments. With entryPoint they follow it; without one they
+  # replace the image's own arguments, and the image's entrypoint runs them.
+  # Every placement lowers the two the same way (`startOf`,
   # cli/lib/cluster/connections.mjs).
   #
   # Where a port listens is its placement's to say, not the bundle's: the
@@ -585,7 +579,8 @@ struct ExternalBundle $Traits.doc("A bundle that runs its own image, as a proces
 
   # Enforcement backend requested by the operator. Current values are
   # "microvm" and "process"; the host runtime selects exactly and never
-  # substitutes a weaker backend.
+  # substitutes a weaker backend. The parser refuses any other value, and a
+  # bundle the host runtime does not run may leave it out.
   #
   # "microvm" is the POSTURE; "process" is a bundle not yet a guest
   # (ADR-0062, ADR-0080). They are not peers: one isolates, the other does
@@ -601,11 +596,12 @@ struct ExternalBundle $Traits.doc("A bundle that runs its own image, as a proces
   # exemption is structural or permanent, because each is an engineering
   # effort to finish.
   #
-  # The rail checks PRESENCE, not prose: that an exit is named, not that it
-  # is the right one. That is enough. When this field was introduced, two
-  # bundles holding the cluster's highest-value secrets had no reason at all,
-  # and writing one down is what revealed that nobody had decided rather than
-  # that anybody had.
+  # The parser checks PRESENCE, not prose: that a reason is given, in every
+  # cluster it reads. The lint checks that it names an exit, for this
+  # repository's, and not that it is the right one. That is enough. When this
+  # field was introduced, two bundles holding the cluster's highest-value
+  # secrets had no reason at all, and writing one down is what revealed that
+  # nobody had decided rather than that anybody had.
   #
   # Same shape and precedent as `hypervisorRationale` on Bundle (ADR-0011).
   executionModeRationale @7 :Text $Traits.doc("What this bundle needs that no guest placement gives it yet, and the work that ends that: a bead, an issue or an ADR. Required when executionMode is 'process'.");
@@ -696,49 +692,29 @@ struct EnvVar $Traits.doc("One environment variable. Its value is a literal, the
   secretKey @5 :Text $Traits.doc("The key or version inside the secret. Only with secret. Empty reads 'latest'.");
 }
 
-# ── Confinement: cloister/confinement/v1 §1 ConfinementManifest ────────────
+# ── Confinement: retired (ADR-0078 §9) ──────────────────────────────────────
 #
-# The vendor-neutral kernel-confinement contract (LLO leyline-schema-spec
-# confinement/v1), at the release cluster.toml pins, whose schema is vendored in
-# test/fixtures/llo-confinement-v1. Every dimension is fail-closed default-DENY:
-# anything not explicitly allowed is denied at the kernel boundary; there is no
-# "unrestricted" mode. Cloister writes the §7-canonical JSON with
-# cli/lib/harness/confinement-canonical.mjs, and its BLAKE3-256
-# `confinementDigest` is the substrate hash of those bytes; the conformance gate
-# is test/wire/confinement-digest.test.ts, against the vectors vendored in
-# test/fixtures/llo-confinement-v1.
+# Four of the grants of LLO's cloister/confinement/v1 manifest, its §2 to §5,
+# which a bundle could declare and no placement applied. The structs keep their
+# ordinals (ADR-0004).
 #
-# THE SPEC'S FIELDS, LESS THREE. This struct takes §2 `fs`, §3
-# `network.allowHosts`, §4 `port` and §5 `credentialSource`. It leaves out the
-# document's `version`, which the document writer adds; §6 `unixSocket`, whose
-# grants `cloister runtime plan` derives from the bundle's ports and
-# connections (ADR-0070 §4), and which the parser refuses written by hand; and
-# §3 `connectLocal`, a loopback dial no placement lowers an edge to, so a
-# document grants no loopback port, which §3 denies. The spec lets §4 `port` be
-# a list (ley-line-open-e2c33f); the single grant this struct takes keeps its
-# meaning and its digest (§7 rule 5).
-#
-# The fields are compared, not a version number:
-# lint/test/confinement-fields.test.mjs reads the fields the published
-# cluster.toml schema takes beneath bundles.confinement and the ones the pinned
-# schema defines. It fails on a field the facet takes that the spec does not
-# define, and on one the spec defines that the facet does not take, unless its
-# NOT_CARRIED says why. A version written here once sat at v0.7.3 through nine
-# minor releases, during which the spec gained §6 and renumbered §6→§7→§8→§9
-# underneath ~20 citations.
-struct Confinement $Traits.doc("What a bundle may touch. Every dimension denies by default.") {
+# Their default denies every one, and a launch plan's confinement begins with it
+# (`NO_GRANT`, cli/lib/cluster/isolation.mjs). `cloister runtime plan` adds the
+# §6 socket grants it derives from the bundle's ports and connections
+# (ADR-0070 §4), and nothing of §2 to §5.
+struct Confinement $Traits.doc("Retired: a bundle declares what it needs, not what it may touch (ADR-0078 §9).") {
   fs               @0 :ConfinementFs $Traits.doc("Filesystem access.");
   network          @1 :ConfinementNetwork $Traits.doc("Outbound network access.");
   port             @2 :ConfinementPort $Traits.doc("The one port the bundle may listen on.");
-  # §5 credentialSource: the vault backend URL (e.g. "keychain://…") validated
-  # before nono::keystore::load_secret_by_ref. "" = no credential vending.
+  # §5 credentialSource: a keystore URL (e.g. "keychain://…"). "" = no
+  # credential vending.
   credentialSource @3 :Text $Traits.doc("The vault backend the bundle's credentials come from, for example 'keychain://...'. Empty means none.");
 }
 
 # §2 fs.allow — path prefixes at directory boundaries. mode "" = read-only,
 # "rw" = read-write. Empty/omitted list = deny all filesystem access.
 struct ConfinementFs $Traits.doc("Filesystem paths the bundle may use.") {
-  allow @0 :List(FsAllowEntry) $Traits.doc("Path prefixes the bundle may use. In cluster.toml an entry is a bare path (read-only) or a table with path and mode. Empty denies all filesystem access.");
+  allow @0 :List(FsAllowEntry) $Traits.doc("Path prefixes the bundle may use. Empty denies all filesystem access.");
 }
 struct FsAllowEntry $Traits.doc("One allowed path.") {
   path @0 :Text $Traits.doc("The path prefix.");
@@ -765,7 +741,7 @@ struct ConfinementPort $Traits.doc("The listener the bundle may bind.") {
 # edge are two places for it to drift, so a wire is written as a connection:
 #
 #   - BINDING is an env row on A, `{ name = BINDING, connection = <name> }`;
-#   - B is the port B declares at its ipcSocket path or its httpPort number;
+#   - B is the port B declares for the listener the wire reached;
 #   - the transport is derived from where A and B run, never declared.
 #
 # The parser refuses a `[[wires]]` row and prints the connection to write.
@@ -1036,8 +1012,9 @@ struct TenancySpec $Traits.doc("Where an input runs in the cluster, and with whi
   # Trusted-tier hint. True = input may carry hypervisor-layer
   # bindings (e.g. notme, TrustStore), and runs in a hypervisor-tier
   # host. False = tool-bundle Worker subject to ADR-0013
-  # substrate-property lint (cloister-ac30e7). The tier is its host's,
-  # so lint Inv 6 refuses true on an input that runs in no bundle.
+  # substrate-property lint (cloister-ac30e7). The tier is its host's, so
+  # the parser refuses an input that says another, and true on one that runs
+  # in no bundle.
   #
   # Empty cluster.toml override OR explicit false = NOT trusted tier.
   # The substrate fails closed: only explicit true grants the tier.
@@ -1105,7 +1082,7 @@ struct Route {
   path @0 :Text;
 
   kind :union {
-    # GET <path> → liveness + backend snapshot.
+    # GET <path> → liveness: that the gateway is up, and nothing of its peers.
     health              @1 :Void;
 
     # GET|POST <path> → MCP edge (JSON-RPC + SSE), aggregating ToolBackends.
@@ -1569,7 +1546,12 @@ struct HarnessTarget {
 
 struct VaultProxyService {
   # Logical service name — matches `/vault/proxy/<name>/<rest>`.
-  name @0 :Text;
+  #
+  # A request names the service by it, so what it may be is one rule
+  # (`serviceNameRefusal`, vault/src/vault.ts), the one the route reads a
+  # request's path by. `cloister cluster generate` refuses any other, and so
+  # does the gateway when it starts (ADR-0082, amended 2026-12-28).
+  name @0 :Text $Traits.doc("The service's name, as the path of a request for it gives it: 1 to 63 lower-case letters, digits, dots, underscores and hyphens, the first a letter or a digit.");
 
   # Upstream base URL; the route appends `<rest>` from the inbound path.
   #

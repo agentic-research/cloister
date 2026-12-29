@@ -44,14 +44,16 @@ test("an answer is named when its status, what it says or its form is not the ex
     "/registry/v0.1/servers": [200, '{"servers":[{"server":{"name":"art.agentic-research/cloister/code"}}]}'],
     "/identity/health": [200, "ok"],
     "/mcp": [503, "CA bundle unavailable"],
+    "/more": [503, '{"error":{"code":-32001,"message":"CA bundle unavailable"}}'],
   };
   const address = await serving(t, ({ url }) => answers[url]);
-  const declaration = declaring(["/health", HEALTH], ["/registry", REGISTRY], ["/identity", proxied("NOTME")], ["/mcp", TOOLS]);
+  const declaration = declaring(["/health", HEALTH], ["/registry", REGISTRY], ["/identity", proxied("NOTME")], ["/mcp", TOOLS], ["/more", { mcp: { backends: [] } }]);
   assert.deepEqual(found(await answersWithNoLease(address, declaration)), [
     [false, 'with no lease, GET /health is answered 503 "{\\"status\\":\\"ok\\"}"'],
     [false, 'with no lease, GET /registry/v0.1/servers is answered 200 "{\\"servers\\":[{\\"server\\":{\\"name\\":\\"art.agentic-research/cloister/code\\"}}]}"'],
     [true, "with no lease, GET /identity/health is answered 200"],
     [false, 'with no lease, POST /mcp is answered 503 "CA bundle unavailable"'],
+    [false, 'with no lease, POST /more is answered 503 "{\\"error\\":{\\"code\\":-32001,\\"message\\":\\"CA bundle unavailable\\"}}"'],
   ]);
 });
 

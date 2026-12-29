@@ -68,7 +68,10 @@ Prior art:
    scope, and the gate checks the lease covers it, as it checks a route's scope.
    The token carries that scope and no other. A token can hand on authority the
    caller already holds, never widen it. A request without exactly one scope is
-   `400 invalid_scope`, before any gate work.
+   `400 invalid_scope`, before any gate work. *Amended 2026-12-28:* once its
+   caller's signature verifies, since the form is what it signs
+   ([ADR-0053](0053-lease-gate-authority-resolution.md)). It is counted as no
+   call.
 4. **Discovery stays.** `/.well-known/openid-configuration` and
    `/.well-known/jwks.json` describe an issuer that issues again. With a signer
    bound, JWKS publishes the key notme signs with, asked of notme each time.

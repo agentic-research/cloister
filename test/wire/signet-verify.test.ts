@@ -1,18 +1,11 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
-import { afterEach, assert, describe, expect, it } from "vitest";
-import { makeRootKey } from "../helpers/ca-bundle.ts";
+import { assert, describe, expect, it } from "vitest";
+import { makeRootKey, type RootKey } from "../helpers/ca-bundle.ts";
 import { tbsCertificate } from "../helpers/lease-cert.ts";
 import { otherEncodings } from "../helpers/other-encodings.ts";
+import signWasm from "../../rs/target/llo-wasm/leyline_sign.wasm";
 import { certificate } from "../../src/wire/certificate.ts";
-import {
-  SignetWasmError,
-  _parseClaimsJson,
-  _resetInstance,
-  allocWasmBuffer,
-  freeWasmBuffer,
-  verifyCertChain,
-  verifyCmsSignature,
-} from "../../src/wire/signet-verify.ts";
+import { _parseClaimsJson, pathClaims, verifyCertChain, type SignetWasmExports } from "../../src/wire/signet-verify.ts";
 import {
   CERT_ADMIN_B64,
   CERT_CRITICAL_UNKNOWN_EXT_B64,
@@ -40,138 +33,13 @@ function b64uDecode(s: string): Uint8Array {
   return out;
 }
 
-// These tests verify Phase 2 of cloister-bd5241 (the TS wrapper over
-// the wasm32 leyline-sign build). They DON'T do a full sign-then-verify
-// round-trip — generating valid CMS signatures from TS would require
-// the signing path AND a generated test cert, which is heavier than
-// "wrapper works." Round-trip integration lives at the lease-middleware
-// layer (cloister-bd7770) where notme-side signing is the real fixture
-// source.
-//
-// What these tests DO confirm:
-//   1. The wasm module loads and exposes the expected functions.
-//   2. lsign_alloc / lsign_free round-trip a buffer cleanly (the
-//      mechanism the verifier uses for marshaling).
-//   3. verifyCmsSignature returns ok=false on garbage input (sanity —
-//      the wasm doesn't accidentally accept arbitrary bytes).
-//   4. Multiple verify calls in sequence don't leak (allocations free
-//      across calls).
+/** A certificate over `tbs`, which `authority` signs. */
+async function signedBy(authority: RootKey, tbs: Uint8Array<ArrayBuffer>): Promise<Uint8Array> {
+  return certificate(tbs, new Uint8Array(await crypto.subtle.sign("Ed25519", authority.privateKey, tbs)));
+}
 
-afterEach(() => _resetInstance());
-
-describe("signet-verify wasm wrapper", () => {
-  it("loads the wasm module and exposes lsign_alloc / lsign_free / leyline_verify", () => {
-    // allocWasmBuffer instantiates lazily; if exports are missing this
-    // would throw or return undefined.
-    const { exports, ptr, length } = allocWasmBuffer(new Uint8Array([1, 2, 3]));
-    try {
-      expect(typeof exports.lsign_alloc).toBe("function");
-      expect(typeof exports.lsign_free).toBe("function");
-      expect(typeof exports.leyline_verify).toBe("function");
-      // leyline_sign_data is deliberately NOT in the typed interface
-      // (cloister-d51165) — see the note in src/wire/signet-verify.ts. The
-      // assertion that used to live here checked `typeof … === "function"`,
-      // which proves a symbol is exported and NOT that calling it works: a
-      // wrong signature, broken pointer contract, or panicking body all pass
-      // it. It read as coverage of a signing path nobody had executed.
-      expect(exports.memory).toBeInstanceOf(WebAssembly.Memory);
-      expect(ptr).toBeGreaterThan(0);
-      expect(length).toBe(3);
-    } finally {
-      freeWasmBuffer(exports, ptr, length);
-    }
-  });
-
-  it("alloc + copy-in + read-back round-trips bytes exactly", () => {
-    const bytes = new Uint8Array([0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0x01, 0x02, 0xFF]);
-    const { exports, ptr, length } = allocWasmBuffer(bytes);
-    try {
-      const view = new Uint8Array(exports.memory.buffer, ptr, length);
-      // The view aliases wasm memory; copy out before any subsequent
-      // alloc/grow could move the backing ArrayBuffer.
-      expect(Array.from(view)).toEqual(Array.from(bytes));
-    } finally {
-      freeWasmBuffer(exports, ptr, length);
-    }
-  });
-
-  it("alloc handles zero-length buffer (defensive)", () => {
-    // Empty buffers are allowed; alloc returns a valid pointer (or a
-    // sentinel that paired free can handle).
-    const { exports, ptr, length } = allocWasmBuffer(new Uint8Array(0));
-    try {
-      expect(length).toBe(0);
-      // Don't assert ptr > 0 — Rust's Vec::with_capacity(0) is
-      // implementation-defined; some hosts return a non-null sentinel
-      // (NonNull::dangling), some return null. Either is OK as long as
-      // the paired free doesn't crash.
-    } finally {
-      freeWasmBuffer(exports, ptr, length);
-    }
-  });
-
-  it("verifyCmsSignature rejects garbage input", () => {
-    const result = verifyCmsSignature(
-      new Uint8Array([0x00, 0x01, 0x02, 0x03]),  // not a CMS signature
-      new Uint8Array([0xAA]),                    // arbitrary data
-    );
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.reason).toMatch(/verify failed/i);
-    }
-  });
-
-  it("verifyCmsSignature rejects empty input", () => {
-    const result = verifyCmsSignature(new Uint8Array(0), new Uint8Array(0));
-    expect(result.ok).toBe(false);
-  });
-
-  it("verifyCmsSignature rejects truncated CMS-shaped input", () => {
-    // A SEQUENCE-tagged DER with a length field but truncated payload.
-    // This exercises the parser-error path (rather than signature-
-    // mismatch) — both should surface as ok=false.
-    const cmsLike = new Uint8Array([
-      0x30, 0x82, 0x10, 0x00,  // SEQUENCE + 0x1000 byte length
-      0x06, 0x09,              // OID, length 9
-      0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x02,  // signedData OID
-      // ... payload would follow but is truncated here
-    ]);
-    const result = verifyCmsSignature(cmsLike, new Uint8Array([0xAA]));
-    expect(result.ok).toBe(false);
-  });
-
-  it("multiple verify calls in sequence don't leak (allocs paired with frees)", () => {
-    // Run 50 verify calls; if free is missing, wasm linear memory grows
-    // unboundedly. We check that memory.buffer.byteLength stays
-    // bounded — a leak would push it past initial capacity.
-    const garbage = new Uint8Array([0x00, 0x01, 0x02, 0x03]);
-
-    const { exports } = allocWasmBuffer(new Uint8Array(0));
-    const initialMemBytes = exports.memory.buffer.byteLength;
-
-    for (let i = 0; i < 50; i++) {
-      const result = verifyCmsSignature(garbage, garbage);
-      expect(result.ok).toBe(false);
-    }
-
-    const finalMemBytes = exports.memory.buffer.byteLength;
-    // wasm32 grows in 64KB pages; a single one-time page allocation
-    // for the wasm runtime's bookkeeping is not a leak. Per-call leaks
-    // would be ~4KB × 50 = ~200KB cumulative growth (the out-buffer is
-    // 4KB by default + sig + data). Bound at 128KB (2 pages) to allow
-    // wasm's natural page-grained allocation while still catching
-    // unbounded per-call growth.
-    const delta = finalMemBytes - initialMemBytes;
-    expect(delta).toBeLessThanOrEqual(128 * 1024);
-  });
-
-  it("SignetWasmError is the expected error class", () => {
-    const err = new SignetWasmError("test");
-    expect(err.name).toBe("SignetWasmError");
-    expect(err.message).toBe("test");
-    expect(err).toBeInstanceOf(Error);
-  });
-});
+/** The wasm the gateway calls, in an instance of this file's own. */
+const wasm = new WebAssembly.Instance(signWasm).exports as unknown as SignetWasmExports;
 
 // ── verifyCertChain (cloister-bd7770 / 9d49eb) ───────────────────────────
 //
@@ -191,7 +59,7 @@ describe("signet-verify wasm wrapper", () => {
 //   4. Cert minted by a different master against the right master.
 //   5. Garbage / truncated / empty cert DER → all rejected.
 //   6. Master pubkey wrong length (TS-side guard, never hits wasm).
-//   7. Output buffer too small → rejected (parse-or-buffer reason).
+//   7. Claims longer than the wasm's output buffer → rejected.
 //   8. A certificate written any other way, or changed at any bit →
 //      rejected, before the wasm reads it.
 
@@ -301,11 +169,9 @@ describe("verifyCertChain", () => {
   // lease check reads its key as the Ed25519 one a request is signed with.
   it("refuses a certificate its authority signed whose own key is said to be another kind than Ed25519", async () => {
     const authority = await makeRootKey();
-    const signed = async (tbs: Uint8Array<ArrayBuffer>) =>
-      certificate(tbs, new Uint8Array(await crypto.subtle.sign("Ed25519", authority.privateKey, tbs)));
     const key = b64uDecode(EPHEMERAL_PUBKEY_B64);
     const tbs = tbsCertificate({ scope: "*" }, key);
-    expect(await verifyCertChain(await signed(tbs), b64uDecode(authority.publicKeyB64))).toMatchObject({ ok: true });
+    expect(await verifyCertChain(await signedBy(authority, tbs), authority.publicKey)).toMatchObject({ ok: true });
 
     // The last octet of the algorithm the key is for, before the key's own
     // three octets of header: 1.3.101.112 is Ed25519, 1.3.101.110 X25519 (RFC 8410 §3).
@@ -313,7 +179,7 @@ describe("verifyCertChain", () => {
     expect(tbs[at]).toBe(112);
     const forX25519 = tbs.slice();
     forX25519[at] = 110;
-    expect(await verifyCertChain(await signed(forX25519), b64uDecode(authority.publicKeyB64)))
+    expect(await verifyCertChain(await signedBy(authority, forX25519), authority.publicKey))
       .toEqual({ ok: false, reason: "parse, sig, profile, or buffer" });
   });
 
@@ -357,16 +223,18 @@ describe("verifyCertChain", () => {
     expect(tooLong.reason).toMatch(/master pubkey must be 32 bytes/i);
   });
 
-  it("rejects when claims output buffer is too small", async () => {
-    // Full cert claims serialize to ~120 bytes of JSON; bound the buffer
-    // at 8 bytes so writeOut returns -1 inside the wasm.
-    const result = await verifyCertChain(
-      b64uDecode(CERT_FULL_B64),
-      masterPubkey,
-      { claimsOutLen: 8 },
-    );
-    assert(!result.ok);
-    expect(result.reason).toMatch(/parse, sig, profile, or buffer/i);
+  // The claims come out of the wasm through a buffer of 1,024 bytes.
+  it("refuses a certificate whose claims are longer than the wasm is given room for, and takes the longest that fits", async () => {
+    const authority = await makeRootKey();
+    const key = b64uDecode(EPHEMERAL_PUBKEY_B64);
+    const withScope = (scope: string) => signedBy(authority, tbsCertificate({ scope }, key));
+    const shortest = pathClaims(wasm, await withScope("s"), authority.publicKey, 1);
+    assert(shortest !== undefined);
+
+    const longest = "s".repeat(1024 - shortest.length + 1);
+    expect(await verifyCertChain(await withScope(longest), authority.publicKey)).toMatchObject({ ok: true, claims: { scope: longest } });
+    expect(await verifyCertChain(await withScope(`${longest}s`), authority.publicKey))
+      .toEqual({ ok: false, reason: "parse, sig, profile, or buffer" });
   });
 
   // cloister-bc42d9 / LLO v0.21 `leyline_verify_cert_path` expected_profile=1.
@@ -383,34 +251,17 @@ describe("verifyCertChain", () => {
 
   // The refusal above must be the PROFILE binding, not a signature or parse
   // failure — otherwise the test passes against an anchor-mismatch bug. The
-  // same bytes through the same export with "either profile" (code 0) verify,
+  // same bytes through the same call with "either profile" (code 0) verify,
   // and report the Signet profile.
   it("the same Signet cert verifies with profile 0, so the refusal is the profile binding", () => {
     const signetCert = b64uDecode(NOTME_DIRECT_SIGNING_CERT_B64);
     const notmeRoot = b64uDecode(NOTME_ROOT_PUBKEY_B64);
-    const cert = allocWasmBuffer(signetCert);
-    const anchor = allocWasmBuffer(notmeRoot);
-    const outLen = 1024;
-    const out = cert.exports.lsign_alloc(outLen);
-    try {
-      const call = (profile: number) => cert.exports.leyline_verify_cert_path(
-        cert.ptr, cert.length, 0, 0, anchor.ptr, anchor.length, profile, out, outLen,
-      );
-      const either = call(0);
-      expect(either).toBeGreaterThan(0);
-      const json = JSON.parse(new TextDecoder().decode(
-        new Uint8Array(cert.exports.memory.buffer, out, either).slice(),
-      )) as Record<string, unknown>;
-      expect(json["pr"]).toBe("signet");
-      expect(call(2)).toBeGreaterThan(0);
-      expect(call(1)).toBe(-1);
-      // An unknown code fails rather than meaning "either".
-      expect(call(3)).toBe(-1);
-    } finally {
-      freeWasmBuffer(cert.exports, cert.ptr, cert.length);
-      freeWasmBuffer(anchor.exports, anchor.ptr, anchor.length);
-      cert.exports.lsign_free(out, outLen);
-    }
+    const profileOf = (asked: number): unknown => {
+      const json = pathClaims(wasm, signetCert, notmeRoot, asked);
+      return json === undefined ? "refused" : (JSON.parse(json) as Record<string, unknown>)["pr"];
+    };
+    // An unknown code (3) fails rather than meaning "either".
+    expect([0, 1, 2, 3].map(profileOf)).toEqual(["signet", "refused", "signet", "refused"]);
   });
 
   it("rejects cert with critical unknown extension (RFC 5280 §4.2 / cloister-c71977)", async () => {
@@ -428,22 +279,19 @@ describe("verifyCertChain", () => {
     expect(result.claims.epoch).toBe(7);
   });
 
-  it("multiple cert-chain verifies in sequence don't leak (allocs paired with frees)", async () => {
+  // Each call copies the certificate and the key into the wasm's memory and has
+  // room made there for the claims, and the gateway's instance lasts as long as
+  // its isolate. Wasm memory grows a page of 64 KiB at a time, so there are
+  // enough calls here that the smallest of the three, left behind by each,
+  // would fill one.
+  it("a call leaves the wasm's memory no larger than it found it, whether the certificate is taken or refused", () => {
     const cert = b64uDecode(CERT_FULL_B64);
-
-    const { exports } = allocWasmBuffer(new Uint8Array(0));
-    const initialMemBytes = exports.memory.buffer.byteLength;
-
-    for (let i = 0; i < 25; i++) {
-      const result = await verifyCertChain(cert, masterPubkey);
-      expect(result.ok).toBe(true);
-    }
-
-    const delta = exports.memory.buffer.byteLength - initialMemBytes;
-    // Same bound rationale as the verifyCmsSignature leak test above:
-    // wasm grows in 64KB pages; 2 pages of slack swallows runtime
-    // bookkeeping while still catching unbounded per-call growth.
-    expect(delta).toBeLessThanOrEqual(128 * 1024);
+    const garbage = new Uint8Array(64);
+    expect(pathClaims(wasm, cert, masterPubkey, 1)).toBeDefined();
+    const held = wasm.memory.buffer.byteLength;
+    for (let i = 0; i < 100; i++) expect(pathClaims(wasm, cert, masterPubkey, 1)).toBeDefined();
+    for (let i = 0; i < 5_000; i++) if (pathClaims(wasm, garbage, masterPubkey, 1) !== undefined) assert.fail("garbage was taken");
+    expect(wasm.memory.buffer.byteLength).toBe(held);
   });
 });
 

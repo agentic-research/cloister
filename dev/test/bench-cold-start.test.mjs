@@ -13,9 +13,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { createServer } from "node:http";
 import { devNull, tmpdir } from "node:os";
 import { join } from "node:path";
-import { setTimeout as pause } from "node:timers/promises";
 
-import { stillRuns } from "../../cli/test/fixtures/stand-ins.mjs";
+import { eventually, stillRuns } from "../../cli/test/fixtures/stand-ins.mjs";
 import { bench, benchWranglerArgs, timeStart } from "../bench-cold-start.mjs";
 
 /** The port of a server of the test's own on loopback, which answers each request with `status()`. */
@@ -62,9 +61,7 @@ async function ended({ ids }) {
   const started = ids();
   assert.equal(started.length, 2, "the program and the one it starts both ran");
   assert.equal(stillRuns(started[0]), false, "the run waited for the program it started");
-  for (const deadline = Date.now() + 5_000; started.some(stillRuns); await pause(20)) {
-    assert.ok(Date.now() < deadline, `still running: ${started.filter(stillRuns)}`);
-  }
+  await eventually(() => !started.some(stillRuns), () => `still running: ${started.filter(stillRuns)}`, 5_000);
 }
 
 test("a run times its server to its first 200, and stops every process of it", { timeout: 60_000 }, async (t) => {

@@ -18,7 +18,7 @@ import { tmpdir } from "node:os";
 import {
   bindingsOnWorkerd,
   bindingsInWrangler,
-  clusterDirectories,
+  directoryPaths,
   declaredNameViolations,
   findViolations,
   DECLARED_ASYMMETRY,
@@ -362,7 +362,7 @@ test("the shipped declarations name bindings of each kind, on each path, and the
   for (const shape of ["service:workerd+cloudflare", "namespace:workerd+cloudflare", "text:cloudflare", "service:workerd", "text:workerd+cloudflare"]) {
     assert.ok(shapes.has(shape), `the root's declaration names no binding of the shape ${shape}; got ${[...shapes].join(", ")}`);
   }
-  const directories = clusterDirectories(ROOT);
+  const directories = directoryPaths(ROOT);
   assert.ok(directories.length > 1, "no recipe was read");
   assert.ok(directories.filter((d) => d.directory !== ".").every((d) => d.paths.every((p) => p.path === "workerd")), "a recipe has a Cloudflare path");
   const { violations, held } = declaredNameViolations(ROOT, directories, declaredNames);
@@ -422,7 +422,7 @@ test("a recipe's declaration is held on the workerd path its config gives, and o
   };
   const value = { backends: [{ binding: "NOTME", url: "LLO_MCP_URL", peer: "MACHE_MCP" }] };
   await inCheckout({ wrangler: BACKENDS_WRANGLER, declaration: { types: BACKENDS_TYPES, value }, files }, (dir) => {
-    assert.deepEqual(clusterDirectories(dir).map((d) => [d.directory, d.paths.map((p) => p.file)]), [
+    assert.deepEqual(directoryPaths(dir).map((d) => [d.directory, d.paths.map((p) => p.file)]), [
       [".", [GATEWAY_CONFIG_FILE, "wrangler.toml"]],
       ["recipes/served", [`recipes/served/${GATEWAY_CONFIG_FILE}`]],
       ["recipes/unserved", []],
@@ -627,7 +627,7 @@ test("without one gateway Worker in a rendered config, the rail does not guess",
 
 test("each binding the shipped tree's paths declare is read by name, or named by its directory's declaration for that path", () => {
   const { reads, declaredNames } = envReads(ROOT);
-  const { violations, held } = unreadBindingViolations(ROOT, clusterDirectories(ROOT), reads, declaredNames);
+  const { violations, held } = unreadBindingViolations(ROOT, directoryPaths(ROOT), reads, declaredNames);
   assert.deepEqual(lines(violations), []);
   assert.ok(held > 100, `only ${held} bindings held`);
 });
@@ -638,7 +638,7 @@ test("a binding no code reads and no declaration names for its path is refused o
   const { reads, declaredNames } = envReads(ROOT);
   const declaration = { ...EMPTY_DECLARATION, value: JSON.parse(readFileSync(resolve(ROOT, GATEWAY_DIRECTORY, GATEWAY_FILES.declaration), "utf8")) };
   const wrangler = readFileSync(resolve(ROOT, "wrangler.toml"), "utf8");
-  const unread = (dir) => lines(unreadBindingViolations(dir, clusterDirectories(dir), reads, declaredNames).violations);
+  const unread = (dir) => lines(unreadBindingViolations(dir, directoryPaths(dir), reads, declaredNames).violations);
   const problem = (path) => `is a binding the ${path} path declares, which no code reads by name and gateway/gateway.json names in no field that path binds, ` +
     "so nothing reads it: a value given to it changes nothing. Remove it, or name it where its reader takes it";
   await inCheckout({ wrangler, declaration }, (dir) => {
@@ -685,9 +685,9 @@ test("the variable the gateway's key source names is held on the workerd path, w
   const problem = (path) => `is a binding the ${path} path declares, which no code reads by name and gateway/gateway.json names in no field that path binds, ` +
     "so nothing reads it: a value given to it changes nothing. Remove it, or name it where its reader takes it";
   // The shipped tree's directories name no key variable.
-  assert.deepEqual([...(await keyVariables(ROOT, clusterDirectories(ROOT)))], []);
+  assert.deepEqual([...(await keyVariables(ROOT, directoryPaths(ROOT)))], []);
   await inCheckout({ wrangler, declaration, cluster }, async (dir) => {
-    const directories = clusterDirectories(dir);
+    const directories = directoryPaths(dir);
     const keys = await keyVariables(dir, directories);
     assert.deepEqual([...keys], [[".", "VAULT_KEK"]]);
     // The render binds it on the workerd path, as a text taken from the environment.
@@ -699,12 +699,12 @@ test("the variable the gateway's key source names is held on the workerd path, w
   // wrangler.toml's [vars] are written in a committed file, so a key there is
   // still refused: on Cloudflare the key is a secret, which no file holds.
   await inCheckout({ wrangler: addingVars(wrangler, "VAULT_KEK"), declaration, cluster }, async (dir) => {
-    const directories = clusterDirectories(dir);
+    const directories = directoryPaths(dir);
     assert.deepEqual(lines(unreadBindingViolations(dir, directories, reads, declaredNames, await keyVariables(dir, directories)).violations), [`VAULT_KEK in wrangler.toml: ${problem("cloudflare")}`]);
   });
   // A binding of the key's name the config writes as another kind than a text is not the key.
   await inCheckout({ wrangler, declaration, cluster, rendered: (t) => replaceOnce(t, '( name = "VAULT_KEK", fromEnvironment = "VAULT_KEK" )', '( name = "VAULT_KEK", json = "{}" )') }, async (dir) => {
-    const directories = clusterDirectories(dir);
+    const directories = directoryPaths(dir);
     assert.deepEqual(lines(unreadBindingViolations(dir, directories, reads, declaredNames, await keyVariables(dir, directories)).violations), [`VAULT_KEK in ${GATEWAY_CONFIG_FILE}: ${problem("workerd")}`]);
   });
 });
@@ -725,7 +725,7 @@ test("the shipped tree's Durable Object bindings each bind one class, the one th
   assert.equal(reads.get("VAULT_STORE").class?.name, "CredentialVault");
   assert.equal(reads.get("BEAD_STORE").class, null);
   assert.equal(reads.get("BLOB_STORE").class, null);
-  const directories = clusterDirectories(ROOT);
+  const directories = directoryPaths(ROOT);
   const { violations, held } = namespaceClassViolations(directories, reads, exportedClass);
   assert.deepEqual(lines(violations), []);
   // The four on both of the root's paths, and the two typed ones on each recipe's workerd path.

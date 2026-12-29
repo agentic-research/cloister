@@ -1,6 +1,6 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { env, runInDurableObject } from "cloudflare:test";
-import { assert, beforeEach, describe, expect, it } from "vitest";
+import { assert, beforeEach, describe, expect, it, vi } from "vitest";
 import leaseCounterVectors from "../../interlace-spec/0.1.0/test-vectors/lease-counter.json";
 import {
   ERR_BAD_REQUEST_SIG,
@@ -13,6 +13,7 @@ import {
   LEASE_HEADERS,
   parseAuthHeaders,
   verifyAndUpsertLease,
+  type Asked,
 } from "../../src/routes/lease-middleware.ts";
 import { LEASE_ALONE, scopeOf } from "../../src/routes/lease-scope.ts";
 import type { CABundle } from "../../src/storage/ca-bundle-cache.ts";
@@ -41,6 +42,7 @@ import {
 } from "../wire/fixtures/cert-chain.ts";
 import { makeRootKey } from "../helpers/ca-bundle.ts";
 import { testAuthority, windowAt } from "../helpers/lease-cert.ts";
+import { leaseCheck } from "../helpers/lease-check.ts";
 import { otherEncodings } from "../helpers/other-encodings.ts";
 import { signedRequest, DEFAULT_NOW_MS, GOLDEN_POLICY } from "../helpers/signed-request.ts";
 
@@ -344,7 +346,7 @@ describe("verifyAndUpsertLease", () => {
     const req  = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: happyHeaders() });
     const body = SAMPLE_BODY;
 
-    const result = await verifyAndUpsertLease({
+    const result = await leaseCheck({
       policy: GOLDEN_POLICY, req, body,
       need: SAMPLE_NEED,
       env, bundle: makeBundle(),
@@ -362,7 +364,7 @@ describe("verifyAndUpsertLease", () => {
   it("carries the bytes the caller signed, with its timestamp, not the gateway's clock", async () => {
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: happyHeaders() });
 
-    const result = await verifyAndUpsertLease({
+    const result = await leaseCheck({
       policy: GOLDEN_POLICY, req, body: SAMPLE_BODY,
       need: SAMPLE_NEED,
       env, bundle: makeBundle(),
@@ -378,7 +380,7 @@ describe("verifyAndUpsertLease", () => {
     delete h["authorization"];
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: h });
 
-    const result = await verifyAndUpsertLease({
+    const result = await leaseCheck({
       policy: GOLDEN_POLICY, req, body: SAMPLE_BODY,
       need: SAMPLE_NEED,
       env, bundle: makeBundle(), nowMs: HAPPY_NOW_MS,
@@ -395,7 +397,7 @@ describe("verifyAndUpsertLease", () => {
     h["authorization"] = `Signet ${CERT_WRONG_MASTER_B64}`;
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: h });
 
-    const result = await verifyAndUpsertLease({
+    const result = await leaseCheck({
       policy: GOLDEN_POLICY, req, body: SAMPLE_BODY,
       need: SAMPLE_NEED,
       env, bundle: makeBundle(), nowMs: HAPPY_NOW_MS,
@@ -414,7 +416,7 @@ describe("verifyAndUpsertLease", () => {
     h["authorization"] = `Signet ${CERT_MINIMAL_B64}`;
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: h });
 
-    const result = await verifyAndUpsertLease({
+    const result = await leaseCheck({
       policy: GOLDEN_POLICY, req, body: SAMPLE_BODY,
       need: SAMPLE_NEED,
       env, bundle: makeBundle(), nowMs: HAPPY_NOW_MS,
@@ -435,7 +437,7 @@ describe("verifyAndUpsertLease", () => {
     h["authorization"] = `Signet ${CERT_FULL_B64}`;
     for (const need of [SAMPLE_NEED, LEASE_ALONE] as const) {
       const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: h });
-      const result = await verifyAndUpsertLease({
+      const result = await leaseCheck({
         policy: GOLDEN_POLICY, req, body: SAMPLE_BODY,
         need,
         env, bundle: makeBundle(), nowMs: HAPPY_NOW_MS,
@@ -451,7 +453,7 @@ describe("verifyAndUpsertLease", () => {
     // Cert claims epoch=7; serve bundle.epoch=5 (cert > bundle = "claims newer than reality").
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: happyHeaders() });
 
-    const result = await verifyAndUpsertLease({
+    const result = await leaseCheck({
       policy: GOLDEN_POLICY, req, body: SAMPLE_BODY,
       need: SAMPLE_NEED,
       env, bundle: makeBundle({ epoch: 5 }), nowMs: HAPPY_NOW_MS,
@@ -464,7 +466,7 @@ describe("verifyAndUpsertLease", () => {
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: happyHeaders() });
 
     // Bundle two epochs ahead, no prevKeyId → cert.epoch=7 invalid.
-    const result = await verifyAndUpsertLease({
+    const result = await leaseCheck({
       policy: GOLDEN_POLICY, req, body: SAMPLE_BODY,
       need: SAMPLE_NEED,
       env, bundle: makeBundle({ epoch: 9 }), nowMs: HAPPY_NOW_MS,
@@ -478,7 +480,7 @@ describe("verifyAndUpsertLease", () => {
 
     // bundle.epoch = 8, but prevKeyId points to the same master that
     // signed our cert at epoch 7. cert.epoch=7 is accepted.
-    const result = await verifyAndUpsertLease({
+    const result = await leaseCheck({
       policy: GOLDEN_POLICY, req, body: SAMPLE_BODY,
       need: SAMPLE_NEED,
       env, bundle: makeBundle({
@@ -505,7 +507,7 @@ describe("verifyAndUpsertLease", () => {
     ];
     for (const [over, code] of cases) {
       const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: happyHeaders() });
-      const result = await verifyAndUpsertLease({
+      const result = await leaseCheck({
         policy: GOLDEN_POLICY, req, body: SAMPLE_BODY,
         need: SAMPLE_NEED,
         env, bundle: makeBundle({ prevKeyId: "", ...over }), nowMs: HAPPY_NOW_MS,
@@ -524,7 +526,7 @@ describe("verifyAndUpsertLease", () => {
         [makeBundle({ keyId: kid }), ERR_CA_UNAVAILABLE],
       ] as const) {
         const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: happyHeaders() });
-        const result = await verifyAndUpsertLease({
+        const result = await leaseCheck({
           policy: GOLDEN_POLICY, req, body: SAMPLE_BODY,
           need: SAMPLE_NEED,
           env, bundle, nowMs: HAPPY_NOW_MS,
@@ -537,7 +539,7 @@ describe("verifyAndUpsertLease", () => {
   it("rejects when bundle has empty active key → ERR_CA_UNAVAILABLE (503)", async () => {
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: happyHeaders() });
 
-    const result = await verifyAndUpsertLease({
+    const result = await leaseCheck({
       policy: GOLDEN_POLICY, req, body: SAMPLE_BODY,
       need: SAMPLE_NEED,
       env, bundle: makeBundle({ keys: {} }),  // active key id present but key missing
@@ -559,7 +561,7 @@ describe("verifyAndUpsertLease", () => {
     };
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers });
 
-    const result = await verifyAndUpsertLease({
+    const result = await leaseCheck({
       policy: GOLDEN_POLICY, req, body: SAMPLE_BODY,
       need: SAMPLE_NEED,
       env, bundle: makeBundle(), nowMs: NEAR_NB_PAST_NOW_MS,
@@ -580,7 +582,7 @@ describe("verifyAndUpsertLease", () => {
     };
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers });
 
-    const result = await verifyAndUpsertLease({
+    const result = await leaseCheck({
       policy: GOLDEN_POLICY, req, body: SAMPLE_BODY,
       need: SAMPLE_NEED,
       env, bundle: makeBundle(), nowMs: NEAR_NA_FUTURE_NOW_MS,
@@ -602,7 +604,7 @@ describe("verifyAndUpsertLease", () => {
     };
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers });
 
-    const result = await verifyAndUpsertLease({
+    const result = await leaseCheck({
       policy: GOLDEN_POLICY, req, body: SAMPLE_BODY,
       need: SAMPLE_NEED,
       env, bundle: makeBundle(), nowMs: NEAR_NB_HAPPY_NOW_MS,
@@ -615,7 +617,7 @@ describe("verifyAndUpsertLease", () => {
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: happyHeaders() });
 
     // Body differs from what the signature was computed over → sig fails.
-    const result = await verifyAndUpsertLease({
+    const result = await leaseCheck({
       policy: GOLDEN_POLICY, req,
       body: utf8('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"bead_create","arguments":{"repo":"/repos/BAR"}}}'),
       need: SAMPLE_NEED,
@@ -630,7 +632,7 @@ describe("verifyAndUpsertLease", () => {
     h["x-signet-ts"] = String(SAMPLE_TS_MS + 1);  // off by one ms
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: h });
 
-    const result = await verifyAndUpsertLease({
+    const result = await leaseCheck({
       policy: GOLDEN_POLICY, req, body: SAMPLE_BODY,
       need: SAMPLE_NEED,
       env, bundle: makeBundle(), nowMs: HAPPY_NOW_MS,
@@ -647,7 +649,7 @@ describe("verifyAndUpsertLease", () => {
       h["x-signet-ts"] = text;
       const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: h });
 
-      const result = await verifyAndUpsertLease({
+      const result = await leaseCheck({
         policy: GOLDEN_POLICY, req, body: SAMPLE_BODY,
         need: SAMPLE_NEED,
         env, bundle: makeBundle(), nowMs: HAPPY_NOW_MS,
@@ -671,7 +673,7 @@ describe("verifyAndUpsertLease", () => {
     });
 
     const foo = await call("/repos/foo");
-    const admitted = await verifyAndUpsertLease({
+    const admitted = await leaseCheck({
       policy: GOLDEN_POLICY, req: foo.request, body: foo.body,
       need: scopeOf("tool", ["bead_create", "/repos/foo"]),
       env, bundle, nowMs: foo.nowMs,
@@ -680,7 +682,7 @@ describe("verifyAndUpsertLease", () => {
     expect(admitted.scope).toBe("tool:bead_create:/repos/foo");
 
     const bar = await call("/repos/BAR");
-    const result = await verifyAndUpsertLease({
+    const result = await leaseCheck({
       policy: GOLDEN_POLICY, req: bar.request, body: bar.body,
       need: scopeOf("tool", ["bead_create", "/repos/BAR"]),
       env, bundle, nowMs: bar.nowMs,
@@ -701,7 +703,7 @@ describe("verifyAndUpsertLease", () => {
     h["authorization"] = `Signet ${tamperedB64}`;
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: h });
 
-    const result = await verifyAndUpsertLease({
+    const result = await leaseCheck({
       policy: GOLDEN_POLICY, req, body: SAMPLE_BODY,
       need: SAMPLE_NEED,
       env, bundle: makeBundle(), nowMs: HAPPY_NOW_MS,
@@ -717,7 +719,7 @@ describe("verifyAndUpsertLease", () => {
     const beforeSeq = before?.seq ?? 0;
 
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: happyHeaders() });
-    const result = await verifyAndUpsertLease({
+    const result = await leaseCheck({
       policy: GOLDEN_POLICY, req, body: SAMPLE_BODY,
       need: SAMPLE_NEED,
       env, bundle: makeBundle(), nowMs: HAPPY_NOW_MS,
@@ -752,7 +754,7 @@ describe("verifyAndUpsertLease", () => {
 
     const nowMs = SAMPLE_TS_MS + 5_000;
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: happyHeaders() });
-    const result = await verifyAndUpsertLease({
+    const result = await leaseCheck({
       policy: GOLDEN_POLICY, req, body: SAMPLE_BODY,
       need: SAMPLE_NEED,
       env, bundle: makeBundle(), nowMs,
@@ -778,7 +780,7 @@ describe("verifyAndUpsertLease", () => {
 // (`signedRequest`), with the fixture's certificate and ephemeral key.
 
 describe("verifyAndUpsertLease — the body's bytes", () => {
-  const verify = (req: Request, body: Uint8Array, nowMs: number) => verifyAndUpsertLease({
+  const verify = (req: Request, body: Uint8Array, nowMs: number) => leaseCheck({
     policy: GOLDEN_POLICY, req, body,
     need: SAMPLE_NEED,
     env, bundle: makeBundle(), nowMs,
@@ -808,6 +810,95 @@ describe("verifyAndUpsertLease — the body's bytes", () => {
   });
 });
 
+// ── The order of the steps (ADR-0053, amended 2026-12-28) ────────────────
+//
+// What a caller can make the gate do is bounded by what the caller has shown:
+// a body is read for one whose certificate the gate admits, a message for one
+// whose signature over it verifies, and the ledger is written last.
+
+describe("verifyAndUpsertLease — the order of its steps", () => {
+  const ASKED: Asked = { method: "tools/call", need: SAMPLE_NEED };
+
+  /** The sample request, with other headers or another body, and a route that reads what its body asks. */
+  function atTheGate(over: { headers?: Record<string, string>; body?: BodyInit; asked?: Asked | Response } = {}) {
+    const read = vi.fn((_body: Uint8Array): Asked | Response => over.asked ?? ASKED);
+    const req = new Request(SAMPLE_URL, {
+      method: SAMPLE_METHOD, headers: over.headers ?? happyHeaders(), body: over.body ?? SAMPLE_BODY,
+    });
+    return { req, read, maxBytes: SAMPLE_BODY.byteLength, policy: GOLDEN_POLICY, env, bundle: makeBundle(), nowMs: HAPPY_NOW_MS };
+  }
+
+  /** How many requests the ledger names, and how many the sample's peer has been counted. */
+  async function counted(): Promise<{ nonces: number; seq: number }> {
+    const trustStore = env.TRUST_STORE.get(env.TRUST_STORE.idFromName("cluster"));
+    const nonces = await runInDurableObject(trustStore, (_, state) =>
+      state.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM seen_nonces").one().n);
+    return { nonces, seq: (await trustStore.getLeaseCounter("sha256:abc123def456"))?.seq ?? 0 };
+  }
+
+  it("refuses a certificate before it reads any of the body", async () => {
+    const under = (certB64: string) => ({ headers: { ...happyHeaders(), authorization: `Signet ${certB64}` } });
+    const refused: Array<[string, Partial<ReturnType<typeof atTheGate>>, Parameters<typeof atTheGate>[0]?]> = [
+      ["no lease",                     {},                                                 { headers: {} }],
+      ["a request signed long before", { nowMs: SAMPLE_TS_MS + 200_000 }],
+      ["a bundle with no active key",  { bundle: makeBundle({ keys: { active: "" } }) }],
+      ["another master's certificate", {},                                                 under(CERT_WRONG_MASTER_B64)],
+      ["one with no Interlace claims", {},                                                 under(CERT_MINIMAL_B64)],
+      ["one whose scope is none",      {},                                                 under(CERT_FULL_B64)],
+      ["one of an older epoch",        { bundle: makeBundle({ epoch: 9 }) }],
+      ["one before its window",        { nowMs: NEAR_NB_PAST_NOW_MS },
+        { headers: { ...happyHeaders(), "x-signet-ts": String(SAMPLE_NEAR_NB_TS_MS) } }],
+      ["one valid for too long",       { policy: { maxCertLifetimeSeconds: 1 } }],
+    ];
+    for (const [what, given, over] of refused) {
+      const gated = { ...atTheGate(over), ...given };
+      expect(await verifyAndUpsertLease(gated), what).toMatchObject({ kind: "reject", asked: undefined });
+      expect(gated.req.bodyUsed, what).toBe(false);
+      expect(gated.read, what).not.toHaveBeenCalled();
+    }
+    expect(await counted()).toEqual({ nonces: 0, seq: 0 });
+  });
+
+  it("asks the route what a body says once the caller's signature over it verifies", async () => {
+    const signed = atTheGate();
+    expect(await verifyAndUpsertLease(signed)).toMatchObject({ kind: "pass", body: SAMPLE_BODY, asked: ASKED });
+    expect(signed.read.mock.calls).toEqual([[SAMPLE_BODY]]);
+
+    const other = atTheGate({ body: utf8(SAMPLE_BODY_JSON.replace("/repos/foo", () => "/repos/bar")) });
+    expect(await verifyAndUpsertLease(other)).toEqual({
+      kind: "reject", code: ERR_BAD_REQUEST_SIG, message: "request signature invalid", asked: undefined,
+    });
+    expect(other.read).not.toHaveBeenCalled();
+  });
+
+  it("refuses a body one byte past the route's bound, and hands on one of the bound", async () => {
+    const over = { ...atTheGate(), maxBytes: SAMPLE_BODY.byteLength - 1 };
+    expect(await verifyAndUpsertLease(over)).toEqual({ kind: "tooLarge" });
+    expect(over.read).not.toHaveBeenCalled();
+    expect(await counted()).toEqual({ nonces: 0, seq: 0 });
+
+    expect(await verifyAndUpsertLease(atTheGate())).toMatchObject({ kind: "pass", body: SAMPLE_BODY });
+  });
+
+  it("a request its route answers, or whose need its scope does not cover, spends no nonce and moves no counter", async () => {
+    const response = new Response("no such message", { status: 400 });
+    expect(await verifyAndUpsertLease(atTheGate({ asked: response }))).toEqual({ kind: "answered", response });
+    expect(await counted()).toEqual({ nonces: 0, seq: 0 });
+
+    const authority = await testAuthority();
+    const headers = { ...happyHeaders(), authorization: `Signet ${await authority.mint({ scope: "tool:bead_list:*" })}` };
+    const narrow = { ...atTheGate({ headers }), bundle: makeBundle({ keys: { active: authority.masterPubkeyB64Std } }) };
+    expect(await verifyAndUpsertLease(narrow)).toEqual({
+      kind: "reject", code: ERR_SCOPE_DENIED, asked: ASKED,
+      message: "cert scope 'tool:bead_list:*' does not cover 'tool:bead_create:/repos/foo'",
+    });
+    expect(await counted()).toEqual({ nonces: 0, seq: 0 });
+
+    expect(await verifyAndUpsertLease(atTheGate())).toMatchObject({ kind: "pass" });
+    expect(await counted()).toEqual({ nonces: 1, seq: 1 });
+  });
+});
+
 // ── The declared maximum lifetime (ADR-0007, amended 2026-12-23) ─────────
 //
 // A certificate is valid from notBefore through notAfter, both included
@@ -823,7 +914,7 @@ describe("verifyAndUpsertLease — the declared maximum lifetime", () => {
     const window = windowAt(DEFAULT_NOW_MS, lifetimeSeconds);
     const certB64 = await authority.mint({ scope: "*" }, window);
     const signed = await signedRequest({ body: utf8("{}"), certB64, tsMs: DEFAULT_NOW_MS });
-    const result = await verifyAndUpsertLease({
+    const result = await leaseCheck({
       policy, req: signed.request, body: signed.body,
       need: SAMPLE_NEED,
       env, bundle: makeBundle({ keys: { active: authority.masterPubkeyB64Std } }), nowMs: DEFAULT_NOW_MS,
@@ -859,8 +950,8 @@ describe("verifyAndUpsertLease — replay defense", () => {
     const req1 = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: happyHeaders() });
     const req2 = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: happyHeaders() });
 
-    const first  = await verifyAndUpsertLease({ policy: GOLDEN_POLICY, ...baseArgs(), req: req1 });
-    const second = await verifyAndUpsertLease({ policy: GOLDEN_POLICY, ...baseArgs(), req: req2 });
+    const first  = await leaseCheck({ policy: GOLDEN_POLICY, ...baseArgs(), req: req1 });
+    const second = await leaseCheck({ policy: GOLDEN_POLICY, ...baseArgs(), req: req2 });
 
     assert(!("code" in first));  // first: clean pass
 
@@ -881,7 +972,7 @@ describe("verifyAndUpsertLease — replay defense", () => {
     // incidental: a future MRTR adoption cannot quietly introduce a
     // nonce-reuse allowance for "the same logical call".
     const original = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: happyHeaders() });
-    const first = await verifyAndUpsertLease({ policy: GOLDEN_POLICY, ...baseArgs(), req: original });
+    const first = await leaseCheck({ policy: GOLDEN_POLICY, ...baseArgs(), req: original });
     expect("code" in first).toBe(false);
 
     // The retry: same envelope (same nonce), its body the call with
@@ -889,7 +980,7 @@ describe("verifyAndUpsertLease — replay defense", () => {
     // treated the retry as "the same request continued" instead of a new
     // signed request.
     const retry = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: happyHeaders() });
-    const second = await verifyAndUpsertLease({
+    const second = await leaseCheck({
       policy: GOLDEN_POLICY, ...baseArgs(),
       req: retry,
       body: utf8(JSON.stringify({
@@ -910,7 +1001,7 @@ describe("verifyAndUpsertLease — replay defense", () => {
     // attacker could use replays to spin the counter and corrupt the
     // chain state observable by peers (threat-model §13.2).
     const req1 = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: happyHeaders() });
-    await verifyAndUpsertLease({ policy: GOLDEN_POLICY, ...baseArgs(), req: req1 });
+    await leaseCheck({ policy: GOLDEN_POLICY, ...baseArgs(), req: req1 });
 
     const trustStub = env.TRUST_STORE.get(env.TRUST_STORE.idFromName("cluster"));
     const seqBeforeReplay = (await trustStub.getLeaseCounter("sha256:abc123def456"))?.seq ?? 0;
@@ -918,7 +1009,7 @@ describe("verifyAndUpsertLease — replay defense", () => {
 
     // Replay attempt
     const req2 = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: happyHeaders() });
-    const replay = await verifyAndUpsertLease({ policy: GOLDEN_POLICY, ...baseArgs(), req: req2 });
+    const replay = await leaseCheck({ policy: GOLDEN_POLICY, ...baseArgs(), req: req2 });
     expect("code" in replay).toBe(true);
 
     const seqAfterReplay = (await trustStub.getLeaseCounter("sha256:abc123def456"))?.seq ?? 0;
@@ -931,7 +1022,7 @@ describe("verifyAndUpsertLease — replay defense", () => {
 
   it("the ledger names a request by the key its certificate carries and the nonce it sent, with that certificate's digest", async () => {
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: happyHeaders() });
-    expect(await verifyAndUpsertLease({ policy: GOLDEN_POLICY, ...baseArgs(), req })).not.toHaveProperty("code");
+    expect(await leaseCheck({ policy: GOLDEN_POLICY, ...baseArgs(), req })).not.toHaveProperty("code");
 
     const trustStore = env.TRUST_STORE.get(env.TRUST_STORE.idFromName("cluster"));
     const ledger = await runInDurableObject(trustStore, (_, state) =>
@@ -947,7 +1038,7 @@ describe("verifyAndUpsertLease — replay defense", () => {
   async function presented(sent: Awaited<ReturnType<typeof signedRequest>>, certB64: string, bundle: CABundle) {
     const headers = new Headers(sent.request.headers);
     headers.set("authorization", `Signet ${certB64}`);
-    const answer = await verifyAndUpsertLease({
+    const answer = await leaseCheck({
       policy: GOLDEN_POLICY, env, bundle, need: LEASE_ALONE, nowMs: sent.nowMs,
       req: new Request(sent.request.url, { method: sent.request.method, headers }), body: sent.body,
     });
@@ -999,7 +1090,7 @@ describe("verifyAndUpsertLease — clock-skew bound", () => {
     // exceeds the 60s tolerance — clock-skew fires before any cert work.
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: happyHeaders() });
 
-    const result = await verifyAndUpsertLease({
+    const result = await leaseCheck({
       policy: GOLDEN_POLICY, req, body: SAMPLE_BODY,
       need: SAMPLE_NEED,
       env, bundle: makeBundle(), nowMs: SAMPLE_TS_MS + 65_000,
@@ -1012,7 +1103,7 @@ describe("verifyAndUpsertLease — clock-skew bound", () => {
   it("rejects when nowMs is more than 60s in the past relative to ts → ERR_CLOCK_SKEW", async () => {
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: happyHeaders() });
 
-    const result = await verifyAndUpsertLease({
+    const result = await leaseCheck({
       policy: GOLDEN_POLICY, req, body: SAMPLE_BODY,
       need: SAMPLE_NEED,
       env, bundle: makeBundle(), nowMs: SAMPLE_TS_MS - 65_000,
@@ -1024,7 +1115,7 @@ describe("verifyAndUpsertLease — clock-skew bound", () => {
   it("accepts skew within tolerance (±60s)", async () => {
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: happyHeaders() });
 
-    const result = await verifyAndUpsertLease({
+    const result = await leaseCheck({
       policy: GOLDEN_POLICY, req, body: SAMPLE_BODY,
       need: SAMPLE_NEED,
       env, bundle: makeBundle(), nowMs: SAMPLE_TS_MS + 30_000,  // 30s skew
@@ -1041,7 +1132,7 @@ describe("verifyAndUpsertLease — clock-skew bound", () => {
     h["authorization"] = `Signet ${CERT_WRONG_MASTER_B64}`;
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: h });
 
-    const result = await verifyAndUpsertLease({
+    const result = await leaseCheck({
       policy: GOLDEN_POLICY, req, body: SAMPLE_BODY,
       need: SAMPLE_NEED,
       env, bundle: makeBundle(), nowMs: SAMPLE_TS_MS + 200_000,

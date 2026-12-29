@@ -247,12 +247,13 @@ test("a Worker whose config moves it and its debugger to another address of this
     .then(({ status }) => status, (error) => error.cause?.code ?? error.name);
 
   // Told nothing, the Worker and its debugger listen where the config says. Told
-  // where, both listen there. Whichever address answers first, that is where.
+  // where, both listen there. Whichever address answers first, that is where: the
+  // ports are the test's own at both, so nothing but this wrangler answers there.
   for (const [told, at, notAt] of /** @type {[string[], string, string][]} */ ([
     [[], elsewhere, "127.0.0.1"],
     [listenArgs(installed.version), "127.0.0.1", elsewhere],
   ])) {
-    const [port, inspectorPort] = await freePorts(2, at);
+    const [port, inspectorPort] = await freePorts(2);
     const child = spawn(process.execPath, [
       installed.bin, "dev", "--config", config, ...told, "--port", String(port), "--inspector-port", String(inspectorPort),
     ], { cwd: worker, env: wranglerEnvironment({ HOME: home, PATH: process.env.PATH ?? "" }, dirs), stdio: ["ignore", "pipe", "pipe"], detached: true });

@@ -42,16 +42,17 @@
 
 import { parse as parseToml } from "smol-toml";
 import { issueLines, loadClusterSchema } from "./cluster-schema.mjs";
-import { assertMicrovmConfinement } from "./confinement.mjs";
 import { assertWorkspaces } from "./workspace.mjs";
 import { assertStates } from "./state.mjs";
 import { assertGatewayHost } from "./gateway-host.mjs";
 import { assertLimits } from "./limits.mjs";
 import { assertHosts, inputHosts } from "./hosts.mjs";
+import { assertIsolation } from "./isolation.mjs";
 import { assertWorkerHosts } from "./worker-connections.mjs";
 import { assertEnvBindings, assertPortsAndConnections, checkableBundle,
   assertNoNamespaceByName,
   assertTenantPlacements,
+  assertTenants,
 } from "./connections.mjs";
 import { WITHHELD } from "./withheld-fields.mjs";
 import { connectionProblem } from "./input-connection.mjs";
@@ -72,9 +73,7 @@ import { isActorFingerprint } from "../../../src/routes/actor-fingerprint.ts";
  *   - a union's word that is left out, or names none of its members
  *   - zod schema violations (a value of the wrong type, a missing field)
  *   - semantic violations (a connection names a port no bundle declares)
- *   - a key a file may not write (WITHHELD: retired, or read by nothing
- *     yet), or one cloister derives (DERIVED_KEYS), each with what to write
- *     instead
+ *   - a key a file may not write (WITHHELD), with what to write instead
  *
  * @param {string} tomlString
  * @returns {Promise<object>} validated Cluster
@@ -106,24 +105,27 @@ export async function readClusterShape(tomlString) {
     throw new Error(`TOML parse error: ${e.message}`);
   }
   // 1b. Every key the operator wrote is one the published schema defines
-  //     (schema/cluster.toml.schema.json), or the file is refused. A key
-  //     cloister knows, because it is withheld (WITHHELD: retired, or read
-  //     by nothing yet) or derived (DERIVED_KEYS), is refused with what to
-  //     write instead; any other is named by its path in the file. Read
-  //     before anything else reads the file, so a typo is named as a typo.
-  const unknown = undeclared(raw);
-  for (const key of unknown) {
+  //     (schema/cluster.toml.schema.json), or the file is refused. One
+  //     cluster.capnp keeps and no file may write (WITHHELD) is refused with
+  //     what to write instead; any other is named by its path in the file.
+  //     Read before anything else reads the file, so a typo is named as a
+  //     typo, and all of them are said at once, so a file written before
+  //     several fields were retired is mended in one reading.
+  const refusals = new Set();
+  const unknown = [];
+  for (const key of undeclared(raw)) {
     const path = `${key.definition}.${key.key}`;
-    const known = Object.hasOwn(WITHHELD, path) ? WITHHELD[path] : Object.hasOwn(DERIVED_KEYS, path) ? DERIVED_KEYS[path] : null;
-    if (known) throw new Error(known.refusal(key, raw));
+    if (Object.hasOwn(WITHHELD, path)) refusals.add(WITHHELD[path].refusal(key, raw));
+    else unknown.push(JSON.stringify(key.at));
   }
   if (unknown.length > 0) {
-    throw new Error(
-      `cluster.toml declares ${unknown.map((k) => JSON.stringify(k.at)).join(", ")}, which the cluster.toml ` +
+    refusals.add(
+      `cluster.toml declares ${unknown.join(", ")}, which the cluster.toml ` +
         `schema does not define (schema/cluster.toml.schema.json); refusing rather than dropping ` +
         `${unknown.length === 1 ? "it" : "them"}`,
     );
   }
+  if (refusals.size > 0) throw new Error([...refusals].join("\n"));
 
   // 2. Read the file in the capnp shape (toml-shape.mjs): each union's word,
   //    `kind = "external"`, and its member's table, `[bundles.external]`,
@@ -163,6 +165,7 @@ async function checkCluster(validated) {
   for (const [path, value] of [
     ["metadata.name", validated.metadata?.name],
     ["metadata.version", validated.metadata?.version],
+    ...validated.bundles.map((b, i) => [`bundles[${i}].name`, b.name]),
   ]) {
     if (typeof value !== "string" || value === "") {
       throw new Error(
@@ -190,6 +193,12 @@ async function checkCluster(validated) {
     );
   }
 
+  //    4a-0. What a bundle declares of its isolation is what the schema asks
+  //        of it (ADR-0025, amended 2026-12-28): a hypervisor-tier bundle and
+  //        one that runs as a process each say why, a cluster-tier bundle
+  //        holds no credential, and a mode is one the host runtime runs.
+  assertIsolation(validated.bundles);
+
   //    4a-1. An operator's image is a reference cloister reads (ADR-0083 §2,
   //        amended 2026-12-22): Docker's rules decide what it means, and one
   //        Docker refuses, or whose digest is not sha256, is refused here,
@@ -209,8 +218,9 @@ async function checkCluster(validated) {
 
   //    4b-2. Where each input runs (ADR-0089 §5): the bundle its
   //        `tenancy.host` names, or the bundle of its own name. A retired
-  //        key with a value, a host that is no bundle, and inputs that say
-  //        they share a host and do not run in one are refused, by input.
+  //        key with a value, a host that is no bundle, inputs that say they
+  //        share a host and do not run in one, and an input whose trusted
+  //        tier is not its host's (ADR-0030 §A5) are refused, by input.
   const inputHostProblems = inputHosts(validated.inputs ?? [], validated.bundles).problems;
   if (inputHostProblems.length > 0) throw new Error(inputHostProblems.join("\n"));
 
@@ -252,14 +262,7 @@ async function checkCluster(validated) {
   //        command its image starts workerd with, which every placement
   //        appends the binding's address to.
   assertWorkerHosts(validated);
-  //    4c-1c. A bundle placed "microvm" declares no confinement grant the
-  //        microVM tier cannot apply (a path, egress, a raw listener, a
-  //        credential source). Such a grant used to pass here, reach the
-  //        launch plan, and be refused by the host runtime at launch, so the
-  //        bundle counted as isolated and could not run. The shipped mache
-  //        bundle did exactly that.
-  assertMicrovmConfinement(validated.bundles);
-  //    4c-1d. A declared workspace is one every placement of the bundle gives
+  //    4c-1c. A declared workspace is one every placement of the bundle gives
   //        it, or the file is refused (ADR-0078): no placement starts a
   //        bundle without a need it declared.
   assertWorkspaces(validated.bundles);
@@ -268,8 +271,10 @@ async function checkCluster(validated) {
   assertStates(validated.bundles);
   //    4c-1d-ii. A bundle that runs once per tenant is placed only where each
   //        tenant is given an instance of its own (ADR-0078 §6): any other
-  //        placement starts one, which every tenant would reach.
+  //        placement starts one, which every tenant would reach. Where it
+  //        is placed a tenant reaches it, or it would run as one there too.
   assertTenantPlacements(validated.bundles.map(checkableBundle));
+  assertTenants(validated);
   //    4c-1d-iii. The bundle that runs the gateway's Worker starts the image's
   //        workerd on the config a placement gives it, keeps its state, and is
   //        placed where it is given its gateway/ directory (ADR-0090 §4).
@@ -359,15 +364,14 @@ async function checkCluster(validated) {
   //        arriving after someone has already shipped a broken graph.
   //        Capabilities cloister implements ITSELF (not delegated to an input)
   //        count as providers — otherwise a correct `requires` on a substrate
-  //        capability reads as unsatisfiable. ADR-0024 (credential-isolation,
-  //        the vault proxy) and confinement/v1 are the live ones. When
-  //        ADR-0027's `cloister-spec/cloister/<name>/v<n>/` directory
-  //        convention lands, derive this list from the filesystem instead of
-  //        maintaining it here.
-  const SUBSTRATE_CAPABILITIES = [
-    "cloister/credential-isolation/v1",
-    "cloister/confinement/v1",
-  ];
+  //        capability reads as unsatisfiable. One is here when cloister gives
+  //        it wherever an input's bundle runs, as the vault proxy does
+  //        ADR-0024's; only a microVM confines a bundle to a confinement/v1
+  //        document (ADR-0078 §9). When ADR-0027's
+  //        `cloister-spec/cloister/<name>/v<n>/` directory convention lands,
+  //        derive this list from the filesystem instead of maintaining it
+  //        here.
+  const SUBSTRATE_CAPABILITIES = ["cloister/credential-isolation/v1"];
   const { matchCapabilities, MatchError } = await import("./capability-matchmaker.mjs");
   try {
     matchCapabilities(validated.inputs ?? [], { substrateProvides: SUBSTRATE_CAPABILITIES });
@@ -490,23 +494,6 @@ export const cluster: Cluster = ${body} as const;
 // ── Internal helpers ──────────────────────────────────────────────────────
 
 /**
- * Keys cloister derives, which a person may reach for, as `<struct>.<field>`.
- * The schema does not define them; the refusal says what to declare instead.
- *
- * @type {Readonly<Record<string, import("./withheld-fields.mjs").KnownKey>>}
- */
-const DERIVED_KEYS = Object.freeze({
-  // A §6 grant is derived from the bundle's ports and connections by
-  // `cloister runtime plan` (ADR-0070 §4).
-  "Confinement.unixSocket": {
-    refusal: ({ row }) =>
-      `bundle ${JSON.stringify(isTable(row) ? row.name : undefined)} declares confinement.unixSocket by hand. §6 grants are ` +
-      `derived from [[bundles.ports]] and [[connections]] by \`cloister runtime plan\` ` +
-      `(ADR-0070 §4), never written directly — declare the port or connection instead`,
-  },
-});
-
-/**
  * Refuse an external bundle's `env` or `limits` written in a shape a person
  * is likely to reach for, naming the shape to write. The schema validation
  * refuses each too, as a value of the wrong type; this says what to write
@@ -529,7 +516,7 @@ function refuseExternalShapes(bundles) {
         );
       }
       external.env.forEach((row, index) => {
-        if (row === null || typeof row !== "object" || Array.isArray(row)) {
+        if (!isTable(row)) {
           throw new Error(
             `bundle "${bundle.name}" [bundles.external] env entry ${index} is not a { name, value } row; ${rows}`,
           );
@@ -558,7 +545,7 @@ function refuseExternalShapes(bundles) {
     // bare number, so `cpu = 2` is likely; it is refused with the fix rather
     // than as a type error.
     if (external.limits !== undefined) {
-      if (external.limits === null || typeof external.limits !== "object" || Array.isArray(external.limits)) {
+      if (!isTable(external.limits)) {
         throw new Error(
           `bundle "${bundle.name}" [bundles.external] limits must be a table: [bundles.external.limits] with cpu = "..." and memory = "..."`,
         );

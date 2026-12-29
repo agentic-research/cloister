@@ -38,6 +38,10 @@ git log + lectio:
 is **no lift, no cloister-side bridge crate, no two-phase producer→consumer** — the
 artifact already exists; cloister just consumes it. Tracked by `cloister-8e6d5d`.
 
+*Amended 2026-12-28:* what cloister asks of the artifact is a certificate's check
+alone. Its CMS verifier had a wrapper here that only tests called, and the
+wrapper is gone (`cloister-ca2582`).
+
 The **I1–I4 invariants** below remain valid — they govern LLO's crate + cloister's
 consumption (byte-equality, wasm32, the `ed25519-dalek ~2.1` pin, no host closure
 in the verify path). The **CAS wasm** (`leyline-cas-ffi` hash) is a separate,

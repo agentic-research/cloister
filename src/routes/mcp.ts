@@ -34,6 +34,7 @@ import type { OriginSet } from "../wire/origin.ts";
 import type { Env, JsonRpcId, JsonRpcNotification, JsonRpcRequest, JsonRpcResponse, McpTool } from "../types.ts";
 import { okResponse, errResponse } from "../types.ts";
 import {
+  CLOISTER_INFO,
   HEADER_MISMATCH,
   INTERNAL_ERROR,
   INVALID_PARAMS,
@@ -44,13 +45,13 @@ import {
   METHOD_NOT_FOUND,
   MISSING_CLIENT_CAPABILITY,
   PARSE_ERROR,
+  SESSIONLESS_PROTOCOL_VERSION,
   UNSUPPORTED_PROTOCOL_VERSION,
   answersInput,
   asksForInput,
   clientMessageDefinition,
   definitionRefusal,
   inputCapabilities,
-  isRecord,
   valueResult,
   writtenToolResult,
   type ClientInput,
@@ -59,6 +60,7 @@ import {
 import {
   gateAndVerify,
   leaseErrorResponse,
+  type Asked,
   type VerifiedLease,
 } from "./lease-middleware.ts";
 import { LEASE_ALONE, scopeOf, type LeaseNeed } from "./lease-scope.ts";
@@ -81,15 +83,15 @@ import { ORCHESTRATED_TOOL } from "../manifest/spec.ts";
 import type { AttestedTool } from "../manifest/types.ts";
 import { logEvent } from "../obs/log.ts";
 import { bodyText } from "../wire/body-text.ts";
-import { boundedBody } from "../wire/bounded-body.ts";
+import { isRecord } from "../wire/json-object.ts";
 import { FIXED_MOUNTS } from "../manifest/route-claims.ts";
 
 /**
  * The most bytes of a call's body the edge reads: the bound the MCP
  * TypeScript SDK's Streamable HTTP transport holds a request body to
  * (`DEFAULT_MAX_REQUEST_BODY_SIZE`, 4 MiB, `server/requestBody.js`), so a
- * client the SDK serves sends no larger call. The edge reads a body before
- * the lease is checked, since the lease signs it.
+ * client the SDK serves sends no larger call. The lease signs a body, so the
+ * gate holds the whole of one to check it.
  */
 export const MAX_REQUEST_BODY_BYTES = 4 * 1024 * 1024;
 
@@ -102,23 +104,6 @@ const REFUSED_UNREAD = -32000;
 
 /** What a body over the bound is answered with: the SDK's message, 413 and its code. */
 const PAYLOAD_TOO_LARGE = `Payload Too Large: Request body must not exceed ${MAX_REQUEST_BODY_BYTES} bytes`;
-
-
-/**
- * Sessionless MCP protocol version — SEP-2575 + SEP-2567 path. Returned in
- * `server/discover` responses.
- *
- * This was provisional while SEP-2575 was in flight, alongside a
- * `2026-XX-XX` placeholder that in-flight peers had negotiated before the
- * spec shipped. The revision has now shipped, and LLO v0.13.0 derives all 21
- * method constants from the verified 2026-07-28 bytes (failing compilation on
- * a digest mismatch), so the placeholder no longer names anything real —
- * accepting it would only widen the inbound surface. Removed with its
- * transition test, per the removal condition recorded here.
- */
-const SESSIONLESS_PROTOCOL_VERSION = "2026-07-28";
-
-const SERVER_INFO = { name: "cloister", version: "0.1.0" } as const;
 
 /**
  * HTTP header for per-request protocol-version negotiation (SEP-2575 +
@@ -135,7 +120,7 @@ const PROTOCOL_VERSION_HEADER = "mcp-protocol-version";
 // method+url+ts+nonce+body, and the headers are not in it — so here they are
 // ADVISORY: if present they must agree with the body; disagreement rejects
 // with the spec's HeaderMismatchError (`HEADER_MISMATCH`, -32020, read from
-// MCP's schema) BEFORE the lease gate does any work. The seam
+// MCP's schema) BEFORE the lease gate reads the request's need. The seam
 // this closes: a request ROUTED as one method but SCOPE-CHECKED as another
 // (`requestNeed` reads the body). Absence is tolerated — the headers are
 // a client obligation, and rejecting their absence buys no trust because the
@@ -221,6 +206,12 @@ type Message =
 
 /** A message the edge has read, or the answer that refuses it. */
 type ReadMessage = Message | { kind: "refused"; refusal: Refusal };
+
+/** What a message asks, with the message, and the text it was read from. */
+interface AskedMessage extends Asked {
+  readonly message: Message;
+  readonly text:    string;
+}
 
 /** Whether `parsed` is a notification as JSON-RPC 2.0 has it (§4.1): an object with no `id` member. */
 function isNotification(parsed: unknown): boolean {
@@ -398,57 +389,10 @@ export class McpEdgeRoute implements EdgeRoute {
     const nowMs = Date.now();
 
     // The `MCP-Protocol-Version` HTTP header marks a sessionless client
-    // (SEP-2575). It is read before the body, since a body the edge cannot
-    // read is answered as the client's revision writes the answer
-    // (`answerId`).
+    // (SEP-2575). A request the edge answers without having read its message
+    // is answered as the client's revision writes the answer (`answerId`).
     const headerVersion = request.headers.get(PROTOCOL_VERSION_HEADER);
     const sessionless = headerVersion !== null;
-
-    // Read the body ONCE, and before the gate: the lease verifies its bytes
-    // as they arrived (interlace-spec 0.1.0 §3.2), and dispatch reads their
-    // text, as `request.text()` reads it (`bodyText`). No more of it than
-    // MAX_REQUEST_BODY_BYTES is read, and a body over that bound is refused
-    // as the MCP TypeScript SDK refuses one. A request whose body the edge
-    // cannot read has no id it can answer with.
-    const read = await boundedBody(request, MAX_REQUEST_BODY_BYTES);
-    if (read.kind === "tooLarge") {
-      return Response.json(errResponse(answerId(undefined, sessionless), REFUSED_UNREAD, PAYLOAD_TOO_LARGE), {
-        status: 413,
-        headers: cors,
-      });
-    }
-    const body = read.bytes;
-    const text = bodyText(body);
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      // lint-allow-silent: JSON.parse throws only a SyntaxError, for text that is not JSON, which PARSE_ERROR names (JSON-RPC 2.0 §5.1).
-      return Response.json(errResponse(answerId(undefined, sessionless), PARSE_ERROR, "parse error"), {
-        status: 400,
-        headers: cors,
-      });
-    }
-
-    // ── What the message is (ADR-0015, amended 2026-12-23) ───────────────
-    //
-    // Read BEFORE the lease gate: a message the edge cannot answer, or whose
-    // routing headers lie about its body, must not cause any gate work, need
-    // derivation, or counter writes (threat model §13.11). It is read as the
-    // client's revision has it: the sessionless one by MCP's schema, every
-    // method it defines by its definition whether the gateway serves it or
-    // not, so an answer before the gate says nothing of what the gateway
-    // serves; the legacy one by JSON-RPC 2.0.
-    const message = headerVersion === null
-      ? readLegacyMessage(request, parsed)
-      : this.readSessionlessMessage(request, parsed, headerVersion);
-    if (message.kind === "refused") {
-      return Response.json(message.refusal.body, {
-        status:  message.refusal.status,
-        headers: cors,
-      });
-    }
-    const { method, params } = messageBody(message);
 
     // Lease verification — ADR-0007 always-on auth. Skipped entirely
     // only with the gate off: dev mode with no authority (ADR-0053).
@@ -467,19 +411,28 @@ export class McpEdgeRoute implements EdgeRoute {
     // pipeline is per-request and version-agnostic, so removing the
     // `initialize` handshake does NOT change the auth posture. See
     // docs/security/threat-model.md §"Sessionless protocol".
-    // ADR-0053 (cloister-220c9d): one flow owns gate → verify → verdict. When
+    // ADR-0053 (cloister-220c9d): one flow owns gate → verify → verdict, and
+    // reads the body, of which it reads no more than MAX_REQUEST_BODY_BYTES. When
     // the gate is off (explicit dev opt-out) the request passes through with no
     // lease; a reject (auth failure, or prod fail-closed on an empty anchor)
     // returns here; a pass threads the verified lease into dispatch.
-    //
-    // What the request needs of a lease is the method's (`requestNeed`). A
-    // notification needs a valid lease alone: it is never dispatched, so it
-    // calls nothing, whatever its method (SCOPES.md §4).
-    const need = message.kind === "notification" ? LEASE_ALONE : requestNeed(method, params);
-    const verdict = await gateAndVerify(env, nowMs, { req: request, body, method, need, policy: this.gateway.policy });
-    if (verdict.kind === "reject") {
-      return withHeaders(leaseErrorResponse(answerId(messageId(message), sessionless), verdict.code, verdict.message), cors);
+    const verdict = await gateAndVerify(env, nowMs, {
+      req: request, maxBytes: MAX_REQUEST_BODY_BYTES, policy: this.gateway.policy,
+      read: (body) => this.readMessage(request, body, headerVersion, cors),
+    });
+    if (verdict.kind === "answered") return verdict.response;
+    if (verdict.kind === "tooLarge") {
+      // Refused as the MCP TypeScript SDK refuses one over the bound.
+      return Response.json(errResponse(answerId(undefined, sessionless), REFUSED_UNREAD, PAYLOAD_TOO_LARGE), {
+        status: 413,
+        headers: cors,
+      });
     }
+    if (verdict.kind === "reject") {
+      const id = verdict.asked === undefined ? undefined : messageId(verdict.asked.message);
+      return withHeaders(leaseErrorResponse(answerId(id, sessionless), verdict.code, verdict.message), cors);
+    }
+    const { message, text } = verdict.asked;
     const lease: VerifiedLease | undefined = verdict.kind === "pass" ? verdict.lease : undefined;
     const identity: ReceiptIdentity = { actor: this.gateway.actor, keys: receiptKeyLedger(env) };
 
@@ -514,6 +467,54 @@ export class McpEdgeRoute implements EdgeRoute {
     const status = answer.out.error?.code === MISSING_CLIENT_CAPABILITY ? 400 : 200;
     const response = new Response(answer.text, { status, headers: { "Content-Type": "application/json", ...cors } });
     return receiptedAnswer(response, env, identity, lease, "mcp_edge", origins);
+  }
+
+  /**
+   * The message in a request's body, and what it asks, or the answer to one
+   * the edge does not take (ADR-0015, amended 2026-12-23). It is the body's
+   * text, as `request.text()` reads it (`bodyText`), read as the client's
+   * revision has it: the sessionless one by MCP's schema, every method it
+   * defines by its definition whether the gateway serves it or not, so an
+   * answer here says nothing of what the gateway serves; the legacy one by
+   * JSON-RPC 2.0.
+   *
+   * The gate has verified the lease's signature over the body by then, and
+   * has written nothing yet. So a message the edge cannot answer, or whose
+   * routing headers lie about its body, reaches no need, no nonce ledger and
+   * no counter (threat model §13.11).
+   */
+  private readMessage(
+    request:       Request,
+    body:          Uint8Array,
+    headerVersion: string | null,
+    cors:          CorsHeaders,
+  ): AskedMessage | Response {
+    const text = bodyText(body);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      // lint-allow-silent: JSON.parse throws only a SyntaxError, for text that is not JSON, which PARSE_ERROR names (JSON-RPC 2.0 §5.1).
+      return Response.json(errResponse(answerId(undefined, headerVersion !== null), PARSE_ERROR, "parse error"), {
+        status: 400,
+        headers: cors,
+      });
+    }
+    const message = headerVersion === null
+      ? readLegacyMessage(request, parsed)
+      : this.readSessionlessMessage(request, parsed, headerVersion);
+    if (message.kind === "refused") {
+      return Response.json(message.refusal.body, {
+        status:  message.refusal.status,
+        headers: cors,
+      });
+    }
+    // What the request needs of a lease is the method's (`requestNeed`). A
+    // notification needs a valid lease alone: it is never dispatched, so it
+    // calls nothing, whatever its method (SCOPES.md §4).
+    const { method, params } = messageBody(message);
+    const need = message.kind === "notification" ? LEASE_ALONE : requestNeed(method, params);
+    return { method, need, message, text };
   }
 
   /** The declaration of the tool `req` calls, where the route attests its calls. */
@@ -667,7 +668,7 @@ export class McpEdgeRoute implements EdgeRoute {
           return okResponse(req.id, {
             protocolVersion: requested ?? SESSIONLESS_PROTOCOL_VERSION,
             capabilities:    SERVER_CAPABILITIES,
-            serverInfo:      SERVER_INFO,
+            serverInfo:      CLOISTER_INFO,
           });
         }
 
@@ -784,7 +785,7 @@ export class McpEdgeRoute implements EdgeRoute {
     ctx:         AfterAnswer,
   ): Promise<JsonRpcResponse> {
     // The params a call uses, read before any backend is asked: on the
-    // sessionless revision its definition held them before the gate
+    // sessionless revision its definition held them already
     // (`readSessionlessMessage`); on the legacy one nothing else reads them.
     const params = req.params;
     if (!isRecord(params) || typeof params.name !== "string") {
@@ -981,7 +982,7 @@ function inRevision(out: JsonRpcResponse, sessionless: boolean): JsonRpcResponse
     result: {
       ...result,
       resultType: result.resultType ?? "complete",
-      _meta: { ...meta, [META_SERVER_INFO_KEY]: meta[META_SERVER_INFO_KEY] ?? SERVER_INFO },
+      _meta: { ...meta, [META_SERVER_INFO_KEY]: meta[META_SERVER_INFO_KEY] ?? CLOISTER_INFO },
     },
   };
 }

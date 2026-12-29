@@ -3,8 +3,9 @@
 // A bundle that runs once per tenant is placed only where each tenant is
 // given an instance of its own (ADR-0078 §6). Compose writes a service per
 // tenant (`tenantInstances`); every other placement runs a bundle once and is
-// refused when cluster.toml is parsed, by name. A launch plan starts one
-// instance, so `runtime plan` refuses the bundle too.
+// refused when cluster.toml is parsed, by name. So is a bundle no tenant
+// reaches, which compose would run once too. A launch plan starts one
+// instance, so `runtime plan` refuses the bundle as well.
 
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
@@ -12,6 +13,7 @@ import { strict as assert } from "node:assert";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 import { buildLaunchPlan } from "../../commands/runtime-plan.mjs";
 import { PLACEMENT_KINDS, TENANT_PLACEMENTS } from "../../lib/cluster/connections.mjs";
+import { TENANT_PORT, dispatcherTo, tenantRoute, withTenant } from "../fixtures/tenants.mjs";
 
 /** A bundle, with a placement row for each [env, kind] pair in `rows`. */
 const bundle = ({ perTenant = true, mode = "", rows = [] } = {}) => `
@@ -25,8 +27,21 @@ perTenant = ${perTenant}
 image = "store:1"
 ${mode === "" ? "" : `executionMode = "${mode}"\nentryPoint = "/usr/bin/store"`}
 ${mode === "process" ? 'executionModeRationale = "a fixture"' : ""}
-${rows.map(([env, kind]) => `\n[[bundles.placements]]\nenv = "${env}"\nkind = "${kind}"\n`).join("")}
-`;
+${rows.map(([env, kind]) => `\n[[bundles.placements]]\nenv = "${env}"\nkind = "${kind}"\n`).join("")}${TENANT_PORT}`;
+
+/** Another bundle, which runs once, at the port a tenant's requests reach one at. */
+const OTHER = `
+[[bundles]]
+name = "other"
+kind = "external"
+tier = "cluster"
+
+[bundles.external]
+image = "other:1"
+${TENANT_PORT}`;
+
+/** The bundle, and the tenant alice, who reaches it. */
+const served = (declared) => `${bundle(declared)}${withTenant("store")}`;
 
 const toml = (body) => `
 [metadata]
@@ -65,10 +80,10 @@ test("the microvm placement executionMode gives a bundle with no placement row i
 
 test("compose places a perTenant bundle, by a row or with none; a bundle not perTenant is placed anywhere", async () => {
   for (const body of [
-    bundle({ rows: [["compose", "compose"]] }),
-    bundle({ mode: "microvm", rows: [["compose", "compose"]] }),
-    bundle(),
-    bundle({ mode: "process" }),
+    served({ rows: [["compose", "compose"]] }),
+    served({ mode: "microvm", rows: [["compose", "compose"]] }),
+    served(),
+    served({ mode: "process" }),
     ...ONCE.map((kind) => bundle({ perTenant: false, mode: kind === "microvm" ? "microvm" : "", rows: [["prod", kind]] })),
     bundle({ perTenant: false, mode: "microvm" }),
   ]) {
@@ -77,10 +92,30 @@ test("compose places a perTenant bundle, by a row or with none; a bundle not per
   }
 });
 
+test("a perTenant bundle no tenant reaches is refused, with what it has of a tenant's way to it", async () => {
+  const unreached = (row, dispatched) =>
+    'bundle "store" is perTenant, and no tenant reaches it in env "compose", so it would run as one instance. ' +
+    "A tenant reaches it when its tenantDispatch row's binding names an env row bound to a connection to the bundle: " +
+    `${row}, and ${dispatched}. Give the bundle a tenant, or remove perTenant (ADR-0078 §6)`;
+  for (const [declared, message] of [
+    ["", unreached("no such env row is declared", "there is no tenantDispatch row")],
+    [tenantRoute(), unreached("no such env row is declared", "the tenantDispatch rows name T_ALICE")],
+    [dispatcherTo("store"), unreached("such env rows are T_ALICE", "there is no tenantDispatch row")],
+    [`${dispatcherTo("store")}${tenantRoute("T_BOB")}`, unreached("such env rows are T_ALICE", "the tenantDispatch rows name T_BOB")],
+    [`${OTHER}${dispatcherTo("other")}${tenantRoute()}`, unreached("no such env row is declared", "the tenantDispatch rows name T_ALICE")],
+  ]) {
+    for (const placed of [bundle(), bundle({ rows: [["compose", "compose"]] })]) {
+      await assert.rejects(parseTomlToCluster(toml(`${placed}${declared}`)), { message });
+    }
+    // One that is not perTenant runs once, and needs no tenant.
+    await parseTomlToCluster(toml(`${bundle({ perTenant: false })}${declared}`));
+  }
+});
+
 test("a launch plan refuses a perTenant bundle, whatever places it: it starts one instance", async () => {
   for (const body of [
-    bundle({ mode: "microvm", rows: [["compose", "compose"]] }),
-    bundle({ mode: "process" }),
+    served({ mode: "microvm", rows: [["compose", "compose"]] }),
+    served({ mode: "process" }),
   ]) {
     const cluster = await parseTomlToCluster(toml(body));
     assert.throws(() => buildLaunchPlan(cluster, {}, { bundle: "store" }), {

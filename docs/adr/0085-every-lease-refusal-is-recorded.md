@@ -87,12 +87,20 @@ that refusal's event carries the page's `origin`, as its browser wrote it. Where
 `ALLOWED_ORIGINS` holds entries that are no origin, and so name no page, the
 event lists them, as `not_origins`.
 
+**Amended 2026-12-28:** at `/mcp` and at the token endpoint the body says what
+a request asks, and the gate reads it once the certificate is admitted
+([ADR-0053](0053-lease-gate-authority-resolution.md), amended 2026-12-28). A
+refusal there before the signature verifies names the route, and carries no
+method and no scope.
+
 ## Consequences
 
 - **Volume.** Each refused request is one event, so a flood of refused
   requests is a flood of events. The pre-auth budget bounds the expensive
   verify path, and the platform's log pipeline samples volume. The threat model
-  records this as residual.
+  records this as residual. *Amended 2026-12-28:* the budget is gone, and how
+  many requests arrive is for what stands in front of the gateway
+  ([ADR-0053](0053-lease-gate-authority-resolution.md), amended 2026-12-28).
 - **Scope.** Refusals outside the lease gate are not covered here. The
   vault's `credential_upstream_mismatch` is already audited (ADR-0082). The
   tenant router's unknown-tenant 404 is a throttled warning

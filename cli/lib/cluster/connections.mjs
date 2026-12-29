@@ -7,7 +7,7 @@
 //   - toml-to-cluster runs `assertPortsAndConnections` as a build-time check,
 //     so an unresolvable declaration fails `task cluster:toml` by name;
 //   - `cloister runtime plan` validates cluster.toml through that same
-//     pipeline (`parseTomlToCluster`), then `lowerChannelGrants` turns the
+//     pipeline (`parseTomlToCluster`), then `lowerChannels` turns the
 //     declarations into confinement/v1 §6 `unixSocket.allow` grants with
 //     `guestPort`. Its own refusals stay as defense in depth.
 //
@@ -31,8 +31,6 @@ export const EXPOSE_VALUES = Object.freeze(["none", "cluster", "edge"]);
  * rs/crates/host-runtime/src/lib.rs, which refuses the same plan at launch.
  */
 export const MAX_UNIX_SOCKET_PATH = 103;
-
-export const DEFAULT_CHANNEL_DIR = "/tmp/cloister-host-runtime/ch";
 
 function text(v) {
   return typeof v === "string" ? v : "";
@@ -1058,20 +1056,22 @@ export function assertTenantPlacements(bundles) {
   }
 }
 
+/** The names of the env rows bound to a connection that reaches the bundle in `env`, as declared. */
+function rowsReaching(bundleName, cluster, env) {
+  const bundles = new Map((cluster.bundles ?? []).map((b) => [b.name, b]));
+  const reaching = normalizeConnections(cluster.connections ?? []).filter((c) => c.targets.find((t) => t.env === env)?.bundle === bundleName);
+  return new Set(reaching.flatMap((c) => boundRowNames(c, bundles)));
+}
+
 /**
  * The tenant instances a `perTenant` bundle fans out to: every
  * `tenantDispatch` row whose binding is the name of an env row bound to a
  * connection that reaches the bundle in `env`, in dispatch-table order. Empty
- * when no row matches, in which case the bundle runs as one container (lint
- * Inv 8 and Inv 9 refuse that cluster).
+ * when no row matches, which a bundle placed in `env` is refused for
+ * (`placedTenants`).
  */
 export function tenantInstances(bundleName, cluster, env = COMPOSE_ENV) {
-  const bundles = new Map((cluster.bundles ?? []).map((b) => [b.name, b]));
-  const incoming = new Set();
-  for (const c of normalizeConnections(cluster.connections ?? [])) {
-    if (c.targets.find((t) => t.env === env)?.bundle !== bundleName) continue;
-    for (const name of boundRowNames(c, bundles)) incoming.add(name);
-  }
+  const incoming = rowsReaching(bundleName, cluster, env);
   if (incoming.size === 0) return [];
   // One instance per tenant, named for it, carrying its row's mode and
   // matchValue. Two rows that name one tenant would be two containers of one
@@ -1096,6 +1096,40 @@ export function tenantInstances(bundleName, cluster, env = COMPOSE_ENV) {
     }
   }
   return rows;
+}
+
+/**
+ * The tenants a `perTenant` bundle runs an instance for where it is placed,
+ * in `env`: one at least (ADR-0078 §6, amended 2026-12-28). A bundle no
+ * tenant reaches would run once, under its own name, and whatever does reach
+ * it would share that instance: the boundary the bundle declares would be
+ * dropped, as it would by a placement that runs it once.
+ */
+export function placedTenants(bundleName, cluster, env = COMPOSE_ENV) {
+  const tenants = tenantInstances(bundleName, cluster, env);
+  if (tenants.length > 0) return tenants;
+  const reaching = [...rowsReaching(bundleName, cluster, env)];
+  const dispatched = (cluster.routes ?? []).flatMap((r) => r.kind?.tenantDispatch?.tenants ?? []).map((row) => row.binding);
+  throw new Error(
+    `bundle ${JSON.stringify(bundleName)} is perTenant, and no tenant reaches it in env "${env}", so it would run as one ` +
+      `instance. A tenant reaches it when its tenantDispatch row's binding names an env row bound to a connection to the ` +
+      `bundle: ${reaching.length === 0 ? "no such env row is declared" : `such env rows are ${reaching.join(", ")}`}, and ` +
+      `${dispatched.length === 0 ? "there is no tenantDispatch row" : `the tenantDispatch rows name ${[...new Set(dispatched)].join(", ")}`}. ` +
+      `Give the bundle a tenant, or remove perTenant (ADR-0078 §6)`,
+  );
+}
+
+/**
+ * Every bundle that runs once per tenant has a tenant where it runs: in the
+ * compose env, once `assertTenantPlacements` has refused each placement that
+ * runs it once.
+ *
+ * @param {object} cluster the validated cluster (the zod shape)
+ */
+export function assertTenants(cluster) {
+  for (const b of cluster.bundles) {
+    if (b.perTenant && placementFor(checkableBundle(b), COMPOSE_ENV) !== null) placedTenants(b.name, cluster);
+  }
 }
 
 /**
@@ -1988,26 +2022,6 @@ export function channelSocketPath(channelDir, bundle, portName) {
 }
 
 /**
- * Lower bundle `options.bundle`'s declared ports and outbound connections to
- * confinement/v1 §6 grants for the microvm placement (ADR-0070 §4).
- *
- * Order is deterministic: the bundle's exposed ports (bind grants) in
- * declaration order, then its connections (connect grants) in declaration
- * order. `mode` is omitted on connect grants: the host-runtime plan parser
- * defaults it to "" (connect), which is the narrow grant.
- *
- * Assumes `assertPortsAndConnections` has passed for the same inputs.
- *
- * @param {Array<{name, ports, executionMode}>} bundles normalized bundles
- * @param {Array} connections normalized connections
- * @param {{bundle: string, env: string, channelDir: string}} options
- * @returns {Array<{path: string, mode?: string, guestPort: number}>}
- */
-export function lowerChannelGrants(bundles, connections, options) {
-  return lowerChannels(bundles, connections, options).grants;
-}
-
-/**
  * How an app_protocol label is dialled as a URL. A label not listed has no
  * URL form: a variable that needs one is set with a literal value. One table,
  * so every placement writes an address for the same protocols.
@@ -2015,8 +2029,14 @@ export function lowerChannelGrants(bundles, connections, options) {
 export const URL_SCHEMES = Object.freeze({ "art.http": "http", "art.http2": "http", "art.grpc": "http", "art.mcp-jsonrpc": "http" });
 
 /**
- * The grants of `lowerChannelGrants`, and with them what each outbound
- * connection is dialled at from inside the guest.
+ * Lower bundle `options.bundle`'s declared ports and outbound connections to
+ * confinement/v1 §6 grants for the microvm placement (ADR-0070 §4), and with
+ * them what each outbound connection is dialled at from inside the guest.
+ *
+ * Order is deterministic: the bundle's exposed ports (bind grants) in
+ * declaration order, then its connections (connect grants) in declaration
+ * order. `mode` is omitted on connect grants: the host-runtime plan parser
+ * defaults it to "" (connect), which is the narrow grant.
  *
  * `dials` maps a connection (`connectionKey`) to the guest port its grant
  * presents (confinement/v1 §6: the workload connects to 127.0.0.1:<guestPort>)
@@ -2028,6 +2048,13 @@ export const URL_SCHEMES = Object.freeze({ "art.http": "http", "art.http2": "htt
  * and those of each Worker inside its workerd that leave it (`dialerOf`,
  * ADR-0089 §4). One process dials a port once, so when a host and a Worker
  * inside it both reach one, one grant presents it to both.
+ *
+ * Assumes `assertPortsAndConnections` has passed for the same inputs.
+ *
+ * @param {Array<{name, ports, executionMode}>} bundles normalized bundles
+ * @param {Array} connections normalized connections
+ * @param {{bundle: string, env: string, channelDir: string}} options
+ * @returns {{grants: Array<{path: string, mode?: string, guestPort: number}>, dials: Map<string, {port: number, appProtocol: string}>}}
  */
 export function lowerChannels(bundles, connections, options) {
   const dials = new Map();

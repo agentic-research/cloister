@@ -81,6 +81,12 @@ const fixtures :Fixtures = (all = [
     # canonical JSON: {"col":5,"file":"/x/foo.rs","line":10}
     argumentsJson = 0x"7b22636f6c223a352c2266696c65223a222f782f666f6f2e7273222c226c696e65223a31307d",
   )),
+  (name = "toolCallByteOrderMark", toolCall = (
+    # A Text that starts with a byte order mark: the mark is part of it.
+    upstreamId    = "\xef\xbb\xbfrosary",
+    toolName      = "rsry_status",
+    argumentsJson = 0x"7b7d",  # "{}"
+  )),
 
   # ── ToolResult fixtures ──────────────────────────────────────────────────
 

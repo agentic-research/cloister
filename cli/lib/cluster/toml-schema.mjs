@@ -53,11 +53,11 @@ function branchFor(branches, value, root) {
 /**
  * @typedef {object} UndeclaredKey
  * @property {string} at the key's dotted path in the file, e.g.
- *   `bundles[0].confinement.fs.alow`
+ *   `bundles[0].external.limits.memroy`
  * @property {string} table the path of the table that holds it, `""` at the top
  * @property {string} key the key as written
  * @property {string} definition the capnp struct the table is, e.g.
- *   `ConfinementFs`: a key in one the published schema adds is read as a key
+ *   `BundleLimits`: a key in one the published schema adds is read as a key
  *   of the struct it comes from (TOML_DERIVED)
  * @property {unknown} value the key's value, as written
  * @property {unknown} row the nearest list row or named table the key is
@@ -97,16 +97,4 @@ export function undeclared(value, root = tomlSchema()) {
     return out;
   };
   return walk(value, root, "", ROOT, value);
-}
-
-/**
- * Dotted paths of every key in `value` that the schema does not define.
- * Paths, never values.
- *
- * @param {unknown} value a parsed cluster.toml, or part of one
- * @param {object} [root] defaults to the published schema
- * @returns {string[]} e.g. `["bundles[0].confinement.fs.alow"]`
- */
-export function undeclaredKeys(value, root = tomlSchema()) {
-  return undeclared(value, root).map((u) => u.at);
 }

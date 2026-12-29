@@ -16,7 +16,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript";
 
-import { parseScript, trackedScripts } from "../../lint/lib/scripts.mjs";
+import { lineOf, memberName, parseScript, trackedScripts } from "../../lint/lib/scripts.mjs";
 import { startedAsScript } from "../lib/started-as-script.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -32,12 +32,6 @@ const isProcess = (node) =>
 
 const isImportMeta = (node) =>
   ts.isMetaProperty(node) && node.keywordToken === ts.SyntaxKind.ImportKeyword && node.name.text === "meta";
-
-/** The member a property access, or an element access by a literal, names; or null. */
-const memberName = (node) =>
-  ts.isPropertyAccessExpression(node) ? node.name.text
-    : ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression) ? node.argumentExpression.text
-      : null;
 
 const member = (node, name, of) => memberName(node) === name && of(node.expression);
 const isArgv = (node) => member(node, "argv", isProcess);
@@ -57,7 +51,7 @@ const isOne = (node) => node !== undefined && ts.isNumericLiteral(node) && node.
 export function selfDecisions(path, text) {
   const source = parseScript(path, text);
   const out = [];
-  const at = (node, what) => out.push(`${source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1}: ${what}`);
+  const at = (node, what) => out.push(`${lineOf(node)}: ${what}`);
   const visit = (node) => {
     if (ts.isElementAccessExpression(node) && isArgv(node.expression) && isOne(node.argumentExpression)) {
       at(node, "reads process.argv[1]");

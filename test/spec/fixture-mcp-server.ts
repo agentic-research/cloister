@@ -59,7 +59,8 @@
 // - SEP-2575 (Accepted): https://github.com/modelcontextprotocol/modelcontextprotocol/pull/2575
 // - SEP-2567 (Final):    https://github.com/modelcontextprotocol/modelcontextprotocol/pull/2567
 
-import { clientMessageDefinition, definitionRefusal, isRecord } from "../../src/backends.ts";
+import { clientMessageDefinition, definitionRefusal } from "../../src/backends.ts";
+import { isRecord } from "../../src/wire/json-object.ts";
 
 export type FixtureMode = "current" | "next";
 

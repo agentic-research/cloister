@@ -21,6 +21,7 @@ import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 
 import { freePorts } from "./free-ports.mjs";
 import { bundleIn, editToml, named } from "../fixtures/parsed.mjs";
+import { eventually, stillRuns } from "../fixtures/stand-ins.mjs";
 
 const HERE = import.meta.dirname;
 const DRIVER = join(HERE, "fixtures/cluster-up/driver.mjs");
@@ -66,13 +67,8 @@ function startUp(env, toml) {
   child.stdout.on("data", (d) => { out.stdout += d; });
   child.stderr.on("data", (d) => { out.stderr += d; });
   const exited = new Promise((r) => child.on("exit", (code, signal) => r({ code, signal })));
-  const waitFor = async (re, ms = 10_000) => {
-    const deadline = Date.now() + ms;
-    while (!re.test(out.stdout + out.stderr)) {
-      if (Date.now() > deadline) throw new Error(`timed out waiting for ${re}\n${out.stdout}\n${out.stderr}`);
-      await new Promise((r) => setTimeout(r, 10));
-    }
-  };
+  const waitFor = (re) =>
+    eventually(() => re.test(out.stdout + out.stderr), () => `nothing it said matches ${re}:\n${out.stdout}\n${out.stderr}`);
   const events = () => readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((l) => {
     const [bundle, pid, what] = l.split(" ");
     return { bundle, pid: Number(pid), what };
@@ -89,18 +85,8 @@ function startUp(env, toml) {
   return { child, out, exited, waitFor, events, channelDir, cleanup };
 }
 
-function alive(pid) {
-  try { process.kill(pid, 0); return true; } catch { return false; }
-}
-
-async function allDead(pids, ms = 5_000) {
-  const deadline = Date.now() + ms;
-  while (pids.some(alive)) {
-    if (Date.now() > deadline) return false;
-    await new Promise((r) => setTimeout(r, 20));
-  }
-  return true;
-}
+/** Resolves once none of the processes `pids` runs. */
+const allDead = (pids) => eventually(() => !pids.some(stillRuns), () => `still running: ${pids.filter(stillRuns).join(", ")}`, 5_000);
 
 const fakePids = (up) => [...new Set(up.events().map((e) => e.pid))];
 
@@ -117,7 +103,7 @@ test("a second SIGINT during a slow teardown reports progress and keeps waiting 
     // It stopped what it started, then ended by the signal that stopped it.
     assert.match(up.out.stdout, /UP EXIT 130\n/, up.out.stderr);
     assert.deepEqual({ code, signal }, { code: null, signal: "SIGINT" }, up.out.stderr);
-    assert.ok(await allDead(fakePids(up)), "every host runtime has exited");
+    await allDead(fakePids(up));
     assert.deepEqual(up.events().filter((e) => e.what === "exit").map((e) => e.bundle), ["orders", "dolt"], "reverse order");
     assert.equal(existsSync(dir), false, "channel dir removed");
   } finally {
@@ -135,7 +121,7 @@ test("SIGHUP stops the cluster through the same teardown", async () => {
     // It stopped what it started, with SIGHUP's status, then ended by SIGHUP.
     assert.match(up.out.stdout, /UP EXIT 129\n/, up.out.stderr);
     assert.deepEqual({ code, signal }, { code: null, signal: "SIGHUP" }, up.out.stderr);
-    assert.ok(await allDead(fakePids(up)));
+    await allDead(fakePids(up));
   } finally {
     up.child.kill("SIGKILL");
     up.cleanup();
@@ -149,7 +135,7 @@ test("an earlier bundle dying while a later one starts is noticed: stop everythi
     assert.equal(code, 1, up.out.stdout + up.out.stderr);
     assert.match(up.out.stderr, /bundle "dolt" exited on its own with status 1/);
     assert.doesNotMatch(up.out.stdout, /all bundles bound/);
-    assert.ok(await allDead(fakePids(up)), "orders was stopped");
+    await allDead(fakePids(up)); // orders was stopped
   } finally {
     up.child.kill("SIGKILL");
     up.cleanup();
@@ -179,7 +165,7 @@ test("kill -9 of up: each host runtime sees stdin EOF and stops", async () => {
     const pids = fakePids(up);
     up.child.kill("SIGKILL");
     await up.exited;
-    assert.ok(await allDead(pids), "host runtimes exited after their supervisor died");
+    await allDead(pids);
     assert.deepEqual(up.events().filter((e) => e.what === "eof").map((e) => e.bundle).sort(), ["dolt", "orders"]);
     // Nothing runs `up`'s teardown after kill -9, so its channel dir stays —
     // stated here rather than hidden; a later `up` never reuses it (each
@@ -203,7 +189,7 @@ test("a third signal SIGKILLs host runtimes that will not stop, and says what a 
     const { code } = await up.exited;
     assert.equal(code, 1);
     assert.match(up.out.stderr, /SIGKILLed host runtimes .*LLO 0\.31 or later exits with its host runtime.*ley-line-open-f963e6.*runtime install/s);
-    assert.ok(await allDead(pids));
+    await allDead(pids);
   } finally {
     up.child.kill("SIGKILL");
     up.cleanup();
@@ -251,18 +237,14 @@ function exchange(port, text) {
   });
 }
 
-async function portFree(port, ms = 5_000) {
-  const deadline = Date.now() + ms;
-  for (;;) {
+/** Resolves once a server can listen at each of `ports`. */
+async function portsFree(...ports) {
+  const free = (port) => new Promise((r) => {
     const s = createServer();
-    const ok = await new Promise((r) => {
-      s.once("error", () => r(false));
-      s.listen({ host: "127.0.0.1", port, exclusive: true }, () => r(true));
-    });
-    if (ok) { await new Promise((r) => s.close(r)); return true; }
-    if (Date.now() > deadline) return false;
-    await new Promise((r) => setTimeout(r, 20));
-  }
+    s.once("error", () => r(false));
+    s.listen({ host: "127.0.0.1", port, exclusive: true }, () => s.close(() => r(true)));
+  });
+  for (const port of ports) await eventually(() => free(port), () => `port ${port} is still held`, 5_000);
 }
 
 test("edge: host TCP reaches the bundle's bind socket, and SIGINT closes the relay and frees the port", async () => {
@@ -278,8 +260,8 @@ test("edge: host TCP reaches the bundle's bind socket, and SIGINT closes the rel
     assert.deepEqual({ code, signal }, { code: null, signal: "SIGINT" }, up.out.stderr);
     assert.match(up.out.stdout, new RegExp(`closed edge listeners \\(127\\.0\\.0\\.1:${mysql}, 127\\.0\\.0\\.1:${grpc}\\)`));
     await assert.rejects(exchange(mysql, "x"), /ECONNREFUSED/);
-    assert.ok(await portFree(mysql) && await portFree(grpc), "both host ports are free");
-    assert.ok(await allDead(fakePids(up)), "every host runtime has exited");
+    await portsFree(mysql, grpc);
+    await allDead(fakePids(up));
   } finally {
     up.child.kill("SIGKILL");
     up.cleanup();
@@ -326,8 +308,8 @@ test("edge: kill -9 of up leaves no listener (the OS closes its sockets) and no 
     up.child.kill("SIGKILL");
     const { signal } = await up.exited;
     assert.equal(signal, "SIGKILL");
-    assert.ok(await portFree(mysql) && await portFree(grpc), "both host ports are free");
-    assert.ok(await allDead(fakePids(up)), "each host runtime stopped on stdin EOF");
+    await portsFree(mysql, grpc);
+    await allDead(fakePids(up)); // each stopped at its stdin's end
   } finally {
     up.cleanup();
   }
@@ -343,7 +325,7 @@ test("edge: a busy host port is refused by name before any bundle starts", async
     assert.notEqual(code, 0);
     assert.match(up.out.stderr, new RegExp(`host port 127\\.0\\.0\\.1:${grpc} is already in use, and bundle "orders" port "grpc" \\(expose = "edge"\\) publishes on it\\. Nothing was started\\.`));
     assert.deepEqual(up.events(), [], "no host runtime was spawned");
-    assert.ok(await portFree(mysql), "the port reserved before the refusal was released");
+    await portsFree(mysql); // reserved before the refusal, and released
   } finally {
     holder.close();
     up.child.kill("SIGKILL");

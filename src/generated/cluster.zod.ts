@@ -56,7 +56,7 @@ export const BundleSchema: z.ZodType<Bundle> = z.lazy(() =>
     hypervisorRationale: z.string().default(""),
     /** When true, one instance of the bundle is produced per tenant. Requires a tenantDispatch route. */
     perTenant: z.boolean().default(false),
-    /** What the bundle may touch: filesystem paths, egress hosts, one listener port, a credential source. Anything not allowed is denied. */
+    /** Retired: a value is refused. Declare what the bundle needs: its ports, connections, workspace and state. */
     confinement: ConfinementSchema,
     /** The bundle's named inbound ports. A connection refers to a port by name. */
     ports: z.array(PortSpecSchema).readonly().default([]),
@@ -318,9 +318,9 @@ export const ExternalBundleSchema: z.ZodType<ExternalBundle> = z.lazy(() =>
   z.object({
     /** The OCI image reference. */
     image: z.string().default(""),
-    /** The unix socket path the bundle listens on for tool calls. */
+    /** Retired: a value is refused. Declare the socket as a port. */
     ipcSocket: z.string().default(""),
-    /** A TCP port the bundle also serves HTTP on. 0 means none. */
+    /** Retired: a value is refused. Declare the port. */
     httpPort: z.number().int().nonnegative().default(0),
     /** Command-line arguments, passed as written: after entryPoint, or, with none, to the image's entrypoint in place of its own arguments. ${CLOISTER_ADDR_<port>}, ${CLOISTER_HOST_<port>} and ${CLOISTER_PORT_<port>} become where the placement has that port listen. */
     args: z.array(z.string()).readonly().default([]),
@@ -357,7 +357,7 @@ export interface ExternalBundle {
   state: string;
 }
 
-/** What a bundle may touch. Every dimension denies by default. */
+/** Retired: a bundle declares what it needs, not what it may touch (ADR-0078 §9). */
 export const ConfinementSchema: z.ZodType<Confinement> = z.lazy(() =>
   z.object({
     /** Filesystem access. */
@@ -441,7 +441,7 @@ export interface PlacementSpec {
 /** Filesystem paths the bundle may use. */
 export const ConfinementFsSchema: z.ZodType<ConfinementFs> = z.lazy(() =>
   z.object({
-    /** Path prefixes the bundle may use. In cluster.toml an entry is a bare path (read-only) or a table with path and mode. Empty denies all filesystem access. */
+    /** Path prefixes the bundle may use. Empty denies all filesystem access. */
     allow: z.array(FsAllowEntrySchema).readonly().default([]),
   }).strict());
 
@@ -855,6 +855,7 @@ export interface InterlacePolicy {
 
 export const VaultProxyServiceSchema: z.ZodType<VaultProxyService> = z.lazy(() =>
   z.object({
+    /** The service's name, as the path of a request for it gives it: 1 to 63 lower-case letters, digits, dots, underscores and hyphens, the first a letter or a digit. */
     name: z.string().default(""),
     /** The upstream's base URL, to which the request's path is appended: an https:// URL with no username, password, query or fragment, in the form a URL parser writes it. */
     upstreamBaseUrl: z.string().default(""),

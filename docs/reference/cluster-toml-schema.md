@@ -57,9 +57,17 @@ schema cannot:
   only where the bundle is placed compose or microvm, which present it to the
   bundle's peers (ADR-0091 §5);
 - an `appProtocol` being a blessed `art.*` label or a vendor `x-` label;
-- a placement's `kind` being one cloister knows.
+- a placement's `kind` being one cloister knows, and an `executionMode` one
+  the host runtime implements;
+- a hypervisor-tier bundle, which one that names no `tier` is, saying why
+  (`hypervisorRationale`), and a `process` bundle saying what it needs
+  (`executionModeRationale`);
+- a cluster-tier bundle listing nothing in `holdsCredential`;
+- a `perTenant` bundle having a tenant that reaches it (ADR-0078 §6);
+- an input's `trustedTier` being the tier of the bundle it runs in
+  (ADR-0089 §5).
 
-Those fields are plain strings in the schema.
+Those fields are plain strings, lists and booleans in the schema.
 
 ## How it is produced
 
@@ -94,7 +102,6 @@ read.
 | A union: `kind: { external: {...} }` | `kind = "external"` beside a `[bundles.external]` table | The tag is an `enum` and each variant's table is a field. A `oneOf` forbids the tables of the variants not chosen. |
 | A union whose variants carry nothing: `transport: { uds: null }` | `transport = "uds"` | A string with an `enum` |
 | A list of inputs, each with a `name` | `[inputs.<name>]` | A table keyed by name, or the list form |
-| An allowed path: `allow: [{ path: "/srv", mode: "" }]` | `allow = ["/srv"]`, a bare path, which is read-only | Each entry is a string or the typed row |
 
 A union is read as capnp reads it. Its word names one of its variants, and the
 table of a variant the word does not name is refused. A union left out is its
@@ -155,7 +162,7 @@ failure on the whole bundle. Cloister's parser names the table and the word.
   them.** A description is a `$Traits.doc("...")` annotation on a struct or
   field in `cluster.capnp`. LLO's generator turns it into `description`, which
   is what an editor shows on hover. The cluster, bundles, ports, placements,
-  connections, confinement, a bundle's state and the main input fields have
+  connections, a bundle's limits and state, and the main input fields have
   one. Routes, the gateway and harness targets do not yet.
   The `#` comments in `cluster.capnp` reach no generated file
   (`ley-line-open-d554a0`), so a description has to be written as an

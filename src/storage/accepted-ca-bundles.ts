@@ -17,7 +17,7 @@
 // catches up.
 
 import type { CABundle } from "./ca-bundle-cache.ts";
-import type { SqlExecutor } from "./peer-lease-counters.ts";
+import type { SqlExecutor } from "./sql.ts";
 
 // STRICT, so the table refuses a seqno that is not an integer.
 export const SCHEMA_ACCEPTED_CA_BUNDLES = `

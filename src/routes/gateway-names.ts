@@ -48,6 +48,15 @@ export function unnamedHost(host: string | undefined, env: Env): UnnamedHost | u
 }
 
 /**
+ * The origin the gateway names itself by in what it answers `request` with, as
+ * the pages it publishes of itself do: the one it was asked by, whose host the
+ * Router has held to the gateway's names.
+ */
+export function ownOrigin(request: Request): string {
+  return new URL(request.url).origin;
+}
+
+/**
  * Whether `host`, as a URL parser writes it, is an address. IPv6 is written in
  * brackets, which no name holds, and IPv4 as four numbers: the parser reads a
  * host that ends in a number as an address, or refuses it.

@@ -39,7 +39,7 @@ import {
 import { defaultFetchKrunWorker, installCompatibilityProvider } from "../../lib/runtime/install-compatibility.mjs";
 import { LOCK_FILE, sha256 } from "../../lib/runtime/llo-release.mjs";
 import { STOP_SIGNALS, signalStatus } from "../../lib/stop-signals.mjs";
-import { nodeProgram, stillRuns, within } from "../fixtures/stand-ins.mjs";
+import { eventually, nodeProgram, stillRuns, within } from "../fixtures/stand-ins.mjs";
 
 const HERE = import.meta.dirname;
 const REPO = join(HERE, "../../..");
@@ -66,20 +66,6 @@ function scratch(t) {
     }
   });
   return { dir, ends };
-}
-
-/**
- * Resolves once `probe` holds; fails, saying what `what` says, after ten seconds.
- *
- * @param {() => boolean} probe
- * @param {() => string} what
- */
-async function until(probe, what) {
-  const deadline = Date.now() + 10_000;
-  while (!probe()) {
-    if (Date.now() > deadline) throw new Error(`timed out: ${what()}`);
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
 }
 
 /**
@@ -121,7 +107,7 @@ function fakeTool(space, name, mode, answer) {
     cwds: () => events().filter((e) => e.what === "cwd").map((e) => e.rest),
     /** Resolves with the ids of the tool and its helper once the helper has started. */
     held: async () => {
-      await until(() => events().some((e) => e.what === "helper"), () => `the fake tool did:\n${read()}`);
+      await eventually(() => events().some((e) => e.what === "helper"), () => `the fake tool did:\n${read()}`);
       const seen = events();
       return {
         tool: /** @type {{pid: number}} */ (seen.find((e) => e.what === "start")).pid,
@@ -138,7 +124,7 @@ function fakeTool(space, name, mode, answer) {
  * @param {{tool: number, helper: number}} ids
  */
 function bothEnded({ tool, helper }) {
-  return until(
+  return eventually(
     () => !stillRuns(tool) && !stillRuns(helper),
     () => `still running: tool ${tool} ${stillRuns(tool)}, helper ${helper} ${stillRuns(helper)}`,
   );

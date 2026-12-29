@@ -3,10 +3,11 @@
 // Bead canonical-bytes encoder — `bead/v1` digest shape per ADR-0003 +
 // ADR-0012's content-addressed handoff requirement.
 //
-// Two distinct DOs (BeadStore per-repo, TrustStore singleton) need to
-// independently compute `content_hash = sha256(canonical(bead))` for a
-// given Bead struct so a `peer_attestations` row can reference the same
-// digest the BeadStore row holds. The canonicalization MUST be:
+// A bead's `content_hash` is the SHA-256 of these bytes, as the blob store
+// names what it is given. `bead_create` puts them there once, and the bead's
+// row and its `peer_attestations` row each name them by that digest. A reader
+// of either row can write them anew from the bead as it was created, and
+// compare. The canonicalization MUST be:
 //
 //   1. **Byte-stable** — same struct → same bytes, on every host, every
 //      version. No floating-point drift, no key-ordering ambiguity, no
@@ -33,8 +34,7 @@
 // semantically a set — order of insertion shouldn't change the digest.
 
 import type { Bead } from "../types.ts";
-import type { Digest } from "./types.ts";
-import { canonical, digestBytes } from "./canonical.ts";
+import { canonical } from "./canonical.ts";
 
 /** Canonical-bytes encoding tag for the bead/v1 shape. */
 export const BEAD_CANONICAL_VERSION = 1;
@@ -61,15 +61,4 @@ export function beadCanonicalBytesV1(bead: Bead): Uint8Array {
     notes:       bead.notes ?? null,
   };
   return canonical(body);
-}
-
-/**
- * Convenience: canonicalize then SHA-256. The output is the digest
- * BeadStore would compute for the same Bead struct, the same digest
- * TrustStore would compute, and the same digest a third-party verifier
- * with just the canonical bytes would compute. ADR-0012's cross-DO
- * consistency rests on this being consistently the case.
- */
-export async function beadCanonicalDigestV1(bead: Bead): Promise<Digest> {
-  return digestBytes(beadCanonicalBytesV1(bead));
 }

@@ -24,6 +24,7 @@ import { z } from "zod";
 import mcpSchema from "./generated/mcp/protocol.2026-07-28.json";
 import { fixedCodes } from "./mcp-error-codes.ts";
 import type { Env, McpTool } from "./types.ts";
+import { isRecord } from "./wire/json-object.ts";
 import type { OriginSet } from "./wire/origin.ts";
 
 export interface ToolBackend {
@@ -327,11 +328,6 @@ export function toolValue(result: CallToolResult): unknown {
   }
 }
 
-/** The text a result writes: its text blocks, one per line. */
-export function textOf(result: CallToolResult): string {
-  return result.content.filter(isTextBlock).map((block) => block.text).join("\n");
-}
-
 /**
  * The most of a text the gateway did not write that one of its answers
  * quotes, in code points: an upstream's own words, or what a refusal says of
@@ -558,6 +554,12 @@ export interface RequestTarget {
   fetch(request: Request): Promise<Response>;
 }
 
+/** The revision of MCP the edge serves without a session, and the proxy speaks to an upstream so: the vendored schema's. */
+export const SESSIONLESS_PROTOCOL_VERSION = "2026-07-28";
+
+/** What the gateway calls itself, as MCP's `Implementation`: to its clients (`serverInfo`) and to its upstreams (`clientInfo`). */
+export const CLOISTER_INFO = { name: "cloister", version: "0.1.0" } as const;
+
 /**
  * Two members of a request's `_meta` that MCP's RequestMetaObject requires
  * (2026-07-28): the revision, which MUST match the `MCP-Protocol-Version`
@@ -692,8 +694,3 @@ const clientMessages: Record<ClientMessageKind, ReadonlyMap<string, string>> = {
   ClientRequest:      membersByMethod("ClientRequest"),
   ClientNotification: membersByMethod("ClientNotification"),
 };
-
-/** Whether `value` is a JSON object: neither null nor an array. */
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}

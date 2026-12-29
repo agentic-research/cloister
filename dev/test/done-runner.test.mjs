@@ -6,7 +6,7 @@
 // The runner loads drop-in JSON rules from a directory, executes
 // each as a shell command, and reports pass/warn/block with
 // exit-code propagation. Pattern mirrors mache's external smell
-// rules (~/remotes/art/mache/examples/smell-rules/README.md).
+// rules (mache:examples/smell-rules/README.md).
 //
 // Tests synthesize rules in a tmpdir + a tmp DONE_RULES_DIR, then
 // spawn the runner with that env-var override. No mocks; the

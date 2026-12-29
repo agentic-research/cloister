@@ -34,7 +34,7 @@ says what the lease check takes for granted of this code.
 | File | Format | Holds |
 |------|--------|-------|
 | `certificate.ts` | X.509, in DER | A certificate signed with Ed25519, as bytes: the part its authority signs, and the signature. |
-| `signet-verify.ts` | an Interlace certificate, CMS | `verifyCertChain`: the authority's signature over the certificate as it was sent, then ley-line-open's checks of it and its claims, in the wasm ley-line-open releases. It verifies and never signs. |
+| `signet-verify.ts` | an Interlace certificate | `verifyCertChain`: the authority's signature over the certificate as it was sent, then ley-line-open's checks of it and its claims, in the wasm ley-line-open releases. It verifies and never signs. |
 | `lease-envelope.ts` | interlace-spec 0.1.0 §3 | The bytes a lease signs, how a request's time and nonce are read, and how far that time may be from the gateway's. |
 | `public-key.ts` | an Ed25519 public key as text | The one reader of a key a setting, a document or a flag gives. |
 
@@ -53,7 +53,7 @@ says what the lease check takes for granted of this code.
 
 | File | Format | Holds |
 |------|--------|-------|
-| `bounded-body.ts` | a request's body | Its bytes, read up to a bound. |
+| `bounded-body.ts` | a request's body | Its bytes, read up to a bound, or read past and not held. |
 | `body-text.ts` | a request's body | Its text, read from the bytes the lease was checked against. |
 | `media-type.ts` | `Content-Type` | The media type a message says it holds, by the WHATWG's grammar. |
 | `byte-range.ts` | `Range`, `If-Range` | Which bytes of a content a GET asks for. |
@@ -66,7 +66,9 @@ says what the lease check takes for granted of this code.
 |------|--------|-------|
 | `base64.ts` | base64, RFC 4648 §4 and §5 | Bytes to text and back, in either alphabet. |
 | `hex.ts` | base16, RFC 4648 §8 | Bytes to text and back. |
+| `utf8.ts` | UTF-8 | The text bytes are, whole, or that they are none. |
 | `decimal.ts` | an integer in decimal | The number a text's digits are, or that it is none. |
+| `json-object.ts` | JSON | Whether a value read from it is an object, and what one holds by a name. |
 | `json-pointer.ts` | RFC 6901 | The value a pointer names in a JSON document. |
 | `cas-hash.ts` | BLAKE3-256 | The digest of bytes, by ley-line-open's code built for wasm (`rs/crates/cas`). |
 | `cas-wasm.ts` | that wasm's exports | The calls `cas-hash.ts` makes of it. |

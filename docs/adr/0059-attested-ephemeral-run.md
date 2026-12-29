@@ -185,6 +185,11 @@ The run declares `allowHosts`, `fs.allow`, and `port.bind` per
 `confinement/v1`; Inv 11 already validates the facet and fails closed. A run
 whose policy cannot be satisfied does not start.
 
+*Amended 2026-12-28:* a `cluster.toml` writes no such grant, and Inv 11 is
+gone ([ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md) §9). What
+the run listens on is a port its bundle declares, the output is its workspace,
+and its two hosts are to be declared as a capability (`cloister-1569a0`).
+
 ## Consequences
 
 - Cloister acquires its first workload that is not cloister. ADR-0040
@@ -226,7 +231,7 @@ A CI-triggered run *is* on behalf of someone, and the mechanism is built:
 |---|---|
 | Ephemeral, single-use identity carrying a capability list | signet `docs/design/004-bridge-certs.md` — bridge certs bind a verified public identity to an anonymous session's ephemeral key; the relying party enforces `token capabilities ⊆ bridge cert capabilities` and never sees the private root |
 | The exchange a CI run needs | **`notme/action`**, shipped — *"Exchange GHA OIDC token for bridge cert pair (P-256 mTLS + Ed25519 signing). Zero secrets — private keys never leave process memory."* One output is explicitly *"Ed25519 bridge cert PEM — for git commit signing and APAS attestations"* |
-| The vocabulary, already in cloister | `CertScope` includes `bridgeCert` (`manifest/identity.capnp` → `identity.zod.ts`) |
+| The vocabulary, notme's | `CertScope` includes `bridgeCert` (`notme:schema/identity.capnp`; cloister had a copy, which no code read, until 2026-12-28: [ADR-0036](0036-schema-bridge-multi-output.md)) |
 | Verification, already live | `verifyCertChain`, two callers, carries the lease pipeline |
 
 APAS names this directly in its Normative References: *"Signet Bridge

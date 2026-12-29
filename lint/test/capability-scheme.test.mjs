@@ -259,6 +259,24 @@ test("integration: violation exits 1 with lane explanation in stderr", () => {
   }
 });
 
+test("integration: a cluster source that exports no cluster, or does not load, exits 2 and says why", () => {
+  const dir = mkdtempSync(resolve(tmpdir(), "lint-cap-scheme-"));
+  try {
+    const source = resolve(dir, "cluster.ts");
+    for (const [text, said] of [
+      ["export const clusters = {};\n", `${source} does not export 'cluster'`],
+      ['throw new Error("broken");\n', `failed to load cluster source from ${source}: broken`],
+    ]) {
+      writeFileSync(source, text);
+      const result = runLintSubprocess(source);
+      assert.equal(result.status, 2, result.stdout);
+      assert.equal(result.stderr, `lint-capability-scheme: ${said}\n`);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("integration: missing cluster.ts exits 2", () => {
   const result = runLintSubprocess("/does/not/exist/cluster.ts");
   assert.equal(result.status, 2);

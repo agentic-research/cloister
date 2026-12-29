@@ -32,14 +32,14 @@
 //     skipped for want of a checkout.
 
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { writeGeneratedFile } from "../cli/lib/atomic-write.mjs";
-import { vendorNetVectors } from "./vendor-llo-net-vectors.mjs";
+import { sha256 } from "../cli/lib/runtime/llo-release.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
+import { vendorNetVectors } from "./vendor-llo-net-vectors.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SPEC_ROOT = "rs/ll-core/schema-spec";
@@ -120,8 +120,6 @@ export const LLO_SPECS = Object.freeze([
 function sourceDir(entry) {
   return entry.from ?? `${SPEC_ROOT}/${entry.spec}`;
 }
-
-const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 /**
  * A VECTORS.sha256: `<64 hex>  <path>` per line; `#` comments and blank lines

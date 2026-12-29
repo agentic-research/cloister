@@ -15,6 +15,7 @@
 // Secret in the manifest is read here for the address in it. Only the host and
 // port that were recognised reach a message.
 
+import { isRecord } from "../../../src/wire/json-object.ts";
 import { kubeletExpand } from "./kubelet-values.mjs";
 
 /**
@@ -63,7 +64,7 @@ export function containerImages(objects) {
     const pod = at(obj, workload.path);
     const name = `${obj.kind} "${obj.metadata?.name ?? "<unnamed>"}"`;
     for (const c of [...list(pod?.initContainers), ...list(pod?.containers)]) {
-      if (!isTable(c)) continue;
+      if (!isRecord(c)) continue;
       images.push({ workload: name, container: typeof c.name === "string" ? c.name : "", image: typeof c.image === "string" ? c.image : "" });
     }
   }
@@ -91,13 +92,13 @@ export function nodeNetworking(objects) {
     const workload = WORKLOADS.find((id) => isObject(obj, id));
     if (!workload) continue;
     const pod = at(obj, workload.path);
-    if (!isTable(pod)) continue;
+    if (!isRecord(pod)) continue;
     const name = `${obj.kind} "${obj.metadata?.name ?? "<unnamed>"}"`;
     if (set(pod.hostNetwork, false)) found.push({ workload: name, field: "hostNetwork", value: pod.hostNetwork });
     for (const c of [...list(pod.initContainers), ...list(pod.containers)]) {
-      if (!isTable(c)) continue;
+      if (!isRecord(c)) continue;
       for (const p of list(c.ports)) {
-        if (isTable(p) && set(p.hostPort, 0)) {
+        if (isRecord(p) && set(p.hostPort, 0)) {
           found.push({ workload: name, field: "hostPort", container: typeof c.name === "string" ? c.name : "", value: p.hostPort });
         }
       }
@@ -108,7 +109,6 @@ export function nodeNetworking(objects) {
 
 const CONFIG_MAP = Object.freeze({ group: "", kind: "ConfigMap" });
 const SECRET = Object.freeze({ group: "", kind: "Secret" });
-const isTable = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
 /**
  * The ConfigMaps and Secrets among `objects`, each with the namespace it is
@@ -130,7 +130,7 @@ export const configSources = (objects, namespace, path) =>
 function entriesOf(obj) {
   const out = new Map();
   const put = (table, decode) => {
-    for (const [key, value] of Object.entries(isTable(table) ? table : {})) {
+    for (const [key, value] of Object.entries(isRecord(table) ? table : {})) {
       if (typeof value === "string") out.set(key, decode(value));
     }
   };
@@ -198,7 +198,7 @@ export function containerStrings(objects, { namespace: appliedIn, sources = conf
     const pod = at(obj, workload.path);
     const namespace = obj.metadata?.namespace ?? appliedIn;
     for (const c of [...list(pod?.initContainers), ...list(pod?.containers)]) {
-      if (!isTable(c)) continue;
+      if (!isRecord(c)) continue;
       const container = typeof c.name === "string" ? c.name : "";
       const env = new Map();
       const source = (ref, where, variable) => {
@@ -223,8 +223,8 @@ export function containerStrings(objects, { namespace: appliedIn, sources = conf
       };
 
       for (const from of list(c.envFrom)) {
-        const ref = isTable(from?.secretRef) ? { kind: "Secret", name: from.secretRef.name }
-          : isTable(from?.configMapRef) ? { kind: "ConfigMap", name: from.configMapRef.name } : null;
+        const ref = isRecord(from?.secretRef) ? { kind: "Secret", name: from.secretRef.name }
+          : isRecord(from?.configMapRef) ? { kind: "ConfigMap", name: from.configMapRef.name } : null;
         if (!ref) continue;
         const prefix = typeof from.prefix === "string" ? from.prefix : "";
         for (const [key, value] of source(ref, "envFrom") ?? []) {
@@ -232,15 +232,15 @@ export function containerStrings(objects, { namespace: appliedIn, sources = conf
         }
       }
       for (const e of list(c.env)) {
-        if (!isTable(e) || typeof e.name !== "string") continue;
+        if (!isRecord(e) || typeof e.name !== "string") continue;
         // Whatever this entry turns out to be, it replaces an earlier one.
         env.delete(e.name);
         if (typeof e.value === "string") {
           env.set(e.name, { value: expand(e.value, env), where: `env ${e.name}` });
           continue;
         }
-        const keyRef = isTable(e.valueFrom?.secretKeyRef) ? { ...e.valueFrom.secretKeyRef, kind: "Secret" }
-          : isTable(e.valueFrom?.configMapKeyRef) ? { ...e.valueFrom.configMapKeyRef, kind: "ConfigMap" } : null;
+        const keyRef = isRecord(e.valueFrom?.secretKeyRef) ? { ...e.valueFrom.secretKeyRef, kind: "Secret" }
+          : isRecord(e.valueFrom?.configMapKeyRef) ? { ...e.valueFrom.configMapKeyRef, kind: "ConfigMap" } : null;
         if (!keyRef) continue;
         const value = source(keyRef, `env ${e.name}`, e.name)?.get(keyRef.key);
         if (typeof value === "string") {

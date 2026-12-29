@@ -14,7 +14,6 @@ import {
   claimAnswers,
   claimBeneath,
   claimSegments,
-  covers,
   FIXED_MOUNTS,
   hostProblem,
   pathBeneath,
@@ -255,7 +254,13 @@ describe("each route matches a request when one of its claims answers it", () =>
 
 // ── Which claims a request reaches ─────────────────────────────────────────
 
-describe("covers", () => {
+const answerer = (name: string, ...claims: Claim[]): Answerer => ({ name, claims });
+
+/** Whether `earlier` take every pathname `pathname` takes, so that no request reaches a claim to it after theirs. */
+const covers = (earlier: readonly string[], pathname: string): boolean =>
+  unreachable([answerer("earlier", ...earlier.map(any)), answerer("later", any(pathname))]) !== undefined;
+
+describe("a claim the ones before it cover", () => {
   it.each([
     [["/*"], "/a", true],
     [["/a", "/a/*"], "/a/:p", true],
@@ -303,8 +308,6 @@ describe("covers", () => {
 });
 
 describe("unreachable", () => {
-  const answerer = (name: string, ...claims: Claim[]): Answerer => ({ name, claims });
-
   it("finds a claim an earlier answerer takes in full, and names who takes it", () => {
     const first = answerer("first", { methods: ["GET"], pathname: "/a" });
     const second = answerer("second", { methods: ["GET"], pathname: "/a" });

@@ -383,7 +383,7 @@ export async function main(argv, deps = {}) {
         if (removed.length > 0) log(`cloister cluster generate: removed ${relative(removed).join(", ")}, which cluster.toml no longer renders`);
       }
       // --check asks whether the files are current, and this is no answer to it.
-      if (!args.check && result.noLease) errLog(`cloister cluster generate: ${result.noLease}`);
+      if (!args.check) for (const note of result.notes) errLog(`cloister cluster generate: ${note}`);
       return 0;
     } catch (error) {
       errLog(`cloister cluster generate: ${error.message}`);
@@ -525,10 +525,10 @@ export async function main(argv, deps = {}) {
     // The bundle that runs the gateway is given gateway/, which must be what
     // cluster.toml renders now, as the compose file must (ADR-0090 §4).
     let stale;
-    let noLease = null;
+    let notes = [];
     try {
       const { gatewayDrift } = await import("../lib/cluster/generate.mjs");
-      ({ stale, noLease } = await gatewayDrift({ root, env: deps.env ?? process.env }));
+      ({ stale, notes } = await gatewayDrift({ root, env: deps.env ?? process.env }));
     } catch (error) {
       stale = [error.message];
     }
@@ -537,7 +537,7 @@ export async function main(argv, deps = {}) {
       errLog("cloister cluster up: nothing was started");
       return 1;
     }
-    if (noLease !== null) errLog(`cloister cluster up: ${noLease}`);
+    for (const note of notes) errLog(`cloister cluster up: ${note}`);
     const { composeUp } = await import("../lib/cluster/compose-up.mjs");
     return await composeUp(
       { root, file, compose, detach: args.detach, locked: args.locked },

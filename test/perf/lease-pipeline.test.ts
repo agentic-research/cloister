@@ -171,7 +171,7 @@ describe("lease-pipeline bench (cloister-747d98)", () => {
     const nonce = b64uDecode(SAMPLE_NONCE_B64);
 
     // Pre-build a canonical-bytes buffer so step-5 measures just the
-    // crypto.subtle.verify cost, not bytes assembly (which is step 6 in
+    // crypto.subtle.verify cost, not bytes assembly (which is in step 7 of
     // the pipeline but accounted for separately if it ever matters).
     const canonical = canonicalRequestBytes(
       SAMPLE_METHOD, SAMPLE_URL, String(SAMPLE_TS_MS), nonce, new TextEncoder().encode(SAMPLE_BODY_JSON),
@@ -262,11 +262,11 @@ describe("lease-pipeline bench (cloister-747d98)", () => {
         method: "tools/call", params: SAMPLE_PARAMS, tsMs: HAPPY_NOW_MS, certB64,
       });
       const r = await verifyAndUpsertLease({
-        policy: GOLDEN_POLICY, req: signed.request, body: signed.body,
-        need: requestNeed("tools/call", SAMPLE_PARAMS),
+        policy: GOLDEN_POLICY, req: signed.request, maxBytes: signed.body.byteLength,
+        asks: { method: "tools/call", need: requestNeed("tools/call", SAMPLE_PARAMS) },
         env, bundle, nowMs: HAPPY_NOW_MS,
       });
-      if ("code" in r) throw new Error(`warmup pipeline failed: ${r.code} ${r.message}`);
+      if (r.kind !== "pass") throw new Error(`warmup pipeline failed: ${JSON.stringify(r)}`);
     }
     for (let i = 0; i < PIPELINE_N; i++) {
       await resetTrustStore();
@@ -275,12 +275,12 @@ describe("lease-pipeline bench (cloister-747d98)", () => {
       });
       const t0 = performance.now();
       const r = await verifyAndUpsertLease({
-        policy: GOLDEN_POLICY, req: signed.request, body: signed.body,
-        need: requestNeed("tools/call", SAMPLE_PARAMS),
+        policy: GOLDEN_POLICY, req: signed.request, maxBytes: signed.body.byteLength,
+        asks: { method: "tools/call", need: requestNeed("tools/call", SAMPLE_PARAMS) },
         env, bundle, nowMs: HAPPY_NOW_MS,
       });
       pipelineSamples.push(performance.now() - t0);
-      if ("code" in r) throw new Error(`measure pipeline failed: ${r.code} ${r.message}`);
+      if (r.kind !== "pass") throw new Error(`measure pipeline failed: ${JSON.stringify(r)}`);
     }
     pipelineSamples.sort((a, b) => a - b);
     const pipP50 = percentile(pipelineSamples, 50);

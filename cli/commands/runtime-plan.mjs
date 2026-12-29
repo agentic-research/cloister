@@ -31,7 +31,6 @@ import { lazyGuestPlatform, queryPlatformAdmits } from "../lib/runtime/guest-pla
 import { placedEnvRows } from "../lib/cluster/hosts.mjs";
 import { hostStart } from "../lib/cluster/worker-connections.mjs";
 import {
-  DEFAULT_CHANNEL_DIR,
   checkableBundle,
   URL_SCHEMES,
   connectionKey,
@@ -44,6 +43,7 @@ import {
 } from "../lib/cluster/connections.mjs";
 import { workspaceAccess } from "../lib/cluster/workspace.mjs";
 import { STATE_PATH, stateName } from "../lib/cluster/state.mjs";
+import { EXECUTION_MODES, NO_GRANT } from "../lib/cluster/isolation.mjs";
 import { CPU_PERIOD_US, bundleLimits, cpuQuotaUs } from "../lib/cluster/limits.mjs";
 
 /**
@@ -72,14 +72,14 @@ function stateRefusalForPlan(bundle, mode) {
 /**
  * The options a launch plan is built with, checked: each path the plan
  * commits to is absolute and spelled one way. `runtime plan` gives what its
- * declaration parsed (cli/surface.mjs, parsed by cli/commands/runtime.mjs),
- * and `cluster up` gives its own. An absent --env, --channel-dir, --dir or
- * --control-socket takes the default the declaration states.
+ * command line parsed to, with the defaults its declaration states
+ * (cli/surface.mjs), and `cluster up` gives its own. A control socket not
+ * given is the bundle's.
  *
- * @param {{bundle: string, workspace: string, controlSocket?: string, env?: string, channelDir?: string, dir?: string, output?: string}} given
+ * @param {{bundle: string, workspace: string, env: string, channelDir: string, controlSocket?: string, dir?: string, output?: string}} given
  */
 export function planOptions(given) {
-  const { bundle, workspace } = given;
+  const { bundle, workspace, env, channelDir, dir } = given;
   if (!isAbsolute(workspace)) throw new Error("--workspace must be absolute");
   if (!isCanonicalAbsolutePath(workspace)) {
     throw new Error(`--workspace must be a canonical absolute path: ${CANONICAL_PATH_RULE}`);
@@ -89,14 +89,13 @@ export function planOptions(given) {
   if (!isCanonicalAbsolutePath(controlSocket)) {
     throw new Error(`--control-socket must be a canonical absolute path: ${CANONICAL_PATH_RULE}`);
   }
-  const channelDir = given.channelDir ?? DEFAULT_CHANNEL_DIR;
   if (!isAbsolute(channelDir)) throw new Error("--channel-dir must be absolute");
   // The confinement digest commits to each grant's path string, so the
   // directory each socket is named in is spelled one way only.
   if (!isCanonicalAbsolutePath(channelDir)) {
     throw new Error(`--channel-dir must be a canonical absolute path: ${CANONICAL_PATH_RULE}`);
   }
-  const opts = { bundle, workspace, controlSocket, env: given.env ?? "local", channelDir, dir: given.dir ?? "." };
+  const opts = { bundle, workspace, controlSocket, env, channelDir, dir };
   if (given.output !== undefined) {
     if (!isAbsolute(given.output)) throw new Error("--output must be absolute");
     if (!isCanonicalAbsolutePath(given.output)) {
@@ -109,7 +108,8 @@ export function planOptions(given) {
 
 /**
  * Lower one bundle of an ALREADY VALIDATED cluster (the `parseTomlToCluster`
- * shape: `kind` is `{ external: {...} }`, confinement normalized).
+ * shape: `kind` is `{ external: {...} }`), with the
+ * options `planOptions` checked and what the plan asks of the host.
  */
 export function buildLaunchPlan(cluster, lock, options) {
   const bundle = (cluster?.bundles ?? []).find((candidate) => candidate.name === options.bundle);
@@ -119,9 +119,9 @@ export function buildLaunchPlan(cluster, lock, options) {
     throw new Error(`bundle ${JSON.stringify(options.bundle)} is not an external bundle`);
   }
 
-  if (!["microvm", "process"].includes(external.executionMode)) {
+  if (!EXECUTION_MODES.includes(external.executionMode)) {
     throw new Error(
-      `bundle ${JSON.stringify(options.bundle)} requires executionMode = "microvm" or "process"`,
+      `bundle ${JSON.stringify(options.bundle)} requires executionMode = ${EXECUTION_MODES.map((mode) => JSON.stringify(mode)).join(" or ")}`,
     );
   }
   // A declared state is given by every placement or refused by name
@@ -162,22 +162,12 @@ export function buildLaunchPlan(cluster, lock, options) {
     ? microvmRootfs(lock, pin, options)
     : oci.digest;
 
-  // Defense in depth: parseTomlToCluster already refuses this. §6 grants come
-  // only from declared ports and connections, never from the plan's input.
-  if (bundle.confinement?.unixSocket !== undefined) {
-    throw new Error(
-      `bundle ${JSON.stringify(options.bundle)} carries confinement.unixSocket; §6 grants ` +
-        `are derived from ports and connections, never written by hand`,
-    );
-  }
-
   // ADR-0069 / ADR-0070 §4 (cloister-991e65): declared ports + connections
   // lower to confinement/v1 §6 grants. The declarations were checked by
-  // parseTomlToCluster; lowerChannelGrants keeps its own refusals as defense
+  // parseTomlToCluster; lowerChannels keeps its own refusals as defense
   // in depth.
   const bundles = cluster.bundles.map(checkableBundle);
-  const env = options.env ?? "local";
-  const channelDir = options.channelDir ?? DEFAULT_CHANNEL_DIR;
+  const { env, channelDir } = options;
   const { grants, dials } = lowerChannels(bundles, cluster.connections ?? [], { bundle: bundle.name, env, channelDir });
   // A microvm → kubernetes edge also lowers to a connections/v1 entry for
   // LLO's broker (cloister-55424e); the §6 connect grant above names the same
@@ -198,12 +188,10 @@ export function buildLaunchPlan(cluster, lock, options) {
       return options.nodePortReader({ bundles, env, readManifest: options.readManifest })(targetName, portName);
     },
   });
-  const baseConfinement = bundle.confinement;
-  // The key is added only when there is a grant, so a plan for a bundle with
-  // no declarations is byte-identical to one emitted before this lowering.
-  const confinement = grants.length > 0
-    ? { ...baseConfinement, unixSocket: { allow: grants } }
-    : baseConfinement;
+  // The plan grants what it derives and nothing else (ADR-0078 §9). The key is
+  // added only when there is a grant, so a plan for a bundle with no
+  // declarations is byte-identical to one emitted before this lowering.
+  const confinement = grants.length > 0 ? { ...NO_GRANT, unixSocket: { allow: grants } } : NO_GRANT;
 
   // A bundle that names a Worker has no variable for a connection: each row
   // bound to one is a service binding in its host's workerd config. One

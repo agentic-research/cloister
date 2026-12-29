@@ -160,7 +160,9 @@ Reusing it as the DO instance name keeps the manifest minimal and
 makes the binding-to-bundle mapping discoverable by reading any
 bundle's declaration. *(Superseded — see Amendment 2026-05-18 (X-3)
 below; the cycle finding redirected the seam from `Bundle.name` to a
-new route-level `VaultProxySpec.bundleIdName` field.)*
+new route-level `VaultProxySpec.bundleIdName` field. Corrected
+2026-12-29: the parser refuses two bundles of one name
+(`cli/lib/cluster/toml-to-cluster.mjs`), and no lint does.)*
 
 ## Consequences
 
@@ -245,12 +247,15 @@ Resolution: PR #55 added a new route-level field, `VaultProxySpec.bundleIdName
 threads it through `VaultProxyRouteDeps.bundleIdName` to
 `VaultDoCredentialStore`'s `idFromName(...)` call. Empty / unset
 defaults to `"router"` for back-compat with the single-bundle deploys
-that shipped before X-3. A future `lint:vault-proxy-bundle-id-name`
-rule will fail the build if two `vaultProxy` routes resolve to the
-same effective `bundleIdName`. This supersedes the "no new manifest
-field" claim in the Decision + Consequences sections above; the rest
-of this ADR (per-bundle DO instances as the binding-layer seam,
-composite SQL PK as defense-in-depth, migration-with-ADR-0018) stands.
+that shipped before X-3. *(Corrected 2026-12-29. This announced a lint
+rule against two `vaultProxy` routes that resolve to one name. None is
+needed: every `vaultProxy` route claims `/vault/proxy`, so the second
+answers nothing, and `checkGateway` (`src/manifest/check.ts`) refuses
+it. A gateway has one such route, and one name.)* This supersedes the
+"no new manifest field" claim in the Decision + Consequences sections
+above; the rest of this ADR (per-bundle DO instances as the
+binding-layer seam, composite SQL PK as defense-in-depth,
+migration-with-ADR-0018) stands.
 
 See threat-model §18 row 18.3 + `docs/security/adversarial-cycles/2026-05-18.md`
 for the cycle finding and the full close-out.

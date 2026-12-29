@@ -13,8 +13,6 @@
 // names the bundle the input runs in, and `inputHosts` is the one function
 // that reads it.
 
-import { declaredDimensions } from "./confinement.mjs";
-
 const text = (v) => (typeof v === "string" ? v : "");
 
 /**
@@ -406,10 +404,8 @@ export function assertHosts(bundles) {
         : null;
       if (why) throw new Error(`${who} and its host "${name}" ${why} (ADR-0089 §3)`);
       // What only a process has.
-      const facet = declaredDimensions(b.confinement).map((d) => `confinement.${d}`);
       const only = (b.placements ?? []).length > 0 ? "a placement row. It runs wherever its host is placed"
         : b.perTenant === true ? "perTenant. Its host is what runs once per tenant"
-        : facet.length > 0 ? `${facet.join(" and ")}. A confinement facet confines a process`
         : null;
       if (only) throw new Error(`${who} and declares ${only}, and "${name}" is the process: declare it there (ADR-0089 §3)`);
     }
@@ -452,9 +448,11 @@ export const RETIRED_TENANCY = Object.freeze({
  * bundle's tier or from the order bundles are declared in.
  *
  * The one reading of an input's host, for the parser, the compose emitter
- * and lint Inv 6, 7 and 10. `problems` says, by input and key, what a
- * declaration cannot mean: a key §5 retired, a host that is no bundle, and
- * inputs that say they share a host and do not run in one.
+ * and lint Inv 7 and 10. `problems` says, by input and key, what a
+ * declaration cannot mean, and the parser refuses it: a key §5 retired, a
+ * host that is no bundle, inputs that say they share a host and do not run in
+ * one, and an input that says it is of another tier than its host's
+ * (ADR-0030 §A5).
  *
  * @param {Array<object>} inputs validated inputs (the zod shape)
  * @param {Array<object>} bundles validated bundles
@@ -502,6 +500,22 @@ export function inputHosts(inputs, bundles) {
         );
       }
     }
+  }
+  // An input's tier is its host's: trustedTier is said of an input that runs
+  // in a hypervisor-tier bundle, and of no other.
+  const tiers = new Map(bundles.map((b) => [b.name, b.tier]));
+  for (const input of inputs) {
+    if (unread.has(input.name)) continue; // its host is refused above, by name
+    const host = hosts.get(input.name);
+    const trusted = input.tenancy?.trustedTier === true;
+    if (trusted === (host !== undefined && tiers.get(host) === "hypervisor")) continue;
+    problems.push(
+      trusted
+        ? `${at(input)} trustedTier = true, and "${input.name}" ${runsIn(input.name)}${host === undefined ? "" : ", which is of the cluster tier"}. ` +
+            `An input's tier is its host's: name the hypervisor-tier bundle it runs in as its host, or remove trustedTier (ADR-0030 §A5)`
+        : `"${input.name}" ${runsIn(input.name)}, which is of the hypervisor tier, and ${at(input)} does not say so. ` +
+            `An input's tier is its host's: write trustedTier = true, or run the input in a cluster-tier bundle (ADR-0030 §A5)`,
+    );
   }
   const byHost = new Map();
   for (const [input, host] of hosts) byHost.set(host, [...(byHost.get(host) ?? []), input]);

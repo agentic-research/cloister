@@ -577,7 +577,7 @@ task cluster:toml cluster:ts               # the cluster's generated files, then
 operator runs in their own cluster directory. It parses your edit, validates
 it against `ClusterSchema`, rewrites `cluster.toml` in canonical form
 (alphabetical key order within tables, integer normalization like
-`httpPort = 9_999`, bundle-group placement), and regenerates the gateway's
+`port = 9_999`, bundle-group placement), and regenerates the gateway's
 directory, `gateway/` (its declaration, `gateway.json`, and the workerd config
 its image serves, `config.capnp`,
 [ADR-0090](docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)),
@@ -767,7 +767,10 @@ task smoke
 ```
 
 The script (`dev/e2e-smoke.sh`) runs the gateway in dev mode with no
-authority, so the lease gate is off, and leyline with `--mcp-no-auth`.
+authority, so the lease gate is off, and leyline with `--mcp-no-auth`. It
+takes `leyline` from `LEYLINE`, or else from the debug build of a
+ley-line-open checkout beside this one, and `mache` from `MACHE`, or else from
+your `PATH`.
 
 If you'd rather drive it manually with
 `leyline daemon --mcp-port 8384 --mcp-no-auth`,
@@ -857,6 +860,13 @@ holds. A page it does not name gets 403 at `/mcp`, and the gateway's log says
 which origin asked
 ([ADR-0015](docs/adr/0015-mcp-spec-alignment.md), amended 2026-12-26). A page
 it names needs a lease as every other client does.
+
+**Put a rate limit in front of a gateway others can reach**: a rate limiting
+rule on Cloudflare, or a limit in the proxy it stands behind. The gateway counts
+no request before it has checked its lease. After that the vault holds each peer
+to a budget of its own, and no other route does
+([ADR-0053](docs/adr/0053-lease-gate-authority-resolution.md), amended
+2026-12-28).
 
 **Give the Interlace lease gate its authority** (ADR-0007). The gate
 always enforces, and with no authority it fails closed (`-32005 CA bundle
