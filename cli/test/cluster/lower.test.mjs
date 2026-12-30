@@ -586,12 +586,13 @@ test("the kind smoke's cluster.toml lowers and passes cluster k8s, with the grap
     // The smoke runs what `cluster k8s` says to run: its cluster is created
     // from the kind config written beside the directories, and the script
     // written there applies each one. The smoke names no namespace itself.
-    assert.deepEqual(checked.run, ["apply.sh", "kind.conf"]);
+    assert.deepEqual(checked.run, ["apply.sh", "leftovers.sh", "kind.conf"]);
     assert.ok(
       smokeScript().includes('kind create cluster --name "$CLUSTER_NAME" --config "$WORK/k8s/kind.conf"'),
       "dev/lowered-kind.sh does not create its cluster from the kind.conf cluster k8s writes",
     );
     assert.ok(smokeScript().includes('sh "$WORK/k8s/apply.sh" --context "$CONTEXT"'), "dev/lowered-kind.sh does not apply with the apply.sh cluster k8s writes");
+    assert.ok(smokeScript().includes('must_be_left "$WORK/k8s" ""'), "dev/lowered-kind.sh does not ask the leftovers.sh cluster k8s writes");
     assert.ok(!/apply -n/.test(smokeScript()), "dev/lowered-kind.sh applies a directory in a namespace it chose");
     // caller by an env binding, probe by a literal address in an argument, and
     // reader by the value of a Secret that is in a file of its own. caller's
@@ -605,7 +606,7 @@ test("the kind smoke's cluster.toml lowers and passes cluster k8s, with the grap
     ]);
     // Nothing is written for that Service: no directory, no policy and no copy
     // of the operator's file. The smoke applies the file itself.
-    assert.deepEqual(readdirSync(join(dir, "k8s")).sort(), ["apply.sh", "caller", "kind.conf", "probe", "published", "reader", "server", "stranger", "values"]);
+    assert.deepEqual(readdirSync(join(dir, "k8s")).sort(), ["apply.sh", "caller", "kind.conf", "leftovers.sh", "probe", "published", "reader", "server", "stranger", "values"]);
     assert.ok(smokeScript().includes('k apply -f "$WORK/ledger.yaml"'), "dev/lowered-kind.sh does not apply the Service cloister does not place");
     // The smoke's claims, as policy: caller, probe and reader are admitted, and stranger is not.
     const policy = readFileSync(join(dir, "k8s/server/20-networkpolicy.yaml"), "utf8");
@@ -715,17 +716,19 @@ function asKubeletStarts(container) {
   return { cmdline: procBytes(argv), environ: procBytes([...declared, ...given].map((name) => `${name}=${environment.get(name)}`)) };
 }
 
-test("once the kind smoke's cluster.toml declares less, what it no longer does is admitted by no policy", async () => {
+test("once the kind smoke's cluster.toml declares less, what it no longer does is admitted by no policy, and the bundle it took out has no directory", async () => {
   await inCopyOf(KIND_SMOKE, async (dir) => {
     await lowerDir({ root: dir, env: "local" });
     asTheKindSmokeEdits(dir);
     const policiesOf = (out, bundle) => objectsIn(readFileSync(join(dir, out, bundle, "20-networkpolicy.yaml"), "utf8"));
-    await emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s"), failOn: STRICT });
+    const before = await emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s"), failOn: STRICT });
     declareLess(dir);
     // Every other manifest stands, and published's Service publishes no node port now.
     assert.deepEqual((await lowerDir({ root: dir, env: "local" })).written, ["published.yaml"]);
     const again = await emitK8sDir({ root: dir, env: "local", out: join(dir, "again"), failOn: STRICT });
     assert.deepEqual(again.bridged, []);
+    assert.deepEqual(again.applies, before.applies.filter(({ bundle }) => bundle !== "values"));
+    assert.equal(again.applies.length, before.applies.length - 1);
     // Each policy has the name it had, so applying the directories again replaces it.
     const names = (out) => ["published", "reader"].map((bundle) => policiesOf(out, bundle).map((p) => p.metadata.name));
     assert.deepEqual(names("again"), names("k8s"));
@@ -739,6 +742,7 @@ test("once the kind smoke's cluster.toml declares less, what it no longer does i
       'sh "$WORK/again/apply.sh" --context "$CONTEXT"',
       'default pod/passer-by "$PUBLISHED" & held+=("$!")',
       'reader deployment/reader "$outside:8080" & held+=("$!")',
+      `must_be_left "$WORK/again" 'bundle "values" in namespace "values"'`,
     ]) assert.ok(smokeScript().includes(line), `dev/lowered-kind.sh does not run: ${line}`);
   });
 });

@@ -920,7 +920,8 @@ would go on being held by the policy an earlier run wrote.
 **It is one object for a bundle, not one for each connection**, for the same
 reason. A connection taken out of `cluster.toml` is refused as soon as its
 caller's directory is applied again, though the policy that admits it at the
-other end stays on the cluster until somebody deletes it.
+other end stays on the cluster until somebody deletes it. *Amended 2026-12-30:*
+that one is replaced as well, by the amendment below.
 
 **What was `none` stays `none`.** An undeclared bundle is now refused, at its own
 end, a Knative Service, a Service cloister does not place and a port a microvm
@@ -950,6 +951,59 @@ by the rules the API gives (`kubectl explain networkpolicy.spec`), which of 24
 calls go through. The kind jobs make such calls on a cluster, from bundles and
 from a pod that is no bundle's (`dev/lowered-kind.sh`). Of those they see
 refused, seven went through over the code before this amendment (tried on
+2026-12-30).
+
+**Amendment (2026-12-30): who may call a bundle is one policy too.** `cluster
+k8s` wrote a NetworkPolicy for each connection into a kubernetes bundle, and
+named it for the connection: `cloister-allow-<from>-<name>`, or
+`cloister-bridge-<from>-<name>` for one a microvm bundle declares. Three things
+came of that, each seen on a kind cluster on 2026-12-30:
+
+- A connection taken out of `cluster.toml` went on being admitted at the bundle
+  it had reached, since `kubectl apply` removes no object it is no longer given.
+- Two connections could be given one name. Bundle `a`'s connection `b-c` and
+  bundle `a-b`'s connection `c` were both `cloister-allow-a-b-c`, so the second
+  policy replaced the first, and `a`'s call was refused.
+- A connection may have a name that Kubernetes takes in no object's name. One
+  called `Orders DB_1` stopped `apply.sh`.
+
+So who may call a bundle is one object, `cloister-admits-<bundle>`, as what its
+pods may call is. It selects the pods the bundle's Service does, or every pod of
+the namespace where the bundle has no Service. It has a rule for each connection
+into the bundle, and is written with none where nothing connects. So applying a
+bundle's directory replaces the one before: what is declared no more is refused,
+and nothing has to be deleted.
+
+- A rule has no name of its own, so the annotation `cloister.art/admits` says
+  which connection each is for, in their order.
+- Every policy has the label `cloister.art/bundle`, whose value is the bundle it
+  is written for.
+- The default deny is still an object of its own. It selects every pod of the
+  namespace, and this one the Service's alone.
+
+Nothing replaces the policies an earlier `cluster k8s` wrote for a connection, so
+an operator deletes those, once.
+
+Rejected:
+
+- **Delete what is declared no more when the directories are applied.** Only the
+  cluster knows what an earlier run wrote, so `apply.sh` would have to ask it. A
+  directory is also applied by hand, or by what syncs a cluster from a
+  repository. An object that replaces the one before asks nothing of whoever
+  applies it.
+- **A name for each connection that no two share**, from a digest of it for
+  example. That ends the second and the third, and not the first.
+- **One object for both directions**, since a NetworkPolicy may say who calls its
+  pods and what they call. The two select different pods: a caller is admitted to
+  the Service's, and every pod of the bundle's namespace is held to what the
+  bundle declares.
+
+`cli/test/cluster/pod-calls.test.mjs` works out which calls go through once the
+objects of one run are applied over another's, and holds that each of two
+connections whose names join alike is admitted. The kind job takes a connection
+and a way out from `cluster.toml` while the cluster runs, applies what `cluster
+k8s` then writes, and tries both calls again (`dev/lowered-kind.sh`). Over the
+code before this amendment the first of them still went through (tried on
 2026-12-30).
 
 ## Rails shipped with the implementation
@@ -1025,9 +1079,9 @@ refused, seven went through over the code before this amendment (tried on
   - adds a Namespace named after the bundle, unless the manifest declares it,
     and refuses objects in any other namespace;
   - adds a default-deny-ingress NetworkPolicy;
-  - adds one NetworkPolicy per declared kubernetes ↔ kubernetes connection,
-    admitting the source namespace + source Service selector to the target
-    Service selector on the Service's `targetPort`, TCP;
+  - adds one NetworkPolicy with a rule for each connection into the bundle (§4
+    amendment of 2026-12-30), admitting the source namespace + source Service
+    selector to the target Service selector on the Service's `targetPort`, TCP;
   - adds one NetworkPolicy on what the bundle's pods may call (§4 amendment of
     2026-12-30), as it does for a bundle placed `knative`;
   - refuses a Service that publishes its ports outside the cluster (type
@@ -1048,8 +1102,9 @@ refused, seven went through over the code before this amendment (tried on
 - Across placements, a microvm bundle may dial a kubernetes bundle
   ([ADR-0072](0072-placements-are-realizers.md) §4, `cloister-55424e`).
   `runtime plan` lowers the edge to a `connections/v1` entry and a connect
-  grant. `cluster k8s` lowers it to a NetworkPolicy admitting the target
-  Service's node port, and `kind.conf` publishes that port on host loopback.
+  grant. `cluster k8s` lowers it to a rule of the target's NetworkPolicy, which
+  admits every source on that port, and `kind.conf` publishes the target
+  Service's node port on host loopback.
   Every edge into the target is `none` (§3 amendment of 2026-12-08), and the
   kind job runs one such edge, with a dial from the host in the broker's place.
   `cluster up` refuses the edge by name until the host runtime starts a run

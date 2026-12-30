@@ -21,6 +21,7 @@ import { ANY_HOST } from "../../lib/cluster/outside.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 import { editYaml, objectIn, objectsIn } from "../fixtures/parsed.mjs";
 
+const CLUSTER = "pod-calls";
 const ENV = "prod";
 const KNATIVE_POD = "serving.knative.dev/service";
 
@@ -59,7 +60,7 @@ const EVERY_POD = { namespaceSelector: {} };
  * bundle's manifest first, as its operator would.
  */
 async function applied(bundles, connections = [], edit = {}) {
-  const cluster = await parseTomlToCluster(stringify({ metadata: { name: "pod-calls", version: "0.0.1" }, bundles, connections }));
+  const cluster = await parseTomlToCluster(stringify({ metadata: { name: CLUSTER, version: "0.0.1" }, bundles, connections }));
   const opts = { bundles: cluster.bundles, connections: cluster.connections, env: ENV, declared: cluster };
   const placed = cluster.bundles.filter((b) => ["kubernetes", "knative"].includes(placementFor(b, ENV)));
   const manifests = new Map(placed.map((b) => {
@@ -67,7 +68,7 @@ async function applied(bundles, connections = [], edit = {}) {
     return [b.name, edit[b.name] === undefined ? text : editYaml(text, edit[b.name])];
   }));
   const { files } = lowerK8s({
-    bundles: cluster.bundles.map(checkableBundle), connections: normalizeConnections(cluster.connections), env: ENV,
+    cluster: cluster.metadata.name, bundles: cluster.bundles.map(checkableBundle), connections: normalizeConnections(cluster.connections), env: ENV,
     readManifest: (path) => manifests.get(path.replace(/\.yaml$/, "")),
   });
   const written = files.filter(({ path }) => path.endsWith("/20-networkpolicy.yaml"));
@@ -86,6 +87,11 @@ async function applied(bundles, connections = [], edit = {}) {
   }));
   return { policies, pods };
 }
+
+/** The labels of each policy written for `bundle`: by whom, and for what. */
+const writtenFor = (bundle) => ({
+  "app.kubernetes.io/managed-by": "cloister", "cloister.art/cluster": CLUSTER, "cloister.art/env": ENV, "cloister.art/bundle": bundle,
+});
 
 /** The one policy on what bundle `name`'s pods may call. */
 function callsOf({ policies }, name) {
@@ -183,7 +189,7 @@ test("a kubernetes bundle's pods may call its own, those of each namespace its c
   const policy = (name, ...reached) => ({
     apiVersion: "networking.k8s.io/v1",
     kind: "NetworkPolicy",
-    metadata: { name: `cloister-calls-${name}`, namespace: name, labels: { "app.kubernetes.io/managed-by": "cloister", "cloister.art/bundle": name } },
+    metadata: { name: `cloister-calls-${name}`, namespace: name, labels: writtenFor(name) },
     spec: { podSelector: {}, policyTypes: ["Egress"], egress: [{ to: [OWN, ...reached.map(podsOf)] }, NAMES] },
   });
   assert.deepEqual(callsOf(written, "app"), policy("app", "cache", "db", "ops"));
@@ -212,7 +218,7 @@ test("a knative bundle's policy holds its own Service's pods, in the namespace t
   assert.deepEqual(shared, {
     apiVersion: "networking.k8s.io/v1",
     kind: "NetworkPolicy",
-    metadata: { name: "cloister-calls-web", namespace: "platform", labels: { "app.kubernetes.io/managed-by": "cloister", "cloister.art/bundle": "web" } },
+    metadata: { name: "cloister-calls-web", namespace: "platform", labels: writtenFor("web") },
     // The namespace may hold what is no bundle's, so its other pods are not admitted either. It calls nobody, so no rule names a pod.
     spec: { podSelector: { matchLabels: { [KNATIVE_POD]: "web" } }, policyTypes: ["Egress"], egress: [NAMES] },
   });
@@ -273,16 +279,20 @@ test("what cluster.toml declares no more is refused once its directories are app
 test("every connection into a bundle is admitted, whatever each is called", async () => {
   // a's "b-c" and a-b's "c" are one text once joined, and Kubernetes takes neither of the other two in a name.
   const NAMES_TAKEN = [["a", "b-c"], ["a-b", "c"], ["d", "Orders DB_1"], ["e", 'the "main" one; from "a"']];
-  const { policies, pods } = await applied([...NAMES_TAKEN.map(([name]) => bundle(name)), bundle("db")], NAMES_TAKEN.map(([from, name]) => to(from, "db", name)));
-  for (const [from] of NAMES_TAKEN) assert.equal(goesThrough(onCluster({ policies }), pods[from], pods.db, 8080), true, from);
+  const connections = [to("vm", "db"), ...NAMES_TAKEN.map(([from, name]) => to(from, "db", name))];
+  const { policies, pods } = await applied([guest("vm"), ...NAMES_TAKEN.map(([name]) => bundle(name)), bundle("db")], connections, { db: nodePort("db") });
+  // The dial through db's node port admits every source at that port, so each caller's own rule is looked at without it.
+  const byPods = policies.map((p) => (p.spec.ingress === undefined ? p : { ...p, spec: { ...p.spec, ingress: p.spec.ingress.filter((rule) => rule.from !== undefined) } }));
+  for (const [from] of NAMES_TAKEN) assert.equal(goesThrough(onCluster({ policies: byPods }), pods[from], pods.db, 8080), true, from);
   // An object's name is a DNS subdomain, and no two objects of a namespace share one.
   for (const { metadata } of policies) assert.match(metadata.name, /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/);
   assert.equal(onCluster({ policies }).length, policies.length);
   // The policy says which connection each of its rules is for, in their order.
   const { metadata, spec } = policies.find((p) => p.metadata.name === "cloister-admits-db");
   assert.equal(metadata.annotations["cloister.art/admits"],
-    'connection "b-c" from "a"; connection "c" from "a-b"; connection "Orders DB_1" from "d"; connection "the \\"main\\" one; from \\"a\\"" from "e"');
-  assert.deepEqual(spec.ingress.map(({ from }) => from[0].namespaceSelector), NAMES_TAKEN.map(([from]) => podsOf(from).namespaceSelector));
+    'connection "b-c" from "a"; connection "c" from "a-b"; connection "Orders DB_1" from "d"; connection "the \\"main\\" one; from \\"a\\"" from "e"; ' +
+    'connection "db" from "vm", through a node port');
+  assert.deepEqual(spec.ingress.map(({ from }) => from?.[0].namespaceSelector), [...NAMES_TAKEN.map(([from]) => podsOf(from).namespaceSelector), undefined]);
 });
 
 test("a Worker's connection is its host's pods' to call", async () => {

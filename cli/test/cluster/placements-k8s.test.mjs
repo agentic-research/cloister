@@ -45,9 +45,18 @@ const MANIFESTS = {
   "orders.yaml": readFileSync(join(DEMO, "orders.yaml"), "utf8"),
 };
 
+/** The labels of each policy written for `bundle` of the demo: by whom, and for what. */
+const writtenFor = (bundle) => ({
+  "app.kubernetes.io/managed-by": "cloister",
+  "cloister.art/cluster": "dolt-grpc-demo",
+  "cloister.art/env": "local",
+  "cloister.art/bundle": bundle,
+});
+
 async function emit(toml = DEMO_TOML, manifests = MANIFESTS, env = "local") {
   const cluster = await parseTomlToCluster(toml);
   return lowerK8s({
+    cluster: cluster.metadata.name,
     bundles: cluster.bundles.map(checkableBundle),
     connections: cluster.connections,
     env,
@@ -197,20 +206,19 @@ test("cluster k8s: files, unchanged manifests, and the exact NetworkPolicy objec
   assert.equal(byPath["dolt/10-dolt.yaml"], MANIFESTS["dolt.yaml"]);
   assert.equal(byPath["orders/10-orders.yaml"], MANIFESTS["orders.yaml"]);
 
-  const managed = { "app.kubernetes.io/managed-by": "cloister" };
   assert.deepEqual(docs(byPath["dolt/00-namespace.yaml"]), [
-    { apiVersion: "v1", kind: "Namespace", metadata: { name: "dolt", labels: managed } },
+    { apiVersion: "v1", kind: "Namespace", metadata: { name: "dolt", labels: { "app.kubernetes.io/managed-by": "cloister" } } },
   ]);
   const deny = (ns) => ({
     apiVersion: "networking.k8s.io/v1",
     kind: "NetworkPolicy",
-    metadata: { name: "cloister-default-deny-ingress", namespace: ns, labels: { ...managed, "cloister.art/bundle": ns } },
+    metadata: { name: "cloister-default-deny-ingress", namespace: ns, labels: writtenFor(ns) },
     spec: { podSelector: {}, policyTypes: ["Ingress"] },
   });
   const calls = (ns, ...reached) => ({
     apiVersion: "networking.k8s.io/v1",
     kind: "NetworkPolicy",
-    metadata: { name: `cloister-calls-${ns}`, namespace: ns, labels: { ...managed, "cloister.art/bundle": ns } },
+    metadata: { name: `cloister-calls-${ns}`, namespace: ns, labels: writtenFor(ns) },
     spec: {
       podSelector: {},
       policyTypes: ["Egress"],
@@ -226,7 +234,7 @@ test("cluster k8s: files, unchanged manifests, and the exact NetworkPolicy objec
       apiVersion: "networking.k8s.io/v1",
       kind: "NetworkPolicy",
       metadata: {
-        name: "cloister-admits-dolt", namespace: "dolt", labels: { ...managed, "cloister.art/bundle": "dolt" },
+        name: "cloister-admits-dolt", namespace: "dolt", labels: writtenFor("dolt"),
         annotations: { "cloister.art/admits": 'connection "orders-db" from "orders"' },
       },
       spec: {
@@ -254,7 +262,7 @@ test("cluster k8s: files, unchanged manifests, and the exact NetworkPolicy objec
     {
       apiVersion: "networking.k8s.io/v1",
       kind: "NetworkPolicy",
-      metadata: { name: "cloister-admits-orders", namespace: "orders", labels: { ...managed, "cloister.art/bundle": "orders" } },
+      metadata: { name: "cloister-admits-orders", namespace: "orders", labels: writtenFor("orders") },
       spec: { podSelector: { matchLabels: { app: "orders" } }, policyTypes: ["Ingress"] },
     },
     calls("orders", "dolt"),
@@ -385,7 +393,7 @@ test("cluster k8s keeps its unlowered-kind refusal as defense in depth", () => {
   ];
   const connections = [{ from: "orders", name: "orders-db", appProtocol: "art.mysql", minStrength: "", targets: [{ env: "local", bundle: "dolt", port: "mysql" }] }];
   assert.throws(
-    () => lowerK8s({ bundles, connections, env: "local", readManifest: () => "" }),
+    () => lowerK8s({ cluster: "demo", bundles, connections, env: "local", readManifest: () => "" }),
     /"dolt" is placed "cloudRun", which is not lowered yet/,
   );
 });
@@ -458,7 +466,7 @@ test("cluster k8s admits a bridged edge by its port alone, in a rule that names 
     metadata: {
       name: "cloister-admits-dolt",
       namespace: "dolt",
-      labels: { "app.kubernetes.io/managed-by": "cloister", "cloister.art/bundle": "dolt" },
+      labels: writtenFor("dolt"),
       annotations: { "cloister.art/admits": 'connection "orders-db" from "orders", through a node port' },
     },
     spec: {
@@ -830,6 +838,7 @@ const KN_MANIFESTS = { "workqueue.yaml": ksvc("workqueue"), "reconciler.yaml": k
 async function lowerKn(toml = knToml(), manifests = KN_MANIFESTS) {
   const cluster = await parseTomlToCluster(toml);
   return lowerK8s({
+    cluster: cluster.metadata.name,
     bundles: cluster.bundles.map(checkableBundle),
     connections: cluster.connections,
     env: "local",
@@ -953,7 +962,7 @@ test("a knative placement without a manifest parses, and `cluster k8s` names wha
   const cluster = await parseTomlToCluster(text);
   assert.equal(cluster.bundles.find((b) => b.name === "reconciler").placements[0].manifest ?? "", "");
   assert.throws(
-    () => lowerK8s({ bundles: cluster.bundles.map(checkableBundle), connections: cluster.connections ?? [], env: "local", readManifest: () => "" }),
+    () => lowerK8s({ cluster: cluster.metadata.name, bundles: cluster.bundles.map(checkableBundle), connections: cluster.connections ?? [], env: "local", readManifest: () => "" }),
     /bundle "reconciler" is placed "knative" for env "local" and names no manifest\. `cloister cluster k8s` works from a manifest: add `manifest = "reconciler\.yaml"`/,
   );
 });
@@ -1010,10 +1019,12 @@ test("cluster k8s on a knative-only cluster writes each bundle's directory and s
       "cloister cluster k8s: wrote <out>/reconciler/10-reconciler.yaml",
       "cloister cluster k8s: wrote <out>/reconciler/20-networkpolicy.yaml",
       "cloister cluster k8s: wrote <out>/apply.sh",
+      "cloister cluster k8s: wrote <out>/leftovers.sh",
       "cloister cluster k8s: wrote <out>/kind.conf",
       "  kubectl apply -n platform -f <out>/workqueue",
       "  kubectl apply -n platform -f <out>/reconciler",
       "  all of them, in that order: sh <out>/apply.sh [arguments for each kubectl apply]",
+      "  the bundles left on the cluster that have no directory here: sh <out>/leftovers.sh [arguments for kubectl get]",
       "  on a new kind cluster (kind 0.32 or newer, with its own node image, enforces the NetworkPolicies):",
       "    kind create cluster --name cloister --config <out>/kind.conf",
       '    (install Knative Serving now: "workqueue", "reconciler" are Knative Services)',
@@ -1549,7 +1560,7 @@ test("a cluster name in a kubernetes bundle's namespace that is not its Service 
 test("a short name in that namespace that matches nothing is still not read: it may be a public host", async () => {
   const short = ordersDialling("https://status.dolt");
   const cluster = await parseTomlToCluster(DEMO_TOML);
-  const { references } = lowerK8s({ bundles: cluster.bundles.map(checkableBundle), connections: cluster.connections, env: "local", readManifest: (p) => ({ ...MANIFESTS, "orders.yaml": short })[p] });
+  const { references } = lowerK8s({ cluster: cluster.metadata.name, bundles: cluster.bundles.map(checkableBundle), connections: cluster.connections, env: "local", readManifest: (p) => ({ ...MANIFESTS, "orders.yaml": short })[p] });
   assert.deepEqual(references, []);
 });
 
@@ -1680,7 +1691,7 @@ test("a short name resolves only in the source's own namespace", async () => {
 
 test("the kubernetes demo: its args name the database, which is the declared connection", async () => {
   const cluster = await parseTomlToCluster(DEMO_TOML);
-  const opts = { bundles: cluster.bundles.map(checkableBundle), connections: cluster.connections, env: "local" };
+  const opts = { cluster: cluster.metadata.name, bundles: cluster.bundles.map(checkableBundle), connections: cluster.connections, env: "local" };
   const { references, unreferenced } = lowerK8s({ ...opts, readManifest: (p) => MANIFESTS[p] });
   assert.deepEqual(references, [
     { bundle: "orders", container: "orders", where: "args", address: "dolt.dolt.svc.cluster.local:3306", to: "dolt", connections: ["orders-db"] },
@@ -1764,7 +1775,7 @@ test("several Knative Services and none named after the bundle is refused, namin
 test("a kubernetes placement reads a List export too", async () => {
   const cluster = await parseTomlToCluster(DEMO_TOML);
   const wrapped = { "dolt.yaml": asList(MANIFESTS["dolt.yaml"]), "orders.yaml": asList(MANIFESTS["orders.yaml"]) };
-  const { files, references } = lowerK8s({ bundles: cluster.bundles.map(checkableBundle), connections: cluster.connections, env: "local", readManifest: (p) => wrapped[p] });
+  const { files, references } = lowerK8s({ cluster: cluster.metadata.name, bundles: cluster.bundles.map(checkableBundle), connections: cluster.connections, env: "local", readManifest: (p) => wrapped[p] });
   assert.equal(files.length, 6);
   assert.deepEqual(references.map((r) => r.connections), [["orders-db"]]);
 });

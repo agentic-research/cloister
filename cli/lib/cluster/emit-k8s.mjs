@@ -44,7 +44,8 @@
 // bundle has a directory to apply.
 //
 // How the directories are run is written beside them, by k8s-run.mjs: the
-// script that applies each one, and a kind cluster they can be applied to.
+// script that applies each one, the one that lists what is left on the cluster
+// and has none, and a kind cluster they can be applied to.
 
 import { basename } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -54,7 +55,7 @@ import { isRecord } from "../../../src/wire/json-object.ts";
 import { yamlStreamText } from "../yaml-text.mjs";
 
 import { addressesIn, clusterService, configSources, containerImages, containerStrings, isObject, nodeNetworking } from "./manifest-addresses.mjs";
-import { MANAGED_BY, POLICY_FILE, admits, callsAny, defaultDeny, knativePods, mayCall } from "./k8s-policies.mjs";
+import { MANAGED_BY, POLICY_FILE, admits, assertLabelled, callsAny, defaultDeny, knativePods, mayCall } from "./k8s-policies.mjs";
 import { callsOutside } from "./outside.mjs";
 import { imageRefProblem, parseImageRef } from "../oci-artifact.mjs";
 import {
@@ -807,6 +808,7 @@ const HANDLED = Object.freeze(["kubernetes", "knative"]);
  * knative-placed one.
  *
  * @param {object} opts
+ * @param {string} opts.cluster  the cluster's name, a label on each policy
  * @param {Array} opts.bundles   checkable bundles (name, ports, placements, executionMode)
  * @param {Array} opts.connections normalized connections
  * @param {string} opts.env
@@ -828,7 +830,8 @@ const HANDLED = Object.freeze(["kubernetes", "knative"]);
  *   them into the notes `cluster k8s` prints). `images` is every image a
  *   container runs, for `--locked`.
  */
-export function lowerK8s({ bundles: declared, connections: all, env, readManifest }) {
+export function lowerK8s({ cluster, bundles: declared, connections: all, env, readManifest }) {
+  assertLabelled({ cluster, env });
   // An edge inside one host is a binding in that host's workerd config: it
   // has no address in a manifest, and no policy admits it (ADR-0089 §4).
   const connections = placedConnections({ bundles: declared, connections: all });
@@ -843,6 +846,9 @@ export function lowerK8s({ bundles: declared, connections: all, env, readManifes
   // same kind here. An edge into or out of another placement is legal in the
   // graph and refused by every emitter until something joins the two.
   const edges = [];
+  // Edges from a microvm bundle, each through the node port of the kubernetes
+  // bundle it reaches (cloister-55424e): no pod of the cluster dials one.
+  const bridged = [];
   // Edges to a Service cloister does not place: nothing is written for them,
   // and what the caller's containers dial is held to them (checkAddresses).
   const serviceEdges = [];
@@ -879,16 +885,17 @@ export function lowerK8s({ bundles: declared, connections: all, env, readManifes
     }
     const toKind = placementFor(bundles.find((b) => b.name === target.bundle), env);
     if (!HANDLED.includes(fromKind) && !HANDLED.includes(toKind)) continue;
-    // A microvm caller reaches a kubernetes target through the target's node
-    // port, through LLO's broker: a bridged edge (cloister-55424e). The target
-    // admits it below (`callersOf`). It is not an in-cluster edge.
-    if (isBridged(fromKind, toKind)) continue;
+    const edge = { name: c.name, from: c.from, dialer, to: target.bundle, port: target.port };
+    if (isBridged(fromKind, toKind)) {
+      bridged.push(edge);
+      continue;
+    }
     // kubernetes and knative share a cluster network, so an edge between
     // them is lowered here: a knative caller is admitted by the kubernetes
     // target's policy, and a kubernetes caller reaches a knative target that
     // has none (ADR-0070 §2 amendment).
     if (!joinable(fromKind, toKind)) refuseCrossPlacement(c, dialer, fromKind, target.bundle, toKind, env);
-    edges.push({ name: c.name, from: c.from, dialer, to: target.bundle, port: target.port });
+    edges.push(edge);
   }
 
   // Each bundle's manifest: every file its placement row names, read and
@@ -1030,42 +1037,43 @@ export function lowerK8s({ bundles: declared, connections: all, env, readManifes
   );
 
   /**
-   * Each connection into kubernetes bundle `info.name`, with the pods that dial
-   * it and the port of the bundle's pods it reaches. The caller's pods are a
-   * kubernetes bundle's by its Service selector, in its own namespace, or a
-   * knative bundle's by the label Knative puts on every pod of the Service, in
-   * the namespace its manifest states. A Worker inside a host is dialled from by
-   * its host's pods.
+   * The pods that dial edge `e`: a kubernetes bundle's by its Service selector,
+   * in its own namespace, or a knative bundle's by the label Knative puts on
+   * every pod of the Service, in the namespace its manifest states. A Worker
+   * inside a host is dialled from by its host's pods.
    */
-  const callersOf = (info) => connections.flatMap((connection) => {
-    const t = connection.targets.find((x) => x.env === env);
-    if (!t || t.bundle !== info.name) return [];
-    const dialer = dialerOf(connection, byName);
-    const reaches = (source) => [{ connection, source, port: info.podPorts.get(t.port) }];
-    const own = inspected.get(dialer);
-    if (own) return reaches({ namespace: own.name, labels: own.selector });
-    const caller = checked.find((k) => k.bundle === dialer);
-    // A microvm caller is a bridged edge: it arrives through the node port (any
-    // other placement was refused above).
-    if (!caller) return isBridged(placementFor(byName.get(dialer), env), "kubernetes") ? reaches(null) : [];
-    if (caller.namespace === "") {
+  const podsDialling = (e) => {
+    const own = inspected.get(e.dialer);
+    if (own) return { namespace: own.name, labels: own.selector };
+    const { service, namespace } = checked.find((k) => k.bundle === e.dialer);
+    if (namespace === "") {
       throw new Error(
-        `connection "${connection.name}" (from "${connection.from}") env "${env}": Knative Service "${caller.service}" states no ` +
-          `metadata.namespace, so no NetworkPolicy can name where its pods run. Set it, so "${info.name}" can admit them`,
+        `connection "${e.name}" (from "${e.from}") env "${env}": Knative Service "${service}" states no ` +
+          `metadata.namespace, so no NetworkPolicy can name where its pods run. Set it, so "${e.to}" can admit them`,
       );
     }
-    return reaches({ namespace: caller.namespace, labels: knativePods(caller.service) });
-  });
+    return { namespace, labels: knativePods(service) };
+  };
+
+  /** Each connection into kubernetes bundle `info.name`: the pods that dial it, or null for none, and the port of the bundle's pods it reaches. */
+  const callersOf = (info) => {
+    const into = (list, source) => list.filter((e) => e.to === info.name)
+      .map((e) => ({ name: e.name, from: e.from, source: source(e), port: info.podPorts.get(e.port) }));
+    return [...into(edges, podsDialling), ...into(bridged, () => null)];
+  };
+
+  /** What the policies in bundle `b`'s directory are written for. */
+  const writtenFor = (b) => ({ cluster, env, bundle: b.name });
 
   /**
    * The policy on what bundle `b`'s pods may call, `at` saying which pods and
    * where. A kubernetes bundle's namespace is its name.
    */
   const callsOf = (b, at) => {
-    if (callsOutside(b)) return callsAny(b.name, at.namespace);
+    if (callsOutside(b)) return callsAny(writtenFor(b), at.namespace);
     const called = edges.filter((e) => e.dialer === b.name).map((e) => e.to);
     const services = serviceEdges.filter((e) => e.dialer === b.name).map((e) => e.service.namespace);
-    return mayCall(b.name, {
+    return mayCall(writtenFor(b), {
       ...at,
       reached: [...new Set([...called, ...services])].sort(),
       throughKnative: checked.some((k) => called.includes(k.bundle)),
@@ -1087,7 +1095,7 @@ export function lowerK8s({ bundles: declared, connections: all, env, readManifes
     }
     files.push(...copies(b), {
       path: `${b.name}/${POLICY_FILE}`,
-      content: yamlDocs([defaultDeny(b.name), admits(b.name, info.selector, callersOf(info)), callsOf(b, { namespace: b.name, pods: {} })]),
+      content: yamlDocs([defaultDeny(writtenFor(b)), admits(writtenFor(b), info.selector, callersOf(info)), callsOf(b, { namespace: b.name, pods: {} })]),
     });
   }
   // A knative bundle gets the same directory: its manifest, copied unchanged,

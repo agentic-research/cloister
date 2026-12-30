@@ -2,16 +2,18 @@
 //
 // How the output of `cluster k8s` is run, written beside it (ADR-0070 §4,
 // amendment of 2026-12-08): apply.sh, which applies every directory in the
-// namespace on its line, and kind.conf, a kind cluster they can be applied to.
+// namespace on its line, leftovers.sh, which lists the bundles left on the
+// cluster that have none (ADR-0071), and kind.conf, a kind cluster they can be
+// applied to.
 //
 // Run with:
 //   node --test cli/test/cluster/k8s-run.test.mjs
 //
-// The script is run here by the shell, against a kubectl that only records
-// what it is given, so nothing here needs a cluster. The kind job in CI
-// creates its clusters from kind.conf and applies with apply.sh
-// (dev/lowered-kind.sh); cli/test/cluster/lower.test.mjs holds that script to
-// both.
+// Each script is run here by the shell, against a kubectl that only records
+// what it is given and prints what the test says is there, so nothing here needs
+// a cluster. The kind job in CI creates its clusters from kind.conf, applies
+// with apply.sh and lists with leftovers.sh (dev/lowered-kind.sh);
+// cli/test/cluster/lower.test.mjs holds that script to the three.
 
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
@@ -26,6 +28,7 @@ import {
   APPLY_SCRIPT,
   KIND_CLUSTER,
   KIND_CONFIG,
+  LEFTOVERS_SCRIPT,
   applyScript,
   commentValue,
   kindConfig,
@@ -35,6 +38,8 @@ import {
 } from "../../lib/cluster/k8s-run.mjs";
 import { KUBECTL_READS } from "../../lib/cluster/emit-k8s.mjs";
 import { emitK8sDir, main as clusterMain, writeUnder } from "../../commands/cluster.mjs";
+import { labelValueProblem } from "../../lib/cluster/k8s-policies.mjs";
+import { editToml, objectsIn } from "../fixtures/parsed.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 // Two bundles placed kubernetes, orders → dolt (tools/dolt-grpc-demo).
@@ -55,13 +60,15 @@ async function scratch(run) {
 // Each call is written as the number of its arguments and then each
 // argument, every one followed by a NUL, so an argument may hold any
 // character but NUL and none is split or joined. It exits $KUBECTL_FAIL_CODE
-// when one of its arguments is exactly $KUBECTL_FAIL_ON.
+// when one of its arguments is exactly $KUBECTL_FAIL_ON, and else prints
+// $KUBECTL_FOUND.
 
 const STUB = `#!/bin/sh
 { printf '%s\\0' "$#"; for a in "$@"; do printf '%s\\0' "$a"; done; } >> "$KUBECTL_LOG"
 for a in "$@"; do
   if [ -n "\${KUBECTL_FAIL_ON:-}" ] && [ "$a" = "$KUBECTL_FAIL_ON" ]; then exit "\${KUBECTL_FAIL_CODE:-1}"; fi
 done
+printf '%s' "\${KUBECTL_FOUND:-}"
 `;
 
 /** Each call recorded in `log`, as the list of its arguments. */
@@ -83,7 +90,7 @@ function withKubectl(dir) {
   mkdirSync(bin, { recursive: true });
   writeFileSync(join(bin, "kubectl"), STUB, { mode: 0o755 });
   const log = join(dir, "kubectl.log");
-  return (command, args, { cwd, fail = null }) => {
+  return (command, args, { cwd, fail = null, found = "" }) => {
     rmSync(log, { force: true });
     const r = spawnSync(command, args, {
       cwd,
@@ -91,10 +98,11 @@ function withKubectl(dir) {
       env: {
         PATH: `${bin}:${process.env.PATH}`,
         KUBECTL_LOG: log,
+        KUBECTL_FOUND: found,
         ...(fail === null ? {} : { KUBECTL_FAIL_ON: fail.on, KUBECTL_FAIL_CODE: String(fail.code) }),
       },
     });
-    return { status: r.status, stderr: r.stderr, calls: recorded(log) };
+    return { status: r.status, stdout: r.stdout, stderr: r.stderr, calls: recorded(log) };
   };
 }
 
@@ -105,6 +113,9 @@ const APPLIES = [
   { bundle: "web", namespace: "platform" },
   { bundle: "loose", namespace: "" },
 ];
+
+/** What APPLIES is written for. */
+const SHOP = { cluster: "shop", env: "prod" };
 
 /** The calls the script makes for APPLIES, with each directory as `at` names it. */
 const expectedCalls = (at, lead = []) => [
@@ -120,7 +131,7 @@ test("apply.sh applies each directory beside it, in order, in its namespace, fro
     // A path with a space and a quote in it, which the shell must not split.
     const out = join(dir, "it's out", "k8s");
     for (const bundle of ["server", "web", "loose"]) mkdirSync(join(out, bundle), { recursive: true });
-    writeUnder(out, runFiles({ applies: APPLIES, bridged: [] }));
+    writeUnder(out, runFiles({ ...SHOP, applies: APPLIES, bridged: [] }));
     const run = withKubectl(dir);
     const ways = [
       { how: "by its full path, from elsewhere", command: "sh", args: [join(out, APPLY_SCRIPT)], cwd: dir, at: out },
@@ -177,16 +188,104 @@ test("a namespace or a directory the shell would read as code reaches kubectl as
   });
 });
 
-test("apply.sh is created executable, and a script already there keeps the mode it has", async () => {
+test("each script is created executable, and one already there keeps the mode it has", async () => {
   await scratch(async (dir) => {
     const script = join(dir, APPLY_SCRIPT);
-    const files = runFiles({ applies: APPLIES, bridged: [] });
+    const files = runFiles({ ...SHOP, applies: APPLIES, bridged: [] });
     writeUnder(dir, files);
-    assert.notEqual(statSync(script).mode & 0o100, 0, "the owner cannot run the script");
+    for (const name of [APPLY_SCRIPT, LEFTOVERS_SCRIPT]) assert.notEqual(statSync(join(dir, name)).mode & 0o100, 0, `the owner cannot run ${name}`);
     assert.equal(statSync(join(dir, KIND_CONFIG)).mode & 0o111, 0, "the kind config is executable");
     chmodSync(script, 0o640);
     writeUnder(dir, files);
     assert.equal(statSync(script).mode & 0o777, 0o640);
+  });
+});
+
+// ── leftovers.sh ──────────────────────────────────────────────────────────
+
+/** Run the leftovers.sh written for APPLIES, on a cluster where kubectl finds `found`: one `<bundle>/<namespace>` for each policy. */
+const leftovers = (found, { args = [], fail = null } = {}) => scratch((dir) => {
+  writeUnder(dir, runFiles({ ...SHOP, applies: APPLIES, bridged: [] }));
+  return withKubectl(dir)("sh", [LEFTOVERS_SCRIPT, ...args], { cwd: dir, fail, found: found.map((at) => `${at}\n`).join("") });
+});
+
+test("leftovers.sh lists each bundle on the cluster that has no directory, or has one in another namespace, once", async () => {
+  // A bundle on Kubernetes has three policies, and one on Knative has one.
+  const three = (at) => [at, at, at];
+  const declared = [...three("server/server"), "web/platform", "loose/default"];
+  assert.deepEqual([(await leftovers(declared)).stdout, (await leftovers(declared)).status], ["", 0]);
+
+  const r = await leftovers([...three("cart/cart"), "loose/default", "server/platform", ...three("server/server"), "web/old", "web/platform"]);
+  assert.deepEqual([r.status, r.stderr], [0, ""]);
+  assert.deepEqual(r.stdout.split("\n"), [
+    'bundle "cart" in namespace "cart"',
+    // Declared, and applied in a namespace of its own now.
+    'bundle "server" in namespace "platform"',
+    'bundle "web" in namespace "old"',
+    "",
+  ]);
+});
+
+test("leftovers.sh asks for the policies `cluster k8s` writes of this cluster and env, and for no other's", async () => {
+  await scratch(async (dir) => {
+    const out = join(dir, "out");
+    const { applies, files } = await emitK8sDir({ root: DEMO, env: "local", out });
+    const r = withKubectl(dir)("sh", [join(out, LEFTOVERS_SCRIPT), "--context", "kind-cloister"], { cwd: dir, found: "dolt/dolt\n" });
+    assert.deepEqual([r.status, r.stdout, r.stderr], [0, "", ""]);
+    const [[...call], ...more] = r.calls;
+    assert.deepEqual(more, []);
+    // The caller's arguments come first, so the script's own stand.
+    assert.deepEqual(call.splice(0, 5), ["get", "networkpolicies", "--context", "kind-cloister", "--all-namespaces"]);
+    const [l, selector, o, template, ...unread] = call;
+    assert.deepEqual([l, o, unread], ["-l", "-o", []]);
+
+    const policies = files.filter((path) => path.endsWith("/20-networkpolicy.yaml")).flatMap((path) => objectsIn(readFileSync(join(out, path), "utf8")));
+    const selects = (labels) => selector.split(",").every((term) => { const [key, value] = term.split("="); return labels[key] === value; });
+    assert.equal(policies.length, 3 * applies.length);
+    for (const { metadata: { labels } } of policies) {
+      assert.ok(selects(labels));
+      assert.ok(!selects({ ...labels, "cloister.art/cluster": "another" }));
+      assert.ok(!selects({ ...labels, "cloister.art/env": "prod" }));
+    }
+    // What it prints of each is the label that names its bundle, and its namespace.
+    const [, label] = template.match(/^jsonpath=\{range \.items\[\*\]\}\{\.metadata\.labels\.(\S+?)\}\{"\/"\}\{\.metadata\.namespace\}\{"\\n"\}\{end\}$/);
+    const printed = policies.map(({ metadata }) => `${metadata.labels[label.replaceAll("\\.", ".")]}/${metadata.namespace}`);
+    assert.deepEqual([...new Set(printed)], applies.map(({ bundle, namespace }) => `${bundle}/${namespace}`));
+  });
+});
+
+test("leftovers.sh fails where kubectl does, with its status, and where there is no policy at all", async () => {
+  const failed = await leftovers(["cart/cart"], { fail: { on: "--all-namespaces", code: 7 } });
+  assert.deepEqual([failed.status, failed.stdout], [7, ""]);
+  const nothing = await leftovers([]);
+  assert.deepEqual([nothing.status, nothing.stdout, nothing.stderr], [1, "",
+    'leftovers.sh: kubectl found no NetworkPolicy of cluster "shop", env "prod". Apply the directories beside this file, or point kubectl at the cluster they are applied to\n']);
+});
+
+test("a cluster's name, or an env, that is no label's value on Kubernetes is refused before anything is written", async () => {
+  const held = [
+    ["shop", null], ["Shop_2.prod-eu", null], ["7", null], ["a".repeat(63), null],
+    ["", "is empty"],
+    ["my prod", 'contains " " (allowed: letters, digits, hyphen, underscore, dot)'],
+    ["caf\u00e9", 'contains "\u00e9" (allowed: letters, digits, hyphen, underscore, dot)'],
+    ["_shop", 'starts with "_", not a letter or a digit'],
+    ["shop-", 'ends with "-", not a letter or a digit'],
+    ["a".repeat(64), "is 64 characters long (at most 63)"],
+  ];
+  for (const [value, problem] of held) assert.equal(labelValueProblem(value), problem, JSON.stringify(value));
+
+  await scratch(async (dir) => {
+    const out = join(dir, "out");
+    const declare = (change) => {
+      writeFileSync(join(dir, "cluster.toml"), editToml(BRIDGED_TOML, change));
+      writeFileSync(join(dir, "published.yaml"), PUBLISHED);
+    };
+    const why = "Each NetworkPolicy has the cluster's name and the env as labels, so that what is left of them can be found. Give it another name in cluster.toml";
+    declare((doc) => { doc.metadata.name = "shop_"; });
+    await assert.rejects(emitK8sDir({ root: dir, env: "local", out }), new Error(`cluster "shop_" is no value Kubernetes takes for a label: it ends with "_", not a letter or a digit. ${why}`));
+    declare((doc) => { for (const row of [...doc.bundles.flatMap((b) => b.placements), ...doc.connections.flatMap((c) => c.targets)]) row.env = "my prod"; });
+    await assert.rejects(emitK8sDir({ root: dir, env: "my prod", out }), new Error(`env "my prod" is no value Kubernetes takes for a label: it contains " " (allowed: letters, digits, hyphen, underscore, dot). ${why}`));
+    assert.ok(!existsSync(out));
   });
 });
 
@@ -259,9 +358,9 @@ test("no name can end the comment it is written in, in any YAML kind reads", () 
   for (const value of [...breaks, "plain", "é", "😀"]) assert.equal(JSON.parse(commentValue(value)), value);
 });
 
-test("neither file has a name kubectl, or a tool that syncs a directory, reads as a manifest", () => {
-  const files = runFiles({ applies: APPLIES, bridged: BRIDGED });
-  assert.deepEqual(files.map((f) => [f.path, f.mode]), [[APPLY_SCRIPT, 0o777], [KIND_CONFIG, undefined]]);
+test("no file has a name kubectl, or a tool that syncs a directory, reads as a manifest", () => {
+  const files = runFiles({ ...SHOP, applies: APPLIES, bridged: BRIDGED });
+  assert.deepEqual(files.map((f) => [f.path, f.mode]), [[APPLY_SCRIPT, 0o777], [LEFTOVERS_SCRIPT, 0o777], [KIND_CONFIG, undefined]]);
   for (const { path } of files) {
     assert.ok(!KUBECTL_READS.some((suffix) => path.endsWith(suffix)), `${path} would be applied as a manifest`);
   }
@@ -269,20 +368,21 @@ test("neither file has a name kubectl, or a tool that syncs a directory, reads a
 
 // ── what cluster k8s prints ───────────────────────────────────────────────
 
-test("the printed lines are each apply, the script, and the kind commands, every path a shell word", () => {
+test("the printed lines are each apply, the scripts, and the kind commands, every path a shell word", () => {
   const pathOf = (file) => join("my out", file);
   assert.deepEqual(runLines({ applies: APPLIES, pathOf, knative: ["web"] }), [
     "  kubectl apply -n server -f 'my out/server'",
     "  kubectl apply -n platform -f 'my out/web'",
     "  kubectl apply -f 'my out/loose'",
     "  all of them, in that order: sh 'my out/apply.sh' [arguments for each kubectl apply]",
+    "  the bundles left on the cluster that have no directory here: sh 'my out/leftovers.sh' [arguments for kubectl get]",
     "  on a new kind cluster (kind 0.32 or newer, with its own node image, enforces the NetworkPolicies):",
     `    kind create cluster --name ${KIND_CLUSTER} --config 'my out/kind.conf'`,
     '    (install Knative Serving now: "web" is a Knative Service)',
     `    sh 'my out/apply.sh' --context ${kindContext(KIND_CLUSTER)}`,
   ]);
   const knative = [{ bundle: "web", namespace: "platform" }, { bundle: "api", namespace: "platform" }];
-  assert.deepEqual(runLines({ applies: knative, pathOf: (file) => join("out", file), knative: ["web", "api"] }).slice(3), [
+  assert.deepEqual(runLines({ applies: knative, pathOf: (file) => join("out", file), knative: ["web", "api"] }).slice(4), [
     "  on a new kind cluster (kind 0.32 or newer, with its own node image, enforces the NetworkPolicies):",
     `    kind create cluster --name ${KIND_CLUSTER} --config out/kind.conf`,
     '    (install Knative Serving now: "web", "api" are Knative Services)',
@@ -312,7 +412,7 @@ test("writeUnder writes only under its directory, and writes nothing when one pa
 
 // ── cluster k8s ───────────────────────────────────────────────────────────
 
-test("cluster k8s writes apply.sh and kind.conf beside the directories, and prints how to run them", async () => {
+test("cluster k8s writes its scripts and kind.conf beside the directories, and prints how to run them", async () => {
   await scratch(async (dir) => {
     const out = join(dir, "out");
     const lines = [];
@@ -326,10 +426,12 @@ test("cluster k8s writes apply.sh and kind.conf beside the directories, and prin
       "cloister cluster k8s: wrote <out>/orders/10-orders.yaml",
       "cloister cluster k8s: wrote <out>/orders/20-networkpolicy.yaml",
       "cloister cluster k8s: wrote <out>/apply.sh",
+      "cloister cluster k8s: wrote <out>/leftovers.sh",
       "cloister cluster k8s: wrote <out>/kind.conf",
       "  kubectl apply -n dolt -f <out>/dolt",
       "  kubectl apply -n orders -f <out>/orders",
       "  all of them, in that order: sh <out>/apply.sh [arguments for each kubectl apply]",
+      "  the bundles left on the cluster that have no directory here: sh <out>/leftovers.sh [arguments for kubectl get]",
       "  on a new kind cluster (kind 0.32 or newer, with its own node image, enforces the NetworkPolicies):",
       "    kind create cluster --name cloister --config <out>/kind.conf",
       "    sh <out>/apply.sh --context kind-cloister",
@@ -346,11 +448,11 @@ test("cluster k8s writes apply.sh and kind.conf beside the directories, and prin
   });
 });
 
-test("a run into the same --out writes the two files again, and one it no longer writes is refused", async () => {
+test("a run into the same --out writes the files again, and one it no longer writes is refused", async () => {
   await scratch(async (dir) => {
     const out = join(dir, "out");
     const first = await emitK8sDir({ root: DEMO, env: "local", out });
-    assert.deepEqual(first.run, [APPLY_SCRIPT, KIND_CONFIG]);
+    assert.deepEqual(first.run, [APPLY_SCRIPT, LEFTOVERS_SCRIPT, KIND_CONFIG]);
     assert.ok(!first.files.includes(APPLY_SCRIPT), "files lists the manifests only");
     await emitK8sDir({ root: DEMO, env: "local", out });
     // A kind config under a name a manifest reader takes is not one this run writes.
@@ -359,7 +461,7 @@ test("a run into the same --out writes the two files again, and one it no longer
   });
 });
 
-test("a refused run writes neither file", async () => {
+test("a refused run writes no file", async () => {
   await scratch(async (dir) => {
     const out = join(dir, "out");
     const errors = [];

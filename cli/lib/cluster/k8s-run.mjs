@@ -3,20 +3,22 @@
 // cli/lib/cluster/k8s-run.mjs — how the output of `cluster k8s` is run,
 // written beside it (ADR-0070 §4, amendment of 2026-12-08).
 //
-// `cluster k8s` writes a directory for each bundle, and knows two things about
-// running them that it said only in words: the namespace each directory is
-// applied in, and the node ports a cluster must publish on this host. Each is
-// now a file that a tool reads, so neither is typed again by hand:
+// `cluster k8s` writes a directory for each bundle, and knows three things about
+// running them: the namespace each directory is applied in, which bundles have
+// one, and the node ports a cluster must publish on this host. Each is a file
+// that a tool reads, so none is typed again by hand:
 //
-//   apply.sh    every `kubectl apply`, one directory at a time
-//   kind.conf   a kind cluster that the directories can be applied to
+//   apply.sh       every `kubectl apply`, one directory at a time
+//   leftovers.sh   what is left on the cluster of a bundle that has no directory
+//                  any more, which applying the others does not remove (ADR-0071)
+//   kind.conf      a kind cluster that the directories can be applied to
 //
-// Cloister runs neither. Forwarded means forwarded (ADR-0070, Out of scope).
+// Cloister runs none of them. Forwarded means forwarded (ADR-0070, Out of scope).
 // What is here is exact or absent: a cluster's name, its images, Knative and
 // the Secrets a manifest refers to are not known to this command, so none of
 // them is written.
 //
-// Neither file has a name that a reader of manifests takes: kubectl reads a
+// No file here has a name that a reader of manifests takes: kubectl reads a
 // directory's `.json`, `.yaml` and `.yml` files (`KUBECTL_READS`), and so does
 // a tool that syncs a directory to a cluster. A kind config is YAML with a
 // `kind` and an `apiVersion`, so under a `.yaml` name one of those would try
@@ -25,9 +27,12 @@
 
 import { asciiText, shellWord } from "../printed-text.mjs";
 import { yamlStreamText } from "../yaml-text.mjs";
+import { WRITTEN_FOR } from "./k8s-policies.mjs";
 
 /** The script that applies every directory, at the root of `--out`. */
 export const APPLY_SCRIPT = "apply.sh";
+/** The script that lists each bundle left on the cluster, at the root of `--out`. */
+export const LEFTOVERS_SCRIPT = "leftovers.sh";
 /** The kind cluster config, at the root of `--out`. kind reads the path it is given, whatever its name. */
 export const KIND_CONFIG = "kind.conf";
 
@@ -115,6 +120,64 @@ export function applyScript(applies) {
 }
 
 /**
+ * The script that lists each bundle left on the cluster: one that a directory of
+ * this cluster and env was applied for, and that `applies` holds no more, or
+ * holds in another namespace. Applying a directory removes nothing another left,
+ * so such a bundle runs until somebody deletes it (ADR-0071). The script deletes
+ * nothing: a namespace is deleted with all it holds, its bundle's state and what
+ * an operator put there included.
+ *
+ * It asks for NetworkPolicies by their labels, since every bundle has at least
+ * one, and is POSIX sh that uses nothing but the shell and kubectl, as
+ * `applyScript`'s is. The caller's arguments come before its own: kubectl takes
+ * the last `-o` it is given. Where it finds no policy at all it fails, since the
+ * directories have not been applied to that cluster.
+ *
+ * A label's value and a namespace hold no space and nothing the shell or `case`
+ * reads as a pattern, so what kubectl prints is split into words.
+ *
+ * @param {{cluster: string, env: string, applies: Array<{bundle: string, namespace: string}>}} written
+ */
+export function leftoversScript({ cluster, env, applies }) {
+  // One applied in the namespace kubectl is using may be in any.
+  const here = applies.map(({ bundle, namespace }) => `${shellWord(bundle)}/${namespace === "" ? "*" : shellWord(namespace)}`);
+  const whose = `cluster ${JSON.stringify(cluster)}, env ${JSON.stringify(env)}`;
+  const nothing = `${LEFTOVERS_SCRIPT}: kubectl found no NetworkPolicy of ${whose}. Apply the directories beside this file, or point kubectl at the cluster they are applied to`;
+  return [
+    "#!/bin/sh",
+    "# Written by `cloister cluster k8s`. The next run writes it again.",
+    "#",
+    "# Lists the bundles left on the cluster kubectl is pointed at. One is left when",
+    "# it was applied there for this cluster.toml and env, and has no directory",
+    "# beside this file any more, or has one that is applied in another namespace:",
+    "#",
+    `#   ${whose}`,
+    "#",
+    "# It deletes nothing. Arguments are given to `kubectl get`:",
+    "#",
+    `#   sh ${LEFTOVERS_SCRIPT} --context ${kindContext(KIND_CLUSTER)}`,
+    "set -ef",
+    'found=$(kubectl get networkpolicies "$@" --all-namespaces \\',
+    `  -l ${shellWord(`${WRITTEN_FOR.cluster}=${cluster},${WRITTEN_FOR.env}=${env}`)} \\`,
+    `  -o ${shellWord(`jsonpath={range .items[*]}{.metadata.labels.${WRITTEN_FOR.bundle.replaceAll(".", "\\.")}}{"/"}{.metadata.namespace}{"\\n"}{end}`)})`,
+    'if [ -z "$found" ]; then',
+    `  echo ${shellWord(nothing)} >&2`,
+    "  exit 1",
+    "fi",
+    "listed=' '",
+    "for at in $found; do",
+    "  case $at in",
+    `    ${here.join(" | ")}) continue ;;`,
+    "  esac",
+    '  case $listed in *" $at "*) continue ;; esac',
+    '  listed="$listed$at "',
+    '  echo "bundle \\"${at%%/*}\\" in namespace \\"${at#*/}\\""',
+    "done",
+    "",
+  ].join("\n");
+}
+
+/**
  * A kind cluster that the output of `cluster k8s` can be applied to, as a
  * kind config (`kind create cluster --config`).
  *
@@ -175,24 +238,25 @@ export function kindConfig(bridged) {
 }
 
 /**
- * The two files, as `cluster k8s` writes them at the root of `--out`. The
- * script is created executable for whoever the process's umask lets read it.
+ * The files, as `cluster k8s` writes them at the root of `--out`. A script is
+ * created executable for whoever the process's umask lets read it.
  *
- * @param {{applies: Parameters<typeof applyScript>[0], bridged: Parameters<typeof kindConfig>[0]}} lowered
+ * @param {{cluster: string, env: string, applies: Parameters<typeof applyScript>[0], bridged: Parameters<typeof kindConfig>[0]}} lowered
  * @returns {Array<{path: string, content: string, mode?: number}>}
  */
-export function runFiles({ applies, bridged }) {
+export function runFiles({ cluster, env, applies, bridged }) {
   return [
     { path: APPLY_SCRIPT, content: applyScript(applies), mode: 0o777 },
+    { path: LEFTOVERS_SCRIPT, content: leftoversScript({ cluster, env, applies }), mode: 0o777 },
     { path: KIND_CONFIG, content: kindConfig(bridged) },
   ];
 }
 
 /**
  * What `cluster k8s` prints about running its output: each directory's apply,
- * the script that is all of them, and the two commands that start it on a new
- * kind cluster. Each path is written as a shell word, so a line can be pasted
- * as it is.
+ * the script that is all of them, the one that lists what is left, and the two
+ * commands that start it on a new kind cluster. Each path is written as a shell
+ * word, so a line can be pasted as it is.
  *
  * A bundle placed "knative" is a Knative Service, which a cluster accepts only
  * once Knative Serving is installed. Which release, and which ingress, is the
@@ -209,6 +273,7 @@ export function runLines({ applies, pathOf, knative }) {
   return [
     ...applies.map((a) => `  ${applyCommand(a.namespace, shellWord(pathOf(a.bundle)))}`),
     `  all of them, in that order: ${script} [arguments for each kubectl apply]`,
+    `  the bundles left on the cluster that have no directory here: sh ${shellWord(pathOf(LEFTOVERS_SCRIPT))} [arguments for kubectl get]`,
     "  on a new kind cluster (kind 0.32 or newer, with its own node image, enforces the NetworkPolicies):",
     `    kind create cluster --name ${KIND_CLUSTER} --config ${shellWord(pathOf(KIND_CONFIG))}`,
     ...(knative.length === 0 ? [] : [

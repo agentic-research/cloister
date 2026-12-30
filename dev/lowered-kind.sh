@@ -12,11 +12,12 @@
 #      placement row lists beside its manifest, each image pinned by digest
 #      and every address accounted for, and writes the NetworkPolicies and a
 #      copy of each file, named in the order to apply it.
-#      Beside them it writes how they are run: a kind cluster config and the
-#      script that applies every directory
+#      Beside them it writes how they are run: a kind cluster config, the
+#      script that applies every directory, and the one that lists the bundles
+#      left on the cluster that have none
 #   3. the kind cluster is created from that config, and that script puts all
 #      of it on the cluster. Nothing here says again which namespace a
-#      directory goes in
+#      directory goes in. The other script then lists no bundle
 #   4. then the graph is observed, not assumed. In every scenario a pod that is
 #      no bundle's, which nothing holds, is refused by the bundle it calls, and
 #      a bundle that declares no call to hosts outside the cluster does not
@@ -51,6 +52,8 @@
 #       - what cluster.toml declares no more is refused once its directories are
 #         applied again, at the end that admitted it, with nothing deleted from
 #         the cluster (ADR-0070 §4)
+#       - a bundle taken out of cluster.toml is still there then, and is the one
+#         leftovers.sh lists, until its namespace is deleted (ADR-0071)
 #       - a process holds every argument and variable its bundle declares,
 #         byte for byte, read back from /proc: kubelet expanded none of them,
 #         and kubectl's YAML reader read each string as a string (ADR-0074 §4)
@@ -217,6 +220,14 @@ must_be_refused() { # <what> <namespace> <target> <host:port> [container]
   done
   echo "ok: $1"
 }
+# The bundles the leftovers.sh beside the directories lists on the cluster: those
+# given, one on a line, and no other.
+must_be_left() { # <directory> <lines, or nothing>
+  local listed
+  listed="$(sh "$1/leftovers.sh" --context "$CONTEXT")" || fail "$1/leftovers.sh could not list what is on the cluster"
+  [ "$listed" = "$2" ] || fail "leftovers.sh lists what cluster.toml says otherwise: \"$listed\", not \"$2\""
+  echo "ok: left on the cluster: ${2:-nothing}"
+}
 # Each refusal waits out several attempts, so they are made side by side, each
 # in the background. This ends the run when one of those did not hold, once all
 # have ended: each has said what it found.
@@ -342,6 +353,9 @@ say "apply, with the apply.sh cluster k8s wrote"
 # ConfigMap or Secret before the workload that reads it. The script is given
 # only the cluster to talk to.
 sh "$WORK/k8s/apply.sh" --context "$CONTEXT"
+
+say "every bundle on the cluster has a directory, by the leftovers.sh cluster k8s wrote"
+must_be_left "$WORK/k8s" ""
 
 say "start a pod that is no bundle's, and a host outside the cluster"
 # Neither is in cluster.toml, so nothing cloister writes holds what passer-by
@@ -552,6 +566,12 @@ if [ "$SCENARIO" != "knative" ]; then
     must_be_refused "reader ✗ a host outside the cluster, which it declares no more" reader deployment/reader "$outside:8080" & held+=("$!")
     all_held "${held[@]}"
     must_connect "caller → server, which is still declared" caller deployment/caller "$hostport"
+
+    say "a bundle taken out of cluster.toml is still on the cluster, and is what leftovers.sh lists"
+    must_be_left "$WORK/again" 'bundle "values" in namespace "values"'
+    # What docs/deployment/cluster-in-a-pod.md has its operator delete.
+    k delete namespace values
+    must_be_left "$WORK/again" ""
   fi
 else
   say "wait for the workloads"

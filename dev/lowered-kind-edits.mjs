@@ -7,7 +7,7 @@
 //   - in what `cluster lower` writes, `published`'s Service publishes the node
 //     port `vm` dials, which cluster.toml does not state (ADR-0070 §2)
 //   - once the graph has been observed, cluster.toml declares less, and its
-//     directories are applied again (ADR-0070 §4)
+//     directories are applied again (ADR-0070 §4, ADR-0071)
 //
 // dev/lowered-kind.sh makes the first with dev/publish-node-port.mjs, and the
 // second with this:
@@ -40,10 +40,10 @@ export function asTheKindSmokeEdits(dir) {
 }
 
 /**
- * Take out of the scenario's cluster.toml that `vm` dials `published`, and that
- * `reader` calls hosts outside the cluster. No microVM dials `published` then,
- * so its Service publishes no node port: the manifest that gave it one is
- * removed, for `cluster lower` to write again.
+ * Take out of the scenario's cluster.toml that `vm` dials `published`, that
+ * `reader` calls hosts outside the cluster, and the bundle `values`. No microVM
+ * dials `published` then, so its Service publishes no node port: the manifest
+ * that gave it one is removed, for `cluster lower` to write again.
  *
  * @param {string} dir the cluster directory
  */
@@ -51,12 +51,13 @@ export function declareLess(dir) {
   const file = join(dir, "cluster.toml");
   const cluster = parse(readFileSync(file, "utf8"));
   const connections = cluster.connections.filter((c) => c.from !== "vm");
-  const { external } = cluster.bundles.find((b) => b.name === "reader");
-  if (connections.length !== cluster.connections.length - 1 || external.outside === undefined) {
-    throw new Error(`${file} does not declare one connection from "vm", and that "reader" calls hosts outside`);
+  const bundles = cluster.bundles.filter((b) => b.name !== "values");
+  const { external } = bundles.find((b) => b.name === "reader");
+  if (connections.length !== cluster.connections.length - 1 || bundles.length !== cluster.bundles.length - 1 || external.outside === undefined) {
+    throw new Error(`${file} does not declare one connection from "vm", a bundle "values", and that "reader" calls hosts outside`);
   }
   delete external.outside;
-  writeFileSync(file, stringify({ ...cluster, connections }));
+  writeFileSync(file, stringify({ ...cluster, bundles, connections }));
   rmSync(join(dir, KIND_SMOKE_NODE_PORT.file));
 }
 
