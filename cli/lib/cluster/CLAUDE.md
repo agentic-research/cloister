@@ -152,10 +152,10 @@ declaration, by the functions the resolver writes it with (ADR-0026, amended
   (`clearLastRun`, `cli/lib/cluster/compose-containers.mjs`). What a bundle
   needs from one run to the next is its `state`, never a file it left behind.
 - **What cluster.toml no longer declares does not go on running** (ADR-0071,
-  amended 2026-12-30). Compose leaves the container of a service its file no
-  longer names, so `cluster up` and `cluster down` remove each that carries
-  `cloister.bundle`, and each network the file no longer names
-  (`removeUndeclared` and `undeclaredNetworks`,
+  amended 2026-12-30), nor does what another compose than Docker Compose made of
+  the file (ADR-0009). Docker Compose leaves both, so `cluster up` and `cluster
+  down` remove each such container that carries `cloister.bundle`, and each such
+  network (`removeStrays` and `strayNetworks`,
   `cli/lib/cluster/compose-containers.mjs`). What has no such label, or was made
   with `compose run`, is its operator's. `up` does so before it starts compose,
   since an engine has addresses for so many networks at a time, and has compose
@@ -171,6 +171,11 @@ declaration, by the functions the resolver writes it with (ADR-0026, amended
   a container that is, and refuses by name where none is
   (`cli/lib/cluster/workspace-user.mjs`). So don't let a check of such a bundle
   give it a directory every user may write.
+- **A bundle that calls hosts outside the cluster says so** (`outside = "any"`,
+  ADR-0078 §10, `cli/lib/cluster/outside.mjs`). One that does not is on internal
+  networks alone under compose, and the config rendered for the gateway names no
+  network service. Don't give an internal network a name an open one had:
+  compose keeps the open one, and says nothing.
 - **A `perTenant` bundle runs once per tenant** (`perTenant: Bool` on
   BundleSpec, default false; ADR-0034, `cloister-cedcf3`). The compose file runs
   it as one service per tenant (`tenantInstances`); every other placement runs a

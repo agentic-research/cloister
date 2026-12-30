@@ -351,6 +351,10 @@ compose-shape; CI uses Docker. Mac dev (Apple Silicon) works via
 Docker Desktop or colima. Linux works native. CF is already managed.
 **Zero new substrate primitive.**
 
+**Amended 2026-12-30 ([ADR-0009](0009-compute-substrate-portability.md)):**
+`cluster up` drives podman or docker, each through Docker Compose, which are
+what CI starts a cluster with. nerdctl starts none.
+
 What this rules out: writing our own Rust supervisor (deferred to v2
 if real consumer demand emerges); requiring systemd (Linux-only);
 requiring supervisord (extra Python dep on host).

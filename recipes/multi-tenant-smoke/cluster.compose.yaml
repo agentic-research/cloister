@@ -29,8 +29,9 @@ services:
       - "--external-addr=cloister.T_ALICE=alice-tenant:8080"
       - "--external-addr=cloister.T_BOB=bob-tenant:8080"
     networks:
-      - edge-cloister-router-alice-tenant
-      - edge-cloister-router-bob-tenant
+      - between.cloister-router.alice-tenant
+      - between.cloister-router.bob-tenant
+      - published.cloister-router
     ports:
       - "127.0.0.1:8787:8787"
     volumes:
@@ -48,7 +49,7 @@ services:
       - "cloister.tier=cluster"
       - "cloister.description=cloister:0.1.0 — Tenant alice — echoes inbound request URLs as proof of routing"
     networks:
-      - edge-cloister-router-alice-tenant
+      - between.cloister-router.alice-tenant
     # not published: port "http" (8080) is exposed "cluster", so it is reached through the connections to this bundle only. expose = "edge" publishes it on 127.0.0.1
 
   bob-tenant:
@@ -59,7 +60,7 @@ services:
       - "cloister.tier=cluster"
       - "cloister.description=cloister:0.1.0 — Tenant bob — echoes inbound request URLs as proof of routing"
     networks:
-      - edge-cloister-router-bob-tenant
+      - between.cloister-router.bob-tenant
     # not published: port "http" (8080) is exposed "cluster", so it is reached through the connections to this bundle only. expose = "edge" publishes it on 127.0.0.1
 
 volumes:
@@ -68,9 +69,14 @@ volumes:
     driver: local
 
 networks:
-  edge-cloister-router-alice-tenant:
+  between.cloister-router.alice-tenant:
     # cloister-router → alice-tenant
     driver: bridge
-  edge-cloister-router-bob-tenant:
+    internal: true
+  between.cloister-router.bob-tenant:
     # cloister-router → bob-tenant
+    driver: bridge
+    internal: true
+  published.cloister-router:
+    # cloister-router's port, published on the host
     driver: bridge

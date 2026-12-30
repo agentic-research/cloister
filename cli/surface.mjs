@@ -437,7 +437,9 @@ export const COMMANDS = [
       "compose starts, `up` stops and removes the container of a bundle that has left, " +
       "or has another name, and a relay its bundle no longer needs. It removes each " +
       "network the cluster no longer has, once it has done the same with each " +
-      "container on it, which compose then makes anew. The state of a bundle that has " +
+      "container on it, which compose then makes anew. So it does with whatever " +
+      "another compose than Docker Compose started of the cluster (ADR-0009). The " +
+      "state of a bundle that has " +
       "left is kept, and `up` says where it is. A container you added to the cluster's " +
       "project yourself is left. Compose has read the run's files by then, so what it " +
       "refuses, such as a secret it is not given, leaves the last run as it was.\n\n" +
@@ -478,10 +480,11 @@ export const COMMANDS = [
       "The cluster is what runs under its name, so `down` removes what a `cluster " +
       "generate` since the last `cluster up` has taken out of the compose file as " +
       "well: its containers before compose takes down the rest, and its networks " +
-      "after (ADR-0071). The state of a bundle that has left is kept, with --destroy " +
+      "after (ADR-0071). So it does with what another compose than Docker Compose " +
+      "started (ADR-0009). The state of a bundle that has left is kept, with --destroy " +
       "too, and `down` says where it is. A container you added to the cluster's " +
       "project yourself is left. `down` ends with compose's status, or with 1 where " +
-      "that is 0 and a container could not be removed, or the engine did not say " +
+      "that is 0 and a container of the cluster's is left, or the engine did not say " +
       "what the cluster has.",
     flags: [
       { flag: "--dir", value: "<path>", default: ".", summary: "cluster directory" },
@@ -570,7 +573,7 @@ export const COMMANDS = [
     name: "cluster graph",
     standalone: true,
     usage: "cloister cluster graph [--env <name>] [--dir <path>] [--json]",
-    summary: "Show every declared edge, what carries it, and what holds it",
+    summary: "Show every declared edge, what leaves the cluster, and what holds each",
     detail:
       "Reads cluster.toml and prints one graph: every [[connections]] row that has a target " +
       "in --env. For each edge it says what carries it where it " +
@@ -587,8 +590,11 @@ export const COMMANDS = [
       "from the tiers of its two ends: a wire runs from the hypervisor tier to the " +
       "cluster tier, a peer joins two bundles of one tier, and an upward edge runs from " +
       "the cluster tier to the hypervisor tier (ADR-0075 §9, §10). A " +
-      "connection with no target in --env is listed, not dropped. Nothing is written or " +
-      "started. ADR-0075.",
+      "connection with no target in --env is listed, not dropped. After the edges comes " +
+      "each bundle that --env places, and whether it leaves the cluster: one that declares " +
+      "outside in [bundles.external] is given a way out, and any other is shown with the " +
+      "strength of what keeps it from one (ADR-0078 §10). Nothing is written or started. " +
+      "ADR-0075.",
     flags: [
       { flag: "--env", value: "<name>", default: "local", summary: "environment whose connection targets and placements are read" },
       { flag: "--dir", value: "<path>", default: ".", summary: "cluster directory holding cluster.toml" },

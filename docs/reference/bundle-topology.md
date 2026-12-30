@@ -61,22 +61,33 @@ cloister cluster graph --env compose
 cloister-router → llo   [capability]   connection "llo-bundle"
   role:    wire, from the hypervisor tier to the cluster tier
   carried: compose → compose, port "mcp", http://llo:8384
-  held by: only "cloister-router" and "llo" are on network edge-cloister-router-llo, and no container is on a shared one, so a bundle with no connection has no route to the port. The network joins them both ways: "llo" can reach "cloister-router"'s ports too
+  held by: only "cloister-router" and "llo" are on network between.cloister-router.llo, and no container is on a shared one, so a bundle with no connection has no route to the port. The network joins them both ways: "llo" can reach "cloister-router"'s ports too
 
 cloister-router → mache   [capability]   connection "mache-bundle"
   role:    wire, from the hypervisor tier to the cluster tier
   carried: compose → compose, port "mcp", http://mache:7532
-  held by: only "cloister-router" and "mache" are on network edge-cloister-router-mache, and no container is on a shared one, so a bundle with no connection has no route to the port. The network joins them both ways: "mache" can reach "cloister-router"'s ports too. "mache" serves the port on loopback alone, and a relay in its network namespace presents it (ADR-0091)
+  held by: only "cloister-router" and "mache" are on network between.cloister-router.mache, and no container is on a shared one, so a bundle with no connection has no route to the port. The network joins them both ways: "mache" can reach "cloister-router"'s ports too. "mache" serves the port on loopback alone, and a relay in its network namespace presents it (ADR-0091)
 
 cloister-router → rosary   [capability]   connection "rosary-bundle"
   role:    wire, from the hypervisor tier to the cluster tier
   carried: compose → compose, port "mcp", http://rosary:8383
-  held by: only "cloister-router" and "rosary" are on network edge-cloister-router-rosary, and no container is on a shared one, so a bundle with no connection has no route to the port. The network joins them both ways: "rosary" can reach "cloister-router"'s ports too
+  held by: only "cloister-router" and "rosary" are on network between.cloister-router.rosary, and no container is on a shared one, so a bundle with no connection has no route to the port. The network joins them both ways: "rosary" can reach "cloister-router"'s ports too
 
 cloister-router → notme-identity   [capability]   connection "notme"
   role:    peer, both ends in one tier
   carried: compose → compose, port "http", http://notme-identity:8788
-  held by: only "cloister-router" and "notme-identity" are on network edge-cloister-router-notme-identity, and no container is on a shared one, so a bundle with no connection has no route to the port. The network joins them both ways: "notme-identity" can reach "cloister-router"'s ports too
+  held by: only "cloister-router" and "notme-identity" are on network between.cloister-router.notme-identity, and no container is on a shared one, so a bundle with no connection has no route to the port. The network joins them both ways: "notme-identity" can reach "cloister-router"'s ports too
+
+Hosts outside the cluster, for env "compose": 2 bundles declare that they call them, 3 declare none and are kept from them, 0 declare none and are not kept from them
+
+cloister-router   declares any
+  given by: its container is on network outside.cloister-router, which has a way out
+
+notme-identity   declares any
+  given by: its container is on network outside.notme-identity, which has a way out
+
+mache, rosary, llo   each declares none   [capability]
+  held by: every network its container is on is internal: the engine gives it no route out of the cluster, and looks up no name outside for it. An engine run as root still lets it reach what the engine's host serves on every address, at the network's own address there
 ```
 
 ## Not a bundle
