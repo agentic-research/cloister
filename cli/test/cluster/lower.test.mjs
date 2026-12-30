@@ -19,7 +19,7 @@ import { clusterToToml } from "../../lib/cluster/cluster-to-toml.mjs";
 import { connectionKey, secretIn, toLabel } from "../../lib/cluster/connections.mjs";
 import { ADDRESS_FAIL_ON } from "../../lib/cluster/emit-k8s.mjs";
 import { clusterGraph } from "../../lib/cluster/graph.mjs";
-import { KIND_SMOKE_NODE_PORT, asTheKindSmokeEdits } from "../../../dev/lowered-kind-edits.mjs";
+import { KIND_SMOKE_NODE_PORT, asTheKindSmokeEdits, declareLess } from "../../../dev/lowered-kind-edits.mjs";
 import { declaredProcess, processFindings } from "../../../dev/process-values.mjs";
 import { EXIT_FINDINGS } from "../../lib/fail-on.mjs";
 import { CPU_PERIOD_US, cpuQuotaUs, limitValue } from "../../lib/cluster/limits.mjs";
@@ -153,7 +153,7 @@ const SMOKE_K8S_FLAGS = `--locked --fail-on ${STRICT.join(",")}`;
 const smokeScript = () => readFileSync(fileURLToPath(new URL("../../../dev/lowered-kind.sh", import.meta.url)), "utf8");
 // The cluster directory of the kind smoke's `kubernetes` scenario.
 const KIND_SMOKE = "test/e2e/lowered-kind";
-// The smoke's one edit to what lowering writes, as an operator would make it
+// The smoke's edit to what lowering writes, as an operator would make it
 // (dev/lowered-kind-edits.mjs). The smoke makes it with the same function.
 const SMOKE_NODE_PORT_LINE = `node "$ROOT/dev/publish-node-port.mjs" "$WORK/${KIND_SMOKE_NODE_PORT.file}" ${KIND_SMOKE_NODE_PORT.port} ${KIND_SMOKE_NODE_PORT.nodePort}`;
 
@@ -648,7 +648,7 @@ test("the kind smoke's cluster.toml lowers and passes cluster k8s, with the grap
     // every source on the port vm dials, so a pod that is no bundle's gets in,
     // and the graph says "none" of every edge into published and "policy" of
     // those into server. stranger's own policy keeps it from published.
-    const bridge = objectsIn(readFileSync(join(dir, "k8s/published/20-networkpolicy.yaml"), "utf8")).find((p) => p.metadata.name === "cloister-bridge-vm-published");
+    const bridge = objectsIn(readFileSync(join(dir, "k8s/published/20-networkpolicy.yaml"), "utf8")).find((p) => p.metadata.name === "cloister-admits-published");
     assert.deepEqual(bridge.spec.ingress, [{ ports: [{ protocol: "TCP", port: 8080 }] }]);
     assert.ok(smokeScript().includes('PUBLISHED="published.published.svc.cluster.local:8080"'), "dev/lowered-kind.sh does not dial published's own Service");
     for (const [from, end] of [["default pod/passer-by", "\n"], ["stranger deployment/stranger", " &"]]) {
@@ -714,6 +714,34 @@ function asKubeletStarts(container) {
   const argv = [...container.command, ...(container.args ?? [])].map((v) => kubeletExpand(v, (ref) => environment.get(ref)));
   return { cmdline: procBytes(argv), environ: procBytes([...declared, ...given].map((name) => `${name}=${environment.get(name)}`)) };
 }
+
+test("once the kind smoke's cluster.toml declares less, what it no longer does is admitted by no policy", async () => {
+  await inCopyOf(KIND_SMOKE, async (dir) => {
+    await lowerDir({ root: dir, env: "local" });
+    asTheKindSmokeEdits(dir);
+    const policiesOf = (out, bundle) => objectsIn(readFileSync(join(dir, out, bundle, "20-networkpolicy.yaml"), "utf8"));
+    await emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s"), failOn: STRICT });
+    declareLess(dir);
+    // Every other manifest stands, and published's Service publishes no node port now.
+    assert.deepEqual((await lowerDir({ root: dir, env: "local" })).written, ["published.yaml"]);
+    const again = await emitK8sDir({ root: dir, env: "local", out: join(dir, "again"), failOn: STRICT });
+    assert.deepEqual(again.bridged, []);
+    // Each policy has the name it had, so applying the directories again replaces it.
+    const names = (out) => ["published", "reader"].map((bundle) => policiesOf(out, bundle).map((p) => p.metadata.name));
+    assert.deepEqual(names("again"), names("k8s"));
+    const [published, reader] = ["published", "reader"].map((bundle) => (out) => policiesOf(out, bundle));
+    assert.deepEqual(["k8s", "again"].map((out) => published(out).flatMap((p) => p.spec.ingress ?? []).length), [1, 0]);
+    assert.deepEqual(["k8s", "again"].map((out) => reader(out).flatMap((p) => p.spec.egress ?? []).length), [0, 2]);
+    // The smoke makes this change, applies what is written then, and tries both calls again.
+    for (const line of [
+      'node "$ROOT/dev/lowered-kind-edits.mjs" "$WORK"',
+      `cluster k8s --dir "$WORK" --env "$ENV_NAME" --out "$WORK/again" ${SMOKE_K8S_FLAGS}`,
+      'sh "$WORK/again/apply.sh" --context "$CONTEXT"',
+      'default pod/passer-by "$PUBLISHED" & held+=("$!")',
+      'reader deployment/reader "$outside:8080" & held+=("$!")',
+    ]) assert.ok(smokeScript().includes(line), `dev/lowered-kind.sh does not run: ${line}`);
+  });
+});
 
 // The kind smoke reads values' process back on a cluster, in its own CI job.
 // Here the same check runs on what kubelet would start from the copy apply.sh

@@ -501,10 +501,12 @@ export const COMMANDS = [
       "manifest's Service against the ports cluster.toml declares (each port's number, " +
       "appProtocol, and protocol, which is TCP: the NetworkPolicies admit TCP), copies the " +
       "manifest unchanged, and adds an overlay in a namespace named after the " +
-      "bundle: the Namespace, a default-deny-ingress NetworkPolicy, one " +
-      "NetworkPolicy per declared connection into it, and one on what its pods may call. " +
-      "They may call the pods its connections reach, and port 53 of any address, where names " +
-      "are looked up. A bundle that calls anything else, a host outside the cluster or the " +
+      "bundle: the Namespace, and three NetworkPolicies. One refuses every caller, one admits " +
+      "the caller of each declared connection into the bundle, and one says what its pods may " +
+      "call. Each has one name whatever cluster.toml declares, so applying the directory again " +
+      "replaces it, and a connection taken out of cluster.toml is refused (ADR-0070 §4). " +
+      "The pods may call the pods the bundle's connections reach, and port 53 of any address, " +
+      "where names are looked up. A bundle that calls anything else, a host outside the cluster or the " +
       "cluster's own API server, declares outside = \"any\" (ADR-0078 §10), and that policy " +
       "then holds none of its pods. A manifest is the file " +
       "the placement row names and each file the row lists in extraManifests: they " +
@@ -535,7 +537,7 @@ export const COMMANDS = [
       "knative target that nothing fences from in-cluster callers (strength \"none\"). " +
       "A connection that sets a higher minStrength than its edge has fails the build. " +
       "Across other placements, a microvm bundle may dial a kubernetes one through the " +
-      "node port its Service sets: a NetworkPolicy admits that port from every source, " +
+      "node port its Service sets: the target's NetworkPolicy admits that port from every source, " +
       "since the dial has no pod to select, so every edge into that bundle has strength " +
       "\"none\", and `cluster up` refuses the edge until the host runtime runs LLO's " +
       "broker. Any other edge to another placement is refused. The Service of a " +

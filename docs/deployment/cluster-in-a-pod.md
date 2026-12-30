@@ -132,6 +132,11 @@ in a file the placement row lists in `extraManifests`. A policy holds only
 where the cluster's network enforces it: kind's does from 0.32
 ([ADR-0070](../adr/0070-placements-and-channel-strength.md) §4).
 
+After a change to `cluster.toml`, run `cluster k8s` again and apply what it
+writes. Each policy replaces the one before, so a connection you took out is
+refused. A bundle you took out runs until you delete it, since applying the
+other directories deletes nothing.
+
 ## Where inputs run (ADR-0030 §A5, ADR-0089 §5)
 
 Per ADR-0030, `cluster.toml [inputs.*]` blocks carry an optional
