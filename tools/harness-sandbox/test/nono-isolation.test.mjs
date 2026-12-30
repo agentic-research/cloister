@@ -4,8 +4,9 @@
 // the KERNEL, not by convention (cloister-24717d).
 //
 // nono (https://nono.sh) is Seatbelt on macOS + Landlock on Linux behind
-// one capability CLI; it's the sandbox provider `SANDBOX=nono task
-// harness:dev` shells out to. The contract under test:
+// one set of capabilities. `cloister-harness`, which a run starts its harness
+// under, applies it as a library (./cloister-harness-binary.test.mjs); this
+// runs its command line. The contract under test:
 //   1. a real node binary runs confined
 //   2. the workdir (`-a`) is readable + writable
 //   3. a decoy secret in $HOME — a file that provably exists — is denied

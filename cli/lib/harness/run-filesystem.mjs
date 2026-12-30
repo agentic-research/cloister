@@ -96,7 +96,7 @@ export const SCRATCH_PREFIX = "cloister-run-";
  * given, so the run's confinement manifest states these and no more
  * (`confinementManifest`, each as `canonicalGrants` resolves it).
  *
- * @param {{workdirs: string[], label: string, stateDir: string, configFile: string,
+ * @param {{workdirs: string[], stateDir: string, configFile: string,
  *   skillStore: string | null, scratchDir: string, installDir: string | null}} sandbox
  * @param {{runtimeDir: string, system: SystemGrants}} host
  * @returns {{grants: Grant[]}}
@@ -153,7 +153,7 @@ export function runFilesystem(sandbox, host) {
     // root on the command (`refuseWithheld`), and the manifest states it as it
     // states the rest of this list.
     ...sandbox.workdirs.map((path) => ({
-      ...grant(path, "readwrite", "directory", `${sandbox.label} ${path}`), workspace: true,
+      ...grant(path, "readwrite", "directory", `--repo ${path}`), workspace: true,
     })),
     grant(sandbox.stateDir, "readwrite", "directory", `the harness's state directory ${sandbox.stateDir}`),
     // The relocated skills store, granted READ. The state dir above stays
@@ -345,37 +345,30 @@ export function refuseWithheld(overlaps) {
 /**
  * Validate a set of writable roots, in the order given.
  *
- * Lives HERE, not at a door, because it is a property of the confinement rather
- * than of one command's argument syntax: the run's confinement manifest states
- * each root it is given, so any door that can add a root can make it name one
- * tree twice, or a root inside another as if it narrowed something. Putting the
- * check in `cloister run` only would leave HARNESS_WORKDIRS='["/a","/a/b"]'
- * accepted — the same defect, reachable by the other door, with the CLI's tests
- * still green.
+ * Lives HERE, not in the command, because it is a property of the confinement
+ * rather than of a flag's syntax: the run's confinement manifest states each
+ * root it is given, so a plan that names one tree twice, or a root inside
+ * another as if it narrowed something, is refused whoever asks for it
+ * (`resolvePlan`).
  *
  * Two roots are compared as the kernel resolves them (`relation`), so a link
  * to a root, or the root's name in another case on a volume that ignores case,
  * is the root given twice, and every root lies inside `/`.
  *
- * `label` supplies the caller's vocabulary so the message names what the person
- * actually typed (`--repo` or the env var), without a second implementation.
- *
  * @param {string[]} dirs Absolute, already resolved.
- * @param {string} label
- * @param {FileSystem} [io]
  */
-export function validateWorkdirSet(dirs, label, io = FILE_SYSTEM) {
+export function validateWorkdirSet(dirs) {
   if (!dirs.length) {
-    throw new LaunchUsageError(`${label} is required: name the ONLY directory the harness may touch`);
+    throw new LaunchUsageError("--repo is required: name the ONLY directory the harness may touch");
   }
-  const placed = dirs.map((dir) => locate(dir, io));
+  const placed = dirs.map((dir) => locate(dir, FILE_SYSTEM));
   for (let i = 0; i < dirs.length; i++) {
     for (let j = i + 1; j < dirs.length; j++) {
       const how = relation(placed[i], placed[j]);
       // DUPLICATE: two roots, one tree, which the document states once.
       if (how === "same") {
         throw new LaunchUsageError(
-          `${label} ${dirs[i]} given twice${dirs[i] === dirs[j] ? "" : ` (as ${dirs[j]})`}. One tree is ` +
+          `--repo ${dirs[i]} given twice${dirs[i] === dirs[j] ? "" : ` (as ${dirs[j]})`}. One tree is ` +
           `one grant: name it once.`,
         );
       }
@@ -384,7 +377,7 @@ export function validateWorkdirSet(dirs, label, io = FILE_SYSTEM) {
       if (how !== "apart") {
         const [inner, outer] = how === "inside" ? [dirs[i], dirs[j]] : [dirs[j], dirs[i]];
         throw new LaunchUsageError(
-          `${label} ${inner} is inside ${label} ${outer}. The inner grant adds ` +
+          `--repo ${inner} is inside --repo ${outer}. The inner grant adds ` +
           `nothing — the outer one already grants it, writable — so it reads as ` +
           `a narrowing it is not. Drop one.`,
         );

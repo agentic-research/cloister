@@ -740,6 +740,8 @@ port, so what answers there must be what the run started.
   connection to a port counted as a server at it.
 - **No two of a run's own processes are given one port.** A shim port
   (`HARNESS_SHIM_PORT`) that is the gateway's or a companion's is refused.
+  *Amended 2026-12-30:* `--shim-port` names it, and a dry run refuses it too
+  (below).
 
 `cloister cluster up` asks about an edge port with the same function before it
 publishes one (ADR-0069 §2).
@@ -775,6 +777,40 @@ now, and the vault reads it at each call
 
 `cli/test/harness/run-variables.test.mjs` holds the names and the values, and
 `cli/test/harness/harness-targets.test.mjs` the refusal.
+
+### `cloister run` is the one way to start a run (amended 2026-12-30)
+
+Two programs started a run. `cloister run` takes flags. `dev/harness-dev.mjs`,
+the script this decision began as, took variables of the environment, and
+started the harness unconfined unless `SANDBOX=nono` asked otherwise. The
+`harness:dev` tasks are aliases of `cloister run`, so nothing started the
+script any more, and one README still said how to.
+
+The two did not take the same things. `docs/RUNNING.md`, and a run's own
+refusals, said that `HARNESS_SHIM_PORT` moves the port the run's shim listens
+on. The script read it, and `cloister run` did not: its shim listened on 8799
+whatever the variable said.
+
+- **`cloister run --shim-port <port>` names the shim's port**, 8799 when it is
+  not given. The command's declaration states that default, and nothing else of
+  the run does. The dry run shows the port, and the run's confinement manifest
+  states it.
+- **A port of the run's own is refused as the command's fault**, by the run and
+  by its dry run, with exit 2: the shim's is the one port of a run the command
+  chooses. The run alone had refused it, once it asked for its ports.
+- **The script is removed**, with the names it read. Each has its flag:
+  `HARNESS_WORKDIRS` and `HARNESS_WORKDIR` are `--repo`, `HARNESS_CMD` is
+  `--harness-bin`, `HARNESS_ARGS` is what follows `--`, and a run without
+  `SANDBOX` is `--no-sandbox`. `HARNESS_SHIM_PORT` stays the shim's own setting,
+  which a run gives the shim it starts.
+- **A root is `--repo` in every refusal.** The launch had taken a name for it
+  from its caller, since the two called it by different ones.
+
+`cli/test/harness/cli-run.test.mjs` holds that the flags reach the request and
+what a dry run says of the port, and
+`cli/test/harness/confinement-shape.test.mjs` what a run and its dry run
+refuse. `cli/test/cli-surface.test.mjs` holds that the command calls the
+launch in its own process.
 
 ## Consequences
 

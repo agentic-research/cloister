@@ -52,7 +52,7 @@ const INERT = {
 function confined(t) {
   const repo = mkdtempSync(join(tmpdir(), "describe-run-repo-"));
   t.after(() => rmSync(repo, { recursive: true, force: true }));
-  return { provider: "nono", workdirs: [repo], label: "--repo", harnessBin: "/opt/harness/bin/harness" };
+  return { provider: "nono", workdirs: [repo], harnessBin: "/opt/harness/bin/harness" };
 }
 
 const declaring = (skills, config = SHIPPED) => async () => ({ ...config, skills });
@@ -62,7 +62,7 @@ test("a confined run is described by the declared target's state directory and e
   const home = homeDir(t, target.stateDir, ["held", "moved", "extra"]);
   const skillsDir = join(home, target.stateDir, "skills");
   const pin = digestSkillDir(join(skillsDir, "held"));
-  const described = await describeRun({ root: "/nowhere", targetName: null, sandbox: confined(t) }, {
+  const described = await describeRun({ root: "/nowhere", targetName: null, shimPort: "8799", sandbox: confined(t) }, {
     ...INERT,
     env: {},
     homedir: () => home,
@@ -125,9 +125,10 @@ test("the directories described are the ones a run is granted", async (t) => {
     targetName: OTHER.name,
     setupOnly: true,
     credentialEnv: { [OTHER.apiKeyEnv]: "a-key-for-the-test" },
+    shimPort: "8799",
     sandbox,
   }, deps);
-  const described = await describeRun({ root, targetName: OTHER.name, setupOnly: true, sandbox }, deps);
+  const described = await describeRun({ root, targetName: OTHER.name, setupOnly: true, shimPort: "8799", sandbox }, deps);
   assert.equal(described.confined.stateDir, plan.sandbox.stateDir);
   assert.equal(described.confined.configFile, plan.sandbox.configFile);
   assert.equal(described.confined.stateDir, join(home, OTHER.stateDir));
@@ -159,9 +160,9 @@ test("an environment that moves the harness's state is refused by a run and its 
     words.push(error.message);
     return error instanceof LaunchUsageError && error.message.startsWith(`${OTHER.stateDirEnv} is set`);
   };
-  await assert.rejects(describeRun({ root: "/nowhere", targetName: OTHER.name, sandbox }, deps), refused);
+  await assert.rejects(describeRun({ root: "/nowhere", targetName: OTHER.name, shimPort: "8799", sandbox }, deps), refused);
   await assert.rejects(resolvePlan({
-    root: "/nowhere", targetName: OTHER.name, setupOnly: true,
+    root: "/nowhere", targetName: OTHER.name, setupOnly: true, shimPort: "8799",
     credentialEnv: { [OTHER.apiKeyEnv]: "a-key-for-the-test" }, sandbox,
   }, deps), refused);
   assert.equal(words[0], words[1], "a dry run refuses in the run's words");
@@ -169,7 +170,7 @@ test("an environment that moves the harness's state is refused by a run and its 
   assert.ok(!words[0].includes(elsewhere), "and not the value it refuses");
   // An empty value names no directory.
   const described = await describeRun(
-    { root: "/nowhere", targetName: OTHER.name, sandbox },
+    { root: "/nowhere", targetName: OTHER.name, shimPort: "8799", sandbox },
     { ...deps, env: { [OTHER.stateDirEnv]: "" } },
   );
   assert.equal(described.confined?.stateDir, join(home, OTHER.stateDir));
@@ -178,18 +179,18 @@ test("an environment that moves the harness's state is refused by a run and its 
 test("the harness named, or HARNESS_TARGET, selects the target as a run selects it", async (t) => {
   const home = homeDir(t, OTHER.stateDir);
   const deps = { ...INERT, homedir: () => home, loadHarnessConfig: declaring([]) };
-  const named = await describeRun({ root: "/nowhere", targetName: OTHER.name, sandbox: confined(t) }, { ...deps, env: {} });
+  const named = await describeRun({ root: "/nowhere", targetName: OTHER.name, shimPort: "8799", sandbox: confined(t) }, { ...deps, env: {} });
   assert.equal(named.target.name, OTHER.name);
   assert.equal(named.confined.skillsDir, join(home, OTHER.stateDir, "skills"));
   const fromEnv = await describeRun(
-    { root: "/nowhere", targetName: null, sandbox: confined(t) },
+    { root: "/nowhere", targetName: null, shimPort: "8799", sandbox: confined(t) },
     { ...deps, env: { HARNESS_TARGET: OTHER.name } },
   );
   assert.equal(fromEnv.target.name, OTHER.name);
 });
 
 test("an unconfined run verifies no skill, so none is read", async () => {
-  const described = await describeRun({ root: "/nowhere", targetName: null, sandbox: null }, {
+  const described = await describeRun({ root: "/nowhere", targetName: null, shimPort: "8799", sandbox: null }, {
     ...INERT,
     env: {},
     homedir: () => assert.fail("an unconfined run is granted no state directory"),
@@ -228,20 +229,20 @@ test("it refuses what a run refuses of the declaration, in the same words", asyn
       name: "a shim port that is no TCP port",
       request: { targetName: null, shimPort: "0" },
       config: SHIPPED,
-      refusal: /^the shim's port \(HARNESS_SHIM_PORT\) must be a TCP port from 1 to 65535 written in decimal digits with no leading zero, got "0"$/,
+      refusal: /^--shim-port must be a TCP port from 1 to 65535 written in decimal digits with no leading zero, got "0"$/,
     },
   ];
   const root = mkdtempSync(join(tmpdir(), "describe-run-refused-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   for (const { name, request, config, refusal } of cases) {
     const deps = { ...INERT, env: {}, homedir: () => root, loadHarnessConfig: declaring([], config), exists: () => true };
-    const described = await describeRun({ root, sandbox: confined(t), ...request }, deps).then(
+    const described = await describeRun({ root, shimPort: "8799", sandbox: confined(t), ...request }, deps).then(
       () => assert.fail(`${name}: described`),
       (error) => error,
     );
     assert.ok(described instanceof LaunchUsageError, `${name}: ${described}`);
     assert.match(described.message, refusal, name);
-    const run = await resolvePlan({ root, setupOnly: true, credentialEnv: {}, sandbox: null, ...request }, deps).then(
+    const run = await resolvePlan({ root, setupOnly: true, credentialEnv: {}, shimPort: "8799", sandbox: null, ...request }, deps).then(
       () => assert.fail(`${name}: a run resolved`),
       (error) => error,
     );
@@ -260,7 +261,7 @@ test("a declared certificate lifetime no longer than a signed request may take t
     homedir: () => root,
     loadHarnessConfig: declaring([], { ...SHIPPED, policy: { ...SHIPPED.policy, maxCertLifetimeSeconds: seconds } }),
   });
-  const request = { root, targetName: null, sandbox: null };
+  const request = { root, targetName: null, shimPort: "8799", sandbox: null };
   const run = { ...request, setupOnly: true, credentialEnv: {} };
   const refused = (/** @type {unknown} */ error) => {
     assert.ok(error instanceof LaunchUsageError, String(error));
@@ -283,7 +284,7 @@ test("an unconfined dry run reads the shim's port, as an unconfined run does", a
   const request = { root: "/nowhere", targetName: null, sandbox: null };
   await assert.rejects(
     describeRun({ ...request, shimPort: "08799" }, deps),
-    (error) => error instanceof LaunchUsageError && error.message.startsWith("the shim's port (HARNESS_SHIM_PORT) must be"),
+    (error) => error instanceof LaunchUsageError && error.message.startsWith("--shim-port must be"),
   );
   assert.equal((await describeRun({ ...request, shimPort: "9123" }, deps)).confined, null);
 });
@@ -293,7 +294,7 @@ test("a cluster.toml the parser refuses is refused with its path, by the reader 
   t.after(() => rmSync(root, { recursive: true, force: true }));
   writeFileSync(join(root, "cluster.toml"), "bundles = [\n");
   await assert.rejects(
-    describeRun({ root, targetName: null, sandbox: confined(t) }, { ...INERT, env: {}, homedir: () => root }),
+    describeRun({ root, targetName: null, shimPort: "8799", sandbox: confined(t) }, { ...INERT, env: {}, homedir: () => root }),
     (error) => error instanceof LaunchUsageError && error.message.startsWith(`${join(root, "cluster.toml")}: `),
   );
 });

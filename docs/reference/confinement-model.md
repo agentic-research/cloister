@@ -77,7 +77,7 @@ harness gets:
 | **rw** `~/.claude` and `~/.claude.json` (harness state) | sessions, config |
 | **rw** a scratch directory of the run's own, as `TMPDIR` | made for the run and removed when the harness ends, so no two runs share one |
 | **ro** the harness binary + system dirs | so it can actually start (dylibs, `~/.local/bin`) |
-| **network: blocked**, except **localhost `:8799`**, to dial | the vault-proxy seam — its *only* egress (`connectLocal`); the harness may not listen on it |
+| **network: blocked**, except the shim's port on localhost (**`:8799`**, or what `--shim-port` says), to dial | the vault-proxy seam — its *only* egress (`connectLocal`); the harness may not listen on it |
 
 Everything else is denied, and every outbound host but the proxy. No grant is,
 holds or lies inside `~/.ssh`, `~/.aws` or `~/.config/gcloud`: the sandbox

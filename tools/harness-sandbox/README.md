@@ -1,17 +1,15 @@
 # harness-sandbox — kernel-level harness confinement via nono
 
-This is the **pluggable sandbox behind cloister's UDS/HTTP seam**
-(cloister-24717d, ADR-0040/0024 credential-isolation plane). The agent
-harness runs kernel-confined; its only way out is the seam cloister
-already exposes — localhost HTTP (`http://127.0.0.1:<port>/vault/proxy`)
-and unix sockets. That confinement **is** the isolation: v8's isolate
-boundary protects cloister's inside; this protects the host from the
-harness.
+`cloister-harness`, the binary `cloister run` starts a harness under
+(cloister-24717d, ADR-0040/0024 credential-isolation plane). The harness runs
+kernel-confined, and its only way out is the run's shim, one port of this
+machine's loopback, which signs each call and hands it to cloister. That
+confinement **is** the isolation: v8's isolate boundary protects cloister's
+inside; this protects the host from the harness.
 
-- **Today: the [nono](https://nono.sh) CLI.** Constellation-native (LLO's
-  `ll-open/sign` already depends on the `nono` crate), capability-based,
-  kernel-enforced — Seatbelt on macOS, Landlock on Linux, one flag
-  surface for both. No VM.
+- **Today: [nono](https://nono.sh), as a library.** Constellation-native (LLO's
+  runtime depends on the `nono` crate too), capability-based, kernel-enforced —
+  Seatbelt on macOS, Landlock on Linux. No VM.
 - **Later: libkrun (ADR-0044).** The stronger swap-in — a hardware-backed
   microVM behind the *same* seam. Nothing about the shim, the vault
   proxy, or the transport changes when the provider swaps; only the
@@ -22,36 +20,42 @@ harness.
 | Surface | Policy |
 |---|---|
 | `$HOME` | **Denied by default** — `~/.ssh`, `~/.aws`, dotfiles, everything. Kernel `EPERM`, not convention. |
-| Workdir | `-a <workdir>` — the rw workspace (recursive). |
-| Harness state | `-a ~/.claude` + `--allow-file ~/.claude.json` — its own config/session state and (audit mode) its OWN credentials. |
-| Network (outbound) | `--block-net` + `--open-port <shim port>` — external connects fail `EPERM` before a packet leaves. Port-filtered on both platforms. `--allow-unix-socket <path>` for UDS seams. |
-| Network (bind/inbound) | **macOS: NOT restricted.** Seatbelt cannot filter bind or inbound by port, so nono emits an unqualified `(allow network-bind)` + `(allow network-inbound)` whenever localhost TCP is permitted at all — verified in the locked nono 0.70.0, `src/sandbox/macos.rs:812`. A confined harness may open a listener on any port and accept from any source; that is a channel out of the sandbox which does not traverse the vault proxy and emits no receipt. Linux (Landlock V4+) does restrict it. Tracked as `cloister-2d420c`. |
-| System | nono default-allows system/toolchain paths + `/tmp` so binaries load. Don't stage secrets in `/tmp` — `$HOME` is the protected surface. |
+| Workspaces | Each `--repo`, read and written, with everything beneath it. |
+| Harness state | `~/.claude` and `~/.claude.json`, read and written — its own config/session state and (audit mode) its OWN credentials. |
+| Scratch | A directory of the run's own, read and written, as `TMPDIR`. |
+| Network | The shim's port on loopback, to dial. Every other connection fails `EPERM` before a packet leaves, and the harness may listen on no port. |
+| System | What a program needs to start and run, and the user's git configuration, read only (`cli/lib/harness/system-grants.mjs`); `/dev` and, on macOS, the system's temporary directory, written too. |
+
+[`confinement-model.md`](../../docs/reference/confinement-model.md) says why each
+is granted.
 
 ## Usage
 
-Wired into the ADR-0042 turnkey run:
+`cloister run` starts a harness under it
+([`RUNNING.md`](../../docs/RUNNING.md)):
 
 ```sh
-SANDBOX=nono task harness:dev
+cloister run --harness claude-code --repo /abs/path/to/repo
 ```
 
-launches cloister (:8787) + the lease shim (:8799), then the harness
-(`HARNESS_CMD`, default `claude`) under this binary, as `cloister run` does.
-Its environment holds only what the run's policy names: the target's base-URL
-variable pointed at the shim, and none of the credentials the target reads.
-`SANDBOX` unset keeps the existing print-the-export-line behavior.
-`HARNESS_WORKDIR` overrides the workdir (default: cwd).
+The harness's environment holds only what the run's policy names: the target's
+base-URL variable pointed at the shim, and none of the credentials the target
+reads. With `--no-sandbox` a run starts no harness, and prints what to export
+for one you start yourself, confined to nothing.
 
-Standalone shape:
+nono's own command line shows the same kernel rules by hand:
 
 ```sh
 nono run -a <workdir> --allow-cwd \
   -a ~/.claude --allow-file ~/.claude.json \
-  --block-net --open-port <cloister-port> \
-  [--allow-unix-socket <sock> | --allow-unix-socket-dir-bind <sockdir>] \
+  --block-net --open-port <port> \
   -- <harness cmd>
 ```
+
+On macOS that is not all a run holds a harness to: `--open-port` also lets the
+program listen, on any port, since Seatbelt filters neither a bind nor an
+inbound connection by port. The binary asks nono for a port to dial alone
+(`cloister-2d420c`).
 
 ## Deliberate non-overlap: nono's credential proxy is NOT used
 
@@ -134,7 +138,7 @@ writes one, so a confined run is attested end-to-end, and a run with
 
 `test/nono-isolation.test.mjs` (node:test, part of `task lint` via
 `test:node`; skips when the nono CLI isn't installed, otherwise
-runs on darwin AND linux) proves each row of the table above against a
+runs on darwin AND linux) proves what nono holds a program to, against a
 real `node` binary, a `$HOME` decoy secret that provably exists, and
 live localhost/UDS listeners. A denial only counts when it's a nonzero
 exit **plus** the kernel `EPERM`/`EACCES` message — empty output is

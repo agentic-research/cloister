@@ -30,7 +30,7 @@ import { fileURLToPath } from "node:url";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 
 import {
-  buildPolicy, confinementManifest, LaunchUsageError, PreconditionError, resolveCompanionWorkers,
+  buildPolicy, confinementManifest, describeRun, LaunchUsageError, PreconditionError, resolveCompanionWorkers,
   assertPortsFree, resolvePlan,
 } from "../../lib/harness/launch.mjs";
 import { KEPT_EVERYWHERE } from "../../lib/harness/environment.mjs";
@@ -81,11 +81,18 @@ function machine(t) {
   };
   /** @param {string[]} workdirs @param {object} [extra] */
   const plan = (workdirs, extra = {}) => resolvePlan({
-    root, targetName: null, setupOnly: true, wantsAudit: true, credentialEnv: {},
-    sandbox: { provider: "nono", workdirs, label: "--repo", harnessBin: "/nonexistent-harness/bin/harness" }, ...extra,
+    root, targetName: null, setupOnly: true, wantsAudit: true, credentialEnv: {}, shimPort: "8799",
+    sandbox: { provider: "nono", workdirs, harnessBin: "/nonexistent-harness/bin/harness" }, ...extra,
   }, deps);
   return { root, home, temporary, deps, plan };
 }
+
+/** Whether what a run or its dry run was refused with is the command's fault, in the words of `message`. */
+const usageError = (/** @type {string} */ message) => (/** @type {unknown} */ error) => {
+  assert.ok(error instanceof LaunchUsageError, String(error));
+  assert.equal(error.message, message);
+  return true;
+};
 
 /** A certificate of the run's and its authority's master, as `buildPolicy` is given them. */
 const COMMITMENT = { certDerB64Url: "cert", masterPubB64Std: "master" };
@@ -153,24 +160,52 @@ test("a run grants something", () => {
   assert.throws(() => confinementManifest([], 8799, AS_WRITTEN), /grants nothing/);
 });
 
-test("a run reads the shim's port as the shim reads HARNESS_SHIM_PORT, confined or not", async (t) => {
+test("a run reads --shim-port as the shim reads the port a run gives it, confined or not", async (t) => {
   const { plan, deps } = machine(t);
   const repo = scratch(t, "confinement-shape-repo-");
   const highest = await plan([repo], { shimPort: "65535" });
   assert.equal(highest.shimPort, 65535);
   assert.deepEqual(highest.confinementManifest.network, { connectLocal: 65535 });
   assert.equal(highest.baseUrl, `http://127.0.0.1:65535/vault/proxy/${highest.target.service}`);
-  // Unset or empty is the shim's default, as the shim reads its own.
-  assert.equal((await plan([repo])).shimPort, 8799);
-  assert.equal((await plan([repo], { shimPort: "" })).shimPort, 8799);
   /** A run that confines nothing, which reads the port all the same. */
   const unconfined = (/** @type {string} */ shimPort) => resolvePlan({
     root: highest.root, targetName: null, setupOnly: true, wantsAudit: true, credentialEnv: {}, sandbox: null, shimPort,
   }, deps);
   assert.equal((await unconfined("9123")).shimPort, 9123);
-  for (const port of ["0", "65536", "80a", "-1", "8799.0", "08799", "+8799", " 8799", "1e3"]) {
-    await assert.rejects(plan([repo], { shimPort: port }), LaunchUsageError, port);
-    await assert.rejects(unconfined(port), LaunchUsageError, `${port}, unconfined`);
+  // An empty one is no port, and not the default: the command's declaration
+  // gives that, to a command line that names none.
+  for (const port of ["", "0", "65536", "80a", "-1", "8799.0", "08799", "+8799", " 8799", "1e3"]) {
+    const refusal = usageError(
+      "--shim-port must be a TCP port from 1 to 65535 written in decimal digits with no leading zero, " +
+        `got ${JSON.stringify(port)}`,
+    );
+    await assert.rejects(plan([repo], { shimPort: port }), refusal);
+    await assert.rejects(unconfined(port), refusal);
+  }
+});
+
+test("a shim port that another of the run's own processes serves at is refused, by a run and its dry run alike", async (t) => {
+  const { root, deps } = machine(t);
+  const repo = scratch(t, "confinement-shape-repo-");
+  /** @param {string} service @param {string | null} dir @param {number} port */
+  const companion = (service, dir, port) => ({ binding: service.toUpperCase(), service, envVar: `DIR_${service}`, dir, port });
+  // The second is not started: no directory is named for it.
+  const beside = { ...deps, companionWorkers: () => [companion("started", "/nonexistent-worker", 8810), companion("absent", null, 8811)] };
+  const sandbox = { provider: /** @type {const} */ ("nono"), workdirs: [repo], harnessBin: "/nonexistent-harness/bin/harness" };
+  for (const confined of [sandbox, null]) {
+    /** @param {string} shimPort @param {boolean} [setupOnly] */
+    const asked = (shimPort, setupOnly = false) => {
+      const request = { root, targetName: null, setupOnly, wantsAudit: true, credentialEnv: {}, shimPort, sandbox: confined };
+      return [resolvePlan(request, beside), describeRun(request, beside)];
+    };
+    for (const [port, whose] of [["8787", "cloister"], ["8810", "a companion Worker of the run"]]) {
+      for (const refused of asked(port)) {
+        await assert.rejects(refused, usageError(`--shim-port ${port} is the port ${whose} serves at: name another`));
+      }
+    }
+    // A Worker the run does not start serves nowhere: one with no directory,
+    // and any beside a setup check, which starts none.
+    await Promise.all([...asked("8811"), ...asked("8810", true)]);
   }
 });
 
@@ -201,7 +236,7 @@ test("a run's manifest is its grants and its shim's port, and an unconfined run 
   assert.ok(allow.includes(`${resolved.sandbox.scratchDir}/`), "the run's scratch directory");
   // --no-sandbox confines nothing, so there is nothing to commit to.
   const unconfined = await resolvePlan({
-    root: resolved.root, targetName: null, setupOnly: true, wantsAudit: true, credentialEnv: {}, sandbox: null,
+    root: resolved.root, targetName: null, setupOnly: true, wantsAudit: true, credentialEnv: {}, shimPort: "8799", sandbox: null,
   }, deps);
   assert.equal(unconfined.confinementManifest, null);
 });
@@ -255,25 +290,7 @@ test("every declared harness's manifest states files, directories and one port, 
   }
 });
 
-// ── the set rules belong to the CONFINEMENT, not to one door's flag syntax ──
-
-test("every door's roots go through ONE validator — no per-door copy", async () => {
-  // The gap this closes: the duplicate/nested refusal was written in
-  // cli/commands/run.mjs, so `cloister run --repo /a --repo /a/b` was refused while
-  // HARNESS_WORKDIRS='["/a","/a/b"]' sailed through — same defect, other door,
-  // and every CLI test still green. A rule about what a run grants cannot live
-  // at one entry point.
-  const { readFileSync } = await import("node:fs");
-  const cliRun = readFileSync(resolve(ROOT, "cli/commands/run.mjs"), "utf8");
-  const bin = readFileSync(resolve(ROOT, "dev/harness-dev.mjs"), "utf8");
-  for (const [name, src] of [["cli/commands/run.mjs", cliRun], ["harness-dev.mjs", bin]]) {
-    assert.doesNotMatch(
-      src, /given twice|is inside/,
-      `${name} restates a set rule that validateWorkdirSet owns`,
-    );
-  }
-  assert.match(cliRun, /validateWorkdirSet/, "cloister run must delegate to the shared validator");
-});
+// ── the set rules belong to the CONFINEMENT, not to one command's flag syntax ──
 
 test("the roots are validated BEFORE the toolchain — the error names the real problem", async () => {
   // Ordering, asserted because it is invisible: resolveSandbox used to resolve
@@ -283,8 +300,8 @@ test("the roots are validated BEFORE the toolchain — the error names the real 
   // toolchain one.
   await assert.rejects(
     resolvePlan({
-      root: ROOT, targetName: null, setupOnly: true, wantsAudit: false, credentialEnv: {},
-      sandbox: { provider: "nono", workdirs: ["/tmp/x", "/tmp/x/inner"], label: "--repo" },
+      root: ROOT, targetName: null, setupOnly: true, wantsAudit: false, credentialEnv: {}, shimPort: "8799",
+      sandbox: { provider: "nono", workdirs: ["/tmp/x", "/tmp/x/inner"] },
     }, {
       // An environment that names no PATH holds no harness, and there is no
       // confinement helper: either's refusal would be the one reported had the
@@ -316,7 +333,8 @@ test("scratch is per-run, and the shared /tmp grant is GONE", async (t) => {
     // the checkout that serves the run: one at a path none of them reaches.
     root: "/nonexistent-cloister-checkout", targetName: "claude-code", setupOnly: true, wantsAudit: true,
     credentialEnv: {},
-    sandbox: { provider: "nono", workdirs: [repo], label: "--repo", harnessBin: "/usr/bin/true" },
+    shimPort: "8799",
+    sandbox: { provider: "nono", workdirs: [repo], harnessBin: "/usr/bin/true" },
   }, {
     exists: () => true,
     loadHarnessConfig: async () => shipped,
@@ -353,7 +371,7 @@ test("scratch is per-run, and the shared /tmp grant is GONE", async (t) => {
 test("a relocated skills store is granted READ, never readwrite", async () => {
   const { runFilesystem } = await import("../../lib/harness/run-filesystem.mjs");
   const { grants } = runFilesystem({
-    workdirs: ["/work"], label: "--repo",
+    workdirs: ["/work"],
     stateDir: "/tmp/state", configFile: "/tmp/state.json", installDir: null,
     skillStore: "/tmp/skillstore", scratchDir: "/tmp/scratch",
   }, {
@@ -459,15 +477,6 @@ test("a run is refused while something holds a port of its own, and is told each
     assert.ok(lines.includes(`Find what does: lsof -nP -iTCP:${first},${second} -sTCP:LISTEN`), error.message);
     return true;
   });
-});
-
-test("a run is refused a shim port another of its own processes serves at, free or not", async () => {
-  for (const ports of [[8787, 8787, 8810], [8787, 8810, 8810]]) {
-    await assert.rejects(assertPortsFree(ports), {
-      name: "PreconditionError",
-      message: `port ${ports[1]} is the harness shim's, and another of the run's own processes serves there: name the shim another port (HARNESS_SHIM_PORT)`,
-    });
-  }
 });
 
 // A run stops each child it starts by its process group, so what wrangler
