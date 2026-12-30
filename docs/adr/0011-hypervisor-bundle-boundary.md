@@ -282,12 +282,12 @@ The **20%** it doesn't cover is the **infrastructure-shaped** 20%
   primitives.
 - [ADR-0007](0007-interlace-substrate.md) — Interlace identity is
   hypervisor-layer (lease verification + attestation logging).
-- [ADR-0008 (proposed)](0008-companion-pool.md) — companion pool / LB
+- [ADR-0008](0008-companion-pool.md) — companion pool / LB
   is hypervisor-layer too, but is its own decision (it's the part of
   the networking story the platform doesn't cover).
-- [ADR-0009 (proposed)](0009-compute-substrate-portability.md) —
+- [ADR-0009](0009-compute-substrate-portability.md) —
   hypervisor layer is substrate-agnostic; bundles are what changes
   per substrate.
-- [ADR-0010 (proposed)](0010-vault-and-bundle-clusters.md) —
+- [ADR-0010](0010-vault-and-bundle-clusters.md) —
   introduces Bundle / Cluster / VaultSliceGrant; this ADR formalizes
   how those primitives are USED.

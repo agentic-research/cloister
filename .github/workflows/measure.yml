@@ -4,10 +4,8 @@ on:
     branches: [claude/measure-default-cluster]
 permissions:
   contents: read
-env:
-  IMG: mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c
 jobs:
-  relay:
+  images:
     runs-on: ubuntu-latest
     timeout-minutes: 14
     strategy:
@@ -15,54 +13,44 @@ jobs:
       matrix:
         engine: [docker, podman]
     steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+
+      - name: Install pnpm (the version package.json pins)
+        # As in the lint job, which saves the store this one restores.
+        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
+        with:
+          install: false
+          node-version-file: false
+          cache: true
+          save-cache: false
+
+      - name: Install Task
+        uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611 # v2
+        with:
+          # One exact release, the same in every job and in the install image
+          # (lint/test/task-pin.test.mjs). Without it the action installs the
+          # newest 3.x, and CI changes Task with no commit to show for it.
+          version: 3.55.0
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install Node dependencies
+        run: task deps:node
+
       - name: The engine
         run: |
           if [ "${{ matrix.engine }}" = podman ]; then
-            systemctl --user start podman.socket || true
+            systemctl --user start podman.socket
             echo "DOCKER_HOST=unix://${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/podman/podman.sock" >> "$GITHUB_ENV"
           fi
-          mkdir -p "$RUNNER_TEMP/c"
-          for v in v2.20.3 v2.27.3 v2.30.3 v2.33.1 v2.39.4; do
-            curl -sSfL -o "$RUNNER_TEMP/c/$v" "https://github.com/docker/compose/releases/download/$v/docker-compose-linux-x86_64" && chmod +x "$RUNNER_TEMP/c/$v" || echo "no $v"
-          done
-      - name: A relay whose networks change, under a bundle that joined it
+      - name: What answers
         run: |
-          docker pull -q "$IMG" > /dev/null || true
-          mkdir -p "$RUNNER_TEMP/p"; cd "$RUNNER_TEMP/p"
-          file() {
-            cat > "$1" <<YAML
-          name: $2
-          services:
-            tool.http: { image: "$IMG", command: ["python3", "-m", "http.server", "8000"], networks: { "$3": { aliases: ["tool"] } } }
-            tool: { image: "$IMG", command: ["python3", "-m", "http.server", "8001"], network_mode: "service:tool.http" }
-          networks:
-            "$3": { driver: bridge, internal: $4 }
-          YAML
-          }
-          ns() { $run -f c.yaml exec -T "$1" python3 -c 'import os; print(os.readlink("/proc/self/ns/net"))' 2>&1 | tail -1; }
-          said() {
-            a=$(ns tool.http); b=$(ns tool)
-            if [ "$a" = "$b" ]; then echo "  $1: the two share one network namespace"; else echo "  $1: relay $a, bundle $b"; fi
-          }
-          label() { docker inspect "$($run -f c.yaml ps -a -q tool.http | head -1)" --format '{{index .Config.Labels "com.docker.compose.config-hash"}}'; }
-          for c in $(ls "$RUNNER_TEMP/c") installed; do
-            if [ $c = installed ]; then run="docker compose"; else run="$RUNNER_TEMP/c/$c"; fi
-            n=rl$(echo $c | tr -d .)
-            echo "════ $c: $($run version --short 2>&1 | tail -1)"
-            file old.yaml $n edge-gw-tool false; file new.yaml $n between.gw.tool true
-            cp old.yaml c.yaml; $run -f c.yaml up -d > first.txt 2>&1 || { echo "first up failed"; tail -3 first.txt; }
-            said "first"
-            echo "  hash: the container's label $(label | cut -c1-12), the old file's $($run -f old.yaml config --hash tool.http 2>&1 | tail -1 | cut -c1-40), the new file's $($run -f new.yaml config --hash tool.http 2>&1 | tail -1 | cut -c1-40)"
-            echo "  every hash: $($run -f new.yaml config --hash '*' 2>&1 | cut -c1-30 | tr '\n' ';')"
-            cp new.yaml c.yaml; $run -f c.yaml up -d > second.txt 2>&1 && echo "  second up, as it stands: 0" || { echo "  second up, as it stands: failed"; tail -1 second.txt | cut -c1-200; }
-            said "second"
-            $run -f old.yaml down -t 1 > /dev/null 2>&1 || true; $run -f new.yaml down -t 1 > /dev/null 2>&1 || true
-            docker rm -f $(docker ps -a -q --filter label=com.docker.compose.project=$n) > /dev/null 2>&1 || true
-            # The bundle's container stopped and removed first.
-            cp old.yaml c.yaml; $run -f c.yaml up -d > first.txt 2>&1 || { echo "first up failed"; tail -3 first.txt; }
-            id=$($run -f c.yaml ps -a -q tool | head -1); docker stop -t 1 "$id" > /dev/null; docker rm --volumes "$id" > /dev/null && echo "  the bundle's container is removed"
-            cp new.yaml c.yaml; $run -f c.yaml up -d > third.txt 2>&1 && echo "  up, with it removed: 0" || { echo "  up, with it removed: failed"; tail -1 third.txt | cut -c1-200; }
-            said "after"
-            $run -f c.yaml up -d > fourth.txt 2>&1 && echo "  once more: 0, $(grep -c -i -E 'recreate|created|started' fourth.txt || true) lines of change" || echo "  once more: failed"
-            $run -f new.yaml down -t 1 > /dev/null 2>&1 || true
-          done
+          docker version || true
+          docker compose version
+          podman --version || true
+      - name: cluster up on a real engine
+        run: task smoke:compose-up-images

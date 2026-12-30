@@ -1,6 +1,6 @@
 ---
 title: "ADR-0047: Vault bundle-identity — per-bundle DO instances + notme DPoP-token verify (closing the identity-propagation open question)"
-status: Proposed (2026-07-14)
+status: Accepted (2026-12-30); the vault does not ask for the token yet (cloister-2b98c0)
 date: 2026-07-14
 tags: [vault, identity, credential-isolation, dpop, notme, trust-boundary, capability]
 threat_model: docs/security/threat-model.md

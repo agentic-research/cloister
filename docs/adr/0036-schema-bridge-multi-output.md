@@ -1,6 +1,6 @@
 ---
 title: "ADR-0036: schema-bridge multi-output IR — Phase 1 in cloister, Phase 2 lift to LLO"
-status: Proposed (2026-06-25)
+status: Accepted (2026-12-30)
 date: 2026-06-25
 tags: [substrate, schema-bridge, codegen, ir, leyline, positioning]
 relates_to:

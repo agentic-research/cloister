@@ -1,6 +1,6 @@
 ---
 title: "ADR-0073: Resource facts are imported, never granted"
-status: Proposed
+status: Accepted (2026-12-30)
 date: 2026-11-11
 tags: [importer, terraform, opentofu, cloudflare, facts, authority, privacy]
 tracking-bead: cloister-85999c

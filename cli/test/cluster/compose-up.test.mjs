@@ -263,6 +263,54 @@ test("up clears what the last run left once each image is known, and before it s
   assert.deepEqual([imageless.code, imageless.asked, imageless.said.at(-1)], [1, ["image inspect"], "cloister cluster up: nothing was started"]);
 });
 
+test("up asks compose what it is about to replace of the files it starts it with, with no secret, and only where a container runs in another's network namespace (ADR-0091 §3)", async (t) => {
+  // Its router serves a port on loopback alone, so a relay of the gateway's
+  // image holds the network namespace router joins.
+  const relayed = 'args = ["serve", "${CLOISTER_ADDR_http}"]\n\n[[bundles.ports]]\nname = "http"\nport = 8080\nappProtocol = "art.http"\nexpose = "cluster"\nloopbackOnly = true\n';
+  const root = await clusterDir("cloister:0.1.0", { extra: `${relayed}${READS_A_SECRET}` });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const file = join(root, "cluster.compose.yaml");
+  const run = async (containers) => {
+    const e = engine({ images: { "cloister:0.1.0": { Id: ID_A, RepoDigests: [] } }, containers, hashes: { "router.http": "another" } });
+    const asked = [];
+    const exec = (bin, args, options) => {
+      if (args.at(-2) === "--hash") {
+        const override = args[4];
+        assert.deepEqual([bin, ...args], ["docker", "compose", "-f", file, "-f", override, "config", "--hash", "*"]);
+        asked.push({ override, runs: parseYaml(readFileSync(override, "utf8")).services["router.http"].image, cwd: options.cwd, secret: options.env.SHOP_RECEIPT_KEY });
+      }
+      return e.exec(bin, args);
+    };
+    const { spawn, seen } = fakeCompose(0);
+    const env = { SHOP_RECEIPT_KEY: "not-a-secret" };
+    const code = await composeUp({ root, file, compose: ["docker", "compose"], detach: true }, { exec, spawn, log: () => {}, errLog: () => {}, env });
+    assert.deepEqual([code, seen.env.SHOP_RECEIPT_KEY], [0, "not-a-secret"]);
+    return { asked, seen, left: e.left() };
+  };
+  const relay = container("router.http");
+  const { asked, seen, left } = await run([relay, container("router", { joins: relay.Id, state: { StartedAt: "2026-12-27T12:00:01Z" } })]);
+  assert.deepEqual(asked, [{ override: seen.override, runs: `cloister:sha256-${hex("a")}`, cwd: root, secret: NO_SECRET }]);
+  assert.deepEqual(left, [relay.Id]);
+  assert.equal(existsSync(dirname(seen.override)), false);
+  assert.deepEqual((await run([relay, container("router")])).asked, []);
+});
+
+test("a run that starts nothing leaves none of its files behind", async (t) => {
+  const root = await clusterDir();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dir = mkdtempSync(join(tmpdir(), "cloister-compose-up-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const e = engine({ images: { "cloister:0.1.0": { Id: ID_A, RepoDigests: [] } } });
+  const during = [];
+  const exec = (bin, args) => {
+    during.push(readdirSync(dir).length);
+    return args[0] === "ps" ? { status: 1, stdout: "", stderr: "" } : e.exec(bin, args);
+  };
+  const code = await composeUp({ root, file: join(root, "cluster.compose.yaml"), compose: ["docker", "compose"], detach: true }, { exec, spawn: () => assert.fail("compose starts"), log: () => {}, errLog: () => {}, env: {}, tmpdir: dir });
+  // It had its files when it was refused.
+  assert.deepEqual([code, during.at(-1), readdirSync(dir)], [1, 1, []]);
+});
+
 test("up refuses before compose starts when an image cannot be resolved", async () => {
   const root = await clusterDir();
   try {
@@ -282,8 +330,8 @@ test("up refuses before compose starts when an image cannot be resolved", async 
   }
 });
 
-const ON_WORKSPACE = `workspace = "write"
-
+/** A second bundle, which runs the gateway and reads a secret from compose's environment. */
+const READS_A_SECRET = `
 [[bundles]]
 name = "gw"
 kind = "external"
@@ -304,6 +352,7 @@ name = "mcp"
 port = 8787
 appProtocol = "art.http"
 `;
+const ON_WORKSPACE = `workspace = "write"\n${READS_A_SECRET}`;
 
 /**
  * `up -d` in a cluster whose `router` is given the workspace, and whose

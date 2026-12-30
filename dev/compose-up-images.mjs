@@ -36,10 +36,17 @@
 //      terminal or a service manager sends them. Each ends `up` by the
 //      signal (SIGQUIT, whose default action writes a core, with 131), no
 //      container of the cluster runs, and `up` has removed the files of its
-//      run.
+//      run;
+//  11. a relay, which runs the gateway's image, is replaced once that image has
+//      been rebuilt, and with it the bundle in its network namespace
+//      (ADR-0091 §3): the two run and share the new relay's, though podman
+//      removes no container another's namespace is joined to. An `up` with
+//      nothing rebuilt leaves both as they were.
 //
-// Needs docker with the compose plugin. Run from the repository root:
-// `task smoke:compose-up-images`. KEEP_CLUSTER=1 leaves the containers up.
+// Needs docker with the compose plugin, or another engine that answers
+// docker's client: CI runs it again with DOCKER_HOST at podman's socket. Run
+// from the repository root: `task smoke:compose-up-images`. KEEP_CLUSTER=1
+// leaves the containers up.
 
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -83,6 +90,10 @@ const { [SECRET_VARIABLE]: _unset, ...withoutSecret } = env;
 const stops = mkdtempSync(join(tmpdir(), "cloister-up-stops-"));
 const STOPS_PROJECT = "up-stops";
 const inStops = (...args) => (last = spawnSync(process.execPath, [CLI, "cluster", ...args, "--dir", stops], { encoding: "utf8", env }));
+// And scenario 11's.
+const relays = mkdtempSync(join(tmpdir(), "cloister-up-relays-"));
+const RELAYS_PROJECT = "up-relays";
+const inRelays = (...args) => (last = spawnSync(process.execPath, [CLI, "cluster", ...args, "--dir", relays], { encoding: "utf8", env }));
 const inSecrets = (extra, ...args) => (last = spawnSync(process.execPath, [CLI, "cluster", ...args, "--dir", secrets], { encoding: "utf8", env: { ...withoutSecret, ...extra } }));
 const projectContainers = (project) => docker("ps", "-a", "-q", "--filter", `label=com.docker.compose.project=${project}`).split("\n").filter(Boolean);
 const docker = (...args) => execFileSync("docker", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -90,8 +101,9 @@ const tryDocker = (...args) => spawnSync("docker", args, { encoding: "utf8" });
 const cluster = (...args) => (last = spawnSync(process.execPath, [CLI, "cluster", ...args, "--dir", work], { encoding: "utf8", env }));
 const short = (digest) => digest.slice(0, "sha256:".length + 12);
 
+/** Build LOCAL, which sleeps whatever command it is given, as the gateway's image runs workerd. */
 function build(variant) {
-  const dockerfile = `FROM ${BASE}\nLABEL e2e.variant=${variant}\nCMD ${JSON.stringify(["python3", "-c", SLEEP])}\n`;
+  const dockerfile = `FROM ${BASE}\nLABEL e2e.variant=${variant}\nENTRYPOINT ${JSON.stringify(["python3", "-c", SLEEP])}\n`;
   execFileSync("docker", ["build", "--quiet", "--tag", LOCAL, "-"], { input: dockerfile, stdio: ["pipe", "ignore", "inherit"] });
   return docker("image", "inspect", "--format", "{{.Id}}", LOCAL);
 }
@@ -155,16 +167,16 @@ async function stopUp(signal, { group }) {
   }
 }
 
-/** The service's one container, running or not: its ID, its image ID, its labels and whether it runs. */
-function running(service) {
-  const ids = docker("ps", "-a", "-q", "--filter", `label=com.docker.compose.project=${PROJECT}`, "--filter", `label=com.docker.compose.service=${service}`)
+/** The service's one container, running or not: its ID, its image ID, its labels, its network mode and whether it runs. */
+function running(service, project = PROJECT) {
+  const ids = docker("ps", "-a", "-q", "--filter", `label=com.docker.compose.project=${project}`, "--filter", `label=com.docker.compose.service=${service}`)
     .split("\n").filter(Boolean);
   if (ids.length !== 1) {
     fail(`expected one ${service} container, found ${ids.length}`);
     return null;
   }
   const [row] = JSON.parse(docker("container", "inspect", ids[0]));
-  return { id: row.Id, image: row.Image, labels: row.Config.Labels ?? {}, up: row.State?.Running === true };
+  return { id: row.Id, image: row.Image, labels: row.Config.Labels ?? {}, network: row.HostConfig?.NetworkMode, up: row.State?.Running === true };
 }
 
 try {
@@ -312,17 +324,48 @@ try {
   }
   r = inStops("down");
   check(r.status === 0 && projectContainers(STOPS_PROJECT).length === 0, `down removes the stopped cluster (exit ${r.status})`);
+
+  // 11: the gateway's image rebuilt under a relay, whose namespace tool joins.
+  writeFileSync(join(relays, "cluster.toml"), [
+    "[metadata]", `name = "${RELAYS_PROJECT}"`, 'version = "0.1.0"', "",
+    "[[bundles]]", 'name = "gw"', 'kind = "external"', 'tier = "hypervisor"', 'hypervisorRationale = "runs the gateway"', 'workerdServiceName = "cloister"', "",
+    "[bundles.external]", `image = "${LOCAL}"`, 'state = "gw-data"', "",
+    "[[bundles.ports]]", 'name = "mcp"', "port = 8787", 'appProtocol = "art.http"', "",
+    "[[bundles]]", 'name = "tool"', 'kind = "external"', 'tier = "cluster"', "",
+    "[bundles.external]", `image = "${PINNED}"`, `args = ${JSON.stringify(["python3", "-c", SLEEP, "${CLOISTER_ADDR_http}"])}`, "",
+    "[[bundles.ports]]", 'name = "http"', "port = 8080", 'appProtocol = "art.http"', 'expose = "cluster"', "loopbackOnly = true", "",
+  ].join("\n"));
+  r = inRelays("generate");
+  check(r.status === 0, `generate writes a cluster with a relay (exit ${r.status})`);
+  const pair = () => ({ relay: running("tool.http", RELAYS_PROJECT), tool: running("tool", RELAYS_PROJECT) });
+  /** Whether the two run, tool in the relay's network namespace. */
+  const together = ({ relay, tool }) => relay?.up && tool?.up && tool.network === `container:${relay.id}`;
+  r = inRelays("up", "-d");
+  const made = pair();
+  check(r.status === 0 && together(made), `up starts tool in the network namespace of its relay (exit ${r.status}, ${made.tool?.network})`);
+  const rebuilt = build("c");
+  r = inRelays("up", "-d");
+  const remade = pair();
+  check(r.status === 0 && together(remade) && remade.relay.id !== made.relay?.id && remade.relay.image === rebuilt,
+    `once the relay's image is rebuilt, up replaces the two together (exit ${r.status}, the relay runs ${remade.relay?.image}, tool is on ${remade.tool?.network})`);
+  check(r.stdout.includes("stopping tool: tool.http, whose network namespace it joined, is not what this run starts, and is replaced"), "and says why it stopped tool");
+  r = inRelays("up", "-d");
+  const kept = pair();
+  check(r.status === 0 && kept.relay?.up && kept.tool?.up && kept.relay.id === remade.relay?.id && kept.tool.id === remade.tool?.id,
+    `and an up with nothing rebuilt leaves both as they were (exit ${r.status})`);
 } catch (error) {
   fail(error.message);
 } finally {
   if (process.env.KEEP_CLUSTER === "1") {
-    say(`left up: ${work}, ${secrets} and ${stops}`);
+    say(`left up: ${work}, ${secrets}, ${stops} and ${relays}`);
   } else {
     cluster("down");
     if (projectContainers(SECRETS_PROJECT).length > 0) inSecrets({}, "down", "--destroy");
     rmSync(secrets, { recursive: true, force: true });
     if (projectContainers(STOPS_PROJECT).length > 0) inStops("down");
     rmSync(stops, { recursive: true, force: true });
+    if (projectContainers(RELAYS_PROJECT).length > 0) inRelays("down", "--destroy");
+    rmSync(relays, { recursive: true, force: true });
     for (const row of tryDocker("image", "ls", "--format", "{{.Repository}}:{{.Tag}}", LOCAL.split(":")[0]).stdout.split("\n").filter(Boolean)) {
       tryDocker("image", "rm", row);
     }

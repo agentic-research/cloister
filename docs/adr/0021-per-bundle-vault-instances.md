@@ -1,6 +1,6 @@
 ---
 title: "ADR-0021: Per-bundle vault DO instances — implementing ADR-0013's identity-by-binding design"
-status: Proposed (2026-05-12) — closes the open question in ADR-0013 §"in-cluster bundle identity propagation"; implementation lands WITH ADR-0018's internal-bundle portion (cloister-db99cd), not before it
+status: Accepted (2026-12-30)
 date: 2026-05-12
 tags: [security, vault, identity, isolation, slice-grant, adr-0013-implementation]
 threat_model: docs/security/threat-model.md

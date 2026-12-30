@@ -1,6 +1,11 @@
+---
+title: "ADR-0044: Compute-isolation substrate: libkrun-embedded microVM with a host-mediated policy filesystem"
+status: Accepted (2026-12-30), as ADR-0050 and ADR-0079 amend it
+date: 2026-07-08
+---
+
 # ADR-0044 — Compute-isolation substrate: libkrun-embedded microVM with a host-mediated policy filesystem
 
-- **Status:** Proposed (2026-07-08)
 - **Tracking bead:** `cloister-b244d1` (compute-substrate decision) · decade `harness-substrate`
 - **Pairs with:**
   - ADR-0009 (compute substrate portability — this *realizes* it, macOS/Apple-Silicon first)
