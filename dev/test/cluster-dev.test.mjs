@@ -230,6 +230,21 @@ const exits = (status, words = "last words") => [`echo "${words}" >&2`, `exit ${
 const waitsFor = (ready) => ["i=0", `while [ ! -e "${ready}" ] && [ $i -lt 600 ]; do /bin/sleep 0.05; i=$((i+1)); done`];
 
 /**
+ * What has the launcher run `standIn` for the gateway's host and for each of
+ * `others`, whose output a test reads. The gateway's host is
+ * hypervisor-tier, so its end stops the run, and a program that is stopped
+ * prints no more. It ends once each of the others has printed.
+ */
+function runsStandIn(dir, standIn, others) {
+  const printed = (name) => join(dir, `${name}-printed`);
+  const runs = (name, lines) => [binVariable(name), program(dir, `${name}-stand-in`, [`"${standIn}" "$@"`, ...lines])];
+  return Object.fromEntries([
+    runs("front", others.flatMap((name) => waitsFor(printed(name)))),
+    ...others.map((name) => runs(name, [`: > "${printed(name)}"`])),
+  ]);
+}
+
+/**
  * Lines that start a sleep of thirty seconds in the background, `$sleeper`,
  * and go on once it runs as a program of its own. A signal that reaches the
  * shell's child after the fork and before the program starts is taken by the
@@ -347,15 +362,7 @@ test("the plan names each secret row of the gateway's host with the variable com
 test("a process is given its bundle's declared rows over this shell's environment, and no secret (ADR-0074 §4)", async (t) => {
   const names = ["LEVEL", "ORIGIN", "KEY", "PLACED", "GATEWAY_KEY", "CLOISTER_DO_STORAGE_DIR", "DECLARED", "OVER", "LISTEN", "SHELL_ONLY"];
   const { dir, standIn } = await checkout(t, clusterToml(SECRET_ROWS), names);
-  // The gateway's host is hypervisor-tier, so its end stops the run, and a
-  // process the run stops prints no more. It ends once the other bundle's
-  // process has printed what it holds.
-  const printed = join(dir, "tool-printed");
-  const r = launch(dir, {
-    ...SHELL,
-    [binVariable("front")]: program(dir, "front-stand-in", [`"${standIn}" "$@"`, ...waitsFor(printed)]),
-    [binVariable("tool")]: program(dir, "tool-stand-in", [`"${standIn}" "$@"`, `: > "${printed}"`]),
-  });
+  const r = launch(dir, { ...SHELL, ...runsStandIn(dir, standIn, ["tool"]) });
   assert.equal(r.status, 0, r.stderr);
   // The gateway's host: each literal it declares, in its process and as a var
   // of `wrangler dev`. A row that reads a secret is not set, under its own
@@ -669,7 +676,7 @@ bundle = "${name}"
 port = "p1"
 `).join("")}`, ["STORE_SOCK", "INDEX_SOCK"]);
   const run = shortRunDirectory(t);
-  const r = launch(dir, { CLUSTER_DEV_RUN_DIR: run, ...Object.fromEntries(["front", "tool", ...names].map((name) => [binVariable(name), standIn])) });
+  const r = launch(dir, { CLUSTER_DEV_RUN_DIR: run, ...runsStandIn(dir, standIn, ["tool", ...names]) });
   assert.equal(r.status, 0, r.stderr);
   const here = (name) => join(run, `${name}.p1.sock`);
   for (const name of names) {
@@ -684,7 +691,7 @@ test("a run directory that leaves a socket's path over the limit stops the run b
   const within = shortRunDirectory(t);
   /** The run directory in which the socket's path is `bytes` long. */
   const giving = (bytes) => join(within, "r".repeat(bytes - Buffer.byteLength(join(within, "x", "store.p1.sock")) + 1));
-  const started = (run) => launch(dir, { CLUSTER_DEV_RUN_DIR: run, ...Object.fromEntries(["front", "tool", "store"].map((name) => [binVariable(name), standIn])) });
+  const started = (run) => launch(dir, { CLUSTER_DEV_RUN_DIR: run, ...runsStandIn(dir, standIn, ["tool", "store"]) });
   const longest = started(giving(103));
   assert.equal(longest.status, 0, longest.stderr);
   assert.deepEqual(printedBy(longest.stdout, "store"), [`argv ${join(giving(103), "store.p1.sock")}`]);

@@ -35,13 +35,15 @@ test("a compose command names the project the cluster's file names, which compos
   assert.deepEqual(composeArgs("shop", "/c/cluster.compose.yaml"), ["-p", "shop", "-f", "/c/cluster.compose.yaml"]);
   // Compose names the project of a file that names none.
   for (const text of ["services: {}\n", 'name: ""\nservices: {}\n', ""]) assert.equal(composeNames(text).project, null, text);
+  // It changes one it does not take, and refuses that one given with `-p`.
+  for (const name of ["Shop", "my shop", "_shop", "a$$b", "${P:-shop}"]) assert.equal(composeNames(`name: "${name}"\nservices: {}\n`).project, null, name);
   assert.deepEqual(composeArgs(null, "/c/cluster.compose.yaml"), ["-f", "/c/cluster.compose.yaml"]);
 });
 
 test("every service and network the cluster's file names is read from it, a network by the name compose gives it on the engine (ADR-0071)", () => {
   // A service whose image names nothing is one the file names all the same.
-  assert.deepEqual(composeNames('name: shop\nservices:\n  web:\n    image: web:1\n  db:\n    image: ""\nnetworks:\n  solo-web: {}\n  edge-web-db:\n'), {
-    project: "shop", services: ["web", "db"], networks: ["shop_solo-web", "shop_edge-web-db"],
+  assert.deepEqual(composeNames('name: shop\nservices:\n  web:\n    image: web:1\n  db:\n    image: ""\nnetworks:\n  alone.web: {}\n  between.web.db:\n'), {
+    project: "shop", services: ["web", "db"], networks: ["shop_alone.web", "shop_between.web.db"],
   });
 });
 
@@ -68,14 +70,13 @@ test("the compose file's services and project are read from it", () => {
   assert.deepEqual(services, [{ service: "db", image: `db@sha256:${hex("d")}` }, { service: "web", image: "web:1" }]);
 });
 
-test("the services and project are read without a secret the file requires, and a variable in either is refused", () => {
+test("the services and project are read without a secret the file requires, and a variable in an image is refused", () => {
   // The gateway's host reads a secret from compose's environment, which
   // compose takes from the environment it runs in or the .env file beside the
   // file: cloister reads the images it resolves without it.
-  const text = 'name: "a$$b"\nservices:\n  gw:\n    image: "cloister:0.1"\n    environment:\n      - "KEY=${KEY_V:?set it}"\n';
-  assert.deepEqual(composeServices(text), { project: "a$b", services: [{ service: "gw", image: "cloister:0.1" }] });
+  const text = 'name: shop\nservices:\n  gw:\n    image: "cloister:0.1"\n    environment:\n      - "KEY=${KEY_V:?set it}"\n';
+  assert.deepEqual(composeServices(text), { project: "shop", services: [{ service: "gw", image: "cloister:0.1" }] });
   assert.throws(() => composeServices('services:\n  a:\n    image: "app:${TAG:-1}"\n'), /takes \$\{TAG\} from compose's environment/);
-  assert.throws(() => composeServices('name: "${P:?x}"\nservices: {}\n'), /takes \$\{P\} from compose's environment/);
 });
 
 test("each image is resolved by what the engine holds, pinned by digest or ID", async () => {
@@ -293,11 +294,11 @@ test("up removes each container the file no longer names before it starts compos
     const e = engine({
       images: { "cloister:0.1.0": { Id: ID_A, RepoDigests: [] }, [`idle:sha256-${hex("b")}`]: { Id: ID_B, RepoDigests: [] } },
       containers: [
-        { ...recorded("idle", "idle:dev", ID_B, "id"), NetworkSettings: { Networks: { "shop_edge-router-idle": {} } }, ...more },
+        { ...recorded("idle", "idle:dev", ID_B, "id"), NetworkSettings: { Networks: { "shop_between.router.idle": {} } }, ...more },
         container("router", { networks: [network], state: ended(0) }),
         container("debug", { labels: ADDED, networks: ["shop_debug"] }),
       ],
-      networks: [network, "shop_edge-router-idle", "shop_debug"],
+      networks: [network, "shop_between.router.idle", "shop_debug"],
     });
     const happened = [];
     const exec = (bin, args) => {
@@ -317,13 +318,13 @@ test("up removes each container the file no longer names before it starts compos
   assert.deepEqual(happened, [
     "stop c-idle", "rm --volumes c-idle", "rm --volumes c-router", "compose starts",
     `image rm idle:sha256-${hex("b")}`,
-    "network ls --filter label=com.docker.compose.project=shop --format {{.Name}}", "network rm shop_edge-router-idle",
+    "network ls --filter label=com.docker.compose.project=shop --format {{.Name}}", "network rm shop_between.router.idle",
   ]);
   assert.deepEqual(left, ["c-debug"]);
   assert.deepEqual(logs.filter((line) => /idle/.test(line)), [
     "  idle: running",
     `cloister cluster up: removed idle:sha256-${hex("b")}, which an earlier build ran under`,
-    "cloister cluster up: removed network shop_edge-router-idle, which cluster.compose.yaml no longer names",
+    "cloister cluster up: removed network shop_between.router.idle, which cluster.compose.yaml no longer names",
   ]);
 
   const kept = await run({ unstoppable: true });

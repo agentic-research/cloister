@@ -31,6 +31,11 @@
 // printed names it. Nothing renders another host's config, so an edge inside
 // one is "none" (ADR-0090 §8).
 //
+// Beside the edges it lists each bundle placed in the environment, and
+// whether it leaves the cluster (ADR-0078 §10): one that declares it calls
+// hosts outside is given a way out, and any other has the strength of what
+// keeps it from them, by the same rule. "none" is what nothing holds.
+//
 // It reads cluster.toml only. It writes nothing and starts nothing.
 
 import {
@@ -52,10 +57,11 @@ import {
   strengthsIn,
   toLabel,
 } from "./connections.mjs";
-import { connectionEdgeOf, networkPlan } from "./http-networks.mjs";
+import { connectionEdgeOf, networkPlan, wayOutOf } from "./http-networks.mjs";
 import { composeView } from "./compose-placement.mjs";
-import { dialerOf, hostOf, insideHostHold, leavingHostHold } from "./hosts.mjs";
-import { connectionSocketExposure, socketPlan } from "./socket-dirs.mjs";
+import { dialerOf, hostOf, insideHostHold, isHosted, leavingHostHold, unreadOutbound } from "./hosts.mjs";
+import { ANY_HOST, callsOutside } from "./outside.mjs";
+import { bundleServices, connectionSocketExposure, socketPlan } from "./socket-dirs.mjs";
 
 const quoted = (names) => names.map((name) => `"${name}"`).join(" and ");
 
@@ -179,14 +185,89 @@ function insideHostEdge(host, hostKind, target) {
   return { carrier, ...insideHostHold(host, target) };
 }
 
+/** Where what a Worker requests with no binding goes, in a config that gives it no network service. */
+const NO_NETWORK = "goes to the no-network Worker, which answers every request itself";
+
+/**
+ * What a bundle placed under compose has of a way out. Read from the plan the
+ * emitter attaches containers to networks from (http-networks.mjs), which is
+ * for one environment.
+ */
+function composeOutside(bundle, nets, services) {
+  if (services === undefined) return { strength: "none", why: `the compose file is written for env "${nets.env}", and this bundle has no container there` };
+  const one = services.length === 1;
+  const open = wayOutOf(services[0], nets);
+  if (open === null) {
+    return {
+      strength: "capability",
+      why:
+        `every network ${one ? "its container is" : "its containers are"} on is internal: the engine gives ${one ? "it" : "them"} no route out of the ` +
+        `cluster, and looks up no name outside for ${one ? "it" : "them"}. Under Docker ${one ? "it still reaches" : "they still reach"} what the ` +
+        `engine's host serves on every address, at the network's own address there`,
+    };
+  }
+  const out = one ? `its container is on network ${open}, which has a way out` : "each of its containers is on a network of its own that has a way out";
+  if (callsOutside(bundle)) return { strength: "none", why: out };
+  const published = `its port is published on the engine's host, and Docker publishes none from an internal network, so ${out}`;
+  if (!bundle.workerdServiceName) return { strength: "none", why: published };
+  const unread = unreadOutbound(bundle);
+  if (unread !== null) return { strength: "none", why: `${published}. Its program is workerd, and ${unread}` };
+  return {
+    strength: "capability",
+    why:
+      `${published}. Its program is workerd, which starts with nothing that opens another way out, and the config ` +
+      `\`cloister cluster generate\` renders for it gives its Workers no network service: what they request with no binding ${NO_NETWORK} ` +
+      `(lint:bundle-isolation Inv 1, Inv 4 and Inv 22 hold the rendered config)`,
+  };
+}
+
+/** What a Worker inside another bundle's workerd has of a way out: what the host's config sends its requests to. */
+function hostedOutside(bundle, host) {
+  const unread = unreadOutbound(host);
+  if (unread !== null) return { strength: "none", why: unread };
+  if (bundle.tier !== "cluster" && callsOutside(host)) {
+    return { strength: "none", why: `it runs in "${host.name}"'s workerd, which declares that it calls them, and no rail holds a ${bundle.tier}-tier Worker there from it` };
+  }
+  return {
+    strength: "capability",
+    why:
+      `the config \`cloister cluster generate\` renders for "${host.name}" gives it no network service: what it requests with no binding ` +
+      `${NO_NETWORK} (lint:bundle-isolation ${bundle.tier === "cluster" ? "Inv 1 and Inv 4 hold" : "Inv 22 holds"} the rendered config)`,
+  };
+}
+
+/**
+ * Whether a bundle leaves the cluster in one environment, and what keeps one
+ * that declares it calls no host outside from doing so (ADR-0078 §10). Null
+ * for a bundle that does not run there.
+ *
+ * What is said of a placement is what its emitter or its host runtime does.
+ * `cluster k8s` writes policies on what may call a pod, and none on what a
+ * pod may call.
+ */
+function outsideOf(bundle, { env, declared, nets, services }) {
+  const host = hostOf(bundle, declared);
+  const kind = host === null ? null : placementFor(checkableBundle(host), env);
+  if (kind === null) return null;
+  const held = isHosted(bundle)
+    ? hostedOutside(bundle, host)
+    : kind === "compose"
+      ? composeOutside(bundle, nets, services.get(bundle.name))
+      : kind === "microvm"
+        ? { strength: "capability", why: "a guest has the channels its connections name, and no other network" }
+        : { strength: "none", why: `a workload placed ${kind} leaves for any address: nothing cloister writes says what one may call` };
+  return { bundle: bundle.name, declared: callsOutside(bundle) ? ANY_HOST : "", ...held };
+}
+
 /**
  * Every edge cluster.toml declares, for one environment.
  *
  * @param {object} cluster a parsed cluster (the zod shape)
  * @param {string} env the environment connections are read for
- * @returns {{env: string, edges: Array, elsewhere: Array, counts: Record<string, number>}}
+ * @returns {{env: string, edges: Array, elsewhere: Array, counts: Record<string, number>, outside: Array}}
  *   `elsewhere` lists connections with no target in `env`, so none is dropped
- *   without a word.
+ *   without a word. `outside` has a row for each bundle placed there
+ *   (`outsideOf`).
  */
 export function clusterGraph(cluster, env) {
   const declared = new Map((cluster.bundles ?? []).map((b) => [b.name, b]));
@@ -298,10 +379,39 @@ export function clusterGraph(cluster, env) {
   }
 
   const counts = Object.fromEntries(STRENGTHS.map((s) => [s, edges.filter((e) => e.strength === s).length]));
-  return { env, edges, elsewhere, counts };
+  const services = bundleServices(view.cluster, view.env);
+  const outside = [...declared.values()].map((b) => outsideOf(b, { env, declared, nets, services })).filter((row) => row !== null);
+  return { env, edges, elsewhere, counts, outside };
 }
 
-/** The graph as lines for a person: one edge, then what holds it. */
+/**
+ * Which bundles leave the cluster, as lines for a person: how many, then what
+ * gives each a way out or keeps it from one. Bundles of which the same is
+ * said are named together.
+ */
+function renderOutside({ env, outside }) {
+  const calls = outside.filter((row) => row.declared !== "").length;
+  const open = outside.filter((row) => row.declared === "" && row.strength === "none").length;
+  const held = outside.length - calls - open;
+  /** `n` of the bundles that declare none, and how they stand. */
+  const none = (/** @type {number} */ n, /** @type {string} */ how) => (n === 1 ? `1 declares none and is ${how}` : `${n} declare none and are ${how}`);
+  const alike = Map.groupBy(outside, (row) => JSON.stringify([row.declared, row.strength, row.why]));
+  return [
+    `Hosts outside the cluster, for env "${env}": ${calls === 1 ? "1 bundle declares that it calls" : `${calls} bundles declare that they call`} them, ` +
+      `${none(held, "kept from them")}, ${none(open, "not kept from them")}`,
+    ...[...alike.values()].flatMap((rows) => {
+      const [{ declared, strength, why }] = rows;
+      const says = `${rows.map((row) => row.bundle).join(", ")}   ${rows.length === 1 ? "declares" : "each declares"}`;
+      return [
+        "",
+        declared === "" ? `${says} none   [${strength}]` : `${says} ${declared}`,
+        `  ${declared !== "" ? "given by" : strength === "none" ? "not held" : "held by"}: ${why}`,
+      ];
+    }),
+  ];
+}
+
+/** The graph as lines for a person: one edge, then what holds it, and then what leaves the cluster. */
 export function renderGraph(graph) {
   const lines = [];
   const total = graph.edges.length;
@@ -321,5 +431,6 @@ export function renderGraph(graph) {
       lines.push(`  ${c.from} → connection "${c.name}" has targets only for ${c.envs.length ? c.envs.map((x) => `"${x}"`).join(", ") : "no environment"}`);
     }
   }
+  if (graph.outside.length) lines.push("", ...renderOutside(graph));
   return lines.join("\n");
 }

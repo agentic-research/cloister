@@ -437,6 +437,10 @@ task up          # or: cloister cluster up --dir .
 task down        # volumes preserved — DO SQLite state lives there
 ```
 
+The cluster is named after its directory, here `my-cluster`, or as `--name` says.
+Compose keeps its state under that name, so two scaffolds of one recipe are two
+clusters.
+
 The scaffold ships a `Taskfile.yml` whose every task delegates to the CLI, so a
 cluster you own behaves exactly like the reference one. `task up` pulls the
 images its lock pins by digest. The gateway's own is published nowhere, so build

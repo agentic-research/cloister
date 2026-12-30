@@ -49,12 +49,14 @@ import { assertLimits } from "./limits.mjs";
 import { assertHosts, inputHosts } from "./hosts.mjs";
 import { assertCapabilityNames, matchCapabilities, MatchError } from "./capability-matchmaker.mjs";
 import { assertIsolation } from "./isolation.mjs";
+import { assertOutside } from "./outside.mjs";
 import { assertWorkerHosts } from "./worker-connections.mjs";
 import { assertEnvBindings, assertPortsAndConnections, checkableBundle,
   assertNoNamespaceByName,
   assertTenantPlacements,
   assertTenants,
 } from "./connections.mjs";
+import { assertNames } from "./names.mjs";
 import { WITHHELD } from "./withheld-fields.mjs";
 import { connectionProblem } from "./input-connection.mjs";
 import { undeclared } from "./toml-schema.mjs";
@@ -176,6 +178,10 @@ async function checkCluster(validated) {
     }
   }
 
+  //    4y. The cluster's name, and each bundle's, is one its placements take
+  //        as it is written (ADR-0078 §7).
+  assertNames(validated);
+
   //    4x. The actor's fingerprint is the cluster's published identity: empty,
   //        which opts out of Interlace discovery, or a sha256 digest (see
   //        assertActorFingerprint).
@@ -280,6 +286,10 @@ async function checkCluster(validated) {
   //        workerd on the config a placement gives it, keeps its state, and is
   //        placed where it is given its gateway/ directory (ADR-0090 §4).
   assertGatewayHost(validated);
+  //    4c-1d-iv. A bundle that calls hosts outside the cluster says so, and is
+  //        placed where it can (ADR-0078 §10). The gateway calls the upstream
+  //        of each service of its vault.
+  assertOutside(validated);
   //    4c-1e. A declared CPU or memory limit is one exact number, which every
   //        placement applies as declared (ADR-0088 §2): nothing a placement
   //        would round, cap or read in other units.

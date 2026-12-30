@@ -764,11 +764,6 @@ test("a hosted Worker's connection out of its host is its host's process's, and 
     ),
     literal('bundle "edge" runs the Worker "tool", which is the from of connection "api", but has no placement for env "staging"'),
   );
-  // The Worker still names the edge, so its name is held as an end's is.
-  await assert.rejects(
-    parse(host(), hosted({ name: "Tool", env: [["API", "api"]] }), api(), connection("Tool", "api", [["compose", "api", "http"]])),
-    literal('bundle "Tool" is the from of connection "api", so its name must be a DNS label'),
-  );
 });
 
 // ── §4: the graph reads the edge through the host ────────────────────────
@@ -1050,7 +1045,7 @@ test("compose: a Worker's edge out of its host is its host's, and only the bindi
   assert.deepEqual(emitted.worker.warnings, emitted.host.warnings);
   // The host's container is on the network to the target, and is given the address.
   const { edge } = objectsIn(emitted.worker.yaml)[0].services;
-  assert.deepEqual([edge.command, edge.networks], [["serve", "/etc/workerd/config.capnp", "--external-addr=tool.API=api:9000"], ["edge-edge-api"]]);
+  assert.deepEqual([edge.command, edge.networks], [["serve", "/etc/workerd/config.capnp", "--external-addr=tool.API=api:9000"], ["between.edge.api"]]);
 });
 
 // The gateway names, in each request through a binding that leaves its host,

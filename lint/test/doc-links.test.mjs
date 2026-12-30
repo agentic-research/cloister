@@ -193,7 +193,7 @@ test("a scaffold holds every file its recipe has, so a link that stays beneath t
   assert.ok(recipes.length > 0);
   for (const name of recipes) {
     const out = join(dir, name);
-    const written = await runInit({ recipe: name, out, port: null, force: false }, { log: () => {}, warn: () => {}, env: {} });
+    const written = await runInit({ recipe: name, out, name: null, port: null, force: false }, { log: () => {}, warn: () => {}, env: {} });
     const has = trackedFiles(REPO, `recipes/${name}`).map((file) => posix.relative(`recipes/${name}`, file));
     assert.deepEqual(has.filter((file) => !written.includes(join(out, file))), [], name);
     assert.ok(scaffoldDocs(REPO).includes(`recipes/${name}/README.md`), name);

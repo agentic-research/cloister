@@ -33,8 +33,8 @@ export const NOT_READ_BY_DOWN = "not read by cloister cluster down";
  * file does not depend on it (`requiredVariables`).
  *
  * A container that cannot be removed does not keep compose from taking down
- * the rest. Of a file that names no project the engine is asked nothing:
- * compose chooses that project, and cloister writes no such file (ADR-0078 §7).
+ * the rest. Where compose chooses the project (`composeNames`), the engine is
+ * asked nothing, and compose is given the file alone.
  *
  * @param {{root: string, file: string, compose: string[], destroy: boolean}} cluster
  * @param {{log: (line: string) => void, errLog: (line: string) => void, env: Record<string, string | undefined>, spawn?: Function, exec?: Function}} deps

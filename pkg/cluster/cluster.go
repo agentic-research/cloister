@@ -52,7 +52,7 @@ const (
 
 // Names the cluster.
 type ClusterMetadata struct {
-	// The cluster's name. Required. Appears in container labels.
+	// The cluster's name. Required. Compose runs the cluster as the project of this name: lower-case letters, digits, hyphens and underscores, the first a letter or a digit.
 	Name string `json:"name"`
 	// The cluster's version, pinned at deploy time. Required.
 	Version string `json:"version"`
@@ -65,7 +65,7 @@ type BundleKindUnion struct {
 
 // One unit of deployment in the cluster.
 type Bundle struct {
-	// The bundle's name. Unique in the cluster. A bundle that a connection touches must be named as a DNS label.
+	// The bundle's name. Unique in the cluster, and a DNS label: lower-case letters, digits and hyphens, at most 63, with no hyphen at either end.
 	Name string `json:"name"`
 	// One line describing the bundle. Appears in container labels.
 	Description string `json:"description"`
@@ -382,6 +382,8 @@ type ExternalBundle struct {
 	Limits BundleLimits `json:"limits"`
 	// The name of the state the bundle keeps across runs. Every placement gives it at /data or refuses the bundle. Empty means it keeps none.
 	State string `json:"state"`
+	// The hosts outside the cluster the bundle calls: 'any'. Empty means it calls none, and a placement that can hold it to that does.
+	Outside string `json:"outside"`
 }
 
 // Retired: a bundle declares what it needs, not what it may touch (ADR-0078 §9).

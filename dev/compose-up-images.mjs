@@ -50,7 +50,12 @@
 //      operator's own container of the cluster's project, and its network, as
 //      they were. So does `down --destroy`, after a `generate` that no `up`
 //      followed, though it removes the state of the bundles that are declared:
-//      the operator's container has ended by then, and starts again.
+//      the operator's container has ended by then, and starts again;
+//  13. a cluster may be named what the engine's compose runs a project under,
+//      and nothing else (ADR-0078 §7). Compose is given each of some names on
+//      its command line, where it refuses one it does not take, and in a file,
+//      where it changes that one. Either way it runs a project of that very
+//      name just where cluster.toml may give it.
 //
 // Each `cloister cluster` command runs with COMPOSE_PROJECT_NAME set to a name
 // no cluster here has. Compose reads it before the name a file gives, and a
@@ -69,14 +74,14 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 
-import { COMPOSE_RUNTIMES } from "../cli/commands/cluster.mjs";
+import { clusterNameProblem } from "../cli/lib/cluster/names.mjs";
+import { engineAsked } from "./container-engine.mjs";
 import { pythonImage } from "./python-image.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CLI = join(ROOT, "bin/cloister.mjs");
-const [ENGINE = "docker"] = process.argv.slice(2);
-const RUNTIME = COMPOSE_RUNTIMES.find(({ bin }) => bin === ENGINE);
-if (RUNTIME === undefined) throw new Error(`no engine ${JSON.stringify(ENGINE)}: cloister starts a cluster with ${COMPOSE_RUNTIMES.map(({ bin }) => bin).join(", ")}`);
+const RUNTIME = engineAsked();
+const ENGINE = RUNTIME.bin;
 // By its digest; the tag PINNED adds is §1's readable half.
 const BASE = await pythonImage();
 const PINNED = BASE.replace("@", ":3@");
@@ -471,6 +476,25 @@ try {
   check(`${statesLeft}` === "other-data" && r.stdout.includes(`  after: running; its state stays, in the volume ${LEAVES_PROJECT}_other-data`), `and keeps the state of the bundle that has left, says where, and removes gw's, which --destroy asks (${statesLeft} kept)`);
   const again = tryEngine("start", debug?.id ?? "");
   check(again.status === 0 && running("debug", LEAVES_PROJECT)?.up, `and the operator's container, which had ended, starts again (exit ${again.status}${again.stderr.trim() === "" ? "" : `, ${again.stderr.trim()}`})`);
+
+  // 13: which names the engine's compose takes for a project.
+  const { COMPOSE_PROJECT_NAME: _another, ...unnamed } = env;
+  const named = join(work, "named.yaml");
+  // How compose ended does not say: podman reads `-p -shop` as asking for its
+  // own help, prints that and ends well.
+  /** The project compose reads the file as, or null when it prints none. */
+  const project = (...args) => {
+    const { status, stdout } = spawnSync(RUNTIME.bin, [...RUNTIME.args, ...args, "-f", named, "config", "--format", "json"], { encoding: "utf8", env: unnamed });
+    return status === 0 && stdout.startsWith("{") ? JSON.parse(stdout).name : null;
+  };
+  const said = (name) => (name === null ? "no project" : JSON.stringify(name));
+  for (const name of ["shop", "my_shop", "my-shop", "shop-", "shop_", "0shop", "x".repeat(70), "Shop", "my shop", "a.b", "caf\u00e9", "-shop", "_shop"]) {
+    writeFileSync(named, `name: ${JSON.stringify(name)}\nservices:\n  app:\n    image: app\n`);
+    const [given, written] = [project("-p", name), project()];
+    const may = clusterNameProblem(name) === null;
+    check((given === name) === may && (written === name) === may,
+      `a cluster may ${may ? "" : "not "}be named ${JSON.stringify(name)}: given it with -p, compose runs ${said(given)}, and in a file, ${said(written)}`);
+  }
 } catch (error) {
   fail(error.message);
 } finally {
@@ -498,4 +522,4 @@ try {
 }
 
 if (failed) process.exit(1);
-say("PASS: cluster up starts only what cluster.toml renders (ADR-0087), runs each image by the content address it resolved when it started it (ADR-0083 §4), gives the gateway's host a secret from compose's environment alone (ADR-0074 §4), runs two clusters whose bundles share a name side by side (ADR-0078 §7), stops what it started on every request to stop, and leaves nothing running that cluster.toml no longer declares (ADR-0071)");
+say("PASS: cluster up starts only what cluster.toml renders (ADR-0087), runs each image by the content address it resolved when it started it (ADR-0083 §4), gives the gateway's host a secret from compose's environment alone (ADR-0074 §4), runs two clusters whose bundles share a name side by side, each under a name compose takes as it is written (ADR-0078 §7), stops what it started on every request to stop, and leaves nothing running that cluster.toml no longer declares (ADR-0071)");

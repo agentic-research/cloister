@@ -5,10 +5,11 @@
 // Lays a known-good starter cluster down into <out>: the recipe's
 // `cluster.toml` and README, and what that `cluster.toml` renders there
 // (`gateway/gateway.json`, `cluster.compose.yaml`), rendered by the function
-// `cloister cluster generate` runs. `--port N` publishes the recipe's edge
-// port on host port N, which the scaffold's `cluster.toml` declares
-// (ADR-0069 §2, amendment 2026-12-09), so every file in the scaffold says
-// the same thing and `cluster up` runs it.
+// `cloister cluster generate` runs. The scaffold's cluster has a name of its
+// own (`scaffoldName`, ADR-0078 §7), and `--port N` publishes the recipe's edge
+// port on host port N (ADR-0069 §2, amendment 2026-12-09), so two scaffolds
+// run side by side. The scaffold's `cluster.toml` declares both, so every file
+// in the scaffold says the same thing and `cluster up` runs it.
 //
 // Recipes are discovered at runtime by listing the `recipes/` directory
 // next to the script. A recipe is a directory with a `cluster.toml` and a
@@ -27,14 +28,18 @@ import {
   readFileSync,
   writeFileSync,
 } from "node:fs";
-import { resolve, join, dirname, relative } from "node:path";
+import { basename, resolve, join, dirname, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { parse as parseToml } from "smol-toml";
+
 import { clusterFiles, clusterText } from "../lib/cluster/cluster-directory.mjs";
 import { lockDifferences } from "../lib/cluster/cluster-lock.mjs";
 import { clusterToToml } from "../lib/cluster/cluster-to-toml.mjs";
 import { COMPOSE_ENV, checkableBundle, publishedPorts } from "../lib/cluster/connections.mjs";
 import { ClusterGenerationError, generateClusterArtifacts } from "../lib/cluster/generate.mjs";
-import { readLock } from "../lib/cluster/lockfile.mjs";
+import { lockText, readLock } from "../lib/cluster/lockfile.mjs";
+import { clusterNameProblem } from "../lib/cluster/names.mjs";
 import { parseTomlToCluster } from "../lib/cluster/toml-to-cluster.mjs";
 import { FlagsError, parseFlags } from "../lib/flags.mjs";
 import { helpFor } from "../help.mjs";
@@ -69,10 +74,12 @@ export function findRecipesRoot(start) {
 }
 
 /**
- * Files copied from the recipe into a scaffold, as paths under the recipe's
+ * The recipe's files that a scaffold has, as paths under the recipe's
  * directory: the declaration, its lock, which a recipe whose cluster.toml
  * declares an input ships (ADR-0026, amended 2026-12-27), and its README. A
- * recipe may leave out all but the declaration.
+ * recipe may leave out all but the declaration. The first two name the
+ * cluster, so they are written with the scaffold's name for it, and the
+ * README is copied.
  *
  * What the declaration renders (gateway/gateway.json, the gateway's
  * declaration, ADR-0090, and cluster.compose.yaml) is not copied. It is
@@ -141,7 +148,7 @@ export class UsageError extends Error {
  * what `--help` lists is what it accepts.
  *
  * @param {readonly string[]} argv
- * @returns {{recipe: string, out: string, port: number|null, force: boolean}}
+ * @returns {{recipe: string, out: string, name: string|null, port: number|null, force: boolean}}
  */
 export function parseArgs(argv) {
   let flags;
@@ -154,6 +161,7 @@ export function parseArgs(argv) {
   return {
     recipe: /** @type {string} */ (flags.recipe),
     out: /** @type {string} */ (flags.out),
+    name: /** @type {string|undefined} */ (flags.name) ?? null,
     port: flags.port === undefined ? null : portNumber(/** @type {string} */ (flags.port)),
     force: flags.force === true,
   };
@@ -179,7 +187,7 @@ function portNumber(raw) {
  * Run the init command. Returns the list of files written (absolute
  * paths). Throws UsageError on bad args / known-bad inputs.
  *
- * @param {{recipe: string|null, out: string|null, port: number|null, force: boolean}} opts
+ * @param {{recipe: string|null, out: string|null, name: string|null, port: number|null, force: boolean}} opts
  * @param {{recipesRoot?: string, log?: (s: string) => void, warn?: (s: string) => void, env?: NodeJS.ProcessEnv}} [runOpts]
  * @returns {Promise<string[]>}
  */
@@ -219,11 +227,13 @@ export async function runInit(opts, runOpts = {}) {
     );
   }
 
-  // The declaration, with the host port --port names, before anything is
-  // written: a refusal leaves no scaffold behind.
-  const source = clusterText(srcDir);
+  // The declaration, with the cluster's name and the host port --port names,
+  // before anything is written: a refusal leaves no scaffold behind.
+  const name = scaffoldName(opts.name, outDir);
+  const source = await withName(clusterText(srcDir), name);
   const declaration = opts.port === null ? source : await withHostPort(source, opts.port, opts.recipe);
-  if (!existsSync(clusterFiles(srcDir).lock)) await holdLockLeft(outDir, declaration, opts.recipe);
+  const lock = readLock(clusterFiles(srcDir).lock);
+  if (lock === null) await holdLockLeft(outDir, declaration, opts.recipe);
 
   mkdirSync(outDir, { recursive: true });
   const written = [];
@@ -233,14 +243,15 @@ export async function runInit(opts, runOpts = {}) {
     writeFileSync(dst, body);
     written.push(dst);
   };
+  // A recipe may leave out its lock and its README; listRecipes holds the rest.
+  const readme = join(srcDir, "README.md");
+  const own = {
+    "cluster.toml": declaration,
+    "cluster.lock.toml": lock && lockText({ ...lock, cluster: name }),
+    "README.md": existsSync(readme) ? readFileSync(readme, "utf8") : null,
+  };
   for (const filename of RECIPE_FILES) {
-    if (filename === "cluster.toml") {
-      write(filename, declaration);
-      continue;
-    }
-    // A recipe may leave out its lock and its README; listRecipes holds the rest.
-    const src = join(srcDir, filename);
-    if (existsSync(src)) write(filename, readFileSync(src, "utf8"));
+    if (own[filename] !== null) write(filename, own[filename]);
   }
 
   // Shared files — recipe-independent, so they live once under recipes/_shared/
@@ -272,7 +283,7 @@ export async function runInit(opts, runOpts = {}) {
 
   // Print next-steps banner.
   log("");
-  log(`Scaffolded recipe ${JSON.stringify(opts.recipe)} into ${outDir}`);
+  log(`Scaffolded recipe ${JSON.stringify(opts.recipe)} into ${outDir}, as the cluster ${JSON.stringify(name)}`);
   log("Files written:");
   for (const f of written) log(`  - ${relative(outDir, f)}`);
   log("");
@@ -286,6 +297,65 @@ export async function runInit(opts, runOpts = {}) {
   for (const note of generated.notes) warn(`cloister init: ${note}`);
 
   return written;
+}
+
+/**
+ * What the scaffold's cluster is called: the name --name gives, or else the
+ * one the cluster.toml that --force writes over gives, or else its
+ * directory's, as npm, cargo and compose name a project.
+ *
+ * Compose keeps a cluster's containers and state under its name (ADR-0078 §7).
+ * So a scaffold with its recipe's name was one cluster with every other of that
+ * recipe, and a cluster given another name than it ran under starts with no
+ * state.
+ *
+ * @param {string|null} named
+ * @param {string} outDir
+ * @returns {string}
+ */
+function scaffoldName(named, outDir) {
+  const { toml } = clusterFiles(outDir);
+  const [name, whose] = named !== null ? [named, `--name ${named}`]
+    : existsSync(toml) ? [nameThere(toml), `the cluster keeps the name ${toml} gives it`]
+      : [basename(outDir), `the cluster is named after its directory, ${outDir}`];
+  const problem = clusterNameProblem(name);
+  if (problem === null) return name;
+  throw new UsageError(
+    `${whose}: a cluster's name must be one compose takes, and ${JSON.stringify(name)} ${problem}` +
+      (named === null ? ". Give it another with --name" : ""),
+    "--name",
+  );
+}
+
+/**
+ * The name the cluster.toml at `path` gives its cluster, or "". It is read as
+ * TOML and no more: it may be one this cloister refuses.
+ *
+ * @param {string} path
+ */
+function nameThere(path) {
+  const text = readFileSync(path, "utf8");
+  let doc;
+  try {
+    doc = parseToml(text);
+  } catch (error) {
+    throw new UsageError(`${path} is not TOML, so the name of the cluster it declares is not known. Give one with --name\n${error.message}`, "--name");
+  }
+  const name = doc.metadata?.name;
+  return typeof name === "string" ? name : "";
+}
+
+/**
+ * The recipe's cluster.toml with the cluster named `name`, in canonical form.
+ *
+ * @param {string} source the recipe's cluster.toml
+ * @param {string} name
+ * @returns {Promise<string>}
+ */
+async function withName(source, name) {
+  const cluster = structuredClone(await parseTomlToCluster(source));
+  cluster.metadata.name = name;
+  return clusterToToml(cluster);
 }
 
 /**

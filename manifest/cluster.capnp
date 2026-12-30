@@ -135,7 +135,7 @@ struct InspectCrd $Traits.doc("A CRD file, the environment it is for, and the ki
 }
 
 struct ClusterMetadata $Traits.doc("Names the cluster.") {
-  name    @0 :Text $Traits.doc("The cluster's name. Required. Appears in container labels.");   # e.g. "art-default" — visible in container labels
+  name    @0 :Text $Traits.doc("The cluster's name. Required. Compose runs the cluster as the project of this name: lower-case letters, digits, hyphens and underscores, the first a letter or a digit.");   # e.g. "art-default" — visible in container labels
   version @1 :Text $Traits.doc("The cluster's version, pinned at deploy time. Required.");   # e.g. "0.1.0" — pinned at deploy time
 }
 
@@ -155,7 +155,7 @@ struct ClusterMetadata $Traits.doc("Names the cluster.") {
 #              `[bundles.workerd] host`, and runs wherever its host is
 #              placed.
 struct Bundle $Traits.doc("One unit of deployment in the cluster.") {
-  name        @0 :Text $Traits.doc("The bundle's name. Unique in the cluster. A bundle that a connection touches must be named as a DNS label.");            # e.g. "cloister-router", "mache", "rosary"
+  name        @0 :Text $Traits.doc("The bundle's name. Unique in the cluster, and a DNS label: lower-case letters, digits and hyphens, at most 63, with no hyphen at either end.");            # e.g. "cloister-router", "mache", "rosary"
   description @1 :Text $Traits.doc("One line describing the bundle. Appears in container labels.");            # one-line; surfaces in container labels
 
   kind :union {
@@ -638,6 +638,19 @@ struct ExternalBundle $Traits.doc("A bundle that runs its own image, as a proces
   # can give a guest its state (ley-line-open#600); kubernetes, knative and
   # cloudRun are refused when cluster.toml is parsed.
   state @11 :Text $Traits.doc("The name of the state the bundle keeps across runs. Every placement gives it at /data or refuses the bundle. Empty means it keeps none.");
+
+  # Hosts outside the cluster, as a need the bundle declares once (ADR-0078
+  # §10). "any" is any address outside it, and the one value: nothing holds a
+  # bundle to a host by its name yet (cloister-1569a0). Empty means the bundle
+  # calls none, and a placement that can hold it to that does.
+  #
+  # Compose gives a bundle that declares it a network with a way out, and any
+  # other internal networks alone. The gateway's Worker is sent to workerd's
+  # `internet`, or to no network, by what its host declares. A microVM guest
+  # has its channels and no other network, so a bundle that declares it is
+  # refused there when cluster.toml is parsed. `cloister cluster graph` says
+  # what holds each bundle of an environment.
+  outside @12 :Text $Traits.doc("The hosts outside the cluster the bundle calls: 'any'. Empty means it calls none, and a placement that can hold it to that does.");
 }
 
 # Each value is a Kubernetes quantity, read as one exact number: a CPU limit

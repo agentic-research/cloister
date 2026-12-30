@@ -150,8 +150,8 @@ export const WITHHELD = Object.freeze({
 const IN_PLACE_OF_A_GRANT = Object.freeze({
   fs: "set workspace, which is given at /work, or state, which is given at /data, in [bundles.external]",
   network:
-    "write a [[connections]] row for each port it dials; no field says yet which hosts outside the cluster it may " +
-    "reach (cloister-1569a0)",
+    'write a [[connections]] row for each port it dials, and set outside = "any" in [bundles.external] if it calls hosts ' +
+    "outside the cluster",
   port: "write a [[bundles.ports]] row for each port it listens on",
   credentialSource: "write an env row that names a secret",
   unixSocket:

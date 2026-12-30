@@ -18,6 +18,7 @@ import { test } from "node:test";
 import { strict as assert } from "node:assert";
 import {
   cpSync,
+  mkdirSync,
   mkdtempSync,
   writeFileSync,
   rmSync,
@@ -30,13 +31,14 @@ import { tmpdir } from "node:os";
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { parse as parseToml } from "smol-toml";
 import { parse as parseYaml } from "yaml";
 
 import { parseArgs, runInit, withHostPort } from "../../commands/init.mjs";
 import { COMPOSE_ENV, checkableBundle, publishedPorts } from "../../lib/cluster/connections.mjs";
 import { GATEWAY_DECLARATION, loadGatewayCode } from "../../lib/cluster/emit-gateway.mjs";
 import { generateClusterArtifacts } from "../../lib/cluster/generate.mjs";
-import { LOCK_SCHEMA } from "../../lib/cluster/lockfile.mjs";
+import { LOCK_SCHEMA, lockText, readLock } from "../../lib/cluster/lockfile.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -75,13 +77,16 @@ async function published(toml) {
   return publishedPorts(cluster.bundles.map(checkableBundle), COMPOSE_ENV);
 }
 
-function makeTmp(prefix) {
-  const dir = mkdtempSync(resolve(tmpdir(), `${prefix}-`));
+/** An empty directory named `name`, after which a scaffold's cluster is named, in one of its own. */
+function makeTmp(name) {
+  const parent = mkdtempSync(resolve(tmpdir(), "cli-init-"));
+  const dir = join(parent, name);
+  mkdirSync(dir);
   return {
     dir,
     cleanup: () => {
       try {
-        rmSync(dir, { recursive: true, force: true });
+        rmSync(parent, { recursive: true, force: true });
       } catch {
         /* best-effort */
       }
@@ -89,6 +94,15 @@ function makeTmp(prefix) {
   };
 }
 
+/** What the files of the scaffold in `dir` call its cluster: its declaration, its compose file, and its lock when it has one. */
+function namesIn(dir) {
+  const lock = readLock(join(dir, "cluster.lock.toml"));
+  return [
+    parseToml(readFileSync(join(dir, "cluster.toml"), "utf8")).metadata.name,
+    parseYaml(readFileSync(join(dir, "cluster.compose.yaml"), "utf8")).name,
+    ...(lock === null ? [] : [lock.cluster]),
+  ];
+}
 
 // ── Sanity: at least one recipe ships ─────────────────────────────────────
 
@@ -102,7 +116,7 @@ test("--help prints the declared usage and exits 0", () => {
   const r = runCli(["--help"]);
   assert.equal(r.status, 0, `expected exit 0, got ${r.status}: ${r.stderr}`);
   assert.match(r.stdout, /Usage: cloister init/);
-  assert.match(r.stdout, /-r, --recipe <name>[\s\S]*-o, --out <dir>[\s\S]*-p, --port <N>[\s\S]*--force/);
+  assert.match(r.stdout, /-r, --recipe <name>[\s\S]*-o, --out <dir>[\s\S]*--name <name>[\s\S]*-p, --port <N>[\s\S]*--force/);
 });
 
 test("missing --recipe exits 2, and names the recipes there are", () => {
@@ -116,8 +130,8 @@ test("missing --recipe exits 2, and names the recipes there are", () => {
 
 test("the flags are the declared ones: short aliases, the = form, each once", () => {
   const out = "/tmp/whatever-does-not-exist";
-  assert.deepEqual(parseArgs(["-r", "x", "-o", out, "-p", "8081", "--force"]), { recipe: "x", out, port: 8081, force: true });
-  assert.deepEqual(parseArgs(["--recipe=x", `--out=${out}`, "--port=8081"]), { recipe: "x", out, port: 8081, force: false });
+  assert.deepEqual(parseArgs(["-r", "x", "-o", out, "-p", "8081", "--force"]), { recipe: "x", out, name: null, port: 8081, force: true });
+  assert.deepEqual(parseArgs(["--recipe=x", `--out=${out}`, "--name=shop", "--port=8081"]), { recipe: "x", out, name: "shop", port: 8081, force: false });
   assert.throws(() => parseArgs(["--recipe", "x", "--out", out, "--recipe", "y"]), /--recipe is given more than once/);
   assert.throws(() => parseArgs(["--recipe", "x", "--out", out, "stray"]), /unexpected argument "stray" for `cloister init`/);
   // A port is digits and nothing else: "80x" was read as 80.
@@ -222,9 +236,12 @@ for (const recipe of RECIPES) {
       const compose = readFileSync(resolve(tmp.dir, "cluster.compose.yaml"), "utf8");
       assert.match(compose, /cloister-router/);
 
-      // The recipe's declaration, as it ships, and what it renders here,
-      // which is what `cluster up` compares before it starts anything.
-      assert.equal(tomlBody, readFileSync(resolve(RECIPES_DIR, recipe, "cluster.toml"), "utf8"));
+      // The recipe's declaration, as the cluster named after this directory,
+      // and what it renders here, which is what `cluster up` compares before
+      // it starts anything.
+      const shipped = parseToml(readFileSync(resolve(RECIPES_DIR, recipe, "cluster.toml"), "utf8"));
+      shipped.metadata.name = `recipe-${recipe}`;
+      assert.deepEqual(parseToml(tomlBody), shipped);
       const { changed } = await generateClusterArtifacts({ root: tmp.dir, check: true, warn: () => {} });
       assert.deepEqual(changed, [], "the scaffold is what its cluster.toml renders");
     } finally {
@@ -318,7 +335,7 @@ test("a scaffold is told each thing its cluster lacks, a line each", async () =>
 
 // ── The recipe's lock (ADR-0026, amended 2026-12-27) ─────────────────────
 
-test("a recipe that declares an input ships its lock, and the scaffold has it as it is: nothing is resolved", async () => {
+test("a recipe that declares an input ships its lock, and the scaffold has its rows: nothing is resolved", async () => {
   const locks = [];
   for (const recipe of RECIPES) {
     const { inputs } = await parseTomlToCluster(readFileSync(join(RECIPES_DIR, recipe, "cluster.toml"), "utf8"));
@@ -333,7 +350,8 @@ test("a recipe that declares an input ships its lock, and the scaffold has it as
       const r = runCli(["--recipe", recipe, "--out", tmp.dir]);
       assert.equal(r.status, 0, r.stderr);
       assert.match(r.stdout, /^ {2}- cluster\.lock\.toml$/m);
-      assert.ok(readFileSync(join(tmp.dir, "cluster.lock.toml")).equals(readFileSync(lock)));
+      const own = { ...readLock(lock), cluster: `recipe-${recipe}-lock` };
+      assert.equal(readFileSync(join(tmp.dir, "cluster.lock.toml"), "utf8"), lockText(own));
     } finally {
       tmp.cleanup();
     }
@@ -347,7 +365,8 @@ test("--force writes a recipe's own lock over whatever lock is there", () => {
     writeFileSync(lock, `schema = "${LOCK_SCHEMA}"\n\n[inputs.gone]\nref = "github://acme/gone/server.json@v1"\n`);
     const r = runCli(["--recipe", "rosary-dev", "--out", tmp.dir, "--force"]);
     assert.equal(r.status, 0, r.stderr);
-    assert.ok(readFileSync(lock).equals(readFileSync(join(RECIPES_DIR, "rosary-dev", "cluster.lock.toml"))));
+    const own = { ...readLock(join(RECIPES_DIR, "rosary-dev", "cluster.lock.toml")), cluster: "recipe-lock-over" };
+    assert.equal(readFileSync(lock, "utf8"), lockText(own));
   } finally {
     tmp.cleanup();
   }
@@ -385,6 +404,76 @@ test("--force over a lock of another cluster.toml, where the recipe ships none, 
     assert.equal(kept.status, 0, kept.stderr);
     assert.equal(readFileSync(lock, "utf8"), own);
     assert.doesNotMatch(kept.stdout, /cluster\.lock\.toml/);
+  } finally {
+    tmp.cleanup();
+  }
+});
+
+// ── The cluster's name (ADR-0078 §7) ─────────────────────────────────────
+
+test("a scaffold's cluster is named after its directory, or as --name says, so two scaffolds of one recipe are two clusters", () => {
+  for (const recipe of RECIPES) {
+    const [one, two] = [makeTmp("shop-one"), makeTmp("shop-two")];
+    try {
+      for (const [dir, args, name] of [[one.dir, [], "shop-one"], [two.dir, ["--name", "my_shop"], "my_shop"]]) {
+        const r = runCli(["--recipe", recipe, "--out", ".", ...args], { cwd: dir });
+        assert.equal(r.status, 0, r.stderr);
+        assert.deepEqual([...new Set(namesIn(dir))], [name], recipe);
+        assert.ok(r.stdout.includes(`Scaffolded recipe ${JSON.stringify(recipe)} into ${dir}, as the cluster ${JSON.stringify(name)}\n`), r.stdout);
+      }
+    } finally {
+      one.cleanup();
+      two.cleanup();
+    }
+  }
+});
+
+test("a scaffold's cluster is given no name compose would change: --name asks for another, and nothing is written", () => {
+  const tmp = makeTmp("My Shop");
+  try {
+    for (const [args, said] of [
+      [[], `the cluster is named after its directory, ${tmp.dir}: a cluster's name must be one compose takes, and "My Shop" contains "M" (allowed: a-z, 0-9, hyphen, underscore). Give it another with --name`],
+      [["--name=-shop"], `--name -shop: a cluster's name must be one compose takes, and "-shop" starts with "-", not a letter or a digit`],
+    ]) {
+      const r = runCli(["--recipe", "agent-cluster", "--out", tmp.dir, ...args]);
+      assert.deepEqual({ status: r.status, stderr: r.stderr }, { status: 2, stderr: `error: ${said}\n` });
+      assert.deepEqual(readdirSync(tmp.dir), []);
+    }
+    const named = runCli(["--recipe", "agent-cluster", "--out", ".", "--name", "my-shop"], { cwd: tmp.dir });
+    assert.equal(named.status, 0, named.stderr);
+    assert.deepEqual([...new Set(namesIn(tmp.dir))], ["my-shop"]);
+  } finally {
+    tmp.cleanup();
+  }
+});
+
+test("--force keeps the name of the cluster that is there, since its state is kept under it", () => {
+  const tmp = makeTmp("shop");
+  const toml = join(tmp.dir, "cluster.toml");
+  const force = (...args) => runCli(["--recipe", "agent-cluster", "--out", tmp.dir, "--force", ...args]);
+  try {
+    // It is read as TOML alone: a cluster.toml this cloister refuses may have run.
+    writeFileSync(toml, '[metadata]\nname = "older"\n\n[storage]\npath = "/data"\n');
+    const kept = force();
+    assert.equal(kept.status, 0, kept.stderr);
+    assert.deepEqual([...new Set(namesIn(tmp.dir))], ["older"]);
+    const named = force("--name", "newer");
+    assert.equal(named.status, 0, named.stderr);
+    assert.deepEqual([...new Set(namesIn(tmp.dir))], ["newer"]);
+
+    for (const [text, said] of [
+      ['[metadata]\nname = "Shop"\n', `the cluster keeps the name ${toml} gives it: a cluster's name must be one compose takes, and "Shop" contains "S" (allowed: a-z, 0-9, hyphen, underscore). Give it another with --name\n`],
+      ['[metadata]\nname = 3\n', `the cluster keeps the name ${toml} gives it: a cluster's name must be one compose takes, and "" is empty. Give it another with --name\n`],
+      ["not a cluster\n", `${toml} is not TOML, so the name of the cluster it declares is not known. Give one with --name\n`],
+    ]) {
+      writeFileSync(toml, text);
+      const refused = force();
+      assert.equal(refused.status, 2, refused.stdout);
+      assert.ok(refused.stderr.startsWith(`error: ${said}`), refused.stderr);
+      assert.equal(readFileSync(toml, "utf8"), text, "nothing is written");
+    }
+    assert.equal(force("--name", "shop").status, 0);
+    assert.deepEqual([...new Set(namesIn(tmp.dir))], ["shop"]);
   } finally {
     tmp.cleanup();
   }

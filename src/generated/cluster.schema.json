@@ -12,7 +12,7 @@
       "type": "object",
       "description": "Names the cluster.",
       "properties": {
-        "name": { "type": "string", "description": "The cluster's name. Required. Appears in container labels." },
+        "name": { "type": "string", "description": "The cluster's name. Required. Compose runs the cluster as the project of this name: lower-case letters, digits, hyphens and underscores, the first a letter or a digit." },
         "version": { "type": "string", "description": "The cluster's version, pinned at deploy time. Required." }
       },
       "required": ["name", "version"],
@@ -22,7 +22,7 @@
       "type": "object",
       "description": "One unit of deployment in the cluster.",
       "properties": {
-        "name": { "type": "string", "description": "The bundle's name. Unique in the cluster. A bundle that a connection touches must be named as a DNS label." },
+        "name": { "type": "string", "description": "The bundle's name. Unique in the cluster, and a DNS label: lower-case letters, digits and hyphens, at most 63, with no hyphen at either end." },
         "description": { "type": "string", "description": "One line describing the bundle. Appears in container labels." },
         "tier": { "$ref": "#/$defs/Tier", "description": "'hypervisor' for a bundle that mediates between other bundles or to the outside, 'cluster' for a tool bundle. Documentation and audit, not a runtime gate." },
         "holdsCredential": { "type": "array", "items": { "type": "string" }, "description": "The credential bindings this bundle may hold, by binding name. Empty means it holds none. A cluster-tier bundle must leave it empty." },
@@ -205,9 +205,10 @@
         "runs": { "type": "string", "description": "'service' to run until stopped, or 'job' to run to completion. Empty means 'service'." },
         "workspace": { "type": "string", "description": "The operator's workspace, given to the bundle at /work: 'read' or 'write'. Empty means none." },
         "limits": { "$ref": "#/$defs/BundleLimits", "description": "The most CPU and memory the bundle may use, the same in every placement.", "default": { "cpu": "", "memory": "" } },
-        "state": { "type": "string", "description": "The name of the state the bundle keeps across runs. Every placement gives it at /data or refuses the bundle. Empty means it keeps none." }
+        "state": { "type": "string", "description": "The name of the state the bundle keeps across runs. Every placement gives it at /data or refuses the bundle. Empty means it keeps none." },
+        "outside": { "type": "string", "description": "The hosts outside the cluster the bundle calls: 'any'. Empty means it calls none, and a placement that can hold it to that does." }
       },
-      "required": ["image", "ipcSocket", "httpPort", "args", "env", "entryPoint", "executionMode", "executionModeRationale", "runs", "workspace", "limits", "state"],
+      "required": ["image", "ipcSocket", "httpPort", "args", "env", "entryPoint", "executionMode", "executionModeRationale", "runs", "workspace", "limits", "state", "outside"],
       "additionalProperties": false
     },
     "Confinement": {

@@ -268,26 +268,26 @@ async function networksOf({ networks, named = [], containers = [], exec = (e) =>
 const NETWORKS = "docker network ls --filter label=com.docker.compose.project=shop --format {{.Name}}";
 
 test("each network compose made for the project that the file no longer names is removed, but one an operator's container is on; one the engine keeps is said (ADR-0071)", async () => {
-  const networks = ["shop_solo-idle", "shop_edge-router-tool", "shop_edge-router-idle", "shop_debug"];
+  const networks = ["shop_alone.idle", "shop_between.router.tool", "shop_between.router.idle", "shop_debug"];
   // One that has ended is on its networks still: docker would remove them, and not start it again.
-  const theirs = [container("debug", { labels: ADDED, networks: ["shop_debug"], state: ended(0) }), container("tool", { Id: "c-tool-run-1", labels: ONE_OFF, networks: ["shop_solo-idle"] })];
-  assert.deepEqual(await networksOf({ networks, named: ["shop_edge-router-tool"], containers: theirs }), {
-    asked: [NETWORKS, "docker network rm shop_edge-router-idle"],
-    said: ["cloister cluster up: removed network shop_edge-router-idle, which cluster.compose.yaml no longer names"],
+  const theirs = [container("debug", { labels: ADDED, networks: ["shop_debug"], state: ended(0) }), container("tool", { Id: "c-tool-run-1", labels: ONE_OFF, networks: ["shop_alone.idle"] })];
+  assert.deepEqual(await networksOf({ networks, named: ["shop_between.router.tool"], containers: theirs }), {
+    asked: [NETWORKS, "docker network rm shop_between.router.idle"],
+    said: ["cloister cluster up: removed network shop_between.router.idle, which cluster.compose.yaml no longer names"],
   });
-  assert.deepEqual(await networksOf({ networks: networks.slice(0, 3), named: ["shop_edge-router-tool"], containers: [container("idle", { networks: ["shop_edge-router-idle"] })], command: "down" }), {
-    asked: [NETWORKS, "docker network rm shop_edge-router-idle", "docker network rm shop_solo-idle"],
+  assert.deepEqual(await networksOf({ networks: networks.slice(0, 3), named: ["shop_between.router.tool"], containers: [container("idle", { networks: ["shop_between.router.idle"] })], command: "down" }), {
+    asked: [NETWORKS, "docker network rm shop_between.router.idle", "docker network rm shop_alone.idle"],
     said: [
-      "cloister cluster down: kept network shop_edge-router-idle, which cluster.compose.yaml no longer names (Error response from daemon: network shop_edge-router-idle has active endpoints)",
-      "cloister cluster down: removed network shop_solo-idle, which cluster.compose.yaml no longer names",
+      "cloister cluster down: kept network shop_between.router.idle, which cluster.compose.yaml no longer names (Error response from daemon: network shop_between.router.idle has active endpoints)",
+      "cloister cluster down: removed network shop_alone.idle, which cluster.compose.yaml no longer names",
     ],
   });
-  assert.deepEqual(await networksOf({ networks: ["shop_edge-router-tool"], named: ["shop_edge-router-tool"] }), { asked: [NETWORKS], said: [] });
+  assert.deepEqual(await networksOf({ networks: ["shop_between.router.tool"], named: ["shop_between.router.tool"] }), { asked: [NETWORKS], said: [] });
 });
 
 test("an engine that does not say which networks a project has is said, in its own words, and none is removed", async () => {
-  const no = { status: 125, stdout: "shop_solo-idle\n", stderr: "Error: unknown flag: --filter\n" };
-  assert.deepEqual(await networksOf({ networks: ["shop_solo-idle"], exec: (e) => (bin, args) => (args[1] === "ls" ? no : e.exec(bin, args)) }), {
+  const no = { status: 125, stdout: "shop_alone.idle\n", stderr: "Error: unknown flag: --filter\n" };
+  assert.deepEqual(await networksOf({ networks: ["shop_alone.idle"], exec: (e) => (bin, args) => (args[1] === "ls" ? no : e.exec(bin, args)) }), {
     asked: [],
     said: ["cloister cluster up: the engine does not say which networks shop has (Error: unknown flag: --filter)"],
   });
