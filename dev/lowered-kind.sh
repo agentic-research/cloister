@@ -41,12 +41,6 @@
 #       - and, as `cluster graph` says ("none"), a pod that is no bundle's
 #         reaches that port too: the NetworkPolicy that admits a dial through a
 #         node port cannot tell its sources apart (ADR-0070 §3)
-#       - a port with expose = "edge" is open to callers of any kind, as the
-#         policy lowering wrote in its manifest says: a pod that is no bundle's
-#         reaches it, and so does the host, where its Service publishes it. A
-#         second port of that bundle's, which cluster.toml does not declare, is
-#         reached by its own pods alone. Once its operator names whom the policy
-#         admits, those reach the port and that pod does not (ADR-0070 §3)
 #       - the declared caller reaches a Service cloister does not place, the
 #         operator's, at the cluster DNS name lowering wrote for the
 #         connection that names it (ADR-0069 §1)
@@ -229,23 +223,6 @@ must_be_refused() { # <what> <namespace> <target> <host:port> [container]
   done
   echo "ok: $1"
 }
-# A node port that kind.conf publishes on 127.0.0.1 and nowhere else: `cluster
-# k8s` wrote it there from the Service's in the manifest. docker says where the
-# node's port is bound. The answer is the hostname of the pod that served it, so
-# it is the bundle that answered.
-must_answer_on_loopback() { # <bundle> <node port>
-  local bound served=""
-  bound="$(docker port "${CLUSTER_NAME}-control-plane" "$2/tcp")" \
-    || fail "the kind node publishes no port $2: the cluster was not created with the mapping kind.conf holds"
-  [ "$bound" = "127.0.0.1:$2" ] || fail "node port $2 is bound at \"$bound\", not at 127.0.0.1:$2 alone: kind.conf did not publish it on loopback"
-  echo "ok: node port $2 is bound at $bound only"
-  for _ in $(seq 1 30); do
-    served="$(curl -fsS --max-time 5 "http://127.0.0.1:$2/hostname" 2>/dev/null || true)"
-    case "$served" in "$1"-*) echo "ok: host → $1 at 127.0.0.1:$2, answered by $served"; return 0 ;; esac
-    sleep 2
-  done
-  fail "$1 did not answer at 127.0.0.1:$2, its Service's node port: ${served:-no response}"
-}
 # The bundles the leftovers.sh beside the directories lists on the cluster: those
 # given, one on a line, and no other.
 must_be_left() { # <directory> <lines, or nothing>
@@ -316,15 +293,13 @@ say "lower cluster.toml to manifests ($SCENARIO)"
 node "$ROOT/bin/cloister.mjs" cluster lower --dir "$WORK" --env "$ENV_NAME"
 
 if [ "$SCENARIO" = "kubernetes" ]; then
-  say "publish two node ports, as an operator would"
+  say "publish the node port the microvm bundle dials, as an operator would"
   # vm dials published from the host, through the node port its Service
-  # publishes (ADR-0072 §4), and callers of any kind reach front, whose port is
-  # "edge" (ADR-0069 §2). Which node port is the operator's to write in the
-  # manifest, and never cloister's (ADR-0070 §2): lowering wrote ClusterIP
-  # Services, each file's header says so, and `cluster k8s` refuses vm's edge
-  # until published's publishes one. These are those edits, and nothing else.
+  # publishes (ADR-0072 §4). Which port is the operator's to write in the
+  # manifest, and never cloister's (ADR-0070 §2): lowering wrote a ClusterIP
+  # Service and says so in the file's header, and `cluster k8s` refuses the
+  # edge until the Service publishes one. This is that edit, and nothing else.
   node "$ROOT/dev/publish-node-port.mjs" "$WORK/published.yaml" http 30080
-  node "$ROOT/dev/publish-node-port.mjs" "$WORK/front.yaml" http 30081
 fi
 
 say "check the manifests, every image pinned by digest, and write the NetworkPolicies"
@@ -410,7 +385,7 @@ if [ "$SCENARIO" != "knative" ]; then
 
   say "wait for the workloads"
   bundles=(server caller stranger)
-  [ "$SCENARIO" = "kubernetes" ] && bundles+=(published front)
+  [ "$SCENARIO" = "kubernetes" ] && bundles+=(published)
   for bundle in "${bundles[@]}"; do
     k rollout status "deployment/$bundle" -n "$bundle" --timeout=180s
   done
@@ -445,8 +420,8 @@ if [ "$SCENARIO" != "knative" ]; then
     # Job that prepares a database, or a worker. These stand for them, each in
     # its bundle's namespace, which is the bundle's own. kubectl gives each the
     # label run=second, and no other.
-    for bundle in server caller front; do k run second -n "$bundle" --image="$image" --restart=Never --command -- /agnhost pause; done
-    for bundle in server caller front; do k wait pod/second -n "$bundle" --for=condition=Ready --timeout=180s; done
+    for bundle in server caller; do k run second -n "$bundle" --image="$image" --restart=Never --command -- /agnhost pause; done
+    for bundle in server caller; do k wait pod/second -n "$bundle" --for=condition=Ready --timeout=180s; done
     must_connect "caller's second pod → server, by caller's connection" caller pod/second "$hostport"
     must_connect "server's second pod → server, which no connection can declare" server pod/second "$hostport"
 
@@ -473,23 +448,26 @@ if [ "$SCENARIO" != "knative" ]; then
     echo "ok: reader runs in the Namespace its operator wrote"
 
     say "the port a microvm bundle dials is published on the host's loopback, and answers there"
+    # kind.conf, which `cluster k8s` wrote from the node port in published's
+    # manifest, publishes it on 127.0.0.1 and nowhere else. docker says where
+    # the node's port is bound.
+    bound="$(docker port "${CLUSTER_NAME}-control-plane" 30080/tcp)" \
+      || fail "the kind node publishes no port 30080: the cluster was not created with the mapping kind.conf holds"
+    [ "$bound" = "127.0.0.1:30080" ] || fail "node port 30080 is bound at \"$bound\", not at 127.0.0.1:30080 alone: kind.conf did not publish it on loopback"
+    echo "ok: node port 30080 is bound at $bound only"
     # No microVM runs here. LLO's broker dials this address from the host for
-    # vm's guest (ADR-0072 §4), and so does this.
-    must_answer_on_loopback published 30080
-
-    say "a port with expose = \"edge\" is open to callers of any kind"
-    # `cluster lower` wrote a policy in front's manifest that admits every source
-    # to that port, and `cluster graph` calls caller's edge into it "none"
-    # (ADR-0070 §3). The host reaches it where the operator's Service publishes it.
-    front_hostport="$(given_hostport caller deployment/caller FRONT_URL .spec.template.spec)"
-    must_connect "caller → front" caller deployment/caller "$front_hostport"
-    must_connect "passer-by → front, with no declared connection: none, as cluster graph says" default pod/passer-by "$front_hostport"
-    must_answer_on_loopback front 30081
-    # front listens at 9090 too, which cluster.toml does not declare, so no
-    # Service names it. That front's own pod gets an answer there is what shows
-    # that the policy is what refuses passer-by, below.
-    front_undeclared="$(k get pods -n front -l app.kubernetes.io/name=front -o jsonpath='{.items[0].status.podIP}'):9090"
-    must_connect "front's second pod → front, at a port cluster.toml does not declare" front pod/second "$front_undeclared"
+    # vm's guest (ADR-0072 §4), and so does this. The answer is the hostname
+    # of the pod that served it, so it is published that answered.
+    served=""
+    for _ in $(seq 1 30); do
+      served="$(curl -fsS --max-time 5 http://127.0.0.1:30080/hostname 2>/dev/null || true)"
+      case "$served" in published-*) break ;; esac
+      sleep 2
+    done
+    case "$served" in
+      published-*) echo "ok: host → published at 127.0.0.1:30080, answered by $served" ;;
+      *) fail "nothing answered at 127.0.0.1:30080, the node port vm dials: ${served:-no response}" ;;
+    esac
 
     say "a pod that is no bundle's reaches the port a microvm bundle dials, as cluster graph says"
     # The NetworkPolicy that admits vm's dial cannot name its source: a dial
@@ -578,8 +556,6 @@ if [ "$SCENARIO" != "knative" ]; then
     # Each of these passer-by or reader reached above.
     must_be_refused "stranger ✗ published, by what it may call" stranger deployment/stranger "$PUBLISHED" & held+=("$!")
     must_be_refused "stranger ✗ ledger, by what it may call" stranger deployment/stranger "$ledger_hostport" & held+=("$!")
-    must_be_refused "stranger ✗ front, by what it may call" stranger deployment/stranger "$front_hostport" & held+=("$!")
-    must_be_refused "passer-by ✗ front, at a port cluster.toml does not declare" default pod/passer-by "$front_undeclared" & held+=("$!")
     must_be_refused "caller ✗ the cluster's API server, by what it may call" caller deployment/caller "$API_SERVER" & held+=("$!")
   fi
   all_held "${held[@]}"
@@ -594,8 +570,6 @@ if [ "$SCENARIO" != "knative" ]; then
     # longer calls hosts outside. passer-by and reader reached both above.
     # Nothing is deleted from the cluster: `cluster k8s` writes each policy
     # again under the name it had, and applying it replaces the one before.
-    # front's operator names whom its manifest admits in the same edit: the pods
-    # of namespace ops, where ledger is. No rule of cloister's admits more.
     node "$ROOT/dev/lowered-kind-edits.mjs" "$WORK"
     node "$ROOT/bin/cloister.mjs" cluster lower --dir "$WORK" --env "$ENV_NAME"
     node "$ROOT/bin/cloister.mjs" cluster k8s --dir "$WORK" --env "$ENV_NAME" --out "$WORK/again" --locked --fail-on unknown
@@ -603,11 +577,8 @@ if [ "$SCENARIO" != "knative" ]; then
     held=()
     must_be_refused "passer-by ✗ published, which no connection reaches any more" default pod/passer-by "$PUBLISHED" & held+=("$!")
     must_be_refused "reader ✗ a host outside the cluster, which it declares no more" reader deployment/reader "$outside:8080" & held+=("$!")
-    must_be_refused "passer-by ✗ front, whose manifest admits namespace ops alone" default pod/passer-by "$front_hostport" & held+=("$!")
     all_held "${held[@]}"
     must_connect "caller → server, which is still declared" caller deployment/caller "$hostport"
-    must_connect "caller → front, which is still declared" caller deployment/caller "$front_hostport"
-    must_connect "ledger → front, whom its manifest admits" ops deployment/ledger "$front_hostport"
 
     say "a bundle taken out of cluster.toml is still on the cluster, and is what leftovers.sh lists"
     must_be_left "$WORK/again" 'bundle "values" in namespace "values"'

@@ -312,33 +312,6 @@ function started(external, addresses, flags = []) {
   return { ...(command.length ? { command } : {}), ...(args.length ? { args } : {}) };
 }
 
-/** The names in `items`, each quoted. */
-const quoted = (items) => items.map((x) => `"${x}"`).join(", ");
-/** `port` or `ports`, and the names of `ports`. */
-const portNames = (ports) => `${ports.length === 1 ? "port" : "ports"} ${quoted(ports)}`;
-
-/**
- * What a kubernetes bundle's manifest says of its ports that are reached from
- * outside the declared connections (`expose = "edge"`), for its header. The
- * NetworkPolicy lowered with it admits every source there, so the port is open
- * from the start and the operator narrows it: policies add up, so nothing could
- * narrow one of cloister's (ADR-0070 §3, amendment of 2026-12-30).
- *
- * @param {string} policy the policy's name
- * @param {string[]} edge those ports
- * @param {string[]} kept the ports that keep the bundle's Service inside the
- *   cluster's network, since a Service publishes each of its ports or none
- */
-const opened = (policy, edge, kept) => [
-  `cluster.toml lets callers of any kind reach ${portNames(edge)} (expose = "edge"), so NetworkPolicy`,
-  `"${policy}" here admits every source there. Narrow it to the callers you have.`,
-  "",
-  "What brings a caller there from outside the cluster is yours to add: an Ingress or an",
-  ...(kept.length === 0
-    ? ["HTTPRoute, or the type NodePort or LoadBalancer on the Service."]
-    : [`HTTPRoute. The Service stays ClusterIP: it has ${portNames(kept)} too, which cluster.toml`, "does not let callers of any kind reach."]),
-];
-
 /**
  * What `cluster k8s` admits to a kubernetes bundle, for its manifest's header.
  * A port a microvm bundle dials is reached through the node port its Service
@@ -354,12 +327,13 @@ const opened = (policy, edge, kept) => [
  */
 function admitted(name, callers, bridges) {
   if (bridges.length === 0) return [`\`cloister cluster k8s\` admits only its declared callers: ${callers.length ? callers.join(", ") : "none"}.`];
+  const list = (items) => items.map((x) => `"${x}"`).join(", ");
   const ports = [...new Set(bridges.map((e) => e.port))];
-  const port = portNames(ports);
+  const port = `${ports.length === 1 ? "port" : "ports"} ${list(ports)}`;
   const sources = [...new Set(bridges.map((e) => e.dialer))];
   return [
     `\`cloister cluster k8s\` admits its declared callers: ${callers.join(", ")}, and on ${port} every source.`,
-    `${quoted(sources)} dial${sources.length === 1 ? "s" : ""} it from the host, through the node port its Service publishes, and a caller`,
+    `${list(sources)} dial${sources.length === 1 ? "s" : ""} it from the host, through the node port its Service publishes, and a caller`,
     `through a node port has no pod to select. So every edge into "${name}" is "none" (ADR-0070 §3).`,
     "",
     "The node port is yours to choose, in this file (ADR-0070 §2): give the Service `type: NodePort`",
@@ -370,8 +344,7 @@ function admitted(name, callers, bridges) {
 
 /**
  * One kubernetes-placed bundle as a manifest: a Deployment and a Service, or
- * a Job when the bundle runs to completion, and a NetworkPolicy that opens its
- * ports with `expose = "edge"`.
+ * a Job when the bundle runs to completion.
  *
  * @param {object} bundle a validated bundle (the zod shape)
  * @param {{bundles: Array, connections: Array, env: string, lock?: object, declared: object}} cluster the
@@ -427,21 +400,6 @@ export function kubernetesWorkload(bundle, { bundles, connections, env, lock = {
     });
   }
 
-  // A port a microvm bundle dials needs no policy here: `cluster k8s` admits
-  // every source to it.
-  const bridges = bridgedConnections(bundles, connections, env).filter((e) => e.to === name);
-  const edge = ports.filter((p) => p.expose === "edge" && !bridges.some((e) => e.port === p.name));
-  const policy = `${name}-edge`;
-  const kept = bridges.length > 0 ? [] : ports.filter((p) => p.expose !== "edge").map((p) => p.name);
-  if (edge.length) {
-    objects.push({
-      apiVersion: "networking.k8s.io/v1",
-      kind: "NetworkPolicy",
-      metadata: { ...metadata(), name: policy },
-      spec: { podSelector: { matchLabels: labels() }, policyTypes: ["Ingress"], ingress: [{ ports: edge.map((p) => ({ protocol: "TCP", port: p.listen })) }] },
-    });
-  }
-
   // A Worker inside this bundle's workerd is in its pod: no policy admits it.
   // A Worker inside another bundle's dials from that bundle's pods, which are
   // the ones admitted (ADR-0089 §4).
@@ -453,8 +411,8 @@ export function kubernetesWorkload(bundle, { bundles, connections, env, lock = {
   )];
   const header = headerOf({
     name, env, external, source, literal, bound, secrets, inside, pinnedBy, resources,
-    what: `a ${job ? "Job" : "Deployment"}${edge.length ? ", a Service and a NetworkPolicy" : ports.length ? " and a Service" : ""}`,
-    tail: [...admitted(name, callers, bridges), ...(edge.length ? ["", ...opened(policy, edge.map((p) => p.name), kept)] : [])],
+    what: `a ${job ? "Job" : "Deployment"}${ports.length ? " and a Service" : ""}`,
+    tail: admitted(name, callers, bridgedConnections(bundles, connections, env).filter((e) => e.to === name)),
   });
   return yamlStreamText(header, objects, `the manifest lowered for "${name}"`);
 }

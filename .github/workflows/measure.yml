@@ -5,79 +5,76 @@ name: measure
     - claude/measure-default-cluster
 permissions:
   contents: read
+concurrency:
+  group: measure
+  cancel-in-progress: true
 jobs:
-  check:
+  lists:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: the kind check
+    - name: Make
       run: |
-        SECONDS=0
-        task smoke:lowered-kind
-        echo "took $SECONDS s"
-  knative:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: the Knative check
+        mkdir -p /tmp/w && cat > /tmp/w/make.py <<'PY'
+        import json, os
+        def cm(name, **typed): return {**typed, "metadata": {"name": name}, "data": {"a": "b"}}
+        CM = {"apiVersion": "v1", "kind": "ConfigMap"}
+        NP = {"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy"}
+        def np(name, **typed): return {**typed, "metadata": {"name": name}, "spec": {"podSelector": {}, "policyTypes": ["Ingress"]}}
+        def svc(name, **typed): return {**typed, "metadata": {"name": name}, "spec": {"ports": [{"name": "http", "port": 80}]}}
+        CASES = [
+            ("typed list, each item says its kind", {"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicyList", "items": [np("a1", **NP)]}),
+            ("typed list, no item says its kind", {"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicyList", "items": [np("a2"), np("a3")]}),
+            ("typed list, an item says its kind alone", {"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicyList", "items": [np("a4", kind="NetworkPolicy")]}),
+            ("typed list, an item says another kind", {"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicyList", "items": [cm("a5", **CM)]}),
+            ("core typed list, no item says its kind", {"apiVersion": "v1", "kind": "ServiceList", "items": [svc("a6")]}),
+            ("core List, each item says its kind", {"apiVersion": "v1", "kind": "List", "items": [cm("a7", **CM)]}),
+            ("core List, an item says no kind", {"apiVersion": "v1", "kind": "List", "items": [cm("a8")]}),
+            ("a List in a List", {"apiVersion": "v1", "kind": "List", "items": [{"apiVersion": "v1", "kind": "List", "items": [cm("a9", **CM)]}]}),
+            ("a typed list in a List", {"apiVersion": "v1", "kind": "List", "items": [{"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicyList", "items": [np("b1")]}]}),
+            ("List of another group", {"apiVersion": "example.com/v1", "kind": "List", "items": [cm("b2", **CM)]}),
+            ("a kind that does not end in List, with items", {"apiVersion": "example.com/v1", "kind": "Things", "items": [cm("b3", **CM)]}),
+            ("a ConfigMap with items", {**cm("b4", **CM), "items": [cm("b5", **CM)]}),
+            ("a ConfigMap with items that say no kind", {**cm("b6", **CM), "items": [cm("b7")]}),
+            ("a ConfigMap whose items is an object", {**cm("b8", **CM), "items": {"x": "y"}}),
+            ("a ConfigMap whose items is null", {**cm("b9", **CM), "items": None}),
+            ("a ConfigMap whose items is empty", {**cm("c1", **CM), "items": []}),
+            ("a List whose items is null", {"apiVersion": "v1", "kind": "List", "items": None}),
+            ("a List with no items", {"apiVersion": "v1", "kind": "List"}),
+            ("a List whose items is empty", {"apiVersion": "v1", "kind": "List", "items": []}),
+            ("a typed list whose items is empty", {"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicyList", "items": []}),
+            ("a typed list with no items", {"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicyList"}),
+            ("a policy with items beside its spec", {**np("c2", **NP), "items": [np("c3")]}),
+            ("a typed list with the wrong case in items", {"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicyList", "Items": [np("c4")]}),
+            ("a List with the wrong case in items", {"apiVersion": "v1", "kind": "List", "Items": [cm("c5", **CM)]}),
+            ("a policy with the wrong case in its kind's key", {"apiVersion": "networking.k8s.io/v1", "Kind": "NetworkPolicy", "metadata": {"name": "c6"}, "spec": {"podSelector": {}}}),
+            ("a policy with the wrong case in its spec's key", {**NP, "metadata": {"name": "c7"}, "Spec": {"podSelector": {}, "ingress": [{}]}}),
+            ("a policy with the wrong case in ingress", {**NP, "metadata": {"name": "c8"}, "spec": {"podSelector": {}, "Ingress": [{}]}}),
+        ]
+        os.makedirs("/tmp/w/cases", exist_ok=True)
+        with open("/tmp/w/names.txt", "w") as names:
+            for i, (what, obj) in enumerate(CASES):
+                # JSON is YAML: the file is applied as the manifest it is.
+                open(f"/tmp/w/cases/{i:02d}.yaml", "w").write(json.dumps(obj) + "\n")
+                names.write(f"{i:02d} {what}\n")
+        print(len(CASES), "cases")
+        PY
+        python3 -I /tmp/w/make.py
+    - name: Apply each
       run: |
-        SECONDS=0
-        task smoke:lowered-knative
-        echo "took $SECONDS s"
-  drafted:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: the drafted check
-      run: |
-        SECONDS=0
-        task smoke:lowered-drafted
-        echo "took $SECONDS s"
+        kind version; kubectl version --client
+        kind create cluster --name lists --wait 120s 2>&1 | tail -2
+        CTX=kind-lists
+        kubectl --context $CTX version 2>&1 | tail -1
+        kubectl --context $CTX create namespace lists
+        while read -r i what; do
+          status=0
+          out=$(kubectl --context $CTX apply -n lists -f /tmp/w/cases/$i.yaml 2>&1) || status=$?
+          echo "RESULT $i $what: status $status: $(printf '%s' "$out" | tr '\n' '|' | cut -c1-420)"
+        done < /tmp/w/names.txt
+        echo "== what is there"
+        kubectl --context $CTX get networkpolicies,configmaps,services -n lists -o name | sed 's/^/RESULT there: /'
+        kubectl --context $CTX get networkpolicies c7 c8 -n lists -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec}{"\n"}{end}' 2>&1 | sed 's/^/RESULT spec: /'
+        echo "== what kubectl itself writes for a list"
+        kubectl --context $CTX get networkpolicies -n lists -o yaml | grep -E "^(apiVersion|kind):" | sed 's/^/RESULT get -o yaml: /'
+        kubectl --context $CTX get --raw /apis/networking.k8s.io/v1/namespaces/lists/networkpolicies | python3 -c 'import json,sys; d=json.load(sys.stdin); print("RESULT get --raw:", d["kind"], d["apiVersion"], "an item says", sorted(k for k in d["items"][0] if k in ("kind","apiVersion")))'

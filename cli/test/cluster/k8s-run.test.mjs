@@ -38,9 +38,8 @@ import {
 } from "../../lib/cluster/k8s-run.mjs";
 import { KUBECTL_READS } from "../../lib/cluster/emit-k8s.mjs";
 import { emitK8sDir, main as clusterMain, writeUnder } from "../../commands/cluster.mjs";
-import { EXIT_FINDINGS } from "../../lib/fail-on.mjs";
 import { labelValueProblem } from "../../lib/cluster/k8s-policies.mjs";
-import { bundleIn, editToml, editYaml, named, objectIn, objectsIn } from "../fixtures/parsed.mjs";
+import { editToml, objectsIn } from "../fixtures/parsed.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 // Two bundles placed kubernetes, orders → dolt (tools/dolt-grpc-demo).
@@ -115,9 +114,8 @@ const APPLIES = [
   { bundle: "loose", namespace: "" },
 ];
 
-/** What APPLIES is written for, and the node ports published on the host: none. */
-const NONE = { bridged: [], published: [] };
-const SHOP = { cluster: "shop", env: "prod", applies: APPLIES, ...NONE };
+/** What APPLIES is written for. */
+const SHOP = { cluster: "shop", env: "prod" };
 
 /** The calls the script makes for APPLIES, with each directory as `at` names it. */
 const expectedCalls = (at, lead = []) => [
@@ -133,7 +131,7 @@ test("apply.sh applies each directory beside it, in order, in its namespace, fro
     // A path with a space and a quote in it, which the shell must not split.
     const out = join(dir, "it's out", "k8s");
     for (const bundle of ["server", "web", "loose"]) mkdirSync(join(out, bundle), { recursive: true });
-    writeUnder(out, runFiles(SHOP));
+    writeUnder(out, runFiles({ ...SHOP, applies: APPLIES, bridged: [] }));
     const run = withKubectl(dir);
     const ways = [
       { how: "by its full path, from elsewhere", command: "sh", args: [join(out, APPLY_SCRIPT)], cwd: dir, at: out },
@@ -156,7 +154,7 @@ test("apply.sh applies each directory beside it, in order, in its namespace, fro
 test("apply.sh gives its arguments to every apply, ahead of the namespace on the line", async () => {
   await scratch(async (dir) => {
     const out = join(dir, "k8s");
-    writeUnder(out, runFiles(SHOP));
+    writeUnder(out, runFiles({ applies: APPLIES, bridged: [] }));
     const run = withKubectl(dir);
     // kubectl takes the last -n it is given, so the script's stands.
     const lead = ["--context", kindContext(KIND_CLUSTER), "-n", "elsewhere", "--field-manager", "it's mine"];
@@ -169,7 +167,7 @@ test("apply.sh gives its arguments to every apply, ahead of the namespace on the
 test("apply.sh stops at the first apply that fails, with its status", async () => {
   await scratch(async (dir) => {
     const out = join(dir, "k8s");
-    writeUnder(out, runFiles(SHOP));
+    writeUnder(out, runFiles({ applies: APPLIES, bridged: [] }));
     const r = withKubectl(dir)("sh", [APPLY_SCRIPT], { cwd: out, fail: { on: "./web", code: 7 } });
     assert.equal(r.status, 7);
     assert.deepEqual(r.calls, expectedCalls(".").slice(0, 2), "nothing after the apply that failed was run");
@@ -193,7 +191,7 @@ test("a namespace or a directory the shell would read as code reaches kubectl as
 test("each script is created executable, and one already there keeps the mode it has", async () => {
   await scratch(async (dir) => {
     const script = join(dir, APPLY_SCRIPT);
-    const files = runFiles(SHOP);
+    const files = runFiles({ ...SHOP, applies: APPLIES, bridged: [] });
     writeUnder(dir, files);
     for (const name of [APPLY_SCRIPT, LEFTOVERS_SCRIPT]) assert.notEqual(statSync(join(dir, name)).mode & 0o100, 0, `the owner cannot run ${name}`);
     assert.equal(statSync(join(dir, KIND_CONFIG)).mode & 0o111, 0, "the kind config is executable");
@@ -207,7 +205,7 @@ test("each script is created executable, and one already there keeps the mode it
 
 /** Run the leftovers.sh written for APPLIES, on a cluster where kubectl finds `found`: one `<bundle>/<namespace>` for each policy. */
 const leftovers = (found, { args = [], fail = null } = {}) => scratch((dir) => {
-  writeUnder(dir, runFiles(SHOP));
+  writeUnder(dir, runFiles({ ...SHOP, applies: APPLIES, bridged: [] }));
   return withKubectl(dir)("sh", [LEFTOVERS_SCRIPT, ...args], { cwd: dir, fail, found: found.map((at) => `${at}\n`).join("") });
 });
 
@@ -312,38 +310,32 @@ const BRIDGED = [
   { connection: "reports-db", from: "reports", to: "dolt", port: "mysql", hostPort: 30306 },
 ];
 
-/** The node ports two Services state for a port with expose = "edge", one of them a port a microvm bundle dials too. */
-const PUBLISHED_PORTS = [{ bundle: "dolt", port: "mysql", hostPort: 30306 }, { bundle: "web", port: "http", hostPort: 30081 }];
-
 test("kind.conf is one control-plane node, in kind's own fields, and names no cluster", () => {
-  const text = kindConfig(NONE);
+  const text = kindConfig([]);
   assert.deepEqual(parseYaml(text), { kind: "Cluster", apiVersion: "kind.x-k8s.io/v1alpha4", nodes: [{ role: "control-plane" }] });
   const { comments, body } = split(text);
   assert.equal(body[0], "kind: Cluster");
-  const none = comments.indexOf("# None here: no microvm bundle dials a bundle placed in the cluster, and no");
-  assert.equal(comments[none + 1], '# Service states a node port for a port with expose = "edge".');
+  assert.ok(comments.includes("# None here: no microvm bundle dials a bundle placed in the cluster."));
   // The commands it shows meet the cluster and the context the printed lines name.
   assert.ok(comments.includes(`#   kind create cluster --name ${KIND_CLUSTER} --config ${KIND_CONFIG}`));
   assert.ok(comments.includes(`#   sh ${APPLY_SCRIPT} --context ${kindContext(KIND_CLUSTER)}`));
 });
 
-test("kind.conf publishes each node port once, on host loopback, in port order", () => {
-  const text = kindConfig({ bridged: BRIDGED, published: PUBLISHED_PORTS });
+test("kind.conf publishes each bridged node port once, on host loopback, in port order", () => {
+  const text = kindConfig(BRIDGED);
   const mapping = (port) => ({ containerPort: port, hostPort: port, listenAddress: "127.0.0.1", protocol: "TCP" });
   assert.deepEqual(parseYaml(text), {
     kind: "Cluster",
     apiVersion: "kind.x-k8s.io/v1alpha4",
-    nodes: [{ role: "control-plane", extraPortMappings: [mapping(30079), mapping(30081), mapping(30306)] }],
+    nodes: [{ role: "control-plane", extraPortMappings: [mapping(30079), mapping(30306)] }],
   });
-  // What each is for is said under it: a connection, or a port with expose = "edge".
+  // Each connection is named under the port it reaches.
   const { comments } = split(text);
   const listed = comments.filter((line) => /^# {3}\d/.test(line));
   assert.deepEqual(listed, [
     '#   30079  connection "cache": "web" to "redis" port "redis"',
-    '#   30081  port "http" of "web", which has expose = "edge"',
     '#   30306  connection "orders-db": "orders" to "dolt" port "mysql"',
     '#   30306  connection "reports-db": "reports" to "dolt" port "mysql"',
-    '#   30306  port "mysql" of "dolt", which has expose = "edge"',
   ]);
 });
 
@@ -358,19 +350,19 @@ test("no name can end the comment it is written in, in any YAML kind reads", () 
     port: `p${br}apiVersion: v1`,
     hostPort: 30000 + i,
   }));
-  const text = kindConfig({ bridged: hostile, published: breaks.map((br, i) => ({ bundle: `b${br}kind: Pod`, port: `p${br}#`, hostPort: 30100 + i })) });
+  const text = kindConfig(hostile);
   // Printable ASCII and line feeds, and nothing else: no other character a
   // parser could take for the end of a line.
   assert.match(text, /^[\x20-\x7e\n]*$/);
   const { comments } = split(text);
-  assert.equal(comments.filter((line) => /^# {3}\d/.test(line)).length, 2 * breaks.length);
-  assert.deepEqual(parseYaml(text).nodes[0].extraPortMappings.map((m) => m.hostPort), [30000, 30100].flatMap((first) => breaks.map((_, i) => first + i)));
+  assert.equal(comments.filter((line) => /^# {3}\d/.test(line)).length, hostile.length);
+  assert.deepEqual(parseYaml(text).nodes[0].extraPortMappings.map((m) => m.hostPort), hostile.map((e) => e.hostPort));
   assert.deepEqual(Object.keys(parseYaml(text)), ["kind", "apiVersion", "nodes"]);
   for (const value of [...breaks, "plain", "é", "😀"]) assert.equal(JSON.parse(commentValue(value)), value);
 });
 
 test("no file has a name kubectl, or a tool that syncs a directory, reads as a manifest", () => {
-  const files = runFiles({ ...SHOP, bridged: BRIDGED, published: PUBLISHED_PORTS });
+  const files = runFiles({ ...SHOP, applies: APPLIES, bridged: BRIDGED });
   assert.deepEqual(files.map((f) => [f.path, f.mode]), [[APPLY_SCRIPT, 0o777], [LEFTOVERS_SCRIPT, 0o777], [KIND_CONFIG, undefined]]);
   for (const { path } of files) {
     assert.ok(!KUBECTL_READS.some((suffix) => path.endsWith(suffix)), `${path} would be applied as a manifest`);
@@ -455,7 +447,7 @@ test("cluster k8s writes its scripts and kind.conf beside the directories, and p
       ["apply", "--context", "kind-cloister", "-n", "dolt", "-f", join(out, "dolt")],
       ["apply", "--context", "kind-cloister", "-n", "orders", "-f", join(out, "orders")],
     ]);
-    assert.equal(readFileSync(join(out, KIND_CONFIG), "utf8"), kindConfig(NONE));
+    assert.equal(readFileSync(join(out, KIND_CONFIG), "utf8"), kindConfig([]));
   });
 });
 
@@ -467,7 +459,7 @@ test("a run into the same --out writes the files again, and one it no longer wri
     assert.ok(!first.files.includes(APPLY_SCRIPT), "files lists the manifests only");
     await emitK8sDir({ root: DEMO, env: "local", out });
     // A kind config under a name a manifest reader takes is not one this run writes.
-    writeFileSync(join(out, "kind.yaml"), kindConfig(NONE));
+    writeFileSync(join(out, "kind.yaml"), kindConfig([]));
     await assert.rejects(emitK8sDir({ root: DEMO, env: "local", out }), /holds files this run would not write \(kind\.yaml\)/);
   });
 });
@@ -587,57 +579,5 @@ test("the node port a microvm bundle dials is in kind.conf, and the line about i
         "so every edge into \"published\" is \"none\". The cluster must publish that node port on host loopback. A kind " +
         "cluster created from <out>/kind.conf does.",
     );
-  });
-});
-
-test("the node port of a port with expose = \"edge\" is in kind.conf, beside the callers its manifest admits, and --fail-on unknown refuses one that admits none", async () => {
-  // The same bundle, which nothing dials: callers of any kind reach its port, and its operator says which.
-  const toml = editToml(BRIDGED_TOML, (doc) => {
-    doc.bundles = [bundleIn(doc, "published")];
-    named(doc.bundles[0].ports, "http", "ports").expose = "edge";
-    delete doc.connections;
-  });
-  await scratch(async (dir) => {
-    writeFileSync(join(dir, "cluster.toml"), toml);
-    writeFileSync(join(dir, "published.yaml"), PUBLISHED);
-    const out = join(dir, "out");
-    const run = async (...more) => {
-      const lines = [];
-      const say = (line) => lines.push(line.replaceAll(out, "<out>"));
-      const code = await clusterMain(["k8s", "--dir", dir, "--env", "local", "--out", out, ...more], { log: say, errLog: say });
-      return { code, lines };
-    };
-    const nobody = [
-      'cloister cluster k8s: unknown: "published" port "http" has expose = "edge", and no NetworkPolicy in its manifest admits a caller besides the declared ones',
-      "  only its declared callers reach it, unless a policy applied apart from the manifest admits others",
-    ];
-    const publishedAt =
-      "cloister cluster k8s: edge: published.http is published at node port 30080. A kind cluster created from <out>/kind.conf has it at " +
-      "127.0.0.1:30080 on this host, where any local user or process reaches it.";
-
-    const strict = await run("--fail-on", "unknown");
-    assert.equal(strict.code, EXIT_FINDINGS, strict.lines.join("\n"));
-    assert.deepEqual(strict.lines.slice(0, 2), nobody);
-    assert.ok(!existsSync(out), "a refused run writes nothing");
-
-    const lenient = await run();
-    assert.equal(lenient.code, 0, lenient.lines.join("\n"));
-    assert.deepEqual(lenient.lines.slice(-3), [...nobody, publishedAt]);
-    assert.deepEqual(parseYaml(readFileSync(join(out, KIND_CONFIG), "utf8")).nodes, [
-      { role: "control-plane", extraPortMappings: [{ containerPort: 30080, hostPort: 30080, listenAddress: "127.0.0.1", protocol: "TCP" }] },
-    ]);
-
-    writeFileSync(join(dir, "published.yaml"), editYaml(PUBLISHED, (docs) => docs.push({
-      apiVersion: "networking.k8s.io/v1",
-      kind: "NetworkPolicy",
-      metadata: { name: "from-outside" },
-      spec: { podSelector: objectIn(docs, "Deployment", "published").spec.selector, ingress: [{ from: [{ ipBlock: { cidr: "203.0.113.0/24" } }], ports: [{ port: 8080 }] }] },
-    })));
-    const admitting = await run("--fail-on", "unknown");
-    assert.equal(admitting.code, 0, admitting.lines.join("\n"));
-    assert.deepEqual(admitting.lines.slice(-2), [
-      'cloister cluster k8s: evidenced: "published" port "http" has expose = "edge": NetworkPolicy "from-outside" admits {"ipBlock":{"cidr":"203.0.113.0/24"}} to it',
-      publishedAt,
-    ]);
   });
 });

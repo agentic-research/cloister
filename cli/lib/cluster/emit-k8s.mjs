@@ -22,14 +22,11 @@
 // Those on its callers are the `policy` strength of ADR-0070 §3: a reachable
 // peer is refused unless an edge was declared. It holds only where the CNI
 // enforces NetworkPolicy (kind >= v0.24 does), and only for a caller inside
-// the cluster's network. So a bundle publishes a port outside it only where
-// cluster.toml says it is reached from there (`refusePublished`,
-// `refuseNodeNetwork`), and no pod runs on its node's network
-// (`refuseNodeNetwork`). It holds only while no other policy admits more, so the
-// NetworkPolicies in the manifest are held to cluster.toml too
-// (`holdPolicies`, manifest-policies.mjs). Every edge into a port with
-// `expose = "edge"`, and into a bundle a microvm bundle dials, is "none"
-// (`strengthsIn`, ADR-0070 §3, amendments of 2026-12-08 and 2026-12-30).
+// the cluster's network. So a bundle no microvm bundle dials publishes nothing
+// outside it (`refusePublished`, `refuseNodeNetwork`), no pod runs on its
+// node's network (`refuseNodeNetwork`), and every edge into a bundle a
+// microvm bundle does dial is "none" (`strengthsIn`, ADR-0070 §3, amendment
+// of 2026-12-08).
 //
 // No env vars are emitted here. The manifest carries each address itself,
 // written by hand or by `cluster lower` (emit-workload.mjs), and the
@@ -58,11 +55,8 @@ import { parseAllDocuments } from "yaml";
 import { isRecord } from "../../../src/wire/json-object.ts";
 import { yamlStreamText } from "../yaml-text.mjs";
 
-import {
-  addressesIn, clusterService, configSources, containerImages, containerStrings, isObject, nodeNetworking, portNumbers, servicePods,
-} from "./manifest-addresses.mjs";
+import { addressesIn, clusterService, configSources, containerImages, containerStrings, isObject, nodeNetworking } from "./manifest-addresses.mjs";
 import { MANAGED_BY, POLICY_FILE, admits, assertLabelled, callsAny, defaultDeny, knativePods, mayCall } from "./k8s-policies.mjs";
-import { holdPolicies, refuseWritten } from "./manifest-policies.mjs";
 import { callsOutside } from "./outside.mjs";
 import { imageRefProblem, parseImageRef } from "../oci-artifact.mjs";
 import {
@@ -250,14 +244,12 @@ function singleService(files, ns) {
 /**
  * Check one kubernetes-placed bundle's manifest against its declarations, and
  * return what the overlay needs: whether it declares its own Namespace, the
- * Service selector, each declared port's pod-side port, and the node port its
- * Service states for each port with `expose = "edge"`, where it states one.
+ * Service selector, and each declared port's pod-side port.
  *
  * @param {object} bundle
  * @param {ReturnType<typeof readFiles>} files the manifest, every file of it
  * @param {{bridged?: boolean}} [reach] `bridged`: a microvm bundle dials this
- *   one through the node port its Service publishes (`bridgedTargets`). Each edge
- *   into it is then "none", so its Service and its pods may publish any port
+ *   one through the node port its Service publishes (`bridgedTargets`)
  */
 export function inspectManifest(bundle, files, { bridged = false } = {}) {
   const ns = bundle.name;
@@ -293,14 +285,14 @@ export function inspectManifest(bundle, files, { bridged = false } = {}) {
       );
     }
   }
+  refuseNodeNetwork(files, ns, { hostPort: !bridged });
 
   // A bundle that exposes no port (a job, a worker that only calls out) is
   // reached by nothing, so it needs no Service. Its pods are every pod in its
   // namespace: one namespace per bundle, so the empty selector means the same.
   const services = servicesIn(files);
   if (services.length === 0 && !bundle.ports.some(isExposed)) {
-    refuseNodeNetwork(files, ns, { mayPublish: () => false });
-    return { declaresNamespace, selector: {}, podPorts: new Map(), nodePorts: [], service: null, namespace: ns };
+    return { declaresNamespace, selector: {}, podPorts: new Map(), service: null, namespace: ns };
   }
   if (services.length !== 1) throw serviceCountError(ns, files, services, "its selector is what the NetworkPolicies select");
   const { svc, label } = services[0];
@@ -314,6 +306,16 @@ export function inspectManifest(bundle, files, { bridged = false } = {}) {
   const podPorts = new Map();
   const svcPorts = Array.isArray(svc.spec?.ports) ? svc.spec.ports : [];
   for (const p of bundle.ports.filter(isExposed)) {
+    if (p.expose === "edge") {
+      // Publishing a port outside the cluster (a NodePort plus kind
+      // extraPortMappings) overlaps the broker work; refused, not guessed.
+      throw new Error(
+        `${label}: bundle "${ns}" port "${p.name}" has expose = "edge", which \`cluster k8s\` does ` +
+          `not lower yet (a NodePort plus kind extraPortMappings; tracked with cloister-55424e). ` +
+          `Use expose = "cluster" for a kubernetes placement, or place the bundle microvm, where ` +
+          `\`cluster up\` publishes it on 127.0.0.1.`,
+      );
+    }
     const sp = svcPorts.find((x) => x?.name === p.name);
     const where = `${label}: Service "${svcName}" port "${p.name}"`;
     if (!sp) {
@@ -341,29 +343,8 @@ export function inspectManifest(bundle, files, { bridged = false } = {}) {
     // targetPort (a number or a container port name), defaulting to `port`.
     podPorts.set(p.name, sp.targetPort ?? sp.port);
   }
-  // Its ports that callers from outside the cluster may reach.
-  const answering = servicePods(files.flatMap((f) => f.objects), selector);
-  const numbers = (p) => portNumbers(podPorts.get(p.name), answering);
-  const outside = bundle.ports.filter((p) => p.expose === "edge");
-  if (!bridged) {
-    for (const p of bundle.ports.filter((q) => isExposed(q) && q.expose !== "edge")) {
-      const same = outside.find((q) => numbers(q).some((n) => numbers(p).includes(n)));
-      if (!same) continue;
-      throw new Error(
-        `${label}: Service "${svcName}" sends port "${p.name}" and port "${same.name}" to one port of its pods ` +
-          `(${JSON.stringify(podPorts.get(same.name))}), and cluster.toml gives the second alone expose = "edge". Whoever reaches ` +
-          `the second reaches the first, so an edge into "${p.name}" would not be held at "policy" (ADR-0070 §3). Give the two ` +
-          `one expose, or a port each`,
-      );
-    }
-    refusePublished(services[0], type, ns, svcPorts.filter((sp) => !outside.some((p) => p.name === sp?.name)));
-  }
-  refuseNodeNetwork(files, ns, { mayPublish: (opened) => bridged || (opened.protocol === "TCP" && outside.flatMap(numbers).includes(opened.port)) });
-  const nodePorts = type === "ClusterIP" ? [] : outside.map((p) => {
-    const sp = svcPorts.find((x) => x?.name === p.name);
-    return { port: p.name, hostPort: statedNodePort(sp, `${label}: Service "${svcName}" port "${p.name}"`) };
-  }).filter((p) => p.hostPort !== undefined);
-  return { declaresNamespace, selector, podPorts, nodePorts, service: svcName, namespace: ns };
+  if (!bridged) refusePublished(services[0], type, ns);
+  return { declaresNamespace, selector, podPorts, service: svcName, namespace: ns };
 }
 
 /**
@@ -394,29 +375,25 @@ function serviceType({ svc, label }, ns) {
 }
 
 /**
- * Refuse a Service that publishes a port outside the cluster's network that
- * cluster.toml does not say is reached from there, for a bundle no microvm
- * bundle dials (ADR-0070 §3, amendments of 2026-12-08 and 2026-12-30).
+ * Refuse a Service that publishes its ports outside the cluster's network, for
+ * a bundle no microvm bundle dials (ADR-0070 §3, amendment of 2026-12-08).
  *
- * An edge into such a port is "policy" (`strengthsIn`): the bundle's
+ * Every edge into such a bundle is "policy" (`strengthsIn`): its
  * NetworkPolicies refuse a caller that no declared edge names. That holds for
  * a caller inside the cluster's network. NetworkPolicy always admits traffic
  * from "the pod's local node" (`NetworkPolicySpec.ingress`, `networking/v1`),
  * and a caller through a node port or an external IP may arrive as that node:
  * the API promises the caller its own address only under
- * `externalTrafficPolicy: Local` (`ServiceSpec`, `core/v1`). A Service publishes
- * each of its ports, or none, so one that does has only ports with
- * `expose = "edge"`. A bundle a microvm bundle dials publishes the node port it
- * dials (`publishedHostPort`), and every edge into it is "none".
+ * `externalTrafficPolicy: Local` (`ServiceSpec`, `core/v1`). So the Service of such a bundle publishes
+ * no node port and no external IP. A bundle a microvm bundle dials publishes
+ * the node port it dials (`publishedHostPort`), and every edge into it is
+ * "none".
  *
  * @param {{svc: object, label: string}} service
  * @param {string} type the Service's type (`serviceType`)
  * @param {string} ns the bundle's name, which is its namespace
- * @param {Array<{name?: string, port?: number}>} inside its ports that are not
- *   declared with `expose = "edge"`
  */
-function refusePublished({ svc, label }, type, ns, inside) {
-  if (inside.length === 0) return;
+function refusePublished({ svc, label }, type, ns) {
   const ips = svc.spec?.externalIPs;
   const published = type === "NodePort"
     ? `has type "NodePort", "exposed on one port of every node" (ServiceType, core/v1)`
@@ -429,22 +406,19 @@ function refusePublished({ svc, label }, type, ns, inside) {
   if (published === null) return;
   const svcName = svc.metadata?.name ?? "<unnamed>";
   const fix = type === "ClusterIP" ? "Remove externalIPs" : "Remove `type`, so the Service is ClusterIP";
-  const ports = inside.map((sp) => JSON.stringify(sp?.name ?? sp?.port ?? null)).join(" and ");
-  throw new Error(`${label}: Service "${svcName}" ${published}, so it publishes its ports outside the cluster's network, ${ports} among them. ${publishedWhy(ns, fix)}`);
+  throw new Error(`${label}: Service "${svcName}" ${published}, so it publishes its ports outside the cluster's network. ${publishedWhy(ns, fix)}`);
 }
 
 /**
- * Why a kubernetes bundle publishes no port outside the cluster's network that
- * cluster.toml does not say is reached from there, and the three ways out:
- * `fix`, the port's `expose`, or the connection that makes every edge into the
- * bundle "none" (`refusePublished`).
+ * Why a kubernetes bundle no microvm bundle dials publishes nothing outside
+ * the cluster's network, and the two ways out: `fix`, or the connection that
+ * makes every edge into it "none" (`refusePublished`).
  */
 const publishedWhy = (ns, fix) =>
-  `A caller from outside may reach the pod as its node, which NetworkPolicy always admits ("the pod's local node": ` +
-  `NetworkPolicySpec.ingress, networking/v1). An edge into that port of "${ns}" would then not be held at "policy" ` +
-  `(ADR-0070 §3). ${fix}. Or, if the port is to be reached from outside the cluster, declare it with expose = "edge": ` +
-  `an edge into it is then "none". Or, if a microvm bundle dials "${ns}" through a node port, declare that connection: ` +
-  `every edge into "${ns}" is then "none"`;
+  `No microvm bundle dials "${ns}" through a node port, and a caller from outside may reach the pod as its node, which ` +
+  `NetworkPolicy always admits ("the pod's local node": NetworkPolicySpec.ingress, networking/v1). An edge into ` +
+  `"${ns}" would then not be held at "policy" (ADR-0070 §3). ${fix}. Or, if a microvm bundle dials "${ns}", ` +
+  `declare that connection: every edge into "${ns}" is then "none"`;
 
 /**
  * Refuse a pod on its node's network (`nodeNetworking`) in a bundle's
@@ -458,8 +432,8 @@ const publishedWhy = (ns, fix) =>
  * outside the cluster's network.
  *
  * `hostPort` is a port "to expose on the host" (`ContainerPort`), so it is
- * refused where a node port is (`refusePublished`): on a container's port that
- * cluster.toml does not say is reached from outside. Knative refuses one
+ * refused where a node port is (`refusePublished`): when `hostPort` is set,
+ * which is a kubernetes bundle no microvm bundle dials. Knative refuses one
  * itself (`ContainerPortMask` in knative/serving's
  * `pkg/apis/serving/fieldmask.go`, read at knative-v1.24.0), so a knative
  * bundle's is left to Knative. Its `hostNetwork` is not: Knative admits that
@@ -467,10 +441,9 @@ const publishedWhy = (ns, fix) =>
  *
  * @param {Array<{label: string, objects: Array<object>}>} files the bundle's manifest, its own objects
  * @param {string} ns the bundle's name
- * @param {{mayPublish: (opened: {port: unknown, protocol: unknown}) => boolean}} declared
- *   `mayPublish`: whether a container may expose that port of its own on the host
+ * @param {{hostPort: boolean}} read `hostPort`: whether a container's hostPort is refused too
  */
-function refuseNodeNetwork(files, ns, { mayPublish }) {
+function refuseNodeNetwork(files, ns, { hostPort }) {
   for (const { label, objects } of files) {
     for (const f of nodeNetworking(objects)) {
       if (f.field === "hostNetwork") {
@@ -482,10 +455,10 @@ function refuseNodeNetwork(files, ns, { mayPublish }) {
             `on that node would be held at "policy" (ADR-0070 §3). Remove hostNetwork from bundle "${ns}"'s manifest`,
         );
       }
-      if (f.field === "hostPort" && !mayPublish(f)) {
+      if (hostPort) {
         throw new Error(
           `${label}: ${f.workload} container "${f.container}" sets hostPort ${JSON.stringify(f.value)}, a port "to expose on ` +
-            `the host" (ContainerPort, core/v1), so it publishes its port ${JSON.stringify(f.port ?? null)} outside the cluster's network. ` +
+            `the host" (ContainerPort, core/v1), so it publishes the pod outside the cluster's network. ` +
             publishedWhy(ns, "Remove hostPort"),
         );
       }
@@ -597,7 +570,7 @@ export function inspectKnative(bundle, files) {
   // The other Knative Services in a shared file are other bundles: their
   // containers are not this bundle's, so their strings are not read as its own.
   const own = files.map((f) => ({ ...f, objects: f.objects.filter((obj) => obj === svc || !isObject(obj, KNATIVE_SERVICE)) }));
-  refuseNodeNetwork(own, bundle.name, { mayPublish: () => true });
+  refuseNodeNetwork(own, bundle.name, { hostPort: false });
   return { service: name, namespace, wire, port: KNATIVE_PORT, files: own };
 }
 
@@ -782,15 +755,6 @@ function shortName(source, host) {
   return null;
 }
 
-/** The node port a Service states for its port `sp`, or undefined where the cluster is to choose one. */
-function statedNodePort(sp, where) {
-  const np = sp.nodePort ?? undefined;
-  if (np !== undefined && (!Number.isInteger(np) || np < 1 || np > 65535)) {
-    throw new Error(`${where} has nodePort ${JSON.stringify(np)}, which is not an integer 1-65535`);
-  }
-  return np;
-}
-
 /**
  * The host port a microvm → kubernetes edge dials: the `nodePort` of the
  * bundle's Service port `portName`. Cloister reads it from the operator's
@@ -814,13 +778,16 @@ export function publishedHostPort(bundle, files, portName) {
         `not choose it: set \`type: NodePort\` with a \`nodePort\` on that Service port.`,
     );
   }
-  const np = statedNodePort(sp, where);
-  if (np === undefined) {
+  const np = sp.nodePort;
+  if (np === undefined || np === null) {
     throw new Error(
       `${where} has no nodePort; an edge from a microvm needs the port published on the host. ` +
         `Cloister reads the port from the operator's manifest and does not choose it: set ` +
         `\`type: NodePort\` with a \`nodePort\` on that Service port.`,
     );
+  }
+  if (!Number.isInteger(np) || np < 1 || np > 65535) {
+    throw new Error(`${where} has nodePort ${JSON.stringify(np)}, which is not an integer 1-65535`);
   }
   return np;
 }
@@ -848,9 +815,7 @@ const HANDLED = Object.freeze(["kubernetes", "knative"]);
  * @param {string} opts.env
  * @param {(path: string) => string} opts.readManifest reads a cluster-dir-relative path
  * @returns {{files: Array<{path: string, content: string}>, applies: Array, checked: Array,
- *            references: Array, unreferenced: Array, unread: Array,
- *            edgePorts: Parameters<typeof import("./manifest-policies.mjs").edgeNotes>[0],
- *            published: Array<{bundle: string, port: string, hostPort: number}>, images: Array}}
+ *            references: Array, unreferenced: Array, unread: Array, images: Array}}
  *   `files` is deterministic: kubernetes bundles in declaration order, files
  *   `<bundle>/00-namespace.yaml` (when needed), `<bundle>/10-<manifest
  *   basename>`, `<bundle>/20-networkpolicy.yaml`. A bundle whose manifest is
@@ -863,11 +828,8 @@ const HANDLED = Object.freeze(["kubernetes", "knative"]);
  *   and out of it. `references`, `unreferenced` and
  *   `unread` are what the containers' own strings say about the graph, and
  *   what of it could not be read (see checkAddresses; `addressNotes` turns
- *   them into the notes `cluster k8s` prints). `edgePorts` is each port
- *   with `expose = "edge"`, but for one a microvm bundle dials, with the callers
- *   its bundle's manifest admits to it (`edgeNotes`, manifest-policies.mjs), and
- *   `published` each port with `expose = "edge"` whose Service states a node
- *   port. `images` is every image a container runs, for `--locked`.
+ *   them into the notes `cluster k8s` prints). `images` is every image a
+ *   container runs, for `--locked`.
  */
 export function lowerK8s({ cluster, bundles: declared, connections: all, env, readManifest }) {
   assertLabelled({ cluster, env });
@@ -975,9 +937,6 @@ export function lowerK8s({ cluster, bundles: declared, connections: all, env, re
   for (const b of placed) {
     inspected.set(b.name, { name: b.name, ...inspectManifest(b, manifests.get(b.name), { bridged: bridgedInto.has(b.name) }) });
   }
-
-  for (const b of placed) refuseWritten(manifests.get(b.name), { bundle: b.name, kind: "kubernetes" });
-  for (const b of knative) refuseWritten(manifests.get(b.name), { bundle: b.name, kind: "knative" });
 
   // A kubernetes bundle's namespace is its own: `inspectManifest` keeps its
   // manifest inside it, and this keeps every other bundle's out. So what runs
@@ -1105,18 +1064,6 @@ export function lowerK8s({ cluster, bundles: declared, connections: all, env, re
     return [...into(edges, podsDialling), ...into(bridged, () => null)];
   };
 
-  // Who a kubernetes bundle's own manifest lets call it, held to what cluster.toml
-  // declares: its connections, and its ports that are reached from outside them.
-  // A port a microvm bundle dials admits every source (`admits`).
-  const edgePorts = [];
-  for (const b of placed) {
-    const info = inspected.get(b.name);
-    const dialled = new Set(bridged.filter((e) => e.to === b.name).map((e) => e.port));
-    const open = b.ports.filter((p) => p.expose === "edge" || dialled.has(p.name)).map((p) => ({ name: p.name, at: info.podPorts.get(p.name) }));
-    const admitted = holdPolicies(manifests.get(b.name), { bundle: b.name, env, selector: info.selector, callers: callersOf(info), open });
-    edgePorts.push(...open.filter((p) => !dialled.has(p.name)).map((p) => ({ bundle: b.name, port: p.name, admitted: admitted.filter((a) => a.port === p.name) })));
-  }
-
   /** What the policies in bundle `b`'s directory are written for. */
   const writtenFor = (b) => ({ cluster, env, bundle: b.name });
 
@@ -1178,8 +1125,7 @@ export function lowerK8s({ cluster, bundles: declared, connections: all, env, re
   ];
   // Each file's container images, for `--locked` (ADR-0083 §5).
   const images = [...manifests].flatMap(([bundle, own]) => own.map((f) => ({ bundle, path: f.path, images: containerImages(f.objects) })));
-  const published = placed.flatMap((b) => inspected.get(b.name).nodePorts.map((p) => ({ bundle: b.name, ...p })));
-  return { files, applies, checked, references, unreferenced, unread, edgePorts, published, images };
+  return { files, applies, checked, references, unreferenced, unread, images };
 }
 
 /**

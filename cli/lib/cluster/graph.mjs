@@ -42,6 +42,7 @@ import {
   MANIFEST_KINDS,
   NO_SERVICE,
   STRENGTHS,
+  bridgedWhy,
   checkableBundle,
   isBridged,
   isServiceTarget,
@@ -372,7 +373,7 @@ export function clusterGraph(cluster, env) {
     // Between two compose bundles the strength is a fact about this edge,
     // read from the network plan the emitter attaches services from.
     const composed = fromKind === "compose" && toKind === "compose" ? composeConnection(c, nets, plan) : null;
-    const held = !composed && lowered ? strengthIn(fromKind, toKind, target.bundle, target.port) : null;
+    const held = !composed && lowered ? strengthIn(fromKind, toKind, target.bundle) : null;
     const placed = composed ? composed.strength : held ? held.strength : "none";
     // The process that dials, when it is a host's workerd, dials for each of
     // its Workers: what holds the address to the declaring one is read too,
@@ -393,8 +394,8 @@ export function clusterGraph(cluster, env) {
       why: [
         composed
           ? composed.why
-          : held?.why
-            ? held.why
+          : held?.bridges.length
+            ? bridgedWhy(target.bundle, target.port, held.bridges)
             : connectionWhy([[dialer, fromKind], [target.bundle, toKind]], fromKind, toKind, placed, unwritten),
         leaving?.why,
       ].filter(Boolean).join(". "),

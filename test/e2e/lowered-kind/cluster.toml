@@ -26,11 +26,6 @@
 #                           no policy in ledger's namespace. A pod that is no
 #                           bundle's reaches both. stranger does not, since its
 #                           own policy admits no call it does not declare
-#   caller   ──▶ front      declared, at a port that callers of any kind reach
-#                           (expose = "edge"), so this edge is "none" too: a pod
-#                           that is no bundle's reaches the port, and the host at
-#                           the node port front's Service publishes. Neither
-#                           reaches the port front listens on and does not declare
 #   reader   ──▶ a host outside the cluster    declared: outside = "any"
 #   caller    ✗  a host outside the cluster    NOT declared (ADR-0078 §10)
 #
@@ -38,8 +33,6 @@
 # hosts outside, and the bundle values (dev/lowered-kind-edits.mjs), and applies
 # what `cluster k8s` writes of the rest: a pod that is no bundle's is refused
 # published, reader is refused the host outside, and leftovers.sh lists values.
-# With them front's operator names whom its manifest admits, the pods of
-# ledger's namespace: they reach front, and that pod no longer does.
 #
 # values declares no connection: its arguments and variables are read back
 # from its process, and must be what this file declares.
@@ -89,11 +82,6 @@ connection = "server"
 [[bundles.external.env]]
 name = "LEDGER_URL"
 connection = "ledger"
-
-# And for a port that callers of any kind reach: caller dials it as any other.
-[[bundles.external.env]]
-name = "FRONT_URL"
-connection = "front"
 
 # No connection reaches this port. It gives caller a Service, which selects the
 # pods of its Deployment and not every pod of the bundle.
@@ -218,31 +206,6 @@ executionMode = "microvm"
 env = "local"
 kind = "microvm"
 
-# Callers of any kind reach its one declared port. Which do is its manifest's to
-# say: `cluster lower` writes a policy there that admits every source, for the
-# operator to narrow, and the smoke publishes the port as an operator would. The
-# process listens at a second port too, which nothing here declares.
-[[bundles]]
-name = "front"
-kind = "external"
-tier = "cluster"
-
-[bundles.external]
-image = "registry.k8s.io/e2e-test-images/agnhost:2.53"
-entryPoint = "/bin/sh"
-args = ["-c", "/agnhost netexec --http-port=9090 --udp-port=-1 & exec /agnhost netexec --http-port=8080 --udp-port=-1"]
-
-[[bundles.ports]]
-name = "http"
-port = 8080
-appProtocol = "art.http"
-expose = "edge"
-
-[[bundles.placements]]
-env = "local"
-kind = "kubernetes"
-manifest = "front.yaml"
-
 # Declares no connection. Its shell does nothing, and stays process 1, so what
 # kubelet started it with is read back from /proc: each argument after
 # "values" (its $0) and each variable, compared with what is declared here
@@ -337,18 +300,6 @@ appProtocol = "art.http"
 [[connections.targets]]
 env = "local"
 bundle = "published"
-port = "http"
-
-# No minStrength: who else reaches an "edge" port is its manifest's to say, so
-# the edge is "none" (ADR-0070 §3), and asking for more fails the build.
-[[connections]]
-from = "caller"
-name = "front"
-appProtocol = "art.http"
-
-[[connections.targets]]
-env = "local"
-bundle = "front"
 port = "http"
 
 # A Service cloister does not place: ledger.yaml is the operator's. No

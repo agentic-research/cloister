@@ -1034,7 +1034,7 @@ test("a service that is public in the plan is drafted edge there and cluster on 
   assert.equal(reconciler.ports[0].expose, "edge");
   assert.deepEqual(reconciler.placements.find((p) => p.env === "local").ports, [{ name: "h2c", port: 0, expose: "cluster", hostPort: 0 }]);
   assert.ok(draft.notes.some((n) => /"reconciler": its ingress is INGRESS_TRAFFIC_ALL.*For "local" it is drafted expose = "cluster": internal there$/.test(n)), draft.notes.join("\n"));
-  // The whole flow, with a policy that admits its declared callers alone.
+  // The whole flow, which an edge port on kubernetes would have stopped.
   await inDir(draft.toml, async (dir) => {
     await lowerDir({ root: dir, env: "local" });
     const written = await emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s") });
@@ -1043,16 +1043,13 @@ test("a service that is public in the plan is drafted edge there and cluster on 
   });
 });
 
-test("without the placement row, that port is open on the second cluster too, to the callers its manifest names", async () => {
+test("without the placement row, an edge port on kubernetes is still refused, and says what to add", async () => {
   const draft = draftCluster(importFacts(OPEN_PLAN()), { env: "prod", local: "local" });
   const bare = draft.toml.replaceAll('\n[[bundles.placements.ports]]\nname = "h2c"\nexpose = "cluster"\n', "\n").replaceAll('\n[[bundles.placements.ports]]\nname = "http1"\nexpose = "cluster"\n', "\n");
   assert.notEqual(bare, draft.toml);
   await inDir(bare, async (dir) => {
     await lowerDir({ root: dir, env: "local" });
-    const { notes } = await emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s"), failOn: STRICT });
-    const said = notes.filter(({ text }) => text.includes('expose = "edge"')).map(({ kind, text }) => [kind, text]);
-    assert.ok(said.length > 0, JSON.stringify(notes));
-    assert.deepEqual(said.find(([, text]) => text.startsWith('"reconciler"')), ["evidenced", '"reconciler" port "h2c" has expose = "edge": NetworkPolicy "reconciler-edge" admits every source to it']);
+    await assert.rejects(emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s") }), /has expose = "edge", which `cluster k8s` does\s+not lower yet/);
   });
 });
 
@@ -1081,8 +1078,7 @@ test("a placement cannot open a port the bundle keeps to itself, and the fields 
   const closed = HAND.replace('expose = "cluster"', 'expose = "none"').replace(/\[\[connections\]\][\s\S]*$/, "").replace(/\[\[bundles.external.env\]\]\nname = "(PAYMENTS_URL|TARGET)"\nconnection = "payments"\n(path = "\/v1"\n)?/g, "")
     .replace('manifest = "payments.yaml"', 'manifest = "payments.yaml"\n\n[[bundles.placements.ports]]\nname = "http"\nexpose = "edge"');
   await assert.rejects(parseTomlToCluster(closed), /port "http" has expose = "none" on the bundle, so no placement can open it/);
-  // With no floor: an edge into a port that callers of any kind reach is "none".
-  const both = HAND.replace('minStrength = "policy"\n', "").replace('manifest = "payments.yaml"', 'manifest = "payments.yaml"\n\n[[bundles.placements.ports]]\nname = "http"\nexpose = "edge"');
+  const both = HAND.replace('manifest = "payments.yaml"', 'manifest = "payments.yaml"\n\n[[bundles.placements.ports]]\nname = "http"\nexpose = "edge"');
   const canonical = clusterToToml(await parseTomlToCluster(both));
   assert.match(canonical, /\[\[bundles\.placements\.ports\]\]\nexpose = "edge"\nname = "http"\n/);
   assert.ok(!/\nport = 0\n/.test(canonical));

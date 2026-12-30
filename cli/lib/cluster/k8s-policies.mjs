@@ -29,9 +29,7 @@
 //
 // The policies that select one pod add up: it may do what any of them admits
 // (`NetworkPolicySpec`, `networking/v1`). So an operator's own policy admits
-// what it names besides what these do, and takes nothing from them. Who one in a
-// kubernetes bundle's manifest admits is held to cluster.toml
-// (manifest-policies.mjs).
+// what it names besides what these do, and takes nothing from them.
 
 import { KNATIVE_POD_LABEL } from "./connections.mjs";
 
@@ -79,16 +77,6 @@ export function assertLabelled({ cluster, env }) {
 /** The file of a bundle's directory that holds its policies, applied after its manifest. */
 export const POLICY_FILE = "20-networkpolicy.yaml";
 
-const DEFAULT_DENY = "cloister-default-deny-ingress";
-const admitsName = (bundle) => `cloister-admits-${bundle}`;
-const callsName = (bundle) => `cloister-calls-${bundle}`;
-
-/** The names of the policies written for a bundle, by what it is placed as. */
-export const policyNames = (bundle) => ({
-  kubernetes: [DEFAULT_DENY, admitsName(bundle), callsName(bundle)],
-  knative: [callsName(bundle)],
-});
-
 /** The labels of a knative bundle's pods: Knative puts its own on every pod of a Service. */
 export const knativePods = (service) => ({ [KNATIVE_POD_LABEL]: service });
 
@@ -128,7 +116,7 @@ const policy = ({ cluster, env, bundle }, name, namespace, spec, annotations) =>
  * declare a call inside a bundle, and only the bundle's pods are there.
  */
 export const defaultDeny = (whose) =>
-  policy(whose, DEFAULT_DENY, whose.bundle, { podSelector: {}, policyTypes: ["Ingress"], ingress: [{ from: [OWN_PODS] }] });
+  policy(whose, "cloister-default-deny-ingress", whose.bundle, { podSelector: {}, policyTypes: ["Ingress"], ingress: [{ from: [OWN_PODS] }] });
 
 /**
  * Who may call a kubernetes bundle: a rule for each connection into it, and so
@@ -145,7 +133,7 @@ export const defaultDeny = (whose) =>
  */
 export function admits(whose, pods, callers) {
   const spec = { podSelector: having(pods), policyTypes: ["Ingress"] };
-  const name = admitsName(whose.bundle);
+  const name = `cloister-admits-${whose.bundle}`;
   if (callers.length === 0) return policy(whose, name, whose.bundle, spec);
   const ingress = callers.map(({ source, port }) => ({
     ...(source === null ? {} : { from: [{ ...podsIn(source.namespace), podSelector: having(source.labels) }] }),
@@ -158,7 +146,7 @@ export function admits(whose, pods, callers) {
 }
 
 /** The one policy on what a bundle's pods may call. */
-const calls = (whose, namespace, spec, annotations) => policy(whose, callsName(whose.bundle), namespace, spec, annotations);
+const calls = (whose, namespace, spec, annotations) => policy(whose, `cloister-calls-${whose.bundle}`, namespace, spec, annotations);
 
 /**
  * What the pods of a bundle may call, where it does not declare that it calls

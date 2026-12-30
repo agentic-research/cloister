@@ -15,7 +15,7 @@
 // Secret in the manifest is read here for the address in it. Only the host and
 // port that were recognised reach a message.
 
-import { isRecord, ownMember } from "../../../src/wire/json-object.ts";
+import { isRecord } from "../../../src/wire/json-object.ts";
 import { kubeletExpand } from "./kubelet-values.mjs";
 
 /**
@@ -72,50 +72,6 @@ export function containerImages(objects) {
 }
 
 /**
- * Each pod a manifest's workloads run, by the labels its template gives it, and
- * the names its init and app containers give their TCP ports. A container need
- * not list a port it listens on, so this says which number a name is, and not
- * what a pod answers at. An unknown workload kind is not read, as everywhere in
- * this module.
- *
- * @returns {Array<{labels: object, ports: Array<{name: string, number: number}>}>}
- */
-export function podTemplates(objects) {
-  const pods = [];
-  for (const obj of objects) {
-    const workload = WORKLOADS.find((id) => isObject(obj, id));
-    const pod = workload && at(obj, workload.path);
-    if (!isRecord(pod)) continue;
-    const labels = at(obj, [...workload.path.slice(0, -1), "metadata", "labels"]);
-    const listed = [...list(pod.initContainers), ...list(pod.containers)].flatMap((c) => list(c?.ports));
-    pods.push({
-      labels: isRecord(labels) ? labels : {},
-      ports: listed
-        .filter((p) => typeof p?.name === "string" && typeof p.containerPort === "number" && (p.protocol ?? "TCP") === "TCP")
-        .map((p) => ({ name: p.name, number: p.containerPort })),
-    });
-  }
-  return pods;
-}
-
-/** The pods of a manifest that a Service selects by `selector`. */
-export const servicePods = (objects, selector) =>
-  podTemplates(objects).filter(({ labels }) => Object.entries(selector).every(([key, value]) => ownMember(labels, key) === value));
-
-/**
- * What `port` is in `pods`: its number, or for a name each number their
- * containers give it. A name that none of them states stands for itself.
- *
- * @param {number | string} port
- * @param {ReturnType<typeof podTemplates>} pods
- * @returns {Array<number | string>}
- */
-export function portNumbers(port, pods) {
-  const stated = new Set(pods.flatMap(({ ports }) => ports.filter((p) => p.name === port).map((p) => p.number)));
-  return stated.size === 0 ? [port] : [...stated];
-}
-
-/**
  * What a manifest's workloads open on their node's network, from the pod spec
  * (`PodSpec` and `ContainerPort`, `core/v1` in `k8s.io/api`, read at
  * v0.37.3): a pod that uses "the host's network namespace" (`hostNetwork`),
@@ -127,8 +83,7 @@ export function portNumbers(port, pods) {
  * would refuse is reported, never read as unset. An unknown workload kind is
  * not read, as everywhere in this module.
  *
- * @returns {Array<{workload: string, field: "hostNetwork" | "hostPort", container?: string, port?: unknown, protocol?: unknown, value: unknown}>}
- *   `port` and `protocol` are those of the container's port that a `hostPort` exposes
+ * @returns {Array<{workload: string, field: "hostNetwork" | "hostPort", container?: string, value: unknown}>}
  */
 export function nodeNetworking(objects) {
   const found = [];
@@ -144,7 +99,7 @@ export function nodeNetworking(objects) {
       if (!isRecord(c)) continue;
       for (const p of list(c.ports)) {
         if (isRecord(p) && set(p.hostPort, 0)) {
-          found.push({ workload: name, field: "hostPort", container: typeof c.name === "string" ? c.name : "", port: p.containerPort, protocol: p.protocol ?? "TCP", value: p.hostPort });
+          found.push({ workload: name, field: "hostPort", container: typeof c.name === "string" ? c.name : "", value: p.hostPort });
         }
       }
     }

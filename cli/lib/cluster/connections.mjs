@@ -223,47 +223,30 @@ export function bridgedTargets(bundles, connections, env) {
  *   node port its own address only under `externalTrafficPolicy: Local`
  *   (`ServiceSpec`). So nothing the declaration states refuses a caller there.
  *
- * And except into a port of a kubernetes bundle with `expose = "edge"` there.
- * Callers of any kind reach it, and the NetworkPolicies in the bundle's manifest
- * say which (ADR-0070 §3, amendment of 2026-12-30). The bundle's other ports are
- * held as if it had no such port.
- *
  * @param {Array<object>} bundles every bundle the cluster declares, checkable or validated
  * @param {Array<object>} connections normalized connections
  * @param {string} env
- * @returns {(fromKind: string, toKind: string, target: string, port: string) => {strength: string, why: string}}
- *   `why` is empty where the two kinds decide it, and one sentence where what
- *   else reaches the target makes the edge "none", so the build's refusal and
- *   `cluster graph` give the same reason
+ * @returns {(fromKind: string, toKind: string, target: string) => {strength: string, bridges: Array<{connection: string, from: string, to: string, port: string}>}}
+ *   `bridges` is empty unless a bridged edge reaches the target
  */
 export function strengthsIn(bundles, connections, env) {
   const bridged = bridgedTargets(bundles, connections, env);
-  const byName = new Map(bundles.map((b) => [b.name, b]));
-  return (fromKind, toKind, target, port) => {
+  return (fromKind, toKind, target) => {
     const bridges = bridged.get(target) ?? [];
-    const why = bridges.length > 0
-      ? bridgedWhy(target, port, bridges)
-      : toKind === "kubernetes" && portsFor(byName.get(target), env).some((p) => p.name === port && p.expose === "edge")
-        ? edgeWhy(target, port, env)
-        : "";
-    return { strength: why === "" ? kindStrength(fromKind, toKind) : "none", why };
+    return { strength: bridges.length > 0 ? "none" : kindStrength(fromKind, toKind), bridges };
   };
 }
 
-/** Why an edge into a kubernetes bundle's port with `expose = "edge"` is "none" (`strengthsIn`). */
-const edgeWhy = (target, port, env) =>
-  `cluster.toml lets callers of any kind reach port "${port}" of "${target}" in env "${env}" (expose = "edge"), and leaves it to ` +
-  `the manifest to say which`;
-
 /**
  * Why an edge into port `port` of `target`, which a bridged edge reaches, is
- * "none" (`strengthsIn`).
+ * "none" (`strengthsIn`). One sentence, so the build's refusal and
+ * `cluster graph` give the same reason.
  *
  * @param {string} target
  * @param {string} port
  * @param {Array<{connection: string, from: string, to: string, port: string}>} bridges
  */
-function bridgedWhy(target, port, bridges) {
+export function bridgedWhy(target, port, bridges) {
   const by = (list) => list.map((b) => `"${b.from}"'s connection "${b.connection}"`).join(" and ");
   const here = bridges.filter((b) => b.port === port);
   if (here.length > 0) {
@@ -1389,10 +1372,10 @@ export function assertPortsAndConnections(bundles, connections, cluster) {
   const strengths = new Map();
   for (const { tw, c, t, fromKind, toKind } of floors) {
     if (!strengths.has(t.env)) strengths.set(t.env, strengthsIn(bundles, connections, t.env));
-    const { strength, why } = strengths.get(t.env)(fromKind, toKind, t.bundle, t.port);
+    const { strength, bridges } = strengths.get(t.env)(fromKind, toKind, t.bundle);
     if (STRENGTHS.indexOf(strength) >= STRENGTHS.indexOf(c.minStrength)) continue;
-    if (why !== "") {
-      throw new Error(`${tw}: minStrength "${c.minStrength}" is not met — the edge's strength is "none": ${why} (ADR-0070 §3)`);
+    if (bridges.length > 0) {
+      throw new Error(`${tw}: minStrength "${c.minStrength}" is not met — the edge's strength is "none": ${bridgedWhy(t.bundle, t.port, bridges)} (ADR-0070 §3)`);
     }
     const meet = meetStrength(strengthOf(fromKind), strengthOf(toKind));
     throw new Error(
