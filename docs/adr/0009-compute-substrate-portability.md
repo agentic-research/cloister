@@ -1,6 +1,6 @@
 ---
 title: "ADR-0009: Compute substrate portability — Linux / Firecracker / WASI / unikernel as deployment knob"
-status: Accepted (Phase 1: workerd-on-OCI committed 2026-05-10 via cloister-be0607)
+status: Accepted (2026-05-10); Phase 1, workerd on OCI, committed that day (cloister-be0607)
 date: 2026-05-09
 tags: [architecture, substrate, deployment, isolate, hypervisor, wasm, firecracker, unikernel]
 supersedes_framing: []
@@ -278,10 +278,10 @@ lift) is the concrete proof that crypto travels across substrates.
 - [ADR-0007](0007-interlace-substrate.md) — identity portability is
   what makes substrate portability useful (workloads carry their
   identity across substrate boundaries).
-- [ADR-0010 (proposed)](0010-vault-and-bundle-clusters.md) — bundle
+- [ADR-0010](0010-vault-and-bundle-clusters.md) — bundle
   is the substrate-portable unit. Manifest's `Bundle.substrate`
   field is declared there; this ADR specifies what the field means.
-- [ADR-0011 (proposed)](0011-hypervisor-bundle-boundary.md) — the
+- [ADR-0011](0011-hypervisor-bundle-boundary.md) — the
   hypervisor/bundle boundary is the seam across which substrate
   varies. Bundles can run on different substrates; the hypervisor
   layer is what coordinates them.

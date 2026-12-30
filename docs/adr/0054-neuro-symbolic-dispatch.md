@@ -1,5 +1,6 @@
 ---
-status: Proposed
+title: "ADR-0054: Neuro-symbolic dispatch: the model parses, the substrate decides"
+status: Proposed (2026-07-22)
 date: 2026-07-22
 tracking-bead: cloister-1b59a2
 pairs-with: ADR-0027
@@ -7,7 +8,6 @@ pairs-with: ADR-0027
 
 # ADR-0054 — Neuro-symbolic dispatch: the model parses, the substrate decides
 
-- **Status:** Proposed (2026-07-22)
 - **Tracking bead:** `cloister-1b59a2` (substrate-as-kernel framing — same
   bead as ADR-0027, because this ADR is the runtime consumer of the
   matchmaker that ADR specifies)

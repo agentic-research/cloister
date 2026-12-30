@@ -1,5 +1,6 @@
 ---
-status: Proposed
+title: "ADR-0053: Unified lease-gate authority resolution"
+status: Accepted (2026-12-30)
 date: 2026-07-22
 amends: ADR-0042
 tracking-bead: cloister-220c9d
@@ -7,7 +8,6 @@ tracking-bead: cloister-220c9d
 
 # ADR-0053 — Unified lease-gate authority resolution
 
-- **Status:** Proposed (2026-07-22)
 - **Tracking bead:** `cloister-220c9d`
 - **Amends:** ADR-0042 (turnkey dev seams) — keeps its safety rail verbatim,
   collapses its scattered gate checks into one resolver.

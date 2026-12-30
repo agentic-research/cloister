@@ -1,88 +1,83 @@
-// gen/test/adr-index.test.mjs
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Contract tests for gen/adr-index.mjs — the ADR index generator that
-// makes docs/adr/INDEX.md a DERIVED single source of truth (cloister-1d2e0e).
-//
-// Run: node --test gen/test/adr-index.test.mjs
-//
-// Unit tests parse synthesized ADR text (covers the 26-YAML / 17-inline split
-// the lenient parser must handle); one integration test asserts EVERY real ADR
-// parses to a known status — the thing that must hold for generation to replace
-// the hand-copied status lists.
+// Tests of gen/adr-index.mjs, which writes docs/adr/INDEX.md from the title and
+// the status each ADR's frontmatter states (cloister-1d2e0e). That it reads
+// every ADR here is `task adr:index:check`'s to hold.
 
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
-import { strict as assert } from "node:assert";
-import { join, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
-import { findDuplicateNumbers, parseAdrText, buildIndexMd, readAllAdrs, STATUS_ENUM } from "../adr-index.mjs";
 
-const ADR_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "docs", "adr");
+import { indexOf, readAdr, readAdrs } from "../adr-index.mjs";
 
-test("parseAdrText: YAML frontmatter status + title (prefix stripped)", () => {
-  const t = `---\ntitle: "ADR-0034: True multi-tenant access spec"\nstatus: Proposed (2026-06-24)\ndate: 2026-06-24\n---\n\n## Context`;
-  const r = parseAdrText(34, "0034-x.md", t);
-  assert.equal(r.num, 34);
-  assert.equal(r.title, "True multi-tenant access spec");
-  assert.equal(r.status, "Proposed");
-  assert.equal(r.date, "2026-06-24");
+const FILE = "0034-a-decision.md";
+const TITLE = 'title: "ADR-0034: One graph: a wire is an edge"';
+const adr = (frontmatter, body = "## Context\n\nWhy.\n") => `---\n${frontmatter}\n---\n\n${body}`;
+const accepted = (body) => adr(`${TITLE}\nstatus: Accepted (2026-11-21)`, body);
+
+test("an ADR's title, and the status it starts with as of the first date it gives, are its frontmatter's", () => {
+  assert.deepEqual(readAdr(FILE, adr(`${TITLE}\nstatus: Accepted (2026-12-30), as ADR-0035, Proposed on 2026-11-22, amends it\ndate: 2026-06-24`)), {
+    number: "0034", file: FILE, title: "One graph: a wire is an edge", status: "Accepted", date: "2026-12-30",
+  });
+  assert.deepEqual(readAdr(FILE, adr(`${TITLE}\nstatus: Proposed\ndate: 2026-06-24`)), {
+    number: "0034", file: FILE, title: "One graph: a wire is an edge", status: "Proposed", date: "",
+  });
 });
 
-test("parseAdrText: inline **Status:** + heading-title fallback", () => {
-  const t = `# ADR-0044 — Compute-isolation substrate\n\n- **Status:** Proposed (2026-07-08)\n`;
-  const r = parseAdrText(44, "0044-x.md", t);
-  assert.equal(r.title, "Compute-isolation substrate");
-  assert.equal(r.status, "Proposed");
-  assert.equal(r.date, "2026-07-08");
+test("an ADR that does not state one status in its frontmatter is refused by name", () => {
+  const needsTitle = 'its frontmatter needs a title that starts "ADR-0034: "';
+  const needsStatus = "its frontmatter needs a status that starts with one of Accepted, Amended, Proposed, Deferred, Superseded, Rejected";
+  for (const [what, text, why] of [
+    ["no frontmatter", "# ADR-0034 — One graph\n\n- **Status:** Accepted\n", needsTitle],
+    ["no title", adr("status: Accepted"), needsTitle],
+    ["the title of another number", adr('title: "ADR-0035: One graph"\nstatus: Accepted'), needsTitle],
+    ["no status", adr(TITLE), needsStatus],
+    ["a status there is none of", adr(`${TITLE}\nstatus: Draft (2026-05-17)`), needsStatus],
+    ["a word that starts as a status does", adr(`${TITLE}\nstatus: Accepteds`), needsStatus],
+    ["a status in the list under the title", accepted("# ADR-0034 — One graph\n\n- **Status:** Accepted (2026-11-21)\n- **Tracking bead:** none\n"), "its text states a status too: its frontmatter alone does"],
+    ["a Status section that opens with another", accepted("## Context\n\nWhy.\n\n## Status\n\nProposed. Nothing is built.\n"), "its Status section opens with Proposed, and its frontmatter with Accepted"],
+  ]) {
+    assert.throws(() => readAdr(FILE, text), { message: `docs/adr/${FILE}: ${why}` }, what);
+  }
+  assert.throws(() => readAdr(FILE, adr(`${TITLE}\nstatus: Accepted (Phase 1: on OCI)`)), ({ message }) =>
+    message.startsWith(`docs/adr/${FILE}: its frontmatter is not YAML: `) && message.includes("at line 3, column 9"));
 });
 
-test("parseAdrText: first enum wins on a multi-state status line", () => {
-  const t = `---\ntitle: "ADR-0045: leyline-sign"\nstatus: Amended 2026-07-09 — original premise was Proposed\n---`;
-  const r = parseAdrText(45, "0045-x.md", t);
-  assert.equal(r.status, "Amended"); // NOT Proposed — order matters
+test("a Status section says more of the status its frontmatter states", () => {
+  for (const section of [
+    "Accepted (2026-11-21), on the owner's direction.",
+    "| Part | State |\n|---|---|\n| one | implemented |",
+    "Nothing has changed since it was Proposed.",
+  ]) {
+    assert.equal(readAdr(FILE, accepted(`## Status\n\n${section}\n`)).status, "Accepted", section);
+  }
 });
 
-test("parseAdrText: Accepted (Phase 1) beats a later word", () => {
-  const r = parseAdrText(9, "0009-x.md", `---\ntitle: x\nstatus: Accepted Phase 1; Proposed for Phase 2\n---`);
-  assert.equal(r.status, "Accepted");
+test("an ADR's number is one file's", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "adr-index-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const put = (file) => writeFileSync(join(dir, file), adr(`title: "ADR-${file.slice(0, 4)}: A"\nstatus: Accepted`));
+  for (const file of ["0036-c.md", "0034-a.md", "0035-b.md"]) put(file);
+  writeFileSync(join(dir, "INDEX.md"), "# ADR index\n");
+  assert.deepEqual(readAdrs(dir).map(({ file }) => file), ["0034-a.md", "0035-b.md", "0036-c.md"]);
+  put("0035-a.md");
+  assert.throws(() => readAdrs(dir), { message: "docs/adr: 0035-a.md and 0035-b.md are both ADR-0035: give the later one the next free number" });
 });
 
-test("parseAdrText: unparseable status → em-dash sentinel", () => {
-  const r = parseAdrText(99, "0099-x.md", `# ADR-0099 — Nothing\n\nno status here`);
-  assert.equal(r.status, "—");
-});
-
-test("buildIndexMd: header + count + one row per ADR, date only when present", () => {
-  const md = buildIndexMd([
-    { num: 1, file: "0001-a.md", title: "One", status: "Accepted", date: "" },
-    { num: 44, file: "0044-b.md", title: "Two", status: "Proposed", date: "2026-07-08" },
+test("the index has a row for each ADR, with its status and when it had one", () => {
+  const lines = indexOf([
+    { number: "0001", file: "0001-a.md", title: "One", status: "Accepted", date: "" },
+    { number: "0044", file: "0044-b.md", title: "Two", status: "Proposed", date: "2026-07-08" },
+  ]).split("\n");
+  assert.equal(lines[0], "<!-- GENERATED by gen/adr-index.mjs — DO NOT EDIT. Run `task adr:index`. -->");
+  assert.equal(lines[3], "2 numbered ADRs, each with the status its own frontmatter states. A decision");
+  assert.deepEqual(lines.slice(-5), [
+    "| ADR | Title | Status |",
+    "|---|---|---|",
+    "| [ADR-0001](0001-a.md) | One | Accepted |",
+    "| [ADR-0044](0044-b.md) | Two | Proposed · 2026-07-08 |",
+    "",
   ]);
-  assert.match(md, /2 numbered ADRs/);
-  assert.match(md, /GENERATED by gen\/adr-index\.mjs/);
-  assert.match(md, /\| \[ADR-0001\]\(0001-a\.md\) \| One \| Accepted \|/);
-  assert.match(md, /\| \[ADR-0044\]\(0044-b\.md\) \| Two \| Proposed · 2026-07-08 \|/);
-});
-
-test("readAllAdrs: EVERY real ADR parses to a known status + title (no sentinels)", () => {
-  const adrs = readAllAdrs(ADR_DIR);
-  assert.ok(adrs.length >= 40, `expected the full ADR set, got ${adrs.length}`);
-  const unparsed = adrs.filter((a) => a.status === "—" || a.title === "(untitled)");
-  assert.deepEqual(unparsed.map((a) => a.file), [], "these ADRs failed status/title extraction");
-  for (const a of adrs) assert.ok(STATUS_ENUM.includes(a.status), `${a.file}: unexpected status "${a.status}"`);
-});
-
-test("findDuplicateNumbers catches two files claiming one ADR number", () => {
-  // Regression: 0052-bead-algebra-convergence.md and
-  // 0052-protected-resource-metadata.md both shipped as "ADR-0052", and
-  // `--check` reported success because the generator only compared its own
-  // output to the committed file — it never asserted number uniqueness.
-  const dupes = findDuplicateNumbers([
-    "0051-a.md", "0052-bead-algebra.md", "0052-protected-resource.md", "0053-c.md",
-  ]);
-  assert.equal(dupes.length, 1);
-  assert.equal(dupes[0].num, 52);
-  assert.equal(dupes[0].files.length, 2);
-});
-
-test("findDuplicateNumbers is silent on a unique set", () => {
-  assert.deepEqual(findDuplicateNumbers(["0051-a.md", "0052-b.md", "0053-c.md"]), []);
 });

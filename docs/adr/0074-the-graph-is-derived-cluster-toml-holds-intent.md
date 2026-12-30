@@ -1,6 +1,6 @@
 ---
 title: "ADR-0074: The graph is derived from rendered output; cluster.toml holds intent"
-status: Proposed
+status: Accepted (2026-12-30)
 date: 2026-11-18
 tags: [cluster-toml, importer, terraform, opentofu, cloud-run, knative, facts, connections, authority, dx]
 tracking-bead: cloister-ca2582

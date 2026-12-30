@@ -1,6 +1,6 @@
 ---
 title: "ADR-0010: Vault as scoped slices, bundles as the unit of trust, clusters as the unit of identity"
-status: Proposed (impl-gated; see 2026-05-10 amendment)
+status: Accepted (2026-12-30)
 date: 2026-05-08
 tags: [architecture, vault, capability, hypervisor, isolate, oss, license]
 supersedes_framing: [ADR-0002 §"backend abstraction", ADR-0007 §"INTERLACE_MASTER_PUBKEY env binding"]
@@ -12,6 +12,9 @@ Stays **Proposed for manifest-side concerns only**. The
 **enforcement-model question** that originally gated this ADR — what
 "slice grant" means operationally — was resolved by
 [ADR-0013](0013-slice-grant-enforcement.md) (Accepted same day).
+
+*Amended 2026-12-30:* accepted whole. The first of the two questions below is
+answered, and a vault that clusters share would be a decision of its own.
 
 What ADR-0013 ratified:
 
@@ -460,7 +463,7 @@ re-shape of the implementation beads, no architectural change.
 - [ADR-0007](0007-interlace-substrate.md) — Interlace identity.
   Cluster carries the actor identity; bundles are sub-identities.
   ADR-0007's `actor` block migrates from `Gateway` to `Cluster`.
-- [ADR-0009 (proposed)](0009-compute-substrate-portability.md) —
+- [ADR-0009](0009-compute-substrate-portability.md) —
   substrate portability. Bundle is the unit that varies across
   substrates.
 - `notme/vault/` — Apache-2.0 source we are lifting from. Origin

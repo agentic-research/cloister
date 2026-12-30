@@ -1,8 +1,11 @@
+---
+title: "ADR-0045: leyline-sign: consume the shared LLO artifact + retire the cloister fork"
+status: Accepted (2026-07-09)
+date: 2026-07-09
+---
+
 # ADR-0045 — leyline-sign: consume the shared LLO artifact + retire the cloister fork
 
-- **Status:** **Accepted 2026-07-09 — cloister-side fork deletion landed
-  (see Follow-up).** Previously: Amended 2026-07-09 — original premise
-  corrected (see Amendment). Was "Proposed" (drafted 2026-07-08).
 - **Tracking bead:** `cloister-8f4d3f` (delete rs/crates/sign, depend on
   LLO's leyline-sign via git dep pinned in `crates/cas/Cargo.toml`).
   Predecessor: `cloister-8e6d5d` (auto-closed after PR #118 merged;
