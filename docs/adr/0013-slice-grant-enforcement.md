@@ -744,6 +744,13 @@ Another network service, an address, or a Worker of the config's is
 refused. A peer is reached through a binding bound to a connection
 ([ADR-0075](0075-one-graph.md) §13).
 
+*Amended 2026-12-30:* the declaration says which of the two it is
+([ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md) §10).
+The template leaves the gateway's empty. The render writes `internet` where the
+gateway's bundle declares that it calls hosts outside the cluster, and the
+no-network Worker where it does not. Inv 22 then refuses a config that names a
+network service anywhere, by a binding or from another service too.
+
 **Each place says where its certificates are.** workerd checks a server
 against the certificates of the place it runs in. No config carries them,
 and they are renewed with the place.

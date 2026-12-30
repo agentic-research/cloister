@@ -66,7 +66,7 @@ Adopt the **unified tool primitive**. A cloister *tool* — of any kind — is f
 ([ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md) §9). What a
 tool may touch on disk is the workspace and the state its bundle declares, and
 no field says yet which hosts outside the cluster it may reach
-(`cloister-1569a0`).
+(`cloister-1569a0`). That it calls any is declared since 2026-12-30 (§10).
 
 **Generic by construction.** The same four facets describe every kind:
 

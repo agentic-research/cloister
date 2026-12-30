@@ -6,6 +6,10 @@ permissions:
   contents: read
 jobs:
   podman-compose:
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ['1.6.0', '1.0.6']
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -39,125 +43,23 @@ jobs:
       - name: Install Node dependencies
         run: task deps:node && (cd old && task deps:node)
 
-      - name: What each compose says it is
+      - name: podman-compose
+        env:
+          VERSION: ${{ matrix.version }}
         run: |
           systemctl --user start podman.socket || true
-          python3 -m venv /tmp/pc && /tmp/pc/bin/pip install -q podman-compose
+          python3 -m venv /tmp/pc && /tmp/pc/bin/pip install -q "podman-compose==$VERSION"
           echo "PODMAN_COMPOSE_PROVIDER=/tmp/pc/bin/podman-compose" >> "$GITHUB_ENV"
-          say() { echo "── $*"; "$@" > /tmp/o.txt 2> /tmp/e.txt; echo "ended $?"; echo "stdout:"; cat /tmp/o.txt; echo "stderr:"; cat /tmp/e.txt; }
-          set +e
-          say docker compose version
-          say docker compose version --format json
-          say podman compose version
-          say env PODMAN_COMPOSE_PROVIDER=/tmp/pc/bin/podman-compose podman compose version
-          say /tmp/pc/bin/podman-compose version
-          say /tmp/pc/bin/podman-compose --help
-          mkdir -p /tmp/nerdctl; cd /tmp/nerdctl
-          gh release download --repo containerd/nerdctl --pattern 'nerdctl-[0-9]*-linux-amd64.tar.gz' --pattern SHA256SUMS
-          grep "$(ls nerdctl-[0-9]*)" SHA256SUMS | sha256sum -c -
-          tar -xzf nerdctl-[0-9]*-linux-amd64.tar.gz nerdctl
-          say ./nerdctl compose version
-          say sudo ./nerdctl compose version
-          true
-      - name: An internal network, by podman-compose
+          /tmp/pc/bin/podman-compose version
+      - name: The images check
         run: |
-          set +e
-          mkdir -p /tmp/lone; cd /tmp/lone
-          cat > compose.yaml <<'YAML'
-          name: lone
-          services:
-            one:
-              image: docker.io/library/busybox
-              command: ["sleep", "600"]
-              networks: [between.a.b]
-          networks:
-            between.a.b:
-              internal: true
-          YAML
-          podman pull -q docker.io/library/busybox
-          podman compose -p lone -f compose.yaml up -d; echo "up ended $?"
-          podman network ls; podman network inspect lone_between.a.b --format '{{.Internal}} {{.Labels}}'
-          C=$(podman ps -q --filter label=com.docker.compose.project=lone | head -1); podman ps -a
-          podman exec $C sh -c 'nslookup mcr.microsoft.com 2>&1 | tail -2; nc -w 4 -z 1.1.1.1 443; echo "outside by address: $?"'
-          podman compose -p lone -f compose.yaml config; echo "config ended $?"
-          podman compose -p lone -f compose.yaml config --hash '*'; echo "config --hash ended $?"
-          podman compose -p lone -f compose.yaml create; echo "create ended $?"
-          podman compose -p lone -f compose.yaml down; echo "down ended $?"
-      - name: cluster up through podman-compose, of local builds alone
+          cd old; status=0; timeout 420 node dev/compose-up-images.mjs podman > /tmp/images.log 2>&1 || status=$?; echo "ended $status"
+          grep -E "^compose-up-images: " /tmp/images.log | cut -c1-330
+      - name: The first failure of the images check, whole
         run: |
-          set +e
-          mkdir -p /tmp/shop
-          cat > /tmp/shop/cluster.toml <<'TOML'
-          [metadata]
-          name = "shop"
-          version = "0.1.0"
-
-          [[bundles]]
-          kind = "external"
-          name = "tool"
-          tier = "cluster"
-
-          [bundles.external]
-          args = [ "httpd", "-f", "-p", "8080" ]
-          image = "shop-tool:1"
-
-          [[bundles.ports]]
-          appProtocol = "art.http"
-          expose = "cluster"
-          name = "http"
-          port = 8080
-
-          [[bundles]]
-          kind = "external"
-          name = "caller"
-          tier = "cluster"
-
-          [bundles.external]
-          args = [ "sleep", "600" ]
-          image = "shop-tool:1"
-
-          [[bundles.external.env]]
-          connection = "tool"
-          name = "TOOL_URL"
-
-          [[bundles]]
-          kind = "external"
-          name = "web"
-          tier = "cluster"
-
-          [bundles.external]
-          args = [ "httpd", "-f", "-p", "8081" ]
-          image = "shop-tool:1"
-
-          [[bundles.ports]]
-          appProtocol = "art.http"
-          expose = "edge"
-          name = "http"
-          port = 8081
-
-          [[connections]]
-          appProtocol = "art.http"
-          from = "caller"
-          name = "tool"
-
-          [[connections.targets]]
-          bundle = "tool"
-          env = "compose"
-          port = "http"
-          TOML
-          D="$GITHUB_WORKSPACE/old"; X=/tmp/shop
-          export COMPOSE_CMD="podman compose"
-          podman tag docker.io/library/busybox shop-tool:1
-          node "$D/bin/cloister.mjs" cluster generate --dir $X 2>&1 | tail -2
-          for n in 1 2; do
-            echo "══ up $n"; timeout 200 node "$D/bin/cloister.mjs" cluster up --detach --dir $X > /tmp/up.log 2>&1; echo "ended $?"; cut -c1-400 /tmp/up.log | head -50
-            podman ps -a | cut -c1-170
-          done
-          C="podman compose -p shop -f $X/cluster.compose.yaml"
-          echo "caller asks tool: $($C exec -T caller sh -c 'wget -T 3 -S -O- $TOOL_URL/ 2>&1 | head -2' 2>&1 | tail -2 | tr '\n' ' ')"
-          echo "published web: $(curl -s -m 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:8081/)"
-          echo "══ down --destroy"; node "$D/bin/cloister.mjs" cluster down --destroy --dir $X > /tmp/down.log 2>&1; echo "ended $?"; cut -c1-300 /tmp/down.log | tail -12
-          podman ps -a; podman network ls
-      - name: The images check through podman-compose
+          grep -n -m1 -A40 "compose-up-images: FAIL" /tmp/images.log | cut -c1-300 || true
+      - name: compose-hold
         run: |
-          cd old; status=0; timeout 500 node dev/compose-up-images.mjs podman > /tmp/images.log 2>&1 || status=$?; echo "ended $status"; cut -c1-400 /tmp/images.log | tail -60
+          status=0; timeout 420 node dev/compose-hold.mjs podman > /tmp/hold.log 2>&1 || status=$?; echo "ended $status"
+          grep -cE "^compose-hold: ok " /tmp/hold.log || true
+          grep -E "^compose-hold: (FAIL|passed)" /tmp/hold.log | cut -c1-330 | head -60; echo ...; tail -40 /tmp/hold.log | cut -c1-300
