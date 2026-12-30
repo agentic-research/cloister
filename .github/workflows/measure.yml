@@ -73,6 +73,8 @@ jobs:
         }
         write "as lowered"; sh /tmp/w/k8s/apply.sh --context "$CTX" > /tmp/w/apply.log 2>&1 || cat /tmp/w/apply.log
         k rollout status -n web deployment/web --timeout=120s | tail -1
+        try "just after the pod started"
+        sleep 5
         try "with the policies this command writes"
         cat >> /tmp/w/shop/web.yaml <<'YAML'
         ---
@@ -84,15 +86,8 @@ jobs:
         write "with a policy of the operator's in the manifest"; sh /tmp/w/k8s/apply.sh --context "$CTX" > /tmp/w/apply.log 2>&1 || cat /tmp/w/apply.log
         sleep 3
         try "with one of the operator's beside them"
+        k delete networkpolicy -n web anywhere
+        sleep 3
+        try "once the operator's is deleted"
         node bin/cloister.mjs cluster graph --dir /tmp/w/shop --env local
         k get networkpolicies -n web
-    - name: The Knative kinds that run pods
-      run: |
-        set +e
-        base=https://github.com/knative/serving/releases/download/knative-v1.24.0
-        curl -fsSL "$base/serving-crds.yaml" -o /tmp/crds.yaml || curl -fsSL https://github.com/knative/serving/releases/latest/download/serving-crds.yaml -o /tmp/crds.yaml
-        kubectl --context kind-cloister apply -f /tmp/crds.yaml | tail -2
-        kubectl --context kind-cloister wait --for=condition=Established crd --all --timeout=60s | tail -1
-        for what in configurations.serving.knative.dev.spec configurations.serving.knative.dev.spec.template.spec revisions.serving.knative.dev.spec; do
-          echo "== $what"; kubectl --context kind-cloister explain "$what" 2>&1 | sed -n 1,60p | cut -c1-200
-        done
