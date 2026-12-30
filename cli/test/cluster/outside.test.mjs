@@ -226,7 +226,7 @@ const INTERNAL = "every network its container is on is internal: the engine give
 const publishing = (whose, name) =>
   `${whose} port is published on the engine's host. Docker publishes none from an internal network, so ${whose} container is on network published.${name}, which has a way out`;
 /** What holds the pods of a bundle `cluster k8s` writes a directory for. */
-const HELD_PODS = (whose) => `a NetworkPolicy \`cluster k8s\` writes: ${whose} pods may call pods, and any other address at port 53 alone, where names are ` +
+const HELD_PODS = (whose) => `a NetworkPolicy \`cluster k8s\` writes refuses ${whose} pods every address that is no pod's, but at port 53, where names are ` +
   "looked up. The cluster's network must enforce it";
 /** What a rendered config does with the Worker `name`, and which invariants hold it. */
 const rendered = (name, held) =>

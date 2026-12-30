@@ -6,7 +6,7 @@ name: measure
 permissions:
   contents: read
 jobs:
-  kubernetes:
+  kind-0-24:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -26,17 +26,21 @@ jobs:
         repo-token: ${{ secrets.GITHUB_TOKEN }}
     - name: Dependencies
       run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: Tools
+    - name: kind 0.24.0
+      run: |
+        mkdir -p /tmp/old-kind && cd /tmp/old-kind
+        base=https://github.com/kubernetes-sigs/kind/releases/download/v0.24.0
+        curl -fsSL -o kind-linux-amd64 $base/kind-linux-amd64
+        curl -fsSL -o kind-linux-amd64.sha256sum $base/kind-linux-amd64.sha256sum
+        sha256sum -c kind-linux-amd64.sha256sum
+        install -m 755 kind-linux-amd64 /tmp/old-kind/kind
+        /tmp/old-kind/kind version
+        echo /tmp/old-kind >> "$GITHUB_PATH"
+    - name: The kind check on it
       run: |
         kind version
-        kubectl version --client
-        docker version --format '{{.Server.Version}}'
-    - name: smoke:lowered-kind
-      run: |
-        SECONDS=0
         task smoke:lowered-kind
-        echo "took $SECONDS s"
-  drafted:
+  again:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -56,109 +60,79 @@ jobs:
         repo-token: ${{ secrets.GITHUB_TOKEN }}
     - name: Dependencies
       run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: Tools
+    - name: The cluster
       run: |
-        kind version
-        kubectl version --client
-        docker version --format '{{.Server.Version}}'
-    - name: smoke:lowered-drafted
-      run: |
-        SECONDS=0
-        task smoke:lowered-drafted
-        echo "took $SECONDS s"
-  knative:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: Tools
-      run: |
-        kind version
-        kubectl version --client
-        docker version --format '{{.Server.Version}}'
-    - name: smoke:lowered-knative
-      run: |
-        SECONDS=0
-        task smoke:lowered-knative
-        echo "took $SECONDS s"
-  old-kubernetes:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: Tools
-      run: |
-        kind version
-        kubectl version --client
-        docker version --format '{{.Server.Version}}'
-    - name: smoke:lowered-kind, over main's code
-      run: |
-        git fetch -q --depth=1 origin main
-        git checkout -q FETCH_HEAD -- cli
-        rm -f cli/lib/cluster/k8s-policies.mjs
-        git status --short | head -30
-        if task smoke:lowered-kind; then echo 'PASSED OVER MAIN: the check sees nothing'; exit 1; fi
-        echo 'failed over main, as it must'
-  old-knative:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: Tools
-      run: |
-        kind version
-        kubectl version --client
-        docker version --format '{{.Server.Version}}'
-    - name: smoke:lowered-knative, over main's code
-      run: |
-        git fetch -q --depth=1 origin main
-        git checkout -q FETCH_HEAD -- cli
-        rm -f cli/lib/cluster/k8s-policies.mjs
-        git status --short | head -30
-        if task smoke:lowered-knative; then echo 'PASSED OVER MAIN: the check sees nothing'; exit 1; fi
-        echo 'failed over main, as it must'
+        cat > /tmp/edit.mjs <<'JS'
+        // edit.mjs <cluster.toml> <what>: one change to the declaration, made as data.
+        import { readFileSync, writeFileSync } from "node:fs";
+        import { createRequire } from "node:module";
+        const { parse, stringify } = createRequire(`${process.cwd()}/package.json`)("smol-toml");
+        const [path, what] = process.argv.slice(2);
+        const doc = parse(readFileSync(path, "utf8"));
+        const tool = doc.bundles.find((b) => b.name === "tool");
+        if (what === "calls out") tool.external.outside = "any";
+        if (what === "stays in") delete tool.external.outside;
+        if (what === "calls nobody") { delete tool.external.outside; doc.connections = []; }
+        writeFileSync(path, stringify(doc));
+        JS
+        mkdir -p /tmp/c && cat > /tmp/c/cluster.toml <<'TOML'
+        [metadata]
+        name = "again"
+        version = "0.0.1"
+
+        [[bundles]]
+        name = "tool"
+        kind = "external"
+        tier = "cluster"
+
+        [bundles.external]
+        image = "registry.k8s.io/e2e-test-images/agnhost:2.53"
+        entryPoint = "/agnhost"
+        args = ["pause"]
+
+        [[bundles.placements]]
+        env = "local"
+        kind = "kubernetes"
+        manifest = "tool.yaml"
+
+        [[bundles]]
+        name = "db"
+        kind = "external"
+        tier = "cluster"
+
+        [bundles.external]
+        image = "registry.k8s.io/e2e-test-images/agnhost:2.53"
+        entryPoint = "/agnhost"
+        args = ["netexec", "--http-port=8080"]
+
+        [[bundles.ports]]
+        name = "http"
+        port = 8080
+        appProtocol = "art.http"
+        expose = "cluster"
+
+        [[bundles.placements]]
+        env = "local"
+        kind = "kubernetes"
+        manifest = "db.yaml"
+
+        [[connections]]
+        from = "tool"
+        name = "db"
+        appProtocol = "art.http"
+
+        [[connections.targets]]
+        env = "local"
+        bundle = "db"
+        port = "http"
+        TOML
+        node bin/cloister.mjs cluster lower --dir /tmp/c --env local
+        kind create cluster --name again --wait 120s
+        docker run -d --name outside --network kind registry.k8s.io/e2e-test-images/agnhost:2.53 netexec --http-port=8080 --udp-port=-1 > /dev/null
+    - name: What tool reaches as its declaration changes
+      run: "set +e\nk=\"kubectl --context kind-again\"\nOUT=$(docker inspect -f '{{.NetworkSettings.Networks.kind.IPAddress}}' outside)\nn=0\nput() { # <what the declaration now says>\n  n=$((n+1))\n  node bin/cloister.mjs cluster k8s --dir /tmp/c --env\
+        \ local --out /tmp/out$n > /tmp/k8s$n.log 2>&1 || { cat /tmp/k8s$n.log; exit 1; }\n  sh /tmp/out$n/apply.sh --context kind-again | grep -i \"networkpolicy\"\n  $k -n tool rollout status deploy/tool --timeout=120s > /dev/null; $k -n db rollout status\
+        \ deploy/db --timeout=120s > /dev/null\n  sleep 5\n  echo \"\u2550\u2550\u2550\u2550 $1\"\n  for to in \"$OUT:8080\" db.db.svc.cluster.local:8080; do\n    a=$($k exec -n tool deploy/tool -- /agnhost connect --timeout=3s $to 2>&1 | head -1); echo\
+        \ \"  tool to $to: ${a:-connected}\"\n  done\n  echo \"  policies on the cluster: $($k get networkpolicy -A -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name} {end}')\"\n}\nput \"a connection to db, no way out\"\nnode /tmp/edit.mjs\
+        \ /tmp/c/cluster.toml \"calls out\"\nput \"the same, and outside = any\"\n$k get networkpolicy -n tool cloister-calls-tool -o jsonpath='{.spec}'; echo\nnode /tmp/edit.mjs /tmp/c/cluster.toml \"stays in\"\nput \"no way out again\"\nnode /tmp/edit.mjs\
+        \ /tmp/c/cluster.toml \"calls nobody\"\nput \"the connection taken out of cluster.toml\"\ntrue\n"

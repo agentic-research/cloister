@@ -219,7 +219,8 @@ ones, and nothing created the namespace their Service lives in. A knative
 bundle now gets its manifest, copied unchanged, and the Namespace its Service
 names when the manifest does not declare it. Still no NetworkPolicy. The
 namespace is the one the Service states, which need not be the bundle's name,
-and each printed apply line names it.
+and each printed apply line names it. *Amended 2026-12-30:* a NetworkPolicy
+holds what its pods may call (§4). None says who may call it.
 
 **Amendment (2026-11-18): cloister may write a workload's manifest when asked,
 and a bundle with no exposed port needs no Service.** §2 says cloister owns
@@ -869,6 +870,79 @@ does not where it writes a Service named after it,
 port mapping has run on a cluster since the §3 amendment of 2026-12-08, which
 decides what admits a bridged edge on the cluster side.
 
+**Amendment (2026-12-30): what a bundle's pods may call is held at their own
+end.** `cluster k8s` wrote policies on who may call a bundle, and none on what
+its pods may call. Between two kubernetes bundles that is enough. It holds
+nothing where the other end has no policy of cloister's: a host outside the
+cluster, a Service cloister does not place, a Knative Service. Every bundle
+reached all three, whatever it declared.
+
+A bundle declares since the same date that it calls hosts outside the cluster
+([ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md) §10).
+So `cluster k8s` writes one more NetworkPolicy for each bundle that does not,
+`cloister-calls-<bundle>`. It selects every pod of a kubernetes bundle's
+namespace, which is its own, and the pods of a knative bundle's Service, whose
+namespace may hold others. They may call:
+
+| What | Why it is no narrower |
+|---|---|
+| the bundle's own pods, for a kubernetes bundle | No connection declares a call inside a bundle. The default deny refuses it all the same, until a policy of the operator's admits it |
+| every pod of each namespace a connection reaches | In another bundle's namespace, the policies on its callers say which pods, and at which port. In that of a Service cloister does not place nothing of cloister's does, and cloister reads neither the Service's selector nor its pods' port |
+| every pod of the cluster, when a connection reaches a knative bundle | Knative's ingress answers that call. Which one is installed, and in which namespace, is the cluster's own |
+| port 53 of any address, over UDP and TCP | A cluster's name server may be no pod. On some GKE clusters it answers at 169.254.20.10 or 169.254.169.254 (docs.cloud.google.com, read 2026-12-30) |
+
+Every other address is refused.
+
+**An address that is no pod's is outside.** The cluster's API server, a node, a
+pod on its node's network and a cloud's metadata server each have one, so a
+bundle that calls any of them declares `outside = "any"`, as one that calls a
+company's API does. A connection to the API server's own Service, `kubernetes`
+in namespace `default`, is refused when `cluster.toml` is parsed if the bundle
+that dials it does not: the policy would admit the namespace, and the call would
+fail. The same is true of a declared Service whose endpoints are no pods of its
+own namespace, one of type `ExternalName` for example, which cloister does not
+read.
+
+**A bundle that declares `outside = "any"` is given the same object, with a
+selector no pod matches**, so it holds none. `kubectl apply` removes no object it
+is no longer given. With nothing written, a bundle that comes to declare it
+would go on being held by the policy an earlier run wrote.
+
+**It is one object for a bundle, not one for each connection**, for the same
+reason. A connection taken out of `cluster.toml` is refused as soon as its
+caller's directory is applied again, though the policy that admits it at the
+other end stays on the cluster until somebody deletes it.
+
+**What was `none` stays `none`.** An undeclared bundle is now refused, at its own
+end, a Knative Service, a Service cloister does not place and a port a microvm
+bundle dials. Strength is about the target (§3), and a pod that is no bundle's
+still reaches each of them.
+
+**What a cluster adds to a pod is held with it.** The policy selects pods, so it
+holds a service mesh's sidecar too, and what that calls is in no `cluster.toml`.
+So is a call to a name server whose pods listen at another port than 53, since
+the port a policy names is the pod's. The operator admits either by a policy of
+their own, in a file the placement row lists in `extraManifests`, or applied
+apart: the policies that select a pod add up.
+
+Rejected:
+
+- **Admit every pod of the cluster to every bundle.** That is one rule for all of
+  them. It leaves an undeclared bundle every Service that no policy of
+  cloister's holds, and a bundle reaches only the channels its declaration grants
+  ([ADR-0081](0081-cloister-is-a-core-drivers-and-features.md) §2).
+- **Admit everything to a bundle that calls hosts outside.** Policies add up, so
+  this one would undo a narrower one the operator has written on the same pods.
+- **Name the cluster's name server**, by its pods' labels or by its address.
+  Neither is the same on every cluster.
+
+`cli/test/cluster/pod-calls.test.mjs` holds the objects, and works out from them,
+by the rules the API gives (`kubectl explain networkpolicy.spec`), which of 24
+calls go through. The kind jobs make such calls on a cluster, from bundles and
+from a pod that is no bundle's (`dev/lowered-kind.sh`). Of those they see
+refused, seven went through over the code before this amendment (tried on
+2026-12-30).
+
 ## Rails shipped with the implementation
 
 - Every bundle resolves a placement for every declared environment.
@@ -945,6 +1019,8 @@ decides what admits a bridged edge on the cluster side.
   - adds one NetworkPolicy per declared kubernetes ↔ kubernetes connection,
     admitting the source namespace + source Service selector to the target
     Service selector on the Service's `targetPort`, TCP;
+  - adds one NetworkPolicy on what the bundle's pods may call (§4 amendment of
+    2026-12-30), as it does for a bundle placed `knative`;
   - refuses a Service that publishes its ports outside the cluster (type
     `NodePort` or `LoadBalancer`, or `externalIPs`) on a bundle no microvm
     bundle dials, and type `ExternalName` or a type the API does not define on

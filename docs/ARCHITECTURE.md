@@ -12,7 +12,7 @@ applied to a different place:
 | Where a bundle runs | How the declared graph is held | Strength today |
 |---|---|---|
 | a microVM | cloister builds the node. It holds only the sockets its declared connections grant, so there is nothing else to dial | `capability` |
-| Kubernetes | cloister writes the workload and a NetworkPolicy that admits only declared callers | `policy` |
+| Kubernetes | cloister writes the workload, NetworkPolicies that admit only declared callers, and one that holds its pods to the calls it declares | `policy` |
 | Knative | cloister writes or checks the Service and can keep it off the outside network. Nothing says which in-cluster caller may reach it | `none` |
 | Cloud Run, or anything a plan describes | cloister reads the plan and compares it with the declaration. It writes nothing there | `none` |
 | inside another bundle's workerd (two Workers of one host) | the edge does not leave the process. It is a service binding, written into the host's config from the declared connection. The rail that shows the config gives the target Worker no other way in is not built | `none` |
@@ -109,7 +109,9 @@ Stated here because a reader would otherwise find them one at a time
 - **A bundle that declares no way out of the cluster still has one on some
   placements.** One that calls hosts outside says `outside = "any"`. Any other
   has no way out in a microVM, nor under compose unless its port is published
-  on the host. On Kubernetes, Knative and Cloud Run nothing holds it in yet
+  on the host. On Kubernetes and Knative a NetworkPolicy refuses its pods every
+  host outside, but at port 53, where names are looked up. On Cloud Run nothing
+  holds it in yet
   ([ADR-0078](adr/0078-needs-are-declared-once-every-placement-provides-them.md)
   §10). `cluster graph` says which it is for each bundle.
 

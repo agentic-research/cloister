@@ -112,7 +112,7 @@ test("cluster graph shows the edge as none, to a Service with no tier, and says 
     'Hosts outside the cluster, for env "local": 0 bundles declare that they call them, 1 declares none and is kept from them, 0 declare none and are not kept from them',
     "",
     "app   declares none   [policy]",
-    "  held by: a NetworkPolicy `cluster k8s` writes: its pods may call pods, and any other address at port 53 alone, where names are looked up. " +
+    "  held by: a NetworkPolicy `cluster k8s` writes refuses its pods every address that is no pod's, but at port 53, where names are looked up. " +
       "The cluster's network must enforce it",
   ].join("\n"));
   // The JSON every consumer reads: `to` is empty, and `service` names it.

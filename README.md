@@ -59,7 +59,7 @@ mache, rosary, notme and ley-line-open.
 | `cloister cluster up` | `cluster.compose.yaml` | Starts it with Podman, or with Docker where there is no Podman. Refuses a compose file `cluster generate` would not write now. Each image runs by its digest, or by the ID of the copy the engine holds |
 | `cloister cluster up --env <env>` | `cluster.toml`, `cluster.lock.toml` | Starts each bundle placed `microvm`, each connection's target before its caller, from a root filesystem `cloister runtime import` made from its image. macOS on arm64 only |
 | `cloister cluster lower --env <env>` | `cluster.toml` | A Deployment and a Service (or a Job) for each bundle placed `kubernetes`, and a Knative Service for each bundle placed `knative`. Never overwrites a file |
-| `cloister cluster k8s --env <env> --out <dir>` | The manifests those placements name | Checks every address a container starts with against the connections, then writes a namespace per bundle, a default-deny `NetworkPolicy`, one policy per connection, `apply.sh` and `kind.conf`. Applies nothing |
+| `cloister cluster k8s --env <env> --out <dir>` | The manifests those placements name | Checks every address a container starts with against the connections, then writes a namespace per bundle, `NetworkPolicies` on who may call it and what it may call, `apply.sh` and `kind.conf`. Applies nothing |
 | `cloister inspect --terraform <plan.json>` | A Terraform or OpenTofu JSON document (plan or state), and wrangler configs with `--wrangler` | A report of each service, what it dials and who may invoke it. With `--dir` and `--env` it compares them with `cluster.toml`; with `--draft --env` it prints a `cluster.toml` |
 | `cloister run --harness <name> --repo <abs>` | The harness rows in `cluster.toml` | Runs the agent confined to the repositories, reaching its provider through the gateway's vault |
 | `cloister receipts verify <log> --key <key>` | A log of receipts, as a run's shim keeps | Checks each receipt again, against the key you name or, with `--index`, a saved copy of the gateway's discovery index, and names each that does not verify. Asks no network |
@@ -137,7 +137,9 @@ cloister cluster k8s --env local --out ./out
 For each bundle placed `kubernetes`, cloister checks the manifest you rendered
 against the ports you declared, copies it unchanged, and writes a namespace
 with a default-deny `NetworkPolicy` and one policy per declared connection.
-It reads rendered YAML, not Helm charts.
+One more policy holds what the bundle's own pods may call: what its connections
+name, unless it declares `outside = "any"`. It reads rendered YAML, not Helm
+charts.
 
 It reads the addresses each container starts with: its environment (through
 `envFrom`, `valueFrom` and `$(VAR)` references), args and command. An address
@@ -165,7 +167,8 @@ port = 8080
 ```
 
 Cloister writes no policy in that namespace, so `cluster graph` gives the edge
-the strength `none`: who else may reach that Service is up to policies
+the strength `none`. A bundle that declares no connection to that Service is
+refused it by its own policy, and who else may reach it is up to policies
 `cluster.toml` does not state.
 
 A ConfigMap or Secret kept in a file of its own is read when the placement row
@@ -191,7 +194,8 @@ cloister cluster k8s --env local --out ./out --fail-on unknown
 It prints each one, exits 3 and writes nothing.
 
 A Knative Service is checked the same way, and so are its route's visibility
-and port. Its manifest is copied, and no policy is written for it.
+and port. Its manifest is copied, and a policy holds what its pods may call. No
+policy says who may call it.
 
 `apply.sh` applies each directory in its namespace, and `kind.conf` describes a
 kind cluster to apply them to. Cloister prints how to run them and runs

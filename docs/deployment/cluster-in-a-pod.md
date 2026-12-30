@@ -115,11 +115,21 @@ declares it: a Deployment and a Service on Kubernetes (a Job instead, for
 a bundle declared `runs = "job"`), or a Knative Service. It never
 overwrites a manifest that exists. `cluster k8s` holds each manifest to
 the declared ports and connections, copies it unchanged, and adds its
-namespace and, for a bundle on Kubernetes, its NetworkPolicies. Beside
-them it writes `apply.sh`, which applies each directory, and `kind.conf`,
-for a local kind cluster. Neither command applies anything. The
+namespace and its NetworkPolicies. Beside them it writes `apply.sh`, which
+applies each directory, and `kind.conf`, for a local kind cluster. Neither
+command applies anything. The
 [CLI reference](../reference/cli.md#cloister-cluster-k8s) says what
 `cluster k8s` checks and refuses.
+
+A bundle's pods may call the pods its connections reach, and port 53 of
+any address, where names are looked up. A bundle that calls anything else
+says so, `outside = "any"` under its `[bundles.external]`: a host outside
+the cluster, a node, the cluster's own API server, a cloud's metadata
+server, or a Service whose endpoints are no pods of its namespace, such as
+one of type `ExternalName`. If your cluster adds a sidecar to each pod, the
+policy holds that too. Admit what it calls by a NetworkPolicy of your own,
+in a file the placement row lists in `extraManifests`
+([ADR-0070](../adr/0070-placements-and-channel-strength.md) §4).
 
 ## Where inputs run (ADR-0030 §A5, ADR-0089 §5)
 

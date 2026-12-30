@@ -186,9 +186,9 @@ function insideHostEdge(host, hostKind, target) {
 }
 
 /**
- * How the pods of `bundle` stand to hosts outside the cluster: the one policy
- * `cluster k8s` writes on what they may call (k8s-policies.mjs), and what it
- * admits that is no pod.
+ * How the pods of `bundle` stand to hosts outside the cluster: whether the one
+ * policy `cluster k8s` writes on what they may call (k8s-policies.mjs) holds
+ * them, and what it admits that is no pod.
  *
  * @returns {{strength: "none" | "policy", why: string}}
  */
@@ -200,7 +200,7 @@ function podsOutside(bundle, whose, env) {
   return {
     strength: "policy",
     why:
-      `a NetworkPolicy \`cluster k8s\` writes: ${whose} pods may call pods, and any other address at port 53 alone, where names are ` +
+      `a NetworkPolicy \`cluster k8s\` writes refuses ${whose} pods every address that is no pod's, but at port 53, where names are ` +
       `looked up. The cluster's network must enforce it`,
   };
 }

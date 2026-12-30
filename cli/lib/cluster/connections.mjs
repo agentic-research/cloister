@@ -117,9 +117,9 @@ export const STRENGTHS = Object.freeze(["none", "policy", "capability"]);
  * knative is `none` on purpose, and is its own kind for that reason. A Knative
  * Service runs on Kubernetes, but a request reaches it through Knative's
  * ingress and activator, not pod to pod, so the NetworkPolicies that make
- * `kubernetes` a `policy` placement do not describe its path. Cloister checks
- * a knative bundle's ports and writes nothing. If it were a `kubernetes`
- * placement, this function would report `policy` for an edge nothing enforces.
+ * `kubernetes` a `policy` placement do not describe its path, and cloister
+ * writes none on who may call it. If it were a `kubernetes` placement, this
+ * function would report `policy` for an edge nothing enforces.
  */
 export function strengthOf(kind) {
   if (kind === "microvm") return "capability";

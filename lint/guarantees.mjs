@@ -47,8 +47,11 @@ const gap = (text, exit) => ({ gap: text, exit });
 
 // ── Gaps more than one cell shares ──────────────────────────────────────────
 
-const POD_CALLS_EXIT = "A NetworkPolicy on what a pod may call, written from what its bundle declares (ADR-0078 §10)";
-
+const NAMES_ANYWHERE = gap(
+  "A pod reaches port 53 of any address, where names are looked up, and the cluster's name server looks up a name " +
+    "outside for it (ADR-0078 §10)",
+  "ADR-0082's boundary, hooked per placement: a bundle that calls through that one address needs no other",
+);
 
 const BETWEEN_BUNDLES = (placement) => gap(
   `A call between two bundles ${placement} is admitted by the channel it is given, and is not authenticated per ` +
@@ -65,6 +68,7 @@ const EMIT_COMPOSE = "cli/test/cluster/emit-compose.test.mjs";
 const K8S = "cli/test/cluster/placements-k8s.test.mjs";
 const LOWER = "cli/test/cluster/lower.test.mjs";
 const OUTSIDE = "cli/test/cluster/outside.test.mjs";
+const POD_CALLS = "cli/test/cluster/pod-calls.test.mjs";
 const STATE = "cli/test/cluster/state.test.mjs";
 const WORKSPACE = "cli/test/cluster/workspace.test.mjs";
 const NO_DEV_MODE = "lint/test/no-dev-mode.test.mjs";
@@ -186,14 +190,25 @@ export const GUARANTEES = Object.freeze([
       kubernetes: {
         checks: [
           test(K8S, "cluster k8s: files, unchanged manifests, and the exact NetworkPolicy objects"),
+          test(POD_CALLS, "a call goes through where a connection declares it, and an undeclared one is refused at the bundle that makes it"),
+          test(POD_CALLS, "a kubernetes bundle's pods may call its own, those of each namespace its connections reach, and any address at port 53"),
           ci("lowered-kind", "smoke:lowered-kind"),
         ],
-        gaps: [gap("The NetworkPolicies `cluster k8s` writes hold ingress only, so a pod's outbound traffic is not held", POD_CALLS_EXIT)],
+        gaps: [
+          NAMES_ANYWHERE,
+          gap(
+            "A bundle that calls a Service cloister does not place may call any pod of that Service's namespace, and one " +
+              "that calls a Knative Service any pod of the cluster: cloister reads neither what the Service selects nor " +
+              "where Knative's ingress runs (ADR-0070 §4)",
+            "A target that says which pods answer for its Service, and a placement that says where Knative's ingress runs (ADR-0070 §4)",
+          ),
+        ],
       },
       knative: {
         checks: [
           test(LOWER, "the same bundle lowers to a Knative Service: dialled on 80, listening on its own port"),
           test(LOWER, "on Knative the placement's expose decides the visibility label"),
+          test(POD_CALLS, "a knative bundle's policy holds its own Service's pods, in the namespace the Service states"),
           ci("lowered-knative", "smoke:lowered-knative"),
         ],
         gaps: [
@@ -203,7 +218,7 @@ export const GUARANTEES = Object.freeze([
               "(ADR-0070, amendment of 2026-11-18)",
             "ADR-0082's boundary authenticates a caller on ingress, which is what telling them apart needs",
           ),
-          gap("Nothing holds a Knative Service's outbound traffic", POD_CALLS_EXIT),
+          NAMES_ANYWHERE,
         ],
       },
       cloudRun: {

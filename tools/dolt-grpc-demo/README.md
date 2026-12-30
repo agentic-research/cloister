@@ -103,8 +103,9 @@ with `minStrength = "policy"`. [`k8s/dolt.yaml`](k8s/dolt.yaml) and
 [`k8s/orders.yaml`](k8s/orders.yaml) are the operator's rendered manifests.
 `cloister cluster k8s` checks each manifest's Service against the declared
 ports and copies it unchanged. It then adds one namespace per bundle, a
-default-deny-ingress NetworkPolicy, and one NetworkPolicy that admits `orders`
-pods to `dolt` pods on 3306.
+default-deny-ingress NetworkPolicy, one NetworkPolicy that admits `orders` pods
+to `dolt` pods on 3306, and one per bundle on what its own pods may call:
+`orders` calls `dolt`, and `dolt` calls nobody.
 
 The service's address for Dolt (`dolt.dolt.svc.cluster.local:3306`) is written
 in `orders.yaml`. `cluster k8s` writes no env vars: it holds the address the

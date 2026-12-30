@@ -501,15 +501,20 @@ export const COMMANDS = [
       "manifest's Service against the ports cluster.toml declares (each port's number, " +
       "appProtocol, and protocol, which is TCP: the NetworkPolicies admit TCP), copies the " +
       "manifest unchanged, and adds an overlay in a namespace named after the " +
-      "bundle: the Namespace, a default-deny-ingress NetworkPolicy, and one " +
-      "NetworkPolicy per declared connection into it. A manifest is the file " +
+      "bundle: the Namespace, a default-deny-ingress NetworkPolicy, one " +
+      "NetworkPolicy per declared connection into it, and one on what its pods may call. " +
+      "They may call the pods its connections reach, and port 53 of any address, where names " +
+      "are looked up. A bundle that calls anything else, a host outside the cluster or the " +
+      "cluster's own API server, declares outside = \"any\" (ADR-0078 §10), and that policy " +
+      "then holds none of its pods. A manifest is the file " +
       "the placement row names and each file the row lists in extraManifests: they " +
       "are read as one manifest, and each is copied unchanged under a name that " +
       "keeps the order they are applied in, which is a file that declares a " +
       "Namespace, then the listed files as written, then the manifest. For each bundle " +
       "placed \"knative\", checks its Knative Service, copies its manifest unchanged and adds " +
-      "the Namespace the Service names when the manifest does not declare it. No " +
-      "NetworkPolicy is written for it. Each printed apply line names the namespace: the " +
+      "the Namespace the Service names when the manifest does not declare it, and the " +
+      "NetworkPolicy on what its pods may call. No policy says who may call it. " +
+      "Each printed apply line names the namespace: the " +
       "bundle's own for kubernetes, the Service's for knative. So each object in a knative " +
       "bundle's manifest states that namespace or none, since kubectl refuses one that states " +
       "another there, and another Knative Service in a file it names is another knative " +

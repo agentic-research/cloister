@@ -94,7 +94,8 @@ row here:
   amended 2026-12-05; this line said the bundle "has no `globalOutbound`, so
   `fetch()` is undefined", which workerd does not do);
 - Kubernetes has no such guarantee without a default-deny policy, which the
-  realizer emits.
+  realizer emits, for what a bundle's pods call since 2026-12-30
+  ([ADR-0070](0070-placements-and-channel-strength.md) §4).
 
 ### 2a. Realizers compose: a tree, not n peers
 

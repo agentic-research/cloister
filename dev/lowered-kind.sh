@@ -204,7 +204,7 @@ must_be_refused() { # <what> <namespace> <target> <host:port> [container]
     if refused "$said"; then break; fi
     sleep 2
   done
-  [ "$said" != "connected" ] || fail "$1: reached $4, which cluster.toml does not declare: the cluster is not enforcing the NetworkPolicy"
+  [ "$said" != "connected" ] || fail "$1: reached $4, which cluster.toml does not declare: no NetworkPolicy the cluster enforces refuses it"
   refused "$said" || fail "$1: the attempt to reach $4 could not be made, so nothing refused it: $said"
   # Refused once is not enough if it was a blip: it must stay refused.
   for _ in 1 2 3; do
