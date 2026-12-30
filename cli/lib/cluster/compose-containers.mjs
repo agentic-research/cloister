@@ -165,10 +165,24 @@ async function printLastLines(id, { exec, engine, log }) {
   for (const line of `${stdout}${stderr}`.split("\n").filter(Boolean)) log(`    | ${asciiText(line)}`);
 }
 
-/** Stop a container: why it could not be, or null. */
-async function stopContainer(id, service, { exec, engine }) {
-  const stopped = await exec(engine, ["stop", id]);
-  return stopped.status === 0 ? null : `${service} could not be stopped${said(stopped)}`;
+/**
+ * Stop containers, and then ask the engine what the project has. It is asked
+ * once for them all: it stops them side by side, and one that does not end when
+ * it is asked to is waited for before it is killed.
+ *
+ * @param {string[]} ids
+ * @param {object[]} rows the project's containers (projectContainers)
+ * @param {{exec: Function, engine: string, project: string}} asked
+ * @returns {Promise<{rows: object[], failures: string[]}>} the containers as
+ *   they are now, and why, where one of `ids` still runs or the engine does not say
+ */
+async function stopContainers(ids, rows, { exec, engine, project }) {
+  if (ids.length === 0) return { rows, failures: [] };
+  const stopped = await exec(engine, ["stop", ...ids]);
+  const now = await projectContainers({ exec, engine, project });
+  if ("refusal" in now) return { rows, failures: [now.refusal] };
+  const running = now.rows.filter((row) => row.State.Running && ids.includes(row.Id));
+  return { rows: now.rows, failures: running.length === 0 ? [] : [`${running.map((row) => labelsOf(row)[SERVICE_LABEL]).join(", ")} could not be stopped${said(stopped)}`] };
 }
 
 /** Remove a container that has ended, with its anonymous volumes: why it could not be, or null. */
@@ -205,8 +219,6 @@ export async function removeUndeclared(rows, services, { exec, engine, project, 
   const undeclared = new Map(rows.filter((row) => isCloisters(row) && !services.includes(labelsOf(row)[SERVICE_LABEL])).map((row) => [row.Id, row]));
   const going = rows.filter((row) => undeclared.has(row.Id) || (undeclared.has(joinedId(row)) && isCloisters(row))).sort(joinedFirst);
   if (going.length > 0) log(`cloister cluster ${command}: removing each container of a service cluster.compose.yaml no longer names, and what it wrote outside a declared state (ADR-0071):`);
-  const failures = [];
-  const gone = new Set();
   for (const row of going) {
     const service = labelsOf(row)[SERVICE_LABEL];
     const { how, failed } = row.State.Running ? { how: "running", failed: false } : ending(row);
@@ -214,11 +226,16 @@ export async function removeUndeclared(rows, services, { exec, engine, project, 
     const state = undeclared.has(row.Id) ? stateOf(row, project) : null;
     log(`  ${service}: ${how}${why}${state === null ? "" : `; its state stays, in ${state}`}`);
     if (failed) await printLastLines(row.Id, { exec, engine, log });
-    const failure = (row.State.Running ? await stopContainer(row.Id, service, { exec, engine }) : null) ?? await removeContainer(row.Id, service, { exec, engine });
+  }
+  const { rows: now, failures } = await stopContainers(going.filter((row) => row.State.Running).map((row) => row.Id), rows, { exec, engine, project });
+  const ended = new Set(now.filter((row) => !row.State.Running).map((row) => row.Id));
+  const gone = new Set();
+  for (const row of going.filter(({ Id }) => ended.has(Id))) {
+    const failure = await removeContainer(row.Id, labelsOf(row)[SERVICE_LABEL], { exec, engine });
     if (failure === null) gone.add(row.Id);
     else failures.push(failure);
   }
-  return { rows: rows.filter((row) => !gone.has(row.Id)), failures };
+  return { rows: now.filter((row) => !gone.has(row.Id)), failures };
 }
 
 /**
@@ -265,7 +282,7 @@ export async function removeNetworks(networks, { exec, engine, command, log }) {
  * @param {string[]} networks
  * @returns {Array<{id: string, service: string}>}
  */
-export function runningOn(rows, networks) {
+function runningOn(rows, networks) {
   const byId = new Map(rows.map((row) => [row.Id, row]));
   const on = (/** @type {object | undefined} */ row) => row !== undefined && networksOf(row).some((network) => networks.includes(network));
   return rows
@@ -315,19 +332,14 @@ export async function clearLastRun(rows, services, networks, { exec, compose, en
     .filter(({ id }) => !moved.some((one) => one.id === id));
   if (moved.length > 0) log(`cloister cluster up: stopping what runs on a network cluster.compose.yaml no longer names (ADR-0071): ${moved.map(({ service }) => service).join(", ")}`);
   for (const { service, why } of behind) log(`cloister cluster up: stopping ${service}: ${why} (ADR-0091 §3)`);
-  const stopping = [...moved, ...behind];
-  // The engine is asked once for them all, and then what became of each.
-  const stopped = stopping.length === 0 ? null : await exec(engine, ["stop", ...stopping.map(({ id }) => id)]);
-  const now = stopped === null ? { rows } : await projectContainers({ exec, engine, project });
-  if ("refusal" in now) return [now.refusal];
-  const isStopping = (/** @type {string} */ id) => stopping.some((one) => one.id === id);
-  const running = now.rows.filter((row) => row.State.Running && isStopping(row.Id));
-  if (running.length > 0) return [`${running.map((row) => labelsOf(row)[SERVICE_LABEL]).join(", ")} could not be stopped${said(stopped)}`];
-  const ended = endedRuns(now.rows, services);
+  const stopping = [...moved, ...behind].map(({ id }) => id);
+  const { rows: now, failures } = await stopContainers(stopping, rows, { exec, engine, project });
+  if (failures.length > 0) return failures;
+  const ended = endedRuns(now, services);
   if (ended.length > 0) log("cloister cluster up: removing each container that does not run, and what it wrote outside a declared state, for compose to make a new one (ADR-0078 §8):");
   for (const { id, service, how, failed } of ended) {
     log(`  ${service}: ${how}`);
-    if (failed && !isStopping(id)) await printLastLines(id, { exec, engine, log });
+    if (failed && !stopping.includes(id)) await printLastLines(id, { exec, engine, log });
     const failure = await removeContainer(id, service, { exec, engine });
     if (failure !== null) return [failure];
   }

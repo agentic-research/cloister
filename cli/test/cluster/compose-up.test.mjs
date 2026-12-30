@@ -16,7 +16,7 @@ import { test } from "node:test";
 import { parse as parseYaml } from "yaml";
 
 import {
-  IMAGE_LABELS, NO_SECRET, composeArgs, composeDrift, composeNames, composeServices, composeUp, contentTag, engineFor, previousRecords, resolveRunImages, staleTags,
+  IMAGE_LABELS, NO_SECRET, composeArgs, composeDrift, composeNames, composeServices, composeUp, contentTag, engineExec, engineFor, previousRecords, resolveRunImages, staleTags,
 } from "../../lib/cluster/compose-up.mjs";
 import { readCompose } from "../../lib/cluster/compose-file.mjs";
 import { generateClusterArtifacts } from "../../lib/cluster/generate.mjs";
@@ -342,6 +342,12 @@ test("before it starts compose, up removes each container the file no longer nam
     const kept = await run(more);
     assert.deepEqual({ code: kept.code, happened: kept.happened, left: kept.left, errors: kept.errors }, { code: 1, ...expected, errors: [`cloister cluster up: ${why}`, "cloister cluster up: nothing was started"] });
   }
+});
+
+test("what an engine command answers is read, or dropped where it is not to be, and its words are kept", async () => {
+  const command = ["-e", 'process.stdout.write("each value it reads"); process.stderr.write("why"); process.exitCode = 3;'];
+  assert.deepEqual(await engineExec(process.execPath, command), { status: 3, stdout: "each value it reads", stderr: "why", error: null });
+  assert.deepEqual(await engineExec(process.execPath, command, { stdout: "ignore" }), { status: 3, stdout: "", stderr: "why", error: null });
 });
 
 test("up has compose read the files it starts it with, as it starts it, and drops the answer, which holds each value", async (t) => {

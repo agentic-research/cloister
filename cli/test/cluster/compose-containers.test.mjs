@@ -203,7 +203,9 @@ test("what runs on a network that goes is stopped and removed, for compose to ma
       container("web", { networks: [stays, "proxy"] }),
       container("debug", { labels: ADDED, joins: "c-tool.http", NetworkSettings }),
     ];
-    assert.deepEqual(await cleared(rows, { networks: [gone] }), {
+    // The relay's networks are others now, so compose is about to replace it.
+    const hashes = { "tool.http": "another" };
+    assert.deepEqual(await cleared(rows, { hashes, networks: [gone] }), {
       kept: ["tool.http's container could not be removed (Error response from daemon: cannot remove container c-tool.http)"],
       asked: [
         HASHES, "docker stop c-router c-tool.http c-tool", LISTED, `docker container inspect ${rows.map((row) => row.Id).join(" ")}`,
@@ -212,7 +214,7 @@ test("what runs on a network that goes is stopped and removed, for compose to ma
       said: ["cloister cluster up: stopping what runs on a network cluster.compose.yaml no longer names (ADR-0071): router, tool.http, tool", REMOVING, "  tool: exit 137", "  router: exit 137", "  tool.http: exit 137"],
       left: ["c-tool.http", "c-batch", "c-web", "c-debug"],
     });
-    const cloisters = await cleared(rows.slice(0, -1), { networks: [gone] });
+    const cloisters = await cleared(rows.slice(0, -1), { hashes, networks: [gone] });
     assert.deepEqual([cloisters.kept, cloisters.left], [[], ["c-web"]]);
   }
   // Nothing of the cluster's is on it.
@@ -227,25 +229,31 @@ async function undeclared(containers, services, { exec = (e) => e.exec, command 
   assert.deepEqual(rows.map((row) => row.Id), e.left(), "what it says is left is");
   return { failures, asked: e.calls, said, left: e.left() };
 }
+/** How the engine is asked for `containers` again, once some of them have been stopped. */
+const again = (containers) => [LISTED, `docker container inspect ${containers.map((row) => row.Id).join(" ")}`];
 const noLongerNamed = (command) => `cloister cluster ${command}: removing each container of a service cluster.compose.yaml no longer names, and what it wrote outside a declared state (ADR-0071):`;
 
-test("each container of a service the file no longer names is removed, one that runs once it is stopped; what the file names, and what an operator added, is left (ADR-0071)", async () => {
+test("each container of a service the file no longer names is removed, those that run once one command has stopped them all; what the file names, and what an operator added, is left (ADR-0071)", async () => {
   const containers = [
     container("router"),
     container("tool.http", { state: ended(0), said: ["nobody asks for this\n", ""] }),
     container("idle", { said: ["nobody asks for this\n", ""] }),
     container("batch", { state: ended(1), said: ["", "panic: \u001b[31mno such file\n"] }),
+    container("web"),
     container("debug", { labels: ADDED }),
     container("batch", { Id: "c-batch-run-1", labels: ONE_OFF }),
   ];
   assert.deepEqual(await undeclared(containers, ["router"]), {
     failures: [],
-    asked: ["docker rm --volumes c-tool.http", "docker stop c-idle", "docker rm --volumes c-idle", "docker logs --tail 10 c-batch", "docker rm --volumes c-batch"],
-    said: [noLongerNamed("up"), "  tool.http: exit 0", "  idle: running", "  batch: exit 1", "    | panic: \\u001b[31mno such file"],
+    asked: [
+      "docker logs --tail 10 c-batch", "docker stop c-idle c-web", ...again(containers),
+      "docker rm --volumes c-tool.http", "docker rm --volumes c-idle", "docker rm --volumes c-batch", "docker rm --volumes c-web",
+    ],
+    said: [noLongerNamed("up"), "  tool.http: exit 0", "  idle: running", "  batch: exit 1", "    | panic: \\u001b[31mno such file", "  web: running"],
     left: ["c-router", "c-debug", "c-batch-run-1"],
   });
   assert.equal((await undeclared(containers, ["router"], { command: "down" })).said[0], noLongerNamed("down"));
-  assert.deepEqual(await undeclared(containers, ["router", "tool.http", "idle", "batch"]), { failures: [], asked: [], said: [], left: containers.map((row) => row.Id) });
+  assert.deepEqual(await undeclared(containers, ["router", "tool.http", "idle", "batch", "web"]), { failures: [], asked: [], said: [], left: containers.map((row) => row.Id) });
 });
 
 test("one that joined the network namespace of a container the file no longer names is removed before it, though the file still names it, and compose makes it anew (ADR-0071)", async () => {
@@ -254,7 +262,7 @@ test("one that joined the network namespace of a container the file no longer na
   const rows = [container("tool.http"), container("router"), container("tool", { joins: "c-tool.http", state: ended(143) }), container("tool.admin", { joins: "c-tool.http" })];
   assert.deepEqual(await undeclared(rows, ["router", "tool"]), {
     failures: [],
-    asked: ["docker rm --volumes c-tool", "docker stop c-tool.admin", "docker rm --volumes c-tool.admin", "docker stop c-tool.http", "docker rm --volumes c-tool.http"],
+    asked: ["docker stop c-tool.admin c-tool.http", ...again(rows), "docker rm --volumes c-tool", "docker rm --volumes c-tool.admin", "docker rm --volumes c-tool.http"],
     said: [noLongerNamed("up"), "  tool: exit 143, in the network namespace of tool.http", "  tool.admin: running", "  tool.http: running"],
     left: ["c-router"],
   });
@@ -262,12 +270,16 @@ test("one that joined the network namespace of a container the file no longer na
 
 test("what the engine does not stop or remove of them is said, and the rest goes all the same (ADR-0071)", async () => {
   const no = { status: 1, stdout: "", stderr: "Error: no\n" };
-  assert.deepEqual(await undeclared([container("idle", { unstoppable: true }), container("batch")], []), {
+  const [idle, batch] = [container("idle", { unstoppable: true }), container("batch")];
+  assert.deepEqual(await undeclared([idle, batch], []), {
     failures: ["idle could not be stopped (Error response from daemon: cannot stop container: c-idle)"],
-    asked: ["docker stop c-idle", "docker stop c-batch", "docker rm --volumes c-batch"],
+    asked: ["docker stop c-idle c-batch", ...again([idle, batch]), "docker rm --volumes c-batch"],
     said: [noLongerNamed("up"), "  idle: running", "  batch: running"],
     left: ["c-idle"],
   });
+  // One the engine does not say has ended is not removed.
+  const unsaid = await undeclared([container("idle"), container("batch", { state: ended(0) })], [], { exec: (e) => (bin, args) => (args[0] === "ps" ? no : e.exec(bin, args)) });
+  assert.deepEqual([unsaid.failures, unsaid.left], [["the engine does not say which containers shop has (Error: no)"], ["c-idle"]]);
   const kept = await undeclared([container("idle", { state: ended(0) }), container("batch", { state: ended(0) })], [], { exec: (e) => (bin, args) => (args.at(-1) === "c-idle" ? no : e.exec(bin, args)) });
   assert.deepEqual([kept.failures, kept.left], [["idle's container could not be removed (Error: no)"], ["c-idle"]]);
   // podman removes no container whose network namespace another has joined, and that one is the operator's.
