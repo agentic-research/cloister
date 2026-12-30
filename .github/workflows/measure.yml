@@ -9,38 +9,137 @@ concurrency:
   group: measure
   cancel-in-progress: true
 jobs:
-  kinds:
+  yaml:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-    - name: Kinds
+    - name: Make
       run: |
-        kind version; kubectl version --client
-        kind create cluster --name kinds --wait 120s 2>&1 | tail -2
-        kubectl --context kind-kinds version 2>&1 | tail -1
-        kubectl --context kind-kinds get --raw /openapi/v2 > /tmp/openapi.json
-        cat > /tmp/kinds.py <<'PY'
-        import json
-        defs = json.load(open("/tmp/openapi.json"))["definitions"]
-        WANTED = {"io.k8s.api.core.v1.PodSpec", "io.k8s.api.networking.v1.NetworkPolicySpec"}
-        def paths(name, at, seen):
-            d = defs[name]
-            for key, p in (d.get("properties") or {}).items():
-                ref = p.get("$ref") or (p.get("items") or {}).get("$ref") or (p.get("additionalProperties") or {}).get("$ref") if isinstance(p, dict) else None
-                if not ref: continue
-                target = ref.split("/")[-1]
-                if target in WANTED: yield ".".join(at + [key]), target.split(".")[-1]
-                elif target not in seen: yield from paths(target, at + [key], seen | {target})
-        count = 0
-        for name, d in sorted(defs.items()):
-            for g in d.get("x-kubernetes-group-version-kind", []):
-                if "properties" not in d or "metadata" not in d["properties"]: continue
-                for path, what in paths(name, [], {name}):
-                    count += 1
-                    print("RESULT", g["group"] or "core", g["version"], g["kind"], path, what)
-        print("RESULT", count, "places in", len(defs), "definitions")
+        mkdir -p /tmp/w && cat > /tmp/w/yaml_cases.py <<'PY'
+        # yaml_cases.py <directory>: one manifest a case; names.json says what each holds.
+        import json, os, sys
+
+        out = sys.argv[1]
+        os.makedirs(out, exist_ok=True)
+        HEAD = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: probe\n"
+        cases = []
+        def case(what, text): cases.append((what, text))
+        def value(text): case("value " + text, HEAD + "probe: " + text + "\n")
+        def key(text): case("key " + text, HEAD + "probe:\n  " + text + ": x\n")
+        def doc(what, text): case(what, text)
+
+        for v in """true True TRUE tRue false False yes Yes YES yEs no No NO on On ON off Off OFF y Y n N ~ null Null NULL
+        0 1 -0 010 0644 0o17 0O17 0x1F90 0X1F 0x_1F 0b11 0B11 -0b11 1_000 8_080 1__0 _1 1_ +5 -5 +0x10 08 09 0_7 00 007
+        1e3 1E3 1e_3 1.0 1. .5 +.5 -.5 1.5e3 1.5E+3 . .. .inf -.inf +.inf .Inf .INF .nan .NaN .NAN inf NaN Infinity 0x1p4 0x1.8p1 1_0.5 0.0 -0.0
+        1:20 22:22 1:20.5 190:20:30 2001-12-14 2001-12-14T21:59:43Z 2001-12-14t21:59:43.10-05:00 12:30:45
+        9007199254740991 9007199254740993 18446744073709551615 18446744073709551616 123456789012345678901234567890 1e400
+        = << - 8080""".split():
+            value(v)
+        for v in ["", '"yes"', "'yes'", "!!str 8080", "!!str yes", '!!int "8080"', "!!int 8080", '!!bool "yes"', "!!bool yes", "!!bool true", "!!float 3", "!!null ''",
+                  "!!binary aGk=", "!foo bar", "!<tag:yaml.org,2002:str> 5", "! 5", "!!timestamp 2001-12-14", "!!merge <<", "2001-12-14 21:59:43", "2001-12-14 21:59:43 +1", "8080 # comment", "a\n  b", "|\n  a\n  b", ">\n  a\n  b", "[1, yes, 0x10]", "{yes: no}",
+                  "!!set {a, b}", "!!omap [a: 1]", "!!seq [1]", "!!map {a: 1}", "1 2", "0x", "0b", "0o", "+", "0xg", "1e", "0.", "0_", "- ", "1,000", "\"\\x41\"", "\"\\/\"", "@a", "`a", "%a", "a: b", "a #b", "a#b", "'it''s'", "? a", "&x 5", "*x"]:
+            value(v)
+        for k in ["yes", "on", "y", "no", "true", "~", "null", "8080", "0x10", "010", "1.0", "1.50", "1e3", "-0", '"<<"', "'yes'", "!!str yes", "2001-12-14", "1:20", ".inf", "1_000", "? [a]\n  ", "? {a: b}\n  ", "9007199254740993", "18446744073709551616", "="]:
+            key(k)
+        BASE = HEAD + "base: &base {a: 1, b: 2}\nmore: &more {b: 3, c: 4}\n"
+        doc("merge first, then a key of its own", BASE + "probe:\n  <<: *base\n  b: 9\n")
+        doc("a key of its own, then the merge", BASE + "probe:\n  b: 9\n  <<: *base\n")
+        doc("a list of merges", BASE + "probe:\n  <<: [*base, *more]\n")
+        doc("a list of merges the other way", BASE + "probe:\n  <<: [*more, *base]\n")
+        doc("two merge keys", BASE + "probe:\n  <<: *base\n  <<: *more\n")
+        doc("two merge keys the other way", BASE + "probe:\n  <<: *more\n  <<: *base\n")
+        doc("a merge of a map written there", HEAD + "probe:\n  <<: {a: 1}\n  b: 2\n")
+        doc("a merge of a list that holds a map written there", BASE + "probe:\n  <<: [{b: 7}, *base]\n")
+        doc("a merge of a map that merges", BASE + "mid: &mid\n  <<: *base\n  b: 5\nprobe:\n  <<: *mid\n")
+        doc("a merge of a map that merges, over its own", BASE + "mid: &mid\n  b: 5\n  <<: *base\nprobe:\n  <<: *mid\n")
+        doc("a merge of a scalar", HEAD + "probe:\n  <<: 5\n")
+        doc("a merge of null", HEAD + "probe:\n  <<: ~\n  a: 1\n")
+        doc("a merge of an empty list", HEAD + "probe:\n  <<: []\n  a: 1\n")
+        doc("a quoted merge key", BASE + "probe:\n  \"<<\": *base\n")
+        doc("a tagged merge key", BASE + "probe:\n  !!merge <<: *base\n")
+        doc("a merge in a flow map", BASE + "probe: {<<: *base, b: 9}\n")
+        doc("a merge at the top", BASE + "<<: *base\nprobe: 1\n")
+        doc("a merge of a sequence's map", HEAD + "base: &base {a: 1}\nprobe:\n  - <<: *base\n    b: 2\n  - <<: *base\n")
+        doc("a merge of a map with a key that is a boolean", HEAD + "base: &base {yes: 1}\nprobe:\n  <<: *base\n  \"true\": 2\n")
+        doc("a key written twice", HEAD + "probe:\n  a: 1\n  a: 2\n")
+        doc("two keys one text to Go", HEAD + "probe:\n  yes: 1\n  \"true\": 2\n")
+        doc("a number key written two ways", HEAD + "probe:\n  8080: 1\n  \"8080\": 2\n")
+        doc("a top key written twice", HEAD + "probe: 1\nprobe: 2\n")
+        doc("an alias", BASE + "probe: *base\n")
+        doc("an anchor given twice", HEAD + "one: &x 1\ntwo: &x 2\nprobe: *x\n")
+        doc("an anchor of another document", "apiVersion: v1\nkind: ConfigMap\nmetadata: &m\n  name: probe\n---\napiVersion: v1\nkind: ConfigMap\nmetadata: *m\nprobe: 1\n")
+        doc("%YAML 1.1", "%YAML 1.1\n---\n" + HEAD + "probe: [yes, 010, 0o10]\n")
+        doc("%YAML 1.2", "%YAML 1.2\n---\n" + HEAD + "probe: [yes, 010, 0o10]\n")
+        doc("%TAG", "%TAG !e! tag:example.com,2000:\n---\n" + HEAD + "probe: !e!foo bar\n")
+        doc("two documents", HEAD + "probe: 1\n---\n" + HEAD.replace("probe", "second") + "probe: 2\n")
+        doc("a document of comments", "# nothing\n---\n" + HEAD + "probe: 1\n---\n# nothing\n")
+        doc("a document end, then another with no start", HEAD + "probe: 1\n...\n" + HEAD.replace("name: probe", "name: second") + "probe: 2\n")
+        doc("a start with text on its line", "--- # first\n" + HEAD + "probe: 1\n")
+        doc("a start with a tag on its line", "--- !foo\n" + HEAD + "probe: 1\n")
+        doc("a separator with spaces after", HEAD + "probe: 1\n---   \n" + HEAD.replace("name: probe", "name: second") + "probe: 2\n")
+        doc("a separator with a value on its line", HEAD + "probe: 1\n--- {apiVersion: v1, kind: ConfigMap, metadata: {name: second}, probe: 2}\n")
+        doc("a line of four dashes", HEAD + "probe: 1\n----\n")
+        doc("a separator within a block scalar", HEAD + "probe: |\n  a\n  ---\n  b\n")
+        doc("a separator within a quoted scalar", HEAD + "probe: \"a\n---\n  b\"\n")
+        doc("a byte order mark", "\ufeff" + HEAD + "probe: 1\n")
+        doc("CRLF", (HEAD + "probe: |\n  a\n  b\nmore: yes\n").replace("\n", "\r\n"))
+        doc("CR alone", (HEAD + "probe: 1\n").replace("\n", "\r"))
+        J = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "probe"}, "probe": 1}
+        doc("JSON", json.dumps(J) + "\n")
+        doc("JSON, with tabs", json.dumps(J, indent="\t") + "\n")
+        doc("two JSON objects, one after the other", json.dumps(J) + "\n" + json.dumps({**J, "metadata": {"name": "second"}, "probe": 2}) + "\n")
+        doc("two JSON objects with a separator", json.dumps(J) + "\n---\n" + json.dumps({**J, "metadata": {"name": "second"}, "probe": 2}) + "\n")
+        doc("JSON, then YAML", json.dumps(J) + "\n---\n" + HEAD.replace("name: probe", "name: second") + "probe: yes\n")
+        doc("JSON with a key written twice", '{"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "probe"}, "probe": 1, "probe": 2}\n')
+        doc("JSON with a slash escaped", '{"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "probe"}, "probe": "a\\/b"}\n')
+        doc("JSON with a surrogate pair", '{"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "probe"}, "probe": "\\ud83d\\ude00"}\n')
+        doc("JSON with a merge key", '{"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "probe"}, "probe": {"<<": {"a": 1}}}\n')
+        doc("a flow map that is no JSON", '{apiVersion: v1, kind: ConfigMap, metadata: {name: probe}, probe: yes}\n')
+        for name, ch in [("NEL", "\u0085"), ("LS", "\u2028"), ("PS", "\u2029"), ("DEL", "\u007f"), ("NUL", "\u0000"), ("FF", "\u000c"), ("NBSP", "\u00a0"), ("U+FFFE", "\ufffe"), ("BOM within", "\ufeff")]:
+            doc(name + " in a comment, then a key", HEAD + "probe: 1 # a" + ch + "more: 2\n")
+            doc(name + " in a plain scalar", HEAD + "probe: a" + ch + "b\n")
+            doc(name + " in a quoted scalar", HEAD + 'probe: "a' + ch + 'b"\n')
+        doc("a tab after the colon", HEAD + "probe:\t1\n")
+        doc("a tab before a comment", HEAD + "probe: 1\t# a\n")
+        doc("a tab for indentation", HEAD + "probe:\n\ta: 1\n")
+        doc("a list not indented", HEAD + "probe:\n- 1\n- yes\n")
+        doc("an empty list item", HEAD + "probe:\n- \n- 1\n")
+        doc("a key with no space after its colon", HEAD + "probe: {a:1}\n")
+        doc("a quoted key with no space after its colon", HEAD + 'probe: {"a":1}\n')
+        doc("a top-level list", "- " + HEAD.replace("\n", "\n  ").rstrip() + "\n")
+        doc("a scalar for a document", "5\n---\n" + HEAD + "probe: 1\n")
+        doc("a null document, written", "null\n---\n" + HEAD + "probe: 1\n")
+        doc("a document that is the text --- alone", "---\n---\n" + HEAD + "probe: 1\n")
+
+        names = {}
+        for i, (what, text) in enumerate(cases):
+            # surrogatepass: a case may hold what no text should.
+            with open(os.path.join(out, f"{i:03d}.yaml"), "w", newline="", encoding="utf-8") as f: f.write(text)
+            names[f"{i:03d}"] = what
+        json.dump(names, open(os.path.join(out, "names.json"), "w"), ensure_ascii=False)
+        print(len(cases), "cases")
         PY
-        python3 -I /tmp/kinds.py
-        kubectl --context kind-kinds create replicationcontroller x 2>&1 | head -2 || true
-        kubectl --context kind-kinds explain replicationcontroller.spec.template 2>&1 | head -12 | sed 's/^/RESULT explain: /'
-        kubectl --context kind-kinds explain podtemplate 2>&1 | head -12 | sed 's/^/RESULT explain: /'
+        python3 -I /tmp/w/yaml_cases.py /tmp/w/cases
+    - name: Read
+      run: |
+        kubectl version --client
+        kind create cluster --name yaml --wait 120s 2>&1 | tail -2
+        cat > /tmp/w/read.py <<'PY'
+        import json, subprocess, sys
+        from concurrent.futures import ThreadPoolExecutor
+        names = json.load(open("/tmp/w/cases/names.json"))
+        def one(i):
+            r = subprocess.run(["kubectl", "--context", "kind-yaml", "create", "--dry-run=client", "--validate=false", "-o", "json", "-f", f"/tmp/w/cases/{i}.yaml"], capture_output=True, text=True, timeout=60)
+            if r.returncode != 0: return i, {"status": r.returncode, "said": r.stderr.strip()[:400]}
+            objs, at, dec = [], 0, json.JSONDecoder(parse_int=str, parse_float=str)
+            text = r.stdout
+            while text[at:].strip():
+                while text[at].isspace(): at += 1
+                obj, at = dec.raw_decode(text, at); objs.append(obj)
+            if len(objs) == 1 and objs[0].get("kind") == "List": objs = objs[0]["items"]
+            return i, {"status": 0, "read": [{"name": o["metadata"].get("name"), **{k: v for k, v in o.items() if k in ("probe", "more", "a", "b", "<<")}} for o in objs], "stderr": r.stderr.strip()[:200]}
+        with ThreadPoolExecutor(6) as pool:
+            for i, got in pool.map(one, sorted(names)):
+                print("RESULT", json.dumps({"i": i, "what": names[i], **got}, ensure_ascii=True))
+        PY
+        python3 -I /tmp/w/read.py
