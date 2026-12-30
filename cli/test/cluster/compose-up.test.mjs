@@ -16,7 +16,7 @@ import { test } from "node:test";
 import { parse as parseYaml } from "yaml";
 
 import {
-  IMAGE_LABELS, NO_SECRET, composeDrift, composeServices, composeUp, contentTag, engineFor, previousRecords, resolveRunImages, staleTags,
+  IMAGE_LABELS, NO_SECRET, composeArgs, composeDrift, composeProject, composeServices, composeUp, contentTag, engineFor, previousRecords, resolveRunImages, staleTags,
 } from "../../lib/cluster/compose-up.mjs";
 import { readCompose } from "../../lib/cluster/compose-file.mjs";
 import { generateClusterArtifacts } from "../../lib/cluster/generate.mjs";
@@ -29,6 +29,14 @@ const hex = (c) => c.repeat(64);
 const ID_A = `sha256:${hex("a")}`;
 const ID_B = `sha256:${hex("b")}`;
 const MANIFEST = `sha256:${hex("c")}`;
+
+test("a compose command names the project the cluster's file names, which compose reads after COMPOSE_PROJECT_NAME (ADR-0078 §7)", () => {
+  assert.equal(composeProject("name: shop\nservices: {}\n"), "shop");
+  assert.deepEqual(composeArgs("shop", "/c/cluster.compose.yaml"), ["-p", "shop", "-f", "/c/cluster.compose.yaml"]);
+  // Compose names the project of a file that names none.
+  for (const text of ["services: {}\n", 'name: ""\nservices: {}\n', ""]) assert.equal(composeProject(text), null, text);
+  assert.deepEqual(composeArgs(null, "/c/cluster.compose.yaml"), ["-f", "/c/cluster.compose.yaml"]);
+});
 
 test("the engine is the one the compose command drives", () => {
   assert.equal(engineFor(["docker", "compose"]), "docker");
@@ -213,8 +221,8 @@ test("up starts the committed file with an override that pins and records each i
     const code = await composeUp({ root, file, compose: ["docker", "compose"], detach: true }, { exec: e.exec, spawn, log: (l) => logs.push(l), errLog: (l) => logs.push(l), env: {} });
     assert.equal(code, 0);
     // The committed file first, so the cluster root stays the project directory.
-    assert.deepEqual(seen.args.slice(0, 4), ["compose", "-f", file, "-f"]);
-    assert.deepEqual(seen.args.slice(5), ["up", "-d"]);
+    assert.deepEqual(seen.args.slice(0, 6), ["compose", "-p", "shop", "-f", file, "-f"]);
+    assert.deepEqual(seen.args.slice(7), ["up", "-d"]);
     assert.equal(seen.cwd, root);
     const override = parseYaml(seen.overrideText);
     assert.deepEqual(override.services.router, {
@@ -275,8 +283,8 @@ test("up asks compose what it is about to replace of the files it starts it with
     const asked = [];
     const exec = (bin, args, options) => {
       if (args.at(-2) === "--hash") {
-        const override = args[4];
-        assert.deepEqual([bin, ...args], ["docker", "compose", "-f", file, "-f", override, "config", "--hash", "*"]);
+        const override = args[6];
+        assert.deepEqual([bin, ...args], ["docker", "compose", "-p", "shop", "-f", file, "-f", override, "config", "--hash", "*"]);
         asked.push({ override, runs: parseYaml(readFileSync(override, "utf8")).services["router.http"].image, cwd: options.cwd, secret: options.env.SHOP_RECEIPT_KEY });
       }
       return e.exec(bin, args);
@@ -392,7 +400,7 @@ async function upOnWorkspace(env, { config = (text, given) => JSON.stringify(rea
     rmSync(root, { recursive: true, force: true });
   }
 }
-const CONFIG = { line: "docker compose -f ROOT/cluster.compose.yaml config", cwd: "ROOT" };
+const CONFIG = { line: "docker compose -p shop -f ROOT/cluster.compose.yaml config", cwd: "ROOT" };
 const INFO = { line: "docker info --format {{json .}}" };
 const rootless = JSON.stringify({ host: { kernel: release(), security: { rootless: true } } });
 
@@ -402,7 +410,7 @@ test("a bundle given the workspace is started as its owner, whom the engine is a
   assert.deepEqual({ code, errors, asked }, { code: 0, errors: [], asked: [CONFIG, INFO] });
   assert.deepEqual(seen.env, { ...env, CLOISTER_WORKSPACE_USER: "0:0" });
   assert.ok(lines.includes("cloister cluster up: workspace ROOT, given to router as 0:0, who is you to a rootless engine (ADR-0078 §3)"), lines.join("\n"));
-  assert.match(lines.at(-1), /^cloister cluster up: CLOISTER_WORKSPACE_USER=0:0 docker compose -f ROOT\/cluster\.compose\.yaml -f .* up -d$/);
+  assert.match(lines.at(-1), /^cloister cluster up: CLOISTER_WORKSPACE_USER=0:0 docker compose -p shop -f ROOT\/cluster\.compose\.yaml -f .* up -d$/);
 });
 
 test("an operator who has set the user has chosen, and the engine is not asked", async () => {
@@ -716,14 +724,14 @@ test("SIGTERM while compose runs stops the cluster with compose stop at once, ne
     assert.deepEqual(verbs(s), ["stop"]);
     const [stop] = s.ran;
     assert.equal(stop.bin, "docker");
-    assert.deepEqual(stop.args, ["compose", "-f", join(root, "cluster.compose.yaml"), "stop"]);
+    assert.deepEqual(stop.args, ["compose", "-p", "shop", "-f", join(root, "cluster.compose.yaml"), "stop"]);
     assert.equal(stop.options.cwd, root);
     assert.equal(stop.options.detached, true, "in a group of its own, with no terminal");
     up.end(0);
     assert.equal(await run, 143);
     assert.deepEqual(verbs(s), ["stop"], "stopped once");
     assert.equal(s.stderr.text, " Container shop-router-1  Stopped\n", "what compose stop says is passed on");
-    assert.deepEqual(errors, [`cloister cluster up: SIGTERM: stopping the cluster: docker compose -f ${join(root, "cluster.compose.yaml")} stop`]);
+    assert.deepEqual(errors, [`cloister cluster up: SIGTERM: stopping the cluster: docker compose -p shop -f ${join(root, "cluster.compose.yaml")} stop`]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -761,7 +769,7 @@ test("Ctrl-C, which compose hears too, is left to compose; up stops what it left
     assert.deepEqual(verbs(s), ["stop"]);
     assert.deepEqual(errors, [
       "cloister cluster up: SIGINT: compose stops the cluster on Ctrl-C; waiting for compose (pid 4242)",
-      `cloister cluster up: compose has ended: stopping the cluster: docker compose -f ${join(root, "cluster.compose.yaml")} stop`,
+      `cloister cluster up: compose has ended: stopping the cluster: docker compose -p shop -f ${join(root, "cluster.compose.yaml")} stop`,
     ]);
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -780,8 +788,8 @@ test("a second signal stops the cluster when compose has not, and says what up w
     assert.deepEqual(verbs(s), ["stop"]);
     const file = join(root, "cluster.compose.yaml");
     assert.deepEqual(errors.slice(1), [
-      `cloister cluster up: SIGINT again: stopping the cluster: docker compose -f ${file} stop`,
-      `cloister cluster up: SIGINT again: waiting for compose (pid 4242) and docker compose -f ${file} stop. A third signal kills the cluster (docker compose -f ${file} kill)`,
+      `cloister cluster up: SIGINT again: stopping the cluster: docker compose -p shop -f ${file} stop`,
+      `cloister cluster up: SIGINT again: waiting for compose (pid 4242) and docker compose -p shop -f ${file} stop. A third signal kills the cluster (docker compose -p shop -f ${file} kill)`,
     ]);
     up.end(0);
     s.held.get("stop").end(0);
@@ -807,8 +815,8 @@ test("a third signal kills the cluster and ends up's own stop; up waits for comp
     assert.equal(await run, 1);
     const file = join(root, "cluster.compose.yaml");
     assert.deepEqual(errors.slice(2), [
-      `cloister cluster up: SIGTERM again: killing the cluster: docker compose -f ${file} kill. A fourth signal stops the wait`,
-      `cloister cluster up: ended docker compose -f ${file} stop, as the cluster is killed`,
+      `cloister cluster up: SIGTERM again: killing the cluster: docker compose -p shop -f ${file} kill. A fourth signal stops the wait`,
+      `cloister cluster up: ended docker compose -p shop -f ${file} stop, as the cluster is killed`,
       "cloister cluster up: killed the cluster",
     ]);
   } finally {
@@ -830,11 +838,11 @@ test("a fourth signal stops the wait: up ends its kill, leaves compose, and ends
     assert.equal(up.unrefed, true, "up does not wait for compose to end");
     const file = join(root, "cluster.compose.yaml");
     assert.deepEqual(errors.slice(-5), [
-      `cloister cluster up: SIGINT again: killing the cluster: docker compose -f ${file} kill. A fourth signal stops the wait`,
-      `cloister cluster up: ended docker compose -f ${file} stop, as the cluster is killed`,
-      `cloister cluster up: SIGINT again: no longer waiting for compose (pid 4242) and docker compose -f ${file} kill`,
-      `cloister cluster up: ended docker compose -f ${file} kill, as up no longer waits for it`,
-      `cloister cluster up: the cluster may still be running: \`docker compose -f ${file} ps\` shows what runs`,
+      `cloister cluster up: SIGINT again: killing the cluster: docker compose -p shop -f ${file} kill. A fourth signal stops the wait`,
+      `cloister cluster up: ended docker compose -p shop -f ${file} stop, as the cluster is killed`,
+      `cloister cluster up: SIGINT again: no longer waiting for compose (pid 4242) and docker compose -p shop -f ${file} kill`,
+      `cloister cluster up: ended docker compose -p shop -f ${file} kill, as up no longer waits for it`,
+      `cloister cluster up: the cluster may still be running: \`docker compose -p shop -f ${file} ps\` shows what runs`,
     ]);
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -853,8 +861,8 @@ test("a kill that fails stops the wait, and up ends with 1, saying what may stil
     assert.equal(up.unrefed, true);
     const file = join(root, "cluster.compose.yaml");
     assert.deepEqual(errors.slice(-2), [
-      `cloister cluster up: docker compose -f ${file} kill exited 1`,
-      `cloister cluster up: the cluster may still be running: \`docker compose -f ${file} ps\` shows what runs`,
+      `cloister cluster up: docker compose -p shop -f ${file} kill exited 1`,
+      `cloister cluster up: the cluster may still be running: \`docker compose -p shop -f ${file} ps\` shows what runs`,
     ]);
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -935,8 +943,8 @@ test("a stop that fails ends up with 1, and says how to see what may still run",
     assert.equal(await run, 1);
     const file = join(root, "cluster.compose.yaml");
     assert.deepEqual(errors.slice(1), [
-      `cloister cluster up: docker compose -f ${file} stop exited 1`,
-      `cloister cluster up: the cluster may still be running: \`docker compose -f ${file} ps\` shows what runs`,
+      `cloister cluster up: docker compose -p shop -f ${file} stop exited 1`,
+      `cloister cluster up: the cluster may still be running: \`docker compose -p shop -f ${file} ps\` shows what runs`,
     ]);
   } finally {
     rmSync(root, { recursive: true, force: true });

@@ -150,6 +150,11 @@ declaration, by the functions the resolver writes it with (ADR-0026, amended
   so `cluster up` removes each that has, and compose makes a new one
   (`clearLastRun`, `cli/lib/cluster/compose-containers.mjs`). What a bundle
   needs from one run to the next is its `state`, never a file it left behind.
+- **A cluster's project under compose is its name** (ADR-0078 §7). Compose reads
+  `COMPOSE_PROJECT_NAME` before the name the file gives, so each compose command
+  about a cluster begins with `composeArgs`
+  (`cli/lib/cluster/compose-up.mjs`), and the containers cloister reads are that
+  project's.
 - **A bundle given the workspace runs as the workspace's owner under compose**
   (ADR-0078 §3, amended 2026-12-27): `cluster up` asks the engine which user of
   a container that is, and refuses by name where none is

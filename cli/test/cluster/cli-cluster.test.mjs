@@ -258,6 +258,25 @@ test("down PRESERVES volumes unless --destroy is passed", async (t) => {
   assert.ok(seen.includes("-v"), "--destroy must opt in explicitly");
 });
 
+test("down takes down the project the cluster's file names, whatever COMPOSE_PROJECT_NAME says (ADR-0078 §7)", async (t) => {
+  const d = clusterDir(t);
+  const file = join(d, "cluster.compose.yaml");
+  const down = async (text) => {
+    writeFileSync(file, text);
+    let seen = null;
+    const fake = (bin, argv) => {
+      seen = [bin, ...argv];
+      return { on: (e, cb) => { if (e === "close") queueMicrotask(() => cb(0)); } };
+    };
+    const lines = [];
+    assert.equal(await main(["down", "--dir", d], { spawn: fake, composeCmd: ["docker", "compose"], log: (l) => lines.push(l), env: { COMPOSE_PROJECT_NAME: "another" } }), 0);
+    assert.equal(lines[0], `cloister cluster down: ${seen.join(" ")}`);
+    return seen;
+  };
+  assert.deepEqual(await down("name: shop\nservices: {}\n"), ["docker", "compose", "-p", "shop", "-f", file, "down"]);
+  assert.deepEqual(await down("services: {}\n"), ["docker", "compose", "-f", file, "down"]);
+});
+
 test("down gives compose no secret: each variable the file requires is set to a text that says so", async (t) => {
   // Compose reads the whole file before it takes anything down and refuses
   // while a variable the file requires is unset, so without this `down` would
