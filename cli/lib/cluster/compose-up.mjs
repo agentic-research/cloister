@@ -41,8 +41,7 @@
 //
 // Before it starts compose, it clears what the last run left: a container that
 // does not run is removed, and compose makes a new one (`clearLastRun`,
-// ADR-0078 §8). So is one that runs in the network namespace of a container
-// compose is about to replace (ADR-0091 §3).
+// ADR-0078 §8).
 //
 // A bundle given the operator's workspace runs as the workspace's owner, whom
 // `up` gives compose by CLOISTER_WORKSPACE_USER where the operator has not
@@ -486,8 +485,6 @@ export async function composeUp({ root, file, compose, detach, locked = false },
   const givenUp = new Promise((resolve) => { giveUp = () => resolve(null); });
   /** @type {{env: Record<string, string | undefined>, required: string[]}} */
   let quiet = { env, required: [] };
-  /** The directory of the run's files, once it has any. */
-  let runDir = /** @type {string | null} */ (null);
 
   const shown = (/** @type {string} */ verb) => [...compose, "-f", file, verb].join(" ");
   const composeShown = () => `compose (pid ${child?.pid ?? "unknown"})`;
@@ -637,7 +634,7 @@ export async function composeUp({ root, file, compose, detach, locked = false },
 
     const exec = deps.exec ?? engineExec;
     const query = (/** @type {string} */ bin, /** @type {string[]} */ args, more = {}) => exec(bin, args, { stop: engineStop.signal, ...more });
-    let previous, resolved, failures, workspace, override;
+    let previous, resolved, failures, workspace;
     try {
       workspace = await workspaceRun(text, {
         root,
@@ -650,18 +647,12 @@ export async function composeUp({ root, file, compose, detach, locked = false },
         ({ resolved, failures } = await resolveRunImages(services, { exec: query, engine }));
       }
       if (failures.length === 0) {
-        runDir = mkdtempSync(join(deps.tmpdir ?? tmpdir(), "cloister-up-"));
-        override = join(runDir, "images.compose.yaml");
-        writeFileSync(override, runOverride(resolved), { mode: 0o600 });
         const last = await projectContainers({ exec: query, engine, project });
         if ("refusal" in last) {
           failures = [last.refusal];
         } else {
           previous = previousRecords(last.rows);
-          // Asked of the files compose is started with. Its answer holds no
-          // value of theirs, and it is given no secret all the same.
-          const asked = (/** @type {string[]} */ args) => query(compose[0], [...compose.slice(1), "-f", file, "-f", override, ...args], { cwd: root, env: quiet.env });
-          failures = await clearLastRun(last.rows, services, { exec: query, compose: asked, engine, project, log });
+          failures = await clearLastRun(last.rows, services, { exec: query, engine, project, log });
         }
       }
     } catch (error) {
@@ -675,8 +666,11 @@ export async function composeUp({ root, file, compose, detach, locked = false },
       return 1;
     }
 
+    const runDir = mkdtempSync(join(deps.tmpdir ?? tmpdir(), "cloister-up-"));
     let status;
     try {
+      const override = join(runDir, "images.compose.yaml");
+      writeFileSync(override, runOverride(resolved), { mode: 0o600 });
       const composeArgs = ["-f", file, "-f", override, "up", ...(detach ? ["-d"] : [])];
       log("cloister cluster up: images, resolved now (ADR-0083 §4):");
       for (const line of describeRun(resolved, previous)) log(line);
@@ -737,6 +731,7 @@ export async function composeUp({ root, file, compose, detach, locked = false },
     } finally {
       phase = "cleanup";
       engineStop = new AbortController();
+      rmSync(runDir, { recursive: true, force: true });
     }
 
     const stale = staleTags(resolved, previous);
@@ -755,7 +750,6 @@ export async function composeUp({ root, file, compose, detach, locked = false },
     }
     return status;
   } finally {
-    if (runDir !== null) rmSync(runDir, { recursive: true, force: true });
     listening.release();
     out.off("error", outFailed);
     err.off("error", errFailed);
