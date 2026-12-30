@@ -7,9 +7,9 @@ permissions:
 env:
   IMG: mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c
 jobs:
-  move:
+  relay:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 14
     strategy:
       fail-fast: false
       matrix:
@@ -25,78 +25,44 @@ jobs:
           for v in v2.20.3 v2.27.3 v2.30.3 v2.33.1 v2.39.4; do
             curl -sSfL -o "$RUNNER_TEMP/c/$v" "https://github.com/docker/compose/releases/download/$v/docker-compose-linux-x86_64" && chmod +x "$RUNNER_TEMP/c/$v" || echo "no $v"
           done
-      - name: A cluster on open networks is given internal ones of other names
+      - name: A relay whose networks change, under a bundle that joined it
         run: |
           docker pull -q "$IMG" > /dev/null || true
           mkdir -p "$RUNNER_TEMP/p"; cd "$RUNNER_TEMP/p"
-          cat > look.py <<'PY'
-          import socket, sys, urllib.request
-          s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-          try: s.connect(("192.0.2.1", 9)); route = "a route out"
-          except OSError as e: route = e.strerror
-          t = socket.socket(); t.settimeout(4)
-          try: t.connect(("1.1.1.1", 443)); out = "OPEN"
-          except Exception as e: out = str(e)
-          try: name = socket.getaddrinfo("github.com", 443)[0][4][0]; name = "a name outside is looked up"
-          except Exception as e: name = str(e)
-          peers = []
-          for peer in sys.argv[1:]:
-              try: peers.append(peer + ":" + str(urllib.request.urlopen("http://" + peer + ":8000/", timeout=4).status))
-              except Exception as e: peers.append(peer + ":" + str(getattr(e, "reason", e)))
-          print(route, "|", out, "|", name, "|", " ".join(peers))
-          PY
-          cat > old.yaml <<YAML
-          name: NAME
+          file() {
+            cat > "$1" <<YAML
+          name: $2
           services:
-            gw: { image: "$IMG", command: ["python3", "-m", "http.server", "8000"], networks: ["edge-gw-tool", "edge-gw-web"], ports: ["127.0.0.1:18100:8000"] }
-            web: { image: "$IMG", command: ["python3", "-m", "http.server", "8000"], networks: ["edge-gw-web"] }
-            tool.http: { image: "$IMG", command: ["python3", "-m", "http.server", "8000"], networks: { "edge-gw-tool": { aliases: ["tool"] } } }
-            tool: { image: "$IMG", command: ["python3", "-c", "import time; time.sleep(900)"], network_mode: "service:tool.http" }
-            idle: { image: "$IMG", command: ["python3", "-c", "import time; time.sleep(900)"], networks: ["solo-idle"] }
-            calls: { image: "$IMG", command: ["python3", "-c", "import time; time.sleep(900)"], networks: ["solo-calls"] }
+            tool.http: { image: "$IMG", command: ["python3", "-m", "http.server", "8000"], networks: { "$3": { aliases: ["tool"] } } }
+            tool: { image: "$IMG", command: ["python3", "-m", "http.server", "8001"], network_mode: "service:tool.http" }
           networks:
-            edge-gw-web: { driver: bridge }
-            edge-gw-tool: { driver: bridge }
-            solo-idle: { driver: bridge }
-            solo-calls: { driver: bridge }
+            "$3": { driver: bridge, internal: $4 }
           YAML
-          cat > new.yaml <<YAML
-          name: NAME
-          services:
-            gw: { image: "$IMG", command: ["python3", "-m", "http.server", "8000"], networks: ["between.gw.tool", "between.gw.web", "published.gw"], ports: ["127.0.0.1:18100:8000"] }
-            web: { image: "$IMG", command: ["python3", "-m", "http.server", "8000"], networks: ["between.gw.web"] }
-            tool.http: { image: "$IMG", command: ["python3", "-m", "http.server", "8000"], networks: { "between.gw.tool": { aliases: ["tool"] } } }
-            tool: { image: "$IMG", command: ["python3", "-c", "import time; time.sleep(900)"], network_mode: "service:tool.http" }
-            idle: { image: "$IMG", command: ["python3", "-c", "import time; time.sleep(900)"], networks: ["alone.idle"] }
-            calls: { image: "$IMG", command: ["python3", "-c", "import time; time.sleep(900)"], networks: ["outside.calls"] }
-          networks:
-            between.gw.web: { driver: bridge, internal: true }
-            between.gw.tool: { driver: bridge, internal: true }
-            published.gw: { driver: bridge }
-            alone.idle: { driver: bridge, internal: true }
-            outside.calls: { driver: bridge }
-          YAML
-          state() {
-            for s in gw web tool.http tool idle calls; do
-              id=$($run -f c.yaml ps -a -q $s 2> /dev/null | head -1)
-              [ -z "$id" ] && { echo "  $s: no container"; continue; }
-              echo "  $s: $(docker inspect "$id" --format '{{.State.Status}} on {{range $n, $x := .NetworkSettings.Networks}}{{$n}} {{end}}')"
-            done
           }
-          look() {
-            $run -f c.yaml exec -T gw python3 - web tool < look.py 2>&1 | tail -1 | sed 's/^/  gw    /'
-            for s in web tool.http tool idle calls; do $run -f c.yaml exec -T $s python3 - < look.py 2>&1 | tail -1 | sed "s/^/  $s    /"; done
-            echo "  from the host: $(curl -s -m 4 -o /dev/null -w '%{http_code}' http://127.0.0.1:18100/)"
+          ns() { $run -f c.yaml exec -T "$1" python3 -c 'import os; print(os.readlink("/proc/self/ns/net"))' 2>&1 | tail -1; }
+          said() {
+            a=$(ns tool.http); b=$(ns tool)
+            if [ "$a" = "$b" ]; then echo "  $1: the two share one network namespace"; else echo "  $1: relay $a, bundle $b"; fi
           }
+          label() { docker inspect "$($run -f c.yaml ps -a -q tool.http | head -1)" --format '{{index .Config.Labels "com.docker.compose.config-hash"}}'; }
           for c in $(ls "$RUNNER_TEMP/c") installed; do
             if [ $c = installed ]; then run="docker compose"; else run="$RUNNER_TEMP/c/$c"; fi
-            n=$(echo $c | tr -d .)
+            n=rl$(echo $c | tr -d .)
             echo "════ $c: $($run version --short 2>&1 | tail -1)"
-            sed "s/NAME/mv$n/" old.yaml > c.yaml; $run -f c.yaml up -d > first.txt 2>&1 || { echo "first up failed"; tail -3 first.txt; }
-            sed "s/NAME/mv$n/" new.yaml > c.yaml; $run -f c.yaml up -d > second.txt 2>&1 && echo "second up: 0" || { echo "second up: failed"; tail -4 second.txt; }
-            sleep 2
-            state; look
-            $run -f c.yaml up -d > third.txt 2>&1 && echo "third up: 0, $(grep -c -i -E 'recreate|created|started' third.txt || true) lines of change" || echo "third up: failed"
-            $run -f c.yaml down -t 1 > /dev/null 2>&1 || true
-            echo "  left: $(docker network ls --format '{{.Name}}' | grep "mv$n" | tr '\n' ' ')"
+            file old.yaml $n edge-gw-tool false; file new.yaml $n between.gw.tool true
+            cp old.yaml c.yaml; $run -f c.yaml up -d > first.txt 2>&1 || { echo "first up failed"; tail -3 first.txt; }
+            said "first"
+            echo "  hash: the container's label $(label | cut -c1-12), the old file's $($run -f old.yaml config --hash tool.http 2>&1 | tail -1 | cut -c1-40), the new file's $($run -f new.yaml config --hash tool.http 2>&1 | tail -1 | cut -c1-40)"
+            echo "  every hash: $($run -f new.yaml config --hash '*' 2>&1 | cut -c1-30 | tr '\n' ';')"
+            cp new.yaml c.yaml; $run -f c.yaml up -d > second.txt 2>&1 && echo "  second up, as it stands: 0" || { echo "  second up, as it stands: failed"; tail -1 second.txt | cut -c1-200; }
+            said "second"
+            $run -f old.yaml down -t 1 > /dev/null 2>&1 || true; $run -f new.yaml down -t 1 > /dev/null 2>&1 || true
+            docker rm -f $(docker ps -a -q --filter label=com.docker.compose.project=$n) > /dev/null 2>&1 || true
+            # The bundle's container stopped and removed first.
+            cp old.yaml c.yaml; $run -f c.yaml up -d > first.txt 2>&1 || { echo "first up failed"; tail -3 first.txt; }
+            id=$($run -f c.yaml ps -a -q tool | head -1); docker stop -t 1 "$id" > /dev/null; docker rm --volumes "$id" > /dev/null && echo "  the bundle's container is removed"
+            cp new.yaml c.yaml; $run -f c.yaml up -d > third.txt 2>&1 && echo "  up, with it removed: 0" || { echo "  up, with it removed: failed"; tail -1 third.txt | cut -c1-200; }
+            said "after"
+            $run -f c.yaml up -d > fourth.txt 2>&1 && echo "  once more: 0, $(grep -c -i -E 'recreate|created|started' fourth.txt || true) lines of change" || echo "  once more: failed"
+            $run -f new.yaml down -t 1 > /dev/null 2>&1 || true
           done
