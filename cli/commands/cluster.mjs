@@ -551,10 +551,13 @@ export async function main(argv, deps = {}) {
   // the cluster down starts nothing, so compose is given no secret for it:
   // each such variable is set to a text that says so, and what compose builds
   // from the file does not depend on it (`requiredVariables`).
-  let required, env;
+  let required, env, ofCluster;
   try {
     const { withoutSecrets } = await import("../lib/cluster/compose-file.mjs");
-    ({ env, required } = withoutSecrets(readFileSync(file, "utf8"), deps.env ?? process.env, NOT_READ_BY_DOWN));
+    const { composeArgs, composeProject } = await import("../lib/cluster/compose-up.mjs");
+    const text = readFileSync(file, "utf8");
+    ({ env, required } = withoutSecrets(text, deps.env ?? process.env, NOT_READ_BY_DOWN));
+    ofCluster = composeArgs(composeProject(text), file);
   } catch (error) {
     errLog(`cloister cluster ${args.sub}: ${error.message}`);
     return 1;
@@ -562,9 +565,9 @@ export async function main(argv, deps = {}) {
 
   // Volumes survive by default: a `down` that silently destroyed DO SQLite
   // state would be an unrecoverable action behind a routine-looking verb.
-  const composeArgs = ["-f", file, "down", ...(args.destroy ? ["-v"] : [])];
+  const downArgs = [...ofCluster, "down", ...(args.destroy ? ["-v"] : [])];
 
-  log(`cloister cluster ${args.sub}: ${compose.join(" ")} ${composeArgs.join(" ")}`);
+  log(`cloister cluster ${args.sub}: ${compose.join(" ")} ${downArgs.join(" ")}`);
   if (args.sub === "down" && !args.destroy) {
     log("  (volumes preserved — pass --destroy to remove them too)");
   }
@@ -573,7 +576,7 @@ export async function main(argv, deps = {}) {
   }
 
   return await new Promise((res) => {
-    const child = spawnImpl(compose[0], [...compose.slice(1), ...composeArgs], {
+    const child = spawnImpl(compose[0], [...compose.slice(1), ...downArgs], {
       cwd: root, stdio: "inherit", env,
     });
     child.on("error", (e) => { errLog(`cloister cluster: ${e.message}`); res(1); });

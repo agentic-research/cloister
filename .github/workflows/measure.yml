@@ -48,78 +48,167 @@ jobs:
         run: |
           ${{ matrix.engine }} version
           ${{ matrix.engine }} compose version
-      - name: a container the file no longer names
-        run: |
-          cat > /tmp/gone.mjs <<'PROBE'
-          // A measurement: what becomes of a container whose service the file no longer names. Run from the checkout's root.
-          import { execFileSync, spawnSync } from "node:child_process";
-          import { mkdtempSync, writeFileSync } from "node:fs";
-          import { tmpdir } from "node:os";
-          import { join } from "node:path";
-
-          const [ENGINE, base] = process.argv.slice(2);
-          const dir = mkdtempSync(join(tmpdir(), "gone-"));
-          const SLEEP = "import signal, sys, time; signal.signal(signal.SIGTERM, lambda *_: sys.exit(0)); time.sleep(10**9)";
-          const env = { ...process.env, COMPOSE_CMD: `${ENGINE} compose` };
-          const cluster = (...args) => {
-            const r = spawnSync(process.execPath, ["bin/cloister.mjs", "cluster", ...args, "--dir", dir], { encoding: "utf8", env });
-            console.log(`$ cluster ${args.join(" ")}: exit ${r.status}\n${`${r.stdout}${r.stderr}`.trim().replace(/^/gm, "    | ")}`);
-            return r;
-          };
-          const engine = (...args) => execFileSync(ENGINE, args, { encoding: "utf8" }).trim();
-          execFileSync(ENGINE, ["build", "--quiet", "--tag", "gone-gw:dev", "-"], { input: `FROM ${base}\nENTRYPOINT ${JSON.stringify(["python3", "-c", SLEEP])}\n`, stdio: ["pipe", "ignore", "inherit"] });
-
-          const toml = ({ loopbackOnly, idle }) => [
-            "[metadata]", 'name = "gone"', 'version = "0.1.0"', "",
-            "[[bundles]]", 'name = "gw"', 'kind = "external"', 'tier = "hypervisor"', 'hypervisorRationale = "runs the gateway"', 'workerdServiceName = "cloister"', "",
-            "[bundles.external]", 'image = "gone-gw:dev"', 'state = "gw-data"', "",
-            "[[bundles.ports]]", 'name = "mcp"', "port = 8787", 'appProtocol = "art.http"', "",
-            "[[bundles]]", 'name = "caller"', 'kind = "external"', 'tier = "cluster"', "",
-            "[bundles.external]", `image = "${base}"`, `args = ${JSON.stringify(["python3", "-c", SLEEP])}`, "",
-            "[[bundles.external.env]]", 'name = "TOOL"', 'connection = "tool-edge"', "",
-            "[[bundles]]", 'name = "tool"', 'kind = "external"', 'tier = "cluster"', "",
-            "[bundles.external]", `image = "${base}"`, `args = ${JSON.stringify(["python3", "-m", "http.server", "${CLOISTER_PORT_http}", "--bind", "${CLOISTER_HOST_http}", "--directory", "/etc"])}`, "",
-            "[[bundles.ports]]", 'name = "http"', "port = 8080", 'appProtocol = "art.http"', 'expose = "cluster"', ...(loopbackOnly ? ["loopbackOnly = true"] : []), "",
-            ...(idle ? ["[[bundles]]", 'name = "idle"', 'kind = "external"', 'tier = "cluster"', "", "[bundles.external]", `image = "${base}"`, `args = ${JSON.stringify(["python3", "-c", SLEEP])}`, ""] : []),
-            "[[connections]]", 'appProtocol = "art.http"', 'from = "caller"', 'name = "tool-edge"', "", "[[connections.targets]]", 'bundle = "tool"', 'env = "compose"', 'port = "http"', "",
-          ].join("\n");
-
-          const state = (title) => {
-            console.log(`== ${title}`);
-            for (const id of engine("ps", "-a", "-q", "--filter", "label=com.docker.compose.project=gone").split("\n").filter(Boolean)) {
-              const [row] = JSON.parse(engine("container", "inspect", id));
-              console.log(`  ${row.Config.Labels["com.docker.compose.service"]} ${row.State.Status} mode=${String(row.HostConfig.NetworkMode).slice(0, 24)} networks=${Object.entries(row.NetworkSettings.Networks ?? {}).map(([n, { Aliases }]) => `${n}[${(Aliases ?? []).join(" ")}]`).join(" ")}`);
-            }
-            const ask = `
-          import collections, socket, urllib.request
-          try: print("  names tool:", sorted({a[4][0] for a in socket.getaddrinfo("tool", 8080)}))
-          except OSError as e: print("  names tool:", e)
-          seen = collections.Counter()
-          for _ in range(20):
-              try: seen[str(urllib.request.urlopen("http://tool:8080/hostname", timeout=3).status)] += 1
-              except Exception as e: seen[str(getattr(e, "reason", e))] += 1
-          print("  twenty requests of tool:", dict(seen))
-          `;
-            const caller = engine("ps", "-q", "--filter", "label=com.docker.compose.project=gone", "--filter", "label=com.docker.compose.service=caller").split("\n")[0];
-            const r = spawnSync(ENGINE, ["exec", caller, "python3", "-c", ask], { encoding: "utf8" });
-            console.log(`${r.stdout}${r.stderr}`.trimEnd());
-          };
-
-          writeFileSync(join(dir, "cluster.toml"), toml({ loopbackOnly: true, idle: true }));
-          cluster("generate");
-          cluster("up", "-d");
-          state("a relay presents tool's port, and idle runs");
-          writeFileSync(join(dir, "cluster.toml"), toml({ loopbackOnly: false, idle: false }));
-          cluster("generate");
-          cluster("up", "-d");
-          state("tool's port needs no relay now, and idle is declared no more");
-          cluster("down");
-          console.log("== after down");
-          console.log(engine("ps", "-a", "--filter", "label=com.docker.compose.project=gone", "--format", "{{.Names}} {{.Status}}") || "  no container");
-          console.log(engine("network", "ls", "--filter", "label=com.docker.compose.project=gone", "--format", "{{.Name}}") || "  no network");
-          PROBE
-          base=$(grep -m1 -o 'mcr.microsoft.com/[^"]*' test/e2e/compose-hold/cluster.toml)
-          node /tmp/gone.mjs ${{ matrix.engine }} "$base"
       - name: cluster up on a real engine
-        if: always()
         run: task smoke:compose-up-images -- ${{ matrix.engine }}
+      - name: the same over the code before
+        run: |
+          cat > /tmp/before.patch <<'PATCH'
+          diff --git b/cli/commands/cluster.mjs a/cli/commands/cluster.mjs
+          index 08df501..71dbe5c 100644
+          --- b/cli/commands/cluster.mjs
+          +++ a/cli/commands/cluster.mjs
+          @@ -551,13 +551,10 @@ export async function main(argv, deps = {}) {
+             // the cluster down starts nothing, so compose is given no secret for it:
+             // each such variable is set to a text that says so, and what compose builds
+             // from the file does not depend on it (`requiredVariables`).
+          -  let required, env, ofCluster;
+          +  let required, env;
+             try {
+               const { withoutSecrets } = await import("../lib/cluster/compose-file.mjs");
+          -    const { composeArgs, composeProject } = await import("../lib/cluster/compose-up.mjs");
+          -    const text = readFileSync(file, "utf8");
+          -    ({ env, required } = withoutSecrets(text, deps.env ?? process.env, NOT_READ_BY_DOWN));
+          -    ofCluster = composeArgs(composeProject(text), file);
+          +    ({ env, required } = withoutSecrets(readFileSync(file, "utf8"), deps.env ?? process.env, NOT_READ_BY_DOWN));
+             } catch (error) {
+               errLog(`cloister cluster ${args.sub}: ${error.message}`);
+               return 1;
+          @@ -565,9 +562,9 @@ export async function main(argv, deps = {}) {
+           
+             // Volumes survive by default: a `down` that silently destroyed DO SQLite
+             // state would be an unrecoverable action behind a routine-looking verb.
+          -  const downArgs = [...ofCluster, "down", ...(args.destroy ? ["-v"] : [])];
+          +  const composeArgs = ["-f", file, "down", ...(args.destroy ? ["-v"] : [])];
+           
+          -  log(`cloister cluster ${args.sub}: ${compose.join(" ")} ${downArgs.join(" ")}`);
+          +  log(`cloister cluster ${args.sub}: ${compose.join(" ")} ${composeArgs.join(" ")}`);
+             if (args.sub === "down" && !args.destroy) {
+               log("  (volumes preserved — pass --destroy to remove them too)");
+             }
+          @@ -576,7 +573,7 @@ export async function main(argv, deps = {}) {
+             }
+           
+             return await new Promise((res) => {
+          -    const child = spawnImpl(compose[0], [...compose.slice(1), ...downArgs], {
+          +    const child = spawnImpl(compose[0], [...compose.slice(1), ...composeArgs], {
+                 cwd: root, stdio: "inherit", env,
+               });
+               child.on("error", (e) => { errLog(`cloister cluster: ${e.message}`); res(1); });
+          diff --git b/cli/lib/cluster/compose-up.mjs a/cli/lib/cluster/compose-up.mjs
+          index 6090c96..16fd816 100644
+          --- b/cli/lib/cluster/compose-up.mjs
+          +++ a/cli/lib/cluster/compose-up.mjs
+          @@ -145,25 +145,6 @@ export async function inspectImage(exec, engine, ref) {
+             return { held: { id }, said: "" };
+           }
+           
+          -/** The project cluster.compose.yaml names, as compose reads it, or null for a file that names none. */
+          -export function composeProject(text) {
+          -  const { name } = readYaml(text) ?? {};
+          -  const project = typeof name === "string" ? literalText(name) : "";
+          -  return project === "" ? null : project;
+          -}
+          -
+          -/**
+          - * What each compose command about a cluster begins with: the cluster's
+          - * project, and its file. Compose takes a project's name from
+          - * COMPOSE_PROJECT_NAME, in its environment or in a `.env` file beside the
+          - * file, before the one the file gives. A cluster's project is its name, and
+          - * the containers cloister reads are that project's (ADR-0078 §7).
+          - *
+          - * @param {string | null} project the file's (composeProject)
+          - * @param {string} file
+          - */
+          -export const composeArgs = (project, file) => [...(project === null ? [] : ["-p", project]), "-f", file];
+          -
+           /**
+            * The services cluster.compose.yaml starts, with each one's image, and its
+            * project name, as compose reads them.
+          @@ -182,7 +163,8 @@ export function composeServices(text) {
+               .map(([service, spec]) => ({ service, image: typeof spec?.image === "string" ? literalText(spec.image) : "" }))
+               .filter(({ image }) => image !== "")
+               .sort((a, b) => (a.service < b.service ? -1 : a.service > b.service ? 1 : 0));
+          -  return { project: composeProject(text), services };
+          +  const project = typeof doc.name === "string" ? literalText(doc.name) : "";
+          +  return { project: project !== "" ? project : null, services };
+           }
+           
+           /** An image by its digest alone, for asking the engine about it: `name@sha256:…`. */
+          @@ -506,10 +488,8 @@ export async function composeUp({ root, file, compose, detach, locked = false },
+             let quiet = { env, required: [] };
+             /** The directory of the run's files, once it has any. */
+             let runDir = /** @type {string | null} */ (null);
+          -  /** What each compose command of the run begins with, once the cluster's file has been read. */
+          -  let ofCluster = composeArgs(null, file);
+           
+          -  const shown = (/** @type {string} */ verb) => [...compose, ...ofCluster, verb].join(" ");
+          +  const shown = (/** @type {string} */ verb) => [...compose, "-f", file, verb].join(" ");
+             const composeShown = () => `compose (pid ${child?.pid ?? "unknown"})`;
+             const waitingFor = () => [
+               composeEnded ? null : composeShown(),
+          @@ -530,7 +510,7 @@ export async function composeUp({ root, file, compose, detach, locked = false },
+              */
+             const composeRun = async (verb, stop) => {
+               try {
+          -      const r = await runInGroup(compose[0], [...compose.slice(1), ...ofCluster, verb], {
+          +      const r = await runInGroup(compose[0], [...compose.slice(1), "-f", file, verb], {
+                   spawn: spawnImpl,
+                   cwd: root,
+                   env: quiet.env,
+          @@ -638,7 +618,6 @@ export async function composeUp({ root, file, compose, detach, locked = false },
+               }
+               const text = readFileSync(file, "utf8");
+               const { project, services } = composeServices(text);
+          -    ofCluster = composeArgs(project, file);
+               if (locked) {
+                 const problems = lockedProblems(services);
+                 if (problems.length > 0) {
+          @@ -663,7 +642,7 @@ export async function composeUp({ root, file, compose, detach, locked = false },
+                 workspace = await workspaceRun(text, {
+                   root,
+                   // It is given no secret, since its answer holds each value it reads.
+          -        config: () => query(compose[0], [...compose.slice(1), ...ofCluster, "config"], { cwd: root, env: quiet.env }),
+          +        config: () => query(compose[0], [...compose.slice(1), "-f", file, "config"], { cwd: root, env: quiet.env }),
+                   info: () => query(engine, ["info", "--format", "{{json .}}"]),
+                 });
+                 failures = workspace !== null && "refusal" in workspace ? [workspace.refusal] : [];
+          @@ -681,7 +660,7 @@ export async function composeUp({ root, file, compose, detach, locked = false },
+                     previous = previousRecords(last.rows);
+                     // Asked of the files compose is started with. Its answer holds no
+                     // value of theirs, and it is given no secret all the same.
+          -          const asked = (/** @type {string[]} */ args) => query(compose[0], [...compose.slice(1), ...ofCluster, "-f", override, ...args], { cwd: root, env: quiet.env });
+          +          const asked = (/** @type {string[]} */ args) => query(compose[0], [...compose.slice(1), "-f", file, "-f", override, ...args], { cwd: root, env: quiet.env });
+                     failures = await clearLastRun(last.rows, services, { exec: query, compose: asked, engine, project, log });
+                   }
+                 }
+          @@ -698,12 +677,12 @@ export async function composeUp({ root, file, compose, detach, locked = false },
+           
+               let status;
+               try {
+          -      const upArgs = [...ofCluster, "-f", override, "up", ...(detach ? ["-d"] : [])];
+          +      const composeArgs = ["-f", file, "-f", override, "up", ...(detach ? ["-d"] : [])];
+                 log("cloister cluster up: images, resolved now (ADR-0083 §4):");
+                 for (const line of describeRun(resolved, previous)) log(line);
+                 if (workspace) log(`cloister cluster up: ${workspace.says} (ADR-0078 §3)`);
+                 const as = workspace?.user === undefined ? {} : { [WORKSPACE_USER_VARIABLE]: workspace.user };
+          -      log(`cloister cluster up: ${[...Object.entries(as).map(([name, value]) => `${name}=${value}`), ...compose, ...upArgs].join(" ")}`);
+          +      log(`cloister cluster up: ${[...Object.entries(as).map(([name, value]) => `${name}=${value}`), ...compose, ...composeArgs].join(" ")}`);
+           
+                 // Started, and the phase moved on, with no wait between: a stop is
+                 // heard on either side of the start, never in between.
+          @@ -714,7 +693,7 @@ export async function composeUp({ root, file, compose, detach, locked = false },
+                     done(how);
+                   };
+                   try {
+          -          child = spawnImpl(compose[0], [...compose.slice(1), ...upArgs], { cwd: root, stdio: "inherit", env: { ...env, ...as } });
+          +          child = spawnImpl(compose[0], [...compose.slice(1), ...composeArgs], { cwd: root, stdio: "inherit", env: { ...env, ...as } });
+                   } catch (error) {
+                     end({ status: null, signal: null, error: error instanceof Error ? error : new Error(String(error)) });
+                     return;
+          PATCH
+          git apply /tmp/before.patch
+          git diff --stat
+          status=0
+          timeout 240 task smoke:compose-up-images -- ${{ matrix.engine }} || status=$?
+          echo "the check over the code before ended $status"
+          ${{ matrix.engine }} ps -a --format '{{ "{{" }}.Names{{ "}}" }}'

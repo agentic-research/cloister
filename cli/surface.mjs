@@ -427,8 +427,8 @@ export const COMMANDS = [
       "container that has ended is removed, and compose makes a new one (ADR-0078 " +
       "§8): `up` says how it ended, and prints the last lines of its log if it " +
       "failed. A container that runs is left running, unless its relay has ended, or " +
-      "was started again, since the two last started together: it is stopped, and " +
-      "made anew as well (ADR-0091 §3).\n\n" +
+      "was started again, since the two last started together, or compose is about to " +
+      "replace the relay: it is stopped, and made anew as well (ADR-0091 §3).\n\n" +
       "Compose runs in the foreground, in the terminal's process group, so its keys and " +
       "its Ctrl-C work as compose has them: on Ctrl-C compose stops the cluster, `up` " +
       "waits for it, then runs `compose stop` for anything left. SIGTERM, SIGHUP, " +

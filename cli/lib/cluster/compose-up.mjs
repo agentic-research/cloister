@@ -41,7 +41,8 @@
 //
 // Before it starts compose, it clears what the last run left: a container that
 // does not run is removed, and compose makes a new one (`clearLastRun`,
-// ADR-0078 §8).
+// ADR-0078 §8). So is one that runs in the network namespace of a container
+// compose is about to replace (ADR-0091 §3).
 //
 // A bundle given the operator's workspace runs as the workspace's owner, whom
 // `up` gives compose by CLOISTER_WORKSPACE_USER where the operator has not
@@ -144,6 +145,25 @@ export async function inspectImage(exec, engine, ref) {
   return { held: { id }, said: "" };
 }
 
+/** The project cluster.compose.yaml names, as compose reads it, or null for a file that names none. */
+export function composeProject(text) {
+  const { name } = readYaml(text) ?? {};
+  const project = typeof name === "string" ? literalText(name) : "";
+  return project === "" ? null : project;
+}
+
+/**
+ * What each compose command about a cluster begins with: the cluster's
+ * project, and its file. Compose takes a project's name from
+ * COMPOSE_PROJECT_NAME, in its environment or in a `.env` file beside the
+ * file, before the one the file gives. A cluster's project is its name, and
+ * the containers cloister reads are that project's (ADR-0078 §7).
+ *
+ * @param {string | null} project the file's (composeProject)
+ * @param {string} file
+ */
+export const composeArgs = (project, file) => [...(project === null ? [] : ["-p", project]), "-f", file];
+
 /**
  * The services cluster.compose.yaml starts, with each one's image, and its
  * project name, as compose reads them.
@@ -162,8 +182,7 @@ export function composeServices(text) {
     .map(([service, spec]) => ({ service, image: typeof spec?.image === "string" ? literalText(spec.image) : "" }))
     .filter(({ image }) => image !== "")
     .sort((a, b) => (a.service < b.service ? -1 : a.service > b.service ? 1 : 0));
-  const project = typeof doc.name === "string" ? literalText(doc.name) : "";
-  return { project: project !== "" ? project : null, services };
+  return { project: composeProject(text), services };
 }
 
 /** An image by its digest alone, for asking the engine about it: `name@sha256:…`. */
@@ -485,8 +504,12 @@ export async function composeUp({ root, file, compose, detach, locked = false },
   const givenUp = new Promise((resolve) => { giveUp = () => resolve(null); });
   /** @type {{env: Record<string, string | undefined>, required: string[]}} */
   let quiet = { env, required: [] };
+  /** The directory of the run's files, once it has any. */
+  let runDir = /** @type {string | null} */ (null);
+  /** What each compose command of the run begins with, once the cluster's file has been read. */
+  let ofCluster = composeArgs(null, file);
 
-  const shown = (/** @type {string} */ verb) => [...compose, "-f", file, verb].join(" ");
+  const shown = (/** @type {string} */ verb) => [...compose, ...ofCluster, verb].join(" ");
   const composeShown = () => `compose (pid ${child?.pid ?? "unknown"})`;
   const waitingFor = () => [
     composeEnded ? null : composeShown(),
@@ -507,7 +530,7 @@ export async function composeUp({ root, file, compose, detach, locked = false },
    */
   const composeRun = async (verb, stop) => {
     try {
-      const r = await runInGroup(compose[0], [...compose.slice(1), "-f", file, verb], {
+      const r = await runInGroup(compose[0], [...compose.slice(1), ...ofCluster, verb], {
         spawn: spawnImpl,
         cwd: root,
         env: quiet.env,
@@ -615,6 +638,7 @@ export async function composeUp({ root, file, compose, detach, locked = false },
     }
     const text = readFileSync(file, "utf8");
     const { project, services } = composeServices(text);
+    ofCluster = composeArgs(project, file);
     if (locked) {
       const problems = lockedProblems(services);
       if (problems.length > 0) {
@@ -634,12 +658,12 @@ export async function composeUp({ root, file, compose, detach, locked = false },
 
     const exec = deps.exec ?? engineExec;
     const query = (/** @type {string} */ bin, /** @type {string[]} */ args, more = {}) => exec(bin, args, { stop: engineStop.signal, ...more });
-    let previous, resolved, failures, workspace;
+    let previous, resolved, failures, workspace, override;
     try {
       workspace = await workspaceRun(text, {
         root,
         // It is given no secret, since its answer holds each value it reads.
-        config: () => query(compose[0], [...compose.slice(1), "-f", file, "config"], { cwd: root, env: quiet.env }),
+        config: () => query(compose[0], [...compose.slice(1), ...ofCluster, "config"], { cwd: root, env: quiet.env }),
         info: () => query(engine, ["info", "--format", "{{json .}}"]),
       });
       failures = workspace !== null && "refusal" in workspace ? [workspace.refusal] : [];
@@ -647,12 +671,18 @@ export async function composeUp({ root, file, compose, detach, locked = false },
         ({ resolved, failures } = await resolveRunImages(services, { exec: query, engine }));
       }
       if (failures.length === 0) {
+        runDir = mkdtempSync(join(deps.tmpdir ?? tmpdir(), "cloister-up-"));
+        override = join(runDir, "images.compose.yaml");
+        writeFileSync(override, runOverride(resolved), { mode: 0o600 });
         const last = await projectContainers({ exec: query, engine, project });
         if ("refusal" in last) {
           failures = [last.refusal];
         } else {
           previous = previousRecords(last.rows);
-          failures = await clearLastRun(last.rows, services, { exec: query, engine, project, log });
+          // Asked of the files compose is started with. Its answer holds no
+          // value of theirs, and it is given no secret all the same.
+          const asked = (/** @type {string[]} */ args) => query(compose[0], [...compose.slice(1), ...ofCluster, "-f", override, ...args], { cwd: root, env: quiet.env });
+          failures = await clearLastRun(last.rows, services, { exec: query, compose: asked, engine, project, log });
         }
       }
     } catch (error) {
@@ -666,17 +696,14 @@ export async function composeUp({ root, file, compose, detach, locked = false },
       return 1;
     }
 
-    const runDir = mkdtempSync(join(deps.tmpdir ?? tmpdir(), "cloister-up-"));
     let status;
     try {
-      const override = join(runDir, "images.compose.yaml");
-      writeFileSync(override, runOverride(resolved), { mode: 0o600 });
-      const composeArgs = ["-f", file, "-f", override, "up", ...(detach ? ["-d"] : [])];
+      const upArgs = [...ofCluster, "-f", override, "up", ...(detach ? ["-d"] : [])];
       log("cloister cluster up: images, resolved now (ADR-0083 §4):");
       for (const line of describeRun(resolved, previous)) log(line);
       if (workspace) log(`cloister cluster up: ${workspace.says} (ADR-0078 §3)`);
       const as = workspace?.user === undefined ? {} : { [WORKSPACE_USER_VARIABLE]: workspace.user };
-      log(`cloister cluster up: ${[...Object.entries(as).map(([name, value]) => `${name}=${value}`), ...compose, ...composeArgs].join(" ")}`);
+      log(`cloister cluster up: ${[...Object.entries(as).map(([name, value]) => `${name}=${value}`), ...compose, ...upArgs].join(" ")}`);
 
       // Started, and the phase moved on, with no wait between: a stop is
       // heard on either side of the start, never in between.
@@ -687,7 +714,7 @@ export async function composeUp({ root, file, compose, detach, locked = false },
           done(how);
         };
         try {
-          child = spawnImpl(compose[0], [...compose.slice(1), ...composeArgs], { cwd: root, stdio: "inherit", env: { ...env, ...as } });
+          child = spawnImpl(compose[0], [...compose.slice(1), ...upArgs], { cwd: root, stdio: "inherit", env: { ...env, ...as } });
         } catch (error) {
           end({ status: null, signal: null, error: error instanceof Error ? error : new Error(String(error)) });
           return;
@@ -731,7 +758,6 @@ export async function composeUp({ root, file, compose, detach, locked = false },
     } finally {
       phase = "cleanup";
       engineStop = new AbortController();
-      rmSync(runDir, { recursive: true, force: true });
     }
 
     const stale = staleTags(resolved, previous);
@@ -750,6 +776,7 @@ export async function composeUp({ root, file, compose, detach, locked = false },
     }
     return status;
   } finally {
+    if (runDir !== null) rmSync(runDir, { recursive: true, force: true });
     listening.release();
     out.off("error", outFailed);
     err.off("error", errFailed);

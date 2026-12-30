@@ -40,8 +40,13 @@
 //  11. a relay, which runs the gateway's image, is replaced once that image has
 //      been rebuilt, and with it the bundle in its network namespace
 //      (ADR-0091 §3): the two run and share the new relay's, though podman
-//      removes no container another's namespace is joined to. An `up` with
-//      nothing rebuilt leaves both as they were.
+//      removes no container whose network namespace another has joined. An `up`
+//      with nothing rebuilt leaves both as they were.
+//
+// Each `cloister cluster` command runs with COMPOSE_PROJECT_NAME set to a name
+// no cluster here has. Compose reads it before the name a file gives, and a
+// cluster's project is its name all the same (ADR-0078 §7): every scenario
+// finds its containers by that.
 //
 // Needs the engine, and the compose it runs. Run from the repository root:
 // `task smoke:compose-up-images`, or `task smoke:compose-up-images -- podman`.
@@ -83,7 +88,7 @@ const check = (ok, line) => {
 };
 
 const work = mkdtempSync(join(tmpdir(), "cloister-up-images-"));
-const env = { ...process.env, COMPOSE_CMD: [RUNTIME.bin, ...RUNTIME.args].join(" ") };
+const env = { ...process.env, COMPOSE_CMD: [RUNTIME.bin, ...RUNTIME.args].join(" "), COMPOSE_PROJECT_NAME: "up-another" };
 // Scenario 8's cluster, in a directory and project of its own, so its `down` is its own.
 const secrets = mkdtempSync(join(tmpdir(), "cloister-up-secrets-"));
 const SECRETS_PROJECT = "up-secrets";

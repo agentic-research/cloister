@@ -491,12 +491,19 @@ jobs:
         run: |
           docker version
           docker compose version
+          podman version
 
       - name: Emit, start, and have every bundle try every wired socket
         run: task smoke:compose-hold
 
       - name: cluster up starts only what cluster.toml renders, each image by what it resolved when it started it, and stops what it started (ADR-0083 §4, ADR-0087, ADR-0071)
         run: task smoke:compose-up-images
+
+      - name: The same through podman, which removes no container whose network namespace another has joined (ADR-0091 §3)
+        # `podman compose` runs the runner's own Compose against podman's socket.
+        run: |
+          systemctl --user start podman.socket
+          task smoke:compose-up-images -- podman
 
   # The one job that runs a cluster as an operator does: the gateway's image,
   # built from this checkout, and each upstream's, pulled by the digest

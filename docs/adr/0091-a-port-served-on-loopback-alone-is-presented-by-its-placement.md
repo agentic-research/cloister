@@ -119,6 +119,21 @@ engine does not say, it stops the container too, which costs it a restart. Then
 neither runs, and compose makes the two anew, in order
 ([ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md) §8).
 
+*Amended 2026-12-30:* the two are replaced together too. Compose makes a
+container anew where its service is not what its files say now, and `cluster up`
+names a service's image by the digest it resolved. A relay runs the gateway's
+image, so each build of that image is a new relay. Docker removes the old one
+from under the bundle, whose container compose then makes anew. podman removes no
+container whose network namespace another has joined, and `compose up` ends there:
+"has dependent containers which must be removed before it", with the relay stopped
+(measured on 2026-12-30 with Docker 29.4.2 and podman 5.7.0, each with six
+releases of Compose from 2.20.3 to 5.1.3). So `cluster up` stops and removes the
+bundle's container first, on every engine, and compose replaces the relay. What
+compose will replace is compose's to say: it records the hash of a service on
+each container it makes, and `compose config --hash` gives the hash of each
+service as the files are now. Where compose does not say, the bundle's container
+is stopped, which costs it a restart.
+
 ### 4. No bundle joins another's network namespace
 
 `sharesNetworkOf` is retired: a value is refused, and the refusal says what to
@@ -189,7 +204,9 @@ that runs it. The gateway's edges to mache, to rosary and to notme-identity are
   `loopbackOnly` on the port instead.
 - An operator who starts the compose file with compose alone, after its relay has
   ended, restarts the relay (`docker compose restart mache.mcp`), which compose
-  follows with what joined it. `cloister cluster up` does it unasked.
+  follows with what joined it. On podman one who does so after a build of the
+  gateway's image removes the bundle's container first (§3). `cloister cluster
+  up` does both unasked.
 
 ## What holds it
 
@@ -201,7 +218,11 @@ that runs it. The gateway's edges to mache, to rosary and to notme-identity are
   the image, and asks a program on loopback through it. The program is asked as
   on its own loopback, an answer is handed back as it arrives, and a program that
   is gone gets its caller a closed connection.
-- A container left behind: `cli/test/cluster/compose-up.test.mjs`.
+- A container left behind, and one whose relay is replaced:
+  `cli/test/cluster/compose-containers.test.mjs` and
+  `cli/test/cluster/compose-up.test.mjs`. The `compose-hold` CI job builds the
+  image a relay runs again and starts the cluster over the one that runs, on
+  Docker and on podman (`dev/compose-up-images.mjs`).
 - All of it on running containers: the `compose-serves` CI job starts this
   repository's cluster from the images it pins, dials each edge's target from
   every other network namespace of the cluster, and kills each container in turn

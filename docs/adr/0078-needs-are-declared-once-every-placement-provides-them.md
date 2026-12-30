@@ -468,10 +468,19 @@ compose (`compose ps` of the file), or by compose's labels for the two, as
 `cluster up` reads the containers of its last run (`previousRecords`,
 `cli/lib/cluster/compose-up.mjs`).
 
+*Amended 2026-12-30:* compose takes a project's name from
+`COMPOSE_PROJECT_NAME`, in its environment or in a `.env` file beside the
+compose file, before the `name:` the file gives. So with the variable set,
+compose ran a cluster as another project than the one whose containers `cluster
+up` read. Each compose command `cluster up` and `cluster down` run now names the
+project (`-p`, `composeArgs`), which compose reads before either, and so does
+the one `up` prints for an operator to run.
+
 Held by `cli/test/cluster/emit-compose.test.mjs`, which holds that the file
 names no container, and by CI's compose-hold job, which starts a second
-cluster, whose bundle is named as a running cluster's is, beside it
-(`dev/compose-up-images.mjs`).
+cluster, whose bundle is named as a running cluster's is, beside it, and runs
+each of its commands with `COMPOSE_PROJECT_NAME` set to a name no cluster there
+has (`dev/compose-up-images.mjs`).
 
 ### 8. Amendment (2026-12-27): a run starts from its image and its declared state
 
