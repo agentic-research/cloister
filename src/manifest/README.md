@@ -59,7 +59,7 @@ three-file move documented in
 3. Add the runtime branch in `runtime.ts` if the field is a new union
    variant or backend kind.
 
-Then run `task cloister:zod` to regenerate `src/generated/cloister.zod.ts`
+Then run `task schemas`, which writes every file generated from the schemas,
 and `task lint` to type-check.
 
 ## Decisions

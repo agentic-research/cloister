@@ -410,7 +410,7 @@ function main(argv) {
     const resolves = [...new Set(inputs.map((pin) => dirname(pin.file)))].map((dir) => `node bin/cloister.mjs cluster resolve --dir ${dir}`);
     process.stdout.write(
       `\n  Next: ${resolves.join("\n        ")}\n` +
-      "        task cluster:toml cluster:ts recipes:generate\n" +
+      "        task schemas cluster:toml cluster:ts recipes:generate\n" +
       "        then task lint && task rs:test\n",
     );
   }

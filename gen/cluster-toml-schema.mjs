@@ -10,8 +10,10 @@
 // the parser. The schema is GENERATED, never written by hand:
 //
 //   manifest/cluster.capnp
-//     →  src/generated/cluster.schema.json     LLO's schema-bridge (`task cluster:jsonschema`)
-//     →  schema/cluster.toml.schema.json       this script          (`task cluster:toml:schema`)
+//     →  src/generated/cluster.schema.json     LLO's schema-bridge (gen/schema-bridge.mjs)
+//     →  schema/cluster.toml.schema.json       this script
+//
+// `task schemas` runs both.
 //
 // LLO's generator already turns the capnp schema into a JSON Schema, one named
 // definition per struct. That describes the capnp shape. A cluster.toml is not
@@ -231,7 +233,7 @@ if (startedAsScript(import.meta)) {
       if (error.code !== "ENOENT") throw error;
     }
     if (committed !== text) {
-      console.error("schema/cluster.toml.schema.json is out of date. Run `task cluster:toml:schema`.");
+      console.error("schema/cluster.toml.schema.json is out of date. Run `task schemas`.");
       process.exit(1);
     }
     console.log("schema/cluster.toml.schema.json is up to date");

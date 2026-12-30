@@ -28,7 +28,7 @@ five different revs with `leyline-core` resolving three times in one lockfile,
 which is what `cargo update -p leyline-core` refusing as *ambiguous* looks like.
 
 The schema generator is not built from these pins.
-`task schema-bridge:build` fetches LLO's own binaries of it, from the release
+`task schemas` runs LLO's own binaries of it, from the release
 `schema-bridge.lock.json` names, held to the digests written there
 (`cloister-9170d0`), and `lint:upstream-pins` holds that release to the crates'
 version.
