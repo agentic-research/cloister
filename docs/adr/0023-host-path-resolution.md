@@ -1,6 +1,11 @@
+---
+title: "ADR-0023: Host path resolution: `CLOISTER_DO_PATH` env-var override"
+status: Accepted (2026-05-16)
+date: 2026-05-16
+---
+
 # ADR-0023 — Host path resolution: `CLOISTER_DO_PATH` env-var override
 
-- **Status:** Accepted (2026-05-16)
 - **Tracking bead:** `cloister-addcdd`
 - **Triggers:** macOS users hit `mkdir: /data: Read-only file system` on
   first `task serve:local`. Apple's signed system volume (SIP, since

@@ -1,6 +1,11 @@
+---
+title: "ADR-0025: Bidi TOML ↔ capnp pipeline (Phase 1)"
+status: Accepted (2026-05-17)
+date: 2026-05-17
+---
+
 # ADR-0025 — Bidi TOML ↔ capnp pipeline (Phase 1)
 
-- **Status:** Accepted (2026-05-17)
 - **Tracking bead:** `cloister-ae06f3`
 - **Pairs with:** ADR-0004 (capnp manifest), ADR-0009 (compute
   substrate portability), `tools/schema-bridge/README.md` (capnp →

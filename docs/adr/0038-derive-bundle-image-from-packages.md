@@ -1,7 +1,11 @@
+---
+title: "ADR-0038: Derive bundle image from `server.json` `packages[].oci`"
+status: Accepted (2026-07-04)
+date: 2026-07-04
+---
+
 # ADR-0038 — Derive bundle image from `server.json` `packages[].oci`
 
-- **Status:** Accepted (consumer side shipped 2026-07-04 via `cloister-505fb9`;
-  producer side tracked under `cloister-31a988`)
 - **Tracking bead:** `cloister-3c4b0c` (filed alongside this ADR)
 - **Pairs with:**
   - ADR-0026 (Tool composition model — derives *backends* from `_meta.art.cloister/v1`; this ADR extends the same input→manifest derivation to the *image*)

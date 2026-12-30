@@ -1,139 +1,120 @@
 #!/usr/bin/env node
-// gen-adr-index.mjs — generate docs/adr/INDEX.md from each ADR's own frontmatter.
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Single source of truth: every ADR owns its status; this index is DERIVED, never
-// hand-maintained. Replaces the per-ADR status lists that STATUS.md / CLAUDE.md /
-// README.md hand-copied and let drift (the ADR-0030 "no code shipped" vs "epic
-// closed" divergence is exactly what generation makes impossible).
+// Writes docs/adr/INDEX.md, the list of architectural decisions, from each
+// ADR's own frontmatter (cloister-1d2e0e): its title, and its status, which the
+// frontmatter alone states. A list kept by hand went stale, and so did a status
+// written in two places.
 //
-// Lenient by design during Phase 0: reads YAML frontmatter `status:` OR the inline
-// `**Status:**` line, and the `title:` field OR the `# ADR-NNNN — …` heading, so it
-// works across the 26-YAML / 17-inline split before normalization finishes.
-//
-// Usage:
-//   node gen/adr-index.mjs           rewrite docs/adr/INDEX.md
-//   node gen/adr-index.mjs --check   regenerate in-memory + diff; exit 1 on
-//                                            drift (the CI gate that replaces
-//                                            lint-doc-counts's ADR-count policing)
-import { readFileSync, writeFileSync, readdirSync } from "node:fs";
-import { join, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
+//   node gen/adr-index.mjs           writes it
+//   node gen/adr-index.mjs --check   fails unless it is what the ADRs say
+
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+
+import { parse as parseYaml } from "yaml";
 
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
-import { splitFrontmatter } from "../lint/lib/markdown.mjs";
+import { readMarkdown, splitFrontmatter, textOf } from "../lint/lib/markdown.mjs";
 
-// Ordered so the FIRST match wins when a status line names more than one state
-// (e.g. "Amended … was Proposed" → Amended; "Accepted (Phase 1)" → Accepted).
-export const STATUS_ENUM = ["Superseded", "Amended", "Accepted", "Deferred", "Rejected", "Reserved", "Draft", "Proposed"];
+const ADRS = resolve(import.meta.dirname, "../docs/adr");
+const INDEX = "INDEX.md";
 
-/** Parse one ADR's raw markdown into its index row fields. Pure — no fs. */
-export function parseAdrText(num, file, text) {
-  let title = "", statusRaw = "";
+/** The statuses of a decision the code is to follow. An `Amended` one holds as its amendments say. */
+export const IN_FORCE = Object.freeze(["Accepted", "Amended"]);
+/** What an ADR's status may be. */
+const STATUSES = Object.freeze([...IN_FORCE, "Proposed", "Deferred", "Superseded", "Rejected"]);
 
-  const { frontmatter } = splitFrontmatter(text);
-  if (frontmatter !== null) {
-    const t = frontmatter.match(/^title:\s*["']?(.+?)["']?\s*$/m);
-    if (t) title = t[1];
-    const s = frontmatter.match(/^status:\s*(.+?)\s*$/m);
-    if (s) statusRaw = s[1];
-  }
-  if (title) {
-    title = title.replace(/^ADR[-\s]?\d+\s*[:—–-]\s*/i, "").trim();
-  } else {
-    const h = text.match(/^#\s+ADR[-\s]?\d+\s*[—–:-]\s*(.+?)\s*$/m);
-    if (h) title = h[1].trim();
-  }
-  if (!statusRaw) {
-    const s = text.match(/^\s*(?:[-*]\s*)?\*\*Status:\*\*\s*(.+?)\s*$/m);
-    if (s) statusRaw = s[1].replace(/[*_`]/g, "").trim();
-  }
+/** The status `text` starts with, or undefined. */
+const statusIn = (text) => STATUSES.find((status) => status === /^\w+/.exec(text)?.[0]);
 
-  let status = "—";
-  for (const e of STATUS_ENUM) {
-    if (new RegExp("\\b" + e + "\\b", "i").test(statusRaw)) { status = e; break; }
+/**
+ * One ADR, from its frontmatter: `title: "ADR-NNNN: …"`, and a `status` that
+ * starts with one of `STATUSES`, as of the first date it gives. A `## Status`
+ * section may open with the same one. Its text states no other.
+ *
+ * @param {string} file  its name in docs/adr/
+ * @param {string} text
+ * @returns {{ number: string, file: string, title: string, status: string, date: string }}
+ */
+export function readAdr(file, text) {
+  const number = file.slice(0, 4);
+  const refusal = (why) => new Error(`docs/adr/${file}: ${why}`);
+  const { frontmatter, body } = splitFrontmatter(text);
+  let stated;
+  try {
+    // After an empty line, for the `---` before it: a refusal counts the file's lines.
+    stated = parseYaml(`\n${frontmatter ?? ""}`) ?? {};
+  } catch (error) {
+    throw refusal(`its frontmatter is not YAML: ${error.message}`);
   }
-  const date = (statusRaw.match(/\b(\d{4}-\d{2}-\d{2})\b/) || [])[1] || "";
-  return { num, file, title: title || "(untitled)", status, date, statusRaw };
+  const { title, status: statusText } = stated;
+  const named = `ADR-${number}: `;
+  if (typeof title !== "string" || !title.startsWith(named)) {
+    throw refusal(`its frontmatter needs a title that starts "${named}"`);
+  }
+  const status = typeof statusText === "string" ? statusIn(statusText) : undefined;
+  if (status === undefined) {
+    throw refusal(`its frontmatter needs a status that starts with one of ${STATUSES.join(", ")}`);
+  }
+  const { passages } = readMarkdown(body);
+  if (passages.some(({ pieces }) => textOf(pieces).startsWith("Status:"))) {
+    throw refusal("its text states a status too: its frontmatter alone does");
+  }
+  // The first passage under a heading is the heading.
+  const [, opening] = passages.filter(({ under }) => under.at(-1) === "Status");
+  const said = opening === undefined ? undefined : statusIn(textOf(opening.pieces));
+  if (said !== undefined && said !== status) {
+    throw refusal(`its Status section opens with ${said}, and its frontmatter with ${status}`);
+  }
+  return { number, file, title: title.slice(named.length), status, date: /\d{4}-\d{2}-\d{2}/.exec(statusText)?.[0] ?? "" };
 }
 
 /**
- * Assert every ADR number is claimed by exactly one file. An ADR number IS the
- * decision's identity — it is cited from other ADRs, beads, commit messages and
- * code comments, so two files sharing one is an ambiguous reference, not a
- * cosmetic issue. This went undetected: `0052-bead-algebra-convergence.md` and
- * `0052-protected-resource-metadata.md` both shipped as "ADR-0052" and INDEX.md
- * rendered two identical `ADR-0052` links while `--check` reported success,
- * because the generator only ever compared its output to the committed file.
- * Pure; exported for tests.
+ * Every ADR of the directory `dir`, by number. A number is the decision's
+ * identity, which other ADRs, commits and comments cite, so two files of one
+ * number are refused.
  */
-export function findDuplicateNumbers(files) {
-  const byNum = new Map();
-  for (const f of files) {
-    const num = parseInt(f.slice(0, 4), 10);
-    if (!byNum.has(num)) byNum.set(num, []);
-    byNum.get(num).push(f);
+export function readAdrs(dir = ADRS) {
+  const adrs = readdirSync(dir)
+    .filter((file) => /^\d{4}-.*\.md$/.test(file))
+    .sort()
+    .map((file) => readAdr(file, readFileSync(join(dir, file), "utf8")));
+  for (const [at, { number, file }] of adrs.entries()) {
+    if (adrs[at + 1]?.number === number) {
+      throw new Error(`docs/adr: ${file} and ${adrs[at + 1].file} are both ADR-${number}: give the later one the next free number`);
+    }
   }
-  const dupes = [];
-  for (const [num, fs] of byNum) {
-    if (fs.length > 1) dupes.push({ num, files: fs.slice().sort() });
-  }
-  return dupes.sort((a, b) => a.num - b.num);
+  return adrs;
 }
 
-/** Read + parse every NNNN-*.md in an adr directory, sorted by number. */
-export function readAllAdrs(adrDir) {
-  const files = readdirSync(adrDir)
-    .filter((f) => /^\d{4}-.*\.md$/.test(f))
-    .sort();
-  const dupes = findDuplicateNumbers(files);
-  if (dupes.length > 0) {
-    const lines = dupes.map(
-      (d) => `  ✘ ADR-${String(d.num).padStart(4, "0")} claimed by ${d.files.length} files: ${d.files.join(", ")}`,
-    );
-    throw new Error(
-      `gen-adr-index: duplicate ADR number(s) — an ADR number is the decision's identity:\n${lines.join("\n")}\n` +
-        `  Renumber the later ADR to the next free number (prior claim wins) and update its title + H1.`,
-    );
-  }
-  return files.map((f) => parseAdrText(parseInt(f.slice(0, 4), 10), f, readFileSync(join(adrDir, f), "utf8")));
-}
-
-/** Render the derived INDEX.md markdown from parsed ADR rows. Pure. */
-export function buildIndexMd(adrs) {
-  const rows = adrs
-    .map((a) => `| [ADR-${String(a.num).padStart(4, "0")}](${a.file}) | ${a.title} | ${a.status}${a.date ? " · " + a.date : ""} |`)
-    .join("\n");
+/** The index of `adrs`, as Markdown. */
+export function indexOf(adrs) {
   return `<!-- GENERATED by gen/adr-index.mjs — DO NOT EDIT. Run \`task adr:index\`. -->
 # ADR index
 
-${adrs.length} numbered ADRs. Each ADR's own frontmatter is the source of truth for
-its **design** status; this table is derived from it. Implementation status lives in
-beads + git (see each ADR's tracking bead), never typed here. Reserved-but-unfiled: 0032, 0037.
+${adrs.length} numbered ADRs, each with the status its own frontmatter states. A decision
+is in force, and the code is to follow it, when it is ${IN_FORCE.map((status) => `\`${status}\``).join(" or ")}.
+What of it has been built is its tracking bead's and git's to say. Reserved
+numbers: 0032, 0037.
 
 | ADR | Title | Status |
 |---|---|---|
-${rows}
+${adrs.map(({ number, file, title, status, date }) => `| [ADR-${number}](${file}) | ${title} | ${status}${date === "" ? "" : ` · ${date}`} |`).join("\n")}
 `;
 }
 
-// ── CLI (only when invoked directly, not when imported by the test) ──────────
-const isMain = startedAsScript(import.meta);
-if (isMain) {
-  const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-  const adrDir = join(root, "docs/adr");
-  const out = join(adrDir, "INDEX.md");
-  const md = buildIndexMd(readAllAdrs(adrDir));
-
-  if (process.argv.includes("--check")) {
-    let cur = "";
-    try { cur = readFileSync(out, "utf8"); } catch { /* missing = drift */ }
-    if (cur.trim() !== md.trim()) {
-      console.error("gen-adr-index: docs/adr/INDEX.md is STALE — run `node gen/adr-index.mjs` (or `task adr:index`)");
-      process.exit(1);
-    }
-    console.log(`gen-adr-index: INDEX.md up to date (${md.match(/^\| \[ADR-/gm)?.length ?? 0} ADRs)`);
+if (startedAsScript(import.meta)) {
+  const path = join(ADRS, INDEX);
+  const adrs = readAdrs();
+  const text = indexOf(adrs);
+  if (!process.argv.includes("--check")) {
+    writeFileSync(path, text);
+    console.log(`adr-index: wrote docs/adr/${INDEX}, ${adrs.length} ADRs`);
+  } else if (readFileSync(path, "utf8") === text) {
+    console.log(`adr-index: docs/adr/${INDEX} is what its ${adrs.length} ADRs say ✓`);
   } else {
-    writeFileSync(out, md);
-    console.log(`gen-adr-index: wrote docs/adr/INDEX.md (${md.match(/^\| \[ADR-/gm)?.length ?? 0} ADRs)`);
+    console.error(`adr-index: docs/adr/${INDEX} is not what the ADRs say: run \`task adr:index\``);
+    process.exitCode = 1;
   }
 }

@@ -1,6 +1,6 @@
 ---
 title: "ADR-0066: What a notme WIMSE URI names — cloister's acceptance criteria, and the question only notme can answer"
-status: Proposed
+status: Accepted (2026-12-30), for what binds cloister; what it asks of notme is open
 date: 2026-08-05
 tags: [identity, trust-boundary, wimse, interlace, notme, adr-0028]
 threat_model: docs/security/threat-model.md

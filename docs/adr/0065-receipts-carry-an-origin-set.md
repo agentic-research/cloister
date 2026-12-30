@@ -1,6 +1,6 @@
 ---
 title: "ADR-0065: Receipts carry an origin set — confidence is derived from provenance, not declared"
-status: Proposed
+status: Accepted (2026-12-30)
 date: 2026-08-05
 tags: [receipts, provenance, attestation, trust-boundary, apas, wire-format]
 threat_model: docs/security/threat-model.md

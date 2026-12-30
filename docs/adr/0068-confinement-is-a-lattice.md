@@ -1,6 +1,6 @@
 ---
 title: "ADR-0068: Confinement is a lattice, so the ratchet is its meet — and the runner should check refinement, not equality"
-status: Proposed
+status: Accepted (2026-12-30)
 date: 2026-08-07
 tags: [confinement, isolation, trust, lattice, llo-boundary]
 tracking-bead: cloister-b4a98e

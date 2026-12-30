@@ -1,6 +1,6 @@
 ---
 title: "ADR-0075: One graph: a wire is an edge, and every edge states what holds it"
-status: Proposed
+status: Accepted (2026-12-30)
 date: 2026-11-19
 tags: [cluster-toml, connections, wires, strength, compose, placements, dx]
 tracking-bead: cloister-ca2582
