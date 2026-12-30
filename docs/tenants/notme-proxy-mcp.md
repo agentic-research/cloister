@@ -62,6 +62,7 @@ tier = "hypervisor"
 args = [ "--listen", "unix:/run/cloister-uds/companion/companion.sock" ]
 executionMode = "process"
 executionModeRationale = "It holds the bridge credential and mediates every attested egress. It already listens on TCP (--listen), which is how a guest is handed a channel (confinement/v1 §6). It needs, to run as a guest: its outbound mTLS through the broker (ley-line-open-e2c5ce); a path for the bridge credential into a guest (ADR-0076, Part B); its dial to the tool joined across placements until the tool is a guest too; a service run with no wall-clock ceiling (ley-line-open-e6b1bb); and its entryPoint declared (cloister-701b33)."
+outside = "any"
 
 [[bundles.external.env]]
 connection = "crumb-socket"

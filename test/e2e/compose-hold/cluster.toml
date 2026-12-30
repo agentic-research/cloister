@@ -61,6 +61,16 @@
 #                             the address, api gets a page there, no one else
 #                             has a route, and the port is not on the host
 #
+# Hosts outside the cluster (ADR-0078 §10):
+#
+#   reader                    declares that it calls them, so its container is
+#                             on a network of its own that has a way out
+#   web                       declares nothing, and its port is published, so
+#                             its network has a way out all the same: the
+#                             graph says that it is not kept from them
+#   every other               has no route to one, and finds no address for
+#                             one's name
+#
 # Values: compose interpolates every value in a compose file, and `idle`
 # declares a description, an argument and a variable with `$` in them. Its
 # other arguments are strings that compose's YAML reader, Go's yaml.v3, would
@@ -341,6 +351,7 @@ tier = "cluster"
 [bundles.external]
 image = "mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c"
 args = ["python3", "-c", "import time\ntime.sleep(10**9)\n"]
+outside = "any"
 
 [[bundles.external.env]]
 name = "WEB_URL"

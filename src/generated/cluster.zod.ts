@@ -340,6 +340,8 @@ export const ExternalBundleSchema: z.ZodType<ExternalBundle> = z.lazy(() =>
     limits: BundleLimitsSchema.default({ "cpu": "", "memory": "" }),
     /** The name of the state the bundle keeps across runs. Every placement gives it at /data or refuses the bundle. Empty means it keeps none. */
     state: z.string().default(""),
+    /** The hosts outside the cluster the bundle calls: 'any'. Empty means it calls none, and a placement that can hold it to that does. */
+    outside: z.string().default(""),
   }).strict());
 
 export interface ExternalBundle {
@@ -355,6 +357,7 @@ export interface ExternalBundle {
   workspace: string;
   limits: BundleLimits;
   state: string;
+  outside: string;
 }
 
 /** Retired: a bundle declares what it needs, not what it may touch (ADR-0078 §9). */

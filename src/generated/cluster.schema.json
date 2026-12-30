@@ -205,9 +205,10 @@
         "runs": { "type": "string", "description": "'service' to run until stopped, or 'job' to run to completion. Empty means 'service'." },
         "workspace": { "type": "string", "description": "The operator's workspace, given to the bundle at /work: 'read' or 'write'. Empty means none." },
         "limits": { "$ref": "#/$defs/BundleLimits", "description": "The most CPU and memory the bundle may use, the same in every placement.", "default": { "cpu": "", "memory": "" } },
-        "state": { "type": "string", "description": "The name of the state the bundle keeps across runs. Every placement gives it at /data or refuses the bundle. Empty means it keeps none." }
+        "state": { "type": "string", "description": "The name of the state the bundle keeps across runs. Every placement gives it at /data or refuses the bundle. Empty means it keeps none." },
+        "outside": { "type": "string", "description": "The hosts outside the cluster the bundle calls: 'any'. Empty means it calls none, and a placement that can hold it to that does." }
       },
-      "required": ["image", "ipcSocket", "httpPort", "args", "env", "entryPoint", "executionMode", "executionModeRationale", "runs", "workspace", "limits", "state"],
+      "required": ["image", "ipcSocket", "httpPort", "args", "env", "entryPoint", "executionMode", "executionModeRationale", "runs", "workspace", "limits", "state", "outside"],
       "additionalProperties": false
     },
     "Confinement": {
