@@ -23,7 +23,8 @@
 //
 // SCOPE (phase 1)
 //
-// Steps 1, 2 and 4 of the ADR-0027 algorithm — the pure resolution core:
+// What a capability is called (ADR-0028), and steps 1, 2 and 4 of the ADR-0027
+// algorithm — the pure resolution core:
 //   1. collect every `provides` into a provider index
 //   2. resolve every `requires` (unsatisfied → error; ambiguous → error)
 //   4. reject cycles in the resulting require-graph
@@ -32,6 +33,63 @@
 // of the bindings this returns.
 //
 // No regex, per the operator's standing rule.
+
+import { canonicalDecimalValue } from "../../../src/wire/decimal.ts";
+import { kebabProblem } from "../app-protocol.mjs";
+
+/** What each capability's name starts with, and what stands before its version. */
+const NAMESPACE = "cloister/";
+const VERSION = "/v";
+
+/** The identifiers ADR-0028 tells apart from a capability's name, by how each starts. */
+const OTHER_KINDS = [
+  ["urn:signet:", "it names a grant, which a certificate carries"],
+  ["wimse:", "it names a workload, as a certificate's subject does"],
+];
+
+/**
+ * Why `text` is not a capability's name, or null when it is one:
+ * `cloister/<name>/v<n>` (ADR-0028), the name in kebab-case and the version a
+ * whole number. The matchmaker compares names as they are written, so a
+ * capability has one: no leading zero in its version, and no digest after it.
+ */
+export function capabilityProblem(text) {
+  const other = OTHER_KINDS.find(([start]) => text.startsWith(start));
+  if (other !== undefined) return other[1];
+  if (!text.startsWith(NAMESPACE)) return `it does not start with "${NAMESPACE}"`;
+  const end = text.lastIndexOf(VERSION);
+  if (end <= NAMESPACE.length) return `it has no name followed by "${VERSION}<n>"`;
+  const name = text.slice(NAMESPACE.length, end);
+  const nameProblem = kebabProblem(name);
+  if (nameProblem !== null) return `"${name}" is not in kebab-case: ${nameProblem}`;
+  const version = text.slice(end + VERSION.length);
+  if (version.includes("@")) return "nothing reads a digest after its version";
+  return canonicalDecimalValue(version) === null ? `"${version}" is not a whole number with no leading zero` : null;
+}
+
+/**
+ * Hold what each input provides and requires to the name of a capability.
+ * Throws one Error for all the values that are none, with where each stands
+ * and why.
+ *
+ * @param {ReadonlyArray<{name: string, provides?: readonly string[], requires?: readonly string[]}>} inputs
+ */
+export function assertCapabilityNames(inputs) {
+  const problems = [];
+  for (const input of inputs) {
+    for (const field of ["provides", "requires"]) {
+      for (const text of input[field] ?? []) {
+        const problem = capabilityProblem(text);
+        if (problem === null) continue;
+        problems.push(
+          `input "${input.name}" ${field} ${JSON.stringify(text)}, which is not a capability's name, ` +
+            `${NAMESPACE}<name>${VERSION}<n> (ADR-0028): ${problem}`,
+        );
+      }
+    }
+  }
+  if (problems.length > 0) throw new Error(problems.join("\n"));
+}
 
 /** Raised for every unsatisfiable input. Carries a machine-readable `code`. */
 export class MatchError extends Error {

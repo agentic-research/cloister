@@ -79,7 +79,7 @@ different SUBSTRATE).
 |---------|--------------|--------|----------|
 | **Capability grant** (cert holder's authorization, "I am allowed to do X") | signet URN | `urn:signet:cap:<action>:<resource>` | Bridge cert X.509 `Capability` extension (signet/pkg/attest/x509/bridge.go); JWT-equivalent grant claims |
 | **Workload identity** (cert subject's identity, "I am workload Y") | WIMSE URI | `wimse://<authority>/<context>/<id>` | Bridge cert subject (notme/schema/identity.capnp); SPIFFE-style identity claims |
-| **Capability interface** (the SHAPE bundles compose against, "this slot accepts interface Z") | cloister reverse-DNS | `cloister/<name>/v<n>` (interchangeably `cloister/<name>/v<n>@<digest>` for content-pinned refs per ADR-0027) | `cluster.toml` `[inputs.*]` `provides`/`requires`; `cloister-spec/<name>/v<n>/` |
+| **Capability interface** (the SHAPE bundles compose against, "this slot accepts interface Z") | cloister reverse-DNS | `cloister/<name>/v<n>` (interchangeably `cloister/<name>/v<n>@<digest>` for content-pinned refs per ADR-0027) *(Amended 2026-12-30: no digest follows it, see below.)* | `cluster.toml` `[inputs.*]` `provides`/`requires`; `cloister-spec/<name>/v<n>/` |
 
 The three lanes are orthogonal. A real authorization check at a
 substrate boundary reads ALL THREE:
@@ -229,6 +229,28 @@ Leave all three schemes co-existing with no mapping document.
    shape — catches accidental WIMSE/URN leakage into lane 3.
 5. **Promote to Accepted** after the lint lands + one cross-repo
    consumer adopts the mapping doc.
+
+## Amendment 2026-12-30 — the parser holds a capability's name (cloister-ca2582)
+
+Step 4's lint read this repository's `cluster.toml` alone. An operator's is in a
+directory of its own, and there a value of another kind was taken: a grant in
+`provides` said nothing, and one in `requires` was refused as a capability no
+input provides, which does not say what is wrong. What an input provides and
+requires is the file's alone to decide, so it is the parser's to hold
+([ADR-0025](0025-bidi-toml-pipeline.md), amended 2026-12-28), and
+`lint:capability-scheme` is gone.
+
+`capabilityProblem` (`cli/lib/cluster/capability-matchmaker.mjs`) says what the
+name of a capability is: `cloister/<name>/v<n>`, its name in kebab-case and its
+version a whole number with no leading zero. A grant and a workload's identity
+are refused as what they are.
+
+**No digest follows the version.** The table above allowed one, as a pinned
+reference of ADR-0027's, but that ADR writes a capability with its version
+alone, and nothing reads a digest there. The matchmaker compares two names as
+they are written, so no input that provides `cloister/skill/v1` met another's
+need of `cloister/skill/v1@<digest>`. An input's content is pinned by its row in
+`cluster.lock.toml`.
 
 ## Open questions
 

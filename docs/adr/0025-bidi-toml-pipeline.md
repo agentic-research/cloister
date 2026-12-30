@@ -396,6 +396,7 @@ cluster:
 | An `executionMode` is one the host runtime implements, and `process` says why (ADR-0048, ADR-0062) | `assertIsolation` |
 | An input's `trustedTier` is its host's tier (ADR-0030 §A5, ADR-0089 §5) | `inputHosts`, `cli/lib/cluster/hosts.mjs` |
 | A tenant reaches a bundle that runs once per tenant (ADR-0034, ADR-0078 §6) | `assertTenants`, `cli/lib/cluster/connections.mjs` |
+| What an input provides or requires is named as a capability is (ADR-0028) | `assertCapabilityNames`, `cli/lib/cluster/capability-matchmaker.mjs` *(added 2026-12-30; `lint:capability-scheme` held it of this repository's own cluster, and is gone)* |
 
 `validateCluster` is gone, and so are the lint's invariants 3, 6, 8 and 9, whose
 numbers are not used again.

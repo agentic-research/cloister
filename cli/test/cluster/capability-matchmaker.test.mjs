@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Tests for capability-matchmaker.mjs — ADR-0027's resolution core
-// (cloister-e059ea). No regex assertions per operator standing rule.
+// Tests for capability-matchmaker.mjs — what a capability is called (ADR-0028),
+// and ADR-0027's resolution core (cloister-e059ea). No regex assertions per
+// operator standing rule.
 //
 // These are exhaustive and model-free by design: ADR-0054's whole argument is
 // that the symbolic half is PROVABLE rather than sampled, unlike the neural half
@@ -13,12 +14,60 @@ import { test } from "node:test";
 import { strict as assert } from "node:assert";
 import {
   MatchError,
+  capabilityProblem,
   collectProviders,
   detectCycle,
   matchCapabilities,
 } from "../../lib/cluster/capability-matchmaker.mjs";
+import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 
 const input = (name, provides = [], requires = []) => ({ name, provides, requires });
+
+// ── what a capability is called (ADR-0028) ────────────────────────────────
+for (const [what, text, problem] of [
+  ["a name and a version", "cloister/credential-isolation/v1", null],
+  ["a version of more than one digit", "cloister/bead-store/v10", null],
+  ["a digit in the name", "cloister/oauth2-bridge/v1", null],
+  ["a grant a certificate carries", "urn:signet:cap:sign:artifact", "it names a grant, which a certificate carries"],
+  ["a workload's identity", "wimse://cluster.example/bundles/router", "it names a workload, as a certificate's subject does"],
+  ["no text", "", 'it does not start with "cloister/"'],
+  ["another namespace", "io.github.example/bead-store/v1", 'it does not start with "cloister/"'],
+  ["no version", "cloister/bead-store", 'it has no name followed by "/v<n>"'],
+  ["no name", "cloister/v1", 'it has no name followed by "/v<n>"'],
+  ["an empty name", "cloister//v1", 'it has no name followed by "/v<n>"'],
+  ["a name of two parts", "cloister/tools/skill/v1", '"tools/skill" is not in kebab-case: non-kebab character "/" (allowed: a-z, 0-9, hyphen)'],
+  ["a capital letter", "cloister/BeadStore/v1", '"BeadStore" is not in kebab-case: non-kebab character "B" (allowed: a-z, 0-9, hyphen)'],
+  ["an empty version", "cloister/bead-store/v", '"" is not a whole number with no leading zero'],
+  ["a version that is a word", "cloister/bead-store/vnext", '"next" is not a whole number with no leading zero'],
+  ["a minor version", "cloister/bead-store/v1.2", '"1.2" is not a whole number with no leading zero'],
+  ["a version written another way", "cloister/bead-store/v01", '"01" is not a whole number with no leading zero'],
+  ["a digest after the version", "cloister/bead-store/v1@sha256:00", "nothing reads a digest after its version"],
+]) {
+  test(`a capability's name: ${what}`, () => assert.equal(capabilityProblem(text), problem));
+}
+
+test("a cluster.toml that names a capability otherwise is refused, with each such value and why", async () => {
+  const declaring = (provides, requires) => `[metadata]
+name = "probe"
+version = "0.1.0"
+
+[inputs.tools]
+ref = "github://example/tools/server.json@v1"
+provides = ${JSON.stringify(provides)}
+
+[inputs.reader]
+ref = "github://example/reader/server.json@v1"
+requires = ${JSON.stringify(requires)}
+`;
+  await parseTomlToCluster(declaring(["cloister/skill/v1"], ["cloister/skill/v1"]));
+  const what = "which is not a capability's name, cloister/<name>/v<n> (ADR-0028)";
+  await assert.rejects(parseTomlToCluster(declaring(["cloister/skill/v1", "skill/v1"], ["cloister/skill/v1", "wimse://cluster.example/tools"])), {
+    message: [
+      `input "tools" provides "skill/v1", ${what}: it does not start with "cloister/"`,
+      `input "reader" requires "wimse://cluster.example/tools", ${what}: it names a workload, as a certificate's subject does`,
+    ].join("\n"),
+  });
+});
 
 // ── step 1 ────────────────────────────────────────────────────────────────
 test("collectProviders indexes every provides, preserving order", () => {
