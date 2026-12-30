@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // The record the gateway keeps of a call of a tool its route attests
-// (`AttestedTool`, manifest/cloister.capnp; ADR-0012, amended 2026-12-27):
+// (`AttestedTool`, manifest/cluster.capnp; ADR-0012, amended 2026-12-27):
 // two rows in the calling peer's chain, written around the call.
 //
 //   1. Before the tool's backend is asked, what was asked: the request the

@@ -136,9 +136,10 @@ and beads cite (`cloister-aa6a71`).
   `src/manifest/runtime.ts`. Don't hand-code one, and add no logic to
   `src/index.ts` or `src/cloudflare.ts`, the entries on workerd and on
   Cloudflare.
-- **Backends are kind-typed.**
-  [`docs/reference/backend-kinds.md`](docs/reference/backend-kinds.md) owns the
-  list. Adding a new kind requires a schema field, a TS mirror in
+- **Backends are kind-typed**, by the `Backend.kind` union of
+  `manifest/cluster.capnp`.
+  [`docs/reference/backend-kinds.md`](docs/reference/backend-kinds.md) says when
+  to use each. Adding a new kind requires a schema field, a TS mirror in
   `src/manifest/types.ts` and a runtime branch in `runtime.ts` (ADRs 0002, 0005,
   0015).
 - **A field list that mirrors a schema is a bug waiting to happen.** Read the

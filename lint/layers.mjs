@@ -280,8 +280,9 @@ export const LAYERS = Object.freeze({
 
   // ── features ───────────────────────────────────────────────────────────
   "src/routes/mcp.ts": "feature/mcp-gateway",
-  // The gateway's manifest (routes and backends), its backend kinds, and the
-  // wires those backends speak, all serve MCP tool calls.
+  // The gateway's declaration, whose routes and backends are the cluster's own
+  // (core/declaration), the code of its backend kinds, and the wires those
+  // backends speak, all serve MCP tool calls.
   "manifest/cloister.capnp": "feature/mcp-gateway",
   "src/manifest/types.ts": "feature/mcp-gateway",
   // The gateway reads its declaration (gateway/gateway.json, ADR-0090) with

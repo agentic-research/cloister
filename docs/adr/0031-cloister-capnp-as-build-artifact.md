@@ -450,6 +450,43 @@ table. The ART-default identity (`DEFAULT_IDENTITY`,
 `cli/lib/cluster/emit-gateway.mjs`) states only what is not the schema's
 default.
 
+## Amendment 2026-12-30 — a gateway's declaration is made of its cluster's types (cloister-ca2582)
+
+Phases 2 and 4a copied the gateway's structs into `manifest/cluster.capnp`: each
+route and backend, the actor, the policy and the metadata, and the vault's
+services after them. `cluster.capnp` gave three reasons. The operator's schema
+stands alone, it does not depend on the schema of what is generated from it, and
+each of the two extends its own ordinals. The copies were kept alike by hand. By
+now they differed in two kinds a `cluster.toml` cannot write (a backend's
+`httpForward`, retired by ADR-0015, and a vault service's `passthrough`), and
+their comments differed in more: about ten statements were no longer what the
+code does.
+
+- **Each struct is defined once, in `cluster.capnp`.** `manifest/cloister.capnp`
+  imports it and defines `Gateway` alone. The first two reasons hold as they
+  did, since the import goes the other way: a gateway's declaration is rendered
+  from its cluster's, so its schema depends on the cluster's. That is also the
+  way the layers go (ADR-0081): the cluster's declaration is core, and the
+  gateway's a feature.
+- **One set of ordinals is enough.** An ordinal places a field in a Cap'n Proto
+  message, and no message of these structs is written (the amendment of
+  2026-12-23), so nothing read the copy's.
+- **A gateway admits what a cluster can declare.** `httpForward` and
+  `passthrough` went with the copy, and a declaration that holds one is refused
+  as one that holds any other unknown kind is. An audit passthrough an operator
+  declares is ADR-0040's follow-up, which adds its member to `cluster.capnp`,
+  once.
+- **What `[gateway]` gives the declaration is read from the two schemas**: each
+  field both `Gateway`s have (`gatewayValue`, `cli/lib/cluster/emit-gateway.mjs`).
+  A hand list of four said it before.
+- **One field waits.** `supportedProtocolVersions` is the gateway's alone. No
+  `cluster.toml` gives it, so every generated gateway serves MCP 2026-07-28 and
+  no other revision (ADR-0015 Phase 2). It stays, and says so where it is
+  declared, until it is decided whether an operator may add one.
+
+`lint/test/gateway-schema.test.mjs` holds each type of the gateway's reader to
+the cluster's, and each field of its `Gateway` to one a `cluster.toml` gives.
+
 ## Coordinated with
 
 - **ADR-0004** — capnp schema-evolution rules apply to

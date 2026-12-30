@@ -7,14 +7,15 @@ into the `Router`. This dir is the **TS half** of the manifest pipeline
 ([ADR-0090](../../docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)).
 
 **Do not confuse this with [`manifest/`](../../manifest/) at the repo
-root.** That dir holds the *Cap'n Proto schema* — the source-of-truth
-schema file (`manifest/cloister.capnp`) and its README. `src/manifest/`
-is the TS runtime that reads a declaration by the zod schema generated
-from it (`src/generated/cloister.zod.ts`).
+root.** That dir holds the *Cap'n Proto schemas* — the source of truth: a
+declaration is a `Gateway` (`manifest/cloister.capnp`), made of what a
+cluster declares (`manifest/cluster.capnp`). `src/manifest/` is the TS
+runtime that reads one by the zod schema generated from them
+(`src/generated/cloister.zod.ts`).
 
 ```mermaid
 flowchart LR
-    SCH["manifest/cloister.capnp<br/>(schema, source of truth)"]
+    SCH["manifest/cloister.capnp,<br/>of manifest/cluster.capnp's types<br/>(schema, source of truth)"]
     ZOD["src/generated/cloister.zod.ts"]
     DECL["gateway/gateway.json<br/>(generated from cluster.toml)"]
     READ["src/manifest/declaration.ts<br/>(readGatewayDeclaration)"]
@@ -35,10 +36,10 @@ flowchart LR
 
 | File | Responsibility |
 |------|----------------|
-| `types.ts` | Hand-mirrored TS types for `manifest/cloister.capnp` — `Gateway`, `Route`, `Backend` union, per-kind backend specs, `McpToolSpec`, `Actor`, `InterlacePolicy`. Source of truth for the TS side; the capnp schema is the source of truth for the wire. |
+| `types.ts` | Hand-mirrored TS types for the gateway's declaration — `Gateway` (`manifest/cloister.capnp`), and the `Route`, `Backend` union, per-kind backend specs, `McpToolSpec`, `Actor` and `InterlacePolicy` it is made of (`manifest/cluster.capnp`). The capnp schema is the source of truth. |
 | `cluster-types.ts` | Hand-mirrored TS types for the sibling `manifest/cluster.capnp` schema — `Cluster`, `Bundle`, `Connection`, `StoragePolicy`. `src/generated/cluster.ts` types its `cluster` with `Cluster`, and `dev/cluster-dev.mjs` validates with it. Per [ADR-0009](../../docs/adr/0009-compute-substrate-portability.md) Phase 1. |
 | `bundle-drift-guard.ts` | A check the type-check makes: a `Cluster` the generated schema parses is one `cluster-types.ts` describes, and a `Bundle` is the same type in both. It holds no code that runs. |
-| `declaration.ts` | `readGatewayDeclaration(json, toolSchemas)` — the one function a declaration goes through. Parses it with the generated `GatewaySchema`, gives each tool the input schema its code registers in `src/tool-schemas/` (a declared schema must be the same one), refuses the retired `httpForward` kind, and runs `checkGateway`. The gateway runs it at start; `cloister cluster generate` runs it before it writes `gateway/gateway.json`. |
+| `declaration.ts` | `readGatewayDeclaration(json, toolSchemas)` — the one function a declaration goes through. Parses it with the generated `GatewaySchema`, gives each tool the input schema its code registers in `src/tool-schemas/` (a declared schema must be the same one), refuses a value for a field the schema keeps only for its ordinal, and runs `checkGateway`. The gateway runs it at start; `cloister cluster generate` runs it before it writes `gateway/gateway.json`. |
 | `schema-issues.ts` | What a generated schema refuses a value for, said one way for the declaration, `cluster.toml` and the lock. |
 | `check.ts` | `checkGateway(gateway)` — the checks every declaration passes: route paths and kinds, the prefix a proxy strips, backend prefixes and claims, tool names and input schemas, vault proxy services, and an interlace policy the lease check can apply (`minAlgorithm` `"ed25519"`, `requireInterlock` false). Throws a `TypeError`. |
 | `route-claims.ts` | What each route answers: its kind's claims (methods, host, pathnames), where a kind of fixed paths is mounted, what a prefix leaves of a path, and which routes the ones before them answer in full. `check.ts` reads them under Node, and each route matches by them. Per [ADR-0002](../../docs/adr/0002-edge-router-protocol-agnostic-backends.md), amended 2026-12-24. |
@@ -54,7 +55,7 @@ Adding a new manifest field, route kind, or backend kind requires the
 three-file move documented in
 [`manifest/README.md`](../../manifest/README.md):
 
-1. Add the field with the next free ordinal in `manifest/cloister.capnp`.
+1. Add the field with the next free ordinal in `manifest/cluster.capnp`.
 2. Add the matching interface field in `types.ts` (this dir).
 3. Add the runtime branch in `runtime.ts` if the field is a new union
    variant or backend kind.

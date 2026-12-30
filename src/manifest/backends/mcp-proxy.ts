@@ -1,7 +1,7 @@
 /**
  * Generic HTTP-forwarding ToolBackend, parameterized by spec.
  *
- * Spec fields (from manifest/cloister.capnp):
+ * Spec fields (`HttpForwardBackend`, manifest/cluster.capnp):
  *   - `urlBinding`      — name of the text-var binding holding the upstream URL
  *   - `serviceBinding`  — name of a workerd `Fetcher` Service binding that
  *                         resolves to this upstream. When non-empty AND the
@@ -28,8 +28,8 @@
  *   - `requiresSession` — when true, perform MCP Streamable HTTP `initialize`
  *                         handshake on first contact and send the captured
  *                         `Mcp-Session-Id` on every subsequent request.
- *                         Required for mark3labs/mcp-go servers (mache, rsry)
- *                         which validate session-id format on every request.
+ *                         Required for a server that keeps sessions (mache,
+ *                         rosary), which refuses a request that names none.
  *   - `protocolMode`    — ADR-0015 Phase 2 / cloister-a35fdb. Per-upstream
  *                         protocol selector, one of the modes the schema's
  *                         `ProtocolMode` holds (amended 2026-12-23):

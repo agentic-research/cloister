@@ -1,15 +1,17 @@
 /**
- * TS mirror of the Cap'n Proto schema in `manifest/cloister.capnp`.
+ * TS mirror of the gateway's declaration: the `Gateway` of
+ * `manifest/cloister.capnp`, and the structs of `manifest/cluster.capnp` it is
+ * made of.
  *
  * The gateway reads its declaration, `gateway/gateway.json`, as a `Gateway`
  * (`readGatewayDeclaration`, ./declaration.ts, ADR-0090): the zod schema
  * generated from `manifest/cloister.capnp` (src/generated/cloister.zod.ts)
  * parses it, and this file types the result. Schema and TS types are kept in
- * sync by hand — `manifest/cloister.capnp` is the source of truth; this file
- * is a faithful mirror so the code that reads a declaration gets end-to-end
- * type safety.
+ * sync by hand — the schema is the source of truth, and what a field means is
+ * its to say; this file is a faithful mirror so the code that reads a
+ * declaration gets end-to-end type safety.
  *
- * Schema-evolution rules: see comments in `manifest/cloister.capnp`. The TS
+ * Schema-evolution rules: see the head of `manifest/cluster.capnp`. The TS
  * union types use object-with-single-key (matching capnp's JSON encoding of
  * unions) — exactly one variant key is present on each value.
  */
@@ -20,9 +22,8 @@ import type { VaultService } from "../routes/vault-service.ts";
 
 /**
  * The revisions of MCP the gateway speaks to an mcpProxy upstream: the
- * `ProtocolMode` enum of `manifest/cloister.capnp`, as its generated zod
- * reads it, so the modes are stated once (ADR-0015 Phase 2, amended
- * 2026-12-23).
+ * `ProtocolMode` enum of `manifest/cluster.capnp`, as its generated zod reads
+ * it, so the modes are stated once (ADR-0015 Phase 2, amended 2026-12-23).
  */
 export type { ProtocolMode };
 
@@ -39,11 +40,10 @@ export interface Gateway {
   /** Interlace policy advertised in the `.well-known/interlace/` doc. */
   policy:   InterlacePolicy;
   /**
-   * MCP protocol versions this gateway advertises (ADR-0015 Phase 2 /
-   * cloister-a35fdb / SEP-2575). Empty ⇒ runtime default of just the
-   * current-spec version. Declare both the legacy ("2025-11-25") and
-   * sessionless ("2026-07-28") version strings here for dual-stack
-   * deployments.
+   * The MCP protocol versions the gateway serves (ADR-0015 Phase 2 /
+   * cloister-a35fdb / SEP-2575). Empty ⇒ the sessionless one alone,
+   * "2026-07-28", which is what every generated gateway serves: no
+   * cluster.toml gives the field yet.
    */
   supportedProtocolVersions?: readonly string[];
   /**
@@ -89,8 +89,7 @@ export type VaultProxyInjection =
   | { authorizationBasic:  null }
   | { headerNamed:         { name: string } }
   | { queryParam:          { name: string } }
-  | { bodyField:           { path: string } }
-  | { passthrough:         null };
+  | { bodyField:           { path: string } };
 
 export interface Metadata {
   name:    string;
@@ -238,16 +237,10 @@ export type RouteKind =
   | { caBundle:                null }
   /**
    * `cloister/credential-isolation/v1` route (ADR-0024, cloister-8f57f0).
-   * Mounted at `/vault/proxy`; it answers `/vault/proxy/<service>/<rest>`.
-   * The five injection strategies + identity
-   * gates + streaming pass-through + audit receipts + per-(peerFp, service)
-   * rate limit + no-plaintext-leak invariants are all wired through
-   * `src/routes/vault-proxy.ts` (29 baseline tests green per PRs #29-#32).
-   *
-   * Composition root supplies the credential store; the service-config
-   * resolver is manifest-driven from `Gateway.vaultProxyServices`.
-   * A fresh deploy returns a constant-shape denial until the operator
-   * declares a service, stores a credential, and opts in allowed peers.
+   * Mounted at `/vault/proxy`; it answers `/vault/proxy/<service>/<rest>` for
+   * the services `Gateway.vaultProxyServices` declares. A call is refused
+   * until the operator declares its service, gives the service a credential
+   * and opts the caller in.
    *
    * See `src/routes/vault-proxy-route.ts`.
    */
@@ -257,9 +250,9 @@ export type RouteKind =
    * per-tenant workerd via a service-binding Fetcher. Two match modes
    * (SNI / path-prefix) — operator picks per tenant in the table.
    *
-   * Lease verification still happens BEFORE dispatch (the per-tenant
-   * scope is part of lease verification per ADR-0007). Unknown tenant
-   * collapses into a constant-time 404 per threat-model §13.7.1.
+   * The route admits nobody: the tenant's gateway checks the lease, after
+   * the dispatch. Unknown tenant collapses into a constant-time 404 per
+   * threat-model §13.7.1.
    *
    * See `src/routes/tenant-dispatch.ts`. ADR-0030 §A2 / cloister-0f144c.
    */
@@ -267,7 +260,7 @@ export type RouteKind =
 
 /**
  * Per-route config for the `vaultProxy` Route.kind. Mirror of
- * `manifest/cloister.capnp:VaultProxySpec`.
+ * `manifest/cluster.capnp:VaultProxySpec`.
  *
  * `bundleIdName` is the logical bundle name the route passes to
  * `env.VAULT_STORE.idFromName(...)`. Per ADR-0021 each distinct value
@@ -282,7 +275,7 @@ export interface VaultProxySpec {
 
 /**
  * Per-tenant dispatch table for the multi-tenant router (ADR-0030 §A2
- * / cloister-0f144c). Mirrors `manifest/cloister.capnp:TenantDispatchSpec`.
+ * / cloister-0f144c). Mirrors `manifest/cluster.capnp:TenantDispatchSpec`.
  *
  * The router does O(1) SNI hash-table lookup + first-match path-prefix
  * scan; mixed mode is permitted (different tenants may use different
@@ -297,12 +290,11 @@ export interface TenantDispatchSpec {
 /**
  * One row in the per-tenant dispatch table.
  *
- * `name` — tenant identifier; must satisfy `vault/src/kek-scope.ts`
- *          tenantName validator (a-z / 0-9 / hyphen / dot).
+ * `name` — tenant identifier, which no other row of the table has.
  * `mode` — either `"sni"` (exact host-header match) or
  *          `"path-prefix"` (prefix match, prefix stripped before forward).
  * `matchValue` — interpretation depends on `mode`.
- * `binding` — service binding name (Fetcher) declared in config.capnp.
+ * `binding` — service binding name (Fetcher).
  */
 export interface TenantDispatchRow {
   readonly name: string;
@@ -347,12 +339,6 @@ export type BackendKind =
    * Surfaces the MCP-spec obligations the implementor must satisfy
    * (Lifecycle §3.1, Security Best Practices — token passthrough,
    * redirect_uri validation).
-   *
-   * Note: the capnp schema retains the `httpForward @3` ordinal as
-   * permanently reserved (capnp evolution rule — ordinals never reused).
-   * The TS BackendKind leaves that variant out, and a declaration that
-   * uses it is refused when it is read (`parseGatewayDeclaration`,
-   * src/manifest/declaration.ts).
    */
   | { mcpProxy:       HttpForwardBackend }
   | { serviceBinding: ServiceBindingBackend }
@@ -402,8 +388,8 @@ export interface HttpForwardBackend {
   /**
    * When true, cloister performs the MCP Streamable HTTP `initialize`
    * handshake on first contact and sends the captured `Mcp-Session-Id` on
-   * every subsequent request. Required for mark3labs/mcp-go upstreams.
-   * Leave false for LLO-style genuinely-stateless servers.
+   * every subsequent request. Required for an upstream that keeps sessions
+   * (mache, rosary). Leave false for LLO-style genuinely-stateless servers.
    */
   requiresSession?: boolean;
   /**

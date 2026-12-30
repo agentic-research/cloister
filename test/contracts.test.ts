@@ -572,8 +572,8 @@ describe("protocol version acceptance (cloister-c8e3bd)", () => {
   it("REJECTS the retired session-based 2024-11-05 revision", async () => {
     // The breaking half of no-legacy-posture (cloister-55d31c). SEP-2567 deleted
     // sessions, so this revision names a lifecycle the substrate no longer
-    // implements. Recoverable per-deployment: `supportedVersions` from the
-    // manifest overrides the default this now excludes.
+    // implements. A declaration's `supportedProtocolVersions` overrides the
+    // default this excludes, and no cluster.toml gives it yet.
     const res = await call("2024-11-05");
     expect(res.status).toBe(400);
     const body = (await res.json()) as JsonRpcResponse;

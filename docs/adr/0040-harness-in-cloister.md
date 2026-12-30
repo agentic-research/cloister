@@ -167,6 +167,10 @@ the docs ([code.claude.com/docs/en/llm-gateway](https://code.claude.com/docs/en/
   *Amended 2026-12-22: a run with no key is in audit where its target
   declares audit, and a target that declares audit alone runs in audit with
   the key set too.*
+  *Amended 2026-12-30: a vault service has one schema,
+  `manifest/cluster.capnp` (ADR-0031, amended the same day). It has no
+  `passthrough` member, so no declaration may hold one yet, and the follow-up
+  adds it there, at the next ordinal free.*
 
 The custody claim is unchanged: **API-key shapes get custody; Max/OAuth gets
 audit.** This amendment makes the audit path real without pretending to hold a

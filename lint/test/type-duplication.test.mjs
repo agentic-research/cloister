@@ -52,12 +52,12 @@
 // ── On the naming ─────────────────────────────────────────────────────────
 //
 // The `*Spec` / `*Config` suffixes are not accidental renames to be
-// reconciled. cloister has TWO capnp schemas and BOTH declare `struct McpTool`
-// and `struct VaultProxyService` (manifest/cluster.capnp and
-// manifest/cloister.capnp). `src/manifest/types.ts` mirrors
-// manifest/cloister.capnp and also declares `McpToolSpec`. The suffix
-// disambiguates two schemas that reuse struct names; renaming to match the
-// generated side would reintroduce the collision it avoids.
+// reconciled. The gateway's code has a `McpTool` (src/types.ts) and a
+// `VaultProxyService` (src/routes/vault-proxy.ts) of its own, what it makes of
+// a declared one, and `src/manifest/types.ts`, which types the declaration,
+// names the declared ones `McpToolSpec` and `VaultProxyServiceConfig`. This
+// file's names are the same; renaming them to match the generated side would
+// reintroduce the collision they avoid.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
