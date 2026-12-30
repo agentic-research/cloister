@@ -150,6 +150,13 @@ declaration, by the functions the resolver writes it with (ADR-0026, amended
   so `cluster up` removes each that has, and compose makes a new one
   (`clearLastRun`, `cli/lib/cluster/compose-containers.mjs`). What a bundle
   needs from one run to the next is its `state`, never a file it left behind.
+- **What cluster.toml no longer declares does not go on running** (ADR-0071,
+  amended 2026-12-30). Compose leaves the container of a service its file no
+  longer names, so `cluster up` and `cluster down` remove each that carries
+  `cloister.bundle`, and each network the file no longer names
+  (`removeUndeclared` and `removeUndeclaredNetworks`,
+  `cli/lib/cluster/compose-containers.mjs`). What has no such label, or was made
+  with `compose run`, is its operator's.
 - **A cluster's project under compose is its name** (ADR-0078 §7). Compose reads
   `COMPOSE_PROJECT_NAME` before the name the file gives, so each compose command
   about a cluster begins with `composeArgs`

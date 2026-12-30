@@ -499,7 +499,9 @@ makes a database under `/tmp` at each start and removes none.
 `cloister cluster up` removes each of the cluster's containers that does not run
 before it starts compose, and compose makes a new one from the image. A declared
 state is in a volume, or a directory of the host's, and is kept. A container
-that runs is left as it is.
+that runs is left as it is. (*Amended 2026-12-30:* one of a service the file no
+longer names is removed though it runs,
+[ADR-0071](0071-who-owns-a-running-workload.md).)
 
 | Placement | What a bundle's next run starts from |
 |---|---|

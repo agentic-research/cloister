@@ -292,6 +292,8 @@ Runs the cluster cluster.toml declares in --dir (default: the current directory)
 
 What a bundle keeps from one run to the next is the `state` it declares. So a container that has ended is removed, and compose makes a new one (ADR-0078 §8): `up` says how it ended, and prints the last lines of its log if it failed. A container that runs is left running, unless its relay has ended, or was started again, since the two last started together, or compose is about to replace the relay: it is stopped, and made anew as well (ADR-0091 §3).
 
+What cluster.toml no longer declares does not go on running (ADR-0071): the container of a bundle that has left, or has another name, and a relay its bundle no longer needs, are stopped and removed before compose starts, and the networks they were on once it has ended. Such a bundle's state is kept, and `up` says where it is. A container you added to the cluster's project yourself is left.
+
 Compose runs in the foreground, in the terminal's process group, so its keys and its Ctrl-C work as compose has them: on Ctrl-C compose stops the cluster, `up` waits for it, then runs `compose stop` for anything left. SIGTERM, SIGHUP, SIGQUIT, or output that cannot be written, may reach `up` alone, so `up` runs `compose stop` at once, and does the same after a compose a signal ended; `up` never signals compose. A second signal runs `compose stop` if it has not run, a third runs `compose kill`, and a fourth stops the wait: `up` ends what it runs itself, leaves compose, and says the cluster may still be running. A SIGTERM sent to the whole process group reaches compose as well, so a service may be sent its stop signal twice. A stop before compose starts ends the engine command that runs and starts nothing. With -d, a stop waits for compose to end and leaves what it started running, and a third signal stops the wait. `up` ends by the signal that stopped it, which a shell reports as 128 plus its number (130 for Ctrl-C, 143 for SIGTERM; SIGQUIT, whose default action writes a core, exits with 131), with 141 when its output cannot be written, and with 1 when the cluster was killed, could not be stopped, or was no longer waited for; otherwise with compose's status, or 128 plus the number of a signal that ended compose (ADR-0071).
 
 A scaffolded cluster includes a small Taskfile, and its `task up` command delegates to this CLI command. Both paths therefore use one implementation of starting a cluster.
@@ -310,6 +312,8 @@ cloister cluster down [--dir <path>] [--destroy]
 ```
 
 Stops the cluster and KEEPS its volumes. Durable-Object SQLite state lives in those volumes, so removing them is unrecoverable and is never the default for a routine-looking verb — pass --destroy to opt in.
+
+The cluster is what runs under its name, so `down` removes what a `cluster generate` since the last `cluster up` has taken out of the compose file as well: its containers before compose takes down the rest, and its networks after (ADR-0071). The state of a bundle that has left is kept, with --destroy too, and `down` says where it is. A container you added to the cluster's project yourself is left. `down` ends with compose's status, or with 1 where that is 0 and a container could not be removed, or the engine did not say what the cluster has.
 
 | Flag | | |
 |---|---|---|

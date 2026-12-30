@@ -91,6 +91,10 @@ The compose file is OCI-spec; works with **containerd directly** (no
 docker daemon required), podman (daemonless), or docker if you have
 it. The auto-detector tries them in that order.
 
+`podman compose` runs a compose program it finds on the machine. Docker's
+Compose is one, and it calls podman through podman's socket, so start that
+first: `systemctl --user start podman.socket`.
+
 ### Kubernetes and Knative
 
 A bundle placed `kubernetes` or `knative` for an env runs on a Kubernetes
@@ -381,6 +385,12 @@ that has, and compose makes a new one
 ([ADR-0078 §8](../adr/0078-needs-are-declared-once-every-placement-provides-them.md)).
 Its log goes with it: `up` says how each ended, and prints the last lines of
 the log of one that failed.
+
+A bundle you take out of `cluster.toml` stops with the next `cluster up`, or
+with `cluster down`: each removes its container and the networks it was on. Its
+state stays, and the command says where, for you to keep or remove
+([ADR-0071](../adr/0071-who-owns-a-running-workload.md)). A cluster is known by
+its name, so take it down before you change that.
 
 ### Why `/data`
 
