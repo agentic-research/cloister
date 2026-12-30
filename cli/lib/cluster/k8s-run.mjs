@@ -183,7 +183,8 @@ export function leftoversScript({ cluster, env, applies }) {
  *
  * It holds what a kind cluster is given when it is created and cannot be
  * given afterwards: the node ports published on this host. Each is one a
- * microvm bundle dials through LLO's broker (`bridgedEdges`), published on
+ * microvm bundle dials through LLO's broker (`bridgedEdges`), or one the
+ * Service of a port with `expose = "edge"` states (ADR-0069 §2), published on
  * loopback. The address is always written: kind publishes a mapping that
  * states none on every interface of the host (`validatePortMappings` reads an
  * empty `listenAddress` as 0.0.0.0).
@@ -196,24 +197,32 @@ export function leftoversScript({ cluster, env, applies }) {
  * so a port is mapped once. The protocol is TCP because every policy lowered
  * for a connection admits TCP and nothing else.
  *
- * @param {Array<{connection: string, from: string, to: string, port: string, hostPort: number}>} bridged
+ * @param {object} open
+ * @param {Array<{connection: string, from: string, to: string, port: string, hostPort: number}>} open.bridged
+ * @param {Array<{bundle: string, port: string, hostPort: number}>} open.published
  */
-export function kindConfig(bridged) {
-  const ports = [...new Set(bridged.map((edge) => edge.hostPort))].sort((a, b) => a - b);
+export function kindConfig({ bridged, published }) {
+  const reasons = [
+    ...bridged.map((e) => [e.hostPort, `connection ${commentValue(e.connection)}: ${commentValue(e.from)} to ${commentValue(e.to)} port ${commentValue(e.port)}`]),
+    ...published.map((p) => [p.hostPort, `port ${commentValue(p.port)} of ${commentValue(p.bundle)}, which has expose = "edge"`]),
+  ];
+  const ports = [...new Set(reasons.map(([port]) => port))].sort((a, b) => a - b);
   const node = {
     role: "control-plane",
     ...(ports.length === 0 ? {} : {
       extraPortMappings: ports.map((port) => ({ containerPort: port, hostPort: port, listenAddress: "127.0.0.1", protocol: "TCP" })),
     }),
   };
-  const published = ports.length === 0
-    ? ["None here: no microvm bundle dials a bundle placed in the cluster."]
+  const listed = ports.length === 0
+    ? [
+      "None here: no microvm bundle dials a bundle placed in the cluster, and no",
+      'Service states a node port for a port with expose = "edge".',
+    ]
     : [
-      "Each is one a microvm bundle dials, published on loopback only. Any user or",
-      "process on this host can reach it there:",
+      "Each is published on loopback only. Any user or process on this host can",
+      "reach it there:",
       "",
-      ...ports.flatMap((port) => bridged.filter((edge) => edge.hostPort === port).map((edge) =>
-        `  ${port}  connection ${commentValue(edge.connection)}: ${commentValue(edge.from)} to ${commentValue(edge.to)} port ${commentValue(edge.port)}`)),
+      ...ports.flatMap((port) => reasons.filter(([at]) => at === port).map(([, why]) => `  ${port}  ${why}`)),
     ];
   return yamlStreamText([
     "Written by `cloister cluster k8s`. The next run writes it again.",
@@ -228,7 +237,7 @@ export function kindConfig(bridged) {
     "",
     "It holds what a kind cluster is given when it is created and cannot be",
     "given afterwards: the node ports published on this host.",
-    ...published,
+    ...listed,
     "",
     "A NetworkPolicy is enforced by the network plugin in kind's node image,",
     "from kind 0.32. That of kind 0.24 to 0.31 lets a pod call the node it runs",
@@ -241,14 +250,14 @@ export function kindConfig(bridged) {
  * The files, as `cluster k8s` writes them at the root of `--out`. A script is
  * created executable for whoever the process's umask lets read it.
  *
- * @param {{cluster: string, env: string, applies: Parameters<typeof applyScript>[0], bridged: Parameters<typeof kindConfig>[0]}} lowered
+ * @param {{cluster: string, env: string, applies: Parameters<typeof applyScript>[0]} & Parameters<typeof kindConfig>[0]} lowered
  * @returns {Array<{path: string, content: string, mode?: number}>}
  */
-export function runFiles({ cluster, env, applies, bridged }) {
+export function runFiles({ cluster, env, applies, bridged, published }) {
   return [
     { path: APPLY_SCRIPT, content: applyScript(applies), mode: 0o777 },
     { path: LEFTOVERS_SCRIPT, content: leftoversScript({ cluster, env, applies }), mode: 0o777 },
-    { path: KIND_CONFIG, content: kindConfig(bridged) },
+    { path: KIND_CONFIG, content: kindConfig({ bridged, published }) },
   ];
 }
 

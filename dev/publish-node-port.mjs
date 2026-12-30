@@ -5,10 +5,11 @@
 // lowered manifest before `cluster k8s` reads it (dev/lowered-kind.sh).
 //
 // A microvm bundle dials a kubernetes one through the node port its Service
-// publishes (ADR-0072 §4, cloister-55424e). Which node port is the operator's
-// to choose, in the manifest, and never cloister's (ADR-0070 §2): `cluster
-// lower` writes a ClusterIP Service, says so in the file's header, and
-// `cluster k8s` refuses the bridged edge until the Service publishes one.
+// publishes (ADR-0072 §4, cloister-55424e), and a port with `expose = "edge"` may
+// be published at one (ADR-0069 §2). Which node port is the operator's to choose,
+// in the manifest, and never cloister's (ADR-0070 §2): `cluster lower` writes a
+// ClusterIP Service, says so in the file's header, and `cluster k8s` refuses the
+// bridged edge until the Service publishes one.
 // This gives the one Service in the file `type: NodePort` and a `nodePort` on
 // the port named, and changes nothing else.
 //

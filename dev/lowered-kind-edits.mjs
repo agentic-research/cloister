@@ -5,9 +5,11 @@
 // scenario (test/e2e/lowered-kind), each as an operator would:
 //
 //   - in what `cluster lower` writes, `published`'s Service publishes the node
-//     port `vm` dials, which cluster.toml does not state (ADR-0070 §2)
-//   - once the graph has been observed, cluster.toml declares less, and its
-//     directories are applied again (ADR-0070 §4, ADR-0071)
+//     port `vm` dials, and `front`'s one for callers of any kind, neither of
+//     which cluster.toml states (ADR-0070 §2)
+//   - once the graph has been observed, cluster.toml declares less, `front`'s
+//     manifest admits fewer, and the directories are applied again (ADR-0070 §3,
+//     §4, ADR-0071)
 //
 // dev/lowered-kind.sh makes the first with dev/publish-node-port.mjs, and the
 // second with this:
@@ -21,44 +23,64 @@
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse, stringify } from "smol-toml";
+import { parseAllDocuments } from "yaml";
 
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 import { publishNodePort } from "./publish-node-port.mjs";
 
-/** The file `cluster lower` writes, the Service port, and the node port the smoke gives it. */
-export const KIND_SMOKE_NODE_PORT = Object.freeze({ file: "published.yaml", port: "http", nodePort: 30080 });
+/** Each node port the smoke gives a Service `cluster lower` writes: the file, the Service port, and the number. */
+export const KIND_SMOKE_NODE_PORTS = Object.freeze({
+  published: Object.freeze({ file: "published.yaml", port: "http", nodePort: 30080 }),
+  front: Object.freeze({ file: "front.yaml", port: "http", nodePort: 30081 }),
+});
+
+/** Whom `front`'s operator admits in the end: the pods of the namespace `ledger.yaml` declares. */
+const FROM_OPS = Object.freeze({ namespaceSelector: { matchLabels: { "kubernetes.io/metadata.name": "ops" } } });
+
+/** Rewrite the file `name` of `dir` as `change` gives it back. */
+const edit = (dir, name, change) => writeFileSync(join(dir, name), change(readFileSync(join(dir, name), "utf8")));
 
 /**
- * Make the smoke's edit in a copy of the scenario that `cluster lower` has
+ * Make the smoke's edits in a copy of the scenario that `cluster lower` has
  * written to.
  *
  * @param {string} dir the cluster directory
  */
 export function asTheKindSmokeEdits(dir) {
-  const { file, port, nodePort } = KIND_SMOKE_NODE_PORT;
-  writeFileSync(join(dir, file), publishNodePort(readFileSync(join(dir, file), "utf8"), port, nodePort));
+  for (const { file, port, nodePort } of Object.values(KIND_SMOKE_NODE_PORTS)) edit(dir, file, (text) => publishNodePort(text, port, nodePort));
 }
 
 /**
  * Take out of the scenario's cluster.toml that `vm` dials `published`, that
  * `reader` calls hosts outside the cluster, and the bundle `values`. No microVM
  * dials `published` then, so its Service publishes no node port: the manifest
- * that gave it one is removed, for `cluster lower` to write again.
+ * that gave it one is removed, for `cluster lower` to write again. And name whom
+ * the policy in `front`'s manifest admits, where it admitted every source.
  *
  * @param {string} dir the cluster directory
  */
 export function declareLess(dir) {
-  const file = join(dir, "cluster.toml");
-  const cluster = parse(readFileSync(file, "utf8"));
-  const connections = cluster.connections.filter((c) => c.from !== "vm");
-  const bundles = cluster.bundles.filter((b) => b.name !== "values");
-  const { external } = bundles.find((b) => b.name === "reader");
-  if (connections.length !== cluster.connections.length - 1 || bundles.length !== cluster.bundles.length - 1 || external.outside === undefined) {
-    throw new Error(`${file} does not declare one connection from "vm", a bundle "values", and that "reader" calls hosts outside`);
-  }
-  delete external.outside;
-  writeFileSync(file, stringify({ ...cluster, bundles, connections }));
-  rmSync(join(dir, KIND_SMOKE_NODE_PORT.file));
+  edit(dir, "cluster.toml", (text) => {
+    const cluster = parse(text);
+    const connections = cluster.connections.filter((c) => c.from !== "vm");
+    const bundles = cluster.bundles.filter((b) => b.name !== "values");
+    const { external } = bundles.find((b) => b.name === "reader");
+    if (connections.length !== cluster.connections.length - 1 || bundles.length !== cluster.bundles.length - 1 || external.outside === undefined) {
+      throw new Error(`${join(dir, "cluster.toml")} does not declare one connection from "vm", a bundle "values", and that "reader" calls hosts outside`);
+    }
+    delete external.outside;
+    return stringify({ ...cluster, bundles, connections });
+  });
+  rmSync(join(dir, KIND_SMOKE_NODE_PORTS.published.file));
+  edit(dir, KIND_SMOKE_NODE_PORTS.front.file, (text) => {
+    const docs = parseAllDocuments(text);
+    const policies = docs.filter((doc) => doc.get("kind") === "NetworkPolicy");
+    if (policies.length !== 1 || policies[0].getIn(["spec", "ingress"]).items.length !== 1 || policies[0].hasIn(["spec", "ingress", 0, "from"])) {
+      throw new Error(`${KIND_SMOKE_NODE_PORTS.front.file} does not hold one NetworkPolicy whose one rule admits every source`);
+    }
+    policies[0].setIn(["spec", "ingress", 0, "from"], [FROM_OPS]);
+    return docs.map(String).join("");
+  });
 }
 
 if (startedAsScript(import.meta)) {

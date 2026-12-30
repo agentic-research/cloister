@@ -412,9 +412,10 @@ struct PortSpec $Traits.doc("One named inbound port: a TCP port, or a unix socke
   # reachable only through declared connections. "edge": that, plus from
   # outside — on microvm, `cluster up` publishes it on the host at
   # 127.0.0.1:<port> (loopback only), or at the `hostPort` its placement row
-  # names; compose does the same, and publishes no other port; `cluster k8s`
-  # refuses it, not lowered. A socket port is never "edge": publishing is of
-  # a TCP number.
+  # names; compose does the same, and publishes no other port; on kubernetes
+  # the bundle's manifest says which callers reach it, and `cluster k8s` holds
+  # it to opening no other port (ADR-0070 §3); on knative it is Knative's route
+  # from outside. A socket port is never "edge": publishing is of a TCP number.
   expose @3 :Text $Traits.doc("Who may reach the port. 'none': nobody, and it cannot be a connection target. 'cluster': only through declared connections. 'edge': also from outside. Empty means 'none'.");
   # The listener is a unix socket at this path, not a TCP number (ADR-0075
   # §9). Compose mounts the socket's directory into the bundle and into each

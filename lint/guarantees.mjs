@@ -69,6 +69,7 @@ const K8S = "cli/test/cluster/placements-k8s.test.mjs";
 const LOWER = "cli/test/cluster/lower.test.mjs";
 const OUTSIDE = "cli/test/cluster/outside.test.mjs";
 const POD_CALLS = "cli/test/cluster/pod-calls.test.mjs";
+const MANIFEST_POLICIES = "cli/test/cluster/manifest-policies.test.mjs";
 const STATE = "cli/test/cluster/state.test.mjs";
 const WORKSPACE = "cli/test/cluster/workspace.test.mjs";
 const NO_DEV_MODE = "lint/test/no-dev-mode.test.mjs";
@@ -193,6 +194,7 @@ export const GUARANTEES = Object.freeze([
           test(POD_CALLS, "a call goes through where a connection declares it, and an undeclared one is refused at the bundle that makes it"),
           test(POD_CALLS, "a kubernetes bundle's pods may call its own, those of each namespace its connections reach, and any address at port 53"),
           test(POD_CALLS, "what cluster.toml declares no more is refused once its directories are applied again, and what it still does goes through"),
+          test(MANIFEST_POLICIES, "a rule is taken exactly when cluster.toml declares each call it admits, whichever way it names the callers and the ports"),
           ci("lowered-kind", "smoke:lowered-kind"),
         ],
         gaps: [
@@ -371,7 +373,7 @@ export const GUARANTEES = Object.freeze([
         checks: [
           STATE_REFUSED,
           WORKSPACE_REFUSED,
-          test(K8S, "cluster k8s refuses expose = \"edge\" by name: publishing outside the cluster is not lowered yet"),
+          test(MANIFEST_POLICIES, "a minStrength above none fails into a port with expose = \"edge\", with the reason the graph gives"),
           test(K8S, "kubernetes ↔ kubernetes does not meet minStrength capability, naming both placements"),
         ],
       },
