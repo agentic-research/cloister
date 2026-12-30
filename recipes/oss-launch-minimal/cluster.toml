@@ -3,7 +3,7 @@ name = "cloister-oss-minimal"
 version = "0.1.0"
 
 [[bundles]]
-description = "Gateway + Durable Object state (BeadStore, TrustStore, BlobStore)"
+description = "Gateway: the MCP edge, and the Durable Objects that hold its state"
 holdsCredential = [ "KEK_HELPER", "KEK_HELPER_TOKEN", "VAULT_KEK_SOURCE", "VAULT_STORE" ]
 hypervisorRationale = "Mediates trust (lease verification, attestation rows, cross-DO handoff per ADR-0012). Singleton: the only TCP listener for external traffic. Three-criterion test per ADR-0011."
 kind = "external"

@@ -38,7 +38,7 @@ import { fileURLToPath } from "node:url";
 import { readResolvedCluster } from "../cli/lib/cluster/cluster-lock.mjs";
 import { capnpSchema, resolve as definition, taggedUnion } from "../cli/lib/cluster/toml-shape.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
-import { readMarkdown, textOf } from "./lib/markdown.mjs";
+import { rowProblems, tablesHeaded } from "./lib/markdown.mjs";
 import { trackedFiles } from "./lib/tracked-files.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -107,35 +107,10 @@ export function tenantProblems({ cluster, lock, kinds, pages }, { routes = TENAN
 
   // The `/mcp` route's tenants are its backends.
   const own = kinds.filter((kind) => kind !== "mcp" && !Object.hasOwn(routes, kind));
-  found.push(...rowProblems(INDEX, tablesHeaded(pages.get(INDEX) ?? "", "Kind"), own, "a kind of route of the gateway's own"));
+  found.push(...rowProblems(`${PAGES}/${INDEX}`, tablesHeaded(pages.get(INDEX) ?? "", "Kind"), own, "a kind of route of the gateway's own"));
   for (const [page, text] of pages) {
     const tables = tablesHeaded(text, "Group");
-    if (tables.length > 0) found.push(...rowProblems(page, tables, groups.get(page) ?? [], "a group its input brings"));
-  }
-  return found;
-}
-
-/** A page's tables whose first column is headed `heading`. */
-function tablesHeaded(text, heading) {
-  return readMarkdown(text).tables.filter((table) => textOf(table.header[0].pieces) === heading);
-}
-
-/**
- * How a page's tables fall short of one row for each of `names`, each of which
- * is `what`. A row's first cell is its name.
- */
-function rowProblems(page, tables, names, what) {
-  const found = [];
-  const lineOf = new Map();
-  for (const [cell] of tables.flatMap((table) => table.rows)) {
-    const name = textOf(cell.pieces);
-    const at = `${PAGES}/${page}:${cell.line}`;
-    if (!names.includes(name)) found.push(`${at}: ${name} is not ${what}`);
-    else if (lineOf.has(name)) found.push(`${at}: ${name} has a row on line ${lineOf.get(name)} too`);
-    else lineOf.set(name, cell.line);
-  }
-  for (const name of names) {
-    if (!lineOf.has(name)) found.push(`${PAGES}/${page} has no row for ${name}, ${what}`);
+    if (tables.length > 0) found.push(...rowProblems(`${PAGES}/${page}`, tables, groups.get(page) ?? [], "a group its input brings"));
   }
   return found;
 }

@@ -21,7 +21,7 @@ import { join, resolve } from "node:path";
 import { test } from "node:test";
 
 import { ciWorkflow, gateRunners } from "../lib/evidence.mjs";
-import { readMarkdown, textOf } from "../lib/markdown.mjs";
+import { tablesHeaded } from "../lib/markdown.mjs";
 import { taskGraph } from "../lib/taskfiles.mjs";
 import { trackedFiles } from "../lib/tracked-files.mjs";
 
@@ -36,8 +36,7 @@ const PAGE = "lint/README.md";
 function problems(text, parts, unknown) {
   const found = [];
   const lineOf = new Map();
-  const tables = readMarkdown(text).tables.filter((table) => textOf(table.header[0].pieces) === "Rail");
-  for (const { line, pieces } of tables.flatMap((table) => table.rows.map(([cell]) => cell))) {
+  for (const { line, pieces } of tablesHeaded(text, "Rail").flatMap((table) => table.rows.map(([cell]) => cell))) {
     const names = pieces.filter((piece) => piece.kind === "code").map((piece) => piece.text);
     if (!names.some((name) => unknown(name) === null)) found.push(`line ${line}: the row names no task, test, file or CI job`);
     for (const name of names) {

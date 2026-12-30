@@ -127,8 +127,9 @@ entrypoint = "ReceiptSigner"
 # ── The MCP servers behind the gateway ────────────────────────────────────
 # Each is a program of its own, reached at the URL var its backend names
 # (`urlBinding`, cluster.toml). These are their addresses on this host, for
-# `task dev`. A deployment on Cloudflare names the URL each is published at
-# (docs/deployment/off-platform-peers.md).
+# `task dev`, each at the port `task serve:local` reaches it at
+# (dev/test/serve-local.test.mjs). A deployment on Cloudflare names the URL each
+# is published at (docs/deployment/off-platform-peers.md).
 #
 # Each entry of [vars] is a setting, and none is a secret. `wrangler dev` binds
 # what `.env.local` gives over it. A deployment writes its own value here, or

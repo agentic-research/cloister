@@ -1,15 +1,14 @@
 # Backend kinds — reference
 
-The canonical enumeration of `Backend.kind` variants in
-[`manifest/cloister.capnp`](../../manifest/cloister.capnp). Every backend
-an operator can declare in `cluster.toml`'s `[[routes]]`, and so in the
-gateway's declaration (`gateway/gateway.json`), is one of these five.
+What each kind of backend is for, and when to use it. An operator declares a
+backend in `cluster.toml`'s `[[routes]]`, and so in the gateway's declaration
+(`gateway/gateway.json`).
 
-**This is the source of truth for the enum, the per-kind shape, and
-the ADR each is anchored to.** When other docs need to mention which
-backend kinds exist, they link here rather than enumerate (the bug
-that prompted `cloister-9d4555` was the enumeration drifting across
-5+ files; this page is the convergence point).
+The kinds are the members of the `Backend.kind` union in
+[`manifest/cloister.capnp`](../../manifest/cloister.capnp), and
+`lint/test/declared-tables.test.mjs` holds the table below to them. Another page
+links here rather than list them: the list once stood in more than five files,
+and drifted (`cloister-9d4555`).
 
 For the per-file implementation map (which `.ts` file implements
 which `kind`) see
@@ -18,7 +17,7 @@ For the schema decisions behind the kind-typed shape see
 [ADR-0002](../adr/0002-edge-router-protocol-agnostic-backends.md) and
 [ADR-0004](../adr/0004-capnp-manifest.md).
 
-## The five kinds
+## The kinds
 
 | `kind` | Transport | One-line purpose | Anchor ADR | Use when |
 |---|---|---|---|---|
@@ -56,8 +55,7 @@ Three matched declarations on every backend:
    [`src/manifest/backends/`](../../src/manifest/backends/).
 
 Adding a new kind is a three-file commit per the contract in
-[`manifest/README.md`](../../manifest/README.md). Bumping the
-canonical enum here is the fourth step.
+[`manifest/README.md`](../../manifest/README.md), and a row in the table above.
 
 ## The peer a backend names
 
@@ -66,15 +64,18 @@ deployment path. The gateway takes the first where it is bound, and the second
 otherwise (`boundUpstream`,
 [`src/manifest/backends/upstream.ts`](../../src/manifest/backends/upstream.ts)):
 
-| `kind` | Under workerd, a service binding | On Cloudflare, a variable that holds a URL |
+| A backend of kind | Under workerd, a service binding | On Cloudflare, a variable that holds a URL |
 |---|---|---|
 | `mcpProxy` | `serviceBinding` | `urlBinding` |
 | `udsForward`, `leylineNet` | `companionBinding` | `companionUrlBinding` |
 
 The service binding is an env row of the gateway's own bundle, bound to its
 connection to the peer, or the `serviceBinding` of an input that runs in no
-bundle ([ADR-0075 §13, §17](../adr/0075-one-graph.md)). A backend that gives
-neither name is refused when its declaration is read
+bundle ([ADR-0075 §13, §17](../adr/0075-one-graph.md)). The gateway's rendered
+config gives it no address: what starts workerd does, a placement or
+`task serve:local`, on workerd's command line (§14, §15).
+
+A backend that gives neither name is refused when its declaration is read
 ([ADR-0005](../adr/0005-internal-wire-leyline-net.md), amended 2026-12-27).
 Where the gateway runs in a bundle, `cloister cluster generate` refuses one whose
 service binding neither of those gives

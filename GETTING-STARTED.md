@@ -133,13 +133,11 @@ after an edit to `config.capnp`, run both.
 
 **Where Path B reaches each peer:** the rendered config writes no
 address. `task serve:local` gives each external service the address its peer
-listens at on this host ([`dev/serve-local.mjs`](dev/serve-local.mjs)): mache
-`127.0.0.1:7532`, ley-line-open's daemon `8384`, notme `8788` and rosary
-`8383`, read from the ports `cluster.toml` declares for them, and
-canonical-hours `2000` and the key helper `8786`, which run in no bundle. A
-peer that is not running fails only the calls that reach it. To move one for a
-run, append its flag. A connection's service is named for the Worker and its
-binding:
+listens at on this host, and prints each as it starts: the port `cluster.toml`
+declares for a peer that is a bundle, and what
+[`dev/serve-local.mjs`](dev/serve-local.mjs) names for canonical-hours and the
+key helper, which run in no bundle. A peer that is not running fails only the
+calls that reach it. To move one for a run, append its flag, by the name printed:
 `task serve:local -- --external-addr=cloister.MACHE_MCP=127.0.0.1:9000`
 ([ADR-0075 §14, §15](docs/adr/0075-one-graph.md)). Each request through a
 binding is addressed to the host and port its peer is dialled at, or to
@@ -668,7 +666,8 @@ You should see the gateway's own six `bead_*` tools, and the tools of each
 upstream that answers. One that isn't running leaves its tools out of the
 list, and the others still work. The gateway asks mache at the URL
 `MACHE_MCP_URL` names in `wrangler.toml` (Path A), or at the address
-`dev/serve-local.mjs` gives `MACHE_MCP` (Path B): both are port `7532`.
+`task serve:local` prints for `cloister.MACHE_MCP` (Path B). The port is the
+same.
 
 ## 6. Wire upstreams (only what you need)
 

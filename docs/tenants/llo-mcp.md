@@ -33,7 +33,7 @@ This repository's cluster runs it as the bundle `llo`, from the image its
 `server.json` names, and so does the
 [`rosary-dev`](../../recipes/rosary-dev/README.md) recipe
 ([ADR-0075](../adr/0075-one-graph.md) §21). A gateway you run on your own
-machine (`task dev`, or `task serve:local`) asks for it at port 8384, where
+machine (`task dev`, or `task serve:local`) asks for it there, where
 [GETTING-STARTED.md §6](../../GETTING-STARTED.md#a-ley-line-open--for-lsp_-and-reparse--enrich--status)
 starts it.
 

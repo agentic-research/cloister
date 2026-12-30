@@ -100,7 +100,7 @@ this table is the recipe-specific subset + the "why it's here" rationale.
 
 | Bundle           | Tier        | Why it's in this recipe                                      |
 | ---------------- | ----------- | ------------------------------------------------------------ |
-| `cloister-router` | hypervisor  | Gateway + DO state (BeadStore, TrustStore, BlobStore)        |
+| `cloister-router` | hypervisor  | The MCP edge, and the Durable Objects that hold its state    |
 | `notme-identity` | hypervisor  | Signet master CA, lease cert mint                            |
 | `mache`          | cluster     | Code intelligence (`mache_*` MCP tools)                      |
 | `rosary`         | cluster     | Bead orchestrator (`rsry_*` MCP tools, agent dispatch)       |
