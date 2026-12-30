@@ -79,6 +79,7 @@
 import { posix } from "node:path";
 import ts from "typescript";
 
+import { solver } from "./fixed-point.mjs";
 import { captureEndings, globEndings, pathspecEndings, regexEndings } from "./name-patterns.mjs";
 import { lineOf, memberName, parseScript, quotedText, startOf } from "./scripts.mjs";
 
@@ -174,8 +175,6 @@ const MAX_STEPS = 8;
  */
 const PARAM_STEPS = 4;
 
-/** How many times a value that refers to itself is computed again before the rail says it does not settle. */
-const MAX_ROUNDS = 64;
 
 const SEP = "\u0001";
 
@@ -1541,69 +1540,8 @@ export function readFlow(files) {
   //
   // `flow` is memoized by the node, the steps, the domain and the guards
   // carried in. A value may refer to itself, as a recursive function's does,
-  // or a variable's assigned from itself. It is computed in rounds, each from
-  // what the last one found, until a round finds nothing new. What a round
-  // finds of the values on the way rests on what it takes the unsettled one
-  // for: it is kept for that round, is where the next one starts from, and
-  // settles with the value it rests on, as Tarjan's algorithm closes a
-  // strongly connected component.
-
-  const memo = new Map();
-  const live = new Map();
-  const stack = [];
-  /** What this round found of each value that rests on an unsettled one, in the order it was found. */
-  const resting = new Map();
-  /** What the round before it found of each. */
-  const lastRound = new Map();
-  /** Takes what has come to rest since `resting` held `size` values. */
-  const takeResting = (size) => {
-    if (resting.size === size) return [];
-    const taken = [...resting].slice(size);
-    for (const [key] of taken) resting.delete(key);
-    return taken.map(([key, { value }]) => [key, value]);
-  };
-  const solve = (key, D, compute) => {
-    const settled = memo.get(key);
-    if (settled !== undefined) return settled;
-    const top = stack[stack.length - 1];
-    const found = resting.get(key);
-    if (found !== undefined) {
-      top.low = Math.min(top.low, found.low);
-      return found.value;
-    }
-    const running = live.get(key);
-    if (running !== undefined) {
-      running.asked = true;
-      top.low = Math.min(top.low, running.index);
-      return running.value;
-    }
-    // `low` is the lowest value of the stack that this one rests on.
-    const frame = { index: stack.length, value: lastRound.get(key) ?? D.empty, low: Infinity, asked: false };
-    const before = resting.size;
-    live.set(key, frame);
-    stack.push(frame);
-    let value;
-    try {
-      for (let round = 0; ; round++) {
-        if (round === MAX_ROUNDS) throw new Error(`lint-structured-parse: a value does not settle after ${MAX_ROUNDS} rounds (${key})`);
-        value = compute();
-        if (!frame.asked || D.key(value) === D.key(frame.value)) break;
-        for (const [inner, last] of takeResting(before)) lastRound.set(inner, last);
-        Object.assign(frame, { value, asked: false });
-      }
-    } finally {
-      stack.pop();
-      live.delete(key);
-    }
-    if (frame.low < frame.index) {
-      resting.set(key, { value, low: frame.low });
-      top.low = Math.min(top.low, frame.low);
-    } else {
-      memo.set(key, value);
-      for (const [inner, last] of takeResting(before)) memo.set(inner, last);
-    }
-    return value;
-  };
+  // or a variable's assigned from itself, so a solver finds them.
+  const solve = solver();
 
   /** What `expression`'s value is at `steps`, in domain `D`. */
   const flow = (expression, steps, D, carried = EMPTY_GUARDS) => {
