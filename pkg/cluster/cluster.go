@@ -52,7 +52,7 @@ const (
 
 // Names the cluster.
 type ClusterMetadata struct {
-	// The cluster's name. Required. Compose runs the cluster as the project of this name: lower-case letters, digits, hyphens and underscores, the first a letter or a digit.
+	// The cluster's name. Required. Appears in container labels.
 	Name string `json:"name"`
 	// The cluster's version, pinned at deploy time. Required.
 	Version string `json:"version"`
@@ -65,7 +65,7 @@ type BundleKindUnion struct {
 
 // One unit of deployment in the cluster.
 type Bundle struct {
-	// The bundle's name. Unique in the cluster, and a DNS label: lower-case letters, digits and hyphens, at most 63, with no hyphen at either end.
+	// The bundle's name. Unique in the cluster. A bundle that a connection touches must be named as a DNS label.
 	Name string `json:"name"`
 	// One line describing the bundle. Appears in container labels.
 	Description string `json:"description"`

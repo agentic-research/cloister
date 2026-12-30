@@ -19,7 +19,7 @@ import fc from "fast-check";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 
 import { main as inspectMain } from "../../commands/inspect.mjs";
-import { dnsLabelProblem } from "../../lib/cluster/names.mjs";
+import { dnsLabelProblem } from "../../lib/cluster/connections.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 import { DraftChoiceError, draftCluster } from "../../lib/facts/draft.mjs";
 import { importFacts } from "../../lib/facts/import.mjs";
@@ -208,17 +208,6 @@ test("names may be swapped: a name means one thing in one environment, not the s
   const report = buildReport(importFacts(PROD), cluster, { env: "prod" });
   assert.deepEqual(report.findings.filter((f) => f.kind !== "evidenced" && !f.access), []);
   assert.deepEqual(report.findings.filter((f) => f.connection).map((f) => [f.connection.from, f.connection.to]), [["payments-prod", "orders-prod"]]);
-});
-
-test("a --name the drafted cluster could not have is refused: the parser reads what a draft writes", async () => {
-  for (const [name, why] of [["My Shop", 'contains "M" (allowed: a-z, 0-9, hyphen, underscore)'], ["", "is empty"]]) {
-    assert.throws(() => draftCluster(importFacts(PROD), { env: "prod", name }), (error) => {
-      assert.ok(error instanceof DraftChoiceError, error.stack);
-      assert.equal(error.message, `--name ${name}: a cluster's name must be one compose takes, and ${JSON.stringify(name)} ${why}`);
-      return true;
-    });
-  }
-  assert.equal((await parseTomlToCluster(draftCluster(importFacts(PROD), { env: "prod", name: "my_shop" }).toml)).metadata.name, "my_shop");
 });
 
 test("a --bundle that cannot be used is refused, never ignored, and every refusal is named at once", () => {

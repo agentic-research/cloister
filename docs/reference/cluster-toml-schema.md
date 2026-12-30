@@ -42,9 +42,6 @@ A file that validates has the right shape. The build still checks what a
 schema cannot:
 
 - names that must be unique, or must match a name declared elsewhere;
-- the cluster's name being one compose takes (lower-case letters, digits,
-  hyphens and underscores, the first a letter or a digit), and each bundle's
-  being a DNS label (ADR-0078 §7);
 - a connection's port existing on its target bundle, with the same
   `appProtocol`;
 - a target naming exactly one of a bundle's port and a `kubernetesService`,

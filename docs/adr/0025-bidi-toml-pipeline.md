@@ -396,7 +396,6 @@ cluster:
 | What a cluster is held to | Held by |
 |---|---|
 | A bundle has a name | the parser's required fields (check 4z) |
-| A cluster's name is one compose takes, and a bundle's is a DNS label (ADR-0078 §7) | `assertNames`, `cli/lib/cluster/names.mjs` *(added 2026-12-30)* |
 | A hypervisor-tier bundle, as one that names no tier is, says why it is one (ADR-0011) | `assertIsolation`, `cli/lib/cluster/isolation.mjs` |
 | A cluster-tier bundle lists no credential binding (ADR-0013) | `assertIsolation` |
 | An `executionMode` is one the host runtime implements, and `process` says why (ADR-0048, ADR-0062) | `assertIsolation` |

@@ -839,9 +839,7 @@ and cloister runs neither (forwarded means forwarded, Out of scope).
    channel end, so a bundle with no port and no connection could be named
    `../x`, and its directory was written outside `--out`. `toml-to-cluster`
    now refuses the name, and the writer refuses any path outside `--out`
-   before it writes anything. *Amended 2026-12-30:* every bundle is named with
-   one, whatever runs it
-   ([ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md) §7).
+   before it writes anything.
 
 Not done, and why. A `kustomization.yaml` in each directory:
 `kubectl apply -f <directory>` reads every `.json`, `.yaml` and `.yml` file

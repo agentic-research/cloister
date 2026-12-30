@@ -256,11 +256,6 @@ version = "0.1.0"
 # ...
 ```
 
-Compose runs the cluster as the project of its `[metadata].name`, so that is
-lower-case letters, digits, hyphens and underscores, and starts with a letter or
-a digit. A bundle's name is a DNS label
-([ADR-0078 §7](../adr/0078-needs-are-declared-once-every-placement-provides-them.md)).
-
 ### Bundle kinds and tiers
 
 Each bundle's kind and tier, what each kind is, and why each

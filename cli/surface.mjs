@@ -511,7 +511,8 @@ export const COMMANDS = [
       "arguments to every kubectl apply (sh <out>/apply.sh --context <context>), and " +
       "kind.conf, the config of a kind cluster to apply them to, which publishes on host " +
       "loopback each node port a microvm bundle dials. It prints how to create that " +
-      "cluster and apply to it, and runs neither. Each directory has its bundle's name. The checks: the " +
+      "cluster and apply to it, and runs neither. A bundle placed \"kubernetes\" or " +
+      "\"knative\" names its directory, so its name must be a DNS label. The checks: the " +
       "port must be dialled on 80 (set with [[bundles.placements.ports]] when the " +
       "workload listens elsewhere), the appProtocol must match the http1 or h2c wire, " +
       "and `expose` must agree with the Service's route visibility. expose = " +

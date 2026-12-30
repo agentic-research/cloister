@@ -5,54 +5,56 @@ on:
 permissions:
   contents: read
 jobs:
-  images:
+  shop:
     runs-on: ubuntu-latest
-    timeout-minutes: 14
+    timeout-minutes: 6
     strategy:
       fail-fast: false
       matrix:
         engine: [docker, podman]
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
-
       - name: Setup Node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
-
       - name: Install pnpm (the version package.json pins)
-        # As in the lint job, which saves the store this one restores.
         uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
           install: false
           node-version-file: false
           cache: true
           save-cache: false
-
-      - name: Install Task
-        uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611 # v2
-        with:
-          # One exact release, the same in every job and in the install image
-          # (lint/test/task-pin.test.mjs). Without it the action installs the
-          # newest 3.x, and CI changes Task with no commit to show for it.
-          version: 3.55.0
-          repo-token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Install Node dependencies
-        run: task deps:node
-
-      - name: podman compose before its socket is started
-        if: matrix.engine == 'podman'
-        run: |
-          systemctl --user is-active podman.socket || true
-          printf 'services:\n  a:\n    image: busybox\n' > /tmp/c.yaml
-          podman compose -f /tmp/c.yaml ps || echo "podman compose without its socket ended $?"
+      - run: pnpm install --frozen-lockfile
       - name: The engine
         run: |
           if [ "${{ matrix.engine }}" = podman ]; then systemctl --user start podman.socket; fi
-      - name: What answers
+          echo "COMPOSE_CMD=${{ matrix.engine }} compose" >> "$GITHUB_ENV"
+          echo "ENGINE=${{ matrix.engine }}" >> "$GITHUB_ENV"
+      - name: A cluster named My Shop, on main's code
         run: |
-          ${{ matrix.engine }} version
-          ${{ matrix.engine }} compose version
-      - name: cluster up on a real engine
-        run: task smoke:compose-up-images -- ${{ matrix.engine }}
+          mkdir -p /tmp/shop
+          cat > /tmp/shop/cluster.toml <<'TOML'
+          [metadata]
+          name = "My Shop"
+          version = "0.1.0"
+
+          [[bundles]]
+          name = "app"
+          kind = "external"
+          tier = "cluster"
+
+          [bundles.external]
+          image = "app:1"
+          TOML
+          node bin/cloister.mjs cluster generate --dir /tmp/shop || echo "generate ended $?"
+          grep -n '^name:' /tmp/shop/cluster.compose.yaml || true
+          status=0; node bin/cloister.mjs cluster up --dir /tmp/shop > up.txt 2>&1 || status=$?
+          echo "up ended $status"
+          tail -8 up.txt | cut -c1-300
+          $ENGINE ps -a --format '{{.Names}} {{.Status}}'
+          echo "== the same file with compose alone, as before each command named the project"
+          status=0; $COMPOSE_CMD -f /tmp/shop/cluster.compose.yaml up -d > alone.txt 2>&1 || status=$?
+          echo "compose alone ended $status"; tail -4 alone.txt | cut -c1-200
+          $ENGINE ps -a --format '{{.Names}} {{.Status}}'
+          $COMPOSE_CMD ls --all || true

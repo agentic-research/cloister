@@ -34,6 +34,7 @@ import {
   runLines,
 } from "../../lib/cluster/k8s-run.mjs";
 import { KUBECTL_READS } from "../../lib/cluster/emit-k8s.mjs";
+import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 import { emitK8sDir, main as clusterMain, writeUnder } from "../../commands/cluster.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -309,6 +310,37 @@ test("writeUnder writes only under its directory, and writes nothing when one pa
     assert.equal(readFileSync(join(out, "a/b/c.yaml"), "utf8"), "c");
     assert.deepEqual(readdirSync(out).sort(), ["a", "top.yaml"]);
   });
+});
+
+test("a bundle placed kubernetes or knative is named with a DNS label: the directory it is written to is that name", async () => {
+  const toml = (name, kind) =>
+    `[metadata]\nname = "names"\nversion = "0.0.1"\n\n[[bundles]]\nname = ${JSON.stringify(name)}\nkind = "external"\ntier = "cluster"\n\n` +
+    `[bundles.external]\nimage = "example.com/x:1"\n\n[[bundles.placements]]\nenv = "local"\nkind = "${kind}"\nmanifest = "x.yaml"\n`;
+  // A bundle that holds no channel end, a job that dials nothing declared,
+  // was held to no rule: "../escape" was written as a path, out of --out.
+  const refused = [
+    ["../escape", 'contains "."'],
+    ["a/b", 'contains "/"'],
+    ["Upper", 'contains "U"'],
+    ["a b", 'contains " "'],
+    ["x'y", `contains "'"`],
+    ["a$(id)", 'contains "$"'],
+    ["-lead", "starts or ends with a hyphen"],
+    ["x".repeat(64), "is 64 characters (at most 63)"],
+  ];
+  for (const kind of ["kubernetes", "knative"]) {
+    for (const [name, why] of refused) {
+      await assert.rejects(parseTomlToCluster(toml(name, kind)), (error) => {
+        assert.ok(
+          error.message.startsWith(`bundle ${JSON.stringify(name)} placement env "local": \`cluster k8s\` writes a "${kind}" placement to a directory named after the bundle`),
+          error.message,
+        );
+        assert.ok(error.message.includes(`so the bundle's name must be a DNS label, but it ${why}`), error.message);
+        return true;
+      }, `${kind} ${JSON.stringify(name)}`);
+    }
+    await parseTomlToCluster(toml("ok-name", kind));
+  }
 });
 
 // ── cluster k8s ───────────────────────────────────────────────────────────

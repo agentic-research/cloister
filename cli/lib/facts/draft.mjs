@@ -33,9 +33,8 @@
 
 import { stringify as stringifyToml } from "smol-toml";
 
-import { DEFAULT_SECRET_KEY } from "../cluster/connections.mjs";
+import { DEFAULT_SECRET_KEY, dnsLabelProblem } from "../cluster/connections.mjs";
 import { LIMIT_FIELDS, limitValue } from "../cluster/limits.mjs";
-import { clusterNameProblem, dnsLabelProblem } from "../cluster/names.mjs";
 import { AFTER_APPLY, SENSITIVE } from "./facts.mjs";
 import { sectionsOf, untextedForm } from "./report.mjs";
 
@@ -89,12 +88,11 @@ function draftLimits(bundle, bundleName, notes) {
 }
 
 /**
- * The operator named something the draft cannot use: a name for the cluster
- * (`--name`) that cluster.toml may not give it, a container (`--container`) a
- * workload does not run or the inputs say it is not, a bundle name (`--bundle`)
- * that is not a DNS label or that another workload is drafted as, or a workload
- * these inputs do not draft. Refused, never ignored. The CLI exits 2: it was
- * called wrongly.
+ * The operator named something the draft cannot use: a container
+ * (`--container`) a workload does not run or the inputs say it is not, a
+ * bundle name (`--bundle`) that is not a DNS label or that another workload
+ * is drafted as, or a workload these inputs do not draft. Refused, never
+ * ignored. The CLI exits 2: it was called wrongly.
  */
 export class DraftChoiceError extends Error {}
 
@@ -115,8 +113,6 @@ export class DraftChoiceError extends Error {}
 export function draftCluster(imported, { env, name = "drafted", local, localKind = "kubernetes", containers: chosen = new Map(), bundles: given = new Map() }) {
   if (!["kubernetes", "knative"].includes(localKind)) throw new Error(`--local-kind "${localKind}" is not one of kubernetes, knative`);
   if (local !== undefined && local === env) throw new Error(`--local and --env are both "${env}"; a second placement needs a second environment`);
-  const unnamed = clusterNameProblem(name);
-  if (unnamed !== null) throw new DraftChoiceError(`--name ${name}: a cluster's name must be one compose takes, and ${JSON.stringify(name)} ${unnamed}`);
   const notes = [];
   const workloads = sectionsOf(imported.facts, imported.kind, { withRun: true, registry: imported.registry, containers: chosen })
     .flatMap((section) => section.resources.map((r) => ({ ...r, section: section.title })))
