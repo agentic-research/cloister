@@ -35,10 +35,9 @@
 //     stopped. If `up` is killed, the OS closes its sockets.
 
 import { createServer as netCreateServer, connect as netConnect } from "node:net";
-import { join } from "node:path";
 
 import { addressInUse } from "../ports.mjs";
-import { checkableBundle, publishedPorts } from "./connections.mjs";
+import { channelSocketPath, checkableBundle, publishedPorts } from "./connections.mjs";
 
 /** Host address of every edge listener. Loopback only, never all interfaces. */
 export const EDGE_HOST = "127.0.0.1";
@@ -62,8 +61,8 @@ export function edgePorts(cluster, order, channelDir, env) {
     name: p.name,
     port: p.hostPort,
     appProtocol: p.appProtocol,
-    // The bundle's bind grant for this port (runtime-plan's naming).
-    socketPath: join(channelDir, `${bundle}.${p.name}.sock`),
+    // The bundle's bind grant for this port.
+    socketPath: channelSocketPath(channelDir, bundle, p.name),
   })));
 }
 

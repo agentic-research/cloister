@@ -174,6 +174,7 @@ ${body}
   const sock = hostTarget(c, "client", "sock");
   assert.equal(sock.address, null);
   assert.equal(sock.port.socket, "/run/t/web/s.sock");
+  assert.equal(sock.bundle, "web");
   const none = { problem: 'which has no target for env "compose", the one a run on this host runs' };
   assert.deepEqual(hostTarget(c, "client", "undeclared"), none);
 
