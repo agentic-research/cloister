@@ -392,7 +392,7 @@ for (const [what, change, message] of [
   ["a `by` that repeats a field", (m) => { m.objects.kubernetes_manifest.by = ["kind", "kind"]; }, /"by" must list the object's fields that say what it is, each once/],
   ["an unknown key on an `objects` entry", (m) => { m.objects.kubernetes_manifest.guess = true; }, /objects\.kubernetes_manifest has unknown key "guess"/],
   ["a holding attribute the provider does not have", (m) => { m.objects.kubernetes_manifest.attr = "manifests"; }, /unknown attribute "kubernetes_manifest\.manifests"/],
-  ["a holding attribute the provider types", (m, p) => { p.resources.kubernetes_manifest.attributes.manifest.type = "string"; }, /kubernetes_manifest\.manifest is typed by the provider; map its paths, not an object/],
+  ["a holding attribute the provider types", (_m, p) => { p.resources.kubernetes_manifest.attributes.manifest.type = "string"; }, /kubernetes_manifest\.manifest is typed by the provider; map its paths, not an object/],
 ]) {
   test(`the mapping validator refuses ${what}`, () => {
     assert.throws(edited(change), message);

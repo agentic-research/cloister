@@ -36,12 +36,6 @@ function skillTree(t) {
   return { base, dir };
 }
 
-const planFor = (stateDir, skills) => ({
-  sandbox: { stateDir },
-  cluster: {},
-  skills,
-});
-
 // verifySkills reads plan.skills; keep the shape in one place.
 const run = (stateDir, skills, log = () => {}, extra = {}) =>
   verifySkills(
@@ -419,7 +413,7 @@ test("a receipt that cannot be written does not fail an otherwise-fine run", (t)
   void out;
 });
 
-test("a skills dir that cannot be listed refuses declared skills by name, not with a stack trace", (t) => {
+test("a skills dir that cannot be listed refuses declared skills by name, not with a stack trace", () => {
   // CI has no ~/.claude/skills, and a neighbouring test injects `exists: () =>
   // true`. That combination made verifySkills call readdir on a directory that
   // is not there and throw ENOENT — a stack trace where a named refusal

@@ -115,7 +115,6 @@ test("the sample the guide points at is the one this test runs", () => {
 // output must be identical, byte for byte. A difference is a bundling bug,
 // whatever the checker says.
 
-const FIXTURE_DIR = resolve(ROOT, "test/fixtures/terraform");
 const tracked = execFileSync("git", ["-C", ROOT, "ls-files", "--", "test/fixtures/terraform"], { encoding: "utf8" })
   .split("\n")
   .filter(Boolean);

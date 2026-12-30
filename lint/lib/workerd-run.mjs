@@ -18,7 +18,6 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, realpathSync } from "node:fs";
 import { createServer, request } from "node:http";
 import { createRequire } from "node:module";
-import { join } from "node:path";
 
 import { NO_NETWORK_BODY, NO_NETWORK_STATUS } from "../../cli/lib/cluster/workerd-no-network.mjs";
 import { commandOnPath } from "../../cli/lib/executable.mjs";

@@ -582,21 +582,13 @@ export function readFlow(files) {
     const source = denoted(owner.initializer, seen);
     return source && { specifier: source.specifier, path: [...source.path, ...names] };
   };
-  /**
-   * What an expression is of a module of `names`: the module (`""`), the
-   * name of one of its functions, or null. A submodule is read as its module.
-   */
-  const moduleMember = (expression, names) => {
-    const found = denoted(expression);
+  /** The name of the function a callee is of a module of `names`, or null. A submodule is read as its module. */
+  const importedFunction = (callee, names) => {
+    const found = denoted(callee);
     if (found === null || !names.has(found.specifier)) return null;
-    const below = found.path.slice(Math.max(0, found.path.findIndex((name) => !SUBMODULES.has(name))));
-    if (below.every((name) => SUBMODULES.has(name))) return "";
-    return below.length === 1 ? below[0] : null;
+    const at = found.path.findIndex((name) => !SUBMODULES.has(name));
+    return at !== -1 && at === found.path.length - 1 ? found.path[at] : null;
   };
-  /** The name a module of `names` exports that a callee is, or null. */
-  const importedFunction = (callee, names) => moduleMember(callee, names) || null;
-  /** Whether an expression is a module of `names` (or its `posix`, `win32` or `promises`). */
-  const isModule = (expression, names) => moduleMember(expression, names) === "";
   const pathFunction = (callee) => importedFunction(callee, PATH_MODULES);
   const fsFunction = (callee) => importedFunction(callee, FS_MODULES);
   const urlFunction = (callee) => importedFunction(callee, URL_MODULES);
@@ -1266,7 +1258,7 @@ export function readFlow(files) {
     noneFrom: (index) => index >= values.length,
   });
 
-  const unknownValue = (steps, D) => D.unknown;
+  const unknownValue = (_steps, D) => D.unknown;
   const indexValue = (steps, D) => (D === PATH && steps.length === 0 ? UNNAMED : D.empty);
 
   /** The invocation a platform function makes of the callback it is given as argument `index` of `call`, or null. */
@@ -1387,7 +1379,7 @@ export function readFlow(files) {
         if (name === "apply" && call && ts.isCallExpression(call) && call.expression === parent) {
           const list = call.arguments[1];
           const element = (steps, D) => (list ? flow(list, ["[]", ...steps], D) : D.empty);
-          result.list.push({ site: call, arg: (i, steps, D) => element(steps, D), rest: (i, steps, D) => element(steps, D), noneFrom: () => true });
+          result.list.push({ site: call, arg: (_i, steps, D) => element(steps, D), rest: (_i, steps, D) => element(steps, D), noneFrom: () => true });
           return;
         }
         if (name === "name" || name === "length") return;

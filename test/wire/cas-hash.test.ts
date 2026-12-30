@@ -68,7 +68,6 @@ describe("cas-hash — alloc/free pairing soundness", () => {
   });
 
   it("varying input sizes don't corrupt adjacent buffers", () => {
-    const enc = new TextEncoder();
     const sizes = [0, 1, 31, 32, 33, 63, 64, 65, 127, 128, 255, 256, 1024, 4096];
     const results: string[] = [];
 
