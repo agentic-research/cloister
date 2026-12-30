@@ -158,14 +158,14 @@ declaration, by the functions the resolver writes it with (ADR-0026, amended
   network (`removeStrays` and `strayNetworks`,
   `cli/lib/cluster/compose-containers.mjs`). What has no such label, or was made
   with `compose run`, is its operator's. `up` does so before it starts compose,
-  since an engine has addresses for so many networks at a time, and has compose
-  read the run's files before that. So a new check that can refuse a run goes
-  before the last run is touched.
+  and has compose read the run's files before that. So a new check that can
+  refuse a run goes before the last run is touched. On Kubernetes a bundle runs
+  on until its operator deletes it, and `leftovers.sh` lists it, by the labels on
+  its policies (`WRITTEN_FOR`, `cli/lib/cluster/k8s-policies.mjs`).
 - **A cluster's project under compose is its name** (ADR-0078 §7). Compose reads
   `COMPOSE_PROJECT_NAME` before the name the file gives, so each compose command
-  about a cluster begins with `composeArgs`
-  (`cli/lib/cluster/compose-up.mjs`), and the containers cloister reads are that
-  project's.
+  about a cluster begins with `composeArgs` (`cli/lib/cluster/compose-up.mjs`),
+  and cloister reads that project's containers.
 - **A bundle given the workspace runs as the workspace's owner under compose**
   (ADR-0078 §3, amended 2026-12-27): `cluster up` asks the engine which user of
   a container that is, and refuses by name where none is

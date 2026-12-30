@@ -44,7 +44,8 @@
 // bundle has a directory to apply.
 //
 // How the directories are run is written beside them, by k8s-run.mjs: the
-// script that applies each one, and a kind cluster they can be applied to.
+// script that applies each one, the script that lists the bundles left on the
+// cluster that have none, and a kind cluster they can be applied to.
 
 import { basename } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -54,7 +55,7 @@ import { isRecord } from "../../../src/wire/json-object.ts";
 import { yamlStreamText } from "../yaml-text.mjs";
 
 import { addressesIn, clusterService, configSources, containerImages, containerStrings, isObject, nodeNetworking } from "./manifest-addresses.mjs";
-import { MANAGED_BY, POLICY_FILE, admits, callsAny, defaultDeny, knativePods, mayCall } from "./k8s-policies.mjs";
+import { MANAGED_BY, POLICY_FILE, admits, assertLabelled, callsAny, defaultDeny, knativePods, mayCall } from "./k8s-policies.mjs";
 import { callsOutside } from "./outside.mjs";
 import { imageRefProblem, parseImageRef } from "../oci-artifact.mjs";
 import {
@@ -807,6 +808,7 @@ const HANDLED = Object.freeze(["kubernetes", "knative"]);
  * knative-placed one.
  *
  * @param {object} opts
+ * @param {string} opts.cluster  the cluster's name, a label on each policy
  * @param {Array} opts.bundles   checkable bundles (name, ports, placements, executionMode)
  * @param {Array} opts.connections normalized connections
  * @param {string} opts.env
@@ -828,7 +830,8 @@ const HANDLED = Object.freeze(["kubernetes", "knative"]);
  *   them into the notes `cluster k8s` prints). `images` is every image a
  *   container runs, for `--locked`.
  */
-export function lowerK8s({ bundles: declared, connections: all, env, readManifest }) {
+export function lowerK8s({ cluster, bundles: declared, connections: all, env, readManifest }) {
+  assertLabelled({ cluster, env });
   // An edge inside one host is a binding in that host's workerd config: it
   // has no address in a manifest, and no policy admits it (ADR-0089 §4).
   const connections = placedConnections({ bundles: declared, connections: all });
@@ -1059,15 +1062,18 @@ export function lowerK8s({ bundles: declared, connections: all, env, readManifes
     return [...into(edges, podsDialling), ...into(bridged, () => null)];
   };
 
+  /** What the policies in bundle `b`'s directory are written for. */
+  const writtenFor = (b) => ({ cluster, env, bundle: b.name });
+
   /**
    * The policy on what bundle `b`'s pods may call, `at` saying which pods and
    * where. A kubernetes bundle's namespace is its name.
    */
   const callsOf = (b, at) => {
-    if (callsOutside(b)) return callsAny(b.name, at.namespace);
+    if (callsOutside(b)) return callsAny(writtenFor(b), at.namespace);
     const called = edges.filter((e) => e.dialer === b.name).map((e) => e.to);
     const services = serviceEdges.filter((e) => e.dialer === b.name).map((e) => e.service.namespace);
-    return mayCall(b.name, {
+    return mayCall(writtenFor(b), {
       ...at,
       reached: [...new Set([...called, ...services])].sort(),
       throughKnative: checked.some((k) => called.includes(k.bundle)),
@@ -1089,7 +1095,7 @@ export function lowerK8s({ bundles: declared, connections: all, env, readManifes
     }
     files.push(...copies(b), {
       path: `${b.name}/${POLICY_FILE}`,
-      content: yamlDocs([defaultDeny(b.name), admits(b.name, info.selector, callersOf(info)), callsOf(b, { namespace: b.name, pods: {} })]),
+      content: yamlDocs([defaultDeny(writtenFor(b)), admits(writtenFor(b), info.selector, callersOf(info)), callsOf(b, { namespace: b.name, pods: {} })]),
     });
   }
   // A knative bundle gets the same directory: its manifest, copied unchanged,

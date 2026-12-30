@@ -59,7 +59,7 @@ mache, rosary, notme and ley-line-open.
 | `cloister cluster up` | `cluster.compose.yaml` | Starts it with Podman, or with Docker where there is no Podman. Refuses a compose file `cluster generate` would not write now. Each image runs by its digest, or by the ID of the copy the engine holds |
 | `cloister cluster up --env <env>` | `cluster.toml`, `cluster.lock.toml` | Starts each bundle placed `microvm`, each connection's target before its caller, from a root filesystem `cloister runtime import` made from its image. macOS on arm64 only |
 | `cloister cluster lower --env <env>` | `cluster.toml` | A Deployment and a Service (or a Job) for each bundle placed `kubernetes`, and a Knative Service for each bundle placed `knative`. Never overwrites a file |
-| `cloister cluster k8s --env <env> --out <dir>` | The manifests those placements name | Checks every address a container starts with against the connections, then writes a namespace per bundle, `NetworkPolicies` on who may call it and what it may call, `apply.sh` and `kind.conf`. Applies nothing |
+| `cloister cluster k8s --env <env> --out <dir>` | The manifests those placements name | Checks every address a container starts with against the connections, then writes a namespace per bundle, `NetworkPolicies` on who may call it and what it may call, `apply.sh`, `leftovers.sh` and `kind.conf`. Applies nothing |
 | `cloister inspect --terraform <plan.json>` | A Terraform or OpenTofu JSON document (plan or state), and wrangler configs with `--wrangler` | A report of each service, what it dials and who may invoke it. With `--dir` and `--env` it compares them with `cluster.toml`; with `--draft --env` it prints a `cluster.toml` |
 | `cloister run --harness <name> --repo <abs>` | The harness rows in `cluster.toml` | Runs the agent confined to the repositories, reaching its provider through the gateway's vault |
 | `cloister receipts verify <log> --key <key>` | A log of receipts, as a run's shim keeps | Checks each receipt again, against the key you name or, with `--index`, a saved copy of the gateway's discovery index, and names each that does not verify. Asks no network |
@@ -209,8 +209,10 @@ sh ./out/apply.sh --context kind-cloister
 ```
 
 The script passes its arguments to every `kubectl apply`, so it applies to any
-cluster you name. Loading a locally built image into the cluster, and
-installing Knative Serving, are yours to do.
+cluster you name. It deletes nothing: `leftovers.sh`, beside it, lists each bundle
+that is still on the cluster and that `cluster.toml` no longer declares. Loading a
+locally built image into the cluster, installing Knative Serving and deleting
+what is left are yours to do.
 
 ## Run the same services locally
 

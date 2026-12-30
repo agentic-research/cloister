@@ -31,6 +31,44 @@ import { KNATIVE_POD_LABEL } from "./connections.mjs";
 /** The label on each object cloister writes for a cluster. */
 export const MANAGED_BY = Object.freeze({ "app.kubernetes.io/managed-by": "cloister" });
 
+/**
+ * The labels that say what a policy is written for: a bundle, of the cluster its
+ * cluster.toml names, placed in an environment. Every bundle `cluster k8s` writes
+ * a directory for has a policy, so its bundles are found on a Kubernetes cluster
+ * by these (`leftoversScript`, k8s-run.mjs), and no other cluster.toml's.
+ *
+ * @typedef {{cluster: string, env: string, bundle: string}} WrittenFor
+ */
+export const WRITTEN_FOR = Object.freeze({ cluster: "cloister.art/cluster", env: "cloister.art/env", bundle: "cloister.art/bundle" });
+
+const isAlphanumeric = (ch) => (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || (ch >= "0" && ch <= "9");
+
+/**
+ * Why Kubernetes takes `value`, some text, for no label's value, or null: a
+ * value has at most 63 characters, letters, digits, `-`, `_` and `.`, and the
+ * first and the last are a letter or a digit.
+ */
+export function labelValueProblem(value) {
+  for (const ch of value) {
+    if (!isAlphanumeric(ch) && !"-_.".includes(ch)) return `contains ${JSON.stringify(ch)} (allowed: letters, digits, hyphen, underscore, dot)`;
+  }
+  if (!isAlphanumeric(value[0])) return `starts with ${JSON.stringify(value[0])}, not a letter or a digit`;
+  if (!isAlphanumeric(value.at(-1))) return `ends with ${JSON.stringify(value.at(-1))}, not a letter or a digit`;
+  return value.length > 63 ? `is ${value.length} characters long (at most 63)` : null;
+}
+
+/** Refuse a cluster's name, or an environment's, that no policy can have as its label. A bundle's is a DNS label, which each can (names.mjs). */
+export function assertLabelled({ cluster, env }) {
+  for (const [what, value] of [["cluster", cluster], ["env", env]]) {
+    const problem = labelValueProblem(value);
+    if (problem === null) continue;
+    throw new Error(
+      `${what} ${JSON.stringify(value)} is no value Kubernetes takes for a label: it ${problem}. Each NetworkPolicy has the ` +
+        `cluster's name and the env as labels, by which its bundles are found on a Kubernetes cluster. Give it another name in cluster.toml`,
+    );
+  }
+}
+
 /** The file of a bundle's directory that holds its policies, applied after its manifest. */
 export const POLICY_FILE = "20-networkpolicy.yaml";
 
@@ -49,24 +87,24 @@ const NO_POD = Object.freeze({
 });
 
 /**
- * A policy written for `bundle`, which its label names. `namespace` is "" where
- * the bundle's manifest states none, and it is applied where that is.
+ * A policy, labelled with what it is written for (`WrittenFor`). `namespace` is
+ * "" where the bundle's manifest states none, and it is applied where that is.
  */
-const policy = (bundle, name, namespace, spec, annotations) => ({
+const policy = ({ cluster, env, bundle }, name, namespace, spec, annotations) => ({
   apiVersion: "networking.k8s.io/v1",
   kind: "NetworkPolicy",
   metadata: {
     name,
     ...(namespace === "" ? {} : { namespace }),
-    labels: { ...MANAGED_BY, "cloister.art/bundle": bundle },
+    labels: { ...MANAGED_BY, [WRITTEN_FOR.cluster]: cluster, [WRITTEN_FOR.env]: env, [WRITTEN_FOR.bundle]: bundle },
     ...(annotations === undefined ? {} : { annotations }),
   },
   spec,
 });
 
 /** A kubernetes bundle's namespace, which is its name, admits no caller that another policy does not. */
-export const defaultDeny = (bundle) =>
-  policy(bundle, "cloister-default-deny-ingress", bundle, { podSelector: {}, policyTypes: ["Ingress"] });
+export const defaultDeny = (whose) =>
+  policy(whose, "cloister-default-deny-ingress", whose.bundle, { podSelector: {}, policyTypes: ["Ingress"] });
 
 /**
  * Who may call a kubernetes bundle: a rule for each connection into it, and so
@@ -75,15 +113,15 @@ export const defaultDeny = (bundle) =>
  * is the source of, so its rule names the port alone, and admits every source
  * there (ADR-0070 §3).
  *
- * @param {string} bundle
+ * @param {WrittenFor} whose
  * @param {object} pods the labels its Service selects its pods by, or {} for every pod where it has no Service
  * @param {Array<{name: string, from: string, source: {namespace: string, labels: object} | null, port: number | string}>} callers
  *   the connections, each with its caller's pods, or null for a dial through a node port
  */
-export function admits(bundle, pods, callers) {
+export function admits(whose, pods, callers) {
   const spec = { podSelector: having(pods), policyTypes: ["Ingress"] };
-  const name = `cloister-admits-${bundle}`;
-  if (callers.length === 0) return policy(bundle, name, bundle, spec);
+  const name = `cloister-admits-${whose.bundle}`;
+  if (callers.length === 0) return policy(whose, name, whose.bundle, spec);
   const ingress = callers.map(({ source, port }) => ({
     ...(source === null ? {} : { from: [{ ...podsIn(source.namespace), podSelector: having(source.labels) }] }),
     ports: [{ protocol: "TCP", port }],
@@ -91,11 +129,11 @@ export function admits(bundle, pods, callers) {
   // Each rule's connection, for whoever reads the policy on the cluster.
   const rules = callers.map(({ name: connection, from, source }) =>
     `connection ${JSON.stringify(connection)} from ${JSON.stringify(from)}${source === null ? ", through a node port" : ""}`);
-  return policy(bundle, name, bundle, { ...spec, ingress }, { "cloister.art/admits": rules.join("; ") });
+  return policy(whose, name, whose.bundle, { ...spec, ingress }, { "cloister.art/admits": rules.join("; ") });
 }
 
 /** The one policy on what a bundle's pods may call. */
-const calls = (bundle, namespace, spec, annotations) => policy(bundle, `cloister-calls-${bundle}`, namespace, spec, annotations);
+const calls = (whose, namespace, spec, annotations) => policy(whose, `cloister-calls-${whose.bundle}`, namespace, spec, annotations);
 
 /**
  * What the pods of a bundle may call, where it does not declare that it calls
@@ -114,17 +152,17 @@ const calls = (bundle, namespace, spec, annotations) => policy(bundle, `cloister
  * An address that is no pod's is refused at every other port: a host outside,
  * a node, and the cluster's own API server.
  *
- * @param {string} bundle
+ * @param {WrittenFor} whose
  * @param {object} at
  * @param {string} at.namespace the bundle's pods' namespace, or "" when its manifest states none
  * @param {object} at.pods the labels of its pods there, or {} for every pod of a namespace that is its own
  * @param {string[]} at.reached the namespaces its connections reach
  * @param {boolean} at.throughKnative whether one of them reaches a knative bundle
  */
-export function mayCall(bundle, { namespace, pods, reached, throughKnative }) {
+export function mayCall(whose, { namespace, pods, reached, throughKnative }) {
   const ownPods = Object.keys(pods).length === 0 ? [{ podSelector: {} }] : [];
   const to = throughKnative ? [{ namespaceSelector: {} }] : [...ownPods, ...reached.map(podsIn)];
-  return calls(bundle, namespace, {
+  return calls(whose, namespace, {
     podSelector: having(pods),
     policyTypes: ["Egress"],
     egress: [
@@ -144,6 +182,6 @@ export function mayCall(bundle, { namespace, pods, reached, throughKnative }) {
  * selected the bundle's pods and admitted every call would do that too, and
  * would undo an operator's own policy on them, since policies add up.
  */
-export function callsAny(bundle, namespace) {
-  return calls(bundle, namespace, { podSelector: NO_POD, policyTypes: ["Egress"] }, { "cloister.art/holds": 'no pod: the bundle declares outside = "any"' });
+export function callsAny(whose, namespace) {
+  return calls(whose, namespace, { podSelector: NO_POD, policyTypes: ["Egress"] }, { "cloister.art/holds": 'no pod: the bundle declares outside = "any"' });
 }

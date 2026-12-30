@@ -21,6 +21,7 @@ import { ANY_HOST } from "../../lib/cluster/outside.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 import { editYaml, objectIn, objectsIn } from "../fixtures/parsed.mjs";
 
+const CLUSTER = "pod-calls";
 const ENV = "prod";
 const KNATIVE_POD = "serving.knative.dev/service";
 
@@ -59,7 +60,7 @@ const EVERY_POD = { namespaceSelector: {} };
  * bundle's manifest first, as its operator would.
  */
 async function applied(bundles, connections = [], edit = {}) {
-  const cluster = await parseTomlToCluster(stringify({ metadata: { name: "pod-calls", version: "0.0.1" }, bundles, connections }));
+  const cluster = await parseTomlToCluster(stringify({ metadata: { name: CLUSTER, version: "0.0.1" }, bundles, connections }));
   const opts = { bundles: cluster.bundles, connections: cluster.connections, env: ENV, declared: cluster };
   const placed = cluster.bundles.filter((b) => ["kubernetes", "knative"].includes(placementFor(b, ENV)));
   const manifests = new Map(placed.map((b) => {
@@ -67,7 +68,7 @@ async function applied(bundles, connections = [], edit = {}) {
     return [b.name, edit[b.name] === undefined ? text : editYaml(text, edit[b.name])];
   }));
   const { files } = lowerK8s({
-    bundles: cluster.bundles.map(checkableBundle), connections: normalizeConnections(cluster.connections), env: ENV,
+    cluster: cluster.metadata.name, bundles: cluster.bundles.map(checkableBundle), connections: normalizeConnections(cluster.connections), env: ENV,
     readManifest: (path) => manifests.get(path.replace(/\.yaml$/, "")),
   });
   const written = files.filter(({ path }) => path.endsWith("/20-networkpolicy.yaml"));
@@ -86,6 +87,11 @@ async function applied(bundles, connections = [], edit = {}) {
   }));
   return { policies, pods };
 }
+
+/** The labels of each policy written for `bundle`: by whom, and for what. */
+const writtenFor = (bundle) => ({
+  "app.kubernetes.io/managed-by": "cloister", "cloister.art/cluster": CLUSTER, "cloister.art/env": ENV, "cloister.art/bundle": bundle,
+});
 
 /** The one policy on what bundle `name`'s pods may call. */
 function callsOf({ policies }, name) {
@@ -183,7 +189,7 @@ test("a kubernetes bundle's pods may call its own, those of each namespace its c
   const policy = (name, ...reached) => ({
     apiVersion: "networking.k8s.io/v1",
     kind: "NetworkPolicy",
-    metadata: { name: `cloister-calls-${name}`, namespace: name, labels: { "app.kubernetes.io/managed-by": "cloister", "cloister.art/bundle": name } },
+    metadata: { name: `cloister-calls-${name}`, namespace: name, labels: writtenFor(name) },
     spec: { podSelector: {}, policyTypes: ["Egress"], egress: [{ to: [OWN, ...reached.map(podsOf)] }, NAMES] },
   });
   assert.deepEqual(callsOf(written, "app"), policy("app", "cache", "db", "ops"));
@@ -212,7 +218,7 @@ test("a knative bundle's policy holds its own Service's pods, in the namespace t
   assert.deepEqual(shared, {
     apiVersion: "networking.k8s.io/v1",
     kind: "NetworkPolicy",
-    metadata: { name: "cloister-calls-web", namespace: "platform", labels: { "app.kubernetes.io/managed-by": "cloister", "cloister.art/bundle": "web" } },
+    metadata: { name: "cloister-calls-web", namespace: "platform", labels: writtenFor("web") },
     // The namespace may hold what is no bundle's, so its other pods are not admitted either. It calls nobody, so no rule names a pod.
     spec: { podSelector: { matchLabels: { [KNATIVE_POD]: "web" } }, policyTypes: ["Egress"], egress: [NAMES] },
   });

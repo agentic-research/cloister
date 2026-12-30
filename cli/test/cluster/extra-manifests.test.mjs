@@ -112,6 +112,7 @@ const FILES = Object.freeze({ "api.yaml": API, "web.yaml": WEB, "web-config.yaml
 async function lower(clusterToml = toml(), files = FILES) {
   const cluster = await parseTomlToCluster(clusterToml);
   return lowerK8s({
+    cluster: cluster.metadata.name,
     bundles: cluster.bundles.map(checkableBundle),
     connections: cluster.connections,
     env: "local",
@@ -529,10 +530,12 @@ test("`cluster k8s --fail-on unknown` refuses the ConfigMap it cannot read, and 
       "cloister cluster k8s: wrote <dir>/out/web/10-2-web.yaml",
       "cloister cluster k8s: wrote <dir>/out/web/20-networkpolicy.yaml",
       "cloister cluster k8s: wrote <dir>/out/apply.sh",
+      "cloister cluster k8s: wrote <dir>/out/leftovers.sh",
       "cloister cluster k8s: wrote <dir>/out/kind.conf",
       "  kubectl apply -n api -f <dir>/out/api",
       "  kubectl apply -n web -f <dir>/out/web",
       "  all of them, in that order: sh <dir>/out/apply.sh [arguments for each kubectl apply]",
+      "  the bundles left on the cluster that have no directory here: sh <dir>/out/leftovers.sh [arguments for kubectl get]",
       "  on a new kind cluster (kind 0.32 or newer, with its own node image, enforces the NetworkPolicies):",
       "    kind create cluster --name cloister --config <dir>/out/kind.conf",
       "    sh <dir>/out/apply.sh --context kind-cloister",

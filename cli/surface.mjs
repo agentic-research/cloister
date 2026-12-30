@@ -523,10 +523,15 @@ export const COMMANDS = [
       "bundle's Service, exactly as that bundle's manifest defines it, in that namespace too. " +
       "Beside the directories it " +
       "writes apply.sh, which applies each directory in that namespace and gives its own " +
-      "arguments to every kubectl apply (sh <out>/apply.sh --context <context>), and " +
+      "arguments to every kubectl apply (sh <out>/apply.sh --context <context>); leftovers.sh, " +
+      "which lists each bundle of this cluster.toml and env that is left on the cluster and has " +
+      "no directory here, or has one applied in another namespace now, and deletes nothing " +
+      "(sh <out>/leftovers.sh --context <context>, ADR-0071); and " +
       "kind.conf, the config of a kind cluster to apply them to, which publishes on host " +
-      "loopback each node port a microvm bundle dials. It prints how to create that " +
-      "cluster and apply to it, and runs neither. Each directory has its bundle's name. The checks: the " +
+      "loopback each node port a microvm bundle dials. It prints how to run each, and runs " +
+      "none. Each directory has its bundle's name. A bundle is found on the cluster by the labels " +
+      "of its policies, so a cluster's name or an env that Kubernetes takes in no label is refused. " +
+      "The checks: the " +
       "port must be dialled on 80 (set with [[bundles.placements.ports]] when the " +
       "workload listens elsewhere), the appProtocol must match the http1 or h2c wire, " +
       "and `expose` must agree with the Service's route visibility. expose = " +

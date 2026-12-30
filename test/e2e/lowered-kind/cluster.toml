@@ -27,9 +27,9 @@
 #   caller    ✗  a host outside the cluster    NOT declared (ADR-0078 §10)
 #
 # Then the smoke takes two of these out, vm's connection and that reader calls
-# hosts outside (dev/lowered-kind-edits.mjs), and applies what `cluster k8s`
-# writes of the rest: a pod that is no bundle's is refused published, and reader
-# the host outside.
+# hosts outside, and the bundle values (dev/lowered-kind-edits.mjs), and applies
+# what `cluster k8s` writes of the rest: a pod that is no bundle's is refused
+# published, reader is refused the host outside, and leftovers.sh lists values.
 #
 # values declares no connection: its arguments and variables are read back
 # from its process, and must be what this file declares.
