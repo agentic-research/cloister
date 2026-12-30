@@ -245,7 +245,7 @@ test("cluster k8s: files, unchanged manifests, and the exact NetworkPolicy objec
             from: [
               {
                 namespaceSelector: { matchLabels: { "kubernetes.io/metadata.name": "orders" } },
-                podSelector: { matchLabels: { app: "orders" } },
+                podSelector: {},
               },
             ],
             ports: [{ protocol: "TCP", port: 3306 }],

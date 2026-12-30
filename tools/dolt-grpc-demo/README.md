@@ -103,9 +103,10 @@ with `minStrength = "policy"`. [`k8s/dolt.yaml`](k8s/dolt.yaml) and
 [`k8s/orders.yaml`](k8s/orders.yaml) are the operator's rendered manifests.
 `cloister cluster k8s` checks each manifest's Service against the declared
 ports and copies it unchanged. It then adds a namespace for each bundle, with
-three NetworkPolicies in it. One refuses every caller. One admits the declared
-ones: `orders` pods to `dolt` pods on 3306, and nobody to `orders`. One says what
-the bundle's own pods may call: `orders` calls `dolt`, and `dolt` calls nobody.
+three NetworkPolicies in it. One refuses every caller but the bundle's own pods.
+One admits the declared ones: `orders` pods to `dolt` pods on 3306, and nobody to
+`orders`. One says what the bundle's pods may call: `orders` calls `dolt`, and
+`dolt` calls no other bundle.
 
 The service's address for Dolt (`dolt.dolt.svc.cluster.local:3306`) is written
 in `orders.yaml`. `cluster k8s` writes no env vars: it holds the address the
@@ -163,12 +164,12 @@ kubectl run probe -n intruder --rm -i --restart=Never --image=busybox:1.36.1 -- 
   nc -z -w3 dolt.dolt.svc.cluster.local 3306
 ```
 
-Control (optional): the same probe, in the `orders` namespace with the `orders`
-pod label, succeeds. That shows the NetworkPolicy is what refused the intruder,
-not DNS or Dolt.
+Control (optional): the same probe succeeds in the `orders` namespace, whose
+every pod is the `orders` bundle's. That shows the NetworkPolicy is what refused
+the intruder, not DNS or Dolt.
 
 ```sh
-kubectl run probe -n orders --labels app=orders --rm -i --restart=Never --image=busybox:1.36.1 -- \
+kubectl run probe -n orders --rm -i --restart=Never --image=busybox:1.36.1 -- \
   nc -z -w3 dolt.dolt.svc.cluster.local 3306
 ```
 
@@ -184,7 +185,5 @@ emitted by `cloister cluster k8s`:
   the one allowed edge.
 - Negative: a busybox `nc -z -w3 dolt.dolt.svc.cluster.local 3306` from a
   pod in the `intruder` namespace failed.
-- Control: the same probe from the `orders` namespace with label `app=orders`
-  succeeded. So the negative failure is the policy, not DNS or reachability.
-- Second control: from the `orders` namespace with label `app=other`, the probe
-  failed. The allow rule matches the source pods, not just their namespace.
+- Control: the same probe from the `orders` namespace succeeded. So the negative
+  failure is the policy, not DNS or reachability.

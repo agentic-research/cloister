@@ -501,11 +501,12 @@ export const COMMANDS = [
       "manifest's Service against the ports cluster.toml declares (each port's number, " +
       "appProtocol, and protocol, which is TCP: the NetworkPolicies admit TCP), copies the " +
       "manifest unchanged, and adds an overlay in a namespace named after the " +
-      "bundle: the Namespace, and three NetworkPolicies. One refuses every caller, one admits " +
-      "the caller of each declared connection into the bundle, and one says what its pods may " +
-      "call. Each has one name whatever cluster.toml declares, so applying the directory again " +
+      "bundle: the Namespace, and three NetworkPolicies. One refuses every caller but the " +
+      "bundle's own pods, one admits the pods of each bundle that declares a connection into it, " +
+      "and one says what its pods may call. Its pods are every pod its manifest runs, whether or " +
+      "not its Service selects them. Each policy has one name whatever cluster.toml declares, so applying the directory again " +
       "replaces it, and a connection taken out of cluster.toml is refused (ADR-0070 §4). " +
-      "The pods may call the pods the bundle's connections reach, and port 53 of any address, " +
+      "The pods may call each other, the pods the bundle's connections reach, and port 53 of any address, " +
       "where names are looked up. A bundle that calls anything else, a host outside the cluster or the " +
       "cluster's own API server, declares outside = \"any\" (ADR-0078 §10), and that policy " +
       "then holds none of its pods. A manifest is the file " +

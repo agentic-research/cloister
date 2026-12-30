@@ -1119,11 +1119,11 @@ test("cluster k8s: a Worker's edge out of its host admits its host's pods, by a 
   const all = (files) => Object.fromEntries(Object.entries(files).map(([file, text]) => [file, writtenYaml(text)]));
   assert.deepEqual(Object.keys(emitted.worker.files), Object.keys(emitted.host.files));
   assert.deepEqual(asHostDeclared(all(emitted.worker.files), [BINDING, CALLER, POLICY]), all(emitted.host.files));
-  // The policy admits the pods that run the Worker, which are its host's, at
-  // the port the edge reaches.
+  // The policy admits the pods of its host, which runs the Worker, at the port
+  // the edge reaches.
   const allow = objectsIn(emitted.worker.files["api/20-networkpolicy.yaml"]).find((o) => o.metadata.name === "cloister-admits-api");
   assert.deepEqual(allow.spec.ingress, [{
-    from: [{ namespaceSelector: { matchLabels: { "kubernetes.io/metadata.name": "edge" } }, podSelector: { matchLabels: { "app.kubernetes.io/name": "edge" } } }],
+    from: [{ namespaceSelector: { matchLabels: { "kubernetes.io/metadata.name": "edge" } }, podSelector: {} }],
     ports: [{ protocol: "TCP", port: 9000 }],
   }]);
   // The address the host's container holds is the Worker's connection's, and says so.

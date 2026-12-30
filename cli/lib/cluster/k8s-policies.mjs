@@ -13,6 +13,10 @@
 //     name, and nothing else (`mayCall`), unless it declares that it calls
 //     hosts outside the cluster (`callsAny`).
 //
+// A kubernetes bundle is every pod its manifest runs, those its Service does not
+// select too: a Job, say, or a worker beside a web server. Its namespace holds
+// them alone, so at both ends the namespace stands for the bundle.
+//
 // The two say different things. The first says which pods and which port, and
 // holds a caller of any kind, a pod that is no bundle's too. The second says
 // which namespaces, and holds a bundle's pods where the other end has no policy
@@ -124,7 +128,8 @@ export const defaultDeny = (whose) =>
  * @param {WrittenFor} whose
  * @param {object} pods the labels its Service selects its pods by, or {} for every pod where it has no Service
  * @param {Array<{name: string, from: string, source: {namespace: string, labels: object} | null, port: number | string}>} callers
- *   the connections, each with its caller's pods, or null for a dial through a node port
+ *   the connections, each with its caller's pods, or null for a dial through a node port; the labels are {} for every
+ *   pod of a namespace that is the caller's own
  */
 export function admits(whose, pods, callers) {
   const spec = { podSelector: having(pods), policyTypes: ["Ingress"] };

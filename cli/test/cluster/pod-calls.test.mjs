@@ -197,17 +197,22 @@ test("a kubernetes bundle's pods may call its own, those of each namespace its c
   assert.deepEqual(callsOf(written, "db"), policy("db"));
 });
 
-test("the pods of a kubernetes bundle call one another, and that admits no other bundle's", async () => {
-  const { policies, pods } = await applied([bundle("app"), bundle("db")], [to("app", "db")]);
-  // A Job in db's manifest, say, which db's Service does not select.
-  const job = { namespace: "db", labels: { app: "migrate" } };
+test("a kubernetes bundle is each pod its manifest runs: they call one another, and what the bundle's connections name", async () => {
+  const { policies, pods } = await applied([bundle("app"), bundle("db"), bundle("web", "knative")], [to("app", "db"), to("web", "db")]);
+  // A pod that the Service of its bundle does not select: a Job's, say, or a worker's.
+  const [job, worker, beside] = ["db", "app", pods.web.namespace].map((namespace) => ({ namespace, labels: { app: "another" } }));
   const rows = /** @type {const} */ ([
-    ["the Job → db", job, pods.db, 8080, true],
-    ["the Job → db, at a port no peer dials", job, pods.db, 9090, true],
-    ["db → the Job", pods.db, job, 8080, true],
-    ["the Job → app, which declares the connection to db", job, pods.app, 8080, false],
-    ["app → the Job", pods.app, job, 8080, false],
+    ["db's Job → db", job, pods.db, 8080, true],
+    ["db's Job → db, at a port no peer dials", job, pods.db, 9090, true],
+    ["db → its Job", pods.db, job, 8080, true],
+    ["app's worker → db, by app's connection", worker, pods.db, 8080, true],
+    ["app's worker → db, at another port", worker, pods.db, 9090, false],
+    ["app's worker → db's Job, which db's Service does not select", worker, job, 8080, false],
+    ["db's Job → app, which declares the connection to db", job, pods.app, 8080, false],
     ["app → db, at a port no peer dials", pods.app, pods.db, 9090, false],
+    // The namespace of a knative bundle may hold what is no bundle's.
+    ["web → db, by web's connection", pods.web, pods.db, 8080, true],
+    ["a pod beside web → db", beside, pods.db, 8080, false],
   ]);
   assert.deepEqual(rows.map(([words, from, other, port]) => [words, goesThrough(policies, from, other, port)]), rows.map((row) => [row[0], row[4]]));
 });

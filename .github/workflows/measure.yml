@@ -58,3 +58,77 @@ jobs:
         git status --short | head -20
         if task smoke:lowered-kind; then echo 'PASSED OVER THE CODE BEFORE: the check sees nothing'; exit 1; fi
         echo 'failed over the code before, as it must'
+  before-own:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: the kind check, over the code before, with the declared call left out
+      run: "git fetch -q --depth=1 origin 27782b6893a2c20a050ee560ad5ccf1719b4cb99\ngit checkout -q FETCH_HEAD -- cli/lib\ngrep -c \"caller's second pod \u2192 server, by caller's connection\" dev/lowered-kind.sh\nsed -i \"/must_connect .caller's second\
+        \ pod \u2192 server, by caller's connection/d\" dev/lowered-kind.sh\ngrep -c 'must_connect .*second pod' dev/lowered-kind.sh\nif task smoke:lowered-kind; then echo 'PASSED OVER THE CODE BEFORE: the check sees nothing'; exit 1; fi\necho 'failed\
+        \ over the code before, as it must'\n"
+  knative:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: the Knative check
+      run: |
+        SECONDS=0
+        task smoke:lowered-knative
+        echo "took $SECONDS s"
+  drafted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: the drafted check
+      run: |
+        SECONDS=0
+        task smoke:lowered-drafted
+        echo "took $SECONDS s"

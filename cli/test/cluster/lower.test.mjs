@@ -612,6 +612,17 @@ test("the kind smoke's cluster.toml lowers and passes cluster k8s, with the grap
     const policy = readFileSync(join(dir, "k8s/server/20-networkpolicy.yaml"), "utf8");
     assert.deepEqual(admittedFrom(policy), ["caller", "probe", "reader"]);
     assert.ok(!stringsIn(objectsIn(policy)).some((s) => s.includes("stranger")));
+    // Each of them is every pod of its namespace, and so is server, which its own
+    // may call. The smoke starts one there that no Service selects, in two of them.
+    const pods = objectsIn(policy).flatMap((p) => p.spec.ingress ?? []).map((rule) => rule.from.map((peer) => peer.podSelector));
+    assert.deepEqual(pods, [[{}], [{}], [{}], [{}]]);
+    const [service] = objectsIn(readFileSync(join(dir, "caller.yaml"), "utf8")).filter((o) => o.kind === "Service");
+    assert.deepEqual(service.spec.selector, { "app.kubernetes.io/name": "caller" });
+    for (const line of [
+      'for bundle in server caller; do k run second -n "$bundle" --image="$image" --restart=Never --command -- /agnhost pause; done',
+      `must_connect "caller's second pod → server, by caller's connection" caller pod/second "$hostport"`,
+      `must_connect "server's second pod → server, which no connection can declare" server pod/second "$hostport"`,
+    ]) assert.ok(smokeScript().includes(line), `dev/lowered-kind.sh does not run: ${line}`);
     // The smoke reads the caller's address back from this field.
     assert.equal(containerOf(readFileSync(join(dir, "caller.yaml"), "utf8")).env[0].value, "http://server.server.svc.cluster.local:8080");
     // And caller's address for ledger: the Service's cluster DNS name, at the

@@ -28,8 +28,9 @@
 #   kubernetes (default)   test/e2e/lowered-kind/cluster.toml
 #       - the declared caller reaches the server at the address lowering wrote
 #       - the declared Job runs to completion
-#       - a second pod of the server's bundle reaches the server, which no
-#         connection can declare (ADR-0070 §4)
+#       - a pod that a bundle's Service does not select is the bundle's too
+#         (ADR-0070 §4): the server's reaches the server, which no connection
+#         can declare, and the caller's reaches it by the caller's connection
 #       - a bundle whose address is in a Secret, which the operator keeps in a
 #         file of its own, reaches the server at the address the cluster gave
 #         it, in the Namespace the operator wrote (ADR-0070 §2, extraManifests)
@@ -414,13 +415,15 @@ if [ "$SCENARIO" != "knative" ]; then
   echo "ok: probe → server, and the Job finished"
 
   if [ "$SCENARIO" = "kubernetes" ]; then
-    say "a second pod of the server's bundle reaches the server, with nothing to declare"
+    say "a pod that its bundle's Service does not select makes the bundle's calls too"
     # A bundle's manifest may run more pods than the ones its Service selects: a
-    # Job that prepares a database, say. This one stands for it. Its namespace is
-    # the bundle's own, and the policies there admit a call between its pods.
-    k run second -n server --image="$image" --restart=Never --command -- /agnhost pause
-    k wait pod/second -n server --for=condition=Ready --timeout=180s
-    must_connect "server's second pod → server" server pod/second "$hostport"
+    # Job that prepares a database, or a worker. These stand for them, each in
+    # its bundle's namespace, which is the bundle's own. kubectl gives each the
+    # label run=second, and no other.
+    for bundle in server caller; do k run second -n "$bundle" --image="$image" --restart=Never --command -- /agnhost pause; done
+    for bundle in server caller; do k wait pod/second -n "$bundle" --for=condition=Ready --timeout=180s; done
+    must_connect "caller's second pod → server, by caller's connection" caller pod/second "$hostport"
+    must_connect "server's second pod → server, which no connection can declare" server pod/second "$hostport"
 
     say "a bundle given its address in a Secret, in a file of its own, reaches the server"
     # reader's manifest holds a reference to Secret "reader-env" and no

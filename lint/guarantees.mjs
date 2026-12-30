@@ -322,7 +322,7 @@ export const GUARANTEES = Object.freeze([
     placements: {
       microvm: { gaps: [BETWEEN_BUNDLES("on microVMs, over a channel the broker carries (ley-line-open-e2c5ce),")] },
       compose: { gaps: [BETWEEN_BUNDLES("under compose, over the network their connection gives them,")] },
-      kubernetes: { gaps: [BETWEEN_BUNDLES("on Kubernetes, which a NetworkPolicy admits by its pods' labels,")] },
+      kubernetes: { gaps: [BETWEEN_BUNDLES("on Kubernetes, which a NetworkPolicy admits by the namespace its pods are in,")] },
       knative: { gaps: [BETWEEN_BUNDLES("on Knative, through Knative's ingress,")] },
       cloudRun: {
         checks: [
