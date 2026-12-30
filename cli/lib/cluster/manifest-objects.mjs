@@ -18,7 +18,7 @@
 // of each manifest there on 2026-12-30, and CI asks the kubectl it runs
 // (dev/kubectl-reads.mjs).
 
-import { LineCounter, Scalar, isAlias, isMap, isScalar, isSeq, parseAllDocuments } from "yaml";
+import { LineCounter, Scalar, isAlias, isCollection, isMap, isScalar, isSeq, parseAllDocuments, visit } from "yaml";
 
 import { isRecord } from "../../../src/wire/json-object.ts";
 import { isObject } from "./manifest-addresses.mjs";
@@ -28,6 +28,12 @@ import { isObject } from "./manifest-addresses.mjs";
  * a comment is a line of its own to kubectl.
  */
 const OTHER_LINE_BREAK = /\r(?!\n)|[\u0085\u2028\u2029]/;
+
+/**
+ * A line that is text to the `yaml` package. kubectl divides a manifest at each
+ * line that begins so, before it reads any of it, or refuses the line.
+ */
+const OTHER_DIVIDER = /^---[^ \t\r\n]/m;
 
 /** What a scalar written plain is, where it is one of YAML 1.1's words. */
 const WORDS = new Map([
@@ -70,16 +76,25 @@ function plainValue(text) {
 
 /**
  * What kubectl and the `yaml` package read otherwise in how `node`, of the
- * document `text`, is written, in words, or null where that is nothing.
+ * manifest `text`, is written, in words, or null where that is nothing. `isKey`
+ * says that it is a mapping's key, and `inBrackets` that what holds it is written
+ * in brackets.
  */
-function readOtherwise(node, text) {
-  // Kubectl ends an anchor's name at the first character that is none of these.
+function readOtherwise(node, text, { isKey, inBrackets }) {
+  // kubectl ends an anchor's name at the first character that is none of these.
   if (node.anchor !== undefined && !/^[0-9A-Za-z_-]+$/.test(node.anchor)) return `an anchor's name is read here where it has letters, digits, "-" and "_" alone`;
   if (!isScalar(node)) return null;
   const [start, end] = node.range;
   const [written, after] = [text.slice(start, end), text.slice(end)];
-  // In `{a:}` the colon is the key's to kubectl.
-  if (node.type === Scalar.PLAIN && /^\s*:[,[\]{}]/.test(after)) return "a colon right before a bracket or a comma is not read here. Write a space after it";
+  // To kubectl the "!" does not make text of it.
+  if (isKey && node.value === "<<" && node.tag === "!") return '"!" is before "<<", which kubectl merges all the same. Take the "!" out';
+  if (inBrackets && node.type === Scalar.PLAIN) {
+    // To kubectl the "?" says that a key follows, as "? " does.
+    if (written.startsWith("?")) return "text that begins with \"?\" is not read here inside brackets. Write it in quotes";
+    // In `[!a, b]` the comma is the tag's to kubectl, and in `{a:}` the colon the key's.
+    if (written === "" && /^[,\]]/.test(after) && /(?:^|[\s,[{])![^\s,[\]{}]*$/.test(text.slice(0, start))) return "a tag right before a bracket or a comma is not read here. Write a space after it";
+    if (/^\s*:[,[\]{}]/.test(after)) return "a colon right before a bracket or a comma is not read here. Write a space after it";
+  }
   // The package makes a space of the blank line.
   if (node.type === Scalar.QUOTE_DOUBLE && /(?<!\\)(?:\\\\)*\\\r?\n[ \t]*\r?\n/.test(written)) return "a blank line after a line that ends in a backslash is not read here. Write it as \\n";
   // The package may leave out what a blank line has past an indentation that is given.
@@ -94,19 +109,15 @@ function readOtherwise(node, text) {
 /** The start of the tags YAML defines itself: `!!str` is this and `str`. */
 const CORE_TAG = "tag:yaml.org,2002:";
 
-/** What `doc`, a document of the manifest `text`, holds. `at` says on which line a node of it is. */
-function documentValue(doc, text, at) {
+/** What `doc`, a document of a manifest, holds. `at` says on which line a node of it is. */
+function documentValue(doc, at) {
   /** Each list and mapping that has been read, by its node: an alias gives it again. */
   const read = new Map();
   /** The keys of each mapping that has been read, by that mapping, for a merge of it. */
   const keysOf = new Map();
 
   const named = (node) => {
-    if (!isAlias(node)) {
-      const otherwise = node ? readOtherwise(node, text) : null;
-      if (otherwise !== null) throw new Error(`${at(node)}${otherwise}`);
-      return node;
-    }
+    if (!isAlias(node)) return node;
     const anchored = node.resolve(doc);
     if (anchored === undefined) throw new Error(`${at(node)}what starts with "*" is an alias, and no anchor before it has its name. Write text in quotes`);
     return anchored;
@@ -152,7 +163,8 @@ function documentValue(doc, text, at) {
     let merges = false;
     for (const pair of node.items) {
       const key = named(pair.key);
-      if (isScalar(key) && key.type === Scalar.PLAIN && key.tag === undefined && key.value === "<<") {
+      // An alias of "<<" is that text.
+      if (key === pair.key && isScalar(key) && key.type === Scalar.PLAIN && key.tag === undefined && key.value === "<<") {
         if (merges) throw new Error(`${at(key)}"<<" is written twice. Write it once, with a list of what it merges`);
         merges = true;
         for (const [name, given] of merged(pair.value)) give(key, name, { ...given, written: false });
@@ -225,14 +237,16 @@ function collect(obj, objects) {
 export function manifestObjects(text, label) {
   const lines = new LineCounter();
   const at = (node) => (node?.range ? `line ${lines.linePos(node.range[0]).line}: ` : "");
+  const lineOf = ({ index }) => text.slice(0, index).split("\n").length;
   const objects = [];
   try {
     const other = OTHER_LINE_BREAK.exec(text);
     if (other !== null) {
       const code = other[0].codePointAt(0).toString(16).toUpperCase().padStart(4, "0");
-      const line = text.slice(0, other.index).split("\n").length;
-      throw new Error(`line ${line}: the character U+${code} ends a line for kubectl, and none here. End the line with a line feed, or write the character as "\\u${code}" in double quotes`);
+      throw new Error(`line ${lineOf(other)}: the character U+${code} ends a line for kubectl, and none here. End the line with a line feed, or write the character as "\\u${code}" in double quotes`);
     }
+    const divider = OTHER_DIVIDER.exec(text);
+    if (divider !== null) throw new Error(`line ${lineOf(divider)}: a line that begins with "---" is read here where a space or nothing follows. Write a space before a comment, and text in quotes`);
     const docs = parseAllDocuments(text, { schema: "failsafe", resolveKnownTags: false, uniqueKeys: false, keepSourceTokens: true, lineCounter: lines });
     for (const [i, doc] of docs.entries()) {
       for (const { code, pos } of doc.errors) {
@@ -243,7 +257,13 @@ export function manifestObjects(text, label) {
         throw new Error(`${at(doc.contents)}a directive such as %TAG is before this document, and kubectl reads none`);
       }
       if (i > 0 && !doc.directives.docStart) throw new Error(`${at(doc.contents)}a document begins after "..." with no "---", and kubectl does not apply it`);
-      const value = documentValue(doc, text, at);
+      visit(doc, {
+        Node(place, node, path) {
+          const why = readOtherwise(node, text, { isKey: place === "key", inBrackets: path.findLast(isCollection)?.flow === true });
+          if (why !== null) throw new Error(`${at(node)}${why}`);
+        },
+      });
+      const value = documentValue(doc, at);
       if (value !== null) collect(value, objects);
     }
   } catch (error) {
