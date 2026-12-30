@@ -247,6 +247,7 @@ export const LAYERS = Object.freeze({
   "cli/lib/cluster/gateway-config.mjs": "driver/workerd",
   "cli/lib/cluster/emit-compose.mjs": "driver/compose",
   // A compose file, written as compose reads it.
+  "cli/lib/cluster/compose-down.mjs": "driver/compose",
   "cli/lib/cluster/compose-file.mjs": "driver/compose",
   "cli/lib/cluster/compose-placement.mjs": "driver/compose",
   "cli/lib/cluster/compose-relay.mjs": "driver/compose",
