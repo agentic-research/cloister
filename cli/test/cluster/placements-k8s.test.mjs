@@ -20,8 +20,9 @@ import { parseAllDocuments } from "yaml";
 
 import { parseTomlToCluster, checkableBundle } from "../../lib/cluster/toml-to-cluster.mjs";
 import { clusterToToml } from "../../lib/cluster/cluster-to-toml.mjs";
-import { ADDRESS_FAIL_ON, ADDRESS_FAIL_ON_RETIRED, addressNotes, bridgedEdges, inspectManifest, KNATIVE_WIRES, lowerK8s, nodePortReader, parseManifest, publishedHostPort } from "../../lib/cluster/emit-k8s.mjs";
+import { ADDRESS_FAIL_ON, ADDRESS_FAIL_ON_RETIRED, addressNotes, bridgedEdges, inspectManifest, KNATIVE_WIRES, lowerK8s, nodePortReader, publishedHostPort } from "../../lib/cluster/emit-k8s.mjs";
 import { addressesIn, clusterService, containerStrings, nodeNetworking, WORKLOADS } from "../../lib/cluster/manifest-addresses.mjs";
+import { manifestObjects } from "../../lib/cluster/manifest-objects.mjs";
 import { BLESSED_LABELS } from "../../lib/app-protocol.mjs";
 import { assertPortsAndConnections, meetStrength, strengthOf } from "../../lib/cluster/connections.mjs";
 import { clusterGraph } from "../../lib/cluster/graph.mjs";
@@ -343,13 +344,13 @@ const manifestRefusals = [
     /bundle "dolt" must declare exactly one core v1 Service \(found 0\)/],
   ["an object with no apiVersion",
     (m) => `${m}---\nkind: ConfigMap\nmetadata:\n  name: settings\n`,
-    /every document must be a Kubernetes object with an apiVersion and a kind/],
+    /every document, and every item of a list, must be a Kubernetes object with an apiVersion and a kind/],
   ["a Service with no selector",
     (m) => doltServiceIn(m, (service) => { delete service.spec.selector; }),
     /Service "dolt" has no spec.selector/],
   ["unparseable YAML",
     (m) => `${m}\n  : : [\n`,
-    /bundle "dolt" manifest dolt.yaml: YAML parse error/],
+    /bundle "dolt" manifest dolt.yaml: line [0-9]+, column [0-9]+: YAML parse error/],
 ];
 
 for (const [label, edit, pattern] of manifestRefusals) {
@@ -427,7 +428,7 @@ function bridgedToml() {
 const bridgedManifests = { ...MANIFESTS, "dolt.yaml": NODEPORT_DOLT };
 
 function svcObjects(servicePatch) {
-  return parseManifest(
+  return manifestObjects(
     `apiVersion: v1\nkind: Service\nmetadata:\n  name: dolt\nspec:\n${servicePatch}`,
     "fixture",
   );
@@ -436,7 +437,7 @@ const DOLT_BUNDLE = { name: "dolt", ports: [] };
 const publish = (objects, port = "mysql") => publishedHostPort(DOLT_BUNDLE, [{ path: "dolt.yaml", label: "dolt.yaml", objects }], port);
 
 test("publishedHostPort reads the nodePort of the named Service port", () => {
-  assert.equal(publish(parseManifest(NODEPORT_DOLT, "x")), 30306);
+  assert.equal(publish(manifestObjects(NODEPORT_DOLT, "x")), 30306);
   const lb = svcObjects("  type: LoadBalancer\n  selector:\n    app: dolt\n  ports:\n    - name: mysql\n      port: 3306\n      nodePort: 31000\n");
   assert.equal(publish(lb), 31000);
 });
@@ -625,7 +626,7 @@ function doltPod({ pod = {}, port = {} }, base = MANIFESTS["dolt.yaml"]) {
 const HOST_NETWORK = /bundle "dolt" manifest dolt\.yaml: Deployment "dolt" sets hostNetwork true, so its pods "use the host's network namespace" \(PodSpec, core\/v1\)\. What they send comes from their node, which NetworkPolicy always admits \("the pod's local node": NetworkPolicySpec\.ingress, networking\/v1\), so they reach every pod on that node, whatever was declared, and what they serve is on the node's addresses, outside the cluster's network\. No edge into a pod on that node would be held at "policy" \(ADR-0070 §3\)\. Remove hostNetwork from bundle "dolt"'s manifest/;
 
 test("nodeNetworking reads hostNetwork and every container's hostPort, in each workload kind it knows", () => {
-  const objects = parseManifest(
+  const objects = manifestObjects(
     [
       "apiVersion: v1\nkind: Pod\nmetadata:\n  name: p\nspec:\n  hostNetwork: true\n  containers:\n    - name: a\n",
       "apiVersion: batch/v1\nkind: CronJob\nmetadata:\n  name: c\nspec:\n  jobTemplate:\n    spec:\n      template:\n        spec:\n" +
@@ -660,7 +661,7 @@ test("cluster k8s refuses a pod on its node's network, in a bundle a microvm bun
 });
 
 test("cluster k8s refuses a pod on its node's network in a bundle that exposes nothing", () => {
-  const job = parseManifest("apiVersion: batch/v1\nkind: Job\nmetadata:\n  name: once\nspec:\n  template:\n    spec:\n      hostNetwork: true\n      containers:\n        - name: once\n", "x");
+  const job = manifestObjects("apiVersion: batch/v1\nkind: Job\nmetadata:\n  name: once\nspec:\n  template:\n    spec:\n      hostNetwork: true\n      containers:\n        - name: once\n", "x");
   assert.throws(
     () => inspectManifest({ name: "once", ports: [] }, [{ path: "once.yaml", label: "bundle \"once\" manifest once.yaml", objects: job }]),
     /bundle "once" manifest once\.yaml: Job "once" sets hostNetwork true.*Remove hostNetwork from bundle "once"'s manifest/s,

@@ -223,7 +223,7 @@ export function readWithCheckout({ crds = [], mappings = [], read, env, cluster 
 
 /** The CRDs in a row's file; a file with none is refused, since it checks nothing. */
 function rowCrds(row, read) {
-  const crds = readCrds(read(row.path));
+  const crds = readCrds(read(row.path), row.file);
   if (crds.length === 0) throw new Error(`${row.file} holds no CustomResourceDefinition`);
   return crds;
 }

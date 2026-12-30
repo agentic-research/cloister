@@ -16,8 +16,8 @@
 // (spec/kubernetes-object-meta.schema.json, written by projectObjectMeta and
 // rebuilt in CI from the release it records).
 
-import { parseAllDocuments } from "yaml";
-
+import { isObject } from "../cluster/manifest-addresses.mjs";
+import { manifestObjects } from "../cluster/manifest-objects.mjs";
 import { objectKind } from "./mapping.mjs";
 
 /**
@@ -199,10 +199,10 @@ export function projectObjectSpec(documents, { api, version, crds = [], metadata
   return sortKeys({ api, version, ...objectMeta, objects });
 }
 
-/** The CustomResourceDefinitions in a YAML file (one or several documents). */
-export function readCrds(text) {
-  return parseAllDocuments(text).map((doc) => doc.toJS()).filter((doc) => doc?.kind === "CustomResourceDefinition");
-}
+const CRD = Object.freeze({ group: "apiextensions.k8s.io", kind: "CustomResourceDefinition" });
+
+/** The CustomResourceDefinitions in `text`, a manifest, as kubectl reads it. `label` is what a refusal calls it. */
+export const readCrds = (text, label) => manifestObjects(text, label).filter((obj) => isObject(obj, CRD));
 
 /** A schema as projectObjectMeta keeps it: everything but `description`, which no projection reads. */
 function withoutDescriptions(value) {
