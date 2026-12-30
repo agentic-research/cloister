@@ -793,7 +793,11 @@ the protocol handshakes are not decided here.
   stored credentials until they are stored again, by design.
 - The other vector files run next. They cover the canonical bytes a request's
   signature covers, malformed lease headers, the receipt commitment and the
-  error bodies.
+  error bodies. *Amended 2026-12-30:* the canonical bytes run, in
+  `test/wire/lease-envelope.test.ts`. The malformed headers and the error bodies
+  wait for the release after v0.32.0, since ley-line-open has corrected both so
+  that they agree with its text. The receipt commitment waits for code here that
+  computes one.
 
 ## Alternatives considered
 
