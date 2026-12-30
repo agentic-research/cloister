@@ -143,8 +143,8 @@ declaration, by the functions the resolver writes it with (ADR-0026, amended
   runner by itself. The relay has the port's number, so under compose the
   program is told another (`relayedPorts`, `cli/lib/cluster/connections.mjs`).
   The relay holds the namespace, and `cluster up` stops a container left in one
-  the relay no longer has (`leftBehind`,
-  `cli/lib/cluster/compose-containers.mjs`).
+  the relay no longer has, or whose relay compose is about to replace
+  (`leftBehind`, `cli/lib/cluster/compose-containers.mjs`).
 - **A run starts from its bundle's image and the state its bundle declares**
   (ADR-0078 §8). Compose starts a container that has ended again as it was left,
   so `cluster up` removes each that has, and compose makes a new one
