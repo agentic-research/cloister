@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // gen/schema-bridge.mjs — the files LLO's schema-bridge writes of the schemas
-// in manifest/, each by one of its generators: zod, jsonschema and go.
+// in manifest/, each by one of its generators: zod, jsonschema and go. The
+// fourth, tooldefs, writes the operations of LLO's own execution schema, for
+// gen/vendor-llo-spec.mjs.
 //
 //   node gen/schema-bridge.mjs <generator>…          write its files
 //   node gen/schema-bridge.mjs --check <generator>…  fail when one is stale
@@ -48,7 +50,7 @@ function run(program, args, options) {
 
 /**
  * What is done to a generator's text before it is kept. The go one leaves the
- * layout to gofmt. The zod one imports `{ z }`, of which a bundler keeps all of
+ * layout to gofmt. The zod one imports `{ z }`, of which esbuild keeps all of
  * zod, its messages in every language too; of a namespace it keeps what is used.
  */
 const FINISHED = {
@@ -65,14 +67,17 @@ const FINISHED = {
  * the generator does, so one that refuses a construct throws here, with what it
  * said on standard error. One that ends well and wrote no file is refused too.
  *
- * @param {string} generator the program's path
- * @param {string} schema the schema's path in the checkout
- * @returns {string}
+ * @param {string} name the generator's
+ * @param {string} schema the schema's path in `root`
+ * @param {string} [root] the directory the schema is in, this checkout's unless given
+ * @returns {Promise<string>}
  */
-function outputOf(generator, schema) {
+export async function generatedText(name, schema, root = ROOT) {
+  const generator = await ensureBinary(`capnpc-schema-bridge-${name}`, { root: ROOT });
   const dir = mkdtempSync(join(tmpdir(), "schema-bridge-"));
   try {
-    run("capnp", ["compile", `-o${generator}:${dir}`, schema], { cwd: ROOT, stdio: ["ignore", "inherit", "inherit"] });
+    // capnp takes the name of its working directory from PWD.
+    run("capnp", ["compile", `-o${generator}:${dir}`, schema], { cwd: root, env: { ...process.env, PWD: root }, stdio: ["ignore", "inherit", "inherit"] });
     const files = readdirSync(dir);
     if (files.length !== 1) throw new Error(`${basename(generator)} wrote ${files.join(" and ") || "no file"} of ${schema}, where it writes one`);
     return readFileSync(join(dir, files[0]), "utf8");
@@ -83,9 +88,10 @@ function outputOf(generator, schema) {
 
 /** Each of a generator's files, as [path, text] of what it writes now. */
 async function written(name) {
-  const generator = await ensureBinary(`capnpc-schema-bridge-${name}`, { root: ROOT });
   const finished = FINISHED[name] ?? ((text) => text);
-  return Object.entries(GENERATED[name]).map(([file, schema]) => [file, finished(outputOf(generator, schema))]);
+  const files = [];
+  for (const [file, schema] of Object.entries(GENERATED[name])) files.push([file, finished(await generatedText(name, schema))]);
+  return files;
 }
 
 async function main(args) {

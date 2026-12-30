@@ -29,7 +29,7 @@ function run(args) {
 
 test("every generator cloister uses is pinned for every published target", () => {
   const targets = ["darwin-amd64", "darwin-arm64", "linux-amd64", "linux-arm64"];
-  // `tooldefs` writes the execution contract, in `task llo:bump`.
+  // `tooldefs` writes the execution contract, for gen/vendor-llo-spec.mjs.
   for (const name of [...Object.keys(GENERATED), "tooldefs"].map((generator) => `capnpc-schema-bridge-${generator}`)) {
     for (const t of targets) {
       const d = LOCK.binaries?.[name]?.[t];

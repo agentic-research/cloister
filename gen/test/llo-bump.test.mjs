@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { collectInputPins } from "../../lint/upstream-pins.mjs";
 import { gitEnv, gitIn, repository } from "../../lint/test/fixtures/repository.mjs";
 import { writeInputs } from "../llo-bump.mjs";
+import { leyLineOpen, listOf, releaseFiles, TAG } from "./fixtures/ley-line-open.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -67,12 +68,16 @@ test("the bump moves the input of each cluster directory the rail lists, and not
   assert.deepEqual(collectInputPins(root).map((pin) => [pin.rev, pin.version]), [[to, "0.33.0"], [to, "0.33.0"]]);
 });
 
-/** What a dry bump answers, with `llo` as its ley-line-open checkout, for a tag no release has. */
-function refused(llo) {
-  const run = spawnSync(process.execPath, [resolve(ROOT, "gen/llo-bump.mjs"), "v0.0.0-never", "--dry-run"],
+/**
+ * What a dry bump to a tag no release has is refused with, given `llo` as its
+ * ley-line-open checkout. git says first that such a checkout has no origin to
+ * fetch the tag from, which is left out.
+ */
+function refused(llo, tag = "v0.0.0-never") {
+  const run = spawnSync(process.execPath, [resolve(ROOT, "gen/llo-bump.mjs"), tag, "--dry-run"],
     { cwd: ROOT, env: { ...gitEnv(), LLO_ROOT: llo }, encoding: "utf8", timeout: 60_000 });
   assert.equal(run.status, 1, run.stderr);
-  return run.stderr;
+  return run.stderr.slice(run.stderr.indexOf("llo-bump: "));
 }
 
 test("a tag its ley-line-open checkout does not have is refused, and nothing is bumped", (t) => {
@@ -84,6 +89,16 @@ test("a tag its ley-line-open checkout does not have is refused, and nothing is 
 test("with no ley-line-open checkout to read, the bump is refused, and says where it looked", (t) => {
   const nowhere = join(repository(t, {}), "ley-line-open");
   assert.match(refused(nowhere), /LLO_ROOT=\S+\/ley-line-open names nothing/);
+});
+
+test("a release that lists a vector nobody has decided on is refused, before GitHub is asked for it", (t) => {
+  const execution = "rs/ll-core/schema-spec/execution/v1";
+  const files = releaseFiles();
+  files[listOf(execution)] += `${"a".repeat(64)}  test-vectors/new.json\n`;
+  assert.equal(
+    refused(leyLineOpen(t, files), TAG),
+    `llo-bump: ${execution} at ${TAG} lists test-vectors/new.json, which COPIED in gen/vendor-llo-spec.mjs neither keeps nor leaves out\n`,
+  );
 });
 
 // NO END-TO-END DRY RUN IN THE GATE, deliberately.

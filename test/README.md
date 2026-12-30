@@ -82,8 +82,9 @@ declaration says (`attested-tools.test.ts`, `rsry-backend.test.ts`).
 ### `wire/` — the formats
 
 The suites of [`src/wire/`](../src/wire/), most named for the file they test.
-`cross-check.test.ts` reads what capnp writes, and `llo-net-vectors.test.ts`
-ley-line-open's vectors. The bytes they read are in `fixtures/`.
+`cross-check.test.ts` reads what capnp writes, kept in `wire/fixtures/`, and
+`llo-net-vectors.test.ts` ley-line-open's vectors, in
+`fixtures/llo-leyline-net-v1/`.
 
 ### `storage/` — DO storage helpers
 

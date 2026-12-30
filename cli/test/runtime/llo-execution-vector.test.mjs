@@ -2,14 +2,13 @@
 //
 // Cross-implementation conformance for `cloister/execution/v1` (cloister-17e502).
 //
-// Cloister pins TWO independently-published LLO artifacts and they must agree:
+// Cloister keeps two statements of this contract that LLO publishes, and they
+// must agree:
 //
 //   1. `src/generated/llo-execution-tools.json` — schema-bridge's ToolDefs
-//      projection of `execution.capnp`, content-pinned by
-//      `llo-execution-contract.lock.json`. This is what cloister VALIDATES
+//      projection of `execution.capnp`. This is what cloister VALIDATES
 //      against at runtime.
-//   2. `test/fixtures/llo-execution-v1/canonical-run.json` — LLO's own canonical
-//      carrier vector, byte-pinned by its `VECTORS.sha256`. This is what LLO
+//   2. `test/fixtures/llo-execution-v1/` — LLO's own vectors. This is what LLO
 //      says a real run LOOKS LIKE.
 //
 // Nothing previously checked that the schema cloister enforces accepts the
@@ -18,11 +17,8 @@
 // canonical struct, and `task lint` stayed green because no test ever put
 // cloister's notion of the contract next to LLO's. Per ADR-0063.
 //
-// This is the cheapest cross-impl gate available, and it needs no LLO checkout
-// — the vector is vendored under its upstream digest, the same way
-// test/fixtures/llo-confinement-v1 vendors confinement/v1's.
-// When LLO republishes either artifact, bumping one pin without the other fails
-// here instead of in production.
+// This is the cheapest cross-impl gate available, and it needs no LLO checkout:
+// gen/vendor-llo-spec.mjs keeps both, as the pinned release has them.
 //
 // NOTE ON HOW THIS IS WRITTEN: no canonical field name is spelled out below.
 // Every name is read from one artifact and checked against the other. That is
@@ -30,10 +26,8 @@
 // is also what makes the test survive a schema bump — an LLO field added at a
 // new ordinal is covered the moment the pins move, with no edit here.
 
-import { parseVectors } from "../../../gen/vendor-llo-spec.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 import {
@@ -46,34 +40,6 @@ const VECTOR_URL = new URL(
   "../../../test/fixtures/llo-execution-v1/test-vectors/canonical-run.json",
   import.meta.url,
 );
-
-// The manifest is the test list — same shape as the credential-isolation
-// harness. This file previously pinned ONE digest inline, which meant LLO
-// adding `run-id.json` in PR #312 landed a vector cloister silently did not
-// check. Deriving the list from the vendored VECTORS.sha256 makes that a
-// failure instead of a gap.
-const MANIFEST_URL = new URL(
-  "../../../test/fixtures/llo-execution-v1/VECTORS.sha256",
-  import.meta.url,
-);
-
-/** The vendored VECTORS.sha256, parsed by the one parser gen/vendor-llo-spec.mjs writes it for. */
-const parseManifest = parseVectors;
-
-const MANIFEST = parseManifest(readFileSync(MANIFEST_URL, "utf8"));
-
-test("the vendored manifest lists the vectors LLO published", () => {
-  assert.ok(MANIFEST.length >= 2, `expected >= 2 vectors, got ${MANIFEST.length}`);
-});
-
-for (const { sha256, path } of MANIFEST) {
-  test(`${path} matches LLO's published digest`, () => {
-    const bytes = readFileSync(new URL(
-      `../../../test/fixtures/llo-execution-v1/${path}`, import.meta.url));
-    assert.equal(createHash("sha256").update(bytes).digest("hex"), sha256,
-      `${path} drifted from ley-line-open's published vector`);
-  });
-}
 
 const vectorBytes = readFileSync(VECTOR_URL);
 const vector = JSON.parse(vectorBytes.toString("utf8"));
@@ -285,13 +251,6 @@ function completedOciDocuments() {
     grant: withCapnpDefaults(OCI_VECTOR.grant, start.inputSchema.properties.grant, defs),
   };
 }
-
-test("oci-resources.json is in the vendored manifest", () => {
-  assert.ok(
-    MANIFEST.some(({ path }) => path.endsWith("oci-resources.json")),
-    "VECTORS.sha256 no longer lists oci-resources.json",
-  );
-});
 
 test("every ceiling the OCI vector sets is declared by the generated ResourceLimits", () => {
   // The sparse half: keys the vector DOES carry must all be declared, with no

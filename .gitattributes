@@ -11,3 +11,6 @@
 # wrote them wherever line endings are converted. Every file this does not say
 # so of is held to text (lint/test/tracked-text.test.mjs).
 .beads/dolt/** -text
+
+# ley-line-open's wire vectors: capnp messages, kept byte for byte.
+test/fixtures/llo-leyline-net-v1/** -text

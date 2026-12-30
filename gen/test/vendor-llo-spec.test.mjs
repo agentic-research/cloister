@@ -1,95 +1,163 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// gen/vendor-llo-spec.mjs copies ley-line-open's spec files into cloister. The
-// comparison against LLO itself runs in CI's llo-checked job, against a clone
-// at the pinned tag. These run everywhere, with no LLO checkout: the shipped
-// fixtures agree with the vendoring table and their own digests, and the
-// vendoring logic does what it says against a stand-in repository.
+// Tests for gen/vendor-llo-spec.mjs: the files this checkout keeps of
+// ley-line-open's, and the script, run in a checkout of its own over a
+// ley-line-open of its own. The comparison with LLO itself runs in CI's
+// llo-checked job, against a clone of LLO at the pinned tag.
 
-import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join, resolve } from "node:path";
+import { test } from "node:test";
 
-import { gitIn, repository } from "../../lint/test/fixtures/repository.mjs";
-import { LLO_SPECS, parseVectors, pinnedTag, vendorLloSpecs, vendoredFrom } from "../vendor-llo-spec.mjs";
+import { assetTarget, LOCK_FILE, readLock, sha256 } from "../../cli/lib/runtime/llo-release.mjs";
+import { trackedFiles } from "../../lint/lib/tracked-files.mjs";
+import { gitEnv, gitIn, repository } from "../../lint/test/fixtures/repository.mjs";
+import { COPIED, LLO_LIST, parseVectors, vendoredFrom } from "../vendor-llo-spec.mjs";
+import { leyLineOpen, listOf, releaseFiles, TAG } from "./fixtures/ley-line-open.mjs";
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
-const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const ROOT = resolve(import.meta.dirname, "..", "..");
+const SCRIPT = "gen/vendor-llo-spec.mjs";
+const OPERATIONS = "src/generated/llo-execution-tools.json";
+const KEPT = [OPERATIONS, ...COPIED.flatMap(({ into, files }) => files.map((file) => `${into}/${file}`))].sort();
 
-/** Every file under `dir`, relative to it. */
-function filesUnder(dir) {
-  return readdirSync(dir).flatMap((name) => {
-    const path = join(dir, name);
-    return statSync(path).isDirectory() ? filesUnder(path).map((p) => join(name, p)) : [name];
-  });
-}
+// ── What this checkout keeps ──────────────────────────────────────────────
 
-test("each vendored directory holds exactly the files the table lists, each at its digest, from the pinned release", () => {
-  for (const { spec, into, files } of LLO_SPECS) {
-    const dir = resolve(ROOT, into);
-    const text = readFileSync(join(dir, "VECTORS.sha256"), "utf8");
-    assert.equal(vendoredFrom(text)?.tag, pinnedTag(), `${into} is headed by the pinned release`);
-    const rows = parseVectors(text);
-    assert.deepEqual(rows.map((r) => r.path), files, `${into}/VECTORS.sha256 lists the table's files for ${spec}`);
-    for (const r of rows) assert.equal(sha256(readFileSync(join(dir, r.path))), r.sha256, `${into}/${r.path}`);
-    const present = filesUnder(dir).filter((f) => f !== "VECTORS.sha256" && f !== "README.md").sort();
-    assert.deepEqual(present, [...files].sort(), `${into} holds nothing the table does not list`);
+test("the list names every file the script writes, of the pinned release, and each is at its digest", () => {
+  const list = readFileSync(join(ROOT, LLO_LIST), "utf8");
+  assert.equal(vendoredFrom(list)?.tag, readLock(ROOT).version);
+  assert.deepEqual(parseVectors(list), KEPT.map((path) => ({ sha256: sha256(readFileSync(join(ROOT, path))), path })));
+});
+
+test("nothing else is kept beside them", () => {
+  assert.deepEqual(trackedFiles(ROOT, "test/fixtures/llo-*", "src/generated/mcp").filter((path) => !KEPT.includes(path)), []);
+});
+
+test("a malformed line of a list is refused, not skipped", () => {
+  const digest = "a".repeat(64);
+  assert.deepEqual(parseVectors(`# a comment\n\n${digest}  a file\n`), [{ sha256: digest, path: "a file" }]);
+  for (const line of [`${digest.slice(1)}  a`, digest, "a"]) {
+    assert.throws(() => parseVectors(`${digest}  one\n${line}\n`), new Error(`unparseable line in a list of digests: ${line}`));
   }
 });
 
-/** A stand-in for ley-line-open: one spec, one tagged release, removed when the test `t` ends. */
-function standIn(t, { tamper = false } = {}) {
-  const spec = "rs/ll-core/schema-spec/demo/v1";
-  const vector = '{"case":"one"}\n';
-  const repo = repository(t, {
-    [`${spec}/test-vectors/one.json`]: vector,
-    [`${spec}/schema.json`]: '{"type":"object"}\n',
-    // LLO's own digest list covers the vector, not the schema, as confinement/v1's does.
-    [`${spec}/VECTORS.sha256`]: `${tamper ? "0".repeat(64) : sha256(Buffer.from(vector))}  test-vectors/one.json\n`,
-  });
-  gitIn(repo, "commit", "-q", "-m", "release");
-  gitIn(repo, "tag", "v9.9.9");
-  return { repo, commit: gitIn(repo, "rev-parse", "HEAD").trim() };
+// ── The script ────────────────────────────────────────────────────────────
+
+/** A checkout holding the script and what it imports, whose lock pins a stand-in for LLO's generator. */
+function checkout(t) {
+  const root = mkdtempSync(join(tmpdir(), "llo-files-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const file of [SCRIPT, "gen/schema-bridge.mjs"]) cpSync(join(ROOT, file), join(root, file));
+  symlinkSync(join(ROOT, "cli"), join(root, "cli"));
+  const name = "capnpc-schema-bridge-tooldefs";
+  const cache = join(root, "rs/target/schema-bridge", TAG);
+  for (const dir of [cache, join(root, "tmp")]) mkdirSync(dir, { recursive: true });
+  const generating = (script) => {
+    writeFileSync(join(cache, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+    const binaries = { [name]: { [assetTarget()]: sha256(readFileSync(join(cache, name))) } };
+    writeFileSync(join(root, LOCK_FILE), JSON.stringify({ repo: "example/never-asked", version: TAG, binaries }));
+  };
+  // Its one file is the checksum and size of what capnp gives it.
+  generating(`printf '["%s"]\\n' "$(cksum)" > written`);
+  /** The script's run, which leaves nothing in its temp directory. */
+  const run = (...args) => {
+    const { status, stdout, stderr } = spawnSync(process.execPath, [SCRIPT, ...args], {
+      cwd: root, env: { ...gitEnv(), TMPDIR: join(root, "tmp") }, encoding: "utf8", timeout: 60_000,
+    });
+    assert.deepEqual(readdirSync(join(root, "tmp")), []);
+    return { status, stdout, stderr };
+  };
+  return { root, generating, run };
 }
 
-const DEMO = [{ spec: "demo/v1", into: "fixtures/llo-demo-v1", files: ["schema.json", "test-vectors/one.json"] }];
+test("each file is written and listed as the release has it, and refused by name once it is not", { timeout: 120_000 }, (t) => {
+  const files = releaseFiles();
+  const llo = leyLineOpen(t, files);
+  const { root, run } = checkout(t);
+  const kept = (path) => readFileSync(join(root, path));
+  const commit = gitIn(llo, "rev-parse", `${TAG}^{commit}`).trim();
+  const release = `ley-line-open ${TAG}'s (${commit.slice(0, 12)})`;
+  const OK = `vendor-llo-spec: OK — every file kept of it is ${release}\n`;
 
-test("it writes each file from the release's commit, headed by the release, and --check then agrees", (t) => {
-  const { repo, commit } = standIn(t);
-  const root = mkdtempSync(join(tmpdir(), "llo-vendored-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const opts = { tag: "v9.9.9", commit, root, specs: DEMO, net: false };
-  const first = vendorLloSpecs(repo, opts);
-  assert.deepEqual(first.written.sort(), ["fixtures/llo-demo-v1/VECTORS.sha256", "fixtures/llo-demo-v1/schema.json", "fixtures/llo-demo-v1/test-vectors/one.json"]);
-  const vectors = readFileSync(join(root, "fixtures/llo-demo-v1/VECTORS.sha256"), "utf8");
-  assert.deepEqual(vendoredFrom(vectors), { tag: "v9.9.9", commit });
-  assert.deepEqual(vendorLloSpecs(repo, { ...opts, check: true }).differs, []);
-  assert.deepEqual(vendorLloSpecs(repo, opts).written, [], "a second run writes nothing");
+  const wrote = run(llo);
+  assert.deepEqual({ status: wrote.status, stderr: wrote.stderr }, { status: 0, stderr: "" });
+  assert.deepEqual(wrote.stdout.split("\n").sort(), [...[...KEPT, LLO_LIST].map((path) => `vendor-llo-spec: wrote ${path}`), ...OK.split("\n")].sort());
+  for (const { from, into, files: copied } of COPIED) {
+    for (const file of copied) assert.deepEqual(kept(`${into}/${file}`), Buffer.from(files[`${from}/${file}`]), file);
+  }
+  const [generatedOf] = JSON.parse(kept(OPERATIONS));
+  assert.match(generatedOf, /^\d+ \d+$/);
+  const list = kept(LLO_LIST).toString("utf8");
+  assert.deepEqual(vendoredFrom(list), { tag: TAG, commit });
+  assert.deepEqual(parseVectors(list), KEPT.map((path) => ({ sha256: sha256(kept(path)), path })));
+
+  // Once they are written, a run writes none, and the check passes.
+  for (const args of [[llo], ["--check", llo]]) assert.deepEqual(run(...args), { status: 0, stdout: OK, stderr: "" });
+
+  for (const [path, change] of [
+    ["manifest/_traits.capnp", (at) => writeFileSync(at, "edited\n")],
+    ["test/fixtures/llo-leyline-net-v1/canonical/tool-call-basic.bin", (at) => rmSync(at)],
+    [OPERATIONS, (at) => writeFileSync(at, "[]\n")],
+    [LLO_LIST, (at) => writeFileSync(at, `${list}# more\n`)],
+  ]) {
+    const before = kept(path);
+    change(join(root, path));
+    assert.deepEqual(run("--check", llo), {
+      status: 1,
+      stdout: "",
+      stderr: `vendor-llo-spec: ${path} is not ${release}\nvendor-llo-spec: run \`task llo:vendor -- <ley-line-open checkout>\`, or \`task llo:bump\`\n`,
+    });
+    assert.deepEqual(run(llo), { status: 0, stdout: `vendor-llo-spec: wrote ${path}\n${OK}`, stderr: "" });
+    assert.deepEqual(kept(path), before);
+  }
 });
 
-test("--check names a vendored file that is not the release's", (t) => {
-  const { repo, commit } = standIn(t);
-  const root = mkdtempSync(join(tmpdir(), "llo-vendored-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const opts = { tag: "v9.9.9", commit, root, specs: DEMO, net: false };
-  vendorLloSpecs(repo, opts);
-  writeFileSync(join(root, "fixtures/llo-demo-v1/schema.json"), '{"type":"string"}\n');
-  assert.deepEqual(vendorLloSpecs(repo, { ...opts, check: true }).differs, ["fixtures/llo-demo-v1/schema.json"]);
+test("a release that lists other vectors than the table names, or another file than it has, is refused, and nothing is written", { timeout: 120_000 }, (t) => {
+  const { root, run } = checkout(t);
+  const [EXECUTION, NET] = ["rs/ll-core/schema-spec/execution/v1", "rs/ll-core/schema-spec/leyline-net/v1/test-vectors"];
+  const digest = "a".repeat(64);
+  for (const [change, refusal] of [
+    [(files) => { files[listOf(EXECUTION)] += `${digest}  test-vectors/one.json\n${digest}  test-vectors/two.json\n`; },
+      `${EXECUTION} at ${TAG} lists test-vectors/one.json, test-vectors/two.json, which COPIED in ${SCRIPT} neither keeps nor leaves out`],
+    [(files) => { files[listOf(NET)] = files[listOf(NET)].split("\n").filter((line) => !line.endsWith("digests.json")).join("\n"); },
+      `${NET} at ${TAG} no longer lists digests.json, which COPIED in ${SCRIPT} leaves out`],
+    [(files) => { files[`${EXECUTION}/test-vectors/canonical-run.json`] = "{}\n"; },
+      `${EXECUTION}/test-vectors/canonical-run.json at ${TAG} is not the file LLO's VECTORS.sha256 lists`],
+  ]) {
+    const files = releaseFiles();
+    change(files);
+    const llo = leyLineOpen(t, files);
+    for (const args of [[llo], ["--check", llo]]) assert.deepEqual(run(...args), { status: 1, stdout: "", stderr: `vendor-llo-spec: ${refusal}\n` });
+    assert.equal(existsSync(join(root, LLO_LIST)), false);
+  }
 });
 
-test("a file that does not match LLO's own VECTORS.sha256 is refused, not vendored", (t) => {
-  const { repo, commit } = standIn(t, { tamper: true });
-  const root = mkdtempSync(join(tmpdir(), "llo-vendored-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  assert.throws(() => vendorLloSpecs(repo, { tag: "v9.9.9", commit, root, specs: DEMO, net: false }), /demo\/v1\/test-vectors\/one\.json at v9\.9\.9 does not match LLO's own VECTORS\.sha256/);
-  assert.deepEqual(filesUnder(root).map((f) => relative(root, join(root, f))), [], "nothing was written");
+test("a file or a tag the ley-line-open does not have, and a generator that fails, are refused, and nothing is written", { timeout: 120_000 }, (t) => {
+  const files = releaseFiles();
+  const { root, run, generating } = checkout(t);
+  const refused = (llo, stderr) => {
+    const ran = run(llo);
+    assert.deepEqual({ status: ran.status, stdout: ran.stdout }, { status: 1, stdout: "" });
+    assert.match(ran.stderr, stderr);
+    assert.equal(existsSync(join(root, LLO_LIST)), false);
+  };
+  const whole = leyLineOpen(t, files);
+  delete files["rs/ll-core/schema-spec/_traits.capnp"];
+  refused(leyLineOpen(t, files), /^vendor-llo-spec: Command failed: git .*\nfatal: path 'rs\/ll-core\/schema-spec\/_traits\.capnp' does not exist in '[0-9a-f]{40}'\n/);
+  const untagged = repository(t, { "a.txt": "a\n" });
+  gitIn(untagged, "commit", "-q", "-m", "a");
+  refused(untagged, /^vendor-llo-spec: Command failed: git .*v9\.9\.9\^\{commit\}\n/);
+  // It reads its input before it fails, as LLO's does: capnp, writing to one
+  // that has gone, ends on the closed pipe without a word of its own.
+  generating('cat > /dev/null\necho "no mapping for that" >&2\nexit 3');
+  refused(whole, /^no mapping for that\n[^\n]*plugin failed: exit code 3\nvendor-llo-spec: Command failed: capnp compile /);
 });
 
-test("a malformed VECTORS.sha256 line is an error, not a shorter list", () => {
-  assert.throws(() => parseVectors("abc  file\n"), /unparseable VECTORS\.sha256 line/);
-  assert.deepEqual(parseVectors(`# header\n\n${"a".repeat(64)}  x.json\n`), [{ sha256: "a".repeat(64), path: "x.json" }]);
+test("a call that names no checkout is refused, with how to make one", (t) => {
+  const { run } = checkout(t);
+  for (const args of [[], ["--check"]]) {
+    assert.deepEqual(run(...args), { status: 2, stdout: "", stderr: "usage: node gen/vendor-llo-spec.mjs [--check] <ley-line-open checkout>\n" });
+  }
 });
