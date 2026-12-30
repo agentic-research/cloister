@@ -131,7 +131,7 @@ jobs:
         def one(i):
             r = subprocess.run(["kubectl", "--context", "kind-yaml", "create", "--dry-run=client", "--validate=false", "-o", "json", "-f", f"/tmp/w/cases/{i}.yaml"], capture_output=True, text=True, timeout=60)
             if r.returncode != 0: return i, {"status": r.returncode, "said": r.stderr.strip()[:400]}
-            objs, at, dec = [], 0, json.JSONDecoder(parse_int=str, parse_float=str)
+            objs, at, dec = [], 0, json.JSONDecoder(parse_int=lambda s: {"num": s}, parse_float=lambda s: {"num": s})
             text = r.stdout
             while text[at:].strip():
                 while text[at].isspace(): at += 1
