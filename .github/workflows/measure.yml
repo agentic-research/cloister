@@ -5,57 +5,128 @@ on:
 permissions:
   contents: read
 jobs:
-  docker:
+  nerdctl:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        v: ['23', '24', '25', '26', '27', '28', '29']
+    timeout-minutes: 25
     env:
-      V: ${{ matrix.v }}
+      GH_TOKEN: ${{ github.token }}
     steps:
-      - name: What a container on an internal network reaches, by this version of Docker
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          ref: main
+          path: old
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+
+      - name: Install pnpm (the version package.json pins)
+        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
+        with:
+          install: false
+          node-version-file: false
+          cache: true
+          save-cache: false
+
+      - name: Install Task
+        uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611 # v2
+        with:
+          version: 3.55.0
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install Node dependencies
+        run: task deps:node && (cd old && task deps:node)
+
+      - name: nerdctl, from its own release
         run: |
-          docker pull -q docker.io/library/busybox > /dev/null
-          docker run -d --privileged --name engine docker:$V-dind > /dev/null
-          for i in $(seq 60); do docker exec engine docker info > /dev/null 2>&1 && break; sleep 1; done
-          echo "── Docker $(docker exec engine docker version --format '{{.Server.Version}}' 2>&1 | tail -1)"
-          docker save docker.io/library/busybox | docker exec -i engine docker load | tail -1
-          OUT=$(getent ahostsv4 mcr.microsoft.com | head -1 | cut -d' ' -f1)
-          docker exec -d engine sh -c 'mkdir -p /www && echo served > /www/index.html && busybox httpd -f -p 0.0.0.0:8123 -h /www || true'
-          docker exec engine sh -c 'command -v httpd nc wget | tr "\n" " "'
-          docker exec -d engine sh -c 'while true; do printf "HTTP/1.0 200 OK\r\n\r\nserved" | nc -l -p 8123; done'
-          docker exec engine docker network create --internal inside > /dev/null
-          docker exec engine docker network create open > /dev/null
-          for n in inside open; do
-            docker exec engine docker run --rm --network $n busybox sh -c "
-              me=\$(hostname -i | cut -d' ' -f1); first=\$(echo \$me | sed 's/[0-9]*\$/1/')
-              echo \"$n: outside by address: \$(nc -w 4 $OUT 443 < /dev/null > /dev/null 2>&1 && echo connected || echo refused)\"
-              echo \"$n: outside by name: \$(nslookup mcr.microsoft.com 2>&1 | grep -A3 -i 'name:' | grep -i address | head -1 | tr -d '\n' || true) \$(nslookup mcr.microsoft.com > /dev/null 2>&1; echo status \$?)\"
-              echo \"$n: the engine's host at \$first: \$(wget -T 4 -q -O- http://\$first:8123/ 2>&1 | head -1)\"
-            "
-          done
-  podman:
-    runs-on: ubuntu-latest
-    timeout-minutes: 6
-    steps:
-      - name: What a container on an internal network reaches under podman, with root and without
+          mkdir -p /tmp/nerdctl; cd /tmp/nerdctl
+          gh release download --repo containerd/nerdctl --pattern 'nerdctl-full-*-linux-amd64.tar.gz' --pattern SHA256SUMS
+          grep "$(ls nerdctl-full-*)" SHA256SUMS | sha256sum -c -
+          sudo tar -C /usr/local -xzf nerdctl-full-*-linux-amd64.tar.gz
+          sudo systemctl daemon-reload; sudo systemctl start buildkit || true
+          sudo nerdctl version 2>&1 | head -20
+          sudo nerdctl network create --help 2>&1 | grep -iE "internal|subnet|gateway" || true
+          sudo git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: What nerdctl's compose makes of an internal network
         run: |
-          OUT=$(getent ahostsv4 mcr.microsoft.com | head -1 | cut -d' ' -f1)
-          mkdir -p /tmp/www; echo served > /tmp/www/index.html
+          cat > /tmp/ask.sh <<'SH'
+          me=$(hostname -i | cut -d' ' -f1); first=$(echo $me | sed 's/[0-9]*$/1/')
+          echo "$1: outside by address: $(nc -w 4 $2 443 < /dev/null > /dev/null 2>&1 && echo connected || echo refused)"
+          echo "$1: outside by name: $(nslookup mcr.microsoft.com > /tmp/looked 2>&1; echo status $?) $(tail -2 /tmp/looked | tr '\n' ' ')"
+          echo "$1: the engine's host at $first: $(wget -T 4 -q -O- http://$first:8123/ 2>&1 | head -1)"
+          SH
+          mkdir -p /tmp/www /tmp/probe; echo served > /tmp/www/index.html
           (cd /tmp/www && python3 -m http.server 8123 --bind 0.0.0.0 > /dev/null 2>&1 &)
-          for E in "podman" "sudo podman"; do
-            echo "── $E $($E version --format '{{.Client.Version}}') $($E info --format '{{.Host.NetworkBackend}}')"
-            $E pull -q docker.io/library/busybox > /dev/null
-            $E network create --internal inside > /dev/null
-            $E network create open > /dev/null
-            for n in inside open; do
-              $E run --rm --network $n docker.io/library/busybox sh -c "
-                me=\$(hostname -i | cut -d' ' -f1); first=\$(echo \$me | sed 's/[0-9]*\$/1/')
-                echo \"$n: outside by address: \$(nc -w 4 $OUT 443 < /dev/null > /dev/null 2>&1 && echo connected || echo refused)\"
-                echo \"$n: outside by name: \$(nslookup mcr.microsoft.com 2>&1 | grep -A3 -i 'name:' | grep -i address | head -1 | tr -d '\n' || true) \$(nslookup mcr.microsoft.com > /dev/null 2>&1; echo status \$?)\"
-                echo \"$n: the engine's host at \$first: \$(wget -T 4 -q -O- http://\$first:8123/ 2>&1 | head -1)\"
-              "
-            done
-          done
+          cat > /tmp/probe/compose.yaml <<'YAML'
+          name: probe
+          services:
+            kept:
+              image: docker.io/library/busybox
+              command: ["sleep", "600"]
+              networks: [between.a.b]
+            other:
+              image: docker.io/library/busybox
+              command: ["sleep", "600"]
+              networks: [between.a.b]
+            open:
+              image: docker.io/library/busybox
+              command: ["sleep", "600"]
+              networks: [outside.open]
+          networks:
+            between.a.b:
+              internal: true
+            outside.open: {}
+          YAML
+          status=0; sudo nerdctl compose -f /tmp/probe/compose.yaml up -d 2>&1 || status=$?
+          echo "up ended $status"
+          sudo nerdctl ps -a 2>&1 | cut -c1-160
+          sudo nerdctl network ls 2>&1
+          sudo nerdctl network inspect probe_between.a.b 2>&1 | head -60 || true
+          OUT=$(getent ahostsv4 mcr.microsoft.com | head -1 | cut -d' ' -f1)
+          for s in kept open; do sudo nerdctl compose -f /tmp/probe/compose.yaml exec -T $s sh -c "$(cat /tmp/ask.sh)" ask $s $OUT 2>&1 || true; done
+          sudo nerdctl compose -f /tmp/probe/compose.yaml exec -T kept sh -c 'nslookup other; cat /etc/hosts; ip route' 2>&1 || true
+          sudo nerdctl compose -f /tmp/probe/compose.yaml down 2>&1 || true
+          sudo nerdctl network create --internal lone 2>&1 || true
+          sudo nerdctl run --rm --network lone docker.io/library/busybox sh -c "$(cat /tmp/ask.sh)" ask lone $OUT 2>&1 || true
+      - name: The check of what each socket, port and way out holds
+        if: always()
+        run: sudo env "PATH=$PATH" "$(which node)" dev/compose-hold.mjs nerdctl
+      - name: The check of cluster up
+        if: always()
+        run: sudo env "PATH=$PATH" "$(which node)" dev/compose-up-images.mjs nerdctl
+      - name: The check of cluster up, of main's code
+        if: always()
+        run: |
+          sudo git config --global --add safe.directory "$GITHUB_WORKSPACE/old"
+          cd old && sudo env "PATH=$PATH" "$(which node)" dev/compose-up-images.mjs nerdctl
+      - name: The check of what each socket and port holds, of main's code
+        if: always()
+        run: |
+          cd old && sed 's/"docker"/"nerdctl"/g' dev/compose-hold.mjs > dev/compose-hold-nerdctl.mjs
+          sudo env "PATH=$PATH" "$(which node)" dev/compose-hold-nerdctl.mjs
+  docker-rootless:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: What a container on an internal network reaches under Docker run without root
+        run: |
+          cat > /tmp/ask.sh <<'SH'
+          me=$(hostname -i | cut -d' ' -f1); first=$(echo $me | sed 's/[0-9]*$/1/')
+          echo "$1: outside by address: $(nc -w 4 $2 443 < /dev/null > /dev/null 2>&1 && echo connected || echo refused)"
+          echo "$1: outside by name: $(nslookup mcr.microsoft.com > /tmp/looked 2>&1; echo status $?) $(tail -2 /tmp/looked | tr '\n' ' ')"
+          echo "$1: the engine's host at $first: $(wget -T 4 -q -O- http://$first:8123/ 2>&1 | head -1)"
+          SH
+          docker pull -q docker.io/library/busybox > /dev/null
+          docker run -d --privileged --name engine docker:29-dind-rootless > /dev/null
+          D="docker exec -i -e DOCKER_HOST=unix:///run/user/1000/docker.sock engine"
+          for i in $(seq 90); do $D docker info > /dev/null 2>&1 && break; sleep 1; done
+          docker logs engine 2>&1 | tail -5 | cut -c1-200
+          echo "── Docker $($D docker version --format '{{.Server.Version}}' 2>&1 | tail -1) $($D docker info --format '{{json .SecurityOptions}}')"
+          docker save docker.io/library/busybox | $D docker load | tail -1
+          OUT=$(getent ahostsv4 mcr.microsoft.com | head -1 | cut -d' ' -f1)
+          docker exec -d engine sh -c 'while true; do printf "HTTP/1.0 200 OK\r\n\r\nserved" | nc -l -p 8123; done'
+          $D docker network create --internal inside > /dev/null
+          $D docker network create open > /dev/null
+          for n in inside open; do $D docker run --rm --network $n busybox sh -c "$(cat /tmp/ask.sh)" ask $n $OUT 2>&1; done
