@@ -6,133 +6,50 @@ name: measure
 permissions:
   contents: read
 jobs:
-  kind-0-24:
+  kinds:
+    name: kind-${{ matrix.v }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        v:
+        - 0.24.0
+        - 0.25.0
+        - 0.26.0
+        - 0.27.0
+        - 0.28.0
+        - 0.29.0
+        - 0.30.0
+        - 0.31.0
+        - 0.32.0
+        - 0.33.0
+    env:
+      V: ${{ matrix.v }}
     steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: kind 0.24.0
+    - name: This release of kind
       run: |
-        mkdir -p /tmp/old-kind && cd /tmp/old-kind
-        base=https://github.com/kubernetes-sigs/kind/releases/download/v0.24.0
-        curl -fsSL -o kind-linux-amd64 $base/kind-linux-amd64
-        curl -fsSL -o kind-linux-amd64.sha256sum $base/kind-linux-amd64.sha256sum
-        sha256sum -c kind-linux-amd64.sha256sum
-        install -m 755 kind-linux-amd64 /tmp/old-kind/kind
-        /tmp/old-kind/kind version
-        echo /tmp/old-kind >> "$GITHUB_PATH"
-    - name: The kind check on it
-      run: |
-        kind version
-        task smoke:lowered-kind
-  again:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: The cluster
-      run: |
-        cat > /tmp/edit.mjs <<'JS'
-        // edit.mjs <cluster.toml> <what>: one change to the declaration, made as data.
-        import { readFileSync, writeFileSync } from "node:fs";
-        import { createRequire } from "node:module";
-        const { parse, stringify } = createRequire(`${process.cwd()}/package.json`)("smol-toml");
-        const [path, what] = process.argv.slice(2);
-        const doc = parse(readFileSync(path, "utf8"));
-        const tool = doc.bundles.find((b) => b.name === "tool");
-        if (what === "calls out") tool.external.outside = "any";
-        if (what === "stays in") delete tool.external.outside;
-        if (what === "calls nobody") { delete tool.external.outside; doc.connections = []; }
-        writeFileSync(path, stringify(doc));
-        JS
-        mkdir -p /tmp/c && cat > /tmp/c/cluster.toml <<'TOML'
-        [metadata]
-        name = "again"
-        version = "0.0.1"
-
-        [[bundles]]
-        name = "tool"
-        kind = "external"
-        tier = "cluster"
-
-        [bundles.external]
-        image = "registry.k8s.io/e2e-test-images/agnhost:2.53"
-        entryPoint = "/agnhost"
-        args = ["pause"]
-
-        [[bundles.placements]]
-        env = "local"
-        kind = "kubernetes"
-        manifest = "tool.yaml"
-
-        [[bundles]]
-        name = "db"
-        kind = "external"
-        tier = "cluster"
-
-        [bundles.external]
-        image = "registry.k8s.io/e2e-test-images/agnhost:2.53"
-        entryPoint = "/agnhost"
-        args = ["netexec", "--http-port=8080"]
-
-        [[bundles.ports]]
-        name = "http"
-        port = 8080
-        appProtocol = "art.http"
-        expose = "cluster"
-
-        [[bundles.placements]]
-        env = "local"
-        kind = "kubernetes"
-        manifest = "db.yaml"
-
-        [[connections]]
-        from = "tool"
-        name = "db"
-        appProtocol = "art.http"
-
-        [[connections.targets]]
-        env = "local"
-        bundle = "db"
-        port = "http"
-        TOML
-        node bin/cloister.mjs cluster lower --dir /tmp/c --env local
-        kind create cluster --name again --wait 120s
-        docker run -d --name outside --network kind registry.k8s.io/e2e-test-images/agnhost:2.53 netexec --http-port=8080 --udp-port=-1 > /dev/null
-    - name: What tool reaches as its declaration changes
-      run: "set +e\nk=\"kubectl --context kind-again\"\nOUT=$(docker inspect -f '{{.NetworkSettings.Networks.kind.IPAddress}}' outside)\nn=0\nput() { # <what the declaration now says>\n  n=$((n+1))\n  node bin/cloister.mjs cluster k8s --dir /tmp/c --env\
-        \ local --out /tmp/out$n > /tmp/k8s$n.log 2>&1 || { cat /tmp/k8s$n.log; exit 1; }\n  sh /tmp/out$n/apply.sh --context kind-again | grep -i \"networkpolicy\"\n  $k -n tool rollout status deploy/tool --timeout=120s > /dev/null; $k -n db rollout status\
-        \ deploy/db --timeout=120s > /dev/null\n  sleep 5\n  echo \"\u2550\u2550\u2550\u2550 $1\"\n  for to in \"$OUT:8080\" db.db.svc.cluster.local:8080; do\n    a=$($k exec -n tool deploy/tool -- /agnhost connect --timeout=3s $to 2>&1 | head -1); echo\
-        \ \"  tool to $to: ${a:-connected}\"\n  done\n  echo \"  policies on the cluster: $($k get networkpolicy -A -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name} {end}')\"\n}\nput \"a connection to db, no way out\"\nnode /tmp/edit.mjs\
-        \ /tmp/c/cluster.toml \"calls out\"\nput \"the same, and outside = any\"\n$k get networkpolicy -n tool cloister-calls-tool -o jsonpath='{.spec}'; echo\nnode /tmp/edit.mjs /tmp/c/cluster.toml \"stays in\"\nput \"no way out again\"\nnode /tmp/edit.mjs\
-        \ /tmp/c/cluster.toml \"calls nobody\"\nput \"the connection taken out of cluster.toml\"\ntrue\n"
+        git ls-remote --tags https://github.com/kubernetes-sigs/kind | sed 's#.*refs/tags/##' | grep -E '^v0\.(2[3-9]|3[0-9])' | grep -v '\^' | tr '\n' ' '; echo
+        mkdir -p /tmp/k && cd /tmp/k
+        base=https://github.com/kubernetes-sigs/kind/releases/download/v$V
+        if ! curl -fsSL -o kind-linux-amd64 $base/kind-linux-amd64; then echo "RESULT $V: no such release"; exit 0; fi
+        curl -fsSL -o sum $base/kind-linux-amd64.sha256sum
+        sha256sum -c sum
+        install -m 755 kind-linux-amd64 /tmp/k/kind
+        /tmp/k/kind version
+    - name: What a held pod reaches
+      run: "set +e\n[ -x /tmp/k/kind ] || exit 0\nkind=/tmp/k/kind; k=\"kubectl --context kind-probe\"; IMG=registry.k8s.io/e2e-test-images/agnhost:2.53\nprintf 'kind: Cluster\\napiVersion: kind.x-k8s.io/v1alpha4\\nnodes: [{ role: control-plane }, { role:\
+        \ worker }]\\n' > /tmp/kind.yaml\n$kind create cluster --name probe --config /tmp/kind.yaml --wait 120s > /tmp/kind.txt 2>&1 || { cat /tmp/kind.txt; echo \"RESULT $V: no cluster\"; exit 0; }\ngrep \"Ensuring node image\" /tmp/kind.txt | head -1\n\
+        docker pull -q $IMG > /dev/null; $kind load docker-image $IMG --name probe > /dev/null 2>&1\ndocker run -d --name outside --network kind $IMG netexec --http-port=8123 --udp-port=-1 > /dev/null\npod() { # <namespace> <name> <node> <port> [hostNetwork]\n\
+        \  cat <<ONE\n---\napiVersion: v1\nkind: Pod\nmetadata: { name: $2, namespace: $1, labels: { app: $2 } }\nspec:\n  nodeName: $3\n  hostNetwork: ${5:-false}\n  containers:\n  - { name: c, image: \"$IMG\", imagePullPolicy: IfNotPresent, args: [netexec,\
+        \ --http-port=$4, --udp-port=-1] }\nONE\n}\nW=probe-worker; C=probe-control-plane\n{ for ns in held server deaf open; do printf -- '---\\napiVersion: v1\\nkind: Namespace\\nmetadata: { name: %s }\\n' $ns; done\n  pod held w $W 8080; pod held c\
+        \ $C 8080; pod server w $W 8080; pod server c $C 8080; pod server hw $W 8125 true; pod server hc $C 8125 true; pod deaf w $W 8080; pod deaf c $C 8080; pod open w $W 8080\n} > /tmp/pods.yaml\ncat > /tmp/policies.yaml <<'YAML'\napiVersion: networking.k8s.io/v1\n\
+        kind: NetworkPolicy\nmetadata: { name: calls, namespace: held }\nspec:\n  podSelector: {}\n  policyTypes: [Egress]\n  egress:\n  - to: [{ podSelector: {} }, { namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: server } } }, { namespaceSelector:\
+        \ { matchLabels: { kubernetes.io/metadata.name: default } } }]\n  - ports: [{ protocol: UDP, port: 53 }, { protocol: TCP, port: 53 }]\n---\napiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata: { name: deny, namespace: deaf }\nspec:\
+        \ { podSelector: {}, policyTypes: [Ingress] }\nYAML\n$k apply -f /tmp/pods.yaml > /dev/null\nfor p in held/w held/c server/w server/c server/hw server/hc deaf/w deaf/c open/w; do $k wait --for=condition=Ready pod/${p#*/} -n ${p%/*} --timeout=120s\
+        \ > /dev/null || $k describe pod ${p#*/} -n ${p%/*} | tail -5; done\nip() { $k get pod $2 -n $1 -o jsonpath='{.status.podIP}'; }\nOUT=$(docker inspect -f '{{.NetworkSettings.Networks.kind.IPAddress}}' outside)\nAPI=$($k get svc kubernetes -o jsonpath='{.spec.clusterIP}')\n\
+        ask() { a=$($k exec -n $1 $2 -- /agnhost connect --timeout=3s \"$4\" 2>&1 | head -1); printf 'RESULT %s: %-7s %-52s %s\\n' \"$V\" \"$1/$2\" \"$3\" \"${a:-connected}\"; }\nsweep() {\n  for p in w c; do\n    o=$([ $p = w ] && echo c || echo w)\n\
+        \    ask held $p \"a pod its connections reach, its node\" $(ip server $p):8080\n    ask held $p \"a pod its connections reach, the other node\" $(ip server $o):8080\n    ask held $p \"a pod they do not, its node\" $(ip deaf $p):8080\n    ask held\
+        \ $p \"the API server, by its Service\" $API:443\n    ask held $p \"its own node's kubelet\" $(ip server h$p):10250\n    ask held $p \"the other node's kubelet\" $(ip server h$o):10250\n    ask held $p \"a pod on its own node's network\" $(ip server\
+        \ h$p):8125\n    ask held $p \"a pod on the other node's network\" $(ip server h$o):8125\n    ask held $p \"a host outside\" $OUT:8123\n  done\n  ask open w \"a pod that admits nobody, its node\" $(ip deaf w):8080\n  ask open w \"a pod that admits\
+        \ nobody, the other node\" $(ip deaf c):8080\n}\necho \"RESULT $V: \u2500\u2500\u2500\u2500 no policy\"; sweep\n$k apply -f /tmp/policies.yaml > /dev/null; sleep 8\necho \"RESULT $V: \u2500\u2500\u2500\u2500 with the policies\"; sweep\ntrue\n"
