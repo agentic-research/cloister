@@ -12,8 +12,16 @@ jobs:
       fail-fast: false
       matrix:
         engine: [docker, podman]
+        what: [as it is, no internal network, upgrade]
+    env:
+      ENGINE: ${{ matrix.engine }}
+      WHAT: ${{ matrix.what }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          ref: main
+          path: old
 
       - name: Setup Node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -21,7 +29,6 @@ jobs:
           node-version: '22'
 
       - name: Install pnpm (the version package.json pins)
-        # As in the lint job, which saves the store this one restores.
         uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
           install: false
@@ -32,30 +39,65 @@ jobs:
       - name: Install Task
         uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611 # v2
         with:
-          # One exact release, the same in every job and in the install image
-          # (lint/test/task-pin.test.mjs). Without it the action installs the
-          # newest 3.x, and CI changes Task with no commit to show for it.
           version: 3.55.0
           repo-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Install Node dependencies
-        run: task deps:node
+        run: task deps:node && (cd old && task deps:node)
 
       - name: The engine
         run: |
-          if [ "${{ matrix.engine }}" = podman ]; then systemctl --user start podman.socket; fi
-          ${{ matrix.engine }} version
-          ${{ matrix.engine }} compose version
-      - name: compose-hold on a real engine
-        run: time task smoke:compose-hold -- ${{ matrix.engine }}
-      - name: The same where no network is internal, which must fail
-        if: always()
+          if [ "$ENGINE" = podman ]; then systemctl --user start podman.socket; fi
+          $ENGINE version | head -12
+          $ENGINE compose version
+      - name: As it is
+        if: matrix.what == 'as it is'
+        run: |
+          time task smoke:compose-hold -- "$ENGINE"
+          time task smoke:compose-up-images -- "$ENGINE"
+      - name: With no internal network, which must fail
+        if: matrix.what == 'no internal network'
         run: |
           sed -i 's/if (n.internal) network.set("internal", true);//' cli/lib/cluster/emit-compose.mjs
-          git diff --stat
+          git diff --stat -- cli
           status=0
-          node dev/compose-hold.mjs ${{ matrix.engine }} > /tmp/planted.log 2>&1 || status=$?
-          grep -c "FAIL" /tmp/planted.log || true
-          grep "FAIL" /tmp/planted.log | cut -c1-400 | head -20
+          node dev/compose-hold.mjs "$ENGINE" > /tmp/planted.log 2>&1 || status=$?
+          grep "FAIL" /tmp/planted.log | cut -c1-260 | head -24
           echo "planted fault ended $status"
           test "$status" != 0
+      - name: main's cluster up, then this one's, over one cluster
+        if: matrix.what == 'upgrade'
+        run: |
+          cat > /tmp/look.py <<'PY'
+          import json, os, subprocess, sys
+          E = os.environ["ENGINE"]
+          run = lambda *a: subprocess.run([E, *a], capture_output=True, text=True)
+          LEAVE = ("import socket\ns=socket.socket()\ns.settimeout(4)\n"
+                   "try:\n    s.connect((%r,443)); a='connected'\nexcept OSError as e: a=str(e)\n"
+                   "try:\n    socket.getaddrinfo('mcr.microsoft.com',443); n='found'\nexcept OSError as e: n='not found'\nprint(a+', '+n)")
+          import socket
+          ip = socket.gethostbyname("mcr.microsoft.com")
+          P = "label=com.docker.compose.project=compose-hold"
+          ids = run("ps", "--quiet", "--filter", P).stdout.split()
+          for i in ids:
+              c = json.loads(run("container", "inspect", i).stdout)[0]
+              s = c["Config"]["Labels"]["com.docker.compose.service"]
+              nets = sorted(c["NetworkSettings"]["Networks"])
+              out = run("exec", i, "python3", "-c", LEAVE % ip)
+              print(f"{s:14} {(out.stdout or out.stderr).strip():34} {' '.join(n.replace('compose-hold_', '') for n in nets)}")
+          names = run("network", "ls", "--filter", P, "--format", "{{.Name}}").stdout.split()
+          print(len(names), "networks:", " ".join(sorted(n.replace("compose-hold_", "") for n in names)))
+          PY
+          X=/tmp/upgrade/hold; mkdir -p $X
+          if [ "$ENGINE" = podman ]; then export COMPOSE_CMD="podman compose"; else export COMPOSE_CMD="docker compose"; fi
+          IMG=$(grep -m1 -oE 'mcr[^"]+' test/e2e/compose-hold/cluster.toml); $ENGINE pull -q "$IMG"
+          up() { # <checkout> <words>
+            cp "$1/test/e2e/compose-hold/cluster.toml" $X/cluster.toml
+            node "$1/bin/cloister.mjs" cluster generate --dir $X > /tmp/gen.log 2>&1 || { cat /tmp/gen.log; exit 1; }
+            status=0; node "$1/bin/cloister.mjs" cluster up --detach --dir $X > /tmp/up.log 2>&1 || status=$?
+            echo "== $2: cluster up ended $status"; grep -vE "Creating|Created|Starting|Started|Waiting|Healthy|Running|Recreate|Stopping|Stopped" /tmp/up.log | cut -c1-220 | tail -12
+          }
+          up old "main's"; python3 -I /tmp/look.py
+          up . "this one's"; python3 -I /tmp/look.py
+          up . "this one's again"; python3 -I /tmp/look.py | tail -1
+          status=0; node bin/cloister.mjs cluster down --dir $X > /tmp/down.log 2>&1 || status=$?; echo "cluster down ended $status"; python3 -I /tmp/look.py

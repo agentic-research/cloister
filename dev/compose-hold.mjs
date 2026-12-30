@@ -327,6 +327,9 @@ try {
   for (const row of graph.outside) {
     for (const service of serviceMap.get(row.bundle)) {
       const kept = row.strength === "capability";
+      if (kept) keptIn += 1;
+      else if (row.declared) calledOut += 1;
+      else notKept += 1;
       const want = kept ? "ENETUNREACH, not found" : "connected, found";
       const deadline = Date.now() + 30_000;
       let got = inside(service, LEAVE, registry, outsideAddress);
@@ -335,10 +338,8 @@ try {
         got = inside(service, LEAVE, registry, outsideAddress);
       }
       const line = `${service} → ${registry} at ${outsideAddress}: ${got}`;
-      if (got !== want) { fail(`the graph says "${row.why}" of "${row.bundle}", so "${want}" is expected: ${line}`); continue; }
-      if (kept) { keptIn += 1; say(`ok    kept in            ${line}`); }
-      else if (row.declared) { calledOut += 1; say(`ok    calls out          ${line}`); }
-      else { notKept += 1; say(`ok    not kept, as said  ${line}`); }
+      if (got !== want) { fail(`${line}, and "${want}" is what the graph says of "${row.bundle}": ${row.why}`); continue; }
+      say(`ok    ${(kept ? "kept in" : row.declared ? "calls out" : "not kept, as said").padEnd(18)} ${line}`);
       if (!kept) continue;
       // The host is on each of its networks. Docker lets a container there
       // reach what the host serves on every address, and podman does not.
@@ -349,9 +350,9 @@ try {
       }
     }
   }
-  if (keptIn === 0) fail("no container the graph says is kept from hosts outside the cluster was tried");
-  if (calledOut === 0) fail("the fixture has no bundle that declares that it calls hosts outside the cluster, so one was not tried");
-  if (notKept === 0) fail("the fixture has no bundle that declares no way out and that the graph says is not kept from one, so one was not tried");
+  if (keptIn === 0) fail("the graph says of no bundle of the fixture that it is kept from hosts outside the cluster, so none was tried");
+  if (calledOut === 0) fail("no bundle of the fixture declares that it calls hosts outside the cluster, so none was tried");
+  if (notKept === 0) fail("the graph says of no bundle that declares no way out that it is not kept from one, so none was tried");
   // A connection's env row is the address: read the variable INSIDE the
   // container and fetch what it holds.
   let bound = 0;

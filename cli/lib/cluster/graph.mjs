@@ -185,54 +185,59 @@ function insideHostEdge(host, hostKind, target) {
   return { carrier, ...insideHostHold(host, target) };
 }
 
-/** Where what a Worker requests with no binding goes, in a config that gives it no network service. */
-const NO_NETWORK = "goes to the no-network Worker, which answers every request itself";
-
 /**
- * What a bundle placed under compose has of a way out. Read from the plan the
- * emitter attaches containers to networks from (http-networks.mjs), which is
- * for one environment.
+ * How the process a placement runs for `bundle` stands to hosts outside the
+ * cluster, whatever runs in it: what keeps it from them (`held`), or the way
+ * out it has. `whose` is how the clause names the bundle: "its", or, where it
+ * is said of a Worker inside it, the bundle's name.
+ *
+ * What is said of a placement is what its emitter or its host runtime does.
+ * Compose's is read from the plan the emitter attaches containers to networks
+ * from (http-networks.mjs), which is for one environment. `cluster k8s`
+ * writes policies on what may call a pod, and none on what a pod may call.
+ *
+ * @returns {{held: boolean, why: string}}
  */
-function composeOutside(bundle, nets, services) {
-  if (services === undefined) return { strength: "none", why: `the compose file is written for env "${nets.env}", and this bundle has no container there` };
-  const one = services.length === 1;
-  const open = wayOutOf(services[0], nets);
+function processOutside(bundle, kind, whose, { nets, services }) {
+  if (kind === "microvm") return { held: true, why: "a guest has the channels its connections name, and no other network" };
+  if (kind !== "compose") return { held: false, why: `a workload placed ${kind} leaves for any address: nothing cloister writes says what one may call` };
+  const containers = services.get(bundle.name);
+  if (containers === undefined) return { held: false, why: `nothing runs "${bundle.name}": the compose file is written for env "${nets.env}" alone` };
+  const one = containers.length === 1;
+  const open = wayOutOf(containers[0], nets);
   if (open === null) {
     return {
-      strength: "capability",
+      held: true,
       why:
-        `every network ${one ? "its container is" : "its containers are"} on is internal: the engine gives ${one ? "it" : "them"} no route out of the ` +
+        `every network ${whose} ${one ? "container is" : "containers are"} on is internal: the engine gives ${one ? "it" : "them"} no route out of the ` +
         `cluster, and looks up no name outside for ${one ? "it" : "them"}. Under Docker ${one ? "it still reaches" : "they still reach"} what the ` +
         `engine's host serves on every address, at the network's own address there`,
     };
   }
-  const out = one ? `its container is on network ${open}, which has a way out` : "each of its containers is on a network of its own that has a way out";
-  if (callsOutside(bundle)) return { strength: "none", why: out };
-  const published = `its port is published on the engine's host, and Docker publishes none from an internal network, so ${out}`;
-  if (!bundle.workerdServiceName) return { strength: "none", why: published };
-  const unread = unreadOutbound(bundle);
-  if (unread !== null) return { strength: "none", why: `${published}. Its program is workerd, and ${unread}` };
-  return {
-    strength: "capability",
-    why:
-      `${published}. Its program is workerd, which starts with nothing that opens another way out, and the config ` +
-      `\`cloister cluster generate\` renders for it gives its Workers no network service: what they request with no binding ${NO_NETWORK} ` +
-      `(lint:bundle-isolation Inv 1, Inv 4 and Inv 22 hold the rendered config)`,
-  };
+  const out = one ? `${whose} container is on network ${open}, which has a way out` : `each of ${whose} containers is on a network of its own that has a way out`;
+  return { held: false, why: callsOutside(bundle) ? out : `${whose} port is published on the engine's host. Docker publishes none from an internal network, so ${out}` };
 }
 
-/** What a Worker inside another bundle's workerd has of a way out: what the host's config sends its requests to. */
-function hostedOutside(bundle, host) {
+/**
+ * What keeps the Worker `bundle` names from the way out its process has: the
+ * config `cloister cluster generate` renders, for the gateway's host, gives a
+ * Worker no network service unless it is not cluster-tier and the host
+ * declares that it calls hosts outside. `why` is a sentence where the Worker
+ * is held, and else a clause.
+ *
+ * @returns {{held: boolean, why: string}}
+ */
+function workerOutside(bundle, host) {
   const unread = unreadOutbound(host);
-  if (unread !== null) return { strength: "none", why: unread };
-  if (bundle.tier !== "cluster" && callsOutside(host)) {
-    return { strength: "none", why: `it runs in "${host.name}"'s workerd, which declares that it calls them, and no rail holds a ${bundle.tier}-tier Worker there from it` };
-  }
+  if (unread !== null) return { held: false, why: unread };
+  const cluster = bundle.tier === "cluster";
+  if (!cluster && callsOutside(host)) return { held: false, why: `no rail keeps a ${bundle.tier}-tier Worker in that workerd from it` };
   return {
-    strength: "capability",
+    held: true,
     why:
-      `the config \`cloister cluster generate\` renders for "${host.name}" gives it no network service: what it requests with no binding ` +
-      `${NO_NETWORK} (lint:bundle-isolation ${bundle.tier === "cluster" ? "Inv 1 and Inv 4 hold" : "Inv 22 holds"} the rendered config)`,
+      `The config \`cloister cluster generate\` renders for "${host.name}" gives the Worker "${bundle.workerdServiceName}" no network service: ` +
+      `what it requests with no binding goes to the no-network Worker, which answers every request itself (lint:bundle-isolation ` +
+      `${cluster ? "Inv 1 and Inv 4 hold" : "Inv 22 holds"} the rendered config)`,
   };
 }
 
@@ -241,22 +246,22 @@ function hostedOutside(bundle, host) {
  * that declares it calls no host outside from doing so (ADR-0078 §10). Null
  * for a bundle that does not run there.
  *
- * What is said of a placement is what its emitter or its host runtime does.
- * `cluster k8s` writes policies on what may call a pod, and none on what a
- * pod may call.
+ * A Worker inside another bundle's workerd leaves by that bundle's process,
+ * so what keeps the process in keeps the Worker in.
  */
 function outsideOf(bundle, { env, declared, nets, services }) {
   const host = hostOf(bundle, declared);
   const kind = host === null ? null : placementFor(checkableBundle(host), env);
   if (kind === null) return null;
-  const held = isHosted(bundle)
-    ? hostedOutside(bundle, host)
-    : kind === "compose"
-      ? composeOutside(bundle, nets, services.get(bundle.name))
-      : kind === "microvm"
-        ? { strength: "capability", why: "a guest has the channels its connections name, and no other network" }
-        : { strength: "none", why: `a workload placed ${kind} leaves for any address: nothing cloister writes says what one may call` };
-  return { bundle: bundle.name, declared: callsOutside(bundle) ? ANY_HOST : "", ...held };
+  const row = (/** @type {"none" | "capability"} */ strength, /** @type {string} */ why) =>
+    ({ bundle: bundle.name, declared: callsOutside(bundle) ? ANY_HOST : "", strength, why });
+  const inside = isHosted(bundle);
+  const { held, why } = processOutside(host, kind, inside ? `"${host.name}"'s` : "its", { nets, services });
+  const said = inside ? `it runs in "${host.name}"'s workerd, and ${why}` : why;
+  if (held) return row("capability", said);
+  if (callsOutside(bundle) || !bundle.workerdServiceName) return row("none", said);
+  const worker = workerOutside(bundle, host);
+  return worker.held ? row("capability", `${said}. ${worker.why}`) : row("none", `${said}, and ${worker.why}`);
 }
 
 /**
