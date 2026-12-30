@@ -47,9 +47,11 @@ jobs:
           [bundles.external]
           image = "app:1"
           TOML
+          printf 'FROM docker.io/library/busybox\nCMD ["sleep", "300"]\n' > /tmp/Containerfile
+          $ENGINE build -q -t app:1 -f /tmp/Containerfile /tmp/shop
           node bin/cloister.mjs cluster generate --dir /tmp/shop || echo "generate ended $?"
           grep -n '^name:' /tmp/shop/cluster.compose.yaml || true
-          status=0; node bin/cloister.mjs cluster up --dir /tmp/shop > up.txt 2>&1 || status=$?
+          status=0; node bin/cloister.mjs cluster up --detach --dir /tmp/shop > up.txt 2>&1 || status=$?
           echo "up ended $status"
           tail -8 up.txt | cut -c1-300
           $ENGINE ps -a --format '{{.Names}} {{.Status}}'
