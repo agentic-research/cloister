@@ -6,13 +6,7 @@
 // Source: cluster.toml → ClusterSchema.parse → this file.
 // See ADR-0025 for the bidi pipeline (TOML overlay, capnp substrate).
 
-// Side-effect import: keeps cluster.zod.ts in the dependency graph
-// so `task lint`'s tsc pass type-checks the schema-bridge codegen
-// alongside this emitted module. This is the structural anchor for the
-// migration off hand-authored cluster-types.ts (ADR-0025).
-import type {} from "./cluster.zod.ts";
-
-import type { Cluster } from "../manifest/cluster-types.ts";
+import type { Cluster } from "./cluster.zod.ts";
 
 export const cluster: Cluster = {
   "metadata": {

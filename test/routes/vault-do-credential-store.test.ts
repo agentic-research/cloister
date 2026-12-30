@@ -33,6 +33,8 @@ const TEST_DECLARED: DeclaredService = {
   upstreamBaseUrl: "https://api.openai.example",
   upstreamPath: "/v1/chat/completions",
   rateLimitPerMinute: 60,
+  defaultAllowedSubs: [],
+  credentialBinding: "",
 };
 
 // ── Test doubles for the vault DO namespace + stub ──────────────────────

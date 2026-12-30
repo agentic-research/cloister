@@ -612,9 +612,9 @@ graph TD
 
 `router.ts` and `backends.ts` hold the two interfaces; `manifest/runtime.ts`
 builds every route and backend from the manifest. A new route kind or backend
-kind is a schema field, a TypeScript mirror, and a branch in `runtime.ts`
-(ADRs 0002, 0005, 0015). A new *instance* of an existing kind is a line in
-`cluster.toml`. The diagram shows the main modules, not every file:
+kind is a schema field, the type of each binding it names, and a branch in
+`runtime.ts` (ADRs 0002, 0005, 0015). A new *instance* of an existing kind is a
+line in `cluster.toml`. The diagram shows the main modules, not every file:
 `src/routes/` also holds the OCI registry, the vault proxy, tenant dispatch,
 and the `.well-known` routes.
 
@@ -1207,8 +1207,9 @@ runs against the real tree: an invariant with no rail is a comment.
   [security/adversarial-cycles/](security/adversarial-cycles/)
 - Add a new MCP tool family: add an `[inputs.<name>]` row to `cluster.toml`
   and run `task cluster:toml cluster:ts`. No TypeScript edits in `src/index.ts`
-- Add a new route or backend *kind*: a schema field, its TypeScript mirror,
-  and a branch in `src/manifest/runtime.ts`, after an ADR
+- Add a new route or backend *kind*: a schema field, the type of each binding
+  it names (`src/manifest/types.ts`), and a branch in
+  `src/manifest/runtime.ts`, after an ADR
 - Describe a system you already run: `cloister inspect --terraform plan.json
   --draft --env prod`, described in the [README](../README.md)
 - Change the wire, the trust boundary, or a schema: draft a numbered ADR in

@@ -13,24 +13,15 @@ import {
 } from "../helpers/actor.ts";
 import { MISCONFIGURED_RUNS, RUN_EPOCH, RUN_ISSUED_AT_MS, RUN_MASTER, inRun, runFingerprint } from "../helpers/run-authority.ts";
 import type { Gateway } from "../../src/manifest/types.ts";
+import { declared } from "../helpers/declared.ts";
 
 // ── Fixtures ──────────────────────────────────────────────────────────────
 
 function makeManifest(overrides: Partial<Gateway> = {}): Gateway {
-  return {
+  return declared({
     metadata: { name: "cloister-test", version: "0.0.0" },
-    actor: {
-      fingerprint:     ACTOR_FINGERPRINT,
-      algorithm:       "ed25519",
-      pubkeyBinding:   "INTERLACE_MASTER_PUBKEY",
-      attestationRepo: "",
-      tunnelEndpoint:  "",
-    },
-    policy: {
-      maxCertLifetimeSeconds: 300,
-      requireInterlock:       false,
-      minAlgorithm:           "ed25519",
-    },
+    actor: { fingerprint: ACTOR_FINGERPRINT, pubkeyBinding: "INTERLACE_MASTER_PUBKEY" },
+    policy: { maxCertLifetimeSeconds: 300 },
     routes: [
       { path: "/health", kind: { health: null } },
       { path: "/.well-known/interlace/index.json", kind: { wellKnownInterlace: null } },
@@ -67,7 +58,7 @@ function makeManifest(overrides: Partial<Gateway> = {}): Gateway {
       },
     ],
     ...overrides,
-  };
+  });
 }
 
 function fakeEnv(extras: Record<string, string> = {}): Env {
@@ -158,7 +149,7 @@ describe("WellKnownInterlaceRoute / synthesize", () => {
 
   it("publishes the fingerprint INTERLACE_ACTOR_FP gives where the manifest declares none, and the declared one where it declares one", async () => {
     const m = makeManifest();
-    const undeclared: Gateway = { ...m, actor: { ...m.actor, fingerprint: "" } };
+    const undeclared = declared({ ...m, actor: { ...m.actor, fingerprint: "" } });
     expect((await synthesizeDeclared(undeclared, fakeEnv(ENV_ACTOR))).actor).toEqual({
       fingerprint: OTHER_FINGERPRINT, master_public_key: OTHER_KEY_B64, algorithm: "ed25519",
     });
@@ -322,7 +313,7 @@ describe("WellKnownInterlaceRoute.handle", () => {
 
   it("returns 404 when actor.fingerprint is empty (Interlace disabled)", async () => {
     const m = makeManifest();
-    const disabled: Gateway = { ...m, actor: { ...m.actor, fingerprint: "" } };
+    const disabled = declared({ ...m, actor: { ...m.actor, fingerprint: "" } });
     const route = new WellKnownInterlaceRoute(disabled);
     const res = await route.handle(new Request(`http://x${PATH}`), fakeEnv());
     expect(res.status).toBe(404);

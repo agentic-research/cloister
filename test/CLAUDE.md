@@ -5,6 +5,10 @@ rules of the code it tests ([`src/CLAUDE.md`](../src/CLAUDE.md)).
 [`README.md`](README.md) says what each file is for. The tests run inside
 workerd, on the gateway's real Durable Objects.
 
+- **A declaration is read, not built.** A test writes the part it is about, and
+  the declaration's reader gives every other field (`declared` and
+  `declaredProxy`, `test/helpers/declared.ts`): a gateway that lacks one is a
+  gateway no declaration makes (ADR-0025, amended 2026-12-30).
 - **A pending attestation** is put in the store with `holdPending` or
   `leavePending`, or the test runs the alarm with `runAlarmAfter`
   (`test/helpers/trust-store.ts`): the pool runs an alarm by the machine's

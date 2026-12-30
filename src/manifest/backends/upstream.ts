@@ -39,12 +39,12 @@ const BINDING_REQUEST_PATH = "/mcp";
  */
 export function boundUpstream(
   env: Env,
-  serviceBinding: BindingName<"service", "workerd"> | undefined,
+  serviceBinding: BindingName<"service", "workerd">,
   urlBinding: BindingName<"text", "cloudflare">,
   fetchImpl: typeof fetch,
 ): Send | null {
   const endpoint = bindingEndpoint(env, serviceBinding);
-  if (endpoint !== undefined && serviceBinding !== undefined) {
+  if (endpoint !== undefined) {
     const at = addressed(env, serviceBinding, BINDING_REQUEST_PATH);
     return (init) => endpoint.fetch(new Request(at, init));
   }
@@ -57,11 +57,11 @@ export function boundUpstream(
  * nothing. It gives the names, so an operator can tell which was not wired.
  */
 export function unboundUpstream(
-  serviceBinding: BindingName<"service", "workerd"> | undefined,
+  serviceBinding: BindingName<"service", "workerd">,
   urlBinding: BindingName<"text", "cloudflare">,
 ): string {
-  const service = serviceBinding === undefined || serviceBinding === "" ? undefined : `service binding "${serviceBinding}"`;
   const variable = `URL var "${urlBinding}"`;
-  if (service === undefined) return `no ${variable} configured`;
+  if (serviceBinding === "") return `no ${variable} configured`;
+  const service = `service binding "${serviceBinding}"`;
   return urlBinding === "" ? `no ${service} configured` : `neither ${service} nor ${variable} configured`;
 }

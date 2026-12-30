@@ -390,7 +390,7 @@ export class McpProxyToolBackend implements ToolBackend {
    * address a binding holds is never written.
    */
   private upstreamFields(): Record<string, string> {
-    return { prefix: this.handlesPrefix, serviceBinding: this.spec.serviceBinding ?? "", urlBinding: this.spec.urlBinding };
+    return { prefix: this.handlesPrefix, serviceBinding: this.spec.serviceBinding, urlBinding: this.spec.urlBinding };
   }
 
   /**

@@ -23,6 +23,7 @@ import { base64UrlEncode } from "../../src/wire/base64.ts";
 import { canonicalRequestBytes } from "../../src/wire/lease-envelope.ts";
 import { withTrustStoreOfItsOwn } from "../helpers/trust-store.ts";
 import { servedReceiptKey } from "../helpers/receipt-key.ts";
+import { declaredProxy } from "../helpers/declared.ts";
 
 // Same RFC 8032 vec1 keypair as receipts.test.ts.
 const SEED = new Uint8Array([
@@ -531,12 +532,12 @@ describe("integration: receipt emission on POST /mcp", () => {
 // These drive the whole route, with the proxy a declaration makes.
 
 /** A proxy with one tool of its upstream's, which `MACHE_MCP` reaches. */
-const PROXY = new McpProxyToolBackend({
+const PROXY = new McpProxyToolBackend(declaredProxy({
   protocolMode:   "current",
   serviceBinding: "MACHE_MCP",
   urlBinding:     "",
   tools:          [{ name: "mache_read", description: "reads", inputSchemaJson: '{"type":"object"}' }],
-}, "mache_");
+}), "mache_");
 
 /** That upstream, whose every answer is one text. */
 const MACHE_MCP = {

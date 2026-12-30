@@ -17,6 +17,7 @@ import {
 import mcpSchema from "../src/generated/mcp/protocol.2026-07-28.json";
 import type { Env, JsonRpcResponse, McpTool } from "../src/types.ts";
 import { GOLDEN_GATEWAY } from "./helpers/signed-request.ts";
+import { declaredProxy } from "./helpers/declared.ts";
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
@@ -219,11 +220,11 @@ describe("McpEdgeRoute — a call reaches the backend that lists its name (ADR-0
     const llo = upstream("from llo");
     const route = new McpEdgeRoute([
       new McpProxyToolBackend(
-        { protocolMode: "current", urlBinding: "MACHE_MCP_URL", tools: [], dynamicTools: true, stripPrefix: "mache_", claims: ["find_callers"] },
+        declaredProxy({ protocolMode: "current", urlBinding: "MACHE_MCP_URL", tools: [], dynamicTools: true, stripPrefix: "mache_", claims: ["find_callers"] }),
         "mache_", mache.fetcher,
       ),
       new McpProxyToolBackend(
-        { protocolMode: "current", urlBinding: "LLO_MCP_URL", tools: [], dynamicTools: true, claims: ["find_callers"] },
+        declaredProxy({ protocolMode: "current", urlBinding: "LLO_MCP_URL", tools: [], dynamicTools: true, claims: ["find_callers"] }),
         "", llo.fetcher,
       ),
     ], GOLDEN_GATEWAY);
@@ -1047,7 +1048,7 @@ describe("a notification is accepted with 202 and no body", () => {
     }
   }
   const proxied = (prefix: string) => new Told(
-    { protocolMode: "current", urlBinding: "UPSTREAM", tools: [], dynamicTools: true, stripPrefix: prefix, requiresSession: true },
+    declaredProxy({ protocolMode: "current", urlBinding: "UPSTREAM", tools: [], dynamicTools: true, stripPrefix: prefix, requiresSession: true }),
     prefix,
     () => { throw new Error("the upstream is asked nothing"); },
   );

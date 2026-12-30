@@ -121,12 +121,11 @@ const META_CLOISTER_KEY_DEFAULT = "art.cloister/v1";
  * was carrying `art.cloister/v1 -> cloister` as a constant precisely because
  * nothing machine-readable stated it; now something does.
  *
- * Falls back to the constant when unset, so a manifest that predates the field
- * keeps working.
+ * The constant stands in where the declaration gives none.
  */
 function metaKey(manifest: Gateway): string {
-  const declared = manifest.metadata?.metaNamespace;
-  return typeof declared === "string" && declared !== "" ? declared : META_CLOISTER_KEY_DEFAULT;
+  const { metaNamespace } = manifest.metadata;
+  return metaNamespace !== "" ? metaNamespace : META_CLOISTER_KEY_DEFAULT;
 }
 
 /**

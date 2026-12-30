@@ -160,7 +160,7 @@ describe("prompt-injection demo — scenario 2: out-of-slice read", () => {
       "github-pat",
       "bundle:test-app:malicious-payload",
       new Request("https://gateway.test/", { method: "GET" }),
-      { injection: { kind: "authorizationBearer" }, upstreamBaseUrl: githubPatCred.upstream, upstreamPath: "", rateLimitPerMinute: 0 },
+      { injection: { kind: "authorizationBearer" }, upstreamBaseUrl: githubPatCred.upstream, upstreamPath: "", rateLimitPerMinute: 0, defaultAllowedSubs: [], credentialBinding: "" },
       heldLifeline(),
     ));
 

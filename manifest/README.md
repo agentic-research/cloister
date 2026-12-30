@@ -23,7 +23,7 @@ service, actor and policy is defined once, in `cluster.capnp`, and
 | `cloister.capnp` | The gateway's declaration: `Gateway`, made of `cluster.capnp`'s types. |
 | `cli.capnp` | The JSON outputs of the `cloister` command ([ADR-0077](../docs/adr/0077-cli-is-declared-in-capnp.md)). |
 | `_traits.capnp` | The annotations a schema here is marked with, `$Traits.doc` for one, vendored from ley-line-open. |
-| [`CLAUDE.md`](CLAUDE.md) | What a schema change needs to know, the types written by hand from them first: Claude Code loads it once a session works here. |
+| [`CLAUDE.md`](CLAUDE.md) | What a schema change needs to know: Claude Code loads it once a session works here. |
 
 ## How it gets used
 
@@ -35,7 +35,7 @@ flowchart LR
     TOML["cluster.toml<br/>[[routes]] + [gateway]"]
     JSON["gateway/gateway.json<br/>(cloister cluster generate)"]
     READ["src/manifest/declaration.ts<br/>readGatewayDeclaration()"]
-    TS["src/manifest/types.ts<br/>(hand-mirror TS types)"]
+    TS["src/manifest/types.ts<br/>(the generated types, and<br/>which fields name a binding)"]
     RT["src/manifest/runtime.ts<br/>(instantiate(): EdgeRoute[])"]
     IDX["src/index.ts"]
 
@@ -45,7 +45,7 @@ flowchart LR
     TOML --> JSON
     ZOD -->|"parses"| READ
     JSON --> READ
-    SRC -.->|hand-maintained mirror| TS
+    ZOD -->|types| TS
     READ -->|"typed as Gateway"| RT
     TS -->|"types for"| RT
     RT --> IDX
@@ -61,20 +61,21 @@ schema-evolution rules, no second parser to maintain.
 
 ## When to edit
 
-Add a new manifest field, route kind, or backend kind here. Three
-linked files must travel together:
+Add a new manifest field, route kind, or backend kind here:
 
 1. **`manifest/cluster.capnp`** — the schema (this dir). Add the
    field with the next free ordinal. One that says something of the
    gateway as a whole goes in `Gateway` twice: there, where an operator
-   writes it, and in `cloister.capnp`, where the gateway reads it.
-2. **`src/manifest/types.ts`** — the hand-mirrored TS types. Add the
-   matching interface field.
+   writes it, and in `cloister.capnp`, where the gateway reads it. Then
+   run `task schemas`, which writes every file generated from the
+   schemas, the types the code reads among them.
+2. **`src/manifest/types.ts`** — if the field names a binding, type it
+   as one (`BindingName`), with the kind the gateway reads it as. Any
+   other field needs nothing there.
 3. **`src/manifest/runtime.ts`** — the runtime branch handling the new
    variant (if you added a new kind to a union).
 
-After editing: run `task schemas`, which writes every file generated from
-the schemas, then `task lint` to confirm everything type-checks. The
+Then run `task lint` to confirm everything type-checks. The
 schema-evolution rules are quoted from
 [capnproto.org/language.html § Evolving Your Protocol](https://capnproto.org/language.html)
 in `cluster.capnp`'s header comment — read them before reordering or
@@ -85,8 +86,7 @@ reassigning ordinals.
 - **Why capnp at all** — [ADR-0004](../docs/adr/0004-capnp-manifest.md)
 - **Where the gateway's declaration comes from** —
   [ADR-0090](../docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)
-- **Why a hand-mirrored `types.ts`** — covered in ADR-0004's "negative"
-  section; capnp → TS codegen tooling in the JS ecosystem isn't strong
-  enough to be the source of truth, and the mirror is small.
+- **Why a declaration's types are generated, and what `types.ts` adds** —
+  [ADR-0025](../docs/adr/0025-bidi-toml-pipeline.md), amended 2026-12-30.
 - **Each schema keeps its file ID** (the `@0x…` line) — never regenerate
   one; capnp uses it to identify the file across imports.

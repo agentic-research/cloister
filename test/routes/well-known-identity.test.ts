@@ -39,6 +39,7 @@ import { testAuthority, windowAt } from "../helpers/lease-cert.ts";
 import { receiptKey, servedReceiptKey, verifiedReceipt, type ReceiptKey } from "../helpers/receipt-key.ts";
 import { inRun } from "../helpers/run-authority.ts";
 import { signedRequest } from "../helpers/signed-request.ts";
+import { declared } from "../helpers/declared.ts";
 
 // ── Fixtures ──────────────────────────────────────────────────────────────
 
@@ -49,23 +50,11 @@ const HOST         = "cloister.test";
 const BASE_URL     = `https://${HOST}`;
 
 function makeManifest(overrides: Partial<Gateway> = {}): Gateway {
-  return {
+  return declared({
     metadata: { name: "cloister-test", version: "0.0.0" },
-    actor: {
-      fingerprint:     ACTOR_FINGERPRINT,
-      algorithm:       "ed25519",
-      pubkeyBinding:   "INTERLACE_MASTER_PUBKEY",
-      attestationRepo: "",
-      tunnelEndpoint:  "",
-    },
-    policy: {
-      maxCertLifetimeSeconds: 300,
-      requireInterlock:       false,
-      minAlgorithm:           "ed25519",
-    },
-    routes: [],
+    actor: { fingerprint: ACTOR_FINGERPRINT, pubkeyBinding: "INTERLACE_MASTER_PUBKEY" },
     ...overrides,
-  };
+  });
 }
 
 /** The manifest of a gateway whose actor is `publicKey`, fingerprint and all. */

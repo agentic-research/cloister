@@ -52,7 +52,7 @@ interface Answered {
 }
 
 function service(name: string, injection: InjectionStrategy): VaultProxyService {
-  return { name, upstreamBaseUrl: ANSWER_BASE, injection, defaultAllowedSubs: ["*"], rateLimitPerMinute: 0 };
+  return { name, upstreamBaseUrl: ANSWER_BASE, injection, defaultAllowedSubs: ["*"], rateLimitPerMinute: 0, credentialBinding: "" };
 }
 
 /** A route whose one service is `svc`, recording each receipt it emits. */
@@ -212,7 +212,7 @@ describe("the vault's Durable Object returns the upstream's answer", () => {
     await vault.putCredential(peer, name, { upstream: STREAM_BASE, credential: SECRET, allowedSubs: ["*"] });
     const svc: VaultProxyService = {
       name, upstreamBaseUrl: STREAM_BASE, injection: { kind: "headerNamed", name: "x-api-key" },
-      defaultAllowedSubs: ["*"], rateLimitPerMinute: 0,
+      defaultAllowedSubs: ["*"], rateLimitPerMinute: 0, credentialBinding: "",
     };
     const id = crypto.randomUUID();
     const res = await route(peer, svc, []).handle(

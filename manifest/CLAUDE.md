@@ -1,4 +1,4 @@
-# The schemas: `manifest/`, and the types written by hand from them
+# The schemas: `manifest/`
 
 What a schema change needs, beside the root's [`CLAUDE.md`](../CLAUDE.md).
 [`README.md`](README.md) says what each schema is for. Fields are appended,
@@ -15,32 +15,23 @@ A field of the gateway as a whole is one of `Gateway` in both files.
 `lint/test/gateway-schema.test.mjs` refuses a second definition, and a field no
 `cluster.toml` can give.
 
-## Two type surfaces are mirrored by hand, and why they still exist
+## The types of a declaration are the generated ones
 
-`src/manifest/types.ts` types the gateway's declaration, and
-`src/manifest/cluster-types.ts` mirrors `cluster.capnp`. Most of the latter's
-types are also generated from that schema into `src/generated/cluster.zod.ts`. A
-field added to a route, a backend, a vault service, the actor or the policy is
-added to both.
+`task schemas` writes a TypeScript type beside each zod schema
+(`src/generated/cluster.zod.ts`, `cloister.zod.ts`), and a declaration's types
+are those (ADR-0025, amended 2026-12-30). `src/manifest/types.ts`, and
+`src/routes/vault-service.ts` for a vault service, add what a schema has no way
+to say: which fields name a binding (`BindingName`, `src/core-env.ts`), and
+which it keeps for their ordinals alone. A new field that names a binding is
+typed there, and no other is. `lint/test/declared-types.test.mjs` refuses a type
+that says no more than the schema.
 
-**Do not "consolidate" it by deleting the hand copies yet.** schema-bridge
-carries a field's `$Traits.doc` line into the generated file (below), but none
-of the schema's `#` comments, which say why. capnp's `schema.capnp` declares
-`docComment` and `capnp compile` fills it in, so the comments reach
-schema-bridge, which drops them. The hand file is the only TypeScript that says
-why, so deleting it trades duplication for lost documentation. Tracked upstream
-as `ley-line-open-d554a0`; when comments are projected, re-export instead.
-
-Until then `lint/test/type-duplication.test.mjs` holds that the two do not
-DIVERGE: the real risk is silent disagreement, not duplication itself. It reads
-the field names each file's `Cluster` holds, at every depth, with TypeScript's
-checker, so it compares a type the two files name differently too.
-`src/manifest/bundle-drift-guard.ts` holds the types, the generated `Cluster`
-assignable to the hand one.
+A declaration that was read has every field, so the code restates no default:
+what a field left out means is said in the schema alone.
 
 The gateway's code has a `McpTool` and a `VaultProxyService` of its own, what it
-makes of a declared one. The `*Spec` / `*Config` suffixes in the hand files tell
-the declared ones apart; they are not accidental renames to be reconciled.
+makes of a declared one. The declared ones are its `McpToolSpec` and
+`VaultProxyServiceConfig`.
 
 ## A description that reaches the generated files is an annotation
 
@@ -48,5 +39,6 @@ A one-line description that SHOULD reach generated files is written as
 `$Traits.doc("...")` on the struct or field in `cluster.capnp` (the vocabulary
 is LLO's, vendored at `manifest/_traits.capnp`). schema-bridge carries it into
 `cluster.zod.ts`, `pkg/cluster/cluster.go` and the published cluster.toml
-schema, where an editor shows it on hover. The `#` comments still say why; the
-annotation says what the field is.
+schema, where an editor shows it on hover. The annotation says what the field
+is. Why it is so stands in the schema's `#` comments, which schema-bridge drops
+(`ley-line-open-d554a0`).

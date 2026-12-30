@@ -41,8 +41,8 @@ Three matched declarations on every backend:
    ([ADR-0031](../adr/0031-cloister-capnp-as-build-artifact.md), amended
    2026-12-30).
 
-2. **TypeScript mirror** — discriminated union in
-   [`src/manifest/types.ts`](../../src/manifest/types.ts).
+2. **The types** — generated from the schema, with the bindings a kind
+   names typed in [`src/manifest/types.ts`](../../src/manifest/types.ts).
 
 3. **Runtime branch** — switch in
    [`src/manifest/runtime.ts`](../../src/manifest/runtime.ts) that

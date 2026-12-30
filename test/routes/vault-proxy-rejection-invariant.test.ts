@@ -58,6 +58,7 @@ function openai(over: Partial<VaultProxyService> = {}): VaultProxyService {
     injection:          { kind: "authorizationBearer" },
     defaultAllowedSubs: ["*"],
     rateLimitPerMinute: 0,
+    credentialBinding:  "",
     ...over,
   };
 }

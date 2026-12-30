@@ -359,6 +359,7 @@ describe("proxiedResponse — the wire's response, and a receipt for each call t
     injection:          { kind: "authorizationBearer" },
     defaultAllowedSubs: ["*"],
     rateLimitPerMinute: 60,
+    credentialBinding:  "",
   };
 
   function spyEmitters(): {

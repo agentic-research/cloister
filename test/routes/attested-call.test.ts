@@ -26,6 +26,7 @@ import { receiptKey, verifiedReceipt, type ReceiptKey } from "../helpers/receipt
 import { REFUSED, refuseRows, takeRows } from "../helpers/refuse-rows.ts";
 import { GOLDEN_GATEWAY, signedRequest } from "../helpers/signed-request.ts";
 import { runAlarmAfter } from "../helpers/trust-store.ts";
+import { declaredProxy } from "../helpers/declared.ts";
 
 const URL_ASKED = "https://gateway.example/mcp";
 const REVISION = "2026-07-28";
@@ -89,7 +90,7 @@ function rosary(meanwhile: () => Promise<void> = async () => {}): { backend: Too
     return answer(JSON.stringify({ id: `rosary-${asked.length}`, title: args.title, priority: 2, owner: null }, null, 2));
   };
   const tools = ["rsry_bead_create", "rsry_bead_search"].map((name) => ({ name, description: name, inputSchemaJson: '{"type":"object"}' }));
-  const backend = new McpProxyToolBackend({ protocolMode: "current", urlBinding: "ROSARY_MCP_URL", stripPrefix: "", tools }, "rsry_", server);
+  const backend = new McpProxyToolBackend(declaredProxy({ protocolMode: "current", urlBinding: "ROSARY_MCP_URL", stripPrefix: "", tools }), "rsry_", server);
   return { backend, asked };
 }
 

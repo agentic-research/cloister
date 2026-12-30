@@ -17,7 +17,7 @@
 
 import type { Injection } from "../../vault/src/inject.ts";
 import type { VaultOutcome } from "./vault-proxy.ts";
-import type { VaultService } from "./vault-service.ts";
+import type { VaultProxyServiceConfig } from "./vault-service.ts";
 
 /**
  * What the declaration says of the service a call is for, and the path the
@@ -26,11 +26,9 @@ import type { VaultService } from "./vault-service.ts";
  * handed on with the rest of its row: no code makes a binding's name
  * (ADR-0090 §8).
  */
-export interface DeclaredService extends Omit<VaultService, "name"> {
+export interface DeclaredService extends Omit<VaultProxyServiceConfig, "name" | "injection"> {
   /** The service's declared injection strategy. */
   injection: Injection;
-  /** The callers the service admits, whom the vault lets use the credential `credentialBinding` names. Left out, none. */
-  defaultAllowedSubs?: readonly string[];
   /** The path after `/vault/proxy/<service>`, as the route parsed it: "" or "/…". */
   upstreamPath: string;
 }

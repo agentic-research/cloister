@@ -19,14 +19,14 @@ flowchart LR
     ZOD["src/generated/cloister.zod.ts"]
     DECL["gateway/gateway.json<br/>(generated from cluster.toml)"]
     READ["src/manifest/declaration.ts<br/>(readGatewayDeclaration)"]
-    TYP["src/manifest/types.ts<br/>(hand-mirror)"]
+    TYP["src/manifest/types.ts<br/>(the generated types, and<br/>which fields name a binding)"]
     RT["src/manifest/runtime.ts<br/>(instantiate)"]
     IDX["src/gateway.ts<br/>(gatewayHandler: src/index.ts on workerd,<br/>src/cloudflare.ts on Cloudflare)"]
 
     SCH -->|schema-bridge| ZOD
     ZOD --> READ
     DECL --> READ
-    SCH -.->|hand-mirror| TYP
+    ZOD -->|types| TYP
     READ -->|"typed as Gateway"| RT
     TYP --> RT
     RT --> IDX
@@ -36,9 +36,7 @@ flowchart LR
 
 | File | Responsibility |
 |------|----------------|
-| `types.ts` | Hand-mirrored TS types for the gateway's declaration — `Gateway` (`manifest/cloister.capnp`), and the `Route`, `Backend` union, per-kind backend specs, `McpToolSpec`, `Actor` and `InterlacePolicy` it is made of (`manifest/cluster.capnp`). The capnp schema is the source of truth. |
-| `cluster-types.ts` | Hand-mirrored TS types for the sibling `manifest/cluster.capnp` schema — `Cluster`, `Bundle`, `Connection`, `StoragePolicy`. `src/generated/cluster.ts` types its `cluster` with `Cluster`, and `dev/cluster-dev.mjs` validates with it. Per [ADR-0009](../../docs/adr/0009-compute-substrate-portability.md) Phase 1. |
-| `bundle-drift-guard.ts` | A check the type-check makes: a `Cluster` the generated schema parses is one `cluster-types.ts` describes, and a `Bundle` is the same type in both. It holds no code that runs. |
+| `types.ts` | The declaration's types, as the gateway's code reads them: the ones generated from the schemas (`src/generated/cloister.zod.ts`), and what a schema has no way to say, which fields name a binding (`BindingName`) and which it keeps for their ordinals alone. Per [ADR-0025](../../docs/adr/0025-bidi-toml-pipeline.md), amended 2026-12-30. |
 | `declaration.ts` | `readGatewayDeclaration(json, toolSchemas)` — the one function a declaration goes through. Parses it with the generated `GatewaySchema`, gives each tool the input schema its code registers in `src/tool-schemas/` (a declared schema must be the same one), refuses a value for a field the schema keeps only for its ordinal, and runs `checkGateway`. The gateway runs it at start; `cloister cluster generate` runs it before it writes `gateway/gateway.json`. |
 | `schema-issues.ts` | What a generated schema refuses a value for, said one way for the declaration, `cluster.toml` and the lock. |
 | `check.ts` | `checkGateway(gateway)` — the checks every declaration passes: route paths and kinds, the prefix a proxy strips, backend prefixes and claims, tool names and input schemas, vault proxy services, and an interlace policy the lease check can apply (`minAlgorithm` `"ed25519"`, `requireInterlock` false). Throws a `TypeError`. |
@@ -51,25 +49,23 @@ flowchart LR
 
 ## When to edit
 
-Adding a new manifest field, route kind, or backend kind requires the
-three-file move documented in
-[`manifest/README.md`](../../manifest/README.md):
+A new manifest field, route kind, or backend kind starts in the schema, as
+[`manifest/README.md`](../../manifest/README.md) says:
 
-1. Add the field with the next free ordinal in `manifest/cluster.capnp`.
-2. Add the matching interface field in `types.ts` (this dir).
+1. Add the field with the next free ordinal in `manifest/cluster.capnp`, and
+   run `task schemas`, which writes every file generated from the schemas, the
+   types among them.
+2. If it names a binding, type it as one in `types.ts` (this dir).
 3. Add the runtime branch in `runtime.ts` if the field is a new union
    variant or backend kind.
 
-Then run `task schemas`, which writes every file generated from the schemas,
-and `task lint` to type-check.
+Then run `task lint` to type-check.
 
 ## Decisions
 
-- **Why a hand-mirrored `types.ts`** — capnp→TS codegen in the JS
-  ecosystem isn't strong enough to be source of truth; the mirror is
-  small enough to maintain by hand. See
-  [ADR-0004](../../docs/adr/0004-capnp-manifest.md) "Negative
-  consequences."
+- **Why `types.ts` says so little** — a declaration's types are generated,
+  and a schema has no way to say which fields name a binding. See
+  [ADR-0025](../../docs/adr/0025-bidi-toml-pipeline.md), amended 2026-12-30.
 - **Why instantiation re-validates** — `readGatewayDeclaration` checks a
   declaration where it is read, and `cloister cluster generate` runs it
   before it writes one. Re-validating here is defense in depth: if a

@@ -66,8 +66,6 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const LAYERS = Object.freeze({
   // ── core: the declaration ──────────────────────────────────────────────
   "manifest/cluster.capnp": "core/declaration",
-  "src/manifest/cluster-types.ts": "core/declaration",
-  "src/manifest/bundle-drift-guard.ts": "core/declaration",
   "src/manifest/schema-issues.ts": "core/declaration",
   "src/manifest/route-paths.ts": "core/declaration",
   "cli/lib/cluster/toml-to-cluster.mjs": "core/declaration",

@@ -4719,7 +4719,7 @@ substrate-property lint invariants.
   marked retired with cross-link).
 
 - **Bundle-type drift gate** (`cloister-204ac9`,
-  [src/manifest/bundle-drift-guard.ts](src/manifest/bundle-drift-guard.ts)) —
+  `src/manifest/bundle-drift-guard.ts`) —
   compile-time mutual-assignability check between the hand-maintained
   `Bundle` / `WorkerdBundle` / `ExternalBundle` interfaces in
   `src/manifest/cluster-types.ts` and the schema-bridge-generated

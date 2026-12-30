@@ -73,6 +73,7 @@ function openaiService(): VaultProxyService {
     injection:          { kind: "authorizationBearer" },
     defaultAllowedSubs: [PEER_FP],
     rateLimitPerMinute: 0,
+    credentialBinding:  "",
   };
 }
 

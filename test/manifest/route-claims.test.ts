@@ -27,17 +27,11 @@ import { instantiate } from "../../src/manifest/runtime.ts";
 import type { Gateway, Route, TenantDispatchRow } from "../../src/manifest/types.ts";
 import { ROUTE_KINDS } from "../helpers/route-claims.ts";
 import { shippedGateway } from "../helpers/shipped-gateway.ts";
+import { declared } from "../helpers/declared.ts";
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
-/** What each gateway here declares besides its routes (as test/manifest/runtime.test.ts). */
-const IDENTITY: Omit<Gateway, "routes"> = {
-  metadata: { name: "t", version: "0.0.0" },
-  actor:    { fingerprint: "", algorithm: "ed25519", pubkeyBinding: "", attestationRepo: "", tunnelEndpoint: "" },
-  policy:   { maxCertLifetimeSeconds: 300, requireInterlock: false, minAlgorithm: "ed25519" },
-};
-
-const gateway = (...routes: Route[]): Gateway => ({ ...IDENTITY, routes });
+const gateway = (...routes: Route[]): Gateway => declared({ routes });
 const proxyAt = (path: string): Route => ({ path, kind: { httpProxy: { urlBinding: "U", stripPrefix: "" } } });
 const tenantsAt = (path: string, ...tenants: TenantDispatchRow[]): Route => ({
   path,

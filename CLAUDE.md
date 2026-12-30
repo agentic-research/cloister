@@ -8,7 +8,7 @@ once a session works there. Read it before you change that part:
 |---|---|
 | The gateway's code, `src/`, and its routes | [`src/CLAUDE.md`](src/CLAUDE.md), [`src/routes/CLAUDE.md`](src/routes/CLAUDE.md) |
 | Its tests, `test/` | [`test/CLAUDE.md`](test/CLAUDE.md) |
-| The schemas, `manifest/`, and the types written by hand from them | [`manifest/CLAUDE.md`](manifest/CLAUDE.md) |
+| The schemas, `manifest/`, and the types generated from them | [`manifest/CLAUDE.md`](manifest/CLAUDE.md) |
 | The credential vault, `vault/` | [`vault/CLAUDE.md`](vault/CLAUDE.md) |
 | The `cloister` command, `cli/`, and what it makes of a `cluster.toml` | [`cli/CLAUDE.md`](cli/CLAUDE.md), [`cli/lib/cluster/CLAUDE.md`](cli/lib/cluster/CLAUDE.md) |
 | What `task lint` holds of each part | [`lint/README.md`](lint/README.md) |
@@ -139,9 +139,9 @@ and beads cite (`cloister-aa6a71`).
 - **Backends are kind-typed**, by the `Backend.kind` union of
   `manifest/cluster.capnp`.
   [`docs/reference/backend-kinds.md`](docs/reference/backend-kinds.md) says when
-  to use each. Adding a new kind requires a schema field, a TS mirror in
-  `src/manifest/types.ts` and a runtime branch in `runtime.ts` (ADRs 0002, 0005,
-  0015).
+  to use each. Adding a new kind requires a schema field, the type of each
+  binding it names in `src/manifest/types.ts` and a runtime branch in
+  `runtime.ts` (ADRs 0002, 0005, 0015).
 - **A field list that mirrors a schema is a bug waiting to happen.** Read the
   list from what the schema generates, and declare a default once, in the
   schema.

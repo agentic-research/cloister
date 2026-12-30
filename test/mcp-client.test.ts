@@ -20,7 +20,6 @@ import {
 import { messageHeaders, messageInit, readAnswer, upstreamToolCall } from "../src/mcp-client.ts";
 import { DurableObjectToolBackend } from "../src/manifest/backends/durable-object.ts";
 import { ServiceBindingToolBackend } from "../src/manifest/backends/service-binding.ts";
-import type { DoBackend, ServiceBindingBackend } from "../src/manifest/types.ts";
 import type { Env } from "../src/types.ts";
 
 const ACCEPT = "application/json, text/event-stream";
@@ -304,7 +303,7 @@ describe("every caller of a tool reads its answer as the transport writes it", (
 
   it("a service binding's backend", async () => {
     const { target, sent } = answering(...streamedCall(RESULT));
-    const backend = new ServiceBindingToolBackend({ binding: "UPSTREAM", tools: TOOLS } as ServiceBindingBackend);
+    const backend = new ServiceBindingToolBackend({ binding: "UPSTREAM", tools: TOOLS });
     const env = { UPSTREAM: target } as unknown as Env;
     expect(await backend.invoke("x_one", {}, env)).toEqual(RESULT);
     expect(sent.map((r) => r.url)).toEqual(["http://localhost/mcp", "http://localhost/mcp"]);
@@ -314,7 +313,7 @@ describe("every caller of a tool reads its answer as the transport writes it", (
     const { target, sent } = answering(...streamedCall(RESULT));
     const keys: string[] = [];
     const namespace = { idFromName: (key: string) => { keys.push(key); return key; }, get: () => target };
-    const backend = new DurableObjectToolBackend({ binding: "STORE", keyArg: "repo", tools: TOOLS } as DoBackend);
+    const backend = new DurableObjectToolBackend({ binding: "STORE", keyArg: "repo", tools: TOOLS });
     expect(await backend.invoke("x_one", { repo: "r" }, { STORE: namespace } as unknown as Env)).toEqual(RESULT);
     expect(keys).toEqual(["r"]);
     expect(sent).toHaveLength(2);

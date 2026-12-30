@@ -25,24 +25,14 @@ import {
 } from "../../src/routes/well-known-mcp-registry.ts";
 import type { Env } from "../../src/types.ts";
 import type { Gateway } from "../../src/manifest/types.ts";
+import { declared, type Part } from "../helpers/declared.ts";
 
 // ── Fixtures ──────────────────────────────────────────────────────────────
 
 function makeManifest(overrides: Partial<Gateway> = {}): Gateway {
-  return {
+  return declared({
     metadata: { name: "cloister-test", version: "0.0.0" },
-    actor: {
-      fingerprint:     "sha256:abc123",
-      algorithm:       "ed25519",
-      pubkeyBinding:   "INTERLACE_MASTER_PUBKEY",
-      attestationRepo: "",
-      tunnelEndpoint:  "",
-    },
-    policy: {
-      maxCertLifetimeSeconds: 300,
-      requireInterlock:       false,
-      minAlgorithm:           "ed25519",
-    },
+    actor: { fingerprint: "sha256:abc123", pubkeyBinding: "INTERLACE_MASTER_PUBKEY" },
     routes: [
       { path: "/health", kind: { health: null } },
       {
@@ -100,7 +90,7 @@ function makeManifest(overrides: Partial<Gateway> = {}): Gateway {
       },
     ],
     ...overrides,
-  };
+  });
 }
 
 function fakeEnv(): Env {
@@ -260,7 +250,7 @@ describe("WellKnownMcpRegistryRoute — list endpoint", () => {
   it("server count matches the number of external backends in the manifest", async () => {
     // Construct a manifest with 1 durableObject + 3 mcpProxy backends.
     // Only the 3 mcpProxy backends should be exposed.
-    const m: Gateway = {
+    const m = declared({
       ...makeManifest(),
       routes: [
         {
@@ -293,7 +283,7 @@ describe("WellKnownMcpRegistryRoute — list endpoint", () => {
           },
         },
       ],
-    };
+    });
     const r = new WellKnownMcpRegistryRoute(m);
     const res = await r.handle(new Request(`http://x${BASE_PATH}`), fakeEnv());
     const body = await res.json() as { metadata: { count: number } };
@@ -420,7 +410,7 @@ describe("WellKnownMcpRegistryRoute — detail endpoint", () => {
   it("returns 404 for serviceBinding + udsForward backend names (intra-cluster, filtered)", async () => {
     // Construct a manifest where the only backends are intra-cluster
     // kinds. Every detail lookup against them must 404, never 200.
-    const m: Gateway = {
+    const m = declared({
       ...makeManifest(),
       routes: [
         {
@@ -455,7 +445,7 @@ describe("WellKnownMcpRegistryRoute — detail endpoint", () => {
           },
         },
       ],
-    };
+    });
     const r = new WellKnownMcpRegistryRoute(m);
     for (const name of ["notme", "uds-thing"]) {
       const res = await r.handle(
@@ -474,7 +464,7 @@ describe("WellKnownMcpRegistryRoute — detail endpoint", () => {
     // backend kinds. Use the realistic-shape fixture from the top of
     // this file (lsp + mache are mcpProxy) plus a leyline-net entry
     // to cover both included kinds.
-    const m: Gateway = {
+    const m = declared({
       ...makeManifest(),
       routes: [
         {
@@ -507,7 +497,7 @@ describe("WellKnownMcpRegistryRoute — detail endpoint", () => {
           },
         },
       ],
-    };
+    });
     const r = new WellKnownMcpRegistryRoute(m);
     for (const included of ["lsp", "leyline-lifecycle", "mache"]) {
       const res = await r.handle(
@@ -561,8 +551,7 @@ void env;
 // it rides the surface that already exists rather than a new well-known path.
 
 describe("registry _meta advertises derived capabilities", () => {
-  const gw = (routes: unknown[]) =>
-    ({ metadata: { name: "t", version: "0" }, routes, actor: {}, policy: {} } as never);
+  const gw = (routes: Part<Gateway>["routes"]) => declared({ routes });
 
   it("a declared vaultProxy route yields credential-isolation/v1", () => {
     const caps = deriveCapabilities(
@@ -644,13 +633,10 @@ describe("the _meta namespace is declared, not hardcoded", () => {
       },
     },
   };
-  const gwNs = (ns?: string) =>
-    ({
-      metadata: { name: "t", version: "0", ...(ns === undefined ? {} : { metaNamespace: ns }) },
-      routes: [mcpRoute, { path: "/vault/proxy", kind: { vaultProxy: { bundleIdName: "x" } } }],
-      actor: {},
-      policy: {},
-    } as never);
+  const gwNs = (metaNamespace?: string) => declared({
+    metadata: { metaNamespace },
+    routes: [mcpRoute, { path: "/vault/proxy", kind: { vaultProxy: { bundleIdName: "x" } } }],
+  });
 
   it("uses the namespace the manifest declares", () => {
     const [e] = synthesizeAll(gwNs("art.example/v9"), "https://x.test");
@@ -658,10 +644,9 @@ describe("the _meta namespace is declared, not hardcoded", () => {
     expect(e._meta).not.toHaveProperty("art.cloister/v1");
   });
 
-  it("falls back to the default when the manifest predates the field", () => {
-    // Back-compat: a manifest with no metaNamespace must keep working rather
-    // than emitting under an empty key.
-    const [e] = synthesizeAll(gwNs(undefined), "https://x.test");
+  it("falls back to the default when the declaration names none", () => {
+    // Nothing is published under an empty key.
+    const [e] = synthesizeAll(gwNs(), "https://x.test");
     expect(e._meta).toHaveProperty("art.cloister/v1");
   });
 
