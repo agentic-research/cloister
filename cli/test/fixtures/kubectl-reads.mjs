@@ -54,6 +54,7 @@ const VALUES = [
   [">-\n  a\n  b\n\n  c", "a b\nc"], [">\n  a\n    b\n  c", "a\n  b\nc\n"], ["a\n\n  b", "a\nb"], ["'a\n\n  b'", "a\nb"],
   ["\"a\n  b\"", "a b"], ["\"a\\\n  b\"", "ab"], ["\"\\t\\0\\e\\u00e9\\U0001F600\"", "\t\u0000\u001b\u00e9\u{1f600}"],
   ["\"\\N\\_\\L\\P\"", "\u0085\u00a0\u2028\u2029"], ["[a, b, ]", ["a", "b"]], ["{a: 1, }", { a: 1 }], ["[a: 1, b]", [{ a: 1 }, "b"]],
+  ["0b-1", -1], ["0b+11", 3], ["0b_-01", -1], ["0B-1", "0B-1"], ["-0b-1", "-0b-1"], ["0o-7", "0o-7"], ["0x-1", "0x-1"],
   ["{a}", { a: null }], ["\n  - - a\n    - b\n  - c: 1\n    d: 2", [["a", "b"], { c: 1, d: 2 }]],
 ];
 
@@ -63,7 +64,8 @@ const KEYS = [
   ["010", "8"], ["1.0", "1"], ["1.50", "1.5"], ["1e3", "1000"], ["-0", "0"], ["\"<<\"", "<<"], ["'yes'", "yes"],
   ["!!str yes", "yes"], ["2001-12-14", "2001-12-14"], ["1:20", "1:20"], [".inf", ".inf"], ["1_000", "1000"],
   ["9007199254740993", "9007199254740993"], ["18446744073709551616", "1.8446744e+19"], ["=", "="],
-  ["? a\n  ", "a"], ["&k a", "a"], ["0644", "420"], ["0x_1F", "31"], ["-5", "-5"],
+  ["? a\n  ", "a"], ["&k a", "a"], ["0644", "420"], ["0x_1F", "31"], ["-5", "-5"], [".NaN", ".nan"], ["+.Inf", ".inf"], ["-.INF", "-.inf"],
+  ["0b-1", "-1"],
 ];
 
 const BASE = `${HEAD}probe:\n  one: &one {a: 1, b: 2}\n  two: &two {b: 3, c: 4}\n`;
@@ -113,6 +115,15 @@ const MANIFESTS = [
   ["a byte order mark", `\ufeff${HEAD}probe: 1\n`, [["ConfigMap", "probe", 1]]],
   ["lines that end in CR and LF", `${HEAD}probe: |\n  a\n  b\n`.replaceAll("\n", "\r\n"), [["ConfigMap", "probe", "a\nb\n"]]],
   ["lines that end in CR", `${HEAD}probe: 1\n`.replaceAll("\n", "\r"), [["ConfigMap", "probe", 1]]],
+  ["CR in a line", `${HEAD}probe: a\r b\n`, [["ConfigMap", "probe", "a b"]]],
+  ["CR in a comment", `${HEAD}# a\rprobe: 1\n`, [["ConfigMap", "probe", 1]]],
+  ["CR in quotes", `${HEAD}probe: "a\rb"\n`, [["ConfigMap", "probe", "a b"]]],
+  ["an anchor with a colon in it", `${HEAD}probe: &a:b\n`, [["ConfigMap", "probe", ":b"]]],
+  ["an anchor with a question mark in it", `${HEAD}probe: &a?b\n`, [["ConfigMap", "probe", "?b"]]],
+  ["an anchor with a dash in it", `${HEAD}probe:\n  one: &a-_1 b\n  two: *a-_1\n`, [["ConfigMap", "probe", { one: "b", two: "b" }]]],
+  ["a block of blank lines", `${HEAD}probe: |\n  \n    \n`, [["ConfigMap", "probe", ""]]],
+  ["a block of blank lines that gives its indentation", `${HEAD}probe: |1\n  \n`, [["ConfigMap", "probe", " \n"]]],
+  ["a block with spaces past its indentation at its end", `${HEAD}probe: |\n  a\n    \n`, [["ConfigMap", "probe", "a\n  \n"]]],
   ["a list that is not indented", `${HEAD}probe:\n- 1\n- yes\n`, [["ConfigMap", "probe", [1, true]]]],
   ["an item with nothing in it", `${HEAD}probe:\n- \n- 1\n`, [["ConfigMap", "probe", [null, 1]]]],
   ["a key with nothing after its colon", `${HEAD}probe:\n  a:\n  b: 1\n`, [["ConfigMap", "probe", { a: null, b: 1 }]]],

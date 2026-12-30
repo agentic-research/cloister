@@ -6,7 +6,7 @@ name: measure
 permissions:
   contents: read
 jobs:
-  seed-1:
+  seed-11:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -41,37 +41,42 @@ jobs:
         \ ?? []), object]);\n    const last = left.findLastIndex(({ name }) => printed.has(name));\n    for (const doc of left.slice(0, last + 1)) {\n      const theirs = printed.get(doc.name);\n      if (theirs === undefined) { count(`${phase}: refused\
         \ by kubectl`); continue; }\n      count(`${phase}: asked`);\n      if (!isDeepStrictEqual(theirs.map(compared), plain(doc.read.map(compared)))) differences.push({ phase, text: doc.shown, kubectl: theirs.map((o) => o.probe), ours: doc.read.map((o)\
         \ => o.probe) });\n    }\n    if (!refused) {\n      for (const doc of left.slice(last + 1)) differences.push({ phase, text: doc.shown, kubectl: \"NOT PRINTED\", ours: doc.read.map((o) => o.probe) });\n      return;\n    }\n    if (last + 1 < left.length)\
-        \ {\n      count(`${phase}: refused by kubectl`);\n      refusals.push({ text: left[last + 1].shown, said });\n    }\n    left = left.slice(last + 2);\n  }\n}\n\n/** Ask about scalars, many in one document's list. */\nasync function askList(phase,\
+        \ {\n      count(`${phase}: refused by kubectl`);\n      refusals.push({ phase, text: left[last + 1].shown, said });\n    }\n    left = left.slice(last + 2);\n  }\n}\n\n/** Ask about scalars, many in one document's list. */\nasync function askList(phase,\
         \ texts) {\n  if (texts.length === 0) return;\n  const { objects, refused, said } = await kubectl(`${head(\"list\")}probe:\\n${texts.map(({ line }) => `- ${line}\\n`).join(\"\")}`);\n  if (refused) {\n    if (texts.length === 1) { count(`${phase}:\
-        \ refused by kubectl`); refusals.push({ text: texts[0].line, said }); return; }\n    const half = texts.length >> 1;\n    await askList(phase, texts.slice(0, half));\n    await askList(phase, texts.slice(half));\n    return;\n  }\n  const theirs\
-        \ = objects[0].probe;\n  count(`${phase}: asked`, texts.length);\n  if (theirs.length !== texts.length) { differences.push({ phase, text: `${texts.length} items`, kubectl: theirs.length }); return; }\n  texts.forEach(({ line, read }, i) => {\n\
-        \    if (!isDeepStrictEqual(theirs[i], read)) differences.push({ phase, text: line, kubectl: theirs[i], ours: read });\n  });\n}\n\n/** Run `work` over what `next` gives, `lanes` at once, until it gives nothing or the time is up. */\nasync function\
-        \ during(phase, next, work, lanes = 5) {\n  const end = Date.now() + Number(seconds) * 1000;\n  const lane = async () => {\n    for (let batch = next(); batch !== null && Date.now() < end; batch = next()) await work(phase, batch);\n  };\n  const\
-        \ began = Date.now();\n  await Promise.all(Array.from({ length: lanes }, lane));\n  count(`${phase}: seconds`, Math.round((Date.now() - began) / 1000));\n}\n\n// 1. Every text of up to four of these characters, and longer ones by chance, as a value\
-        \ and as a key.\nconst NUMBER = [\"0\", \"1\", \"7\", \"8\", \"a\", \"b\", \"e\", \"f\", \"o\", \"x\", \"_\", \".\", \"+\", \"-\", \"E\", \":\"];\nconst LONGER = [...NUMBER, \"0\", \"1\", \"0x\", \"0b\", \"0o\", \"00\", \"+0\", \"-0\", \"-0b\"\
-        , \"-0x\", \"+0b\", \"e+\", \"e-\", \"E+\", \"n\", \"i\", \"inf\", \"nan\", \"Inf\", \"NaN\", \"infinity\", \"p\", \"p1\", \"X\", \"B\", \"O\", \"T\", \"Z\", \"2001-12-14\", \"12:00:00\", \" \", \"99999999999999999999\", \"18446744073709551615\"\
-        ];\nfunction* texts() {\n  for (let length = 1; length <= 4; length += 1) {\n    for (let i = 0; i < NUMBER.length ** length; i += 1) {\n      let text = \"\";\n      for (let j = 0, rest = i; j < length; j += 1, rest = Math.floor(rest / NUMBER.length))\
-        \ text = NUMBER[rest % NUMBER.length] + text;\n      yield text;\n    }\n  }\n  for (;;) yield soup(LONGER, 2, 7).trim();\n}\nconst listOf = (made, size, lineOf) => () => {\n  const batch = [];\n  while (batch.length < size) {\n    const { value:\
-        \ text } = made.next();\n    const line = lineOf(text);\n    const read = ours(`${head(\"one\")}probe:\\n- ${line}\\n`);\n    count(\"texts made\");\n    if (read !== null && read.length === 1 && Array.isArray(read[0].probe) && read[0].probe.length\
-        \ === 1) batch.push({ line, read: plain(read[0].probe[0]) });\n  }\n  return batch;\n};\nawait during(\"value\", listOf(texts(), 4000, (text) => text), askList);\nawait during(\"key\", listOf(texts(), 2000, (text) => `${text}: 1`), askList);\n\n\
-        // 2. Texts made of what YAML gives a meaning, by the character and by the word.\nconst CHARACTERS = [\" \", \" \", \" \", \":\", \":\", \"-\", \"-\", \"#\", \",\", \"[\", \"]\", \"{\", \"}\", \"&\", \"*\", \"!\", \"|\", \">\", \"'\", \"\\\"\"\
-        , \"%\", \"@\", \"?\", \"\\\\\", \"a\", \"b\", \"a\", \"b\", \"1\", \"0\", \"~\", \"<\", \"=\", \"\\t\", \"\\n\", \"\\n  \", \"\\n  \", \"\\n   \", \"\\r\", \"\\u00a0\", \"\\ufeff\", \"x\", \"n\", \"_\", \".\", \"`\", \"/\", \"\\u000b\", \"\\u000c\"\
-        , \"\\u3000\", \"\xE9\", \"\\u0001\", \"\\u007f\"];\nconst WORDS = [\"a\", \"b\", \"c\", \"yes\", \"010\", \"1\", \"~\", \"null\", \"a b\", \"a: \", \"b: \", \"c: \", \"a: 1\", \"b: 2\", \"a:\", \"- \", \"- \", \"-\", \"\\n\", \"\\n  \", \"\\n\
-        \  \", \"\\n  \", \"\\n    \", \"\\n    \", \"\\n   \", \"\\n      \", \" \", \"  \", \"\\t\", \"# c\", \" # c\", \"&x \", \"&x\", \"&y \", \"*x\", \"*y\", \"*x : \", \"<<: \", \"<<: *x\", \"<<: [*x, *y]\", \"!!str \", \"!!str\", \"!t \", \"! \"\
-        , \"!!int \", \"'\", \"\\\"\", \"'a'\", \"\\\"b\\\"\", \"'a': \", \"\\\"b\\\": \", \"|\", \">\", \"|-\", \">+\", \"|2\", \">1-\", \"\\n\\n\", \"[\", \"]\", \"{\", \"}\", \", \", \",\", \": \", \":\", \"? \", \"?\", \"---\", \"...\", \"\\n---\\\
-        n\", \"\\n...\\n\", \"%\", \"%YAML 1.1\", \"%TAG ! x\", \"\\\\\", \"\\\\\\n\", \"\\\\n\", \"\\r\\n\", \"\\u00a0\", \"=\", \"<<\", \"'' \", \"''\", \"\\\"\\\"\", \"\\\\x41\", \"\\\\/\", \"\\\\u00e9\"];\nlet made = 0;\nconst documentsOf = (alphabet,\
-        \ least, most, size) => () => {\n  const batch = [];\n  while (batch.length < size) {\n    made += 1;\n    const fragment = soup(alphabet, least, most);\n    const name = `p${made}`;\n    const text = `${head(name)}probe:${oneOf([\" \", \" \",\
-        \ \"\\n  \"])}${fragment}\\n`;\n    const read = ours(text);\n    count(\"documents made\");\n    if (read !== null && read.length > 0 && read[0].metadata?.name === name) batch.push({ name, text, shown: text.slice(head(name).length), read });\n\
-        \  }\n  return batch;\n};\nawait during(\"characters\", documentsOf(CHARACTERS, 1, 9, 300), askDocuments);\nawait during(\"words\", documentsOf(WORDS, 2, 12, 300), askDocuments);\n\nconsole.log(`COUNTS ${JSON.stringify(counts)}`);\nconsole.log(`DIFFERENCES\
-        \ ${differences.length}`);\nconst shortest = (list) => list.toSorted((a, b) => a.text.length - b.text.length);\nfor (const phase of [\"value\", \"key\", \"characters\", \"words\"]) {\n  const found = shortest(differences.filter((d) => d.phase ===\
-        \ phase));\n  console.log(`PHASE ${phase} ${found.length}`);\n  for (const d of found.slice(0, 120)) console.log(`DIFFERS ${JSON.stringify(d)}`);\n}\nfor (const r of shortest(refusals).slice(0, 60)) console.log(`REFUSED ${JSON.stringify(r)}`);\n\
-        FUZZEND\n"
+        \ refused by kubectl`); refusals.push({ phase, text: texts[0].line, said }); return; }\n    const half = texts.length >> 1;\n    await askList(phase, texts.slice(0, half));\n    await askList(phase, texts.slice(half));\n    return;\n  }\n  const\
+        \ theirs = objects[0].probe;\n  count(`${phase}: asked`, texts.length);\n  if (theirs.length !== texts.length) { differences.push({ phase, text: `${texts.length} items`, kubectl: theirs.length }); return; }\n  texts.forEach(({ line, read }, i)\
+        \ => {\n    if (!isDeepStrictEqual(theirs[i], read)) differences.push({ phase, text: line, kubectl: theirs[i], ours: read });\n  });\n}\n\n/** Run `work` over what `next` gives, `lanes` at once, until it gives nothing or the time is up. */\nasync\
+        \ function during(phase, share, next, work, lanes = 5) {\n  const end = Date.now() + Number(seconds) * share * 1000;\n  const lane = async () => {\n    for (let batch = next(); batch !== null && Date.now() < end; batch = next()) await work(phase,\
+        \ batch);\n  };\n  const began = Date.now();\n  await Promise.all(Array.from({ length: lanes }, lane));\n  count(`${phase}: seconds`, Math.round((Date.now() - began) / 1000));\n}\n\n// 1. Every text of up to four of these characters, and longer\
+        \ ones by chance, as a value and as a key.\nconst NUMBER = [\"0\", \"1\", \"7\", \"8\", \"a\", \"b\", \"e\", \"f\", \"o\", \"x\", \"_\", \".\", \"+\", \"-\", \"E\", \":\"];\nconst LONGER = [...NUMBER, \"0\", \"1\", \"0x\", \"0b\", \"0o\", \"00\"\
+        , \"+0\", \"-0\", \"-0b\", \"-0x\", \"+0b\", \"e+\", \"e-\", \"E+\", \"n\", \"i\", \"inf\", \"nan\", \"Inf\", \"NaN\", \"infinity\", \"p\", \"p1\", \"X\", \"B\", \"O\", \"T\", \"Z\", \"2001-12-14\", \"12:00:00\", \" \", \"99999999999999999999\"\
+        , \"18446744073709551615\"];\nfunction* texts() {\n  for (let length = 1; length <= 4; length += 1) {\n    for (let i = 0; i < NUMBER.length ** length; i += 1) {\n      let text = \"\";\n      for (let j = 0, rest = i; j < length; j += 1, rest\
+        \ = Math.floor(rest / NUMBER.length)) text = NUMBER[rest % NUMBER.length] + text;\n      yield text;\n    }\n  }\n  for (;;) yield soup(LONGER, 2, 7).trim();\n}\nconst listOf = (made, size, lineOf) => () => {\n  const batch = [];\n  while (batch.length\
+        \ < size) {\n    const { value: text } = made.next();\n    const line = lineOf(text);\n    const read = ours(`${head(\"one\")}probe:\\n- ${line}\\n`);\n    count(\"texts made\");\n    if (read !== null && read.length === 1 && Array.isArray(read[0].probe)\
+        \ && read[0].probe.length === 1) batch.push({ line, read: plain(read[0].probe[0]) });\n  }\n  return batch;\n};\nawait during(\"value\", 0.3, listOf(texts(), 4000, (text) => text), askList);\nawait during(\"key\", 0.3, listOf(texts(), 2000, (text)\
+        \ => `${text}: 1`), askList);\n\n// 2. Texts made of what YAML gives a meaning, by the character and by the word.\nconst CHARACTERS = [\" \", \" \", \" \", \":\", \":\", \"-\", \"-\", \"#\", \",\", \"[\", \"]\", \"{\", \"}\", \"&\", \"*\", \"!\"\
+        , \"|\", \">\", \"'\", \"\\\"\", \"%\", \"@\", \"?\", \"\\\\\", \"a\", \"b\", \"a\", \"b\", \"1\", \"0\", \"~\", \"<\", \"=\", \"\\t\", \"\\n\", \"\\n  \", \"\\n  \", \"\\n   \", \"\\r\", \"\\u00a0\", \"\\ufeff\", \"x\", \"n\", \"_\", \".\", \"\
+        `\", \"/\", \"\\u3000\", \"\xE9\"];\nconst WORDS = [\"a\", \"b\", \"c\", \"yes\", \"010\", \"1\", \"~\", \"null\", \"a b\", \"a: \", \"b: \", \"c: \", \"a: 1\", \"b: 2\", \"a:\", \"- \", \"- \", \"-\", \"\\n\", \"\\n  \", \"\\n  \", \"\\n  \",\
+        \ \"\\n    \", \"\\n    \", \"\\n   \", \"\\n      \", \" \", \"  \", \"\\t\", \"# c\", \" # c\", \"&x \", \"&x\", \"&y \", \"*x\", \"*y\", \"*x : \", \"<<: \", \"<<: *x\", \"<<: [*x, *y]\", \"!!str \", \"!!str\", \"!t \", \"! \", \"!!int \", \"\
+        '\", \"\\\"\", \"'a'\", \"\\\"b\\\"\", \"'a': \", \"\\\"b\\\": \", \"|\", \">\", \"|-\", \">+\", \"|2\", \">1-\", \"\\n\\n\", \"[\", \"]\", \"{\", \"}\", \", \", \",\", \": \", \":\", \"? \", \"?\", \"---\", \"...\", \"\\n---\\n\", \"\\n...\\n\"\
+        , \"%\", \"%YAML 1.1\", \"%TAG ! x\", \"\\\\\", \"\\\\\\n\", \"\\\\n\", \"\\r\\n\", \"\\u00a0\", \"=\", \"<<\", \"'' \", \"''\", \"\\\"\\\"\", \"\\\\x41\", \"\\\\/\", \"\\\\u00e9\"];\nlet made = 0;\n/** Lines as a manifest has them, each at an\
+        \ indentation of its own. */\nconst LINES = [\"a: 1\", \"b: 2\", \"c:\", \"d: &x\", \"e: *x\", \"- 1\", \"- a: 1\", \"-\", \"- - 1\", \"- |\", \"f: |\", \"g: >\", \"h: >-\", \"i: |+\", \"j: |2\", \"j: >1\", \"text\", \"text: more\", \"more text\"\
+        , \"# c\", \"\", \" \", \"   \", \"k: 'a\", \"b'\", \"l: \\\"a\", \"b\\\"\", \"c\\\\\", \"m: [1,\", \"2]\", \"[a, b]\", \"n: {a: 1,\", \"b: 2}\", \"{a: 1}\", \"<<: *x\", \"- *x\", \"- &x a\", \"- &x\", \"? a\", \"? - a\", \": b\", \": - b\", \"\
+        o: a # c\", \"p: a\", \"  q\", \"!!str r: s\", \"- !t\", \"- !t a\", \"...\", \"\\t\", \"\\t# c\", \"s:\\t1\", \"t: a\\t\", \"u: a:b\", \"v: a: b\", \"w: - a\", \"x : 1\", \"'y': 1\", \"\\\"z\\\" : 1\", \"*x : 1\", \"&y aa: 1\", \"- &y bb: 1\"\
+        , \"yes: no\", \"- a\\t\", \"-\\ta\", \"- # c\", \"|\", \">-\", \"'a'\", \"\\\"a\\\"\", \"''\", \"a: ''\", \"a: 1 2\", \"1: a\", \"- a:\", \"- - a: 1\", \"- ? a\"];\nconst lined = () => Array.from({ length: 1 + upTo(7) }, () => `${\" \".repeat(oneOf([0,\
+        \ 1, 2, 2, 2, 3, 4, 4, 4, 5, 6, 6, 8]))}${oneOf(LINES)}${oneOf([\"\\n\", \"\\n\", \"\\n\", \"\\n\", \"\\r\\n\"])}`).join(\"\");\nconst documentsOf = (make, size) => () => {\n  const batch = [];\n  while (batch.length < size) {\n    made += 1;\n\
+        \    const fragment = make();\n    const name = `p${made}`;\n    const text = `${head(name)}probe:${make === lined ? \"\\n\" : oneOf([\" \", \" \", \"\\n  \"])}${fragment}\\n`;\n    const read = ours(text);\n    count(\"documents made\");\n   \
+        \ if (read !== null && read.length > 0 && read[0].metadata?.name === name) batch.push({ name, text, shown: text.slice(head(name).length), read });\n  }\n  return batch;\n};\nawait during(\"characters\", 1, documentsOf(() => soup(CHARACTERS, 1,\
+        \ 9), 300), askDocuments);\nawait during(\"words\", 1, documentsOf(() => soup(WORDS, 2, 12), 300), askDocuments);\nawait during(\"lines\", 1, documentsOf(lined, 300), askDocuments);\n\nconsole.log(`COUNTS ${JSON.stringify(counts)}`);\nconsole.log(`DIFFERENCES\
+        \ ${differences.length}`);\nconst shortest = (list) => list.toSorted((a, b) => a.text.length - b.text.length);\nfor (const phase of [\"value\", \"key\", \"characters\", \"words\", \"lines\"]) {\n  const found = shortest(differences.filter((d) =>\
+        \ d.phase === phase));\n  console.log(`PHASE ${phase} ${found.length}`);\n  for (const d of found.slice(0, 400)) console.log(`DIFFERS ${JSON.stringify(d)}`);\n}\nfor (const phase of [\"characters\", \"words\", \"lines\"]) for (const r of shortest(refusals.filter((x)\
+        \ => x.phase === phase)).slice(0, 150)) console.log(`REFUSED ${JSON.stringify(r)}`);\nFUZZEND\n"
     - name: ask
       run: |
         kind create cluster --name reads --wait 120s > /tmp/kind.log 2>&1 || { cat /tmp/kind.log; exit 1; }
         kubectl version | head -3
-        node /tmp/fuzz.mjs kind-reads 1 40
-  seed-2:
+        node /tmp/fuzz.mjs kind-reads 11 45
+  seed-12:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -106,37 +111,42 @@ jobs:
         \ ?? []), object]);\n    const last = left.findLastIndex(({ name }) => printed.has(name));\n    for (const doc of left.slice(0, last + 1)) {\n      const theirs = printed.get(doc.name);\n      if (theirs === undefined) { count(`${phase}: refused\
         \ by kubectl`); continue; }\n      count(`${phase}: asked`);\n      if (!isDeepStrictEqual(theirs.map(compared), plain(doc.read.map(compared)))) differences.push({ phase, text: doc.shown, kubectl: theirs.map((o) => o.probe), ours: doc.read.map((o)\
         \ => o.probe) });\n    }\n    if (!refused) {\n      for (const doc of left.slice(last + 1)) differences.push({ phase, text: doc.shown, kubectl: \"NOT PRINTED\", ours: doc.read.map((o) => o.probe) });\n      return;\n    }\n    if (last + 1 < left.length)\
-        \ {\n      count(`${phase}: refused by kubectl`);\n      refusals.push({ text: left[last + 1].shown, said });\n    }\n    left = left.slice(last + 2);\n  }\n}\n\n/** Ask about scalars, many in one document's list. */\nasync function askList(phase,\
+        \ {\n      count(`${phase}: refused by kubectl`);\n      refusals.push({ phase, text: left[last + 1].shown, said });\n    }\n    left = left.slice(last + 2);\n  }\n}\n\n/** Ask about scalars, many in one document's list. */\nasync function askList(phase,\
         \ texts) {\n  if (texts.length === 0) return;\n  const { objects, refused, said } = await kubectl(`${head(\"list\")}probe:\\n${texts.map(({ line }) => `- ${line}\\n`).join(\"\")}`);\n  if (refused) {\n    if (texts.length === 1) { count(`${phase}:\
-        \ refused by kubectl`); refusals.push({ text: texts[0].line, said }); return; }\n    const half = texts.length >> 1;\n    await askList(phase, texts.slice(0, half));\n    await askList(phase, texts.slice(half));\n    return;\n  }\n  const theirs\
-        \ = objects[0].probe;\n  count(`${phase}: asked`, texts.length);\n  if (theirs.length !== texts.length) { differences.push({ phase, text: `${texts.length} items`, kubectl: theirs.length }); return; }\n  texts.forEach(({ line, read }, i) => {\n\
-        \    if (!isDeepStrictEqual(theirs[i], read)) differences.push({ phase, text: line, kubectl: theirs[i], ours: read });\n  });\n}\n\n/** Run `work` over what `next` gives, `lanes` at once, until it gives nothing or the time is up. */\nasync function\
-        \ during(phase, next, work, lanes = 5) {\n  const end = Date.now() + Number(seconds) * 1000;\n  const lane = async () => {\n    for (let batch = next(); batch !== null && Date.now() < end; batch = next()) await work(phase, batch);\n  };\n  const\
-        \ began = Date.now();\n  await Promise.all(Array.from({ length: lanes }, lane));\n  count(`${phase}: seconds`, Math.round((Date.now() - began) / 1000));\n}\n\n// 1. Every text of up to four of these characters, and longer ones by chance, as a value\
-        \ and as a key.\nconst NUMBER = [\"0\", \"1\", \"7\", \"8\", \"a\", \"b\", \"e\", \"f\", \"o\", \"x\", \"_\", \".\", \"+\", \"-\", \"E\", \":\"];\nconst LONGER = [...NUMBER, \"0\", \"1\", \"0x\", \"0b\", \"0o\", \"00\", \"+0\", \"-0\", \"-0b\"\
-        , \"-0x\", \"+0b\", \"e+\", \"e-\", \"E+\", \"n\", \"i\", \"inf\", \"nan\", \"Inf\", \"NaN\", \"infinity\", \"p\", \"p1\", \"X\", \"B\", \"O\", \"T\", \"Z\", \"2001-12-14\", \"12:00:00\", \" \", \"99999999999999999999\", \"18446744073709551615\"\
-        ];\nfunction* texts() {\n  for (let length = 1; length <= 4; length += 1) {\n    for (let i = 0; i < NUMBER.length ** length; i += 1) {\n      let text = \"\";\n      for (let j = 0, rest = i; j < length; j += 1, rest = Math.floor(rest / NUMBER.length))\
-        \ text = NUMBER[rest % NUMBER.length] + text;\n      yield text;\n    }\n  }\n  for (;;) yield soup(LONGER, 2, 7).trim();\n}\nconst listOf = (made, size, lineOf) => () => {\n  const batch = [];\n  while (batch.length < size) {\n    const { value:\
-        \ text } = made.next();\n    const line = lineOf(text);\n    const read = ours(`${head(\"one\")}probe:\\n- ${line}\\n`);\n    count(\"texts made\");\n    if (read !== null && read.length === 1 && Array.isArray(read[0].probe) && read[0].probe.length\
-        \ === 1) batch.push({ line, read: plain(read[0].probe[0]) });\n  }\n  return batch;\n};\nawait during(\"value\", listOf(texts(), 4000, (text) => text), askList);\nawait during(\"key\", listOf(texts(), 2000, (text) => `${text}: 1`), askList);\n\n\
-        // 2. Texts made of what YAML gives a meaning, by the character and by the word.\nconst CHARACTERS = [\" \", \" \", \" \", \":\", \":\", \"-\", \"-\", \"#\", \",\", \"[\", \"]\", \"{\", \"}\", \"&\", \"*\", \"!\", \"|\", \">\", \"'\", \"\\\"\"\
-        , \"%\", \"@\", \"?\", \"\\\\\", \"a\", \"b\", \"a\", \"b\", \"1\", \"0\", \"~\", \"<\", \"=\", \"\\t\", \"\\n\", \"\\n  \", \"\\n  \", \"\\n   \", \"\\r\", \"\\u00a0\", \"\\ufeff\", \"x\", \"n\", \"_\", \".\", \"`\", \"/\", \"\\u000b\", \"\\u000c\"\
-        , \"\\u3000\", \"\xE9\", \"\\u0001\", \"\\u007f\"];\nconst WORDS = [\"a\", \"b\", \"c\", \"yes\", \"010\", \"1\", \"~\", \"null\", \"a b\", \"a: \", \"b: \", \"c: \", \"a: 1\", \"b: 2\", \"a:\", \"- \", \"- \", \"-\", \"\\n\", \"\\n  \", \"\\n\
-        \  \", \"\\n  \", \"\\n    \", \"\\n    \", \"\\n   \", \"\\n      \", \" \", \"  \", \"\\t\", \"# c\", \" # c\", \"&x \", \"&x\", \"&y \", \"*x\", \"*y\", \"*x : \", \"<<: \", \"<<: *x\", \"<<: [*x, *y]\", \"!!str \", \"!!str\", \"!t \", \"! \"\
-        , \"!!int \", \"'\", \"\\\"\", \"'a'\", \"\\\"b\\\"\", \"'a': \", \"\\\"b\\\": \", \"|\", \">\", \"|-\", \">+\", \"|2\", \">1-\", \"\\n\\n\", \"[\", \"]\", \"{\", \"}\", \", \", \",\", \": \", \":\", \"? \", \"?\", \"---\", \"...\", \"\\n---\\\
-        n\", \"\\n...\\n\", \"%\", \"%YAML 1.1\", \"%TAG ! x\", \"\\\\\", \"\\\\\\n\", \"\\\\n\", \"\\r\\n\", \"\\u00a0\", \"=\", \"<<\", \"'' \", \"''\", \"\\\"\\\"\", \"\\\\x41\", \"\\\\/\", \"\\\\u00e9\"];\nlet made = 0;\nconst documentsOf = (alphabet,\
-        \ least, most, size) => () => {\n  const batch = [];\n  while (batch.length < size) {\n    made += 1;\n    const fragment = soup(alphabet, least, most);\n    const name = `p${made}`;\n    const text = `${head(name)}probe:${oneOf([\" \", \" \",\
-        \ \"\\n  \"])}${fragment}\\n`;\n    const read = ours(text);\n    count(\"documents made\");\n    if (read !== null && read.length > 0 && read[0].metadata?.name === name) batch.push({ name, text, shown: text.slice(head(name).length), read });\n\
-        \  }\n  return batch;\n};\nawait during(\"characters\", documentsOf(CHARACTERS, 1, 9, 300), askDocuments);\nawait during(\"words\", documentsOf(WORDS, 2, 12, 300), askDocuments);\n\nconsole.log(`COUNTS ${JSON.stringify(counts)}`);\nconsole.log(`DIFFERENCES\
-        \ ${differences.length}`);\nconst shortest = (list) => list.toSorted((a, b) => a.text.length - b.text.length);\nfor (const phase of [\"value\", \"key\", \"characters\", \"words\"]) {\n  const found = shortest(differences.filter((d) => d.phase ===\
-        \ phase));\n  console.log(`PHASE ${phase} ${found.length}`);\n  for (const d of found.slice(0, 120)) console.log(`DIFFERS ${JSON.stringify(d)}`);\n}\nfor (const r of shortest(refusals).slice(0, 60)) console.log(`REFUSED ${JSON.stringify(r)}`);\n\
-        FUZZEND\n"
+        \ refused by kubectl`); refusals.push({ phase, text: texts[0].line, said }); return; }\n    const half = texts.length >> 1;\n    await askList(phase, texts.slice(0, half));\n    await askList(phase, texts.slice(half));\n    return;\n  }\n  const\
+        \ theirs = objects[0].probe;\n  count(`${phase}: asked`, texts.length);\n  if (theirs.length !== texts.length) { differences.push({ phase, text: `${texts.length} items`, kubectl: theirs.length }); return; }\n  texts.forEach(({ line, read }, i)\
+        \ => {\n    if (!isDeepStrictEqual(theirs[i], read)) differences.push({ phase, text: line, kubectl: theirs[i], ours: read });\n  });\n}\n\n/** Run `work` over what `next` gives, `lanes` at once, until it gives nothing or the time is up. */\nasync\
+        \ function during(phase, share, next, work, lanes = 5) {\n  const end = Date.now() + Number(seconds) * share * 1000;\n  const lane = async () => {\n    for (let batch = next(); batch !== null && Date.now() < end; batch = next()) await work(phase,\
+        \ batch);\n  };\n  const began = Date.now();\n  await Promise.all(Array.from({ length: lanes }, lane));\n  count(`${phase}: seconds`, Math.round((Date.now() - began) / 1000));\n}\n\n// 1. Every text of up to four of these characters, and longer\
+        \ ones by chance, as a value and as a key.\nconst NUMBER = [\"0\", \"1\", \"7\", \"8\", \"a\", \"b\", \"e\", \"f\", \"o\", \"x\", \"_\", \".\", \"+\", \"-\", \"E\", \":\"];\nconst LONGER = [...NUMBER, \"0\", \"1\", \"0x\", \"0b\", \"0o\", \"00\"\
+        , \"+0\", \"-0\", \"-0b\", \"-0x\", \"+0b\", \"e+\", \"e-\", \"E+\", \"n\", \"i\", \"inf\", \"nan\", \"Inf\", \"NaN\", \"infinity\", \"p\", \"p1\", \"X\", \"B\", \"O\", \"T\", \"Z\", \"2001-12-14\", \"12:00:00\", \" \", \"99999999999999999999\"\
+        , \"18446744073709551615\"];\nfunction* texts() {\n  for (let length = 1; length <= 4; length += 1) {\n    for (let i = 0; i < NUMBER.length ** length; i += 1) {\n      let text = \"\";\n      for (let j = 0, rest = i; j < length; j += 1, rest\
+        \ = Math.floor(rest / NUMBER.length)) text = NUMBER[rest % NUMBER.length] + text;\n      yield text;\n    }\n  }\n  for (;;) yield soup(LONGER, 2, 7).trim();\n}\nconst listOf = (made, size, lineOf) => () => {\n  const batch = [];\n  while (batch.length\
+        \ < size) {\n    const { value: text } = made.next();\n    const line = lineOf(text);\n    const read = ours(`${head(\"one\")}probe:\\n- ${line}\\n`);\n    count(\"texts made\");\n    if (read !== null && read.length === 1 && Array.isArray(read[0].probe)\
+        \ && read[0].probe.length === 1) batch.push({ line, read: plain(read[0].probe[0]) });\n  }\n  return batch;\n};\nawait during(\"value\", 0.3, listOf(texts(), 4000, (text) => text), askList);\nawait during(\"key\", 0.3, listOf(texts(), 2000, (text)\
+        \ => `${text}: 1`), askList);\n\n// 2. Texts made of what YAML gives a meaning, by the character and by the word.\nconst CHARACTERS = [\" \", \" \", \" \", \":\", \":\", \"-\", \"-\", \"#\", \",\", \"[\", \"]\", \"{\", \"}\", \"&\", \"*\", \"!\"\
+        , \"|\", \">\", \"'\", \"\\\"\", \"%\", \"@\", \"?\", \"\\\\\", \"a\", \"b\", \"a\", \"b\", \"1\", \"0\", \"~\", \"<\", \"=\", \"\\t\", \"\\n\", \"\\n  \", \"\\n  \", \"\\n   \", \"\\r\", \"\\u00a0\", \"\\ufeff\", \"x\", \"n\", \"_\", \".\", \"\
+        `\", \"/\", \"\\u3000\", \"\xE9\"];\nconst WORDS = [\"a\", \"b\", \"c\", \"yes\", \"010\", \"1\", \"~\", \"null\", \"a b\", \"a: \", \"b: \", \"c: \", \"a: 1\", \"b: 2\", \"a:\", \"- \", \"- \", \"-\", \"\\n\", \"\\n  \", \"\\n  \", \"\\n  \",\
+        \ \"\\n    \", \"\\n    \", \"\\n   \", \"\\n      \", \" \", \"  \", \"\\t\", \"# c\", \" # c\", \"&x \", \"&x\", \"&y \", \"*x\", \"*y\", \"*x : \", \"<<: \", \"<<: *x\", \"<<: [*x, *y]\", \"!!str \", \"!!str\", \"!t \", \"! \", \"!!int \", \"\
+        '\", \"\\\"\", \"'a'\", \"\\\"b\\\"\", \"'a': \", \"\\\"b\\\": \", \"|\", \">\", \"|-\", \">+\", \"|2\", \">1-\", \"\\n\\n\", \"[\", \"]\", \"{\", \"}\", \", \", \",\", \": \", \":\", \"? \", \"?\", \"---\", \"...\", \"\\n---\\n\", \"\\n...\\n\"\
+        , \"%\", \"%YAML 1.1\", \"%TAG ! x\", \"\\\\\", \"\\\\\\n\", \"\\\\n\", \"\\r\\n\", \"\\u00a0\", \"=\", \"<<\", \"'' \", \"''\", \"\\\"\\\"\", \"\\\\x41\", \"\\\\/\", \"\\\\u00e9\"];\nlet made = 0;\n/** Lines as a manifest has them, each at an\
+        \ indentation of its own. */\nconst LINES = [\"a: 1\", \"b: 2\", \"c:\", \"d: &x\", \"e: *x\", \"- 1\", \"- a: 1\", \"-\", \"- - 1\", \"- |\", \"f: |\", \"g: >\", \"h: >-\", \"i: |+\", \"j: |2\", \"j: >1\", \"text\", \"text: more\", \"more text\"\
+        , \"# c\", \"\", \" \", \"   \", \"k: 'a\", \"b'\", \"l: \\\"a\", \"b\\\"\", \"c\\\\\", \"m: [1,\", \"2]\", \"[a, b]\", \"n: {a: 1,\", \"b: 2}\", \"{a: 1}\", \"<<: *x\", \"- *x\", \"- &x a\", \"- &x\", \"? a\", \"? - a\", \": b\", \": - b\", \"\
+        o: a # c\", \"p: a\", \"  q\", \"!!str r: s\", \"- !t\", \"- !t a\", \"...\", \"\\t\", \"\\t# c\", \"s:\\t1\", \"t: a\\t\", \"u: a:b\", \"v: a: b\", \"w: - a\", \"x : 1\", \"'y': 1\", \"\\\"z\\\" : 1\", \"*x : 1\", \"&y aa: 1\", \"- &y bb: 1\"\
+        , \"yes: no\", \"- a\\t\", \"-\\ta\", \"- # c\", \"|\", \">-\", \"'a'\", \"\\\"a\\\"\", \"''\", \"a: ''\", \"a: 1 2\", \"1: a\", \"- a:\", \"- - a: 1\", \"- ? a\"];\nconst lined = () => Array.from({ length: 1 + upTo(7) }, () => `${\" \".repeat(oneOf([0,\
+        \ 1, 2, 2, 2, 3, 4, 4, 4, 5, 6, 6, 8]))}${oneOf(LINES)}${oneOf([\"\\n\", \"\\n\", \"\\n\", \"\\n\", \"\\r\\n\"])}`).join(\"\");\nconst documentsOf = (make, size) => () => {\n  const batch = [];\n  while (batch.length < size) {\n    made += 1;\n\
+        \    const fragment = make();\n    const name = `p${made}`;\n    const text = `${head(name)}probe:${make === lined ? \"\\n\" : oneOf([\" \", \" \", \"\\n  \"])}${fragment}\\n`;\n    const read = ours(text);\n    count(\"documents made\");\n   \
+        \ if (read !== null && read.length > 0 && read[0].metadata?.name === name) batch.push({ name, text, shown: text.slice(head(name).length), read });\n  }\n  return batch;\n};\nawait during(\"characters\", 1, documentsOf(() => soup(CHARACTERS, 1,\
+        \ 9), 300), askDocuments);\nawait during(\"words\", 1, documentsOf(() => soup(WORDS, 2, 12), 300), askDocuments);\nawait during(\"lines\", 1, documentsOf(lined, 300), askDocuments);\n\nconsole.log(`COUNTS ${JSON.stringify(counts)}`);\nconsole.log(`DIFFERENCES\
+        \ ${differences.length}`);\nconst shortest = (list) => list.toSorted((a, b) => a.text.length - b.text.length);\nfor (const phase of [\"value\", \"key\", \"characters\", \"words\", \"lines\"]) {\n  const found = shortest(differences.filter((d) =>\
+        \ d.phase === phase));\n  console.log(`PHASE ${phase} ${found.length}`);\n  for (const d of found.slice(0, 400)) console.log(`DIFFERS ${JSON.stringify(d)}`);\n}\nfor (const phase of [\"characters\", \"words\", \"lines\"]) for (const r of shortest(refusals.filter((x)\
+        \ => x.phase === phase)).slice(0, 150)) console.log(`REFUSED ${JSON.stringify(r)}`);\nFUZZEND\n"
     - name: ask
       run: |
         kind create cluster --name reads --wait 120s > /tmp/kind.log 2>&1 || { cat /tmp/kind.log; exit 1; }
         kubectl version | head -3
-        node /tmp/fuzz.mjs kind-reads 2 40
-  seed-3:
+        node /tmp/fuzz.mjs kind-reads 12 45
+  seed-13:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -171,37 +181,42 @@ jobs:
         \ ?? []), object]);\n    const last = left.findLastIndex(({ name }) => printed.has(name));\n    for (const doc of left.slice(0, last + 1)) {\n      const theirs = printed.get(doc.name);\n      if (theirs === undefined) { count(`${phase}: refused\
         \ by kubectl`); continue; }\n      count(`${phase}: asked`);\n      if (!isDeepStrictEqual(theirs.map(compared), plain(doc.read.map(compared)))) differences.push({ phase, text: doc.shown, kubectl: theirs.map((o) => o.probe), ours: doc.read.map((o)\
         \ => o.probe) });\n    }\n    if (!refused) {\n      for (const doc of left.slice(last + 1)) differences.push({ phase, text: doc.shown, kubectl: \"NOT PRINTED\", ours: doc.read.map((o) => o.probe) });\n      return;\n    }\n    if (last + 1 < left.length)\
-        \ {\n      count(`${phase}: refused by kubectl`);\n      refusals.push({ text: left[last + 1].shown, said });\n    }\n    left = left.slice(last + 2);\n  }\n}\n\n/** Ask about scalars, many in one document's list. */\nasync function askList(phase,\
+        \ {\n      count(`${phase}: refused by kubectl`);\n      refusals.push({ phase, text: left[last + 1].shown, said });\n    }\n    left = left.slice(last + 2);\n  }\n}\n\n/** Ask about scalars, many in one document's list. */\nasync function askList(phase,\
         \ texts) {\n  if (texts.length === 0) return;\n  const { objects, refused, said } = await kubectl(`${head(\"list\")}probe:\\n${texts.map(({ line }) => `- ${line}\\n`).join(\"\")}`);\n  if (refused) {\n    if (texts.length === 1) { count(`${phase}:\
-        \ refused by kubectl`); refusals.push({ text: texts[0].line, said }); return; }\n    const half = texts.length >> 1;\n    await askList(phase, texts.slice(0, half));\n    await askList(phase, texts.slice(half));\n    return;\n  }\n  const theirs\
-        \ = objects[0].probe;\n  count(`${phase}: asked`, texts.length);\n  if (theirs.length !== texts.length) { differences.push({ phase, text: `${texts.length} items`, kubectl: theirs.length }); return; }\n  texts.forEach(({ line, read }, i) => {\n\
-        \    if (!isDeepStrictEqual(theirs[i], read)) differences.push({ phase, text: line, kubectl: theirs[i], ours: read });\n  });\n}\n\n/** Run `work` over what `next` gives, `lanes` at once, until it gives nothing or the time is up. */\nasync function\
-        \ during(phase, next, work, lanes = 5) {\n  const end = Date.now() + Number(seconds) * 1000;\n  const lane = async () => {\n    for (let batch = next(); batch !== null && Date.now() < end; batch = next()) await work(phase, batch);\n  };\n  const\
-        \ began = Date.now();\n  await Promise.all(Array.from({ length: lanes }, lane));\n  count(`${phase}: seconds`, Math.round((Date.now() - began) / 1000));\n}\n\n// 1. Every text of up to four of these characters, and longer ones by chance, as a value\
-        \ and as a key.\nconst NUMBER = [\"0\", \"1\", \"7\", \"8\", \"a\", \"b\", \"e\", \"f\", \"o\", \"x\", \"_\", \".\", \"+\", \"-\", \"E\", \":\"];\nconst LONGER = [...NUMBER, \"0\", \"1\", \"0x\", \"0b\", \"0o\", \"00\", \"+0\", \"-0\", \"-0b\"\
-        , \"-0x\", \"+0b\", \"e+\", \"e-\", \"E+\", \"n\", \"i\", \"inf\", \"nan\", \"Inf\", \"NaN\", \"infinity\", \"p\", \"p1\", \"X\", \"B\", \"O\", \"T\", \"Z\", \"2001-12-14\", \"12:00:00\", \" \", \"99999999999999999999\", \"18446744073709551615\"\
-        ];\nfunction* texts() {\n  for (let length = 1; length <= 4; length += 1) {\n    for (let i = 0; i < NUMBER.length ** length; i += 1) {\n      let text = \"\";\n      for (let j = 0, rest = i; j < length; j += 1, rest = Math.floor(rest / NUMBER.length))\
-        \ text = NUMBER[rest % NUMBER.length] + text;\n      yield text;\n    }\n  }\n  for (;;) yield soup(LONGER, 2, 7).trim();\n}\nconst listOf = (made, size, lineOf) => () => {\n  const batch = [];\n  while (batch.length < size) {\n    const { value:\
-        \ text } = made.next();\n    const line = lineOf(text);\n    const read = ours(`${head(\"one\")}probe:\\n- ${line}\\n`);\n    count(\"texts made\");\n    if (read !== null && read.length === 1 && Array.isArray(read[0].probe) && read[0].probe.length\
-        \ === 1) batch.push({ line, read: plain(read[0].probe[0]) });\n  }\n  return batch;\n};\nawait during(\"value\", listOf(texts(), 4000, (text) => text), askList);\nawait during(\"key\", listOf(texts(), 2000, (text) => `${text}: 1`), askList);\n\n\
-        // 2. Texts made of what YAML gives a meaning, by the character and by the word.\nconst CHARACTERS = [\" \", \" \", \" \", \":\", \":\", \"-\", \"-\", \"#\", \",\", \"[\", \"]\", \"{\", \"}\", \"&\", \"*\", \"!\", \"|\", \">\", \"'\", \"\\\"\"\
-        , \"%\", \"@\", \"?\", \"\\\\\", \"a\", \"b\", \"a\", \"b\", \"1\", \"0\", \"~\", \"<\", \"=\", \"\\t\", \"\\n\", \"\\n  \", \"\\n  \", \"\\n   \", \"\\r\", \"\\u00a0\", \"\\ufeff\", \"x\", \"n\", \"_\", \".\", \"`\", \"/\", \"\\u000b\", \"\\u000c\"\
-        , \"\\u3000\", \"\xE9\", \"\\u0001\", \"\\u007f\"];\nconst WORDS = [\"a\", \"b\", \"c\", \"yes\", \"010\", \"1\", \"~\", \"null\", \"a b\", \"a: \", \"b: \", \"c: \", \"a: 1\", \"b: 2\", \"a:\", \"- \", \"- \", \"-\", \"\\n\", \"\\n  \", \"\\n\
-        \  \", \"\\n  \", \"\\n    \", \"\\n    \", \"\\n   \", \"\\n      \", \" \", \"  \", \"\\t\", \"# c\", \" # c\", \"&x \", \"&x\", \"&y \", \"*x\", \"*y\", \"*x : \", \"<<: \", \"<<: *x\", \"<<: [*x, *y]\", \"!!str \", \"!!str\", \"!t \", \"! \"\
-        , \"!!int \", \"'\", \"\\\"\", \"'a'\", \"\\\"b\\\"\", \"'a': \", \"\\\"b\\\": \", \"|\", \">\", \"|-\", \">+\", \"|2\", \">1-\", \"\\n\\n\", \"[\", \"]\", \"{\", \"}\", \", \", \",\", \": \", \":\", \"? \", \"?\", \"---\", \"...\", \"\\n---\\\
-        n\", \"\\n...\\n\", \"%\", \"%YAML 1.1\", \"%TAG ! x\", \"\\\\\", \"\\\\\\n\", \"\\\\n\", \"\\r\\n\", \"\\u00a0\", \"=\", \"<<\", \"'' \", \"''\", \"\\\"\\\"\", \"\\\\x41\", \"\\\\/\", \"\\\\u00e9\"];\nlet made = 0;\nconst documentsOf = (alphabet,\
-        \ least, most, size) => () => {\n  const batch = [];\n  while (batch.length < size) {\n    made += 1;\n    const fragment = soup(alphabet, least, most);\n    const name = `p${made}`;\n    const text = `${head(name)}probe:${oneOf([\" \", \" \",\
-        \ \"\\n  \"])}${fragment}\\n`;\n    const read = ours(text);\n    count(\"documents made\");\n    if (read !== null && read.length > 0 && read[0].metadata?.name === name) batch.push({ name, text, shown: text.slice(head(name).length), read });\n\
-        \  }\n  return batch;\n};\nawait during(\"characters\", documentsOf(CHARACTERS, 1, 9, 300), askDocuments);\nawait during(\"words\", documentsOf(WORDS, 2, 12, 300), askDocuments);\n\nconsole.log(`COUNTS ${JSON.stringify(counts)}`);\nconsole.log(`DIFFERENCES\
-        \ ${differences.length}`);\nconst shortest = (list) => list.toSorted((a, b) => a.text.length - b.text.length);\nfor (const phase of [\"value\", \"key\", \"characters\", \"words\"]) {\n  const found = shortest(differences.filter((d) => d.phase ===\
-        \ phase));\n  console.log(`PHASE ${phase} ${found.length}`);\n  for (const d of found.slice(0, 120)) console.log(`DIFFERS ${JSON.stringify(d)}`);\n}\nfor (const r of shortest(refusals).slice(0, 60)) console.log(`REFUSED ${JSON.stringify(r)}`);\n\
-        FUZZEND\n"
+        \ refused by kubectl`); refusals.push({ phase, text: texts[0].line, said }); return; }\n    const half = texts.length >> 1;\n    await askList(phase, texts.slice(0, half));\n    await askList(phase, texts.slice(half));\n    return;\n  }\n  const\
+        \ theirs = objects[0].probe;\n  count(`${phase}: asked`, texts.length);\n  if (theirs.length !== texts.length) { differences.push({ phase, text: `${texts.length} items`, kubectl: theirs.length }); return; }\n  texts.forEach(({ line, read }, i)\
+        \ => {\n    if (!isDeepStrictEqual(theirs[i], read)) differences.push({ phase, text: line, kubectl: theirs[i], ours: read });\n  });\n}\n\n/** Run `work` over what `next` gives, `lanes` at once, until it gives nothing or the time is up. */\nasync\
+        \ function during(phase, share, next, work, lanes = 5) {\n  const end = Date.now() + Number(seconds) * share * 1000;\n  const lane = async () => {\n    for (let batch = next(); batch !== null && Date.now() < end; batch = next()) await work(phase,\
+        \ batch);\n  };\n  const began = Date.now();\n  await Promise.all(Array.from({ length: lanes }, lane));\n  count(`${phase}: seconds`, Math.round((Date.now() - began) / 1000));\n}\n\n// 1. Every text of up to four of these characters, and longer\
+        \ ones by chance, as a value and as a key.\nconst NUMBER = [\"0\", \"1\", \"7\", \"8\", \"a\", \"b\", \"e\", \"f\", \"o\", \"x\", \"_\", \".\", \"+\", \"-\", \"E\", \":\"];\nconst LONGER = [...NUMBER, \"0\", \"1\", \"0x\", \"0b\", \"0o\", \"00\"\
+        , \"+0\", \"-0\", \"-0b\", \"-0x\", \"+0b\", \"e+\", \"e-\", \"E+\", \"n\", \"i\", \"inf\", \"nan\", \"Inf\", \"NaN\", \"infinity\", \"p\", \"p1\", \"X\", \"B\", \"O\", \"T\", \"Z\", \"2001-12-14\", \"12:00:00\", \" \", \"99999999999999999999\"\
+        , \"18446744073709551615\"];\nfunction* texts() {\n  for (let length = 1; length <= 4; length += 1) {\n    for (let i = 0; i < NUMBER.length ** length; i += 1) {\n      let text = \"\";\n      for (let j = 0, rest = i; j < length; j += 1, rest\
+        \ = Math.floor(rest / NUMBER.length)) text = NUMBER[rest % NUMBER.length] + text;\n      yield text;\n    }\n  }\n  for (;;) yield soup(LONGER, 2, 7).trim();\n}\nconst listOf = (made, size, lineOf) => () => {\n  const batch = [];\n  while (batch.length\
+        \ < size) {\n    const { value: text } = made.next();\n    const line = lineOf(text);\n    const read = ours(`${head(\"one\")}probe:\\n- ${line}\\n`);\n    count(\"texts made\");\n    if (read !== null && read.length === 1 && Array.isArray(read[0].probe)\
+        \ && read[0].probe.length === 1) batch.push({ line, read: plain(read[0].probe[0]) });\n  }\n  return batch;\n};\nawait during(\"value\", 0.3, listOf(texts(), 4000, (text) => text), askList);\nawait during(\"key\", 0.3, listOf(texts(), 2000, (text)\
+        \ => `${text}: 1`), askList);\n\n// 2. Texts made of what YAML gives a meaning, by the character and by the word.\nconst CHARACTERS = [\" \", \" \", \" \", \":\", \":\", \"-\", \"-\", \"#\", \",\", \"[\", \"]\", \"{\", \"}\", \"&\", \"*\", \"!\"\
+        , \"|\", \">\", \"'\", \"\\\"\", \"%\", \"@\", \"?\", \"\\\\\", \"a\", \"b\", \"a\", \"b\", \"1\", \"0\", \"~\", \"<\", \"=\", \"\\t\", \"\\n\", \"\\n  \", \"\\n  \", \"\\n   \", \"\\r\", \"\\u00a0\", \"\\ufeff\", \"x\", \"n\", \"_\", \".\", \"\
+        `\", \"/\", \"\\u3000\", \"\xE9\"];\nconst WORDS = [\"a\", \"b\", \"c\", \"yes\", \"010\", \"1\", \"~\", \"null\", \"a b\", \"a: \", \"b: \", \"c: \", \"a: 1\", \"b: 2\", \"a:\", \"- \", \"- \", \"-\", \"\\n\", \"\\n  \", \"\\n  \", \"\\n  \",\
+        \ \"\\n    \", \"\\n    \", \"\\n   \", \"\\n      \", \" \", \"  \", \"\\t\", \"# c\", \" # c\", \"&x \", \"&x\", \"&y \", \"*x\", \"*y\", \"*x : \", \"<<: \", \"<<: *x\", \"<<: [*x, *y]\", \"!!str \", \"!!str\", \"!t \", \"! \", \"!!int \", \"\
+        '\", \"\\\"\", \"'a'\", \"\\\"b\\\"\", \"'a': \", \"\\\"b\\\": \", \"|\", \">\", \"|-\", \">+\", \"|2\", \">1-\", \"\\n\\n\", \"[\", \"]\", \"{\", \"}\", \", \", \",\", \": \", \":\", \"? \", \"?\", \"---\", \"...\", \"\\n---\\n\", \"\\n...\\n\"\
+        , \"%\", \"%YAML 1.1\", \"%TAG ! x\", \"\\\\\", \"\\\\\\n\", \"\\\\n\", \"\\r\\n\", \"\\u00a0\", \"=\", \"<<\", \"'' \", \"''\", \"\\\"\\\"\", \"\\\\x41\", \"\\\\/\", \"\\\\u00e9\"];\nlet made = 0;\n/** Lines as a manifest has them, each at an\
+        \ indentation of its own. */\nconst LINES = [\"a: 1\", \"b: 2\", \"c:\", \"d: &x\", \"e: *x\", \"- 1\", \"- a: 1\", \"-\", \"- - 1\", \"- |\", \"f: |\", \"g: >\", \"h: >-\", \"i: |+\", \"j: |2\", \"j: >1\", \"text\", \"text: more\", \"more text\"\
+        , \"# c\", \"\", \" \", \"   \", \"k: 'a\", \"b'\", \"l: \\\"a\", \"b\\\"\", \"c\\\\\", \"m: [1,\", \"2]\", \"[a, b]\", \"n: {a: 1,\", \"b: 2}\", \"{a: 1}\", \"<<: *x\", \"- *x\", \"- &x a\", \"- &x\", \"? a\", \"? - a\", \": b\", \": - b\", \"\
+        o: a # c\", \"p: a\", \"  q\", \"!!str r: s\", \"- !t\", \"- !t a\", \"...\", \"\\t\", \"\\t# c\", \"s:\\t1\", \"t: a\\t\", \"u: a:b\", \"v: a: b\", \"w: - a\", \"x : 1\", \"'y': 1\", \"\\\"z\\\" : 1\", \"*x : 1\", \"&y aa: 1\", \"- &y bb: 1\"\
+        , \"yes: no\", \"- a\\t\", \"-\\ta\", \"- # c\", \"|\", \">-\", \"'a'\", \"\\\"a\\\"\", \"''\", \"a: ''\", \"a: 1 2\", \"1: a\", \"- a:\", \"- - a: 1\", \"- ? a\"];\nconst lined = () => Array.from({ length: 1 + upTo(7) }, () => `${\" \".repeat(oneOf([0,\
+        \ 1, 2, 2, 2, 3, 4, 4, 4, 5, 6, 6, 8]))}${oneOf(LINES)}${oneOf([\"\\n\", \"\\n\", \"\\n\", \"\\n\", \"\\r\\n\"])}`).join(\"\");\nconst documentsOf = (make, size) => () => {\n  const batch = [];\n  while (batch.length < size) {\n    made += 1;\n\
+        \    const fragment = make();\n    const name = `p${made}`;\n    const text = `${head(name)}probe:${make === lined ? \"\\n\" : oneOf([\" \", \" \", \"\\n  \"])}${fragment}\\n`;\n    const read = ours(text);\n    count(\"documents made\");\n   \
+        \ if (read !== null && read.length > 0 && read[0].metadata?.name === name) batch.push({ name, text, shown: text.slice(head(name).length), read });\n  }\n  return batch;\n};\nawait during(\"characters\", 1, documentsOf(() => soup(CHARACTERS, 1,\
+        \ 9), 300), askDocuments);\nawait during(\"words\", 1, documentsOf(() => soup(WORDS, 2, 12), 300), askDocuments);\nawait during(\"lines\", 1, documentsOf(lined, 300), askDocuments);\n\nconsole.log(`COUNTS ${JSON.stringify(counts)}`);\nconsole.log(`DIFFERENCES\
+        \ ${differences.length}`);\nconst shortest = (list) => list.toSorted((a, b) => a.text.length - b.text.length);\nfor (const phase of [\"value\", \"key\", \"characters\", \"words\", \"lines\"]) {\n  const found = shortest(differences.filter((d) =>\
+        \ d.phase === phase));\n  console.log(`PHASE ${phase} ${found.length}`);\n  for (const d of found.slice(0, 400)) console.log(`DIFFERS ${JSON.stringify(d)}`);\n}\nfor (const phase of [\"characters\", \"words\", \"lines\"]) for (const r of shortest(refusals.filter((x)\
+        \ => x.phase === phase)).slice(0, 150)) console.log(`REFUSED ${JSON.stringify(r)}`);\nFUZZEND\n"
     - name: ask
       run: |
         kind create cluster --name reads --wait 120s > /tmp/kind.log 2>&1 || { cat /tmp/kind.log; exit 1; }
         kubectl version | head -3
-        node /tmp/fuzz.mjs kind-reads 3 40
-  seed-4:
+        node /tmp/fuzz.mjs kind-reads 13 45
+  seed-14:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -236,33 +251,178 @@ jobs:
         \ ?? []), object]);\n    const last = left.findLastIndex(({ name }) => printed.has(name));\n    for (const doc of left.slice(0, last + 1)) {\n      const theirs = printed.get(doc.name);\n      if (theirs === undefined) { count(`${phase}: refused\
         \ by kubectl`); continue; }\n      count(`${phase}: asked`);\n      if (!isDeepStrictEqual(theirs.map(compared), plain(doc.read.map(compared)))) differences.push({ phase, text: doc.shown, kubectl: theirs.map((o) => o.probe), ours: doc.read.map((o)\
         \ => o.probe) });\n    }\n    if (!refused) {\n      for (const doc of left.slice(last + 1)) differences.push({ phase, text: doc.shown, kubectl: \"NOT PRINTED\", ours: doc.read.map((o) => o.probe) });\n      return;\n    }\n    if (last + 1 < left.length)\
-        \ {\n      count(`${phase}: refused by kubectl`);\n      refusals.push({ text: left[last + 1].shown, said });\n    }\n    left = left.slice(last + 2);\n  }\n}\n\n/** Ask about scalars, many in one document's list. */\nasync function askList(phase,\
+        \ {\n      count(`${phase}: refused by kubectl`);\n      refusals.push({ phase, text: left[last + 1].shown, said });\n    }\n    left = left.slice(last + 2);\n  }\n}\n\n/** Ask about scalars, many in one document's list. */\nasync function askList(phase,\
         \ texts) {\n  if (texts.length === 0) return;\n  const { objects, refused, said } = await kubectl(`${head(\"list\")}probe:\\n${texts.map(({ line }) => `- ${line}\\n`).join(\"\")}`);\n  if (refused) {\n    if (texts.length === 1) { count(`${phase}:\
-        \ refused by kubectl`); refusals.push({ text: texts[0].line, said }); return; }\n    const half = texts.length >> 1;\n    await askList(phase, texts.slice(0, half));\n    await askList(phase, texts.slice(half));\n    return;\n  }\n  const theirs\
-        \ = objects[0].probe;\n  count(`${phase}: asked`, texts.length);\n  if (theirs.length !== texts.length) { differences.push({ phase, text: `${texts.length} items`, kubectl: theirs.length }); return; }\n  texts.forEach(({ line, read }, i) => {\n\
-        \    if (!isDeepStrictEqual(theirs[i], read)) differences.push({ phase, text: line, kubectl: theirs[i], ours: read });\n  });\n}\n\n/** Run `work` over what `next` gives, `lanes` at once, until it gives nothing or the time is up. */\nasync function\
-        \ during(phase, next, work, lanes = 5) {\n  const end = Date.now() + Number(seconds) * 1000;\n  const lane = async () => {\n    for (let batch = next(); batch !== null && Date.now() < end; batch = next()) await work(phase, batch);\n  };\n  const\
-        \ began = Date.now();\n  await Promise.all(Array.from({ length: lanes }, lane));\n  count(`${phase}: seconds`, Math.round((Date.now() - began) / 1000));\n}\n\n// 1. Every text of up to four of these characters, and longer ones by chance, as a value\
-        \ and as a key.\nconst NUMBER = [\"0\", \"1\", \"7\", \"8\", \"a\", \"b\", \"e\", \"f\", \"o\", \"x\", \"_\", \".\", \"+\", \"-\", \"E\", \":\"];\nconst LONGER = [...NUMBER, \"0\", \"1\", \"0x\", \"0b\", \"0o\", \"00\", \"+0\", \"-0\", \"-0b\"\
-        , \"-0x\", \"+0b\", \"e+\", \"e-\", \"E+\", \"n\", \"i\", \"inf\", \"nan\", \"Inf\", \"NaN\", \"infinity\", \"p\", \"p1\", \"X\", \"B\", \"O\", \"T\", \"Z\", \"2001-12-14\", \"12:00:00\", \" \", \"99999999999999999999\", \"18446744073709551615\"\
-        ];\nfunction* texts() {\n  for (let length = 1; length <= 4; length += 1) {\n    for (let i = 0; i < NUMBER.length ** length; i += 1) {\n      let text = \"\";\n      for (let j = 0, rest = i; j < length; j += 1, rest = Math.floor(rest / NUMBER.length))\
-        \ text = NUMBER[rest % NUMBER.length] + text;\n      yield text;\n    }\n  }\n  for (;;) yield soup(LONGER, 2, 7).trim();\n}\nconst listOf = (made, size, lineOf) => () => {\n  const batch = [];\n  while (batch.length < size) {\n    const { value:\
-        \ text } = made.next();\n    const line = lineOf(text);\n    const read = ours(`${head(\"one\")}probe:\\n- ${line}\\n`);\n    count(\"texts made\");\n    if (read !== null && read.length === 1 && Array.isArray(read[0].probe) && read[0].probe.length\
-        \ === 1) batch.push({ line, read: plain(read[0].probe[0]) });\n  }\n  return batch;\n};\nawait during(\"value\", listOf(texts(), 4000, (text) => text), askList);\nawait during(\"key\", listOf(texts(), 2000, (text) => `${text}: 1`), askList);\n\n\
-        // 2. Texts made of what YAML gives a meaning, by the character and by the word.\nconst CHARACTERS = [\" \", \" \", \" \", \":\", \":\", \"-\", \"-\", \"#\", \",\", \"[\", \"]\", \"{\", \"}\", \"&\", \"*\", \"!\", \"|\", \">\", \"'\", \"\\\"\"\
-        , \"%\", \"@\", \"?\", \"\\\\\", \"a\", \"b\", \"a\", \"b\", \"1\", \"0\", \"~\", \"<\", \"=\", \"\\t\", \"\\n\", \"\\n  \", \"\\n  \", \"\\n   \", \"\\r\", \"\\u00a0\", \"\\ufeff\", \"x\", \"n\", \"_\", \".\", \"`\", \"/\", \"\\u000b\", \"\\u000c\"\
-        , \"\\u3000\", \"\xE9\", \"\\u0001\", \"\\u007f\"];\nconst WORDS = [\"a\", \"b\", \"c\", \"yes\", \"010\", \"1\", \"~\", \"null\", \"a b\", \"a: \", \"b: \", \"c: \", \"a: 1\", \"b: 2\", \"a:\", \"- \", \"- \", \"-\", \"\\n\", \"\\n  \", \"\\n\
-        \  \", \"\\n  \", \"\\n    \", \"\\n    \", \"\\n   \", \"\\n      \", \" \", \"  \", \"\\t\", \"# c\", \" # c\", \"&x \", \"&x\", \"&y \", \"*x\", \"*y\", \"*x : \", \"<<: \", \"<<: *x\", \"<<: [*x, *y]\", \"!!str \", \"!!str\", \"!t \", \"! \"\
-        , \"!!int \", \"'\", \"\\\"\", \"'a'\", \"\\\"b\\\"\", \"'a': \", \"\\\"b\\\": \", \"|\", \">\", \"|-\", \">+\", \"|2\", \">1-\", \"\\n\\n\", \"[\", \"]\", \"{\", \"}\", \", \", \",\", \": \", \":\", \"? \", \"?\", \"---\", \"...\", \"\\n---\\\
-        n\", \"\\n...\\n\", \"%\", \"%YAML 1.1\", \"%TAG ! x\", \"\\\\\", \"\\\\\\n\", \"\\\\n\", \"\\r\\n\", \"\\u00a0\", \"=\", \"<<\", \"'' \", \"''\", \"\\\"\\\"\", \"\\\\x41\", \"\\\\/\", \"\\\\u00e9\"];\nlet made = 0;\nconst documentsOf = (alphabet,\
-        \ least, most, size) => () => {\n  const batch = [];\n  while (batch.length < size) {\n    made += 1;\n    const fragment = soup(alphabet, least, most);\n    const name = `p${made}`;\n    const text = `${head(name)}probe:${oneOf([\" \", \" \",\
-        \ \"\\n  \"])}${fragment}\\n`;\n    const read = ours(text);\n    count(\"documents made\");\n    if (read !== null && read.length > 0 && read[0].metadata?.name === name) batch.push({ name, text, shown: text.slice(head(name).length), read });\n\
-        \  }\n  return batch;\n};\nawait during(\"characters\", documentsOf(CHARACTERS, 1, 9, 300), askDocuments);\nawait during(\"words\", documentsOf(WORDS, 2, 12, 300), askDocuments);\n\nconsole.log(`COUNTS ${JSON.stringify(counts)}`);\nconsole.log(`DIFFERENCES\
-        \ ${differences.length}`);\nconst shortest = (list) => list.toSorted((a, b) => a.text.length - b.text.length);\nfor (const phase of [\"value\", \"key\", \"characters\", \"words\"]) {\n  const found = shortest(differences.filter((d) => d.phase ===\
-        \ phase));\n  console.log(`PHASE ${phase} ${found.length}`);\n  for (const d of found.slice(0, 120)) console.log(`DIFFERS ${JSON.stringify(d)}`);\n}\nfor (const r of shortest(refusals).slice(0, 60)) console.log(`REFUSED ${JSON.stringify(r)}`);\n\
-        FUZZEND\n"
+        \ refused by kubectl`); refusals.push({ phase, text: texts[0].line, said }); return; }\n    const half = texts.length >> 1;\n    await askList(phase, texts.slice(0, half));\n    await askList(phase, texts.slice(half));\n    return;\n  }\n  const\
+        \ theirs = objects[0].probe;\n  count(`${phase}: asked`, texts.length);\n  if (theirs.length !== texts.length) { differences.push({ phase, text: `${texts.length} items`, kubectl: theirs.length }); return; }\n  texts.forEach(({ line, read }, i)\
+        \ => {\n    if (!isDeepStrictEqual(theirs[i], read)) differences.push({ phase, text: line, kubectl: theirs[i], ours: read });\n  });\n}\n\n/** Run `work` over what `next` gives, `lanes` at once, until it gives nothing or the time is up. */\nasync\
+        \ function during(phase, share, next, work, lanes = 5) {\n  const end = Date.now() + Number(seconds) * share * 1000;\n  const lane = async () => {\n    for (let batch = next(); batch !== null && Date.now() < end; batch = next()) await work(phase,\
+        \ batch);\n  };\n  const began = Date.now();\n  await Promise.all(Array.from({ length: lanes }, lane));\n  count(`${phase}: seconds`, Math.round((Date.now() - began) / 1000));\n}\n\n// 1. Every text of up to four of these characters, and longer\
+        \ ones by chance, as a value and as a key.\nconst NUMBER = [\"0\", \"1\", \"7\", \"8\", \"a\", \"b\", \"e\", \"f\", \"o\", \"x\", \"_\", \".\", \"+\", \"-\", \"E\", \":\"];\nconst LONGER = [...NUMBER, \"0\", \"1\", \"0x\", \"0b\", \"0o\", \"00\"\
+        , \"+0\", \"-0\", \"-0b\", \"-0x\", \"+0b\", \"e+\", \"e-\", \"E+\", \"n\", \"i\", \"inf\", \"nan\", \"Inf\", \"NaN\", \"infinity\", \"p\", \"p1\", \"X\", \"B\", \"O\", \"T\", \"Z\", \"2001-12-14\", \"12:00:00\", \" \", \"99999999999999999999\"\
+        , \"18446744073709551615\"];\nfunction* texts() {\n  for (let length = 1; length <= 4; length += 1) {\n    for (let i = 0; i < NUMBER.length ** length; i += 1) {\n      let text = \"\";\n      for (let j = 0, rest = i; j < length; j += 1, rest\
+        \ = Math.floor(rest / NUMBER.length)) text = NUMBER[rest % NUMBER.length] + text;\n      yield text;\n    }\n  }\n  for (;;) yield soup(LONGER, 2, 7).trim();\n}\nconst listOf = (made, size, lineOf) => () => {\n  const batch = [];\n  while (batch.length\
+        \ < size) {\n    const { value: text } = made.next();\n    const line = lineOf(text);\n    const read = ours(`${head(\"one\")}probe:\\n- ${line}\\n`);\n    count(\"texts made\");\n    if (read !== null && read.length === 1 && Array.isArray(read[0].probe)\
+        \ && read[0].probe.length === 1) batch.push({ line, read: plain(read[0].probe[0]) });\n  }\n  return batch;\n};\nawait during(\"value\", 0.3, listOf(texts(), 4000, (text) => text), askList);\nawait during(\"key\", 0.3, listOf(texts(), 2000, (text)\
+        \ => `${text}: 1`), askList);\n\n// 2. Texts made of what YAML gives a meaning, by the character and by the word.\nconst CHARACTERS = [\" \", \" \", \" \", \":\", \":\", \"-\", \"-\", \"#\", \",\", \"[\", \"]\", \"{\", \"}\", \"&\", \"*\", \"!\"\
+        , \"|\", \">\", \"'\", \"\\\"\", \"%\", \"@\", \"?\", \"\\\\\", \"a\", \"b\", \"a\", \"b\", \"1\", \"0\", \"~\", \"<\", \"=\", \"\\t\", \"\\n\", \"\\n  \", \"\\n  \", \"\\n   \", \"\\r\", \"\\u00a0\", \"\\ufeff\", \"x\", \"n\", \"_\", \".\", \"\
+        `\", \"/\", \"\\u3000\", \"\xE9\"];\nconst WORDS = [\"a\", \"b\", \"c\", \"yes\", \"010\", \"1\", \"~\", \"null\", \"a b\", \"a: \", \"b: \", \"c: \", \"a: 1\", \"b: 2\", \"a:\", \"- \", \"- \", \"-\", \"\\n\", \"\\n  \", \"\\n  \", \"\\n  \",\
+        \ \"\\n    \", \"\\n    \", \"\\n   \", \"\\n      \", \" \", \"  \", \"\\t\", \"# c\", \" # c\", \"&x \", \"&x\", \"&y \", \"*x\", \"*y\", \"*x : \", \"<<: \", \"<<: *x\", \"<<: [*x, *y]\", \"!!str \", \"!!str\", \"!t \", \"! \", \"!!int \", \"\
+        '\", \"\\\"\", \"'a'\", \"\\\"b\\\"\", \"'a': \", \"\\\"b\\\": \", \"|\", \">\", \"|-\", \">+\", \"|2\", \">1-\", \"\\n\\n\", \"[\", \"]\", \"{\", \"}\", \", \", \",\", \": \", \":\", \"? \", \"?\", \"---\", \"...\", \"\\n---\\n\", \"\\n...\\n\"\
+        , \"%\", \"%YAML 1.1\", \"%TAG ! x\", \"\\\\\", \"\\\\\\n\", \"\\\\n\", \"\\r\\n\", \"\\u00a0\", \"=\", \"<<\", \"'' \", \"''\", \"\\\"\\\"\", \"\\\\x41\", \"\\\\/\", \"\\\\u00e9\"];\nlet made = 0;\n/** Lines as a manifest has them, each at an\
+        \ indentation of its own. */\nconst LINES = [\"a: 1\", \"b: 2\", \"c:\", \"d: &x\", \"e: *x\", \"- 1\", \"- a: 1\", \"-\", \"- - 1\", \"- |\", \"f: |\", \"g: >\", \"h: >-\", \"i: |+\", \"j: |2\", \"j: >1\", \"text\", \"text: more\", \"more text\"\
+        , \"# c\", \"\", \" \", \"   \", \"k: 'a\", \"b'\", \"l: \\\"a\", \"b\\\"\", \"c\\\\\", \"m: [1,\", \"2]\", \"[a, b]\", \"n: {a: 1,\", \"b: 2}\", \"{a: 1}\", \"<<: *x\", \"- *x\", \"- &x a\", \"- &x\", \"? a\", \"? - a\", \": b\", \": - b\", \"\
+        o: a # c\", \"p: a\", \"  q\", \"!!str r: s\", \"- !t\", \"- !t a\", \"...\", \"\\t\", \"\\t# c\", \"s:\\t1\", \"t: a\\t\", \"u: a:b\", \"v: a: b\", \"w: - a\", \"x : 1\", \"'y': 1\", \"\\\"z\\\" : 1\", \"*x : 1\", \"&y aa: 1\", \"- &y bb: 1\"\
+        , \"yes: no\", \"- a\\t\", \"-\\ta\", \"- # c\", \"|\", \">-\", \"'a'\", \"\\\"a\\\"\", \"''\", \"a: ''\", \"a: 1 2\", \"1: a\", \"- a:\", \"- - a: 1\", \"- ? a\"];\nconst lined = () => Array.from({ length: 1 + upTo(7) }, () => `${\" \".repeat(oneOf([0,\
+        \ 1, 2, 2, 2, 3, 4, 4, 4, 5, 6, 6, 8]))}${oneOf(LINES)}${oneOf([\"\\n\", \"\\n\", \"\\n\", \"\\n\", \"\\r\\n\"])}`).join(\"\");\nconst documentsOf = (make, size) => () => {\n  const batch = [];\n  while (batch.length < size) {\n    made += 1;\n\
+        \    const fragment = make();\n    const name = `p${made}`;\n    const text = `${head(name)}probe:${make === lined ? \"\\n\" : oneOf([\" \", \" \", \"\\n  \"])}${fragment}\\n`;\n    const read = ours(text);\n    count(\"documents made\");\n   \
+        \ if (read !== null && read.length > 0 && read[0].metadata?.name === name) batch.push({ name, text, shown: text.slice(head(name).length), read });\n  }\n  return batch;\n};\nawait during(\"characters\", 1, documentsOf(() => soup(CHARACTERS, 1,\
+        \ 9), 300), askDocuments);\nawait during(\"words\", 1, documentsOf(() => soup(WORDS, 2, 12), 300), askDocuments);\nawait during(\"lines\", 1, documentsOf(lined, 300), askDocuments);\n\nconsole.log(`COUNTS ${JSON.stringify(counts)}`);\nconsole.log(`DIFFERENCES\
+        \ ${differences.length}`);\nconst shortest = (list) => list.toSorted((a, b) => a.text.length - b.text.length);\nfor (const phase of [\"value\", \"key\", \"characters\", \"words\", \"lines\"]) {\n  const found = shortest(differences.filter((d) =>\
+        \ d.phase === phase));\n  console.log(`PHASE ${phase} ${found.length}`);\n  for (const d of found.slice(0, 400)) console.log(`DIFFERS ${JSON.stringify(d)}`);\n}\nfor (const phase of [\"characters\", \"words\", \"lines\"]) for (const r of shortest(refusals.filter((x)\
+        \ => x.phase === phase)).slice(0, 150)) console.log(`REFUSED ${JSON.stringify(r)}`);\nFUZZEND\n"
     - name: ask
       run: |
         kind create cluster --name reads --wait 120s > /tmp/kind.log 2>&1 || { cat /tmp/kind.log; exit 1; }
         kubectl version | head -3
-        node /tmp/fuzz.mjs kind-reads 4 40
+        node /tmp/fuzz.mjs kind-reads 14 45
+  seed-15:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: write
+      run: "cat > /tmp/fuzz.mjs <<'FUZZEND'\n// Asks kubectl about generated texts that cluster k8s reads, and prints each it reads otherwise.\n//   node fuzz.mjs <context> <seed> <seconds a phase>\nimport { execFile } from \"node:child_process\";\nimport\
+        \ { isDeepStrictEqual } from \"node:util\";\n\nconst ROOT = process.env.GITHUB_WORKSPACE ?? \"/home/user/cloister-pc\";\nconst { manifestObjects } = await import(`${ROOT}/cli/lib/cluster/manifest-objects.mjs`);\nconst [context, seed = \"1\", seconds\
+        \ = \"30\"] = process.argv.slice(2);\n\n/** mulberry32: a number from 0 to 1, the same ones for a seed. */\nlet state = Number(seed) >>> 0;\nconst random = () => {\n  state = (state + 0x6d2b79f5) >>> 0;\n  let t = state;\n  t = Math.imul(t ^ (t\
+        \ >>> 15), t | 1);\n  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);\n  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;\n};\nconst upTo = (n) => Math.floor(random() * n);\nconst oneOf = (list) => list[upTo(list.length)];\nconst soup = (alphabet, least,\
+        \ most) => Array.from({ length: least + upTo(most - least + 1) }, () => oneOf(alphabet)).join(\"\");\n\nconst head = (name) => `apiVersion: v1\\nkind: ConfigMap\\nmetadata:\\n  name: ${name}\\n`;\nconst ours = (text) => {\n  try { return manifestObjects(text,\
+        \ \"m\"); } catch { return null; }\n};\nconst plain = (value) => JSON.parse(JSON.stringify(value));\n/** What of an object is compared: kubectl adds a namespace to its metadata. */\nconst compared = ({ metadata, ...rest }) => ({ ...rest, name:\
+        \ metadata?.name });\n\nconst kubectl = (text) => new Promise((resolve) => {\n  const child = execFile(process.env.KUBECTL ?? \"kubectl\", [\"--context\", context, \"create\", \"--dry-run=client\", \"--validate=false\", \"-o\", \"json\", \"-f\"\
+        , \"-\"],\n    { timeout: 120_000, maxBuffer: 2 ** 30 }, (error, stdout, stderr) => {\n      const objects = stdout.split(/(?<=^\\}\\n)/m).filter((t) => t !== \"\").map((t) => JSON.parse(t));\n      resolve({ objects, refused: error !== null, said:\
+        \ stderr.trim().slice(0, 300) });\n    });\n  child.stdin.on(\"error\", () => {});\n  child.stdin.end(text);\n});\n\nconst counts = {};\nconst count = (what, n = 1) => { counts[what] = (counts[what] ?? 0) + n; };\nconst differences = [];\nconst\
+        \ refusals = [];\n\n/** Ask about documents, each `{ name, text, read }`. What kubectl refuses ends its reading of the rest, which are asked again. */\nasync function askDocuments(phase, docs) {\n  let left = docs;\n  while (left.length > 0) {\n\
+        \    const { objects, refused, said } = await kubectl(left.map(({ text }) => text).join(\"---\\n\"));\n    const printed = new Map();\n    for (const object of objects) printed.set(object.metadata?.name, [...(printed.get(object.metadata?.name)\
+        \ ?? []), object]);\n    const last = left.findLastIndex(({ name }) => printed.has(name));\n    for (const doc of left.slice(0, last + 1)) {\n      const theirs = printed.get(doc.name);\n      if (theirs === undefined) { count(`${phase}: refused\
+        \ by kubectl`); continue; }\n      count(`${phase}: asked`);\n      if (!isDeepStrictEqual(theirs.map(compared), plain(doc.read.map(compared)))) differences.push({ phase, text: doc.shown, kubectl: theirs.map((o) => o.probe), ours: doc.read.map((o)\
+        \ => o.probe) });\n    }\n    if (!refused) {\n      for (const doc of left.slice(last + 1)) differences.push({ phase, text: doc.shown, kubectl: \"NOT PRINTED\", ours: doc.read.map((o) => o.probe) });\n      return;\n    }\n    if (last + 1 < left.length)\
+        \ {\n      count(`${phase}: refused by kubectl`);\n      refusals.push({ phase, text: left[last + 1].shown, said });\n    }\n    left = left.slice(last + 2);\n  }\n}\n\n/** Ask about scalars, many in one document's list. */\nasync function askList(phase,\
+        \ texts) {\n  if (texts.length === 0) return;\n  const { objects, refused, said } = await kubectl(`${head(\"list\")}probe:\\n${texts.map(({ line }) => `- ${line}\\n`).join(\"\")}`);\n  if (refused) {\n    if (texts.length === 1) { count(`${phase}:\
+        \ refused by kubectl`); refusals.push({ phase, text: texts[0].line, said }); return; }\n    const half = texts.length >> 1;\n    await askList(phase, texts.slice(0, half));\n    await askList(phase, texts.slice(half));\n    return;\n  }\n  const\
+        \ theirs = objects[0].probe;\n  count(`${phase}: asked`, texts.length);\n  if (theirs.length !== texts.length) { differences.push({ phase, text: `${texts.length} items`, kubectl: theirs.length }); return; }\n  texts.forEach(({ line, read }, i)\
+        \ => {\n    if (!isDeepStrictEqual(theirs[i], read)) differences.push({ phase, text: line, kubectl: theirs[i], ours: read });\n  });\n}\n\n/** Run `work` over what `next` gives, `lanes` at once, until it gives nothing or the time is up. */\nasync\
+        \ function during(phase, share, next, work, lanes = 5) {\n  const end = Date.now() + Number(seconds) * share * 1000;\n  const lane = async () => {\n    for (let batch = next(); batch !== null && Date.now() < end; batch = next()) await work(phase,\
+        \ batch);\n  };\n  const began = Date.now();\n  await Promise.all(Array.from({ length: lanes }, lane));\n  count(`${phase}: seconds`, Math.round((Date.now() - began) / 1000));\n}\n\n// 1. Every text of up to four of these characters, and longer\
+        \ ones by chance, as a value and as a key.\nconst NUMBER = [\"0\", \"1\", \"7\", \"8\", \"a\", \"b\", \"e\", \"f\", \"o\", \"x\", \"_\", \".\", \"+\", \"-\", \"E\", \":\"];\nconst LONGER = [...NUMBER, \"0\", \"1\", \"0x\", \"0b\", \"0o\", \"00\"\
+        , \"+0\", \"-0\", \"-0b\", \"-0x\", \"+0b\", \"e+\", \"e-\", \"E+\", \"n\", \"i\", \"inf\", \"nan\", \"Inf\", \"NaN\", \"infinity\", \"p\", \"p1\", \"X\", \"B\", \"O\", \"T\", \"Z\", \"2001-12-14\", \"12:00:00\", \" \", \"99999999999999999999\"\
+        , \"18446744073709551615\"];\nfunction* texts() {\n  for (let length = 1; length <= 4; length += 1) {\n    for (let i = 0; i < NUMBER.length ** length; i += 1) {\n      let text = \"\";\n      for (let j = 0, rest = i; j < length; j += 1, rest\
+        \ = Math.floor(rest / NUMBER.length)) text = NUMBER[rest % NUMBER.length] + text;\n      yield text;\n    }\n  }\n  for (;;) yield soup(LONGER, 2, 7).trim();\n}\nconst listOf = (made, size, lineOf) => () => {\n  const batch = [];\n  while (batch.length\
+        \ < size) {\n    const { value: text } = made.next();\n    const line = lineOf(text);\n    const read = ours(`${head(\"one\")}probe:\\n- ${line}\\n`);\n    count(\"texts made\");\n    if (read !== null && read.length === 1 && Array.isArray(read[0].probe)\
+        \ && read[0].probe.length === 1) batch.push({ line, read: plain(read[0].probe[0]) });\n  }\n  return batch;\n};\nawait during(\"value\", 0.3, listOf(texts(), 4000, (text) => text), askList);\nawait during(\"key\", 0.3, listOf(texts(), 2000, (text)\
+        \ => `${text}: 1`), askList);\n\n// 2. Texts made of what YAML gives a meaning, by the character and by the word.\nconst CHARACTERS = [\" \", \" \", \" \", \":\", \":\", \"-\", \"-\", \"#\", \",\", \"[\", \"]\", \"{\", \"}\", \"&\", \"*\", \"!\"\
+        , \"|\", \">\", \"'\", \"\\\"\", \"%\", \"@\", \"?\", \"\\\\\", \"a\", \"b\", \"a\", \"b\", \"1\", \"0\", \"~\", \"<\", \"=\", \"\\t\", \"\\n\", \"\\n  \", \"\\n  \", \"\\n   \", \"\\r\", \"\\u00a0\", \"\\ufeff\", \"x\", \"n\", \"_\", \".\", \"\
+        `\", \"/\", \"\\u3000\", \"\xE9\"];\nconst WORDS = [\"a\", \"b\", \"c\", \"yes\", \"010\", \"1\", \"~\", \"null\", \"a b\", \"a: \", \"b: \", \"c: \", \"a: 1\", \"b: 2\", \"a:\", \"- \", \"- \", \"-\", \"\\n\", \"\\n  \", \"\\n  \", \"\\n  \",\
+        \ \"\\n    \", \"\\n    \", \"\\n   \", \"\\n      \", \" \", \"  \", \"\\t\", \"# c\", \" # c\", \"&x \", \"&x\", \"&y \", \"*x\", \"*y\", \"*x : \", \"<<: \", \"<<: *x\", \"<<: [*x, *y]\", \"!!str \", \"!!str\", \"!t \", \"! \", \"!!int \", \"\
+        '\", \"\\\"\", \"'a'\", \"\\\"b\\\"\", \"'a': \", \"\\\"b\\\": \", \"|\", \">\", \"|-\", \">+\", \"|2\", \">1-\", \"\\n\\n\", \"[\", \"]\", \"{\", \"}\", \", \", \",\", \": \", \":\", \"? \", \"?\", \"---\", \"...\", \"\\n---\\n\", \"\\n...\\n\"\
+        , \"%\", \"%YAML 1.1\", \"%TAG ! x\", \"\\\\\", \"\\\\\\n\", \"\\\\n\", \"\\r\\n\", \"\\u00a0\", \"=\", \"<<\", \"'' \", \"''\", \"\\\"\\\"\", \"\\\\x41\", \"\\\\/\", \"\\\\u00e9\"];\nlet made = 0;\n/** Lines as a manifest has them, each at an\
+        \ indentation of its own. */\nconst LINES = [\"a: 1\", \"b: 2\", \"c:\", \"d: &x\", \"e: *x\", \"- 1\", \"- a: 1\", \"-\", \"- - 1\", \"- |\", \"f: |\", \"g: >\", \"h: >-\", \"i: |+\", \"j: |2\", \"j: >1\", \"text\", \"text: more\", \"more text\"\
+        , \"# c\", \"\", \" \", \"   \", \"k: 'a\", \"b'\", \"l: \\\"a\", \"b\\\"\", \"c\\\\\", \"m: [1,\", \"2]\", \"[a, b]\", \"n: {a: 1,\", \"b: 2}\", \"{a: 1}\", \"<<: *x\", \"- *x\", \"- &x a\", \"- &x\", \"? a\", \"? - a\", \": b\", \": - b\", \"\
+        o: a # c\", \"p: a\", \"  q\", \"!!str r: s\", \"- !t\", \"- !t a\", \"...\", \"\\t\", \"\\t# c\", \"s:\\t1\", \"t: a\\t\", \"u: a:b\", \"v: a: b\", \"w: - a\", \"x : 1\", \"'y': 1\", \"\\\"z\\\" : 1\", \"*x : 1\", \"&y aa: 1\", \"- &y bb: 1\"\
+        , \"yes: no\", \"- a\\t\", \"-\\ta\", \"- # c\", \"|\", \">-\", \"'a'\", \"\\\"a\\\"\", \"''\", \"a: ''\", \"a: 1 2\", \"1: a\", \"- a:\", \"- - a: 1\", \"- ? a\"];\nconst lined = () => Array.from({ length: 1 + upTo(7) }, () => `${\" \".repeat(oneOf([0,\
+        \ 1, 2, 2, 2, 3, 4, 4, 4, 5, 6, 6, 8]))}${oneOf(LINES)}${oneOf([\"\\n\", \"\\n\", \"\\n\", \"\\n\", \"\\r\\n\"])}`).join(\"\");\nconst documentsOf = (make, size) => () => {\n  const batch = [];\n  while (batch.length < size) {\n    made += 1;\n\
+        \    const fragment = make();\n    const name = `p${made}`;\n    const text = `${head(name)}probe:${make === lined ? \"\\n\" : oneOf([\" \", \" \", \"\\n  \"])}${fragment}\\n`;\n    const read = ours(text);\n    count(\"documents made\");\n   \
+        \ if (read !== null && read.length > 0 && read[0].metadata?.name === name) batch.push({ name, text, shown: text.slice(head(name).length), read });\n  }\n  return batch;\n};\nawait during(\"characters\", 1, documentsOf(() => soup(CHARACTERS, 1,\
+        \ 9), 300), askDocuments);\nawait during(\"words\", 1, documentsOf(() => soup(WORDS, 2, 12), 300), askDocuments);\nawait during(\"lines\", 1, documentsOf(lined, 300), askDocuments);\n\nconsole.log(`COUNTS ${JSON.stringify(counts)}`);\nconsole.log(`DIFFERENCES\
+        \ ${differences.length}`);\nconst shortest = (list) => list.toSorted((a, b) => a.text.length - b.text.length);\nfor (const phase of [\"value\", \"key\", \"characters\", \"words\", \"lines\"]) {\n  const found = shortest(differences.filter((d) =>\
+        \ d.phase === phase));\n  console.log(`PHASE ${phase} ${found.length}`);\n  for (const d of found.slice(0, 400)) console.log(`DIFFERS ${JSON.stringify(d)}`);\n}\nfor (const phase of [\"characters\", \"words\", \"lines\"]) for (const r of shortest(refusals.filter((x)\
+        \ => x.phase === phase)).slice(0, 150)) console.log(`REFUSED ${JSON.stringify(r)}`);\nFUZZEND\n"
+    - name: ask
+      run: |
+        kind create cluster --name reads --wait 120s > /tmp/kind.log 2>&1 || { cat /tmp/kind.log; exit 1; }
+        kubectl version | head -3
+        node /tmp/fuzz.mjs kind-reads 15 45
+  seed-16:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: write
+      run: "cat > /tmp/fuzz.mjs <<'FUZZEND'\n// Asks kubectl about generated texts that cluster k8s reads, and prints each it reads otherwise.\n//   node fuzz.mjs <context> <seed> <seconds a phase>\nimport { execFile } from \"node:child_process\";\nimport\
+        \ { isDeepStrictEqual } from \"node:util\";\n\nconst ROOT = process.env.GITHUB_WORKSPACE ?? \"/home/user/cloister-pc\";\nconst { manifestObjects } = await import(`${ROOT}/cli/lib/cluster/manifest-objects.mjs`);\nconst [context, seed = \"1\", seconds\
+        \ = \"30\"] = process.argv.slice(2);\n\n/** mulberry32: a number from 0 to 1, the same ones for a seed. */\nlet state = Number(seed) >>> 0;\nconst random = () => {\n  state = (state + 0x6d2b79f5) >>> 0;\n  let t = state;\n  t = Math.imul(t ^ (t\
+        \ >>> 15), t | 1);\n  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);\n  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;\n};\nconst upTo = (n) => Math.floor(random() * n);\nconst oneOf = (list) => list[upTo(list.length)];\nconst soup = (alphabet, least,\
+        \ most) => Array.from({ length: least + upTo(most - least + 1) }, () => oneOf(alphabet)).join(\"\");\n\nconst head = (name) => `apiVersion: v1\\nkind: ConfigMap\\nmetadata:\\n  name: ${name}\\n`;\nconst ours = (text) => {\n  try { return manifestObjects(text,\
+        \ \"m\"); } catch { return null; }\n};\nconst plain = (value) => JSON.parse(JSON.stringify(value));\n/** What of an object is compared: kubectl adds a namespace to its metadata. */\nconst compared = ({ metadata, ...rest }) => ({ ...rest, name:\
+        \ metadata?.name });\n\nconst kubectl = (text) => new Promise((resolve) => {\n  const child = execFile(process.env.KUBECTL ?? \"kubectl\", [\"--context\", context, \"create\", \"--dry-run=client\", \"--validate=false\", \"-o\", \"json\", \"-f\"\
+        , \"-\"],\n    { timeout: 120_000, maxBuffer: 2 ** 30 }, (error, stdout, stderr) => {\n      const objects = stdout.split(/(?<=^\\}\\n)/m).filter((t) => t !== \"\").map((t) => JSON.parse(t));\n      resolve({ objects, refused: error !== null, said:\
+        \ stderr.trim().slice(0, 300) });\n    });\n  child.stdin.on(\"error\", () => {});\n  child.stdin.end(text);\n});\n\nconst counts = {};\nconst count = (what, n = 1) => { counts[what] = (counts[what] ?? 0) + n; };\nconst differences = [];\nconst\
+        \ refusals = [];\n\n/** Ask about documents, each `{ name, text, read }`. What kubectl refuses ends its reading of the rest, which are asked again. */\nasync function askDocuments(phase, docs) {\n  let left = docs;\n  while (left.length > 0) {\n\
+        \    const { objects, refused, said } = await kubectl(left.map(({ text }) => text).join(\"---\\n\"));\n    const printed = new Map();\n    for (const object of objects) printed.set(object.metadata?.name, [...(printed.get(object.metadata?.name)\
+        \ ?? []), object]);\n    const last = left.findLastIndex(({ name }) => printed.has(name));\n    for (const doc of left.slice(0, last + 1)) {\n      const theirs = printed.get(doc.name);\n      if (theirs === undefined) { count(`${phase}: refused\
+        \ by kubectl`); continue; }\n      count(`${phase}: asked`);\n      if (!isDeepStrictEqual(theirs.map(compared), plain(doc.read.map(compared)))) differences.push({ phase, text: doc.shown, kubectl: theirs.map((o) => o.probe), ours: doc.read.map((o)\
+        \ => o.probe) });\n    }\n    if (!refused) {\n      for (const doc of left.slice(last + 1)) differences.push({ phase, text: doc.shown, kubectl: \"NOT PRINTED\", ours: doc.read.map((o) => o.probe) });\n      return;\n    }\n    if (last + 1 < left.length)\
+        \ {\n      count(`${phase}: refused by kubectl`);\n      refusals.push({ phase, text: left[last + 1].shown, said });\n    }\n    left = left.slice(last + 2);\n  }\n}\n\n/** Ask about scalars, many in one document's list. */\nasync function askList(phase,\
+        \ texts) {\n  if (texts.length === 0) return;\n  const { objects, refused, said } = await kubectl(`${head(\"list\")}probe:\\n${texts.map(({ line }) => `- ${line}\\n`).join(\"\")}`);\n  if (refused) {\n    if (texts.length === 1) { count(`${phase}:\
+        \ refused by kubectl`); refusals.push({ phase, text: texts[0].line, said }); return; }\n    const half = texts.length >> 1;\n    await askList(phase, texts.slice(0, half));\n    await askList(phase, texts.slice(half));\n    return;\n  }\n  const\
+        \ theirs = objects[0].probe;\n  count(`${phase}: asked`, texts.length);\n  if (theirs.length !== texts.length) { differences.push({ phase, text: `${texts.length} items`, kubectl: theirs.length }); return; }\n  texts.forEach(({ line, read }, i)\
+        \ => {\n    if (!isDeepStrictEqual(theirs[i], read)) differences.push({ phase, text: line, kubectl: theirs[i], ours: read });\n  });\n}\n\n/** Run `work` over what `next` gives, `lanes` at once, until it gives nothing or the time is up. */\nasync\
+        \ function during(phase, share, next, work, lanes = 5) {\n  const end = Date.now() + Number(seconds) * share * 1000;\n  const lane = async () => {\n    for (let batch = next(); batch !== null && Date.now() < end; batch = next()) await work(phase,\
+        \ batch);\n  };\n  const began = Date.now();\n  await Promise.all(Array.from({ length: lanes }, lane));\n  count(`${phase}: seconds`, Math.round((Date.now() - began) / 1000));\n}\n\n// 1. Every text of up to four of these characters, and longer\
+        \ ones by chance, as a value and as a key.\nconst NUMBER = [\"0\", \"1\", \"7\", \"8\", \"a\", \"b\", \"e\", \"f\", \"o\", \"x\", \"_\", \".\", \"+\", \"-\", \"E\", \":\"];\nconst LONGER = [...NUMBER, \"0\", \"1\", \"0x\", \"0b\", \"0o\", \"00\"\
+        , \"+0\", \"-0\", \"-0b\", \"-0x\", \"+0b\", \"e+\", \"e-\", \"E+\", \"n\", \"i\", \"inf\", \"nan\", \"Inf\", \"NaN\", \"infinity\", \"p\", \"p1\", \"X\", \"B\", \"O\", \"T\", \"Z\", \"2001-12-14\", \"12:00:00\", \" \", \"99999999999999999999\"\
+        , \"18446744073709551615\"];\nfunction* texts() {\n  for (let length = 1; length <= 4; length += 1) {\n    for (let i = 0; i < NUMBER.length ** length; i += 1) {\n      let text = \"\";\n      for (let j = 0, rest = i; j < length; j += 1, rest\
+        \ = Math.floor(rest / NUMBER.length)) text = NUMBER[rest % NUMBER.length] + text;\n      yield text;\n    }\n  }\n  for (;;) yield soup(LONGER, 2, 7).trim();\n}\nconst listOf = (made, size, lineOf) => () => {\n  const batch = [];\n  while (batch.length\
+        \ < size) {\n    const { value: text } = made.next();\n    const line = lineOf(text);\n    const read = ours(`${head(\"one\")}probe:\\n- ${line}\\n`);\n    count(\"texts made\");\n    if (read !== null && read.length === 1 && Array.isArray(read[0].probe)\
+        \ && read[0].probe.length === 1) batch.push({ line, read: plain(read[0].probe[0]) });\n  }\n  return batch;\n};\nawait during(\"value\", 0.3, listOf(texts(), 4000, (text) => text), askList);\nawait during(\"key\", 0.3, listOf(texts(), 2000, (text)\
+        \ => `${text}: 1`), askList);\n\n// 2. Texts made of what YAML gives a meaning, by the character and by the word.\nconst CHARACTERS = [\" \", \" \", \" \", \":\", \":\", \"-\", \"-\", \"#\", \",\", \"[\", \"]\", \"{\", \"}\", \"&\", \"*\", \"!\"\
+        , \"|\", \">\", \"'\", \"\\\"\", \"%\", \"@\", \"?\", \"\\\\\", \"a\", \"b\", \"a\", \"b\", \"1\", \"0\", \"~\", \"<\", \"=\", \"\\t\", \"\\n\", \"\\n  \", \"\\n  \", \"\\n   \", \"\\r\", \"\\u00a0\", \"\\ufeff\", \"x\", \"n\", \"_\", \".\", \"\
+        `\", \"/\", \"\\u3000\", \"\xE9\"];\nconst WORDS = [\"a\", \"b\", \"c\", \"yes\", \"010\", \"1\", \"~\", \"null\", \"a b\", \"a: \", \"b: \", \"c: \", \"a: 1\", \"b: 2\", \"a:\", \"- \", \"- \", \"-\", \"\\n\", \"\\n  \", \"\\n  \", \"\\n  \",\
+        \ \"\\n    \", \"\\n    \", \"\\n   \", \"\\n      \", \" \", \"  \", \"\\t\", \"# c\", \" # c\", \"&x \", \"&x\", \"&y \", \"*x\", \"*y\", \"*x : \", \"<<: \", \"<<: *x\", \"<<: [*x, *y]\", \"!!str \", \"!!str\", \"!t \", \"! \", \"!!int \", \"\
+        '\", \"\\\"\", \"'a'\", \"\\\"b\\\"\", \"'a': \", \"\\\"b\\\": \", \"|\", \">\", \"|-\", \">+\", \"|2\", \">1-\", \"\\n\\n\", \"[\", \"]\", \"{\", \"}\", \", \", \",\", \": \", \":\", \"? \", \"?\", \"---\", \"...\", \"\\n---\\n\", \"\\n...\\n\"\
+        , \"%\", \"%YAML 1.1\", \"%TAG ! x\", \"\\\\\", \"\\\\\\n\", \"\\\\n\", \"\\r\\n\", \"\\u00a0\", \"=\", \"<<\", \"'' \", \"''\", \"\\\"\\\"\", \"\\\\x41\", \"\\\\/\", \"\\\\u00e9\"];\nlet made = 0;\n/** Lines as a manifest has them, each at an\
+        \ indentation of its own. */\nconst LINES = [\"a: 1\", \"b: 2\", \"c:\", \"d: &x\", \"e: *x\", \"- 1\", \"- a: 1\", \"-\", \"- - 1\", \"- |\", \"f: |\", \"g: >\", \"h: >-\", \"i: |+\", \"j: |2\", \"j: >1\", \"text\", \"text: more\", \"more text\"\
+        , \"# c\", \"\", \" \", \"   \", \"k: 'a\", \"b'\", \"l: \\\"a\", \"b\\\"\", \"c\\\\\", \"m: [1,\", \"2]\", \"[a, b]\", \"n: {a: 1,\", \"b: 2}\", \"{a: 1}\", \"<<: *x\", \"- *x\", \"- &x a\", \"- &x\", \"? a\", \"? - a\", \": b\", \": - b\", \"\
+        o: a # c\", \"p: a\", \"  q\", \"!!str r: s\", \"- !t\", \"- !t a\", \"...\", \"\\t\", \"\\t# c\", \"s:\\t1\", \"t: a\\t\", \"u: a:b\", \"v: a: b\", \"w: - a\", \"x : 1\", \"'y': 1\", \"\\\"z\\\" : 1\", \"*x : 1\", \"&y aa: 1\", \"- &y bb: 1\"\
+        , \"yes: no\", \"- a\\t\", \"-\\ta\", \"- # c\", \"|\", \">-\", \"'a'\", \"\\\"a\\\"\", \"''\", \"a: ''\", \"a: 1 2\", \"1: a\", \"- a:\", \"- - a: 1\", \"- ? a\"];\nconst lined = () => Array.from({ length: 1 + upTo(7) }, () => `${\" \".repeat(oneOf([0,\
+        \ 1, 2, 2, 2, 3, 4, 4, 4, 5, 6, 6, 8]))}${oneOf(LINES)}${oneOf([\"\\n\", \"\\n\", \"\\n\", \"\\n\", \"\\r\\n\"])}`).join(\"\");\nconst documentsOf = (make, size) => () => {\n  const batch = [];\n  while (batch.length < size) {\n    made += 1;\n\
+        \    const fragment = make();\n    const name = `p${made}`;\n    const text = `${head(name)}probe:${make === lined ? \"\\n\" : oneOf([\" \", \" \", \"\\n  \"])}${fragment}\\n`;\n    const read = ours(text);\n    count(\"documents made\");\n   \
+        \ if (read !== null && read.length > 0 && read[0].metadata?.name === name) batch.push({ name, text, shown: text.slice(head(name).length), read });\n  }\n  return batch;\n};\nawait during(\"characters\", 1, documentsOf(() => soup(CHARACTERS, 1,\
+        \ 9), 300), askDocuments);\nawait during(\"words\", 1, documentsOf(() => soup(WORDS, 2, 12), 300), askDocuments);\nawait during(\"lines\", 1, documentsOf(lined, 300), askDocuments);\n\nconsole.log(`COUNTS ${JSON.stringify(counts)}`);\nconsole.log(`DIFFERENCES\
+        \ ${differences.length}`);\nconst shortest = (list) => list.toSorted((a, b) => a.text.length - b.text.length);\nfor (const phase of [\"value\", \"key\", \"characters\", \"words\", \"lines\"]) {\n  const found = shortest(differences.filter((d) =>\
+        \ d.phase === phase));\n  console.log(`PHASE ${phase} ${found.length}`);\n  for (const d of found.slice(0, 400)) console.log(`DIFFERS ${JSON.stringify(d)}`);\n}\nfor (const phase of [\"characters\", \"words\", \"lines\"]) for (const r of shortest(refusals.filter((x)\
+        \ => x.phase === phase)).slice(0, 150)) console.log(`REFUSED ${JSON.stringify(r)}`);\nFUZZEND\n"
+    - name: ask
+      run: |
+        kind create cluster --name reads --wait 120s > /tmp/kind.log 2>&1 || { cat /tmp/kind.log; exit 1; }
+        kubectl version | head -3
+        node /tmp/fuzz.mjs kind-reads 16 45

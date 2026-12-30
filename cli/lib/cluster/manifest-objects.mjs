@@ -24,16 +24,19 @@ import { isRecord } from "../../../src/wire/json-object.ts";
 import { isObject } from "./manifest-addresses.mjs";
 
 /**
- * Characters that YAML 1.1 breaks a line at, and YAML 1.2 does not. What follows
- * one in a comment is a line of its own to kubectl.
+ * What ends a line for kubectl and not for the `yaml` package. What follows one in
+ * a comment is a line of its own to kubectl.
  */
-const OTHER_LINE_BREAK = /[\u0085\u2028\u2029]/;
+const OTHER_LINE_BREAK = /\r(?!\n)|[\u0085\u2028\u2029]/;
 
 /** What a scalar written plain is, where it is one of YAML 1.1's words. */
 const WORDS = new Map([
   ...["", "~", "null", "Null", "NULL"].map((word) => [word, null]),
   ...["y", "Y", "yes", "Yes", "YES", "true", "True", "TRUE", "on", "On", "ON"].map((word) => [word, true]),
   ...["n", "N", "no", "No", "NO", "false", "False", "FALSE", "off", "Off", "OFF"].map((word) => [word, false]),
+  // Kubectl refuses these but for a key, which it writes in lower case.
+  ...[".inf", ".Inf", ".INF"].flatMap((word) => [[word, Infinity], [`+${word}`, Infinity], [`-${word}`, -Infinity]]),
+  ...[".nan", ".NaN", ".NAN"].map((word) => [word, NaN]),
 ]);
 
 const WHOLE = /^([-+]?)(0[xX][0-9a-fA-F]+|0[oO][0-7]+|0[bB][01]+|0[0-7]*|[1-9][0-9]*)$/;
@@ -41,7 +44,8 @@ const DECIMAL = /^[-+]?(\.[0-9]+|[0-9]+(\.[0-9]*)?)([eE][-+]?[0-9]+)?$/;
 
 /** The whole number that `digits` is to Go, in base ten, sixteen, eight or two, or null where it is none of 64 bits. */
 function wholeNumber(digits) {
-  const [, sign, size] = WHOLE.exec(digits) ?? [];
+  // Go takes a `0b` off and reads what is left, a sign and all.
+  const [, sign, size] = WHOLE.exec(digits.replace(/^0b([-+])/, (_, given) => `${given}0b`)) ?? [];
   if (size === undefined) return null;
   // A `0` alone before the digits means base eight to Go, and nothing to BigInt.
   const n = BigInt(/^0[0-7]/.test(size) ? `0o${size.slice(1)}` : size) * (sign === "-" ? -1n : 1n);
@@ -64,26 +68,53 @@ function plainValue(text) {
   return Number.isFinite(number) ? number : text;
 }
 
+/**
+ * What kubectl and the `yaml` package read otherwise in how `node`, of the
+ * document `text`, is written, in words, or null where that is nothing.
+ */
+function readOtherwise(node, text) {
+  // Kubectl ends an anchor's name at the first character that is none of these.
+  if (node.anchor !== undefined && !/^[0-9A-Za-z_-]+$/.test(node.anchor)) return `an anchor's name is read here where it has letters, digits, "-" and "_" alone`;
+  if (!isScalar(node)) return null;
+  const [start, end] = node.range;
+  const [written, after] = [text.slice(start, end), text.slice(end)];
+  // In `{a:}` the colon is the key's to kubectl.
+  if (node.type === Scalar.PLAIN && /^\s*:[,[\]{}]/.test(after)) return "a colon right before a bracket or a comma is not read here. Write a space after it";
+  // The package makes a space of the blank line.
+  if (node.type === Scalar.QUOTE_DOUBLE && /(?<!\\)(?:\\\\)*\\\r?\n[ \t]*\r?\n/.test(written)) return "a blank line after a line that ends in a backslash is not read here. Write it as \\n";
+  // The package may leave out what a blank line has past an indentation that is given.
+  const [, given] = /^[|>][-+]?([1-9])/.exec(written) ?? [];
+  if ([Scalar.BLOCK_LITERAL, Scalar.BLOCK_FOLDED].includes(node.type) && given !== undefined) {
+    const last = `${/\n[ \r\n]*$/.exec(written)?.[0] ?? ""}${/^(?: *\r?\n)*(?: +$)?/.exec(after)[0]}`;
+    if (last.split(/\r?\n/).some((line) => line.length > node.srcToken.indent + Number(given))) return "a block of text whose header gives its indentation is not read here where it ends in a line of spaces. Take the spaces out";
+  }
+  return null;
+}
+
 /** The start of the tags YAML defines itself: `!!str` is this and `str`. */
 const CORE_TAG = "tag:yaml.org,2002:";
 
-/** What one document of a manifest holds. `at` says on which line a node of it is. */
-function documentValue(doc, at) {
+/** What `doc`, a document of the manifest `text`, holds. `at` says on which line a node of it is. */
+function documentValue(doc, text, at) {
   /** Each list and mapping that has been read, by its node: an alias gives it again. */
   const read = new Map();
   /** The keys of each mapping that has been read, by that mapping, for a merge of it. */
   const keysOf = new Map();
 
   const named = (node) => {
-    if (!isAlias(node)) return node;
+    if (!isAlias(node)) {
+      const otherwise = node ? readOtherwise(node, text) : null;
+      if (otherwise !== null) throw new Error(`${at(node)}${otherwise}`);
+      return node;
+    }
     const anchored = node.resolve(doc);
-    if (anchored === undefined) throw new Error(`${at(node)}no anchor "${node.source}" is written before the alias of that name`);
+    if (anchored === undefined) throw new Error(`${at(node)}what starts with "*" is an alias, and no anchor before it has its name. Write text in quotes`);
     return anchored;
   };
 
   function scalar(node) {
     if (node.tag?.startsWith(CORE_TAG) && node.tag !== `${CORE_TAG}str`) {
-      throw new Error(`${at(node)}the tag !!${node.tag.slice(CORE_TAG.length)} is not read here. Write the value without it`);
+      throw new Error(`${at(node)}a tag such as !!int is not read here. Write the value without it, or text in quotes`);
     }
     // Any other tag makes text of what it is on.
     return node.type === Scalar.PLAIN && node.tag === undefined ? plainValue(node.value) : node.value;
@@ -183,6 +214,10 @@ function collect(obj, objects) {
 /**
  * The objects that `text`, a manifest, holds, in its order.
  *
+ * A refusal repeats at most a key of the manifest, since a value may be a
+ * Secret's. The parser's own messages repeat what they are about, so its code is
+ * given in their place.
+ *
  * @param {string} text
  * @param {string} label what a refusal calls the manifest
  * @returns {object[]}
@@ -196,14 +231,19 @@ export function manifestObjects(text, label) {
     if (other !== null) {
       const code = other[0].codePointAt(0).toString(16).toUpperCase().padStart(4, "0");
       const line = text.slice(0, other.index).split("\n").length;
-      throw new Error(`line ${line}: the character U+${code} ends a line for kubectl, and for no reader of YAML 1.2. Write it as "\\u${code}", in double quotes`);
+      throw new Error(`line ${line}: the character U+${code} ends a line for kubectl, and none here. End the line with a line feed, or write the character as "\\u${code}" in double quotes`);
     }
-    const docs = parseAllDocuments(text, { schema: "failsafe", resolveKnownTags: false, uniqueKeys: false, lineCounter: lines });
+    const docs = parseAllDocuments(text, { schema: "failsafe", resolveKnownTags: false, uniqueKeys: false, keepSourceTokens: true, lineCounter: lines });
     for (const [i, doc] of docs.entries()) {
-      // The rest of the parser's message is the manifest's own text, which may be a Secret's.
-      if (doc.errors.length > 0) throw new Error(`YAML parse error: ${doc.errors[0].message.split("\n")[0].replace(/:$/, "")}`);
+      for (const { code, pos } of doc.errors) {
+        const { line, col } = lines.linePos(pos[0]);
+        throw new Error(`line ${line}, column ${col}: YAML parse error ${code}`);
+      }
+      if (doc.directives.toString() !== "") {
+        throw new Error(`${at(doc.contents)}a directive such as %TAG is before this document, and kubectl reads none`);
+      }
       if (i > 0 && !doc.directives.docStart) throw new Error(`${at(doc.contents)}a document begins after "..." with no "---", and kubectl does not apply it`);
-      const value = documentValue(doc, at);
+      const value = documentValue(doc, text, at);
       if (value !== null) collect(value, objects);
     }
   } catch (error) {

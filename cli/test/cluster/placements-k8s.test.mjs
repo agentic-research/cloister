@@ -350,7 +350,7 @@ const manifestRefusals = [
     /Service "dolt" has no spec.selector/],
   ["unparseable YAML",
     (m) => `${m}\n  : : [\n`,
-    /bundle "dolt" manifest dolt.yaml: YAML parse error/],
+    /bundle "dolt" manifest dolt.yaml: line [0-9]+, column [0-9]+: YAML parse error/],
 ];
 
 for (const [label, edit, pattern] of manifestRefusals) {

@@ -313,7 +313,7 @@ test("a CRD file is read even where its environment does not apply, and must def
   // One that kubectl would refuse is refused with its line, and one as `kubectl get crds -o yaml` writes it is read.
   assert.throws(
     () => checkout({ "w.yaml": "kind: [unclosed\n" }, { crds: [{ file: "w.yaml" }] }),
-    /^Error: w\.yaml: YAML parse error: .* at line 2, column 1$/,
+    /^Error: w\.yaml: line 2, column 1: YAML parse error [A-Z_]+$/,
   );
   const both = { apiVersion: "v1", kind: "List", items: [{ apiVersion: "v1", kind: "ConfigMap" }, parseYaml(widgetCrd())] };
   const { checkout: { files } } = checkout({ "all.yaml": stringify(both), "m.json": widgetMapping() }, { crds: [{ file: "all.yaml" }], mappings: ["m.json"] });

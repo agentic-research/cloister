@@ -19,38 +19,51 @@ import { bundle, declared, lowered, to } from "../fixtures/kubernetes-cluster.mj
 const read = (text) => manifestObjects(text, "m");
 const refuses = (text, message) => assert.throws(() => read(text), new Error(`m: ${message}`));
 
-const tag = (name) => `line 5: the tag !!${name} is not read here. Write the value without it`;
+const tagged = (line) => `line ${line}: a tag such as !!int is not read here. Write the value without it, or text in quotes`;
+const ALIAS = (line) => `line ${line}: what starts with "*" is an alias, and no anchor before it has its name. Write text in quotes`;
 const KEY = "line 6: a key is read here where it is text, a whole number or a boolean. Write this one in quotes";
 const twice = (line, key) => `line ${line}: the key "${key}" is written twice`;
-const breaks = (code) => `line 5: the character U+${code} ends a line for kubectl, and for no reader of YAML 1.2. Write it as "\\u${code}", in double quotes`;
+const breaks = (code, line = 5) => `line ${line}: the character U+${code} ends a line for kubectl, and none here. End the line with a line feed, or write the character as "\\u${code}" in double quotes`;
+const ANCHOR = `line 5: an anchor's name is read here where it has letters, digits, "-" and "_" alone`;
 
 /** What kubectl reads and cloister refuses, by what each manifest is about. */
 const REFUSED = {
-  'the value !!int "8080"': tag("int"),
-  "the value !!int 8080": tag("int"),
-  'the value !!bool "yes"': tag("bool"),
-  "the value !!bool yes": tag("bool"),
-  "the value !!bool true": tag("bool"),
-  "the value !!float 3": tag("float"),
-  "the value !!null ''": tag("null"),
-  "the value !!binary aGk=": tag("binary"),
-  "the value !!timestamp 2001-12-14": tag("timestamp"),
-  "the value !!merge <<": tag("merge"),
+  'the value !!int "8080"': tagged(5),
+  "the value !!int 8080": tagged(5),
+  'the value !!bool "yes"': tagged(5),
+  "the value !!bool yes": tagged(5),
+  "the value !!bool true": tagged(5),
+  "the value !!float 3": tagged(5),
+  "the value !!null ''": tagged(5),
+  "the value !!binary aGk=": tagged(5),
+  "the value !!timestamp 2001-12-14": tagged(5),
+  "the value !!merge <<": tagged(5),
   "the key 1.0": KEY,
   "the key 1.50": KEY,
   "the key 1e3": KEY,
+  "the key .inf": KEY,
+  "the key .NaN": KEY,
+  "the key +.Inf": KEY,
+  "the key -.INF": KEY,
   "the key 9007199254740993": KEY,
   "the key 18446744073709551616": KEY,
   "a key, then a merge that gives it":
     'line 10: "<<" merges a value for "b", which is written before it. kubectl takes the merged one, and YAML the written one. Write "<<" first',
   "two merges": 'line 10: "<<" is written twice. Write it once, with a list of what it merges',
-  "a merge key with its tag": "line 9: the tag !!merge is not read here. Write the value without it",
+  "a merge key with its tag": tagged(9),
   "a key written twice": twice(7, "a"),
   "a number for a key, written two ways": twice(7, "8080"),
   "a document after one that ends": 'line 7: a document begins after "..." with no "---", and kubectl does not apply it',
-  "lines that end in CR": "YAML parse error: Nested mappings are not allowed in compact mappings at line 1, column 13",
+  "lines that end in CR": breaks("000D", 1),
+  "CR in a line": breaks("000D"),
+  "CR in a comment": breaks("000D"),
+  "CR in quotes": breaks("000D"),
+  "an anchor with a colon in it": ANCHOR,
+  "an anchor with a question mark in it": ANCHOR,
+  "a block of blank lines that gives its indentation":
+    "line 5: a block of text whose header gives its indentation is not read here where it ends in a line of spaces. Take the spaces out",
   "JSON with a key written twice": twice(1, "probe"),
-  "JSON, then more of it": "YAML parse error: Unexpected flow-map-start at node end at line 2, column 1",
+  "JSON, then more of it": "line 2, column 1: YAML parse error UNEXPECTED_TOKEN",
   "NEL in a comment": breaks("0085"),
   "LS in a comment": breaks("2028"),
   "PS in a comment": breaks("2029"),
@@ -93,7 +106,7 @@ test("each document, and each item of a list, says what it is, or is refused", (
 });
 
 test("an alias, a merge or a key that kubectl refuses, or takes as it happens, is refused by its line", () => {
-  refuses("a: *x", 'line 1: no anchor "x" is written before the alias of that name');
+  refuses("a: *x", ALIAS(1));
   refuses("a: 1\nb: &x [1, *x]", "line 2: an alias is of what holds it");
   refuses("a: &x\n  <<: *x", "line 2: an alias is of what holds it");
   for (const source of ["5", "~", "[5]", "[[{a: 1}]]"]) refuses(`a: 1\nb:\n  <<: ${source}`, `line 3: "<<" merges a mapping, or a list of them`);
@@ -107,8 +120,21 @@ test("an alias, a merge or a key that kubectl refuses, or takes as it happens, i
   refuses('a: &x {yes: 1}\nb: &y {"true": 2}\nc:\n  <<: [*x, *y]', either(4, "true"));
 });
 
-test("a refusal of what is no YAML repeats none of the manifest", () => {
-  refuses("apiVersion: v1\nkind: Secret\nstringData:\n  key: not-a-secret: x\n", "YAML parse error: Nested mappings are not allowed in compact mappings at line 4, column 8");
+test("a refusal repeats no value of the manifest, which may be a Secret's", () => {
+  const refusesValue = (value, message) => refuses(`apiVersion: v1\nkind: Secret\nstringData:\n  key: ${value}\n`, message);
+  for (const [value, column, code] of [
+    ["not-a-secret: x", 8, "BLOCK_AS_IMPLICIT_KEY"], ['"\\Unotasecret"', 9, "BAD_DQ_ESCAPE"], ["|not-a-secret", 9, "UNEXPECTED_TOKEN"],
+    ["!not!a-secret", 8, "TAG_RESOLVE_FAILED"], ["@not-a-secret", 8, "BAD_SCALAR_START"], ["[a] not-a-secret", 12, "UNEXPECTED_TOKEN"],
+  ]) refusesValue(value, `line 4, column ${column}: YAML parse error ${code}`);
+  refusesValue("*not-a-secret", ALIAS(4));
+  refusesValue("!!not-a-secret", tagged(4));
+});
+
+test("a directive is refused, since kubectl reads none of what is written after a document's end", () => {
+  const DIRECTIVE = "line 5: a directive such as %TAG is before this document, and kubectl reads none";
+  for (const directive of ["%TAG !! tag:example.com,2000:", "%TAG !x! tag:example.com,2000:", "%YAML 1.1"]) {
+    refuses(`{apiVersion: v1, kind: Secret}\n...\n${directive}\n---\n{apiVersion: v1, kind: Secret}\n`, DIRECTIVE);
+  }
 });
 
 test("a key named __proto__ is a key as any other is", () => {

@@ -638,15 +638,17 @@ line and what to write instead:
 |---|---|
 | a key written twice in a mapping, two `<<` in one, or a `<<` after a key it gives a value for | The last one counts. So a merged value replaces the one written before it, where YAML's merge leaves a key that is there. |
 | two keys that JSON writes alike, such as `yes` and `"true"` | Either one's value: two runs gave two answers. |
-| a key that is a number with a fraction or an exponent, or a whole one past 2^53 | The number as Go writes it: `1.50` is the key `1.5`. |
+| a key that is a number with a fraction or an exponent, a whole one past 2^53, or no finite one | The number as Go writes it: `1.50` is the key `1.5`, and `.NaN` is `.nan`. |
 | a tag of YAML's own other than `!!str`, such as `!!int` | The value as that type. |
 | a document that begins after `...` with no `---` | It is left out, and nothing says so. |
-| the characters NEL, LS and PS | Each ends a line, in a comment too, so what follows it there is read. |
-| lines that end in CR alone, or a JSON object right after another | Lines, and two objects. |
+| the characters NEL, LS and PS, and a CR with no LF after it | Each ends a line, in a comment too, so what follows it there is read. |
+| an anchor whose name has any character but a letter, a digit, `-` and `_`, such as `&a:b` | The name ends before that character, and the rest is the value. |
+| a block of text whose header gives its indentation (`\|2`), and whose lines are all blank | The spaces past the indentation. |
+| a JSON object right after another | Two objects. |
 
-Each of them can be written so that every reader reads it alike. A refusal of what
-is no YAML gives the parser's reason with its line and column, and none of the
-manifest's text, which may be a Secret's.
+Each of them can be written so that every reader reads it alike. A refusal repeats
+at most a key of the manifest, since a value may be a Secret's: of what is no YAML
+it gives the parser's code with the line and the column.
 
 **Rejected:**
 
