@@ -46,6 +46,8 @@ export const WORKLOADS = Object.freeze([
   { group: "batch", kind: "Job", path: POD_TEMPLATE },
   { group: "batch", kind: "CronJob", path: ["spec", "jobTemplate", "spec", "template", "spec"] },
   { group: "serving.knative.dev", kind: "Service", path: POD_TEMPLATE },
+  { group: "serving.knative.dev", kind: "Configuration", path: POD_TEMPLATE },
+  { group: "serving.knative.dev", kind: "Revision", path: ["spec"] },
 ]);
 
 const at = (obj, path) => path.reduce((o, key) => (o && typeof o === "object" ? o[key] : undefined), obj);
@@ -234,7 +236,7 @@ function expand(text, env) {
  *   variable it fills, and the key it reads. `namespace` is the pod's, when
  *   it is known.
  */
-export function containerStrings(objects, { namespace: appliedIn, sources = configSources(objects, appliedIn) } = {}) {
+export function containerStrings(objects, { namespace, sources = configSources(objects, namespace) } = {}) {
   const strings = [];
   const unread = [];
 
@@ -242,7 +244,6 @@ export function containerStrings(objects, { namespace: appliedIn, sources = conf
     const workload = WORKLOADS.find((id) => isObject(obj, id));
     if (!workload) continue;
     const pod = at(obj, workload.path);
-    const namespace = obj.metadata?.namespace ?? appliedIn;
     for (const c of [...list(pod?.initContainers), ...list(pod?.containers)]) {
       if (!isRecord(c)) continue;
       const container = typeof c.name === "string" ? c.name : "";

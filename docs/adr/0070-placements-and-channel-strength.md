@@ -326,7 +326,8 @@ service in an env var was found at runtime.
 `kubernetes` and `knative` placements alike: its environment, `args` and
 `command`, in containers and init containers, of Pods, Deployments,
 StatefulSets, DaemonSets, ReplicaSets, Jobs, CronJobs and Knative Services.
-*(Since 2026-12-30 of ReplicationControllers too: below.)*
+*(Since 2026-12-30 of ReplicationControllers too, below, and of Knative's
+Configurations and Revisions, §4.)*
 
 The environment is resolved the way Kubernetes resolves it, because only the
 value that wins is one the container can dial:
@@ -439,7 +440,9 @@ enough to refuse without being asked.
 
    *Since 2026-12-30 a port with `expose = "edge"` has notes of its own (§3,
    amendment of that date): `evidenced` for each caller the manifest's policies
-   admit to it, and `unknown` where they admit none.*
+   admit to it, and `unknown` where they admit none. A policy of the manifest is
+   evidence of a connection too, where it names the namespace the connection
+   reaches (§4, last amendment).*
 
    A note is printed with its kind first
    (`cloister cluster k8s: undeclared: …`), in a run that is refused and in
@@ -1103,7 +1106,8 @@ holds a service mesh's sidecar too, and what that calls is in no `cluster.toml`.
 So is a call to a name server whose pods listen at another port than 53, since
 the port a policy names is the pod's. The operator admits either by a policy of
 their own, in a file the placement row lists in `extraManifests`, or applied
-apart: the policies that select a pod add up.
+apart: the policies that select a pod add up. *Amended 2026-12-30:* the operator
+declares either as a connection, by the last amendment below.
 
 Rejected:
 
@@ -1204,11 +1208,77 @@ no manifest states.
 A knative bundle is held as before, by the label Knative puts on its Service's
 pods, since its namespace may hold what is no bundle's. So a Job in its manifest
 is admitted by no kubernetes bundle, and no policy says what the Job may call.
-Such a Job can be a bundle of its own, placed `kubernetes`.
+Such a Job can be a bundle of its own, placed `kubernetes`. *Amended
+2026-12-30:* it has to be, by the amendment below.
 
 The kind job starts a pod that no Service selects in the namespaces of two
 bundles, and each makes one of these calls (`dev/lowered-kind.sh`). Over the code
 before this amendment both were refused (tried on 2026-12-30).
+
+**Amendment (2026-12-30): what a manifest lets its pods call is held to
+`cluster.toml` too.** The policies that select a pod add up for what it calls as
+well: it may make each call that a rule of any of them matches
+(`NetworkPolicySpec.egress`, `networking/v1`). So a policy in an operator's
+manifest could let a bundle's pods call what `cloister-calls-<bundle>` refuses
+them, and the paragraph above on a service mesh said to write one.
+`cluster.toml` did not say then what the bundle calls, and `cluster graph` said
+that its pods were refused every address outside.
+
+`cluster k8s` now reads each rule on what a bundle's pods may call, as it reads
+those on who may call them (§3, amendment of the same date). A rule may admit
+what the policy this command writes admits. Any other is refused by name, with
+what to declare:
+
+| What the rule admits | What to declare |
+|---|---|
+| another bundle's pods | a connection to that bundle |
+| the pods of a Service cloister does not place, such as a mesh's control plane, or a name server whose pods listen at another port than 53 | a connection to that Service (`kubernetesService`) |
+| an address that is no pod's | `outside = "any"` |
+
+- **It reads each policy that may select the bundle's pods.** On a `kubernetes`
+  bundle that is every one in its manifest. The namespace of a `knative` bundle
+  may be another's too, so it reads the manifests of every knative bundle
+  applied there. It passes over a policy whose selector asks for another value
+  of a label that the bundle's own manifest gives its pods.
+- **It refuses none for a bundle that declares `outside = "any"`**, since no
+  policy of cloister's holds that bundle. One in its manifest narrows what its
+  pods call, and then says all of it: what the connections reach and port 53
+  too.
+- **A policy that names the namespace a connection reaches is evidence of that
+  connection**, as a container's value is (§2, amendment of 2026-12-08). When
+  the cluster adds a sidecar to a pod, no value in the manifest names what that
+  calls. So its connection alone is an `unknown` note, which `--fail-on unknown`
+  refuses. Knative's ingress answers for a Knative Service, so no policy is
+  evidence of a connection to one.
+
+**A `knative` bundle runs its Knative Service, and no other workload.** The
+policy on what its pods may call selects the Service's alone, since their
+namespace may hold what is no bundle's. So no policy held a Job beside the
+Service in the same manifest, and no kubernetes bundle admitted it. `cluster
+k8s` refuses one now, and says to make it a bundle of its own, placed
+`kubernetes`. It refuses a Knative `Configuration` or `Revision` written by
+itself too, and reads the pods of either wherever a manifest has one, as it
+reads a Service's.
+
+It does not read a policy applied apart from the manifest or one of another
+kind, as at the other end. Nor does it see the pods a controller makes for a
+custom resource beside a Knative Service.
+
+Rejected:
+
+- **A note in place of a refusal.** Two files would then say what a bundle
+  calls, and the graph reads one of them.
+- **A policy for each other workload in a `knative` bundle's manifest**, by its
+  pods' labels. The manifest of a Job or a Pod may give it none, and each
+  kubernetes bundle that one calls would have to admit it by them.
+
+`cli/test/cluster/manifest-policies.test.mjs` holds each rule it reads to the
+policy this command writes for the same declaration: one is taken exactly when
+that policy admits every call the rule does. On a kind cluster, over the code
+before this amendment, a rule that names nobody let a bundle's pods reach a host
+outside and the API server, and `cluster graph` still said that a policy refused
+them both. Before the rule was applied, and once it was deleted, neither
+answered (tried on 2026-12-30).
 
 ## Rails shipped with the implementation
 
@@ -1291,7 +1361,8 @@ before this amendment both were refused (tried on 2026-12-30).
     2026-12-30), as it does for a bundle placed `knative`;
   - refuses a NetworkPolicy in the manifest that admits a caller `cluster.toml`
     does not declare, but for a port with `expose = "edge"` (§3 amendment of
-    2026-12-30);
+    2026-12-30), or lets the bundle's pods call what it does not declare (§4
+    amendment of 2026-12-30);
   - refuses a Service that publishes its ports outside the cluster (type
     `NodePort` or `LoadBalancer`, or `externalIPs`) on a bundle no microvm
     bundle dials, unless each has `expose = "edge"`, and type `ExternalName` or

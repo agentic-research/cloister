@@ -195,6 +195,7 @@ export const GUARANTEES = Object.freeze([
           test(POD_CALLS, "a kubernetes bundle's pods may call its own, those of each namespace its connections reach, and any address at port 53"),
           test(POD_CALLS, "what cluster.toml declares no more is refused once its directories are applied again, and what it still does goes through"),
           test(MANIFEST_POLICIES, "a rule is taken exactly when cluster.toml declares each call it admits, whichever way it names the callers and the ports"),
+          test(MANIFEST_POLICIES, "a rule on what a bundle's pods may call is taken exactly when the policy written for the bundle admits each call it does"),
           ci("lowered-kind", "smoke:lowered-kind"),
         ],
         gaps: [
@@ -212,6 +213,8 @@ export const GUARANTEES = Object.freeze([
           test(LOWER, "the same bundle lowers to a Knative Service: dialled on 80, listening on its own port"),
           test(LOWER, "on Knative the placement's expose decides the visibility label"),
           test(POD_CALLS, "a knative bundle's policy holds its own Service's pods, in the namespace the Service states"),
+          test(MANIFEST_POLICIES, "a rule on what a bundle's pods may call is taken exactly when the policy written for the bundle admits each call it does"),
+          test(K8S, "a knative bundle runs its Knative Service alone: any other workload in its manifest is refused, and an object that runs no pod is not"),
           ci("lowered-knative", "smoke:lowered-knative"),
         ],
         gaps: [

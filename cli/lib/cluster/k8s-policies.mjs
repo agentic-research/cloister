@@ -29,9 +29,8 @@
 //
 // The policies that select one pod add up: it may do what any of them admits
 // (`NetworkPolicySpec`, `networking/v1`). So an operator's own policy admits
-// what it names besides what these do, and takes nothing from them. Who one in a
-// kubernetes bundle's manifest admits is held to cluster.toml
-// (manifest-policies.mjs).
+// what it names besides what these do, and takes nothing from them. What one in a
+// bundle's manifest admits is held to cluster.toml (manifest-policies.mjs).
 
 import { KNATIVE_POD_LABEL } from "./connections.mjs";
 
