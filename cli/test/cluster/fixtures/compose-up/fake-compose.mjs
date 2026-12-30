@@ -23,8 +23,8 @@ import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const args = process.argv.slice(2);
-// The verb is the first argument that is neither a flag nor a file `-f` names.
-const verb = args.find((arg, i) => !arg.startsWith("-") && args[i - 1] !== "-f");
+// The verb is the first argument that is neither a flag nor what `-p` or `-f` names.
+const verb = args.find((arg, i) => !arg.startsWith("-") && !["-p", "-f"].includes(args[i - 1]));
 const detach = args.includes("-d");
 const name = verb === "up" && detach ? "up-d" : verb;
 const state = (/** @type {string} */ what) => join(/** @type {string} */ (process.env.FAKE_STATE_DIR), what);
