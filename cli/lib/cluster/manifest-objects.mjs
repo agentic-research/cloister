@@ -30,10 +30,17 @@ import { isObject } from "./manifest-addresses.mjs";
 const OTHER_LINE_BREAK = /\r(?!\n)|[\u0085\u2028\u2029]/;
 
 /**
- * A line that is text to the `yaml` package. kubectl divides a manifest at each
- * line that begins so, before it reads any of it, or refuses the line.
+ * A line that begins with `---` and is text to the `yaml` package. kubectl divides
+ * a manifest at each line that begins so, before it reads any of it, or refuses
+ * the line.
  */
 const OTHER_DIVIDER = /^---[^ \t\r\n]/m;
+
+/**
+ * A byte order mark that begins a line but the first. The one of the two that
+ * leaves it out of what follows is now kubectl and now the `yaml` package.
+ */
+const LATER_MARK = /(?<=\n)\ufeff/;
 
 /** What a scalar written plain is, where it is one of YAML 1.1's words. */
 const WORDS = new Map([
@@ -83,17 +90,22 @@ function plainValue(text) {
 function readOtherwise(node, text, { isKey, inBrackets }) {
   // kubectl ends an anchor's name at the first character that is none of these.
   if (node.anchor !== undefined && !/^[0-9A-Za-z_-]+$/.test(node.anchor)) return `an anchor's name is read here where it has letters, digits, "-" and "_" alone`;
-  if (!isScalar(node)) return null;
   const [start, end] = node.range;
   const [written, after] = [text.slice(start, end), text.slice(end)];
+  // To kubectl the comma in `[!a, b]` is the tag's, as a bracket is.
+  if (node.tag !== undefined && /[,[\]]/.test(text[start]) && /\S/.test(text[start - 1])) return "a tag right before a bracket or a comma is not read here. Write a space after it";
+  if (!isScalar(node)) return null;
   // To kubectl the "!" does not make text of it.
   if (isKey && node.value === "<<" && node.tag === "!") return '"!" is before "<<", which kubectl merges all the same. Take the "!" out';
   if (inBrackets && node.type === Scalar.PLAIN) {
-    // To kubectl the "?" says that a key follows, as "? " does.
-    if (written.startsWith("?")) return "text that begins with \"?\" is not read here inside brackets. Write it in quotes";
-    // In `[!a, b]` the comma is the tag's to kubectl, and in `{a:}` the colon the key's.
-    if (written === "" && /^[,\]]/.test(after) && /(?:^|[\s,[{])![^\s,[\]{}]*$/.test(text.slice(0, start))) return "a tag right before a bracket or a comma is not read here. Write a space after it";
+    // To kubectl a "?" there begins a key and a ":" a value, whatever follows it, and in `{a:}` the colon is the key's.
+    if (/^[?:]/.test(written)) return 'text that begins with "?" or ":" is not read here inside brackets. Write it in quotes';
     if (/^\s*:[,[\]{}]/.test(after)) return "a colon right before a bracket or a comma is not read here. Write a space after it";
+  }
+  // The package ends the text at a line that is not indented, and sees no fault where a quote that is the text's comes last.
+  const inside = written.slice(1, -1);
+  if ((node.type === Scalar.QUOTE_SINGLE && inside.replaceAll("''", "").includes("'")) || (node.type === Scalar.QUOTE_DOUBLE && /(?<!\\)(?:\\\\)*\\$/.test(inside))) {
+    return "text in quotes is read here where each line it goes on to is indented past what holds it. Indent them";
   }
   // The package makes a space of the blank line.
   if (node.type === Scalar.QUOTE_DOUBLE && /(?<!\\)(?:\\\\)*\\\r?\n[ \t]*\r?\n/.test(written)) return "a blank line after a line that ends in a backslash is not read here. Write it as \\n";
@@ -138,11 +150,11 @@ function documentValue(doc, at) {
     throw new Error(`${at(node)}a key is read here where it is text, a whole number or a boolean. Write this one in quotes`);
   }
 
-  /** The keys that `<<` merges into the mapping it is in: of several mappings that give one, the first's comes last. */
-  function merged(node) {
-    const from = named(node);
+  /** The keys that `<<`, the key of `pair`, merges into the mapping it is in: of several mappings that give one, the first's comes last. */
+  function merged(pair) {
+    const from = named(pair.value);
     const sources = (isSeq(from) ? from.items : [from]).map(named);
-    if (!sources.every(isMap)) throw new Error(`${at(from)}"<<" merges a mapping, or a list of them`);
+    if (!sources.every(isMap)) throw new Error(`${at(pair.key)}"<<" merges a mapping, or a list of them`);
     return sources.reverse().flatMap((source) => [...keysOf.get(value(source))]);
   }
 
@@ -167,7 +179,7 @@ function documentValue(doc, at) {
       if (key === pair.key && isScalar(key) && key.type === Scalar.PLAIN && key.tag === undefined && key.value === "<<") {
         if (merges) throw new Error(`${at(key)}"<<" is written twice. Write it once, with a list of what it merges`);
         merges = true;
-        for (const [name, given] of merged(pair.value)) give(key, name, { ...given, written: false });
+        for (const [name, given] of merged(pair)) give(key, name, { ...given, written: false });
       } else {
         const own = keyValue(key);
         give(key, String(own), { value: value(pair.value), type: typeof own, written: true });
@@ -199,27 +211,29 @@ function documentValue(doc, at) {
 const LIST = Object.freeze({ group: "", kind: "List" });
 
 /**
- * Add to `objects` those that `obj`, a document of a manifest, stands for.
+ * Add to `objects` those that `obj`, a document of a manifest, stands for. `where`
+ * says on which line the document is.
  *
  * A document with `items` at its top is a list to kubectl, whatever its kind: it
  * stands for what it lists, and not for itself. An item that states neither an
  * apiVersion nor a kind has the list's, its kind less `List`, which is how the
  * API gives a `NetworkPolicyList` or a `ServiceList`.
  */
-function collect(obj, objects) {
+function collect(obj, objects, where) {
   if (![obj?.apiVersion, obj?.kind].every((stated) => typeof stated === "string" && stated !== "")) {
-    throw new Error("every document, and every item of a list, must be a Kubernetes object with an apiVersion and a kind");
+    throw new Error(`${where}every document, and every item of a list, must be a Kubernetes object with an apiVersion and a kind`);
   }
   const { apiVersion, kind, items } = obj;
   if (items === undefined && !isObject(obj, LIST)) {
     objects.push(obj);
     return;
   }
-  if (!Array.isArray(items)) throw new Error(items === undefined ? "a List with no items" : `a ${kind} whose \`items\` is no list, and kubectl takes any document with \`items\` for one`);
+  if (!Array.isArray(items)) throw new Error(`${where}${items === undefined ? "a List with no items" : `a ${kind} whose \`items\` is no list, and kubectl takes any document with \`items\` for one`}`);
   const typed = { apiVersion, kind: kind.endsWith("List") ? kind.slice(0, -"List".length) : kind };
   for (const item of items) {
+    if (item?.items !== undefined) throw new Error(`${where}an item of this list is a list itself, and kubectl applies none of what that one lists. Write its items in this one`);
     const untyped = isRecord(item) && item.apiVersion === undefined && item.kind === undefined;
-    collect(untyped ? { ...typed, ...item } : item, objects);
+    collect(untyped ? { ...typed, ...item } : item, objects, where);
   }
 }
 
@@ -236,7 +250,7 @@ function collect(obj, objects) {
  */
 export function manifestObjects(text, label) {
   const lines = new LineCounter();
-  const at = (node) => (node?.range ? `line ${lines.linePos(node.range[0]).line}: ` : "");
+  const at = (node) => `line ${lines.linePos(node.range[0]).line}: `;
   const lineOf = ({ index }) => text.slice(0, index).split("\n").length;
   const objects = [];
   try {
@@ -245,6 +259,8 @@ export function manifestObjects(text, label) {
       const code = other[0].codePointAt(0).toString(16).toUpperCase().padStart(4, "0");
       throw new Error(`line ${lineOf(other)}: the character U+${code} ends a line for kubectl, and none here. End the line with a line feed, or write the character as "\\u${code}" in double quotes`);
     }
+    const mark = LATER_MARK.exec(text);
+    if (mark !== null) throw new Error(`line ${lineOf(mark)}: a byte order mark is read here at the start of the file alone. Take this one out`);
     const divider = OTHER_DIVIDER.exec(text);
     if (divider !== null) throw new Error(`line ${lineOf(divider)}: a line that begins with "---" is read here where a space or nothing follows. Write a space before a comment, and text in quotes`);
     const docs = parseAllDocuments(text, { schema: "failsafe", resolveKnownTags: false, uniqueKeys: false, keepSourceTokens: true, lineCounter: lines });
@@ -264,7 +280,7 @@ export function manifestObjects(text, label) {
         },
       });
       const value = documentValue(doc, at);
-      if (value !== null) collect(value, objects);
+      if (value !== null) collect(value, objects, at(doc.contents));
     }
   } catch (error) {
     throw new Error(`${label}: ${error.message}`, { cause: error });

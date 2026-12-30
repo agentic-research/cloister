@@ -12,10 +12,11 @@
 // reads alike, or refuses. Nothing is applied: kubectl prints what it has read. It
 // asks a cluster which kinds there are, so it is given one.
 //
-//   node dev/kubectl-reads.mjs <context> [seed]
+//   node dev/kubectl-reads.mjs <context> [seed [times]]
 //
 // It prints each manifest that is read otherwise, and exits 1 when there is one.
-// A seed always makes the same manifests.
+// A seed always makes the same manifests, and `times` as many of them, or a part
+// where it is less than one.
 
 import { execFile } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -28,7 +29,7 @@ import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 import { generated } from "../cli/test/fixtures/generated-manifests.mjs";
 import { READS, probesOf } from "../cli/test/fixtures/kubectl-reads.mjs";
 
-/** How many manifests are made of each kind. */
+/** How many manifests are made of each kind, unless `times` says otherwise. */
 const COUNTS = Object.freeze({
   numbers: 6_000, keys: 4_000, characters: 5_000, words: 8_000, lines: 8_000, brackets: 10_000, quotes: 5_000, blocks: 8_000, merges: 8_000, streams: 15_000, lists: 3_000,
 });
@@ -116,17 +117,18 @@ export async function generatedOtherwise(texts, ask) {
 }
 
 if (startedAsScript(import.meta)) {
-  const [context, seed = "1"] = process.argv.slice(2);
-  if (context === undefined || !Number.isSafeInteger(Number(seed))) {
-    console.error("usage: node dev/kubectl-reads.mjs <context> [seed]");
+  const [context, seed = "1", times = "1"] = process.argv.slice(2);
+  if (context === undefined || !Number.isSafeInteger(Number(seed)) || !(Number(times) > 0)) {
+    console.error("usage: node dev/kubectl-reads.mjs <context> [seed [times]]");
     process.exit(2);
   }
+  const counts = Object.fromEntries(Object.entries(COUNTS).map(([kind, count]) => [kind, Math.ceil(count * Number(times))]));
   const ask = async (texts) => {
     const each = Math.ceil(texts.length / CALLS);
     return (await Promise.all(Array.from({ length: CALLS }, (_, i) => kubectlReads(texts.slice(i * each, (i + 1) * each), context)))).flat();
   };
   const recorded = await recordedOtherwise(READS, ask);
-  const { read, refused, otherwise } = await generatedOtherwise(generated(Number(seed), COUNTS), ask);
+  const { read, refused, otherwise } = await generatedOtherwise(generated(Number(seed), counts), ask);
   for (const line of [...recorded, ...otherwise]) console.error(line);
   console.log(`${READS.length - recorded.length} of ${READS.length} recorded manifests are read as recorded`);
   console.log(`${read - otherwise.length} of ${read} manifests made by chance (seed ${seed}) are read as cloister reads them, and this kubectl refuses ${refused} more`);

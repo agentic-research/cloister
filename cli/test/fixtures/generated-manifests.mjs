@@ -16,11 +16,11 @@ const NUMBERS = [
   ..."01780178abefox_.+-E:", "0x", "0b", "0o", "00", "+0", "-0", "e+", "e-", "E+", "XBOTZ", "p1", "inf", "nan", ".inf", ".Inf", ".NaN", "NaN",
   "Infinity", "2001-12-14", "12:00:00", " ", "99999999999999999999", "18446744073709551615",
 ];
-const CHARACTERS = [..."   ::--#,[]{}&*!|>'\"%@?\\abab10~<=\t\n\rxn_.`/", "\n  ", "\n  ", "\n   ", "\u00a0", "\ufeff", "\u3000", "é"];
+const CHARACTERS = [..."   ::--#,[]{}&*!|>'\"%@?\\abab10~<=\t\n\rxn_.`/", "\n  ", "\n  ", "\n   ", "\u00a0", "\ufeff", "\u3000", "é", "😀"];
 const WORDS = [
   "a", "b", "c", "yes", "010", "1", "~", "null", "a b", "a: ", "b: ", "c: ", "a: 1", "b: 2", "a:", "- ", "- ", "-", "\n", "\n  ", "\n  ", "\n  ",
   "\n    ", "\n    ", "\n   ", "\n      ", " ", "  ", "\t", "# c", " # c", "&x ", "&x", "&y ", "*x", "*y", "*x : ", "<<: ", "<<: *x", "<<: [*x, *y]",
-  "!!str ", "!!str", "!t ", "! ", "!!int ", "'", "\"", "'a'", "\"b\"", "'a': ", "\"b\": ", "|", ">", "|-", ">+", "|2", ">1-", "\n\n", "[", "]", "{", "}",
+  "!!str ", "!!str", "!t ", "! ", "!!int ", "!!map ", "!!set ", "!!seq ", "!!omap ", "'", "\"", "'a'", "\"b\"", "'a': ", "\"b\": ", "|", ">", "|-", ">+", "|2", ">1-", "\n\n", "[", "]", "{", "}",
   ", ", ",", ": ", ":", "? ", "?", "---", "...", "\n---\n", "\n...\n", "%", "%YAML 1.1", "%TAG ! x", "\\", "\\\n", "\\n", "\r\n", "\u00a0", "=", "<<",
   "'' ", "''", "\"\"", "\\x41", "\\/", "\\u00e9",
 ];
@@ -29,15 +29,15 @@ const LINES = [
   "more text", "# c", "", " ", "   ", "k: 'a", "b'", "l: \"a", "b\"", "c\\", "m: [1,", "2]", "[a, b]", "n: {a: 1,", "b: 2}", "{a: 1}", "<<: *x", "- *x",
   "- &x a", "- &x", "? a", "? - a", ": b", ": - b", "o: a # c", "p: a", "  q", "!!str r: s", "- !t", "- !t a", "...", "\t", "\t# c", "s:\t1", "t: a\t",
   "u: a:b", "v: a: b", "w: - a", "x : 1", "'y': 1", "\"z\" : 1", "*x : 1", "&y aa: 1", "- &y bb: 1", "yes: no", "- a\t", "-\ta", "- # c", "|", ">-",
-  "'a'", "\"a\"", "''", "a: ''", "a: 1 2", "1: a", "- a:", "- - a: 1", "- ? a",
+  "'a'", "\"a\"", "''", "a: ''", "a: 1 2", "1: a", "- a:", "- - a: 1", "- ? a", "!!set", "a: !!omap", "- !!map", "- !!seq", "b: !!str",
 ];
 const IN_BRACKETS = [
   ..."[]{}{}[],,,,::??aab-#&*!|>'\"%~. ", ": ", ": ", ", ", ", ", "? ", "- ", "\n  ", "\n  ", " # c\n  ", "#c\n  ", "&x ", "&x a", "*x", "*x ", "!t ", "! ",
-  "!!str ", "'a'", "\"b\"", "\"b\":", "a: 1", "a: 1", "<<: ", "1", "yes", "a b", "[a]", "{a: b}", "a:b", "\t",
+  "!!str ", "!!set ", "!!map ", "!!seq ", "'a'", "\"b\"", "\"b\":", "a: 1", "a: 1", "<<: ", "1", "yes", "a b", "[a]", "{a: b}", "a:b", "\t", "\r\n  ",
 ];
 const IN_QUOTES = [
   ..."ab  ''\"#:-\\\\ntx/_0eNLP,%&*!~", "\\n", "\\\\", "\\\"", "\\x41", "\\u00e9", "\\U0001F600", "\\\n  ", "\\\n", "\n  ", "\n  ", "\n\n  ", "\n ", "\n", "\t",
-  " \n  ", "  \n    ", "\t\n  ", "\n  \t", "\\t", "\\ ", "\\\t", "\\0", "\\e", "''", "é", "\u00a0", "a b", "---", "...", ": ", " #",
+  " \n  ", "  \n    ", "\t\n  ", "\n  \t", "\\t", "\\ ", "\\\t", "\\0", "\\e", "''", "''\n#", "\\\"\n#", "\r\n  ", "\r\n", "\\\r\n  ", "é", "😀", "\u00a0", "a b", "---", "...", ": ", " #",
 ];
 
 const indent = (most) => nat(most).map((n) => " ".repeat(n));
@@ -62,14 +62,14 @@ const blocks = tuple(
 ).map(([before, header, inside, after]) => `${before}${header}\n${inside.map((line) => line.join("")).join("")}${after}`);
 
 /** Mappings that merge the ones before them, and give the same keys in different ways. */
-const merged = tuple(nat(9), oneOf("{a: 5}", "{b: 6, a: 7}", "{1: 8}", "{<<: {c: 9}}")).map(([n, written]) => (before) => (before === 0 || n > 6 ? written : `*m${n % before}`));
+const merged = tuple(nat(9), oneOf("{a: 5}", "{b: 6, a: 7}", "{1: 8}", "{<<: {c: 9}}", "!t {a: 5}", "!!map {d: 4}", "!!set {a}")).map(([n, written]) => (before) => (before === 0 || n > 6 ? written : `*m${n % before}`));
 const merge = either(
   { weight: 3, arbitrary: merged.map((from) => (before) => `<<: ${from(before)}`) },
-  { weight: 3, arbitrary: array(merged, { maxLength: 3 }).map((from) => (before) => `<<: [${from.map((one) => one(before)).join(", ")}]`) },
+  { weight: 3, arbitrary: array(merged, { maxLength: 3 }).chain((from) => oneOf("", "", "", "!!seq ", "!t ").map((tag) => (before) => `<<: ${tag}[${from.map((one) => one(before)).join(", ")}]`)) },
   { weight: 1, arbitrary: tuple(oneOf("\"<<\"", "'<<'", "! <<", "! \"<<\"", "!t <<", "!!str <<", "&k <<", "*k ", "<< ", "? <<\n  "), merged).map(([key, from]) => (before) => `${key}: ${from(before)}`) },
 );
 const entry = tuple(oneOf("a", "b", "c", "d", "\"a\"", "1", "\"1\"", "0x1", "2", "true", "yes", "\"true\"", "no", "!t a"), oneOf("1", "2", "x", "{a: 3}")).map(([key, value]) => () => `${key}: ${value}`);
-const mapping = tuple(array(entry, { maxLength: 2 }), array(merge, { maxLength: 1 }), array(entry, { maxLength: 2 }), oneOf(true, false)).map(([first, merging, last, inBrackets]) => (i) => {
+const mapping = tuple(array(entry, { maxLength: 2 }), array(merge, { maxLength: 2 }), array(entry, { maxLength: 2 }), oneOf(true, false)).map(([first, merging, last, inBrackets]) => (i) => {
   const written = [...first, ...merging, ...last].map((one) => one(i));
   return `\n- &m${i}${inBrackets || written.length === 0 ? ` {${written.join(", ")}}` : written.map((one) => `\n  ${one}`).join("")}`;
 });

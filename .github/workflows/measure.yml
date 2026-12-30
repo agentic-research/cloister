@@ -6,7 +6,63 @@ name: measure
 permissions:
   contents: read
 jobs:
-  seed-100:
+  bytes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: cluster
+      run: |
+        kind create cluster --name reads --wait 120s
+        kubectl version
+    - name: bytes
+      run: |
+        cat > /tmp/bytes.sh <<'END_OF_FILE'
+        cd "$(mktemp -d)"
+        set +e
+        HEAD='apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: probe\n'
+        printf "$HEAD"'# caf\351\nprobe: 1\n' > 01-latin1-comment.yaml
+        printf "$HEAD"'probe: caf\351\n' > 02-latin1-value.yaml
+        printf "$HEAD"'probe: "caf\351"\n' > 03-latin1-quoted.yaml
+        printf "$HEAD"'caf\351: 1\n' > 04-latin1-key.yaml
+        printf '{"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "probe"}, "probe": "caf\351"}\n' > 05-latin1-json.yaml
+        printf "$HEAD"'probe: caf\351\n' > 06-latin1.json
+        printf '{"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "probe"}, "probe": "caf\351"}\n' > 07-latin1-json.json
+        printf "$HEAD"'probe: 1\n---\n# caf\351\n' > 08-latin1-second-document.yaml
+        printf "$HEAD"'probe: a\000b\n' > 09-nul.yaml
+        printf "$HEAD"'probe: "a\001b"\n' > 10-control.yaml
+        printf "$HEAD"'probe: \355\240\200\n' > 11-surrogate.yaml
+        printf "$HEAD"'probe: \300\257\n' > 12-overlong.yaml
+        printf "$HEAD"'probe: \357\277\275\n' > 13-replacement.yaml
+        printf "$HEAD"'probe: \360\237\230\200\n' > 14-emoji.yaml
+        printf "$HEAD"'probe: 1\n' | iconv -f UTF-8 -t UTF-16LE | (printf '\377\376'; cat) > 15-utf16le.yaml
+        printf "$HEAD"'probe: 1\n' | iconv -f UTF-8 -t UTF-16BE | (printf '\376\377'; cat) > 16-utf16be.yaml
+        printf '\357\273\277'"$HEAD"'probe: 1\n' > 17-bom.yaml
+        printf '\357\273\277{"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "probe"}, "probe": 1}\n' > 18-bom-json.yaml
+        printf "$HEAD"'probe: \177\n' > 19-del.yaml
+        printf "$HEAD"'probe: "\302\200"\n' > 20-c1.yaml
+        for f in *; do
+          out=$(kubectl --context kind-reads create --dry-run=client --validate=false -o json -f "$f" 2>err | tr -d '\n' | cut -c1-300)
+          echo "BYTES $f: $(printf '%s' "$out" | od -An -c | tr -s ' ' | tr -d '\n' | cut -c1-900) | $(tr '\n' ' ' < err | cut -c1-300)"
+        done
+        END_OF_FILE
+        bash /tmp/bytes.sh
+  seed-1100:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -73,8 +129,8 @@ jobs:
         time node dev/kubectl-reads.mjs kind-reads || echo "KEPT status $?"
     - name: explore
       run: |
-        node --max-old-space-size=6000 /tmp/explore.mjs kind-reads 100 330
-  seed-200:
+        node --max-old-space-size=6000 /tmp/explore.mjs kind-reads 1100 330
+  seed-1200:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -141,8 +197,8 @@ jobs:
         time node dev/kubectl-reads.mjs kind-reads || echo "KEPT status $?"
     - name: explore
       run: |
-        node --max-old-space-size=6000 /tmp/explore.mjs kind-reads 200 330
-  seed-300:
+        node --max-old-space-size=6000 /tmp/explore.mjs kind-reads 1200 330
+  seed-1300:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -209,8 +265,8 @@ jobs:
         time node dev/kubectl-reads.mjs kind-reads || echo "KEPT status $?"
     - name: explore
       run: |
-        node --max-old-space-size=6000 /tmp/explore.mjs kind-reads 300 330
-  seed-400:
+        node --max-old-space-size=6000 /tmp/explore.mjs kind-reads 1300 330
+  seed-1400:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -277,8 +333,8 @@ jobs:
         time node dev/kubectl-reads.mjs kind-reads || echo "KEPT status $?"
     - name: explore
       run: |
-        node --max-old-space-size=6000 /tmp/explore.mjs kind-reads 400 330
-  seed-500:
+        node --max-old-space-size=6000 /tmp/explore.mjs kind-reads 1400 330
+  seed-1500:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -345,8 +401,8 @@ jobs:
         time node dev/kubectl-reads.mjs kind-reads || echo "KEPT status $?"
     - name: explore
       run: |
-        node --max-old-space-size=6000 /tmp/explore.mjs kind-reads 500 330
-  seed-600:
+        node --max-old-space-size=6000 /tmp/explore.mjs kind-reads 1500 330
+  seed-1600:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -413,8 +469,8 @@ jobs:
         time node dev/kubectl-reads.mjs kind-reads || echo "KEPT status $?"
     - name: explore
       run: |
-        node --max-old-space-size=6000 /tmp/explore.mjs kind-reads 600 330
-  seed-700:
+        node --max-old-space-size=6000 /tmp/explore.mjs kind-reads 1600 330
+  seed-1700:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -481,8 +537,8 @@ jobs:
         time node dev/kubectl-reads.mjs kind-reads || echo "KEPT status $?"
     - name: explore
       run: |
-        node --max-old-space-size=6000 /tmp/explore.mjs kind-reads 700 330
-  seed-800:
+        node --max-old-space-size=6000 /tmp/explore.mjs kind-reads 1700 330
+  seed-1800:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -549,4 +605,4 @@ jobs:
         time node dev/kubectl-reads.mjs kind-reads || echo "KEPT status $?"
     - name: explore
       run: |
-        node --max-old-space-size=6000 /tmp/explore.mjs kind-reads 800 330
+        node --max-old-space-size=6000 /tmp/explore.mjs kind-reads 1800 330
