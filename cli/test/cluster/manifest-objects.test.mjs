@@ -22,7 +22,7 @@ const refuses = (text, message) => assert.throws(() => read(text), new Error(`m:
 const tag = (name) => `line 5: the tag !!${name} is not read here. Write the value without it`;
 const KEY = "line 6: a key is read here where it is text, a whole number or a boolean. Write this one in quotes";
 const twice = (line, key) => `line ${line}: the key "${key}" is written twice`;
-const breaks = (code) => `the text holds U+${code}, which breaks a line for kubectl and for no reader of YAML 1.2. Write it as "\\u${code}", in double quotes`;
+const breaks = (code) => `line 5: the character U+${code} ends a line for kubectl, and for no reader of YAML 1.2. Write it as "\\u${code}", in double quotes`;
 
 /** What kubectl reads and cloister refuses, by what each manifest is about. */
 const REFUSED = {

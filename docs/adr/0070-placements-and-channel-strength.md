@@ -326,6 +326,7 @@ service in an env var was found at runtime.
 `kubernetes` and `knative` placements alike: its environment, `args` and
 `command`, in containers and init containers, of Pods, Deployments,
 StatefulSets, DaemonSets, ReplicaSets, Jobs, CronJobs and Knative Services.
+*(Since 2026-12-30 of ReplicationControllers too: below.)*
 
 The environment is resolved the way Kubernetes resolves it, because only the
 value that wins is one the container can dial:
@@ -607,6 +608,71 @@ Service. The message names what to write.
 is in, and `cluster k8s` runs with `--fail-on unknown`.
 `cli/test/cluster/placements-k8s.test.mjs` holds each refusal in
 `task lint`.
+
+**Amendment (2026-12-30): a manifest is read as kubectl reads it.** A manifest is
+its operator's. `cluster k8s` checks what it says and copies it unchanged, and
+kubectl applies the copy. A check of another reading says nothing of what is
+applied. kubectl does not read YAML as version 1.2 has it, which is what the
+`yaml` package reads, and it may take one document for several objects. This is
+what kubectl 1.37.4 did on 2026-12-30, asked about more than 300 manifests on a
+kind cluster:
+
+- **A document with `items` at its top is a list, whatever its kind.** kubectl
+  applies what it lists, and not the document itself. An item that states neither
+  an `apiVersion` nor a `kind` has the list's `apiVersion`, and its kind less
+  `List`. The API gives a list so (`kubectl get --raw`): a `NetworkPolicyList`
+  whose items say neither. `kubectl get -o yaml` writes a `List` whose items say
+  both.
+- **A value written plain is what YAML 1.1 and Go make of it.** `yes`, `on` and
+  `y` are true, `0644` is 420, and `1_000` is 1000. A date is text, and so is
+  `1:20`, which YAML 1.1 has as a number of base sixty.
+- **`<<` merges** a mapping, or a list of them, into the mapping it is in.
+
+`manifestObjects` (`cli/lib/cluster/manifest-objects.mjs`) reads a manifest so,
+for every check of this ADR, and for the CRDs a checkout gives `cloister inspect`
+([ADR-0073](0073-resource-facts-are-imported-never-granted.md)). It is the one
+reader of a manifest that ships. What it does not read alike it refuses, with the
+line and what to write instead:
+
+| In a manifest | What kubectl makes of it |
+|---|---|
+| a key written twice in a mapping, two `<<` in one, or a `<<` after a key it gives a value for | The last one counts. So a merged value replaces the one written before it, where YAML's merge leaves a key that is there. |
+| two keys that JSON writes alike, such as `yes` and `"true"` | Either one's value: two runs gave two answers. |
+| a key that is a number with a fraction or an exponent, or a whole one past 2^53 | The number as Go writes it: `1.50` is the key `1.5`. |
+| a tag of YAML's own other than `!!str`, such as `!!int` | The value as that type. |
+| a document that begins after `...` with no `---` | It is left out, and nothing says so. |
+| the characters NEL, LS and PS | Each ends a line, in a comment too, so what follows it there is read. |
+| lines that end in CR alone, or a JSON object right after another | Lines, and two objects. |
+
+Each of them can be written so that every reader reads it alike. A refusal of what
+is no YAML gives the parser's reason with its line and column, and none of the
+manifest's text, which may be a Secret's.
+
+**Rejected:**
+
+- *The `yaml` package's own YAML 1.1 mode.* Of the 261 recorded manifests that ask
+  about values, keys and documents, it reads 51 otherwise than kubectl did: dates,
+  numbers of base sixty and the order of merges among them.
+- *Refusing each value that YAML 1.1 and 1.2 read differently.* `defaultMode: 0644`
+  is one, and it is how a file's mode is written.
+- *Writing out what was read, in place of a copy.* The file applied would no longer
+  be the one its operator reviewed, and its comments would be gone (point 4 of the
+  amendment on several files, above).
+- *Asking the installed kubectl for its reading* (`kubectl create --dry-run=client
+  -o json`). It asks a cluster which kinds there are, and `cluster k8s` needs
+  neither.
+
+The record is `cli/test/fixtures/kubectl-reads.mjs`. In `task lint`,
+`cli/test/cluster/manifest-objects.test.mjs` holds the reading to it, manifest by
+manifest, or to the refusal above that the manifest is there for. CI's kind job
+asks the kubectl it runs about each again (`dev/kubectl-reads.mjs`), so one that
+reads any otherwise fails there. That is kubectl's reading, of the release CI runs.
+Another release, or another tool that applies the copies, may have its own.
+
+A `ReplicationController`'s pods are read too, for their addresses, their images
+and their node's network. With it, each kind of Kubernetes' own that runs pods is
+read. The OpenAPI document of its 1.37.0 API server has a pod's spec in one more,
+`PodTemplate`, which runs none.
 
 ### 3. Channel strength is a property of the placement, and it is ordered
 
@@ -1188,8 +1254,8 @@ before this amendment both were refused (tried on 2026-12-30).
   on.
 - The forwarded `kubernetes` row of §4 is built: `cloister cluster k8s --env
   <name> --out <dir>`. For each bundle placed `kubernetes`, it:
-  - parses the rendered manifest with a YAML parser, every file of it
-    (`manifest` and the row's `extraManifests`, §2 amendment of 2026-12-08);
+  - reads the rendered manifest as kubectl does, every file of it (`manifest`
+    and the row's `extraManifests`; §2 amendments of 2026-12-08 and 2026-12-30);
   - requires exactly one Service, carrying every exposed port with the same
     name, number and `appProtocol`;
   - copies each file of the manifest byte-for-byte, under a name kubectl

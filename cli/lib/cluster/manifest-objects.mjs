@@ -50,13 +50,14 @@ function wholeNumber(digits) {
 
 /**
  * What the text of a scalar written plain is to kubectl: null, a boolean, a
- * number, or that text. Where the text begins as a number does, each `_` in it is
- * dropped first. A time is text, and so is a number of base sixty.
+ * number, or that text. A time is text, and so is a number of base sixty. Each `_`
+ * is dropped from what starts with a digit or a sign, and from what starts with a
+ * dot only one between two digits.
  */
 function plainValue(text) {
   if (WORDS.has(text)) return WORDS.get(text);
   if (!/^[-+.0-9]/.test(text)) return text;
-  const digits = text.startsWith(".") ? text : text.replaceAll("_", "");
+  const digits = text.replaceAll(text.startsWith(".") ? /(?<=[0-9])_(?=[0-9])/g : "_", "");
   const whole = wholeNumber(digits);
   if (whole !== null) return Number(whole);
   const number = DECIMAL.test(digits) ? Number(digits) : Infinity;
@@ -191,10 +192,11 @@ export function manifestObjects(text, label) {
   const at = (node) => (node?.range ? `line ${lines.linePos(node.range[0]).line}: ` : "");
   const objects = [];
   try {
-    const [other] = OTHER_LINE_BREAK.exec(text) ?? [];
-    if (other !== undefined) {
-      const code = other.codePointAt(0).toString(16).toUpperCase().padStart(4, "0");
-      throw new Error(`the text holds U+${code}, which breaks a line for kubectl and for no reader of YAML 1.2. Write it as "\\u${code}", in double quotes`);
+    const other = OTHER_LINE_BREAK.exec(text);
+    if (other !== null) {
+      const code = other[0].codePointAt(0).toString(16).toUpperCase().padStart(4, "0");
+      const line = text.slice(0, other.index).split("\n").length;
+      throw new Error(`line ${line}: the character U+${code} ends a line for kubectl, and for no reader of YAML 1.2. Write it as "\\u${code}", in double quotes`);
     }
     const docs = parseAllDocuments(text, { schema: "failsafe", resolveKnownTags: false, uniqueKeys: false, lineCounter: lines });
     for (const [i, doc] of docs.entries()) {

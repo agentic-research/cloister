@@ -6,7 +6,7 @@ name: measure
 permissions:
   contents: read
 jobs:
-  reads:
+  check:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -26,12 +26,69 @@ jobs:
         repo-token: ${{ secrets.GITHUB_TOKEN }}
     - name: Dependencies
       run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: what kubectl reads
+    - name: the kind check
       run: |
         SECONDS=0
-        kind version
-        kind create cluster --name reads --wait 120s
-        echo "cluster in $SECONDS s"
-        SECONDS=0
-        node dev/kubectl-reads.mjs kind-reads
-        echo "asked in $SECONDS s"
+        task smoke:lowered-kind
+        echo "took $SECONDS s"
+  alone:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - name: kubectl alone
+      run: |
+        set +e
+        cat > /tmp/p.yaml <<'EOF'
+        apiVersion: v1
+        kind: ConfigMap
+        metadata: {name: probe}
+        probe: yes
+        EOF
+        kubectl version --client
+        echo "== with no cluster named"
+        env KUBECONFIG=/dev/null kubectl create --dry-run=client --validate=false -o json -f /tmp/p.yaml 2>&1; echo "status $?"
+        echo "== with a cluster that does not answer"
+        kubectl --server=https://127.0.0.1:9 create --dry-run=client --validate=false -o json -f /tmp/p.yaml 2>&1 | tail -3
+        echo "== apply, with no cluster named"
+        env KUBECONFIG=/dev/null kubectl apply --dry-run=client --validate=false -o json -f /tmp/p.yaml 2>&1 | tail -3
+        exit 0
+  facts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      with:
+        persist-credentials: false
+    - name: Setup Node
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - name: Install pnpm (the version package.json pins)
+      uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+    - name: Install Task
+      uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Install Node dependencies
+      run: pnpm install --frozen-lockfile
+    - name: Install OpenTofu
+      env:
+        TOFU_VERSION: 1.10.7
+        TOFU_SHA256: c79bb458e7d7fa08c44be98b373ab3434647598808fc2a75dc9338aef7432ae6
+      run: 'set -euo pipefail
+
+        curl -fsSL --retry 3 --retry-all-errors -o "$RUNNER_TEMP/tofu.zip" "https://github.com/opentofu/opentofu/releases/download/v${TOFU_VERSION}/tofu_${TOFU_VERSION}_linux_amd64.zip"
+
+        echo "${TOFU_SHA256}  $RUNNER_TEMP/tofu.zip" | sha256sum -c -
+
+        unzip -q -o "$RUNNER_TEMP/tofu.zip" tofu -d "$RUNNER_TEMP/tofu"
+
+        echo "$RUNNER_TEMP/tofu" >> "$GITHUB_PATH"
+
+        '
+    - name: Every vendored facts projection is rebuilt from the release it records
+      run: task facts:sources:check

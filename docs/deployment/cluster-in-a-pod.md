@@ -115,7 +115,9 @@ declares it: a Deployment and a Service on Kubernetes (a Job instead, for
 a bundle declared `runs = "job"`), or a Knative Service. It never
 overwrites a manifest that exists. `cluster k8s` holds each manifest to
 the declared ports and connections, copies it unchanged, and adds its
-namespace and its NetworkPolicies. Beside them it writes `apply.sh`, which
+namespace and its NetworkPolicies. It reads a manifest as `kubectl` does, a list
+of any kind and a `<<` merge included, and refuses what it cannot read alike, by
+its line. Beside them it writes `apply.sh`, which
 applies each directory, `leftovers.sh`, which lists the bundles on the cluster
 that have none, and `kind.conf`, for a local kind cluster. Neither command
 applies anything. The
